@@ -1,15 +1,18 @@
 namespace Sharplight.TimeSeries;
 
-/// <summary>Token sampling as transformers' <c>generate(do_sample=True)</c> applies it: temperature, then top-k (ties at the cutoff kept), then a draw from the softmax.</summary>
-internal sealed class Sampling(float temperature, int topK, Random random)
+/// <summary>
+/// Token sampling as transformers' <c>generate(do_sample=True)</c> applies it: temperature, then top-k (ties at the cutoff kept), then a draw from the softmax.
+/// One instance per thread (it keeps a sort buffer); the generator comes with every draw.
+/// </summary>
+internal sealed class Sampling(float temperature, int topK)
 {
     private float[] _sorted = [];
 
-    /// <summary>Draws a token from <paramref name="logits"/> (masked tokens hold negative infinity).</summary>
-    public int Next(ReadOnlySpan<float> logits)
+    /// <summary>Draws a token from <paramref name="logits"/> (masked tokens hold negative infinity) with <paramref name="random"/>.</summary>
+    public int Next(ReadOnlySpan<float> logits, Random random)
     {
         float cutoff = float.NegativeInfinity;
-        if (topK > 0 && topK < logits.Length)
+        if (topK > 1 && topK < logits.Length)
         {
             if (_sorted.Length != logits.Length)
             {
