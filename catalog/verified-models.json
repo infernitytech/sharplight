@@ -34748,7 +34748,8 @@
         "summary": "quantile and mean forecasts within 2e-6 of the forecast range (8 cases incl. missing values, a 2600-value context, a 300-step horizon, a signed series)",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
         "date": "2026-11-27",
         "tests": []
@@ -34815,7 +34816,8 @@
         "summary": "quantile and point forecasts within 5e-6 of the forecast range (8 cases incl. missing values, a 2600-value context, a 300-step horizon, a signed series); the transformers layout gives the same forecasts",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
         "date": "2026-11-27",
         "tests": []
@@ -34882,7 +34884,8 @@
         "summary": "the timesfm package\u0027s forecasts of google/timesfm-2.5-200m-pytorch within 5e-6 of the forecast range (8 cases incl. missing values, a 2600-value context, a 300-step horizon, a signed series)",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
         "date": "2026-11-27",
         "tests": []

@@ -3911,11 +3911,15 @@ Kind `time-series` like section 27; models under `~/models/timeseries/<name>` (H
 `tools/timeseries-reference/reference_timesfm.py` (transformers 5.24 for 2.0, the timesfm package 3.0.2 for 2.5; torch CPU, f32; the same synthetic cases as
 Chronos plus a 300-step horizon and a signed series); tests `TimesFmTests` in `tests/Sharplight.TimeSeries.Tests`.
 
-| model | architecture | params | CPU | GPU (Vulkan, RADV iGPU) | `.slm` |
-|---|---|---|---|---|---|
-| timesfm-2.0-500m-pytorch (transformers `TimesFmModelForPrediction`) | `timesfm` | 500M | quantiles and mean within 2e-6 of the forecast range | within 1e-6 | yes |
-| timesfm-2.5-200m-pytorch (timesfm package layout) | `timesfm2_5` | 230M | quantiles and point forecast within 4e-6 | within 5e-6 | yes |
-| timesfm-2.5-200m-transformers (`TimesFm2_5ModelForPrediction`) | `timesfm2_5` | 230M | the package's forecasts of the checkpoint above, same errors | same | yes |
+| model | architecture | params | CPU | GPU (Vulkan, RADV iGPU) | GPU (Vulkan and CUDA, RTX 4090) | `.slm` |
+|---|---|---|---|---|---|---|
+| timesfm-2.0-500m-pytorch (transformers `TimesFmModelForPrediction`) | `timesfm` | 500M | quantiles and mean within 2e-6 of the forecast range | within 1e-6 | within 1.5e-6 | yes |
+| timesfm-2.5-200m-pytorch (timesfm package layout) | `timesfm2_5` | 230M | quantiles and point forecast within 4e-6 | within 5e-6 | within 3.4e-6 | yes |
+| timesfm-2.5-200m-transformers (`TimesFm2_5ModelForPrediction`) | `timesfm2_5` | 230M | the package's forecasts of the checkpoint above, same errors | same | same | yes |
+
+The discrete-GPU runs (issue #103, fedora-ws RTX 4090: Vulkan with `SHARPLIGHT_VK_DEVICES=0`, CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`) used references
+regenerated there with the versions above (torch 2.15 CPU, transformers 5.24.1, timesfm 3.0.2); the largest errors are the 2600-value context of TimesFM 2.5 (2.7e-6 quantiles,
+3.3e-6 point) and, as on CPU, the constant series' point forecast (6e-5 of its tiny range, inside the 1e-4 bound).
 
 A third graph form, the patch decoder (`TimeSeriesGraphs.PatchDecoderGraph`): TimesFM is a decoder-only transformer over patches of 32 values, so neither
 the patch-quantile graph (fixed context, one pass) nor the token form fits. The graph takes the series' patches with symbolic rows (only real patches, aligned
