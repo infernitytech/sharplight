@@ -93,6 +93,13 @@ public sealed class ModelService
         }
 
         var msgs = r.Messages.Select(ToMessage).ToList();
+        if (images.Count > 0 && _template?.TakesImageParts != true)
+        {
+            // A template that takes string content only (InternVL's chatml) gets the image placeholder inside the text, where the parts were (#136).
+            string imageToken = _images!.Encoder.Parameters.ImageToken;
+            msgs = [.. msgs.Select(m => m.FlattenParts(imageToken))];
+        }
+
         if (r.JsonMode || r.ResponseFormat?.IsJson == true)
         {
             string hint = r.ResponseFormat?.Schema is { } schema

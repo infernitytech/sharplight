@@ -9,6 +9,7 @@ public sealed class ChatTemplate
     private readonly JinjaTemplate _template;
     private readonly string? _bos;
     private readonly string? _eos;
+    private readonly Lazy<bool> _takesImageParts;
 
     /// <summary>Compiles <paramref name="source"/>.</summary>
     /// <param name="source">Jinja template text.</param>
@@ -22,6 +23,43 @@ public sealed class ChatTemplate
         _template = Environment.Compile(source);
         _bos = bosToken;
         _eos = eosToken;
+        _takesImageParts = new Lazy<bool>(ProbeImageParts);
+    }
+
+    /// <summary>
+    /// Whether the template renders image parts of a message's content list (Qwen-VL, Gemma 3, Mistral 3, ...). False for templates that
+    /// only take string content (plain chatml concatenates <c>message.content</c> and fails on a list), print the list as is, or keep only the
+    /// text parts: give such templates the image placeholder inside the text instead (<see cref="ChatMessage.FlattenParts"/>), as
+    /// llama.cpp's server and mtmd-cli do with their media marker. Found once by rendering a probe message with and without an image part.
+    /// </summary>
+    public bool TakesImageParts => _takesImageParts.Value;
+
+    private bool ProbeImageParts()
+    {
+        const string probe = "Sharplight probe 7f3c";
+        string plain;
+        try
+        {
+            plain = Render([new ChatMessage("user", probe)], addGenerationPrompt: true);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // A template that cannot render a single user message gives no answer; keep the parts (the behaviour without the probe).
+            return true;
+        }
+
+        string withImage;
+        try
+        {
+            withImage = Render([new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText(probe)])], addGenerationPrompt: true);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return false;
+        }
+
+        return withImage != plain && withImage.Contains(probe, StringComparison.Ordinal)
+            && !withImage.Contains("'type'", StringComparison.Ordinal) && !withImage.Contains("\"type\"", StringComparison.Ordinal);
     }
 
     /// <summary>The environment the template was compiled in; use it to register custom filters and tests.</summary>

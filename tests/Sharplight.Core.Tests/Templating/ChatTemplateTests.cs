@@ -70,6 +70,37 @@ public sealed class ChatTemplateTests
     }
 
     [Fact]
+    public void Templates_without_list_content_are_detected_and_take_flattened_parts()
+    {
+        // Plain chatml (Qwen2 / InternVL3 GGUFs) concatenates message.content as a string: a list fails, so the image goes into the text (#136).
+        const string chatml = "{% for message in messages %}{{ '<|im_start|>' + message.role + '\\n' + message.content + '<|im_end|>\\n' }}{% endfor %}"
+            + "{% if add_generation_prompt %}{{ '<|im_start|>assistant\\n' }}{% endif %}";
+        var plain = new ChatTemplate(chatml, null, null);
+        Assert.False(plain.TakesImageParts);
+        var msg = new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText("Describe this image.")]);
+        Assert.Throws<TemplateRuntimeException>(() => plain.Render([msg], true));
+        Assert.Equal("<|im_start|>user\n<IMG_CONTEXT>Describe this image.<|im_end|>\n<|im_start|>assistant\n", plain.Render([msg.FlattenParts("<IMG_CONTEXT>")], true));
+
+        // Printing the list as is, or keeping only the text parts, loses the image too.
+        Assert.False(new ChatTemplate("{% for m in messages %}{{ m.content }}{% endfor %}", null, null).TakesImageParts);
+        Assert.False(new ChatTemplate("{% for m in messages %}{% if m.content is string %}{{ m.content }}{% else %}{% for c in m.content %}{% if c.type == 'text' %}{{ c.text }}{% endif %}{% endfor %}{% endif %}{% endfor %}", null, null).TakesImageParts);
+
+        Assert.True(Qwen().TakesImageParts);
+    }
+
+    [Theory]
+    [InlineData("Qwen3.5-4B", true)]
+    [InlineData("MiMo-VL", false)]
+    [InlineData("google-gemma-4-31B-it", true)]
+    [InlineData("Mistral-Small-3.2-24B-Instruct-2506", true)]
+    [InlineData("Qwen-Qwen2.5-7B-Instruct", false)]
+    [InlineData("meta-llama-Llama-3.1-8B-Instruct", false)]
+    public void Real_templates_report_whether_they_take_image_parts(string name, bool expected)
+    {
+        Assert.Equal(expected, new ChatTemplate(TestData.ReadTemplate(name), "<BOS>", "<EOS>", TestData.ChatEnv()).TakesImageParts);
+    }
+
+    [Fact]
     public void Template_exceptions_surface_as_TemplateRaisedException()
     {
         var ex = Assert.Throws<TemplateRaisedException>(() => Qwen().Render([], true));
