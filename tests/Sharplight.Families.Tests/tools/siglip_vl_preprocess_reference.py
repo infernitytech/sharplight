@@ -1,6 +1,7 @@
 """Preprocessing references for the tiny Gemma 3, Idefics3 and InternVL checkpoints of mk_tiny_siglip_vl.py, the tiny MiniCPM-V 4.6 of mk_tiny_minicpmv.py
 (MiniCPMV4_6ImageProcessorPil: the overview, then the llava-uhd slices; "views" as for LFM2-VL, the grid from its "grids") and for LFM2-VL (the real
-LiquidAI/LFM2-VL-450M processor: its tiny checkpoint has other token bounds than the 64..256 llama.cpp fixes): transformers' image processor
+LiquidAI/LFM2-VL-450M processor: its tiny checkpoint has other token bounds than the 64..256 llama.cpp fixes) and LFM3-VL (the real LiquidAI/LFM3-VL-2B
+processor, its remote-code Lfm3VlImageProcessor: torchvision bicubic smart resize; "resized" is the view's size): transformers' image processor
 (PIL; LFM2-VL's is torchvision only) on synthetic 8-bit images, value(y, x, c) = (7·x + 3·y + 50·c + (x·y) % 31) % 256 (the formula of the C# test).
 
 Usage: python siglip_vl_preprocess_reference.py <model_dir>
@@ -21,10 +22,12 @@ from transformers import AutoImageProcessor
 model_dir = sys.argv[1]
 model_type = json.load(open(os.path.join(model_dir, "config.json")))["model_type"]
 lfm2 = model_type == "lfm2_vl"
-processor = AutoImageProcessor.from_pretrained(model_dir) if lfm2 else AutoImageProcessor.from_pretrained(model_dir, backend="pil")
+lfm3 = model_type == "lfm3_vl"
+processor = AutoImageProcessor.from_pretrained(model_dir) if lfm2 \
+    else AutoImageProcessor.from_pretrained(model_dir, trust_remote_code=True) if lfm3 else AutoImageProcessor.from_pretrained(model_dir, backend="pil")
 cases = []
 minicpmv = model_type == "minicpmv4_6"
-sizes = [(300, 200), (150, 380), (97, 41), (1200, 700), (2000, 300), (640, 1600)] if lfm2 \
+sizes = [(300, 200), (150, 380), (97, 41), (1200, 700), (2000, 300), (640, 1600)] if lfm2 or lfm3 \
     else [(300, 200), (150, 380), (64, 64), (97, 41), (40, 900), (1200, 700), (200, 129), (500, 60)] if minicpmv \
     else [(300, 200), (150, 380), (64, 64), (97, 41), (40, 900), (128, 64)] if model_type == "internvl" else [(300, 200), (150, 380), (64, 64), (97, 41)]
 for width, height in sizes:
@@ -44,6 +47,17 @@ for width, height in sizes:
                 "rows": int(np.asarray(out["image_rows"]).reshape(-1)[0]), "cols": int(np.asarray(out["image_cols"]).reshape(-1)[0])}
         cases.append(case)
         print(width, height, views, case["rows"], case["cols"])
+        continue
+    if lfm3:
+        out = processor(images=[Image.fromarray(rgb)], return_tensors="np")
+        ps, m, tp = processor.patch_size, processor.merge_size, processor.temporal_patch_size
+        _, gh, gw = np.asarray(out["image_grid_thw"])[0].tolist()
+        # Qwen2-VL patches (merge-window order, each (channel, frame, row, col)) back to the channels-first view; the frames are equal.
+        patches = np.asarray(out["pixel_values"], dtype=np.float32).reshape(gh // m, gw // m, m, m, 3, tp, ps, ps)[:, :, :, :, :, 0]
+        view = patches.transpose(4, 0, 2, 5, 1, 3, 6).reshape(3, gh * ps, gw * ps)
+        case = {"width": width, "height": height, "pixels": [round(float(v), 6) for v in view.reshape(-1)], "resized": [int(gw * ps), int(gh * ps)]}
+        cases.append(case)
+        print(width, height, case["resized"])
         continue
     if minicpmv:
         out = processor(images=[Image.fromarray(rgb)], return_tensors="np")

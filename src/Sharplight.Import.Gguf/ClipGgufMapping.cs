@@ -23,7 +23,9 @@ namespace Sharplight.Import.Gguf;
 /// norm and input projection, image rows framed by <c>&lt;start_of_image&gt;</c> / <c>&lt;end_of_image&gt;</c>) and <c>idefics3</c> (SmolVLM: SigLIP
 /// tower on tiles plus an overview, pixel shuffle and a linear projection, the Idefics3 prompt layout) belong to <c>decoder</c> too. <c>lfm2</c>
 /// (LFM2-VL: SigLIP 2 NaFlex tower on smart-resized views or tiles plus a thumbnail, antialiased resampling of the position grid, pixel unshuffle,
-/// LayerNorm and GELU MLP, the LFM2-VL prompt layout) belongs to <c>hybrid</c> (the LFM2 language model). <c>pixtral</c> (Pixtral, Mistral Small 3.x,
+/// LayerNorm and GELU MLP, the LFM2-VL prompt layout) belongs to <c>hybrid</c> (the LFM2 language model), as does <c>lfm3vl</c> (LFM3-VL: RMS-norm
+/// trunk of gated depthwise-convolution and grouped-query attention layers with per-head query / key norms and axial 2-D rotary embedding, patch
+/// embedding norm, no position table, the Qwen2-VL merger (LayerNorm per patch, 2×2 merge, exact-GELU MLP), smart resize; the LFM3 language model). <c>pixtral</c> (Pixtral, Mistral Small 3.x,
 /// Ministral 3: RMS-norm ViT with interleaved 2-D rotary embedding, optional patch merger, GELU projector and an <c>[IMG_BREAK]</c> row after every
 /// image row but the last) belongs to <c>decoder</c> (the <c>mistral3</c> / <c>llama</c> text models). <c>internvl</c> (InternVL 2.5 / 3 / 3.5: InternViT with a
 /// class row per tile, layer scales, LayerNorm or (6B ViT) RMS norms with full-width query / key norms, pixel shuffle and the LayerNorm-GELU
@@ -223,6 +225,19 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["image_begin_token"] = "<|image_start|>", ["image_end_token"] = "<|image_end|>", ["tile.layout"] = "lfm2",
                 ["tile.global_token"] = "<|img_thumbnail|>",
             }),
+        // LFM3-VL: two patchifier kernels (a still image fills both slices), the RMS norm v.embedding_norm, no position table; layers are gated
+        // depthwise-convolution blocks (v.blk.i.conv2d_*) or grouped-query attention with per-head q/k RMS norms and the Qwen2-VL 2-D rope (base 1e6);
+        // gated SiLU MLP, no trunk post-norm; the projector mm.input_norm (LayerNorm, eps 1e-6, per patch) → 2×2 merge → mm.0 → exact GELU → mm.2.
+        // The chat template frames the image placeholder <|image|> with <|vision_start|> / <|vision_end|> itself.
+        ["lfm3vl"] = new("hybrid", TemporalPatchSize: 2, MinPixels: 65536, MaxPixels: 16777216, RopeBase: 1000000f, DefaultActivation: "silu", NormType: "rms",
+            LearnedPositions: false,
+            Names: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["v.embedding_norm.weight"] = "vision.patch_norm.weight",
+                ["mm.input_norm.weight"] = "vision.merger.norm.weight",
+                ["mm.input_norm.bias"] = "vision.merger.norm.bias",
+            },
+            Extra: new Dictionary<string, object> { ["merger.norm_eps"] = 1e-6f, ["merger.norm.type"] = "layer", ["image_token"] = "<|image|>" }),
         // Pixtral / Mistral Small 3.1 / Ministral 3: patch convolution without bias, RMS pre-norm v.pre_ln, RMS-norm blocks with the gated SiLU
         // MLP and llama.cpp's interleaved 2-D rope (base 10000, the converter permutes HF's q/k rows), no position table, no trunk post-norm;
         // with clip.vision.spatial_merge_size (Mistral 3) the RMS norm mm.input_norm per patch and the m×m merger mm.patch_merger (no bias),
@@ -427,6 +442,24 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             }
         }
 
+        if (ReferenceEquals(p, s_projectors["lfm3vl"]))
+        {
+            // Convolution layers are the blocks with conv2d_in_proj; the attention layers share their key / value heads and norm each head's q / k.
+            int blocks = g.Int("vision.block_count");
+            var conv = Enumerable.Range(0, blocks).Where(il => g.Tensor($"v.blk.{il}.conv2d_in_proj.weight") is not null).ToArray();
+            md[a + "conv_layers"] = conv;
+            md[a + "head_count_kv"] = g.Int("vision.attention.head_count_kv", g.Int("vision.attention.head_count"));
+            if (Enumerable.Range(0, blocks).Any(il => g.Tensor($"v.blk.{il}.attn_q_norm.weight") is not null))
+            {
+                md[a + "attention.qk_norm"] = true;
+            }
+
+            if (g.Raw("vision.image_resize_algo") is string algo)
+            {
+                md[a + "resize.filter"] = algo;
+            }
+        }
+
         if (p.MiniCpmVSlices)
         {
             md[a + "tile_size"] = g.Int("vision.image_size");
@@ -511,6 +544,9 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         ["ffn_up.bias"] = "mlp.up.bias",
         ["ffn_down.weight"] = "mlp.down.weight",
         ["ffn_down.bias"] = "mlp.down.bias",
+        ["conv2d_in_proj.weight"] = "conv.in_proj.weight",
+        ["conv2d_spatial.weight"] = "conv.spatial.weight",
+        ["conv2d_out_proj.weight"] = "conv.out_proj.weight",
         ["ls1.weight"] = "attention.layer_scale",
         ["ls2.weight"] = "mlp.layer_scale",
     };
@@ -592,6 +628,15 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         }
 
         SwapLegacyMlpNames(weights, g);
+        foreach (var name in weights.Keys.Where(k => k.EndsWith(".conv.spatial.weight", StringComparison.Ordinal)).ToArray())
+        {
+            // LFM3-VL's depthwise kernel [hidden, 1, k, k] as one row of taps per kernel position, [k², hidden].
+            var spatial = weights[name];
+            long depth = spatial.Shape[0].Fixed;
+            long taps = spatial.Shape.Elements() / depth;
+            weights[name] = spatial.As(name, new Shape(1, depth * taps)).TransposeRowBlocks(name, depth, taps).As(name, new Shape(taps, depth));
+        }
+
         if (weights.Remove("vision.merger.downsample.weight", out var kernel) && kernel.Shape.Rank == 4)
         {
             // GLM-4V's m×m convolution kernel [out, C, m, m] as the linear map of a merged row laid out (row, column, channel).

@@ -11,7 +11,8 @@ namespace Sharplight.Architectures;
 /// patch embedding (a MatMul over the patchified input, optionally normed: GLM-4V) + learned position embedding (bilinear or bicubic taps) →
 /// optional class row (EVA2-CLIP: appended after the patches; attention without rotary embedding does not depend on row order, and the output
 /// layout leaves it out; tiled InternViT: one class row per view, placed by the trunk-order input and dropped again before the merger) → pre-norm or post-norm transformer blocks (LayerNorm or RMS norm, fused or separate QKV bidirectional multi-head attention with axial 2-D rotary
-/// embedding, over the whole image or within windows (Qwen2.5-VL), plain or gated MLP, optional layer scales: InternViT; optionally a ViT merger after one
+/// embedding, over the whole image or within windows (Qwen2.5-VL), grouped-query with per-head query / key norms (LFM3-VL), plain or gated MLP, optional layer
+/// scales: InternViT; or gated depthwise-convolution blocks over the patch grid, LFM3-VL; optionally a ViT merger after one
 /// layer that halves the grid, MiniCPM-V 4.6) → optional trunk post-norm (PaddleOCR-VL, GLM-4V) →
 /// patch merger (optional per-patch norm, m×m merge, optional linear downsample and linear/LayerNorm/GELU projection (GLM-4V), plain or
 /// gated 2-layer MLP) producing embeddings of the language model's hidden size, optionally followed by an output stage (HunyuanVL: a learned
@@ -41,6 +42,7 @@ internal static class VisionTowerGraph
         Value? patchRows = null;
         Value? vitSpans = null;
         Value? mergedSpans = null;
+        Value? convNeighbors = null;
         using (b.Group("input"))
         {
             var patches = b.Input(VisionParameters.PatchesInput, InputRole.Media, DataType.F32, new Shape(N, p.PatchDim));
@@ -70,6 +72,11 @@ internal static class VisionTowerGraph
                 // MiniCPM-V 4.6: the ViT merger's 2×2 windows over the patches and the views over the merged rows.
                 vitSpans = b.Input(VisionParameters.VitMergerSpansInput, InputRole.Other, DataType.I32, new Shape(N, 2));
                 mergedSpans = b.Input(VisionParameters.MergedSpansInput, InputRole.Other, DataType.I32, new Shape(Dim.Sym(VisionParameters.VitMergedSymbol), 2));
+            }
+
+            if (p.ConvLayers.Length > 0)
+            {
+                convNeighbors = b.Input(VisionParameters.ConvNeighborsInput, InputRole.Other, DataType.I32, new Shape(N, (long)p.ConvKernelSize * p.ConvKernelSize));
             }
 
             if (p.WindowSize > 0)
@@ -132,7 +139,9 @@ internal static class VisionTowerGraph
         {
             using var _ = b.Group($"vision.layers.{il}");
             bool windowed = windowSpans is not null && Array.IndexOf(p.FullAttentionLayers, il) < 0;
-            x = EncoderLayer(b, p, x, il, cos, sinSigned, windowed ? windowSpans : null);
+            x = Array.IndexOf(p.ConvLayers, il) >= 0
+                ? ConvLayer(b, p, x, il, convNeighbors!)
+                : EncoderLayer(b, p, x, il, cos, sinSigned, windowed ? windowSpans : null, p.KvHeadCount);
             if (il == p.VitMergerLayer)
             {
                 x = VitMerger(b, p, x, vitSpans!);
@@ -299,6 +308,13 @@ internal static class VisionTowerGraph
             var gq = b.Reshape(b.Linear(h, w + "attention.q.weight", w + "attention.q.bias"), n, heads, D);
             var gk = b.Reshape(b.Linear(h, w + "attention.k.weight", w + "attention.k.bias"), n, kvHeads, D);
             var gv = b.Reshape(b.Linear(h, w + "attention.v.weight", w + "attention.v.bias"), n, kvHeads, D);
+            if (p.QkNorm)
+            {
+                // Per-head RMS norms of the queries and keys (LFM3-VL), before the rotation.
+                gq = b.RmsNorm(gq, b.Weight(w + "attention.q_norm.weight"), p.NormEps);
+                gk = b.RmsNorm(gk, b.Weight(w + "attention.k_norm.weight"), p.NormEps);
+            }
+
             if (cos is not null)
             {
                 gq = Rotate(b, gq, cos, sinSigned!, D, p.RopeLayout);
@@ -367,6 +383,39 @@ internal static class VisionTowerGraph
 
         x = b.Add(x, postNorm ? Norm(b, p, o, w + "input_norm") : o, $"{w}attn_residual");
         return Mlp(b, p, x, w);
+    }
+
+    /// <summary>
+    /// A gated depthwise-convolution block (LFM3-VL, <c>vision.layers.{il}.*</c>): the normed row (<c>input_norm</c>) projected by <c>conv.in_proj</c> to
+    /// [a | b | c]; the gated a·c convolved over the patch grid with the depthwise kernel <c>conv.spatial</c> [k², hidden] (tap t of patch i reads row
+    /// <paramref name="neighbors"/>[i, t] of [gated | zero row]), times b, through <c>conv.out_proj</c>; residual, then the MLP.
+    /// </summary>
+    private static Value ConvLayer(GraphBuilder b, VisionParameters p, Value x, int il, Value neighbors)
+    {
+        int H = p.HiddenSize;
+        string w = $"vision.layers.{il}.";
+        var h = Norm(b, p, x, w + "input_norm");
+        var proj = b.Linear(h, w + "conv.in_proj.weight", w + "conv.in_proj.bias");                 // [N, 3H]: a | b | c
+        var gated = b.Mul(b.Slice(proj, 1, 0, H), b.Slice(proj, 1, 2L * H, H), $"{w}conv_gated");
+        Value conv = gated;
+        if (b.HasWeight(w + "conv.spatial.weight"))
+        {
+            var kernel = b.Weight(w + "conv.spatial.weight");
+            var padded = b.Concat(0, gated, b.Constant($"{w}conv_zero", DataType.F32, new Shape(1, H), new byte[H * sizeof(float)]));
+            Value? sum = null;
+            int taps = p.ConvKernelSize * p.ConvKernelSize;
+            for (int t = 0; t < taps; t++)
+            {
+                var idx = b.Reshape(b.Slice(neighbors, 1, t, 1), 0);
+                var term = b.Mul(b.Gather(padded, idx), b.Slice(kernel, 0, t, 1));
+                sum = sum is null ? term : b.Add(sum, term);
+            }
+
+            conv = sum!;
+        }
+
+        var o = b.Linear(b.Mul(b.Slice(proj, 1, H, H), conv), w + "conv.out_proj.weight", w + "conv.out_proj.bias");
+        return Mlp(b, p, b.Add(x, o, $"{w}conv_residual"), w);
     }
 
     private static Value Mlp(GraphBuilder b, VisionParameters p, Value x, string w)

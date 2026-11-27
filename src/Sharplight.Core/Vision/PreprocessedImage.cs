@@ -39,6 +39,11 @@ public sealed class PreprocessedImage
     public int[] VitMergerSpans { get; init; } = [];
     /// <summary>Towers with a ViT merger only (else empty): first merged row and row count of each merged row's view [P, 2], P = N / 4.</summary>
     public int[] MergedWindowSpans { get; init; } = [];
+    /// <summary>
+    /// Towers with convolution layers only (else empty): per patch, the rows of its k×k neighbours, N outside the grid [N, k²]
+    /// (<see cref="VisionParameters.ConvNeighborsInput"/>).
+    /// </summary>
+    public int[] ConvNeighbors { get; init; } = [];
     /// <summary>Windowed attention only (else empty): for each output token in merge-window raster order, its index in window order [M].</summary>
     public int[] WindowOrder { get; init; } = [];
     /// <summary>

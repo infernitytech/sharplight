@@ -704,8 +704,47 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         {
             Width = tw, Height = th, GridHeight = gh, GridWidth = gw, MergedHeight = gh / m, MergedWidth = gw / m,
             Patches = patches, Positions = positions, EmbeddingIndex = ei, EmbeddingWeight = ew, WindowSpans = patchSpans, WindowOrder = order,
-            Layout = OutputLayout(gh / m, gw / m),
+            Layout = OutputLayout(gh / m, gw / m), ConvNeighbors = ConvNeighbors(positions, gh, gw),
         };
+    }
+
+    /// <summary>
+    /// Towers with convolution layers (else empty): per patch, the rows of the patches under the k×k kernel centred on it, taps in raster order, the
+    /// patch count for a tap outside the gh × gw grid (<see cref="VisionParameters.ConvNeighborsInput"/>).
+    /// </summary>
+    private int[] ConvNeighbors(int[] positions, int gh, int gw)
+    {
+        if (p.ConvLayers.Length == 0)
+        {
+            return [];
+        }
+
+        int n = positions.Length / 2;
+        int k = p.ConvKernelSize;
+        int r = k / 2;
+        var rowOf = new int[gh * gw];
+        for (int i = 0; i < n; i++)
+        {
+            rowOf[positions[2 * i] * gw + positions[2 * i + 1]] = i;
+        }
+
+        var neighbors = new int[n * k * k];
+        for (int i = 0; i < n; i++)
+        {
+            int row = positions[2 * i];
+            int col = positions[2 * i + 1];
+            for (int dy = -r; dy <= r; dy++)
+            {
+                for (int dx = -r; dx <= r; dx++)
+                {
+                    int y = row + dy;
+                    int x = col + dx;
+                    neighbors[i * k * k + (dy + r) * k + dx + r] = y >= 0 && y < gh && x >= 0 && x < gw ? rowOf[y * gw + x] : n;
+                }
+            }
+        }
+
+        return neighbors;
     }
 
     /// <summary>

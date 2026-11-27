@@ -109,6 +109,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   slices, overview first. References: transformers' AutoProcessor takes the torchvision image processor once torchvision is installed (its resize
   differs from Pillow's) — pass the PIL one (`minicpmv_reference.py`); llama-mtmd-cli turns `enable_thinking` on, so force it off in a template copy
   (`--chat-template "$(cat file)"`) to compare with the engine's default.
+  LFM3-VL (`lfm3vl`, #109): convolution layers read their 3×3 neighbours through the `conv_neighbors` input (patches stay in merge-window order).
+  Real-model references come from the release's own remote code (`lfm3vl_reference.py`): transformers 5.24's native `lfm3` drifts by ~0.1 logits
+  past the 256-row sliding window (llama.cpp and Sharplight match the release code), and HF `generate` applies generation_config.json's
+  repetition_penalty, so take plain greedy from argmax of forward passes. Tests rendering a chat template must pass the tokenizer's BOS string to
+  `ChatTemplate` (templates that write `bos_token` themselves, LFM3) as the serving path does; `""` silently drops it.
 - Sharplight.Video.Tests (BundledFfmpegTests) fails, by design, without the bundled FFmpeg libraries in
   `native/ffmpeg/out/<rid>/` (gitignored, so needed once per checkout). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`

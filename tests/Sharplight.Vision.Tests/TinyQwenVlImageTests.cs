@@ -26,7 +26,9 @@ namespace Sharplight.Vision.Tests;
 /// position buckets, the window-attention ViT merger and the 2×2 DownsampleMLP on an overview plus slices, the &lt;image&gt; / &lt;slice&gt; prompt with
 /// the image id, Qwen3.5 text model; -4x: without the ViT merger; mk_tiny_minicpmv.py, GGUF variants only). The tiny PaliGemma / PaliGemma 2
 /// checkpoints (SigLIP tower and linear projector, the images first and the whole prompt one bidirectional prefix; mk_tiny_paligemma.py
-/// paligemma-vl / paligemma2-vl, Hugging Face only) have their references from siglip_vl_reference.py with token_type_ids.
+/// paligemma-vl / paligemma2-vl, Hugging Face only) have their references from siglip_vl_reference.py with token_type_ids. The tiny LFM3-VL checkpoint
+/// (gated depthwise-convolution and grouped-query attention layers with q/k norms, the Qwen2-VL merger, the LFM3 hybrid language model;
+/// mk_tiny_siglip_vl.py lfm3_vl, GGUF variant only) has its reference from hf_image_reference.py (160×96).
 /// </summary>
 public class TinyQwenVlImageTests
 {
@@ -111,6 +113,8 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-minicpmv4_6", true)]
     [InlineData("tiny-random-minicpmv4_6-4x", false)]
     [InlineData("tiny-random-minicpmv4_6-4x", true)]
+    [InlineData("tiny-random-lfm3-vl", false)]
+    [InlineData("tiny-random-lfm3-vl", true)]
     public void Tiny_vl_gguf_mmproj_image_prompt_matches_transformers(string name, bool gpu)
     {
         string refPath = Path.Combine(Home, "models/hf", name, "reference_image.json");
