@@ -105,6 +105,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   f16 rounding, which InternViT amplifies to ~10 % in the embeddings. Text-only chat templates need the image token in the text (#136).
   Releases (#138): `InternVlReleaseTests` in `~/models/gguf/internvl/<model>/`; InternVL 2.5 has no -hf repo, so `internvl_hf_config.py` writes the
   config dir from the GGUFs; 6B-ViT releases get `--vision-only` references (the tower in float32 needs ~35 GB RAM, the text model doesn't fit).
+  InternLM2-text InternVL 2.5 (2B / 26B, #147): llama.cpp's converter fails on OpenGVLab's checkpoints, use
+  `convert_internlm2_internvl.py`; big GGUFs on the CPU need llama-mtmd-cli `--no-repack` (repacking copies Q4_K weights into anonymous memory).
   MiniCPM-V 4.6 (`minicpmv4_6`, #101): the ViT merger after one trunk layer halves the grid (symbol `P`, inputs `vit_merger_spans` /
   `merged_window_spans`; patches nested by 4×4 then 2×2 window); NaViT position buckets (`position_embedding.interpolation` `bucket`); llava-uhd
   slices, overview first. References: transformers' AutoProcessor takes the torchvision image processor once torchvision is installed (its resize
