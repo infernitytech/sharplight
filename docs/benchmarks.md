@@ -19177,6 +19177,6 @@ default. Small independent launches next to bandwidth-bound GEMMs of the same ba
 bench/BatchBench/bin/Release/net11.0/BatchBench ~/models/hf/Qwen3.8-27B-FP8 --provider vulkan|cuda --slots 16 --ctx 2048 \
   --modes greedy --sizes 16 --reps 20 --profile 16 --profile-mode greedy --profile-top 30
 # Alternated rounds (PROBE95 existed only in the temporary probe build: α = β's linear output)
-bench/results/s128/ab.sh ~/models/hf/Qwen3.8-27B-FP8 fp8 5 bench/results/s128/steps_fp8.txt
+bench/results/s128/ab.sh ~/models/hf/Qwen3.8-27B-FP8 fp8 6 bench/results/s128/steps_fp8.txt
 python3 bench/results/s128/summ.py bench/results/s128/steps_fp8.txt
 ```
