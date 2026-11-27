@@ -14,21 +14,33 @@ namespace Sharplight.Vision.Tests;
 /// template's <c>enable_thinking</c> forced off, as llama.cpp turns it on) and against transformers in float32 on the mmproj's own weights
 /// (minicpmv_reference.py <c>--mmproj</c>; reference-moon-*.json next to the GGUFs). llama.cpp, transformers and the engine give the same 64
 /// tokens. Skipped without the files (moon-448x448.png and moon-896x448.png next to the GGUFs in ~/models/gguf/MiniCPM-V-4.6; see
-/// docs/model-support.md section 7).
+/// docs/model-support.md section 7). MiniCPM-V 4.7 (openbmb/MiniCPM-V-4.7-1B-gguf: <c>minicpmv4_7</c>, the same tower; the overview and the slices on one
+/// canvas of M-RoPE positions) runs the same cases in ~/models/gguf/MiniCPM-V-4.7-1B: against transformers 5.24 (MiniCPMV4_7ForConditionalGeneration
+/// in float32 on the release's bf16 weights, which the bf16 mmproj holds exactly; the reference also writes the canvas positions of every prompt row,
+/// which the engine's prompt must equal; the 4x mmproj against transformers with downsample_mode 4x) and against llama-mtmd-cli (HEAD ed2153e, CPU;
+/// the GGUF's template has thinking hard-disabled) with the 16x mmproj. llama.cpp's canvas (<c>MTMD_POS_TYPE_CANVAS</c>) places the tiles like
+/// transformers but the separator tokens and the text after the image elsewhere (one position per tile and separator): with the 16x mmproj it
+/// still gives the transformers text on both images, with the 4x one it leaves it after 41 (448×448) and 5 (896×448) tokens, so 4x is only
+/// checked against transformers.
 /// </summary>
 public class MiniCpmVVisionTests
 {
-    private static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/gguf/MiniCPM-V-4.6");
+    private static string Dir(string version) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        version == "4.6" ? "models/gguf/MiniCPM-V-4.6" : "models/gguf/MiniCPM-V-4.7-1B");
 
     // llama-mtmd-cli's 64 tokens per image (F16 text model and f16 mmproj).
     private const string Single = "The image is of a newspaper front page titled \"The New York Times.\" The main headline reads \"MEN WALK ON MOON,\" with a sub-headline stating \"ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS, PLANT FLAG.\" Below the headlines, there's a large photograph showing what";
     private const string Tiled = "The image shows the front page of *The New York Times*, dated New York, Monday, July 21, 1969. The headline reads **\"MEN WALK ON MOON\"**, followed by the subheading **\"ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS, PL";
 
-    private static LlmModel Load(bool gpu)
+    // llama-mtmd-cli's 64 tokens of MiniCPM-V 4.7-1B per image (the f16 16x mmproj).
+    private const string Single47 = "This is a black-and-white photograph of the front page of *The New York Times* newspaper, dated “LATE CITY EDITION” (likely referring to a specific issue or distribution).\n\nThe headline dominates the top:  \n**“MEN WALK ON MOON”** — but wait, that’s not accurate.";
+    private const string Tiled47 = "This is a historical newspaper clipping from **The New York Times**, dated **Monday, July 31, 1961**. It’s a late-city edition (as noted in the top right), priced at 20 cents.\n\nThe headline dominates the front:\n> **MEN WALK ON MO";
+
+    private static LlmModel Load(string version, bool gpu, string mmprojFile = "mmproj-model-f16.gguf")
     {
-        string gguf = Path.Combine(Dir, "MiniCPM-V-4_6-F16.gguf");
-        string mmproj = Path.Combine(Dir, "mmproj-model-f16.gguf");
-        Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj), "MiniCPM-V 4.6 F16 GGUF or mmproj not available");
+        string gguf = Path.Combine(Dir(version), version == "4.6" ? "MiniCPM-V-4_6-F16.gguf" : "MiniCPM-V-4_7-1B-F16.gguf");
+        string mmproj = Path.Combine(Dir(version), mmprojFile);
+        Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj), $"MiniCPM-V {version} F16 GGUF or {mmprojFile} not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
         return LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
@@ -39,21 +51,34 @@ public class MiniCpmVVisionTests
 
     /// <summary>
     /// The image embeddings of every view, the prompt layout (the processor's expanded ids), the prompt's top logits and the 64-token greedy continuation
-    /// against transformers.
+    /// against transformers; for 4.7 also the prompt's canvas positions.
     /// </summary>
     [Theory]
-    [InlineData("448x448", false)]
-    [InlineData("448x448", true)]
-    [InlineData("896x448", false)]
-    [InlineData("896x448", true)]
-    [InlineData("700x448", false)]
-    [InlineData("700x448", true)]
-    public void MiniCpmV_4_6_f16_matches_transformers(string size, bool gpu)
+    [InlineData("4.6", "448x448", false)]
+    [InlineData("4.6", "448x448", true)]
+    [InlineData("4.6", "896x448", false)]
+    [InlineData("4.6", "896x448", true)]
+    [InlineData("4.6", "700x448", false)]
+    [InlineData("4.6", "700x448", true)]
+    [InlineData("4.7", "448x448", false)]
+    [InlineData("4.7", "448x448", true)]
+    [InlineData("4.7", "896x448", false)]
+    [InlineData("4.7", "896x448", true)]
+    [InlineData("4.7", "700x448", false)]
+    [InlineData("4.7", "700x448", true)]
+    [InlineData("4.7-4x", "448x448", false)]
+    [InlineData("4.7-4x", "448x448", true)]
+    [InlineData("4.7-4x", "896x448", false)]
+    [InlineData("4.7-4x", "896x448", true)]
+    public void MiniCpmV_f16_matches_transformers(string variant, string size, bool gpu)
     {
-        string png = Path.Combine(Dir, $"moon-{size}.png");
-        string refPath = Path.Combine(Dir, $"reference-moon-{size}.json");
+        // "4.7-4x": the 4x mmproj (no ViT merger) against transformers with downsample_mode 4x (minicpmv_reference.py --4x).
+        bool fourX = variant.EndsWith("-4x", StringComparison.Ordinal);
+        string version = fourX ? variant[..^3] : variant;
+        string png = Path.Combine(Dir(version), $"moon-{size}.png");
+        string refPath = Path.Combine(Dir(version), fourX ? $"reference-moon-4x-{size}.json" : $"reference-moon-{size}.json");
         Assert.SkipUnless(File.Exists(png) && File.Exists(refPath), $"moon-{size}.png or its reference not available");
-        using var model = Load(gpu);
+        using var model = Load(version, gpu, fourX ? "mmproj-model-f16-4x.gguf" : "mmproj-model-f16.gguf");
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var r = doc.RootElement;
         using var vision = model.CreateVisionEncoder();
@@ -62,7 +87,7 @@ public class MiniCpmVVisionTests
         var embeddings = vision.Encode(image);
         var expected = r.GetProperty("embeddings").EnumerateArray().Select(e => e.GetSingle()).ToArray();
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
-        Console.Error.WriteLine($"MiniCPM-V 4.6 f16 {size} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
+        Console.Error.WriteLine($"MiniCPM-V {variant} f16 {size} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         // Unresized views match to ~2e-5 on the CPU. A resized view differs from Pillow in a few rounding ties (one 8-bit step on ~0.1 % of the
         // values), which the SigLIP tower turns into ~2e-3 (transformers itself moves by 3e-3 on such pixels); the GPU's reduced-precision
         // accumulation adds ~3e-3 per view.
@@ -76,6 +101,17 @@ public class MiniCpmVVisionTests
         var hf = r.GetProperty("expanded_ids").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         int imagePad = model.Tokenizer.Encode(vision.Parameters.ImageToken, addSpecial: false, parseSpecial: true)[0];
         Assert.Equal(hf, prompt.Tokens.Select((t, i) => prompt.ImageIndex[i] >= 0 ? imagePad : t).ToArray());
+        if (r.TryGetProperty("positions", out var positions))
+        {
+            // transformers' canvas positions [T, H, W] per prompt row (MiniCPMV4_7Model.get_rope_index).
+            var axes = positions.EnumerateArray().Select(a => a.EnumerateArray().Select(e => e.GetInt32()).ToArray()).ToArray();
+            for (int a = 0; a < 3; a++)
+            {
+                Assert.Equal(axes[a], Enumerable.Range(0, prompt.Tokens.Length).Select(i => prompt.Positions[i * prompt.PositionAxes + a]).ToArray());
+            }
+
+            Assert.Equal(axes.Max(x => x.Max()) + 1, prompt.NextPosition);
+        }
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var logits = session.Process(prompt, [embeddings]);
         var topIds = r.GetProperty("top_ids").EnumerateArray().Select(e => e.GetInt32()).ToArray();
@@ -101,15 +137,19 @@ public class MiniCpmVVisionTests
     }
 
     [Theory]
-    [InlineData("moon-448x448.png", false)]
-    [InlineData("moon-448x448.png", true)]
-    [InlineData("moon-896x448.png", false)]
-    [InlineData("moon-896x448.png", true)]
-    public void MiniCpmV_4_6_describes_the_test_image_like_llama_cpp(string file, bool gpu)
+    [InlineData("4.6", "moon-448x448.png", false)]
+    [InlineData("4.6", "moon-448x448.png", true)]
+    [InlineData("4.6", "moon-896x448.png", false)]
+    [InlineData("4.6", "moon-896x448.png", true)]
+    [InlineData("4.7", "moon-448x448.png", false)]
+    [InlineData("4.7", "moon-448x448.png", true)]
+    [InlineData("4.7", "moon-896x448.png", false)]
+    [InlineData("4.7", "moon-896x448.png", true)]
+    public void MiniCpmV_describes_the_test_image_like_llama_cpp(string version, string file, bool gpu)
     {
-        string png = Path.Combine(Dir, file);
+        string png = Path.Combine(Dir(version), file);
         Assert.SkipUnless(File.Exists(png), $"{file} not available");
-        using var model = Load(gpu);
+        using var model = Load(version, gpu);
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         var pre = vision.Preprocess(image);
@@ -130,7 +170,7 @@ public class MiniCpmVVisionTests
         }
 
         string text = sb.ToString();
-        Console.Error.WriteLine($"MiniCPM-V 4.6 {file} ({(gpu ? "Vulkan" : "CPU")}): {text.ReplaceLineEndings(" ")}");
-        Assert.Equal(sliced ? Tiled : Single, text);
+        Console.Error.WriteLine($"MiniCPM-V {version} {file} ({(gpu ? "Vulkan" : "CPU")}): {text.ReplaceLineEndings(" ")}");
+        Assert.Equal(version == "4.6" ? (sliced ? Tiled : Single) : (sliced ? Tiled47 : Single47), text);
     }
 }

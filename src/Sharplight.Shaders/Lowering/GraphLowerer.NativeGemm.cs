@@ -130,10 +130,18 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Token rows of the hand-written FP8 GEMM's tile for a batch (64 or 128): the one with the fewest estimated block waves times
     /// block time on the GPU's SMs (one block per SM: both use the 99 KB of shared memory). The 128-row tiles of a single matrix on
-    /// tensor copies count their stream-K walk where it is faster (<see cref="NativeFp8StreamK"/>).
+    /// tensor copies count their stream-K walk where it is faster (<see cref="NativeFp8StreamK"/>). On tensor copies the two heights
+    /// are different kernels (128 rows <c>gemm_fp8_tma.cu</c>, 64 rows <c>gemm_fp8_native.cu</c>) that round differently, so a dual
+    /// gate / up pair takes the tile height of its separate GEMMs and stays bit-identical to them (#144: 266 / 300 rows of
+    /// [1024 → 8192] on 188 SMs had 128-row dual and 64-row single tiles; the estimates of the two heights are within 3 % there).
     /// </summary>
     private int NativeFp8TileRows(long rows, long n, long k, bool dual)
     {
+        if (dual && NativeFp8TensorCopies)
+        {
+            return NativeFp8TileRows(rows, n, k, dual: false);
+        }
+
         long sms = Math.Max(1, _opt.ComputeUnits);
         long columns = Grid.Div(n, dual ? NativeFp8Tile / 2 : NativeFp8Tile);
         double tallCost = DiagnosticSwitches.NativeFp8TallCost ?? (NativeFp8TensorCopies ? NativeFp8TmaTallBlockCost : NativeFp8TallBlockCost);

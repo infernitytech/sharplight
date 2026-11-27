@@ -32,7 +32,8 @@ namespace Sharplight.Import.Gguf;
 /// projector on the model's dynamic tiling, rows framed by <c>&lt;img&gt;</c> / <c>&lt;/img&gt;</c>) belongs to <c>decoder</c> (Qwen2 / Qwen3 / InternLM2 text models).
 /// <c>minicpmv4_6</c> (MiniCPM-V 4.6: SigLIP tower with NaViT position buckets, the window-attention ViT merger after layer
 /// <c>clip.vision.wa_layer_indexes</c>[0] unless the file is a "4x" one (<c>clip.vision.projector.scale_factor</c> 2), trunk post-norm and the 2×2
-/// DownsampleMLP, on llava-uhd slices with the &lt;image&gt; / &lt;slice&gt; prompt) belongs to <c>qwen3_5</c>. <c>inkling2v</c> (Inkling 2 Mini / Small:
+/// DownsampleMLP, on llava-uhd slices with the &lt;image&gt; / &lt;slice&gt; prompt) belongs to <c>qwen3_5</c>, as does <c>minicpmv4_7</c> (MiniCPM-V 4.7: the
+/// same tower, the overview and the slices on one canvas of M-RoPE positions). <c>inkling2v</c> (Inkling 2 Mini / Small:
 /// ViT with a class row, layer scales, a pre-norm of the trunk input and pairwise 2-D rotary embedding, the 2×2 merger MLP, padded unresized images)
 /// belongs to <c>block_residual_decoder</c>. <c>kimivl</c> (Kimi-VL), <c>kimik25</c> (Kimi K2.5) and <c>kimik31</c> (Kimi K3.1): MoonViT with a learned position
 /// grid and 2-D rotary embedding, the 2×2 merger MLP, navit resize with black padding; they belong to <c>latent_decoder</c> (deepseek2 / kimi-k31).
@@ -330,39 +331,12 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["position_embedding.interpolation"] = "bucket", ["tile.layout"] = "minicpmv", ["tile.min_tiles"] = 1, ["resize.pass_order"] = "pillow",
                 ["image_token"] = "<unk>", ["image_begin_token"] = "<image>", ["image_end_token"] = "</image>",
             }),
-        ["minicpmv4_6"] = new("qwen3_5", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultMerge: 4, MiniCpmVSlices: true,
-            Names: new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["v.post_ln.weight"] = "vision.post_norm.weight",
-                ["v.post_ln.bias"] = "vision.post_norm.bias",
-                ["mm.input_norm.weight"] = "vision.merger.merged_norm.weight",
-                ["mm.input_norm.bias"] = "vision.merger.merged_norm.bias",
-                ["mm.up.weight"] = "vision.merger.up.weight",
-                ["mm.up.bias"] = "vision.merger.up.bias",
-                ["mm.down.weight"] = "vision.merger.down.weight",
-                ["mm.down.bias"] = "vision.merger.down.bias",
-                ["v.vit_merger.ln1.weight"] = "vision.vit_merger.input_norm.weight",
-                ["v.vit_merger.ln1.bias"] = "vision.vit_merger.input_norm.bias",
-                ["v.vit_merger.attn_q.weight"] = "vision.vit_merger.attention.q.weight",
-                ["v.vit_merger.attn_q.bias"] = "vision.vit_merger.attention.q.bias",
-                ["v.vit_merger.attn_k.weight"] = "vision.vit_merger.attention.k.weight",
-                ["v.vit_merger.attn_k.bias"] = "vision.vit_merger.attention.k.bias",
-                ["v.vit_merger.attn_v.weight"] = "vision.vit_merger.attention.v.weight",
-                ["v.vit_merger.attn_v.bias"] = "vision.vit_merger.attention.v.bias",
-                ["v.vit_merger.attn_out.weight"] = "vision.vit_merger.attention.o.weight",
-                ["v.vit_merger.attn_out.bias"] = "vision.vit_merger.attention.o.bias",
-                ["v.vit_merger.ds_ln.weight"] = "vision.vit_merger.merged_norm.weight",
-                ["v.vit_merger.ds_ln.bias"] = "vision.vit_merger.merged_norm.bias",
-                ["v.vit_merger.ds_ffn_up.weight"] = "vision.vit_merger.up.weight",
-                ["v.vit_merger.ds_ffn_up.bias"] = "vision.vit_merger.up.bias",
-                ["v.vit_merger.ds_ffn_down.weight"] = "vision.vit_merger.down.weight",
-                ["v.vit_merger.ds_ffn_down.bias"] = "vision.vit_merger.down.bias",
-            },
-            Extra: new Dictionary<string, object>
-            {
-                ["position_embedding.interpolation"] = "bucket", ["tile.layout"] = "minicpmv", ["tile.min_tiles"] = 1, ["resize.pass_order"] = "pillow",
-                ["image_token"] = "<|image_pad|>", ["image_begin_token"] = "<image>", ["image_end_token"] = "</image>",
-            }),
+        ["minicpmv4_6"] = MiniCpmV(canvas: false),
+        // MiniCPM-V 4.7: the 4.6 tower; the overview and the slices share one canvas of M-RoPE positions (image_positions canvas). The text GGUF's
+        // rope.section_order zyxt is llama.cpp's slot order for that canvas (its time in slot z); the engine writes the positions per axis itself.
+        // v.tok_embd_sep holds the text model's embeddings of </image>, <slice>, </slice> and "\n", which llama.cpp's graph appends after the tiles;
+        // the engine writes those tokens into the prompt instead.
+        ["minicpmv4_7"] = MiniCpmV(canvas: true),
         // Llama 4 (Scout / Maverick): the unfold patch embedding (a linear map without bias, stored like a convolution kernel), the class row
         // v.class_embd appended after every tile's patches (its position row is the last of v.position_embd), the LayerNorm v.pre_ln over all rows,
         // pre-norm LayerNorm blocks with exact GELU and the pairwise 2-D rope (columns on the first half of the head, patches 1-based,
@@ -438,6 +412,44 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     };
 
     // Kimi-VL / K2.5: the trunk norm and the Qwen2-VL-style merger (LayerNorm per patch, up, down).
+    /// <summary>The MiniCPM-V 4.6 / 4.7 projector (<paramref name="canvas"/>: 4.7's canvas positions).</summary>
+    private static Projector MiniCpmV(bool canvas)
+        => new("qwen3_5", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultMerge: 4, MiniCpmVSlices: true,
+            Names: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["v.post_ln.weight"] = "vision.post_norm.weight",
+                ["v.post_ln.bias"] = "vision.post_norm.bias",
+                ["mm.input_norm.weight"] = "vision.merger.merged_norm.weight",
+                ["mm.input_norm.bias"] = "vision.merger.merged_norm.bias",
+                ["mm.up.weight"] = "vision.merger.up.weight",
+                ["mm.up.bias"] = "vision.merger.up.bias",
+                ["mm.down.weight"] = "vision.merger.down.weight",
+                ["mm.down.bias"] = "vision.merger.down.bias",
+                ["v.vit_merger.ln1.weight"] = "vision.vit_merger.input_norm.weight",
+                ["v.vit_merger.ln1.bias"] = "vision.vit_merger.input_norm.bias",
+                ["v.vit_merger.attn_q.weight"] = "vision.vit_merger.attention.q.weight",
+                ["v.vit_merger.attn_q.bias"] = "vision.vit_merger.attention.q.bias",
+                ["v.vit_merger.attn_k.weight"] = "vision.vit_merger.attention.k.weight",
+                ["v.vit_merger.attn_k.bias"] = "vision.vit_merger.attention.k.bias",
+                ["v.vit_merger.attn_v.weight"] = "vision.vit_merger.attention.v.weight",
+                ["v.vit_merger.attn_v.bias"] = "vision.vit_merger.attention.v.bias",
+                ["v.vit_merger.attn_out.weight"] = "vision.vit_merger.attention.o.weight",
+                ["v.vit_merger.attn_out.bias"] = "vision.vit_merger.attention.o.bias",
+                ["v.vit_merger.ds_ln.weight"] = "vision.vit_merger.merged_norm.weight",
+                ["v.vit_merger.ds_ln.bias"] = "vision.vit_merger.merged_norm.bias",
+                ["v.vit_merger.ds_ffn_up.weight"] = "vision.vit_merger.up.weight",
+                ["v.vit_merger.ds_ffn_up.bias"] = "vision.vit_merger.up.bias",
+                ["v.vit_merger.ds_ffn_down.weight"] = "vision.vit_merger.down.weight",
+                ["v.vit_merger.ds_ffn_down.bias"] = "vision.vit_merger.down.bias",
+                ["v.tok_embd_sep"] = UnusedWeight,
+            },
+            Extra: new Dictionary<string, object>
+            {
+                ["position_embedding.interpolation"] = "bucket", ["tile.layout"] = "minicpmv", ["tile.min_tiles"] = 1, ["resize.pass_order"] = "pillow",
+                ["image_token"] = "<|image_pad|>", ["image_begin_token"] = "<image>", ["image_end_token"] = "</image>",
+                ["image_positions"] = canvas ? "canvas" : "mrope",
+            });
+
     private static Dictionary<string, string> KimiNames() => new(StringComparer.Ordinal)
     {
         ["v.post_ln.weight"] = "vision.post_norm.weight",

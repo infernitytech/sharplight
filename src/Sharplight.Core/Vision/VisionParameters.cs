@@ -120,7 +120,8 @@ namespace Sharplight.Vision;
 /// later layers run on the merged rows (symbol <see cref="VitMergedSymbol"/>) and the final merger merges the remaining (m/2)×(m/2) windows
 /// (<c>spatial_merge_size</c> m counts both merges). Prompt: <c>&lt;image_id&gt;i&lt;/image_id&gt;</c> (the image's ordinal in the prompt),
 /// <c>image_begin_token</c>, the overview's rows, <c>image_end_token</c>, then per slice <c>&lt;slice&gt;</c> its rows <c>&lt;/slice&gt;</c> with a
-/// newline between slice rows; every row takes the next position like text. The older MiniCPM-V releases (2.5, 2.6, 4.0, 4.5, MiniCPM-o) slice the same way
+/// newline between slice rows; every row takes the next position like text (MiniCPM-V 4.6) or, with <c>image_positions</c> <c>canvas</c> (MiniCPM-V
+/// 4.7), a position on the image's canvas. The older MiniCPM-V releases (2.5, 2.6, 4.0, 4.5, MiniCPM-o) slice the same way
 /// with <c>spatial_merge_size</c> 1 and end in a perceiver resampler (<c>resampler.queries</c> Q > 0, see <see cref="ResamplerQueries"/>): every view
 /// becomes Q rows. <c>tile.image_id</c> (bool, default true) writes the image id; <c>tile.slice_frame</c> <c>image</c> (MiniCPM-Llama3-V 2.5) frames
 /// all slices by one <c>&lt;slice&gt;</c> … <c>&lt;/slice&gt;</c> and every slice by <c>image_begin_token</c> / <c>image_end_token</c> instead;</item>
@@ -261,6 +262,8 @@ public sealed record VisionParameters
     public const string SequentialImagePositions = "sequential";
     /// <summary>CogVLM's grouped image positions (see <see cref="ImagePositions"/>).</summary>
     public const string GroupedImagePositions = "grouped";
+    /// <summary>MiniCPM-V 4.7's canvas positions (see <see cref="ImagePositions"/>; <see cref="MiniCpmVTileLayout"/> only).</summary>
+    public const string CanvasImagePositions = "canvas";
     /// <summary>The √hidden-scaled mean of a pooled merge unit (Gemma 4), the default <see cref="PoolScale"/>.</summary>
     public const string SqrtHiddenPoolScale = "sqrt_hidden";
     /// <summary>The plain mean of a pooled merge unit (Gemma 3), see <see cref="PoolScale"/>.</summary>
@@ -452,8 +455,9 @@ public sealed record VisionParameters
     /// <summary>Whether learned begin and end rows frame the image's output (HunyuanVL).</summary>
     public bool ImageBoundary { get; init; }
     /// <summary>
-    /// How the language model positions an image's rows: <see cref="MropeImagePositions"/>, <see cref="SequentialImagePositions"/> or
-    /// <see cref="GroupedImagePositions"/>.
+    /// How the language model positions an image's rows: <see cref="MropeImagePositions"/>, <see cref="SequentialImagePositions"/>,
+    /// <see cref="GroupedImagePositions"/> or <see cref="CanvasImagePositions"/> (MiniCPM-V 4.7, with <see cref="MiniCpmVTileLayout"/>: the overview and
+    /// the slices of an image share one canvas of M-RoPE positions, see <see cref="Architectures.Qwen35Multimodal"/>).
     /// </summary>
     public string ImagePositions { get; init; } = MropeImagePositions;
     /// <summary>Which image rows use the language model's media weight set: <see cref="AllMediaWeightRows"/> or <see cref="AllButLastMediaWeightRows"/>.</summary>
@@ -955,10 +959,12 @@ public sealed record VisionParameters
             throw new InvalidDataException($"vision: norm.type '{NormType}' / merger.norm.type '{MergerNormType}' is not supported (layer, rms).");
         }
 
-        if (ImagePositions is not (MropeImagePositions or SequentialImagePositions or GroupedImagePositions))
+        if (ImagePositions is not (MropeImagePositions or SequentialImagePositions or GroupedImagePositions or CanvasImagePositions)
+            || (ImagePositions == CanvasImagePositions && TileLayout != MiniCpmVTileLayout))
         {
             throw new InvalidDataException(
-                $"vision: image_positions '{ImagePositions}' is not supported ({MropeImagePositions}, {SequentialImagePositions}, {GroupedImagePositions}).");
+                $"vision: image_positions '{ImagePositions}' is not supported ({MropeImagePositions}, {SequentialImagePositions}, {GroupedImagePositions}, "
+                + $"{CanvasImagePositions} with tile.layout '{MiniCpmVTileLayout}').");
         }
 
         if (MediaWeightRows is not (AllMediaWeightRows or AllButLastMediaWeightRows))

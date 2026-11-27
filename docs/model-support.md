@@ -559,12 +559,12 @@ Recommended order: Wave 1a first (it is also what Qwen3.6-35B-A3B needs), then `
 
 ## 7. Multimodal projectors (mmproj)
 
-llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 21: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below), `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below). The remaining SigLIP / LLaVA-like towers are #109 (lfm3vl) and #140 (minicpmv4_7); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
+llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 23: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `minicpmv4_7` (#140, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below). The remaining SigLIP / LLaVA-like tower is #109 (lfm3vl); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
 
 | Family | llama.cpp projector files | Used by | Status |
 |---|---|---|---|
 | Qwen vision | qwen2vl, qwen3vl (DeepStack), qwen3.5 merger (`qwen3vl_merger`) | Qwen2-VL/2.5-VL, Qwen3-VL(-MoE), Qwen3.5/3.6/3.8 | supported: qwen3_5, Qwen3-VL (DeepStack), Qwen2-VL (`qwen2vl_merger`) and Qwen2.5-VL (`qwen2.5vl_merger`, windowed attention) |
-| SigLIP / LLaVA-like | siglip, llava, internvl, minicpmv, mobilenetv5 (Gemma 3n), gemma4v/uv, kimivl, kimik25, lfm3vl, step3vl, magevl, mimovl, youtuvl, ling3vl, exaone4_5, nemotron-v2-vl, granite4-vision | Gemma 3/4, SmolVLM, InternVL, MiniCPM-V, GLM-4.xV, Kimi-VL, LFM2-VL, Step3-VL | missing (ViT tower graph exists in VisionTowerGraph; per-family resamplers/mergers and preprocessing missing; **done**: paddleocr (SigLIP tower + mlp_AR projector), glm4v (patch norm, bicubic position grid, convolution merger, GLM projector), gemma3, idefics3, lfm2 (the siglip.cpp LFM2 branch), lfm3vl (#109), internvl (#100), minicpmv4_6 (#101) and kimivl / kimik25 / kimik31 (#131) on the shared tower graph) |
+| SigLIP / LLaVA-like | siglip, llava, internvl, minicpmv, mobilenetv5 (Gemma 3n), gemma4v/uv, kimivl, kimik25, lfm3vl, step3vl, magevl, mimovl, youtuvl, ling3vl, exaone4_5, nemotron-v2-vl, granite4-vision | Gemma 3/4, SmolVLM, InternVL, MiniCPM-V, GLM-4.xV, Kimi-VL, LFM2-VL, Step3-VL | missing (ViT tower graph exists in VisionTowerGraph; per-family resamplers/mergers and preprocessing missing; **done**: paddleocr (SigLIP tower + mlp_AR projector), glm4v (patch norm, bicubic position grid, convolution merger, GLM projector), gemma3, idefics3, lfm2 (the siglip.cpp LFM2 branch), lfm3vl (#109), internvl (#100), minicpmv4_6 (#101), minicpmv4_7 (#140) and kimivl / kimik25 / kimik31 (#131) on the shared tower graph) |
 | Pixtral | pixtral | Mistral-3 / Ministral-3 / Pixtral | supported (#87): Ministral 3 / Mistral Small 3.x with the patch merger; Pixtral-12B (no merger) maps but is not verified |
 | Llama 4 | llama4 | Llama 4 | supported (#130): the tower verified against transformers on Scout's mmproj; end to end with the text model not run |
 | OCR / document | deepseekocr(2), paddleocr, dotsocr, dots3note, hunyuanvl, cogvlm | DeepSeek-OCR, PaddleOCR-VL, dots.ocr, HunyuanOCR, CogVLM | missing |
@@ -849,8 +849,30 @@ llama-mtmd-cli (HEAD a07831a) and to transformers in float32 on the mmproj's wei
 CPU for views without a resize, ~2e-3 for resized ones (Pillow rounding ties: one 8-bit step on ~0.1 % of the values) and up to 9e-3 on the GPU.
 Use the PIL image processor for references: with torchvision installed, transformers' AutoProcessor picks the torchvision one, whose resize
 differs. The template turns thinking off by default (an empty `<think>` block); llama-mtmd-cli sets `enable_thinking` true, so the llama.cpp
-references ran with a copy of the template that forces it off (`--chat-template "$(cat file)"`). Not done: MiniCPM-V 4.7 (canvas positions, #140),
-the Hugging Face import (#142). The perceiver-resampler releases are the next paragraph (#141).
+references ran with a copy of the template that forces it off (`--chat-template "$(cat file)"`). Not done: the Hugging Face import (#142); MiniCPM-V 4.7 (#140) and
+the perceiver-resampler releases (#141) are the next paragraphs.
+
+**minicpmv4_7 (#140, 2026-11-27).** MiniCPM-V 4.7 (openbmb/MiniCPM-V-4.7-1B-gguf; `clip.projector_type` `minicpmv4_7`, the QWEN35 text model, canonical
+`qwen3_5`) has the 4.6 tower, slicing and prompt; only the language-model positions differ (`image_positions` `canvas`,
+`MiniCpmVCanvasPositions`, transformers' `MiniCPMV4_7Model.get_rope_index`): each image has the origin o = the position its `<image>` would take
+as text and a canvas of the slice grid's size in output rows (the overview's own grid without slices); every row of the image has time o, the
+overview is stretched over the canvas (row r at o + round(linspace(0, canvas − 1, h))[r], computed in float32 as torch does — it differs from the
+exact value for some sizes — ties to even), each slice fills its cell, `<image>` sits at (o, o − 1, o − 1), `</image>` at the far corner,
+`<slice>` / `</slice>` at their slice's first / last cell, the newline between slice rows just right of its row; other markers of the frame,
+including a newline right after the image (the chat template joins list content with "\n"), stay at (o, o, o); the text after the image continues
+at o + max(canvas height, width) + 1. The text GGUF's `rope.section_order` `zyxt` is llama.cpp's slot order for that canvas (time in slot z,
+slot t keeps the KV-cache position); the engine writes each section's positions itself, so the importer only accepts it (and tyxz).
+`v.tok_embd_sep` (the text embeddings of `</image>`, `<slice>`, `</slice>`, "\n", which llama.cpp's graph appends after the tiles; identical to
+the text model's rows) is dropped: the engine keeps those tokens in the prompt. The release's `mmproj-model-f16.gguf` holds BF16 weights (the
+release's own), so transformers on the safetensors is the exact reference. llama.cpp (HEAD ed2153e) lays the same chunk out with one position per
+tile and per separator (`MTMD_POS_TYPE_CANVAS`): the tiles get transformers' positions, the separators and the following text do not. Verified:
+tiny-random-minicpmv4_7 and -4x (`mk_tiny_minicpmv.py --v47`; references `siglip_vl_reference.py`, which also writes transformers' positions;
+GGUFs from llama.cpp HEAD's converter with `--no-mtp`) vs transformers (`Tiny_vl_gguf_mmproj_image_prompt_matches_transformers`: embeddings 1e-6,
+the processor's prompt, every row's positions, logits, greedy; CPU and Vulkan) and MiniCPM-V 4.7-1B (F16 + mmproj; `MiniCpmVVisionTests`): the
+positions of the whole prompt and 64 greedy tokens identical to transformers 5.24 in float32 (`minicpmv_reference.py`, `--4x` for the 4x mmproj)
+for the moon image at 448×448, 896×448 and 700×448 (16x) and 448×448, 896×448 (4x), CPU and Vulkan; with the 16x mmproj the text also equals
+llama-mtmd-cli's on 448×448 and 896×448 (the GGUF's template has thinking hard-disabled, so no template copy is needed), with the 4x mmproj
+llama.cpp leaves the transformers text after 41 and 5 tokens. Not checked: MiniCPM-V 4.7 35B-A3B (QWEN35MOE).
 
 **MiniCPM-V perceiver resampler (#141, 2026-11-27).** The older MiniCPM-V releases (llama.cpp's legacy converter
 `minicpmv-convert-image-encoder-to-gguf.py`, `clip.projector_type` `resampler`, `clip.minicpmv_version` 2 = MiniCPM-Llama3-V 2.5, 3 = 2.6, 4 =

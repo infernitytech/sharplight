@@ -735,6 +735,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             EmbeddingIndex = [.. patched.SelectMany(v => v.EmbeddingIndex)], EmbeddingWeight = [.. patched.SelectMany(v => v.EmbeddingWeight)],
             WindowSpans = spans, TrunkOrder = trunkOrder, PatchRows = patchRows, TileColumns = columns, TileRows = rows,
             VitMergerSpans = vitSpans, MergedWindowSpans = mergedSpans, ResamplerQueries = queries, ResamplerSpans = resamplerSpans,
+            ViewGrids = [.. views.SelectMany(v => new[] { v.Height / (p.PatchSize * p.SpatialMergeSize), v.Width / (p.PatchSize * p.SpatialMergeSize) })],
         };
     }
 

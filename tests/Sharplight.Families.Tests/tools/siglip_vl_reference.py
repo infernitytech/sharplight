@@ -26,7 +26,9 @@ the tower, bypassing resizing and normalization, so that only the tower, the pro
   prompt replaces the chat template's <IMG_CONTEXT> with <img>, one <IMG_CONTEXT> per image row and </img> (InternVLProcessor).
 - minicpmv4_6: a 96×64 overview (the negated pattern) first, then a 2×1 grid of 64×96 slices cut from a 128×96 image, NaViT-packed with their
   patch grids as target_sizes; the prompt is MiniCPMV4_6Processor's (<image_id>0</image_id>, the overview's rows framed by <image> / </image>,
-  each slice's by <slice> / </slice>, a newline between slice rows).
+  each slice's by <slice> / </slice>, a newline between slice rows). minicpmv4_7 (the tiny MiniCPM-V 4.7 of mk_tiny_minicpmv.py --v47): the same
+  views and prompt, mm_token_type_ids marking the image rows, so the model lays them out on its canvas of M-RoPE positions; "positions" holds
+  those positions ([T, H, W] per prompt row, MiniCPMV4_7Model.get_rope_index).
 - mistral3: one 64×48 image (an 8×6 patch grid, 4×3 merged tokens); the prompt is the processor's ([IMG] per merged token, [IMG_BREAK]
   after every row but the last, [IMG_END]). llama.cpp's mmproj appends the [IMG_BREAK] embedding in the tower, so the reference embeddings
   hold those rows too (the text model's [IMG_BREAK] embedding) and "expanded_ids" writes them as [IMG].
@@ -221,7 +223,7 @@ with torch.no_grad():
                                             add_special_tokens=False).input_ids])
         kwargs = dict(pixel_values=pixel_values)
         result.update(width=columns * tile, height=rows * tile, tile_columns=columns, tile_rows=rows, expanded_ids=input_ids[0].tolist())
-    elif config.model_type == "minicpmv4_6":
+    elif config.model_type in ("minicpmv4_6", "minicpmv4_7"):
         ps = config.vision_config.patch_size
         divisor = 4 if config.downsample_mode == "4x" else 16
         ow, oh = 96, 64
@@ -241,6 +243,9 @@ with torch.no_grad():
             "".join("<slice>" + "<|image_pad|>" * counts[1 + r * columns + c] + "</slice>" for c in range(columns)) for r in range(rows))
         input_ids = torch.tensor([tokenizer(text.replace("<|image_pad|>", image), add_special_tokens=False).input_ids])
         kwargs = dict(pixel_values=pixel_values, target_sizes=target_sizes)
+        if config.model_type == "minicpmv4_7":
+            kwargs["mm_token_type_ids"] = (input_ids == config.image_token_id).int()
+            result["positions"] = model.model.get_rope_index(input_ids, kwargs["mm_token_type_ids"], target_sizes)[0][:, 0].tolist()
         result.update(width=columns * sw, height=rows * sh, tile_columns=columns, tile_rows=rows, overview_width=ow, overview_height=oh,
                       expanded_ids=input_ids[0].tolist())
     else:
