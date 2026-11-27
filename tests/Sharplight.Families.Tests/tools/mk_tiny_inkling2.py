@@ -14,20 +14,28 @@ reference_logits.json):
                          route scale 2.5) and softcapped SwiGLU (caps 1.5 and 2), the loop over layers 2-5 run 3 times with message gates,
                          final logit softcap 10 and the unpadded vocabulary of 1000 tokens.
 
-The reference is transformers 5.24's Inkling2LoopForCausalLM (eager attention, float32) loaded from the saved checkpoint through transformers'
-conversion mapping (it agrees with the model it was saved from up to float rounding).
+  tiny-random-inkling2-small   (variant small) Inkling-2-Small (transformers' inkling2, model_type inkling2): the same blocks without the
+                         loop (8 layer passes).
 
-    python mk_tiny_inkling2.py <models/hf directory> [seed]
+The reference is transformers 5.24's Inkling2LoopForCausalLM (Inkling2ForCausalLM for small; eager attention, float32) loaded from the saved
+checkpoint through transformers' conversion mapping (it agrees with the model it was saved from up to float rounding).
+
+    python mk_tiny_inkling2.py <models/hf directory> [seed] [loop|small]
 """
 import json, os, shutil, sys
 import torch
 from transformers import AutoTokenizer
+from transformers.models.inkling2.configuration_inkling2 import Inkling2TextConfig
+from transformers.models.inkling2.modeling_inkling2 import Inkling2ForCausalLM
 from transformers.models.inkling2_loop.configuration_inkling2_loop import Inkling2LoopTextConfig
 from transformers.models.inkling2_loop.modeling_inkling2_loop import Inkling2LoopForCausalLM
 
 root = os.path.expanduser(sys.argv[1])
-SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 8   # the seed with the largest greedy margin among 1-8
-out = os.path.join(root, "tiny-random-inkling2")
+VARIANT = sys.argv[3] if len(sys.argv) > 3 else "loop"
+SMALL = VARIANT == "small"
+# The seeds with the largest greedy margin among 1-8.
+SEED = int(sys.argv[2]) if len(sys.argv) > 2 else (3 if SMALL else 8)
+out = os.path.join(root, "tiny-random-inkling2-small" if SMALL else "tiny-random-inkling2")
 tokenizer_dir = os.path.join(root, "tiny-random-GPTNeoXForCausalLM")
 PROMPT = "The capital of France is a city that, in the year 1900 and beyond, was known for many things such as art"
 NEW_TOKENS = 24
@@ -46,12 +54,17 @@ text = dict(
     bos_token_id=0, eos_token_id=0,
     loop_config=dict(core_start=2, core_end=6, num_passes=3, gate_rank=8, is_varloop=False),
 )
+if SMALL:
+    del text["loop_config"]
+    text["model_type"] = "inkling2_text"
+TextConfig, CausalLM = (Inkling2TextConfig, Inkling2ForCausalLM) if SMALL else (Inkling2LoopTextConfig, Inkling2LoopForCausalLM)
 
-config = Inkling2LoopTextConfig(**{k: v for k, v in text.items() if k != "model_type"})
+config = TextConfig(**{k: v for k, v in text.items() if k != "model_type"})
 config._attn_implementation = "eager"
-assert (config.loop_layer_index_start, config.loop_layer_index_end, config.loop_num_passes) == (2, 6, 3)
+if not SMALL:
+    assert (config.loop_layer_index_start, config.loop_layer_index_end, config.loop_num_passes) == (2, 6, 3)
 torch.manual_seed(SEED)
-model = Inkling2LoopForCausalLM(config).eval()
+model = CausalLM(config).eval()
 with torch.no_grad():
     for n, p in model.named_parameters():
         if n.endswith("norm.weight") or n.endswith(".scale"):
@@ -72,7 +85,7 @@ with torch.no_grad():
             p.copy_(0.2 * torch.randn_like(p))
     for layer in model.model.layers:
         layer.mlp.gate.e_score_correction_bias.copy_(0.1 * torch.randn_like(layer.mlp.gate.e_score_correction_bias))
-    # Damped so that the 20 layer passes do not amplify rounding chaotically (batched decoding rounds differently from single sequences).
+    # Damped so that the layer passes (20 with the loop) do not amplify rounding chaotically (batched decoding rounds differently from single sequences).
     for n, p in model.named_parameters():
         if not (n.endswith("norm.weight") or n.endswith(".scale")):
             p.mul_(0.6)
@@ -82,7 +95,8 @@ model.save_pretrained(out)
 for f in ["tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"]:
     shutil.copy(os.path.join(tokenizer_dir, f), out)
 # The vision tower is not part of the tiny model; its config only has to agree with the text width.
-published = dict(architectures=["Inkling2LoopForConditionalGeneration"], model_type="inkling2_loop", eos_token_id=0, text_config=text,
+published = dict(architectures=["Inkling2ForConditionalGeneration" if SMALL else "Inkling2LoopForConditionalGeneration"],
+                 model_type="inkling2" if SMALL else "inkling2_loop", eos_token_id=0, text_config=text,
                  vision_config=dict(model_type="inkling2_vision", text_hidden_size=64), torch_dtype="float32")
 json.dump(published, open(os.path.join(out, "config.json"), "w"), indent=2)
 for f in ["generation_config.json"]:
@@ -91,7 +105,7 @@ for f in ["generation_config.json"]:
 
 tokenizer = AutoTokenizer.from_pretrained(out)
 prompt_ids = tokenizer(PROMPT, return_tensors="pt").input_ids
-check = Inkling2LoopForCausalLM.from_pretrained(out, config=config, dtype=torch.float32).eval()
+check = CausalLM.from_pretrained(out, config=config, dtype=torch.float32).eval()
 with torch.no_grad():
     # Equal up to float rounding (the reloaded weights are laid out differently); the reference is the reloaded model.
     assert torch.allclose(check(input_ids=prompt_ids).logits, model(input_ids=prompt_ids).logits, atol=1e-2)

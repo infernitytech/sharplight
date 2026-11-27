@@ -13,7 +13,8 @@ namespace Sharplight.Families.Tests;
 /// Inkling (<see cref="InklingFamilyCases"/>) behind the continuous-batching engine: greedy output of prompts
 /// of different lengths decoded together, prefilled in small chunks, is token-identical to decoding each prompt alone (the prompts run past
 /// the sliding window, the relative-bias extent and the temperature floor, and the short-convolution states follow each sequence). Inkling 2
-/// (tiny-random-inkling2) adds per-token sinks, the per-token convolution windows and the loop's per-pass caches and windows.
+/// (tiny-random-inkling2, HF and GGUF) adds per-token sinks, the per-token convolution windows and the loop's per-pass caches and windows;
+/// Inkling-2-Small (tiny-random-inkling2-small) the same blocks without the loop.
 /// </summary>
 public class InklingFamilyServingTests
 {
@@ -28,6 +29,9 @@ public class InklingFamilyServingTests
             "hf/tiny-random-inkling",
             "gguf/tiny-random-inkling-f32.gguf",
             "hf/tiny-random-inkling2",
+            "gguf/tiny-random-inkling2-f32.gguf",
+            "hf/tiny-random-inkling2-small",
+            "gguf/tiny-random-inkling2-small-f32.gguf",
         ];
         foreach (string model in models)
         {
@@ -62,18 +66,32 @@ public class InklingFamilyServingTests
         }
     }
 
-    /// <summary>The header-only check accepts the tiny Inkling 2 checkpoint (release layout) that the importer loads.</summary>
-    [Fact]
-    public void Inkling2_HeaderOnlyCheck_AgreesWithTheImport()
+    /// <summary>The header-only checks accept the tiny Inkling 2 checkpoints (release layout, Mini and Small) and their GGUFs that the importers load.</summary>
+    [Theory]
+    [InlineData("tiny-random-inkling2")]
+    [InlineData("tiny-random-inkling2-small")]
+    public void Inkling2_HeaderOnlyCheck_AgreesWithTheImport(string name)
     {
-        string hf = Path.Combine(Models, "hf/tiny-random-inkling2");
-        Assert.SkipUnless(Directory.Exists(hf), "tiny Inkling 2 checkpoint not present");
+        string hf = Path.Combine(Models, "hf", name);
+        string gguf = Path.Combine(Models, "gguf", name + "-f32.gguf");
+        Assert.SkipUnless(Directory.Exists(hf) && File.Exists(gguf), "tiny Inkling 2 checkpoints not present");
         string config = File.ReadAllText(Path.Combine(hf, "config.json"));
         Assert.Equal(SupportLevel.Supported, HfSupport.GetArchitectureSupport(HfSupport.GetModelType(config)));
         Assert.Empty(HfSupport.Validate(config));
-        using var device = OpenDevice(vulkan: false);
-        using var model = LlmModel.Load(TestHost.Loader, hf, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64 });
-        Assert.Equal(1024, model.Tokenizer.VocabSize);
+
+        var header = File.ReadAllBytes(gguf);
+        var check = GgufSupport.Validate(GgufHeaderProbe.ReadMetadata(header), GgufHeaderProbe.ReadTensorTable(header)!);
+        Assert.True(check.IsAccepted, string.Join(" ", check.Problems));
+
+        // The GGUF's tokenizer has the unpadded vocabulary (llama.cpp requires it); the checkpoint's tokenizer.json has 1024 entries.
+        int[] vocabularies = [1024, 1000];
+        string[] paths = [hf, gguf];
+        for (int i = 0; i < paths.Length; i++)
+        {
+            using var device = OpenDevice(vulkan: false);
+            using var model = LlmModel.Load(TestHost.Loader, paths[i], new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64 });
+            Assert.Equal(vocabularies[i], model.Tokenizer.VocabSize);
+        }
     }
 
     /// <summary>Inkling 2 stored as an <c>.slm</c> package (converted once) gives the checkpoint's prompt logits bit for bit.</summary>

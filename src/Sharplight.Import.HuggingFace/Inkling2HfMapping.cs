@@ -6,13 +6,14 @@ using Sharplight.Tensors;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Hugging Face <c>inkling2_loop</c> (Thinking Machines Inkling 2 Mini; transformers 5.24 <c>Inkling2LoopForConditionalGeneration</c>, the text
-/// decoder of the published checkpoint layout <c>model.llm.*</c>) → canonical <c>block_residual_decoder</c> (documented on
+/// Hugging Face <c>inkling2_loop</c> (Thinking Machines Inkling 2 Mini; transformers 5.24 <c>Inkling2LoopForConditionalGeneration</c>) and
+/// <c>inkling2</c> (Inkling-2-Small, <c>Inkling2ForConditionalGeneration</c>, the same blocks without the loop), the text decoder of the
+/// published checkpoint layout <c>model.llm.*</c>, → canonical <c>block_residual_decoder</c> (documented on
 /// <c>BlockResidualDecoderAdapter</c>): block attention residuals over normalized rows, rope-less attention with per-token sinks, an output gate,
 /// L2-clipped queries, keys and relative states, value RMS norms, the query-conditioned relative position bias, the log-floor scaling on the
 /// full layers, static short convolutions of the sliding layers' keys and values and per-token ones of the full layers', residual convolutions
 /// of the attention and MLP outputs, sigmoid-routed experts with a soft-capped SwiGLU, a core of layers run several times that exchange
-/// messages between passes, the embedding norm, a final logit soft cap and the unpadded vocabulary.
+/// messages between passes (<c>inkling2_loop</c> only), the embedding norm, a final logit soft cap and the unpadded vocabulary.
 /// </summary>
 /// <remarks>
 /// The expert gate/up projections (<c>w13</c>) interleave gate and up rows; they become separate gate and up weights (zero-copy row views). The
@@ -29,7 +30,7 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
     public string Architecture => "block_residual_decoder";
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> ModelTypes { get; } = ["inkling2_loop", "inkling2_loop_text"];
+    public IReadOnlyList<string> ModelTypes { get; } = ["inkling2_loop", "inkling2_loop_text", "inkling2", "inkling2_text"];
 
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig c)
@@ -168,7 +169,7 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
             }
         }
 
-        collector.ThrowIfUnmapped("inkling2_loop");
+        collector.ThrowIfUnmapped("inkling2");
         return collector.Weights;
     }
 

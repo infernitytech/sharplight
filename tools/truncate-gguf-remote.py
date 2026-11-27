@@ -1,12 +1,17 @@
 """Cut a split GGUF on the Hugging Face Hub to its first N blocks, fetching only the header and the kept tensors' byte ranges.
 
     python -I tools/truncate-gguf-remote.py <repo | local dir> <revision> <first shard path in the repo> <out.gguf> <layers> [--widen-narrow-iq1]
+        [--select-layers A-B,C,...] [--experts E]
 
 The global tensors (embedding, output norm, head, ...) and blocks 0..N-1 are kept with their stored bytes, every metadata key of the first
 shard is kept except the split keys, per-layer arrays of the architecture (at least as long as block_count) keep their first N entries, and block_count becomes N (nextn_predict_layers 0: multi-token-prediction layers are dropped).
 --widen-narrow-iq1 rewrites the narrow IQ1 types of unsloth's llama.cpp fork (ggml ids 64-66, Kimi-K3's UD-TQ*/UD-Q1_0 files) as IQ1_S
 blocks with the same values (the codebook tables of src/Sharplight.Import.Gguf/GgmlNarrowIq1Grids.cs), so that llama.cpp releases without
-those types read the file. The shards of a split are named <prefix>-0000k-of-0000n.gguf. HF_TOKEN is used when set.
+those types read the file. --select-layers keeps the listed blocks instead (ranges inclusive, in order; <layers> is then ignored) and
+renumbers them 0..N-1, per-layer arrays keep the selected entries. --experts keeps experts 0..E-1: every expert tensor whose outermost dimension
+is the expert count (the expert banks, their per-expert .scale, the router ffn_gate_inp and exp_probs_b) keeps that prefix of its bytes,
+and expert_count becomes E (expert_used_count at most E). The shards of a split are named <prefix>-0000k-of-0000n.gguf. HF_TOKEN is used
+when set.
 """
 import os
 import re
@@ -15,9 +20,23 @@ import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-args = [a for a in sys.argv[1:] if not a.startswith("--")]
+def option(name):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
+
+
+valued = {i + 1 for i, a in enumerate(sys.argv) if a in ("--select-layers", "--experts")}
+args = [a for i, a in enumerate(sys.argv) if i > 0 and i not in valued and not a.startswith("--")]
 widen = "--widen-narrow-iq1" in sys.argv
 repo, revision, first, out, layers = args[0], args[1], args[2], args[3], int(args[4])
+selected = None
+if option("--select-layers"):
+    selected = []
+    for part in option("--select-layers").split(","):
+        lo, _, hi = part.partition("-")
+        selected += range(int(lo), int(hi or lo) + 1)
+    layers = len(selected)
+renumbered = {old: new for new, old in enumerate(selected if selected else range(layers))}
+experts = int(option("--experts")) if option("--experts") else None
 token = os.environ.get("HF_TOKEN")
 base = f"https://huggingface.co/{repo}/resolve/{revision}/"
 
@@ -25,7 +44,7 @@ base = f"https://huggingface.co/{repo}/resolve/{revision}/"
 SIZES = {0: (1, 4), 1: (1, 2), 2: (32, 18), 3: (32, 20), 6: (32, 22), 7: (32, 24), 8: (32, 34), 9: (32, 36), 10: (256, 84),
          11: (256, 110), 12: (256, 144), 13: (256, 176), 14: (256, 210), 15: (256, 292), 16: (256, 66), 17: (256, 74), 18: (256, 98),
          19: (256, 50), 20: (32, 18), 21: (256, 110), 22: (256, 82), 23: (256, 136), 24: (1, 1), 25: (1, 2), 26: (1, 4), 27: (1, 8),
-         28: (1, 8), 29: (256, 56), 30: (1, 2), 34: (256, 54), 35: (256, 66), 39: (32, 17), 64: (256, 46), 65: (256, 42), 66: (256, 38)}
+         28: (1, 8), 29: (256, 56), 30: (1, 2), 34: (256, 54), 35: (256, 66), 39: (32, 17), 40: (64, 36), 64: (256, 46), 65: (256, 42), 66: (256, 38)}
 IQ1_S = 19
 NARROW = {64: "Xs", 65: "Xxs", 66: "Xxxs"}
 
@@ -157,14 +176,26 @@ m = re.match(r"(.*)-(\d{5})-of-(\d{5})\.gguf$", first)
 shards = [f"{m.group(1)}-{i:05d}-of-{m.group(3)}.gguf" for i in range(1, int(m.group(3)) + 1)] if m else [first]
 version, kvs, _, _, alignment = read_header(shards[0])
 arch = next(v[8:].decode() for k, t, raw, v in kvs if k == "general.architecture")
+
+def scalar(key):
+    return next((struct.unpack("<" + SCALAR[t], v)[0] for k, t, raw, v in kvs if k == f"{arch}.{key}"), None)
+
+
+expert_count = scalar("expert_count")
 kept = []
 for shard in shards:
     _, _, tensors, data_start, _ = read_header(shard)
     for tname, dims, ttype, offset in tensors:
         block = re.match(r"blk\.(\d+)\.", tname)
-        if block and int(block.group(1)) >= layers:
-            continue
+        if block:
+            if int(block.group(1)) not in renumbered:
+                continue
+            tname = f"blk.{renumbered[int(block.group(1))]}." + tname[block.end():]
+        expert_tensor = re.search(r"(_exps\.|ffn_gate_inp\.|exp_probs_b\.)", tname)
+        if experts is not None and expert_count and expert_tensor and dims and dims[-1] == expert_count and experts < expert_count:
+            dims = dims[:-1] + [experts]
         kept.append((shard, data_start + offset, tname, dims, ttype))
+kept.sort(key=lambda k: (int(re.match(r"blk\.(\d+)\.", k[2]).group(1)) if k[2].startswith("blk.") else -1, k[2]))
 grids = load_grids() if widen else None
 
 block_count = next(struct.unpack("<" + SCALAR[t], v)[0] for k, t, raw, v in kvs if k == f"{arch}.block_count")
@@ -173,8 +204,12 @@ out_kvs = []
 for key, vtype, raw, value in kvs:
     if key.startswith("split."):
         continue
-    if key in (f"{arch}.block_count", f"{arch}.nextn_predict_layers"):
-        new_value = layers if key.endswith("block_count") else 0
+    counts = {f"{arch}.block_count": layers, f"{arch}.nextn_predict_layers": 0}
+    if experts is not None and expert_count:
+        counts[f"{arch}.expert_count"] = min(experts, expert_count)
+        counts[f"{arch}.expert_used_count"] = min(experts, scalar("expert_used_count") or experts)
+    if key in counts and vtype in SCALAR:
+        new_value = counts[key]
         enc = key.encode()
         raw = struct.pack("<Q", len(enc)) + enc + struct.pack("<I", vtype) + struct.pack("<" + SCALAR[vtype], new_value)
     elif vtype == 9:
@@ -182,7 +217,8 @@ for key, vtype, raw, value in kvs:
         if inner in SCALAR and key.startswith(arch + ".") and count >= block_count and count > layers:
             width = struct.calcsize("<" + SCALAR[inner])
             enc = key.encode()
-            raw = struct.pack("<Q", len(enc)) + enc + struct.pack("<IIQ", vtype, inner, layers) + value[12:12 + layers * width]
+            entries = b"".join(value[12 + i * width:12 + (i + 1) * width] for i in renumbered)
+            raw = struct.pack("<Q", len(enc)) + enc + struct.pack("<IIQ", vtype, inner, layers) + entries
     out_kvs.append(raw)
 plan = []
 offset = 0
