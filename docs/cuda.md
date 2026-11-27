@@ -478,6 +478,10 @@ already left few gaps. Disabling the feature launches every kernel after the pre
 file and entry; `NvrtcTranslator.DefaultMinBlocks`): by default one block per SM for the expert-grouped skinny GEMMs (`gemm_sk` of the
 MoE sources). Without the bounds ptxas schedules them for full occupancy and their weight stream stalls; with them gpt-oss-20b's decode
 steps at 16 / 64 sequences went from 12.0 / 17.7 to 10.1 / 16.1 ms (the Vulkan provider's: 9.9 / 16.7-17.3 ms). The rules are part of the translator's cache key (`SHARPLIGHT_CUDA_MIN_BLOCKS` replaces them).
+Every other kernel of more than 256 threads per block that has no bounds of its own gets `__launch_bounds__(threads)`
+(`NvrtcTranslator.WithMaxThreads`), so ptxas fits its registers to the block it is launched with (spilling if it must) instead of
+the driver refusing the launch: the fused norm → residual add → norm of a 5376-wide row with a head weight (`elementwise.slang`, 1024
+threads) had registers for only 640 threads on the RTX 4090 (#107). At 256 threads or fewer the bound caps nothing.
 
 **Decode attention batch** (`DEC_R`). `develop` round 11 set the key rows per lane group and batch of the decode attention to 1 for
 batched decode on Vulkan. The lowering now picks it per target: 1 on SPIR-V and MSL, 4 on PTX, where the CUDA form keeps more loads in

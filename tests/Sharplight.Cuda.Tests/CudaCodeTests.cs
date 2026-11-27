@@ -28,6 +28,18 @@ public sealed class CudaCodeTests
     }
 
     [Fact]
+    public void LargeBlocksGetLaunchBoundsOfTheirSize()
+    {
+        const string Source = "extern \"C\" __global__ void main(float* x)\n{\n}\n";
+        const string Bounded = "extern \"C\" __global__ __launch_bounds__(128, 1) void main(float* x)\n{\n}\n";
+
+        // #107: without the bound ptxas may allocate registers for fewer threads than the block the kernel is launched with.
+        Assert.Contains("__global__ __launch_bounds__(1024) void main", NvrtcTranslator.WithMaxThreads(Source, 1024));
+        Assert.Equal(Source, NvrtcTranslator.WithMaxThreads(Source, 256));
+        Assert.Equal(Bounded, NvrtcTranslator.WithMaxThreads(Bounded, 1024));
+    }
+
+    [Fact]
     public void TensorMapHeaderParsesPerMap()
     {
         var maps = CudaTensorMapSpec.ParseList("0 2 4096,1024 4224 128,128;1 3 4096,128,96 4096,540672 128,64,1");
