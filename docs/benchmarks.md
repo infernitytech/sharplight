@@ -18941,8 +18941,7 @@ BatchBench `--slots 16 --ctx 1024 --modes greedy --reps 20`, minimum GPU ms per 
   per 16-row step. The step's GPU time did not change on either provider (Vulkan 3.16 → 3.17 ms, CUDA 3.18 → 3.18 ms at
   16 rows; Vulkan 4 / 8 rows equal too). The multi-output GEMM cannot take the pair, because both widths are below its
   128-column tile and its tiles must each read one matrix.
-* **Blackwell.** The rule is not measured on the RTX PRO 6000 (188 SMs, 300 W). Section 23.1 found 8 subgroups best
-  among 2-8 there, and 16 was not tried.
+* **Blackwell.** Measured in section 127: on the RTX PRO 6000 (188 SMs) only the non-FP8 dual form keeps 16 subgroups.
 
 ### 125.6 Commands
 
@@ -19030,3 +19029,92 @@ layers of 48 × 32 × 128 values, is 22 MB in f32. Reading and writing it costs 
 bf16 weights. The 16-bit state matters where state traffic is a real share of the step: batched decode, where the state is
 per sequence and the weights are shared, of the larger Mamba-2 hybrids (granite-4.0-h-tiny / small, Nemotron-H, Falcon-H1)
 and of RWKV-7. None of those models is on this machine, so they were not measured here.
+
+## 127. Direct skinny GEMM on Blackwell: 16 subgroups only for the Q8_0 / MXFP4R dual gate/up (RTX PRO 6000: Qwen3.8-27B Q8_0 CUDA steps at 12 / 16 rows -5 to -6 %, the #9 rule's other cases +1 to +2 %) (2026-11-27)
+
+Issue #94, the Blackwell check of section 125. Machine: fedora-blackwell, RTX PRO 6000 Blackwell Max-Q (188 SMs, 96 GB,
+300 W cap). Models: `Qwen/Qwen3.8-27B-FP8` (block-scaled E4M3) and Qwen3.8-27B Q8_0 (`.slm`), hidden 5120, intermediate
+17408. Base is `main` at `71ab8639` with the section 125 rule behind a temporary switch, built in a separate tree. Raw
+results are in [`bench/results/s127/`](../bench/results/s127).
+
+### 127.1 Kernels
+
+`BenchTests.MatMulPrefill`, Vulkan, minimum over 300 launches with 4 weight copies and 2 rounds, µs, 8 → 16 subgroups
+(`SHARPLIGHT_SKINNY_CFG=1,8,64` vs `1,16,64`, `micro.txt`):
+
+| shape | rows | FP8 | Q8_0 |
+|---|---|---|---|
+| [17408→5120] | 2 | 70 → 72 | 61 → 61 |
+| | 16 | 80 → 80 | 74 → 76 |
+| [6144→5120] | 2 | 22 → 24 | 16 → 14 |
+| | 16 | 26 → 30 | 25 → 29 |
+| [5120→17408]x2 dual | 2 | 128 → 126 | 116 → 117 |
+| | 16 | 131 → 139 | 133 → 124 |
+
+On the RTX 4090 the same change took FP8 [17408→5120] from 166 to 127 µs. Here the 8-subgroup kernel already reads
+those weights at 1.1 TB/s, and the extra subgroups gain nothing on the single matrices. Only the Q8_0 dual form at 16 rows
+gains.
+
+### 127.2 Decode steps
+
+BatchBench `--slots 16 --ctx 2048 --modes greedy --reps 40`, GPU minimum per step, median over alternated process runs.
+The card sat at its 300 W cap during the steps (median 300 W, SM clock median 1.67-1.76 GHz, software power cap the only
+throttle reason). The noise floor is about ±2 %: 1-row steps, whose kernels do not change, moved by -2.9 to +1.0 %
+between the variants.
+
+**The section 125 rule against 8 subgroups everywhere** (`steps.txt`: 5 rounds; `steps_confirm.txt`: 3 rounds):
+
+| model | provider | rows | change |
+|---|---|---|---|
+| FP8 | Vulkan | 2-16 | +1.1 to +2.6 % (5 rounds), +0.3 to +2.0 % (3 rounds) |
+| FP8 | CUDA | 2-8 | +1.1 to +1.5 % (12 / 16 rows: the native FP8 GEMM, unchanged) |
+| Q8_0 | Vulkan | 12 / 16 | +2.0 / +1.7 %, +1.2 / +1.6 % |
+| Q8_0 | CUDA | 12 / 16 | -0.9 / -0.6 %, -3.9 / -2.1 % |
+
+Q8_0 at 2-8 rows runs the int-dot matvec and is unchanged.
+
+**Which matrices** (`probe.txt`, 3 rounds for Q8_0 and 4 for FP8, ms). "Dual" uses 16 subgroups only for the gate / up
+form and "single" only for the single long-K matrices (the down projection, K = 17408):
+
+| model | provider | rows | 8 sg | all (section 125) | dual | single |
+|---|---|---|---|---|---|---|
+| Q8_0 | CUDA | 12 | 25.26 | 24.82 (-1.7 %) | **23.66 (-6.3 %)** | 25.38 (+0.5 %) |
+| Q8_0 | CUDA | 16 | 26.94 | 26.61 (-1.2 %) | **25.56 (-5.1 %)** | 27.38 (+1.6 %) |
+| Q8_0 | Vulkan | 12 | 26.13 | 26.55 (+1.6 %) | 26.13 (0.0 %) | 26.44 (+1.2 %) |
+| Q8_0 | Vulkan | 16 | 28.24 | 28.68 (+1.6 %) | 28.28 (+0.1 %) | 28.60 (+1.3 %) |
+| FP8 | Vulkan | 2 | 23.86 | 24.02 (+0.7 %) | 24.00 (+0.6 %) | |
+| FP8 | Vulkan | 8 | 26.54 | 26.75 (+0.8 %) | 26.87 (+1.2 %) | |
+| FP8 | Vulkan | 16 | 30.19 | 30.77 (+2.0 %) | 30.61 (+1.4 %) | |
+
+The FP8 dual form under CUDA keeps 8 subgroups in any case (section 125.2).
+
+### 127.3 Rule
+
+`GraphLowerer.DirectSkinnyWide` keeps the section 125 rule below 160 compute units (`DirectSkinnyWideMaxUnits`). 0
+(unknown) counts as below. From 160 units, only the dual form of the non-FP8 formats (Q8_0, MXFP4R) takes 16 subgroups.
+On this card that is the "dual" column: Q8_0 steps at 12 / 16 rows -5 to -6 % on CUDA, neutral on Vulkan, and FP8 back
+on 8 subgroups. MXFP4R was not measured here and follows Q8_0. The RTX 4090 (128 SMs) is unchanged.
+
+* **Summation order.** On Blackwell, the single long-K matrices and the FP8 dual form sum K in 8 partials again, as
+  before section 125. The Q8_0 / MXFP4R dual form keeps 16.
+* **Tests.** `SkinnyGemmTests` (with `LongK`), `Fp8GemmTests`, `QuantFormatTests` and `MatMulTests` pass on Vulkan
+  (482 cases). On CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`), all pass except `Fp8GemmTests.DualMatchesSeparateBitwise`
+  at t = 266 / 300. That test fails the same way on `main`, outside the skinny range (#144). On this card,
+  `LongK`'s single-matrix cases now cover the 8-subgroup form.
+
+### 127.4 Commands
+
+```bash
+# Kernels (as section 125.6), per shape / type / rows
+SHARPLIGHT_VK_DEVICES=0 SHARPLIGHT_BENCH=1 SHARPLIGHT_BENCH_TYPES=q8_0 SHARPLIGHT_BENCH_ROWS=16 SHARPLIGHT_BENCH_COPIES=4 \
+  SHARPLIGHT_BENCH_ITERS=300 SHARPLIGHT_BENCH_DUAL=1 SHARPLIGHT_BENCH_SHAPES="5120,17408" SHARPLIGHT_SKINNY_CFG=1,8,64 \
+  dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -method '*MatMulPrefill'
+# Steps, variants alternated per round
+bench/BatchBench/bin/Release/net11.0/BatchBench ~/models/sharplight/Qwen3.8-27B-Q8_0.slm --provider cuda|vulkan --slots 16 \
+  --ctx 2048 --modes greedy --sizes 12,16 --reps 40
+# Power and clocks during the runs (section 29.8)
+nvidia-smi --query-gpu=timestamp,power.draw,power.limit,clocks.sm,clocks.mem,utilization.gpu,clocks_event_reasons.active \
+  --format=csv,noheader -lms 500
+# Summaries
+python3 bench/results/s127/summ.py bench/results/s127/steps.txt; python3 bench/results/s127/summ_probe.py bench/results/s127/probe.txt
+```

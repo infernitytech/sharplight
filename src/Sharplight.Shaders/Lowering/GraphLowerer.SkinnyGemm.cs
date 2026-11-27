@@ -220,10 +220,22 @@ public sealed partial class GraphLowerer
     /// [4096→12288]x2 139 → 119; the same at 2-8 rows. Shorter K gains nothing or loses: [5120→4096] 28 → 30 µs, dual [2048→8192]x2
     /// 44 → 45. This changes the order in which those products' K partials are summed. Not for the dual form of FP8 weights where the
     /// target compiles CUDA C++: its registers do not fit 512 threads per block, and capping them (<c>__launch_bounds__(512, 1)</c>)
-    /// made the Qwen3-14B-FP8 steps at 2-8 rows slower (RTX 4090, 18.1 → 20.5 ms).
+    /// made the Qwen3-14B-FP8 steps at 2-8 rows slower (RTX 4090, 18.1 → 20.5 ms). From <see cref="DirectSkinnyWideMaxUnits"/>
+    /// compute units only the dual form of the non-FP8 formats (Q8_0, MXFP4R): on the RTX PRO 6000 (188 SMs, 300 W cap) 16 subgroups
+    /// made the Qwen3.8-27B decode steps slower for the single matrices (Q8_0 at 12 / 16 rows +1.2 % on Vulkan, +0.5 to +1.6 % on
+    /// CUDA) and for the FP8 dual form (Vulkan, 2-16 rows +0.6 to +1.4 %), while the Q8_0 dual form gained 5-6 % on CUDA (12 / 16
+    /// rows, 25.26 → 23.66 ms) and was neutral on Vulkan (benchmarks section 127).
     /// </summary>
     private bool DirectSkinnyWide(DataType type, int matrices, long k)
-        => k / 64 >= (matrices > 1 ? 64 : 96) && !(matrices > 1 && IsFp8Weight(type) && _compiler.CompilesCuda(_opt.Target));
+        => k / 64 >= (matrices > 1 ? 64 : 96) && !(matrices > 1 && IsFp8Weight(type) && _compiler.CompilesCuda(_opt.Target))
+           && (_opt.ComputeUnits < DirectSkinnyWideMaxUnits || (matrices > 1 && !IsFp8Weight(type)));
+
+    /// <summary>
+    /// Compute units from which the direct skinny GEMM keeps 8 subgroups for long K except in the non-FP8 dual form
+    /// (<see cref="DirectSkinnyWide"/>): 16 gained on every long-K shape at 128 SMs (RTX 4090), at 188 (RTX PRO 6000 Blackwell)
+    /// only there. 0 (unknown) keeps the 128-SM rule.
+    /// </summary>
+    private const int DirectSkinnyWideMaxUnits = 160;
 
     /// <summary>The block-scaled E4M3 formats of the direct skinny GEMM (<see cref="s_directSkinnyFormats"/>).</summary>
     private static bool IsFp8Weight(DataType type)
@@ -246,7 +258,7 @@ public sealed partial class GraphLowerer
         if (direct)
         {
             // The direct path keeps no slices in shared memory: one fragment, and 8 subgroups (the best or within 3 % of the best
-            // of 2-8 for every 27B shape at 4 and 16 rows, Blackwell), or 16 with <paramref name="wide"/> (long K, see DirectSkinnyWide).
+            // of 2-8 for every 27B shape at 4 and 16 rows, Blackwell), or 16 with <paramref name="wide"/> (long K, depending on the compute units, see DirectSkinnyWide).
             fn = 1;
             sg = (int)Math.Clamp(k / 64, 1, wide ? 16 : 8);
         }
