@@ -37,9 +37,14 @@ public sealed class VisionEncoder : IDisposable
     /// </summary>
     public IMultimodalArchitecture? Multimodal { get; }
 
+    /// <summary>Default bound on the output tokens of one image when <see cref="ImageTokenLimits.MaxTokens"/> is not set.</summary>
+    internal const int DefaultMaxTokens = 1024;
+
     /// <summary>
     /// Compiles the vision encoder of a built model onto devices. <paramref name="limits"/> bound the image size: the encoder
-    /// handles images of up to <c>MaxTokens</c> (default 1024) output tokens, larger images are resized to fit.
+    /// handles images of up to <c>MaxTokens</c> output tokens, larger images are resized to fit. Without <c>MaxTokens</c> the bound is the
+    /// model's own pixel budget (<see cref="VisionParameters.MaxPixels"/>) where that is below <see cref="DefaultMaxTokens"/>, else
+    /// <see cref="DefaultMaxTokens"/>.
     /// </summary>
     internal static VisionEncoder Create(ModelDefinition def, IReadOnlyList<DeviceSlot> devices, DeviceSlot? fallback = null, ImageTokenLimits? limits = null,
         IReadOnlySet<string>? disabledFeatures = null, Func<IComputeDevice, ICompilationCache?>? cacheFor = null, IMultimodalArchitecture? multimodal = null)
@@ -59,13 +64,7 @@ public sealed class VisionEncoder : IDisposable
             return new VisionEncoder(def, p, global, tile, new VisionPreprocessor(p), 0, multimodal);
         }
 
-        int maxTokens = limits?.MaxTokens ?? 1024;
-        if (p.TileSize > 0)
-        {
-            // Tiled towers (Idefics3): the image size follows the tile grid, not the token limits; room for the largest grid.
-            maxTokens = Math.Max(maxTokens, p.MaxTiledTokens);
-        }
-
+        int maxTokens = TokenBound(p, limits, out bool modelBudget);
         int maxPatches = maxTokens * p.MergeUnit;
         var compiled = CompiledModel.Compile(def.Graph(WellKnown.VisionEncodeGraph), new PlacementOptions
         {
@@ -90,8 +89,37 @@ public sealed class VisionEncoder : IDisposable
                 CacheFor = cacheFor,
             },
         });
-        var pre = new VisionPreprocessor(p, new ImageTokenLimits(limits?.MinTokens, maxTokens));
+        var pre = new VisionPreprocessor(p, new ImageTokenLimits(limits?.MinTokens, modelBudget ? null : maxTokens));
         return new VisionEncoder(def, p, compiled, null, pre, maxPatches, multimodal);
+    }
+
+    /// <summary>
+    /// Output tokens per image the encoder is compiled for: <c>MaxTokens</c> of <paramref name="limits"/>, else the model's pixel budget where it is below
+    /// <see cref="DefaultMaxTokens"/> (<paramref name="modelBudget"/>: the preprocessor then keeps max_pixels itself, as the reference processor; #145),
+    /// else <see cref="DefaultMaxTokens"/>; tiled towers get room for their largest grid.
+    /// </summary>
+    internal static int TokenBound(VisionParameters p, ImageTokenLimits? limits, out bool modelBudget)
+    {
+        int maxTokens = limits?.MaxTokens ?? DefaultMaxTokens;
+        modelBudget = false;
+        if (limits?.MaxTokens is null && p.TileSize <= 0 && p.MaxPixels > 0)
+        {
+            long unit = (long)p.PatchSize * p.SpatialMergeSize * p.PatchSize * p.SpatialMergeSize;
+            long budgetTokens = (p.MaxPixels + unit - 1) / unit;
+            if (budgetTokens <= maxTokens)
+            {
+                maxTokens = (int)budgetTokens;
+                modelBudget = true;
+            }
+        }
+
+        if (p.TileSize > 0)
+        {
+            // Tiled towers (Idefics3): the image size follows the tile grid, not the token limits; room for the largest grid.
+            maxTokens = Math.Max(maxTokens, p.MaxTiledTokens);
+        }
+
+        return maxTokens;
     }
 
     /// <summary>
