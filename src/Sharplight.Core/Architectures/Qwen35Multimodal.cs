@@ -21,7 +21,7 @@ namespace Sharplight.Architectures;
 /// which image rows use the language model's media weight set (<see cref="MultimodalPrompt.MediaWeights"/>).
 /// <c>&lt;|IMAGE_PLACEHOLDER|&gt;</c>); DeepStack blocks travel in the image rows' embeddings. A model with one position axis (DeepSeek-OCR, whose
 /// placeholder is <c>&lt;image&gt;</c>) gets consecutive positions for all rows instead, unless its tower has grouped image positions.
-/// The layer-stack <c>hybrid</c> language models with a tower (LFM2-VL) and <c>block_residual_decoder</c> (Inkling 2) have one position axis as well. MiniCPM-V 4.6 (<see cref="VisionParameters.MiniCpmVTileLayout"/>,
+/// The layer-stack <c>hybrid</c> language models with a tower (LFM2-VL) <c>block_residual_decoder</c> (Inkling 2) and <c>latent_decoder</c> (Kimi-VL, K2.5, K3.1) have one position axis as well. MiniCPM-V 4.6 (<see cref="VisionParameters.MiniCpmVTileLayout"/>,
 /// a Qwen3.5 language model) lays an image out as its processor does (image id, overview and slices framed by their tokens) and every row, text or
 /// image, takes the next position on the three text axes. PaliGemma (<see cref="VisionParameters.PrefixImageAttention"/>) puts the images first and
 /// makes the whole prompt one bidirectional block.
@@ -29,7 +29,7 @@ namespace Sharplight.Architectures;
 public sealed class Qwen35Multimodal : IMultimodalArchitecture
 {
     /// <inheritdoc/>
-    public IReadOnlyList<string> Architectures => ["qwen3_5", "decoder", "hybrid", "block_residual_decoder"];
+    public IReadOnlyList<string> Architectures => ["qwen3_5", "decoder", "hybrid", "block_residual_decoder", "latent_decoder"];
 
     // Position axes of an M-RoPE language model.
     private const int MropeAxes = 4;
@@ -251,6 +251,7 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         bool tiled = vision?.TileLayout == VisionParameters.Idefics3TileLayout;
         bool lfm2 = vision?.TileLayout == VisionParameters.Lfm2TileLayout;
         bool minicpmv = vision?.TileLayout == VisionParameters.MiniCpmVTileLayout;
+        bool llama4 = vision?.TileLayout == VisionParameters.Llama4TileLayout;
         var toks = new List<int>(tokens.Length);
         var imageIndex = new List<int>(tokens.Length);
         var imageRow = new List<int>(tokens.Length);
@@ -299,6 +300,13 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
             if (minicpmv)
             {
                 MiniCpmVLayout(vision!, context, im, img, Text, Rows);
+                img++;
+                continue;
+            }
+
+            if (llama4)
+            {
+                Llama4Layout(vision!, context, im, img, Text, Rows);
                 img++;
                 continue;
             }
@@ -374,6 +382,43 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
                 text(sliceEnd);
             }
         }
+    }
+
+    /// <summary>
+    /// The Llama 4 layout (Llama4Processor._prompt_split_image): <c>&lt;|image_start|&gt;</c>, for a tiled image per tile row its tiles' rows with
+    /// <c>&lt;|tile_x_separator|&gt;</c> between two tiles and <c>&lt;|tile_y_separator|&gt;</c> after the row, then <c>&lt;|image|&gt;</c>, the global
+    /// view's rows (an untiled image's only tile) and <c>&lt;|image_end|&gt;</c>.
+    /// </summary>
+    private static void Llama4Layout(VisionParameters vision, MultimodalContext context, PreprocessedImage image, int img, Action<int> text,
+        Action<int, int, int> rows)
+    {
+        text(context.RequireToken(vision.ImageBeginToken));
+        int tiles = image.TileColumns * image.TileRows;
+        int perView = image.TokenCount / (tiles + 1);
+        int row = 0;
+        if (tiles > 0)
+        {
+            int x = context.RequireToken("<|tile_x_separator|>");
+            int y = context.RequireToken("<|tile_y_separator|>");
+            for (int r = 0; r < image.TileRows; r++)
+            {
+                for (int c = 0; c < image.TileColumns; c++)
+                {
+                    rows(img, row, perView);
+                    row += perView;
+                    if (c < image.TileColumns - 1)
+                    {
+                        text(x);
+                    }
+                }
+
+                text(y);
+            }
+        }
+
+        text(context.RequireToken(vision.TileGlobalToken));
+        rows(img, row, image.TokenCount - row);
+        text(context.RequireToken(vision.ImageEndToken));
     }
 
     /// <summary>

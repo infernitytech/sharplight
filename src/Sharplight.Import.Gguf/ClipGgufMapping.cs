@@ -34,7 +34,11 @@ namespace Sharplight.Import.Gguf;
 /// <c>clip.vision.wa_layer_indexes</c>[0] unless the file is a "4x" one (<c>clip.vision.projector.scale_factor</c> 2), trunk post-norm and the 2×2
 /// DownsampleMLP, on llava-uhd slices with the &lt;image&gt; / &lt;slice&gt; prompt) belongs to <c>qwen3_5</c>. <c>inkling2v</c> (Inkling 2 Mini / Small:
 /// ViT with a class row, layer scales, a pre-norm of the trunk input and pairwise 2-D rotary embedding, the 2×2 merger MLP, padded unresized images)
-/// belongs to <c>block_residual_decoder</c>.
+/// belongs to <c>block_residual_decoder</c>. <c>kimivl</c> (Kimi-VL), <c>kimik25</c> (Kimi K2.5) and <c>kimik31</c> (Kimi K3.1): MoonViT with a learned position
+/// grid and 2-D rotary embedding, the 2×2 merger MLP, navit resize with black padding; they belong to <c>latent_decoder</c> (deepseek2 / kimi-k31).
+/// <c>llama4</c> (Llama 4 Scout / Maverick: unfold patch
+/// embedding, a class row per tile appended after its patches, pre / post LayerNorms, pairwise 2-D rope, pixel shuffle and the two-layer GELU
+/// adapter before the projector, on Llama4ImageProcessor's tiles with the Llama4Processor prompt) belongs to <c>decoder</c> (the Llama 4 MoE text model).
 /// The source is imported with the canonical id of the text architecture so adapters can use it as an auxiliary
 /// source with role <c>mmproj</c>.
 /// </summary>
@@ -65,11 +69,14 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     /// (row 0 of the position table is the class token's), RMS norms when the blocks' norms have no bias (the 6B ViT) and full-width query / key norms
     /// when the file has them. <c>MiniCpmVSlices</c>: MiniCPM-V's llava-uhd slices of <c>clip.vision.image_size</c> (the processor's scale_resolution),
     /// at most <c>clip.vision.max_slice_nums</c> (default 9), and the ViT merger after layer <c>clip.vision.wa_layer_indexes</c>[0] when the merge size is 4.
+    /// <c>Llama4Tiles</c>: Llama 4's tiles of <c>clip.vision.image_size</c> (at most 16, the processor's max_patches), a class row per view whose position
+    /// row is the table's last.
     /// </summary>
     private sealed record Projector(string Architecture, int TemporalPatchSize, long MinPixels, long MaxPixels, float RopeBase, string DefaultActivation = "gelu_tanh",
         string NormType = "layer", bool LearnedPositions = true, IReadOnlyDictionary<string, string>? Names = null, IReadOnlyDictionary<string, object>? Extra = null,
         bool ClassToken = false, bool ExactGelu = false, bool AxialPositions = false, int DefaultMerge = 2, bool FixedSize = false, bool Tiled = false,
-        bool Lfm2Tiles = false, int MinTokens = 0, int MaxTokens = 0, bool ProjectorWidth = false, bool InternVlTiles = false, bool MiniCpmVSlices = false);
+        bool Lfm2Tiles = false, int MinTokens = 0, int MaxTokens = 0, bool ProjectorWidth = false, bool InternVlTiles = false, bool MiniCpmVSlices = false,
+        bool Llama4Tiles = false);
 
     // Processor defaults of the Qwen3-VL family (the file does not store them; same as its Hugging Face preprocessor_config.json).
     private static readonly Dictionary<string, Projector> s_projectors = new(StringComparer.Ordinal)
@@ -319,6 +326,30 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["position_embedding.interpolation"] = "bucket", ["tile.layout"] = "minicpmv", ["tile.min_tiles"] = 1, ["resize.pass_order"] = "pillow",
                 ["image_token"] = "<|image_pad|>", ["image_begin_token"] = "<image>", ["image_end_token"] = "</image>",
             }),
+        // Llama 4 (Scout / Maverick): the unfold patch embedding (a linear map without bias, stored like a convolution kernel), the class row
+        // v.class_embd appended after every tile's patches (its position row is the last of v.position_embd), the LayerNorm v.pre_ln over all rows,
+        // pre-norm LayerNorm blocks with exact GELU and the pairwise 2-D rope (columns on the first half of the head, patches 1-based,
+        // the class row at the origin), v.post_ln, the class rows dropped, pixel shuffle by clip.vision.projector.scale_factor and the adapter mm.model.mlp.1 →
+        // GELU → mm.model.mlp.2 → GELU (no biases) before the projector mm.model.fc. Tiles of image_size (Llama4ImageProcessor: best-fit canvas of
+        // at most 16 tiles, bilinear, black padding, then the global view; pixels rescaled and normalized in bfloat16); the prompt is Llama4Processor's.
+        // llama.cpp HEAD's converter writes the blocks' post_attention_layernorm as attn_post_norm (gemma4's name for that HF tensor) instead of ln2.
+        ["llama4"] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 10000f, ExactGelu: true, Llama4Tiles: true,
+            Names: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["v.class_embd"] = "vision.class_embedding",
+                ["v.pre_ln.weight"] = "vision.pre_norm.weight",
+                ["v.pre_ln.bias"] = "vision.pre_norm.bias",
+                ["mm.model.mlp.1.weight"] = "vision.merger.up.weight",
+                ["mm.model.mlp.2.weight"] = "vision.merger.down.weight",
+                ["mm.model.fc.weight"] = "vision.merger.out.weight",
+            },
+            Extra: new Dictionary<string, object>
+            {
+                ["class_token"] = true, ["rope.layout"] = "pairwise", ["merger.down_activation"] = true,
+                ["tile.layout"] = "llama4", ["tile.min_tiles"] = 1, ["resize.filter"] = "bilinear", ["normalize.bfloat16"] = true,
+                ["image_token"] = "<|image|>", ["image_begin_token"] = "<|image_start|>", ["image_end_token"] = "<|image_end|>",
+                ["tile.global_token"] = "<|image|>",
+            }),
         // Inkling 2 (Mini / Small): a ViT with the class row v.class_embd + v.class_position_embd in front of the patches, the learned 32×32 position
         // grid resampled half-pixel bilinearly, the LayerNorm v.pre_ln over every trunk row, pre-norm blocks with layer scales ls1 / ls2 and exact GELU,
         // rotate_pairwise 2-D rope (columns first, base 10000; the class row at the origin, patches 1-based), no trunk post-norm; the class row is dropped,
@@ -342,8 +373,49 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["class_token"] = true, ["rope.layout"] = "pairwise", ["position_embedding.interpolation"] = "bilinear_half_pixel", ["resize.mode"] = "pad",
                 ["resize.pad_value"] = -1f, ["image_token"] = "<|unused_200054|>",
             }),
+        // Kimi-VL (MoonViT): patch convolution with bias, the learned 64×64 position grid (flattened by the converter) resampled bicubically as
+        // F.interpolate, LayerNorm blocks with the GELU-tanh MLP and MoonViT's complex 2-D rope (llama.cpp's converter leaves q / k in their
+        // original row order: pairs alternate column, row), the trunk norm v.post_ln, then the LayerNorm mm.input_norm per patch (eps 1e-5), the 2×2
+        // merge and mm.1 → exact GELU → mm.2. Images are scaled down to at most 4096 patches (in_token_limit, PIL bicubic) and padded with black
+        // to whole merge units, as KimiVLImageProcessor does; the chat template frames <|media_pad|> with <|media_start|>image<|media_content|> …
+        // <|media_end|> itself. llama.cpp runs this tower with the q / k rows unpermuted, an antialiased bilinear position grid and the tanh GELU.
+        ["kimivl"] = new("latent_decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 4096L * 14 * 14, RopeBase: 10000f,
+            Names: KimiNames(), Extra: KimiExtra("alternating", "bicubic")),
+        // Kimi K2.5 (MoonViT3d on still images): the Kimi-VL tower with the converter's q / k permutation (rope.layout pairwise) and the position
+        // grid stored as [H, W, hidden]; the processor's navit resize within clip.vision.image_max_pixels (in_patch_limit patches) and 512 patches per side.
+        ["kimik25"] = new("latent_decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 16384L * 14 * 14, RopeBase: 10000f,
+            Names: KimiNames(), Extra: KimiExtra("pairwise", "bicubic")),
+        // Kimi K3.1: the K2.5 tower with RMS norms and no biases, attention head_count·head_dim wide (clip.vision.attention.head_dim), a bilinear
+        // (half-pixel) position grid and patchmergerv2: the 2×2 merge, mm.1 → exact GELU → mm.2 (no biases), then the RMS norm mm.post_norm
+        // (eps 1e-5). No public modeling code: the reference is llama.cpp. The prompt's "image WxH" text after <|media_begin|> is not written yet.
+        ["kimik31"] = new("latent_decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 65536L * 14 * 14, RopeBase: 10000f, NormType: "rms",
+            Names: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["v.post_ln.weight"] = "vision.post_norm.weight",
+                ["mm.1.weight"] = "vision.merger.up.weight",
+                ["mm.post_norm.weight"] = "vision.merger.out_norm.weight",
+            },
+            Extra: KimiExtra("pairwise", "bilinear_half_pixel")),
         [DeepseekOcr] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "quick_gelu"),
         [DeepseekOcr2] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "silu"),
+    };
+
+    // Kimi-VL / K2.5: the trunk norm and the Qwen2-VL-style merger (LayerNorm per patch, up, down).
+    private static Dictionary<string, string> KimiNames() => new(StringComparer.Ordinal)
+    {
+        ["v.post_ln.weight"] = "vision.post_norm.weight",
+        ["v.post_ln.bias"] = "vision.post_norm.bias",
+        ["mm.input_norm.weight"] = "vision.merger.norm.weight",
+        ["mm.input_norm.bias"] = "vision.merger.norm.bias",
+        ["mm.1.weight"] = "vision.merger.up.weight",
+        ["mm.1.bias"] = "vision.merger.up.bias",
+    };
+
+    // MoonViT's processor (navit resize with PIL bicubic, black padding) and prompt placeholder, the merger norms' epsilon 1e-5.
+    private static Dictionary<string, object> KimiExtra(string ropeLayout, string interpolation) => new()
+    {
+        ["rope.layout"] = ropeLayout, ["position_embedding.interpolation"] = interpolation, ["resize.mode"] = "navit", ["resize.pass_order"] = "pillow",
+        ["merger.norm_eps"] = 1e-5f, ["image_token"] = "<|media_pad|>",
     };
 
     // Placeholder name of a projector tensor the tower never reads (dropped by Transform).
@@ -396,13 +468,19 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             // The learned position grid is (image_size / patch_size)² entries; PaddleOCR files store sqrt(max_pixels) as image_size, so the
             // tensor's row count is taken when the file has it.
             [a + "position_embedding_count"] = !p.LearnedPositions ? 0
-                // Gemma 4's two tables [2, rows, hidden] and InternVL's [1, rows, hidden] are rank 3.
-                : g.Tensor("v.position_embd.weight") is { } pos ? (int)pos.Shape[pos.Shape.Rank == 3 ? 1 : 0].Fixed : (int)Math.Pow(g.Int("vision.image_size") / patch, 2),
+                // Gemma 4's two tables [2, rows, hidden] and InternVL's [1, rows, hidden] are rank 3, as is Kimi K2.5's grid [H, W, hidden].
+                : g.Tensor("v.position_embd.weight") is { } pos ? (int)(pos.Shape.Rank != 3 ? pos.Shape[0].Fixed : p.AxialPositions ? pos.Shape[1].Fixed
+                    : pos.Shape[0].Fixed * pos.Shape[1].Fixed) : (int)Math.Pow(g.Int("vision.image_size") / patch, 2),
             [a + "rope.base"] = p.RopeBase,
             [a + "out_hidden_size"] = p.ProjectorWidth && g.Tensor("mm.2.weight") is { } projector ? (int)projector.Shape[0].Fixed : g.Int("vision.projection_dim"),
             [a + "min_pixels"] = Pixels(g, "min_pixels") ?? p.MinPixels,
             [a + "max_pixels"] = Pixels(g, "max_pixels") ?? p.MaxPixels,
         };
+        if (g.Has("vision.attention.head_dim"))
+        {
+            md[a + "head_dim"] = g.Int("vision.attention.head_dim");
+        }
+
         if (DeepstackLayers(g) is { Length: > 0 } deepstack)
         {
             md[a + "deepstack_layers"] = deepstack;
@@ -483,6 +561,13 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             {
                 md[a + "resize.filter"] = algo;
             }
+        }
+
+        if (p.Llama4Tiles)
+        {
+            md[a + "tile_size"] = g.Int("vision.image_size");
+            md[a + "tile.max_tiles"] = g.Int("vision.preproc_max_tiles", 16);
+            md[a + "position_embedding_count"] = (int)md[a + "position_embedding_count"] - 1;   // the last row is the class token's
         }
 
         if (p.MiniCpmVSlices)
@@ -605,6 +690,12 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             return projectorName;
         }
 
+        if (Find(g).Llama4Tiles && Block().Match(name) is { Success: true } llama4 && llama4.Groups[2].Value.StartsWith("attn_post_norm.", StringComparison.Ordinal))
+        {
+            // llama.cpp HEAD's converter names Llama 4's post_attention_layernorm attn_post_norm; older files call it ln2.
+            return $"vision.layers.{llama4.Groups[1].Value}.post_attention_norm.{llama4.Groups[2].Value["attn_post_norm.".Length..]}";
+        }
+
         if (s_global.TryGetValue(name, out var globalName))
         {
             return globalName;
@@ -637,12 +728,12 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         weights.Remove(UnusedWeight);
         if (weights.TryGetValue("vision.position_embedding.weight", out var tables) && tables.Shape.Rank == 3)
         {
-            // Gemma 4's two tables [2, rows, hidden] (x then y) as one [2·rows, hidden] table.
+            // Gemma 4's two tables [2, rows, hidden] (x then y) as one [2·rows, hidden] table; Kimi K2.5's grid [H, W, hidden] in raster order.
             weights["vision.position_embedding.weight"] = tables.As("vision.position_embedding.weight", new Shape(tables.Shape[0].Fixed * tables.Shape[1].Fixed, tables.Shape[2].Fixed));
         }
 
-        SplitClassPosition(weights);
-        if (weights.TryGetValue("vision.merger.out.weight", out var projection) && projection.Shape.Rank == 2
+        SplitClassPosition(weights, classRowLast: Find(g).Llama4Tiles);
+        if (!Find(g).Llama4Tiles && weights.TryGetValue("vision.merger.out.weight", out var projection) && projection.Shape.Rank == 2
             && projection.Shape[1].Fixed == g.Int("vision.projection_dim") && projection.Shape[0].Fixed != projection.Shape[1].Fixed)
         {
             // Gemma 3's mm.input_projection is a [vision, text] matrix (x · W), the transpose of a linear weight.
@@ -767,11 +858,11 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     }
 
     /// <summary>
-    /// EVA2-CLIP towers (a <c>vision.class_embedding</c>): row 0 of the position embedding is the class token's
-    /// (<c>vision.class_position_embedding</c>), the rest the patch grid; the class embedding and the begin / end rows are vectors. Files with a
-    /// tensor of its own for the class row's position (Inkling 2) keep the grid as it is.
+    /// EVA2-CLIP towers (a <c>vision.class_embedding</c>): row 0 of the position embedding (the last row with <paramref name="classRowLast"/>, Llama 4)
+    /// is the class token's (<c>vision.class_position_embedding</c>), the rest the patch grid; the class embedding and the begin / end rows are vectors.
+    /// Files with a tensor of its own for the class row's position (Inkling 2) keep the grid as it is.
     /// </summary>
-    private static void SplitClassPosition(Dictionary<string, WeightInfo> weights)
+    private static void SplitClassPosition(Dictionary<string, WeightInfo> weights, bool classRowLast = false)
     {
         if (!weights.TryGetValue("vision.class_embedding", out var cls))
         {
@@ -796,8 +887,8 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
 
         var positions = weights["vision.position_embedding.weight"];
         long count = positions.Shape[0].Fixed;
-        weights["vision.class_position_embedding"] = Vector(positions.RowSlice("vision.class_position_embedding", 0, 1));
-        weights["vision.position_embedding.weight"] = positions.RowSlice("vision.position_embedding.weight", 1, count - 1);
+        weights["vision.class_position_embedding"] = Vector(positions.RowSlice("vision.class_position_embedding", classRowLast ? count - 1 : 0, 1));
+        weights["vision.position_embedding.weight"] = positions.RowSlice("vision.position_embedding.weight", classRowLast ? 0 : 1, count - 1);
     }
 
     /// <summary>

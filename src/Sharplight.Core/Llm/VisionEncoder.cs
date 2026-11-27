@@ -65,6 +65,10 @@ public sealed class VisionEncoder : IDisposable
         }
 
         int maxTokens = TokenBound(p, limits, out bool modelBudget);
+
+        // The preprocessor resizes within maxTokens; the compiled bounds also hold the padding of a navit resize.
+        int resizeTokens = maxTokens;
+        maxTokens = p.PaddedTokenBound(resizeTokens);
         int maxPatches = maxTokens * p.MergeUnit;
         var compiled = CompiledModel.Compile(def.Graph(WellKnown.VisionEncodeGraph), new PlacementOptions
         {
@@ -89,7 +93,7 @@ public sealed class VisionEncoder : IDisposable
                 CacheFor = cacheFor,
             },
         });
-        var pre = new VisionPreprocessor(p, new ImageTokenLimits(limits?.MinTokens, modelBudget ? null : maxTokens));
+        var pre = new VisionPreprocessor(p, new ImageTokenLimits(limits?.MinTokens, modelBudget ? null : resizeTokens));
         return new VisionEncoder(def, p, compiled, null, pre, maxPatches, multimodal);
     }
 

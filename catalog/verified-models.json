@@ -3706,6 +3706,96 @@
       ]
     },
     {
+      "id": "kimi-vl-a3b-thinking-2506",
+      "name": "Kimi-VL A3B Thinking 2506",
+      "kind": "text-generation",
+      "family": "Kimi-VL",
+      "architecture": "deepseek2",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Moonshot AI",
+        "countryOfOrigin": "CN",
+        "url": "https://huggingface.co/moonshotai"
+      },
+      "tags": [
+        "vision",
+        "reasoning"
+      ],
+      "variants": [
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": true,
+          "memoryBytes": 13565690484,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "ggml-org/Kimi-VL-A3B-Thinking-2506-GGUF",
+          "revision": "e7dcd093335f922a057772febc7ab27eda985b40",
+          "include": [
+            "Kimi-VL-A3B-Thinking-2506-Q4_K_M.gguf"
+          ],
+          "primary": "Kimi-VL-A3B-Thinking-2506-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "Kimi-VL-A3B-Thinking-2506-Q4_K_M.gguf",
+              "size": 10540747680,
+              "sha256": "72253d82d21c546587139dfd12597d491c25a13c6540d2ce18ca1581967338c5"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (F16)",
+          "repository": "ggml-org/Kimi-VL-A3B-Thinking-2506-GGUF",
+          "revision": "e7dcd093335f922a057772febc7ab27eda985b40",
+          "include": [
+            "mmproj-Kimi-VL-A3B-Thinking-2506-f16.gguf"
+          ],
+          "primary": "mmproj-Kimi-VL-A3B-Thinking-2506-f16.gguf",
+          "files": [
+            {
+              "path": "mmproj-Kimi-VL-A3B-Thinking-2506-f16.gguf",
+              "size": 905371712,
+              "sha256": "1386854a5031970a92ec458ddcc2dfce575f28edf6463643e50ac2f008068fb3"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "transformers, llama.cpp",
+        "summary": "Tower on llama.cpp\u0027s test image (896x896 and 640x480) vs Kimi-VL\u0027s remote MoonViT code on the mmproj\u0027s weights (5e-5 relative rms CPU, 1e-3 GPU); greedy description reads the headline (llama-mtmd-cli does only with the mmproj\u0027s q / k permuted); tiny Kimi-VL / K2.5 vs transformers",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-27",
+        "tests": []
+      },
+      "notes": "kimivl mmproj: MoonViT (learned 64x64 grid resampled bicubically, 2-D rope as the release stores it, 2x2 merger MLP) on the deepseek2 text model; images up to 4096 patches are padded, not resized (the processor of this release allows 16384: raise the image token limit to 4096 for it); llama.cpp HEAD runs this mmproj with q / k in the wrong rope order and a bilinear grid",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "ggml-org/Kimi-VL-A3B-Thinking-2506-GGUF",
+            "formats": "GGUF Q4_K_M \u002B mmproj (F16)",
+            "verification": "tower vs Kimi-VL\u0027s remote code on the mmproj\u0027s weights (CPU 5e-5, GPU 1e-3 relative rms); greedy description of llama.cpp\u0027s test image reads its headline (llama-mtmd-cli does not: #131); tiny Kimi-VL / K2.5 vs transformers",
+            "notes": "Kimi K2.5 / K3.1 towers are verified on tiny checkpoints only (#169); the HF import is #168"
+          }
+        }
+      ]
+    },
+    {
       "id": "internvl3-1b-instruct",
       "name": "InternVL3 1B Instruct",
       "kind": "text-generation",

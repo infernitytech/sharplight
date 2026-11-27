@@ -160,8 +160,11 @@ internal sealed partial class LatentDecoderGraphBuilder
 
     private bool IncludeEmbeddingsGraph { get; }
 
-    /// <summary>Builds the graphs: token decode, the draft head when the model has one and, with auxiliary graphs, decode from embeddings.</summary>
-    public Dictionary<string, ComputeGraph> BuildGraphs()
+    /// <summary>
+    /// Builds the graphs: token decode, the draft head when the model has one, with auxiliary graphs decode from embeddings and, with
+    /// <paramref name="multimodal"/>, <see cref="WellKnown.DecodeMultimodalGraph"/> (token or media embedding per prompt row).
+    /// </summary>
+    public Dictionary<string, ComputeGraph> BuildGraphs(bool multimodal = false)
     {
         var graphs = new Dictionary<string, ComputeGraph> { [WellKnown.DecodeGraph] = Build(WellKnown.DecodeGraph, embeddingsInput: false) };
         _tokens = null;
@@ -182,10 +185,16 @@ internal sealed partial class LatentDecoderGraphBuilder
             graphs["decode_embeddings"] = Build("decode_embeddings", embeddingsInput: true);
         }
 
+        if (multimodal)
+        {
+            graphs[WellKnown.DecodeMultimodalGraph] = Build(WellKnown.DecodeMultimodalGraph, embeddingsInput: false, mixed: true);
+            _tokens = null;
+        }
+
         return graphs;
     }
 
-    private ComputeGraph Build(string name, bool embeddingsInput)
+    private ComputeGraph Build(string name, bool embeddingsInput, bool mixed = false)
     {
         var b = new GraphBuilder(name, _src.Weight);
         var T = Dim.Sym(WellKnown.TokenSymbol);
@@ -205,6 +214,14 @@ internal sealed partial class LatentDecoderGraphBuilder
                 if (_hp.EmbeddingScale != 1f)
                 {
                     x = b.Scale(x, _hp.EmbeddingScale);
+                }
+
+                if (mixed)
+                {
+                    // Rows are token embeddings or media embeddings: x = tok·(1 − mask) + emb·mask (the media rows replace the scaled token rows).
+                    var emb = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(T, _hp.HiddenSize));
+                    var mask = b.Input("embedding_mask", InputRole.EmbeddingMask, DataType.F32, new Shape(T, 1));
+                    x = b.Add(b.Mul(x, b.Scale(mask, -1f, 1f)), b.Mul(emb, mask), "inp_mixed");
                 }
 
                 if (_hp.PerLayerSize > 0)

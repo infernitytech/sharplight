@@ -17,3 +17,4 @@ run clef mk_tiny_clef.py "$HF" "$SRC/clef-flash"
 run vllm_decision2 mk_tiny_vllm_decision2.py "$HF" "$SRC/Decision-2.0-Kai-0.6B"
 run cogvlm mk_tiny_cogvlm.py "$SRC/cogvlm-chat-hf" "$SRC/vicuna-7b-v1.5" "$HF/tiny-random-cogvlm"
 for f in lfm3 spark2_5 clover_moe mimo_v2 llava_onevision2; do run remote_$f mk_tiny_remote_code.py $f "$HF/tiny-random-$f"; done
+run kimi_vl kimi_vl_reference.py "$HF/tiny-random-kimi-vl"   # after mk_tiny_kimi_vl.py (no remote code), #131

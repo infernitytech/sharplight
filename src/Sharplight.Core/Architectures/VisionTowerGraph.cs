@@ -10,13 +10,13 @@ namespace Sharplight.Architectures;
 /// <see cref="VisionParameters"/> and <c>vision.*</c> weights (documented on <see cref="VisionParameters"/>):
 /// patch embedding (a MatMul over the patchified input, optionally normed: GLM-4V) + learned position embedding (bilinear or bicubic taps) →
 /// optional class row (EVA2-CLIP: appended after the patches; attention without rotary embedding does not depend on row order, and the output
-/// layout leaves it out; tiled InternViT: one class row per view, placed by the trunk-order input and dropped again before the merger; Inkling 2: the same
-/// with one view, the class row at the rotary origin) → optional norm of the trunk input (Inkling 2) → pre-norm or post-norm transformer blocks (LayerNorm or RMS norm, fused or separate QKV bidirectional multi-head attention with axial 2-D rotary
+/// layout leaves it out; tiled InternViT: one class row per view, placed by the trunk-order input and dropped again before the merger; Inkling 2 and Llama 4: the same
+/// (one view or a class row per tile), the class row at the rotary origin) → optional norm of the trunk input (Inkling 2, Llama 4) → pre-norm or post-norm transformer blocks (LayerNorm or RMS norm, fused or separate QKV bidirectional multi-head attention with axial 2-D rotary
 /// embedding, over the whole image or within windows (Qwen2.5-VL), grouped-query with per-head query / key norms (LFM3-VL), plain or gated MLP, optional layer
 /// scales: InternViT; or gated depthwise-convolution blocks over the patch grid, LFM3-VL; optionally a ViT merger after one
 /// layer that halves the grid, MiniCPM-V 4.6) → optional trunk post-norm (PaddleOCR-VL, GLM-4V) →
 /// patch merger (optional per-patch norm, m×m merge, optional linear downsample and linear/LayerNorm/GELU projection (GLM-4V), plain or
-/// gated 2-layer MLP) producing embeddings of the language model's hidden size, optionally followed by an output stage (HunyuanVL: a learned
+/// gated 2-layer MLP, optionally with an activation after its second layer: Llama 4) producing embeddings of the language model's hidden size, optionally followed by an output stage (HunyuanVL: a learned
 /// separator row after every row of merged tokens, a linear projection, learned begin / end rows and a final norm, composed through the
 /// output-layout input). DeepStack towers
 /// (Qwen3-VL) also merge the outputs of selected layers (m×m merge, LayerNorm, 2-layer MLP each) and append them to the embedding row.
@@ -133,7 +133,7 @@ internal static class VisionTowerGraph
 
         if (b.HasWeight("vision.pre_norm.weight"))
         {
-            // Inkling 2: a norm of every trunk input row (patches with their position embedding, the class row).
+            // Inkling 2, Llama 4: a norm of every trunk input row (patches with their position embedding, the class row).
             x = Norm(b, p, x, "vision.pre_norm");
         }
 
@@ -218,8 +218,14 @@ internal static class VisionTowerGraph
             var act = b.HasWeight("vision.merger.gate.weight")
                 ? b.Mul(Activation(b, b.Linear(h, "vision.merger.gate.weight", "vision.merger.gate.bias"), p.MergerActivation), up)
                 : Activation(b, up, p.MergerActivation);
-            bool outputStage = layout is not null || b.HasWeight("vision.merger.out.weight");
+            bool outputStage = layout is not null || b.HasWeight("vision.merger.out.weight") || b.HasWeight("vision.merger.out_norm.weight");
             var down = b.Linear(act, "vision.merger.down.weight", "vision.merger.down.bias", outputStage ? "merger_down" : VisionParameters.EmbeddingsOutput);
+            if (p.MergerDownActivation)
+            {
+                // Llama 4's adapter: the activation after both of its layers.
+                down = Activation(b, down, p.MergerActivation);
+            }
+
             var rows = deepstack.Count == 0 ? down : b.Concat(1, [down, .. deepstack]);
             // Windowed towers run window by window; the output goes back to merge-window raster order.
             rows = windowOrder is null ? rows : b.Gather(rows, windowOrder);
@@ -300,9 +306,9 @@ internal static class VisionTowerGraph
     /// </summary>
     internal static Value EncoderLayer(GraphBuilder b, VisionParameters p, Value x, int il, Value? cos, Value? sinSigned, Value? mask, int kvHeads = 0)
     {
-        int H = p.HiddenSize;
         int heads = p.HeadCount;
         int D = p.HeadDim;
+        int H = p.AttentionWidth;   // width of q / k / v (the hidden size unless head_dim says otherwise, Kimi K3.1)
         Value? windowSpans = mask;
         string w = $"vision.layers.{il}.";
         // Row count: the symbolic patch count (kept by 0) or, in static graphs, the fixed one.
@@ -332,7 +338,7 @@ internal static class VisionTowerGraph
             }
 
             var ga = b.Emit1("Attention", mask is not null ? [gq, gk, gv, mask] : [gq, gk, gv], Attributes.From(("scale", scale), ("causal", false)), $"{w}attn");
-            var go = LayerScale(b, b.Linear(b.Reshape(ga, n, H), w + "attention.o.weight", w + "attention.o.bias"), w + "attention.layer_scale");
+            var go = LayerScale(b, b.Linear(b.Reshape(ga, n, (long)heads * D), w + "attention.o.weight", w + "attention.o.bias"), w + "attention.layer_scale");
             return Mlp(b, p, b.Add(x, go, $"{w}attn_residual"), w);
         }
 
@@ -506,7 +512,8 @@ internal static class VisionTowerGraph
     /// sin (negated on the first half) as [N, 1, D], so that rotate(x) = x·cos + swap_halves(x)·sinSigned. The interleaved layout (Pixtral)
     /// rotates adjacent pairs (2i, 2i + 1): pair i &lt; head_dim/4 by row·f_i, pair head_dim/4 + i by col·f_i·base^(-2/head_dim) (the odd
     /// frequencies of the head), each angle repeated for both elements of its pair and the sine negated on the even elements. The pairwise layout
-    /// (Inkling 2) rotates adjacent pairs too, pair i &lt; head_dim/4 by col·f_i and pair head_dim/4 + i by row·f_i. A tower with a class token in its
+    /// (Inkling 2) rotates adjacent pairs too, pair i &lt; head_dim/4 by col·f_i and pair head_dim/4 + i by row·f_i; the alternating one (Kimi-VL) pair 2j by
+/// col·f_j and pair 2j + 1 by row·f_j. A tower with a class token in its
     /// trunk (<paramref name="trunkOrder"/>) puts the class row at position (0, 0) and the patches at (row + 1, col + 1), in trunk order.
     /// </summary>
     private static (Value Cos, Value SinSigned) RotaryTables(GraphBuilder b, VisionParameters p, Value positions, Value? trunkOrder)
@@ -515,7 +522,8 @@ internal static class VisionTowerGraph
         int F = D / 4;
         bool split = p.RopeLayout == VisionParameters.SplitRopeLayout;
         bool pairwise = p.RopeLayout == VisionParameters.PairwiseRopeLayout;
-        bool interleaved = pairwise || p.RopeLayout == VisionParameters.InterleavedRopeLayout;
+        bool alternating = p.RopeLayout == VisionParameters.AlternatingRopeLayout;
+        bool interleaved = pairwise || alternating || p.RopeLayout == VisionParameters.InterleavedRopeLayout;
         var freqs = new float[F];
         var oddFreqs = new float[F];
         for (int j = 0; j < F; j++)
@@ -544,7 +552,14 @@ internal static class VisionTowerGraph
 
         var row = b.Mul(b.Slice(pos, 1, 0, 1), cf);
         Value angle;
-        if (pairwise)
+        if (alternating)
+        {
+            // Adjacent pairs alternating column, row (pair 2j by col·f_j, pair 2j + 1 by row·f_j): [col_0, row_0, col_1, row_1, ...].
+            var col = b.Mul(b.Slice(pos, 1, 1, 1), cf);
+            var pairs = b.Reshape(b.Concat(2, b.Reshape(col, 0, F, 1), b.Reshape(row, 0, F, 1)), 0, 2 * F, 1);
+            angle = b.Reshape(b.Concat(2, pairs, pairs), 0, 1, D);
+        }
+        else if (pairwise)
         {
             // Adjacent pairs, the columns on the first half, the rows on the second, the same frequencies.
             var col = b.Mul(b.Slice(pos, 1, 1, 1), cf);
@@ -574,7 +589,7 @@ internal static class VisionTowerGraph
     {
         int q = D / 4;
         Value swapped;
-        if (layout is VisionParameters.InterleavedRopeLayout or VisionParameters.PairwiseRopeLayout)
+        if (layout is VisionParameters.InterleavedRopeLayout or VisionParameters.PairwiseRopeLayout or VisionParameters.AlternatingRopeLayout)
         {
             // Adjacent pairs (2i, 2i + 1) swapped: x viewed as [N, heads·D/2, 2].
             long heads = x.Shape[1].Fixed;
