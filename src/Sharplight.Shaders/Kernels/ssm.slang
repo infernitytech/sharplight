@@ -7,6 +7,7 @@
 // [U, 4] runs table, a run at position 0 starts from zero state); y dense.
 // Macros: H, P, G, N, XS0, XS1, DTS0, BS0, BS1, CS0, CS1, LPR, PB (P % PB == 0), TB (tokens staged per block), DT_MIN, MULTI_SEQ, A_STATE (A is [H, N]: a decay per state element, Mamba-1 with P = 1)
 // ROLLBACK, KR, RW: rollback form (see recurrent.slang); record row: per head h at h * (P + 1) x [P] and the raw dt, then B [G, N] at H * (P + 1).
+#include "softplus.slang"
 #include "state16.slang"   // STATE_FMT: f32 / f16 / bf16 state (rounded after every token)
 
 #ifndef ROLLBACK
@@ -16,6 +17,11 @@
 // snapshots [U, 2] i32 (k, row): a run with k > 0 also stores the state after its first k rows (after a replay) into state row `row`.
 #ifndef SNAPSHOT
 #define SNAPSHOT 0
+#endif
+// SEQ_MAX_ROWS (multi-sequence: runs longer than this are left to the chunked SSD form, chunked.slang; 0 = serve every run). In the
+// rollback form such a run only replays its committed rows into the state here (the chunked form runs after this kernel).
+#ifndef SEQ_MAX_ROWS
+#define SEQ_MAX_ROWS 0
 #endif
 
 #ifdef KERNEL_SSM_SCAN
@@ -77,8 +83,17 @@ void ssm_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Ssm
 
 #if MULTI_SEQ
     int4 run = int4(p.runs[gid.z * 4], p.runs[gid.z * 4 + 1], p.runs[gid.z * 4 + 2], p.runs[gid.z * 4 + 3]);
+#if SEQ_MAX_ROWS && ROLLBACK
+    bool handoff = run.z > SEQ_MAX_ROWS;   // never tentative: the lowering keeps SEQ_MAX_ROWS at or above the record rows
+    if (handoff && (run.w == 0 || p.commits[gid.z * 4] == 0)) return;
+#elif SEQ_MAX_ROWS
+    if (run.z > SEQ_MAX_ROWS) return;
+#endif
     STATE_T* st = p.state + ((uint64_t(run.x) * H + h) * P + row) * N + part;
     uint tBeg = uint(run.y), tEnd = uint(run.y + run.z);
+#if SEQ_MAX_ROWS && ROLLBACK
+    if (handoff) tEnd = tBeg;
+#endif
     bool fresh = run.w == 0;
 #else
     STATE_T* st = p.state + (uint64_t(h) * P + row) * N + part;
@@ -154,8 +169,7 @@ void ssm_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Ssm
 #endif
             }
             float v = raw + bias;
-            float s = v > 20.0 ? v : log(1.0 + exp(v));
-            s = max(s, DT_MIN);
+            float s = max(ssm_softplus(v), DT_MIN);
             sdt[i] = s;
             sdec[i] = exp(s * A);
         }

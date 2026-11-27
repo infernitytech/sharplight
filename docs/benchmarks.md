@@ -1514,7 +1514,7 @@ so two workgroups fit per multiprocessor: 609 → 520 µs.
 
 ### 18.6 Reuse for other linear-recurrent ops (design notes, not implemented)
 
-* **Mamba-2 SSD** (`SelectiveScan` with a scalar decay per head) is the same chunk algebra with β = 1 and no delta
+* **Mamba-2 SSD** (implemented in section 135) (`SelectiveScan` with a scalar decay per head) is the same chunk algebra with β = 1 and no delta
   correction: there is no L and no triangular inverse, so `Tb` = I and U = V. A chunked SSD would be a prep kernel without
   the solve (only P = C Bᵀ ⊙ decay mask) plus the existing sequential pass with step 4 dropped. The kernels take the decay
   only through G, so this needs no new decay handling. It was not implemented here because the SSD models in the tests are
@@ -19656,6 +19656,84 @@ Found on the way: the fused `delta_chunk_state` is about 35 % slower on the CUDA
 T = 2048, two parts). It is 11.5 % of the CUDA prefill step: #164.
 
 ```bash
-git apply bench/results/s134/split-form.patch && dotnet build Sharplight.slnx -c Release
+git switch -d 2702e5f2 && git apply <saved copy of bench/results/s134/split-form.patch> && dotnet build Sharplight.slnx -c Release
 FP8=<Qwen3.8-27B-FP8 dir> Q8=<Qwen3.8-27B-Q8_0.gguf> bench/s134_split.sh profile vulkan   # also: cuda; prefill vulkan|cuda
 ```
+
+## 135. Chunked Mamba-2 SSD selective scan (granite-4.0-h-tiny Q8_0 prefill T = 2048: scan 631 → 407 µs per layer, 21.3k → 24.1k tok/s on Vulkan, 19.9k → 23.6k on CUDA; RTX 4090) (2026-11-27)
+
+Issue #114 (follow-up of §18.6). `SelectiveScan` with a scalar decay per head (Mamba-2; Mamba-1's per-element A keeps
+`ssm_scan`) runs its runs of at least `SHARPLIGHT_DELTA_CHUNK_MIN` (64) rows on the chunked delta-rule kernels
+(`chunked.slang`, macro `SSD`; lowering `GraphLowerer.Ssm.cs` through `EmitChunkedDeltaRule`):
+
+* q = C, k = B (key heads = the B / C groups, `GROUPED_HEADS`: head h reads group h / (H / G)), v = x, SCALE = 1. β is dt,
+  g = dt·A, and there is no delta correction: no K Kᵀ, no L, no triangular solve, Tb = diag(dt), R = V. `delta_chunk_prep`
+  computes dt = max(softplus(raw + bias), dt_min) and G, writes dt next to G (a second plane of the decay scratch) and P;
+  `delta_chunk_state` drops the K Sᵀ product (step 2) and Tb R (step 4), writes U = diag(dt) V directly, and adds the D skip
+  to the outputs.
+* U is stored scaled by 2^-e per chunk (2^e ≤ max dt < 2^(e+1)); P U and Kᵀ U' are scaled back in f32, exactly. Mamba-2 dt
+  can be ~1e-5 (granite-4.0-h-tiny has dt biases down to −12), which would put U below the f16 normal range, where the
+  two-part split keeps only the scaled lo part (one f16 of precision).
+* Multi-sequence (short runs take `ssm_scan`, which skips runs ≥ 64 rows with `SEQ_MAX_ROWS`), snapshots (the chunked
+  form's shortened first chunk) and the rollback form (`ssm_scan` replays the committed rows first and hands longer runs
+  over, as the delta rule does) come with the chunk kernels. 16-bit states are rounded after every chunk (§18 / #11).
+* `SHARPLIGHT_SSM_CHUNK=0` keeps the token-by-token scan (`SHARPLIGHT_DELTA_CHUNK=0` disables both chunked forms).
+* **softplus fix (both kernels).** `ssm_scan` computed dt as `log(1 + exp(v))` in f32, which is ~1 % off for v ≈ −12
+  (1 + 6e-6 rounds). `softplus.slang` uses a log1p series below exp(v) = 0.1 (relative error < 2e-7); the CPU op computes in
+  double. This changes the GPU outputs of every Mamba-2 model slightly (towards the CPU reference).
+
+**Is the scan a real share of prefill?** Yes on the bigger hybrids: `SHARPLIGHT_VK_PROFILE=1`, one prefill pass of T rows
+(`--bench T --ctx T+256 --batch T`), token-by-token `ssm_scan`:
+
+| model (Mamba-2 layers, H × P × N, groups) | T = 512 | T = 2048 | T = 8192 |
+|---|---|---|---|
+| granite-4.0-h-tiny Q8_0 (36 of 40, 48 × 64 × 128, 1; 7B MoE, 1B active) | 18 % | 24 % | 24 % |
+| granite-4.0-h-350m bf16 (28 of 32, 48 × 32 × 128, 1) | 38 % | 50 % | 56 % |
+
+**Kernel time** (minimum per layer launch, µs; chunked = qk + prep + state) and prefill throughput (best of the CLI's runs,
+tok/s), RTX 4090 GPU 0 (it also drives the desktop; end-to-end numbers at T = 512 are within the noise):
+
+| model, provider | T | `ssm_scan` | chunked (qk + prep + state) | prefill before → after |
+|---|---|---|---|---|
+| granite-4.0-h-tiny Q8_0, Vulkan | 512 | 172 | 176 (0 + 45 + 131) | 15.7k → 13.3-15.2k (noise) |
+| | 2048 | 631 | 407 (3 + 84 + 320) | 21.3k → 24.1k (+13 %) |
+| | 8192 | 2428 | 1652 (13 + 315 + 1323) | 21.2k → 23.7k (+12 %) |
+| granite-4.0-h-tiny Q8_0, CUDA | 512 | 182 | 128 (3 + 33 + 92) | 14.9k → 16.8k |
+| | 2048 | 715 | 482 (4 + 122 + 356) | 19.9k → 23.6k (+19 %) |
+| | 8192 | 3277 | 2018 (15 + 472 + 1531) | 19.2k → 22.3k (+17 %) |
+| granite-4.0-h-350m bf16, Vulkan | 512 | 135 | 116 (1 + 30 + 85) | 55.6k → 58.2k |
+| | 2048 | 535 | 424 (3 + 90 + 331) | 68.3k → 75.3k (+10 %) |
+| | 8192 | 2399 | 1647 (9 + 315 + 1323) | 67.3k → 81.1k (+20 %) |
+| granite-4.0-h-350m bf16, CUDA | 512 | 172 | 133 (3 + 35 + 95) | 46.2k → 51.5k |
+| | 2048 | 674 | 503 (4 + 130 + 369) | 70.4k → 82.1k (+17 %) |
+| | 8192 | 3248 | 2013 (10 + 470 + 1533) | 56.5k → 74.5k (+32 %) |
+
+The scan gets 1.3-1.6x faster, less than the delta rule's 2.1x (§18.4), because the token-by-token scan is already cheaper
+than the token-by-token delta rule. The sequential `delta_chunk_state` pass dominates: 48 heads × 2 column blocks = 96
+workgroups on 128 multiprocessors (16-column blocks: no gain). 8 subgroups instead of the plan's 4 (the SSD pass has no step
+4, so fewer registers) help at T ≥ 2048 (320 → 250-270 µs on the tiny) but lose at T = 512 (83-89 → 110-121 µs); the
+shared plan stays. `delta_chunk_prep` recomputes C Bᵀ for each of a group's heads (all 48 heads share one group here);
+computing it once per group is the obvious next step (#162). Decode is unchanged (single-row steps keep `ssm_scan`).
+
+**Accuracy.** Op level (`ChunkedSsdTests`, Vulkan and CUDA vs the CPU op, batches `[150, 1, 64, 3, 63, 200, 1]`, all
+outputs): f32 state within 5e-5 + 5e-4·|y| for unit-scale inputs; granite-tiny-like inputs (dt ≈ 1e-5 without dt_min, x / B / C
+up to 40) within 2e-3 absolute, which the token-by-token GPU scan needs too (9e-4 there); 16-bit states within their rounding
+(f16 2e-2 + 5e-2·|y|, bf16 5e-2 + 5e-2·|y|: an unnormalized state rounded every 64 rows instead of every row). Multi-sequence
+scripts (long and short runs in one step, a slot restart), passes cut at chunk ends equal one pass bit for bit, and the
+token-by-token fallback without f16 matrices.
+
+Model level, last-prompt-token logits of a 200-token prompt prefilled in one step, chunked vs `SHARPLIGHT_SSM_CHUNK=0` on the
+same build and batching:
+
+| model | Vulkan relRms | CUDA relRms | top-1 |
+|---|---|---|---|
+| granite-4.0-h-350m bf16 | 3.2e-4 | 2.3e-3 | same |
+| granite-4.0-h-tiny Q8_0 | 4.8e-3 | 2.5e-3 | same |
+
+granite-4.0-h-tiny is an MoE: a perturbation anywhere (even the reference's own batching, both runs token by token) can flip a
+routed expert of a row and move its logits by ~0.4, so `ChunkedScanModelTests` (Families: one-step prefill vs 16-row steps,
+next to a second slot's short run, then a decode step) checks it on the top-1 token and the dense models on the logits
+(2e-3 of the logit scale). `StepStateSnapshotTests` with a bf16 scan state now allows the 16-bit tolerance where a kept
+state moves the chunk ends (as for the delta rule).
+
+RWKV-7 (per-channel decay plus the low-rank a bᵀ term, FLA `chunk_dplr`) is not part of this change: #161.
