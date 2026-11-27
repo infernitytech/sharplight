@@ -251,6 +251,7 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         bool tiled = vision?.TileLayout == VisionParameters.Idefics3TileLayout;
         bool lfm2 = vision?.TileLayout == VisionParameters.Lfm2TileLayout;
         bool minicpmv = vision?.TileLayout == VisionParameters.MiniCpmVTileLayout;
+        bool llama4 = vision?.TileLayout == VisionParameters.Llama4TileLayout;
         var toks = new List<int>(tokens.Length);
         var imageIndex = new List<int>(tokens.Length);
         var imageRow = new List<int>(tokens.Length);
@@ -299,6 +300,13 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
             if (minicpmv)
             {
                 MiniCpmVLayout(vision!, context, im, img, Text, Rows);
+                img++;
+                continue;
+            }
+
+            if (llama4)
+            {
+                Llama4Layout(vision!, context, im, img, Text, Rows);
                 img++;
                 continue;
             }
@@ -374,6 +382,43 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
                 text(sliceEnd);
             }
         }
+    }
+
+    /// <summary>
+    /// The Llama 4 layout (Llama4Processor._prompt_split_image): <c>&lt;|image_start|&gt;</c>, for a tiled image per tile row its tiles' rows with
+    /// <c>&lt;|tile_x_separator|&gt;</c> between two tiles and <c>&lt;|tile_y_separator|&gt;</c> after the row, then <c>&lt;|image|&gt;</c>, the global
+    /// view's rows (an untiled image's only tile) and <c>&lt;|image_end|&gt;</c>.
+    /// </summary>
+    private static void Llama4Layout(VisionParameters vision, MultimodalContext context, PreprocessedImage image, int img, Action<int> text,
+        Action<int, int, int> rows)
+    {
+        text(context.RequireToken(vision.ImageBeginToken));
+        int tiles = image.TileColumns * image.TileRows;
+        int perView = image.TokenCount / (tiles + 1);
+        int row = 0;
+        if (tiles > 0)
+        {
+            int x = context.RequireToken("<|tile_x_separator|>");
+            int y = context.RequireToken("<|tile_y_separator|>");
+            for (int r = 0; r < image.TileRows; r++)
+            {
+                for (int c = 0; c < image.TileColumns; c++)
+                {
+                    rows(img, row, perView);
+                    row += perView;
+                    if (c < image.TileColumns - 1)
+                    {
+                        text(x);
+                    }
+                }
+
+                text(y);
+            }
+        }
+
+        text(context.RequireToken(vision.TileGlobalToken));
+        rows(img, row, image.TokenCount - row);
+        text(context.RequireToken(vision.ImageEndToken));
     }
 
     /// <summary>

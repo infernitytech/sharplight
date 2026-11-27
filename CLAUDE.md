@@ -129,6 +129,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   past the 256-row sliding window (llama.cpp and Sharplight match the release code), and HF `generate` applies generation_config.json's
   repetition_penalty, so take plain greedy from argmax of forward passes. Tests rendering a chat template must pass the tokenizer's BOS string to
   `ChatTemplate` (templates that write `bos_token` themselves, LFM3) as the serving path does; `""` silently drops it.
+  Llama 4 (`llama4`, #130): the engine follows transformers, not llama.cpp HEAD (its pixel shuffle transposes each view's tokens, tanh GELU,
+  no tile separators, llava-uhd tiling); HEAD's converter writes the blocks' `post_attention_layernorm` as `attn_post_norm` (read as ln2).
+  Llama4ImageProcessor needs torchvision (`~/venvs/llama4` on fedora-blackwell: torch 2.11 CPU + torchvision 0.26 + transformers 5.24) and
+  computes the resized side in a float32 tensor when the canvas is smaller than the image (one pixel less at times; `Llama4Canvas` mirrors it).
+  Real towers whose text model is too big are tested tower-only (`Llama4VisionTests`: `GgufImporter.Open(mmproj)` → `VisionTowerGraph.Build`
+  → `VisionEncoder.Create`) against `llama4_reference.py` on the mmproj's weights.
 - Sharplight.Video.Tests (BundledFfmpegTests) fails, by design, without the bundled FFmpeg libraries in
   `native/ffmpeg/out/<rid>/` (gitignored, so needed once per checkout). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`

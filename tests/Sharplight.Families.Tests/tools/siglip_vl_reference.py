@@ -30,6 +30,10 @@ the tower, bypassing resizing and normalization, so that only the tower, the pro
 - mistral3: one 64×48 image (an 8×6 patch grid, 4×3 merged tokens); the prompt is the processor's ([IMG] per merged token, [IMG_BREAK]
   after every row but the last, [IMG_END]). llama.cpp's mmproj appends the [IMG_BREAK] embedding in the tower, so the reference embeddings
   hold those rows too (the text model's [IMG_BREAK] embedding) and "expanded_ids" writes them as [IMG].
+- llama4: a 2×1 tile grid cut from a 112×56 image plus the global view (the negated 56×56 pattern) last, as Llama4ImageProcessor; the prompt
+  replaces the chat template's <|image|> with Llama4Processor._prompt_split_image (<|image_start|>, per tile <|patch|> per image row,
+  <|tile_x_separator|> between the tiles of a row, <|tile_y_separator|> after it, <|image|>, the global view's rows, <|image_end|>). Needs
+  torchvision (AutoProcessor).
 Writes <model_dir>/reference_image.json: the embeddings (all views, in output order), the top-10 logits of the last prompt row, the greedy
 continuation and "prompt_ids" with one placeholder per image (the runtime expands it).
 """
@@ -199,6 +203,22 @@ with torch.no_grad():
         prompt_ids = tokenizer(text, add_special_tokens=False).input_ids
         image = "<img>" + "<IMG_CONTEXT>" * int(embeddings.shape[0]) + "</img>"
         input_ids = torch.tensor([tokenizer(text.replace("<IMG_CONTEXT>", image), add_special_tokens=False).input_ids])
+        kwargs = dict(pixel_values=pixel_values)
+        result.update(width=columns * tile, height=rows * tile, tile_columns=columns, tile_rows=rows, expanded_ids=input_ids[0].tolist())
+    elif config.model_type == "llama4":
+        tile = config.vision_config.image_size
+        columns, rows = 2, 1
+        canvas = sine(columns * tile, rows * tile)
+        views = [canvas[:, r * tile:(r + 1) * tile, c * tile:(c + 1) * tile] for r in range(rows) for c in range(columns)] + [-sine(tile, tile)]
+        pixel_values = torch.from_numpy(np.ascontiguousarray(np.stack(views)))                          # [views, C, T, T]
+        features = model.get_image_features(pixel_values=pixel_values).last_hidden_state
+        embeddings = model.multi_modal_projector(features.reshape(-1, features.shape[-1]))
+        text = "<|begin_of_text|><|header_start|>user<|header_end|>\n\n<|image|>Describe this image.<|eot|><|header_start|>assistant<|header_end|>\n\n"
+        prompt_ids = tokenizer(text, add_special_tokens=False).input_ids
+        processor = AutoProcessor.from_pretrained(model_dir)
+        per_tile = int(embeddings.shape[0]) // len(views)
+        input_ids = torch.tensor([tokenizer(text.replace("<|image|>", processor._prompt_split_image((rows, columns), per_tile)),
+                                            add_special_tokens=False).input_ids])
         kwargs = dict(pixel_values=pixel_values)
         result.update(width=columns * tile, height=rows * tile, tile_columns=columns, tile_rows=rows, expanded_ids=input_ids[0].tolist())
     elif config.model_type == "minicpmv4_6":
