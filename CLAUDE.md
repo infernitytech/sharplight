@@ -101,7 +101,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   PaliGemma (`paligemma` HF import, #105): `image_attention` `prefix` puts the images first and makes the whole prompt one block through an
   explicit per-row lookahead (`MultimodalPrompt.Lookahead` → `SequenceInput.Lookahead` / `GenerationRequest.PromptLookahead`; the block's tokens
   and media key its cached KV blocks). transformers' sdpa path attends over the whole prompt when `token_type_ids` are missing — take causal
-  references from the eager path. Tiny models: `mk_tiny_paligemma.py paligemma-vl|paligemma2-vl` (`TOKENIZER_DIR` = a local copy of the ungated
+  references from the eager path. A block is never split (#148): prefix models get `LlmModel.PrefixPassRows` rows per pass (image + 512),
+  the engine takes a block whole or waits, longer prefixes fail; with a window a block's rows still see the whole block (`look_back` in the
+  kernels). Tiny models: `mk_tiny_paligemma.py paligemma-vl|paligemma2-vl` (`TOKENIZER_DIR` = a local copy of the ungated
   fal/paligemma-3b-mix-224), references `siglip_vl_reference.py`; real model `paligemma_reference.py` (needs pillow). Towers whose views differ in size
   (LFM2-VL tiles + thumbnail) go through `VisionPreprocessor.PatchifyViews`; the `hybrid` adapter (LFM2) takes a tower like `decoder`.
   `siglip_vl_reference.py` for LFM2-VL needs torchvision in the venv (`uv pip install torchvision` matching the torch build).

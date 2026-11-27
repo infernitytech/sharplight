@@ -81,7 +81,7 @@ internal sealed unsafe partial class CpuCompiledSegment
             alibiSlopes: a.Get<float[]?>("alibi_slopes", null), pages: table is null ? null : new KvPages(table, a.Get("block_size", 0L)),
             positionBias: a.Get<float[]?>("position_bias", null), positionBiasRange: a.Get("position_bias_range", 0), selection: selection,
             compressed: compressed is null ? null : new CompressedKv(compressed, compression), relativeBias: relativeBias, relativeExtent: relativeExtent,
-            lookahead: lookahead);
+            lookahead: lookahead, lookaheadBlock: a.Get("lookahead_block", false));
         AddStep(attention, Touched(q, k, v, sinks, compressed, selection, relativeBias, lookahead, rows, table, y));
         _refs[n.Output] = y;
     }

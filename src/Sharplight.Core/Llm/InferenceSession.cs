@@ -487,9 +487,10 @@ public sealed class InferenceSession : IDisposable
 
     /// <summary>
     /// Rows of the multimodal pass starting at <paramref name="start"/>: up to the compiled maximum, ending before an image span (or a block of
-    /// an explicit <see cref="MultimodalPrompt.Lookahead"/>) that would not fit whole when its rows attend to each other (a span longer than a
+    /// an explicit <see cref="MultimodalPrompt.Lookahead"/>) that would not fit whole when its rows attend to each other (an image span longer than a
     /// pass is split, its parts seeing within themselves).
     /// </summary>
+    /// <exception cref="InvalidOperationException">A block of the explicit lookahead is longer than a pass.</exception>
     private int MultimodalPassRows(MultimodalPrompt prompt, int start)
     {
         int end = Math.Min(prompt.Length, start + _maxTokens);
@@ -511,7 +512,13 @@ public sealed class InferenceSession : IDisposable
                         first--;
                     }
 
-                    return first > start ? first - start : end - start;
+                    if (first == start)
+                    {
+                        throw new InvalidOperationException(
+                            $"The prompt's bidirectional block of rows [{start}, {row + explicitRows[row]}] does not fit a pass of {_maxTokens} rows; load the model with a larger MaxBatchTokens.");
+                    }
+
+                    return first - start;
                 }
             }
 

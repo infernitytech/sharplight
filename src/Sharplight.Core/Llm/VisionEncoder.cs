@@ -100,7 +100,8 @@ public sealed class VisionEncoder : IDisposable
     /// <summary>
     /// Output tokens per image the encoder is compiled for: <c>MaxTokens</c> of <paramref name="limits"/>, else the model's pixel budget where it is below
     /// <see cref="DefaultMaxTokens"/> (<paramref name="modelBudget"/>: the preprocessor then keeps max_pixels itself, as the reference processor; #145),
-    /// else <see cref="DefaultMaxTokens"/>; tiled towers get room for their largest grid.
+    /// else <see cref="DefaultMaxTokens"/>; tiled towers get room for their largest grid, fixed-square towers (<see cref="VisionParameters.ImageSize"/>,
+    /// which never resize below it) for their square (PaliGemma 896²: 4096 tokens; #148).
     /// </summary>
     internal static int TokenBound(VisionParameters p, ImageTokenLimits? limits, out bool modelBudget)
     {
@@ -121,6 +122,11 @@ public sealed class VisionEncoder : IDisposable
         {
             // Tiled towers (Idefics3): the image size follows the tile grid, not the token limits; room for the largest grid.
             maxTokens = Math.Max(maxTokens, p.MaxTiledTokens);
+        }
+        else if (p.ImageSize > 0 && p.PatchSize > 0)
+        {
+            int side = p.ImageSize / (p.PatchSize * Math.Max(1, p.SpatialMergeSize));
+            maxTokens = Math.Max(maxTokens, p.OutputTokenCount(side, side));
         }
 
         return maxTokens;

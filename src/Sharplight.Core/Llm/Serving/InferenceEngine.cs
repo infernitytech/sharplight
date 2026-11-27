@@ -418,7 +418,17 @@ public sealed class InferenceEngine : IDisposable
             throw new EngineException(error, "invalid_request");
         }
 
-        return new PromptLayout(request, _decoder.PositionAxes, _decoder.TextPositionAxes);
+        var layout = new PromptLayout(request, _decoder.PositionAxes, _decoder.TextPositionAxes);
+        if (request.PromptLookahead is not null && _decoder.BidirectionalMediaRows && layout.BidirectionalSpans.FirstOrDefault(b => b.End - b.Start > _budget) is { End: > 0 } big)
+        {
+            // Every row of a block needs the K/V of all its rows in every layer: the whole block goes into one step.
+            Metrics.Rejected();
+            throw new EngineException(
+                $"The prompt's bidirectional block of {big.End - big.Start} rows does not fit a step of {_budget} rows; load the model with a larger MaxBatchTokens.",
+                "invalid_request");
+        }
+
+        return layout;
     }
 
     /// <summary>
@@ -1895,8 +1905,9 @@ public sealed class InferenceEngine : IDisposable
                 }
             }
 
-            int chunk = Math.Min(Math.Min(Math.Min(_prefillChunk, replay.Length - s.ReplayPos), budget.Tokens), KvRoom(s.Slot!, budget.KvBlocks));
-            chunk = ClipToWholeMedia(s, s.ReplayPos, ClipToEncodedMedia(s, s.ReplayPos, chunk));
+            int replayRoom = Math.Min(budget.Tokens, KvRoom(s.Slot!, budget.KvBlocks));
+            int chunk = Math.Min(Math.Min(_prefillChunk, replay.Length - s.ReplayPos), replayRoom);
+            chunk = ClipToWholeMedia(s, s.ReplayPos, ClipToEncodedMedia(s, s.ReplayPos, chunk), replayRoom);
             if (chunk <= 0)
             {
                 continue;
@@ -1949,7 +1960,7 @@ public sealed class InferenceEngine : IDisposable
                 s.TraceClip += " whole";
             }
 
-            chunk = ClipToWholeMedia(s, s.PromptPos, ClipToEncodedMedia(s, s.PromptPos, chunk));
+            chunk = ClipToWholeMedia(s, s.PromptPos, ClipToEncodedMedia(s, s.PromptPos, chunk), Math.Min(budget.Tokens, room));
             if (chunk <= 0)
             {
                 continue;
@@ -2418,10 +2429,13 @@ public sealed class InferenceEngine : IDisposable
     /// <summary>
     /// A decoder whose media rows attend to each other (<see cref="IBatchDecoder.BidirectionalMediaRows"/>): a chunk that would end inside a
     /// media (or a bidirectional block of <see cref="GenerationRequest.PromptLookahead"/>) starting after the chunk's first row ends before it (on a
-    /// block boundary where it can), so its rows go into one later step together. One that starts at the chunk's first row and is longer than the
-    /// chunk is still split (each part then sees within itself).
+    /// block boundary where it can), so its rows go into one later step together. One that starts at the chunk's first row (or before it, its
+    /// first rows attached from the prefix cache) and reaches past the chunk takes the rest of its rows in this step, beyond the prefill chunk if
+    /// need be, when <paramref name="limit"/> (the rows this step can still take) allows; else the sequence waits for a step with room for it
+    /// (0). Only a media span longer than any step is split (each part then sees within itself); blocks of an explicit lookahead that long are
+    /// refused at submission (<see cref="MediaLayout"/>).
     /// </summary>
-    private int ClipToWholeMedia(EngineSequence s, int pos, int chunk)
+    private int ClipToWholeMedia(EngineSequence s, int pos, int chunk, int limit)
     {
         if (chunk <= 0 || !_decoder.BidirectionalMediaRows || s.Layout is not { } layout)
         {
@@ -2431,12 +2445,31 @@ public sealed class InferenceEngine : IDisposable
         int end = pos + chunk;
         foreach (var m in layout.BidirectionalSpans)
         {
-            if (m.Start > pos && m.Start < end && m.End > end)
+            if (m.Start >= end || m.End <= end)
+            {
+                continue;
+            }
+
+            if (m.Start > pos)
             {
                 int bs = _decoder.KvBlockSize;
                 int aligned = bs > 0 ? m.Start / bs * bs - pos : 0;
                 return aligned > 0 ? aligned : m.Start - pos;
             }
+
+            int whole = m.End - pos;
+            if (layout.FirstMissing(pos, whole) >= 0)
+            {
+                return whole <= _budget ? 0 : chunk;   // the block's media are not all encoded yet
+            }
+
+            if (whole <= limit)
+            {
+                s.TraceClip += " block";
+                return whole;
+            }
+
+            return whole <= _budget ? 0 : chunk;
         }
 
         return chunk;
