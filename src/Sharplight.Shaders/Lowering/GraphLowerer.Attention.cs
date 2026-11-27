@@ -180,20 +180,53 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The per-(head, query) kernel with <c>LOOKAHEAD</c>: row t sees keys up to its position plus lookahead[t]. Long batches are sliced like the
-    /// scalar kernel's on devices with a submission budget.
+    /// Attention of a pass with rows that look ahead (<c>LOOKAHEAD</c>: row t sees keys up to its position plus lookahead[t], its window still
+    /// counting back from its position). Flash attention where the plain pass would take it (the hand-written CUDA kernel, <c>fe</c> with
+    /// <c>FE_CAUSAL</c> or <c>fa</c>, each with the per-row key limit; the block's key range ends at its last row's limit), else and for
+    /// passes of few rows the per-(head, query) kernel, sliced like the scalar kernel's on devices with a submission budget. Split-K decoding
+    /// and the mixed form (decode rows next to prompt chunks) have no lookahead: such steps run the flash kernel on every run, or the
+    /// per-(head, query) kernel when the runs are short (see <see cref="FlashWhen"/>). <c>SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0</c> keeps
+    /// every lookahead pass on the per-(head, query) kernel.
     /// </summary>
     private void EmitLookaheadAttention(AttentionPlan plan, TensorRef lookahead)
     {
         var q = plan.Q;
+        var a = plan.Node.Attributes;
+        var macros = new Dictionary<string, string>(plan.Macros) { ["LOOKAHEAD"] = "1" };
+        var look = new AttentionPlan
+        {
+            Node = plan.Node, Full = plan.Full, Q = plan.Q, K = plan.K, V = plan.V, Output = plan.Output, Sinks = plan.Sinks, Seq = plan.Seq,
+            Runs = plan.Runs, Pages = plan.Pages, RelativeBias = plan.RelativeBias, PositionBias = plan.PositionBias, Selection = plan.Selection,
+            Compressed = plan.Compressed, Lookahead = plan.Lookahead, Spans = plan.Spans, Mask = plan.Mask, SequenceRows = plan.SequenceRows,
+            Cross = plan.Cross, HQ = plan.HQ, HKV = plan.HKV, D = plan.D, DV = plan.DV, Macros = macros,
+        };
+        bool form = DiagnosticSwitches.AttentionLookaheadFlash && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null
+                    && plan.Sinks is not { Rank: 2 } && a.Get("chunk", 0) == 0 && MqaAttention(plan) is null;
+        bool wide = form && !CanUseFlashAttention(look) && WideFlashAttention(look);
+        bool flash = form && (wide || CanUseFlashAttention(look));
         long maxRows = q.Symbol is null ? q.Shape[0] : Bound(Dim.Sym(q.Symbol));
-        long sliceRows = SliceRows(plan, flash: false, maxRows);
-        var kernel = Lib("attention.slang", "main", new Dictionary<string, string>(plan.Macros) { ["LOOKAHEAD"] = "1" });
+        long sliceRows = SliceRows(look, flash, maxRows);
+        var kernel = Lib("attention.slang", "main", macros);
         for (long firstRow = 0; firstRow < maxRows; firstRow += sliceRows)
         {
             long first = firstRow;
-            var variant = new KernelVariant(b => Rows(b, q) > first, kernel, b => new Grid((uint)plan.HQ, (uint)Math.Min(sliceRows, Rows(b, q) - first)));
-            EmitAttentionLaunch(plan, [variant], plan.Output, first, split: false, lookahead: lookahead);
+            var variants = new List<KernelVariant>();
+            if (first == 0 && flash)
+            {
+                bool native = NativeFlashAttention(look);
+                if (native)
+                {
+                    variants.Add(NativeFlashVariant(look, FlashWhen(look), headBlocks: DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null));
+                }
+
+                if (!wide || !native)
+                {
+                    variants.Add(FlashVariant(look, keySplits: 1));
+                }
+            }
+
+            variants.Add(new KernelVariant(b => Rows(b, q) > first, kernel, b => new Grid((uint)plan.HQ, (uint)Math.Min(sliceRows, Rows(b, q) - first))));
+            EmitAttentionLaunch(look, variants, plan.Output, first, split: false, lookahead: lookahead);
         }
     }
 

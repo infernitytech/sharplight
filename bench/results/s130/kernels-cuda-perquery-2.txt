@@ -1,0 +1,13 @@
+BENCH gemma-3-4b attention window=0 T=266 image rows 5..260:     136.2 us (sum of kernel minima)
+BENCH gemma-3-4b attention window=0 T=266 causal (A = 1):      32.7 us (sum of kernel minima)
+BENCH gemma-3-4b attention window=0 T=1024 image rows 5..260:    1175.6 us (sum of kernel minima)
+BENCH gemma-3-4b attention window=0 T=1024 causal (A = 1):     122.9 us (sum of kernel minima)
+BENCH gemma-3-4b attention window=0 T=2048 image rows 5..260:    5042.2 us (sum of kernel minima)
+BENCH gemma-3-4b attention window=0 T=2048 causal (A = 1):     263.2 us (sum of kernel minima)
+BENCH gemma-3-4b attention window=1024 T=266 image rows 5..260:     148.5 us (sum of kernel minima)
+BENCH gemma-3-4b attention window=1024 T=266 causal (A = 1):      35.8 us (sum of kernel minima)
+BENCH gemma-3-4b attention window=1024 T=1024 image rows 5..260:    1197.8 us (sum of kernel minima)
+BENCH gemma-3-4b attention window=1024 T=1024 causal (A = 1):     124.9 us (sum of kernel minima)
+BENCH gemma-3-4b attention window=1024 T=2048 image rows 5..260:    3523.6 us (sum of kernel minima)
+BENCH gemma-3-4b attention window=1024 T=2048 causal (A = 1):     143.4 us (sum of kernel minima)
+   Sharplight.Vulkan.Tests  Total: 2, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 0.888s

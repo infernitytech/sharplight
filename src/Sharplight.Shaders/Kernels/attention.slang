@@ -41,8 +41,10 @@
 #ifndef SPANS
 #define SPANS 0
 #endif
-// LOOKAHEAD (`main` only, cached attention without CHUNK, SELECTED or COMP_ATTN): query row t also sees the look[t] keys after its own
-// position (rows of the same pass and sequence), e.g. the rest of its image (Gemma 3).
+// LOOKAHEAD (`main`, `fa` and `fe` with FE_CAUSAL; cached attention without CHUNK, SELECTED or COMP_ATTN): query row t also sees the
+// look[t] keys after its own position (rows of the same pass and sequence), e.g. the rest of its image (Gemma 3); a window still counts
+// back from the own position. The flash kernels take a block's key range from its last row: row limits (own position + 1 + look[t])
+// never decrease within a run (a block's rows all end at the block's end, rows after it later, rows before it earlier).
 #ifndef LOOKAHEAD
 #define LOOKAHEAD 0
 #endif
@@ -1212,6 +1214,12 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     rowBeg = max(rowBeg, rowEnd > 0 ? (rowEnd - 1) / CHUNK * CHUNK : 0);       // chunked attention: this row's chunk
     jFirst = max(jFirst, (nPast + t0) / CHUNK * CHUNK / FA_BC * FA_BC);           // the block's first query's chunk
 #endif
+#if LOOKAHEAD && !FULL_ATTN
+    // Rows that see later rows of the pass: the window above still counts back from the own position; the limits are
+    // non-decreasing within a run, so the block's last row has the largest.
+    rowEnd += uint(p.look[qRow0 + min(tq, qT - 1)]);
+    L += uint(p.look[qRow0 + min(qT, t0 + FA_BR) - 1]);
+#endif
 #endif
 #if HAS_MASK
 #if CROSS_ATTN
@@ -1439,7 +1447,8 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // 32-wide subgroups.
 // FE_CAUSAL (not FULL_ATTN; prefill against a KV cache): query t sees keys [0, n_past + t] (WINDOW: its last WINDOW of them, the
 // block's key loop starting at its first query's window); a block reads only the keys its
-// last query sees. One sequence: the blocks run longest first. MULTI_SEQ: grid z = runs (optionally paged, MIX_RUN).
+// last query sees. One sequence: the blocks run longest first. MULTI_SEQ: grid z = runs (optionally paged, MIX_RUN). LOOKAHEAD: query t
+// also sees keys up to n_past + t + look[t] (see LOOKAHEAD), its window still counting back from n_past + t.
 // FE_REG (not FA_SPLIT; DeviceFeatures.MatrixMmaLayout): the fragments hold their elements in the layout of the 16x8x16 MMA
 // instructions (lane l: rows l / 4 and l / 4 + 8, columns 2 (l % 4) + {0, 1, 8, 9}; accumulators and A operands alike), so
 // the softmax runs on the score accumulators in registers (row maxima and sums over the four lanes of a row) and the
@@ -1722,6 +1731,9 @@ void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout flo
 #if FE_CAUSAL
     , uint nPast
 #endif
+#if FE_CAUSAL && LOOKAHEAD
+    , uint2 ahead   // look[] of the lane's rows tq0 and tq0 + 8
+#endif
 #if HAS_MASK
     , float* maskRow0, float* maskRow1
 #endif
@@ -1770,7 +1782,9 @@ void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout flo
         {
             uint hr = e >> 2, tq = tq0 + 8 * hr, j = j0 + kh * 16 + c2 + (e & 1) + 8 * ((e >> 1) & 1);
             float v = sc[kh][e] * SCALE;
-#if FE_CAUSAL
+#if FE_CAUSAL && LOOKAHEAD
+            bool visible = tq < qT && j <= nPast + tq + (hr == 0 ? ahead.x : ahead.y) && (WINDOW == 0 || j + WINDOW > nPast + tq);
+#elif FE_CAUSAL
             bool visible = tq < qT && j <= nPast + tq && (WINDOW == 0 || j + WINDOW > nPast + tq);
 #else
             bool visible = tq < qT && j < jStop;
@@ -1857,6 +1871,9 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if !(FE_CAUSAL && MULTI_SEQ)
     uint64_t kvRow = uint64_t(keyBase) * HKV;
+#endif
+#if FE_CAUSAL && LOOKAHEAD
+    L += uint(p.look[qRow0 + min(qT, t0 + FE_BR) - 1]);   // the block's last row has the largest limit (see LOOKAHEAD)
 #endif
     uint ksplit = gid.z % FA_KSPLIT;
     uint kPer = ((L + FA_KSPLIT - 1) / FA_KSPLIT + FE_BC - 1) / FE_BC * FE_BC;
@@ -1953,6 +1970,9 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     // Lane rows g and g + 8 of the subgroup's 16 (g = lane / 4): m2 / l2 hold their running maxima and sums.
     uint tq0 = t0 + rg * 16 + lane / 4;
     float2 m2 = float2(-1e30, -1e30), l2 = float2(0, 0);
+#if FE_CAUSAL && LOOKAHEAD
+    uint2 ahead = uint2(uint(p.look[qRow0 + min(tq0, qT - 1)]), uint(p.look[qRow0 + min(tq0 + 8, qT - 1)]));
+#endif
 #if HAS_MASK
 #if CROSS_ATTN
     float* maskRow0 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0, qT - 1)) + keyBase;
@@ -1967,6 +1987,9 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     uint row = lane / 2, col0 = (lane % 2) * 16;
     uint tq = t0 + sg * 16 + row;
     bool rowValid = tq < qT;
+#if FE_CAUSAL && LOOKAHEAD
+    uint ahead = uint(p.look[qRow0 + min(tq, qT - 1)]);
+#endif
 #if HAS_MASK
 #if CROSS_ATTN
     float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1)) + keyBase;
@@ -2005,6 +2028,9 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         fe_reg_tile(qa, o, m2, l2, j0, jStop, sg, part, lane
 #if FE_CAUSAL
             , nPast
+#endif
+#if FE_CAUSAL && LOOKAHEAD
+            , ahead
 #endif
 #if HAS_MASK
             , maskRow0, maskRow1
@@ -2045,7 +2071,9 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #else
             float sc = feS[sBase + row * FE_SS + c] * SCALE;
 #endif
-#if FE_CAUSAL
+#if FE_CAUSAL && LOOKAHEAD
+            bool visible = rowValid && j <= nPast + tq + ahead && (WINDOW == 0 || j + WINDOW > nPast + tq);
+#elif FE_CAUSAL
             bool visible = rowValid && j <= nPast + tq && (WINDOW == 0 || j + WINDOW > nPast + tq);
 #else
             bool visible = rowValid && j < jStop;

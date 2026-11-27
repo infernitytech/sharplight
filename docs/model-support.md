@@ -581,8 +581,9 @@ mask and llama.cpp's non-causal image batch (`mtmd_decode_use_non_causal`) do: t
 `InputRole.AttentionLookahead` input (row t also sees the next lookahead[t] rows of its pass; the window still counts back from its own position),
 the session ends a pass before an image that would not fit whole and fills the entries from the image spans, the batch decoder from each input's
 embedding runs, and the engine keeps an image's rows in one prefill step where it can (`IBatchDecoder.BidirectionalMediaRows`). Passes without
-image rows bind the input to one ignored entry and keep the usual attention kernels; passes with them run the per-(head, query) kernel
-(`attention.slang` `main` with `LOOKAHEAD`) on the GPU. PaliGemma's bidirectional image + prompt prefix uses the same input (see **PaliGemma (#105)** below). Verified: the tiny
+image rows bind the input to one ignored entry and keep the usual attention kernels; passes with them run the flash kernels (`fa`, `fe`,
+the native CUDA prefill kernel) with the per-row key limit `LOOKAHEAD` on the GPU, and the per-(head, query) kernel `main` for short passes and
+the forms flash does not serve (#106, docs/benchmarks.md section 130). PaliGemma's bidirectional image + prompt prefix uses the same input (see **PaliGemma (#105)** below). Verified: the tiny
 Gemma 3 vs transformers with `token_type_ids` (the reference changes the top logits by 0.03-0.06 against the causal one; CPU, Vulkan, CUDA, the
 session and the batch decoder: `BidirectionalImageRowsTests`, `LookaheadAttentionTests`); gemma-3-4b-it Q4_K_M + mmproj-model-f16 on the moon-landing
 test image, greedy, 64 tokens: CPU, Vulkan and CUDA give the same text; it follows llama-mtmd-cli (CPU build of 8ca5a80, which has the same
