@@ -14,10 +14,14 @@ namespace Sharplight.Families.Tests;
 /// recurrent state taken at a block boundary. Several samples of one prompt submitted together fork the first one's context
 /// (copy-on-write) and decode identically as well. The engine prices waits and snapshots with a fixed cost model in which rows are
 /// expensive, so every cache path is taken whatever the device's timing. The GPU cases run on Vulkan, or on CUDA with
-/// <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>.
+/// <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>. The real checkpoints may part from the reference only at a greedy near-tie (see
+/// <see cref="NearTie"/>), since a cached prefix changes the row count of a step and quantized GEMM / matvec paths are not row-invariant.
 /// </summary>
 public class PrefixCacheParityTests
 {
+    /// <summary>One greedy generation: its tokens, the reference's best two alternatives per token and the cached prompt tokens.</summary>
+    private sealed record Generated(int[] Tokens, IReadOnlyList<TokenAlternative>[] Alternatives, int Cached);
+
     private static readonly string Models = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models");
 
     /// <summary>Model paths under ~/models and whether they have recurrent state, each on the CPU and on the GPU.</summary>
@@ -52,13 +56,22 @@ public class PrefixCacheParityTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public Task SharedPrefixes_DecodeIdentically_WithAndWithoutTheCache(string name, bool recurrent, bool gpu) => Run(name, recurrent, gpu, 16);
+    public Task SharedPrefixes_DecodeIdentically_WithAndWithoutTheCache(string name, bool recurrent, bool gpu) => Run(name, recurrent, gpu, 16, 0);
 
     [Theory]
     [MemberData(nameof(RealCases))]
-    public Task RealModels_DecodeIdentically_WithAndWithoutTheCache(string name, bool recurrent) => Run(name, recurrent, true, 512);
+    public Task RealModels_DecodeIdentically_WithAndWithoutTheCache(string name, bool recurrent) => Run(name, recurrent, true, 512, NearTie);
 
-    private static async Task Run(string name, bool recurrent, bool gpu, int maxBatch)
+    /// <summary>
+    /// Greedy margin (nats between the reference's best and second-best token) below which a real checkpoint may pick the
+    /// runner-up with the cache. A cached prefix changes how many rows a step computes (a fully cached prompt recomputes one
+    /// row, a decode-shaped matvec step, where the reference ran a many-row prefill GEMM), and the quantized GEMM and matvec
+    /// paths round differently: Qwen3-0.6B Q8_0 moves a first-token logprob by ~0.02 that way, which flips a reference margin of
+    /// 0.015 on an RTX 4090 (Vulkan and CUDA, #163). The tiny f32 models keep exact parity.
+    /// </summary>
+    private const double NearTie = 0.05;
+
+    private static async Task Run(string name, bool recurrent, bool gpu, int maxBatch, double nearTie)
     {
         string path = Path.Combine(Models, name);
         Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
@@ -70,13 +83,13 @@ public class PrefixCacheParityTests
         int[][] prompts = [.. new[] { 5, 9, 12, 7, 11, 6 }.Select(n => prefix.Concat(Enumerable.Range(0, n).Select(_ => rng.Next(10, vocab))).ToArray())];
         var ct = TestContext.Current.CancellationToken;
 
-        int[][] expected;
+        Generated[] expected;
         using (var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 2), model.Tokenizer, new EngineOptions { PrefixCache = false }))
         {
-            expected = new int[prompts.Length][];
+            expected = new Generated[prompts.Length];
             for (int i = 0; i < prompts.Length; i++)
             {
-                expected[i] = (await Generate(engine, prompts[i], ct)).Tokens;
+                expected[i] = await Generate(engine, prompts[i], ct);
             }
         }
 
@@ -88,15 +101,15 @@ public class PrefixCacheParityTests
         // One after another: the first leaves blocks, the second (recurrent: a state snapshot at the shared prefix), the rest reuse them.
         for (int i = 0; i < 4; i++)
         {
-            var (tokens, hit) = await Generate(cached, prompts[i], ct);
-            Assert.Equal(expected[i], tokens);
-            hits[i] = hit;
+            var r = await Generate(cached, prompts[i], ct);
+            AssertSameGreedy(expected[i], r, nearTie);
+            hits[i] = r.Cached;
         }
 
         // Two at once, both finding the shared prefix cached.
         var both = await Task.WhenAll(Generate(cached, prompts[4], ct), Generate(cached, prompts[5], ct));
-        Assert.Equal(expected[4], both[0].Tokens);
-        Assert.Equal(expected[5], both[1].Tokens);
+        AssertSameGreedy(expected[4], both[0], nearTie);
+        AssertSameGreedy(expected[5], both[1], nearTie);
         Assert.Equal(0, hits[0]);
         Assert.True(hits[recurrent ? 2 : 1] >= 32, $"cached tokens per prompt: {string.Join(", ", hits)}");
         Assert.True(both[0].Cached >= 32 && both[1].Cached >= 32, $"cached tokens: {both[0].Cached}, {both[1].Cached}");
@@ -113,7 +126,7 @@ public class PrefixCacheParityTests
         Assert.True(await WaitForQueue(cached, 3, ct), "the samples were not queued");
         cached.ResumeAdmission();
         var samples = await Task.WhenAll(pending);
-        Assert.All(samples, x => Assert.Equal(expected[1], x.Tokens));
+        Assert.All(samples, x => AssertSameGreedy(expected[1], x, nearTie));
         Assert.True(cached.GetMetrics().ForkedSequences - forks >= 1, "no sample forked the first one's context");
     }
 
@@ -128,14 +141,38 @@ public class PrefixCacheParityTests
         return engine.GetMetrics().QueueDepth >= count;
     }
 
-    private static async Task<(int[] Tokens, int Cached)> Generate(InferenceEngine engine, int[] prompt, CancellationToken ct)
+    /// <summary>
+    /// Asserts that <paramref name="actual"/> decodes the reference's greedy tokens. With <paramref name="nearTie"/> &gt; 0 the
+    /// two may part at a position where the reference's best two tokens are closer than that and the actual one picked the
+    /// runner-up; the continuations differ from there on, so the comparison stops.
+    /// </summary>
+    private static void AssertSameGreedy(Generated expected, Generated actual, double nearTie)
+    {
+        Assert.Equal(expected.Tokens.Length, actual.Tokens.Length);
+        for (int i = 0; i < expected.Tokens.Length; i++)
+        {
+            if (expected.Tokens[i] == actual.Tokens[i])
+            {
+                continue;
+            }
+
+            var alt = expected.Alternatives[i];
+            double margin = alt.Count > 1 ? alt[0].Logprob - alt[1].Logprob : double.PositiveInfinity;
+            bool tie = nearTie > 0 && margin < nearTie && alt.Count > 1 && alt[1].TokenId == actual.Tokens[i];
+            Assert.True(tie, $"token {i}: {actual.Tokens[i]} instead of {expected.Tokens[i]} (reference margin {margin:F4}, near-tie bound {nearTie}); "
+                + $"expected [{string.Join(", ", expected.Tokens)}], actual [{string.Join(", ", actual.Tokens)}]");
+            return;
+        }
+    }
+
+    private static async Task<Generated> Generate(InferenceEngine engine, int[] prompt, CancellationToken ct)
     {
         var r = await engine.Submit(new GenerationRequest
         {
-            PromptTokens = prompt, MaxTokens = 16, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault,
+            PromptTokens = prompt, MaxTokens = 16, StopAtEog = false, Logprobs = true, TopLogprobs = 2, Sampling = SamplingParams.GreedyDefault,
         }, ct).CompleteAsync(ct);
         Assert.Null(r.Error);
-        return ([.. r.Logprobs.Select(l => l.TokenId)], r.Usage.CachedTokens);
+        return new Generated([.. r.Logprobs.Select(l => l.TokenId)], [.. r.Logprobs.Select(l => l.TopAlternatives)], r.Usage.CachedTokens);
     }
 
     private static IComputeDevice OpenDevice(bool gpu)

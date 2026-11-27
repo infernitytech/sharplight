@@ -93,7 +93,9 @@ public class StepStateSnapshotTests
         int[] other = [.. Enumerable.Range(0, 37).Select(_ => rng.Next(1, vocab))];
         var expected = reference.Step([new SequenceInput(0, prompt), new SequenceInput(1, other)]).Select(m => m.ToArray()).ToArray();
         var kept = decoder.Step([new SequenceInput(0, prompt) { StateSnapshotRows = keep }, new SequenceInput(1, other)]).Select(m => m.ToArray()).ToArray();
-        AssertClose(expected[0], kept[0], $"{ops}: the prompt keeping a state after {keep} rows");
+        // A 16-bit state in a chunked form (delta rule, Mamba-2 SSD) is rounded at chunk ends, and keeping a state at row `keep` moves
+        // them (the run starts with a shorter chunk), so the two agree within the state's precision; an f32 state agrees closely.
+        AssertClose(expected[0], kept[0], $"{ops}: the prompt keeping a state after {keep} rows", stateType is null ? 2e-3f : 1e-2f);
         AssertClose(expected[1], kept[1], $"{ops}: the run next to it");
 
         int bs = decoder.KvBlockSize;
@@ -113,7 +115,7 @@ public class StepStateSnapshotTests
         int next = LogitsMath.ArgMax(expected[0]);
         var refNext = reference.Step([new SequenceInput(0, new[] { next })]).ToArray()[0].ToArray();
         var both = decoder.Step([new SequenceInput(0, new[] { next }), new SequenceInput(2, new[] { next })]).Select(m => m.ToArray()).ToArray();
-        AssertClose(refNext, both[0], $"{ops}: next token after the prompt that kept a state");
+        AssertClose(refNext, both[0], $"{ops}: next token after the prompt that kept a state", stateType is null ? 2e-3f : 1e-2f);
         AssertClose(refNext, both[1], $"{ops}: next token after the restored state", stateType is null ? 2e-3f : 1e-2f);
     }
 
