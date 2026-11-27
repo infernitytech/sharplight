@@ -4092,6 +4092,103 @@
       ]
     },
     {
+      "id": "llama-4-scout-17b-16e-instruct",
+      "name": "Llama 4 Scout 17B-16E Instruct",
+      "kind": "text-generation",
+      "family": "Llama 4",
+      "architecture": "llama4",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [
+        "vision",
+        "moe"
+      ],
+      "variants": [
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": true,
+          "memoryBytes": 77575333528,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF",
+          "revision": "42675345da11ade9203a5187595da7b74d4ff2ac",
+          "include": [
+            "Llama-4-Scout-17B-16E-Instruct-Q4_K_M-0000?-of-00002.gguf"
+          ],
+          "primary": "Llama-4-Scout-17B-16E-Instruct-Q4_K_M-00001-of-00002.gguf",
+          "files": [
+            {
+              "path": "Llama-4-Scout-17B-16E-Instruct-Q4_K_M-00001-of-00002.gguf",
+              "size": 49848377344,
+              "sha256": "e1a3539e1b4c205d7038cb276d92dc01709babc5c2eb8225bce3753ba64bbed7"
+            },
+            {
+              "path": "Llama-4-Scout-17B-16E-Instruct-Q4_K_M-00002-of-00002.gguf",
+              "size": 15511520608,
+              "sha256": "53d9a61b90e38330daa4bb07afe56aa3e74a3d3aa31d344c053ebbdcfe5d59fe"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (F16)",
+          "repository": "ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF",
+          "revision": "42675345da11ade9203a5187595da7b74d4ff2ac",
+          "include": [
+            "mmproj-Llama-4-Scout-17B-16E-Instruct-f16.gguf"
+          ],
+          "primary": "mmproj-Llama-4-Scout-17B-16E-Instruct-f16.gguf",
+          "files": [
+            {
+              "path": "mmproj-Llama-4-Scout-17B-16E-Instruct-f16.gguf",
+              "size": 1746780608,
+              "sha256": "a7eec12068ae70f993fbba6eb350c095727be20f7a6ecbe6e431940c1a8823fb"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "llama.cpp HEAD 15fcfc7, transformers",
+        "summary": "TODO",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Vision.Tests.Llama4ScoutTests",
+          "Sharplight.Vision.Tests.Llama4VisionTests"
+        ]
+      },
+      "notes": "TODO",
+      "licenseNotice": "Llama 4 Community License: commercial use is allowed under its conditions (attribution such as \u0022Built with Llama\u0022, the Acceptable Use Policy, and a separate licence from Meta above 700 million monthly active users). The Acceptable Use Policy does not grant the rights to Llama 4\u0027s multimodal models to individuals domiciled in, or companies with their principal place of business in, the European Union (end users of a product or service that incorporates them are not affected). Read it before you use the model.",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF",
+            "formats": "GGUF Q4_K_M \u002B mmproj (F16)",
+            "verification": "TODO",
+            "notes": "TODO"
+          }
+        }
+      ]
+    },
+    {
       "id": "internvl3.5-1b",
       "name": "InternVL3.5 1B",
       "kind": "text-generation",
