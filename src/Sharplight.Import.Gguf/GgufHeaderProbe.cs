@@ -158,7 +158,9 @@ public static unsafe class GgufHeaderProbe
         }
 
         int? Get(string key) => Largest(metadata, $"{arch}.{key}");
-        return new GgufModelShape(arch, Get("block_count"), Get("attention.head_count"), Get("attention.head_count_kv") ?? Get("attention.head_count"),
+        // The pre-mainline ZAYA1 fork (zaya) stores every layer as an attention and an MoE block.
+        int? layers = arch == "zaya" ? Get("block_count") / 2 : Get("block_count");
+        return new GgufModelShape(arch, layers, Get("attention.head_count"), Get("attention.head_count_kv") ?? Get("attention.head_count"),
             Get("embedding_length"), Get("attention.key_length"), Get("attention.value_length"), Get("context_length"), vocabulary,
             Get("attention.kv_lora_rank"), Get("rope.dimension_count"));
     }

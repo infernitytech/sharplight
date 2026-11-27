@@ -42,6 +42,16 @@ public sealed class HostModelApiTests : IAsyncLifetime
         _app = builder.Build();
         _app.UseSharplightServer();
         _app.MapSharplightServer();
+        _app.MapGroup("/t").MapSharplightServer(o =>
+        {
+            o.Operations = false;
+            o.Admin = false;
+            o.KeyValidator = new ScopeKeyValidator("scope-t", "key-t");
+            o.Resolver = new ScopeResolver(new SharplightRequestContext
+            {
+                Models = new Dictionary<string, string> { ["forecast"] = "bolt", ["picture"] = "sd" },
+            });
+        });
         await _app.StartAsync();
         _client = _app.GetTestClient();
     }
@@ -63,6 +73,13 @@ public sealed class HostModelApiTests : IAsyncLifetime
 
     private async Task<HttpResponseMessage> Json(string path, string json)
         => await _client.PostAsync(path, new StringContent(json, Encoding.UTF8, "application/json"), TestContext.Current.CancellationToken);
+
+    private async Task<HttpResponseMessage> Scoped(string path, string json)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        request.Headers.TryAddWithoutValidation("Authorization", "Bearer key-t");
+        return await _client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
 
     private async Task<HttpResponseMessage> Transcribe(string path, string model)
     {
@@ -144,6 +161,28 @@ public sealed class HostModelApiTests : IAsyncLifetime
         Add("sd", ModelKind.Task, () => new FakeTaskLoaded(_generator));
         using var wrongKind = await Json("/v1/timeseries/forecast", """{"model":"sd","series":[1,2]}""");
         Assert.Equal(HttpStatusCode.NotFound, wrongKind.StatusCode);
+    }
+
+    [Fact]
+    public async Task TaskModelsAnswerToTheRequestsAliasesOnly()
+    {
+        // A per-request context with aliases (an enterprise endpoint): the alias names the host model, the host name itself is not served.
+        var forecaster = new FakeForecaster();
+        Add("bolt", ModelKind.Task, () => new FakeTaskLoaded(forecaster));
+        Add("sd", ModelKind.Task, () => new FakeTaskLoaded(_generator));
+        using var aliased = await Scoped("/t/v1/timeseries/forecast", """{"model":"forecast","series":[[1,2,3]],"horizon":2}""");
+        var text = await aliased.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.True(aliased.StatusCode == HttpStatusCode.OK, text);
+        Assert.Equal("forecast", JsonDocument.Parse(text).RootElement.GetProperty("model").GetString());
+        Assert.Single(forecaster.Batches);
+
+        using var hostName = await Scoped("/t/v1/timeseries/forecast", """{"model":"bolt","series":[1,2,3]}""");
+        Assert.Equal(HttpStatusCode.NotFound, hostName.StatusCode);
+        using var wrongKind = await Scoped("/t/v1/timeseries/forecast", """{"model":"picture","series":[1,2,3]}""");
+        Assert.Equal(HttpStatusCode.NotFound, wrongKind.StatusCode);
+        using var picture = await Scoped("/t/v1/images/generations", """{"model":"picture","prompt":"x"}""");
+        Assert.Equal(HttpStatusCode.OK, picture.StatusCode);
+        Assert.Single(forecaster.Batches);
     }
 
     [Fact]

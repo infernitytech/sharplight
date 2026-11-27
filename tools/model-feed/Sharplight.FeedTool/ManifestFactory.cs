@@ -30,6 +30,7 @@ internal static class ManifestFactory
         ["image-upscaling"] = PackageTasks.ImageUpscaling,
         ["audio-codec"] = PackageTasks.AudioCodec,
         ["video-enhancement"] = PackageTasks.VideoEnhancement,
+        ["time-series"] = PackageTasks.TimeSeries,
     };
 
     private static readonly string[] CapabilityTags = [PackageCapabilities.Tools, PackageCapabilities.Reasoning, PackageCapabilities.Vision];

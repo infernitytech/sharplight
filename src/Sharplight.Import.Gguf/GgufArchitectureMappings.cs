@@ -14,6 +14,7 @@ internal static class GgufArchitectureMappings
         Register(new NemotronHGgufMapping());
         Register(new HybridGgufMapping());
         Register(new Zaya1GgufMapping());
+        Register(new ZayaGgufMapping());
         Register(new Metis16GgufMapping());
         Register(new MiniMax01GgufMapping());
         Register(new InklingGgufMapping());

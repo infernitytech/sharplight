@@ -3686,6 +3686,7 @@ References for this round come from a CPU build of that HEAD (`cmake -B build -D
 | inkling2 | 5c008e000 (2026-11-15) | supported, verified on a cut of Inkling-2-Small (HF and the unsloth Q8_0 GGUF) | #85 |
 | hy_v4_flash | c94333133 (2026-11-25) | supported (tiny checkpoints; real checkpoint #126) | #83 |
 | zaya1 | 98d67c8d5 (2026-11-18) | supported, verified on ZAYA1-8B | #82 |
+| zaya (fork) | PR #23112 (May 2026, not merged) | supported, verified on Abiray/ZAYA1-8B-GGUF Q8_0 | #120 |
 | raon1 | 5a09582d8 (2026-11-25) | supported, verified on Raon-1-mini(-preview) (nano: #123) | #84 |
 | kokoro, zonos3, tiny-voca | 307e3f155, 7ae3c6b23, 3574df84b | TTS, speech workstream | #16 |
 | moshi | c622f623f (2026-11-21) | speech-to-speech | #21 |
@@ -3734,8 +3735,20 @@ model: its class bias is -1 (transformers even resets it to -1 on load) and prob
   GGUF on the CPU gives exactly llama.cpp b12798's (CPU) tokens for about 140 tokens (both take " how", then " and"), the BF16 safetensors and
   GGUF on Vulkan and CUDA are identical to them up to the first tie and take " the" there. Q8_0 (own conversion with `llama-quantize`):
   Vulkan identical to llama.cpp's Q8_0 for 31 tokens, then " about" where llama.cpp takes " to" (0.12 apart in float32 transformers).
-  The community GGUFs (Abiray/ZAYA1-8B-GGUF, JusteLeo/ZAYA1-8B-GGUF, May 2026) were written by a pre-mainline fork (`general.architecture`
-  `zaya`, 80 blocks) and do not load (#120).
+- Community GGUFs of the pre-mainline fork (llama.cpp PR #23112; Abiray/ZAYA1-8B-GGUF e16067c, JusteLeo/ZAYA1-8B-GGUF 976ec75, May 2026;
+  #120): `general.architecture` `zaya`, `block_count` 80 = attention block 2i and MoE block 2i+1 of layer i, Zyphra's original
+  checkpoint layout. `ZayaGgufMapping` maps them onto `Zaya1GgufMapping`'s canonical weights: the residual scaling in front of block j
+  (`blk.j.res_scale_{hs,res}`, x = (hs + b_hs)·s_hs + (r + b_res)·s_res; block 0's is the input scale, the global `res_scale_*` the one after
+  the last block) becomes layer (j-1)/2's mixer residual (j odd) or layer j/2-1's feed-forward residual (j even) with the bias folded as
+  mainline's converter does; `cca_val_proj1` / `cca_val_proj2` are the current / delayed value halves, `cca_k_scale` the key temperature,
+  `cca_conv_grp` torch order [groups·out, in, taps] (BF16); router `ffn_gate_inp`, `ffn_norm`, `ffn_gate`, `zaya_router_mlp2/4`,
+  `zaya_router_biases`, `zaya_router_eda`. The fork's converter left `<|im_start|>` and `<eos>` normal tokens (a chat prompt then tokenizes
+  into 42 instead of 27 tokens) and wrote `add_eos_token` false; the mapping marks both as control and appends EOS as mainline does.
+  Checked on Abiray's Q8_0 against our mainline Q8_0 conversion: every Q8_0 tensor is byte-identical and the float ones equal, except the
+  three router MLP matrices, which the fork quantized to Q8_0 (mainline forces f32). With those swapped for mainline's f32 matrices
+  (fork names kept), CPU prompt logits are bit-identical to the mainline Q8_0 and so is the 160-token chat answer above; as published, the
+  answer equals mainline Q8_0 for 31 tokens and then takes " to do with" for " about" (the 0.12 near tie above), prompt logits within 0.66
+  (rms 0.11). Tiny cases: `tools/zaya1-gguf-to-zaya-fork.py` rewrites the tiny zaya1 GGUFs in the fork layout, which give the same ids.
 
 **Hunyuan v4 Flash** (`hy_v4_flash`, tencent/Hy4-flash; HF `HYV4FlashForCausalLM` / `...ForConditionalGeneration` without a transformers
 class or shipped modeling code, so llama.cpp HEAD's `src/models/hy-v4-flash.cpp` is the reference). The Hunyuan v4 trunk (hyper-connections
