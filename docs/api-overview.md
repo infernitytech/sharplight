@@ -650,7 +650,9 @@ lets Moirai 1.x pick the patch size by validation loss, `TimeSeriesForecastOptio
 `{ "object": "timeseries.forecast", "model", "horizon", "quantile_levels", "forecasts": [{ "index", "mean", "quantiles": [per level, every step] }], "usage": { "series", "observations" } }`.
 The series go through `ForecastBatchAsync`; with `covariates` (`[{ "name", "history", "future" }]`) or `"joint": true` they are the targets of one
 `TimeSeriesForecastRequest`. Register forecasters with `services.AddSharplightTimeSeriesForecaster(forecaster, name)` (limits in `TimeSeriesModels`), or serve the
-host's task models (`SharplightServerOptions.ServeHostModels`; `sharplight serve --model bolt=PATH,task=time-series` turns it on); `MapSharplightServer()` maps the
+host's task models (`SharplightServerOptions.ServeHostModels`; `sharplight serve --model bolt=PATH,task=time-series` turns it on; with a per-request resolver
+whose context has aliases, `SharplightRequestContext.Models`, the `model` field is an alias of a host model and other names are not served, as for every
+host task model endpoint); `MapSharplightServer()` maps the
 endpoint (`SharplightEndpointOptions.TimeSeries`), `MapSharplightTimeSeries()` maps it alone.
 
 ```csharp

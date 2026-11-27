@@ -14,19 +14,28 @@ internal static class HostTaskModels
 
     /// <summary>
     /// Leases the host's task model <paramref name="requested"/> and returns its <typeparamref name="TClient"/>; <see langword="null"/> when the
-    /// host does not serve such a name (the caller falls back to registered models). Dispose the lease after the response is written.
+    /// host does not serve such a name (the caller falls back to registered models). When the request's context has aliases
+    /// (<see cref="SharplightRequestContext.Models"/>), <paramref name="requested"/> is one of them and names the host model it maps to; names outside
+    /// the aliases are not served. Dispose the lease after the response is written.
     /// </summary>
     /// <exception cref="ApiException">The model exists but is of another kind.</exception>
     public static async Task<(TClient Client, IDisposable Lease)?> TryAcquireAsync<TClient>(HttpContext http, string? requested, string what)
         where TClient : class, ITaskClient
     {
         var ctx = http.RequestServices.GetService<SharplightServerContext>();
-        if (ctx is null || !ctx.Options.ServeHostModels || string.IsNullOrEmpty(requested) || !ctx.Host.Contains(requested) || !ctx.IsServed(requested))
+        if (ctx is null || !ctx.Options.ServeHostModels || string.IsNullOrEmpty(requested))
         {
             return null;
         }
 
-        if (ctx.Host.Get(requested)?.Kind != ModelKind.Task)
+        // With per-request aliases (SharplightRequestContext.Models) the client's name is an alias of a host model; without, it is the host name.
+        string target = requested;
+        if (SharplightServerContext.Aliases(http, out _) is { } aliases && !aliases.TryGetValue(requested, out target!))
+        {
+            return null;
+        }
+
+        if (!ctx.Host.Contains(target) || !ctx.IsServed(target) || ctx.Host.Get(target)?.Kind != ModelKind.Task)
         {
             return null;
         }

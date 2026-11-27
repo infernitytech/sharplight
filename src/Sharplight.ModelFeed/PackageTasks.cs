@@ -56,4 +56,7 @@ public static class PackageTasks
 
     /// <summary>Video (and still image) restoration and super-resolution.</summary>
     public const string VideoEnhancement = "video-enhancement";
+
+    /// <summary>Probabilistic time-series forecasting (<c>/v1/timeseries/forecast</c>).</summary>
+    public const string TimeSeries = "time-series";
 }
