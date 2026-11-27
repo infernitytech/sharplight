@@ -1,0 +1,30 @@
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 8192 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 39.5 | 821 / 596 | 19.87 / 21.18, 19.58; mean 21.12 ± 0.41 |
+--- profile batch 1 (greedy)
+GPU time 418.57 ms
+   148.852 ms  35.6%   1280x  min    113.2 us  matmul2 [5120→17408]x2 q8_0r fused[Silu,Mul] matvec_sk T=1,1,1
+    93.078 ms  22.2%   1280x  min     65.9 us  matmul [17408→5120] q8_0r matvec_sk T=1,1,1
+    54.533 ms  13.0%    960x  min     55.2 us  matmul [5120→10240+6144] q8_0r matvec_sk matvec_sk_multi T=1,1,1
+    33.405 ms   8.0%   1280x  min     23.6 us  matmul [6144→5120] q8_0r matvec_sk T=1,1,1
+    15.989 ms   3.8%     20x  min    796.7 us  matmul [5120→248320] q8_0r matvec_sk T=1,1,1
+    15.935 ms   3.8%    320x  min     48.5 us  matmul [5120→12288+1024+1024] q8_0r matvec_sk matvec_sk_multi T=1,1,1
+    14.421 ms   3.4%   2560x  min      4.3 us  fused[Add]+RmsNorm main T=1,1,1
+     8.655 ms   2.1%   1920x  min      3.5 us  matmul [5120→48] q8_0r matvec_sk T=1,1,1
+     7.292 ms   1.7%    960x  min      7.1 us  delta_rule delta_rule T=1,1,1
+     5.005 ms   1.2%    320x  min     14.2 us  attention fa_mqa T=1,1,1
+     3.930 ms   0.9%    960x  min      3.1 us  conv1d conv1d T=1,1,1
+     3.922 ms   0.9%    960x  min      4.1 us  RmsNorm+fused[Silu,Mul] main T=1,1,1
+     3.512 ms   0.8%    960x  min      2.7 us  fused[Add,Softplus,Mul] main T=1,1,1
+     2.508 ms   0.6%    960x  min      1.6 us  fused[Sigmoid] main T=1,1,1
+     1.964 ms   0.5%    320x  min      4.1 us  rope+norm+cache_write rope_row T=1,1,1
+     1.356 ms   0.3%    320x  min      3.7 us  rope+norm rope_row T=1,1,1
+     1.312 ms   0.3%    320x  min      3.1 us  cache_write cache_write T=1,1,1
+     1.312 ms   0.3%    320x  min      4.1 us  attention combine decode_combine T=1,1,1
+     0.684 ms   0.2%     20x  min     32.4 us  sample sample T=1,1,1
+     0.655 ms   0.2%    320x  min      2.0 us  fused[Sigmoid,Mul] main T=1,1,1
+     0.165 ms   0.0%     40x  min      3.6 us  gather gather T=1,1,1
+     0.084 ms   0.0%     20x  min      4.1 us  RmsNorm main T=1,1,1
+
