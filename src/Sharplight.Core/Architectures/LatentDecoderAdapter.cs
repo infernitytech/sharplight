@@ -4,7 +4,7 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// Decoder-only transformer with multi-head latent attention (canonical arch <c>latent_decoder</c>): DeepSeek-V2/V2-Lite/V3/R1,
-/// Kimi-K2, GLM-4.7-Flash, Mistral 4, MiniCPM3, PLM, Hunyuan v4 and Raon-1 mini are this graph with different hyper-parameters. Attention is the
+/// Kimi-K2, GLM-4.7-Flash, Mistral 4, MiniCPM3, PLM, Hunyuan v4 and Raon-1 mini / nano are this graph with different hyper-parameters. Attention is the
 /// <see cref="LatentAttention"/> block (latent KV cache, absorbed queries); the feed-forward part is a gated MLP or a routed
 /// mixture of experts with optional shared experts.
 /// </summary>
@@ -47,7 +47,12 @@ namespace Sharplight.Architectures;
 /// <item>Hyper-connections (Hunyuan v4, DeepSeek-V4 mHC, Xing4.0): <c>hyper_connections.*</c> (<see cref="StreamHyperConnectionOptions"/>); per layer the
 /// modules <c>layers.{i}.attention_hc.*</c> and <c>layers.{i}.mlp_hc.*</c> around the two sub-layers and the head <c>output_hc.*</c> before the
 /// output norm (weights on <see cref="StreamHyperConnections"/>; without <c>output_hc.*</c> the streams are averaged). No draft head with
-/// hyper-connections.</item>
+/// hyper-connections, except chart-mixed ones (Raon-1 nano's MTP block: the draft layer runs on fresh streams of its input, averaged before
+/// <c>mtp.output_norm.weight</c>).</item>
+/// <item>Per-layer embeddings (Raon-1 nano): <c>per_layer.size</c> (P, 0 = off) with <c>per_layer.embedding.weight</c> [V, L·P],
+/// <c>per_layer.model_projection.weight</c> [L·P, H], <c>per_layer.projection_norm.weight</c> [P] and per layer <c>per_layer.gate.weight</c> [P, H]
+/// (applied to the sum of the streams), <c>per_layer.projection.weight</c> [H, P], <c>per_layer.norm.weight</c> [H]; added to every stream after
+/// the feed-forward site. No embeddings graph with them.</item>
 /// <item>Per-layer geometry (Mistral Large 4): <c>rope.layers</c> (int[layer_count], 0 = NoPE layer: no rotary dimensions, the whole query/key head
 /// of nope + rope dimensions is non-rotary and the cache rows are the latent alone; default all 1), <c>attention.kv_source_layers</c> (int[layer_count]:
 /// the earlier layer whose latent cache a layer without <c>attention.kv_down.weight</c> attends; default the layer itself). SSMax: per layer
@@ -69,7 +74,8 @@ namespace Sharplight.Architectures;
 /// </list>
 /// Weights: <c>token_embedding.weight</c> [V, H], <c>output_norm.weight</c>, <c>lm_head.weight</c> (optional, tied otherwise); per layer
 /// <c>layers.{i}.</c>: <c>input_norm.weight</c>, the attention weights of <see cref="LatentAttention"/>, <c>post_attention_norm.weight</c>,
-/// then either the dense <c>mlp.{gate,up,down}.weight</c> (no gate when not gated) or <c>mlp.router.weight</c> [E, H], optional
+/// then either the dense <c>mlp.{gate,up,down}.weight</c> (no gate when not gated; gate and up may come fused as <c>mlp.gate_up.weight</c>, gate
+/// rows first) or <c>mlp.router.weight</c> [E, H], optional
 /// <c>mlp.router_bias</c> (f32 [E], added to the router scores for the expert choice only; the weights stay the unbiased scores),
 /// rank-3 <c>mlp.experts.{gate,up,down}.weight</c> [E, N, K] and optional shared experts <c>mlp.shared.{gate,up,down}.weight</c>
 /// (one MLP every token passes through, added to the routed sum).

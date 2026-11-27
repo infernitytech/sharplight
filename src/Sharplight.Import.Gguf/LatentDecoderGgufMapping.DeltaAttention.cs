@@ -24,7 +24,7 @@ internal sealed partial class LatentDecoderGgufMapping
 
     private static void AddDeltaHyperParameters(Dictionary<string, object> md, string a, GgufMetadataView g)
     {
-        md[a + "linear_attention.head_count"] = g.Int("attention.head_count");
+        md[a + "linear_attention.head_count"] = DeltaHeadCount(g);
         md[a + "linear_attention.head_dim"] = g.Int("kda.head_dim");
         md[a + "linear_attention.conv_kernel"] = g.Int("ssm.conv_kernel");
         md[a + "linear_attention.l2_eps"] = 1e-6f;
@@ -54,6 +54,25 @@ internal sealed partial class LatentDecoderGgufMapping
         }
     }
 
+    /// <summary>The head count of the delta-attention layers, from the scalar or per-layer <c>attention.head_count</c> (Raon-1 nano: 16, MLA 32).</summary>
+    private static int DeltaHeadCount(GgufMetadataView g)
+    {
+        if (g.Raw("attention.head_count") is not Array heads)
+        {
+            return g.Int("attention.head_count");
+        }
+
+        for (int il = 0; il < TrunkLayers(g); il++)
+        {
+            if (IsDeltaLayer(g, il))
+            {
+                return Convert.ToInt32(heads.GetValue(il));
+            }
+        }
+
+        return Convert.ToInt32(heads.GetValue(0));
+    }
+
     /// <summary>Delta-attention tensors, GGUF suffix to canonical suffix (the decay and gate inputs differ by architecture).</summary>
     private static readonly Dictionary<string, string> s_delta = new(StringComparer.Ordinal)
     {
@@ -77,6 +96,11 @@ internal sealed partial class LatentDecoderGgufMapping
     private static string? MapDeltaSuffix(GgufMetadataView g, string suffix)
     {
         bool lowRank = IsKimiLinear(g) || IsGlm5Next(g) || IsRaon1(g);
+        if (IsRaon1Nano(g) && MapRaon1NanoDeltaSuffix(suffix) is { } fused)
+        {
+            return fused;
+        }
+
         return suffix switch
         {
             "ssm_f_a.weight" => lowRank ? "linear_attention.decay_down.weight" : "linear_attention.decay.weight",

@@ -67,6 +67,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `tools/zaya1-gguf-to-zaya-fork.py <llama.cpp checkout> <zaya1.gguf> <out.gguf>`. Raon-1 mini tiny models come from
   `tools/mk_tiny_raon1.py` (#84; copies KRAFTON's remote code from `~/models/hf/Raon-1-mini`); llama.cpp b12798 refuses KRAFTON's official
   Raon-1-mini GGUFs (reasoning-effort steering tensors `ffn_effort_steer` it doesn't know), so compare on a copy without those tensors.
+  Raon-1 nano (#123): `TINY_VARIANT=nano tools/mk_tiny_raon1.py` (copies the remote code from `~/models/hf/Raon-1-nano`, writes a random MTP
+  block to `mtp/`); its GGUF arch `raon1nano` only exists in KRAFTON's fork (github krafton-ai/llama.cpp, branch `raon-1-nano`; fedora-ws has a CPU
+  build in `~/scratch/llama.cpp-raon`, convert with `PYTHONPATH=gguf-py python convert_hf_to_gguf.py --no-lazy`, lazy mode fails on torch 2.15).
+  MTP reference drafts: `tools/raon1_nano_mtp_reference.py`. The real-model cases need `SHARPLIGHT_TEST_LARGE=1`.
   Architectures without a transformers class (Hy4-flash, #83): write the tiny checkpoint directly with the released tensor names
   (`tools/mk_tiny_hy_v4_flash.py`), convert it with `tools/convert_tiny_gguf.py <llama.cpp HEAD> <dir> <out.gguf>` and take greedy ids /
   logits from `tools/llamacpp_greedy.c` (built against HEAD's `libllama`; usage in the file); fedora-ws has a HEAD build in
@@ -107,11 +111,14 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   InternVL (`internvl`, #100): tiled towers with a class token run the trunk on S = patches + one class row per view (`trunk_order` /
   `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first). For
   real-model references use the GGUF files' own weights (`internvl_reference.py --gguf --mmproj`): ggml-org's files differ from the -hf release by
-  f16 rounding, which InternViT amplifies to ~10 % in the embeddings. Text-only chat templates need the image token in the text (#136).
+  f16 rounding, which InternViT amplifies to ~10 % in the embeddings. Chat templates that don't render image parts (string-only chatml, as in the InternVL3 / MiMo-VL GGUFs; probed by
+  `ChatTemplate.TakesImageParts`) get the parts flattened into text with the tower's `ImageToken` by `ModelService` (#136).
   Releases (#138): `InternVlReleaseTests` in `~/models/gguf/internvl/<model>/`; InternVL 2.5 has no -hf repo, so `internvl_hf_config.py` writes the
   config dir from the GGUFs; 6B-ViT releases get `--vision-only` references (the tower in float32 needs ~35 GB RAM, the text model doesn't fit).
   InternLM2-text InternVL 2.5 (2B / 26B, #147): llama.cpp's converter fails on OpenGVLab's checkpoints, use
   `convert_internlm2_internvl.py`; big GGUFs on the CPU need llama-mtmd-cli `--no-repack` (repacking copies Q4_K weights into anonymous memory).
+  Text models larger than MemAvailable (InternVL3-78B Q4_K_M, InternVL3-38B BF16 split files in `InternVL3-38B/BF16/`, #151) use a `Mapped`
+  row; with ~40 GB available both engines stream the 65 GB BF16 weights from disk (~25 min per image in llama.cpp, ~15 in the engine).
   MiniCPM-V 4.6 (`minicpmv4_6`, #101): the ViT merger after one trunk layer halves the grid (symbol `P`, inputs `vit_merger_spans` /
   `merged_window_spans`; patches nested by 4×4 then 2×2 window); NaViT position buckets (`position_embedding.interpolation` `bucket`); llava-uhd
   slices, overview first. References: transformers' AutoProcessor takes the torchvision image processor once torchvision is installed (its resize

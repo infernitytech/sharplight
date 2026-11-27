@@ -39,6 +39,8 @@ public class HubSweepFamilyServingTests
             "gguf/tiny-random-zaya1-skip-f32.gguf",
             "hf/tiny-random-raon1-mini",
             "gguf/tiny-random-raon1-mini-f32.gguf",
+            "hf/tiny-random-raon1-nano",
+            "gguf/tiny-random-raon1-nano-f32.gguf",
         ];
         foreach (string model in models)
         {

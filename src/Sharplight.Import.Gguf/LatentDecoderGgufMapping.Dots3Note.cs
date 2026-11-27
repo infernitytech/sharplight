@@ -28,7 +28,8 @@ internal sealed partial class LatentDecoderGgufMapping
 
         for (int il = 0; il < TrunkLayers(g); il++)
         {
-            if (IsSlidingLayer(g, il) == sliding)
+            // Delta-attention layers have their own head count (DeltaHeadCount; Raon-1 nano: 16 RDA, 32 MLA heads).
+            if (IsSlidingLayer(g, il) == sliding && !(IsDeltaHybrid(g) && IsDeltaLayer(g, il)))
             {
                 return Convert.ToInt32(heads.GetValue(il));
             }

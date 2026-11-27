@@ -19,9 +19,20 @@ internal sealed partial class LatentDecoderGraphBuilder
         return ffn;
     }
 
-    /// <summary>Dense MLP from the weights below <paramref name="p"/> + <paramref name="block"/> (gated unless <c>mlp.gated</c> is false).</summary>
+    /// <summary>
+    /// Dense MLP from the weights below <paramref name="p"/> + <paramref name="block"/> (gated unless <c>mlp.gated</c> is false; the gate and up
+    /// rows may come fused as <c>gate_up.weight</c> [2·I, H], gate rows first).
+    /// </summary>
     private Value Mlp(GraphBuilder b, Value h, string p, string block, string name)
     {
+        if (_hp.Gated && b.TryWeight(p + block + "gate_up.weight") is { } fused)
+        {
+            long inner = fused.Shape[0].Fixed / 2;
+            var both = b.Linear(h, p + block + "gate_up.weight");
+            var fusedAct = MlpActivation(p).ActivateGated(b, b.Slice(both, 1, 0, inner), b.Slice(both, 1, inner, inner), p);
+            return b.Linear(fusedAct, p + block + "down.weight", name: name);
+        }
+
         var up = b.Linear(h, p + block + "up.weight");
         var activation = MlpActivation(p);
         var act = _hp.Gated ? activation.ActivateGated(b, b.Linear(h, p + block + "gate.weight"), up, p) : activation.Activate(b, up, p);

@@ -12,10 +12,18 @@ namespace Sharplight.Import.HuggingFace;
 /// (<c>{self_attn,mlp}_raon_mhc.*</c>) are packed into <c>{attention,mlp}_hc.{fn.weight,base,scale}</c> as llama.cpp's converter packs them; the MoE
 /// below <c>moe.</c> maps like DeepSeek's <c>mlp.</c>; the reasoning-effort steering vectors become <c>mlp.steering</c> with the default effort's
 /// factor (<c>reasoning_effort_steering</c>). MXFP8 routed experts are resolved before the mapping (<see cref="HfFp8Weights"/>).
+/// <para>
+/// Raon-1 nano (HF <c>raon1_nano</c>): the same RDA / MLA / Raon_mHC layers with a dense SiLU MLP in every layer, per-layer embeddings (PLE,
+/// <c>per_layer_embedding_dim</c>: <c>model.per_layer_inputs.*</c> → <c>per_layer.*</c>, <c>per_layer_input_gate.*</c> → <c>layers.{i}.per_layer.*</c>,
+/// the gate divided by the stream count since the canonical gate reads the stream sum), a tied head, and the MTP block of <c>mtp/model.safetensors</c>
+/// (<c>model.layers.{num_hidden_layers}.</c>, an MLA layer with its own mHC sites) below <c>mtp.layers.0.</c>.
+/// </para>
 /// </summary>
 internal sealed partial class LatentDecoderHfMapping
 {
-    private static bool IsRaon1(HfConfig c) => c.ModelType == "raon1_mini";
+    private static bool IsRaon1(HfConfig c) => c.ModelType is "raon1_mini" or "raon1_nano";
+
+    private static bool IsRaon1Nano(HfConfig c) => c.ModelType == "raon1_nano";
 
     /// <summary>The ten parameters of one Raon_mHC site, in llama.cpp's packing order (fn rows, base entries, scale entries).</summary>
     private static readonly string[] s_raonMhcParts =
@@ -25,9 +33,26 @@ internal sealed partial class LatentDecoderHfMapping
     {
         md[a + "attention.latent_norm_eps"] = (float)(c.GetDouble("mla_latent_norm_eps") ?? 1e-6);
         md[a + "rope.style"] = "none";
-        md[a + "mlp.activation"] = "situ";
-        md[a + "mlp.situ_beta"] = (float)(c.GetDouble("activation_situ_beta") ?? 4.0);
-        md[a + "mlp.situ_linear_beta"] = (float)(c.GetDouble("activation_situ_linear_beta") ?? 25.0);
+        if (IsRaon1Nano(c))
+        {
+            md[a + "mlp.activation"] = "silu";
+            if (c.GetInt("per_layer_embedding_dim") is { } perLayer and > 0)
+            {
+                if ((c.GetInt("per_layer_embedding_layout_version") ?? 2) != 2)
+                {
+                    throw new InvalidDataException("raon1_nano: only per_layer_embedding_layout_version 2 is supported.");
+                }
+
+                md[a + "per_layer.size"] = perLayer;
+            }
+        }
+        else
+        {
+            md[a + "mlp.activation"] = "situ";
+            md[a + "mlp.situ_beta"] = (float)(c.GetDouble("activation_situ_beta") ?? 4.0);
+            md[a + "mlp.situ_linear_beta"] = (float)(c.GetDouble("activation_situ_linear_beta") ?? 25.0);
+        }
+
 
         // The decay gate: lower_bound·sigmoid(...) with the config's bound (−5 when absent); an explicit null selects −softplus.
         if (LinearConfig(c) is { } rda)
@@ -76,13 +101,48 @@ internal sealed partial class LatentDecoderHfMapping
     private static string NormalizeRaon1Suffix(string suffix)
         => suffix.StartsWith("moe.", StringComparison.Ordinal) ? "mlp." + suffix["moe.".Length..] : suffix;
 
+    /// <summary>The model-level per-layer-embedding tensors of Raon-1 nano, HF name to canonical name.</summary>
+    private static readonly Dictionary<string, string> s_raonPerLayer = new(StringComparer.Ordinal)
+    {
+        ["model.per_layer_inputs.table"] = "per_layer.embedding.weight",
+        ["model.per_layer_inputs.embedding_projection"] = "per_layer.model_projection.weight",
+        ["model.per_layer_inputs.projection_norm.weight"] = "per_layer.projection_norm.weight",
+    };
+
+    /// <summary>Maps a model-level PLE tensor of Raon-1 nano; false for other tensors.</summary>
+    private static bool TryMapRaon1Global(string name, WeightInfo w, HfWeightCollector collector)
+    {
+        if (!s_raonPerLayer.TryGetValue(name, out var canonical))
+        {
+            return false;
+        }
+
+        collector.Add(HfTransforms.Plain(w, canonical));
+        return true;
+    }
+
     /// <summary>
     /// Collects a Raon_mHC parameter (<c>self_attn_raon_mhc.*</c> → <c>attention_hc</c>, <c>mlp_raon_mhc.*</c> → <c>mlp_hc</c>) or maps the steering
     /// vector; false for other tensors.
     /// </summary>
-    private static bool TryMapRaon1Layer(string prefix, string suffix, WeightInfo w, HfWeightCollector collector,
+    private static bool TryMapRaon1Layer(HfConfig c, string prefix, string suffix, WeightInfo w, HfWeightCollector collector,
         Dictionary<string, Dictionary<string, WeightInfo>> mhc)
     {
+        switch (suffix)
+        {
+            case "per_layer_input_gate.gate":
+                // The reference gates the stream mean, the canonical gate the stream sum: 1/N folded in (exact, N is a power of two in practice).
+                float streams = c.GetInt("raon_mhc_streams") ?? 4;
+                collector.Add(HfTransforms.ToF32(w, prefix + "per_layer.gate.weight", w.Shape, v => v / streams));
+                return true;
+            case "per_layer_input_gate.projection":
+                collector.Add(HfTransforms.Plain(w, prefix + "per_layer.projection.weight"));
+                return true;
+            case "per_layer_input_gate.output_norm.weight":
+                collector.Add(HfTransforms.Plain(w, prefix + "per_layer.norm.weight"));
+                return true;
+        }
+
         if (suffix == "mlp.reasoning_effort_steering")
         {
             collector.Add(HfTransforms.ToF32(w, prefix + "mlp.steering", new Shape(w.Shape.Elements())));

@@ -110,6 +110,13 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         List<IDisposable> owned = [checkpoint];
         try
         {
+            // KRAFTON's releases (Raon-1 nano) ship the multi-token-prediction block beside the model, in mtp/ with an mtp_config.json.
+            if (options.IncludeMtp && File.Exists(Path.Combine(weightsDir, "mtp", "mtp_config.json"))
+                && Path.Combine(weightsDir, "mtp", "model.safetensors") is var mtpFile && File.Exists(mtpFile))
+            {
+                checkpoint.AddSideFile(mtpFile);
+            }
+
             var md = new Dictionary<string, object>(StringComparer.Ordinal)
             {
                 [CanonicalKeys.Architecture] = mapping.Architecture,

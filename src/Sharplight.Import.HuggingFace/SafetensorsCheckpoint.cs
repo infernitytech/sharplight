@@ -61,6 +61,24 @@ internal sealed class SafetensorsCheckpoint : IDisposable
         }
     }
 
+    /// <summary>
+    /// Adds the tensors of a safetensors file kept beside the shards (KRAFTON's auxiliary MTP block in <c>mtp/model.safetensors</c>).
+    /// </summary>
+    /// <exception cref="InvalidDataException">A tensor name is already in the checkpoint.</exception>
+    /// <param name="path">The file.</param>
+    public void AddSideFile(string path)
+    {
+        var file = SafetensorsFile.Open(path);
+        _files.Add(file);
+        foreach (var (name, tensor) in file.Tensors)
+        {
+            if (!_tensors.TryAdd(name, tensor))
+            {
+                throw new InvalidDataException($"Tensor '{name}' of {path} is already in the checkpoint ({_tensors[name].File.Path}).");
+            }
+        }
+    }
+
     /// <summary>True when <paramref name="dir"/> holds weights: safetensors shards or, failing those, PyTorch <c>pytorch_model*.bin</c> shards.</summary>
     public static bool HasWeights(string dir) => HasSafetensors(dir) || TorchShards(dir).Any();
 

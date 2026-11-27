@@ -41,6 +41,7 @@ internal sealed partial class LatentDecoderGraphBuilder
     private Value? _laggedPre;   // while a graph is built: the collapse weights of the last module (lagged hyper-connections)
     private CompressedKvShared? _compressedShared;   // while a graph is built: caches and selections shared across layers
     private readonly float _steeringScale;   // Raon-1: the reasoning-effort factor of the layers' steering vectors (mlp.steering)
+    private Value? _perLayer;   // while a graph is built: the per-layer inputs [T, L·P] (Raon-1 nano's PLE), null without them
 
     /// <summary>Creates the builder and the latent cache state of every layer.</summary>
     public LatentDecoderGraphBuilder(ModelSource source, AdapterOptions options, LatentDecoderHyperParameters hyperParameters)
@@ -97,14 +98,16 @@ internal sealed partial class LatentDecoderGraphBuilder
         // not with hyper-connections (the hidden state is several residual streams).
         // Not with two attention geometries either (dots.3's NextN layer has the sliding one, which llama.cpp does not run).
         // Not with attention residuals either (the draft layer's residual would need the trunk's banked checkpoints).
-        _draft = _hp.HyperConnections is null && _residuals is null && _hp.SlidingLayers.Length == 0 ? MtpDraftHead.FirstNextnModule(_src.Weight) : null;
+        // Raon-1 nano's MTP block is the exception: one layer on fresh chart-mixed streams of its own input (see DraftLayer).
+        bool draftStreams = _hp.HyperConnections is null || _hp.HyperConnections is { ChartMixing: true, LaggedCollapse: false };
+        _draft = draftStreams && _residuals is null && _hp.SlidingLayers.Length == 0 ? MtpDraftHead.FirstNextnModule(_src.Weight) : null;
         if (_draft is not null)
         {
             _draftCache = _attention.CreateCache("mtp.layers.0", options.KvCacheType);
         }
 
-        // Hash-routed experts need the token ids, which the embeddings graph does not have.
-        IncludeEmbeddingsGraph = options.IncludeAuxiliaryGraphs
+        // Hash-routed experts and per-layer embeddings need the token ids, which the embeddings graph does not have.
+        IncludeEmbeddingsGraph = options.IncludeAuxiliaryGraphs && _hp.PerLayerSize == 0
             && !Enumerable.Range(0, _hp.LayerCount).Any(il => _src.Weight($"layers.{il}.mlp.router.token_experts") is not null);
     }
 
@@ -168,7 +171,7 @@ internal sealed partial class LatentDecoderGraphBuilder
                 (b, x, j, positions) =>
                 {
                     _logPositions = _ssmax ? ScalableSoftmax.LogPositions(b, positions) : null;
-                    return Layer(b, x, $"mtp.layers.{j}.", -1, LatentAttention.HeadIndices(b, positions, _hp.Attention.Heads), Rotation(b, positions),
+                    return DraftLayer(b, x, j, LatentAttention.HeadIndices(b, positions, _hp.Attention.Heads), Rotation(b, positions),
                         Temperature(b, positions));
                 },
                 chainNormalized: true);
@@ -187,6 +190,7 @@ internal sealed partial class LatentDecoderGraphBuilder
         var b = new GraphBuilder(name, _src.Weight);
         var T = Dim.Sym(WellKnown.TokenSymbol);
         Value x;
+        _perLayer = null;
         using (b.Group("input"))
         {
             if (embeddingsInput)
@@ -201,6 +205,11 @@ internal sealed partial class LatentDecoderGraphBuilder
                 if (_hp.EmbeddingScale != 1f)
                 {
                     x = b.Scale(x, _hp.EmbeddingScale);
+                }
+
+                if (_hp.PerLayerSize > 0)
+                {
+                    _perLayer = PerLayerInputs(b, x, tokens);
                 }
             }
         }
@@ -289,7 +298,7 @@ internal sealed partial class LatentDecoderGraphBuilder
 
         h = b.RmsNorm(x, b.Weight(p + "post_attention_norm.weight"), _hp.Eps, $"{p}post_attn_norm");
         var ffn = PostNorm(b, FeedForward(b, h, p), p + "mlp.");
-        return b.Add(ResidualBranch(b, ffn), x, $"{p}l_out");
+        return AddPerLayerInput(b, b.Add(ResidualBranch(b, ffn), x, $"{p}l_out"), p, il, 1);
     }
 
     // The token mixer of a layer: delta attention for a trunk layer that has it, latent attention otherwise (sparse with an indexer; the draft
@@ -362,7 +371,8 @@ internal sealed partial class LatentDecoderGraphBuilder
         (input, post, mixing) = StreamHyperConnections.Collapse(b, x, p + "mlp_hc.", hc, _hp.HiddenSize);
         h = b.RmsNorm(input, b.Weight(p + "post_attention_norm.weight"), _hp.Eps, $"{p}post_attn_norm");
         var ffn = PostNorm(b, FeedForward(b, h, p), p + "mlp.");
-        return StreamHyperConnections.Merge(b, x, ResidualBranch(b, ffn), post, mixing, hc, _hp.HiddenSize, $"{p}l_out");
+        x = StreamHyperConnections.Merge(b, x, ResidualBranch(b, ffn), post, mixing, hc, _hp.HiddenSize, $"{p}l_out");
+        return AddPerLayerInput(b, x, p, il, hc.Streams);
     }
 
     // The layer on single-pass hyper-connections (DeepSeek-V4.1): each module's collapse weights, computed from its block's input, collapse the

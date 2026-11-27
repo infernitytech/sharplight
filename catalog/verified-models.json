@@ -3834,6 +3834,35 @@
               "sha256": "44ab5f6913b69fbf07961e185c7783fe2a774693833632454e4c6ff81e901ad2"
             }
           ]
+        },
+        {
+          "id": "bf16-gguf",
+          "label": "BF16 GGUF",
+          "format": "gguf",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 88716535110,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "unsloth/InternVL3-38B-Instruct-GGUF",
+          "revision": "e9279cbbc087b1d1fb1a68ad0d138f12316bc16a",
+          "include": [
+            "BF16/InternVL3-38B-Instruct-BF16-0000?-of-00002.gguf"
+          ],
+          "primary": "BF16/InternVL3-38B-Instruct-BF16-00001-of-00002.gguf",
+          "files": [
+            {
+              "path": "BF16/InternVL3-38B-Instruct-BF16-00001-of-00002.gguf",
+              "size": 49912373376,
+              "sha256": "0f849ab2dc727d04203bcdae7cec29f15575b5adf9f271dc79eb5341cb37619c"
+            },
+            {
+              "path": "BF16/InternVL3-38B-Instruct-BF16-00002-of-00002.gguf",
+              "size": 15615600768,
+              "sha256": "3e2c38416fc139408a16865cbbcde4ee454e74f62e88c6beaf71cb9dceb8005f"
+            }
+          ]
         }
       ],
       "companions": [
@@ -3860,7 +3889,7 @@
       ],
       "verification": {
         "reference": "llama.cpp, transformers",
-        "summary": "InternViT-6B image embeddings within 7e-4 relative rms of transformers in float32 on the mmproj\u0027s weights (one view; 2x1 tiles \u002B thumbnail, CPU); with the Q4_K_M text model 64 greedy tokens identical to llama-mtmd-cli (9fa7a33) on the single view; on the tiled image the first token is a near-tie (This 24.38 / The 24.27), and with llama.cpp\u0027s choice forced the next 30 tokens are identical",
+        "summary": "InternViT-6B image embeddings within 7e-4 relative rms of transformers in float32 on the mmproj\u0027s weights (one view; 2x1 tiles \u002B thumbnail, CPU); with the Q4_K_M text model 64 greedy tokens identical to llama-mtmd-cli (9fa7a33) on the single view; on the tiled image the first token is a near-tie (This 24.38 / The 24.27), and with llama.cpp\u0027s choice forced the next 30 tokens are identical; with the BF16 text model (#151) 64 greedy tokens identical to llama-mtmd-cli on both images",
         "providers": [
           "CPU"
         ],
@@ -3869,15 +3898,15 @@
           "Sharplight.Vision.Tests.InternVlReleaseTests"
         ]
       },
-      "notes": "InternViT-6B tower (RMS norms, full-width q/k norms; 11 GB F16 mmproj) with the Qwen2.5-32B text model; the BF16 text model is not compared",
+      "notes": "InternViT-6B tower (RMS norms, full-width q/k norms; 11 GB F16 mmproj) with the Qwen2.5-32B text model; the BF16 text model (65 GB) runs from the memory-mapped files on the CPU",
       "doc": [
         {
           "section": "1.3",
           "cells": {
             "repositories": "unsloth/InternVL3-38B-Instruct-GGUF",
-            "formats": "GGUF Q4_K_M \u002B mmproj (F16)",
-            "verification": "InternViT-6B embeddings within 7e-4 of transformers on the mmproj\u0027s weights; 64 greedy tokens identical to llama-mtmd-cli on one view, 30 after a first-token near-tie on 2 tiles \u002B thumbnail (CPU)",
-            "notes": "InternViT-6B tower (RMS norms, full-width q/k norms; 11 GB F16 mmproj) with the Qwen2.5-32B text model; the BF16 text model is not compared"
+            "formats": "GGUF Q4_K_M, BF16 \u002B mmproj (F16)",
+            "verification": "InternViT-6B embeddings within 7e-4 of transformers on the mmproj\u0027s weights; 64 greedy tokens identical to llama-mtmd-cli on one view, 30 after a first-token near-tie on 2 tiles \u002B thumbnail; with the BF16 text model 64 tokens identical on both (CPU)",
+            "notes": "InternViT-6B tower (RMS norms, full-width q/k norms; 11 GB F16 mmproj) with the Qwen2.5-32B text model; the BF16 text model (65 GB) runs from the memory-mapped files on the CPU"
           }
         }
       ]
@@ -34739,6 +34768,196 @@
           "cells": {
             "repositories": "KRAFTON/Raon-1-mini-gguf, KRAFTON/Raon-1-mini-preview-gguf",
             "formats": "GGUF Q4_K_M"
+          }
+        }
+      ]
+    },
+    {
+      "id": "raon-1-nano",
+      "name": "Raon-1 nano",
+      "kind": "text-generation",
+      "family": "Raon-1",
+      "architecture": "raon1",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "KRAFTON",
+        "countryOfOrigin": "KR",
+        "url": "https://www.krafton.com"
+      },
+      "tags": [
+        "reasoning"
+      ],
+      "variants": [
+        {
+          "id": "q8-0-mtp-gguf",
+          "label": "Q8_0 GGUF (with MTP)",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": true,
+          "memoryBytes": 4375067014,
+          "companions": [],
+          "repository": "KRAFTON/Raon-1-nano-gguf",
+          "revision": "680b8f82004a5de0a0726c8611739baeb20bea3a",
+          "tag": "Q8_0_MTP",
+          "include": [],
+          "primary": "raon-1-nano-Q8_0_MTP.gguf",
+          "files": [
+            {
+              "path": "raon-1-nano-Q8_0_MTP.gguf",
+              "size": 3454272896,
+              "sha256": "b324a8aa8d089f10d5672e8c8bef1c4a30caa93aa55571540037f5771b1a90b7"
+            }
+          ]
+        },
+        {
+          "id": "f16-mtp-gguf",
+          "label": "F16 GGUF (with MTP)",
+          "format": "gguf",
+          "quantization": "F16",
+          "recommended": false,
+          "memoryBytes": 7744934278,
+          "companions": [],
+          "repository": "KRAFTON/Raon-1-nano-gguf",
+          "revision": "680b8f82004a5de0a0726c8611739baeb20bea3a",
+          "tag": "raon-1-nano-F16_MTP",
+          "include": [],
+          "primary": "raon-1-nano-F16_MTP.gguf",
+          "files": [
+            {
+              "path": "raon-1-nano-F16_MTP.gguf",
+              "size": 6384592256,
+              "sha256": "a00a0ab3d177962d957dfe5e190d189ce5d606df324a969d04c8add37cabb8b4"
+            }
+          ]
+        },
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 8647806187,
+          "companions": [],
+          "repository": "KRAFTON/Raon-1-nano",
+          "revision": "b2ad9e4ba2e3462e903b9b60cb2068c5ecd63bbb",
+          "include": [
+            "LICENSE",
+            "config.json",
+            "configuration_raon1_nano.py",
+            "modeling_raon1_nano.py",
+            "generation_config.json",
+            "model.safetensors.index.json",
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+            "model-tied-lm-head.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "chat_template.jinja",
+            "mtp/mtp_config.json",
+            "mtp/model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "LICENSE",
+              "size": 11358,
+              "gitOid": "d645695673349e3947e8e5ae42332d0ac3164cd7"
+            },
+            {
+              "path": "config.json",
+              "size": 1357,
+              "gitOid": "b1711d3f1528b09cc4d9965bb88fbc7801ab9343"
+            },
+            {
+              "path": "configuration_raon1_nano.py",
+              "size": 6060,
+              "gitOid": "4285cbbfef4489e521d4de72e6324d51a89c563e"
+            },
+            {
+              "path": "modeling_raon1_nano.py",
+              "size": 44361,
+              "gitOid": "510e238d13328673d90910120983aa848327256b"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 137,
+              "gitOid": "0fd569e6c2a2ca25b69921328900289009a1337a"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 83427,
+              "gitOid": "c56562b84f9076baf5250e9259f575eb32bef12b"
+            },
+            {
+              "path": "model-00001-of-00002.safetensors",
+              "size": 3068867712,
+              "sha256": "b2aef05242d73038211e693339a58ef4dd4e5dd99e5b676dfe6a42e0dffbf4b7"
+            },
+            {
+              "path": "model-00002-of-00002.safetensors",
+              "size": 3192914064,
+              "sha256": "ce069bb59d335a56baf316dd0cc6c4dea41044c252a521c19c1a2ec21b5ed2d1"
+            },
+            {
+              "path": "model-tied-lm-head.safetensors",
+              "size": 798228608,
+              "sha256": "94f3756e7cf030b9ac5bebaca88efa96b4c13354793fd95cb3cf85a7bab6765e"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 12219054,
+              "sha256": "47752d33008f5dd7cc91d875f1b798d1f1ad8f6a0e84aac9e67cbb49f9da16af"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 281,
+              "gitOid": "98a4aa172edb17fbec6e672616f4cf82a9baf3e2"
+            },
+            {
+              "path": "chat_template.jinja",
+              "size": 6735,
+              "gitOid": "fe72a117dcac73397adb9fd1307a822b55bb42fa"
+            },
+            {
+              "path": "mtp/mtp_config.json",
+              "size": 1849,
+              "gitOid": "c0806c2ede52278847d35c68246da8aed51de49a"
+            },
+            {
+              "path": "mtp/model.safetensors",
+              "size": 109687880,
+              "sha256": "810789bbcd8482efd250280368d2b7ad065917d0ca80d8a7ef95cebb75abc996"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "the KRAFTON remote code (transformers 5.24) and KRAFTON\u0027s llama.cpp fork (branch raon-1-nano, b662635)",
+        "summary": "BF16 checkpoint: greedy chat answer (thinking on) and prompt logits identical to the remote code on Vulkan and CUDA; F16 GGUF the same answer; Q8_0 GGUF identical to the fork\u0027s llama.cpp up to its first near-tie; MTP drafts equal to KRAFTON\u0027s Raon1NanoMTP, speculative greedy output equal to plain decoding; tiny checkpoints (HF, GGUF) identical to the remote code on CPU, Vulkan and CUDA",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Families.Tests.FamilyGenerationTests",
+          "Sharplight.Families.Tests.SpeculativeDecodingTests",
+          "Sharplight.Families.Tests.HubSweepFamilyServingTests",
+          "Sharplight.Families.Tests.RecurrentRollbackTests",
+          "Sharplight.Families.Tests.StepStateSnapshotTests"
+        ]
+      },
+      "notes": "KRAFTON\u0027s GGUFs (arch raon1nano) need KRAFTON\u0027s llama.cpp fork; upstream llama.cpp does not load them. The model is meant to think (the template\u0027s default).",
+      "doc": [
+        {
+          "section": "1.1",
+          "cells": {
+            "repositories": "KRAFTON/Raon-1-nano, KRAFTON/Raon-1-nano-gguf",
+            "formats": "safetensors (bf16, with mtp/), GGUF Q8_0 / F16 (_MTP files)"
           }
         }
       ]
