@@ -23,7 +23,8 @@ namespace Sharplight.Architectures;
 /// placeholder is <c>&lt;image&gt;</c>) gets consecutive positions for all rows instead, unless its tower has grouped image positions.
 /// The layer-stack <c>hybrid</c> language models with a tower (LFM2-VL) <c>block_residual_decoder</c> (Inkling 2) and <c>latent_decoder</c> (Kimi-VL, K2.5, K3.1) have one position axis as well. MiniCPM-V 4.6 (<see cref="VisionParameters.MiniCpmVTileLayout"/>,
 /// a Qwen3.5 language model) lays an image out as its processor does (image id, overview and slices framed by their tokens) and every row, text or
-/// image, takes the next position on the three text axes. PaliGemma (<see cref="VisionParameters.PrefixImageAttention"/>) puts the images first and
+/// image, takes the next position on the three text axes; MiniCPM-V 4.7 (<see cref="VisionParameters.CanvasImagePositions"/>) has the same layout with
+/// the image's rows on one canvas of M-RoPE positions (<see cref="MiniCpmVCanvasPositions"/>). PaliGemma (<see cref="VisionParameters.PrefixImageAttention"/>) puts the images first and
 /// makes the whole prompt one bidirectional block.
 /// </summary>
 public sealed class Qwen35Multimodal : IMultimodalArchitecture
@@ -319,14 +320,22 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
 
         int rows = toks.Count;
         var pos = new int[rows * axes];
-        for (int r = 0; r < rows; r++)
+        int nextPosition = startPosition + rows;
+        if (minicpmv && vision!.ImagePositions == VisionParameters.CanvasImagePositions && axes >= 3)
         {
-            pos.AsSpan(r * axes, textAxes).Fill(startPosition + r);
+            nextPosition = MiniCpmVCanvasPositions.Assign(toks, imageIndex, images, context, startPosition, axes, pos);
+        }
+        else
+        {
+            for (int r = 0; r < rows; r++)
+            {
+                pos.AsSpan(r * axes, textAxes).Fill(startPosition + r);
+            }
         }
 
         return new MultimodalPrompt
         {
-            Tokens = [.. toks], ImageIndex = [.. imageIndex], ImageRow = [.. imageRow], Positions = pos, PositionAxes = axes, NextPosition = startPosition + rows,
+            Tokens = [.. toks], ImageIndex = [.. imageIndex], ImageRow = [.. imageRow], Positions = pos, PositionAxes = axes, NextPosition = nextPosition,
         };
     }
 

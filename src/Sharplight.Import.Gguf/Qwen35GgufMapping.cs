@@ -96,6 +96,14 @@ internal sealed class Qwen35GgufMapping : IGgufArchitectureMapping, IGgufSplitMa
             md[a + "rope.sections"] = canonicalSections;
         }
 
+        // rope.section_order (llama.cpp): which position slot of its batch feeds each M-RoPE section. zyxt (MiniCPM-V 4.7) moves the image canvas'
+        // time out of the KV-cache slot t into slot z; the sections themselves are those of tyxz, and the engine's prompt assembly writes each
+        // section's positions directly (MiniCpmVCanvasPositions), so both orders import alike.
+        if (g.Raw("rope.section_order") is string order && order is not ("tyxz" or "zyxt"))
+        {
+            throw new NotSupportedException($"qwen3.5 GGUF: rope.section_order '{order}' is not supported (tyxz, zyxt).");
+        }
+
         if (g.GgufArchitecture == ClefGgufHead.Architecture)
         {
             ClefGgufHead.AddHyperParameters(md, g);

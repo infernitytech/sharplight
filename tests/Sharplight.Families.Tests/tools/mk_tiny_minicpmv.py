@@ -1,13 +1,15 @@
-"""Writes a tiny random MiniCPM-V 4.6 (transformers' minicpmv4_6) checkpoint for the image tests.
+"""Writes a tiny random MiniCPM-V 4.6 (transformers' minicpmv4_6) or, with --v47, 4.7 (minicpmv4_7) checkpoint for the image tests.
 
-Usage: python mk_tiny_minicpmv.py <tokenizer_dir> <out_dir> [--4x]
+Usage: python mk_tiny_minicpmv.py <tokenizer_dir> <out_dir> [--4x] [--v47]
 
-<tokenizer_dir> holds the real model's tokenizer files (openbmb/MiniCPM-V-4.6: tokenizer.json, tokenizer_config.json, chat_template.jinja);
+<tokenizer_dir> holds the real model's tokenizer files (openbmb/MiniCPM-V-4.6 or -4.7-1B: tokenizer.json, tokenizer_config.json, chat_template.jinja);
 they are copied, with preprocessor_config.json scaled to the tiny tower.
 Tower: SigLIP (3 layers, width 32, 2 heads, patch 8, an 8×8 learned position grid read by NaViT buckets), the window-attention ViT merger
 after layer 1 (2×2 windows, then the 2×2 downsample MLP) and the final 2×2 DownsampleMLP to the text width: 16 patches per image token.
 --4x writes downsample_mode "4x" (no ViT merger: 4 patches per image token; llama.cpp's converter then leaves the merger tensors out).
 Slices of 128 pixels (scale_resolution), at most 9. Text model: Qwen3.5 (3 linear-attention layers, 1 full-attention layer, width 64).
+--v47: MiniCPMV4_7ForConditionalGeneration (the same tower and text model, canvas M-RoPE positions; the marker token ids image_start_id ...
+newline_id from the tokenizer, as the release's config.json has them).
 Weights are drawn wider than the default init so the greedy continuation depends on the input. tools/siglip_vl_reference.py writes the
 references, llama.cpp HEAD's convert_hf_to_gguf.py the GGUF and (--mmproj) the projector files.
 """
@@ -17,11 +19,14 @@ import shutil
 import sys
 
 import torch
-from transformers import MiniCPMV4_6Config, MiniCPMV4_6ForConditionalGeneration
+import transformers
+from transformers import AutoTokenizer
 
 tokenizer_dir, out = sys.argv[1], sys.argv[2]
 four = "--4x" in sys.argv
-torch.manual_seed(83 if four else 79)
+v47 = "--v47" in sys.argv
+version = "4_7" if v47 else "4_6"
+torch.manual_seed((83 if four else 79) + (10 if v47 else 0))
 text = dict(model_type="qwen3_5_text", vocab_size=248320, hidden_size=64, intermediate_size=128, num_hidden_layers=4, num_attention_heads=4,
             num_key_value_heads=2, head_dim=32, layer_types=["linear_attention"] * 3 + ["full_attention"], full_attention_interval=4,
             linear_conv_kernel_dim=4, linear_key_head_dim=16, linear_num_key_heads=2, linear_num_value_heads=4, linear_value_head_dim=16,
@@ -29,10 +34,19 @@ text = dict(model_type="qwen3_5_text", vocab_size=248320, hidden_size=64, interm
             rope_parameters={"rope_type": "default", "rope_theta": 10000000, "partial_rotary_factor": 0.25})
 vision = dict(hidden_size=32, intermediate_size=64, num_hidden_layers=3, num_attention_heads=2, image_size=64, patch_size=8,
               hidden_act="gelu_pytorch_tanh", layer_norm_eps=1e-6)
-config = MiniCPMV4_6Config(text_config=text, vision_config=vision, insert_layer_id=1, image_size=128, image_token_id=248056, video_token_id=248057,
-                           tie_word_embeddings=True, downsample_mode="4x" if four else "16x")
-config.architectures = ["MiniCPMV4_6ForConditionalGeneration"]
-model = MiniCPMV4_6ForConditionalGeneration(config).eval()
+extra = {}
+if v47:
+    tok = AutoTokenizer.from_pretrained(tokenizer_dir)
+    ids = {k: tok.convert_tokens_to_ids(t) for k, t in (("image_start_id", "<image>"), ("image_end_id", "</image>"), ("slice_start_id", "<slice>"),
+                                                         ("slice_end_id", "</slice>"))}
+    ids["newline_id"] = tok("\n", add_special_tokens=False).input_ids[0]
+    extra = dict(ids, mrope_mode="canvas")
+else:
+    extra = dict(image_size=128)
+config = getattr(transformers, f"MiniCPMV{version}Config")(text_config=text, vision_config=vision, insert_layer_id=1, image_token_id=248056,
+                                                           video_token_id=248057, tie_word_embeddings=True, downsample_mode="4x" if four else "16x", **extra)
+config.architectures = [f"MiniCPMV{version}ForConditionalGeneration"]
+model = getattr(transformers, f"MiniCPMV{version}ForConditionalGeneration")(config).eval()
 
 with torch.no_grad():
     for name, p in model.named_parameters():
@@ -57,7 +71,7 @@ model.save_pretrained(out, safe_serialization=True)
 for f in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja"):
     if os.path.exists(os.path.join(tokenizer_dir, f)):
         shutil.copy(os.path.join(tokenizer_dir, f), os.path.join(out, f))
-pre = {"image_processor_type": "MiniCPMV4_6ImageProcessor", "processor_class": "MiniCPMV4_6Processor", "max_slice_nums": 9,
+pre = {"image_processor_type": "MiniCPMV4_6ImageProcessor", "processor_class": f"MiniCPMV{version}Processor", "max_slice_nums": 9,
        "scale_resolution": 128, "patch_size": 8, "use_image_id": True, "slice_mode": True, "image_mean": [0.5, 0.5, 0.5],
        "image_std": [0.5, 0.5, 0.5]}
 if four:

@@ -4522,7 +4522,7 @@
         "date": "2026-11-27",
         "tests": []
       },
-      "notes": "minicpmv4_6 mmproj: SigLIP tower with NaViT position buckets, the window-attention ViT merger after layer 6 and the 2x2 DownsampleMLP (16 patches per token); llava-uhd slicing (the overview, then up to 9 slices of about 448 px chosen by log aspect ratio) with the \u003Cimage_id\u003E / \u003Cimage\u003E / \u003Cslice\u003E prompt. Thinking is off by default (the template\u0027s empty \u003Cthink\u003E block); llama-mtmd-cli turns it on. MiniCPM-V 4.7 (canvas positions) is a follow-up",
+      "notes": "minicpmv4_6 mmproj: SigLIP tower with NaViT position buckets, the window-attention ViT merger after layer 6 and the 2x2 DownsampleMLP (16 patches per token); llava-uhd slicing (the overview, then up to 9 slices of about 448 px chosen by log aspect ratio) with the \u003Cimage_id\u003E / \u003Cimage\u003E / \u003Cslice\u003E prompt. Thinking is off by default (the template\u0027s empty \u003Cthink\u003E block); llama-mtmd-cli turns it on. MiniCPM-V 4.7 (canvas positions): entry minicpm-v-4.7-1b",
       "doc": [
         {
           "section": "1.3",
@@ -4530,7 +4530,95 @@
             "repositories": "openbmb/MiniCPM-V-4.6-gguf",
             "formats": "GGUF F16 \u002B mmproj (F16)",
             "verification": "64 greedy tokens identical to llama-mtmd-cli and to transformers on the mmproj\u0027s weights (overview alone and overview \u002B 1x2 slices, CPU and GPU); tiny MiniCPM-V 4.6 towers vs transformers",
-            "notes": "MiniCPM-V 4.7 (canvas mode) and the older perceiver-resampler releases are follow-ups"
+            "notes": "The older perceiver-resampler releases are a follow-up (#141); MiniCPM-V 4.7 has its own row"
+          }
+        }
+      ]
+    },
+    {
+      "id": "minicpm-v-4.7-1b",
+      "name": "MiniCPM-V 4.7 1B",
+      "kind": "text-generation",
+      "family": "MiniCPM-V",
+      "architecture": "qwen3_5",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "OpenBMB",
+        "countryOfOrigin": "CN",
+        "url": "https://huggingface.co/openbmb"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "f16-gguf",
+          "label": "F16 GGUF",
+          "format": "gguf",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 4007317033,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "openbmb/MiniCPM-V-4.7-1B-gguf",
+          "revision": "e81247fa2eac0d99e43aeac55da199221959af15",
+          "include": [
+            "MiniCPM-V-4_7-1B-F16.gguf"
+          ],
+          "primary": "MiniCPM-V-4_7-1B-F16.gguf",
+          "files": [
+            {
+              "path": "MiniCPM-V-4_7-1B-F16.gguf",
+              "size": 2024372320,
+              "sha256": "71bc942bf5e07b839a7e73e4c9faa2fa27f97993cddd124c63b5dcd66a432ee1"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (BF16)",
+          "repository": "openbmb/MiniCPM-V-4.7-1B-gguf",
+          "revision": "e81247fa2eac0d99e43aeac55da199221959af15",
+          "include": [
+            "mmproj-model-f16.gguf"
+          ],
+          "primary": "mmproj-model-f16.gguf",
+          "files": [
+            {
+              "path": "mmproj-model-f16.gguf",
+              "size": 1110117984,
+              "sha256": "fb9cc047a3cdad5317fd8433a4aeda2d22f00f02ca4bd93b34ad84165b25a900"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "transformers, llama.cpp",
+        "summary": "64 greedy tokens and the canvas M-RoPE positions of every prompt row identical to transformers 5.24 (float32) for three image sizes (the overview alone; overview \u002B 1x2 slices), with the 16x and the 4x mmproj, CPU and GPU; the 16x text also identical to llama-mtmd-cli (HEAD ed2153e); tiny MiniCPM-V 4.7 towers (16x and 4x) vs transformers",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-11-27",
+        "tests": []
+      },
+      "notes": "minicpmv4_7 mmproj: the MiniCPM-V 4.6 tower (SigLIP, ViT merger, DownsampleMLP) and slicing; the overview and the slices share one canvas of M-RoPE positions (transformers\u0027 get_rope_index). The mmproj named f16 holds BF16 weights. llama.cpp\u0027s canvas positions the separators and the following text differently; with the 4x mmproj its text leaves transformers\u0027 after a few tokens",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "openbmb/MiniCPM-V-4.7-1B-gguf",
+            "formats": "GGUF F16 \u002B mmproj (BF16; 16x and 4x)",
+            "verification": "64 greedy tokens and the canvas positions identical to transformers (three sizes, 16x and 4x mmproj, CPU and GPU) and, with the 16x mmproj, to llama-mtmd-cli; tiny MiniCPM-V 4.7 towers vs transformers",
+            "notes": "llama.cpp places the image\u0027s separator tokens and the text after it differently from transformers (its 4x text diverges); MiniCPM-V 4.7 35B-A3B (QWEN35MOE) not checked"
           }
         }
       ]

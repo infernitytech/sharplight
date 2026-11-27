@@ -63,6 +63,12 @@ public sealed class PreprocessedImage
     /// </summary>
     public int[] Layout { get; init; } = [];
 
+    /// <summary>
+    /// Towers whose views differ in size (<see cref="VisionPreprocessor"/>'s views of LFM2-VL and MiniCPM-V) only, else empty: per view in output
+    /// order, its grid of output rows (rows, columns) [views, 2].
+    /// </summary>
+    public int[] ViewGrids { get; init; } = [];
+
     /// <summary>Number of patches (N).</summary>
     public int PatchCount => GridHeight * GridWidth;
     /// <summary>Rows of the tower's trunk (S): the patches plus, with <see cref="TrunkOrder"/>, one class row per view.</summary>

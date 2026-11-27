@@ -120,7 +120,8 @@ namespace Sharplight.Vision;
 /// later layers run on the merged rows (symbol <see cref="VitMergedSymbol"/>) and the final merger merges the remaining (m/2)×(m/2) windows
 /// (<c>spatial_merge_size</c> m counts both merges). Prompt: <c>&lt;image_id&gt;i&lt;/image_id&gt;</c> (the image's ordinal in the prompt),
 /// <c>image_begin_token</c>, the overview's rows, <c>image_end_token</c>, then per slice <c>&lt;slice&gt;</c> its rows <c>&lt;/slice&gt;</c> with a
-/// newline between slice rows; every row takes the next position like text;</item>
+/// newline between slice rows; every row takes the next position like text (MiniCPM-V 4.6) or, with <c>image_positions</c> <c>canvas</c> (MiniCPM-V
+/// 4.7), a position on the image's canvas;</item>
 /// <item>preprocessing: <c>image_mean</c>, <c>image_std</c> (float[in_channels]), <c>min_pixels</c>, <c>max_pixels</c>
 /// (long; 0 = unlimited; bounds of the resized image area).</item>
 /// </list>
@@ -236,6 +237,8 @@ public sealed record VisionParameters
     public const string SequentialImagePositions = "sequential";
     /// <summary>CogVLM's grouped image positions (see <see cref="ImagePositions"/>).</summary>
     public const string GroupedImagePositions = "grouped";
+    /// <summary>MiniCPM-V 4.7's canvas positions (see <see cref="ImagePositions"/>; <see cref="MiniCpmVTileLayout"/> only).</summary>
+    public const string CanvasImagePositions = "canvas";
     /// <summary>The √hidden-scaled mean of a pooled merge unit (Gemma 4), the default <see cref="PoolScale"/>.</summary>
     public const string SqrtHiddenPoolScale = "sqrt_hidden";
     /// <summary>The plain mean of a pooled merge unit (Gemma 3), see <see cref="PoolScale"/>.</summary>
@@ -402,8 +405,9 @@ public sealed record VisionParameters
     /// <summary>Whether learned begin and end rows frame the image's output (HunyuanVL).</summary>
     public bool ImageBoundary { get; init; }
     /// <summary>
-    /// How the language model positions an image's rows: <see cref="MropeImagePositions"/>, <see cref="SequentialImagePositions"/> or
-    /// <see cref="GroupedImagePositions"/>.
+    /// How the language model positions an image's rows: <see cref="MropeImagePositions"/>, <see cref="SequentialImagePositions"/>,
+    /// <see cref="GroupedImagePositions"/> or <see cref="CanvasImagePositions"/> (MiniCPM-V 4.7, with <see cref="MiniCpmVTileLayout"/>: the overview and
+    /// the slices of an image share one canvas of M-RoPE positions, see <see cref="Architectures.Qwen35Multimodal"/>).
     /// </summary>
     public string ImagePositions { get; init; } = MropeImagePositions;
     /// <summary>Which image rows use the language model's media weight set: <see cref="AllMediaWeightRows"/> or <see cref="AllButLastMediaWeightRows"/>.</summary>
@@ -871,10 +875,12 @@ public sealed record VisionParameters
             throw new InvalidDataException($"vision: norm.type '{NormType}' / merger.norm.type '{MergerNormType}' is not supported (layer, rms).");
         }
 
-        if (ImagePositions is not (MropeImagePositions or SequentialImagePositions or GroupedImagePositions))
+        if (ImagePositions is not (MropeImagePositions or SequentialImagePositions or GroupedImagePositions or CanvasImagePositions)
+            || (ImagePositions == CanvasImagePositions && TileLayout != MiniCpmVTileLayout))
         {
             throw new InvalidDataException(
-                $"vision: image_positions '{ImagePositions}' is not supported ({MropeImagePositions}, {SequentialImagePositions}, {GroupedImagePositions}).");
+                $"vision: image_positions '{ImagePositions}' is not supported ({MropeImagePositions}, {SequentialImagePositions}, {GroupedImagePositions}, "
+                + $"{CanvasImagePositions} with tile.layout '{MiniCpmVTileLayout}').");
         }
 
         if (MediaWeightRows is not (AllMediaWeightRows or AllButLastMediaWeightRows))
