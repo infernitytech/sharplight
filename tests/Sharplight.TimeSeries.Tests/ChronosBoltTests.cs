@@ -90,6 +90,69 @@ public class ChronosBoltTests
         await Assert.ThrowsAsync<ArgumentException>(() => forecaster.ForecastBatchAsync([], cancellationToken: TestContext.Current.CancellationToken));
     }
 
+    [Theory(Explicit = true)]
+    [InlineData("chronos-bolt-tiny", false)]
+    [InlineData("chronos-bolt-tiny", true)]
+    [InlineData("chronos-bolt-small", false)]
+    [InlineData("chronos-bolt-small", true)]
+    [InlineData("chronos-bolt-base", false)]
+    [InlineData("chronos-bolt-base", true)]
+    public async Task Batch_speed(string name, bool gpu)
+    {
+        // Wall time of 64 series (the reference histories in turn, 64 steps) one ForecastAsync after another and in one ForecastBatchAsync call (best of 3),
+        // and the first calls of a fresh client at 16, 32 and 64 series, each of which grows the series bound (one recompile) before its pass.
+        TimeSeriesModels.Require(TimeSeriesModels.Model(name), TimeSeriesModels.Reference(name));
+        var slot = TimeSeriesModels.Open(gpu);
+        var cases = TimeSeriesModels.Cases(name);
+        var histories = Enumerable.Range(0, 64).Select(i => (ReadOnlyMemory<float>)cases[i % cases.Count].History).ToArray();
+        var options = new TimeSeriesForecastOptions { Horizon = 64 };
+        var token = TestContext.Current.CancellationToken;
+        static async Task<double> Once(Func<Task> run)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await run();
+            return watch.Elapsed.TotalMilliseconds;
+        }
+
+        var growth = new List<string>();
+        using (var fresh = TimeSeriesModels.Load(slot, TimeSeriesModels.Model(name)))
+        using (var client = TimeSeriesModels.Client<ITimeSeriesForecaster>(fresh))
+        {
+            await client.ForecastAsync(histories[0], options, token);
+            foreach (int n in new[] { 16, 32, 64 })
+            {
+                double first = await Once(() => client.ForecastBatchAsync(histories[..n], options, token));
+                double second = await Once(() => client.ForecastBatchAsync(histories[..n], options, token));
+                growth.Add($"{n}: first {first:F0} ms, again {second:F0} ms");
+            }
+        }
+
+        using var model = TimeSeriesModels.Load(slot, TimeSeriesModels.Model(name));
+        using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
+        await forecaster.ForecastBatchAsync(histories, options, token);
+        async Task<double> Best(Func<Task> run)
+        {
+            var best = double.MaxValue;
+            for (int r = 0; r < 3; r++)
+            {
+                best = Math.Min(best, await Once(run));
+            }
+
+            return best;
+        }
+
+        double serial = await Best(async () =>
+        {
+            foreach (var history in histories)
+            {
+                await forecaster.ForecastAsync(history, options, token);
+            }
+        });
+        double batched = await Best(() => forecaster.ForecastBatchAsync(histories, options, token));
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"{name} {(gpu ? "GPU" : "CPU")}: 64 series one by one {serial:F0} ms, in one batch {batched:F0} ms ({serial / batched:F1}x); bound growth {string.Join("; ", growth)}");
+    }
+
     [Fact]
     public async Task Rejects_a_history_without_observations()
     {

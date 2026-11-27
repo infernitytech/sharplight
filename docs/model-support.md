@@ -4157,6 +4157,21 @@ contexts per pass and splits larger batches; a long horizon batches all series' 
 one context per pass (detected from the input rank). Tests: the reference cases batched vs one by one (within 1e-5 of the range) and vs the reference;
 70 affine copies of a series (more than one pass) give the affine forecasts; the endpoint over fakes and over chronos-bolt-tiny hosted like `sharplight serve`.
 
+Discrete NVIDIA GPU (#118, RTX 4090, Vulkan and CUDA via `SHARPLIGHT_TEST_PROVIDER=cuda`): `ChronosBoltTests` (all four sizes against the reference,
+`A_batch_matches_the_reference_and_the_series_one_by_one(gpu: True)`) and `VulkanInterleavingTests` pass on both providers; the GPU lowering of the
+4-D batched attention needed no fix. Speed (`Batch_speed`, explicit; 64 series = the reference histories in turn, horizon 64, best of 3; the CPU column
+is the Ryzen 9 7950X of the same machine, from the Vulkan run):
+
+| model | CPU one by one → batch | Vulkan one by one → batch | CUDA one by one → batch |
+|---|---|---|---|
+| chronos-bolt-tiny  | 223 → 156 ms (1.4x)   | 46 → 5 ms (8.4x)   | 40 → 5 ms (7.5x)   |
+| chronos-bolt-small | 1227 → 1075 ms (1.1x) | 80 → 20 ms (4.0x)  | 101 → 19 ms (5.3x) |
+| chronos-bolt-base  | 4820 → 3130 ms (1.5x) | 215 → 74 ms (2.9x) | 199 → 69 ms (2.9x) |
+
+Batch bound growth (a fresh client compiled for 9 series, then 16, 32 and 64 series, each first call recompiling): the first call costs
+0.16-0.25 s (tiny) / 0.5-1.0 s (small, base) on Vulkan and 0.05-0.1 s / 0.2-0.6 s on CUDA, against 2-111 ms for the same call again; so a server sees
+at most three such compiles per model (9 → 16 → 32 → 64). On the CPU the recompile adds 20-350 ms.
+
 Not done (follow-ups): batching for TimesFM / Moirai / Chronos-2, the endpoint in the enterprise server. Batched Chronos (T5 token) sample paths: section 32.
 
 ## 32. Time series: batched Chronos (T5 token) sample paths (2026-11-27, issue #116)
