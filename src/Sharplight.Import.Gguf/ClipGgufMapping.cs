@@ -23,7 +23,9 @@ namespace Sharplight.Import.Gguf;
 /// norm and input projection, image rows framed by <c>&lt;start_of_image&gt;</c> / <c>&lt;end_of_image&gt;</c>) and <c>idefics3</c> (SmolVLM: SigLIP
 /// tower on tiles plus an overview, pixel shuffle and a linear projection, the Idefics3 prompt layout) belong to <c>decoder</c> too. <c>lfm2</c>
 /// (LFM2-VL: SigLIP 2 NaFlex tower on smart-resized views or tiles plus a thumbnail, antialiased resampling of the position grid, pixel unshuffle,
-/// LayerNorm and GELU MLP, the LFM2-VL prompt layout) belongs to <c>hybrid</c> (the LFM2 language model).
+/// LayerNorm and GELU MLP, the LFM2-VL prompt layout) belongs to <c>hybrid</c> (the LFM2 language model). <c>pixtral</c> (Pixtral, Mistral Small 3.x,
+/// Ministral 3: RMS-norm ViT with interleaved 2-D rotary embedding, optional patch merger, GELU projector and an <c>[IMG_BREAK]</c> row after every
+/// image row but the last) belongs to <c>decoder</c> (the <c>mistral3</c> / <c>llama</c> text models).
 /// The source is imported with the canonical id of the text architecture so adapters can use it as an auxiliary
 /// source with role <c>mmproj</c>.
 /// </summary>
@@ -47,11 +49,14 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     /// merge size when the file has neither <c>clip.vision.spatial_merge_size</c> nor <c>clip.vision.projector.scale_factor</c>. <c>FixedSize</c>:
     /// images are resized to the square <c>clip.vision.image_size</c>. <c>Tiled</c>: images are cut into tiles of that size (Idefics3).
     /// <c>Lfm2Tiles</c>: LFM2-VL's views (<c>clip.vision.preproc_*</c> tiling keys with llama.cpp's defaults for older files, 64..256 image tokens).
+    /// <c>MinTokens</c> / <c>MaxTokens</c> (when <c>MaxTokens</c> &gt; 0): the smart resize's bounds in merged tokens (llama.cpp's
+    /// <c>set_limit_image_tokens</c>), used when the file stores no pixel bounds. <c>ProjectorWidth</c>: the embedding width is the row count of
+    /// <c>mm.2.weight</c> (Pixtral files store an unrelated <c>clip.vision.projection_dim</c>).
     /// </summary>
     private sealed record Projector(string Architecture, int TemporalPatchSize, long MinPixels, long MaxPixels, float RopeBase, string DefaultActivation = "gelu_tanh",
         string NormType = "layer", bool LearnedPositions = true, IReadOnlyDictionary<string, string>? Names = null, IReadOnlyDictionary<string, object>? Extra = null,
         bool ClassToken = false, bool ExactGelu = false, bool AxialPositions = false, int DefaultMerge = 2, bool FixedSize = false, bool Tiled = false,
-        bool Lfm2Tiles = false);
+        bool Lfm2Tiles = false, int MinTokens = 0, int MaxTokens = 0, bool ProjectorWidth = false);
 
     // Processor defaults of the Qwen3-VL family (the file does not store them; same as its Hugging Face preprocessor_config.json).
     private static readonly Dictionary<string, Projector> s_projectors = new(StringComparer.Ordinal)
@@ -209,6 +214,27 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["image_begin_token"] = "<|image_start|>", ["image_end_token"] = "<|image_end|>", ["tile.layout"] = "lfm2",
                 ["tile.global_token"] = "<|img_thumbnail|>",
             }),
+        // Pixtral / Mistral Small 3.1 / Ministral 3: patch convolution without bias, RMS pre-norm v.pre_ln, RMS-norm blocks with the gated SiLU
+        // MLP and llama.cpp's interleaved 2-D rope (base 10000, the converter permutes HF's q/k rows), no position table, no trunk post-norm;
+        // with clip.vision.spatial_merge_size (Mistral 3) the RMS norm mm.input_norm per patch and the m×m merger mm.patch_merger (no bias),
+        // then the LLaVA projector mm.1 → GELU → mm.2. The [IMG_BREAK] embedding v.token_embd.img_break follows every image row but the last,
+        // [IMG_END] ends the image; images are resized (bicubic) within 8..1024 merged tokens as llama.cpp does.
+        ["pixtral"] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 10000f, DefaultActivation: "silu", NormType: "rms",
+            LearnedPositions: false, DefaultMerge: 1, MinTokens: 8, MaxTokens: 1024, ProjectorWidth: true,
+            Names: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["v.pre_ln.weight"] = "vision.patch_norm.weight",
+                ["mm.input_norm.weight"] = "vision.merger.norm.weight",
+                ["mm.patch_merger.weight"] = "vision.merger.downsample.weight",
+                ["mm.1.weight"] = "vision.merger.up.weight",
+                ["mm.1.bias"] = "vision.merger.up.bias",
+                ["v.token_embd.img_break"] = "vision.merger.row_separator",
+            },
+            Extra: new Dictionary<string, object>
+            {
+                ["rope.layout"] = "interleaved", ["merger.row_separator"] = true, ["merger.row_separator.last"] = false, ["image_token"] = "[IMG]",
+                ["image_end_token"] = "[IMG_END]",
+            }),
         [DeepseekOcr] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "quick_gelu"),
         [DeepseekOcr2] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "silu"),
     };
@@ -265,7 +291,7 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             [a + "position_embedding_count"] = !p.LearnedPositions ? 0
                 : g.Tensor("v.position_embd.weight") is { } pos ? (int)pos.Shape[p.AxialPositions ? 1 : 0].Fixed : (int)Math.Pow(g.Int("vision.image_size") / patch, 2),
             [a + "rope.base"] = p.RopeBase,
-            [a + "out_hidden_size"] = g.Int("vision.projection_dim"),
+            [a + "out_hidden_size"] = p.ProjectorWidth && g.Tensor("mm.2.weight") is { } projector ? (int)projector.Shape[0].Fixed : g.Int("vision.projection_dim"),
             [a + "min_pixels"] = Pixels(g, "min_pixels") ?? p.MinPixels,
             [a + "max_pixels"] = Pixels(g, "max_pixels") ?? p.MaxPixels,
         };
@@ -314,6 +340,13 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             md[a + "min_pixels"] = 64 * unit;
             md[a + "max_pixels"] = 256 * unit;
             md[a + "resize.filter"] = g.Raw("vision.image_resize_algo") as string ?? "bilinear";
+        }
+
+        if (p.MaxTokens > 0)
+        {
+            long unit = (long)patch * patch * (int)md[a + "spatial_merge_size"] * (int)md[a + "spatial_merge_size"];
+            md[a + "min_pixels"] = Pixels(g, "min_pixels") ?? p.MinTokens * unit;
+            md[a + "max_pixels"] = Pixels(g, "max_pixels") ?? p.MaxTokens * unit;
         }
 
         if (p.ClassToken || p.FixedSize)
@@ -461,9 +494,20 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             weights["vision.merger.downsample.weight"] = kernel.TransposeRowBlocks("vision.merger.downsample.weight", kernel.Shape[1].Fixed,
                 kernel.Shape[2].Fixed * kernel.Shape[3].Fixed);
         }
+        else if (kernel is not null && Find(g).ProjectorWidth)
+        {
+            // Pixtral's merger reads torch's unfold of the m×m window, (channel, row, column) per merged row; the tower's merged row is
+            // (row, column, channel). Float weights are transposed per row, quantized ones read their input in the unfold order.
+            weights["vision.merger.downsample.weight"] = UnfoldOrder(kernel, g.Int("vision.embedding_length"), kernel.Shape[1].Fixed / g.Int("vision.embedding_length"));
+        }
         else if (kernel is not null)
         {
             weights["vision.merger.downsample.weight"] = kernel;
+        }
+
+        if (weights.TryGetValue("vision.merger.row_separator", out var separator) && separator.Shape.Rank != 1)
+        {
+            weights["vision.merger.row_separator"] = separator.As(separator.Name, new Shape(separator.Shape.Elements()));
         }
 
         // HunyuanVL's projector convolutions: the m×m kernel mm.0 [out, C, m, m] as the linear map of a merged row laid out (row, column,
@@ -518,6 +562,34 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
 
             return dst;
         });
+    }
+
+    /// <summary>
+    /// A linear map of torch-unfolded windows ([out, hidden·k], input (channel, window position)) as a map of rows laid out (window position,
+    /// channel): the float weight's rows transposed as [hidden, k] blocks, a quantized one with the matching <see cref="WeightInfo.InputOrder"/>.
+    /// </summary>
+    private static WeightInfo UnfoldOrder(WeightInfo w, long hidden, long k)
+    {
+        if (!w.Type.IsQuantized)
+        {
+            return w.TransposeRowBlocks(w.Name, hidden, k);
+        }
+
+        var order = new int[hidden * k];
+        for (long c = 0; c < hidden; c++)
+        {
+            for (long j = 0; j < k; j++)
+            {
+                order[c * k + j] = (int)(j * hidden + c);
+            }
+        }
+
+        if (w.InputOrder is not null)
+        {
+            throw new NotSupportedException($"{w.Name}: an input order is already set.");
+        }
+
+        return new WeightInfo { Name = w.Name, Type = w.Type, Shape = w.Shape, Source = w.Source, InputOrder = order, ScaleRowBlock = w.ScaleRowBlock, Activations = w.Activations };
     }
 
     /// <summary>

@@ -1,4 +1,5 @@
-"""Image references for the tiny Gemma 3, Idefics3 and LFM2-VL checkpoints of mk_tiny_siglip_vl.py from Hugging Face transformers (fp32).
+"""Image references for the tiny Gemma 3, Idefics3 and LFM2-VL checkpoints of mk_tiny_siglip_vl.py and the tiny Mistral 3 of
+mk_tiny_mistral3_vl.py from Hugging Face transformers (fp32).
 
 Usage: python siglip_vl_reference.py <model_dir> [--new-tokens N]
 
@@ -13,6 +14,9 @@ the tower, bypassing resizing and normalization, so that only the tower, the pro
 - lfm2_vl: a 2×1 grid of 128-pixel tiles cut from a 256×128 image plus a 96×32 thumbnail (negated pattern; its 2×6 patch grid resamples the 4×4
   position grid down along the rows and up along the columns); the views go through the NaFlex padding and attention mask as the processor
   would pass them, the prompt layout is Lfm2VlProcessor._build_image_tokens'.
+- mistral3: one 64×48 image (an 8×6 patch grid, 4×3 merged tokens); the prompt is the processor's ([IMG] per merged token, [IMG_BREAK]
+  after every row but the last, [IMG_END]). llama.cpp's mmproj appends the [IMG_BREAK] embedding in the tower, so the reference embeddings
+  hold those rows too (the text model's [IMG_BREAK] embedding) and "expanded_ids" writes them as [IMG].
 Writes <model_dir>/reference_image.json: the embeddings (all views, in output order), the top-10 logits of the last prompt row, the greedy
 continuation and "prompt_ids" with one placeholder per image (the runtime expands it).
 """
@@ -56,6 +60,33 @@ with torch.no_grad():
         token_type_ids = (input_ids == config.image_token_index).long()
         kwargs = dict(pixel_values=pixel_values, token_type_ids=token_type_ids)
         result.update(width=side, height=side)
+    elif config.model_type == "mistral3":
+        width, height = 64, 48
+        pixel_values = torch.from_numpy(sine(width, height))[None]
+        image_sizes = torch.tensor([[height, width]])
+        features = model.model.get_image_features(pixel_values=pixel_values, image_sizes=image_sizes)
+        features = features.pooler_output if hasattr(features, "pooler_output") else features
+        features = torch.cat(list(features)) if isinstance(features, (list, tuple)) else features
+        features = features.reshape(-1, config.text_config.hidden_size)
+        step = config.vision_config.patch_size * config.spatial_merge_size
+        rows, columns = height // step, width // step
+        img, brk, end = (tokenizer.convert_tokens_to_ids(t) for t in ("[IMG]", "[IMG_BREAK]", "[IMG_END]"))
+        break_row = model.get_input_embeddings().weight[brk][None]
+        grid = features.reshape(rows, columns, -1)
+        embeddings = torch.cat([torch.cat([grid[r], break_row]) if r < rows - 1 else grid[r] for r in range(rows)])
+        text = "<s>[INST][IMG]Describe this image.[/INST]"
+        prompt_ids = tokenizer(text, add_special_tokens=False).input_ids
+        expanded = []
+        for t in prompt_ids:
+            if t != img:
+                expanded.append(t)
+                continue
+            for r in range(rows):
+                expanded.extend([img] * columns + [brk if r < rows - 1 else end])
+        input_ids = torch.tensor([expanded])
+        kwargs = dict(pixel_values=pixel_values, image_sizes=image_sizes)
+        # The C# prompt check compares image rows as the placeholder: the break rows are tower rows there.
+        result.update(width=width, height=height, expanded_ids=[img if t == brk else t for t in expanded])
     elif config.model_type == "lfm2_vl":
         ps = config.vision_config.patch_size
         tile, columns, rows = 128, 2, 1

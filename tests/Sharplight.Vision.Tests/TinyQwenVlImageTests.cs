@@ -19,6 +19,8 @@ namespace Sharplight.Vision.Tests;
 /// the processor's prompt layout) and LFM2-VL (SigLIP 2 NaFlex tower on tiles and a thumbnail of its own size, antialiased position grid, pixel
 /// unshuffle with LayerNorm and MLP, the LFM2 hybrid language model) checkpoints come from mk_tiny_siglip_vl.py, their references from
 /// siglip_vl_reference.py (GGUF variants only for Gemma 3 and Idefics3: the Hugging Face importer does not read their towers; LFM2-VL both ways).
+/// The tiny Mistral 3 (Pixtral tower: interleaved 2-D rotary embedding, RMS norms, patch merger, [IMG_BREAK] rows; mk_tiny_mistral3_vl.py,
+/// GGUF variant only) has its reference from siglip_vl_reference.py too.
 /// </summary>
 public class TinyQwenVlImageTests
 {
@@ -87,6 +89,8 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-idefics3", true)]
     [InlineData("tiny-random-lfm2-vl", false)]
     [InlineData("tiny-random-lfm2-vl", true)]
+    [InlineData("tiny-random-mistral3-vl", false)]
+    [InlineData("tiny-random-mistral3-vl", true)]
     public void Tiny_vl_gguf_mmproj_image_prompt_matches_transformers(string name, bool gpu)
     {
         string refPath = Path.Combine(Home, "models/hf", name, "reference_image.json");

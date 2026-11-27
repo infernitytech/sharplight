@@ -208,7 +208,7 @@ In all, 1,080 of 1,138 GGUF files across 88 repositories and 49 of 72 Hub checkp
 | SmolVLM 256M Instruct | ggml-org/SmolVLM-256M-Instruct-GGUF | GGUF Q8_0 + mmproj | CPU, Vulkan | 60 greedy tokens identical to llama-mtmd-cli (HEAD-converted f16 files, CPU and GPU); tower, layout and greedy vs transformers on a tiny Idefics3 | | 2026-11-27 |
 | LFM2-VL 450M | LiquidAI/LFM2-VL-450M-GGUF | GGUF Q8_0, F16 + mmproj (F16) | CPU, Vulkan | 60 greedy tokens identical to llama-mtmd-cli (Q8_0 and F16, untiled and tiled image, CPU and GPU); tower, layout and greedy vs transformers on a tiny LFM2-VL; preprocessing vs the transformers processor | LFM3-VL (lfm3vl projector) is #109 | 2026-11-27 |
 | Qwen3.8 27B | Qwen/Qwen3.8-27B | GGUF mmproj (BF16) | CPU, Vulkan | projector output vs llama.cpp | | 2026-11-14 |
-| Ministral 3 3B | mistralai | GGUF + mmproj | CPU, Vulkan | text vs llama.cpp (see 1.1); projector files load | | 2026-11-14 |
+| Ministral 3 3B Instruct | mistralai/Ministral-3-3B-Instruct-2512-GGUF | GGUF Q8_0 + mmproj (BF16) | CPU, Vulkan | 64 greedy tokens identical to llama-mtmd-cli (CPU and GPU); tower, [IMG_BREAK] layout and greedy vs transformers on a tiny Mistral 3 | Llama 4 and Kimi-VL projectors are follow-ups | 2026-11-27 |
 | PaddleOCR-VL 1.6, Unlimited-OCR | PaddlePaddle/PaddleOCR-VL-1.6, baidu/Unlimited-OCR | safetensors | CPU | Loads | | 2026-11-15 |
 | GLM-OCR | zai-org/GLM-OCR | safetensors | CPU, Vulkan | greedy text and the formula and table tasks identical to transformers (CPU, Vulkan, .slm), ITextRecognizer | OCR prompts "Text Recognition:", "Formula Recognition:", "Table Recognition:"; no multi-token prediction | 2026-11-18 |
 <!-- verified-catalog:end -->
