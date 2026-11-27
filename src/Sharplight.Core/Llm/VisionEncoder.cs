@@ -17,7 +17,7 @@ public sealed class VisionEncoder : IDisposable
     private readonly CompiledModel? _tile;
     private readonly RunParameters _run = new();
     private readonly Value? _patches, _positions, _embIndex, _embWeight;
-    private readonly Value? _windowSpans, _windowOrder, _layout, _trunkOrder, _patchRows;
+    private readonly Value? _windowSpans, _windowOrder, _layout, _trunkOrder, _patchRows, _vitSpans, _mergedSpans;
     private readonly string _output = VisionParameters.EmbeddingsOutput;
 
     /// <summary>The model the encoder belongs to.</summary>
@@ -84,6 +84,7 @@ public sealed class VisionEncoder : IDisposable
                     [VisionParameters.OutputSymbol] = 2L * maxTokens + 2,
                     // At most one class row per view, and every view has at least one merged token.
                     [VisionParameters.TrunkSymbol] = maxPatches + (long)maxTokens,
+                    [VisionParameters.VitMergedSymbol] = maxPatches / 4,
                 },
                 DisabledFeatures = disabledFeatures ?? new HashSet<string>(),
                 CacheFor = cacheFor,
@@ -123,6 +124,8 @@ public sealed class VisionEncoder : IDisposable
         _layout = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.LayoutInput);
         _trunkOrder = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.TrunkOrderInput);
         _patchRows = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.PatchRowsInput);
+        _vitSpans = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.VitMergerSpansInput);
+        _mergedSpans = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.MergedSpansInput);
     }
 
     /// <summary>Width of one embedding row: the language model's hidden size, times 1 + the number of DeepStack layers.</summary>
@@ -191,6 +194,19 @@ public sealed class VisionEncoder : IDisposable
             }
 
             _compiled.SetInput<int>(_windowSpans, image.WindowSpans);
+        }
+
+        if (_vitSpans is not null)
+        {
+            // The ViT merger's 2×2 windows and, after it, the views over the merged rows.
+            if (image.VitMergerSpans.Length != 2 * n || image.MergedWindowSpans.Length != n / 2)
+            {
+                throw new ArgumentException("The image was not preprocessed for this encoder's ViT merger (window spans missing).", nameof(image));
+            }
+
+            _compiled.SetInput<int>(_vitSpans, image.VitMergerSpans);
+            _compiled.SetInput<int>(_mergedSpans!, image.MergedWindowSpans);
+            _run.Symbols[VisionParameters.VitMergedSymbol] = n / 4;
         }
 
         int rows = merged;

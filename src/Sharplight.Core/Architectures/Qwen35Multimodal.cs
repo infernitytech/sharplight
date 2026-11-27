@@ -21,7 +21,9 @@ namespace Sharplight.Architectures;
 /// which image rows use the language model's media weight set (<see cref="MultimodalPrompt.MediaWeights"/>).
 /// <c>&lt;|IMAGE_PLACEHOLDER|&gt;</c>); DeepStack blocks travel in the image rows' embeddings. A model with one position axis (DeepSeek-OCR, whose
 /// placeholder is <c>&lt;image&gt;</c>) gets consecutive positions for all rows instead, unless its tower has grouped image positions.
-/// The layer-stack <c>hybrid</c> language models with a tower (LFM2-VL) have one position axis as well.
+/// The layer-stack <c>hybrid</c> language models with a tower (LFM2-VL) have one position axis as well. MiniCPM-V 4.6 (<see cref="VisionParameters.MiniCpmVTileLayout"/>,
+/// a Qwen3.5 language model) lays an image out as its processor does (image id, overview and slices framed by their tokens) and every row, text or
+/// image, takes the next position on the three text axes.
 /// </summary>
 public sealed class Qwen35Multimodal : IMultimodalArchitecture
 {
@@ -65,7 +67,13 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         // Grouped image positions (CogVLM) have their own layout on the single axis.
         if (!grouped && context.Model.Properties.TryGetValue(WellKnown.PositionAxes, out var axesValue) && Convert.ToInt32(axesValue, CultureInfo.InvariantCulture) == 1)
         {
-            return Sequential(tokens, images, imagePad, vision, context, startPosition);
+            return Sequential(tokens, images, imagePad, vision, context, startPosition, 1, 1);
+        }
+
+        if (vision?.TileLayout == VisionParameters.MiniCpmVTileLayout)
+        {
+            // Text positions for the image rows too, on every text axis of the M-RoPE language model.
+            return Sequential(tokens, images, imagePad, vision, context, startPosition, axes, textAxes);
         }
 
         var toks = new int[rows];
@@ -186,15 +194,17 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
     /// <summary>
     /// One position axis: every row, text or image, takes the next position. With <see cref="VisionParameters.ImageBeginToken"/> and
     /// <see cref="VisionParameters.ImageEndToken"/> (Gemma 3, Gemma 4) the image's rows are framed by those tokens, as the model's processor does.
-    /// Tiled images (<see cref="VisionParameters.Idefics3TileLayout"/>) interleave their tiles' rows with the layout's text tokens.
+    /// Tiled images (<see cref="VisionParameters.Idefics3TileLayout"/>) interleave their tiles' rows with the layout's text tokens. With several
+    /// position axes (<paramref name="axes"/>) the position goes on the first <paramref name="textAxes"/> of them, as for text.
     /// </summary>
     private static MultimodalPrompt Sequential(ReadOnlySpan<int> tokens, IReadOnlyList<PreprocessedImage> images, int imagePad, VisionParameters? vision,
-        MultimodalContext context, int startPosition)
+        MultimodalContext context, int startPosition, int axes, int textAxes)
     {
         int begin = vision is { ImageBeginToken.Length: > 0 } ? context.RequireToken(vision.ImageBeginToken) : -1;
         int end = vision is { ImageEndToken.Length: > 0 } ? context.RequireToken(vision.ImageEndToken) : -1;
         bool tiled = vision?.TileLayout == VisionParameters.Idefics3TileLayout;
         bool lfm2 = vision?.TileLayout == VisionParameters.Lfm2TileLayout;
+        bool minicpmv = vision?.TileLayout == VisionParameters.MiniCpmVTileLayout;
         var toks = new List<int>(tokens.Length);
         var imageIndex = new List<int>(tokens.Length);
         var imageRow = new List<int>(tokens.Length);
@@ -240,6 +250,13 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
                 continue;
             }
 
+            if (minicpmv)
+            {
+                MiniCpmVLayout(vision!, context, im, img, Text, Rows);
+                img++;
+                continue;
+            }
+
             if (begin >= 0)
             {
                 Text(begin);
@@ -255,16 +272,62 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         }
 
         int rows = toks.Count;
-        var pos = new int[rows];
+        var pos = new int[rows * axes];
         for (int r = 0; r < rows; r++)
         {
-            pos[r] = startPosition + r;
+            pos.AsSpan(r * axes, textAxes).Fill(startPosition + r);
         }
 
         return new MultimodalPrompt
         {
-            Tokens = [.. toks], ImageIndex = [.. imageIndex], ImageRow = [.. imageRow], Positions = pos, PositionAxes = 1, NextPosition = startPosition + rows,
+            Tokens = [.. toks], ImageIndex = [.. imageIndex], ImageRow = [.. imageRow], Positions = pos, PositionAxes = axes, NextPosition = startPosition + rows,
         };
+    }
+
+    /// <summary>
+    /// The MiniCPM-V 4.6 layout (MiniCPMV4_6Processor with image ids): <c>&lt;image_id&gt;i&lt;/image_id&gt;</c> (the image's ordinal in the prompt),
+    /// <c>&lt;image&gt;</c>, the overview's rows, <c>&lt;/image&gt;</c>, then per slice <c>&lt;slice&gt;</c>, its rows and <c>&lt;/slice&gt;</c>, a newline
+    /// between slice rows. The overview is the first view (its rows: its attention window's patches over the merge unit).
+    /// </summary>
+    private static void MiniCpmVLayout(VisionParameters vision, MultimodalContext context, PreprocessedImage image, int img, Action<int> text,
+        Action<int, int, int> rows)
+    {
+        text(context.RequireToken("<image_id>"));
+        foreach (char digit in img.ToString(CultureInfo.InvariantCulture))
+        {
+            text(context.RequireToken(digit.ToString()));
+        }
+
+        text(context.RequireToken("</image_id>"));
+        int slices = image.TileColumns * image.TileRows;
+        int overview = slices == 0 ? image.TokenCount : image.WindowSpans[1] / vision.MergeUnit;
+        text(context.RequireToken(vision.ImageBeginToken));
+        rows(img, 0, overview);
+        text(context.RequireToken(vision.ImageEndToken));
+        if (slices == 0)
+        {
+            return;
+        }
+
+        int perSlice = (image.TokenCount - overview) / slices;
+        int sliceBegin = context.RequireToken("<slice>");
+        int sliceEnd = context.RequireToken("</slice>");
+        int row = overview;
+        for (int r = 0; r < image.TileRows; r++)
+        {
+            if (r > 0)
+            {
+                text(context.RequireToken("\n"));
+            }
+
+            for (int c = 0; c < image.TileColumns; c++)
+            {
+                text(sliceBegin);
+                rows(img, row, perSlice);
+                row += perSlice;
+                text(sliceEnd);
+            }
+        }
     }
 
     /// <summary>

@@ -22,7 +22,9 @@ namespace Sharplight.Vision.Tests;
 /// The tiny Mistral 3 (Pixtral tower: interleaved 2-D rotary embedding, RMS norms, patch merger, [IMG_BREAK] rows; mk_tiny_mistral3_vl.py,
 /// GGUF variant only) has its reference from siglip_vl_reference.py too, as do the tiny InternVL checkpoints (InternViT with a class row per tile,
 /// layer scales, pixel shuffle and the LayerNorm-GELU projector, tiles then the thumbnail framed by &lt;img&gt; / &lt;/img&gt;; -rms: the 6B ViT's RMS
-/// norms with full-width query / key norms; mk_tiny_siglip_vl.py, GGUF variants only).
+/// norms with full-width query / key norms; mk_tiny_siglip_vl.py, GGUF variants only) and the tiny MiniCPM-V 4.6 checkpoints (SigLIP tower with NaViT
+/// position buckets, the window-attention ViT merger and the 2×2 DownsampleMLP on an overview plus slices, the &lt;image&gt; / &lt;slice&gt; prompt with
+/// the image id, Qwen3.5 text model; -4x: without the ViT merger; mk_tiny_minicpmv.py, GGUF variants only).
 /// </summary>
 public class TinyQwenVlImageTests
 {
@@ -97,6 +99,10 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-internvl", true)]
     [InlineData("tiny-random-internvl-rms", false)]
     [InlineData("tiny-random-internvl-rms", true)]
+    [InlineData("tiny-random-minicpmv4_6", false)]
+    [InlineData("tiny-random-minicpmv4_6", true)]
+    [InlineData("tiny-random-minicpmv4_6-4x", false)]
+    [InlineData("tiny-random-minicpmv4_6-4x", true)]
     public void Tiny_vl_gguf_mmproj_image_prompt_matches_transformers(string name, bool gpu)
     {
         string refPath = Path.Combine(Home, "models/hf", name, "reference_image.json");
@@ -121,7 +127,10 @@ public class TinyQwenVlImageTests
         int height = r.GetProperty("height").GetInt32();
         var expected = r.GetProperty("embeddings").EnumerateArray().Select(e => e.GetSingle()).ToArray();
         using var vision = model.CreateVisionEncoder();
-        var image = r.TryGetProperty("thumbnail_width", out var thumbnailWidth)
+        var image = r.TryGetProperty("overview_width", out var overviewWidth)
+            ? SlicedImage(vision.Preprocessor, width, height, r.GetProperty("tile_columns").GetInt32(), r.GetProperty("tile_rows").GetInt32(),
+                overviewWidth.GetInt32(), r.GetProperty("overview_height").GetInt32())
+            : r.TryGetProperty("thumbnail_width", out var thumbnailWidth)
             ? ViewsImage(vision.Preprocessor, width, height, r.GetProperty("tile_columns").GetInt32(), r.GetProperty("tile_rows").GetInt32(),
                 thumbnailWidth.GetInt32(), r.GetProperty("thumbnail_height").GetInt32())
             : r.TryGetProperty("tile_columns", out var tileColumns)
@@ -221,6 +230,33 @@ public class TinyQwenVlImageTests
         }
 
         views.Add((SineImage(thumbnailWidth, thumbnailHeight).Select(v => -v).ToArray(), thumbnailWidth, thumbnailHeight));
+        return pre.PatchifyViews(views, columns, rows);
+    }
+
+    /// <summary>
+    /// The views of siglip_vl_reference.py's MiniCPM-V image: an overview of its own size holding the negated sine pattern first, then the slices of a
+    /// <paramref name="columns"/> × <paramref name="rows"/> grid cut from the sine image of the whole canvas.
+    /// </summary>
+    private static PreprocessedImage SlicedImage(VisionPreprocessor pre, int width, int height, int columns, int rows, int overviewWidth, int overviewHeight)
+    {
+        int sw = width / columns;
+        int sh = height / rows;
+        var canvas = SineImage(width, height);
+        var views = new List<(float[], int, int)> { (SineImage(overviewWidth, overviewHeight).Select(v => -v).ToArray(), overviewWidth, overviewHeight) };
+        for (int ty = 0; ty < rows; ty++)
+        {
+            for (int tx = 0; tx < columns; tx++)
+            {
+                var view = new float[3 * sw * sh];
+                for (int y = 0; y < sh; y++)
+                {
+                    Array.Copy(canvas, 3 * ((ty * sh + y) * width + tx * sw), view, 3 * y * sw, 3 * sw);
+                }
+
+                views.Add((view, sw, sh));
+            }
+        }
+
         return pre.PatchifyViews(views, columns, rows);
     }
 
