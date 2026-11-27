@@ -234,7 +234,10 @@ public static partial class StandardOps
     /// Attribute <c>lookahead</c> (bool): rows that also see later rows of the same pass (Gemma 3's image rows attend to every row of their image).
     /// The input after the relative bias (after V, the sinks, the compressed cache, the selection and the relative bias when present) is i32 [A]
     /// (<see cref="Models.InputRole.AttentionLookahead"/>): with A = T, query row t at position p attends keys up to position p + lookahead[t]
-    /// (those rows must be rows of the same pass and sequence); a window still counts back from p. With A = 1 the entry is ignored (plain causal rows).
+    /// (those rows must be rows of the same pass and sequence). The entries form blocks: row t + lookahead[t] never decreases with t, and the rows whose
+    /// limits reach t (the first such row starts t's block) see each other. With <c>window</c>, a row's window counts back from p and the row also sees the
+    /// earlier rows of its block beyond it (transformers' sliding mask "(causal AND window) OR block", PaliGemma's prefix longer than the window).
+    /// With A = 1 the entry is ignored (plain causal rows).
     /// Causal attention only; not combined with <c>chunk</c>, <c>selection</c> or <c>compression</c>.
     /// Output [T, Hq, Dv]. Hq must be a multiple of Hkv (GQA).
     /// Multi-sequence form (see <see cref="MultiSequence"/>): the last two inputs (after the optional sinks, selection, relative bias and lookahead) = sequence rows [T, 4] / runs [U, 4], attribute <c>slots</c>

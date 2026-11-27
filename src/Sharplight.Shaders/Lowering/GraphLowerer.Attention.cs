@@ -180,8 +180,8 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Attention of a pass with rows that look ahead (<c>LOOKAHEAD</c>: row t sees keys up to its position plus lookahead[t], its window still
-    /// counting back from its position). Flash attention where the plain pass would take it (the hand-written CUDA kernel, <c>fe</c> with
+    /// Attention of a pass with rows that look ahead (<c>LOOKAHEAD</c>: row t sees keys up to its position plus lookahead[t] and, with a window,
+    /// the earlier rows of its block even beyond the window). Flash attention where the plain pass would take it (the hand-written CUDA kernel, <c>fe</c> with
     /// <c>FE_CAUSAL</c> or <c>fa</c>, each with the per-row key limit; the block's key range ends at its last row's limit), else and for
     /// passes of few rows the per-(head, query) kernel, sliced like the scalar kernel's on devices with a submission budget. Split-K decoding
     /// and the mixed form (decode rows next to prompt chunks) have no lookahead: such steps run the flash kernel on every run, or the

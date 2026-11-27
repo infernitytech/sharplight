@@ -47,6 +47,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     private readonly long _sequenceKeys;  // L of the batched form
     private readonly TRef? _lookahead;    // cached attention: i32 [A], rows of the pass each query row also sees after its own (A = 1: none)
     private int* _look;                   // this run's lookahead entries, or null
+    private int[] _back = [];             // with a window: rows of the pass before each query row in its block (they stay visible beyond the window)
     private long _t;
     private long _past;
     private long _s;
@@ -158,6 +159,25 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         }
 
         _look = la;
+        if (_window > 0)
+        {
+            // A block's rows see the whole block even where it reaches back beyond the window (transformers' (causal AND window) OR block).
+            // The limits t + look[t] never decrease, so a row's block starts at the first row whose limit reaches it.
+            if (_back.Length < _t)
+            {
+                _back = new int[_t];
+            }
+
+            for (long t = 0, first = 0; t < _t; t++)
+            {
+                while (first < t && first + la[first] < t)
+                {
+                    first++;
+                }
+
+                _back[t] = (int)(t - first);
+            }
+        }
     }
 
     /// <summary>The block format of a quantized KV cache (q8_0 / q4_0 / f8e4m3_b32, rows of whole 32-value blocks), or null.</summary>
@@ -327,6 +347,10 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 if (_look != null)
                 {
                     n += _look[t];   // the later rows of the pass this row also sees (the rest of its image)
+                    if (_window > 0)
+                    {
+                        j0 = Math.Min(j0, queryPosition - _back[t]);   // and the earlier rows of its block, even beyond the window
+                    }
                 }
 
                 float* q = _q.F(task);
