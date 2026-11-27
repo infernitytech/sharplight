@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -6,7 +7,10 @@ namespace Sharplight.Architectures;
 /// Decoder-only transformer with multi-head latent attention (canonical arch <c>latent_decoder</c>): DeepSeek-V2/V2-Lite/V3/R1,
 /// Kimi-K2, GLM-4.7-Flash, Mistral 4, MiniCPM3, PLM, Hunyuan v4 and Raon-1 mini / nano are this graph with different hyper-parameters. Attention is the
 /// <see cref="LatentAttention"/> block (latent KV cache, absorbed queries); the feed-forward part is a gated MLP or a routed
-/// mixture of experts with optional shared experts.
+/// mixture of experts with optional shared experts. Optional vision tower (Kimi-VL, K2.5, K3.1): hyper-parameters <c>latent_decoder.vision.*</c> and
+/// weights <c>vision.*</c> as documented on <see cref="Vision.VisionParameters"/>, in the primary source or an auxiliary <see cref="AuxiliaryRoles.Mmproj"/>
+/// source; the definition then has the <see cref="WellKnown.VisionEncodeGraph"/> and <see cref="WellKnown.DecodeMultimodalGraph"/> graphs (token or
+/// image rows per prompt row) and prompts are assembled by <see cref="Qwen35Multimodal"/> on one position axis.
 /// </summary>
 /// <remarks>
 /// Hyper-parameters (<c>latent_decoder.*</c>):
@@ -96,6 +100,48 @@ public sealed class LatentDecoderAdapter : IModelAdapter
         var hp = LatentDecoderHyperParameters.Read(src);
         var graphBuilder = new LatentDecoderGraphBuilder(src, options, hp);
 
+        // Vision tower (Kimi-VL, K2.5, K3.1): in the primary source or an auxiliary "mmproj" source, same canonical names either way.
+        var visionSrc = sources.Auxiliary.GetValueOrDefault(AuxiliaryRoles.Mmproj) ?? src;
+        var vision = VisionParameters.FromMetadata(visionSrc.Metadata, visionSrc.Architecture + ".vision.");
+        if (vision is not null && visionSrc.Weight("vision.patch_embed.weight") is null)
+        {
+            // The config describes a tower whose weights the checkpoint does not have.
+            vision = null;
+        }
+
+        if (vision is not null && !string.Equals(visionSrc.Architecture, src.Architecture, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new NotSupportedException($"The vision tower source '{visionSrc.Path}' belongs to architecture '{visionSrc.Architecture}', not '{src.Architecture}'.");
+        }
+
+        if (vision is not null && (vision.DeepstackLayers.Length > 0 || vision.EmbeddingWidth != hp.HiddenSize || vision.Sam is not null || hp.PerLayerSize > 0
+            || hp.HyperConnections is not null))
+        {
+            throw new NotSupportedException(
+                $"latent_decoder: the vision tower must produce {hp.HiddenSize}-wide rows without DeepStack blocks or SAM stages, for a model without per-layer inputs or hyper-connections.");
+        }
+
+        var weights = src.Weights;
+        var owned = new List<IDisposable>(src.OwnedResources);
+        if (vision is not null && !ReferenceEquals(visionSrc, src))
+        {
+            var merged = new Dictionary<string, WeightInfo>(src.Weights, StringComparer.Ordinal);
+            foreach (var (k, w) in visionSrc.Weights)
+            {
+                merged[k] = w;
+            }
+
+            weights = merged;
+            owned.AddRange(visionSrc.OwnedResources);
+        }
+
+        var graphs = graphBuilder.BuildGraphs(multimodal: vision is not null);
+        if (vision is not null)
+        {
+            var all = weights;
+            graphs[WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(vision, n => all.TryGetValue(n, out var w) ? w : null);
+        }
+
         var eos = new List<int>();
         if (src.Has(CanonicalKeys.TokenizerEosId))
         {
@@ -107,25 +153,27 @@ public sealed class LatentDecoderAdapter : IModelAdapter
             eos.Add(src.Get<int>(CanonicalKeys.TokenizerEotId));
         }
 
+        var properties = new Dictionary<string, object>(MtpDraftHead.NextnProperties(graphBuilder.HasDraftHead))
+        {
+            [WellKnown.VocabSize] = hp.Vocab,
+            [WellKnown.ContextLength] = hp.ContextLength,
+            [WellKnown.EmbeddingLength] = hp.HiddenSize,
+            [WellKnown.PositionAxes] = 1,
+            [WellKnown.EosTokenIds] = eos.ToArray(),
+            ["n_layer"] = hp.LayerCount,
+            [WellKnown.CausalAttention] = true,
+        };
+        vision?.WriteProperties(properties);
         return new ModelDefinition
         {
             Architecture = src.Architecture,
             Name = src.Get(CanonicalKeys.Name, src.Architecture),
-            Weights = src.Weights,
-            Graphs = graphBuilder.BuildGraphs(),
+            Weights = weights,
+            Graphs = graphs,
             States = graphBuilder.States,
             SourceMetadata = src.Metadata,
-            OwnedResources = src.OwnedResources,
-            Properties = new Dictionary<string, object>(MtpDraftHead.NextnProperties(graphBuilder.HasDraftHead))
-            {
-                [WellKnown.VocabSize] = hp.Vocab,
-                [WellKnown.ContextLength] = hp.ContextLength,
-                [WellKnown.EmbeddingLength] = hp.HiddenSize,
-                [WellKnown.PositionAxes] = 1,
-                [WellKnown.EosTokenIds] = eos.ToArray(),
-                ["n_layer"] = hp.LayerCount,
-                [WellKnown.CausalAttention] = true,
-            },
+            OwnedResources = owned,
+            Properties = properties,
         };
     }
 }

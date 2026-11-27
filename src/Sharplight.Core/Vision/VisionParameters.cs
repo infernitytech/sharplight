@@ -12,7 +12,8 @@ namespace Sharplight.Vision;
 /// (the architecture being the text model the tower belongs to, e.g. <c>qwen3_5.vision.layer_count</c>) and in a built
 /// <see cref="ModelDefinition.Properties"/> as <c>vision.{key}</c>; keys:</para>
 /// <list type="bullet">
-/// <item><c>layer_count</c>, <c>hidden_size</c>, <c>ffn_hidden_size</c>, <c>head_count</c>, <c>norm_eps</c> (ViT trunk);
+/// <item><c>layer_count</c>, <c>hidden_size</c>, <c>ffn_hidden_size</c>, <c>head_count</c>, <c>norm_eps</c> (ViT trunk); <c>head_dim</c> (default
+/// hidden_size / head_count; Kimi K3.1's wider attention: q / k / v are head_count·head_dim wide, <c>attention.o</c> maps them back to hidden_size);
 /// <c>activation</c> (<c>gelu_tanh</c> | <c>gelu</c> | <c>silu</c> | <c>quick_gelu</c> = x·sigmoid(1.702·x); trunk MLP, the gate's activation when the MLP is gated);
 /// <c>norm.type</c> (<c>layer</c>, the default: LayerNorm with weight and bias | <c>rms</c>: RMS norm with a weight; every norm of the tower and merger);
 /// <c>norm.placement</c> (<c>pre</c>, the default: x + attn(input_norm(x)), x + mlp(post_attention_norm(x)) | <c>post</c>: x + input_norm(attn(x)),
@@ -63,7 +64,8 @@ namespace Sharplight.Vision;
 /// default, or <c>split</c>: the first half of every head rotates by the column, the second by the row, each half in rotate-half order;
 /// <c>interleaved</c>, Pixtral as llama.cpp stores it: rotation pairs (2i, 2i + 1), the first head_dim/4 pairs by the row with the frequencies
 /// base^(-4i/head_dim), the others by the column with base^(-(4i + 2)/head_dim); <c>pairwise</c>, Inkling 2: rotation pairs (2i, 2i + 1), the first
-/// head_dim/4 pairs by the column, the others by the row, both with base^(-4i/head_dim)),
+/// head_dim/4 pairs by the column, the others by the row, both with base^(-4i/head_dim); <c>alternating</c>, Kimi-VL: rotation pairs (2i, 2i + 1), pair 2j by
+/// the column and pair 2j + 1 by the row, both with base^(-4j/head_dim)),
 /// <c>attention.scale</c> (0, the default, = 1/√head_dim), <c>attention.qk_norm</c> (bool: RMS norms of every head's query and key,
 /// <c>attention.q_norm.weight</c> / <c>attention.k_norm.weight</c> [head_dim]; weights of [hidden] norm the whole query and key rows instead,
 /// InternViT-6B), <c>attention.v_norm</c> (bool: an RMS norm without weight on the values),
@@ -74,7 +76,9 @@ namespace Sharplight.Vision;
 /// <c>fit_budget</c>: the image is scaled so that it just fits max_pixels, sides rounded down to a multiple of patch_size·merge_size, also enlarged;
 /// <c>pad</c>, Inkling 2: the image keeps its size and is padded on the right and bottom to multiples of patch_size·merge_size with the pixel value
 /// <c>resize.pad_value</c> (0-255 scale, default 0), only an image whose padded area exceeds max_pixels is first resized (aspect preserved, sides
-/// rounded to multiples of patch_size·merge_size)),
+/// rounded to multiples of patch_size·merge_size); <c>navit</c>, Kimi-VL / K2.5 / K3.1: scaled by min(1, √(P / (max(1, ⌊w/p⌋)·max(1, ⌊h/p⌋))), S·p / w,
+/// S·p / h) with P = max_pixels / patch_size² patches and S = <c>resize.side_limit</c> (default 512) patches per side, the sides truncated (at least 1, at
+/// most S·p), then padded like <c>pad</c>),
 /// <c>image_begin_token</c> / <c>image_end_token</c> (texts of tokens that frame the image rows of the prompt);</item>
 /// <item>Gemma 3 towers: <c>merger.pool</c> with <c>merger.pool.scale</c> <c>mean</c> (the plain average; the default <c>sqrt_hidden</c> is Gemma 4's
 /// √hidden-scaled mean), no standardization, then the RMS norm with the weight <c>vision.merger.pool_norm.weight</c> when present (the soft-embedding
@@ -210,12 +214,22 @@ public sealed record VisionParameters
     /// (Inkling 2, transformers' rotate_pairwise), see <see cref="RopeLayout"/>.
     /// </summary>
     public const string PairwiseRopeLayout = "pairwise";
+    /// <summary>
+    /// Rotation pairs (2i, 2i + 1) alternating between the axes: pair 2j by the column, pair 2j + 1 by the row, both with base^(-4j/head_dim) (MoonViT's
+    /// complex rope as Kimi-VL stores it), see <see cref="RopeLayout"/>.
+    /// </summary>
+    public const string AlternatingRopeLayout = "alternating";
     /// <summary>The aspect-preserving resize within <c>min_pixels</c> / <c>max_pixels</c>, the default <see cref="ResizeMode"/>.</summary>
     public const string SmartResize = "smart";
     /// <summary>The largest image within <c>max_pixels</c> (Gemma 4), see <see cref="ResizeMode"/>.</summary>
     public const string FitBudgetResize = "fit_budget";
     /// <summary>No resize, the image padded to whole merge units with <see cref="PadValue"/> (Inkling 2), see <see cref="ResizeMode"/>.</summary>
     public const string PadResize = "pad";
+    /// <summary>
+    /// MoonViT's navit resize (Kimi-VL / K2.5 / K3.1), see <see cref="ResizeMode"/>: scaled down (never up) so that it has at most max_pixels / patch_size² patches
+    /// and at most <see cref="ResizeSideLimit"/> patches per side, then padded like <see cref="PadResize"/>.
+    /// </summary>
+    public const string NavitResize = "navit";
     /// <summary>The Qwen-VL M-RoPE image positions, the default <see cref="ImagePositions"/>.</summary>
     public const string MropeImagePositions = "mrope";
     /// <summary>HunyuanVL's sequential image positions (see <see cref="ImagePositions"/>).</summary>
@@ -272,6 +286,8 @@ public sealed record VisionParameters
     public int FfnHiddenSize { get; init; }
     /// <summary>Attention heads per layer.</summary>
     public int HeadCount { get; init; }
+    /// <summary>Key <c>head_dim</c>: the width of one attention head when it is not hidden_size / head_count (Kimi K3.1); 0 = hidden_size / head_count.</summary>
+    public int HeadDimension { get; init; }
     /// <summary>Epsilon of the layer norms.</summary>
     public float NormEps { get; init; } = 1e-6f;
     /// <summary>Activation of the trunk MLP: "gelu_tanh", "gelu", "silu" or "quick_gelu".</summary>
@@ -357,8 +373,10 @@ public sealed record VisionParameters
     public bool UseThumbnail { get; init; } = true;
     /// <summary>Whether the pooled rows are standardized with <c>vision.std_bias</c> / <c>vision.std_scale</c>.</summary>
     public bool Standardize { get; init; }
-    /// <summary>How images are resized: <see cref="SmartResize"/>, <see cref="FitBudgetResize"/> or <see cref="PadResize"/>.</summary>
+    /// <summary>How images are resized: <see cref="SmartResize"/>, <see cref="FitBudgetResize"/>, <see cref="PadResize"/> or <see cref="NavitResize"/>.</summary>
     public string ResizeMode { get; init; } = SmartResize;
+    /// <summary>With <see cref="NavitResize"/>: the most patches per side (the processor's patch_limit_on_one_side).</summary>
+    public int ResizeSideLimit { get; init; } = 512;
     /// <summary>With <see cref="PadResize"/>: the pixel value (0-255 scale, before normalization; may lie outside it) of the padding.</summary>
     public float PadValue { get; init; }
     /// <summary>Text of the token that precedes an image's rows in the prompt; empty for none.</summary>
@@ -418,8 +436,10 @@ public sealed record VisionParameters
 
     /// <summary>Width of one row of the encoder output: the embedding followed by one DeepStack block per DeepStack layer.</summary>
     public int EmbeddingWidth => OutHiddenSize * (1 + DeepstackLayers.Length);
-    /// <summary>Width of one attention head.</summary>
-    public int HeadDim => HiddenSize / HeadCount;
+    /// <summary>Width of one attention head: <see cref="HeadDimension"/>, or hidden_size / head_count when that is 0.</summary>
+    public int HeadDim => HeadDimension > 0 ? HeadDimension : HiddenSize / HeadCount;
+    /// <summary>Width of the queries, keys and values of all heads (head_count · <see cref="HeadDim"/>).</summary>
+    public int AttentionWidth => HeadCount * HeadDim;
     /// <summary>Values per patch: in_channels · temporal_patch_size · patch_size².</summary>
     public int PatchDim => InChannels * TemporalPatchSize * PatchSize * PatchSize;
     /// <summary>Whether the output rows are composed through <see cref="LayoutInput"/> (row separators or boundary rows).</summary>
@@ -484,6 +504,14 @@ public sealed record VisionParameters
         }
     }
 
+    /// <summary>
+    /// The most merged tokens of an image whose content is limited to <paramref name="tokens"/> merged tokens: <see cref="NavitResize"/> limits the content's
+    /// patches as the processor does and the padding to whole merge units adds rows and columns on top, so such towers are compiled for twice the limit;
+    /// other modes for the limit itself.
+    /// </summary>
+    /// <param name="tokens">The token limit of the resize.</param>
+    public int PaddedTokenBound(int tokens) => ResizeMode == NavitResize ? 2 * tokens : tokens;
+
     /// <summary>Patches merged into one output token (m²).</summary>
     public int MergeUnit => SpatialMergeSize * SpatialMergeSize;
 
@@ -502,6 +530,7 @@ public sealed record VisionParameters
             HiddenSize = Get<int>("hidden_size", 0),
             FfnHiddenSize = Get<int>("ffn_hidden_size", 0),
             HeadCount = Get<int>("head_count", 1),
+            HeadDimension = Get("head_dim", 0),
             NormEps = Get("norm_eps", 1e-6f),
             Activation = Get("activation", "gelu_tanh"),
             NormType = Get("norm.type", "layer"),
@@ -540,6 +569,7 @@ public sealed record VisionParameters
             UseThumbnail = Get("tile.use_thumbnail", true),
             ResizeMode = Get("resize.mode", SmartResize),
             PadValue = Get("resize.pad_value", 0f),
+            ResizeSideLimit = Get("resize.side_limit", 512),
             ImageBeginToken = Get("image_begin_token", ""),
             ImageEndToken = Get("image_end_token", ""),
             OutHiddenSize = Get<int>("out_hidden_size", 0),
@@ -581,6 +611,11 @@ public sealed record VisionParameters
         Set("hidden_size", HiddenSize);
         Set("ffn_hidden_size", FfnHiddenSize);
         Set("head_count", HeadCount);
+        if (HeadDimension > 0)
+        {
+            Set("head_dim", HeadDimension);
+        }
+
         Set("norm_eps", NormEps);
         Set("activation", Activation);
         Set("norm.type", NormType);
@@ -669,6 +704,11 @@ public sealed record VisionParameters
         if (PadValue != 0f)
         {
             Set("resize.pad_value", PadValue);
+        }
+
+        if (ResizeSideLimit != 512)
+        {
+            Set("resize.side_limit", ResizeSideLimit);
         }
 
         if (PoolScale != SqrtHiddenPoolScale)
@@ -779,9 +819,9 @@ public sealed record VisionParameters
 
     private void Validate()
     {
-        if (HiddenSize <= 0 || HeadCount <= 0 || HiddenSize % HeadCount != 0)
+        if (HiddenSize <= 0 || HeadCount <= 0 || HeadDimension < 0 || (HeadDimension == 0 && HiddenSize % HeadCount != 0))
         {
-            throw new InvalidDataException($"vision: hidden_size {HiddenSize} must be a multiple of head_count {HeadCount}.");
+            throw new InvalidDataException($"vision: hidden_size {HiddenSize} must be a multiple of head_count {HeadCount} (or head_dim {HeadDimension} given).");
         }
 
         if (PatchSize <= 0 || SpatialMergeSize <= 0 || OutHiddenSize <= 0)
@@ -853,11 +893,11 @@ public sealed record VisionParameters
             throw new InvalidDataException($"vision: norm.placement '{NormPlacement}' is not supported (pre, post, sandwich) or image_size {ImageSize} is negative.");
         }
 
-        if (RopeLayout is not (PairedRopeLayout or SplitRopeLayout or InterleavedRopeLayout or PairwiseRopeLayout)
-            || ResizeMode is not (SmartResize or FitBudgetResize or PadResize))
+        if (RopeLayout is not (PairedRopeLayout or SplitRopeLayout or InterleavedRopeLayout or PairwiseRopeLayout or AlternatingRopeLayout)
+            || ResizeMode is not (SmartResize or FitBudgetResize or PadResize or NavitResize) || ResizeSideLimit <= 0)
         {
             throw new InvalidDataException(
-                $"vision: rope.layout '{RopeLayout}' (paired, split, interleaved, pairwise) or resize.mode '{ResizeMode}' (smart, fit_budget, pad) is not supported.");
+                $"vision: rope.layout '{RopeLayout}' (paired, split, interleaved, pairwise, alternating), resize.mode '{ResizeMode}' (smart, fit_budget, pad, navit) or resize.side_limit {ResizeSideLimit} is not supported.");
         }
 
         if (ClassToken && (WindowSize > 0 || (RopeBase > 0 && (HasLayout || TileSize > 0))))

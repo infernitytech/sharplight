@@ -121,6 +121,10 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-lfm3-vl", true)]
     [InlineData("tiny-random-inkling2-small-vl", false)]
     [InlineData("tiny-random-inkling2-small-vl", true)]
+    [InlineData("tiny-random-kimi-vl", false)]
+    [InlineData("tiny-random-kimi-vl", true)]
+    [InlineData("tiny-random-kimi-k25-vl", false)]
+    [InlineData("tiny-random-kimi-k25-vl", true)]
     public void Tiny_vl_gguf_mmproj_image_prompt_matches_transformers(string name, bool gpu)
     {
         string refPath = Path.Combine(Home, "models/hf", name, "reference_image.json");
