@@ -4,13 +4,15 @@ using Sharplight.Models;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Hugging Face <c>paligemma</c> (PaliGemma, PaliGemma 2): the text decoder of the vision-language model, a Gemma (<c>text_config.model_type</c>
-/// <c>gemma</c>) or Gemma 2 (<c>gemma2</c>) decoder mapped by that family's mapping. The language model's tensors sit below <c>language_model.</c>
-/// (<c>language_model.model.*</c>, or <c>model.language_model.*</c> as transformers 5 saves them); the SigLIP tower and the projector are not
-/// imported. The text configs omit <c>head_dim</c> and rely on the Gemma default of 256, which differs from hidden size over head count in
-/// PaliGemma 2, and the final logits are not soft-capped (transformers' PaliGemma head does not apply Gemma 2's cap). Prompts are decoded
-/// causally: the bidirectional prefix (image and prompt tokens marked by the processor's <c>token_type_ids</c>) is not modelled, so the outputs
-/// equal transformers' only for inputs without <c>token_type_ids</c> on its causal (eager) attention path; the support level is therefore partial.
+/// Hugging Face <c>paligemma</c> (PaliGemma, PaliGemma 2): the text decoder, a Gemma (<c>text_config.model_type</c> <c>gemma</c>) or Gemma 2
+/// (<c>gemma2</c>) decoder mapped by that family's mapping, plus the SigLIP tower and the linear projector (<see cref="PaliGemmaVisionHfMapping"/>).
+/// The language model's tensors sit below <c>language_model.</c> (<c>language_model.model.*</c>, or <c>model.language_model.*</c> as
+/// transformers 5 saves them). The text configs omit <c>head_dim</c> and rely on the Gemma default of 256, which differs from hidden size over
+/// head count in PaliGemma 2; PaliGemma 2's final logits keep Gemma 2's soft cap (as transformers 5 applies it). Image prompts
+/// are prefix-LM prompts as transformers' <c>token_type_ids</c> mask them: the images' rows first, then <c>&lt;bos&gt;</c>, the prompt and a
+/// newline, every row of that prefix attending to every other (<c>image_attention</c> <c>prefix</c>), the generated rows causal. Text-only
+/// prompts are decoded causally (transformers' eager path without <c>token_type_ids</c>). Checkpoints without a chat template get PaliGemma's
+/// prompt format as one (<see cref="PromptTemplate"/>).
 /// </summary>
 internal sealed class PaliGemmaHfMapping : IHfArchitectureMapping
 {
@@ -52,31 +54,67 @@ internal sealed class PaliGemmaHfMapping : IHfArchitectureMapping
             md["decoder.attention.sliding_window"] = window;
         }
 
-        // PaliGemma's head (transformers' PaliGemmaForConditionalGeneration) does not apply Gemma 2's final logit soft cap; greedy choices
-        // are the same either way.
-        md.Remove("decoder.final_logit_softcap");
+        // PaliGemma 2 keeps Gemma 2's final logit soft cap (transformers 5's PaliGemmaForConditionalGeneration applies it, as big_vision does;
+        // older transformers releases did not, which changes no greedy choice).
+        PaliGemmaVisionHfMapping.AddVisionHyperParameters(c, md, Architecture, text.Int("hidden_size"));
         return md;
     }
 
+    /// <summary>
+    /// PaliGemmaProcessor's prompt as a chat template, for checkpoints that ship none: <c>&lt;bos&gt;</c>, the user messages' text with an
+    /// <c>&lt;image&gt;</c> placeholder per image part (the prompt assembly moves the images' rows before every text row), and a newline; the
+    /// answer follows directly.
+    /// </summary>
+    internal const string PromptTemplate =
+        "{{- bos_token -}}{%- for message in messages -%}{%- if message['role'] == 'user' -%}{%- if message['content'] is string -%}{{- message['content'] -}}"
+        + "{%- else -%}{%- for item in message['content'] -%}{%- if item['type'] == 'image' -%}<image>{%- elif item['type'] == 'text' -%}{{- item['text'] -}}"
+        + "{%- endif -%}{%- endfor -%}{%- endif -%}{%- endif -%}{%- endfor -%}{{- '\\n' -}}";
+
     /// <inheritdoc/>
-    public string? PartialSupport(string modelType)
-        => "text decoder only, decoded causally: the bidirectional prefix PaliGemma's processor marks (image and prompt tokens) is not modelled";
+    public void AddMetadata(IDictionary<string, object> metadata, HfConfig config, string directory)
+    {
+        metadata.TryAdd(CanonicalKeys.ChatTemplate, PromptTemplate);
+    }
 
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         string textType = TextModelType(c) ?? "gemma";
         var textTensors = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
+        var unmapped = new List<string>();
+        var vision = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         foreach (var (name, tensor) in tensors)
         {
             if (TextName(name) is { } textName)
             {
                 textTensors[textName] = tensor;
             }
+            else if (PaliGemmaVisionHfMapping.IsVisionTensor(name) && !PaliGemmaVisionHfMapping.IsUnusedTensor(name))
+            {
+                if (PaliGemmaVisionHfMapping.MapVisionTensor(name, tensor) is { } w)
+                {
+                    vision[w.Name] = w;
+                }
+                else
+                {
+                    unmapped.Add(name);
+                }
+            }
+        }
+
+        if (unmapped.Count > 0)
+        {
+            throw new NotSupportedException($"paligemma: unmapped vision tensors: {string.Join(", ", unmapped.Take(8))}{(unmapped.Count > 8 ? ", ..." : "")}.");
         }
 
         using var text = c.AsModelType(textType);
-        return TextMapping(textType).MapWeights(text, textTensors, options);
+        var weights = new Dictionary<string, WeightInfo>(TextMapping(textType).MapWeights(text, textTensors, options), StringComparer.Ordinal);
+        foreach (var (name, w) in vision)
+        {
+            weights[name] = w;
+        }
+
+        return weights;
     }
 
     private static IHfArchitectureMapping TextMapping(string textType) => textType == "gemma2" ? s_gemma2 : s_gemma;

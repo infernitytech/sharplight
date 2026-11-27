@@ -216,6 +216,7 @@ public sealed class SessionBatchDecoder(InferenceSession session, bool ownsSessi
             PositionAxes = axes,
             NextPosition = session.Position + n,
             MediaWeights = media.IsEmpty ? null : media.ToArray(),
+            Lookahead = input.Lookahead.IsEmpty ? null : input.Lookahead.ToArray(),
         };
         return (prompt, embeddings);
     }
