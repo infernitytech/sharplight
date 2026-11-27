@@ -3635,7 +3635,8 @@ OUT_DIR=bench/results/s28/serve PORT=18377 SLOTS=64 bench/s16_serve.sh vllm qwen
   A row-invariant skinny GEMM (the same K order for 1-4 rows) would recover it.
 * **K-quant verification** is bit-exact only where the driver contracts the int-dot variants alike (28.1).
 * **27B Q8_0 decode and Mistral-7B pp512** (0.90x / 0.91x of llama.cpp): reaching llama.cpp's bandwidth needs a different
-  summation order in the single matvecs and the K-quant GEMM, which changes greedy output (28.5).
+  summation order in the single matvecs and the K-quant GEMM, which changes greedy output (28.5). Closed without an output change on
+  the RTX PRO 6000 (section 133).
 * **Norm-written f16 copies** cut launches and barriers but not Blackwell GPU time; their value on GPUs with costlier
   dispatch is unmeasured. Elementwise and matmul epilogues (attention gate, SwiGLU output) still feed separate conversions.
 
@@ -19476,6 +19477,85 @@ SHARPLIGHT_BENCH=1 [SHARPLIGHT_TEST_PROVIDER=cuda] [SHARPLIGHT_DELTA_CHUNK=0] \
   dotnet run --project tests/Sharplight.Import.Onnx.Tests -c Release --no-build -- -method "*LinearAttentionBenchTests*"
 ```
 
+## 133. Single-stream gaps of section 28.5 re-measured: 27B Q8_0 decode at 1.0-1.04x of llama.cpp CUDA, Mistral-7B Q4_K_M pp512 at 1.0x on CUDA and 0.91x on Vulkan, no output change (RTX PRO 6000) (2026-11-27)
+
+#97: section 28.5 left two single-stream gaps, 27B Q8_0 decode (0.90x of llama.cpp) and Mistral-7B Q4_K_M pp512 (0.91x). Both
+seemed to need a different summation order, which would change greedy output. Re-measured on the RTX PRO 6000 Blackwell Max-Q
+(driver 610.57) at `main` `dfaed05a`, neither gap needs an order change: the 27B decodes at llama.cpp's speed or faster, and Mistral-7B pp512 is level on the CUDA
+provider, while its remaining Vulkan gap is in the code NVIDIA's Vulkan compiler makes of the same GEMM (133.3). No default and no
+output was changed. llama.cpp is the b11177
+release build (`llama-b11177-bin-ubuntu-cuda-12.8-x64` with its cudart package, and `-vulkan-x64`; the CUDA 13.4 build needs a
+newer driver than this one). Raw results: [`bench/results/s133/`](../bench/results/s133).
+
+### 133.1 Single stream
+
+Three interleaved rounds (`single.sh`): `llama-bench -ngl 99 -fa 1 -p 512 -n 128 -r 3` against `sharplight --bench N --ctx N+256
+--batch 512` (decode median of 64 steps at depth 16; pp512 median of 5 / best). tok/s, the three rounds' values:
+
+| model | metric | llama.cpp CUDA | llama.cpp Vulkan | Sharplight CUDA | Sharplight Vulkan |
+|---|---|---|---|---|---|
+| 27B Q8_0 | decode | 43.9 ± 6.0 / 48.6 / 47.9 | 43.1 / 44.8 / 43.3 | 50.6 / 50.1 / 50.2 | 48.5 / 48.4 / 47.5 |
+| 27B Q8_0 | pp512 | 2090 / 1783 / 2834 (± 260-950) | 927 / 2125 / 2449 | 3190 / 3183 / 3172 (best 3289-3323) | 3031 / 3010 / 2999 (best 3176-3230) |
+| Mistral-7B Q4_K_M | decode | 226.4 / 228.2 / 222.9 | 232.6 / 215.2 / 219.9 | 264.3 / 258.1 / 260.9 | 210.4 / 229.9 / 227.5 |
+| Mistral-7B Q4_K_M | pp512 | 11600 / 11590 / 10057 (± 830-1690) | 7382 / 10523 / 10513 | 11614 / 11527 / 11664 (best 12045-12252) | 10983 / 10893 / 10889 (best 10989-11051) |
+
+The 27B now decodes at 1.04x of llama.cpp CUDA on CUDA and 1.0x on Vulkan (1.1x of llama.cpp Vulkan), and its pp512 is ahead on
+both providers. llama.cpp's prompt rates spread widely because the first of its three samples is slow (Mistral CUDA samples
+10651 / 12154 / 11996 tok/s; 27B CUDA up to 2998). Best against best, Mistral-7B pp512 is 1.0x of llama.cpp CUDA on CUDA
+(12252 vs 12160) and 0.91x on Vulkan (11051), which is 1.03x of llama.cpp Vulkan (best 10752). The 27B gap and Mistral's gap on CUDA were closed by
+later, output-preserving work: two output rows per split-K matvec workgroup (section 34.5), later matvec rounds and the
+GEMM tiles and K-quant fetches of section 36 (Mistral pp2048 0.88x → 0.98x there).
+
+### 133.2 What is left in the 27B's single-row matvecs
+
+`BatchBench --sizes 1 --profile 1` (Vulkan, minimum µs per launch, `prof/base.txt`; 1.0625 bytes per Q8_0 weight):
+
+| matvec | section 28.5 | now | TB/s now |
+|---|---:|---:|---:|
+| gate / up [5120→17408]x2 (dual) | 114.2 | 114.2 | 1.66 |
+| down [17408→5120] | 67.0 | 61.3 | 1.55 |
+| q / gate + k / v [5120→10240+6144] (`matvec_sk_multi`) | 39.1 (10240 alone) | 55.3 | 1.61 |
+| [6144→5120] | 24.7 | 24.6 | 1.36 |
+| LM head [5120→248320] | 1010.8 | 798.8 | 1.69 |
+
+Only the down and [6144→5120] matvecs are still below the dual matvec's bandwidth, together about 0.55 ms of an 18.6-19 ms step
+if both reached 1.66 TB/s. Measured knobs:
+
+* Output rows per workgroup (`SHARPLIGHT_MV_ROWS`, does not change the order): 4 rows takes [6144→5120] to 23.2 µs and the LM head to
+  789 µs, but makes the dual matvec (116 µs) and the 96 [5120→48] matvecs per step (3.6 → 5.0 µs) slower; 1 row (the old form) is
+  slower everywhere (`prof/mv_rows*.txt`).
+* The K split (subgroups per output row, `SplitKMatvecSubgroups`: 4 below K = 12288, 8 from there), through a local patch that was
+  not kept (`prof/sk_sg_<below>_<from>.txt`): every combination of 2 / 4 / 8 below and 4 / 8 / 16 from K = 12288 is within ±1.5 µs
+  per matvec and within the noise of the step (GPU minimum 18.8-19.6 ms). The best, 16 subgroups for the down matvec, saves 1.5 µs
+  per layer (about 0.1 ms, 0.5 % of the step).
+
+A K-split change would change greedy output (and the row-invariant verification rows with it) for at most 0.5 %, so none was made.
+
+### 133.3 Mistral-7B pp512 on Vulkan
+
+The Vulkan provider's remaining 0.91x is not the GEMM's summation order: both providers run the same `gemm_cm2` tiles and K splits,
+and the CUDA provider (NVRTC) reaches llama.cpp CUDA. Per launch (minimum µs, `SHARPLIGHT_VK_PROFILE=1` / `SHARPLIGHT_CUDA_PROFILE=1`
+of `--bench 512`, `prof/mistral_pp512_*.txt`):
+
+| matmul (T = 512) | Vulkan | CUDA |
+|---|---:|---:|
+| [4096→14336] q4_k (gate, up) | 313.7 | 274.5 |
+| [14336→4096] q4_k (down) | 361.7 | 294.8 |
+| [14336→4096] q6_k (down) | 371.9 | 359.7 |
+| q / k / v | 101.6 + 32.2 + 32.2-34.1 (three launches) | 155.5 (one multi-output GEMM) |
+
+So NVIDIA's Vulkan compile of the Q4_K tile runs 14-23 % slower than NVRTC's, and the q / k / v multi-output GEMM is CUDA-only (it
+cost gpt-oss-20b's 64-sequence decode 2.5 % on Vulkan, section 61). Both are code-generation matters, not output changes; follow-up
+issue #160.
+
+### 133.4 Commands
+
+```bash
+bench/results/s133/single.sh <out dir>       # llama.cpp release builds under ~/llama-ref/{cuda12,vulkan}/llama-b11177
+[SHARPLIGHT_MV_ROWS=n] bench/BatchBench/bin/Release/net11.0/BatchBench <27B Q8_0 gguf> --ctx 2048 --modes greedy --sizes 1 \
+  --profile 1 --profile-mode greedy
+```
+
 ## 135. Chunked Mamba-2 SSD selective scan (granite-4.0-h-tiny Q8_0 prefill T = 2048: scan 631 → 407 µs per layer, 21.3k → 24.1k tok/s on Vulkan, 19.9k → 23.6k on CUDA; RTX 4090) (2026-11-27)
 
 Issue #114 (follow-up of §18.6). `SelectiveScan` with a scalar decay per head (Mamba-2; Mamba-1's per-element A keeps
@@ -19553,4 +19633,3 @@ next to a second slot's short run, then a decode step) checks it on the top-1 to
 state moves the chunk ends (as for the delta rule).
 
 RWKV-7 (per-channel decay plus the low-rank a bᵀ term, FLA `chunk_dplr`) is not part of this change: #161.
-

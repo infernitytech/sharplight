@@ -1,0 +1,2 @@
+[N=16] prefill 16 tok: best 23 ms = 686.3 tok/s | decode: best 50.97, median 47.48, mean 47.39 tok/s | GPU ms/step: best 19.30, median 20.56, wall best 19.62 | prefill median of 5: 23.4 ms = 684.2 tok/s | per run: prefill 684.5 ± 1.4 tok/s of 5, decode 47.39 ± 0.00 tok/s of 1 (47.39)
+[N=512] prefill 512 tok: best 161 ms = 3176.4 tok/s | decode: best 50.75, median 47.27, mean 47.20 tok/s | GPU ms/step: best 19.34, median 20.59, wall best 19.70 | prefill median of 5: 170.7 ms = 2998.6 tok/s | per run: prefill 3053.4 ± 99.7 tok/s of 5, decode 47.20 ± 0.00 tok/s of 1 (47.20)

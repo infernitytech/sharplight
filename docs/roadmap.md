@@ -241,8 +241,10 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   launch and barrier less per layer for narrow head groups). Next: a deeper GEMM fetch pipeline (the Q4_K GEMM is bound by
   weight-load latency at two workgroups per SM), rope / q-k norm / cache writes inside decode attention (Qwen3-0.6B decode
   0.80x; barriers are ~30 % of its step), batched expert matmuls at 16-64 rows.
-- **Single-stream gaps** (§28.5): 27B Q8_0 decode (0.90x of llama.cpp; single matvecs at 1.34-1.42 TB/s) and Mistral-7B
-  Q4_K_M pp512 (0.91x). Both need a different summation order, i.e. a deliberate change of greedy output.
+- **Single-stream gaps** (§28.5): re-measured (§133, RTX PRO 6000), no output change needed: 27B Q8_0 decode 1.04x of llama.cpp
+  CUDA on CUDA, 1.0x on Vulkan; Mistral-7B Q4_K_M pp512 1.0x on CUDA, 0.91x on Vulkan (1.03x of llama.cpp Vulkan; the same
+  gemm_cm2 tiles compile 14-23 % slower on NVIDIA Vulkan than through NVRTC, #160). Other K
+  splits in the single-row matvecs gain at most 0.5 % of the 27B step and were not made.
 - **Row-invariant MTP verification** (§28.1, §123): verification rows now reproduce plain decoding bit for bit, on K-quant
   weights too (§123: the int-dot matvec's explicit sums; on Mesa RADV they only agree within the speculative compile). Next: a
   row-invariant skinny GEMM so k = 3 on FP8 regains its 5-8 %.

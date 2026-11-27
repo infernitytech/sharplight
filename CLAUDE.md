@@ -34,7 +34,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   models are absent (their tests skip). The stored HF token on fedora-ws is expired — set `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`
   when downloading public models there; `glslc` is at `~/.local/bin/glslc`. `$LLAMA_ROOT` (llama.cpp reference builds
   for the bench/ scripts) is not provisioned; a llama.cpp checkout at the pinned parity commit 8ca5a80 sits unbuilt in
-  `~/scratch/llama.cpp`.
+  `~/scratch/llama.cpp`. On fedora-blackwell the b11177 release builds sit in `~/llama-ref/{cuda12,vulkan}/llama-b11177` (CUDA 12.8 build
+  with its cudart libraries copied in; the CUDA 13.4 build needs a newer driver than 610.57; #97); run with `LD_LIBRARY_PATH` set to that folder.
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). Chronos-T5 parity runs greedy (top-k 1); sampling is seeded, not torch-RNG equal.
@@ -104,6 +105,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   f16 rounding, which InternViT amplifies to ~10 % in the embeddings. Text-only chat templates need the image token in the text (#136).
   Releases (#138): `InternVlReleaseTests` in `~/models/gguf/internvl/<model>/`; InternVL 2.5 has no -hf repo, so `internvl_hf_config.py` writes the
   config dir from the GGUFs; 6B-ViT releases get `--vision-only` references (the tower in float32 needs ~35 GB RAM, the text model doesn't fit).
+  InternLM2-text InternVL 2.5 (2B / 26B, #147): llama.cpp's converter fails on OpenGVLab's checkpoints, use
+  `convert_internlm2_internvl.py`; big GGUFs on the CPU need llama-mtmd-cli `--no-repack` (repacking copies Q4_K weights into anonymous memory).
   MiniCPM-V 4.6 (`minicpmv4_6`, #101): the ViT merger after one trunk layer halves the grid (symbol `P`, inputs `vit_merger_spans` /
   `merged_window_spans`; patches nested by 4×4 then 2×2 window); NaViT position buckets (`position_embedding.interpolation` `bucket`); llava-uhd
   slices, overview first. References: transformers' AutoProcessor takes the torchvision image processor once torchvision is installed (its resize
