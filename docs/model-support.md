@@ -559,14 +559,14 @@ Recommended order: Wave 1a first (it is also what Qwen3.6-35B-A3B needs), then `
 
 ## 7. Multimodal projectors (mmproj)
 
-llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 14: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99) and `pixtral` (#87, see below). The remaining SigLIP / LLaVA-like towers are #109 (lfm3vl), #100 (internvl) and #101 (minicpmv); bidirectional image attention (Gemma 3) is done (#98); pixtral is done (#87), llama4 and kimivl / kimik25 / kimik31 are follow-ups of #87 (see below); the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
+llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 14: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99) and `pixtral` (#87, see below). The remaining SigLIP / LLaVA-like towers are #109 (lfm3vl), #100 (internvl) and #101 (minicpmv); bidirectional image attention (Gemma 3) is done (#98); pixtral is done (#87), llama4 is #130, kimivl / kimik25 / kimik31 #131; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
 
 | Family | llama.cpp projector files | Used by | Status |
 |---|---|---|---|
 | Qwen vision | qwen2vl, qwen3vl (DeepStack), qwen3.5 merger (`qwen3vl_merger`) | Qwen2-VL/2.5-VL, Qwen3-VL(-MoE), Qwen3.5/3.6/3.8 | supported: qwen3_5, Qwen3-VL (DeepStack), Qwen2-VL (`qwen2vl_merger`) and Qwen2.5-VL (`qwen2.5vl_merger`, windowed attention) |
 | SigLIP / LLaVA-like | siglip, llava, internvl, minicpmv, mobilenetv5 (Gemma 3n), gemma4v/uv, kimivl, kimik25, lfm3vl, step3vl, magevl, mimovl, youtuvl, ling3vl, exaone4_5, nemotron-v2-vl, granite4-vision | Gemma 3/4, SmolVLM, InternVL, MiniCPM-V, GLM-4.xV, Kimi-VL, LFM2-VL, Step3-VL | missing (ViT tower graph exists in VisionTowerGraph; per-family resamplers/mergers and preprocessing missing; **done**: paddleocr (SigLIP tower + mlp_AR projector), glm4v (patch norm, bicubic position grid, convolution merger, GLM projector), gemma3, idefics3 and lfm2 (the siglip.cpp LFM2 branch) on the shared tower graph) |
 | Pixtral | pixtral | Mistral-3 / Ministral-3 / Pixtral | supported (#87): Ministral 3 / Mistral Small 3.x with the patch merger; Pixtral-12B (no merger) maps but is not verified |
-| Llama 4 | llama4 | Llama 4 | missing |
+| Llama 4 | llama4 | Llama 4 | missing (#130) |
 | OCR / document | deepseekocr(2), paddleocr, dotsocr, dots3note, hunyuanvl, cogvlm | DeepSeek-OCR, PaddleOCR-VL, dots.ocr, HunyuanOCR, CogVLM | missing |
 | Audio encoders | whisper-enc, conformer, voxtral-rt, qwen3a, granite-speech, parakeet, nemotron-transcribe, mimo-audio, lfm3a, gemma4a/ua, muse-spark-audio, nemotron-omni | Ultravox/Voxtral, Qwen3-Omni, Granite-Speech, Gemma 4 audio, ASR | missing (whisper/parakeet ONNX paths exist for ASR separately) |
 | TTS / generation | chatterbox, pockettts, qwen3tts, soprano, drama3, sensenova-u1, yasa2 | speech/image generation | out of scope |
@@ -648,7 +648,7 @@ llama.cpp's test image at 644×476): 64 greedy tokens identical to llama-mtmd-cl
 GGUF decoder mapping (`DecoderGgufMapping`, so `mistral3` and every other llama-family file with YaRN) had read `rope.scaling.yarn_log_mul` instead
 of llama.cpp's `rope.scaling.yarn_log_multiplier` and so scaled YaRN's cos/sin by 1 + 0.1·ln(factor) instead of the mscale ratio (1 for Ministral 3);
 fixed with #87. Not done: the Hugging Face import of `Mistral3ForConditionalGeneration` / `LlavaForConditionalGeneration`
-(Pixtral) towers, and the `llama4` and `kimivl` / `kimik25` / `kimik31` projectors (follow-up issues).
+(Pixtral) towers and Pixtral-12B (#132), the `llama4` (#130) and `kimivl` / `kimik25` / `kimik31` (#131) projectors.
 
 mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
 

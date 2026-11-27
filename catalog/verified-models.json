@@ -9230,7 +9230,7 @@
             "repositories": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
             "formats": "GGUF Q8_0 \u002B mmproj (BF16)",
             "verification": "64 greedy tokens identical to llama-mtmd-cli (CPU and GPU); tower, [IMG_BREAK] layout and greedy vs transformers on a tiny Mistral 3",
-            "notes": "Llama 4 and Kimi-VL projectors are follow-ups"
+            "notes": "Pixtral-12B and the safetensors tower are #132"
           }
         }
       ]
