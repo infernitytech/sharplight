@@ -52,8 +52,10 @@ public class PaliGemmaVisionTests
         var image = PngCodec.Read(png);
         Assert.Equal(imageTokens, vision.Preprocess(image).TokenCount);
 
-        // The imported template renders PaliGemmaProcessor's prompt; the generator adds <bos> itself.
-        string prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
+        // The imported template renders PaliGemmaProcessor's prompt; the generator adds <bos> itself where the tokenizer adds it (the 224 releases),
+        // else the template writes it (the PaliGemma 2 tokenizer: add_bos_token false).
+        string bos = model.Tokenizer.AddBos ? "" : model.Tokenizer.TokenString(model.Tokenizer.BosId!.Value)!;
+        string prompt = new ChatTemplate(model.ChatTemplate!, bos, "").Render(
             [new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText(r.GetProperty("prompt").GetString()!)])], addGenerationPrompt: true);
         var session = BatchedMultimodalTests.SessionGreedy(model, vision, prompt, image, greedy.Length);
         string text = model.Tokenizer.Decode(session);
