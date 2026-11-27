@@ -29,11 +29,11 @@ public sealed class PreprocessedImage
     /// </summary>
     public int[] WindowSpans { get; init; } = [];
     /// <summary>
-    /// Tiled towers with a class token only (else empty): per trunk row, its row in [patches | class row] [S]; every view is its class row followed by
-    /// its patches (<see cref="VisionParameters.TrunkOrderInput"/>).
+    /// Towers with class rows in the trunk only (<see cref="VisionParameters.ClassRowPerView"/>, else empty): per trunk row, its row in
+    /// [patches | class row] [S]; every view is its class row followed by its patches (<see cref="VisionParameters.TrunkOrderInput"/>).
     /// </summary>
     public int[] TrunkOrder { get; init; } = [];
-    /// <summary>Tiled towers with a class token only (else empty): per patch, its trunk row [N] (<see cref="VisionParameters.PatchRowsInput"/>).</summary>
+    /// <summary>With <see cref="TrunkOrder"/> only (else empty): per patch, its trunk row [N] (<see cref="VisionParameters.PatchRowsInput"/>).</summary>
     public int[] PatchRows { get; init; } = [];
     /// <summary>Towers with a ViT merger only (else empty): first patch and patch count (4) of each patch's 2×2 window [N, 2].</summary>
     public int[] VitMergerSpans { get; init; } = [];

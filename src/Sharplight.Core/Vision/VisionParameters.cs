@@ -12,13 +12,15 @@ namespace Sharplight.Vision;
 /// (the architecture being the text model the tower belongs to, e.g. <c>qwen3_5.vision.layer_count</c>) and in a built
 /// <see cref="ModelDefinition.Properties"/> as <c>vision.{key}</c>; keys:</para>
 /// <list type="bullet">
-/// <item><c>layer_count</c>, <c>hidden_size</c>, <c>ffn_hidden_size</c>, <c>head_count</c>, <c>norm_eps</c> (ViT trunk);
+/// <item><c>layer_count</c>, <c>hidden_size</c>, <c>ffn_hidden_size</c>, <c>head_count</c>, <c>norm_eps</c> (ViT trunk); <c>head_dim</c> (default
+/// hidden_size / head_count; Kimi K3.1's wider attention: q / k / v are head_count·head_dim wide, <c>attention.o</c> maps them back to hidden_size);
 /// <c>activation</c> (<c>gelu_tanh</c> | <c>gelu</c> | <c>silu</c> | <c>quick_gelu</c> = x·sigmoid(1.702·x); trunk MLP, the gate's activation when the MLP is gated);
 /// <c>norm.type</c> (<c>layer</c>, the default: LayerNorm with weight and bias | <c>rms</c>: RMS norm with a weight; every norm of the tower and merger);
 /// <c>norm.placement</c> (<c>pre</c>, the default: x + attn(input_norm(x)), x + mlp(post_attention_norm(x)) | <c>post</c>: x + input_norm(attn(x)),
 /// x + post_attention_norm(mlp(x)); EVA2-CLIP, CogVLM); <c>class_token</c> (bool: a learned class row, <c>vision.class_embedding</c> plus
 /// <c>vision.class_position_embedding</c>, joins the patches in the trunk; it is not part of the output; a tiled tower (<c>tile_size</c>) has one class row
-/// per view, see <see cref="TrunkOrderInput"/>);</item>
+/// per view and an untiled tower without output layout one class row in front of its patches, see <see cref="TrunkOrderInput"/>; with rotary embedding
+/// (Inkling 2) the class row sits at rotary position (0, 0) and the patches at (row + 1, col + 1));</item>
 /// <item><c>head_count_kv</c> (default 0 = <c>head_count</c>): grouped-query attention, keys and values of fewer heads each shared by a group of query
 /// heads (separate projections; optional per-head query / key RMS norms with <c>attention.qk_norm</c>); <c>conv_layers</c> (int[], ascending trunk layers,
 /// default none) with <c>conv.kernel_size</c> (k, odd, default 3): those layers are gated depthwise-convolution blocks instead of attention (LFM3-VL):
@@ -61,9 +63,9 @@ namespace Sharplight.Vision;
 /// followed by the y table (rows), summed per patch; <c>position_embedding_count</c> is the rows of one table), <c>rope.layout</c> (<c>paired</c>, the
 /// default, or <c>split</c>: the first half of every head rotates by the column, the second by the row, each half in rotate-half order;
 /// <c>interleaved</c>, Pixtral as llama.cpp stores it: rotation pairs (2i, 2i + 1), the first head_dim/4 pairs by the row with the frequencies
-/// base^(-4i/head_dim), the others by the column with base^(-(4i + 2)/head_dim); <c>adjacent</c>, Llama 4: rotation pairs (2i, 2i + 1), the first
-/// head_dim/4 pairs by the column, the others by the row, both with base^(-4i/head_dim)), <c>rope.position_offset</c> (int, default 0: added to the row
-/// and column before the angles, Llama 4's 1; a class row rotates by angle 0),
+/// base^(-4i/head_dim), the others by the column with base^(-(4i + 2)/head_dim); <c>pairwise</c>, Inkling 2 and Llama 4: rotation pairs (2i, 2i + 1), the first
+/// head_dim/4 pairs by the column, the others by the row, both with base^(-4i/head_dim); <c>alternating</c>, Kimi-VL: rotation pairs (2i, 2i + 1), pair 2j by
+/// the column and pair 2j + 1 by the row, both with base^(-4j/head_dim)),
 /// <c>attention.scale</c> (0, the default, = 1/√head_dim), <c>attention.qk_norm</c> (bool: RMS norms of every head's query and key,
 /// <c>attention.q_norm.weight</c> / <c>attention.k_norm.weight</c> [head_dim]; weights of [hidden] norm the whole query and key rows instead,
 /// InternViT-6B), <c>attention.v_norm</c> (bool: an RMS norm without weight on the values),
@@ -71,7 +73,12 @@ namespace Sharplight.Vision;
 /// <c>post_attention_norm</c> and <c>mlp.post_norm</c>), <c>merger.pool</c> (bool: the m×m patches of a merge unit are averaged instead of concatenated and the
 /// mean is scaled by √hidden), <c>standardize</c> (bool: <c>vision.std_bias</c> is subtracted from and <c>vision.std_scale</c> multiplies every pooled row),
 /// then an RMS norm without weight and <c>vision.merger.out</c> (no bias) project to the language model's width; <c>resize.mode</c> (<c>smart</c>, the default, or
-/// <c>fit_budget</c>: the image is scaled so that it just fits max_pixels, sides rounded down to a multiple of patch_size·merge_size, also enlarged),
+/// <c>fit_budget</c>: the image is scaled so that it just fits max_pixels, sides rounded down to a multiple of patch_size·merge_size, also enlarged;
+/// <c>pad</c>, Inkling 2: the image keeps its size and is padded on the right and bottom to multiples of patch_size·merge_size with the pixel value
+/// <c>resize.pad_value</c> (0-255 scale, default 0), only an image whose padded area exceeds max_pixels is first resized (aspect preserved, sides
+/// rounded to multiples of patch_size·merge_size); <c>navit</c>, Kimi-VL / K2.5 / K3.1: scaled by min(1, √(P / (max(1, ⌊w/p⌋)·max(1, ⌊h/p⌋))), S·p / w,
+/// S·p / h) with P = max_pixels / patch_size² patches and S = <c>resize.side_limit</c> (default 512) patches per side, the sides truncated (at least 1, at
+/// most S·p), then padded like <c>pad</c>),
 /// <c>image_begin_token</c> / <c>image_end_token</c> (texts of tokens that frame the image rows of the prompt);</item>
 /// <item>Gemma 3 towers: <c>merger.pool</c> with <c>merger.pool.scale</c> <c>mean</c> (the plain average; the default <c>sqrt_hidden</c> is Gemma 4's
 /// √hidden-scaled mean), no standardization, then the RMS norm with the weight <c>vision.merger.pool_norm.weight</c> when present (the soft-embedding
@@ -134,7 +141,8 @@ namespace Sharplight.Vision;
 /// <c>attention.layer_scale</c> and <c>mlp.layer_scale</c> [hidden] (per-channel factors of the attention and MLP outputs before their residuals; InternViT),
 /// <c>attention.qkv</c> (fused [3·hidden, hidden], rows ordered q | k | v, each head-major) or separate <c>attention.q</c>, <c>attention.k</c>,
 /// <c>attention.v</c>, then <c>attention.o</c>, <c>mlp.up</c>, <c>mlp.down</c> and optionally <c>mlp.gate</c> (gated MLP: act(gate)·up); norms
-/// without <c>.bias</c> when <c>norm.type</c> is <c>rms</c>; the patch embedding's bias is optional; optionally <c>vision.patch_norm</c> (a norm of the patch embeddings, before the position embedding is added), <c>vision.pre_norm</c> (a norm after the position embedding and the class row, before the first block; Llama 4) and <c>vision.post_norm</c> (a norm of
+/// without <c>.bias</c> when <c>norm.type</c> is <c>rms</c>; the patch embedding's bias is optional; optionally <c>vision.patch_norm</c> (a norm of the patch embeddings, before the position embedding is added),
+/// <c>vision.pre_norm</c> (a norm of every trunk input row, position embedding and class row included, before the first layer; Inkling 2, Llama 4) and <c>vision.post_norm</c> (a norm of
 /// the trunk output, before the merger); the patch merger: optionally <c>vision.merger.norm</c> (applied per patch before merging, epsilon
 /// <c>merger.norm_eps</c>), optionally <c>vision.merger.downsample</c> [out_hidden, m²·hidden] (a linear map of the merged row, with bias) and
 /// <c>vision.merger.proj</c> + <c>vision.merger.proj_norm</c> (linear, LayerNorm with weight and bias, exact GELU), then the MLP
@@ -152,9 +160,9 @@ namespace Sharplight.Vision;
 /// order, or window by window with windowed attention (see <see cref="VisionPreprocessor"/>); the output rows are always in merge-window raster order.
 /// With a row separator or boundary rows the graph also takes <see cref="LayoutInput"/> i32 [R] (symbol <see cref="OutputSymbol"/>): for each output
 /// row, its row in the table [merged rows (M) | class row | separator | begin | end] (the entries the model has, in that order); the output is then
-/// [R, width]. A tiled tower with a class token (InternVL) runs its trunk on S = N + views rows: <see cref="TrunkOrderInput"/> i32 [S] (symbol
+/// [R, width]. A tiled tower with a class token (InternVL) or an untiled one without output layout (Inkling 2; one view) runs its trunk on S = N + views rows: <see cref="TrunkOrderInput"/> i32 [S] (symbol
 /// <see cref="TrunkSymbol"/>) gives each trunk row's row in [patches (N) | class row], <see cref="PatchRowsInput"/> i32 [N] each patch's trunk row (the
-/// class rows are dropped before the merger), and <see cref="WindowSpansInput"/> is then [S, 2] in trunk rows (each view with its class row first).
+/// class rows are dropped before the merger), and for tiled towers <see cref="WindowSpansInput"/> is then [S, 2] in trunk rows (each view with its class row first).
 /// A tower with a ViT merger (<c>vit_merger.layer</c>) also takes <see cref="VitMergerSpansInput"/> i32 [N, 2] (the 2×2 window of each patch; patches
 /// are then ordered by merge window, inside it by 2×2 window, inside that in raster order) and <see cref="MergedSpansInput"/> i32 [P, 2] (each merged
 /// row's view, symbol <see cref="VitMergedSymbol"/> P = N / 4).
@@ -211,14 +219,26 @@ public sealed record VisionParameters
     /// <summary>Rotation pairs (2i, 2i + 1), rows on the first half of the pairs, columns on the second (Pixtral), see <see cref="RopeLayout"/>.</summary>
     public const string InterleavedRopeLayout = "interleaved";
     /// <summary>
-    /// Rotation pairs (2i, 2i + 1), columns on the first half of the pairs, rows on the second, the same frequencies on both (Llama 4), see
-    /// <see cref="RopeLayout"/>.
+    /// Rotation pairs (2i, 2i + 1), columns on the first half of the pairs, rows on the second, both with the frequencies base^(-4i/head_dim)
+    /// (Inkling 2, transformers' rotate_pairwise; Llama 4), see <see cref="RopeLayout"/>.
     /// </summary>
-    public const string AdjacentRopeLayout = "adjacent";
+    public const string PairwiseRopeLayout = "pairwise";
+    /// <summary>
+    /// Rotation pairs (2i, 2i + 1) alternating between the axes: pair 2j by the column, pair 2j + 1 by the row, both with base^(-4j/head_dim) (MoonViT's
+    /// complex rope as Kimi-VL stores it), see <see cref="RopeLayout"/>.
+    /// </summary>
+    public const string AlternatingRopeLayout = "alternating";
     /// <summary>The aspect-preserving resize within <c>min_pixels</c> / <c>max_pixels</c>, the default <see cref="ResizeMode"/>.</summary>
     public const string SmartResize = "smart";
     /// <summary>The largest image within <c>max_pixels</c> (Gemma 4), see <see cref="ResizeMode"/>.</summary>
     public const string FitBudgetResize = "fit_budget";
+    /// <summary>No resize, the image padded to whole merge units with <see cref="PadValue"/> (Inkling 2), see <see cref="ResizeMode"/>.</summary>
+    public const string PadResize = "pad";
+    /// <summary>
+    /// MoonViT's navit resize (Kimi-VL / K2.5 / K3.1), see <see cref="ResizeMode"/>: scaled down (never up) so that it has at most max_pixels / patch_size² patches
+    /// and at most <see cref="ResizeSideLimit"/> patches per side, then padded like <see cref="PadResize"/>.
+    /// </summary>
+    public const string NavitResize = "navit";
     /// <summary>The Qwen-VL M-RoPE image positions, the default <see cref="ImagePositions"/>.</summary>
     public const string MropeImagePositions = "mrope";
     /// <summary>HunyuanVL's sequential image positions (see <see cref="ImagePositions"/>).</summary>
@@ -277,6 +297,8 @@ public sealed record VisionParameters
     public int FfnHiddenSize { get; init; }
     /// <summary>Attention heads per layer.</summary>
     public int HeadCount { get; init; }
+    /// <summary>Key <c>head_dim</c>: the width of one attention head when it is not hidden_size / head_count (Kimi K3.1); 0 = hidden_size / head_count.</summary>
+    public int HeadDimension { get; init; }
     /// <summary>Epsilon of the layer norms.</summary>
     public float NormEps { get; init; } = 1e-6f;
     /// <summary>Activation of the trunk MLP: "gelu_tanh", "gelu", "silu" or "quick_gelu".</summary>
@@ -316,11 +338,9 @@ public sealed record VisionParameters
     /// <summary>
     /// Rotary layout: <see cref="PairedRopeLayout"/> (rotation pairs (i, i + head_dim/2)), <see cref="SplitRopeLayout"/> (Gemma 4: one half per axis) or
     /// <see cref="InterleavedRopeLayout"/> (Pixtral: adjacent pairs, the even frequencies on the rows, the odd ones on the columns) or
-    /// <see cref="AdjacentRopeLayout"/> (Llama 4: adjacent pairs, the columns on the first half, the rows on the second).
+    /// <see cref="PairwiseRopeLayout"/> (Inkling 2, Llama 4: adjacent pairs, the first half by the column, the second by the row, the same frequencies).
     /// </summary>
     public string RopeLayout { get; init; } = PairedRopeLayout;
-    /// <summary>Added to a patch's row and column before the rotary angles (Llama 4: 1); class rows rotate by angle 0.</summary>
-    public int RopePositionOffset { get; init; }
     /// <summary>Whether the position embedding is two tables (x then y) summed per patch instead of a resampled grid (Gemma 4).</summary>
     public bool AxialPositionEmbedding { get; init; }
     /// <summary>Attention scale; 0 = 1/√head_dim.</summary>
@@ -366,8 +386,12 @@ public sealed record VisionParameters
     public bool Standardize { get; init; }
     /// <summary>Whether the normalized pixels are rounded to bfloat16 as the processor computes them (Llama 4: rescale and normalize in bfloat16).</summary>
     public bool NormalizeBfloat16 { get; init; }
-    /// <summary>How images are resized: <see cref="SmartResize"/> or <see cref="FitBudgetResize"/>.</summary>
+    /// <summary>How images are resized: <see cref="SmartResize"/>, <see cref="FitBudgetResize"/>, <see cref="PadResize"/> or <see cref="NavitResize"/>.</summary>
     public string ResizeMode { get; init; } = SmartResize;
+    /// <summary>With <see cref="NavitResize"/>: the most patches per side (the processor's patch_limit_on_one_side).</summary>
+    public int ResizeSideLimit { get; init; } = 512;
+    /// <summary>With <see cref="PadResize"/>: the pixel value (0-255 scale, before normalization; may lie outside it) of the padding.</summary>
+    public float PadValue { get; init; }
     /// <summary>Text of the token that precedes an image's rows in the prompt; empty for none.</summary>
     public string ImageBeginToken { get; init; } = "";
     /// <summary>Text of the token that follows an image's rows in the prompt; empty for none.</summary>
@@ -427,14 +451,19 @@ public sealed record VisionParameters
 
     /// <summary>Width of one row of the encoder output: the embedding followed by one DeepStack block per DeepStack layer.</summary>
     public int EmbeddingWidth => OutHiddenSize * (1 + DeepstackLayers.Length);
-    /// <summary>Width of one attention head.</summary>
-    public int HeadDim => HiddenSize / HeadCount;
+    /// <summary>Width of one attention head: <see cref="HeadDimension"/>, or hidden_size / head_count when that is 0.</summary>
+    public int HeadDim => HeadDimension > 0 ? HeadDimension : HiddenSize / HeadCount;
+    /// <summary>Width of the queries, keys and values of all heads (head_count · <see cref="HeadDim"/>).</summary>
+    public int AttentionWidth => HeadCount * HeadDim;
     /// <summary>Values per patch: in_channels · temporal_patch_size · patch_size².</summary>
     public int PatchDim => InChannels * TemporalPatchSize * PatchSize * PatchSize;
     /// <summary>Whether the output rows are composed through <see cref="LayoutInput"/> (row separators or boundary rows).</summary>
     public bool HasLayout => RowSeparator || ImageBoundary;
-    /// <summary>Whether every view of a tiled tower has its own class row in the trunk (<see cref="TrunkOrderInput"/>, InternVL).</summary>
-    public bool ClassRowPerView => ClassToken && TileSize > 0;
+    /// <summary>
+    /// Whether the class rows join the trunk through <see cref="TrunkOrderInput"/>: every view of a tiled tower has its own (InternVL), an untiled tower
+    /// without output layout has one (Inkling 2). Towers with an output layout (CogVLM) append their class row instead.
+    /// </summary>
+    public bool ClassRowPerView => ClassToken && (TileSize > 0 || !HasLayout);
 
     /// <summary>Rows an image of <paramref name="mergedHeight"/> × <paramref name="mergedWidth"/> merged tokens occupies in the language model.</summary>
     /// <param name="mergedHeight">Rows of merged tokens.</param>
@@ -490,6 +519,14 @@ public sealed record VisionParameters
         }
     }
 
+    /// <summary>
+    /// The most merged tokens of an image whose content is limited to <paramref name="tokens"/> merged tokens: <see cref="NavitResize"/> limits the content's
+    /// patches as the processor does and the padding to whole merge units adds rows and columns on top, so such towers are compiled for twice the limit;
+    /// other modes for the limit itself.
+    /// </summary>
+    /// <param name="tokens">The token limit of the resize.</param>
+    public int PaddedTokenBound(int tokens) => ResizeMode == NavitResize ? 2 * tokens : tokens;
+
     /// <summary>Patches merged into one output token (m²).</summary>
     public int MergeUnit => SpatialMergeSize * SpatialMergeSize;
 
@@ -508,6 +545,7 @@ public sealed record VisionParameters
             HiddenSize = Get<int>("hidden_size", 0),
             FfnHiddenSize = Get<int>("ffn_hidden_size", 0),
             HeadCount = Get<int>("head_count", 1),
+            HeadDimension = Get("head_dim", 0),
             NormEps = Get("norm_eps", 1e-6f),
             Activation = Get("activation", "gelu_tanh"),
             NormType = Get("norm.type", "layer"),
@@ -524,7 +562,6 @@ public sealed record VisionParameters
             PositionInterpolation = Get("position_embedding.interpolation", "bilinear"),
             RopeBase = Get("rope.base", 0f),
             RopeLayout = Get("rope.layout", PairedRopeLayout),
-            RopePositionOffset = Get("rope.position_offset", 0),
             AxialPositionEmbedding = Get("position_embedding.axial", false),
             AttentionScale = Get("attention.scale", 0f),
             QkNorm = Get("attention.qk_norm", false),
@@ -547,6 +584,8 @@ public sealed record VisionParameters
             MaxPixelsTolerance = Get("tile.max_pixels_tolerance", 2f),
             UseThumbnail = Get("tile.use_thumbnail", true),
             ResizeMode = Get("resize.mode", SmartResize),
+            PadValue = Get("resize.pad_value", 0f),
+            ResizeSideLimit = Get("resize.side_limit", 512),
             ImageBeginToken = Get("image_begin_token", ""),
             ImageEndToken = Get("image_end_token", ""),
             OutHiddenSize = Get<int>("out_hidden_size", 0),
@@ -589,6 +628,11 @@ public sealed record VisionParameters
         Set("hidden_size", HiddenSize);
         Set("ffn_hidden_size", FfnHiddenSize);
         Set("head_count", HeadCount);
+        if (HeadDimension > 0)
+        {
+            Set("head_dim", HeadDimension);
+        }
+
         Set("norm_eps", NormEps);
         Set("activation", Activation);
         Set("norm.type", NormType);
@@ -626,11 +670,6 @@ public sealed record VisionParameters
         if (RopeLayout != PairedRopeLayout)
         {
             Set("rope.layout", RopeLayout);
-        }
-
-        if (RopePositionOffset != 0)
-        {
-            Set("rope.position_offset", RopePositionOffset);
         }
 
         if (AxialPositionEmbedding)
@@ -682,6 +721,16 @@ public sealed record VisionParameters
         if (ResizeMode != SmartResize)
         {
             Set("resize.mode", ResizeMode);
+        }
+
+        if (PadValue != 0f)
+        {
+            Set("resize.pad_value", PadValue);
+        }
+
+        if (ResizeSideLimit != 512)
+        {
+            Set("resize.side_limit", ResizeSideLimit);
         }
 
         if (PoolScale != SqrtHiddenPoolScale)
@@ -796,9 +845,9 @@ public sealed record VisionParameters
 
     private void Validate()
     {
-        if (HiddenSize <= 0 || HeadCount <= 0 || HiddenSize % HeadCount != 0)
+        if (HiddenSize <= 0 || HeadCount <= 0 || HeadDimension < 0 || (HeadDimension == 0 && HiddenSize % HeadCount != 0))
         {
-            throw new InvalidDataException($"vision: hidden_size {HiddenSize} must be a multiple of head_count {HeadCount}.");
+            throw new InvalidDataException($"vision: hidden_size {HiddenSize} must be a multiple of head_count {HeadCount} (or head_dim {HeadDimension} given).");
         }
 
         if (PatchSize <= 0 || SpatialMergeSize <= 0 || OutHiddenSize <= 0)
@@ -870,16 +919,17 @@ public sealed record VisionParameters
             throw new InvalidDataException($"vision: norm.placement '{NormPlacement}' is not supported (pre, post, sandwich) or image_size {ImageSize} is negative.");
         }
 
-        if (RopeLayout is not (PairedRopeLayout or SplitRopeLayout or InterleavedRopeLayout or AdjacentRopeLayout) || ResizeMode is not (SmartResize or FitBudgetResize)
-            || RopePositionOffset < 0)
+        if (RopeLayout is not (PairedRopeLayout or SplitRopeLayout or InterleavedRopeLayout or PairwiseRopeLayout or AlternatingRopeLayout)
+            || ResizeMode is not (SmartResize or FitBudgetResize or PadResize or NavitResize) || ResizeSideLimit <= 0)
         {
             throw new InvalidDataException(
-                $"vision: rope.layout '{RopeLayout}' (paired, split, interleaved, adjacent), rope.position_offset {RopePositionOffset} (>= 0) or resize.mode '{ResizeMode}' (smart, fit_budget) is not supported.");
+                $"vision: rope.layout '{RopeLayout}' (paired, split, interleaved, pairwise, alternating), resize.mode '{ResizeMode}' (smart, fit_budget, pad, navit) or resize.side_limit {ResizeSideLimit} is not supported.");
         }
 
-        if (ClassToken && ((!HasLayout && TileSize == 0) || WindowSize > 0))
+        if (ClassToken && (WindowSize > 0 || (RopeBase > 0 && (HasLayout || (TileSize > 0 && TileLayout != Llama4TileLayout)))))
         {
-            throw new InvalidDataException("vision: a class token needs an output layout (boundary rows or row separators) or tiles and no windowed attention.");
+            throw new InvalidDataException(
+                "vision: a class token needs no windowed attention, and with rotary embedding neither an output layout (boundary rows or row separators) nor tiles (except Llama 4's).");
         }
 
         if (HasLayout && DeepstackLayers.Length > 0)

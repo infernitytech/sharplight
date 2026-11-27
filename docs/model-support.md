@@ -495,8 +495,8 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 | `zaya1` | Zyphra ZAYA1-8B | CCA attention (grouped q/k conv with state, delayed value head), MLP router with EDA state and skip expert, residual scales | **missing** (#82) | CCA mixer, router | zaya1 | - |
 | `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real release as AtomicChat's 85 GB IQ2 GGUF vs llama.cpp HEAD on CPU, Vulkan and CUDA, section 26) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf |
 | `raon1` | KRAFTON Raon-1-mini, Raon-1-nano (KRAFTON's fork arch `raon1nano`) | RDA, gated NoPE MLA, manifold hyper-connections, PLE, MTP | **supported** for Raon-1-mini and Raon-1-nano (HF and GGUF; nano #123, with its MTP block) | — | raon1_mini, raon1_nano (remote code) | hf/tiny-random-raon1-mini(-steer), hf/tiny-random-raon1-nano, gguf/tiny-random-raon1-{mini,nano}-f32.gguf, gguf/Raon-1-mini(-preview), hf/Raon-1-nano, gguf/Raon-1-nano |
-| `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26) | - (vision tower #129) | inkling2 | hf/tiny-random-inkling2-small |
-| `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85) | - (vision tower #129) | inkling2_loop | hf/tiny-random-inkling2 |
+| `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26; vision tower `inkling2v` #129) | - | inkling2 | hf/tiny-random-inkling2-small, hf/tiny-random-inkling2-small-vl |
+| `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85; the same vision tower, #129, verified on the Small checkpoints) | - | inkling2_loop | hf/tiny-random-inkling2 |
 | `kokoro`, `zonos3`, `tiny-voca` | Kokoro (GGUF), ZONOS3-Mini, tiny-voca | TTS front ends of llama-mtmd | out of scope here (#16; Kokoro runs through `Sharplight.Import.Kokoro`) | - | - | - |
 | `moshi` | Kyutai hibiki / Moshi | full-duplex speech LM | out of scope here (#21) | - | - | - |
 
@@ -559,12 +559,12 @@ Recommended order: Wave 1a first (it is also what Qwen3.6-35B-A3B needs), then `
 
 ## 7. Multimodal projectors (mmproj)
 
-llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 17: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101) and `llama4` (#130, see below). The remaining SigLIP / LLaVA-like towers are #109 (lfm3vl), #140 (minicpmv4_7) and #141 (the older `minicpmv` perceiver resampler); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87) and llama4 (#130) are done, kimivl / kimik25 / kimik31 #131; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
+llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 21: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below). The remaining SigLIP / LLaVA-like towers are #109 (lfm3vl), #140 (minicpmv4_7) and #141 (the older `minicpmv` perceiver resampler); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
 
 | Family | llama.cpp projector files | Used by | Status |
 |---|---|---|---|
 | Qwen vision | qwen2vl, qwen3vl (DeepStack), qwen3.5 merger (`qwen3vl_merger`) | Qwen2-VL/2.5-VL, Qwen3-VL(-MoE), Qwen3.5/3.6/3.8 | supported: qwen3_5, Qwen3-VL (DeepStack), Qwen2-VL (`qwen2vl_merger`) and Qwen2.5-VL (`qwen2.5vl_merger`, windowed attention) |
-| SigLIP / LLaVA-like | siglip, llava, internvl, minicpmv, mobilenetv5 (Gemma 3n), gemma4v/uv, kimivl, kimik25, lfm3vl, step3vl, magevl, mimovl, youtuvl, ling3vl, exaone4_5, nemotron-v2-vl, granite4-vision | Gemma 3/4, SmolVLM, InternVL, MiniCPM-V, GLM-4.xV, Kimi-VL, LFM2-VL, Step3-VL | missing (ViT tower graph exists in VisionTowerGraph; per-family resamplers/mergers and preprocessing missing; **done**: paddleocr (SigLIP tower + mlp_AR projector), glm4v (patch norm, bicubic position grid, convolution merger, GLM projector), gemma3, idefics3, lfm2 (the siglip.cpp LFM2 branch), lfm3vl (#109), internvl (#100) and minicpmv4_6 (#101) on the shared tower graph) |
+| SigLIP / LLaVA-like | siglip, llava, internvl, minicpmv, mobilenetv5 (Gemma 3n), gemma4v/uv, kimivl, kimik25, lfm3vl, step3vl, magevl, mimovl, youtuvl, ling3vl, exaone4_5, nemotron-v2-vl, granite4-vision | Gemma 3/4, SmolVLM, InternVL, MiniCPM-V, GLM-4.xV, Kimi-VL, LFM2-VL, Step3-VL | missing (ViT tower graph exists in VisionTowerGraph; per-family resamplers/mergers and preprocessing missing; **done**: paddleocr (SigLIP tower + mlp_AR projector), glm4v (patch norm, bicubic position grid, convolution merger, GLM projector), gemma3, idefics3, lfm2 (the siglip.cpp LFM2 branch), lfm3vl (#109), internvl (#100), minicpmv4_6 (#101) and kimivl / kimik25 / kimik31 (#131) on the shared tower graph) |
 | Pixtral | pixtral | Mistral-3 / Ministral-3 / Pixtral | supported (#87): Ministral 3 / Mistral Small 3.x with the patch merger; Pixtral-12B (no merger) maps but is not verified |
 | Llama 4 | llama4 | Llama 4 | supported (#130): the tower verified against transformers on Scout's mmproj; end to end with the text model not run |
 | OCR / document | deepseekocr(2), paddleocr, dotsocr, dots3note, hunyuanvl, cogvlm | DeepSeek-OCR, PaddleOCR-VL, dots.ocr, HunyuanOCR, CogVLM | missing |
@@ -705,7 +705,41 @@ llama.cpp's test image at 644×476): 64 greedy tokens identical to llama-mtmd-cl
 GGUF decoder mapping (`DecoderGgufMapping`, so `mistral3` and every other llama-family file with YaRN) had read `rope.scaling.yarn_log_mul` instead
 of llama.cpp's `rope.scaling.yarn_log_multiplier` and so scaled YaRN's cos/sin by 1 + 0.1·ln(factor) instead of the mscale ratio (1 for Ministral 3);
 fixed with #87. Not done: the Hugging Face import of `Mistral3ForConditionalGeneration` / `LlavaForConditionalGeneration`
-(Pixtral) towers and Pixtral-12B (#132) and the `kimivl` / `kimik25` / `kimik31` (#131) projectors (`llama4` is #130, below).
+(Pixtral) towers and Pixtral-12B (#132) (`llama4` is #130, below).
+
+**kimivl / kimik25 / kimik31 (#131, 2026-11-27).** MoonViT, the tower of Kimi-VL-A3B (`kimivl`, text `deepseek2`), Kimi K2.5 (`kimik25`, text
+`deepseek2`) and Kimi K3.1 (`kimik31`, text `kimi-k31`), all on the canonical `latent_decoder`, which now takes a vision tower (primary or `mmproj`
+source, `decode_multimodal` graph, one position axis through `Qwen35Multimodal`). The tower: patch convolution, a learned 64×64 position grid resampled
+to the image (`bicubic` as `F.interpolate` for Kimi-VL / K2.5, `bilinear_half_pixel` for K3.1; K2.5 / K3.1 files store it as [H, W, hidden]),
+pre-norm blocks with the GELU-tanh MLP and 2-D rotary embedding, the trunk norm `v.post_ln`, then the 2×2 merge in row-major window order. Kimi-VL /
+K2.5: LayerNorm `mm.input_norm` per patch (eps 1e-5), `mm.1` → exact GELU → `mm.2`; K3.1: RMS norms everywhere, no biases, attention
+`head_count·head_dim` wide (`clip.vision.attention.head_dim`, 12 × 128 for a 1024-wide trunk; canonical `head_dim`) and patchmergerv2 (`mm.1` → exact
+GELU → `mm.2` → RMS norm `mm.post_norm`, eps 1e-5). The rope: MoonViT rotates complex pairs that alternate between the column and the row (pair 2j by
+the column, 2j + 1 by the row, base^(-4j/head_dim)); llama.cpp's K2.5 / K3.1 converter permutes q / k into its split layout (`rope.layout`
+`pairwise`), its Kimi-VL converter does not, so `kimivl` files take the new layout `alternating`. Preprocessing (`resize.mode` `navit`, MoonViT's
+navit_resize_image / KimiVLImageProcessor): no resize below the patch limit (max_pixels / 14²: 4096 patches for Kimi-VL-A3B-Instruct, whose files
+store no limit; Kimi-VL-A3B-Thinking-2506's processor allows 16384; K2.5 16384 and K3.1 65536 from `clip.vision.image_max_pixels`) and 512 patches per
+side, otherwise a truncating PIL-bicubic down-scale, then black padding on the right and bottom to whole 28-pixel units. The processor limits content
+patches, the padding adds whole rows and columns of merged tokens, so navit towers are compiled for twice the image token limit
+(`VisionParameters.PaddedTokenBound`). Prompt: the chat templates write `<|media_start|>image<|media_content|><|media_pad|><|media_end|>` (Kimi-VL)
+or `<|media_begin|>…` (K2.5) themselves; `<|media_pad|>` expands to the rows. Not done: K3.1's prompt, which writes the image's original size
+(`<|media_begin|>image WxH<|media_content|>`, the processor replaces the template's `<|kimi_image_placeholder|>`), and the Hugging Face import of
+the towers.
+llama.cpp (HEAD ed2153e) runs `kimivl` differently from the reference: q / k unpermuted under its split rope, the position grid resampled with
+antialiased bilinear instead of bicubic and the projector GELU as tanh (on the tiny tower: 9 % relative rms at the native grid size, 29 % on a
+resampled grid; with q / k permuted 4e-4 on the native grid). Its K2.5 / K3.1 graphs agree with the reference to 2-4e-4 (libmtmd's own error on
+these towers, also on the unresampled grid). Verified: tiny checkpoints in the published layouts (`mk_tiny_kimi_vl.py`: the tower weights from
+transformers' native `kimi_k25`, written back with fused `wqkv` in the complex-rope order; DeepSeek-V3 text models), converted with llama.cpp HEAD
+(`convert_tiny_gguf.py`, `convert_tiny_mmproj.py`): Kimi-VL against its remote MoonViT code and K2.5 against transformers' native `kimi_k25`
+(`kimi_vl_reference.py`: embeddings 7e-7 relative rms, logits, 16 greedy tokens; `Tiny_vl_gguf_mmproj_image_prompt_matches_transformers`, CPU and
+Vulkan), the K2.5 tower from PNGs through the navit preprocessing (`KimiVisionTests`: unresized, padded, and down-scaled under a 64-patch limit, vs
+transformers 7e-7 / 8e-5 relative rms and vs libmtmd 2e-4) and the K3.1 tower vs libmtmd (4e-4; K3.1 has no public modeling code).
+Real model: ggml-org/Kimi-VL-A3B-Thinking-2506-GGUF (Q4_K_M, f16 mmproj; there is no ggml-org Instruct file) in `gguf/Kimi-VL-A3B-Thinking-2506/`
+with llama.cpp's test image resized (Pillow bicubic) to 896×896 (the grid itself, 1024 tokens) and 640×480 (414 tokens): the tower against
+Kimi-VL's remote code in float32 on the mmproj's own weights (`kimi_vl_gguf_vision_reference.py`: 5e-5 / 2.4e-5 relative rms on the CPU, 1e-3
+on Vulkan and CUDA) and the greedy description through the GGUF's template, which reads the front page ("MEN WALK ON MOON", `KimiVisionTests`).
+llama-mtmd-cli on the same files describes "a collage of newspaper clippings with various letters"; with the mmproj's q / k rows permuted into its
+split order (as its K2.5 converter does) it reads the headline too, so llama.cpp's Kimi-VL support is broken by its converter.
 
 **internvl (#100, 2026-11-27).** InternVL 2.5 / 3 / 3.5 (`clip.projector_type` `internvl`, Qwen2 / Qwen3 / InternLM2 text models, canonical `decoder`):
 the InternViT tower — patch convolution with bias, the class row `v.class_embd` (row 0 of `v.position_embd` is its position, the 32×32 grid the
@@ -767,9 +801,9 @@ image token in the text (#136).
 **llama4 (#130, 2026-11-27).** Llama 4 Scout / Maverick (`clip.projector_type` `llama4`, the `llama4` text model, canonical `decoder`):
 the patch embedding without bias (`v.patch_embd`, transformers' unfold as a linear), the class row `v.class_embd` appended after the patches (its
 position is the last row of `v.position_embd`, `classRowLast` on import), LayerNorm `v.pre_ln` after the position table (`vision.pre_norm`, class
-row included), LayerNorm blocks with biased q/k/v/o and the exact-GELU MLP, the 2-D rotary embedding in Llama 4's layout (`rope.layout` `adjacent`:
-adjacent pairs, the first head_dim/4 pairs rotated by the column, the others by the row, the same frequencies theta^(-4i/d) for both,
-`rope.position_offset` 1 so positions start at 1; the class row has angle 0), `v.post_ln` (`vision.merger.norm`), the class row dropped, pixel shuffle
+row included), LayerNorm blocks with biased q/k/v/o and the exact-GELU MLP, the 2-D rotary embedding in Llama 4's layout (`rope.layout` `pairwise`, as
+Inkling 2: adjacent pairs, the first head_dim/4 pairs rotated by the column, the others by the row, the same frequencies theta^(-4i/d) for both,
+patches 1-based, the class row at the origin), `v.post_ln` (`vision.merger.norm`), the class row dropped, pixel shuffle
 by 2 in merge-window order, the adapter `mm.model.mlp.1` → GELU → `mm.model.mlp.2` → GELU (`merger.down_activation`) and the projection
 `mm.model.fc`. Every tile is its own attention window. Preprocessing (`tile.layout` `llama4`, transformers' Llama4ImageProcessor): the canvas of up
 to `tile.max_tiles` (16) 336-px tiles chosen like `get_best_fit` (smallest upscale, else largest downscale, then the smaller area; scales in float32),
@@ -996,6 +1030,10 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | tiny PaliGemma / PaliGemma 2 vision-language (`hf/tiny-random-paligemma-vl`, `hf/tiny-random-paligemma2-vl`, #105) and paligemma-3b-mix-224 | `mk_tiny_paligemma.py <paligemma-vl\|paligemma2-vl> <out>` with `TOKENIZER_DIR` set to a local copy of the ungated `fal/paligemma-3b-mix-224` (the same tokenizer files as the gated google repos), `siglip_vl_reference.py` (`--mask-check` prints the causal eager logits' distance). Real model: `fal/paligemma-3b-mix-224` in `hf/paligemma-3b-mix-224` and its bf16 copy `hf/paligemma-3b-mix-224-bf16` (`PaliGemmaForConditionalGeneration.from_pretrained(...).to(torch.bfloat16).save_pretrained(...)` plus the tokenizer / preprocessor files), each with `moon-448x448.png` (the InternVL3 one) and `reference-moon-{caption,answer}.json` from `paligemma_reference.py <dir> <png> "caption en" \| "answer en what is written in the headline of this newspaper?" <out>` (Pillow in the venv). Artifact `models/tiny-paligemma-vl-assets-issue-105.tar.gz` holds the tiny checkpoints and the moon references of both real checkpoints (extract into `~/models`) |
 | tiny MiniCPM-V 4.6 (`hf/tiny-random-minicpmv4_6`, `hf/tiny-random-minicpmv4_6-4x` and their `gguf/` + `gguf/mmproj-*` files, #101) and MiniCPM-V-4.6 | `mk_tiny_minicpmv.py <tokenizer dir> <out> [--4x]` (the tokenizer.json / tokenizer_config.json / chat_template.jinja of `openbmb/MiniCPM-V-4.6`), `siglip_vl_reference.py`, `siglip_vl_preprocess_reference.py`; HEAD's `convert_hf_to_gguf.py --no-mtp --outtype f32` for the text GGUF (the tiny config has no MTP layers) and `convert_hf_to_gguf.py --mmproj --outtype f32` for the mmproj. Real model: `openbmb/MiniCPM-V-4.6-gguf` (F16 text, f16 mmproj) in `gguf/MiniCPM-V-4.6` with `moon-448x448.png` / `moon-896x448.png` / `moon-700x448.png` and `reference-moon-*.json` from `minicpmv_reference.py hf/MiniCPM-V-4.6 <png> <out> --mmproj ...` (the Hub checkpoint with the mmproj's tower weights; AutoProcessor needs torchvision in the venv for the model's video processor); all but the GGUFs and the Hub checkpoint are in the artifact `models/tiny-minicpmv-assets-issue-101.tar.gz` (extract into `~/models`) |
 | `gguf/tiny-random-*-f32.gguf` of llama.cpp-only families | `mk_tiny_gguf.py <falcon GGUF> <out dir>`; the Falcon GGUF supplies the tokenizer and **must carry the `falcon` pre-tokenizer** (otherwise every prompt tokenizes differently and the llama.cpp ids change) |
+| tiny Inkling 2 Small vision-language (`hf/tiny-random-inkling2-small-vl`, `gguf/tiny-random-inkling2-small-vl-f32.gguf`, `gguf/mmproj-tiny-random-inkling2-small-vl-f32.gguf`, #129) | `mk_tiny_inkling2.py ~/models/hf 2 small-vl` (transformers 5.24; tokenizer of `hf/tiny-random-GPTNeoXForCausalLM`), `hf_image_reference.py hf/tiny-random-inkling2-small-vl 96 64 --new-tokens 16`, HEAD's `convert_tiny_gguf.py` for the text GGUF and `convert_hf_to_gguf.py --mmproj --outtype f32` for the mmproj (it keeps every tensor f32); with the rows below in the artifact `models/tiny-inkling2-vl-assets-issue-129.tar.gz` (extract into `~/models`) |
+| tiny Kimi vision-language (`hf/tiny-random-kimi-vl`, `hf/tiny-random-kimi-k25-vl`, `hf/tiny-random-kimi-k31-vl` (tower only), their `gguf/` + `gguf/mmproj-*` files, #131) | `mk_tiny_kimi_vl.py ~/models/hf` (transformers 5.24 with the native `kimi_k25`; tokenizer of `hf/tiny-random-GPTNeoXForCausalLM` plus the media tokens), `kimi_vl_reference.py <dir>` sandboxed with `TINY_SOURCE_DIR` = `stage_remote.py`'s stage holding `moonshotai/Kimi-VL-A3B-Instruct`'s code as `kimivl/` (Kimi-VL runs its remote MoonViT code, transformers 5 needs no more than the `is_torch_fx_available` shim the script sets), `kimi_vision_reference.py hf/tiny-random-kimi-k25-vl` and `… 64` (PNGs and `hf-kimi-*.bin`), `mtmd_image_embeddings` with the K2.5 text GGUF for the `reference-kimi-*.bin` of both towers; HEAD's `convert_tiny_gguf.py` for the text GGUFs and `convert_tiny_mmproj.py` for the mmproj files (all f32); artifact `models/tiny-kimi-vl-assets-issue-131.tar.gz` (extract into `~/models`) |
+| Kimi-VL-A3B-Thinking-2506 (`gguf/Kimi-VL-A3B-Thinking-2506/`, #131) | ggml-org/Kimi-VL-A3B-Thinking-2506-GGUF's `Kimi-VL-A3B-Thinking-2506-Q4_K_M.gguf` and `mmproj-Kimi-VL-A3B-Thinking-2506-f16.gguf`, `moon-{896x896,640x480}.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic) and `hf-moon-{size}-f16.bin` from `kimi_vl_gguf_vision_reference.py <llama.cpp> <mmproj> <png> <out>` (sandboxed, `TINY_SOURCE_DIR` as for `kimi_vl_reference.py`) |
+| Inkling-2-Small vision (`gguf/Inkling-2-Small-GGUF/mmproj-{F16,BF16}.gguf`, `moon-{640x480,630x470}.png`, `hf-moon-*.bin`, `reference-moon-*.bin`, #129) | unsloth/Inkling-2-Small-GGUF's mmproj files next to the #85 cut; the PNGs are llama.cpp's `tools/mtmd/test-1.jpeg` resized bicubically with Pillow; `inkling2_vision_reference.py <llama.cpp> <mmproj> <png> hf-moon-<size>-<prec>.bin` (needs torchvision) and `mtmd_image_embeddings <cut gguf> <mmproj> <png> reference-moon-<size>-<prec>.bin` (build line in the file) |
 | Inkling-2-Small cuts (`hf/Inkling-2-Small-L12-E16`, `gguf/Inkling-2-Small-GGUF/Inkling-2-Small-Q8_0-L12-E16.gguf`, #85) | `tools/truncate-hf-remote.py` / `tools/truncate-gguf-remote.py` with the arguments in the `LogprobReferenceTests` comments (about 11 and 8 GB); references `tools/inkling2-reference.py` (safetensors) and `tools/inkling2-gguf-to-hf.py` + `tools/hf-logprob-reference.py` (GGUF) |
 | GGUF references | `tools/model-assets/llamacpp_ids.py <runtime dir> <gguf> <prompt> <n>` (llama-server, CPU, greedy, `return_tokens`) |
 | `sd/`, `whisper.cpp/`, `audio/jfk.wav` | `ggerganov/whisper.cpp` (`ggml-*.bin`), `stable-diffusion-v1-5/stable-diffusion-v1-5` (diffusers files, `v1-5-pruned-emaonly.safetensors`), `second-state/stable-diffusion-v1-5-GGUF`, whisper.cpp `samples/jfk.wav`; the tiny SD pipeline is `tools/make-tiny-diffusion-models.py` (wip/diffusers) |
@@ -4039,7 +4077,29 @@ transposed relative bias, the de-interleaved gate/up rows, NVFP4 codes times `.s
   (`tools/inkling2-gguf-to-hf.py`) within 0.003 on Vulkan, 0.015 on CUDA and 0.076 on the CPU (8-bit activations of the Q8_0 matmuls). The
   file's quantization moves it about 0.2 from the safetensors case; llama.cpp HEAD on a copy with its key names (`tools/inkling2-gguf-rekey.py`)
   is another 0.3 off on one of the five tokens.
-- Not run: the whole model (390 GB safetensors, 170-530 GB GGUFs) and the vision tower (`inkling2v`, #129).
+- Not run: the whole model (390 GB safetensors, 170-530 GB GGUFs).
+
+**Inkling 2 vision tower** (`inkling2v`, #129; transformers 5.24 `Inkling2VisionModel`, llama.cpp `tools/mtmd/models/inkling2v.cpp`): a 23-layer ViT
+(hidden 1024, 16 heads, patch 20) with a class row (`class_embedding` + `cls_position_embedding`) in front of the patches, the learned 32×32
+position grid resampled half-pixel bilinearly to each image, a LayerNorm over every trunk input row (`ln_pre`, canonical `vision.pre_norm`),
+pre-norm blocks with layer scales and exact GELU, transformers' `rotate_pairwise` axial rope (canonical `rope.layout` `pairwise`: adjacent pairs,
+columns on the first half, rows on the second; the class row at the origin, patches 1-based), the class row dropped, then the 2×2 merge and the
+bias-free MLP to the text width 4608. Images are not resized, only padded on the right and bottom to whole 40-pixel merge units with the pixel
+value −1 (canonical `resize.mode` `pad`, `resize.pad_value`); llama.cpp resizes images above 4096 tokens (here: above the encoder's token limit).
+The class row runs through the trunk-order inputs of the tiled InternViT (`VisionParameters.ClassRowPerView` for an untiled tower without output
+layout). GGUF: `ClipGgufMapping` entry `inkling2v`; HF: `Inkling2VisionHfMapping` (release names `model.visual.*` and transformers' module names).
+The text adapter `block_residual_decoder` gained the `decode_multimodal` graph (image rows skip the embedding norm, as transformers scatters them
+after it and llama.cpp skips it for embedding input) and `Qwen35Multimodal`'s single-axis layout; the chat template writes
+`<|content_image|><|unused_200054|><|end_message|>`, the placeholder expanding to the image rows.
+
+- Tiny checkpoint (`mk_tiny_inkling2.py ~/models/hf 2 small-vl`: the tiny Small plus a 2-layer tower, patch 8, grid 4; the placeholder replaces
+  token 999): image embeddings within 1.5e-6 of transformers, prompt logits and 16 greedy ids identical on CPU and Vulkan, HF and the converted
+  f32 GGUF + mmproj (`TinyQwenVlImageTests`).
+- unsloth/Inkling-2-Small-GGUF `mmproj-F16.gguf` / `mmproj-BF16.gguf` on llama.cpp's test image resized to 640×480 and to 630×470 (padded), from
+  the PNG on: 8e-6 relative rms from transformers in float32 on the mmproj's own weights through its image processor
+  (`tools/inkling2_vision_reference.py`) on the CPU, 1.3-2.1e-3 on Vulkan; libmtmd of llama.cpp HEAD (ed2153e, `tools/mtmd_image_embeddings.c`)
+  is 3e-3 (F16) / 1.3e-2 (BF16) from both, its own rounding of the f16 / bf16 matmul activations (`Inkling2VisionTests`). The 12-layer cut of the
+  text model gives no meaningful text with an image (llama-mtmd-cli neither), so the chat path is only checked for its layout and that it decodes.
 
 Not done this round: the architectures of the table above other than Domyn Edge, ZAYA1, Hunyuan v4 Flash, Raon-1 mini and Inkling-2-Small (issues listed), the `domyn-small` pre-tokenizer (escaped
 whitespace, llama.cpp `LLAMA_VOCAB_PRE_TYPE_DOMYN_SMALL`; no Domyn Small checkpoint was run) and the mmproj projectors of section 7 (#86, #87).

@@ -1,0 +1,149 @@
+using Sharplight.Imaging;
+using Sharplight.Llm;
+using Sharplight.Models;
+using Sharplight.Templating;
+
+namespace Sharplight.Vision.Tests;
+
+/// <summary>
+/// The tiny Kimi towers (issue #131; tests/Sharplight.Families.Tests/tools/mk_tiny_kimi_vl.py) from PNG files through MoonViT's navit preprocessing
+/// (truncating down-scale within the patch limit, PIL bicubic, black padding to whole 28-pixel units). K2.5 (<c>kimik25</c>): against transformers'
+/// native kimi_k25 on the processor's pixels (kimi_vision_reference.py: <c>hf-kimi-{size}[-limit64].bin</c>; the limit of 64 patches, 16 merged tokens,
+/// makes the 300×200 image scale down to 139×93) and against libmtmd (mtmd_image_embeddings.c, llama.cpp HEAD ed2153e: <c>reference-kimi-{size}.bin</c>).
+/// K3.1 (<c>kimik31</c>, no public modeling code) against libmtmd only. The text model is the tiny K2.5 GGUF (vocabulary and width).
+/// </summary>
+public class KimiVisionTests
+{
+    private static readonly string Models = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models");
+    private static readonly string K25 = Path.Combine(Models, "hf/tiny-random-kimi-k25-vl");
+
+    [Theory]
+    [InlineData("112x112", 0, false)]
+    [InlineData("140x84", 0, false)]
+    [InlineData("130x75", 0, false)]
+    [InlineData("300x200", 0, false)]
+    [InlineData("300x200", 16, false)]
+    [InlineData("130x75", 0, true)]
+    [InlineData("300x200", 16, true)]
+    public void Kimi_k25_tower_from_png_matches_transformers(string size, int maxTokens, bool gpu)
+    {
+        string reference = Path.Combine(K25, $"hf-kimi-{size}{(maxTokens > 0 ? $"-limit{maxTokens * 4}" : "")}.bin");
+        using var model = Load("kimik25", maxTokens, gpu, reference);
+        // A resized image differs by Pillow's rounding of a few pixels (8e-5 relative rms here).
+        Check(model, size, reference, gpu ? 3e-3 : maxTokens > 0 ? 3e-4 : 2e-5, "transformers", gpu);
+        string llamaCpp = Path.Combine(K25, $"reference-kimi-{size}.bin");
+        if (maxTokens == 0 && File.Exists(llamaCpp))
+        {
+            // libmtmd is 2-3e-4 relative rms from transformers itself, also on the unresized 8×8 grid (112×112).
+            Check(model, size, llamaCpp, 1e-3, "llama.cpp", gpu);
+        }
+    }
+
+    [Theory]
+    [InlineData("112x112", false)]
+    [InlineData("140x84", false)]
+    [InlineData("130x75", false)]
+    [InlineData("130x75", true)]
+    public void Kimi_k31_tower_from_png_matches_llama_cpp(string size, bool gpu)
+    {
+        string reference = Path.Combine(Models, "hf/tiny-random-kimi-k31-vl", $"reference-kimi-{size}.bin");
+        using var model = Load("kimik31", 0, gpu, reference);
+        // libmtmd's own error, 2-3e-4 relative rms from transformers on the K2.5 tower, is 4e-4 here.
+        Check(model, size, reference, gpu ? 3e-3 : 1e-3, "llama.cpp", gpu);
+    }
+
+    /// <summary>
+    /// ggml-org/Kimi-VL-A3B-Thinking-2506-GGUF (Q4_K_M text, f16 mmproj) in <c>~/models/gguf/Kimi-VL-A3B-Thinking-2506</c>: the tower on llama.cpp's
+    /// test image resized to 896×896 (the 64×64 position grid itself, 1024 tokens) and 640×480 (resampled, padded to 644×504, 414 tokens) against
+    /// Kimi-VL's remote MoonViT code in float32 on the mmproj's own weights (kimi_vl_gguf_vision_reference.py: <c>hf-moon-{size}-f16.bin</c>).
+    /// </summary>
+    [Theory]
+    [InlineData("896x896", false)]
+    [InlineData("640x480", false)]
+    [InlineData("640x480", true)]
+    public void Kimi_vl_a3b_tower_matches_its_remote_code(string size, bool gpu)
+    {
+        string dir = Path.Combine(Models, "gguf/Kimi-VL-A3B-Thinking-2506");
+        string gguf = Path.Combine(dir, "Kimi-VL-A3B-Thinking-2506-Q4_K_M.gguf");
+        string mmproj = Path.Combine(dir, "mmproj-Kimi-VL-A3B-Thinking-2506-f16.gguf");
+        string reference = Path.Combine(dir, $"hf-moon-{size}-f16.bin");
+        Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(reference), "Kimi-VL-A3B-Thinking-2506 GGUF, mmproj or reference not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no Vulkan device");
+        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        {
+            Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+        });
+        // The GPU's reduced-precision accumulation over the 27 layers.
+        CheckPng(model, Path.Combine(dir, $"moon-{size}.png"), reference, gpu ? 5e-3 : 1e-4, "transformers", gpu);
+    }
+
+    /// <summary>
+    /// The whole Kimi-VL-A3B-Thinking-2506 (Q4_K_M + f16 mmproj) on the 896×896 test image through the GGUF's chat template (image part →
+    /// <c>&lt;|media_start|&gt;image&lt;|media_content|&gt;&lt;|media_pad|&gt;&lt;|media_end|&gt;</c>): the greedy answer reads the newspaper's headline.
+    /// llama-mtmd-cli (HEAD ed2153e) on the same files describes "a collage of newspaper clippings with letters"; with the mmproj's q / k rows
+    /// permuted into its split-rope order it reads the headline too (docs/model-support.md section 7).
+    /// </summary>
+    [Fact]
+    public void Kimi_vl_a3b_reads_the_test_image()
+    {
+        string dir = Path.Combine(Models, "gguf/Kimi-VL-A3B-Thinking-2506");
+        string gguf = Path.Combine(dir, "Kimi-VL-A3B-Thinking-2506-Q4_K_M.gguf");
+        string mmproj = Path.Combine(dir, "mmproj-Kimi-VL-A3B-Thinking-2506-f16.gguf");
+        string png = Path.Combine(dir, "moon-896x896.png");
+        Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), "Kimi-VL-A3B-Thinking-2506 GGUF, mmproj or test image not available");
+        var slot = Env.Vulkan();
+        Assert.SkipWhen(slot is null, "no Vulkan device");
+        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        {
+            Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+        });
+        using var vision = model.CreateVisionEncoder();
+        var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
+            [new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText("Describe this image.")])],
+            addGenerationPrompt: true);
+        Assert.Contains("<|media_start|>image<|media_content|><|media_pad|><|media_end|>Describe this image.", prompt);
+        using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+        string text = string.Concat(new Generator(session, model.Tokenizer, vision)
+            .Generate(prompt, [PngCodec.Read(png)], new GenerationOptions { MaxNewTokens = 48, Sampling = SamplingOptions.Greedy }).Select(t => t.Text));
+        Console.Error.WriteLine(text);
+        Assert.Contains("MEN WALK ON MOON", text);
+    }
+
+    private static LlmModel Load(string projector, int maxTokens, bool gpu, string reference)
+    {
+        string gguf = Path.Combine(Models, "gguf/tiny-random-kimi-k25-vl-f32.gguf");
+        string mmproj = Path.Combine(Models, "gguf", projector == "kimik25" ? "mmproj-tiny-random-kimi-k25-vl-f32.gguf" : "mmproj-tiny-random-kimi-k31-vl-f32.gguf");
+        Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(reference), "tiny Kimi GGUF, mmproj or reference not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no Vulkan device");
+        return LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        {
+            Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+            ImageTokens = maxTokens > 0 ? new ImageTokenLimits(null, maxTokens) : null,
+        });
+    }
+
+    private static void Check(LlmModel model, string size, string reference, double bound, string name, bool gpu)
+        => CheckPng(model, Path.Combine(K25, $"kimi-{size}.png"), reference, bound, name, gpu);
+
+    private static void CheckPng(LlmModel model, string png, string reference, double bound, string name, bool gpu)
+    {
+        using var vision = model.CreateVisionEncoder();
+        var pre = vision.Preprocess(PngCodec.Read(png));
+        var embeddings = vision.Encode(pre);
+        using var file = File.OpenRead(reference);
+        using var reader = new BinaryReader(file);
+        int rows = reader.ReadInt32();
+        Assert.Equal((pre.TokenCount, vision.EmbeddingSize), (rows, reader.ReadInt32()));
+        var expected = new float[rows * vision.EmbeddingSize];
+        for (int i = 0; i < expected.Length; i++)
+        {
+            expected[i] = reader.ReadSingle();
+        }
+
+        var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
+        Console.Error.WriteLine($"{Path.GetFileName(reference)} ({(gpu ? "Vulkan" : "CPU")}) vs {name}: {rows} rows, max |diff| {maxAbs:E2}, relative rms {rms:E2}");
+        Assert.True(rms < bound, $"{name}: relative rms {rms}");
+    }
+}

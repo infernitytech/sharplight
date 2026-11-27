@@ -117,9 +117,91 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             return ProcessTiles(image);
         }
 
+        if (p.ResizeMode is VisionParameters.PadResize or VisionParameters.NavitResize)
+        {
+            return ProcessPadded(image);
+        }
+
         var (tw, th) = TargetSize(image.Width, image.Height);
         byte[] px = image.Width == tw && image.Height == th ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, tw, th, p.ResizeFilter, PillowOrder);
         return Patchify(Normalize(px), tw, th);
+    }
+
+    /// <summary>
+    /// <see cref="VisionParameters.PadResize"/> (Inkling 2): the image keeps its size and is padded on the right and bottom to multiples of
+    /// patch_size·merge_size with <see cref="VisionParameters.PadValue"/>, normalized like the pixels (the processor pads before its fused rescale and
+    /// normalization). Only an image whose padded area exceeds the pixel bound is first resized within it (as llama.cpp does; the reference processor
+    /// never resizes). <see cref="VisionParameters.NavitResize"/> (MoonViT) first scales the image down by its own rule (<see cref="NavitSize"/>).
+    /// </summary>
+    private PreprocessedImage ProcessPadded(ImageInput image)
+    {
+        int factor = p.PatchSize * p.SpatialMergeSize;
+        static int Align(int v, int f) => (v + f - 1) / f * f;
+        long maxPixels = limits?.MaxTokens is int xt ? xt * (long)factor * factor : p.MaxPixels;
+        int w = image.Width;
+        int h = image.Height;
+        byte[] px = image.Rgb;
+        if (p.ResizeMode == VisionParameters.NavitResize)
+        {
+            (w, h) = NavitSize(w, h, maxPixels);
+            // The processor limits the content's patches; an extreme aspect ratio can still pad beyond the encoder's bound, then it shrinks further.
+            long bound = maxPixels > 0 ? p.PaddedTokenBound((int)(maxPixels / ((long)factor * factor))) : long.MaxValue;
+            while ((long)(Align(w, factor) / factor) * (Align(h, factor) / factor) > bound)
+            {
+                (w, h) = (Math.Max(1, (int)(w * 0.95)), Math.Max(1, (int)(h * 0.95)));
+            }
+
+            // The processor resizes even to the same size (PIL's bicubic of an unchanged size is the identity).
+            px = w == image.Width && h == image.Height ? px : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        }
+        else if (maxPixels > 0 && (long)Align(w, factor) * Align(h, factor) > maxPixels)
+        {
+            (w, h) = TargetSize(image.Width, image.Height);
+            px = Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        }
+
+        int tw = Align(w, factor);
+        int th = Align(h, factor);
+        var normalized = Normalize(px);
+        var values = new float[3 * tw * th];
+        Span<float> pad = stackalloc float[3];
+        for (int c = 0; c < 3; c++)
+        {
+            pad[c] = (p.PadValue / 255f - p.ImageMean[c]) / p.ImageStd[c];
+        }
+
+        for (int y = 0; y < th; y++)
+        {
+            for (int x = 0; x < tw; x++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    values[(y * tw + x) * 3 + c] = y < h && x < w ? normalized[(y * w + x) * 3 + c] : pad[c];
+                }
+            }
+        }
+
+        return Patchify(values, tw, th);
+    }
+
+    /// <summary>
+    /// MoonViT's navit_resize_image (Kimi-VL, K2.5, K3.1): the scale min(1, √(P / (max(1, ⌊w/p⌋)·max(1, ⌊h/p⌋))), S·p / w, S·p / h) with P = max_pixels / p²
+    /// patches (unlimited when max_pixels is 0) and S = <see cref="VisionParameters.ResizeSideLimit"/>, the sides truncated, at least 1 and at most S·p.
+    /// </summary>
+    internal (int Width, int Height) NavitSize(int width, int height, long maxPixels)
+    {
+        int ps = p.PatchSize;
+        int side = p.ResizeSideLimit;
+        double scale = Math.Min(1.0, Math.Min((double)side * ps / width, (double)side * ps / height));
+        if (maxPixels > 0)
+        {
+            long patches = maxPixels / ((long)ps * ps);
+            scale = Math.Min(scale, Math.Sqrt(patches / (Math.Max(1.0, width / ps) * Math.Max(1.0, height / ps))));
+        }
+
+        int w = Math.Min(Math.Max(1, (int)(width * scale)), side * ps);
+        int h = Math.Min(Math.Max(1, (int)(height * scale)), side * ps);
+        return (w, h);
     }
 
     // Whether resizes take Pillow 11+'s pass order (VisionParameters.ResizePassOrder).
@@ -825,11 +907,18 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         }
 
         var (ei, ew) = PositionTaps(positions, gh, gw);
+        // An untiled tower with a class row in its trunk (Inkling 2): one view, the class row first (tiled towers set the views' order themselves).
+        int[] trunkOrder = [];
+        int[] patchRows = [];
+        if (p.ClassRowPerView && p.TileSize == 0)
+        {
+            (_, trunkOrder, patchRows) = ViewWindows([n]);
+        }
         return new PreprocessedImage
         {
             Width = tw, Height = th, GridHeight = gh, GridWidth = gw, MergedHeight = gh / m, MergedWidth = gw / m,
             Patches = patches, Positions = positions, EmbeddingIndex = ei, EmbeddingWeight = ew, WindowSpans = patchSpans, WindowOrder = order,
-            Layout = OutputLayout(gh / m, gw / m), ConvNeighbors = ConvNeighbors(positions, gh, gw),
+            Layout = OutputLayout(gh / m, gw / m), ConvNeighbors = ConvNeighbors(positions, gh, gw), TrunkOrder = trunkOrder, PatchRows = patchRows,
         };
     }
 

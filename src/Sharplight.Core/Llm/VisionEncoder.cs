@@ -66,6 +66,9 @@ public sealed class VisionEncoder : IDisposable
             maxTokens = Math.Max(maxTokens, p.MaxTiledTokens);
         }
 
+        // The preprocessor resizes within maxTokens; the compiled bounds also hold the padding of a navit resize.
+        int resizeTokens = maxTokens;
+        maxTokens = p.PaddedTokenBound(resizeTokens);
         int maxPatches = maxTokens * p.MergeUnit;
         var compiled = CompiledModel.Compile(def.Graph(WellKnown.VisionEncodeGraph), new PlacementOptions
         {
@@ -90,7 +93,7 @@ public sealed class VisionEncoder : IDisposable
                 CacheFor = cacheFor,
             },
         });
-        var pre = new VisionPreprocessor(p, new ImageTokenLimits(limits?.MinTokens, maxTokens));
+        var pre = new VisionPreprocessor(p, new ImageTokenLimits(limits?.MinTokens, resizeTokens));
         return new VisionEncoder(def, p, compiled, null, pre, maxPatches, multimodal);
     }
 
@@ -176,25 +179,31 @@ public sealed class VisionEncoder : IDisposable
         else if (_windowSpans is not null)
         {
             // Tiled towers: one attention window per tile (with a class token per view: over the trunk rows, which the trunk order places).
-            int trunk = image.TrunkRowCount;
-            if (image.WindowSpans.Length != 2 * trunk || (_trunkOrder is not null) != (image.TrunkOrder.Length > 0) || image.PatchRows.Length != (_patchRows is null ? 0 : n))
+            if (image.WindowSpans.Length != 2 * image.TrunkRowCount)
             {
-                throw new ArgumentException("The image was not preprocessed for this encoder's tiles (window spans, trunk order or patch rows missing).", nameof(image));
-            }
-
-            if (_trunkOrder is not null)
-            {
-                if (trunk > MaxPatches + MaxPatches / Parameters.MergeUnit)
-                {
-                    throw new InvalidOperationException($"The image has {trunk} trunk rows but the encoder was compiled for at most {MaxPatches + MaxPatches / Parameters.MergeUnit}.");
-                }
-
-                _compiled.SetInput<int>(_trunkOrder, image.TrunkOrder);
-                _compiled.SetInput<int>(_patchRows!, image.PatchRows);
-                _run.Symbols[VisionParameters.TrunkSymbol] = trunk;
+                throw new ArgumentException("The image was not preprocessed for this encoder's tiles (window spans missing).", nameof(image));
             }
 
             _compiled.SetInput<int>(_windowSpans, image.WindowSpans);
+        }
+
+        if ((_trunkOrder is not null) != (image.TrunkOrder.Length > 0) || image.PatchRows.Length != (_patchRows is null ? 0 : n))
+        {
+            throw new ArgumentException("The image was not preprocessed for this encoder's class rows (trunk order or patch rows missing).", nameof(image));
+        }
+
+        if (_trunkOrder is not null)
+        {
+            // Class rows in the trunk (tiled InternViT: one per view; Inkling 2: one).
+            int trunk = image.TrunkRowCount;
+            if (trunk > MaxPatches + MaxPatches / Parameters.MergeUnit)
+            {
+                throw new InvalidOperationException($"The image has {trunk} trunk rows but the encoder was compiled for at most {MaxPatches + MaxPatches / Parameters.MergeUnit}.");
+            }
+
+            _compiled.SetInput<int>(_trunkOrder, image.TrunkOrder);
+            _compiled.SetInput<int>(_patchRows!, image.PatchRows);
+            _run.Symbols[VisionParameters.TrunkSymbol] = trunk;
         }
 
         if (_vitSpans is not null)

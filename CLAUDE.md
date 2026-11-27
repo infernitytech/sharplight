@@ -129,6 +129,15 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   past the 256-row sliding window (llama.cpp and Sharplight match the release code), and HF `generate` applies generation_config.json's
   repetition_penalty, so take plain greedy from argmax of forward passes. Tests rendering a chat template must pass the tokenizer's BOS string to
   `ChatTemplate` (templates that write `bos_token` themselves, LFM3) as the serving path does; `""` silently drops it.
+  Inkling 2 (`inkling2v`, #129): unresized images padded with pixel −1 (`resize.mode` `pad`), the class row through the trunk-order inputs
+  (`ClassRowPerView` also covers an untiled tower without output layout), `rope.layout` `pairwise`. Tiny mmproj files may lack `clip.use_gelu`,
+  so a projector's `DefaultActivation` must be the checkpoint's own. llama.cpp's f16 / bf16 matmuls round activations (3e-3 / 1.3e-2 relative
+  rms on this tower): compare towers with transformers in float32 on the mmproj's weights (`inkling2_vision_reference.py`) and with libmtmd's
+  embeddings (`mtmd_image_embeddings.c`) only loosely. A 12-layer cut of the text model gives no usable text with an image, in llama.cpp neither.
+  Kimi (`kimivl` / `kimik25` / `kimik31`, #131): image rows into `latent_decoder`; `resize.mode` `navit` (navit towers compile for twice the token
+  limit, `PaddedTokenBound`), `rope.layout` `alternating` for Kimi-VL (llama.cpp's converter leaves its q / k unpermuted, and llama.cpp's own kimivl
+  graph is wrong there and in its grid resampling: compare Kimi-VL with its remote code, not llama-mtmd-cli). Tiny checkpoints: `mk_tiny_kimi_vl.py`
+  writes the published layouts from transformers' native `kimi_k25` (whose `save_pretrained` does not reverse the weight conversion correctly).
   Llama 4 (`llama4`, #130): the engine follows transformers, not llama.cpp HEAD (its pixel shuffle transposes each view's tokens, tanh GELU,
   no tile separators, llava-uhd tiling); HEAD's converter writes the blocks' `post_attention_layernorm` as `attn_post_norm` (read as ln2).
   Llama4ImageProcessor needs torchvision (`~/venvs/llama4` on fedora-blackwell: torch 2.11 CPU + torchvision 0.26 + transformers 5.24) and
