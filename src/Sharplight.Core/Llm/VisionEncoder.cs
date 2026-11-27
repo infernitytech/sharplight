@@ -17,7 +17,7 @@ public sealed class VisionEncoder : IDisposable
     private readonly CompiledModel? _tile;
     private readonly RunParameters _run = new();
     private readonly Value? _patches, _positions, _embIndex, _embWeight;
-    private readonly Value? _windowSpans, _windowOrder, _layout, _trunkOrder, _patchRows, _vitSpans, _mergedSpans;
+    private readonly Value? _windowSpans, _windowOrder, _layout, _trunkOrder, _patchRows, _vitSpans, _mergedSpans, _convNeighbors;
     private readonly string _output = VisionParameters.EmbeddingsOutput;
 
     /// <summary>The model the encoder belongs to.</summary>
@@ -126,6 +126,7 @@ public sealed class VisionEncoder : IDisposable
         _patchRows = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.PatchRowsInput);
         _vitSpans = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.VitMergerSpansInput);
         _mergedSpans = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.MergedSpansInput);
+        _convNeighbors = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.ConvNeighborsInput);
     }
 
     /// <summary>Width of one embedding row: the language model's hidden size, times 1 + the number of DeepStack layers.</summary>
@@ -207,6 +208,18 @@ public sealed class VisionEncoder : IDisposable
             _compiled.SetInput<int>(_vitSpans, image.VitMergerSpans);
             _compiled.SetInput<int>(_mergedSpans!, image.MergedWindowSpans);
             _run.Symbols[VisionParameters.VitMergedSymbol] = n / 4;
+        }
+
+        if (_convNeighbors is not null)
+        {
+            // The convolution layers' k×k neighbours of every patch.
+            int taps = Parameters.ConvKernelSize * Parameters.ConvKernelSize;
+            if (image.ConvNeighbors.Length != taps * n)
+            {
+                throw new ArgumentException("The image was not preprocessed for this encoder's convolution layers (neighbour rows missing).", nameof(image));
+            }
+
+            _compiled.SetInput<int>(_convNeighbors, image.ConvNeighbors);
         }
 
         int rows = merged;

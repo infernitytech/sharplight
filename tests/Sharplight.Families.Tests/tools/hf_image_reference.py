@@ -1,4 +1,4 @@
-"""Image references for tiny Qwen-VL, PaddleOCR-VL, GLM-4.1V and HunyuanOCR checkpoints from Hugging Face transformers (fp32).
+"""Image references for tiny Qwen-VL, PaddleOCR-VL, GLM-4.1V, HunyuanOCR and LFM3-VL checkpoints from Hugging Face transformers (fp32).
 
 Usage: python hf_image_reference.py <model_dir> [<width> <height>] [--new-tokens N]
 
@@ -6,7 +6,8 @@ Feeds a synthetic, already normalized image (value(y, x, c) = sin(0.031·x + 0.0
 straight into the vision tower, bypassing resizing and normalization, so that only the tower and the language model are compared. Writes
 <model_dir>/reference_image.json with the merged-token embeddings, the top-10 logits of the last prompt row of
 "<|im_start|>user\\n<|vision_start|><|image_pad|><|vision_end|>Describe this image.<|im_end|>\\n<|im_start|>assistant\\n" and the greedy
-continuation. "prompt_ids" holds one <|image_pad|> placeholder per image (the runtime expands it).
+continuation. "prompt_ids" holds one <|image_pad|> placeholder per image (the runtime expands it). LFM3-VL (lfm3_vl: Qwen2-VL-style pixel values,
+convolution layers rasterize them per frame) uses its own chat format with the <|image|> placeholder.
 """
 import json
 import os
@@ -52,6 +53,10 @@ with torch.no_grad():
         embeddings = torch.cat(model.model.get_image_features(pixel_values, grid).pooler_output)
         placeholder = "<｜hy_place▁holder▁no▁102｜>"
         text = "<｜hy_begin▁of▁sentence｜><｜hy_place▁holder▁no▁100｜><｜hy_place▁holder▁no▁102｜><｜hy_place▁holder▁no▁101｜>Describe this image.<｜hy_User｜>"
+    elif config.model_type == "lfm3_vl":
+        embeddings = torch.cat(model.model.get_image_features(pixel_values, grid).pooler_output)
+        placeholder = "<|image|>"
+        text = "<|startoftext|><|im_start|>user\n<|vision_start|><|image|><|vision_end|>Describe this image.<|im_end|>\n<|im_start|>assistant\n"
     elif paddle:
         embeddings = torch.cat(model.model.get_image_features(pixel_values, grid).pooler_output)
         placeholder = "<|IMAGE_PLACEHOLDER|>"
@@ -71,10 +76,11 @@ with torch.no_grad():
     for t in prompt_ids:
         expanded.extend([pad] * tokens if t == pad else [t])
     input_ids = torch.tensor([expanded])
-    mm = (input_ids == pad).long()   # token types, 1 = image row (the processors return them as mm_token_type_ids)
-    logits = model(input_ids=input_ids, pixel_values=pixel_values, image_grid_thw=grid, mm_token_type_ids=mm).logits[0, -1]
+    # Token types, 1 = image row (the processors return them as mm_token_type_ids; LFM3-VL takes none).
+    mm = {} if config.model_type == "lfm3_vl" else {"mm_token_type_ids": (input_ids == pad).long()}
+    logits = model(input_ids=input_ids, pixel_values=pixel_values, image_grid_thw=grid, **mm).logits[0, -1]
     top = torch.topk(logits, 10)
-    generated = model.generate(input_ids=input_ids, pixel_values=pixel_values, image_grid_thw=grid, mm_token_type_ids=mm, max_new_tokens=new_tokens, do_sample=False,
+    generated = model.generate(input_ids=input_ids, pixel_values=pixel_values, image_grid_thw=grid, **mm, max_new_tokens=new_tokens, do_sample=False,
                                min_new_tokens=new_tokens)[0, input_ids.shape[1]:].tolist()
 
 result = {

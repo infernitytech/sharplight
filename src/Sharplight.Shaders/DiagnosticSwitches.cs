@@ -87,7 +87,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_ATTN_FE_CAUSAL=0</c>: causal single-sequence prefill attention on the general flash kernel <c>fa</c>
 /// instead of <c>fe</c>.</item>
 /// <item><c>SHARPLIGHT_MV_ROWS=n</c>: output rows per workgroup of the single-row split-K matvec (default 2 for single matrices
-/// with at least 1024 rows, else 1; 1 restores one row per workgroup).</item>
+/// with at least 1024 rows, else 1; 1 restores one row per workgroup). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c>: the same
+/// for the row-invariant 2-8-row buckets (SPIR-V default 8 for single matrices and 2 for dual pairs from 1024 rows, else the single-row count).</item>
 /// <item><c>SHARPLIGHT_FP8_DUAL_TALL=0</c>: the dual fp8 gate / up GEMM keeps 64-row tiles above 64 rows.</item>
 /// <item><c>SHARPLIGHT_NORM_HALF_COPY=0</c>: row norms and dual GEMMs feeding matmuls do not also write the f16 activation copy the
 /// tensor-core GEMMs read; a separate conversion launch makes it.</item>
@@ -376,6 +377,14 @@ internal static class DiagnosticSwitches
 
     /// <summary>Forced output rows per workgroup of the single-row split-K matvec, or null for the default.</summary>
     public static long? SplitKMatvecRows { get; } = Read("SHARPLIGHT_MV_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
+    /// Forced output rows per workgroup of the split-K matvec for row-invariant rows (single matrices, dual gate / up pairs), or null for
+    /// the default.
+    /// </summary>
+    public static long[]? InvariantSplitKMatvecRows { get; } = Read("SHARPLIGHT_MV_INVARIANT_ROWS") is { } v
+        ? Array.ConvertAll(v.Contains(',') ? v.Split(',') : [v, v], s => long.Parse(s, CultureInfo.InvariantCulture))
+        : null;
 
     /// <summary>False keeps small-batch matmuls off the skinny tensor-core GEMM.</summary>
     public static bool SkinnyGemm { get; } = IsNotZero("SHARPLIGHT_SKINNY_GEMM");

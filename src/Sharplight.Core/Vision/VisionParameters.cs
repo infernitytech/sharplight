@@ -19,6 +19,13 @@ namespace Sharplight.Vision;
 /// x + post_attention_norm(mlp(x)); EVA2-CLIP, CogVLM); <c>class_token</c> (bool: a learned class row, <c>vision.class_embedding</c> plus
 /// <c>vision.class_position_embedding</c>, joins the patches in the trunk; it is not part of the output; a tiled tower (<c>tile_size</c>) has one class row
 /// per view, see <see cref="TrunkOrderInput"/>);</item>
+/// <item><c>head_count_kv</c> (default 0 = <c>head_count</c>): grouped-query attention, keys and values of fewer heads each shared by a group of query
+/// heads (separate projections; optional per-head query / key RMS norms with <c>attention.qk_norm</c>); <c>conv_layers</c> (int[], ascending trunk layers,
+/// default none) with <c>conv.kernel_size</c> (k, odd, default 3): those layers are gated depthwise-convolution blocks instead of attention (LFM3-VL):
+/// <c>conv.in_proj</c> [3·hidden, hidden] of the normed row gives [a | b | c], the gated a·c is convolved over the patch grid with the depthwise k×k
+/// kernel <c>conv.spatial</c> (zero padding, optional: without it the gated row passes as is), times b, through <c>conv.out_proj</c> [hidden, hidden],
+/// then the residual and the MLP as in an attention layer; the convolution reads its neighbours through <see cref="ConvNeighborsInput"/>, so patches keep
+/// merge-window order;</item>
 /// <item><c>attention.window</c> (side of the square attention windows in merged tokens; 0 = none, the default) with <c>attention.full_layers</c>
 /// (int[], ascending layers that attend over the whole image): windowed attention (Qwen2.5-VL). The merged-token grid is cut into windows of
 /// window×window merged tokens (the last row/column of windows is smaller when the grid is not a multiple), patches are ordered window by
@@ -167,6 +174,11 @@ public sealed record VisionParameters
     public const string VitMergerSpansInput = "vit_merger_spans";
     /// <summary>Name of the attention-spans input of the layers after the ViT merger, i32 [P, 2]: first merged row and row count of each row's view.</summary>
     public const string MergedSpansInput = "merged_window_spans";
+    /// <summary>
+    /// Name of the convolution-neighbours input of a tower with convolution layers, i32 [N, k²]: per patch, the rows of the patches under the k×k
+    /// kernel (taps in raster order, centred on the patch), N for a tap outside the patch's view (the zero padding).
+    /// </summary>
+    public const string ConvNeighborsInput = "conv_neighbors";
     /// <summary>Name of the output of the vision-encode graph, f32 [M, <see cref="EmbeddingWidth"/>].</summary>
     public const string EmbeddingsOutput = "embeddings";
     /// <summary>The image placeholder of the Qwen-VL chat templates, the default <see cref="ImageToken"/>.</summary>
@@ -294,6 +306,12 @@ public sealed record VisionParameters
     public float AttentionScale { get; init; }
     /// <summary>Whether every head's query and key are RMS-normed (<c>attention.q_norm</c>, <c>attention.k_norm</c>).</summary>
     public bool QkNorm { get; init; }
+    /// <summary>Key / value heads of grouped-query attention; 0 = <see cref="HeadCount"/>.</summary>
+    public int KvHeadCount { get; init; }
+    /// <summary>Trunk layers that are gated depthwise-convolution blocks instead of attention (ascending; LFM3-VL).</summary>
+    public int[] ConvLayers { get; init; } = [];
+    /// <summary>Side of the depthwise kernel of the convolution layers (odd).</summary>
+    public int ConvKernelSize { get; init; } = 3;
     /// <summary>Whether the values are RMS-normed without a weight.</summary>
     public bool ValueNorm { get; init; }
     /// <summary>Whether a merge unit is averaged (and scaled by √hidden) instead of concatenated.</summary>
@@ -484,6 +502,9 @@ public sealed record VisionParameters
             AxialPositionEmbedding = Get("position_embedding.axial", false),
             AttentionScale = Get("attention.scale", 0f),
             QkNorm = Get("attention.qk_norm", false),
+            KvHeadCount = Get("head_count_kv", 0),
+            ConvLayers = Get("conv_layers", Array.Empty<int>()),
+            ConvKernelSize = Get("conv.kernel_size", 3),
             ValueNorm = Get("attention.v_norm", false),
             MergerPool = Get("merger.pool", false),
             Standardize = Get("standardize", false),
@@ -597,6 +618,17 @@ public sealed record VisionParameters
         if (ValueNorm)
         {
             Set("attention.v_norm", true);
+        }
+
+        if (KvHeadCount > 0)
+        {
+            Set("head_count_kv", KvHeadCount);
+        }
+
+        if (ConvLayers.Length > 0)
+        {
+            Set("conv_layers", ConvLayers);
+            Set("conv.kernel_size", ConvKernelSize);
         }
 
         if (MergerPool)
@@ -748,6 +780,25 @@ public sealed record VisionParameters
             {
                 throw new InvalidDataException("vision: deepstack_layers must be ascending tower layer indices.");
             }
+        }
+
+        if (KvHeadCount < 0 || (KvHeadCount > 0 && HeadCount % KvHeadCount != 0))
+        {
+            throw new InvalidDataException($"vision: head_count {HeadCount} must be a multiple of head_count_kv {KvHeadCount}.");
+        }
+
+        for (int i = 0; i < ConvLayers.Length; i++)
+        {
+            if (ConvLayers[i] < 0 || ConvLayers[i] >= LayerCount || (i > 0 && ConvLayers[i] <= ConvLayers[i - 1]))
+            {
+                throw new InvalidDataException("vision: conv_layers must be ascending tower layer indices.");
+            }
+        }
+
+        if (ConvLayers.Length > 0 && (ConvKernelSize < 1 || ConvKernelSize % 2 == 0 || WindowSize > 0 || TileSize > 0 || ClassToken || VitMergerLayer >= 0 || Sam is not null))
+        {
+            throw new InvalidDataException(
+                $"vision: convolution layers need an odd conv.kernel_size ({ConvKernelSize}) and a plain trunk (no windowed attention, tiles, class token, ViT merger or SAM stage).");
         }
 
         if (NormType is not ("layer" or "rms") || MergerNormType is not (null or "layer" or "rms"))

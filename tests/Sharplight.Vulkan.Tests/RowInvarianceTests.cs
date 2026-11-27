@@ -21,7 +21,7 @@ public sealed class RowInvarianceTests
     {
         foreach (var fmt in new[] { "f32", "f16", "bf16", "q8_0", "q4_k", "q5_k", "q6_k", "f8e4m3_b128", "iq1_s", "iq2_xxs", "iq3_xxs", "iq4_nl", "iq4_xs" })
         {
-            foreach (var (k, n) in new[] { (1024, 4096), (512, 1024), (2048, 48) })
+            foreach (var (k, n) in new[] { (1024, 4096), (512, 1024), (2048, 48), (5120, 1101) })
             {
                 yield return [fmt, k, n];
             }
