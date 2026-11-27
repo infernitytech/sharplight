@@ -24,7 +24,9 @@ namespace Sharplight.Vision.Tests;
 /// layer scales, pixel shuffle and the LayerNorm-GELU projector, tiles then the thumbnail framed by &lt;img&gt; / &lt;/img&gt;; -rms: the 6B ViT's RMS
 /// norms with full-width query / key norms; mk_tiny_siglip_vl.py, GGUF variants only) and the tiny MiniCPM-V 4.6 checkpoints (SigLIP tower with NaViT
 /// position buckets, the window-attention ViT merger and the 2×2 DownsampleMLP on an overview plus slices, the &lt;image&gt; / &lt;slice&gt; prompt with
-/// the image id, Qwen3.5 text model; -4x: without the ViT merger; mk_tiny_minicpmv.py, GGUF variants only).
+/// the image id, Qwen3.5 text model; -4x: without the ViT merger; mk_tiny_minicpmv.py, GGUF variants only). The tiny PaliGemma / PaliGemma 2
+/// checkpoints (SigLIP tower and linear projector, the images first and the whole prompt one bidirectional prefix; mk_tiny_paligemma.py
+/// paligemma-vl / paligemma2-vl, Hugging Face only) have their references from siglip_vl_reference.py with token_type_ids.
 /// </summary>
 public class TinyQwenVlImageTests
 {
@@ -63,6 +65,10 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-cogvlm", true)]
     [InlineData("tiny-random-lfm2-vl", false)]
     [InlineData("tiny-random-lfm2-vl", true)]
+    [InlineData("tiny-random-paligemma-vl", false)]
+    [InlineData("tiny-random-paligemma-vl", true)]
+    [InlineData("tiny-random-paligemma2-vl", false)]
+    [InlineData("tiny-random-paligemma2-vl", true)]
     public void Tiny_qwen_vl_image_prompt_matches_transformers(string name, bool gpu)
     {
         string dir = Path.Combine(Home, "models/hf", name);

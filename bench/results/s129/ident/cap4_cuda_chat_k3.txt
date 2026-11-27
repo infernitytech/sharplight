@@ -1,0 +1,32 @@
+Graph optimization (sharplight-ir/1): decode 2036 -> 2036 nodes, mtp_draft 36 -> 36 nodes, decode_embeddings 2035 -> 2035 nodes [43 ms]
+Loaded Qwen_Qwen3.8 27B (qwen3_5): 866 tensors, 29.04 GB, vocab 248320 [518 ms]
+--- rendered prompt ---
+<|im_start|>system
+Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer.<|im_end|>
+<|im_start|>user
+Write a short poem about the sea.<|im_end|>
+<|im_start|>assistant
+<think>
+
+-----------------------
+Rows per forward pass: 2048 (automatic, 92395 MiB available).
+Compiling 250 / 250, 250 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 28.58 / 28.58 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'decode' for 1 sequences x 4096 tokens, contiguous KV cache in 3967 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 66 groups, 27.05 GiB weights+state
+1 segment(s): [0@0: 2037 nodes]
+Ready (decode)
+Compiling 204 / 204, 204 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 0.45 / 0.45 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'mtp_draft' for 1 sequences, 3 drafts, in 184 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 3 groups, 0.44 GiB weights+state
+1 segment(s): [0@0: 37 nodes]
+Ready (mtp_draft)
+We need to respond to user: "Write a short poem about the sea." Simple. Just produce a short poem. Ensure final only poem maybe.
+</think>
+
+The sea breathes in, the sea breathes out,  
+a silver hush on the shore,  
+where waves write letters to the sand  
+and carry them evermore.
+prompt: 60 tok in 138 ms (435.2 tok/s) | generated: 69 tok, 88.57 tok/s | mtp drafts: 44/75 accepted (59%)

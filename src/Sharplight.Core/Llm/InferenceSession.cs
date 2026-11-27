@@ -452,8 +452,9 @@ public sealed class InferenceSession : IDisposable
     }
 
     /// <summary>
-    /// The pass's rows of the image spans of <paramref name="prompt"/> see the rest of their span within the pass
-    /// (<see cref="InputRole.AttentionLookahead"/>; rows [<paramref name="start"/>, <paramref name="start"/> + <paramref name="T"/>)).
+    /// The pass's rows of the image spans of <paramref name="prompt"/> see the rest of their span within the pass, or, with an explicit
+    /// <see cref="MultimodalPrompt.Lookahead"/>, the rows it gives (clipped to the pass) (<see cref="InputRole.AttentionLookahead"/>; rows
+    /// [<paramref name="start"/>, <paramref name="start"/> + <paramref name="T"/>)).
     /// </summary>
     private void FillLookahead(MultimodalPrompt prompt, int start, int T)
     {
@@ -465,6 +466,12 @@ public sealed class InferenceSession : IDisposable
         int end = start + T;
         for (int row = start; row < end; row++)
         {
+            if (prompt.Lookahead is { } explicitRows)
+            {
+                _lookBuf[row - start] = Math.Clamp(explicitRows[row], 0, end - 1 - row);
+                continue;
+            }
+
             int img = prompt.ImageIndex[row];
             int last = row;
             while (img >= 0 && last + 1 < end && prompt.ImageIndex[last + 1] == img)
@@ -479,8 +486,9 @@ public sealed class InferenceSession : IDisposable
     }
 
     /// <summary>
-    /// Rows of the multimodal pass starting at <paramref name="start"/>: up to the compiled maximum, ending before an image span that would
-    /// not fit whole when the image's rows attend to each other (a span longer than a pass is split, its parts seeing within themselves).
+    /// Rows of the multimodal pass starting at <paramref name="start"/>: up to the compiled maximum, ending before an image span (or a block of
+    /// an explicit <see cref="MultimodalPrompt.Lookahead"/>) that would not fit whole when its rows attend to each other (a span longer than a
+    /// pass is split, its parts seeing within themselves).
     /// </summary>
     private int MultimodalPassRows(MultimodalPrompt prompt, int start)
     {
@@ -490,19 +498,39 @@ public sealed class InferenceSession : IDisposable
             return end - start;
         }
 
+        if (prompt.Lookahead is { } explicitRows)
+        {
+            // The first row of the pass whose block reaches past its end starts the block that does not fit.
+            for (int row = start; row < end; row++)
+            {
+                if (row + explicitRows[row] >= end)
+                {
+                    int first = row;
+                    while (first > start && first - 1 + explicitRows[first - 1] >= row)
+                    {
+                        first--;
+                    }
+
+                    return first > start ? first - start : end - start;
+                }
+            }
+
+            return end - start;
+        }
+
         int img = prompt.ImageIndex[end - 1];
         if (img < 0 || prompt.ImageIndex[end] != img)
         {
             return end - start;
         }
 
-        int first = end - 1;
-        while (first > start && prompt.ImageIndex[first - 1] == img)
+        int firstRow = end - 1;
+        while (firstRow > start && prompt.ImageIndex[firstRow - 1] == img)
         {
-            first--;
+            firstRow--;
         }
 
-        return first > start ? first - start : end - start;
+        return firstRow > start ? firstRow - start : end - start;
     }
 
     /// <summary>

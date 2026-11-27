@@ -1018,13 +1018,32 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// <exception cref="NotSupportedException">The decoder was compiled without the multimodal graph.</exception>
     /// <exception cref="ArgumentException">A run is not a whole number of rows or lies outside the input.</exception>
     /// <summary>
-    /// Lookahead entries of an input's rows (<see cref="InputRole.AttentionLookahead"/>): the rows of each embedding run (one image's rows in
-    /// this input) see the rest of the run; other rows none.
+    /// Lookahead entries of an input's rows (<see cref="InputRole.AttentionLookahead"/>): the input's explicit <see cref="SequenceInput.Lookahead"/>
+    /// (clipped to its last row), else the rows of each embedding run (one image's rows in this input) see the rest of the run; other rows none.
     /// </summary>
+    /// <exception cref="ArgumentException">The explicit lookahead does not have one entry per row.</exception>
     private void PackLookahead(SequenceInput input, int first)
     {
         int n = input.Tokens.Length;
         _lookBuf.AsSpan(first, n).Clear();
+        if (!input.Lookahead.IsEmpty)
+        {
+            var look = input.Lookahead.Span;
+            if (look.Length != n)
+            {
+                throw new ArgumentException($"Input of slot {input.Slot} has {look.Length} lookahead entries for {n} rows.");
+            }
+
+            for (int i = 0; i < n; i++)
+            {
+                int ahead = Math.Clamp(look[i], 0, n - 1 - i);
+                _lookBuf[first + i] = ahead;
+                _anyLookahead |= ahead > 0;
+            }
+
+            return;
+        }
+
         foreach (var run in input.Embeddings ?? [])
         {
             int rows = run.Rows(_embeddingWidth);

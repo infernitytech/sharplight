@@ -8,8 +8,8 @@ namespace Sharplight.Llm.Serving;
 /// <summary>
 /// Image prompts for the <see cref="InferenceEngine"/>: expands the image placeholders of a tokenized prompt into the rows the architecture
 /// defines (<see cref="IMultimodalArchitecture"/>), with each image as <see cref="GenerationRequest.PromptMedia"/> whose rows the engine encodes
-/// with this object's <see cref="VisionEncoder"/> right before the prompt chunk that needs them, and the M-RoPE positions as
-/// <see cref="GenerationRequest.PromptPositions"/>. The engine's decoder must take media rows (<see cref="LlmModel.CreateBatchDecoder"/> with
+/// with this object's <see cref="VisionEncoder"/> right before the prompt chunk that needs them, the M-RoPE positions as
+/// <see cref="GenerationRequest.PromptPositions"/> and an explicit lookahead (PaliGemma's prefix) as <see cref="GenerationRequest.PromptLookahead"/>. The engine's decoder must take media rows (<see cref="LlmModel.CreateBatchDecoder"/> with
 /// media input). <see cref="WithImages"/> is thread-safe (preprocessing and hashing run on the caller's thread); the engine alone calls
 /// <see cref="Encode"/>.
 /// </summary>
@@ -102,6 +102,7 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
             PromptPositions = prompt.Positions,
             NextPosition = prompt.NextPosition,
             PromptMediaWeights = prompt.MediaWeights,
+            PromptLookahead = prompt.Lookahead,
         };
     }
 

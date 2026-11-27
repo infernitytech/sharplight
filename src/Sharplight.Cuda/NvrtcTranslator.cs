@@ -21,7 +21,7 @@ namespace Sharplight.Cuda;
 internal sealed partial class NvrtcTranslator : KernelTranslator
 {
     /// <summary>Version of the options and the PTX post-processing; part of every cache key.</summary>
-    private const string OptionsVersion = "8";
+    private const string OptionsVersion = "9";
 
     /// <summary>The headers NVRTC needs for the half, bfloat16 and 8-bit float types (redistributable, see docs/cuda.md).</summary>
     private static readonly string[] s_headerNames = ["cuda_fp16.h", "cuda_fp16.hpp", "cuda_bf16.h", "cuda_bf16.hpp", "cuda_fp8.h", "cuda_fp8.hpp"];
@@ -156,17 +156,49 @@ internal sealed partial class NvrtcTranslator : KernelTranslator
             return source;
         }
 
+        int threads = BlockThreads(threadsLine);
         foreach (var rule in rules.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = rule.Split(':');
             if (parts.Length == 3 && name.Contains(parts[0], StringComparison.Ordinal) && entryPoint == parts[1])
             {
-                int threads = int.Parse(threadsLine[SlangCompiler.CudaThreadsHeader.Length..].Split(' ')[0], CultureInfo.InvariantCulture);
                 return KernelEntryPattern().Replace(source, m => m.Value.Replace("__global__", $"__global__ __launch_bounds__({threads}, {parts[2]})", StringComparison.Ordinal), 1);
             }
         }
 
-        return source;
+        return WithMaxThreads(source, threads);
+    }
+
+    /// <summary>The threads per block of the block size header line (x * y * z).</summary>
+    private static int BlockThreads(string threadsLine)
+    {
+        int threads = 1;
+        foreach (var size in threadsLine[SlangCompiler.CudaThreadsHeader.Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            threads *= int.Parse(size, CultureInfo.InvariantCulture);
+        }
+
+        return threads;
+    }
+
+    /// <summary>
+    /// Gives the kernel entries of a block of more than 256 threads without launch bounds of their own <c>__launch_bounds__(threads)</c>,
+    /// so ptxas keeps their registers within what that block size allows (65536 / threads per thread; spilling if it must). Without
+    /// the bound ptxas may allocate up to 255 registers, and the driver then refuses the block size the kernel is launched with: the
+    /// fused norm → residual add → norm of a 5376-wide row with a head weight (elementwise.slang, 1024 threads) needed registers for
+    /// only 640 threads on the RTX 4090 (#107). At 256 threads or fewer the bound caps nothing (255 registers fit), so those kernels are
+    /// left as they are.
+    /// </summary>
+    internal static string WithMaxThreads(string source, int threads)
+    {
+        if (threads <= 256)
+        {
+            return source;
+        }
+
+        return KernelEntryPattern().Replace(source, m => m.Value.Contains("__launch_bounds__", StringComparison.Ordinal)
+            ? m.Value
+            : m.Value.Replace("__global__", $"__global__ __launch_bounds__({threads})", StringComparison.Ordinal));
     }
 
     /// <summary>Compute capability from which kernels wait for the previous launch themselves (<c>griddepcontrol</c>, PTX 7.8, sm_90).</summary>

@@ -233,6 +233,11 @@ public sealed record VisionParameters
     /// (Gemma 4 26B-A4B / 31B), see <see cref="ImageAttention"/>.
     /// </summary>
     public const string SlidingBidirectionalImageAttention = "bidirectional_sliding";
+    /// <summary>
+    /// A prefix language model (PaliGemma): the prompt's images go before all of its text rows and every row of the assembled prompt, image or
+    /// text, attends to every other row of the prompt; the rows after it stay causal. See <see cref="ImageAttention"/>.
+    /// </summary>
+    public const string PrefixImageAttention = "prefix";
 
     /// <summary>Number of transformer layers in the tower.</summary>
     public int LayerCount { get; init; }
@@ -356,8 +361,9 @@ public sealed record VisionParameters
     /// <see cref="BidirectionalImageAttention"/>, where every row of an image also sees the image's later rows (each still sees all earlier
     /// context; transformers' Gemma 3 <c>token_type_ids</c> mask, llama.cpp's non-causal image batches), or
     /// <see cref="SlidingBidirectionalImageAttention"/>, the same in the sliding-window layers only (transformers' Gemma 4
-    /// <c>create_masks_for_vision_model</c> with <c>use_bidirectional_attention</c> "vision", llama.cpp's <c>LLAMA_NON_CAUSAL_TYPE_SWA_ONLY</c>).
-    /// The multimodal graph then takes the <see cref="Models.InputRole.AttentionLookahead"/> input.
+    /// <c>create_masks_for_vision_model</c> with <c>use_bidirectional_attention</c> "vision", llama.cpp's <c>LLAMA_NON_CAUSAL_TYPE_SWA_ONLY</c>), or
+    /// <see cref="PrefixImageAttention"/>: the images go first and the whole prompt is one bidirectional block (transformers' PaliGemma
+    /// <c>token_type_ids</c> 0 for image and prompt tokens; <see cref="MultimodalPrompt.Lookahead"/>). The multimodal graph then takes the <see cref="Models.InputRole.AttentionLookahead"/> input.
     /// </summary>
     public string ImageAttention { get; init; } = CausalImageAttention;
     /// <summary>Text of the prompt placeholder that expands to one row per merged image token.</summary>
@@ -760,10 +766,10 @@ public sealed record VisionParameters
             throw new InvalidDataException($"vision: media_weight_rows '{MediaWeightRows}' is not supported ({AllMediaWeightRows}, {AllButLastMediaWeightRows}).");
         }
 
-        if (ImageAttention is not (CausalImageAttention or BidirectionalImageAttention or SlidingBidirectionalImageAttention))
+        if (ImageAttention is not (CausalImageAttention or BidirectionalImageAttention or SlidingBidirectionalImageAttention or PrefixImageAttention))
         {
             throw new InvalidDataException(
-                $"vision: image_attention '{ImageAttention}' is not supported ({CausalImageAttention}, {BidirectionalImageAttention}, {SlidingBidirectionalImageAttention}).");
+                $"vision: image_attention '{ImageAttention}' is not supported ({CausalImageAttention}, {BidirectionalImageAttention}, {SlidingBidirectionalImageAttention}, {PrefixImageAttention}).");
         }
 
         if (NormPlacement is not ("pre" or "post" or "sandwich") || ImageSize < 0)

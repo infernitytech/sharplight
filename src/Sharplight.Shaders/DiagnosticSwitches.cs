@@ -46,8 +46,8 @@ namespace Sharplight.Shaders;
 /// <c>CompileOptions.RowInvariantRows</c> (speculative decoding sets it to the verification rows; 0 turns it off).</item>
 /// <item><c>SHARPLIGHT_MMVQ_BLOCK=0</c>: keep the 32-value block formats (Q8_0 as stored, Q4_0, Q5_0, IQ4_NL, MXFP4, and Q4Z / Q8Z / NVFP4 / NVFP4_GS) on the f32
 /// matvecs instead of the integer-dot matvec.</item>
-/// <item><c>SHARPLIGHT_MMVQ_MAX_ROWS=n</c>: largest activation row count served by the integer-dot matvec (default 8; 16 for
-/// Q8_0 on devices without the f16 tensor-core path).</item>
+/// <item><c>SHARPLIGHT_MMVQ_MAX_ROWS=n</c>: largest activation row count served by the integer-dot matvec (default 8; for
+/// Q8_0 16 on devices without the f16 tensor-core path and 4 where the direct skinny GEMM takes 5-8 rows).</item>
 /// <item><c>SHARPLIGHT_MMVQ_LAYOUT=rows,subgroups</c>: force the integer-dot matvec's weight rows and subgroups per workgroup.</item>
 /// <item><c>SHARPLIGHT_MMQ=0|all|fmt,fmt</c>: weight formats whose prefill matmuls use the int8 tensor-core GEMM (q8_1
 /// activations, <c>mmq.slang</c>) instead of the f16 one: none, every supported format (q8_0, q4_k, q5_k, q6_k, iq4_nl, iq4_xs),
@@ -500,6 +500,12 @@ internal static class DiagnosticSwitches
     /// False keeps head sizes above 128 off the register-softmax <c>fe</c> (<c>SHARPLIGHT_ATTN_FE_WIDE=0</c>): they then take <c>fa</c>.
     /// </summary>
     public static bool AttentionWideRegisterSoftmax { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_WIDE");
+
+    /// <summary>
+    /// False keeps passes whose rows look ahead (bidirectional image rows, CachedAttention <c>lookahead</c>) on the per-(head, query) kernel
+    /// instead of the flash kernels with the per-row key limit (<c>SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0</c>).
+    /// </summary>
+    public static bool AttentionLookaheadFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_LOOKAHEAD_FLASH");
 
     /// <summary>False keeps causal sliding-window attention on <c>fa</c> instead of the causal <c>fe</c> (<c>SHARPLIGHT_ATTN_FE_WINDOW=0</c>).</summary>
     public static bool AttentionCausalFlashWindow { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_WINDOW");
