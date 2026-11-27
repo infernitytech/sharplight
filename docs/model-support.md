@@ -698,8 +698,16 @@ full-width q/k norms, 45 blocks of 3200): embeddings within 7e-4 relative rms of
 (`internvl_reference.py --mmproj --vision-only`, the text model does not fit in float32) — the f16 tower's activations, against 1e-5 for the 300M
 towers; with the Q4_K_M text model 64 greedy tokens identical to llama-mtmd-cli on the single view; on the tiled image the first token is a near-tie
 ("This" 24.38 / "The" 24.27 in the engine, llama.cpp takes "The"), and with that token forced the next 30 are identical before the two engines'
-different 8-bit activations of the quantized text model part on another near-tie. Not checked: InternVL 2.5 releases with InternLM2 text (2B, 26B; ggml-org publishes none, InternLM2 text itself is supported)
-and the 78B; the 38B's BF16 text model (76 GB) does not fit in RAM next to the reference runs on fedora-blackwell. Not done: the Hugging Face import
+different 8-bit activations of the quantized text model part on another near-tie. InternVL 2.5 with InternLM2 text (#147; no published GGUFs,
+converted from OpenGVLab's checkpoints with `tools/convert_internlm2_internvl.py <llama.cpp> <checkpoint> <converter args>`, which works around two
+failures of llama.cpp 9fa7a33's converter on them: llm_config's vocab_size counts the added tokens, and the top-level config has no eos id):
+InternVL2_5-2B (internlm2_5-1_8b-chat, InternViT-300M; f16 text + f16 mmproj) — embeddings within 8e-6 relative rms of transformers on the
+mmproj's weights (`--vision-only` with `internvl_hf_config.py`, which maps the InternLM2 sizes onto a stand-in Qwen2 config: transformers'
+InternVL has no InternLM2 text model) and 64 greedy tokens identical to llama-mtmd-cli on both images; InternVL2_5-26B (internlm2_5-20b-chat,
+InternViT-6B with 45 blocks; Q8_0 text + f16 mmproj) — embeddings 6.6e-4, 64 tokens identical on the single view and 33 on the tiled image, up
+to a near-tie (" a" 27.19 / " sub" 27.02 in the engine). The converted files' template is the plain InternLM2 chat template without
+InternVL's system prompt (both engines use it as is).<<78B>> The 38B's BF16 text model (76 GB) does not fit in RAM next to the other jobs on
+fedora-blackwell (#151). Not done: the Hugging Face import
 of `InternVLForConditionalGeneration` (#137), and chat templates that take text content only (the InternVL GGUFs' Qwen2 template) still need the
 image token in the text (#136).
 

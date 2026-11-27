@@ -10,7 +10,8 @@ namespace Sharplight.Vision.Tests;
 /// InternVL releases beyond InternVL3-1B (<see cref="InternVlVisionTests"/>) on the same moon-landing images (moon-448x448.png: one view,
 /// moon-896x448.png: a 2×1 tile grid plus the thumbnail), each against llama-mtmd-cli (llama.cpp 9fa7a33, CPU, <c>--temp 0 -n 64 --jinja</c>,
 /// prompt "Describe this image."; that commit's tools/mtmd matches a07831a used for InternVL3-1B): the InternVL3.5 small models (Qwen3 text,
-/// InternViT-300M), InternVL 2.5 (Qwen2.5 text) and the 6B-ViT InternVL3-38B (RMS-norm tower with full-width q/k norms). Files go in
+/// InternViT-300M), InternVL 2.5 (Qwen2.5 text; InternLM2 text in the 2B and 26B, converted with convert_internlm2_internvl.py) and the 6B-ViT
+/// InternVL2.5-26B / InternVL3-38B (RMS-norm tower with full-width q/k norms). Files go in
 /// <c>~/models/gguf/internvl/&lt;model&gt;/</c> with the two images in <c>~/models/gguf/internvl/</c> (docs/model-support.md section 7);
 /// each case skips without its files.
 /// </summary>
@@ -41,6 +42,18 @@ public class InternVlReleaseTests
         ["InternVL2_5-4B"] = new("InternVL2_5-4B", "InternVL2_5-4B-f16.gguf", "mmproj-InternVL2_5-4B-f16.gguf",
             "This image is a vintage newspaper clipping from The New York Times, dated July 20, 1969. It reports on the historic event of the first moon landing by astronauts Neil Armstrong and Buzz Aldrin. The headline reads 'MEN WALK ON MOON' and the subheadline states 'AST",
             "This image is a scanned page from The New York Times newspaper, dated July 20, 1969. The headline reads 'MEN WALK ON MOON' and details the historic event of astronauts landing on the moon, collecting rocks, and planting a flag. The page also includes a smaller headline"),
+        // InternLM2 text (internlm2_5-1_8b-chat): no published GGUF, converted from OpenGVLab's checkpoint with llama.cpp 9fa7a33 (f16, see
+        // docs/model-support.md section 7); --vision-only reference (transformers' InternVL has no InternLM2 text model).
+        ["InternVL2_5-2B"] = new("InternVL2_5-2B", "InternVL2_5-2B-f16.gguf", "mmproj-InternVL2_5-2B-f16.gguf",
+            "The image is a newspaper front page from The New York Times. The headline reads 'MEN WALK ON MOON' with a subheading 'ASTROBATANS LAND ON PLAIN; COLLECT ROCKS, PLANT FLAG.' There is a black and white photo in the center showing an astronaut on",
+            "The image is a scanned copy of a newspaper article from The New York Times. The headline reads \"MEN WALK ON MOON\" with a subheading stating \"ASTROAUTS LAND ON PLAIN; COLLECT ROCKS, PLANT FLAG.\" Below the headline, there is a smaller subheading"),
+        // InternViT-6B (45 layers) with InternLM2 text (internlm2_5-20b-chat), converted like the 2B (Q8_0 text, f16 mmproj).
+        ["InternVL2_5-26B"] = new("InternVL2_5-26B", "InternVL2_5-26B-Q8_0.gguf", "mmproj-InternVL2_5-26B-f16.gguf",
+            "This image is a front page of The New York Times from July 21, 1969. The headline reads \"MEN WALK ON MOON\" with a subheadline stating \"Astronauts Land on Plain; Collect Rocks, Plant Flag.\" The article details the historic moon landing by astronauts",
+            // Tiled: the engine follows llama.cpp for 33 tokens, to a near-tie after "with" (the engine's " a" 27.19 vs llama.cpp's " sub" 27.02;
+            // llama.cpp goes on with "subheadings \"ASTRONAUTS LAND ON PLAIN…", the engine with "a subheadline stating \"Astronauts Land on…"):
+            // the Q8_0 text model under the two engines' 8-bit activations.
+            "This image is a front page of The New York Times from July 21, 1969. The headline reads \"MEN WALK ON MOON\" with…"),
         // InternViT-6B (RMS norms, q/k norms) with the Qwen2.5-32B text model; unsloth's Q4_K_M (the 76 GB BF16 text model does not fit in
         // RAM next to the reference runs), so the text side is the same quantized file in both engines. Single view: 64 tokens identical.
         ["InternVL3-38B"] = new("InternVL3-38B", "InternVL3-38B-Instruct-Q4_K_M.gguf", "mmproj-F16.gguf",
