@@ -63,10 +63,18 @@ public sealed class PreprocessedImage
     /// </summary>
     public int[] Layout { get; init; } = [];
 
+    /// <summary>
+    /// Towers with a perceiver resampler only (<see cref="VisionParameters.ResamplerQueries"/>, else empty): for each output row, its learned query
+    /// [R] (<see cref="VisionParameters.ResamplerQueriesInput"/>); every view gives one output row per query, views in order.
+    /// </summary>
+    public int[] ResamplerQueries { get; init; } = [];
+    /// <summary>With <see cref="ResamplerQueries"/> only (else empty): first patch and patch count of each output row's view [R, 2].</summary>
+    public int[] ResamplerSpans { get; init; } = [];
+
     /// <summary>Number of patches (N).</summary>
     public int PatchCount => GridHeight * GridWidth;
     /// <summary>Rows of the tower's trunk (S): the patches plus, with <see cref="TrunkOrder"/>, one class row per view.</summary>
     public int TrunkRowCount => TrunkOrder.Length > 0 ? TrunkOrder.Length : PatchCount;
     /// <summary>Number of embeddings the encoder produces (and language-model positions the image occupies as rows).</summary>
-    public int TokenCount => Layout.Length > 0 ? Layout.Length : MergedHeight * MergedWidth;
+    public int TokenCount => ResamplerQueries.Length > 0 ? ResamplerQueries.Length : Layout.Length > 0 ? Layout.Length : MergedHeight * MergedWidth;
 }

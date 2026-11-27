@@ -24,7 +24,10 @@ namespace Sharplight.Vision.Tests;
 /// layer scales, pixel shuffle and the LayerNorm-GELU projector, tiles then the thumbnail framed by &lt;img&gt; / &lt;/img&gt;; -rms: the 6B ViT's RMS
 /// norms with full-width query / key norms; mk_tiny_siglip_vl.py, GGUF variants only) and the tiny MiniCPM-V 4.6 checkpoints (SigLIP tower with NaViT
 /// position buckets, the window-attention ViT merger and the 2×2 DownsampleMLP on an overview plus slices, the &lt;image&gt; / &lt;slice&gt; prompt with
-/// the image id, Qwen3.5 text model; -4x: without the ViT merger; mk_tiny_minicpmv.py, GGUF variants only). The tiny PaliGemma / PaliGemma 2
+/// the image id, Qwen3.5 text model; -4x: without the ViT merger; mk_tiny_minicpmv.py, GGUF variants only). The tiny perceiver-resampler MiniCPM-V checkpoints (openbmb's remote code:
+/// tiny-random-minicpmv4_5 with the SigLIP tower and a Qwen3 text model, tiny-random-minicpmv2_5 with the Idefics2 tower, row buckets, the 2.5 slice
+/// framing and a Llama 3 text model; mk_tiny_minicpmv_resampler.py, llama.cpp's legacy MiniCPM-V converter, GGUF variants only) have their references
+/// from minicpmv_resampler_reference.py. The tiny PaliGemma / PaliGemma 2
 /// checkpoints (SigLIP tower and linear projector, the images first and the whole prompt one bidirectional prefix; mk_tiny_paligemma.py
 /// paligemma-vl / paligemma2-vl, Hugging Face only) have their references from siglip_vl_reference.py with token_type_ids. The tiny LFM3-VL checkpoint
 /// (gated depthwise-convolution and grouped-query attention layers with q/k norms, the Qwen2-VL merger, the LFM3 hybrid language model;
@@ -119,6 +122,10 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-minicpmv4_6", true)]
     [InlineData("tiny-random-minicpmv4_6-4x", false)]
     [InlineData("tiny-random-minicpmv4_6-4x", true)]
+    [InlineData("tiny-random-minicpmv4_5", false)]
+    [InlineData("tiny-random-minicpmv4_5", true)]
+    [InlineData("tiny-random-minicpmv2_5", false)]
+    [InlineData("tiny-random-minicpmv2_5", true)]
     [InlineData("tiny-random-lfm3-vl", false)]
     [InlineData("tiny-random-lfm3-vl", true)]
     [InlineData("tiny-random-inkling2-small-vl", false)]

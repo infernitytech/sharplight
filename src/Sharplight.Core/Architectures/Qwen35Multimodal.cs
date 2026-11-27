@@ -339,25 +339,33 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
     }
 
     /// <summary>
-    /// The MiniCPM-V 4.6 layout (MiniCPMV4_6Processor with image ids): <c>&lt;image_id&gt;i&lt;/image_id&gt;</c> (the image's ordinal in the prompt),
-    /// <c>&lt;image&gt;</c>, the overview's rows, <c>&lt;/image&gt;</c>, then per slice <c>&lt;slice&gt;</c>, its rows and <c>&lt;/slice&gt;</c>, a newline
-    /// between slice rows. The overview is the first view (its rows: its attention window's patches over the merge unit).
+    /// The MiniCPM-V layout (MiniCPMV4_6Processor / MiniCPMVImageProcessor with image ids): <c>&lt;image_id&gt;i&lt;/image_id&gt;</c> (the image's ordinal in
+    /// the prompt; without <see cref="VisionParameters.ImageId"/> none), <c>&lt;image&gt;</c>, the overview's rows, <c>&lt;/image&gt;</c>, then per slice
+    /// <c>&lt;slice&gt;</c>, its rows and <c>&lt;/slice&gt;</c>, a newline between slice rows. MiniCPM-Llama3-V 2.5 (<see cref="VisionParameters.ImageSliceFrame"/>)
+    /// frames the slices as <c>&lt;slice&gt;</c>, per slice <c>&lt;image&gt;</c> rows <c>&lt;/image&gt;</c> (newlines between slice rows), <c>&lt;/slice&gt;</c>.
+    /// The overview is the first view (its rows: the resampler's queries, else its attention window's patches over the merge unit).
     /// </summary>
     private static void MiniCpmVLayout(VisionParameters vision, MultimodalContext context, PreprocessedImage image, int img, Action<int> text,
         Action<int, int, int> rows)
     {
-        text(context.RequireToken("<image_id>"));
-        foreach (char digit in img.ToString(CultureInfo.InvariantCulture))
+        if (vision.ImageId)
         {
-            text(context.RequireToken(digit.ToString()));
+            text(context.RequireToken("<image_id>"));
+            foreach (char digit in img.ToString(CultureInfo.InvariantCulture))
+            {
+                text(context.RequireToken(digit.ToString()));
+            }
+
+            text(context.RequireToken("</image_id>"));
         }
 
-        text(context.RequireToken("</image_id>"));
         int slices = image.TileColumns * image.TileRows;
-        int overview = slices == 0 ? image.TokenCount : image.WindowSpans[1] / vision.MergeUnit;
-        text(context.RequireToken(vision.ImageBeginToken));
+        int overview = slices == 0 ? image.TokenCount : vision.ResamplerQueries > 0 ? vision.ResamplerQueries : image.WindowSpans[1] / vision.MergeUnit;
+        int imageBegin = context.RequireToken(vision.ImageBeginToken);
+        int imageEnd = context.RequireToken(vision.ImageEndToken);
+        text(imageBegin);
         rows(img, 0, overview);
-        text(context.RequireToken(vision.ImageEndToken));
+        text(imageEnd);
         if (slices == 0)
         {
             return;
@@ -366,7 +374,13 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         int perSlice = (image.TokenCount - overview) / slices;
         int sliceBegin = context.RequireToken("<slice>");
         int sliceEnd = context.RequireToken("</slice>");
+        bool imageFrames = vision.SliceFrame == VisionParameters.ImageSliceFrame;
         int row = overview;
+        if (imageFrames)
+        {
+            text(sliceBegin);
+        }
+
         for (int r = 0; r < image.TileRows; r++)
         {
             if (r > 0)
@@ -376,11 +390,16 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
 
             for (int c = 0; c < image.TileColumns; c++)
             {
-                text(sliceBegin);
+                text(imageFrames ? imageBegin : sliceBegin);
                 rows(img, row, perSlice);
                 row += perSlice;
-                text(sliceEnd);
+                text(imageFrames ? imageEnd : sliceEnd);
             }
+        }
+
+        if (imageFrames)
+        {
+            text(sliceEnd);
         }
     }
 

@@ -39,6 +39,8 @@ namespace Sharplight.Import.Gguf;
 /// <c>llama4</c> (Llama 4 Scout / Maverick: unfold patch
 /// embedding, a class row per tile appended after its patches, pre / post LayerNorms, pairwise 2-D rope, pixel shuffle and the two-layer GELU
 /// adapter before the projector, on Llama4ImageProcessor's tiles with the Llama4Processor prompt) belongs to <c>decoder</c> (the Llama 4 MoE text model).
+/// <c>resampler</c> (the older MiniCPM-V releases: the same SigLIP tower and slicing, then the perceiver resampler; the prompt by
+/// <c>clip.minicpmv_version</c>) belongs to <c>decoder</c> (Llama 3, Qwen2, MiniCPM 4 and Qwen3 text models).
 /// The source is imported with the canonical id of the text architecture so adapters can use it as an auxiliary
 /// source with role <c>mmproj</c>.
 /// </summary>
@@ -69,6 +71,8 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     /// (row 0 of the position table is the class token's), RMS norms when the blocks' norms have no bias (the 6B ViT) and full-width query / key norms
     /// when the file has them. <c>MiniCpmVSlices</c>: MiniCPM-V's llava-uhd slices of <c>clip.vision.image_size</c> (the processor's scale_resolution),
     /// at most <c>clip.vision.max_slice_nums</c> (default 9), and the ViT merger after layer <c>clip.vision.wa_layer_indexes</c>[0] when the merge size is 4.
+    /// <c>Resampler</c>: the perceiver resampler of the older MiniCPM-V releases (<c>resampler.*</c>; queries from <c>resampler.query</c>, width from
+    /// <c>resampler.proj.weight</c>, the prompt by <c>clip.minicpmv_version</c>: 2 = MiniCPM-Llama3-V 2.5, later ones with image ids).
     /// <c>Llama4Tiles</c>: Llama 4's tiles of <c>clip.vision.image_size</c> (at most 16, the processor's max_patches), a class row per view whose position
     /// row is the table's last.
     /// </summary>
@@ -76,7 +80,7 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         string NormType = "layer", bool LearnedPositions = true, IReadOnlyDictionary<string, string>? Names = null, IReadOnlyDictionary<string, object>? Extra = null,
         bool ClassToken = false, bool ExactGelu = false, bool AxialPositions = false, int DefaultMerge = 2, bool FixedSize = false, bool Tiled = false,
         bool Lfm2Tiles = false, int MinTokens = 0, int MaxTokens = 0, bool ProjectorWidth = false, bool InternVlTiles = false, bool MiniCpmVSlices = false,
-        bool Llama4Tiles = false);
+        bool Llama4Tiles = false, bool Resampler = false);
 
     // Processor defaults of the Qwen3-VL family (the file does not store them; same as its Hugging Face preprocessor_config.json).
     private static readonly Dictionary<string, Projector> s_projectors = new(StringComparer.Ordinal)
@@ -293,6 +297,39 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         // (v.vit_merger.*: window attention, then the 2×2 downsample MLP with GELU-tanh) after layer wa_layer_indexes[0], post-norm v.post_ln and the
         // final DownsampleMLP mm.input_norm (LayerNorm over the 2×2 merged row) → mm.up → exact GELU → mm.down. Bicubic resizes (PIL, Pillow 11+'s
         // pass order) of the overview and the slice grid; the text model is Qwen3.5 with plain positions for every row.
+        // The older MiniCPM-V releases (2.5, 2.6, 4.0, 4.5, MiniCPM-o 2.6 / 4.5; projector type "resampler", PROJECTOR_TYPE_MINICPMV): the same
+        // SigLIP / Idefics2 tower with NaViT buckets and its post-norm v.post_ln, then the perceiver resampler (64 or 96 learned queries per view, d_head
+        // 128) on llava-uhd slices of 14-pixel multiples; the text model is a plain decoder (Llama 3, Qwen2, MiniCPM 4, Qwen3).
+        ["resampler"] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultMerge: 1, MiniCpmVSlices: true, Resampler: true,
+            Names: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["v.post_ln.weight"] = "vision.post_norm.weight",
+                ["v.post_ln.bias"] = "vision.post_norm.bias",
+                ["resampler.query"] = "vision.resampler.query",
+                ["resampler.kv.weight"] = "vision.resampler.kv_proj.weight",
+                ["resampler.ln_q.weight"] = "vision.resampler.q_norm.weight",
+                ["resampler.ln_q.bias"] = "vision.resampler.q_norm.bias",
+                ["resampler.ln_kv.weight"] = "vision.resampler.kv_norm.weight",
+                ["resampler.ln_kv.bias"] = "vision.resampler.kv_norm.bias",
+                ["resampler.ln_post.weight"] = "vision.resampler.post_norm.weight",
+                ["resampler.ln_post.bias"] = "vision.resampler.post_norm.bias",
+                ["resampler.attn.q.weight"] = "vision.resampler.attention.q.weight",
+                ["resampler.attn.q.bias"] = "vision.resampler.attention.q.bias",
+                ["resampler.attn.k.weight"] = "vision.resampler.attention.k.weight",
+                ["resampler.attn.k.bias"] = "vision.resampler.attention.k.bias",
+                ["resampler.attn.v.weight"] = "vision.resampler.attention.v.weight",
+                ["resampler.attn.v.bias"] = "vision.resampler.attention.v.bias",
+                ["resampler.attn.out.weight"] = "vision.resampler.attention.o.weight",
+                ["resampler.attn.out.bias"] = "vision.resampler.attention.o.bias",
+                ["resampler.proj.weight"] = "vision.resampler.proj.weight",
+                // The converter's 70×70 sincos table of the keys; the graph computes the per-view embedding itself.
+                ["resampler.pos_embed_k"] = UnusedWeight,
+            },
+            Extra: new Dictionary<string, object>
+            {
+                ["position_embedding.interpolation"] = "bucket", ["tile.layout"] = "minicpmv", ["tile.min_tiles"] = 1, ["resize.pass_order"] = "pillow",
+                ["image_token"] = "<unk>", ["image_begin_token"] = "<image>", ["image_end_token"] = "</image>",
+            }),
         ["minicpmv4_6"] = new("qwen3_5", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultMerge: 4, MiniCpmVSlices: true,
             Names: new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -574,7 +611,16 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         {
             md[a + "tile_size"] = g.Int("vision.image_size");
             md[a + "tile.max_tiles"] = g.Int("vision.max_slice_nums", 9);
-            if ((int)md[a + "spatial_merge_size"] == 4)
+            if (p.Resampler)
+            {
+                md[a + "resampler.queries"] = (int)(g.Tensor("resampler.query") ?? throw new InvalidDataException("clip GGUF: the resampler has no resampler.query.")).Shape[0].Fixed;
+                md[a + "out_hidden_size"] = (int)(g.Tensor("resampler.proj.weight") ?? throw new InvalidDataException("clip GGUF: the resampler has no resampler.proj.weight.")).Shape[0].Fixed;
+                // llama.cpp's default version 2 (MiniCPM-Llama3-V 2.5): no image id, all slices in one <slice> block.
+                bool v25 = (g.Has("minicpmv_version") ? g.Int("minicpmv_version") : 2) == 2;
+                md[a + "tile.image_id"] = !v25;
+                md[a + "tile.slice_frame"] = v25 ? "image" : "slice";
+            }
+            else if ((int)md[a + "spatial_merge_size"] == 4)
             {
                 md[a + "vit_merger.layer"] = g.Raw("vision.wa_layer_indexes") is Array layers && layers.Length > 0 ? Convert.ToInt32(layers.GetValue(0)) : 6;
             }
@@ -603,6 +649,13 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         foreach (var (key, value) in p.Extra ?? new Dictionary<string, object>())
         {
             md[a + key] = value;
+        }
+
+        if (p.Resampler && md[a + "tile.slice_frame"] is "image")
+        {
+            // MiniCPM-Llama3-V 2.5's remote code packs each view into one row of patches, so its Idefics2 tower reads the position grid's first
+            // row (llama.cpp reads 2-D buckets, as the later releases do).
+            md[a + "position_embedding.interpolation"] = "bucket_row";
         }
 
         if (ReferenceEquals(p, s_projectors["gemma4v"]) && (int)md[a + "out_hidden_size"] is not (1536 or 2560))
