@@ -24,6 +24,7 @@ internal sealed partial class DecoderGraphBuilder
     private Func<string, WeightInfo?>? _draft;
     private readonly int[] _taps;                                 // layers whose inputs the decode graphs export (an EAGLE-3 drafter's features)
     private Dictionary<int, Value>? _tapValues;                   // while a trunk graph is built: the tapped layer inputs
+    private bool _scaleMedia;                                      // while the multimodal graph is built: media rows times the embedding scale
     private Value? _mediaMask;                                     // while the multimodal graph is built: the per-row media weight-set mask
     private bool _lookaheadInput;                                 // while the multimodal graph is built: declare the attention lookahead input
     private bool _lookaheadSlidingOnly;                           // ... and only the sliding-window layers take it (Gemma 4)
@@ -246,9 +247,11 @@ internal sealed partial class DecoderGraphBuilder
     /// With <paramref name="mediaLookahead"/>: only the sliding-window layers take the lookahead, the others stay causal
     /// (<see cref="Vision.VisionParameters.SlidingBidirectionalImageAttention"/>, Gemma 4).
     /// </param>
-    public ComputeGraph BuildMultimodal(int deepstackLayers, bool mediaLookahead = false, bool slidingLayersOnly = false)
+    /// <param name="scaleMedia">Whether the media rows are multiplied by the embedding scale too (<see cref="Vision.VisionParameters.TextScaled"/>).</param>
+    public ComputeGraph BuildMultimodal(int deepstackLayers, bool mediaLookahead = false, bool slidingLayersOnly = false, bool scaleMedia = false)
     {
         _lookaheadInput = mediaLookahead;
+        _scaleMedia = scaleMedia;
         _lookaheadSlidingOnly = slidingLayersOnly;
         try
         {
@@ -291,6 +294,12 @@ internal sealed partial class DecoderGraphBuilder
                 var emb = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(T, (long)_hp.NEmbd * (1 + deepstackLayers)));
                 var mask = b.Input("embedding_mask", InputRole.EmbeddingMask, DataType.F32, new Shape(T, 1));
                 var media = deepstackLayers == 0 ? emb : b.Slice(emb, 1, 0, _hp.NEmbd);
+                if (_scaleMedia && _hp.EmbeddingScale != 1f)
+                {
+                    // llama.cpp's MiniCPM-V surgery divides the projector by the text model's embedding scale, as llama.cpp scales image rows too.
+                    media = b.Scale(media, _hp.EmbeddingScale);
+                }
+
                 // audio.additive (Voxtral Realtime): the rows are added to the token embeddings instead of replacing them.
                 x = _src.Arch("audio.additive", false) ? b.Add(x, b.Mul(media, mask), "inp_mixed") : b.Add(b.Mul(x, b.Scale(mask, -1f, 1f)), b.Mul(media, mask), "inp_mixed");
                 deepstack = deepstackLayers == 0 ? null : b.Slice(emb, 1, _hp.NEmbd, (long)_hp.NEmbd * deepstackLayers);

@@ -616,9 +616,17 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 md[a + "resampler.queries"] = (int)(g.Tensor("resampler.query") ?? throw new InvalidDataException("clip GGUF: the resampler has no resampler.query.")).Shape[0].Fixed;
                 md[a + "out_hidden_size"] = (int)(g.Tensor("resampler.proj.weight") ?? throw new InvalidDataException("clip GGUF: the resampler has no resampler.proj.weight.")).Shape[0].Fixed;
                 // llama.cpp's default version 2 (MiniCPM-Llama3-V 2.5): no image id, all slices in one <slice> block.
-                bool v25 = (g.Has("minicpmv_version") ? g.Int("minicpmv_version") : 2) == 2;
+                int version = g.Has("minicpmv_version") ? g.Int("minicpmv_version") : 2;
+                if (version < 2)
+                {
+                    throw new NotSupportedException($"clip GGUF: MiniCPM-V version {version} (MiniCPM-V 2.0) is not supported; the resampler covers MiniCPM-Llama3-V 2.5 and later.");
+                }
+
+                bool v25 = version == 2;
                 md[a + "tile.image_id"] = !v25;
                 md[a + "tile.slice_frame"] = v25 ? "image" : "slice";
+                // minicpmv-surgery.py divides resampler.proj by the text model's scale_emb (MiniCPM-V 4.0), as llama.cpp scales image rows too.
+                md[a + "embeddings.text_scaled"] = true;
             }
             else if ((int)md[a + "spatial_merge_size"] == 4)
             {

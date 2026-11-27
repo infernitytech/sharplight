@@ -430,6 +430,11 @@ public sealed record VisionParameters
     /// all slices in one <c>&lt;slice&gt;</c> … <c>&lt;/slice&gt;</c> block and frames each by the image begin / end tokens.
     /// </summary>
     public string SliceFrame { get; init; } = "slice";
+    /// <summary>
+    /// <c>embeddings.text_scaled</c>: the embeddings are divided by the language model's embedding scale (llama.cpp's MiniCPM-V surgery, as llama.cpp
+    /// scales image rows with the token embeddings), so the language model multiplies its media rows by that scale too.
+    /// </summary>
+    public bool TextScaled { get; init; }
     /// <summary>Tower layers whose outputs feed DeepStack mergers (ascending); empty for none.</summary>
     public int[] DeepstackLayers { get; init; } = [];
     /// <summary>Activation of the patch merger MLP: "gelu", "gelu_tanh" or "silu".</summary>
@@ -637,6 +642,7 @@ public sealed record VisionParameters
             ResamplerHeads = Get("resampler.head_count", 0),
             ImageId = Get("tile.image_id", true),
             SliceFrame = Get("tile.slice_frame", "slice"),
+            TextScaled = Get("embeddings.text_scaled", false),
             ImageMean = Get("image_mean", new[] { 0.5f, 0.5f, 0.5f }),
             ImageStd = Get("image_std", new[] { 0.5f, 0.5f, 0.5f }),
             MinPixels = Get("min_pixels", 0L),
@@ -881,6 +887,11 @@ public sealed record VisionParameters
         {
             Set("resampler.queries", ResamplerQueries);
             Set("resampler.head_count", ResamplerHeads);
+        }
+
+        if (TextScaled)
+        {
+            Set("embeddings.text_scaled", true);
         }
 
         Set("image_mean", ImageMean);

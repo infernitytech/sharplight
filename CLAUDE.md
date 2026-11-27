@@ -144,6 +144,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   computes the resized side in a float32 tensor when the canvas is smaller than the image (one pixel less at times; `Llama4Canvas` mirrors it).
   Real towers whose text model is too big are tested tower-only (`Llama4VisionTests`: `GgufImporter.Open(mmproj)` → `VisionTowerGraph.Build`
   → `VisionEncoder.Create`) against `llama4_reference.py` on the mmproj's weights.
+  MiniCPM-V perceiver resampler (`resampler`, #141; 2.5 / 2.6 / 4.0 / 4.5, `MiniCpmVResamplerTests`): the engine follows the HF processor
+  (`<image_id>i</image_id>` for minicpmv_version ≥ 3, which llama.cpp omits; 2.5's Idefics2 tower reads packed views as one patch row:
+  `bucket_row`, llama.cpp uses 2-D buckets), so compare end to end with `mtmd_greedy.c` (raw prompt text with the image id before `<__media__>`),
+  not llama-mtmd-cli. MiniCPM-V 4.0's image rows are scaled by the text embedding scale (`embeddings.text_scaled`). openbmb's remote code runs in
+  `~/venvs/minicpmv` on fedora-blackwell (torch 2.6 CPU, transformers 4.51), sandboxed (`env -i … HF_HUB_OFFLINE=1`); MiniCPM-V-2_6 is gated, the
+  MiniCPM-o-2_6 code has the same processor and tower (but other token ids: compare placeholder text, not ids).
 - Sharplight.Video.Tests (BundledFfmpegTests) fails, by design, without the bundled FFmpeg libraries in
   `native/ffmpeg/out/<rid>/` (gitignored, so needed once per checkout). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`
