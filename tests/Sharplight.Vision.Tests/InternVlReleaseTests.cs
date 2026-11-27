@@ -58,8 +58,8 @@ public class InternVlReleaseTests
             // llama.cpp goes on with "subheadings \"ASTRONAUTS LAND ON PLAIN…", the engine with "a subheadline stating \"Astronauts Land on…"):
             // the Q8_0 text model under the two engines' 8-bit activations.
             "This image is a front page of The New York Times from July 21, 1969. The headline reads \"MEN WALK ON MOON\" with…"),
-        // InternViT-6B (RMS norms, q/k norms) with the Qwen2.5-32B text model; unsloth's Q4_K_M (the 76 GB BF16 text model does not fit in
-        // RAM next to the reference runs), so the text side is the same quantized file in both engines. Single view: 64 tokens identical.
+        // InternViT-6B (RMS norms, q/k norms) with the Qwen2.5-32B text model; unsloth's Q4_K_M, so the text side is the same quantized file in
+        // both engines (the BF16 text model is the next row). Single view: 64 tokens identical.
         ["InternVL3-38B"] = new("InternVL3-38B", "InternVL3-38B-Instruct-Q4_K_M.gguf", "mmproj-F16.gguf",
             "The image is a front page of The New York Times newspaper dated July 21, 1969. The headline reads \"MEN WALK ON MOON\" with a subheadline stating \"Astronauts Land on Plain; Collect Rocks, Plant Flag.\" The page includes a photograph of the lunar",
             " image is a front page of The New York Times newspaper dated Monday, July 21, 1969. The headline reads 'MEN WALK ON MOON' in large, bold letters. Below the …",
@@ -68,6 +68,13 @@ public class InternVlReleaseTests
             // subheadings that say 'ASTRONAUTS LAND ON PL" against the engine's "Below the headline, there is a subheading that states": the
             // Q4_K_M text model under the two engines' different 8-bit activations (no float32 reference for the 32B text model here).
             TiledForced: "The"),
+        // The same release with unsloth's BF16 text model (65 GB in two split files, BF16/ next to the Q4_K_M; #151): 64 tokens identical on
+        // both images, and with these weights both engines take "This" on the tiled image where the Q4_K_M has a near-tie. Mapped like the
+        // 78B; llama-mtmd-cli ran with --no-repack.
+        ["InternVL3-38B-BF16"] = new("InternVL3-38B", "BF16/InternVL3-38B-Instruct-BF16-00001-of-00002.gguf", "mmproj-F16.gguf",
+            "The image is a front page of The New York Times newspaper dated July 21, 1969. The headline reads \"MEN WALK ON MOON\" in large, bold letters. Below the headline, it states \"ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS, PL",
+            "This image is a front page of The New York Times from Monday, July 21, 1969. The headline reads 'MEN WALK ON MOON' with a subheadline 'ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS, PLANT FLAG.' The page includes a",
+            Mapped: true),
         // InternViT-6B with the Qwen2.5-72B text model; unsloth's Q4_K_M (45 GB) + F16 mmproj, like the 38B: 64 tokens identical on both images. llama-mtmd-cli ran with
         // --no-repack (its CPU repack copies the Q4_K weights into anonymous memory, which does not fit next to the other jobs).
         ["InternVL3-78B"] = new("InternVL3-78B", "InternVL3-78B-Instruct-Q4_K_M.gguf", "mmproj-F16.gguf",

@@ -10,6 +10,29 @@ public sealed record ChatMessage(
     string? Name = null,
     string? ToolCallId = null)
 {
+    /// <summary>
+    /// The message with its <see cref="Parts"/> joined into <see cref="Content"/>: text parts as they are, every other part (image) as
+    /// <paramref name="mediaToken"/>, in order (for templates that take string content only, <see cref="ChatTemplate.TakesImageParts"/>).
+    /// A message without parts is returned as is.
+    /// </summary>
+    /// <param name="mediaToken">The model's image placeholder (<c>VisionParameters.ImageToken</c>).</param>
+    public ChatMessage FlattenParts(string mediaToken)
+    {
+        ArgumentNullException.ThrowIfNull(mediaToken);
+        if (Parts is null)
+        {
+            return this;
+        }
+
+        var sb = new System.Text.StringBuilder();
+        foreach (var p in Parts)
+        {
+            sb.Append(p.Type == "text" ? p.Text : mediaToken);
+        }
+
+        return this with { Content = sb.ToString(), Parts = null };
+    }
+
     internal JinjaDict ToValue()
     {
         var d = new JinjaDict { ["role"] = Role };

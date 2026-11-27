@@ -76,6 +76,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   logits from `tools/llamacpp_greedy.c` (built against HEAD's `libllama`; usage in the file); fedora-ws has a HEAD build in
   `~/scratch/llama.cpp-up` too (cmake from `uv tool install cmake`). llama.cpp's CPU `top_k` breaks exact score ties in no defined order:
   give tiny indexers enough heads that pools do not score exactly 0.
+  Real-checkpoint greedy comparisons (#126): `sharplight <model> --chat -p ... --trace out.json` writes prompt ids, ids and per-step
+  runner-up gaps plus the rendered prompt text (`text`), which `llamacpp_greedy <gguf> @prompt.txt N` reads back (env `LLAMA_GREEDY_CTX`,
+  `LLAMA_GREEDY_NGL` for a GPU build, `LLAMA_GREEDY_THREADS`, `LLAMA_GREEDY_REPACK=0` keeps big GGUFs mapped on the CPU); fedora-blackwell
+  has HEAD in `~/scratch/llama.cpp-up/build` (CPU) and `build-vk` (Vulkan) and AtomicChat's Hy4-flash IQ2 GGUF in `~/models/gguf/Hy4-flash-AD/`.
   Cuts of huge MoE releases (#85, Inkling-2-Small): `tools/truncate-hf-remote.py --select-layers 0-5,42-47 --layer-index REGEX=OFFSET` and
   `tools/truncate-gguf-remote.py --select-layers ... --experts E` keep chosen layers renumbered (so one cut covers every expert format of the
   release) and the first E experts. A quantized GGUF moves log-probabilities by more than the engine's error; compare it with transformers in
@@ -107,11 +111,14 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   InternVL (`internvl`, #100): tiled towers with a class token run the trunk on S = patches + one class row per view (`trunk_order` /
   `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first). For
   real-model references use the GGUF files' own weights (`internvl_reference.py --gguf --mmproj`): ggml-org's files differ from the -hf release by
-  f16 rounding, which InternViT amplifies to ~10 % in the embeddings. Text-only chat templates need the image token in the text (#136).
+  f16 rounding, which InternViT amplifies to ~10 % in the embeddings. Chat templates that don't render image parts (string-only chatml, as in the InternVL3 / MiMo-VL GGUFs; probed by
+  `ChatTemplate.TakesImageParts`) get the parts flattened into text with the tower's `ImageToken` by `ModelService` (#136).
   Releases (#138): `InternVlReleaseTests` in `~/models/gguf/internvl/<model>/`; InternVL 2.5 has no -hf repo, so `internvl_hf_config.py` writes the
   config dir from the GGUFs; 6B-ViT releases get `--vision-only` references (the tower in float32 needs ~35 GB RAM, the text model doesn't fit).
   InternLM2-text InternVL 2.5 (2B / 26B, #147): llama.cpp's converter fails on OpenGVLab's checkpoints, use
   `convert_internlm2_internvl.py`; big GGUFs on the CPU need llama-mtmd-cli `--no-repack` (repacking copies Q4_K weights into anonymous memory).
+  Text models larger than MemAvailable (InternVL3-78B Q4_K_M, InternVL3-38B BF16 split files in `InternVL3-38B/BF16/`, #151) use a `Mapped`
+  row; with ~40 GB available both engines stream the 65 GB BF16 weights from disk (~25 min per image in llama.cpp, ~15 in the engine).
   MiniCPM-V 4.6 (`minicpmv4_6`, #101): the ViT merger after one trunk layer halves the grid (symbol `P`, inputs `vit_merger_spans` /
   `merged_window_spans`; patches nested by 4×4 then 2×2 window); NaViT position buckets (`position_embedding.interpolation` `bucket`); llava-uhd
   slices, overview first. References: transformers' AutoProcessor takes the torchvision image processor once torchvision is installed (its resize
