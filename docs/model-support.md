@@ -495,8 +495,8 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 | `zaya1` | Zyphra ZAYA1-8B | CCA attention (grouped q/k conv with state, delayed value head), MLP router with EDA state and skip expert, residual scales | **missing** (#82) | CCA mixer, router | zaya1 | - |
 | `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real checkpoint is #126) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf |
 | `raon1` | KRAFTON Raon-1-mini / nano | RDA, gated NoPE MLA, manifold hyper-connections, PLE | **missing** (#84) | RDA mixer, Helmert mHC | raon1_mini, raon1_nano (remote code) | - |
-| `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **partial** (#85) | mapping, per-expert output scales | inkling2 | - |
-| `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25) | - | inkling2_loop | hf/tiny-random-inkling2 |
+| `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26) | - (vision tower #129) | inkling2 | hf/tiny-random-inkling2-small |
+| `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85) | - (vision tower #129) | inkling2_loop | hf/tiny-random-inkling2 |
 | `kokoro`, `zonos3`, `tiny-voca` | Kokoro (GGUF), ZONOS3-Mini, tiny-voca | TTS front ends of llama-mtmd | out of scope here (#16; Kokoro runs through `Sharplight.Import.Kokoro`) | - | - | - |
 | `moshi` | Kyutai hibiki / Moshi | full-duplex speech LM | out of scope here (#21) | - | - | - |
 
@@ -801,6 +801,7 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | tiny Gemma 3 / Idefics3 vision-language (`hf/tiny-random-gemma3-vl`, `hf/tiny-random-idefics3` and their `gguf/` + `gguf/mmproj-*` files, #86) | `mk_tiny_siglip_vl.py <gemma3\|idefics3> <tokenizer dir> <out>` (tokenizer dirs: the json/model/txt files of `unsloth/gemma-3-4b-it` and `HuggingFaceTB/SmolVLM-256M-Instruct`), `siglip_vl_reference.py` and `siglip_vl_preprocess_reference.py` for the references (artifact `models/tiny-siglip-vl-assets-issue-98.tar.gz` holds all of these files, the Gemma 3 reference with `token_type_ids`); GGUF with llama.cpp HEAD: `convert_hf_to_gguf.py --outtype f32` (Gemma 3; Idefics3 on the Llama checkpoint `extract_idefics3_text.py` writes, since the converter only writes Idefics3's mmproj) and `convert_tiny_mmproj.py` for the mmproj |
 | tiny LFM2-VL (`hf/tiny-random-lfm2-vl`, `gguf/tiny-random-lfm2-vl-f32.gguf`, `gguf/mmproj-tiny-random-lfm2-vl-f32.gguf`, #99) and the LFM2-VL-450M preprocessing reference | `mk_tiny_siglip_vl.py lfm2_vl <tokenizer dir> <out>` (the json/jinja files of `LiquidAI/LFM2-VL-450M`), `siglip_vl_reference.py` (needs torchvision); the text GGUF from the Lfm2ForCausalLM checkpoint `extract_idefics3_text.py` writes, the mmproj with `convert_tiny_mmproj.py`. Preprocessing: `siglip_vl_preprocess_reference.py hf/LFM2-VL-450M` (the Hub checkpoint) and `convert_hf_to_gguf.py hf/LFM2-VL-450M --mmproj --outtype f16 --outfile gguf/LFM2-VL-450M/mmproj-LFM2-VL-450M-F16-head.gguf` next to `LiquidAI/LFM2-VL-450M-GGUF`'s files in `gguf/LFM2-VL-450M` |
 | `gguf/tiny-random-*-f32.gguf` of llama.cpp-only families | `mk_tiny_gguf.py <falcon GGUF> <out dir>`; the Falcon GGUF supplies the tokenizer and **must carry the `falcon` pre-tokenizer** (otherwise every prompt tokenizes differently and the llama.cpp ids change) |
+| Inkling-2-Small cuts (`hf/Inkling-2-Small-L12-E16`, `gguf/Inkling-2-Small-GGUF/Inkling-2-Small-Q8_0-L12-E16.gguf`, #85) | `tools/truncate-hf-remote.py` / `tools/truncate-gguf-remote.py` with the arguments in the `LogprobReferenceTests` comments (about 11 and 8 GB); references `tools/inkling2-reference.py` (safetensors) and `tools/inkling2-gguf-to-hf.py` + `tools/hf-logprob-reference.py` (GGUF) |
 | GGUF references | `tools/model-assets/llamacpp_ids.py <runtime dir> <gguf> <prompt> <n>` (llama-server, CPU, greedy, `return_tokens`) |
 | `sd/`, `whisper.cpp/`, `audio/jfk.wav` | `ggerganov/whisper.cpp` (`ggml-*.bin`), `stable-diffusion-v1-5/stable-diffusion-v1-5` (diffusers files, `v1-5-pruned-emaonly.safetensors`), `second-state/stable-diffusion-v1-5-GGUF`, whisper.cpp `samples/jfk.wav`; the tiny SD pipeline is `tools/make-tiny-diffusion-models.py` (wip/diffusers) |
 | `onnx/` | `bench/onnx/download_models.py`; the conformance data with `tools/gen-onnx-node-tests.py`, `gen-onnx-ml-tests.py`, `gen-onnx-contrib-tests.py` in a venv with onnx 1.23.2 and onnxruntime 1.31 |
@@ -927,7 +928,8 @@ Open, with estimates:
    - Four of its nine GGUFs (BF16, UD-Q3_K_XL, UD-Q4_K_XL, UD-Q8_K_XL) carry NVFP4 tensors with per-tensor scales, so they also need item 1.
    - Done for Inkling 2 Mini (`inkling2_loop`, bring-up round 3, section 25): the blocks run as the canonical `block_residual_decoder`; the
      per-token taps came out of existing ops (a causal convolution with one-hot kernels gives the window), the per-token sinks are a new
-     form of CachedAttention's sinks. Inkling-2-Small (`inkling2`, no loop) still needs its mapping and the per-expert output scales.
+     form of CachedAttention's sinks. Inkling-2-Small (`inkling2`, no loop): HF and GGUF since #85 (section 26), the unsloth GGUFs' NVFP4
+     experts with per-expert `.scale` multipliers included.
 4. **ggml type ids 64–66 and 144–149.** Decoded since bring-up round 11.
    - 64 / 65 / 66 (unsloth's IQ1_XS / IQ1_XXS / IQ1_XXXS, Kimi-K3 UD-TQ2_0 / UD-TQ1_0 / UD-Q1_0) store IQ1_S blocks without some of their fields; they are widened to IQ1_S blocks as they are read (`GgufNarrowIq1Source`), bit-exact against the fork's `dequantize_row`. All nine Kimi-K3 GGUFs now pass the check and import.
    - 144–149 (agentionai's TQ2_T, TQK6, TQK7, TQP5, TQP6, TQP7) are the trellis types `trellis_v{4,2}k{5..8}_g128`, decoded by the managed decoder, the CPU dequantization and the Vulkan `load8` paths, bit-exact against a transcription of the fork's reference decoder. Every Gyro trellis tensor is a Hadamard-rotated expert, so the files import through the rotation unfolding, which dequantizes those experts to F16 at load: correct, but over 200 GB for any of them. Running them in their own size needs the rotation applied to the activations instead (x·H before the expert matmuls, a fast Walsh–Hadamard op on CPU and Vulkan) and the trellis types kept as matmul weights: about 2–3 days. Nothing was run on a real file (30–58 GB).
@@ -973,7 +975,7 @@ Per-repository table (check and import columns count files by outcome; greedy on
 | unsloth/Muse-Glimmer-30B-GGUF | BF16, Q8_0, UD-IQ2_M, UD-IQ2_XS, UD-IQ2_XXS, UD-IQ3_M, UD-IQ3_XXS, UD-Q2_K_XL, UD-Q3_K_XL, ... (16 files) | 15 supported, 1 draft | 15 ok, 1 draft | dflash-kquant: drafter of UD-Q4_K_XL, greedy identical to llama.cpp with speculation, 58.5 % accepted (llama.cpp 66.1 %) |
 | unsloth/North-Mini-Code-1.0-GGUF | BF16, MXFP4_MOE, Q8_0, UD-IQ1_M, UD-IQ2_M, UD-IQ2_XXS, UD-IQ3_S, UD-IQ3_XXS, UD-IQ4_NL, ... (22 files) | 22 supported | 22 ok |  |
 | unsloth/Inkling-Small-GGUF | BF16, MXFP4_MOE, Q8_0, UD-IQ1_M, UD-IQ1_S, UD-IQ2_M, UD-IQ2_XXS, UD-IQ3_S, UD-IQ3_XXS, ... (23 files) | 23 supported | 23 ok | none under 20 GB (smallest 75 GB) |
-| unsloth/Inkling-2-Small-GGUF | BF16, UD-IQ1_M, UD-IQ1_S, UD-IQ2_XXS, UD-IQ3_XXS, UD-Q2_K_XL, UD-Q3_K_XL, UD-Q4_K_XL, UD-Q8_K_XL | 9 arch unsupported (inkling2) | 9 arch unsupported |  |
+| unsloth/Inkling-2-Small-GGUF | BF16, UD-IQ1_M, UD-IQ1_S, UD-IQ2_XXS, UD-IQ3_XXS, UD-Q2_K_XL, UD-Q3_K_XL, UD-Q4_K_XL, UD-Q8_K_XL | 9 arch unsupported (inkling2) | 9 arch unsupported | mapped since #85 (section 26; unsloth's key names) |
 | unsloth/Mistral-Large-4-1T-A52B-GGUF | UD-IQ1_S | supported | ok |  |
 | unsloth/Muse-Spark-Open-816B-A42B-GGUF | UD-IQ1_S | supported | ok |  |
 | unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF | BF16, IQ2_XXS, UD-IQ1_M, UD-IQ1_S, UD-IQ2_M, UD-IQ2_XXS, UD-IQ3_XXS, UD-Q2_K_XL, ... (14 files) | 13 supported, 1 draft | 13 ok, 1 draft | IQ2_XXS (NVFP4 `ssm_in` / `ssm_out` with scales) imports since the HF quantization round; dflash-NVFP4: draft model with a LiLiCorr head (not supported) |
@@ -1080,7 +1082,7 @@ Per-repository table (check and import columns count files by outcome; greedy on
 | nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16 | safetensors | model_type unsupported | model_type unsupported |  |
 | tencent/Hy4-preview | safetensors | supported | ok |  |
 | thinkingmachines/Inkling | safetensors | supported | ok |  |
-| thinkingmachines/Inkling-2-Small | safetensors | model_type unsupported (inkling2) | model_type unsupported |  |
+| thinkingmachines/Inkling-2-Small | safetensors | model_type unsupported (inkling2) | model_type unsupported | supported since #85 (section 26) |
 | LiquidAI/LFM3-1.7B | safetensors | supported (round 11) | ok | bf16 vs transformers: 16 greedy ids identical, CPU and Vulkan |
 | LiquidAI/d1-2B | safetensors | model_type unsupported | model_type unsupported |  |
 | baidu/ERNIE-5.5-Flash-Base | safetensors | model_type unsupported | model_type unsupported |  |
@@ -3615,8 +3617,9 @@ prefix (`language_model.*` next to `audio_tower.*`, `vision_tower.*`, `embed_aud
 **Parakeet Ultra.** A post-trained parakeet-tdt-0.6b-v3 whose `vad_head.*` (a voice-activity head for moondream's own runtime) is not
 used for transcription and is skipped.
 
-Not done this round: Inkling-2-Small (`inkling2`: the mapping, per-expert output scales and a cut of the 390 GB release, about 1 day), the
-Inkling 2 GGUFs (the unsloth repository moved its files to `Old_Support/` during the round), parakeet-redux's int8 convolutions, Granite
+Not done this round: Inkling-2-Small (`inkling2`: the mapping, per-expert output scales and a cut of the 390 GB release, about 1 day; done in
+#85, section 26), the Inkling 2 GGUFs (the unsloth repository moved its files to `Old_Support/` during the round; the `inkling2_loop` GGUF
+mapping came with #85), parakeet-redux's int8 convolutions, Granite
 Speech TurboCTC, Nemotron 3.5 Rerank, LTX-2.5, Kandinsky Image SR, Kolibri 1.1, Sarvam 105B (transformers 5.24 now has `sarvam_mla`), ERNIE
 5.5 Flash Preview (no modeling code).
 
@@ -3629,8 +3632,8 @@ References for this round come from a CPU build of that HEAD (`cmake -B build -D
 | Arch | Upstream commit | Status | Issue |
 |---|---|---|---|
 | domynedge | 55d323507 (2026-11-20) | supported, verified on Domyn-Edge-Teacher-IF | #22 |
-| inkling2_loop | 29b52d398 (2026-11-20) | supported since section 25 | - |
-| inkling2 | 5c008e000 (2026-11-15) | partial: mapping and per-expert output scales | #85 |
+| inkling2_loop | 29b52d398 (2026-11-20) | supported since section 25 (GGUF since #85) | #85 |
+| inkling2 | 5c008e000 (2026-11-15) | supported, verified on a cut of Inkling-2-Small (HF and the unsloth Q8_0 GGUF) | #85 |
 | hy_v4_flash | c94333133 (2026-11-25) | supported (tiny checkpoints; real checkpoint #126) | #83 |
 | zaya1 | 98d67c8d5 (2026-11-18) | supported, verified on ZAYA1-8B | #82 |
 | raon1 | 5a09582d8 (2026-11-25) | missing | #84 |
@@ -3711,7 +3714,39 @@ against numpy). The MTP block, the dfly draft layers and the vision tower are no
   llama.cpp's `std::partial_sort` top-k broke those ties in no defined order (0.11 logit gaps with identical ids), hence the 8 heads.
 - Not run: the real checkpoint (about 220B parameters; the smallest community GGUFs are about 85 GB, IQ2) — #126.
 
-Not done this round: the architectures of the table above other than Domyn Edge, ZAYA1 and Hunyuan v4 Flash (issues listed), the `domyn-small` pre-tokenizer (escaped
+**Inkling-2-Small** (`inkling2`, thinkingmachines/Inkling-2-Small, #85; transformers 5.24 `Inkling2ForConditionalGeneration`): 48 layers
+(hidden 4608, 48 query and 8 key/value heads of 128, a full-attention layer every sixth), 384 experts of 2304 (top 8), the Inkling 2 Mini
+blocks of section 25 without the loop. The HF side is `Inkling2HfMapping` with the model types `inkling2` / `inkling2_text` (the adapter runs
+one pass when the config has no `loop_config`); the GGUF side is the new `Inkling2GgufMapping` for both `inkling2` and `inkling2_loop` (the
+loop's message queries arrive per layer as `loop_msg_query` [4, H], which `BlockResidualDecoderAdapter` now also reads as
+`layers.i.message_queries.weight`; the tap projections `attn_{k,v}_conv_proj` are stored like the checkpoint's and get the same reorder). The
+"per-expert output scales" are the unsloth GGUFs' `ffn_{gate_up,down}_exps.scale` [E] next to the release's NVFP4 experts kept as NVFP4; they
+become `NVFP4_GS` weights (`GgufNvfp4Scales`), so `MoeBlock` needed nothing new. The unsloth/Inkling-2-Small-GGUF files come from unsloth's
+own converter: the same tensors as llama.cpp HEAD's, but other hyper-parameter names (`d_rel`, `qk_clip_threshold`, `rel_clip_threshold`,
+`mlp_gate_softcap`, `mlp_up_softcap`, `log_scaling_n_floor`, `unpadded_vocab_size`, `shortconv_kernel`), which HEAD does not read and the
+mapping takes as fallbacks; their `log_scaling_n_floor` is 128000 where the release's config.json says 8192 (Sharplight follows the file;
+the two only differ past position 8192). Every layout-sensitive tensor of the Q8_0 file (tap projections, flipped static kernels, the
+transposed relative bias, the de-interleaved gate/up rows, NVFP4 codes times `.scale`) was checked against the release's tensors.
+
+- Tiny checkpoint (`tests/Sharplight.Families.Tests/tools/mk_tiny_inkling2.py <dir> 3 small`: the tiny Mini's 8 layers without the loop,
+  seed 3, smallest greedy margin 0.054): 24 greedy ids identical to transformers 5.24.1 and to llama.cpp HEAD a07831a on the converted f32
+  GGUF (`tools/convert_tiny_gguf.py`, `tools/llamacpp_greedy.c`; prompt logits within 0.005), on CPU, Vulkan and CUDA, HF and GGUF; batched
+  decoding equals single-sequence decoding (`InklingFamilyServingTests`). The tiny Mini's GGUF (`inkling2_loop`) gives transformers' 24 ids
+  too; llama.cpp HEAD's `inkling2_loop` itself does not on that checkpoint (other ids from step 5, prompt logits 2.7 off, with f16 or f32
+  KV caches), while its `inkling2` agrees, so the difference is in its loop path; not investigated further.
+- thinkingmachines/Inkling-2-Small (885d78b, 390 GB) cut to 12 layers, layers 0-5 (NVFP4 experts) and 42-47 (MXFP8 experts) renumbered as two
+  attention-residual blocks, and 16 of 384 experts (`tools/truncate-hf-remote.py` with the new `--select-layers` / `--layer-index`; command in
+  `LogprobReferenceTests`): top-5 next-token log-probabilities within 0.003 of transformers' float32 reference (`tools/inkling2-reference.py`:
+  the experts dequantized by transformers' own Inkling2LoopDequantizeExperts) on CPU, Vulkan and CUDA (CUDA without the native FP4 / FP8
+  activation paths, as for Mini).
+- unsloth/Inkling-2-Small-GGUF Q8_0 (42593c6; NVFP4 experts with per-expert `.scale` in layers 0-39, Q8_0 elsewhere) cut the same way
+  (`tools/truncate-gguf-remote.py` with the new `--select-layers` / `--experts`): against transformers in float32 on exactly the file's weights
+  (`tools/inkling2-gguf-to-hf.py`) within 0.003 on Vulkan, 0.015 on CUDA and 0.076 on the CPU (8-bit activations of the Q8_0 matmuls). The
+  file's quantization moves it about 0.2 from the safetensors case; llama.cpp HEAD on a copy with its key names (`tools/inkling2-gguf-rekey.py`)
+  is another 0.3 off on one of the five tokens.
+- Not run: the whole model (390 GB safetensors, 170-530 GB GGUFs) and the vision tower (`inkling2v`, #129).
+
+Not done this round: the architectures of the table above other than Domyn Edge, ZAYA1, Hunyuan v4 Flash and Inkling-2-Small (issues listed), the `domyn-small` pre-tokenizer (escaped
 whitespace, llama.cpp `LLAMA_VOCAB_PRE_TYPE_DOMYN_SMALL`; no Domyn Small checkpoint was run) and the mmproj projectors of section 7 (#86, #87).
 
 
