@@ -39,7 +39,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the
-  venv `~/venvs/timeseries` (#118; Hub downloads there need `HF_TOKEN=` unset-ish: `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_TOKEN= hf download ...`, the stored token is expired). `ChronosBoltTests.Batch_speed` (explicit) measures 64 series one by one vs batched; see the output with `-showLiveOutput`. Chronos-T5 parity runs greedy (top-k 1); sampling is seeded, not torch-RNG equal.
+  venv `~/venvs/timeseries` (#118; the stored HF token is expired, so download public models with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_TOKEN= hf download ...`). `ChronosBoltTests.Batch_speed` (explicit) measures 64 series one by one vs batched; see the output with `-showLiveOutput`. Chronos-T5 parity runs greedy (top-k 1); sampling is seeded, not torch-RNG equal.
   TimesFM (#89): `google/timesfm-2.0-500m-pytorch`, `google/timesfm-2.5-200m-pytorch` and `-transformers` in the same folder, references from
   `reference_timesfm.py` (venv with torch CPU, transformers >= 5 and the timesfm package from GitHub; fedora-blackwell has it in `~/venvs/timeseries`).
   Moirai (#90): `Salesforce/moirai-2.0-R-small`, `moirai-1.1-R-{small,base,large}` (config.json + model.safetensors), references from
