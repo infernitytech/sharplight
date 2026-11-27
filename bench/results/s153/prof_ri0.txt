@@ -1,0 +1,36 @@
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 8192 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 30.7 | 821 / 596 | 20.60 / 21.07, 20.51; mean 21.05 ± 0.14 |
+| 2 | 25.4 | 886 / 677 | 19.67 / 19.78, 19.58; mean 19.79 ± 0.07 |
+| 4 | 26.1 | 886 / 677 | 21.87 / 22.02, 21.78; mean 22.02 ± 0.08 |
+--- profile batch 4 (greedy)
+GPU time 460.05 ms
+   167.764 ms  36.5%   1280x  min    124.9 us  matmul2 [5120→17408]x2 q8_0r fused[Silu,Mul] int-dot mmvq T=4,4,4
+    83.398 ms  18.1%   1280x  min     63.5 us  matmul [17408→5120] q8_0r int-dot mmvq T=4,4,4
+    40.360 ms   8.8%    960x  min     40.8 us  matmul [5120→10240] q8_0r int-dot mmvq T=4,4,4
+    36.548 ms   7.9%   1280x  min     27.5 us  matmul [6144→5120] q8_0r int-dot mmvq T=4,4,4
+    27.063 ms   5.9%    960x  min     26.4 us  matmul [5120→6144] q8_0r int-dot mmvq T=4,4,4
+    17.189 ms   3.7%   2560x  min      4.6 us  fused[Add]+RmsNorm main T=4,4,4
+    15.862 ms   3.4%     20x  min    791.6 us  matmul [5120→248320] q8_0r int-dot mmvq T=4,4,4
+    15.856 ms   3.4%    320x  min     49.0 us  matmul [5120→12288] q8_0r int-dot mmvq T=4,4,4
+    14.817 ms   3.2%    960x  min     13.7 us  delta_rule delta_rule T=4,4,4
+     5.628 ms   1.2%    320x  min     16.2 us  attention fa_mqa T=4,4,4
+     5.266 ms   1.1%    640x  min      7.4 us  matmul [5120→1024] q8_0r int-dot mmvq T=4,4,4
+     5.204 ms   1.1%    960x  min      4.7 us  matmul [5120→48] q8_0r fused[Add,Softplus,Mul] int-dot mmvq T=4,4,4
+     4.716 ms   1.0%    960x  min      3.3 us  conv1d conv1d T=4,4,4
+     4.517 ms   1.0%    960x  min      4.0 us  matmul [5120→48] q8_0r fused[Sigmoid] int-dot mmvq T=4,4,4
+     3.940 ms   0.9%    960x  min      3.1 us  RmsNorm+fused[Silu,Mul] main T=4,4,4
+     3.178 ms   0.7%   1280x  min      1.9 us  matmul [17408→5120] q8_0r x→q8 quantize_q8_1 T=4,4,4
+     1.690 ms   0.4%    320x  min      3.8 us  rope+norm rope_row T=4,4,4
+     1.503 ms   0.3%    320x  min      4.1 us  rope+norm+cache_write rope_row T=4,4,4
+     1.311 ms   0.3%    320x  min      4.1 us  attention combine decode_combine T=4,4,4
+     1.311 ms   0.3%    320x  min      4.1 us  cache_write cache_write T=4,4,4
+     1.259 ms   0.3%    320x  min      1.9 us  matmul [6144→5120] q8_0r x→q8 quantize_q8_1 T=4,4,4
+     0.655 ms   0.1%    320x  min      2.0 us  fused[Sigmoid,Mul] main T=4,4,4
+     0.646 ms   0.1%     20x  min     31.8 us  sample sample T=4,4,4
+     0.165 ms   0.0%     40x  min      3.8 us  gather gather T=4,4,4
+     0.123 ms   0.0%     20x  min      6.1 us  RmsNorm main T=4,4,4
+     0.079 ms   0.0%     20x  min      3.9 us  matmul [5120→248320] q8_0r x→q8 quantize_q8_1 T=4,4,4
+

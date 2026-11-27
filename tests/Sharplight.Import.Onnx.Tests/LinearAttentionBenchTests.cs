@@ -3,7 +3,7 @@ using Xunit;
 namespace Sharplight.Import.Onnx.Tests;
 
 /// <summary>
-/// Wall time of ONNX LinearAttention (delta rules, a past state) on the GPU under test, with SHARPLIGHT_BENCH=1 (benchmarks section 131);
+/// Wall time of ONNX LinearAttention (delta rules, a past state) on the GPU under test, with SHARPLIGHT_BENCH=1 (benchmarks section 132);
 /// SHARPLIGHT_DELTA_CHUNK=0 gives the per-column kernel instead of the chunked delta-rule kernels. Best of 40 runs, outputs read back.
 /// </summary>
 public sealed class LinearAttentionBenchTests
