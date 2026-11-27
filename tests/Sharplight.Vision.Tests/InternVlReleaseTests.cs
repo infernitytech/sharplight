@@ -2,6 +2,7 @@ using System.Text;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -11,7 +12,7 @@ namespace Sharplight.Vision.Tests;
 /// moon-896x448.png: a 2×1 tile grid plus the thumbnail), each against llama-mtmd-cli (llama.cpp 9fa7a33, CPU, <c>--temp 0 -n 64 --jinja</c>,
 /// prompt "Describe this image."; that commit's tools/mtmd matches a07831a used for InternVL3-1B): the InternVL3.5 small models (Qwen3 text,
 /// InternViT-300M), InternVL 2.5 (Qwen2.5 text; InternLM2 text in the 2B and 26B, converted with convert_internlm2_internvl.py) and the 6B-ViT
-/// InternVL2.5-26B / InternVL3-38B (RMS-norm tower with full-width q/k norms). Files go in
+/// InternVL2.5-26B / InternVL3-38B / InternVL3-78B (RMS-norm tower with full-width q/k norms). Files go in
 /// <c>~/models/gguf/internvl/&lt;model&gt;/</c> with the two images in <c>~/models/gguf/internvl/</c> (docs/model-support.md section 7);
 /// each case skips without its files.
 /// </summary>
@@ -21,7 +22,10 @@ public class InternVlReleaseTests
 
     // TiledForced: text put after the generation prompt of the tiled image, llama.cpp's first word where it and the engine sit on a near-tie of
     // the first token (Tiled then holds the rest of llama.cpp's output).
-    public sealed record Release(string Dir, string Gguf, string Mmproj, string Single, string Tiled, string? TiledForced = null);
+    // Mapped: the text model is larger than the host's available memory with other jobs running; its weights are used in place from the
+    // memory-mapped file on the CPU, so the slot is budgeted with the physical RAM instead (the planner counts mapped weights against
+    // MemAvailable, #154).
+    public sealed record Release(string Dir, string Gguf, string Mmproj, string Single, string Tiled, string? TiledForced = null, bool Mapped = false);
 
     // llama-mtmd-cli's greedy output per release (its leading newline dropped): 448x448, then 896x448. A text ending in "…" is llama.cpp's output
     // up to where it leaves transformers on the files' weights (llama.cpp's CPU bf16 matmuls round the activations to bf16); the engine follows
@@ -64,7 +68,19 @@ public class InternVlReleaseTests
             // subheadings that say 'ASTRONAUTS LAND ON PL" against the engine's "Below the headline, there is a subheading that states": the
             // Q4_K_M text model under the two engines' different 8-bit activations (no float32 reference for the 32B text model here).
             TiledForced: "The"),
+        // InternViT-6B with the Qwen2.5-72B text model; unsloth's Q4_K_M (45 GB) + F16 mmproj, like the 38B: 64 tokens identical on both images. llama-mtmd-cli ran with
+        // --no-repack (its CPU repack copies the Q4_K weights into anonymous memory, which does not fit next to the other jobs).
+        ["InternVL3-78B"] = new("InternVL3-78B", "InternVL3-78B-Instruct-Q4_K_M.gguf", "mmproj-F16.gguf",
+            "The image is a front page of The New York Times newspaper dated July 21, 1969. The headline reads \"MEN WALK ON MOON\" in large, bold letters. Below the main headline, there is a subheading that states \"ASTRONAUTS LAND ON PLAIN;",
+            "The image is a front page of \"The New York Times\" newspaper dated Monday, July 21, 1969. The headline reads \"MEN WALK ON MOON\" in large, bold letters, indicating a significant historical event. Below the main headline, there is a subheading that states",
+            Mapped: true),
     };
+
+    private static DeviceSlot CpuSlot(Release r)
+    {
+        var cpu = Env.Cpu();
+        return r.Mapped ? new DeviceSlot { Device = cpu.Device, MemoryLimit = cpu.Device.Info.TotalMemory } : cpu;
+    }
 
     public static TheoryData<string, string> Cases()
     {
@@ -89,7 +105,7 @@ public class InternVlReleaseTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), $"{release} GGUF, mmproj or moon-{size}.png not available");
         using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
         {
-            Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+            Devices = [CpuSlot(r)], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         });
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
@@ -146,7 +162,7 @@ public class InternVlReleaseTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png) && File.Exists(refPath), $"{release} GGUF, mmproj, moon-{size}.png or its reference not available");
         using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
         {
-            Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+            Devices = [CpuSlot(r)], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         });
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var root = doc.RootElement;

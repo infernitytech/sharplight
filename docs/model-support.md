@@ -706,7 +706,11 @@ mmproj's weights (`--vision-only` with `internvl_hf_config.py`, which maps the I
 InternVL has no InternLM2 text model) and 64 greedy tokens identical to llama-mtmd-cli on both images; InternVL2_5-26B (internlm2_5-20b-chat,
 InternViT-6B with 45 blocks; Q8_0 text + f16 mmproj) — embeddings 6.6e-4, 64 tokens identical on the single view and 33 on the tiled image, up
 to a near-tie (" a" 27.19 / " sub" 27.02 in the engine). The converted files' template is the plain InternLM2 chat template without
-InternVL's system prompt (both engines use it as is).<<78B>> The 38B's BF16 text model (76 GB) does not fit in RAM next to the other jobs on
+InternVL's system prompt (both engines use it as is). InternVL3-78B (unsloth Q4_K_M text, 45 GB, + F16 mmproj; Qwen2.5-72B text): tower within 8.5e-4 relative rms of transformers
+(`--vision-only`) and 64 greedy tokens identical to llama-mtmd-cli on both images. Neither engine's weights fit in the ~40 GB available next to
+the other jobs, so both read them from the memory-mapped file: llama-mtmd-cli needs `--no-repack` (its CPU repack copies the weights into
+anonymous memory and gets OOM-killed), and the engine's placement planner counts mapped CPU weights against MemAvailable, so the test budgets
+that slot with the physical RAM (#154). The 38B's BF16 text model (76 GB) does not fit in RAM next to the other jobs on
 fedora-blackwell (#151). Not done: the Hugging Face import
 of `InternVLForConditionalGeneration` (#137), and chat templates that take text content only (the InternVL GGUFs' Qwen2 template) still need the
 image token in the text (#136).
@@ -739,7 +743,7 @@ differs. The template turns thinking off by default (an empty `<think>` block); 
 references ran with a copy of the template that forces it off (`--chat-template "$(cat file)"`). Not done: MiniCPM-V 4.7 (canvas positions, #140),
 the perceiver-resampler releases (#141), the Hugging Face import (#142).
 
-mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0), InternVL3.5-1B / 2B (BF16), InternVL2.5-1B / 4B (f16), InternVL3-38B-Instruct (F16 mmproj, Q4_K_M), MiniCPM-V-4.6 (F16 + f16), MiniCPM-V-4.7-1B (F16 + f16, 16x and 4x). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
+mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0), InternVL3.5-1B / 2B (BF16), InternVL2.5-1B / 4B (f16), InternVL2.5-2B (f16) / 26B (f16 mmproj, Q8_0; converted, #147), InternVL3-38B-Instruct / 78B (F16 mmproj, Q4_K_M), MiniCPM-V-4.6 (F16 + f16), MiniCPM-V-4.7-1B (F16 + f16, 16x and 4x). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
 
 ## 8. Test assets and llama.cpp reference outputs
 
