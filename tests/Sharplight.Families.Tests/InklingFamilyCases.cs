@@ -15,6 +15,8 @@ internal static class InklingFamilyCases
 
     private static readonly int[] Inkling2Ids = [210, 206, 393, 715, 832, 234, 565, 427, 490, 481, 796, 274, 35, 553, 306, 126, 934, 749, 562, 987, 735, 36, 164, 201];
 
+    private static readonly int[] Inkling2SmallIds = [879, 681, 526, 586, 988, 412, 376, 730, 945, 479, 779, 725, 738, 547, 262, 546, 523, 45, 652, 174, 732, 845, 310, 604];
+
     /// <summary>The cases, appended to the case list of <see cref="FamilyGenerationTests"/>.</summary>
     public static readonly Case[] All =
     [
@@ -30,5 +32,14 @@ internal static class InklingFamilyCases
         // gates, the final logit soft cap and the unpadded vocabulary, in the release's layout (transformers 5.24 reference). f32 KV caches: the
         // tiny random router has near-tied expert scores, and f16 key / value rounding switches experts in some of the 20 layer passes.
         new("tiny-random-inkling2 HF (inkling2_loop)", "hf/tiny-random-inkling2", Prompt, "ids", Inkling2Ids, "", F32KvCache: true),
+        // The same checkpoint through llama.cpp HEAD's converter (tools/convert_tiny_gguf.py; per-layer message queries loop_msg_query). The
+        // reference is transformers': llama.cpp HEAD's inkling2_loop (a07831a) gives other ids on this checkpoint from step 5 (prompt logits
+        // 2.7 off; docs/model-support.md section 25), so the case checks that the GGUF import runs the HF import's model.
+        new("tiny-random-inkling2 f32 GGUF (inkling2_loop, llama.cpp HEAD converter)", "gguf/tiny-random-inkling2-f32.gguf", Prompt, "ids", Inkling2Ids, "",
+            F32KvCache: true),
+        // Inkling-2-Small (inkling2: the blocks without the loop; mk_tiny_inkling2.py ... small): transformers 5.24's Inkling2ForCausalLM and
+        // llama.cpp HEAD (tools/llamacpp_greedy.c on the GGUF below) give the same 24 ids.
+        new("tiny-random-inkling2-small HF (inkling2)", "hf/tiny-random-inkling2-small", Prompt, "ids", Inkling2SmallIds, ""),
+        new("tiny-random-inkling2-small f32 GGUF (inkling2, llama.cpp HEAD)", "gguf/tiny-random-inkling2-small-f32.gguf", Prompt, "ids", Inkling2SmallIds, ""),
     ];
 }

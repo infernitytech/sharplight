@@ -69,6 +69,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   logits from `tools/llamacpp_greedy.c` (built against HEAD's `libllama`; usage in the file); fedora-ws has a HEAD build in
   `~/scratch/llama.cpp-up` too (cmake from `uv tool install cmake`). llama.cpp's CPU `top_k` breaks exact score ties in no defined order:
   give tiny indexers enough heads that pools do not score exactly 0.
+  Cuts of huge MoE releases (#85, Inkling-2-Small): `tools/truncate-hf-remote.py --select-layers 0-5,42-47 --layer-index REGEX=OFFSET` and
+  `tools/truncate-gguf-remote.py --select-layers ... --experts E` keep chosen layers renumbered (so one cut covers every expert format of the
+  release) and the first E experts. A quantized GGUF moves log-probabilities by more than the engine's error; compare it with transformers in
+  float32 on exactly the file's weights (`tools/inkling2-gguf-to-hf.py` writes them as a checkpoint) rather than with the safetensors
+  reference or llama.cpp's own (8-bit activation) numbers. `llamacpp_greedy.c` takes `f32` as 5th argument for an f32 KV cache.
+  Community GGUFs can carry a fork converter's key names (unsloth Inkling 2: `qk_clip_threshold`, `d_rel`, ...): read them as fallbacks.
 - Vision towers (mmproj): `ClipGgufMapping` maps each `clip.projector_type` onto the canonical `VisionParameters` keys that
   `VisionTowerGraph` / `VisionPreprocessor` / `Qwen35Multimodal` interpret; a new projector is usually a table entry plus a few keys.
   Tiny VL checkpoints are compared with transformers in `TinyQwenVlImageTests` (references written by the tools scripts named in

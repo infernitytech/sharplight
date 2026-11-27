@@ -2,7 +2,8 @@
 // (hy_v4_flash). Prints a JSON object: the prompt ids, the generated ids, the smallest top-1/top-2 logit margin and each step's logits.
 //
 //   cc -O2 -o llamacpp_greedy llamacpp_greedy.c -I<llama.cpp>/include -I<llama.cpp>/ggml/include -L<llama.cpp>/build/bin -lllama -lggml -lggml-base
-//   LD_LIBRARY_PATH=<llama.cpp>/build/bin ./llamacpp_greedy <model.gguf> <prompt> <n_new> [logits: 0/1]
+//   LD_LIBRARY_PATH=<llama.cpp>/build/bin ./llamacpp_greedy <model.gguf> <prompt> <n_new> [logits: 0/1] [kv cache: f16/f32]
+// The KV cache defaults to llama.cpp's f16; f32 keeps near-tied tiny routers on the reference's experts (Inkling 2 Mini's loop).
 #include "llama.h"
 
 #include <float.h>
@@ -16,7 +17,7 @@ static void quiet(enum ggml_log_level level, const char * text, void * data) {
 
 int main(int argc, char ** argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: %s <model.gguf> <prompt> <n_new> [logits]\n", argv[0]);
+        fprintf(stderr, "usage: %s <model.gguf> <prompt> <n_new> [logits] [f16|f32]\n", argv[0]);
         return 1;
     }
     const int n_new = atoi(argv[3]);
@@ -47,6 +48,10 @@ int main(int argc, char ** argv) {
     cp.n_ubatch = 512;
     cp.n_threads = 4;
     cp.n_threads_batch = 4;
+    if (argc > 5 && strcmp(argv[5], "f32") == 0) {
+        cp.type_k = GGML_TYPE_F32;
+        cp.type_v = GGML_TYPE_F32;
+    }
     struct llama_context * ctx = llama_init_from_model(model, cp);
     if (!ctx) {
         fprintf(stderr, "cannot create a context\n");

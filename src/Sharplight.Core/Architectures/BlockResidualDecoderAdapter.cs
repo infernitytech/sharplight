@@ -5,7 +5,8 @@ using Sharplight.Tensors;
 namespace Sharplight.Architectures;
 
 /// <summary>
-/// Decoder with block attention residuals and a looped core (canonical arch <c>block_residual_decoder</c>; Inkling 2 Mini): every layer is a
+/// Decoder with block attention residuals and an optional looped core (canonical arch <c>block_residual_decoder</c>; Inkling 2 Mini, and
+/// Inkling-2-Small without the loop): every layer is a
 /// <see cref="GatedSinkAttention"/> mixer and a routed feed-forward block, each followed by a residual short convolution, and reads its inputs as
 /// attention-weighted mixes of the residual stream's banked block checkpoints (<see cref="AttentionResiduals"/> over normalized rows). An optional
 /// core of layers runs several times; every pass after the first restarts from the core's input and gates messages from the previous pass into
@@ -26,7 +27,8 @@ namespace Sharplight.Architectures;
 /// Loop (<c>loop.first_layer</c> F, <c>loop.end_layer</c> E, <c>loop.passes</c> P &gt; 1): layers [F, E) run P times with KV caches and
 /// convolution windows of their own per pass; pass n &gt; 0 starts again from the hidden rows and checkpoints the core started with and, for
 /// loop layer j, mixes four messages (query, key, value, MLP) over the checkpoints the previous pass banked after its first one plus its output
-/// (the queries <c>loop.messages.query_mlp.weight</c> [L, 2, H] and <c>loop.messages.key_value.weight</c> [L, 2, H]). A message gate
+/// (the queries <c>loop.messages.query_mlp.weight</c> [L, 2, H] and <c>loop.messages.key_value.weight</c> [L, 2, H], or per loop layer
+/// <c>layers.i.message_queries.weight</c> [4, H] with the rows query, key, value, MLP as llama.cpp stores them). A message gate
 /// (<c>layers.i.message_gate.{q,k,v,mlp}.{down,forget,gain}.weight</c>) mixes message m into input x as <c>(1 − tanh(F·d))·x + tanh(G·d)·m</c>
 /// with <c>d = D·[rms(x), rms(m)]</c> (weight-less RMS norms).
 /// Output: <c>mix(x; output_res.score.weight)</c>, <c>output_norm.weight</c>, <c>lm_head.weight</c>, the soft cap <c>logits.softcap</c> and the
@@ -197,15 +199,25 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
         // The four messages [T, H] (query, key, value, MLP) of loop layer j from the previous pass's checkpoints and output.
         Value[] Messages(GraphBuilder b, AttentionResiduals previous, Value previousOutput, int j, string name)
         {
-            var queryMlp = b.Reshape(b.Slice(b.Weight("loop.messages.query_mlp.weight"), 0, j, 1), 2, hidden);
-            var keyValue = b.Reshape(b.Slice(b.Weight("loop.messages.key_value.weight"), 0, j, 1), 2, hidden);
             Value Row(Value queries, int row) => b.Reshape(b.Slice(queries, 0, row, 1), hidden);
+            Value q, k, v, mlp;
+            if (b.TryWeight($"layers.{loopFirst + j}.message_queries.weight") is { } perLayer)
+            {
+                (q, k, v, mlp) = (Row(perLayer, 0), Row(perLayer, 1), Row(perLayer, 2), Row(perLayer, 3));
+            }
+            else
+            {
+                var queryMlp = b.Reshape(b.Slice(b.Weight("loop.messages.query_mlp.weight"), 0, j, 1), 2, hidden);
+                var keyValue = b.Reshape(b.Slice(b.Weight("loop.messages.key_value.weight"), 0, j, 1), 2, hidden);
+                (q, k, v, mlp) = (Row(queryMlp, 0), Row(keyValue, 0), Row(keyValue, 1), Row(queryMlp, 1));
+            }
+
             return
             [
-                previous.Mix(b, previousOutput, Row(queryMlp, 0), hidden, $"{name}.q_message"),
-                previous.Mix(b, previousOutput, Row(keyValue, 0), hidden, $"{name}.k_message"),
-                previous.Mix(b, previousOutput, Row(keyValue, 1), hidden, $"{name}.v_message"),
-                previous.Mix(b, previousOutput, Row(queryMlp, 1), hidden, $"{name}.mlp_message"),
+                previous.Mix(b, previousOutput, q, hidden, $"{name}.q_message"),
+                previous.Mix(b, previousOutput, k, hidden, $"{name}.k_message"),
+                previous.Mix(b, previousOutput, v, hidden, $"{name}.v_message"),
+                previous.Mix(b, previousOutput, mlp, hidden, $"{name}.mlp_message"),
             ];
         }
 

@@ -1,7 +1,7 @@
-"""Cut a Hugging Face safetensors checkpoint on the Hub to its first layers and experts, fetching only the kept tensors' byte ranges.
+r"""Cut a Hugging Face safetensors checkpoint on the Hub to its first layers and experts, fetching only the kept tensors' byte ranges.
 
-    python -I tools/truncate-hf-remote.py <repo> <revision> <out dir> --layers N [--experts E] [--drop REGEX ...]
-        [--rows REGEX=COUNT ...] [--set path.to.key=JSON ...] [--layer-key KEY]
+    python -I tools/truncate-hf-remote.py <repo> <revision> <out dir> (--layers N | --select-layers A-B,C,...) [--experts E]
+        [--drop REGEX ...] [--rows REGEX=COUNT ...] [--set path.to.key=JSON ...] [--layer-index REGEX=OFFSET ...]
 
 Keeps decoder layers 0..N-1 (any tensor name with `layers.<i>.`), experts 0..E-1 (`experts.<j>.`; router rows and selection biases whose
 first dimension is the expert count are cut to their first E rows), and every other tensor except the ones matching a --drop pattern
@@ -10,7 +10,10 @@ of the stored bytes, so quantized tensors stay as stored; row-wise scales must b
 layer count becomes N, per-layer lists at least as long as the original layer count keep their first N entries, and the expert counts
 become E; --set overrides any value afterwards (dotted path, JSON value). The small files of the repository (tokenizer, templates,
 remote code, hf_quant_config.json) are copied. Tensors are written to one model.safetensors with their stored dtype and bytes.
-HF_TOKEN is used when set.
+--select-layers keeps the listed layers instead (ranges inclusive, in order) and renumbers them 0..N-1; per-layer config lists keep the
+selected entries (lists of layer ids, such as Inkling 2's local_layer_ids, need a --set). --layer-index names tensors outside `layers.<i>.`
+whose first capture group is a layer index minus OFFSET (Inkling 2's `attn_res\.attn_queries\.(\d+)$=1`: query i belongs to layer i + 1);
+they are kept, renumbered or dropped like their layer, and so are the names listed in hf_quant_config.json. HF_TOKEN is used when set.
 """
 import json
 import os
@@ -28,7 +31,15 @@ def option(name, many=False, default=None):
 
 
 repo, rev, out = sys.argv[1], sys.argv[2], Path(sys.argv[3])
-layers = int(option("--layers"))
+selected = None
+if option("--select-layers"):
+    selected = []
+    for part in option("--select-layers").split(","):
+        first, _, last = part.partition("-")
+        selected += range(int(first), int(last or first) + 1)
+layers = len(selected) if selected else int(option("--layers"))
+renumbered = {old: new for new, old in enumerate(selected if selected else range(layers))}
+indexed = [(re.compile(pattern), int(offset)) for pattern, offset in (r.rsplit("=", 1) for r in option("--layer-index", many=True))]
 experts = int(option("--experts")) if option("--experts") else None
 drops = option("--drop", many=True) or [r"(^|\.)(vision|visual|vision_tower|vision_model|multi_modal_projector|patch_merge_mlp|mm_projector|aligner)\.",
                                         r"^(model\.)?mtp\.", r"^image_(start|end|newline)$"]
@@ -74,11 +85,11 @@ for section in sections:
         section["num_hidden_layers"] = layers
     for key, value in list(section.items()):
         if isinstance(value, list) and original_layers and len(value) >= original_layers and key not in ("architectures",):
-            section[key] = value[:layers]
+            section[key] = [value[i] for i in renumbered] if selected else value[:layers]
         if isinstance(value, dict) and key.endswith(("attention_config", "rope_parameters")):
             for inner, v in list(value.items()):
                 if isinstance(v, list) and len(v) >= original_layers:
-                    value[inner] = v[:layers]
+                    value[inner] = [v[i] for i in renumbered] if selected else v[:layers]
     for key in ("n_routed_experts", "num_local_experts", "num_experts", "moe_num_experts"):
         if experts is not None and isinstance(section.get(key), int) and section[key] > experts:
             original_experts = section[key]
@@ -114,19 +125,42 @@ with ThreadPoolExecutor(16) as pool:
             headers[name] = (shard, offset, info)
 
 
-def keep(name):
+def renamed(name):
+    """The tensor's name in the cut, or None when it is not kept."""
     if any(re.search(d, name) for d in drops):
-        return False
-    m = re.search(r"(?:^|\.)layers\.(\d+)\.", name)
-    if m and int(m.group(1)) >= layers:
-        return False
+        return None
     e = re.search(r"\.experts\.(\d+)\.", name)
-    return not (e and experts is not None and int(e.group(1)) >= experts)
+    if e and experts is not None and int(e.group(1)) >= experts:
+        return None
+    m = re.search(r"(?:^|\.)layers\.(\d+)\.", name)
+    if m:
+        new = renumbered.get(int(m.group(1)))
+        return None if new is None else name[:m.start(1)] + str(new) + name[m.end(1):]
+    for pattern, offset in indexed:
+        m = pattern.search(name)
+        if m:
+            new = renumbered.get(int(m.group(1)) + offset)
+            return None if new is None or new - offset < 0 else name[:m.start(1)] + str(new - offset) + name[m.end(1):]
+    return name
 
+
+def rename_lists(node):
+    """Tensor and module names in lists (hf_quant_config.json's parameter groups) renamed like the tensors, unkept ones dropped."""
+    if isinstance(node, dict):
+        return {k: rename_lists(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [r for r in (renamed(v) if isinstance(v, str) else rename_lists(v) for v in node) if r is not None]
+    return node
+
+
+if selected and (out / "hf_quant_config.json").exists():
+    quant = json.loads((out / "hf_quant_config.json").read_text())
+    (out / "hf_quant_config.json").write_text(json.dumps(rename_lists(quant), indent=2))
 
 plan = []
-for name in sorted(n for n in headers if keep(n)):
-    shard, offset, info = headers[name]
+for source in sorted(n for n in headers if renamed(n) is not None):
+    name = renamed(source)
+    shard, offset, info = headers[source]
     begin, end = info["data_offsets"]
     shape = list(info["shape"])
     length = end - begin
@@ -137,6 +171,7 @@ for name in sorted(n for n in headers if keep(n)):
         length = length // shape[0] * count
         shape[0] = count
     plan.append((name, info["dtype"], shape, shard, offset + begin, length))
+plan.sort(key=lambda item: item[0])
 
 header, position = {}, 0
 for name, dtype, shape, _, _, length in plan:

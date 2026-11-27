@@ -41,6 +41,9 @@ public class LogprobReferenceTests
     // reference dequantizes the weights only, so its case compares the products without FP4 or FP8 activations.
     private static readonly string[] Fp4AndFp8Activations = [DeviceFeatures.BlockScaledFp4, .. Fp8Activations];
 
+    private static readonly (int Id, double LogProb)[] Inkling2Small =
+        [(152717, -0.938), (220, -1.854), (149876, -2.778), (149935, -3.622), (149878, -3.622)];
+
     private static readonly Case[] Cases =
     [
         // RWKV-6 World 1.6B: llama.cpp F16 (the Q8_0 model flips the near-tied " the" / " France" continuation).
@@ -118,6 +121,26 @@ public class LogprobReferenceTests
         new("inkling-2-mini 24 layers 32 experts 'The capital of France is Paris. The capital of Germany is'", "hf/Inkling-2-Mini-E32",
             "The capital of France is Paris. The capital of Germany is",
             [(154328, -0.744), (220, -2.491), (149884, -2.943), (175232, -3.013), (145038, -3.412)], Tolerance: 0.1, CudaDisabled: Fp4AndFp8Activations),
+        // Inkling-2-Small (the release: ModelOpt parameter groups, NVFP4 experts in layers 0-39 with a per-expert amax / outer-denominator
+        // factor, MXFP8 experts in layers 40-47) cut to 12 of its 48 layers, layers 0-5 (NVFP4 experts) and 42-47 (MXFP8 experts) renumbered as
+        // two attention-residual blocks, and 16 of 384 experts (tools/truncate-hf-remote.py ... --select-layers 0-5,42-47 --experts 16 --rows
+        // 'mlp\.experts\.w(13|2)_weight(_scale|_amax)?$=16' --layer-index 'attn_res\.attn_queries\.(\d+)$=1' --layer-index
+        // 'attn_res\.mlp_queries\.(\d+)$=0' --set text_config.local_layer_ids='[0,1,2,3,4,6,7,8,9,10]', pinned revision 885d78b). Reference:
+        // transformers 5.24.1's Inkling2ForConditionalGeneration in float32 with the experts dequantized by Inkling2LoopDequantizeExperts
+        // (tools/inkling2-reference.py); within 0.003 on CPU, Vulkan and CUDA. CUDA without its native FP4 / FP8 paths, as for Inkling 2 Mini.
+        new("inkling-2-small 12 layers 16 experts 'The capital of France is Paris. The capital of Germany is'", "hf/Inkling-2-Small-L12-E16",
+            "The capital of France is Paris. The capital of Germany is",
+            Inkling2Small, Tolerance: 0.02, CudaDisabled: Fp4AndFp8Activations),
+        // The same layers and experts of unsloth/Inkling-2-Small-GGUF's Q8_0 (unsloth's converter: the release's NVFP4 experts kept as NVFP4 with
+        // per-expert ffn_{gate_up,down}_exps.scale multipliers, the MXFP8 experts and the attention as Q8_0; tools/truncate-gguf-remote.py ...
+        // --select-layers 0-5,42-47 --experts 16, revision 42593c6). Reference: transformers 5.24.1 in float32 on exactly the file's weights
+        // (tools/inkling2-gguf-to-hf.py writes them dequantized as a checkpoint). The file's quantization moves the top log-probabilities
+        // 0.2 off the safetensors case; llama.cpp HEAD a07831a (on a copy with its key names, tools/inkling2-gguf-rekey.py; CPU, f32 KV cache)
+        // gives (152717, -1.064), (220, -1.970): its 8-bit activations move token 220 another 0.3.
+        new("inkling-2-small Q8_0 GGUF 12 layers 16 experts 'The capital of France is Paris. The capital of Germany is'",
+            "gguf/Inkling-2-Small-GGUF/Inkling-2-Small-Q8_0-L12-E16.gguf", "The capital of France is Paris. The capital of Germany is",
+            [(152717, -1.124), (220, -1.645), (149876, -2.698), (149935, -3.569), (149878, -3.573)], Tolerance: 0.1,
+            CudaDisabled: Fp4AndFp8Activations),
     ];
 
     public static IEnumerable<TheoryDataRow<string>> CaseNames() => Cases.Select(c => new TheoryDataRow<string>(c.Name));
