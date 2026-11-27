@@ -27,6 +27,7 @@ internal sealed partial class DecoderGraphBuilder
     private Value? _mediaMask;                                     // while the multimodal graph is built: the per-row media weight-set mask
     private bool _lookaheadInput;                                 // while the multimodal graph is built: declare the attention lookahead input
     private bool _lookaheadSlidingOnly;                           // ... and only the sliding-window layers take it (Gemma 4)
+    private bool _lookaheadBlock;                                 // ... and a block's rows see the whole block beyond a window (PaliGemma)
     private Value? _lookahead;                                    // its value (i32 [A]) once declared
     private Value? _valueEmbeddings;                              // while a graph with token inputs is built: value_embedding rows [T, KvH·D]
     private readonly int[] _kvExports;                            // layers whose keys and values the decode graphs export (a shared-KV drafter's)
@@ -246,10 +247,15 @@ internal sealed partial class DecoderGraphBuilder
     /// With <paramref name="mediaLookahead"/>: only the sliding-window layers take the lookahead, the others stay causal
     /// (<see cref="Vision.VisionParameters.SlidingBidirectionalImageAttention"/>, Gemma 4).
     /// </param>
-    public ComputeGraph BuildMultimodal(int deepstackLayers, bool mediaLookahead = false, bool slidingLayersOnly = false)
+    /// <param name="blockBeyondWindow">
+    /// With <paramref name="mediaLookahead"/>: in sliding-window layers a block's rows also see the block's rows beyond the window (CachedAttention's
+    /// <c>lookahead_block</c>; transformers' PaliGemma 2 overlays the block on the windowed mask, Gemma 3 / 4 window the block too).
+    /// </param>
+    public ComputeGraph BuildMultimodal(int deepstackLayers, bool mediaLookahead = false, bool slidingLayersOnly = false, bool blockBeyondWindow = false)
     {
         _lookaheadInput = mediaLookahead;
         _lookaheadSlidingOnly = slidingLayersOnly;
+        _lookaheadBlock = blockBeyondWindow;
         try
         {
             return BuildTrunk(WellKnown.DecodeMultimodalGraph, embeddingsInput: false, deepstackLayers);
@@ -258,6 +264,7 @@ internal sealed partial class DecoderGraphBuilder
         {
             _lookaheadInput = false;
             _lookaheadSlidingOnly = false;
+            _lookaheadBlock = false;
             _lookahead = null;
         }
     }

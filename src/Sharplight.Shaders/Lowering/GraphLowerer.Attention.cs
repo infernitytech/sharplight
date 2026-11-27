@@ -180,8 +180,8 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Attention of a pass with rows that look ahead (<c>LOOKAHEAD</c>: row t sees keys up to its position plus lookahead[t] and, with a window,
-    /// the earlier rows of its block even beyond the window). Flash attention where the plain pass would take it (the hand-written CUDA kernel, <c>fe</c> with
+    /// Attention of a pass with rows that look ahead (<c>LOOKAHEAD</c>: row t sees keys up to its position plus lookahead[t]; with a window and
+    /// <c>lookahead_block</c> (<c>LOOK_BLOCK</c>) also the earlier rows of its block beyond the window). Flash attention where the plain pass would take it (the hand-written CUDA kernel, <c>fe</c> with
     /// <c>FE_CAUSAL</c> or <c>fa</c>, each with the per-row key limit; the block's key range ends at its last row's limit), else and for
     /// passes of few rows the per-(head, query) kernel, sliced like the scalar kernel's on devices with a submission budget. Split-K decoding
     /// and the mixed form (decode rows next to prompt chunks) have no lookahead: such steps run the flash kernel on every run, or the
@@ -193,6 +193,11 @@ public sealed partial class GraphLowerer
         var q = plan.Q;
         var a = plan.Node.Attributes;
         var macros = new Dictionary<string, string>(plan.Macros) { ["LOOKAHEAD"] = "1" };
+        if (a.Get("lookahead_block", false) && a.Get("window", 0) > 0)
+        {
+            macros["LOOK_BLOCK"] = "1";
+        }
+
         var look = new AttentionPlan
         {
             Node = plan.Node, Full = plan.Full, Q = plan.Q, K = plan.K, V = plan.V, Output = plan.Output, Sinks = plan.Sinks, Seq = plan.Seq,

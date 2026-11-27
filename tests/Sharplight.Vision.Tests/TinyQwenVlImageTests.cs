@@ -76,6 +76,8 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-paligemma-vl", true)]
     [InlineData("tiny-random-paligemma2-vl", false)]
     [InlineData("tiny-random-paligemma2-vl", true)]
+    [InlineData("tiny-random-paligemma2-vl-window", false)]
+    [InlineData("tiny-random-paligemma2-vl-window", true)]
     [InlineData("tiny-random-inkling2-small-vl", false)]
     [InlineData("tiny-random-inkling2-small-vl", true)]
     public void Tiny_qwen_vl_image_prompt_matches_transformers(string name, bool gpu)

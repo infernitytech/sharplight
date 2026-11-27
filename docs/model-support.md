@@ -578,7 +578,7 @@ bilinear resize), trunk post-norm `v.post_ln`, 4×4 average pooling (`merger.poo
 placeholder and expands to `<start_of_image>`, the 256 rows and `<end_of_image>` (llama.cpp's layout; transformers' processor adds `\n\n` on both
 sides). The rows of one image attend to each other in the language model (`image_attention` = `bidirectional`, #98), as transformers' `token_type_ids`
 mask and llama.cpp's non-causal image batch (`mtmd_decode_use_non_causal`) do: the multimodal graph's CachedAttention takes the
-`InputRole.AttentionLookahead` input (row t also sees the next lookahead[t] rows of its pass; the window still counts back from its own position),
+`InputRole.AttentionLookahead` input (row t also sees the next lookahead[t] rows of its pass; its window counts back from its own position, and since #148 the earlier rows of its block stay visible beyond the window, transformers' `(causal AND window) OR block`; image spans shorter than the window see the same keys either way),
 the session ends a pass before an image that would not fit whole and fills the entries from the image spans, the batch decoder from each input's
 embedding runs, and the engine keeps an image's rows in one prefill step where it can (`IBatchDecoder.BidirectionalMediaRows`). Passes without
 image rows bind the input to one ignored entry and keep the usual attention kernels; passes with them run the flash kernels (`fa`, `fe`,
@@ -630,9 +630,14 @@ a repeated prompt does), CPU, Vulkan and CUDA (`TinyQwenVlImageTests`, `PrefixIm
 fal/paligemma-3b-mix-224) on the moon-landing image, "caption en" and "answer en what is written in the headline of this newspaper?": greedy tokens
 identical to transformers fp32 with `token_type_ids` ("a copy of the new york times with the headline men walk on moon." / "men walk on moon") on
 the CPU, session and engine; its bf16 copy (the f32 files do not fit the 24 GB RTX 4090 next to the desktop) against transformers on the same bf16
-weights on CPU, Vulkan and CUDA (`PaliGemmaVisionTests`). Limits: a prefix longer than a pass or prefill chunk (PaliGemma 896², 4096 image rows) is split
-into parts that see within themselves; in sliding-window layers (PaliGemma 2, window 4096) a prefix row's window still counts back from its own
-position, while transformers' block overlay lets it see the whole prefix (equal while the prefix fits the window). Both are #148; a verified-catalog entry is #149.
+weights on CPU, Vulkan and CUDA (`PaliGemmaVisionTests`). A verified-catalog entry is #149.
+**Long prefixes (#148).** A block's rows need the K/V of all its rows in every layer, so the prefix is never split: a prefix model's rows per
+pass (`LlmModel.BatchTokens`) are at least `PrefixPassRows`, one image's rows plus `LlmModel.PrefixTextRows` (512; 768 for the 224² releases,
+1536 for 448², 4608 for 896²), also over a smaller `MaxBatchTokens`; the engine takes a block that starts its chunk whole, beyond the prefill
+chunk if the step has room, and otherwise waits for a step that has; a prefix longer than a pass fails (`InvalidOperationException` in the
+session, `invalid_request` at submission) instead of giving wrong logits. In sliding-window layers (PaliGemma 2, window 4096) a prefix row sees
+the whole prefix even where it reaches back beyond the window, as transformers' block overlay does (896² prompts: 4096 image rows + text;
+`LookaheadAttentionTests` with blocks longer than the window, CPU, Vulkan and CUDA). VERIFY448
 
 **lfm2 (#99, 2026-11-27).** LFM2-VL (`clip.projector_type` `lfm2`, the LFM2 hybrid language model, canonical `hybrid`, which now takes a vision
 tower): a SigLIP 2 NaFlex tower whose 16×16 learned position grid is resampled to every view with PyTorch's antialiased bilinear interpolate

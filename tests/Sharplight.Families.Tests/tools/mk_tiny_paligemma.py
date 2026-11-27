@@ -1,14 +1,14 @@
 """Builds tiny random PaliGemma checkpoints (PaliGemmaForConditionalGeneration, the real tokenizer): `paligemma` (Gemma text model) and
 `paligemma2` (Gemma 2 text model) for the text-decoder cases (their 28-pixel tower gives 4 image tokens), and `paligemma-vl` /
 `paligemma2-vl` for the image prefix (#105): a two-layer SigLIP tower on 56-pixel images (16 image tokens) with a preprocessor_config.json;
-paligemma2-vl's sliding window (32) is wider than its image prompt, so every prefix row sees the whole prefix in both runtimes (Sharplight's
-window still counts back from a prefix row, transformers' block overlay ignores it there). The text configs leave head_dim out, as the
+paligemma2-vl's sliding window (32) is wider than its image prompt; paligemma2-vl-window's (8) is shorter than the prefix, whose rows still see
+the whole prefix in the sliding-window layers (transformers' "(causal AND window) OR block", #148). The text configs leave head_dim out, as the
 released ones do (the Gemma default of 256 applies, not hidden size over head count).
 
 The tokenizer comes from TOKENIZER_DIR when set (e.g. a local copy of the ungated fal/paligemma-3b-mix-224, the same tokenizer files), else
 from google/paligemma-3b-pt-224 (gated; HF_TOKEN or the stored token).
 
-Usage: python mk_tiny_paligemma.py paligemma|paligemma2|paligemma-vl|paligemma2-vl <outdir>
+Usage: python mk_tiny_paligemma.py paligemma|paligemma2|paligemma-vl|paligemma2-vl|paligemma2-vl-window <outdir>
 """
 import json
 import os
@@ -32,6 +32,7 @@ TEXT = {
 }
 TEXT["paligemma-vl"] = TEXT["paligemma"]
 TEXT["paligemma2-vl"] = dict(TEXT["paligemma2"], sliding_window=32)
+TEXT["paligemma2-vl-window"] = dict(TEXT["paligemma2"], sliding_window=8)
 
 
 def fetch(name, target):
@@ -51,7 +52,7 @@ def main():
     family, out = sys.argv[1], sys.argv[2]
     os.makedirs(out, exist_ok=True)
     text = dict(TEXT[family])
-    vl = family.endswith("-vl")
+    vl = "-vl" in family
     vision = dict(model_type="siglip_vision_model", hidden_size=32, intermediate_size=64, num_attention_heads=2, num_hidden_layers=2 if vl else 1,
                   patch_size=14, image_size=56 if vl else 28, projection_dim=text["hidden_size"])
     config = PaliGemmaConfig(text_config=text, vision_config=vision, image_token_index=257152, projection_dim=text["hidden_size"],

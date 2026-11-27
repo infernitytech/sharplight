@@ -12,7 +12,11 @@ namespace Sharplight.Vision.Tests;
 /// moon-landing test image (moon-448x448.png, resized to 224² by the preprocessor) with PaliGemma task prompts through the imported prompt
 /// template: the greedy tokens equal transformers' with <c>token_type_ids</c> (the image + prompt prefix attends bidirectionally, issue #105;
 /// references from tools/paligemma_reference.py in fp32 on each checkpoint's own weights, reference-moon-*.json next to them), on the
-/// single-session path and through the engine. Skipped without the files in models/hf/paligemma-3b-mix-224[-bf16] (docs/model-support.md section 8.3).
+/// single-session path and through the engine. paligemma2-3b-mix-448 (PaliGemma 2, issue #148; google's release is gated, so the bf16 copy is
+/// mlx-community/paligemma2-3b-mix-448-bf16 turned back into a transformers checkpoint, the patch convolution transposed to [O, C, H, W], and
+/// saved by transformers): 1024 image rows, a prefix longer than the 512 rows a CPU pass would otherwise hold, so the model must raise its rows per
+/// pass (<see cref="LlmModel.PrefixPassRows"/>) for the prefix to be one block. Skipped without the files in models/hf/&lt;checkpoint&gt;
+/// (docs/model-support.md section 8.3).
 /// </summary>
 public class PaliGemmaVisionTests
 {
@@ -24,6 +28,10 @@ public class PaliGemmaVisionTests
     [InlineData("paligemma-3b-mix-224-bf16", "caption", false)]
     [InlineData("paligemma-3b-mix-224-bf16", "caption", true)]
     [InlineData("paligemma-3b-mix-224-bf16", "answer", true)]
+    [InlineData("paligemma2-3b-mix-448", "caption", false)]
+    [InlineData("paligemma2-3b-mix-448", "answer", false)]
+    [InlineData("paligemma2-3b-mix-448", "caption", true)]
+    [InlineData("paligemma2-3b-mix-448", "answer", true)]
     public async Task PaliGemma_3b_mix_matches_transformers_on_the_test_image(string checkpoint, string task, bool gpu)
     {
         string dir = Path.Combine(Home, "models/hf", checkpoint);
@@ -36,11 +44,13 @@ public class PaliGemmaVisionTests
         using var doc = JsonDocument.Parse(File.ReadAllBytes(refPath));
         var r = doc.RootElement;
         var greedy = r.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).Where(t => t != 1).ToArray();
-        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 512 });
+        int imageTokens = r.GetProperty("image_tokens").GetInt32();
+        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot!], ContextLength = imageTokens + 256 });
+        Assert.True(model.BatchTokens >= imageTokens + LlmModel.PrefixTextRows, $"{model.BatchTokens} rows per pass");
         using var vision = model.CreateVisionEncoder();
         Assert.Equal(VisionParameters.PrefixImageAttention, vision.Parameters.ImageAttention);
         var image = PngCodec.Read(png);
-        Assert.Equal(256, vision.Preprocess(image).TokenCount);
+        Assert.Equal(imageTokens, vision.Preprocess(image).TokenCount);
 
         // The imported template renders PaliGemmaProcessor's prompt; the generator adds <bos> itself.
         string prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(

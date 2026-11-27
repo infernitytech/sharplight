@@ -42,12 +42,16 @@
 #define SPANS 0
 #endif
 // LOOKAHEAD (`main`, `fa` and `fe` with FE_CAUSAL; cached attention without CHUNK, SELECTED or COMP_ATTN): query row t also sees the
-// look[t] keys after its own position (rows of the same pass and sequence), e.g. the rest of its image (Gemma 3); with a window it also
-// sees the earlier rows of its block beyond the window (transformers' (causal AND window) OR block, PaliGemma's prefix; `look_back`). The
+// look[t] keys after its own position (rows of the same pass and sequence), e.g. the rest of its image (Gemma 3); a window counts back from
+// the own position (transformers' window AND (causal OR block), Gemma 3 / 4), with LOOK_BLOCK the row also sees the earlier rows of its block
+// beyond the window (transformers' (causal AND window) OR block, PaliGemma 2's prefix; `look_back`). The
 // flash kernels take a block's key range from its last row: row limits (own position + 1 + look[t]) never decrease within a run (a block's
 // rows all end at the block's end, rows after it later, rows before it earlier), nor over the pass (no block crosses a run).
 #ifndef LOOKAHEAD
 #define LOOKAHEAD 0
+#endif
+#ifndef LOOK_BLOCK
+#define LOOK_BLOCK 0
 #endif
 #ifndef CAUSAL
 #define CAUSAL 0
@@ -664,7 +668,7 @@ struct Params
 #endif
 };
 
-#if LOOKAHEAD
+#if LOOKAHEAD && LOOK_BLOCK
 // Rows of the pass before query row t (of the whole pass) in its block, which it sees even beyond the window: the block starts at the
 // first row r <= t whose limit r + look[r] reaches t (the limits never decrease over the pass, see LOOKAHEAD); 0 for a causal row.
 uint look_back(int* look, uint t)
@@ -812,7 +816,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #endif
 #if LOOKAHEAD
     L += uint(p.look[t]);   // the later rows of the pass this row also sees
-#if WINDOW && !FULL_ATTN
+#if WINDOW && !FULL_ATTN && LOOK_BLOCK
     jLo = min(jLo, qPos - look_back(p.look, t));   // and the earlier rows of its block, even beyond the window
 #endif
 #endif
@@ -1238,7 +1242,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     // Rows that see later rows of the pass: the limits are non-decreasing within a run, so the block's last row has the largest.
     rowEnd += uint(p.look[qRow0 + min(tq, qT - 1)]);
     L += uint(p.look[qRow0 + min(qT, t0 + FA_BR) - 1]);
-#if WINDOW
+#if WINDOW && LOOK_BLOCK
     // With a window the earlier rows of a row's block stay visible; block starts never decrease either, so the first row's is the lowest.
     rowBeg = min(rowBeg, nPast + min(tq, qT - 1) - look_back(p.look, qRow0 + min(tq, qT - 1)));
     jFirst = min(jFirst, (nPast + t0 - look_back(p.look, qRow0 + t0)) / FA_BC * FA_BC);
@@ -1906,7 +1910,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if FE_CAUSAL && WINDOW
     // Sliding window: the block's keys start at its first query's window (whole tiles, so the tiles match the unwindowed form's).
     uint windowStart = nPast + t0 + 1 > WINDOW ? (nPast + t0 + 1 - WINDOW) / FE_BC * FE_BC : 0;
-#if LOOKAHEAD
+#if LOOKAHEAD && LOOK_BLOCK
     // The first query's block stays visible beyond the window (block starts never decrease, see LOOKAHEAD).
     windowStart = min(windowStart, (nPast + t0 - look_back(p.look, qRow0 + t0)) / FE_BC * FE_BC);
 #endif
@@ -2002,7 +2006,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     float2 m2 = float2(-1e30, -1e30), l2 = float2(0, 0);
 #if FE_CAUSAL && LOOKAHEAD
     uint4 ahead = uint4(uint(p.look[qRow0 + min(tq0, qT - 1)]), uint(p.look[qRow0 + min(tq0 + 8, qT - 1)]), 0, 0);
-#if WINDOW
+#if WINDOW && LOOK_BLOCK
     ahead.zw = uint2(look_back(p.look, qRow0 + min(tq0, qT - 1)), look_back(p.look, qRow0 + min(tq0 + 8, qT - 1)));
 #endif
 #endif
@@ -2022,7 +2026,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     bool rowValid = tq < qT;
 #if FE_CAUSAL && LOOKAHEAD
     uint ahead = uint(p.look[qRow0 + min(tq, qT - 1)]);
-#if WINDOW
+#if WINDOW && LOOK_BLOCK
     uint back = look_back(p.look, qRow0 + min(tq, qT - 1));   // the earlier rows of its block stay visible beyond the window
 #else
     uint back = 0;
