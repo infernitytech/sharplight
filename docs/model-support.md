@@ -4182,7 +4182,8 @@ Not done (follow-ups): batching for TimesFM / Moirai / Chronos-2, the endpoint i
 which `MultiSequence` cannot rewrite (a plain `Attention` reads them), stay shared and grow to N contexts × `encoder.rows`. One pass draws the next token of
 up to 64 paths (lanes, one KV slot each), of up to 8 series of a `ForecastBatchAsync` call: the first pass of a group writes the encoder rows of its series
 back to back, and each lane's `source_spans` row selects its own series' rows. Lanes and contexts are sized so that each adds at most 256 MiB of state
-(at least the default sample count of lanes): chronos-t5-small gets 64 lanes and 8 contexts; larger models get fewer.
+(1 GiB on a discrete GPU since #122; at least the default sample count of lanes), capped at 256 lanes (64 before #122) and 8 contexts: chronos-t5-small gets
+256 lanes and 8 contexts everywhere, chronos-t5-base / -large 256 / 168 lanes and 8 contexts on a discrete GPU (112 / 42 lanes and 7 / 2 contexts on the CPU).
 
 Seeded sampling: every series draws from `new Random(seed)` as a single `ForecastAsync` does, hands each path of a 64-step block its own generator
 (`new Random(series.Next())`, in path order), and the path draws only from that, in parallel with the other lanes. A seed therefore gives the same paths
@@ -4196,4 +4197,20 @@ a seed gives 100 % equal paths in 1-, 7- and 64-lane passes and inside a two-ser
 
 Speed (`Batched_sampling_speed`, explicit; chronos-t5-small, default 20 paths × 64 steps, best of 3, Ryzen 9 9950X CPU): one path per pass 2449 ms,
 batched 239 ms (10.3x). 8 series: 1849 ms one forecast after another, 1384 ms in one `ForecastBatchAsync` call (1.3x; at 64 lanes per pass the CPU
-matmuls are already compute bound). Not measured on a discrete GPU (#122).
+matmuls are already compute bound; 2.0x with the 256-lane cap of #122, Ryzen 9 7950X under load).
+
+On a discrete NVIDIA GPU (#122, RTX 4090, `SHARPLIGHT_VK_DEVICES=0`, best of 3; all `ChronosTests` parity cases incl. the batched several-series case pass on
+Vulkan and with `SHARPLIGHT_TEST_PROVIDER=cuda`). Batched paths, and the 8-series batch before and after the caps of #122:
+
+| model | provider | one path per pass | batched (20 paths) | 8 series one after another | 8 series in one batch, before | after (lanes, contexts) |
+|---|---|---|---|---|---|---|
+| chronos-t5-small | Vulkan | 811 ms | 68 ms (11.9x) | 487 ms | 331 ms (1.5x) | 192 ms (2.8x; 256, 8) |
+| chronos-t5-small | CUDA | 624 ms | 80 ms (7.8x) | 513 ms | 334 ms (1.5x) | 190 ms (2.8x; 256, 8) |
+| chronos-t5-base | Vulkan | 1687 ms | 144 ms (11.7x) | 1103 ms | 543 ms (2.0x; 112, 7) | 382 ms (2.9x; 256, 8) |
+| chronos-t5-base | CUDA | 1374 ms | 138 ms (9.9x) | 1061 ms | 529 ms (2.0x; 112, 7) | 378 ms (2.9x; 256, 8) |
+| chronos-t5-large | Vulkan | 4324 ms | 331 ms (13.1x) | 2603 ms | 1583 ms (1.6x; 42, 2) | 906 ms (2.9x; 168, 8) |
+| chronos-t5-large | CUDA | 3533 ms | 325 ms (10.9x) | 2492 ms | 1604 ms (1.6x; 42, 2) | 862 ms (3.0x; 168, 8) |
+
+(base and large "before" columns were measured with the 256-lane cap and the 256 MiB budget, i.e. the budget alone limited them.) Series batching pays on the
+GPU, more so once a whole 8-series batch of default forecasts (160 paths) fits one pass per step: at 64 lanes it took three. The wider cap costs a single
+20-path forecast nothing (64-69 ms Vulkan at 64, 160 and 256 lanes). The 160 / 256-lane runs of chronos-t5-small: 219 / 194 ms (Vulkan), 214 / 182 ms (CUDA).

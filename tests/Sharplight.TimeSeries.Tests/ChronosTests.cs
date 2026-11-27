@@ -151,6 +151,8 @@ public class ChronosTests
     [Theory(Explicit = true)]
     [InlineData("chronos-t5-small", false)]
     [InlineData("chronos-t5-small", true)]
+    [InlineData("chronos-t5-base", true)]
+    [InlineData("chronos-t5-large", true)]
     public async Task Batched_sampling_speed(string name, bool gpu)
     {
         // Wall time of a default forecast (20 paths, 64 steps) one path per pass and batched, and of 8 series in one ForecastBatchAsync call.

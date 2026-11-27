@@ -26,9 +26,14 @@ namespace Sharplight.TimeSeries;
 internal sealed class TokenForecasterClient : ITimeSeriesForecaster
 {
     private const string OutputRowsSymbol = "R";
-    private const int MaxLanes = 64;
+    // Lane and context caps of the batched decoder (#122): on the RTX 4090 a full 8-series batch of default forecasts (160 paths) in one pass per step
+    // is 1.4x faster than in three 64-lane passes, and 256 lanes are no slower for a single forecast (CPU as well).
+    private const int MaxLanes = 256;
     private const int MaxContexts = 8;
-    private const long StateBudget = 256L << 20;   // bytes of per-lane KV rows, and of shared cross-attention rows, the batched decoder may add
+    // Bytes of per-lane KV rows, and of shared cross-attention rows, the batched decoder may add: more on a discrete GPU (its own memory), where chronos-t5-base /
+    // -large then get 256 / 168 lanes and 8 contexts (8-series batch 1.4x / 1.8x faster than at 256 MiB); CPU and integrated devices share host memory.
+    private const long StateBudget = 256L << 20;
+    private const long DiscreteStateBudget = 1024L << 20;
     private static readonly float[] s_levels = [0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f];
     private readonly TaskModel _model;
     private readonly CompiledModel _encoder;
@@ -188,6 +193,7 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
         var component = model.Description.Component(ModelComponentRoles.Decoder);
         var graph = model.ComponentGraph(ModelComponentRoles.Decoder);
         long laneContext = component.SymbolBounds.GetValueOrDefault(WellKnown.ContextSymbol, PredictionLength + 1);
+        long budget = model.Options.Devices.FirstOrDefault()?.Device.Info.Kind == DeviceKind.DiscreteGpu ? DiscreteStateBudget : StateBudget;
         double laneBytes = 0;
         double contextBytes = 0;
         foreach (var state in graph.States.Select(v => v.State!).Distinct())
@@ -203,10 +209,10 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
             }
         }
 
-        lanes = (int)Math.Clamp(StateBudget / Math.Max(laneBytes, 1), 1, MaxLanes);
+        lanes = (int)Math.Clamp(budget / Math.Max(laneBytes, 1), 1, MaxLanes);
         lanes = Math.Max(lanes, Math.Min(_defaultSamples, MaxLanes));
         // Without per-row source spans every lane would see all the cross-attention rows: one context per pass.
-        contexts = graph.TryInput(InputRole.RowSpans) is null ? 1 : (int)Math.Clamp(StateBudget / Math.Max(contextBytes, 1), 1, Math.Min(MaxContexts, lanes));
+        contexts = graph.TryInput(InputRole.RowSpans) is null ? 1 : (int)Math.Clamp(budget / Math.Max(contextBytes, 1), 1, Math.Min(MaxContexts, lanes));
         var bounds = new Dictionary<string, long>(component.SymbolBounds, StringComparer.Ordinal);
         bounds.Remove(WellKnown.TokenSymbol);
         bounds.Remove(WellKnown.ContextSymbol);
