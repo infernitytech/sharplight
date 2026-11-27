@@ -746,7 +746,7 @@ full-width q/k norms, 45 blocks of 3200): embeddings within 7e-4 relative rms of
 towers; with the Q4_K_M text model 64 greedy tokens identical to llama-mtmd-cli on the single view; on the tiled image the first token is a near-tie
 ("This" 24.38 / "The" 24.27 in the engine, llama.cpp takes "The"), and with that token forced the next 30 are identical before the two engines'
 different 8-bit activations of the quantized text model part on another near-tie. InternVL 2.5 with InternLM2 text (#147; no published GGUFs,
-converted from OpenGVLab's checkpoints with `tools/convert_internlm2_internvl.py <llama.cpp> <checkpoint> <converter args>`, which works around two
+converted from OpenGVLab's checkpoints with `tests/Sharplight.Families.Tests/tools/convert_internlm2_internvl.py <llama.cpp> <checkpoint> <converter args>`, which works around two
 failures of llama.cpp 9fa7a33's converter on them: llm_config's vocab_size counts the added tokens, and the top-level config has no eos id):
 InternVL2_5-2B (internlm2_5-1_8b-chat, InternViT-300M; f16 text + f16 mmproj) — embeddings within 8e-6 relative rms of transformers on the
 mmproj's weights (`--vision-only` with `internvl_hf_config.py`, which maps the InternLM2 sizes onto a stand-in Qwen2 config: transformers'
