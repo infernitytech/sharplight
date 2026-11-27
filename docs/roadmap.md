@@ -385,9 +385,10 @@ GPU (Vulkan):
   decode, reads at the disk's 7.3 GB/s. Next: next-layer expert prediction to overlap the reads with the GPU part of the step, spare VRAM
   as a second cache tier, prefill on the GPU from the cache slots (streamed chunks), Vulkan imports of the slots, io_uring on a host that
   allows it, DirectStorage / GPUDirect Storage readers, a frequency-aware admission (the hit rate is 38-41 % with 8 % of the experts cached).
-- **Chunked delta rule, split form**: the sequential part now waits between steps rather than on tensor cores. FLA's
-  split (short sequential state pass plus a parallel output kernel) needs 100–400 MB scratch for an estimated 1–2 % of
-  prefill (§18).
+- **Chunked delta rule, split form**: tried and dropped (#115, benchmarks §134). FLA's split (short sequential state pass,
+  chunk-parallel W / U0 and output kernels) made 27B prefill 1–4 % slower on Vulkan and CUDA: the new kernels are bound by
+  memory traffic and the sequential pass only got 1.6x shorter. The patch is in `bench/results/s134/`. The remaining
+  lever is the CUDA build of the fused pass, 35 % slower than Vulkan's (#164).
 - **Chunked scans for other recurrences**: Mamba-2 SSD runs on the chunked delta-rule kernels (benchmarks §135; computing
   C Bᵀ once per group instead of per head is open, #162); RWKV-7 needs a formulation for its per-channel decay and low-rank
   term (FLA `chunk_dplr`, #161).

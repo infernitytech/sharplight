@@ -1546,9 +1546,8 @@ so two workgroups fit per multiprocessor: 609 → 520 µs.
   * At model level the one-part form is indistinguishable (18.2) and saves a further 340 µs per layer at T = 2048 on the
     27B (≈ 3 % of prefill, +8 % at T = 512 on FP8).
   * Making it the default for LLM graphs is a policy decision.
-* **Sequential pass latency.** FLA's split would shorten the sequential chain to two products per chunk (`W Sᵀ` and the state
-  update) by moving the output products into a chunk-parallel kernel. The cost is storing the per-chunk states: 32 × 48 ×
-  64 KB = 100 MB at T = 2048, 400 MB at 8192. The estimated gain is about 1-2 % of 27B prefill.
+* **Sequential pass latency.** FLA's split (two products per chunk in the sequential pass, stored per-chunk states, chunk-parallel
+  outputs) was implemented and measured in section 134: 1-4 % *slower* 27B prefill on Vulkan and CUDA, so not kept.
 * **Chunked prefill with batch 512.** The 27B's default `--batch 512` cuts long prompts into 512-row passes. Each pass starts
   the chunked form from the carried state, which is correct, but the per-pass fixed costs (3 launches) are paid per 512
   rows.
@@ -19554,6 +19553,111 @@ issue #160.
 bench/results/s133/single.sh <out dir>       # llama.cpp release builds under ~/llama-ref/{cuda12,vulkan}/llama-b11177
 [SHARPLIGHT_MV_ROWS=n] bench/BatchBench/bin/Release/net11.0/BatchBench <27B Q8_0 gguf> --ctx 2048 --modes greedy --sizes 1 \
   --profile 1 --profile-mode greedy
+```
+
+## 134. Chunked delta rule, FLA-style split form: measured slower than the fused sequential pass, not kept (27B FP8 / Q8_0 prefill 1-4 % slower on Vulkan and CUDA, RTX PRO 6000) (2026-11-27)
+
+#115, the "sequential pass latency" item of 18.7. The idea was FLA's `chunk_gated_delta_rule` split: shorten the sequential chain
+of `delta_chunk_state` to two products per chunk, store every chunk's start state, and compute the outputs in a chunk-parallel
+kernel. It was implemented, passes the tests on both providers and is measurably slower on full 27B prefill steps at every
+length and precision, on Vulkan and on CUDA, so it is **not merged**. The implementation is kept as a patch against `main`
+`2702e5f2`: [`bench/results/s134/split-form.patch`](../bench/results/s134/split-form.patch), switched on by
+`SHARPLIGHT_DELTA_CHUNK_SPLIT=1` when applied. Script: [`bench/s134_split.sh`](../bench/s134_split.sh), raw output in
+[`bench/results/s134/`](../bench/results/s134). Same build and GPU for both forms (RTX PRO 6000 Blackwell Max-Q, driver 610.57,
+nothing else on the GPU apart from the desktop).
+
+### 134.1 What was built
+
+With U0 = Tb V and W = Tb diag(exp G) K (both independent of the state), U = Tb (V - diag(exp G) K S0ᵀ) = U0 - W S0ᵀ. Five launches
+instead of three:
+
+* `delta_chunk_qk`: unchanged.
+* `delta_chunk_prep`: also writes Tb diag(exp G) as a third f16 plane.
+* `delta_chunk_wu` (new, all chunks in parallel): -W into row-indexed f16 planes, and U0 straight into `o`.
+* `delta_chunk_state` (split variant), per chunk:
+  1. stage and round the state (as before) and copy its f16 parts into the chunk's start-state slot;
+  2. -W S0ᵀ;
+  3. U = U0 - W S0ᵀ, written to `o`, with U' = diag(exp(G_last - G)) U;
+  4. Sᵀ ← exp(G_last) Sᵀ + Kᵀ U'.
+
+  That is 3-4 barriers per chunk instead of 6-7.
+* `delta_chunk_out` (new, all chunks in parallel): O = SCALE diag(exp G) Q S0ᵀ + P U, reading U from `o` and overwriting it.
+
+Unchanged, and covered by `ChunkedDeltaRuleTests`, all passing on Vulkan and CUDA:
+
+* the two-part and one-part forms;
+* 16-bit states rounded after every chunk (the stored start state is the rounded one, `PassesCutAtChunkEndsMatchOnePass`);
+* snapshots and the rollback form.
+
+The accuracy equals the fused pass's: relRms against the CPU oracle differs only in the third digit, for example
+4.71e-7 vs 4.74e-7, and 5.16e-4 vs 5.13e-4 for one part.
+
+Chunk start states take one slot per chunk, consecutive per run in table order. Each workgroup sums the earlier runs' chunk
+counts, so no host data is needed. For a single sequence that is one slot per 64 rows; multi-sequence batches get 8 slots more.
+A batch whose runs could need more launches the fused pass as well, and that pass serves exactly the runs that do not fit (new
+test `ChunkedMultiSequenceBeyondStartStateSlotsMatchesCpu`: 12 runs of 65 rows).
+
+Scratch for the 27B at T = 2048, two parts, is 129 MB of start states plus 52 MB of W planes plus a third tp plane, on top of
+section 18's 87 MB.
+
+### 134.2 Kernel GPU time, 27B FP8
+
+Min µs per launch (48 delta-net layers), `bench/s134_split.sh profile vulkan|cuda`. "fused" is `main`; "split" is the sum of
+wu + state + out; qk / prep are the same in both.
+
+| provider | N | parts | fused state | split: wu + state + out | step GPU time fused → split |
+|---|---|---|---|---|---|
+| Vulkan | 512 | 2 | 131 | 53 + 78 + 70 = 201 | 115.6 → 118.9 ms (+2.9 %) |
+| | 2048 | 2 | 517 | 211 + 318 + 326 = 855 | 446.0 → 464.8 ms (+4.2 %) |
+| | 8192 | 2 | 2148 | 835 + 1269 + 1310 = 3414 | 1902.9 → 1994.9 ms (+4.8 %) |
+| | 512 | 1 | 64 | 29 + 47 + 35 = 111 | 111.2 → 113.7 ms (+2.2 %) |
+| | 2048 | 1 | 240 | 102 + 189 + 131 = 422 | 430.4 → 442.4 ms (+2.8 %) |
+| | 8192 | 1 | 1004 | 426 + 826 + 632 = 1884 | 1851.4 → 1904.2 ms (+2.9 %) |
+| CUDA | 512 | 2 | 178 | 42 + 95 + 78 = 215 | 76.9 → 78.7 ms (+2.4 %) |
+| | 2048 | 2 | 696 | 171 + 422 + 330 = 923 | 302.4 → 318.3 ms (+5.3 %) |
+| | 8192 | 2 | 2723 | 701 + 1641 + 1345 = 3687 | 1268.7 → 1327.1 ms (+4.6 %) |
+| | 512 | 1 | 88 | 22 + 61 + 42 = 125 | 70.9 → 72.4 ms (+2.1 %) |
+| | 2048 | 1 | 348 | 79 + 246 + 160 = 485 | 281.0 → 290.7 ms (+3.5 %) |
+| | 8192 | 1 | 1366 | 428 + 966 + 696 = 2090 | 1181.5 → 1223.6 ms (+3.6 %) |
+
+### 134.3 Prefill throughput, Qwen3.8-27B
+
+`bench/s134_split.sh prefill vulkan|cuda`: one prefill chunk of N rows (`--bench N --ctx N+256 --batch N`, default precision =
+two parts), best of the CLI's repetitions, tok/s.
+
+| weights | N | Vulkan fused | Vulkan split | CUDA fused | CUDA split |
+|---|---|---|---|---|---|
+| FP8 | 512 | 4513 | 4405 (-2.4 %) | 6668 | 6494 (-2.6 %) |
+| | 2048 | 4626 | 4467 (-3.4 %) | 6732 | 6416 (-4.7 %) |
+| | 8192 | 4332 | 4173 (-3.7 %) | 6453 | 6181 (-4.2 %) |
+| Q8_0 | 512 | 3153 | 3136 (-0.5 %) | 3240 | 3188 (-1.6 %) |
+| | 2048 | 3245 | 3142 (-3.2 %) | 3431 | 3344 (-2.6 %) |
+| | 8192 | 3056 | 2947 (-3.6 %) | 3346 | 3249 (-2.9 %) |
+
+### 134.4 Why it does not pay here
+
+* **The sequential pass only gets 1.3-1.7x shorter.** It went from 517 to 318 µs at T = 2048, not the 2-3x the phase count
+  suggests. With 192 workgroups on 188 SMs, each chunk still waits for its global loads (W, U0, Kᵀ) and stores (start state, U)
+  and for 3-4 barriers: about 10 µs per chunk against 16 µs. Overlapping the loads with the barriers by preloading the W and Kᵀ
+  fragments a phase earlier made it slower (338 µs, register pressure). So did 256 threads (370 µs) and 16-column blocks
+  (463 µs).
+* **The chunk-parallel kernels are bound by memory traffic.** It is the traffic itself, not latency: `delta_chunk_out` streams
+  the 100 MB of start states plus Q, P and U, and `delta_chunk_wu` streams Tb, Tb diag(exp G), K and V and writes W and U0, about
+  245 MB per layer at T = 2048, at roughly 1.5 TB/s. Even at full bandwidth, the two kernels need about 230 µs of traffic, while
+  the split saves at most 200 µs in the sequential pass.
+* **One part does not change the picture.** It halves the traffic, and the fused one-part pass is already short (240 µs).
+
+This GPU has more SMs than the 27B has (value head, column block) pairs (188 vs 192). On GPUs with fewer SMs (RTX 4090: 128),
+both forms have the same 192-workgroup sequential grid, so no different outcome is expected. Folding `delta_chunk_wu` into
+`delta_chunk_prep` would save one round trip of Tb / K. It does not fit the 48 KB of shared memory next to prep's two f32 tiles,
+and it would not close a gap of 340 µs either.
+
+Found on the way: the fused `delta_chunk_state` is about 35 % slower on the CUDA provider than on Vulkan (696 vs 517 µs at
+T = 2048, two parts). It is 11.5 % of the CUDA prefill step: #164.
+
+```bash
+git switch -d 2702e5f2 && git apply <saved copy of bench/results/s134/split-form.patch> && dotnet build Sharplight.slnx -c Release
+FP8=<Qwen3.8-27B-FP8 dir> Q8=<Qwen3.8-27B-Q8_0.gguf> bench/s134_split.sh profile vulkan   # also: cuda; prefill vulkan|cuda
 ```
 
 ## 135. Chunked Mamba-2 SSD selective scan (granite-4.0-h-tiny Q8_0 prefill T = 2048: scan 631 → 407 µs per layer, 21.3k → 24.1k tok/s on Vulkan, 19.9k → 23.6k on CUDA; RTX 4090) (2026-11-27)

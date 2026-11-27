@@ -1,0 +1,72 @@
+== fp8 cuda pp512 parts=2 split=0
+GPU time 76.88 ms
+     8.626 ms  11.2%     48x  min    178.0 us  delta_chunk delta_chunk_state T=512,R=1|1,2,3
+     3.296 ms   4.3%     48x  min     67.4 us  delta_chunk delta_chunk_prep T=512,R=1|1,2,3
+     0.311 ms   0.4%     48x  min      5.9 us  delta_chunk delta_chunk_qk T=512,R=1|1,2,3
+== fp8 cuda pp512 parts=2 split=1
+GPU time 78.72 ms
+     4.669 ms   5.9%     48x  min     94.6 us  delta_chunk delta_chunk_state T=512,R=1|1,2,3
+     3.818 ms   4.9%     48x  min     78.2 us  delta_chunk delta_chunk_out T=512,R=1|1,2,3
+     3.395 ms   4.3%     48x  min     68.5 us  delta_chunk delta_chunk_prep T=512,R=1|1,2,3
+     2.069 ms   2.6%     48x  min     41.8 us  delta_chunk delta_chunk_wu T=512,R=1|1,2,3
+     0.308 ms   0.4%     48x  min      5.9 us  delta_chunk delta_chunk_qk T=512,R=1|1,2,3
+== fp8 cuda pp512 parts=1 split=0
+GPU time 70.85 ms
+     4.360 ms   6.2%     48x  min     88.0 us  delta_chunk delta_chunk_state T=512,R=1|1,2,3
+     2.058 ms   2.9%     48x  min     41.2 us  delta_chunk delta_chunk_prep T=512,R=1|1,2,3
+     0.287 ms   0.4%     48x  min      4.6 us  delta_chunk delta_chunk_qk T=512,R=1|1,2,3
+== fp8 cuda pp512 parts=1 split=1
+GPU time 72.37 ms
+     2.970 ms   4.1%     48x  min     61.1 us  delta_chunk delta_chunk_state T=512,R=1|1,2,3
+     2.096 ms   2.9%     48x  min     42.7 us  delta_chunk delta_chunk_prep T=512,R=1|1,2,3
+     2.074 ms   2.9%     48x  min     42.0 us  delta_chunk delta_chunk_out T=512,R=1|1,2,3
+     1.101 ms   1.5%     48x  min     22.2 us  delta_chunk delta_chunk_wu T=512,R=1|1,2,3
+     0.281 ms   0.4%     48x  min      4.6 us  delta_chunk delta_chunk_qk T=512,R=1|1,2,3
+== fp8 cuda pp2048 parts=2 split=0
+GPU time 302.38 ms
+    34.855 ms  11.5%     48x  min    696.0 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+    10.119 ms   3.3%     48x  min    198.4 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     1.352 ms   0.4%     48x  min     26.5 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+== fp8 cuda pp2048 parts=2 split=1
+GPU time 318.28 ms
+    20.981 ms   6.6%     48x  min    421.9 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+    16.849 ms   5.3%     48x  min    329.5 us  delta_chunk delta_chunk_out T=2048,R=1|1,2,3
+    10.593 ms   3.3%     48x  min    209.0 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     8.517 ms   2.7%     48x  min    170.7 us  delta_chunk delta_chunk_wu T=2048,R=1|1,2,3
+     1.369 ms   0.4%     48x  min     26.9 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+== fp8 cuda pp2048 parts=1 split=0
+GPU time 280.97 ms
+    17.620 ms   6.3%     48x  min    347.9 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+     6.468 ms   2.3%     48x  min    125.1 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     0.757 ms   0.3%     48x  min     14.2 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+== fp8 cuda pp2048 parts=1 split=1
+GPU time 290.74 ms
+    12.755 ms   4.4%     48x  min    246.3 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+     8.210 ms   2.8%     48x  min    159.5 us  delta_chunk delta_chunk_out T=2048,R=1|1,2,3
+     6.707 ms   2.3%     48x  min    128.8 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     4.014 ms   1.4%     48x  min     78.5 us  delta_chunk delta_chunk_wu T=2048,R=1|1,2,3
+     0.769 ms   0.3%     48x  min     14.2 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+== fp8 cuda pp8192 parts=2 split=0
+GPU time 1268.68 ms
+   144.474 ms  11.4%     48x  min   2722.5 us  delta_chunk delta_chunk_state T=8192,R=1|1,2,3
+    36.232 ms   2.9%     48x  min    680.7 us  delta_chunk delta_chunk_prep T=8192,R=1|1,2,3
+     8.778 ms   0.7%     48x  min    180.0 us  delta_chunk delta_chunk_qk T=8192,R=1|1,2,3
+== fp8 cuda pp8192 parts=2 split=1
+GPU time 1327.08 ms
+    84.409 ms   6.4%     48x  min   1640.5 us  delta_chunk delta_chunk_state T=8192,R=1|1,2,3
+    70.420 ms   5.3%     48x  min   1344.5 us  delta_chunk delta_chunk_out T=8192,R=1|1,2,3
+    38.428 ms   2.9%     48x  min    727.7 us  delta_chunk delta_chunk_prep T=8192,R=1|1,2,3
+    35.366 ms   2.7%     48x  min    701.1 us  delta_chunk delta_chunk_wu T=8192,R=1|1,2,3
+     8.663 ms   0.7%     48x  min    178.5 us  delta_chunk delta_chunk_qk T=8192,R=1|1,2,3
+== fp8 cuda pp8192 parts=1 split=0
+GPU time 1181.50 ms
+    73.268 ms   6.2%     48x  min   1366.0 us  delta_chunk delta_chunk_state T=8192,R=1|1,2,3
+    22.450 ms   1.9%     48x  min    430.1 us  delta_chunk delta_chunk_prep T=8192,R=1|1,2,3
+     5.942 ms   0.5%     48x  min    120.1 us  delta_chunk delta_chunk_qk T=8192,R=1|1,2,3
+== fp8 cuda pp8192 parts=1 split=1
+GPU time 1223.58 ms
+    52.411 ms   4.3%     48x  min    966.3 us  delta_chunk delta_chunk_state T=8192,R=1|1,2,3
+    36.397 ms   3.0%     48x  min    696.1 us  delta_chunk delta_chunk_out T=8192,R=1|1,2,3
+    23.289 ms   1.9%     48x  min    440.6 us  delta_chunk delta_chunk_prep T=8192,R=1|1,2,3
+    20.796 ms   1.7%     48x  min    428.4 us  delta_chunk delta_chunk_wu T=8192,R=1|1,2,3
+     5.963 ms   0.5%     48x  min    121.2 us  delta_chunk delta_chunk_qk T=8192,R=1|1,2,3

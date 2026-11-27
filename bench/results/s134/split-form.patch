@@ -1,0 +1,839 @@
+diff --git a/src/Sharplight.Shaders/DiagnosticSwitches.cs b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+index a221f897..bd602236 100644
+--- a/src/Sharplight.Shaders/DiagnosticSwitches.cs
++++ b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+@@ -642,6 +642,12 @@ internal static class DiagnosticSwitches
+     /// <summary>True when the gated delta rule may use its chunked tensor-core form for long runs.</summary>
+     public static bool DeltaChunked { get; } = IsNotZero("SHARPLIGHT_DELTA_CHUNK");
+ 
++    /// <summary>
++    /// True when the chunked delta rule may take its split form (short sequential state pass, chunk-parallel outputs;
++    /// <c>SHARPLIGHT_DELTA_CHUNK_SPLIT=0</c> keeps the fused sequential pass).
++    /// </summary>
++    public static bool DeltaChunkSplit { get; } = IsNotZero("SHARPLIGHT_DELTA_CHUNK_SPLIT");
++
+     /// <summary>Rows of one sequence from which the chunked delta rule serves it.</summary>
+     public static int DeltaChunkMinRows { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_MIN") ?? "64", CultureInfo.CurrentCulture);
+ 
+diff --git a/src/Sharplight.Shaders/Kernels/chunked.slang b/src/Sharplight.Shaders/Kernels/chunked.slang
+index 148c84aa..f345c744 100644
+--- a/src/Sharplight.Shaders/Kernels/chunked.slang
++++ b/src/Sharplight.Shaders/Kernels/chunked.slang
+@@ -51,6 +51,18 @@ using namespace linalg;
+ #ifndef SNAPSHOT
+ #define SNAPSHOT 0
+ #endif
++#ifndef SPLIT
++#define SPLIT 0
++#endif
++#ifndef SPLIT_FALLBACK
++#define SPLIT_FALLBACK 0
++#endif
++// Planes per part of the tp scratch: Tb and P, plus Tb diag(exp G) for the split form.
++#if SPLIT
++#define NTP 3
++#else
++#define NTP 2
++#endif
+ // Row and head strides of g and beta (dense [T, HV] by default). LinearAttention (ONNX) passes beta [T, 1] (B_HS = 0) and,
+ // without a decay, a single zero for g (G_TS = G_HS = 0).
+ #ifndef G_TS
+@@ -81,7 +93,13 @@ typealias MCH = CoopMat<half, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.Mat
+ 
+ // Element offsets of the scratch planes.
+ uint64_t qk_off(uint part, uint which, uint row, uint hk) { return ((uint64_t(part * 2 + which) * SROWS + row) * HK + hk) * DK; }
+-uint64_t tp_off(uint part, uint which, uint row, uint h) { return ((uint64_t(part * 2 + which) * SROWS + row) * HV + h) * CH; }
++uint64_t tp_off(uint part, uint which, uint row, uint h) { return ((uint64_t(part * NTP + which) * SROWS + row) * HV + h) * CH; }
++#if SPLIT
++// Split form: -W rows [PARTS][SROWS][HV][DK] (by global row) and the chunk start states [SLOTS][HV][DV / BV][PARTS][DK][BV]
++// (S^T blocks of BV state columns, row-major, by chunk slot).
++uint64_t w_off(uint part, uint row, uint h) { return ((uint64_t(part) * SROWS + row) * HV + h) * DK; }
++uint64_t s0_off(uint slot, uint h, uint blk, uint part) { return (((uint64_t(slot) * HV + h) * (DV / BV) + blk) * PARTS + part) * uint64_t(DK * BV); }
++#endif
+ 
+ #define LO_SCALE 2048.0
+ 
+@@ -120,6 +138,8 @@ struct ChunkParams
+ #if SNAPSHOT
+     int* snaps;
+ #endif
++    half* w;     // split form: -W planes
++    half* s0;    // split form: chunk start states
+     uint T;
+ };
+ 
+@@ -145,6 +165,30 @@ int4 chunk_run(ChunkParams p, uint z)
+ #endif
+ }
+ 
++// Chunks of run z (0 when the chunked form does not serve it), the slot of its first chunk (its chunks take consecutive
++// slots, runs in table order) and whether all of them fit the SLOTS chunk start states of the split form.
++uint chunk_count(ChunkParams p, uint z)
++{
++    uint n = uint(chunk_run(p, z).z);
++    return n == 0 || n < CHUNK_MIN ? 0u : (n + chunk_shift(p, z) + CH - 1) / CH;
++}
++
++uint chunk_base(ChunkParams p, uint z)
++{
++    uint b = 0;
++#if MULTI_SEQ
++    for (uint i = 0; i < z; i++)
++    {
++        b += chunk_count(p, i);
++    }
++#endif
++    return b;
++}
++
++#if SPLIT
++bool chunk_fits(ChunkParams p, uint z) { return chunk_base(p, z) + chunk_count(p, z) <= SLOTS; }
++#endif
++
+ #ifdef KERNEL_DELTA_CHUNK_QK
+ // ---------------------------------------------------------------------------------------------
+ // One subgroup per (row, key head): q and k rows L2-normalized when NORM_Q / NORM_K, written as f16 planes.
+@@ -199,6 +243,9 @@ void delta_chunk_qk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
+ }
+ #endif
+ 
++// Writes x as f16 parts into a planes array (plane stride `planeSize`).
++#define STORE_PARTS(arr, planeSize, idx, x) { half hi_, lo_; split2(x, hi_, lo_); arr[idx] = hi_; if (PARTS > 1) arr[(planeSize) + (idx)] = lo_; }
++
+ // acc += A * B over the parts: hi*hi into acc, the (scaled) cross products hi*lo + lo*hi into cor;
+ // MMA_DONE folds cor back into acc.
+ #if PARTS > 1
+@@ -338,6 +385,14 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
+         p.tp[tp_off(0, 0, row0 + t, h) + s] = hi;
+ #if PARTS > 1
+         p.tp[tp_off(1, 0, row0 + t, h) + s] = lo;
++#endif
++#if SPLIT
++        // Tb diag(exp G) for W = Tb diag(exp G) K (delta_chunk_wu).
++        split2(pX[t * PAS + s] * pB[s] * exp(pG[s]), hi, lo);
++        p.tp[tp_off(0, 2, row0 + t, h) + s] = hi;
++#if PARTS > 1
++        p.tp[tp_off(1, 2, row0 + t, h) + s] = lo;
++#endif
+ #endif
+     }
+ 
+@@ -376,18 +431,22 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
+ #define CB (BV / 16)
+ #define RB (DK / 16)
+ #define S_ROWS ((RB + NSG - 1) / NSG)
++#define SPLIT_PASS (SPLIT && !SPLIT_FALLBACK)
++#if SPLIT_PASS
++#define ROWS_A DK                   // fA: S^T only (U' goes to fB)
++#define X_ROWS (DK > CH ? DK : CH)  // fX: the f32 state or W S^T
++#else
+ #define ROWS_A (DK > CH ? DK : CH)
++#define X_ROWS (DK > 2 * CH ? DK : 2 * CH)
++#endif
+ #define FS (BV + 8)                 // f16 tile row stride (halves)
+ #define XS BV                       // f32 staging row stride
+-#define X_ROWS (DK > 2 * CH ? DK : 2 * CH)
+ #define V_PER (CH * BV / NTC)
+-groupshared half fA[PARTS * ROWS_A * FS];   // S^T [DK][BV] planes, later U' = diag(exp(G_last - G)) U [64][BV]
+-groupshared half fB[PARTS * CH * FS];       // R [64][BV], later U
+-groupshared float fX[X_ROWS * XS];          // [K; Q] S^T, then U, then P U (two parts: first the f32 state)
++groupshared half fA[PARTS * ROWS_A * FS];   // S^T [DK][BV] planes, later U' = diag(exp(G_last - G)) U [64][BV] (split: fB)
++groupshared half fB[PARTS * CH * FS];       // R [64][BV], later U (split: U')
++groupshared float fX[X_ROWS * XS];          // [K; Q] S^T, then U, then P U (split: -W S^T; two parts: first the f32 state)
+ groupshared float fG[CH];
+ 
+-// Writes x as f16 parts into a planes array (plane stride `planeSize`).
+-#define STORE_PARTS(arr, planeSize, idx, x) { half hi_, lo_; split2(x, hi_, lo_); arr[idx] = hi_; if (PARTS > 1) arr[(planeSize) + (idx)] = lo_; }
+ 
+ // Loads G (thread t < 64: row t) and V (V_PER values per thread) of the chunk of run rows [c, e).
+ #define LOAD_V_G(c, e)                                                                                                \
+@@ -436,6 +495,251 @@ groupshared float fG[CH];
+         }                                                                                                             \
+     }
+ #endif
++#if SPLIT_PASS
++// Split form (FLA's chunk_gated_delta_rule): delta_chunk_wu has written U0 = Tb V into o and -W = -Tb diag(exp G) K into the
++// w planes, so the sequential chain per chunk is two products: U = U0 - W S^T and S^T <- exp(G_last) S^T + K^T U'. Every
++// chunk's start state goes to its s0 slot (the f16 parts the products use, after the 16-bit rounding of STATE_FMT), U into o,
++// and delta_chunk_out computes the outputs of all chunks in parallel.
++// Loads G (thread t < 64: row t) and U0 (V_PER values per thread, from o) of the chunk of run rows [c, e).
++#define LOAD_U0_G(c, e)                                                                                               \
++    {                                                                                                                 \
++        uint r0_ = uint(run.y) + (c), nv_ = (e) - (c);                                                                \
++        if (tid < CH) gNext = p.gc[uint64_t(r0_ + min(tid, nv_ - 1)) * HV + h];                                       \
++        [ForceUnroll]                                                                                                 \
++        for (uint i_ = 0; i_ < V_PER; i_++)                                                                          \
++        {                                                                                                             \
++            uint e_ = tid + i_ * NTC, t_ = e_ / BV, j_ = e_ % BV;                                                     \
++            ur[i_] = t_ < nv_ ? p.o[(uint64_t(r0_ + t_) * HV + h) * DV + j0 + j_] : 0.0;                             \
++        }                                                                                                             \
++    }
++[shader("compute")]
++[numthreads(NTC, 1, 1)]
++void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ChunkParams p)
++{
++    uint h = gid.x, hk = KEY_HEAD(h), j0 = gid.y * BV, blk = gid.y;
++    uint tid = ltid.x, sg = tid / 32;
++    int4 run = chunk_run(p, gid.z);
++    uint n = uint(run.z);
++    if (n == 0 || n < CHUNK_MIN) return;
++    uint slot = chunk_base(p, gid.z);
++#if MULTI_SEQ
++    // Runs whose chunks do not fit the start-state slots take the fused pass (SPLIT_FALLBACK).
++    if (slot + chunk_count(p, gid.z) > SLOTS) return;
++#endif
++    bool fresh = run.w != 0;
++    STATE_T* st = p.state + ((uint64_t(run.x) * HV + h) * DV + j0) * DK;   // S^T(i, j) at st[j * DK + i]
++
++    MC S[S_ROWS][CB];
++#if STATE_FMT
++    if (!fresh)
++    {
++        for (uint e = tid; e < DK * BV; e += NTC)
++        {
++            uint i = e % DK, j = e / DK;
++            fX[i * XS + j] = state_load(st[j * DK + i]);
++        }
++    }
++    GroupMemoryBarrierWithGroupSync();
++#endif
++    [ForceUnroll]
++    for (uint m = 0; m < S_ROWS; m++)
++    {
++        uint ri = sg + m * NSG;
++        [ForceUnroll]
++        for (uint ci = 0; ci < CB; ci++)
++        {
++#if STATE_FMT
++            S[m][ci] = fresh || ri >= RB ? MC(0.0) : MC.Load<CoopMatMatrixLayout.RowMajor>(fX, ri * 16 * XS + ci * 16, XS);
++#else
++            S[m][ci] = fresh || ri >= RB ? MC(0.0) : MC.Load<CoopMatMatrixLayout.ColumnMajor>(st, ci * 16 * DK + ri * 16, DK);
++#endif
++        }
++    }
++#if STATE_FMT
++    GroupMemoryBarrierWithGroupSync();
++#endif
++
++    const uint64_t qkStride = uint64_t(HK) * DK;
++    const uint64_t wStride = uint64_t(HV) * DK;
++    float gNext = 0;
++    float ur[V_PER];
++#if SNAPSHOT
++    uint snapK = uint(max(p.snaps[gid.z * 2], 0));
++    STATE_T* snapSt = p.state + ((uint64_t(p.snaps[gid.z * 2 + 1]) * HV + h) * DV + j0) * DK;
++#endif
++    // Step 2: subgroup sg computes the row tile sg % 4 of W S^T, column tiles sg / 4, sg / 4 + NSG / 4, ...
++    uint rt = sg % 4, ciFirst = sg / 4;
++    uint c0 = 0, c1 = min(n, CH - chunk_shift(p, gid.z));
++    LOAD_U0_G(0, c1)
++    while (c0 < n)
++    {
++        uint row0 = uint(run.y) + c0;
++        uint nv = c1 - c0;
++        bool more = c1 < n;
++        if (tid < CH) fG[tid] = gNext;
++        uint64_t s0Hi = s0_off(slot, h, blk, 0);
++#if PARTS > 1
++        uint64_t s0Lo = s0_off(slot, h, blk, 1);
++#endif
++
++        // 1. S^T -> f16 planes fA [DK][BV] and the chunk's start-state slot (as in the fused pass: staged in f32 for two parts
++        // or a 16-bit state, which is rounded here).
++#define STAGE_STATE (PARTS > 1 || STATE_FMT)
++        [ForceUnroll]
++        for (uint m = 0; m < S_ROWS; m++)
++        {
++            uint ri = sg + m * NSG;
++            if (ri >= RB) continue;
++            [ForceUnroll]
++            for (uint ci = 0; ci < CB; ci++)
++            {
++#if STAGE_STATE
++                S[m][ci].Store<CoopMatMatrixLayout.RowMajor>(fX, ri * 16 * XS + ci * 16, XS);
++#else
++                MCH hi = MCH(S[m][ci]);
++                hi.Store<CoopMatMatrixLayout.RowMajor>(fA, ri * 16 * FS + ci * 16, FS);
++                hi.Store<CoopMatMatrixLayout.RowMajor>(p.s0, uint(s0Hi) + ri * 16 * BV + ci * 16, BV);
++#endif
++            }
++        }
++#if STAGE_STATE
++        GroupMemoryBarrierWithGroupSync();
++        for (uint e = tid; e < DK * BV; e += NTC)
++        {
++            uint i = e / BV, j = e % BV;
++#if STATE_FMT
++            float sv = state_round(fX[i * XS + j]);
++            fX[i * XS + j] = sv;
++#else
++            float sv = fX[i * XS + j];
++#endif
++            half hi, lo;
++            split2(sv, hi, lo);
++            fA[i * FS + j] = hi;
++            p.s0[s0Hi + i * BV + j] = hi;
++#if PARTS > 1
++            fA[ROWS_A * FS + i * FS + j] = lo;
++            p.s0[s0Lo + i * BV + j] = lo;
++#endif
++        }
++#endif
++#if STATE_FMT
++        GroupMemoryBarrierWithGroupSync();
++        [ForceUnroll]
++        for (uint m = 0; m < S_ROWS; m++)
++        {
++            uint ri = sg + m * NSG;
++            if (ri >= RB) continue;
++            [ForceUnroll]
++            for (uint ci = 0; ci < CB; ci++)
++            {
++                S[m][ci] = MC.Load<CoopMatMatrixLayout.RowMajor>(fX, ri * 16 * XS + ci * 16, XS);
++            }
++        }
++#endif
++        GroupMemoryBarrierWithGroupSync();
++        float gLast = fG[CH - 1];
++
++        // 2. -W S^T -> fX rows 0..63.
++        {
++            MC acc[CB], cor[CB];
++            [ForceUnroll]
++            for (uint ci = 0; ci < CB; ci++)
++            {
++                acc[ci] = MC(0.0);
++                cor[ci] = MC(0.0);
++            }
++            uint r = row0 + rt * 16;
++            [ForceUnroll]
++            for (uint kk = 0; kk < RB; kk++)
++            {
++                DECL_FRAGS(MA, aW, 1)
++                LOAD_FRAG(MA, aW, 0, CoopMatMatrixLayout.RowMajor, p.w, w_off(0, r, h) + kk * 16, w_off(1, r, h) + kk * 16, wStride);
++                [ForceUnroll]
++                for (uint ci = 0; ci < CB; ci++)
++                {
++                    if (ci % (NSG / 4) != ciFirst) continue;
++                    MB bH = MB.Load<CoopMatMatrixLayout.RowMajor>(fA, kk * 16 * FS + ci * 16, FS);
++#if PARTS > 1
++                    MB bL = MB.Load<CoopMatMatrixLayout.RowMajor>(fA, ROWS_A * FS + kk * 16 * FS + ci * 16, FS);
++#endif
++                    MMA_PARTS(acc[ci], cor[ci], aWH[0], aWL[0], bH, bL);
++                }
++            }
++            [ForceUnroll]
++            for (uint ci = 0; ci < CB; ci++)
++            {
++                if (ci % (NSG / 4) != ciFirst) continue;
++                MMA_DONE(acc[ci], cor[ci]);
++                acc[ci].Store<CoopMatMatrixLayout.RowMajor>(fX, rt * 16 * XS + ci * 16, XS);
++            }
++        }
++        GroupMemoryBarrierWithGroupSync();
++
++        // 3. U = U0 - W S^T -> o, U' = diag(exp(G_last - G)) U -> fB (rows past the chunk end are zero).
++        [ForceUnroll]
++        for (uint i = 0; i < V_PER; i++)
++        {
++            uint e = tid + i * NTC, t = e / BV, j = e % BV;
++            float u = t < nv ? ur[i] + fX[t * XS + j] : 0.0;
++            if (t < nv) p.o[(uint64_t(row0 + t) * HV + h) * DV + j0 + j] = u;
++            STORE_PARTS(fB, CH * FS, t * FS + j, u * exp(gLast - fG[t]));
++        }
++        if (more) LOAD_U0_G(c1, min(n, c1 + CH))
++        GroupMemoryBarrierWithGroupSync();
++
++        // 4. S^T = exp(G_last) S^T + K^T U'. The next chunk's step 1 writes fA / fX, which this step does not read, so no
++        // barrier follows.
++        DECL_FRAGS(MA, aK, 4 * S_ROWS)
++        [ForceUnroll]
++        for (uint m = 0; m < S_ROWS; m++)
++        {
++            uint ri = min(sg + m * NSG, uint(RB - 1));
++            [ForceUnroll]
++            for (uint kk = 0; kk < 4; kk++)
++            {
++                LOAD_FRAG(MA, aK, m * 4 + kk, CoopMatMatrixLayout.ColumnMajor, p.qk, qk_off(0, 1, row0 + kk * 16, hk) + ri * 16, qk_off(1, 1, row0 + kk * 16, hk) + ri * 16, qkStride);
++            }
++        }
++        MC decay = MC(exp(gLast));
++        [ForceUnroll]
++        for (uint m = 0; m < S_ROWS; m++)
++        {
++            if (sg + m * NSG >= RB) continue;
++            [ForceUnroll]
++            for (uint ci = 0; ci < CB; ci++)
++            {
++                MC acc = S[m][ci] * decay, cor = MC(0.0);
++                [ForceUnroll]
++                for (uint kk = 0; kk < 4; kk++)
++                {
++                    MB bH = MB.Load<CoopMatMatrixLayout.RowMajor>(fB, kk * 16 * FS + ci * 16, FS);
++#if PARTS > 1
++                    MB bL = MB.Load<CoopMatMatrixLayout.RowMajor>(fB, CH * FS + kk * 16 * FS + ci * 16, FS);
++#endif
++                    MMA_PARTS(acc, cor, aKH[m * 4 + kk], aKL[m * 4 + kk], bH, bL);
++                }
++                MMA_DONE(acc, cor);
++                S[m][ci] = acc;
++            }
++        }
++#if SNAPSHOT
++        if (c1 == snapK)
++        {
++            STORE_STATE(snapSt)
++#if STATE_FMT
++            GroupMemoryBarrierWithGroupSync();   // fX is rewritten by the next chunk
++#endif
++        }
++#endif
++        slot++;
++        c0 = c1;
++        c1 = min(n, c1 + CH);
++    }
++
++    STORE_STATE(st)
++}
++#else
+ [shader("compute")]
+ [numthreads(NTC, 1, 1)]
+ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ChunkParams p)
+@@ -445,6 +749,10 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
+     int4 run = chunk_run(p, gid.z);
+     uint n = uint(run.z);
+     if (n == 0 || n < CHUNK_MIN) return;
++#if SPLIT_FALLBACK
++    // Runs whose chunks fit the start-state slots take the split form.
++    if (chunk_fits(p, gid.z)) return;
++#endif
+     bool fresh = run.w != 0;
+     STATE_T* st = p.state + ((uint64_t(run.x) * HV + h) * DV + j0) * DK;   // S^T(i, j) at st[j * DK + i]
+ 
+@@ -734,3 +1042,202 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
+     STORE_STATE(st)
+ }
+ #endif
++#endif
++
++// Chunk c of run z (grid y, z as in delta_chunk_prep): its first row in the run and its row count; false when the chunked form
++// does not serve the run, the chunk lies past its end or (multi-sequence) the run's chunks do not fit the start-state slots.
++#if SPLIT
++bool split_chunk(ChunkParams p, uint c, uint z, out uint start, out uint nv)
++{
++    int4 run = chunk_run(p, z);
++    uint n = uint(run.z);
++    uint shift = chunk_shift(p, z);
++    start = c == 0 ? 0u : c * CH - shift;
++    nv = 0;
++    if (start >= n || n < CHUNK_MIN) return false;
++#if MULTI_SEQ
++    if (!chunk_fits(p, z)) return false;
++#endif
++    nv = min((c + 1) * CH - shift, n) - start;
++    return true;
++}
++#endif
++
++#ifdef KERNEL_DELTA_CHUNK_WU
++// ---------------------------------------------------------------------------------------------
++// Split form, workgroup (value head h, chunk c of run z), all chunks in parallel: -W = -(Tb diag(exp G)) K into the w planes
++// and U0 = Tb V into o (rows of the chunk only), both in column blocks of 64 through the f32 staging tile. Subgroup sg computes
++// the tiles of row tile sg % 4.
++#define WXS (CH + 4)
++#define WFS (CH + 8)
++groupshared float wX[CH * WXS];
++groupshared half wV[PARTS * CH * WFS];
++
++[shader("compute")]
++[numthreads(NTC, 1, 1)]
++void delta_chunk_wu(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ChunkParams p)
++{
++    uint h = gid.x, hk = KEY_HEAD(h);
++    uint tid = ltid.x, sg = tid / 32;
++    uint start, nv;
++    if (!split_chunk(p, gid.y, gid.z, start, nv)) return;
++    uint row0 = uint(chunk_run(p, gid.z).y) + start;
++    uint rt = sg % 4;
++    uint tileRow = row0 + rt * 16;
++    const uint64_t qkStride = uint64_t(HK) * DK;
++    const uint64_t tpStride = uint64_t(HV) * CH;
++
++    DECL_FRAGS(MA, aT, 4)
++    [ForceUnroll]
++    for (uint kk = 0; kk < 4; kk++)
++    {
++        LOAD_FRAG(MA, aT, kk, CoopMatMatrixLayout.RowMajor, p.tp, tp_off(0, 2, tileRow, h) + kk * 16, tp_off(1, 2, tileRow, h) + kk * 16, tpStride);
++    }
++    for (uint b0 = 0; b0 < DK; b0 += CH)
++    {
++        uint cols = min(uint(CH), DK - b0);
++        for (uint tl = sg; tl < 4 * (cols / 16); tl += NSG)
++        {
++            uint ci = tl / 4;
++            MC acc = MC(0.0), cor = MC(0.0);
++            [ForceUnroll]
++            for (uint kk = 0; kk < 4; kk++)
++            {
++                DECL_FRAGS(MB, b, 1)
++                LOAD_FRAG(MB, b, 0, CoopMatMatrixLayout.RowMajor, p.qk, qk_off(0, 1, row0 + kk * 16, hk) + b0 + ci * 16, qk_off(1, 1, row0 + kk * 16, hk) + b0 + ci * 16, qkStride);
++                MMA_PARTS(acc, cor, aTH[kk], aTL[kk], bH[0], bL[0]);
++            }
++            MMA_DONE(acc, cor);
++            acc.Store<CoopMatMatrixLayout.RowMajor>(wX, rt * 16 * WXS + ci * 16, WXS);
++        }
++        GroupMemoryBarrierWithGroupSync();
++        for (uint e = tid; e < nv * cols; e += NTC)
++        {
++            uint t = e / cols, j = e % cols;
++            half hi, lo;
++            split2(-wX[t * WXS + j], hi, lo);
++            p.w[w_off(0, row0 + t, h) + b0 + j] = hi;
++#if PARTS > 1
++            p.w[w_off(1, row0 + t, h) + b0 + j] = lo;
++#endif
++        }
++        GroupMemoryBarrierWithGroupSync();
++    }
++
++    [ForceUnroll]
++    for (uint kk = 0; kk < 4; kk++)
++    {
++        LOAD_FRAG(MA, aT, kk, CoopMatMatrixLayout.RowMajor, p.tp, tp_off(0, 0, tileRow, h) + kk * 16, tp_off(1, 0, tileRow, h) + kk * 16, tpStride);
++    }
++    for (uint b0 = 0; b0 < DV; b0 += CH)
++    {
++        uint cols = min(uint(CH), DV - b0);
++        // V rows past the chunk end are zero (Tb's columns there are zero, but V may not be finite).
++        for (uint e = tid; e < CH * cols; e += NTC)
++        {
++            uint t = e / cols, j = e % cols;
++            float x = t < nv ? p.v[uint64_t(row0 + t) * VS0 + uint64_t(h) * VS1 + b0 + j] : 0.0;
++            STORE_PARTS(wV, CH * WFS, t * WFS + j, x);
++        }
++        GroupMemoryBarrierWithGroupSync();
++        for (uint tl = sg; tl < 4 * (cols / 16); tl += NSG)
++        {
++            uint ci = tl / 4;
++            MC acc = MC(0.0), cor = MC(0.0);
++            [ForceUnroll]
++            for (uint kk = 0; kk < 4; kk++)
++            {
++                MB bH = MB.Load<CoopMatMatrixLayout.RowMajor>(wV, kk * 16 * WFS + ci * 16, WFS);
++#if PARTS > 1
++                MB bL = MB.Load<CoopMatMatrixLayout.RowMajor>(wV, CH * WFS + kk * 16 * WFS + ci * 16, WFS);
++#endif
++                MMA_PARTS(acc, cor, aTH[kk], aTL[kk], bH, bL);
++            }
++            MMA_DONE(acc, cor);
++            acc.Store<CoopMatMatrixLayout.RowMajor>(wX, rt * 16 * WXS + ci * 16, WXS);
++        }
++        GroupMemoryBarrierWithGroupSync();
++        for (uint e = tid; e < nv * cols; e += NTC)
++        {
++            uint t = e / cols, j = e % cols;
++            p.o[(uint64_t(row0 + t) * HV + h) * DV + b0 + j] = wX[t * WXS + j];
++        }
++        GroupMemoryBarrierWithGroupSync();
++    }
++}
++#endif
++
++#ifdef KERNEL_DELTA_CHUNK_OUT
++// ---------------------------------------------------------------------------------------------
++// Split form, workgroup (value head h and state columns [j0, j0 + BV) as h * DV / BV + block, chunk c of run z), all chunks in
++// parallel: O = SCALE diag(exp(G)) Q S0^T + P U, with S0 from the chunk's start-state slot and U from o (overwritten by O).
++#define OFS (BV + 8)
++#define OCB (BV / 16)
++groupshared half oU[PARTS * CH * OFS];
++groupshared float oQ[CH * BV];
++groupshared float oP[CH * BV];
++groupshared float oG[CH];
++
++[shader("compute")]
++[numthreads(NTC, 1, 1)]
++void delta_chunk_out(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ChunkParams p)
++{
++    uint h = gid.x / (DV / BV), blk = gid.x % (DV / BV), hk = KEY_HEAD(h), j0 = blk * BV;
++    uint tid = ltid.x, sg = tid / 32;
++    uint start, nv;
++    if (!split_chunk(p, gid.y, gid.z, start, nv)) return;
++    uint row0 = uint(chunk_run(p, gid.z).y) + start;
++    uint slot = chunk_base(p, gid.z) + gid.y;
++    const uint64_t qkStride = uint64_t(HK) * DK;
++    const uint64_t tpStride = uint64_t(HV) * CH;
++
++    if (tid < CH) oG[tid] = tid < nv ? p.gc[uint64_t(row0 + tid) * HV + h] : 0.0;
++    for (uint e = tid; e < CH * BV; e += NTC)
++    {
++        uint t = e / BV, j = e % BV;
++        float u = t < nv ? p.o[(uint64_t(row0 + t) * HV + h) * DV + j0 + j] : 0.0;
++        STORE_PARTS(oU, CH * OFS, t * OFS + j, u);
++    }
++    GroupMemoryBarrierWithGroupSync();
++
++    for (uint tl = sg; tl < 4 * OCB; tl += NSG)
++    {
++        uint rt = tl % 4, ci = tl / 4;
++        uint r = row0 + rt * 16;
++        MC acc = MC(0.0), cor = MC(0.0);
++        [ForceUnroll]
++        for (uint kk = 0; kk < DK / 16; kk++)
++        {
++            DECL_FRAGS(MA, a, 1)
++            DECL_FRAGS(MB, b, 1)
++            LOAD_FRAG(MA, a, 0, CoopMatMatrixLayout.RowMajor, p.qk, qk_off(0, 0, r, hk) + kk * 16, qk_off(1, 0, r, hk) + kk * 16, qkStride);
++            LOAD_FRAG(MB, b, 0, CoopMatMatrixLayout.RowMajor, p.s0, s0_off(slot, h, blk, 0) + kk * 16 * BV + ci * 16, s0_off(slot, h, blk, PARTS - 1) + kk * 16 * BV + ci * 16, BV);
++            MMA_PARTS(acc, cor, aH[0], aL[0], bH[0], bL[0]);
++        }
++        MMA_DONE(acc, cor);
++        acc.Store<CoopMatMatrixLayout.RowMajor>(oQ, rt * 16 * BV + ci * 16, BV);
++
++        MC acp = MC(0.0), cop = MC(0.0);
++        [ForceUnroll]
++        for (uint kk = 0; kk < 4; kk++)
++        {
++            DECL_FRAGS(MA, a, 1)
++            LOAD_FRAG(MA, a, 0, CoopMatMatrixLayout.RowMajor, p.tp, tp_off(0, 1, r, h) + kk * 16, tp_off(1, 1, r, h) + kk * 16, tpStride);
++            MB bH = MB.Load<CoopMatMatrixLayout.RowMajor>(oU, kk * 16 * OFS + ci * 16, OFS);
++#if PARTS > 1
++            MB bL = MB.Load<CoopMatMatrixLayout.RowMajor>(oU, CH * OFS + kk * 16 * OFS + ci * 16, OFS);
++#endif
++            MMA_PARTS(acp, cop, aH[0], aL[0], bH, bL);
++        }
++        MMA_DONE(acp, cop);
++        acp.Store<CoopMatMatrixLayout.RowMajor>(oP, rt * 16 * BV + ci * 16, BV);
++    }
++    GroupMemoryBarrierWithGroupSync();
++
++    for (uint e = tid; e < nv * BV; e += NTC)
++    {
++        uint t = e / BV, j = e % BV;
++        p.o[(uint64_t(row0 + t) * HV + h) * DV + j0 + j] = SCALE * exp(oG[t]) * oQ[t * BV + j] + oP[t * BV + j];
++    }
++}
++#endif
+diff --git a/src/Sharplight.Shaders/Lowering/GraphLowerer.DeltaChunk.cs b/src/Sharplight.Shaders/Lowering/GraphLowerer.DeltaChunk.cs
+index ad9dbc67..c31f7c8e 100644
+--- a/src/Sharplight.Shaders/Lowering/GraphLowerer.DeltaChunk.cs
++++ b/src/Sharplight.Shaders/Lowering/GraphLowerer.DeltaChunk.cs
+@@ -12,11 +12,20 @@ public sealed partial class GraphLowerer
+     /// <summary>Scratch shared by every chunked delta-rule launch (the layers run one after another).</summary>
+     private BufferDecl? _deltaChunkScratch;
+ 
++    /// <summary>
++    /// Start states kept beyond one per 64 rows of the batch, for the extra chunks of runs that end inside a chunk (and of
++    /// snapshot runs, whose first chunk is shorter): multi-sequence batches whose runs could need more take the fused pass
++    /// for the runs that do not fit.
++    /// </summary>
++    private const int DeltaChunkExtraSlots = 8;
++
+     /// <summary>
+     /// Operand parts (1 = f16, 2 = f16 hi + lo), state columns per workgroup and threads per workgroup of the sequential pass
+-    /// of the chunked delta rule.
++    /// of the chunked delta rule, and whether it takes the split form (FLA's: W and U0 = Tb V for all chunks in parallel, a
++    /// sequential pass of two products per chunk that stores every chunk's start state, the outputs for all chunks in
++    /// parallel).
+     /// </summary>
+-    private readonly record struct DeltaChunkPlan(int Parts, int Columns, int StateThreads);
++    private readonly record struct DeltaChunkPlan(int Parts, int Columns, int StateThreads, bool Split);
+ 
+     /// <summary>
+     /// The chunked (WY-form, tensor-core) gated delta rule for long runs, or null when the device or the head sizes do not
+@@ -43,7 +52,8 @@ public sealed partial class GraphLowerer
+                 // multiprocessor, which outweighs the halved parallelism inside one (27B at T = 2048: 520 vs 609 us); the
+                 // one-part form and 16 columns are faster with eight (242 vs 290 us).
+                 int threads = DiagnosticSwitches.DeltaChunkThreads is 128 or 256 ? DiagnosticSwitches.DeltaChunkThreads : parts == 2 && columns >= 32 ? 128 : 256;
+-                return new DeltaChunkPlan(parts, columns, threads);
++                bool split = DiagnosticSwitches.DeltaChunkSplit && DeltaChunkSplitSharedBytes(columns, parts) <= _opt.MaxSharedMemory;
++                return new DeltaChunkPlan(parts, columns, threads, split);
+             }
+         }
+ 
+@@ -58,12 +68,22 @@ public sealed partial class GraphLowerer
+                + Math.Max(2L * DeltaChunkRows, dk) * columns * 4 + DeltaChunkRows * 4;
+     }
+ 
++    /// <summary>
++    /// Shared memory of the split form's chunk-parallel kernels: <c>delta_chunk_wu</c> (an f32 64x68 staging tile and the f16
++    /// V planes of 64 columns) and <c>delta_chunk_out</c> (the U planes, two f32 output tiles and G). Its sequential pass
++    /// needs less than the fused one.
++    /// </summary>
++    private static long DeltaChunkSplitSharedBytes(int columns, int parts)
++        => Math.Max(DeltaChunkRows * (DeltaChunkRows + 4) * 4L + parts * DeltaChunkRows * (DeltaChunkRows + 8) * 2L,
++            parts * DeltaChunkRows * (columns + 8) * 2L + 2L * DeltaChunkRows * columns * 4 + DeltaChunkRows * 4);
++
+     /// <summary>Shared memory of <c>delta_chunk_prep</c>: two f32 64x68 tiles, G and beta.</summary>
+     private static long DeltaChunkPrepSharedBytes() => 2L * DeltaChunkRows * (DeltaChunkRows + 4) * 4 + 2 * DeltaChunkRows * 4;
+ 
+     /// <summary>
+-    /// Emits the three launches of the chunked delta rule (<c>chunked.slang</c>): normalized f16 q / k planes, the per-chunk
+-    /// triangular solve (all chunks in parallel), and the pass over the chunks that carries the state. They run when a
++    /// Emits the launches of the chunked delta rule (<c>chunked.slang</c>): normalized f16 q / k planes, the per-chunk
++    /// triangular solve (all chunks in parallel), and the pass over the chunks that carries the state (split form: W and U0 for
++    /// all chunks, the short sequential pass, the outputs for all chunks). They run when a
+     /// sequence can have at least <paramref name="chunkMin"/> rows; multi-sequence batches serve the shorter runs with the
+     /// token-by-token kernel in the same step. <paramref name="rowsPerSymbol"/>: token rows per unit of q's symbolic outer
+     /// dimension (LinearAttention views its [N, T, ...] operands as N·T rows); <paramref name="maxRunRows"/>, when positive, bounds
+@@ -81,17 +101,26 @@ public sealed partial class GraphLowerer
+         long hv = v.Shape[1];
+         long dv = v.Shape[2];
+         long scratchRows = q.Shape[0] + DeltaChunkRows;
++        bool split = plan.Split;
++        // Start-state slots of the split form: one per chunk of a single sequence; multi-sequence batches get a few more.
++        long slots = (scratchRows + DeltaChunkRows - 1) / DeltaChunkRows + (runs is null ? 0 : DeltaChunkExtraSlots);
+         long qkBytes = Align256(plan.Parts * 2L * scratchRows * hk * dk * 2);
+-        long tpBytes = Align256(plan.Parts * 2L * scratchRows * hv * DeltaChunkRows * 2);
++        long tpBytes = Align256(plan.Parts * (split ? 3L : 2L) * scratchRows * hv * DeltaChunkRows * 2);
+         long gBytes = Align256(scratchRows * hv * 4);
++        long wBytes = split ? Align256(plan.Parts * scratchRows * hv * dk * 2) : 0;
++        long s0Bytes = split ? Align256(slots * hv * dv * dk * plan.Parts * 2) : 0;
+         _deltaChunkScratch ??= NewBuffer(BufferKind.Activations, "delta-chunk", 0);
+-        _deltaChunkScratch.Bytes = Math.Max(_deltaChunkScratch.Bytes, qkBytes + tpBytes + gBytes);
++        _deltaChunkScratch.Bytes = Math.Max(_deltaChunkScratch.Bytes, qkBytes + tpBytes + gBytes + wBytes + s0Bytes);
+         var qkPlanes = new TensorRef(_deltaChunkScratch, 0, DataType.F16, [qkBytes / 2], [1], null);
+         var tpPlanes = new TensorRef(_deltaChunkScratch, qkBytes, DataType.F16, [tpBytes / 2], [1], null);
+         var cumDecay = new TensorRef(_deltaChunkScratch, qkBytes + tpBytes, DataType.F32, [gBytes / 4], [1], null);
++        // Without the split form the kernels never touch w / s0: any pointer will do.
++        var wPlanes = split ? new TensorRef(_deltaChunkScratch, qkBytes + tpBytes + gBytes, DataType.F16, [wBytes / 2], [1], null) : tpPlanes;
++        var startStates = split ? new TensorRef(_deltaChunkScratch, qkBytes + tpBytes + gBytes + wBytes, DataType.F16, [s0Bytes / 2], [1], null) : tpPlanes;
+ 
+         var macros = new Dictionary<string, string>(common, StringComparer.Ordinal);
+-        foreach (var (key, value) in Macros(("PARTS", plan.Parts), ("BV", plan.Columns), ("STATE_THREADS", plan.StateThreads), ("SROWS", scratchRows), ("CHUNK_MIN", runs is null ? 0 : chunkMin)))
++        foreach (var (key, value) in Macros(("PARTS", plan.Parts), ("BV", plan.Columns), ("STATE_THREADS", plan.StateThreads), ("SROWS", scratchRows),
++                     ("CHUNK_MIN", runs is null ? 0 : chunkMin), ("SPLIT", split), ("SLOTS", slots)))
+         {
+             macros[key] = value;
+         }
+@@ -100,23 +129,53 @@ public sealed partial class GraphLowerer
+         Func<Bindings, bool> when = runs is null ? b => QRows(b) >= chunkMin : b => QRows(b) - Rows(b, runs) + 1 >= chunkMin;
+         uint Runs(Bindings b) => runs is null ? 1u : (uint)Rows(b, runs);
+         KernelArg[] args = [Pointer(q), Pointer(k), Pointer(v), Pointer(g), Pointer(beta), Pointer(st), Pointer(o),
+-            Pointer(qkPlanes), Pointer(tpPlanes), Pointer(cumDecay), .. SeqArgs(runs, snapshots), TokenArg(q, perSymbol)];
++            Pointer(qkPlanes), Pointer(tpPlanes), Pointer(cumDecay), .. SeqArgs(runs, snapshots), Pointer(wPlanes), Pointer(startStates), TokenArg(q, perSymbol)];
+         TensorRef[] runTable = SequenceTables(runs, null, null, snapshots);
+         // A run keeping a snapshot inside starts with a shorter chunk (chunked.slang), so it may span one chunk more.
+         long extraRows = snapshots is null ? 0 : DeltaChunkRows - 1;
+         string name = nodes[^1].Outputs[0].Name;
++        Grid ChunkGrid(Bindings b, long x) => new((uint)x, Grid.Div((maxRunRows > 0 ? maxRunRows : QRows(b)) + extraRows, DeltaChunkRows), Runs(b));
++        Grid StateGrid(Bindings b) => new((uint)hv, (uint)(dv / plan.Columns), Runs(b));
+ 
+         var qkKernel = Lib("chunked.slang", "delta_chunk_qk", macros);
+         Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, qkKernel, b => new Grid(Grid.Div(QRows(b) + DeltaChunkRows, 4), (uint)hk))],
+             args, [q, k], [qkPlanes]);
+ 
+         var prepKernel = Lib("chunked.slang", "delta_chunk_prep", macros);
+-        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, prepKernel, b => new Grid((uint)hv, Grid.Div((maxRunRows > 0 ? maxRunRows : QRows(b)) + extraRows, DeltaChunkRows), Runs(b)))],
++        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, prepKernel, b => ChunkGrid(b, hv))],
+             args, [qkPlanes, g, beta, .. runTable], [tpPlanes, cumDecay]);
+ 
+-        var stateKernel = Lib("chunked.slang", "delta_chunk_state", macros);
+-        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, stateKernel, b => new Grid((uint)hv, (uint)(dv / plan.Columns), Runs(b)))],
+-            args, [qkPlanes, tpPlanes, cumDecay, v, st, .. runTable], [o, st]);
++        if (!split)
++        {
++            var stateKernel = Lib("chunked.slang", "delta_chunk_state", macros);
++            Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, stateKernel, StateGrid)],
++                args, [qkPlanes, tpPlanes, cumDecay, v, st, .. runTable], [o, st]);
++            return;
++        }
++
++        var wuKernel = Lib("chunked.slang", "delta_chunk_wu", macros);
++        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, wuKernel, b => ChunkGrid(b, hv))],
++            args, [qkPlanes, tpPlanes, v, .. runTable], [wPlanes, o]);
++
++        var splitKernel = Lib("chunked.slang", "delta_chunk_state", macros);
++        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, splitKernel, StateGrid)],
++            args, [qkPlanes, wPlanes, cumDecay, o, st, .. runTable], [o, st, startStates]);
++
++        if (runs is not null)
++        {
++            // Runs whose chunks could exceed the slots (each run adds at most one partial chunk, two with a snapshot) also launch
++            // the fused pass; it serves exactly the runs the split kernels skip.
++            long extraPerRun = snapshots is null ? DeltaChunkRows - 1 : 2 * (DeltaChunkRows - 1);
++            Func<Bindings, bool> overflow = b => when(b) && (QRows(b) + extraPerRun * Rows(b, runs)) / DeltaChunkRows > slots;
++            var fallbackMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal) { ["SPLIT_FALLBACK"] = "1" };
++            var fallbackKernel = Lib("chunked.slang", "delta_chunk_state", fallbackMacros);
++            Emit($"delta_chunk {name}", nodes, [new KernelVariant(overflow, fallbackKernel, StateGrid)],
++                args, [qkPlanes, tpPlanes, cumDecay, v, st, .. runTable], [o, st]);
++        }
++
++        var outKernel = Lib("chunked.slang", "delta_chunk_out", macros);
++        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, outKernel, b => ChunkGrid(b, hv * (dv / plan.Columns)))],
++            args, [qkPlanes, tpPlanes, cumDecay, startStates, o, .. runTable], [o]);
+     }
+ 
+     private static long Align256(long bytes) => (bytes + 255) / 256 * 256;
+diff --git a/tests/Sharplight.Vulkan.Tests/ChunkedDeltaRuleTests.cs b/tests/Sharplight.Vulkan.Tests/ChunkedDeltaRuleTests.cs
+index a3b7296a..2a8db030 100644
+--- a/tests/Sharplight.Vulkan.Tests/ChunkedDeltaRuleTests.cs
++++ b/tests/Sharplight.Vulkan.Tests/ChunkedDeltaRuleTests.cs
+@@ -51,11 +51,6 @@ public sealed class ChunkedDeltaRuleTests
+     [InlineData(2, 4, 64, 64, false, "f16")]
+     public void ChunkedMultiSequenceMatchesCpu(int hk, int hv, int dk, int dv, bool reduced, string stateType = "f32")
+     {
+-        Gpu.Require();
+-        var (tg, inputs) = Build(hk, hv, dk, dv, normInGraph: true, DataType.Get(stateType));
+-        var g = MultiSequence.Transform(tg.B.Build(), Slots).Graph;
+-        Value In(string name) => g.Inputs.Single(v => v.Name == name);
+-
+         // Long runs (chunked form) next to short ones (token by token) in one step; slot 0 starts over at step 3.
+         var script = new List<(int Slot, int Tokens)[]>
+         {
+@@ -65,12 +60,42 @@ public sealed class ChunkedDeltaRuleTests
+             new[] { (0, 65), (2, 2) },
+             new[] { (0, 1), (1, 1), (2, 1) },
+         };
+-        const int ResetStep = 3;
+-        var length = new int[Slots];
++        RunMultiSequence(hk, hv, dk, dv, reduced, stateType, Slots, script, resetStep: 3, maxTokens: 256);
++    }
++
++    /// <summary>
++    /// Many runs that each end just past a chunk: their chunks outnumber the split form's start-state slots (one per 64 batch
++    /// rows plus a few), so the runs that do not fit take the fused sequential pass in the same step as those that do.
++    /// </summary>
++    [Theory]
++    [InlineData(false, "f32")]
++    [InlineData(true, "bf16")]
++    public void ChunkedMultiSequenceBeyondStartStateSlotsMatchesCpu(bool reduced, string stateType)
++    {
++        const int Runs = 12;
++        var many = Enumerable.Range(0, Runs).Select(s => (s, 65)).ToArray();
++        var script = new List<(int Slot, int Tokens)[]>
++        {
++            many,
++            Enumerable.Range(0, Runs).Select(s => (s, s == 5 ? 70 : 1)).ToArray(),
++            many,
++        };
++        RunMultiSequence(1, 3, 128, 128, reduced, stateType, Runs, script, resetStep: -1, maxTokens: Runs * 65);
++    }
++
++    private static void RunMultiSequence(int hk, int hv, int dk, int dv, bool reduced, string stateType, int slots,
++        List<(int Slot, int Tokens)[]> script, int resetStep, int maxTokens)
++    {
++        Gpu.Require();
++        var (tg, inputs) = Build(hk, hv, dk, dv, normInGraph: true, DataType.Get(stateType));
++        var g = MultiSequence.Transform(tg.B.Build(), slots).Graph;
++        Value In(string name) => g.Inputs.Single(v => v.Name == name);
++
++        var length = new int[slots];
+         var steps = new List<Step>();
+         foreach (var (step, si) in script.Select((x, i) => (x, i)))
+         {
+-            if (si == ResetStep)
++            if (si == resetStep)
+             {
+                 length[0] = 0;
+             }
+@@ -105,8 +130,8 @@ public sealed class ChunkedDeltaRuleTests
+         }
+ 
+         var (atol, rtol) = Tolerance(reduced, stateType);
+-        Diff.Check("GatedDeltaRule.chunked.multi", g, steps, atol: atol, rtol: rtol, maxTokens: 256,
+-            what: $"Hk={hk} Hv={hv} Dk={dk} Dv={dv} reduced={reduced} state={stateType}", allowReducedPrecision: reduced);
++        Diff.Check("GatedDeltaRule.chunked.multi", g, steps, atol: atol, rtol: rtol, maxTokens: maxTokens,
++            what: $"Hk={hk} Hv={hv} Dk={dk} Dv={dv} reduced={reduced} state={stateType} slots={slots}", allowReducedPrecision: reduced);
+     }
+ 
+     /// <summary>
