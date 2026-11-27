@@ -19259,7 +19259,7 @@ change and is #153.
 `GraphLowerer.IntDotMaxRows` gives Q8_0 (and the repacked Q8_0R) an int-dot cap of 4 where the direct skinny GEMM serves
 the matmul (`UseDirectSkinny`: `matrix_mma_layout`, K % 64 == 0) and covers 8 rows for its output width (N ≥ 1024). Other
 Q8_0 matmuls keep 8, or 16 without the f16 tensor-core path. `SHARPLIGHT_MMVQ_MAX_ROWS` still overrides it. The rule also
-applies on the RTX 4090 (Ada), where it is unmeasured; #152 confirms it there.
+applies on the RTX 4090 (Ada), where it wins too (section 129.6).
 
 Tests:
 
@@ -19278,6 +19278,33 @@ python3 bench/results/s129/cmp.py
 VARIANTS="cap8 default cap1" bench/results/s129/ab.sh ~/models/sharplight/Qwen3.8-27B-Q8_0.slm q8 4 bench/results/s129/steps.txt
 python3 bench/results/s129/summ.py bench/results/s129/steps.txt
 [SHARPLIGHT_MMVQ_MAX_ROWS=8] bench/SpecBench/bin/Release/net11.0/SpecBench <27B Q8_0 gguf> --drafts 0,1,3 --depths 47 --dump DIR
+```
+
+### 129.6 RTX 4090 (Ada): the rule wins there too (#152)
+
+Machine: fedora-ws, one RTX 4090 (128 SMs, 24 GB, 450 W limit; median 344 W and 2.73 GHz SM clock under load,
+`power.csv`). Model: Qwen3-14B Q8_0 GGUF (the 27B's MLP widths 5120 / 17408 that fit 24 GB), `main` at `455843d6`.
+BatchBench `--slots 16 --ctx 1024 --modes greedy --reps 40` (`CTX=1024 VARIANTS="cap8 default" ab.sh`), GPU minimum
+per step, median over 4 alternated rounds ([`bench/results/s152/`](../bench/results/s152)); ms (change):
+
+| rows | Vulkan cap 8 (old) | Vulkan default | CUDA cap 8 (old) | CUDA default |
+|---|---|---|---|---|
+| 2 | 16.99 | 16.99, +0.0 % | 17.29 | 17.29, +0.0 % |
+| 3 | 17.84 | 17.84, +0.0 % | 20.70 | 20.71, +0.0 % |
+| 4 | 18.05 | 18.07, +0.1 % | 20.82 | 20.83, +0.0 % |
+| 5 | 18.81 | **18.15, -3.5 %** | 22.28 | **18.06, -18.9 %** |
+| 6 | 18.98 | **18.34, -3.4 %** | 22.38 | **18.20, -18.7 %** |
+| 7 | 19.12 | **18.51, -3.2 %** | 22.59 | **18.35, -18.7 %** |
+| 8 | 19.26 | **18.66, -3.1 %** | 22.75 | **18.50, -18.7 %** |
+
+5-8 rows are faster on both providers, 2-4 rows unchanged, so the rule stays ungated. Dispatches per step are equal
+(Vulkan 606, CUDA 526): every Q8_0 matmul of the 14B has N ≥ 1024. The Vulkan int-dot matvec is already close to the
+skinny GEMM on Ada (-3 %), the CUDA one is not (-19 %; its 3-8-row steps sit 2.9-3.5 ms above Vulkan's at cap 8, #175).
+
+```bash
+SHARPLIGHT_VK_DEVICES=0 CUDA_VISIBLE_DEVICES=0 CTX=1024 VARIANTS="cap8 default" \
+  bench/results/s129/ab.sh ~/models/gguf/Qwen3-14B/Qwen3-14B-Q8_0.gguf q8 4 bench/results/s152/steps.txt
+python3 bench/results/s129/summ.py bench/results/s152/steps.txt
 ```
 
 ## 130. Bidirectional image rows on the flash attention kernels (gemma-3-4b-it image prefill: 2071-token prompt 350 → 146 ms on Vulkan, 270 → 153 ms on CUDA; RTX 4090) (2026-11-27)
