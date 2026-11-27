@@ -14,15 +14,26 @@ namespace Sharplight.Import.Gguf;
 /// </summary>
 internal sealed partial class LatentDecoderGgufMapping
 {
-    private static bool IsRaon1(GgufMetadataView g) => g.GgufArchitecture == "raon1";
+    private static bool IsRaon1(GgufMetadataView g) => g.GgufArchitecture is "raon1" or "raon1nano";
+
+    private static bool IsRaon1Nano(GgufMetadataView g) => g.GgufArchitecture == "raon1nano";
 
     private static void AddRaon1HyperParameters(Dictionary<string, object> md, string a, GgufMetadataView g)
     {
         md[a + "rope.style"] = "none";
         md[a + "attention.latent_norm_eps"] = g.Float("attention.latent_norm_rms_epsilon", 1e-6f);
-        md[a + "mlp.activation"] = "situ";
-        md[a + "mlp.situ_beta"] = g.Float("activation.situ_beta");
-        md[a + "mlp.situ_linear_beta"] = g.Float("activation.situ_linear_beta");
+        if (IsRaon1Nano(g))
+        {
+            md[a + "mlp.activation"] = "silu";
+            md[a + "per_layer.size"] = g.Int("embedding_length_per_layer_input");
+        }
+        else
+        {
+            md[a + "mlp.activation"] = "situ";
+            md[a + "mlp.situ_beta"] = g.Float("activation.situ_beta");
+            md[a + "mlp.situ_linear_beta"] = g.Float("activation.situ_linear_beta");
+        }
+
         if (g.Has("kda.gate_lower_bound"))
         {
             md[a + "linear_attention.decay_bound"] = g.Float("kda.gate_lower_bound");

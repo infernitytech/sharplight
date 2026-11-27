@@ -36,6 +36,7 @@ public class RecurrentRollbackTests
         { "hf/tiny-random-minimax", "GatedDeltaRule (additive rule, time-invariant decay)" },
         { "gguf/tiny-random-zaya1-skip-f32.gguf", "CausalConv1d (ZAYA1 CCA: q/k windows, delayed values), skip expert" },
         { "hf/tiny-random-raon1-mini", "GatedDeltaRule (Raon delta attention: write gate, bounded decay), CausalConv1d, Raon_mHC streams" },
+        { "gguf/tiny-random-raon1-nano-f32.gguf", "GatedDeltaRule (fused Raon delta attention), CausalConv1d, Raon_mHC streams, per-layer embeddings" },
     };
 
     [Theory]

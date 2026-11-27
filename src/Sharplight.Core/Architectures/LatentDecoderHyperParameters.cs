@@ -11,7 +11,8 @@ internal sealed record LatentDecoderHyperParameters(
     float RopeBase, string RopeStyle, string Activation, bool Gated, float EmbeddingScale, float ResidualScale, float LogitScale,
     MoeOptions Moe, float TemperatureScale, float TemperatureLength, StreamHyperConnectionOptions? HyperConnections, float[] MoeSwigluClamp,
     bool MoeSwigluClampInput, SparseAttentionIndexerOptions? Indexer, float[] MlpSwigluClamp, bool MlpSwigluClampInput, int[] RopeLayers, int[] KvSource,
-    float FinalSoftCap, LatentAttentionParameters SlidingAttention, int[] SlidingLayers, float SlidingRopeBase, CompressedKvAttentionOptions? CompressedKv)
+    float FinalSoftCap, LatentAttentionParameters SlidingAttention, int[] SlidingLayers, float SlidingRopeBase, CompressedKvAttentionOptions? CompressedKv,
+    int PerLayerSize = 0)
 {
     /// <summary>Whether layer <paramref name="il"/> is a sliding-window layer with the <see cref="SlidingAttention"/> geometry.</summary>
     public bool IsSliding(int il) => SlidingLayers.Length != 0 && SlidingLayers[il] != 0;
@@ -82,7 +83,8 @@ internal sealed record LatentDecoderHyperParameters(
             SlidingAttention: sliding,
             SlidingLayers: src.Arch("attention.sliding_layers", Array.Empty<int>()),
             SlidingRopeBase: src.Arch("rope.base_sliding", src.Arch("rope.base", 10000f)),
-            CompressedKv: compressedKv);
+            CompressedKv: compressedKv,
+            PerLayerSize: src.Arch("per_layer.size", 0));
         if (hp.TemperatureScale != 0f && hp.TemperatureLength <= 0f)
         {
             throw new InvalidDataException("latent_decoder: attention.temperature_scale needs a positive attention.temperature_length.");

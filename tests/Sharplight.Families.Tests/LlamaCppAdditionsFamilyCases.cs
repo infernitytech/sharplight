@@ -31,6 +31,19 @@ internal static class LlamaCppAdditionsFamilyCases
     private static readonly int[] Raon1SteerIds = [210247, 144167, 207765, 249624, 225638, 6841, 135515, 88719, 250411, 141806, 206684, 151994, 171587, 92449,
         216070, 143576, 161894, 19857, 52833, 117613, 148731, 125715, 39600, 97346];
 
+    private static readonly int[] Raon1NanoIds = [139396, 252896, 51363, 256282, 161551, 95063, 20468, 57199, 52913, 81765, 43087, 6557, 172594, 205741,
+        14183, 10056, 49679, 246797, 217293, 22891, 113898, 147019, 172209, 167328];
+
+    // Raon-1 nano's chat prompt with thinking on (the template's default) and KRAFTON/Raon-1-nano's greedy answer from the remote code in float32 on the
+    // BF16 weights (transformers 5.24), up to its <|im_end|>; smallest margin 0.051 (token 12).
+    private const string Raon1NanoChatPrompt = "<|im_start|>user\nExplain in a short paragraph why the sky is blue.<|im_end|>\n<|im_start|>assistant\n<think>\n";
+
+    // The same with thinking off (<think></think>, enable_thinking false).
+    private const string Raon1NanoChatPromptNoThinking = "<|im_start|>user\nExplain in a short paragraph why the sky is blue.<|im_end|>\n<|im_start|>assistant\n<think></think>\n\n";
+
+    private static readonly int[] Raon1NanoChatIds = [171038, 3502, 394, 259214, 269, 682, 12420, 6006, 7102, 1540, 21083, 154077, 166491, 172226, 5621, 39,
+        176847, 59, 16973, 7102, 37229, 459, 30963, 920, 9391, 189003, 44, 167616, 12420, 1928, 7102, 293, 45059, 46];
+
     /// <summary>The cases, appended to the case list of <see cref="FamilyGenerationTests"/>.</summary>
     public static readonly Case[] All =
     [
@@ -73,5 +86,22 @@ internal static class LlamaCppAdditionsFamilyCases
         // converter does not take them). Smallest greedy margin 0.136.
         new("tiny-random-raon1-mini-steer HF (raon1_mini, reasoning-effort steering, remote code)", "hf/tiny-random-raon1-mini-steer", Prompt, "ids",
             Raon1SteerIds, "", Tokens: 24),
+        // Raon-1 nano (raon1_nano, KRAFTON's remote code; TINY_VARIANT=nano tools/mk_tiny_raon1.py): the mini's RDA / NoPE MLA / Raon_mHC layers (4 RDA
+        // heads, 8 MLA heads) with a dense SiLU MLP in every layer, per-layer embeddings (dim 8) after every layer and a tied head. The GGUF comes from
+        // the converter of KRAFTON's llama.cpp fork (branch raon-1-nano, b662635; arch raon1nano: fused q|k|v|g projection and q|k|v conv, the rows
+        // [f_a | b | b + rda] in ssm_f_a, exp(A_log) and the mHC alphas / eta / post factor folded into other tensors, ffn gate|up fused), whose
+        // llama-simple gives the same 24 tokens. Smallest greedy margin 0.044.
+        new("tiny-random-raon1-nano HF (raon1_nano, remote code)", "hf/tiny-random-raon1-nano", Prompt, "ids", Raon1NanoIds, "", Tokens: 24),
+        new("tiny-random-raon1-nano f32 GGUF (raon1nano, KRAFTON fork)", "gguf/tiny-random-raon1-nano-f32.gguf", Prompt, "ids", Raon1NanoIds, "", Tokens: 24),
+        // The real Raon-1 nano (24 layers, hidden 1536, 18 RDA layers of 16 heads, 6 MLA layers of 32 heads, PLE dim 256): the BF16 checkpoint against
+        // the remote code, and the Q8_0 GGUF of KRAFTON/Raon-1-nano-gguf (with the MTP block) against the llama-simple of KRAFTON's fork (b662635, CPU),
+        // on the thinking-off prompt up to llama.cpp's near-tie at token 13 (" and" over " but" by 0.015; Sharplight takes " but"). The thinking prompt's
+        // answer has a near-tie at token 12 as well (0.051 in BF16), where llama.cpp's 8-bit activations take the other branch. The F16 file of the
+        // same release follows the remote code's BF16 answer.
+        new("Raon-1-nano BF16 HF (raon1_nano, remote code)", "hf/Raon-1-nano", Raon1NanoChatPrompt, "ids", Raon1NanoChatIds, "", Large: true),
+        new("Raon-1-nano F16 GGUF (raon1nano, KRAFTON fork; remote-code ids)", "gguf/Raon-1-nano/raon-1-nano-F16_MTP.gguf", Raon1NanoChatPrompt, "ids",
+            Raon1NanoChatIds, "", Large: true),
+        new("Raon-1-nano Q8_0 GGUF (raon1nano, KRAFTON fork)", "gguf/Raon-1-nano/raon-1-nano-Q8_0_MTP.gguf", Raon1NanoChatPromptNoThinking, "ids",
+            [682, 12420, 6006, 7102, 1540, 21083, 4350, 211543, 171713, 166500, 7944, 44], "", Large: true),
     ];
 }

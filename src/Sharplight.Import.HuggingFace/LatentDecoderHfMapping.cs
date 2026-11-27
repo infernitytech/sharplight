@@ -18,7 +18,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
 
     /// <inheritdoc/>
     public IReadOnlyList<string> ModelTypes { get; } =
-        ["deepseek_v2", "deepseek_v3", "kimi_k2", "glm4_moe_lite", "minicpm3", "mistral4", "hy_v4", "kimi_linear", "bailing_hybrid", "deepseek_v32", "glm_moe_dsa", "glm5_next", "glm5_next_text", "xing4_0", "kimi_k3", "kimi_k31", "hy_v4_flash", "raon1_mini"];
+        ["deepseek_v2", "deepseek_v3", "kimi_k2", "glm4_moe_lite", "minicpm3", "mistral4", "hy_v4", "kimi_linear", "bailing_hybrid", "deepseek_v32", "glm_moe_dsa", "glm5_next", "glm5_next_text", "xing4_0", "kimi_k3", "kimi_k31", "hy_v4_flash", "raon1_mini", "raon1_nano"];
 
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig config) => IsHyV4Flash(config) ? ValidateHyV4Flash(config) : [];
@@ -329,7 +329,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            if (TryMapGlobal(c, name, w, collector) || ((IsHyV4(c) || IsHyV4Flash(c)) && TryMapHyV4Global(name, w, collector)))
+            if (TryMapGlobal(c, name, w, collector) || (IsRaon1(c) && TryMapRaon1Global(name, w, collector)) || ((IsHyV4(c) || IsHyV4Flash(c)) && TryMapHyV4Global(name, w, collector)))
             {
                 continue;
             }
@@ -363,7 +363,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
                     collector.Add(HfTransforms.Plain(w, prefix + nextn));
                 }
             }
-            else if (IsRaon1(c) && TryMapRaon1Layer(prefix, suffix, w, collector, raonMhc))
+            else if (IsRaon1(c) && TryMapRaon1Layer(c, prefix, suffix, w, collector, raonMhc))
             {
                 continue;
             }

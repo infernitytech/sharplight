@@ -16,7 +16,7 @@ namespace Sharplight.Import.Gguf;
 /// variant of the hyper-connections (see the Xing40 part), <c>kimi-k3</c> / <c>kimi-k31</c> attention residuals, situ and latent MoE on
 /// Kimi-Linear (see the KimiK3 part), <c>hy_v4_flash</c> (Hy4-flash: hyper-connections, sliding and pooled-indexer layers, sandwich norms,
 /// latent MoE and Engram; see the HyV4Flash part), <c>raon1</c> (Raon-1 mini: RDA, NoPE gated latent attention and Raon_mHC, see the Raon1
-/// part).
+/// part) and <c>raon1nano</c> (Raon-1 nano, KRAFTON's llama.cpp fork: fused tensors, per-layer embeddings and an MTP block, see the Raon1 part).
 /// </summary>
 internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMapping, IGgufSplitMapping
 {
@@ -29,7 +29,7 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
     private const int GatingSigmoid = 2;
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> GgufArchitectures { get; } = ["deepseek2", "minicpm3", "mistral4", "plm", "kimi-linear", "bailingmoe3", "deepseek32", "glm-dsa", "glm5-next", "mistral-large4", "dots3note", "xing4_0", "kimi-k3", "kimi-k31", "hy_v4_flash", "raon1"];
+    public IReadOnlyList<string> GgufArchitectures { get; } = ["deepseek2", "minicpm3", "mistral4", "plm", "kimi-linear", "bailingmoe3", "deepseek32", "glm-dsa", "glm5-next", "mistral-large4", "dots3note", "xing4_0", "kimi-k3", "kimi-k31", "hy_v4_flash", "raon1", "raon1nano"];
 
     /// <inheritdoc/>
     public string Architecture => "latent_decoder";
@@ -250,6 +250,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
             return ropeName;
         }
 
+        if (IsRaon1Nano(g) && s_raon1NanoGlobal.TryGetValue(name, out var raonGlobal))
+        {
+            return raonGlobal;
+        }
+
         if (IsHyV4Flash(g) && s_hyV4FlashGlobal.TryGetValue(name, out var hyGlobal))
         {
             return hyGlobal;
@@ -272,6 +277,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
         {
             // Multi-token-prediction (NextN) layers follow the trunk: ordinary layers plus the NextN tensors, below mtp.layers.{j}.
             string mtpPrefix = $"mtp.layers.{layer - TrunkLayers(g)}.";
+            if (IsRaon1Nano(g) && MapRaon1NanoMtpSuffix(suffix) is { } raonMtp)
+            {
+                return mtpPrefix + raonMtp;
+            }
+
             return GgufDecoderFamilyMapping.NextnTensors.TryGetValue(suffix, out var nextn) || s_layer.TryGetValue(suffix, out nextn)
                 ? mtpPrefix + nextn
                 : mtpPrefix + suffix;   // unknown to the head: kept under its GGUF name
@@ -280,6 +290,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
         if (IsDeltaHybrid(g) && IsDeltaLayer(g, layer) && MapDeltaSuffix(g, suffix) is { } delta)
         {
             return $"layers.{layer}.{delta}";
+        }
+
+        if (IsRaon1Nano(g) && s_raon1Nano.TryGetValue(suffix, out var raonNano))
+        {
+            return $"layers.{layer}.{raonNano}";
         }
 
         if ((IsGlm5Next(g) || IsXing40(g) || IsHyV4Flash(g) || IsRaon1(g)) && s_hyperConnections.TryGetValue(suffix, out var hyperConnection))
@@ -338,6 +353,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
             return steering;
         }
 
+        if (IsRaon1Nano(g) && Raon1NanoChartScale(weight, g) is { } chartScale)
+        {
+            return chartScale;
+        }
+
         return IsDeltaHybrid(g) ? DeltaVector(weight, g) ?? weight : weight;
     }
 
@@ -368,6 +388,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
         foreach (var joined in JoinedConvolutions(weights))
         {
             yield return joined;
+        }
+
+        foreach (var rates in Raon1NanoDecayRates(g, weights))
+        {
+            yield return rates;
         }
 
         if (SlidingYarnFactors(g) is { } sliding)

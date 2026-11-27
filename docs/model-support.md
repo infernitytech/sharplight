@@ -494,7 +494,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 | `domynedge` | Domyn Edge 4B (Base, SFT, Teacher-IF / Code / Math / STEM / Agentic) | sandwich norms, unweighted q norm + weighted k norm, rope and a 1025-token window only on the 64-wide-head layers, 256-wide NoPE full layers, 1/sqrt(head size) per layer | **supported** (HF and GGUF, `attention.layer_scales`) | - | domynedge (remote code) | hf/tiny-random-domynedge, gguf/tiny-random-domynedge-hf-f32.gguf, hf/Domyn-Edge-Teacher-IF |
 | `zaya1` | Zyphra ZAYA1-8B | CCA attention (grouped q/k conv with state, delayed value head), MLP router with EDA state and skip expert, residual scales | **missing** (#82) | CCA mixer, router | zaya1 | - |
 | `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real checkpoint is #126) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf |
-| `raon1` | KRAFTON Raon-1-mini (nano: KRAFTON's fork arch `raon1nano`) | RDA, gated NoPE MLA, manifold hyper-connections, PLE | **supported** for Raon-1-mini (HF and GGUF; nano #123) | nano: PLE, MTP, fused conv | raon1_mini (remote code) | hf/tiny-random-raon1-mini(-steer), gguf/tiny-random-raon1-mini-f32.gguf, gguf/Raon-1-mini(-preview) |
+| `raon1` | KRAFTON Raon-1-mini, Raon-1-nano (KRAFTON's fork arch `raon1nano`) | RDA, gated NoPE MLA, manifold hyper-connections, PLE, MTP | **supported** for Raon-1-mini and Raon-1-nano (HF and GGUF; nano #123, with its MTP block) | — | raon1_mini, raon1_nano (remote code) | hf/tiny-random-raon1-mini(-steer), hf/tiny-random-raon1-nano, gguf/tiny-random-raon1-{mini,nano}-f32.gguf, gguf/Raon-1-mini(-preview), hf/Raon-1-nano, gguf/Raon-1-nano |
 | `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26) | - (vision tower #129) | inkling2 | hf/tiny-random-inkling2-small |
 | `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85) | - (vision tower #129) | inkling2_loop | hf/tiny-random-inkling2 |
 | `kokoro`, `zonos3`, `tiny-voca` | Kokoro (GGUF), ZONOS3-Mini, tiny-voca | TTS front ends of llama-mtmd | out of scope here (#16; Kokoro runs through `Sharplight.Import.Kokoro`) | - | - | - |
@@ -1263,7 +1263,7 @@ Per-repository table (check and import columns count files by outcome; greedy on
 | openai-community/gpt2 | safetensors | supported | ok |  |
 | EleutherAI/pythia-160m | safetensors | supported | ok |  |
 | sensenova/SenseNova-Loop-9B-Preview | safetensors | model_type unsupported | model_type unsupported |  |
-| KRAFTON/Raon-1-nano | safetensors | model_type unsupported | model_type unsupported |  |
+| KRAFTON/Raon-1-nano | safetensors | model_type unsupported | model_type unsupported | supported since #123 (section 26) |
 | MinimaLabs/KLM-1.6 | safetensors | model_type unsupported | model_type unsupported |  |
 | translated/Lara-4-Mini-Base | safetensors | - | gated |  |
 | microsoft/Mage-VL-Cowork | safetensors | supported (round 11) | ok | bf16 vs transformers: 16 greedy ids identical, CPU and Vulkan |
@@ -3230,7 +3230,7 @@ days, "trend" = Hub trendingScore at query time):
 | 7 | NousResearch/Arete-27B (VL) | 2026-11-06 | 10.7 k / 679 / 95 | bartowski Q4_K_M 17.2 GB + mmproj | Nous Research | see 20.1.1 |
 | 8 | Nanbeige/Nanbeige4.3-33B | 2026-10-24 | 23.8 k / 1.1 k / 18 | bartowski Q4_K_M 20.8 GB | Nanbeige | see 20.1.1 |
 | 9 | RecursiveSI/flint | 2026-10-21 | 59.3 k / 1.4 k / 28 | unsloth UD-Q4_K_XL 25 GB | RecursiveSI | see 20.1.1 |
-| 10 | KRAFTON/Raon-1-nano | 2026-10-29 | 1.9 k / 148 / 49 | not run | KRAFTON | unsupported architecture (20.1.2) |
+| 10 | KRAFTON/Raon-1-nano | 2026-10-29 | 1.9 k / 148 / 49 | not run | KRAFTON | unsupported architecture (20.1.2); supported since #123 (section 26) |
 | 11 | nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B | 2026-10-16 | 15.2 k / 265 / 18 | not run | NVIDIA | unsupported architecture (20.1.2) |
 | 12 | maxwell-model/Maxwell-V1-Flash | 2026-10-13 | 287 / 124 / 122 | not run (36.8 GB bf16, remote code) | Maxwell | unsupported architecture (20.1.2) |
 | 13 | LiquidAI/LFM3-1.7B | 2026-10-23 | 110 k / 1.9 k / 49 | section 17 | Liquid AI | verified in section 17 |
@@ -3262,7 +3262,7 @@ Greedy "pass" for GGUF follows section 17's near-tie policy (ours on Vulkan or C
 
 | Model | Reason | What is missing |
 |---|---|---|
-| KRAFTON/Raon-1-nano (`raon1_nano`, remote code; GGUF `raon1nano` has no mapping, llama.cpp b11177 lacks it too) | new architecture: 18 recurrent-delta-attention (RDA) layers with a short conv and a full-rank gate lower bound, 6 MLA layers with output gate, 4-stream manifold hyper-connections (Helmert basis), per-layer input embeddings (dim 256), tied head, MTP head | RDA mixer, the mHC variant (`StreamHyperConnections` has the pieces but not this mixing), per-layer inputs (exist for Gemma 3n) |
+| KRAFTON/Raon-1-nano (`raon1_nano`, remote code; GGUF `raon1nano` has no mapping, llama.cpp b11177 lacks it too) | new architecture: 18 recurrent-delta-attention (RDA) layers with a short conv and a full-rank gate lower bound, 6 MLA layers with output gate, 4-stream manifold hyper-connections (Helmert basis), per-layer input embeddings (dim 256), tied head, MTP head | RDA mixer, the mHC variant (`StreamHyperConnections` has the pieces but not this mixing), per-layer inputs (exist for Gemma 3n); all done in #123 (section 26) |
 | nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B (`dory`, no transformers class; only community GGUF) | new architecture: looped transformer (16 input, 40 recurrent layers run twice with per-loop KV caches, 16 output layers), nGPT-style normalized weights (`ngpt_alpha_init`), attention output gate, sliding and full attention layers, MLP-only layers | `HierarchicalCycles` (hrm_text) covers looping with per-pass caches; the nGPT scaling and the layer pattern are new |
 | maxwell-model/Maxwell-V1-Flash (`maxwell_moe`, 36.8 GB bf16, 256 experts, remote code; one GGUF with 0 downloads, community) | new architecture and above one GPU in bf16 | mapping from `modeling_maxwell_moe.py`; not analysed further |
 | flint (RecursiveSI, `flint`, unsloth UD-Q4_K_XL 25 GB downloaded) | not run in this increment | |
@@ -3803,7 +3803,7 @@ References for this round come from a CPU build of that HEAD (`cmake -B build -D
 | hy_v4_flash | c94333133 (2026-11-25) | supported (tiny checkpoints; real checkpoint #126) | #83 |
 | zaya1 | 98d67c8d5 (2026-11-18) | supported, verified on ZAYA1-8B | #82 |
 | zaya (fork) | PR #23112 (May 2026, not merged) | supported, verified on Abiray/ZAYA1-8B-GGUF Q8_0 | #120 |
-| raon1 | 5a09582d8 (2026-11-25) | supported, verified on Raon-1-mini(-preview) (nano: #123) | #84 |
+| raon1 | 5a09582d8 (2026-11-25) | supported, verified on Raon-1-mini(-preview); nano (`raon1nano`, KRAFTON's fork b662635) verified in #123 | #84, #123 |
 | kokoro, zonos3, tiny-voca | 307e3f155, 7ae3c6b23, 3574df84b | TTS, speech workstream | #16 |
 | moshi | c622f623f (2026-11-21) | speech-to-speech | #21 |
 
@@ -3923,6 +3923,37 @@ delta rule (Kimi-Linear's KDA), SiTU, sigmoid-routed MoE and `StreamHyperConnect
 - KRAFTON/Raon-1-mini-gguf Q4_K_M (84afe5c): without the steering tensors Vulkan matches llama.cpp for about 60 tokens; CUDA and the CPU
   (int_dot off) take another near-tied branch (" shorter, blue wavelengths" for " shorter wavelengths of sunlight"), the same text the
   steered file gives on every provider. Decoding runs at 165–230 tokens/s on the RTX PRO 6000 (Vulkan / CUDA).
+
+**Raon-1 nano** (#123; HF remote code `raon1_nano` / `Raon1NanoForCausalLM`, KRAFTON/Raon-1-nano: 3.1B, 24 layers, hidden 1536, 18 RDA layers
+of 16 heads and 6 NoPE MLA layers of 32 heads, a dense SiLU MLP in every layer, per-layer embeddings of 256 per layer, a tied head, and a 55M MTP
+block in `mtp/`; KRAFTON/Raon-1-nano-gguf, arch `raon1nano`, which only KRAFTON's llama.cpp fork knows, branch `raon-1-nano`). The mini's RDA,
+NoPE MLA and Raon_mHC carry over; new on the canonical `latent_decoder`:
+- Per-layer embeddings (`per_layer.size`; the tensor names of Gemma 3n's PLE): `p = (RMSNorm_P(W_mp e) + sqrt(P)·T[token]) / sqrt(2)` from the
+  unscaled embedding, and after each layer's MLP site every stream gets `RMSNorm(W_proj (gelu_tanh(W_gate Σ_s X_s) ⊙ p_l))`. The canonical gate
+  reads the stream sum (the fork's form); the HF importer divides `per_layer_input_gate.gate` by the stream count (the reference's mean).
+  The embeddings graph is not built for such models (the table needs token ids).
+- The MTP block as the draft head (`MtpDraftHead.Build`): `eh_proj([enorm(e_{i+1}); hnorm(h_i)])` copied to fresh streams, one hyper-connected
+  MLA layer without a per-layer input, the stream mean, `shared_head.norm` and the tied head; chained drafts read the head's normed output.
+  Draft heads were off for hyper-connected latent decoders; chart-mixed (Raon_mHC) ones now get one. HF: `mtp/model.safetensors` is read as an
+  extra shard when `mtp/mtp_config.json` is present (`HuggingFaceImportOptions.IncludeMtp`).
+- The fork's folded GGUF layout (`LatentDecoderGgufMapping.Raon1Nano`): `attn_qkv` = q | k | v | output-gate rows (`linear_attention.qkvg.weight`),
+  one q | k | v `ssm_conv1d`, `ssm_f_a` = [f_a | b | b + rda] rows (`linear_attention.decay_beta_write.weight`: the write logits are absolute),
+  exp(A_log) folded into `ssm_f_b` / `ssm_dt` (so `linear_attention.a` = −1 is synthesized), `ffn_up` = gate | up rows (`mlp.gate_up.weight`),
+  the mHC alphas folded into `hc_*_fn`, the post factor 2 into `attn_output` / `ffn_down` (magnitude 1), and η into `hc_*_chart`
+  ([γ(Q⊗Q) | −1/(γB) | (1−γ)I + γB], γ = σ(η); the canonical `scale` becomes [1, 1, 1, η] from the middle block). Per-layer
+  `attention.head_count` arrays: the MLA layers' count is the attention's, the RDA layers' the delta attention's.
+- Tiny checkpoints (`TINY_VARIANT=nano tools/mk_tiny_raon1.py`: 6 layers, MLA layers 3 and 6 with 8 heads, 4 RDA heads, PLE dim 8, plus a random
+  MTP block in `mtp/`; smallest greedy margin 0.044): 24 greedy ids and prompt logits identical to the remote code (transformers 5.24) on CPU,
+  Vulkan and CUDA, HF and the fork's f32 GGUF (whose own llama-simple gives the same text); batched, rolled-back and snapshotted decoding equal
+  plain decoding; the MTP head proposes the drafts of KRAFTON's `Raon1NanoMTP` (`tools/raon1_nano_mtp_reference.py`) and speculative greedy output
+  equals plain decoding (`SpeculativeDecodingTests.Raon1Nano*`).
+- The real model (`LlamaCppAdditionsFamilyCases`, `SHARPLIGHT_TEST_LARGE=1`, RTX 4090): the BF16 checkpoint's greedy chat answer (thinking on,
+  "Explain in a short paragraph why the sky is blue.", 34 tokens to `<|im_end|>`) and its prompt logits equal the remote code in float32 on
+  Vulkan and CUDA, the F16 GGUF gives the same 34 tokens; the Q8_0 GGUF equals the fork's llama-simple (CPU) on the thinking-off prompt up to its
+  near-tie at token 13 (0.015, " and" over " but"; Sharplight takes " but"). The thinking answer has a near-tie at token 12 too (0.051 in BF16), which
+  llama.cpp's 8-bit activations take the other way on Q8_0. MTP drafts of the BF16, F16 and Q8_0 files equal `Raon1NanoMTP`'s on three chat
+  prompts. Speculative decoding (Q8_0, Vulkan, 200 tokens, thinking off) keeps the output; it accepts 46 % of single drafts (KRAFTON trained the
+  block before the target's RL stage) and does not beat plain decoding on the RTX 4090 at this size (224 vs 233 tokens/s at k = 1).
 
 **Inkling-2-Small** (`inkling2`, thinkingmachines/Inkling-2-Small, #85; transformers 5.24 `Inkling2ForConditionalGeneration`): 48 layers
 (hidden 4608, 48 query and 8 key/value heads of 128, a full-attention layer every sixth), 384 experts of 2304 (top 8), the Inkling 2 Mini
