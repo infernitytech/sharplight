@@ -1,0 +1,59 @@
+using System.Text.Json;
+using Sharplight.Imaging;
+using Sharplight.Llm;
+using Sharplight.Llm.Serving;
+using Sharplight.Templating;
+
+namespace Sharplight.Vision.Tests;
+
+/// <summary>
+/// paligemma-3b-mix-224 (safetensors f32; the ungated mirror fal/paligemma-3b-mix-224 of google/paligemma-3b-mix-224) and its bf16 copy
+/// (paligemma-3b-mix-224-bf16, saved by transformers from the f32 weights; the f32 files do not fit a 24 GB GPU next to the desktop) on llama.cpp's
+/// moon-landing test image (moon-448x448.png, resized to 224² by the preprocessor) with PaliGemma task prompts through the imported prompt
+/// template: the greedy tokens equal transformers' with <c>token_type_ids</c> (the image + prompt prefix attends bidirectionally, issue #105;
+/// references from tools/paligemma_reference.py in fp32 on each checkpoint's own weights, reference-moon-*.json next to them), on the
+/// single-session path and through the engine. Skipped without the files in models/hf/paligemma-3b-mix-224[-bf16] (docs/model-support.md section 8.3).
+/// </summary>
+public class PaliGemmaVisionTests
+{
+    private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    [Theory]
+    [InlineData("paligemma-3b-mix-224", "caption", false)]
+    [InlineData("paligemma-3b-mix-224", "answer", false)]
+    [InlineData("paligemma-3b-mix-224-bf16", "caption", false)]
+    [InlineData("paligemma-3b-mix-224-bf16", "caption", true)]
+    [InlineData("paligemma-3b-mix-224-bf16", "answer", true)]
+    public async Task PaliGemma_3b_mix_matches_transformers_on_the_test_image(string checkpoint, string task, bool gpu)
+    {
+        string dir = Path.Combine(Home, "models/hf", checkpoint);
+        string png = Path.Combine(dir, "moon-448x448.png");
+        string refPath = Path.Combine(dir, $"reference-moon-{task}.json");
+        Assert.SkipUnless(Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*.safetensors").Any() && File.Exists(png) && File.Exists(refPath),
+            $"{checkpoint}, moon-448x448.png or its reference not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no Vulkan device");
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(refPath));
+        var r = doc.RootElement;
+        var greedy = r.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).Where(t => t != 1).ToArray();
+        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 512 });
+        using var vision = model.CreateVisionEncoder();
+        Assert.Equal(VisionParameters.PrefixImageAttention, vision.Parameters.ImageAttention);
+        var image = PngCodec.Read(png);
+        Assert.Equal(256, vision.Preprocess(image).TokenCount);
+
+        // The imported template renders PaliGemmaProcessor's prompt; the generator adds <bos> itself.
+        string prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
+            [new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText(r.GetProperty("prompt").GetString()!)])], addGenerationPrompt: true);
+        var session = BatchedMultimodalTests.SessionGreedy(model, vision, prompt, image, greedy.Length);
+        string text = model.Tokenizer.Decode(session);
+        Console.Error.WriteLine($"{checkpoint} {task} ({(gpu ? "Vulkan" : "CPU")}): {text}");
+        Assert.Equal(greedy, session);
+
+        using var images = new ImagePrompts(vision, model.Tokenizer);
+        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 2, mediaInput: true), model.Tokenizer);
+        var request = BatchedMultimodalTests.Request(model, images, prompt, image, greedy.Length);
+        var batched = await BatchedMultimodalTests.Run(engine, [request], TestContext.Current.CancellationToken);
+        Assert.Equal(greedy, batched[0].Ids);
+    }
+}

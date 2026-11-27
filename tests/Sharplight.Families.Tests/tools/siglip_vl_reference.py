@@ -1,5 +1,6 @@
 """Image references for the tiny Gemma 3, Idefics3, LFM2-VL and InternVL checkpoints of mk_tiny_siglip_vl.py and the tiny Mistral 3 of
-mk_tiny_mistral3_vl.py and the tiny MiniCPM-V 4.6 of mk_tiny_minicpmv.py from Hugging Face transformers (fp32).
+mk_tiny_mistral3_vl.py and the tiny MiniCPM-V 4.6 of mk_tiny_minicpmv.py and the tiny PaliGemma (-vl) of mk_tiny_paligemma.py from Hugging Face
+transformers (fp32).
 
 Usage: python siglip_vl_reference.py <model_dir> [--new-tokens N]
 
@@ -13,6 +14,9 @@ the tower, bypassing resizing and normalization, so that only the tower, the pro
   model maps pixels by 2x − 1 itself, so the sine pattern is fed as (sine + 1) / 2. The prompt expands <|image|> to <|image>, the image rows
   and <image|> (Gemma4Processor.replace_image_token); mm_token_type_ids mark the image rows, so with use_bidirectional_attention "vision" the
   rows of the image attend to each other in the sliding-window layers only (create_masks_for_vision_model; issue #104).
+- paligemma: one image of the tower's size; the prompt is PaliGemmaProcessor's (the image tokens, <bos>, "caption en", "\\n") with
+  token_type_ids 0 for every prompt row, so the whole prompt is one bidirectional prefix (issue #105); the generated rows are causal.
+  "prompt_ids" holds one <image> placeholder; --mask-check prints how far the causal logits are from the prefix ones.
 - idefics3: a 2×1 tile grid cut from a 128×64 image plus an overview whose values are the negated 64×64 pattern; the prompt layout is the
   processor's own (Idefics3Processor.replace_image_token).
 - lfm2_vl: a 2×1 grid of 128-pixel tiles cut from a 256×128 image plus a 96×32 thumbnail (negated pattern; its 2×6 patch grid resamples the 4×4
@@ -69,6 +73,25 @@ with torch.no_grad():
         token_type_ids = (input_ids == config.image_token_index).long()
         kwargs = dict(pixel_values=pixel_values, token_type_ids=token_type_ids)
         result.update(width=side, height=side)
+    elif config.model_type == "paligemma":
+        side = config.vision_config.image_size
+        pixel_values = torch.from_numpy(sine(side, side))[None]
+        embeddings = model.model.get_image_features(pixel_values).pooler_output.reshape(-1, config.text_config.hidden_size)
+        text = "<image><bos>caption en\n"
+        prompt_ids = tokenizer(text, add_special_tokens=False).input_ids
+        image = config.image_token_index
+        expanded = []
+        for t in prompt_ids:
+            expanded.extend([image] * int(embeddings.shape[0]) if t == image else [t])
+        input_ids = torch.tensor([expanded])
+        kwargs = dict(pixel_values=pixel_values, token_type_ids=torch.zeros_like(input_ids))
+        result.update(width=side, height=side, expanded_ids=expanded)
+        if "--mask-check" in sys.argv:
+            # transformers' sdpa path attends over the whole prompt without token_type_ids, so the causal logits come from the eager path.
+            eager = type(model).from_pretrained(model_dir, dtype=torch.float32, attn_implementation="eager").eval()
+            prefix = eager(input_ids=input_ids, **kwargs).logits[0, -1]
+            causal = eager(input_ids=input_ids, pixel_values=pixel_values).logits[0, -1]
+            print("max |logit diff| prefix vs causal", (prefix - causal).abs().max().item())
     elif config.model_type == "gemma4":
         from transformers.models.gemma4.image_processing_gemma4 import convert_image_to_patches
         width, height = 192, 144
