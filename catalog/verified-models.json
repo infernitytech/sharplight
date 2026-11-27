@@ -3675,7 +3675,452 @@
             "repositories": "ggml-org/InternVL3-1B-Instruct-GGUF",
             "formats": "GGUF F16 \u002B mmproj (F16)",
             "verification": "64 greedy tokens identical to llama-mtmd-cli and to transformers on the files\u0027 weights (one view and 2 tiles \u002B thumbnail, CPU and GPU); tiny InternVL towers vs transformers",
-            "notes": "6B-ViT releases and InternVL3.5 are #138, the HF import #137"
+            "notes": "InternVL 2.5 / 3.5 and the 6B-ViT InternVL3-38B have their own entries; the HF import is #137"
+          }
+        }
+      ]
+    },
+    {
+      "id": "internvl3-38b-instruct",
+      "name": "InternVL3 38B Instruct",
+      "kind": "text-generation",
+      "family": "InternVL",
+      "architecture": "qwen2",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Shanghai AI Laboratory (OpenGVLab)",
+        "countryOfOrigin": "CN",
+        "url": "https://huggingface.co/OpenGVLab"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": true,
+          "memoryBytes": 36185216462,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "unsloth/InternVL3-38B-Instruct-GGUF",
+          "revision": "e9279cbbc087b1d1fb1a68ad0d138f12316bc16a",
+          "include": [
+            "InternVL3-38B-Instruct-Q4_K_M.gguf"
+          ],
+          "primary": "InternVL3-38B-Instruct-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "InternVL3-38B-Instruct-Q4_K_M.gguf",
+              "size": 19848566624,
+              "sha256": "44ab5f6913b69fbf07961e185c7783fe2a774693833632454e4c6ff81e901ad2"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (F16)",
+          "repository": "unsloth/InternVL3-38B-Instruct-GGUF",
+          "revision": "e9279cbbc087b1d1fb1a68ad0d138f12316bc16a",
+          "include": [
+            "mmproj-F16.gguf"
+          ],
+          "primary": "mmproj-F16.gguf",
+          "files": [
+            {
+              "path": "mmproj-F16.gguf",
+              "size": 11266705792,
+              "sha256": "97a09d754e3b123c7d9d7608a6310b2b6ba9b386cffe324b8871151ac839548b"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "llama.cpp, transformers",
+        "summary": "InternViT-6B image embeddings within 7e-4 relative rms of transformers in float32 on the mmproj\u0027s weights (one view; 2x1 tiles \u002B thumbnail, CPU); with the Q4_K_M text model 64 greedy tokens identical to llama-mtmd-cli (9fa7a33) on the single view; on the tiled image the first token is a near-tie (This 24.38 / The 24.27), and with llama.cpp\u0027s choice forced the next 30 tokens are identical",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Vision.Tests.InternVlReleaseTests"
+        ]
+      },
+      "notes": "InternViT-6B tower (RMS norms, full-width q/k norms; 11 GB F16 mmproj) with the Qwen2.5-32B text model; the BF16 text model is not compared",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "unsloth/InternVL3-38B-Instruct-GGUF",
+            "formats": "GGUF Q4_K_M \u002B mmproj (F16)",
+            "verification": "InternViT-6B embeddings within 7e-4 of transformers on the mmproj\u0027s weights; 64 greedy tokens identical to llama-mtmd-cli on one view, 30 after a first-token near-tie on 2 tiles \u002B thumbnail (CPU)",
+            "notes": "InternViT-6B tower (RMS norms, full-width q/k norms; 11 GB F16 mmproj) with the Qwen2.5-32B text model; the BF16 text model is not compared"
+          }
+        }
+      ]
+    },
+    {
+      "id": "internvl3.5-1b",
+      "name": "InternVL3.5 1B",
+      "kind": "text-generation",
+      "family": "InternVL",
+      "architecture": "qwen3",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Shanghai AI Laboratory (OpenGVLab)",
+        "countryOfOrigin": "CN",
+        "url": "https://huggingface.co/OpenGVLab"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "bf16-gguf",
+          "label": "BF16 GGUF",
+          "format": "gguf",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 2854414286,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "bartowski/OpenGVLab_InternVL3_5-1B-GGUF",
+          "revision": "71d4c57364341da8c1768fcad62f581e52e47c9e",
+          "include": [
+            "OpenGVLab_InternVL3_5-1B-bf16.gguf"
+          ],
+          "primary": "OpenGVLab_InternVL3_5-1B-bf16.gguf",
+          "files": [
+            {
+              "path": "OpenGVLab_InternVL3_5-1B-bf16.gguf",
+              "size": 1509344064,
+              "sha256": "b7b8cbf1f0176bdbca4b01af5fb839b64aca9e0b364b7880083e29ef2571fb29"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (BF16)",
+          "repository": "bartowski/OpenGVLab_InternVL3_5-1B-GGUF",
+          "revision": "71d4c57364341da8c1768fcad62f581e52e47c9e",
+          "include": [
+            "mmproj-OpenGVLab_InternVL3_5-1B-bf16.gguf"
+          ],
+          "primary": "mmproj-OpenGVLab_InternVL3_5-1B-bf16.gguf",
+          "files": [
+            {
+              "path": "mmproj-OpenGVLab_InternVL3_5-1B-bf16.gguf",
+              "size": 622622112,
+              "sha256": "a5aaccec6f72483f5fd6c523a88001a743f4e7a4460f63aead41fc13c62b020d"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "llama.cpp, transformers",
+        "summary": "Two image descriptions (one view; 2x1 tiles \u002B thumbnail) vs llama-mtmd-cli (9fa7a33) and transformers in float32 on the files\u0027 weights (BF16 \u002B BF16 mmproj, CPU): image embeddings within 2e-5 relative rms, 64 greedy tokens identical to transformers; llama-mtmd-cli identical on the single view and up to where its bf16-rounded activations leave transformers on the tiled image",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Vision.Tests.InternVlReleaseTests"
+        ]
+      },
+      "notes": "InternViT-300M with the Qwen3 text model",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "bartowski/OpenGVLab_InternVL3_5-1B-GGUF",
+            "formats": "GGUF BF16 \u002B mmproj (BF16)",
+            "verification": "64 greedy tokens identical to transformers on the files\u0027 weights, and to llama-mtmd-cli up to where its bf16 activations leave transformers (one view and 2 tiles \u002B thumbnail, CPU)",
+            "notes": "InternViT-300M with the Qwen3 text model"
+          }
+        }
+      ]
+    },
+    {
+      "id": "internvl3.5-2b",
+      "name": "InternVL3.5 2B",
+      "kind": "text-generation",
+      "family": "InternVL",
+      "architecture": "qwen3",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Shanghai AI Laboratory (OpenGVLab)",
+        "countryOfOrigin": "CN",
+        "url": "https://huggingface.co/OpenGVLab"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "bf16-gguf",
+          "label": "BF16 GGUF",
+          "format": "gguf",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 5815687323,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "bartowski/OpenGVLab_InternVL3_5-2B-GGUF",
+          "revision": "09023986543a68f5caaa389f64b0e0256fe22565",
+          "include": [
+            "OpenGVLab_InternVL3_5-2B-bf16.gguf"
+          ],
+          "primary": "OpenGVLab_InternVL3_5-2B-bf16.gguf",
+          "files": [
+            {
+              "path": "OpenGVLab_InternVL3_5-2B-bf16.gguf",
+              "size": 4069675840,
+              "sha256": "c52cd755735fb06538f1ecb87fe0540a48a3c38c73aeb98032e2228589537e86"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (BF16)",
+          "repository": "bartowski/OpenGVLab_InternVL3_5-2B-GGUF",
+          "revision": "09023986543a68f5caaa389f64b0e0256fe22565",
+          "include": [
+            "mmproj-OpenGVLab_InternVL3_5-2B-bf16.gguf"
+          ],
+          "primary": "mmproj-OpenGVLab_InternVL3_5-2B-bf16.gguf",
+          "files": [
+            {
+              "path": "mmproj-OpenGVLab_InternVL3_5-2B-bf16.gguf",
+              "size": 637310368,
+              "sha256": "d28284c78c232bf8d7b988d07832c6ed512af16414f53aee940b9b1b9a7ad758"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "llama.cpp, transformers",
+        "summary": "Two image descriptions (one view; 2x1 tiles \u002B thumbnail) vs llama-mtmd-cli (9fa7a33) and transformers in float32 on the files\u0027 weights (BF16 \u002B BF16 mmproj, CPU): image embeddings within 1e-5 relative rms, 64 greedy tokens identical to transformers; llama-mtmd-cli identical on the single view and up to where its bf16-rounded activations leave transformers on the tiled image",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Vision.Tests.InternVlReleaseTests"
+        ]
+      },
+      "notes": "InternViT-300M with the Qwen3 text model",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "bartowski/OpenGVLab_InternVL3_5-2B-GGUF",
+            "formats": "GGUF BF16 \u002B mmproj (BF16)",
+            "verification": "64 greedy tokens identical to transformers on the files\u0027 weights, and to llama-mtmd-cli up to where its bf16 activations leave transformers (one view and 2 tiles \u002B thumbnail, CPU)",
+            "notes": "InternViT-300M with the Qwen3 text model"
+          }
+        }
+      ]
+    },
+    {
+      "id": "internvl2.5-1b",
+      "name": "InternVL2.5 1B",
+      "kind": "text-generation",
+      "family": "InternVL",
+      "architecture": "qwen2",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Shanghai AI Laboratory (OpenGVLab)",
+        "countryOfOrigin": "CN",
+        "url": "https://huggingface.co/OpenGVLab"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "f16-gguf",
+          "label": "F16 GGUF",
+          "format": "gguf",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 2570815307,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "ggml-org/InternVL2_5-1B-GGUF",
+          "revision": "d77253530c9a27486a28800afaf6ff5576c0bf17",
+          "include": [
+            "InternVL2_5-1B-f16.gguf"
+          ],
+          "primary": "InternVL2_5-1B-f16.gguf",
+          "files": [
+            {
+              "path": "InternVL2_5-1B-f16.gguf",
+              "size": 1265481408,
+              "sha256": "4d3c954761301bf9409f2ead6b6f89dfaf2adda6e62ebf28749e752e67e13f6f"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (F16)",
+          "repository": "ggml-org/InternVL2_5-1B-GGUF",
+          "revision": "d77253530c9a27486a28800afaf6ff5576c0bf17",
+          "include": [
+            "mmproj-InternVL2_5-1B-f16.gguf"
+          ],
+          "primary": "mmproj-InternVL2_5-1B-f16.gguf",
+          "files": [
+            {
+              "path": "mmproj-InternVL2_5-1B-f16.gguf",
+              "size": 619876960,
+              "sha256": "0c672edd99ec0b99df01c75dbb6cc26ad2236d7d61f908c93b5fda9b4d9ddd20"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "llama.cpp, transformers",
+        "summary": "64 greedy tokens of two image descriptions (one view; 2x1 tiles \u002B thumbnail) identical to llama-mtmd-cli (9fa7a33) and to transformers in float32 on the files\u0027 weights (F16 \u002B F16 mmproj, CPU); image embeddings within 1e-5 relative rms",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Vision.Tests.InternVlReleaseTests"
+        ]
+      },
+      "notes": "The file has no tokenizer.ggml.eos_token_id (llama.cpp then stops at the first comma); the engine ends the turn at the template\u0027s \u003C|im_end|\u003E",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "ggml-org/InternVL2_5-1B-GGUF",
+            "formats": "GGUF F16 \u002B mmproj (F16)",
+            "verification": "64 greedy tokens identical to llama-mtmd-cli and to transformers on the files\u0027 weights (one view and 2 tiles \u002B thumbnail, CPU)",
+            "notes": "The file has no tokenizer.ggml.eos_token_id (llama.cpp then stops at the first comma); the engine ends the turn at the template\u0027s \u003C|im_end|\u003E"
+          }
+        }
+      ]
+    },
+    {
+      "id": "internvl2.5-4b",
+      "name": "InternVL2.5 4B",
+      "kind": "text-generation",
+      "family": "InternVL",
+      "architecture": "qwen2",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Shanghai AI Laboratory (OpenGVLab)",
+        "countryOfOrigin": "CN",
+        "url": "https://huggingface.co/OpenGVLab"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "f16-gguf",
+          "label": "F16 GGUF",
+          "format": "gguf",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 8952444692,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "ggml-org/InternVL2_5-4B-GGUF",
+          "revision": "07fad7cf9d2e4c23875862e82a96cb23aa00fd19",
+          "include": [
+            "InternVL2_5-4B-f16.gguf"
+          ],
+          "primary": "InternVL2_5-4B-f16.gguf",
+          "files": [
+            {
+              "path": "InternVL2_5-4B-f16.gguf",
+              "size": 6798494976,
+              "sha256": "f23630c4195dbbdcf8092841fd66c90bd1904eb028b1dfcd540e3e63dc352b00"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (F16)",
+          "repository": "ggml-org/InternVL2_5-4B-GGUF",
+          "revision": "07fad7cf9d2e4c23875862e82a96cb23aa00fd19",
+          "include": [
+            "mmproj-InternVL2_5-4B-f16.gguf"
+          ],
+          "primary": "mmproj-InternVL2_5-4B-f16.gguf",
+          "files": [
+            {
+              "path": "mmproj-InternVL2_5-4B-f16.gguf",
+              "size": 636106336,
+              "sha256": "9dbf34e2c90e8d1395260eeef0ff7ec834ec81220694f40ddf039a0e23171ac4"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "llama.cpp, transformers",
+        "summary": "64 greedy tokens of two image descriptions (one view; 2x1 tiles \u002B thumbnail) identical to llama-mtmd-cli (9fa7a33) and to transformers in float32 on the files\u0027 weights (F16 \u002B F16 mmproj, CPU); image embeddings within 1e-5 relative rms",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Vision.Tests.InternVlReleaseTests"
+        ]
+      },
+      "notes": "The file has no tokenizer.ggml.eos_token_id (llama.cpp then stops at the first comma); the engine ends the turn at the template\u0027s \u003C|im_end|\u003E",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "ggml-org/InternVL2_5-4B-GGUF",
+            "formats": "GGUF F16 \u002B mmproj (F16)",
+            "verification": "64 greedy tokens identical to llama-mtmd-cli and to transformers on the files\u0027 weights (one view and 2 tiles \u002B thumbnail, CPU)",
+            "notes": "The file has no tokenizer.ggml.eos_token_id (llama.cpp then stops at the first comma); the engine ends the turn at the template\u0027s \u003C|im_end|\u003E"
           }
         }
       ]
