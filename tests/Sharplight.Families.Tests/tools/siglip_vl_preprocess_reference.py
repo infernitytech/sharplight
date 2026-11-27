@@ -1,4 +1,5 @@
-"""Preprocessing references for the tiny Gemma 3, Idefics3 and InternVL checkpoints of mk_tiny_siglip_vl.py and for LFM2-VL (the real
+"""Preprocessing references for the tiny Gemma 3, Idefics3 and InternVL checkpoints of mk_tiny_siglip_vl.py, the tiny MiniCPM-V 4.6 of mk_tiny_minicpmv.py
+(MiniCPMV4_6ImageProcessorPil: the overview, then the llava-uhd slices; "views" as for LFM2-VL, the grid from its "grids") and for LFM2-VL (the real
 LiquidAI/LFM2-VL-450M processor: its tiny checkpoint has other token bounds than the 64..256 llama.cpp fixes): transformers' image processor
 (PIL; LFM2-VL's is torchvision only) on synthetic 8-bit images, value(y, x, c) = (7·x + 3·y + 50·c + (x·y) % 31) % 256 (the formula of the C# test).
 
@@ -22,7 +23,9 @@ model_type = json.load(open(os.path.join(model_dir, "config.json")))["model_type
 lfm2 = model_type == "lfm2_vl"
 processor = AutoImageProcessor.from_pretrained(model_dir) if lfm2 else AutoImageProcessor.from_pretrained(model_dir, backend="pil")
 cases = []
+minicpmv = model_type == "minicpmv4_6"
 sizes = [(300, 200), (150, 380), (97, 41), (1200, 700), (2000, 300), (640, 1600)] if lfm2 \
+    else [(300, 200), (150, 380), (64, 64), (97, 41), (40, 900), (1200, 700), (200, 129), (500, 60)] if minicpmv \
     else [(300, 200), (150, 380), (64, 64), (97, 41), (40, 900), (128, 64)] if model_type == "internvl" else [(300, 200), (150, 380), (64, 64), (97, 41)]
 for width, height in sizes:
     y, x = np.mgrid[0:height, 0:width]
@@ -41,6 +44,24 @@ for width, height in sizes:
                 "rows": int(np.asarray(out["image_rows"]).reshape(-1)[0]), "cols": int(np.asarray(out["image_cols"]).reshape(-1)[0])}
         cases.append(case)
         print(width, height, views, case["rows"], case["cols"])
+        continue
+    if minicpmv:
+        out = processor(images=[Image.fromarray(rgb)], return_tensors="np")
+        ps = processor.patch_size
+        packed = np.asarray(out["pixel_values"], dtype=np.float32)[0]                        # [C, ps, patches·ps]
+        views, chw, offset = [], [], 0
+        for gh, gw in np.asarray(out["target_sizes"]).tolist():
+            # reshape_by_patch undone: [C, ps, gh·gw·ps] → [C, gh·ps, gw·ps].
+            part = packed[:, :, offset * ps:(offset + gh * gw) * ps]
+            view = part.reshape(3, ps, gh, gw, ps).transpose(0, 2, 1, 3, 4).reshape(3, gh * ps, gw * ps)
+            views.append([int(gw * ps), int(gh * ps)])
+            chw.append(view.reshape(-1))
+            offset += gh * gw
+        rows, cols = out["grids"][0]
+        case = {"width": width, "height": height, "pixels": [round(float(v), 6) for v in np.concatenate(chw)], "views": views,
+                "rows": int(rows), "cols": int(cols)}
+        cases.append(case)
+        print(width, height, views, rows, cols)
         continue
     out = processor(images=[Image.fromarray(rgb)], return_tensors="np", return_row_col_info=True) \
         if "Idefics3" in type(processor).__name__ else processor(images=[Image.fromarray(rgb)], return_tensors="np")

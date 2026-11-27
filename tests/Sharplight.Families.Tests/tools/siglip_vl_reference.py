@@ -1,5 +1,5 @@
 """Image references for the tiny Gemma 3, Idefics3, LFM2-VL and InternVL checkpoints of mk_tiny_siglip_vl.py and the tiny Mistral 3 of
-mk_tiny_mistral3_vl.py from Hugging Face transformers (fp32).
+mk_tiny_mistral3_vl.py and the tiny MiniCPM-V 4.6 of mk_tiny_minicpmv.py from Hugging Face transformers (fp32).
 
 Usage: python siglip_vl_reference.py <model_dir> [--new-tokens N]
 
@@ -16,6 +16,9 @@ the tower, bypassing resizing and normalization, so that only the tower, the pro
   would pass them, the prompt layout is Lfm2VlProcessor._build_image_tokens'.
 - internvl: a 2×1 tile grid cut from a 128×64 image plus the thumbnail (the negated 64×64 pattern) last, as the model's dynamic tiling; the
   prompt replaces the chat template's <IMG_CONTEXT> with <img>, one <IMG_CONTEXT> per image row and </img> (InternVLProcessor).
+- minicpmv4_6: a 96×64 overview (the negated pattern) first, then a 2×1 grid of 64×96 slices cut from a 128×96 image, NaViT-packed with their
+  patch grids as target_sizes; the prompt is MiniCPMV4_6Processor's (<image_id>0</image_id>, the overview's rows framed by <image> / </image>,
+  each slice's by <slice> / </slice>, a newline between slice rows).
 - mistral3: one 64×48 image (an 8×6 patch grid, 4×3 merged tokens); the prompt is the processor's ([IMG] per merged token, [IMG_BREAK]
   after every row but the last, [IMG_END]). llama.cpp's mmproj appends the [IMG_BREAK] embedding in the tower, so the reference embeddings
   hold those rows too (the text model's [IMG_BREAK] embedding) and "expanded_ids" writes them as [IMG].
@@ -136,6 +139,28 @@ with torch.no_grad():
         input_ids = torch.tensor([tokenizer(text.replace("<IMG_CONTEXT>", image), add_special_tokens=False).input_ids])
         kwargs = dict(pixel_values=pixel_values)
         result.update(width=columns * tile, height=rows * tile, tile_columns=columns, tile_rows=rows, expanded_ids=input_ids[0].tolist())
+    elif config.model_type == "minicpmv4_6":
+        ps = config.vision_config.patch_size
+        divisor = 4 if config.downsample_mode == "4x" else 16
+        ow, oh = 96, 64
+        sw, sh, columns, rows = 64, 96, 2, 1
+        canvas = sine(columns * sw, rows * sh)
+        views = [-sine(ow, oh)] + [canvas[:, r * sh:(r + 1) * sh, c * sw:(c + 1) * sw] for r in range(rows) for c in range(columns)]
+        # NaViT packing (MiniCPMV4_6ImageProcessorPil.reshape_by_patch): [C, ps, patches·ps] per view, concatenated.
+        packed = [v.reshape(3, v.shape[1] // ps, ps, v.shape[2] // ps, ps).transpose(0, 2, 1, 3, 4).reshape(3, ps, -1) for v in views]
+        pixel_values = torch.from_numpy(np.ascontiguousarray(np.concatenate(packed, axis=-1)))[None]
+        target_sizes = torch.tensor([[v.shape[1] // ps, v.shape[2] // ps] for v in views], dtype=torch.int32)
+        embeddings = torch.cat(list(model.model.get_image_features(pixel_values, target_sizes).pooler_output))
+        text = "<|im_start|>user\n<|image_pad|>\nDescribe this image.<|im_end|>\n<|im_start|>assistant\n"
+        prompt_ids = tokenizer(text, add_special_tokens=False).input_ids
+        # MiniCPMV4_6Processor.replace_image_token with the image id prefix (_prepend_local_ids).
+        counts = [int(h * w) // divisor for h, w in target_sizes.tolist()]
+        image = "<image_id>0</image_id><image>" + "<|image_pad|>" * counts[0] + "</image>" + "\n".join(
+            "".join("<slice>" + "<|image_pad|>" * counts[1 + r * columns + c] + "</slice>" for c in range(columns)) for r in range(rows))
+        input_ids = torch.tensor([tokenizer(text.replace("<|image_pad|>", image), add_special_tokens=False).input_ids])
+        kwargs = dict(pixel_values=pixel_values, target_sizes=target_sizes)
+        result.update(width=columns * sw, height=rows * sh, tile_columns=columns, tile_rows=rows, overview_width=ow, overview_height=oh,
+                      expanded_ids=input_ids[0].tolist())
     else:
         tile = config.vision_config.image_size
         columns, rows = 2, 1

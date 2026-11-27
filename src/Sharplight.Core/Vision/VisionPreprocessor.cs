@@ -102,6 +102,11 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             return ProcessInternVl(image);
         }
 
+        if (p.TileLayout == VisionParameters.MiniCpmVTileLayout)
+        {
+            return ProcessMiniCpmV(image);
+        }
+
         if (p.TileSize > 0)
         {
             return ProcessTiles(image);
@@ -361,6 +366,109 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         return PatchifyTiles(Normalize(Resized(T, T)), tiles, columns, rows);
     }
 
+    /// <summary>
+    /// MiniCPM-V's view sizes (MiniCPMV4_6ImageProcessor, llava-uhd): the overview's size and, for an image of more than one slice, the slice grid
+    /// (columns, rows) and the size of the image the slices are cut from; (0, 0) and the overview's size when the image is not sliced.
+    /// </summary>
+    internal (int Width, int Height, int Columns, int Rows, int RefineWidth, int RefineHeight) MiniCpmVLayout(int width, int height)
+    {
+        int scale = p.TileSize;
+        int divisor = p.PatchSize * p.SpatialMergeSize;
+        // ensure_divide: Python round() (half to even), at least one divisor.
+        static int Divide(double length, int divisor) => Math.Max((int)Math.Round(length / divisor, MidpointRounding.ToEven) * divisor, divisor);
+        (int H, int W) BestResize(double h, double w, bool upscale)
+        {
+            if (h * w > (double)scale * scale || upscale)
+            {
+                double aspect = w / h;
+                h = (int)(scale / Math.Sqrt(aspect));
+                w = (int)(h * aspect);
+            }
+
+            return (Divide(h, divisor), Divide(w, divisor));
+        }
+
+        // get_sliced_grid: among multiple − 1, multiple and multiple + 1 slices (multiple = ⌈area / scale²⌉, at most max_slice_nums), the grid whose
+        // log aspect ratio is closest to the image's; a tie goes to more rows.
+        double logRatio = Math.Log((double)width / height);
+        int multiple = Math.Min((int)Math.Ceiling((double)width * height / ((double)scale * scale)), p.MaxTiles);
+        int rows = 0;
+        int columns = 0;
+        if (multiple > 1)
+        {
+            rows = 1;
+            columns = 1;
+            double best = double.PositiveInfinity;
+            foreach (int n in new[] { multiple - 1, multiple, multiple + 1 })
+            {
+                if (n == 1 || n > p.MaxTiles)
+                {
+                    continue;
+                }
+
+                for (int r = 1; r <= n; r++)
+                {
+                    if (n % r != 0)
+                    {
+                        continue;
+                    }
+
+                    double error = Math.Abs(logRatio - Math.Log((double)(n / r) / r));
+                    if (error < best || (error == best && r > rows))
+                    {
+                        best = error;
+                        rows = r;
+                        columns = n / r;
+                    }
+                }
+            }
+        }
+
+        var (oh, ow) = BestResize(height, width, upscale: rows == 0);
+        if (rows == 0)
+        {
+            return (ow, oh, 0, 0, ow, oh);
+        }
+
+        // get_refine_size: the image rounded to whole grid cells, one cell resized like a view (enlarged too), times the grid.
+        int refineW = Divide(width, columns);
+        int refineH = Divide(height, rows);
+        var (ch, cw) = BestResize((double)refineH / rows, (double)refineW / columns, upscale: true);
+        return (ow, oh, columns, rows, cw * columns, ch * rows);
+    }
+
+    /// <summary>
+    /// MiniCPM-V (see <see cref="VisionParameters.MiniCpmVTileLayout"/>): the overview (the image resized), then, for a sliced image, the slices cut in
+    /// raster order from the image resized to the slice grid.
+    /// </summary>
+    private PreprocessedImage ProcessMiniCpmV(ImageInput image)
+    {
+        var (ow, oh, columns, rows, rw, rh) = MiniCpmVLayout(image.Width, image.Height);
+        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        var views = new List<(float[], int, int)> { (Normalize(Resized(ow, oh)), ow, oh) };
+        if (columns > 0)
+        {
+            var refined = Resized(rw, rh);
+            int sw = rw / columns;
+            int sh = rh / rows;
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    var slice = new byte[3 * sw * sh];
+                    for (int y = 0; y < sh; y++)
+                    {
+                        Array.Copy(refined, 3 * ((r * sh + y) * rw + c * sw), slice, 3 * y * sw, 3 * sw);
+                    }
+
+                    views.Add((Normalize(slice), sw, sh));
+                }
+            }
+        }
+
+        return PatchifyViews(views, columns, rows);
+    }
+
     /// <summary>LFM2-VL (see <see cref="VisionParameters.Lfm2TileLayout"/>): one smart-resized view, or the tiles of a grid and the thumbnail.</summary>
     private PreprocessedImage ProcessLfm2(ImageInput image)
     {
@@ -398,7 +506,8 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
 
     /// <summary>
     /// The encoder input of a tower that encodes several views of their own sizes (LFM2-VL: the tiles of a <paramref name="columns"/> ×
-    /// <paramref name="rows"/> grid in raster order, none: 0 × 0, then the thumbnail): normalized interleaved RGB views, each patchified on its own
+    /// <paramref name="rows"/> grid in raster order, none: 0 × 0, then the thumbnail; MiniCPM-V: the overview, then the slices of that grid): normalized
+    /// interleaved RGB views, each patchified on its own
     /// (positions and position weights of its own grid) and one attention window. The output rows are the views' in order; as the views differ in
     /// size, the grids are reported as one column (<see cref="PreprocessedImage.GridHeight"/> = patches, <see cref="PreprocessedImage.MergedHeight"/>
     /// = output rows) and <see cref="PreprocessedImage.Width"/> / <see cref="PreprocessedImage.Height"/> are the tile grid's (or the single view's) size.
@@ -408,6 +517,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         var patched = views.Select(v => Patchify(v.Rgb, v.Width, v.Height)).ToArray();
         int total = patched.Sum(v => v.PatchCount);
         var (spans, trunkOrder, patchRows) = ViewWindows([.. patched.Select(v => v.PatchCount)]);
+        var (vitSpans, mergedSpans) = VitMergerWindows(spans);
 
         return new PreprocessedImage
         {
@@ -416,7 +526,37 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             Patches = [.. patched.SelectMany(v => v.Patches)], Positions = [.. patched.SelectMany(v => v.Positions)],
             EmbeddingIndex = [.. patched.SelectMany(v => v.EmbeddingIndex)], EmbeddingWeight = [.. patched.SelectMany(v => v.EmbeddingWeight)],
             WindowSpans = spans, TrunkOrder = trunkOrder, PatchRows = patchRows, TileColumns = columns, TileRows = rows,
+            VitMergerSpans = vitSpans, MergedWindowSpans = mergedSpans,
         };
+    }
+
+    /// <summary>
+    /// The ViT merger's attention windows (<see cref="VisionParameters.VitMergerLayer"/>; both empty without one) from the views' window spans over the
+    /// patches: every 2×2 window of patches (4 consecutive patches) and, for the merged rows (a quarter of the patches), each row's view.
+    /// </summary>
+    private (int[] VitSpans, int[] MergedSpans) VitMergerWindows(int[] viewSpans)
+    {
+        if (p.VitMergerLayer < 0)
+        {
+            return ([], []);
+        }
+
+        int n = viewSpans.Length / 2;
+        var vit = new int[n * 2];
+        var merged = new int[n / 4 * 2];
+        for (int i = 0; i < n; i++)
+        {
+            vit[i * 2] = i / 4 * 4;
+            vit[i * 2 + 1] = 4;
+        }
+
+        for (int i = 0; i < n / 4; i++)
+        {
+            merged[i * 2] = viewSpans[i * 8] / 4;
+            merged[i * 2 + 1] = viewSpans[i * 8 + 1] / 4;
+        }
+
+        return (vit, merged);
     }
 
     /// <summary>
@@ -511,32 +651,33 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         var positions = new int[n * 2];
         var (units, spans, order) = MergeUnitOrder(gh / m, gw / m);
         int unitPatches = m * m;
+        bool nested = p.VitMergerLayer >= 0;
         for (int u = 0; u < units.Length; u++)
         {
             int br = units[u] / (gw / m);
             int bc = units[u] % (gw / m);
-            for (int ir = 0; ir < m; ir++)
+            for (int j = 0; j < unitPatches; j++)
             {
-                for (int ic = 0; ic < m; ic++)
+                // Raster order inside the merge window; with a ViT merger by its 2×2 windows (in raster order), raster order inside each.
+                int ir = nested ? j / 4 / (m / 2) * 2 + j % 4 / 2 : j / m;
+                int ic = nested ? j / 4 % (m / 2) * 2 + j % 2 : j % m;
+                int idx = u * unitPatches + j;
+                int row = br * m + ir;
+                int col = bc * m + ic;
+                positions[idx * 2] = row;
+                positions[idx * 2 + 1] = col;
+                var dst = patches.AsSpan(checked(idx * k), k);
+                int o = 0;
+                for (int c = 0; c < 3; c++)
                 {
-                    int idx = u * unitPatches + ir * m + ic;
-                    int row = br * m + ir;
-                    int col = bc * m + ic;
-                    positions[idx * 2] = row;
-                    positions[idx * 2 + 1] = col;
-                    var dst = patches.AsSpan(checked(idx * k), k);
-                    int o = 0;
-                    for (int c = 0; c < 3; c++)
+                    for (int t = 0; t < tp; t++)
                     {
-                        for (int t = 0; t < tp; t++)
+                        for (int y = 0; y < ps; y++)
                         {
-                            for (int y = 0; y < ps; y++)
+                            int src = ((row * ps + y) * tw + col * ps) * 3 + c;
+                            for (int x = 0; x < ps; x++, src += 3)
                             {
-                                int src = ((row * ps + y) * tw + col * ps) * 3 + c;
-                                for (int x = 0; x < ps; x++, src += 3)
-                                {
-                                    dst[o++] = rgb[src];
-                                }
+                                dst[o++] = rgb[src];
                             }
                         }
                     }
@@ -680,6 +821,18 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             return (index, weight);
         }
 
+
+        if (p.PositionInterpolation == VisionParameters.BucketInterpolation)
+        {
+            // NaViT (transformers' get_vision_nearest_position_ids): patch (r, c) of a gh × gw grid reads entry (⌊side·r/gh⌋, ⌊side·c/gw⌋).
+            for (int i = 0; i < n; i++)
+            {
+                index[i] = side * positions[i * 2] / gh * side + side * positions[i * 2 + 1] / gw;
+                weight[i] = 1f;
+            }
+
+            return (index, weight);
+        }
 
         if (p.DensePositionWeights)
         {

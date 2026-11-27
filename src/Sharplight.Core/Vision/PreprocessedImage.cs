@@ -35,6 +35,10 @@ public sealed class PreprocessedImage
     public int[] TrunkOrder { get; init; } = [];
     /// <summary>Tiled towers with a class token only (else empty): per patch, its trunk row [N] (<see cref="VisionParameters.PatchRowsInput"/>).</summary>
     public int[] PatchRows { get; init; } = [];
+    /// <summary>Towers with a ViT merger only (else empty): first patch and patch count (4) of each patch's 2×2 window [N, 2].</summary>
+    public int[] VitMergerSpans { get; init; } = [];
+    /// <summary>Towers with a ViT merger only (else empty): first merged row and row count of each merged row's view [P, 2], P = N / 4.</summary>
+    public int[] MergedWindowSpans { get; init; } = [];
     /// <summary>Windowed attention only (else empty): for each output token in merge-window raster order, its index in window order [M].</summary>
     public int[] WindowOrder { get; init; } = [];
     /// <summary>

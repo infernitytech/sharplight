@@ -559,12 +559,12 @@ Recommended order: Wave 1a first (it is also what Qwen3.6-35B-A3B needs), then `
 
 ## 7. Multimodal projectors (mmproj)
 
-llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 15: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87) and `internvl` (#100, see below). The remaining SigLIP / LLaVA-like towers are #109 (lfm3vl) and #101 (minicpmv); bidirectional image attention (Gemma 3) is done (#98); pixtral is done (#87), llama4 is #130, kimivl / kimik25 / kimik31 #131; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
+llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 16: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100) and `minicpmv4_6` (#101, see below). The remaining SigLIP / LLaVA-like towers are #109 (lfm3vl), #140 (minicpmv4_7) and #141 (the older `minicpmv` perceiver resampler); bidirectional image attention (Gemma 3) is done (#98); pixtral is done (#87), llama4 is #130, kimivl / kimik25 / kimik31 #131; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
 
 | Family | llama.cpp projector files | Used by | Status |
 |---|---|---|---|
 | Qwen vision | qwen2vl, qwen3vl (DeepStack), qwen3.5 merger (`qwen3vl_merger`) | Qwen2-VL/2.5-VL, Qwen3-VL(-MoE), Qwen3.5/3.6/3.8 | supported: qwen3_5, Qwen3-VL (DeepStack), Qwen2-VL (`qwen2vl_merger`) and Qwen2.5-VL (`qwen2.5vl_merger`, windowed attention) |
-| SigLIP / LLaVA-like | siglip, llava, internvl, minicpmv, mobilenetv5 (Gemma 3n), gemma4v/uv, kimivl, kimik25, lfm3vl, step3vl, magevl, mimovl, youtuvl, ling3vl, exaone4_5, nemotron-v2-vl, granite4-vision | Gemma 3/4, SmolVLM, InternVL, MiniCPM-V, GLM-4.xV, Kimi-VL, LFM2-VL, Step3-VL | missing (ViT tower graph exists in VisionTowerGraph; per-family resamplers/mergers and preprocessing missing; **done**: paddleocr (SigLIP tower + mlp_AR projector), glm4v (patch norm, bicubic position grid, convolution merger, GLM projector), gemma3, idefics3, lfm2 (the siglip.cpp LFM2 branch) and internvl (#100) on the shared tower graph) |
+| SigLIP / LLaVA-like | siglip, llava, internvl, minicpmv, mobilenetv5 (Gemma 3n), gemma4v/uv, kimivl, kimik25, lfm3vl, step3vl, magevl, mimovl, youtuvl, ling3vl, exaone4_5, nemotron-v2-vl, granite4-vision | Gemma 3/4, SmolVLM, InternVL, MiniCPM-V, GLM-4.xV, Kimi-VL, LFM2-VL, Step3-VL | missing (ViT tower graph exists in VisionTowerGraph; per-family resamplers/mergers and preprocessing missing; **done**: paddleocr (SigLIP tower + mlp_AR projector), glm4v (patch norm, bicubic position grid, convolution merger, GLM projector), gemma3, idefics3, lfm2 (the siglip.cpp LFM2 branch), internvl (#100) and minicpmv4_6 (#101) on the shared tower graph) |
 | Pixtral | pixtral | Mistral-3 / Ministral-3 / Pixtral | supported (#87): Ministral 3 / Mistral Small 3.x with the patch merger; Pixtral-12B (no merger) maps but is not verified |
 | Llama 4 | llama4 | Llama 4 | missing (#130) |
 | OCR / document | deepseekocr(2), paddleocr, dotsocr, dots3note, hunyuanvl, cogvlm | DeepSeek-OCR, PaddleOCR-VL, dots.ocr, HunyuanOCR, CogVLM | missing |
@@ -693,7 +693,35 @@ and the 78B; the 38B's BF16 text model (76 GB) does not fit in RAM next to the r
 of `InternVLForConditionalGeneration` (#137), and chat templates that take text content only (the InternVL GGUFs' Qwen2 template) still need the
 image token in the text (#136).
 
-mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0), InternVL3.5-1B / 2B (BF16), InternVL2.5-1B / 4B (f16), InternVL3-38B-Instruct (F16 mmproj, Q4_K_M). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
+**minicpmv4_6 (#101, 2026-11-27).** MiniCPM-V 4.6 (`clip.projector_type` `minicpmv4_6`, a Qwen3.5 text model, canonical `qwen3_5`; it has
+no perceiver resampler — that is the older `minicpmv` type, #141). The tower is SigLIP-400M (27 layers, gelu_pytorch_tanh) whose 70×70 learned
+position table is read by NaViT buckets (`position_embedding.interpolation` `bucket`: patch (r, c) of an h × w view takes entry (⌊70·r/h⌋, ⌊70·c/w⌋),
+one tap; equal to transformers' `get_vision_nearest_position_ids` for every grid up to 299). After layer `clip.vision.wa_layer_indexes`[0] (6) the
+window-attention ViT merger (`vision.vit_merger.*`, `VisionParameters.VitMergerLayer`) runs: LayerNorm, attention within every 2×2 window of
+patches plus the residual, then each window merged into one row as mean(rows) + down(GELU-tanh(up(LayerNorm(concatenated rows)))); the remaining
+20 layers run on the merged rows (symbol `P` = N / 4, inputs `vit_merger_spans` [N, 2] and `merged_window_spans` [P, 2]), then the post-norm
+`v.post_ln` and the final DownsampleMLP `mm.input_norm` (LayerNorm over the 2×2 merged row) → `mm.up` → exact GELU → `mm.down`. Patches are ordered
+by 4×4 merge window, inside it by 2×2 window, inside that in raster order, so both merges are reshapes; `spatial_merge_size` 4 counts both (16
+patches per token). A "4x" file (`clip.vision.projector.scale_factor` 2, `downsample_mode` 4x) has no ViT merger. Preprocessing (`tile.layout`
+`minicpmv`, MiniCPMV4_6ImageProcessorPil's llava-uhd slicing, `VisionPreprocessor.MiniCpmVLayout`): an image larger than 448² pixels
+(`clip.vision.image_size`, the processor's scale_resolution) gets the grid of at most `clip.vision.max_slice_nums` (9) slices whose log aspect ratio is
+closest (among ⌈area/448²⌉ − 1, + 0, + 1 slices; ties to more rows); the overview is the image resized to about 448² pixels (enlarged only without
+a grid), the slices are cut from the image resized to the grid, every side rounded (half to even) to a multiple of 56; bicubic with Pillow 11+'s
+pass order. Views: the overview first, then the slices, each one attention window. Prompt (`Qwen35Multimodal.MiniCpmVLayout`, the processor's with
+image ids): `<image_id>i</image_id><image>` overview rows `</image>`, then per slice `<slice>` rows `</slice>`, a newline between slice rows; every
+row takes the next position on the three text axes (no M-RoPE grid). Verified: tiny-random-minicpmv4_6 and -4x (mk_tiny_minicpmv.py; 96×64 overview
++ 2×1 slices of 64×96) vs transformers (`Tiny_vl_gguf_mmproj_image_prompt_matches_transformers`: embeddings 1e-6, the processor's prompt, logits,
+greedy; CPU and Vulkan), preprocessing vs MiniCPMV4_6ImageProcessorPil (`SiglipVlPreprocessTests`, eight sizes up to 9 slices: same grids and view
+sizes, pixels within one 8-bit step) and MiniCPM-V 4.6 (openbmb F16 text + f16 mmproj; `MiniCpmVVisionTests`): 64 greedy tokens identical to
+llama-mtmd-cli (HEAD a07831a) and to transformers in float32 on the mmproj's weights (`minicpmv_reference.py --mmproj`) for the moon image at
+448×448 (the overview alone) and 896×448 (a 616×336 overview + 1×2 slices), plus 700×448 against transformers; embeddings 2e-5 relative rms on the
+CPU for views without a resize, ~2e-3 for resized ones (Pillow rounding ties: one 8-bit step on ~0.1 % of the values) and up to 9e-3 on the GPU.
+Use the PIL image processor for references: with torchvision installed, transformers' AutoProcessor picks the torchvision one, whose resize
+differs. The template turns thinking off by default (an empty `<think>` block); llama-mtmd-cli sets `enable_thinking` true, so the llama.cpp
+references ran with a copy of the template that forces it off (`--chat-template "$(cat file)"`). Not done: MiniCPM-V 4.7 (canvas positions, #140),
+the perceiver-resampler releases (#141), the Hugging Face import (#142).
+
+mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0), InternVL3.5-1B / 2B (BF16), InternVL2.5-1B / 4B (f16), InternVL3-38B-Instruct (F16 mmproj, Q4_K_M), MiniCPM-V-4.6 (F16 + f16), MiniCPM-V-4.7-1B (F16 + f16, 16x and 4x). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
 
 ## 8. Test assets and llama.cpp reference outputs
 
@@ -864,6 +892,7 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | tiny Mistral 3 (`hf/tiny-random-mistral3-vl`, `gguf/tiny-random-mistral3-vl-f32.gguf`, `gguf/mmproj-tiny-random-mistral3-vl-f32.gguf`, #87) | `mk_tiny_mistral3_vl.py <tokenizer dir> <out>` (the json/jinja files of `mistralai/Ministral-3-3B-Instruct-2512`), `siglip_vl_reference.py`; the text GGUF with HEAD's `convert_hf_to_gguf.py --outtype f32`, the mmproj with `convert_tiny_mmproj.py` (which also lets the token embedding through so HEAD writes `v.token_embd.img_break` for an HF-format checkpoint). Real model: `mistralai/Ministral-3-3B-Instruct-2512-GGUF` (Q8_0, BF16 mmproj) in `gguf/Ministral-3-3B-Instruct-2512` with `moon-644x476.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic); all but the Ministral GGUFs are in the artifact `models/tiny-mistral3-vl-assets-issue-87.tar.gz` (extract into `~/models`) |
 | tiny LFM2-VL (`hf/tiny-random-lfm2-vl`, `gguf/tiny-random-lfm2-vl-f32.gguf`, `gguf/mmproj-tiny-random-lfm2-vl-f32.gguf`, #99) and the LFM2-VL-450M preprocessing reference | `mk_tiny_siglip_vl.py lfm2_vl <tokenizer dir> <out>` (the json/jinja files of `LiquidAI/LFM2-VL-450M`), `siglip_vl_reference.py` (needs torchvision); the text GGUF from the Lfm2ForCausalLM checkpoint `extract_idefics3_text.py` writes, the mmproj with `convert_tiny_mmproj.py`. Preprocessing: `siglip_vl_preprocess_reference.py hf/LFM2-VL-450M` (the Hub checkpoint) and `convert_hf_to_gguf.py hf/LFM2-VL-450M --mmproj --outtype f16 --outfile gguf/LFM2-VL-450M/mmproj-LFM2-VL-450M-F16-head.gguf` next to `LiquidAI/LFM2-VL-450M-GGUF`'s files in `gguf/LFM2-VL-450M` |
 | tiny InternVL (`hf/tiny-random-internvl`, `hf/tiny-random-internvl-rms` and their `gguf/` + `gguf/mmproj-*` files, #100) and InternVL3-1B | `mk_tiny_siglip_vl.py <internvl\|internvl_rms> <tokenizer dir> <out>` (the json/jinja/txt files of `OpenGVLab/InternVL3-1B-hf`; writes the current `model.*` tensor names and `vision_config.architectures` InternVisionModel, which llama.cpp's converter needs), `siglip_vl_reference.py`, `siglip_vl_preprocess_reference.py` (needs Pillow); HEAD's `convert_hf_to_gguf.py --outtype f32` for the text GGUF and `convert_tiny_mmproj.py` for the mmproj. Real model: `ggml-org/InternVL3-1B-Instruct-GGUF` (f16 and Q8_0 text, f16 mmproj) in `gguf/InternVL3-1B-Instruct` with `moon-448x448.png` / `moon-896x448.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic) and `reference-moon-*.json` from `internvl_reference.py hf/InternVL3-1B-hf <png> <out> --gguf ... --mmproj ...` (the -hf checkpoint with the GGUF files' weights); all but the GGUFs and the -hf checkpoint are in the artifact `models/tiny-internvl-assets-issue-100.tar.gz` (extract into `~/models`) |
+| tiny MiniCPM-V 4.6 (`hf/tiny-random-minicpmv4_6`, `hf/tiny-random-minicpmv4_6-4x` and their `gguf/` + `gguf/mmproj-*` files, #101) and MiniCPM-V-4.6 | `mk_tiny_minicpmv.py <tokenizer dir> <out> [--4x]` (the tokenizer.json / tokenizer_config.json / chat_template.jinja of `openbmb/MiniCPM-V-4.6`), `siglip_vl_reference.py`, `siglip_vl_preprocess_reference.py`; HEAD's `convert_hf_to_gguf.py --no-mtp --outtype f32` for the text GGUF (the tiny config has no MTP layers) and `convert_hf_to_gguf.py --mmproj --outtype f32` for the mmproj. Real model: `openbmb/MiniCPM-V-4.6-gguf` (F16 text, f16 mmproj) in `gguf/MiniCPM-V-4.6` with `moon-448x448.png` / `moon-896x448.png` / `moon-700x448.png` and `reference-moon-*.json` from `minicpmv_reference.py hf/MiniCPM-V-4.6 <png> <out> --mmproj ...` (the Hub checkpoint with the mmproj's tower weights; AutoProcessor needs torchvision in the venv for the model's video processor); all but the GGUFs and the Hub checkpoint are in the artifact `models/tiny-minicpmv-assets-issue-101.tar.gz` (extract into `~/models`) |
 | `gguf/tiny-random-*-f32.gguf` of llama.cpp-only families | `mk_tiny_gguf.py <falcon GGUF> <out dir>`; the Falcon GGUF supplies the tokenizer and **must carry the `falcon` pre-tokenizer** (otherwise every prompt tokenizes differently and the llama.cpp ids change) |
 | Inkling-2-Small cuts (`hf/Inkling-2-Small-L12-E16`, `gguf/Inkling-2-Small-GGUF/Inkling-2-Small-Q8_0-L12-E16.gguf`, #85) | `tools/truncate-hf-remote.py` / `tools/truncate-gguf-remote.py` with the arguments in the `LogprobReferenceTests` comments (about 11 and 8 GB); references `tools/inkling2-reference.py` (safetensors) and `tools/inkling2-gguf-to-hf.py` + `tools/hf-logprob-reference.py` (GGUF) |
 | GGUF references | `tools/model-assets/llamacpp_ids.py <runtime dir> <gguf> <prompt> <n>` (llama-server, CPU, greedy, `return_tokens`) |
@@ -3896,11 +3925,15 @@ Kind `time-series` like section 27; models under `~/models/timeseries/<name>` (H
 `tools/timeseries-reference/reference_timesfm.py` (transformers 5.24 for 2.0, the timesfm package 3.0.2 for 2.5; torch CPU, f32; the same synthetic cases as
 Chronos plus a 300-step horizon and a signed series); tests `TimesFmTests` in `tests/Sharplight.TimeSeries.Tests`.
 
-| model | architecture | params | CPU | GPU (Vulkan, RADV iGPU) | `.slm` |
-|---|---|---|---|---|---|
-| timesfm-2.0-500m-pytorch (transformers `TimesFmModelForPrediction`) | `timesfm` | 500M | quantiles and mean within 2e-6 of the forecast range | within 1e-6 | yes |
-| timesfm-2.5-200m-pytorch (timesfm package layout) | `timesfm2_5` | 230M | quantiles and point forecast within 4e-6 | within 5e-6 | yes |
-| timesfm-2.5-200m-transformers (`TimesFm2_5ModelForPrediction`) | `timesfm2_5` | 230M | the package's forecasts of the checkpoint above, same errors | same | yes |
+| model | architecture | params | CPU | GPU (Vulkan, RADV iGPU) | GPU (Vulkan and CUDA, RTX 4090) | `.slm` |
+|---|---|---|---|---|---|---|
+| timesfm-2.0-500m-pytorch (transformers `TimesFmModelForPrediction`) | `timesfm` | 500M | quantiles and mean within 2e-6 of the forecast range | within 1e-6 | within 1.5e-6 | yes |
+| timesfm-2.5-200m-pytorch (timesfm package layout) | `timesfm2_5` | 230M | quantiles and point forecast within 4e-6 | within 5e-6 | within 3.4e-6 | yes |
+| timesfm-2.5-200m-transformers (`TimesFm2_5ModelForPrediction`) | `timesfm2_5` | 230M | the package's forecasts of the checkpoint above, same errors | same | same | yes |
+
+The discrete-GPU runs (issue #103, fedora-ws RTX 4090: Vulkan with `SHARPLIGHT_VK_DEVICES=0`, CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`) used references
+regenerated there with the versions above (torch 2.15 CPU, transformers 5.24.1, timesfm 3.0.2); the largest errors are the 2600-value context of TimesFM 2.5 (2.7e-6 quantiles,
+3.3e-6 point) and, as on CPU, the constant series' point forecast (6e-5 of its tiny range, inside the 1e-4 bound).
 
 A third graph form, the patch decoder (`TimeSeriesGraphs.PatchDecoderGraph`): TimesFM is a decoder-only transformer over patches of 32 values, so neither
 the patch-quantile graph (fixed context, one pass) nor the token form fits. The graph takes the series' patches with symbolic rows (only real patches, aligned

@@ -842,6 +842,7 @@ public sealed class LlmModel : IDisposable
                     [VisionParameters.MergedSymbol] = maxTokens,
                     [VisionParameters.OutputSymbol] = 2L * maxTokens + 2,
                     [VisionParameters.TrunkSymbol] = (long)maxTokens * p.MergeUnit + maxTokens,
+                    [VisionParameters.VitMergedSymbol] = (long)maxTokens * p.MergeUnit / 4,
                 },
             };
         var fp = PlacementPlanner.Estimate(Definition.Graph(WellKnown.VisionEncodeGraph), options, 1, 0);

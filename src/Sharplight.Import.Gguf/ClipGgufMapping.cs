@@ -28,6 +28,9 @@ namespace Sharplight.Import.Gguf;
 /// image row but the last) belongs to <c>decoder</c> (the <c>mistral3</c> / <c>llama</c> text models). <c>internvl</c> (InternVL 2.5 / 3 / 3.5: InternViT with a
 /// class row per tile, layer scales, LayerNorm or (6B ViT) RMS norms with full-width query / key norms, pixel shuffle and the LayerNorm-GELU
 /// projector on the model's dynamic tiling, rows framed by <c>&lt;img&gt;</c> / <c>&lt;/img&gt;</c>) belongs to <c>decoder</c> (Qwen2 / Qwen3 / InternLM2 text models).
+/// <c>minicpmv4_6</c> (MiniCPM-V 4.6: SigLIP tower with NaViT position buckets, the window-attention ViT merger after layer
+/// <c>clip.vision.wa_layer_indexes</c>[0] unless the file is a "4x" one (<c>clip.vision.projector.scale_factor</c> 2), trunk post-norm and the 2×2
+/// DownsampleMLP, on llava-uhd slices with the &lt;image&gt; / &lt;slice&gt; prompt) belongs to <c>qwen3_5</c>.
 /// The source is imported with the canonical id of the text architecture so adapters can use it as an auxiliary
 /// source with role <c>mmproj</c>.
 /// </summary>
@@ -56,12 +59,13 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     /// <c>mm.2.weight</c> (Pixtral files store an unrelated <c>clip.vision.projection_dim</c>). <c>InternVlTiles</c>: InternVL's dynamic tiling into tiles
     /// of <c>clip.vision.image_size</c> (<c>clip.vision.preproc_min_tiles</c> / <c>_max_tiles</c>, llama.cpp's defaults 1 and 12), a class row per view
     /// (row 0 of the position table is the class token's), RMS norms when the blocks' norms have no bias (the 6B ViT) and full-width query / key norms
-    /// when the file has them.
+    /// when the file has them. <c>MiniCpmVSlices</c>: MiniCPM-V's llava-uhd slices of <c>clip.vision.image_size</c> (the processor's scale_resolution),
+    /// at most <c>clip.vision.max_slice_nums</c> (default 9), and the ViT merger after layer <c>clip.vision.wa_layer_indexes</c>[0] when the merge size is 4.
     /// </summary>
     private sealed record Projector(string Architecture, int TemporalPatchSize, long MinPixels, long MaxPixels, float RopeBase, string DefaultActivation = "gelu_tanh",
         string NormType = "layer", bool LearnedPositions = true, IReadOnlyDictionary<string, string>? Names = null, IReadOnlyDictionary<string, object>? Extra = null,
         bool ClassToken = false, bool ExactGelu = false, bool AxialPositions = false, int DefaultMerge = 2, bool FixedSize = false, bool Tiled = false,
-        bool Lfm2Tiles = false, int MinTokens = 0, int MaxTokens = 0, bool ProjectorWidth = false, bool InternVlTiles = false);
+        bool Lfm2Tiles = false, int MinTokens = 0, int MaxTokens = 0, bool ProjectorWidth = false, bool InternVlTiles = false, bool MiniCpmVSlices = false);
 
     // Processor defaults of the Qwen3-VL family (the file does not store them; same as its Hugging Face preprocessor_config.json).
     private static readonly Dictionary<string, Projector> s_projectors = new(StringComparer.Ordinal)
@@ -261,6 +265,43 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["class_token"] = true, ["merger.norm_eps"] = 1e-5f, ["merger.norm.type"] = "layer", ["tile.layout"] = "internvl", ["resize.pass_order"] = "pillow",
                 ["image_token"] = "<IMG_CONTEXT>", ["image_begin_token"] = "<img>", ["image_end_token"] = "</img>",
             }),
+        // MiniCPM-V 4.6: SigLIP tower (gelu_pytorch_tanh) with the 70×70 position grid read by NaViT buckets, the ViT merger
+        // (v.vit_merger.*: window attention, then the 2×2 downsample MLP with GELU-tanh) after layer wa_layer_indexes[0], post-norm v.post_ln and the
+        // final DownsampleMLP mm.input_norm (LayerNorm over the 2×2 merged row) → mm.up → exact GELU → mm.down. Bicubic resizes (PIL, Pillow 11+'s
+        // pass order) of the overview and the slice grid; the text model is Qwen3.5 with plain positions for every row.
+        ["minicpmv4_6"] = new("qwen3_5", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultMerge: 4, MiniCpmVSlices: true,
+            Names: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["v.post_ln.weight"] = "vision.post_norm.weight",
+                ["v.post_ln.bias"] = "vision.post_norm.bias",
+                ["mm.input_norm.weight"] = "vision.merger.merged_norm.weight",
+                ["mm.input_norm.bias"] = "vision.merger.merged_norm.bias",
+                ["mm.up.weight"] = "vision.merger.up.weight",
+                ["mm.up.bias"] = "vision.merger.up.bias",
+                ["mm.down.weight"] = "vision.merger.down.weight",
+                ["mm.down.bias"] = "vision.merger.down.bias",
+                ["v.vit_merger.ln1.weight"] = "vision.vit_merger.input_norm.weight",
+                ["v.vit_merger.ln1.bias"] = "vision.vit_merger.input_norm.bias",
+                ["v.vit_merger.attn_q.weight"] = "vision.vit_merger.attention.q.weight",
+                ["v.vit_merger.attn_q.bias"] = "vision.vit_merger.attention.q.bias",
+                ["v.vit_merger.attn_k.weight"] = "vision.vit_merger.attention.k.weight",
+                ["v.vit_merger.attn_k.bias"] = "vision.vit_merger.attention.k.bias",
+                ["v.vit_merger.attn_v.weight"] = "vision.vit_merger.attention.v.weight",
+                ["v.vit_merger.attn_v.bias"] = "vision.vit_merger.attention.v.bias",
+                ["v.vit_merger.attn_out.weight"] = "vision.vit_merger.attention.o.weight",
+                ["v.vit_merger.attn_out.bias"] = "vision.vit_merger.attention.o.bias",
+                ["v.vit_merger.ds_ln.weight"] = "vision.vit_merger.merged_norm.weight",
+                ["v.vit_merger.ds_ln.bias"] = "vision.vit_merger.merged_norm.bias",
+                ["v.vit_merger.ds_ffn_up.weight"] = "vision.vit_merger.up.weight",
+                ["v.vit_merger.ds_ffn_up.bias"] = "vision.vit_merger.up.bias",
+                ["v.vit_merger.ds_ffn_down.weight"] = "vision.vit_merger.down.weight",
+                ["v.vit_merger.ds_ffn_down.bias"] = "vision.vit_merger.down.bias",
+            },
+            Extra: new Dictionary<string, object>
+            {
+                ["position_embedding.interpolation"] = "bucket", ["tile.layout"] = "minicpmv", ["tile.min_tiles"] = 1, ["resize.pass_order"] = "pillow",
+                ["image_token"] = "<|image_pad|>", ["image_begin_token"] = "<image>", ["image_end_token"] = "</image>",
+            }),
         [DeepseekOcr] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "quick_gelu"),
         [DeepseekOcr2] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "silu"),
     };
@@ -383,6 +424,16 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             if (g.Tensor("v.blk.0.attn_q_norm.weight") is not null)
             {
                 md[a + "attention.qk_norm"] = true;
+            }
+        }
+
+        if (p.MiniCpmVSlices)
+        {
+            md[a + "tile_size"] = g.Int("vision.image_size");
+            md[a + "tile.max_tiles"] = g.Int("vision.max_slice_nums", 9);
+            if ((int)md[a + "spatial_merge_size"] == 4)
+            {
+                md[a + "vit_merger.layer"] = g.Raw("vision.wa_layer_indexes") is Array layers && layers.Length > 0 ? Convert.ToInt32(layers.GetValue(0)) : 6;
             }
         }
 
