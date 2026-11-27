@@ -123,6 +123,11 @@ public sealed partial class GraphLowerer
         }
 
         macros["MIX_RUN"] = mixRun.ToString(CultureInfo.InvariantCulture);
+        if (plan.Macros.TryGetValue("LOOKAHEAD", out var lookahead))
+        {
+            macros["LOOKAHEAD"] = lookahead;
+        }
+
         macros["FN_WARPS"] = warps.ToString(CultureInfo.InvariantCulture);
         macros["FN_STAGES"] = NativeAttentionStages(plan).ToString(CultureInfo.InvariantCulture);
         macros["FN_MR"] = fragments.ToString(CultureInfo.InvariantCulture);

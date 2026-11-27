@@ -25,7 +25,9 @@
 // Semantics are those of `fa` in attention.slang for the forms it serves: query t (position n_past + t) sees cache keys [rowBeg, n_past +
 // t] with rowBeg = 0, or n_past + t + 1 - WINDOW (sliding window), or the start of its CHUNK; HAS_SOFTCAP caps the scores; HAS_SINKS adds
 // the per-head sink logit to the softmax denominator; GQA heads read KV head h / (HQ / HKV). MULTI_SEQ: runs (slot, first row,
-// row count, first position), optionally PAGED; MIX_RUN skips runs shorter than MIX_RUN rows (mixed steps).
+// row count, first position), optionally PAGED; MIX_RUN skips runs shorter than MIX_RUN rows (mixed steps). LOOKAHEAD: query t also sees
+// keys up to n_past + t + look[t] (look: [T] i32, see attention.slang's LOOKAHEAD), its window still counting back from n_past + t; a
+// block's keys end at its last row's limit (the limits never decrease within a run).
 //
 // FN_KVF8 (head sizes up to 256): f8e4m3_b32 caches (32-value blocks of an f32 scale and 32 E4M3 codes, 36 bytes). The stages hold the
 // tiles' raw rows (FN_RB / FN_VB bytes, cp.async in 16-byte pieces where rows are 16-byte multiples, else 8); after a tile's copy
@@ -63,6 +65,9 @@
 #endif
 #ifndef MIX_RUN
 #define MIX_RUN 0
+#endif
+#ifndef LOOKAHEAD
+#define LOOKAHEAD 0
 #endif
 #ifndef VRS
 #define VRS DV
@@ -138,6 +143,9 @@ struct FnParams
 #endif
 #if PAGED
     const int* pages;
+#endif
+#if LOOKAHEAD
+    const int* look;   // [T] rows of the pass each query row also sees after its own (see LOOKAHEAD)
 #endif
     fn_u32* arrivals;
     fn_u32 T;
@@ -372,7 +380,12 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #endif
     const fn_u32 t0 = blk * FN_BR;
     // Keys the block reads: from the first query's window / chunk start to the last query's causal end.
+#if LOOKAHEAD
+    // Row limits never decrease within a run, so the block's last row has the largest.
+    const fn_u32 jEnd = nPast + min(qT, t0 + FN_BR) + (fn_u32)p.look[qRow0 + min(qT, t0 + FN_BR) - 1];
+#else
     const fn_u32 jEnd = nPast + min(qT, t0 + FN_BR);
+#endif
     fn_u32 jFirst = 0;
 #if WINDOW
     jFirst = nPast + t0 + 1 > WINDOW ? (nPast + t0 + 1 - WINDOW) / FN_BC * FN_BC : 0;
@@ -415,7 +428,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
     }
 
     // Ends of the warp's first and last rows, and the window / chunk starts of its first and last rows.
-    const fn_u32 warpEndMin = nPast + tw0 + 1, warpEndMax = nPast + tw0 + FN_WR;
+    fn_u32 warpEndMin = nPast + tw0 + 1, warpEndMax = nPast + tw0 + FN_WR;
     fn_u32 warpBegMax = 0, warpBegMin = 0;
 #if WINDOW
     warpBegMax = warpEndMax > WINDOW ? warpEndMax - WINDOW : 0;
@@ -424,6 +437,18 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #if CHUNK
     warpBegMax = max(warpBegMax, (warpEndMax - 1) / CHUNK * CHUNK);
     warpBegMin = max(warpBegMin, (warpEndMin - 1) / CHUNK * CHUNK);
+#endif
+#if LOOKAHEAD
+    // The rows' limits reach past their own positions (the windows above still count back from them); look[] of the warp's rows.
+    fn_u32 aheadA[FN_MR], aheadB[FN_MR];
+#pragma unroll
+    for (fn_u32 mr = 0; mr < FN_MR; mr++)
+    {
+        aheadA[mr] = (fn_u32)p.look[qRow0 + min(tw0 + mr * 16 + g, qT - 1)];
+        aheadB[mr] = (fn_u32)p.look[qRow0 + min(tw0 + mr * 16 + g + 8, qT - 1)];
+    }
+    warpEndMin += (fn_u32)p.look[qRow0 + min(tw0, qT - 1)];
+    warpEndMax += (fn_u32)p.look[qRow0 + min(tw0 + FN_WR, qT) - 1];
 #endif
     const bool warpLive = tw0 < qT;
 
@@ -564,7 +589,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             // Mask on tiles that cross a row's limits [beg, end).
             if (masked)
             {
-                const fn_u32 endA = nPast + tw0 + mr * 16 + g + 1, endB = endA + 8;
+                fn_u32 endA = nPast + tw0 + mr * 16 + g + 1, endB = endA + 8;
                 fn_u32 begA = 0, begB = 0;
 #if WINDOW
                 begA = endA > WINDOW ? endA - WINDOW : 0;
@@ -573,6 +598,10 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #if CHUNK
                 begA = max(begA, (endA - 1) / CHUNK * CHUNK);
                 begB = max(begB, (endB - 1) / CHUNK * CHUNK);
+#endif
+#if LOOKAHEAD
+                endA += aheadA[mr];
+                endB += aheadB[mr];
 #endif
 #pragma unroll
                 for (fn_u32 i = 0; i < FN_NB; i++)

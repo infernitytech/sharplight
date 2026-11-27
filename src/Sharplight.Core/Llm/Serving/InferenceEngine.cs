@@ -370,7 +370,7 @@ public sealed class InferenceEngine : IDisposable
     /// <exception cref="EngineException">The request's media or positions do not fit the prompt or the decoder (code <c>invalid_request</c>).</exception>
     private PromptLayout? MediaLayout(GenerationRequest request)
     {
-        if (request.PromptMedia.Count == 0 && request.PromptPositions is null && request.PromptMediaWeights is null)
+        if (request.PromptMedia.Count == 0 && request.PromptPositions is null && request.PromptMediaWeights is null && request.PromptLookahead is null)
         {
             return null;
         }
@@ -405,6 +405,11 @@ public sealed class InferenceEngine : IDisposable
         if (error is null && request.PromptMediaWeights is { } weights && weights.Length != n)
         {
             error = $"The prompt media weights hold {weights.Length} flags for {n} prompt tokens.";
+        }
+
+        if (error is null && request.PromptLookahead is { } lookahead && lookahead.Length != n)
+        {
+            error = $"The prompt lookahead holds {lookahead.Length} entries for {n} prompt tokens.";
         }
 
         if (error is not null)
@@ -2412,8 +2417,9 @@ public sealed class InferenceEngine : IDisposable
 
     /// <summary>
     /// A decoder whose media rows attend to each other (<see cref="IBatchDecoder.BidirectionalMediaRows"/>): a chunk that would end inside a
-    /// media starting after the chunk's first row ends before it (on a block boundary where it can), so the media's rows go into one later
-    /// step together. A media that starts at the chunk's first row and is longer than the chunk is still split (each part then sees within itself).
+    /// media (or a bidirectional block of <see cref="GenerationRequest.PromptLookahead"/>) starting after the chunk's first row ends before it (on a
+    /// block boundary where it can), so its rows go into one later step together. One that starts at the chunk's first row and is longer than the
+    /// chunk is still split (each part then sees within itself).
     /// </summary>
     private int ClipToWholeMedia(EngineSequence s, int pos, int chunk)
     {
@@ -2423,7 +2429,7 @@ public sealed class InferenceEngine : IDisposable
         }
 
         int end = pos + chunk;
-        foreach (var m in layout.Media)
+        foreach (var m in layout.BidirectionalSpans)
         {
             if (m.Start > pos && m.Start < end && m.End > end)
             {

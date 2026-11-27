@@ -1,5 +1,5 @@
 // ImageChatBench <model> [--mmproj F] [--streams 16] [--tokens 128] [--slots 16] [--ctx 2048] [--image-tokens 256] [--mode single,engine]
-//                [--same-image] [--rounds 2] [--mtp K] [--prompt TEXT] [--image PNG]
+//                [--same-image] [--rounds 2] [--mtp K] [--prompt TEXT] [--image PNG] [--provider vulkan|cuda]
 // <model> is a GGUF (with --mmproj), a .slm package or a Hugging Face directory of a model with a vision tower.
 // Every stream is one image chat (a distinct synthetic 448x448 image per stream unless --same-image, the user turn "<image> --prompt"),
 // all submitted at once, each generating --tokens tokens greedily (end-of-generation ignored).
@@ -41,7 +41,9 @@ var modes = Opt("--mode", "single,engine")!.Split(',');
 
 using var services = SharplightDefaults.CreateServiceProvider();
 var loader = services.GetRequiredService<ModelLoader>();
-var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover().First(x => x.Availability.IsAvailable && x.Provider.Name != "cpu").Provider;
+string? providerName = Opt("--provider");
+var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover()
+    .First(x => x.Availability.IsAvailable && (providerName is null ? x.Provider.Name != "cpu" : x.Provider.Name == providerName)).Provider;
 using var device = provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions());
 var load = new LlmLoadOptions
 {

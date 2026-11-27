@@ -29,7 +29,7 @@ public sealed class HfSupportTests : IDisposable
     [InlineData("nemotron_h_omni", SupportLevel.Supported)]
     [InlineData("mimo_v2", SupportLevel.Supported)]
     [InlineData("llava_onevision2", SupportLevel.Supported)]
-    [InlineData("paligemma", SupportLevel.Partial)]
+    [InlineData("paligemma", SupportLevel.Supported)]
     [InlineData("inkling_mm_model", SupportLevel.Supported)]
     [InlineData("inkling2", SupportLevel.Supported)]
     [InlineData("inkling2_loop", SupportLevel.Supported)]

@@ -23,6 +23,12 @@ public sealed class MultimodalPrompt
     /// Per row: whether it goes through the language model's media weight set (<see cref="Models.InputRole.MediaWeightMask"/>); null = the image rows.
     /// </summary>
     public bool[]? MediaWeights { get; init; }
+    /// <summary>
+    /// Per row: how many of the following rows of the prompt it also attends to (<see cref="Models.InputRole.AttentionLookahead"/>), for a
+    /// prompt whose bidirectional blocks include text rows (<see cref="VisionParameters.PrefixImageAttention"/>: row r of an n-row prefix sees the
+    /// next n − 1 − r rows); null = derived from the image spans where the graph takes the lookahead (every row of an image sees the image's later rows).
+    /// </summary>
+    public int[]? Lookahead { get; init; }
     /// <summary>Number of rows.</summary>
     public int Length => Tokens.Length;
 }

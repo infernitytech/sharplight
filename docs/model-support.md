@@ -222,8 +222,8 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 
 | Arch | Models | llama.cpp blocks | Status | Missing in Sharplight | HF type | Test assets |
 |---|---|---|---|---|---|---|
-| `gemma` | Gemma 1 | MQA/MHA, RMS(1+w), GeGLU, escale | **supported**| -| gemma, paligemma (text decoder, partial: decoded causally, the bidirectional image + prompt prefix is not modelled) | - |
-| `gemma2` | Gemma 2 | GQA, SWA alt, attn+final softcap, sandwich norms, GeGLU | **supported** | - | gemma2, paligemma (PaliGemma 2 text decoder, partial as for gemma) | - |
+| `gemma` | Gemma 1 | MQA/MHA, RMS(1+w), GeGLU, escale | **supported**| -| gemma, paligemma (with its SigLIP tower and the bidirectional image + prompt prefix, section 7) | - |
+| `gemma2` | Gemma 2 | GQA, SWA alt, attn+final softcap, sandwich norms, GeGLU | **supported** | - | gemma2, paligemma (PaliGemma 2, as for gemma) | - |
 | `gemma3` | Gemma 3 (+ SigLIP mmproj) | GQA, QK-norm, SWA 5:1 local rope base, sandwich norms | **supported** | - | gemma3_text | hf/tiny-random-gemma-3 |
 | `gemma3n` | Gemma 3n E2B/E4B | AltUp, LAuReL, PLE, KV sharing, sparse FFN activation | **supported** (language model on the Gemma 4 path plus the shared `AltUp` block (4 streams, predict / correct, expand / collapse), LAuReL and Gaussian activation sparsity (relu(g − mean − std·Φ⁻¹(s))); HF gemma3n / gemma3n_text and GGUF. Tiny float32 model vs transformers (prompt logits, 24 greedy ids) and its converted GGUF vs the same ids; gemma-3n-E2B-it Q4_K_M vs llama.cpp b11177 greedy ids; CPU and Vulkan. llama.cpp fixes the per-layer input width at 256 and the LAuReL rank at 64, so it cannot load small tiny models. The MobileNetV5 vision and the audio towers are not imported) | `MMPROJ` (mobilenetv5, gemma3n audio) | gemma3n, gemma3n_text | gguf/gemma-3n-E2B-it, hf/tiny-random-gemma-3n-wide, gguf/tiny-random-gemma-3n-wide-f32 |
 | `gemma4` | Gemma 4 (E2B/E4B/12B/26B-A4B MoE) | PLE, KV sharing, per-layer head dims, NoPE globals, k=v, MoE next to a dense MLP | **supported** (the 26B-A4B MoE layers run a dense MLP and routed experts side by side on the decoder (`mlp.routed_in_norm` / `dense_out_norm` / `routed_out_norm`), the router on its own weight-less norm times `mlp.router.input_scale`, softmax top-k renormalized and times the per-expert `mlp.experts.output_scale`; HF `enable_moe_block` and GGUF. Tiny float32 MoE model vs transformers (prompt logits, 24 greedy ids) and its converted GGUF vs llama.cpp b11177 (the same ids); gemma-4-26B-A4B-it UD-Q4_K_XL vs llama.cpp b11177 greedy text; CPU and Vulkan) | - | gemma4 | gguf/gemma-4-26B-A4B-it, hf/tiny-random-gemma4-moe, gguf/tiny-random-gemma4-moe-f32 |
@@ -581,8 +581,9 @@ mask and llama.cpp's non-causal image batch (`mtmd_decode_use_non_causal`) do: t
 `InputRole.AttentionLookahead` input (row t also sees the next lookahead[t] rows of its pass; the window still counts back from its own position),
 the session ends a pass before an image that would not fit whole and fills the entries from the image spans, the batch decoder from each input's
 embedding runs, and the engine keeps an image's rows in one prefill step where it can (`IBatchDecoder.BidirectionalMediaRows`). Passes without
-image rows bind the input to one ignored entry and keep the usual attention kernels; passes with them run the per-(head, query) kernel
-(`attention.slang` `main` with `LOOKAHEAD`) on the GPU. PaliGemma's bidirectional prefix (image + prompt) would use the same input once its tower is imported. Verified: the tiny
+image rows bind the input to one ignored entry and keep the usual attention kernels; passes with them run the flash kernels (`fa`, `fe`,
+the native CUDA prefill kernel) with the per-row key limit `LOOKAHEAD` on the GPU, and the per-(head, query) kernel `main` for short passes and
+the forms flash does not serve (#106, docs/benchmarks.md section 130). PaliGemma's bidirectional image + prompt prefix uses the same input (see **PaliGemma (#105)** below). Verified: the tiny
 Gemma 3 vs transformers with `token_type_ids` (the reference changes the top logits by 0.03-0.06 against the causal one; CPU, Vulkan, CUDA, the
 session and the batch decoder: `BidirectionalImageRowsTests`, `LookaheadAttentionTests`); gemma-3-4b-it Q4_K_M + mmproj-model-f16 on the moon-landing
 test image, greedy, 64 tokens: CPU, Vulkan and CUDA give the same text; it follows llama-mtmd-cli (CPU build of 8ca5a80, which has the same
@@ -609,6 +610,29 @@ preprocessing vs transformers' PIL processors (`SiglipVlPreprocessTests`: same t
 vertical pass first, older Pillow and Sharplight horizontal first), and SmolVLM-256M-Instruct (f16 text GGUF and mmproj converted at llama.cpp
 HEAD) whose 60-token greedy description of the test image is identical to llama-mtmd-cli's on the CPU and the GPU. The ggml-org SmolVLM mmproj
 predates `preproc_image_size`; llama.cpp then slices it differently from transformers, Sharplight keeps transformers' longest edge.
+
+**PaliGemma (#105, 2026-11-27).** The Hugging Face `paligemma` import reads the SigLIP tower (`vision_tower.vision_model.*`, or `model.vision_tower.*`
+as transformers 5 saves it: patch convolution, learned positions of (image_size / patch)² rows, pre-norm tanh-GELU blocks, `post_layernorm`) and
+the linear projector with bias (`multi_modal_projector.linear` → `vision.merger.out`) on the fixed square of `preprocessor_config.json`'s `size`
+(Pillow bicubic, mean / std 0.5). transformers 4.x divided the projected rows by √hidden and Gemma's embedding scale multiplied them back; transformers 5
+inserts them unscaled: either way the language model sees the projector's output. `image_attention` = `prefix`: the prompt assembly puts the
+images' rows before every text row (PaliGemmaProcessor: image tokens, `<bos>`, prompt, `\n`) and makes the whole prompt one bidirectional block
+(transformers' `token_type_ids` 0 for every prompt row), the generated rows stay causal. The block includes text rows, so it travels as an explicit
+per-row lookahead: `MultimodalPrompt.Lookahead` (session; a pass ends before a block that would not fit), `SequenceInput.Lookahead` (batch decoder) and
+`GenerationRequest.PromptLookahead` (engine: `PromptLayout` slices it per input, prefill chunks end before a block, and a content key over the
+block's tokens and media is part of the prefix-cache key of every KV block inside it, since every row of the prefix depends on all of it). Checkpoints
+without a chat template get PaliGemma's prompt format as one (`PaliGemmaHfMapping.PromptTemplate`: `<bos>`, the user text with an `<image>` per image
+part, `\n`). PaliGemma 2 keeps Gemma 2's final logit soft cap (transformers 5 applies it; the earlier import removed it, which changes no greedy
+choice). Verified: tiny PaliGemma and PaliGemma 2 (`mk_tiny_paligemma.py paligemma-vl / paligemma2-vl`, 16 image rows) vs transformers with
+`token_type_ids` (the prefix moves the top logits by up to 11 against the causal eager path), tower embeddings within 1e-6, top logits and 16 greedy
+tokens on the session path, the batch decoder next to a text sequence, and the engine (two prompts with the same image never share cached blocks,
+a repeated prompt does), CPU, Vulkan and CUDA (`TinyQwenVlImageTests`, `PrefixImagePromptTests`); paligemma-3b-mix-224 (f32, the ungated mirror
+fal/paligemma-3b-mix-224) on the moon-landing image, "caption en" and "answer en what is written in the headline of this newspaper?": greedy tokens
+identical to transformers fp32 with `token_type_ids` ("a copy of the new york times with the headline men walk on moon." / "men walk on moon") on
+the CPU, session and engine; its bf16 copy (the f32 files do not fit the 24 GB RTX 4090 next to the desktop) against transformers on the same bf16
+weights on CPU, Vulkan and CUDA (`PaliGemmaVisionTests`). Limits: a prefix longer than a pass or prefill chunk (PaliGemma 896², 4096 image rows) is split
+into parts that see within themselves; in sliding-window layers (PaliGemma 2, window 4096) a prefix row's window still counts back from its own
+position, while transformers' block overlay lets it see the whole prefix (equal while the prefix fits the window). Both are #148; a verified-catalog entry is #149.
 
 **lfm2 (#99, 2026-11-27).** LFM2-VL (`clip.projector_type` `lfm2`, the LFM2 hybrid language model, canonical `hybrid`, which now takes a vision
 tower): a SigLIP 2 NaFlex tower whose 16×16 learned position grid is resampled to every view with PyTorch's antialiased bilinear interpolate
@@ -686,8 +710,22 @@ llama-mtmd-cli (HEAD a07831a) and to transformers in float32 on the files' own w
 `InternVlVisionTests`). The ggml-org files come from OpenGVLab's checkpoint, whose weights differ from the -hf release's by f16 rounding; the tower
 (its class row is an attention sink of magnitude ~200) turns that into 10 % relative rms in the embeddings, so references must use the files' weights
 (`tools/internvl_reference.py --gguf --mmproj`). The Q8_0 text file is not compared token for token: llama.cpp's 8-bit activations move a near-tie
-after ~15 tokens. Not done: the Hugging Face import of `InternVLForConditionalGeneration` (#137), real 6B-ViT and InternVL3.5 checks (#138), and chat
-templates that take text content only (the InternVL GGUFs' Qwen2 template) still need the image token in the text (#136).
+after ~15 tokens. Releases (#138, `InternVlReleaseTests`, same two images, CPU, llama-mtmd-cli 9fa7a33 `--temp 0 -n 64 --jinja`): InternVL3.5-1B / 2B
+(bartowski's BF16 text + BF16 mmproj, Qwen3 text) — image embeddings within 2e-5 relative rms of transformers on the files' weights and 64 greedy
+tokens identical to it; llama-mtmd-cli agrees on the single view and leaves both after 25..45 tokens of the tiled image (its CPU bf16 matmuls round
+the activations to bf16), so those expectations are prefixes. InternVL2.5-1B / 4B (ggml-org F16, Qwen2.5 text): embeddings 1e-5, 64 greedy tokens
+identical to transformers and to llama-mtmd-cli; ggml-org's 2.5 files carry no `tokenizer.ggml.eos_token_id`, so llama.cpp falls back to id 11 (",")
+and stops at the first comma unless run with `--override-kv tokenizer.ggml.eos_token_id=int:151645` (the engine ends at the template's `<|im_end|>`).
+There is no -hf release of InternVL 2.5: `tools/internvl_hf_config.py <InternVL3-*-hf dir> <text.gguf> <mmproj.gguf> <out>` writes a config dir
+from the GGUFs' metadata for `internvl_reference.py`. The 6B ViT on InternVL3-38B (unsloth Q4_K_M text + F16 mmproj, 11 GB; InternViT-6B: RMS norms,
+full-width q/k norms, 45 blocks of 3200): embeddings within 7e-4 relative rms of transformers in float32 on the mmproj's weights
+(`internvl_reference.py --mmproj --vision-only`, the text model does not fit in float32) — the f16 tower's activations, against 1e-5 for the 300M
+towers; with the Q4_K_M text model 64 greedy tokens identical to llama-mtmd-cli on the single view; on the tiled image the first token is a near-tie
+("This" 24.38 / "The" 24.27 in the engine, llama.cpp takes "The"), and with that token forced the next 30 are identical before the two engines'
+different 8-bit activations of the quantized text model part on another near-tie. Not checked: InternVL 2.5 releases with InternLM2 text (2B, 26B; ggml-org publishes none, InternLM2 text itself is supported)
+and the 78B; the 38B's BF16 text model (76 GB) does not fit in RAM next to the reference runs on fedora-blackwell. Not done: the Hugging Face import
+of `InternVLForConditionalGeneration` (#137), and chat templates that take text content only (the InternVL GGUFs' Qwen2 template) still need the
+image token in the text (#136).
 
 **minicpmv4_6 (#101, 2026-11-27).** MiniCPM-V 4.6 (`clip.projector_type` `minicpmv4_6`, a Qwen3.5 text model, canonical `qwen3_5`; it has
 no perceiver resampler — that is the older `minicpmv` type, #141). The tower is SigLIP-400M (27 layers, gelu_pytorch_tanh) whose 70×70 learned
@@ -717,7 +755,7 @@ differs. The template turns thinking off by default (an empty `<think>` block); 
 references ran with a copy of the template that forces it off (`--chat-template "$(cat file)"`). Not done: MiniCPM-V 4.7 (canvas positions, #140),
 the perceiver-resampler releases (#141), the Hugging Face import (#142).
 
-mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0), MiniCPM-V-4.6 (F16 + f16), MiniCPM-V-4.7-1B (F16 + f16, 16x and 4x). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
+mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0), InternVL3.5-1B / 2B (BF16), InternVL2.5-1B / 4B (f16), InternVL3-38B-Instruct (F16 mmproj, Q4_K_M), MiniCPM-V-4.6 (F16 + f16), MiniCPM-V-4.7-1B (F16 + f16, 16x and 4x). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
 
 ## 8. Test assets and llama.cpp reference outputs
 
@@ -890,6 +928,7 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | tiny Mistral 3 (`hf/tiny-random-mistral3-vl`, `gguf/tiny-random-mistral3-vl-f32.gguf`, `gguf/mmproj-tiny-random-mistral3-vl-f32.gguf`, #87) | `mk_tiny_mistral3_vl.py <tokenizer dir> <out>` (the json/jinja files of `mistralai/Ministral-3-3B-Instruct-2512`), `siglip_vl_reference.py`; the text GGUF with HEAD's `convert_hf_to_gguf.py --outtype f32`, the mmproj with `convert_tiny_mmproj.py` (which also lets the token embedding through so HEAD writes `v.token_embd.img_break` for an HF-format checkpoint). Real model: `mistralai/Ministral-3-3B-Instruct-2512-GGUF` (Q8_0, BF16 mmproj) in `gguf/Ministral-3-3B-Instruct-2512` with `moon-644x476.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic); all but the Ministral GGUFs are in the artifact `models/tiny-mistral3-vl-assets-issue-87.tar.gz` (extract into `~/models`) |
 | tiny LFM2-VL (`hf/tiny-random-lfm2-vl`, `gguf/tiny-random-lfm2-vl-f32.gguf`, `gguf/mmproj-tiny-random-lfm2-vl-f32.gguf`, #99) and the LFM2-VL-450M preprocessing reference | `mk_tiny_siglip_vl.py lfm2_vl <tokenizer dir> <out>` (the json/jinja files of `LiquidAI/LFM2-VL-450M`), `siglip_vl_reference.py` (needs torchvision); the text GGUF from the Lfm2ForCausalLM checkpoint `extract_idefics3_text.py` writes, the mmproj with `convert_tiny_mmproj.py`. Preprocessing: `siglip_vl_preprocess_reference.py hf/LFM2-VL-450M` (the Hub checkpoint) and `convert_hf_to_gguf.py hf/LFM2-VL-450M --mmproj --outtype f16 --outfile gguf/LFM2-VL-450M/mmproj-LFM2-VL-450M-F16-head.gguf` next to `LiquidAI/LFM2-VL-450M-GGUF`'s files in `gguf/LFM2-VL-450M` |
 | tiny InternVL (`hf/tiny-random-internvl`, `hf/tiny-random-internvl-rms` and their `gguf/` + `gguf/mmproj-*` files, #100) and InternVL3-1B | `mk_tiny_siglip_vl.py <internvl\|internvl_rms> <tokenizer dir> <out>` (the json/jinja/txt files of `OpenGVLab/InternVL3-1B-hf`; writes the current `model.*` tensor names and `vision_config.architectures` InternVisionModel, which llama.cpp's converter needs), `siglip_vl_reference.py`, `siglip_vl_preprocess_reference.py` (needs Pillow); HEAD's `convert_hf_to_gguf.py --outtype f32` for the text GGUF and `convert_tiny_mmproj.py` for the mmproj. Real model: `ggml-org/InternVL3-1B-Instruct-GGUF` (f16 and Q8_0 text, f16 mmproj) in `gguf/InternVL3-1B-Instruct` with `moon-448x448.png` / `moon-896x448.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic) and `reference-moon-*.json` from `internvl_reference.py hf/InternVL3-1B-hf <png> <out> --gguf ... --mmproj ...` (the -hf checkpoint with the GGUF files' weights); all but the GGUFs and the -hf checkpoint are in the artifact `models/tiny-internvl-assets-issue-100.tar.gz` (extract into `~/models`) |
+| tiny PaliGemma / PaliGemma 2 vision-language (`hf/tiny-random-paligemma-vl`, `hf/tiny-random-paligemma2-vl`, #105) and paligemma-3b-mix-224 | `mk_tiny_paligemma.py <paligemma-vl\|paligemma2-vl> <out>` with `TOKENIZER_DIR` set to a local copy of the ungated `fal/paligemma-3b-mix-224` (the same tokenizer files as the gated google repos), `siglip_vl_reference.py` (`--mask-check` prints the causal eager logits' distance). Real model: `fal/paligemma-3b-mix-224` in `hf/paligemma-3b-mix-224` and its bf16 copy `hf/paligemma-3b-mix-224-bf16` (`PaliGemmaForConditionalGeneration.from_pretrained(...).to(torch.bfloat16).save_pretrained(...)` plus the tokenizer / preprocessor files), each with `moon-448x448.png` (the InternVL3 one) and `reference-moon-{caption,answer}.json` from `paligemma_reference.py <dir> <png> "caption en" \| "answer en what is written in the headline of this newspaper?" <out>` (Pillow in the venv). Artifact `models/tiny-paligemma-vl-assets-issue-105.tar.gz` holds the tiny checkpoints and the moon references of both real checkpoints (extract into `~/models`) |
 | tiny MiniCPM-V 4.6 (`hf/tiny-random-minicpmv4_6`, `hf/tiny-random-minicpmv4_6-4x` and their `gguf/` + `gguf/mmproj-*` files, #101) and MiniCPM-V-4.6 | `mk_tiny_minicpmv.py <tokenizer dir> <out> [--4x]` (the tokenizer.json / tokenizer_config.json / chat_template.jinja of `openbmb/MiniCPM-V-4.6`), `siglip_vl_reference.py`, `siglip_vl_preprocess_reference.py`; HEAD's `convert_hf_to_gguf.py --no-mtp --outtype f32` for the text GGUF (the tiny config has no MTP layers) and `convert_hf_to_gguf.py --mmproj --outtype f32` for the mmproj. Real model: `openbmb/MiniCPM-V-4.6-gguf` (F16 text, f16 mmproj) in `gguf/MiniCPM-V-4.6` with `moon-448x448.png` / `moon-896x448.png` / `moon-700x448.png` and `reference-moon-*.json` from `minicpmv_reference.py hf/MiniCPM-V-4.6 <png> <out> --mmproj ...` (the Hub checkpoint with the mmproj's tower weights; AutoProcessor needs torchvision in the venv for the model's video processor); all but the GGUFs and the Hub checkpoint are in the artifact `models/tiny-minicpmv-assets-issue-101.tar.gz` (extract into `~/models`) |
 | `gguf/tiny-random-*-f32.gguf` of llama.cpp-only families | `mk_tiny_gguf.py <falcon GGUF> <out dir>`; the Falcon GGUF supplies the tokenizer and **must carry the `falcon` pre-tokenizer** (otherwise every prompt tokenizes differently and the llama.cpp ids change) |
 | Inkling-2-Small cuts (`hf/Inkling-2-Small-L12-E16`, `gguf/Inkling-2-Small-GGUF/Inkling-2-Small-Q8_0-L12-E16.gguf`, #85) | `tools/truncate-hf-remote.py` / `tools/truncate-gguf-remote.py` with the arguments in the `LogprobReferenceTests` comments (about 11 and 8 GB); references `tools/inkling2-reference.py` (safetensors) and `tools/inkling2-gguf-to-hf.py` + `tools/hf-logprob-reference.py` (GGUF) |
@@ -1147,7 +1186,7 @@ Per-repository table (check and import columns count files by outcome; greedy on
 | google/gemma-4-31B-it | safetensors | supported | ok |  |
 | google/gemma-4-26B-A4B-it | safetensors | supported | ok |  |
 | google/medgemma-1.5-4b-it | safetensors | - | gated |  |
-| google/paligemma-3b-pt-224 | safetensors | partial (round 11) | ok |  |
+| google/paligemma-3b-pt-224 | safetensors | supported (#105: tower and image prefix) | ok |  |
 | nvidia/Gemma-4-26B-A4B-NVFP4 | safetensors | supported (modelopt NVFP4) | ok | since the HF quantization round |
 | deepseek-ai/DeepSeek-V3.2 | safetensors | supported | ok |  |
 | deepseek-ai/DeepSeek-V4-Flash-0731 | safetensors | supported | ok | since the HF quantization round (E8M0 scales, FP4 experts) |
@@ -1215,10 +1254,10 @@ Hugging Face model types added:
 | `nemotron_h_omni` | Nemotron 3.5 Super-VL, Bolt | the language model below `language_model.`; Bolt's Puzzle `block_configs` (per-layer expert and selection counts) | tiny omni and Puzzle checkpoints vs transformers; the released files are modelopt MIXED_PRECISION, which is not read yet |
 | `mimo_v2` | XiaomiMiMo/MiMo-V2.6-Pro-RL | the MiMo-V2-Flash layers with a fused `qkv_proj` (split by the per-layer kv head counts), `swa_num_key_value_heads`; MTP, vision and audio towers skipped | tiny vs the remote code and llama.cpp; the real checkpoint stores its fused `qkv_proj` FP8 scales per part, padded to whole blocks ([216, 48]), and MXFP4 experts: quantization workstream |
 | `llava_onevision2` | microsoft/Mage-VL-Cowork | the text decoder (here `qwen3`) below `model.language_model.`; the OneVision tower is not imported | tiny vs the remote code and llama.cpp; Mage-VL-Cowork bf16 vs transformers, 16 ids identical on CPU and Vulkan |
-| `paligemma` (partial) | google/paligemma-3b-pt-224 | the Gemma / Gemma 2 text decoder, head_dim defaulting to 256, no final logit soft cap (transformers' PaliGemma head does not apply it), decoded causally | tiny PaliGemma and PaliGemma 2 vs transformers' eager path, f32 KV caches |
+| `paligemma` | google/paligemma-3b-pt-224 | the Gemma / Gemma 2 text decoder, head_dim defaulting to 256; since #105 the SigLIP tower and the bidirectional image + prompt prefix (section 7) | tiny PaliGemma and PaliGemma 2 vs transformers' eager path, f32 KV caches; image prompts: section 7 |
 | `inkling_mm_model` | thinkingmachines/Inkling | the text decoder on the hybrid stack (section 4 row `inkling`) | tiny vs transformers and the fork's llama.cpp; no file under 20 GB |
 
-PaliGemma is partial on purpose: its processor marks the image and prompt tokens as a bidirectional prefix (`token_type_ids`), and transformers' sdpa path attends bidirectionally over a prompt even without them. Sharplight decodes causally, which equals transformers' eager path for text-only input. A prefix-LM prefill (bidirectional attention over the prompt rows, causal afterwards; the multi-sequence `SequenceRunEndRows` form added for dflash is most of it) is about 1–2 days, the SigLIP tower and projector on the multimodal graph another 1–2.
+PaliGemma was partial in this round: its processor marks the image and prompt tokens as a bidirectional prefix (`token_type_ids`), and transformers' sdpa path attends bidirectionally over a prompt even without them. Text-only prompts are still decoded causally, which equals transformers' eager path; image prompts with the prefix followed in #105 (section 7).
 
 Also in this round:
 

@@ -47,8 +47,8 @@ internal sealed class AttentionPlan
     public TensorRef? Compressed { get; init; }
 
     /// <summary>
-    /// Cached attention with attribute <c>lookahead</c>: i32 [A], rows of the pass each query row also sees after its own (A = 1: none); only
-    /// the per-(head, query) kernel with <c>LOOKAHEAD</c> reads it.
+    /// Cached attention with attribute <c>lookahead</c>: i32 [A], rows of the pass each query row also sees after its own (A = 1: none); the
+    /// kernels with <c>LOOKAHEAD</c> (the per-(head, query) kernel, <c>fa</c>, <c>fe</c>, the native CUDA prefill kernel) read it.
     /// </summary>
     public TensorRef? Lookahead { get; init; }
 

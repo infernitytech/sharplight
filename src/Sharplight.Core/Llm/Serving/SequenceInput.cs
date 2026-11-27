@@ -46,10 +46,18 @@ public readonly record struct SequenceInput(int Slot, ReadOnlyMemory<int> Tokens
     public ReadOnlyMemory<bool> MediaWeights { get; init; }
 
     /// <summary>
+    /// Per row, how many of the input's following rows it also attends to (<see cref="Models.InputRole.AttentionLookahead"/>; clipped to the
+    /// input's last row), for bidirectional blocks that include text rows (PaliGemma's image + prompt prefix); empty for the default, where
+    /// the rows of each <see cref="Embeddings"/> run see the rest of the run when <see cref="IBatchDecoder.BidirectionalMediaRows"/>.
+    /// Ignored by decoders without bidirectional media rows.
+    /// </summary>
+    public ReadOnlyMemory<int> Lookahead { get; init; }
+
+    /// <summary>
     /// Rows of the input after which the step keeps the slot's recurrent state for a prefix-cache snapshot (<see cref="IBatchDecoder.SaveKvStateSnapshotAt"/>);
     /// the slot's length plus these rows must be a whole number of blocks. 0 for none; ignored unless <see cref="IBatchDecoder.SnapshotsInsideSteps"/>.
     /// </summary>
     public int StateSnapshotRows { get; init; }
-    /// <summary>Whether the input carries anything besides token ids (embeddings, explicit positions, an offset or media weights).</summary>
-    public bool HasMultimodalRows => Embeddings is { Count: > 0 } || !Positions.IsEmpty || PositionOffset != 0 || !MediaWeights.IsEmpty;
+    /// <summary>Whether the input carries anything besides token ids (embeddings, explicit positions, an offset, media weights or lookahead).</summary>
+    public bool HasMultimodalRows => Embeddings is { Count: > 0 } || !Positions.IsEmpty || PositionOffset != 0 || !MediaWeights.IsEmpty || !Lookahead.IsEmpty;
 }

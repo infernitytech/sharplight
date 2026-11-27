@@ -19276,3 +19276,61 @@ VARIANTS="cap8 default cap1" bench/results/s129/ab.sh ~/models/sharplight/Qwen3.
 python3 bench/results/s129/summ.py bench/results/s129/steps.txt
 [SHARPLIGHT_MMVQ_MAX_ROWS=8] bench/SpecBench/bin/Release/net11.0/SpecBench <27B Q8_0 gguf> --drafts 0,1,3 --depths 47 --dump DIR
 ```
+
+## 130. Bidirectional image rows on the flash attention kernels (gemma-3-4b-it image prefill: 2071-token prompt 350 → 146 ms on Vulkan, 270 → 153 ms on CUDA; RTX 4090) (2026-11-27)
+
+Issue #106, follow-up of #98. Machine: fedora-ws, RTX 4090 (GPU 0, shared with the desktop). A pass whose rows look ahead
+(CachedAttention `lookahead`: Gemma 3's image rows, PaliGemma's prefix) used to run only the per-(head, query) kernel
+`attention.slang` `main` with `LOOKAHEAD`, and that pass holds every text row prefilled with the image. Now `fa`, `fe`
+(FE_CAUSAL) and `attn_prefill_native.cu` take the per-row key limit (row end = own position + 1 + look[t]; a block's key range
+ends at its last row's limit, since the limits never decrease within a run; the window still counts back from the own
+position), and `EmitLookaheadAttention` launches them where the plain pass would take flash attention (rows > 4; multi-sequence
+steps with rows >= 8 x runs; split-K decoding and the mixed form have no lookahead, so such steps keep the per-query kernel).
+`SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0` restores the old path, which is the "before" column below. Raw results are in
+[`bench/results/s130/`](../bench/results/s130).
+
+### 130.1 Kernel times
+
+`BenchTests.LookaheadAttention`: gemma-3-4b-it's shapes (8 query / 4 KV heads, head size 256, f16 cache, scale 1/16), one pass of T
+rows from position 0, rows 5..260 an image. The table shows the sum of the attention kernels' minimum GPU time over 20 runs, best of 2
+alternated process runs, in µs. "causal" is the same pass without lookahead (A = 1, the plain kernels). Vulkan runs `fe` with the
+register softmax, CUDA runs the native kernel.
+
+| provider | window | T | before | after | causal (A = 1) |
+|---|---|---:|---:|---:|---:|
+| Vulkan | global | 266 | 282.6 | 33.8 | 31.0 |
+| Vulkan | global | 1024 | 2081.3 | 105.5 | 104.7 |
+| Vulkan | global | 2048 | 7845.9 | 249.3 | 250.9 |
+| Vulkan | 1024 | 2048 | 5899.3 | 159.7 | 166.6 |
+| CUDA | global | 266 | 136.2 | 39.9 | 32.7 |
+| CUDA | global | 1024 | 1175.6 | 124.6 | 122.7 |
+| CUDA | global | 2048 | 5042.2 | 248.8 | 243.7 |
+| CUDA | 1024 | 2048 | 3513.3 | 147.5 | 143.3 |
+
+A lookahead pass now costs what a causal pass of the same rows costs, plus the image block's extra keys: up to +22 % at
+266 rows on CUDA, where the image is most of the pass, and within noise from 1024 rows on. Before, it was 4-31x slower.
+
+### 130.2 End to end
+
+`sharplight gemma-3-4b-it-Q4_K_M.gguf --mmproj mmproj-model-f16.gguf --image moon-912x672.png -n 4 --temp 0` (256 image rows),
+prompt time as printed, 3 alternated runs each (`e2e-*.txt`):
+
+| prompt | provider | before ms | after ms |
+|---|---|---|---|
+| "Describe this image." (271 tokens) | Vulkan | 45-50 | 36-38 |
+| | CUDA | 42-44 | 38-41 |
+| 90 sentences + "Describe this image." (2071 tokens, `--ctx 4096`) | Vulkan | 346-352 | 145-157 |
+| | CUDA | 269-277 | 153-157 |
+
+Greedy text (64 tokens, "Describe this image."): Vulkan unchanged. On CUDA it is the same up to "It's a historic moment captured
+in print – the", which continues "day humans first walked on" instead of "first time humans walked on". The native kernel rounds
+its f16 products differently from the per-query kernel's f32 sums, as a text prompt's flash prefill does.
+
+### 130.3 Commands
+
+```bash
+SHARPLIGHT_BENCH=1 [SHARPLIGHT_TEST_PROVIDER=cuda] [SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0] \
+  dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -method "*BenchTests.LookaheadAttention"
+[SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0] samples/Sharplight.Cli/bin/Release/net11.0/sharplight ~/models/gguf/gemma-3-4b-it/gemma-3-4b-it-Q4_K_M.gguf \
+  --mmproj ~/models/gguf/gemma-3-4b-it/mmproj-model-f16.gguf --image moon-912x672.png --provider vulkan|cuda -n 4 --temp 0 -p "..."
+```

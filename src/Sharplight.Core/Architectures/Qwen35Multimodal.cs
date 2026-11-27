@@ -23,7 +23,8 @@ namespace Sharplight.Architectures;
 /// placeholder is <c>&lt;image&gt;</c>) gets consecutive positions for all rows instead, unless its tower has grouped image positions.
 /// The layer-stack <c>hybrid</c> language models with a tower (LFM2-VL) have one position axis as well. MiniCPM-V 4.6 (<see cref="VisionParameters.MiniCpmVTileLayout"/>,
 /// a Qwen3.5 language model) lays an image out as its processor does (image id, overview and slices framed by their tokens) and every row, text or
-/// image, takes the next position on the three text axes.
+/// image, takes the next position on the three text axes. PaliGemma (<see cref="VisionParameters.PrefixImageAttention"/>) puts the images first and
+/// makes the whole prompt one bidirectional block.
 /// </summary>
 public sealed class Qwen35Multimodal : IMultimodalArchitecture
 {
@@ -62,6 +63,11 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         foreach (var im in images)
         {
             rows += im.TokenCount;
+        }
+
+        if (vision?.ImageAttention == VisionParameters.PrefixImageAttention)
+        {
+            return Prefix(tokens, images, imagePad, vision, context, startPosition, axes, textAxes);
         }
 
         // Grouped image positions (CogVLM) have their own layout on the single axis.
@@ -189,6 +195,46 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         axes[1] = k % width;
         axes[2] = k / width;
         axes[3] = ordinal;
+    }
+
+    /// <summary>
+    /// A prefix language model (<see cref="VisionParameters.PrefixImageAttention"/>, PaliGemma): the images' rows go first, then the prompt's
+    /// text tokens in order (PaliGemmaProcessor puts the image tokens before <c>&lt;bos&gt;</c> and the prompt wherever the template rendered the
+    /// placeholders), every row takes the next position, and every row sees the rest of the prompt (<see cref="MultimodalPrompt.Lookahead"/>).
+    /// </summary>
+    private static MultimodalPrompt Prefix(ReadOnlySpan<int> tokens, IReadOnlyList<PreprocessedImage> images, int imagePad, VisionParameters vision,
+        MultimodalContext context, int startPosition, int axes, int textAxes)
+    {
+        var ordered = new int[tokens.Length];
+        int k = 0;
+        foreach (var t in tokens)
+        {
+            if (t == imagePad)
+            {
+                ordered[k++] = t;
+            }
+        }
+
+        foreach (var t in tokens)
+        {
+            if (t != imagePad)
+            {
+                ordered[k++] = t;
+            }
+        }
+
+        var prompt = Sequential(ordered, images, imagePad, vision, context, startPosition, axes, textAxes);
+        var lookahead = new int[prompt.Length];
+        for (int r = 0; r < lookahead.Length; r++)
+        {
+            lookahead[r] = lookahead.Length - 1 - r;
+        }
+
+        return new MultimodalPrompt
+        {
+            Tokens = prompt.Tokens, ImageIndex = prompt.ImageIndex, ImageRow = prompt.ImageRow, Positions = prompt.Positions, PositionAxes = prompt.PositionAxes,
+            NextPosition = prompt.NextPosition, MediaWeights = prompt.MediaWeights, Lookahead = lookahead,
+        };
     }
 
     /// <summary>

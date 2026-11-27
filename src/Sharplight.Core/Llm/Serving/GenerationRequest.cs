@@ -69,6 +69,14 @@ public sealed record GenerationRequest
     /// </summary>
     public bool[]? PromptMediaWeights { get; init; }
     /// <summary>
+    /// Per prompt row, how many of the following prompt rows it also attends to (<see cref="Models.InputRole.AttentionLookahead"/>), for prompts
+    /// whose bidirectional blocks include text rows (PaliGemma's image + prompt prefix, <see cref="Vision.MultimodalPrompt.Lookahead"/>); null: the
+    /// rows of each <see cref="PromptMedia"/> see each other where the decoder has bidirectional media rows. Every row of a block depends on the
+    /// whole block, so the block's tokens and media are part of the prefix-cache key of its KV blocks, and prompt chunks end before a block that
+    /// would not fit (a block longer than a chunk is split, its parts seeing within themselves). Ignored by decoders without bidirectional media rows.
+    /// </summary>
+    public int[]? PromptLookahead { get; init; }
+    /// <summary>
     /// Compute the whole prompt instead of reusing cached KV (the request still leaves its blocks for later ones). Set it for requests
     /// that need every prompt position computed, e.g. prompt log-probabilities.
     /// </summary>

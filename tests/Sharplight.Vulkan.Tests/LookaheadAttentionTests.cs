@@ -8,13 +8,15 @@ namespace Sharplight.Vulkan.Tests;
 /// CachedAttention with <c>lookahead</c> (issue #98, Gemma 3's image rows): rows of a block see the rest of their block in the same pass, other
 /// rows stay causal, and a window still counts back from each row's own position. The CPU oracle is checked against a direct computation, the
 /// GPU against the CPU, on one sequence and on a paged multi-sequence cache, with passes that bind the lookahead input to one entry (the plain
-/// kernels: decode rows, prefill chunks long enough for flash attention) between the passes with blocks.
+/// kernels: decode rows, prefill chunks long enough for flash attention) between the passes with blocks. Long passes (#106) take the flash
+/// kernels with the per-row key limit: <c>fe</c> (FE_CAUSAL), <c>fa</c> (soft cap) and, on CUDA with f16 caches and head sizes 128 / 256,
+/// <c>attn_prefill_native.cu</c>; their blocks cross the kernels' query and key tiles.
 /// </summary>
 public sealed class LookaheadAttentionTests
 {
     private const int Hq = 4;
     private const int Hkv = 2;
-    private const int D = 32;
+    private int D = 32;
 
     /// <summary>One pass of one sequence: its row count and the blocks (first row, rows) whose rows see each other.</summary>
     private sealed record Pass(int Slot, int Rows, params (int First, int Count)[] Blocks);
@@ -37,7 +39,41 @@ public sealed class LookaheadAttentionTests
             [new Pass(0, 1)],
             [new Pass(0, 9, (4, 5))],
         ];
-        var (g, q, k, v, look) = Graph(cacheType, window);
+        RunSingle(script, cacheType, window, maxTokens: 48, ctx: 128);
+    }
+
+    /// <summary>
+    /// Passes long enough for several flash query tiles (64 / 128-row <c>fe</c> blocks, 128-row native blocks) with blocks that cross the tiles,
+    /// a pass that is one block (PaliGemma's prefix), at head sizes 32, 128 and 256 (Gemma 3); a soft cap takes <c>fa</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 0, 32, 0f)]
+    [InlineData("f16", 48, 32, 0f)]
+    [InlineData("f32", 0, 32, 0f)]
+    [InlineData("f16", 0, 32, 30f)]
+    [InlineData("f16", 0, 128, 0f)]
+    [InlineData("f16", 48, 128, 0f)]
+    [InlineData("f16", 0, 256, 0f)]
+    [InlineData("f16", 64, 256, 0f)]
+    public void LongPasses(string cacheType, int window, int headSize, float softcap)
+    {
+        Gpu.Require();
+        D = headSize;
+        Pass[][] script =
+        [
+            [new Pass(0, 200, (10, 70), (130, 64))],
+            [new Pass(0, 1)],
+            [new Pass(0, 150, (0, 150))],
+            [new Pass(0, 1)],
+            [new Pass(0, 70, (0, 5), (69, 1))],
+            [new Pass(0, 3, (0, 3))],
+        ];
+        RunSingle(script, cacheType, window, maxTokens: 200, ctx: 448, softcap);
+    }
+
+    private void RunSingle(Pass[][] script, string cacheType, int window, long maxTokens, long ctx, float softcap = 0)
+    {
+        var (g, q, k, v, look) = Graph(cacheType, window, softcap);
         var steps = new List<Step>();
         var feeds = Feeds(script, slots: 1);
         foreach (var (pass, f) in script.Zip(feeds))
@@ -49,8 +85,9 @@ public sealed class LookaheadAttentionTests
             });
         }
 
-        CheckOracle(g, steps, script, feeds, window, cacheType, maxTokens: 48, ctx: 128);
-        Diff.Check("CachedAttention.lookahead", g, steps, atol: 2e-3, rtol: 5e-3, maxTokens: 48, ctx: 128, what: $"{cacheType} window={window}");
+        CheckOracle(g, steps, script, feeds, window, cacheType, maxTokens, ctx, softcap);
+        Diff.Check("CachedAttention.lookahead", g, steps, atol: 2e-3, rtol: 5e-3, maxTokens: maxTokens, ctx: ctx,
+            what: $"{cacheType} window={window} D={D} softcap={softcap}");
     }
 
     [Theory]
@@ -59,9 +96,6 @@ public sealed class LookaheadAttentionTests
     public void PagedMultiSequence(string cacheType, int window)
     {
         Gpu.Require();
-        const int slots = 2;
-        const int blockSize = 16;
-        const int slotContext = 64;
         Pass[][] script =
         [
             [new Pass(0, 12, (2, 7)), new Pass(1, 5)],
@@ -71,6 +105,33 @@ public sealed class LookaheadAttentionTests
             [new Pass(0, 24), new Pass(1, 2)],
             [new Pass(1, 6, (1, 4)), new Pass(0, 1)],
         ];
+        RunPaged(script, cacheType, window, slotContext: 64, maxTokens: 32);
+    }
+
+    /// <summary>Paged multi-sequence steps with long runs (the flash kernels per run, blocks crossing their tiles) next to short ones.</summary>
+    [Theory]
+    [InlineData("f16", 0, 32)]
+    [InlineData("f16", 40, 128)]
+    [InlineData("f16", 0, 256)]
+    [InlineData("f32", 0, 32)]
+    public void PagedLongRuns(string cacheType, int window, int headSize)
+    {
+        Gpu.Require();
+        D = headSize;
+        Pass[][] script =
+        [
+            [new Pass(0, 140, (5, 100)), new Pass(1, 70, (60, 10))],
+            [new Pass(0, 1), new Pass(1, 1)],
+            [new Pass(1, 90, (0, 90)), new Pass(0, 1)],
+            [new Pass(0, 50, (20, 30)), new Pass(1, 33, (0, 17))],
+        ];
+        RunPaged(script, cacheType, window, slotContext: 256, maxTokens: 224);
+    }
+
+    private void RunPaged(Pass[][] script, string cacheType, int window, int slotContext, long maxTokens)
+    {
+        const int slots = 2;
+        const int blockSize = 16;
         var (single, _, _, _, _) = Graph(cacheType, window);
         var g = MultiSequence.Transform(single, slots, blockSize, slotContext / blockSize).Graph;
         Value In(string name) => g.Inputs.Single(x => x.Name == name);
@@ -119,11 +180,11 @@ public sealed class LookaheadAttentionTests
         }
 
         int poolRows = slots * slotContext;
-        CheckOracle(g, steps, script, feeds, window, cacheType, maxTokens: 32, ctx: poolRows);
-        Diff.Check("CachedAttention.lookahead.paged", g, steps, atol: 2e-3, rtol: 5e-3, maxTokens: 32, ctx: poolRows, what: $"{cacheType} window={window}");
+        CheckOracle(g, steps, script, feeds, window, cacheType, maxTokens, ctx: poolRows);
+        Diff.Check("CachedAttention.lookahead.paged", g, steps, atol: 2e-3, rtol: 5e-3, maxTokens: maxTokens, ctx: poolRows, what: $"{cacheType} window={window} D={D}");
     }
 
-    private static (ComputeGraph Graph, Value Q, Value K, Value V, Value Look) Graph(string cacheType, int window)
+    private (ComputeGraph Graph, Value Q, Value K, Value V, Value Look) Graph(string cacheType, int window, float softcap = 0)
     {
         var tg = new TG();
         var T = TG.T;
@@ -143,12 +204,17 @@ public sealed class LookaheadAttentionTests
             attrs.Add(("window", window));
         }
 
+        if (softcap > 0)
+        {
+            attrs.Add(("softcap", softcap));
+        }
+
         tg.B.Output("o", tg.B.Emit1("CachedAttention", [q, kc, vc, look], Attributes.From([.. attrs])));
         return (tg.B.Build(), q, k, v, look);
     }
 
     /// <summary>Per pass: random q / k / v rows, the lookahead entries (one ignored entry for a pass without blocks) and each slot's length before it.</summary>
-    private static List<(float[] Q, float[] K, float[] V, int[] Look, int[] Past)> Feeds(Pass[][] script, int slots)
+    private List<(float[] Q, float[] K, float[] V, int[] Look, int[] Past)> Feeds(Pass[][] script, int slots)
     {
         var length = new int[slots];
         var feeds = new List<(float[], float[], float[], int[], int[])>();
@@ -188,8 +254,8 @@ public sealed class LookaheadAttentionTests
     /// The CPU oracle against softmax attention computed directly: the row at position p of a slot sees that slot's keys
     /// [max(0, p − window + 1), p + lookahead] (the cache rounded to f16 when the cache is f16).
     /// </summary>
-    private static void CheckOracle(ComputeGraph g, List<Step> steps, Pass[][] script, List<(float[] Q, float[] K, float[] V, int[] Look, int[] Past)> feeds,
-        int window, string cacheType, long maxTokens, long ctx)
+    private void CheckOracle(ComputeGraph g, List<Step> steps, Pass[][] script, List<(float[] Q, float[] K, float[] V, int[] Look, int[] Past)> feeds,
+        int window, string cacheType, long maxTokens, long ctx, float softcap = 0)
     {
         var cpu = Diff.RunCpu(g, steps, maxTokens, ctx);
         var keys = Enumerable.Range(0, 4).Select(_ => new List<float[]>()).ToArray();     // per slot, per position: [Hkv * D]
@@ -231,7 +297,7 @@ public sealed class LookaheadAttentionTests
                             dot += q[(t * Hq + h) * D + d] * keys[slotOf[t]][j][hk * D + d];
                         }
 
-                        scores[j - lo] = dot / Math.Sqrt(D);
+                        scores[j - lo] = softcap > 0 ? softcap * Math.Tanh(dot / Math.Sqrt(D) / softcap) : dot / Math.Sqrt(D);
                     }
 
                     double max = scores.Max();

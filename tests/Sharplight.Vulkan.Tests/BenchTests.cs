@@ -254,6 +254,104 @@ public sealed class BenchTests
     }
 
     /// <summary>
+    /// Prefill attention of an image prompt at gemma-3-4b-it's shapes (8 query / 4 KV heads, head size 256, f16 cache; global layers and
+    /// the 1024-key sliding window): one pass of T rows from position 0 whose rows 5 .. 260 are an image (lookahead, #106), against the
+    /// same pass without lookahead (A = 1, the plain causal kernels). Both providers (<c>SHARPLIGHT_TEST_PROVIDER=cuda</c>);
+    /// <c>SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0</c> gives the per-(head, query) kernel the lookahead passes took before.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1024)]
+    public void LookaheadAttention(int window)
+    {
+        Gpu.Require();
+        Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        const int hq = 8;
+        const int hkv = 4;
+        const int d = 256;
+        const int maxRows = 2048;
+        var tg = new TG();
+        var q = tg.InF("q", TG.T, hq, d);
+        var k = tg.InF("k", TG.T, hkv, d);
+        var v = tg.InF("v", TG.T, hkv, d);
+        var look = tg.B.Input("look", InputRole.AttentionLookahead, DataType.I32, new Shape(Dim.Sym(WellKnown.LookaheadSymbol)));
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), hkv, d);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), hkv, d);
+        tg.B.CacheWrite(kc, k);
+        tg.B.CacheWrite(vc, v);
+        tg.B.RuntimeScalar("n_past");
+        var attrs = new List<(string, object)> { ("scale", 1f / 16), ("offset", "n_past"), ("lookahead", true) };
+        if (window > 0)
+        {
+            attrs.Add(("window", window));
+        }
+
+        tg.B.Output("o", tg.B.Emit1("CachedAttention", [q, kc, vc, look], Attributes.From([.. attrs])));
+        using var m = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = Gpu.Device! }],
+            Compile = new CompileOptions { MaxTokens = maxRows, ContextLength = maxRows },
+            ReservePerDevice = 0,
+        });
+        Feed(m, q, (long)maxRows * hq * d);
+        Feed(m, k, (long)maxRows * hkv * d);
+        Feed(m, v, (long)maxRows * hkv * d);
+        var segment = m.Segments[0];
+        foreach (int rows in new[] { 266, 1024, 2048 })
+        {
+            foreach (bool image in new[] { true, false })
+            {
+                var entries = new int[image ? rows : 1];
+                for (int i = 0; image && i < 256; i++)
+                {
+                    entries[5 + i] = 255 - i;
+                }
+
+                m.SetInput(look, MemoryMarshal.AsBytes(entries.AsSpan()));
+                var p = new RunParameters();
+                p.Symbols["T"] = rows;
+                p.Symbols[WellKnown.LookaheadSymbol] = entries.Length;
+                p.Scalars["n_past"] = 0;
+                m.Run(p);
+                var (data, report) = ProfileRuns(segment, () => m.Run(p), 20);
+                double us = data.Where(e => e.Key.StartsWith("attention", StringComparison.Ordinal)).Sum(e => e.Value.MinMs) * 1e3;
+                Console.WriteLine($"BENCH gemma-3-4b attention window={window} T={rows} {(image ? "image rows 5..260" : "causal (A = 1)")}: {us,9:F1} us "
+                    + $"(sum of kernel minima)\n{report}");
+            }
+        }
+    }
+
+    /// <summary>Runs <paramref name="run"/> <paramref name="iters"/> times with per-dispatch profiling on a Vulkan or CUDA segment.</summary>
+    private static (Dictionary<string, (double Ms, int Count, double MinMs)> Data, string Report) ProfileRuns(object segment, Action run, int iters)
+    {
+        switch (segment)
+        {
+            case VulkanSegment vk:
+                vk.Profile = true;
+                vk.ResetProfile();
+                for (int i = 0; i < iters; i++)
+                {
+                    run();
+                }
+
+                vk.Profile = false;
+                return (new(vk.ProfileData), vk.ProfileReport(4));
+            case Sharplight.Cuda.CudaSegment cuda:
+                cuda.Profile = true;
+                cuda.ResetProfile();
+                for (int i = 0; i < iters; i++)
+                {
+                    run();
+                }
+
+                cuda.Profile = false;
+                return (new(cuda.ProfileData), cuda.ProfileReport(4));
+            default:
+                throw new NotSupportedException(segment.GetType().Name);
+        }
+    }
+
+    /// <summary>
     /// Absorbed multi-head latent attention (one [latent | rope] cache row per token, values = the latent prefix): decode rows and
     /// prefill chunks at several context depths, for DeepSeek-V2-Lite (16 heads, 576 / 512) and MiniCPM3-4B (40 heads, 288 / 256).
     /// </summary>

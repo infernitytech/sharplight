@@ -501,6 +501,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool AttentionWideRegisterSoftmax { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_WIDE");
 
+    /// <summary>
+    /// False keeps passes whose rows look ahead (bidirectional image rows, CachedAttention <c>lookahead</c>) on the per-(head, query) kernel
+    /// instead of the flash kernels with the per-row key limit (<c>SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0</c>).
+    /// </summary>
+    public static bool AttentionLookaheadFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_LOOKAHEAD_FLASH");
+
     /// <summary>False keeps causal sliding-window attention on <c>fa</c> instead of the causal <c>fe</c> (<c>SHARPLIGHT_ATTN_FE_WINDOW=0</c>).</summary>
     public static bool AttentionCausalFlashWindow { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_WINDOW");
 

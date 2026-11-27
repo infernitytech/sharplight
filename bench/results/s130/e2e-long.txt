@@ -1,0 +1,12 @@
+cuda flash=0: prompt: 2071 tok in 269 ms (7711.6 tok/s) | generated: 4 tok, 151.05 tok/s
+cuda flash=0: prompt: 2071 tok in 269 ms (7712.5 tok/s) | generated: 4 tok, 144.09 tok/s
+cuda flash=0: prompt: 2071 tok in 277 ms (7488.6 tok/s) | generated: 4 tok, 139.76 tok/s
+cuda flash=1: prompt: 2071 tok in 153 ms (13547.8 tok/s) | generated: 4 tok, 140.94 tok/s
+cuda flash=1: prompt: 2071 tok in 153 ms (13564.0 tok/s) | generated: 4 tok, 145.86 tok/s
+cuda flash=1: prompt: 2071 tok in 157 ms (13159.3 tok/s) | generated: 4 tok, 139.98 tok/s
+vulkan flash=0: prompt: 2071 tok in 346 ms (5978.1 tok/s) | generated: 4 tok, 174.60 tok/s
+vulkan flash=0: prompt: 2071 tok in 350 ms (5912.0 tok/s) | generated: 4 tok, 170.42 tok/s
+vulkan flash=0: prompt: 2071 tok in 352 ms (5891.1 tok/s) | generated: 4 tok, 167.92 tok/s
+vulkan flash=1: prompt: 2071 tok in 145 ms (14314.9 tok/s) | generated: 4 tok, 178.30 tok/s
+vulkan flash=1: prompt: 2071 tok in 146 ms (14151.4 tok/s) | generated: 4 tok, 163.55 tok/s
+vulkan flash=1: prompt: 2071 tok in 157 ms (13195.4 tok/s) | generated: 4 tok, 175.42 tok/s
