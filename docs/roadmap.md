@@ -386,7 +386,9 @@ GPU (Vulkan):
   prefill (§18).
 - **Chunked scans for other recurrences**: Mamba-2 is a simplified case of the chunked delta-rule kernel; RWKV-7 needs a
   formulation for its per-channel decay (§18).
-- **ONNX `LinearAttention`**: lower to `GatedDeltaRule` with g = 0, which gives it the chunked kernel.
+- **ONNX `LinearAttention`**: the delta / gated delta rules with Hq = Hkv and per-head decay run on the chunked delta-rule
+  kernels (benchmarks §131); the linear / gated rules (a β-free chunked variant), per-key-dim decay and grouped query
+  heads still take the per-column kernel.
 
 CPU:
 

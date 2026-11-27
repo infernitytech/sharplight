@@ -21,6 +21,32 @@ public sealed class DeviceExtendedOpsTests
             .Node("LinearAttention", ["q", "k", "v"], ["y", "sy"], TestModel.Attr("q_num_heads", 2), TestModel.Attr("kv_num_heads", 2),
                 TestModel.AttrS("update_rule", "linear"));
 
+    /// <summary>
+    /// Delta / gated delta rule over <paramref name="tokens"/> tokens with as many query as key/value heads (2 heads of 32): the chunked
+    /// delta-rule kernels from 64 tokens. Optional past state, decay per head, beta per head or shared ([N, T, 1]).
+    /// </summary>
+    private static TestModel ChunkedDelta(int tokens, bool gated, bool state, int betaWidth)
+    {
+        var m = new TestModel().Opset(27).Input("q", "N", tokens, 64).Input("k", "N", tokens, 64).Input("v", "N", tokens, 64);
+        List<string> inputs = ["q", "k", "v", state ? "s" : ""];
+        if (state)
+        {
+            m = m.Input("s", "N", 2, 32, 32);
+        }
+
+        if (gated)
+        {
+            m = m.Input("g", "N", tokens, 2);
+        }
+
+        inputs.Add(gated ? "g" : "");
+        m = m.Input("b", "N", tokens, betaWidth);
+        inputs.Add("b");
+        return m.Output("y", "N", tokens, 64).Output("sy", "N", 2, 32, 32)
+            .Node("LinearAttention", [.. inputs], ["y", "sy"], TestModel.Attr("q_num_heads", 2), TestModel.Attr("kv_num_heads", 2),
+                TestModel.AttrS("update_rule", gated ? "gated_delta" : "delta"));
+    }
+
     /// <summary>Two groups and two offset groups, stride 2 with padding and dilation, a mask and a bias.</summary>
     private static TestModel DeformConv()
         => new TestModel().Opset(22).Input("x", "N", 4, 7, 6).Input("off", "N", 36, 4, 3).Input("m", "N", 18, 4, 3).Output("y", "N", 6, 4, 3)
@@ -43,6 +69,30 @@ public sealed class DeviceExtendedOpsTests
         var beta = Rnd(Batch * 5 * 4, 6).Select(v => v + 0.5f).ToArray();
         var decay = Rnd(Batch * 5 * 32, 5).Select(v => v - 0.3f).ToArray();
         Compare(GatedDeltaGqa(), [Rnd(Batch * 5 * 64, 1), Rnd(Batch * 5 * 32, 2), Rnd(Batch * 5 * 32, 3), Rnd(Batch * 4 * 64, 4), decay, beta], 1e-5);
+    }
+
+    [Theory]
+    [InlineData(64, true, true, 2)]
+    [InlineData(150, true, false, 1)]
+    [InlineData(128, false, true, 1)]
+    [InlineData(100, false, false, 2)]
+    public void ChunkedDeltaRule_MatchesCpu(int tokens, bool gated, bool state, int betaWidth)
+    {
+        int rows = Batch * tokens;
+        // Unit-norm-sized keys (|k|^2 * beta below 2 keeps the delta rule stable over long runs, as L2-normalized keys do).
+        List<float[]> inputs = [Rnd(rows * 64, 1), [.. Rnd(rows * 64, 2).Select(x => x * 0.35f)], Rnd(rows * 64, 3)];
+        if (state)
+        {
+            inputs.Add(Rnd(Batch * 2 * 32 * 32, 4));
+        }
+
+        if (gated)
+        {
+            inputs.Add([.. Rnd(rows * 2, 5).Select(x => x * 0.2f - 0.1f)]);
+        }
+
+        inputs.Add([.. Rnd(rows * betaWidth, 6).Select(x => x + 0.5f)]);
+        Compare(ChunkedDelta(tokens, gated, state, betaWidth), inputs, 1e-4);
     }
 
     [Fact]

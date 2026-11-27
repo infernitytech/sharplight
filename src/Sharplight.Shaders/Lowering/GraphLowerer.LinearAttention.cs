@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
@@ -47,6 +48,13 @@ public sealed partial class GraphLowerer
         long tokens = q.Shape[1];
         long group = qHeads / kvHeads;
         bool perDimDecay = decayWidth == kvHeads * dk;
+        if (beta is not null && (betaWidth == 1 || betaWidth == kvHeads) && (decay is null || decayWidth == kvHeads) && qHeads == kvHeads && tokens >= Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows)
+            && ChunkedDeltaPlan(dk, dv) is { } plan)
+        {
+            EmitChunkedLinearAttention(n, plan, ins, state is not null, decay is not null, betaWidth, y, stateOut);
+            return;
+        }
+
         string decayFactor = perDimDecay ? $"exp({decay}[tok * {decayWidth}u + h * {dk}u + i])" : "f";
         string body = $$"""
               uint b = d0, h = d1, m = d2;
@@ -77,5 +85,74 @@ public sealed partial class GraphLowerer
               }
             """;
         EmitGen("linear_attention", [n], [q.Shape[0], kvHeads, dv], q.Symbol, ins, [y, stateOut], body, outsAreReads: true);
+    }
+
+    /// <summary>
+    /// The delta and gated delta rules of LinearAttention with one query head per key/value head and a decay per head (or none)
+    /// on the chunked delta-rule kernels (<c>chunked.slang</c>), for sequences of at least <c>SHARPLIGHT_DELTA_CHUNK_MIN</c> tokens.
+    /// The N sequences of T tokens become the runs of the multi-sequence form (run b: slot b, rows [b·T, (b + 1)·T), fresh
+    /// without a past state); the [N, H, Dk, Dv] states are transposed into a [N, H, Dv, Dk] scratch state before and back after.
+    /// Without a decay g is one zero for every row and head (G_TS = G_HS = 0); beta [N, T, 1] has head stride 0.
+    /// </summary>
+    private void EmitChunkedLinearAttention(Node n, DeltaChunkPlan plan, List<TensorRef> ins, bool hasState, bool gated, long betaWidth,
+        TensorRef y, TensorRef stateOut)
+    {
+        var a = n.Attributes;
+        TensorRef q = ins[0], k = ins[1], v = ins[2];
+        long heads = a.Get<long>("kv_heads");
+        long dk = k.Shape[2] / heads;
+        long dv = v.Shape[2] / heads;
+        long tokens = q.Shape[1];
+        long batch = q.Shape[0];
+        string? symbol = q.Symbol;
+        string name = n.Outputs[0].Name;
+        TensorRef Rows3(TensorRef r, long d) => r with { Shape = [batch * tokens, heads, d], Strides = [heads * d, d, 1] };
+        var q3 = Rows3(q, dk);
+        var k3 = Rows3(k, dk);
+        var v3 = Rows3(v, dv);
+        var o3 = Rows3(y, dv);
+        int next = hasState ? 4 : 3;
+        TensorRef g;
+        if (gated)
+        {
+            g = ins[next++] with { Shape = [batch * tokens, heads], Strides = [heads, 1] };
+        }
+        else
+        {
+            g = ConstTable($"linear-attention-zero-decay {name}", [0]) with { Type = DataType.F32 };
+        }
+
+        var b0 = ins[next];
+        var beta = b0 with { Shape = [batch * tokens, betaWidth], Strides = [betaWidth, 1] };
+
+        // Runs [N, 4]: slot, first row, row count, first position (0 = fresh state).
+        var words = new uint[batch * 4];
+        for (long b = 0; b < batch; b++)
+        {
+            words[b * 4] = (uint)b;
+            words[b * 4 + 1] = (uint)(b * tokens);
+            words[b * 4 + 2] = (uint)tokens;
+            words[b * 4 + 3] = hasState ? 1u : 0u;
+        }
+
+        var runs = ConstTable($"linear-attention-runs {name}", words) with { Type = DataType.I32, Shape = [batch, 4], Strides = [4, 1], Symbol = symbol };
+        long stateElements = batch * heads * dv * dk;
+        var stateBuffer = NewBuffer(BufferKind.Activations, $"linear-attention-state {name}", stateElements * 4);
+        var st = new TensorRef(stateBuffer, 0, DataType.F32, [batch, heads, dv, dk], TensorRef.DenseStrides([batch, heads, dv, dk]), symbol);
+        long[] stateShape = [batch, heads, dk, dv];
+        // Element (b, h, i, m) of the [N, H, Dk, Dv] state is S^T(i, m) of the scratch state at ((b·H + h)·Dv + m)·Dk + i.
+        string scratchIndex = $"((d0 * {heads}u + d1) * {dv}u + d3) * {dk}u + d2";
+        if (hasState)
+        {
+            EmitGen("linear_attention_state_in", [n], stateShape, symbol, [ins[3]], [st], $"  p.out0[{scratchIndex}] = p.in0[idx];");
+        }
+
+        var common = Macros([("HK", heads), ("HV", heads), ("DK", dk), ("DV", dv),
+            ("QS0", q3.Strides[0]), ("QS1", q3.Strides[1]), ("KS0", k3.Strides[0]), ("KS1", k3.Strides[1]), ("VS0", v3.Strides[0]), ("VS1", v3.Strides[1]),
+            ("SCALE", a.Get("scale", 1f)), ("NORM_Q", false), ("EPS_Q", 0f), ("NORM_K", false), ("EPS_K", 0f),
+            ("GROUPED_HEADS", false), ("MULTI_SEQ", true), ("CHANNEL_DECAY", false), ("ADDITIVE", false),
+            ("G_TS", gated ? heads : 0), ("G_HS", gated ? 1 : 0), ("B_TS", betaWidth), ("B_HS", betaWidth == 1 ? 0 : 1), ("STATE_FMT", 0)]);
+        EmitChunkedDeltaRule([n], plan, common, (int)Math.Min(tokens, int.MaxValue), q3, k3, v3, g, beta, st, o3, runs, null, tokens, tokens);
+        EmitGen("linear_attention_state_out", [n], stateShape, symbol, [st], [stateOut], $"  p.out0[idx] = p.in0[{scratchIndex}];");
     }
 }

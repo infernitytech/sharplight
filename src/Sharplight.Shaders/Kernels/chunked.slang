@@ -22,7 +22,7 @@
 //   qk  half [PARTS][2 (q, k)][SROWS][HK][DK]
 //   tp  half [PARTS][2 (Tb, P)][SROWS][HV][64]
 //   gc  float [SROWS][HV]                  (chunk-local cumulative log decay G)
-// Macros: HK HV DK DV QS0 QS1 KS0 KS1 VS0 VS1 SCALE NORM_Q EPS_Q NORM_K EPS_K MULTI_SEQ PARTS BV SROWS CHUNK_MIN
+// Macros: HK HV DK DV QS0 QS1 KS0 KS1 VS0 VS1 SCALE NORM_Q EPS_Q NORM_K EPS_K MULTI_SEQ PARTS BV SROWS CHUNK_MIN G_TS G_HS B_TS B_HS
 // STATE_THREADS (128 or 256: subgroups of delta_chunk_state), STATE_FMT (state16.slang: a 16-bit state is widened through the
 // f32 staging tile at the run start and rounded to the state format after every chunk, the chunked analogue of the
 // token-by-token kernel's rounding after every row; within a chunk the products use the f32 accumulators).
@@ -50,6 +50,20 @@ using namespace linalg;
 #endif
 #ifndef SNAPSHOT
 #define SNAPSHOT 0
+#endif
+// Row and head strides of g and beta (dense [T, HV] by default). LinearAttention (ONNX) passes beta [T, 1] (B_HS = 0) and,
+// without a decay, a single zero for g (G_TS = G_HS = 0).
+#ifndef G_TS
+#define G_TS HV
+#endif
+#ifndef G_HS
+#define G_HS 1
+#endif
+#ifndef B_TS
+#define B_TS HV
+#endif
+#ifndef B_HS
+#define B_HS 1
 #endif
 
 #if SL_TARGET_CUDA
@@ -238,9 +252,9 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
     // Chunk-local inclusive cumulative log decay (two 32-row subgroup scans) and beta.
     if (tid < CH)
     {
-        float gv = tid < nv ? p.g[uint64_t(row0 + tid) * HV + h] : 0.0;
+        float gv = tid < nv ? p.g[uint64_t(row0 + tid) * G_TS + h * G_HS] : 0.0;
         pG[tid] = WavePrefixSum(gv) + gv;
-        pB[tid] = tid < nv ? p.beta[uint64_t(row0 + tid) * HV + h] : 0.0;
+        pB[tid] = tid < nv ? p.beta[uint64_t(row0 + tid) * B_TS + h * B_HS] : 0.0;
     }
 
     // K K^T and Q K^T tiles of this subgroup; Q K^T stays in registers until pA is free again.

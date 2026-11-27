@@ -65,11 +65,17 @@ public sealed partial class GraphLowerer
     /// Emits the three launches of the chunked delta rule (<c>chunked.slang</c>): normalized f16 q / k planes, the per-chunk
     /// triangular solve (all chunks in parallel), and the pass over the chunks that carries the state. They run when a
     /// sequence can have at least <paramref name="chunkMin"/> rows; multi-sequence batches serve the shorter runs with the
-    /// token-by-token kernel in the same step.
+    /// token-by-token kernel in the same step. <paramref name="rowsPerSymbol"/>: token rows per unit of q's symbolic outer
+    /// dimension (LinearAttention views its [N, T, ...] operands as N·T rows); <paramref name="maxRunRows"/>, when positive, bounds
+    /// every run's row count (the chunk grid of the triangular solve then covers one run instead of the whole batch).
     /// </summary>
     private void EmitChunkedDeltaRule(Node[] nodes, DeltaChunkPlan plan, Dictionary<string, string> common, int chunkMin,
-        TensorRef q, TensorRef k, TensorRef v, TensorRef g, TensorRef beta, TensorRef st, TensorRef o, TensorRef? runs, TensorRef? snapshots = null)
+        TensorRef q, TensorRef k, TensorRef v, TensorRef g, TensorRef beta, TensorRef st, TensorRef o, TensorRef? runs, TensorRef? snapshots = null,
+        long rowsPerSymbol = 1, long maxRunRows = 0)
     {
+        // A static view already counts every row.
+        long perSymbol = q.Symbol is null ? 1 : rowsPerSymbol;
+        long QRows(Bindings b) => Rows(b, q) * perSymbol;
         long hk = q.Shape[1];
         long dk = q.Shape[2];
         long hv = v.Shape[1];
@@ -91,21 +97,21 @@ public sealed partial class GraphLowerer
         }
 
         // A run of chunkMin rows exists only if the batch has that many rows beyond one per other run.
-        Func<Bindings, bool> when = runs is null ? b => Rows(b, q) >= chunkMin : b => Rows(b, q) - Rows(b, runs) + 1 >= chunkMin;
+        Func<Bindings, bool> when = runs is null ? b => QRows(b) >= chunkMin : b => QRows(b) - Rows(b, runs) + 1 >= chunkMin;
         uint Runs(Bindings b) => runs is null ? 1u : (uint)Rows(b, runs);
         KernelArg[] args = [Pointer(q), Pointer(k), Pointer(v), Pointer(g), Pointer(beta), Pointer(st), Pointer(o),
-            Pointer(qkPlanes), Pointer(tpPlanes), Pointer(cumDecay), .. SeqArgs(runs, snapshots), TokenArg(q)];
+            Pointer(qkPlanes), Pointer(tpPlanes), Pointer(cumDecay), .. SeqArgs(runs, snapshots), TokenArg(q, perSymbol)];
         TensorRef[] runTable = SequenceTables(runs, null, null, snapshots);
         // A run keeping a snapshot inside starts with a shorter chunk (chunked.slang), so it may span one chunk more.
         long extraRows = snapshots is null ? 0 : DeltaChunkRows - 1;
-        string name = nodes[^1].Output.Name;
+        string name = nodes[^1].Outputs[0].Name;
 
         var qkKernel = Lib("chunked.slang", "delta_chunk_qk", macros);
-        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, qkKernel, b => new Grid(Grid.Div(Rows(b, q) + DeltaChunkRows, 4), (uint)hk))],
+        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, qkKernel, b => new Grid(Grid.Div(QRows(b) + DeltaChunkRows, 4), (uint)hk))],
             args, [q, k], [qkPlanes]);
 
         var prepKernel = Lib("chunked.slang", "delta_chunk_prep", macros);
-        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, prepKernel, b => new Grid((uint)hv, Grid.Div(Rows(b, q) + extraRows, DeltaChunkRows), Runs(b)))],
+        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, prepKernel, b => new Grid((uint)hv, Grid.Div((maxRunRows > 0 ? maxRunRows : QRows(b)) + extraRows, DeltaChunkRows), Runs(b)))],
             args, [qkPlanes, g, beta, .. runTable], [tpPlanes, cumDecay]);
 
         var stateKernel = Lib("chunked.slang", "delta_chunk_state", macros);
