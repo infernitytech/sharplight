@@ -37,7 +37,8 @@ the tower, bypassing resizing and normalization, so that only the tower, the pro
   <|tile_x_separator|> between the tiles of a row, <|tile_y_separator|> after it, <|image|>, the global view's rows, <|image_end|>). Needs
   torchvision (AutoProcessor).
 Writes <model_dir>/reference_image.json: the embeddings (all views, in output order), the top-10 logits of the last prompt row, the greedy
-continuation and "prompt_ids" with one placeholder per image (the runtime expands it).
+continuation with each step's runner-up token and top-2 logit margin ("greedy_runner_up", "greedy_margins") and "prompt_ids" with one
+placeholder per image (the runtime expands it).
 """
 import json
 import os
@@ -265,12 +266,17 @@ with torch.no_grad():
 
     logits = model(input_ids=input_ids, **kwargs).logits[0, -1]
     top = torch.topk(logits, 10)
-    generated = model.generate(input_ids=input_ids, **kwargs, max_new_tokens=new_tokens, min_new_tokens=new_tokens, do_sample=False)[0, input_ids.shape[1]:].tolist()
+    out = model.generate(input_ids=input_ids, **kwargs, max_new_tokens=new_tokens, min_new_tokens=new_tokens, do_sample=False,
+                         output_logits=True, return_dict_in_generate=True)
+    generated = out.sequences[0, input_ids.shape[1]:].tolist()
+    # Each greedy step's top two tokens and their logit margin: a GPU may flip a near tie, the C# test accepts the runner-up there.
+    steps = [torch.topk(l[0], 2) for l in out.logits]
 
 result.update({
     "prompt_ids": prompt_ids, "image_tokens": int(embeddings.shape[0]),
     "embeddings": [round(v, 7) for v in embeddings.reshape(-1).tolist()],
     "top_ids": top.indices.tolist(), "top_logits": [round(v, 5) for v in top.values.tolist()], "greedy": generated,
+    "greedy_runner_up": [t.indices[1].item() for t in steps], "greedy_margins": [round((t.values[0] - t.values[1]).item(), 5) for t in steps],
 })
 with open(os.path.join(model_dir, "reference_image.json"), "w") as f:
     json.dump(result, f)

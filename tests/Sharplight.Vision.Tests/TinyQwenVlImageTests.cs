@@ -229,7 +229,22 @@ public class TinyQwenVlImageTests
             next = Enumerable.Range(0, l.Length).MaxBy(i => l[i]);
         }
 
-        Assert.Equal(greedy, ids.ToArray());
+        // A near tie of the reference (top-2 margin within twice the logit tolerance) may flip: the runner-up is accepted there and the
+        // continuations part, so the comparison stops at that step (tiny-random-paligemma2-vl's step 9 has a margin of 0.003, #158).
+        int compared = greedy.Length;
+        if (r.TryGetProperty("greedy_margins", out var marginsJson) && r.TryGetProperty("greedy_runner_up", out var runnerUpJson))
+        {
+            var margins = marginsJson.EnumerateArray().Select(e => e.GetSingle()).ToArray();
+            var runnerUp = runnerUpJson.EnumerateArray().Select(e => e.GetInt32()).ToArray();
+            int k = Enumerable.Range(0, greedy.Length).FirstOrDefault(i => ids[i] != greedy[i], greedy.Length);
+            if (k < greedy.Length && margins[k] < 2 * (gpu ? 5e-2f : 1e-2f) && ids[k] == runnerUp[k])
+            {
+                Console.Error.WriteLine($"{name} ({(gpu ? "Vulkan" : "CPU")}): greedy step {k} takes the runner-up {ids[k]} of a near tie (margin {margins[k]})");
+                compared = k;
+            }
+        }
+
+        Assert.Equal(greedy[..compared], ids.Take(compared).ToArray());
     }
 
     /// <summary>

@@ -107,6 +107,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   fal/paligemma-3b-mix-224), references `siglip_vl_reference.py`; real model `paligemma_reference.py` (needs pillow). Towers whose views differ in size
   (LFM2-VL tiles + thumbnail) go through `VisionPreprocessor.PatchifyViews`; the `hybrid` adapter (LFM2) takes a tower like `decoder`.
   `siglip_vl_reference.py` for LFM2-VL needs torchvision in the venv (`uv pip install torchvision` matching the torch build).
+  `siglip_vl_reference.py` also writes each greedy step's runner-up and top-2 margin (`greedy_runner_up`, `greedy_margins`); the tiny image
+  tests accept the runner-up at a near tie (margin < 2× the logit tolerance) and stop comparing there (#158). Older reference files without the
+  fields compare strictly; regenerate them when a GPU flips a tie.
   LFM2-VL safetensors (`lfm2_vl`, #110) import into the same canonical tower as the mmproj; a learned position table resampled with
   dense weights (`bilinear_antialias`) must be imported as f32 (the resample is a MatMul with the table as activation; bf16 fails on the CPU).
   Pixtral / Mistral 3 (`pixtral`, #87): llama.cpp HEAD's mmproj converter drops every `language_model.*` tensor before it can copy the
