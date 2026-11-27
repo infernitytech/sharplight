@@ -1,0 +1,192 @@
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=2 17408->5120    0.070 ms       5.1 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=2 17408->5120    0.072 ms       5.0 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=2 6144->5120    0.022 ms       5.7 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=2 6144->5120    0.024 ms       5.2 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=1 BENCH matmul f8e4m3_b128 T=2 5120->17408    0.129 ms       5.5 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=1 BENCH matmul f8e4m3_b128 T=2 5120->17408    0.231 ms       3.1 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=4 17408->5120    0.072 ms       9.9 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=4 17408->5120    0.072 ms       9.9 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=4 6144->5120    0.022 ms      11.5 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=4 6144->5120    0.024 ms      10.5 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=1 BENCH matmul f8e4m3_b128 T=4 5120->17408    0.131 ms      10.9 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=1 BENCH matmul f8e4m3_b128 T=4 5120->17408    0.129 ms      11.1 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=8 17408->5120    0.074 ms      19.3 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=8 17408->5120    0.074 ms      19.3 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=8 6144->5120    0.024 ms      21.0 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=8 6144->5120    0.026 ms      19.4 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=1 BENCH matmul f8e4m3_b128 T=8 5120->17408    0.131 ms      21.8 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=1 BENCH matmul f8e4m3_b128 T=8 5120->17408    0.133 ms      21.5 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=16 17408->5120    0.080 ms      35.6 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=16 17408->5120    0.080 ms      35.6 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=16 6144->5120    0.028 ms      36.2 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=16 6144->5120    0.030 ms      33.7 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=1 BENCH matmul f8e4m3_b128 T=16 5120->17408    0.131 ms      43.7 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=1 BENCH matmul f8e4m3_b128 T=16 5120->17408    0.139 ms      41.1 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=2 17408->5120    0.117 ms       3.1 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=2 17408->5120    0.061 ms       5.8 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=2 6144->5120    0.020 ms       6.2 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=2 6144->5120    0.014 ms       8.9 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=1 BENCH matmul q8_0 T=2 5120->17408    0.227 ms       3.1 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=1 BENCH matmul q8_0 T=2 5120->17408    0.117 ms       6.1 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=4 17408->5120    0.065 ms      10.9 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=4 17408->5120    0.065 ms      10.9 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=4 6144->5120    0.018 ms      13.8 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=4 6144->5120    0.018 ms      13.8 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=1 BENCH matmul q8_0 T=4 5120->17408    0.123 ms      11.6 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=1 BENCH matmul q8_0 T=4 5120->17408    0.231 ms       6.2 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=8 17408->5120    0.132 ms      10.8 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=8 17408->5120    0.088 ms      16.2 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=8 6144->5120    0.031 ms      16.5 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=8 6144->5120    0.031 ms      16.5 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=1 BENCH matmul q8_0 T=8 5120->17408    0.133 ms      21.5 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=1 BENCH matmul q8_0 T=8 5120->17408    0.236 ms      12.1 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=16 17408->5120    0.127 ms      22.5 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=16 17408->5120    0.076 ms      37.6 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=16 6144->5120    0.025 ms      39.6 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=16 6144->5120    0.029 ms      34.2 TFLOP/s
+vulkan round=1 cfg=1,8,64 dual=1 BENCH matmul q8_0 T=16 5120->17408    0.133 ms      43.0 TFLOP/s
+vulkan round=1 cfg=1,16,64 dual=1 BENCH matmul q8_0 T=16 5120->17408    0.124 ms      45.8 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=2 17408->5120    0.072 ms       5.0 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=2 17408->5120    0.072 ms       5.0 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=2 6144->5120    0.022 ms       5.8 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=2 6144->5120    0.024 ms       5.2 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=1 BENCH matmul f8e4m3_b128 T=2 5120->17408    0.128 ms       5.5 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=1 BENCH matmul f8e4m3_b128 T=2 5120->17408    0.126 ms       5.6 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=4 17408->5120    0.072 ms       9.9 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=4 17408->5120    0.123 ms       5.8 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=4 6144->5120    0.022 ms      11.5 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=4 6144->5120    0.024 ms      10.5 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=1 BENCH matmul f8e4m3_b128 T=4 5120->17408    0.131 ms      10.9 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=1 BENCH matmul f8e4m3_b128 T=4 5120->17408    0.126 ms      11.3 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=8 17408->5120    0.074 ms      19.3 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=8 17408->5120    0.074 ms      19.3 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=8 6144->5120    0.024 ms      21.0 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=8 6144->5120    0.026 ms      19.3 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=1 BENCH matmul f8e4m3_b128 T=8 5120->17408    0.131 ms      21.9 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=1 BENCH matmul f8e4m3_b128 T=8 5120->17408    0.131 ms      21.8 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=16 17408->5120    0.080 ms      35.6 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=16 17408->5120    0.080 ms      35.6 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul f8e4m3_b128 T=16 6144->5120    0.026 ms      39.0 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul f8e4m3_b128 T=16 6144->5120    0.030 ms      33.8 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=1 BENCH matmul f8e4m3_b128 T=16 5120->17408    0.131 ms      43.7 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=1 BENCH matmul f8e4m3_b128 T=16 5120->17408    0.139 ms      41.1 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=2 17408->5120    0.061 ms       5.8 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=2 17408->5120    0.061 ms       5.8 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=2 6144->5120    0.016 ms       7.8 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=2 6144->5120    0.014 ms       8.9 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=1 BENCH matmul q8_0 T=2 5120->17408    0.116 ms       6.1 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=1 BENCH matmul q8_0 T=2 5120->17408    0.117 ms       6.1 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=4 17408->5120    0.065 ms      10.9 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=4 17408->5120    0.065 ms      10.9 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=4 6144->5120    0.020 ms      12.4 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=4 6144->5120    0.020 ms      12.4 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=1 BENCH matmul q8_0 T=4 5120->17408    0.123 ms      11.6 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=1 BENCH matmul q8_0 T=4 5120->17408    0.125 ms      11.4 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=8 17408->5120    0.086 ms      16.6 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=8 17408->5120    0.088 ms      16.2 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=8 6144->5120    0.033 ms      15.5 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=8 6144->5120    0.033 ms      15.5 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=1 BENCH matmul q8_0 T=8 5120->17408    0.133 ms      21.5 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=1 BENCH matmul q8_0 T=8 5120->17408    0.133 ms      21.5 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=16 17408->5120    0.074 ms      38.7 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=16 17408->5120    0.076 ms      37.7 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=0 BENCH matmul q8_0 T=16 6144->5120    0.025 ms      39.6 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=0 BENCH matmul q8_0 T=16 6144->5120    0.030 ms      34.1 TFLOP/s
+vulkan round=2 cfg=1,8,64 dual=1 BENCH matmul q8_0 T=16 5120->17408    0.133 ms      43.0 TFLOP/s
+vulkan round=2 cfg=1,16,64 dual=1 BENCH matmul q8_0 T=16 5120->17408    0.124 ms      45.8 TFLOP/s
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=1 
+cuda round=1 cfg=1,16,64 dual=1 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=1 
+cuda round=1 cfg=1,16,64 dual=1 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=1 
+cuda round=1 cfg=1,16,64 dual=1 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=1 
+cuda round=1 cfg=1,16,64 dual=1 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=1 
+cuda round=1 cfg=1,16,64 dual=1 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=1 
+cuda round=1 cfg=1,16,64 dual=1 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=1 
+cuda round=1 cfg=1,16,64 dual=1 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=0 
+cuda round=1 cfg=1,16,64 dual=0 
+cuda round=1 cfg=1,8,64 dual=1 
+cuda round=1 cfg=1,16,64 dual=1 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=1 
+cuda round=2 cfg=1,16,64 dual=1 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=1 
+cuda round=2 cfg=1,16,64 dual=1 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=1 
+cuda round=2 cfg=1,16,64 dual=1 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=1 
+cuda round=2 cfg=1,16,64 dual=1 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=1 
+cuda round=2 cfg=1,16,64 dual=1 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=1 
+cuda round=2 cfg=1,16,64 dual=1 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=1 
+cuda round=2 cfg=1,16,64 dual=1 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=0 
+cuda round=2 cfg=1,16,64 dual=0 
+cuda round=2 cfg=1,8,64 dual=1 
+cuda round=2 cfg=1,16,64 dual=1 
