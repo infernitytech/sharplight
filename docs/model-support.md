@@ -745,7 +745,9 @@ full-width q/k norms, 45 blocks of 3200): embeddings within 7e-4 relative rms of
 (`internvl_reference.py --mmproj --vision-only`, the text model does not fit in float32) — the f16 tower's activations, against 1e-5 for the 300M
 towers; with the Q4_K_M text model 64 greedy tokens identical to llama-mtmd-cli on the single view; on the tiled image the first token is a near-tie
 ("This" 24.38 / "The" 24.27 in the engine, llama.cpp takes "The"), and with that token forced the next 30 are identical before the two engines'
-different 8-bit activations of the quantized text model part on another near-tie. InternVL 2.5 with InternLM2 text (#147; no published GGUFs,
+different 8-bit activations of the quantized text model part on another near-tie. With unsloth's BF16 text model (65 GB in two split files
+under `BF16/`, #151) 64 greedy tokens are identical to llama-mtmd-cli (`--no-repack`) on both images, the tiled one included (both take "This");
+it runs from the memory-mapped files on the CPU (a mapped slot, as for the 78B). InternVL 2.5 with InternLM2 text (#147; no published GGUFs,
 converted from OpenGVLab's checkpoints with `tests/Sharplight.Families.Tests/tools/convert_internlm2_internvl.py <llama.cpp> <checkpoint> <converter args>`, which works around two
 failures of llama.cpp 9fa7a33's converter on them: llm_config's vocab_size counts the added tokens, and the top-level config has no eos id):
 InternVL2_5-2B (internlm2_5-1_8b-chat, InternViT-300M; f16 text + f16 mmproj) — embeddings within 8e-6 relative rms of transformers on the
@@ -790,7 +792,7 @@ differs. The template turns thinking off by default (an empty `<think>` block); 
 references ran with a copy of the template that forces it off (`--chat-template "$(cat file)"`). Not done: MiniCPM-V 4.7 (canvas positions, #140),
 the perceiver-resampler releases (#141), the Hugging Face import (#142).
 
-mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0), InternVL3.5-1B / 2B (BF16), InternVL2.5-1B / 4B (f16), InternVL2.5-2B (f16) / 26B (f16 mmproj, Q8_0; converted, #147), InternVL3-38B-Instruct / 78B (F16 mmproj, Q4_K_M), MiniCPM-V-4.6 (F16 + f16), MiniCPM-V-4.7-1B (F16 + f16, 16x and 4x). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
+mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0), InternVL3.5-1B / 2B (BF16), InternVL2.5-1B / 4B (f16), InternVL2.5-2B (f16) / 26B (f16 mmproj, Q8_0; converted, #147), InternVL3-38B-Instruct (F16 mmproj, Q4_K_M, BF16) / 78B (F16 mmproj, Q4_K_M), MiniCPM-V-4.6 (F16 + f16), MiniCPM-V-4.7-1B (F16 + f16, 16x and 4x). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
 
 ## 8. Test assets and llama.cpp reference outputs
 

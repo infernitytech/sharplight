@@ -107,6 +107,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   config dir from the GGUFs; 6B-ViT releases get `--vision-only` references (the tower in float32 needs ~35 GB RAM, the text model doesn't fit).
   InternLM2-text InternVL 2.5 (2B / 26B, #147): llama.cpp's converter fails on OpenGVLab's checkpoints, use
   `convert_internlm2_internvl.py`; big GGUFs on the CPU need llama-mtmd-cli `--no-repack` (repacking copies Q4_K weights into anonymous memory).
+  Text models larger than MemAvailable (InternVL3-78B Q4_K_M, InternVL3-38B BF16 split files in `InternVL3-38B/BF16/`, #151) use a `Mapped`
+  row; with ~40 GB available both engines stream the 65 GB BF16 weights from disk (~25 min per image in llama.cpp, ~15 in the engine).
   MiniCPM-V 4.6 (`minicpmv4_6`, #101): the ViT merger after one trunk layer halves the grid (symbol `P`, inputs `vit_merger_spans` /
   `merged_window_spans`; patches nested by 4×4 then 2×2 window); NaViT position buckets (`position_embedding.interpolation` `bucket`); llava-uhd
   slices, overview first. References: transformers' AutoProcessor takes the torchvision image processor once torchvision is installed (its resize
