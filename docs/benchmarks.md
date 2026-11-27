@@ -19334,3 +19334,103 @@ SHARPLIGHT_BENCH=1 [SHARPLIGHT_TEST_PROVIDER=cuda] [SHARPLIGHT_ATTN_LOOKAHEAD_FL
 [SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0] samples/Sharplight.Cli/bin/Release/net11.0/sharplight ~/models/gguf/gemma-3-4b-it/gemma-3-4b-it-Q4_K_M.gguf \
   --mmproj ~/models/gguf/gemma-3-4b-it/mmproj-model-f16.gguf --image moon-912x672.png --provider vulkan|cuda -n 4 --temp 0 -p "..."
 ```
+
+## 131. Row-invariant verification rows on Vulkan: more output rows per split-K matvec workgroup (27B Q8_0 MTP k = 3 55-56 → 82 tok/s, RTX PRO 6000) (2026-11-27)
+
+#153: on the RTX PRO 6000, SpecBench on the 27B Q8_0 (Vulkan) gave k = 1 / 3 at 58-60 / 55-56 tok/s, against 79.2 / 104.6 in
+section 23.4. Plain decoding (k = 0) and acceptance were unchanged. Base is `main` at `f1149800` (with #96), built side by side.
+Raw results: [`bench/results/s153/`](../bench/results/s153).
+
+### 131.1 Cause
+
+`git bisect --first-parent` between section 23 (`eaf5d521`, k = 3 102.5 tok/s today) and `main`, on SpecBench k = 3, ends
+at `ba211807`: section 28's row-invariant MTP verification. `SHARPLIGHT_ROW_INVARIANT=0` on `main` gives 82.6 / 106.6 tok/s
+again. Section 28 measured that build at 95-98 tok/s; re-run on today's driver (610.57), the same build gives 41.5, so the cost
+appeared with a later driver or system change, not with a later commit.
+
+A verification step of k + 1 rows keeps the single-row arithmetic. For Q8_0 that is the f32 split-K matvec `matvec_sk`
+(one row: 1-2 output rows per workgroup, 256 threads splitting K), not the int-dot matvec. At 4 columns, each thread loads
+128 bytes of f32 x per 17 bytes of Q8_0 weights, and every workgroup reads x again. On NVIDIA's Vulkan driver this launch runs
+at about half the single row's weight bandwidth. CUDA (NVRTC) runs the same kernel much faster. Minimum µs per launch at
+4 rows (`BatchBench --profile 4`, `prof_*.txt`):
+
+| matmul | 1 row | 4 rows, int-dot (not invariant) | 4 rows, base | 4 rows, new | 4 rows, CUDA |
+|---|---:|---:|---:|---:|---:|
+| [5120→17408]x2 gate / up | 113.2 | 124.9 | 250.4 | 155.2 | 130-137 |
+| [17408→5120] | 61.1 | 63.5 | 143.5 | 81.6 | 76-80 |
+| [5120→10240] | | 40.8 | 80.7 | 53.1 | 49 |
+| [6144→5120] | 25.3 | 27.5 | 58.2 | 31.6 | 28 |
+| [5120→248320] lm_head | 804.9 | 791.6 | 1827.9 | 1048.7 | 1064 |
+
+### 131.2 Change
+
+`GraphLowerer.MatMul.cs` (`InvariantSplitKMatvecRows`): in the row-invariant buckets (2-8 rows), `matvec_sk` computes 8 output
+rows per workgroup for single matrices and 2 for dual gate / up pairs, on SPIR-V and from 1024 outputs. So each x load serves
+more weight rows. A row's sum does not depend on this count: the K split, each thread's order and the reductions stay the
+same. So verification rows stay bit-identical to single-row steps. CUDA keeps the single-row counts (sweep below), and so do
+matrices below 1024 rows. `SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]` forces the counts.
+
+Sweep, (single, dual) rows per workgroup, 27B Q8_0 Vulkan step minimum ms (`sweep1.txt`, `sweep_2rows.txt`, `sweep_cuda.txt`):
+
+| counts | 2 rows | 4 rows | CUDA 2 rows | CUDA 4 rows |
+|---|---:|---:|---:|---:|
+| base (2, 1) | 27.34 | 45.85 | 19.67 | 25.48 |
+| 4, 1 | 24.60 | 37.02 | | |
+| 2, 2 | 25.66 | 40.07 | | |
+| 4, 2 | 22.73 | 30.72 | 20.60 | 25.48 |
+| **8, 2** | 22.83 | 29.48 | 20.97 | 25.46 |
+| 8, 4 | 22.45 | | 21.20 | 26.55 |
+| 16, 2 | 23.49 | | | |
+
+The dual pair at 4 rows per workgroup needs more registers and gains nothing (155 µs, as at 2). Things that did not help on
+the 4-row step:
+
+* all columns reading x row 0 (a diagnostic hack: 157 → 150 µs dual), so at these counts x traffic is no longer the limit;
+* `MV_UNROLL` 2 / 4;
+* decoding Q8_0 bytes without the int-to-float conversion (an exact `asfloat(0x4B000000 | u) - 8388736` form).
+
+### 131.3 Results
+
+BatchBench (`--ctx 2048 --modes greedy`, `SHARPLIGHT_ROW_INVARIANT=4`, minimum GPU ms; `prof_ri4.txt` base,
+`prof_new_ri4.txt` new, `prof_ri0.txt` not invariant):
+
+| rows | base | new | not invariant (int-dot) |
+|---|---:|---:|---:|
+| 1 | 20.36 | 18.99 | 20.51 |
+| 2 | 27.34 | 21.70 | 19.58 |
+| 3 | | 25.79 | |
+| 4 | 45.85 | 28.27 | 21.78 |
+
+SpecBench (`--drafts 0,1,3 --depths 47`, tg median tok/s, 3 interleaved rounds, `spec/`). Acceptance is equal between the
+builds (k = 3 0.67):
+
+| build | k = 0 | k = 1 | k = 3 |
+|---|---|---|---|
+| base | 47.6 / 45.2 / 44.7 | 60.4 / 58.2 / 58.1 | 56.3 / 55.8 / 54.9 |
+| new | 45.4 / 44.9 / 45.1 | 68.4 / 67.7 / 68.9 | 82.3 / 81.8 / 81.8 |
+
+CLI (`--speculate-mtp 3 -n 200`, short poem prompt): Vulkan 52 → 77.6 tok/s; CUDA 84.1 (unchanged rule).
+
+The 4-row step is still 6.5 ms above the int-dot step that section 23.4 verified on, so k = 3 stays below its 104.6 tok/s.
+What is left: the q / k / v projections, which a single row merges into `matvec_sk_multi` (55 µs against 53 + 46 µs as
+separate launches at 4 rows), and the f32 matvec's own cost at 4 columns. Reaching int-dot speed needs Q8_0 single rows on the
+int-dot matvec, i.e. a deliberate change of greedy output (follow-up issues).
+
+### 131.4 Correctness
+
+* `RowInvarianceTests` (with a new [5120→1101] shape whose rows are not a multiple of the rows per workgroup) passes on the
+  RTX PRO 6000 (Vulkan and `SHARPLIGHT_TEST_PROVIDER=cuda`) and on the integrated RADV GPU (`SHARPLIGHT_TEST_DEVICE=1`).
+  135 cases each.
+* `VerificationRowInvarianceTests` (Families, `SHARPLIGHT_TEST_LARGE=1`): Qwen3-0.6B Q8_0 / Q4_K_M and the 27B Q8_0 pass. The 27B
+  FP8 checkpoint is not on this machine. Its 2-4-row verification rows take the same kernel and gain too, unmeasured.
+* Greedy CLI output, 200 tokens, 27B Q8_0, short / 636-token / chat prompts, Vulkan and CUDA (`ident/`): MTP k = 3 equals k = 0,
+  and both equal `main`'s outputs in `bench/results/s129/ident/new_*`.
+
+### 131.5 Commands
+
+```bash
+bench/SpecBench/bin/Release/net11.0/SpecBench <27B Q8_0 gguf> --drafts 0,1,3 --depths 47
+SHARPLIGHT_ROW_INVARIANT=4 [SHARPLIGHT_MV_INVARIANT_ROWS=8,2] bench/BatchBench/bin/Release/net11.0/BatchBench <gguf> [--provider cuda] \
+  --ctx 2048 --modes greedy --sizes 1,2,3,4 --profile 4 --profile-mode greedy
+bench/results/s153/ident.sh <out dir> <tag> vulkan|cuda
+```

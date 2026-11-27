@@ -58,7 +58,8 @@ public sealed partial class GraphLowerer
         // Decode (one token): split-K matvec, one workgroup per output row, K spread over enough threads that
         // each walks only a few 8-weight groups (keeps many loads in flight per row).
         int skSg = SplitKMatvecSubgroups(N, K);
-        long skRows = SplitKMatvecRows(N, dual: m.TryGetValue("DUAL", out var dualMacro) && dualMacro == "1");
+        bool dual = m.TryGetValue("DUAL", out var dualMacro) && dualMacro == "1";
+        long skRows = SplitKMatvecRows(N, dual);
         if (InvariantRows > 0)
         {
             m = new Dictionary<string, string>(m) { ["MV_FMA_CHAIN"] = "1" };
@@ -66,17 +67,18 @@ public sealed partial class GraphLowerer
 
         KernelVariant SingleRowKernel(Func<Bindings, bool> when, long columns)
         {
+            long wgRows = columns > 1 && K >= 1024 ? InvariantSplitKMatvecRows(N, dual, skRows) : skRows;
             var macros = new Dictionary<string, string>(m)
             {
                 ["MV_COLS"] = columns.ToString(CultureInfo.InvariantCulture), ["MV_SK_SG"] = skSg.ToString(CultureInfo.InvariantCulture),
-                ["MV_SK_ROWS"] = skRows.ToString(CultureInfo.InvariantCulture),
+                ["MV_SK_ROWS"] = wgRows.ToString(CultureInfo.InvariantCulture),
             };
-            if (skRows > 1)
+            if (wgRows > 1)
             {
                 macros["MV_FMA_CHAIN"] = "1";
             }
             return K >= 1024
-                ? new KernelVariant(when, lib("matvec_sk", macros), b => new Grid(Grid.Div(N, skRows)))
+                ? new KernelVariant(when, lib("matvec_sk", macros), b => new Grid(Grid.Div(N, wgRows)))
                 : new KernelVariant(when, lib("matvec", macros), b => new Grid(Grid.Div(N, 4)));
         }
 
@@ -115,6 +117,33 @@ public sealed partial class GraphLowerer
     /// Q8_0 2.10 → 2.04 ms, gpt-oss-20b 4.37 → 4.16 ms, bf16 and Q4_K unchanged). <c>SHARPLIGHT_MV_ROWS=n</c> forces n (1 restores one row per workgroup).
     /// </summary>
     private static long SplitKMatvecRows(long n, bool dual) => DiagnosticSwitches.SplitKMatvecRows ?? (dual || n < 1024 ? 1 : 2);
+
+    /// <summary>
+    /// Output rows per workgroup of the single-row split-K matvec where it serves row-invariant rows (<see cref="InvariantBucket"/>;
+    /// <c>MV_SK_ROWS</c>); <paramref name="singleRows"/> is the single-row kernel's count. Every row of x is its own f32 vector, so at 4
+    /// rows a thread loads 128 bytes of x per 17 bytes of Q8_0 weights. With 1-2 output rows per workgroup, NVIDIA's Vulkan driver
+    /// serves those loads far slower than NVRTC's code (27B Q8_0 dual gate / up [5120→17408] at 4 rows: 250 µs on Vulkan, 137 µs on
+    /// CUDA; one row: 113 µs), and the 4-row verification step took 46 ms against 20.5 ms for one row (#153). More output rows per
+    /// workgroup apply each x load to more weight rows: Vulkan 4-row step 46 → 29.5 ms, 2-row step 27.5 → 22.8 ms (single matrices
+    /// 8 rows, dual pairs 2; dual pairs at 4 use more registers and gain nothing, benchmarks section 131). A row's sum does not
+    /// depend on the count (same K split, same per-thread order, same reductions), so the rows stay bit-identical to single-row
+    /// steps. CUDA (PTX) runs equally fast with either count and keeps the single-row one. Matrices below 1024 rows keep it too
+    /// (fewer workgroups). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c> forces the counts.
+    /// </summary>
+    private long InvariantSplitKMatvecRows(long n, bool dual, long singleRows)
+    {
+        if (DiagnosticSwitches.InvariantSplitKMatvecRows is { } forced)
+        {
+            return dual ? forced[1] : forced[0];
+        }
+
+        if (_opt.Target != ShaderTarget.SpirV || n < 1024)
+        {
+            return singleRows;
+        }
+
+        return dual ? 2 : 8;
+    }
 
     /// <summary>
     /// Makes x readable by the weight kernels: rows of 16-byte aligned f32 with a stride divisible by four, copying to a
