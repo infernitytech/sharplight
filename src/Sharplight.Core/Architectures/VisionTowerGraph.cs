@@ -266,8 +266,8 @@ internal static class VisionTowerGraph
             var gv = b.Reshape(b.Linear(h, w + "attention.v.weight", w + "attention.v.bias"), n, kvHeads, D);
             if (cos is not null)
             {
-                gq = Rotate(b, gq, cos, sinSigned!, D);
-                gk = Rotate(b, gk, cos, sinSigned!, D);
+                gq = Rotate(b, gq, cos, sinSigned!, D, p.RopeLayout);
+                gk = Rotate(b, gk, cos, sinSigned!, D, p.RopeLayout);
             }
 
             var ga = b.Emit1("Attention", mask is not null ? [gq, gk, gv, mask] : [gq, gk, gv], Attributes.From(("scale", scale), ("causal", false)), $"{w}attn");
@@ -302,7 +302,7 @@ internal static class VisionTowerGraph
 
         if (cos is not null)
         {
-            qk = Rotate(b, qk, cos, sinSigned!, D, p.RopeLayout == VisionParameters.SplitRopeLayout);
+            qk = Rotate(b, qk, cos, sinSigned!, D, p.RopeLayout);
         }
 
         var q = b.Slice(qk, 1, 0, heads);
@@ -355,24 +355,29 @@ internal static class VisionTowerGraph
     /// <summary>
     /// Axial 2-D rotary tables for positions (row, col): per axis head_dim/4 frequencies base^(-2j/(head_dim/2)); the angles
     /// [row·f | col·f] are repeated to span the head (rotation pairs (i, i + head_dim/2)). Returns cos and the sign-folded
-    /// sin (negated on the first half) as [N, 1, D], so that rotate(x) = x·cos + swap_halves(x)·sinSigned.
+    /// sin (negated on the first half) as [N, 1, D], so that rotate(x) = x·cos + swap_halves(x)·sinSigned. The interleaved layout (Pixtral)
+    /// rotates adjacent pairs (2i, 2i + 1): pair i &lt; head_dim/4 by row·f_i, pair head_dim/4 + i by col·f_i·base^(-2/head_dim) (the odd
+    /// frequencies of the head), each angle repeated for both elements of its pair and the sine negated on the even elements.
     /// </summary>
     private static (Value Cos, Value SinSigned) RotaryTables(GraphBuilder b, VisionParameters p, Value positions)
     {
         int D = p.HeadDim;
         int F = D / 4;
         bool split = p.RopeLayout == VisionParameters.SplitRopeLayout;
+        bool interleaved = p.RopeLayout == VisionParameters.InterleavedRopeLayout;
         var freqs = new float[F];
+        var oddFreqs = new float[F];
         for (int j = 0; j < F; j++)
         {
             freqs[j] = (float)Math.Pow(p.RopeBase, -2.0 * j / (D / 2));
+            oddFreqs[j] = (float)Math.Pow(p.RopeBase, -(4.0 * j + 2) / D);
         }
 
         var signs = new float[D];
         for (int i = 0; i < D; i++)
         {
-            // Paired: the first half of the head takes the negated sine. Split: the first quarter of each half does.
-            signs[i] = (split ? i % (D / 2) < F : i < D / 2) ? -1f : 1f;
+            // Paired: the first half of the head takes the negated sine. Split: the first quarter of each half does. Interleaved: the even elements.
+            signs[i] = (interleaved ? i % 2 == 0 : split ? i % (D / 2) < F : i < D / 2) ? -1f : 1f;
         }
 
         var cf = b.Constant("rope_freqs", DataType.F32, new Shape(1, F), Bytes(freqs));
@@ -380,21 +385,46 @@ internal static class VisionTowerGraph
 
         var pos = b.Emit1("Cast", [positions], Attributes.From(("type", DataType.F32.Name)));
         var row = b.Mul(b.Slice(pos, 1, 0, 1), cf);
-        var col = b.Mul(b.Slice(pos, 1, 1, 1), cf);
-        // Paired: [row | col | row | col]. Split (Gemma 4, x = column first): [col | col | row | row].
-        Value half = split ? b.Concat(1, col, col) : b.Concat(1, row, col);
-        var angle = b.Reshape(split ? b.Concat(1, half, b.Concat(1, row, row)) : b.Concat(1, half, half), 0, 1, D);
+        Value angle;
+        if (interleaved)
+        {
+            var col = b.Mul(b.Slice(pos, 1, 1, 1), b.Constant("rope_freqs_odd", DataType.F32, new Shape(1, F), Bytes(oddFreqs)));
+            var pairs = b.Reshape(b.Concat(1, row, col), 0, 2 * F, 1);
+            angle = b.Reshape(b.Concat(2, pairs, pairs), 0, 1, D);
+        }
+        else
+        {
+            var col = b.Mul(b.Slice(pos, 1, 1, 1), cf);
+            // Paired: [row | col | row | col]. Split (Gemma 4, x = column first): [col | col | row | row].
+            Value half = split ? b.Concat(1, col, col) : b.Concat(1, row, col);
+            angle = b.Reshape(split ? b.Concat(1, half, b.Concat(1, row, row)) : b.Concat(1, half, half), 0, 1, D);
+        }
+
         var cos = b.Unary("Cos", angle, "rope_cos");
         var sin = b.Mul(b.Unary("Sin", angle), cs, "rope_sin");
         return (cos, sin);
     }
 
-    private static Value Rotate(GraphBuilder b, Value x, Value cos, Value sinSigned, int D, bool split = false)
+    private static Value Rotate(GraphBuilder b, Value x, Value cos, Value sinSigned, int D, string layout = VisionParameters.PairedRopeLayout)
     {
         int q = D / 4;
-        var swapped = split
-            ? b.Concat(2, b.Slice(x, 2, q, q), b.Slice(x, 2, 0, q), b.Slice(x, 2, 3L * q, q), b.Slice(x, 2, 2L * q, q))
-            : b.Concat(2, b.Slice(x, 2, D / 2, D / 2), b.Slice(x, 2, 0, D / 2));
+        Value swapped;
+        if (layout == VisionParameters.InterleavedRopeLayout)
+        {
+            // Adjacent pairs (2i, 2i + 1) swapped: x viewed as [N, heads·D/2, 2].
+            long heads = x.Shape[1].Fixed;
+            var pairs = b.Reshape(x, 0, heads * (D / 2), 2);
+            swapped = b.Reshape(b.Concat(2, b.Slice(pairs, 2, 1, 1), b.Slice(pairs, 2, 0, 1)), 0, heads, D);
+        }
+        else if (layout == VisionParameters.SplitRopeLayout)
+        {
+            swapped = b.Concat(2, b.Slice(x, 2, q, q), b.Slice(x, 2, 0, q), b.Slice(x, 2, 3L * q, q), b.Slice(x, 2, 2L * q, q));
+        }
+        else
+        {
+            swapped = b.Concat(2, b.Slice(x, 2, D / 2, D / 2), b.Slice(x, 2, 0, D / 2));
+        }
+
         return b.Add(b.Mul(x, cos), b.Mul(swapped, sinSigned));
     }
 

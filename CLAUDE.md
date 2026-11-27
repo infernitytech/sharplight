@@ -52,6 +52,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `ForecastBatchAsync` — Chronos-Bolt's graph has a symbolic series axis `S` (old `.slm` files keep the rank-2 graph, one series per pass).
   Chronos-T5 masks missing values (#93) through the encode graph's `key_bias` input (`encoder.key_bias`) and gives the cross-attention only the observed
   encoder rows; the fused `Attention` op's f32 mask combines with `position_bias` / ALiBi on GPU (kernels `main` / `fa`), not with causal or a window.
+  Chronos-T5 sample paths decode batched (#116): `TokenPathBatching` rewrites the stored `decode` graph (KV caches in slot form, cross-attention states
+  shared by up to N series); each path draws from its own seeded generator, so seeded paths don't depend on the pass grouping (`SamplePathsAsync(…, lanesPerPass)`).
 - LLM architecture bring-up: tiny remote-code checkpoints come from `tests/Sharplight.Families.Tests/tools/mk_tiny_remote_code.py`
   (references: `hf_greedy_reference.py`); architectures llama.cpp added after the 8ca5a80 pin go in `LlamaCppAdditionsFamilyCases.cs`
   and docs/model-support.md section 26. A CPU-only build of llama.cpp HEAD (`cmake -B build -DGGML_CUDA=OFF`, target
@@ -59,7 +61,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/scratch/llama.cpp-up` (#22). `llama-completion` refuses GGUFs whose tokenizer adds EOS (ZAYA1: `GGML_ASSERT(!add_eos)`, and a prompt
   ending in an EOG token stops at once); `llama-simple -m X -n N "prompt"` tokenizes like transformers (BOS and EOS added) and is the reference
   there, `--override-kv tokenizer.ggml.add_eos_token=bool:false` makes `llama-completion` usable for chat prompts. ZAYA1 tiny models come from
-  `tools/mk_tiny_zaya1.py` (#82; transformers resets the skip expert's class bias to -1 on load).
+  `tools/mk_tiny_zaya1.py` (#82; transformers resets the skip expert's class bias to -1 on load). Raon-1 mini tiny models come from
+  `tools/mk_tiny_raon1.py` (#84; copies KRAFTON's remote code from `~/models/hf/Raon-1-mini`); llama.cpp b12798 refuses KRAFTON's official
+  Raon-1-mini GGUFs (reasoning-effort steering tensors `ffn_effort_steer` it doesn't know), so compare on a copy without those tensors.
   Architectures without a transformers class (Hy4-flash, #83): write the tiny checkpoint directly with the released tensor names
   (`tools/mk_tiny_hy_v4_flash.py`), convert it with `tools/convert_tiny_gguf.py <llama.cpp HEAD> <dir> <out.gguf>` and take greedy ids /
   logits from `tools/llamacpp_greedy.c` (built against HEAD's `libllama`; usage in the file); fedora-ws has a HEAD build in
@@ -83,6 +87,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `siglip_vl_reference.py` for LFM2-VL needs torchvision in the venv (`uv pip install torchvision` matching the torch build).
   LFM2-VL safetensors (`lfm2_vl`, #110) import into the same canonical tower as the mmproj; a learned position table resampled with
   dense weights (`bilinear_antialias`) must be imported as f32 (the resample is a MatMul with the table as activation; bf16 fails on the CPU).
+  Pixtral / Mistral 3 (`pixtral`, #87): llama.cpp HEAD's mmproj converter drops every `language_model.*` tensor before it can copy the
+  `[IMG_BREAK]` embedding of an HF-format checkpoint (`convert_tiny_mmproj.py` lets it through); the separator after every row but the last is
+  `merger.row_separator.last` false, the rotary layout `interleaved`.
 - Sharplight.Video.Tests (BundledFfmpegTests) fails, by design, without the bundled FFmpeg libraries in
   `native/ffmpeg/out/<rid>/` (gitignored, so needed once per checkout). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`

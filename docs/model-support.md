@@ -494,7 +494,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 | `domynedge` | Domyn Edge 4B (Base, SFT, Teacher-IF / Code / Math / STEM / Agentic) | sandwich norms, unweighted q norm + weighted k norm, rope and a 1025-token window only on the 64-wide-head layers, 256-wide NoPE full layers, 1/sqrt(head size) per layer | **supported** (HF and GGUF, `attention.layer_scales`) | - | domynedge (remote code) | hf/tiny-random-domynedge, gguf/tiny-random-domynedge-hf-f32.gguf, hf/Domyn-Edge-Teacher-IF |
 | `zaya1` | Zyphra ZAYA1-8B | CCA attention (grouped q/k conv with state, delayed value head), MLP router with EDA state and skip expert, residual scales | **missing** (#82) | CCA mixer, router | zaya1 | - |
 | `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real checkpoint is #126) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf |
-| `raon1` | KRAFTON Raon-1-mini / nano | RDA, gated NoPE MLA, manifold hyper-connections, PLE | **missing** (#84) | RDA mixer, Helmert mHC | raon1_mini, raon1_nano (remote code) | - |
+| `raon1` | KRAFTON Raon-1-mini (nano: KRAFTON's fork arch `raon1nano`) | RDA, gated NoPE MLA, manifold hyper-connections, PLE | **supported** for Raon-1-mini (HF and GGUF; nano #123) | nano: PLE, MTP, fused conv | raon1_mini (remote code) | hf/tiny-random-raon1-mini(-steer), gguf/tiny-random-raon1-mini-f32.gguf, gguf/Raon-1-mini(-preview) |
 | `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26) | - (vision tower #129) | inkling2 | hf/tiny-random-inkling2-small |
 | `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85) | - (vision tower #129) | inkling2_loop | hf/tiny-random-inkling2 |
 | `kokoro`, `zonos3`, `tiny-voca` | Kokoro (GGUF), ZONOS3-Mini, tiny-voca | TTS front ends of llama-mtmd | out of scope here (#16; Kokoro runs through `Sharplight.Import.Kokoro`) | - | - | - |
@@ -559,14 +559,14 @@ Recommended order: Wave 1a first (it is also what Qwen3.6-35B-A3B needs), then `
 
 ## 7. Multimodal projectors (mmproj)
 
-llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 13: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86) and `lfm2` (#99, see below). The remaining SigLIP / LLaVA-like towers are #109 (lfm3vl), #100 (internvl) and #101 (minicpmv); bidirectional image attention (Gemma 3) is done (#98); pixtral / llama4 / kimivl #87; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
+llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 14: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99) and `pixtral` (#87, see below). The remaining SigLIP / LLaVA-like towers are #109 (lfm3vl), #100 (internvl) and #101 (minicpmv); bidirectional image attention (Gemma 3) is done (#98); pixtral is done (#87), llama4 is #130, kimivl / kimik25 / kimik31 #131; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
 
 | Family | llama.cpp projector files | Used by | Status |
 |---|---|---|---|
 | Qwen vision | qwen2vl, qwen3vl (DeepStack), qwen3.5 merger (`qwen3vl_merger`) | Qwen2-VL/2.5-VL, Qwen3-VL(-MoE), Qwen3.5/3.6/3.8 | supported: qwen3_5, Qwen3-VL (DeepStack), Qwen2-VL (`qwen2vl_merger`) and Qwen2.5-VL (`qwen2.5vl_merger`, windowed attention) |
 | SigLIP / LLaVA-like | siglip, llava, internvl, minicpmv, mobilenetv5 (Gemma 3n), gemma4v/uv, kimivl, kimik25, lfm3vl, step3vl, magevl, mimovl, youtuvl, ling3vl, exaone4_5, nemotron-v2-vl, granite4-vision | Gemma 3/4, SmolVLM, InternVL, MiniCPM-V, GLM-4.xV, Kimi-VL, LFM2-VL, Step3-VL | missing (ViT tower graph exists in VisionTowerGraph; per-family resamplers/mergers and preprocessing missing; **done**: paddleocr (SigLIP tower + mlp_AR projector), glm4v (patch norm, bicubic position grid, convolution merger, GLM projector), gemma3, idefics3 and lfm2 (the siglip.cpp LFM2 branch) on the shared tower graph) |
-| Pixtral | pixtral | Mistral-3 / Ministral-3 / Pixtral | missing |
-| Llama 4 | llama4 | Llama 4 | missing |
+| Pixtral | pixtral | Mistral-3 / Ministral-3 / Pixtral | supported (#87): Ministral 3 / Mistral Small 3.x with the patch merger; Pixtral-12B (no merger) maps but is not verified |
+| Llama 4 | llama4 | Llama 4 | missing (#130) |
 | OCR / document | deepseekocr(2), paddleocr, dotsocr, dots3note, hunyuanvl, cogvlm | DeepSeek-OCR, PaddleOCR-VL, dots.ocr, HunyuanOCR, CogVLM | missing |
 | Audio encoders | whisper-enc, conformer, voxtral-rt, qwen3a, granite-speech, parakeet, nemotron-transcribe, mimo-audio, lfm3a, gemma4a/ua, muse-spark-audio, nemotron-omni | Ultravox/Voxtral, Qwen3-Omni, Granite-Speech, Gemma 4 audio, ASR | missing (whisper/parakeet ONNX paths exist for ASR separately) |
 | TTS / generation | chatterbox, pockettts, qwen3tts, soprano, drama3, sensenova-u1, yasa2 | speech/image generation | out of scope |
@@ -630,6 +630,25 @@ model's own bounds, 64..256 for the Hub checkpoints), `resample` (3 = bicubic), 
 and Vulkan), `SiglipVlPreprocessTests` `hf:LFM2-VL-450M` (the six preprocessing cases from the safetensors config) and
 `Lfm2VlCheckpointTests` (LFM2-VL-450M bf16 safetensors vs the F16 GGUF + HEAD mmproj on a 1024×640 image, 2 tiles + thumbnail: embeddings 4e-6
 relative RMS, the same 24 greedy tokens, CPU).
+
+**pixtral (#87, 2026-11-27).** Mistral 3 / Ministral 3 / Pixtral (`clip.projector_type` `pixtral`, the `mistral3` or `llama` text model, canonical
+`decoder`): patch convolution without bias, the RMS pre-norm `v.pre_ln` (`vision.patch_norm`), RMS-norm blocks with the gated SiLU MLP, no position
+table and the 2-D rotary embedding in llama.cpp's layout (`rope.layout` `interleaved`: adjacent rotation pairs, the first head_dim/4 pairs by the row
+with base^(-4i/d), the others by the column with the odd frequencies base^(-(4i+2)/d); the converter permutes transformers' q/k rows into it, Mistral's
+native format already has it). With `clip.vision.spatial_merge_size` (Mistral 3) the RMS norm `mm.input_norm` per patch and the m×m merger
+`mm.patch_merger` (torch `unfold` order (channel, row, column), transposed on import; quantized files read their input in that order through
+`WeightInfo.InputOrder`), then `mm.1` → exact GELU → `mm.2`. The `[IMG_BREAK]` embedding `v.token_embd.img_break` (`vision.merger.row_separator`)
+follows every image row but the last (`merger.row_separator.last` false) and `[IMG_END]` closes the image. The embedding width is `mm.2`'s row count
+(Ministral's file stores an unrelated `projection_dim` 9216). Preprocessing follows llama.cpp: the smart resize (bicubic) within 8..1024 merged tokens
+(transformers' processor instead fits the longest edge into 1540 px, up to 3025 tokens) — llama.cpp letterboxes into the rounded size (PAD_CEIL),
+Sharplight resizes directly like transformers, so only images whose sides are already multiples of patch·merge give identical pixels.
+Verified: tiny-random-mistral3-vl vs transformers (`Tiny_vl_gguf_mmproj_image_prompt_matches_transformers`, a 64×48 image: embeddings with the break
+rows 5e-7 relative RMS, logits, greedy and the processor's expanded prompt, CPU and Vulkan) and Ministral-3-3B-Instruct-2512 (Q8_0 + the BF16 mmproj,
+llama.cpp's test image at 644×476): 64 greedy tokens identical to llama-mtmd-cli (HEAD b12798) on the CPU and the GPU (`MinistralVisionTests`). The
+GGUF decoder mapping (`DecoderGgufMapping`, so `mistral3` and every other llama-family file with YaRN) had read `rope.scaling.yarn_log_mul` instead
+of llama.cpp's `rope.scaling.yarn_log_multiplier` and so scaled YaRN's cos/sin by 1 + 0.1·ln(factor) instead of the mscale ratio (1 for Ministral 3);
+fixed with #87. Not done: the Hugging Face import of `Mistral3ForConditionalGeneration` / `LlavaForConditionalGeneration`
+(Pixtral) towers and Pixtral-12B (#132), the `llama4` (#130) and `kimivl` / `kimik25` / `kimik31` (#131) projectors.
 
 mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
 
@@ -799,6 +818,7 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | remote-code generators (kimi_k3, k2_horizon, xing4_0, clef, vllm_decision2, cogvlm, `mk_tiny_remote_code.py` families) | run the model repository's own code: `tools/model-assets/stage_remote.py` downloads code and configs first, `tools/model-assets/run_remote_sandboxed.sh` then runs them in a venv of their own with an empty environment (no tokens) and offline flags |
 | `gguf/tiny-random-*-f32.gguf` of HF checkpoints | `tools/model-assets/convert_all.py` (llama.cpp's converter through `convert_tiny_gguf.py`; `TINY_PRE=falcon` for the Falcon file, `TINY_PRE=auto` for the real tokenizers of glm4v, hunyuan-vl and deepseek-ocr, `TINY_CONVERT_ARGS=--mtp` for the MTP draft file of nemotron-h, `--no-mtp` for its trunk) |
 | tiny Gemma 3 / Idefics3 vision-language (`hf/tiny-random-gemma3-vl`, `hf/tiny-random-idefics3` and their `gguf/` + `gguf/mmproj-*` files, #86) | `mk_tiny_siglip_vl.py <gemma3\|idefics3> <tokenizer dir> <out>` (tokenizer dirs: the json/model/txt files of `unsloth/gemma-3-4b-it` and `HuggingFaceTB/SmolVLM-256M-Instruct`), `siglip_vl_reference.py` and `siglip_vl_preprocess_reference.py` for the references (artifact `models/tiny-siglip-vl-assets-issue-98.tar.gz` holds all of these files, the Gemma 3 reference with `token_type_ids`); GGUF with llama.cpp HEAD: `convert_hf_to_gguf.py --outtype f32` (Gemma 3; Idefics3 on the Llama checkpoint `extract_idefics3_text.py` writes, since the converter only writes Idefics3's mmproj) and `convert_tiny_mmproj.py` for the mmproj |
+| tiny Mistral 3 (`hf/tiny-random-mistral3-vl`, `gguf/tiny-random-mistral3-vl-f32.gguf`, `gguf/mmproj-tiny-random-mistral3-vl-f32.gguf`, #87) | `mk_tiny_mistral3_vl.py <tokenizer dir> <out>` (the json/jinja files of `mistralai/Ministral-3-3B-Instruct-2512`), `siglip_vl_reference.py`; the text GGUF with HEAD's `convert_hf_to_gguf.py --outtype f32`, the mmproj with `convert_tiny_mmproj.py` (which also lets the token embedding through so HEAD writes `v.token_embd.img_break` for an HF-format checkpoint). Real model: `mistralai/Ministral-3-3B-Instruct-2512-GGUF` (Q8_0, BF16 mmproj) in `gguf/Ministral-3-3B-Instruct-2512` with `moon-644x476.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic); all but the Ministral GGUFs are in the artifact `models/tiny-mistral3-vl-assets-issue-87.tar.gz` (extract into `~/models`) |
 | tiny LFM2-VL (`hf/tiny-random-lfm2-vl`, `gguf/tiny-random-lfm2-vl-f32.gguf`, `gguf/mmproj-tiny-random-lfm2-vl-f32.gguf`, #99) and the LFM2-VL-450M preprocessing reference | `mk_tiny_siglip_vl.py lfm2_vl <tokenizer dir> <out>` (the json/jinja files of `LiquidAI/LFM2-VL-450M`), `siglip_vl_reference.py` (needs torchvision); the text GGUF from the Lfm2ForCausalLM checkpoint `extract_idefics3_text.py` writes, the mmproj with `convert_tiny_mmproj.py`. Preprocessing: `siglip_vl_preprocess_reference.py hf/LFM2-VL-450M` (the Hub checkpoint) and `convert_hf_to_gguf.py hf/LFM2-VL-450M --mmproj --outtype f16 --outfile gguf/LFM2-VL-450M/mmproj-LFM2-VL-450M-F16-head.gguf` next to `LiquidAI/LFM2-VL-450M-GGUF`'s files in `gguf/LFM2-VL-450M` |
 | `gguf/tiny-random-*-f32.gguf` of llama.cpp-only families | `mk_tiny_gguf.py <falcon GGUF> <out dir>`; the Falcon GGUF supplies the tokenizer and **must carry the `falcon` pre-tokenizer** (otherwise every prompt tokenizes differently and the llama.cpp ids change) |
 | Inkling-2-Small cuts (`hf/Inkling-2-Small-L12-E16`, `gguf/Inkling-2-Small-GGUF/Inkling-2-Small-Q8_0-L12-E16.gguf`, #85) | `tools/truncate-hf-remote.py` / `tools/truncate-gguf-remote.py` with the arguments in the `LogprobReferenceTests` comments (about 11 and 8 GB); references `tools/inkling2-reference.py` (safetensors) and `tools/inkling2-gguf-to-hf.py` + `tools/hf-logprob-reference.py` (GGUF) |
@@ -3636,7 +3656,7 @@ References for this round come from a CPU build of that HEAD (`cmake -B build -D
 | inkling2 | 5c008e000 (2026-11-15) | supported, verified on a cut of Inkling-2-Small (HF and the unsloth Q8_0 GGUF) | #85 |
 | hy_v4_flash | c94333133 (2026-11-25) | supported (tiny checkpoints; real checkpoint #126) | #83 |
 | zaya1 | 98d67c8d5 (2026-11-18) | supported, verified on ZAYA1-8B | #82 |
-| raon1 | 5a09582d8 (2026-11-25) | missing | #84 |
+| raon1 | 5a09582d8 (2026-11-25) | supported, verified on Raon-1-mini(-preview) (nano: #123) | #84 |
 | kokoro, zonos3, tiny-voca | 307e3f155, 7ae3c6b23, 3574df84b | TTS, speech workstream | #16 |
 | moshi | c622f623f (2026-11-21) | speech-to-speech | #21 |
 
@@ -3714,6 +3734,37 @@ against numpy). The MTP block, the dfly draft layers and the vision tower are no
   llama.cpp's `std::partial_sort` top-k broke those ties in no defined order (0.11 logit gaps with identical ids), hence the 8 heads.
 - Not run: the real checkpoint (about 220B parameters; the smallest community GGUFs are about 85 GB, IQ2) — #126.
 
+**Raon-1 mini** (`raon1`, HF remote code `raon1_mini` / `Raon1MiniForCausalLM`, KRAFTON/Raon-1-mini and -preview: 25 layers, hidden 2560,
+19 Raon delta attention (RDA) and 6 latent attention layers, 128 experts top 6 plus a shared expert, 4 hyper-connection streams). It maps onto
+the canonical `latent_decoder` (`LatentDecoderHfMapping.Raon1`, `LatentDecoderGgufMapping.Raon1`), which had latent attention, the channel-wise
+delta rule (Kimi-Linear's KDA), SiTU, sigmoid-routed MoE and `StreamHyperConnections`. New pieces:
+- RDA on `ChannelDeltaAttention`: the decay `lower_bound·sigmoid(exp(A_log)·(f_b(f_a(x)) + dt_bias))` (`linear_attention.decay_bound`, −5) and a
+  write gate (`linear_attention.write.weight`, HF `rda_w_proj`, GGUF `ssm_rda`) that scales the values by
+  `σ(β + δ) / σ(β) = exp(softplus(−β) − softplus(−β − δ))`; separate q/k/v convolutions and the full-rank output gate already existed.
+- NoPE gated latent attention: `rope.style none` (the 64 "rope" channels stay unrotated, scale 1/sqrt(192)) with the sigmoid output gate.
+- Raon_mHC: `hyper_connections.chart_mixing` builds the stream mixing from a Helmert chart instead of Sinkhorn: E = Q Z Qᵀ from the (N−1)²
+  logits, ρ = max(0, max(−E/B)) with B = (I + 11ᵀ/N)/2, H = I + σ(η)(B + E/(1+ρ) − I), applied transposed; the HF importer packs the ten
+  parameters of each site into llama.cpp's `hc_*_{fn,base,scale}` layout. The streams are averaged before the output norm.
+- Reasoning-effort steering (official Raon-1-mini, not the preview): per-layer vectors added to the MoE output times the default effort's
+  factor (`mlp.steering`, `mlp.steering_scale`; HF `reasoning_effort_steering`, GGUF `ffn_effort_steer` and `raon1.reasoning_effort.*`;
+  "high", 0.05). Per-request efforts are #124. llama.cpp b12798 does not know these tensors and refuses KRAFTON's official GGUFs
+  ("wrong number of tensors"); comparisons ran on a copy without them.
+- Pre-tokenizer `raon` (tokenizer.json's split regex with CJK runs, NFC normalization first, llama.cpp `LLAMA_VOCAB_PRE_TYPE_RAON`).
+- MXFP8 routed experts of the HF checkpoint go through `HfFp8Weights` (not run on the real safetensors this round).
+
+- Tiny checkpoints (`tools/mk_tiny_raon1.py`, 6 layers, MLA layers 3 and 6, 8 experts top 2, every mHC parameter, norm and gate drawn away
+  from its default; smallest greedy margin 0.034, steering variant `TINY_SEED=1 TINY_STEERING=1` 0.136): 24 greedy ids and prompt logits
+  identical to the remote code (transformers 5.24) on CPU, Vulkan and CUDA, HF, the converted f32 GGUF and the HF steering variant;
+  llama.cpp b12798 gives the same text from the GGUF. Batched decoding equals single-sequence decoding, rolled-back and snapshotted states
+  equal plain decoding (`HubSweepFamilyServingTests`, `RecurrentRollbackTests`, `StepStateSnapshotTests`).
+- KRAFTON/Raon-1-mini-preview-gguf Q4_K_M (chat prompt "Explain in a short paragraph why the sky is blue.", `<think></think>` = thinking off,
+  greedy): llama.cpp b12798 (CPU) answers in 87 tokens; Vulkan and CUDA are identical to it for about 70 tokens. The CPU leaves at token 16
+  (" and blue" over " and shorter" by 0.012): the 8-bit integer-dot matvec moves this model's logits by 0.2–0.3; with
+  `--disable-features int_dot` the CPU takes " and shorter" like the GPU and llama.cpp (#125).
+- KRAFTON/Raon-1-mini-gguf Q4_K_M (84afe5c): without the steering tensors Vulkan matches llama.cpp for about 60 tokens; CUDA and the CPU
+  (int_dot off) take another near-tied branch (" shorter, blue wavelengths" for " shorter wavelengths of sunlight"), the same text the
+  steered file gives on every provider. Decoding runs at 165–230 tokens/s on the RTX PRO 6000 (Vulkan / CUDA).
+
 **Inkling-2-Small** (`inkling2`, thinkingmachines/Inkling-2-Small, #85; transformers 5.24 `Inkling2ForConditionalGeneration`): 48 layers
 (hidden 4608, 48 query and 8 key/value heads of 128, a full-attention layer every sixth), 384 experts of 2304 (top 8), the Inkling 2 Mini
 blocks of section 25 without the loop. The HF side is `Inkling2HfMapping` with the model types `inkling2` / `inkling2_text` (the adapter runs
@@ -3746,7 +3797,7 @@ transposed relative bias, the de-interleaved gate/up rows, NVFP4 codes times `.s
   is another 0.3 off on one of the five tokens.
 - Not run: the whole model (390 GB safetensors, 170-530 GB GGUFs) and the vision tower (`inkling2v`, #129).
 
-Not done this round: the architectures of the table above other than Domyn Edge, ZAYA1, Hunyuan v4 Flash and Inkling-2-Small (issues listed), the `domyn-small` pre-tokenizer (escaped
+Not done this round: the architectures of the table above other than Domyn Edge, ZAYA1, Hunyuan v4 Flash, Raon-1 mini and Inkling-2-Small (issues listed), the `domyn-small` pre-tokenizer (escaped
 whitespace, llama.cpp `LLAMA_VOCAB_PRE_TYPE_DOMYN_SMALL`; no Domyn Small checkpoint was run) and the mmproj projectors of section 7 (#86, #87).
 
 
@@ -3943,5 +3994,28 @@ contexts per pass and splits larger batches; a long horizon batches all series' 
 one context per pass (detected from the input rank). Tests: the reference cases batched vs one by one (within 1e-5 of the range) and vs the reference;
 70 affine copies of a series (more than one pass) give the affine forecasts; the endpoint over fakes and over chronos-bolt-tiny hosted like `sharplight serve`.
 
-Not done (follow-ups): batched sample paths of the Chronos token client (one decoder sequence per path today), batching for TimesFM / Moirai / Chronos-2,
-the endpoint in the enterprise server.
+Not done (follow-ups): batching for TimesFM / Moirai / Chronos-2, the endpoint in the enterprise server. Batched Chronos (T5 token) sample paths: section 32.
+
+## 32. Time series: batched Chronos (T5 token) sample paths (2026-11-27, issue #116)
+
+`TokenForecasterClient` used to decode one sample path at a time (20 paths × 64 steps = 1280 decoder passes per forecast block). It now compiles the stored
+`decode` graph rewritten by `TokenPathBatching` (so `.slm` packages of any age get it): the self-attention KV caches take the multi-sequence slot form
+(`CacheWrite` with the `SequenceRows` table, `CachedAttention` with the rows and `SequenceRuns` tables, attribute `slots`), while the cross-attention states,
+which `MultiSequence` cannot rewrite (a plain `Attention` reads them), stay shared and grow to N contexts × `encoder.rows`. One pass draws the next token of
+up to 64 paths (lanes, one KV slot each), of up to 8 series of a `ForecastBatchAsync` call: the first pass of a group writes the encoder rows of its series
+back to back, and each lane's `source_spans` row selects its own series' rows. Lanes and contexts are sized so that each adds at most 256 MiB of state
+(at least the default sample count of lanes): chronos-t5-small gets 64 lanes and 8 contexts; larger models get fewer.
+
+Seeded sampling: every series draws from `new Random(seed)` as a single `ForecastAsync` does, hands each path of a 64-step block its own generator
+(`new Random(series.Next())`, in path order), and the path draws only from that, in parallel with the other lanes. A seed therefore gives the same paths
+however the lanes are grouped into passes (lane cap, other series in the batch), up to float differences in the batched logits (none seen on the CPU),
+but not the draws of the one-path client before #116.
+
+Tests (`ChronosTests`): the greedy parity cases now run through the batched decoder (one lane); every reference case batched with the others
+(`ForecastBatchAsync`, 3 greedy paths each) matches the reference (CPU, GPU); 256 batched paths against 256 drawn one path per pass (other seeds): the
+largest two-sample Kolmogorov-Smirnov statistic over 12 steps is 0.094 (critical value at 1e-4: 0.2; the same statistic separates temperature 0.15 at 0.28);
+a seed gives 100 % equal paths in 1-, 7- and 64-lane passes and inside a two-series batch (a 70-step horizon, so two blocks).
+
+Speed (`Batched_sampling_speed`, explicit; chronos-t5-small, default 20 paths × 64 steps, best of 3, Ryzen 9 9950X CPU): one path per pass 2449 ms,
+batched 239 ms (10.3x). 8 series: 1849 ms one forecast after another, 1384 ms in one `ForecastBatchAsync` call (1.3x; at 64 lanes per pass the CPU
+matmuls are already compute bound). Not measured on a discrete GPU (#122).

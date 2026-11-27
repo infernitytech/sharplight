@@ -9148,31 +9148,89 @@
       ]
     },
     {
-      "id": "ministral-3-3b-gemma-3-4b-lfm2-vl-450m",
-      "name": "Ministral 3 3B",
+      "id": "ministral-3-3b-instruct",
+      "name": "Ministral 3 3B Instruct",
       "kind": "text-generation",
-      "family": "",
+      "family": "Mistral",
+      "architecture": "mistral3",
       "level": "verified",
       "license": "apache-2.0",
       "gated": false,
-      "tags": [],
-      "variants": [],
-      "companions": [],
+      "publisher": {
+        "name": "Mistral AI",
+        "countryOfOrigin": "FR",
+        "url": "https://mistral.ai"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": true,
+          "memoryBytes": 5570415728,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
+          "revision": "eb599d408350ea2bb60452cb86be7c7b2fc28227",
+          "include": [
+            "Ministral-3-3B-Instruct-2512-Q8_0.gguf"
+          ],
+          "primary": "Ministral-3-3B-Instruct-2512-Q8_0.gguf",
+          "files": [
+            {
+              "path": "Ministral-3-3B-Instruct-2512-Q8_0.gguf",
+              "size": 3652204704,
+              "sha256": "8c2b72eb5861304fcfd5e82f1eddd6efa4115737f4239fd216a028a8852413ef"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (BF16)",
+          "repository": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
+          "revision": "eb599d408350ea2bb60452cb86be7c7b2fc28227",
+          "include": [
+            "Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf"
+          ],
+          "primary": "Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf",
+          "files": [
+            {
+              "path": "Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf",
+              "size": 841501856,
+              "sha256": "70ca26e41ecea9da997e2887462ad68b848fbf64da011ff4107bbe7353519ee0"
+            }
+          ]
+        }
+      ],
       "verification": {
-        "summary": "text vs llama.cpp (see 1.1); projector files load",
+        "reference": "llama.cpp, transformers",
+        "summary": "64 greedy tokens of an image description identical to llama-mtmd-cli (b12798; Q8_0 \u002B BF16 mmproj, CPU and GPU); tiny Mistral 3 tower, [IMG_BREAK] layout, logits and greedy vs transformers",
         "providers": [
           "CPU",
           "Vulkan"
         ],
-        "date": "2026-11-14",
+        "date": "2026-11-27",
         "tests": []
       },
+      "notes": "pixtral mmproj: RMS-norm ViT with interleaved 2-D rotary embedding, 2\u00D72 patch merger, GELU projector, an [IMG_BREAK] row after every image row but the last and [IMG_END]; images are resized within 8..1024 image tokens as llama.cpp does (transformers\u0027 processor: longest edge 1540)",
       "doc": [
         {
           "section": "1.3",
           "cells": {
-            "repositories": "mistralai",
-            "formats": "GGUF \u002B mmproj"
+            "repositories": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
+            "formats": "GGUF Q8_0 \u002B mmproj (BF16)",
+            "verification": "64 greedy tokens identical to llama-mtmd-cli (CPU and GPU); tower, [IMG_BREAK] layout and greedy vs transformers on a tiny Mistral 3",
+            "notes": "Pixtral-12B and the safetensors tower are #132"
           }
         }
       ]
@@ -33766,6 +33824,75 @@
           "cells": {
             "repositories": "Zyphra/ZAYA1-8B",
             "formats": "safetensors (bf16), GGUF (llama.cpp zaya1 conversions)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "raon-1-mini",
+      "name": "Raon-1 mini",
+      "kind": "text-generation",
+      "family": "Raon-1",
+      "architecture": "raon1",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "KRAFTON",
+        "countryOfOrigin": "KR",
+        "url": "https://www.krafton.com"
+      },
+      "tags": [
+        "moe",
+        "reasoning"
+      ],
+      "variants": [
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": true,
+          "memoryBytes": 23042111808,
+          "companions": [],
+          "repository": "KRAFTON/Raon-1-mini-gguf",
+          "revision": "84afe5c89be174639c1855aa0c7528ed34ec3d63",
+          "tag": "Q4_K_M",
+          "include": [],
+          "primary": "raon-1-mini-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "raon-1-mini-Q4_K_M.gguf",
+              "size": 19686485760,
+              "sha256": "38e9910ce20dc2a48b88f017b2348d76a093775550f267ef60f12a8e56e704c8"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "llama.cpp b12798 (9fa7a33) and the KRAFTON remote code (transformers 5.24)",
+        "summary": "Q4_K_M chat answer (thinking off, greedy) of Raon-1-mini-preview identical to llama.cpp b12798 for about 70 tokens on Vulkan and CUDA; Raon-1-mini without its steering vectors identical to llama.cpp for about 60 tokens on Vulkan; tiny checkpoints (HF, GGUF, steering) identical to the remote code on CPU, Vulkan and CUDA",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Families.Tests.FamilyGenerationTests",
+          "Sharplight.Families.Tests.HubSweepFamilyServingTests",
+          "Sharplight.Families.Tests.RecurrentRollbackTests",
+          "Sharplight.Families.Tests.StepStateSnapshotTests"
+        ]
+      },
+      "notes": "the reasoning-effort steering vectors are applied with the default effort (high); llama.cpp b12798 does not load KRAFTON\u0027s official GGUFs because of those tensors",
+      "doc": [
+        {
+          "section": "1.1",
+          "cells": {
+            "repositories": "KRAFTON/Raon-1-mini-gguf, KRAFTON/Raon-1-mini-preview-gguf",
+            "formats": "GGUF Q4_K_M"
           }
         }
       ]

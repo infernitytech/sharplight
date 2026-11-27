@@ -15,7 +15,8 @@ namespace Sharplight.Import.Gguf;
 /// the MistralLarge4 part), <c>dots3note</c> sliding-window layers of a second geometry (see the Dots3Note part), <c>xing4_0</c> (Xing4.0) its
 /// variant of the hyper-connections (see the Xing40 part), <c>kimi-k3</c> / <c>kimi-k31</c> attention residuals, situ and latent MoE on
 /// Kimi-Linear (see the KimiK3 part), <c>hy_v4_flash</c> (Hy4-flash: hyper-connections, sliding and pooled-indexer layers, sandwich norms,
-/// latent MoE and Engram; see the HyV4Flash part).
+/// latent MoE and Engram; see the HyV4Flash part), <c>raon1</c> (Raon-1 mini: RDA, NoPE gated latent attention and Raon_mHC, see the Raon1
+/// part).
 /// </summary>
 internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMapping, IGgufSplitMapping
 {
@@ -28,7 +29,7 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
     private const int GatingSigmoid = 2;
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> GgufArchitectures { get; } = ["deepseek2", "minicpm3", "mistral4", "plm", "kimi-linear", "bailingmoe3", "deepseek32", "glm-dsa", "glm5-next", "mistral-large4", "dots3note", "xing4_0", "kimi-k3", "kimi-k31", "hy_v4_flash"];
+    public IReadOnlyList<string> GgufArchitectures { get; } = ["deepseek2", "minicpm3", "mistral4", "plm", "kimi-linear", "bailingmoe3", "deepseek32", "glm-dsa", "glm5-next", "mistral-large4", "dots3note", "xing4_0", "kimi-k3", "kimi-k31", "hy_v4_flash", "raon1"];
 
     /// <inheritdoc/>
     public string Architecture => "latent_decoder";
@@ -110,6 +111,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
         if (IsKimiK3(g))
         {
             AddKimiK3HyperParameters(md, a, g);
+        }
+
+        if (IsRaon1(g))
+        {
+            AddRaon1HyperParameters(md, a, g);
         }
 
         if (IsMistralLarge4(g))
@@ -276,7 +282,7 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
             return $"layers.{layer}.{delta}";
         }
 
-        if ((IsGlm5Next(g) || IsXing40(g) || IsHyV4Flash(g)) && s_hyperConnections.TryGetValue(suffix, out var hyperConnection))
+        if ((IsGlm5Next(g) || IsXing40(g) || IsHyV4Flash(g) || IsRaon1(g)) && s_hyperConnections.TryGetValue(suffix, out var hyperConnection))
         {
             return $"layers.{layer}.{hyperConnection}";
         }
@@ -294,6 +300,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
         if (IsKimiK3(g) && s_kimiK3.TryGetValue(suffix, out var kimi))
         {
             return $"layers.{layer}.{kimi}";
+        }
+
+        if (IsRaon1(g) && s_raon1.TryGetValue(suffix, out var raon))
+        {
+            return $"layers.{layer}.{raon}";
         }
 
         if (IsMistralLarge4(g) && s_mistralLarge4.TryGetValue(suffix, out var mistral))
@@ -320,6 +331,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
         if (weight.Name == "rope.freq_factors" && g.Raw("rope.scaling.type") is "yarn")
         {
             return YarnLearnedFactors(weight, g);
+        }
+
+        if (IsRaon1(g) && Raon1Vector(weight) is { } steering)
+        {
+            return steering;
         }
 
         return IsDeltaHybrid(g) ? DeltaVector(weight, g) ?? weight : weight;

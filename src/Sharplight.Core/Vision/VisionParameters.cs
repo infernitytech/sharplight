@@ -33,7 +33,8 @@ namespace Sharplight.Vision;
 /// <item><c>out_hidden_size</c> (width of the produced embeddings = hidden size of the language model),
 /// <c>merger.activation</c> (<c>gelu</c> | <c>gelu_tanh</c> | <c>silu</c>), <c>merger.norm_eps</c> (epsilon of the merger norms; default
 /// <c>norm_eps</c>), <c>merger.norm.type</c> (kind of the merger norms; default <c>norm.type</c>);</item>
-/// <item><c>merger.row_separator</c> (bool: a learned row is appended after every row of merged tokens, HunyuanVL's newline column) and
+/// <item><c>merger.row_separator</c> (bool: a learned row is appended after every row of merged tokens, HunyuanVL's newline column;
+/// <c>merger.row_separator.last</c> false: after every row but the last, Pixtral's <c>[IMG_BREAK]</c>) and
 /// <c>merger.boundary</c> (bool: learned begin and end rows frame the image); the image then occupies
 /// <see cref="OutputTokenCount"/> rows of the language model, in the order begin, each grid row followed by its separator, end;</item>
 /// <item><c>image_positions</c>: the language model's M-RoPE positions of an image's rows. <c>mrope</c> (the default, Qwen-VL): row r, column c
@@ -50,7 +51,9 @@ namespace Sharplight.Vision;
 /// state after its k-th layer;</item>
 /// <item>Gemma 4 towers: <c>position_embedding.axial</c> (bool: <c>vision.position_embedding.weight</c> is [2·count, hidden], the x table (columns)
 /// followed by the y table (rows), summed per patch; <c>position_embedding_count</c> is the rows of one table), <c>rope.layout</c> (<c>paired</c>, the
-/// default, or <c>split</c>: the first half of every head rotates by the column, the second by the row, each half in rotate-half order),
+/// default, or <c>split</c>: the first half of every head rotates by the column, the second by the row, each half in rotate-half order;
+/// <c>interleaved</c>, Pixtral as llama.cpp stores it: rotation pairs (2i, 2i + 1), the first head_dim/4 pairs by the row with the frequencies
+/// base^(-4i/head_dim), the others by the column with base^(-(4i + 2)/head_dim)),
 /// <c>attention.scale</c> (0, the default, = 1/√head_dim), <c>attention.qk_norm</c> (bool: RMS norms of every head's query and key,
 /// <c>attention.q_norm.weight</c> / <c>attention.k_norm.weight</c> [head_dim]), <c>attention.v_norm</c> (bool: an RMS norm without weight on the values),
 /// <c>norm.placement</c> <c>sandwich</c> (x + post_norm(attn(input_norm(x))), x + post_norm(mlp(pre_norm(x))): <c>input_norm</c>, <c>attention.post_norm</c>,
@@ -142,6 +145,8 @@ public sealed record VisionParameters
     public const string PairedRopeLayout = "paired";
     /// <summary>One half of the head per axis, each rotated on its own (Gemma 4), see <see cref="RopeLayout"/>.</summary>
     public const string SplitRopeLayout = "split";
+    /// <summary>Rotation pairs (2i, 2i + 1), rows on the first half of the pairs, columns on the second (Pixtral), see <see cref="RopeLayout"/>.</summary>
+    public const string InterleavedRopeLayout = "interleaved";
     /// <summary>The aspect-preserving resize within <c>min_pixels</c> / <c>max_pixels</c>, the default <see cref="ResizeMode"/>.</summary>
     public const string SmartResize = "smart";
     /// <summary>The largest image within <c>max_pixels</c> (Gemma 4), see <see cref="ResizeMode"/>.</summary>
@@ -217,7 +222,10 @@ public sealed record VisionParameters
     public string PositionInterpolation { get; init; } = "bilinear";
     /// <summary>Base of the axial 2-D rotary position embedding, or 0 for none.</summary>
     public float RopeBase { get; init; }
-    /// <summary>Rotary layout: <see cref="PairedRopeLayout"/> (rotation pairs (i, i + head_dim/2)) or <see cref="SplitRopeLayout"/> (Gemma 4: one half per axis).</summary>
+    /// <summary>
+    /// Rotary layout: <see cref="PairedRopeLayout"/> (rotation pairs (i, i + head_dim/2)), <see cref="SplitRopeLayout"/> (Gemma 4: one half per axis) or
+    /// <see cref="InterleavedRopeLayout"/> (Pixtral: adjacent pairs, the even frequencies on the rows, the odd ones on the columns).
+    /// </summary>
     public string RopeLayout { get; init; } = PairedRopeLayout;
     /// <summary>Whether the position embedding is two tables (x then y) summed per patch instead of a resampled grid (Gemma 4).</summary>
     public bool AxialPositionEmbedding { get; init; }
@@ -269,6 +277,8 @@ public sealed record VisionParameters
     public string? MergerNormType { get; init; }
     /// <summary>Whether a learned row follows every row of merged tokens in the output (HunyuanVL).</summary>
     public bool RowSeparator { get; init; }
+    /// <summary>With <see cref="RowSeparator"/>: whether the last row of merged tokens is followed by the separator too (false: Pixtral's <c>[IMG_BREAK]</c>).</summary>
+    public bool RowSeparatorAfterLast { get; init; } = true;
     /// <summary>Whether learned begin and end rows frame the image's output (HunyuanVL).</summary>
     public bool ImageBoundary { get; init; }
     /// <summary>
@@ -314,7 +324,7 @@ public sealed record VisionParameters
     /// <param name="mergedHeight">Rows of merged tokens.</param>
     /// <param name="mergedWidth">Columns of merged tokens.</param>
     public int OutputTokenCount(int mergedHeight, int mergedWidth)
-        => mergedHeight * (mergedWidth + (RowSeparator ? 1 : 0)) + (ImageBoundary ? 2 : 0);
+        => mergedHeight * (mergedWidth + (RowSeparator ? 1 : 0)) - (RowSeparator && !RowSeparatorAfterLast ? 1 : 0) + (ImageBoundary ? 2 : 0);
 
     /// <summary>
     /// Taps per patch of the position-embedding resampling (<see cref="PositionInterpolation"/>): 4 or 16; 2 for axial tables; the grid size for
@@ -408,6 +418,7 @@ public sealed record VisionParameters
             MergerNormEps = md.ContainsKey(prefix + "merger.norm_eps") ? Get("merger.norm_eps", 0f) : null,
             MergerNormType = md.ContainsKey(prefix + "merger.norm.type") ? Get("merger.norm.type", "layer") : null,
             RowSeparator = Get("merger.row_separator", false),
+            RowSeparatorAfterLast = Get("merger.row_separator.last", true),
             ImageBoundary = Get("merger.boundary", false),
             ImagePositions = Get("image_positions", MropeImagePositions),
             MediaWeightRows = Get("media_weight_rows", AllMediaWeightRows),
@@ -564,6 +575,10 @@ public sealed record VisionParameters
         if (RowSeparator)
         {
             Set("merger.row_separator", true);
+            if (!RowSeparatorAfterLast)
+            {
+                Set("merger.row_separator.last", false);
+            }
         }
 
         if (ImageBoundary)
@@ -658,9 +673,9 @@ public sealed record VisionParameters
             throw new InvalidDataException($"vision: norm.placement '{NormPlacement}' is not supported (pre, post, sandwich) or image_size {ImageSize} is negative.");
         }
 
-        if (RopeLayout is not (PairedRopeLayout or SplitRopeLayout) || ResizeMode is not (SmartResize or FitBudgetResize))
+        if (RopeLayout is not (PairedRopeLayout or SplitRopeLayout or InterleavedRopeLayout) || ResizeMode is not (SmartResize or FitBudgetResize))
         {
-            throw new InvalidDataException($"vision: rope.layout '{RopeLayout}' (paired, split) or resize.mode '{ResizeMode}' (smart, fit_budget) is not supported.");
+            throw new InvalidDataException($"vision: rope.layout '{RopeLayout}' (paired, split, interleaved) or resize.mode '{ResizeMode}' (smart, fit_budget) is not supported.");
         }
 
         if (ClassToken && (!HasLayout || WindowSize > 0 || RopeBase > 0))

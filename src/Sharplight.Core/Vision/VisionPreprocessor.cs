@@ -466,7 +466,8 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
 
     /// <summary>
     /// The output rows of a tower with row separators or boundary rows (else empty), as rows of the table
-    /// [merged rows | class row | separator | begin | end]: begin, each row of merged tokens followed by the separator, end (the class row is not output).
+    /// [merged rows | class row | separator | begin | end]: begin, each row of merged tokens followed by the separator (not the last one without
+    /// <see cref="VisionParameters.RowSeparatorAfterLast"/>), end (the class row is not output).
     /// </summary>
     private int[] OutputLayout(int mh, int mw)
     {
@@ -491,7 +492,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
                 layout.Add(r * mw + c);
             }
 
-            if (p.RowSeparator)
+            if (p.RowSeparator && (p.RowSeparatorAfterLast || r < mh - 1))
             {
                 layout.Add(separator);
             }

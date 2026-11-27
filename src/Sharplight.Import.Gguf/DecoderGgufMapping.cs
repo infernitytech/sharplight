@@ -379,7 +379,7 @@ internal sealed partial class DecoderGgufMapping : IGgufArchitectureMapping, IGg
     private static RopeScaling.Result YarnOf(GgufMetadataView g)
     {
         float factor = g.Float("rope.scaling.factor");
-        float logMul = g.Float("rope.scaling.yarn_log_mul", 0f);
+        float logMul = g.Float("rope.scaling.yarn_log_multiplier", 0f);
         float? attentionFactor = logMul != 0f ? YarnMscale(factor, 1f) / YarnMscale(factor, logMul) : null;
         return RopeScaling.Yarn(
             RopeDimension(g),
