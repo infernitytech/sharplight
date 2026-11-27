@@ -92,6 +92,19 @@ namespace Sharplight.Vision;
 /// later grid when the image covers more than half of its area), the image resized to it and cut into tiles of <c>tile_size</c>, then, when there is
 /// more than one tile, the whole image resized to one tile as thumbnail; every view has its own class row (<c>class_token</c>). Prompt:
 /// <c>image_begin_token</c>, all rows, <c>image_end_token</c>;</item>
+/// <item>MiniCPM-V 4.6 towers (<c>tile.layout</c> <c>minicpmv</c>, MiniCPMV4_6ImageProcessor's llava-uhd slicing): an image larger than <c>tile_size</c>² pixels
+/// (the processor's scale_resolution) gets the slice grid of <c>tile.max_tiles</c> (max_slice_nums) slices at most whose log aspect ratio is closest
+/// to the image's (among ⌈area / tile_size²⌉ − 1, + 0 and + 1 slices); the overview is the image resized to about tile_size² pixels (enlarged
+/// only when there is no grid), the slices are cut from the image resized to the grid (each slice about tile_size² pixels), every side rounded
+/// to a multiple of patch_size·spatial_merge_size. The views are the overview first, then the slices in raster order, each one attention window;
+/// <c>position_embedding.interpolation</c> <c>bucket</c> (NaViT: patch (r, c) of an h × w view reads grid entry (⌊g·r/h⌋, ⌊g·c/w⌋), one tap).
+/// <c>vit_merger.layer</c> (default −1, none): after that trunk layer a window-attention merger (<c>vision.vit_merger.*</c>: LayerNorm
+/// <c>input_norm</c>, attention <c>attention.{q,k,v,o}</c> within every 2×2 window of patches plus the residual, then the 2×2 windows merged: the
+/// mean of the four rows plus <c>down</c>(GELU-tanh(<c>up</c>(LayerNorm <c>merged_norm</c>(concatenated rows))))) halves both sides of the grid; the
+/// later layers run on the merged rows (symbol <see cref="VitMergedSymbol"/>) and the final merger merges the remaining (m/2)×(m/2) windows
+/// (<c>spatial_merge_size</c> m counts both merges). Prompt: <c>&lt;image_id&gt;i&lt;/image_id&gt;</c> (the image's ordinal in the prompt),
+/// <c>image_begin_token</c>, the overview's rows, <c>image_end_token</c>, then per slice <c>&lt;slice&gt;</c> its rows <c>&lt;/slice&gt;</c> with a
+/// newline between slice rows; every row takes the next position like text;</item>
 /// <item>preprocessing: <c>image_mean</c>, <c>image_std</c> (float[in_channels]), <c>min_pixels</c>, <c>max_pixels</c>
 /// (long; 0 = unlimited; bounds of the resized image area).</item>
 /// </list>
@@ -124,6 +137,9 @@ namespace Sharplight.Vision;
 /// [R, width]. A tiled tower with a class token (InternVL) runs its trunk on S = N + views rows: <see cref="TrunkOrderInput"/> i32 [S] (symbol
 /// <see cref="TrunkSymbol"/>) gives each trunk row's row in [patches (N) | class row], <see cref="PatchRowsInput"/> i32 [N] each patch's trunk row (the
 /// class rows are dropped before the merger), and <see cref="WindowSpansInput"/> is then [S, 2] in trunk rows (each view with its class row first).
+/// A tower with a ViT merger (<c>vit_merger.layer</c>) also takes <see cref="VitMergerSpansInput"/> i32 [N, 2] (the 2×2 window of each patch; patches
+/// are then ordered by merge window, inside it by 2×2 window, inside that in raster order) and <see cref="MergedSpansInput"/> i32 [P, 2] (each merged
+/// row's view, symbol <see cref="VitMergedSymbol"/> P = N / 4).
 /// Inputs are produced by <see cref="VisionPreprocessor"/>.</para>
 /// </remarks>
 public sealed record VisionParameters
@@ -147,6 +163,10 @@ public sealed record VisionParameters
     public const string TrunkOrderInput = "trunk_order";
     /// <summary>Name of the patch-rows input of a tiled tower with a class token, i32 [N]: per patch, its trunk row.</summary>
     public const string PatchRowsInput = "patch_rows";
+    /// <summary>Name of the ViT merger's window-spans input, i32 [N, 2]: first patch and patch count (4) of each patch's 2×2 window.</summary>
+    public const string VitMergerSpansInput = "vit_merger_spans";
+    /// <summary>Name of the attention-spans input of the layers after the ViT merger, i32 [P, 2]: first merged row and row count of each row's view.</summary>
+    public const string MergedSpansInput = "merged_window_spans";
     /// <summary>Name of the output of the vision-encode graph, f32 [M, <see cref="EmbeddingWidth"/>].</summary>
     public const string EmbeddingsOutput = "embeddings";
     /// <summary>The image placeholder of the Qwen-VL chat templates, the default <see cref="ImageToken"/>.</summary>
@@ -155,6 +175,8 @@ public sealed record VisionParameters
     public const string PatchSymbol = "N";
     /// <summary>Symbol of the merged token count M (N divided by <see cref="MergeUnit"/>).</summary>
     public const string MergedSymbol = "M";
+    /// <summary>Symbol of the row count P = N / 4 after the ViT merger (<see cref="VitMergerLayer"/>).</summary>
+    public const string VitMergedSymbol = "P";
     /// <summary>Symbol of the output row count R of a tower with a <see cref="LayoutInput"/>.</summary>
     public const string OutputSymbol = "R";
     /// <summary>Symbol of the trunk row count S (patches plus one class row per view) of a tiled tower with a class token.</summary>
@@ -189,6 +211,10 @@ public sealed record VisionParameters
     public const string PillowResizePassOrder = "pillow";
     /// <summary>The InternVL dynamic tiling (tiles, then the thumbnail) and its framed prompt, see <see cref="TileLayout"/>.</summary>
     public const string InternVlTileLayout = "internvl";
+    /// <summary>MiniCPM-V's llava-uhd slicing (the overview, then the slices) and its prompt, see <see cref="TileLayout"/>.</summary>
+    public const string MiniCpmVTileLayout = "minicpmv";
+    /// <summary>NaViT's nearest bucket of the learned position grid (one tap per patch), see <see cref="PositionInterpolation"/>.</summary>
+    public const string BucketInterpolation = "bucket";
     /// <summary>
     /// PyTorch's <c>interpolate(mode="bilinear", align_corners=False, antialias=True)</c> of the learned grid to the patch grid (SigLIP 2 NaFlex), see
     /// <see cref="PositionInterpolation"/>: every patch has a dense row of weights over the whole grid.
@@ -241,7 +267,8 @@ public sealed record VisionParameters
     /// How the learned position grid is resampled to the image grid: "bilinear" (align_corners, 4 taps per patch), "bilinear_half_pixel"
     /// (PyTorch's bilinear resize to the patch grid with align_corners off, 4 taps per patch; HunyuanVL), "bicubic" (PyTorch
     /// grid_sample at the patch centres, align_corners off, border padding, A = −0.75; 16 taps per patch; GLM-4V) or
-    /// <see cref="AntialiasedBilinearInterpolation"/> (the antialiased bilinear resize, as dense weights over the grid; LFM2-VL).
+    /// <see cref="AntialiasedBilinearInterpolation"/> (the antialiased bilinear resize, as dense weights over the grid; LFM2-VL) or
+    /// <see cref="BucketInterpolation"/> (NaViT's nearest bucket, MiniCPM-V).
     /// </summary>
     public string PositionInterpolation { get; init; } = "bilinear";
     /// <summary>Base of the axial 2-D rotary position embedding, or 0 for none.</summary>
@@ -272,15 +299,15 @@ public sealed record VisionParameters
     /// <summary>With <see cref="TileSize"/>: the longer side of the image before it is fitted to whole tiles.</summary>
     public int LongestEdge { get; init; }
     /// <summary>
-    /// Tiling and prompt layout of a tiled image: <see cref="Idefics3TileLayout"/>, <see cref="Lfm2TileLayout"/> or <see cref="InternVlTileLayout"/>, or
-    /// empty without tiling.
+    /// Tiling and prompt layout of a tiled image: <see cref="Idefics3TileLayout"/>, <see cref="Lfm2TileLayout"/>, <see cref="InternVlTileLayout"/> or
+    /// <see cref="MiniCpmVTileLayout"/>, or empty without tiling.
     /// </summary>
     public string TileLayout { get; init; } = "";
     /// <summary>With <see cref="TileLayout"/>: text of the token that precedes the overview's rows.</summary>
     public string TileGlobalToken { get; init; } = "";
     /// <summary>LFM2 and InternVL tiling: fewest tiles of a tile grid.</summary>
     public int MinTiles { get; init; } = 2;
-    /// <summary>LFM2 and InternVL tiling: most tiles of a tile grid.</summary>
+    /// <summary>LFM2 and InternVL tiling: most tiles of a tile grid; MiniCPM-V: most slices.</summary>
     public int MaxTiles { get; init; } = 10;
     /// <summary>LFM2 tiling: an image is tiled when its area (rounded to whole merge units) exceeds max_pixels times this factor.</summary>
     public float MaxPixelsTolerance { get; init; } = 2f;
@@ -296,6 +323,8 @@ public sealed record VisionParameters
     public string ImageEndToken { get; init; } = "";
     /// <summary>Width of the produced embeddings; equals the hidden size of the language model.</summary>
     public int OutHiddenSize { get; init; }
+    /// <summary>Trunk layer after which the ViT window-attention merger halves the grid (MiniCPM-V 4.6), or −1 for none.</summary>
+    public int VitMergerLayer { get; init; } = -1;
     /// <summary>Tower layers whose outputs feed DeepStack mergers (ascending); empty for none.</summary>
     public int[] DeepstackLayers { get; init; } = [];
     /// <summary>Activation of the patch merger MLP: "gelu", "gelu_tanh" or "silu".</summary>
@@ -361,7 +390,7 @@ public sealed record VisionParameters
     /// Taps per patch of the position-embedding resampling (<see cref="PositionInterpolation"/>): 4 or 16; 2 for axial tables; the grid size for
     /// <see cref="AntialiasedBilinearInterpolation"/>.
     /// </summary>
-    public int PositionTaps => AxialPositionEmbedding ? 2 : PositionInterpolation == "bicubic" ? 16
+    public int PositionTaps => AxialPositionEmbedding ? 2 : PositionInterpolation == "bicubic" ? 16 : PositionInterpolation == BucketInterpolation ? 1
         : PositionInterpolation == AntialiasedBilinearInterpolation ? PositionEmbeddingCount : 4;
     /// <summary>Whether the position embedding is the dense product <c>EmbeddingWeight</c> · table (no tap indices, see <see cref="AntialiasedBilinearInterpolation"/>).</summary>
     public bool DensePositionWeights => !AxialPositionEmbedding && PositionInterpolation == AntialiasedBilinearInterpolation;
@@ -383,6 +412,13 @@ public sealed record VisionParameters
                 int tileTokens = TileSize / (PatchSize * SpatialMergeSize);
                 long unit = (long)PatchSize * SpatialMergeSize * PatchSize * SpatialMergeSize;
                 return MaxTiles * tileTokens * tileTokens + (int)(MaxPixels / unit);
+            }
+
+            if (TileLayout == MiniCpmVTileLayout)
+            {
+                // The overview and the slices, each about tile_size² pixels; the rounding of the sides to whole merge units can add a row and a column.
+                int viewSide = TileSize / (PatchSize * SpatialMergeSize) + 1;
+                return (MaxTiles + 1) * viewSide * viewSide;
             }
 
             if (TileLayout == InternVlTileLayout)
@@ -464,6 +500,7 @@ public sealed record VisionParameters
             ImageAttention = Get("image_attention", CausalImageAttention),
             ImageToken = Get("image_token", DefaultImageToken),
             DeepstackLayers = Get("deepstack_layers", Array.Empty<int>()),
+            VitMergerLayer = Get("vit_merger.layer", -1),
             ImageMean = Get("image_mean", new[] { 0.5f, 0.5f, 0.5f }),
             ImageStd = Get("image_std", new[] { 0.5f, 0.5f, 0.5f }),
             MinPixels = Get("min_pixels", 0L),
@@ -585,7 +622,7 @@ public sealed record VisionParameters
             Set("resize.longest_edge", LongestEdge);
             Set("tile.layout", TileLayout);
             Set("tile.global_token", TileGlobalToken);
-            if (TileLayout is Lfm2TileLayout or InternVlTileLayout)
+            if (TileLayout is Lfm2TileLayout or InternVlTileLayout or MiniCpmVTileLayout)
             {
                 Set("tile.min_tiles", MinTiles);
                 Set("tile.max_tiles", MaxTiles);
@@ -656,6 +693,11 @@ public sealed record VisionParameters
         if (DeepstackLayers.Length > 0)
         {
             Set("deepstack_layers", DeepstackLayers);
+        }
+
+        if (VitMergerLayer >= 0)
+        {
+            Set("vit_merger.layer", VitMergerLayer);
         }
 
         Set("image_mean", ImageMean);
@@ -741,10 +783,16 @@ public sealed record VisionParameters
             throw new InvalidDataException("vision: attention.window must be >= 0 and attention.full_layers tower layer indices.");
         }
 
-        if (PositionInterpolation is not ("bilinear" or "bilinear_half_pixel" or "bicubic" or AntialiasedBilinearInterpolation))
+        if (PositionInterpolation is not ("bilinear" or "bilinear_half_pixel" or "bicubic" or AntialiasedBilinearInterpolation or BucketInterpolation))
         {
             throw new InvalidDataException(
-                $"vision: position_embedding.interpolation '{PositionInterpolation}' is not supported (bilinear, bilinear_half_pixel, bicubic, {AntialiasedBilinearInterpolation}).");
+                $"vision: position_embedding.interpolation '{PositionInterpolation}' is not supported (bilinear, bilinear_half_pixel, bicubic, {AntialiasedBilinearInterpolation}, {BucketInterpolation}).");
+        }
+
+        if (VitMergerLayer >= LayerCount || (VitMergerLayer >= 0 && (SpatialMergeSize % 2 != 0 || TileSize == 0 || ClassToken)))
+        {
+            throw new InvalidDataException(
+                $"vision: vit_merger.layer {VitMergerLayer} must be a trunk layer of a tiled tower without class token whose spatial_merge_size ({SpatialMergeSize}) is even.");
         }
 
         if (ResizePassOrder is not (HorizontalResizePassOrder or PillowResizePassOrder))
@@ -757,13 +805,13 @@ public sealed record VisionParameters
             throw new InvalidDataException($"vision: merger.pool.scale '{PoolScale}' ({SqrtHiddenPoolScale}, {MeanPoolScale}) or resize.filter {ResizeFilter} (bilinear, bicubic, lanczos) is not supported.");
         }
 
-        if (TileSize < 0 || (TileSize > 0 && (TileLayout is not (Idefics3TileLayout or Lfm2TileLayout or InternVlTileLayout) || TileSize % (PatchSize * SpatialMergeSize) != 0
+        if (TileSize < 0 || (TileSize > 0 && (TileLayout is not (Idefics3TileLayout or Lfm2TileLayout or InternVlTileLayout or MiniCpmVTileLayout) || TileSize % (PatchSize * SpatialMergeSize) != 0
             || (TileLayout == Idefics3TileLayout && LongestEdge < TileSize) || (TileLayout == Lfm2TileLayout && (MinTiles < 1 || MaxTiles < MinTiles || MaxPixels <= 0))
-            || (TileLayout == InternVlTileLayout && (MinTiles < 1 || MaxTiles < MinTiles))
+            || ((TileLayout is InternVlTileLayout or MiniCpmVTileLayout) && (MinTiles < 1 || MaxTiles < MinTiles))
             || WindowSize > 0 || HasLayout || DeepstackLayers.Length > 0 || Sam is not null || RopeBase > 0)))
         {
             throw new InvalidDataException(
-                $"vision: tile_size {TileSize} needs tile.layout '{Idefics3TileLayout}' (with resize.longest_edge >= tile_size), '{Lfm2TileLayout}' (with 1 <= tile.min_tiles <= tile.max_tiles and max_pixels) or '{InternVlTileLayout}' (with 1 <= tile.min_tiles <= tile.max_tiles), a multiple of patch_size·spatial_merge_size and a plain tower (no windows, layout rows, DeepStack, SAM stage or rotary embedding).");
+                $"vision: tile_size {TileSize} needs tile.layout '{Idefics3TileLayout}' (with resize.longest_edge >= tile_size), '{Lfm2TileLayout}' (with 1 <= tile.min_tiles <= tile.max_tiles and max_pixels) or '{InternVlTileLayout}' / '{MiniCpmVTileLayout}' (with 1 <= tile.min_tiles <= tile.max_tiles), a multiple of patch_size·spatial_merge_size and a plain tower (no windows, layout rows, DeepStack, SAM stage or rotary embedding).");
         }
 
         if (PositionEmbeddingCount > 0 && !AxialPositionEmbedding && PositionGridSide * PositionGridSide != PositionEmbeddingCount)

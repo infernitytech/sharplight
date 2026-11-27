@@ -3681,6 +3681,94 @@
       ]
     },
     {
+      "id": "minicpm-v-4.6",
+      "name": "MiniCPM-V 4.6",
+      "kind": "text-generation",
+      "family": "MiniCPM-V",
+      "architecture": "qwen3_5",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "OpenBMB",
+        "countryOfOrigin": "CN",
+        "url": "https://huggingface.co/openbmb"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "f16-gguf",
+          "label": "F16 GGUF",
+          "format": "gguf",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 3421429312,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "openbmb/MiniCPM-V-4.6-gguf",
+          "revision": "ac0c3e0252360919973176bf63a2dbffdc67d6bd",
+          "include": [
+            "MiniCPM-V-4_6-F16.gguf"
+          ],
+          "primary": "MiniCPM-V-4_6-F16.gguf",
+          "files": [
+            {
+              "path": "MiniCPM-V-4_6-F16.gguf",
+              "size": 1516275776,
+              "sha256": "34754a0bc132e94de58d4ff50041b3481ebbad19bcde01977bdf32d5b0c9c547"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (F16)",
+          "repository": "openbmb/MiniCPM-V-4.6-gguf",
+          "revision": "ac0c3e0252360919973176bf63a2dbffdc67d6bd",
+          "include": [
+            "mmproj-model-f16.gguf"
+          ],
+          "primary": "mmproj-model-f16.gguf",
+          "files": [
+            {
+              "path": "mmproj-model-f16.gguf",
+              "size": 1108746944,
+              "sha256": "ca931d861d0801d9003e50697cd764721a334107c0e0415a51168ee1938462de"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "llama.cpp, transformers",
+        "summary": "64 greedy tokens of two image descriptions (the overview alone; overview \u002B 1x2 slices) identical to llama-mtmd-cli (HEAD a07831a, thinking off) and to transformers on the mmproj\u0027s weights (F16 \u002B F16 mmproj, CPU and GPU); a third size against transformers; tiny MiniCPM-V 4.6 towers (16x and 4x) vs transformers",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-11-27",
+        "tests": []
+      },
+      "notes": "minicpmv4_6 mmproj: SigLIP tower with NaViT position buckets, the window-attention ViT merger after layer 6 and the 2x2 DownsampleMLP (16 patches per token); llava-uhd slicing (the overview, then up to 9 slices of about 448 px chosen by log aspect ratio) with the \u003Cimage_id\u003E / \u003Cimage\u003E / \u003Cslice\u003E prompt. Thinking is off by default (the template\u0027s empty \u003Cthink\u003E block); llama-mtmd-cli turns it on. MiniCPM-V 4.7 (canvas positions) is a follow-up",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "openbmb/MiniCPM-V-4.6-gguf",
+            "formats": "GGUF F16 \u002B mmproj (F16)",
+            "verification": "64 greedy tokens identical to llama-mtmd-cli and to transformers on the mmproj\u0027s weights (overview alone and overview \u002B 1x2 slices, CPU and GPU); tiny MiniCPM-V 4.6 towers vs transformers",
+            "notes": "MiniCPM-V 4.7 (canvas mode) and the older perceiver-resampler releases are follow-ups"
+          }
+        }
+      ]
+    },
+    {
       "id": "gemma-2-2b-it",
       "name": "Gemma 2 2B it",
       "kind": "text-generation",
@@ -34660,7 +34748,8 @@
         "summary": "quantile and mean forecasts within 2e-6 of the forecast range (8 cases incl. missing values, a 2600-value context, a 300-step horizon, a signed series)",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
         "date": "2026-11-27",
         "tests": []
@@ -34727,7 +34816,8 @@
         "summary": "quantile and point forecasts within 5e-6 of the forecast range (8 cases incl. missing values, a 2600-value context, a 300-step horizon, a signed series); the transformers layout gives the same forecasts",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
         "date": "2026-11-27",
         "tests": []
@@ -34794,7 +34884,8 @@
         "summary": "the timesfm package\u0027s forecasts of google/timesfm-2.5-200m-pytorch within 5e-6 of the forecast range (8 cases incl. missing values, a 2600-value context, a 300-step horizon, a signed series)",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
         "date": "2026-11-27",
         "tests": []

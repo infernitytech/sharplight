@@ -11,7 +11,8 @@ namespace Sharplight.Architectures;
 /// patch embedding (a MatMul over the patchified input, optionally normed: GLM-4V) + learned position embedding (bilinear or bicubic taps) →
 /// optional class row (EVA2-CLIP: appended after the patches; attention without rotary embedding does not depend on row order, and the output
 /// layout leaves it out; tiled InternViT: one class row per view, placed by the trunk-order input and dropped again before the merger) → pre-norm or post-norm transformer blocks (LayerNorm or RMS norm, fused or separate QKV bidirectional multi-head attention with axial 2-D rotary
-/// embedding, over the whole image or within windows (Qwen2.5-VL), plain or gated MLP, optional layer scales: InternViT) → optional trunk post-norm (PaddleOCR-VL, GLM-4V) →
+/// embedding, over the whole image or within windows (Qwen2.5-VL), plain or gated MLP, optional layer scales: InternViT; optionally a ViT merger after one
+/// layer that halves the grid, MiniCPM-V 4.6) → optional trunk post-norm (PaddleOCR-VL, GLM-4V) →
 /// patch merger (optional per-patch norm, m×m merge, optional linear downsample and linear/LayerNorm/GELU projection (GLM-4V), plain or
 /// gated 2-layer MLP) producing embeddings of the language model's hidden size, optionally followed by an output stage (HunyuanVL: a learned
 /// separator row after every row of merged tokens, a linear projection, learned begin / end rows and a final norm, composed through the
@@ -38,6 +39,8 @@ internal static class VisionTowerGraph
         Value? layout = null;
         Value? trunkOrder = null;
         Value? patchRows = null;
+        Value? vitSpans = null;
+        Value? mergedSpans = null;
         using (b.Group("input"))
         {
             var patches = b.Input(VisionParameters.PatchesInput, InputRole.Media, DataType.F32, new Shape(N, p.PatchDim));
@@ -60,6 +63,13 @@ internal static class VisionTowerGraph
             {
                 // Tiled towers (Idefics3) attend within each tile: one window per tile, already in output order.
                 windowSpans = b.Input(VisionParameters.WindowSpansInput, InputRole.RowSpans, DataType.I32, new Shape(N, 2));
+            }
+
+            if (p.VitMergerLayer >= 0)
+            {
+                // MiniCPM-V 4.6: the ViT merger's 2×2 windows over the patches and the views over the merged rows.
+                vitSpans = b.Input(VisionParameters.VitMergerSpansInput, InputRole.Other, DataType.I32, new Shape(N, 2));
+                mergedSpans = b.Input(VisionParameters.MergedSpansInput, InputRole.Other, DataType.I32, new Shape(Dim.Sym(VisionParameters.VitMergedSymbol), 2));
             }
 
             if (p.WindowSize > 0)
@@ -123,6 +133,11 @@ internal static class VisionTowerGraph
             using var _ = b.Group($"vision.layers.{il}");
             bool windowed = windowSpans is not null && Array.IndexOf(p.FullAttentionLayers, il) < 0;
             x = EncoderLayer(b, p, x, il, cos, sinSigned, windowed ? windowSpans : null);
+            if (il == p.VitMergerLayer)
+            {
+                x = VitMerger(b, p, x, vitSpans!);
+                windowSpans = mergedSpans;
+            }
             if (Array.IndexOf(p.DeepstackLayers, il) >= 0)
             {
                 string d = $"vision.deepstack.{il}.";
@@ -373,12 +388,45 @@ internal static class VisionTowerGraph
         return b.Add(x, postNorm ? Norm(b, p, down, w + "post_attention_norm") : down, $"{w}l_out");
     }
 
+    /// <summary>
+    /// MiniCPM-V 4.6's ViT merger (<c>vision.vit_merger.*</c>): attention within every 2×2 window of patches (<paramref name="spans"/>; LayerNorm
+    /// <c>input_norm</c>, no rotary embedding) plus the residual, then each window (4 consecutive rows) merged into one row: the mean of its rows plus
+    /// the MLP <c>down</c>(GELU-tanh(<c>up</c>(LayerNorm <c>merged_norm</c> of the concatenated rows))). [N, hidden] → [P, hidden], P = N / 4.
+    /// </summary>
+    private static Value VitMerger(GraphBuilder b, VisionParameters p, Value x, Value spans)
+    {
+        using var _ = b.Group("vision.vit_merger");
+        const string w = "vision.vit_merger.";
+        int H = p.HiddenSize;
+        var h = Norm(b, p, x, w + "input_norm");
+        var q = b.Reshape(b.Linear(h, w + "attention.q.weight", w + "attention.q.bias"), 0, p.HeadCount, p.HeadDim);
+        var k = b.Reshape(b.Linear(h, w + "attention.k.weight", w + "attention.k.bias"), 0, p.HeadCount, p.HeadDim);
+        var v = b.Reshape(b.Linear(h, w + "attention.v.weight", w + "attention.v.bias"), 0, p.HeadCount, p.HeadDim);
+        var attn = b.Emit1("Attention", [q, k, v, spans], Attributes.From(("scale", 1f / MathF.Sqrt(p.HeadDim)), ("causal", false)), $"{w}attn");
+        x = b.Add(x, b.Linear(b.Reshape(attn, 0, H), w + "attention.o.weight", w + "attention.o.bias"), $"{w}attn_residual");
+        var windows = b.Emit1("Reshape", [x], Attributes.From(("shape", new long[] { 0, 4L * H }), ("outer_symbol", VisionParameters.VitMergedSymbol)));
+        Value sum = b.Slice(windows, 1, 0, H);
+        for (int i = 1; i < 4; i++)
+        {
+            sum = b.Add(sum, b.Slice(windows, 1, (long)i * H, H));
+        }
+
+        var up = b.Linear(Norm(b, p, windows, w + "merged_norm"), w + "up.weight", w + "up.bias");
+        var down = b.Linear(Activation(b, up, "gelu_tanh"), w + "down.weight", w + "down.bias");
+        return b.Add(down, b.Scale(sum, 0.25f, 0f), $"{w}out");
+    }
+
     // A residual branch times its per-channel layer scale (InternViT's ls1 / ls2), when the tower has one.
     private static Value LayerScale(GraphBuilder b, Value x, string name) => b.HasWeight(name) ? b.Mul(x, b.Weight(name)) : x;
 
-    // m×m neighbouring patches (consecutive in merge-window order) → one row of m²·hidden.
-    private static Value Merge(GraphBuilder b, Value x, VisionParameters p) => p.MergeUnit == 1 ? x
-        : b.Emit1("Reshape", [x], Attributes.From(("shape", new long[] { 0, (long)p.MergeUnit * p.HiddenSize }), ("outer_symbol", VisionParameters.MergedSymbol)));
+    // m×m neighbouring patches (consecutive in merge-window order) → one row of m²·hidden; after a ViT merger (which merged 2×2 already) the
+    // remaining (m/2)² rows.
+    private static Value Merge(GraphBuilder b, Value x, VisionParameters p)
+    {
+        int unit = p.VitMergerLayer >= 0 ? p.MergeUnit / 4 : p.MergeUnit;
+        return unit == 1 ? x
+            : b.Emit1("Reshape", [x], Attributes.From(("shape", new long[] { 0, (long)unit * p.HiddenSize }), ("outer_symbol", VisionParameters.MergedSymbol)));
+    }
 
     internal static Value Norm(GraphBuilder b, VisionParameters p, Value x, string name, float? eps = null) => p.NormType == "rms"
         ? b.RmsNorm(x, b.Weight(name + ".weight"), eps ?? p.NormEps)
