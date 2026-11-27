@@ -58,6 +58,11 @@ internal static class LlamaCppAdditionsFamilyCases
         // accepts the trailing <|im_end|> the tokenizer adds); it leaves the plain model's text after 12 tokens.
         new("tiny-random-zaya1-skip f32 GGUF (zaya1 skip expert, llama.cpp)", "gguf/tiny-random-zaya1-skip-f32.gguf", Prompt, "text", [],
             " Herzog Herzogक्रमा सलाहकारстинreservedutzer اللہ Recommendation GLC看一下migration unt ব্যবসার fearedotusの関係 ร่วมSheikhSheikh coloridoக்குற прикла<unused5720>", Tokens: 24, F32KvCache: true),
+        // Both rewritten in the layout of the pre-mainline fork (arch zaya, 2 x layers blocks, unfolded residual scalings; #120) by
+        // tools/zaya1-gguf-to-zaya-fork.py: ZayaGgufMapping maps them back onto the same canonical weights.
+        new("tiny-random-zaya1 f32 GGUF, fork layout (zaya, 12 blocks)", "gguf/tiny-random-zaya1-fork-f32.gguf", Prompt, "ids", Zaya1Ids, "", F32KvCache: true),
+        new("tiny-random-zaya1-skip f32 GGUF, fork layout (zaya, 12 blocks)", "gguf/tiny-random-zaya1-skip-fork-f32.gguf", Prompt, "text", [],
+            " Herzog Herzogक्रमा सलाहकारстинreservedutzer اللہ Recommendation GLC看一下migration unt ব্যবসার fearedotusの関係 ร่วมSheikhSheikh coloridoக்குற прикла<unused5720>", Tokens: 24, F32KvCache: true),
         // Raon-1 mini (raon1_mini, KRAFTON's remote code; tools/mk_tiny_raon1.py): Raon delta attention (write gate, bounded decay, separate q/k/v
         // short convolutions), NoPE gated latent attention on the 1-based layers 3 and 6, a dense SiTU first layer and sigmoid-routed SiTU MoE
         // with a shared expert, four Raon_mHC streams with the Helmert-chart mixing; the real tokenizer (pre-tokenizer "raon", NFC).
