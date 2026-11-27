@@ -17,10 +17,27 @@ reference_logits.json):
   tiny-random-inkling2-small   (variant small) Inkling-2-Small (transformers' inkling2, model_type inkling2): the same blocks without the
                          loop (8 layer passes).
 
+  tiny-random-inkling2-small-vl   (variant small-vl) the full Inkling2ForConditionalGeneration: the text model of small (same config) plus a real vision
+                         tower in the release's layout (model.visual.backbone.* / proj_in / proj_out): 2 layers of width 32 and 4 heads, patch 8,
+                         merge 2 (one language model token per 16x16 pixel block), position grid 4x4, projector width 48, layer scales around
+                         0.5. The tokenizer gets the image placeholder "<|unused_200054|>" as an added special token (the tiny vocabulary has no
+                         free id, so it replaces the BPE token of id 999, the last id of the unpadded vocabulary, which llama.cpp keeps in its vocab) and
+                         config.image_token_id points to it; preprocessor_config.json / processor_config.json as the release's (16x16 size).
+                         (llama.cpp's mmproj converter keeps every vision tensor f32 with --outtype f32.) Its image reference
+                         (reference_image.json) comes from hf_image_reference.py (inkling2 branch), see below.
+
 The reference is transformers 5.24's Inkling2LoopForCausalLM (Inkling2ForCausalLM for small; eager attention, float32) loaded from the saved
 checkpoint through transformers' conversion mapping (it agrees with the model it was saved from up to float rounding).
 
-    python mk_tiny_inkling2.py <models/hf directory> [seed] [loop|small]
+    python mk_tiny_inkling2.py <models/hf directory> [seed] [loop|small|small-vl]
+
+The vision-language checkpoint, its image reference and its GGUF files (seed 2, the default of small-vl, has the largest greedy margin among 1-8):
+
+    python mk_tiny_inkling2.py ~/models/hf 2 small-vl
+    python hf_image_reference.py ~/models/hf/tiny-random-inkling2-small-vl 96 64 --new-tokens 16
+    python convert_tiny_gguf.py <llama.cpp> ~/models/hf/tiny-random-inkling2-small-vl ~/models/gguf/tiny-random-inkling2-small-vl-f32.gguf
+    python <llama.cpp>/convert_hf_to_gguf.py ~/models/hf/tiny-random-inkling2-small-vl --mmproj --outtype f32 \\
+        --outfile ~/models/gguf/mmproj-tiny-random-inkling2-small-vl-f32.gguf
 """
 import json, os, shutil, sys
 import torch
@@ -32,10 +49,12 @@ from transformers.models.inkling2_loop.modeling_inkling2_loop import Inkling2Loo
 
 root = os.path.expanduser(sys.argv[1])
 VARIANT = sys.argv[3] if len(sys.argv) > 3 else "loop"
-SMALL = VARIANT == "small"
+VL = VARIANT == "small-vl"
+SMALL = VARIANT in ("small", "small-vl")
+IMAGE_TOKEN, IMAGE_TOKEN_ID = "<|unused_200054|>", 999
 # The seeds with the largest greedy margin among 1-8.
-SEED = int(sys.argv[2]) if len(sys.argv) > 2 else (3 if SMALL else 8)
-out = os.path.join(root, "tiny-random-inkling2-small" if SMALL else "tiny-random-inkling2")
+SEED = int(sys.argv[2]) if len(sys.argv) > 2 else (2 if VL else 3 if SMALL else 8)
+out = os.path.join(root, "tiny-random-inkling2-small-vl" if VL else "tiny-random-inkling2-small" if SMALL else "tiny-random-inkling2")
 tokenizer_dir = os.path.join(root, "tiny-random-GPTNeoXForCausalLM")
 PROMPT = "The capital of France is a city that, in the year 1900 and beyond, was known for many things such as art"
 NEW_TOKENS = 24
@@ -59,14 +78,27 @@ if SMALL:
     text["model_type"] = "inkling2_text"
 TextConfig, CausalLM = (Inkling2TextConfig, Inkling2ForCausalLM) if SMALL else (Inkling2LoopTextConfig, Inkling2LoopForCausalLM)
 
-config = TextConfig(**{k: v for k, v in text.items() if k != "model_type"})
-config._attn_implementation = "eager"
+vision = dict(model_type="inkling2_vision", hidden_size=32, num_hidden_layers=2, num_attention_heads=4, native_patch_size=8, adapter_merge_size=2,
+              posemb_grid_size=4, projection_hidden_dim=48, projector_bias=False, mlp_ratio=2.0, layer_norm_eps=1e-5, temporal_patch_size=2,
+              text_hidden_size=64, rope_parameters=dict(rope_type="axial", rope_theta=10000))
+if VL:
+    from transformers.models.inkling2.configuration_inkling2 import Inkling2Config
+    from transformers.models.inkling2.modeling_inkling2 import Inkling2ForConditionalGeneration
+    CausalLM = Inkling2ForConditionalGeneration
+    config = Inkling2Config(text_config=text, vision_config=vision, image_token_id=IMAGE_TOKEN_ID)
+    for sub in (config, config.text_config, config.vision_config):
+        sub._attn_implementation = "eager"
+else:
+    config = TextConfig(**{k: v for k, v in text.items() if k != "model_type"})
+    config._attn_implementation = "eager"
 if not SMALL:
     assert (config.loop_layer_index_start, config.loop_layer_index_end, config.loop_num_passes) == (2, 6, 3)
 torch.manual_seed(SEED)
 model = CausalLM(config).eval()
 with torch.no_grad():
     for n, p in model.named_parameters():
+        if "vision_tower" in n:
+            continue
         if n.endswith("norm.weight") or n.endswith(".scale"):
             p.copy_(1.0 + 0.3 * torch.randn_like(p))
         elif "conv1d" in n or "static_weight" in n:
@@ -83,32 +115,81 @@ with torch.no_grad():
             p.copy_(0.3 * torch.randn_like(p))
         else:
             p.copy_(0.2 * torch.randn_like(p))
-    for layer in model.model.layers:
+    for layer in (model.model.language_model if VL else model.model).layers:
         layer.mlp.gate.e_score_correction_bias.copy_(0.1 * torch.randn_like(layer.mlp.gate.e_score_correction_bias))
     # Damped so that the layer passes (20 with the loop) do not amplify rounding chaotically (batched decoding rounds differently from single sequences).
     for n, p in model.named_parameters():
-        if not (n.endswith("norm.weight") or n.endswith(".scale")):
+        if not (n.endswith("norm.weight") or n.endswith(".scale")) and "vision_tower" not in n:
             p.mul_(0.6)
+    if VL:
+        # The vision tower is drawn after the text weights (the text draws are those of the same seed in the other variants' order).
+        for n, p in model.model.vision_tower.named_parameters():
+            if n.endswith((".lambda_1", ".lambda_2")):
+                p.copy_(0.5 + 0.3 * torch.randn_like(p))
+            elif n.endswith(("class_embedding", "cls_position_embedding", "position_embedding.weight")):
+                p.copy_(0.5 * torch.randn_like(p))
+            elif "layernorm" in n or "pre_layernorm" in n:
+                p.copy_(1.0 + 0.3 * torch.randn_like(p) if n.endswith("weight") else 0.1 * torch.randn_like(p))
+            elif n.endswith(".bias"):
+                p.copy_(0.1 * torch.randn_like(p))
+            else:
+                p.copy_(0.2 * 0.6 * torch.randn_like(p))
 
 os.makedirs(out, exist_ok=True)
 model.save_pretrained(out)
 for f in ["tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"]:
     shutil.copy(os.path.join(tokenizer_dir, f), out)
+if VL:
+    # The tiny vocabulary is full (1024 BPE tokens), so the placeholder replaces the token of id IMAGE_TOKEN_ID (no merge may build on it).
+    path = os.path.join(out, "tokenizer.json")
+    tok = json.load(open(path))
+    vocab, merges = tok["model"]["vocab"], tok["model"]["merges"]
+    old = next(t for t, i in vocab.items() if i == IMAGE_TOKEN_ID)
+    parts = lambda m: m.split(" ") if isinstance(m, str) else list(m)
+    assert not any(old in parts(m) for m in merges), "token %r is part of a merge" % old
+    del vocab[old]
+    vocab[IMAGE_TOKEN] = IMAGE_TOKEN_ID   # a hole in the vocabulary would make tokenizers renumber the added token
+    tok["model"]["merges"] = [m for m in merges if "".join(parts(m)) != old]
+    tok["added_tokens"].append(dict(id=IMAGE_TOKEN_ID, content=IMAGE_TOKEN, single_word=False, lstrip=False, rstrip=False, normalized=False, special=True))
+    json.dump(tok, open(path, "w"), indent=2, ensure_ascii=False)
+    path = os.path.join(out, "tokenizer_config.json")
+    cfg = json.load(open(path))
+    cfg["added_tokens_decoder"] = {**cfg.get("added_tokens_decoder", {}), str(IMAGE_TOKEN_ID): dict(
+        content=IMAGE_TOKEN, lstrip=False, normalized=False, rstrip=False, single_word=False, special=True)}
+    cfg["image_token"] = IMAGE_TOKEN
+    json.dump(cfg, open(path, "w"), indent=2)
+    json.dump({"image_processor": {"do_convert_rgb": True, "do_normalize": True, "do_rescale": True, "image_mean": [0.5, 0.5, 0.5],
+                                   "image_processor_type": "Inkling2ImageProcessor", "image_std": [0.5, 0.5, 0.5],
+                                   "rescale_factor": 0.00392156862745098, "size": {"height": 16, "width": 16}},
+               "image_token": IMAGE_TOKEN, "processor_class": "Inkling2Processor"}, open(os.path.join(out, "processor_config.json"), "w"), indent=2)
 # The vision tower is not part of the tiny model; its config only has to agree with the text width.
 published = dict(architectures=["Inkling2ForConditionalGeneration" if SMALL else "Inkling2LoopForConditionalGeneration"],
                  model_type="inkling2" if SMALL else "inkling2_loop", eos_token_id=0, text_config=text,
-                 vision_config=dict(model_type="inkling2_vision", text_hidden_size=64), torch_dtype="float32")
+                 vision_config=vision if VL else dict(model_type="inkling2_vision", text_hidden_size=64), torch_dtype="float32")
+if VL:
+    published["image_token_id"] = IMAGE_TOKEN_ID
 json.dump(published, open(os.path.join(out, "config.json"), "w"), indent=2)
 for f in ["generation_config.json"]:
     if os.path.exists(os.path.join(out, f)):
         os.remove(os.path.join(out, f))
 
 tokenizer = AutoTokenizer.from_pretrained(out)
+if VL:
+    assert tokenizer.convert_tokens_to_ids(IMAGE_TOKEN) == IMAGE_TOKEN_ID
+    config = type(config).from_pretrained(out)   # the published config.json, as the reference loads it
+    config._attn_implementation = "eager"
+    for sub in (config.text_config, config.vision_config):
+        sub._attn_implementation = "eager"
 prompt_ids = tokenizer(PROMPT, return_tensors="pt").input_ids
 check = CausalLM.from_pretrained(out, config=config, dtype=torch.float32).eval()
 with torch.no_grad():
     # Equal up to float rounding (the reloaded weights are laid out differently); the reference is the reloaded model.
     assert torch.allclose(check(input_ids=prompt_ids).logits, model(input_ids=prompt_ids).logits, atol=1e-2)
+if VL:
+    with torch.no_grad():   # the vision tower reloads bit-equal up to rounding as well
+        px, grid = torch.randn(6, 16, 16, 3), torch.tensor([[1, 2, 3]])
+        assert torch.allclose(torch.cat(check.model.get_image_features(px, grid).pooler_output),
+                              torch.cat(model.model.get_image_features(px, grid).pooler_output), atol=1e-4)
 model = check
 
 ids = prompt_ids

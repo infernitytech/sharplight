@@ -21,7 +21,7 @@ namespace Sharplight.Architectures;
 /// which image rows use the language model's media weight set (<see cref="MultimodalPrompt.MediaWeights"/>).
 /// <c>&lt;|IMAGE_PLACEHOLDER|&gt;</c>); DeepStack blocks travel in the image rows' embeddings. A model with one position axis (DeepSeek-OCR, whose
 /// placeholder is <c>&lt;image&gt;</c>) gets consecutive positions for all rows instead, unless its tower has grouped image positions.
-/// The layer-stack <c>hybrid</c> language models with a tower (LFM2-VL) have one position axis as well. MiniCPM-V 4.6 (<see cref="VisionParameters.MiniCpmVTileLayout"/>,
+/// The layer-stack <c>hybrid</c> language models with a tower (LFM2-VL) and <c>block_residual_decoder</c> (Inkling 2) have one position axis as well. MiniCPM-V 4.6 (<see cref="VisionParameters.MiniCpmVTileLayout"/>,
 /// a Qwen3.5 language model) lays an image out as its processor does (image id, overview and slices framed by their tokens) and every row, text or
 /// image, takes the next position on the three text axes. PaliGemma (<see cref="VisionParameters.PrefixImageAttention"/>) puts the images first and
 /// makes the whole prompt one bidirectional block.
@@ -29,7 +29,7 @@ namespace Sharplight.Architectures;
 public sealed class Qwen35Multimodal : IMultimodalArchitecture
 {
     /// <inheritdoc/>
-    public IReadOnlyList<string> Architectures => ["qwen3_5", "decoder", "hybrid"];
+    public IReadOnlyList<string> Architectures => ["qwen3_5", "decoder", "hybrid", "block_residual_decoder"];
 
     // Position axes of an M-RoPE language model.
     private const int MropeAxes = 4;

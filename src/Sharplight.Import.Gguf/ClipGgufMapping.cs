@@ -32,7 +32,9 @@ namespace Sharplight.Import.Gguf;
 /// projector on the model's dynamic tiling, rows framed by <c>&lt;img&gt;</c> / <c>&lt;/img&gt;</c>) belongs to <c>decoder</c> (Qwen2 / Qwen3 / InternLM2 text models).
 /// <c>minicpmv4_6</c> (MiniCPM-V 4.6: SigLIP tower with NaViT position buckets, the window-attention ViT merger after layer
 /// <c>clip.vision.wa_layer_indexes</c>[0] unless the file is a "4x" one (<c>clip.vision.projector.scale_factor</c> 2), trunk post-norm and the 2×2
-/// DownsampleMLP, on llava-uhd slices with the &lt;image&gt; / &lt;slice&gt; prompt) belongs to <c>qwen3_5</c>.
+/// DownsampleMLP, on llava-uhd slices with the &lt;image&gt; / &lt;slice&gt; prompt) belongs to <c>qwen3_5</c>. <c>inkling2v</c> (Inkling 2 Mini / Small:
+/// ViT with a class row, layer scales, a pre-norm of the trunk input and pairwise 2-D rotary embedding, the 2×2 merger MLP, padded unresized images)
+/// belongs to <c>block_residual_decoder</c>.
 /// The source is imported with the canonical id of the text architecture so adapters can use it as an auxiliary
 /// source with role <c>mmproj</c>.
 /// </summary>
@@ -316,6 +318,29 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             {
                 ["position_embedding.interpolation"] = "bucket", ["tile.layout"] = "minicpmv", ["tile.min_tiles"] = 1, ["resize.pass_order"] = "pillow",
                 ["image_token"] = "<|image_pad|>", ["image_begin_token"] = "<image>", ["image_end_token"] = "</image>",
+            }),
+        // Inkling 2 (Mini / Small): a ViT with the class row v.class_embd + v.class_position_embd in front of the patches, the learned 32×32 position
+        // grid resampled half-pixel bilinearly, the LayerNorm v.pre_ln over every trunk row, pre-norm blocks with layer scales ls1 / ls2 and exact GELU,
+        // rotate_pairwise 2-D rope (columns first, base 10000; the class row at the origin, patches 1-based), no trunk post-norm; the class row is dropped,
+        // then the 2×2 merge and the bias-free MLP mm.1 → exact GELU → mm.2. Images are not resized, only padded to whole merge units with pixel value
+        // −1 (llama.cpp resizes images above 4096 tokens); the chat template writes <|content_image|> before the placeholder itself.
+        // llama.cpp runs the exact GELU whatever clip.use_gelu says (files without the key exist).
+        ["inkling2v"] = new("block_residual_decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 10000f, DefaultActivation: "gelu", ExactGelu: true,
+            MinTokens: 1, MaxTokens: 4096,
+            ProjectorWidth: true,
+            Names: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["v.class_embd"] = "vision.class_embedding",
+                ["v.class_position_embd.weight"] = "vision.class_position_embedding",
+                ["v.pre_ln.weight"] = "vision.pre_norm.weight",
+                ["v.pre_ln.bias"] = "vision.pre_norm.bias",
+                ["mm.1.weight"] = "vision.merger.up.weight",
+                ["mm.1.bias"] = "vision.merger.up.bias",
+            },
+            Extra: new Dictionary<string, object>
+            {
+                ["class_token"] = true, ["rope.layout"] = "pairwise", ["position_embedding.interpolation"] = "bilinear_half_pixel", ["resize.mode"] = "pad",
+                ["resize.pad_value"] = -1f, ["image_token"] = "<|unused_200054|>",
             }),
         [DeepseekOcr] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "quick_gelu"),
         [DeepseekOcr2] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "silu"),
@@ -743,7 +768,8 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
 
     /// <summary>
     /// EVA2-CLIP towers (a <c>vision.class_embedding</c>): row 0 of the position embedding is the class token's
-    /// (<c>vision.class_position_embedding</c>), the rest the patch grid; the class embedding and the begin / end rows are vectors.
+    /// (<c>vision.class_position_embedding</c>), the rest the patch grid; the class embedding and the begin / end rows are vectors. Files with a
+    /// tensor of its own for the class row's position (Inkling 2) keep the grid as it is.
     /// </summary>
     private static void SplitClassPosition(Dictionary<string, WeightInfo> weights)
     {
@@ -754,6 +780,12 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
 
         static WeightInfo Vector(WeightInfo w) => w.As(w.Name, new Shape(w.Shape.Elements()));
         weights[cls.Name] = Vector(cls);
+        if (weights.TryGetValue("vision.class_position_embedding", out var own))
+        {
+            weights[own.Name] = Vector(own);
+            return;
+        }
+
         foreach (string row in new[] { "vision.merger.begin", "vision.merger.end" })
         {
             if (weights.TryGetValue(row, out var w))

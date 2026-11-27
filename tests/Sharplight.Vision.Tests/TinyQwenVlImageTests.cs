@@ -28,7 +28,9 @@ namespace Sharplight.Vision.Tests;
 /// checkpoints (SigLIP tower and linear projector, the images first and the whole prompt one bidirectional prefix; mk_tiny_paligemma.py
 /// paligemma-vl / paligemma2-vl, Hugging Face only) have their references from siglip_vl_reference.py with token_type_ids. The tiny LFM3-VL checkpoint
 /// (gated depthwise-convolution and grouped-query attention layers with q/k norms, the Qwen2-VL merger, the LFM3 hybrid language model;
-/// mk_tiny_siglip_vl.py lfm3_vl, GGUF variant only) has its reference from hf_image_reference.py (160×96).
+/// mk_tiny_siglip_vl.py lfm3_vl, GGUF variant only) has its reference from hf_image_reference.py (160×96), as does the tiny Inkling 2 Small checkpoint
+/// (class row, pre-norm, layer scales, pairwise 2-D rope, the 2×2 merger MLP, the block-residual language model with image rows past its embedding
+/// norm; mk_tiny_inkling2.py small-vl, 96×64, both ways).
 /// </summary>
 public class TinyQwenVlImageTests
 {
@@ -71,6 +73,8 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-paligemma-vl", true)]
     [InlineData("tiny-random-paligemma2-vl", false)]
     [InlineData("tiny-random-paligemma2-vl", true)]
+    [InlineData("tiny-random-inkling2-small-vl", false)]
+    [InlineData("tiny-random-inkling2-small-vl", true)]
     public void Tiny_qwen_vl_image_prompt_matches_transformers(string name, bool gpu)
     {
         string dir = Path.Combine(Home, "models/hf", name);
@@ -115,6 +119,8 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-minicpmv4_6-4x", true)]
     [InlineData("tiny-random-lfm3-vl", false)]
     [InlineData("tiny-random-lfm3-vl", true)]
+    [InlineData("tiny-random-inkling2-small-vl", false)]
+    [InlineData("tiny-random-inkling2-small-vl", true)]
     public void Tiny_vl_gguf_mmproj_image_prompt_matches_transformers(string name, bool gpu)
     {
         string refPath = Path.Combine(Home, "models/hf", name, "reference_image.json");

@@ -1,6 +1,7 @@
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -32,7 +33,12 @@ namespace Sharplight.Architectures;
 /// (<c>layers.i.message_gate.{q,k,v,mlp}.{down,forget,gain}.weight</c>) mixes message m into input x as <c>(1 − tanh(F·d))·x + tanh(G·d)·m</c>
 /// with <c>d = D·[rms(x), rms(m)]</c> (weight-less RMS norms).
 /// Output: <c>mix(x; output_res.score.weight)</c>, <c>output_norm.weight</c>, <c>lm_head.weight</c>, the soft cap <c>logits.softcap</c> and the
-/// suppressed ranges <c>logits.suppressed_ranges</c>. The embeddings are RMS-normalized with <c>embedding_norm.weight</c>.
+/// suppressed ranges <c>logits.suppressed_ranges</c>. The token embeddings are RMS-normalized with <c>embedding_norm.weight</c>.
+/// Optional vision tower (image input, Inkling 2): hyper-parameters <c>block_residual_decoder.vision.*</c> and weights <c>vision.*</c> as documented on
+/// <see cref="VisionParameters"/>, in the primary source or an auxiliary <see cref="AuxiliaryRoles.Mmproj"/> source; the definition then has the
+/// <see cref="WellKnown.VisionEncodeGraph"/> and <see cref="WellKnown.DecodeMultimodalGraph"/> graphs (token or image rows per prompt row; the image
+/// rows skip the embedding norm, as the reference scatters them after it) and prompts are assembled by <see cref="Qwen35Multimodal"/> on one position
+/// axis. A checkpoint whose config describes a tower without its weights (the text-only cuts) stays text-only.
 /// Hyper-parameters (<c>block_residual_decoder.*</c>): <c>layer_count</c>, <c>hidden_size</c>, <c>norm_eps</c>, <c>context_length</c>,
 /// <c>attention_residuals.{block_size,normalized_values,score_scale}</c>, <c>loop.*</c>, <c>logits.*</c>, <c>mlp.*</c>, <c>moe.*</c> and the
 /// attention keys of <see cref="GatedSinkAttention"/>.
@@ -97,15 +103,52 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
             }
         }
 
+        // Vision tower: in the primary source or an auxiliary "mmproj" source, same canonical names either way.
+        var visionSrc = sources.Auxiliary.GetValueOrDefault(AuxiliaryRoles.Mmproj) ?? src;
+        var vision = VisionParameters.FromMetadata(visionSrc.Metadata, visionSrc.Architecture + ".vision.");
+        if (vision is not null && visionSrc.Weight("vision.patch_embed.weight") is null)
+        {
+            // The config describes a tower whose weights the checkpoint does not have.
+            vision = null;
+        }
+
+        if (vision is not null && !string.Equals(visionSrc.Architecture, src.Architecture, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new NotSupportedException($"The vision tower source '{visionSrc.Path}' belongs to architecture '{visionSrc.Architecture}', not '{src.Architecture}'.");
+        }
+
+        if (vision is not null && (vision.DeepstackLayers.Length > 0 || vision.OutHiddenSize != hidden || vision.Sam is not null))
+        {
+            throw new NotSupportedException($"block_residual_decoder: the vision tower must produce {hidden}-wide rows without DeepStack blocks or SAM stages.");
+        }
+
+        var allWeights = src.Weights;
+        if (vision is not null && !ReferenceEquals(visionSrc, src))
+        {
+            var merged = new Dictionary<string, WeightInfo>(src.Weights, StringComparer.Ordinal);
+            foreach (var (k, w) in visionSrc.Weights)
+            {
+                merged[k] = w;
+            }
+
+            allWeights = merged;
+        }
+
         var graphs = new Dictionary<string, ComputeGraph> { [WellKnown.DecodeGraph] = BuildTrunk(WellKnown.DecodeGraph, false) };
         if (options.IncludeAuxiliaryGraphs)
         {
             graphs["decode_embeddings"] = BuildTrunk("decode_embeddings", true);
         }
 
-        return RecurrentModelDefinition.Create(src, layerCount, hidden, graphs, states);
+        if (vision is not null)
+        {
+            graphs[WellKnown.DecodeMultimodalGraph] = BuildTrunk(WellKnown.DecodeMultimodalGraph, true, mixed: true);
+            graphs[WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(vision, n => allWeights.TryGetValue(n, out var w) ? w : null);
+        }
 
-        ComputeGraph BuildTrunk(string name, bool embeddingsInput)
+        return RecurrentModelDefinition.Create(src, layerCount, hidden, graphs, states, allWeights, vision, visionSrc);
+
+        ComputeGraph BuildTrunk(string name, bool embeddingsInput, bool mixed = false)
         {
             var b = new GraphBuilder(name, src.Weight);
             var constants = new ConstantCache(b);
@@ -114,17 +157,21 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
             Value x;
             using (b.Group("input"))
             {
-                if (embeddingsInput)
+                if (mixed)
+                {
+                    // Rows are token embeddings or media embeddings: x = tok·(1-mask) + emb·mask (the embedding norm applies to token rows only).
+                    var tokens = b.Input("tokens", InputRole.TokenIds, DataType.I32, new Shape(T));
+                    var emb = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(T, hidden));
+                    var mask = b.Input("embedding_mask", InputRole.EmbeddingMask, DataType.F32, new Shape(T, 1));
+                    x = b.Add(b.Mul(TokenEmbeddings(b, tokens, "tok_embd"), b.Scale(mask, -1f, 1f)), b.Mul(emb, mask), "inp_embd");
+                }
+                else if (embeddingsInput)
                 {
                     x = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(T, hidden));
                 }
                 else
                 {
-                    x = b.Gather(b.Weight("token_embedding.weight"), b.Input("tokens", InputRole.TokenIds, DataType.I32, new Shape(T)), "inp_embd");
-                    if (b.TryWeight("embedding_norm.weight") is { } embeddingNorm)
-                    {
-                        x = b.RmsNorm(x, embeddingNorm, eps, "inp_embd_norm");
-                    }
+                    x = TokenEmbeddings(b, b.Input("tokens", InputRole.TokenIds, DataType.I32, new Shape(T)), "inp_embd");
                 }
             }
 
@@ -173,8 +220,8 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
 
             using (b.Group("output"))
             {
-                var mixed = residuals.Mix(b, x, "output_res.score.weight", hidden, "output_mix");
-                var hiddenStates = b.RmsNorm(mixed, b.Weight("output_norm.weight"), eps, "result_norm");
+                var outputMix = residuals.Mix(b, x, "output_res.score.weight", hidden, "output_mix");
+                var hiddenStates = b.RmsNorm(outputMix, b.Weight("output_norm.weight"), eps, "result_norm");
                 var rows = b.Gather(hiddenStates, outRows, "selected_rows");
                 var head = b.TryWeight("lm_head.weight") ?? b.Weight("token_embedding.weight");
                 var logits = b.MatMul(rows, head, "logits");
@@ -188,6 +235,13 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
             }
 
             return b.Build();
+        }
+
+        // Token embeddings, RMS-normalized with embedding_norm.weight when the model has it.
+        Value TokenEmbeddings(GraphBuilder b, Value tokens, string name)
+        {
+            var e = b.Gather(b.Weight("token_embedding.weight"), tokens, name);
+            return b.TryWeight("embedding_norm.weight") is { } embeddingNorm ? b.RmsNorm(e, embeddingNorm, eps, name + "_norm") : e;
         }
 
         Value LayerGroup(GraphBuilder b, Value x, Value positions, int il, int pass, Value[]? messages, AttentionResiduals residuals, ConstantCache constants)

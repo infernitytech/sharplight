@@ -10,7 +10,8 @@ namespace Sharplight.Architectures;
 /// <see cref="VisionParameters"/> and <c>vision.*</c> weights (documented on <see cref="VisionParameters"/>):
 /// patch embedding (a MatMul over the patchified input, optionally normed: GLM-4V) + learned position embedding (bilinear or bicubic taps) →
 /// optional class row (EVA2-CLIP: appended after the patches; attention without rotary embedding does not depend on row order, and the output
-/// layout leaves it out; tiled InternViT: one class row per view, placed by the trunk-order input and dropped again before the merger) → pre-norm or post-norm transformer blocks (LayerNorm or RMS norm, fused or separate QKV bidirectional multi-head attention with axial 2-D rotary
+/// layout leaves it out; tiled InternViT: one class row per view, placed by the trunk-order input and dropped again before the merger; Inkling 2: the same
+/// with one view, the class row at the rotary origin) → optional norm of the trunk input (Inkling 2) → pre-norm or post-norm transformer blocks (LayerNorm or RMS norm, fused or separate QKV bidirectional multi-head attention with axial 2-D rotary
 /// embedding, over the whole image or within windows (Qwen2.5-VL), grouped-query with per-head query / key norms (LFM3-VL), plain or gated MLP, optional layer
 /// scales: InternViT; or gated depthwise-convolution blocks over the patch grid, LFM3-VL; optionally a ViT merger after one
 /// layer that halves the grid, MiniCPM-V 4.6) → optional trunk post-norm (PaddleOCR-VL, GLM-4V) →
@@ -55,11 +56,14 @@ internal static class VisionTowerGraph
             embWeight = b.Input(VisionParameters.EmbeddingWeightInput, InputRole.Other, DataType.F32, new Shape(N, p.PositionTaps));
             if (p.ClassRowPerView)
             {
-                // InternViT on tiles: every view's class row joins its patches in the trunk (S = N + views rows).
+                // InternViT on tiles: every view's class row joins its patches in the trunk (S = N + views rows); Inkling 2: one view, no windows.
                 var S = Dim.Sym(VisionParameters.TrunkSymbol);
                 trunkOrder = b.Input(VisionParameters.TrunkOrderInput, InputRole.Other, DataType.I32, new Shape(S));
                 patchRows = b.Input(VisionParameters.PatchRowsInput, InputRole.Other, DataType.I32, new Shape(N));
-                windowSpans = b.Input(VisionParameters.WindowSpansInput, InputRole.RowSpans, DataType.I32, new Shape(S, 2));
+                if (p.TileSize > 0)
+                {
+                    windowSpans = b.Input(VisionParameters.WindowSpansInput, InputRole.RowSpans, DataType.I32, new Shape(S, 2));
+                }
             }
             else if (p.WindowSize > 0 || p.TileSize > 0)
             {
@@ -127,11 +131,17 @@ internal static class VisionTowerGraph
             }
         }
 
+        if (b.HasWeight("vision.pre_norm.weight"))
+        {
+            // Inkling 2: a norm of every trunk input row (patches with their position embedding, the class row).
+            x = Norm(b, p, x, "vision.pre_norm");
+        }
+
         Value? cos = null;
         Value? sinSigned = null;
         if (p.RopeBase > 0)
         {
-            (cos, sinSigned) = RotaryTables(b, p, positions);
+            (cos, sinSigned) = RotaryTables(b, p, positions, trunkOrder);
         }
 
         var deepstack = new List<Value>();
@@ -495,14 +505,17 @@ internal static class VisionTowerGraph
     /// [row·f | col·f] are repeated to span the head (rotation pairs (i, i + head_dim/2)). Returns cos and the sign-folded
     /// sin (negated on the first half) as [N, 1, D], so that rotate(x) = x·cos + swap_halves(x)·sinSigned. The interleaved layout (Pixtral)
     /// rotates adjacent pairs (2i, 2i + 1): pair i &lt; head_dim/4 by row·f_i, pair head_dim/4 + i by col·f_i·base^(-2/head_dim) (the odd
-    /// frequencies of the head), each angle repeated for both elements of its pair and the sine negated on the even elements.
+    /// frequencies of the head), each angle repeated for both elements of its pair and the sine negated on the even elements. The pairwise layout
+    /// (Inkling 2) rotates adjacent pairs too, pair i &lt; head_dim/4 by col·f_i and pair head_dim/4 + i by row·f_i. A tower with a class token in its
+    /// trunk (<paramref name="trunkOrder"/>) puts the class row at position (0, 0) and the patches at (row + 1, col + 1), in trunk order.
     /// </summary>
-    private static (Value Cos, Value SinSigned) RotaryTables(GraphBuilder b, VisionParameters p, Value positions)
+    private static (Value Cos, Value SinSigned) RotaryTables(GraphBuilder b, VisionParameters p, Value positions, Value? trunkOrder)
     {
         int D = p.HeadDim;
         int F = D / 4;
         bool split = p.RopeLayout == VisionParameters.SplitRopeLayout;
-        bool interleaved = p.RopeLayout == VisionParameters.InterleavedRopeLayout;
+        bool pairwise = p.RopeLayout == VisionParameters.PairwiseRopeLayout;
+        bool interleaved = pairwise || p.RopeLayout == VisionParameters.InterleavedRopeLayout;
         var freqs = new float[F];
         var oddFreqs = new float[F];
         for (int j = 0; j < F; j++)
@@ -522,9 +535,23 @@ internal static class VisionTowerGraph
         var cs = b.Constant("rope_signs", DataType.F32, new Shape(1, 1, D), Bytes(signs));
 
         var pos = b.Emit1("Cast", [positions], Attributes.From(("type", DataType.F32.Name)));
+        if (p.ClassToken && trunkOrder is not null)
+        {
+            // [patches (1-based) | class row at the origin] in trunk order.
+            pos = b.Gather(b.Concat(0, b.Scale(pos, 1f, 1f), b.Constant("rope_class_position", DataType.F32, new Shape(1, 2), new byte[2 * sizeof(float)])), trunkOrder,
+                "trunk_positions");
+        }
+
         var row = b.Mul(b.Slice(pos, 1, 0, 1), cf);
         Value angle;
-        if (interleaved)
+        if (pairwise)
+        {
+            // Adjacent pairs, the columns on the first half, the rows on the second, the same frequencies.
+            var col = b.Mul(b.Slice(pos, 1, 1, 1), cf);
+            var pairs = b.Reshape(b.Concat(1, col, row), 0, 2 * F, 1);
+            angle = b.Reshape(b.Concat(2, pairs, pairs), 0, 1, D);
+        }
+        else if (interleaved)
         {
             var col = b.Mul(b.Slice(pos, 1, 1, 1), b.Constant("rope_freqs_odd", DataType.F32, new Shape(1, F), Bytes(oddFreqs)));
             var pairs = b.Reshape(b.Concat(1, row, col), 0, 2 * F, 1);
@@ -547,7 +574,7 @@ internal static class VisionTowerGraph
     {
         int q = D / 4;
         Value swapped;
-        if (layout == VisionParameters.InterleavedRopeLayout)
+        if (layout is VisionParameters.InterleavedRopeLayout or VisionParameters.PairwiseRopeLayout)
         {
             // Adjacent pairs (2i, 2i + 1) swapped: x viewed as [N, heads·D/2, 2].
             long heads = x.Shape[1].Fixed;

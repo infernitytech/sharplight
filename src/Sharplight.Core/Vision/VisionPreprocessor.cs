@@ -112,9 +112,58 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             return ProcessTiles(image);
         }
 
+        if (p.ResizeMode == VisionParameters.PadResize)
+        {
+            return ProcessPadded(image);
+        }
+
         var (tw, th) = TargetSize(image.Width, image.Height);
         byte[] px = image.Width == tw && image.Height == th ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, tw, th, p.ResizeFilter, PillowOrder);
         return Patchify(Normalize(px), tw, th);
+    }
+
+    /// <summary>
+    /// <see cref="VisionParameters.PadResize"/> (Inkling 2): the image keeps its size and is padded on the right and bottom to multiples of
+    /// patch_size·merge_size with <see cref="VisionParameters.PadValue"/>, normalized like the pixels (the processor pads before its fused rescale and
+    /// normalization). Only an image whose padded area exceeds the pixel bound is first resized within it (as llama.cpp does; the reference processor
+    /// never resizes).
+    /// </summary>
+    private PreprocessedImage ProcessPadded(ImageInput image)
+    {
+        int factor = p.PatchSize * p.SpatialMergeSize;
+        static int Align(int v, int f) => (v + f - 1) / f * f;
+        long maxPixels = limits?.MaxTokens is int xt ? xt * (long)factor * factor : p.MaxPixels;
+        int w = image.Width;
+        int h = image.Height;
+        byte[] px = image.Rgb;
+        if (maxPixels > 0 && (long)Align(w, factor) * Align(h, factor) > maxPixels)
+        {
+            (w, h) = TargetSize(image.Width, image.Height);
+            px = Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        }
+
+        int tw = Align(w, factor);
+        int th = Align(h, factor);
+        var normalized = Normalize(px);
+        var values = new float[3 * tw * th];
+        Span<float> pad = stackalloc float[3];
+        for (int c = 0; c < 3; c++)
+        {
+            pad[c] = (p.PadValue / 255f - p.ImageMean[c]) / p.ImageStd[c];
+        }
+
+        for (int y = 0; y < th; y++)
+        {
+            for (int x = 0; x < tw; x++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    values[(y * tw + x) * 3 + c] = y < h && x < w ? normalized[(y * w + x) * 3 + c] : pad[c];
+                }
+            }
+        }
+
+        return Patchify(values, tw, th);
     }
 
     // Whether resizes take Pillow 11+'s pass order (VisionParameters.ResizePassOrder).
@@ -700,11 +749,18 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         }
 
         var (ei, ew) = PositionTaps(positions, gh, gw);
+        // An untiled tower with a class row in its trunk (Inkling 2): one view, the class row first (tiled towers set the views' order themselves).
+        int[] trunkOrder = [];
+        int[] patchRows = [];
+        if (p.ClassRowPerView && p.TileSize == 0)
+        {
+            (_, trunkOrder, patchRows) = ViewWindows([n]);
+        }
         return new PreprocessedImage
         {
             Width = tw, Height = th, GridHeight = gh, GridWidth = gw, MergedHeight = gh / m, MergedWidth = gw / m,
             Patches = patches, Positions = positions, EmbeddingIndex = ei, EmbeddingWeight = ew, WindowSpans = patchSpans, WindowOrder = order,
-            Layout = OutputLayout(gh / m, gw / m), ConvNeighbors = ConvNeighbors(positions, gh, gw),
+            Layout = OutputLayout(gh / m, gw / m), ConvNeighbors = ConvNeighbors(positions, gh, gw), TrunkOrder = trunkOrder, PatchRows = patchRows,
         };
     }
 
