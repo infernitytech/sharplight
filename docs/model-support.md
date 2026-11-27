@@ -676,10 +676,24 @@ llama-mtmd-cli (HEAD a07831a) and to transformers in float32 on the files' own w
 `InternVlVisionTests`). The ggml-org files come from OpenGVLab's checkpoint, whose weights differ from the -hf release's by f16 rounding; the tower
 (its class row is an attention sink of magnitude ~200) turns that into 10 % relative rms in the embeddings, so references must use the files' weights
 (`tools/internvl_reference.py --gguf --mmproj`). The Q8_0 text file is not compared token for token: llama.cpp's 8-bit activations move a near-tie
-after ~15 tokens. Not done: the Hugging Face import of `InternVLForConditionalGeneration` (#137), real 6B-ViT and InternVL3.5 checks (#138), and chat
-templates that take text content only (the InternVL GGUFs' Qwen2 template) still need the image token in the text (#136).
+after ~15 tokens. Releases (#138, `InternVlReleaseTests`, same two images, CPU, llama-mtmd-cli 9fa7a33 `--temp 0 -n 64 --jinja`): InternVL3.5-1B / 2B
+(bartowski's BF16 text + BF16 mmproj, Qwen3 text) — image embeddings within 2e-5 relative rms of transformers on the files' weights and 64 greedy
+tokens identical to it; llama-mtmd-cli agrees on the single view and leaves both after 25..45 tokens of the tiled image (its CPU bf16 matmuls round
+the activations to bf16), so those expectations are prefixes. InternVL2.5-1B / 4B (ggml-org F16, Qwen2.5 text): embeddings 1e-5, 64 greedy tokens
+identical to transformers and to llama-mtmd-cli; ggml-org's 2.5 files carry no `tokenizer.ggml.eos_token_id`, so llama.cpp falls back to id 11 (",")
+and stops at the first comma unless run with `--override-kv tokenizer.ggml.eos_token_id=int:151645` (the engine ends at the template's `<|im_end|>`).
+There is no -hf release of InternVL 2.5: `tools/internvl_hf_config.py <InternVL3-*-hf dir> <text.gguf> <mmproj.gguf> <out>` writes a config dir
+from the GGUFs' metadata for `internvl_reference.py`. The 6B ViT on InternVL3-38B (unsloth Q4_K_M text + F16 mmproj, 11 GB; InternViT-6B: RMS norms,
+full-width q/k norms, 45 blocks of 3200): embeddings within 7e-4 relative rms of transformers in float32 on the mmproj's weights
+(`internvl_reference.py --mmproj --vision-only`, the text model does not fit in float32) — the f16 tower's activations, against 1e-5 for the 300M
+towers; with the Q4_K_M text model 64 greedy tokens identical to llama-mtmd-cli on the single view; on the tiled image the first token is a near-tie
+("This" 24.38 / "The" 24.27 in the engine, llama.cpp takes "The"), and with that token forced the next 30 are identical before the two engines'
+different 8-bit activations of the quantized text model part on another near-tie. Not checked: InternVL 2.5 releases with InternLM2 text (2B, 26B; ggml-org publishes none, InternLM2 text itself is supported)
+and the 78B; the 38B's BF16 text model (76 GB) does not fit in RAM next to the reference runs on fedora-blackwell. Not done: the Hugging Face import
+of `InternVLForConditionalGeneration` (#137), and chat templates that take text content only (the InternVL GGUFs' Qwen2 template) still need the
+image token in the text (#136).
 
-mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
+mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0), InternVL3.5-1B / 2B (BF16), InternVL2.5-1B / 4B (f16), InternVL3-38B-Instruct (F16 mmproj, Q4_K_M). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
 
 ## 8. Test assets and llama.cpp reference outputs
 

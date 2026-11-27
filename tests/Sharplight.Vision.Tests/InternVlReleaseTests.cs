@@ -18,7 +18,9 @@ public class InternVlReleaseTests
 {
     private static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/gguf/internvl");
 
-    public sealed record Release(string Dir, string Gguf, string Mmproj, string Single, string Tiled);
+    // TiledForced: text put after the generation prompt of the tiled image, llama.cpp's first word where it and the engine sit on a near-tie of
+    // the first token (Tiled then holds the rest of llama.cpp's output).
+    public sealed record Release(string Dir, string Gguf, string Mmproj, string Single, string Tiled, string? TiledForced = null);
 
     // llama-mtmd-cli's greedy output per release (its leading newline dropped): 448x448, then 896x448. A text ending in "…" is llama.cpp's output
     // up to where it leaves transformers on the files' weights (llama.cpp's CPU bf16 matmuls round the activations to bf16); the engine follows
@@ -39,6 +41,16 @@ public class InternVlReleaseTests
         ["InternVL2_5-4B"] = new("InternVL2_5-4B", "InternVL2_5-4B-f16.gguf", "mmproj-InternVL2_5-4B-f16.gguf",
             "This image is a vintage newspaper clipping from The New York Times, dated July 20, 1969. It reports on the historic event of the first moon landing by astronauts Neil Armstrong and Buzz Aldrin. The headline reads 'MEN WALK ON MOON' and the subheadline states 'AST",
             "This image is a scanned page from The New York Times newspaper, dated July 20, 1969. The headline reads 'MEN WALK ON MOON' and details the historic event of astronauts landing on the moon, collecting rocks, and planting a flag. The page also includes a smaller headline"),
+        // InternViT-6B (RMS norms, q/k norms) with the Qwen2.5-32B text model; unsloth's Q4_K_M (the 76 GB BF16 text model does not fit in
+        // RAM next to the reference runs), so the text side is the same quantized file in both engines. Single view: 64 tokens identical.
+        ["InternVL3-38B"] = new("InternVL3-38B", "InternVL3-38B-Instruct-Q4_K_M.gguf", "mmproj-F16.gguf",
+            "The image is a front page of The New York Times newspaper dated July 21, 1969. The headline reads \"MEN WALK ON MOON\" with a subheadline stating \"Astronauts Land on Plain; Collect Rocks, Plant Flag.\" The page includes a photograph of the lunar",
+            " image is a front page of The New York Times newspaper dated Monday, July 21, 1969. The headline reads 'MEN WALK ON MOON' in large, bold letters. Below the …",
+            // Tiled: the first token is a near-tie ("This" 24.38 vs "The" 24.27 in the engine, whose tower is within 7e-4 of transformers);
+            // llama.cpp takes "The". From there the engine follows it for 30 tokens, until llama.cpp's "Below the main headline, there are
+            // subheadings that say 'ASTRONAUTS LAND ON PL" against the engine's "Below the headline, there is a subheading that states": the
+            // Q4_K_M text model under the two engines' different 8-bit activations (no float32 reference for the 32B text model here).
+            TiledForced: "The"),
     };
 
     public static TheoryData<string, string> Cases()
@@ -78,8 +90,15 @@ public class InternVlReleaseTests
         // The templates take text content only (#136): the image token goes right before the text, where llama-mtmd-cli puts its marker.
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "Describe this image.")], addGenerationPrompt: true);
+        int maxNewTokens = 64;
+        if (tiled && r.TiledForced is { } forced)
+        {
+            prompt += forced;
+            maxNewTokens -= model.Tokenizer.Encode(forced, addSpecial: false).Length;
+        }
+
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new GenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new GenerationOptions { MaxNewTokens = maxNewTokens, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }
