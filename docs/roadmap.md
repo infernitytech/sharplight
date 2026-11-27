@@ -211,8 +211,9 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   2-16 rows -16 to -18 % on Vulkan, Q8_0 at 12-16 rows -12 to -14 %). Next:
   - confirm the 16-subgroup rule on the Blackwell card's full 27B steps (unmeasured there, §125.5); the gap to f16's
     ~1.65 TB/s remains;
-  - fold the small [5120→48] split-K matmuls (~0.9 ms per step in the serialized profile; their in-GEMM reduction removes
-    the reduce launches but did not change a Qwen3.5-0.8B step's GPU time, §125.5);
+  - the small [5120→48] β / α split-K matmuls (~1 ms per step in the serialized profile) are not worth folding: they share
+    a barrier batch with the qkv / z GEMMs, and removing a whole one of the pair left the 27B's 8 / 16-row steps unchanged
+    on Vulkan and CUDA (§128; the in-GEMM reduction alone neither, §125.5);
   - make Q8_0 at 5–8 rows use the direct GEMM (10–13 % faster) without changing greedy MTP output (§23.3);
   - serving against vLLM (§28.6): 0.81x / 0.82x / 0.69x / 0.77x at 1 / 4 / 16 / 64 streams (bf16 state opt-in: 0.83x /
     0.85x / 0.71x / 0.80x); mixed decode + prompt steps are 70 % fp8 GEMM at 100-500 rows and 20 % delta rule (§28.4).

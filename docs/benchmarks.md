@@ -19118,3 +19118,65 @@ nvidia-smi --query-gpu=timestamp,power.draw,power.limit,clocks.sm,clocks.mem,uti
 # Summaries
 python3 bench/results/s127/summ.py bench/results/s127/steps.txt; python3 bench/results/s127/summ_probe.py bench/results/s127/probe.txt
 ```
+
+## 128. The 27B's [5120→48] β / α split-K matmuls: not worth folding (removing a whole one of the pair leaves the 16-row step unchanged; RTX PRO 6000, Vulkan and CUDA) (2026-11-27)
+
+Issue #95, left over from sections 29.5 and 125.5. Machine: fedora-blackwell, RTX PRO 6000 Blackwell Max-Q (188 SMs,
+300 W cap). Models: `Qwen/Qwen3.8-27B-FP8` and Qwen3.8-27B Q8_0 (`.slm`). The gated delta net projects each layer's input
+twice to 48 columns (β and α, `Qwen35Adapter.LinearAttention`); at 8 and 16 rows each runs as a bf16 split-K gemm_cm2 plus
+a `splitk_reduce`. Base is `main` at `4c6758e9`. No code change: the branch keeps the source tree of `main`. Raw results are
+in [`bench/results/s128/`](../bench/results/s128).
+
+### 128.1 Serialized profile
+
+BatchBench `--profile 16 --profile-mode greedy`, 27B FP8, 16 decode rows (`prof16_fp8_*.txt`), per step:
+
+| provider | step GPU (profiled) | [5120→48] split-K | reduces (β / α share) | together |
+|---|---:|---:|---:|---:|
+| Vulkan | 28.9 ms | 96 x 7.8 µs min, 0.80 ms | 0.31 ms (96 of 128) | ~1.0 ms |
+| CUDA | 30.5 ms | 96 x 5.3 µs min, 0.87 ms | 0.52 ms (96 of 96) | ~1.4 ms |
+
+### 128.2 Full steps
+
+BatchBench `--slots 16 --ctx 2048 --modes greedy --sizes 8,16 --reps 40`, GPU minimum per step, median over alternated
+process runs (`steps_fp8.txt`: 6 rounds, `steps_q8_0.txt`: 4 rounds; `ab.sh`, `summ.py`). The card sat at its cap
+(`power.csv`: median 300 W, SM clock median 1.68 GHz, software power cap the active throttle reason). Variants:
+
+* **fused**: `SHARPLIGHT_SPLITK_FUSED=1`, the reduction in the last workgroup (bit-identical), no reduce launches.
+* **probe**: a temporary graph change (not kept) that drops the α matmul and feeds β's raw projection to α. It removes
+  one of the two launches and its reduce completely, so its gain bounds what any fold of the pair (one launch, twice
+  the columns) could gain. The Q8_0 `.slm` stores its graph, so the probe does not apply there (dispatches unchanged).
+
+27B FP8, ms (change against base; dispatches per step):
+
+| provider | rows | base | fused | probe | probe + fused |
+|---|---|---|---|---|---|
+| Vulkan | 8 | 26.25 (1030) | 26.39, +0.5 % (1030) | 26.23, -0.1 % (934) | 26.02, -0.9 % (934) |
+| Vulkan | 16 | 29.48 (1158) | 29.77, +1.0 % (1030) | 29.75, +0.9 % (1014) | 29.61, +0.5 % (934) |
+| CUDA | 8 | 24.48 (998) | 24.52, +0.2 % (998) | 24.54, +0.3 % (902) | 24.54, +0.3 % (902) |
+| CUDA | 16 | 26.15 (1142) | 26.20, +0.2 % (1046) | 26.15, 0.0 % (998) | 26.35, +0.8 % (950) |
+
+27B Q8_0, fused against base: Vulkan 8 / 16 rows 27.43 → 27.41 / 28.44 → 28.40 ms, CUDA 27.98 → 28.02 / 26.62 → 26.79 ms.
+
+All changes are within the ±1-2 % round-to-round spread. Even 144 fewer dispatches per 16-row step (probe + fused) do not
+make it faster. The barrier count does not change (Vulkan 789 at 16 rows in every variant): β, α, qkv and z read the same
+normed input and nothing else, so `HazardTracker` can put them in one barrier batch (removing launches removed no
+barrier), and the two small GEMMs run beside the big qkv / z skinny GEMMs. Their ~1 ms in the serialized profile is
+time the step does not pay. CUDA graphs replay the launches, so there is no per-launch host cost either.
+
+### 128.3 Conclusion
+
+The fold (a derived concatenated [96, 5120] weight on splitk.slang's `MULTI` form, the issue's plan) is not implemented:
+its upper bound on the full 27B step is zero on both providers. The same holds for `SHARPLIGHT_SPLITK_FUSED` as a
+default. Small independent launches next to bandwidth-bound GEMMs of the same batch are not a lever on this card; the
+16-row gap to vLLM stays in the skinny GEMMs' weight read rate (section 127, 29.5).
+
+### 128.4 Commands
+
+```bash
+bench/BatchBench/bin/Release/net11.0/BatchBench ~/models/hf/Qwen3.8-27B-FP8 --provider vulkan|cuda --slots 16 --ctx 2048 \
+  --modes greedy --sizes 16 --reps 20 --profile 16 --profile-mode greedy --profile-top 30
+# Alternated rounds (PROBE95 existed only in the temporary probe build: α = β's linear output)
+bench/results/s128/ab.sh ~/models/hf/Qwen3.8-27B-FP8 fp8 5 bench/results/s128/steps_fp8.txt
+python3 bench/results/s128/summ.py bench/results/s128/steps_fp8.txt
+```
