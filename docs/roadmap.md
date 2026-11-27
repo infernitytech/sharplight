@@ -386,8 +386,9 @@ GPU (Vulkan):
 - **Chunked delta rule, split form**: the sequential part now waits between steps rather than on tensor cores. FLA's
   split (short sequential state pass plus a parallel output kernel) needs 100–400 MB scratch for an estimated 1–2 % of
   prefill (§18).
-- **Chunked scans for other recurrences**: Mamba-2 is a simplified case of the chunked delta-rule kernel; RWKV-7 needs a
-  formulation for its per-channel decay (§18).
+- **Chunked scans for other recurrences**: Mamba-2 SSD runs on the chunked delta-rule kernels (benchmarks §135; computing
+  C Bᵀ once per group instead of per head is open, #162); RWKV-7 needs a formulation for its per-channel decay and low-rank
+  term (FLA `chunk_dplr`, #161).
 - **ONNX `LinearAttention`**: the delta / gated delta rules with Hq = Hkv and per-head decay run on the chunked delta-rule
   kernels (benchmarks §132); the linear / gated rules (a β-free chunked variant), per-key-dim decay and grouped query
   heads still take the per-column kernel.

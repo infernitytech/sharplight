@@ -642,6 +642,12 @@ internal static class DiagnosticSwitches
     /// <summary>True when the gated delta rule may use its chunked tensor-core form for long runs.</summary>
     public static bool DeltaChunked { get; } = IsNotZero("SHARPLIGHT_DELTA_CHUNK");
 
+    /// <summary>
+    /// True when the Mamba-2 selective scan (scalar decay per head) may use the chunked SSD form of the delta-rule kernels for long
+    /// runs (<c>SHARPLIGHT_SSM_CHUNK=0</c> keeps the token-by-token scan; <c>SHARPLIGHT_DELTA_CHUNK=0</c> disables both).
+    /// </summary>
+    public static bool SsmChunked { get; } = IsNotZero("SHARPLIGHT_SSM_CHUNK");
+
     /// <summary>Rows of one sequence from which the chunked delta rule serves it.</summary>
     public static int DeltaChunkMinRows { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_MIN") ?? "64", CultureInfo.CurrentCulture);
 

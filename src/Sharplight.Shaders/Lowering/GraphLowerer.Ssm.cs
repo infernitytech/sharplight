@@ -64,16 +64,45 @@ public sealed partial class GraphLowerer
             rowsPerBlock /= 2;
         }
 
+        // Chunked SSD form (chunked.slang, SSD) for long runs: a scalar decay per head and head sizes the chunk kernels take; in the
+        // rollback form after the token-by-token kernel (which replays the committed rows), for runs longer than any tentative one.
+        bool scalarDecay = a.Rank == 1;
+        var chunked = scalarDecay && DiagnosticSwitches.SsmChunked ? ChunkedDeltaPlan(N, P) : null;
+        int chunkMin = Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows);
+        if (records is not null)
+        {
+            chunkMin = Math.Max(chunkMin, (int)records.Shape[2] + 1);
+        }
+
+        void EmitChunked(DeltaChunkPlan plan)
+        {
+            var common = Macros([("HK", G), ("HV", H), ("DK", N), ("DV", P),
+                ("QS0", c.Strides[0]), ("QS1", c.Strides[1]), ("KS0", b.Strides[0]), ("KS1", b.Strides[1]), ("VS0", x.Strides[0]), ("VS1", x.Strides[1]),
+                ("SCALE", 1f), ("GROUPED_HEADS", true), ("MULTI_SEQ", runs is not null), ("SSD", true), ("DT_MIN", n.Attributes.Get("dt_min", 0f)),
+                ("G_TS", dt.Strides[0]), ("G_HS", 1), ("STATE_FMT", RecurrentStateFormat(st.Type)), .. snapshot]);
+            EmitChunkedDeltaRule([n], plan, common, chunkMin, c, b, x, dt, dtb, st, y, runs, snaps, ssd: (a, d));
+        }
+
+        if (chunked is { } plan && records is null)
+        {
+            EmitChunked(plan);
+        }
+
         long timeBlock = Math.Clamp(2048 / N, 1, 16);
         var k = Lib("ssm.slang", "ssm_scan", Macros([("H", H), ("P", P), ("G", G), ("N", N),
             ("XS0", x.Strides[0]), ("XS1", x.Strides[1]), ("DTS0", dt.Strides[0]), ("BS0", b.Strides[0]), ("BS1", b.Strides[1]), ("CS0", c.Strides[0]), ("CS1", c.Strides[1]),
             ("LPR", lanesPerRow), ("PB", rowsPerBlock), ("TB", timeBlock), ("DT_MIN", n.Attributes.Get("dt_min", 0f)), ("MULTI_SEQ", runs is not null), ("A_STATE", a.Rank == 2),
-            ("STATE_FMT", RecurrentStateFormat(st.Type)), .. rollback, .. snapshot]));
+            ("STATE_FMT", RecurrentStateFormat(st.Type)), ("SEQ_MAX_ROWS", chunked is not null && runs is not null ? chunkMin - 1 : 0), .. rollback, .. snapshot]));
+        Func<Bindings, bool> when = chunked is null || runs is not null ? _ => true : bd => Rows(bd, x) < chunkMin;
         Emit($"ssm_scan {n.Output.Name}", [n],
-            [Always(k, b => new Grid((uint)H, (uint)(P / rowsPerBlock), runs is null ? 1u : (uint)Rows(b, runs)))],
+            [new KernelVariant(when, k, b => new Grid((uint)H, (uint)(P / rowsPerBlock), runs is null ? 1u : (uint)Rows(b, runs)))],
             [Pointer(x), Pointer(dt), Pointer(dtb), Pointer(a),
              Pointer(b), Pointer(c), Pointer(d), Pointer(st),
              Pointer(y), .. SeqArgs(runs, commits, records, snaps), TokenArg(x)],
             [x, dt, dtb, a, b, c, d, st, .. SequenceTables(runs, commits, records, snaps)], [y, st, .. records is null ? [] : (TensorRef[])[records]]);
+        if (chunked is { } rollbackPlan && records is not null)
+        {
+            EmitChunked(rollbackPlan);
+        }
     }
 }

@@ -68,10 +68,12 @@ public sealed partial class GraphLowerer
     /// token-by-token kernel in the same step. <paramref name="rowsPerSymbol"/>: token rows per unit of q's symbolic outer
     /// dimension (LinearAttention views its [N, T, ...] operands as N·T rows); <paramref name="maxRunRows"/>, when positive, bounds
     /// every run's row count (the chunk grid of the triangular solve then covers one run instead of the whole batch).
+    /// <paramref name="ssd"/>: the Mamba-2 selective scan (macro <c>SSD</c>, see <c>chunked.slang</c>): q = C, k = B, v = x, g = the raw
+    /// dt, beta = the dt bias, plus A and D per head; G and dt then take two planes of the decay scratch.
     /// </summary>
     private void EmitChunkedDeltaRule(Node[] nodes, DeltaChunkPlan plan, Dictionary<string, string> common, int chunkMin,
         TensorRef q, TensorRef k, TensorRef v, TensorRef g, TensorRef beta, TensorRef st, TensorRef o, TensorRef? runs, TensorRef? snapshots = null,
-        long rowsPerSymbol = 1, long maxRunRows = 0)
+        long rowsPerSymbol = 1, long maxRunRows = 0, (TensorRef A, TensorRef D)? ssd = null)
     {
         // A static view already counts every row.
         long perSymbol = q.Symbol is null ? 1 : rowsPerSymbol;
@@ -83,7 +85,7 @@ public sealed partial class GraphLowerer
         long scratchRows = q.Shape[0] + DeltaChunkRows;
         long qkBytes = Align256(plan.Parts * 2L * scratchRows * hk * dk * 2);
         long tpBytes = Align256(plan.Parts * 2L * scratchRows * hv * DeltaChunkRows * 2);
-        long gBytes = Align256(scratchRows * hv * 4);
+        long gBytes = Align256((ssd is null ? 1 : 2) * scratchRows * hv * 4);
         _deltaChunkScratch ??= NewBuffer(BufferKind.Activations, "delta-chunk", 0);
         _deltaChunkScratch.Bytes = Math.Max(_deltaChunkScratch.Bytes, qkBytes + tpBytes + gBytes);
         var qkPlanes = new TensorRef(_deltaChunkScratch, 0, DataType.F16, [qkBytes / 2], [1], null);
@@ -100,7 +102,10 @@ public sealed partial class GraphLowerer
         Func<Bindings, bool> when = runs is null ? b => QRows(b) >= chunkMin : b => QRows(b) - Rows(b, runs) + 1 >= chunkMin;
         uint Runs(Bindings b) => runs is null ? 1u : (uint)Rows(b, runs);
         KernelArg[] args = [Pointer(q), Pointer(k), Pointer(v), Pointer(g), Pointer(beta), Pointer(st), Pointer(o),
-            Pointer(qkPlanes), Pointer(tpPlanes), Pointer(cumDecay), .. SeqArgs(runs, snapshots), TokenArg(q, perSymbol)];
+            Pointer(qkPlanes), Pointer(tpPlanes), Pointer(cumDecay), .. ssd is { } s ? [Pointer(s.A), Pointer(s.D)] : (KernelArg[])[],
+            .. SeqArgs(runs, snapshots), TokenArg(q, perSymbol)];
+        TensorRef[] ssdA = ssd is { } sa ? [sa.A] : [];
+        TensorRef[] ssdD = ssd is { } sd ? [sd.D] : [];
         TensorRef[] runTable = SequenceTables(runs, null, null, snapshots);
         // A run keeping a snapshot inside starts with a shorter chunk (chunked.slang), so it may span one chunk more.
         long extraRows = snapshots is null ? 0 : DeltaChunkRows - 1;
@@ -112,11 +117,11 @@ public sealed partial class GraphLowerer
 
         var prepKernel = Lib("chunked.slang", "delta_chunk_prep", macros);
         Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, prepKernel, b => new Grid((uint)hv, Grid.Div((maxRunRows > 0 ? maxRunRows : QRows(b)) + extraRows, DeltaChunkRows), Runs(b)))],
-            args, [qkPlanes, g, beta, .. runTable], [tpPlanes, cumDecay]);
+            args, [qkPlanes, g, beta, .. ssdA, .. runTable], [tpPlanes, cumDecay]);
 
         var stateKernel = Lib("chunked.slang", "delta_chunk_state", macros);
         Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, stateKernel, b => new Grid((uint)hv, (uint)(dv / plan.Columns), Runs(b)))],
-            args, [qkPlanes, tpPlanes, cumDecay, v, st, .. runTable], [o, st]);
+            args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st]);
     }
 
     private static long Align256(long bytes) => (bytes + 255) / 256 * 256;
