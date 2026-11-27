@@ -1,6 +1,7 @@
-"""Writes a tiny random Gemma 3 (HF gemma3), Idefics3 / SmolVLM (idefics3) or LFM2-VL (lfm2_vl) vision-language checkpoint for the image tests.
+"""Writes a tiny random Gemma 3 (HF gemma3), Idefics3 / SmolVLM (idefics3), LFM2-VL (lfm2_vl) or InternVL (internvl, internvl_rms)
+vision-language checkpoint for the image tests.
 
-Usage: python mk_tiny_siglip_vl.py <gemma3|idefics3|lfm2_vl> <tokenizer_dir> <out_dir>
+Usage: python mk_tiny_siglip_vl.py <gemma3|idefics3|lfm2_vl|internvl|internvl_rms> <tokenizer_dir> <out_dir>
 
 <tokenizer_dir> holds the real model's tokenizer and processor files (gemma3: e.g. unsloth/gemma-3-4b-it; idefics3:
 HuggingFaceTB/SmolVLM-256M-Instruct, *.json / *.model / *.txt only); they are copied, with the processor configs scaled to the tiny tower.
@@ -9,6 +10,10 @@ Both towers are SigLIP (2 layers, width 32, patch 8, 64-pixel images = an 8×8 p
 - idefics3: 64-pixel tiles, pixel shuffle with scale factor 2 (16 tokens per tile) and the linear connector; Llama text model (2 layers).
 - lfm2_vl (tokenizer: LiquidAI/LFM2-VL-450M): a SigLIP 2 NaFlex tower instead (patch 16, the size llama.cpp's converter assumes; a 4×4 learned
   position grid resampled to every view), pixel unshuffle by 2, LayerNorm and GELU MLP; LFM2 text model (conv, conv, attention, conv layers).
+- internvl (tokenizer: OpenGVLab/InternVL3-1B-hf): an InternViT tower instead (class token, learned 8×8 + 1 position table, layer scale,
+  exact GELU; 64-pixel tiles), pixel shuffle by 2 (16 tokens per tile), LayerNorm and GELU MLP projector; Qwen2 text model (2 layers).
+  internvl_rms: the same with the 6B ViT's RMS norms and full-width query / key RMS norms (InternVL 2.5 / 3 26B..78B).
+  vision_config.architectures is InternVisionModel, which selects llama.cpp's mmproj converter (it reads the Intern-S1 tensor names).
 Weights are drawn wider than the default init so the greedy continuation depends on the input. tools/siglip_vl_reference.py writes the
 references, tools/convert_tiny_mmproj.py the GGUF / mmproj files.
 """
@@ -18,11 +23,11 @@ import shutil
 import sys
 
 import torch
-from transformers import (Gemma3Config, Gemma3ForConditionalGeneration, Idefics3Config, Idefics3ForConditionalGeneration, Lfm2VlConfig,
-                          Lfm2VlForConditionalGeneration)
+from transformers import (Gemma3Config, Gemma3ForConditionalGeneration, Idefics3Config, Idefics3ForConditionalGeneration, InternVLConfig,
+                          InternVLForConditionalGeneration, Lfm2VlConfig, Lfm2VlForConditionalGeneration)
 
 kind, tokenizer_dir, out = sys.argv[1], sys.argv[2], sys.argv[3]
-torch.manual_seed({"gemma3": 53, "idefics3": 59}.get(kind, 67))
+torch.manual_seed({"gemma3": 53, "idefics3": 59, "internvl": 71, "internvl_rms": 73}.get(kind, 67))
 vision = dict(hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2, image_size=64, patch_size=8,
               hidden_act="gelu_pytorch_tanh", layer_norm_eps=1e-6)
 if kind == "gemma3":
@@ -45,6 +50,19 @@ elif kind == "lfm2_vl":
                           projector_use_layernorm=True, image_token_id=396, tie_word_embeddings=True)
     config.architectures = ["Lfm2VlForConditionalGeneration"]
     model = Lfm2VlForConditionalGeneration(config).eval()
+elif kind in ("internvl", "internvl_rms"):
+    # The tokenizer has one id beyond the release's vocab_size 151674 (llama.cpp's converter asserts every id fits).
+    text = dict(model_type="qwen2", vocab_size=151680, hidden_size=64, intermediate_size=128, num_hidden_layers=2, num_attention_heads=4,
+                num_key_value_heads=2, rms_norm_eps=1e-6, rope_theta=1000000.0, max_position_embeddings=2048, tie_word_embeddings=True,
+                architectures=["Qwen2ForCausalLM"])
+    rms = kind == "internvl_rms"
+    vision_i = dict(hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2, image_size=[64, 64], patch_size=[8, 8],
+                    hidden_act="gelu", layer_norm_eps=1e-6, attention_bias=not rms, norm_type="rms_norm" if rms else "layer_norm", use_qk_norm=rms,
+                    layer_scale_init_value=0.1, use_mean_pooling=True)
+    config = InternVLConfig(text_config=text, vision_config=vision_i, downsample_ratio=0.5, projector_hidden_act="gelu", image_seq_length=16,
+                            image_token_id=151667, vision_feature_layer=-1, vision_feature_select_strategy="default", tie_word_embeddings=True)
+    config.architectures = ["InternVLForConditionalGeneration"]
+    model = InternVLForConditionalGeneration(config).eval()
 else:
     text = dict(vocab_size=49280, hidden_size=64, intermediate_size=96, num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2,
                 rms_norm_eps=1e-5, rope_theta=100000.0, max_position_embeddings=2048, tie_word_embeddings=False, model_type="llama")
@@ -57,6 +75,11 @@ with torch.no_grad():
     for name, p in model.named_parameters():
         if kind == "lfm2_vl" and "conv.conv" in name:
             p.normal_(0, 0.3)
+        elif "lambda_" in name:
+            # InternViT's layer scale: per-channel factors around 0.5, so that both residual branches matter.
+            p.copy_(0.5 + torch.randn_like(p) * 0.2)
+        elif "cls_token" in name or "position_embeddings" in name:
+            p.normal_(0, 0.5)
         elif "norm" in name and name.endswith("weight"):
             # Gemma's RMS norms store w with the scale 1 + w; SigLIP's LayerNorms the scale itself.
             p.copy_((torch.randn_like(p) * 0.1) + (0.0 if "language_model" in name and kind == "gemma3" else 1.0))
@@ -68,6 +91,26 @@ with torch.no_grad():
             p.normal_(0, 0.08)
 
 model.save_pretrained(out, safe_serialization=True)
+if kind.startswith("internvl"):
+    # transformers 5 writes the legacy names (vision_tower.*, language_model.model.*); llama.cpp's converter reads the current ones
+    # (model.vision_tower.*, model.multi_modal_projector.*, model.language_model.*), which transformers loads as well.
+    from safetensors.torch import load_file, save_file
+    path = os.path.join(out, "model.safetensors")
+    renamed = {}
+    for k, v in load_file(path).items():
+        if k.startswith("language_model.model."):
+            k = "model.language_model." + k[len("language_model.model."):]
+        elif k.startswith("language_model.lm_head."):
+            k = "lm_head." + k[len("language_model.lm_head."):]
+        elif k.startswith(("vision_tower.", "multi_modal_projector.")):
+            k = "model." + k
+        renamed[k] = v
+    save_file(renamed, path, metadata={"format": "pt"})
+    # transformers drops the sub-config architectures; llama.cpp's converter picks its InternVL classes by them.
+    cfg = json.load(open(os.path.join(out, "config.json")))
+    cfg["vision_config"]["architectures"] = ["InternVisionModel"]
+    cfg["text_config"]["architectures"] = ["Qwen2ForCausalLM"]
+    json.dump(cfg, open(os.path.join(out, "config.json"), "w"), indent=2)
 if kind in ("gemma3", "lfm2_vl"):
     # The Hub's (transformers 4) tensor names, which llama.cpp's converter expects and transformers 5 still loads.
     from safetensors.torch import load_file, save_file
@@ -88,6 +131,10 @@ if kind == "gemma3":
 elif kind == "lfm2_vl":
     # 128-pixel tiles of 8×8 patches (16 tokens each), images of 4..16 tokens.
     pre.update(tile_size=128, min_image_tokens=4, max_image_tokens=16, max_num_patches=64)
+elif kind.startswith("internvl"):
+    # 64-pixel tiles of 8×8 patches (16 tokens each); the model's dynamic tiling (up to 12 tiles plus the thumbnail).
+    pre.update(size={"height": 64, "width": 64}, crop_to_patches=True, min_patches=1, max_patches=12)
+    proc.update(image_seq_length=16)
 else:
     pre.update(size={"longest_edge": 128}, max_image_size={"longest_edge": 64})
     proc.update(image_seq_len=16)

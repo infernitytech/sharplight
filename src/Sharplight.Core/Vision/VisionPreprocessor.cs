@@ -97,15 +97,23 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             return ProcessLfm2(image);
         }
 
+        if (p.TileLayout == VisionParameters.InternVlTileLayout)
+        {
+            return ProcessInternVl(image);
+        }
+
         if (p.TileSize > 0)
         {
             return ProcessTiles(image);
         }
 
         var (tw, th) = TargetSize(image.Width, image.Height);
-        byte[] px = image.Width == tw && image.Height == th ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, tw, th, p.ResizeFilter);
+        byte[] px = image.Width == tw && image.Height == th ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, tw, th, p.ResizeFilter, PillowOrder);
         return Patchify(Normalize(px), tw, th);
     }
+
+    // Whether resizes take Pillow 11+'s pass order (VisionParameters.ResizePassOrder).
+    private bool PillowOrder => p.ResizePassOrder == VisionParameters.PillowResizePassOrder;
 
     // Normalization: (x/255 - mean) / std  ==  x * a + b.
     private float[] Normalize(byte[] px)
@@ -177,8 +185,8 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     {
         int T = p.TileSize;
         var (rw, rh, w, h) = TiledSize(image.Width, image.Height);
-        var resized = image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter);
-        var refined = w == rw && h == rh ? resized : Resize(resized, w, h, rw, rh, p.ResizeFilter);
+        var resized = image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        var refined = w == rw && h == rh ? resized : Resize(resized, w, h, rw, rh, p.ResizeFilter, PillowOrder);
         int columns = rw / T;
         int rows = rh / T;
         if (columns == 1 && rows == 1)
@@ -201,7 +209,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             }
         }
 
-        var overview = Resize(refined, rw, rh, T, T, p.ResizeFilter);
+        var overview = Resize(refined, rw, rh, T, T, p.ResizeFilter, PillowOrder);
         return PatchifyTiles(Normalize(overview), tiles, columns, rows);
     }
 
@@ -279,12 +287,86 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         return (sw, sh, grid.W, grid.H);
     }
 
+    /// <summary>
+    /// InternVL's tile grid (columns, rows; transformers' GotOcr2 <c>get_optimal_tiled_canvas</c>, OpenGVLab's <c>find_closest_aspect_ratio</c>): among
+    /// the grids of <see cref="VisionParameters.MinTiles"/>..<see cref="VisionParameters.MaxTiles"/> tiles, ordered by tile count (columns-major
+    /// enumeration before that, sorted stably), the one closest to the image's aspect ratio; a tie goes to the later grid when the image covers more
+    /// than half of its area.
+    /// </summary>
+    internal (int Columns, int Rows) InternVlGrid(int width, int height)
+    {
+        var grids = new List<(int W, int H)>();
+        for (int gw = 1; gw <= p.MaxTiles; gw++)
+        {
+            for (int gh = 1; gh <= p.MaxTiles; gh++)
+            {
+                if (gw * gh >= p.MinTiles && gw * gh <= p.MaxTiles)
+                {
+                    grids.Add((gw, gh));
+                }
+            }
+        }
+
+        double aspect = (double)width / height;
+        double area = (double)width * height;
+        double best = double.PositiveInfinity;
+        var grid = (W: 1, H: 1);
+        foreach (var r in grids.OrderBy(r => r.W * r.H))
+        {
+            double diff = Math.Abs(aspect - (double)r.W / r.H);
+            if (diff < best)
+            {
+                best = diff;
+                grid = r;
+            }
+            else if (diff == best && area > 0.5 * p.TileSize * p.TileSize * r.W * r.H)
+            {
+                grid = r;
+            }
+        }
+
+        return grid;
+    }
+
+    /// <summary>
+    /// InternVL (see <see cref="VisionParameters.InternVlTileLayout"/>): the image resized to its tile grid and cut into tiles, then the thumbnail (the
+    /// image resized to one tile); a 1 × 1 grid is the resized image alone.
+    /// </summary>
+    private PreprocessedImage ProcessInternVl(ImageInput image)
+    {
+        int T = p.TileSize;
+        var (columns, rows) = InternVlGrid(image.Width, image.Height);
+        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        if (columns * rows == 1)
+        {
+            return PatchifyTiles(Normalize(Resized(T, T)), [], 0, 0);
+        }
+
+        var grid = Resized(columns * T, rows * T);
+        var tiles = new List<float[]>();
+        for (int r = 0; r < rows; r++)
+        {
+            for (int c = 0; c < columns; c++)
+            {
+                var tile = new byte[3 * T * T];
+                for (int y = 0; y < T; y++)
+                {
+                    Array.Copy(grid, 3 * ((r * T + y) * columns * T + c * T), tile, 3 * y * T, 3 * T);
+                }
+
+                tiles.Add(Normalize(tile));
+            }
+        }
+
+        return PatchifyTiles(Normalize(Resized(T, T)), tiles, columns, rows);
+    }
+
     /// <summary>LFM2-VL (see <see cref="VisionParameters.Lfm2TileLayout"/>): one smart-resized view, or the tiles of a grid and the thumbnail.</summary>
     private PreprocessedImage ProcessLfm2(ImageInput image)
     {
         int T = p.TileSize;
         var (sw, sh, columns, rows) = Lfm2Layout(image.Width, image.Height);
-        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter);
+        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
         if (columns == 0)
         {
             return PatchifyViews([(Normalize(Resized(sw, sh)), sw, sh)], 0, 0);
@@ -325,18 +407,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     {
         var patched = views.Select(v => Patchify(v.Rgb, v.Width, v.Height)).ToArray();
         int total = patched.Sum(v => v.PatchCount);
-        var spans = new int[total * 2];
-        int first = 0;
-        foreach (var v in patched)
-        {
-            for (int i = 0; i < v.PatchCount; i++)
-            {
-                spans[(first + i) * 2] = first;
-                spans[(first + i) * 2 + 1] = v.PatchCount;
-            }
-
-            first += v.PatchCount;
-        }
+        var (spans, trunkOrder, patchRows) = ViewWindows([.. patched.Select(v => v.PatchCount)]);
 
         return new PreprocessedImage
         {
@@ -344,8 +415,49 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             GridHeight = total, GridWidth = 1, MergedHeight = total / p.MergeUnit, MergedWidth = 1,
             Patches = [.. patched.SelectMany(v => v.Patches)], Positions = [.. patched.SelectMany(v => v.Positions)],
             EmbeddingIndex = [.. patched.SelectMany(v => v.EmbeddingIndex)], EmbeddingWeight = [.. patched.SelectMany(v => v.EmbeddingWeight)],
-            WindowSpans = spans, TileColumns = columns, TileRows = rows,
+            WindowSpans = spans, TrunkOrder = trunkOrder, PatchRows = patchRows, TileColumns = columns, TileRows = rows,
         };
+    }
+
+    /// <summary>
+    /// One attention window per view of <paramref name="viewPatches"/> patches (views one after the other): the window spans over the trunk rows and,
+    /// for a tower with a class token, the trunk order (each view's class row, then its patches) and the patches' trunk rows (both empty otherwise).
+    /// </summary>
+    private (int[] Spans, int[] TrunkOrder, int[] PatchRows) ViewWindows(int[] viewPatches)
+    {
+        int extra = p.ClassToken ? 1 : 0;
+        int patches = viewPatches.Sum();
+        int trunk = patches + extra * viewPatches.Length;
+        var spans = new int[trunk * 2];
+        var order = new int[extra > 0 ? trunk : 0];
+        var patchRows = new int[extra > 0 ? patches : 0];
+        int first = 0;
+        int patch = 0;
+        foreach (int n in viewPatches)
+        {
+            int rows = n + extra;
+            for (int i = 0; i < rows; i++)
+            {
+                spans[(first + i) * 2] = first;
+                spans[(first + i) * 2 + 1] = rows;
+            }
+
+            if (extra > 0)
+            {
+                // The class row (row `patches` of [patches | class row]) first, as the reference prepends it.
+                order[first] = patches;
+                for (int i = 0; i < n; i++)
+                {
+                    order[first + 1 + i] = patch + i;
+                    patchRows[patch + i] = first + 1 + i;
+                }
+            }
+
+            first += rows;
+            patch += n;
+        }
+
+        return (spans, order, patchRows);
     }
 
     /// <summary>
@@ -363,16 +475,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         }
 
         var views = tiles.Select(t => Patchify(t, T, T)).Append(Patchify(overview, T, T)).ToArray();
-        int n = views[0].PatchCount;
-        var spans = new int[views.Length * n * 2];
-        for (int v = 0; v < views.Length; v++)
-        {
-            for (int i = 0; i < n; i++)
-            {
-                spans[(v * n + i) * 2] = v * n;
-                spans[(v * n + i) * 2 + 1] = n;
-            }
-        }
+        var (spans, trunkOrder, patchRows) = ViewWindows([.. views.Select(v => v.PatchCount)]);
 
         var first = views[0];
         return new PreprocessedImage
@@ -382,7 +485,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             MergedHeight = first.MergedHeight * views.Length, MergedWidth = first.MergedWidth,
             Patches = [.. views.SelectMany(v => v.Patches)], Positions = [.. views.SelectMany(v => v.Positions)],
             EmbeddingIndex = [.. views.SelectMany(v => v.EmbeddingIndex)], EmbeddingWeight = [.. views.SelectMany(v => v.EmbeddingWeight)],
-            WindowSpans = spans, TileColumns = columns, TileRows = rows,
+            WindowSpans = spans, TrunkOrder = trunkOrder, PatchRows = patchRows, TileColumns = columns, TileRows = rows,
         };
     }
 
@@ -678,8 +781,19 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     internal static byte[] ResizeBicubic(byte[] src, int sw, int sh, int dw, int dh) => Resize(src, sw, sh, dw, dh, ImageResampleFilter.Bicubic);
 
     /// <summary>Antialiased resize of interleaved 8-bit RGB with PIL's bilinear or bicubic filter (rounded and clamped to 8 bits after each pass).</summary>
-    internal static byte[] Resize(byte[] src, int sw, int sh, int dw, int dh, ImageResampleFilter filter)
+    /// <remarks>
+    /// The horizontal pass runs first (torchvision, Pillow before 11); with <paramref name="pillowOrder"/> the vertical one does when the height
+    /// shrinks by more than twice as many pixels as the width, as Pillow 11+ decides (Resample.c). With the 8-bit rounding after each pass the order
+    /// shows next to sharp edges (up to ~25 steps).
+    /// </remarks>
+    internal static byte[] Resize(byte[] src, int sw, int sh, int dw, int dh, ImageResampleFilter filter, bool pillowOrder = false)
     {
+        if (pillowOrder && sh - dh > 0 && sh - dh > 2 * (sw - dw) && sw != dw)
+        {
+            // The vertical pass first: the first call's horizontal pass is the identity.
+            return Resize(Resize(src, sw, sh, sw, dh, filter), sw, dh, dw, dh, filter);
+        }
+
         var (hs, hc, hw, hm) = ImageResampling.Coefficients(sw, dw, filter);
         var (vs, vc, vw, vm) = ImageResampling.Coefficients(sh, dh, filter);
         // Both passes round and clamp to 8 bits, as PIL (and torchvision's antialiased resize of uint8 images) does; the intermediate clamp

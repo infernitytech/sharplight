@@ -17,7 +17,7 @@ public sealed class VisionEncoder : IDisposable
     private readonly CompiledModel? _tile;
     private readonly RunParameters _run = new();
     private readonly Value? _patches, _positions, _embIndex, _embWeight;
-    private readonly Value? _windowSpans, _windowOrder, _layout;
+    private readonly Value? _windowSpans, _windowOrder, _layout, _trunkOrder, _patchRows;
     private readonly string _output = VisionParameters.EmbeddingsOutput;
 
     /// <summary>The model the encoder belongs to.</summary>
@@ -73,7 +73,8 @@ public sealed class VisionEncoder : IDisposable
             Fallback = fallback,
             Compile = new CompileOptions
             {
-                MaxTokens = maxPatches,
+                // Rows of the largest activation: the patches, plus the class rows of a tower with one per view.
+                MaxTokens = p.ClassRowPerView ? maxPatches + maxTokens : maxPatches,
                 ContextLength = 1,
                 SymbolBounds = new Dictionary<string, long>
                 {
@@ -81,6 +82,8 @@ public sealed class VisionEncoder : IDisposable
                     [VisionParameters.MergedSymbol] = maxTokens,
                     // At most one separator per merged token plus the two boundary rows.
                     [VisionParameters.OutputSymbol] = 2L * maxTokens + 2,
+                    // At most one class row per view, and every view has at least one merged token.
+                    [VisionParameters.TrunkSymbol] = maxPatches + (long)maxTokens,
                 },
                 DisabledFeatures = disabledFeatures ?? new HashSet<string>(),
                 CacheFor = cacheFor,
@@ -118,6 +121,8 @@ public sealed class VisionEncoder : IDisposable
         _windowSpans = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.WindowSpansInput);
         _windowOrder = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.WindowOrderInput);
         _layout = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.LayoutInput);
+        _trunkOrder = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.TrunkOrderInput);
+        _patchRows = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.PatchRowsInput);
     }
 
     /// <summary>Width of one embedding row: the language model's hidden size, times 1 + the number of DeepStack layers.</summary>
@@ -166,10 +171,23 @@ public sealed class VisionEncoder : IDisposable
         }
         else if (_windowSpans is not null)
         {
-            // Tiled towers: one attention window per tile.
-            if (image.WindowSpans.Length != 2 * n)
+            // Tiled towers: one attention window per tile (with a class token per view: over the trunk rows, which the trunk order places).
+            int trunk = image.TrunkRowCount;
+            if (image.WindowSpans.Length != 2 * trunk || (_trunkOrder is not null) != (image.TrunkOrder.Length > 0) || image.PatchRows.Length != (_patchRows is null ? 0 : n))
             {
-                throw new ArgumentException("The image was not preprocessed for this encoder's tiles (window spans missing).", nameof(image));
+                throw new ArgumentException("The image was not preprocessed for this encoder's tiles (window spans, trunk order or patch rows missing).", nameof(image));
+            }
+
+            if (_trunkOrder is not null)
+            {
+                if (trunk > MaxPatches + MaxPatches / Parameters.MergeUnit)
+                {
+                    throw new InvalidOperationException($"The image has {trunk} trunk rows but the encoder was compiled for at most {MaxPatches + MaxPatches / Parameters.MergeUnit}.");
+                }
+
+                _compiled.SetInput<int>(_trunkOrder, image.TrunkOrder);
+                _compiled.SetInput<int>(_patchRows!, image.PatchRows);
+                _run.Symbols[VisionParameters.TrunkSymbol] = trunk;
             }
 
             _compiled.SetInput<int>(_windowSpans, image.WindowSpans);

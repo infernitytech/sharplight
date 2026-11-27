@@ -1,11 +1,13 @@
-"""Preprocessing references for the tiny Gemma 3 and Idefics3 checkpoints of mk_tiny_siglip_vl.py and for LFM2-VL (the real
+"""Preprocessing references for the tiny Gemma 3, Idefics3 and InternVL checkpoints of mk_tiny_siglip_vl.py and for LFM2-VL (the real
 LiquidAI/LFM2-VL-450M processor: its tiny checkpoint has other token bounds than the 64..256 llama.cpp fixes): transformers' image processor
 (PIL; LFM2-VL's is torchvision only) on synthetic 8-bit images, value(y, x, c) = (7·x + 3·y + 50·c + (x·y) % 31) % 256 (the formula of the C# test).
 
 Usage: python siglip_vl_preprocess_reference.py <model_dir>
 
-Writes <model_dir>/reference_preprocess.json: per image size the processor's pixel values (views in its order, channels first) and, for Idefics3
-and LFM2-VL, the tile grid (rows, cols); for LFM2-VL also every view's size ("views": [[width, height], ...]), as its views differ in size.
+InternVL's is GotOcr2ImageProcessorPil with crop_to_patches (the model's dynamic tiling; the tiny checkpoint's preprocessor_config.json turns it
+on, the release's -hf config leaves it off).
+Writes <model_dir>/reference_preprocess.json: per image size the processor's pixel values (views in its order, channels first) and, for Idefics3,
+InternVL (tiled images only) and LFM2-VL, the tile grid (rows, cols); for LFM2-VL also every view's size ("views": [[width, height], ...]), as its views differ in size.
 """
 import json
 import os
@@ -16,10 +18,12 @@ from PIL import Image
 from transformers import AutoImageProcessor
 
 model_dir = sys.argv[1]
-lfm2 = json.load(open(os.path.join(model_dir, "config.json")))["model_type"] == "lfm2_vl"
+model_type = json.load(open(os.path.join(model_dir, "config.json")))["model_type"]
+lfm2 = model_type == "lfm2_vl"
 processor = AutoImageProcessor.from_pretrained(model_dir) if lfm2 else AutoImageProcessor.from_pretrained(model_dir, backend="pil")
 cases = []
-sizes = [(300, 200), (150, 380), (97, 41), (1200, 700), (2000, 300), (640, 1600)] if lfm2 else [(300, 200), (150, 380), (64, 64), (97, 41)]
+sizes = [(300, 200), (150, 380), (97, 41), (1200, 700), (2000, 300), (640, 1600)] if lfm2 \
+    else [(300, 200), (150, 380), (64, 64), (97, 41), (40, 900), (128, 64)] if model_type == "internvl" else [(300, 200), (150, 380), (64, 64), (97, 41)]
 for width, height in sizes:
     y, x = np.mgrid[0:height, 0:width]
     rgb = np.stack([(7 * x + 3 * y + 50 * c + (x * y) % 31) % 256 for c in range(3)], axis=-1).astype(np.uint8)
@@ -44,6 +48,11 @@ for width, height in sizes:
     case = {"width": width, "height": height, "pixels": [round(float(v), 6) for v in pixels]}
     if "rows" in out:
         case.update(rows=int(np.asarray(out["rows"]).reshape(-1)[0]), cols=int(np.asarray(out["cols"]).reshape(-1)[0]))
+    if model_type == "internvl" and int(np.asarray(out["num_patches"]).reshape(-1)[0]) > 1:
+        from transformers.models.got_ocr2.image_processing_pil_got_ocr2 import get_optimal_tiled_canvas
+        size = processor.size
+        cols, rows = get_optimal_tiled_canvas((height, width), (size["height"], size["width"]), processor.min_patches, processor.max_patches)
+        case.update(rows=int(rows), cols=int(cols))
     cases.append(case)
     print(width, height, pixels.shape, case.get("rows"), case.get("cols"))
 

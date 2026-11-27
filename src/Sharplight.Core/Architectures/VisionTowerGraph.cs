@@ -10,8 +10,8 @@ namespace Sharplight.Architectures;
 /// <see cref="VisionParameters"/> and <c>vision.*</c> weights (documented on <see cref="VisionParameters"/>):
 /// patch embedding (a MatMul over the patchified input, optionally normed: GLM-4V) + learned position embedding (bilinear or bicubic taps) →
 /// optional class row (EVA2-CLIP: appended after the patches; attention without rotary embedding does not depend on row order, and the output
-/// layout leaves it out) → pre-norm or post-norm transformer blocks (LayerNorm or RMS norm, fused or separate QKV bidirectional multi-head attention with axial 2-D rotary
-/// embedding, over the whole image or within windows (Qwen2.5-VL), plain or gated MLP) → optional trunk post-norm (PaddleOCR-VL, GLM-4V) →
+/// layout leaves it out; tiled InternViT: one class row per view, placed by the trunk-order input and dropped again before the merger) → pre-norm or post-norm transformer blocks (LayerNorm or RMS norm, fused or separate QKV bidirectional multi-head attention with axial 2-D rotary
+/// embedding, over the whole image or within windows (Qwen2.5-VL), plain or gated MLP, optional layer scales: InternViT) → optional trunk post-norm (PaddleOCR-VL, GLM-4V) →
 /// patch merger (optional per-patch norm, m×m merge, optional linear downsample and linear/LayerNorm/GELU projection (GLM-4V), plain or
 /// gated 2-layer MLP) producing embeddings of the language model's hidden size, optionally followed by an output stage (HunyuanVL: a learned
 /// separator row after every row of merged tokens, a linear projection, learned begin / end rows and a final norm, composed through the
@@ -36,6 +36,8 @@ internal static class VisionTowerGraph
         Value? windowSpans = null;
         Value? windowOrder = null;
         Value? layout = null;
+        Value? trunkOrder = null;
+        Value? patchRows = null;
         using (b.Group("input"))
         {
             var patches = b.Input(VisionParameters.PatchesInput, InputRole.Media, DataType.F32, new Shape(N, p.PatchDim));
@@ -46,7 +48,15 @@ internal static class VisionTowerGraph
             }
 
             embWeight = b.Input(VisionParameters.EmbeddingWeightInput, InputRole.Other, DataType.F32, new Shape(N, p.PositionTaps));
-            if (p.WindowSize > 0 || p.TileSize > 0)
+            if (p.ClassRowPerView)
+            {
+                // InternViT on tiles: every view's class row joins its patches in the trunk (S = N + views rows).
+                var S = Dim.Sym(VisionParameters.TrunkSymbol);
+                trunkOrder = b.Input(VisionParameters.TrunkOrderInput, InputRole.Other, DataType.I32, new Shape(S));
+                patchRows = b.Input(VisionParameters.PatchRowsInput, InputRole.Other, DataType.I32, new Shape(N));
+                windowSpans = b.Input(VisionParameters.WindowSpansInput, InputRole.RowSpans, DataType.I32, new Shape(S, 2));
+            }
+            else if (p.WindowSize > 0 || p.TileSize > 0)
             {
                 // Tiled towers (Idefics3) attend within each tile: one window per tile, already in output order.
                 windowSpans = b.Input(VisionParameters.WindowSpansInput, InputRole.RowSpans, DataType.I32, new Shape(N, 2));
@@ -93,6 +103,11 @@ internal static class VisionTowerGraph
         {
             var classRow = b.Add(Row(b, "vision.class_embedding"), Row(b, "vision.class_position_embedding"), "class_row");
             x = b.Concat(0, x, classRow);
+            if (trunkOrder is not null)
+            {
+                // Per view: its class row, then its patches.
+                x = b.Gather(x, trunkOrder, "trunk_rows");
+            }
         }
 
         Value? cos = null;
@@ -115,6 +130,11 @@ internal static class VisionTowerGraph
                 var dsUp = b.Linear(merged, d + "up.weight", d + "up.bias");
                 deepstack.Add(b.Linear(Activation(b, dsUp, p.MergerActivation), d + "down.weight", d + "down.bias", $"{d}out"));
             }
+        }
+
+        if (patchRows is not null)
+        {
+            x = b.Gather(x, patchRows, "patch_rows");
         }
 
         if (b.HasWeight("vision.post_norm.weight"))
@@ -271,24 +291,40 @@ internal static class VisionTowerGraph
             }
 
             var ga = b.Emit1("Attention", mask is not null ? [gq, gk, gv, mask] : [gq, gk, gv], Attributes.From(("scale", scale), ("causal", false)), $"{w}attn");
-            return Mlp(b, p, b.Add(x, b.Linear(b.Reshape(ga, n, H), w + "attention.o.weight", w + "attention.o.bias"), $"{w}attn_residual"), w);
+            var go = LayerScale(b, b.Linear(b.Reshape(ga, n, H), w + "attention.o.weight", w + "attention.o.bias"), w + "attention.layer_scale");
+            return Mlp(b, p, b.Add(x, go, $"{w}attn_residual"), w);
         }
 
+        // Query / key norms over the whole row ([hidden] weights, InternViT-6B) apply before the split into heads, per-head ones (Gemma 4) after.
+        bool rowQkNorm = p.QkNorm && b.Weight(w + "attention.q_norm.weight").Shape[0].Fixed == H && H != D;
         if (b.HasWeight(w + "attention.qkv.weight"))
         {
             var qkv = b.Linear(h, w + "attention.qkv.weight", w + "attention.qkv.bias");          // [N, 3H]: q | k | v
-            qk = b.Reshape(b.Slice(qkv, 1, 0, 2L * H), n, 2 * heads, D);                       // [N, 2·heads, D]
+            var qkRows = b.Slice(qkv, 1, 0, 2L * H);
+            if (rowQkNorm)
+            {
+                qkRows = b.Concat(1, b.RmsNorm(b.Slice(qkRows, 1, 0, H), b.Weight(w + "attention.q_norm.weight"), p.NormEps),
+                    b.RmsNorm(b.Slice(qkRows, 1, H, H), b.Weight(w + "attention.k_norm.weight"), p.NormEps));
+            }
+
+            qk = b.Reshape(qkRows, n, 2 * heads, D);                                             // [N, 2·heads, D]
             v = b.Reshape(b.Slice(qkv, 1, 2L * H, H), n, heads, D);
         }
         else
         {
-            var q0 = b.Reshape(b.Linear(h, w + "attention.q.weight", w + "attention.q.bias"), n, heads, D);
-            var k0 = b.Reshape(b.Linear(h, w + "attention.k.weight", w + "attention.k.bias"), n, heads, D);
-            qk = b.Concat(1, q0, k0);
+            var q1 = b.Linear(h, w + "attention.q.weight", w + "attention.q.bias");
+            var k1 = b.Linear(h, w + "attention.k.weight", w + "attention.k.bias");
+            if (rowQkNorm)
+            {
+                q1 = b.RmsNorm(q1, b.Weight(w + "attention.q_norm.weight"), p.NormEps);
+                k1 = b.RmsNorm(k1, b.Weight(w + "attention.k_norm.weight"), p.NormEps);
+            }
+
+            qk = b.Concat(1, b.Reshape(q1, n, heads, D), b.Reshape(k1, n, heads, D));
             v = b.Reshape(b.Linear(h, w + "attention.v.weight", w + "attention.v.bias"), n, heads, D);
         }
 
-        if (p.QkNorm)
+        if (p.QkNorm && !rowQkNorm)
         {
             // Per-head RMS norms of the queries and keys (Gemma 4), before the rotation.
             qk = b.Concat(1, b.RmsNorm(b.Slice(qk, 1, 0, heads), b.Weight(w + "attention.q_norm.weight"), p.NormEps),
@@ -308,7 +344,7 @@ internal static class VisionTowerGraph
         var q = b.Slice(qk, 1, 0, heads);
         var k = b.Slice(qk, 1, heads, heads);
         var attn = b.Emit1("Attention", windowSpans is not null ? [q, k, v, windowSpans] : [q, k, v], Attributes.From(("scale", scale), ("causal", false)), $"{w}attn");
-        var o = b.Linear(b.Reshape(attn, n, H), w + "attention.o.weight", w + "attention.o.bias");
+        var o = LayerScale(b, b.Linear(b.Reshape(attn, n, H), w + "attention.o.weight", w + "attention.o.bias"), w + "attention.layer_scale");
         if (sandwich)
         {
             o = Norm(b, p, o, w + "attention.post_norm");
@@ -332,8 +368,13 @@ internal static class VisionTowerGraph
             down = Norm(b, p, down, w + "mlp.post_norm");
         }
 
+        down = LayerScale(b, down, w + "mlp.layer_scale");
+
         return b.Add(x, postNorm ? Norm(b, p, down, w + "post_attention_norm") : down, $"{w}l_out");
     }
+
+    // A residual branch times its per-channel layer scale (InternViT's ls1 / ls2), when the tower has one.
+    private static Value LayerScale(GraphBuilder b, Value x, string name) => b.HasWeight(name) ? b.Mul(x, b.Weight(name)) : x;
 
     // m×m neighbouring patches (consecutive in merge-window order) → one row of m²·hidden.
     private static Value Merge(GraphBuilder b, Value x, VisionParameters p) => p.MergeUnit == 1 ? x

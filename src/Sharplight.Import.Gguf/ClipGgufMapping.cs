@@ -25,7 +25,9 @@ namespace Sharplight.Import.Gguf;
 /// (LFM2-VL: SigLIP 2 NaFlex tower on smart-resized views or tiles plus a thumbnail, antialiased resampling of the position grid, pixel unshuffle,
 /// LayerNorm and GELU MLP, the LFM2-VL prompt layout) belongs to <c>hybrid</c> (the LFM2 language model). <c>pixtral</c> (Pixtral, Mistral Small 3.x,
 /// Ministral 3: RMS-norm ViT with interleaved 2-D rotary embedding, optional patch merger, GELU projector and an <c>[IMG_BREAK]</c> row after every
-/// image row but the last) belongs to <c>decoder</c> (the <c>mistral3</c> / <c>llama</c> text models).
+/// image row but the last) belongs to <c>decoder</c> (the <c>mistral3</c> / <c>llama</c> text models). <c>internvl</c> (InternVL 2.5 / 3 / 3.5: InternViT with a
+/// class row per tile, layer scales, LayerNorm or (6B ViT) RMS norms with full-width query / key norms, pixel shuffle and the LayerNorm-GELU
+/// projector on the model's dynamic tiling, rows framed by <c>&lt;img&gt;</c> / <c>&lt;/img&gt;</c>) belongs to <c>decoder</c> (Qwen2 / Qwen3 / InternLM2 text models).
 /// The source is imported with the canonical id of the text architecture so adapters can use it as an auxiliary
 /// source with role <c>mmproj</c>.
 /// </summary>
@@ -51,12 +53,15 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     /// <c>Lfm2Tiles</c>: LFM2-VL's views (<c>clip.vision.preproc_*</c> tiling keys with llama.cpp's defaults for older files, 64..256 image tokens).
     /// <c>MinTokens</c> / <c>MaxTokens</c> (when <c>MaxTokens</c> &gt; 0): the smart resize's bounds in merged tokens (llama.cpp's
     /// <c>set_limit_image_tokens</c>), used when the file stores no pixel bounds. <c>ProjectorWidth</c>: the embedding width is the row count of
-    /// <c>mm.2.weight</c> (Pixtral files store an unrelated <c>clip.vision.projection_dim</c>).
+    /// <c>mm.2.weight</c> (Pixtral files store an unrelated <c>clip.vision.projection_dim</c>). <c>InternVlTiles</c>: InternVL's dynamic tiling into tiles
+    /// of <c>clip.vision.image_size</c> (<c>clip.vision.preproc_min_tiles</c> / <c>_max_tiles</c>, llama.cpp's defaults 1 and 12), a class row per view
+    /// (row 0 of the position table is the class token's), RMS norms when the blocks' norms have no bias (the 6B ViT) and full-width query / key norms
+    /// when the file has them.
     /// </summary>
     private sealed record Projector(string Architecture, int TemporalPatchSize, long MinPixels, long MaxPixels, float RopeBase, string DefaultActivation = "gelu_tanh",
         string NormType = "layer", bool LearnedPositions = true, IReadOnlyDictionary<string, string>? Names = null, IReadOnlyDictionary<string, object>? Extra = null,
         bool ClassToken = false, bool ExactGelu = false, bool AxialPositions = false, int DefaultMerge = 2, bool FixedSize = false, bool Tiled = false,
-        bool Lfm2Tiles = false, int MinTokens = 0, int MaxTokens = 0, bool ProjectorWidth = false);
+        bool Lfm2Tiles = false, int MinTokens = 0, int MaxTokens = 0, bool ProjectorWidth = false, bool InternVlTiles = false);
 
     // Processor defaults of the Qwen3-VL family (the file does not store them; same as its Hugging Face preprocessor_config.json).
     private static readonly Dictionary<string, Projector> s_projectors = new(StringComparer.Ordinal)
@@ -235,6 +240,27 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["rope.layout"] = "interleaved", ["merger.row_separator"] = true, ["merger.row_separator.last"] = false, ["image_token"] = "[IMG]",
                 ["image_end_token"] = "[IMG_END]",
             }),
+        // InternVL 2.5 / 3 / 3.5 (InternViT-300M / -6B): patch convolution with bias, the class row v.class_embd (row 0 of v.position_embd), pre-norm
+        // blocks with layer scales ls1 / ls2 and exact GELU, no trunk post-norm; the class rows are dropped, then pixel shuffle by
+        // clip.vision.projector.scale_factor and the projector mm.model.mlp.0 (LayerNorm, eps 1e-5) → mm.model.mlp.1 → GELU → mm.model.mlp.3.
+        // Bicubic resize to the tile grid and the thumbnail as the model's dynamic_preprocess (PIL, Pillow 11+'s pass order); the prompt frames all rows
+        // with <img> / </img>.
+        ["internvl"] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, ExactGelu: true, InternVlTiles: true,
+            Names: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["v.class_embd"] = "vision.class_embedding",
+                ["mm.model.mlp.0.weight"] = "vision.merger.merged_norm.weight",
+                ["mm.model.mlp.0.bias"] = "vision.merger.merged_norm.bias",
+                ["mm.model.mlp.1.weight"] = "vision.merger.up.weight",
+                ["mm.model.mlp.1.bias"] = "vision.merger.up.bias",
+                ["mm.model.mlp.3.weight"] = "vision.merger.down.weight",
+                ["mm.model.mlp.3.bias"] = "vision.merger.down.bias",
+            },
+            Extra: new Dictionary<string, object>
+            {
+                ["class_token"] = true, ["merger.norm_eps"] = 1e-5f, ["merger.norm.type"] = "layer", ["tile.layout"] = "internvl", ["resize.pass_order"] = "pillow",
+                ["image_token"] = "<IMG_CONTEXT>", ["image_begin_token"] = "<img>", ["image_end_token"] = "</img>",
+            }),
         [DeepseekOcr] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "quick_gelu"),
         [DeepseekOcr2] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "silu"),
     };
@@ -289,7 +315,8 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             // The learned position grid is (image_size / patch_size)² entries; PaddleOCR files store sqrt(max_pixels) as image_size, so the
             // tensor's row count is taken when the file has it.
             [a + "position_embedding_count"] = !p.LearnedPositions ? 0
-                : g.Tensor("v.position_embd.weight") is { } pos ? (int)pos.Shape[p.AxialPositions ? 1 : 0].Fixed : (int)Math.Pow(g.Int("vision.image_size") / patch, 2),
+                // Gemma 4's two tables [2, rows, hidden] and InternVL's [1, rows, hidden] are rank 3.
+                : g.Tensor("v.position_embd.weight") is { } pos ? (int)pos.Shape[pos.Shape.Rank == 3 ? 1 : 0].Fixed : (int)Math.Pow(g.Int("vision.image_size") / patch, 2),
             [a + "rope.base"] = p.RopeBase,
             [a + "out_hidden_size"] = p.ProjectorWidth && g.Tensor("mm.2.weight") is { } projector ? (int)projector.Shape[0].Fixed : g.Int("vision.projection_dim"),
             [a + "min_pixels"] = Pixels(g, "min_pixels") ?? p.MinPixels,
@@ -340,6 +367,23 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             md[a + "min_pixels"] = 64 * unit;
             md[a + "max_pixels"] = 256 * unit;
             md[a + "resize.filter"] = g.Raw("vision.image_resize_algo") as string ?? "bilinear";
+        }
+
+        if (p.InternVlTiles)
+        {
+            md[a + "tile_size"] = g.Int("vision.image_size");
+            md[a + "tile.min_tiles"] = g.Int("vision.preproc_min_tiles", 1);
+            md[a + "tile.max_tiles"] = g.Int("vision.preproc_max_tiles", 12);
+            md[a + "position_embedding_count"] = (int)md[a + "position_embedding_count"] - 1;   // row 0 is the class token's
+            if (g.Tensor("v.blk.0.ln1.bias") is null)
+            {
+                md[a + "norm.type"] = "rms";   // InternViT-6B
+            }
+
+            if (g.Tensor("v.blk.0.attn_q_norm.weight") is not null)
+            {
+                md[a + "attention.qk_norm"] = true;
+            }
         }
 
         if (p.MaxTokens > 0)
@@ -409,6 +453,8 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         ["ffn_up.bias"] = "mlp.up.bias",
         ["ffn_down.weight"] = "mlp.down.weight",
         ["ffn_down.bias"] = "mlp.down.bias",
+        ["ls1.weight"] = "attention.layer_scale",
+        ["ls2.weight"] = "mlp.layer_scale",
     };
 
     /// <summary>Tower tensors outside the blocks, GGUF name to canonical name.</summary>

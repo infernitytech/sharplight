@@ -17,7 +17,8 @@ namespace Sharplight.Vision;
 /// <c>norm.type</c> (<c>layer</c>, the default: LayerNorm with weight and bias | <c>rms</c>: RMS norm with a weight; every norm of the tower and merger);
 /// <c>norm.placement</c> (<c>pre</c>, the default: x + attn(input_norm(x)), x + mlp(post_attention_norm(x)) | <c>post</c>: x + input_norm(attn(x)),
 /// x + post_attention_norm(mlp(x)); EVA2-CLIP, CogVLM); <c>class_token</c> (bool: a learned class row, <c>vision.class_embedding</c> plus
-/// <c>vision.class_position_embedding</c>, joins the patches in the trunk; it is not part of the output);</item>
+/// <c>vision.class_position_embedding</c>, joins the patches in the trunk; it is not part of the output; a tiled tower (<c>tile_size</c>) has one class row
+/// per view, see <see cref="TrunkOrderInput"/>);</item>
 /// <item><c>attention.window</c> (side of the square attention windows in merged tokens; 0 = none, the default) with <c>attention.full_layers</c>
 /// (int[], ascending layers that attend over the whole image): windowed attention (Qwen2.5-VL). The merged-token grid is cut into windows of
 /// window×window merged tokens (the last row/column of windows is smaller when the grid is not a multiple), patches are ordered window by
@@ -55,7 +56,8 @@ namespace Sharplight.Vision;
 /// <c>interleaved</c>, Pixtral as llama.cpp stores it: rotation pairs (2i, 2i + 1), the first head_dim/4 pairs by the row with the frequencies
 /// base^(-4i/head_dim), the others by the column with base^(-(4i + 2)/head_dim)),
 /// <c>attention.scale</c> (0, the default, = 1/√head_dim), <c>attention.qk_norm</c> (bool: RMS norms of every head's query and key,
-/// <c>attention.q_norm.weight</c> / <c>attention.k_norm.weight</c> [head_dim]), <c>attention.v_norm</c> (bool: an RMS norm without weight on the values),
+/// <c>attention.q_norm.weight</c> / <c>attention.k_norm.weight</c> [head_dim]; weights of [hidden] norm the whole query and key rows instead,
+/// InternViT-6B), <c>attention.v_norm</c> (bool: an RMS norm without weight on the values),
 /// <c>norm.placement</c> <c>sandwich</c> (x + post_norm(attn(input_norm(x))), x + post_norm(mlp(pre_norm(x))): <c>input_norm</c>, <c>attention.post_norm</c>,
 /// <c>post_attention_norm</c> and <c>mlp.post_norm</c>), <c>merger.pool</c> (bool: the m×m patches of a merge unit are averaged instead of concatenated and the
 /// mean is scaled by √hidden), <c>standardize</c> (bool: <c>vision.std_bias</c> is subtracted from and <c>vision.std_scale</c> multiplies every pooled row),
@@ -65,7 +67,9 @@ namespace Sharplight.Vision;
 /// <item>Gemma 3 towers: <c>merger.pool</c> with <c>merger.pool.scale</c> <c>mean</c> (the plain average; the default <c>sqrt_hidden</c> is Gemma 4's
 /// √hidden-scaled mean), no standardization, then the RMS norm with the weight <c>vision.merger.pool_norm.weight</c> when present (the soft-embedding
 /// norm) and <c>vision.merger.out</c>; a fixed square <c>image_size</c> and <c>resize.filter</c> (<c>bicubic</c>, the default | <c>bilinear</c> |
-/// <c>lanczos</c>: Pillow's antialiased filters);</item>
+/// <c>lanczos</c>: Pillow's antialiased filters) and <c>resize.pass_order</c> (<c>horizontal</c>, the default: the horizontal pass first, as torchvision
+/// and Pillow before 11 | <c>pillow</c>: the vertical pass first when the height shrinks by more than twice as many pixels as the width, Pillow 11+;
+/// every resize of the tower's preprocessing);</item>
 /// <item>Idefics3 / SmolVLM towers: <c>tile_size</c> (side of the square tiles in pixels; 0 = none, the default) with <c>resize.longest_edge</c>: the
 /// image is resized (aspect preserved, the longer side to longest_edge, the shorter rounded up to even), then to the next multiples of tile_size
 /// (aspect preserved again, sides rounded up), and cut into a grid of tiles; the overview is that image resized to one tile. Every tile and the
@@ -83,6 +87,11 @@ namespace Sharplight.Vision;
 /// (<c>position_embedding.interpolation</c> <c>bilinear_antialias</c>); after the merge an optional LayerNorm <c>vision.merger.merged_norm</c>
 /// (epsilon <c>merger.norm_eps</c>) precedes the MLP. Prompt: <c>image_begin_token</c>, per tile <c>&lt;|img_row_r_col_c|&gt;</c> and its rows,
 /// <c>tile.global_token</c> and the thumbnail's rows, <c>image_end_token</c>; an untiled image is only its framed rows;</item>
+/// <item>InternVL towers (<c>tile.layout</c> <c>internvl</c>, the model's dynamic tiling, transformers' GotOcr2 <c>crop_to_patches</c>): the tile grid of
+/// <c>tile.min_tiles</c>..<c>tile.max_tiles</c> tiles (defaults 1, 12 there) closest to the image's aspect ratio (fewest tiles first; a tie goes to the
+/// later grid when the image covers more than half of its area), the image resized to it and cut into tiles of <c>tile_size</c>, then, when there is
+/// more than one tile, the whole image resized to one tile as thumbnail; every view has its own class row (<c>class_token</c>). Prompt:
+/// <c>image_begin_token</c>, all rows, <c>image_end_token</c>;</item>
 /// <item>preprocessing: <c>image_mean</c>, <c>image_std</c> (float[in_channels]), <c>min_pixels</c>, <c>max_pixels</c>
 /// (long; 0 = unlimited; bounds of the resized image area).</item>
 /// </list>
@@ -90,7 +99,8 @@ namespace Sharplight.Vision;
 /// <c>vision.patch_embed.{weight,bias}</c> — weight [hidden, in_channels·temporal_patch_size·patch_size²], the patch
 /// convolution flattened in (channel, frame, row, col) order; <c>vision.position_embedding.weight</c> [count, hidden]; with <c>class_token</c>
 /// <c>vision.class_embedding</c> and <c>vision.class_position_embedding</c> [hidden] (their sum is the class row);
-/// per layer <c>vision.layers.{i}.</c>: <c>input_norm</c> and <c>post_attention_norm</c> (LayerNorm weight+bias),
+/// per layer <c>vision.layers.{i}.</c>: <c>input_norm</c> and <c>post_attention_norm</c> (LayerNorm weight+bias), optionally the layer scales
+/// <c>attention.layer_scale</c> and <c>mlp.layer_scale</c> [hidden] (per-channel factors of the attention and MLP outputs before their residuals; InternViT),
 /// <c>attention.qkv</c> (fused [3·hidden, hidden], rows ordered q | k | v, each head-major) or separate <c>attention.q</c>, <c>attention.k</c>,
 /// <c>attention.v</c>, then <c>attention.o</c>, <c>mlp.up</c>, <c>mlp.down</c> and optionally <c>mlp.gate</c> (gated MLP: act(gate)·up); norms
 /// without <c>.bias</c> when <c>norm.type</c> is <c>rms</c>; the patch embedding's bias is optional; optionally <c>vision.patch_norm</c> (a norm of the patch embeddings, before the position embedding is added) and <c>vision.post_norm</c> (a norm of
@@ -111,7 +121,9 @@ namespace Sharplight.Vision;
 /// order, or window by window with windowed attention (see <see cref="VisionPreprocessor"/>); the output rows are always in merge-window raster order.
 /// With a row separator or boundary rows the graph also takes <see cref="LayoutInput"/> i32 [R] (symbol <see cref="OutputSymbol"/>): for each output
 /// row, its row in the table [merged rows (M) | class row | separator | begin | end] (the entries the model has, in that order); the output is then
-/// [R, width].
+/// [R, width]. A tiled tower with a class token (InternVL) runs its trunk on S = N + views rows: <see cref="TrunkOrderInput"/> i32 [S] (symbol
+/// <see cref="TrunkSymbol"/>) gives each trunk row's row in [patches (N) | class row], <see cref="PatchRowsInput"/> i32 [N] each patch's trunk row (the
+/// class rows are dropped before the merger), and <see cref="WindowSpansInput"/> is then [S, 2] in trunk rows (each view with its class row first).
 /// Inputs are produced by <see cref="VisionPreprocessor"/>.</para>
 /// </remarks>
 public sealed record VisionParameters
@@ -131,6 +143,10 @@ public sealed record VisionParameters
     public const string WindowOrderInput = "window_order";
     /// <summary>Name of the output-layout input, i32 [R]: per output row, its row in [merged rows | separator | begin | end].</summary>
     public const string LayoutInput = "output_layout";
+    /// <summary>Name of the trunk-order input of a tiled tower with a class token, i32 [S]: per trunk row, its row in [patches | class row].</summary>
+    public const string TrunkOrderInput = "trunk_order";
+    /// <summary>Name of the patch-rows input of a tiled tower with a class token, i32 [N]: per patch, its trunk row.</summary>
+    public const string PatchRowsInput = "patch_rows";
     /// <summary>Name of the output of the vision-encode graph, f32 [M, <see cref="EmbeddingWidth"/>].</summary>
     public const string EmbeddingsOutput = "embeddings";
     /// <summary>The image placeholder of the Qwen-VL chat templates, the default <see cref="ImageToken"/>.</summary>
@@ -141,6 +157,8 @@ public sealed record VisionParameters
     public const string MergedSymbol = "M";
     /// <summary>Symbol of the output row count R of a tower with a <see cref="LayoutInput"/>.</summary>
     public const string OutputSymbol = "R";
+    /// <summary>Symbol of the trunk row count S (patches plus one class row per view) of a tiled tower with a class token.</summary>
+    public const string TrunkSymbol = "S";
     /// <summary>Rotation pairs (i, i + head_dim/2), the default <see cref="RopeLayout"/>.</summary>
     public const string PairedRopeLayout = "paired";
     /// <summary>One half of the head per axis, each rotated on its own (Gemma 4), see <see cref="RopeLayout"/>.</summary>
@@ -165,6 +183,12 @@ public sealed record VisionParameters
     public const string Idefics3TileLayout = "idefics3";
     /// <summary>The LFM2-VL tiling and prompt layout, see <see cref="TileLayout"/>.</summary>
     public const string Lfm2TileLayout = "lfm2";
+    /// <summary>The horizontal resize pass first (torchvision, Pillow before 11), the default <see cref="ResizePassOrder"/>.</summary>
+    public const string HorizontalResizePassOrder = "horizontal";
+    /// <summary>Pillow 11+'s pass order (vertical first when the height shrinks by more than twice the width's pixels), see <see cref="ResizePassOrder"/>.</summary>
+    public const string PillowResizePassOrder = "pillow";
+    /// <summary>The InternVL dynamic tiling (tiles, then the thumbnail) and its framed prompt, see <see cref="TileLayout"/>.</summary>
+    public const string InternVlTileLayout = "internvl";
     /// <summary>
     /// PyTorch's <c>interpolate(mode="bilinear", align_corners=False, antialias=True)</c> of the learned grid to the patch grid (SigLIP 2 NaFlex), see
     /// <see cref="PositionInterpolation"/>: every patch has a dense row of weights over the whole grid.
@@ -241,17 +265,22 @@ public sealed record VisionParameters
     public string PoolScale { get; init; } = SqrtHiddenPoolScale;
     /// <summary>Filter of the image resize (antialiased when shrinking).</summary>
     public ImageResampleFilter ResizeFilter { get; init; } = ImageResampleFilter.Bicubic;
+    /// <summary>Pass order of the separable resize: <see cref="HorizontalResizePassOrder"/> or <see cref="PillowResizePassOrder"/>.</summary>
+    public string ResizePassOrder { get; init; } = HorizontalResizePassOrder;
     /// <summary>Side of the square tiles a tiled tower (Idefics3) cuts the image into, in pixels; 0 = no tiling.</summary>
     public int TileSize { get; init; }
     /// <summary>With <see cref="TileSize"/>: the longer side of the image before it is fitted to whole tiles.</summary>
     public int LongestEdge { get; init; }
-    /// <summary>Prompt layout of a tiled image: <see cref="Idefics3TileLayout"/>, or empty without tiling.</summary>
+    /// <summary>
+    /// Tiling and prompt layout of a tiled image: <see cref="Idefics3TileLayout"/>, <see cref="Lfm2TileLayout"/> or <see cref="InternVlTileLayout"/>, or
+    /// empty without tiling.
+    /// </summary>
     public string TileLayout { get; init; } = "";
     /// <summary>With <see cref="TileLayout"/>: text of the token that precedes the overview's rows.</summary>
     public string TileGlobalToken { get; init; } = "";
-    /// <summary>LFM2 tiling: fewest tiles of a tile grid.</summary>
+    /// <summary>LFM2 and InternVL tiling: fewest tiles of a tile grid.</summary>
     public int MinTiles { get; init; } = 2;
-    /// <summary>LFM2 tiling: most tiles of a tile grid.</summary>
+    /// <summary>LFM2 and InternVL tiling: most tiles of a tile grid.</summary>
     public int MaxTiles { get; init; } = 10;
     /// <summary>LFM2 tiling: an image is tiled when its area (rounded to whole merge units) exceeds max_pixels times this factor.</summary>
     public float MaxPixelsTolerance { get; init; } = 2f;
@@ -319,6 +348,8 @@ public sealed record VisionParameters
     public int PatchDim => InChannels * TemporalPatchSize * PatchSize * PatchSize;
     /// <summary>Whether the output rows are composed through <see cref="LayoutInput"/> (row separators or boundary rows).</summary>
     public bool HasLayout => RowSeparator || ImageBoundary;
+    /// <summary>Whether every view of a tiled tower has its own class row in the trunk (<see cref="TrunkOrderInput"/>, InternVL).</summary>
+    public bool ClassRowPerView => ClassToken && TileSize > 0;
 
     /// <summary>Rows an image of <paramref name="mergedHeight"/> × <paramref name="mergedWidth"/> merged tokens occupies in the language model.</summary>
     /// <param name="mergedHeight">Rows of merged tokens.</param>
@@ -352,6 +383,13 @@ public sealed record VisionParameters
                 int tileTokens = TileSize / (PatchSize * SpatialMergeSize);
                 long unit = (long)PatchSize * SpatialMergeSize * PatchSize * SpatialMergeSize;
                 return MaxTiles * tileTokens * tileTokens + (int)(MaxPixels / unit);
+            }
+
+            if (TileLayout == InternVlTileLayout)
+            {
+                // The largest grid's tiles plus the thumbnail.
+                int tileTokens = TileSize / (PatchSize * SpatialMergeSize);
+                return (MaxTiles + 1) * tileTokens * tileTokens;
             }
 
             int side = (Math.Min(LongestEdge, 4096) + TileSize - 1) / TileSize;
@@ -402,6 +440,7 @@ public sealed record VisionParameters
             Standardize = Get("standardize", false),
             PoolScale = Get("merger.pool.scale", SqrtHiddenPoolScale),
             ResizeFilter = Enum.Parse<ImageResampleFilter>(Get("resize.filter", "bicubic"), ignoreCase: true),
+            ResizePassOrder = Get("resize.pass_order", HorizontalResizePassOrder),
             TileSize = Get("tile_size", 0),
             LongestEdge = Get("resize.longest_edge", 0),
             TileLayout = Get("tile.layout", ""),
@@ -535,16 +574,25 @@ public sealed record VisionParameters
             Set("resize.filter", ResizeFilter.ToString().ToLowerInvariant());
         }
 
+        if (ResizePassOrder != HorizontalResizePassOrder)
+        {
+            Set("resize.pass_order", ResizePassOrder);
+        }
+
         if (TileSize > 0)
         {
             Set("tile_size", TileSize);
             Set("resize.longest_edge", LongestEdge);
             Set("tile.layout", TileLayout);
             Set("tile.global_token", TileGlobalToken);
-            if (TileLayout == Lfm2TileLayout)
+            if (TileLayout is Lfm2TileLayout or InternVlTileLayout)
             {
                 Set("tile.min_tiles", MinTiles);
                 Set("tile.max_tiles", MaxTiles);
+            }
+
+            if (TileLayout == Lfm2TileLayout)
+            {
                 Set("tile.max_pixels_tolerance", MaxPixelsTolerance);
                 Set("tile.use_thumbnail", UseThumbnail);
             }
@@ -678,9 +726,9 @@ public sealed record VisionParameters
             throw new InvalidDataException($"vision: rope.layout '{RopeLayout}' (paired, split, interleaved) or resize.mode '{ResizeMode}' (smart, fit_budget) is not supported.");
         }
 
-        if (ClassToken && (!HasLayout || WindowSize > 0 || RopeBase > 0))
+        if (ClassToken && ((!HasLayout && TileSize == 0) || WindowSize > 0 || RopeBase > 0))
         {
-            throw new InvalidDataException("vision: a class token needs an output layout (boundary rows or row separators), no windowed attention and no rotary embedding.");
+            throw new InvalidDataException("vision: a class token needs an output layout (boundary rows or row separators) or tiles, no windowed attention and no rotary embedding.");
         }
 
         if (HasLayout && DeepstackLayers.Length > 0)
@@ -699,17 +747,23 @@ public sealed record VisionParameters
                 $"vision: position_embedding.interpolation '{PositionInterpolation}' is not supported (bilinear, bilinear_half_pixel, bicubic, {AntialiasedBilinearInterpolation}).");
         }
 
+        if (ResizePassOrder is not (HorizontalResizePassOrder or PillowResizePassOrder))
+        {
+            throw new InvalidDataException($"vision: resize.pass_order '{ResizePassOrder}' is not supported ({HorizontalResizePassOrder}, {PillowResizePassOrder}).");
+        }
+
         if (PoolScale is not (SqrtHiddenPoolScale or MeanPoolScale) || ResizeFilter is not (ImageResampleFilter.Bilinear or ImageResampleFilter.Bicubic or ImageResampleFilter.Lanczos))
         {
             throw new InvalidDataException($"vision: merger.pool.scale '{PoolScale}' ({SqrtHiddenPoolScale}, {MeanPoolScale}) or resize.filter {ResizeFilter} (bilinear, bicubic, lanczos) is not supported.");
         }
 
-        if (TileSize < 0 || (TileSize > 0 && (TileLayout is not (Idefics3TileLayout or Lfm2TileLayout) || TileSize % (PatchSize * SpatialMergeSize) != 0
+        if (TileSize < 0 || (TileSize > 0 && (TileLayout is not (Idefics3TileLayout or Lfm2TileLayout or InternVlTileLayout) || TileSize % (PatchSize * SpatialMergeSize) != 0
             || (TileLayout == Idefics3TileLayout && LongestEdge < TileSize) || (TileLayout == Lfm2TileLayout && (MinTiles < 1 || MaxTiles < MinTiles || MaxPixels <= 0))
-            || WindowSize > 0 || HasLayout || ClassToken || DeepstackLayers.Length > 0 || Sam is not null || RopeBase > 0)))
+            || (TileLayout == InternVlTileLayout && (MinTiles < 1 || MaxTiles < MinTiles))
+            || WindowSize > 0 || HasLayout || DeepstackLayers.Length > 0 || Sam is not null || RopeBase > 0)))
         {
             throw new InvalidDataException(
-                $"vision: tile_size {TileSize} needs tile.layout '{Idefics3TileLayout}' (with resize.longest_edge >= tile_size) or '{Lfm2TileLayout}' (with 1 <= tile.min_tiles <= tile.max_tiles and max_pixels), a multiple of patch_size·spatial_merge_size and a plain tower (no windows, layout rows, class token, DeepStack, SAM stage or rotary embedding).");
+                $"vision: tile_size {TileSize} needs tile.layout '{Idefics3TileLayout}' (with resize.longest_edge >= tile_size), '{Lfm2TileLayout}' (with 1 <= tile.min_tiles <= tile.max_tiles and max_pixels) or '{InternVlTileLayout}' (with 1 <= tile.min_tiles <= tile.max_tiles), a multiple of patch_size·spatial_merge_size and a plain tower (no windows, layout rows, DeepStack, SAM stage or rotary embedding).");
         }
 
         if (PositionEmbeddingCount > 0 && !AxialPositionEmbedding && PositionGridSide * PositionGridSide != PositionEmbeddingCount)

@@ -23,8 +23,18 @@ public sealed class PreprocessedImage
     public required int[] EmbeddingIndex { get; init; }
     /// <summary>The weights of the taps in <see cref="EmbeddingIndex"/> [N, 4].</summary>
     public required float[] EmbeddingWeight { get; init; }
-    /// <summary>Windowed attention only (else empty): first patch and patch count of each patch's attention window [N, 2].</summary>
+    /// <summary>
+    /// Windowed attention only (else empty): first patch and patch count of each patch's attention window [N, 2]; with <see cref="TrunkOrder"/>
+    /// first trunk row and row count of each trunk row's view [S, 2].
+    /// </summary>
     public int[] WindowSpans { get; init; } = [];
+    /// <summary>
+    /// Tiled towers with a class token only (else empty): per trunk row, its row in [patches | class row] [S]; every view is its class row followed by
+    /// its patches (<see cref="VisionParameters.TrunkOrderInput"/>).
+    /// </summary>
+    public int[] TrunkOrder { get; init; } = [];
+    /// <summary>Tiled towers with a class token only (else empty): per patch, its trunk row [N] (<see cref="VisionParameters.PatchRowsInput"/>).</summary>
+    public int[] PatchRows { get; init; } = [];
     /// <summary>Windowed attention only (else empty): for each output token in merge-window raster order, its index in window order [M].</summary>
     public int[] WindowOrder { get; init; } = [];
     /// <summary>
@@ -46,6 +56,8 @@ public sealed class PreprocessedImage
 
     /// <summary>Number of patches (N).</summary>
     public int PatchCount => GridHeight * GridWidth;
+    /// <summary>Rows of the tower's trunk (S): the patches plus, with <see cref="TrunkOrder"/>, one class row per view.</summary>
+    public int TrunkRowCount => TrunkOrder.Length > 0 ? TrunkOrder.Length : PatchCount;
     /// <summary>Number of embeddings the encoder produces (and language-model positions the image occupies as rows).</summary>
     public int TokenCount => Layout.Length > 0 ? Layout.Length : MergedHeight * MergedWidth;
 }

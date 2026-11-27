@@ -1,4 +1,4 @@
-"""Image references for the tiny Gemma 3, Idefics3 and LFM2-VL checkpoints of mk_tiny_siglip_vl.py and the tiny Mistral 3 of
+"""Image references for the tiny Gemma 3, Idefics3, LFM2-VL and InternVL checkpoints of mk_tiny_siglip_vl.py and the tiny Mistral 3 of
 mk_tiny_mistral3_vl.py from Hugging Face transformers (fp32).
 
 Usage: python siglip_vl_reference.py <model_dir> [--new-tokens N]
@@ -14,6 +14,8 @@ the tower, bypassing resizing and normalization, so that only the tower, the pro
 - lfm2_vl: a 2×1 grid of 128-pixel tiles cut from a 256×128 image plus a 96×32 thumbnail (negated pattern; its 2×6 patch grid resamples the 4×4
   position grid down along the rows and up along the columns); the views go through the NaFlex padding and attention mask as the processor
   would pass them, the prompt layout is Lfm2VlProcessor._build_image_tokens'.
+- internvl: a 2×1 tile grid cut from a 128×64 image plus the thumbnail (the negated 64×64 pattern) last, as the model's dynamic tiling; the
+  prompt replaces the chat template's <IMG_CONTEXT> with <img>, one <IMG_CONTEXT> per image row and </img> (InternVLProcessor).
 - mistral3: one 64×48 image (an 8×6 patch grid, 4×3 merged tokens); the prompt is the processor's ([IMG] per merged token, [IMG_BREAK]
   after every row but the last, [IMG_END]). llama.cpp's mmproj appends the [IMG_BREAK] embedding in the tower, so the reference embeddings
   hold those rows too (the text model's [IMG_BREAK] embedding) and "expanded_ids" writes them as [IMG].
@@ -118,6 +120,22 @@ with torch.no_grad():
         kwargs = dict(pixel_values=pixel_values, spatial_shapes=spatial, pixel_attention_mask=mask)
         result.update(width=columns * tile, height=rows * tile, tile_columns=columns, tile_rows=rows, thumbnail_width=tw, thumbnail_height=th,
                       expanded_ids=input_ids[0].tolist())
+    elif config.model_type == "internvl":
+        size = config.vision_config.image_size
+        tile = size[0] if isinstance(size, (list, tuple)) else size
+        columns, rows = 2, 1
+        canvas = sine(columns * tile, rows * tile)
+        views = [canvas[:, r * tile:(r + 1) * tile, c * tile:(c + 1) * tile] for r in range(rows) for c in range(columns)] + [-sine(tile, tile)]
+        pixel_values = torch.from_numpy(np.ascontiguousarray(np.stack(views)))                          # [views, C, T, T]
+        embeddings = model.model.get_image_features(pixel_values, vision_feature_layer=config.vision_feature_layer,
+                                                    vision_feature_select_strategy=config.vision_feature_select_strategy).pooler_output
+        embeddings = embeddings.reshape(-1, config.text_config.hidden_size)
+        text = "<|im_start|>user\n<IMG_CONTEXT>\nDescribe this image.<|im_end|>\n<|im_start|>assistant\n"
+        prompt_ids = tokenizer(text, add_special_tokens=False).input_ids
+        image = "<img>" + "<IMG_CONTEXT>" * int(embeddings.shape[0]) + "</img>"
+        input_ids = torch.tensor([tokenizer(text.replace("<IMG_CONTEXT>", image), add_special_tokens=False).input_ids])
+        kwargs = dict(pixel_values=pixel_values)
+        result.update(width=columns * tile, height=rows * tile, tile_columns=columns, tile_rows=rows, expanded_ids=input_ids[0].tolist())
     else:
         tile = config.vision_config.image_size
         columns, rows = 2, 1

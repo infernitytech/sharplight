@@ -9,7 +9,8 @@ namespace Sharplight.Vision.Tests;
 /// mk_tiny_siglip_vl.py, written by siglip_vl_preprocess_reference.py; the tower inputs come from the converted mmproj files), and LFM2-VL's
 /// (smart resize within 64..256 tokens, or the tile grid closest to the aspect ratio plus the thumbnail; bicubic) against its torchvision processor:
 /// LiquidAI/LFM2-VL-450M with the published F16 text GGUF and an mmproj converted by llama.cpp HEAD (the published one predates the tiling and
-/// resize keys), and the same checkpoint read from its safetensors (<c>hf:</c> cases: the tiling keys from preprocessor_config.json).
+/// resize keys), and the same checkpoint read from its safetensors (<c>hf:</c> cases: the tiling keys from preprocessor_config.json). InternVL's dynamic
+/// tiling (the grid of 1..12 tiles closest to the aspect ratio, bicubic, then the thumbnail) against GotOcr2ImageProcessorPil with crop_to_patches.
 /// </summary>
 public class SiglipVlPreprocessTests
 {
@@ -18,6 +19,7 @@ public class SiglipVlPreprocessTests
     [Theory]
     [InlineData("tiny-random-gemma3-vl")]
     [InlineData("tiny-random-idefics3")]
+    [InlineData("tiny-random-internvl")]
     [InlineData("LFM2-VL-450M")]
     [InlineData("hf:LFM2-VL-450M")]
     public void Preprocessing_matches_transformers(string name)
