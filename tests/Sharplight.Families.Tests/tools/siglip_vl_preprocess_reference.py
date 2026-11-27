@@ -4,6 +4,9 @@ LiquidAI/LFM2-VL-450M processor: its tiny checkpoint has other token bounds than
 processor, its remote-code Lfm3VlImageProcessor: torchvision bicubic smart resize; "resized" is the view's size): transformers' image processor
 (PIL; LFM2-VL's is torchvision only) on synthetic 8-bit images, value(y, x, c) = (7·x + 3·y + 50·c + (x·y) % 31) % 256 (the formula of the C# test).
 
+Llama 4's (the tiny checkpoint of mk_tiny_llama4_vl.py, 56-pixel tiles) is Llama4ImageProcessor (torchvision only): the best-fit tile canvas of at
+most 16 tiles, padded, then the global view; "rows" / "cols" from its aspect_ratios for tiled images.
+
 Usage: python siglip_vl_preprocess_reference.py <model_dir>
 
 InternVL's is GotOcr2ImageProcessorPil with crop_to_patches (the model's dynamic tiling; the tiny checkpoint's preprocessor_config.json turns it
@@ -23,13 +26,15 @@ model_dir = sys.argv[1]
 model_type = json.load(open(os.path.join(model_dir, "config.json")))["model_type"]
 lfm2 = model_type == "lfm2_vl"
 lfm3 = model_type == "lfm3_vl"
-processor = AutoImageProcessor.from_pretrained(model_dir) if lfm2 \
+llama4 = model_type == "llama4"
+processor = AutoImageProcessor.from_pretrained(model_dir) if lfm2 or llama4 \
     else AutoImageProcessor.from_pretrained(model_dir, trust_remote_code=True) if lfm3 else AutoImageProcessor.from_pretrained(model_dir, backend="pil")
 cases = []
 minicpmv = model_type == "minicpmv4_6"
 sizes = [(300, 200), (150, 380), (97, 41), (1200, 700), (2000, 300), (640, 1600)] if lfm2 or lfm3 \
     else [(300, 200), (150, 380), (64, 64), (97, 41), (40, 900), (1200, 700), (200, 129), (500, 60)] if minicpmv \
-    else [(300, 200), (150, 380), (64, 64), (97, 41), (40, 900), (128, 64)] if model_type == "internvl" else [(300, 200), (150, 380), (64, 64), (97, 41)]
+    else [(300, 200), (150, 380), (64, 64), (97, 41), (40, 900), (128, 64)] if model_type == "internvl" \
+    else [(300, 200), (150, 380), (56, 56), (97, 41), (40, 900), (112, 56), (20, 30), (1000, 50), (230, 230)] if llama4 else [(300, 200), (150, 380), (64, 64), (97, 41)]
 for width, height in sizes:
     y, x = np.mgrid[0:height, 0:width]
     rgb = np.stack([(7 * x + 3 * y + 50 * c + (x * y) % 31) % 256 for c in range(3)], axis=-1).astype(np.uint8)
@@ -78,11 +83,17 @@ for width, height in sizes:
         print(width, height, views, rows, cols)
         continue
     out = processor(images=[Image.fromarray(rgb)], return_tensors="np", return_row_col_info=True) \
-        if "Idefics3" in type(processor).__name__ else processor(images=[Image.fromarray(rgb)], return_tensors="np")
+        if "Idefics3" in type(processor).__name__ else processor(images=[Image.fromarray(rgb)], return_tensors="pt" if llama4 else "np")
+    if llama4:
+        # Llama 4's pixel values are bfloat16 tensors (numpy has no bfloat16).
+        out = {k: v.float().numpy() for k, v in out.items()}
     pixels = np.asarray(out["pixel_values"], dtype=np.float32).reshape(-1)
     case = {"width": width, "height": height, "pixels": [round(float(v), 6) for v in pixels]}
     if "rows" in out:
         case.update(rows=int(np.asarray(out["rows"]).reshape(-1)[0]), cols=int(np.asarray(out["cols"]).reshape(-1)[0]))
+    if llama4 and int(np.prod(np.asarray(out["aspect_ratios"]).reshape(-1))) > 1:
+        rows, cols = np.asarray(out["aspect_ratios"]).reshape(-1).tolist()
+        case.update(rows=int(rows), cols=int(cols))
     if model_type == "internvl" and int(np.asarray(out["num_patches"]).reshape(-1)[0]) > 1:
         from transformers.models.got_ocr2.image_processing_pil_got_ocr2 import get_optimal_tiled_canvas
         size = processor.size

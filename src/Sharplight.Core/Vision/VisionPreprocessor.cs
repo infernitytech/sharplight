@@ -107,6 +107,11 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             return ProcessMiniCpmV(image);
         }
 
+        if (p.TileLayout == VisionParameters.Llama4TileLayout)
+        {
+            return ProcessLlama4(image);
+        }
+
         if (p.TileSize > 0)
         {
             return ProcessTiles(image);
@@ -213,6 +218,21 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             b[c] = -p.ImageMean[c] / p.ImageStd[c];
         }
         var values = new float[px.Length];
+        if (p.NormalizeBfloat16)
+        {
+            // Llama4ImageProcessor: x · (1/255) and then (x − mean) / std, each result rounded to bfloat16 (torch's bf16 arithmetic).
+            for (int i = 0; i < px.Length; i += 3)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    float rescaled = Bfloat16(px[i + c] * (1f / 255f));
+                    values[i + c] = Bfloat16((rescaled - Bfloat16(p.ImageMean[c])) / Bfloat16(p.ImageStd[c]));
+                }
+            }
+
+            return values;
+        }
+
         for (int i = 0; i < px.Length; i += 3)
         {
             for (int c = 0; c < 3; c++)
@@ -222,6 +242,14 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         }
 
         return values;
+    }
+
+    // A float rounded to the nearest bfloat16 (ties to even), as a float.
+    private static float Bfloat16(float v)
+    {
+        uint bits = BitConverter.SingleToUInt32Bits(v);
+        bits = (bits + 0x7FFFu + ((bits >> 16) & 1u)) & 0xFFFF0000u;
+        return BitConverter.UInt32BitsToSingle(bits);
     }
 
     /// <summary>
@@ -446,6 +474,103 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         }
 
         return PatchifyTiles(Normalize(Resized(T, T)), tiles, columns, rows);
+    }
+
+    /// <summary>
+    /// Llama 4's tile canvas (Llama4ImageProcessor's <c>get_best_fit</c> over <c>find_supported_resolutions</c>): among the grids of at most
+    /// <see cref="VisionParameters.MaxTiles"/> tiles (enumerated as the processor does: tile counts from the most down, grouped by aspect ratio), the
+    /// one whose limiting scale (the smaller of width and height scale, in float32 as torch) is the smallest enlargement, else the largest
+    /// shrinking; ties go to the smallest area. Returns the grid (columns, rows) and the size the image is resized to inside it (aspect preserved,
+    /// enlarged at most to one tile side).
+    /// </summary>
+    internal (int Columns, int Rows, int Width, int Height) Llama4Canvas(int width, int height)
+    {
+        int T = p.TileSize;
+        var byRatio = new List<(double Ratio, List<(int H, int W)> Grids)>();
+        for (int chunks = p.MaxTiles; chunks >= 1; chunks--)
+        {
+            for (int f = 1; f <= chunks; f++)
+            {
+                if (chunks % f != 0)
+                {
+                    continue;
+                }
+
+                double ratio = (double)f / (chunks / f);
+                int k = byRatio.FindIndex(e => e.Ratio == ratio);
+                if (k < 0)
+                {
+                    byRatio.Add((ratio, []));
+                    k = byRatio.Count - 1;
+                }
+
+                byRatio[k].Grids.Add((f, chunks / f));
+            }
+        }
+
+        var grids = byRatio.SelectMany(e => e.Grids).ToArray();
+        var scales = grids.Select(g => Math.Min((float)(g.W * T) / width, (float)(g.H * T) / height)).ToArray();
+        float selected = scales.Any(s => s >= 1f) ? scales.Where(s => s >= 1f).Min() : scales.Where(s => s < 1f).Max();
+        var best = grids.Where((_, i) => scales[i] == selected).MinBy(g => g.H * g.W);
+
+        // get_max_res_without_distortion into the canvas, the target enlarged at most to one tile. A target side that comes from the canvas is a
+        // torch tensor there (Python's min returns it when it is smaller), so its scale and the scaled side are float32; the others are doubles.
+        int targetH = Math.Min(Math.Max(height, T), best.H * T);
+        int targetW = Math.Min(Math.Max(width, T), best.W * T);
+        bool tensorH = best.H * T < Math.Max(height, T);
+        bool tensorW = best.W * T < Math.Max(width, T);
+        double scaleW = tensorW ? (float)targetW / width : (double)targetW / width;
+        double scaleH = tensorH ? (float)targetH / height : (double)targetH / height;
+        bool wSmaller = tensorW || tensorH ? (float)scaleW < (float)scaleH : scaleW < scaleH;
+        int newW;
+        int newH;
+        if (wSmaller)
+        {
+            newW = targetW;
+            newH = Math.Min((int)Math.Floor(tensorW ? height * (float)scaleW : height * scaleW), targetH);
+        }
+        else
+        {
+            newH = targetH;
+            newW = Math.Min((int)Math.Floor(tensorH ? width * (float)scaleH : width * scaleH), targetW);
+        }
+
+        return (best.W, best.H, Math.Max(newW, 1), Math.Max(newH, 1));
+    }
+
+    /// <summary>
+    /// Llama 4 (see <see cref="VisionParameters.Llama4TileLayout"/>): the image resized into its tile canvas, padded with black on the right and bottom
+    /// and cut into tiles, then, with more than one tile, the global view (the image resized to one tile); a 1 × 1 canvas is its tile alone.
+    /// </summary>
+    private PreprocessedImage ProcessLlama4(ImageInput image)
+    {
+        int T = p.TileSize;
+        var (columns, rows, rw, rh) = Llama4Canvas(image.Width, image.Height);
+        byte[] Resized(int w, int h) => image.Width == w && image.Height == h ? image.Rgb : Resize(image.Rgb, image.Width, image.Height, w, h, p.ResizeFilter, PillowOrder);
+        var resized = Resized(rw, rh);
+        int cw = columns * T;
+        var canvas = new byte[3 * cw * rows * T];
+        for (int y = 0; y < rh; y++)
+        {
+            Array.Copy(resized, 3 * y * rw, canvas, 3 * y * cw, 3 * rw);
+        }
+
+        var tiles = new List<float[]>();
+        for (int r = 0; r < rows; r++)
+        {
+            for (int c = 0; c < columns; c++)
+            {
+                var tile = new byte[3 * T * T];
+                for (int y = 0; y < T; y++)
+                {
+                    Array.Copy(canvas, 3 * ((r * T + y) * cw + c * T), tile, 3 * y * T, 3 * T);
+                }
+
+                tiles.Add(Normalize(tile));
+            }
+        }
+
+        return columns * rows == 1 ? PatchifyTiles(tiles[0], [], 0, 0) : PatchifyTiles(Normalize(Resized(T, T)), tiles, columns, rows);
     }
 
     /// <summary>

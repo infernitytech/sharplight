@@ -63,7 +63,7 @@ namespace Sharplight.Vision;
 /// followed by the y table (rows), summed per patch; <c>position_embedding_count</c> is the rows of one table), <c>rope.layout</c> (<c>paired</c>, the
 /// default, or <c>split</c>: the first half of every head rotates by the column, the second by the row, each half in rotate-half order;
 /// <c>interleaved</c>, Pixtral as llama.cpp stores it: rotation pairs (2i, 2i + 1), the first head_dim/4 pairs by the row with the frequencies
-/// base^(-4i/head_dim), the others by the column with base^(-(4i + 2)/head_dim); <c>pairwise</c>, Inkling 2: rotation pairs (2i, 2i + 1), the first
+/// base^(-4i/head_dim), the others by the column with base^(-(4i + 2)/head_dim); <c>pairwise</c>, Inkling 2 and Llama 4: rotation pairs (2i, 2i + 1), the first
 /// head_dim/4 pairs by the column, the others by the row, both with base^(-4i/head_dim); <c>alternating</c>, Kimi-VL: rotation pairs (2i, 2i + 1), pair 2j by
 /// the column and pair 2j + 1 by the row, both with base^(-4j/head_dim)),
 /// <c>attention.scale</c> (0, the default, = 1/√head_dim), <c>attention.qk_norm</c> (bool: RMS norms of every head's query and key,
@@ -122,6 +122,15 @@ namespace Sharplight.Vision;
 /// <c>image_begin_token</c>, the overview's rows, <c>image_end_token</c>, then per slice <c>&lt;slice&gt;</c> its rows <c>&lt;/slice&gt;</c> with a
 /// newline between slice rows; every row takes the next position like text (MiniCPM-V 4.6) or, with <c>image_positions</c> <c>canvas</c> (MiniCPM-V
 /// 4.7), a position on the image's canvas;</item>
+/// <item>Llama 4 towers (<c>tile.layout</c> <c>llama4</c>, Llama4ImageProcessor): among the canvases of whole tiles with at most <c>tile.max_tiles</c>
+/// (max_patches, 16) tiles, the one that needs the smallest enlargement, else the least shrinking (ties: the smaller canvas); the image is resized
+/// without distortion to fit it (enlarged only up to one tile side), padded with black on the right and bottom and cut into tiles; with more than one
+/// tile the whole image resized to one tile follows as global view. Every view has its own class row (<c>class_token</c>; the class row of the
+/// position table is its last row) and attends on its own; <c>normalize.bfloat16</c> (bool) rounds the rescaled and the normalized pixels to bfloat16
+/// as the processor does; <c>vision.pre_norm</c> norms every trunk row after the position embedding; <c>merger.down_activation</c> (bool) applies
+/// the merger activation after <c>vision.merger.down</c> too, before <c>vision.merger.out</c>. Prompt: <c>image_begin_token</c>, for a tiled image per
+/// tile row its tiles' rows with <c>&lt;|tile_x_separator|&gt;</c> between two tiles and <c>&lt;|tile_y_separator|&gt;</c> after the row, then
+/// <c>tile.global_token</c>, the global view's rows and <c>image_end_token</c>;</item>
 /// <item>preprocessing: <c>image_mean</c>, <c>image_std</c> (float[in_channels]), <c>min_pixels</c>, <c>max_pixels</c>
 /// (long; 0 = unlimited; bounds of the resized image area).</item>
 /// </list>
@@ -134,7 +143,7 @@ namespace Sharplight.Vision;
 /// <c>attention.qkv</c> (fused [3·hidden, hidden], rows ordered q | k | v, each head-major) or separate <c>attention.q</c>, <c>attention.k</c>,
 /// <c>attention.v</c>, then <c>attention.o</c>, <c>mlp.up</c>, <c>mlp.down</c> and optionally <c>mlp.gate</c> (gated MLP: act(gate)·up); norms
 /// without <c>.bias</c> when <c>norm.type</c> is <c>rms</c>; the patch embedding's bias is optional; optionally <c>vision.patch_norm</c> (a norm of the patch embeddings, before the position embedding is added),
-/// <c>vision.pre_norm</c> (a norm of every trunk input row, position embedding and class row included, before the first layer; Inkling 2) and <c>vision.post_norm</c> (a norm of
+/// <c>vision.pre_norm</c> (a norm of every trunk input row, position embedding and class row included, before the first layer; Inkling 2, Llama 4) and <c>vision.post_norm</c> (a norm of
 /// the trunk output, before the merger); the patch merger: optionally <c>vision.merger.norm</c> (applied per patch before merging, epsilon
 /// <c>merger.norm_eps</c>), optionally <c>vision.merger.downsample</c> [out_hidden, m²·hidden] (a linear map of the merged row, with bias) and
 /// <c>vision.merger.proj</c> + <c>vision.merger.proj_norm</c> (linear, LayerNorm with weight and bias, exact GELU), then the MLP
@@ -212,7 +221,7 @@ public sealed record VisionParameters
     public const string InterleavedRopeLayout = "interleaved";
     /// <summary>
     /// Rotation pairs (2i, 2i + 1), columns on the first half of the pairs, rows on the second, both with the frequencies base^(-4i/head_dim)
-    /// (Inkling 2, transformers' rotate_pairwise), see <see cref="RopeLayout"/>.
+    /// (Inkling 2, transformers' rotate_pairwise; Llama 4), see <see cref="RopeLayout"/>.
     /// </summary>
     public const string PairwiseRopeLayout = "pairwise";
     /// <summary>
@@ -255,6 +264,8 @@ public sealed record VisionParameters
     public const string InternVlTileLayout = "internvl";
     /// <summary>MiniCPM-V's llava-uhd slicing (the overview, then the slices) and its prompt, see <see cref="TileLayout"/>.</summary>
     public const string MiniCpmVTileLayout = "minicpmv";
+    /// <summary>Llama 4's tiling (the best-fit tile canvas, padded; tiles, then the global view) and its prompt, see <see cref="TileLayout"/>.</summary>
+    public const string Llama4TileLayout = "llama4";
     /// <summary>NaViT's nearest bucket of the learned position grid (one tap per patch), see <see cref="PositionInterpolation"/>.</summary>
     public const string BucketInterpolation = "bucket";
     /// <summary>
@@ -330,7 +341,7 @@ public sealed record VisionParameters
     /// <summary>
     /// Rotary layout: <see cref="PairedRopeLayout"/> (rotation pairs (i, i + head_dim/2)), <see cref="SplitRopeLayout"/> (Gemma 4: one half per axis) or
     /// <see cref="InterleavedRopeLayout"/> (Pixtral: adjacent pairs, the even frequencies on the rows, the odd ones on the columns) or
-    /// <see cref="PairwiseRopeLayout"/> (Inkling 2: adjacent pairs, the first half by the column, the second by the row, the same frequencies).
+    /// <see cref="PairwiseRopeLayout"/> (Inkling 2, Llama 4: adjacent pairs, the first half by the column, the second by the row, the same frequencies).
     /// </summary>
     public string RopeLayout { get; init; } = PairedRopeLayout;
     /// <summary>Whether the position embedding is two tables (x then y) summed per patch instead of a resampled grid (Gemma 4).</summary>
@@ -360,8 +371,8 @@ public sealed record VisionParameters
     /// <summary>With <see cref="TileSize"/>: the longer side of the image before it is fitted to whole tiles.</summary>
     public int LongestEdge { get; init; }
     /// <summary>
-    /// Tiling and prompt layout of a tiled image: <see cref="Idefics3TileLayout"/>, <see cref="Lfm2TileLayout"/>, <see cref="InternVlTileLayout"/> or
-    /// <see cref="MiniCpmVTileLayout"/>, or empty without tiling.
+    /// Tiling and prompt layout of a tiled image: <see cref="Idefics3TileLayout"/>, <see cref="Lfm2TileLayout"/>, <see cref="InternVlTileLayout"/>,
+    /// <see cref="MiniCpmVTileLayout"/> or <see cref="Llama4TileLayout"/>, or empty without tiling.
     /// </summary>
     public string TileLayout { get; init; } = "";
     /// <summary>With <see cref="TileLayout"/>: text of the token that precedes the overview's rows.</summary>
@@ -376,6 +387,8 @@ public sealed record VisionParameters
     public bool UseThumbnail { get; init; } = true;
     /// <summary>Whether the pooled rows are standardized with <c>vision.std_bias</c> / <c>vision.std_scale</c>.</summary>
     public bool Standardize { get; init; }
+    /// <summary>Whether the normalized pixels are rounded to bfloat16 as the processor computes them (Llama 4: rescale and normalize in bfloat16).</summary>
+    public bool NormalizeBfloat16 { get; init; }
     /// <summary>How images are resized: <see cref="SmartResize"/>, <see cref="FitBudgetResize"/>, <see cref="PadResize"/> or <see cref="NavitResize"/>.</summary>
     public string ResizeMode { get; init; } = SmartResize;
     /// <summary>With <see cref="NavitResize"/>: the most patches per side (the processor's patch_limit_on_one_side).</summary>
@@ -394,6 +407,8 @@ public sealed record VisionParameters
     public int[] DeepstackLayers { get; init; } = [];
     /// <summary>Activation of the patch merger MLP: "gelu", "gelu_tanh" or "silu".</summary>
     public string MergerActivation { get; init; } = "gelu";
+    /// <summary>Whether the merger activation also follows <c>vision.merger.down</c> (Llama 4's adapter: GELU after both of its layers).</summary>
+    public bool MergerDownActivation { get; init; }
     /// <summary>Epsilon of the patch merger's norms; null = <see cref="NormEps"/>.</summary>
     public float? MergerNormEps { get; init; }
     /// <summary>Kind of the patch merger's norms ("layer" or "rms"); null = <see cref="NormType"/>.</summary>
@@ -495,9 +510,9 @@ public sealed record VisionParameters
                 return (MaxTiles + 1) * viewSide * viewSide;
             }
 
-            if (TileLayout == InternVlTileLayout)
+            if (TileLayout is InternVlTileLayout or Llama4TileLayout)
             {
-                // The largest grid's tiles plus the thumbnail.
+                // The largest grid's tiles plus the thumbnail (Llama 4: the global view).
                 int tileTokens = TileSize / (PatchSize * SpatialMergeSize);
                 return (MaxTiles + 1) * tileTokens * tileTokens;
             }
@@ -560,6 +575,7 @@ public sealed record VisionParameters
             ValueNorm = Get("attention.v_norm", false),
             MergerPool = Get("merger.pool", false),
             Standardize = Get("standardize", false),
+            NormalizeBfloat16 = Get("normalize.bfloat16", false),
             PoolScale = Get("merger.pool.scale", SqrtHiddenPoolScale),
             ResizeFilter = Enum.Parse<ImageResampleFilter>(Get("resize.filter", "bicubic"), ignoreCase: true),
             ResizePassOrder = Get("resize.pass_order", HorizontalResizePassOrder),
@@ -578,6 +594,7 @@ public sealed record VisionParameters
             ImageEndToken = Get("image_end_token", ""),
             OutHiddenSize = Get<int>("out_hidden_size", 0),
             MergerActivation = Get("merger.activation", "gelu"),
+            MergerDownActivation = Get("merger.down_activation", false),
             MergerNormEps = md.ContainsKey(prefix + "merger.norm_eps") ? Get("merger.norm_eps", 0f) : null,
             MergerNormType = md.ContainsKey(prefix + "merger.norm.type") ? Get("merger.norm.type", "layer") : null,
             RowSeparator = Get("merger.row_separator", false),
@@ -700,6 +717,11 @@ public sealed record VisionParameters
             Set("standardize", true);
         }
 
+        if (NormalizeBfloat16)
+        {
+            Set("normalize.bfloat16", true);
+        }
+
         if (ResizeMode != SmartResize)
         {
             Set("resize.mode", ResizeMode);
@@ -736,7 +758,7 @@ public sealed record VisionParameters
             Set("resize.longest_edge", LongestEdge);
             Set("tile.layout", TileLayout);
             Set("tile.global_token", TileGlobalToken);
-            if (TileLayout is Lfm2TileLayout or InternVlTileLayout or MiniCpmVTileLayout)
+            if (TileLayout is Lfm2TileLayout or InternVlTileLayout or MiniCpmVTileLayout or Llama4TileLayout)
             {
                 Set("tile.min_tiles", MinTiles);
                 Set("tile.max_tiles", MaxTiles);
@@ -761,6 +783,10 @@ public sealed record VisionParameters
 
         Set("out_hidden_size", OutHiddenSize);
         Set("merger.activation", MergerActivation);
+        if (MergerDownActivation)
+        {
+            Set("merger.down_activation", true);
+        }
         if (MergerNormEps is float mergerEps)
         {
             Set("merger.norm_eps", mergerEps);
@@ -906,10 +932,10 @@ public sealed record VisionParameters
                 $"vision: rope.layout '{RopeLayout}' (paired, split, interleaved, pairwise, alternating), resize.mode '{ResizeMode}' (smart, fit_budget, pad, navit) or resize.side_limit {ResizeSideLimit} is not supported.");
         }
 
-        if (ClassToken && (WindowSize > 0 || (RopeBase > 0 && (HasLayout || TileSize > 0))))
+        if (ClassToken && (WindowSize > 0 || (RopeBase > 0 && (HasLayout || (TileSize > 0 && TileLayout != Llama4TileLayout)))))
         {
             throw new InvalidDataException(
-                "vision: a class token needs no windowed attention, and with rotary embedding neither an output layout (boundary rows or row separators) nor tiles.");
+                "vision: a class token needs no windowed attention, and with rotary embedding neither an output layout (boundary rows or row separators) nor tiles (except Llama 4's).");
         }
 
         if (HasLayout && DeepstackLayers.Length > 0)
@@ -944,13 +970,14 @@ public sealed record VisionParameters
             throw new InvalidDataException($"vision: merger.pool.scale '{PoolScale}' ({SqrtHiddenPoolScale}, {MeanPoolScale}) or resize.filter {ResizeFilter} (bilinear, bicubic, lanczos) is not supported.");
         }
 
-        if (TileSize < 0 || (TileSize > 0 && (TileLayout is not (Idefics3TileLayout or Lfm2TileLayout or InternVlTileLayout or MiniCpmVTileLayout) || TileSize % (PatchSize * SpatialMergeSize) != 0
+        if (TileSize < 0 || (TileSize > 0 && (TileLayout is not (Idefics3TileLayout or Lfm2TileLayout or InternVlTileLayout or MiniCpmVTileLayout or Llama4TileLayout)
+            || TileSize % (PatchSize * SpatialMergeSize) != 0
             || (TileLayout == Idefics3TileLayout && LongestEdge < TileSize) || (TileLayout == Lfm2TileLayout && (MinTiles < 1 || MaxTiles < MinTiles || MaxPixels <= 0))
-            || ((TileLayout is InternVlTileLayout or MiniCpmVTileLayout) && (MinTiles < 1 || MaxTiles < MinTiles))
-            || WindowSize > 0 || HasLayout || DeepstackLayers.Length > 0 || Sam is not null || RopeBase > 0)))
+            || ((TileLayout is InternVlTileLayout or MiniCpmVTileLayout or Llama4TileLayout) && (MinTiles < 1 || MaxTiles < MinTiles))
+            || WindowSize > 0 || HasLayout || DeepstackLayers.Length > 0 || Sam is not null || (RopeBase > 0 && TileLayout != Llama4TileLayout))))
         {
             throw new InvalidDataException(
-                $"vision: tile_size {TileSize} needs tile.layout '{Idefics3TileLayout}' (with resize.longest_edge >= tile_size), '{Lfm2TileLayout}' (with 1 <= tile.min_tiles <= tile.max_tiles and max_pixels) or '{InternVlTileLayout}' / '{MiniCpmVTileLayout}' (with 1 <= tile.min_tiles <= tile.max_tiles), a multiple of patch_size·spatial_merge_size and a plain tower (no windows, layout rows, DeepStack, SAM stage or rotary embedding).");
+                $"vision: tile_size {TileSize} needs tile.layout '{Idefics3TileLayout}' (with resize.longest_edge >= tile_size), '{Lfm2TileLayout}' (with 1 <= tile.min_tiles <= tile.max_tiles and max_pixels) or '{InternVlTileLayout}' / '{MiniCpmVTileLayout}' / '{Llama4TileLayout}' (with 1 <= tile.min_tiles <= tile.max_tiles), a multiple of patch_size·spatial_merge_size and a plain tower (no windows, layout rows, DeepStack, SAM stage or, except for '{Llama4TileLayout}', rotary embedding).");
         }
 
         if (PositionEmbeddingCount > 0 && !AxialPositionEmbedding && PositionGridSide * PositionGridSide != PositionEmbeddingCount)

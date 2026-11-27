@@ -13,7 +13,9 @@ namespace Sharplight.Vision.Tests;
 /// tiling (the grid of 1..12 tiles closest to the aspect ratio, bicubic, then the thumbnail) against GotOcr2ImageProcessorPil with crop_to_patches.
 /// MiniCPM-V 4.6's llava-uhd slicing (the overview, then the slice grid by log aspect ratio; bicubic) against MiniCPMV4_6ImageProcessorPil on the tiny
 /// checkpoint of mk_tiny_minicpmv.py (128-pixel slices, at most 9). LFM3-VL's smart resize (within the file's 64..16384 image tokens, bicubic) against
-/// the remote-code torchvision Lfm3VlImageProcessor of LiquidAI/LFM3-VL-2B, with the published F16 GGUF and mmproj.
+/// the remote-code torchvision Lfm3VlImageProcessor of LiquidAI/LFM3-VL-2B, with the published F16 GGUF and mmproj. Llama 4's tiling (the best-fit canvas of
+/// at most 16 tiles, bilinear, black padding, then the global view; bfloat16 normalization) against the torchvision Llama4ImageProcessor on the tiny
+/// checkpoint of mk_tiny_llama4_vl.py (56-pixel tiles).
 /// </summary>
 public class SiglipVlPreprocessTests
 {
@@ -24,6 +26,7 @@ public class SiglipVlPreprocessTests
     [InlineData("tiny-random-idefics3")]
     [InlineData("tiny-random-internvl")]
     [InlineData("tiny-random-minicpmv4_6")]
+    [InlineData("tiny-random-llama4-vl")]
     [InlineData("LFM2-VL-450M")]
     [InlineData("hf:LFM2-VL-450M")]
     [InlineData("LFM3-VL-2B")]

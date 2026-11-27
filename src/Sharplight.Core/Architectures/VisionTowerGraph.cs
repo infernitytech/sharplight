@@ -10,13 +10,13 @@ namespace Sharplight.Architectures;
 /// <see cref="VisionParameters"/> and <c>vision.*</c> weights (documented on <see cref="VisionParameters"/>):
 /// patch embedding (a MatMul over the patchified input, optionally normed: GLM-4V) + learned position embedding (bilinear or bicubic taps) →
 /// optional class row (EVA2-CLIP: appended after the patches; attention without rotary embedding does not depend on row order, and the output
-/// layout leaves it out; tiled InternViT: one class row per view, placed by the trunk-order input and dropped again before the merger; Inkling 2: the same
-/// with one view, the class row at the rotary origin) → optional norm of the trunk input (Inkling 2) → pre-norm or post-norm transformer blocks (LayerNorm or RMS norm, fused or separate QKV bidirectional multi-head attention with axial 2-D rotary
+/// layout leaves it out; tiled InternViT: one class row per view, placed by the trunk-order input and dropped again before the merger; Inkling 2 and Llama 4: the same
+/// (one view or a class row per tile), the class row at the rotary origin) → optional norm of the trunk input (Inkling 2, Llama 4) → pre-norm or post-norm transformer blocks (LayerNorm or RMS norm, fused or separate QKV bidirectional multi-head attention with axial 2-D rotary
 /// embedding, over the whole image or within windows (Qwen2.5-VL), grouped-query with per-head query / key norms (LFM3-VL), plain or gated MLP, optional layer
 /// scales: InternViT; or gated depthwise-convolution blocks over the patch grid, LFM3-VL; optionally a ViT merger after one
 /// layer that halves the grid, MiniCPM-V 4.6) → optional trunk post-norm (PaddleOCR-VL, GLM-4V) →
 /// patch merger (optional per-patch norm, m×m merge, optional linear downsample and linear/LayerNorm/GELU projection (GLM-4V), plain or
-/// gated 2-layer MLP) producing embeddings of the language model's hidden size, optionally followed by an output stage (HunyuanVL: a learned
+/// gated 2-layer MLP, optionally with an activation after its second layer: Llama 4) producing embeddings of the language model's hidden size, optionally followed by an output stage (HunyuanVL: a learned
 /// separator row after every row of merged tokens, a linear projection, learned begin / end rows and a final norm, composed through the
 /// output-layout input). DeepStack towers
 /// (Qwen3-VL) also merge the outputs of selected layers (m×m merge, LayerNorm, 2-layer MLP each) and append them to the embedding row.
@@ -133,7 +133,7 @@ internal static class VisionTowerGraph
 
         if (b.HasWeight("vision.pre_norm.weight"))
         {
-            // Inkling 2: a norm of every trunk input row (patches with their position embedding, the class row).
+            // Inkling 2, Llama 4: a norm of every trunk input row (patches with their position embedding, the class row).
             x = Norm(b, p, x, "vision.pre_norm");
         }
 
@@ -220,6 +220,12 @@ internal static class VisionTowerGraph
                 : Activation(b, up, p.MergerActivation);
             bool outputStage = layout is not null || b.HasWeight("vision.merger.out.weight") || b.HasWeight("vision.merger.out_norm.weight");
             var down = b.Linear(act, "vision.merger.down.weight", "vision.merger.down.bias", outputStage ? "merger_down" : VisionParameters.EmbeddingsOutput);
+            if (p.MergerDownActivation)
+            {
+                // Llama 4's adapter: the activation after both of its layers.
+                down = Activation(b, down, p.MergerActivation);
+            }
+
             var rows = deepstack.Count == 0 ? down : b.Concat(1, [down, .. deepstack]);
             // Windowed towers run window by window; the output goes back to merge-window raster order.
             rows = windowOrder is null ? rows : b.Gather(rows, windowOrder);
