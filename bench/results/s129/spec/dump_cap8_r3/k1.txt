@@ -1,0 +1,7 @@
+# The Gutenberg Revolution: How the Printing Press Reshaped Europe
+
+In the mid-15th century, Europe was a continent of scribes, illuminated manuscripts, and fragmented knowledge. The act of copying a book was a laborious, expensive, and error-prone process reserved for the clergy and the wealthy. The invention of the movable type printing press did not merely speed up the production of books; it fundamentally altered the cognitive, political, and spiritual architecture of Western civilization. By democratizing access to information, the press acted as the catalyst for the Renaissance, the Reformation, and the Scientific Revolution.
+
+## The Technical Invention: More Than Just Ink and Paper
+
+While the concept of movable type originated in China (Bi Sheng, 11th century) and Korea (Jikji, 1377), it was Johannes Gutenberg who engineered the first practical, high-volume printing system in Europe. The success of the press was not due to a single invention,

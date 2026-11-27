@@ -2512,8 +2512,9 @@ BatchBench, `--ctx 2048 --modes greedy`, minimum GPU ms per step over 2 interlea
 * **Q8_0 at 5-8 rows.** `SHARPLIGHT_MMVQ_MAX_ROWS=4` moves these rows from the int-dot matvec to the direct skinny GEMM.
   The step drops from 27.7 / 28.1 / 28.7 ms to 24.0 / 25.6 / 25.3 ms at 5 / 6 / 8 rows. It also changes the rounding of
   those rows, and with it the greedy MTP k = 3 output of the short Q8_0 prompt
-  (`ident/q8_poem_mtp3_with_mmvq_cap4.txt`). So the default stays at 8, and the setting is a diagnostic switch. The
-  lowering now lets the skinny GEMM, rather than the f32 matvec, take the rows above a lowered int-dot limit.
+  (`ident/q8_poem_mtp3_with_mmvq_cap4.txt`). So the default stays at 8, and the setting is a diagnostic switch.
+  The lowering now lets the skinny GEMM, rather than the f32 matvec, take the rows above a lowered int-dot limit.
+  (Section 129, #96: with row-invariant verification rows the cap of 4 became the default; MTP output stays equal.)
 
 ### 23.4 Speculative decoding (SpecBench)
 
@@ -2570,7 +2571,7 @@ bench/SpecBench/bin/Release/net11.0/SpecBench <model> --drafts 0,1,3 --depths 47
   as f16 copies and the small [5120→48] split-K matmuls (about 0.9 ms per step).
 * **Staged path with the repack** is 3-6 % slower. That is the path for devices without `matrix_mma_layout` (AMD,
   Intel, llvmpipe), and the repack's prefill gain has not been measured on them.
-* **Q8_0 at 5-8 rows** would gain 10-13 % on the direct GEMM, but it changes greedy MTP output (23.3).
+* **Q8_0 at 5-8 rows** would gain 10-13 % on the direct GEMM, but it changes greedy MTP output (23.3). Done in section 129.
 * **Serving against vLLM** was not re-run in this round. The decode-step gains apply to its c = 4 / 16 decode steps.
 * **Not attempted in this round:** the FP8 prefill GEMM memory pipeline (400+ TFLOPS), MoE grouped GEMM and fused gate/up,
   K-quant MMQ, and the opt-in reduced-precision delta-rule state.
@@ -19179,6 +19180,101 @@ bench/BatchBench/bin/Release/net11.0/BatchBench ~/models/hf/Qwen3.8-27B-FP8 --pr
 # Alternated rounds (PROBE95 existed only in the temporary probe build: α = β's linear output)
 bench/results/s128/ab.sh ~/models/hf/Qwen3.8-27B-FP8 fp8 6 bench/results/s128/steps_fp8.txt
 python3 bench/results/s128/summ.py bench/results/s128/steps_fp8.txt
+```
+
+## 129. Q8_0 at 5-8 rows on the direct skinny GEMM: 27B decode steps -10 to -16 %, greedy MTP output still equal to plain decoding (RTX PRO 6000, Vulkan and CUDA) (2026-11-27)
+
+Issue #96, left over from section 23.3. Machine: fedora-blackwell, RTX PRO 6000 Blackwell Max-Q (188 SMs, 96 GB, 300 W cap).
+Model: Qwen3.8-27B Q8_0 (`.slm` for the steps; the lmstudio-community GGUF, which carries the MTP head, for the speculative
+runs). Base is `main` at `d0f166a2`. Raw results are in [`bench/results/s129/`](../bench/results/s129).
+
+In section 23.3, `SHARPLIGHT_MMVQ_MAX_ROWS=4` made the 5-8-row steps 10-13 % faster but changed the greedy MTP k = 3 output
+of the short prompt, so the int-dot matvec kept rows up to 8. Since #10 (section 123), the verification rows of a speculative
+compile (`RowInvariantRows`, k + 1 = 4 at k = 3) keep the single-row arithmetic whatever the batched kernels do. So moving
+5-8-row batches to the direct skinny GEMM no longer reaches them.
+
+### 129.1 Greedy output
+
+`ident.sh`: CLI, greedy, 200 tokens, three prompts (the short poem prompt, docs/code-style.md as a 1383-token prompt, and
+the poem as a chat), MTP k = 0 and k = 3, on Vulkan and CUDA: `main` (`def_*`, cap 8), `main` with
+`SHARPLIGHT_MMVQ_MAX_ROWS=4` (`cap4_*`) and this branch's default (`new_*`) (`cmp.py`, log lines removed):
+
+* MTP k = 3 equals k = 0 in all 18 pairs (3 prompts x 2 providers x 3 variants).
+* cap 4 and the new default equal cap 8 in all 24 runs. Single-row decode does not touch these kernels, and the prompts' prefill (8, 60 and
+  1383 rows) gave the same tokens.
+* SpecBench's dumps (below) are identical for k = 0 / 1 / 3 and between the builds.
+
+The engine's 5-8-row batches (serving several sequences, or speculation over several sequences, whose steps exceed the
+invariant range anyway) now round differently, as the 12-16-row batches did after section 125.
+
+### 129.2 Decode steps
+
+BatchBench `--slots 16 --ctx 2048 --modes greedy --reps 40`, GPU minimum per step, median over 4 alternated process rounds
+(`steps.txt`, `ab.sh`, `summ.py`). The card sat at its cap (`power.csv`: median 300 W, SM clock median 1.83 GHz under load).
+cap 8 is `SHARPLIGHT_MMVQ_MAX_ROWS=8` (the previous default), cap 1 moves rows 2-8 to the skinny GEMM; ms (change; dispatches
+per step):
+
+| provider | rows | cap 8 (old) | new default | cap 1 |
+|---|---|---|---|---|
+| Vulkan | 2 | 19.50 (886) | 19.39, -0.6 % (886) | 21.84, +12.0 % (1030) |
+| Vulkan | 3 | 21.52 | 21.41, -0.5 % | 22.44, +4.3 % |
+| Vulkan | 4 | 21.98 | 21.84, -0.6 % | 23.06, +4.9 % |
+| Vulkan | 5 | 26.59 (886) | **23.41, -12.0 %** (934) | 23.73, -10.8 % (1030) |
+| Vulkan | 6 | 27.06 | **23.84, -11.9 %** | 24.27, -10.3 % |
+| Vulkan | 7 | 27.14 | **23.82, -12.2 %** | 24.84, -8.5 % |
+| Vulkan | 8 | 27.68 | **24.81, -10.4 %** | 25.37, -8.4 % |
+| CUDA | 2 | 19.27 (854) | 19.35, +0.4 % (854) | 21.32, +10.7 % (998) |
+| CUDA | 3 | 21.14 | 21.30, +0.8 % | 21.90, +3.5 % |
+| CUDA | 4 | 21.57 | 21.68, +0.5 % | 22.38, +3.8 % |
+| CUDA | 5 | 26.97 (854) | **22.69, -15.9 %** (902) | 22.77, -15.6 % (998) |
+| CUDA | 6 | 27.36 | **22.99, -16.0 %** | 23.20, -15.2 % |
+| CUDA | 7 | 27.65 | **23.49, -15.0 %** | 23.60, -14.6 % |
+| CUDA | 8 | 28.08 | **23.87, -15.0 %** | 23.94, -14.8 % |
+
+* **2-4 rows** stay on the int-dot matvec: the skinny GEMM loses 4-12 % there (cap 1).
+* **Narrow outputs.** The skinny GEMM serves 5-8 rows only from 1024 outputs (`SkinnyRowsFor`). Below that, cap 4 sends
+  rows 5-8 to the f32 matvec. The rule therefore keeps the int-dot matvec up to 8 rows for those matmuls (the new default's
+  48 dispatches fewer than cap 1 per step; it is also 0.3-1.0 ms faster than cap 1 at 5-8 rows).
+* 12- and 16-row steps are not affected (they were on the skinny GEMM already).
+
+### 129.3 Speculative decoding (SpecBench)
+
+SpecBench `--drafts 0,1,3 --depths 47` (Vulkan), tg tok/s, median of 5 per run, 3 alternated rounds (`spec/`):
+
+| build | k = 0 | k = 1 | k = 3 |
+|---|---|---|---|
+| cap 8 (old) | 46.7 / 45.9 / 45.8 | 59.9 / 59.5 / 59.8 | 57.8 / 57.3 / 57.7 |
+| new default | 46.1 / 46.0 / 46.4 | 59.7 / 59.9 / 59.7 | 57.1 / 57.3 / 57.0 |
+
+Unchanged, with equal accepted-draft counts (k = 1 285/351, k = 3 425/633): single-sequence speculation verifies at most
+4 rows, which stay on the single-row matvec. These Vulkan numbers are far below section 23.4's (k = 1 79.2, k = 3 104.6)
+in both builds; the CLI on CUDA gets 83-85 tok/s at k = 3 on the poem prompt (`ident/`). That regression predates this
+change and is #153.
+
+### 129.4 Rule
+
+`GraphLowerer.IntDotMaxRows` gives Q8_0 (and the repacked Q8_0R) an int-dot cap of 4 where the direct skinny GEMM serves
+the matmul (`UseDirectSkinny`: `matrix_mma_layout`, K % 64 == 0) and covers 8 rows for its output width (N ≥ 1024). Other
+Q8_0 matmuls keep 8, or 16 without the f16 tensor-core path. `SHARPLIGHT_MMVQ_MAX_ROWS` still overrides it. The rule also
+applies on the RTX 4090 (Ada), where it is unmeasured; #152 confirms it there.
+
+Tests:
+
+* Vulkan.Tests `RowInvarianceTests`, `SkinnyGemmTests`, `MatMulTests`, `QuantFormatTests`, `FusionTests` and the int-dot
+  classes pass on Vulkan (646, 1 skipped) and on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, 646).
+* Families `VerificationRowInvarianceTests` with `SHARPLIGHT_TEST_LARGE=1` passes for Qwen3-0.6B Q8_0 / Q4_K_M and the 27B
+  Q8_0 GGUF (the FP8 case's `hf-vllm/` directory is absent on this machine; FP8 is not affected). The tiny models of
+  `SpeculativeRowInvarianceTests` are not on this machine (skipped).
+
+### 129.5 Commands
+
+```bash
+bench/results/s129/ident.sh bench/results/s129/ident def|new vulkan|cuda      # main / this branch
+SHARPLIGHT_MMVQ_MAX_ROWS=4 bench/results/s129/ident.sh bench/results/s129/ident cap4 vulkan|cuda   # on main
+python3 bench/results/s129/cmp.py
+VARIANTS="cap8 default cap1" bench/results/s129/ab.sh ~/models/sharplight/Qwen3.8-27B-Q8_0.slm q8 4 bench/results/s129/steps.txt
+python3 bench/results/s129/summ.py bench/results/s129/steps.txt
+[SHARPLIGHT_MMVQ_MAX_ROWS=8] bench/SpecBench/bin/Release/net11.0/SpecBench <27B Q8_0 gguf> --drafts 0,1,3 --depths 47 --dump DIR
 ```
 
 ## 130. Bidirectional image rows on the flash attention kernels (gemma-3-4b-it image prefill: 2071-token prompt 350 → 146 ms on Vulkan, 270 → 153 ms on CUDA; RTX 4090) (2026-11-27)

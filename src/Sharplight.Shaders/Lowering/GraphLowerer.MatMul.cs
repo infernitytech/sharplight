@@ -155,12 +155,12 @@ public sealed partial class GraphLowerer
         long fusedMaxRows = MatvecMaxRows;
         if (UseIntDotMatvec(a, weightA.Type, K))
         {
-            fusedMaxRows = Math.Max(MatvecMaxRows, IntDotMaxRows(weightA.Type, K));
+            fusedMaxRows = Math.Max(MatvecMaxRows, IntDotMaxRows(weightA.Type, K, N));
             string intDotSource = DualEpilogueSource(a, bNode, group, output, "mmvq.slang");
             EmitIntDotMatvec($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group], a.Inputs[0], x, xStride, rowsPerLead,
                 [weightA, weightB], y, N, K,
                 intDotMacros => _compiler.Compile("mmvq_dual.slang", intDotSource, "mmvq", _opt.Target, intDotMacros, _opt.Cache));
-            var outsideIntDot = OutsideIntDotRange(x, rowsPerLead, weightA.Type, K);
+            var outsideIntDot = OutsideIntDotRange(x, rowsPerLead, weightA.Type, K, N);
             _launchCondition = b => (outer?.Invoke(b) ?? true) && outsideIntDot(b);
         }
 
@@ -485,7 +485,7 @@ public sealed partial class GraphLowerer
         var half = SharedHalfActivations(plan, intDot, skinny && !intDot, mmq ? MmqMinRows : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
         if (intDot)
         {
-            var outsideIntDot = OutsideIntDotRange(plan.X, plan.RowsPerLead, plan.W.Type, plan.K);
+            var outsideIntDot = OutsideIntDotRange(plan.X, plan.RowsPerLead, plan.W.Type, plan.K, plan.N);
             if (epilogue is not null && plan.Y.IsDense && plan.RowsPerLead == 1)
             {
                 // The group in the matvec's store: it writes the group's output for the int-dot rows.
@@ -598,7 +598,7 @@ public sealed partial class GraphLowerer
         }
 
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
-        long minRows = intDot ? (UseSkinnyGemm(p) ? IntDotSkinnyMinRows(p.W, p.K, p.N) : Math.Max(MatvecMaxRows, IntDotMaxRows(p.W.Type, p.K)) + 1)
+        long minRows = intDot ? (UseSkinnyGemm(p) ? IntDotSkinnyMinRows(p.W, p.K, p.N) : Math.Max(MatvecMaxRows, IntDotMaxRows(p.W.Type, p.K, p.N)) + 1)
             : skinny ? Math.Min(Math.Max(SkinnyMinRows, SkinnyHalfMinRows), Math.Max(MatvecMaxRows, SkinnyMaxRowsFor(p.N, p.W)) + 1)
             : MatvecMaxRows + 1;
         long maxRows = quantizedGemmMinRows is { } gemmMin ? Math.Min(rowsMax, gemmMin - 1) : rowsMax;
