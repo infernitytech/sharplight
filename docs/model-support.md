@@ -3959,5 +3959,28 @@ contexts per pass and splits larger batches; a long horizon batches all series' 
 one context per pass (detected from the input rank). Tests: the reference cases batched vs one by one (within 1e-5 of the range) and vs the reference;
 70 affine copies of a series (more than one pass) give the affine forecasts; the endpoint over fakes and over chronos-bolt-tiny hosted like `sharplight serve`.
 
-Not done (follow-ups): batched sample paths of the Chronos token client (one decoder sequence per path today), batching for TimesFM / Moirai / Chronos-2,
-the endpoint in the enterprise server.
+Not done (follow-ups): batching for TimesFM / Moirai / Chronos-2, the endpoint in the enterprise server. Batched Chronos (T5 token) sample paths: section 32.
+
+## 32. Time series: batched Chronos (T5 token) sample paths (2026-11-27, issue #116)
+
+`TokenForecasterClient` used to decode one sample path at a time (20 paths × 64 steps = 1280 decoder passes per forecast block). It now compiles the stored
+`decode` graph rewritten by `TokenPathBatching` (so `.slm` packages of any age get it): the self-attention KV caches take the multi-sequence slot form
+(`CacheWrite` with the `SequenceRows` table, `CachedAttention` with the rows and `SequenceRuns` tables, attribute `slots`), while the cross-attention states,
+which `MultiSequence` cannot rewrite (a plain `Attention` reads them), stay shared and grow to N contexts × `encoder.rows`. One pass draws the next token of
+up to 64 paths (lanes, one KV slot each), of up to 8 series of a `ForecastBatchAsync` call: the first pass of a group writes the encoder rows of its series
+back to back, and each lane's `source_spans` row selects its own series' rows. Lanes and contexts are sized so that each adds at most 256 MiB of state
+(at least the default sample count of lanes): chronos-t5-small gets 64 lanes and 8 contexts; larger models get fewer.
+
+Seeded sampling: every series draws from `new Random(seed)` as a single `ForecastAsync` does, hands each path of a 64-step block its own generator
+(`new Random(series.Next())`, in path order), and the path draws only from that, in parallel with the other lanes. A seed therefore gives the same paths
+however the lanes are grouped into passes (lane cap, other series in the batch), up to float differences in the batched logits (none seen on the CPU),
+but not the draws of the one-path client before #116.
+
+Tests (`ChronosTests`): the greedy parity cases now run through the batched decoder (one lane); every reference case batched with the others
+(`ForecastBatchAsync`, 3 greedy paths each) matches the reference (CPU, GPU); 256 batched paths against 256 drawn one path per pass (other seeds): the
+largest two-sample Kolmogorov-Smirnov statistic over 12 steps is 0.094 (critical value at 1e-4: 0.2; the same statistic separates temperature 0.15 at 0.28);
+a seed gives 100 % equal paths in 1-, 7- and 64-lane passes and inside a two-series batch (a 70-step horizon, so two blocks).
+
+Speed (`Batched_sampling_speed`, explicit; chronos-t5-small, default 20 paths × 64 steps, best of 3, Ryzen 9 9950X CPU): one path per pass 2449 ms,
+batched 239 ms (10.3x). 8 series: 1849 ms one forecast after another, 1384 ms in one `ForecastBatchAsync` call (1.3x; at 64 lanes per pass the CPU
+matmuls are already compute bound). Not measured on a discrete GPU (#122).

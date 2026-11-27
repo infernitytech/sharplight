@@ -32,8 +32,8 @@ public interface ITimeSeriesForecaster : ITaskClient
 
     /// <summary>
     /// Forecasts several independent univariate series, one forecast per history (in their order); unlike the targets of a
-    /// <see cref="TimeSeriesForecastRequest"/>, the series need not be aligned or of the same length. Models with a batched graph (Chronos-Bolt) forecast the
-    /// series together, several per model pass; the others forecast one after another. Sampling models draw every series with the same
+    /// <see cref="TimeSeriesForecastRequest"/>, the series need not be aligned or of the same length. Models with a batched graph (Chronos-Bolt; Chronos-T5's
+    /// sample paths) forecast the series together, several per model pass; the others forecast one after another. Sampling models draw every series with the same
     /// <see cref="TimeSeriesForecastOptions.Seed"/>.
     /// </summary>
     /// <param name="histories">The observations of every series, oldest first; <see cref="float.NaN"/> marks a missing value.</param>
