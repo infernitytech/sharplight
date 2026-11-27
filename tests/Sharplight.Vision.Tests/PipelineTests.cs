@@ -35,6 +35,28 @@ public class PipelineTests
     }
 
     [Fact]
+    public void Without_an_explicit_limit_the_models_pixel_budget_bounds_the_image()
+    {
+        // #145: the tiny tower's max_pixels is 256 tokens (64·64·4 pixels, 8×8 pixels per token), below the encoder's default limit of 1024;
+        // the default must not enlarge the budget (Gemma 4: 280 tokens, not ~1000).
+        var def = Tiny.Build(visionInPrimary: true, visionAuxiliary: false);
+        var image = Image(640, 488);
+        using (var enc = VisionEncoder.Create(def, [Env.Cpu()]))
+        {
+            Assert.Equal(256 * Tiny.Vision.MergeUnit, enc.MaxPatches);
+            Assert.Equal(new VisionPreprocessor(Tiny.Vision).Process(image).TokenCount, enc.Preprocess(image).TokenCount);
+            Assert.True(enc.Preprocess(image).TokenCount <= 256);
+        }
+
+        // An explicit limit still overrides the model's budget, upwards too.
+        using (var enc = VisionEncoder.Create(def, [Env.Cpu()], limits: new ImageTokenLimits(null, 1024)))
+        {
+            Assert.Equal(1024 * Tiny.Vision.MergeUnit, enc.MaxPatches);
+            Assert.True(enc.Preprocess(image).TokenCount > 256);
+        }
+    }
+
+    [Fact]
     public void Adapter_gives_the_same_model_whether_the_tower_is_in_the_primary_or_an_auxiliary_source()
     {
         var a = Tiny.Build(visionInPrimary: true, visionAuxiliary: false);

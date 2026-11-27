@@ -35,8 +35,8 @@ public class Gemma4VisionTests
         Assert.SkipWhen(slot is null, "no Vulkan device");
         using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
         {
-            // The processor's 280-token budget (the encoder's default limit of 1024 tokens would enlarge the image past it).
-            Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj }, ImageTokens = new ImageTokenLimits(null, 280),
+            // No ImageTokens: the default is the processor's 280-token budget (max_pixels), not the encoder's 1024 (#145).
+            Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         });
         using var vision = model.CreateVisionEncoder();
         Assert.Equal(VisionParameters.SlidingBidirectionalImageAttention, vision.Parameters.ImageAttention);
