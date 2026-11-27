@@ -370,4 +370,76 @@ public sealed class StreamedExpertsTests
         var stats = store.Statistics;
         Assert.True(stats.Misses > 0 && stats.Hits + stats.ReadAhead > 0);
     }
+
+    /// <summary>
+    /// Streamed experts in an IQ format: the expert kernels read the format's lookup grid, a constant buffer the lowering synthesizes (no
+    /// <see cref="Models.WeightInfo"/>), which the streamed compilation keeps resident like any constant. Prefill-sized passes match the
+    /// GPU-only compilation (Hy4-flash's IQ2_XXS / IQ2_S experts with <c>--cpu-offload</c> failed to compile before, #126).
+    /// </summary>
+    [Fact]
+    public void StreamedIqExpertsMatchTheGpu()
+    {
+        Gpu.Require();
+        const int hidden = 256;
+        const int inner = 256;
+        const int rows = 40;
+        var type = DataType.IQ2_XXS;
+        long denseBytes = (long)hidden * hidden * sizeof(float);
+        long expertBytes = 2L * Experts * inner * hidden / type.BlockSize * type.BlockBytes;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, hidden);
+        var ids = tg.In("ids", DataType.I32, TG.T, Slots);
+        var slotWeights = tg.InF("slot_weights", TG.T, Slots);
+        var h = x;
+        for (int layer = 0; layer < Layers; layer++)
+        {
+            using var _ = tg.B.Group($"layers.{layer}");
+            h = tg.B.MatMul(h, tg.WF($"dense{layer}", Rnd.F(hidden * hidden, layer, 0.05f), hidden, hidden));
+            var up = tg.B.Emit1("MatMulId", [h, tg.RandW($"up{layer}", type, 0.05f, Experts, inner, hidden), ids]);
+            var act = tg.B.Mul(up, up);
+            var down = tg.B.Emit1("MatMulId", [act, tg.RandW($"down{layer}", type, 0.05f, Experts, hidden, inner), ids]);
+            var summed = tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, tg.B.Reshape(slotWeights, 0, Slots, 1)), 0, 2, 1)]);
+            h = tg.B.Add(h, tg.B.Reshape(summed, 0, hidden));
+        }
+
+        tg.B.Output("y", h);
+        var graph = tg.B.Build();
+        var split = new PlacementOptions
+        {
+            // The dense layers, a quarter layer of experts beyond the streaming memory and the transfer buffers: some experts move to the CPU.
+            Devices = [new DeviceSlot { Device = Gpu.Device!, MemoryLimit = Layers * denseBytes + expertBytes + expertBytes / 4 + (256 << 10) }],
+            Fallback = new DeviceSlot { Device = Gpu.Cpu },
+            Compile = Compile,
+            ReservePerDevice = 0,
+            ReservePerSegment = 0,
+            StreamExpertsMinRows = MinRows,
+        };
+        using var model = CompiledModel.Compile(graph, split);
+        Assert.True(model.StreamedSegmentCount > 0, $"{model.StreamedSegmentCount} streamed segments");
+        using var gpu = CompiledModel.Compile(graph, new PlacementOptions { Devices = [new DeviceSlot { Device = Gpu.Device! }], Compile = Compile });
+
+        var input = Rnd.F(rows * hidden, 3);
+        var rowIds = Rnd.I(rows * Slots, 5, Experts);
+        var weights = Rnd.Pos(rows * Slots, 7, 0.1f, 1f);
+        float[] Run(CompiledModel m)
+        {
+            m.SetInput(x, System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
+            m.SetInput(ids, System.Runtime.InteropServices.MemoryMarshal.AsBytes(rowIds.AsSpan()));
+            m.SetInput(slotWeights, System.Runtime.InteropServices.MemoryMarshal.AsBytes(weights.AsSpan()));
+            var p = new RunParameters();
+            p.Symbols["T"] = rows;
+            m.Run(p);
+            var y = new float[rows * hidden];
+            m.GetOutput<float>("y", y);
+            return y;
+        }
+
+        var expected = Run(gpu);
+        Run(model);
+        var actual = Run(model);
+        for (int i = 0; i < actual.Length; i++)
+        {
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 1e-4 + 1e-4 * Math.Abs(expected[i]), $"[{i}]: {actual[i]} vs the GPU's {expected[i]}");
+        }
+    }
 }

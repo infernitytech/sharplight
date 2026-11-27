@@ -85,6 +85,12 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         Description = "Process the prompt, print the token ids and the top-5 logits, and store the last-token logits as raw float32 in this file.",
     };
 
+    private readonly Option<string?> _trace = new("--trace")
+    {
+        HelpName = "file",
+        Description = "Decode greedily token by token (--chat renders the template) and write the prompt ids, the generated ids and each step's runner-up and logit gap to this JSON file, as tests/Sharplight.Families.Tests/tools/llamacpp_greedy.c prints them.",
+    };
+
     private readonly Option<string> _prompt = new("-p", "--prompt")
     {
         HelpName = "text",
@@ -152,6 +158,7 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         command.Options.Add(_save);
         command.Options.Add(_bench);
         command.Options.Add(_logits);
+        command.Options.Add(_trace);
         command.Options.Add(_prompt);
         command.Options.Add(_maxNewTokens);
         command.Options.Add(_temperature);
@@ -171,9 +178,9 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
 
     private void ValidateCombination(CommandResult result)
     {
-        if (HasAny(result, _bench) && HasAny(result, _logits))
+        if ((HasAny(result, _bench) ? 1 : 0) + (HasAny(result, _logits) ? 1 : 0) + (HasAny(result, _trace) ? 1 : 0) > 1)
         {
-            result.AddError("--bench and --logits are mutually exclusive.");
+            result.AddError("--bench, --logits and --trace are mutually exclusive.");
         }
 
         if (HasAny(result, _remoteOnly) && result.GetValue(_remoteOnly) && (result.GetValue(_workers) ?? []).Length == 0)
@@ -181,7 +188,7 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
             result.AddError("--remote-only needs --workers.");
         }
 
-        if (HasAny(result, _bench, _logits, _save, _mmproj, _draft, _images) && result.GetValue(_model) is null)
+        if (HasAny(result, _bench, _logits, _trace, _save, _mmproj, _draft, _images) && result.GetValue(_model) is null)
         {
             result.AddError("A model is required for this command.");
         }
@@ -223,6 +230,7 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
             parseResult.GetValue(_save),
             parseResult.GetValue(_bench),
             parseResult.GetValue(_logits),
+            parseResult.GetValue(_trace),
             generation,
             _store.ReadRoot(parseResult),
             pull,

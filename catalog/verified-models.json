@@ -34744,6 +34744,84 @@
       ]
     },
     {
+      "id": "hy4-flash",
+      "name": "Hy4-flash",
+      "kind": "text-generation",
+      "family": "Hunyuan",
+      "architecture": "hy_v4_flash",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Tencent",
+        "countryOfOrigin": "CN",
+        "url": "https://hunyuan.tencent.com"
+      },
+      "tags": [
+        "moe",
+        "reasoning",
+        "tools"
+      ],
+      "variants": [
+        {
+          "id": "ad-iq2-s-iq2-xxs-gguf",
+          "label": "AD-IQ2_S-IQ2_XXS GGUF",
+          "format": "gguf",
+          "quantization": "IQ2_S / IQ2_XXS",
+          "recommended": true,
+          "memoryBytes": 97808573036,
+          "companions": [],
+          "quality": "low",
+          "qualityNote": "Experts at ~2.3 bits, the rest Q8_0, the Engram table Q4_0 in the second file: AtomicChat measures 76 % top-token agreement with BF16.",
+          "repository": "AtomicChat/Hy4-flash-GGUF",
+          "revision": "dc1525fe06bd84009c5c321b690348489f7be35e",
+          "include": [
+            "Hy4-flash-AD-IQ2_S-IQ2_XXS-0000?-of-00002.gguf"
+          ],
+          "primary": "Hy4-flash-AD-IQ2_S-IQ2_XXS-00001-of-00002.gguf",
+          "files": [
+            {
+              "path": "Hy4-flash-AD-IQ2_S-IQ2_XXS-00001-of-00002.gguf",
+              "size": 49060453184,
+              "sha256": "cf32bc2cec9a7cc815faf9356500155b058926c2e3d5a8aabc87f8f11f277348"
+            },
+            {
+              "path": "Hy4-flash-AD-IQ2_S-IQ2_XXS-00002-of-00002.gguf",
+              "size": 35640346688,
+              "sha256": "c89e1c7767630dffcca8b2fe76611e04f86c2aaf18f1715192241ce9cea48a74"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "llama.cpp HEAD 15fcfc7 (CPU and Vulkan builds)",
+        "summary": "IQ2 GGUF: chat answer (thinking on, greedy, 160 tokens) on the CPU identical to llama.cpp Vulkan to the end; CUDA identical to llama.cpp CPU for 66 tokens, Vulkan to llama.cpp Vulkan for 24, each up to a near tie of a few tenths of a logit (llama.cpp\u0027s CPU and Vulkan builds part at the 15th token); a 5519-token prompt (sparse pooled indexer) identical to llama.cpp Vulkan for 49-56 tokens on CPU, Vulkan and CUDA; tiny checkpoints vs llama.cpp",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Families.Tests.FamilyGenerationTests",
+          "Sharplight.Families.Tests.SparseAttentionServingTests",
+          "Sharplight.Vulkan.Tests.StreamedExpertsTests"
+        ]
+      },
+      "notes": "220B MoE (512 experts, Engram n-gram table of 660M rows, gathered from the mapped file on the CPU); 79 GiB on one GPU, or --cpu-offload for smaller ones; very sensitive to rounding, so greedy texts of any two runtimes part at the first near tie; the vision tower is not mapped",
+      "licenseNotice": "Tencent Hy License 1.0 (Apache 2.0 with additional commercial terms): free to use, also commercially. Operating a Model-as-a-Service business (general-purpose remote inference or fine-tuning access for third parties) needs a separate written licence from Tencent above US$50 million yearly revenue or in a product with over 100 million monthly active users; purely internal use is exempt.",
+      "doc": [
+        {
+          "section": "1.1",
+          "cells": {
+            "repositories": "AtomicChat/Hy4-flash-GGUF",
+            "formats": "GGUF IQ2_S / IQ2_XXS (Engram table Q4_0)"
+          }
+        }
+      ]
+    },
+    {
       "id": "chronos-bolt-tiny",
       "name": "Chronos-Bolt Tiny",
       "kind": "time-series",

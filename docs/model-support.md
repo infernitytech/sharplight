@@ -493,7 +493,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 |---|---|---|---|---|---|---|
 | `domynedge` | Domyn Edge 4B (Base, SFT, Teacher-IF / Code / Math / STEM / Agentic) | sandwich norms, unweighted q norm + weighted k norm, rope and a 1025-token window only on the 64-wide-head layers, 256-wide NoPE full layers, 1/sqrt(head size) per layer | **supported** (HF and GGUF, `attention.layer_scales`) | - | domynedge (remote code) | hf/tiny-random-domynedge, gguf/tiny-random-domynedge-hf-f32.gguf, hf/Domyn-Edge-Teacher-IF |
 | `zaya1` | Zyphra ZAYA1-8B | CCA attention (grouped q/k conv with state, delayed value head), MLP router with EDA state and skip expert, residual scales | **missing** (#82) | CCA mixer, router | zaya1 | - |
-| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real checkpoint is #126) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf |
+| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real release as AtomicChat's 85 GB IQ2 GGUF vs llama.cpp HEAD on CPU, Vulkan and CUDA, section 26) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf |
 | `raon1` | KRAFTON Raon-1-mini (nano: KRAFTON's fork arch `raon1nano`) | RDA, gated NoPE MLA, manifold hyper-connections, PLE | **supported** for Raon-1-mini (HF and GGUF; nano #123) | nano: PLE, MTP, fused conv | raon1_mini (remote code) | hf/tiny-random-raon1-mini(-steer), gguf/tiny-random-raon1-mini-f32.gguf, gguf/Raon-1-mini(-preview) |
 | `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26) | - (vision tower #129) | inkling2 | hf/tiny-random-inkling2-small |
 | `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85) | - (vision tower #129) | inkling2_loop | hf/tiny-random-inkling2 |
@@ -3547,7 +3547,7 @@ NariQ, harness-hub adapters.
 
 | # | Model | Released | dl30 / likes / trend | Format | Status |
 |---|---|---|---|---|---|
-| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 (section 26; real checkpoint not run, #126); the vision wrappers (`vit.`, `hy_v4_vl`) are not mapped |
+| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 and verified on AtomicChat's IQ2 GGUF (#126, section 26); the vision wrappers (`vit.`, `hy_v4_vl`) are not mapped |
 | 2 | RadixArk/DaisyRose-27B | 2026-11-18 | 3.2k / 388 / 101 | `qwen3_5` BF16 | imports (text); tokenizer identical, template renders. Not run (27B BF16) |
 | 3 | sensenova/SenseNova-Loop-9B (+ GGUF 118k) | 2026-11-17 | 3.3k / 741 / 88 | `sensenova_loop` | rejected (compatible-models section 9: layer loops) |
 | 4 | llamaindex/OCRia-1, Cloudflare/clairic, clairic-flash | 2026-11-13 / 10-16 / 11-12 | 419-1.2k / 85-350 | `qwen3_5` | import (text); tokenizer identical, templates render. Not run |
@@ -3800,7 +3800,7 @@ References for this round come from a CPU build of that HEAD (`cmake -B build -D
 | domynedge | 55d323507 (2026-11-20) | supported, verified on Domyn-Edge-Teacher-IF | #22 |
 | inkling2_loop | 29b52d398 (2026-11-20) | supported since section 25 (GGUF since #85) | #85 |
 | inkling2 | 5c008e000 (2026-11-15) | supported, verified on a cut of Inkling-2-Small (HF and the unsloth Q8_0 GGUF) | #85 |
-| hy_v4_flash | c94333133 (2026-11-25) | supported (tiny checkpoints; real checkpoint #126) | #83 |
+| hy_v4_flash | c94333133 (2026-11-25) | supported (tiny checkpoints; AtomicChat IQ2 GGUF vs HEAD 15fcfc7, #126) | #83, #126 |
 | zaya1 | 98d67c8d5 (2026-11-18) | supported, verified on ZAYA1-8B | #82 |
 | zaya (fork) | PR #23112 (May 2026, not merged) | supported, verified on Abiray/ZAYA1-8B-GGUF Q8_0 | #120 |
 | raon1 | 5a09582d8 (2026-11-25) | supported, verified on Raon-1-mini(-preview) (nano: #123) | #84 |
@@ -3891,7 +3891,32 @@ against numpy). The MTP block, the dfly draft layers and the vision tower are no
   Batched decoding equals single-sequence decoding (`SparseAttentionServingTests`), and the extended `IndexerTopK` equals the CPU oracle on
   Vulkan and CUDA (`SparseAttentionTests`, "pooled-own"). With 2 indexer heads, pools often scored exactly 0 (every head's dot negative) and
   llama.cpp's `std::partial_sort` top-k broke those ties in no defined order (0.11 logit gaps with identical ids), hence the 8 heads.
-- Not run: the real checkpoint (about 220B parameters; the smallest community GGUFs are about 85 GB, IQ2) — #126.
+- AtomicChat/Hy4-flash-GGUF (dc1525f, `Hy4-flash-AD-IQ2_S-IQ2_XXS-0000{1,2}-of-00002.gguf`, 49.06 + 35.64 GB, sha256 as on the Hub;
+  converted with llama.cpp PR #32517, which HEAD 15fcfc7 loads as is; #126) on fedora-blackwell. The first shard holds the network (routed
+  experts IQ2_XXS gate/up and IQ2_S down, the rest Q8_0, norms f32), the second only the Engram table `per_layer_token_embd.weight`
+  (Q4_0, 660,006,416 rows of 96). Split loading, the IQ2 / Q4_0 types and the `hy_v4` pre-tokenizer need nothing new: the prompt ids equal
+  llama.cpp's for a 32-token chat prompt and a 5519-token one, and the chat template (reasoning effort `high` by default, the answer starts
+  in `<think:opensource>`) renders exactly as jinja2 renders it. The table is a gathered weight: on the CPU every weight stays in the
+  mapped file (peak RSS 24 GB for the chat answer below, 34 GB with the long prompt), on Vulkan / CUDA the whole model is 78.9 GiB of
+  device memory. The CPU slot needs `--gpu-mem 90` on a machine with ~40 GB MemAvailable: the planner counts mapped weights against free
+  RAM (#154). With `--cpu-offload --gpu-mem 56` (a 64 GB-class GPU) 53.5 GiB stay on the GPU and 25.4 GiB of layers on the CPU (24.8 tok/s
+  decode); that placement compiles the CPU groups' experts a second time as streamed GPU segments, and their IQ2 lookup grids (constants
+  without a `WeightInfo`) made the Vulkan segment throw `ArgumentNullException` until #126 (`StreamedExpertsTests.StreamedIqExpertsMatchTheGpu`).
+  Decode: 77.8 tok/s Vulkan, 94.7 CUDA, 2.2 CPU (llama.cpp HEAD CPU without repacking pages its experts in from disk here, ~0.25 tok/s).
+  The release is unusually sensitive to rounding (AtomicChat reports 8 % different top tokens even between Q8_0 and BF16; a router
+  near-tie moves 16 of 512 experts). Prompt logits of the 32-token chat prompt: Sharplight Vulkan vs CUDA rms 0.016 (max 0.09); the same
+  Vulkan prompt as one pass vs token by token rms 0.24; Sharplight CPU vs GPU rms 0.22; llama.cpp's own CPU vs Vulkan rms 0.38
+  (correlation 0.985); Sharplight CPU vs llama.cpp CPU rms 0.30 (0.990), Sharplight Vulkan / CUDA vs llama.cpp CPU 0.34 (0.988). So a
+  few tenths of a logit is the noise floor of any change in summation order, and greedy texts part at the first gap of that size.
+  Greedy chat answer ("Explain in a short paragraph why the sky is blue.", template defaults, 160 tokens; `tools/llamacpp_greedy.c`
+  against HEAD's CPU and Vulkan builds, Sharplight's `--trace`): Sharplight CPU gives exactly llama.cpp Vulkan's 160 tokens, through
+  14 steps with a gap under 0.5 (smallest 0.048); Sharplight CUDA (and Vulkan with `--cpu-offload`) equals llama.cpp CPU for 66 tokens,
+  then a 0.11 / 0.12 near tie; Sharplight Vulkan equals llama.cpp Vulkan for 24 tokens (0.21 / 0.31) and llama.cpp CPU for 15 (0.35 / 0.26);
+  llama.cpp CPU and Vulkan part from each other at that same 15th token. Every text explains Rayleigh scattering in the reasoning block.
+- Sparse regime (context > `index_topk` 2048, so both runtimes really select pools): docs/hardware.md plus "Summarize the document above in
+  three sentences." through the template (5519 tokens). Against llama.cpp HEAD Vulkan: Sharplight Vulkan identical for 56 tokens (then
+  0.05 / 0.03, "." vs ","), CUDA for 54 (0.36 / 0.05), CPU for 49 (0.12 / 0.08); the three Sharplight providers agree for 49 tokens. Decode
+  at 5.5k tokens: 43 tok/s Vulkan, 48.7 CUDA, 1.7 CPU (CPU prefill 19 tok/s). llama.cpp CPU was not run at that length (paging).
 
 **Raon-1 mini** (`raon1`, HF remote code `raon1_mini` / `Raon1MiniForCausalLM`, KRAFTON/Raon-1-mini and -preview: 25 layers, hidden 2560,
 19 Raon delta attention (RDA) and 6 latent attention layers, 128 experts top 6 plus a shared expert, 4 hyper-connection streams). It maps onto

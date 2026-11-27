@@ -72,6 +72,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   logits from `tools/llamacpp_greedy.c` (built against HEAD's `libllama`; usage in the file); fedora-ws has a HEAD build in
   `~/scratch/llama.cpp-up` too (cmake from `uv tool install cmake`). llama.cpp's CPU `top_k` breaks exact score ties in no defined order:
   give tiny indexers enough heads that pools do not score exactly 0.
+  Real-checkpoint greedy comparisons (#126): `sharplight <model> --chat -p ... --trace out.json` writes prompt ids, ids and per-step
+  runner-up gaps plus the rendered prompt text (`text`), which `llamacpp_greedy <gguf> @prompt.txt N` reads back (env `LLAMA_GREEDY_CTX`,
+  `LLAMA_GREEDY_NGL` for a GPU build, `LLAMA_GREEDY_THREADS`, `LLAMA_GREEDY_REPACK=0` keeps big GGUFs mapped on the CPU); fedora-blackwell
+  has HEAD in `~/scratch/llama.cpp-up/build` (CPU) and `build-vk` (Vulkan) and AtomicChat's Hy4-flash IQ2 GGUF in `~/models/gguf/Hy4-flash-AD/`.
   Cuts of huge MoE releases (#85, Inkling-2-Small): `tools/truncate-hf-remote.py --select-layers 0-5,42-47 --layer-index REGEX=OFFSET` and
   `tools/truncate-gguf-remote.py --select-layers ... --experts E` keep chosen layers renumbered (so one cut covers every expert format of the
   release) and the first E experts. A quantized GGUF moves log-probabilities by more than the engine's error; compare it with transformers in

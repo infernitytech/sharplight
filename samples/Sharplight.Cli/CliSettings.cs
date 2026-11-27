@@ -20,6 +20,7 @@ namespace Sharplight.Cli;
 /// <param name="SavePath">Where to store the compiled model package, or null.</param>
 /// <param name="BenchmarkTokens">Prompt length of the benchmark, or null to generate text instead.</param>
 /// <param name="LogitsPath">Where to store the last-token logits of the prompt, or null.</param>
+/// <param name="TracePath">Where to write the greedy trace (<see cref="GreedyTracer"/>), or null.</param>
 /// <param name="Generation">Prompt and sampling choices.</param>
 /// <param name="StoreRoot">The model store that stored names resolve in and pulls go to.</param>
 /// <param name="Pull">Whether and how a model that is not stored is pulled.</param>
@@ -39,6 +40,7 @@ internal sealed record CliSettings(
     string? SavePath,
     int? BenchmarkTokens,
     string? LogitsPath,
+    string? TracePath,
     GenerationSettings Generation,
     string StoreRoot,
     PullSettings Pull,

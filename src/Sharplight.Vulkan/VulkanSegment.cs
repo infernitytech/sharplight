@@ -243,8 +243,9 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                     _streamedWeights.Add(b);
                     TryImportSource(b);
                     banks ??= StreamedExpertBanks.Of(segment);
-                    if (banks.TryGetValue(b.Weight!, out int experts) && b.Repack == WeightRepack.None && b.InitialData is null
-                        && b.Weight!.Source.TryGetPointer() != 0 && b.Bytes == b.Weight.ByteSize && b.Bytes % experts == 0)
+                    // Constants baked into the graph (InitialData, e.g. Engram's token map) have no WeightInfo.
+                    if (b.Weight is { } streamed && banks.TryGetValue(streamed, out int experts) && b.Repack == WeightRepack.None && b.InitialData is null
+                        && streamed.Source.TryGetPointer() != 0 && b.Bytes == streamed.ByteSize && b.Bytes % experts == 0)
                     {
                         _streamedBanks[b] = experts;
                     }

@@ -4,12 +4,20 @@
 //   cc -O2 -o llamacpp_greedy llamacpp_greedy.c -I<llama.cpp>/include -I<llama.cpp>/ggml/include -L<llama.cpp>/build/bin -lllama -lggml -lggml-base
 //   LD_LIBRARY_PATH=<llama.cpp>/build/bin ./llamacpp_greedy <model.gguf> <prompt> <n_new> [logits: 0/1] [kv cache: f16/f32]
 // The KV cache defaults to llama.cpp's f16; f32 keeps near-tied tiny routers on the reference's experts (Inkling 2 Mini's loop).
+// A prompt "@file" is read from that file. Real checkpoints (#126): LLAMA_GREEDY_CTX (context, default 512), LLAMA_GREEDY_NGL
+// (layers on the GPU of a CUDA / Vulkan build, default 0), LLAMA_GREEDY_THREADS (default 4), LLAMA_GREEDY_REPACK=0 (no CPU repacking). "gaps" lists each step's runner-up id and
+// its distance to the greedy logit, for spotting near ties.
 #include "llama.h"
 
 #include <float.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static int env_int(const char * name, int fallback) {
+    const char * v = getenv(name);
+    return v && *v ? atoi(v) : fallback;
+}
 
 static void quiet(enum ggml_log_level level, const char * text, void * data) {
     (void) level; (void) text; (void) data;
@@ -26,7 +34,8 @@ int main(int argc, char ** argv) {
     llama_backend_init();
 
     struct llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0;
+    mp.n_gpu_layers = env_int("LLAMA_GREEDY_NGL", 0);
+    mp.use_extra_bufts = env_int("LLAMA_GREEDY_REPACK", 1) != 0;   // 0: no CPU weight repacking (big GGUFs stay mapped)
     struct llama_model * model = llama_model_load_from_file(argv[1], mp);
     if (!model) {
         fprintf(stderr, "cannot load %s\n", argv[1]);
@@ -35,19 +44,34 @@ int main(int argc, char ** argv) {
     const struct llama_vocab * vocab = llama_model_get_vocab(model);
     const int n_vocab = llama_vocab_n_tokens(vocab);
 
-    llama_token prompt[4096];
-    const int n_prompt = llama_tokenize(vocab, argv[2], (int) strlen(argv[2]), prompt, 4096, false, true);
+    const char * text = argv[2];
+    if (text[0] == '@') {
+        FILE * f = fopen(text + 1, "rb");
+        if (!f) {
+            fprintf(stderr, "cannot read %s\n", text + 1);
+            return 1;
+        }
+        fseek(f, 0, SEEK_END);
+        const long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        char * buffer = malloc(size + 1);
+        buffer[fread(buffer, 1, size, f)] = 0;
+        fclose(f);
+        text = buffer;
+    }
+    static llama_token prompt[65536];
+    const int n_prompt = llama_tokenize(vocab, text, (int) strlen(text), prompt, 65536, false, true);
     if (n_prompt <= 0) {
         fprintf(stderr, "tokenize failed\n");
         return 1;
     }
 
     struct llama_context_params cp = llama_context_default_params();
-    cp.n_ctx = 512;
-    cp.n_batch = 512;
+    cp.n_ctx = env_int("LLAMA_GREEDY_CTX", 512);
+    cp.n_batch = cp.n_ctx;
     cp.n_ubatch = 512;
-    cp.n_threads = 4;
-    cp.n_threads_batch = 4;
+    cp.n_threads = env_int("LLAMA_GREEDY_THREADS", 4);
+    cp.n_threads_batch = cp.n_threads;
     if (argc > 5 && strcmp(argv[5], "f32") == 0) {
         cp.type_k = GGML_TYPE_F32;
         cp.type_v = GGML_TYPE_F32;
@@ -65,7 +89,9 @@ int main(int argc, char ** argv) {
     printf("], ");
 
     struct llama_batch batch = llama_batch_get_one(prompt, n_prompt);
-    llama_token ids[4096];
+    static llama_token ids[4096];
+    static int runner_up[4096];
+    static float gaps[4096];
     float margin = FLT_MAX;
     char * logits_json = NULL;
     size_t logits_len = 0;
@@ -86,8 +112,10 @@ int main(int argc, char ** argv) {
         for (int v = 0; v < n_vocab; ++v) {
             if (v != best && logits[v] > second) {
                 second = logits[v];
+                runner_up[step] = v;
             }
         }
+        gaps[step] = logits[best] - second;
         if (logits[best] - second < margin) {
             margin = logits[best] - second;
         }
@@ -107,7 +135,11 @@ int main(int argc, char ** argv) {
     for (int i = 0; i < n_new; ++i) {
         printf(i ? ", %d" : "%d", ids[i]);
     }
-    printf("], \"margin\": %.6g", margin);
+    printf("], \"margin\": %.6g, \"gaps\": [", margin);
+    for (int i = 0; i < n_new; ++i) {
+        printf(i ? ", [%d, %.4g]" : "[%d, %.4g]", runner_up[i], gaps[i]);
+    }
+    printf("]");
     if (dump) {
         printf(", \"logits\": [%s]", logits_json);
     }
