@@ -861,7 +861,7 @@ public sealed class LlmModel : IDisposable
             return default;
         }
 
-        int maxTokens = _options.ImageTokens?.MaxTokens ?? 1024;
+        int maxTokens = VisionEncoder.TokenBound(p, _options.ImageTokens, out _);
         var options = p.Sam is not null
             ? new CompileOptions { MaxTokens = 1, ContextLength = 1 }
             : new CompileOptions

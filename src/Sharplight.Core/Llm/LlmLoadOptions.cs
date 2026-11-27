@@ -45,7 +45,8 @@ public sealed class LlmLoadOptions : TaskLoadOptions
 
     /// <summary>
     /// Image token budget (output tokens per image): the vision encoder is compiled for at most
-    /// <c>MaxTokens</c> (default 1024) tokens per image and images are resized to fit; <c>MinTokens</c> upsizes small images.
+    /// <c>MaxTokens</c> tokens per image and images are resized to fit (default: the model's own pixel budget, at most 1024 tokens);
+    /// <c>MinTokens</c> upsizes small images.
     /// </summary>
     public ImageTokenLimits? ImageTokens { get; set; }
 
