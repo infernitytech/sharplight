@@ -9,15 +9,39 @@ namespace Sharplight.Shaders.Lowering;
 public sealed partial class GraphLowerer
 {
     /// <summary>
-    /// Largest activation row count served by the integer-dot matvec for weights of <paramref name="type"/> and depth
-    /// <paramref name="k"/>: 8, above which the skinny GEMM or gemm_cm2 win (K-quants: Mistral-7B Q4_K_M batch 16: 12 vs 18 ms
-    /// per step; Q8_0 [17408→5120] at 12 rows: 100 µs int-dot vs 72 µs skinny), and 16 for Q8_0 where the f16 tensor-core
-    /// path is not usable. With the direct skinny GEMM, Q8_0 at 5-8 rows would be faster there (Blackwell, Qwen3.8-27B Q8_0
-    /// decode step at 5 / 6 / 8 rows: 27.7 / 28.1 / 28.7 ms int-dot, 24.0 / 25.6 / 25.3 ms with <c>SHARPLIGHT_MMVQ_MAX_ROWS=4</c>),
-    /// but that changes the rounding of those rows and with it greedy MTP output, so it stays a diagnostic setting.
+    /// Largest activation row count served by the integer-dot matvec for weights of <paramref name="type"/>, depth
+    /// <paramref name="k"/> and <paramref name="n"/> outputs: 8, above which the skinny GEMM or gemm_cm2 win (K-quants:
+    /// Mistral-7B Q4_K_M batch 16: 12 vs 18 ms per step; Q8_0 [17408→5120] at 12 rows: 100 µs int-dot vs 72 µs skinny), and 16
+    /// for Q8_0 where the f16 tensor-core path is not usable. Q8_0 where the direct skinny GEMM serves it (<see cref="UseDirectSkinny"/>) up to 8 rows for these
+    /// outputs (<see cref="SkinnyRowsFor"/>: from 1024) keeps only 2-4 rows on the matvec: from 5 rows the direct GEMM wins
+    /// (RTX PRO 6000, Qwen3.8-27B Q8_0 decode steps at 5-8 rows: Vulkan 25.9-26.9 → 23.4-25.0 ms, CUDA 26.2-27.9 → 22.6-23.9 ms;
+    /// at 2-4 rows it loses 3-12 %; benchmarks section 129). That changes the rounding of batched 5-8-row steps (serving), not
+    /// that of speculative verification rows: those keep the single-row arithmetic (<see cref="InvariantRows"/>), so greedy MTP
+    /// output still equals plain decoding.
     /// </summary>
-    private long IntDotMaxRows(DataType type, long k) => DiagnosticSwitches.IntDotMaxRows
-        ?? ((type == ShaderTypes.Q8_0R || type == DataType.Q8_0) && !(DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)) ? 16 : 8);
+    private long IntDotMaxRows(DataType type, long k, long n)
+    {
+        if (DiagnosticSwitches.IntDotMaxRows is { } forced)
+        {
+            return forced;
+        }
+
+        if (type != ShaderTypes.Q8_0R && type != DataType.Q8_0)
+        {
+            return 8;
+        }
+
+        if (!(DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)))
+        {
+            return 16;
+        }
+
+        return UseDirectSkinny(type, half: true, 1, k) && (DiagnosticSwitches.SkinnyGemmMaxRows ?? SkinnyRowsFor(n, type)) >= MatvecMaxRows
+            ? Q8DirectSkinnyIntDotMaxRows : 8;
+    }
+
+    /// <summary>Largest row count of the Q8_0 int-dot matvec where the direct skinny GEMM takes the rows above it (<see cref="IntDotMaxRows"/>).</summary>
+    private const long Q8DirectSkinnyIntDotMaxRows = 4;
 
     /// <summary>
     /// First row count the skinny GEMM serves for a matmul whose small batches take the int-dot matvec: right above the int-dot
@@ -26,7 +50,7 @@ public sealed partial class GraphLowerer
     /// </summary>
     private long IntDotSkinnyMinRows(TensorRef w, long k, long n)
     {
-        long cap = IntDotMaxRows(w.Type, k);
+        long cap = IntDotMaxRows(w.Type, k, n);
         return Math.Max((cap < MatvecMaxRows && SkinnyMaxRowsFor(n, w) >= MatvecMaxRows ? cap : Math.Max(MatvecMaxRows, cap)) + 1, InvariantRows + 1);
     }
 
@@ -115,7 +139,7 @@ public sealed partial class GraphLowerer
         var w = weights[0];
         long minRows = IntDotFirstRow(w.Type);
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
-        long maxRows = IntDotMaxRows(w.Type, k);
+        long maxRows = IntDotMaxRows(w.Type, k, n);
         bool InRange(Bindings b) => rows(b) >= minRows && rows(b) <= maxRows;
         var quantized = QuantizedActivations(label, nodes, source, x, xStride, rowsPerLead, k, minRows, maxRows);
 
@@ -431,10 +455,10 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>The launch-condition guard that keeps the f32 matvec/GEMM launches off the int-dot row range.</summary>
-    private Func<Bindings, bool> OutsideIntDotRange(TensorRef x, long rowsPerLead, DataType weightType, long k)
+    private Func<Bindings, bool> OutsideIntDotRange(TensorRef x, long rowsPerLead, DataType weightType, long k, long n)
     {
         long minRows = IntDotFirstRow(weightType);
-        long maxRows = IntDotMaxRows(weightType, k);
+        long maxRows = IntDotMaxRows(weightType, k, n);
         return b => Rows(b, x) * rowsPerLead is var r && (r < minRows || r > maxRows);
     }
 }
