@@ -18,7 +18,8 @@ namespace Sharplight.Vision;
 /// <c>norm.placement</c> (<c>pre</c>, the default: x + attn(input_norm(x)), x + mlp(post_attention_norm(x)) | <c>post</c>: x + input_norm(attn(x)),
 /// x + post_attention_norm(mlp(x)); EVA2-CLIP, CogVLM); <c>class_token</c> (bool: a learned class row, <c>vision.class_embedding</c> plus
 /// <c>vision.class_position_embedding</c>, joins the patches in the trunk; it is not part of the output; a tiled tower (<c>tile_size</c>) has one class row
-/// per view, see <see cref="TrunkOrderInput"/>);</item>
+/// per view and an untiled tower without output layout one class row in front of its patches, see <see cref="TrunkOrderInput"/>; with rotary embedding
+/// (Inkling 2) the class row sits at rotary position (0, 0) and the patches at (row + 1, col + 1));</item>
 /// <item><c>head_count_kv</c> (default 0 = <c>head_count</c>): grouped-query attention, keys and values of fewer heads each shared by a group of query
 /// heads (separate projections; optional per-head query / key RMS norms with <c>attention.qk_norm</c>); <c>conv_layers</c> (int[], ascending trunk layers,
 /// default none) with <c>conv.kernel_size</c> (k, odd, default 3): those layers are gated depthwise-convolution blocks instead of attention (LFM3-VL):
@@ -61,7 +62,8 @@ namespace Sharplight.Vision;
 /// followed by the y table (rows), summed per patch; <c>position_embedding_count</c> is the rows of one table), <c>rope.layout</c> (<c>paired</c>, the
 /// default, or <c>split</c>: the first half of every head rotates by the column, the second by the row, each half in rotate-half order;
 /// <c>interleaved</c>, Pixtral as llama.cpp stores it: rotation pairs (2i, 2i + 1), the first head_dim/4 pairs by the row with the frequencies
-/// base^(-4i/head_dim), the others by the column with base^(-(4i + 2)/head_dim)),
+/// base^(-4i/head_dim), the others by the column with base^(-(4i + 2)/head_dim); <c>pairwise</c>, Inkling 2: rotation pairs (2i, 2i + 1), the first
+/// head_dim/4 pairs by the column, the others by the row, both with base^(-4i/head_dim)),
 /// <c>attention.scale</c> (0, the default, = 1/√head_dim), <c>attention.qk_norm</c> (bool: RMS norms of every head's query and key,
 /// <c>attention.q_norm.weight</c> / <c>attention.k_norm.weight</c> [head_dim]; weights of [hidden] norm the whole query and key rows instead,
 /// InternViT-6B), <c>attention.v_norm</c> (bool: an RMS norm without weight on the values),
@@ -69,7 +71,10 @@ namespace Sharplight.Vision;
 /// <c>post_attention_norm</c> and <c>mlp.post_norm</c>), <c>merger.pool</c> (bool: the m×m patches of a merge unit are averaged instead of concatenated and the
 /// mean is scaled by √hidden), <c>standardize</c> (bool: <c>vision.std_bias</c> is subtracted from and <c>vision.std_scale</c> multiplies every pooled row),
 /// then an RMS norm without weight and <c>vision.merger.out</c> (no bias) project to the language model's width; <c>resize.mode</c> (<c>smart</c>, the default, or
-/// <c>fit_budget</c>: the image is scaled so that it just fits max_pixels, sides rounded down to a multiple of patch_size·merge_size, also enlarged),
+/// <c>fit_budget</c>: the image is scaled so that it just fits max_pixels, sides rounded down to a multiple of patch_size·merge_size, also enlarged;
+/// <c>pad</c>, Inkling 2: the image keeps its size and is padded on the right and bottom to multiples of patch_size·merge_size with the pixel value
+/// <c>resize.pad_value</c> (0-255 scale, default 0), only an image whose padded area exceeds max_pixels is first resized (aspect preserved, sides
+/// rounded to multiples of patch_size·merge_size)),
 /// <c>image_begin_token</c> / <c>image_end_token</c> (texts of tokens that frame the image rows of the prompt);</item>
 /// <item>Gemma 3 towers: <c>merger.pool</c> with <c>merger.pool.scale</c> <c>mean</c> (the plain average; the default <c>sqrt_hidden</c> is Gemma 4's
 /// √hidden-scaled mean), no standardization, then the RMS norm with the weight <c>vision.merger.pool_norm.weight</c> when present (the soft-embedding
@@ -123,7 +128,8 @@ namespace Sharplight.Vision;
 /// <c>attention.layer_scale</c> and <c>mlp.layer_scale</c> [hidden] (per-channel factors of the attention and MLP outputs before their residuals; InternViT),
 /// <c>attention.qkv</c> (fused [3·hidden, hidden], rows ordered q | k | v, each head-major) or separate <c>attention.q</c>, <c>attention.k</c>,
 /// <c>attention.v</c>, then <c>attention.o</c>, <c>mlp.up</c>, <c>mlp.down</c> and optionally <c>mlp.gate</c> (gated MLP: act(gate)·up); norms
-/// without <c>.bias</c> when <c>norm.type</c> is <c>rms</c>; the patch embedding's bias is optional; optionally <c>vision.patch_norm</c> (a norm of the patch embeddings, before the position embedding is added) and <c>vision.post_norm</c> (a norm of
+/// without <c>.bias</c> when <c>norm.type</c> is <c>rms</c>; the patch embedding's bias is optional; optionally <c>vision.patch_norm</c> (a norm of the patch embeddings, before the position embedding is added),
+/// <c>vision.pre_norm</c> (a norm of every trunk input row, position embedding and class row included, before the first layer; Inkling 2) and <c>vision.post_norm</c> (a norm of
 /// the trunk output, before the merger); the patch merger: optionally <c>vision.merger.norm</c> (applied per patch before merging, epsilon
 /// <c>merger.norm_eps</c>), optionally <c>vision.merger.downsample</c> [out_hidden, m²·hidden] (a linear map of the merged row, with bias) and
 /// <c>vision.merger.proj</c> + <c>vision.merger.proj_norm</c> (linear, LayerNorm with weight and bias, exact GELU), then the MLP
@@ -141,9 +147,9 @@ namespace Sharplight.Vision;
 /// order, or window by window with windowed attention (see <see cref="VisionPreprocessor"/>); the output rows are always in merge-window raster order.
 /// With a row separator or boundary rows the graph also takes <see cref="LayoutInput"/> i32 [R] (symbol <see cref="OutputSymbol"/>): for each output
 /// row, its row in the table [merged rows (M) | class row | separator | begin | end] (the entries the model has, in that order); the output is then
-/// [R, width]. A tiled tower with a class token (InternVL) runs its trunk on S = N + views rows: <see cref="TrunkOrderInput"/> i32 [S] (symbol
+/// [R, width]. A tiled tower with a class token (InternVL) or an untiled one without output layout (Inkling 2; one view) runs its trunk on S = N + views rows: <see cref="TrunkOrderInput"/> i32 [S] (symbol
 /// <see cref="TrunkSymbol"/>) gives each trunk row's row in [patches (N) | class row], <see cref="PatchRowsInput"/> i32 [N] each patch's trunk row (the
-/// class rows are dropped before the merger), and <see cref="WindowSpansInput"/> is then [S, 2] in trunk rows (each view with its class row first).
+/// class rows are dropped before the merger), and for tiled towers <see cref="WindowSpansInput"/> is then [S, 2] in trunk rows (each view with its class row first).
 /// A tower with a ViT merger (<c>vit_merger.layer</c>) also takes <see cref="VitMergerSpansInput"/> i32 [N, 2] (the 2×2 window of each patch; patches
 /// are then ordered by merge window, inside it by 2×2 window, inside that in raster order) and <see cref="MergedSpansInput"/> i32 [P, 2] (each merged
 /// row's view, symbol <see cref="VitMergedSymbol"/> P = N / 4).
@@ -199,10 +205,17 @@ public sealed record VisionParameters
     public const string SplitRopeLayout = "split";
     /// <summary>Rotation pairs (2i, 2i + 1), rows on the first half of the pairs, columns on the second (Pixtral), see <see cref="RopeLayout"/>.</summary>
     public const string InterleavedRopeLayout = "interleaved";
+    /// <summary>
+    /// Rotation pairs (2i, 2i + 1), columns on the first half of the pairs, rows on the second, both with the frequencies base^(-4i/head_dim)
+    /// (Inkling 2, transformers' rotate_pairwise), see <see cref="RopeLayout"/>.
+    /// </summary>
+    public const string PairwiseRopeLayout = "pairwise";
     /// <summary>The aspect-preserving resize within <c>min_pixels</c> / <c>max_pixels</c>, the default <see cref="ResizeMode"/>.</summary>
     public const string SmartResize = "smart";
     /// <summary>The largest image within <c>max_pixels</c> (Gemma 4), see <see cref="ResizeMode"/>.</summary>
     public const string FitBudgetResize = "fit_budget";
+    /// <summary>No resize, the image padded to whole merge units with <see cref="PadValue"/> (Inkling 2), see <see cref="ResizeMode"/>.</summary>
+    public const string PadResize = "pad";
     /// <summary>The Qwen-VL M-RoPE image positions, the default <see cref="ImagePositions"/>.</summary>
     public const string MropeImagePositions = "mrope";
     /// <summary>HunyuanVL's sequential image positions (see <see cref="ImagePositions"/>).</summary>
@@ -297,7 +310,8 @@ public sealed record VisionParameters
     public float RopeBase { get; init; }
     /// <summary>
     /// Rotary layout: <see cref="PairedRopeLayout"/> (rotation pairs (i, i + head_dim/2)), <see cref="SplitRopeLayout"/> (Gemma 4: one half per axis) or
-    /// <see cref="InterleavedRopeLayout"/> (Pixtral: adjacent pairs, the even frequencies on the rows, the odd ones on the columns).
+    /// <see cref="InterleavedRopeLayout"/> (Pixtral: adjacent pairs, the even frequencies on the rows, the odd ones on the columns) or
+    /// <see cref="PairwiseRopeLayout"/> (Inkling 2: adjacent pairs, the first half by the column, the second by the row, the same frequencies).
     /// </summary>
     public string RopeLayout { get; init; } = PairedRopeLayout;
     /// <summary>Whether the position embedding is two tables (x then y) summed per patch instead of a resampled grid (Gemma 4).</summary>
@@ -343,8 +357,10 @@ public sealed record VisionParameters
     public bool UseThumbnail { get; init; } = true;
     /// <summary>Whether the pooled rows are standardized with <c>vision.std_bias</c> / <c>vision.std_scale</c>.</summary>
     public bool Standardize { get; init; }
-    /// <summary>How images are resized: <see cref="SmartResize"/> or <see cref="FitBudgetResize"/>.</summary>
+    /// <summary>How images are resized: <see cref="SmartResize"/>, <see cref="FitBudgetResize"/> or <see cref="PadResize"/>.</summary>
     public string ResizeMode { get; init; } = SmartResize;
+    /// <summary>With <see cref="PadResize"/>: the pixel value (0-255 scale, before normalization; may lie outside it) of the padding.</summary>
+    public float PadValue { get; init; }
     /// <summary>Text of the token that precedes an image's rows in the prompt; empty for none.</summary>
     public string ImageBeginToken { get; init; } = "";
     /// <summary>Text of the token that follows an image's rows in the prompt; empty for none.</summary>
@@ -408,8 +424,11 @@ public sealed record VisionParameters
     public int PatchDim => InChannels * TemporalPatchSize * PatchSize * PatchSize;
     /// <summary>Whether the output rows are composed through <see cref="LayoutInput"/> (row separators or boundary rows).</summary>
     public bool HasLayout => RowSeparator || ImageBoundary;
-    /// <summary>Whether every view of a tiled tower has its own class row in the trunk (<see cref="TrunkOrderInput"/>, InternVL).</summary>
-    public bool ClassRowPerView => ClassToken && TileSize > 0;
+    /// <summary>
+    /// Whether the class rows join the trunk through <see cref="TrunkOrderInput"/>: every view of a tiled tower has its own (InternVL), an untiled tower
+    /// without output layout has one (Inkling 2). Towers with an output layout (CogVLM) append their class row instead.
+    /// </summary>
+    public bool ClassRowPerView => ClassToken && (TileSize > 0 || !HasLayout);
 
     /// <summary>Rows an image of <paramref name="mergedHeight"/> × <paramref name="mergedWidth"/> merged tokens occupies in the language model.</summary>
     /// <param name="mergedHeight">Rows of merged tokens.</param>
@@ -520,6 +539,7 @@ public sealed record VisionParameters
             MaxPixelsTolerance = Get("tile.max_pixels_tolerance", 2f),
             UseThumbnail = Get("tile.use_thumbnail", true),
             ResizeMode = Get("resize.mode", SmartResize),
+            PadValue = Get("resize.pad_value", 0f),
             ImageBeginToken = Get("image_begin_token", ""),
             ImageEndToken = Get("image_end_token", ""),
             OutHiddenSize = Get<int>("out_hidden_size", 0),
@@ -644,6 +664,11 @@ public sealed record VisionParameters
         if (ResizeMode != SmartResize)
         {
             Set("resize.mode", ResizeMode);
+        }
+
+        if (PadValue != 0f)
+        {
+            Set("resize.pad_value", PadValue);
         }
 
         if (PoolScale != SqrtHiddenPoolScale)
@@ -828,14 +853,17 @@ public sealed record VisionParameters
             throw new InvalidDataException($"vision: norm.placement '{NormPlacement}' is not supported (pre, post, sandwich) or image_size {ImageSize} is negative.");
         }
 
-        if (RopeLayout is not (PairedRopeLayout or SplitRopeLayout or InterleavedRopeLayout) || ResizeMode is not (SmartResize or FitBudgetResize))
+        if (RopeLayout is not (PairedRopeLayout or SplitRopeLayout or InterleavedRopeLayout or PairwiseRopeLayout)
+            || ResizeMode is not (SmartResize or FitBudgetResize or PadResize))
         {
-            throw new InvalidDataException($"vision: rope.layout '{RopeLayout}' (paired, split, interleaved) or resize.mode '{ResizeMode}' (smart, fit_budget) is not supported.");
+            throw new InvalidDataException(
+                $"vision: rope.layout '{RopeLayout}' (paired, split, interleaved, pairwise) or resize.mode '{ResizeMode}' (smart, fit_budget, pad) is not supported.");
         }
 
-        if (ClassToken && ((!HasLayout && TileSize == 0) || WindowSize > 0 || RopeBase > 0))
+        if (ClassToken && (WindowSize > 0 || (RopeBase > 0 && (HasLayout || TileSize > 0))))
         {
-            throw new InvalidDataException("vision: a class token needs an output layout (boundary rows or row separators) or tiles, no windowed attention and no rotary embedding.");
+            throw new InvalidDataException(
+                "vision: a class token needs no windowed attention, and with rotary embedding neither an output layout (boundary rows or row separators) nor tiles.");
         }
 
         if (HasLayout && DeepstackLayers.Length > 0)

@@ -155,25 +155,29 @@ internal sealed class TextGenerator
 
     private int[] RenderChatPrompt(TextWriter output)
     {
-        var tokenizer = _loaded.Model.Tokenizer;
-        var template = new ChatTemplate(RequireChatTemplate(), TokenText(tokenizer.BosId), TokenText(tokenizer.EosId));
-        var rendered = template.Render([new ChatMessage("user", _settings.Prompt)], addGenerationPrompt: true);
+        var rendered = RenderChat(_loaded, _settings.Prompt);
         output.WriteLine("--- rendered prompt ---");
         output.WriteLine(rendered);
         output.WriteLine("-----------------------");
 
         // The template emits the BOS token itself.
-        return tokenizer.Encode(rendered, addSpecial: false, parseSpecial: true);
+        return _loaded.Model.Tokenizer.Encode(rendered, addSpecial: false, parseSpecial: true);
     }
 
-    private string? TokenText(int? id)
+    /// <summary>The model's chat template applied to one user message, with the generation prompt.</summary>
+    internal static string RenderChat(LoadedModel loaded, string prompt)
     {
-        return id is { } tokenId ? _loaded.Model.Tokenizer.TokenString(tokenId) : null;
+        var tokenizer = loaded.Model.Tokenizer;
+        string? TokenText(int? id) => id is { } tokenId ? tokenizer.TokenString(tokenId) : null;
+        var template = new ChatTemplate(RequireChatTemplate(loaded), TokenText(tokenizer.BosId), TokenText(tokenizer.EosId));
+        return template.Render([new ChatMessage("user", prompt)], addGenerationPrompt: true);
     }
 
-    private string RequireChatTemplate()
+    private string RequireChatTemplate() => RequireChatTemplate(_loaded);
+
+    private static string RequireChatTemplate(LoadedModel loaded)
     {
-        return _loaded.Model.ChatTemplate ?? throw new SampleException(NoChatTemplateMessage);
+        return loaded.Model.ChatTemplate ?? throw new SampleException(NoChatTemplateMessage);
     }
 
     private static void PrintStatistics(Generator generator, int imageCount, TextWriter log)

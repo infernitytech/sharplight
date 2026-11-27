@@ -493,10 +493,10 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 |---|---|---|---|---|---|---|
 | `domynedge` | Domyn Edge 4B (Base, SFT, Teacher-IF / Code / Math / STEM / Agentic) | sandwich norms, unweighted q norm + weighted k norm, rope and a 1025-token window only on the 64-wide-head layers, 256-wide NoPE full layers, 1/sqrt(head size) per layer | **supported** (HF and GGUF, `attention.layer_scales`) | - | domynedge (remote code) | hf/tiny-random-domynedge, gguf/tiny-random-domynedge-hf-f32.gguf, hf/Domyn-Edge-Teacher-IF |
 | `zaya1` | Zyphra ZAYA1-8B | CCA attention (grouped q/k conv with state, delayed value head), MLP router with EDA state and skip expert, residual scales | **missing** (#82) | CCA mixer, router | zaya1 | - |
-| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real checkpoint is #126) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf |
+| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real release as AtomicChat's 85 GB IQ2 GGUF vs llama.cpp HEAD on CPU, Vulkan and CUDA, section 26) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf |
 | `raon1` | KRAFTON Raon-1-mini, Raon-1-nano (KRAFTON's fork arch `raon1nano`) | RDA, gated NoPE MLA, manifold hyper-connections, PLE, MTP | **supported** for Raon-1-mini and Raon-1-nano (HF and GGUF; nano #123, with its MTP block) | — | raon1_mini, raon1_nano (remote code) | hf/tiny-random-raon1-mini(-steer), hf/tiny-random-raon1-nano, gguf/tiny-random-raon1-{mini,nano}-f32.gguf, gguf/Raon-1-mini(-preview), hf/Raon-1-nano, gguf/Raon-1-nano |
-| `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26) | - (vision tower #129) | inkling2 | hf/tiny-random-inkling2-small |
-| `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85) | - (vision tower #129) | inkling2_loop | hf/tiny-random-inkling2 |
+| `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26; vision tower `inkling2v` #129) | - | inkling2 | hf/tiny-random-inkling2-small, hf/tiny-random-inkling2-small-vl |
+| `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85; the same vision tower, #129, verified on the Small checkpoints) | - | inkling2_loop | hf/tiny-random-inkling2 |
 | `kokoro`, `zonos3`, `tiny-voca` | Kokoro (GGUF), ZONOS3-Mini, tiny-voca | TTS front ends of llama-mtmd | out of scope here (#16; Kokoro runs through `Sharplight.Import.Kokoro`) | - | - | - |
 | `moshi` | Kyutai hibiki / Moshi | full-duplex speech LM | out of scope here (#21) | - | - | - |
 
@@ -559,7 +559,7 @@ Recommended order: Wave 1a first (it is also what Qwen3.6-35B-A3B needs), then `
 
 ## 7. Multimodal projectors (mmproj)
 
-llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 16: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100) and `minicpmv4_6` (#101, see below). The remaining SigLIP / LLaVA-like towers are #109 (lfm3vl), #140 (minicpmv4_7) and #141 (the older `minicpmv` perceiver resampler); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral is done (#87), llama4 is #130, kimivl / kimik25 / kimik31 #131; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
+llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 17: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below) and `inkling2v` (#129, section 26). The remaining SigLIP / LLaVA-like towers are #109 (lfm3vl), #140 (minicpmv4_7) and #141 (the older `minicpmv` perceiver resampler); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral is done (#87), llama4 is #130, kimivl / kimik25 / kimik31 #131; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
 
 | Family | llama.cpp projector files | Used by | Status |
 |---|---|---|---|
@@ -969,6 +969,8 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | tiny PaliGemma / PaliGemma 2 vision-language (`hf/tiny-random-paligemma-vl`, `hf/tiny-random-paligemma2-vl`, #105) and paligemma-3b-mix-224 | `mk_tiny_paligemma.py <paligemma-vl\|paligemma2-vl> <out>` with `TOKENIZER_DIR` set to a local copy of the ungated `fal/paligemma-3b-mix-224` (the same tokenizer files as the gated google repos), `siglip_vl_reference.py` (`--mask-check` prints the causal eager logits' distance). Real model: `fal/paligemma-3b-mix-224` in `hf/paligemma-3b-mix-224` and its bf16 copy `hf/paligemma-3b-mix-224-bf16` (`PaliGemmaForConditionalGeneration.from_pretrained(...).to(torch.bfloat16).save_pretrained(...)` plus the tokenizer / preprocessor files), each with `moon-448x448.png` (the InternVL3 one) and `reference-moon-{caption,answer}.json` from `paligemma_reference.py <dir> <png> "caption en" \| "answer en what is written in the headline of this newspaper?" <out>` (Pillow in the venv). Artifact `models/tiny-paligemma-vl-assets-issue-105.tar.gz` holds the tiny checkpoints and the moon references of both real checkpoints (extract into `~/models`) |
 | tiny MiniCPM-V 4.6 (`hf/tiny-random-minicpmv4_6`, `hf/tiny-random-minicpmv4_6-4x` and their `gguf/` + `gguf/mmproj-*` files, #101) and MiniCPM-V-4.6 | `mk_tiny_minicpmv.py <tokenizer dir> <out> [--4x]` (the tokenizer.json / tokenizer_config.json / chat_template.jinja of `openbmb/MiniCPM-V-4.6`), `siglip_vl_reference.py`, `siglip_vl_preprocess_reference.py`; HEAD's `convert_hf_to_gguf.py --no-mtp --outtype f32` for the text GGUF (the tiny config has no MTP layers) and `convert_hf_to_gguf.py --mmproj --outtype f32` for the mmproj. Real model: `openbmb/MiniCPM-V-4.6-gguf` (F16 text, f16 mmproj) in `gguf/MiniCPM-V-4.6` with `moon-448x448.png` / `moon-896x448.png` / `moon-700x448.png` and `reference-moon-*.json` from `minicpmv_reference.py hf/MiniCPM-V-4.6 <png> <out> --mmproj ...` (the Hub checkpoint with the mmproj's tower weights; AutoProcessor needs torchvision in the venv for the model's video processor); all but the GGUFs and the Hub checkpoint are in the artifact `models/tiny-minicpmv-assets-issue-101.tar.gz` (extract into `~/models`) |
 | `gguf/tiny-random-*-f32.gguf` of llama.cpp-only families | `mk_tiny_gguf.py <falcon GGUF> <out dir>`; the Falcon GGUF supplies the tokenizer and **must carry the `falcon` pre-tokenizer** (otherwise every prompt tokenizes differently and the llama.cpp ids change) |
+| tiny Inkling 2 Small vision-language (`hf/tiny-random-inkling2-small-vl`, `gguf/tiny-random-inkling2-small-vl-f32.gguf`, `gguf/mmproj-tiny-random-inkling2-small-vl-f32.gguf`, #129) | `mk_tiny_inkling2.py ~/models/hf 2 small-vl` (transformers 5.24; tokenizer of `hf/tiny-random-GPTNeoXForCausalLM`), `hf_image_reference.py hf/tiny-random-inkling2-small-vl 96 64 --new-tokens 16`, HEAD's `convert_tiny_gguf.py` for the text GGUF and `convert_hf_to_gguf.py --mmproj --outtype f32` for the mmproj (it keeps every tensor f32); with the rows below in the artifact `models/tiny-inkling2-vl-assets-issue-129.tar.gz` (extract into `~/models`) |
+| Inkling-2-Small vision (`gguf/Inkling-2-Small-GGUF/mmproj-{F16,BF16}.gguf`, `moon-{640x480,630x470}.png`, `hf-moon-*.bin`, `reference-moon-*.bin`, #129) | unsloth/Inkling-2-Small-GGUF's mmproj files next to the #85 cut; the PNGs are llama.cpp's `tools/mtmd/test-1.jpeg` resized bicubically with Pillow; `inkling2_vision_reference.py <llama.cpp> <mmproj> <png> hf-moon-<size>-<prec>.bin` (needs torchvision) and `mtmd_image_embeddings <cut gguf> <mmproj> <png> reference-moon-<size>-<prec>.bin` (build line in the file) |
 | Inkling-2-Small cuts (`hf/Inkling-2-Small-L12-E16`, `gguf/Inkling-2-Small-GGUF/Inkling-2-Small-Q8_0-L12-E16.gguf`, #85) | `tools/truncate-hf-remote.py` / `tools/truncate-gguf-remote.py` with the arguments in the `LogprobReferenceTests` comments (about 11 and 8 GB); references `tools/inkling2-reference.py` (safetensors) and `tools/inkling2-gguf-to-hf.py` + `tools/hf-logprob-reference.py` (GGUF) |
 | GGUF references | `tools/model-assets/llamacpp_ids.py <runtime dir> <gguf> <prompt> <n>` (llama-server, CPU, greedy, `return_tokens`) |
 | `sd/`, `whisper.cpp/`, `audio/jfk.wav` | `ggerganov/whisper.cpp` (`ggml-*.bin`), `stable-diffusion-v1-5/stable-diffusion-v1-5` (diffusers files, `v1-5-pruned-emaonly.safetensors`), `second-state/stable-diffusion-v1-5-GGUF`, whisper.cpp `samples/jfk.wav`; the tiny SD pipeline is `tools/make-tiny-diffusion-models.py` (wip/diffusers) |
@@ -3549,7 +3551,7 @@ NariQ, harness-hub adapters.
 
 | # | Model | Released | dl30 / likes / trend | Format | Status |
 |---|---|---|---|---|---|
-| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 (section 26; real checkpoint not run, #126); the vision wrappers (`vit.`, `hy_v4_vl`) are not mapped |
+| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 and verified on AtomicChat's IQ2 GGUF (#126, section 26); the vision wrappers (`vit.`, `hy_v4_vl`) are not mapped |
 | 2 | RadixArk/DaisyRose-27B | 2026-11-18 | 3.2k / 388 / 101 | `qwen3_5` BF16 | imports (text); tokenizer identical, template renders. Not run (27B BF16) |
 | 3 | sensenova/SenseNova-Loop-9B (+ GGUF 118k) | 2026-11-17 | 3.3k / 741 / 88 | `sensenova_loop` | rejected (compatible-models section 9: layer loops) |
 | 4 | llamaindex/OCRia-1, Cloudflare/clairic, clairic-flash | 2026-11-13 / 10-16 / 11-12 | 419-1.2k / 85-350 | `qwen3_5` | import (text); tokenizer identical, templates render. Not run |
@@ -3802,7 +3804,7 @@ References for this round come from a CPU build of that HEAD (`cmake -B build -D
 | domynedge | 55d323507 (2026-11-20) | supported, verified on Domyn-Edge-Teacher-IF | #22 |
 | inkling2_loop | 29b52d398 (2026-11-20) | supported since section 25 (GGUF since #85) | #85 |
 | inkling2 | 5c008e000 (2026-11-15) | supported, verified on a cut of Inkling-2-Small (HF and the unsloth Q8_0 GGUF) | #85 |
-| hy_v4_flash | c94333133 (2026-11-25) | supported (tiny checkpoints; real checkpoint #126) | #83 |
+| hy_v4_flash | c94333133 (2026-11-25) | supported (tiny checkpoints; AtomicChat IQ2 GGUF vs HEAD 15fcfc7, #126) | #83, #126 |
 | zaya1 | 98d67c8d5 (2026-11-18) | supported, verified on ZAYA1-8B | #82 |
 | zaya (fork) | PR #23112 (May 2026, not merged) | supported, verified on Abiray/ZAYA1-8B-GGUF Q8_0 | #120 |
 | raon1 | 5a09582d8 (2026-11-25) | supported, verified on Raon-1-mini(-preview); nano (`raon1nano`, KRAFTON's fork b662635) verified in #123 | #84, #123 |
@@ -3893,7 +3895,32 @@ against numpy). The MTP block, the dfly draft layers and the vision tower are no
   Batched decoding equals single-sequence decoding (`SparseAttentionServingTests`), and the extended `IndexerTopK` equals the CPU oracle on
   Vulkan and CUDA (`SparseAttentionTests`, "pooled-own"). With 2 indexer heads, pools often scored exactly 0 (every head's dot negative) and
   llama.cpp's `std::partial_sort` top-k broke those ties in no defined order (0.11 logit gaps with identical ids), hence the 8 heads.
-- Not run: the real checkpoint (about 220B parameters; the smallest community GGUFs are about 85 GB, IQ2) — #126.
+- AtomicChat/Hy4-flash-GGUF (dc1525f, `Hy4-flash-AD-IQ2_S-IQ2_XXS-0000{1,2}-of-00002.gguf`, 49.06 + 35.64 GB, sha256 as on the Hub;
+  converted with llama.cpp PR #32517, which HEAD 15fcfc7 loads as is; #126) on fedora-blackwell. The first shard holds the network (routed
+  experts IQ2_XXS gate/up and IQ2_S down, the rest Q8_0, norms f32), the second only the Engram table `per_layer_token_embd.weight`
+  (Q4_0, 660,006,416 rows of 96). Split loading, the IQ2 / Q4_0 types and the `hy_v4` pre-tokenizer need nothing new: the prompt ids equal
+  llama.cpp's for a 32-token chat prompt and a 5519-token one, and the chat template (reasoning effort `high` by default, the answer starts
+  in `<think:opensource>`) renders exactly as jinja2 renders it. The table is a gathered weight: on the CPU every weight stays in the
+  mapped file (peak RSS 24 GB for the chat answer below, 34 GB with the long prompt), on Vulkan / CUDA the whole model is 78.9 GiB of
+  device memory. The CPU slot needs `--gpu-mem 90` on a machine with ~40 GB MemAvailable: the planner counts mapped weights against free
+  RAM (#154). With `--cpu-offload --gpu-mem 56` (a 64 GB-class GPU) 53.5 GiB stay on the GPU and 25.4 GiB of layers on the CPU (24.8 tok/s
+  decode); that placement compiles the CPU groups' experts a second time as streamed GPU segments, and their IQ2 lookup grids (constants
+  without a `WeightInfo`) made the Vulkan segment throw `ArgumentNullException` until #126 (`StreamedExpertsTests.StreamedIqExpertsMatchTheGpu`).
+  Decode: 77.8 tok/s Vulkan, 94.7 CUDA, 2.2 CPU (llama.cpp HEAD CPU without repacking pages its experts in from disk here, ~0.25 tok/s).
+  The release is unusually sensitive to rounding (AtomicChat reports 8 % different top tokens even between Q8_0 and BF16; a router
+  near-tie moves 16 of 512 experts). Prompt logits of the 32-token chat prompt: Sharplight Vulkan vs CUDA rms 0.016 (max 0.09); the same
+  Vulkan prompt as one pass vs token by token rms 0.24; Sharplight CPU vs GPU rms 0.22; llama.cpp's own CPU vs Vulkan rms 0.38
+  (correlation 0.985); Sharplight CPU vs llama.cpp CPU rms 0.30 (0.990), Sharplight Vulkan / CUDA vs llama.cpp CPU 0.34 (0.988). So a
+  few tenths of a logit is the noise floor of any change in summation order, and greedy texts part at the first gap of that size.
+  Greedy chat answer ("Explain in a short paragraph why the sky is blue.", template defaults, 160 tokens; `tools/llamacpp_greedy.c`
+  against HEAD's CPU and Vulkan builds, Sharplight's `--trace`): Sharplight CPU gives exactly llama.cpp Vulkan's 160 tokens, through
+  14 steps with a gap under 0.5 (smallest 0.048); Sharplight CUDA (and Vulkan with `--cpu-offload`) equals llama.cpp CPU for 66 tokens,
+  then a 0.11 / 0.12 near tie; Sharplight Vulkan equals llama.cpp Vulkan for 24 tokens (0.21 / 0.31) and llama.cpp CPU for 15 (0.35 / 0.26);
+  llama.cpp CPU and Vulkan part from each other at that same 15th token. Every text explains Rayleigh scattering in the reasoning block.
+- Sparse regime (context > `index_topk` 2048, so both runtimes really select pools): docs/hardware.md plus "Summarize the document above in
+  three sentences." through the template (5519 tokens). Against llama.cpp HEAD Vulkan: Sharplight Vulkan identical for 56 tokens (then
+  0.05 / 0.03, "." vs ","), CUDA for 54 (0.36 / 0.05), CPU for 49 (0.12 / 0.08); the three Sharplight providers agree for 49 tokens. Decode
+  at 5.5k tokens: 43 tok/s Vulkan, 48.7 CUDA, 1.7 CPU (CPU prefill 19 tok/s). llama.cpp CPU was not run at that length (paging).
 
 **Raon-1 mini** (`raon1`, HF remote code `raon1_mini` / `Raon1MiniForCausalLM`, KRAFTON/Raon-1-mini and -preview: 25 layers, hidden 2560,
 19 Raon delta attention (RDA) and 6 latent attention layers, 128 experts top 6 plus a shared expert, 4 hyper-connection streams). It maps onto
@@ -3987,7 +4014,29 @@ transposed relative bias, the de-interleaved gate/up rows, NVFP4 codes times `.s
   (`tools/inkling2-gguf-to-hf.py`) within 0.003 on Vulkan, 0.015 on CUDA and 0.076 on the CPU (8-bit activations of the Q8_0 matmuls). The
   file's quantization moves it about 0.2 from the safetensors case; llama.cpp HEAD on a copy with its key names (`tools/inkling2-gguf-rekey.py`)
   is another 0.3 off on one of the five tokens.
-- Not run: the whole model (390 GB safetensors, 170-530 GB GGUFs) and the vision tower (`inkling2v`, #129).
+- Not run: the whole model (390 GB safetensors, 170-530 GB GGUFs).
+
+**Inkling 2 vision tower** (`inkling2v`, #129; transformers 5.24 `Inkling2VisionModel`, llama.cpp `tools/mtmd/models/inkling2v.cpp`): a 23-layer ViT
+(hidden 1024, 16 heads, patch 20) with a class row (`class_embedding` + `cls_position_embedding`) in front of the patches, the learned 32×32
+position grid resampled half-pixel bilinearly to each image, a LayerNorm over every trunk input row (`ln_pre`, canonical `vision.pre_norm`),
+pre-norm blocks with layer scales and exact GELU, transformers' `rotate_pairwise` axial rope (canonical `rope.layout` `pairwise`: adjacent pairs,
+columns on the first half, rows on the second; the class row at the origin, patches 1-based), the class row dropped, then the 2×2 merge and the
+bias-free MLP to the text width 4608. Images are not resized, only padded on the right and bottom to whole 40-pixel merge units with the pixel
+value −1 (canonical `resize.mode` `pad`, `resize.pad_value`); llama.cpp resizes images above 4096 tokens (here: above the encoder's token limit).
+The class row runs through the trunk-order inputs of the tiled InternViT (`VisionParameters.ClassRowPerView` for an untiled tower without output
+layout). GGUF: `ClipGgufMapping` entry `inkling2v`; HF: `Inkling2VisionHfMapping` (release names `model.visual.*` and transformers' module names).
+The text adapter `block_residual_decoder` gained the `decode_multimodal` graph (image rows skip the embedding norm, as transformers scatters them
+after it and llama.cpp skips it for embedding input) and `Qwen35Multimodal`'s single-axis layout; the chat template writes
+`<|content_image|><|unused_200054|><|end_message|>`, the placeholder expanding to the image rows.
+
+- Tiny checkpoint (`mk_tiny_inkling2.py ~/models/hf 2 small-vl`: the tiny Small plus a 2-layer tower, patch 8, grid 4; the placeholder replaces
+  token 999): image embeddings within 1.5e-6 of transformers, prompt logits and 16 greedy ids identical on CPU and Vulkan, HF and the converted
+  f32 GGUF + mmproj (`TinyQwenVlImageTests`).
+- unsloth/Inkling-2-Small-GGUF `mmproj-F16.gguf` / `mmproj-BF16.gguf` on llama.cpp's test image resized to 640×480 and to 630×470 (padded), from
+  the PNG on: 8e-6 relative rms from transformers in float32 on the mmproj's own weights through its image processor
+  (`tools/inkling2_vision_reference.py`) on the CPU, 1.3-2.1e-3 on Vulkan; libmtmd of llama.cpp HEAD (ed2153e, `tools/mtmd_image_embeddings.c`)
+  is 3e-3 (F16) / 1.3e-2 (BF16) from both, its own rounding of the f16 / bf16 matmul activations (`Inkling2VisionTests`). The 12-layer cut of the
+  text model gives no meaningful text with an image (llama-mtmd-cli neither), so the chat path is only checked for its layout and that it decodes.
 
 Not done this round: the architectures of the table above other than Domyn Edge, ZAYA1, Hunyuan v4 Flash, Raon-1 mini and Inkling-2-Small (issues listed), the `domyn-small` pre-tokenizer (escaped
 whitespace, llama.cpp `LLAMA_VOCAB_PRE_TYPE_DOMYN_SMALL`; no Domyn Small checkpoint was run) and the mmproj projectors of section 7 (#86, #87).

@@ -42,6 +42,10 @@ internal static class CliApplication
         {
             LogitsDumper.Dump(loaded, settings.Generation.Prompt, logitsPath, Console.Out);
         }
+        else if (settings.TracePath is { } tracePath)
+        {
+            GreedyTracer.Run(loaded, settings.Generation, tracePath, Console.Out, Console.Error, cancellationToken);
+        }
         else
         {
             new TextGenerator(loaded, settings.Generation).Run(images, Console.Out, Console.Error, cancellationToken);

@@ -22,7 +22,8 @@ namespace Sharplight.Import.HuggingFace;
 /// (<c>static_w</c>, [K, C] indexed by backward distance) become kernels [C, K] in convolution order (oldest tap first), and the rows of their
 /// tap projections (<c>weight_proj</c>, [heads·K, hidden], distance-major per head) are reordered the same way. The two message-query tensors
 /// of the loop ([2·loop layers, hidden] each: query and MLP queries, key and value queries) are kept as [loop layers, 2, hidden] views. The
-/// vision tower and the multi-token-prediction layers (<c>mtp.safetensors</c>) are not mapped.
+/// vision tower (<c>model.visual.*</c>) maps through <see cref="Inkling2VisionHfMapping"/>; the multi-token-prediction layers (<c>mtp.safetensors</c>) are
+/// not mapped.
 /// </remarks>
 internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
 {
@@ -119,6 +120,7 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
         }
 
         HfMappingHelpers.AddContextLength(md, a, c, "model_max_length", "max_position_embeddings");
+        Inkling2VisionHfMapping.AddVisionHyperParameters(c, md, Architecture, hidden);
         return md;
     }
 
@@ -153,9 +155,22 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
         int kernel = c.GetInt("sconv_kernel_size", "conv_kernel_size") ?? 4;
         foreach (var (name, tensor) in tensors.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
-            if (name.StartsWith("model.mtp.", StringComparison.Ordinal) || name.StartsWith("model.visual.", StringComparison.Ordinal)
-                || name.StartsWith("mtp.", StringComparison.Ordinal))
+            if (name.StartsWith("model.mtp.", StringComparison.Ordinal) || name.StartsWith("mtp.", StringComparison.Ordinal))
             {
+                continue;
+            }
+
+            if (Inkling2VisionHfMapping.IsVisionTensor(name))
+            {
+                if (Inkling2VisionHfMapping.MapVisionTensor(name, tensor, 3) is { } vision)
+                {
+                    collector.Add(vision);
+                }
+                else
+                {
+                    collector.AddUnmapped(name);
+                }
+
                 continue;
             }
 
