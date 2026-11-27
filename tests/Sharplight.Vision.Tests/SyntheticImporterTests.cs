@@ -259,6 +259,33 @@ public class SyntheticImporterTests : IDisposable
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
+    /// <summary>
+    /// Gemma 4 mmproj files: the image rows attend to each other in the sliding-window layers unless the projection width is E2B's (1536) or
+    /// E4B's (2560), as llama.cpp's mtmd_decode_use_non_causal and transformers' use_bidirectional_attention "vision" of the 12B / 26B-A4B /
+    /// 31B configs (issue #104).
+    /// </summary>
+    [Theory]
+    [InlineData(1536, VisionParameters.CausalImageAttention)]
+    [InlineData(2560, VisionParameters.CausalImageAttention)]
+    [InlineData(2816, VisionParameters.SlidingBidirectionalImageAttention)]
+    [InlineData(3840, VisionParameters.SlidingBidirectionalImageAttention)]
+    [InlineData(5376, VisionParameters.SlidingBidirectionalImageAttention)]
+    public void Gemma4_mmproj_image_attention_follows_the_projection_width(int width, string expected)
+    {
+        string path = Path.Combine(_dir, $"gemma4v-{width}.gguf");
+        new GgufWriter()
+            .AddMetadata("general.architecture", "clip").AddMetadata("general.type", "mmproj")
+            .AddMetadata("clip.vision.projector_type", "gemma4v").AddMetadata("clip.has_vision_encoder", true).AddMetadata("clip.use_gelu", true)
+            .AddMetadata("clip.vision.block_count", 1u).AddMetadata("clip.vision.embedding_length", 32u)
+            .AddMetadata("clip.vision.feed_forward_length", 64u).AddMetadata("clip.vision.attention.head_count", 2u)
+            .AddMetadata("clip.vision.attention.layer_norm_epsilon", 1e-6f).AddMetadata("clip.vision.patch_size", 16u)
+            .AddMetadata("clip.vision.image_size", 224u).AddMetadata("clip.vision.projection_dim", (uint)width)
+            .AddTensor("v.patch_embd.weight", DataType.F32, Bytes(new float[32 * 3 * 16 * 16]), [32, 3, 16, 16])
+            .Write(path);
+        var src = Track(GgufImporter.Open(path));
+        Assert.Equal(expected, VisionParameters.FromMetadata(src.Metadata, src.Architecture + ".vision.")!.ImageAttention);
+    }
+
     [Fact]
     public void Unsupported_towers_fail_loudly()
     {

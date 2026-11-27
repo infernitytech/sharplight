@@ -83,7 +83,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `--outtype`, so round them in the reference too — but check the converted file's tensor types first: LFM2-VL's projector stays f32).
   Bidirectional attention over an image's rows (Gemma 3, mmproj key `image_attention`; #98) goes through CachedAttention's `lookahead` input
   (`InputRole.AttentionLookahead`, symbol `A`: 1 = no row looks ahead, plain kernels; T = the pass has image rows, per-(head, query) kernel);
-  every caller of a graph with that input must bind `A`. Towers whose views differ in size
+  every caller of a graph with that input must bind `A`. `bidirectional_sliding` (Gemma 4 12B / 26B-A4B / 31B, set per file by the gemma4v
+  mapping from the projection width; #104) gives the lookahead to the sliding-window layers only, the full layers stay causal. Towers whose views differ in size
   (LFM2-VL tiles + thumbnail) go through `VisionPreprocessor.PatchifyViews`; the `hybrid` adapter (LFM2) takes a tower like `decoder`.
   `siglip_vl_reference.py` for LFM2-VL needs torchvision in the venv (`uv pip install torchvision` matching the torch build).
   LFM2-VL safetensors (`lfm2_vl`, #110) import into the same canonical tower as the mmproj; a learned position table resampled with

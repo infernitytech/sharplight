@@ -89,6 +89,8 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-cogvlm", true)]
     [InlineData("tiny-random-gemma3-vl", false)]
     [InlineData("tiny-random-gemma3-vl", true)]
+    [InlineData("tiny-random-gemma4-vl", false)]
+    [InlineData("tiny-random-gemma4-vl", true)]
     [InlineData("tiny-random-idefics3", false)]
     [InlineData("tiny-random-idefics3", true)]
     [InlineData("tiny-random-lfm2-vl", false)]

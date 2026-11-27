@@ -462,6 +462,13 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             md[a + key] = value;
         }
 
+        if (ReferenceEquals(p, s_projectors["gemma4v"]) && (int)md[a + "out_hidden_size"] is not (1536 or 2560))
+        {
+            // Gemma 4's image rows attend to each other in the sliding-window layers (transformers' use_bidirectional_attention "vision",
+            // llama.cpp's mtmd_decode_use_non_causal with LLAMA_NON_CAUSAL_TYPE_SWA_ONLY), except E2B (width 1536) and E4B (2560), which stay causal.
+            md[a + "image_attention"] = "bidirectional_sliding";
+        }
+
         return md;
     }
 

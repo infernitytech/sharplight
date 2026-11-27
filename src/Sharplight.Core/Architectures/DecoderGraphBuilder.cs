@@ -26,6 +26,7 @@ internal sealed partial class DecoderGraphBuilder
     private Dictionary<int, Value>? _tapValues;                   // while a trunk graph is built: the tapped layer inputs
     private Value? _mediaMask;                                     // while the multimodal graph is built: the per-row media weight-set mask
     private bool _lookaheadInput;                                 // while the multimodal graph is built: declare the attention lookahead input
+    private bool _lookaheadSlidingOnly;                           // ... and only the sliding-window layers take it (Gemma 4)
     private Value? _lookahead;                                    // its value (i32 [A]) once declared
     private Value? _valueEmbeddings;                              // while a graph with token inputs is built: value_embedding rows [T, KvH·D]
     private readonly int[] _kvExports;                            // layers whose keys and values the decode graphs export (a shared-KV drafter's)
@@ -241,9 +242,14 @@ internal sealed partial class DecoderGraphBuilder
     /// Whether the cached attention takes the <see cref="InputRole.AttentionLookahead"/> input, so the rows of one image attend to each other
     /// (<see cref="Vision.VisionParameters.BidirectionalImageAttention"/>, Gemma 3); the session and the batch decoders fill it from the image spans.
     /// </param>
-    public ComputeGraph BuildMultimodal(int deepstackLayers, bool mediaLookahead = false)
+    /// <param name="slidingLayersOnly">
+    /// With <paramref name="mediaLookahead"/>: only the sliding-window layers take the lookahead, the others stay causal
+    /// (<see cref="Vision.VisionParameters.SlidingBidirectionalImageAttention"/>, Gemma 4).
+    /// </param>
+    public ComputeGraph BuildMultimodal(int deepstackLayers, bool mediaLookahead = false, bool slidingLayersOnly = false)
     {
         _lookaheadInput = mediaLookahead;
+        _lookaheadSlidingOnly = slidingLayersOnly;
         try
         {
             return BuildTrunk(WellKnown.DecodeMultimodalGraph, embeddingsInput: false, deepstackLayers);
@@ -251,6 +257,7 @@ internal sealed partial class DecoderGraphBuilder
         finally
         {
             _lookaheadInput = false;
+            _lookaheadSlidingOnly = false;
             _lookahead = null;
         }
     }

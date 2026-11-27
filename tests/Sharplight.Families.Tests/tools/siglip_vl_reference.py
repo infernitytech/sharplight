@@ -9,6 +9,10 @@ the tower, bypassing resizing and normalization, so that only the tower, the pro
   (llama.cpp's layout; transformers' processor adds "\\n\\n" around it). token_type_ids mark the image rows, so the rows of the image attend
   to each other (transformers' blockwise mask, llama.cpp's non-causal image batch; issue #98).
   The input projection is rounded to f16 first, as llama.cpp's converter stores it.
+- gemma4: one 192×144 image (a 12×9 patch grid, 4×3 = 12 pooled tokens) as the processor's patches ([P, 16·16·3], (x, y) positions); the
+  model maps pixels by 2x − 1 itself, so the sine pattern is fed as (sine + 1) / 2. The prompt expands <|image|> to <|image>, the image rows
+  and <image|> (Gemma4Processor.replace_image_token); mm_token_type_ids mark the image rows, so with use_bidirectional_attention "vision" the
+  rows of the image attend to each other in the sliding-window layers only (create_masks_for_vision_model; issue #104).
 - idefics3: a 2×1 tile grid cut from a 128×64 image plus an overview whose values are the negated 64×64 pattern; the prompt layout is the
   processor's own (Idefics3Processor.replace_image_token).
 - lfm2_vl: a 2×1 grid of 128-pixel tiles cut from a 256×128 image plus a 96×32 thumbnail (negated pattern; its 2×6 patch grid resamples the 4×4
@@ -65,6 +69,41 @@ with torch.no_grad():
         token_type_ids = (input_ids == config.image_token_index).long()
         kwargs = dict(pixel_values=pixel_values, token_type_ids=token_type_ids)
         result.update(width=side, height=side)
+    elif config.model_type == "gemma4":
+        from transformers.models.gemma4.image_processing_gemma4 import convert_image_to_patches
+        width, height = 192, 144
+        ps = config.vision_config.patch_size
+        image = torch.from_numpy((sine(width, height) + 1) / 2)
+        pixel_values = convert_image_to_patches(image, ps)[None]
+        grid = torch.meshgrid(torch.arange(width // ps), torch.arange(height // ps), indexing="xy")
+        image_position_ids = torch.stack(grid, dim=-1).reshape(1, -1, 2)
+        features = model.model.get_image_features(pixel_values, image_position_ids)
+        embeddings = torch.cat(list(features.pooler_output)).reshape(-1, config.text_config.hidden_size)
+        text = "<bos><|turn>user\n<|image|>Describe this image.<turn|>\n<|turn>model\n"
+        prompt_ids = tokenizer(text, add_special_tokens=False).input_ids
+        expanded = []
+        for t in prompt_ids:
+            expanded.extend([config.boi_token_id] + [config.image_token_id] * int(embeddings.shape[0]) + [config.eoi_token_id]
+                            if t == config.image_token_id else [t])
+        input_ids = torch.tensor([expanded])
+        mm_token_type_ids = (input_ids == config.image_token_id).long()
+        kwargs = dict(pixel_values=pixel_values, image_position_ids=image_position_ids, mm_token_type_ids=mm_token_type_ids)
+        result.update(width=width, height=height, expanded_ids=expanded)
+        if "--mask-check" in sys.argv:
+            # How much the mask matters: the last prompt row's logits without the mask and with it on every layer (Gemma 3's form).
+            from transformers.models.gemma4 import modeling_gemma4 as m
+            base = model(input_ids=input_ids, **kwargs).logits[0, -1]
+            causal = model(input_ids=input_ids, pixel_values=pixel_values, image_position_ids=image_position_ids).logits[0, -1]
+            original = m.create_masks_for_vision_model
+            def everywhere(**kw):
+                masks = original(**kw)
+                return {"full_attention": m.create_causal_mask(**{k: v for k, v in kw.items() if k != "block_sequence_ids"},
+                                                               or_mask_function=m.blockwise_overlay(kw["block_sequence_ids"])),
+                        "sliding_attention": masks["sliding_attention"]}
+            m.create_masks_for_vision_model = everywhere
+            all_layers = model(input_ids=input_ids, **kwargs).logits[0, -1]
+            m.create_masks_for_vision_model = original
+            print("max |logit diff| vs causal", (base - causal).abs().max().item(), "vs all layers", (base - all_layers).abs().max().item())
     elif config.model_type == "mistral3":
         width, height = 64, 48
         pixel_values = torch.from_numpy(sine(width, height))[None]

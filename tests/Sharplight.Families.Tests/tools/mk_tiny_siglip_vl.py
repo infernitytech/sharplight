@@ -1,7 +1,7 @@
-"""Writes a tiny random Gemma 3 (HF gemma3), Idefics3 / SmolVLM (idefics3), LFM2-VL (lfm2_vl) or InternVL (internvl, internvl_rms)
-vision-language checkpoint for the image tests.
+"""Writes a tiny random Gemma 3 (HF gemma3), Gemma 4 (gemma4), Idefics3 / SmolVLM (idefics3), LFM2-VL (lfm2_vl) or InternVL (internvl,
+internvl_rms) vision-language checkpoint for the image tests.
 
-Usage: python mk_tiny_siglip_vl.py <gemma3|idefics3|lfm2_vl|internvl|internvl_rms> <tokenizer_dir> <out_dir>
+Usage: python mk_tiny_siglip_vl.py <gemma3|gemma4|idefics3|lfm2_vl|internvl|internvl_rms> <tokenizer_dir> <out_dir>
 
 <tokenizer_dir> holds the real model's tokenizer and processor files (gemma3: e.g. unsloth/gemma-3-4b-it; idefics3:
 HuggingFaceTB/SmolVLM-256M-Instruct, *.json / *.model / *.txt only); they are copied, with the processor configs scaled to the tiny tower.
@@ -14,6 +14,10 @@ Both towers are SigLIP (2 layers, width 32, patch 8, 64-pixel images = an 8×8 p
   exact GELU; 64-pixel tiles), pixel shuffle by 2 (16 tokens per tile), LayerNorm and GELU MLP projector; Qwen2 text model (2 layers).
   internvl_rms: the same with the 6B ViT's RMS norms and full-width query / key RMS norms (InternVL 2.5 / 3 26B..78B).
   vision_config.architectures is InternVisionModel, which selects llama.cpp's mmproj converter (it reads the Intern-S1 tensor names).
+- gemma4 (tokenizer: google/gemma-4-31B-it, its tokenizer / chat template / processor_config files): the Gemma 4 vision tower instead (2 layers,
+  width 32, patch 16, 3×3 pooling, standardization) and a Gemma 4 text model (4 layers, sliding window 8 / full, alternating) with
+  use_bidirectional_attention "vision" (the 12B / 26B-A4B / 31B setting: an image's rows attend to each other in the sliding layers only;
+  issue #104). Text width 64, so the mmproj is not E2B's / E4B's width.
 Weights are drawn wider than the default init so the greedy continuation depends on the input. tools/siglip_vl_reference.py writes the
 references, tools/convert_tiny_mmproj.py the GGUF / mmproj files.
 """
@@ -23,11 +27,11 @@ import shutil
 import sys
 
 import torch
-from transformers import (Gemma3Config, Gemma3ForConditionalGeneration, Idefics3Config, Idefics3ForConditionalGeneration, InternVLConfig,
+from transformers import (Gemma3Config, Gemma3ForConditionalGeneration, Gemma4Config, Gemma4ForConditionalGeneration, Idefics3Config, Idefics3ForConditionalGeneration, InternVLConfig,
                           InternVLForConditionalGeneration, Lfm2VlConfig, Lfm2VlForConditionalGeneration)
 
 kind, tokenizer_dir, out = sys.argv[1], sys.argv[2], sys.argv[3]
-torch.manual_seed({"gemma3": 53, "idefics3": 59, "internvl": 71, "internvl_rms": 73}.get(kind, 67))
+torch.manual_seed({"gemma3": 53, "gemma4": 79, "idefics3": 59, "internvl": 71, "internvl_rms": 73}.get(kind, 67))
 vision = dict(hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2, image_size=64, patch_size=8,
               hidden_act="gelu_pytorch_tanh", layer_norm_eps=1e-6)
 if kind == "gemma3":
@@ -39,6 +43,19 @@ if kind == "gemma3":
                           boi_token_index=255999, eoi_token_index=256000, image_token_index=262144, tie_word_embeddings=True)
     config.architectures = ["Gemma3ForConditionalGeneration"]
     model = Gemma3ForConditionalGeneration(config).eval()
+elif kind == "gemma4":
+    text = dict(vocab_size=262144, hidden_size=64, intermediate_size=96, num_hidden_layers=4, num_attention_heads=4, num_key_value_heads=2,
+                head_dim=16, global_head_dim=32, hidden_size_per_layer_input=0, num_kv_shared_layers=0,
+                layer_types=["sliding_attention", "full_attention"] * 2, sliding_window=8, max_position_embeddings=1024,
+                final_logit_softcapping=30.0, rms_norm_eps=1e-6, tie_word_embeddings=False, use_bidirectional_attention="vision",
+                rope_parameters={"full_attention": {"partial_rotary_factor": 0.25, "rope_theta": 1000000.0, "rope_type": "proportional"},
+                                 "sliding_attention": {"rope_theta": 10000.0, "rope_type": "default"}})
+    vision_g = dict(hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2, num_key_value_heads=2, head_dim=16,
+                    global_head_dim=16, patch_size=16, pooling_kernel_size=3, position_embedding_size=64, standardize=True, rms_norm_eps=1e-6,
+                    rope_parameters={"rope_theta": 100.0, "rope_type": "default"}, hidden_activation="gelu_pytorch_tanh")
+    config = Gemma4Config(text_config=text, vision_config=vision_g, audio_config=None, tie_word_embeddings=False)
+    config.architectures = ["Gemma4ForConditionalGeneration"]
+    model = Gemma4ForConditionalGeneration(config).eval()
 elif kind == "lfm2_vl":
     text = dict(model_type="lfm2", vocab_size=65536, hidden_size=64, intermediate_size=128, num_hidden_layers=4, num_attention_heads=4,
                 num_key_value_heads=2, layer_types=["conv", "conv", "full_attention", "conv"], conv_L_cache=3, norm_eps=1e-5,
@@ -78,6 +95,15 @@ with torch.no_grad():
         elif "lambda_" in name:
             # InternViT's layer scale: per-channel factors around 0.5, so that both residual branches matter.
             p.copy_(0.5 + torch.randn_like(p) * 0.2)
+        elif kind == "gemma4" and (name.endswith("std_scale") or ("norm" in name and p.dim() == 1)):
+            # Gemma 4's norms and the standardization scale multiply by the weight itself.
+            p.copy_(1.0 + 0.2 * torch.randn_like(p))
+        elif kind == "gemma4" and "position_embedding_table" in name:
+            p.normal_(0, 0.5)
+        elif kind == "gemma4" and "embed_tokens" in name:
+            p.normal_(0, 0.5)
+        elif kind == "gemma4" and p.dim() >= 2:
+            p.normal_(0, 1.5 / p.shape[-1] ** 0.5)
         elif "cls_token" in name or "position_embeddings" in name:
             p.normal_(0, 0.5)
         elif "norm" in name and name.endswith("weight"):
@@ -123,11 +149,17 @@ for f in os.listdir(tokenizer_dir):
     if f.endswith((".json", ".model", ".txt", ".jinja")) and f not in ("config.json", "model.safetensors.index.json", "generation_config.json"):
         shutil.copy(os.path.join(tokenizer_dir, f), os.path.join(out, f))
 
+if kind == "gemma4":
+    # Gemma 4 keeps its image processor settings in processor_config.json; the tests bypass the resize.
+    print("wrote", out)
+    sys.exit(0)
 pre = json.load(open(os.path.join(out, "preprocessor_config.json")))
 proc = json.load(open(os.path.join(out, "processor_config.json"))) if os.path.exists(os.path.join(out, "processor_config.json")) else {}
 if kind == "gemma3":
     pre.update(size={"height": 64, "width": 64}, image_seq_length=4)
     proc.update(image_seq_length=4)
+elif kind == "gemma4":
+    pass
 elif kind == "lfm2_vl":
     # 128-pixel tiles of 8×8 patches (16 tokens each), images of 4..16 tokens.
     pre.update(tile_size=128, min_image_tokens=4, max_image_tokens=16, max_num_patches=64)

@@ -7,40 +7,45 @@ namespace Sharplight.Vision.Tests;
 
 /// <summary>
 /// Gemma 3's image rows attend to each other (mmproj <c>image_attention</c> = bidirectional, the multimodal graph's
-/// <see cref="InputRole.AttentionLookahead"/> input; issue #98): the batch decoder (multi-sequence graph) gives the logits of transformers'
-/// <c>token_type_ids</c> mask (reference_image.json of siglip_vl_reference.py) when the image prompt is prefilled in one step next to a text
+/// <see cref="InputRole.AttentionLookahead"/> input; issue #98), Gemma 4's (12B / 26B-A4B / 31B) in the sliding-window layers only
+/// (bidirectional_sliding, issue #104): the batch decoder (multi-sequence graph) gives the logits of transformers' <c>token_type_ids</c> /
+/// <c>mm_token_type_ids</c> mask (reference_image.json of siglip_vl_reference.py) when the image prompt is prefilled in one step next to a text
 /// sequence, and when a text-only first chunk (the plain kernels) precedes the chunk with the image. The single-session path is covered by
 /// <see cref="TinyQwenVlImageTests"/>.
 /// </summary>
 public class BidirectionalImageRowsTests
 {
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-    private const string Name = "tiny-random-gemma3-vl";
 
     [Theory]
-    [InlineData(false, 0)]
-    [InlineData(true, 0)]
-    [InlineData(false, 3)]
-    [InlineData(true, 3)]
-    public void Batch_decoder_image_rows_match_the_token_type_mask(bool gpu, int firstChunk)
+    [InlineData("tiny-random-gemma3-vl", VisionParameters.BidirectionalImageAttention, false, 0)]
+    [InlineData("tiny-random-gemma3-vl", VisionParameters.BidirectionalImageAttention, true, 0)]
+    [InlineData("tiny-random-gemma3-vl", VisionParameters.BidirectionalImageAttention, false, 3)]
+    [InlineData("tiny-random-gemma3-vl", VisionParameters.BidirectionalImageAttention, true, 3)]
+    [InlineData("tiny-random-gemma4-vl", VisionParameters.SlidingBidirectionalImageAttention, false, 0)]
+    [InlineData("tiny-random-gemma4-vl", VisionParameters.SlidingBidirectionalImageAttention, true, 0)]
+    [InlineData("tiny-random-gemma4-vl", VisionParameters.SlidingBidirectionalImageAttention, false, 3)]
+    [InlineData("tiny-random-gemma4-vl", VisionParameters.SlidingBidirectionalImageAttention, true, 3)]
+    public void Batch_decoder_image_rows_match_the_token_type_mask(string name, string attention, bool gpu, int firstChunk)
     {
-        string refPath = Path.Combine(Home, "models/hf", Name, "reference_image.json");
-        string gguf = Path.Combine(Home, "models/gguf", $"{Name}-f32.gguf");
-        string mmproj = Path.Combine(Home, "models/gguf", $"mmproj-{Name}-f32.gguf");
-        Assert.SkipUnless(File.Exists(refPath) && File.Exists(gguf) && File.Exists(mmproj), $"{Name}: reference_image.json, GGUF or mmproj not available");
+        string refPath = Path.Combine(Home, "models/hf", name, "reference_image.json");
+        string gguf = Path.Combine(Home, "models/gguf", $"{name}-f32.gguf");
+        string mmproj = Path.Combine(Home, "models/gguf", $"mmproj-{name}-f32.gguf");
+        Assert.SkipUnless(File.Exists(refPath) && File.Exists(gguf) && File.Exists(mmproj), $"{name}: reference_image.json, GGUF or mmproj not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
         using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
         {
             Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj }, ImageTokens = new ImageTokenLimits(null, 128),
         });
-        Assert.Equal(VisionParameters.BidirectionalImageAttention, VisionParameters.Of(model.Definition)!.ImageAttention);
+        Assert.Equal(attention, VisionParameters.Of(model.Definition)!.ImageAttention);
 
         using var doc = JsonDocument.Parse(File.ReadAllBytes(refPath));
         var r = doc.RootElement;
-        int side = r.GetProperty("width").GetInt32();
+        int width = r.GetProperty("width").GetInt32();
+        int height = r.GetProperty("height").GetInt32();
         using var vision = model.CreateVisionEncoder();
-        var image = vision.Preprocessor.Patchify(TinyQwenVlImageTests.SineImage(side, side), side, side);
+        var image = vision.Preprocessor.Patchify(TinyQwenVlImageTests.SineImage(width, height), width, height);
         var embeddings = vision.Encode(image);
         var promptIds = r.GetProperty("prompt_ids").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         Assert.True(model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal));
@@ -51,7 +56,7 @@ public class BidirectionalImageRowsTests
 
         using var decoder = model.CreateBatchDecoder(slots: 2, mediaInput: true);
         Assert.True(decoder.BidirectionalMediaRows);
-        int width = decoder.EmbeddingWidth;
+        int embeddingWidth = decoder.EmbeddingWidth;
         var other = model.Tokenizer.Encode("The capital of France is", addSpecial: true, parseSpecial: false);
         if (firstChunk > 0)
         {
@@ -62,7 +67,7 @@ public class BidirectionalImageRowsTests
         // The rest of the image prompt (all image rows in this input) and a decode-like row of the text sequence in the same step.
         var rest = new SequenceInput(0, mm.Tokens.AsMemory(firstChunk))
         {
-            Embeddings = [new EmbeddingRun(imageStart - firstChunk, embeddings.AsMemory(0, imageRows * width))],
+            Embeddings = [new EmbeddingRun(imageStart - firstChunk, embeddings.AsMemory(0, imageRows * embeddingWidth))],
         };
         var text = firstChunk > 0 ? new SequenceInput(1, new[] { other[^1] }) : new SequenceInput(1, other);
         var logits = decoder.Step([rest, text])[0].ToArray();

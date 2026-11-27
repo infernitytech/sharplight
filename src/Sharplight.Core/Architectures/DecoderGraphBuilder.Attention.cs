@@ -277,9 +277,10 @@ internal sealed partial class DecoderGraphBuilder
             attrs.Add(("selection", true));
         }
 
-        if (_lookaheadInput && selection is null && !_hp.Chunked(il))
+        if (_lookaheadInput && selection is null && !_hp.Chunked(il) && (!_lookaheadSlidingOnly || _hp.Windowed(il)))
         {
-            // Rows of one image attend to each other (Gemma 3): the rows of an image span see the rest of their span.
+            // Rows of one image attend to each other (Gemma 3; Gemma 4 in its sliding-window layers only): the rows of an image span see the
+            // rest of their span.
             _lookahead ??= b.Input("attention_lookahead", InputRole.AttentionLookahead, DataType.I32, new Shape(Dim.Sym(WellKnown.LookaheadSymbol)));
             attnIn = [.. attnIn, _lookahead];
             attrs.Add(("lookahead", true));

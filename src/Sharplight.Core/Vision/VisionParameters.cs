@@ -228,6 +228,11 @@ public sealed record VisionParameters
     public const string CausalImageAttention = "causal";
     /// <summary>The rows of one image attend to each other in the language model (Gemma 3), see <see cref="ImageAttention"/>.</summary>
     public const string BidirectionalImageAttention = "bidirectional";
+    /// <summary>
+    /// The rows of one image attend to each other in the language model's sliding-window layers only, the full-attention layers stay causal
+    /// (Gemma 4 26B-A4B / 31B), see <see cref="ImageAttention"/>.
+    /// </summary>
+    public const string SlidingBidirectionalImageAttention = "bidirectional_sliding";
 
     /// <summary>Number of transformer layers in the tower.</summary>
     public int LayerCount { get; init; }
@@ -349,8 +354,10 @@ public sealed record VisionParameters
     /// <summary>
     /// How the language model's attention treats an image's rows (key <c>image_attention</c>): <see cref="CausalImageAttention"/>, or
     /// <see cref="BidirectionalImageAttention"/>, where every row of an image also sees the image's later rows (each still sees all earlier
-    /// context; transformers' Gemma 3 <c>token_type_ids</c> mask, llama.cpp's non-causal image batches). The multimodal graph then takes the
-    /// <see cref="Models.InputRole.AttentionLookahead"/> input.
+    /// context; transformers' Gemma 3 <c>token_type_ids</c> mask, llama.cpp's non-causal image batches), or
+    /// <see cref="SlidingBidirectionalImageAttention"/>, the same in the sliding-window layers only (transformers' Gemma 4
+    /// <c>create_masks_for_vision_model</c> with <c>use_bidirectional_attention</c> "vision", llama.cpp's <c>LLAMA_NON_CAUSAL_TYPE_SWA_ONLY</c>).
+    /// The multimodal graph then takes the <see cref="Models.InputRole.AttentionLookahead"/> input.
     /// </summary>
     public string ImageAttention { get; init; } = CausalImageAttention;
     /// <summary>Text of the prompt placeholder that expands to one row per merged image token.</summary>
@@ -753,9 +760,10 @@ public sealed record VisionParameters
             throw new InvalidDataException($"vision: media_weight_rows '{MediaWeightRows}' is not supported ({AllMediaWeightRows}, {AllButLastMediaWeightRows}).");
         }
 
-        if (ImageAttention is not (CausalImageAttention or BidirectionalImageAttention))
+        if (ImageAttention is not (CausalImageAttention or BidirectionalImageAttention or SlidingBidirectionalImageAttention))
         {
-            throw new InvalidDataException($"vision: image_attention '{ImageAttention}' is not supported ({CausalImageAttention}, {BidirectionalImageAttention}).");
+            throw new InvalidDataException(
+                $"vision: image_attention '{ImageAttention}' is not supported ({CausalImageAttention}, {BidirectionalImageAttention}, {SlidingBidirectionalImageAttention}).");
         }
 
         if (NormPlacement is not ("pre" or "post" or "sandwich") || ImageSize < 0)
