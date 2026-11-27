@@ -134,6 +134,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   so a projector's `DefaultActivation` must be the checkpoint's own. llama.cpp's f16 / bf16 matmuls round activations (3e-3 / 1.3e-2 relative
   rms on this tower): compare towers with transformers in float32 on the mmproj's weights (`inkling2_vision_reference.py`) and with libmtmd's
   embeddings (`mtmd_image_embeddings.c`) only loosely. A 12-layer cut of the text model gives no usable text with an image, in llama.cpp neither.
+  Kimi (`kimivl` / `kimik25` / `kimik31`, #131): image rows into `latent_decoder`; `resize.mode` `navit` (navit towers compile for twice the token
+  limit, `PaddedTokenBound`), `rope.layout` `alternating` for Kimi-VL (llama.cpp's converter leaves its q / k unpermuted, and llama.cpp's own kimivl
+  graph is wrong there and in its grid resampling: compare Kimi-VL with its remote code, not llama-mtmd-cli). Tiny checkpoints: `mk_tiny_kimi_vl.py`
+  writes the published layouts from transformers' native `kimi_k25` (whose `save_pretrained` does not reverse the weight conversion correctly).
 - Sharplight.Video.Tests (BundledFfmpegTests) fails, by design, without the bundled FFmpeg libraries in
   `native/ffmpeg/out/<rid>/` (gitignored, so needed once per checkout). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`
