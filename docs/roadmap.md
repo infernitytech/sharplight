@@ -384,7 +384,11 @@ GPU (Vulkan):
   experts; CUDA split decode copies from the page-locked cache slots. DeepSeek-V3.1 Q4_K_M (405 GB) on the 62 GB / 32 GB pod: 0.9-1.2 tok/s
   decode, reads at the disk's 7.3 GB/s. Next: next-layer expert prediction to overlap the reads with the GPU part of the step, spare VRAM
   as a second cache tier, prefill on the GPU from the cache slots (streamed chunks), Vulkan imports of the slots, io_uring on a host that
-  allows it, DirectStorage / GPUDirect Storage readers, a frequency-aware admission (the hit rate is 38-41 % with 8 % of the experts cached).
+  allows it, DirectStorage / GPUDirect Storage readers.
+  Round 7 (§138): frequency-aware eviction (uses counted over every pass, kept after eviction, halved as a pool ages; a newcomer used once is the
+  next to go) replaces the segmented LRU: Qwen3.6-35B-A3B with ~9 % of its experts cached 35-48 → 55 % hits, 9-27 % fewer bytes read (equal at 26 %
+  cached); an access trace (`SHARPLIGHT_EXPERT_TRACE`) and an offline replay (`bench/expert_cache_sim.py`, Belady's optimum 17 points higher at
+  8 %). Next: next-layer expert prediction, spare VRAM as a second tier, GPU prefill from the slots, Vulkan slot imports, GPUDirect Storage.
 - **Chunked delta rule, split form**: tried and dropped (#115, benchmarks §134). FLA's split (short sequential state pass,
   chunk-parallel W / U0 and output kernels) made 27B prefill 1–4 % slower on Vulkan and CUDA: the new kernels are bound by
   memory traffic and the sequential pass only got 1.6x shorter. The patch is in `bench/results/s134/`. The remaining
