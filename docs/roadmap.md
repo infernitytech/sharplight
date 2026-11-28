@@ -516,5 +516,6 @@ llama.cpp's ARM CPU and Adreno OpenCL backends. Not started.
 ## Other
 
 - `optimize` command for `.slm` packages: done (`sharplight-convert optimize`, see [model-format.md](model-format.md)).
+- Re-quantizing `.slm` weights without the source: done (`sharplight-convert quantize`, #44; ggml reference quantizers, no importance matrix).
 - Device-profile open issues (offline compilation for devices not present).
 - Known flake: an occasional `vkCreateDevice` failure when tests create devices in parallel.

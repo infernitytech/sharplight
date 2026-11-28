@@ -1,4 +1,4 @@
-// PplBench <model> --text file.txt [--provider cuda|vulkan] [--seq 2048] [--chunk 2048] [--tokens 8192] [--dump out.f16 [--dump-seqs 1]]
+// PplBench <model> --text file.txt [--provider cuda|vulkan|cpu] [--seq 2048] [--chunk 2048] [--tokens 8192] [--dump out.f16 [--dump-seqs 1]]
 //          [--ids out.ids] [--kv-type f16|q8_0|f8e4m3_b32|...]
 // PplBench --compare a.f16 b.f16
 // Perplexity of a model on a fixed text through the prompt path: the text's tokens (no special tokens) are cut into sequences of --seq
@@ -38,7 +38,7 @@ using var services = SharplightDefaults.CreateServiceProvider(s => s.AddCudaProv
 var loader = services.GetRequiredService<ModelLoader>();
 string? providerName = Opt("--provider");
 var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover()
-    .First(x => x.Availability.IsAvailable && x.Provider.Name != "cpu" && (providerName is null || x.Provider.Name == providerName)).Provider;
+    .First(x => x.Availability.IsAvailable && (providerName is null ? x.Provider.Name != "cpu" : x.Provider.Name == providerName)).Provider;
 using var device = provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions());
 using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
 {
