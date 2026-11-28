@@ -42,5 +42,11 @@ internal static class LinearAttentionFamilyCases
         // soft-capped logits. The GGUF is the same checkpoint in ai-sage's gigachat4 layout (tools/mk_tiny_gigachat4_gguf.py).
         new("tiny-random-gigachat4 HF (gigachat4, remote code)", "hf/tiny-random-gigachat4", Prompt, "ids", GigaChat4Ids, ""),
         new("tiny-random-gigachat4 f32 GGUF (gigachat4, ai-sage layout)", "gguf/tiny-random-gigachat4-f32.gguf", Prompt, "ids", GigaChat4Ids, ""),
+        // ai-sage/GigaChat4-37B-A4B-GGUF Q4_K_M (67a2535) cut to blocks 0-3 and 7 and 16 experts (tools/truncate-gguf-remote.py ... 0 --select-layers 0-3,7
+        // --experts 16; artifact models/gigachat4-q4km-cut-issue-191.tar.gz, into ~/models/gguf/GigaChat4-37B-A4B/cut/): transformers in float32 on exactly
+        // the cut's weights (tools/gigachat4-gguf-to-hf.py) gives 24 ids that the engine reproduces with f32 activations
+        // (SHARPLIGHT_CPU_INT_DOT_EXCLUDE=.*); the CPU int-dot path leaves them at the 9th token (a 0.05 margin), so 8 are compared.
+        new("GigaChat4-37B-A4B Q4_K_M cut GGUF (gigachat4, blocks 0-3+7, 16 experts)", "gguf/GigaChat4-37B-A4B/cut/GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.gguf",
+            Prompt, "ids", [120297, 11170, 108241, 1606, 1857, 18535, 2542, 85], ""),
     ];
 }

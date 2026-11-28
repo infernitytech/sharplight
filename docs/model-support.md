@@ -4459,7 +4459,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | # | Model | Kind | dl30 / likes | Format | Status |
 |---|---|---|---|---|---|
 | 1 | ggml-org/Inkling-2-Mini-GGUF (873k), ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF (98k) | text | 873k / 121 | GGUF `inkling2_loop`, BF16 / Q8_0 / IQ4_NL / NVFP4; GSQ-RCO IQ2–IQ3 mixes | **fixed + verified** (IQ4_NL): every file passed the header check and then failed loading with "Pre-tokenizer 'inkling2' is not supported". Upstream llama.cpp's converter writes `tokenizer.ggml.pre = inkling2` (o200k split, `ignore_merges`, no BOS, as tokenizer.json). Now: 32 greedy tokens identical to llama.cpp 115deee on CUDA for both raw prompts of `tools/parity/spec.json`, the spec's 7 tokenizer texts identical to `llama-tokenize`, the sweep text identical to transformers. The GSQ-RCO files import; their `dspark-*` drafters are rejected (#193) |
-| 2 | ai-sage/GigaChat4-37B-A4B (+ `-GGUF` 33k, 708B-A41B) | text | 815 / 108 | HF / GGUF `gigachat4` | rejected (model_type / architecture). Hybrid Gated DeltaNet + MLA with an indexer + 192-expert MoE, GatedNorm sandwich norms; not in upstream llama.cpp. #191 |
+| 2 | ai-sage/GigaChat4-37B-A4B (+ `-GGUF` 33k, 708B-A41B) | text | 815 / 108 | HF / GGUF `gigachat4` | **supported** since section 34 (#191): hybrid Gated DeltaNet + MLA with an indexer + 192-expert MoE, GatedNorm sandwich norms; not in upstream llama.cpp |
 | 3 | Aleph-Alpha/Kolibri-1.1-GGUF | text | 50k / 37 | GGUF `kolibri1` | **check fixed**: the header check accepted every file and the import then failed on a missing k weight; Kolibri 1.1's `attention.kv_source_map` and `attention.indexer.types` are now rejected from the header with that reason. Support: #192 |
 | 4 | taronaeo/Gemma-4-E4B-IT-BE-GGUF | text | 111k / 0 | big-endian GGUF (s390x) | **check fixed**: the probe found no header (ModelSweep overflowed its range loop, Studio read 64 MiB and showed "header could not be read"); big-endian files are now rejected with that reason after the first read (`GgufHeaderProbe.IsBigEndian`, `GgufFile.Open`) |
 | 5 | KRAFTON/Raon-1-mini (+ `-gguf` 32k) | text | 2.0k / 208 | HF MXFP8, GGUF `raon1` | imports (supported since section 23 by the Raon-1 work); the GGUF's `dflash-raon-1-mini` is reported as a draft file |
@@ -4492,3 +4492,36 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
   `SWEEP_IDS=1` prints the token ids for a reference run outside the sweep.
 
 Catalog: `inkling-2-mini` gained the ggml-org IQ4_NL GGUF variant (17.6 GB, text decoder; the entry stays partial), `hs-embed-1` is new.
+
+## 34. GigaChat4 (2026-11-28, issue #191)
+
+`ai-sage/GigaChat4-37B-A4B` (HF `gigachat4`, remote code, block-scaled FP8) and its `-GGUF` repository (`general.architecture gigachat4`, written
+by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the 708B-A41B sibling (same model type), run on the latent decoder:
+
+- **Layers**: Gated DeltaNet at every layer outside `full_attention_layers` (Qwen3-Next's layout: fused `in_proj_qkvz` / `in_proj_ba`, value heads
+  grouped by key head, a scalar decay per value head; output RMS norm gated by sigmoid(z) and scaled by `linear_sigmoid_gate_scale` 2), as the new
+  `GatedDeltaNetAttention` mixer next to the per-channel `ChannelDeltaAttention`; DeepSeek MLA at the others with a per-channel sigmoid output gate
+  (`gated_attention`), the compressed query and latent scaled by sqrt(hidden / rank) after their norms (`use_mla_scaling_factor`;
+  `attention.q_latent_scale` / `attention.latent_scale`, the indexer reads the scaled query latent) and a DSA indexer (top-2048, rope-first neox
+  pairs, key RMS norm without bias). Every norm is a `GatedNorm` (RMS norm · 2 · sigmoid(W_down · silu(W_up · n)), rank 16; `GatedRmsNorm`,
+  canonical `{norm}.gate_up.weight` / `{norm}.gate_down.weight`, `norm.gate_scale`), with sandwich norms after both sub-layers, SwiGLU clamped at
+  10 in every MLP (gate before the SiLU, up symmetric), DeepSeek-V3 sigmoid routing (192 experts, top 8, one shared expert, scale 2.5) and logits
+  soft-capped at 30. The NextN layer is not imported (#201).
+- **GGUF**: llama.cpp's qwen3next names for the delta layers (`attn_qkv` = [q | k | v], `attn_gate` = z, `ssm_*`), deepseek2's for MLA (`attn_k_b` /
+  `attn_v_b`, `attn_gate` the output gate), `{norm}_gate_up` / `{norm}_gate_down` for the gates, `attention.recurrent_layers` marking the delta
+  layers. The files store none of the gating factors or the latent scaling, and the converter folds none of them into the weights (every norm,
+  gate, convolution, `ssm_a` and `ssm_dt` tensor of the Q4_K_M file equals the safetensors one; the quantized projections correlate 0.997 with
+  scale 1), so the mapping takes GigaChat4's fixed values (2, 2, sqrt(hidden / rank); the same in the 708B config). Pre-tokenizer `gigachat4` is
+  the o200k split (`gpt-4o`).
+- **Header check** (`bench/ModelSweep`): the four GGUF variants of both sizes (Q4_K_M, Q6_K, Q8_0, BF16), the FP8 releases, `-bf16` and `-base`
+  checkpoints all pass the check and import (`latent_decoder`; the base checkpoints have no chat template).
+- **Tiny models**: `mk_tiny_remote_code.py gigachat4` (8 layers, full attention at 3 and 7, indexer top-4 so prompts select; the dense
+  regime gives other ids from the first token) and `mk_tiny_gigachat4_gguf.py` (the same weights in ai-sage's layout): 21 greedy ids and the
+  prompt logits identical to the remote code (transformers 5.24, float32) on the CPU (`LinearAttentionFamilyCases`).
+- **Real weights**: the Q4_K_M cut to blocks 0-3 and 7 with 16 experts (`truncate-gguf-remote.py ... --select-layers 0-3,7 --experts 16`,
+  artifact `models/gigachat4-q4km-cut-issue-191.tar.gz`) against transformers in float32 on exactly the cut's weights (`tools/gigachat4-gguf-to-hf.py`):
+  prompt logits within 1.3e-3 (rms 2.8e-4) and 24 of 24 greedy ids with f32 activations; with the default CPU int-dot path (8-bit activations,
+  29 prompt rows) the logits are within 0.2 (rms 0.04, correlation 0.9997) and the ids agree for 8 tokens until a 0.05 margin. The full Q4_K_M
+  (mapped, `--cpu --gpu-mem 60` on a host with 8 GB free) answers "What is the capital of France?" correctly in its thinking at 0.8 tok/s.
+- **Open**: Vulkan / CUDA (#200; this session had no GPU), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
+  licence notice).
