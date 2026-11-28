@@ -268,6 +268,13 @@ Defaults and sizing:
   host takes that path whenever the smallest pool would fit (`IPreparedModel.ShrinkableTo`), with or without a CPU fallback, so
   `sharplight serve MODEL --slots 256 --ctx 2560` fills the free memory with KV blocks the way vLLM's `gpu_memory_utilization` does
   instead of refusing the model (benchmarks.md §105.5: Qwen3-8B-FP8 143,264 tokens, Llama-3.1-8B 111,069, gpt-oss-20b 613,478 on 32 GB).
+- `LlmModel.CreateBatchDecoder` itself (no fallback device; #210, benchmarks.md §154): a decoder that would not fit the devices'
+  available memory less the reserve (weights, state and the rows-dependent part of the activation estimate, `LlmModel.DecoderNeed`)
+  first shrinks a default-sized pool (`kvCacheTokens` null) to the largest that fits, at least one full context plus a block per slot,
+  then halves its rows per step (`IBatchDecoder.MaxBatchTokens`, at least 128, the slots' decode rows and a prefix model's block) below
+  `LlmModel.BatchTokens`: the window-sized caches hold a step's new rows next to every slot's window, so for Gemma 4 31B 2048-row steps
+  cost 1.5 GiB more than 512-row ones. An explicit pool keeps its size. When even the smallest choice does not fit, the decoder asked for
+  is compiled (and refused by the planner). Callers that chunk prompts themselves must chunk by the decoder's `MaxBatchTokens`.
 - `EngineOptions.PrefixCache` (default on; `sharplight serve --no-prefix-cache`) turns all prefix reuse off.
 
 Hashing and namespaces (`KvBlockHash`):

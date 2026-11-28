@@ -381,11 +381,14 @@ public sealed class LlmModel : IDisposable
         }
         int ctx = contextLength ?? _options.ContextLength;
         var sw = Stopwatch.StartNew();
-        var placement = PlacementFor(memoryLimit, ctx, rowBound: Math.Max(slots, maxLogitsRows ?? 1));
+        long rowBound = Math.Max(slots, maxLogitsRows ?? 1);
         long tokens = kvCacheTokens ?? DefaultKvCacheTokens(slots, ctx);
         long paged = tokens > 0 && SupportsPagedKv(graph, slots, ctx) ? PagedRows(tokens) : 0;
+        var (stepRows, fitted) = FitDecoder(graph, slots, ctx, memoryLimit, rowBound, paged, kvCacheTokens is null, stateSnapshots, draftTokens);
+        paged = fitted;
         int snapshots = paged > 0 ? stateSnapshots ?? DefaultStateSnapshots(slots, paged) : 0;
-        var dec = Serving.MultiSequenceDecoder.Create(graph, slots, ctx, BatchTokens, placement, UsesDeviceSampling, paged,
+        var placement = PlacementFor(memoryLimit, ctx, rowBound, maxTokens: stepRows);
+        var dec = Serving.MultiSequenceDecoder.Create(graph, slots, ctx, stepRows, placement, UsesDeviceSampling, paged,
             rollbackRows: draftTokens > 0 ? draftTokens + 1 : 0, hiddenOutput: DraftHiddenSource, textPositionAxes: TextPositionAxes, invariantRows: draftTokens > 0 ? draftTokens + 1 : 0,
             stateSnapshots: snapshots, windowKv: !IsWindowKvDisabled, efforts: ReasoningEfforts);
         string window = dec.KvWindow > 0 ? $", window-sized caches for the {dec.KvWindow}-key window layers" : "";
@@ -393,6 +396,108 @@ public sealed class LlmModel : IDisposable
         _options.Log?.Invoke($"Compiled '{graphName}' for {slots} sequences x {ctx} tokens{kv} in {sw.ElapsedMilliseconds} ms\n{dec.Compiled.Plan.Describe()}");
         ReportReady(graphName);
         return dec;
+    }
+
+    /// <summary>
+    /// The bytes <see cref="FitDecoder"/> fits a multi-sequence decoder by: weights, state (KV pool of <paramref name="pool"/> rows with the
+    /// window-sized caches steps of <paramref name="rows"/> rows need, recurrent-state snapshots, rollback records) and the rows-dependent part
+    /// of the activation estimate (the granule and resident share are left to the reserve).
+    /// </summary>
+    internal long DecoderNeed(ComputeGraph graph, int slots, int ctx, long rowBound, int rows, long pool, int? stateSnapshots, int draftTokens)
+    {
+        long window = pool > 0 && !IsWindowKvDisabled
+            ? Serving.MultiSequenceDecoder.WindowCacheRows(graph, slots, rows, pool / Serving.MultiSequenceDecoder.DefaultKvBlockSize)
+            : 0;
+        ModelFootprint At(int stepRows) => PlacementPlanner.Estimate(graph, new CompileOptions
+        {
+            MaxTokens = stepRows,
+            ContextLength = ctx,
+            SymbolBounds = new Dictionary<string, long> { ["R"] = Math.Min(rowBound, stepRows) },
+        }, slots, pool, window);
+        var fp = At(rows);
+        long snapshots = pool > 0 ? RecurrentStateBytesPerSlot * (stateSnapshots ?? DefaultStateSnapshots(slots, pool)) : 0;
+        long records = draftTokens > 0 ? Graph.RecurrentRollback.RecordStateBytes(graph, slots, draftTokens + 1) : 0;
+        return fp.WeightBytes + fp.StateBytes + snapshots + records + Math.Max(0, fp.ActivationBytes - At(1).ActivationBytes);
+    }
+
+    /// <summary>Fewest rows per step <see cref="FitDecoder"/> lowers a batch decoder to.</summary>
+    public const int MinDecoderStepRows = 128;
+
+    /// <summary>
+    /// Rows per step and paged cache rows of a multi-sequence decoder (<see cref="CreateBatchDecoder"/>): <see cref="BatchTokens"/> and
+    /// <paramref name="paged"/>, or, when the decoder would not fit the devices with them and there is no fallback device to place layers on,
+    /// a default-sized pool (<paramref name="shrinkPool"/>) shrunk to what fits (at least one full context and a block per slot, as the hosting
+    /// loader shrinks it), and where even that does not fit, the largest halving of the rows (at least <see cref="MinDecoderStepRows"/>, the slots'
+    /// decode rows and <see cref="PrefixPassRows"/>) that does. The rows of a step size the window-sized KV pool (it holds a step's new rows
+    /// next to every slot's window: 2048 rows of Gemma 4 31B's window layers are 1.5 GiB) and the activations, so a long context or many slots
+    /// load with shorter prompt passes instead of being refused (#210). Fits means weights, state and the rows-dependent part of the
+    /// activation estimate within the devices' available memory less the reserve: the placement planner's own bound, which leaves the reserve
+    /// to the activation arena, library workspaces and driver allocations.
+    /// </summary>
+    private (int Rows, long Paged) FitDecoder(ComputeGraph graph, int slots, int ctx, long? memoryLimit, long rowBound, long paged, bool shrinkPool,
+        int? stateSnapshots, int draftTokens)
+    {
+        int rows = BatchTokens;
+        var devices = DevicesWithLimit(memoryLimit);
+        if (_options.Fallback is not null || devices.Count == 0)
+        {
+            return (rows, paged);
+        }
+
+        long reserve = _options.ReservePerDevice ?? (memoryLimit is null ? DefaultReserve : 0);
+        long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
+        long Need(int r, long pool) => DecoderNeed(graph, slots, ctx, rowBound, r, pool, stateSnapshots, draftTokens);
+        long need = Need(rows, paged);
+        if (need <= capacity)
+        {
+            return (rows, paged);
+        }
+
+        long block = Serving.MultiSequenceDecoder.DefaultKvBlockSize;
+        long least = shrinkPool && paged > 0 ? Math.Min(paged, PagedRows(ctx + slots * block)) : paged;
+        int floor = Math.Max(Math.Max(MinDecoderStepRows, PrefixPassRows), slots * (Math.Max(0, draftTokens) + 1));
+        int chosen = rows;
+        while (chosen > floor && Need(chosen, least) > capacity)
+        {
+            chosen = Math.Max(floor, chosen / 2);
+        }
+
+        if (Need(chosen, least) > capacity)
+        {
+            // Nothing fits: compile as asked, so that the planner's refusal describes the decoder that was asked for.
+            return (rows, paged);
+        }
+
+        long pool = least;
+        if (least < paged)
+        {
+            // The largest pool (whole blocks) that fits at these rows.
+            long lo = least / block;
+            long hi = paged / block;
+            while (lo < hi)
+            {
+                long mid = lo + (hi - lo + 1) / 2;
+                if (Need(chosen, mid * block) <= capacity)
+                {
+                    lo = mid;
+                }
+                else
+                {
+                    hi = mid - 1;
+                }
+            }
+
+            pool = lo * block;
+        }
+
+        string what = (chosen < rows ? $"rows per step {chosen} instead of {rows}" : "")
+            + (chosen < rows && pool < paged ? ", " : "") + (pool < paged ? $"paged KV cache shrunk to {pool} tokens" : "");
+        if (what.Length > 0)
+        {
+            _options.Log?.Invoke($"The {slots}-sequence decoder needs {need / 1048576} MiB of {capacity / 1048576} MiB available: {what}.");
+        }
+
+        return (chosen, pool);
     }
 
     /// <summary>

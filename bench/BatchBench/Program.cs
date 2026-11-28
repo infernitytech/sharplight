@@ -1,6 +1,6 @@
 // BatchBench <model> [--slots 64] [--ctx 512] [--depth 256] [--sizes 1,2,4,8,16,32,64] [--reps 30] [--profile B[,B...]] [--profile-mode logits|greedy|sampled]
 //            [--modes logits,download,greedy,sampled,no-logits] [--profile-top 40] [--batch 512] [--mixed D+P[x N],...] [--text] [--feedback]
-//            [--warmup 5] [--refill] [--dump-steps <file>]
+//            [--warmup 5] [--refill] [--dump-steps <file>] [--log]
 // <model> is a GGUF, a .slm package or a Hugging Face safetensors directory.
 // Prefills every slot with --depth random tokens, then times decode steps of the multi-sequence decoder for each batch size
 // (rows = batch size). Modes per step: "logits" = logits downloaded for every row and arg-max taken on the CPU (the path without a
@@ -13,6 +13,7 @@
 // --refill: before the warm-up and again before the timed steps of each batch size and mode, the timed slots are reset and prefilled
 // to --depth, so the timed steps run at depths --depth .. --depth + reps - 1 like llama-batched-bench's passes (which clear the cache
 // and prefill again). With --warmup 64 --reps 64 --refill a batch size runs llama-batched-bench -npp D -ntg 64 twice, timing the second.
+// --log: the load log (rows per pass, placement plan) on stderr.
 // --dump-steps <file>: appends one CSV line per timed step (batch, mode, step, wall ms, GPU ms) for statistics of one's own.
 // --profile B prints the per-kernel profile (SHARPLIGHT_VK_PROFILE) of steps with B sequences in --profile-mode (default logits).
 // Per batch size it also prints the dispatch / barrier count of the step and the wall time of the first step at that size in the
@@ -63,6 +64,7 @@ Sharplight.Tensors.DataType? kvType = Opt("--kv-type") is { } kt ? Sharplight.Te
 using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
 {
     Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = int.Parse(Opt("--batch", "512")!), KvCacheType = kvType,
+    Log = argv.Contains("--log") ? m => Console.Error.WriteLine(m) : null,
 });
 // --kv-tokens N: paged pool size (0: the contiguous per-slot cache; default: the paged default of slots x ctx).
 long? kvTokens = Opt("--kv-tokens") is { } kv ? long.Parse(kv) : null;
@@ -91,7 +93,8 @@ int[] Words(int n)
 int[] Toks(int n) => text ? Words(n) : Enumerable.Range(0, n).Select(_ => rng.Next(1000, 30000)).ToArray();
 // Prefill each slot a timed batch size reaches, in chunks of the decoder's rows per step (long depths). Slots above the largest size
 // stay empty, so one sequence at a long depth fits a paged pool (--kv-tokens) sized for it.
-int chunk = int.Parse(Opt("--batch", "512")!);
+// The decoder may take fewer rows per step than --batch when it would not fit the device otherwise.
+int chunk = Math.Min(int.Parse(Opt("--batch", "512")!), dec.MaxBatchTokens);
 int usedSlots = Opt("--mixed") is null ? sizes.Max() : slots;
 int warmup = int.Parse(Opt("--warmup", "5")!);
 bool refill = argv.Contains("--refill");
