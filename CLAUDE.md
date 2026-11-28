@@ -239,6 +239,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   backend node test data: write it with `onnx.backend.test.case.node.collect_testcases(None)` the way `backend-test-tools generate-data`
   writes model cases, into `~/models/onnx/backend-node-<version>` (found by Sharplight.Import.Onnx.Conformance). GEMMs on prepacked f32
   weights are L2 row-blocked (`MatMulOp.GemmBlockedBody`; `SHARPLIGHT_CPU_NO_GEMM_L2=1` for the old order, bit-identical either way).
+- Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
+  offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
+  Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without
+  root: `apt-get download libibverbs-dev libibverbs1 libnl-3-200 libnl-route-3-200` + `dpkg-deb -x` (then `LD_LIBRARY_PATH`).
 - GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
   GPU(s) assigned to your session on multi-GPU machines.
 - Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup (SPIR-V keeps several sharing
