@@ -67,6 +67,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `tools/zaya1-gguf-to-zaya-fork.py <llama.cpp checkout> <zaya1.gguf> <out.gguf>`. Raon-1 mini tiny models come from
   `tools/mk_tiny_raon1.py` (#84; copies KRAFTON's remote code from `~/models/hf/Raon-1-mini`); llama.cpp b12798 refuses KRAFTON's official
   Raon-1-mini GGUFs (reasoning-effort steering tensors `ffn_effort_steer` it doesn't know), so compare on a copy without those tensors.
+  Per-request reasoning effort (#124): graphs with `InputRole.SteeringScale` (per-row f32 factor) need it bound by every caller
+  (`InferenceSession.SteeringScale`, `SequenceInput.SteeringScale`, default = `ReasoningEffortSteering.DefaultScale`); the engine folds a
+  non-default factor into the request's `CacheSalt`. Effort references: `tools/raon1_effort_reference.py` (`Raon1EffortTests`).
   Raon-1 nano (#123): `TINY_VARIANT=nano tools/mk_tiny_raon1.py` (copies the remote code from `~/models/hf/Raon-1-nano`, writes a random MTP
   block to `mtp/`); its GGUF arch `raon1nano` only exists in KRAFTON's fork (github krafton-ai/llama.cpp, branch `raon-1-nano`; fedora-ws has a CPU
   build in `~/scratch/llama.cpp-raon`, convert with `PYTHONPATH=gguf-py python convert_hf_to_gguf.py --no-lazy`, lazy mode fails on torch 2.15).
@@ -176,6 +179,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - CPU quantized matmuls: `DeviceFeatures.IntDot` (8-bit activations) applies only below `MatMulOp.IntDotGemmMinRows` (32)
   rows; prompt-sized matmuls take the f32 GEMM (dequantized weight panels) either way (#75). `SHARPLIGHT_CPU_PROFILE=1`
   prints separate decode (T=1) and prefill (T>1) op tables; `=min` prints per-op minima (in an LLM `--bench` these are decode-step times).
+  `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=<regex>` keeps f32 activations for matmuls whose weight name matches, for bisecting int-dot drift.
+  Int-dot logits drift about 0.09 RMS from f32 on Raon-1-mini, which is less than llama.cpp CPU's own q8_K drift (0.115; #125). A CPU-only flip at a
+  margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
+  (teacher forcing) and `SHARPLIGHT_TRACE_LOGITS=<file>` (raw f32 logits of every step); `tools/parity/step_logits.py` compares them with
+  `llamacpp_greedy.c`'s logits JSON.
 - GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
   GPU(s) assigned to your session on multi-GPU machines.
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact

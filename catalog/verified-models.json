@@ -35081,7 +35081,7 @@
           "Sharplight.Families.Tests.StepStateSnapshotTests"
         ]
       },
-      "notes": "the reasoning-effort steering vectors are applied with the default effort (high); llama.cpp b12798 does not load KRAFTON\u0027s official GGUFs because of those tensors",
+      "notes": "the reasoning-effort steering follows each request\u0027s effort (`reasoning_effort`, default high, none with thinking off); llama.cpp b12798 does not load KRAFTON\u0027s official GGUFs because of those tensors",
       "doc": [
         {
           "section": "1.1",

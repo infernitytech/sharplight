@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -40,7 +41,8 @@ internal sealed partial class LatentDecoderGraphBuilder
     private Value? _engramIds;   // while a graph is built: the n-gram token window (null for the embeddings graph)
     private Value? _laggedPre;   // while a graph is built: the collapse weights of the last module (lagged hyper-connections)
     private CompressedKvShared? _compressedShared;   // while a graph is built: caches and selections shared across layers
-    private readonly float _steeringScale;   // Raon-1: the reasoning-effort factor of the layers' steering vectors (mlp.steering)
+    private readonly float _steeringScale;   // Raon-1: the default reasoning effort's factor of the layers' steering vectors (mlp.steering)
+    private Value? _steeringRows;   // while a graph is built: the per-row steering factors [T, 1] (InputRole.SteeringScale), null without
     private Value? _perLayer;   // while a graph is built: the per-layer inputs [T, L·P] (Raon-1 nano's PLE), null without them
 
     /// <summary>Creates the builder and the latent cache state of every layer.</summary>
@@ -61,6 +63,7 @@ internal sealed partial class LatentDecoderGraphBuilder
         _delta = new ChannelDeltaAttention(_src);
         _residuals = AttentionResiduals.Read(_src, _hp.Eps);
         _steeringScale = _src.Arch("mlp.steering_scale", 0f);
+        Efforts = Enumerable.Range(0, _hp.LayerCount).Any(il => _src.Weight($"layers.{il}.mlp.steering") is not null) ? ReadEfforts(_src) : null;
         _deltaStates = [.. Enumerable.Range(0, _hp.LayerCount).Select(il => ChannelDeltaAttention.IsPresent(_src.Weight, $"layers.{il}.")
             ? _delta.DefineStates($"layers.{il}") : ((StateDefinition, StateDefinition)?)null)];
         _caches = new StateDefinition?[_hp.LayerCount];
@@ -155,6 +158,28 @@ internal sealed partial class LatentDecoderGraphBuilder
         }
     }
 
+    /// <summary>
+    /// The reasoning efforts the layers' steering vectors scale by (Raon-1); the token graphs then take the per-row factor as
+    /// <see cref="InputRole.SteeringScale"/>. Null without steering vectors or efforts (a model steered by <c>mlp.steering_scale</c> alone
+    /// keeps that constant factor).
+    /// </summary>
+    public ReasoningEffortSteering? Efforts { get; }
+
+    /// <summary>The <c>reasoning_effort.{names,scales,default}</c> metadata of <paramref name="src"/>; null when it is absent.</summary>
+    private static ReasoningEffortSteering? ReadEfforts(ModelSource src)
+    {
+        if (!src.Metadata.TryGetValue($"{src.Architecture}.reasoning_effort.names", out var n) || n is not Array names
+            || !src.Metadata.TryGetValue($"{src.Architecture}.reasoning_effort.scales", out var s) || s is not Array scales
+            || src.Arch<string?>("reasoning_effort.default", null) is not { } defaultEffort)
+        {
+            return null;
+        }
+
+        return new ReasoningEffortSteering(
+            [.. names.Cast<object>().Select(o => Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture) ?? "")],
+            [.. scales.Cast<object>().Select(o => Convert.ToSingle(o, System.Globalization.CultureInfo.InvariantCulture))], defaultEffort);
+    }
+
     /// <summary>Whether the model has a NextN draft head (<see cref="WellKnown.DraftGraph"/>).</summary>
     public bool HasDraftHead => _draft is not null;
 
@@ -168,6 +193,7 @@ internal sealed partial class LatentDecoderGraphBuilder
     {
         var graphs = new Dictionary<string, ComputeGraph> { [WellKnown.DecodeGraph] = Build(WellKnown.DecodeGraph, embeddingsInput: false) };
         _tokens = null;
+        _steeringRows = null;
         if (_draft is not null)
         {
             graphs[WellKnown.DraftGraph] = MtpDraftHead.Build(_draft, _hp.HiddenSize, positionAxes: 1, _hp.Eps, layers: 1,
@@ -233,6 +259,10 @@ internal sealed partial class LatentDecoderGraphBuilder
 
         var positions = b.Input("positions", InputRole.Positions, DataType.I32, new Shape(T, 1));
         var outRows = b.Input("output_rows", InputRole.OutputRows, DataType.I32, new Shape(Dim.Sym("R")));
+        // Token graphs steer every row by its sequence's reasoning effort; the embeddings graph keeps the default effort's factor.
+        _steeringRows = Efforts is not null && !embeddingsInput
+            ? b.Input("steering_scale", InputRole.SteeringScale, DataType.F32, new Shape(T, 1))
+            : null;
         _positions = positions;
         _groupIds = _compressedKv is null ? null : LatentAttention.HeadIndices(b, positions, _compressedKv.Options.OutputGroups, "_groups");
         var headIds = LatentAttention.HeadIndices(b, positions, _hp.Attention.Heads);

@@ -70,8 +70,10 @@ namespace Sharplight.Architectures;
 /// attention / feed-forward output before its residual add.</item>
 /// <item>Engram n-gram memory (DeepSeek-V4.1, Hunyuan v4 Flash; hyper-connected models only): <c>engram.*</c> (<see cref="EngramOptions"/>, weights on
 /// <see cref="EngramMemory"/>).</item>
-/// <item>Reasoning-effort steering (Raon-1): <c>mlp.steering_scale</c> (the effort's factor, 0 = off) times the per-layer vector
-/// <c>layers.{i}.mlp.steering</c> (f32 [H]) is added to those layers' feed-forward output.</item>
+/// <item>Reasoning-effort steering (Raon-1): the per-layer vector <c>layers.{i}.mlp.steering</c> (f32 [H]) times a factor is added to those
+/// layers' feed-forward output. With <c>reasoning_effort.{names,scales,default}</c> (string[], float[], string) the token graphs take the factor
+/// per row (<see cref="Models.InputRole.SteeringScale"/>, the request's effort; properties <see cref="Models.WellKnown.ReasoningEfforts"/>);
+/// otherwise, and in the embeddings graph, it is <c>mlp.steering_scale</c> (the default effort's factor, 0 = off).</item>
 /// <item><c>final_logit_softcap</c> (logits = cap·tanh(logits/cap), 0 = off).</item>
 /// <item><c>embedding_scale</c> (factor on the token embeddings), <c>residual_scale</c> (factor on each sub-layer output before its residual
 /// add; MiniCPM's scale_depth/sqrt(layers)), <c>logit_scale</c> (factor on the final hidden state before the output head); all default 1.</item>
@@ -164,6 +166,7 @@ public sealed class LatentDecoderAdapter : IModelAdapter
             [WellKnown.CausalAttention] = true,
         };
         vision?.WriteProperties(properties);
+        graphBuilder.Efforts?.WriteProperties(properties);
         return new ModelDefinition
         {
             Architecture = src.Architecture,

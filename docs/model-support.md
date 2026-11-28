@@ -4065,10 +4065,16 @@ delta rule (Kimi-Linear's KDA), SiTU, sigmoid-routed MoE and `StreamHyperConnect
 - Raon_mHC: `hyper_connections.chart_mixing` builds the stream mixing from a Helmert chart instead of Sinkhorn: E = Q Z Qᵀ from the (N−1)²
   logits, ρ = max(0, max(−E/B)) with B = (I + 11ᵀ/N)/2, H = I + σ(η)(B + E/(1+ρ) − I), applied transposed; the HF importer packs the ten
   parameters of each site into llama.cpp's `hc_*_{fn,base,scale}` layout. The streams are averaged before the output norm.
-- Reasoning-effort steering (official Raon-1-mini, not the preview): per-layer vectors added to the MoE output times the default effort's
-  factor (`mlp.steering`, `mlp.steering_scale`; HF `reasoning_effort_steering`, GGUF `ffn_effort_steer` and `raon1.reasoning_effort.*`;
-  "high", 0.05). Per-request efforts are #124. llama.cpp b12798 does not know these tensors and refuses KRAFTON's official GGUFs
-  ("wrong number of tensors"); comparisons ran on a copy without them.
+- Reasoning-effort steering (official Raon-1-mini, not the preview): per-layer vectors added to the MoE output times the effort's factor
+  (`mlp.steering`; HF `reasoning_effort_steering`, GGUF `ffn_effort_steer` and `raon1.reasoning_effort.*`). Per request (#124): the importers
+  write `reasoning_effort.{names,scales,default}` (none = thinking off at the config's `none` alpha when above 0, else the remote code's
+  `NO_THINKING_ALPHA` 0.1; low 0.3, medium 0.1, high 0.05 (default), xhigh 0.02, max 0), the token graphs take every row's factor as the
+  `steering_scale` input (`InputRole.SteeringScale`; the embeddings graph keeps `mlp.steering_scale`, the default's), and the model lists
+  the efforts as `LlmModel.ReasoningEfforts`. Requests name one in `GenerationRequest.ReasoningEffort` (OpenAI `reasoning_effort`,
+  `ChatOptions.Reasoning`, CLI `--reasoning-effort`); a chat request with thinking off (`enable_thinking` false) and no effort steers as
+  `none`, as vLLM and the remote code's `set_reasoning_effort("none")` do; unknown efforts are rejected. The factor is part of the
+  prefix-cache key (`CacheSalt`), so cached KV never crosses efforts. llama.cpp b12798 does not know these tensors and refuses KRAFTON's
+  official GGUFs ("wrong number of tensors"); comparisons ran on a copy without them.
 - Pre-tokenizer `raon` (tokenizer.json's split regex with CJK runs, NFC normalization first, llama.cpp `LLAMA_VOCAB_PRE_TYPE_RAON`).
 - MXFP8 routed experts of the HF checkpoint go through `HfFp8Weights` (not run on the real safetensors this round).
 
@@ -4077,10 +4083,18 @@ delta rule (Kimi-Linear's KDA), SiTU, sigmoid-routed MoE and `StreamHyperConnect
   identical to the remote code (transformers 5.24) on CPU, Vulkan and CUDA, HF, the converted f32 GGUF and the HF steering variant;
   llama.cpp b12798 gives the same text from the GGUF. Batched decoding equals single-sequence decoding, rolled-back and snapshotted states
   equal plain decoding (`HubSweepFamilyServingTests`, `RecurrentRollbackTests`, `StepStateSnapshotTests`).
+  Every effort of the steering variant (default, none, low, medium, high, xhigh, max) gives the remote code's 24 greedy ids
+  (`tools/raon1_effort_reference.py`, `reference_efforts.json`; artifact `models/tiny-random-raon1-mini-steer-reference_efforts-issue-124.json`) on CPU and Vulkan, with the seven efforts decoded together, one after the
+  other through one engine (prefix cache on), through a session and from a saved `.slm` (`Raon1EffortTests`).
 - KRAFTON/Raon-1-mini-preview-gguf Q4_K_M (chat prompt "Explain in a short paragraph why the sky is blue.", `<think></think>` = thinking off,
   greedy): llama.cpp b12798 (CPU) answers in 87 tokens; Vulkan and CUDA are identical to it for about 70 tokens. The CPU leaves at token 16
-  (" and blue" over " and shorter" by 0.012): the 8-bit integer-dot matvec moves this model's logits by 0.2–0.3; with
-  `--disable-features int_dot` the CPU takes " and shorter" like the GPU and llama.cpp (#125).
+  (" and blue" over " and shorter" by 0.012); with `--disable-features int_dot` the CPU takes " and shorter" like the GPU and llama.cpp.
+  This is a near tie, not an int-dot defect (#125). Teacher-forced on llama.cpp's ids (`SHARPLIGHT_TRACE_IDS`, `tools/parity/step_logits.py`),
+  the int-dot logits sit closer to the f32 path (mean RMS 0.089 over 18 steps; 0.085 over 24 steps of a second prompt) than llama.cpp
+  b12798's CPU logits do (0.115 / 0.116). llama.cpp quantizes K-quant activations to q8_K, one scale per 256 values, which is coarser than our
+  one scale per 32. At the step that flips, the f32 margin of 0.18 drops to -0.14 under int-dot, while llama.cpp's own drift happens to
+  widen it to 0.22. Excluding groups of matmuls (`SHARPLIGHT_CPU_INT_DOT_EXCLUDE`) spreads the shift over the routed experts, RDA, MLA and
+  every layer range. No single product dominates, so no layer is excluded.
 - KRAFTON/Raon-1-mini-gguf Q4_K_M (84afe5c): without the steering tensors Vulkan matches llama.cpp for about 60 tokens; CUDA and the CPU
   (int_dot off) take another near-tied branch (" shorter, blue wavelengths" for " shorter wavelengths of sunlight"), the same text the
   steered file gives on every provider. Decoding runs at 165–230 tokens/s on the RTX PRO 6000 (Vulkan / CUDA).

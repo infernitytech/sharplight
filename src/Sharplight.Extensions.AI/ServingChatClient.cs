@@ -205,6 +205,22 @@ public sealed class ServingChatClient : IChatClient
             CacheSalt = Property<string>(options, CacheSaltProperty) ?? _options.CacheSalt,
             Priority = options?.AdditionalProperties?.TryGetValue(PriorityProperty, out var priority) == true && priority is int value ? value : _options.Priority,
             Timeout = _options.Timeout,
+            EnableThinking = options?.Reasoning?.Effort switch
+            {
+                null => null,
+                ReasoningEffort.None => false,
+                _ => true,
+            },
+            // Models that steer by effort (Raon-1) take its name; others only see the thinking switch.
+            ReasoningEffort = options?.Reasoning?.Effort switch
+            {
+                ReasoningEffort.None => "none",
+                ReasoningEffort.Low => "low",
+                ReasoningEffort.Medium => "medium",
+                ReasoningEffort.High => "high",
+                ReasoningEffort.ExtraHigh => "xhigh",
+                _ => null,
+            },
         };
     }
 
