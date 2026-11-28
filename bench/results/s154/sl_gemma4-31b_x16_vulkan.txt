@@ -1,0 +1,4 @@
+The 16-sequence decoder needs 24663 MiB of 23005 MiB available: paged KV cache shrunk to 6256 tokens.
+| 1 | 31.9 | 956 / 725 | 21.79 / 21.83, 21.69; mean 21.86 ± 0.16 |
+| 16 | 39.4 | 907 / 676 | 31.15 / 31.63, 30.98; mean 31.69 ± 0.45 |
+peak MiB: 24000
