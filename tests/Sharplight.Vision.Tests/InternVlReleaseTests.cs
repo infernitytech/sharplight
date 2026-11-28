@@ -2,7 +2,6 @@ using System.Text;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
-using Sharplight.Runtime;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
