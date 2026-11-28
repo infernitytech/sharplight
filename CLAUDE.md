@@ -116,6 +116,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   float32 on exactly the file's weights (`tools/inkling2-gguf-to-hf.py` writes them as a checkpoint) rather than with the safetensors
   reference or llama.cpp's own (8-bit activation) numbers. `llamacpp_greedy.c` takes `f32` as 5th argument for an f32 KV cache.
   Community GGUFs can carry a fork converter's key names (unsloth Inkling 2: `qk_clip_threshold`, `d_rel`, ...): read them as fallbacks.
+  Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
+  68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
+  attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are
+  [rounded | raw] keys (`nvfp4`), so block means follow transformers (the mean of raw keys), not llama.cpp. Tiny assets: artifact
+  `models/tiny-kolibri11-issue-192.tar.gz`.
   GigaChat4 (#191, docs/model-support.md section 34): tiny models from `mk_tiny_remote_code.py gigachat4` (stage the repo files in
   `$TINY_SOURCE_DIR/gigachat4/` where the HF token is expired) and `mk_tiny_gigachat4_gguf.py`; real-weight references by cutting the GGUF
   (`truncate-gguf-remote.py <local dir> main <file> <out> 0 --select-layers ... --experts E`) and `tools/gigachat4-gguf-to-hf.py` (streams f32

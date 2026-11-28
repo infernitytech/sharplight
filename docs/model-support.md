@@ -4730,3 +4730,45 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   `sharplight-reference/` next to the weights; `Sharplight.Vision.Tests` `TripoSrTests` reads it (`~/models/3d/TripoSR`). The chair reference is the
   artifact `models/triposr-reference-issue-27.tar.gz` (`multiclaude artifact get … ~/models/3d/TripoSR -x`).
 - **Open**: Hunyuan3D 2.x (#228), VGGT (#229), the catalog entry (#230), a learned background remover in front of TripoSR (#231), texture baking.
+
+## 37. Kolibri 1.1 (2026-11-28, issue #192)
+
+Aleph-Alpha/Kolibri-1.1 (HF `kolibri1_1`, transformers main) and Aleph-Alpha/Kolibri-1.1-GGUF (`kolibri1`, llama.cpp PR 32891) load. Kolibri 1.1
+is Kolibri 1 with two dense leading layers, and with sparse attention in its NoPE global layers (every 5th):
+
+- **Key indexer** (`AttentionKeyIndexer`, decoder keys `attention.key_indexer.*`): a weightless indexer. A key's score is the mean over the
+  query heads of key head 0 (12) of relu(q·k)/√D. A query attends its 8 sink positions, its 128 latest positions and the 2048 best other keys
+  of its pool; a query that sees at most 2184 keys attends all of them. Once a query sees more than 16384 keys, its pool is the best 1024
+  complete blocks of 16 positions, scored by their mean key. The `index_layers` (GGUF `attention.indexer.types`) select pools, and the other
+  sparse layers reuse the latest pool with their own queries and keys. On the graph side, the pool is `IndexerTopK` "mean" groups and the
+  selection is a plain `IndexerTopK` with the new `sink` / `local` attributes over the pool's blocks (`candidate_group`; always-picked
+  positions count as candidates even outside the listed blocks). The selection is only built when the context exceeds 2184, the pool only
+  when it exceeds 16384.
+- **NVFP4** (`kv_cache_qat`): the sparse layers attend keys and values rounded to NVFP4 (new op `RoundNvfp4`: E2M1 with one E4M3 scale per
+  16 values, as transformers' `nvfp4_fake_quantize`). They also score with rounded queries and keys. The indexer's own cache keeps key head 0
+  as [rounded | raw] rows (`IndexerTopK` `nvfp4`), so that block means are taken over the raw keys and then rounded, as in transformers and
+  training. llama.cpp averages the rounded keys, and its commit message notes this deviation.
+- **Shared KV**: `kv_source_layers` (GGUF `attention.kv_source_map`) uses the decoder's `attention.kv_source_layers`. The indexer cache is
+  shared the same way, and the HF checkpoint's unused k / v projections of those layers are dropped.
+
+Verification:
+- **Tiny checkpoints** (`tools/mk_tiny_kolibri11.py`, transformers main):
+  - `tiny-random-kolibri1_1` uses small budgets: top 4 plus 2 sink and 4 latest positions, and pools of 4 blocks of 4, so rows beyond the
+    10th are sparse and rows beyond the 16th are pooled. It has two pool layers, reindexers and a layer reading another layer's keys. It
+    matches transformers (24 greedy ids and prompt logits).
+  - Its GGUF (`tools/convert_tiny_kolibri11_gguf.py`, adding `attention.indexer.sink_tokens` / `local_tokens`, which llama.cpp fixes at
+    8 / 128) matches the same ids.
+  - `tiny-random-kolibri1_1-llamacpp` uses llama.cpp's constants and a 237-token prompt. Its HF checkpoint and its PR-converter GGUF match
+    transformers and llama.cpp PR 32891, which agree with each other.
+  - All of this is on the CPU (`LlamaCppAdditionsFamilyCases`). Batched decoding equals single-sequence decoding
+    (`ExtendedFamilyServingTests`).
+- **llama.cpp setting**: llama.cpp's CPU flash attention rounds the queries to f16, which the NVFP4 rounding amplifies to different ids, so
+  references use `tools/llamacpp_greedy.c` with `LLAMA_GREEDY_FA=0`.
+- **Real model, CPU**: Kolibri-1.1-IQ2_XXS-GSQ-RCO (18.9 GB, 16.6 tok/s on the EPYC 7663) against llama.cpp PR 32891:
+  - A 62-token chat prompt (dense regime) matches for 30 tokens, up to a 0.074 near tie; llama.cpp uses 8-bit activations on the CPU.
+  - A 3442-token prompt (sparse selection) matches all 48 tokens.
+  - POOL_RESULT
+- **GPU**: the kernels compile to SPIR-V, CUDA C++, Metal and PTX (`IndexerKernelCodeTests`, `IndexerCodeTests`, `Nvfp4Tests`). The GPU runs
+  (oracle tests `SparseAttentionTests.IndexerTopKPoolAndForcedAcrossSteps`, `Nvfp4Tests.MatchesTheCpu`, the family cases on CUDA / Vulkan
+  and the real model on a GPU) are #259.
+- **Assets**: the tiny assets are the artifact `models/tiny-kolibri11-issue-192.tar.gz` (extract into `~/models`).

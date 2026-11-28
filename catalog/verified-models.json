@@ -35511,6 +35511,100 @@
       ]
     },
     {
+      "id": "kolibri-1.1",
+      "name": "Kolibri 1.1",
+      "kind": "text-generation",
+      "family": "Kolibri",
+      "architecture": "kolibri1",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Aleph Alpha",
+        "countryOfOrigin": "DE",
+        "url": "https://aleph-alpha.com"
+      },
+      "tags": [
+        "moe",
+        "reasoning"
+      ],
+      "variants": [
+        {
+          "id": "iq2-xxs-gguf",
+          "label": "IQ2_XXS GGUF",
+          "format": "gguf",
+          "quantization": "IQ2_XXS",
+          "recommended": true,
+          "memoryBytes": 22185568771,
+          "companions": [],
+          "quality": "low",
+          "qualityNote": "Aleph Alpha\u0027s GSQ-RCO 2-bit quantisation; fits a 32 GB GPU.",
+          "repository": "Aleph-Alpha/Kolibri-1.1-GGUF",
+          "revision": "90116812a1669494a894b729e677ed75d6068320",
+          "include": [
+            "Kolibri-1.1-IQ2_XXS-GSQ-RCO-2.00bpw.gguf"
+          ],
+          "primary": "Kolibri-1.1-IQ2_XXS-GSQ-RCO-2.00bpw.gguf",
+          "files": [
+            {
+              "path": "Kolibri-1.1-IQ2_XXS-GSQ-RCO-2.00bpw.gguf",
+              "size": 18941665728,
+              "sha256": "4f8de0deddb12e021e53754f679bf6f615c8a83d8a7f347a0e5d935a681e9d4d"
+            }
+          ]
+        },
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": false,
+          "memoryBytes": 52737729539,
+          "companions": [],
+          "level": "partial",
+          "verification": "Not compared with the reference on this file; the architecture was verified on the IQ2_XXS GGUF variant.",
+          "quality": "good",
+          "qualityNote": "The usual balance of size and quality.",
+          "repository": "Aleph-Alpha/Kolibri-1.1-GGUF",
+          "revision": "90116812a1669494a894b729e677ed75d6068320",
+          "include": [
+            "Kolibri-1.1-Q4_K_M.gguf"
+          ],
+          "primary": "Kolibri-1.1-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "Kolibri-1.1-Q4_K_M.gguf",
+              "size": 45508762048,
+              "sha256": "ee511452dceb9171e9b2b7c2e585327dbf097b5852fdd2ffbdc4ee1223d1ab10"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "llama.cpp PR 32891 (Kolibri-1.1 support, CPU, flash attention off) and transformers main\u0027s native kolibri1_1",
+        "summary": "PLACEHOLDER",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-28",
+        "tests": [
+          "Sharplight.Families.Tests.FamilyGenerationTests",
+          "Sharplight.Families.Tests.ExtendedFamilyServingTests"
+        ]
+      },
+      "notes": "sparse attention (top 2048 keys plus 8 sink and 128 latest positions, pools of 1024 blocks of 16 beyond 16K tokens) with NVFP4 keys and values; the GPU providers are checked in #259",
+      "doc": [
+        {
+          "section": "1.1",
+          "cells": {
+            "repositories": "Aleph-Alpha/Kolibri-1.1-GGUF",
+            "formats": "GGUF IQ2_XXS"
+          }
+        }
+      ]
+    },
+    {
       "id": "raon-1-nano",
       "name": "Raon-1 nano",
       "kind": "text-generation",
