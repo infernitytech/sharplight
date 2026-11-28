@@ -11,7 +11,7 @@ namespace Sharplight.Studio.ViewModels.Models;
 /// <summary>
 /// The *Precompile for other devices* panel: precompiles a library package for devices that are not present, as well as (optionally)
 /// for this machine. Targets are known device models (with the target machine's driver version and optional components such as
-/// cuBLASLt) and device profile files exported on other machines; for them only the portable stage runs (the device code needs the device).
+/// cuBLASLt) and device profile files exported on other machines; for them the portable stage runs, and for CUDA also the per-architecture cubins (other providers' device code needs the device).
 /// </summary>
 internal sealed partial class PrecompileTargetsViewModel : ObservableObject
 {

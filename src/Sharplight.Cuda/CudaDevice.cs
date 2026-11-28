@@ -20,7 +20,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     internal const string CubinKind = "cubin";
 
     /// <summary>Version of the kernel argument layout, part of the device stage's identity.</summary>
-    private const string KernelAbiVersion = "1";
+    private const string KernelAbiVersion = CudaCodeGenerator.KernelAbiVersion;
 
     /// <summary>Bytes of the driver linker's error log.</summary>
     private const int LinkLogBytes = 16384;
@@ -40,6 +40,12 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
     /// <summary>Kernels whose cubin came from the device stage or the artifact store (diagnostics, tests).</summary>
     internal int CubinsFromCache;
+
+    /// <summary>Kernels loaded from the architecture's cubins (<c>cubin-arch/*</c>, compiled by NVRTC without a device; diagnostics, tests).</summary>
+    internal int ArchCubinsLoaded;
+
+    /// <summary>Architecture cubins the driver rejected, whose kernels were linked from PTX instead (diagnostics, tests).</summary>
+    internal int ArchCubinsRejected;
 
     /// <summary>Kernels linked from PTX by the driver in this process (diagnostics, tests).</summary>
     internal int CubinsLinked;
@@ -62,7 +68,9 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         BatchesCopies = properties.DriverVersion >= CudaApi.BatchCopyDriverVersion;
         DependentLaunches = properties.ComputeCapability >= NvrtcTranslator.DependentLaunchCapability
                             && !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.DependentLaunches) && !options.DisabledFeatures.Contains(DeviceFeatures.DependentLaunches);
-        ArtifactTargets = _kernelBinaries ? [Code.CreateCodeTarget(info.Provider), CreateCubinTarget()] : [Code.CreateCodeTarget(info.Provider)];
+        ArtifactTargets = _kernelBinaries
+            ? [Code.CreateCodeTarget(info.Provider), CreateCubinTarget(), CudaCodeGenerator.CreateArchCubinTarget(info.Provider, properties.ComputeCapability, null)]
+            : [Code.CreateCodeTarget(info.Provider)];
         Limits = DeviceMemoryLimits.For(options);
         _budget = options.MemoryBudget ?? DeviceMemoryLimits.Apply(info.TotalMemory, Limits.DeviceMemory);
         _blas = new Lazy<CudaBlas?>(() => CudaBlas.TryCreate(this));
@@ -107,7 +115,9 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
     /// <summary>
     /// Code tier: PTX kernels (<c>kernel/*</c>), content addressed. Binary tier (unless <see cref="DeviceFeatures.KernelBinaries"/> is
-    /// disabled): a cubin per kernel (<c>cubin/*</c>), matched on GPU name, CUDA driver version and kernel ABI.
+    /// disabled): a cubin per kernel (<c>cubin/*</c>), matched on GPU name, CUDA driver version and kernel ABI, and the architecture's
+    /// cubins NVRTC compiled without a device (<c>cubin-arch/*</c>), matched on the compute capability and kernel ABI. Loads prefer the
+    /// driver's cubin, then the architecture's, then link the PTX.
     /// </summary>
     public IReadOnlyList<ArtifactTarget> ArtifactTargets { get; }
 
@@ -390,10 +400,16 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         Enter();
         string cubinKey = CubinKeyPrefix + kernel.CacheKey;
         byte[]? cubin = null;
+        bool arch = false;
         if (_kernelBinaries && cache is not null && cache.TryGet(cubinKey, out var stored))
         {
             cubin = stored.ToArray();
             Interlocked.Increment(ref CubinsFromCache);
+        }
+        else if (_kernelBinaries && cache is not null && cache.TryGet(CudaCodeGenerator.ArchCubinKeyPrefix + kernel.CacheKey, out var archStored))
+        {
+            cubin = archStored.ToArray();
+            arch = true;
         }
 
         if (cubin is null && _kernelBinaries)
@@ -404,13 +420,29 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         }
 
         nint module;
-        fixed (byte* image = cubin ?? NvrtcCode(ptx) ?? ptx.Code)
+        int loaded = LoadModule(cubin ?? NvrtcCode(ptx) ?? ptx.Code, &module);
+        if (arch && loaded == 0)
         {
-            int result = CudaApi.cuModuleLoadData(&module, image);
-            if (result != 0)
+            Interlocked.Increment(ref ArchCubinsLoaded);
+        }
+        else if (arch)
+        {
+            // A cubin of a newer CUDA major version than the driver's: link the PTX as without it.
+            Interlocked.Increment(ref ArchCubinsRejected);
+            if (DiagnosticSwitches.Trace)
             {
-                throw new KernelCompilationException($"The CUDA driver could not load kernel {kernel.Name}:{kernel.EntryPoint} ({kernel.CacheKey}): {CudaApi.ErrorText(result)}");
+                Console.Error.WriteLine($"[cuda] kernel {kernel.Name}:{kernel.EntryPoint}: the driver rejected its {CudaCodeGenerator.ArchOf(Properties.ComputeCapability)} cubin ({CudaApi.ErrorText(loaded)}); linking the PTX");
             }
+
+            cubin = MachineCode(ptx, $"{kernel.Name}:{kernel.EntryPoint}");
+            Interlocked.Increment(ref CubinsLinked);
+            cache?.Put(cubinKey, cubin);
+            loaded = LoadModule(cubin, &module);
+        }
+
+        if (loaded != 0)
+        {
+            throw new KernelCompilationException($"The CUDA driver could not load kernel {kernel.Name}:{kernel.EntryPoint} ({kernel.CacheKey}): {CudaApi.ErrorText(loaded)}");
         }
 
         nint function;
@@ -456,6 +488,15 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         }
 
         return new CudaKernel(module, function, ptx.ThreadsX, ptx.ThreadsY, ptx.ThreadsZ, ptx.SharedBytes) { TensorMaps = ptx.TensorMaps, WaitsForPrevious = ptx.WaitsForPrevious, HasIndependentPrologue = ptx.HasIndependentPrologue, ResidentBlocks = residentBlocks, BlocksPerMultiprocessor = residentBlocks > 0 ? perSm : 0, SharedPerBlock = sharedPerBlock };
+    }
+
+    /// <summary>Loads a module from a cubin or PTX image; returns the driver's result (0 = loaded).</summary>
+    private static int LoadModule(byte[] image, nint* module)
+    {
+        fixed (byte* data = image)
+        {
+            return CudaApi.cuModuleLoadData(module, data);
+        }
     }
 
     /// <summary>A library kernel: the library GEMM on cuBLASLt (no module).</summary>
