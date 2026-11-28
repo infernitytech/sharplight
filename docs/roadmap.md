@@ -516,5 +516,9 @@ llama.cpp's ARM CPU and Adreno OpenCL backends. Not started.
 ## Other
 
 - `optimize` command for `.slm` packages: done (`sharplight-convert optimize`, see [model-format.md](model-format.md)).
-- Device-profile open issues (offline compilation for devices not present).
+- Re-quantizing `.slm` weights without the source: done (`sharplight-convert quantize`, #44; ggml reference quantizers, no importance matrix).
+- Offline compilation for devices not present: portable code for any exported or shipped profile (Vulkan, CUDA, Metal), and
+  profiles of known NVIDIA GPU models built without the device (`IKnownDeviceCatalog`, `precompile --profile cuda:rtx-4090`, #34).
+  Open: driver-independent cubins compiled offline for a known model's real architecture, known Apple GPU families for Metal,
+  choosing a known device in Studio's precompile dialog (follow-up issues of #34).
 - Known flake: an occasional `vkCreateDevice` failure when tests create devices in parallel.

@@ -6,35 +6,56 @@ namespace Sharplight.Cpu;
 internal static unsafe partial class Quant
 {
     /// <summary>Whether <see cref="Quantize"/> supports the format.</summary>
-    public static bool CanQuantize(WeightFormat f) => f is WeightFormat.Q8_0 or WeightFormat.Q4_0 or WeightFormat.F8E4M3_B32;
+    public static bool CanQuantize(WeightFormat f) => f is WeightFormat.Q8_0 or WeightFormat.Q4_0 or WeightFormat.Q4_1 or WeightFormat.Q5_0 or
+        WeightFormat.Q5_1 or WeightFormat.Q4_K or WeightFormat.Q5_K or WeightFormat.Q6_K or WeightFormat.F8E4M3_B32;
 
     /// <summary>
-    /// Quantizes <paramref name="count"/> values (a multiple of 32) into blocks at <paramref name="dst"/>: q8_0 scales by
-    /// amax / 127 and rounds to nearest; q4_0 scales by the value of largest magnitude / -8 and stores q + 8 as nibbles
-    /// (value j of a block in the low nibble of byte j, value j + 16 in its high nibble); f8e4m3_b32 scales by amax / 448 (an f32
-    /// scale) and stores E4M3 codes rounded to nearest even.
+    /// Quantizes <paramref name="count"/> values (a multiple of the format's block size) into blocks at <paramref name="dst"/>. The
+    /// GGUF formats (q8_0, q4_0, q4_1, q5_0, q5_1, q4_k, q5_k, q6_k) are bit-exact ports of ggml's quantize_row_*_ref; f8e4m3_b32
+    /// scales by amax / 448 (an f32 scale) and stores E4M3 codes rounded to nearest even.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void Quantize(WeightFormat f, float* src, long count, byte* dst)
     {
-        long blocks = count / 32;
-        for (long b = 0; b < blocks; b++, src += 32)
+        if (!CanQuantize(f))
         {
-            if (f == WeightFormat.Q8_0)
+            throw new NotSupportedException($"Quantizing to {f}");
+        }
+
+        int bs = BlockSize(f);
+        int bb = BlockBytes(f);
+        long blocks = count / bs;
+        for (long b = 0; b < blocks; b++, src += bs, dst += bb)
+        {
+            switch (f)
             {
-                QuantizeQ8_0(src, dst + b * 34);
-            }
-            else if (f == WeightFormat.Q4_0)
-            {
-                QuantizeQ4_0(src, dst + b * 18);
-            }
-            else if (f == WeightFormat.F8E4M3_B32)
-            {
-                QuantizeF8E4M3_B32(src, dst + b * 36);
-            }
-            else
-            {
-                throw new NotSupportedException($"Quantizing to {f}");
+                case WeightFormat.Q8_0:
+                    QuantizeQ8_0(src, dst);
+                    break;
+                case WeightFormat.Q4_0:
+                    QuantizeQ4_0(src, dst);
+                    break;
+                case WeightFormat.Q4_1:
+                    QuantizeQ4_1(src, dst);
+                    break;
+                case WeightFormat.Q5_0:
+                    QuantizeQ5_0(src, dst);
+                    break;
+                case WeightFormat.Q5_1:
+                    QuantizeQ5_1(src, dst);
+                    break;
+                case WeightFormat.Q4_K:
+                    QuantizeQ4_K(src, dst);
+                    break;
+                case WeightFormat.Q5_K:
+                    QuantizeQ5_K(src, dst);
+                    break;
+                case WeightFormat.Q6_K:
+                    QuantizeQ6_K(src, dst);
+                    break;
+                default:
+                    QuantizeF8E4M3_B32(src, dst);
+                    break;
             }
         }
     }

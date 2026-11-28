@@ -34,8 +34,8 @@ internal sealed class PrecompileCommand
 
     private readonly Option<string?> _profile = new("--profile")
     {
-        Description = "Device profile to compile for without the device (a JSON file from 'profile', or a well-known name from 'profile --list'); produces portable code only.",
-        HelpName = "file|name",
+        Description = "Device profile to compile for without the device: a JSON file from 'profile', a known device model as provider:model (e.g. cuda:rtx-4090) or a well-known name (both listed by 'profile --list'); produces portable code only.",
+        HelpName = "file|name|provider:model",
     };
 
     private readonly Option<string> _tier = new("--tier")
@@ -151,7 +151,7 @@ internal sealed class PrecompileCommand
     private PrecompileSettings Read(ParseResult parseResult)
     {
         DeviceSpec? device = parseResult.GetValue(_device) is { } deviceText && DeviceSpec.TryParse(deviceText, out var spec) ? spec : null;
-        var profile = parseResult.GetValue(_profile) is { } profileText ? WellKnownProfiles.Resolve(profileText) : null;
+        var profile = parseResult.GetValue(_profile) is { } profileText ? WellKnownProfiles.Resolve(profileText, _runtime.Providers) : null;
         var tier = parseResult.GetValue(_tier)!;
         var bounds = new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var text in parseResult.GetValue(_bounds) ?? [])
