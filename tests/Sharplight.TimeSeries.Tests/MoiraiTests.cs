@@ -315,8 +315,6 @@ public class MoiraiTests
         }
     }
 
-    // Several targets and covariates packed as variates of one pass (#112; refs/<name>-multivariate.json from reference_moirai.py --multivariate): per
-    // target the scaler and the mixture parameters of every step against MoiraiForecast._get_distr at patch size 32.
     // Moirai-MoE on several targets and covariates (#218; refs/<name>-multivariate.json from reference_moirai.py --multivariate): per forecast patch the
     // distribution of every target's next patch after a fixed fed path (every target fed its Student-t locations), as MoiraiMoe_step_distributions_match_the_reference.
     [Theory]
@@ -460,6 +458,8 @@ public class MoiraiTests
             options with { Horizon = request.Targets[0].Length }, TestContext.Current.CancellationToken));
     }
 
+    // Several targets and covariates packed as variates of one pass (#112; refs/<name>-multivariate.json from reference_moirai.py --multivariate): per
+    // target the scaler and the mixture parameters of every step against MoiraiForecast._get_distr at patch size 32.
     [Theory]
     [InlineData("moirai-1.1-R-small", false)]
     [InlineData("moirai-1.1-R-small", true)]
