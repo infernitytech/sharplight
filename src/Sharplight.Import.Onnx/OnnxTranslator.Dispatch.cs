@@ -42,6 +42,7 @@ internal sealed partial class OnnxTranslator
         "GroupNorm", "SkipGroupNorm", "NhwcMaxPool", "UnfoldTensor", "EmbedLayerNormalization", "CropAndResize", "MoE", "GatherBlockQuantized",
         "NGramRepeatBlock", "Inverse", "ExpandDims", "MatMulIntegerToFloat", "DynamicQuantizeMatMul", "QGemm", "MatMulInteger16", "QLinearWhere",
         "WordConvEmbedding", "MurmurHash3", "QAttention", "QLinearConv", "Unique", "DecoderMaskedMultiHeadAttention", "QMoE",
+        "SparseAttention",
     ];
 
     // ai.onnx.preview operators.

@@ -491,7 +491,7 @@ Devices without f16 matrix units keep strict. Open: the q4 decoders and the SIMT
   Chunked prefill overlaps the stages; several decoders over one pipeline overlap their steps. Round 2 (§115): f16 / bf16 boundary
   values (`RemoteSegmentOptions.BoundaryPrecision`, half the bytes per hop); the per-step protocol cost measured at ~0.1 ms on an idle
   machine (round 1's 0.15-0.35 ms was a contended pod). Next: decode micro-batches inside one serving engine, concurrent executions on a
-  worker, an RDMA transport.
+  worker, verifying the RDMA transport (`RdmaSegmentTransport`, #58: verbs over a TCP bootstrap, tested on an in-process fabric) on hardware.
 - Later: tensor and expert parallel across nodes for RDMA networks (InfiniBand / RoCE) and large MoE models; over TCP the
   per-layer all-reduces cost several milliseconds per token.
 

@@ -131,50 +131,6 @@ internal static unsafe class ScalarMath
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static long NegVector(float* x, float* y, long n)
-    {
-        long i = 0;
-        if (CpuIsa.Use512)
-        {
-            for (; i + 16 <= n; i += 16)
-            {
-                (-Vector512.Load(x + i)).Store(y + i);
-            }
-        }
-        else if (CpuIsa.Use256)
-        {
-            for (; i + 8 <= n; i += 8)
-            {
-                (-Vector256.Load(x + i)).Store(y + i);
-            }
-        }
-        return i;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static long SquareVector(float* x, float* y, long n)
-    {
-        long i = 0;
-        if (CpuIsa.Use512)
-        {
-            for (; i + 16 <= n; i += 16)
-            {
-                var v = Vector512.Load(x + i);
-                (v * v).Store(y + i);
-            }
-        }
-        else if (CpuIsa.Use256)
-        {
-            for (; i + 8 <= n; i += 8)
-            {
-                var v = Vector256.Load(x + i);
-                (v * v).Store(y + i);
-            }
-        }
-        return i;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void Unary(UnaryKind k, float* x, float* y, long n, float scale, float bias)
     {
         long i = 0;
@@ -356,6 +312,18 @@ internal static unsafe class ScalarMath
                         (v * Vector256.Min(Vector256.Max(Vector256.FusedMultiplyAdd(v, av, hv), zero), one)).Store(y + i);
                     }
                 }
+                else if (CpuIsa.UseNeon)
+                {
+                    var av = Vector128.Create(a);
+                    var hv = Vector128.Create(0.5f);
+                    var zero = Vector128<float>.Zero;
+                    var one = Vector128<float>.One;
+                    for (; i + 4 <= n; i += 4)
+                    {
+                        var v = Vector128.Load(x + i);
+                        (v * Vector128.Min(Vector128.Max(Vector128.FusedMultiplyAdd(v, av, hv), zero), one)).Store(y + i);
+                    }
+                }
                 for (; i < n; i++)
                     {
                         y[i] = x[i] * Math.Clamp(x[i] * a + 0.5f, 0f, 1f);
@@ -373,6 +341,17 @@ internal static unsafe class ScalarMath
                     for (; i + 8 <= n; i += 8)
                     {
                         Vector256.Min(Vector256.Max(Vector256.FusedMultiplyAdd(Vector256.Load(x + i), av, bv), zero), one).Store(y + i);
+                    }
+                }
+                else if (CpuIsa.UseNeon)
+                {
+                    var av = Vector128.Create(scale);
+                    var bv = Vector128.Create(bias);
+                    var zero = Vector128<float>.Zero;
+                    var one = Vector128<float>.One;
+                    for (; i + 4 <= n; i += 4)
+                    {
+                        Vector128.Min(Vector128.Max(Vector128.FusedMultiplyAdd(Vector128.Load(x + i), av, bv), zero), one).Store(y + i);
                     }
                 }
                 for (; i < n; i++)
@@ -408,13 +387,14 @@ internal static unsafe class ScalarMath
 
                 break;
             case UnaryKind.Neg:
-                i = NegVector(x, y, n);
+                i = ExactUnaryVectorLoops.Neg(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = -x[i];
                 }
                 break;
             case UnaryKind.Abs:
+                i = ExactUnaryVectorLoops.Abs(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = MathF.Abs(x[i]);
@@ -428,25 +408,28 @@ internal static unsafe class ScalarMath
                 }
                 break;
             case UnaryKind.Square:
-                i = SquareVector(x, y, n);
+                i = ExactUnaryVectorLoops.Square(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = x[i] * x[i];
                 }
                 break;
             case UnaryKind.Recip:
+                i = ExactUnaryVectorLoops.Recip(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = 1f / x[i];
                 }
                 break;
             case UnaryKind.Sqrt:
+                i = ExactUnaryVectorLoops.Sqrt(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = MathF.Sqrt(x[i]);
                 }
                 break;
             case UnaryKind.Rsqrt:
+                i = ExactUnaryVectorLoops.Rsqrt(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = 1f / MathF.Sqrt(x[i]);
