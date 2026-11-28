@@ -555,6 +555,7 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
                 for (int j = 0; j < MQN_FN; j++)
                 {
                     const mq_u32 col = blockIdx.y * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2;
+#if (MQN_PN % 2) == 0
                     if (col + 1 < (mq_u32)MQN_PN)
                     {
                         __stcg((float2*)(pr + col), make_float2(acc[i][j][h * 2], acc[i][j][h * 2 + 1]));
@@ -563,6 +564,17 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
                     {
                         __stcg(pr + col, acc[i][j][h * 2]);
                     }
+#else
+                    // Odd row stride: odd rows are not 8-byte aligned, store the pair as two floats.
+                    if (col < (mq_u32)MQN_PN)
+                    {
+                        __stcg(pr + col, acc[i][j][h * 2]);
+                    }
+                    if (col + 1 < (mq_u32)MQN_PN)
+                    {
+                        __stcg(pr + col + 1, acc[i][j][h * 2 + 1]);
+                    }
+#endif
                 }
             }
         }
@@ -595,15 +607,34 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
 #pragma unroll
                 for (int j = 0; j < MQN_FN; j++)
                 {
-                    const mq_u32 col = min(blockIdx.y * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2, (mq_u32)MQN_PN - 2);
+                    const mq_u32 col = blockIdx.y * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2;
                     float v0 = 0.0f, v1 = 0.0f;
                     if (t < p.T)
                     {
                         for (mq_u32 z = 0; z < MQN_SPLIT; z++)
                         {
-                            const float2 pv = __ldcg((const float2*)(p.part + ((mq_u64)z * p.T + t) * MQN_PN + col));
-                            v0 += pv.x;
-                            v1 += pv.y;
+                            const float* pz = p.part + ((mq_u64)z * p.T + t) * MQN_PN;
+#if (MQN_PN % 2) == 0
+                            if (col + 1 < (mq_u32)MQN_PN)
+                            {
+                                const float2 pv = __ldcg((const float2*)(pz + col));
+                                v0 += pv.x;
+                                v1 += pv.y;
+                            }
+                            else if (col < (mq_u32)MQN_PN)
+                            {
+                                v0 += __ldcg(pz + col);
+                            }
+#else
+                            if (col < (mq_u32)MQN_PN)
+                            {
+                                v0 += __ldcg(pz + col);
+                            }
+                            if (col + 1 < (mq_u32)MQN_PN)
+                            {
+                                v1 += __ldcg(pz + col + 1);
+                            }
+#endif
                         }
                     }
                     acc[i][j][h * 2] = v0;
@@ -640,13 +671,21 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
                 }
 #else
                 const mq_u32 n = blockIdx.y * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2;
-                if (n + 1 < (mq_u32)N)
+                if (n + 1 < (mq_u32)N && ((mq_u64)(yr + n) & 7) == 0)
                 {
                     *(float2*)(yr + n) = make_float2(v0, v1);
                 }
-                else if (n < (mq_u32)N)
+                else
                 {
-                    yr[n] = v0;
+                    // Last odd column, or a row that is not 8-byte aligned (odd Y_STRIDE / output offset).
+                    if (n < (mq_u32)N)
+                    {
+                        yr[n] = v0;
+                    }
+                    if (n + 1 < (mq_u32)N)
+                    {
+                        yr[n + 1] = v1;
+                    }
                 }
 #endif
             }

@@ -25,7 +25,7 @@ public sealed class MmqTests
     {
         foreach (var fmt in s_formats)
         {
-            foreach (var (t, n) in new[] { (65, 96), (200, 100), (300, 520) })
+            foreach (var (t, n) in new[] { (65, 96), (200, 100), (300, 520), (200, 97), (300, 3001) })
             {
                 yield return [fmt, t, n];
             }
@@ -128,6 +128,29 @@ public sealed class MmqTests
         const int K = 2048;
         const int T = 100;
         Run(fmt, T, 96, K, Rnd.ExactInt8((long)T * K, 11), atol: 4e-3, rtol: 1e-3, disabled: s_noHalfOperands);
+    }
+
+    /// <summary>
+    /// Split-K with an odd output width: the partial slices' rows (stride N) and the output rows are not 8-byte aligned on odd
+    /// tokens, and the last column's sum must land in its own column (#182 review: misaligned float2 stores / loads).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public void SplitKOddWidth(string fmt)
+    {
+        const int K = 2048;
+        const int T = 100;
+        Run(fmt, T, 97, K, Rnd.ExactInt8((long)T * K, 13), atol: 4e-3, rtol: 1e-3, disabled: s_noHalfOperands);
+    }
+
+    /// <summary>The 128-token tile with partial row and column tiles at an odd output width (a vocabulary such as 32001).</summary>
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public void LargeGridOddWidth(string fmt)
+    {
+        const int K = 256;
+        const int T = 1000;
+        Run(fmt, T, 3001, K, Rnd.ExactInt8((long)T * K, 17), atol: 2e-3, rtol: 1e-3, disabled: s_noHalfOperands);
     }
 
     /// <summary>With <c>matrix_int8</c> disabled the same batches run on the f16 tensor-core GEMM.</summary>

@@ -294,7 +294,7 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   (`MQN_DUAL`, interleaved rows, the activation product in the store; `SHARPLIGHT_NATIVE_MMQ_DUAL=0`) and a K split for grids under
   half the SMs, reduced in the last block per tile. With the feature the K-quant formats take the int8 GEMMs by default (rows 33-64
   stay on the K-quant decode GEMM); `SHARPLIGHT_NATIVE_MMQ=0` keeps gemm_cm2 (or the generated `mmq.slang` for its formats), `=1`
-  enables it on other devices from 8.0 for measurements. Qwen3-8B Q4_K_M pp512 7016 → 13160 tok/s on the RTX 4090 (1.08x of
+  enables it on other devices from 8.0 for measurements. Qwen3-8B Q4_K_M pp512 6919 → 12419 tok/s on the RTX 4090 (mean of the runs, 1.02x of
   llama.cpp CUDA; [benchmarks.md §147](benchmarks.md)). Prompt passes then carry 8-bit activations, as llama.cpp's do.
 
 - **`gemm_kq_native.cu`** (`native_gemm_kquant`, compute capability 8.0+): K-quant (Q4_K, Q5_K, Q6_K, the GGUF block layout) projections
