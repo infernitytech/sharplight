@@ -7,7 +7,9 @@ namespace Sharplight.Convert;
 /// <summary>
 /// <c>profile --device provider:index [-o file] [--disable-features]</c>: exports what code generation for a device depends on
 /// (a <see cref="DeviceProfile"/>) as JSON, for <c>precompile --profile</c> on machines without that device;
-/// <c>profile --list</c> lists the shipped profiles and <c>profile --show name</c> prints one.
+/// <c>profile --known provider:model [--driver] [--optional-features] [--disable-features]</c> builds the profile of a device model the
+/// provider knows without having it (<see cref="IKnownDeviceCatalog"/>); <c>profile --list</c> lists the shipped profiles and the known
+/// models, <c>profile --show name</c> prints a shipped one.
 /// </summary>
 internal sealed class ProfileCommand
 {
@@ -29,7 +31,22 @@ internal sealed class ProfileCommand
         "Comma-separated device features the profile leaves out, as when the device is opened with --disable-features (e.g. matrix_f16,matrix_bf16).",
         "features");
 
-    private readonly Option<bool> _list = new("--list") { Description = "List the well-known profiles that ship with this tool." };
+    private readonly Option<string?> _known = new("--known")
+    {
+        Description = "Device model to build the profile of without having it, as provider:model (e.g. cuda:rtx-4090; see --list).",
+        HelpName = "provider:model",
+    };
+
+    private readonly Option<string?> _driver = new("--driver")
+    {
+        Description = "With --known: driver version of the target machine in the provider's notation (CUDA: e.g. 13.2; default: the oldest supported).",
+        HelpName = "version",
+    };
+
+    private readonly Option<string[]> _optional = OptionFactory.CommaSeparatedList("--optional-features",
+        "With --known: optional features the target machine has installed (CUDA: library_gemm when cuBLASLt is installed).", "features");
+
+    private readonly Option<bool> _list = new("--list") { Description = "List the well-known profiles that ship with this tool and the known device models of the providers." };
 
     private readonly Option<string?> _show = new("--show")
     {
@@ -51,18 +68,27 @@ internal sealed class ProfileCommand
 
     public Command Build()
     {
-        var command = new Command("profile", "Exports a device profile (what kernel code generation depends on) for offline precompilation, or lists the shipped ones.");
+        var command = new Command("profile", "Exports a device profile (what kernel code generation depends on) for offline precompilation, builds one for a known device model, or lists the shipped profiles and known models.");
         command.Options.Add(_device);
         command.Options.Add(_output);
         command.Options.Add(_disable);
+        command.Options.Add(_known);
+        command.Options.Add(_driver);
+        command.Options.Add(_optional);
         command.Options.Add(_list);
         command.Options.Add(_show);
         command.Validators.Add(result =>
         {
-            int modes = (result.GetValue(_device) is null ? 0 : 1) + (result.GetValue(_list) ? 1 : 0) + (result.GetValue(_show) is null ? 0 : 1);
+            int modes = (result.GetValue(_device) is null ? 0 : 1) + (result.GetValue(_known) is null ? 0 : 1) + (result.GetValue(_list) ? 1 : 0)
+                + (result.GetValue(_show) is null ? 0 : 1);
             if (modes != 1)
             {
-                result.AddError("Give exactly one of --device, --list or --show.");
+                result.AddError("Give exactly one of --device, --known, --list or --show.");
+            }
+
+            if (result.GetValue(_known) is null && (result.GetValue(_driver) is not null || result.GetValue(_optional) is { Length: > 0 }))
+            {
+                result.AddError("--driver and --optional-features need --known.");
             }
         });
         command.SetAction(CommandRunner.Guard((parseResult, _) =>
@@ -82,10 +108,18 @@ internal sealed class ProfileCommand
                 Console.WriteLine($"{name}: {WellKnownProfiles.Get(name)}");
             }
 
+            foreach (var known in _runtime.Providers.KnownDevices())
+            {
+                string optional = known.OptionalFeatures.Count == 0 ? "" : $"; optional: {string.Join(",", known.OptionalFeatures)}";
+                Console.WriteLine($"{known.QualifiedId}: {known.Name} ({known.Description}{optional})");
+            }
+
             return;
         }
 
-        var profile = parseResult.GetValue(_show) is { } shown ? WellKnownProfiles.Get(shown) : Export(parseResult);
+        var profile = parseResult.GetValue(_show) is { } shown ? WellKnownProfiles.Get(shown)
+            : parseResult.GetValue(_known) is { } knownId ? CreateKnown(parseResult, knownId)
+            : Export(parseResult);
         if (parseResult.GetValue(_output) is { } path)
         {
             File.WriteAllText(path, profile.ToJson() + Environment.NewLine);
@@ -95,6 +129,22 @@ internal sealed class ProfileCommand
         {
             Console.WriteLine(profile.ToJson());
         }
+    }
+
+    private DeviceProfile CreateKnown(ParseResult parseResult, string qualifiedId)
+    {
+        var options = new KnownDeviceOptions { Driver = parseResult.GetValue(_driver) };
+        foreach (var feature in parseResult.GetValue(_optional) ?? [])
+        {
+            options.OptionalFeatures.Add(feature);
+        }
+
+        foreach (var feature in parseResult.GetValue(_disable) ?? [])
+        {
+            options.DisabledFeatures.Add(feature);
+        }
+
+        return WellKnownProfiles.CreateKnown(qualifiedId, options, _runtime.Providers);
     }
 
     private DeviceProfile Export(ParseResult parseResult)

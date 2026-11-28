@@ -22,6 +22,9 @@ $C profile --device vulkan:0 -o my-gpu.json
 $C profile --list
 $C precompile qwen3.slm --profile my-gpu.json
 $C precompile qwen3.slm --profile nvidia-no-matrix
+# CUDA: known NVIDIA GPU models need no export (PTX for an RTX 4090 on a machine without one)
+$C precompile qwen3.slm --profile cuda:rtx-4090
+$C profile --known cuda:h100-sxm --driver 13.2 --optional-features library_gemm -o h100.json
 
 # Inspect, remove artifacts, reclaim space
 $C info qwen3.slm --entries
@@ -37,10 +40,10 @@ $C optimize old.slm -o optimized.slm
 | --- | --- |
 | `convert <src> <dst>` | Builds the model and writes it. `--kv-type`, `--ctx` and `--mmproj` shape LLM graphs; `--shape` sets ONNX input shapes; `--no-optimize` skips the graph optimization. The artifact sets of an `.slm` source are kept unless `--drop-artifacts`. |
 | `optimize <slm>` | Runs the device-independent graph optimization over a package's stored graphs and rewrites it, in place or into a new package (`-o`); weights, description, attachments and artifact sets are kept (`--drop-artifacts` drops the sets). A package that already carries the current pipeline id is left unchanged unless `--force`; `--passes` prints per-pass statistics. |
-| `profile --device provider:index` | Prints (or writes with `-o`) the device profile: what kernel code generation depends on. `--disable-features` leaves features out; `--list` / `--show <name>` show the shipped profiles (`rtx-pro-6000-blackwell`, `nvidia-no-matrix`, `radv-raphael`, `llvmpipe`, each exported from a real device). |
+| `profile --device provider:index` | Prints (or writes with `-o`) the device profile: what kernel code generation depends on. `--disable-features` leaves features out; `--list` / `--show <name>` show the shipped profiles (`rtx-pro-6000-blackwell`, `nvidia-no-matrix`, `radv-raphael`, `llvmpipe`, each exported from a real device) and the known device models of the providers. `--known provider:model [--driver version] [--optional-features ...]` builds the profile of a known model without having it (CUDA: every model of `profile --list`, Turing to Blackwell; `--driver` is the target's CUDA version, default 13.0; `library_gemm` when the target has cuBLASLt). |
 | `info <slm>` | Version, sections, graphs, properties, weights, artifact sets; `--weights`, `--entries`, `--nodes <graph>` list details. |
 | `precompile <slm> --device provider:index` | Compiles every graph on the device and appends the artifact sets of `--tier code\|binary\|all`: LLM decode / multimodal / vision graphs, the serving batch decoder (`--slots`, `--kv-tokens`), embed and classify graphs, ONNX graphs (`--bound`). Use the `--ctx`/`--batch`/`--slots`/`--disable-features` the model will run with. Uses a fresh kernel cache unless `--use-kernel-cache`. |
-| `precompile <slm> --profile file\|name` | The same without the device: lowers and compiles the code tier (SPIR-V) for a device profile. No driver is loaded. |
+| `precompile <slm> --profile file\|name\|provider:model` | The same without the device: lowers and compiles the code tier (SPIR-V, PTX) for a device profile, a shipped profile or a known device model (`cuda:rtx-4090`, default target machine). No driver is loaded. |
 | `strip <slm>` | Removes artifact sets, optionally only of `--provider` / `--tier`; `--compact` also reclaims the space. |
 | `compact <slm>` | Rewrites the file without replaced or stripped sets. |
 

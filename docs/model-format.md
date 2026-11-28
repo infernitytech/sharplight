@@ -215,6 +215,19 @@ coopmat shapes, ...; never used for compilation).
   iGPU, RADV Mesa 26.1.6, subgroup 64) and `llvmpipe` (Mesa 26.1.6 / LLVM 22, subgroup 8). Their kernels were verified to load on
   the respective live device with zero Slang compilations.
 
+**Known device models (no export needed).** Where code generation follows from a device's published specification, a provider
+builds the profile of a model that is not present: `IKnownDeviceCatalog` (Sharplight.Core; `KnownDevices`, `CreateKnownProfile(id,
+KnownDeviceOptions)`), reached provider-neutrally through `ExecutionProviderCatalog.KnownDevices()` / `TryCreateKnownProfile(provider,
+id, options, out profile)`. `KnownDeviceOptions` describes the target machine: `Driver` (provider notation; null = the oldest supported),
+`OptionalFeatures` (features that need an optional component there, listed per model in `KnownDevice.OptionalFeatures`) and
+`DisabledFeatures`. The CUDA provider implements it for the NVIDIA models of `CudaKnownGpus` (Turing to Blackwell: name as
+`cuDeviceGetName` reports it, compute capability, SM count, memory): the profile comes from the same code as a live device's
+(`CudaDeviceProperties.FromKnown` → `ToDeviceInfo` → `CudaCodeGenerator.CreateProfile`), so its PTX is what a live device of that model
+and driver asks for (see [cuda.md](cuda.md#two-stage-precompilation)). Vulkan does not: its code depends on what the installed driver
+reports (subgroup sizes, cooperative-matrix shapes), so its profiles are exported from real devices. In `sharplight-convert`:
+`profile --list` lists the known models, `profile --known cuda:rtx-4090 [--driver 13.2] [--optional-features library_gemm]` prints one,
+and `precompile --profile cuda:rtx-4090` compiles for one with the default target machine.
+
 Because the code tier matches on `target` only and entries are content addressed, a package may carry code for several profiles;
 a device uses whichever entries its own lowering asks for (e.g. `nvidia-no-matrix` code serves the RTX PRO 6000 when it runs with
 `--disable-features matrix_f16,matrix_bf16,matrix_int8,matrix_workgroup,bf16`).
@@ -297,8 +310,9 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
   - `convert <src> <dst.slm> [--no-optimize] [--kv-type] [--ctx] [--mmproj] [--shape NAME=DIMS] [--drop-artifacts]`: GGUF,
     Hugging Face directory, ONNX or `.slm` source. Graphs are optimized by `GraphOptimizer` while building (see above). Artifact sets of an `.slm` source are copied (`ModelPackage.ReadArtifactSets`) unless `--drop-artifacts`.
   - `info <slm> [--weights] [--entries] [--nodes <graph>]`.
-  - `profile --device <provider:index> [-o file] [--disable-features]`, `profile --list`, `profile --show <name>`.
-  - `precompile <slm> (--all-devices | --device <provider:index> | --profile <file|name>) [--tier code|binary|all] [--disable-features] [--ctx]
+  - `profile --device <provider:index> [-o file] [--disable-features]`, `profile --known <provider:model> [--driver] [--optional-features]
+    [--disable-features]`, `profile --list` (shipped profiles and known models), `profile --show <name>`.
+  - `precompile <slm> (--all-devices | --device <provider:index> | --profile <file|name|provider:model>) [--tier code|binary|all] [--disable-features] [--ctx]
     [--batch] [--slots] [--kv-tokens] [--bound SYMBOL=VALUE] [--use-kernel-cache]`: graphs are compiled the way their loaders
     compile them, into one shared recording: `LlmModel` (decode, decode_multimodal, vision_encode, and the serving batch decoder
     for `--slots` sequences, default 4 like `sharplight serve`; `--slots 1` skips it), the text embedder (embed) and reranker
@@ -306,7 +320,7 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     bounds (the ONNX batch symbol defaults to 1). Not compiled: `decode_embeddings` (no loader compiles it; multimodal prompts use
     `decode_multimodal`) and the speculative-decoding variant of the batch decoder (its logits-row bound depends on the
     speculator). By default into a fresh temporary artifact store instead of the per-user one. `--all-devices` precompiles for every device of every available
-    provider (as Sharplight Studio does). Sets the package already holds completely are not stored again.
+    provider (as Sharplight Studio does; the tool registers Vulkan, CUDA and the CPU). Sets the package already holds completely are not stored again.
   - `strip <slm> [--provider] [--tier] [--compact]`, `compact <slm>`.
   - `optimize <slm> [-o dst.slm] [--force] [--drop-artifacts] [--passes]` (`PackageOptimizer` in Sharplight.Core): runs the
     graph optimization phase over the stored definition of an existing package — for packages converted by an older pipeline or
