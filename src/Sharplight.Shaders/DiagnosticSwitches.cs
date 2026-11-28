@@ -929,6 +929,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool? NativeAttentionHeadGroups { get; } = Read("SHARPLIGHT_ATTN_HG") switch { "1" => true, "0" => false, _ => null };
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_TAIL=0</c>: single-sequence prompt passes of the hand-written prefill attention keep the plain grid instead of
+    /// splitting the key ranges of the last wave's query tiles (<c>FN_TAIL</c>).
+    /// </summary>
+    public static bool NativeAttentionTail { get; } = IsNotZero("SHARPLIGHT_ATTN_TAIL");
+
     /// <summary><c>SHARPLIGHT_NORM_THREADS=n</c>: threads per workgroup of the fused row norms (experiments), or null for the default.</summary>
     public static int? RowNormThreads { get; } = Read("SHARPLIGHT_NORM_THREADS") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
 

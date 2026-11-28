@@ -2,6 +2,7 @@
 // Checks against a naive f32 reference kernel (NOREF=1: timing only) and times the kernel (minimum of REPS launches, L2 flushed before each).
 // nvcc -O3 -arch=sm_120 -std=c++17 -DHQ=64 -DHKV=8 -DD=64 -DDV=64 -DTQ=2048 -DNPAST=0 -DWINDOW=0 -DHAS_SINKS=1 \
 //   -DKFILE='"../../src/Sharplight.Shaders/Kernels/attn_prefill_native.cu"' bench_attn.cu -o b && ./b
+// Tail split of the hand-written kernel: add -DFN_TAIL=1 -DFN_SLOTS=<SM count> (one block per SM at head size 128).
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -101,6 +102,20 @@ int main()
     int shared = FN_STAGES * FN_STAGE * 2 + (FN_DS == 2 ? FN_XCH * 4 : 0);
     CK(cudaFuncSetAttribute(attn_prefill_native, cudaFuncAttributeMaxDynamicSharedMemorySize, shared));
     dim3 grid(HQ, (T + FN_BR - 1) / FN_BR, 1);
+#if FN_TAIL
+    // Tail split (FN_TAIL=1 -DFN_SLOTS=<SMs>): ceil(tiles / 2) extra grid rows, partial slots for up to twice that many pieces per head.
+    {
+        unsigned cap = (grid.y + 1) / 2;
+        grid.y += cap;
+        float* part;
+        unsigned* arrivals;
+        CK(cudaMalloc(&part, (size_t)2 * cap * HQ * FN_TAIL_SLOT * 4));
+        CK(cudaMalloc(&arrivals, (size_t)cap * HQ * 4));
+        CK(cudaMemset(arrivals, 0, (size_t)cap * HQ * 4));
+        p.part = part;
+        p.arrivals = arrivals;
+    }
+#endif
     attn_prefill_native<<<grid, FN_THREADS, shared>>>(p);
     CK(cudaGetLastError());
     // NOREF=1: timing only (the reference takes minutes at long contexts).
@@ -151,7 +166,7 @@ int main()
         pairs += end - beg;
     }
     double flops = pairs * HQ * 2.0 * (D + DV);
-    printf("HQ %d HKV %d D %d T %u nPast %u window %d warps %d mr %d stages %d: max err %.3g mean %.3g | %.3f ms %.1f TFLOPS\n", HQ, HKV, D, T, nPast, WINDOW,
-           FN_WARPS, FN_MR, FN_STAGES, maxErr, sumErr / a.size(), best, flops / best / 1e9);
+    printf("HQ %d HKV %d D %d T %u nPast %u window %d warps %d mr %d stages %d tail %d: max err %.3g mean %.3g | %.3f ms %.1f TFLOPS\n", HQ, HKV, D, T, nPast, WINDOW,
+           FN_WARPS, FN_MR, FN_STAGES, FN_TAIL, maxErr, sumErr / a.size(), best, flops / best / 1e9);
     return 0;
 }

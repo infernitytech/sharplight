@@ -271,11 +271,21 @@ public sealed partial class GraphLowerer
         int keySplits = (flash || simtFlash) && slices == 1 && !wide ? FlashKeySplits(plan, maxRows) : 1;
         var part = decode is not null ? DecodeScratch(plan, decode, maxRows) : split ? SplitScratch(plan, splits)
             : keySplits > 1 ? AttentionScratch(keySplits * maxRows * plan.HQ * (plan.DV + 2) * 4) : o;
+        // The tail split of the hand-written prefill kernel shares the scratch (one buffer, grown to the largest use) and the counters.
+        bool nativeHeadGroups = DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null;
+        long tailTiles = flash && slices == 1 && keySplits == 1 && NativeFlashAttention(plan) ? NativeTailTiles(plan, nativeHeadGroups) : 0;
+        if (tailTiles > 0)
+        {
+            bool scratch = decode is not null || split || keySplits > 1;
+            part = AttentionScratch(Math.Max(scratch ? part.Shape[0] * 4 : 0, NativeTailScratchBytes(plan, tailTiles)));
+        }
+
         // Split-K decoding merges the partials in the last workgroup of each row instead of a combine launch, where that
         // workgroup's share (its heads one after another) stays small; see FusedDecodeCombineMaxWidth.
         var arrivals = decode is not null && decode.Kernel == "decode" && keySplits == 1 && !plan.Cross && DiagnosticSwitches.AttentionDecodeFusedCombine && _opt.CrossWorkgroupFences
                        && long.Parse(decode.Macros["HPW"], CultureInfo.InvariantCulture) * plan.DV <= (DiagnosticSwitches.AttentionDecodeFusedWidth ?? FusedDecodeCombineMaxWidth)
-            ? DecodeArrivals(Math.Min(maxRows, decode.MaxRows) * decode.Groups) : null;
+            ? DecodeArrivals(Math.Max(Math.Min(maxRows, decode.MaxRows) * decode.Groups, tailTiles > 0 ? NativeTailCounters(plan, tailTiles) : 0)) : null;
+        var tailArrivals = tailTiles > 0 ? arrivals ?? DecodeArrivals(NativeTailCounters(plan, tailTiles)) : null;
         var splitMacros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = splits.ToString(CultureInfo.InvariantCulture) };
 
         // Steps of many sequences beyond the decode kernel's rows that are not long runs only (decode rows next to prompt
@@ -313,9 +323,14 @@ public sealed partial class GraphLowerer
             if (slice == 0 && flash)
             {
                 bool native = keySplits == 1 && NativeFlashAttention(plan);
+                if (native && tailTiles > 0)
+                {
+                    variants.Add(NativeTailVariant(plan, FlashWhen(plan), tailTiles));
+                }
+
                 if (native)
                 {
-                    variants.Add(NativeFlashVariant(plan, FlashWhen(plan), headBlocks: DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null));
+                    variants.Add(NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups));
                 }
 
                 if (!wide || !native)
@@ -339,7 +354,7 @@ public sealed partial class GraphLowerer
                     b => new Grid((uint)plan.HQ, (uint)Math.Min(sliceRows, Rows(b, q) - firstRow))));
             }
 
-            EmitAttentionLaunch(plan, variants, part, firstRow, split || decode is not null || keySplits > 1, slice == 0 ? arrivals : null);
+            EmitAttentionLaunch(plan, variants, part, firstRow, split || decode is not null || keySplits > 1 || tailTiles > 0, slice == 0 ? tailArrivals ?? arrivals : null);
         }
 
         if (keySplits > 1)

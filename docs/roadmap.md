@@ -169,6 +169,12 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   pp512 / 2048 / 8192 1.01 / 0.97 / 0.91x (prefill attention, ~210 TFLOPS, is the long-prompt gap), decode within the run spread; one
   multi-output matvec for q / k / v at one row, bit-identical (72 fewer launches per Qwen3-8B step; -1.4 to -9 % where launches run in
   order, unchanged under CUDA's concurrent lanes); the serving text check no longer flags Markdown. Next: §116.4.
+  Round 50 (§141, #59, RTX PRO 4500): `attn_prefill_native` is level with vLLM 0.34's FLASH_ATTN (FA2) per 2,048-row pass (6,144 keys
+  before: 1.634 against 1.626 ms) and Qwen3-8B-FP8 pp8192 is 1.02x of vLLM there; what costs is the last wave of short grids (512
+  blocks: 6.2 waves on 82 SMs, 2.7 on the PRO 6000's 188). A tail split gives the last wave's query tiles 2-4 key ranges (device-side
+  plan from n_past, fixed-order merge): prefill attention -3.4 % at pp8192, -4 to -8 % per pass at 6-14K keys, pp32768 +2.1 % (1.05x of
+  vLLM). Measured and not kept: software-pipelined S = Q · Kᵀ (ptxas hoists the MMAs anyway), FN_MR = 2 at head size 128 (spills),
+  8,192-row passes (+1 %). Next: §141.5 (PRO 6000 re-measure, MMA issue-bound core).
 - **Feed round 1 (§74)**: the verified feed's GGUF K-quant models fully on the GPU against llama.cpp b11177, CUDA and Vulkan (Gemma 4
   31B, Qwen3.8 27B, Qwen3-8B, all Q4_K_M). The largest gap was attention at head sizes above 128: Gemma 4's 512-wide global layers ran
   the per-(head, query) kernel (Gemma prefill 0.32-0.79x of llama.cpp, 36 % of pp2048), and the 256-wide layers of both large models
