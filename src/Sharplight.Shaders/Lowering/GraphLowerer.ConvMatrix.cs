@@ -75,18 +75,20 @@ public sealed partial class GraphLowerer
         }
 
         bool bf16 = _opt.Has(DeviceFeatures.MatrixBF16) && _opt.Has(DeviceFeatures.BFloat16);
-        // 8x8 fragments (Metal) serve the single-product form only (CONV_FRAG8, PARTS 1, reduced precision).
+        // 8x8 fragments (Metal, CONV_FRAG8) serve the single-product form (PARTS 1, reduced precision) and the split f16 form (PARTS 4,
+        // SIMT accumulators; on 64-pixel tiles, as its two staged tile pairs and the epilogue staging of 128-pixel tiles exceed
+        // Metal's 32 KiB of threadgroup memory).
         bool f16 = (_opt.Has(DeviceFeatures.MatrixF16) || SmallFragments) && _opt.Has(DeviceFeatures.Float16);
         // Reduced precision: 128-pixel tiles, or 64 when the 128-pixel grid would not fill the device (small maps at batch 1).
         // Those convs are bound by staging the im2col tile, not by the products, so fewer, wider tiles are slower even with a
         // sixth of the products of the strict form.
         long reducedColumns = (columns * Math.Max(1, batchBound) + 127) / 128 * ((OG + 127) / 128) * groups < TargetWorkgroups ? 64 : 128;
-        bool splitHalf = splitWeights && f16 && !SmallFragments && weightFormat == 0 && _opt.Compile.SplitHalfMatMul && DiagnosticSwitches.ConvSplitHalf;
+        bool splitHalf = splitWeights && f16 && weightFormat == 0 && _opt.Compile.SplitHalfMatMul && DiagnosticSwitches.ConvSplitHalf;
         // Reduced precision with bf16 activations (ActivationPrecision.BFloat16) takes the two-part bf16 form, else the strict ones.
         bool halfProducts = f16 && HalfActivations;
         ConvMatrixForm? form = _opt.Compile.AllowReducedPrecision && (halfProducts || bf16)
             ? halfProducts ? new ConvMatrixForm(1, reducedColumns) : new ConvMatrixForm(2, reducedColumns)
-            : splitHalf ? new ConvMatrixForm(4, reducedColumns) : bf16 ? new ConvMatrixForm(3, 64) : null;
+            : splitHalf ? new ConvMatrixForm(4, SmallFragments ? 64 : reducedColumns) : bf16 ? new ConvMatrixForm(3, 64) : null;
         return form is { } f && columns * Math.Max(1, batchBound) >= ConvMatrixMinColumns && ConvMatrixSharedBytes(1, f) <= _opt.MaxSharedMemory ? f : null;
     }
 
@@ -128,7 +130,7 @@ public sealed partial class GraphLowerer
         // once per item and step.
         long taps = w.Shape[2] * w.Shape[3];
         bool tapMajor = !DiagnosticSwitches.ConvNoTapMajor;
-        var splitWeights = !HalfActivations && w.Type == DataType.F32 && _opt.Has(DeviceFeatures.MatrixF16)
+        var splitWeights = !HalfActivations && w.Type == DataType.F32 && (_opt.Has(DeviceFeatures.MatrixF16) || SmallFragments)
             ? SplitWeights(n.Inputs[1], w, tapMajor ? taps : 1) : null;
         if (ChooseConvMatrixForm(K, OG, HW, format, bound, G, splitWeights is not null) is not { } form)
         {

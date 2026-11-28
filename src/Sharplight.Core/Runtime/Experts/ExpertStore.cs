@@ -32,9 +32,13 @@ public sealed unsafe class ExpertStore : IDisposable
     /// <summary>Experts the read-speed probe reads at most.</summary>
     private const int ProbeExperts = 16;
 
+    /// <summary>Single reads, one at a time, the tuning probe times.</summary>
+    private const int ProbeSingleReads = 8;
+
     private readonly Lock _lock = new();
     private readonly IExpertReader _reader;
     private readonly bool _ownsReader;
+    private readonly bool _tunesReader;
     private readonly Action<string>? _log;
     private readonly StreamWriter? _trace = OpenTrace();
     private readonly Dictionary<(string Path, long Offset), DiskExpertTensor> _tensors = [];
@@ -71,11 +75,23 @@ public sealed unsafe class ExpertStore : IDisposable
     /// <param name="reader">The reader, or null for <see cref="ExpertReaders.CreateDefault"/> (then owned by the store).</param>
     /// <param name="log">Receives the decision and the speed estimate, or null.</param>
     public ExpertStore(long? cacheBytes = null, IExpertReader? reader = null, Action<string>? log = null)
+        : this(cacheBytes, reader ?? ExpertReaders.CreateDefault(log), reader is null, reader is null, log)
+    {
+    }
+
+    /// <summary>Creates a store that may tune a reader it does not own (tests).</summary>
+    /// <param name="cacheBytes">As in the public constructor.</param>
+    /// <param name="reader">The reader.</param>
+    /// <param name="ownsReader">Whether the store disposes the reader.</param>
+    /// <param name="tunesReader">Whether the probe widens the reader and picks the prediction's ranks (<see cref="ExpertReadTuning"/>).</param>
+    /// <param name="log">As in the public constructor.</param>
+    internal ExpertStore(long? cacheBytes, IExpertReader reader, bool ownsReader, bool tunesReader, Action<string>? log)
     {
         RequestedCacheBytes = cacheBytes;
         _log = log;
-        _ownsReader = reader is null;
-        _reader = reader ?? ExpertReaders.CreateDefault(log);
+        _ownsReader = ownsReader;
+        _tunesReader = tunesReader;
+        _reader = reader;
     }
 
     /// <summary>
@@ -125,6 +141,18 @@ public sealed unsafe class ExpertStore : IDisposable
 
     /// <summary>Read throughput the store measured when it laid out its cache, in bytes per second, or null before that.</summary>
     public double? MeasuredReadBytesPerSecond { get; private set; }
+
+    /// <summary>
+    /// Time of one read alone (latency included) that the probe measured when it laid out the cache, or null before that or when the store does not
+    /// tune its reader (<see cref="ExpertReadTuning"/>).
+    /// </summary>
+    public double? MeasuredReadSeconds { get; private set; }
+
+    /// <summary>
+    /// Whether the probe found a drive whose reads wait on a latency with bandwidth to spare, so that the prediction reads every rank of a row
+    /// ahead (unless <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> / <c>_MASS</c> say otherwise; <see cref="ExpertReadTuning"/>).
+    /// </summary>
+    public bool PredictsAllRanks { get; private set; }
 
     /// <summary>The counters since creation or <see cref="ResetStatistics"/>.</summary>
     public ExpertCacheStatistics Statistics
@@ -866,14 +894,97 @@ public sealed unsafe class ExpertStore : IDisposable
     private static int MinSlots(IEnumerable<DiskExpertTensor> tensors)
         => Math.Max(MinPoolSlots, 2 * 4 * SmallPassRows * tensors.Max(t => t.SlotsPerRow));
 
-    /// <summary>Reads a few experts to measure the disk and logs what decode speed to expect. Holds the lock.</summary>
+    /// <summary>
+    /// Reads a few experts to measure the disk and logs what decode speed to expect. A store that owns its reader also tunes it
+    /// (<see cref="ExpertReadTuning"/>): it times single reads, widens the reader while the throughput grows with its depth and decides whether
+    /// the prediction reads every rank. Holds the lock.
+    /// </summary>
     private void ProbeAndEstimate(List<DiskExpertTensor> tensors)
     {
         var random = new Random(1);
+        bool tune = _tunesReader && ExpertReadTuning.IsEnabled;
+        double readSeconds = 0;
+        double readBytes = 0;
+        if (tune)
+        {
+            // One read at a time: the drive's time per read, latency included. The fastest sample: other jobs' reads slow some of them, and
+            // a drive that is only busy at load must not turn the prediction to every rank (section 156).
+            var single = new List<double>();
+            long singleBytes = 0;
+            for (int i = 0; i < ProbeSingleReads; i++)
+            {
+                if (ProbeReads(tensors, random, 1) is not { } r)
+                {
+                    break;
+                }
+
+                single.Add(r.Seconds);
+                singleBytes += r.Bytes;
+            }
+
+            if (single.Count > 0)
+            {
+                readSeconds = single.Min();
+                readBytes = singleBytes / (double)single.Count;
+            }
+        }
+
+        int depth = Math.Max(1, _reader.Depth);
+        var probe = ProbeReads(tensors, random, tune ? Math.Max(ProbeExperts, 2 * depth) : ProbeExperts);
+        _bytesRead = 0;
+        if (probe is not { } measured)
+        {
+            return;
+        }
+
+        double bandwidth = measured.Bytes / measured.Seconds;
+        string tuned = "";
+        if (tune && readSeconds > 0)
+        {
+            int startDepth = depth;
+            double previous = 0;
+            if (ExpertReadTuning.ChoosesDepth)
+            {
+                while (ExpertReadTuning.ShouldWiden(depth, bandwidth, previous, readSeconds, readBytes) && _reader.TryWiden(2 * depth)
+                    && ProbeReads(tensors, random, 4 * depth) is { } wider)
+                {
+                    previous = bandwidth;
+                    depth = Math.Max(2 * depth, _reader.Depth);
+                    bandwidth = Math.Max(bandwidth, wider.Bytes / wider.Seconds);
+                }
+
+                _bytesRead = 0;
+            }
+
+            double inFlight = ExpertReadTuning.ReadsInFlight(readSeconds, readBytes, bandwidth);
+            PredictsAllRanks = ExpertReadTuning.ChoosesRanks && ExpertReadTuning.ShouldReadAllRanks(readSeconds, readBytes, bandwidth);
+            MeasuredReadSeconds = readSeconds;
+            tuned = $" A read alone takes {readSeconds * 1e3:F2} ms ({readBytes / 1e6:F2} MB): {inFlight:F1} reads in flight keep the drive busy; "
+                + (depth > startDepth ? $"reading {_reader.Depth} at a time (was {startDepth})" : $"reading {_reader.Depth} at a time")
+                + (PredictsAllRanks ? ", the prediction reads every rank ahead." : ".");
+        }
+
+        MeasuredReadBytesPerSecond = bandwidth;
+        long diskBytes = tensors.Sum(t => t.StoredExpertBytes * t.Experts);
+        long perToken = tensors.Sum(t => t.StoredExpertBytes * t.SlotsPerRow);
+        long cacheBytes = _pools.Sum(p => p.Bytes);
+        var estimate = EstimateDecode(perToken, diskBytes, cacheBytes, bandwidth);
+        _log?.Invoke($"Experts on disk: {tensors.Count} weights in {_groups.Count} layers ({Gib(diskBytes)}) read with {_reader.Name}; "
+            + $"{bandwidth / 1e9:F1} GB/s measured; a decode step reads up to {perToken / 1e9:F2} GB: about {estimate.ColdTokensPerSecond:F2} tok/s from a cold cache, "
+            + (double.IsFinite(estimate.WarmTokensPerSecond) ? $"~{estimate.WarmTokensPerSecond:F2} tok/s once the {cacheBytes / (double)(1L << 30):F1} GiB cache holds its share (reads only; compute adds to it)." : "all of it cached once warm.")
+            + tuned);
+    }
+
+    /// <summary>
+    /// Reads up to <paramref name="count"/> random uncached experts into free slots at once (they stay cached) and times them; null when nothing
+    /// could be read or a read failed. Holds the lock.
+    /// </summary>
+    private (long Bytes, double Seconds)? ProbeReads(List<DiskExpertTensor> tensors, Random random, int count)
+    {
         long bytes = 0;
         long started = Stopwatch.GetTimestamp();
-        var batches = new List<(DiskExpertTensor Tensor, int Expert, int Slot, ExpertReadBatch Batch)>();
-        for (int i = 0; i < ProbeExperts && tensors.Count > 0; i++)
+        var batches = new List<(DiskExpertTensor Tensor, int Slot, ExpertReadBatch Batch)>();
+        for (int i = 0; i < count && tensors.Count > 0; i++)
         {
             var tensor = tensors[random.Next(tensors.Count)];
             int e = random.Next(tensor.Experts);
@@ -891,12 +1002,12 @@ public sealed unsafe class ExpertStore : IDisposable
             tensor.Pool[slot] = new ExpertSlotPool.Slot { Tensor = tensor, Expert = e, LastUse = ++_clock };
             tensor.SlotOf[e] = slot;
             var batch = SubmitLocked(tensor, [(e, slot)]);
-            batches.Add((tensor, e, slot, batch));
+            batches.Add((tensor, slot, batch));
             bytes += tensor.ReadRange(e).ReadBytes;
         }
 
         bool failed = false;
-        foreach (var (tensor, _, slot, batch) in batches)
+        foreach (var (tensor, slot, batch) in batches)
         {
             try
             {
@@ -912,20 +1023,7 @@ public sealed unsafe class ExpertStore : IDisposable
         }
 
         double seconds = Stopwatch.GetElapsedTime(started).TotalSeconds;
-        _bytesRead = 0;
-        if (failed || bytes == 0 || seconds <= 0)
-        {
-            return;
-        }
-
-        MeasuredReadBytesPerSecond = bytes / seconds;
-        long diskBytes = tensors.Sum(t => t.StoredExpertBytes * t.Experts);
-        long perToken = tensors.Sum(t => t.StoredExpertBytes * t.SlotsPerRow);
-        long cacheBytes = _pools.Sum(p => p.Bytes);
-        var estimate = EstimateDecode(perToken, diskBytes, cacheBytes, MeasuredReadBytesPerSecond.Value);
-        _log?.Invoke($"Experts on disk: {tensors.Count} weights in {_groups.Count} layers ({Gib(diskBytes)}) read with {_reader.Name}; "
-            + $"{bytes / seconds / 1e9:F1} GB/s measured; a decode step reads up to {perToken / 1e9:F2} GB: about {estimate.ColdTokensPerSecond:F2} tok/s from a cold cache, "
-            + (double.IsFinite(estimate.WarmTokensPerSecond) ? $"~{estimate.WarmTokensPerSecond:F2} tok/s once the {cacheBytes / (double)(1L << 30):F1} GiB cache holds its share (reads only; compute adds to it)." : "all of it cached once warm."));
+        return failed || bytes == 0 || seconds <= 0 ? null : (bytes, seconds);
     }
 
     /// <summary>
