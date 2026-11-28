@@ -110,6 +110,51 @@ public class KimiVisionTests
         Assert.Contains("MEN WALK ON MOON", text);
     }
 
+    /// <summary>
+    /// The real towers of Kimi K2.5 (bartowski/moonshotai_Kimi-K2.5-GGUF <c>mmproj-moonshotai_Kimi-K2.5-f16.gguf</c>), K2.6 (unsloth/Kimi-K2.6-GGUF
+    /// <c>mmproj-F16.gguf</c>, saved as <c>mmproj-Kimi-K2.6-F16.gguf</c>) and K3.1 (<c>mmproj-Kimi-K3.1-Pro-f16.gguf</c>: llama.cpp HEAD 15fcfc735's
+    /// <c>convert_hf_to_gguf.py --mmproj</c> on moonshotai/Kimi-K3.1-Pro's vision_tower / mm_projector tensors alone) in
+    /// <c>~/models/gguf/{Kimi-K2.5,Kimi-K2.6,Kimi-K3.1-Pro}</c> (issue #169), on llama.cpp's test image resized to 896×896 (the 64×64 position grid
+    /// itself, 1024 tokens) and 640×480 (resampled grid, padded to 644×504, 414 tokens). The text model is a one-layer deepseek2 stub of the releases'
+    /// width 7168 (<c>mk_kimi_stub_text_gguf.py</c>: <c>Kimi-K2.5/kimi-k25-stub-text-f32.gguf</c>; no layer of it runs). K2.5 / K2.6 against
+    /// transformers' native kimi_k25 in float32 on the mmproj's own weights (<c>kimi_k25_gguf_vision_reference.py</c>: <c>hf-moon-{size}.bin</c>), K3.1
+    /// (no public modeling code) against the same transformers modules with K3.1's changes (<c>kimi_k31_gguf_vision_reference.py</c>:
+    /// <c>torch-moon-{size}.bin</c>), and all three against libmtmd (<c>mtmd_image_embeddings.c</c>: <c>reference-moon-{size}.bin</c>).
+    /// </summary>
+    [Theory]
+    [InlineData("Kimi-K2.5", "mmproj-moonshotai_Kimi-K2.5-f16.gguf", "896x896", false)]
+    [InlineData("Kimi-K2.5", "mmproj-moonshotai_Kimi-K2.5-f16.gguf", "640x480", false)]
+    [InlineData("Kimi-K2.5", "mmproj-moonshotai_Kimi-K2.5-f16.gguf", "640x480", true)]
+    [InlineData("Kimi-K2.6", "mmproj-Kimi-K2.6-F16.gguf", "896x896", false)]
+    [InlineData("Kimi-K2.6", "mmproj-Kimi-K2.6-F16.gguf", "640x480", false)]
+    [InlineData("Kimi-K3.1-Pro", "mmproj-Kimi-K3.1-Pro-f16.gguf", "896x896", false)]
+    [InlineData("Kimi-K3.1-Pro", "mmproj-Kimi-K3.1-Pro-f16.gguf", "640x480", false)]
+    [InlineData("Kimi-K3.1-Pro", "mmproj-Kimi-K3.1-Pro-f16.gguf", "640x480", true)]
+    public void Kimi_real_tower_matches_references(string name, string file, string size, bool gpu)
+    {
+        string dir = Path.Combine(Models, "gguf", name);
+        string stub = Path.Combine(Models, "gguf/Kimi-K2.5/kimi-k25-stub-text-f32.gguf");
+        string mmproj = Path.Combine(dir, file);
+        string png = Path.Combine(dir, $"moon-{size}.png");
+        bool k31 = name.StartsWith("Kimi-K3", StringComparison.Ordinal);
+        string reference = Path.Combine(dir, $"{(k31 ? "torch" : "hf")}-moon-{size}.bin");
+        string llamaCpp = Path.Combine(dir, $"reference-moon-{size}.bin");
+        Assert.SkipUnless(File.Exists(stub) && File.Exists(mmproj) && File.Exists(png) && File.Exists(reference) && File.Exists(llamaCpp),
+            $"{name} mmproj, the stub text GGUF or the references not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no Vulkan device");
+        using var model = LlmModel.Load(TestHost.Loader, stub, new LlmLoadOptions
+        {
+            Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+        });
+        // 1.4-1.9e-5 relative rms on the CPU and on llvmpipe; the NVIDIA GPUs' reduced-precision accumulation over the 27 layers is looser.
+        CheckPng(model, png, reference, gpu ? 5e-3 : 1e-4, k31 ? "torch" : "transformers", gpu);
+        // libmtmd's own error: its CPU GELU is an f16 table lookup (GGML_GELU_FP16) and its f16 weights multiply f16-rounded activations. It is
+        // 3-5e-3 from transformers on K2.5 / K2.6 (the engine the same); on K3.1 a few tokens that grow into outliers from layer 19 on amplify it
+        // to 7e-3 (640×480) and 1.4e-2 (896×896), also with an f32 mmproj and without flash attention.
+        CheckPng(model, png, llamaCpp, k31 ? 2.5e-2 : 1e-2, "llama.cpp", gpu);
+    }
+
     private static LlmModel Load(string projector, int maxTokens, bool gpu, string reference)
     {
         string gguf = Path.Combine(Models, "gguf/tiny-random-kimi-k25-vl-f32.gguf");
