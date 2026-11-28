@@ -11,8 +11,12 @@ namespace Sharplight.Architectures;
 /// <param name="RopeMagnitude">Factor on the rotated query/key parts (yarn cos/sin magnitude; 1 for most checkpoints).</param>
 /// <param name="Eps">Epsilon of the RMS norms of the compressed query and latent.</param>
 /// <param name="Window">Sliding window: a query attends only its last <paramref name="Window"/> positions (0 = every visible position).</param>
+/// <param name="NormGateScale">Factor of the gated norms (<see cref="GatedRmsNorm"/>) of the compressed query and latent.</param>
+/// <param name="QueryLatentScale">Factor on the normalized compressed query (GigaChat4's alpha_q; also what the indexer reads).</param>
+/// <param name="LatentScale">Factor on the normalized latent before it is cached (GigaChat4's alpha_kv).</param>
 internal sealed record LatentAttentionParameters(
-    int Heads, int QueryRank, int LatentRank, int NopeDims, int RopeDims, int ValueDims, float Scale, float RopeMagnitude, float Eps, int Window = 0)
+    int Heads, int QueryRank, int LatentRank, int NopeDims, int RopeDims, int ValueDims, float Scale, float RopeMagnitude, float Eps, int Window = 0,
+    float NormGateScale = 1f, float QueryLatentScale = 1f, float LatentScale = 1f)
 {
     /// <summary>Width of one cache row: the latent followed by the shared rotary key.</summary>
     public int CacheRowDims => LatentRank + RopeDims;

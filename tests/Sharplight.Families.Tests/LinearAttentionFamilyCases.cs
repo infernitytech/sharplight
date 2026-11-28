@@ -4,7 +4,8 @@ namespace Sharplight.Families.Tests;
 
 /// <summary>
 /// Linear-attention hybrids: Kimi-Linear and Ling 3 (delta attention with a decay per key channel next to latent attention, on the latent decoder) and
-/// MiniMax-01 (lightning attention, a decay-only linear attention with fixed per-head slopes, next to softmax attention). The tiny float32
+/// MiniMax-01 (lightning attention, a decay-only linear attention with fixed per-head slopes, next to softmax attention) and GigaChat4 (Gated
+/// DeltaNet next to latent attention). The tiny float32
 /// checkpoints come from <c>tools/mk_tiny_decoders.py</c> (transformers 5.20); references are greedy ids and prompt logits from transformers
 /// (<c>tools/hf_greedy_reference.py --logits</c>). Every case skips when its files are missing.
 /// </summary>
@@ -15,6 +16,9 @@ internal static class LinearAttentionFamilyCases
     private static readonly int[] KimiLinearIds = [557, 11, 454, 503, 751, 672, 454, 385, 944, 952, 13, 911, 677, 155, 45, 827, 460, 405, 842, 897, 370, 530, 232, 708];
     private static readonly int[] BailingHybridIds = [993, 61, 888, 389, 1011, 903, 269, 297, 320, 898, 247, 417, 258, 60, 97, 170, 348, 847, 381, 89, 437, 49, 180, 880];
     private static readonly int[] MiniMaxIds = [830, 765, 140, 69, 325, 1019, 707, 784, 359, 498, 815, 198, 45, 784, 770, 149, 450, 325, 607, 1006, 476, 253, 815, 435];
+    // GigaChat4: the 22nd token is a 0.004 near-tie (logits soft-capped at 30), so 21 are compared.
+    private static readonly int[] GigaChat4Ids = [71425, 83482, 37717, 57473, 17732, 111357, 97175, 58642, 120975, 75964, 18211, 6072, 99467, 88960, 61290, 22948,
+        42424, 40094, 107922, 1404, 96708];
     private static readonly int[] MiniMaxLlamaCppIds = [923, 717, 383, 934, 416, 119, 26, 785, 782, 17, 799, 314, 598, 434, 979, 934, 103, 466, 812, 71, 825, 860, 226, 383];
 
     /// <summary>The cases, appended to the case list of <see cref="FamilyGenerationTests"/>.</summary>
@@ -33,5 +37,10 @@ internal static class LinearAttentionFamilyCases
         // MiniMax-01 in the form llama.cpp supports (one residual scale, beta factors 1, the layer pattern written as attention.recurrent_layers).
         new("tiny-random-minimax-llamacpp HF (minimax, transformers)", "hf/tiny-random-minimax-llamacpp", Prompt, "ids", MiniMaxLlamaCppIds, ""),
         new("tiny-random-minimax-llamacpp f32 GGUF (minimax-01, llama.cpp)", "gguf/tiny-random-minimax-llamacpp.gguf", Prompt, "ids", MiniMaxLlamaCppIds, ""),
+        // GigaChat4 (remote code, tools/mk_tiny_remote_code.py gigachat4): Gated DeltaNet layers (grouped value heads, sigmoid-gated norm × 2) and
+        // latent attention with an output gate, alpha-scaled query latent / latent and a top-4 DSA indexer; gated norms, sandwich norms, clamped SwiGLU,
+        // soft-capped logits. The GGUF is the same checkpoint in ai-sage's gigachat4 layout (tools/mk_tiny_gigachat4_gguf.py).
+        new("tiny-random-gigachat4 HF (gigachat4, remote code)", "hf/tiny-random-gigachat4", Prompt, "ids", GigaChat4Ids, ""),
+        new("tiny-random-gigachat4 f32 GGUF (gigachat4, ai-sage layout)", "gguf/tiny-random-gigachat4-f32.gguf", Prompt, "ids", GigaChat4Ids, ""),
     ];
 }

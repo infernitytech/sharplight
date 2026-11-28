@@ -16,7 +16,8 @@ namespace Sharplight.Import.Gguf;
 /// variant of the hyper-connections (see the Xing40 part), <c>kimi-k3</c> / <c>kimi-k31</c> attention residuals, situ and latent MoE on
 /// Kimi-Linear (see the KimiK3 part), <c>hy_v4_flash</c> (Hy4-flash: hyper-connections, sliding and pooled-indexer layers, sandwich norms,
 /// latent MoE and Engram; see the HyV4Flash part), <c>raon1</c> (Raon-1 mini: RDA, NoPE gated latent attention and Raon_mHC, see the Raon1
-/// part) and <c>raon1nano</c> (Raon-1 nano, KRAFTON's llama.cpp fork: fused tensors, per-layer embeddings and an MTP block, see the Raon1 part).
+/// part), <c>raon1nano</c> (Raon-1 nano, KRAFTON's llama.cpp fork: fused tensors, per-layer embeddings and an MTP block, see the Raon1 part)
+/// and <c>gigachat4</c> (GigaChat4, ai-sage's converter: Gated DeltaNet layers and gated norms, see the GigaChat4 part).
 /// </summary>
 internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMapping, IGgufSplitMapping
 {
@@ -29,7 +30,7 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
     private const int GatingSigmoid = 2;
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> GgufArchitectures { get; } = ["deepseek2", "minicpm3", "mistral4", "plm", "kimi-linear", "bailingmoe3", "deepseek32", "glm-dsa", "glm5-next", "mistral-large4", "dots3note", "xing4_0", "kimi-k3", "kimi-k31", "hy_v4_flash", "raon1", "raon1nano"];
+    public IReadOnlyList<string> GgufArchitectures { get; } = ["deepseek2", "minicpm3", "mistral4", "plm", "kimi-linear", "bailingmoe3", "deepseek32", "glm-dsa", "glm5-next", "mistral-large4", "dots3note", "xing4_0", "kimi-k3", "kimi-k31", "hy_v4_flash", "raon1", "raon1nano", "gigachat4"];
 
     /// <inheritdoc/>
     public string Architecture => "latent_decoder";
@@ -131,6 +132,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
         if (IsHyV4Flash(g))
         {
             AddHyV4FlashHyperParameters(md, a, g);
+        }
+
+        if (IsGigaChat4(g))
+        {
+            AddGigaChat4HyperParameters(md, a, g);
         }
 
         // Mistral 4 / Mistral Large 3: Llama-4-style query temperature beyond the original context.
@@ -240,6 +246,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
     /// <inheritdoc/>
     public string? MapWeightName(string name, GgufMetadataView g)
     {
+        if (IsGigaChat4(g) && MapGigaChat4Name(name, g) is { } gigaChat4)
+        {
+            return gigaChat4;
+        }
+
         if (GgufTensorNames.MapGlobal(name) is { } globalName)
         {
             return globalName;
