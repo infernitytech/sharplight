@@ -423,6 +423,11 @@ GPU (Vulkan):
   stay on disk: a 1705-token prompt reads 2.1-2.5x fewer bytes (31 / 23 against 65 / 57 GB), prefill 0-12 % faster on this 4 GB/s host. Admission by the router's score measured no
   better than a rank count (kept as `SHARPLIGHT_EXPERT_PREDICT_MASS`). Next: predicting two layers ahead, spare VRAM as a second tier, GPU
   prefill from the slots, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host.
+  Round 10 (§151): predicting two layers ahead (`SHARPLIGHT_EXPERT_PREDICT_AHEAD=2`, opt-in) measured on emulated slow drives
+  (`SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` / `_LATENCY_US`) and in a timed replay: no gain where reads are bandwidth-bound (the drive is
+  already busy), at most 5 % fewer waits with a per-read latency, where reading all 8 ranks one layer ahead with 32 reads in flight gains
+  more (waits -21 %). CUDA split decode text is still not reproducible run to run (the time-measured split, not the race). Next (#235):
+  spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1.
 - **Chunked delta rule, split form**: tried and dropped (#115, benchmarks §134). FLA's split (short sequential state pass,
   chunk-parallel W / U0 and output kernels) made 27B prefill 1–4 % slower on Vulkan and CUDA: the new kernels are bound by
   memory traffic and the sequential pass only got 1.6x shorter. The patch is in `bench/results/s134/`. The remaining
