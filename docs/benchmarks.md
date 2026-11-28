@@ -19888,8 +19888,9 @@ Measured, not kept (yet):
 
 ### 137.4 Accuracy
 
-`*RowInvariance*` (Sharplight.Vulkan.Tests on CUDA and Vulkan) and `VerificationRowInvarianceTests` (Families, CUDA) pass; the layout
-change keeps each output row's K split, so the plain sums are those of the old layout.
+`*RowInvariance*` (Sharplight.Vulkan.Tests, 135 tests on CUDA and on Vulkan) and `VerificationRowInvarianceTests` (Families, CUDA: the
+Qwen3-0.6B Q8_0 / Q4_K_M cases pass, the two 27B Q8_0 / FP8 cases skip, their files are not on fedora-ws) pass; the layout change keeps
+each output row's K split, so the plain sums are those of the old layout.
 
 ### 137.5 Reproduce
 
