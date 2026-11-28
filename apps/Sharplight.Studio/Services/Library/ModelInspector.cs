@@ -89,7 +89,7 @@ internal static class ModelInspector
     /// The kind a model file that is not a package probably has: whisper.cpp model files (by their ggml magic number, whatever their
     /// extension: some repositories ship them as <c>.gguf</c>), GGUF files of the <c>whisper</c> architecture and checkpoint folders of
     /// the speech-recognition families (<see cref="s_speechRecognitionModelTypes"/>) recognize speech, a GGUF named like OuteTTS speaks,
-    /// Kokoro and Orpheus folders speak (see <see cref="KindOfConfig"/>), Stable Diffusion checkpoints and the vision checkpoints are recognized by <see cref="ImageModelProbe"/>, other GGUF files and
+    /// Kokoro and Orpheus folders speak (see <see cref="KindOfConfig"/>), Stable Diffusion checkpoints and the vision checkpoints are recognized by <see cref="ImageModelProbe"/>, TripoSR folders are 3D models, other GGUF files and
     /// checkpoint folders are language models.
     /// </summary>
     private static string InferKind(string path)
@@ -103,6 +103,12 @@ internal static class ModelInspector
         if (ImageModelProbe.KindOf(path) is { } imageKind)
         {
             return imageKind;
+        }
+
+        // TripoSR: its repository folder (or model.ckpt) has no config.json, only config.yaml and the pickle checkpoint.
+        if (new Sharplight.Import.PyTorch.TripoSrImporter().CanOpen(path))
+        {
+            return ModelKinds.ThreeDGeneration;
         }
 
         if (File.Exists(path) && HasGgmlMagic(path))
