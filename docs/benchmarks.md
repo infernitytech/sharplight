@@ -20219,12 +20219,14 @@ predictions read ahead, unprotected (counted at the read, evictable at once, the
 predicted access, counted on use, as kept). Misses are the reads a pass waits for, reads all reads (misses + predicted), both in % of the
 expert accesses; "used" is the share of predicted reads the predicted pass used:
 
-| cached | frequency (round 7): misses = reads | best 3: misses / reads / used | best 5 | best 8 | best 8 unprotected | Belady (no prediction) |
+| cached | frequency (round 7): misses = reads | best 3 | best 5 | best 8 | best 8 unprotected | Belady (no prediction) |
 |---:|---:|---:|---:|---:|---:|---:|
-| 5 % | 54.9 % | see sim.txt | | 15.5 / 69.6 / 73 % | 21.2 / 76.0 / 66 % | 33.9 % |
+| 5 % | 54.9 % | 39.5 / 55.9 / 94 % | 28.6 / 58.4 / 89 % | 15.5 / 69.6 / 73 % | 21.2 / 76.0 / 66 % | 33.9 % |
 | 8 % | 42.8 % | 31.4 / 43.7 / 93 % | **23.2 / 45.9 / 87 %** | 13.0 / 55.6 / 71 % | 17.5 / 59.8 / 65 % | 24.9 % |
-| 15 % | 27.5 % | | | 9.3 / 37.1 / 66 % | 10.8 / 37.4 / 68 % | 14.3 % |
+| 15 % | 27.5 % | 20.8 / 28.2 / 91 % | 15.9 / 29.9 / 84 % | 9.3 / 37.1 / 66 % | 10.8 / 37.4 / 68 % | 14.3 % |
 | 26 % | 14.6 % | 11.6 / 15.1 / 89 % | 9.1 / 16.2 / 80 % | 5.4 / 21.1 / 60 % | 5.7 / 20.6 / 71 % | 6.8 % |
+
+(Each cell: misses / reads / used. `sim.txt` also has best 3 and 5 unprotected.)
 
 With the best 5 predicted experts read ahead, the waits fall below those of Belady's optimum without prediction (23.2 against 24.9 % at 8 %
 cached) for 7 % more bytes read; all 8 halve the waits again but read 30 % more. Without protection, newly read predictions (frequency 1)
