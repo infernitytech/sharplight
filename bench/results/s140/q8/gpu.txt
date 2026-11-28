@@ -1,0 +1,3 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 6 %, 6584 MiB, 49.05 W, 2700 MHz, 13365 MHz, 34, P1
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 2 MiB, 7.32 W, 180 MHz, 405 MHz, 38, P8
+270802, samples/Sharplight.Cli/bin/Release/net11.0/sharplight, 6572 MiB

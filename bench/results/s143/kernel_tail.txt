@@ -1,0 +1,16 @@
+D=128 NPAST=0 TAIL=0: HQ 32 HKV 8 D 128 T 2048 nPast 0 window 0 warps 8 mr 1 stages 3 tail 0: max err 0 mean 0 | 0.166 ms 207.2 TFLOPS
+D=128 NPAST=0 TAIL=1: HQ 32 HKV 8 D 128 T 2048 nPast 0 window 0 warps 8 mr 1 stages 3 tail 1: max err 0 mean 0 | 0.168 ms 204.7 TFLOPS
+D=128 NPAST=2048 TAIL=0: HQ 32 HKV 8 D 128 T 2048 nPast 2048 window 0 warps 8 mr 1 stages 3 tail 0: max err 0 mean 0 | 0.424 ms 243.2 TFLOPS
+D=128 NPAST=2048 TAIL=1: HQ 32 HKV 8 D 128 T 2048 nPast 2048 window 0 warps 8 mr 1 stages 3 tail 1: max err 0 mean 0 | 0.455 ms 226.7 TFLOPS
+D=128 NPAST=6144 TAIL=0: HQ 32 HKV 8 D 128 T 2048 nPast 6144 window 0 warps 8 mr 1 stages 3 tail 0: max err 0 mean 0 | 0.958 ms 251.1 TFLOPS
+D=128 NPAST=6144 TAIL=1: HQ 32 HKV 8 D 128 T 2048 nPast 6144 window 0 warps 8 mr 1 stages 3 tail 1: max err 0 mean 0 | 0.958 ms 251.0 TFLOPS
+D=128 NPAST=14336 TAIL=0: HQ 32 HKV 8 D 128 T 2048 nPast 14336 window 0 warps 8 mr 1 stages 3 tail 0: max err 0 mean 0 | 2.005 ms 257.1 TFLOPS
+D=128 NPAST=14336 TAIL=1: HQ 32 HKV 8 D 128 T 2048 nPast 14336 window 0 warps 8 mr 1 stages 3 tail 1: max err 0 mean 0 | 2.009 ms 256.5 TFLOPS
+D=256 NPAST=0 TAIL=0: HQ 32 HKV 8 D 256 T 2048 nPast 0 window 0 warps 8 mr 1 stages 2 tail 0: max err 0 mean 0 | 0.338 ms 203.4 TFLOPS
+D=256 NPAST=0 TAIL=1: HQ 32 HKV 8 D 256 T 2048 nPast 0 window 0 warps 8 mr 1 stages 2 tail 1: max err 0 mean 0 | 0.338 ms 203.5 TFLOPS
+D=256 NPAST=2048 TAIL=0: HQ 32 HKV 8 D 256 T 2048 nPast 2048 window 0 warps 8 mr 1 stages 2 tail 0: max err 0 mean 0 | 0.860 ms 239.9 TFLOPS
+D=256 NPAST=2048 TAIL=1: HQ 32 HKV 8 D 256 T 2048 nPast 2048 window 0 warps 8 mr 1 stages 2 tail 1: max err 0 mean 0 | 0.879 ms 234.7 TFLOPS
+D=256 NPAST=6144 TAIL=0: HQ 32 HKV 8 D 256 T 2048 nPast 6144 window 0 warps 8 mr 1 stages 2 tail 0: max err 0 mean 0 | 1.913 ms 251.5 TFLOPS
+D=256 NPAST=6144 TAIL=1: HQ 32 HKV 8 D 256 T 2048 nPast 6144 window 0 warps 8 mr 1 stages 2 tail 1: max err 0 mean 0 | 1.878 ms 256.2 TFLOPS
+D=256 NPAST=14336 TAIL=0: HQ 32 HKV 8 D 256 T 2048 nPast 14336 window 0 warps 8 mr 1 stages 2 tail 0: max err 0 mean 0 | 4.061 ms 253.8 TFLOPS
+D=256 NPAST=14336 TAIL=1: HQ 32 HKV 8 D 256 T 2048 nPast 14336 window 0 warps 8 mr 1 stages 2 tail 1: max err 0 mean 0 | 3.969 ms 259.7 TFLOPS

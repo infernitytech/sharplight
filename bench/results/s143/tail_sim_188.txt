@@ -1,0 +1,4 @@
+slots 188 heads 32 rows 2048 past 0: plain 1.122 -> tail 1.122 (pieces [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+slots 188 heads 32 rows 2048 past 2048: plain 1.109 -> tail 1.102 (pieces [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2])
+slots 188 heads 32 rows 2048 past 6144: plain 1.105 -> tail 1.049 (pieces [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3])
+slots 188 heads 32 rows 2048 past 14336: plain 1.103 -> tail 1.044 (pieces [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3])
