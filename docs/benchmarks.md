@@ -20603,6 +20603,7 @@ the cap stays at 4 for every card.
 Tests (CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`):
 * Sharplight.Vulkan.Tests `*RowInvariance*`: 141 / 141 pass. That includes the new `KQuantMatMulEightRows` (q4_k / q6_k, 8
   row-invariant rows, 2-8-row steps against single rows), which fails with `SHARPLIGHT_MMVQ_MAX_ROWS=4` forced (5-row steps on the f32 matvec).
+* Sharplight.Vulkan.Tests `*MatMul*` / `*Skinny*` / `*IntDot*` / `*KQuant*`: 619 pass, 11 skipped.
 * Families `VerificationRowInvarianceTests` and `SpeculativeRowInvarianceTests` now honour `SHARPLIGHT_TEST_PROVIDER=cuda`. Before,
   they skipped without Vulkan. Qwen3-0.6B Q8_0 / Q4_K_M pass; the tiny-random models are not on this machine.
 
