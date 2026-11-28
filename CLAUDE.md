@@ -79,6 +79,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   answerai-colbert-small-v1,GTE-ModernColBERT-v1,splade-cocondenser-ensembledistil,Splade_PP_en_v1}`. Studio's Search page indexes with
   either (#220: `ISearchEncoder` per kind, `.slsx` version 2 stores sparse pairs / f16 token vectors; ColBERT also fills the *Rerank* picker). Vulkan sees every GPU of the machine
   even with `CUDA_VISIBLE_DEVICES` empty: in a session without a GPU pin it to llvmpipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`).
+  HTTP (#222): both on `/v1/embeddings` (sparse `{indices, values}`, ColBERT per-token arrays; `RetrievalApi`), ColBERT also on Jina's
+  `/v1/multi-vector` and as a `reranker`; hosted `embedding` models without `task` auto-detect the kind. `RetrievalKindsApiTests` (fakes),
+  `RetrievalKindsRealTests` (the two real models on the CPU; fedora-blackwell has colbertv2.0 and splade-cocondenser-ensembledistil too).
 - LLM architecture bring-up: tiny remote-code checkpoints come from `tests/Sharplight.Families.Tests/tools/mk_tiny_remote_code.py`
   (references: `hf_greedy_reference.py`); architectures llama.cpp added after the 8ca5a80 pin go in `LlamaCppAdditionsFamilyCases.cs`
   and docs/model-support.md section 26. A CPU-only build of llama.cpp HEAD (`cmake -B build -DGGML_CUDA=OFF`, target

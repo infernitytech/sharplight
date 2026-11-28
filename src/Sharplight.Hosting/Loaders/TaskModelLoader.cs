@@ -16,11 +16,15 @@ namespace Sharplight.Hosting.Loaders;
 /// <param name="devices">The devices of the options, as memory pools of the host.</param>
 /// <param name="services">The services that provide the <see cref="ModelLoader"/> and the <see cref="TaskClientProvider"/>.</param>
 /// <param name="cancellation">Cancelled to abandon a load.</param>
+/// <param name="hostedKind">The host kind, or null for <see cref="TaskKindClients.HostedKind"/> of <paramref name="taskKind"/> (a ColBERT model hosted
+/// as a <see cref="ModelKind.Reranker"/> has task kind <see cref="ModelKinds.MultiVectorEmbedding"/>).</param>
+/// <param name="detectEmbedding">With task kind <see cref="ModelKinds.TextEmbedding"/>: create the client of the kind the loaded model is
+/// (<see cref="TaskKindClients.DetectEmbeddingTask"/>: multi-vector, sparse or dense).</param>
 public sealed class TaskModelLoader(string taskKind, TaskLoadOptions options, IReadOnlyList<IMemoryDomain> devices, IServiceProvider services,
-    CancellationToken cancellation = default) : IHostedModelLoader
+    CancellationToken cancellation = default, ModelKind? hostedKind = null, bool detectEmbedding = false) : IHostedModelLoader
 {
     /// <inheritdoc/>
-    public ModelKind Kind => TaskKindClients.HostedKind(taskKind);
+    public ModelKind Kind => hostedKind ?? TaskKindClients.HostedKind(taskKind);
 
     /// <inheritdoc/>
     public IPreparedModel Prepare(CancellationToken ct)
@@ -36,7 +40,8 @@ public sealed class TaskModelLoader(string taskKind, TaskLoadOptions options, IR
         {
             var provider = services.GetService<TaskClientProvider>()
                 ?? throw new InvalidOperationException("The services have no task client provider (services.AddSharplight()).");
-            var client = TaskKindClients.Create(provider, model, taskKind);
+            var kind = detectEmbedding && taskKind == ModelKinds.TextEmbedding ? TaskKindClients.DetectEmbeddingTask(provider, model) : taskKind;
+            var client = TaskKindClients.Create(provider, model, kind);
             return new TaskModelInstance(model, [client], bytes, Kind);
         }
         catch

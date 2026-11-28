@@ -48,16 +48,48 @@ public static class TaskKindClients
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>
-    /// The host kind a model of task kind <paramref name="kind"/> is registered as: <see cref="ModelKind.Embedding"/> for text embedding
-    /// and <see cref="ModelKind.Reranker"/> for reranking models (the kinds the retrieval endpoints serve), else <see cref="ModelKind.Task"/>.
+    /// The host kind a model of task kind <paramref name="kind"/> is registered as: <see cref="ModelKind.Embedding"/> for text, multi-vector
+    /// (ColBERT) and sparse (SPLADE) embedding models and <see cref="ModelKind.Reranker"/> for reranking models (the kinds the retrieval
+    /// endpoints serve), else <see cref="ModelKind.Task"/>.
     /// </summary>
     /// <param name="kind">The task kind (<see cref="ModelKinds"/>).</param>
     public static ModelKind HostedKind(string kind) => kind switch
     {
-        ModelKinds.TextEmbedding => ModelKind.Embedding,
+        ModelKinds.TextEmbedding or ModelKinds.MultiVectorEmbedding or ModelKinds.SparseEmbedding => ModelKind.Embedding,
         ModelKinds.TextReranking => ModelKind.Reranker,
         _ => ModelKind.Task,
     };
+
+    /// <summary>
+    /// The task kinds a model hosted as <paramref name="hostedKind"/> may name in <see cref="HostedModelSettings.Task"/>: the embedding kinds for
+    /// <see cref="ModelKind.Embedding"/>, text reranking and multi-vector embedding (a ColBERT model reranks by MaxSim) for
+    /// <see cref="ModelKind.Reranker"/>; empty for the other kinds.
+    /// </summary>
+    /// <param name="hostedKind">The host kind.</param>
+    public static IReadOnlyList<string> RetrievalTasks(ModelKind hostedKind) => hostedKind switch
+    {
+        ModelKind.Embedding => [ModelKinds.TextEmbedding, ModelKinds.MultiVectorEmbedding, ModelKinds.SparseEmbedding],
+        ModelKind.Reranker => [ModelKinds.TextReranking, ModelKinds.MultiVectorEmbedding],
+        _ => [],
+    };
+
+    /// <summary>
+    /// The embedding task kind of a loaded model whose settings name none: <see cref="ModelKinds.MultiVectorEmbedding"/> for late-interaction
+    /// (ColBERT) models, <see cref="ModelKinds.SparseEmbedding"/> for SPLADE models (both also have a dense embedding graph, which is not what
+    /// they are trained for), else <see cref="ModelKinds.TextEmbedding"/>.
+    /// </summary>
+    /// <param name="provider">The registered task client factories.</param>
+    /// <param name="model">The loaded model.</param>
+    public static string DetectEmbeddingTask(TaskClientProvider provider, TaskModel model)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        if (provider.CanCreate<IMultiVectorEmbedder>(model))
+        {
+            return ModelKinds.MultiVectorEmbedding;
+        }
+
+        return provider.CanCreate<ISparseEmbedder>(model) ? ModelKinds.SparseEmbedding : ModelKinds.TextEmbedding;
+    }
 
     /// <summary>Whether models of <paramref name="kind"/> run through the task layer (the others are language models).</summary>
     /// <param name="kind">The model kind.</param>
