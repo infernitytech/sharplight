@@ -93,6 +93,14 @@ internal sealed unsafe partial class CpuCompiledSegment
         _refs[n.Output] = y;
     }
 
+    private void LowerRoundNvfp4(Node n)
+    {
+        var x = RowContig(RefF32(n.Inputs[0]));
+        var y = NewDense(n.Output);
+        AddStep(new RoundNvfp4Op(x, y), Touched(x, y));
+        _refs[n.Output] = y;
+    }
+
     private void LowerWhere(Node n)
     {
         var ins = n.Inputs;

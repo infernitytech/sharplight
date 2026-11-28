@@ -1,0 +1,60 @@
+using Sharplight.Shaders;
+
+namespace Sharplight.Vulkan.Tests;
+
+/// <summary>
+/// The IndexerTopK kernels (indexer.slang) of every selection form compile to SPIR-V, CUDA C++ and Metal without a device: Kolibri 1.1's
+/// NVFP4 pools of mean blocks and its selection with sink and latest positions next to candidate blocks, on one sequence and on paged slots,
+/// besides the older forms.
+/// </summary>
+public sealed class IndexerKernelCodeTests
+{
+    /// <summary>The macro sets of the forms (as GraphLowerer.Indexer.cs writes them).</summary>
+    internal static IEnumerable<(string Name, Dictionary<string, string> Macros)> Forms()
+    {
+        yield return ("kolibri pool (nvfp4 mean groups)", Macros(budget: 16, group: 4, mean: true, nvfp4: true));
+        yield return ("kolibri selection (sink, local, candidates, nvfp4)", Macros(budget: 10, sink: 2, local: 4, candidates: 4, nvfp4: true));
+        yield return ("kolibri selection paged f16", Macros(budget: 10, sink: 2, local: 4, candidates: 4, nvfp4: true, paged: true, f16: true));
+        yield return ("plain with sink", Macros(budget: 8, sink: 3, local: 2));
+        yield return ("candidates without forced positions (DeepSeek-V4.1)", Macros(budget: 8, candidates: 4));
+        yield return ("mean groups", Macros(budget: 16, group: 4, mean: true));
+    }
+
+    [Fact]
+    public void KernelsCompileToEveryCodeTarget()
+    {
+        var compiler = new SlangCompiler();
+        foreach (var (name, macros) in Forms())
+        {
+            foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource, ShaderTarget.Metal })
+            {
+                foreach (string entry in new[] { "index_scores", "index_select" })
+                {
+                    var kernel = compiler.CompileLibrary("indexer.slang", entry, target, macros);
+                    Assert.True(kernel.Code.Length > 0, $"{name} {entry} {target}");
+                }
+            }
+        }
+    }
+
+    private static Dictionary<string, string> Macros(int budget, int group = 1, bool mean = false, int sink = 0, int local = 0, int candidates = 0, bool nvfp4 = false,
+        bool paged = false, bool f16 = false)
+    {
+        var macros = new Dictionary<string, string>
+        {
+            ["SG"] = "32", ["MULTI_SEQ"] = paged ? "1" : "0", ["SLOT_CTX"] = paged ? "0" : "0", ["PAGED"] = paged ? "1" : "0", ["PAGE_BS"] = paged ? "16" : "1",
+            ["PAGE_MB"] = paged ? "8" : "1", ["H"] = "2", ["D"] = "16", ["BUDGET"] = $"{budget}", ["GROUP"] = $"{group}", ["GROUP_POOLED"] = "0",
+            ["GROUP_MEAN"] = mean ? "1" : "0", ["POOL_NORM"] = "0", ["POOL_EPS"] = "0.0", ["POOL_ROPE"] = "0", ["POOL_BASE"] = "10000.0", ["POOL_GPTJ"] = "0",
+            ["POOL_LAST"] = "0", ["OWN_GROUP"] = "0", ["LOCAL"] = $"{local}", ["SINK"] = $"{sink}", ["KEY_NVFP4"] = nvfp4 ? "1" : "0", ["TAIL"] = "0",
+            ["PER_HEAD"] = "0", ["WIDTH"] = $"{budget}", ["CTX"] = "128", ["KEY_F16"] = f16 ? "1" : "0", ["WG"] = "256", ["RT_N_PAST"] = "0", ["KV_COMP"] = "1",
+            ["COMP_SLOT_CTX"] = "0",
+        };
+        if (candidates > 0)
+        {
+            macros["CAND_GROUP"] = $"{candidates}";
+            macros["CAND_M"] = "16";
+        }
+
+        return macros;
+    }
+}

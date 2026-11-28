@@ -18,6 +18,12 @@
 // CAND_GROUP > 0 (plain selection): only the visible positions of the groups of CAND_GROUP positions that the candidates row cand[t] (CAND_M
 // entries, a group selection's output: every listed group starts with its first position, -1 elsewhere) lists are candidates; the others
 // score -inf and do not count as visible.
+// SINK > 0 (plain selection): the row's first SINK positions are always picked, like the LOCAL latest ones.
+// CAND_FORCED (CAND_GROUP > 0 with SINK or LOCAL, Kolibri 1.1): the sink and latest positions are candidates (always picked) whether the
+// candidates row lists their group or not; the listed groups are kept in a shared bitmap of CAND_WORDS words, and the select launch counts and
+// lists the candidates in parallel.
+// KEY_NVFP4: the cache rows hold [NVFP4-rounded key | raw key] (2D values); positions are scored with the rounded half, GROUP_MEAN averages
+// the raw half and rounds the mean to NVFP4 per 16 channels (no POOL_NORM / POOL_ROPE).
 // KV_COMP > 1: the keys are a compressed cache (see seq_row_c): a row at position p sees its entries [0, (p + 1) / KV_COMP), CTX counts entries.
 // Macros: H, D (multiple of 8), BUDGET, GROUP, GROUP_POOLED, GROUP_MEAN / POOL_NORM / POOL_EPS / POOL_ROPE (even) / POOL_BASE / POOL_GPTJ / POOL_LAST,
 // LOCAL, TAIL, OWN_GROUP, PER_HEAD, WIDTH, CTX (positions per row: the per-sequence context),
@@ -25,6 +31,16 @@
 // [0, seq[t].position] of its slot).
 #include "common.slang"
 #include "radix_select.slang"
+#if KEY_NVFP4
+#include "nvfp4_common.slang"
+#endif
+
+#ifndef SINK
+#define SINK 0
+#endif
+#ifndef KEY_NVFP4
+#define KEY_NVFP4 0
+#endif
 
 #if PER_HEAD
 #define SH H
@@ -42,10 +58,21 @@
 #else
 #define CAND_GROUPS 1
 #endif
-#if GROUP_POOLED
+#if CAND_GROUP > 0 && (SINK > 0 || LOCAL > 0)
+#define CAND_FORCED 1
+#define CAND_WORDS ((CTX + CAND_GROUP * 32 - 1) / (CAND_GROUP * 32))
+#else
+#define CAND_FORCED 0
+#endif
+#if GROUP_POOLED || KEY_NVFP4
 #define ROW_VALUES (2 * D)
 #else
 #define ROW_VALUES D
+#endif
+#if KEY_NVFP4
+#define MEAN_HALF (D / 8)   // chunk offset of the raw keys
+#else
+#define MEAN_HALF 0
 #endif
 
 struct IndexerParams
@@ -117,6 +144,43 @@ void load_key8(IndexerParams p, uint64_t row, uint chunk, out float v[8])
 #endif
 }
 
+#if CAND_FORCED
+groupshared uint sCandBits[CAND_WORDS];   // the groups the row's candidates row lists
+
+// Fills sCandBits from the candidates row of t (every thread of the workgroup takes part; ends with a barrier).
+void build_candidate_bits(IndexerParams p, uint t, uint tid)
+{
+    for (uint w = tid; w < CAND_WORDS; w += WG)
+    {
+        sCandBits[w] = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint i = tid; i < CAND_GROUPS; i += WG)
+    {
+        int first = p.cand[uint64_t(t) * CAND_M + i * CAND_GROUP];
+        if (first >= 0)
+        {
+            uint grp = uint(first) / CAND_GROUP;
+            InterlockedOr(sCandBits[grp / 32], 1u << (grp % 32));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+}
+
+// Whether position j (< L) is always picked: a sink or one of the latest LOCAL positions.
+bool is_forced(uint j, uint L)
+{
+    return j < SINK || j + LOCAL >= L;
+}
+
+// Whether position j (< L) is a candidate: forced, or in a listed group.
+bool is_member(uint j, uint L)
+{
+    uint grp = j / CAND_GROUP;
+    return is_forced(j, L) || (sCandBits[grp / 32] & (1u << (grp % 32))) != 0;
+}
+#endif
+
 #if CAND_GROUP > 0
 // Whether the candidates row of t lists the group of position j.
 bool is_candidate(IndexerParams p, uint t, uint j)
@@ -159,7 +223,7 @@ void mean_chunk(IndexerParams p, uint slot, uint g, uint c, bool normed, float r
     for (uint i = 0; i < GROUP; i++)
     {
         float k[8];
-        load_key8(p, key_row(p, slot, g * GROUP + i), c, k);
+        load_key8(p, key_row(p, slot, g * GROUP + i), MEAN_HALF + c, k);
         [ForceUnroll] for (uint e = 0; e < 8; e++) v[e] += k[e];
     }
     [ForceUnroll]
@@ -197,6 +261,28 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     uint slot;
     uint L = visible_keys(p, t, slot);
     uint g = gid.x * WG + tid;
+#if CAND_FORCED
+    // Groups of one position: forced positions score +inf, those outside the listed groups -inf.
+    build_candidate_bits(p, t, tid);
+    if (g >= L)
+    {
+        return;
+    }
+    float forcedScore[SH];
+    if (is_forced(g, L) || !is_member(g, L))
+    {
+        [ForceUnroll] for (uint s = 0; s < SH; s++) forcedScore[s] = is_forced(g, L) ? asfloat(0x7F800000u) : asfloat(0xFF800000u);
+    }
+    else
+    {
+        float acc[H];
+        [ForceUnroll] for (uint h = 0; h < H; h++) acc[h] = 0;
+        dot_heads(p, p.q + uint64_t(t) * (H * D), key_row(p, slot, g), acc);
+        head_scores(p, t, acc, forcedScore);
+    }
+    [ForceUnroll] for (uint s = 0; s < SH; s++) p.scores[(uint64_t(t - p.row0) * SH + s) * NG + g] = forcedScore[s];
+    return;
+#else
     if (g >= candidate_groups(L))
     {
         return;
@@ -309,6 +395,34 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
         }
     }
     head_scores(p, t, acc, best);
+#elif GROUP_MEAN && KEY_NVFP4
+    // The mean of the raw keys, rounded to NVFP4 per 16 channels.
+    float acc[H];
+    [ForceUnroll] for (uint h = 0; h < H; h++) acc[h] = 0;
+    for (uint c = 0; c < D / 8; c += 2)
+    {
+        float m0[8], m1[8];
+        mean_chunk(p, slot, g, c, false, 1.0, m0);
+        mean_chunk(p, slot, g, c + 1, false, 1.0, m1);
+        float amax = 0;
+        [ForceUnroll] for (uint e = 0; e < 8; e++) amax = max(amax, max(abs(m0[e]), abs(m1[e])));
+        float sc = nvfp4_scale(amax);
+        [ForceUnroll]
+        for (uint e = 0; e < 8; e++)
+        {
+            m0[e] = nvfp4_value(m0[e], sc);
+            m1[e] = nvfp4_value(m1[e], sc);
+        }
+        [ForceUnroll]
+        for (uint h = 0; h < H; h++)
+        {
+            float s = 0;
+            [ForceUnroll] for (uint e = 0; e < 8; e++) s += qr[h * D + c * 8 + e] * m0[e];
+            [ForceUnroll] for (uint e = 0; e < 8; e++) s += qr[h * D + (c + 1) * 8 + e] * m1[e];
+            acc[h] += s;
+        }
+    }
+    head_scores(p, t, acc, best);
 #elif GROUP_MEAN
     float acc[H];
     [ForceUnroll] for (uint h = 0; h < H; h++) acc[h] = 0;
@@ -390,14 +504,24 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
         [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = asfloat(0x7F800000u);
     }
 #endif
+#if SINK > 0
+    if (g < SINK)
+    {
+        [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = asfloat(0x7F800000u);
+    }
+#endif
     [ForceUnroll] for (uint s = 0; s < SH; s++) p.scores[(uint64_t(t - p.row0) * SH + s) * NG + g] = best[s];
+#endif
 }
 #endif
 
 #ifdef KERNEL_INDEX_SELECT
 groupshared int sSel[KG];   // the picked groups, in output order
 groupshared uint sCount;
-#if CAND_GROUP > 0
+#if CAND_FORCED
+groupshared uint sOffsets[WG];          // per thread: the candidates before its chunk of positions
+groupshared uint sVisible;              // the row's candidate positions
+#elif CAND_GROUP > 0
 groupshared int sGroups[CAND_GROUPS];   // the listed candidate groups, ascending
 groupshared uint sVisible;              // the row's visible candidate positions
 #endif
@@ -412,7 +536,48 @@ void index_select(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     uint slot;
     uint L = visible_keys(p, t, slot);
     uint candidates = candidate_groups(L);
-#if CAND_GROUP > 0
+#if CAND_FORCED
+    // Count the candidates per chunk of positions, then list them all in ascending order when there are at most KG.
+    build_candidate_bits(p, t, tid);
+    uint span = (L + WG - 1) / WG;
+    uint from = min(tid * span, L);
+    uint to = min(from + span, L);
+    uint members = 0;
+    for (uint j = from; j < to; j++)
+    {
+        members += is_member(j, L) ? 1 : 0;
+    }
+    sOffsets[tid] = members;
+    GroupMemoryBarrierWithGroupSync();
+    if (tid == 0)
+    {
+        uint total = 0;
+        for (uint i = 0; i < WG; i++)
+        {
+            uint n = sOffsets[i];
+            sOffsets[i] = total;
+            total += n;
+        }
+        sVisible = total;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    bool listed = sVisible <= KG;   // uniform
+    if (listed)
+    {
+        uint at = sOffsets[tid];
+        for (uint j = from; j < to; j++)
+        {
+            if (is_member(j, L))
+            {
+                sSel[at++] = int(j);
+            }
+        }
+        if (tid == 0)
+        {
+            sCount = sVisible;
+        }
+    }
+#elif CAND_GROUP > 0
     if (tid == 0)
     {
         // The listed groups, sorted and deduplicated, and the number of visible positions in them.

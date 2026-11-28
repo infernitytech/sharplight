@@ -21,6 +21,11 @@ internal sealed partial class DecoderGraphBuilder
     private readonly StateDefinition?[] _vCache;
     private readonly BlockSparseIndexer? _blockIndexer;          // only when the context exceeds its budget (below it every key is attended)
     private readonly StateDefinition?[] _blockIndexerCache;      // per cache slot: the block indexer's key cache of a sparse layer
+    private readonly AttentionKeyIndexer? _keyIndexer;           // Kolibri 1.1 sparse layers (their NVFP4 keys and values apply at any context)
+    private readonly bool _keyIndexerSelects;                    // the context exceeds the key indexer's budget: its sparse layers select keys
+    private readonly bool _keyIndexerPooled;                     // ... and its pool size: its pool layers select pools of blocks
+    private readonly StateDefinition?[] _keyIndexerCache;        // per cache slot: the key cache of the key indexer (shared like the KV cache)
+    private Value? _keyIndexerPool;                              // while a trunk graph is built: the latest pool of the key indexer
     private Func<string, WeightInfo?>? _draft;
     private readonly int[] _taps;                                 // layers whose inputs the decode graphs export (an EAGLE-3 drafter's features)
     private Dictionary<int, Value>? _tapValues;                   // while a trunk graph is built: the tapped layer inputs
@@ -126,6 +131,33 @@ internal sealed partial class DecoderGraphBuilder
             }
         }
 
+        // Weightless key indexer (Kolibri 1.1): the sparse layers attend the keys it selects; layers sharing another layer's keys share its cache.
+        if (AttentionKeyIndexerOptions.Read(_src, _hp.NLayer) is { } keyIndexer)
+        {
+            _keyIndexer = new AttentionKeyIndexer(keyIndexer);
+            _keyIndexerSelects = runtimeCtx > keyIndexer.Budget;
+            _keyIndexerPooled = runtimeCtx > keyIndexer.PoolSize;
+        }
+
+        _keyIndexerCache = new StateDefinition?[slots];
+        for (int slot = 0; slot < Math.Min(slots, logical) && _keyIndexerSelects; slot++)
+        {
+            int il = _hp.PhysicalLayerOf(slot);
+            if (!_keyIndexer!.Options.IsSparse(il))
+            {
+                continue;
+            }
+
+            int sourceSlot = slot - il + _hp.KvSourceOf(il);
+            _keyIndexerCache[slot] = sourceSlot != slot
+                ? _keyIndexerCache[sourceSlot] ?? throw new InvalidDataException($"decoder: sparse layer {il} reads the keys of a layer without a key indexer.")
+                : _keyIndexer.CreateKeyCache(statePrefix + $"layers.{slot}", _hp.HeadDimOf(il), _options.KvCacheType);
+            if (sourceSlot == slot)
+            {
+                States.Add(_keyIndexerCache[slot]!);
+            }
+        }
+
         // Token-activated adapters (Granite Switch): the router's single attention head has a cache of its own.
         if (_hp.Causal && AdapterRouter.IsPresent(_src))
         {
@@ -200,7 +232,8 @@ internal sealed partial class DecoderGraphBuilder
         // Packed-sequence graphs (embedding models such as Qwen3-Embedding, yes/no rerankers such as Qwen3-Reranker): causal attention
         // within each sequence, no KV cache. Last-token pooling unless the model declares otherwise. Not built for models with
         // attention sinks (the packed attention has none).
-        bool packable = !Enumerable.Range(0, _hp.NLayer).Any(il => _src.Weight($"layers.{il}.attention.sinks") is not null);
+        // Nor for a key indexer's sparse layers (the packed attention attends every key).
+        bool packable = !Enumerable.Range(0, _hp.NLayer).Any(il => _src.Weight($"layers.{il}.attention.sinks") is not null) && _keyIndexer is null;
         if (_options.IncludeAuxiliaryGraphs && packable)
         {
             graphs[WellKnown.EmbedGraph] = BuildPacked(WellKnown.EmbedGraph, classify: false);
@@ -328,7 +361,9 @@ internal sealed partial class DecoderGraphBuilder
         var outRows = b.Input("output_rows", InputRole.OutputRows, DataType.I32, new Shape(Dim.Sym("R")));
         _tapValues = _taps.Length > 0 ? [] : null;
         _kvExportValues = _kvExports.Length > 0 ? [] : null;
+        _keyIndexerPool = null;
         x = Layers(b, x, positions, FrequencyFactors(b), perLayer, rowSpans: null, deepstack);
+        _keyIndexerPool = null;
         if (_tapValues is not null)
         {
             _tapValues[_hp.LogicalLayers] = x;

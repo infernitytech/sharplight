@@ -26,10 +26,11 @@ public class FamilyGenerationTests
     /// of cache entries has near-ties that f16 rounding flips). <c>GpuNearTies</c>: steps of an "ids" case whose reference margin is below
     /// the f16 GEMMs' logit error; on the GPU such a case is checked teacher-forced on the reference history (every other step must pick
     /// the reference token, these may pick another one within <see cref="NearTieTolerance"/> of it), so a flip there does not derail the
-    /// steps after it. Needs the prompt ids of the case's reference logits file.
+    /// steps after it. Needs the prompt ids of the case's reference logits file. <c>Context</c>: the context the model is loaded with (prompt plus
+    /// generated tokens must fit).
     /// </summary>
     public sealed record Case(string Name, string Path, string Prompt, string Kind, int[] Ids, string Text, bool NeedsCpuFallback = false, bool Large = false, int Tokens = 40,
-        bool F32KvCache = false, int[]? GpuNearTies = null);
+        bool F32KvCache = false, int[]? GpuNearTies = null, int Context = 256);
 
     /// <summary>How far below the top logit the reference token of a <see cref="Case.GpuNearTies"/> step may fall on the GPU.</summary>
     private const float NearTieTolerance = 0.01f;
@@ -253,7 +254,7 @@ public class FamilyGenerationTests
         .. LlamaCppAdditionsFamilyCases.All,
     ];
 
-    private static (LlmModel Model, DeviceSlot[] Slots) Load(string path, string provider, bool cpuFallback, bool f32Kv)
+    private static (LlmModel Model, DeviceSlot[] Slots) Load(string path, string provider, bool cpuFallback, bool f32Kv, int context = 256)
     {
         DeviceSlot slot, fallback = null!;
         bool gpu = provider != CpuProvider;
@@ -285,7 +286,7 @@ public class FamilyGenerationTests
         // It is off here so these cases check the model wiring; its precision is covered by the Vulkan kernel tests.
         var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
         {
-            Devices = [slot], Fallback = gpu && cpuFallback ? fallback : null, ContextLength = 256, MaxBatchTokens = 256,
+            Devices = [slot], Fallback = gpu && cpuFallback ? fallback : null, ContextLength = context, MaxBatchTokens = 256,
             DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot }, KvCacheType = f32Kv ? Sharplight.Tensors.DataType.F32 : null,
         });
         return (model, gpu && cpuFallback ? [slot, fallback] : [slot]);
@@ -341,9 +342,9 @@ public class FamilyGenerationTests
     }
 
     private static (int[] Ids, string Text) Generate(string path, string prompt, int n, string provider, bool cpuFallback, ReferenceLogits? reference = null, bool f32Kv = false,
-        int[]? teacherIds = null, int[]? nearTies = null)
+        int[]? teacherIds = null, int[]? nearTies = null, int context = 256)
     {
-        var (model, slots) = Load(path, provider, cpuFallback, f32Kv);
+        var (model, slots) = Load(path, provider, cpuFallback, f32Kv, context);
         try
         {
             if (reference is not null)
@@ -441,7 +442,7 @@ public class FamilyGenerationTests
         {
             bool teacherForced = gpu && c.Kind == "ids" && c.GpuNearTies is not null;
             result = Generate(path, c.Prompt, c.Kind == "ids" ? c.Ids.Length : c.Tokens, provider, c.NeedsCpuFallback, reference, c.F32KvCache,
-                teacherForced ? c.Ids : null, teacherForced ? c.GpuNearTies : null);
+                teacherForced ? c.Ids : null, teacherForced ? c.GpuNearTies : null, c.Context);
         }
         catch (SkipException s)
         {

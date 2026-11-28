@@ -193,6 +193,9 @@ internal sealed unsafe partial class CpuCompiledSegment
             case "CausalConv1d":
                 LowerCausalConv1d(n);
                 return;
+            case "RoundNvfp4":
+                LowerRoundNvfp4(n);
+                return;
             case "WindowPool":
                 LowerWindowPool(n);
                 return;

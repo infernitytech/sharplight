@@ -99,9 +99,12 @@ public class GgufValidationTests
         Assert.Contains(check.Problems, problem => problem.Contains("group-limited expert routing", StringComparison.Ordinal));
     }
 
-    /// <summary>Kolibri 1.1's cross-layer KV sharing and block-sparse indexer are rejected from the header (sweep 2026-11-28).</summary>
+    /// <summary>
+    /// Kolibri 1.1's cross-layer KV sharing and sparse-attention indexer are supported (#192): the header check no longer rejects them, as it
+    /// did after the 2026-11-28 sweep.
+    /// </summary>
     [Fact]
-    public void Kolibri11_SharedKvAndIndexer_AreProblems()
+    public void Kolibri11_SharedKvAndIndexer_AreAccepted()
     {
         var metadata = new Dictionary<string, object>
         {
@@ -113,14 +116,7 @@ public class GgufValidationTests
         var check = GgufSupport.Validate(metadata, [new GgufTensorEntry("token_embd.weight", 0, [8, 16])]);
 
         Assert.True(check.IsComplete);
-        Assert.Contains(check.Problems, problem => problem.Contains("kv_source_map", StringComparison.Ordinal));
-        Assert.Contains(check.Problems, problem => problem.Contains("indexer", StringComparison.Ordinal));
-
-        // Kolibri 1 (identity map, no indexer layers) is not affected.
-        metadata["kolibri1.attention.kv_source_map"] = new int[] { 0, 1, 2 };
-        metadata["kolibri1.attention.indexer.types"] = new bool[] { false, false, false };
-        Assert.DoesNotContain(GgufSupport.Validate(metadata, [new GgufTensorEntry("token_embd.weight", 0, [8, 16])]).Problems,
-            problem => problem.Contains("kolibri1:", StringComparison.Ordinal));
+        Assert.DoesNotContain(check.Problems, problem => problem.Contains("kolibri1:", StringComparison.Ordinal));
     }
 
     [Fact]

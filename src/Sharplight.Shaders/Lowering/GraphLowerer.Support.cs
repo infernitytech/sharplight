@@ -186,6 +186,17 @@ public sealed partial class GraphLowerer
             return OpSupport.No("IndexerTopK: mean groups rotate their first channels as neox pairs only");
         }
 
+        if (selection.Nvfp4 && selection.Mean && (selection.PoolNormEps > 0f || selection.PoolRopeDims > 0))
+        {
+            return OpSupport.No("IndexerTopK: NVFP4 mean groups are neither normed nor rotated on the device");
+        }
+
+        if (selection.CandidateGroup > 0 && selection.Forced && node.Inputs[1].Shape[0] is { IsSymbolic: false } context
+            && (context.Fixed + selection.CandidateGroup * 32L - 1) / (selection.CandidateGroup * 32L) > MaxIndexerCandidateWords)
+        {
+            return OpSupport.No($"IndexerTopK: more than {MaxIndexerCandidateWords * 32} candidate groups per row with always picked positions");
+        }
+
         return node.Inputs[0].Shape[2] is { IsSymbolic: false } keyDims && keyDims.Fixed % 8 == 0 && node.Inputs[0].Shape[1] is { IsSymbolic: false }
             ? OpSupport.Yes
             : OpSupport.No("IndexerTopK: the key size must be a multiple of 8");
