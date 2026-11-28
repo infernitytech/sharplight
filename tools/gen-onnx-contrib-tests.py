@@ -106,22 +106,26 @@ def words(chars):
 
 
 class Case:
-    def __init__(self, name, op, inputs, outputs, attrs=None, inits=None, domain=MS, opset=21, extra_nodes=(), ref=None, exact=False):
+    def __init__(self, name, op, inputs, outputs, attrs=None, inits=None, domain=MS, opset=21, extra_nodes=(), ref=None, exact=False,
+                 output_types=None):
         """inputs: list of (name, array or None for an absent optional input); inits: {name: array} (constant inputs); ref: a numpy
         reference (inputs and constants by name -> outputs) for operators only onnxruntime's GPU providers implement; exact: use ref
-        even where onnxruntime runs the case, because its CPU kernel is not exact on every machine."""
+        even where onnxruntime runs the case, because its CPU kernel is not exact on every machine; output_types: {output: TensorProto
+        type} for outputs whose type onnxruntime cannot infer (DecoderMaskedMultiHeadAttention's qk)."""
         self.name, self.op, self.inputs, self.outputs = name, op, inputs, outputs
         self.attrs, self.inits, self.domain, self.opset = attrs or {}, inits or {}, domain, opset
         self.extra_nodes = extra_nodes
         self.ref = ref
         self.exact = exact
+        self.output_types = output_types or {}
 
     def model(self):
         inits = [numpy_helper.from_array(v, k) for k, v in self.inits.items()]
         node_inputs = [n if (v is not None or n in self.inits) else "" for n, v in self.inputs]
         node = helper.make_node(self.op, node_inputs, self.outputs, domain=self.domain, **self.attrs)
         graph_inputs = [helper.make_tensor_value_info(n, TYPES[v.dtype], v.shape) for n, v in self.inputs if v is not None]
-        graph_outputs = [helper.make_empty_tensor_value_info(o) for o in self.outputs if o]
+        graph_outputs = [helper.make_tensor_value_info(o, self.output_types[o], None) if o in self.output_types
+                         else helper.make_empty_tensor_value_info(o) for o in self.outputs if o]
         graph = helper.make_graph([node, *self.extra_nodes], self.name, graph_inputs, graph_outputs, initializer=inits)
         opsets = [helper.make_opsetid("", self.opset), helper.make_opsetid(MS, 1)]
         return helper.make_model(graph, opset_imports=opsets, ir_version=10)
@@ -487,7 +491,8 @@ def cases():
         names = ["q", "k", "v", "m", "ab", "pk", "pv", "pl", "bw", "ci", "bias"]
         given = dict(inputs)
         ins = [(nm, given[nm]) if nm in given else (nm, None) for nm in names[:max(names.index(nm) for nm in given) + 1]]
-        return Case(name, "DecoderMaskedMultiHeadAttention", ins, list(outputs), {"num_heads": N, "past_present_share_buffer": 1, **(attrs or {})})
+        return Case(name, "DecoderMaskedMultiHeadAttention", ins, list(outputs), {"num_heads": N, "past_present_share_buffer": 1, **(attrs or {})},
+                    output_types={"qk": TensorProto.FLOAT})
 
     def self_inputs(p):
         return [("q", f32(B, 1, D)), ("k", f32(B, 1, D)), ("v", f32(B, 1, D)), ("pk", f32(B, N, M, H)), ("pv", f32(B, N, M, H)),
@@ -573,6 +578,38 @@ def cases():
         Case("ms_qlinear_concat", "QLinearConcat",
              [("ys", None), ("yz", None), ("a", qa), ("as", None), ("az", None), ("b", u8(B, 3, 4, 4)), ("bs", None), ("bz", None)], ["y"],
              {"axis": 1}, inits={"ys": ys_, "yz": yz, "as": as_, "az": az, "bs": bs_, "bz": bz}),
+    ]
+
+    # ---- DecoderMaskedMultiHeadAttention beam search (cache_indirection) and the qk output (appended last, see above) ----------
+    # 2 batch entries x 2 beams: query b reads past row t < p from beam cache_indirection[b // 2, b % 2, t] of its batch entry.
+    BT, BEAM = 2, 2
+    BB = BT * BEAM
+
+    def beam_inputs(p, beam=BEAM):
+        return [("q", f32(BB, 1, D)), ("k", f32(BB, 1, D)), ("v", f32(BB, 1, D)), ("pk", f32(BB, N, M, H)), ("pv", f32(BB, N, M, H)),
+                ("pl", np.array([p], np.int32)), ("bw", np.array([beam], np.int32)),
+                ("ci", RNG.integers(0, beam, (BB // beam, beam, M)).astype(np.int32))]
+
+    beam_mask = np.ones((BB, 5), np.int32)
+    beam_mask[2, 3] = 0
+    cross_mask = np.ones((B, 9), np.int32)
+    cross_mask[0, 7:] = 0
+    out += [
+        dmmha("ms_dmmha_beam", beam_inputs(3)),
+        dmmha("ms_dmmha_beam_last_row", beam_inputs(M - 1)),
+        dmmha("ms_dmmha_beam_mask_bias", [*beam_inputs(4), ("m", beam_mask), ("bias", f32(3 * D))]),
+        # Under beam search onnxruntime reads attention_bias [B, ...] row b / beam (one row per batch entry, shared by its beams).
+        dmmha("ms_dmmha_beam_attention_bias", [*beam_inputs(4), ("ab", f32(BB, N, 1, 5))]),
+        dmmha("ms_dmmha_beam_attention_bias_broadcast", [*beam_inputs(2), ("ab", f32(1, N, 1, 3))]),
+        dmmha("ms_dmmha_beam_width_1", beam_inputs(3, beam=1)),
+        dmmha("ms_dmmha_cross_qk", [("q", f32(B, 1, D)), ("k", f32(B, N, 9, H)), ("v", f32(B, N, 9, H))], outputs=("y", "", "", "qk"),
+              attrs={"past_present_share_buffer": 0, "output_qk": 1}),
+        dmmha("ms_dmmha_cross_qk_mask", [("q", f32(B, 1, D)), ("k", f32(B, N, 9, H)), ("v", f32(B, N, 9, H)), ("m", cross_mask)],
+              outputs=("y", "", "", "qk"), attrs={"past_present_share_buffer": 0, "output_qk": 1}),
+        # Whisper's beam-search decoder: cross attention gets the indirection too and ignores it.
+        dmmha("ms_dmmha_cross_qk_beam", [("q", f32(BB, 1, D)), ("k", f32(BB, N, 9, H)), ("v", f32(BB, N, 9, H)),
+                                         ("bw", np.array([BEAM], np.int32)), ("ci", RNG.integers(0, BEAM, (BT, BEAM, M)).astype(np.int32))],
+              outputs=("y", "", "", "qk"), attrs={"past_present_share_buffer": 0, "output_qk": 1}),
     ]
     return out
 
