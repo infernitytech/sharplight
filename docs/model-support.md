@@ -4342,10 +4342,46 @@ values are 0 with a false observation flag, which is what uni2ts' imputation lea
 Verification of the sampling model: the mixture parameters of every step are compared with uni2ts' distribution object; the sampled forecast (20000
 seeded paths) is compared in probability space with the quantiles of 20000 torch samples: every reference quantile at level l lies between the
 forecast's quantiles at l ± 0.025 (about five standard errors), which holds for all 6 748 checks of the eight cases (torch's RNG is not reproduced, and
-level-space bounds fail in heavy tails, where torch's own seeds differ by up to a quarter of the forecast range on the constant series). Not done: multivariate series and
-covariates (the variate ids and the variate bias; the multivariate API of section 30 exists, Moirai's default `ForecastAsync(TimeSeriesForecastRequest)` forecasts every
-target on its own), batching several series in one pass, a KV cache for Moirai-MoE's patch-by-patch decoding (every pass re-scales the path, so the
-reference re-runs the whole sequence too).
+level-space bounds fail in heavy tails, where torch's own seeds differ by up to a quarter of the forecast range on the constant series). Not done:
+batching several independent series in one pass, multivariate requests on Moirai-MoE (it keeps the default implementation of section 30), the
+automatic patch size for multivariate requests on Moirai 1.1 (refused; uni2ts' validation loss over several targets and covariates is not ported), a KV
+cache for Moirai-MoE's patch-by-patch decoding (every pass re-scales the path, so the reference re-runs the whole sequence too).
+
+### 29.1 Multivariate series and covariates (2026-11-28, issue #112)
+
+Moirai 1.1 and 2.0 implement `ForecastAsync(TimeSeriesForecastRequest)` natively (`SupportsCovariates` true), as uni2ts packs `target_dim` > 1,
+`feat_dynamic_real` and `past_feat_dynamic_real`. Every series is a variate (`MoiraiVariates`): the targets, then the covariates with a known future (uni2ts'
+`feat_dynamic_real`), then the past-only ones (`past_feat_dynamic_real`), up to 128 per request. All take the last context-length steps, left-padded to
+whole patches, and share the time ids, which follow the patches where any target is observed (uni2ts reduces the observation mask over the targets; the
+covariates do not count). Each variate has its own standard scaler (`PackedStdScaler` groups by sample and variate) over its observed values outside the
+prediction rows: a known-future covariate's horizon values are not prediction rows, so they enter its scaler. A request with one target and no covariates
+takes the univariate path unchanged.
+
+The variate attention bias (`encoder.layers.{i}.self_attn.var_attn_bias.emb.weight` [2, heads]: row 1 for keys of the same variate, row 0 for others)
+is exact: graphs rebuilt with the adapter dimension `variateColumns` = C (`TimeSeriesGraphs.VariateColumnsDimension`, C = the variate count rounded up to
+a multiple of 8, through `TaskModel.DefinitionFor`, so `.slm` packages work too) take an f32 input `variates` [rows, C] with the one-hot variate id of every
+row. After the rotary embedding the keys get the C one-hot columns and the queries per head `(w0 + onehot · (w1 − w0)) · √d`, so the score scale
+1 / √d turns their product into exactly the pair's bias. Univariate graphs are unchanged (the bias is a per-head constant there). The multivariate graphs
+compile on first use per C (and patch size), with the row bound the request needs (doubled when a larger one comes).
+
+- **Moirai 1.1**: one pass; rows in uni2ts' order (targets' context patches, targets' horizon patches with the mask embedding, the known-future
+  covariates' context and horizon patches with their values, the past-only covariates' context patches), attention over all rows. Every target is
+  sampled from its own mixtures (one seeded generator for all targets).
+- **Moirai 2.0**: rows ordered by time id (per patch the rows of all variates), so uni2ts' mask, causal in time across variates, is a span per row; a
+  known-future covariate's horizon rows join a pass once the fed rows reach their time (the first pass reads the last context row of every target, which
+  sees none of them). Longer horizons feed every target its level's forecast in one sequence per level and pool the levels × levels forecasts per target,
+  as the univariate path does.
+
+Reference: `reference_moirai.py --multivariate <model>` (refs/<model>-multivariate.json, the format of section 30) feeds uni2ts' forward directly (whole
+history as the context, missing values 0 with a false flag in every series): Moirai2Forecast.predict imputes with CausalMeanImputation and slices
+`feat_dynamic_real` to the context length, which does not fit covariates with a future. uni2ts' Moirai2Forecast.forward breaks on several targets once the
+horizon needs a second pass (the first fed block is rearranged with `predict_token = num_predict_token` though the rows of all targets are predicted
+together, an einops shape error); the script patches that one argument to the assigned row count, as the later blocks already use. Seven cases: two and
+three targets, two targets with leading and inner gaps, two targets over 150 steps (three passes on 2.0), one target with a past-only and two known-future
+covariates (one with gaps), one target with a covariate over 200 steps, two targets with a known-future covariate. Moirai 2.0 matches every quantile within
+1.3e-6 of the forecast's range (CPU and GPU, `Moirai2_multivariate_forecasts_match_the_reference`); Moirai 1.1 (patch size 32) every scaler and mixture
+parameter within 6e-6 (`Moirai1_multivariate_distributions_match_the_reference`), and the sampled quantiles pass the probability-space check of 20000
+samples (`Moirai1_multivariate_sampled_quantiles_match_the_reference_statistically`).
 
 ## 30. Time series: Chronos-2, multivariate series and covariates (2026-11-27, issue #91)
 
@@ -4365,7 +4401,7 @@ covariate's fed-back forecast with its known values).
 
 API: `ITimeSeriesForecaster.ForecastAsync(TimeSeriesForecastRequest, options)` takes several targets (aligned, equal length) and covariates
 (`TimeSeriesCovariate`: a history and, for known-future covariates, the values over the horizon); all series of one request are one group. Models with
-`SupportsCovariates` (Chronos-2) forecast the group jointly; the others get a default implementation that forecasts every target on its own and rejects
+`SupportsCovariates` (Chronos-2, Moirai 1.1 / 2.0 since #112, section 29.1) forecast the group jointly; the others get a default implementation that forecasts every target on its own and rejects
 covariates (`NotSupportedException`). Without a horizon option, the known futures' length is the horizon. Categorical covariates (the pipeline's ordinal /
 target encoding of string columns) are not supported; encode them as numbers.
 
@@ -4387,7 +4423,7 @@ step. Requested levels outside the native ones are interpolated as `interpolate_
 
 Not done: categorical covariates, the pipeline's cross-learning mode (several requests as one group) and batching several requests in one pass (section 31 batches
 Chronos-Bolt only),
-Moirai's multivariate path (variate ids, the variate attention bias, covariate rows; see section 29), TimesFM's covariates.
+TimesFM's covariates (Moirai's multivariate path is section 29.1).
 
 ## 31. Time series: forecasting endpoint and batched Chronos-Bolt (2026-11-27, issue #92)
 
@@ -4546,7 +4582,16 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   prompt logits within 1.3e-3 (rms 2.8e-4) and 24 of 24 greedy ids with f32 activations; with the default CPU int-dot path (8-bit activations,
   29 prompt rows) the logits are within 0.2 (rms 0.04, correlation 0.9997) and the ids agree for 8 tokens until a 0.05 margin. The full Q4_K_M
   (mapped, `--cpu --gpu-mem 60` on a host with 8 GB free) answers "What is the capital of France?" correctly in its thinking at 0.8 tok/s.
-- **Open**: the tiny and cut cases on NVIDIA Vulkan / CUDA and the full model on a GPU (#200; no GPU in these sessions), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
+- **CUDA** (#200, RTX PRO 4500 Blackwell): the tiny HF and GGUF cases give the 21 ids and pass the prompt-logit check; the cut gives all 24 ids
+  of transformers (the case now compares 24, with the int-dot matvec off as in every family case; with it on, CUDA leaves them at the 9th
+  token like the CPU int-dot path) and its prompt logits are within 0.022 of transformers (largest logit 10.7; 0.053 with int-dot; the
+  artifact now holds `GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.reference_logits.json` so the case checks them). The full Q4_K_M fits the 32 GB
+  GPU and answers "What is the capital of France? Answer in one sentence." with "The capital of France is Paris." after its thinking, at
+  147 tok/s decode. `RecurrentRollbackTests` (both tiny models) and `HubSweepFamilyServingTests` (the f32 GGUF) pass on CPU and CUDA
+  (`SHARPLIGHT_TEST_PROVIDER=cuda`, now honoured by both suites). The HF checkpoint's bf16 weights take f16 tensor-core GEMMs for batched
+  rows and the matvec for single rows, which moves one random prompt's 23rd greedy id; it passes with `matrix_f16` disabled, so the HF
+  checkpoint stays out of the serving test. So the `GatedRmsNorm` and grouped-head (`Tile`) paths agree with transformers on CUDA.
+- **Open**: NVIDIA Vulkan (#219; the RTX PRO 4500 container has no working Vulkan ICD), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
   licence notice).
 
 ## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)

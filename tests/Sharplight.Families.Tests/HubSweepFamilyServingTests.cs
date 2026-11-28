@@ -1,4 +1,5 @@
 using Sharplight.Cpu;
+using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
@@ -7,7 +8,7 @@ using Sharplight.Vulkan;
 namespace Sharplight.Families.Tests;
 
 /// <summary>
-/// The families of bring-up round 11 (<see cref="HubSweepFamilyCases"/>) and of <see cref="LlamaCppAdditionsFamilyCases"/> behind the continuous-batching engine: greedy output of prompts of different
+/// The families of bring-up round 11 (<see cref="HubSweepFamilyCases"/>), of <see cref="LlamaCppAdditionsFamilyCases"/> and GigaChat4 behind the continuous-batching engine: greedy output of prompts of different
 /// lengths decoded together, prefilled in small chunks, is token-identical to decoding each prompt alone.
 /// </summary>
 public class HubSweepFamilyServingTests
@@ -41,6 +42,10 @@ public class HubSweepFamilyServingTests
             "gguf/tiny-random-raon1-mini-f32.gguf",
             "hf/tiny-random-raon1-nano",
             "gguf/tiny-random-raon1-nano-f32.gguf",
+            // GigaChat4 (#191, #200): Gated DeltaNet next to latent attention with a top-4 indexer, GatedNorm everywhere. Only the f32 GGUF:
+            // the HF checkpoint's bf16 weights take f16 tensor-core GEMMs for batched rows on CUDA and the matvec for single rows, and that
+            // rounding moves one of these random prompts' greedy ids at token 23 (passes with matrix_f16 disabled).
+            "gguf/tiny-random-gigachat4-f32.gguf",
         ];
         foreach (string model in models)
         {
@@ -104,11 +109,14 @@ public class HubSweepFamilyServingTests
             return cpu.OpenDevice(cpu.GetDevices()[0]);
         }
 
-        var p = new VulkanProvider();
-        Assert.SkipUnless(p.CheckAvailability().IsAvailable, "Vulkan is not available");
+        // The GPU variant runs on Vulkan, or on CUDA with SHARPLIGHT_TEST_PROVIDER=cuda (hosts without a working Vulkan ICD).
+        IExecutionProvider p = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
+            ? new CudaProvider()
+            : new VulkanProvider();
+        Assert.SkipUnless(p.CheckAvailability().IsAvailable, $"{p.Name} is not available");
         var devs = p.GetDevices();
         var dev = devs.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devs.FirstOrDefault();
-        Assert.SkipWhen(dev is null, "no Vulkan device");
+        Assert.SkipWhen(dev is null, $"no {p.Name} device");
         return p.OpenDevice(dev!);
     }
 }

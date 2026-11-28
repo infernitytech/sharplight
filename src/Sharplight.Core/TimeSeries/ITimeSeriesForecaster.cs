@@ -5,7 +5,7 @@ namespace Sharplight.TimeSeries;
 /// <summary>
 /// Probabilistic time-series forecasting (kind <see cref="Models.ModelKinds.TimeSeriesForecasting"/>: Chronos, Chronos-Bolt, TimesFM, Moirai): the history of one
 /// univariate series in, quantile forecasts of the next steps out; <see cref="ForecastAsync(TimeSeriesForecastRequest, TimeSeriesForecastOptions?, CancellationToken)"/> forecasts
-/// several related series jointly, with covariates where the model supports them (Chronos-2). Follows the task-client pattern of every model kind (<see cref="ITaskClient"/>);
+/// several related series jointly, with covariates where the model supports them (Chronos-2, Moirai 1.x / 2.0). Follows the task-client pattern of every model kind (<see cref="ITaskClient"/>);
 /// the call runs the compiled graphs off the caller's thread, one request at a time.
 /// </summary>
 public interface ITimeSeriesForecaster : ITaskClient
@@ -55,7 +55,7 @@ public interface ITimeSeriesForecaster : ITaskClient
     }
 
     /// <summary>
-    /// Whether the model forecasts the targets of a <see cref="TimeSeriesForecastRequest"/> jointly and uses its covariates (Chronos-2). When false,
+    /// Whether the model forecasts the targets of a <see cref="TimeSeriesForecastRequest"/> jointly and uses its covariates (Chronos-2, Moirai 1.x / 2.0). When false,
     /// <see cref="ForecastAsync(TimeSeriesForecastRequest, TimeSeriesForecastOptions?, CancellationToken)"/> forecasts every target on its own and rejects covariates.
     /// </summary>
     public bool SupportsCovariates => false;

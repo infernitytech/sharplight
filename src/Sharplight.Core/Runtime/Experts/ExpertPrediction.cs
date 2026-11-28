@@ -27,13 +27,25 @@ internal static class ExpertPrediction
     public static bool IsEnabled => Environment.GetEnvironmentVariable(Variable) is not ("0" or "off" or "false");
 
     /// <summary>
-    /// The predicted experts of a row that are read ahead, of its top-k: the best <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c>, by default 5/8 of k
-    /// (5 of 8). The replay (docs/benchmarks.md section 145) puts the trade there: the best 5 of 8 predicted experts are right ~90 % of the time,
-    /// all 8 save a few more waits for ~20 % more bytes read.
+    /// The admission of read-ahead predictions: <c>SHARPLIGHT_EXPERT_PREDICT_MASS</c> (a share in (0, 1]) admits per row the best ranks whose
+    /// normalized router scores reach that share of the row's weight, at most <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> (unset: every rank);
+    /// without it a row admits a fixed count, <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> or by default 5/8 of k (5 of 8; the replay of
+    /// docs/benchmarks.md section 145: the best 5 of 8 are right ~90 % of the time, all 8 save a few more waits for ~20 % more bytes read).
     /// </summary>
-    public static int Ranks(int k) => int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_RANKS"), out int r) && r > 0
-        ? Math.Min(r, k)
-        : Math.Max(1, (5 * k + 7) / 8);
+    public static ExpertAdmission Admission
+    {
+        get
+        {
+            bool ranksSet = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_RANKS"), out int r) && r > 0;
+            if (float.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_MASS"), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out float mass) && mass > 0)
+            {
+                return new ExpertAdmission(ranksSet ? r : int.MaxValue, Math.Min(mass, 1f));
+            }
+
+            return new ExpertAdmission(ranksSet ? r : -1, 0);
+        }
+    }
 
     /// <summary>Whether a prediction reads ahead (else it is only traced).</summary>
     public static bool ReadsAhead => Environment.GetEnvironmentVariable(Variable) is not "trace";
@@ -100,7 +112,8 @@ internal static class ExpertPrediction
 
                 string weights = string.Join(',', nextProducts.Select(p => p.Inputs[1].Weight!.Name).Distinct());
                 rewriter.InsertAfter(anchor, StandardOps.ExpertPrefetch,
-                    Attributes.From(("weights", weights), ("group", nextGroup + PlacementPlanner.ExpertGroupSuffix)), [copies[topK.Outputs[1]]], group);
+                    Attributes.From(("weights", weights), ("group", nextGroup + PlacementPlanner.ExpertGroupSuffix)),
+                    [copies[topK.Outputs[1]], copies[topK.Outputs[0]]], group);
                 predicted++;
             }
             catch (ArgumentException)

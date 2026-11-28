@@ -13,12 +13,16 @@ namespace Sharplight.TimeSeries;
 /// <see cref="TimeSeriesForecastOptions.PatchSize"/> (default <see cref="TimeSeriesGraphs.PatchSizeKey"/>), each size compiling its graph on first use.
 /// <see cref="TimeSeriesForecastOptions.AutoPatchSize"/> follows uni2ts' <c>patch_size="auto"</c>: every patch size forecasts the history's last horizon
 /// from the steps before it, and the one whose mixture gives those held-out values the lowest mean negative log density forecasts the request.
+/// Multivariate requests (several targets, covariates) pack every series as a variate of one pass (<see cref="MoiraiVariates"/>, the graph built for
+/// <see cref="TimeSeriesGraphs.VariateColumnsDimension"/>): the targets' horizon rows hold the mask embedding, a known-future covariate's horizon rows its
+/// values; each target is sampled from its own mixtures.
 /// </summary>
 internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
 {
     private static readonly float[] s_levels = [0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f];
     private readonly TaskModel _model;
     private readonly Dictionary<int, CompiledModel> _compiled = [];
+    private readonly Dictionary<(int PatchSize, int Columns), (CompiledModel Compiled, long Rows)> _multivariate = [];
     private readonly int[] _patchSizes;
     private readonly int _defaultPatchSize;
     private readonly int _maxHorizon;
@@ -53,6 +57,9 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
     /// <summary>The patch sizes the model was trained with (<see cref="TimeSeriesForecastOptions.PatchSize"/>).</summary>
     public IReadOnlyList<int> PatchSizes => _patchSizes;
 
+    /// <summary>Moirai forecasts several targets jointly and uses covariates (past-only and known-future).</summary>
+    public bool SupportsCovariates => true;
+
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
@@ -68,6 +75,41 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         var random = options?.Seed is { } seed ? new Random(seed) : new Random();
         var context = history.ToArray();
         return BackgroundCompute.RunAsync(_gate, () => Forecast(context, horizon, patchSize, samples, new VariateSampler(random), levels, cancellationToken), cancellationToken);
+    }
+
+    public async Task<TimeSeriesMultivariateForecast> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(request);
+        int horizon = CheckHorizon(TimeSeriesHistory.Horizon(request, options, PredictionLength));
+        TimeSeriesHistory.Validate(request, horizon);
+        if (request.Targets.Count == 1 && request.Covariates.Count == 0)
+        {
+            return new TimeSeriesMultivariateForecast([await ForecastAsync(request.Targets[0], (options ?? new()) with { Horizon = horizon }, cancellationToken).ConfigureAwait(false)]);
+        }
+
+        int samples = options?.SampleCount ?? _defaultSamples;
+        ArgumentOutOfRangeException.ThrowIfLessThan(samples, 1, nameof(options));
+        int patchSize = CheckMultivariatePatchSize(options?.PatchSize);
+        var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, s_levels);
+        var sampler = new VariateSampler(options?.Seed is { } seed ? new Random(seed) : new Random());
+        var variates = MoiraiVariates.Create(request, ContextLength, horizon, patchSize);
+        return await BackgroundCompute.RunAsync(_gate, () =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var distributions = Pass(variates, horizon);
+            return new TimeSeriesMultivariateForecast([.. distributions.Select(d => Sample(d.Loc, d.Scale, d.Parameters, horizon, samples, sampler, levels))]);
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The predictive distribution of every step of every target of a multivariate request (for parity tests), as <see cref="DistributionAsync(float[], int, int?)"/>.</summary>
+    internal Task<(float Loc, float Scale, double[][] Parameters)[]> DistributionAsync(TimeSeriesForecastRequest request, int horizon, int? patchSize = null)
+    {
+        CheckHorizon(horizon);
+        TimeSeriesHistory.Validate(request, horizon);
+        var variates = MoiraiVariates.Create(request, ContextLength, horizon, CheckMultivariatePatchSize(patchSize));
+        return BackgroundCompute.RunAsync(_gate, () => Pass(variates, horizon), CancellationToken.None);
     }
 
     /// <summary>
@@ -111,6 +153,11 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
             compiled.Dispose();
         }
 
+        foreach (var (compiled, _) in _multivariate.Values)
+        {
+            compiled.Dispose();
+        }
+
         _gate.Dispose();
     }
 
@@ -131,6 +178,17 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         if (size != TimeSeriesForecastOptions.AutoPatchSize && !_patchSizes.Contains(size))
         {
             throw new ArgumentOutOfRangeException("options", $"Patch size {size} is not one of the model's ({string.Join(", ", _patchSizes)}) or {TimeSeriesForecastOptions.AutoPatchSize} (auto).");
+        }
+
+        return size;
+    }
+
+    private int CheckMultivariatePatchSize(int? patchSize)
+    {
+        int size = CheckPatchSize(patchSize);
+        if (size == TimeSeriesForecastOptions.AutoPatchSize)
+        {
+            throw new NotSupportedException("The automatic patch size is not supported for multivariate requests (several targets or covariates); pass a patch size.");
         }
 
         return size;
@@ -157,6 +215,12 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         }
 
         var (loc, scale, parameters) = Distribution(history, horizon, patchSize);
+        return Sample(loc, scale, parameters, horizon, sampleCount, sampler, levels);
+    }
+
+    // Draws sampleCount values per step from the mixtures; the quantiles are the samples' empirical quantiles, the mean their mean.
+    private TimeSeriesForecast Sample(float loc, float scale, double[][] parameters, int horizon, int sampleCount, VariateSampler sampler, IReadOnlyList<float> levels)
+    {
         var quantiles = new float[levels.Count][];
         for (int l = 0; l < levels.Count; l++)
         {
@@ -298,6 +362,123 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         }
 
         return (loc, scale, parameters);
+    }
+
+    /// <summary>
+    /// One pass of the masked encoder over a multivariate request, rows in uni2ts' order: the targets' context patches, the targets' horizon patches (mask
+    /// embedding), the known-future covariates' context and horizon patches (their values), the past-only covariates' context patches; every row its
+    /// variate's one-hot id, the attention over all rows. Returns per target the scaler's loc and scale and the mapped mixture parameters of every step.
+    /// </summary>
+    private (float Loc, float Scale, double[][] Parameters)[] Pass(MoiraiVariates m, int horizon)
+    {
+        int ps = m.PatchSize;
+        int context = m.ContextPatches;
+        int future = m.FuturePatches;
+        var layout = new List<(int Variate, bool Future)>();
+        for (int d = 0; d < m.Targets; d++)
+        {
+            layout.Add((d, false));
+        }
+
+        for (int d = 0; d < m.Targets; d++)
+        {
+            layout.Add((d, true));
+        }
+
+        for (int k = 0; k < m.Known; k++)
+        {
+            layout.Add((m.Targets + k, false));
+            layout.Add((m.Targets + k, true));
+        }
+
+        for (int q = 0; q < m.Past; q++)
+        {
+            layout.Add((m.Targets + m.Known + q, false));
+        }
+
+        int rows = layout.Sum(l => l.Future ? future : context);
+        int reads = m.Targets * future;
+        var compiled = MultivariateCompiled(ps, m.Columns, rows, reads);
+        var patches = new float[rows * ps];
+        var predict = new float[rows];
+        var positions = new int[rows];
+        var spans = new int[rows * 2];
+        var oneHot = new float[rows * m.Columns];
+        var read = new int[reads];
+        int row = 0;
+        foreach (var (variate, isFuture) in layout)
+        {
+            var (loc, scale) = m.Scales[variate];
+            bool target = variate < m.Targets;
+            for (int j = 0; j < (isFuture ? future : context); j++, row++)
+            {
+                for (int c = 0; c < ps; c++)
+                {
+                    float value = !isFuture ? m.Values[variate][(j * ps) + c] : target ? 0f : m.Future[variate - m.Targets][(j * ps) + c];
+                    patches[(row * ps) + c] = MoiraiPatches.Scaled(value, loc, scale);
+                }
+
+                predict[row] = isFuture && target ? 1f : 0f;
+                positions[row] = isFuture ? m.FirstFutureTime + j : m.Times[j];
+                spans[(2 * row) + 1] = rows;
+                m.OneHot(oneHot, row, variate);
+                if (isFuture && target)
+                {
+                    read[(variate * future) + j] = row;
+                }
+            }
+        }
+
+        compiled.SetInput<float>(Input(compiled, TimeSeriesGraphs.PatchesInput), patches);
+        compiled.SetInput<float>(Input(compiled, TimeSeriesGraphs.PredictMaskInput), predict);
+        compiled.SetInput<int>(Input(compiled, TimeSeriesGraphs.PositionsInput), positions);
+        compiled.SetInput<int>(Input(compiled, TimeSeriesGraphs.SpansInput), spans);
+        compiled.SetInput<float>(Input(compiled, TimeSeriesGraphs.VariatesInput), oneHot);
+        compiled.SetInput<int>(Input(compiled, TimeSeriesGraphs.ReadRowsInput), read);
+        var run = new RunParameters();
+        run.Symbols[TimeSeriesGraphs.PatchSymbol] = rows;
+        run.Symbols[TimeSeriesGraphs.ReadSymbol] = reads;
+        compiled.Run(run);
+        int columns = _mixture.Columns;
+        var output = new float[reads * ps * columns];
+        compiled.GetOutput<float>(TimeSeriesGraphs.DistributionOutput, output);
+        var result = new (float, float, double[][])[m.Targets];
+        for (int d = 0; d < m.Targets; d++)
+        {
+            var parameters = new double[horizon][];
+            for (int t = 0; t < horizon; t++)
+            {
+                parameters[t] = _mixture.Map(output.AsSpan(((d * future * ps) + t) * columns, columns));
+            }
+
+            result[d] = (m.Scales[d].Loc, m.Scales[d].Scale, parameters);
+        }
+
+        return result;
+    }
+
+    // The multivariate graph of a patch size and variate column count, compiled for at least `rows` patch rows (recompiled, with the bound doubled, when a
+    // request needs more).
+    private CompiledModel MultivariateCompiled(int patchSize, int columns, int rows, int reads)
+    {
+        long bound = Math.Max(rows, reads);
+        if (_multivariate.TryGetValue((patchSize, columns), out var entry))
+        {
+            if (entry.Rows >= bound)
+            {
+                return entry.Compiled;
+            }
+
+            entry.Compiled.Dispose();
+            bound = Math.Max(bound, 2 * entry.Rows);
+        }
+
+        bound = Math.Max(bound, 256);
+        var bounds = new Dictionary<string, long> { [TimeSeriesGraphs.PatchSymbol] = bound, [TimeSeriesGraphs.ReadSymbol] = bound };
+        var compiled = _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.MaskedEncoderGraph(patchSize), bounds,
+            new Dictionary<string, long> { [TimeSeriesGraphs.VariateColumnsDimension] = columns });
+        _multivariate[(patchSize, columns)] = (compiled, bound);
+        return compiled;
     }
 
     private static Graph.Value Input(CompiledModel compiled, string name) => compiled.Graph.Inputs.First(v => v.Input!.Name == name);
