@@ -1594,7 +1594,9 @@ audio is cut, as the wrapper does. VoiceDesign takes the voice description from 
 prompt); it has no speakers and no cloning. Greedy in-context cloning tends not to stop (the reference's voice runs on, also in the reference); the models' sampling defaults stop.
 
 OmniVoice loading: the model folder is enough; the Hugging Face importer reports its `audio_tokenizer/` folder (the Higgs Audio v2 tokenizer, section 16) as the `vocoder`
-companion, and `OmniVoiceAdapter` (composite) builds the backbone with `DecoderAdapter` as a bidirectional masked-diffusion model whose `denoise` graph takes embedding rows
+companion (fine-tunes that ship only `model.safetensors`, such as tokenaii/Replica-Harf-EG / -SA, use the base model's tokenizer as the omnivoice package does: the
+importer then takes k2-fsa/OmniVoice's `audio_tokenizer/` (pinned revision first) or eustlb/higgs-audio-v2-tokenizer from the Hugging Face cache, Studio's catalog installs
+k2-fsa/OmniVoice's into the model folder, and without either the loader's error names that folder; #194, section 33.3), and `OmniVoiceAdapter` (composite) builds the backbone with `DecoderAdapter` as a bidirectional masked-diffusion model whose `denoise` graph takes embedding rows
 (`decoder.embedding_input`; the 8 audio heads are the output projection) and the tokenizer's encoder and decoder graphs under `codec.`. `OmniVoiceSynthesizer` follows the
 official `generate`: the style tokens (`<|denoise|>` with a reference, `<|lang_start|>..`, `<|instruct_start|>..`), the text (the reference's transcript first; non-verbal tags such
 as `[laughter]` are tokenized on their own), the reference's codes and as many mask frames as the rule-based length estimate gives (`SpeechSynthesisOptions.Speed` divides it); each
@@ -4589,7 +4591,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
 | 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: #171) |
 | 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | rejected (conformer with CTC / RNN-T heads, custom code). #195 |
-| 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/` | do not load: the codec folder is missing (the omnivoice package takes the base model's). #194 |
+| 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |
 | 14 | hindsight-ai/hs-embed-1 | embeddings | 39k / 10 | ModernBERT (mmBERT-small) F32, mean pooling | **verified**, no code change: 8 texts tokenized identically, cosine to sentence-transformers above 0.9999995 on CPU and CUDA (`ReferenceTests.Embeddings`, new fixture); catalog entry `hs-embed-1` (companion of hs-rerank-1) |
 | 15 | knowledgator/EdgeCoder-Multilingual-61M, -31M | embeddings | 3.5k / 31 | `deberta-v2` | rejected. DeBERTa-v2/v3 HF import: #196 |
@@ -4611,7 +4613,32 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 - **Tools**: `bench/ParitySweep --cuda` runs on the CUDA provider (machines without a working Vulkan driver); `bench/ModelSweep` with
   `SWEEP_IDS=1` prints the token ids for a reference run outside the sweep.
 
+- **Composite models in ModelSweep** (#194): the sweep skipped every nested non-safetensors file, so a TTS model's codec folder (`audio_tokenizer/config.json`)
+  was never fetched and even the verified k2-fsa/OmniVoice reported "No adapter for architecture 'omnivoice'"; it now fetches the small files of every folder
+  holding a safetensors file and reports `ok omnivoice (speech-synthesis)`.
+
 Catalog: `inkling-2-mini` gained the ggml-org IQ4_NL GGUF variant (17.6 GB, text decoder; the entry stays partial), `hs-embed-1` is new.
+
+### 33.3 OmniVoice fine-tunes without their audio tokenizer (#194)
+
+tokenaii/Replica-Harf-EG (Egyptian Arabic, revision 85ea014) and -SA (Saudi / Najdi Arabic, f7f8ce8) are OmniVoice fine-tunes with k2-fsa/OmniVoice's config
+and tokenizer that ship only `model.safetensors`; the omnivoice package then loads eustlb/higgs-audio-v2-tokenizer, whose files are identical to k2-fsa/OmniVoice's
+`audio_tokenizer/` (same sha256). Sharplight now:
+
+- takes the tokenizer from the Hugging Face cache when the model folder has none (`OmniVoiceHfMapping.FindCompanions`: k2-fsa/OmniVoice's `audio_tokenizer/`,
+  pinned revision c5fdb5c first, then eustlb/higgs-audio-v2-tokenizer; `HF_HUB_CACHE`, `HF_HOME/hub` or `~/.cache/huggingface/hub`);
+- otherwise fails with a message naming that folder (`ICompositeModelAdapter.DescribeMissingSources`, which the architecture catalog asks before "No adapter");
+- installs k2-fsa/OmniVoice's `audio_tokenizer/` into the model folder from Studio's catalog (entries `replica-harf-eg`, `replica-harf-sa`, companion
+  `intoVariantFolder`).
+
+Verification (Replica-Harf-EG, CPU, float32, greedy; `make_omnivoice_reference.py` with `OMNIVOICE_TEXT` = an Egyptian Arabic sentence and `OMNIVOICE_LANGUAGE` =
+`egyptian arabic`; `OmniVoiceTests` with `SHARPLIGHT_OMNIVOICE` / `SHARPLIGHT_OMNIVOICE_REF` and the tokenizer found in the cache): prompt ids identical (language
+tag `arz`), logits at the first / last of 32 steps 5.8e-7 / 6.2e-7 (cloning from jfk.wav) and 5.8e-7 / 7.2e-7 (designed voice) relative RMS, greedy codes identical
+(0 of 1736, 0 of 992), reference codes 0 of 2200 differ, decoded audio 2.8e-6 / 3.6e-6. References: artifact `refs/omnivoice-replica-harf-eg-issue-194.tar.gz`.
+(The test helper passed the language name to `BuildPrompt` unresolved; `SynthesizeAsync` always resolved it, so only the test changed.) -SA has the same
+config and tokenizer and imports; it was not compared. Licence: TokenAI's custom non-commercial licence (no commercial use, including hosting; the name and
+the TokenAI / OmniVoice attribution must be kept), on top of OmniVoice's CC-BY-NC weights and the Boson Higgs Audio 2 Community License of the tokenizer;
+shown as the catalog entries' licence notice.
 
 ## 34. GigaChat4 (2026-11-28, issue #191)
 

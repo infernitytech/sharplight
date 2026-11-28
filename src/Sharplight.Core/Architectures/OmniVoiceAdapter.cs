@@ -35,6 +35,12 @@ internal sealed class OmniVoiceAdapter : ICompositeModelAdapter
     /// <summary>The prefix of the codec's weights in the model.</summary>
     public const string CodecPrefix = "codec.";
 
+    /// <summary>The Hub repository of the base model whose <c>audio_tokenizer/</c> folder fine-tunes without one use (#194).</summary>
+    public const string BaseRepository = "k2-fsa/OmniVoice";
+
+    /// <summary>The pinned revision of <see cref="BaseRepository"/> (the verified catalog entry's).</summary>
+    public const string BaseRevision = "c5fdb5ccb189668d56333f77ba2629f4cd7535f4";
+
     /// <summary>The model family recorded in the language model component's configuration.</summary>
     public const string Family = "omnivoice";
 
@@ -51,6 +57,26 @@ internal sealed class OmniVoiceAdapter : ICompositeModelAdapter
     public bool CanLoad(ModelSourceSet sources)
         => sources.Primary.Architecture == Architecture && sources.Auxiliary.TryGetValue(AuxiliaryRoles.Vocoder, out var codec)
            && codec.Architecture == HiggsAudioCodecParameters.Architecture;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Fine-tunes that ship only the language model (tokenaii/Replica-Harf-EG / -SA) use the base model's tokenizer, as the omnivoice package does: the message names
+    /// the <c>audio_tokenizer/</c> folder of k2-fsa/OmniVoice.
+    /// </remarks>
+    public string? DescribeMissingSources(ModelSourceSet sources)
+    {
+        if (sources.Primary.Architecture != Architecture)
+        {
+            return null;
+        }
+
+        string found = sources.Auxiliary.TryGetValue(AuxiliaryRoles.Vocoder, out var codec)
+            ? $"its '{AuxiliaryRoles.Vocoder}' source is '{codec.Architecture}', not the Higgs Audio v2 tokenizer ('{HiggsAudioCodecParameters.Architecture}')"
+            : $"'{sources.Primary.Path}' has none";
+        return $"OmniVoice needs its audio tokenizer (the Higgs Audio v2 tokenizer) as the '{AuxiliaryRoles.Vocoder}' auxiliary source, and {found}. Fine-tunes that ship "
+            + $"only model.safetensors use the base model's: copy the audio_tokenizer/ folder of {BaseRepository} (revision {BaseRevision}) into the model folder, "
+            + "or pass that folder as the vocoder auxiliary source (Studio's catalog installs it with the model).";
+    }
 
     /// <inheritdoc/>
     public ModelDefinition Build(ModelSourceSet sources, AdapterOptions options, ArchitectureCatalog architectures)
