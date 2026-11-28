@@ -202,6 +202,7 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             {
                 ["merger.pool"] = true, ["merger.pool.scale"] = "mean", ["resize.filter"] = "bilinear", ["image_token"] = "<start_of_image>",
                 ["image_begin_token"] = "<start_of_image>", ["image_end_token"] = "<end_of_image>", ["image_attention"] = "bidirectional",
+                ["resize.pass_order"] = "pillow",
             }),
         // Idefics3 / SmolVLM: SigLIP tower, trunk post-norm v.post_ln, pixel shuffle (clip.vision.projector.scale_factor) and the linear
         // mm.model.fc; images are cut into tiles of clip.vision.image_size after a Lanczos resize to clip.vision.preproc_image_size (default
@@ -216,7 +217,7 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             Extra: new Dictionary<string, object>
             {
                 ["resize.filter"] = "lanczos", ["image_token"] = "<image>", ["image_begin_token"] = "<fake_token_around_image>",
-                ["tile.layout"] = "idefics3", ["tile.global_token"] = "<global-img>",
+                ["tile.layout"] = "idefics3", ["tile.global_token"] = "<global-img>", ["resize.pass_order"] = "pillow",
             }),
         // LFM2-VL: SigLIP 2 NaFlex tower (the 16×16 position grid resampled to every view with PyTorch's antialiased bilinear interpolate),
         // trunk post-norm v.post_ln, pixel unshuffle (clip.vision.projector.scale_factor), LayerNorm mm.input_norm (eps 1e-5) and the exact-GELU MLP

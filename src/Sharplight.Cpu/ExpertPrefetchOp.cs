@@ -6,7 +6,8 @@ namespace Sharplight.Cpu;
 /// <summary>
 /// A next-layer expert prediction (<c>ExpertPrefetch</c>): passes the distinct predicted experts of a decode-sized pass to the expert store,
 /// which reads ahead those its cache lacks. A row admits its best ranks by <see cref="ExpertPrediction.Admission"/>: a fixed count, or as many
-/// as the router's normalized top-k scores need to reach a share of the row's weight. Passes that select more experts than a chunk of the
+/// as the router's normalized top-k scores need to reach a share of the row's weight; without an explicit admission every rank where the store
+/// found a drive bound by a latency per read (<see cref="ExpertStore.PredictsAllRanks"/>). Passes that select more experts than a chunk of the
 /// cache (prefill) predict nothing: they read their experts chunk by chunk anyway.
 /// </summary>
 internal sealed unsafe class ExpertPrefetchOp : CpuOp
@@ -24,10 +25,11 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
     /// <summary>The scores handed to the store, in <c>_experts</c>' order.</summary>
     private readonly float[] _predictedWeights;
     private float[] _row = [];
-    private ExpertAdmission? _admission;
+    private readonly ExpertAdmission _admission;
 
-    public ExpertPrefetchOp(TRef ids, TRef? scores, ExpertStore store, DiskExpertTensor[] tensors, string group, bool readAhead)
+    public ExpertPrefetchOp(TRef ids, TRef? scores, ExpertStore store, DiskExpertTensor[] tensors, string group, bool readAhead, ExpertAdmission admission)
     {
+        _admission = readAhead ? admission : ExpertAdmission.All;
         _ids = ids;
         _scores = scores;
         _store = store;
@@ -52,9 +54,10 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
             _row = new float[k];
         }
 
-        // Traced predictions keep every rank (for the replay); read-ahead admits the best ones.
-        var admission = _admission ??= _readAhead ? ExpertPrediction.Admission : ExpertAdmission.All;
+        // Traced predictions keep every rank (for the replay); read-ahead admits the best ones, or every rank where the store's probe found a
+        // drive with a latency per read and bandwidth to spare (ExpertReadTuning; ChunkExperts lays the cache out, probe included).
         int limit = _store.ChunkExperts(_tensors[0]);
+        var admission = _admission is { MaxRanks: <= 0, Mass: <= 0 } && _store.PredictsAllRanks ? ExpertAdmission.All : _admission;
         int* ids = (int*)_ids.P;
         float* scores = _scores is null ? null : (float*)_scores.P;
         int count = 0;

@@ -15,6 +15,6 @@ internal enum OnnxValueKind
     /// <summary>An optional value: an element or nothing.</summary>
     Optional,
 
-    /// <summary>A map (not supported by the translator).</summary>
+    /// <summary>A map from int64 or string keys to values of one type (its key type is the value info's element type).</summary>
     Map,
 }

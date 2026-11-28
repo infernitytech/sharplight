@@ -4585,6 +4585,64 @@
               "sha256": "34754a0bc132e94de58d4ff50041b3481ebbad19bcde01977bdf32d5b0c9c547"
             }
           ]
+        },
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 3393754341,
+          "companions": [],
+          "repository": "openbmb/MiniCPM-V-4.6",
+          "revision": "97328f3c2d70c4645b6a35594807eb6932068635",
+          "include": [
+            "chat_template.jinja",
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "preprocessor_config.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 7301,
+              "gitOid": "f25b6ac32579e33b2d7041442e76d9137a0311fa"
+            },
+            {
+              "path": "config.json",
+              "size": 2378,
+              "gitOid": "dbe7f74b10746936eb2637ba14f5bf5515b5721c"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 214,
+              "gitOid": "b80dd7cba268869847631d044ba360aeff64ba7c"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2600957528,
+              "sha256": "aa67da5820411176d0f9593a00265bc25a73c45f62dc5a605a93b1b5516a0d34"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 315,
+              "gitOid": "f8619291054b6d574c16d9903c0070aa61c73bd0"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 19992481,
+              "sha256": "33861e37bb955af1e3f3061182b820f347eba2b9c2c1011c82794bf0d6e77b54"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 8997,
+              "gitOid": "9b6fab078fcc380bdd4ab6fa8d9ac3310d6709d9"
+            }
+          ]
         }
       ],
       "companions": [
@@ -4611,7 +4669,7 @@
       ],
       "verification": {
         "reference": "llama.cpp, transformers",
-        "summary": "64 greedy tokens of two image descriptions (the overview alone; overview \u002B 1x2 slices) identical to llama-mtmd-cli (HEAD a07831a, thinking off) and to transformers on the mmproj\u0027s weights (F16 \u002B F16 mmproj, CPU and GPU); a third size against transformers; tiny MiniCPM-V 4.6 towers (16x and 4x) vs transformers",
+        "summary": "64 greedy tokens of two image descriptions (the overview alone; overview \u002B 1x2 slices) identical to llama-mtmd-cli (HEAD a07831a, thinking off) and to transformers on the mmproj\u0027s weights (F16 \u002B F16 mmproj, CPU and GPU); a third size against transformers; the BF16 safetensors (#142): 64 greedy tokens identical to transformers in float32 on the same weights for the three sizes, 16x and (downsample_mode 4x) 4x; tiny MiniCPM-V 4.6 towers (16x and 4x) vs transformers, from GGUF and from safetensors",
         "providers": [
           "CPU",
           "Vulkan"
@@ -4624,9 +4682,9 @@
         {
           "section": "1.3",
           "cells": {
-            "repositories": "openbmb/MiniCPM-V-4.6-gguf",
-            "formats": "GGUF F16 \u002B mmproj (F16)",
-            "verification": "64 greedy tokens identical to llama-mtmd-cli and to transformers on the mmproj\u0027s weights (overview alone and overview \u002B 1x2 slices, CPU and GPU); tiny MiniCPM-V 4.6 towers vs transformers",
+            "repositories": "openbmb/MiniCPM-V-4.6-gguf, openbmb/MiniCPM-V-4.6",
+            "formats": "GGUF F16 \u002B mmproj (F16), safetensors (BF16)",
+            "verification": "64 greedy tokens identical to llama-mtmd-cli and to transformers on the mmproj\u0027s weights (overview alone and overview \u002B 1x2 slices, CPU and GPU); safetensors: 64 greedy tokens identical to transformers on the same weights (three sizes, 16x and 4x); tiny MiniCPM-V 4.6 towers vs transformers, from GGUF and safetensors",
             "notes": "The older perceiver-resampler releases are a follow-up (#141); MiniCPM-V 4.7 has its own row"
           }
         }
@@ -10514,6 +10572,140 @@
             "formats": "GGUF Q4_K_M \u002B mmproj (F16)",
             "verification": "64 greedy tokens identical to llama-mtmd-cli (CPU)",
             "notes": "the safetensors release (LlavaForConditionalGeneration) is not imported (#206)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "paligemma-3b-mix-224",
+      "name": "PaliGemma 3B mix 224",
+      "kind": "text-generation",
+      "family": "PaliGemma",
+      "architecture": "paligemma",
+      "level": "verified",
+      "license": "gemma",
+      "gated": false,
+      "publisher": {
+        "name": "Google",
+        "countryOfOrigin": "US",
+        "url": "https://ai.google.dev"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 23000000000,
+          "companions": [],
+          "repository": "fal/paligemma-3b-mix-224",
+          "revision": "d1d8734c9c3ad0ccfeea4afc270faa356c2ba515",
+          "include": [
+            "added_tokens.json",
+            "config.json",
+            "generation_config.json",
+            "model-*.safetensors",
+            "model.safetensors.index.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer.model",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 24,
+              "gitOid": "ff9246e420971b10c510b39a0de289132c2bf23f"
+            },
+            {
+              "path": "config.json",
+              "size": 1028,
+              "gitOid": "9d4a7b496c93811f47247052b061dda435af2fed"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 137,
+              "gitOid": "6aae7ddfdfa0b117a9975bd2c4830d6222404131"
+            },
+            {
+              "path": "model-00001-of-00003.safetensors",
+              "size": 4953412480,
+              "sha256": "63fd690cdad783794ce4c1d7893ef1f88bc26f4ae94b1925f5d3ad199dbbed87"
+            },
+            {
+              "path": "model-00002-of-00003.safetensors",
+              "size": 4999820608,
+              "sha256": "c24cf160613c9fcf69641b4eace7de94d07aaabba88800815137453a5fc32f38"
+            },
+            {
+              "path": "model-00003-of-00003.safetensors",
+              "size": 1740714288,
+              "sha256": "6222ec75c92d438886eaa3a2c5970c7e7973c213937a799ca6c5106f5fae829a"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 62552,
+              "gitOid": "242066c3d4e40edee88fc0e11671a5fd89336663"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 699,
+              "gitOid": "28cf2b54fa2e3de2f07c11fb13a29c6541ca913b"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 607,
+              "gitOid": "0c18fdd94629ea652e2ef36ed9a422474ad0a8e8"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 17549604,
+              "sha256": "ef6773c135b77b834de1d13c75a4c98ab7a3684ffd602d1831e1f1bf5467c563"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 4264023,
+              "sha256": "8986bb4f423f07f8c7f70d0dbe3526fb2316056c17bae71b1ea975e77a168fc6"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 39968,
+              "gitOid": "960dcec0bccc6e594d865eceb63c8078e164cfb2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "On llama.cpp\u0027s moon-landing image with the \u0022caption en\u0022 and \u0022answer en\u0022 task prompts, the greedy tokens equal transformers fp32 with token_type_ids (bidirectional image \u002B prompt prefix) on these f32 files (CPU, session and engine); a bf16 copy saved by transformers from them matches transformers on the same bf16 weights on CPU, Vulkan and CUDA; tiny PaliGemma checkpoints vs transformers",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Vision.Tests.PaliGemmaVisionTests",
+          "Sharplight.Vision.Tests.TinyQwenVlImageTests"
+        ]
+      },
+      "notes": "fal/paligemma-3b-mix-224 is an ungated copy of google/paligemma-3b-mix-224 (gated) at the same commit with the same files. SigLIP tower and linear projector, the images first and the whole prompt one bidirectional block; task prompts (\u0022caption en\u0022, \u0022answer en ...\u0022, \u0022ocr\u0022, \u0022detect ...\u0022) instead of chat. memoryBytes is set by hand above the file-size estimate (13.9 GB): the f32 weights (11.7 GB) plus the split embedding ran out of memory on a 24 GB RTX 4090 next to a desktop (#105); a bf16 copy (about 6 GB) fits and is what was verified on the GPUs.",
+      "licenseNotice": "Gemma Terms of Use: use is allowed under Google\u0027s terms and its Prohibited Use Policy, which also bind work you build from the model. Read them before you use the model commercially.",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "fal/paligemma-3b-mix-224 (ungated copy of google/paligemma-3b-mix-224)",
+            "formats": "safetensors (F32)",
+            "verification": "greedy tokens identical to transformers with token_type_ids on the test image, caption and VQA prompts (f32 on the CPU; a bf16 copy on CPU, Vulkan and CUDA); tiny PaliGemma vs transformers",
+            "notes": "f32 files plus the split embedding do not fit a 24 GB GPU next to a desktop (a bf16 copy does); PaliGemma 2 (#148) and google/paligemma-3b-pt-224 (loads, section 1.2) have no entry"
           }
         }
       ]
@@ -30771,6 +30963,269 @@
           "cells": {
             "repositories": "k2-fsa/OmniVoice",
             "formats": "safetensors (\u0060omnivoice\u0060 \u002B audio_tokenizer folder)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "replica-harf-eg",
+      "name": "Replica Harf EG (TokenAI)",
+      "kind": "speech-synthesis",
+      "family": "OmniVoice",
+      "architecture": "omnivoice",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "TokenAI",
+        "countryOfOrigin": "EG",
+        "url": "https://tokenai.llc"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors (\u002B OmniVoice audio tokenizer)",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3700000000,
+          "companions": [
+            "audio-tokenizer"
+          ],
+          "repository": "tokenaii/Replica-Harf-EG",
+          "revision": "85ea014605425bb41a9936e07909dc9118005565",
+          "include": [
+            "LICENSE",
+            "README.md",
+            "config.json",
+            "model.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "LICENSE",
+              "size": 3600,
+              "gitOid": "87f8cc8633b0ed44abeca6501710e05bc0b2d2c4"
+            },
+            {
+              "path": "README.md",
+              "size": 7383,
+              "gitOid": "23e19b727910c3961fb449f54e614361d8511cd5"
+            },
+            {
+              "path": "config.json",
+              "size": 2238,
+              "gitOid": "dd518e816a5c4c8eba90820bb7efa49ceafbe223"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2450344144,
+              "sha256": "459f0f1fb0b1387e41c0d389b6ff5281c16ba79c04573328beb905202eec4ac7"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 11423986,
+              "sha256": "408f669b7e2b045fdf54201d815bd364e6667dbd845115da81239c40bc6dcfd1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 562,
+              "gitOid": "4310af8dce4dcbf6aefe4d020b11f743557619d3"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "audio-tokenizer",
+          "role": "vocoder",
+          "additionalRoles": [],
+          "intoVariantFolder": true,
+          "label": "Audio tokenizer (Higgs Audio v2, from k2-fsa/OmniVoice)",
+          "repository": "k2-fsa/OmniVoice",
+          "revision": "c5fdb5ccb189668d56333f77ba2629f4cd7535f4",
+          "include": [
+            "audio_tokenizer/LICENSE",
+            "audio_tokenizer/config.json",
+            "audio_tokenizer/model.safetensors",
+            "audio_tokenizer/preprocessor_config.json"
+          ],
+          "primary": "audio_tokenizer",
+          "files": [
+            {
+              "path": "audio_tokenizer/LICENSE",
+              "size": 9171,
+              "gitOid": "000139f87ffdc03106fc422a3bd3cebebb9808b3"
+            },
+            {
+              "path": "audio_tokenizer/config.json",
+              "size": 2531,
+              "gitOid": "3f9e5ee43d2134dfdc1e38055fbcb24a18af1635"
+            },
+            {
+              "path": "audio_tokenizer/model.safetensors",
+              "size": 805665628,
+              "sha256": "fe7c5e8785e0a05833e1bfc3e002ec7f55af21e306b2e7154a448c1f54ccfb0d"
+            },
+            {
+              "path": "audio_tokenizer/preprocessor_config.json",
+              "size": 206,
+              "gitOid": "aa7431e986f9e13157c60e04be8f52501b718254"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "omnivoice",
+        "summary": "vs the omnivoice package 0.2.1 (CPU, f32, greedy; Egyptian Arabic text, language egyptian arabic; codec from k2-fsa/OmniVoice): prompt ids identical; language-model logits at the first and last of 32 unmasking steps within 7.2e-7 relative RMS; greedy codes identical (0 of 2728 differ); tokenizer reference codes 0 of 2200 differ; decoded audio within 3.6e-6 (relative RMS)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-28",
+        "tests": []
+      },
+      "notes": "LICENSE TERMS, read before use: TokenAI\u0027s custom non-commercial licence (commercial use of any kind, including hosting or serving, is prohibited; the model must keep its name and its TokenAI and OmniVoice attribution); the OmniVoice weights it is fine-tuned from are CC-BY-NC; the audio tokenizer, which the repository does not ship and which is installed from k2-fsa/OmniVoice\u0027s audio_tokenizer/ (as the omnivoice package takes the base model\u0027s), is under the Boson Higgs Audio 2 Community License. An OmniVoice fine-tune for Egyptian Arabic (language \u0060egyptian arabic\u0060): voices as OmniVoice (a recording with its transcript, a designed voice, or one the model chooses).",
+      "licenseNotice": "TokenAI custom non-commercial licence: commercial use (including hosted APIs and paid services) is prohibited and the model must keep its name and attribution. Based on OmniVoice (weights CC-BY-NC); the audio tokenizer installed with it is under the Boson Higgs Audio 2 Community License.",
+      "doc": [
+        {
+          "section": "3",
+          "cells": {
+            "repositories": "tokenaii/Replica-Harf-EG (\u002B audio_tokenizer/ of k2-fsa/OmniVoice)",
+            "formats": "safetensors (\u0060omnivoice\u0060 without its audio tokenizer)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "replica-harf-sa",
+      "name": "Replica Harf SA (TokenAI)",
+      "kind": "speech-synthesis",
+      "family": "OmniVoice",
+      "architecture": "omnivoice",
+      "level": "loads",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "TokenAI",
+        "countryOfOrigin": "EG",
+        "url": "https://tokenai.llc"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors (\u002B OmniVoice audio tokenizer)",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3700000000,
+          "companions": [
+            "audio-tokenizer"
+          ],
+          "repository": "tokenaii/Replica-Harf-SA",
+          "revision": "f7f8ce850894738f97a8b818f660d09f6a02b351",
+          "include": [
+            "LICENSE",
+            "README.md",
+            "config.json",
+            "model.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "LICENSE",
+              "size": 3600,
+              "gitOid": "9a6f7965826b13a6eaf81df81c591cd07171511b"
+            },
+            {
+              "path": "README.md",
+              "size": 7357,
+              "gitOid": "67fadec1583ff970be8e62a3ca1143ce5eb49c57"
+            },
+            {
+              "path": "config.json",
+              "size": 2238,
+              "gitOid": "dd518e816a5c4c8eba90820bb7efa49ceafbe223"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2450344144,
+              "sha256": "3766d905232a24aec8ee99a1103a1d6690629f753c274994923e9f7abb60e217"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 11423986,
+              "sha256": "408f669b7e2b045fdf54201d815bd364e6667dbd845115da81239c40bc6dcfd1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 562,
+              "gitOid": "4310af8dce4dcbf6aefe4d020b11f743557619d3"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "audio-tokenizer",
+          "role": "vocoder",
+          "additionalRoles": [],
+          "intoVariantFolder": true,
+          "label": "Audio tokenizer (Higgs Audio v2, from k2-fsa/OmniVoice)",
+          "repository": "k2-fsa/OmniVoice",
+          "revision": "c5fdb5ccb189668d56333f77ba2629f4cd7535f4",
+          "include": [
+            "audio_tokenizer/LICENSE",
+            "audio_tokenizer/config.json",
+            "audio_tokenizer/model.safetensors",
+            "audio_tokenizer/preprocessor_config.json"
+          ],
+          "primary": "audio_tokenizer",
+          "files": [
+            {
+              "path": "audio_tokenizer/LICENSE",
+              "size": 9171,
+              "gitOid": "000139f87ffdc03106fc422a3bd3cebebb9808b3"
+            },
+            {
+              "path": "audio_tokenizer/config.json",
+              "size": 2531,
+              "gitOid": "3f9e5ee43d2134dfdc1e38055fbcb24a18af1635"
+            },
+            {
+              "path": "audio_tokenizer/model.safetensors",
+              "size": 805665628,
+              "sha256": "fe7c5e8785e0a05833e1bfc3e002ec7f55af21e306b2e7154a448c1f54ccfb0d"
+            },
+            {
+              "path": "audio_tokenizer/preprocessor_config.json",
+              "size": 206,
+              "gitOid": "aa7431e986f9e13157c60e04be8f52501b718254"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "summary": "Loads (the same architecture, configuration and tokenizer as Replica Harf EG, which was compared with the omnivoice package)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-28",
+        "tests": []
+      },
+      "notes": "LICENSE TERMS, read before use: TokenAI\u0027s custom non-commercial licence (commercial use of any kind, including hosting or serving, is prohibited; the model must keep its name and its TokenAI and OmniVoice attribution); the OmniVoice weights it is fine-tuned from are CC-BY-NC; the audio tokenizer, which the repository does not ship and which is installed from k2-fsa/OmniVoice\u0027s audio_tokenizer/ (as the omnivoice package takes the base model\u0027s), is under the Boson Higgs Audio 2 Community License. An OmniVoice fine-tune for Saudi Arabic (language \u0060najdi arabic\u0060): voices as OmniVoice (a recording with its transcript, a designed voice, or one the model chooses).",
+      "licenseNotice": "TokenAI custom non-commercial licence: commercial use (including hosted APIs and paid services) is prohibited and the model must keep its name and attribution. Based on OmniVoice (weights CC-BY-NC); the audio tokenizer installed with it is under the Boson Higgs Audio 2 Community License.",
+      "doc": [
+        {
+          "section": "3",
+          "cells": {
+            "repositories": "tokenaii/Replica-Harf-SA (\u002B audio_tokenizer/ of k2-fsa/OmniVoice)",
+            "formats": "safetensors (\u0060omnivoice\u0060 without its audio tokenizer)"
           }
         }
       ]

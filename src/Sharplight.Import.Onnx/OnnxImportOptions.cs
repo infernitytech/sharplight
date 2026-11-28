@@ -84,4 +84,20 @@ public sealed class OnnxImportOptions
 
     /// <summary>Placement group size: number of compute-heavy ops (Conv/MatMul/Gemm/BatchMatMul) per group; values below 1 act as 1.</summary>
     public int GroupSize { get; set; } = 8;
+
+    /// <summary>
+    /// Image sizes <c>[height, width]</c> of <c>ImageDecoder</c> nodes with runtime bytes, by the node's output name. Such an output is a
+    /// fixed <c>[height, width, channels]</c> tensor every op accepts, and a run whose image has another size fails. A decoder output whose
+    /// height and width are declared in the model (value_info or graph output shape) gets that size without an entry here. Without either,
+    /// the output's shape is data dependent (see <see cref="MaxImagePixels"/>).
+    /// </summary>
+    public Dictionary<string, long[]> ImageSizes { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Upper bound on the pixels (height · width) of an image decoded at run time by an <c>ImageDecoder</c> of unknown size (not in
+    /// <see cref="ImageSizes"/>): its output buffer is sized for it (4 bytes per sample), and a larger image fails. Default 4 194 304
+    /// (2048 x 2048). Such an output is the flattened image: only graph outputs, <c>Identity</c>, <c>Cast</c>, unary elementwise ops and
+    /// binary elementwise ops with a scalar or per-channel (1-D) constant accept it.
+    /// </summary>
+    public long MaxImagePixels { get; set; } = 4_194_304;
 }

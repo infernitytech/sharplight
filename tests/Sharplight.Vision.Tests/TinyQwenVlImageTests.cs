@@ -22,9 +22,9 @@ namespace Sharplight.Vision.Tests;
 /// The tiny Mistral 3 (Pixtral tower: interleaved 2-D rotary embedding, RMS norms, patch merger, [IMG_BREAK] rows; mk_tiny_mistral3_vl.py,
 /// both ways) has its reference from siglip_vl_reference.py too, as do the tiny InternVL checkpoints (InternViT with a class row per tile,
 /// layer scales, pixel shuffle and the LayerNorm-GELU projector, tiles then the thumbnail framed by &lt;img&gt; / &lt;/img&gt;; -rms: the 6B ViT's RMS
-/// norms with full-width query / key norms; mk_tiny_siglip_vl.py, GGUF variants only) and the tiny MiniCPM-V 4.6 checkpoints (SigLIP tower with NaViT
+/// norms with full-width query / key norms; mk_tiny_siglip_vl.py, both ways since #137) and the tiny MiniCPM-V 4.6 checkpoints (SigLIP tower with NaViT
 /// position buckets, the window-attention ViT merger and the 2×2 DownsampleMLP on an overview plus slices, the &lt;image&gt; / &lt;slice&gt; prompt with
-/// the image id, Qwen3.5 text model; -4x: without the ViT merger; mk_tiny_minicpmv.py, GGUF variants only) and the tiny MiniCPM-V 4.7 ones (the same
+/// the image id, Qwen3.5 text model; -4x: without the ViT merger; mk_tiny_minicpmv.py, both ways) and the tiny MiniCPM-V 4.7 ones (the same
 /// tower, the image on one canvas of M-RoPE positions, which must equal transformers'; mk_tiny_minicpmv.py --v47, GGUF variants only). The tiny
 /// perceiver-resampler MiniCPM-V checkpoints (openbmb's remote code:
 /// tiny-random-minicpmv4_5 with the SigLIP tower and a Qwen3 text model, tiny-random-minicpmv2_5 with the Idefics2 tower, row buckets, the 2.5 slice
@@ -33,9 +33,11 @@ namespace Sharplight.Vision.Tests;
 /// checkpoints (SigLIP tower and linear projector, the images first and the whole prompt one bidirectional prefix; mk_tiny_paligemma.py
 /// paligemma-vl / paligemma2-vl, Hugging Face only) have their references from siglip_vl_reference.py with token_type_ids. The tiny LFM3-VL checkpoint
 /// (gated depthwise-convolution and grouped-query attention layers with q/k norms, the Qwen2-VL merger, the LFM3 hybrid language model;
-/// mk_tiny_siglip_vl.py lfm3_vl, GGUF variant only) has its reference from hf_image_reference.py (160×96), as does the tiny Inkling 2 Small checkpoint
+/// mk_tiny_siglip_vl.py lfm3_vl, both ways since #155) has its reference from hf_image_reference.py (160×96), as does the tiny Inkling 2 Small checkpoint
 /// (class row, pre-norm, layer scales, pairwise 2-D rope, the 2×2 merger MLP, the block-residual language model with image rows past its embedding
-/// norm; mk_tiny_inkling2.py small-vl, 96×64, both ways). The tiny Llama 4 (class row per tile after its
+/// norm; mk_tiny_inkling2.py small-vl, 96×64, both ways). The tiny Kimi-VL and K2.5 checkpoints (MoonViT: complex 2-D rope, bicubic position
+/// grid, the 2×2 merger MLP, the DeepSeek-V3 latent decoder; mk_tiny_kimi_vl.py, both ways since #168; -native: K2.5 in transformers' native kimi_k25
+/// names with the q / k rows permuted for its rotate-half rope, mk_tiny_kimi_vl.py --native) share reference_image.json. The tiny Llama 4 (class row per tile after its
 /// patches, pairwise 2-D rope, pre / post LayerNorms, pixel shuffle and the GELU adapter, tiles then the global view with the tile separators of
 /// Llama4Processor, the Llama 4 MoE text model; mk_tiny_llama4_vl.py, GGUF variant only) has its reference from siglip_vl_reference.py.
 /// </summary>
@@ -86,6 +88,22 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-inkling2-small-vl", true)]
     [InlineData("tiny-random-mistral3-vl", false)]
     [InlineData("tiny-random-mistral3-vl", true)]
+    [InlineData("tiny-random-minicpmv4_6", false)]
+    [InlineData("tiny-random-minicpmv4_6", true)]
+    [InlineData("tiny-random-minicpmv4_6-4x", false)]
+    [InlineData("tiny-random-minicpmv4_6-4x", true)]
+    [InlineData("tiny-random-internvl", false)]
+    [InlineData("tiny-random-internvl", true)]
+    [InlineData("tiny-random-internvl-rms", false)]
+    [InlineData("tiny-random-internvl-rms", true)]
+    [InlineData("tiny-random-kimi-vl", false)]
+    [InlineData("tiny-random-kimi-vl", true)]
+    [InlineData("tiny-random-kimi-k25-vl", false)]
+    [InlineData("tiny-random-kimi-k25-vl", true)]
+    [InlineData("tiny-random-kimi-k25-vl-native", false)]
+    [InlineData("tiny-random-kimi-k25-vl-native", true)]
+    [InlineData("tiny-random-lfm3-vl", false)]
+    [InlineData("tiny-random-lfm3-vl", true)]
     public void Tiny_qwen_vl_image_prompt_matches_transformers(string name, bool gpu)
     {
         string dir = Path.Combine(Home, "models/hf", name);

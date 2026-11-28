@@ -14,14 +14,18 @@ The survey below was taken before the following work; the tables and "missing op
 | `STFT` | Implemented as a documented decomposition: a gather frames the signal, then a constant DFT basis `MatMul` (window folded in) or, for long frames, the generic Core `Dft` op (FFT). Runs on both providers; real and complex input, `onesided`, window or `frame_length`. Compared against the onnx reference evaluator (onnxruntime accumulates in float and differs by 1e-4). |
 | `SimplifiedLayerNormalization`, `SkipSimplifiedLayerNormalization` | Implemented in the `com.microsoft` and default domains, with the optional mean / inv_std / skip-sum outputs. |
 | `com.microsoft.GroupQueryAttention`, `RotaryEmbedding` | Implemented: past KV and shared buffers, rotary inside the op (interleaved or not), local window, softcap, packed QKV, smooth softmax; standalone rotary with position ids or offset and partial `rotary_embedding_dim`. gemma3-270m, lfm2-350m and phi35-mini-q4f16 match onnxruntime on both providers. |
+| `com.microsoft.SparseAttention` | Implemented (#52): Phi-3-small block-sparse attention on the GroupQueryAttention building blocks. Separate or packed QKV, grouped KV heads, rotary inside the op (`do_rotary`, interleaved or not) and `scale` are supported. The past / present buffer is shared: the new rows are written at `key_total_sequence_lengths[b] - S` and every other row is kept. The CSR block mask (`block_row_indices` / `block_col_indices`, layout h mod L) must be constant and becomes an additive mask on top of the causal one: `[L, S, blocks]` flags expanded over the key columns, or gathered by the runtime query blocks when the lengths are runtime values. Ragged rows follow the operator's definition, but onnxruntime's CPU kernel attends inconsistently for rows shorter than `total_sequence_length` (heads other than the first read other key ranges). The ragged contrib cases therefore use the numpy reference in `tools/gen-onnx-contrib-tests.py`, and the generator runs the other cases through IO binding with past and present in one buffer, as the CPU kernel requires. |
+| `com.microsoft.PagedAttention` | Not supported (#52 decision). onnxruntime implements it on CUDA only, for its serving path: packed variable-length tokens of a whole batch (`cumulative_sequence_length`, `past_seqlens`) against a block-table KV cache (`block_table`, `key_cache` / `value_cache` [num_blocks, block_size, Hkv·D]) that the caller allocates and schedules. Sharplight compiles static shapes, and a static import would fix the token count and the block pool at import time. The token → sequence assignment and the visible keys would then be data-dependent gathers over the whole pool on every step. Paged KV caches are already native to Sharplight's own serving engine (docs/kv-cache.md: `CachedAttention` with block tables, `PagedAttentionTests`), so models with this op should be imported from their source checkpoint (Hugging Face / GGUF) instead. The importer rejects the op with the usual unsupported-operator message. |
 | `com.microsoft.QAttention` | Implemented (#13): the 8-bit input and weight are dequantized (weight scale / zero point per tensor or per column) and the node runs as com.microsoft Attention with mask_index, past and unidirectional. |
-| `com.microsoft.DecoderMaskedMultiHeadAttention` | Implemented (#13): one-token self attention that writes the new key/value into row `past_sequence_length` (a runtime input) of the shared past buffers and attends to rows 0..p, cross attention over key/value in heads, raw key mask, attention_bias and q/k/v bias. Not supported: beam search (`cache_indirection`), `do_rotary`, the `qk` output (#53). onnxruntime 1.31 runs it on CPU, which provides the references. |
+| `com.microsoft.DecoderMaskedMultiHeadAttention` | Implemented (#13): one-token self attention that writes the new key/value into row `past_sequence_length` (a runtime input) of the shared past buffers and attends to rows 0..p, cross attention over key/value in heads, raw key mask, attention_bias and q/k/v bias. Beam search (#53): with `cache_indirection` [B / beam, beam, M], query b reads past row t < p from beam `cache_indirection[b / beam, b % beam, t]` of its batch entry (present keeps the unpermuted buffers; cross attention ignores it), and attention_bias rows are per batch entry (row b / beam), as onnxruntime's CPU kernel does; batch and beam extents must be fixed (`OnnxImportOptions.InputShapes`). The `qk` output (scaled scores plus mask and bias, before the softmax; Whisper's `output_cross_qk`) is supported for cross attention, not for self attention, where its width p + 1 is a runtime value. `do_rotary` is not in onnxruntime's schema of this op (1.17-1.31; only DecoderMaskedSelfAttention has it) and is rejected. onnxruntime 1.31 runs the op on CPU, which provides the references. |
 | `com.microsoft.QMoE` | Implemented for `quant_type` "int" (#13): 2/4/8-bit expert weights with row or block scales and optional packed zero points are dequantized at import and run as MoE. onnxruntime's QMoE renormalizes the top-k routing weights regardless of `normalize_routing_weights`; Sharplight does the same. Its CPU kernel is ~1e-2 off the exact dequantized product for 8-bit block-wise weights, so the tests cover 8-bit row-wise and 4-bit block-wise weights only. FP4 / FP8 types and `router_weights` are not supported. |
 | `com.microsoft.QLinearConv` (`channels_last`), `com.microsoft.Unique` | Implemented (#13): NHWC QLinearConv around the channels-first quantized conv; Unique in order of first occurrence with inverse indices and counts. QLinearMul now rounds `(a - a_zp)(b - b_zp) · (a_s · b_s / y_s)` and QLinearLeakyRelu uses a 256-entry lookup table, both as onnxruntime computes them (bit-exact on Vulkan too); the QLinear* elementwise, pooling and concat ops have contrib tests now. |
 | Cast / CastLike float → INT2 / INT4 / UINT2 / UINT4 node tests | Not an engine gap (#13): the spec leaves float → integer casts of out-of-range values undefined, and the node tests take the expected value from `np.astype(ml_dtypes.int4)`, which wraps around with ml_dtypes ≤ 0.5 and returns 0 with 0.7. Test data generated with ml_dtypes 0.7 therefore failed 24 tests per provider. The conformance runner now leaves those undefined elements out of the comparison (`NodeTestRunner.UndefinedCastElements`); the in-range elements still compare exactly. Sharplight wraps around. |
 | bertsquad-12 CPU `Scale` on an i32 graph input | Fixed earlier (integer pass-through no longer reaches the f32-only `Scale`); bertsquad-12 matches onnxruntime exactly on CPU and Vulkan. |
+| `ImageDecoder` | Implemented (#54, #237). Constant bytes (an initializer, or a graph input pinned through `OnnxImportOptions.ConstantInputs`) fold at import; runtime bytes run the IR `ImageDecode` op on the CPU (GPU providers fall back to it). The decoded height and width depend on the data, but only the outermost IR dim may be symbolic: with a known size (`OnnxImportOptions.ImageSizes` by output name, or the height and width declared in the model) the output is a fixed `[H, W, C]` that every op accepts and another image size fails the run; otherwise it is the flattened `[H·W, C]` (bounded by `OnnxImportOptions.MaxImagePixels`, default 2048 x 2048) with height and width published as dynamic symbols, accepted by layout-independent ops (Identity, Cast, unary, binary with a scalar or 1-D constant) and restored at graph outputs through `OnnxOutputLayout.OuterSymbols` (docs/dynamic-shapes.md). Codecs in `Sharplight.ImageCodecs`: own JPEG (baseline and progressive, bit-exact with Pillow's libjpeg-turbo: islow IDCT, fancy upsampling, its YCbCr tables), JPEG 2000 (JP2 / codestream, 5/3 and 9/7 as OpenJPEG 2.5 computes them, all progression orders, precincts, code-block styles, POC, ROI, subsampling; not sYCC, CMYK, palettes, PPM / PPT, HTJ2K), WebP (VP8 lossy with libwebp's fancy upsampling and YUV conversion, VP8L lossless, VP8X / ALPH, the first animation frame), Netpbm and TIFF (none / PackBits / LZW / Deflate) decoders, all bit-exact with Pillow on the fixtures of `Sharplight.ImageCodecs.Tests`; StbImageSharp (public domain) for PNG, BMP, GIF, PSD and TGA. Grayscale uses Pillow's `convert("L")` luma, as the reference does. |
+| `ai.onnx.ml.ZipMap`, `CastMap`, `DictVectorizer` | Implemented (#54). Maps are translator values: keys and values tensors (`OnnxGraphAdapter.MapKeysName` / `MapValuesName` name the graph inputs and outputs), ZipMap's sequence of maps the class labels `[C]` and the rows `[N, C]`. DictVectorizer and CastMap (DENSE / SPARSE, TO_FLOAT / TO_INT64 / TO_STRING) gather by keys known at import or compare runtime keys. Extra tests from `tools/gen-onnx-ml-tests.py` (onnxruntime references; its Python binding cannot feed `map(int64, string)`, so those two cases state onnxruntime's rules). |
 
-Still open in the operator matrix (follow-up issues): com.microsoft SparseAttention / PagedAttention (#52), ImageDecoder and the ai.onnx.ml map ops ZipMap / CastMap / DictVectorizer (#54). Control flow (If, Loop, Scan), the sequence and optional ops and the rest of the ai.onnx opset pass all their node tests; the remaining node-test failures are the skip-listed non-reproducible random ops (Bernoulli, training Dropout), 64-bit BitCast and ImageDecoder.
+Still open in the operator matrix: nothing beyond the skip-listed node tests. Control flow (If, Loop, Scan), the sequence and optional ops and the rest of the ai.onnx opset pass all their node tests; the remaining node-test failures are the skip-listed non-reproducible random ops (Bernoulli, training Dropout) and 64-bit BitCast; ImageDecoder passes all 9 node tests (#237).
 
 Open: `gliner-small` still fails at import (`Expand` to a symbolic extent at a position other than the outermost; the runtime word count appears as an inner dimension), `grounding-dino-tiny` and `bertsquad-12-int8` (runtime-B `MatMulInteger`) are unchanged, and `ssd-12-int8` differs from onnxruntime 1.32 references (1.31 references matched; CPU and Vulkan agree to 1e-7, the int8 requantization of onnxruntime changed between versions).
 
@@ -469,7 +473,7 @@ Extra tests went from 170 to 171 of 172.
 | `ms_murmur_hash3` (extra) | unsupported op | fixed: com.microsoft MurmurHash3 (CPU kernel) |
 | `ms_word_conv_embedding` (extra) | test-harness issue | the op is implemented from existing IR ops and runs on Vulkan. onnxruntime never writes the output row of a word whose first id is 0, so the stored reference for that word is uninitialized memory. `tools/gen-onnx-contrib-tests.py` now avoids such words; the test passes once the contrib tests are regenerated |
 | `ms_matmul_integer_to_float`, `ms_dynamic_quantize_matmul` (extra) | test-harness issue | fixed (2026-11-17): onnxruntime's x86 u8s8 kernels on CPUs without VNNI add byte-pair products in saturating int16 (`vpmaddubsw`), so the stored references depended on the machine that generated them. `tools/gen-onnx-contrib-tests.py` computes these two cases with an exact int32 numpy reference (`exact=True`; `--only` regenerates single cases); Sharplight matched it all along |
-| 9 × `test_image_decoder_*` | unsupported op | open: needs image codecs |
+| 9 × `test_image_decoder_*` | unsupported op | fixed: ImageDecoder (#54 constant bytes; #237 runtime bytes, which the node tests now exercise, and own JPEG 2000 / WebP decoders) |
 | 6 × `test_bernoulli*` | not reproducible | open: the reference depends on the reference implementation's RNG |
 | 4 × `test_training_dropout*` | not reproducible | open: random training masks |
 | 2 × `test_bitcast_*64*` | unsupported type | open: 64-bit values travel as 32-bit |
@@ -596,7 +600,7 @@ Extra tests (ai.onnx.ml, strings, signal, com.microsoft; onnxruntime outputs):
 | Hardmax | 1, 11, 13 | yes | 7/7 | 7/7 | 7/7 |  |
 | Identity | 1, 13, 14, 16, 19, 21, 23, 24, 25 | yes | 153/153 | 153/153 | 153/153 |  |
 | If | 1, 11, 13, 16, 19, 21, 23, 24, 25 | yes | 7/7 | 7/7 | 7/7 |  |
-| ImageDecoder | 20 | no | 0/9 | 0/9 | 0/9 |  |
+| ImageDecoder | 20 | yes | 9/9 | - | - | #54, #237: runtime bytes on the CPU (GPU providers fall back to it); cuda / vulkan not run (no GPU / Vulkan driver in the #237 session) |
 | InstanceNormalization | 1, 6, 22 | yes | 2/2 | 2/2 | 2/2 |  |
 | IsInf | 10, 20 | yes | 4/4 | 4/4 | 4/4 |  |
 | IsNaN | 9, 13, 20 | yes | 2/2 | 2/2 | 2/2 |  |
@@ -726,9 +730,9 @@ Extra tests (ai.onnx.ml, strings, signal, com.microsoft; onnxruntime outputs):
 |---|---|---|---|---|---|---|
 | ArrayFeatureExtractor | 1 | yes | 2/2 | 2/2 | 2/2 |  |
 | Binarizer | 1 | yes | 2/2 | 2/2 | 2/2 |  |
-| CastMap | 1 | no | - | - | - |  |
+| CastMap | 1 | yes | 5/5 | - | 5/5 (2 via CPU) | #54; cuda not run yet, vulkan on llvmpipe |
 | CategoryMapper | 1 | yes | 2/2 | 2/2 (2 via CPU) | 2/2 (2 via CPU) |  |
-| DictVectorizer | 1 | no | - | - | - |  |
+| DictVectorizer | 1 | yes | 2/2 | - | 2/2 (1 via CPU) | #54; cuda not run yet, vulkan on llvmpipe |
 | FeatureVectorizer | 1 | yes | 1/1 | 1/1 | 1/1 |  |
 | Imputer | 1 | yes | 2/2 | 2/2 | 2/2 |  |
 | LabelEncoder | 1, 2, 4 | yes | 11/11 | 11/11 (7 via CPU) | 11/11 (7 via CPU) |  |
@@ -742,7 +746,7 @@ Extra tests (ai.onnx.ml, strings, signal, com.microsoft; onnxruntime outputs):
 | TreeEnsemble | 5 | yes | 6/6 | 6/6 | 6/6 |  |
 | TreeEnsembleClassifier | 1, 3, 5 | yes | 10/10 | 10/10 (1 via CPU) | 10/10 (1 via CPU) |  |
 | TreeEnsembleRegressor | 1, 3, 5 | yes | 4/4 | 4/4 | 4/4 |  |
-| ZipMap | 1 | no | - | - | - |  |
+| ZipMap | 1 | yes | 3/3 | - | 3/3 (1 via CPU) | #54; cuda not run yet, vulkan on llvmpipe |
 
 #### ai.onnx.preview
 
@@ -799,7 +803,7 @@ The common set (`COMMON_CONTRIB` in tools/onnx-coverage.py) and every other cont
 | NGramRepeatBlock | 1 | yes | 1/1 | 1/1 | 1/1 |  |
 | NhwcMaxPool | 1 | yes | 1/1 | 1/1 | 1/1 |  |
 | Pad | 1 | yes | 1/1 | 1/1 | 1/1 |  |
-| PagedAttention | 1 | no | - | - | - |  |
+| PagedAttention | 1 | no | - | - | - | not supported by design (#52, see the table at the top) |
 | QAttention | 1 | no | - | - | - |  |
 | QGemm | 1 | yes | 1/1 | 1/1 | 1/1 |  |
 | QLinearAdd | 1 | yes | - | - | - |  |
@@ -821,7 +825,7 @@ The common set (`COMMON_CONTRIB` in tools/onnx-coverage.py) and every other cont
 | SkipGroupNorm | 1 | yes | 1/1 | 1/1 | 1/1 |  |
 | SkipLayerNormalization | 1 | yes | 3/3 | 3/3 | 3/3 |  |
 | SkipSimplifiedLayerNormalization | 1 | yes | 2/2 | 2/2 | 2/2 |  |
-| SparseAttention | 1 | no | - | - | - |  |
+| SparseAttention | 1 | yes | 12/12 | - | - | #52: CPU only so far (the machine had no Vulkan / free GPU) |
 | TransposeMatMul | 1 | yes | 1/1 | 1/1 | 1/1 |  |
 | Trilu | 1 | yes | 1/1 | 1/1 | 1/1 |  |
 | UnfoldTensor | 1 | yes | 1/1 | 1/1 | 1/1 |  |

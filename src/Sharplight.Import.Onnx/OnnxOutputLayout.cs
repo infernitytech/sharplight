@@ -11,13 +11,42 @@ namespace Sharplight.Import.Onnx;
 /// <param name="Permutation">ONNX axis <c>i</c> is axis <c>Permutation[i]</c> of the IR shape with the unit dims prepended; empty: no transpose.</param>
 public sealed record OnnxOutputLayout(int LeadingUnits, int[] Permutation)
 {
+    /// <summary>
+    /// Dynamic symbols whose product is the outermost IR dimension and whose values are the leading ONNX dimensions (an ImageDecoder of
+    /// data-dependent size: IR <c>[height · width, channels]</c>, ONNX <c>[height, width, channels]</c>); null when the outermost dimension
+    /// maps to one ONNX dimension. The elements need no reordering. The run publishes the values in <c>RunParameters.Symbols</c>: use
+    /// <see cref="OnnxShape(ReadOnlySpan{long}, IReadOnlyDictionary{string, long})"/> for such an output.
+    /// </summary>
+    public IReadOnlyList<string>? OuterSymbols { get; init; }
+
     /// <summary>The ONNX shape of an output whose IR tensor has shape <paramref name="irShape"/>.</summary>
     /// <param name="irShape">The resolved IR shape (as reported by the compiled model).</param>
     /// <returns>The ONNX shape.</returns>
+    /// <exception cref="InvalidOperationException">The layout has <see cref="OuterSymbols"/>, whose values this overload lacks.</exception>
     public long[] OnnxShape(ReadOnlySpan<long> irShape)
     {
+        if (OuterSymbols is not null)
+        {
+            throw new InvalidOperationException("this output's ONNX shape depends on the run's symbols (OuterSymbols); pass RunParameters.Symbols");
+        }
+
         long[] expanded = Expanded(irShape);
         return Permutation.Length == 0 ? expanded : [.. Permutation.Select(p => expanded[p])];
+    }
+
+    /// <summary>The ONNX shape of an output whose IR tensor has shape <paramref name="irShape"/>, for any layout.</summary>
+    /// <param name="irShape">The resolved IR shape (as reported by the compiled model).</param>
+    /// <param name="symbols">The symbols of the run that produced the output (<c>RunParameters.Symbols</c>).</param>
+    /// <returns>The ONNX shape.</returns>
+    /// <exception cref="KeyNotFoundException">A symbol of <see cref="OuterSymbols"/> was not published by the run.</exception>
+    public long[] OnnxShape(ReadOnlySpan<long> irShape, IReadOnlyDictionary<string, long> symbols)
+    {
+        if (OuterSymbols is null)
+        {
+            return OnnxShape(irShape);
+        }
+
+        return [.. OuterSymbols.Select(s => symbols[s]), .. irShape[1..]];
     }
 
     /// <summary>Reorders the row-major elements of an IR output into the row-major order of the ONNX tensor.</summary>

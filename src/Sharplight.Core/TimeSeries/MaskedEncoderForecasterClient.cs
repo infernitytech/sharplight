@@ -15,7 +15,10 @@ namespace Sharplight.TimeSeries;
 /// from the steps before it, and the one whose mixture gives those held-out values the lowest mean negative log density forecasts the request.
 /// Multivariate requests (several targets, covariates) pack every series as a variate of one pass (<see cref="MoiraiVariates"/>, the graph built for
 /// <see cref="TimeSeriesGraphs.VariateColumnsDimension"/>): the targets' horizon rows hold the mask embedding, a known-future covariate's horizon rows its
-/// values; each target is sampled from its own mixtures.
+/// values; each target is sampled from its own mixtures. <see cref="TimeSeriesForecastOptions.AutoPatchSize"/> holds the request's last horizon out as
+/// for one series (every series' history up to there is the context, a known-future covariate's held-out steps its horizon values) and takes the sum of
+/// the targets' mean negative log densities as the loss (uni2ts' <c>SampleNLLLoss</c> averages per variate and sums them); it needs a history longer
+/// than the horizon.
 /// </summary>
 internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
 {
@@ -91,14 +94,14 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
 
         int samples = options?.SampleCount ?? _defaultSamples;
         ArgumentOutOfRangeException.ThrowIfLessThan(samples, 1, nameof(options));
-        int patchSize = CheckMultivariatePatchSize(options?.PatchSize);
+        int patchSize = CheckMultivariatePatchSize(request, horizon, options?.PatchSize);
         var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, s_levels);
         var sampler = new VariateSampler(options?.Seed is { } seed ? new Random(seed) : new Random());
-        var variates = MoiraiVariates.Create(request, ContextLength, horizon, patchSize);
         return await BackgroundCompute.RunAsync(_gate, () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var distributions = Pass(variates, horizon);
+            int size = patchSize == TimeSeriesForecastOptions.AutoPatchSize ? AutoPatchSize(request, horizon, cancellationToken) : patchSize;
+            var distributions = Pass(MoiraiVariates.Create(request, ContextLength, horizon, size), horizon);
             return new TimeSeriesMultivariateForecast([.. distributions.Select(d => Sample(d.Loc, d.Scale, d.Parameters, horizon, samples, sampler, levels))]);
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -108,8 +111,22 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
     {
         CheckHorizon(horizon);
         TimeSeriesHistory.Validate(request, horizon);
-        var variates = MoiraiVariates.Create(request, ContextLength, horizon, CheckMultivariatePatchSize(patchSize));
-        return BackgroundCompute.RunAsync(_gate, () => Pass(variates, horizon), CancellationToken.None);
+        int size = CheckMultivariatePatchSize(request, horizon, patchSize);
+        return BackgroundCompute.RunAsync(_gate, () => Pass(MoiraiVariates.Create(request, ContextLength, horizon,
+            size == TimeSeriesForecastOptions.AutoPatchSize ? AutoPatchSize(request, horizon, CancellationToken.None) : size), horizon), CancellationToken.None);
+    }
+
+    /// <summary>The validation losses and the automatic patch size of a multivariate request (for parity tests), as <see cref="ValidationLossesAsync(float[], int)"/>.</summary>
+    internal Task<(double[] Losses, int PatchSize)> ValidationLossesAsync(TimeSeriesForecastRequest request, int horizon)
+    {
+        CheckHorizon(horizon);
+        TimeSeriesHistory.Validate(request, horizon);
+        CheckMultivariatePatchSize(request, horizon, TimeSeriesForecastOptions.AutoPatchSize);
+        return BackgroundCompute.RunAsync(_gate, () =>
+        {
+            var losses = _patchSizes.Select(ps => ValidationLoss(request, horizon, ps)).ToArray();
+            return (losses, AutoPatchSize(request, horizon, CancellationToken.None));
+        }, CancellationToken.None);
     }
 
     /// <summary>
@@ -183,12 +200,14 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         return size;
     }
 
-    private int CheckMultivariatePatchSize(int? patchSize)
+    private int CheckMultivariatePatchSize(TimeSeriesForecastRequest request, int horizon, int? patchSize)
     {
         int size = CheckPatchSize(patchSize);
-        if (size == TimeSeriesForecastOptions.AutoPatchSize)
+        if (size == TimeSeriesForecastOptions.AutoPatchSize && request.Targets[0].Length <= horizon)
         {
-            throw new NotSupportedException("The automatic patch size is not supported for multivariate requests (several targets or covariates); pass a patch size.");
+            throw new ArgumentException(
+                $"The automatic patch size of a multivariate request holds the last {horizon} steps out for validation and needs a longer history ({request.Targets[0].Length} steps); pass a patch size.",
+                nameof(request));
         }
 
         return size;
@@ -285,6 +304,65 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         }
 
         return count == 0 ? 0 : sum / count;
+    }
+
+    /// <summary>
+    /// The multivariate validation loss of patch size <paramref name="ps"/> (<c>MoiraiForecast._val_loss</c> with several targets and covariates): the
+    /// request without its last <paramref name="horizon"/> steps as the context (a known-future covariate's held-out steps as its horizon values), the
+    /// held-out targets scored as for one series; <c>SampleNLLLoss</c> averages per variate, so the loss is the sum of the targets' mean negative log
+    /// densities (a target without an observed held-out value adds 0).
+    /// </summary>
+    private double ValidationLoss(TimeSeriesForecastRequest request, int horizon, int ps)
+    {
+        int end = request.Targets[0].Length - horizon;
+        var validation = new TimeSeriesForecastRequest
+        {
+            Targets = [.. request.Targets.Select(t => t[..end])],
+            Covariates = [.. request.Covariates.Select(c => c with { History = c.History[..end], Future = c.Future.IsEmpty ? default : c.History[end..] })],
+        };
+        var distributions = Pass(MoiraiVariates.Create(validation, ContextLength, horizon, ps), horizon);
+        double total = 0;
+        for (int d = 0; d < distributions.Length; d++)
+        {
+            var (loc, scale, parameters) = distributions[d];
+            var held = request.Targets[d].Span[end..];
+            double logScale = Math.Log(scale);
+            double sum = 0;
+            int count = 0;
+            for (int t = 0; t < horizon; t++)
+            {
+                if (float.IsNaN(held[t]))
+                {
+                    continue;
+                }
+
+                sum -= _mixture.LogProb(parameters[t], (held[t] - loc) / scale) - logScale;
+                count++;
+            }
+
+            total += count == 0 ? 0 : sum / count;
+        }
+
+        return total;
+    }
+
+    /// <summary>The multivariate counterpart of <see cref="AutoPatchSize(float[], int, CancellationToken)"/>.</summary>
+    private int AutoPatchSize(TimeSeriesForecastRequest request, int horizon, CancellationToken cancellationToken)
+    {
+        int best = _patchSizes[0];
+        double bestLoss = double.PositiveInfinity;
+        foreach (int ps in _patchSizes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            double loss = ValidationLoss(request, horizon, ps);
+            if (loss < bestLoss)
+            {
+                best = ps;
+                bestLoss = loss;
+            }
+        }
+
+        return best;
     }
 
     /// <summary>The patch size of the lowest validation loss (the first of equal ones, as torch's argmin), as uni2ts' <c>patch_size="auto"</c>.</summary>

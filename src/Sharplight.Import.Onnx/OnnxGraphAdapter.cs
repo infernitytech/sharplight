@@ -37,6 +37,21 @@ public sealed class OnnxGraphAdapter : IModelAdapter
     /// <returns><c>sequence[index]</c>.</returns>
     public static string SequenceElementName(string sequence, int index) => $"{sequence}[{index}]";
 
+    /// <summary>
+    /// The name of the graph input or output that carries the keys (a 1-D int64 or string tensor) of an ONNX map value, whose values are
+    /// under <see cref="MapValuesName"/> in the same order. A map graph input becomes these two inputs (their length is given by
+    /// <see cref="OnnxImportOptions.InputShapes"/> under the keys' name). A sequence of maps that share their keys (ZipMap's output) is
+    /// one keys output <c>[C]</c> and one values output <c>[N, C]</c> holding map <c>n</c> in row <c>n</c>.
+    /// </summary>
+    /// <param name="map">The ONNX name of the map (or sequence of maps) value.</param>
+    /// <returns><c>map.keys</c>.</returns>
+    public static string MapKeysName(string map) => $"{map}.keys";
+
+    /// <summary>The name of the graph input or output that carries the values of an ONNX map value (see <see cref="MapKeysName"/>).</summary>
+    /// <param name="map">The ONNX name of the map (or sequence of maps) value.</param>
+    /// <returns><c>map.values</c>.</returns>
+    public static string MapValuesName(string map) => $"{map}.values";
+
     /// <inheritdoc />
     public string Name => "onnx";
 

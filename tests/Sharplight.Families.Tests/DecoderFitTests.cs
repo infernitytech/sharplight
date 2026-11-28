@@ -1,0 +1,86 @@
+using Sharplight.Llm;
+using Sharplight.Models;
+using Sharplight.Llm.Serving;
+using Sharplight.Runtime;
+
+namespace Sharplight.Families.Tests;
+
+/// <summary>
+/// A batch decoder that does not fit its memory limit gives way instead of being refused (#210): an explicit paged pool keeps its size and the
+/// decoder takes fewer rows per step (the window-sized caches of the sliding-window layers hold a step's new rows), a default-sized pool shrinks
+/// first. Tiny random Cohere2 MoE (sliding-window layers of 8 keys) on the CPU; the decoders give the tokens of an unconstrained one.
+/// </summary>
+public class DecoderFitTests
+{
+    private const string ModelPath = "gguf/tiny-random-cohere2-moe-f32.gguf";
+    private const int Context = 256;
+    private const int Rows = 512;
+
+    private static readonly string Models = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models");
+
+    [Fact]
+    public async Task ExplicitPool_TakesFewerRowsPerStep()
+    {
+        string path = Path.Combine(Models, ModelPath);
+        Assert.SkipUnless(File.Exists(path), $"{path} not present");
+        var ct = TestContext.Current.CancellationToken;
+        using var device = WindowKvParityTests.OpenDevice(gpu: false);
+        using var model = Load(path, device);
+        const long pool = 2048;
+        int[] expected = await Generate(model, model.CreateBatchDecoder(slots: 2, kvCacheTokens: pool), ct);
+
+        var graph = model.Definition.Graph(WellKnown.DecodeGraph);
+        long full = model.DecoderNeed(graph, 2, Context, 2, Rows, pool, null, 0);
+        long quarter = model.DecoderNeed(graph, 2, Context, 2, Rows / 4, pool, null, 0);
+        Assert.True(quarter < model.DecoderNeed(graph, 2, Context, 2, Rows / 2, pool, null, 0), "the window-sized caches do not depend on the rows per step");
+        var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: 2, memoryLimit: quarter, kvCacheTokens: pool);
+        Assert.Equal(Rows / 4, dec.MaxBatchTokens);
+        Assert.Equal(pool / dec.KvBlockSize, dec.KvBlocksTotal);
+        Assert.True(dec.KvWindow > 0);
+        Assert.Equal(expected, await Generate(model, dec, ct));
+
+        // Nothing fits: the decoder asked for is compiled (and refused by the planner).
+        Assert.Throws<InsufficientMemoryException>(() => model.CreateBatchDecoder(slots: 2, memoryLimit: full / 4, kvCacheTokens: pool));
+    }
+
+    [Fact]
+    public async Task DefaultPool_ShrinksToFit()
+    {
+        string path = Path.Combine(Models, ModelPath);
+        Assert.SkipUnless(File.Exists(path), $"{path} not present");
+        var ct = TestContext.Current.CancellationToken;
+        using var device = WindowKvParityTests.OpenDevice(gpu: false);
+        using var model = Load(path, device);
+        const int slots = 4;
+        int[] expected = await Generate(model, model.CreateBatchDecoder(slots: 2), ct);
+
+        var graph = model.Definition.Graph(WellKnown.DecodeGraph);
+        long pool = (long)slots * Context;
+        long half = model.DecoderNeed(graph, slots, Context, slots, Rows, pool / 2, null, 0);
+        Assert.True(half < model.DecoderNeed(graph, slots, Context, slots, Rows, pool, null, 0));
+        var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: slots, memoryLimit: half);
+        Assert.Equal(Rows, dec.MaxBatchTokens);
+        Assert.Equal(pool / 2 / dec.KvBlockSize, dec.KvBlocksTotal);
+        Assert.Equal(expected, await Generate(model, dec, ct));
+    }
+
+    private static LlmModel Load(string path, IComputeDevice device)
+        => LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = Context, MaxBatchTokens = Rows });
+
+    /// <summary>
+    /// Greedy tokens of a prompt longer than a quarter of the rows per step (prefilled in several steps by the smaller decoder); the engine
+    /// owns (and disposes) the decoder.
+    /// </summary>
+    private static async Task<int[]> Generate(LlmModel model, IBatchDecoder decoder, CancellationToken ct)
+    {
+        using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions { PrefixCache = false });
+        var rng = new Random(3);
+        int[] prompt = [.. Enumerable.Range(0, 200).Select(_ => rng.Next(10, 1000))];
+        var r = await engine.Submit(new GenerationRequest
+        {
+            PromptTokens = prompt, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault,
+        }, ct).CompleteAsync(ct);
+        Assert.Null(r.Error);
+        return [.. r.Logprobs.Select(l => l.TokenId)];
+    }
+}

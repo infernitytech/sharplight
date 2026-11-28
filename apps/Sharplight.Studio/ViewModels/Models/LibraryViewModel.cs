@@ -4,8 +4,10 @@ using CommunityToolkit.Mvvm.Input;
 using Sharplight.Package;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
+using Sharplight.Studio.Services.Inspection;
 using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Services.Platform;
+using Sharplight.Studio.Services.Precompile;
 using Sharplight.Studio.Services.Runtime;
 using Sharplight.Studio.ViewModels.Inspector;
 
@@ -73,6 +75,11 @@ internal sealed partial class LibraryViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsPanelOpen))]
     public partial ConvertViewModel? ConvertPanel { get; set; }
 
+    /// <summary>The open *Precompile for other devices* panel, or null.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPanelOpen))]
+    public partial PrecompileTargetsViewModel? PrecompileTargetsPanel { get; set; }
+
     /// <summary>The open package inspector (shown instead of the models page), or null.</summary>
     [ObservableProperty]
     public partial PackageInspectorViewModel? Inspector { get; set; }
@@ -86,7 +93,7 @@ internal sealed partial class LibraryViewModel : ObservableObject
     public partial string Status { get; set; } = "";
 
     /// <summary>A side panel is open.</summary>
-    public bool IsPanelOpen => LoadPanel is not null || ConvertPanel is not null;
+    public bool IsPanelOpen => LoadPanel is not null || ConvertPanel is not null || PrecompileTargetsPanel is not null;
 
     /// <summary>True when no model is on disk.</summary>
     public bool IsEmpty => Entries.Count == 0;
@@ -243,6 +250,7 @@ internal sealed partial class LibraryViewModel : ObservableObject
         }
 
         ConvertPanel = null;
+        PrecompileTargetsPanel = null;
         LoadPanel = new LoadOptionsViewModel(entry, _services, OnLoaded, () => LoadPanel = null,
             () => [.. Entries.Select(other => other.Entry)], OpenVariant);
     }
@@ -298,7 +306,41 @@ internal sealed partial class LibraryViewModel : ObservableObject
     /// afterwards.
     /// </summary>
     [RelayCommand]
-    public async Task PrecompileAsync(LibraryEntryViewModel entry)
+    public Task PrecompileAsync(LibraryEntryViewModel entry) => PrecompileAsync(entry, PrecompileTargets.ThisMachine);
+
+    /// <summary>
+    /// Opens the *Precompile for other devices* panel for a library package: known device models and profile files of devices that are
+    /// not present (the portable stage), optionally with this machine's devices.
+    /// </summary>
+    [RelayCommand]
+    public void OpenPrecompileTargets(LibraryEntryViewModel entry)
+    {
+        if (!entry.CanPrecompile)
+        {
+            Status = entry.PrecompileHint;
+            return;
+        }
+
+        LoadPanel = null;
+        ConvertPanel = null;
+        PrecompileTargetsPanel = new PrecompileTargetsViewModel(entry, _services, PrecompileAsync, () => PrecompileTargetsPanel = null);
+    }
+
+    /// <summary>Opens the package inspector of a library package on its Artifacts tab (what each stored set was built for).</summary>
+    [RelayCommand]
+    public async Task ShowArtifactsAsync(LibraryEntryViewModel entry)
+    {
+        if (entry.IsPackage && await OpenInspectorAsync(entry.Entry.Path, entry.Entry.Manifest) && Inspector is { } inspector)
+        {
+            inspector.SelectedTab = (int)InspectorTab.Artifacts;
+        }
+    }
+
+    /// <summary>
+    /// Precompiles a library package for <paramref name="targets"/> (this machine's devices and profiles of devices that are not
+    /// present) and writes the code into the package in place, as <see cref="PrecompileAsync(LibraryEntryViewModel)"/>.
+    /// </summary>
+    public async Task PrecompileAsync(LibraryEntryViewModel entry, PrecompileTargets targets)
     {
         var path = entry.Entry.Path;
         if (!entry.IsPackage)
@@ -326,7 +368,7 @@ internal sealed partial class LibraryViewModel : ObservableObject
         using var progress = new DispatchingProgress<PrecompileProgress>(_services.Dispatcher, entry.OnPrecompileProgress, SameStep);
         try
         {
-            var report = await Task.Run(() => _services.Precompiler.PrecompileAsync(path, progress, cancellation.Token), CancellationToken.None);
+            var report = await Task.Run(() => _services.Precompiler.PrecompileAsync(path, targets, progress, cancellation.Token), CancellationToken.None);
             progress.Flush();
             entry.CompletePrecompile(report);
             Status = $"{entry.Name}: {entry.PrecompileStatus}";
@@ -397,6 +439,7 @@ internal sealed partial class LibraryViewModel : ObservableObject
     private void OpenConvert()
     {
         LoadPanel = null;
+        PrecompileTargetsPanel = null;
         ConvertPanel = new ConvertViewModel(_services, () => _ = RefreshAsync(), () => ConvertPanel = null);
     }
 

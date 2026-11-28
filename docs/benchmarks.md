@@ -19836,7 +19836,8 @@ against llama-bench means (-fa 1). Ratio = Sharplight / llama.cpp on the same pr
   are at 0.91-1.0x, §133). llama.cpp runs its MMQ int8 MMA kernels here; ours dequantize to f16. That is #182.
 * Gemma 4 31B at a 32K depth does not fit on 24 GB in Sharplight ("needs 22.92 GiB", the placement planner refuses) while llama.cpp
   runs it (38.1 tok/s CUDA, 35.4 Vulkan); likewise 16 sequences at depth 256 (23.93 GiB) and the 27B at 48 / 64 sequences
-  (`batched-oom/`). Follow-up: #210.
+  (`batched-oom/`). Follow-up: #210 — fixed in §154 (both Gemma cases run; llama.cpp fails at 16 sequences too, and neither engine fits
+  the 27B at 48 / 64 with f32 recurrent state).
 
 ### 137.2 Batched decode (bench/same_stat_batched.sh, depth 256..319, mean step ms of A and B passes)
 
@@ -21057,6 +21058,132 @@ SHARPLIGHT_CPU_INT_GEMM=0 ...   # f32 GEMM for comparison
 SHARPLIGHT_BENCH=1 SHARPLIGHT_CPU_ISA=avx2 dotnet run --project tests/Sharplight.Cpu.Tests -c Release -- -method "*IntGemmTests.MicroKernel"
 ```
 
+## 151. MoE experts on disk, round 10: predicting two layers ahead measured on emulated slow drives (no gain where reads are bandwidth-bound, at most 5 % fewer waits with a per-read latency; all 8 ranks one layer ahead with 32 reads in flight gain more), CUDA split decode text still not reproducible (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 4500) (2026-11-28)
+
+Issue #213, on top of round 9 (§144). Same host, model file and options as §144: GPU 0 of the 2-GPU container (RTX PRO 4500, AMD EPYC
+7663), the `pread` reader (the container refuses io_uring), the model on the overlay NVMe (~4 GB/s), other agents' jobs on the CPU (load
+average 25-35 of 112), so tok/s carry ±15-30 % noise. Misses, reads and bytes are deterministic on `--cpu`. Logs, the trace and the replay
+are in [`bench/results/s151/`](../bench/results/s151).
+
+### 151.1 Two layers ahead
+
+`SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` gives every disk layer L a second prediction: the router of the routed layer after the next (L+2),
+copied onto the same hidden state as the next layer's (the input of L's MoE norm), with its own `ExpertPrefetch` node (attribute `ahead`,
+2). It goes into the same CPU fallback segment, behind the next layer's prediction, so the store submits the next layer's reads first.
+`SHARPLIGHT_EXPERT_PREDICT_RANKS2` sets the ranks read two layers ahead (default: those of the next layer). Each layer predicted twice gets
+its reads two layers early (best ranks from L) and again one layer early (from L+1; reads of experts already cached or in flight are
+skipped). The store's handling is unchanged: a predicted slot is held until its layer's next pass.
+
+The essay of §145 (512 tokens, CPU, 1.5 GiB cache) traced with `SHARPLIGHT_EXPERT_PREDICT=trace SHARPLIGHT_EXPERT_PREDICT_AHEAD=2`
+(`qwen36-35b-a3b-essay-512-ahead2.trace.tsv.gz`). Share of each rank's predicted expert that the layer then selects
+(`expert_cache_sim.py --accuracy`; all ranks 81.4 % one ahead, 75.4 % two ahead):
+
+| rank | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| one layer ahead | 99 % | 97 % | 95 % | 91 % | 84 % | 75 % | 62 % | 48 % |
+| two layers ahead | 97 % | 95 % | 90 % | 84 % | 75 % | 65 % | 54 % | 42 % |
+
+The untimed replay (`--predict 5,8,5+3,5+5,8+5,8+8`; `A+B` reads A ranks one ahead and B two ahead) counts misses as waits whatever the
+read time. Two ahead adds little there, because the next layer's own prediction already catches most of what it would: at 8 % cached the
+results (misses / reads in % of the accesses) are best 5 22.8 / 45.1, 5+3 22.3 / 46.2, 5+5 20.3 / 49.0, all 8 12.7 / 54.6, and 8+5
+12.3 / 57.2.
+
+### 151.2 The timed replay
+
+Reading two layers ahead can only pay off when a read does not finish within one layer's compute. `expert_cache_sim.py --read-time T`
+replays the trace on a clock. One serial reader takes T per expert read (in units of one layer pass's compute). A pass waits for its
+misses and for read-ahead still in flight, then computes for 1. The predictions are submitted at the pass's start, behind its own misses,
+as in the store. `--read-latency L` adds a fixed, pipelined latency to every read (a network volume). On this host an expert (gate, up and
+down of one layer, 1.9 MB) reads in ~0.5 ms and a decode layer pass computes in ~0.9 ms on the CPU, so T ≈ 0.5. Each cell is the time per
+pass (1.00 = never waiting) at 8 % cached (`sim.txt` also has 26 %):
+
+| drive | none | best 5 (default) | all 8 | 5+3 | 5+5 | 8+5 |
+|---|---:|---:|---:|---:|---:|---:|
+| T 0.1 | 1.34 | 1.18 | **1.10** | 1.18 | 1.16 | 1.10 |
+| T 0.25 | 1.84 | 1.47 | **1.39** | 1.49 | 1.48 | 1.43 |
+| T 0.5 | 2.68 | **2.15** | 2.30 | 2.19 | 2.24 | 2.39 |
+| T 1 | 4.37 | **3.81** | 4.42 | 3.90 | 4.07 | 4.63 |
+| T 2 | 7.74 | **7.41** | 8.79 | 7.58 | 7.98 | 9.20 |
+| T 0.25, latency 1 | 2.80 | 2.31 | 1.93 | 2.29 | 2.22 | **1.90** |
+| T 0.25, latency 2 | 3.75 | 3.18 | 2.64 | 3.14 | 3.02 | **2.53** |
+| T 0.25, latency 4 | 5.66 | 4.91 | 4.04 | 4.84 | 4.66 | **3.87** |
+
+Where the reads are bandwidth-bound (T ≥ 0.5), the reader is busy all the time. Reading earlier does not make it faster, and every extra
+byte costs time: 5+3 / 5+5 are 1-7 % slower than best 5, and all 8 is slower still. Only a per-read latency with spare bandwidth leaves
+room for an earlier start. There two ahead saves 1-5 % at best 5, but reading all 8 ranks one layer ahead saves 16-18 %, and 8+5 adds
+another 1-4 %.
+
+### 151.3 Real runs on emulated slow drives
+
+`SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=<MB/s>` (diagnostic) holds every read of the thread reader until a channel of that bandwidth would have
+delivered it. `SHARPLIGHT_EXPERT_READ_LATENCY_US=<µs>` adds a latency per read that holds the reading thread like a real one. Either
+switch implies the thread reader, whose name in the log says what is emulated. CPU (`--cpu --cpu-offload --gpu-mem 6 --experts-on-disk
+--expert-cache 1.3G`, 1.5 GiB = 9 % of the experts), the essay, 128 tokens (`ahead.sh`, `latency.sh`). Bytes and misses include the prompt
+pass:
+
+| drive | prediction | decode | misses | read | waited |
+|---|---|---:|---:|---:|---:|
+| NVMe (~4 GB/s) | best 5 (default) | 10.95 tok/s | 21,170 | 41.56 GB | 3.62 s |
+| | 5+3 | 11.31 | 20,748 | 42.38 GB | 3.45 s |
+| | 5+5 | 12.51 | 18,656 | 44.49 GB | 3.41 s |
+| 1000 MB/s | best 5 | **3.32** | 21,168 | 41.56 GB | 33.9 s |
+| | 5+3 | 3.28 | 20,740 | 42.37 GB | 34.3 s |
+| | 5+5 | 2.95 | 18,655 | 44.49 GB | 37.6 s |
+| 500 MB/s | best 5 | 1.63 | 21,168 | 41.56 GB | 77.7 s |
+| | 5+3 | 1.66 | 20,741 | 42.37 GB | 76.9 s |
+| | 5+5 | 1.55 | 18,654 | 44.49 GB | 81.4 s |
+| 2 ms per read, 8 threads | best 5 | 5.16 | 21,168 | 41.56 GB | 15.2 s |
+| | all 8 | 5.60 | 11,203 | 49.08 GB | 15.7 s |
+| | 5+5 | 6.20 | 18,655 | 44.49 GB | 14.5 s |
+| | 8+5 | 5.55 | 10,805 | 50.98 GB | 15.9 s |
+| 5 ms per read, 8 threads | best 5 | **2.92** | 21,168 | 41.56 GB | 40.1 s |
+| | all 8 | 2.62 | 11,201 | 49.08 GB | 44.0 s |
+| | 5+5 | 2.91 | 18,656 | 44.49 GB | 41.1 s |
+| | 8+5 | 2.73 | 10,800 | 50.98 GB | 44.1 s |
+| 5 ms per read, 32 in flight (`SHARPLIGHT_EXPERT_READ_DEPTH=32`) | best 5 | 4.21 | 21,175 | 41.57 GB | 23.2 s |
+| | all 8 | **5.27** | 11,196 | 49.07 GB | **18.4 s** |
+| | 5+5 | 4.42 | 18,661 | 44.50 GB | 22.1 s |
+| | 8+5 | 4.93 | 10,808 | 50.98 GB | 18.7 s |
+
+The runs agree with the replay. With a bandwidth limit, two ahead reads 2-7 % more bytes and waits as long or longer. With 8 threads, a
+5 ms latency also caps the throughput (8 reads per 5 ms), so that drive is bandwidth-bound too. With 32 reads in flight the latency is
+pipelined: all 8 ranks one ahead cut the waits by 21 %, two ahead by 5 % at best 5 and not at all at 8. The deeper queue itself is worth
+more than either (2.9 → 4.2 tok/s at best 5). The default stays at one layer ahead and 5 ranks. `SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` stays
+as an opt-in. For a volume with a high per-read latency, raise `SHARPLIGHT_EXPERT_READ_DEPTH` first, then `SHARPLIGHT_EXPERT_PREDICT_RANKS=8`.
+All 21 CPU texts are identical, whatever the limit and the prediction.
+
+### 151.4 CUDA split decode text
+
+With the prefetch race fixed (§144.1), the CUDA split runs of §145 were repeated three times each (`--provider cuda`, essay, 256 tokens,
+`cuda_repro_*.log`). 4.2 GiB gave the same text 3 of 3 times, 1.5 GiB 2 of 3: one run takes other words after ~200 tokens. Their counts of
+misses and reads also differ from run to run (17,702 / 17,712 / 17,724 at 4.2 GiB). The cause is the split itself: its share is picked by
+measured time, so the experts computed on the GPU and on the CPU, and with them the sums, change from run to run. Split decode stays
+non-reproducible text-wise, so compare disk policies on `--cpu` runs.
+
+### 151.5 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Cpu.Tests `DiskExpertPredictionTests` (new: `PredictionsTwoLayersAheadReadAheadWithoutChangingTheOutput`, 3 prefetch nodes nearest first, output equal to resident experts over 6 steps); whole suite after merging main | 1518 / 0 failed / 63 skipped |
+| Sharplight.Core.Tests (new: `ExpertReaderTests.ALimitedReaderReadsTheFileBytesAtTheEmulatedSpeed`); whole suite after merging main | 1696 / 0 failed / 332 skipped |
+
+### 151.6 Reproduce
+
+```bash
+M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+CLI=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
+SHARPLIGHT_EXPERT_PREDICT=trace SHARPLIGHT_EXPERT_PREDICT_AHEAD=2 SHARPLIGHT_EXPERT_TRACE=/tmp/trace.tsv $CLI $M --cpu --cpu-offload --gpu-mem 6 \
+  --experts-on-disk --expert-cache 1.3G --ctx 4096 --chat -p "Write a detailed essay about the history of the Roman Empire, its rise, its emperors, and its fall." -n 512
+T=<(zcat bench/results/s151/qwen36-35b-a3b-essay-512-ahead2.trace.tsv.gz)
+python3 bench/expert_cache_sim.py $T --predict 5,8,5+3,5+5,8+5 --protected-only --accuracy
+python3 bench/expert_cache_sim.py $T --predict 5,8,5+3,5+5,8+5 --read-time 0.25 --read-latency 2 --fractions 0.08   # timed (one process per size: slow)
+bench/results/s151/ahead.sh $M      # bandwidth limits 0 / 1000 / 500 MB/s, best 5 against 5+3 / 5+5
+bench/results/s151/latency.sh $M    # 2 / 5 ms per read; SHARPLIGHT_EXPERT_READ_DEPTH=32 for the pipelined rows
+```
+
+Next: #235 (spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, automatic read depth / ranks from the measured
+drive, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host).
+
 ## 152. ONNX CPU: Faster / Mask R-CNN 1.8-1.9x → 0.86 / 0.98x of ORT CPU (ScatterElements, RoiAlign, TopK, NMS); L2-blocked GEMM on prepacked f32 weights (vit b8 1.15x → 1.03x) (2026-11-28)
 
 Issue #74 (follow-up of the §98.5 CPU rows). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3, AVX2, 7-core CCDs with 32 MB L3), shared
@@ -21125,3 +21252,207 @@ Left on vit: Attention.tiled (41 ms at b8) and the Gelu epilogue (~10 ms).
   `nonmaxsuppression_*` and `roialign_*` case passes. The onnx wheel no longer ships the node test data; it was generated with
   `onnx.backend.test.case.node.collect_testcases` written out like `backend-test-tools generate-data` into
   `~/models/onnx/backend-node-1.23.2`.
+
+## 153. CPU channels-last pooling: four channel vectors per pass, native max, window tables and a separable form for stride-1 windows (ResNet-50 stem max pool 2.3x / 2.6x at b1 / b8 in the model, YOLO SPPF pools 2.8x; end to end within noise) (2026-11-28)
+
+Issue #65 (roadmap "Performance ideas → CPU": cheaper b1 pooling / global-mean ops). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3,
+AVX2), shared with other agents (load ~50 during the runs), 8 threads pinned to cores 40-47. Raw data and scripts:
+[`bench/results/cpu-pool-65/`](../bench/results/cpu-pool-65) (`ab.sh` / `ab.jsonl`: OnnxBench of this branch and of `main` at
+f651ebae, interleaved, three rounds, per-op minima from `SHARPLIGHT_CPU_PROFILE=min`; `micro.txt`: `BenchTests.PoolThroughput`).
+
+**Profile first.** In steady state (per-op minima) pooling was already a small share: ResNet-50 b1 max pool 0.09 ms + global mean
+0.008 ms of 14.7 ms (0.7 %), yolov10n's three SPPF max pools 0.10 ms of 19.9 ms (0.5 %), MobileNetV2's global mean 3 µs. The larger
+shares in the plain `SHARPLIGHT_CPU_PROFILE=1` table (mobilenet global mean 2.2 %, yolov10n `Reduce.Max` 1.7 %) are the first
+(JIT) run averaged in, not steady-state cost. The ops were nevertheless latency-bound, 3-5 cycles per vector load:
+
+* one max / add chain per output pixel and channel vector (Zen 3 `vmaxps` / `vaddps`: 3 cycles), now **four adjacent channel vectors
+  per pass** (`ChannelsLastPoolOp.Blocked.cs`; channel blocks are whole four-vector groups, so a 256-channel global mean is 8 tasks
+  instead of 16 single-vector ones). Per channel the combination order is unchanged.
+* `TL.Max` is .NET's IEEE `Vector256.Max` (NaN / signed-zero handling, several instructions); pooling now uses the new
+  `IFloatLanes.MaxNative` (one `maxps`, `MaxNative(v, acc)`: NaN inputs are skipped as in the NCHW `PoolOp`).
+* two integer divisions per output pixel and vector for the window bounds and the average divisor, now **per-row / per-column tap
+  tables** and a per-pixel 1 / count table built at compile time.
+* stride-1 windows (SPPF 5x5, 3x3 average) take a **separable** form when it reads fewer vectors (k_h·W + k_w·W_o < k_h·k_w·W_o): the
+  window's input rows reduced per column into a stack buffer, then the columns per output (`SHARPLIGHT_CPU_NO_POOL_SEPARABLE=1` keeps the
+  direct loop). Max results are bit-identical; average sums are reordered (≤ 1 ulp-level differences).
+
+Isolated op (`PoolThroughput`, [1, H, W, C] channels-last buffers, p10 of 500 runs, µs):
+
+| op | 1 thread main | 1 thread #65 | | 8 threads main | 8 threads #65 | |
+|---|---:|---:|---:|---:|---:|---:|
+| max 3x3 s2 p1, 64x112x112 (ResNet stem) | 420 | 98 | 4.3x | 84 | 21 | 4.0x |
+| max 5x5 s1 p2, 128x20x20 (SPPF) | 197 | 24 | 8.1x | 38 | 6.2 | 6.1x |
+| avg 3x3 s1 p1, 64x56x56 | 345 | 67 | 5.2x | 65 | 14 | 4.6x |
+| global mean 2048x7x7 | 32 | 9.6 | 3.3x | 6.8 | 2.7 | 2.5x |
+| global mean 1280x7x7 | 8.0 | 2.9 | 2.8x | 2.6 | 1.4 | 1.9x |
+| global mean 256x56x56 | 242 | 62 | 3.9x | 38 | 16 | 2.4x |
+
+Inside the models the input of the pool comes from the producing conv through L3 / DRAM, so the gains are smaller (per-op minima
+over three rounds, ms; parity against the ORT references passes on every row):
+
+| model | batch | op | main | #65 | model min, main → #65 |
+|---|---:|---|---:|---:|---:|
+| resnet50-v1-12 | 1 | Pool.cl.max / global.avg | 0.093 / 0.008 | 0.041 / 0.005 | 13.08 → 12.93 |
+| resnet50-v1-12 | 8 | Pool.cl.max / global.avg | 0.759 / 0.054 | 0.288 / 0.039 | 79.7 → 79.5 |
+| yolov10n | 1 | Pool.cl.max (3 ops) | 0.114 | 0.041 | 20.9 → 19.9 |
+| mobilenetv2-12 | 1 | Pool.cl.global.avg | 0.004 | 0.003 | 2.59 → 2.53 |
+
+End to end that is 0.1-0.5 ms (≤ 1-2 %), inside this shared host's run-to-run noise; the model medians were too noisy to quote.
+
+**Not done: fusing the global mean into the producer's epilogue.** After this change the global means cost 3-5 µs at b1 (0.03 % of
+ResNet-50); a fused form needs per-task partial sums in the conv kernels' epilogues and a reduction across tasks, which costs more
+complexity than the remaining time is worth. The larger non-conv share in yolov10n is `Concat` + `Copy` (2.3 ms, 12 % of its profile),
+filed as a follow-up.
+
+## 154. Batch decoders fit a 24 GB card instead of being refused: Gemma 4 31B Q4_K_M at a 32K depth (38.4 / 39.6 tok/s against llama.cpp's 37.4 / 36.7, CUDA / Vulkan) and at 16 sequences (llama.cpp b11177 runs out of memory there) on the RTX 4090 (2026-11-28)
+
+Issue #210 (follow-up of §137.1), fedora-ws, one RTX 4090 (24 GB, 24564 MiB), llama.cpp b11177 (CUDA 12.8 and Vulkan builds), §137's
+files. Raw output and the script: `bench/results/s154/` (`run.sh`; peak = highest `nvidia-smi` used memory of the card during the run).
+
+### 154.1 Where the memory went
+
+§137's BatchBench call at depth 32768 (`--slots 2 --ctx 33280 --kv-tokens 33792 --batch 2048`) was refused with "needs 22.92 GiB". That is
+weights + state only (the planner leaves activations, library workspaces and the driver to the 1 GiB reserve):
+
+| part | GiB | |
+|---|---|---|
+| weights | 17.05 | the GGUF's tensors; the output head is the tied embedding, counted once |
+| global layers' KV (10 layers, 4 KV heads × 512, K and V f16) | 2.58 | 33792 pool rows × 80 KiB |
+| window layers' KV (50 layers, 16 KV heads × 256) | 3.30 | window-sized pool of 270 blocks = 4320 rows × 800 KiB |
+| sum | 22.92 | available 23.1 GiB less the 1 GiB reserve: 22.1 |
+
+The window-sized caches did their job (a row per position would be 25.8 GiB), but their pool holds every slot's window and margin
+(1024 + 64 keys + 3 blocks = 71 blocks per slot) **plus the new rows of one step**: at 2048 rows per step that term alone is 128 blocks,
+1.56 GiB. llama.cpp's sliding-window cache is `n_swa + n_ubatch` = 1024 + 512 rows per sequence. With the reserve at 0
+(`SHARPLIGHT_DEVICE_RESERVE_MIB=0`) the plan passed and the allocation failed at layer 57 (Sharplight 23110 MiB allocated of which
+activations 878 MiB, ~900 MiB CUDA context and modules outside it), so the reserve is not the problem; the step size is.
+
+The 16-sequence run (`--slots 16 --ctx 512`, "needs 23.93 GiB") has no window-sized caches (a 16-slot window pool would be larger than the
+8192-token pool itself), so every layer keeps a row per position: 8192 × 880 KiB = 6.88 GiB. llama-batched-bench sizes its cache for
+16 × 320 tokens; at 16 × 512 Sharplight's default pool reserves 60 % more.
+
+Qwen3.8 27B at 48 / 64 sequences is recurrent state: 48 gated-delta layers × 48 heads × 128 × 128 f32 = 144 MiB per sequence, 6.9 GiB at
+48 sequences next to 15.65 GiB of weights. llama.cpp's f32 `rs` cache is the same size and fails as well (below).
+
+### 154.2 The change
+
+`LlmModel.CreateBatchDecoder` (no fallback device) now fits the decoder to the devices before compiling it (`FitDecoder`; the bound is
+the planner's own: weights + state + the rows-dependent part of the activation estimate within the available memory less the reserve):
+a default-sized paged pool (no `kvCacheTokens`) shrinks to the largest that fits (at least one context plus a block per slot, as the
+model host already did for hosted models, §105.5), then the rows per step halve below `BatchTokens` (at least 128). The decoder's
+`MaxBatchTokens` reports the choice, which the engine already budgets by; `BatchBench` now chunks its prefill by it and prints the load
+log with `--log`. An explicit pool keeps its size; when nothing fits, the decoder asked for is compiled and refused as before.
+
+### 154.3 Results
+
+| case | engine | provider | what the decoder gave way on | decode | peak MiB |
+|---|---|---|---|---|---|
+| Gemma 4 31B, depth 32768, 1 sequence | Sharplight | CUDA | 512 rows per step instead of 2048 | 26.06 ms = **38.4 tok/s** | 23566 |
+| | llama.cpp (`llama-bench -d 32768 -n 64`) | CUDA | | 37.42 tok/s | 22286 |
+| | Sharplight | Vulkan | 512 rows per step | 25.23 ms = **39.6 tok/s** | 23306 |
+| | llama.cpp | Vulkan | | 36.66 tok/s | 21992 |
+| Gemma 4 31B, 16 sequences at depth 256..319 | Sharplight | CUDA | pool 8192 → 5840 tokens | 30.72 ms per step (1 sequence: 22.51) | 23828 |
+| | llama.cpp (`llama-batched-bench -c 5120 -npl 16`) | CUDA | | out of memory (6400 MiB KV buffer) | |
+| | Sharplight | Vulkan | pool 8192 → 6256 tokens | 31.69 ms per step (1 sequence: 21.86) | 24000 |
+| | llama.cpp | Vulkan | | out of memory | |
+| Qwen3.8 27B, 48 sequences | Sharplight | CUDA / Vulkan | nothing fits | refused (24.64 GiB) | |
+| | llama.cpp (`-c 15360 -npl 48`) | CUDA / Vulkan | | out of memory (`rs` cache) | |
+
+* At a 32K depth Sharplight now decodes 3 % (CUDA) / 8 % (Vulkan) faster than llama.cpp; it holds 1.3 GiB more. Most of that is the
+  second slot of BatchBench's two-slot decoder (a one-slot decoder is a session; the second slot's window ring is 71 blocks × 16 rows ×
+  800 KiB = 0.9 GiB) and the window pool's margin blocks.
+* llama.cpp b11177 does not run 16 Gemma 4 31B sequences on 24 GB either: §137.1's "llama-batched-bench runs it" came from runs
+  where it failed after the one-sequence pass. Its Vulkan backend spreads layers over every visible GPU unless pinned
+  (`GGML_VK_VISIBLE_DEVICES`); unpinned on this two-GPU host it "ran" all three cases (`run.sh` now pins it).
+* Qwen3.8 27B at 48 sequences would need 16-bit recurrent states (`--reduced-precision`, bf16: 3.45 GiB; not measured here); neither engine fits f32.
+* Correctness: `DecoderFitTests` (Families; CPU, tiny Cohere2 MoE with 8-key windows): an explicit pool keeps its size and the decoder
+  takes 128 rows per step, a default pool halves, both decode the tokens of the unconstrained decoder; nothing fitting still throws.
+
+## 156. MoE experts on disk, round 11: the read depth and the read-ahead ranks chosen from a probe of the drive (5 ms per read: 8 → 32 reads in flight and every rank, waits -34 %, 1.81 → 3.08 tok/s; the NVMe, a bandwidth limit and 2 ms per read keep the defaults) (Gemma 4 26B-A4B UD-Q4_K_S; Ryzen 9 7950X) (2026-11-28)
+
+Issue #235, on top of round 10 (§151), which found that a drive with a latency per read wants more reads in flight
+(`SHARPLIGHT_EXPERT_READ_DEPTH=32`) and all 8 ranks read ahead (`SHARPLIGHT_EXPERT_PREDICT_RANKS=8`), while a bandwidth-bound drive loses
+with every extra byte. Both are now chosen at load. Host: fedora-ws (Ryzen 9 7950X, 62 GB, a local NVMe with io_uring), shared with other
+agents' jobs (load average 25-43 of 32, swap full), so tok/s carry ±15-25 % noise; misses, bytes and the waits on reads are the steadier
+numbers. Logs are in [`bench/results/s156/`](../bench/results/s156): `run1` with the old spinning latency emulation (below), `run2` with
+whole-millisecond sleeps, `run3` with the final one (`nanosleep`).
+
+### 156.1 The tuning
+
+`ExpertReadTuning` (src/Sharplight.Core/Runtime/Experts): at its first layout, a store that owns its reader (every load; stores given a
+reader, as in tests, do not tune) reads 8 single experts one at a time and keeps the fastest as the time of one read alone, latency
+included. It then reads 2 × depth experts at once for the throughput, and while that throughput is at least half of what depth reads of
+that time would deliver side by side (the drive did not saturate) and the last doubling gained 25 %, it doubles the depth
+(`IExpertReader.TryWiden`; the thread reader starts threads, up to 64) and measures again. Last, reads in flight = time of one read ×
+throughput / bytes per read says how many reads keep the drive busy; from 8 on the store sets `PredictsAllRanks` and the prediction
+(`ExpertPrefetchOp`) reads every rank instead of the best 5 of 8. The probe's experts stay in the cache. The log line says what was found:
+
+```
+... read with threads x64, 5000 us latency; 6.6 GB/s measured; ... A read alone takes 5.01 ms (1.80 MB): 18.2 reads in flight keep the drive busy; reading 64 at a time (was 8), the prediction reads every rank ahead.
+... read with io_uring qd32; 6.6 GB/s measured; ... A read alone takes 0.42 ms (1.80 MB): 1.5 reads in flight keep the drive busy; reading 32 at a time.
+```
+
+`SHARPLIGHT_EXPERT_READ_AUTO=0` turns it off; an explicit `SHARPLIGHT_EXPERT_READ_DEPTH` keeps its depth, explicit
+`SHARPLIGHT_EXPERT_PREDICT_RANKS` / `_MASS` their admission. The io_uring ring is not widened (its depth is fixed at setup; 32 by default,
+#257). The single-read time is the fastest sample: in a first run (`run1/nvme_auto.log`) other jobs' I/O made the NVMe's reads take
+4.2 ms on average of the fastest half (1.6 GB/s measured by the fixed run's probe at the same time), which turned every rank on.
+
+The emulated latency (`SHARPLIGHT_EXPERT_READ_LATENCY_US`) spun (`Thread.Yield`) through the last 1.5 ms of every read; on 64 threads that
+took the cores the compute needs (`run1/lat5000_auto.log`: fewer waits but 0.70 tok/s), and on a loaded host a yield can give the time slice
+away for milliseconds. It now sleeps with `nanosleep` on Linux (`Thread.Sleep` has whole milliseconds), as a real read blocks its thread.
+
+### 156.2 Runs
+
+CPU (`--cpu --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 1.3G --batch 64`; 10.7 GiB of experts in 25 layers on disk, the cache
+about 12 % of them), the essay prompt of §145, 128 tokens (`auto.sh`). *fixed* is the old default (`SHARPLIGHT_EXPERT_READ_AUTO=0`: 8 threads
+or io_uring qd32, best 5), *auto* the new one, *d32 r8* §151's hand choice, *auto r8* the automatic depth with all 8 ranks forced. Bytes and
+misses include the prompt pass:
+
+| drive | setting | chosen | decode | misses | read | waited |
+|---|---|---|---:|---:|---:|---:|
+| 5 ms per read (run 3) | fixed | x8, best 5 | 1.81 tok/s | 5,743 | 44.71 GB | 17.47 s |
+| | **auto** | **x32, all ranks** | **3.08** | 3,884 | 56.33 GB | **11.48 s** |
+| | d32 r8 | x32, all ranks | 2.58 | 3,882 | 56.33 GB | 12.25 s |
+| 5 ms per read (run 2) | fixed | x8, best 5 | 2.49 | 5,744 | 44.71 GB | 16.41 s |
+| | **auto** | **x64, all ranks** | **2.89** | 3,889 | 56.32 GB | **11.60 s** |
+| | d32 r8 | x32, all ranks | 2.64 | 3,880 | 56.33 GB | 12.04 s |
+| 2 ms per read (run 3) | fixed | x8, best 5 | 3.47 | 5,745 | 44.71 GB | 6.87 s |
+| | **auto** | **x16, best 5** | **4.13** | 5,734 | 44.70 GB | 6.72 s |
+| | d32 r8 | x32, all ranks | 4.12 | 3,884 | 56.33 GB | 5.31 s |
+| 2 ms per read (run 2) | fixed | x8, best 5 | 3.35 | 5,744 | 44.71 GB | 6.93 s |
+| | **auto** | **x16, best 5** | **3.60** | 5,734 | 44.70 GB | 6.88 s |
+| | d32 r8 | x32, all ranks | 2.43 | 3,880 | 56.32 GB | 8.48 s |
+| | auto r8 | x16, all ranks | 2.79 | 3,888 | 56.35 GB | 6.33 s |
+| 1000 MB/s (run 1) | fixed | x8, best 5 | 1.81 | 5,737 | 44.71 GB | 30.00 s |
+| | **auto** | **x8, best 5** | 1.85 | 5,742 | 44.72 GB | 29.87 s |
+| | d32 r8 | x32, all ranks | 1.75 | 3,886 | 56.36 GB | 34.96 s |
+| NVMe, io_uring (run 2) | fixed | qd32, best 5 | 3.99 | 5,741 | 44.70 GB | 4.80 s |
+| | **auto** | **qd32, best 5** | 3.98 | 5,739 | 44.71 GB | 4.75 s |
+| | auto r8 | qd32, all ranks | 3.58 | 3,880 | 56.33 GB | 3.72 s |
+
+The tuning reproduces §151's hand choice where it pays (5 ms: waits -29 / -34 %, decode +16 / +70 %; the probe stopped at 32 or 64 by the
+25 % gain rule, both pipeline the latency) and leaves the bandwidth-bound drive alone (1000 MB/s: 0.8 reads in flight; all ranks wait 17 %
+longer there). 2 ms per read (6.8-7.6 reads in flight) sits just below the threshold: all ranks cut the waits by 8-21 %, but decode was the
+same in run 3 and 22-33 % slower in run 2; on the NVMe (1.5) all ranks cut the waits by 22 % and decode was 10 % slower. The 26 % more
+bytes cost copy and cache work on a busy CPU, so best 5 stays there; the threshold can move down once a quiet host measures this better.
+The deeper queue alone (auto at 2 ms, x16) gives +4-19 % decode. Gemma's experts are 1.8 MB per weight (Qwen3.6-35B-A3B's 0.6 MB): the
+threshold counts reads, so a drive with the same latency reaches it sooner with smaller experts. All 28 texts of the three runs are identical.
+
+### 156.3 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests `ExpertReadTuningTests` (new: the decisions from measured times, the thread reader widening and still reading the file's bytes, a 20 ms reader widened to ≥ 16 with every rank, a 20 MB/s reader kept, a store given a reader not tuned; 20 ms per read so a loaded host's scheduling delays do not hide the overlap); whole suite | 1705 / 0 failed / 1 skipped |
+| Sharplight.Cpu.Tests `DiskExpertPredictionTests.ADriveWithALatencyPerReadReadsEveryRankAheadWithoutChangingTheOutput` (new: a store's own 20 ms reader is widened, every rank read ahead, output equal to resident experts over 4 steps); whole suite | 1730 / 0 failed / 69 skipped |
+
+### 156.4 Reproduce
+
+```bash
+M=~/models/gguf/gemma-4-26B-A4B-it/gemma-4-26B-A4B-it-UD-Q4_K_S.gguf
+DRIVES="lat5000 lat2000" bench/results/s156/auto.sh $M bench/results/s156/run3 1.3G 128
+DRIVES="lat5000 lat2000 nvme" RANKS8=1 bench/results/s156/auto.sh $M bench/results/s156/run2 1.3G 128   # run 2 had ms-rounded sleeps
+DRIVES=lim1000 bench/results/s156/auto.sh $M bench/results/s156/run1 1.3G 128
+```
+
+Next: #257 (io_uring at the tuned depth, spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, Vulkan slot
+imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host).

@@ -3,10 +3,19 @@ namespace Sharplight.Runtime.Experts;
 /// <summary>
 /// The expert readers of this platform: on Linux io_uring where the kernel allows it (detected at run time: old kernels and seccomp profiles
 /// of containers refuse it), else positional reads on a few threads; elsewhere the threads. <c>SHARPLIGHT_EXPERT_READER</c> (<c>io_uring</c>,
-/// <c>threads</c>) picks one, <c>SHARPLIGHT_EXPERT_READ_DEPTH</c> sets the reads in flight (default 32 for io_uring, 8 threads).
+/// <c>threads</c>) picks one, <c>SHARPLIGHT_EXPERT_READ_DEPTH</c> sets the reads in flight (default 32 for io_uring, 8 threads; without it the
+/// store widens the thread reader up to 64 where its probe finds a latency per read: <see cref="ExpertReadTuning"/>).
+/// <see cref="ReadLimitVariable"/> and <see cref="ReadLatencyVariable"/> (diagnostics) limit the thread reader's bandwidth and add a latency
+/// per read to emulate a slower drive (either implies the threads).
 /// </summary>
 public static class ExpertReaders
 {
+    /// <summary>The diagnostic switch that limits reads to a bandwidth in MB/s (10^6 bytes), to measure a slow drive on a fast one.</summary>
+    public const string ReadLimitVariable = "SHARPLIGHT_EXPERT_READ_LIMIT_MBPS";
+
+    /// <summary>The diagnostic switch that adds a latency in microseconds to every read (it holds the reading thread).</summary>
+    public const string ReadLatencyVariable = "SHARPLIGHT_EXPERT_READ_LATENCY_US";
+
     private const int DefaultRingDepth = 32;
     private const int DefaultThreads = 8;
 
@@ -16,7 +25,11 @@ public static class ExpertReaders
     {
         string? choice = Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_READER");
         int? depth = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_READ_DEPTH"), out int d) && d > 0 ? d : null;
-        if (choice is not "threads" && OperatingSystem.IsLinux())
+        double limit = double.TryParse(Environment.GetEnvironmentVariable(ReadLimitVariable), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out double mbps) && mbps > 0 ? mbps * 1e6 : 0;
+        double latency = double.TryParse(Environment.GetEnvironmentVariable(ReadLatencyVariable), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out double us) && us > 0 ? us * 1e-6 : 0;
+        if (choice is not "threads" && limit == 0 && latency == 0 && OperatingSystem.IsLinux())
         {
             if (IoUringExpertReader.TryCreate(depth ?? DefaultRingDepth, out var ring, out string? reason))
             {
@@ -26,7 +39,7 @@ public static class ExpertReaders
             log?.Invoke($"Experts on disk: io_uring is unavailable ({reason}); reading with {depth ?? DefaultThreads} threads instead.");
         }
 
-        return new ThreadPoolExpertReader(depth ?? DefaultThreads);
+        return new ThreadPoolExpertReader(depth ?? DefaultThreads, limit, latency);
     }
 
     /// <summary>Creates the io_uring reader, or returns null where io_uring is unavailable.</summary>

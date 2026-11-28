@@ -1,9 +1,10 @@
 # macOS and Apple Silicon
 
-Status of macOS round 1 (merged into `develop`) and round 2 (branch `macos/round-2`: the MoltenVK prefill regression, see
-[below](#moltenvk-prefill-regression-round-2)). Sharplight runs on Apple Silicon Macs with the
-CPU provider (NEON kernels), with the native Metal provider ([`Sharplight.Metal`](#native-metal-provider), branch
-`macos/metal-r1`) and with the Vulkan provider through a bundled MoltenVK.
+Status of the macOS track. Rounds 1 and 2 (MoltenVK, NEON CPU kernels, Studio `.app`) and Metal rounds 1-4 are all merged
+into `main`; the `macos/*` branches were deleted after the branch audit of 2026-11-26 (#36). Sharplight runs on Apple
+Silicon Macs with the CPU provider (NEON kernels), with the native Metal provider ([`Sharplight.Metal`](#native-metal-provider))
+and with the Vulkan provider through a bundled MoltenVK. The `macos/round-N` / `macos/metal-rN` branch names below are
+historical.
 
 Nothing here changes Linux or Windows: the MoltenVK loading, the portability-subset handling and the Arm64 kernels are
 only active on macOS or Arm64 hosts. The x64 kernels, their greedy outputs and the x64 test suites are unchanged.
@@ -20,8 +21,10 @@ only active on macOS or Arm64 hosts. The x64 kernels, their greedy outputs and t
 | `Sharplight Studio.app` (unsigned, ad-hoc signed zip artifact) | ✓ | — |
 | Studio Velopack package (`studio.yml`, `osx-arm64`) with MoltenVK | ✓ (`pack-studio.sh` requires `libMoltenVK.dylib`) | — |
 
-The workflow is [`.github/workflows/macos.yml`](../.github/workflows/macos.yml). It runs only for `macos/**`
-branches and on manual dispatch. Round 1's last full run: 43736304439 (all three jobs green). The MoltenVK LLM benchmark
+The workflow is [`.github/workflows/macos.yml`](../.github/workflows/macos.yml). Since the macOS branches are merged
+(#31) it runs on the GitHub mirror's `main` for pushes that touch `src/Sharplight.Metal`, `src/Sharplight.Vulkan.MoltenVK`,
+`src/Sharplight.Cpu` or the workflow itself, every Sunday (kernel library and lowering changes reach Metal and MoltenVK
+through that run), and on manual dispatch. Runs of one ref queue instead of cancelling each other (they take hours). Round 1's last full run: 43736304439 (all three jobs green). The MoltenVK LLM benchmark
 runs in its own job (`macos-bench`, in parallel with the suites): the defaults and a set of switches at 128 and 512 prompt
 tokens, then the prefill's kernel list.
 
@@ -214,8 +217,12 @@ Before this round an Arm64 host ran the `v128` tier, which is effectively scalar
 NEON tiers are 13.7x faster in prefill and 13x faster in decode, and `sdot` adds another 26 % in decode; on the M1 VM
 prefill is 18.6x faster and decode 3.5x (the VM's decode is memory bound and noisy).
 
-Not covered yet: the elementwise kernels of `ScalarMath` / `BinaryOp` / `ReduceOp` and the NCHW depthwise convolution still
-only have AVX tiers (the channels-last convs, depthwise and pooling have NEON kernels since §121 of docs/benchmarks.md) (they run their scalar or portable code on Arm64), and `Simd.Prefetch` is a no-op (.NET has no Arm
+Element-wise kernels: `BinaryOp`, the reductions' combine, Clip / Scale and the transcendental unary kernels
+(`UnaryVectorLoops`) have NEON forms; the correctly rounded unary kernels (abs, neg, square, sqrt, reciprocal, rsqrt:
+`ExactUnaryVectorLoops`, bit-identical to the scalar loop, `ExactUnaryVectorTests`), HardSwish / HardSigmoid and the min
+reduction got theirs in #31. Not covered yet: the NCHW depthwise convolution still only has AVX tiers (the channels-last
+convs, depthwise and pooling have NEON kernels since §121 of docs/benchmarks.md), the remaining scalar unary kinds
+(trigonometric, rounding, ELU family) run their scalar loops on every tier, and `Simd.Prefetch` is a no-op (.NET has no Arm
 prefetch intrinsic).
 
 ## Sharplight Studio.app
@@ -335,7 +342,7 @@ Round 3 (branch `macos/metal-r2`): the device stage (one `MTLBinaryArchive` per 
 binary tier matched on GPU name, OS build and kernel ABI; loads try it first with `FailOnBinaryArchiveMiss`, so hits are
 counted and a miss compiles from MSL; `kernel_binaries` turns it off), zero-copy weights wrapping each mapped file once
 (`IWeightSource.TryGetMapping`, pages pre-faulted in parallel; the default since it loads faster than the copy), and an 8x8 form with half-array staging of the convolution
-GEMM's single-product form (`CONV_FRAG8`, reduced precision; strict f32 convolutions keep the SIMT kernel on Metal). An 8x8
+GEMM's single-product form (`CONV_FRAG8`, reduced precision; strict f32 convolutions kept the SIMT kernel on Metal until round 5). An 8x8
 form of the MoE GEMM (`moe_gemm_cm` with 2 x 2 fragments per 16x16 tile) crashed Metal's backend compiler on the CI GPU with
 its 64-row tile (32 accumulators per SIMD-group; "Compilation failed" at pipeline creation, run 44063648291), after which every
 later pipeline of the process failed too.
@@ -354,16 +361,34 @@ Round 4 (branch `macos/metal-r4`):
   and MSL 4, which neither Slang nor the CI runners have. A Metal row in the website benchmark data needs the identical
   procedure against llama.cpp Metal on a real Mac (the CI VM's llama.cpp numbers are not representative).
 
-**Open items of the Metal track** (paused after round 4):
-- Strict-precision convolutions on simdgroup matrices: stage the per-block partial products through threadgroup memory and
-  rescale / accumulate them in SIMT code (no element-wise fragment arithmetic, see the MSL hazard above), as `fa` does for P·V.
+Round 5 (issue #243):
+- **Strict-precision convolutions on simdgroup matrices.** `conv_cm`'s split-f16 form (PARTS 4: host-split f16 hi + lo weights,
+  im2col blocks of 16 pixels scaled by a power of two, hi·hi + hi·lo + lo·hi) now has an 8x8 form (`CONV_FRAG8` with PARTS 4,
+  also its `HI_ONLY` variant for `MatrixPrecision.Fast`). The per-step rescale (`acc + t * r`, `HI_ONLY`: `acc * f + t`) is the
+  element-wise fragment arithmetic of the hazard below, so the accumulators are plain f32 registers per lane (the 8 values
+  `lane + 32 e` of each 16x16 tile, the epilogue's layout): each step's products sum from zero in 2 x 2 fragments per tile, are
+  stored to the SIMD-group's slice of `sC` (`simdgroup_barrier`) and rescaled / accumulated in SIMT code. The tile is 64 x 64
+  pixels (128-pixel tiles with both staged pairs exceed 32 KiB of threadgroup memory; this one takes 24.6 KiB). Strict f32
+  convolutions with constant weights therefore no longer fall back to the SIMT `conv_gemm` on Metal. MSL generation is checked by
+  `StrictConvolutionTakesTheSplitHalfFormOnSimdgroupMatrices`; numerical correctness by `ConvMatrixTests` / `ConvEpilogueTests`
+  in the `metal` job (not yet run on Apple hardware at the time of writing).
+- **Residency sets.** On macOS 15+ the device keeps one `MTLResidencySet` attached to its command queue
+  (`MetalResidencySet`): every allocated or wrapped buffer is added once (committed and `requestResidency` before the next
+  execution, removed and committed before it is released), and the encoders skip the per-command-buffer `useResources` over all of
+  a segment's buffers, whose cost grows with the buffer count of large models. `SHARPLIGHT_MTL_RESIDENCY_SET=0` restores
+  `useResources`; older systems use it anyway.
+- **8x8 causal `fe`: not needed as a separate kernel.** An 8x8 `fe` would have to keep its output accumulators out of the fragments
+  for the same reason as the convolution, and with SIMT accumulators rescaled per key tile it is the `fa` kernel's `FA_FRAG8` form,
+  which already serves causal prefill on Metal.
+
+**Open items of the Metal track** (after round 5):
 - Metal 4 tensor operations (`MTLTensor`, `mpp::tensor_ops::matmul2d`) on M5-class GPUs, once Slang emits MSL 4 and a runner (or a
   real Mac) with macOS 26 is available; detected per device, with the simdgroup kernels as the fallback.
 - A benchmark on a real Mac against llama.cpp's Metal backend with an identical procedure (same GGUF files, `llama-bench -ngl 99
   -fa 1 -p 512 -n 128 -r 5` against `sharplight --bench 512`, idle machine), before a Metal row goes into the website benchmark data.
-- Smaller: an 8x8 form of the causal `fe` kernel would need accumulator rescaling without element-wise fragment products (or a
-  Slang fix); the decode attention's fused combine needs device-scope fences Metal lacks within a dispatch; residency sets
-  (`MTLResidencySet`) for large models.
+  It should also compare `SHARPLIGHT_MTL_RESIDENCY_SET=0` against the default on a large model.
+- Smaller: the decode attention's fused combine needs device-scope fences Metal lacks within a dispatch; the split-f16 GEMM
+  (`gemm_cm2` with `GEMM_SPLIT`) has no 8x8 form yet, so strict f32 matmuls with constant weights keep the SIMT GEMM on Metal.
 
 ### Slang: 8x8 fragment loads from `uint4` shared arrays on Metal
 

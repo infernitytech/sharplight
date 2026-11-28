@@ -151,6 +151,18 @@ portable set serves every GPU of that compute capability and, through the driver
 stages (`sharplight-convert precompile`, or the CLI's `--save`) loads on a machine without NVRTC: the kernels come from the package
 as PTX and cubins, and nothing is compiled.
 
+**GPUs that are not present.** The set matches every GPU of the compute capability, but which kernels a load asks for also depends on
+the SM count (grid sizes, split-K and stream-K plans, attention tails), the opt-in shared memory and the features (driver version,
+cuBLASLt), so PTX built for another model of the same compute capability serves only the kernels that happen to coincide. For a
+complete set without the GPU, compile for the model itself: `CudaProvider` is an `IKnownDeviceCatalog` over `CudaKnownGpus`
+(Tesla T4 to RTX PRO 6000 Blackwell; name, compute capability, SMs, memory) and builds the profile a live device of that model
+exports (`CudaDeviceProperties.FromKnown`, the same `ToDeviceInfo` / `CudaCodeGenerator.CreateProfile` path, `compute_units` included;
+UUID and PCI bus left out). `KnownDeviceOptions.Driver` is the target's CUDA version (default 13.0, the oldest that runs NVRTC 13.0's
+PTX ISA 9.0; older is rejected), `OptionalFeatures` = `library_gemm` when cuBLASLt is installed there (compute capability 8.0+).
+`sharplight-convert precompile model.slm --profile cuda:rtx-4090` (or a file from `profile --known cuda:<model> --driver ...`). Add a
+model to the table by its `cuDeviceGetName` name and SM count (`profile --device cuda:N` prints both); `KnownGpuProfileTests` checks
+the table entry of a live GPU against its exported profile and that the offline PTX serves its whole load.
+
 ### Shared memory
 
 The Slang kernels declare their shared arrays statically, and CUDA limits static shared memory to 48 KB per block, the same limit
