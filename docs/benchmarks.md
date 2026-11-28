@@ -20184,3 +20184,114 @@ fix-up; with `SHARPLIGHT_F16_RANGE=0` it fails (infinities), with `SHARPLIGHT_MO
 MODEL=~/models/hfsnap/gpt-oss-20b bench/s142_moe_gemm.sh prefill|profile|kernel
 SHARPLIGHT_VK_PIPELINE_STATS=1 ...   # registers and local memory (spill) of the gemm_cm2 tiles
 ```
+
+## 143. MoE experts on disk, round 8: next-layer expert prediction (Qwen3.6-35B-A3B UD-Q4_K_M, CUDA split decode with 26 % of the experts cached 26.6 → 34.8 tok/s, waits on reads -48 %, +5 % bytes read; outputs unchanged; RTX PRO 4500) (2026-11-28)
+
+Issue #181. Branch `issue-181` (`main` at `05adf79f` merged). Same host and model file as §138: GPU 0 of the 2-GPU container (RTX PRO 4500
+Blackwell 32 GB, AMD EPYC 7663), the 8-thread `pread` reader (the container refuses io_uring), the model on the overlay NVMe (~4 GB/s), other
+agents' jobs on the CPU (load average 17-33 of 112), so tok/s carry ±15-30 % noise; misses, reads and bytes are deterministic on `--cpu`. Raw
+output, the traced predictions and the replay in [`bench/results/s143/`](../bench/results/s143).
+
+Round 7 left a pass reading its missing experts when its router has run, with nothing else to overlap them with: the CPU waits for the
+reads, then computes. Round 8 predicts them one layer early.
+
+### 143.1 The prediction
+
+Between two routed layers whose experts are on disk, the compiled graph applies the next layer's router to the current layer's hidden state
+(`ExpertPrediction`, a rewrite after placement): the nodes from the next layer's MoE norm to its top-k are copied, fed with the input of the
+current layer's MoE norm (the residual stream after its attention), and end in an `ExpertPrefetch` node that hands the predicted experts to
+`ExpertStore.Predict`. The nodes run on the CPU fallback in a segment of their own right before the layer's expert products, so the layers'
+segments (and CUDA's sparse split twins) stay as they were. The router copy costs one [E, H] product per layer (256 × 2048 here).
+
+The store submits the predicted reads at the layer's next `Acquire`, behind the layer's own reads, so they overlap the layer's expert
+products and the next layer's attention without delaying a read the layer waits for. A predicted slot is held until the predicted layer's
+next pass of that weight (it cannot be evicted before it is used, not even by another prediction) and counts a use only when that pass
+uses it; a wrong prediction leaves the expert's frequency as it was and becomes evictable at that pass. Prefill passes (more distinct experts
+than a chunk of the cache) predict nothing. Each row's top-k comes sorted by score; the store reads the best 5/8 of it (5 of 8,
+`SHARPLIGHT_EXPERT_PREDICT_RANKS` to change). `SHARPLIGHT_EXPERT_PREDICT=0` switches the prediction off, `=trace` only writes it to the
+access trace (lines `P`, all ranks).
+
+### 143.2 The replay
+
+The essay of §138 (34-token prompt, 512 tokens), traced on `--cpu` with `SHARPLIGHT_EXPERT_PREDICT=trace`. 81.2 % of the predicted experts
+(all 8 ranks) are the ones the layer then selects. `bench/expert_cache_sim.py --predict 3,5,8` replays the frequency policy with the best R
+predictions read ahead, unprotected (counted at the read, evictable at once, the first version of the store) and protected (held until the
+predicted access, counted on use, as kept). Misses are the reads a pass waits for, reads all reads (misses + predicted), both in % of the
+expert accesses; "used" is the share of predicted reads the predicted pass used:
+
+| cached | frequency (round 7): misses = reads | best 3: misses / reads / used | best 5 | best 8 | best 8 unprotected | Belady (no prediction) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5 % | 54.9 % | see sim.txt | | 15.5 / 69.6 / 73 % | 21.2 / 76.0 / 66 % | 33.9 % |
+| 8 % | 42.8 % | 31.4 / 43.7 / 93 % | **23.2 / 45.9 / 87 %** | 13.0 / 55.6 / 71 % | 17.5 / 59.8 / 65 % | 24.9 % |
+| 15 % | 27.5 % | | | 9.3 / 37.1 / 66 % | 10.8 / 37.4 / 68 % | 14.3 % |
+| 26 % | 14.6 % | 11.6 / 15.1 / 89 % | 9.1 / 16.2 / 80 % | 5.4 / 21.1 / 60 % | 5.7 / 20.6 / 71 % | 6.8 % |
+
+With the best 5 predicted experts read ahead, the waits fall below those of Belady's optimum without prediction (23.2 against 24.9 % at 8 %
+cached) for 7 % more bytes read; all 8 halve the waits again but read 30 % more. Without protection, newly read predictions (frequency 1)
+evicted each other before their layer ran: in the first engine version (all 8 ranks, unprotected; logs not kept) only 67-75 % of the
+predicted reads were used, against 81 % right.
+
+### 143.3 Real runs
+
+`--cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache <size> --ctx 4096 --chat`, the essay and the red-black-tree prompt of §138;
+`1.3G` lays out a 1.5 GiB cache (9.4 % of the experts), `4G` 4.2 GiB (26 %). Misses are the reads passes waited for, read all bytes read,
+waited the passes' total read wait:
+
+| provider | cache | prompt | prediction | tok/s | misses | read | waited | predicted reads used |
+|---|---|---|---|---:|---:|---:|---:|---:|
+| CPU only, 64 tokens | 1.5 GiB | code | off | 12.5 | 24,012 | 22.66 GB | 2.90 s | |
+| | | | best 5 | 15.7 | 11,390 (-53 %) | 23.22 GB (+2.5 %) | 1.73 s | 91 % |
+| | | | all 8 | 16.3 | 5,800 (-76 %) | 26.52 GB (+17 %) | 1.62 s | 78 % |
+| CPU only, 64 tokens | 4.2 GiB | code | off | 18.0 | 12,314 | 11.74 GB | 1.68 s | |
+| | | | best 5 | 20.0 | 5,908 (-52 %) | 12.32 GB (+5 %) | 1.00 s | 90 % |
+| | | | all 8 | 20.7 | 3,076 (-75 %) | 14.23 GB (+21 %) | 0.93 s | 77 % |
+| CUDA split, 256 tokens | 1.5 GiB | essay | off | 14.8 | 76,637 | 69.6 GB | 10.5 s | |
+| | | | best 5 | **21.8** | 36,706 (-52 %) | 68.7 GB | 6.3 s | 87 % |
+| | | | all 8 | 22.0 | 19,735 (-74 %) | 80.7 GB (+16 %) | 6.7 s | 71 % |
+| CUDA split, 256 tokens | 1.5 GiB | code | off | 16.1 / 14.9 | 73,653 | 66.8 GB | 9.9 s | |
+| | | | best 5 | 14.5 / 19.7 | 37,285 (-49 %) | 70.8 GB (+6 %) | 8.7 s | 88 % |
+| | | | all 8 | 21.5 | 19,985 (-73 %) | 83.1 GB (+24 %) | 6.8 s | 73 % |
+| CUDA split, 256 tokens | 4.2 GiB | essay | off | 26.6 | 30,482 | 27.5 GB | 5.1 s | |
+| | | | best 5 | **34.8** | 15,934 (-48 %) | 29.0 GB (+5 %) | 3.1 s | 82 % |
+| | | | all 8 | 37.4 | 9,224 (-70 %) | 36.3 GB (+32 %) | 2.9 s | 64 % |
+| CUDA split, 256 tokens | 4.2 GiB | code | off | 25.1 | 31,813 | 28.5 GB | 5.4 s | |
+| | | | best 5 | **33.4** | 16,947 (-47 %) | 30.6 GB (+7 %) | 3.2 s | 84 % |
+| | | | all 8 | 35.2 | 9,601 (-70 %) | 38.5 GB (+35 %) | 3.1 s | 67 % |
+
+(Two runs each of the code prompt at 1.5 GiB on CUDA, second numbers from `*_rep.log`: 14.5 against 19.7 tok/s for identical reads shows the
+host's noise.) The prediction halves the misses with the best 5 and removes three quarters with all 8, as the replay says, and the waits
+it leaves overlap compute: CUDA split decode is 1.3-1.5x as fast. On this host, which reads faster than the step computes, all 8 ranks
+are a few percent faster still; the default of 5 keeps the bytes within 2-7 % of round 7, which is what decides a read-bound host (DeepSeek-V3.1
+on the §85.3 pod, where 30 % more bytes would cost more than the overlap gains). Hit rates as the CLI prints them count read-ahead as
+non-hits and barely move; misses and waits are the measure here.
+
+**Output.** The CPU-only runs give the same text with the prediction off, best 5 and all 8, at both cache sizes, and it equals the run with
+resident experts (`SHARPLIGHT_SPLIT_EXPERTS=0 --cpu`, `cpu_code_resident.log`). CUDA split text is not reproducible run to run (§138.2).
+
+### 143.4 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Cpu.Tests `DiskExpertPredictionTests` (new: 3 routed layers, the prediction segments on the fallback, predicted reads used, output equal to resident experts over 6 steps) | 1 / 0 failed; whole suite 1482 / 0 failed / 62 skipped |
+| Sharplight.Core.Tests | 1687 / 0 failed / 332 skipped |
+| Sharplight.Cuda.Tests `DiskExpertRelayoutTests` | 1 / 0 failed |
+| Sharplight.Vulkan.Tests `StreamedExpertsTests` on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`) | 10 / 0 failed |
+
+### 143.5 Next
+
+Predictions for prefill (chunks in predicted order), confidence-based admission (the router's score instead of a fixed rank count),
+predicting two layers ahead where the drive is slow, and the rest of the round-7 list (spare VRAM as a second tier, GPU prefill from the
+slots, Vulkan slot imports, GPUDirect Storage / DirectStorage readers, AVX-512 / NEON fused dots, Qwen3.8-Flash-Next and DeepSeek-V3.1
+re-measured on a read-bound host): #204.
+
+### 143.6 Reproduce
+
+```bash
+CLI=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
+M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf     # unsloth/Qwen3.6-35B-A3B-GGUF
+SHARPLIGHT_EXPERT_PREDICT=trace SHARPLIGHT_EXPERT_TRACE=/tmp/trace.tsv $CLI $M --cpu --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 1.3G \
+  --ctx 4096 --chat -p "Write a detailed essay about the history of the Roman Empire, its rise, its emperors, and its fall." -n 512
+python3 bench/expert_cache_sim.py /tmp/trace.tsv --predict 3,5,8 --fractions 0.05,0.08,0.15,0.26   # or the .trace.tsv.gz in s143, gunzipped
+SHARPLIGHT_EXPERT_PREDICT=0 $CLI $M --provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 4G --ctx 4096 --chat -p "..." -n 256
+SHARPLIGHT_EXPERT_PREDICT_RANKS=8 $CLI $M --provider cuda ...                                        # all 8 predicted experts
+```
