@@ -1,0 +1,4 @@
+== 2026-11-28T16:17:24Z sharplight qwen38-27b cuda A
+exit 134
+== 2026-11-28T16:18:12Z sharplight qwen38-27b cuda B
+exit 134

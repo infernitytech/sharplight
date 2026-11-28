@@ -265,6 +265,12 @@ internal static class DiagnosticSwitches
     /// <summary>Forced largest activation row count served by the integer-dot matvec, or null for the per-format default.</summary>
     public static long? IntDotMaxRows { get; } = Read("SHARPLIGHT_MMVQ_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MMVQ_CUDA_ROWS=0</c> gives CUDA C++ compiles of the integer-dot matvec several weight rows per workgroup at 2-8
+    /// activation rows, as on SPIR-V (default: one row per workgroup there, benchmarks section 137).
+    /// </summary>
+    public static bool IntDotCudaSingleRow { get; } = IsNotZero("SHARPLIGHT_MMVQ_CUDA_ROWS");
+
     /// <summary>Forced integer-dot matvec layout (weight rows per workgroup, subgroups per workgroup), or null.</summary>
     public static int[]? IntDotLayout { get; } = Read("SHARPLIGHT_MMVQ_LAYOUT")?.Split(',').Select(int.Parse).ToArray();
 
