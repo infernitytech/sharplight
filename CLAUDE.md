@@ -283,7 +283,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - MoE experts on disk (`ExpertStore`, `--experts-on-disk`): the slot cache evicts by frequency (#5, benchmarks §138;
   `SHARPLIGHT_EXPERT_CACHE_POLICY=slru` for round 6's policy). Tune policies offline: `SHARPLIGHT_EXPERT_TRACE=<file>` records each pass's
   experts, `bench/expert_cache_sim.py <file>` replays it (LRU / SLRU / frequency / Belady). CUDA split decode picks its share by measured
-  time, so split runs are not reproducible text-wise; compare disk policies on `--cpu` runs.
+  time, so split runs are not reproducible text-wise (re-checked after the race fix, §151.4); compare disk policies on `--cpu` runs.
   Next-layer prediction (#181, §145): `ExpertPrediction` rewrites the graph after placement (re-plans) when ≥ 2 expert groups are on disk:
   the next layer's router chain (norm → top-k) copied onto this layer's MoE-norm input, ending in an `ExpertPrefetch` node; the planner
   puts those nodes on the CPU fallback in segments of their own (`PredictionNodes`), so layer segments and CUDA twins are unchanged.
@@ -294,6 +294,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   experts on disk on an offloading placement the automatic rows per pass are 2048 (each prompt pass reads nearly every expert). `P` trace
   lines carry normalized router scores; `SHARPLIGHT_EXPERT_PREDICT_MASS` / replay `m0.8`, `w0.1` admit by score, measured no better than
   a rank count. To check outputs, compare `--logits` files with a resident-experts run at the same `--batch` (texts of 64 tokens hid the race).
+  Round 10 (#213, §151): `SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` (opt-in, `_RANKS2`) also predicts the routed layer after the next; it does
+  not pay off where reads are bandwidth-bound. Emulate slow drives with `SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` / `SHARPLIGHT_EXPERT_READ_LATENCY_US`
+  (thread reader) and replay with time (`expert_cache_sim.py --read-time T --read-latency L`, admission `A+B`). The CUDA split stays
+  non-reproducible text-wise with the race fixed (its share is timed).
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).

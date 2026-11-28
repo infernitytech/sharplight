@@ -20971,3 +20971,129 @@ SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_THREADS=16 taskset -c 0-15 sharplight Lla
 SHARPLIGHT_CPU_INT_GEMM=0 ...   # f32 GEMM for comparison
 SHARPLIGHT_BENCH=1 SHARPLIGHT_CPU_ISA=avx2 dotnet run --project tests/Sharplight.Cpu.Tests -c Release -- -method "*IntGemmTests.MicroKernel"
 ```
+
+## 151. MoE experts on disk, round 10: predicting two layers ahead measured on emulated slow drives (no gain where reads are bandwidth-bound, at most 5 % fewer waits with a per-read latency; all 8 ranks one layer ahead with 32 reads in flight gain more), CUDA split decode text still not reproducible (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 4500) (2026-11-28)
+
+Issue #213, on top of round 9 (§144). Same host, model file and options as §144: GPU 0 of the 2-GPU container (RTX PRO 4500, AMD EPYC
+7663), the `pread` reader (the container refuses io_uring), the model on the overlay NVMe (~4 GB/s), other agents' jobs on the CPU (load
+average 25-35 of 112), so tok/s carry ±15-30 % noise. Misses, reads and bytes are deterministic on `--cpu`. Logs, the trace and the replay
+are in [`bench/results/s151/`](../bench/results/s151).
+
+### 151.1 Two layers ahead
+
+`SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` gives every disk layer L a second prediction: the router of the routed layer after the next (L+2),
+copied onto the same hidden state as the next layer's (the input of L's MoE norm), with its own `ExpertPrefetch` node (attribute `ahead`,
+2). It goes into the same CPU fallback segment, behind the next layer's prediction, so the store submits the next layer's reads first.
+`SHARPLIGHT_EXPERT_PREDICT_RANKS2` sets the ranks read two layers ahead (default: those of the next layer). Each layer predicted twice gets
+its reads two layers early (best ranks from L) and again one layer early (from L+1; reads of experts already cached or in flight are
+skipped). The store's handling is unchanged: a predicted slot is held until its layer's next pass.
+
+The essay of §145 (512 tokens, CPU, 1.5 GiB cache) traced with `SHARPLIGHT_EXPERT_PREDICT=trace SHARPLIGHT_EXPERT_PREDICT_AHEAD=2`
+(`qwen36-35b-a3b-essay-512-ahead2.trace.tsv.gz`). Share of each rank's predicted expert that the layer then selects
+(`expert_cache_sim.py --accuracy`; all ranks 81.4 % one ahead, 75.4 % two ahead):
+
+| rank | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| one layer ahead | 99 % | 97 % | 95 % | 91 % | 84 % | 75 % | 62 % | 48 % |
+| two layers ahead | 97 % | 95 % | 90 % | 84 % | 75 % | 65 % | 54 % | 42 % |
+
+The untimed replay (`--predict 5,8,5+3,5+5,8+5,8+8`; `A+B` reads A ranks one ahead and B two ahead) counts misses as waits whatever the
+read time. Two ahead adds little there, because the next layer's own prediction already catches most of what it would: at 8 % cached the
+results (misses / reads in % of the accesses) are best 5 22.8 / 45.1, 5+3 22.3 / 46.2, 5+5 20.3 / 49.0, all 8 12.7 / 54.6, and 8+5
+12.3 / 57.2.
+
+### 151.2 The timed replay
+
+Reading two layers ahead can only pay off when a read does not finish within one layer's compute. `expert_cache_sim.py --read-time T`
+replays the trace on a clock. One serial reader takes T per expert read (in units of one layer pass's compute). A pass waits for its
+misses and for read-ahead still in flight, then computes for 1. The predictions are submitted at the pass's start, behind its own misses,
+as in the store. `--read-latency L` adds a fixed, pipelined latency to every read (a network volume). On this host an expert (gate, up and
+down of one layer, 1.9 MB) reads in ~0.5 ms and a decode layer pass computes in ~0.9 ms on the CPU, so T ≈ 0.5. Each cell is the time per
+pass (1.00 = never waiting) at 8 % cached (`sim.txt` also has 26 %):
+
+| drive | none | best 5 (default) | all 8 | 5+3 | 5+5 | 8+5 |
+|---|---:|---:|---:|---:|---:|---:|
+| T 0.1 | 1.34 | 1.18 | **1.10** | 1.18 | 1.16 | 1.10 |
+| T 0.25 | 1.84 | 1.47 | **1.39** | 1.49 | 1.48 | 1.43 |
+| T 0.5 | 2.68 | **2.15** | 2.30 | 2.19 | 2.24 | 2.39 |
+| T 1 | 4.37 | **3.81** | 4.42 | 3.90 | 4.07 | 4.63 |
+| T 2 | 7.74 | **7.41** | 8.79 | 7.58 | 7.98 | 9.20 |
+| T 0.25, latency 1 | 2.80 | 2.31 | 1.93 | 2.29 | 2.22 | **1.90** |
+| T 0.25, latency 2 | 3.75 | 3.18 | 2.64 | 3.14 | 3.02 | **2.53** |
+| T 0.25, latency 4 | 5.66 | 4.91 | 4.04 | 4.84 | 4.66 | **3.87** |
+
+Where the reads are bandwidth-bound (T ≥ 0.5), the reader is busy all the time. Reading earlier does not make it faster, and every extra
+byte costs time: 5+3 / 5+5 are 1-7 % slower than best 5, and all 8 is slower still. Only a per-read latency with spare bandwidth leaves
+room for an earlier start. There two ahead saves 1-5 % at best 5, but reading all 8 ranks one layer ahead saves 16-18 %, and 8+5 adds
+another 1-4 %.
+
+### 151.3 Real runs on emulated slow drives
+
+`SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=<MB/s>` (diagnostic) holds every read of the thread reader until a channel of that bandwidth would have
+delivered it. `SHARPLIGHT_EXPERT_READ_LATENCY_US=<µs>` adds a latency per read that holds the reading thread like a real one. Either
+switch implies the thread reader, whose name in the log says what is emulated. CPU (`--cpu --cpu-offload --gpu-mem 6 --experts-on-disk
+--expert-cache 1.3G`, 1.5 GiB = 9 % of the experts), the essay, 128 tokens (`ahead.sh`, `latency.sh`). Bytes and misses include the prompt
+pass:
+
+| drive | prediction | decode | misses | read | waited |
+|---|---|---:|---:|---:|---:|
+| NVMe (~4 GB/s) | best 5 (default) | 10.95 tok/s | 21,170 | 41.56 GB | 3.62 s |
+| | 5+3 | 11.31 | 20,748 | 42.38 GB | 3.45 s |
+| | 5+5 | 12.51 | 18,656 | 44.49 GB | 3.41 s |
+| 1000 MB/s | best 5 | **3.32** | 21,168 | 41.56 GB | 33.9 s |
+| | 5+3 | 3.28 | 20,740 | 42.37 GB | 34.3 s |
+| | 5+5 | 2.95 | 18,655 | 44.49 GB | 37.6 s |
+| 500 MB/s | best 5 | 1.63 | 21,168 | 41.56 GB | 77.7 s |
+| | 5+3 | 1.66 | 20,741 | 42.37 GB | 76.9 s |
+| | 5+5 | 1.55 | 18,654 | 44.49 GB | 81.4 s |
+| 2 ms per read, 8 threads | best 5 | 5.16 | 21,168 | 41.56 GB | 15.2 s |
+| | all 8 | 5.60 | 11,203 | 49.08 GB | 15.7 s |
+| | 5+5 | 6.20 | 18,655 | 44.49 GB | 14.5 s |
+| | 8+5 | 5.55 | 10,805 | 50.98 GB | 15.9 s |
+| 5 ms per read, 8 threads | best 5 | **2.92** | 21,168 | 41.56 GB | 40.1 s |
+| | all 8 | 2.62 | 11,201 | 49.08 GB | 44.0 s |
+| | 5+5 | 2.91 | 18,656 | 44.49 GB | 41.1 s |
+| | 8+5 | 2.73 | 10,800 | 50.98 GB | 44.1 s |
+| 5 ms per read, 32 in flight (`SHARPLIGHT_EXPERT_READ_DEPTH=32`) | best 5 | 4.21 | 21,175 | 41.57 GB | 23.2 s |
+| | all 8 | **5.27** | 11,196 | 49.07 GB | **18.4 s** |
+| | 5+5 | 4.42 | 18,661 | 44.50 GB | 22.1 s |
+| | 8+5 | 4.93 | 10,808 | 50.98 GB | 18.7 s |
+
+The runs agree with the replay. With a bandwidth limit, two ahead reads 2-7 % more bytes and waits as long or longer. With 8 threads, a
+5 ms latency also caps the throughput (8 reads per 5 ms), so that drive is bandwidth-bound too. With 32 reads in flight the latency is
+pipelined: all 8 ranks one ahead cut the waits by 21 %, two ahead by 5 % at best 5 and not at all at 8. The deeper queue itself is worth
+more than either (2.9 → 4.2 tok/s at best 5). The default stays at one layer ahead and 5 ranks. `SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` stays
+as an opt-in. For a volume with a high per-read latency, raise `SHARPLIGHT_EXPERT_READ_DEPTH` first, then `SHARPLIGHT_EXPERT_PREDICT_RANKS=8`.
+All 21 CPU texts are identical, whatever the limit and the prediction.
+
+### 151.4 CUDA split decode text
+
+With the prefetch race fixed (§144.1), the CUDA split runs of §145 were repeated three times each (`--provider cuda`, essay, 256 tokens,
+`cuda_repro_*.log`). 4.2 GiB gave the same text 3 of 3 times, 1.5 GiB 2 of 3: one run takes other words after ~200 tokens. Their counts of
+misses and reads also differ from run to run (17,702 / 17,712 / 17,724 at 4.2 GiB). The cause is the split itself: its share is picked by
+measured time, so the experts computed on the GPU and on the CPU, and with them the sums, change from run to run. Split decode stays
+non-reproducible text-wise, so compare disk policies on `--cpu` runs.
+
+### 151.5 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Cpu.Tests `DiskExpertPredictionTests` (new: `PredictionsTwoLayersAheadReadAheadWithoutChangingTheOutput`, 3 prefetch nodes nearest first, output equal to resident experts over 6 steps); whole suite after merging main | 1518 / 0 failed / 63 skipped |
+| Sharplight.Core.Tests (new: `ExpertReaderTests.ALimitedReaderReadsTheFileBytesAtTheEmulatedSpeed`); whole suite after merging main | 1696 / 0 failed / 332 skipped |
+
+### 151.6 Reproduce
+
+```bash
+M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+CLI=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
+SHARPLIGHT_EXPERT_PREDICT=trace SHARPLIGHT_EXPERT_PREDICT_AHEAD=2 SHARPLIGHT_EXPERT_TRACE=/tmp/trace.tsv $CLI $M --cpu --cpu-offload --gpu-mem 6 \
+  --experts-on-disk --expert-cache 1.3G --ctx 4096 --chat -p "Write a detailed essay about the history of the Roman Empire, its rise, its emperors, and its fall." -n 512
+T=<(zcat bench/results/s151/qwen36-35b-a3b-essay-512-ahead2.trace.tsv.gz)
+python3 bench/expert_cache_sim.py $T --predict 5,8,5+3,5+5,8+5 --protected-only --accuracy
+python3 bench/expert_cache_sim.py $T --predict 5,8,5+3,5+5,8+5 --read-time 0.25 --read-latency 2 --fractions 0.08   # timed (one process per size: slow)
+bench/results/s151/ahead.sh $M      # bandwidth limits 0 / 1000 / 500 MB/s, best 5 against 5+3 / 5+5
+bench/results/s151/latency.sh $M    # 2 / 5 ms per read; SHARPLIGHT_EXPERT_READ_DEPTH=32 for the pipelined rows
+```
+
+Next: #235 (spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, automatic read depth / ranks from the measured
+drive, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host).
