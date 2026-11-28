@@ -223,19 +223,21 @@ fetch):
   same figures: the engine keeps one copy of the weights on the device that runs them, and splits layers between devices when one is
   too small (a split needs the sum, plus one overhead per device).
   - `weights`: weight bytes of the package (companions included).
-  - `overhead`: activations and scratch for a 512-token prefill batch at the default context plus 384 MiB runtime (at least what the
-    catalog's estimate leaves beyond weights and one default context); conservative.
+  - `overhead`: activations and scratch of a single-sequence session for a 512-token prefill batch at the default context
+    (`LlmModel.EstimateSessionFootprint`; one logits row) plus 384 MiB runtime (at least what the catalog's estimate leaves beyond weights
+    and one default context); conservative.
   - `kvBytesPerToken`: KV cache bytes per context token of one slot over every layer whose cache grows with the context, at a 16-bit
     cache (an 8-bit cache, `kv-type q8_0`, needs about 0.53x, `q4_0` 0.28x).
   - `stateBytesPerSlot`: bytes per slot that do not grow with the context: recurrent state (linear-attention / SSM layers of hybrid
-    models such as Qwen3.5 and Qwen3-Next) and saturated sliding-window caches.
+    models such as Qwen3.5 and Qwen3-Next) and the sliding-window layers' caches, which the session keeps as rings of window + 512 rows
+    (`kv-cache.md`; packages built before #30 measured the plain graph, a row per position in every cache, and overstate such models).
   - `expertWeights` / `expertBytesPerToken` (mixture-of-experts models only, optional): the bytes of `weights` that are routed
     experts (banks of which a token selects a few; shared experts and dense layers are not counted), and the bytes of the experts one
     token selects over all layers. A host that is too small for `weights` can still run the model with the experts left on disk
     (`TaskLoadOptions.ExpertsOnDisk`) when `weights - expertWeights` plus the context fits; a decode step then reads up to
     `expertBytesPerToken` from disk (`ExpertStore.EstimateDecode` turns it into an expected speed). Absent: the share is unknown.
-  - `perSlotContext` / `perSlotContextMax`: the exact state of one slot at the default context (4096 tokens, or the model's maximum
-    when smaller) and at the model's maximum context.
+  - `perSlotContext` / `perSlotContextMax`: the exact state of a single-sequence session at the default context (4096 tokens, or the
+    model's maximum when smaller) and at the model's maximum context.
   - Need for `s` slots of `c` tokens: `weights + overhead + s * (stateBytesPerSlot + kvBytesPerToken * c)`
     (`MemoryRequirement.TotalFor(slots, contextTokens)`); exact at long contexts, an upper bound at short ones (sliding windows).
     Manifests without `kvBytesPerToken` (built before these fields) scale `perSlotContext` linearly. The figures are a first-pass

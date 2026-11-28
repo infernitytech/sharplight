@@ -789,32 +789,32 @@ public sealed class LlmModel : IDisposable
 
         int ctx = contextLength ?? _options.ContextLength;
         var graph = Definition.Graph(WellKnown.DecodeGraph);
-        bool multi = (slots > 1 || draftTokens > 0) && Graph.MultiSequence.IsSupported(graph, out _);
+        // As CreateBatchDecoder: one slot without speculation, an encoder-decoder model or a graph without a multi-sequence form is a session.
+        bool multi = (slots > 1 || draftTokens > 0) && !IsEncoderDecoder && Graph.MultiSequence.IsSupported(graph, out _);
         kvCacheTokens ??= DefaultKvCacheTokens(slots, ctx);
         long paged = multi && kvCacheTokens is > 0 ? PagedRows(kvCacheTokens.Value) : 0;
         long rows = maxLogitsRows ?? (long)slots * (Math.Max(0, draftTokens) + 1);
         long windowRows = paged > 0 && !IsWindowKvDisabled
             ? Serving.MultiSequenceDecoder.WindowCacheRows(graph, slots, BatchTokens, paged / Serving.MultiSequenceDecoder.DefaultKvBlockSize)
             : 0;
-        if (!multi && SessionLayout(graph, ctx, BatchTokens) is { } session)
+        if (!multi)
         {
-            // A single-sequence session with window-sized caches (CreateSession): its one-slot paged form.
-            paged = session.CacheRows;
-            windowRows = session.WindowRows;
+            // Served by a single-sequence session (CreateSession), with window-sized caches where it uses them.
+            return SessionFootprint(graph, ctx, BatchTokens, SessionLayout(graph, ctx, BatchTokens));
         }
 
         var fp = PlacementPlanner.Estimate(graph, new CompileOptions
         {
             MaxTokens = BatchTokens,
             ContextLength = ctx,
-            SymbolBounds = new Dictionary<string, long> { ["R"] = multi ? Math.Min(rows, BatchTokens) : BatchTokens },
-        }, multi ? slots : 1, paged, windowRows);
-        if (multi && paged > 0)
+            SymbolBounds = new Dictionary<string, long> { ["R"] = Math.Min(rows, BatchTokens) },
+        }, slots, paged, windowRows);
+        if (paged > 0)
         {
             fp = fp with { StateBytes = fp.StateBytes + RecurrentStateBytesPerSlot * (stateSnapshots ?? DefaultStateSnapshots(slots, paged)) };
         }
 
-        if (!multi || draftTokens <= 0)
+        if (draftTokens <= 0)
         {
             return fp;
         }
@@ -841,6 +841,42 @@ public sealed class LlmModel : IDisposable
         long shared = WeightsOf(head).Where(w => decoderSources.Contains(w.Source)).DistinctBy(w => w.Source, ReferenceEqualityComparer.Instance).Sum(w => w.ByteSize);
         return new ModelFootprint(fp.WeightBytes + headFp.WeightBytes - shared, fp.StateBytes + headFp.StateBytes, fp.ActivationBytes + headFp.ActivationBytes);
     }
+
+    /// <summary>
+    /// Device memory of a single-sequence session (<see cref="CreateSession(string, long?)"/>) over the decode graph <paramref name="decode"/>,
+    /// computed from the graph alone: what <see cref="EstimateFootprint"/> gives for one slot without speculation. With
+    /// <paramref name="windowKv"/> the caches only sliding-window attention reads are the session's window-sized rings where it uses them
+    /// (<see cref="DeviceFeatures.WindowKv"/>), so a sliding-window model (Gemma 4, gpt-oss) needs much less state than its plain graph,
+    /// which keeps a row per position in every cache. The activation bound is the session's: it reads the logits of a pass's last row only.
+    /// </summary>
+    /// <param name="decode">The decode graph.</param>
+    /// <param name="contextLength">Context of the session.</param>
+    /// <param name="batchTokens">Rows of a prompt pass (<see cref="TaskLoadOptions.MaxBatchTokens"/>).</param>
+    /// <param name="windowKv">Size the window layers' caches as the session's rings (false: a row per position, as with the feature disabled).</param>
+    public static ModelFootprint EstimateSessionFootprint(ComputeGraph decode, int contextLength, int batchTokens, bool windowKv = true)
+    {
+        ArgumentNullException.ThrowIfNull(decode);
+        int ctx = Math.Max(1, contextLength);
+        int rows = Math.Max(1, batchTokens);
+        var layout = windowKv && decode.TryInput(InputRole.EncoderOutput) is null
+            ? SessionKvLayout.For(decode, ctx, rows, Serving.MultiSequenceDecoder.DefaultKvBlockSize)
+            : null;
+        return SessionFootprint(decode, ctx, rows, layout);
+    }
+
+    /// <summary>
+    /// The footprint of a session compiled as <see cref="CreateSession(SessionKvLayout?, string, long?)"/> compiles it: passes of up to
+    /// <paramref name="batchTokens"/> rows, one logits row (InferenceSession binds R = 1; at a batch's rows the logits of a 262K vocabulary
+    /// alone are 512 MiB, four times that in the activation bound), the encoder rows of an encoder-decoder model up to a context, and the
+    /// one-slot paged caches of <paramref name="layout"/> when it is set.
+    /// </summary>
+    private static ModelFootprint SessionFootprint(ComputeGraph graph, int contextLength, int batchTokens, SessionKvLayout? layout)
+        => PlacementPlanner.Estimate(graph, new CompileOptions
+        {
+            MaxTokens = batchTokens,
+            ContextLength = contextLength,
+            SymbolBounds = new Dictionary<string, long> { ["R"] = 1, [WellKnown.EncoderSymbol] = Math.Max(batchTokens, contextLength) },
+        }, 1, layout?.CacheRows ?? 0, layout?.WindowRows ?? 0);
 
     private static IEnumerable<WeightInfo> WeightsOf(ComputeGraph graph)
         => graph.Nodes.SelectMany(n => n.Inputs).Select(v => v.Weight).OfType<WeightInfo>().Distinct();
