@@ -30,6 +30,7 @@ internal sealed class DiskExpertTensor
         SlotBytes = encoding is null ? readSpan : RoundUp(readSpan + expertBytes, ExpertFileHandle.DirectAlignment);
         SlotOf = new int[experts];
         Array.Fill(SlotOf, -1);
+        Frequency = new int[experts];
     }
 
     private static long RoundUp(long value, long unit) => (value + unit - 1) / unit * unit;
@@ -72,6 +73,12 @@ internal sealed class DiskExpertTensor
 
     /// <summary>Per expert: its slot in <see cref="Pool"/>, or -1.</summary>
     public int[] SlotOf { get; }
+
+    /// <summary>
+    /// Passes that used each expert, kept when the expert is evicted and halved as the pool ages (<see cref="ExpertSlotPool.CountUse"/>):
+    /// the frequency-aware eviction keeps the experts routing picks most often.
+    /// </summary>
+    public int[] Frequency { get; }
 
     /// <summary>Where expert <paramref name="expert"/>'s aligned read starts in the file and where its bytes start within that read.</summary>
     public (long ReadOffset, long Skip, long ReadBytes) ReadRange(int expert)
