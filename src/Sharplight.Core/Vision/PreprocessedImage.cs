@@ -7,6 +7,13 @@ public sealed class PreprocessedImage
     public required int Width { get; init; }
     /// <summary>Height of the resized image in pixels.</summary>
     public required int Height { get; init; }
+    /// <summary>
+    /// Width in pixels of the image as given, before any resize (0 when the image did not come through <see cref="VisionPreprocessor.Process"/>);
+    /// Kimi K3.1's prompt names it (<see cref="VisionParameters.KimiK31ImagePrompt"/>).
+    /// </summary>
+    public int OriginalWidth { get; internal set; }
+    /// <summary>Height in pixels of the image as given, before any resize (see <see cref="OriginalWidth"/>).</summary>
+    public int OriginalHeight { get; internal set; }
     /// <summary>Patch grid (rows × columns of patches).</summary>
     public required int GridHeight { get; init; }
     /// <summary>Number of patch columns.</summary>

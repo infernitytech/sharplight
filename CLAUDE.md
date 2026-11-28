@@ -211,6 +211,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   limit, `PaddedTokenBound`), `rope.layout` `alternating` for Kimi-VL (llama.cpp's converter leaves its q / k unpermuted, and llama.cpp's own kimivl
   graph is wrong there and in its grid resampling: compare Kimi-VL with its remote code, not llama-mtmd-cli). Tiny checkpoints: `mk_tiny_kimi_vl.py`
   writes the published layouts from transformers' native `kimi_k25` (whose `save_pretrained` does not reverse the weight conversion correctly).
+  K3.1's prompt (#167, `image_prompt` `kimi_k31`): the template's plain-text placeholder is swapped for `image_token` in the prompt text
+  (`VisionParameters.WithImageTokens`) and the layout writes `image WxH` (original size) through `MultimodalContext.EncodeText`; compare layouts with
+  `mtmd_prompt_ids.c` (libmtmd chunks, image rows as -1).
   Real K2.5 / K2.6 / K3.1 towers (#169, `KimiVisionTests.Kimi_real_tower_matches_references`): tower only, next to a 1-layer width-7168 stub text
   GGUF (`mk_kimi_stub_text_gguf.py`); assets in artifact `models/kimi-real-towers-issue-169.tar.gz`. libmtmd is 3e-3 to 1.4e-2 off on these towers
   (f16 GELU table, outlier tokens on K3.1): the float32 references are `kimi_k25_gguf_vision_reference.py` / `kimi_k31_gguf_vision_reference.py`.

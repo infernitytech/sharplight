@@ -44,10 +44,11 @@ public sealed class Generator(InferenceSession session, ITokenizer tokenizer, Vi
         var enc = vision ?? throw new InvalidOperationException("Images need a Generator created with a VisionEncoder (LlmModel.CreateVisionEncoder).");
         var arch = enc.Multimodal
             ?? throw new NotSupportedException($"Architecture '{enc.Definition.Architecture}' has no multimodal prompt support.");
-        var tokens = tokenizer.Encode(prompt, addSpecial: session.Position == 0, parseSpecial: parseSpecial);
+        var tokens = tokenizer.Encode(enc.Parameters.WithImageTokens(prompt), addSpecial: session.Position == 0, parseSpecial: parseSpecial);
         var sw = Stopwatch.StartNew();
         var pre = images.Select(enc.Preprocess).ToList();
-        var mm = arch.Assemble(new MultimodalContext(enc.Definition, LookupToken), tokens, pre, session.RopePosition);
+        var context = new MultimodalContext(enc.Definition, LookupToken) { EncodeText = text => tokenizer.Encode(text, addSpecial: false, parseSpecial: false) };
+        var mm = arch.Assemble(context, tokens, pre, session.RopePosition);
         var embeddings = pre.Select(enc.Encode).ToList();
         LastImageTime = sw.Elapsed;
         var textTokens = tokens;

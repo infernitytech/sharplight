@@ -768,8 +768,14 @@ store no limit; Kimi-VL-A3B-Thinking-2506's processor allows 16384; K2.5 16384 a
 side, otherwise a truncating PIL-bicubic down-scale, then black padding on the right and bottom to whole 28-pixel units. The processor limits content
 patches, the padding adds whole rows and columns of merged tokens, so navit towers are compiled for twice the image token limit
 (`VisionParameters.PaddedTokenBound`). Prompt: the chat templates write `<|media_start|>image<|media_content|><|media_pad|><|media_end|>` (Kimi-VL)
-or `<|media_begin|>…` (K2.5) themselves; `<|media_pad|>` expands to the rows. Not done: K3.1's prompt, which writes the image's original size
-(`<|media_begin|>image WxH<|media_content|>`, the processor replaces the template's `<|kimi_image_placeholder|>`; #167).
+or `<|media_begin|>…` (K2.5) themselves; `<|media_pad|>` expands to the rows. K3.1 (#167, mmproj keys `image_placeholder` /
+`image_prompt` `kimi_k31`): Kimi K3's template writes the plain text `<|kimi_image_placeholder|>` for an image (no token of its own), which the
+prompt text has replaced by `<|media_pad|>` before tokenization (`VisionParameters.WithImageTokens`, in `ModelService` and `Generator`); the
+placeholder then becomes `<|media_begin|>`, the tokens of `image WxH` (the original image size, `PreprocessedImage.OriginalWidth` / `OriginalHeight`,
+tokenized on its own through `MultimodalContext.EncodeText`), `<|media_content|>`, the rows, `<|media_end|>`, as kimi_k3_processor.py's
+`make_image_prompt` and libmtmd's `has_prompt_img_size` do; a `<|media_begin|>…<|media_content|>` frame and `<|media_end|>` already around
+`<|media_pad|>` are replaced. Verified (`KimiK31PromptTests`): the layouts equal libmtmd's chunks for one and two images (`mtmd_prompt_ids.c`, llama.cpp
+HEAD 15fcfc735) and the greedy ids of the tiny K3.1 tower + K2.5 text pair equal `mtmd_greedy.c`'s.
 Hugging Face import (#168, `KimiVlHfMapping` for `kimi_vl` / `kimi_k25`, the K3.1 tower inside the `kimi_k31` text mapping, both through
 `KimiVisionHfMapping`): the published checkpoints keep MoonViT's complex-rope row order in `wqkv` (Kimi-VL and K2.5 alike, as llama.cpp's Kimi-VL
 converter does), so they import as `alternating` without a permutation; transformers 5.24's native `kimi_k25` names

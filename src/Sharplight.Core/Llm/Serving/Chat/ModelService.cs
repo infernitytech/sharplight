@@ -132,6 +132,12 @@ public sealed class ModelService
         string text = _template is not null
             ? _template.Render(msgs, addGenerationPrompt: true, ctx, tools)
             : FallbackPrompt(msgs);
+        if (images.Count > 0)
+        {
+            // Templates that write plain placeholder text for an image (Kimi K3) get the tower's image token in its place (#167).
+            text = _images!.Encoder.Parameters.WithImageTokens(text);
+        }
+
         bool addSpecial = Tokenizer.AddBos && _bos is not null && !text.StartsWith(_bos, StringComparison.Ordinal);
         var tokens = Tokenizer.Encode(text, addSpecial, parseSpecial: true);
         return new ChatPrompt(text, tokens, ChatOutputParser.PromptEndsInReasoning(text)) { Images = [.. images.Select(p => DecodeImage(p.Image))] };
@@ -180,7 +186,8 @@ public sealed class ModelService
     public int CountTokens(ChatRequest r)
     {
         var prompt = BuildPrompt(r);
-        return prompt.Tokens.Length + prompt.Images.Sum(image => _images!.Encoder.Preprocess(image).TokenCount - 1);
+        // The architecture's layout, which may add text around an image's rows (begin / end tokens, Kimi K3.1's size text).
+        return WithImages(new GenerationRequest { PromptTokens = prompt.Tokens }, prompt).PromptTokens.Length;
     }
 
     private static string FallbackPrompt(List<Templating.ChatMessage> msgs)
