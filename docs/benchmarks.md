@@ -20807,3 +20807,167 @@ registers. The largest ones fit 12 blocks = 12 warps per SM (25 % occupancy), wh
 kernels at the large buckets take 106 registers (16 blocks of one warp). On SPIR-V the NVIDIA Vulkan compiler keeps the same
 kernels at 189 µs at 8 rows on the RTX 4090. Follow-up: #217 (cap registers with `__launch_bounds__` / min blocks per SM, or split the
 activation columns across warps for the dual form).
+
+## 149. Vulkan flash attention on workgroup-scope cooperative matrices (`fc2`, VK_NV_cooperative_matrix2) at head size 512: 3.3x (f16) / 4.0x (q8_0) slower than `fe`, kept as an opt-in (2026-11-28)
+
+Issue #208, follow-up of section 146. fedora-blackwell, RTX PRO 6000 Blackwell Max-Q (96 GB, 188 SMs, driver 610.57.04), Vulkan.
+unsloth/gemma-4-31B-it-GGUF `gemma-4-31B-it-Q4_K_M.gguf`; one prefill per run (`SHARPLIGHT_BENCH_PREFILL_REPEATS=0`), the CLI's paged
+caches (16-row pages). Raw output in [`bench/results/s149/`](../bench/results/s149) (`explore/` the tile sweep and diagnostics),
+script `bench/s149_fc2.sh`.
+
+### 149.1 The kernel
+
+`fc2` (attention.slang, `SHARPLIGHT_ATTN_CM2=1`) follows llama.cpp's `flash_attn_cm2.comp`. A 256-invocation workgroup handles FC_BR
+queries of one head, and the driver distributes the matrices over the workgroup. The kernel holds Q as workgroup-scope A operands
+(f32 rows loaded through a tensor layout and converted) and the output as f32 accumulators of FC_BR x FC_DC. The K / V tiles of
+FC_BC keys come straight from the cache through tensor layouts, q8_0 through a decode function (d · q rounded once to f16, as `fe`).
+The causal mask is a per-element function, the row maxima and sums are row reductions smeared over the row, P is converted from the
+accumulator to an A operand, and P·V accumulates into the rescaled output on the tensor cores. Paged caches whose 16-row pages are
+smaller than a key tile fill each tile with one load per page: a slice of the page's rows, clipped to the tile's keys of that page.
+Clip coordinates are matrix coordinates, the clip moves the slice's origin to its first element, and clipped-out elements keep the
+matrix's values (SPV_NV_cooperative_matrix2). It runs one sequence, multi-sequence runs, mixed steps, contiguous and paged caches
+(pages of at least 16 rows), f16 and q8_0, and head sizes that split into whole operands. The lowering takes it where `fe` would run
+with split head dimensions (padded head sizes above 256), without a window, lookahead, mask or sinks. The device now also enables the
+cooperative-matrix-2 reductions, conversions and per-element operations, which `matrix_workgroup` now requires.
+
+### 149.2 Measurements
+
+16K prompt, ten 512-wide global layers (8 passes of 2,048 rows; `fe` time of the global layers = all `fe` minus the window layers'
+`fe` in the `fc2` run):
+
+| KV | kernel | global-layer attention (ms) | prefill tok/s | registers / spill (bytes per thread) |
+|---|---|---:|---:|---:|
+| f16 | `fe` (default) | 765.6 | 2425.1 | 255 / 32 |
+| f16 | `fc2` 32 x 32 keys, 64-wide operands | 2544.9 (3.3x) | 1886.6 | 255 / 720 |
+| q8_0 | `fe` (default) | 1100.6 | 2224.0 | |
+| q8_0 | `fc2` | 4434.6 (4.0x) | 1541.3 | |
+
+Tile sweep at 8K (f16; `fe` takes 199.8 ms for the global layers; one run each, `explore/sw_*`):
+
+| `SHARPLIGHT_ATTN_CM2_TILE` (queries, keys, key / value dimensions per operand) | ms | registers / spill |
+|---|---:|---:|
+| 64,32,128,128 (the first form) | not run at 8K; at 16K 3153 against 758 for `fe` | 255 / 2224 |
+| 32,32,128,128 | 702.6 | 255 / 896 |
+| **32,32,64,64** (default) | 626.8 (608.6 with the output rescale's row factors smeared once per tile) | 255 / 720 |
+| 64,32,64,64 | 656.2 | 255 / 2032 |
+| 32,32,256,128 | 663.1 | 255 / 512 |
+| 32,32,512,64 | 741.0 | 255 / 624 |
+| 32,64,128,128 | 8693 | 128 / 4512 |
+
+Diagnostics on the default tile (wrong outputs, timing only): without the output rescale 531 ms. Without the softmax (no reductions,
+exponentials or row sums; only Q·Kᵀ, the mask, the conversion of the scores and P·V) it still takes 491 ms, 2.5x `fe`'s complete
+kernel. So the cost is in the driver's workgroup-scope loads and products, not in the softmax built on them. That agrees with
+section 16.7, where `gemm_nv2` and the FP8 cm2 prototype were also slower than kernels that stage their own operands. Every tile sits
+at the 255-register limit and spills, and the driver takes ~47 KiB of shared memory for its own staging (`Shared Memory Size=48128`),
+so the 48 KiB is used up as in `fe`.
+
+Output: greedy 48 tokens after section 140's prompt are identical between `fe` and `fc2`. Runner-up gaps differ by 0.08 on average
+(max 0.30) with f16 and by 0.16 (max 0.74) with q8_0. Tests: `StatefulTests.CachedAttention*` (D = 512 f16 / q8_0) and the new
+`PagedAttentionTests.PagedWideHeads` (D = 512 over 16- and 64-row pages, f16 / q8_0) pass with `SHARPLIGHT_ATTN_CM2=1`. The
+Stateful / Paged / Lookahead attention suites (151 cases) pass with it on and off.
+
+`fe` stays the default. The CUDA gap of section 146 (Vulkan's 128K prefill at 0.81x of CUDA) is not closed by cooperative-matrix-2
+attention on this driver. The remaining limits are still the 48 KiB of shared memory and the register-staged copies.
+
+### 149.3 Commands
+
+```bash
+export SHARPLIGHT_VK_DEVICES=0
+bench/s149_fc2.sh bench/results/s149 ~/models/gguf/gemma-4-31B/gemma-4-31B-it-Q4_K_M.gguf   # parts: prof tiles trace
+# A/B: SHARPLIGHT_ATTN_CM2=0|1, SHARPLIGHT_ATTN_CM2_TILE=br,bc,dk,dc
+
+## 150. CPU integer GEMM for prompt-sized quantized matmuls: 8-bit activation tiles against decoded u8 weight panels (Qwen3-0.6B Q8_0 prefill 512 at avx512vnni 2110 → 3913 tok/s, Llama-3.2-1B Q4_K_M 1104 → 2459; v128 1.25x / 1.7x) (2026-11-28)
+
+Follow-up of §124 (issue #80). Before this change, `MatMulOp` ran the f32 GEMM from 32 rows even with `DeviceFeatures.IntDot`: it dequantized the
+weights panel by panel to f32 and multiplied them on the f32 tile. A 512-token prefill therefore ran at the same speed with and without int-dot,
+and at v128 it was bound by the 128-bit f32 tile.
+
+### 150.1 The kernel (`src/Sharplight.Cpu/IntGemm/`)
+
+- **A**: each tile of 4 activation rows is quantized once (`IntDot.Quantize`, 8 bits per 32 values) and packed as `[K/4][4]` int32
+  (4 values per lane). The activation scale and the group sums are stored as `[K/G][4]` floats.
+- **B**: per 512-value chunk, a panel of NR weight rows is decoded once (`IntDot.Decode`: u8 codes, plus a multiplier and an offset per
+  group) and interleaved as `[kc/4][NR]` int32 lanes.
+- **Tile**: 4 rows x NR columns. Per group of G values: `vpdpbusd` (VNNI), or `pmaddubsw` + `pmaddwd` + add, into int32 accumulators.
+  The sums are then converted once and added as `y += a·dx·Σu·q + b·Σdx·q`. This is the same arithmetic as `IntDot.Dot`: the integer
+  part is exact and only the float order differs. G is 32 where the format's multipliers and offsets are constant over 32 values
+  (every format except Q6_K / IQ2_XS / IQ2_S, which use 16; `IntGemmTests.GroupOfMatchesDecoder` checks this on the ggml fixtures).
+- **Codes ≥ 128** (Q8_0, IQ4_NL / IQ4_XS) on tiers without VNNI: the panel stores |u − 128| and a ±1 sign per code, and the tile applies
+  `psignb` to the broadcast activations (the 128·a·Σq term moves into the offsets). A precomputed sign mask with `(q ^ m) − m` was slower
+  (2 ops); `psignb` on ±1 bytes costs 1.
+- **One generic kernel** (`Kernel4x1` / `Kernel4x2`) over per-tier ops structs (`IIntGemmOps<TI, TF>`: 512 / 256 / 128 bits, VNNI /
+  madd / signed). The JIT specializes and inlines it per tier. `IntGemm.Enabled` is false on NEON and scalar, which keep the f32 GEMM.
+- **Gating**: the same as int-dot (`_intDot`: `AllowReducedPrecision` / `F32ActivationsAttribute` / `SHARPLIGHT_CPU_INT_DOT_EXCLUDE`).
+  `SHARPLIGHT_CPU_INT_GEMM=0` turns it off. Epilogues (bias, residual, activation) apply per tile, as on the f32 GEMM.
+
+Single-thread tile throughput, 512 values cache-resident (`IntGemmTests.MicroKernel`, `SHARPLIGHT_BENCH=1`; int8 ops against the f32
+tile's FLOPs from `GemmKernelBenchTests`):
+
+| tier | f32 tile | int tile, codes < 128, G = 32 | codes up to 255 | G = 16 |
+|---|---|---|---|---|
+| avx512vnni | 8x32: 324 | 4x32: 889 | 896 | 678 |
+| avx512 | 8x32: 330 | 4x16: 560 | 368 | 462 |
+| avxvnni | 6x16: 168 | 4x16: 474 | 463 | 377 |
+| avx2 | 6x16: 167 | 4x8: 287 | 242 | 242 |
+| v128 | 6x8: 83 | 4x4: 144 | 126 | 124 |
+
+4x2 vectors beat 4x1 only on the 32-register (AVX-512) and VNNI tiers. On 16 registers the 4x2 tile spills (avx2 269 vs 287, v128 127 vs
+144). `SHARPLIGHT_CPU_INT_GEMM_VECTORS=1|2` overrides the choice. A first run of the micro-benchmark filled the float areas with random
+bytes: those are denormals and made every number meaningless.
+
+### 150.2 Prefill 512
+
+Ryzen 9 9950X, 16 threads on cores 0-15, `--cpu --bench 512`, best prefill tok/s of two interleaved rounds (range shown; machine shared
+with other agents, load 4-16). Raw data: `bench/results/s150/pp512.txt`.
+
+| model | tier | f32 GEMM (`SHARPLIGHT_CPU_INT_GEMM=0`) | integer GEMM | best / best |
+|---|---|---|---|---|
+| Qwen3-0.6B Q8_0 | avx512vnni | 1957-2110 | 3382-3913 | 1.85x |
+| Qwen3-0.6B Q8_0 | avx512 | 1833-1839 | 2480-2815 | 1.53x |
+| Qwen3-0.6B Q8_0 | avxvnni | 1263-1442 | 2513-2550 | 1.77x |
+| Qwen3-0.6B Q8_0 | avx2 (6 rounds) | 1039-1462 | 1089-1822 | 1.25x (medians 1.39x) |
+| Qwen3-0.6B Q8_0 | v128 | 627-724 | 834-905 | 1.25x |
+| Llama-3.2-1B Q4_K_M | avx512vnni | 1010-1104 | 2125-2459 | 2.23x |
+| Llama-3.2-1B Q4_K_M | avx512 | 1018-1023 | 1732-1771 | 1.73x |
+| Llama-3.2-1B Q4_K_M | avxvnni | 618-657 | 1435-1535 | 2.34x |
+| Llama-3.2-1B Q4_K_M | avx2 | 633-687 | 975-1004 | 1.46x |
+| Llama-3.2-1B Q4_K_M | v128 | 346-348 | 537-590 | 1.69x |
+
+Q8_0 at avx2 / v128 gains least: its codes need the sign handling. Decode is unchanged (one row stays on the int-dot rows).
+
+### 150.3 From how many rows
+
+`MatMulOp.IntGemmMinRows` sets where the integer GEMM takes over from the int-dot rows. `rows.txt` has the median of 5 prefill times at 6-24
+prompt tokens for thresholds 5 and 32 (one round, noisy). At 6-8 rows the int-dot rows are as fast or faster. At 12 rows the result is mixed.
+At 16 and 24 rows the integer GEMM wins on every tier: for example, at 24 rows Qwen3 avx512vnni 70 → 56 ms, avx2 88 → 50 ms, v128
+122 → 82 ms; Llama v128 155 → 94 ms. The default is 16 (`SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS`, at least 5, so verification steps of
+≤ 4 rows stay on the row-invariant dots). Without an integer tile, int-dot still gives way to the f32 GEMM at 32 rows.
+
+### 150.4 Accuracy
+
+Last-token logits of a ~300-token prompt against f32 activations (`SHARPLIGHT_DISABLE_FEATURES=int_dot`), relative RMS
+(`bench/results/s150/accuracy.txt`, `acc.sh`):
+
+| model | int-dot + f32 GEMM | integer GEMM |
+|---|---|---|
+| Qwen3-0.6B Q8_0 (avx512vnni / avx2 / v128) | 1.2e-2 | 2.3e-2 |
+| Llama-3.2-1B Q4_K_M | 2.4-2.5e-3 | 0.8-1.0e-2 |
+
+The "int-dot + f32 GEMM" column only quantizes the last row's lm_head. The integer GEMM's drift is the drift every matmul has under int-dot
+(§124: 2.2e-2 for Qwen3 at 15 tokens, where every matmul already ran on int-dot). Argmax is unchanged everywhere.
+
+Tests: `IntGemmTests` compares the GEMM with the scalar row dot for all 16 int-dot formats (16 / 37 / 70 rows, 70 columns, K ≈ 1100: three
+chunks and partial tiles; tolerance 1e-5 of Σ|terms|). It also checks the group-of-32 claim and a fused bias + residual + Relu epilogue.
+With the path off, the row-dot comparison fails as intended. Sharplight.Cpu.Tests passes at the default tier, avx512, avxvnni, avx2, v128,
+`DOTNET_EnableAVX=0` and scalar.
+
+### 150.5 Next
+
+- MoE expert matmuls (`MatMulIdOp`) still run every (row, item) as a single int-dot: #224.
+- A 6-row tile on the 16-register tiers and int16 pair sums for 4-bit codes were not tried.
+
+```
+SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_THREADS=16 taskset -c 0-15 sharplight Llama-3.2-1B-Instruct-Q4_K_M.gguf --cpu --bench 512
+SHARPLIGHT_CPU_INT_GEMM=0 ...   # f32 GEMM for comparison
+SHARPLIGHT_BENCH=1 SHARPLIGHT_CPU_ISA=avx2 dotnet run --project tests/Sharplight.Cpu.Tests -c Release -- -method "*IntGemmTests.MicroKernel"
+```

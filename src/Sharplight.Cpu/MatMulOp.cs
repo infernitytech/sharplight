@@ -6,8 +6,11 @@ namespace Sharplight.Cpu;
 /// <summary>
 /// y = x · Wᵀ for f32 activation rows x and a weight W [N, K] in any <see cref="WeightFormat"/>. Three paths:
 /// <list type="bullet">
-/// <item>GEMM (at least <see cref="GemmMinRows"/> rows, <see cref="IntDotGemmMinRows"/> with integer dots): the weight is dequantized panel by panel into the packed B operand
-/// of the register-blocked <see cref="Gemm"/> micro-kernel; the activations are packed once as the A operand.</item>
+/// <item>Integer GEMM (at least <see cref="IntGemmMinRows"/> rows with integer dots on a tier with an <see cref="IntGemm"/> tile): activation
+/// tiles quantized to 8 bits once, weight panels decoded to 8-bit codes per chunk, int32 register tiles.</item>
+/// <item>GEMM (at least <see cref="GemmMinRows"/> rows, <see cref="IntDotGemmMinRows"/> with integer dots but no integer tile): the weight is
+/// dequantized panel by panel into the packed B operand of the register-blocked <see cref="Gemm"/> micro-kernel; the activations are packed
+/// once as the A operand.</item>
 /// <item>Integer dot (fewer rows, <see cref="DeviceFeatures.IntDot"/> enabled and the format supported): activations are
 /// quantized to 8 bits and multiplied with the decoded weight codes in int32 (<see cref="IntDot"/>).</item>
 /// <item>Float rows: on-the-fly dequantization with f32 dot products (fused in registers for Q8_0 / Q4_0 at one row).</item>
@@ -26,6 +29,14 @@ internal sealed unsafe class MatMulOp : CpuOp
     /// all activation rows and stay ahead of the GEMM up to about 32 rows (9950X, 17408x5120: 2x at 16 rows, even at 32).
     /// </summary>
     public static readonly int IntDotGemmMinRows = s_gemmMinRowsOverride > 0 ? s_gemmMinRowsOverride : 32;
+
+    /// <summary>
+    /// Rows from which integer dots give way to the integer GEMM (<see cref="IntGemm"/>) when it is enabled: it wins from about 16
+    /// rows on every x86 tier (#80, benchmarks §150; <c>SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS</c> overrides, at least 5 so verification steps
+    /// of up to <see cref="FusedRowsMax"/> rows stay on the row-invariant dots).
+    /// </summary>
+    public static readonly int IntGemmMinRows =
+        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS"), out var g) && g > FusedRowsMax ? g : 16;
 
     /// <summary>Largest static f32 weight (bytes) kept a second time in the GEMM's packed B layout.</summary>
     public const long PrepackMaxBytes = 64L << 20;
@@ -62,6 +73,13 @@ internal sealed unsafe class MatMulOp : CpuOp
     private readonly bool _intDot;
     private readonly bool _fusedDot;
     private readonly bool _smallCodes;
+    private readonly bool _intGemm;
+    private readonly bool _signs;
+    private readonly int _group;
+    private readonly Action<int> _packABody;
+    private readonly Action<int> _intGemmBody;
+    private byte* _aTiles;
+    private long _aTileBytes;
     private readonly float** _xrows;
     private readonly Action<int> _body;
     private readonly Action<int> _intDotBody;
@@ -117,6 +135,11 @@ internal sealed unsafe class MatMulOp : CpuOp
         _intDot = intDot && IntDot.Supports(fmt) && _k % IntDot.BlockSize == 0 && _k <= int.MaxValue;
         _smallCodes = IntDot.HasSmallCodes(fmt);
         _fusedDot = _intDot && IntDot.HasFusedDot(fmt);
+        _intGemm = _intDot && IntGemm.Enabled;
+        _signs = IntGemm.NeedsSigns(_smallCodes);
+        _group = IntGemm.GroupOf(fmt);
+        _packABody = PackABody;
+        _intGemmBody = IntGemmBody;
         _xrows = (float**)Mem.Alloc(maxRows * sizeof(float*), false);
         _body = Body;
         _intDotBody = IntDotBody;
@@ -150,7 +173,13 @@ internal sealed unsafe class MatMulOp : CpuOp
             _xrows[r] = _x.F(r);
         }
 
-        if (_m >= (_intDot ? IntDotGemmMinRows : GemmMinRows))
+        if (_intGemm && _m >= IntGemmMinRows)
+        {
+            RunIntGemm();   // applies the epilogue per tile
+            return;
+        }
+
+        if (!_intGemm && _m >= (_intDot ? IntDotGemmMinRows : GemmMinRows))
         {
             RunGemm();   // applies the epilogue per tile
             return;
@@ -233,6 +262,87 @@ internal sealed unsafe class MatMulOp : CpuOp
             for (long t = 0; t < _m; t++)
             {
                 y[t * _n + n] = IntDot.Dot(level, u, a, b, _smallCodes, IntDot.RowAt(_activations + t * rowBytes, _k), k);
+            }
+        }
+    }
+
+    // ---- integer GEMM (many rows with integer dots, #80) -----------------------------------------------------------
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void RunIntGemm()
+    {
+        _mTiles = (int)((_m + IntGemm.MR - 1) / IntGemm.MR);
+        _aTileBytes = IntGemm.ATileBytes(_k, _group);
+        _aTiles = ThreadScratch.Get(ThreadScratch.Caller, _mTiles * _aTileBytes);
+        CpuParallel.For(_mTiles, _packABody);
+        _panels = (int)((_n + IntGemm.NR - 1) / IntGemm.NR);
+        int threads = CpuParallel.Threads;
+        _mBlocks = 1;
+        while ((long)_panels * _mBlocks < 2L * threads && _mTiles / (_mBlocks * 2) >= GemmMinTilesPerBlock)
+        {
+            _mBlocks *= 2;
+        }
+
+        _tilesPerBlock = (_mTiles + _mBlocks - 1) / _mBlocks;
+        CpuParallel.For(_panels * _mBlocks, _intGemmBody);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void PackABody(int tile)
+    {
+        long r0 = (long)tile * IntGemm.MR;
+        int rows = (int)Math.Min(IntGemm.MR, _m - r0);
+        byte* scratch = ThreadScratch.Get(ThreadScratch.Worker, IntDot.RowBytes(_k));
+        IntGemm.PackA(_xrows + r0, rows, _k, _group, _aTiles + tile * _aTileBytes, scratch);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void IntGemmBody(int task)
+    {
+        int mr = IntGemm.MR;
+        int nr = IntGemm.NR;
+        int panel = task % _panels;
+        int block = task / _panels;
+        int t0 = block * _tilesPerBlock;
+        int t1 = Math.Min(_mTiles, t0 + _tilesPerBlock);
+        if (t0 >= t1)
+        {
+            return;
+        }
+
+        long n0 = (long)panel * nr;
+        int cols = (int)Math.Min(nr, _n - n0);
+        long chunkBytes = (IntGemm.BChunkBytes(IntGemm.KC, _group, _signs) + 63) & ~63L;
+        byte* chunk = ThreadScratch.Get(ThreadScratch.Worker, chunkBytes + IntDot.DecodedBytes(IntGemm.KC));
+        byte* decode = chunk + chunkBytes;
+        float* y = (float*)_y.P;
+        for (long kb = 0; kb < _k; kb += IntGemm.KC)
+        {
+            int kc = (int)Math.Min(IntGemm.KC, _k - kb);
+            IntGemm.PackB(_fmt, _w.P + n0 * _rowBytes, _rowBytes, cols, kb, kc, _group, _signs, chunk, decode);
+            bool accumulate = kb > 0;
+            for (int t = t0; t < t1; t++)
+            {
+                var p = new IntGemm.Panels(_aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, _signs);
+                float* c = y + (long)t * mr * _n + n0;
+                int rows = (int)Math.Min(mr, _m - (long)t * mr);
+                if (rows == mr && cols == nr)
+                {
+                    IntGemm.Tile(p, c, _n, accumulate);
+                }
+                else
+                {
+                    IntGemm.TileEdge(p, c, _n, accumulate, rows, cols);
+                }
+
+                if (_epilogue is not null && kb + kc >= _k)
+                {
+                    long r0 = (long)t * mr;
+                    for (int i = 0; i < rows; i++)
+                    {
+                        _epilogue.Apply(c + (long)i * _n, (r0 + i) * _n + n0, cols);
+                    }
+                }
             }
         }
     }
