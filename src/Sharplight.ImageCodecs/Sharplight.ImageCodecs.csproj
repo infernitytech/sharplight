@@ -5,6 +5,5 @@
   <ItemGroup>
     <PackageReference Include="StbImageSharp" />
     <InternalsVisibleTo Include="Sharplight.ImageCodecs.Tests" />
-    <Compile Remove="Jpeg2000/**" />
   </ItemGroup>
 </Project>

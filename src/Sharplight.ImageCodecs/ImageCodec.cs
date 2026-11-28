@@ -34,6 +34,11 @@ public static class ImageCodec
             return TiffDecoder.Decode(data);
         }
 
+        if (data.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0x00, 0x0C, 0x6A, 0x50, 0x20, 0x20]) || data.StartsWith((ReadOnlySpan<byte>)[0xFF, 0x4F, 0xFF, 0x51]))
+        {
+            return Jpeg2000.Jpeg2000Decoder.Decode(data);
+        }
+
         if (data.Length >= 12 && data.StartsWith("RIFF"u8) && data.Slice(8, 4).SequenceEqual("WEBP"u8))
         {
             return WebP.WebPDecoder.Decode(data);
@@ -120,16 +125,6 @@ public static class ImageCodec
     /// <summary>Names well-known formats nothing here decodes.</summary>
     private static string? UnsupportedFormatName(ReadOnlySpan<byte> data)
     {
-        if (data.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0x00, 0x0C, 0x6A, 0x50, 0x20, 0x20]))
-        {
-            return "JPEG 2000";
-        }
-
-        if (data.StartsWith((ReadOnlySpan<byte>)[0xFF, 0x4F, 0xFF, 0x51]))
-        {
-            return "JPEG 2000 (raw codestream)";
-        }
-
         if (data.Length >= 12 && data.Slice(4, 4).SequenceEqual("ftyp"u8))
         {
             return "HEIF/AVIF";
