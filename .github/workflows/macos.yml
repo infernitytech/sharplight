@@ -1,18 +1,32 @@
 name: macOS and ARM64
 
 # macOS (docs/macos.md): Apple Silicon through the bundled MoltenVK, the ARM64 (NEON) CPU kernels, and the Sharplight
-# Studio .app bundle. Runs only for macos/* branches or by hand; main's workflows are unaffected.
+# Studio .app bundle. Runs on pushes to main (and macos/* branches) that touch the Metal provider, the bundled MoltenVK, the CPU
+# kernels or this workflow, once a week on main (kernel library and lowering changes reach Metal / MoltenVK through it), and by
+# hand. Runs of one ref never overlap: a newer push waits for the running one instead of cancelling it (the jobs take hours, and
+# a busy main would otherwise never finish a run).
 #
 # Runners are small (macos-15: 3 cores, 7 GB; ubuntu-24.04-arm: 4 cores, 16 GB), so the suites run with few threads and
 # the LLM smoke test uses Qwen2.5-0.5B-Instruct Q4_K_M (0.5 GB).
 
 on:
   push:
-    branches: ['macos/**']
+    branches: [main, 'macos/**']
+    paths:
+      - 'src/Sharplight.Metal/**'
+      - 'src/Sharplight.Vulkan.MoltenVK/**'
+      - 'src/Sharplight.Cpu/**'
+      - '.github/workflows/macos.yml'
+  schedule:
+    - cron: '17 3 * * 0'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   DOTNET_NOLOGO: 1
