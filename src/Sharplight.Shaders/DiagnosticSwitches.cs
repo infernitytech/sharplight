@@ -48,7 +48,9 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_MMVQ_BLOCK=0</c>: keep the 32-value block formats (Q8_0 as stored, Q4_0, Q5_0, IQ4_NL, MXFP4, and Q4Z / Q8Z / NVFP4 / NVFP4_GS) on the f32
 /// matvecs instead of the integer-dot matvec.</item>
 /// <item><c>SHARPLIGHT_MMVQ_MAX_ROWS=n</c>: largest activation row count served by the integer-dot matvec (default 8; for
-/// Q8_0 16 on devices without the f16 tensor-core path and 4 where the direct skinny GEMM takes 5-8 rows).</item>
+/// Q8_0 16 on devices without the f16 tensor-core path and 4 where the direct skinny GEMM takes 5-8 rows; K-quants on CUDA 4 where the
+/// skinny GEMM takes 5-8 rows).</item>
+/// <item><c>SHARPLIGHT_CUDA_KQ_SKINNY=0</c>: CUDA K-quant matmuls keep the integer-dot matvec up to 8 rows (default: the skinny GEMM from 5).</item>
 /// <item><c>SHARPLIGHT_MMVQ_LAYOUT=rows,subgroups</c>: force the integer-dot matvec's weight rows and subgroups per workgroup.</item>
 /// <item><c>SHARPLIGHT_MMQ=0|all|fmt,fmt</c>: weight formats whose prefill matmuls use the int8 tensor-core GEMM (q8_1
 /// activations, <c>mmq.slang</c>) instead of the f16 one: none, every supported format (q8_0, q4_k, q5_k, q6_k, iq4_nl, iq4_xs),
@@ -264,6 +266,12 @@ internal static class DiagnosticSwitches
     /// activation rows, as on SPIR-V (default: one row per workgroup there, benchmarks section 137).
     /// </summary>
     public static bool IntDotCudaSingleRow { get; } = IsNotZero("SHARPLIGHT_MMVQ_CUDA_ROWS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CUDA_KQ_SKINNY=0</c> keeps CUDA C++ compiles of K-quant (Q4_K / Q5_K / Q6_K) matmuls on the integer-dot matvec up to 8
+    /// activation rows (default: up to 4, the skinny GEMM from 5 where it serves 8 rows at the matmul's width; benchmarks section 148).
+    /// </summary>
+    public static bool CudaKQuantSkinny { get; } = IsNotZero("SHARPLIGHT_CUDA_KQ_SKINNY");
 
     /// <summary>Forced integer-dot matvec layout (weight rows per workgroup, subgroups per workgroup), or null.</summary>
     public static int[]? IntDotLayout { get; } = Read("SHARPLIGHT_MMVQ_LAYOUT")?.Split(',').Select(int.Parse).ToArray();
@@ -511,6 +519,18 @@ internal static class DiagnosticSwitches
     /// each 16-key tile between twice the queries (Q staged in two passes); see <c>FeBlockRows</c>.
     /// </summary>
     public static int AttentionSplitHeadRows { get; } = int.Parse(Read("SHARPLIGHT_ATTN_FE_WIDE_ROWS") ?? "64", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Keys per <c>fe</c> tile for head sizes above 256 (<c>SHARPLIGHT_ATTN_FE_WIDE_KEYS</c>: 16, the default, or 32). 32 lets the K and V tiles
+    /// take turns in one shared buffer (<c>FE_KVSHARE</c>), so they fit 48 KiB; it measured slower on NVIDIA Vulkan (benchmarks.md section 146).
+    /// </summary>
+    public static int AttentionSplitHeadKeys { get; } = int.Parse(Read("SHARPLIGHT_ATTN_FE_WIDE_KEYS") ?? "16", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_FE_Q8=0</c>: prompt rows over q8_0 caches keep <c>fa</c> up to head size 256 and the per-(head, query) kernel above it
+    /// instead of the register-softmax <c>fe</c> (q8_0 rows converted to the f16 tile, d · q rounded once).
+    /// </summary>
+    public static bool AttentionFeQ8 { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_Q8");
 
     /// <summary>Queries per <c>fe</c> workgroup with the register softmax (<c>SHARPLIGHT_ATTN_FE_ROWS</c>: 64 or 128).</summary>
     public static int AttentionRegisterSoftmaxRows { get; } = int.Parse(Read("SHARPLIGHT_ATTN_FE_ROWS") ?? "128", CultureInfo.InvariantCulture);

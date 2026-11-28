@@ -1,0 +1,77 @@
+Graph optimization (sharplight-ir/1): decode 1678 -> 1668 nodes, decode_embeddings 1676 -> 1666 nodes, embed 1555 -> 1545 nodes, classify 1558 -> 1548 nodes [71 ms]
+Loaded Gemma-4-31B-It (decoder): 833 tensors, 18.31 GB, vocab 262144 [583 ms]
+Rows per forward pass: 2048 (automatic, 91404 MiB available).
+Compiling 291 / 291, 289 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 18.31 / 18.31 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'decode', window-sized caches of 3088 rows for the 1024-key window layers in 2831 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 62 groups, 20.68 GiB weights+state
+1 segment(s): [0@0: 1669 nodes]
+Ready (decode)
+segment 0: 956 dispatches, 725 barriers per step
+--- prefill T=16384 profile, segment 0
+GPU time 11467.30 ms
+   449.824 ms   3.9%      8x  min   7277.4 us  attention layers.17.attn fe
+   449.100 ms   3.9%      8x  min   7355.2 us  attention layers.59.attn fe
+   448.697 ms   3.9%      8x  min   7494.5 us  attention layers.47.attn fe
+   448.672 ms   3.9%      8x  min   7508.8 us  attention layers.35.attn fe
+   448.557 ms   3.9%      8x  min   7572.3 us  attention layers.41.attn fe
+   448.349 ms   3.9%      8x  min   7466.8 us  attention layers.53.attn fe
+   446.712 ms   3.9%      8x  min   7497.6 us  attention layers.11.attn fe
+   446.117 ms   3.9%      8x  min   7531.3 us  attention layers.29.attn fe
+   445.121 ms   3.9%      8x  min   7398.2 us  attention layers.23.attn fe
+   436.626 ms   3.8%      8x  min   7232.2 us  attention layers.5.attn fe
+    41.790 ms   0.4%      8x  min   5128.4 us  matmul2 mul_1640 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.663 ms   0.4%      8x  min   5101.8 us  matmul2 mul_1055 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.447 ms   0.4%      8x  min   5111.0 us  matmul2 mul_832 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.330 ms   0.4%      8x  min   5099.8 us  matmul2 mul_777 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.326 ms   0.4%      8x  min   5085.5 us  matmul2 mul_304 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.313 ms   0.4%      8x  min   5110.0 us  matmul2 mul_749 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.263 ms   0.4%      8x  min   5101.9 us  matmul2 mul_498 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.255 ms   0.4%      8x  min   5093.6 us  matmul2 mul_248 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.241 ms   0.4%      8x  min   5126.4 us  matmul2 mul_1667 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.233 ms   0.4%      8x  min   5126.4 us  matmul2 mul_999 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.222 ms   0.4%      8x  min   5097.7 us  matmul2 mul_1500 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.217 ms   0.4%      8x  min   5091.6 us  matmul2 mul_220 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.213 ms   0.4%      8x  min   5085.5 us  matmul2 mul_471 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.201 ms   0.4%      8x  min   5124.4 us  matmul2 mul_665 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.195 ms   0.4%      8x  min   5112.1 us  matmul2 mul_1166 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.184 ms   0.4%      8x  min   5094.7 us  matmul2 mul_276 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.159 ms   0.4%      8x  min   5116.2 us  matmul2 mul_1333 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.148 ms   0.4%      8x  min   5130.5 us  matmul2 mul_1194 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.102 ms   0.4%      8x  min   5118.2 us  matmul2 mul_331 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+    41.099 ms   0.4%      8x  min   5122.3 us  matmul2 mul_888 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2
+
+--- decode x64 profile, segment 0
+GPU time 1244.60 ms
+    32.948 ms   2.6%     64x  min    478.2 us  matmul logits [5376→262144] q4_k fused[Scale,Tanh,Scale] int-dot mmvq
+    27.695 ms   2.2%   3840x  min      5.1 us  RmsNorm+fused[Add,Mul]+RmsNorm main
+    23.105 ms   1.9%   3840x  min      5.2 us  RmsNorm+fused[Add]+RmsNorm main
+     7.672 ms   0.6%     64x  min     81.9 us  matmul2 mul_860 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     7.294 ms   0.6%     64x  min     94.0 us  attention layers.17.attn fa_mqa
+     6.771 ms   0.5%     64x  min     80.9 us  matmul2 mul_387 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     6.670 ms   0.5%     64x  min     81.9 us  matmul2 mul_944 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     6.506 ms   0.5%     64x  min     81.9 us  matmul2 mul_1445 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     6.430 ms   0.5%     64x  min     79.9 us  matmul2 mul_1250 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     6.427 ms   0.5%     64x  min     80.9 us  matmul2 mul_192 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     6.422 ms   0.5%     64x  min     83.9 us  matmul2 mul_1166 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     6.344 ms   0.5%     64x  min     94.0 us  attention layers.11.attn fa_mqa
+     6.287 ms   0.5%     64x  min     81.9 us  matmul2 mul_471 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     6.251 ms   0.5%     64x  min     79.8 us  matmul2 mul_1528 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     6.112 ms   0.5%     64x  min     94.0 us  attention layers.53.attn fa_mqa
+     6.110 ms   0.5%     64x  min     94.0 us  attention layers.29.attn fa_mqa
+     6.105 ms   0.5%     64x  min     94.0 us  attention layers.35.attn fa_mqa
+     6.104 ms   0.5%     64x  min     93.1 us  attention layers.41.attn fa_mqa
+     6.104 ms   0.5%     64x  min     94.0 us  attention layers.47.attn fa_mqa
+     6.101 ms   0.5%     64x  min     94.0 us  attention layers.59.attn fa_mqa
+     6.098 ms   0.5%     64x  min     94.0 us  attention layers.23.attn fa_mqa
+     6.083 ms   0.5%     64x  min     94.0 us  attention layers.5.attn fa_mqa
+     6.020 ms   0.5%     64x  min     80.9 us  matmul2 mul_1055 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     5.879 ms   0.5%     64x  min     81.9 us  matmul2 mul_665 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     5.875 ms   0.5%     64x  min     73.7 us  matmul layers.27.ffn_out [21504→5376] q6_k int-dot mmvq
+     5.860 ms   0.5%     64x  min     73.7 us  matmul layers.33.ffn_out [21504→5376] q6_k int-dot mmvq
+     5.837 ms   0.5%     64x  min     73.7 us  matmul layers.9.ffn_out [21504→5376] q6_k int-dot mmvq
+     5.717 ms   0.5%     64x  min     80.9 us  matmul2 mul_1612 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     5.573 ms   0.4%     64x  min     79.9 us  matmul2 mul_777 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+     5.558 ms   0.4%     64x  min     81.9 us  matmul2 mul_220 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq
+
+prefill 16384 tok: best 11562 ms = 1417.0 tok/s | decode: best 41.39, median 38.47, mean 36.37 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 24.16 | prefill median of 1: 11562.1 ms = 1417.0 tok/s | per run: prefill 1417.0 ± 0.0 tok/s of 1, decode 36.37 ± 0.00 tok/s of 1 (36.37)

@@ -20159,7 +20159,7 @@ q8_0 caches at head sizes 128 / 256 / 512 (window, sinks) and f8e4m3_b32 at 512.
 
 ### 140.3 Open
 
-* Vulkan (#198): `fe` at head size 512 with 32-key tiles (Gemma 4 31B 128K prefill on Vulkan 0.80x of CUDA, §83.9) and q8_0 caches on `fe`.
+* Vulkan (#198, §146): q8_0 caches on `fe` done; 32-key tiles measured slower, the remaining gap is #208.
 * The 128K prefill itself (900 tok/s here) was not compared with llama.cpp (its pp131072 takes another ~3 minutes per repetition).
 
 ### 140.4 Commands
@@ -20662,3 +20662,145 @@ python3 bench/expert_cache_sim.py /tmp/trace.tsv --predict 3,5,8 --fractions 0.0
 SHARPLIGHT_EXPERT_PREDICT=0 $CLI $M --provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 4G --ctx 4096 --chat -p "..." -n 256
 SHARPLIGHT_EXPERT_PREDICT_RANKS=8 $CLI $M --provider cuda ...                                        # all 8 predicted experts
 ```
+
+## 146. Vulkan `fe` at head size 512: q8_0 caches on the register-softmax kernel (Gemma 4 31B q8_0 prompts 8K 480 → 2565 tok/s, 32K 139 → 1909 tok/s, 1.35 / 1.55x of llama.cpp Vulkan); 32-key tiles measured slower (128K prefill stays at 0.81x of CUDA) (2026-11-28)
+
+Issue #198 (split out of #178). fedora-blackwell, RTX PRO 6000 Blackwell Max-Q (96 GB, 188 SMs, driver 610.57.04), Vulkan unless noted;
+the desktop's compositor and browser held ~1.6 GB of the GPU and were idle. unsloth/gemma-4-31B-it-GGUF `gemma-4-31B-it-Q4_K_M.gguf`.
+The baseline is `main` at 612433c9, built in a separate worktree and run in the same hold. llama.cpp is the b11177 Vulkan release build.
+Raw output is in [`bench/results/s146/`](../bench/results/s146) (`final/` the hold, `explore/` the A/B profiles, `trace/` greedy
+output); scripts `bench/s146_fe_q8.sh`, `bench/s146_trace.sh`.
+
+### 146.1 q8_0 caches on `fe`
+
+Before, `fe` took f32 / f16 caches only. With q8_0 caches, Gemma's 50 window layers (head size 256) ran the staged `fa` and its ten
+global layers (512) the per-(head, query) kernel, which took four minutes for a 32K prompt. Now the register-softmax `fe` also takes
+q8_0 rows at every head size that is a multiple of 32. Its loader already read q8_0 into registers (scale and 8 quants per 8-value
+piece, the same 4 registers as an f16 piece). The tile store now converts each value to f16 once (d · q in f32, rounded once, as
+attn_decode_native.cu's ND_KVQ8 and the CUDA prefill kernel's FN_KVQ8 of §140). `SHARPLIGHT_ATTN_FE_Q8=0` restores the old kernels.
+On CUDA the hand-written kernel keeps q8_0 (§140); `SHARPLIGHT_NATIVE_ATTN=2` now leaves q8_0 prompts on `fe` too.
+
+Prefill (`--bench N --ctx N+256`, mean ± sd of two timed prefills; the baseline at 32K is one prefill) against
+`llama-bench -fa 1 -p 8192,32768 -n 0 -r 2` with the same cache types:
+
+| prompt | KV | `main` | **this change** | llama.cpp Vulkan | ratio to llama.cpp |
+|---|---|---:|---:|---:|---:|
+| 8K | q8_0 | 480.2 ± 4.6 | **2565.1 ± 9.7** | 1903.4 ± 3.9 | 0.25 → **1.35** |
+| 32K | q8_0 | 139.2 (235 s) | **1908.6 ± 4.3** | 1228.6 ± 0.0 | 0.11 → **1.55** |
+| 8K | f16 | 2567.6 ± 1.7 | 2565.9 ± 2.3 (unchanged) | 2178.8 ± 6.4 | 1.18 |
+| 32K | f16 | 2134.9 ± 3.9 | 2136.0 ± 9.5 (unchanged) | 1683.0 ± 1.5 | 1.27 |
+
+At 8K q8_0 runs as fast as f16. At 32K it is 11 % slower: each tile's rows are read as 16-bit quant words and scales, then converted.
+Output (greedy, 48 tokens after §140's 923-token chat prompt, `bench/s146_trace.sh`): q8_0 on `fe`, q8_0 on the old kernels and f16
+give the same tokens. The runner-up logit gaps differ by 0.16 on average (max 0.78) between the two q8_0 runs, and by 0.17 / 0.15
+from f16's gaps (§140 measured 0.17 on CUDA). Tests: `StatefulTests.CachedAttentionLongPrefill` gains q8_0 at head sizes 256 and 512.
+The attention suites (StatefulTests, LookaheadAttentionTests, PagedAttentionTests: 147 cases) pass on Vulkan, with
+`SHARPLIGHT_ATTN_FE_WIDE_KEYS=32`, on CUDA, and on CUDA with `SHARPLIGHT_NATIVE_ATTN=2`.
+
+### 146.2 32-key tiles at head size 512 (§83.9 lever 2): slower
+
+On NVIDIA Vulkan the limit is 48 KiB of shared memory. Two 32-key tiles of 512-wide f16 rows (32.5 KiB each) and the pair's 16 KiB
+score exchange don't fit together. `FE_KVSHARE` (`SHARPLIGHT_ATTN_FE_WIDE_KEYS=32`) lets K and V take turns in one buffer, which the
+exchange also reuses: K is stored, V is fetched during Q·Kᵀ, then comes the exchange, V is stored over K, and the next K is fetched
+during P·V. That is six workgroup barriers per 32 keys instead of four per 16. It works (same tests), but it is slower:
+
+| `fe` at head size 512 | GPU ms per global layer, 16K prompt (8 passes of 2,048 rows) | registers / spill (bytes) |
+|---|---:|---:|
+| 16-key tiles (default) | 78.5-80.3 | 255 / 32 |
+| 32-key tiles, shared buffer | 83.6-84.1 | 255 / 96 |
+| the same, V fetched after the exchange | 82.0-82.2 | |
+| 16-key tiles, V fetched during Q·Kᵀ and the next K during P·V (one of them in registers) | 78.7-80.5 | 255 / 80 |
+| 16-key tiles, the output rescale skipped when no row maximum moved (as CUDA's `__any_sync`) | 109.0-109.7 | |
+| the same, only the multiply behind the branch | 446.7-462.7 | |
+
+The kernel is register-bound. A subgroup's query fragments and output accumulators take 192 of its 255 registers at head size 512,
+even with the head dimensions split between subgroup pairs. NVIDIA's Vulkan compiler spills whatever extra state a change adds
+(32-key scores, a branch around the coopmat accumulators). Only the shared-buffer form stayed in the code, as the A/B switch; the
+default is 16 keys. `SHARPLIGHT_ATTN_FE_WIDE_ROWS=32` (32 queries per workgroup) still works with either.
+
+128K f16 prefill (one prefill each, `SHARPLIGHT_BENCH_PREFILL_REPEATS=0`):
+
+| | tok/s | ratio to CUDA |
+|---|---:|---:|
+| Vulkan, 16-key tiles | 1317.1 (99.5 s) | 0.81 |
+| Vulkan, 32-key tiles | 1296.0 (101.1 s) | 0.80 |
+| CUDA (`attn_prefill_native.cu`) | 1617.8 (81.0 s) | |
+
+Profile at 16K (`SHARPLIGHT_VK_PROFILE=1`, `SHARPLIGHT_CUDA_PROFILE=1`): attention takes 1080 ms on Vulkan and 685 ms on CUDA, most
+of the difference in the ten 512-wide layers. CUDA's kernel stages its tiles with cp.async in a three-stage ring of ~100 KiB and needs
+no registers for the copies; Vulkan's `fe` has neither. The lever left is a flash attention on workgroup-scope cooperative matrices
+(VK_NV_cooperative_matrix2, as `gemm_cm2`): #208.
+
+### 146.3 Commands
+
+```bash
+export SHARPLIGHT_VK_DEVICES=0 GGML_VK_VISIBLE_DEVICES=0
+BASE_CLI=<main worktree>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight LLAMA_VK=~/llama-ref/vulkan/llama-b11177 \
+  bench/s146_fe_q8.sh bench/results/s146/final ~/models/gguf/gemma-4-31B/gemma-4-31B-it-Q4_K_M.gguf   # parts: q8 f16 llama 128k
+bench/s146_trace.sh bench/results/s146/trace ~/models/gguf/gemma-4-31B/gemma-4-31B-it-Q4_K_M.gguf bench/results/s146/trace/prompt.txt
+# A/B: SHARPLIGHT_ATTN_FE_WIDE_KEYS=16|32, SHARPLIGHT_ATTN_FE_Q8=0|1; per-layer profile:
+SHARPLIGHT_VK_PROFILE=2 SHARPLIGHT_BENCH_PREFILL_REPEATS=0 sharplight <gguf> --provider vulkan --bench 16384 --ctx 16640
+```
+
+## 148. CUDA K-quant decode steps of 5-8 rows on the skinny GEMM instead of the int-dot matvec (RTX PRO 4500: Gemma 4 31B Q4_K_M at 8 rows 69.2 → 41.3 ms, Qwen3-8B 17.0 → 10.2 ms; 1-4 rows unchanged) (2026-11-28)
+
+Issue #209, 68a2a82ba96a, one RTX PRO 4500 Blackwell (32 GB, sm_120), CUDA provider (NVRTC). It follows up §137.3, where
+`SHARPLIGHT_MMVQ_MAX_ROWS=4 SHARPLIGHT_NATIVE_KQ_MIN_ROWS=5` sped up 5-8-row Q4_K_M decode steps on the RTX 4090. Raw output is in
+`bench/results/s148/` (`sweep.sh`; BatchBench `--provider cuda --slots 8 --ctx 512 --sizes … --refill --warmup 64 --reps 64`).
+The host was shared with other agents' CPU jobs (load 25-30), so a few passes have outlier steps (sd 5-13 ms). The table uses the
+greedy column's median.
+
+### 148.1 What served the rows
+
+Per-launch profiles at 8 rows (BatchBench `--profile 8`) show that the override's gain does not come from the hand-written K-quant
+GEMM. With `SHARPLIGHT_MMVQ_MAX_ROWS=4`, 5-8 rows go to the **skinny GEMM** (`gemm_sk` on the shared f16 copy of x): for K-quants
+`IntDotSkinnyMinRows` starts it right above the int-dot range wherever it covers 8 rows (`SkinnyMaxRowsFor`, from 1024 outputs).
+`gemm_kq_native` keeps serving 9-64 rows only, because its emission sits behind the `rows > MatvecMaxRows` split-K condition.
+`SHARPLIGHT_NATIVE_KQ_MIN_ROWS=5` changes nothing: 40.86 vs 40.84 ms greedy, the same launches. If you also force
+`SHARPLIGHT_SKINNY_MAX_ROWS=4`, the rows fall to the f32 matvec (94 ms). Gemma at 8 rows, per-launch minima, int-dot matvec → skinny GEMM:
+dual gate / up [5376→21504]x2 422 → 253 µs, [21504→5376] q6_k 251 → 171 µs, q4_k 231 → 133 µs, [5376→8192] 92 → 46 µs, lm head
+[5376→262144] 2901 → 1555 µs.
+
+### 148.2 Kept: CUDA K-quants keep the int-dot matvec up to 4 rows
+
+`IntDotMaxRows` returns 4 for Q4_K / Q5_K / Q6_K on CUDA C++ compiles where the skinny GEMM serves 8 rows at the matmul's width
+(`KQuantSkinnyFromFiveRows`: the skinny GEMM on, f16 tensor-core path usable, `SkinnyRowsFor(n) >= 8`). Otherwise it keeps 8. It
+never returns less than the row-invariant rows: verification rows stay on the int-dot matvec's single-row layout, so MTP output
+still equals plain decoding. `NativeKQuantMinRows` is unchanged (9). Vulkan keeps 8: its SPIR-V matvec is the faster compile
+(Gemma at 8 rows 34 ms on the RTX 4090, §137.3). `SHARPLIGHT_CUDA_KQ_SKINNY=0` restores the old range.
+
+Decode step ms (greedy median), `SHARPLIGHT_CUDA_KQ_SKINNY=0` → default:
+
+| rows | Gemma 4 31B Q4_K_M | Qwen3-8B Q4_K_M |
+|---|---|---|
+| 1 | 25.62 → 25.66 | 6.90 → 6.88 |
+| 2 | 27.80 → 27.64 | 7.32 → 7.30 |
+| 4 | 40.65 → 40.40 | 10.06 → 10.02 |
+| 5 | 66.67 → 39.03 | 16.34 → 9.78 |
+| 6 | 67.55 → 39.76 | 16.56 → 9.94 |
+| 8 | 69.15 → 41.32 | 16.99 → 10.24 |
+
+On the RTX 4090 the same override measured Qwen3-8B / Qwen3.8 27B / Gemma 4 31B at 8 rows 11.3 → 9.3, 37.6 → 36.2 and 49.3 → 40.3 ms
+(§137.3, `bench/results/s137/kq_down_overrides.txt`).
+
+Lower caps (`gemma_overrides.txt`, Gemma): with `SHARPLIGHT_MMVQ_MAX_ROWS=2` the skinny GEMM also takes 3-4 rows, 39.7 / 40.7 →
+37.7 / 38.4 ms (-5 %) on this card. At 2 rows it loses clearly (27.7 → 36.9 ms with `=1`). On the RTX 4090 the skinny GEMM at 4 rows is
+much slower than #4's one-row-per-workgroup matvec (Gemma 38.7 vs 27.2 ms, `bench/results/s137/gemma_cuda_2to8.txt` and §137.3), so
+the cap stays at 4 for every card.
+
+Tests (CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`):
+* Sharplight.Vulkan.Tests `*RowInvariance*`: 141 / 141 pass. That includes the new `KQuantMatMulEightRows` (q4_k / q6_k, 8
+  row-invariant rows, 2-8-row steps against single rows), which fails with `SHARPLIGHT_MMVQ_MAX_ROWS=4` forced (5-row steps on the f32 matvec).
+* Sharplight.Vulkan.Tests `*MatMul*` / `*Skinny*` / `*IntDot*` / `*KQuant*`: 619 pass, 11 skipped.
+* Families `VerificationRowInvarianceTests` and `SpeculativeRowInvarianceTests` now honour `SHARPLIGHT_TEST_PROVIDER=cuda`. Before,
+  they skipped without Vulkan. Qwen3-0.6B Q8_0 / Q4_K_M pass; the tiny-random models are not on this machine.
+
+### 148.3 Why the NVRTC int-dot matvec is slower at 3-8 rows (not changed)
+
+Gemma's dual gate / up int-dot matvec reads 130 MB per step. At 2 rows it takes 174 µs (747 GB/s, near the card's 896 GB/s); at 4
+rows 248 µs (524 GB/s); at 8 rows 422 µs (308 GB/s). The traffic is the same, so the larger buckets stop being bandwidth bound.
+`SHARPLIGHT_CUDA_TRACE=1` (`mmvq_cuda_registers.txt`) shows the CUDA C++ dual kernels as one-warp blocks with 89, 119, 147 and 161
+registers. The largest ones fit 12 blocks = 12 warps per SM (25 % occupancy), which keeps few weight loads in flight. The single
+kernels at the large buckets take 106 registers (16 blocks of one warp). On SPIR-V the NVIDIA Vulkan compiler keeps the same
+kernels at 189 µs at 8 rows on the RTX 4090. Follow-up: #217 (cap registers with `__launch_bounds__` / min blocks per SM, or split the
+activation columns across warps for the dual form).
