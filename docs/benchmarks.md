@@ -20419,6 +20419,10 @@ non-hits and barely move; misses and waits are the measure here.
 
 **Output.** The CPU-only runs give the same text with the prediction off, best 5 and all 8, at both cache sizes, and it equals the run with
 resident experts (`SHARPLIGHT_SPLIT_EXPERTS=0 --cpu`, `cpu_code_resident.log`). CUDA split text is not reproducible run to run (§138.2).
+These runs prefill their 32-34-token prompts in one pass. Prompts prefilled in several chunked passes at large caches can still differ from
+resident experts, with the prediction off as well: round 7's `PrefetchLocked` can evict a slot it took a moment earlier, before that
+slot's read is submitted, so two reads land in one slot. The prediction's own reads are not affected, because their slots are held while
+being taken. Found and fixed in #204.
 
 ### 145.4 Tests
 
