@@ -16,6 +16,7 @@ public sealed partial class StorageWritersTests
         ["src/Sharplight.Import.Diffusers/T5Vocabulary.cs"] = "Not a data path: a directory name that cannot exist, so the tokenizer translator finds no companion files for the embedded T5 vocabulary.",
         ["src/Sharplight.Core/Storage/StorageEnvironment.cs"] = "the one place that reads the process environment for the layout",
         ["src/Sharplight.Core/Storage/SystemStorageFolders.cs"] = "the platform conventions of the system folders",
+        ["src/Sharplight.Import.HuggingFace/OmniVoiceHfMapping.cs"] = "looks up the base model's audio tokenizer in the Hugging Face cache, huggingface_hub's own folder (read only, #194)",
         ["src/Sharplight.Audio/Native/NativeAudioLibrary.cs"] = "loads the native library shipped next to the app (read only)",
         ["src/Sharplight.Video/Ffmpeg/FfmpegLoader.cs"] = "loads the bundled FFmpeg libraries shipped next to the app (read only)",
         ["src/Sharplight.Vulkan/VulkanLibrary.cs"] = "loads the Vulkan loader shipped next to the app (read only)",

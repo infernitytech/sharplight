@@ -61,12 +61,20 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         {
             throw new InvalidOperationException($"Metal device {info.Name}: no command queue.");
         }
+
+        Residency = MetalResidencySet.TryCreate(properties.Handle, Queue);
     }
 
     internal MetalDeviceProperties Properties { get; }
 
     /// <summary>The retained <c>MTLCommandQueue</c>; command queues are thread-safe, so segments of different models share it.</summary>
     internal nint Queue { get; }
+
+    /// <summary>
+    /// The device's residency set (macOS 15+, attached to <see cref="Queue"/>) holding every buffer it allocates or wraps; null where
+    /// residency sets are unavailable or off, and the segments then make their buffers resident with <c>useResources</c>.
+    /// </summary>
+    internal MetalResidencySet? Residency { get; }
 
     /// <summary>Lowering and MSL generation for this device.</summary>
     internal MetalCodeGenerator Code { get; }
@@ -477,6 +485,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         }
 
         Interlocked.Add(ref _used, size);
+        Residency?.Add(handle);
         return new MetalBuffer(handle, size);
     }
 
@@ -502,6 +511,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                     return null;
                 }
 
+                Residency?.Add(handle);
                 entry = new MappingEntry(handle, (nint)start);
                 _mappings[mappingBase] = entry;
             }
@@ -544,6 +554,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                 var entry = _mappings[buffer.Mapping];
                 if (--entry.References == 0)
                 {
+                    Residency?.Remove(entry.Handle);
                     Foundation.Release(entry.Handle);
                     _mappings.Remove(buffer.Mapping);
                 }
@@ -557,6 +568,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             Interlocked.Add(ref _used, -buffer.Bytes);
         }
 
+        Residency?.Remove(buffer.Handle);
         buffer.Release();
     }
 
@@ -578,6 +590,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
         _pipelines.Clear();
         _archive?.Dispose();
+        Residency?.Dispose();
         Foundation.Release(Queue);
     }
 }

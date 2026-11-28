@@ -1,0 +1,78 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mvm="using:Sharplight.Studio.ViewModels.Models"
+             x:Class="Sharplight.Studio.Views.PrecompileTargetsView"
+             x:DataType="mvm:PrecompileTargetsViewModel">
+  <DockPanel>
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+      <Button DockPanel.Dock="Right" Classes="ghost icon" Command="{Binding CloseCommand}">
+        <Path Classes="icon" Data="{StaticResource IconClose}" />
+      </Button>
+      <StackPanel>
+        <TextBlock Classes="h2" Text="Precompile for other devices" />
+        <TextBlock Classes="caption" Text="{Binding Entry.Name}" TextTrimming="CharacterEllipsis" />
+        <TextBlock Classes="caption" TextWrapping="Wrap" Margin="0,4,0,0"
+                   Text="Generates the portable code for GPUs that are not in this machine, so the package loads faster there. Their drivers compile the device code on the first load." />
+      </StackPanel>
+    </DockPanel>
+    <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+      <TextBlock Classes="caption danger" Text="{Binding Error}" TextWrapping="Wrap" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <Button Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Precompile" Command="{Binding PrecompileCommand}" />
+    </StackPanel>
+    <ScrollViewer>
+      <StackPanel Spacing="12">
+        <CheckBox IsChecked="{Binding IncludeThisMachine}" Content="Also for the devices of this machine" />
+        <StackPanel IsVisible="{Binding HasKnownDevices}" Spacing="4">
+          <TextBlock Classes="label" Text="Known device models" />
+          <ItemsControl ItemsSource="{Binding KnownDevices}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="mvm:KnownDeviceChoiceViewModel">
+                <CheckBox IsChecked="{Binding IsSelected}" Margin="0,1">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Title}" />
+                    <TextBlock Classes="caption" Text="{Binding Detail}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </CheckBox>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Classes="label" Text="Driver of the target machine" Margin="0,6,0,0" />
+          <TextBox Text="{Binding Driver}" PlaceholderText="oldest supported (CUDA: e.g. 13.0)" />
+          <ItemsControl ItemsSource="{Binding OptionalFeatures}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="mvm:OptionalFeatureChoiceViewModel">
+                <CheckBox IsChecked="{Binding IsSelected}" Content="{Binding Title}" Margin="0,2" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+        <TextBlock Classes="caption" IsVisible="{Binding !HasKnownDevices}" TextWrapping="Wrap"
+                   Text="No execution provider of this Studio describes device models without the device; add profile files exported on the target machines." />
+        <StackPanel Spacing="4">
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Classes="small" Content="Add file…" Command="{Binding AddProfileFileCommand}" />
+            <TextBlock Classes="label" Text="Device profile files" VerticalAlignment="Center" />
+          </DockPanel>
+          <TextBlock Classes="caption" TextWrapping="Wrap"
+                     Text="JSON profiles exported on another machine with sharplight-convert profile (Vulkan GPUs need one: their code depends on the driver)." />
+          <ItemsControl ItemsSource="{Binding ProfileFiles}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="mvm:ProfileFileViewModel">
+                <DockPanel Margin="0,2">
+                  <Button DockPanel.Dock="Right" Classes="ghost icon" ToolTip.Tip="Remove"
+                          Command="{Binding $parent[ItemsControl].((mvm:PrecompileTargetsViewModel)DataContext).RemoveProfileFileCommand}" CommandParameter="{Binding}">
+                    <Path Classes="icon" Data="{StaticResource IconClose}" />
+                  </Button>
+                  <StackPanel>
+                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="caption" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </DockPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>
