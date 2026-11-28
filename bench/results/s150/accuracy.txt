@@ -1,0 +1,12 @@
+Qwen3-0.6B-Q8_0-avx2-gemm0.bin rel rms 1.15e-02 argmax 576 ref 576
+Qwen3-0.6B-Q8_0-avx2-gemm1.bin rel rms 2.32e-02 argmax 576 ref 576
+Qwen3-0.6B-Q8_0-avx512vnni-gemm0.bin rel rms 1.16e-02 argmax 576 ref 576
+Qwen3-0.6B-Q8_0-avx512vnni-gemm1.bin rel rms 2.26e-02 argmax 576 ref 576
+Qwen3-0.6B-Q8_0-v128-gemm0.bin rel rms 1.16e-02 argmax 576 ref 576
+Qwen3-0.6B-Q8_0-v128-gemm1.bin rel rms 2.31e-02 argmax 576 ref 576
+Llama-3.2-1B-Instruct-Q4_K_M-avx2-gemm0.bin rel rms 2.44e-03 argmax 578 ref 578
+Llama-3.2-1B-Instruct-Q4_K_M-avx2-gemm1.bin rel rms 8.24e-03 argmax 578 ref 578
+Llama-3.2-1B-Instruct-Q4_K_M-avx512vnni-gemm0.bin rel rms 2.53e-03 argmax 578 ref 578
+Llama-3.2-1B-Instruct-Q4_K_M-avx512vnni-gemm1.bin rel rms 9.75e-03 argmax 578 ref 578
+Llama-3.2-1B-Instruct-Q4_K_M-v128-gemm0.bin rel rms 2.41e-03 argmax 578 ref 578
+Llama-3.2-1B-Instruct-Q4_K_M-v128-gemm1.bin rel rms 8.32e-03 argmax 578 ref 578

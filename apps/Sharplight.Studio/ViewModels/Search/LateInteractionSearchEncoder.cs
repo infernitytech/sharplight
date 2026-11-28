@@ -1,0 +1,67 @@
+using Sharplight.Llm.Embeddings;
+
+namespace Sharplight.Studio.ViewModels.Search;
+
+/// <summary>
+/// A ColBERT model for an index: the token vectors of every passage. A passage longer than the model's document length is encoded in
+/// pieces whose vectors are joined (MaxSim takes the best document vector per query vector, so the pieces act as one document), up to
+/// <see cref="MaxVectors"/> vectors.
+/// </summary>
+/// <param name="embedder">The late-interaction model.</param>
+internal sealed class LateInteractionSearchEncoder(IMultiVectorEmbedder embedder) : ISearchEncoder
+{
+    /// <summary>The most token vectors one passage keeps (at 128 dimensions in 16-bit floats, 256 KB).</summary>
+    public const int MaxVectors = 1024;
+
+    /// <inheritdoc/>
+    public IndexVectors Vectors => IndexVectors.MultiVector;
+
+    /// <inheritdoc/>
+    public int Dimensions => embedder.Dimensions;
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<SearchVector>> EncodeDocumentsAsync(IReadOnlyList<string> passages, CancellationToken cancellationToken)
+    {
+        var pieces = passages.Select(passage => LongTextSplitter.Split(passage, text => embedder.Tokenize(text, query: false).Length, embedder.DocumentLength)).ToList();
+        var result = await embedder.EmbedDocumentsAsync([.. pieces.SelectMany(piece => piece)], cancellationToken: cancellationToken).ConfigureAwait(false);
+        var vectors = new List<SearchVector>(passages.Count);
+        int next = 0;
+        foreach (var piece in pieces)
+        {
+            vectors.Add(new SearchVector([], Tokens: Join(result.Embeddings.Skip(next).Take(piece.Count).ToList(), embedder.Dimensions)));
+            next += piece.Count;
+        }
+
+        return vectors;
+    }
+
+    /// <inheritdoc/>
+    public async Task<SearchVector> EncodeQueryAsync(string query, CancellationToken cancellationToken)
+    {
+        var result = await embedder.EmbedQueriesAsync([query], cancellationToken: cancellationToken).ConfigureAwait(false);
+        return new SearchVector([], Tokens: result.Embeddings[0]);
+    }
+
+    /// <summary>The vectors of several embeddings as one, at most <see cref="MaxVectors"/>.</summary>
+    /// <param name="embeddings">The embeddings (at least one).</param>
+    /// <param name="dimensions">Floats per vector.</param>
+    public static MultiVectorEmbedding Join(IReadOnlyList<MultiVectorEmbedding> embeddings, int dimensions)
+    {
+        if (embeddings.Count == 1 && embeddings[0].Count <= MaxVectors)
+        {
+            return embeddings[0];
+        }
+
+        int rows = Math.Min(MaxVectors, embeddings.Sum(embedding => embedding.Count));
+        var values = new float[rows * dimensions];
+        int filled = 0;
+        foreach (var embedding in embeddings)
+        {
+            int take = Math.Min(embedding.Count, rows - filled);
+            embedding.Values.AsSpan(0, take * dimensions).CopyTo(values.AsSpan(filled * dimensions));
+            filled += take;
+        }
+
+        return new MultiVectorEmbedding(values, dimensions);
+    }
+}

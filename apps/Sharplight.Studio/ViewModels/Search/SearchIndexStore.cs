@@ -4,14 +4,15 @@ using System.Text;
 namespace Sharplight.Studio.ViewModels.Search;
 
 /// <summary>
-/// The index of a folder as a compact binary file in the page's directory: header (model, passage settings), the file fingerprints, then
-/// every passage with its position and its embedding as 16-bit floats. Written to a temporary file and moved into place, so an
+/// The index of a folder as a compact binary file in the page's directory: header (model, passage settings, what the passages store), the
+/// file fingerprints, then every passage with its position and its encoding in 16-bit floats: the embedding (dense), the (index, weight)
+/// pairs (sparse) or the token vectors (late interaction). Version 1 files (dense, written before sparse and late-interaction indexes) still load. Written to a temporary file and moved into place, so an
 /// interrupted write never damages the last good index.
 /// </summary>
 internal static class SearchIndexStore
 {
     private const int Magic = 0x58534C53;   // "SLSX"
-    private const int Version = 1;
+    private const int Version = 2;
 
     /// <summary>Where the index of <paramref name="folder"/> lives in <paramref name="directory"/>.</summary>
     /// <param name="directory">The page's directory.</param>
@@ -33,9 +34,15 @@ internal static class SearchIndexStore
         using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
         using (var writer = new BinaryWriter(stream, Encoding.UTF8))
         {
-            int dimensions = index.Chunks.Count == 0 ? 0 : index.Chunks[0].Vector.Length;
+            int dimensions = index.Vectors switch
+            {
+                IndexVectors.MultiVector => index.TokenDimensions,
+                IndexVectors.Sparse => 0,
+                _ => index.Chunks.Count == 0 ? 0 : index.Chunks[0].Vector.Length,
+            };
             writer.Write(Magic);
             writer.Write(Version);
+            writer.Write((int)index.Vectors);
             writer.Write(index.Folder);
             writer.Write(index.ModelId);
             writer.Write(index.ChunkCharacters);
@@ -63,10 +70,7 @@ internal static class SearchIndexStore
                 writer.Write(chunk.Line);
                 writer.Write(chunk.Heading);
                 writer.Write(chunk.Text);
-                for (int i = 0; i < dimensions; i++)
-                {
-                    writer.Write(i < chunk.Vector.Length ? (Half)chunk.Vector[i] : (Half)0);
-                }
+                WriteVectors(writer, index.Vectors, chunk, dimensions);
             }
         }
 
@@ -86,7 +90,19 @@ internal static class SearchIndexStore
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var reader = new BinaryReader(stream, Encoding.UTF8);
-            if (reader.ReadInt32() != Magic || reader.ReadInt32() != Version)
+            if (reader.ReadInt32() != Magic)
+            {
+                return null;
+            }
+
+            int version = reader.ReadInt32();
+            if (version is not (1 or Version))
+            {
+                return null;
+            }
+
+            var vectors = version == 1 ? IndexVectors.Dense : (IndexVectors)reader.ReadInt32();
+            if (!Enum.IsDefined(vectors))
             {
                 return null;
             }
@@ -113,18 +129,13 @@ internal static class SearchIndexStore
                 int line = reader.ReadInt32();
                 string heading = reader.ReadString();
                 string text = reader.ReadString();
-                var vector = new float[dimensions];
-                for (int i = 0; i < dimensions; i++)
-                {
-                    vector[i] = (float)reader.ReadHalf();
-                }
-
+                var chunk = ReadVectors(reader, vectors, dimensions, new IndexedChunk("", start, text, [], page, line, heading));
                 if (file < 0 || file >= files.Count)
                 {
                     return null;
                 }
 
-                chunks.Add(new IndexedChunk(Path.Combine(folder, files[file].Path.Replace('/', Path.DirectorySeparatorChar)), start, text, SearchIndex.Normalize(vector), page, line, heading));
+                chunks.Add(chunk with { File = Path.Combine(folder, files[file].Path.Replace('/', Path.DirectorySeparatorChar)) });
             }
 
             return new SearchIndex(folder, model, files.Count(file => file.Error.Length == 0), chunks)
@@ -132,11 +143,89 @@ internal static class SearchIndexStore
                 Files = files,
                 ChunkCharacters = chunkCharacters,
                 OverlapCharacters = overlapCharacters,
+                Vectors = vectors,
+                TokenDimensions = vectors == IndexVectors.MultiVector ? dimensions : 0,
             };
         }
-        catch (Exception failure) when (failure is IOException or EndOfStreamException or InvalidDataException or FormatException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception failure) when (failure is IOException or EndOfStreamException or InvalidDataException or FormatException or UnauthorizedAccessException or ArgumentException or OverflowException)
         {
             return null;
+        }
+    }
+
+    private static void WriteVectors(BinaryWriter writer, IndexVectors vectors, IndexedChunk chunk, int dimensions)
+    {
+        switch (vectors)
+        {
+            case IndexVectors.Sparse:
+                var sparse = chunk.Sparse;
+                writer.Write(sparse?.Count ?? 0);
+                for (int i = 0; i < (sparse?.Count ?? 0); i++)
+                {
+                    writer.Write(sparse!.Indices[i]);
+                    writer.Write((Half)sparse.Values[i]);
+                }
+
+                break;
+            case IndexVectors.MultiVector:
+                var tokens = chunk.Tokens ?? [];
+                writer.Write(dimensions == 0 ? 0 : tokens.Length / dimensions);
+                foreach (var value in tokens.AsSpan(0, dimensions == 0 ? 0 : tokens.Length / dimensions * dimensions))
+                {
+                    writer.Write(value);
+                }
+
+                break;
+            default:
+                for (int i = 0; i < dimensions; i++)
+                {
+                    writer.Write(i < chunk.Vector.Length ? (Half)chunk.Vector[i] : (Half)0);
+                }
+
+                break;
+        }
+    }
+
+    private static IndexedChunk ReadVectors(BinaryReader reader, IndexVectors vectors, int dimensions, IndexedChunk chunk)
+    {
+        switch (vectors)
+        {
+            case IndexVectors.Sparse:
+            {
+                int count = reader.ReadInt32();
+                var indices = new int[count];
+                var values = new float[count];
+                for (int i = 0; i < count; i++)
+                {
+                    indices[i] = reader.ReadInt32();
+                    values[i] = (float)reader.ReadHalf();
+                }
+
+                return chunk with { Sparse = new Sharplight.Llm.Embeddings.SparseVector(indices, values) };
+            }
+
+            case IndexVectors.MultiVector:
+            {
+                int rows = reader.ReadInt32();
+                var tokens = new Half[checked(rows * dimensions)];
+                for (int i = 0; i < tokens.Length; i++)
+                {
+                    tokens[i] = reader.ReadHalf();
+                }
+
+                return chunk with { Tokens = tokens };
+            }
+
+            default:
+            {
+                var vector = new float[dimensions];
+                for (int i = 0; i < dimensions; i++)
+                {
+                    vector[i] = (float)reader.ReadHalf();
+                }
+
+                return chunk with { Vector = SearchIndex.Normalize(vector) };
+            }
         }
     }
 }
