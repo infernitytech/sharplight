@@ -20006,6 +20006,69 @@ bench/results/s139/mb.sh vulkan|cuda q4_k "4096,14336;14336,4096" [SHARPLIGHT_GE
 SHARPLIGHT_DUMP_KERNELS=dir ...     # now also writes each kernel's SPIR-V (.spv; spirv-dis it) / CUDA (.cu.txt) next to the source
 SHARPLIGHT_CUDA_TRACE=1 ...          # now prints registers, static shared memory and blocks per SM of every CUDA kernel
 
+## 140. Gemma 4 31B Q4_K_M at 128K on the session path re-measured with the same statistic (decode 1.03x of llama.cpp on CUDA); q8_0 caches on the hand-written CUDA prefill attention (8K q8_0 prompt 251 → 1624 tok/s, 1.04-1.06x of llama.cpp with q8_0 KV) (2026-11-28)
+
+Issue #178 (split out of #4). 68a2a82ba96a, GPU 1 (RTX PRO 4500 Blackwell 32 GB, 82 SMs), CUDA only: the NVIDIA Vulkan ICD does not
+initialize in this container, so the Vulkan item of #178 (`fe` at head size 512 with 32-key tiles, §83.9 lever 2) and q8_0 caches on
+`fe` moved to #198. llama.cpp b11177 release build for CUDA 12.8 with its cudart (`runtime.llama-b11177-cuda12`; the CUDA 13.4 build
+needs a newer driver). unsloth/gemma-4-31B-it-GGUF `gemma-4-31B-it-Q4_K_M.gguf`. Raw output in
+[`bench/results/s140/`](../bench/results/s140); scripts `bench/s140_gemma128k.sh`, `bench/s140_q8_prefill.sh`.
+
+### 140.1 Decode after a 128K prompt, same statistic
+
+Both engines one after the other in one hold; the statistic is §107's, the mean ± sd of three 64-step decode runs, each after its own
+untimed 128K prefill (Sharplight: `--bench 131072 --ctx 131328`, `SHARPLIGHT_BENCH_DECODE_RUNS=3`, `SHARPLIGHT_BENCH_PREFILL_REPEATS=0`,
+f16 caches, window-sized caches of 1552 rows for the 1024-key window layers; llama.cpp: `llama-bench -fa 1 -p 0 -n 64 -d 131072 -r 3`).
+
+| | Sharplight | llama.cpp b11177 | ratio |
+|---|---:|---:|---:|
+| decode after 128K, tok/s | **25.20 ± 0.04** (25.15, 25.21, 25.22; GPU 39.5 ms per step) | 24.41 ± 0.14 | **1.03** |
+| prefill 128K, tok/s | 900.3 (145.6 s) | not measured | |
+
+§79's 0.80x (19.97 tok/s, best step against llama.cpp's mean) predates §81's tensor-core decode attention for head sizes 256 / 512,
+which §81 measured at 1.02x on the RTX PRO 6000 with one repetition. With the same statistic on the 32 GB card the point is 1.03x, so
+the decode attention of the ten 512-wide global layers at 128K keys is no longer a gap; no further profile was taken.
+
+### 140.2 q8_0 caches on `attn_prefill_native.cu` (FN_KVQ8)
+
+Before, the hand-written CUDA prefill attention took f16 caches (and f8e4m3_b32 up to head size 256). With q8_0 caches Gemma's 512-wide
+global layers fell back to the per-(head, query) kernel (`attention main`: 5.8 of 10.3 s of a 4K prompt) and its 256-wide window layers
+ran the staged `fa`. Now the kernel stages raw q8_0 rows (34-byte blocks; 544 bytes per 512-wide row, 16-byte `cp.async` pieces, 8-byte
+at head size 128) exactly as it stages f8e4m3_b32 rows, converts each key tile into the f16 tile (d · q rounded once to f16, as the wide
+decode form's ND_KVQ8 does), and the raw forms now also run with the warp-pair split of head sizes above 256 (the score exchange moved
+behind the converted tile). Shared memory at head size 512: 3 raw stages of 17 KiB, the 32 KiB tile, the 8 KiB exchange (93 KiB).
+`SHARPLIGHT_NATIVE_ATTN_Q8=0` restores the old kernels. q8_0 needs head sizes and value row strides that are multiples of 128 (whole
+8-byte copies).
+
+Prefill (`--bench N`, best of two timed prefills, ± sd) against `llama-bench -fa 1 -p 8192,32768 -n 0 -r 2` (mean ± sd), same hold:
+
+| prompt | KV | Sharplight before | Sharplight after | llama.cpp b11177 | ratio |
+|---|---|---:|---:|---:|---:|
+| 8K | q8_0 | 250.9 ± 0.6 | **1623.5 ± 4.1** | 1556.5 ± 1.1 | 0.16 → **1.04** |
+| 32K | q8_0 | (~6 min per prefill, not timed) | **1361.3 ± 1.1** | 1281.1 ± 2.6 | → **1.06** |
+| 8K | f16 | 1650.3 ± 1.9 | (unchanged) | 1597.1 ± 0.9 | 1.03 |
+| 32K | f16 | 1378.2 ± 1.5 | (unchanged) | 1320.9 ± 0.2 | 1.04 |
+
+q8_0 prompts now run within 1-2 % of f16 ones (the conversion per tile). Output, greedy 48 tokens after a 923-token chat prompt
+(`--trace`, `bench/results/s140/trace/`): q8_0 on the new kernel and on the old ones give the same tokens; the runner-up logit gaps
+differ by 0.17 on average (max 0.89). Against the f16 caches' gaps the new kernel's q8_0 run is the closer one (mean 0.153, the old
+0.169); f16 on the native kernel against the generated kernels differ by 0.08 (max 0.29). Tests: `NativeAttentionMatchesTheCpu` with
+q8_0 caches at head sizes 128 / 256 / 512 (window, sinks) and f8e4m3_b32 at 512.
+
+### 140.3 Open
+
+* Vulkan (#198): `fe` at head size 512 with 32-key tiles (Gemma 4 31B 128K prefill on Vulkan 0.80x of CUDA, §83.9) and q8_0 caches on `fe`.
+* The 128K prefill itself (900 tok/s here) was not compared with llama.cpp (its pp131072 takes another ~3 minutes per repetition).
+
+### 140.4 Commands
+
+```bash
+export LLAMA_ROOT=~/llama LLAMA_CUDA_BUILD=cuda12   # runtime.llama-b11177-cuda12: the CUDA 12.8 release build + cudart
+bench/s140_gemma128k.sh bench/results/s140/A ~/models/gguf/gemma-4-31B/gemma-4-31B-it-Q4_K_M.gguf both   # DECODE_RUNS=3, KV=f16
+bench/s140_q8_prefill.sh bench/results/s140/q8 ~/models/gguf/gemma-4-31B/gemma-4-31B-it-Q4_K_M.gguf
+SHARPLIGHT_NATIVE_ATTN_Q8=0|1 sharplight <gguf> --provider cuda --ctx 2048 --kv-type q8_0 --chat -n 48 -p "<prompt>" --trace out.json
+```
+
 ## 141. Prefill attention on sm_120: level with FlashAttention-2 per pass; a tail split for the last wave (Qwen3-8B-FP8 prefill attention -3.4 % at pp8192, pp32768 +2.1 % = 1.05x of vLLM; RTX PRO 4500, CUDA) (2026-11-28)
 
 Issue #59 (from §116.1: Qwen3-8B-FP8 pp8192 0.91x of vLLM 0.33 on the RTX PRO 6000, `attn_prefill_native` 94.5 of 392 ms). Measured on
