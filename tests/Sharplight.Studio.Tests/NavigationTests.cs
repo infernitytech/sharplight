@@ -53,6 +53,7 @@ public sealed class NavigationTests
         { ModelKinds.AudioGeneration, "audio", "Music & tools" },
         { ModelKinds.AudioSeparation, "audio", "Music & tools" },
         { ModelKinds.TimeSeriesForecasting, "data", "Time series" },
+        { ModelKinds.ThreeDGeneration, "images", "3D" },
     };
 
     [Theory]
@@ -90,8 +91,8 @@ public sealed class NavigationTests
             Assert.NotNull(main.Navigation.ForKind(kind.Id));
         }
 
-        Assert.Null(main.Navigation.ForKind("3d-generation"));
-        Assert.False(main.OpenKind("3d-generation", null));
+        Assert.Null(main.Navigation.ForKind("bio"));
+        Assert.False(main.OpenKind("bio", null));
     }
 
     [Fact]
@@ -103,7 +104,7 @@ public sealed class NavigationTests
 
         Assert.Equal(["text", "images", "video", "audio", "data", "models"], navigation.Groups.Select(group => group.Id));
         Assert.Equal(["Chat", "Search"], navigation.Group("text")!.Items.Select(item => item.Title));
-        Assert.Equal(["Generate", "Vision"], navigation.Group("images")!.Items.Select(item => item.Title));
+        Assert.Equal(["Generate", "Vision", "3D"], navigation.Group("images")!.Items.Select(item => item.Title));
         Assert.Equal(["Generate", "Enhance"], navigation.Group("video")!.Items.Select(item => item.Title));
         Assert.Equal(["Transcribe", "Speak", "Music & tools"], navigation.Group("audio")!.Items.Select(item => item.Title));
         Assert.Equal(["Time series"], navigation.Group("data")!.Items.Select(item => item.Title));
@@ -111,7 +112,7 @@ public sealed class NavigationTests
         Assert.Equal(["Server", "Statistics", "Settings"], navigation.Footer.Select(item => item.Title));
         Assert.All(navigation.Footer, item => Assert.Null(item.Group));
 
-        PageViewModel[] pages = [main.Chat, main.Search, main.Image, main.Vision, main.Video, main.Enhance, main.Transcribe, main.Speak, main.Audio, main.TimeSeries,
+        PageViewModel[] pages = [main.Chat, main.Search, main.Image, main.Vision, main.ThreeD, main.Video, main.Enhance, main.Transcribe, main.Speak, main.Audio, main.TimeSeries,
             main.Models, main.Tasks, main.Server, main.Stats, main.Settings];
         Assert.Equal(pages.ToHashSet(), navigation.Items.Select(item => item.Page).ToHashSet());
         Assert.Equal(pages.Where(page => page != main.Settings), main.Pages);

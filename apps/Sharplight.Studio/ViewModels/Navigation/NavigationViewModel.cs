@@ -43,6 +43,7 @@ internal sealed partial class NavigationViewModel : ObservableObject
             [
                 Item("Generate", "Generate and edit images from a prompt", main.Image),
                 Item("Vision", "Classify, detect, segment, estimate depth, read text (OCR) and upscale images", main.Vision),
+                Item("3D", "Turn an image into a 3D mesh or point cloud and look at it from every side", main.ThreeD),
             ]),
             new("video", "Video", "IconVideo",
             [
