@@ -48,6 +48,51 @@ public class MappingTests
         Console.Error.WriteLine($"HF vs mmproj: {hw.Count} canonical vision weights identical (max diff {worst}), hyper-parameters equal");
     }
 
+    /// <summary>
+    /// The tiny MiniCPM-V 4.6 checkpoints (with and without the ViT merger) read from safetensors give the canonical tower of their llama.cpp
+    /// mmproj: the same vision parameters and the same tensors, bit for bit (#142).
+    /// </summary>
+    [Theory]
+    [InlineData("tiny-random-minicpmv4_6")]
+    [InlineData("tiny-random-minicpmv4_6-4x")]
+    public void Minicpmv4_6_safetensors_give_the_mmproj_tower(string name)
+    {
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string dir = Path.Combine(home, "models/hf", name);
+        string mmproj = Path.Combine(home, "models/gguf", $"mmproj-{name}-f32.gguf");
+        Assert.SkipUnless(File.Exists(Path.Combine(dir, "model.safetensors")) && File.Exists(mmproj), $"{name} or its mmproj not available");
+        using var _ = new Disposer(out var res);
+        var hf = HuggingFaceImporter.Open(dir);
+        var gg = GgufImporter.Open(mmproj);
+        res.AddRange(hf.OwnedResources);
+        res.AddRange(gg.OwnedResources);
+        Assert.Equal(gg.Architecture, hf.Architecture);
+        string prefix = hf.Architecture + ".vision.";
+        var ph = VisionParameters.FromMetadata(hf.Metadata, prefix)!;
+        var pg = VisionParameters.FromMetadata(gg.Metadata, prefix)!;
+        Assert.Equal(pg with { ImageMean = [], ImageStd = [] }, ph with { ImageMean = [], ImageStd = [] });
+        Assert.Equal(pg.ImageMean, ph.ImageMean);
+        Assert.Equal(pg.ImageStd, ph.ImageStd);
+
+        var hw = hf.Weights.Where(k => k.Key.StartsWith("vision.", StringComparison.Ordinal)).ToDictionary(k => k.Key, k => k.Value);
+        var gw = gg.Weights.ToDictionary(k => k.Key, k => k.Value);
+        Assert.Equal(gw.Keys.Order(), hw.Keys.Order());
+        foreach (var (key, h) in hw)
+        {
+            var g = gw[key];
+            Assert.Equal(g.Shape.ToString(), h.Shape.ToString());
+            var a = HfTransforms.DecodeF32(h);
+            var b = HfTransforms.DecodeF32(g);
+            double maxDiff = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                maxDiff = Math.Max(maxDiff, Math.Abs(a[i] - b[i]));
+            }
+
+            Assert.True(maxDiff == 0, $"{key}: max |hf - gguf| = {maxDiff}");
+        }
+    }
+
     [Fact]
     public void Mmproj_27b_has_the_canonical_tower_of_a_qwen3_vit()
     {
