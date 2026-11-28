@@ -18790,6 +18790,9 @@ compile's in the last bit. So on RADV, speculative output on K-quant weights can
 tie. The plain-compile comparison in the test therefore runs on NVIDIA only. A vendor-specific form, or the explicit form in
 plain compiles too, would close that gap; both are left open.
 
+Update (#102, #79): plain SPIR-V compiles now take the explicit `MQ_FMA_CHAIN` form too, so plain and row-invariant
+single-row kernels are the same `precise` code on every driver, and the plain-compile comparison runs on every vendor.
+
 CUDA (same lowering, Slang → CUDA C++ → NVRTC) needed no change: on main, all K-quant cases already pass there, including
 the comparison with the plain compile. With the explicit form, its rows still agreed with each other but no longer with
 NVRTC's plain compile. So `MQ_FMA_CHAIN` applies to SPIR-V targets only.
@@ -20804,6 +20807,74 @@ registers. The largest ones fit 12 blocks = 12 warps per SM (25 % occupancy), wh
 kernels at the large buckets take 106 registers (16 blocks of one warp). On SPIR-V the NVIDIA Vulkan compiler keeps the same
 kernels at 189 µs at 8 rows on the RTX 4090. Follow-up: #217 (cap registers with `__launch_bounds__` / min blocks per SM, or split the
 activation columns across warps for the dual form).
+
+## 149. Vulkan flash attention on workgroup-scope cooperative matrices (`fc2`, VK_NV_cooperative_matrix2) at head size 512: 3.3x (f16) / 4.0x (q8_0) slower than `fe`, kept as an opt-in (2026-11-28)
+
+Issue #208, follow-up of section 146. fedora-blackwell, RTX PRO 6000 Blackwell Max-Q (96 GB, 188 SMs, driver 610.57.04), Vulkan.
+unsloth/gemma-4-31B-it-GGUF `gemma-4-31B-it-Q4_K_M.gguf`; one prefill per run (`SHARPLIGHT_BENCH_PREFILL_REPEATS=0`), the CLI's paged
+caches (16-row pages). Raw output in [`bench/results/s149/`](../bench/results/s149) (`explore/` the tile sweep and diagnostics),
+script `bench/s149_fc2.sh`.
+
+### 149.1 The kernel
+
+`fc2` (attention.slang, `SHARPLIGHT_ATTN_CM2=1`) follows llama.cpp's `flash_attn_cm2.comp`. A 256-invocation workgroup handles FC_BR
+queries of one head, and the driver distributes the matrices over the workgroup. The kernel holds Q as workgroup-scope A operands
+(f32 rows loaded through a tensor layout and converted) and the output as f32 accumulators of FC_BR x FC_DC. The K / V tiles of
+FC_BC keys come straight from the cache through tensor layouts, q8_0 through a decode function (d · q rounded once to f16, as `fe`).
+The causal mask is a per-element function, the row maxima and sums are row reductions smeared over the row, P is converted from the
+accumulator to an A operand, and P·V accumulates into the rescaled output on the tensor cores. Paged caches whose 16-row pages are
+smaller than a key tile fill each tile with one load per page: a slice of the page's rows, clipped to the tile's keys of that page.
+Clip coordinates are matrix coordinates, the clip moves the slice's origin to its first element, and clipped-out elements keep the
+matrix's values (SPV_NV_cooperative_matrix2). It runs one sequence, multi-sequence runs, mixed steps, contiguous and paged caches
+(pages of at least 16 rows), f16 and q8_0, and head sizes that split into whole operands. The lowering takes it where `fe` would run
+with split head dimensions (padded head sizes above 256), without a window, lookahead, mask or sinks. The device now also enables the
+cooperative-matrix-2 reductions, conversions and per-element operations, which `matrix_workgroup` now requires.
+
+### 149.2 Measurements
+
+16K prompt, ten 512-wide global layers (8 passes of 2,048 rows; `fe` time of the global layers = all `fe` minus the window layers'
+`fe` in the `fc2` run):
+
+| KV | kernel | global-layer attention (ms) | prefill tok/s | registers / spill (bytes per thread) |
+|---|---|---:|---:|---:|
+| f16 | `fe` (default) | 765.6 | 2425.1 | 255 / 32 |
+| f16 | `fc2` 32 x 32 keys, 64-wide operands | 2544.9 (3.3x) | 1886.6 | 255 / 720 |
+| q8_0 | `fe` (default) | 1100.6 | 2224.0 | |
+| q8_0 | `fc2` | 4434.6 (4.0x) | 1541.3 | |
+
+Tile sweep at 8K (f16; `fe` takes 199.8 ms for the global layers; one run each, `explore/sw_*`):
+
+| `SHARPLIGHT_ATTN_CM2_TILE` (queries, keys, key / value dimensions per operand) | ms | registers / spill |
+|---|---:|---:|
+| 64,32,128,128 (the first form) | not run at 8K; at 16K 3153 against 758 for `fe` | 255 / 2224 |
+| 32,32,128,128 | 702.6 | 255 / 896 |
+| **32,32,64,64** (default) | 626.8 (608.6 with the output rescale's row factors smeared once per tile) | 255 / 720 |
+| 64,32,64,64 | 656.2 | 255 / 2032 |
+| 32,32,256,128 | 663.1 | 255 / 512 |
+| 32,32,512,64 | 741.0 | 255 / 624 |
+| 32,64,128,128 | 8693 | 128 / 4512 |
+
+Diagnostics on the default tile (wrong outputs, timing only): without the output rescale 531 ms. Without the softmax (no reductions,
+exponentials or row sums; only Q·Kᵀ, the mask, the conversion of the scores and P·V) it still takes 491 ms, 2.5x `fe`'s complete
+kernel. So the cost is in the driver's workgroup-scope loads and products, not in the softmax built on them. That agrees with
+section 16.7, where `gemm_nv2` and the FP8 cm2 prototype were also slower than kernels that stage their own operands. Every tile sits
+at the 255-register limit and spills, and the driver takes ~47 KiB of shared memory for its own staging (`Shared Memory Size=48128`),
+so the 48 KiB is used up as in `fe`.
+
+Output: greedy 48 tokens after section 140's prompt are identical between `fe` and `fc2`. Runner-up gaps differ by 0.08 on average
+(max 0.30) with f16 and by 0.16 (max 0.74) with q8_0. Tests: `StatefulTests.CachedAttention*` (D = 512 f16 / q8_0) and the new
+`PagedAttentionTests.PagedWideHeads` (D = 512 over 16- and 64-row pages, f16 / q8_0) pass with `SHARPLIGHT_ATTN_CM2=1`. The
+Stateful / Paged / Lookahead attention suites (151 cases) pass with it on and off.
+
+`fe` stays the default. The CUDA gap of section 146 (Vulkan's 128K prefill at 0.81x of CUDA) is not closed by cooperative-matrix-2
+attention on this driver. The remaining limits are still the 48 KiB of shared memory and the register-staged copies.
+
+### 149.3 Commands
+
+```bash
+export SHARPLIGHT_VK_DEVICES=0
+bench/s149_fc2.sh bench/results/s149 ~/models/gguf/gemma-4-31B/gemma-4-31B-it-Q4_K_M.gguf   # parts: prof tiles trace
+# A/B: SHARPLIGHT_ATTN_CM2=0|1, SHARPLIGHT_ATTN_CM2_TILE=br,bc,dk,dc
 
 ## 150. CPU integer GEMM for prompt-sized quantized matmuls: 8-bit activation tiles against decoded u8 weight panels (Qwen3-0.6B Q8_0 prefill 512 at avx512vnni 2110 → 3913 tok/s, Llama-3.2-1B Q4_K_M 1104 → 2459; v128 1.25x / 1.7x) (2026-11-28)
 

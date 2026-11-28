@@ -90,7 +90,8 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
             }
         }
 
-        if (definition.Graphs.ContainsKey(WellKnown.EmbedGraph) || definition.Graphs.ContainsKey(WellKnown.ClassifyGraph))
+        if (definition.Graphs.ContainsKey(WellKnown.EmbedGraph) || definition.Graphs.ContainsKey(WellKnown.ClassifyGraph)
+            || definition.Graphs.ContainsKey(WellKnown.SparseEmbedGraph))
         {
             var load = new TaskLoadOptions { ModelPath = packagePath, Devices = devices, Log = options.Log, Artifacts = artifacts };
             TextEmbeddingLoadDefaults.Apply(load);
@@ -103,6 +104,11 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
             if (definition.Graphs.ContainsKey(WellKnown.ClassifyGraph))
             {
                 Optional(WellKnown.ClassifyGraph, () => new TextRerankerClient(model));
+            }
+
+            if (definition.Graphs.ContainsKey(WellKnown.SparseEmbedGraph))
+            {
+                Optional(WellKnown.SparseEmbedGraph, () => new SparseEmbedderClient(model));
             }
         }
     }

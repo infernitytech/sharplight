@@ -72,6 +72,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   writes PLY / OBJ / GLB and reads PLY), and Studio's 3D page (*Images* → *3D*, `ThreeDPageViewModel`, software `MeshViewer`) is done. No adapter exists
   yet (#27): the first one registers its factory for the kind and flips `Runnable` for `ModelKinds.ThreeDGeneration` in Studio's `ModelKindCatalog`
   (until then Discover marks 3D models unsupported and the library refuses to load them).
+- Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
+  SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
+  (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,
+  answerai-colbert-small-v1,GTE-ModernColBERT-v1,splade-cocondenser-ensembledistil,Splade_PP_en_v1}`. Vulkan sees every GPU of the machine
+  even with `CUDA_VISIBLE_DEVICES` empty: in a session without a GPU pin it to llvmpipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`).
 - LLM architecture bring-up: tiny remote-code checkpoints come from `tests/Sharplight.Families.Tests/tools/mk_tiny_remote_code.py`
   (references: `hf_greedy_reference.py`); architectures llama.cpp added after the 8ca5a80 pin go in `LlamaCppAdditionsFamilyCases.cs`
   and docs/model-support.md section 26. A CPU-only build of llama.cpp HEAD (`cmake -B build -DGGML_CUDA=OFF`, target
@@ -110,6 +115,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`truncate-gguf-remote.py <local dir> main <file> <out> 0 --select-layers ... --experts E`) and `tools/gigachat4-gguf-to-hf.py` (streams f32
   tensors; /tmp on fedora-ws is a quota-limited tmpfs, write to ~/scratch). A model larger than MemAvailable runs on the CPU mapped with
   `--cpu --gpu-mem <total RAM GiB>` (the CPU slot's memory limit).
+  The GPU variants of `HubSweepFamilyServingTests` and `RecurrentRollbackTests` run on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda` (#200).
 - A tiny random checkpoint that passes on the CPU but misses its GPU logit check by a lot on both NVIDIA providers may just be fragile:
   router / indexer top-k near-ties that f16 GEMM inputs flip. First run `tests/Sharplight.Families.Tests/tools/f16_robustness.py <dir> <n>`
   (transformers with f16-rounded Linear weights and inputs). If its `rel` is large, pick another `TINY_SEED` / `TINY_WEIGHT_STD`. Vulkan on
@@ -250,7 +256,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SHARPLIGHT_ATTN_FE_Q8=0` for the old `fa` / per-(head, query) kernels; #198, benchmarks §146). Every 512-wide form sits at 255 registers
   on NVIDIA Vulkan (192 for the query fragments and output accumulators), so changes that add live state or branch around the
   coopmat accumulators spill: 32-key tiles (`SHARPLIGHT_ATTN_FE_WIDE_KEYS=32`, K / V sharing one 48 KiB buffer) were ~5 % slower, a
-  skipped rescale 1.4-5.6x slower. The remaining gap to CUDA is #208 (cooperative-matrix-2 attention).
+  skipped rescale 1.4-5.6x slower. Cooperative-matrix-2 attention (`fc2`, `SHARPLIGHT_ATTN_CM2=1`, #208, benchmarks §149) works (paged
+  caches too: one clipped tensor load per page; clip coordinates are matrix coordinates and move the slice origin) but is 3.3x (f16) /
+  4.0x (q8_0) slower than `fe` on driver 610.57: even without its softmax, the driver's workgroup-scope loads and products cost 2.5x `fe`.
+  Re-measure on new NVIDIA drivers before building on workgroup-scope matrices.
 - CUDA prefill attention (`attn_prefill_native.cu`): single-sequence passes of 16-64 query tiles split the last wave's tiles into key
   ranges (`FN_TAIL`, #59, benchmarks §141; `SHARPLIGHT_ATTN_TAIL=0` off). The plan depends on the SM count, T and n_past, so split rows
   round differently from the plain grid (deterministic per GPU and shape). `bench/s58_attn/bench_attn.cu` times the kernel alone

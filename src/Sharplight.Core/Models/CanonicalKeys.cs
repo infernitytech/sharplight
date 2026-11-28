@@ -118,6 +118,28 @@ public static class CanonicalKeys
     /// <summary>Default prompt name (string) applied when the caller selects none.</summary>
     public const string EmbeddingDefaultPrompt = "embedding.default_prompt";
     /// <summary>
+    /// Late-interaction (ColBERT) query marker (string): the token text inserted after the first (classifier) token of every query, e.g.
+    /// "[unused0]" (Stanford ColBERT) or "[Q] " (PyLate). Its presence marks a multi-vector model (<c>IMultiVectorEmbedder</c>).
+    /// </summary>
+    public const string LateInteractionQueryMarker = "late_interaction.query_marker";
+    /// <summary>Late-interaction document marker (string), e.g. "[unused1]" or "[D] ".</summary>
+    public const string LateInteractionDocumentMarker = "late_interaction.document_marker";
+    /// <summary>Longest query in tokens, markers and special tokens included (int; Stanford ColBERT's <c>query_maxlen</c>, default 32).</summary>
+    public const string LateInteractionQueryLength = "late_interaction.query_length";
+    /// <summary>Longest document in tokens (int; <c>doc_maxlen</c>, default 180).</summary>
+    public const string LateInteractionDocumentLength = "late_interaction.document_length";
+    /// <summary>Whether short queries are padded with mask tokens to the query length ("query augmentation"; bool, default true).</summary>
+    public const string LateInteractionQueryExpansion = "late_interaction.query_expansion";
+    /// <summary>Whether the other tokens attend to the expansion (mask) tokens (bool, default false).</summary>
+    public const string LateInteractionAttendExpansion = "late_interaction.attend_expansion";
+    /// <summary>Words whose tokens are dropped from document vectors (string[]; ColBERT's punctuation skiplist).</summary>
+    public const string LateInteractionSkiplist = "late_interaction.skiplist";
+    /// <summary>
+    /// Sparse (SPLADE) activation of the masked-LM logits before max pooling over the tokens (string): "log1p_relu" = log(1 + relu(x))
+    /// (sentence-transformers' "relu"), "log1p_log1p_relu" = log(1 + log(1 + relu(x))). Its presence marks a sparse model (<c>ISparseEmbedder</c>).
+    /// </summary>
+    public const string SparseActivation = "sparse.activation";
+    /// <summary>
     /// The recognition tasks of a vision-language model that reads text from an image (string[] of "name=prompt" entries, the first is the default, e.g.
     /// "text=Text Recognition:", "table=Table Recognition:"): the user-turn text the model is prompted with next to the image (<c>ITextRecognizer</c>).
     /// </summary>
