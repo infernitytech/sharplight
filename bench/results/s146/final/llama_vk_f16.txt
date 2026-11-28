@@ -1,0 +1,11 @@
+load_backend: loaded RPC backend from /home/bglueck/llama-ref/vulkan/llama-b11177/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from /home/bglueck/llama-ref/vulkan/llama-b11177/libggml-vulkan.so
+load_backend: loaded CPU backend from /home/bglueck/llama-ref/vulkan/llama-b11177/libggml-cpu-zen4.so
+| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | Vulkan     |  99 |   1 |          pp8192 |       2178.78 ± 6.41 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | Vulkan     |  99 |   1 |         pp32768 |       1683.01 ± 1.47 |
+
+build: 1ab7e5ad2 (11177)

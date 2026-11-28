@@ -506,6 +506,18 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int AttentionSplitHeadRows { get; } = int.Parse(Read("SHARPLIGHT_ATTN_FE_WIDE_ROWS") ?? "64", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// Keys per <c>fe</c> tile for head sizes above 256 (<c>SHARPLIGHT_ATTN_FE_WIDE_KEYS</c>: 16, the default, or 32). 32 lets the K and V tiles
+    /// take turns in one shared buffer (<c>FE_KVSHARE</c>), so they fit 48 KiB; it measured slower on NVIDIA Vulkan (benchmarks.md section 146).
+    /// </summary>
+    public static int AttentionSplitHeadKeys { get; } = int.Parse(Read("SHARPLIGHT_ATTN_FE_WIDE_KEYS") ?? "16", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_FE_Q8=0</c>: prompt rows over q8_0 caches keep <c>fa</c> up to head size 256 and the per-(head, query) kernel above it
+    /// instead of the register-softmax <c>fe</c> (q8_0 rows converted to the f16 tile, d · q rounded once).
+    /// </summary>
+    public static bool AttentionFeQ8 { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_Q8");
+
     /// <summary>Queries per <c>fe</c> workgroup with the register softmax (<c>SHARPLIGHT_ATTN_FE_ROWS</c>: 64 or 128).</summary>
     public static int AttentionRegisterSoftmaxRows { get; } = int.Parse(Read("SHARPLIGHT_ATTN_FE_ROWS") ?? "128", CultureInfo.InvariantCulture);
 

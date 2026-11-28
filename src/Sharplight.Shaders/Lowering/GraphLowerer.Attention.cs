@@ -674,6 +674,7 @@ public sealed partial class GraphLowerer
             macros["FE_BC"] = FeRegisterKeys(plan).ToString(CultureInfo.InvariantCulture);
             macros["FE_DS"] = FeDimensionSplit(plan).ToString(CultureInfo.InvariantCulture);
             macros["FE_QPASS"] = FeQueryPasses(plan).ToString(CultureInfo.InvariantCulture);
+            macros["FE_KVSHARE"] = FeSharedTiles(plan) ? "1" : "0";
         }
 
         foreach (var (name, value) in encoder ? DiagnosticSwitches.AttentionExtraMacros : new Dictionary<string, string>())
@@ -716,8 +717,8 @@ public sealed partial class GraphLowerer
     /// Whether causal prefill attention against a single sequence's KV cache runs <c>fe</c> in its causal form (FE_CAUSAL: 64
     /// queries per workgroup, query fragments and output accumulators in registers, K/V tiles fetched one tile ahead, blocks
     /// only read the keys their last query sees) instead of <c>fa</c> (32 queries, scores and outputs staged through shared
-    /// memory, five workgroup barriers per key tile): plain causal attention over f32 or f16 K/V with padded head sizes up to
-    /// 128, unless <c>SHARPLIGHT_ATTN_FE_CAUSAL=0</c> (its sums round differently from <c>fa</c>'s). RTX PRO 4500, pp2048 in
+    /// memory, five workgroup barriers per key tile): plain causal attention over f32 or f16 K/V (with the register softmax also q8_0,
+    /// see <see cref="FlashTileFits"/>) with padded head sizes up to 128, unless <c>SHARPLIGHT_ATTN_FE_CAUSAL=0</c> (its sums round differently from <c>fa</c>'s). RTX PRO 4500, pp2048 in
     /// 512-token chunks: Qwen3-0.6B Q8_0 +38 %, Qwen3-8B +7.5 %, Llama-3.2-1B +7 %, Mistral-7B +6 %. Multi-sequence steps run
     /// it per run (also in mixed steps), with the tiles of the single-sequence form, so a prompt's rows sum alike in the session
     /// and the batch decoder (speculative decoding reproduces plain decoding). Sliding windows run it too (its key loop starts at
@@ -767,23 +768,32 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Passes in which <c>fe</c> with the register softmax stages its block's queries (<c>FE_QPASS</c>): 1 when the staged rows fit beside
     /// nothing else in the K / V buffer (the larger of the two is allocated), else 2 (head size 512 with 64-query blocks: 33 KiB per pass,
-    /// the size of a 16-key K / V tile).
+    /// the size of a 16-key K / V tile pair or of one 32-key tile).
     /// </summary>
     private int FeQueryPasses(AttentionPlan plan)
     {
         long paddedD = (plan.D + 15) / 16 * 16;
         long paddedDV = (plan.DV + 15) / 16 * 16;
         long keys = FeRegisterKeys(plan);
-        long kv = keys * (paddedD + 8) + keys * (paddedDV + 8);
+        long kv = FeSharedTiles(plan) ? keys * (Math.Max(paddedD, paddedDV) + 8) : keys * (paddedD + 8) + keys * (paddedDV + 8);
         int rows = FeBlockRows(plan);
         return rows * (paddedD + 8) > kv && rows % 32 == 0 ? 2 : 1;
     }
 
     /// <summary>
-    /// Keys per tile of <c>fe</c> with the register softmax (<c>FE_BC</c>): 64, 32 for head sizes above 128 and 16 above 256 (see
-    /// <see cref="FlashTileFits"/>).
+    /// Keys per tile of <c>fe</c> with the register softmax (<c>FE_BC</c>): 64, 32 for head sizes above 128 and above 256
+    /// <see cref="DiagnosticSwitches.AttentionSplitHeadKeys"/> (32: K and V take turns in one buffer, <see cref="FeSharedTiles"/>; 16: both
+    /// tiles at once; see <see cref="FlashTileFits"/>).
     /// </summary>
-    private static int FeRegisterKeys(AttentionPlan plan) => FeDimensionSplit(plan) > 1 ? 16 : WideFlashHead(plan) ? 32 : 64;
+    private static int FeRegisterKeys(AttentionPlan plan)
+        => FeDimensionSplit(plan) > 1 ? (DiagnosticSwitches.AttentionSplitHeadKeys >= 32 ? 32 : 16) : WideFlashHead(plan) ? 32 : 64;
+
+    /// <summary>
+    /// Whether the K and V tiles of <c>fe</c> take turns in one shared buffer that the score exchange of split head dimensions also reuses
+    /// (<c>FE_KVSHARE</c>): head sizes above 256 with 32-key tiles (Gemma 4's 512: 32.5 KiB per tile, two of them and the 16 KiB exchange
+    /// would not fit 48 KiB).
+    /// </summary>
+    private static bool FeSharedTiles(AttentionPlan plan) => FeDimensionSplit(plan) > 1 && FeRegisterKeys(plan) == 32;
 
     /// <summary>
     /// Subgroups sharing a row group of <c>fe</c> with the register softmax (<c>FE_DS</c>): 2 above padded head size 256 (Gemma 4's
@@ -796,7 +806,9 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// K/V types, head sizes and shared memory of <c>fe</c> (f32 or f16 K/V, padded head sizes up to 128; up to 512 with the register
-    /// softmax: 32-key tiles and 64-query blocks up to 256, above that 16-key tiles, 32-query blocks and split head dimensions).
+    /// softmax: 32-key tiles and 64-query blocks up to 256, above that 16-key tiles (32 with <see cref="FeSharedTiles"/>) and split head
+    /// dimensions). The register softmax also takes q8_0 caches (head sizes that are multiples of 32; each value d · q rounded once to
+    /// f16 in the tile, as the CUDA prefill kernel's FN_KVQ8), unless <c>SHARPLIGHT_ATTN_FE_Q8=0</c>.
     /// </summary>
     private bool FlashTileFits(AttentionPlan plan)
     {
@@ -805,14 +817,20 @@ public sealed partial class GraphLowerer
         long paddedDV = (plan.DV + 15) / 16 * 16;
         if (RegisterSoftmax(plan))
         {
-            // FE_BC-key K / V tiles (or the staged Q), and the score exchange of split heads.
+            // FE_BC-key K / V tiles (or the staged Q), and the score exchange of split heads (FE_KVSHARE: one tile at a time, the
+            // exchange in the same buffer). q8_0 rows are converted into the f16 tiles (whole 32-value blocks per row).
+            bool q8 = DiagnosticSwitches.AttentionFeQ8 && plan.K.Type == DataType.Q8_0 && plan.V.Type == DataType.Q8_0
+                      && plan.D % 32 == 0 && plan.DV % 32 == 0;
             long keys = FeRegisterKeys(plan);
             int split = FeDimensionSplit(plan);
             long exchangeBytes = split > 1 ? FeBlockRows(plan) / 16 * split * keys * 16 * 4 : 0;
-            long tileBytes = Math.Max(keys * (paddedD + 8) + keys * (paddedDV + 8), FeBlockRows(plan) / FeQueryPasses(plan) * (paddedD + 8)) * 2 + exchangeBytes;
+            long queryHalves = FeBlockRows(plan) / FeQueryPasses(plan) * (paddedD + 8);
+            long tileBytes = FeSharedTiles(plan)
+                ? Math.Max(Math.Max(keys * (Math.Max(paddedD, paddedDV) + 8), queryHalves) * 2, exchangeBytes)
+                : Math.Max(keys * (paddedD + 8) + keys * (paddedDV + 8), queryHalves) * 2 + exchangeBytes;
             long maxHead = DiagnosticSwitches.AttentionWideRegisterSoftmax ? 512 : 128;
             bool wholeHalves = split == 1 || (paddedD % 32 == 0 && paddedDV % 32 == 0);
-            return kv && paddedD <= maxHead && paddedDV <= maxHead && wholeHalves && tileBytes <= _opt.MaxSharedMemory;
+            return (kv || q8) && paddedD <= maxHead && paddedDV <= maxHead && wholeHalves && tileBytes <= _opt.MaxSharedMemory;
         }
 
         long parts = SplitFlash(plan) ? 2 : 1;
@@ -1197,6 +1215,7 @@ public sealed partial class GraphLowerer
                 flashMacros["FE_BC"] = FeRegisterKeys(plan).ToString(CultureInfo.InvariantCulture);
                 flashMacros["FE_DS"] = FeDimensionSplit(plan).ToString(CultureInfo.InvariantCulture);
                 flashMacros["FE_QPASS"] = FeQueryPasses(plan).ToString(CultureInfo.InvariantCulture);
+                flashMacros["FE_KVSHARE"] = FeSharedTiles(plan) ? "1" : "0";
             }
         }
 

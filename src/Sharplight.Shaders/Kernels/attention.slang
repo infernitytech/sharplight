@@ -1537,9 +1537,28 @@ using namespace linalg;
 #else
 #define FE_PARTS 1
 #endif
+// FE_KVSHARE (FE_REG with FE_DS = 2): the K and V tiles of a key tile take turns in one buffer, which the pair's score exchange also
+// reuses (instead of feX), so that 32-key tiles of head size 512 fit 48 KiB (K, V: 32.5 KiB each, the exchange 16 KiB). Per tile:
+// K stored, V fetched while Q·Kᵀ runs, the exchange, V stored over K, the next tile's K fetched while P·V runs (six workgroup
+// barriers per tile; the separate tiles take four per 16 keys). Measured slower than 16-key tiles on the RTX PRO 6000 (NVIDIA Vulkan:
+// both forms at 255 registers, this one spills more; docs/benchmarks.md section 146), so the lowering takes it only on request.
+#ifndef FE_KVSHARE
+#define FE_KVSHARE 0
+#endif
+#if FE_KVSHARE && (!FE_REG || FE_DS != 2)
+#error "FE_KVSHARE takes the register softmax with split head dimensions"
+#endif
+#if FE_KVSHARE
+#define FE_VO 0                                    // V over K
+#define FE_KVH (FE_KT > FE_VT ? FE_KT : FE_VT)
+#define FE_XH (2 * (FE_T / 32) * (FE_BC / 16) * 8 * 32)   // halves of the score exchange (f32)
+#define FE_KVX (FE_KVH > FE_XH ? FE_KVH : FE_XH)
+#define FE_BUF (FE_KVX > FE_QT ? FE_KVX : FE_QT)
+#else
 #define FE_VO (FE_PARTS * FE_KT)                   // first half of the V tile (after the K parts)
 #define FE_KVH (FE_PARTS * (FE_KT + FE_VT))
 #define FE_BUF (FE_KVH > FE_PARTS * FE_QT ? FE_KVH : FE_PARTS * FE_QT)
+#endif
 #define FE_KC (FE_DP / 8)                           // 8-value chunks per K row
 #define FE_VC (FE_DVP / 8)
 #define FE_KPT ((FE_BC * FE_KC + FE_T - 1) / FE_T)  // K chunks per thread and tile
@@ -1623,8 +1642,8 @@ float max_abs8(float v[8])
 }
 #endif
 
-// Loads of K and V rows j0 .. j0 + FE_BC into registers (rows >= jEnd and padding columns are zero).
-void fe_fetch(out Kv8 kb[FE_KPT], out Kv8 vb[FE_VPT], uint8_t* kc, uint8_t* vc, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid)
+// Loads of K (V) rows j0 .. j0 + FE_BC into registers (rows >= jEnd and padding columns are zero).
+void fe_fetch_k(out Kv8 kb[FE_KPT], uint8_t* kc, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid)
 {
     [ForceUnroll]
     for (uint k = 0; k < FE_KPT; k++)
@@ -1633,6 +1652,10 @@ void fe_fetch(out Kv8 kb[FE_KPT], out Kv8 vb[FE_VPT], uint8_t* kc, uint8_t* vc, 
         bool valid = i < FE_BC * FE_KC && j0 + r < jEnd && c < D;
         kb[k] = valid ? load_kv8(kc, K_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8();
     }
+}
+
+void fe_fetch_v(out Kv8 vb[FE_VPT], uint8_t* vc, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid)
+{
     [ForceUnroll]
     for (uint k = 0; k < FE_VPT; k++)
     {
@@ -1641,6 +1664,55 @@ void fe_fetch(out Kv8 kb[FE_KPT], out Kv8 vb[FE_VPT], uint8_t* kc, uint8_t* vc, 
         vb[k] = valid ? load_kv8(vc, V_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8();
     }
 }
+
+void fe_fetch(out Kv8 kb[FE_KPT], out Kv8 vb[FE_VPT], uint8_t* kc, uint8_t* vc, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid)
+{
+    fe_fetch_k(kb, kc, kvRow, j0, jEnd, hk, tid);
+    fe_fetch_v(vb, vc, kvRow, j0, jEnd, hk, tid);
+}
+
+#if !FA_SPLIT
+// fe_store's K (V) half (single f16 parts).
+void fe_store_k(Kv8 kb[FE_KPT], uint tid)
+{
+    [ForceUnroll]
+    for (uint k = 0; k < FE_KPT; k++)
+    {
+        uint i = tid + k * FE_T;
+        if (i < FE_BC * FE_KC)
+        {
+            uint o = i / FE_KC * FE_KS + (i % FE_KC) * 8;
+#if KV_FMT == FMT_F16
+            feBuf[o / 8] = kb[k].u;   // already packed halves
+#else
+            float v[8];
+            unpack_kv8(kb[k], v);
+            fe_put8(v, o, FE_KT + o);
+#endif
+        }
+    }
+}
+
+void fe_store_v(Kv8 vb[FE_VPT], uint tid)
+{
+    [ForceUnroll]
+    for (uint k = 0; k < FE_VPT; k++)
+    {
+        uint i = tid + k * FE_T;
+        if (i < FE_BC * FE_VC)
+        {
+            uint o = FE_VO + i / FE_VC * FE_VS + (i % FE_VC) * 8;
+#if KV_FMT == FMT_F16
+            feBuf[o / 8] = vb[k].u;
+#else
+            float v[8];
+            unpack_kv8(vb[k], v);
+            fe_put8(v, o, FE_VT + o);
+#endif
+        }
+    }
+}
+#endif
 
 // Fetched rows into feBuf as f16 parts: K hi at 0, K lo at FE_KT, V hi at FE_VO, V lo at FE_VO + FE_VT. FA_SPLIT: the maxima of
 // the key rows and the V tile first (feScales, zero on entry), then the scaled parts; the maxima are cleared after the caller's
@@ -1712,50 +1784,27 @@ void fe_store(Kv8 kb[FE_KPT], Kv8 vb[FE_VPT], uint tid)
         feScales[FE_VINV] = asuint(1.0 / vScale);
     }
 #else
-    [ForceUnroll]
-    for (uint k = 0; k < FE_KPT; k++)
-    {
-        uint i = tid + k * FE_T;
-        if (i < FE_BC * FE_KC)
-        {
-            uint o = i / FE_KC * FE_KS + (i % FE_KC) * 8;
-#if KV_FMT == FMT_F16 && !FA_SPLIT
-            feBuf[o / 8] = kb[k].u;   // already packed halves
-#else
-            float v[8];
-            unpack_kv8(kb[k], v);
-            fe_put8(v, o, FE_KT + o);
-#endif
-        }
-    }
-    [ForceUnroll]
-    for (uint k = 0; k < FE_VPT; k++)
-    {
-        uint i = tid + k * FE_T;
-        if (i < FE_BC * FE_VC)
-        {
-            uint o = FE_VO + i / FE_VC * FE_VS + (i % FE_VC) * 8;
-#if KV_FMT == FMT_F16 && !FA_SPLIT
-            feBuf[o / 8] = vb[k].u;
-#else
-            float v[8];
-            unpack_kv8(vb[k], v);
-            fe_put8(v, o, FE_VT + o);
-#endif
-        }
-    }
+    fe_store_k(kb, tid);
+    fe_store_v(vb, tid);
 #endif
 }
 
 #if FE_REG
-#if FE_DS > 1
+#if FE_DS > 1 && !FE_KVSHARE
 groupshared float feX[(FE_T / 32) * (FE_BC / 16) * 8 * 32];   // partial scores of each subgroup (FE_DS = 2)
+#define FE_XPUT(i, x) feX[i] = (x)
+#define FE_XGET(i) feX[i]
+#elif FE_DS > 1
+// FE_KVSHARE: the exchange in feBuf, once every subgroup has read the K tile.
+#define FE_XPUT(i, x) feBuf[(i) / 4][(i) % 4] = asuint(x)
+#define FE_XGET(i) asfloat(feBuf[(i) / 4][(i) % 4])
 #endif
 // One key tile of FE_REG (see above): scores S = Q·Kᵀ of the subgroup's 16 rows against the staged FE_BC keys, the online
 // softmax on the accumulators (element e of a fragment: row g + 8 (e >> 2), key column 2c + (e & 1) + 8 ((e >> 1) & 1)), and
 // o = o · corr + P·V with P converted element by element into A operands of the same layout. `part`: the subgroup's share of the
 // head dimensions (FE_DS); every subgroup of the workgroup calls it once per tile (FE_DS = 2 synchronizes the workgroup).
-void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout float2 l2, uint j0, uint jStop, uint sg, uint part, uint lane
+// fe_reg_softmax: the scores and the online softmax (P as A operands, the row factors in corr); fe_reg_pv: o = o · corr + P·V.
+void fe_reg_softmax(FeA qa[FE_NDW], out FeA pa[FE_BC / 16], out float2 corr, inout float2 m2, inout float2 l2, uint j0, uint jStop, uint sg, uint part, uint lane
 #if FE_CAUSAL
     , uint nPast
 #endif
@@ -1782,10 +1831,13 @@ void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout flo
     }
 #if FE_DS > 1
     // The partner's partial scores added (mine + its in part 0, its + mine in part 1: the same sum in both subgroups).
+#if FE_KVSHARE
+    GroupMemoryBarrierWithGroupSync();   // every subgroup has read the K tile
+#endif
     [ForceUnroll]
     for (uint kh = 0; kh < FE_BC / 16; kh++)
     {
-        [ForceUnroll] for (uint e = 0; e < 8; e++) feX[((sg * (FE_BC / 16) + kh) * 8 + e) * 32 + lane] = sc[kh][e];
+        [ForceUnroll] for (uint e = 0; e < 8; e++) FE_XPUT(((sg * (FE_BC / 16) + kh) * 8 + e) * 32 + lane, sc[kh][e]);
     }
     GroupMemoryBarrierWithGroupSync();
     [ForceUnroll]
@@ -1794,7 +1846,7 @@ void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout flo
         [ForceUnroll]
         for (uint e = 0; e < 8; e++)
         {
-            float x = feX[(((sg ^ 1) * (FE_BC / 16) + kh) * 8 + e) * 32 + lane];
+            float x = FE_XGET((((sg ^ 1) * (FE_BC / 16) + kh) * 8 + e) * 32 + lane);
             sc[kh][e] = part == 0 ? sc[kh][e] + x : x + sc[kh][e];
         }
     }
@@ -1828,10 +1880,9 @@ void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout flo
     mx = max(mx, float2(WaveReadLaneAt(mx.x, lane ^ 1), WaveReadLaneAt(mx.y, lane ^ 1)));
     mx = max(mx, float2(WaveReadLaneAt(mx.x, lane ^ 2), WaveReadLaneAt(mx.y, lane ^ 2)));
     float2 mNew = max(m2, mx);
-    float2 corr = float2(exp(m2.x - mNew.x), exp(m2.y - mNew.y));
+    corr = float2(exp(m2.x - mNew.x), exp(m2.y - mNew.y));
     m2 = mNew;
     float2 ps = float2(0, 0);
-    FeA pa[FE_BC / 16];
     [ForceUnroll]
     for (uint kh = 0; kh < FE_BC / 16; kh++)
     {
@@ -1847,6 +1898,10 @@ void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout flo
     ps += float2(WaveReadLaneAt(ps.x, lane ^ 1), WaveReadLaneAt(ps.y, lane ^ 1));
     ps += float2(WaveReadLaneAt(ps.x, lane ^ 2), WaveReadLaneAt(ps.y, lane ^ 2));
     l2 = l2 * corr + ps;
+}
+
+void fe_reg_pv(FeA pa[FE_BC / 16], float2 corr, inout FeC o[FE_NOW], uint part)
+{
     // The tile's P·V products accumulate from zero on the tensor cores and are added to the rescaled f32 output with an IEEE
     // add, so the tensor cores' truncating accumulation only rounds sums over one key tile.
     [ForceUnroll]
@@ -1981,7 +2036,11 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         }
         if (pass == 0)
         {
+#if FE_KVSHARE
+            fe_fetch_k(kb, p.kc, kvRow, jStart, jStop, hk, tid);
+#else
             fe_fetch(kb, vb, p.kc, p.vc, kvRow, jStart, jStop, hk, tid);
+#endif
         }
         GroupMemoryBarrierWithGroupSync();
         if (rg * 16 / FE_QR == pass)
@@ -2051,7 +2110,12 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #ifndef FE_EXP
 #define FE_EXP 0
 #endif
-#if FE_EXP != 1
+#if FE_KVSHARE
+        GroupMemoryBarrierWithGroupSync();   // the previous V tile (or the staged Q) is no longer read
+        fe_store_k(kb, tid);
+        GroupMemoryBarrierWithGroupSync();
+        fe_fetch_v(vb, p.vc, kvRow, j0, jStop, hk, tid);   // in flight during Q·Kᵀ
+#elif FE_EXP != 1
         GroupMemoryBarrierWithGroupSync();   // the previous tile (or the staged Q) is no longer read
         fe_store(kb, vb, tid);
         GroupMemoryBarrierWithGroupSync();
@@ -2067,7 +2131,9 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 
 #if FE_REG
-        fe_reg_tile(qa, o, m2, l2, j0, jStop, sg, part, lane
+        FeA pa[FE_BC / 16];
+        float2 corr;
+        fe_reg_softmax(qa, pa, corr, m2, l2, j0, jStop, sg, part, lane
 #if FE_CAUSAL
             , nPast
 #endif
@@ -2078,6 +2144,16 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             , maskRow0, maskRow1
 #endif
             , tq0, qT);
+#if FE_KVSHARE
+        GroupMemoryBarrierWithGroupSync();   // the exchange is read
+        fe_store_v(vb, tid);
+        GroupMemoryBarrierWithGroupSync();
+        if (j0 + FE_BC < jStop)
+        {
+            fe_fetch_k(kb, p.kc, kvRow, j0 + FE_BC, jStop, hk, tid);   // in flight during P·V
+        }
+#endif
+        fe_reg_pv(pa, corr, o, part);
     }
 #else
         // S (16 rows x FE_BC keys) of this subgroup.
