@@ -4404,7 +4404,7 @@ mixture parameters after a fixed fed path, every target fed its Student-t locati
 computed with `context_length` = history − horizon, so the whole history is the validation window without gluonts padding, the chosen size and that
 size's distribution on the whole history; the case whose history equals its horizon is skipped). Results: Moirai-MoE small every scaler and mixture
 parameter within 4e-6 on the CPU and the GPU (`MoiraiMoe_multivariate_step_distributions_match_the_reference`), base within 9.3e-6 (CPU), the sampled
-quantiles pass the probability-space check of the univariate MoE (`MoiraiMoe_multivariate_sampled_quantiles_match_the_reference_statistically`);
+quantiles pass the probability-space check of the univariate MoE (8000 seeded paths against 4000 torch paths, all reference quantiles of the seven cases inside the l ± 0.04 bracket; `MoiraiMoe_multivariate_sampled_quantiles_match_the_reference_statistically`);
 Moirai 1.1 small validation losses within 1.2e-6, the same patch size in all six cases (8, 64 and 128 chosen), then that size's parameters as in 29.1
 (`Moirai1_multivariate_auto_patch_size_matches_the_reference`, CPU and GPU).
 
