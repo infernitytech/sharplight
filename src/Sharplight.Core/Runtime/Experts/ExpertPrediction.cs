@@ -28,7 +28,7 @@ internal static class ExpertPrediction
 
     /// <summary>
     /// The predicted experts of a row that are read ahead, of its top-k: the best <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c>, by default 5/8 of k
-    /// (5 of 8). The replay (docs/benchmarks.md section 143) puts the trade there: the best 5 of 8 predicted experts are right ~90 % of the time,
+    /// (5 of 8). The replay (docs/benchmarks.md section 145) puts the trade there: the best 5 of 8 predicted experts are right ~90 % of the time,
     /// all 8 save a few more waits for ~20 % more bytes read.
     /// </summary>
     public static int Ranks(int k) => int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_RANKS"), out int r) && r > 0

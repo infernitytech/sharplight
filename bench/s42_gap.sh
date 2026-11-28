@@ -6,7 +6,8 @@
 #   vLLM:       bench/vllm_single.py --points pp,tg --reps 5 (pp N; tg at depth 16 and DEPTH, median of 5 128-token runs).
 #   llama.cpp:  llama-bench -p LENS -n 128 -r 5 (median of samples_ns; tg128 after an empty context).
 # usage: s42_gap.sh <out dir> <name> <sharplight|vllm|llama> <model path> [engine args...]
-# env: LENS (prompt lengths, default "512 2048 8192"), VLLM_VENV, LLAMA_BENCH, SL_ARGS (extra Sharplight CLI arguments),
+# env: LENS (prompt lengths, default "512 2048 8192"), VLLM_VENV, LLAMA_BENCH, SL_ARGS (extra Sharplight CLI arguments; the CLI runs
+#      the first GPU provider, Vulkan, so pass SL_ARGS="--provider cuda" for CUDA numbers),
 #      VLLM_ARGS (extra vllm_single.py arguments, e.g. "--gpu-util 0.92 --max-len 8704"), LLAMA_ARGS (e.g. "-ngl 99 -fa 1").
 HERE="$(cd "$(dirname "$0")" && pwd)"; OUT=${1:?out dir}; NAME=${2:?name}; ENG=${3:?engine}; MODEL=${4:?model}; mkdir -p "$OUT"
 LENS=${LENS:-"512 2048 8192"}

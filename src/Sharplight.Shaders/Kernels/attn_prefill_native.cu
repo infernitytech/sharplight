@@ -29,7 +29,9 @@
 // keys up to n_past + t + look[t] (look: [T] i32, see attention.slang's LOOKAHEAD), its window counting back from n_past + t; with LOOK_BLOCK
 // also the earlier rows of its block beyond the window (fn_look_back); a block's keys end at its last row's limit (the limits never decrease within a run).
 //
-// FN_KVF8 (head sizes up to 256): f8e4m3_b32 caches (32-value blocks of an f32 scale and 32 E4M3 codes, 36 bytes). The stages hold the
+// FN_KVF8: f8e4m3_b32 caches (32-value blocks of an f32 scale and 32 E4M3 codes, 36 bytes); FN_KVQ8: q8_0 caches (an f16 scale and 32
+// int8 quants, 34 bytes; each value d * q rounded once to f16, as attn_decode_native.cu's ND_KVQ8). Both (FN_RAW) at every head size,
+// with FN_DS = 2 the score exchange behind the converted tile. The stages hold the
 // tiles' raw rows (FN_RB / FN_VB bytes, cp.async in 16-byte pieces where rows are 16-byte multiples, else 8); after a tile's copy
 // completes the block converts it into one f16 tile (the layout of an f16 stage; d * e4m3 rounded once, as attention.slang's kv8_to_half),
 // and a second barrier publishes it before the products. The next iteration's first barrier keeps the conversion from overwriting a
@@ -106,14 +108,19 @@
 #define FN_VCH (DV / 8)
 #define FN_KT (FN_BC * D)           // halves of a K tile
 #define FN_VT (FN_BC * DV)
-#define FN_STAGE (FN_KT + FN_VT)    // halves of one stage (FN_KVF8: of the converted tile)
+#define FN_STAGE (FN_KT + FN_VT)    // halves of one stage (FN_RAW: of the converted tile)
 #ifndef FN_KVF8
 #define FN_KVF8 0
 #endif
-#if FN_KVF8
-#define FN_RB (D / 32 * 36)         // bytes of a raw key row
-#define FN_VB (DV / 32 * 36)        // bytes of a raw value row (the first DV values of a cache row of VRS)
-#define FN_VRB (VRS / 32 * 36)      // bytes between value rows in the cache
+#ifndef FN_KVQ8
+#define FN_KVQ8 0
+#endif
+#define FN_RAW (FN_KVF8 || FN_KVQ8)   // the stages hold raw block-quantized rows, converted into one f16 tile per key tile
+#if FN_RAW
+#define FN_QBB (FN_KVQ8 ? 34 : 36)  // bytes of a 32-value block: f16 scale + 32 int8 (q8_0), or f32 scale + 32 E4M3 (f8e4m3_b32)
+#define FN_RB (D / 32 * FN_QBB)     // bytes of a raw key row
+#define FN_VB (DV / 32 * FN_QBB)    // bytes of a raw value row (the first DV values of a cache row of VRS)
+#define FN_VRB (VRS / 32 * FN_QBB)  // bytes between value rows in the cache
 #define FN_CP ((FN_RB % 16 == 0 && FN_VB % 16 == 0 && FN_VRB % 16 == 0) ? 16 : 8)   // bytes per cp.async
 #define FN_RSTAGE (FN_BC * (FN_RB + FN_VB))   // bytes of one raw stage
 #define FN_TILE0 ((FN_STAGES * FN_RSTAGE + 127) / 128 * 128)   // byte offset of the converted tile
@@ -123,14 +130,19 @@
 #define FN_ND (D / FN_DS / 16)      // K steps of a warp's S = Q · Kᵀ
 #define FN_NO (DV / FN_DS / 8)      // output fragments of a warp's rows
 #define FN_XCH (FN_WARPS * FN_MR * FN_NB * 4 * 32)   // floats of the score exchange (FN_DS = 2)
+#if FN_RAW
+#define FN_XCH0 (FN_TILE0 + FN_STAGE * 2)   // byte offset of the score exchange: behind the converted tile
+#else
+#define FN_XCH0 (FN_STAGES * FN_STAGE * 2)  // behind the stages
+#endif
 #define FN_L2E 1.4426950408889634f
 #define FN_SCALE ((float)(SCALE))   // the macros are double literals
 #define FN_SOFTCAP ((float)(SOFTCAP))
 #define FN_NEG (-1.0e30f)
 
 #if (D % (64 * FN_DS)) != 0 || (DV % (64 * FN_DS)) != 0 || D > 512 || DV > 512 || (HQ % HKV) != 0 || (FN_BC != 16 && FN_BC != 32 && FN_BC != 64) \
-    || (FN_WARPS % FN_DS) != 0 || (FN_HG && (FN_DS != 1 || ((HQ / HKV) % FN_WARPS) != 0)) || (FN_KVF8 && FN_DS != 1) \
-    || (FN_TAIL && (MULTI_SEQ || FN_HG || FN_DS != 1))
+    || (FN_WARPS % FN_DS) != 0 || (FN_HG && (FN_DS != 1 || ((HQ / HKV) % FN_WARPS) != 0)) || (FN_KVF8 && FN_KVQ8) \
+    || (FN_TAIL && (MULTI_SEQ || FN_HG || FN_DS != 1 || FN_RAW))
 #error "attn_prefill_native: unsupported head sizes"
 #endif
 
@@ -236,7 +248,7 @@ __device__ __forceinline__ fn_u64 fn_kv_row(const FnParams& p, fn_u64 base, fn_u
 #endif
 }
 
-#if FN_KVF8
+#if FN_RAW
 __device__ __forceinline__ void fn_copy8(fn_u32 dst, const void* src, fn_u32 srcBytes)
 {
     asm volatile("cp.async.ca.shared.global [%0], [%1], 8, %2;\n" :: "r"(dst), "l"(src), "r"(srcBytes));
@@ -292,18 +304,33 @@ __device__ __forceinline__ fn_u32 fn_f8x2(fn_u32 x, float d256)
 }
 
 // Converts the raw rows of a stage (rows of `width` values, `rowBytes` apart) into the f16 tile at `tile` (16-byte chunks with the
-// stages' swizzle): one 8-value chunk per thread and pass.
+// stages' swizzle): one 8-value chunk per thread and pass. q8_0 blocks (34 bytes) are only 2-byte aligned, so their quants are read as
+// 16-bit words; each value is d * q rounded once to f16, as attn_decode_native.cu's ND_KVQ8 and fa_mqa stage it.
 __device__ __forceinline__ void fn_convert(const unsigned char* raw, unsigned short* tile, fn_u32 width, fn_u32 rowBytes, fn_u32 tid)
 {
     const fn_u32 chunks = width / 8;
     for (fn_u32 i = tid; i < FN_BC * chunks; i += FN_THREADS)
     {
         fn_u32 r = i / chunks, c = i % chunks;
-        const unsigned char* blk = raw + r * rowBytes + (c / 4) * 36;
+        const unsigned char* blk = raw + r * rowBytes + (c / 4) * FN_QBB;
+#if FN_KVQ8
+        float d;
+        asm("cvt.f32.f16 %0, %1;\n" : "=f"(d) : "h"(*(const unsigned short*)blk));
+        const unsigned short* qw = (const unsigned short*)(blk + 2 + (c % 4) * 8);
+        fn_u32 w[4];
+#pragma unroll
+        for (int k = 0; k < 4; k++)
+        {
+            const fn_u32 b = qw[k];
+            w[k] = fn_pack(d * (float)(signed char)(b & 0xFF), d * (float)(signed char)(b >> 8));
+        }
+        *(uint4*)(tile + r * width + ((c ^ (r & 7)) * 8)) = make_uint4(w[0], w[1], w[2], w[3]);
+#else
         const float d256 = *(const float*)blk * 256.0f;
         const fn_u32 q0 = *(const fn_u32*)(blk + 4 + (c % 4) * 8), q1 = *(const fn_u32*)(blk + 8 + (c % 4) * 8);
         *(uint4*)(tile + r * width + ((c ^ (r & 7)) * 8)) = make_uint4(fn_f8x2(q0, d256), fn_f8x2(q0 >> 16, d256), fn_f8x2(q1, d256),
                                                                        fn_f8x2(q1 >> 16, d256));
+#endif
     }
 }
 #else
@@ -784,7 +811,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             fn_load(p, sbase + ((stage + FN_STAGES - 1) % FN_STAGES) * FN_RSTAGE, kvBase, hk, ahead, jEnd, tid);
         }
         asm volatile("cp.async.commit_group;\n" ::);
-#if FN_KVF8
+#if FN_RAW
         // Tile j0's raw rows into the f16 tile (every warp takes part, also those that skip the tile).
         {
             const unsigned char* raw = smem + stage * FN_RSTAGE;
@@ -802,7 +829,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             continue;
         }
 
-#if FN_KVF8
+#if FN_RAW
         const fn_u32 kbase = sbase + FN_TILE0;
 #else
         const fn_u32 kbase = sbase + stage * FN_STAGE * 2;
@@ -841,7 +868,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #if FN_DS == 2
         // The pair's partial scores: this warp's into its slot of the tile's buffer, then the partner's added (a + b alike in both).
         {
-            float* xch = (float*)(smem + FN_STAGES * FN_STAGE * 2);
+            float* xch = (float*)(smem + FN_XCH0);
             float* mine = xch + warp * (FN_MR * FN_NB * 4 * 32);
             const float* other = xch + (warp ^ 1) * (FN_MR * FN_NB * 4 * 32);
 #pragma unroll
