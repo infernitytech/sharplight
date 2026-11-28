@@ -22,9 +22,13 @@ public class OmniVoiceTests
 
     private static JsonElement Info(string kind) => JsonDocument.Parse(File.ReadAllText(Path.Combine(TtsModels.OmniVoiceReference, kind + "_info.json"))).RootElement;
 
+    // The audio tokenizer is the one the importer finds: audio_tokenizer/ in the model folder, or the base model's in the Hugging Face cache (a fine-tune without one, #194).
     private static void RequireFiles(string kind)
-        => TtsModels.Require(Path.Combine(TtsModels.OmniVoice, "model.safetensors"), Path.Combine(TtsModels.OmniVoice, "audio_tokenizer", "model.safetensors"),
-            Path.Combine(TtsModels.OmniVoiceReference, kind + "_tokens.i32"));
+    {
+        TtsModels.Require(Path.Combine(TtsModels.OmniVoice, "model.safetensors"), Path.Combine(TtsModels.OmniVoiceReference, kind + "_tokens.i32"));
+        var companions = TtsModels.Services.GetRequiredService<ModelLoader>().Importers.FindCompanions(TtsModels.OmniVoice);
+        TtsModels.Require(Path.Combine(companions.GetValueOrDefault(Vision.AuxiliaryRoles.Vocoder, Path.Combine(TtsModels.OmniVoice, "audio_tokenizer")), "model.safetensors"));
+    }
 
     private static double RelativeRms(ReadOnlySpan<float> actual, ReadOnlySpan<float> expected)
     {
@@ -56,7 +60,8 @@ public class OmniVoiceTests
     {
         var info = Info(kind);
         string? instruct = info.TryGetProperty("instruct", out var i) && i.ValueKind == JsonValueKind.String ? OmniVoiceInstruct.Resolve(i.GetString(), false) : null;
-        return synthesizer.BuildPrompt(info.GetProperty("text").GetString()!, Reference(kind), info.GetProperty("language").GetString(), instruct, info.GetProperty("target_len").GetInt32());
+        return synthesizer.BuildPrompt(info.GetProperty("text").GetString()!, Reference(kind), OmniVoiceLanguages.Resolve(info.GetProperty("language").GetString()), instruct,
+            info.GetProperty("target_len").GetInt32());
     }
 
     [Theory]

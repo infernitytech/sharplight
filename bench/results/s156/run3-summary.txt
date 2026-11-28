@@ -1,0 +1,6 @@
+lat5000_fixed generated: 128 tok, 1.81 tok/s | experts on disk (threads x8, 5000 us latency) 5743 misses read 44.71 GB waited 17.47 s 
+lat5000_auto generated: 128 tok, 3.08 tok/s | experts on disk (threads x32, 5000 us latency) 3884 misses read 56.33 GB waited 11.48 s 
+lat5000_d32_r8 generated: 128 tok, 2.58 tok/s | experts on disk (threads x32, 5000 us latency) 3882 misses read 56.33 GB waited 12.25 s 
+lat2000_fixed generated: 128 tok, 3.47 tok/s | experts on disk (threads x8, 2000 us latency) 5745 misses read 44.71 GB waited 6.87 s 
+lat2000_auto generated: 128 tok, 4.13 tok/s | experts on disk (threads x16, 2000 us latency) 5734 misses read 44.70 GB waited 6.72 s 
+lat2000_d32_r8 generated: 128 tok, 4.12 tok/s | experts on disk (threads x32, 2000 us latency) 3884 misses read 56.33 GB waited 5.31 s 

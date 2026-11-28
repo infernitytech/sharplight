@@ -155,6 +155,42 @@ public sealed class KnownGpuProfileTests
         Assert.Equal(code.Entries.Count, code.FallbackHits);
     }
 
+    /// <summary>
+    /// The architecture's cubins compiled for the known profile without the device (#250) serve every kernel of the live device's load:
+    /// nothing is linked from PTX. Also reports the kernel load time against the driver's PTX JIT.
+    /// </summary>
+    [Fact]
+    public async Task ArchitectureCubinsForTheKnownProfileServeTheLiveDevice()
+    {
+        Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
+        var (provider, info, id) = LiveKnownGpu();
+        var noStore = new DeviceOptions { UseCompilationCache = false };
+        var sets = await provider.CompileWithDeviceCodeAsync(new PortableCompilationRequest(provider.CreateKnownProfile(id, LiveTarget(info)), CudaCodeTests.Workload)
+        {
+            DeviceOptions = noStore,
+        }, TestContext.Current.CancellationToken);
+        Assert.NotEmpty(sets.DeviceCode.Entries);
+
+        long ptxTicks;
+        using (var jit = (CudaDevice)provider.OpenDevice(info, noStore))
+        {
+            CudaCodeTests.Workload(jit, new CompilationArtifacts(new MemoryStore([sets.Portable.ToArtifactSet()])), TestContext.Current.CancellationToken);
+            Assert.True(jit.CubinsLinked > 0);
+            ptxTicks = jit.KernelLoadTicks;
+        }
+
+        using var device = (CudaDevice)provider.OpenDevice(info, noStore);
+        CudaCodeTests.Workload(device, new CompilationArtifacts(new MemoryStore([sets.Portable.ToArtifactSet(), sets.DeviceCode.ToArtifactSet()])),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, device.CubinsLinked);
+        Assert.Equal(0, device.ArchCubinsRejected);
+        Assert.Equal(sets.DeviceCode.Entries.Count, device.ArchCubinsLoaded);
+        TestContext.Current.SendDiagnosticMessage(
+            $"{info.Name}: {device.ArchCubinsLoaded} kernels, load {System.Diagnostics.Stopwatch.GetElapsedTime(0, ptxTicks).TotalMilliseconds:F0} ms from PTX (driver JIT), " +
+            $"{System.Diagnostics.Stopwatch.GetElapsedTime(0, device.KernelLoadTicks).TotalMilliseconds:F0} ms from {CudaCodeGenerator.ArchOf(device.Properties.ComputeCapability)} cubins");
+    }
+
     private static (CudaProvider Provider, DeviceInfo Info, string Id) LiveKnownGpu()
     {
         var provider = new CudaProvider();

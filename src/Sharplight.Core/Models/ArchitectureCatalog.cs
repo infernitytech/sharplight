@@ -114,6 +114,11 @@ public sealed class ArchitectureCatalog
 
         if (!TryFindAdapter(sources.Primary, out var adapter))
         {
+            if (_composites.Select(c => c.DescribeMissingSources(sources)).FirstOrDefault(m => m is not null) is { } missing)
+            {
+                throw new NotSupportedException(missing);
+            }
+
             throw NoAdapter(sources.Primary);
         }
 

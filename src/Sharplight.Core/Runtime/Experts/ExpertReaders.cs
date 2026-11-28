@@ -3,7 +3,8 @@ namespace Sharplight.Runtime.Experts;
 /// <summary>
 /// The expert readers of this platform: on Linux io_uring where the kernel allows it (detected at run time: old kernels and seccomp profiles
 /// of containers refuse it), else positional reads on a few threads; elsewhere the threads. <c>SHARPLIGHT_EXPERT_READER</c> (<c>io_uring</c>,
-/// <c>threads</c>) picks one, <c>SHARPLIGHT_EXPERT_READ_DEPTH</c> sets the reads in flight (default 32 for io_uring, 8 threads).
+/// <c>threads</c>) picks one, <c>SHARPLIGHT_EXPERT_READ_DEPTH</c> sets the reads in flight (default 32 for io_uring, 8 threads; without it the
+/// store widens the thread reader up to 64 where its probe finds a latency per read: <see cref="ExpertReadTuning"/>).
 /// <see cref="ReadLimitVariable"/> and <see cref="ReadLatencyVariable"/> (diagnostics) limit the thread reader's bandwidth and add a latency
 /// per read to emulate a slower drive (either implies the threads).
 /// </summary>

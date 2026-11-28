@@ -111,6 +111,8 @@
                                 Command="{Binding Library.InspectCommand}" CommandParameter="{Binding}" />
                       <MenuItem Header="Precompile for this machine" IsEnabled="{Binding CanPrecompile}"
                                 Command="{Binding Library.PrecompileCommand}" CommandParameter="{Binding}" />
+                      <MenuItem Header="Precompile for other devices…" IsEnabled="{Binding CanPrecompile}"
+                                Command="{Binding Library.OpenPrecompileTargetsCommand}" CommandParameter="{Binding}" />
                       <MenuItem Header="Export .slm…" IsEnabled="{Binding IsPackage}"
                                 Command="{Binding Library.ExportCommand}" CommandParameter="{Binding}" />
                       <MenuItem Header="Export .slm without precompiled…" IsEnabled="{Binding IsPackage}"
@@ -224,6 +226,9 @@
                           <DockPanel>
                             <Button DockPanel.Dock="Right" Classes="small" Content="Cancel" IsVisible="{Binding IsPrecompiling}" Margin="8,0,0,0"
                                     Command="{Binding $parent[ItemsControl].((mvm:LibraryViewModel)DataContext).CancelPrecompileCommand}" CommandParameter="{Binding}" />
+                            <Button DockPanel.Dock="Right" Classes="small" Content="Show artifacts" IsVisible="{Binding !IsPrecompiling}" Margin="8,0,0,0"
+                                    ToolTip.Tip="Open the package inspector's Artifacts tab: what every stored set was built for"
+                                    Command="{Binding $parent[ItemsControl].((mvm:LibraryViewModel)DataContext).ShowArtifactsCommand}" CommandParameter="{Binding}" />
                             <TextBlock Classes="caption" Text="{Binding PrecompileStatus}" TextWrapping="Wrap" VerticalAlignment="Center" />
                           </DockPanel>
                           <ItemsControl ItemsSource="{Binding PrecompileRows}">
@@ -257,6 +262,7 @@
       <Panel>
         <views:LoadOptionsView DataContext="{Binding LoadPanel}" IsVisible="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <views:ConvertView DataContext="{Binding ConvertPanel}" IsVisible="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <views:PrecompileTargetsView DataContext="{Binding PrecompileTargetsPanel}" IsVisible="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}" />
       </Panel>
     </Border>
   </Grid>

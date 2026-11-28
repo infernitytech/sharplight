@@ -13,7 +13,7 @@ namespace Sharplight.Runtime.Experts;
 internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
 {
     private readonly BlockingCollection<(ExpertRead Read, ExpertReadBatch Batch)> _queue = new();
-    private readonly Thread[] _threads;
+    private readonly List<Thread> _threads = [];
     private readonly double _ticksPerByte;
     private readonly long _latencyTicks;
     private readonly object _limitLock = new();
@@ -27,16 +27,45 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
     {
         _latencyTicks = (long)(Math.Max(0, latencySeconds) * Stopwatch.Frequency);
         _ticksPerByte = bytesPerSecond > 0 ? Stopwatch.Frequency / bytesPerSecond : 0;
-        _threads = new Thread[Math.Max(1, threads)];
-        for (int i = 0; i < _threads.Length; i++)
+        TryWiden(Math.Max(1, threads));
+    }
+
+    /// <inheritdoc/>
+    public int Depth
+    {
+        get
         {
-            _threads[i] = new Thread(Work) { IsBackground = true, Name = $"Sharplight expert reader {i}" };
-            _threads[i].Start();
+            lock (_threads)
+            {
+                return _threads.Count;
+            }
         }
     }
 
     /// <inheritdoc/>
-    public string Name => $"threads x{_threads.Length}"
+    /// <remarks>Starts threads up to <paramref name="depth"/>; the reader never gets narrower.</remarks>
+    public bool TryWiden(int depth)
+    {
+        lock (_threads)
+        {
+            if (_queue.IsAddingCompleted)
+            {
+                return false;
+            }
+
+            while (_threads.Count < depth)
+            {
+                var thread = new Thread(Work) { IsBackground = true, Name = $"Sharplight expert reader {_threads.Count}" };
+                thread.Start();
+                _threads.Add(thread);
+            }
+
+            return true;
+        }
+    }
+
+    /// <inheritdoc/>
+    public string Name => $"threads x{Depth}"
         + (_ticksPerByte > 0 ? $", limited to {Stopwatch.Frequency / _ticksPerByte / 1e6:0} MB/s" : "")
         + (_latencyTicks > 0 ? $", {_latencyTicks * 1e6 / Stopwatch.Frequency:0} us latency" : "");
 
@@ -96,12 +125,23 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
             }
         }
 
+        // Sleep to the due time (a real read blocks its thread): spinning the last milliseconds of every read on 32-64 threads took the
+        // cores the compute needs, and yielding on a loaded host gave the time slice away for milliseconds (docs/benchmarks.md section 156).
+        // Thread.Sleep has whole milliseconds; Linux sleeps to the microsecond.
         while (Stopwatch.GetTimestamp() is var now && now < due)
         {
-            double ms = (due - now) * 1000.0 / Stopwatch.Frequency;
-            if (ms >= 1.5)
+            long ticks = due - now;
+            if (OperatingSystem.IsLinux() && Environment.Is64BitProcess)
             {
-                Thread.Sleep((int)(ms - 0.5));
+                long ns = (long)(ticks * (1e9 / Stopwatch.Frequency));
+                long* request = stackalloc long[2];
+                request[0] = ns / 1_000_000_000;
+                request[1] = ns % 1_000_000_000;
+                LinuxFileNative.NanoSleep(request, 0);
+            }
+            else if (ticks * 1000 >= Stopwatch.Frequency)
+            {
+                Thread.Sleep((int)(ticks * 1000 / Stopwatch.Frequency));
             }
             else
             {
@@ -138,8 +178,14 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
     /// <inheritdoc/>
     public void Dispose()
     {
-        _queue.CompleteAdding();
-        foreach (var thread in _threads)
+        Thread[] threads;
+        lock (_threads)
+        {
+            _queue.CompleteAdding();
+            threads = [.. _threads];
+        }
+
+        foreach (var thread in threads)
         {
             thread.Join();
         }

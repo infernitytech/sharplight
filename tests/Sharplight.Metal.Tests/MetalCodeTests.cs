@@ -54,6 +54,29 @@ public sealed class MetalCodeTests
         Assert.Equal(simdgroupMatrix, sources.Any(source => source.Contains("simdgroup_multiply_accumulate", StringComparison.Ordinal)));
     }
 
+    [Theory]
+    [InlineData(MatrixPrecision.Strict)]
+    [InlineData(MatrixPrecision.Fast)]
+    public async Task StrictConvolutionTakesTheSplitHalfFormOnSimdgroupMatrices(MatrixPrecision precision)
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
+        {
+            using var model = CompiledModel.Compile(BuildConvolution(DataType.F32), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For, MatrixPrecision = precision },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        // conv_cm's split f16 form (CONV_FRAG8, PARTS 4): products on 8x8 simdgroup matrices, accumulated in SIMT code.
+        var conv = Assert.Single(sources, source => source.Contains("conv_cm", StringComparison.Ordinal));
+        Assert.Contains("simdgroup_multiply_accumulate", conv);
+        Assert.Contains("simdgroup_barrier", conv);
+    }
+
     [Fact]
     public void ProviderIsUnavailableOffMacOS()
     {
@@ -76,6 +99,21 @@ public sealed class MetalCodeTests
         Assert.Contains(DeviceFeatures.SubgroupOps, info.Features);
         using var device = provider.OpenDevice(info);
         Assert.True(device.GetMemoryInfo().Total > 0);
+    }
+
+    [Fact]
+    public void DeviceKeepsItsBuffersInAResidencySetOnMacOS15()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOSVersionAtLeast(15), "Needs macOS 15 (MTLResidencySet).");
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("SHARPLIGHT_MTL_RESIDENCY_SET") == "0", "Residency sets are off.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        using var device = (MetalDevice)provider.OpenDevice(provider.GetDevices()[0]);
+        Assert.NotNull(device.Residency);
+        // Buffers are added on allocation, committed before the next execution and removed before they are released.
+        var buffer = device.Allocate(1 << 20, "residency test");
+        device.Residency.CommitPending();
+        device.Free(buffer);
     }
 
     [Fact]
@@ -182,13 +220,16 @@ public sealed class MetalCodeTests
         }
     }
 
-    /// <summary>A 3x3 convolution of 64 to 128 channels on a 32 x 32 map, compiled with reduced precision (the implicit GEMM <c>conv_cm</c>).</summary>
-    private static ComputeGraph BuildConvolution()
+    /// <summary>
+    /// A 3x3 convolution of 64 to 128 channels on a 32 x 32 map (the implicit GEMM <c>conv_cm</c>: f16 weights with reduced precision,
+    /// f32 weights in the split f16 form).
+    /// </summary>
+    private static ComputeGraph BuildConvolution(DataType? weightType = null)
     {
         var tg = new TG("metal-conv");
         var x = tg.InF("x", Dim.Of(1), 64, 32, 32);
         var attributes = Attributes.From(("strides", new long[] { 1, 1 }), ("pads", new long[] { 1, 1, 1, 1 }), ("dilations", new long[] { 1, 1 }), ("groups", 1L));
-        tg.B.Output("y", tg.B.Emit1("Conv", [x, tg.RandW("w", DataType.F16, 0.1f, 128, 64, 3, 3)], attributes));
+        tg.B.Output("y", tg.B.Emit1("Conv", [x, tg.RandW("w", weightType ?? DataType.F16, 0.1f, 128, 64, 3, 3)], attributes));
         return tg.B.Build();
     }
 

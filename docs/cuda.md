@@ -70,8 +70,11 @@ graph segment ──GraphLowerer──▶ KernelProgram (launches, buffers, args
   (`ICompiledSegment.CopyStateRows`: recurrent-state snapshots for prefix caching, copy-on-write of a forked slot's KV block) are
   `cuMemcpyDtoDAsync` on the segment's stream, waited for, so hybrid prefix caching and `n` > 1 forks work as on Vulkan.
 - **Module loading.** `CudaDevice` loads each kernel once: its cubin from the model-level cache (`cubin/<kernel hash>`) or the per-user
-  artifact store when present, otherwise it links the PTX into a cubin with the driver's JIT (`cuLinkCreate` / `cuLinkAddData` /
-  `cuLinkComplete`), records it in the cache (so the next load skips the JIT) and loads it with `cuModuleLoadData`.
+  artifact store when present, else the architecture's cubin NVRTC compiled without a device (`cubin-arch/<kernel hash>`, see
+  [two-stage precompilation](#two-stage-precompilation)), otherwise it links the PTX into a cubin with the driver's JIT (`cuLinkCreate` /
+  `cuLinkAddData` / `cuLinkComplete`), records it in the cache (so the next load skips the JIT) and loads it with `cuModuleLoadData`. An
+  architecture cubin the driver rejects (built by a newer CUDA major version than the driver's) is replaced by the linked PTX
+  (`CudaDevice.ArchCubinsRejected`, `SHARPLIGHT_CUDA_TRACE=1` names the kernel).
 - **Device features** use the neutral names: `fp16`, `subgroup_ops`, `int_dot` (`dp4a`) and `subgroup_size_control` (the warp size
   is fixed at 32) on every listed GPU; from compute capability 8.0 the tensor-core features `matrix_f16`, `matrix_bf16`, `matrix_int8`,
   `matrix_mma_layout`, the `bf16` type, `native_gemm_f16` and `native_gemm_kquant`; from 8.9 (Ada, Hopper, Blackwell) `matrix_fp8`, `fp8` and
@@ -144,6 +147,7 @@ The provider implements the contract of [model-format.md](model-format.md#two-st
 | --- | --- | --- | --- |
 | portable (`CompilePortableAsync`, profile) | Slang → CUDA C++ → NVRTC → PTX for `compute_XY` | code tier, `provider=cuda kind=ptx target=ptx_XY`, entries `kernel/<hash>` | NVRTC, no GPU |
 | device (`CompileDeviceSpecificAsync`, opened device) | PTX → cubin with the driver's JIT | binary tier, `kind=cubin`, matched on GPU name, CUDA driver version and kernel ABI, entries `cubin/<hash>` | the driver |
+| device without the device (`IOfflineDeviceCodeCompiler.CompileWithDeviceCodeAsync`, profile) | CUDA C++ → NVRTC → PTX and SASS for `sm_XY` in one pass | code tier as above, plus binary tier `kind=cubin-arch target=sm_XY`, matched on the compute capability and kernel ABI (`compiler=nvrtc-<version>` recorded), entries `cubin-arch/<hash>` | NVRTC, no GPU |
 
 `PortableCodeFormat` is `ptx`; a device profile's `CodeTarget` is `ptx_<major><minor>` (`ptx_120` for compute capability 12.0), so one
 portable set serves every GPU of that compute capability and, through the driver's PTX JIT, newer ones. A model precompiled with both
@@ -161,6 +165,23 @@ PTX ISA 9.0; older is rejected), `OptionalFeatures` = `library_gemm` when cuBLAS
 `sharplight-convert precompile model.slm --profile cuda:rtx-4090` (or a file from `profile --known cuda:<model> --driver ...`). Add a
 model to the table by its `cuDeviceGetName` name and SM count (`profile --device cuda:N` prints both); `KnownGpuProfileTests` checks
 the table entry of a live GPU against its exported profile and that the offline PTX serves its whole load.
+
+**Binary tier without the device (#250).** A profile also gets machine code: `precompile --profile cuda:<model>` (tier `all`, the
+default, or `--tier binary`) runs the workload once on a `CudaProfileDevice` whose `NvrtcTranslator` compiles every kernel to PTX and,
+from the same source, to a cubin for the real architecture (`-arch=sm_XY`, `NvrtcTranslator.ArchCubins`; the family-specific
+`sm_XYf` for `SL_FAMILY_ARCH` kernels; a kernel that already carries its NVRTC cubin, `SL_NVRTC_SASS`, reuses it). The returned PTX
+is unchanged, so the kernel keys are the same as the portable stage's. Stored PTX is reused only where its `cubin-arch/<hash>` is
+stored too (`ArchCubinCache`): the others are translated again, since a cubin can only be built from the source. The set is matched
+on `target=sm_XY` and `abi`, not on the GPU model or driver: a cubin runs on every GPU of that compute capability and, by CUDA's
+minor version compatibility, under every driver of the NVRTC's CUDA major version or later; NVRTC 13.0 cubins therefore cover every
+driver the provider supports (13.0+). The NVRTC version is recorded (`compiler=nvrtc-13.0`) but not matched, so the loading machine
+needs no NVRTC. A device prefers its driver's own cubins (the driver's `ptxas` is the newer one and was faster for most kernels,
+[benchmarks.md §92](benchmarks.md)), then the architecture's, then the PTX. Cost on `tiny-random-qwen1` for `cuda:rtx-4090`
+(44 kernels, fedora-ws under load from other jobs): 10.4-17.4 s for both tiers against 7.1-9.6 s for the PTX alone, 1.4 MiB of
+cubins next to 1.9 MiB of PTX.
+`KnownGpuProfileTests.ArchitectureCubinsForTheKnownProfileServeTheLiveDevice` (GPU) checks that they serve a live load with no
+JIT and reports the load time against the PTX JIT. `DeviceFeatures.KernelBinaries` disabled (`--disable-features kernel_binaries`)
+produces no cubins.
 
 ### Shared memory
 

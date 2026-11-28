@@ -87,6 +87,9 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     public string Name => $"io_uring qd{_depth}";
 
     /// <inheritdoc/>
+    public int Depth => _depth;
+
+    /// <inheritdoc/>
     public bool SupportsDeviceDestinations => false;
 
     /// <summary>Sets up a ring of <paramref name="depth"/> entries, or says why io_uring is unavailable.</summary>

@@ -323,7 +323,16 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   with the reason in its tooltip, while the model is resident (the package is in use), and a model being precompiled cannot be
   loaded meanwhile (also not on demand by API clients). The card shows progress per provider and device (kernel counts for the
   portable stage) and then a summary with sizes, sharing and skipped providers; the entry's size and *Precompiled* badge, and an
-  open inspector of the package, are read again afterwards. *Load* opens the load options:
+  open inspector of the package, are read again afterwards; *Show artifacts* on the result opens the inspector's *Artifacts* tab.
+  *Precompile for other devices…* (context menu) opens a side panel for GPUs that are not in this machine (#251): known device
+  models the providers can describe (the CUDA models of `CudaKnownGpus`, e.g. `cuda:rtx-4090`) with the target machine's driver
+  version (empty = the oldest the provider supports) and its optional components (cuBLASLt, which puts `library_gemm` into the
+  profiles of the models that can have it), and device profile JSON files exported on other machines (`sharplight-convert profile`;
+  Vulkan GPUs need one, their code depends on the driver; files no provider of this Studio compiles for are refused when added).
+  Optionally the devices of this machine are compiled in the same run. For the absent devices the portable stage runs
+  (`PackagePrecompiler`'s overload with `DeviceProfileTarget`s), for CUDA also the per-architecture cubins (`cubin-arch`, #250); their
+  rows on the card are named `<device> (not present)` and, for the other providers, say that the device code needs the device, and the stored sets show in the inspector's *Artifacts* tab with what they were built
+  for (code target, subgroup size, shared memory, features). *Load* opens the load options:
 
   - device;
   - context length;

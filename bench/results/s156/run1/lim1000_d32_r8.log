@@ -1,0 +1,99 @@
+Graph optimization (sharplight-ir/1): decode 1803 -> 1798 nodes, decode_embeddings 1801 -> 1796 nodes, embed 1740 -> 1735 nodes, classify 1743 -> 1738 nodes [158 ms]
+Loaded Gemma-4-26B-A4B-It (decoder): 658 tensors, 16.47 GB, vocab 262144 [1273 ms]
+Experts on disk: 10.7 GiB of routed experts on the CPU exceed the 1.3 GiB cache asked for; they stay in the model file and are read on demand (threads x32, limited to 1000 MB/s) into a 1.3 GiB cache.
+Compiling 47 / 47 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 54 / 54 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 64 / 64 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 114 / 114 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 121 / 121 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 131 / 131 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 181 / 181 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 188 / 188 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 198 / 198 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 248 / 248 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 255 / 255 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 265 / 265 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 315 / 315 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 322 / 322 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 332 / 332 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 380 / 380 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 387 / 387 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 397 / 397 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 447 / 447 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 454 / 454 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 464 / 464 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 514 / 514 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 521 / 521 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 531 / 531 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 581 / 581 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 588 / 588 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 598 / 598 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 648 / 648 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 655 / 655 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 665 / 665 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 715 / 715 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 722 / 722 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 732 / 732 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 780 / 780 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 787 / 787 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 797 / 797 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 847 / 847 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 854 / 854 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 864 / 864 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 914 / 914 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 921 / 921 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 931 / 931 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 981 / 981 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 988 / 988 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 998 / 998 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1048 / 1048 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1055 / 1055 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1065 / 1065 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1115 / 1115 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1122 / 1122 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1132 / 1132 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1180 / 1180 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1187 / 1187 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1197 / 1197 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1247 / 1247 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1254 / 1254 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1264 / 1264 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1314 / 1314 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1321 / 1321 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1331 / 1331 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1381 / 1381 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1388 / 1388 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1398 / 1398 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1448 / 1448 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1455 / 1455 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1465 / 1465 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1515 / 1515 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1522 / 1522 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1532 / 1532 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1580 / 1580 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1587 / 1587 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1597 / 1597 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1647 / 1647 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1657 / 1657 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1966 / 1966 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiled 'decode', window-sized caches of 1104 rows for the 1024-key window layers in 743 ms
+slot 0 AMD Ryzen 9 7950X 16-Core Processor: 37 groups, 4.92 GiB weights+state
+slot 1 AMD Ryzen 9 7950X 16-Core Processor: 25 groups, 10.71 GiB weights+state
+25 routed-expert group(s) on disk
+75 segment(s): [0@0: 47 nodes] → [1@1: 7 nodes] → [2@1: 10 nodes] → [3@0: 50 nodes] → [4@1: 7 nodes] → [5@1: 10 nodes] → [6@0: 50 nodes] → [7@1: 7 nodes] → [8@1: 10 nodes] → [9@0: 50 nodes] → [10@1: 7 nodes] → [11@1: 10 nodes] → [12@0: 50 nodes] → [13@1: 7 nodes] → [14@1: 10 nodes] → [15@0: 48 nodes] → [16@1: 7 nodes] → [17@1: 10 nodes] → [18@0: 50 nodes] → [19@1: 7 nodes] → [20@1: 10 nodes] → [21@0: 50 nodes] → [22@1: 7 nodes] → [23@1: 10 nodes] → [24@0: 50 nodes] → [25@1: 7 nodes] → [26@1: 10 nodes] → [27@0: 50 nodes] → [28@1: 7 nodes] → [29@1: 10 nodes] → [30@0: 50 nodes] → [31@1: 7 nodes] → [32@1: 10 nodes] → [33@0: 48 nodes] → [34@1: 7 nodes] → [35@1: 10 nodes] → [36@0: 50 nodes] → [37@1: 7 nodes] → [38@1: 10 nodes] → [39@0: 50 nodes] → [40@1: 7 nodes] → [41@1: 10 nodes] → [42@0: 50 nodes] → [43@1: 7 nodes] → [44@1: 10 nodes] → [45@0: 50 nodes] → [46@1: 7 nodes] → [47@1: 10 nodes] → [48@0: 50 nodes] → [49@1: 7 nodes] → [50@1: 10 nodes] → [51@0: 48 nodes] → [52@1: 7 nodes] → [53@1: 10 nodes] → [54@0: 50 nodes] → [55@1: 7 nodes] → [56@1: 10 nodes] → [57@0: 50 nodes] → [58@1: 7 nodes] → [59@1: 10 nodes] → [60@0: 50 nodes] → [61@1: 7 nodes] → [62@1: 10 nodes] → [63@0: 50 nodes] → [64@1: 7 nodes] → [65@1: 10 nodes] → [66@0: 50 nodes] → [67@1: 7 nodes] → [68@1: 10 nodes] → [69@0: 48 nodes] → [70@1: 7 nodes] → [71@1: 10 nodes] → [72@0: 50 nodes] → [73@1: 10 nodes] → [74@0: 309 nodes]
+Ready (decode)
+--- rendered prompt ---
+<bos><|turn>user
+Write a detailed essay about the history of the Roman Empire, its rise, its emperors, and its fall.<turn|>
+<|turn>model
+<|channel>thought
+<channel|>
+-----------------------
+Experts on disk: 50 weights in 25 layers (10.7 GiB) read with threads x32, limited to 1000 MB/s; 1.0 GB/s measured; a decode step reads up to 0.72 GB: about 1.39 tok/s from a cold cache, ~1.58 tok/s once the 1.3 GiB cache holds its share (reads only; compute adds to it). A read alone takes 1.51 ms (1.80 MB): 0.8 reads in flight keep the drive busy; reading 32 at a time.
+# The Eternal Shadow: The Rise, Zenith, and Fall of the Roman Empire
+
+The history of Rome is not merely the history of a city, but the history of the foundation of Western civilization. From a small cluster of shepherd huts on the banks of the Tiber River to a sprawling hegemony that encircled the Mediterranean, Rome’s trajectory offers a profound study in human ambition, administrative genius, and the inevitable decay of power. The story of the Roman Empire is a grand epic divided into three distinct movements: the transition from Republic to Empire, the era of imperial dominance, and the protracted dissolution of its authority.
+
+### The Transition: From
+prompt: 35 tok in 6543 ms (5.3 tok/s) | generated: 128 tok, 1.75 tok/s
+experts on disk (threads x32, limited to 1000 MB/s): hit rate 60.3% (32253 hits, 17373 read ahead, 3886 misses, 27429 prefetched, 30611 evictions), read 56.36 GB, waited 34.96 s, cache 1.3 GiB in 774 slots; predicted 23567 reads, 13391 used
