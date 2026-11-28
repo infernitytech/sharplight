@@ -1,0 +1,28 @@
+17920 layer accesses, 35 layers, 8953 experts; hit rate over accesses 35..
+cached | lru
+5 % | 39.3 %
+8 % | 56.3 %
+15 % | 71.3 %
+26 % | 84.3 %
+40 % | 93.1 %
+17920 layer accesses, 35 layers, 8953 experts; hit rate over accesses 35..
+cached | slru
+5 % | 4.6 %
+8 % | 50.9 %
+15 % | 73.1 %
+26 % | 85.3 %
+40 % | 93.3 %
+17920 layer accesses, 35 layers, 8953 experts; hit rate over accesses 35..
+cached | lfu
+5 % | 45.9 %
+8 % | 58.2 %
+15 % | 73.2 %
+26 % | 85.7 %
+40 % | 93.5 %
+17920 layer accesses, 35 layers, 8953 experts; hit rate over accesses 35..
+cached | opt
+5 % | 66.6 %
+8 % | 75.5 %
+15 % | 86.1 %
+26 % | 93.4 %
+40 % | 96.7 %

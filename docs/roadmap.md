@@ -312,9 +312,10 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   KV type) with a GPU / CPU (expert) offload / does-not-fit verdict, the longest context that fits on the GPU and with offload, and what
   the other KV cache type saves; the device memory figures are read again when a picker opens, after loads and unloads and every 5 s
   while one is visible; the feed's variant ladders show a per-variant fit. Gemma 4 31B Q4_K_M: weights and state 20.7 GiB at 32K and
-  28.2 GiB at 128K (23.0 GiB with q8_0), the total adds an activation bound of ~3.1 GiB at the 512-row prompt batch. Next: feed
-  packages record the session footprint (the feed's figures are the plain graph's, larger for sliding-window models), a tighter
-  activation bound for single-sequence sessions.
+  28.2 GiB at 128K (23.0 GiB with q8_0), the total adds an activation bound of ~3.1 GiB at the 512-row prompt batch. Done in #30: feed
+  packages record the session footprint (`LlmModel.EstimateSessionFootprint`: window rings, so sliding-window models are no longer
+  overstated), and the single-sequence activation bound counts one logits row as the session compiles it (Gemma 4 31B: ~1.2 GiB from the
+  shapes instead of 3.1 GiB; to be confirmed on the GPU with `SizingRealModelTests`, `SHARPLIGHT_STUDIO_GPU_SIZING=1`).
 
 ## Performance ideas
 
@@ -384,7 +385,11 @@ GPU (Vulkan):
   experts; CUDA split decode copies from the page-locked cache slots. DeepSeek-V3.1 Q4_K_M (405 GB) on the 62 GB / 32 GB pod: 0.9-1.2 tok/s
   decode, reads at the disk's 7.3 GB/s. Next: next-layer expert prediction to overlap the reads with the GPU part of the step, spare VRAM
   as a second cache tier, prefill on the GPU from the cache slots (streamed chunks), Vulkan imports of the slots, io_uring on a host that
-  allows it, DirectStorage / GPUDirect Storage readers, a frequency-aware admission (the hit rate is 38-41 % with 8 % of the experts cached).
+  allows it, DirectStorage / GPUDirect Storage readers.
+  Round 7 (§138): frequency-aware eviction (uses counted over every pass, kept after eviction, halved as a pool ages; a newcomer used once is the
+  next to go) replaces the segmented LRU: Qwen3.6-35B-A3B with ~9 % of its experts cached 35-48 → 55 % hits, 9-27 % fewer bytes read (equal at 26 %
+  cached); an access trace (`SHARPLIGHT_EXPERT_TRACE`) and an offline replay (`bench/expert_cache_sim.py`, Belady's optimum 17 points higher at
+  8 %). Next: next-layer expert prediction, spare VRAM as a second tier, GPU prefill from the slots, Vulkan slot imports, GPUDirect Storage.
 - **Chunked delta rule, split form**: tried and dropped (#115, benchmarks §134). FLA's split (short sequential state pass,
   chunk-parallel W / U0 and output kernels) made 27B prefill 1–4 % slower on Vulkan and CUDA: the new kernels are bound by
   memory traffic and the sequential pass only got 1.6x shorter. The patch is in `bench/results/s134/`. The remaining

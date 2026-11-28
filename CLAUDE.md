@@ -167,6 +167,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   not llama-mtmd-cli. MiniCPM-V 4.0's image rows are scaled by the text embedding scale (`embeddings.text_scaled`). openbmb's remote code runs in
   `~/venvs/minicpmv` on fedora-blackwell (torch 2.6 CPU, transformers 4.51), sandboxed (`env -i … HF_HUB_OFFLINE=1`); MiniCPM-V-2_6 is gated, the
   MiniCPM-o-2_6 code has the same processor and tower (but other token ids: compare placeholder text, not ids).
+- Quantized HF formats decoded at import (AQLM, HIGGS, VPTQ, EXL2, FP-Quant, SpQR) are checked bit for bit against `tools/*-reference-dense.py`
+  (written to `<model>/sharplight-reference/dense.safetensors`) and end to end by `DequantizedCheckpointParityTests` (perplexity within 3 % of
+  `tools/dequantized-parity.py <mode>-dense`; runs on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`). SpQR (#23): spqr_quant JIT-builds its CUDA
+  extension on import (needs `nvcc` and the venv's `ninja` on PATH); synthetic checkpoints: artifact `models/spqr-synth-issue-23.tar.gz` (into `~/models/hf/quant/`).
 - Sharplight.Video.Tests (BundledFfmpegTests) fails, by design, without the bundled FFmpeg libraries in
   `native/ffmpeg/out/<rid>/` (gitignored, so needed once per checkout). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`
@@ -209,6 +213,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   fused sequential pass on both providers (#115, benchmarks §134; patch in `bench/results/s134/`) — don't redo it without a new idea.
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
   prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants) and CUDA's SSD state pass takes 64 columns (#162, §136; Vulkan not re-measured).
+- MoE experts on disk (`ExpertStore`, `--experts-on-disk`): the slot cache evicts by frequency (#5, benchmarks §138;
+  `SHARPLIGHT_EXPERT_CACHE_POLICY=slru` for round 6's policy). Tune policies offline: `SHARPLIGHT_EXPERT_TRACE=<file>` records each pass's
+  experts, `bench/expert_cache_sim.py <file>` replays it (LRU / SLRU / frequency / Belady). CUDA split decode picks its share by measured
+  time, so split runs are not reproducible text-wise; compare disk policies on `--cpu` runs.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).

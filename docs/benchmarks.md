@@ -19805,6 +19805,99 @@ the latency of each chunk's sequential steps (global P / C / B fragment loads, s
 Accuracy: `ChunkedSsdTests`, `ChunkedDeltaRuleTests`, `StepStateSnapshotTests` (CUDA, also with `SHARPLIGHT_SSD_PREP_HEADS=24` / `48`) and
 `ChunkedScanModelTests` (granite-4.0-h-350m and -tiny, `SHARPLIGHT_TEST_LARGE=1`, CUDA) pass unchanged.
 
+## 138. MoE experts on disk, round 7: frequency-aware eviction (Qwen3.6-35B-A3B UD-Q4_K_M with ~9 % of its experts cached: hit rate 35-48 → 55 %, 9-27 % fewer bytes read; RTX PRO 4500, CUDA) (2026-11-28)
+
+Issue #5. Branch `issue-5` (`main` at `54fbbd0f` merged). GPU 0 of a 2-GPU container host (RTX PRO 4500 Blackwell 32 GB, AMD EPYC 7663, a container whose
+seccomp profile refuses io_uring, so the 8-thread `pread` reader ran), model file on the container's overlay NVMe. Another agent's CUDA job shared
+the CPU (load average 14-19 of 112), so the tok/s columns are noisy; hit rates and bytes read are deterministic per routing. Raw output, the
+access trace and the replay results in [`bench/results/s138/`](../bench/results/s138).
+
+Round 6 (§85) left DeepSeek-V3.1 at 38-41 % hits with 8 % of its experts cached, and decode is bound by the misses' reads. The cache's
+segmented LRU forgets an expert's history when it evicts it, and once more than 80 % of the slots hold experts used twice it evicts the least
+recently used of those, however often it was used. Round 7 counts uses over every pass instead.
+
+### 138.1 The policy, chosen on a replayed trace
+
+`SHARPLIGHT_EXPERT_TRACE=<file>` (new) writes one line per pass that holds experts (layer group, weight, expert ids).
+`bench/expert_cache_sim.py` (new) replays a trace against cache policies, with one unit per (layer, expert) and the experts of the access in
+progress held. The trace below is Qwen3.6-35B-A3B UD-Q4_K_M (40 layers, 35 of them with experts on disk, 256 routed experts, 8 per token),
+a 34-token chat prompt ("Write a detailed essay about the history of the Roman Empire ...") and 512 generated tokens. Hit rates exclude the prefill:
+
+| cached | LRU | segmented LRU (round 6) | frequency (round 7) | Belady (optimum) |
+|---:|---:|---:|---:|---:|
+| 5 % | 39.3 % | 4.6 % | 45.9 % | 66.6 % |
+| 8 % | 56.3 % | 50.9 % | 58.2 % | 75.5 % |
+| 15 % | 71.3 % | 73.1 % | 73.2 % | 86.1 % |
+| 26 % | 84.3 % | 85.3 % | 85.7 % | 93.4 % |
+| 40 % | 93.1 % | 93.3 % | 93.5 % | 96.7 % |
+
+Below about one decode step's working set per 3 tokens, the segmented LRU breaks down: its protected segment fills with experts used twice
+long ago, and the probation segment is too small to hold a step's experts until the next token reuses them (4.6 % at 5 % cached). Frequency
+with aging was best of the variants replayed. Halving every 2 / 4 / 16 / 64 x capacity uses gave 57.7 / 58.2 / 57.0 / 54.5 % at 8 %, and
+exponentially decayed counts (LRFU, half-lives 0.5-8 x capacity) gave 56.8-58.1 %. The gap to Belady (17 points at 8 %) is what prediction
+could still add.
+
+**`ExpertSlotPool`** now evicts the expert with the lowest frequency (ties go to the least recently used) from the slots no pass holds and no
+read fills. Frequencies sit per expert in `DiskExpertTensor.Frequency` and survive eviction. Each pass that holds an expert adds one; a
+read ahead counts the use for the pass it serves, and its hit then does not count again. Every 4 x pool-size uses, all frequencies of the
+pool's experts are halved. A newcomer read for one pass therefore has frequency 1 and is the next to go, unless routing keeps picking it.
+`SHARPLIGHT_EXPERT_CACHE_POLICY=slru` keeps round 6's policy for comparisons.
+
+### 138.2 Real runs
+
+`--provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache <size> --ctx 4096 --chat -n 256`. The placement leaves 15.9 GiB
+of experts (105 weights in 35 layers) on disk. `1.3G` lays out a 1.5 GiB cache of 2419 slots (9.4 % of the experts), and `4G` 4.2 GiB
+(26 %). Prompt 1 is the essay above. Prompt 2 is "Write a Python implementation of a red-black tree with insert, delete and search, with comments
+explaining each case." Hit rates include the prefill and count read-ahead slots as non-hits, as the CLI prints them:
+
+| cache | prompt | policy | hit rate | read | tok/s |
+|---|---|---|---:|---:|---:|
+| 1.5 GiB | essay | segmented LRU | 48.1 % | 73.7 GB | 16.3 |
+| 1.5 GiB | essay | frequency | **55.0 %** | **66.7 GB** (-9.5 %) | 16.4 |
+| 1.5 GiB | code | segmented LRU | 35.2 % | 91.9 GB | 13.7 |
+| 1.5 GiB | code | frequency | **54.7 %** | **66.8 GB** (-27 %) | 10.9 |
+| 4.2 GiB | essay | segmented LRU / frequency | 80.6 / 80.6 % | 27.5 / 27.6 GB | 27.7 / 27.0 |
+| 4.2 GiB | code | segmented LRU / frequency | 80.0 / 80.1 % | 28.4 / 28.6 GB | 26.7 / 25.7 |
+| 1.5 GiB, CPU only (`--cpu`, 64 tokens) | code | segmented LRU / frequency | 33.8 / 43.9 % | 25.9 / 22.7 GB | 11.5 / 9.4 |
+| 4.2 GiB, CPU only (64 tokens) | code | segmented LRU / frequency | 69.9 / 70.0 % | 11.8 / 11.7 GB | 9.8 / 17.8 |
+
+With the small cache the reads fall by 9-27 %, and at 26 % cached the two policies are equal, as in the replay. On this host the step is not
+bound by the reads: the drive delivers ~4 GB/s here, and the CPU's expert products and the shared CPU decide the tok/s, which swing by
+±30 % between identical configurations (CPU only at 4.2 GiB: 9.8 against 17.8 tok/s for the same reads). Where decode is read-bound, as
+DeepSeek-V3.1 is on the RunPod pod (§85.3), the reads are the step: 9-27 % fewer bytes is up to 1.1-1.4x the decode speed. DeepSeek-V3.1 was not
+re-measured (no copy of the 405 GB files on this host).
+
+**Output.** The CPU-only runs give the same text (md5 `2740e5b7`) under both policies and both cache sizes, and it equals the run with the
+experts resident (`SHARPLIGHT_SPLIT_EXPERTS=0` places them in memory). With the CUDA split, two runs of the same configuration already differ
+from each other (`rep_a` / `rep_b`). The split share per pass comes from measured pass times (`SplitBalance`, §66), and the GPU's and the
+CPU's expert products round differently, so split text is not reproducible run to run, whatever the cache does.
+
+### 138.3 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests `ExpertStoreTests` (new `TheMostUsedExpertOutlivesMoreRecentLessUsedOnes`: fails under `SHARPLIGHT_EXPERT_CACHE_POLICY=slru`, as intended) | 11 / 0 failed; whole suite 1686 / 0 failed / 332 skipped |
+| Sharplight.Cpu.Tests `DiskExpertTests` (disk equals resident bit for bit) | 14 / 0 failed |
+| Sharplight.Cuda.Tests `DiskExpertRelayoutTests` | 1 / 0 failed |
+| Sharplight.Vulkan.Tests `StreamedExpertsTests` on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`; Vulkan does not initialize on this host) | 10 / 0 failed |
+
+### 138.4 Next
+
+The rest of the round-7 list moves to the follow-up issue: next-layer expert prediction, which would also lift hits toward Belady's (+17
+points at 8 % here), spare VRAM as a second cache tier, GPU prefill from the cache slots, Vulkan imports of the slots, GPUDirect Storage /
+DirectStorage readers, AVX-512 / NEON fused dots, and Qwen3.8-Flash-Next against llama.cpp.
+
+### 138.5 Reproduce
+
+```bash
+CLI=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
+M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf     # unsloth/Qwen3.6-35B-A3B-GGUF
+SHARPLIGHT_EXPERT_TRACE=/tmp/trace.tsv $CLI $M --provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 4G --ctx 4096 --chat \
+  -p "Write a detailed essay about the history of the Roman Empire, its rise, its emperors, and its fall." -n 512
+python3 bench/expert_cache_sim.py /tmp/trace.tsv --fractions 0.05,0.08,0.15,0.26,0.4     # or bench/results/s138/*.trace.tsv.gz, gunzipped
+SHARPLIGHT_EXPERT_CACHE_POLICY=slru $CLI $M --provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 1.3G --ctx 4096 --chat -p "..." -n 256
+```
+
 ## 139. Vulkan gemm_cm2: 16-byte loads declare their alignment (Mistral-7B Q4_K_M pp512 on Vulkan 11040 → 11600 tok/s, 0.91x → 0.95x of llama.cpp CUDA; no output change; RTX PRO 6000) (2026-11-28)
 
 #160, the Vulkan gap of section 133.3. RTX PRO 6000 Blackwell Max-Q, driver 610.57.04, `main` `ecf05291`. Raw results:
