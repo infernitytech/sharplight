@@ -217,6 +217,12 @@ public sealed class SlangCompiler : IDisposable
             Resolve(fresh, source, ckey, macros, cache, translator);
         }
 
+        if (DiagnosticSwitches.DumpKernelsDirectory is { } codeDirectory)
+        {
+            string codePath = Path.Combine(codeDirectory, $"{Path.GetFileNameWithoutExtension(name)}_{entryPoint}_{key[..12]}.{(target == ShaderTarget.SpirV ? "spv" : target == ShaderTarget.Metal ? "metal" : "cu.txt")}");
+            kernel.WhenReady(code => File.WriteAllBytes(codePath, code));
+        }
+
         if (cache is not null && !cache.TryGet(ckey, out _))
         {
             kernel.WhenReady(code => cache.Put(ckey, code));

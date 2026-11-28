@@ -160,7 +160,8 @@ every wave (and whenever a merge round leaves warnings or style debt).
 **Popularity sweeps (user, 2026-11-16):** download the most popular Hub models per type and fix whatever fails (import,
 parity vs reference, Studio loading, `.slm`): text generation top 20 under 30 GB (running), then speech (STT + TTS),
 vision (classification, detection, segmentation, depth, OCR, upscaling), image generation (text-to-image,
-image-to-image, GGUF variants), later every other kind. Results tables in docs/model-support.md.
+image-to-image, GGUF variants), later every other kind. Results tables in docs/model-support.md. Rounds so far: sections 17 (top 20),
+19-21 and 23 (hot models per kind), 33 (2026-11-28, #24; follow-ups #191-#196). Next round: re-rank from section 33's date.
 
 **Wave 2:**
 - Vision: classification / image embeddings (ViT, DINOv2/v3, CLIP, SigLIP), detection (DETR, RT-DETR, YOLO), segmentation

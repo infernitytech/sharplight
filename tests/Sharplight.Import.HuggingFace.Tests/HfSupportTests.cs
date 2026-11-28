@@ -186,10 +186,10 @@ public sealed class HfSupportTests : IDisposable
     [Fact]
     public void Import_UnreadQuantization_FailsWithTheMethod()
     {
-        File.WriteAllText(Path.Combine(_dir, "config.json"), """{"model_type": "qwen2", "quantization_config": {"bits": 2, "quant_method": "spqr"}}""");
+        File.WriteAllText(Path.Combine(_dir, "config.json"), """{"model_type": "qwen2", "quantization_config": {"bits": 2, "quant_method": "exl3"}}""");
         var error = Assert.Throws<UnsupportedWeightFormatException>(() => HuggingFaceImporter.Open(_dir));
-        Assert.Equal("spqr", error.WeightFormat);
-        Assert.Contains("spqr", error.Message, StringComparison.Ordinal);
+        Assert.Equal("exl3", error.WeightFormat);
+        Assert.Contains("exl3", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

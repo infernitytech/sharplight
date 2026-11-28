@@ -1,3 +1,4 @@
+using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
@@ -8,7 +9,8 @@ namespace Sharplight.Families.Tests;
 /// <summary>
 /// Checkpoints whose quantization the importer decodes to dense weights (no matching block type), on Vulkan against PyTorch:
 /// FP-Quant (ISTA-DASLab Qwen3-1.7B RTN, MXFP4 and NVFP4 with a Hadamard rotation folded in, BF16), HIGGS (galqiwi Qwen3-1.7B 4-bit,
-/// F16), VPTQ (Tiberiw TinyLlama-1.1B, 65536 + 256 residual centroids, BF16) and EXL2 (turboderp TinyLlama-1B 4.0 bpw, F16). The
+/// F16), VPTQ (Tiberiw TinyLlama-1.1B, 65536 + 256 residual centroids, BF16), EXL2 (turboderp TinyLlama-1B 4.0 bpw, F16) and SpQR
+/// (elvircrn Llama-2-7B 3-bit 16 x 16, F16). Runs on Vulkan, or on CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>. The
 /// perplexity of a fixed text, teacher-forced token by token, must be within 3 % of the perplexity transformers computes with the same
 /// dense weights (tools/dequantized-parity.py), and the greedy continuation of a factual prompt must begin like PyTorch's (a few words: BF16 rounding differences let even the original model's continuations part after five
 /// tokens; RTN MXFP4
@@ -37,6 +39,7 @@ public class DequantizedCheckpointParityTests(ITestOutputHelper output)
     [InlineData("quant/vptq/TinyLlama-1.1B-Chat-v1.0", 16.534, "Paris.")]
     [InlineData("quant/vptq/TinyLlama-1.1B-VPTQ-v8-k65536-256", 19.321, "Paris. The capital of Germany")]
     [InlineData("quant/exl2/TinyLlama-1B-exl2-4.0bpw", 18.656, "Paris. The capital of France")]
+    [InlineData("quant/spqr/Llama-2-7b-SPQR-3Bit-16x16-red_pajama-hf", 11.564, "a city of many faces")]
     public void PerplexityAndGreedyContinuationMatchPyTorch(string checkpoint, double reference, string continuationStart)
     {
         string path = Path.Combine(Home, "models/hf", checkpoint);
@@ -55,10 +58,12 @@ public class DequantizedCheckpointParityTests(ITestOutputHelper output)
 
     private static (double Perplexity, string Continuation) Evaluate(string path)
     {
-        var provider = new VulkanProvider();
+        IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
+            ? new CudaProvider()
+            : new VulkanProvider();
         if (!provider.CheckAvailability().IsAvailable)
         {
-            Assert.Skip("Vulkan is not available");
+            Assert.Skip($"{provider.Name} is not available");
         }
 
         var devices = provider.GetDevices();
