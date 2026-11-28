@@ -187,7 +187,8 @@ public sealed class DecoderAdapter : IModelAdapter
             }
             graphs[WellKnown.DecodeMultimodalGraph] = graphBuilder.BuildMultimodal(vision.DeepstackLayers.Length,
                 mediaLookahead: vision.ImageAttention != VisionParameters.CausalImageAttention,
-                slidingLayersOnly: vision.ImageAttention == VisionParameters.SlidingBidirectionalImageAttention);
+                slidingLayersOnly: vision.ImageAttention == VisionParameters.SlidingBidirectionalImageAttention,
+                blockBeyondWindow: vision.ImageAttention == VisionParameters.PrefixImageAttention, scaleMedia: vision.TextScaled);
             if (graphs.ContainsKey(WellKnown.DraftGraph) && graphBuilder.BuildDraftMultimodal(vision.DeepstackLayers.Length) is { } draft)
             {
                 graphs[WellKnown.DraftMultimodalGraph] = draft;

@@ -215,7 +215,7 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
     a barrier batch with the qkv / z GEMMs, and removing a whole one of the pair left the 27B's 8 / 16-row steps unchanged
     on Vulkan and CUDA (§128; the in-GEMM reduction alone neither, §125.5);
   - Q8_0 at 5–8 rows now takes the direct GEMM (27B steps -10 to -12 % on Vulkan, -15 to -16 % on CUDA) with greedy MTP
-    output still equal to plain decoding (§129; RTX 4090 unmeasured, #152); 27B Q8_0 MTP k = 3 on Vulkan went from 55 back to
+    output still equal to plain decoding (§129; on the RTX 4090 14B Q8_0 steps -3 % on Vulkan, -19 % on CUDA, §129.6); 27B Q8_0 MTP k = 3 on Vulkan went from 55 back to
     82 tok/s (§131: more output rows per split-K matvec workgroup in the row-invariant buckets), still below §23.4's 104.6 on
     the int-dot matvec;
   - serving against vLLM (§28.6): 0.81x / 0.82x / 0.69x / 0.77x at 1 / 4 / 16 / 64 streams (bf16 state opt-in: 0.83x /

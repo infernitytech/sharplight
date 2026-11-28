@@ -595,7 +595,9 @@ public sealed class LlmModel : IDisposable
     /// <see cref="AutomaticMaxBatchTokens"/>, 1024 and <see cref="AutomaticMinBatchTokens"/> (at most the context length times
     /// <see cref="LlmLoadOptions.Sequences"/>) whose
     /// estimated footprint (<see cref="PlacementPlanner.Estimate"/>: weights, one sequence's state, activations) fits the devices'
-    /// available memory. Fixed by the first compilation of the model, so every session and decoder agrees.
+    /// available memory. Fixed by the first compilation of the model, so every session and decoder agrees. A prefix language model
+    /// (<see cref="VisionParameters.PrefixImageAttention"/>, PaliGemma) gets at least <see cref="PrefixPassRows"/>, also over a smaller
+    /// <see cref="TaskLoadOptions.MaxBatchTokens"/>: its image + prompt prefix is one bidirectional block, whose rows must be in one pass.
     /// </summary>
     /// <remarks>
     /// Larger chunks fill the GPU better at prefill: one 2048-row pass instead of four 512-row passes takes 30-40 % less time on
@@ -605,15 +607,23 @@ public sealed class LlmModel : IDisposable
 
     private int ResolveBatchTokens()
     {
+        int prefix = PrefixPassRows;
         if (_options.MaxBatchTokens > 0)
         {
+            if (_options.MaxBatchTokens < prefix)
+            {
+                _options.Log?.Invoke($"Rows per forward pass: {prefix} instead of {_options.MaxBatchTokens} (an image + prompt prefix must fit one pass).");
+                return prefix;
+            }
+
             return _options.MaxBatchTokens;
         }
 
+        int floor = Math.Max(AutomaticMinBatchTokens, prefix);
         var devices = _options.Devices.Where(slot => slot.Device.Info.Kind != DeviceKind.Cpu).ToList();
         if (devices.Count == 0 || !Definition.Graphs.ContainsKey(WellKnown.DecodeGraph))
         {
-            return AutomaticMinBatchTokens;
+            return floor;
         }
 
         long reserve = _options.ReservePerDevice ?? DefaultReserve;
@@ -621,14 +631,36 @@ public sealed class LlmModel : IDisposable
         int context = _options.ContextLength > 0 ? _options.ContextLength : AutomaticMaxBatchTokens;
         // Rows of one step may come from every sequence decoded together (serving slots), each up to its context.
         long stepRows = (long)context * Math.Max(1, _options.Sequences);
-        int rows = (int)Math.Max(AutomaticMinBatchTokens, Math.Min(AutomaticMaxBatchTokens, stepRows));
-        while (rows > AutomaticMinBatchTokens && SessionFootprint(rows, context).Total > capacity)
+        int rows = (int)Math.Max(floor, Math.Min(AutomaticMaxBatchTokens, stepRows));
+        while (rows > floor && SessionFootprint(rows, context).Total > capacity)
         {
-            rows /= 2;
+            rows = Math.Max(floor, rows / 2);
         }
 
         _options.Log?.Invoke($"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available).");
         return rows;
+    }
+
+    /// <summary>Text rows a pass holds next to the image rows of a prefix language model's prompt (<see cref="PrefixPassRows"/>).</summary>
+    public const int PrefixTextRows = 512;
+
+    /// <summary>
+    /// Rows a pass must hold for a prefix language model (<see cref="VisionParameters.PrefixImageAttention"/>, PaliGemma, whose fixed-size image
+    /// rows and prompt are one bidirectional block): one image's rows plus <see cref="PrefixTextRows"/> (a prompt with more images or text needs a
+    /// larger <see cref="TaskLoadOptions.MaxBatchTokens"/>); 0 for other models.
+    /// </summary>
+    public int PrefixPassRows
+    {
+        get
+        {
+            if (!SupportsMediaInput || VisionParameters.Of(Definition) is not { ImageAttention: VisionParameters.PrefixImageAttention, ImageSize: > 0, PatchSize: > 0 } p)
+            {
+                return 0;
+            }
+
+            int side = p.ImageSize / (p.PatchSize * Math.Max(1, p.SpatialMergeSize));
+            return p.OutputTokenCount(side, side) + PrefixTextRows;
+        }
     }
 
     /// <summary>Estimated footprint of a single-sequence session compiled for <paramref name="rows"/> rows per pass.</summary>

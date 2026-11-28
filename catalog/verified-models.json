@@ -6512,6 +6512,51 @@
       ]
     },
     {
+      "id": "inkling-2-small",
+      "name": "Inkling 2 Small",
+      "kind": "text-generation",
+      "family": "Inkling",
+      "architecture": "inkling2",
+      "level": "partial",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Thinking Machines Lab",
+        "countryOfOrigin": "US",
+        "url": "https://thinkingmachines.ai"
+      },
+      "tags": [
+        "moe",
+        "reasoning"
+      ],
+      "variants": [],
+      "companions": [],
+      "verification": {
+        "reference": "transformers 5.24.1 Inkling2ForConditionalGeneration with inkling2_loop\u0027s expert dequantization (tools/inkling2-reference.py)",
+        "summary": "Release weights cut to 12 of 48 layers (both expert formats) and 16 of 384 experts: next-token log-probabilities equal transformers (float32 on the dequantized weights) within 0.003 on CPU, Vulkan and CUDA; the same cut of the unsloth Q8_0 GGUF equals transformers on that file\u0027s weights within 0.003 (Vulkan), 0.015 (CUDA), 0.076 (CPU); the whole model (390 GB) was not run",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Families.Tests.LogprobReferenceTests",
+          "Sharplight.Families.Tests.FamilyGenerationTests"
+        ]
+      },
+      "notes": "multi-token-prediction layers not imported",
+      "doc": [
+        {
+          "section": "1.1",
+          "cells": {
+            "repositories": "thinkingmachines/Inkling-2-Small, unsloth/Inkling-2-Small-GGUF",
+            "formats": "safetensors NVFP4 / MXFP8 (release), GGUF (unsloth: NVFP4 experts with per-expert scales, K-quants)"
+          }
+        }
+      ]
+    },
+    {
       "id": "mage-vl-cowork",
       "name": "Mage-VL-Cowork",
       "kind": "text-generation",

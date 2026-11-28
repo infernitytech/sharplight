@@ -725,6 +725,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         int total = patched.Sum(v => v.PatchCount);
         var (spans, trunkOrder, patchRows) = ViewWindows([.. patched.Select(v => v.PatchCount)]);
         var (vitSpans, mergedSpans) = VitMergerWindows(spans);
+        var (queries, resamplerSpans) = ResamplerRows([.. patched.Select(v => v.PatchCount)]);
 
         return new PreprocessedImage
         {
@@ -733,9 +734,40 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             Patches = [.. patched.SelectMany(v => v.Patches)], Positions = [.. patched.SelectMany(v => v.Positions)],
             EmbeddingIndex = [.. patched.SelectMany(v => v.EmbeddingIndex)], EmbeddingWeight = [.. patched.SelectMany(v => v.EmbeddingWeight)],
             WindowSpans = spans, TrunkOrder = trunkOrder, PatchRows = patchRows, TileColumns = columns, TileRows = rows,
-            VitMergerSpans = vitSpans, MergedWindowSpans = mergedSpans,
+            VitMergerSpans = vitSpans, MergedWindowSpans = mergedSpans, ResamplerQueries = queries, ResamplerSpans = resamplerSpans,
             ViewGrids = [.. views.SelectMany(v => new[] { v.Height / (p.PatchSize * p.SpatialMergeSize), v.Width / (p.PatchSize * p.SpatialMergeSize) })],
         };
+    }
+
+    /// <summary>
+    /// The output rows of a perceiver resampler (<see cref="VisionParameters.ResamplerQueries"/>; both empty without one): per view of
+    /// <paramref name="viewPatches"/> patches (views one after the other), one row per learned query, each attending to its view's patches.
+    /// </summary>
+    private (int[] Queries, int[] Spans) ResamplerRows(int[] viewPatches)
+    {
+        int q = p.ResamplerQueries;
+        if (q <= 0)
+        {
+            return ([], []);
+        }
+
+        var queries = new int[viewPatches.Length * q];
+        var spans = new int[queries.Length * 2];
+        int first = 0;
+        for (int v = 0; v < viewPatches.Length; v++)
+        {
+            for (int i = 0; i < q; i++)
+            {
+                int r = v * q + i;
+                queries[r] = i;
+                spans[r * 2] = first;
+                spans[r * 2 + 1] = viewPatches[v];
+            }
+
+            first += viewPatches[v];
+        }
+
+        return (queries, spans);
     }
 
     /// <summary>
@@ -1082,6 +1114,20 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             for (int i = 0; i < n; i++)
             {
                 index[i] = side * positions[i * 2] / gh * side + side * positions[i * 2 + 1] / gw;
+                weight[i] = 1f;
+            }
+
+            return (index, weight);
+        }
+
+        if (p.PositionInterpolation == VisionParameters.BucketRowInterpolation)
+        {
+            // MiniCPM-Llama3-V 2.5's remote code sees each packed view as one row of gh·gw patches: patch i (raster order) reads entry ⌊side·i/(gh·gw)⌋
+            // of the grid's first row.
+            long count = (long)gh * gw;
+            for (int i = 0; i < n; i++)
+            {
+                index[i] = (int)(side * ((long)positions[i * 2] * gw + positions[i * 2 + 1]) / count);
                 weight[i] = 1f;
             }
 

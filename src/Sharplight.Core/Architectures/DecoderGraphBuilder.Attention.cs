@@ -284,6 +284,10 @@ internal sealed partial class DecoderGraphBuilder
             _lookahead ??= b.Input("attention_lookahead", InputRole.AttentionLookahead, DataType.I32, new Shape(Dim.Sym(WellKnown.LookaheadSymbol)));
             attnIn = [.. attnIn, _lookahead];
             attrs.Add(("lookahead", true));
+            if (_lookaheadBlock && _hp.Windowed(il))
+            {
+                attrs.Add(("lookahead_block", true));   // a block longer than the window still sees itself whole (PaliGemma 2's prefix)
+            }
         }
 
         return b.Emit1("CachedAttention", attnIn, Attributes.From([.. attrs]), $"{p}attn");

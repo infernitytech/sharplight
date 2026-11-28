@@ -17,7 +17,7 @@ public sealed class VisionEncoder : IDisposable
     private readonly CompiledModel? _tile;
     private readonly RunParameters _run = new();
     private readonly Value? _patches, _positions, _embIndex, _embWeight;
-    private readonly Value? _windowSpans, _windowOrder, _layout, _trunkOrder, _patchRows, _vitSpans, _mergedSpans, _convNeighbors;
+    private readonly Value? _windowSpans, _windowOrder, _layout, _trunkOrder, _patchRows, _vitSpans, _mergedSpans, _convNeighbors, _resamplerQueries, _resamplerSpans;
     private readonly string _output = VisionParameters.EmbeddingsOutput;
 
     /// <summary>The model the encoder belongs to.</summary>
@@ -100,7 +100,8 @@ public sealed class VisionEncoder : IDisposable
     /// <summary>
     /// Output tokens per image the encoder is compiled for: <c>MaxTokens</c> of <paramref name="limits"/>, else the model's pixel budget where it is below
     /// <see cref="DefaultMaxTokens"/> (<paramref name="modelBudget"/>: the preprocessor then keeps max_pixels itself, as the reference processor; #145),
-    /// else <see cref="DefaultMaxTokens"/>; tiled towers get room for their largest grid.
+    /// else <see cref="DefaultMaxTokens"/>; tiled towers get room for their largest grid, fixed-square towers (<see cref="VisionParameters.ImageSize"/>,
+    /// which never resize below it) for their square (PaliGemma 896²: 4096 tokens; #148).
     /// </summary>
     internal static int TokenBound(VisionParameters p, ImageTokenLimits? limits, out bool modelBudget)
     {
@@ -121,6 +122,11 @@ public sealed class VisionEncoder : IDisposable
         {
             // Tiled towers (Idefics3): the image size follows the tile grid, not the token limits; room for the largest grid.
             maxTokens = Math.Max(maxTokens, p.MaxTiledTokens);
+        }
+        else if (p.ImageSize > 0 && p.PatchSize > 0)
+        {
+            int side = p.ImageSize / (p.PatchSize * Math.Max(1, p.SpatialMergeSize));
+            maxTokens = Math.Max(maxTokens, p.OutputTokenCount(side, side));
         }
 
         return maxTokens;
@@ -159,6 +165,8 @@ public sealed class VisionEncoder : IDisposable
         _vitSpans = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.VitMergerSpansInput);
         _mergedSpans = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.MergedSpansInput);
         _convNeighbors = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.ConvNeighborsInput);
+        _resamplerQueries = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.ResamplerQueriesInput);
+        _resamplerSpans = g.Inputs.FirstOrDefault(v => v.Input!.Name == VisionParameters.ResamplerSpansInput);
     }
 
     /// <summary>Width of one embedding row: the language model's hidden size, times 1 + the number of DeepStack layers.</summary>
@@ -270,6 +278,20 @@ public sealed class VisionEncoder : IDisposable
 
             _compiled.SetInput<int>(_layout, image.Layout);
             rows = image.Layout.Length;
+            _run.Symbols[VisionParameters.OutputSymbol] = rows;
+        }
+
+        if (_resamplerQueries is not null)
+        {
+            // The perceiver resampler: one output row per learned query and view.
+            if (image.ResamplerQueries.Length == 0 || image.ResamplerSpans.Length != 2 * image.ResamplerQueries.Length)
+            {
+                throw new ArgumentException("The image was not preprocessed for this encoder's resampler (query rows missing).", nameof(image));
+            }
+
+            _compiled.SetInput<int>(_resamplerQueries, image.ResamplerQueries);
+            _compiled.SetInput<int>(_resamplerSpans!, image.ResamplerSpans);
+            rows = image.ResamplerQueries.Length;
             _run.Symbols[VisionParameters.OutputSymbol] = rows;
         }
 

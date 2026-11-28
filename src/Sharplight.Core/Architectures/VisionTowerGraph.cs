@@ -44,6 +44,8 @@ internal static class VisionTowerGraph
         Value? vitSpans = null;
         Value? mergedSpans = null;
         Value? convNeighbors = null;
+        Value? resamplerQueries = null;
+        Value? resamplerSpans = null;
         using (b.Group("input"))
         {
             var patches = b.Input(VisionParameters.PatchesInput, InputRole.Media, DataType.F32, new Shape(N, p.PatchDim));
@@ -86,6 +88,14 @@ internal static class VisionTowerGraph
             if (p.WindowSize > 0)
             {
                 windowOrder = b.Input(VisionParameters.WindowOrderInput, InputRole.Other, DataType.I32, new Shape(Dim.Sym(VisionParameters.MergedSymbol)));
+            }
+
+            if (p.ResamplerQueries > 0)
+            {
+                // MiniCPM-V's perceiver resampler: per output row, its learned query and its view's patches.
+                var R = Dim.Sym(VisionParameters.OutputSymbol);
+                resamplerQueries = b.Input(VisionParameters.ResamplerQueriesInput, InputRole.Other, DataType.I32, new Shape(R));
+                resamplerSpans = b.Input(VisionParameters.ResamplerSpansInput, InputRole.Other, DataType.I32, new Shape(R, 2));
             }
 
             if (p.HasLayout)
@@ -174,6 +184,13 @@ internal static class VisionTowerGraph
         if (b.HasWeight("vision.post_norm.weight"))
         {
             x = Norm(b, p, x, "vision.post_norm");
+        }
+
+        if (resamplerQueries is not null)
+        {
+            using var _ = b.Group("vision.resampler");
+            b.Output(VisionParameters.EmbeddingsOutput, Resampler(b, p, x, positions, resamplerQueries, resamplerSpans!));
+            return b.Build();
         }
 
         if (p.MergerPool)
@@ -479,6 +496,43 @@ internal static class VisionTowerGraph
         var up = b.Linear(Norm(b, p, windows, w + "merged_norm"), w + "up.weight", w + "up.bias");
         var down = b.Linear(Activation(b, up, "gelu_tanh"), w + "down.weight", w + "down.bias");
         return b.Add(down, b.Scale(sum, 0.25f, 0f), $"{w}out");
+    }
+
+    /// <summary>
+    /// MiniCPM-V's perceiver resampler (<c>vision.resampler.*</c>, see <see cref="VisionParameters"/>): one cross-attention of the learned queries over each
+    /// view's trunk rows. Values are LayerNorm <c>kv_norm</c>(<c>kv_proj</c>(x)), keys the values plus the 2-D sincos embedding of the patch's (row, col)
+    /// in its view ([sin(col·ω), cos(col·ω), sin(row·ω), cos(row·ω)], ω_i = 10000^(−i / (W/4))); queries are LayerNorm <c>q_norm</c>(<c>query</c>), one per
+    /// output row (<paramref name="queries"/>), each attending to its view's patches (<paramref name="spans"/>); then <c>attention.o</c>, LayerNorm
+    /// <c>post_norm</c> and <c>proj</c>. [N, hidden] → [R, W].
+    /// </summary>
+    private static Value Resampler(GraphBuilder b, VisionParameters p, Value x, Value positions, Value queries, Value spans)
+    {
+        const string w = "vision.resampler.";
+        int width = p.OutHiddenSize;
+        int heads = p.ResamplerHeads > 0 ? p.ResamplerHeads : width / 128;
+        int hd = width / heads;
+        int f = width / 4;
+        var omega = new float[f];
+        for (int i = 0; i < f; i++)
+        {
+            // numpy's float32 omega: 1 / 10000 ** (i / f).
+            omega[i] = 1f / MathF.Pow(10000f, (float)i / f);
+        }
+
+        var values = Norm(b, p, b.Linear(x, w + "kv_proj.weight"), w + "kv_norm");
+        var pos = b.Emit1("Cast", [positions], Attributes.From(("type", DataType.F32.Name)));
+        var cw = b.Constant("resampler_omega", DataType.F32, new Shape(1, f), Bytes(omega));
+        var col = b.Mul(b.Slice(pos, 1, 1, 1), cw);
+        var row = b.Mul(b.Slice(pos, 1, 0, 1), cw);
+        var sincos = b.Concat(1, b.Unary("Sin", col), b.Unary("Cos", col), b.Unary("Sin", row), b.Unary("Cos", row));
+        var keys = b.Add(values, sincos, "resampler_keys");
+        var query = Norm(b, p, b.Weight(w + "query"), w + "q_norm");
+        var q = b.Reshape(b.Gather(b.Linear(query, w + "attention.q.weight", w + "attention.q.bias"), queries, "resampler_queries"), 0, heads, hd);
+        var k = b.Reshape(b.Linear(keys, w + "attention.k.weight", w + "attention.k.bias"), 0, heads, hd);
+        var v = b.Reshape(b.Linear(values, w + "attention.v.weight", w + "attention.v.bias"), 0, heads, hd);
+        var attn = b.Emit1("Attention", [q, k, v, spans], Attributes.From(("scale", 1f / MathF.Sqrt(hd)), ("causal", false)), "resampler_attn");
+        var o = b.Linear(b.Reshape(attn, 0, width), w + "attention.o.weight", w + "attention.o.bias");
+        return b.Linear(Norm(b, p, o, w + "post_norm"), w + "proj.weight", null, "resampler_out");
     }
 
     // A residual branch times its per-channel layer scale (InternViT's ls1 / ls2), when the tower has one.
