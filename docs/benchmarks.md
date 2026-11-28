@@ -20437,3 +20437,88 @@ cd bench/s58_attn   # CUDA 13.2's nvcc needs gcc <= 15 on Fedora 44: -ccbin g++-
   -DHAS_SINKS=0 -DFN_WARPS=8 -DFN_MR=1 -DFN_STAGES=3 -DFN_BC=64 -DFN_TAIL=1 -DFN_SLOTS=188 \
   -DKFILE='"../../src/Sharplight.Shaders/Kernels/attn_prefill_native.cu"' bench_attn.cu -o b && NOREF=1 ./b
 ```
+
+## 147. CUDA prefill on GeForce Ada: K-quant / Q8_0 prompt GEMMs on a hand-written int8 MMA GEMM (Qwen3-8B Q4_K_M pp512 / 2048 / 8192 / 32768 0.58 / 0.73 / 0.74 / 0.78x → 1.02 / 1.03 / 1.00 / 0.97x of llama.cpp CUDA; RTX 4090) (2026-11-28)
+
+Issue #182, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), llama.cpp b11177 (CUDA 12.8 release build, `LLAMA_CUDA_BUILD=cuda12`).
+§137 found CUDA prefill at 0.58-0.78x of llama.cpp on Ada while the same models are at 0.91-1.0x on Blackwell: 90 % of the pp512 GPU time
+was gemm_cm2 on f16 tiles with f32 accumulation, which GeForce Ada runs at half rate (165 TFLOPS) against 660 int8 TOPS. llama.cpp's CUDA
+prefill is MMQ (q8_1 activations, int8-unpacked weights on `mma.sync ... s8`). Raw output: `bench/results/s147/feed/`.
+
+### 147.1 The kernel (`gemm_mmq_native.cu`, `native_gemm_int8`)
+
+* Same scheme as llama.cpp's MMQ: activations quantized to q8_1 per 32 values (the existing `quantize_q8_1`), Q4_K / Q5_K / Q6_K / Q8_0R
+  weights unpacked to int8 rows in shared memory, one `mma.sync.m16n8k32.row.col.s32.s8.s8.s32` per 16 tokens x 8 weight rows x 32 values
+  (Q6_K: two m16n8k16, one per 16-value scale), and per 32-value block `acc += d_x · (d_w · C) - s_x · m_w` in f32.
+* The int32 → f32 conversion costs nothing: every MMA starts from C = 0x4B400000 (the bits of 1.5 · 2^23), so its sum reads as the float
+  1.5 · 2^23 + C exactly (|C| < 2^22). `fma(F, d_w, -1.5 · 2^23 · d_w)` is then the exactly rounded `d_w · C` because the second term is exact
+  (d_w = f16 d times a 6- or 8-bit integer scale): three FFMAs per accumulator and block (Q8_0R two, Q6_K three and an add). A first Q6_K
+  form that folded both halves into one chain (`fma(F_lo, d_lo, fma(F_hi, d_hi, -M (d_lo + d_hi)))`) rounded ~1 integer unit per block and
+  failed `MmqTests.ExactActivations` (0.03 on 3.9); the kept form rounds each half exactly.
+* 256 threads, tiles of 128 weight rows x 128 tokens (64 up to 64 rows), warp tiles 64 x 32; 128-value K steps in two stages of 48 KB
+  (activation rows and scales by `cp.async`, weights loaded into registers during the previous step's MMAs and unpacked into 144-byte rows
+  plus a float4 scale word per row and block). A dual gate / up form (`MQN_DUAL`, interleaved rows, the SwiGLU product in the store) replaces
+  the dual gemm_cm2 (which the int8 path otherwise loses: separate SiLU·mul launch 320 µs per layer at 2048 rows), and grids under half the
+  SMs split K (reduced in the last block of the tile, in slice order; the dual form takes the single form's split, so its products stay
+  bitwise equal to the separate GEMM's).
+* Gating: `native_gemm_int8` is set for compute capability 8.9 (`CudaDeviceProperties.FeaturesFor`); there K-quants take the int8 GEMMs
+  by default (`UseMmq`), from 65 rows (`NativeMmqMinRows`): at 33-64 rows the K-quant decode GEMM (§77) is faster (µs at 33 / 48 / 64 rows,
+  Q4_K [4096 → 12288]: 94 / 72 / 63 vs 62 / 52 / 66; Q6_K [12288 → 4096] 107 / 108 / 109 vs 70 / 66 / 74). `SHARPLIGHT_NATIVE_MMQ=0` is the
+  A/B switch (gemm_cm2, or `mmq.slang` for its default formats), `=1` force-enables it on other GPUs from 8.0 (sm_120 not measured: #215).
+
+### 147.2 Per kernel (BenchTests.MatMulPrefill, 4 weight copies, µs per product including a quarter of the shared quantize_q8_1)
+
+| product (K → N) | 512 rows: int8 GEMM | 512 rows: gemm_cm2 | 2048 rows: int8 GEMM | 2048 rows: gemm_cm2 |
+|---|---:|---:|---:|---:|
+| Q4_K [4096 → 1024] (k / v) | 37 | 43 | 92 | 217 |
+| Q4_K [4096 → 4096] | - | - | 346 | 531 |
+| Q4_K [4096 → 12288] | 242 | 538 | 956 | 1507 |
+| Q4_K [4096 → 12288] x2 dual gate / up + SiLU·mul | 480 | 1033 | 1863 | 3283 |
+| Q4_K [12288 → 4096] | 237 | 630 | 989 | 1507 |
+| Q6_K [4096 → 1024] | 43 | 45 | 112 | 237 |
+| Q6_K [4096 → 4096] | 107 | 241 | 412 | 539 |
+| Q6_K [12288 → 4096] | 317 | 717 | 1226 | 1634 |
+
+Q8_0 at 512 rows (gemm_cm2 below 4096, `mmq.slang` above, against the int8 MMA GEMM): [2048 → 2048] 49 → 33, [2048 → 8192] 153 → 81,
+[8192 → 2048] 164 → 85, [4096 → 4096] 109 → 77, [4096 → 12288] 316 → 222 µs. The kernel runs at ~210-230 int8 TOPS of the card's 660 at
+2048 rows (Q6_K ~170). Bisecting with `SHARPLIGHT_NATIVE_MMQ_MACROS` (`MQN_DEBUG_NOEPI` / `_NOMMA` / `_NOX` / `_NOW` strip the epilogue,
+the MMAs, the activation copies and the weight loads) on Q4_K [12288 → 4096] at 2048 rows: the skeleton without any of them (ldmatrix,
+adds, barriers) alone takes ~300 of the ~990 µs; activation copies and weight loads each add 100-200 µs, the MMAs ~120, the epilogue ~160.
+Neither 16 warps per block (32 x 32 warp tiles) nor unrolling the four 32-value blocks of a step helped Q4_K (Q6_K: unrolled, -10 %,
+kept). A deeper copy ring on raw weight blocks is #216.
+
+### 147.3 End to end (bench/s74_feed.sh, same statistic as §137: mean of the per-run rates on both sides)
+
+`LENS="512 2048 8192 32768" DEPTHS="" SEQS="" bench/s74_feed.sh bench/results/s147/feed qwen3-8b ~/models/gguf/feed/Qwen3-8B-Q4_K_M.gguf cuda`
+
+| prompt | Sharplight CUDA §137 | Sharplight CUDA now | llama.cpp CUDA | ratio §137 → now |
+|---|---:|---:|---:|---:|
+| pp512 | 6919 | 12419 (± 1391; best 13160) | 12175 (± 791) | 0.58 → 1.02 |
+| pp2048 | 8903 | 12731 | 12345 | 0.73 → 1.03 |
+| pp8192 | 8009 | 10938 | 10908 | 0.74 → 1.00 |
+| pp32768 | 5793 | 7215 | 7471 | 0.78 → 0.97 |
+
+GPU time per 2048-row pass (`SHARPLIGHT_CUDA_PROFILE=1`): 231.2 → 159.6 ms. Dual gate / up 2983 → 1809 µs per layer, [4096 → 4096]
+482 → 307, Q6_K / Q4_K down [12288 → 4096] 1484 / 1368 → 1081 / 886, k / v [4096 → 1024] 204 → 79; the q8_1 quantization of the
+12288-wide down-projection input adds 131 µs per layer (#216: from the dual store). At 32768 rows attention dominates (0.97x). Decode
+(single stream 163.9 tok/s, unchanged) and decode batches up to 64 rows do not take the new path.
+
+### 147.4 Output changes
+
+Prompt passes of 65+ rows on Ada now multiply 8-bit activations, as llama.cpp's MMQ does (decode steps already ran the int-dot matvec).
+Last-row prompt logits of Qwen3-8B Q4_K_M (`sharplight --logits`, five 400-600-token prompts from the repository docs) against the CPU
+provider (f32 prompt GEMMs on the same weights): RMS 0.045 / 0.057 / 0.054 / 0.057 / 0.087 with the int8 GEMM, 0.009-0.017 with the f16
+path (`SHARPLIGHT_NATIVE_MMQ=0`); the top token agrees in all five. That is the size of the int-dot drift noted in CLAUDE.md (0.09 RMS on
+Raon-1-mini, llama.cpp CPU's q8_K 0.115). Greedy text of long prompts can therefore differ from earlier builds on Ada. MTP verification
+rows run the decode path and are unaffected; decode batches up to 64 rows are unchanged.
+
+Tests (CUDA provider, RTX 4090, one process per class): Sharplight.Vulkan.Tests MatMul 168, Mmq 57 (new `SplitK`: a one-tile grid splitting
+K four ways), DualGemm 13 (dual vs separate bitwise, which needed the dual form to take the single form's K split), Fusion 107,
+RowInvariance 135, SkinnyGemm 46, MatMulEpilogue 16, NormHalfCopy 23, QuantFormat 197, SplitHalfGemm 15, Moe 131, BatchMatMul 19: 0 failed.
+On Vulkan MatMul 168 (1 skipped), Mmq 51, DualGemm 13: 0 failed. Two tests changed: `NormHalfCopyTests.NormThenPrefillGemms` checks the f16
+norm copy and disables `native_gemm_int8`; `MatMulEpilogueTests.ProjectionBiases` (bias ordering) keeps the int8 GEMM with the quantized
+tolerance 6e-2 → 8e-2 (q4_k at 448 rows: 0.066; a missing bias is ~0.5). Families.Tests on CUDA (`SHARPLIGHT_TEST_CUDA=1`;
+`CudaParityTests`, `VerificationRowInvarianceTests`, `IntDotAccuracyTests`, `LogprobReferenceTests`): 11 passed, 44 skipped (models absent on
+fedora-ws, large cases off), 1 failed — a CPU logprob case that did not fit host memory (the shared host was at its limit). These cases
+either disable `matrix_int8` (CudaParity) or have prompts below 65 rows, so they do not reach the new GEMM; the prompt-logit check that
+does is 147.4. The CUDA `FamilyGenerationTests` run was killed by the OOM killer twice (host memory again) and is not reported.
