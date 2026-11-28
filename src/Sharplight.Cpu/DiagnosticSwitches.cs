@@ -12,6 +12,7 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_GEMM_MIN_ROWS=n</c>: override the row thresholds from which matmul takes the GEMM path.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PAIR=1|true</c>: lower the gate and up expert projections of a layer separately instead of as one pair.</item>
 /// <item><c>SHARPLIGHT_CPU_PROFILE=1|true|min</c>: per-op timing report (<c>min</c>: minimum per op instance).</item>
+/// <item><c>SHARPLIGHT_CPU_NO_POOL_SEPARABLE=1</c>: channels-last pooling always runs the direct window loop (no separable row / column passes).</item>
 /// <item><c>SHARPLIGHT_CPU_WINOGRAD=auto|n|0</c>: from which batch (0: never) 3x3 stride-1 channels-last convs run by Winograd F(4x4, 3x3) (<see cref="WinogradConvOp.Policy"/>).</item>
 /// </list>
 /// </summary>
@@ -31,4 +32,10 @@ internal static class DiagnosticSwitches
 
     /// <summary>True when paired expert projections (gate and up of one layer, see <c>PairedMatMulId</c>) are disabled.</summary>
     public static readonly bool NoExpertPairs = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_PAIR") is "1" or "true";
+
+    /// <summary>
+    /// True when channels-last pooling keeps the direct window loop for every window (<c>SHARPLIGHT_CPU_NO_POOL_SEPARABLE=1</c>), as
+    /// before #65, instead of the separable form for windows where it reads less.
+    /// </summary>
+    public static readonly bool NoPoolSeparable = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_POOL_SEPARABLE") == "1";
 }

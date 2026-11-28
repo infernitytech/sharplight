@@ -1,0 +1,24 @@
+{"round": 0, "engine": "sl", "manifest": "resnet50-v1-12.json", "batch": 1, "minMs": 12.932, "medMs": 16.389, "parityOk": true, "pools": {"Pool.cl.max": 0.041, "Pool.cl.global.avg": 0.005}}
+{"round": 0, "engine": "base", "manifest": "resnet50-v1-12.json", "batch": 1, "minMs": 13.077, "medMs": 16.878, "parityOk": true, "pools": {"Pool.cl.max": 0.093, "Pool.cl.global.avg": 0.008}}
+{"round": 0, "engine": "sl", "manifest": "resnet50-v1-12.json", "batch": 8, "minMs": 79.457, "medMs": 82.187, "parityOk": true, "pools": {"Pool.cl.max": 0.288, "Pool.cl.global.avg": 0.042}}
+{"round": 0, "engine": "base", "manifest": "resnet50-v1-12.json", "batch": 8, "minMs": 79.737, "medMs": 92.663, "parityOk": true, "pools": {"Pool.cl.max": 0.769, "Pool.cl.global.avg": 0.054}}
+{"round": 0, "engine": "sl", "manifest": "yolov10n.json", "batch": 1, "minMs": 19.93, "medMs": 21.79, "parityOk": true, "pools": {"Pool.cl.max": 0.041}}
+{"round": 0, "engine": "base", "manifest": "yolov10n.json", "batch": 1, "minMs": 23.242, "medMs": 36.9, "parityOk": true, "pools": {"Pool.cl.max": 0.116}}
+{"round": 0, "engine": "sl", "manifest": "mobilenetv2-12.json", "batch": 1, "minMs": 3.126, "medMs": 5.156, "parityOk": true, "pools": {"Pool.cl.global.avg": 0.004}}
+{"round": 0, "engine": "base", "manifest": "mobilenetv2-12.json", "batch": 1, "minMs": 3.47, "medMs": 4.7, "parityOk": true, "pools": {"Pool.cl.global.avg": 0.005}}
+{"round": 1, "engine": "sl", "manifest": "resnet50-v1-12.json", "batch": 1, "minMs": 16.143, "medMs": 25.473, "parityOk": true, "pools": {"Pool.cl.max": 0.045, "Pool.cl.global.avg": 0.006}}
+{"round": 1, "engine": "base", "manifest": "resnet50-v1-12.json", "batch": 1, "minMs": 15.834, "medMs": 25.522, "parityOk": true, "pools": {"Pool.cl.max": 0.107, "Pool.cl.global.avg": 0.01}}
+{"round": 1, "engine": "sl", "manifest": "resnet50-v1-12.json", "batch": 8, "minMs": 110.171, "medMs": 135.487, "parityOk": true, "pools": {"Pool.cl.max": 0.449, "Pool.cl.global.avg": 0.049}}
+{"round": 1, "engine": "base", "manifest": "resnet50-v1-12.json", "batch": 8, "minMs": 110.101, "medMs": 137.258, "parityOk": true, "pools": {"Pool.cl.max": 0.984, "Pool.cl.global.avg": 0.067}}
+{"round": 1, "engine": "sl", "manifest": "yolov10n.json", "batch": 1, "minMs": 25.707, "medMs": 45.471, "parityOk": true, "pools": {"Pool.cl.max": 0.058}}
+{"round": 1, "engine": "base", "manifest": "yolov10n.json", "batch": 1, "minMs": 22.976, "medMs": 48.323, "parityOk": true, "pools": {"Pool.cl.max": 0.134}}
+{"round": 1, "engine": "sl", "manifest": "mobilenetv2-12.json", "batch": 1, "minMs": 3.008, "medMs": 3.169, "parityOk": true, "pools": {"Pool.cl.global.avg": 0.003}}
+{"round": 1, "engine": "base", "manifest": "mobilenetv2-12.json", "batch": 1, "minMs": 3.217, "medMs": 5.118, "parityOk": true, "pools": {"Pool.cl.global.avg": 0.004}}
+{"round": 2, "engine": "sl", "manifest": "resnet50-v1-12.json", "batch": 1, "minMs": 15.379, "medMs": 18.746, "parityOk": true, "pools": {"Pool.cl.max": 0.053, "Pool.cl.global.avg": 0.007}}
+{"round": 2, "engine": "base", "manifest": "resnet50-v1-12.json", "batch": 1, "minMs": 15.457, "medMs": 24.901, "parityOk": true, "pools": {"Pool.cl.max": 0.103, "Pool.cl.global.avg": 0.009}}
+{"round": 2, "engine": "sl", "manifest": "resnet50-v1-12.json", "batch": 8, "minMs": 84.741, "medMs": 90.3, "parityOk": true, "pools": {"Pool.cl.max": 0.321, "Pool.cl.global.avg": 0.039}}
+{"round": 2, "engine": "base", "manifest": "resnet50-v1-12.json", "batch": 8, "minMs": 104.349, "medMs": 127.913, "parityOk": true, "pools": {"Pool.cl.max": 0.759, "Pool.cl.global.avg": 0.077}}
+{"round": 2, "engine": "sl", "manifest": "yolov10n.json", "batch": 1, "minMs": 20.274, "medMs": 22.184, "parityOk": true, "pools": {"Pool.cl.max": 0.045}}
+{"round": 2, "engine": "base", "manifest": "yolov10n.json", "batch": 1, "minMs": 20.875, "medMs": 21.776, "parityOk": true, "pools": {"Pool.cl.max": 0.114}}
+{"round": 2, "engine": "sl", "manifest": "mobilenetv2-12.json", "batch": 1, "minMs": 2.526, "medMs": 3.494, "parityOk": true, "pools": {"Pool.cl.global.avg": 0.003}}
+{"round": 2, "engine": "base", "manifest": "mobilenetv2-12.json", "batch": 1, "minMs": 2.585, "medMs": 3.259, "parityOk": true, "pools": {"Pool.cl.global.avg": 0.004}}

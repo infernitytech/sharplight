@@ -21040,3 +21040,54 @@ Left on vit: Attention.tiled (41 ms at b8) and the Gelu epilogue (~10 ms).
   `nonmaxsuppression_*` and `roialign_*` case passes. The onnx wheel no longer ships the node test data; it was generated with
   `onnx.backend.test.case.node.collect_testcases` written out like `backend-test-tools generate-data` into
   `~/models/onnx/backend-node-1.23.2`.
+
+## 153. CPU channels-last pooling: four channel vectors per pass, native max, window tables and a separable form for stride-1 windows (ResNet-50 stem max pool 2.3x / 2.6x at b1 / b8 in the model, YOLO SPPF pools 2.8x; end to end within noise) (2026-11-28)
+
+Issue #65 (roadmap "Performance ideas → CPU": cheaper b1 pooling / global-mean ops). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3,
+AVX2), shared with other agents (load ~50 during the runs), 8 threads pinned to cores 40-47. Raw data and scripts:
+[`bench/results/cpu-pool-65/`](../bench/results/cpu-pool-65) (`ab.sh` / `ab.jsonl`: OnnxBench of this branch and of `main` at
+f651ebae, interleaved, three rounds, per-op minima from `SHARPLIGHT_CPU_PROFILE=min`; `micro.txt`: `BenchTests.PoolThroughput`).
+
+**Profile first.** In steady state (per-op minima) pooling was already a small share: ResNet-50 b1 max pool 0.09 ms + global mean
+0.008 ms of 14.7 ms (0.7 %), yolov10n's three SPPF max pools 0.10 ms of 19.9 ms (0.5 %), MobileNetV2's global mean 3 µs. The larger
+shares in the plain `SHARPLIGHT_CPU_PROFILE=1` table (mobilenet global mean 2.2 %, yolov10n `Reduce.Max` 1.7 %) are the first
+(JIT) run averaged in, not steady-state cost. The ops were nevertheless latency-bound, 3-5 cycles per vector load:
+
+* one max / add chain per output pixel and channel vector (Zen 3 `vmaxps` / `vaddps`: 3 cycles), now **four adjacent channel vectors
+  per pass** (`ChannelsLastPoolOp.Blocked.cs`; channel blocks are whole four-vector groups, so a 256-channel global mean is 8 tasks
+  instead of 16 single-vector ones). Per channel the combination order is unchanged.
+* `TL.Max` is .NET's IEEE `Vector256.Max` (NaN / signed-zero handling, several instructions); pooling now uses the new
+  `IFloatLanes.MaxNative` (one `maxps`, `MaxNative(v, acc)`: NaN inputs are skipped as in the NCHW `PoolOp`).
+* two integer divisions per output pixel and vector for the window bounds and the average divisor, now **per-row / per-column tap
+  tables** and a per-pixel 1 / count table built at compile time.
+* stride-1 windows (SPPF 5x5, 3x3 average) take a **separable** form when it reads fewer vectors (k_h·W + k_w·W_o < k_h·k_w·W_o): the
+  window's input rows reduced per column into a stack buffer, then the columns per output (`SHARPLIGHT_CPU_NO_POOL_SEPARABLE=1` keeps the
+  direct loop). Max results are bit-identical; average sums are reordered (≤ 1 ulp-level differences).
+
+Isolated op (`PoolThroughput`, [1, H, W, C] channels-last buffers, p10 of 500 runs, µs):
+
+| op | 1 thread main | 1 thread #65 | | 8 threads main | 8 threads #65 | |
+|---|---:|---:|---:|---:|---:|---:|
+| max 3x3 s2 p1, 64x112x112 (ResNet stem) | 420 | 98 | 4.3x | 84 | 21 | 4.0x |
+| max 5x5 s1 p2, 128x20x20 (SPPF) | 197 | 24 | 8.1x | 38 | 6.2 | 6.1x |
+| avg 3x3 s1 p1, 64x56x56 | 345 | 67 | 5.2x | 65 | 14 | 4.6x |
+| global mean 2048x7x7 | 32 | 9.6 | 3.3x | 6.8 | 2.7 | 2.5x |
+| global mean 1280x7x7 | 8.0 | 2.9 | 2.8x | 2.6 | 1.4 | 1.9x |
+| global mean 256x56x56 | 242 | 62 | 3.9x | 38 | 16 | 2.4x |
+
+Inside the models the input of the pool comes from the producing conv through L3 / DRAM, so the gains are smaller (per-op minima
+over three rounds, ms; parity against the ORT references passes on every row):
+
+| model | batch | op | main | #65 | model min, main → #65 |
+|---|---:|---|---:|---:|---:|
+| resnet50-v1-12 | 1 | Pool.cl.max / global.avg | 0.093 / 0.008 | 0.041 / 0.005 | 13.08 → 12.93 |
+| resnet50-v1-12 | 8 | Pool.cl.max / global.avg | 0.759 / 0.054 | 0.288 / 0.039 | 79.7 → 79.5 |
+| yolov10n | 1 | Pool.cl.max (3 ops) | 0.114 | 0.041 | 20.9 → 19.9 |
+| mobilenetv2-12 | 1 | Pool.cl.global.avg | 0.004 | 0.003 | 2.59 → 2.53 |
+
+End to end that is 0.1-0.5 ms (≤ 1-2 %), inside this shared host's run-to-run noise; the model medians were too noisy to quote.
+
+**Not done: fusing the global mean into the producer's epilogue.** After this change the global means cost 3-5 µs at b1 (0.03 % of
+ResNet-50); a fused form needs per-task partial sums in the conv kernels' epilogues and a reduction across tasks, which costs more
+complexity than the remaining time is worth. The larger non-conv share in yolov10n is `Concat` + `Copy` (2.3 ms, 12 % of its profile),
+filed as a follow-up.
