@@ -4343,8 +4343,7 @@ Verification of the sampling model: the mixture parameters of every step are com
 seeded paths) is compared in probability space with the quantiles of 20000 torch samples: every reference quantile at level l lies between the
 forecast's quantiles at l ± 0.025 (about five standard errors), which holds for all 6 748 checks of the eight cases (torch's RNG is not reproduced, and
 level-space bounds fail in heavy tails, where torch's own seeds differ by up to a quarter of the forecast range on the constant series). Not done:
-batching several independent series in one pass, multivariate requests on Moirai-MoE (it keeps the default implementation of section 30), the
-automatic patch size for multivariate requests on Moirai 1.1 (refused; uni2ts' validation loss over several targets and covariates is not ported), a KV
+batching several independent series in one pass, a KV
 cache for Moirai-MoE's patch-by-patch decoding (every pass re-scales the path, so the reference re-runs the whole sequence too).
 
 ### 29.1 Multivariate series and covariates (2026-11-28, issue #112)
@@ -4383,6 +4382,32 @@ covariates (one with gaps), one target with a covariate over 200 steps, two targ
 parameter within 6e-6 (`Moirai1_multivariate_distributions_match_the_reference`), and the sampled quantiles pass the probability-space check of 20000
 samples (`Moirai1_multivariate_sampled_quantiles_match_the_reference_statistically`).
 
+### 29.2 Moirai-MoE multivariate, automatic patch size for multivariate requests (2026-11-28, issue #218)
+
+- **Moirai-MoE** implements `ForecastAsync(TimeSeriesForecastRequest)` too (uni2ts' `MoiraiMoEForecast` with `target_dim`, `feat_dynamic_real`,
+  `past_feat_dynamic_real`): `MoiraiGraph.BuildMixtureDecoder` takes the variate columns like the other forms, and the rows of a path are ordered by
+  time id as for Moirai 2.0 (per context patch the rows of all variates, per fed patch the rows of the targets and the known-future covariates). The
+  last row of every target gives its next patch; every path draws all targets' next patches from one pass and feeds them back together (re-scaling
+  each target with its drawn values), so a pass per forecast patch serves every target. The first patch comes from one shared pass; later passes pack
+  as many paths as fit the univariate graph's row bound (at most 100), the multivariate graph compiles once per variate column count for that bound.
+- **Moirai 1.1, `AutoPatchSize` on multivariate requests**: `MoiraiForecast._val_loss` with several targets and covariates. The request's last
+  `horizon` steps are held out: every series' history before them is the context (its last 1000 steps), a known-future covariate's held-out steps are
+  its horizon values (they enter its scaler, as `feat_dynamic_real[context_length:]` does in uni2ts), past-only covariates keep the context only.
+  `SampleNLLLoss` divides every element's loss by the observed prediction elements of its (sample, variate) and sums, so the loss is the sum over
+  targets of each target's mean negative log density (a target without observed held-out values adds 0). The size with the lowest loss (the first of
+  equal ones) forecasts the whole request. A history not longer than the horizon leaves no validation context and is refused (`ArgumentException`;
+  pass a patch size).
+
+References: `reference_moirai.py --multivariate moirai-moe-1.0-R-{small,base}` (the seven cases of 29.1; per forecast patch and target the scaler and
+mixture parameters after a fixed fed path, every target fed its Student-t locations; plus 4000 seeded `forward()` paths for small) and
+`reference_moirai.py --auto --multivariate moirai-1.1-R-small` (refs/<model>-auto-multivariate.json: per case the validation loss of every patch size
+computed with `context_length` = history − horizon, so the whole history is the validation window without gluonts padding, the chosen size and that
+size's distribution on the whole history; the case whose history equals its horizon is skipped). Results: Moirai-MoE small every scaler and mixture
+parameter within 4e-6 on the CPU and the GPU (`MoiraiMoe_multivariate_step_distributions_match_the_reference`), base within 9.3e-6 (CPU), the sampled
+quantiles pass the probability-space check of the univariate MoE (`MoiraiMoe_multivariate_sampled_quantiles_match_the_reference_statistically`);
+Moirai 1.1 small validation losses within 1.2e-6, the same patch size in all six cases (8, 64 and 128 chosen), then that size's parameters as in 29.1
+(`Moirai1_multivariate_auto_patch_size_matches_the_reference`, CPU and GPU).
+
 ## 30. Time series: Chronos-2, multivariate series and covariates (2026-11-27, issue #91)
 
 Kind `time-series` like section 27; `amazon/chronos-2` under `~/models/timeseries/chronos-2` (config.json + model.safetensors), references from
@@ -4401,7 +4426,7 @@ covariate's fed-back forecast with its known values).
 
 API: `ITimeSeriesForecaster.ForecastAsync(TimeSeriesForecastRequest, options)` takes several targets (aligned, equal length) and covariates
 (`TimeSeriesCovariate`: a history and, for known-future covariates, the values over the horizon); all series of one request are one group. Models with
-`SupportsCovariates` (Chronos-2, Moirai 1.1 / 2.0 since #112, section 29.1) forecast the group jointly; the others get a default implementation that forecasts every target on its own and rejects
+`SupportsCovariates` (Chronos-2, Moirai 1.1 / 2.0 since #112, section 29.1, Moirai-MoE since #218, 29.2) forecast the group jointly; the others get a default implementation that forecasts every target on its own and rejects
 covariates (`NotSupportedException`). Without a horizon option, the known futures' length is the horizon. Categorical covariates (the pipeline's ordinal /
 target encoding of string columns) are not supported; encode them as numbers.
 

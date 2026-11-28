@@ -10,6 +10,11 @@ namespace Sharplight.TimeSeries;
 /// <see cref="TimeSeriesForecastOptions.SampleCount"/> sample paths draws that patch, appends it to its own context (re-scaled with the drawn values,
 /// as the module's scaler counts them as observed) and predicts the next, until the horizon is covered; up to <see cref="MaxPathsPerPass"/> paths
 /// run packed in one pass. The quantiles are the paths' empirical quantiles, the mean their mean. Missing values are 0 with a false observation flag.
+/// Multivariate requests (several targets, covariates; uni2ts' <c>target_dim</c>, <c>feat_dynamic_real</c>, <c>past_feat_dynamic_real</c>) pack every series
+/// as a variate (<see cref="MoiraiVariates"/>, the graph built for <see cref="TimeSeriesGraphs.VariateColumnsDimension"/>), the rows of a path ordered by time
+/// id so that the attention causal in time across variates is a span per row (as <see cref="QuantileDecoderForecasterClient"/>): the last row of every
+/// target gives its next patch, every path draws all targets' next patches and feeds them back together, and a known-future covariate's horizon rows join
+/// a pass once the fed rows reach their time.
 /// </summary>
 internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
 {
@@ -23,7 +28,9 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
     private readonly int _maxHorizon;
     private readonly int _defaultSamples;
     private readonly MixtureDistribution _mixture;
+    private readonly long _rowBudget;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Dictionary<int, (CompiledModel Compiled, long Rows)> _multivariate = [];
     private bool _disposed;
 
     public MixtureDecoderForecasterClient(TaskModel model)
@@ -36,6 +43,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
         _maxHorizon = component.ConfigValue(TimeSeriesGraphs.MaxHorizonKey, 2048);
         _defaultSamples = component.ConfigValue(TimeSeriesGraphs.SampleCountKey, 100);
         _mixture = new MixtureDistribution(component.ConfigValue(TimeSeriesGraphs.ComponentsKey, ""));
+        _rowBudget = component.SymbolBounds.GetValueOrDefault(TimeSeriesGraphs.PatchSymbol, 0);
         _compiled = model.CompileComponent(ModelComponentRoles.Decoder, TimeSeriesGraphs.MixtureDecoderGraph);
         Metadata = TaskClientMetadata.For(model.Definition);
     }
@@ -48,6 +56,9 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
 
     public IReadOnlyList<float> QuantileLevels => s_levels;
 
+    /// <summary>Moirai-MoE forecasts several targets jointly and uses covariates (past-only and known-future).</summary>
+    public bool SupportsCovariates => true;
+
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
@@ -58,15 +69,54 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
         int horizon = CheckHorizon(options?.Horizon ?? PredictionLength);
         int samples = options?.SampleCount ?? _defaultSamples;
         ArgumentOutOfRangeException.ThrowIfLessThan(samples, 1, nameof(options));
-        if (options?.PatchSize is int size && size != _patchSize && size != TimeSeriesForecastOptions.AutoPatchSize)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), $"Patch size {size} is not the model's ({_patchSize}).");
-        }
-
+        CheckPatchSize(options?.PatchSize);
         var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, s_levels);
         var random = options?.Seed is { } seed ? new Random(seed) : new Random();
         var context = history.ToArray();
         return BackgroundCompute.RunAsync(_gate, () => Forecast(context, horizon, samples, new VariateSampler(random), levels, cancellationToken), cancellationToken);
+    }
+
+    public async Task<TimeSeriesMultivariateForecast> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(request);
+        int horizon = CheckHorizon(TimeSeriesHistory.Horizon(request, options, PredictionLength));
+        TimeSeriesHistory.Validate(request, horizon);
+        if (request.Targets.Count == 1 && request.Covariates.Count == 0)
+        {
+            return new TimeSeriesMultivariateForecast([await ForecastAsync(request.Targets[0], (options ?? new()) with { Horizon = horizon }, cancellationToken).ConfigureAwait(false)]);
+        }
+
+        int samples = options?.SampleCount ?? _defaultSamples;
+        ArgumentOutOfRangeException.ThrowIfLessThan(samples, 1, nameof(options));
+        CheckPatchSize(options?.PatchSize);
+        var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, s_levels);
+        var sampler = new VariateSampler(options?.Seed is { } seed ? new Random(seed) : new Random());
+        var variates = MoiraiVariates.Create(request, ContextLength, horizon, _patchSize);
+        return await BackgroundCompute.RunAsync(_gate, () => Forecast(variates, horizon, samples, sampler, levels, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The multivariate counterpart of <see cref="StepDistributionAsync(float[], float[])"/> (for parity tests): the distribution of every target's patch
+    /// after the context and the fed patches <paramref name="fed"/> (per target, whole patches in the series' scale, the same count for every target).
+    /// </summary>
+    internal Task<(float Loc, float Scale, double[][] Parameters)[]> StepDistributionAsync(TimeSeriesForecastRequest request, int horizon, float[][] fed)
+    {
+        CheckHorizon(horizon);
+        TimeSeriesHistory.Validate(request, horizon);
+        if (fed.Length != request.Targets.Count || fed.Any(f => f.Length != fed[0].Length || f.Length % _patchSize != 0))
+        {
+            throw new ArgumentException($"Every target needs the same whole patches of {_patchSize} fed values.", nameof(fed));
+        }
+
+        var variates = MoiraiVariates.Create(request, ContextLength, horizon, _patchSize);
+        return BackgroundCompute.RunAsync(_gate, () =>
+        {
+            var (scales, parameters) = Pass(variates, [fed], fed[0].Length / _patchSize);
+            return parameters[0].Select((p, d) => (scales[0][d].Loc, scales[0][d].Scale, p)).ToArray();
+        }, CancellationToken.None);
     }
 
     /// <summary>
@@ -98,6 +148,11 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
 
         _disposed = true;
         _compiled.Dispose();
+        foreach (var (compiled, _) in _multivariate.Values)
+        {
+            compiled.Dispose();
+        }
+
         _gate.Dispose();
     }
 
@@ -112,6 +167,15 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
         }
 
         return horizon;
+    }
+
+    // The model has one patch size; AutoPatchSize picks it.
+    private void CheckPatchSize(int? size)
+    {
+        if (size is int ps && ps != _patchSize && ps != TimeSeriesForecastOptions.AutoPatchSize)
+        {
+            throw new ArgumentOutOfRangeException("options", $"Patch size {ps} is not the model's ({_patchSize}).");
+        }
     }
 
     private TimeSeriesForecast Forecast(float[] history, int horizon, int sampleCount, VariateSampler sampler, IReadOnlyList<float> levels,
@@ -153,6 +217,13 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
             }
         }
 
+        return Summarize(paths, horizon, levels);
+    }
+
+    // The paths' empirical quantiles and mean per step.
+    private static TimeSeriesForecast Summarize(float[][] paths, int horizon, IReadOnlyList<float> levels)
+    {
+        int sampleCount = paths.Length;
         var quantiles = new float[levels.Count][];
         for (int l = 0; l < levels.Count; l++)
         {
@@ -262,6 +333,217 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
         }
 
         return (scales, parameters);
+    }
+
+    // The multivariate counterpart of Forecast: per path and target the drawn patches, all targets of a path drawn from one pass and fed back together.
+    private TimeSeriesMultivariateForecast Forecast(MoiraiVariates m, int horizon, int sampleCount, VariateSampler sampler, IReadOnlyList<float> levels,
+        CancellationToken cancellationToken)
+    {
+        int ps = _patchSize;
+        int patches = m.FuturePatches;
+        var paths = new float[sampleCount][][];
+        for (int s = 0; s < sampleCount; s++)
+        {
+            paths[s] = new float[m.Targets][];
+            for (int d = 0; d < m.Targets; d++)
+            {
+                paths[s][d] = new float[patches * ps];
+            }
+        }
+
+        for (int j = 0; j < patches; j++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (j == 0)
+            {
+                // Every path starts from the same context: one pass, sampled per path.
+                var (scales, parameters) = Pass(m, [paths[0]], 0);
+                for (int s = 0; s < sampleCount; s++)
+                {
+                    for (int d = 0; d < m.Targets; d++)
+                    {
+                        Draw(paths[s][d], 0, scales[0][d], parameters[0][d], sampler);
+                    }
+                }
+
+                continue;
+            }
+
+            int length = SequenceRows(m, j);
+            int perPass = (int)Math.Clamp(_rowBudget / Math.Max(1, length), 1, MaxPathsPerPass);
+            for (int first = 0; first < sampleCount; first += perPass)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var group = paths[first..Math.Min(sampleCount, first + perPass)];
+                var (scales, parameters) = Pass(m, group, j);
+                for (int s = 0; s < group.Length; s++)
+                {
+                    for (int d = 0; d < m.Targets; d++)
+                    {
+                        Draw(group[s][d], j, scales[s][d], parameters[s][d], sampler);
+                    }
+                }
+            }
+        }
+
+        var forecasts = new TimeSeriesForecast[m.Targets];
+        for (int d = 0; d < m.Targets; d++)
+        {
+            forecasts[d] = Summarize([.. paths.Select(path => path[d])], horizon, levels);
+        }
+
+        return new TimeSeriesMultivariateForecast(forecasts);
+    }
+
+    // The rows of one path's sequence after `fed` fed patches: every variate's context patches, the targets' and known-future covariates' fed patches.
+    private static int SequenceRows(MoiraiVariates m, int fed) => (m.ContextPatches * m.Count) + (fed * (m.Targets + m.Known));
+
+    /// <summary>
+    /// One multivariate pass over the paths (packed, each its own block), rows by time id: per context patch the rows of all variates, per fed patch the
+    /// rows of the targets (the path's drawn values, observed) and the known-future covariates (their horizon values); a row sees the rows of its path
+    /// whose time id is at most its own (uni2ts' <c>packed_causal_attention_mask</c>). Returns per path and target the scaler loc and scale (the targets'
+    /// over the context and the fed values) and the mapped mixture parameters of the target's next patch (read from its last row).
+    /// </summary>
+    private ((float Loc, float Scale)[][] Scales, double[][][][] Parameters) Pass(MoiraiVariates m, float[][][] paths, int fed)
+    {
+        int ps = _patchSize;
+        int variates = m.Count;
+        int fedVariates = m.Targets + m.Known;
+        int context = m.ContextPatches;
+        int length = SequenceRows(m, fed);
+        int rows = paths.Length * length;
+        int reads = paths.Length * m.Targets;
+        var compiled = MultivariateCompiled(m.Columns, rows, reads);
+        var patches = new float[rows * ps];
+        var positions = new int[rows];
+        var spans = new int[rows * 2];
+        var oneHot = new float[rows * m.Columns];
+        var read = new int[reads];
+        var scales = new (float Loc, float Scale)[paths.Length][];
+        var rowVariate = new int[length];
+        var rowPatch = new int[length];
+        var rowTime = new int[length];
+        int r = 0;
+        for (int p = 0; p < context; p++)
+        {
+            for (int v = 0; v < variates; v++, r++)
+            {
+                (rowVariate[r], rowPatch[r], rowTime[r]) = (v, p, m.Times[p]);
+            }
+        }
+
+        for (int j = 0; j < fed; j++)
+        {
+            for (int v = 0; v < fedVariates; v++, r++)
+            {
+                (rowVariate[r], rowPatch[r], rowTime[r]) = (v, context + j, m.FirstFutureTime + j);
+            }
+        }
+
+        var blockEnd = new int[length];
+        for (int i = length - 1; i >= 0; i--)
+        {
+            blockEnd[i] = i + 1 < length && rowTime[i + 1] == rowTime[i] ? blockEnd[i + 1] : i + 1;
+        }
+
+        var targetValues = new float[m.Targets][];
+        var targetObserved = new bool[m.Targets][];
+        for (int d = 0; d < m.Targets; d++)
+        {
+            targetValues[d] = new float[(context + fed) * ps];
+            targetObserved[d] = new bool[targetValues[d].Length];
+            m.Values[d].CopyTo(targetValues[d], 0);
+            m.Observed[d].CopyTo(targetObserved[d], 0);
+            targetObserved[d].AsSpan(context * ps).Fill(true);
+        }
+
+        for (int s = 0; s < paths.Length; s++)
+        {
+            // The targets' scalers take the path's fed values (no longer prediction rows); the covariates' are the request's.
+            scales[s] = ((float, float)[])m.Scales.Clone();
+            for (int d = 0; d < m.Targets; d++)
+            {
+                paths[s][d].AsSpan(0, fed * ps).CopyTo(targetValues[d].AsSpan(context * ps));
+                scales[s][d] = MoiraiPatches.Scale(targetValues[d], targetObserved[d]);
+            }
+
+            int start = s * length;
+            for (int i = 0; i < length; i++)
+            {
+                int row = start + i;
+                int v = rowVariate[i];
+                int patch = rowPatch[i];
+                var (loc, scale) = scales[s][v];
+                for (int c = 0; c < ps; c++)
+                {
+                    int t = (patch * ps) + c;
+                    float value = v < m.Targets ? targetValues[v][t] : patch < context ? m.Values[v][t] : m.Future[v - m.Targets][t - (context * ps)];
+                    patches[(row * ps) + c] = MoiraiPatches.Scaled(value, loc, scale);
+                }
+
+                positions[row] = rowTime[i];
+                spans[2 * row] = start;
+                spans[(2 * row) + 1] = blockEnd[i];   // (first row, row count)
+                m.OneHot(oneHot, row, v);
+                if (v < m.Targets && patch == context + fed - 1)
+                {
+                    read[(s * m.Targets) + v] = row;
+                }
+            }
+        }
+
+        compiled.SetInput<float>(Input(compiled, TimeSeriesGraphs.PatchesInput), patches);
+        compiled.SetInput<int>(Input(compiled, TimeSeriesGraphs.PositionsInput), positions);
+        compiled.SetInput<int>(Input(compiled, TimeSeriesGraphs.SpansInput), spans);
+        compiled.SetInput<float>(Input(compiled, TimeSeriesGraphs.VariatesInput), oneHot);
+        compiled.SetInput<int>(Input(compiled, TimeSeriesGraphs.ReadRowsInput), read);
+        var run = new RunParameters();
+        run.Symbols[TimeSeriesGraphs.PatchSymbol] = rows;
+        run.Symbols[TimeSeriesGraphs.ReadSymbol] = reads;
+        compiled.Run(run);
+        int columns = _mixture.Columns;
+        var output = new float[reads * ps * columns];
+        compiled.GetOutput<float>(TimeSeriesGraphs.DistributionOutput, output);
+        var parameters = new double[paths.Length][][][];
+        for (int s = 0; s < paths.Length; s++)
+        {
+            parameters[s] = new double[m.Targets][][];
+            for (int d = 0; d < m.Targets; d++)
+            {
+                parameters[s][d] = new double[ps][];
+                int offset = ((s * m.Targets) + d) * ps;
+                for (int c = 0; c < ps; c++)
+                {
+                    parameters[s][d][c] = _mixture.Map(output.AsSpan((offset + c) * columns, columns));
+                }
+            }
+        }
+
+        return (scales, parameters);
+    }
+
+    // The multivariate graph of a variate column count, compiled for the univariate graph's row bound (the paths per pass keep to it) or more when one path
+    // needs more (recompiled, with the bound doubled).
+    private CompiledModel MultivariateCompiled(int columns, int rows, int reads)
+    {
+        long bound = Math.Max(rows, reads);
+        if (_multivariate.TryGetValue(columns, out var entry))
+        {
+            if (entry.Rows >= bound)
+            {
+                return entry.Compiled;
+            }
+
+            entry.Compiled.Dispose();
+            bound = Math.Max(bound, 2 * entry.Rows);
+        }
+
+        bound = Math.Max(bound, Math.Max(_rowBudget, 256));
+        var bounds = new Dictionary<string, long> { [TimeSeriesGraphs.PatchSymbol] = bound, [TimeSeriesGraphs.ReadSymbol] = bound };
+        var compiled = _model.CompileComponent(ModelComponentRoles.Decoder, TimeSeriesGraphs.MixtureDecoderGraph, bounds,
+            new Dictionary<string, long> { [TimeSeriesGraphs.VariateColumnsDimension] = columns });
+        _multivariate[columns] = (compiled, bound);
+        return compiled;
     }
 
     private static Graph.Value Input(CompiledModel compiled, string name) => compiled.Graph.Inputs.First(v => v.Input!.Name == name);
