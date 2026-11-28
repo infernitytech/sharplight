@@ -236,14 +236,14 @@ internal static class NodeTestRunner
                     {
                         var strings = new string[elements];
                         compiled.GetOutput(name, strings.AsSpan());
-                        actual[name] = layout is null ? (shape, [], strings) : (layout.OnnxShape(shape), [], layout.ToOnnx<string>(strings, shape));
+                        actual[name] = layout is null ? (shape, [], strings) : (layout.OnnxShape(shape, run.Symbols), [], layout.ToOnnx<string>(strings, shape));
                         continue;
                     }
 
                     var buffer = new byte[value.Type.ByteSize(elements)];
                     compiled.GetOutput(name, buffer);
                     var decoded = ElementCodec.Decode(value.Type, buffer);
-                    actual[name] = layout is null ? (shape, decoded, null) : (layout.OnnxShape(shape), layout.ToOnnx<double>(decoded, shape), null);
+                    actual[name] = layout is null ? (shape, decoded, null) : (layout.OnnxShape(shape, run.Symbols), layout.ToOnnx<double>(decoded, shape), null);
                 }
             }
             catch (Exception e)

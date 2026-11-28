@@ -468,6 +468,7 @@ public sealed unsafe class MetalSegment : ICompiledSegment, IPartialOutputSegmen
     private double Run(ReadOnlySpan<MetalRecordedLaunch> launches)
     {
         using var pool = AutoreleasePool.Push();
+        _dev.Residency?.CommitPending();
         nint first = 0;
         nint last = 0;
         int start = 0;
@@ -510,9 +511,13 @@ public sealed unsafe class MetalSegment : ICompiledSegment, IPartialOutputSegmen
         nint commandBuffer = ObjCRuntime.Send(_dev.Queue, Selectors.CommandBufferWithUnretainedReferences);
         nint encoder = ObjCRuntime.SendIndex(commandBuffer, Selectors.ComputeCommandEncoderWithDispatchType,
             DiagnosticSwitches.Serial ? MetalConstants.DispatchSerial : MetalConstants.DispatchConcurrent);
-        fixed (nint* resources = _resources)
+        // With the device's residency set attached to the queue every buffer is resident already.
+        if (_dev.Residency is null)
         {
-            ObjCRuntime.SendVoid(encoder, Selectors.UseResources, resources, (nuint)_resources.Length, MetalConstants.UsageReadWrite);
+            fixed (nint* resources = _resources)
+            {
+                ObjCRuntime.SendVoid(encoder, Selectors.UseResources, resources, (nuint)_resources.Length, MetalConstants.UsageReadWrite);
+            }
         }
 
         nint bound = 0;

@@ -117,6 +117,7 @@ selection) or at the front of a model (masks → indices). See "Performance" bel
 | `TopK` with `k_symbol` | `[k, ...]` along the symbolic axis | `k` expression | yes | yes (axis 0) |
 | `Fill` (start, delta, outer expr, inner dims) | `start + i·delta` along axis 0 | — (not data dependent) | yes | yes |
 | `RoiAlign` x, rois `[R, 4]`, batch indices `[R]` | f32 `[R, C, oh, ow]` (R usually data dependent) | R | yes | yes |
+| `ImageDecode` encoded bytes `[n]` | i32 pixels `[h·w, c]` (or a fixed `[h, w, c]`) | `OnnxImportOptions.MaxImagePixels` | yes | fallback |
 
 Consumers of a data-dependent (or any symbolic) outer axis:
 
@@ -131,6 +132,15 @@ Consumers of a data-dependent (or any symbolic) outer axis:
 `Compress` (axis 0 or flattened) is translated as `NonZero` + `GatherAxis`. `NonZero` keeps the ONNX `[rank, nnz]` view
 in the translator: `Transpose`, `Squeeze`, `Gather`/`Slice` of one coordinate row and `GatherND` read the IR `[nnz, rank]`
 value directly.
+
+ONNX `ImageDecoder` of runtime bytes (#237) has two data-dependent dims, height and width. With a known size
+(`OnnxImportOptions.ImageSizes` by output name, or a height and width declared in the model's value_info / output shape) the
+output is a fixed `[h, w, c]` and a run with another size fails. Otherwise the IR output is the flattened `[h·w, c]` (dynamic
+symbol `image_pixels_*`, bounded by `MaxImagePixels`) and the op also publishes `image_height_*` / `image_width_*`, which no
+shape uses: the translator marks the value (`TranslatedTensor.ImageSides`), lets only layout-independent consumers through
+(Identity, Cast, unary ops, binary ops with a scalar or 1-D constant) and gives a graph output an `OnnxOutputLayout` with
+`OuterSymbols`, whose `OnnxShape(irShape, run.Symbols)` restores `[h, w, c]`. The codecs are in `Sharplight.ImageCodecs`
+(a leaf project the CPU provider references), so the core only knows the format-neutral `ImageDecode` op.
 
 Detection post-processing often adds a leading unit dimension (`[1, nbox, 4]`). Because a symbolic dim must be
 outermost, the translator keeps such tensors as `[nbox, 4]` and records the leading unit dims (`TranslatedTensor`).

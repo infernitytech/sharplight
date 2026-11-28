@@ -7,7 +7,7 @@ namespace Sharplight.Import.Onnx.Tests;
 
 /// <summary>
 /// The ai.onnx.ml map ops (ZipMap, DictVectorizer, CastMap; maps travel as keys / values tensors, <see cref="OnnxGraphAdapter.MapKeysName"/>)
-/// and ImageDecoder (folded at import from constant bytes). The onnxruntime-referenced cases are in the extra conformance suite
+/// and ImageDecoder of constant bytes (folded at import; runtime bytes: <see cref="ImageDecoderRuntimeTests"/>). The onnxruntime-referenced cases are in the extra conformance suite
 /// (tools/gen-onnx-ml-tests.py); these run without generated data.
 /// </summary>
 public sealed class MapAndImageDecoderTests
@@ -78,15 +78,6 @@ public sealed class MapAndImageDecoderTests
 
         Assert.Equal([2L, 2, channels], run.Model.OutputShape("y", run.Parameters));
         Assert.Equal(expected, run.Ints("y", expected.Length));
-    }
-
-    [Fact]
-    public void ImageDecoder_OfRuntimeBytesAsksForAConstant()
-    {
-        var model = new TestModel().Opset(20).Input(TestModel.ValueInfo("bytes", UInt8, 100)).Output(TestModel.ValueInfo("y", UInt8, "h", "w", 3))
-            .Node("ImageDecoder", ["bytes"], ["y"]);
-        var e = Assert.Throws<NotSupportedException>(() => model.Build());
-        Assert.Contains("compile-time constant", e.Message, StringComparison.Ordinal);
     }
 
     private static CompiledRun Compile(TestModel model, OnnxImportOptions options)

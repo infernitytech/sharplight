@@ -104,6 +104,29 @@ internal sealed class PrecompileSession : IDisposable
         Report(provider.Name, profile.Name, PrecompileStage.Completed, $"{portable.Entries.Count} kernels");
     }
 
+    /// <summary>
+    /// The portable stage for a profile, where a profile the provider does not compile for or a compilation failure that is not the
+    /// model's (missing compiler library, ...) is reported as skipped instead of failing the run.
+    /// </summary>
+    public async Task CompileProfileTargetAsync(IExecutionProvider provider, DeviceProfile profile)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        if (!Safe(() => provider.CanCompileFor(profile), _ => false))
+        {
+            Skip(provider.Name, profile.Name, $"the {provider.Name} provider does not generate code for this profile");
+            return;
+        }
+
+        try
+        {
+            await CompileProfileAsync(provider, profile).ConfigureAwait(false);
+        }
+        catch (Exception error) when (IsDeviceFailure(error))
+        {
+            Skip(provider.Name, profile.Name, $"failed: {error.Message}");
+        }
+    }
+
     /// <summary>Writes the new sets into the package (one crash-safe append) and builds the report.</summary>
     public PackagePrecompileReport Store()
     {

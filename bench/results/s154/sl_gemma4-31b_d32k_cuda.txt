@@ -1,0 +1,3 @@
+The 2-sequence decoder needs 24142 MiB of 22646 MiB available: rows per step 512 instead of 2048.
+| 1 | 34.1 | 836 / 0 | 26.03 / 26.05, 26.01; mean 26.06 ± 0.01 |
+peak MiB: 23566

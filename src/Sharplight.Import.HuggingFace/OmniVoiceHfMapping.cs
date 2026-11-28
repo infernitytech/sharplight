@@ -85,15 +85,81 @@ internal sealed class OmniVoiceHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public void AddMetadata(IDictionary<string, object> metadata, HfConfig config, string directory) => metadata["decoder.embedding_input"] = true;
 
-    /// <summary>The audio tokenizer folder as the vocoder companion.</summary>
+    /// <summary>
+    /// The audio tokenizer folder as the vocoder companion. A fine-tune that ships only the language model (tokenaii/Replica-Harf-EG / -SA, #194) uses the base model's
+    /// tokenizer, as the omnivoice package does: then the tokenizer is taken from the Hugging Face cache when it holds <see cref="BaseRepository"/>'s
+    /// <c>audio_tokenizer/</c> (the pinned <see cref="BaseRevision"/> first) or <see cref="CodecRepository"/> (the same files, which the package downloads).
+    /// </summary>
     /// <param name="directory">The model folder.</param>
-    public IReadOnlyDictionary<string, string> FindCompanions(string directory)
+    public IReadOnlyDictionary<string, string> FindCompanions(string directory) => FindCompanions(directory, HubCacheDirectories());
+
+    /// <summary>The Hub repository of the base model whose <c>audio_tokenizer/</c> fine-tunes without one use.</summary>
+    public const string BaseRepository = "k2-fsa/OmniVoice";
+
+    /// <summary>The pinned revision of <see cref="BaseRepository"/> (the verified catalog entry's).</summary>
+    public const string BaseRevision = "c5fdb5ccb189668d56333f77ba2629f4cd7535f4";
+
+    /// <summary>The repository the omnivoice package loads the tokenizer from when a model has no <c>audio_tokenizer/</c> (identical files).</summary>
+    public const string CodecRepository = "eustlb/higgs-audio-v2-tokenizer";
+
+    /// <summary><see cref="FindCompanions(string)"/> with the Hugging Face cache folders to look in.</summary>
+    /// <param name="directory">The model folder.</param>
+    /// <param name="hubCaches">Hugging Face hub cache folders (<c>models--owner--name/snapshots/revision</c> inside).</param>
+    internal static IReadOnlyDictionary<string, string> FindCompanions(string directory, IEnumerable<string> hubCaches)
     {
         string codec = Path.Combine(directory, AudioTokenizerFolder);
-        return File.Exists(Path.Combine(codec, "config.json"))
-            ? new Dictionary<string, string> { [AuxiliaryRoles.Vocoder] = codec }
-            : new Dictionary<string, string>();
+        if (File.Exists(Path.Combine(codec, "config.json")))
+        {
+            return new Dictionary<string, string> { [AuxiliaryRoles.Vocoder] = codec };
+        }
+
+        foreach (string cache in hubCaches)
+        {
+            foreach (var (repository, folder) in new[] { (BaseRepository, AudioTokenizerFolder), (CodecRepository, "") })
+            {
+                string snapshots = Path.Combine(cache, "models--" + repository.Replace("/", "--", StringComparison.Ordinal), "snapshots");
+                if (!Directory.Exists(snapshots))
+                {
+                    continue;
+                }
+
+                var revisions = Directory.GetDirectories(snapshots).OrderByDescending(d => Path.GetFileName(d) == BaseRevision).ThenBy(d => d, StringComparer.Ordinal);
+                foreach (string revision in revisions)
+                {
+                    string candidate = Path.Combine(revision, folder);
+                    if (IsCodec(candidate))
+                    {
+                        return new Dictionary<string, string> { [AuxiliaryRoles.Vocoder] = Path.GetFullPath(candidate) };
+                    }
+                }
+            }
+        }
+
+        return new Dictionary<string, string>();
     }
+
+    // The hub cache folders in huggingface_hub's order: HF_HUB_CACHE, HF_HOME/hub, XDG_CACHE_HOME/huggingface/hub, ~/.cache/huggingface/hub.
+    private static IEnumerable<string> HubCacheDirectories()
+    {
+        if (Environment.GetEnvironmentVariable("HF_HUB_CACHE") is { Length: > 0 } hub)
+        {
+            yield return hub;
+            yield break;
+        }
+
+        if (Environment.GetEnvironmentVariable("HF_HOME") is { Length: > 0 } home)
+        {
+            yield return Path.Combine(home, "hub");
+            yield break;
+        }
+
+        string cache = Environment.GetEnvironmentVariable("XDG_CACHE_HOME") is { Length: > 0 } xdg
+            ? xdg
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache");
+        yield return Path.Combine(cache, "huggingface", "hub");
+    }
+
+    private static bool IsCodec(string folder) => File.Exists(Path.Combine(folder, "config.json")) && File.Exists(Path.Combine(folder, "model.safetensors"));
 
     // A Qwen3 causal-LM configuration of the backbone (the head is the audio heads').
     private static HfConfig LlmConfig(HfConfig c)

@@ -31,6 +31,7 @@ internal sealed partial class OnnxTranslator
         "CausalConvWithState",
         "LinearAttention",
         "TensorScatter",
+        "ImageDecoder",
         "BitShift", "BitwiseAnd", "BitwiseOr", "BitwiseXor", "BitwiseNot", "BitCast",
     ];
 
@@ -441,8 +442,8 @@ internal sealed partial class OnnxTranslator
                 EyeLike(n, ins);
                 break;
             case "ImageDecoder":
-                throw new NotSupportedException(
-                    "ImageDecoder of runtime-dependent bytes is not supported: the decoded image's shape depends on the data, so the encoded image must be a compile-time constant (an initializer or OnnxImportOptions.ConstantInputs).");
+                ImageDecoder(n, ins);
+                break;
             default:
                 throw new NotSupportedException($"{op} on a runtime-dependent tensor is not supported (only constant-foldable uses are).");
         }

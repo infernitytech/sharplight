@@ -52,6 +52,48 @@ public sealed class PackagePrecompilerTests
     }
 
     [Fact]
+    public async Task DevicesAndProfilesOfAbsentDevicesCompileInOneRun()
+    {
+        using var tmp = new TempDir();
+        var path = Package(tmp);
+        var provider = new FakeCodeProvider(s_cpu.Value, ["1"]);
+        var remote = Profile("fake", "Remote GPU");
+        var foreign = Profile("other", "Foreign GPU");
+        var report = await PackagePrecompiler.PrecompileAsync(path, [provider],
+            [new DeviceProfileTarget(provider, remote), new DeviceProfileTarget(provider, foreign)], Options,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, provider.PortableCalls);
+        Assert.Equal(1, provider.DeviceCalls);
+        Assert.Equal(["Recording GPU 0", "Remote GPU"], report.Devices.Select(d => d.Device));
+        var absent = report.Devices[1];
+        Assert.NotNull(absent.Portable);
+        Assert.Null(absent.DeviceCode);
+        Assert.Equal("device code needs the device", absent.Note);
+        var skipped = Assert.Single(report.Skipped);
+        Assert.Equal("Foreign GPU", skipped.Device);
+        Assert.Contains("does not generate code", skipped.Reason, StringComparison.Ordinal);
+        // The fake generates the same code for every profile: one portable set, one device set, written in one append.
+        Assert.Equal(2, report.StoredSets.Count);
+    }
+
+    [Fact]
+    public async Task ProfilesAloneRunOnlyThePortableStage()
+    {
+        using var tmp = new TempDir();
+        var path = Package(tmp);
+        var provider = new FakeCodeProvider(s_cpu.Value, ["1"]);
+        var report = await PackagePrecompiler.PrecompileAsync(path, [], [new DeviceProfileTarget(provider, Profile("fake", "Remote GPU"))], Options,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, provider.DeviceCalls);
+        Assert.Single(report.Devices);
+        Assert.Single(report.StoredSets);
+        using var file = new PackageFile(path);
+        Assert.Equal(ArtifactTiers.Code, Assert.Single(file.ArtifactSets).Tier);
+    }
+
+    [Fact]
     public async Task PrecompilingAgainStoresNothingNew()
     {
         using var tmp = new TempDir();
@@ -146,6 +188,15 @@ public sealed class PackagePrecompilerTests
         ModelPackage.Save(path, ModelDescriptionPackageTests.SpeechDefinition(), []);
         return path;
     }
+
+    private static DeviceProfile Profile(string provider, string name) => new()
+    {
+        Provider = provider,
+        Name = name,
+        CodeTarget = "spirv_1_6",
+        SubgroupSize = 32,
+        MaxSharedMemory = 49152,
+    };
 
     private static CompilationCache Set(IReadOnlyDictionary<string, string> descriptor, string key)
     {

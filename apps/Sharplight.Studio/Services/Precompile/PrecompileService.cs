@@ -19,8 +19,14 @@ internal sealed class PrecompileService(ISettingsService settings, EngineService
     public bool IsBusy(string path) => _busy.ContainsKey(Path.GetFullPath(path));
 
     /// <inheritdoc/>
-    public async Task<PackagePrecompileReport> PrecompileAsync(string path, IProgress<PrecompileProgress> progress, CancellationToken cancellationToken)
+    public Task<PackagePrecompileReport> PrecompileAsync(string path, IProgress<PrecompileProgress> progress, CancellationToken cancellationToken)
+        => PrecompileAsync(path, PrecompileTargets.ThisMachine, progress, cancellationToken);
+
+    /// <inheritdoc/>
+    public async Task<PackagePrecompileReport> PrecompileAsync(string path, PrecompileTargets targets, IProgress<PrecompileProgress> progress,
+        CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(targets);
         var key = Path.GetFullPath(path);
         if (!_busy.TryAdd(key, true))
         {
@@ -32,9 +38,26 @@ internal sealed class PrecompileService(ISettingsService settings, EngineService
             return await Task.Run(async () =>
             {
                 var providers = engine.Providers.Discover().Select(p => p.Provider).ToList();
+                var profiles = new List<DeviceProfileTarget>();
+                var unsupported = new List<SkippedProvider>();
+                foreach (var profile in targets.Profiles)
+                {
+                    if (engine.Providers.TryFindForProfile(profile, out var provider))
+                    {
+                        profiles.Add(new DeviceProfileTarget(provider, profile));
+                    }
+                    else
+                    {
+                        unsupported.Add(new SkippedProvider(profile.Provider, profile.Name, "no execution provider in this Studio generates code for this profile"));
+                    }
+                }
+
+                // Loads in Studio always have the CPU as fallback, so the offline profiles are compiled with it too.
                 using var cpu = OpenCpu();
                 var options = CreateOptions(settings.Current, cpu, log: null, kernels: null);
-                return await PackagePrecompiler.PrecompileAsync(path, providers, options, progress, cancellationToken).ConfigureAwait(false);
+                var report = await PackagePrecompiler.PrecompileAsync(path, targets.LocalDevices ? providers : [], profiles, options, progress, cancellationToken)
+                    .ConfigureAwait(false);
+                return unsupported.Count == 0 ? report : report with { Skipped = [.. report.Skipped, .. unsupported] };
             }, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -42,6 +65,21 @@ internal sealed class PrecompileService(ISettingsService settings, EngineService
             _busy.TryRemove(key, out _);
         }
     }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<KnownDevice> KnownDevices() => engine.Providers.KnownDevices();
+
+    /// <inheritdoc/>
+    public DeviceProfile CreateKnownProfile(KnownDevice device, KnownDeviceOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        return engine.Providers.TryCreateKnownProfile(device.Provider, device.Id, options, out var profile)
+            ? profile
+            : throw new ArgumentException($"No registered provider describes {device.QualifiedId}.", nameof(device));
+    }
+
+    /// <inheritdoc/>
+    public bool CanCompileFor(DeviceProfile profile) => engine.Providers.TryFindForProfile(profile, out _);
 
     /// <summary>
     /// The options library models are precompiled with (after a download too): the default load settings (context, batch, slots), the
