@@ -53,6 +53,12 @@ public sealed class LlmModel : IDisposable
     /// </summary>
     public SharedWeights SharedWeights => _sharedWeights;
 
+    /// <summary>
+    /// The reasoning efforts the model steers its layers by (Raon-1's steering vectors; <see cref="GenerationOptions.ReasoningEffort"/>,
+    /// <see cref="Serving.GenerationRequest.ReasoningEffort"/>); null for other models.
+    /// </summary>
+    public ReasoningEffortSteering? ReasoningEfforts { get; }
+
     /// <summary>The architectures the model was built with (prompt assembly for images: <see cref="ArchitectureCatalog.TryFindMultimodal"/>).</summary>
     public ArchitectureCatalog Architectures { get; }
 
@@ -83,6 +89,7 @@ public sealed class LlmModel : IDisposable
             ? new Lazy<Runtime.Experts.ExpertStore?>(() => Runtime.Experts.ExpertStore.ForLoad(options))
             : new Lazy<Runtime.Experts.ExpertStore?>(() => taskModel.DiskExperts);
         Definition = def;
+        ReasoningEfforts = ReasoningEffortSteering.Read(def);
         Architectures = architectures;
         Source = source;
         Tokenizer = tok;
@@ -233,7 +240,8 @@ public sealed class LlmModel : IDisposable
         }
 
         ReportReady(graph);
-        return new InferenceSession(compiled, encoder, Definition.Property(WellKnown.DecoderStartToken, 0), TextPositionAxes, layout, _options.ContextLength);
+        return new InferenceSession(compiled, encoder, Definition.Property(WellKnown.DecoderStartToken, 0), TextPositionAxes, layout, _options.ContextLength,
+            ReasoningEfforts);
     }
 
     /// <summary>
@@ -379,7 +387,7 @@ public sealed class LlmModel : IDisposable
         int snapshots = paged > 0 ? stateSnapshots ?? DefaultStateSnapshots(slots, paged) : 0;
         var dec = Serving.MultiSequenceDecoder.Create(graph, slots, ctx, BatchTokens, placement, UsesDeviceSampling, paged,
             rollbackRows: draftTokens > 0 ? draftTokens + 1 : 0, hiddenOutput: DraftHiddenSource, textPositionAxes: TextPositionAxes, invariantRows: draftTokens > 0 ? draftTokens + 1 : 0,
-            stateSnapshots: snapshots, windowKv: !IsWindowKvDisabled);
+            stateSnapshots: snapshots, windowKv: !IsWindowKvDisabled, efforts: ReasoningEfforts);
         string window = dec.KvWindow > 0 ? $", window-sized caches for the {dec.KvWindow}-key window layers" : "";
         string kv = paged > 0 ? $", paged KV cache of {paged} tokens{window}{(dec.KvStateSnapshots > 0 ? $" with {dec.KvStateSnapshots} recurrent-state snapshots" : "")}" : ", contiguous KV cache";
         _options.Log?.Invoke($"Compiled '{graphName}' for {slots} sequences x {ctx} tokens{kv} in {sw.ElapsedMilliseconds} ms\n{dec.Compiled.Plan.Describe()}");

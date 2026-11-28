@@ -29,6 +29,8 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     private readonly Value? _lookahead;   // image rows that attend to their whole image (Gemma 3): rows of the step each row also sees
     private readonly int[] _lookBuf = [];
     private bool _anyLookahead;           // whether some row of the packed step looks ahead
+    private readonly Value? _steering;    // layers steered by reasoning effort (Raon-1): every row's factor
+    private readonly float[] _steeringBuf = [];
     private readonly string[] _windowStates = [];      // window-sized KV caches (rows of the window pool)
     // Multimodal graph: embedding rows [T, width] and their row mask [T, 1]; the media weight mask [T, 1] of models with visual experts.
     private readonly Value? _embeddings, _embeddingMask, _mediaWeightMask;
@@ -84,6 +86,8 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     public int EmbeddingWidth => _embeddingWidth;
     /// <inheritdoc/>
     public bool BidirectionalMediaRows => _lookahead is not null;
+    /// <inheritdoc/>
+    public ReasoningEffortSteering? ReasoningEfforts { get; }
     /// <inheritdoc/>
     public int PositionAxes => Math.Max(1, _posAxes);
     /// <inheritdoc/>
@@ -194,9 +198,11 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// </param>
     /// <param name="window">Keys per query of the window-sized caches (<see cref="MultiSequence.Result.Window"/>); 0 for none.</param>
     /// <param name="windowStates">Names of the window-sized caches (<see cref="MultiSequence.Result.WindowStates"/>).</param>
+    /// <param name="efforts">The model's reasoning efforts, used when the graph takes <see cref="InputRole.SteeringScale"/>.</param>
     internal MultiSequenceDecoder(CompiledModel compiled, int slots, int contextLength, bool hasRecurrentState, int maxLogitsRows, int kvBlockSize = 0, int kvBlocks = 0,
         int rollbackRows = 0, string? hiddenOutput = null, int textPositionAxes = WellKnown.DefaultTextPositionAxes, int snapshotRows = 0,
-        IReadOnlyList<string>? recurrentStates = null, IReadOnlyList<string>? kvStates = null, int window = 0, IReadOnlyList<string>? windowStates = null)
+        IReadOnlyList<string>? recurrentStates = null, IReadOnlyList<string>? kvStates = null, int window = 0, IReadOnlyList<string>? windowStates = null,
+        ReasoningEffortSteering? efforts = null)
     {
         _compiled = compiled;
         var g = compiled.Graph;
@@ -213,6 +219,12 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         _runEndRows = g.TryInput(InputRole.SequenceRunEndRows);
         _snapshots = g.TryInput(InputRole.SequenceSnapshots);
         _lookahead = g.TryInput(InputRole.AttentionLookahead);
+        _steering = g.TryInput(InputRole.SteeringScale);
+        if (_steering is not null)
+        {
+            ReasoningEfforts = efforts ?? throw new ArgumentException("The graph takes reasoning-effort steering factors, but the model lists no reasoning efforts.", nameof(efforts));
+        }
+
         _hiddenInputSize = _hiddenInput is null ? 0 : (int)_hiddenInput.Shape[-1].Fixed;
         _hiddenOutput = hiddenOutput ?? WellKnown.HiddenOutput;
         _hiddenSize = g.Outputs.TryGetValue(_hiddenOutput, out var hidden) ? (int)hidden.Shape[-1].Fixed : 0;
@@ -285,6 +297,11 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             _lookBuf = new int[MaxBatchTokens];
         }
 
+        if (_steering is not null)
+        {
+            _steeringBuf = new float[MaxBatchTokens];
+        }
+
         MaxLogitsRows = Math.Max(slots, maxLogitsRows);
         _outBuf = new int[MaxLogitsRows];
         _paramBuf = new int[MaxLogitsRows * SamplingRow.Width];
@@ -326,9 +343,10 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// Paged only: caches that only sliding-window attention reads keep just the blocks a slot's window reaches, in a pool of their own
     /// (<see cref="WindowCacheRows"/>; <see cref="Runtime.DeviceFeatures.WindowKv"/>).
     /// </param>
+    /// <param name="efforts">The model's reasoning efforts, used when the graph takes <see cref="InputRole.SteeringScale"/>.</param>
     internal static MultiSequenceDecoder Create(ComputeGraph graph, int slots, int contextLength, int maxBatchTokens, PlacementOptions placement, bool deviceSampling,
         long kvCacheTokens = 0, int rollbackRows = 0, string? hiddenOutput = null, int textPositionAxes = WellKnown.DefaultTextPositionAxes, int invariantRows = 0,
-        int stateSnapshots = 0, bool windowKv = true)
+        int stateSnapshots = 0, bool windowKv = true, ReasoningEffortSteering? efforts = null)
     {
         int blockSize = kvCacheTokens > 0 ? DefaultKvBlockSize : 0;
         int blocksPerSlot = blockSize > 0 ? (contextLength + blockSize - 1) / blockSize : 0;
@@ -362,7 +380,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         var kv = ms.States.Where(p => MultiSequence.IsKvState(p.Key) && !ms.WindowStates.Contains(p.Value.Name)).ToList();
         var kvStates = kv.All(p => p.Key.Compression <= 1) ? kv.Select(p => p.Value.Name).ToList() : null;
         return new MultiSequenceDecoder(compiled, slots, contextLength, recurrentStates.Count > 0, maxLogitsRows, blockSize, kvBlocks, ms.RollbackRows, hiddenOutput,
-            textPositionAxes, spare, recurrentStates, kvStates, ms.Window, ms.WindowStates);
+            textPositionAxes, spare, recurrentStates, kvStates, ms.Window, ms.WindowStates, efforts);
     }
 
     /// <inheritdoc/>
@@ -714,6 +732,11 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
 
         long t1 = Stopwatch.GetTimestamp();
         _compiled.SetInput(_tokens, _tokBuf.AsSpan(0, T));
+        if (_steering is not null)
+        {
+            _compiled.SetInput<float>(_steering, _steeringBuf.AsSpan(0, T));
+        }
+
         if (_positions is not null)
         {
             _compiled.SetInput<int>(_positions, _posBuf.AsSpan(0, T * _posAxes));
@@ -949,6 +972,11 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             }
 
             inp.Tokens.Span.CopyTo(_tokBuf.AsSpan(T));
+            if (_steering is not null)
+            {
+                _steeringBuf.AsSpan(T, n).Fill(inp.SteeringScale ?? ReasoningEfforts!.DefaultScale);
+            }
+
             var explicitPositions = inp.Positions.Span;
             if (!explicitPositions.IsEmpty && explicitPositions.Length != n * Math.Max(1, _posAxes))
             {
@@ -1242,6 +1270,11 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         {
             int row = rows + i;
             _tokBuf[row] = _tokBuf[rows - 1];
+            if (_steering is not null)
+            {
+                _steeringBuf[row] = _steeringBuf[rows - 1];
+            }
+
             if (_lookahead is not null)
             {
                 _lookBuf[row] = 0;

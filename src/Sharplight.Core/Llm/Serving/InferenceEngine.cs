@@ -316,6 +316,14 @@ public sealed class InferenceEngine : IDisposable
             Metrics.Rejected();
             throw new PromptTooLongException(n, ContextLength - 1);
         }
+
+        float? steering = SteeringScale(request);
+        if (steering is { } scale && BitConverter.SingleToInt32Bits(scale) != BitConverter.SingleToInt32Bits(_decoder.ReasoningEfforts!.DefaultScale))
+        {
+            // The KV of steered layers depends on the factor: only requests with the same factor share cached prefixes.
+            request = request with { CacheSalt = $"{request.CacheSalt}\0steering:{BitConverter.SingleToInt32Bits(scale):x8}" };
+        }
+
         var layout = MediaLayout(request);
         int room = ContextLength - n;
         int maxTokens = request.MaxTokens > 0 ? Math.Min(request.MaxTokens, room) : room;
@@ -328,7 +336,7 @@ public sealed class InferenceEngine : IDisposable
         long now = Stopwatch.GetTimestamp();
         EngineSequence? seq = null;
         var handle = new GenerationHandle(Interlocked.Increment(ref _nextId), ch, () => RequestCancel(seq!));
-        seq = new EngineSequence(handle.Id, request, ch.Writer, maxTokens, now, layout);
+        seq = new EngineSequence(handle.Id, request, ch.Writer, maxTokens, now, layout) { SteeringScale = steering };
         if ((request.Timeout ?? _opt.DefaultTimeout) is { } to)
         {
             seq.DeadlineTicks = now + (long)(to.TotalSeconds * Stopwatch.Frequency);
@@ -361,6 +369,24 @@ public sealed class InferenceEngine : IDisposable
         }
 
         return handle;
+    }
+
+    /// <summary>The steering factor of the request's reasoning effort; null for a decoder that does not steer.</summary>
+    /// <exception cref="EngineException">The model does not know the effort (code <c>invalid_request</c>).</exception>
+    private float? SteeringScale(GenerationRequest request)
+    {
+        if (_decoder.ReasoningEfforts is not { } efforts)
+        {
+            return null;
+        }
+
+        if (!efforts.TryGetScale(request.ReasoningEffort, out float scale))
+        {
+            Metrics.Rejected();
+            throw new EngineException($"Unknown reasoning effort '{request.ReasoningEffort}'; this model takes {string.Join(", ", efforts.Names)}.", "invalid_request");
+        }
+
+        return scale;
     }
 
     /// <summary>
@@ -2477,6 +2503,11 @@ public sealed class InferenceEngine : IDisposable
 
     private void AddInput(EngineSequence s, SequenceInput input, bool replay = false)
     {
+        if (s.SteeringScale is { } steering)
+        {
+            input = input with { SteeringScale = steering };
+        }
+
         if (s.Layout is { } layout)
         {
             input = layout.Apply(input, s.Slot!.Tokens.Count);

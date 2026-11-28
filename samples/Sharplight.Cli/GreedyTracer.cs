@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Sharplight.Samples;
 
 namespace Sharplight.Cli;
 
@@ -16,6 +17,11 @@ internal static class GreedyTracer
         var tokenizer = loaded.Model.Tokenizer;
         string text = settings.UseChatTemplate ? TextGenerator.RenderChat(loaded, settings.Prompt) : settings.Prompt;
         int[] prompt = tokenizer.Encode(text, addSpecial: !settings.UseChatTemplate, parseSpecial: true);
+        if (loaded.Session.ReasoningEfforts is { } efforts)
+        {
+            loaded.Session.SteeringScale = efforts.TryGetScale(settings.ReasoningEffort, out float scale) ? scale
+                : throw new SampleException($"Unknown reasoning effort '{settings.ReasoningEffort}'; the model knows {string.Join(", ", efforts.Names)}.");
+        }
 
         var ids = new List<int>();
         var gaps = new List<object[]>();

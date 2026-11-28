@@ -55,6 +55,11 @@ public interface IBatchDecoder : IDisposable
     /// a run split over two steps would have its first part miss the second, so the engine keeps an image's rows in one step where it can.
     /// </summary>
     public bool BidirectionalMediaRows => false;
+    /// <summary>
+    /// The reasoning efforts the decoder steers rows by (<see cref="SequenceInput.SteeringScale"/>, Raon-1's steering vectors); null when it
+    /// does not steer.
+    /// </summary>
+    public ReasoningEffortSteering? ReasoningEfforts => null;
     /// <summary>Rope position axes per row (<see cref="SequenceInput.Positions"/>): 1 for plain rope, 3 or 4 for M-RoPE / XD-RoPE models.</summary>
     public int PositionAxes => 1;
     /// <summary>Leading position axes that carry a text row's position (the others are 0 for text rows): 3 for M-RoPE, all axes otherwise.</summary>
