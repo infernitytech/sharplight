@@ -7,7 +7,7 @@
 OUT=$1; NAME=$2; MODEL=$3; PROV=$4; SIZES=$5; TAG=$6; ORDER=${7:-sl-first}; PERSIZE=${8:-}
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BB=$HERE/BatchBench/bin/Release/net11.0/BatchBench
-case $PROV in cuda) LB=cuda13 ;; vulkan) LB=vulkan ;; esac
+case $PROV in cuda) LB=${LLAMA_CUDA_BUILD:-cuda13} ;; vulkan) LB=vulkan ;; esac
 LDIR=${LLAMA_ROOT:?LLAMA_ROOT}/runtime.llama-b11177-$LB
 mkdir -p "$OUT"
 # Gemma 4 31B does not fit 32 sequences on either engine (32 GB card): Sharplight times 1 and 16 (llama.cpp tries 32 and fails).

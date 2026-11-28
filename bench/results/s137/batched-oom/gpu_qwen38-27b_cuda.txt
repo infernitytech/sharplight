@@ -1,0 +1,23 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 77 %, 14007 MiB, 301.63 W, 2730 MHz, 10501 MHz, 75, P0
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 43 MiB, 32.38 W, 210 MHz, 405 MHz, 47, P8
+2514, /usr/bin/kwin_wayland, 87 MiB
+200805, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+677717, dotnet, 4641 MiB
+2514, /usr/bin/kwin_wayland, 14 MiB
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 14004 MiB, 157.64 W, 2730 MHz, 10501 MHz, 70, P0
+gpu util,memused,power,smclk,memclk,temp,pstate: 100 %, 43 MiB, 75.22 W, 2820 MHz, 10501 MHz, 49, P2
+2514, /usr/bin/kwin_wayland, 87 MiB
+200805, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+677717, dotnet, 4645 MiB
+2514, /usr/bin/kwin_wayland, 14 MiB
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 14004 MiB, 182.22 W, 2730 MHz, 10501 MHz, 65, P0
+gpu util,memused,power,smclk,memclk,temp,pstate: 100 %, 43 MiB, 76.46 W, 2820 MHz, 10501 MHz, 49, P2
+2514, /usr/bin/kwin_wayland, 87 MiB
+200805, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+677717, dotnet, 4645 MiB
+2514, /usr/bin/kwin_wayland, 14 MiB
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 9361 MiB, 34.36 W, 210 MHz, 405 MHz, 57, P8
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 43 MiB, 74.90 W, 2550 MHz, 10501 MHz, 50, P0
+2514, /usr/bin/kwin_wayland, 87 MiB
+200805, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+2514, /usr/bin/kwin_wayland, 14 MiB

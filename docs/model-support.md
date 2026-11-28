@@ -566,7 +566,7 @@ llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file na
 |---|---|---|---|
 | Qwen vision | qwen2vl, qwen3vl (DeepStack), qwen3.5 merger (`qwen3vl_merger`) | Qwen2-VL/2.5-VL, Qwen3-VL(-MoE), Qwen3.5/3.6/3.8 | supported: qwen3_5, Qwen3-VL (DeepStack), Qwen2-VL (`qwen2vl_merger`) and Qwen2.5-VL (`qwen2.5vl_merger`, windowed attention) |
 | SigLIP / LLaVA-like | siglip, llava, internvl, minicpmv, mobilenetv5 (Gemma 3n), gemma4v/uv, kimivl, kimik25, lfm3vl, step3vl, magevl, mimovl, youtuvl, ling3vl, exaone4_5, nemotron-v2-vl, granite4-vision | Gemma 3/4, SmolVLM, InternVL, MiniCPM-V, GLM-4.xV, Kimi-VL, LFM2-VL, Step3-VL | missing (ViT tower graph exists in VisionTowerGraph; per-family resamplers/mergers and preprocessing missing; **done**: paddleocr (SigLIP tower + mlp_AR projector), glm4v (patch norm, bicubic position grid, convolution merger, GLM projector), gemma3, idefics3, lfm2 (the siglip.cpp LFM2 branch), lfm3vl (#109), internvl (#100), minicpmv4_6 (#101), minicpmv4_7 (#140) and kimivl / kimik25 / kimik31 (#131) on the shared tower graph) |
-| Pixtral | pixtral | Mistral-3 / Ministral-3 / Pixtral | supported (#87): Ministral 3 / Mistral Small 3.x with the patch merger; Pixtral-12B (no merger) maps but is not verified |
+| Pixtral | pixtral | Mistral-3 / Ministral-3 / Pixtral | supported (#87): Ministral 3 / Mistral Small 3.x with the patch merger; Pixtral-12B (no merger) verified (#132); safetensors `mistral3` towers too (#132) |
 | Llama 4 | llama4 | Llama 4 | supported (#130): the tower verified against transformers on Scout's mmproj; end to end with the text model not run |
 | OCR / document | deepseekocr(2), paddleocr, dotsocr, dots3note, hunyuanvl, cogvlm | DeepSeek-OCR, PaddleOCR-VL, dots.ocr, HunyuanOCR, CogVLM | missing |
 | Audio encoders | whisper-enc, conformer, voxtral-rt, qwen3a, granite-speech, parakeet, nemotron-transcribe, mimo-audio, lfm3a, gemma4a/ua, muse-spark-audio, nemotron-omni | Ultravox/Voxtral, Qwen3-Omni, Granite-Speech, Gemma 4 audio, ASR | missing (whisper/parakeet ONNX paths exist for ASR separately) |
@@ -719,8 +719,24 @@ rows 5e-7 relative RMS, logits, greedy and the processor's expanded prompt, CPU 
 llama.cpp's test image at 644×476): 64 greedy tokens identical to llama-mtmd-cli (HEAD b12798) on the CPU and the GPU (`MinistralVisionTests`). The
 GGUF decoder mapping (`DecoderGgufMapping`, so `mistral3` and every other llama-family file with YaRN) had read `rope.scaling.yarn_log_mul` instead
 of llama.cpp's `rope.scaling.yarn_log_multiplier` and so scaled YaRN's cos/sin by 1 + 0.1·ln(factor) instead of the mscale ratio (1 for Ministral 3);
-fixed with #87. Not done: the Hugging Face import of `Mistral3ForConditionalGeneration` / `LlavaForConditionalGeneration`
-(Pixtral) towers and Pixtral-12B (#132) (`llama4` is #130, below).
+fixed with #87 (`llama4` is #130, below).
+
+**Mistral 3 safetensors and Pixtral-12B (#132, 2026-11-28).** `Mistral3VisionHfMapping` imports the Pixtral tower of
+`Mistral3ForConditionalGeneration` (`mistral3` with a `vision_config` of model type `pixtral`; `model.vision_tower.*` / `model.multi_modal_projector.*`
+or the older unprefixed names) onto the same canonical tower: `patch_conv` as the patch kernel, `ln_pre` → `vision.patch_norm`, the layers'
+attention_norm / ffn_norm / gated feed_forward / attention q,k,v,o, the projector's `norm`, `patch_merger.merging_layer` (transposed out of the unfold
+order like the GGUF one) and `linear_1` / `linear_2`. q and k rows are permuted per head from transformers' rotate-half order into the `interleaved`
+layout (llama.cpp's `LlamaModel.permute`); the `[IMG_BREAK]` row is the text embedding row of that token (id from tokenizer.json). Preprocessing
+follows transformers' PixtralImageProcessor (`resize.mode` `longest_edge`: shrunk to `size.longest_edge`, sides floored, then rounded up to whole
+merge units; an image above the encoder's token bound, 1024 tokens unless `ImageTokens.MaxTokens` is raised, is then scaled down like the smart
+resize), so it differs from the mmproj path (llama.cpp's 8..1024-token smart resize) for images that need resizing. Verified:
+tiny-random-mistral3-vl vs transformers (`Tiny_qwen_vl_image_prompt_matches_transformers`: embeddings 5e-7 relative RMS, logits, greedy, CPU and
+Vulkan) and `Target_size_matches_the_reference_pixtral_resize`. `LlavaForConditionalGeneration` checkpoints (`llava`, the mistral-community/pixtral-12b
+safetensors) are not imported (#206). Pixtral-12B through the GGUF entry (ggml-org/pixtral-12b-GGUF Q4_K_M + F16 mmproj: patch 16, no merger, LLaVA
+projector with biases) on llama.cpp's test image at 512×384 (`PixtralVisionTests`): image embeddings 3.4e-3 relative RMS from libmtmd's (its f16
+activation rounding), 64 greedy tokens identical to llama-mtmd-cli (HEAD 15fcfc735, CPU). That needed a tokenizer fix: the GGUF has no
+`tokenizer.ggml.add_bos_token`, and llama.cpp's default for the `pixtral` / `tekken` pre-tokenizers is BOS, which the engine's preset lacked (without
+BOS the 8th token flipped).
 
 **kimivl / kimik25 / kimik31 (#131, 2026-11-27).** MoonViT, the tower of Kimi-VL-A3B (`kimivl`, text `deepseek2`), Kimi K2.5 (`kimik25`, text
 `deepseek2`) and Kimi K3.1 (`kimik31`, text `kimi-k31`), all on the canonical `latent_decoder`, which now takes a vision tower (primary or `mmproj`
@@ -1092,6 +1108,7 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | tiny Gemma 4 vision-language (`hf/tiny-random-gemma4-vl`, `gguf/tiny-random-gemma4-vl-f32.gguf`, `gguf/mmproj-tiny-random-gemma4-vl-f32.gguf`, #104) | `mk_tiny_siglip_vl.py gemma4 <tokenizer dir> <out>` (tokenizer.json, tokenizer_config.json, chat_template.jinja and processor_config.json of `google/gemma-4-31B-it`), `siglip_vl_reference.py` (`--mask-check` prints how far the causal and the all-layer masks move the logits); the text GGUF with HEAD's `convert_hf_to_gguf.py --outtype f32`, the mmproj with `--mmproj --outtype f32` on a copy without `lm_head.weight` (the tiny model is untied so its greedy continuation is not one repeated token; the mmproj converter cannot map that tensor). Artifact `models/tiny-gemma4-vl-assets-issue-104.tar.gz` (extract into `~/models`) |
 | gemma-4-26B-A4B-it vision (`gguf/gemma-4-26B-A4B-it`, #104) | `unsloth/gemma-4-26B-A4B-it-GGUF`'s `gemma-4-26B-A4B-it-UD-Q4_K_S.gguf` and `mmproj-F16.gguf` plus `moon-912x672.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic); the expected text is llama-mtmd-cli's: `-p "Describe this image." --temp 0 -n 64 --jinja --image-max-tokens 280 --chat-template "$(cat t.jinja)"` with `t.jinja` the GGUF's template with `enable_thinking \| default(false)` replaced by `false` (llama-mtmd-cli turns thinking on) |
 | tiny Mistral 3 (`hf/tiny-random-mistral3-vl`, `gguf/tiny-random-mistral3-vl-f32.gguf`, `gguf/mmproj-tiny-random-mistral3-vl-f32.gguf`, #87) | `mk_tiny_mistral3_vl.py <tokenizer dir> <out>` (the json/jinja files of `mistralai/Ministral-3-3B-Instruct-2512`), `siglip_vl_reference.py`; the text GGUF with HEAD's `convert_hf_to_gguf.py --outtype f32`, the mmproj with `convert_tiny_mmproj.py` (which also lets the token embedding through so HEAD writes `v.token_embd.img_break` for an HF-format checkpoint). Real model: `mistralai/Ministral-3-3B-Instruct-2512-GGUF` (Q8_0, BF16 mmproj) in `gguf/Ministral-3-3B-Instruct-2512` with `moon-644x476.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic); all but the Ministral GGUFs are in the artifact `models/tiny-mistral3-vl-assets-issue-87.tar.gz` (extract into `~/models`) |
+| Pixtral-12B (`gguf/pixtral-12b/`: `pixtral-12b-Q4_K_M.gguf`, `mmproj-pixtral-12b-f16.gguf`, `moon-512x384.png`, `reference-moon-512x384.bin`, #132) | ggml-org/pixtral-12b-GGUF; the PNG is `moon-644x476.png` (above) resized to 512×384 with Pillow bicubic, the .bin libmtmd's embeddings from `mtmd_image_embeddings` (HEAD 15fcfc735); PNG and .bin are in the artifact `models/pixtral-12b-moon-issue-132.tar.gz` (extract into `~/models/gguf/pixtral-12b`) |
 | tiny LFM2-VL (`hf/tiny-random-lfm2-vl`, `gguf/tiny-random-lfm2-vl-f32.gguf`, `gguf/mmproj-tiny-random-lfm2-vl-f32.gguf`, #99) and the LFM2-VL-450M preprocessing reference | `mk_tiny_siglip_vl.py lfm2_vl <tokenizer dir> <out>` (the json/jinja files of `LiquidAI/LFM2-VL-450M`), `siglip_vl_reference.py` (needs torchvision); the text GGUF from the Lfm2ForCausalLM checkpoint `extract_idefics3_text.py` writes, the mmproj with `convert_tiny_mmproj.py`. Preprocessing: `siglip_vl_preprocess_reference.py hf/LFM2-VL-450M` (the Hub checkpoint) and `convert_hf_to_gguf.py hf/LFM2-VL-450M --mmproj --outtype f16 --outfile gguf/LFM2-VL-450M/mmproj-LFM2-VL-450M-F16-head.gguf` next to `LiquidAI/LFM2-VL-450M-GGUF`'s files in `gguf/LFM2-VL-450M` |
 | tiny LFM3-VL (`hf/tiny-random-lfm3-vl`, `gguf/tiny-random-lfm3-vl-f32.gguf`, `gguf/mmproj-tiny-random-lfm3-vl-f32.gguf`, #109) and LFM3-VL-2B (`hf/LFM3-VL-2B`, `gguf/LFM3-VL-2B`) | `mk_tiny_siglip_vl.py lfm3_vl <tokenizer dir> <out>` (tokenizer.json, tokenizer_config.json and chat_template.jinja of `LiquidAI/LFM3-VL-2B`; transformers >= 5.24 with `lfm3_vl`), reference `hf_image_reference.py <dir> 160 96`, the text GGUF with `convert_tiny_gguf.py` and the mmproj with `convert_tiny_mmproj.py` (llama.cpp HEAD). Real model: `LiquidAI/LFM3-VL-2B-GGUF`'s `LFM3-VL-2B-F16.gguf`, `LFM3-VL-2B-Q8_0.gguf` and `mmproj-LFM3-VL-2B-F16.gguf` plus `moon-640x480.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized bicubically with Pillow) in `gguf/LFM3-VL-2B`; the `LiquidAI/LFM3-VL-2B` checkpoint in `hf/LFM3-VL-2B` with `reference_moon.json` from `lfm3vl_reference.py hf/LFM3-VL-2B gguf/LFM3-VL-2B/moon-640x480.png hf/LFM3-VL-2B/reference_moon.json` and `reference_preprocess.json` from `siglip_vl_preprocess_reference.py hf/LFM3-VL-2B` (both need torchvision matching the torch build and run the release's remote code; ~3 min on 16 cores) |
 | tiny InternVL (`hf/tiny-random-internvl`, `hf/tiny-random-internvl-rms` and their `gguf/` + `gguf/mmproj-*` files, #100) and InternVL3-1B | `mk_tiny_siglip_vl.py <internvl\|internvl_rms> <tokenizer dir> <out>` (the json/jinja/txt files of `OpenGVLab/InternVL3-1B-hf`; writes the current `model.*` tensor names and `vision_config.architectures` InternVisionModel, which llama.cpp's converter needs), `siglip_vl_reference.py`, `siglip_vl_preprocess_reference.py` (needs Pillow); HEAD's `convert_hf_to_gguf.py --outtype f32` for the text GGUF and `convert_tiny_mmproj.py` for the mmproj. Real model: `ggml-org/InternVL3-1B-Instruct-GGUF` (f16 and Q8_0 text, f16 mmproj) in `gguf/InternVL3-1B-Instruct` with `moon-448x448.png` / `moon-896x448.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic) and `reference-moon-*.json` from `internvl_reference.py hf/InternVL3-1B-hf <png> <out> --gguf ... --mmproj ...` (the -hf checkpoint with the GGUF files' weights); all but the GGUFs and the -hf checkpoint are in the artifact `models/tiny-internvl-assets-issue-100.tar.gz` (extract into `~/models`) |
@@ -4459,7 +4476,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | # | Model | Kind | dl30 / likes | Format | Status |
 |---|---|---|---|---|---|
 | 1 | ggml-org/Inkling-2-Mini-GGUF (873k), ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF (98k) | text | 873k / 121 | GGUF `inkling2_loop`, BF16 / Q8_0 / IQ4_NL / NVFP4; GSQ-RCO IQ2–IQ3 mixes | **fixed + verified** (IQ4_NL): every file passed the header check and then failed loading with "Pre-tokenizer 'inkling2' is not supported". Upstream llama.cpp's converter writes `tokenizer.ggml.pre = inkling2` (o200k split, `ignore_merges`, no BOS, as tokenizer.json). Now: 32 greedy tokens identical to llama.cpp 115deee on CUDA for both raw prompts of `tools/parity/spec.json`, the spec's 7 tokenizer texts identical to `llama-tokenize`, the sweep text identical to transformers. The GSQ-RCO files import; their `dspark-*` drafters are rejected (#193) |
-| 2 | ai-sage/GigaChat4-37B-A4B (+ `-GGUF` 33k, 708B-A41B) | text | 815 / 108 | HF / GGUF `gigachat4` | rejected (model_type / architecture). Hybrid Gated DeltaNet + MLA with an indexer + 192-expert MoE, GatedNorm sandwich norms; not in upstream llama.cpp. #191 |
+| 2 | ai-sage/GigaChat4-37B-A4B (+ `-GGUF` 33k, 708B-A41B) | text | 815 / 108 | HF / GGUF `gigachat4` | **supported** since section 34 (#191): hybrid Gated DeltaNet + MLA with an indexer + 192-expert MoE, GatedNorm sandwich norms; not in upstream llama.cpp |
 | 3 | Aleph-Alpha/Kolibri-1.1-GGUF | text | 50k / 37 | GGUF `kolibri1` | **check fixed**: the header check accepted every file and the import then failed on a missing k weight; Kolibri 1.1's `attention.kv_source_map` and `attention.indexer.types` are now rejected from the header with that reason. Support: #192 |
 | 4 | taronaeo/Gemma-4-E4B-IT-BE-GGUF | text | 111k / 0 | big-endian GGUF (s390x) | **check fixed**: the probe found no header (ModelSweep overflowed its range loop, Studio read 64 MiB and showed "header could not be read"); big-endian files are now rejected with that reason after the first read (`GgufHeaderProbe.IsBigEndian`, `GgufFile.Open`) |
 | 5 | KRAFTON/Raon-1-mini (+ `-gguf` 32k) | text | 2.0k / 208 | HF MXFP8, GGUF `raon1` | imports (supported since section 23 by the Raon-1 work); the GGUF's `dflash-raon-1-mini` is reported as a draft file |
@@ -4492,3 +4509,42 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
   `SWEEP_IDS=1` prints the token ids for a reference run outside the sweep.
 
 Catalog: `inkling-2-mini` gained the ggml-org IQ4_NL GGUF variant (17.6 GB, text decoder; the entry stays partial), `hs-embed-1` is new.
+
+## 34. GigaChat4 (2026-11-28, issue #191)
+
+`ai-sage/GigaChat4-37B-A4B` (HF `gigachat4`, remote code, block-scaled FP8) and its `-GGUF` repository (`general.architecture gigachat4`, written
+by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the 708B-A41B sibling (same model type), run on the latent decoder:
+
+- **Layers**: Gated DeltaNet at every layer outside `full_attention_layers` (Qwen3-Next's layout: fused `in_proj_qkvz` / `in_proj_ba`, value heads
+  grouped by key head, a scalar decay per value head; output RMS norm gated by sigmoid(z) and scaled by `linear_sigmoid_gate_scale` 2), as the new
+  `GatedDeltaNetAttention` mixer next to the per-channel `ChannelDeltaAttention`; DeepSeek MLA at the others with a per-channel sigmoid output gate
+  (`gated_attention`), the compressed query and latent scaled by sqrt(hidden / rank) after their norms (`use_mla_scaling_factor`;
+  `attention.q_latent_scale` / `attention.latent_scale`, the indexer reads the scaled query latent) and a DSA indexer (top-2048, rope-first neox
+  pairs, key RMS norm without bias). Every norm is a `GatedNorm` (RMS norm · 2 · sigmoid(W_down · silu(W_up · n)), rank 16; `GatedRmsNorm`,
+  canonical `{norm}.gate_up.weight` / `{norm}.gate_down.weight`, `norm.gate_scale`), with sandwich norms after both sub-layers, SwiGLU clamped at
+  10 in every MLP (gate before the SiLU, up symmetric), DeepSeek-V3 sigmoid routing (192 experts, top 8, one shared expert, scale 2.5) and logits
+  soft-capped at 30. The NextN layer is not imported (#201).
+- **GGUF**: llama.cpp's qwen3next names for the delta layers (`attn_qkv` = [q | k | v], `attn_gate` = z, `ssm_*`), deepseek2's for MLA (`attn_k_b` /
+  `attn_v_b`, `attn_gate` the output gate), `{norm}_gate_up` / `{norm}_gate_down` for the gates, `attention.recurrent_layers` marking the delta
+  layers. The files store none of the gating factors or the latent scaling, and the converter folds none of them into the weights (every norm,
+  gate, convolution, `ssm_a` and `ssm_dt` tensor of the Q4_K_M file equals the safetensors one; the quantized projections correlate 0.997 with
+  scale 1), so the mapping takes GigaChat4's fixed values (2, 2, sqrt(hidden / rank); the same in the 708B config). Pre-tokenizer `gigachat4` is
+  the o200k split (`gpt-4o`).
+- **Header check** (`bench/ModelSweep`): the four GGUF variants of both sizes (Q4_K_M, Q6_K, Q8_0, BF16), the FP8 releases, `-bf16` and `-base`
+  checkpoints all pass the check and import (`latent_decoder`; the base checkpoints have no chat template).
+- **Tiny models**: `mk_tiny_remote_code.py gigachat4` (8 layers, full attention at 3 and 7, indexer top-4 so prompts select; the dense
+  regime gives another first id and moves the prompt logits by 14) and `mk_tiny_gigachat4_gguf.py` (the same weights in ai-sage's layout): 21
+  greedy ids and the prompt logits of the remote code (transformers 5.24, float32) on CPU and Vulkan (llvmpipe); the GGUF case reads the HF
+  checkpoint's logits from `tiny-random-gigachat4-f32.reference_logits.json` beside it (`LinearAttentionFamilyCases`). The first checkpoint
+  (seed 0, weight std 0.15) failed the logit check on Vulkan and CUDA on the RTX 4090 (3.24 of 16.4) because of the checkpoint itself:
+  the layer-3 indexer's top-4 at prompt row 19 had a 0.001 near-tie. Rounding every Linear's weight and input to f16 in transformers
+  (`tools/f16_robustness.py`) moves the logits by 3.20 and flips that selection and later expert routings. llvmpipe has no tensor-core
+  GEMMs, computes in f32 and passed. Seed 24 with weight std 0.08, picked from a search over 32 seeds × 2 stds, has no top-k ties. The
+  same rounding moves its logits by 0.06 (0.35 %) and keeps all 24 ids.
+- **Real weights**: the Q4_K_M cut to blocks 0-3 and 7 with 16 experts (`truncate-gguf-remote.py ... --select-layers 0-3,7 --experts 16`,
+  artifact `models/gigachat4-q4km-cut-issue-191.tar.gz`) against transformers in float32 on exactly the cut's weights (`tools/gigachat4-gguf-to-hf.py`):
+  prompt logits within 1.3e-3 (rms 2.8e-4) and 24 of 24 greedy ids with f32 activations; with the default CPU int-dot path (8-bit activations,
+  29 prompt rows) the logits are within 0.2 (rms 0.04, correlation 0.9997) and the ids agree for 8 tokens until a 0.05 margin. The full Q4_K_M
+  (mapped, `--cpu --gpu-mem 60` on a host with 8 GB free) answers "What is the capital of France?" correctly in its thinking at 0.8 tok/s.
+- **Open**: the tiny and cut cases on NVIDIA Vulkan / CUDA and the full model on a GPU (#200; no GPU in these sessions), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
+  licence notice).

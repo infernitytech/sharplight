@@ -1,0 +1,8 @@
+layout default: 
+layout 1,4: mean 7.79 mean 13.47 
+layout 2,4: mean 10.29 mean 16.34 
+layout 4,4: mean 13.71 mean 23.43 
+layout 1,8: mean 11.40 mean 18.48 
+layout 2,2: mean 7.74 mean 13.07 
+layout 1,2: mean 7.15 mean 10.65 
+vulkan: mean 6.40 mean 6.71 mean 8.13 mean 12.43 

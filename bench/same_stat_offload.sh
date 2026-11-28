@@ -9,7 +9,7 @@
 OUT=$1; NAME=$2; MODEL=$3; PROV=$4; NCMOE=$5; TAG=$6; ORDER=${7:-sl-first}
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CLI=$HERE/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight
-case $PROV in cuda) LB=cuda13 ;; vulkan) LB=vulkan ;; esac
+case $PROV in cuda) LB=${LLAMA_CUDA_BUILD:-cuda13} ;; vulkan) LB=vulkan ;; esac
 LDIR=${LLAMA_ROOT:?LLAMA_ROOT}/runtime.llama-b11177-$LB
 mkdir -p "$OUT"
 sl() {

@@ -167,6 +167,9 @@ internal sealed unsafe partial class CpuCompiledSegment
             case "MatMulId":
                 LowerMatMulId(n);
                 return;
+            case "ExpertPrefetch":
+                LowerExpertPrefetch(n);
+                return;
             case "BatchMatMul":
                 LowerBatchMatMul(n);
                 return;

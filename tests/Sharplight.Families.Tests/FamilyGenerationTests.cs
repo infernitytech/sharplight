@@ -289,13 +289,14 @@ public class FamilyGenerationTests
 
     /// <summary>
     /// Logits of the last prompt position written by <c>tools/hf_greedy_reference.py --logits</c> next to a tiny checkpoint
-    /// (<c>reference_logits.json</c>); null when the directory has none.
+    /// (<c>reference_logits.json</c> in its directory, or <c>&lt;name&gt;.reference_logits.json</c> beside a single-file GGUF, e.g. the HF
+    /// checkpoint's file copied next to its conversion); null when there is none.
     /// </summary>
     private sealed record ReferenceLogits(int[] PromptIds, float[] Logits)
     {
         public static ReferenceLogits? TryLoad(string path)
         {
-            string file = System.IO.Path.Combine(path, "reference_logits.json");
+            string file = Directory.Exists(path) ? System.IO.Path.Combine(path, "reference_logits.json") : System.IO.Path.ChangeExtension(path, ".reference_logits.json");
             if (!File.Exists(file))
             {
                 return null;
@@ -385,7 +386,7 @@ public class FamilyGenerationTests
             return;
         }
         (int[] ids, string text) result;
-        var reference = Directory.Exists(path) && c.Kind == "ids" ? ReferenceLogits.TryLoad(path) : null;
+        var reference = c.Kind == "ids" ? ReferenceLogits.TryLoad(path) : null;
         try
         {
             result = Generate(path, c.Prompt, c.Kind == "ids" ? c.Ids.Length : c.Tokens, provider, c.NeedsCpuFallback, reference, c.F32KvCache);

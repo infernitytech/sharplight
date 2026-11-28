@@ -78,7 +78,9 @@ namespace Sharplight.Vision;
 /// <c>resize.pad_value</c> (0-255 scale, default 0), only an image whose padded area exceeds max_pixels is first resized (aspect preserved, sides
 /// rounded to multiples of patch_size·merge_size); <c>navit</c>, Kimi-VL / K2.5 / K3.1: scaled by min(1, √(P / (max(1, ⌊w/p⌋)·max(1, ⌊h/p⌋))), S·p / w,
 /// S·p / h) with P = max_pixels / patch_size² patches and S = <c>resize.side_limit</c> (default 512) patches per side, the sides truncated (at least 1, at
-/// most S·p), then padded like <c>pad</c>),
+/// most S·p), then padded like <c>pad</c>; <c>longest_edge</c>, transformers' Pixtral processor: shrunk (never enlarged) so that the longer side fits
+/// <c>resize.longest_edge</c> (sides floored), then both sides rounded up to multiples of patch_size·merge_size; an image still above max_pixels
+/// (the encoder's token bound) is then resized as <c>smart</c> does),
 /// <c>image_begin_token</c> / <c>image_end_token</c> (texts of tokens that frame the image rows of the prompt);</item>
 /// <item>Gemma 3 towers: <c>merger.pool</c> with <c>merger.pool.scale</c> <c>mean</c> (the plain average; the default <c>sqrt_hidden</c> is Gemma 4's
 /// √hidden-scaled mean), no standardization, then the RMS norm with the weight <c>vision.merger.pool_norm.weight</c> when present (the soft-embedding
@@ -256,6 +258,11 @@ public sealed record VisionParameters
     /// and at most <see cref="ResizeSideLimit"/> patches per side, then padded like <see cref="PadResize"/>.
     /// </summary>
     public const string NavitResize = "navit";
+    /// <summary>
+    /// transformers' PixtralImageProcessor resize (Hugging Face Mistral 3 / Pixtral), see <see cref="ResizeMode"/>: the longer side shrunk to
+    /// <see cref="LongestEdge"/>, both sides rounded up to whole merge units.
+    /// </summary>
+    public const string LongestEdgeResize = "longest_edge";
     /// <summary>The Qwen-VL M-RoPE image positions, the default <see cref="ImagePositions"/>.</summary>
     public const string MropeImagePositions = "mrope";
     /// <summary>HunyuanVL's sequential image positions (see <see cref="ImagePositions"/>).</summary>
@@ -387,7 +394,7 @@ public sealed record VisionParameters
     public string ResizePassOrder { get; init; } = HorizontalResizePassOrder;
     /// <summary>Side of the square tiles a tiled tower (Idefics3) cuts the image into, in pixels; 0 = no tiling.</summary>
     public int TileSize { get; init; }
-    /// <summary>With <see cref="TileSize"/>: the longer side of the image before it is fitted to whole tiles.</summary>
+    /// <summary>With <see cref="TileSize"/>: the longer side of the image before it is fitted to whole tiles; with <see cref="LongestEdgeResize"/>: the longest side of a resized image.</summary>
     public int LongestEdge { get; init; }
     /// <summary>
     /// Tiling and prompt layout of a tiled image: <see cref="Idefics3TileLayout"/>, <see cref="Lfm2TileLayout"/>, <see cref="InternVlTileLayout"/>,
@@ -408,7 +415,10 @@ public sealed record VisionParameters
     public bool Standardize { get; init; }
     /// <summary>Whether the normalized pixels are rounded to bfloat16 as the processor computes them (Llama 4: rescale and normalize in bfloat16).</summary>
     public bool NormalizeBfloat16 { get; init; }
-    /// <summary>How images are resized: <see cref="SmartResize"/>, <see cref="FitBudgetResize"/>, <see cref="PadResize"/> or <see cref="NavitResize"/>.</summary>
+    /// <summary>
+    /// How images are resized: <see cref="SmartResize"/>, <see cref="FitBudgetResize"/>, <see cref="PadResize"/>, <see cref="NavitResize"/> or
+    /// <see cref="LongestEdgeResize"/>.
+    /// </summary>
     public string ResizeMode { get; init; } = SmartResize;
     /// <summary>With <see cref="NavitResize"/>: the most patches per side (the processor's patch_limit_on_one_side).</summary>
     public int ResizeSideLimit { get; init; } = 512;
@@ -793,6 +803,11 @@ public sealed record VisionParameters
             Set("resize.pass_order", ResizePassOrder);
         }
 
+        if (TileSize <= 0 && ResizeMode == LongestEdgeResize)
+        {
+            Set("resize.longest_edge", LongestEdge);
+        }
+
         if (TileSize > 0)
         {
             Set("tile_size", TileSize);
@@ -984,10 +999,11 @@ public sealed record VisionParameters
         }
 
         if (RopeLayout is not (PairedRopeLayout or SplitRopeLayout or InterleavedRopeLayout or PairwiseRopeLayout or AlternatingRopeLayout)
-            || ResizeMode is not (SmartResize or FitBudgetResize or PadResize or NavitResize) || ResizeSideLimit <= 0)
+            || ResizeMode is not (SmartResize or FitBudgetResize or PadResize or NavitResize or LongestEdgeResize) || ResizeSideLimit <= 0
+            || (ResizeMode == LongestEdgeResize && LongestEdge <= 0))
         {
             throw new InvalidDataException(
-                $"vision: rope.layout '{RopeLayout}' (paired, split, interleaved, pairwise, alternating), resize.mode '{ResizeMode}' (smart, fit_budget, pad, navit) or resize.side_limit {ResizeSideLimit} is not supported.");
+                $"vision: rope.layout '{RopeLayout}' (paired, split, interleaved, pairwise, alternating), resize.mode '{ResizeMode}' (smart, fit_budget, pad, navit, longest_edge with resize.longest_edge) or resize.side_limit {ResizeSideLimit} is not supported.");
         }
 
         if (ClassToken && (WindowSize > 0 || (RopeBase > 0 && (HasLayout || (TileSize > 0 && TileLayout != Llama4TileLayout)))))

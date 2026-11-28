@@ -205,6 +205,10 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   0.04 tok/s against llama.cpp's 24.41 ± 0.14 (1.03x; §79's 0.80x was closed by §81's tensor-core decode attention). q8_0 caches on the
   hand-written CUDA prefill attention (raw rows staged and converted per tile, also at head size 512): Gemma's 8K q8_0 prompt 251 →
   1624 tok/s, 1.04x / 1.06x of llama.cpp at 8K / 32K with q8_0 KV. Next: Vulkan's `fe` at head size 512 (32-key tiles, q8_0; #198).
+- **Feed round 7, RTX 4090 (§137)**: the three feed models on a 24 GB Ada card against llama.cpp b11177: decode level on CUDA (1.00-1.09x)
+  and 5-14 % ahead on Vulkan, batched decode 1.4-2.7x at 16-64 sequences, but CUDA prefill 0.58-0.78x (K-quant prompt GEMMs, #182) and
+  Vulkan prefill 0.80-1.0x. The CUDA int-dot matvec at 2-8 rows runs one weight row per workgroup (decode steps at 4 rows -35 to -39 %,
+  Gemma 4 31B at 8 sequences 0.54x → 0.67x of llama.cpp). Next: the K-quant decode GEMM from 5 rows on CUDA (#209), Gemma at 32K on 24 GB (#210), CUDA prefill (#182).
 - **Serving round 1 (§60)**: a per-step serving profile (`SHARPLIGHT_STEP_PROFILE`), asynchronous CUDA / Vulkan executions with token
   streaming overlapped with the next step, first runs of a shape launched while they are recorded, and window-sized KV caches for
   sliding-window layers (`window_kv`: gpt-oss's window layers hold 0.07 instead of 12 GiB at 4 x 128K, so four 128K streams fit:
@@ -409,6 +413,11 @@ GPU (Vulkan):
   next to go) replaces the segmented LRU: Qwen3.6-35B-A3B with ~9 % of its experts cached 35-48 → 55 % hits, 9-27 % fewer bytes read (equal at 26 %
   cached); an access trace (`SHARPLIGHT_EXPERT_TRACE`) and an offline replay (`bench/expert_cache_sim.py`, Belady's optimum 17 points higher at
   8 %). Next: next-layer expert prediction, spare VRAM as a second tier, GPU prefill from the slots, Vulkan slot imports, GPUDirect Storage.
+  Round 8 (§145): next-layer expert prediction: the next layer's router copied onto the current hidden state (a CPU segment before the
+  layer's experts), the best 5 of 8 predicted experts read behind the layer's own reads and held until their pass: misses -47-53 %, bytes
+  +2-7 %, CUDA split decode of Qwen3.6-35B-A3B 1.3-1.5x, outputs unchanged (81 % of the predictions right; with them the replay's waits
+  drop below Belady's without prediction). Next: prediction for prefill, confidence-based admission, spare VRAM as a second tier, GPU
+  prefill from the slots, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host.
 - **Chunked delta rule, split form**: tried and dropped (#115, benchmarks §134). FLA's split (short sequential state pass,
   chunk-parallel W / U0 and output kernels) made 27B prefill 1–4 % slower on Vulkan and CUDA: the new kernels are bound by
   memory traffic and the sequential pass only got 1.6x shorter. The patch is in `bench/results/s134/`. The remaining

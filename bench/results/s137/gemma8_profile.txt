@@ -1,0 +1,40 @@
+=== cuda
+GPU time 1261.73 ms
+   568.817 ms  45.1%   1200x  min    462.8 us  matmul2 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq T=8,U=8,R=8|2,3
+   104.620 ms   8.3%    600x  min    166.2 us  matmul [21504→5376] q6_k int-dot mmvq T=8,U=8,R=8|2,3
+    95.547 ms   7.6%   1000x  min     91.1 us  matmul [5376→8192] q4_k int-dot mmvq T=8,U=8,R=8|2,3
+    92.400 ms   7.3%    600x  min    151.6 us  matmul [21504→5376] q4_k int-dot mmvq T=8,U=8,R=8|2,3
+    88.986 ms   7.1%   1500x  min     56.3 us  matmul [5376→4096] q4_k int-dot mmvq T=8,U=8,R=8|2,3
+    86.608 ms   6.9%   1000x  min     85.0 us  matmul [8192→5376] q4_k int-dot mmvq T=8,U=8,R=8|2,3
+    53.382 ms   4.2%   1200x  min     25.2 us  attention attn_decode_native T=8,U=8,R=8|2,3
+    38.337 ms   3.0%    200x  min    188.4 us  matmul [16384→5376] q4_k int-dot mmvq T=8,U=8,R=8|2,3
+    31.902 ms   2.5%     20x  min   1592.3 us  matmul [5376→262144] q4_k fused[Scale,Tanh,Scale] int-dot mmvq T=8,U=8,R=8|2,3
+    22.575 ms   1.8%    200x  min    105.5 us  matmul [5376→16384] q4_k int-dot mmvq T=8,U=8,R=8|2,3
+    22.130 ms   1.8%    500x  min     42.3 us  matmul [5376→4096] q6_k int-dot mmvq T=8,U=8,R=8|2,3
+    10.730 ms   0.9%   1200x  min      6.8 us  RmsNorm+fused[Add,Mul]+RmsNorm main T=8,U=8,R=8|2,3
+     9.825 ms   0.8%   1200x  min      6.9 us  RmsNorm+fused[Add]+RmsNorm main T=8,U=8,R=8|2,3
+     7.671 ms   0.6%   1200x  min      4.1 us  rope+qkv+cache_write rope_qkv T=8,U=8,R=8|2,3
+     5.994 ms   0.5%   1200x  min      3.1 us  attention combine decode_combine T=8,U=8,R=8|2,3
+     5.912 ms   0.5%   1200x  min      2.7 us  RmsNorm main T=8,U=8,R=8|2,3
+     4.332 ms   0.3%    200x  min     18.4 us  matmul [5376→2048] q4_k int-dot mmvq T=8,U=8,R=8|2,3
+     3.741 ms   0.3%   1000x  min      2.0 us  matmul [8192→5376] q4_k x→q8 quantize_q8_1 T=8,U=8,R=8|2,3
+     3.011 ms   0.2%    600x  min      3.0 us  matmul [21504→5376] q4_k x→q8 quantize_q8_1 T=8,U=8,R=8|2,3
+     2.929 ms   0.2%    600x  min      3.0 us  matmul [21504→5376] q6_k x→q8 quantize_q8_1 T=8,U=8,R=8|2,3
+
+=== vulkan
+GPU time 703.15 ms
+   233.330 ms  33.2%   1200x  min    189.4 us  matmul2 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq T=8,8,8
+    97.502 ms  13.9%    600x  min    156.7 us  matmul [21504→5376] q6_k int-dot mmvq T=8,8,8
+    58.913 ms   8.4%    600x  min     96.3 us  matmul [21504→5376] q4_k int-dot mmvq T=8,8,8
+    54.411 ms   7.7%   1200x  min     35.8 us  attention fa_mqa T=8,8,8
+    51.666 ms   7.3%   1000x  min     50.2 us  matmul [8192→5376] q4_k int-dot mmvq T=8,8,8
+    48.605 ms   6.9%   1500x  min     31.7 us  matmul [5376→4096] q4_k int-dot mmvq T=8,8,8
+    46.755 ms   6.6%   1000x  min     45.1 us  matmul [5376→8192] q4_k int-dot mmvq T=8,8,8
+    24.620 ms   3.5%    500x  min     47.1 us  matmul [5376→4096] q6_k int-dot mmvq T=8,8,8
+    19.007 ms   2.7%     20x  min    946.2 us  matmul [5376→262144] q4_k fused[Scale,Tanh,Scale] int-dot mmvq T=8,8,8
+    15.967 ms   2.3%    200x  min     78.8 us  matmul [16384→5376] q4_k int-dot mmvq T=8,8,8
+    14.270 ms   2.0%    200x  min     69.6 us  matmul [5376→16384] q4_k int-dot mmvq T=8,8,8
+     5.749 ms   0.8%   1200x  min      4.1 us  RmsNorm+fused[Add]+RmsNorm main T=8,8,8
+     5.625 ms   0.8%   1200x  min      3.1 us  RmsNorm+fused[Add,Mul]+RmsNorm main T=8,8,8
+     4.965 ms   0.7%    200x  min     24.6 us  matmul [5376→2048] q4_k int-dot mmvq T=8,8,8
+

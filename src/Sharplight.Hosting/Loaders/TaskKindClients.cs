@@ -6,6 +6,7 @@ using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
 using Sharplight.Speech;
 using Sharplight.Tasks;
+using Sharplight.ThreeD;
 using Sharplight.TimeSeries;
 using Sharplight.VideoEnhancement;
 using Sharplight.VideoGeneration;
@@ -41,6 +42,7 @@ public static class TaskKindClients
         [ModelKinds.TextEmbedding] = typeof(ITextEmbedder),
         [ModelKinds.TextReranking] = typeof(ITextReranker),
         [ModelKinds.TimeSeriesForecasting] = typeof(ITimeSeriesForecaster),
+        [ModelKinds.ThreeDGeneration] = typeof(IMeshGenerator),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>

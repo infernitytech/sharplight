@@ -1,0 +1,8 @@
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | CUDA       |  99 |   1 |           pp512 |     2955.90 ± 189.90 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | CUDA       |  99 |   1 |          pp2048 |      2940.29 ± 23.14 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | CUDA       |  99 |   1 |          pp8192 |       2814.11 ± 5.55 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | CUDA       |  99 |   1 |         pp32768 |       2376.40 ± 5.73 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | CUDA       |  99 |   1 |           tg128 |         43.16 ± 1.38 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | CUDA       |  99 |   1 |    tg64 @ d8192 |         41.34 ± 0.06 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | CUDA       |  99 |   1 |   tg64 @ d32768 |         38.08 ± 0.28 |
+llama_batched_bench: error: failed to create the llama_context

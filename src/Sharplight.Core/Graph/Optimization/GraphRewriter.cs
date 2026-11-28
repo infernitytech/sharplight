@@ -13,6 +13,7 @@ internal sealed class GraphRewriter
     private readonly Dictionary<Value, Value> _substitutions = [];
     private readonly HashSet<Node> _removed = [];
     private readonly Dictionary<Node, (OpSchema Op, Attributes Attributes, ImmutableArray<Value> Inputs)> _rewritten = [];
+    private readonly Dictionary<Node, List<(OpSchema Op, Attributes Attributes, ImmutableArray<Value> Inputs, string Group, ImmutableArray<Value> Outputs)>> _inserted = [];
     private readonly HashSet<Value> _graphOutputs;
     private int _nextValueId;
 
@@ -29,7 +30,7 @@ internal sealed class GraphRewriter
     public ComputeGraph Graph { get; }
 
     /// <summary>Whether any edit was recorded.</summary>
-    public bool HasChanges => _substitutions.Count > 0 || _removed.Count > 0 || _rewritten.Count > 0;
+    public bool HasChanges => _substitutions.Count > 0 || _removed.Count > 0 || _rewritten.Count > 0 || _inserted.Count > 0;
 
     /// <summary>Whether the value is one of the graph's named outputs.</summary>
     public bool IsGraphOutput(Value v) => _graphOutputs.Contains(v);
@@ -130,6 +131,27 @@ internal sealed class GraphRewriter
         return true;
     }
 
+    /// <summary>
+    /// Adds a node of <paramref name="op"/> over <paramref name="inputs"/> right after <paramref name="anchor"/> (after the nodes inserted
+    /// there before), in placement group <paramref name="group"/>. The inputs may be outputs of earlier insertions; every input must be
+    /// produced before <paramref name="anchor"/> runs or by such an insertion.
+    /// </summary>
+    /// <returns>The new node's outputs, usable as inputs of later insertions.</returns>
+    /// <exception cref="ArgumentException">The op's shape inference refuses the inputs.</exception>
+    public ImmutableArray<Value> InsertAfter(Node anchor, OpSchema op, Attributes attributes, IReadOnlyList<Value> inputs, string group)
+    {
+        var resolved = inputs.Select(Resolve).ToImmutableArray();
+        var types = op.Infer(resolved, attributes);
+        var outputs = types.Select(t => new Value(_nextValueId++, $"{op.Name.ToLowerInvariant()}_{_nextValueId}", t.Type, t.Shape, ValueKind.Intermediate)).ToImmutableArray();
+        if (!_inserted.TryGetValue(anchor, out var list))
+        {
+            _inserted[anchor] = list = [];
+        }
+
+        list.Add((op, attributes, resolved, group, outputs));
+        return outputs;
+    }
+
     /// <summary>Creates a constant value (a leaf shared by the edited graph).</summary>
     public Value NewConstant(string name, DataType type, Shape shape, byte[] data)
         => new(_nextValueId++, name, type, shape, ValueKind.Constant) { ConstantData = data };
@@ -180,6 +202,23 @@ internal sealed class GraphRewriter
 
             node.Outputs = outputs.MoveToImmutable();
             nodes.Add(node);
+            if (_inserted.TryGetValue(n, out var inserted))
+            {
+                foreach (var (insertedOp, insertedAttributes, insertedInputs, group, placeholders) in inserted)
+                {
+                    var added = new Node(nodes.Count, insertedOp, [.. insertedInputs.Select(Map)], insertedAttributes, group);
+                    var addedOutputs = ImmutableArray.CreateBuilder<Value>(placeholders.Length);
+                    foreach (var o in placeholders)
+                    {
+                        var copy = new Value(o.Id, o.Name, o.Type, o.Shape, ValueKind.Intermediate) { Producer = added };
+                        copies[o] = copy;
+                        addedOutputs.Add(copy);
+                    }
+
+                    added.Outputs = addedOutputs.MoveToImmutable();
+                    nodes.Add(added);
+                }
+            }
         }
 
         var graphOutputs = new Dictionary<string, Value>(Graph.Outputs.Count);

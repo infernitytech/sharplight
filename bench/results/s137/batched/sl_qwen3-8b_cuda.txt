@@ -1,0 +1,22 @@
+== 2026-11-28T15:36:00Z sharplight qwen3-8b cuda A
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 64 steps after 64 warm-up steps (slots refilled to the depth before the warm-up and the timed steps); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | download |
+|---|---|---|---|---|
+| 1 | 12.8 | 474 / 0 | 6.03 / 6.05, 6.01; mean 6.05 ± 0.01 | 6.17 / 6.42, 6.00; mean 6.46 ± 0.40 |
+| 16 | 14.0 | 420 / 0 | 7.39 / 7.50, 7.35; mean 7.48 ± 0.05 | 8.91 / 9.20, 7.34; mean 9.37 ± 0.59 |
+| 32 | 12.6 | 420 / 0 | 8.60 / 8.79, 8.55; mean 8.78 ± 0.10 | 11.27 / 11.51, 8.51; mean 11.65 ± 0.37 |
+| 48 | 13.5 | 384 / 0 | 10.08 / 10.32, 10.00; mean 10.33 ± 0.11 | 13.98 / 14.29, 9.89; mean 14.34 ± 0.28 |
+| 64 | 15.7 | 384 / 0 | 12.44 / 12.74, 12.34; mean 12.74 ± 0.18 | 17.93 / 18.44, 12.21; mean 18.60 ± 0.55 |
+exit 0
+== 2026-11-28T15:37:32Z sharplight qwen3-8b cuda B
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 64 steps after 64 warm-up steps (slots refilled to the depth before the warm-up and the timed steps); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | download |
+|---|---|---|---|---|
+| 1 | 12.3 | 474 / 0 | 6.04 / 6.07, 6.01; mean 6.08 ± 0.05 | 6.11 / 6.14, 6.00; mean 6.16 ± 0.04 |
+| 16 | 10.9 | 420 / 0 | 7.39 / 7.47, 7.36; mean 7.54 ± 0.51 | 8.82 / 8.99, 7.35; mean 9.16 ± 0.34 |
+| 32 | 11.4 | 420 / 0 | 8.64 / 8.82, 8.58; mean 8.81 ± 0.09 | 11.29 / 11.69, 8.51; mean 11.81 ± 0.42 |
+| 48 | 13.7 | 384 / 0 | 10.16 / 10.32, 10.05; mean 10.34 ± 0.11 | 13.94 / 14.26, 9.88; mean 14.33 ± 0.28 |
+| 64 | 15.4 | 384 / 0 | 12.45 / 12.78, 12.40; mean 12.80 ± 0.19 | 17.73 / 18.22, 12.23; mean 18.28 ± 0.48 |
+exit 0
