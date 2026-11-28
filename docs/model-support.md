@@ -631,7 +631,7 @@ a repeated prompt does), CPU, Vulkan and CUDA (`TinyQwenVlImageTests`, `PrefixIm
 fal/paligemma-3b-mix-224) on the moon-landing image, "caption en" and "answer en what is written in the headline of this newspaper?": greedy tokens
 identical to transformers fp32 with `token_type_ids` ("a copy of the new york times with the headline men walk on moon." / "men walk on moon") on
 the CPU, session and engine; its bf16 copy (the f32 files do not fit the 24 GB RTX 4090 next to the desktop) against transformers on the same bf16
-weights on CPU, Vulkan and CUDA (`PaliGemmaVisionTests`). A verified-catalog entry is #149.
+weights on CPU, Vulkan and CUDA (`PaliGemmaVisionTests`). Catalog entry `paligemma-3b-mix-224` (#149): the f32 files of the fal mirror, which is google's gated repository at the same commit.
 **Long prefixes (#148).** A block's rows need the K/V of all its rows in every layer, so the prefix is never split: a prefix model's rows per
 pass (`LlmModel.BatchTokens`) are at least `PrefixPassRows`, one image's rows plus `LlmModel.PrefixTextRows` (512; 768 for the 224² releases,
 1536 for 448², 4608 for 896²), also over a smaller `MaxBatchTokens`; the engine takes a block that starts its chunk whole, beyond the prefill
