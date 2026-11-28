@@ -3775,7 +3775,7 @@ Check of the tool path: stabilityai/sd-turbo (`StableDiffusionPipeline`) and Wan
 | 3 | google/embeddinggemma-2 | 2026-09-14 | 587k / 3.5k | HF `embedding_gemma2` with audio and vision towers | **verified** (bring-up round 3, section 25): the release stores the composite model without the `model.` prefix and keys `per_layer_config` by zero-padded indices; both are read now |
 | 4 | nvidia/Nemotron-3.5-Rerank-1B-BF16 | 2026-11-13 | 894 / 2 | `mistral3` sequence classifier (`is_causal: false`, mean pooling, `score` head, sentence-transformers prompt template, remote code), NVIDIA license | rejected (`language_model.score.weight` unmapped). Needs the bidirectional Ministral 3 path plus the score head of 23.8 on a decoder, and the prompt template; about 1 day |
 | 5 | tencent/OmniEVIE-4B | 2026-11-24 | 399 / 20 | `qwen3_5` with custom projection heads | rejected (`custom_text_proj`, `mlp_w1`, ... unmapped) |
-| 6 | Linkup-Platform/linkup-sparseup-embed-v2 | 2026-11-18 | 224 / 15 | ModernBERT SPLADE (`vocab_fold_index`) | rejected: sparse (SPLADE) output not implemented |
+| 6 | Linkup-Platform/linkup-sparseup-embed-v2 | 2026-11-18 | 224 / 15 | ModernBERT SPLADE (`vocab_fold_index`) | rejected: SPLADE output exists since #26 (section 35) for BERT MLM heads; ModernBERT MLM heads and `vocab_fold_index` are not read yet |
 | 7 | perplexity-ai/pplx-embed-v2-context-0.6b, jinaai/jina-embeddings-v5-text-nano, knowledgator/EdgeCoder | 2026-10 / 01 / 10 | 2.2k, 84k, 3.3k | `pplx_contextual_qwen3_5`, `jina_embeddings_v5`, `deberta-v2` | rejected: model_type not supported |
 | 8 | opensearch-project/opensearch-neural-embed-v1, microsoft/harrier-oss-v1-27b, facebook/meta-encoder-v1 | 2026-11 / 03 / 11 | 615, 7.7k, 936 | `qwen3`, `gemma3_text`, `muse_glimmer` | import; tokenizers identical. Not compared |
 | 9 | minishlab/blink-8M, -code-16M, -multilingual-64M | 2026-11 | 2.7k / 33 | model2vec static embeddings | not checked (no importer) |
@@ -4548,3 +4548,32 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   (mapped, `--cpu --gpu-mem 60` on a host with 8 GB free) answers "What is the capital of France?" correctly in its thinking at 0.8 tok/s.
 - **Open**: the tiny and cut cases on NVIDIA Vulkan / CUDA and the full model on a GPU (#200; no GPU in these sessions), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
   licence notice).
+
+## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)
+
+Two task kinds next to text embeddings and rerankers (docs/api-overview.md section 5): `multi-vector-embedding`
+(`IMultiVectorEmbedder`, also an `ITextReranker` by MaxSim) and `sparse-embedding` (`ISparseEmbedder`).
+
+- Import: Stanford ColBERT checkpoints (`architectures` `HF_ColBERT`; `artifact.metadata` gives the query / document lengths, markers,
+  `attend_to_mask_tokens`, `mask_punctuation`; `linear.weight` becomes `embedding_projection.0`), PyLate models (`config_sentence_transformers.json`
+  with `similarity_fn_name` MaxSim; the PyLate Dense module is the projection) and sentence-transformers SparseEncoder folders with a
+  `SpladePooling` module (BertForMaskedLM; `cls.predictions.*` becomes `mlm_head.*`, PyTorch `.bin` weights through the restricted unpickler).
+  The canonical keys are `late_interaction.*` and `sparse.activation` (CanonicalKeys).
+- Graphs: ColBERT runs the per-token `embed` graph (pooling "none", projection, L2 norm). Query expansion pads with [MASK] and, unless
+  the model attends to them, gives every row of the query only the real tokens as keys (packed row spans). SPLADE has its own
+  `sparse_embed` graph (MLM transform, vocabulary projection, max over the sequence, relu, log1p; at most 2048 tokens per pass).
+- References: `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py` (PyLate 1.6 encode, cross-checked against a
+  colbert-ai-style re-implementation with transformers for the Stanford checkpoints; sentence-transformers 5.3 SparseEncoder), venv with torch
+  CPU, transformers, sentence-transformers and pylate (fedora-ws: `~/venvs/retrieval`). Tests: `RetrievalReferenceTests`.
+
+| Model | Kind | Reference | CPU | GPU lowering (Vulkan on llvmpipe) | `.slm` (CPU) |
+|---|---|---|---|---|---|
+| colbert-ir/colbertv2.0 | ColBERT (BERT-base, 128 dims, query expansion) | PyLate = colbert-ai | tokens identical, min cos 1.000000, MaxSim err 1e-5 | identical, 1e-5 | identical |
+| answerdotai/answerai-colbert-small-v1 | ColBERT (MiniLM, 96 dims) | PyLate = colbert-ai | identical, 1e-5 | identical, 1e-5 | - |
+| lightonai/GTE-ModernColBERT-v1 | PyLate (ModernBERT, no query expansion) | PyLate | identical, 0 | identical, 0 | identical |
+| naver/splade-cocondenser-ensembledistil | SPLADE (BERT MLM, `.bin`) | ST SparseEncoder | tokens identical, max weight err 1e-5 | 1e-5 | identical |
+| prithivida/Splade_PP_en_v1 | SPLADE (BERT MLM, `.bin`) | ST SparseEncoder | 1e-5 | 2e-5 | - |
+
+One early run took the Vulkan rows on an RTX 4090 (F16 matrices): MaxSim within 0.003, sparse weights within 0.0023, min cosine
+0.999998. CUDA was not run. Not done yet (follow-up issues): ColPali / ColQwen (vision late interaction), the Studio Search page with
+ColBERT / SPLADE indexes, HTTP endpoints for multi-vector and sparse embeddings, and DistilBERT / ModernBERT SPLADE models (opensearch inference-free sparse, linkup-sparseup).

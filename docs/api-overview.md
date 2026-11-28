@@ -186,6 +186,8 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `music-generation` | `IMusicGenerator` | `GenerateAsync(MusicGenerationRequest)`, `GenerateCodesAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (code frames, audio pieces) | `MusicGenerationOptions` (guidance, sampling, seed); `Defaults` → `MusicGenerationDefaults` | `AudioGenerationResult`, `CodecCodes` |
 | `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (prompt, dimensions, truncation) | `EmbeddingResult` |
 | `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `RerankOptions` (instruction, truncation) | `RerankResult` |
+| `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedQueriesAsync(queries)`, `EmbedDocumentsAsync(documents)` | - | `MultiVectorEmbeddingOptions` (truncation) | `MultiVectorResult` (`LateInteraction.MaxSim`) |
+| `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
 | `3d-generation` | `IMeshGenerator` | `GenerateAsync(MeshGenerationRequest)` (an `ImageInput` and/or a prompt, see `Capabilities`) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; steps, guidance, seed for diffusion models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF and reads PLY. No adapter yet (TripoSR / Hunyuan3D / TRELLIS / VGGT are planned) |
 | `time-series` | `ITimeSeriesForecaster` | `ForecastAsync(history)` (one univariate series, NaN = missing), `ForecastBatchAsync(histories)` | - | `TimeSeriesForecastOptions` (horizon, quantile levels; samples, temperature, top-k, seed for sampling models) | `TimeSeriesForecast` (per quantile level the forecast of every step, `Mean`) |
 
@@ -979,6 +981,27 @@ var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimen
 var reranker = provider.GetRequiredService<ITextReranker>();
 RerankResult scores = await reranker.RerankAsync("what is a vector?", ["a quantity with direction", "a kind of animal"]);
 // scores.Scores in [0, 1] per document, in input order
+```
+
+Late-interaction and sparse retrieval (#26) are two more kinds. `IMultiVectorEmbedder` (ColBERT: Stanford checkpoints such as
+colbertv2.0 and answerai-colbert-small-v1, PyLate models such as GTE-ModernColBERT-v1) keeps one normalized vector per token; queries
+and documents get their marker token, expanded queries are padded with [MASK], punctuation vectors are dropped from documents, and
+`LateInteraction.MaxSim` scores a pair. The same client is an `ITextReranker` (MaxSim logits, scores divided by the query's vector count).
+`ISparseEmbedder` (SPLADE: sentence-transformers SparseEncoder folders, BertForMaskedLM + SpladePooling) returns `SparseVector`s over the
+vocabulary (log(1 + relu(logits)) max-pooled in the graph, `sparse_embed`); `TokenText` names the terms, `MaxEntries` prunes.
+
+```csharp
+services.AddMultiVectorEmbedder(o => { o.ModelPath = "colbertv2.0"; o.Devices = [slot]; });
+services.AddSparseEmbedder(o => { o.ModelPath = "splade-cocondenser-ensembledistil"; o.Devices = [slot]; });
+
+var colbert = provider.GetRequiredService<IMultiVectorEmbedder>();
+var docs = await colbert.EmbedDocumentsAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);
+var q = (await colbert.EmbedQueriesAsync(["capital of France"])).Embeddings[0];
+float best = docs.Embeddings.Max(d => LateInteraction.MaxSim(q, d));
+
+var splade = provider.GetRequiredService<ISparseEmbedder>();
+var r = await splade.EmbedAsync(["capital of France", "Paris is the capital of France."]);
+float score = r.Vectors[0].Dot(r.Vectors[1]);
 ```
 
 Language models describe themselves as `text-generation`; the embedding and reranking factories serve them too when they carry an
