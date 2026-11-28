@@ -36,6 +36,9 @@ internal sealed class CpuDevice : IComputeDevice
     /// <summary>Weights from mapped files are used in place anyway; copies (non-mapped sources, f32 conversions) are shared.</summary>
     public bool SharesWeights => true;
 
+    /// <summary>Weights whose source is memory mapped are read in place (<c>CpuCompiledSegment.LoadWeight</c>), so they are reclaimable page cache.</summary>
+    public bool UsesMappedWeightsInPlace => true;
+
     public long AvailableMemory
     {
         get

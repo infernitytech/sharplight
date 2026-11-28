@@ -27,6 +27,14 @@ public sealed class PlacementPlan
     /// </summary>
     public IReadOnlySet<string> DiskExpertGroups { get; init; } = new HashSet<string>();
 
+    /// <summary>
+    /// Per slot whose device uses memory-mapped weights in place (<see cref="IComputeDevice.UsesMappedWeightsInPlace"/>, the CPU): the bytes of
+    /// mapped weights beyond the device's available memory. The placement counts mapped weights against the physical memory (they are
+    /// file-backed and reclaimable), so a model larger than the available memory still loads, but every decode step then reads those bytes
+    /// from the file again. Slots without such bytes are absent.
+    /// </summary>
+    public IReadOnlyDictionary<int, long> PagedBytesPerSlot { get; init; } = new Dictionary<int, long>();
+
     /// <summary>Multi-line, human-readable summary of the placement.</summary>
     public string Describe()
     {
@@ -36,6 +44,12 @@ public sealed class PlacementPlan
             var groups = GroupDevice.Where(kv => kv.Value == s).Select(kv => kv.Key).ToList();
             lines.Add($"slot {s} {Slots[s].Device.Info.Name}: {groups.Count} groups, {BytesPerSlot.GetValueOrDefault(s) / (1024.0 * 1024 * 1024):F2} GiB weights+state");
         }
+        foreach (var (s, bytes) in PagedBytesPerSlot)
+        {
+            lines.Add($"warning: slot {s} {Slots[s].Device.Info.Name}: {bytes / (1024.0 * 1024 * 1024):F2} GiB of memory-mapped weights exceed the available memory; "
+                + "decoding pages them in from the file (slow while other processes hold the memory)");
+        }
+
         if (DiskExpertGroups.Count > 0)
         {
             lines.Add($"{DiskExpertGroups.Count} routed-expert group(s) on disk");

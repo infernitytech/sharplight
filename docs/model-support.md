@@ -847,8 +847,8 @@ to a near-tie (" a" 27.19 / " sub" 27.02 in the engine). The converted files' te
 InternVL's system prompt (both engines use it as is). InternVL3-78B (unsloth Q4_K_M text, 45 GB, + F16 mmproj; Qwen2.5-72B text): tower within 8.5e-4 relative rms of transformers
 (`--vision-only`) and 64 greedy tokens identical to llama-mtmd-cli on both images. Neither engine's weights fit in the ~40 GB available next to
 the other jobs, so both read them from the memory-mapped file: llama-mtmd-cli needs `--no-repack` (its CPU repack copies the weights into
-anonymous memory and gets OOM-killed), and the engine's placement planner counts mapped CPU weights against MemAvailable, so the test budgets
-that slot with the physical RAM (#154). The 38B's BF16 text model (76 GB) does not fit in RAM next to the other jobs on
+anonymous memory and gets OOM-killed), and the engine's placement planner counts weights the CPU uses in place from a mapped file against the
+physical RAM instead of MemAvailable (#154; before that the test budgeted the CPU slot with the physical RAM). The 38B's BF16 text model (76 GB) does not fit in RAM next to the other jobs on
 fedora-blackwell (#151). Chat templates that take text content only (the InternVL GGUFs' Qwen2 template) still need the
 image token in the text (#136).
 
@@ -4094,8 +4094,8 @@ against numpy). The MTP block, the dfly draft layers and the vision tower are no
   llama.cpp's for a 32-token chat prompt and a 5519-token one, and the chat template (reasoning effort `high` by default, the answer starts
   in `<think:opensource>`) renders exactly as jinja2 renders it. The table is a gathered weight: on the CPU every weight stays in the
   mapped file (peak RSS 24 GB for the chat answer below, 34 GB with the long prompt), on Vulkan / CUDA the whole model is 78.9 GiB of
-  device memory. The CPU slot needs `--gpu-mem 90` on a machine with ~40 GB MemAvailable: the planner counts mapped weights against free
-  RAM (#154). With `--cpu-offload --gpu-mem 56` (a 64 GB-class GPU) 53.5 GiB stay on the GPU and 25.4 GiB of layers on the CPU (24.8 tok/s
+  device memory. On a machine with ~40 GB MemAvailable the CPU slot used to need `--gpu-mem 90`; since #154 the planner counts mapped
+  weights against the physical RAM. With `--cpu-offload --gpu-mem 56` (a 64 GB-class GPU) 53.5 GiB stay on the GPU and 25.4 GiB of layers on the CPU (24.8 tok/s
   decode); that placement compiles the CPU groups' experts a second time as streamed GPU segments, and their IQ2 lookup grids (constants
   without a `WeightInfo`) made the Vulkan segment throw `ArgumentNullException` until #126 (`StreamedExpertsTests.StreamedIqExpertsMatchTheGpu`).
   Decode: 77.8 tok/s Vulkan, 94.7 CUDA, 2.2 CPU (llama.cpp HEAD CPU without repacking pages its experts in from disk here, ~0.25 tok/s).
