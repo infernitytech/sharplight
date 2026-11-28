@@ -38,7 +38,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   with its cudart libraries copied in; the CUDA 13.4 build needs a newer driver than 610.57; #97); run with `LD_LIBRARY_PATH` set to that folder.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
   initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`; Vulkan suites skip).
-  No `$LLAMA_ROOT`; for the #24 sweep an upstream llama.cpp HEAD CUDA build was made with `cmake -B build -DGGML_CUDA=ON
+  `LLAMA_ROOT=~/llama` holds the b11177 CUDA 12.8 release build with its cudart in `runtime.llama-b11177-cuda12` (#178; use
+  `LLAMA_CUDA_BUILD=cuda12`; the CUDA 13.4 build needs a newer driver); Gemma 4 31B Q4_K_M is in `~/models/gguf/gemma-4-31B/`. For the #24 sweep an upstream llama.cpp HEAD CUDA build was made with `cmake -B build -DGGML_CUDA=ON
   -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc` (`tools/parity/llama_reference.py` takes a
   `LLAMA_ROOT` folder holding `runtime.llama-<commit>-cuda13` → `build/bin`).
 - Popularity sweeps (#24, docs/model-support.md sections 17, 19-21, 23, 33): rank with the Hub API, check with `bench/ModelSweep`
@@ -130,7 +131,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   dense weights (`bilinear_antialias`) must be imported as f32 (the resample is a MatMul with the table as activation; bf16 fails on the CPU).
   Pixtral / Mistral 3 (`pixtral`, #87): llama.cpp HEAD's mmproj converter drops every `language_model.*` tensor before it can copy the
   `[IMG_BREAK]` embedding of an HF-format checkpoint (`convert_tiny_mmproj.py` lets it through); the separator after every row but the last is
-  `merger.row_separator.last` false, the rotary layout `interleaved`.
+  `merger.row_separator.last` false, the rotary layout `interleaved`. HF `mistral3` towers (#132, `Mistral3VisionHfMapping`) permute q/k rows into
+  that layout and resize like transformers (`resize.mode` `longest_edge`), not like llama.cpp. GGUFs without `tokenizer.ggml.add_bos_token` take
+  their BOS default from the pre-tokenizer preset (`PreTokenizerPreset.DefaultAddBos`), which must match llama-vocab.cpp's per-pre `add_bos`
+  (ggml-org's pixtral-12b lost its BOS before #132 and flipped a token).
   InternVL (`internvl`, #100): tiled towers with a class token run the trunk on S = patches + one class row per view (`trunk_order` /
   `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first). For
   real-model references use the GGUF files' own weights (`internvl_reference.py --gguf --mmproj`): ggml-org's files differ from the -hf release by

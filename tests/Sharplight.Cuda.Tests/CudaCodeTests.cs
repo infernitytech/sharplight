@@ -566,8 +566,14 @@ public sealed class CudaCodeTests
     [InlineData(256, 100, true)]
     [InlineData(512, 0, false)]
     [InlineData(512, 100, true)]
-    public void NativeAttentionMatchesTheCpu(int headSize, int window, bool sinks)
+    [InlineData(128, 0, false, "q8_0")]
+    [InlineData(256, 100, true, "q8_0")]
+    [InlineData(512, 0, false, "q8_0")]
+    [InlineData(512, 100, true, "q8_0")]
+    [InlineData(512, 0, true, "f8e4m3_b32")]
+    public void NativeAttentionMatchesTheCpu(int headSize, int window, bool sinks, string kvType = "f16")
     {
+        var kv = DataType.Get(kvType);
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
@@ -577,11 +583,12 @@ public sealed class CudaCodeTests
         // Prompt chunks of 150, 70 and 5 queries against the f16 cache of the earlier ones (8 query heads on 2 KV heads): partial query
         // and key tiles, the diagonal and, with a window, the tiles before it; the generated flash kernel serves the same attention
         // with the feature disabled.
-        var expected = RunCachedAttention(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), headSize, window, sinks);
-        var actual = RunCachedAttention(provider.OpenDevice(info), headSize, window, sinks);
+        // q8_0 / f8e4m3_b32 caches (raw rows converted per tile, FN_KVQ8 / FN_KVF8): the CPU and the other kernels read the same quantized rows.
+        var expected = RunCachedAttention(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), headSize, window, sinks, kv: kv);
+        var actual = RunCachedAttention(provider.OpenDevice(info), headSize, window, sinks, kv: kv);
         var generated = new DeviceOptions();
         generated.DisabledFeatures.Add(DeviceFeatures.NativeAttention);
-        var reference = RunCachedAttention(provider.OpenDevice(info, generated), headSize, window, sinks);
+        var reference = RunCachedAttention(provider.OpenDevice(info, generated), headSize, window, sinks, kv: kv);
         for (int i = 0; i < expected.Length; i++)
         {
             Assert.True(Math.Abs(expected[i] - actual[i]) <= 5e-3 + 5e-3 * Math.Abs(expected[i]), $"o[{i}]: {actual[i]} vs {expected[i]}");
@@ -618,10 +625,12 @@ public sealed class CudaCodeTests
 
     /// <summary>
     /// Causal attention of <see cref="NativeAttentionMatchesTheCpu"/>: prompt chunks (default 150, 70 and 5 rows of 8 query heads on 2 KV
-    /// heads) written to f16 caches and attended, the outputs of all chunks concatenated.
+    /// heads) written to <paramref name="kv"/> caches (default f16) and attended, the outputs of all chunks concatenated.
     /// </summary>
-    private static float[] RunCachedAttention(IComputeDevice device, int headSize, int window, bool sinks, int hq = 8, int hkv = 2, int[]? passes = null)
+    private static float[] RunCachedAttention(IComputeDevice device, int headSize, int window, bool sinks, int hq = 8, int hkv = 2, int[]? passes = null,
+        DataType? kv = null)
     {
+        kv ??= DataType.F16;
         int[] chunks = passes ?? [150, 70, 5];
         int total = chunks.Sum();
         int maxRows = Math.Max(256, chunks.Max());
@@ -631,8 +640,8 @@ public sealed class CudaCodeTests
             var qi = tg.InF("q", TG.T, hq, headSize);
             var ki = tg.InF("k", TG.T, hkv, headSize);
             var vi = tg.InF("v", TG.T, hkv, headSize);
-            var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), hkv, headSize);
-            var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), hkv, headSize);
+            var kc = tg.State("kc", kv, StateKind.KeyCache, Dim.Sym("ctx"), hkv, headSize);
+            var vc = tg.State("vc", kv, StateKind.ValueCache, Dim.Sym("ctx"), hkv, headSize);
             tg.B.CacheWrite(kc, ki);
             tg.B.CacheWrite(vc, vi);
             tg.B.RuntimeScalar("n_past");

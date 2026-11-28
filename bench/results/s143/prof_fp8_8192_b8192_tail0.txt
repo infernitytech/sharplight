@@ -1,0 +1,40 @@
+Graph optimization (sharplight-ir/1): decode 868 -> 868 nodes, decode_embeddings 867 -> 867 nodes, embed 796 -> 796 nodes, classify 796 -> 796 nodes [39 ms]
+Loaded Qwen3-8B-FP8 (decoder): 399 tensors, 9.65 GB, vocab 151936 [370 ms]
+Compiling 189 / 189, 189 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 9.65 / 9.65 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'decode' in 7162 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 38 groups, 10.15 GiB weights+state
+1 segment(s): [0@0: 869 nodes]
+Ready (decode)
+segment 0: 329 launches per step (cuda, one stream)
+--- prefill T=8192 profile, segment 0
+GPU time 367.22 ms
+   134.430 ms  36.6%     36x  min   3481.4 us  matmul2 [4096→12288]x2 f8e4m3_b128g fused[Silu,Mul] fp8 e4m3 out gemm_fp8_tma T=8192,R=1|1,2,3
+    82.072 ms  22.3%     36x  min   2151.7 us  attention attn_prefill_native T=8192,R=1|1,2,3
+    64.005 ms  17.4%     36x  min   1651.7 us  matmul [12288→4096] f8e4m3_b128g fp8 gemm_fp8_tma T=8192,R=1|1,2,3
+    32.455 ms   8.8%     36x  min    831.1 us  matmul [4096→4096+1024+1024] f8e4m3_b128g fp8 native gemm_fp8_tma T=8192,R=1|1,2,3
+    20.792 ms   5.7%     36x  min    527.2 us  matmul [4096→4096] f8e4m3_b128g fp8 gemm_fp8_tma T=8192,R=1|1,2,3
+    20.387 ms   5.6%     72x  min    244.9 us  fused[Add]+RmsNorm main T=8192,R=1|1,2,3
+     8.816 ms   2.4%     36x  min    236.6 us  rope+qkv+cache_write rope_qkv T=8192,R=1|1,2,3
+     3.101 ms   0.8%     36x  min     77.4 us  matmul [4096→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=8192,R=1|1,2,3
+     0.845 ms   0.2%      1x  min    845.0 us  matmul [4096→151936] f16 matvec_sk T=8192,R=1|1,2,3
+     0.214 ms   0.1%      2x  min      5.2 us  gather gather T=8192,R=1|1,2,3
+     0.096 ms   0.0%      1x  min     96.2 us  RmsNorm main T=8192,R=1|1,2,3
+     0.007 ms   0.0%      1x  min      6.7 us  sample sample T=8192,R=1|1,2,3
+
+--- decode x64 profile, segment 0
+GPU time 484.71 ms
+   158.155 ms  32.6%   2304x  min     66.5 us  matmul2 [4096→12288]x2 f8e4m3_b128g fused[Silu,Mul] matvec_sk T=1,R=1
+    87.477 ms  18.0%   2304x  min     35.6 us  matmul [12288→4096] f8e4m3_b128g matvec_sk T=1,R=1
+    60.566 ms  12.5%   2304x  min     24.5 us  attention attn_decode_native T=1,R=1
+    49.322 ms  10.2%     64x  min    764.1 us  matmul [4096→151936] f16 matvec_sk T=1,R=1
+    48.211 ms   9.9%   2304x  min     19.2 us  matmul [4096→4096+1024+1024] f8e4m3_b128g matvec_sk matvec_sk_multi T=1,R=1
+    34.401 ms   7.1%   2304x  min     13.5 us  matmul [4096→4096] f8e4m3_b128g matvec_sk T=1,R=1
+    20.890 ms   4.3%   4608x  min      3.1 us  fused[Add]+RmsNorm main T=1,R=1
+    12.505 ms   2.6%   2304x  min      4.0 us  rope+qkv+cache_write rope_qkv T=1,R=1
+    11.534 ms   2.4%   2304x  min      3.7 us  attention combine decode_combine T=1,R=1
+     0.821 ms   0.2%    128x  min      3.0 us  gather gather T=1,R=1
+     0.433 ms   0.1%     64x  min      2.5 us  sample sample T=1,R=1
+     0.393 ms   0.1%     64x  min      3.3 us  RmsNorm main T=1,R=1
+
+prefill 8192 tok: best 393 ms = 20867.4 tok/s | decode: best 107.17, median 104.38, mean 103.87 tok/s | GPU ms/step: best 7.48, median 7.56, wall best 9.33 | prefill median of 5: 419.0 ms = 19552.3 tok/s | per run: prefill 19344.6 ± 1472.4 tok/s of 5, decode 103.87 ± 0.00 tok/s of 1 (103.87)
