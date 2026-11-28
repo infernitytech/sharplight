@@ -69,9 +69,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Chronos-T5 sample paths decode batched (#116): `TokenPathBatching` rewrites the stored `decode` graph (KV caches in slot form, cross-attention states
   shared by up to N series); each path draws from its own seeded generator, so seeded paths don't depend on the pass grouping (`SamplePathsAsync(…, lanesPerPass)`). Lanes (≤ 256) and contexts (≤ 8) come from a state budget of 256 MiB, 1 GiB on a discrete GPU (#122).
 - 3D (`3d-generation`, #188): the task contract is `Sharplight.ThreeD.IMeshGenerator` → `Mesh3D` (triangles or a point cloud, vertex colours; `MeshFiles`
-  writes PLY / OBJ / GLB and reads PLY), and Studio's 3D page (*Images* → *3D*, `ThreeDPageViewModel`, software `MeshViewer`) is done. No adapter exists
-  yet (#27): the first one registers its factory for the kind and flips `Runnable` for `ModelKinds.ThreeDGeneration` in Studio's `ModelKindCatalog`
-  (until then Discover marks 3D models unsupported and the library refuses to load them).
+  writes PLY / OBJ / GLB and reads PLY), and Studio's 3D page (*Images* → *3D*, `ThreeDPageViewModel`, software `MeshViewer`) is done. TripoSR (#27,
+  model-support section 36): `TripoSrImporter` (Import.PyTorch, `config.yaml` + `model.ckpt` in `~/models/3d/TripoSR`), `TripoSrAdapter` (graphs `triplane`,
+  `triplane_density` per grid resolution via the adapter dimension `resolution`, `triplane_points`), `TriplaneMeshGeneratorClient` (host lattice sampling,
+  `MarchingCubes`); references `tools/triposr-reference.py` (needs transformers 4.x: 5.x renamed the ViT modules; the 68a2a82ba96a venv is `~/venvs/triposr`).
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,
@@ -233,11 +234,21 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
   (teacher forcing) and `SHARPLIGHT_TRACE_LOGITS=<file>` (raw f32 logits of every step); `tools/parity/step_logits.py` compares them with
   `llamacpp_greedy.c`'s logits JSON.
+- ONNX CPU benchmarks (#74, benchmarks §152): `bench/results/onnx-cpu-1128/ab.sh` runs this build, another build's `OnnxBench.dll` and ORT CPU
+  pinned to the same cores (a venv with the `onnxruntime` CPU wheel is enough for `ort_latency.py ... cpu`). The onnx wheel ships no
+  backend node test data: write it with `onnx.backend.test.case.node.collect_testcases(None)` the way `backend-test-tools generate-data`
+  writes model cases, into `~/models/onnx/backend-node-<version>` (found by Sharplight.Import.Onnx.Conformance). GEMMs on prepacked f32
+  weights are L2 row-blocked (`MatMulOp.GemmBlockedBody`; `SHARPLIGHT_CPU_NO_GEMM_L2=1` for the old order, bit-identical either way).
 - GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
   GPU(s) assigned to your session on multi-GPU machines.
 - Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup (SPIR-V keeps several sharing
   the activation loads; #4, benchmarks §137: on the RTX 4090 the shared layout is 1.5-1.6x slower on CUDA). Re-measure both providers after
   touching `IntDotLayout`.
+- CUDA prompt GEMMs on Ada (`native_gemm_int8`, set for compute capability 8.9; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`; #182,
+  benchmarks §147): Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on int8 `mma.sync` with q8_1 activations, so CUDA prompt logits on
+  Ada carry 8-bit activation noise (Qwen3-8B Q4_K_M: 0.05-0.09 RMS from the CPU's f32 GEMM, f16 path 0.01-0.02); tests that pin prompt
+  logits tightly on CUDA must disable `native_gemm_int8`. A/B: `SHARPLIGHT_NATIVE_MMQ=0`; `=1` enables it on other GPUs from 8.0 (not
+  measured on sm_120 yet); `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_DEBUG_NOEPI=1,...` strips kernel parts for timing.
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off). `gemm_kq_native` only serves 9-64 rows:
   `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect.

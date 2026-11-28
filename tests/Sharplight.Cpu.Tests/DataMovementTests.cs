@@ -318,6 +318,54 @@ public class DataMovementTests
         Kit.AssertClose(exp, Kit.Out(m, "y", p), 1e-6, 1e-6, red);
     }
 
+    /// <summary>
+    /// ScatterElements large enough to run in parallel chunks (#74): every axis, duplicate and negative indices, and an index tensor
+    /// smaller than the data on the dimensions before and after the axis (non-contiguous inner offsets).
+    /// </summary>
+    [Theory]
+    [InlineData(0, "none", false), InlineData(0, "add", true), InlineData(1, "none", true), InlineData(1, "mul", false),
+     InlineData(2, "none", false), InlineData(2, "max", true), InlineData(-1, "min", true)]
+    public void ScatterElements_parallel(int axis, string red, bool smallIndices)
+    {
+        long[] dd = [8, 64, 96];
+        int ax = axis < 0 ? axis + 3 : axis;
+        long[] id = smallIndices ? [6, 60, 90] : (long[])dd.Clone();
+        id[ax] = 5;   // fewer positions along the axis than the data has, many duplicates
+        int dataCount = (int)GeneralKit.P(dd);
+        int count = (int)GeneralKit.P(id);
+        var data = Kit.Rand(dataCount, 120).Select(v => v + 2f).ToArray();
+        var upd = Kit.Rand(count, 121).Select(v => v + 2f).ToArray();
+        var idx = new int[count];
+        for (int i = 0; i < count; i++)
+        {
+            int v = (int)((i * 7919L + i / 3) % dd[ax]);
+            idx[i] = i % 11 == 0 ? v - (int)dd[ax] : v;
+        }
+
+        var tg = new TestGraph();
+        var din = tg.InF("d", dd.Select(d => (Dim)d).ToArray());
+        var iin = tg.In("i", DataType.I32, id.Select(d => (Dim)d).ToArray());
+        var uin = tg.InF("u", id.Select(d => (Dim)d).ToArray());
+        tg.B.Output("y", tg.B.Emit1("ScatterElements", [din, iin, uin], GeneralKit.A(("axis", (long)axis), ("reduction", red))));
+        using var m = Kit.Compile(tg.B.Build());
+        Kit.Set(m, din, data);
+        Kit.Set(m, iin, idx);
+        Kit.Set(m, uin, upd);
+        var p = Kit.P(1);
+        m.Run(p);
+        var exp = (float[])data.Clone();
+        var ds = GeneralKit.Strides(dd);
+        for (int l = 0; l < count; l++)
+        {
+            var ix = GeneralKit.Unravel(l, id);
+            ix[ax] = idx[l] < 0 ? idx[l] + dd[ax] : idx[l];
+            long o = ix.Zip(ds, (u, w) => u * w).Sum();
+            exp[o] = Red(red, exp[o], upd[l]);
+        }
+
+        Kit.AssertClose(exp, Kit.Out(m, "y", p), 0, 0, red);
+    }
+
     [Theory, InlineData("none"), InlineData("add"), InlineData("max")]
     public void ScatterNd(string red)
     {
@@ -494,6 +542,60 @@ public class DataMovementTests
         }
         Kit.AssertClose(ev, Kit.Out(m, "v", p), 0, 0);
         Assert.Equal(ei, Kit.OutI(m, "i", p));
+    }
+
+    /// <summary>
+    /// TopK along a long axis (#74: key selection instead of insertion): NaN is the extreme of the order (first for largest, last for
+    /// smallest), -0 equals +0 (ties keep the lower index), many ties; k below and equal to the axis length.
+    /// </summary>
+    [Theory, InlineData(true, 40), InlineData(false, 40), InlineData(true, 3001), InlineData(false, 3001), InlineData(true, 1)]
+    public void TopK_special_values(bool largest, int k)
+    {
+        const int a = 3001;
+        var x = Kit.Rand(2 * a, 122).Select(v => (float)Math.Round(v * 50)).ToArray();
+        for (int i = 0; i < x.Length; i += 97)
+        {
+            x[i] = float.NaN;
+        }
+
+        for (int i = 5; i < x.Length; i += 13)
+        {
+            x[i] = i % 2 == 0 ? 0f : -0f;
+        }
+
+        x[1234] = float.PositiveInfinity;
+        x[2345] = float.NegativeInfinity;
+        var tg = new TestGraph();
+        var xin = tg.InF("x", 2, a);
+        var outs = tg.B.Emit("TopK", [xin], GeneralKit.A(("k", (long)k), ("axis", -1L), ("largest", largest)));
+        tg.B.Output("v", outs[0]);
+        tg.B.Output("i", outs[1]);
+        using var m = Kit.Compile(tg.B.Build());
+        Kit.Set(m, xin, x);
+        var p = Kit.P(1);
+        m.Run(p);
+        var ev = new List<float>();
+        var ei = new List<int>();
+        for (int r = 0; r < 2; r++)
+        {
+            var order = Enumerable.Range(0, a)
+                .OrderBy(j => float.IsNaN(x[r * a + j]) ? 0 : 1, largest ? Comparer<int>.Default : Comparer<int>.Create((u, w) => w.CompareTo(u)))
+                .ThenBy(j => largest ? -x[r * a + j] : x[r * a + j])
+                .ThenBy(j => j)
+                .Take(k);
+            foreach (int j in order)
+            {
+                ev.Add(x[r * a + j]);
+                ei.Add(j);
+            }
+        }
+
+        Assert.Equal(ei.ToArray(), Kit.OutI(m, "i", p));
+        var got = Kit.Out(m, "v", p);
+        for (int j = 0; j < ev.Count; j++)
+        {
+            Assert.True(ev[j].Equals(got[j]) || (ev[j] == 0f && got[j] == 0f), $"value {j}: {ev[j]} vs {got[j]}");
+        }
     }
 
     [Theory, InlineData(true, 0), InlineData(false, 0), InlineData(true, 1), InlineData(false, -1), InlineData(true, 3)]

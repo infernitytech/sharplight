@@ -41,4 +41,35 @@ public class MatMulEpilogueTests
         Kit.AssertClose(mm.Select(MathF.Tanh).ToArray(), Kit.Out(m, "act", p), 1e-4, 1e-5, "act");
         Kit.AssertClose(mm.Select((v, i) => 2 * v + b[i % N]).ToArray(), Kit.Out(m, "shared", p), 1e-4, 1e-5, "shared");
     }
+
+    /// <summary>
+    /// GEMM on prepacked weights with several L2 row blocks, panel groups, edge tiles in M and N and a partial last K block (#74):
+    /// the blocked order must give the same sums as the reference, epilogue applied once after the last K block.
+    /// </summary>
+    [Theory]
+    [InlineData(300)]
+    [InlineData(127)]
+    public void L2_blocked_gemm(int tokens)
+    {
+        const int K = 600;
+        const int N = 200;
+        var x = Kit.Rand(tokens * K, 45);
+        var w = Kit.Rand(N * K, 46, 0.1f);
+        var b = Kit.Rand(N, 47);
+        var tg = new TestGraph();
+        var xin = tg.InF("x", TestGraph.T, K);
+        var wv = tg.WF("w", w, N, K);
+        var bv = tg.WF("b", b, N);
+        tg.B.Output("y", tg.B.Unary("Relu", tg.B.Add(tg.B.MatMul(xin, wv), bv)));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: 320);
+        Kit.Set(m, xin, x);
+        var p = Kit.P(tokens);
+        m.Run(p);
+        var first = Kit.Out(m, "y", p);
+        m.Run(p);
+        var mm = Ref.MatMul(x, tokens, K, w, N);
+        var expected = mm.Select((v, i) => Math.Max(0f, v + b[i % N])).ToArray();
+        Kit.AssertClose(expected, first, 1e-4, 1e-5, "first run");
+        Kit.AssertClose(expected, Kit.Out(m, "y", p), 1e-4, 1e-5, "second run");
+    }
 }

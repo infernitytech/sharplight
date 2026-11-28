@@ -1,3 +1,4 @@
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -68,8 +69,9 @@ public sealed class NormHalfCopyTests
             tg.B.Output("n", n);
         }
 
+        // The f16 copy is what is under test: CUDA's int8 MMA prompt GEMM (native_gemm_int8, Ada) would read q8_1 rows instead.
         Diff.Check("NormPrefillCopy", tg.B.Build(), new Step(t, 0, (x, Rnd.F((long)t * K, 3)), (r, Rnd.F((long)t * K, 4))), atol: 2e-2, rtol: 2e-2,
-            maxTokens: 320, what: $"{fmt} T={t} keepNorm={keepNorm}");
+            maxTokens: 320, what: $"{fmt} T={t} keepNorm={keepNorm}", disabledFeatures: new HashSet<string> { DeviceFeatures.NativeGemmInt8 });
     }
 
     /// <summary>

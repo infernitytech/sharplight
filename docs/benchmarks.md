@@ -20745,6 +20745,91 @@ bench/s146_trace.sh bench/results/s146/trace ~/models/gguf/gemma-4-31B/gemma-4-3
 SHARPLIGHT_VK_PROFILE=2 SHARPLIGHT_BENCH_PREFILL_REPEATS=0 sharplight <gguf> --provider vulkan --bench 16384 --ctx 16640
 ```
 
+## 147. CUDA prefill on GeForce Ada: K-quant / Q8_0 prompt GEMMs on a hand-written int8 MMA GEMM (Qwen3-8B Q4_K_M pp512 / 2048 / 8192 / 32768 0.58 / 0.73 / 0.74 / 0.78x → 1.02 / 1.03 / 1.00 / 0.97x of llama.cpp CUDA; RTX 4090) (2026-11-28)
+
+Issue #182, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), llama.cpp b11177 (CUDA 12.8 release build, `LLAMA_CUDA_BUILD=cuda12`).
+§137 found CUDA prefill at 0.58-0.78x of llama.cpp on Ada while the same models are at 0.91-1.0x on Blackwell: 90 % of the pp512 GPU time
+was gemm_cm2 on f16 tiles with f32 accumulation, which GeForce Ada runs at half rate (165 TFLOPS) against 660 int8 TOPS. llama.cpp's CUDA
+prefill is MMQ (q8_1 activations, int8-unpacked weights on `mma.sync ... s8`). Raw output: `bench/results/s147/feed/`.
+
+### 147.1 The kernel (`gemm_mmq_native.cu`, `native_gemm_int8`)
+
+* Same scheme as llama.cpp's MMQ: activations quantized to q8_1 per 32 values (the existing `quantize_q8_1`), Q4_K / Q5_K / Q6_K / Q8_0R
+  weights unpacked to int8 rows in shared memory, one `mma.sync.m16n8k32.row.col.s32.s8.s8.s32` per 16 tokens x 8 weight rows x 32 values
+  (Q6_K: two m16n8k16, one per 16-value scale), and per 32-value block `acc += d_x · (d_w · C) - s_x · m_w` in f32.
+* The int32 → f32 conversion costs nothing: every MMA starts from C = 0x4B400000 (the bits of 1.5 · 2^23), so its sum reads as the float
+  1.5 · 2^23 + C exactly (|C| < 2^22). `fma(F, d_w, -1.5 · 2^23 · d_w)` is then the exactly rounded `d_w · C` because the second term is exact
+  (d_w = f16 d times a 6- or 8-bit integer scale): three FFMAs per accumulator and block (Q8_0R two, Q6_K three and an add). A first Q6_K
+  form that folded both halves into one chain (`fma(F_lo, d_lo, fma(F_hi, d_hi, -M (d_lo + d_hi)))`) rounded ~1 integer unit per block and
+  failed `MmqTests.ExactActivations` (0.03 on 3.9); the kept form rounds each half exactly.
+* 256 threads, tiles of 128 weight rows x 128 tokens (64 up to 64 rows), warp tiles 64 x 32; 128-value K steps in two stages of 48 KB
+  (activation rows and scales by `cp.async`, weights loaded into registers during the previous step's MMAs and unpacked into 144-byte rows
+  plus a float4 scale word per row and block). A dual gate / up form (`MQN_DUAL`, interleaved rows, the SwiGLU product in the store) replaces
+  the dual gemm_cm2 (which the int8 path otherwise loses: separate SiLU·mul launch 320 µs per layer at 2048 rows), and grids under half the
+  SMs split K (reduced in the last block of the tile, in slice order; the dual form takes the single form's split, so its products stay
+  bitwise equal to the separate GEMM's).
+* Gating: `native_gemm_int8` is set for compute capability 8.9 (`CudaDeviceProperties.FeaturesFor`); there K-quants take the int8 GEMMs
+  by default (`UseMmq`), from 65 rows (`NativeMmqMinRows`): at 33-64 rows the K-quant decode GEMM (§77) is faster (µs at 33 / 48 / 64 rows,
+  Q4_K [4096 → 12288]: 94 / 72 / 63 vs 62 / 52 / 66; Q6_K [12288 → 4096] 107 / 108 / 109 vs 70 / 66 / 74). `SHARPLIGHT_NATIVE_MMQ=0` is the
+  A/B switch (gemm_cm2, or `mmq.slang` for its default formats), `=1` force-enables it on other GPUs from 8.0 (sm_120 not measured: #215).
+
+### 147.2 Per kernel (BenchTests.MatMulPrefill, 4 weight copies, µs per product including a quarter of the shared quantize_q8_1)
+
+| product (K → N) | 512 rows: int8 GEMM | 512 rows: gemm_cm2 | 2048 rows: int8 GEMM | 2048 rows: gemm_cm2 |
+|---|---:|---:|---:|---:|
+| Q4_K [4096 → 1024] (k / v) | 37 | 43 | 92 | 217 |
+| Q4_K [4096 → 4096] | - | - | 346 | 531 |
+| Q4_K [4096 → 12288] | 242 | 538 | 956 | 1507 |
+| Q4_K [4096 → 12288] x2 dual gate / up + SiLU·mul | 480 | 1033 | 1863 | 3283 |
+| Q4_K [12288 → 4096] | 237 | 630 | 989 | 1507 |
+| Q6_K [4096 → 1024] | 43 | 45 | 112 | 237 |
+| Q6_K [4096 → 4096] | 107 | 241 | 412 | 539 |
+| Q6_K [12288 → 4096] | 317 | 717 | 1226 | 1634 |
+
+Q8_0 at 512 rows (gemm_cm2 below 4096, `mmq.slang` above, against the int8 MMA GEMM): [2048 → 2048] 49 → 33, [2048 → 8192] 153 → 81,
+[8192 → 2048] 164 → 85, [4096 → 4096] 109 → 77, [4096 → 12288] 316 → 222 µs. The kernel runs at ~210-230 int8 TOPS of the card's 660 at
+2048 rows (Q6_K ~170). Bisecting with `SHARPLIGHT_NATIVE_MMQ_MACROS` (`MQN_DEBUG_NOEPI` / `_NOMMA` / `_NOX` / `_NOW` strip the epilogue,
+the MMAs, the activation copies and the weight loads) on Q4_K [12288 → 4096] at 2048 rows: the skeleton without any of them (ldmatrix,
+adds, barriers) alone takes ~300 of the ~990 µs; activation copies and weight loads each add 100-200 µs, the MMAs ~120, the epilogue ~160.
+Neither 16 warps per block (32 x 32 warp tiles) nor unrolling the four 32-value blocks of a step helped Q4_K (Q6_K: unrolled, -10 %,
+kept). A deeper copy ring on raw weight blocks is #216.
+
+### 147.3 End to end (bench/s74_feed.sh, same statistic as §137: mean of the per-run rates on both sides)
+
+`LENS="512 2048 8192 32768" DEPTHS="" SEQS="" bench/s74_feed.sh bench/results/s147/feed qwen3-8b ~/models/gguf/feed/Qwen3-8B-Q4_K_M.gguf cuda`
+
+| prompt | Sharplight CUDA §137 | Sharplight CUDA now | llama.cpp CUDA | ratio §137 → now |
+|---|---:|---:|---:|---:|
+| pp512 | 6919 | 12419 (± 1391; best 13160) | 12175 (± 791) | 0.58 → 1.02 |
+| pp2048 | 8903 | 12731 | 12345 | 0.73 → 1.03 |
+| pp8192 | 8009 | 10938 | 10908 | 0.74 → 1.00 |
+| pp32768 | 5793 | 7215 | 7471 | 0.78 → 0.97 |
+
+GPU time per 2048-row pass (`SHARPLIGHT_CUDA_PROFILE=1`): 231.2 → 159.6 ms. Dual gate / up 2983 → 1809 µs per layer, [4096 → 4096]
+482 → 307, Q6_K / Q4_K down [12288 → 4096] 1484 / 1368 → 1081 / 886, k / v [4096 → 1024] 204 → 79; the q8_1 quantization of the
+12288-wide down-projection input adds 131 µs per layer (#216: from the dual store). At 32768 rows attention dominates (0.97x). Decode
+(single stream 163.9 tok/s, unchanged) and decode batches up to 64 rows do not take the new path.
+
+### 147.4 Output changes
+
+Prompt passes of 65+ rows on Ada now multiply 8-bit activations, as llama.cpp's MMQ does (decode steps already ran the int-dot matvec).
+Last-row prompt logits of Qwen3-8B Q4_K_M (`sharplight --logits`, five 400-600-token prompts from the repository docs) against the CPU
+provider (f32 prompt GEMMs on the same weights): RMS 0.045 / 0.057 / 0.054 / 0.057 / 0.087 with the int8 GEMM, 0.009-0.017 with the f16
+path (`SHARPLIGHT_NATIVE_MMQ=0`); the top token agrees in all five. That is the size of the int-dot drift noted in CLAUDE.md (0.09 RMS on
+Raon-1-mini, llama.cpp CPU's q8_K 0.115). Greedy text of long prompts can therefore differ from earlier builds on Ada. MTP verification
+rows run the decode path and are unaffected; decode batches up to 64 rows are unchanged.
+
+Tests (CUDA provider, RTX 4090, one process per class): Sharplight.Vulkan.Tests MatMul 168, Mmq 57 (new `SplitK`: a one-tile grid splitting
+K four ways), DualGemm 13 (dual vs separate bitwise, which needed the dual form to take the single form's K split), Fusion 107,
+RowInvariance 135, SkinnyGemm 46, MatMulEpilogue 16, NormHalfCopy 23, QuantFormat 197, SplitHalfGemm 15, Moe 131, BatchMatMul 19: 0 failed.
+On Vulkan MatMul 168 (1 skipped), Mmq 51, DualGemm 13: 0 failed. Two tests changed: `NormHalfCopyTests.NormThenPrefillGemms` checks the f16
+norm copy and disables `native_gemm_int8`; `MatMulEpilogueTests.ProjectionBiases` (bias ordering) keeps the int8 GEMM with the quantized
+tolerance 6e-2 → 8e-2 (q4_k at 448 rows: 0.066; a missing bias is ~0.5). Families.Tests on CUDA (`SHARPLIGHT_TEST_CUDA=1`;
+`CudaParityTests`, `VerificationRowInvarianceTests`, `IntDotAccuracyTests`, `LogprobReferenceTests`): 11 passed, 44 skipped (models absent on
+fedora-ws, large cases off), 1 failed — a CPU logprob case that did not fit host memory (the shared host was at its limit). These cases
+either disable `matrix_int8` (CudaParity) or have prompts below 65 rows, so they do not reach the new GEMM; the prompt-logit check that
+does is 147.4. The CUDA `FamilyGenerationTests` run was killed by the OOM killer twice (host memory again) and is not reported.
+
 ## 148. CUDA K-quant decode steps of 5-8 rows on the skinny GEMM instead of the int-dot matvec (RTX PRO 4500: Gemma 4 31B Q4_K_M at 8 rows 69.2 → 41.3 ms, Qwen3-8B 17.0 → 10.2 ms; 1-4 rows unchanged) (2026-11-28)
 
 Issue #209, 68a2a82ba96a, one RTX PRO 4500 Blackwell (32 GB, sm_120), CUDA provider (NVRTC). It follows up §137.3, where
@@ -21097,3 +21182,72 @@ bench/results/s151/latency.sh $M    # 2 / 5 ms per read; SHARPLIGHT_EXPERT_READ_
 
 Next: #235 (spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, automatic read depth / ranks from the measured
 drive, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host).
+
+## 152. ONNX CPU: Faster / Mask R-CNN 1.8-1.9x → 0.86 / 0.98x of ORT CPU (ScatterElements, RoiAlign, TopK, NMS); L2-blocked GEMM on prepacked f32 weights (vit b8 1.15x → 1.03x) (2026-11-28)
+
+Issue #74 (follow-up of the §98.5 CPU rows). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3, AVX2, 7-core CCDs with 32 MB L3), shared
+with other agents (load 6-35 during the runs). 8 threads pinned to cores 14-21 (`SHARPLIGHT_CPU_THREADS=8`, `taskset`; onnxruntime
+1.32.0 CPU EP with `intra_op_num_threads=8` on the same cores). Same-session A/B: this branch, `main` at 2767886b (`sl@main`) and ORT,
+interleaved, three rounds; minimum over rounds of each process's min-of-N (N = 10 for the R-CNNs and vit b8, 20 otherwise). Raw data
+and script: [`bench/results/onnx-cpu-1128/`](../bench/results/onnx-cpu-1128) (`ab.jsonl`, `ab.sh`). Parity against the ORT references passes on every
+Sharplight row.
+
+| model | batch | main | #74 | change | ORT CPU | main / ORT | #74 / ORT |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| fasterrcnn-12 (counts) | 1 | 672.3 | 318.9 | -53 % | 371.4 | 1.81x | **0.86x** |
+| maskrcnn-12 (counts) | 1 | 685.1 | 351.0 | -49 % | 358.7 | 1.91x | **0.98x** |
+| vit-base | 1 | 65.4 | 62.4 | -5 % | 62.2 | 1.05x | 1.00x |
+| vit-base | 8 | 483.3 | 431.9 | -11 % | 420.8 | 1.15x | 1.03x |
+| resnet50 | 1 | 13.0 | 13.4 | +3 % (noise: no code on its path changed) | 12.2 | 1.06x | 1.09x |
+| resnet50 | 8 | 79.6 | 79.6 | 0 % | 83.9 | 0.95x | 0.95x |
+
+### 152.1 Where Faster R-CNN's CPU time went (`SHARPLIGHT_CPU_PROFILE=min`, sum of per-op minima)
+
+Before: 603 ms, of which **ScatterElements 242 ms** (40 %), RoiAlign 89 ms, TopK 16 ms, NonMaxSuppression 13 ms; the convs (~180 ms,
+the large 3x3 ones at ~690 GFLOPS) and the 1024x12544 box-head GEMM (46 ms, ~560 GFLOPS) were already near the machine's peak.
+The R-CNN exports place the four MultiScaleRoIAlign levels into one [rois, 256, 7, 7] tensor with a chain of four ScatterElements
+(axis 0, indices expanded to the full update shape, 12.5 M elements each), which ran on one thread with a div/mod per dimension per element.
+
+* **ScatterElements**: runs in parallel. Two updates can only collide when they share every coordinate except the axis one, so the
+  work is split over the coordinates before and after the axis (never along it) and each chunk walks the axis in order: duplicate
+  indices still resolve in index order, reductions included. Inner offsets are contiguous when the index tensor's trailing dimensions
+  equal the data's (the R-CNN case); the copy of the input is chunked too. 242 → 15 ms (the four 50 MB copies are most of the rest).
+* **RoiAlign**: the bilinear sample positions and weights are the same for every channel; they are computed once per RoI into a table
+  (same arithmetic, same summation order: outputs bit-identical) instead of once per channel. 89 → 14 ms.
+* **TopK**: one u64 key per element (order key in the high half: value descending / ascending, NaN as the extreme, -0 = +0; index in
+  the low half, so ties keep the lower index), quickselect of the first k, then a sort of those k; before, insertion selection with a
+  comparison closure (pre-NMS top 1000 of ~57,600 anchors: 5.7 ms on one thread). 16 → 0.7 ms.
+* **NonMaxSuppression**: corners and areas once per box, no LINQ / closure per comparison. 13 → 6.5 ms.
+
+After: 277 ms in the profile (Faster), Mask R-CNN's mask head (21 `Conv.cl` 3x3 convs on [rois, 256, 14, 14], 157 ms) is now its
+largest item. Left: Cast f32→i32 (184 ops, 10 ms, one of them 6.7 ms), the ScatterElements copies (could write in place when the input
+dies), the data-dependent segments' small ops.
+
+### 152.2 Encoder GEMMs: L2 row blocking on prepacked weights
+
+The roadmap entry said the encoder GEMMs "stream each layer's weights from DRAM". Measured, the traffic that hurt was the other operand:
+`MatMulOp.GemmBody` gives each task one 16-column weight panel over all rows of its row block, and with many rows (vit b8: 1,576 rows,
+263 tiles) there is a single row block, so the packed activations (4.8 MB at K = 768) are read from L3 once per panel, ~190 times per
+GEMM, while each panel sits in L1. For prepacked f32 weights (static, ≤ 64 MB) the GEMM now uses row blocks whose packed activations for
+one K block fit 128 KB (21 tiles of 6 rows on AVX2, 16 tiles of 8 on AVX-512) and gives each task a group of panels (about 8 tasks per
+thread); a task walks, per K block, every panel of its group over every tile of its block. Each panel is then read once per row block
+(13 times at vit b8). The per-tile K order is unchanged, so outputs are bit-identical; quantized weights (dequantized per panel and K
+block) keep the old order, since smaller row blocks would dequantize them more often. `SHARPLIGHT_CPU_NO_GEMM_L2=1` restores the old
+order for A/B runs.
+
+vit b8 per-op minima (12 layers each), old → new order: 768x3072+Bias+Add 149.6 → 125.3 ms (~710 GFLOPS, about 90 % of the 6x16
+AVX2 micro-kernel's peak at the all-core clock), 3072x768+Bias+Gelu 141.8 → 135.2 ms, 2304x768 95.2 → 89.4 ms, 768x768 40.5 → 33.8 ms.
+The L2 budget (64-512 KB) and tasks per thread (4-16) measured flat within noise around 128 KB / 8 (4 tasks per thread was 3-4 % slower).
+vit b1 (197 rows) gains little: its A operand (600 KB) was already close to L2. resnet50 goes through the conv GEMMs (no change; 0.95x at b8).
+Left on vit: Attention.tiled (41 ms at b8) and the Gelu epilogue (~10 ms).
+
+### 152.3 Tests
+
+* Sharplight.Cpu.Tests (after merging main with #80): 1531 pass, 63 skipped (also under `SHARPLIGHT_CPU_ISA=v128` / `scalar`: 0 failures), new `DataMovementTests.ScatterElements_parallel` (every axis, duplicates, negative
+  indices, index tensors smaller than the data, all reductions), `TopK_special_values` (NaN, ±0, ±inf, ties, k < and = the axis
+  length) and `MatMulEpilogueTests.L2_blocked_gemm` (several row blocks, panel groups, edge tiles, partial last K block), also with
+  `SHARPLIGHT_CPU_NO_GEMM_L2=1`.
+* ONNX backend node tests on the CPU provider (onnx 1.23.2, 1,884 cases): no failures; every `scatter_elements_*`, `top_k_*`,
+  `nonmaxsuppression_*` and `roialign_*` case passes. The onnx wheel no longer ships the node test data; it was generated with
+  `onnx.backend.test.case.node.collect_testcases` written out like `backend-test-tools generate-data` into
+  `~/models/onnx/backend-node-1.23.2`.

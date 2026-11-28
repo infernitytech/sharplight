@@ -41,6 +41,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddModelAdapter<YolosAdapter>()
                 .AddModelAdapter<DepthEstimationAdapter>()
                 .AddModelAdapter<Da3DepthAdapter>()
+                .AddModelAdapter<TripoSrAdapter>()
                 .AddModelAdapter<RfDetrAdapter>()
                 .AddModelAdapter<SegformerAdapter>()
                 .AddModelAdapter<BiRefNetAdapter>()
