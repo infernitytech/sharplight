@@ -69,50 +69,73 @@ internal sealed unsafe class RoiAlignOp : CpuOp
         int count = Math.Max(gridH * gridW, 1);
         int n = ((int*)_batch.P)[r];
         float* output = (float*)_y.P + (long)r * _c * _oh * _ow;
-        Span<int> index = stackalloc int[4];
-        Span<float> weight = stackalloc float[4];
+
+        // The sample positions and bilinear weights are the same for every channel: compute them once per RoI.
+        int bins = _oh * _ow;
+        int samples = gridH * gridW;
+        long tableEntries = (long)bins * samples * 4;
+        byte* scratch = ThreadScratch.Get(ThreadScratch.Worker, tableEntries * (sizeof(int) + sizeof(float)));
+        int* index = (int*)scratch;
+        float* weight = (float*)(scratch + tableEntries * sizeof(int));
+        for (int ph = 0; ph < _oh; ph++)
+        {
+            for (int pw = 0; pw < _ow; pw++)
+            {
+                long e = ((long)(ph * _ow + pw) * samples) * 4;
+                for (int iy = 0; iy < gridH; iy++)
+                {
+                    float sy = y0 + ph * binH + (iy + 0.5f) * binH / gridH;
+                    for (int ix = 0; ix < gridW; ix++, e += 4)
+                    {
+                        float sx = x0 + pw * binW + (ix + 0.5f) * binW / gridW;
+                        Bilinear(sy, sx, index + e, weight + e);
+                    }
+                }
+            }
+        }
+
+        long plane = (long)_h * _w;
         for (int c = 0; c < _c; c++)
         {
-            float* image = (float*)_x.P + ((long)n * _c + c) * _h * _w;
-            for (int ph = 0; ph < _oh; ph++)
+            float* image = (float*)_x.P + ((long)n * _c + c) * plane;
+            float* o = output + (long)c * bins;
+            int* ip = index;
+            float* wp = weight;
+            for (int bin = 0; bin < bins; bin++)
             {
-                for (int pw = 0; pw < _ow; pw++)
+                if (_max)
                 {
-                    float sum = 0f;
                     float best = float.NegativeInfinity;
-                    for (int iy = 0; iy < gridH; iy++)
+                    for (int s = 0; s < samples; s++, ip += 4, wp += 4)
                     {
-                        float sy = y0 + ph * binH + (iy + 0.5f) * binH / gridH;
-                        for (int ix = 0; ix < gridW; ix++)
-                        {
-                            float sx = x0 + pw * binW + (ix + 0.5f) * binW / gridW;
-                            Bilinear(sy, sx, index, weight);
-                            if (_max)
-                            {
-                                float v = MathF.Max(MathF.Max(weight[0] * image[index[0]], weight[1] * image[index[1]]),
-                                    MathF.Max(weight[2] * image[index[2]], weight[3] * image[index[3]]));
-                                best = MathF.Max(best, v);
-                            }
-                            else
-                            {
-                                sum += weight[0] * image[index[0]] + weight[1] * image[index[1]] + weight[2] * image[index[2]] + weight[3] * image[index[3]];
-                            }
-                        }
+                        float v = MathF.Max(MathF.Max(wp[0] * image[ip[0]], wp[1] * image[ip[1]]),
+                            MathF.Max(wp[2] * image[ip[2]], wp[3] * image[ip[3]]));
+                        best = MathF.Max(best, v);
                     }
 
-                    output[((long)c * _oh + ph) * _ow + pw] = !_max ? sum / count : gridH * gridW == 0 ? 0f : best;
+                    o[bin] = samples == 0 ? 0f : best;
+                }
+                else
+                {
+                    float sum = 0f;
+                    for (int s = 0; s < samples; s++, ip += 4, wp += 4)
+                    {
+                        sum += wp[0] * image[ip[0]] + wp[1] * image[ip[1]] + wp[2] * image[ip[2]] + wp[3] * image[ip[3]];
+                    }
+
+                    o[bin] = sum / count;
                 }
             }
         }
     }
 
     /// <summary>Corner offsets and weights of a bilinear sample; all weights are zero outside [-1, size].</summary>
-    private void Bilinear(float y, float x, Span<int> index, Span<float> weight)
+    private void Bilinear(float y, float x, int* index, float* weight)
     {
         if (y < -1f || y > _h || x < -1f || x > _w)
         {
-            index.Clear();
-            weight.Clear();
+            index[0] = index[1] = index[2] = index[3] = 0;
+            weight[0] = weight[1] = weight[2] = weight[3] = 0f;
             return;
         }
 

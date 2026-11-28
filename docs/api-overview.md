@@ -188,7 +188,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `RerankOptions` (instruction, truncation) | `RerankResult` |
 | `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedQueriesAsync(queries)`, `EmbedDocumentsAsync(documents)` | - | `MultiVectorEmbeddingOptions` (truncation) | `MultiVectorResult` (`LateInteraction.MaxSim`) |
 | `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
-| `3d-generation` | `IMeshGenerator` | `GenerateAsync(MeshGenerationRequest)` (an `ImageInput` and/or a prompt, see `Capabilities`) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; steps, guidance, seed for diffusion models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF and reads PLY. No adapter yet (TripoSR / Hunyuan3D / TRELLIS / VGGT are planned) |
+| `3d-generation` | `IMeshGenerator` | `GenerateAsync(MeshGenerationRequest)` (an `ImageInput` and/or a prompt, see `Capabilities`) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; steps, guidance, seed for diffusion models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF and reads PLY. TripoSR (`triposr`, image → coloured mesh; model-support section 36); Hunyuan3D / TRELLIS / VGGT are planned |
 | `time-series` | `ITimeSeriesForecaster` | `ForecastAsync(history)` (one univariate series, NaN = missing), `ForecastBatchAsync(histories)` | - | `TimeSeriesForecastOptions` (horizon, quantile levels; samples, temperature, top-k, seed for sampling models) | `TimeSeriesForecast` (per quantile level the forecast of every step, `Mean`) |
 
 Conventions shared by all task clients: each is registered with `services.Add<Client>(o => ...)` (or `AddTaskClient<TClient>`), every
@@ -950,7 +950,8 @@ app.Run();
 whether an unknown `model` falls back to the default one. Existing OpenAI / Anthropic clients only change their base URL.
 
 With Sharplight.Hosting, `services.AddSharplightHosting(...)` plus `services.AddSharplightServer(o => ...)` serves the container's
-`ModelHost` (chat models, and embedding / reranker models of the host on `/v1/embeddings` and `/v1/rerank`); `GET /admin/status`
+`ModelHost` (chat models, and embedding / reranker models of the host on `/v1/embeddings` and `/v1/rerank`, ColBERT also on
+`/v1/multi-vector`; section 5); `GET /admin/status`
 returns the hosting status. Multi-tenant hosts map the APIs into route groups with their own authentication, per-request resolver
 (models and aliases, defaults, allowed tools, isolation scope), admission hooks and usage reporting: see
 [serving-multitenant.md](serving-multitenant.md).
@@ -1003,6 +1004,23 @@ var splade = provider.GetRequiredService<ISparseEmbedder>();
 var r = await splade.EmbedAsync(["capital of France", "Paris is the capital of France."]);
 float score = r.Vectors[0].Dot(r.Vectors[1]);
 ```
+
+Over HTTP (#222) both kinds go through `/v1/embeddings` (register them with `services.AddSharplightSparseEmbeddings(splade)` /
+`AddSharplightMultiVectorEmbeddings(colbert)`, or host them as `embedding` models: Sharplight.Hosting gives a model without a `task` the
+client of what it is). The response keeps OpenAI's envelope (`object: list`, `data[i].index`, `usage`); only `embedding` changes shape:
+
+| Model | `embedding` | Request fields |
+|---|---|---|
+| dense (`ITextEmbedder`) | `[floats]` or a base64 string | `encoding_format` `float` / `base64`, `dimensions`, `prompt_name`, `input_type`, `truncate` |
+| sparse (SPLADE) | `{"indices": [ascending vocabulary ids], "values": [weights]}` | `encoding_format` `sparse` (the default; `float` / `base64` are 400), `max_entries` (keep the largest weights), `return_tokens` (adds `tokens`: the vocabulary text of each index), `truncate` |
+| multi-vector (ColBERT) | `[[floats] per token]`, or one base64 string per token | `input_type` `query` (also `search_query`, `retrieval.query`) or `document` (default; also `passage`, `search_document`), `encoding_format` / `embedding_type` `float` / `base64`, `truncate` (default **true**: ColBERT documents are short) |
+
+`{indices, values}` is Qdrant's sparse vector as is; Milvus takes it as `dict(zip(indices, values))`, Vespa as the cells of a mapped
+tensor, Elasticsearch / OpenSearch `rank_features` with `return_tokens`. A dedicated route was not needed: the model decides the shape,
+and a sparse request to a dense model (`encoding_format: "sparse"`) or the reverse is a 400. `POST /v1/multi-vector` is Jina's
+multi-vector API (`embedding_type`, `input_type`; items `{"object": "embeddings", "embeddings": [[...]]}`) and serves multi-vector models
+only. Token-id inputs are refused for both kinds. A ColBERT model reranks on `/v1/rerank` (MaxSim) when it is registered with
+`AddSharplightReranker` (the client is an `ITextReranker`) or hosted as a `reranker` model.
 
 Language models describe themselves as `text-generation`; the embedding and reranking factories serve them too when they carry an
 `embed` / `classify` graph, so `TaskClientProvider.Create<ITextEmbedder>(model)` works on any such `TaskModel`. The server and the

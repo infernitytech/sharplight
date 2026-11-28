@@ -8,6 +8,7 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_SPIN_US=n</c>: microseconds a pool thread spins before sleeping.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_FUSION=1</c>: disable elementwise fusion into producing ops.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PREPACK=1</c>: do not keep a packed copy of static f32 matmul weights.</item>
+/// <item><c>SHARPLIGHT_CPU_NO_GEMM_L2=1</c>: no L2 row blocking of GEMMs on prepacked f32 weights (one panel over all rows per task).</item>
 /// <item><c>SHARPLIGHT_CPU_GEMM_MIN_ROWS=n</c>: override the row thresholds from which matmul takes the GEMM path.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PAIR=1|true</c>: lower the gate and up expert projections of a layer separately instead of as one pair.</item>
 /// <item><c>SHARPLIGHT_CPU_PROFILE=1|true|min</c>: per-op timing report (<c>min</c>: minimum per op instance).</item>
@@ -21,6 +22,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>True when matmul weight prepacking is disabled.</summary>
     public static readonly bool NoPrepack = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_PREPACK") == "1";
+
+    /// <summary>
+    /// True when the L2 row blocking of GEMMs on prepacked f32 weights is disabled (<c>SHARPLIGHT_CPU_NO_GEMM_L2=1</c>): each task then
+    /// runs one panel over all rows of its block, as before #74.
+    /// </summary>
+    public static readonly bool NoGemmL2Blocking = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_GEMM_L2") == "1";
 
     /// <summary>True when paired expert projections (gate and up of one layer, see <c>PairedMatMulId</c>) are disabled.</summary>
     public static readonly bool NoExpertPairs = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_PAIR") is "1" or "true";

@@ -50,7 +50,13 @@ internal static class LinearAttentionFamilyCases
         // the cut's weights (tools/gigachat4-gguf-to-hf.py) gives 24 ids; with the int-dot matvec off (as here) CPU and CUDA reproduce all of them
         // (#200; 8-bit activations leave them at the 9th token, a 0.05 margin; the 7th has a 0.0012 margin). The prompt logits are checked against
         // GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.reference_logits.json in the artifact (CPU 1.5e-3, CUDA 0.022 of a largest logit of 10.7).
+        // The GPUs check it teacher-forced with the 7th step as a near tie (#219): its margin (0.0013) is far below what the f16 GEMMs move the
+        // logits (0.02-0.08 here, with any configuration), and both CUDA and NVIDIA Vulkan on the RTX PRO 6000 pick 6412 there by 0.002-0.003
+        // with this test's 256 rows per pass. Which way it falls follows from the routers' top-8 of 16 experts: at 256-1024 rows the routers
+        // (f32 [2560 -> 16]) run the exact f32 SIMT GEMM, at 2048 the split-f16 one, and with the f16 rounding of the native K-quant decode
+        // GEMM the former lands 0.083 off transformers instead of 0.021 (an expert near tie, not a provider difference: all-f32 GEMMs are
+        // 0.0014 off with either). Every other step keeps a margin of at least 0.035 and has to match.
         new("GigaChat4-37B-A4B Q4_K_M cut GGUF (gigachat4, blocks 0-3+7, 16 experts)", "gguf/GigaChat4-37B-A4B/cut/GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.gguf",
-            Prompt, "ids", GigaChat4CutIds, ""),
+            Prompt, "ids", GigaChat4CutIds, "", GpuNearTies: [6]),
     ];
 }

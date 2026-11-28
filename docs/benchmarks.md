@@ -20971,3 +20971,72 @@ SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_THREADS=16 taskset -c 0-15 sharplight Lla
 SHARPLIGHT_CPU_INT_GEMM=0 ...   # f32 GEMM for comparison
 SHARPLIGHT_BENCH=1 SHARPLIGHT_CPU_ISA=avx2 dotnet run --project tests/Sharplight.Cpu.Tests -c Release -- -method "*IntGemmTests.MicroKernel"
 ```
+
+## 152. ONNX CPU: Faster / Mask R-CNN 1.8-1.9x → 0.86 / 0.98x of ORT CPU (ScatterElements, RoiAlign, TopK, NMS); L2-blocked GEMM on prepacked f32 weights (vit b8 1.15x → 1.03x) (2026-11-28)
+
+Issue #74 (follow-up of the §98.5 CPU rows). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3, AVX2, 7-core CCDs with 32 MB L3), shared
+with other agents (load 6-35 during the runs). 8 threads pinned to cores 14-21 (`SHARPLIGHT_CPU_THREADS=8`, `taskset`; onnxruntime
+1.32.0 CPU EP with `intra_op_num_threads=8` on the same cores). Same-session A/B: this branch, `main` at 2767886b (`sl@main`) and ORT,
+interleaved, three rounds; minimum over rounds of each process's min-of-N (N = 10 for the R-CNNs and vit b8, 20 otherwise). Raw data
+and script: [`bench/results/onnx-cpu-1128/`](../bench/results/onnx-cpu-1128) (`ab.jsonl`, `ab.sh`). Parity against the ORT references passes on every
+Sharplight row.
+
+| model | batch | main | #74 | change | ORT CPU | main / ORT | #74 / ORT |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| fasterrcnn-12 (counts) | 1 | 672.3 | 318.9 | -53 % | 371.4 | 1.81x | **0.86x** |
+| maskrcnn-12 (counts) | 1 | 685.1 | 351.0 | -49 % | 358.7 | 1.91x | **0.98x** |
+| vit-base | 1 | 65.4 | 62.4 | -5 % | 62.2 | 1.05x | 1.00x |
+| vit-base | 8 | 483.3 | 431.9 | -11 % | 420.8 | 1.15x | 1.03x |
+| resnet50 | 1 | 13.0 | 13.4 | +3 % (noise: no code on its path changed) | 12.2 | 1.06x | 1.09x |
+| resnet50 | 8 | 79.6 | 79.6 | 0 % | 83.9 | 0.95x | 0.95x |
+
+### 152.1 Where Faster R-CNN's CPU time went (`SHARPLIGHT_CPU_PROFILE=min`, sum of per-op minima)
+
+Before: 603 ms, of which **ScatterElements 242 ms** (40 %), RoiAlign 89 ms, TopK 16 ms, NonMaxSuppression 13 ms; the convs (~180 ms,
+the large 3x3 ones at ~690 GFLOPS) and the 1024x12544 box-head GEMM (46 ms, ~560 GFLOPS) were already near the machine's peak.
+The R-CNN exports place the four MultiScaleRoIAlign levels into one [rois, 256, 7, 7] tensor with a chain of four ScatterElements
+(axis 0, indices expanded to the full update shape, 12.5 M elements each), which ran on one thread with a div/mod per dimension per element.
+
+* **ScatterElements**: runs in parallel. Two updates can only collide when they share every coordinate except the axis one, so the
+  work is split over the coordinates before and after the axis (never along it) and each chunk walks the axis in order: duplicate
+  indices still resolve in index order, reductions included. Inner offsets are contiguous when the index tensor's trailing dimensions
+  equal the data's (the R-CNN case); the copy of the input is chunked too. 242 → 15 ms (the four 50 MB copies are most of the rest).
+* **RoiAlign**: the bilinear sample positions and weights are the same for every channel; they are computed once per RoI into a table
+  (same arithmetic, same summation order: outputs bit-identical) instead of once per channel. 89 → 14 ms.
+* **TopK**: one u64 key per element (order key in the high half: value descending / ascending, NaN as the extreme, -0 = +0; index in
+  the low half, so ties keep the lower index), quickselect of the first k, then a sort of those k; before, insertion selection with a
+  comparison closure (pre-NMS top 1000 of ~57,600 anchors: 5.7 ms on one thread). 16 → 0.7 ms.
+* **NonMaxSuppression**: corners and areas once per box, no LINQ / closure per comparison. 13 → 6.5 ms.
+
+After: 277 ms in the profile (Faster), Mask R-CNN's mask head (21 `Conv.cl` 3x3 convs on [rois, 256, 14, 14], 157 ms) is now its
+largest item. Left: Cast f32→i32 (184 ops, 10 ms, one of them 6.7 ms), the ScatterElements copies (could write in place when the input
+dies), the data-dependent segments' small ops.
+
+### 152.2 Encoder GEMMs: L2 row blocking on prepacked weights
+
+The roadmap entry said the encoder GEMMs "stream each layer's weights from DRAM". Measured, the traffic that hurt was the other operand:
+`MatMulOp.GemmBody` gives each task one 16-column weight panel over all rows of its row block, and with many rows (vit b8: 1,576 rows,
+263 tiles) there is a single row block, so the packed activations (4.8 MB at K = 768) are read from L3 once per panel, ~190 times per
+GEMM, while each panel sits in L1. For prepacked f32 weights (static, ≤ 64 MB) the GEMM now uses row blocks whose packed activations for
+one K block fit 128 KB (21 tiles of 6 rows on AVX2, 16 tiles of 8 on AVX-512) and gives each task a group of panels (about 8 tasks per
+thread); a task walks, per K block, every panel of its group over every tile of its block. Each panel is then read once per row block
+(13 times at vit b8). The per-tile K order is unchanged, so outputs are bit-identical; quantized weights (dequantized per panel and K
+block) keep the old order, since smaller row blocks would dequantize them more often. `SHARPLIGHT_CPU_NO_GEMM_L2=1` restores the old
+order for A/B runs.
+
+vit b8 per-op minima (12 layers each), old → new order: 768x3072+Bias+Add 149.6 → 125.3 ms (~710 GFLOPS, about 90 % of the 6x16
+AVX2 micro-kernel's peak at the all-core clock), 3072x768+Bias+Gelu 141.8 → 135.2 ms, 2304x768 95.2 → 89.4 ms, 768x768 40.5 → 33.8 ms.
+The L2 budget (64-512 KB) and tasks per thread (4-16) measured flat within noise around 128 KB / 8 (4 tasks per thread was 3-4 % slower).
+vit b1 (197 rows) gains little: its A operand (600 KB) was already close to L2. resnet50 goes through the conv GEMMs (no change; 0.95x at b8).
+Left on vit: Attention.tiled (41 ms at b8) and the Gelu epilogue (~10 ms).
+
+### 152.3 Tests
+
+* Sharplight.Cpu.Tests (after merging main with #80): 1531 pass, 63 skipped (also under `SHARPLIGHT_CPU_ISA=v128` / `scalar`: 0 failures), new `DataMovementTests.ScatterElements_parallel` (every axis, duplicates, negative
+  indices, index tensors smaller than the data, all reductions), `TopK_special_values` (NaN, ±0, ±inf, ties, k < and = the axis
+  length) and `MatMulEpilogueTests.L2_blocked_gemm` (several row blocks, panel groups, edge tiles, partial last K block), also with
+  `SHARPLIGHT_CPU_NO_GEMM_L2=1`.
+* ONNX backend node tests on the CPU provider (onnx 1.23.2, 1,884 cases): no failures; every `scatter_elements_*`, `top_k_*`,
+  `nonmaxsuppression_*` and `roialign_*` case passes. The onnx wheel no longer ships the node test data; it was generated with
+  `onnx.backend.test.case.node.collect_testcases` written out like `backend-test-tools generate-data` into
+  `~/models/onnx/backend-node-1.23.2`.

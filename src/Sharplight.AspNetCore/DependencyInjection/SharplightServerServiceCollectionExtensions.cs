@@ -70,6 +70,43 @@ public static class SharplightServerServiceCollectionExtensions
             return services;
         }
 
+        /// <summary>
+        /// Serves the sparse (SPLADE) <paramref name="embedder"/> on <c>/v1/embeddings</c> under <paramref name="name"/> (default: its own name); its
+        /// embeddings are <c>{"indices": [...], "values": [...]}</c> objects.
+        /// </summary>
+        /// <param name="embedder">The sparse embedding model; the caller keeps ownership.</param>
+        /// <param name="name">The model name clients request, or <see langword="null"/> for the embedder's name.</param>
+        /// <param name="configure">Adjusts the registered <see cref="RetrievalModels"/> (e.g. the default model), or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightSparseEmbeddings(ISparseEmbedder embedder, string? name = null, Action<RetrievalModels>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(embedder);
+            var models = services.RetrievalModels();
+            models.SparseEmbedders[name ?? embedder.Metadata.ModelName] = embedder;
+            models.DefaultEmbedder ??= name ?? embedder.Metadata.ModelName;
+            configure?.Invoke(models);
+            return services;
+        }
+
+        /// <summary>
+        /// Serves the multi-vector (ColBERT) <paramref name="embedder"/> on <c>/v1/embeddings</c> and <c>/v1/multi-vector</c> under <paramref name="name"/>
+        /// (default: its own name); its embeddings are one vector per token. To rerank with it as well, also pass it (it is an
+        /// <see cref="ITextReranker"/>) to <c>AddSharplightReranker</c>.
+        /// </summary>
+        /// <param name="embedder">The multi-vector embedding model; the caller keeps ownership.</param>
+        /// <param name="name">The model name clients request, or <see langword="null"/> for the embedder's name.</param>
+        /// <param name="configure">Adjusts the registered <see cref="RetrievalModels"/> (e.g. the default model), or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightMultiVectorEmbeddings(IMultiVectorEmbedder embedder, string? name = null, Action<RetrievalModels>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(embedder);
+            var models = services.RetrievalModels();
+            models.MultiVectorEmbedders[name ?? embedder.Metadata.ModelName] = embedder;
+            models.DefaultEmbedder ??= name ?? embedder.Metadata.ModelName;
+            configure?.Invoke(models);
+            return services;
+        }
+
         /// <summary>Serves <paramref name="reranker"/> on <c>/v1/rerank</c> under <paramref name="name"/> (default: its own name).</summary>
         /// <param name="reranker">The reranker; the caller keeps ownership.</param>
         /// <param name="name">The model name clients request, or <see langword="null"/> for the reranker's name.</param>

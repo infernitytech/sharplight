@@ -54,83 +54,98 @@ internal sealed unsafe class TopKOp : CpuOp
         float* x = (float*)_x.P;
         float* ov = (float*)_v.P;
         int* oi = (int*)_i.P;
-        var ids = new int[_a];
+        int count = (int)_a;
+        var keys = new Span<ulong>(ThreadScratch.Get(ThreadScratch.Worker, (long)count * sizeof(ulong)), count);
         for (long it = s; it < e; it++)
         {
             long o = it / _inner;
             long i = it % _inner;
             float* b = x + o * _a * _inner + i;
-            for (int a = 0; a < _a; a++)
+
+            // One sortable key per element: order key in the high half (value descending for largest, ascending for smallest, NaN
+            // as the extreme of the order, -0 equal to +0), index in the low half, so ties keep the lower index first.
+            for (int a = 0; a < count; a++)
             {
-                ids[a] = a;
+                keys[a] = ((ulong)OrderKey(b[a * _inner], _largest) << 32) | (uint)a;
             }
 
-            bool largest = _largest;
-            // total order: value (desc for largest, asc for smallest; NaN counts as the extreme), then lower index first
-            int Cmp(int p, int q)
+            if (_k < count)
             {
-                float u = b[p * _inner];
-                float v = b[q * _inner];
-                int c;
-                if (u == v || (float.IsNaN(u) && float.IsNaN(v)))
-                {
-                    c = 0;
-                }
-                else if (float.IsNaN(u))
-                {
-                    c = -1;
-                }
-                else if (float.IsNaN(v))
-                {
-                    c = 1;
-                }
-                else
-                {
-                    c = largest ? (u > v ? -1 : 1) : (u < v ? -1 : 1);
-                }
-
-                if (!largest && c != 0 && (float.IsNaN(u) || float.IsNaN(v)))
-                {
-                    c = -c;
-                }
-
-                return c != 0 ? c : p.CompareTo(q);
-            }
-            if (_k >= _a)
-            {
-                Array.Sort(ids, Cmp);
+                Select(keys, _k);
+                keys[.._k].Sort();
             }
             else
             {
-                // partial selection: keep the k best in an insertion-sorted prefix
-                int k = _k;
-                var top = new int[k];
-                int cnt = 0;
-                for (int a = 0; a < _a; a++)
-                {
-                    if (cnt == k && Cmp(a, top[k - 1]) >= 0)
-                    {
-                        continue;
-                    }
-
-                    int pos = cnt < k ? cnt++ : k - 1;
-                    while (pos > 0 && Cmp(a, top[pos - 1]) < 0)
-                    {
-                        top[pos] = top[pos - 1];
-                        pos--;
-                    }
-                    top[pos] = a;
-                }
-                for (int j = 0; j < k; j++)
-                {
-                    ids[j] = top[j];
-                }
+                keys.Sort();
             }
+
             long ob = o * _k * _inner + i;
             for (int j = 0; j < _k; j++)
             {
-                ov[ob + j * _inner] = b[ids[j] * _inner];
-                oi[ob + j * _inner] = ids[j];
+                int id = (int)(uint)keys[j];
+                ov[ob + j * _inner] = b[id * _inner];
+                oi[ob + j * _inner] = id;
+            }
+        }
+    }
+
+    /// <summary>Unsigned key whose ascending order is the output order of <paramref name="v"/>.</summary>
+    private static uint OrderKey(float v, bool largest)
+    {
+        if (float.IsNaN(v))
+        {
+            return largest ? 0u : uint.MaxValue;
+        }
+
+        uint bits = BitConverter.SingleToUInt32Bits(v == 0f ? 0f : v);
+        uint ascending = (bits & 0x8000_0000u) != 0 ? ~bits : bits | 0x8000_0000u;   // in [1, 0xFFFFFFFE] for non-NaN values
+        return largest ? ~ascending : ascending;
+    }
+
+    /// <summary>Reorders <paramref name="keys"/> so its first <paramref name="k"/> entries are the k smallest (in any order); keys are distinct.</summary>
+    private static void Select(Span<ulong> keys, int k)
+    {
+        int lo = 0;
+        int hi = keys.Length - 1;
+        while (hi > lo)
+        {
+            int mid = lo + (hi - lo) / 2;
+            ulong a = keys[lo], b = keys[mid], c = keys[hi];
+            ulong pivot = a < b ? (b < c ? b : a < c ? c : a) : (a < c ? a : b < c ? c : b);
+            int i = lo;
+            int j = hi;
+            while (i <= j)
+            {
+                while (keys[i] < pivot)
+                {
+                    i++;
+                }
+
+                while (keys[j] > pivot)
+                {
+                    j--;
+                }
+
+                if (i <= j)
+                {
+                    (keys[i], keys[j]) = (keys[j], keys[i]);
+                    i++;
+                    j--;
+                }
+            }
+
+            // [lo, j] <= pivot <= [i, hi]
+            if (k - 1 <= j)
+            {
+                hi = j;
+            }
+            else if (k - 1 >= i)
+            {
+                lo = i;
+            }
+            else
+            {
+                return;
             }
         }
     }

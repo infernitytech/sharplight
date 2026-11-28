@@ -51,6 +51,15 @@ internal sealed unsafe class MatMulOp : CpuOp
     /// </summary>
     private const int FusedRowsMax = 4;
     private const int GemmMinTilesPerBlock = 4;
+
+    /// <summary>
+    /// Bytes of packed activations (one K block of a row block) a prepacked GEMM task keeps in L2 while it walks its panels: each
+    /// weight panel is then read once per row block instead of the activations once per panel.
+    /// </summary>
+    private const int GemmL2ActivationBytes = 128 * KB;
+
+    /// <summary>Tasks per thread of the prepacked (L2-blocked) GEMM, for load balance with dynamic scheduling.</summary>
+    private const int GemmTasksPerThread = 8;
     private const int IntDotMinRowsPerChunk = 16;
     private const int PrefetchRows = 2;
     private readonly TRef _x;
@@ -76,6 +85,7 @@ internal sealed unsafe class MatMulOp : CpuOp
     private readonly Action<int> _intDotBody;
     private readonly Action<int> _packBody;
     private readonly Action<int> _gemmBody;
+    private readonly Action<int> _gemmBlockedBody;
     private readonly Action<int> _prepackBody;
     private readonly bool _prepack;
     private readonly OutputEpilogue? _epilogue;
@@ -91,6 +101,8 @@ internal sealed unsafe class MatMulOp : CpuOp
     private int _panels;
     private int _tilesPerBlock;
     private int _mBlocks;
+    private int _panelGroups;
+    private int _panelsPerGroup;
 
     public override string Name => $"MatMul.{_fmt} {_n}x{_k}{_epilogue?.Label}";
 
@@ -133,6 +145,7 @@ internal sealed unsafe class MatMulOp : CpuOp
         _intDotBody = IntDotBody;
         _packBody = PackBody;
         _gemmBody = GemmBody;
+        _gemmBlockedBody = GemmBlockedBody;
         _prepackBody = PrepackPanel;
         _epilogue = epilogue;
         _epilogueBody = EpilogueBody;
@@ -360,6 +373,20 @@ internal sealed unsafe class MatMulOp : CpuOp
             CpuParallel.For(_panels, _prepackBody);
         }
 
+        if (_bprepacked != null && !DiagnosticSwitches.NoGemmL2Blocking)
+        {
+            // Prepacked weights cost nothing to revisit: block the rows so a K block of their packed activations stays in L2, and
+            // give each task a group of panels to walk over it.
+            int l2Tiles = Math.Max(1, GemmL2ActivationBytes / (mr * Gemm.KC * sizeof(float)));
+            _mBlocks = (_mTiles + l2Tiles - 1) / l2Tiles;
+            _tilesPerBlock = (_mTiles + _mBlocks - 1) / _mBlocks;
+            _panelGroups = (int)Math.Clamp(((long)GemmTasksPerThread * threads + _mBlocks - 1) / _mBlocks, 1, _panels);
+            _panelsPerGroup = (_panels + _panelGroups - 1) / _panelGroups;
+            _panelGroups = (_panels + _panelsPerGroup - 1) / _panelsPerGroup;
+            CpuParallel.For(_panelGroups * _mBlocks, _gemmBlockedBody);
+            return;
+        }
+
         CpuParallel.For(_panels * _mBlocks, _gemmBody);
     }
 
@@ -484,6 +511,60 @@ internal sealed unsafe class MatMulOp : CpuOp
                     for (int i = 0; i < rows; i++)
                     {
                         _epilogue.Apply(c + (long)i * _n, (r0 + i) * _n + n0, cols);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// One row block and one group of panels of a prepacked GEMM: for every K block, each panel runs over all tiles of the block
+    /// while their packed activations stay in L2. Every output tile sums its K blocks in the same order as <see cref="GemmBody"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void GemmBlockedBody(int task)
+    {
+        int mr = Gemm.MR;
+        int nr = Gemm.NR;
+        int kcMax = Gemm.KC;
+        int group = task % _panelGroups;
+        int block = task / _panelGroups;
+        int t0 = block * _tilesPerBlock;
+        int t1 = Math.Min(_mTiles, t0 + _tilesPerBlock);
+        int p0 = group * _panelsPerGroup;
+        int p1 = Math.Min(_panels, p0 + _panelsPerGroup);
+        float* y = (float*)_y.P;
+        for (long kb = 0; kb < _k; kb += kcMax)
+        {
+            int kc = (int)Math.Min(kcMax, _k - kb);
+            bool accumulate = kb > 0;
+            bool last = kb + kc >= _k;
+            for (int panel = p0; panel < p1; panel++)
+            {
+                long n0 = (long)panel * nr;
+                int cols = (int)Math.Min(nr, _n - n0);
+                float* bpack = _bprepacked + ((long)panel * _k + kb) * nr;
+                for (int t = t0; t < t1; t++)
+                {
+                    float* a = _apack + ((long)t * _k + kb) * mr;
+                    float* c = y + (long)t * mr * _n + n0;
+                    int rows = (int)Math.Min(mr, _m - (long)t * mr);
+                    if (rows == mr && cols == nr)
+                    {
+                        Gemm.Tile(a, bpack, nr, c, _n, kc, null, accumulate);
+                    }
+                    else
+                    {
+                        Gemm.TileEdge(a, bpack, nr, c, _n, kc, null, accumulate, rows, cols);
+                    }
+
+                    if (_epilogue is not null && last)
+                    {
+                        long r0 = (long)t * mr;
+                        for (int i = 0; i < rows; i++)
+                        {
+                            _epilogue.Apply(c + (long)i * _n, (r0 + i) * _n + n0, cols);
+                        }
                     }
                 }
             }

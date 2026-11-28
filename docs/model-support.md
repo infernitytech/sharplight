@@ -2,7 +2,7 @@
 
 Status: survey written 2026-11-13 against llama.cpp `master` (src/llama-arch.cpp `LLM_ARCH_NAMES`, src/models/*.cpp graph builders, tools/mtmd/models) and the Sharplight tree as found in the working copy. Reference runtime for parity outputs: llama.cpp build b11177 (`llama-completion`).
 
-Contents: 1 summary, 2 what Sharplight supports today, 3 building blocks ranked by unlock value, 4 architecture matrix, 5 bring-up waves, 6 Qwen3.8-Next (qwen4exp) deep dive, 7 multimodal projectors, 8 test assets and llama.cpp reference outputs, 9 how the references were produced, 10 the real-checkpoint sweep (round 10), 11 bring-up round 11 (the sweep's open rows), 12 text to speech, 13 speech to text; later sections: the vision, audio, image and video task layers (14-18, 22), the popularity sweeps (17, 19-21, 23, 33), bring-up rounds 2-3 (24, 25), llama.cpp additions (26) and time series (27-32).
+Contents: 1 summary, 2 what Sharplight supports today, 3 building blocks ranked by unlock value, 4 architecture matrix, 5 bring-up waves, 6 Qwen3.8-Next (qwen4exp) deep dive, 7 multimodal projectors, 8 test assets and llama.cpp reference outputs, 9 how the references were produced, 10 the real-checkpoint sweep (round 10), 11 bring-up round 11 (the sweep's open rows), 12 text to speech, 13 speech to text; later sections: the vision, audio, image and video task layers (14-18, 22), the popularity sweeps (17, 19-21, 23, 33), bring-up rounds 2-3 (24, 25), llama.cpp additions (26), time series (27-32), GigaChat4 (34), retrieval (35) and 3D (36).
 
 ## 1. Summary
 
@@ -4591,8 +4591,18 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   (`SHARPLIGHT_TEST_PROVIDER=cuda`, now honoured by both suites). The HF checkpoint's bf16 weights take f16 tensor-core GEMMs for batched
   rows and the matvec for single rows, which moves one random prompt's 23rd greedy id; it passes with `matrix_f16` disabled, so the HF
   checkpoint stays out of the serving test. So the `GatedRmsNorm` and grouped-head (`Tile`) paths agree with transformers on CUDA.
-- **Open**: NVIDIA Vulkan (#219; the RTX PRO 4500 container has no working Vulkan ICD), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
-  licence notice).
+- **NVIDIA Vulkan** (#219, RTX PRO 6000 Blackwell Max-Q): the tiny HF and GGUF cases give the 21 ids and pass the prompt-logit check, and
+  `RecurrentRollbackTests` (both tiny models) and `HubSweepFamilyServingTests` (the f32 GGUF) pass, so `GatedRmsNorm` and the `Tile` head
+  repeat are right on Vulkan too. The cut's prompt logits are within 0.022 of transformers with 2048 rows per pass (CUDA 0.021). With the
+  test's 256 rows they are within 0.082 (CUDA 0.083 on this GPU). Its 7th greedy step, a 0.0013 margin in float32, then picks 6412 by 0.003
+  on both providers. This is not a Vulkan difference. At 256-1024 rows the four MoE routers (f32 [2560 → 16]) run the exact f32 SIMT GEMM;
+  at 2048 they run the split-f16 GEMM. Combined with the native K-quant decode GEMM's f16 rounding elsewhere, the first lands on the other
+  side of an expert near tie (0.020-0.021 with `native_gemm_kquant` off at either row count; all-f32 GEMMs give 0.0014 with either). The
+  RTX PRO 4500's pass in #200 was luck. On GPUs the cut case is therefore checked teacher-forced on transformers' 24 ids
+  (`Case.GpuNearTies`): the 7th may be another token within 0.01 of the top, and every other step (margins ≥ 0.035) has to match. The
+  CPU keeps the plain greedy comparison. The full Q4_K_M on Vulkan answers the one-sentence prompt with "The capital of France is Paris."
+  after its thinking, at 154 tok/s decode (95 tokens).
+- **Open**: the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
 
 ## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)
 
@@ -4622,3 +4632,33 @@ Two task kinds next to text embeddings and rerankers (docs/api-overview.md secti
 One early run took the Vulkan rows on an RTX 4090 (F16 matrices): MaxSim within 0.003, sparse weights within 0.0023, min cosine
 0.999998. CUDA was not run. Not done yet (follow-up issues): ColPali / ColQwen (vision late interaction), the Studio Search page with
 ColBERT / SPLADE indexes, HTTP endpoints for multi-vector and sparse embeddings, and DistilBERT / ModernBERT SPLADE models (opensearch inference-free sparse, linkup-sparseup).
+
+## 36. 3D: TripoSR (2026-11-28, issue #27)
+
+The first `3d-generation` model (task contract and Studio page: #188). `stabilityai/TripoSR` (MIT) as downloaded: `config.yaml` and `model.ckpt`
+(1.6 GB, float32, read by the restricted unpickler).
+
+| Model | Importer / adapter | Kind | Status | Verified |
+|---|---|---|---|---|
+| TripoSR (DINO ViT-B/16 at 512 px → 1025 tokens; a 16-layer transformer over 3·32² learned triplane tokens with cross-attention to the image tokens and GEGLU; 2×2 transposed convolution to three 40-channel 64² planes; a 10-layer SiLU NeRF MLP for density and colour; marching cubes at threshold 25 in a cube of radius 0.87) | `TripoSrImporter` (`Sharplight.Import.PyTorch`: the folder or `model.ckpt`; sizes from the tensors, heads / radius / density bias from `config.yaml`; the 14² DINO position table resampled to 32² as transformers 4.35, TripoSR's pin, does it: bicubic with scale factor 32.1 / 14), canonical `triposr` (`TripoSrAdapter`) | 3d-generation | supported: `IMeshGenerator.GenerateAsync` with an image → coloured triangle mesh (`TriplaneMeshGeneratorClient`); options `Resolution` (marching-cubes grid, default 256, 8-1024), `RemoveBackground` (default on), `ForegroundRatio` (default 0.85); no prompt, no denoising | triplanes 1.7e-6 relative rms of the authors' code (`tools/triposr-reference.py`), 64³ density grid: no grid point on the other side of the surface, max \|Δ log density\| 2.2e-4; the 256³ mesh has the reference's vertex and triangle counts (42078 / 84160 on `examples/chair.png`) at a chamfer distance of 3e-7; CUDA = CPU, also from an `.slm` |
+
+- **Graphs.** `triplane` (image patches → triplanes), `triplane_density` and `triplane_points` (the decoder). The decoder's first layer is linear
+  in the concatenated plane features, so on the marching-cubes grid it splits into one term per plane: the host samples each plane on the grid
+  lattice once (PyTorch's `grid_sample`, bilinear, zero padding, `align_corners=False`; `TriplaneSampler`) and the density graph adds the
+  three projected terms by broadcasting (`[S, R, 1, 64] + [S, 1, R, 64] + [1, R, R, 64]`) before the remaining layers, S slices of the R³ grid
+  per pass (2^20 points). A resolution other than the built one rebuilds that graph (adapter dimension `resolution`). Vertex colours run the
+  point graph on host-sampled features. Marching cubes (`Sharplight.ThreeD.MarchingCubes`, the classic tables, shared edge vertices) and the
+  exponential / threshold run on the host.
+- **Output.** Turned the way TripoSR's demo shows the object (its +z up becomes +Y up: (x, y, z) → (−y, z, −x)); triangles wind
+  counter-clockwise from outside; colours are `round(sigmoid · 255)` (trimesh truncates, so the reference's mean colour is 0.5 lower).
+- **Input preparation** (`TriplaneImagePreparation`): TripoSR's `run.py` removes the background with rembg (U²-Net) unless the image already has
+  an alpha channel. `ImageInput` is RGB, and the engine has no rembg model, so *Remove background* takes the pixels connected to the border
+  within a colour tolerance of the border's median colour as background (works for product shots on plain backgrounds; with no common
+  border colour the image is used as it is). Then the crop / pad of `resize_foreground` (numpy's slicing included) and 50 % gray compositing
+  in 8 bits, then PyTorch's antialiased bilinear resize to 512 and ImageNet normalization.
+- **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s.
+- **References**: `tools/triposr-reference.py SRC MODEL_DIR IMAGE` (a checkout of github.com/VAST-AI-Research/TripoSR; torch, transformers
+  4.x (5.x renamed the ViT modules), omegaconf, einops, trimesh, scikit-image; torchmcubes and rembg are stubbed) writes
+  `sharplight-reference/` next to the weights; `Sharplight.Vision.Tests` `TripoSrTests` reads it (`~/models/3d/TripoSR`). The chair reference is the
+  artifact `models/triposr-reference-issue-27.tar.gz` (`multiclaude artifact get … ~/models/3d/TripoSR -x`).
+- **Open**: Hunyuan3D 2.x (#228), VGGT (#229), the catalog entry (#230), a learned background remover in front of TripoSR (#231), texture baking.
