@@ -1,0 +1,5 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 9762 MiB, 34.63 W, 210 MHz, 405 MHz, 58, P8
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 46 MiB, 35.06 W, 210 MHz, 405 MHz, 51, P8
+2514, /usr/bin/kwin_wayland, 87 MiB
+200805, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+2514, /usr/bin/kwin_wayland, 14 MiB
