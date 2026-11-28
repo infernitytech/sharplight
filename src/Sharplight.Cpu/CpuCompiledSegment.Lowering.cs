@@ -220,6 +220,9 @@ internal sealed unsafe partial class CpuCompiledSegment
             case "Unique":
                 LowerUnique(n);
                 return;
+            case "ImageDecode":
+                LowerImageDecode(n);
+                return;
             case "Dft":
                 LowerDft(n);
                 return;

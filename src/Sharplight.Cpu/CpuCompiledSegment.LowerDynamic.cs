@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Sharplight.Graph;
+using Sharplight.ImageCodecs;
 
 namespace Sharplight.Cpu;
 
@@ -45,5 +46,24 @@ internal sealed unsafe partial class CpuCompiledSegment
         {
             _refs[n.Outputs[i]] = outputs[i];
         }
+    }
+
+    private void LowerImageDecode(Node n)
+    {
+        var a = n.Attributes;
+        var x = Dense(Ref(n.Inputs[0]));
+        var y = NewDense(n.Output);
+        var format = a.Get<string>("pixel_format") switch
+        {
+            "rgb" => ImagePixelFormat.Rgb,
+            "bgr" => ImagePixelFormat.Bgr,
+            "grayscale" => ImagePixelFormat.Grayscale,
+            var other => throw new NotSupportedException($"ImageDecode pixel_format {other}"),
+        };
+        string? count = a.Get("count_symbol", "") is { Length: > 0 } symbol ? symbol : null;
+        string? height = count is null ? null : a.Get<string>("height_symbol");
+        string? width = count is null ? null : a.Get<string>("width_symbol");
+        AddStep(new ImageDecodeOp(x, y, format, count, height, width), x, y);
+        _refs[n.Output] = y;
     }
 }

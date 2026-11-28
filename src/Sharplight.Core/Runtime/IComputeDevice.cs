@@ -29,6 +29,14 @@ public interface IComputeDevice : IDisposable
     public bool SharesWeights => false;
 
     /// <summary>
+    /// Whether compilations on this device use weights from memory-mapped files in place (zero-copy) instead of copying them into device
+    /// memory. Such weights are file-backed pages the operating system can reclaim and read again, so <see cref="PlacementPlanner"/> counts
+    /// them against <see cref="DeviceInfo.TotalMemory"/> rather than <see cref="AvailableMemory"/> (copies and states still count against the
+    /// available memory). False (the default): every weight takes device memory.
+    /// </summary>
+    public bool UsesMappedWeightsInPlace => false;
+
+    /// <summary>
     /// Whether compilations on this device honour <see cref="CompileOptions.StreamWeights"/> (weights copied in at every execution, the
     /// streamed segments of one graph sharing the memory). False (the default): the device keeps every weight it compiles.
     /// </summary>

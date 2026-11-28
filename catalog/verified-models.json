@@ -10577,6 +10577,140 @@
       ]
     },
     {
+      "id": "paligemma-3b-mix-224",
+      "name": "PaliGemma 3B mix 224",
+      "kind": "text-generation",
+      "family": "PaliGemma",
+      "architecture": "paligemma",
+      "level": "verified",
+      "license": "gemma",
+      "gated": false,
+      "publisher": {
+        "name": "Google",
+        "countryOfOrigin": "US",
+        "url": "https://ai.google.dev"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 23000000000,
+          "companions": [],
+          "repository": "fal/paligemma-3b-mix-224",
+          "revision": "d1d8734c9c3ad0ccfeea4afc270faa356c2ba515",
+          "include": [
+            "added_tokens.json",
+            "config.json",
+            "generation_config.json",
+            "model-*.safetensors",
+            "model.safetensors.index.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer.model",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 24,
+              "gitOid": "ff9246e420971b10c510b39a0de289132c2bf23f"
+            },
+            {
+              "path": "config.json",
+              "size": 1028,
+              "gitOid": "9d4a7b496c93811f47247052b061dda435af2fed"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 137,
+              "gitOid": "6aae7ddfdfa0b117a9975bd2c4830d6222404131"
+            },
+            {
+              "path": "model-00001-of-00003.safetensors",
+              "size": 4953412480,
+              "sha256": "63fd690cdad783794ce4c1d7893ef1f88bc26f4ae94b1925f5d3ad199dbbed87"
+            },
+            {
+              "path": "model-00002-of-00003.safetensors",
+              "size": 4999820608,
+              "sha256": "c24cf160613c9fcf69641b4eace7de94d07aaabba88800815137453a5fc32f38"
+            },
+            {
+              "path": "model-00003-of-00003.safetensors",
+              "size": 1740714288,
+              "sha256": "6222ec75c92d438886eaa3a2c5970c7e7973c213937a799ca6c5106f5fae829a"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 62552,
+              "gitOid": "242066c3d4e40edee88fc0e11671a5fd89336663"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 699,
+              "gitOid": "28cf2b54fa2e3de2f07c11fb13a29c6541ca913b"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 607,
+              "gitOid": "0c18fdd94629ea652e2ef36ed9a422474ad0a8e8"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 17549604,
+              "sha256": "ef6773c135b77b834de1d13c75a4c98ab7a3684ffd602d1831e1f1bf5467c563"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 4264023,
+              "sha256": "8986bb4f423f07f8c7f70d0dbe3526fb2316056c17bae71b1ea975e77a168fc6"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 39968,
+              "gitOid": "960dcec0bccc6e594d865eceb63c8078e164cfb2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "On llama.cpp\u0027s moon-landing image with the \u0022caption en\u0022 and \u0022answer en\u0022 task prompts, the greedy tokens equal transformers fp32 with token_type_ids (bidirectional image \u002B prompt prefix) on these f32 files (CPU, session and engine); a bf16 copy saved by transformers from them matches transformers on the same bf16 weights on CPU, Vulkan and CUDA; tiny PaliGemma checkpoints vs transformers",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Vision.Tests.PaliGemmaVisionTests",
+          "Sharplight.Vision.Tests.TinyQwenVlImageTests"
+        ]
+      },
+      "notes": "fal/paligemma-3b-mix-224 is an ungated copy of google/paligemma-3b-mix-224 (gated) at the same commit with the same files. SigLIP tower and linear projector, the images first and the whole prompt one bidirectional block; task prompts (\u0022caption en\u0022, \u0022answer en ...\u0022, \u0022ocr\u0022, \u0022detect ...\u0022) instead of chat. memoryBytes is set by hand above the file-size estimate (13.9 GB): the f32 weights (11.7 GB) plus the split embedding ran out of memory on a 24 GB RTX 4090 next to a desktop (#105); a bf16 copy (about 6 GB) fits and is what was verified on the GPUs.",
+      "licenseNotice": "Gemma Terms of Use: use is allowed under Google\u0027s terms and its Prohibited Use Policy, which also bind work you build from the model. Read them before you use the model commercially.",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "fal/paligemma-3b-mix-224 (ungated copy of google/paligemma-3b-mix-224)",
+            "formats": "safetensors (F32)",
+            "verification": "greedy tokens identical to transformers with token_type_ids on the test image, caption and VQA prompts (f32 on the CPU; a bf16 copy on CPU, Vulkan and CUDA); tiny PaliGemma vs transformers",
+            "notes": "f32 files plus the split embedding do not fit a 24 GB GPU next to a desktop (a bf16 copy does); PaliGemma 2 (#148) and google/paligemma-3b-pt-224 (loads, section 1.2) have no entry"
+          }
+        }
+      ]
+    },
+    {
       "id": "paddleocr-vl-1.6-unlimited-ocr",
       "name": "PaddleOCR-VL 1.6, Unlimited-OCR",
       "kind": "text-generation",

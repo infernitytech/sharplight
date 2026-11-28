@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
+    <ProjectReference Include="../Sharplight.ImageCodecs/Sharplight.ImageCodecs.csproj" />
     <InternalsVisibleTo Include="Sharplight.Import.Onnx.Tests" />
     <InternalsVisibleTo Include="Sharplight.Import.Onnx.Conformance" />
   </ItemGroup>

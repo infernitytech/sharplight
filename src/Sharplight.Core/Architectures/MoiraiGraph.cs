@@ -19,7 +19,7 @@ namespace Sharplight.Architectures;
 /// every row to the layer's 32 centroids (the 2 farthest experts, mixed by the softmax of their distances, as uni2ts' <c>MoEFeedForward</c>), and the
 /// distribution head on the read rows (each the next patch's mixture).</description></item>
 /// </list>
-/// Graphs built for several variates (<c>variateColumns</c> &gt; 0, the dimension <see cref="TimeSeriesGraphs.VariateColumnsDimension"/>; Moirai 1.x and 2.0)
+/// Graphs built for several variates (<c>variateColumns</c> &gt; 0, the dimension <see cref="TimeSeriesGraphs.VariateColumnsDimension"/>; every form)
 /// read the one-hot variate id of every row (<see cref="TimeSeriesGraphs.VariatesInput"/>) and add uni2ts' binary variate attention bias
 /// (<c>self_attn.var_attn_bias.emb.weight</c> [2, heads]: row 0 for keys of another variate, row 1 for keys of the same variate) to the scores through
 /// extra query / key columns: the keys carry the one-hot id, the queries per head <c>w0 + onehot · (w1 − w0)</c> divided by the score scale, so the
@@ -84,20 +84,24 @@ internal static class MoiraiGraph
     }
 
     /// <summary>Builds the mixture-decoder graph (Moirai-MoE).</summary>
-    public static ComputeGraph BuildMixtureDecoder(MoiraiParameters p, Func<string, WeightInfo?> weights)
+    /// <param name="p">The hyper-parameters.</param>
+    /// <param name="weights">Canonical weight lookup.</param>
+    /// <param name="variateColumns">As for <see cref="BuildEncoder"/>.</param>
+    public static ComputeGraph BuildMixtureDecoder(MoiraiParameters p, Func<string, WeightInfo?> weights, int variateColumns = 0)
     {
         var b = new GraphBuilder(TimeSeriesGraphs.MixtureDecoderGraph, weights);
         var rows = Dim.Sym(TimeSeriesGraphs.PatchSymbol);
         int ps = p.PatchSize;
         var patches = b.Input(TimeSeriesGraphs.PatchesInput, InputRole.Other, DataType.F32, new Shape(rows, ps));
         var (positions, spans, read) = Common(b);
+        var variates = Variates(b, variateColumns);
         Value x;
         using (b.Group("input"))
         {
             x = b.Add(Linear(b, b.Silu(Linear(b, patches, $"in_proj.p{ps}")), $"feat_proj.p{ps}"), Linear(b, patches, $"res_proj.p{ps}"));
         }
 
-        x = Encoder(b, x, positions, spans, p);
+        x = Encoder(b, x, positions, spans, p, variates);
         using (b.Group("output"))
         {
             b.Output(TimeSeriesGraphs.DistributionOutput, Linear(b, b.Gather(x, read), $"param_proj.p{ps}"));

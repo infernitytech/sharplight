@@ -10,7 +10,9 @@ namespace Sharplight.Vision.Tests;
 /// (truncating down-scale within the patch limit, PIL bicubic, black padding to whole 28-pixel units). K2.5 (<c>kimik25</c>): against transformers'
 /// native kimi_k25 on the processor's pixels (kimi_vision_reference.py: <c>hf-kimi-{size}[-limit64].bin</c>; the limit of 64 patches, 16 merged tokens,
 /// makes the 300×200 image scale down to 139×93) and against libmtmd (mtmd_image_embeddings.c, llama.cpp HEAD ed2153e: <c>reference-kimi-{size}.bin</c>).
-/// K3.1 (<c>kimik31</c>, no public modeling code) against libmtmd only. The text model is the tiny K2.5 GGUF (vocabulary and width).
+/// K3.1 (<c>kimik31</c>, no public modeling code) against libmtmd only. The text model is the tiny K2.5 GGUF (vocabulary and width). The rows with a
+/// checkpoint name load the same towers from safetensors through the Hugging Face importer (#168; mk_tiny_kimi_vl.py --native writes the native-name
+/// K2.5 copy and the K3.1 tower paired with the K2.5 text model).
 /// </summary>
 public class KimiVisionTests
 {
@@ -25,10 +27,16 @@ public class KimiVisionTests
     [InlineData("300x200", 16, false)]
     [InlineData("130x75", 0, true)]
     [InlineData("300x200", 16, true)]
-    public void Kimi_k25_tower_from_png_matches_transformers(string size, int maxTokens, bool gpu)
+    [InlineData("140x84", 0, false, "tiny-random-kimi-k25-vl")]
+    [InlineData("300x200", 0, false, "tiny-random-kimi-k25-vl")]
+    [InlineData("300x200", 16, false, "tiny-random-kimi-k25-vl")]
+    [InlineData("130x75", 0, true, "tiny-random-kimi-k25-vl")]
+    [InlineData("130x75", 0, false, "tiny-random-kimi-k25-vl-native")]
+    [InlineData("300x200", 16, false, "tiny-random-kimi-k25-vl-native")]
+    public void Kimi_k25_tower_from_png_matches_transformers(string size, int maxTokens, bool gpu, string? safetensors = null)
     {
         string reference = Path.Combine(K25, $"hf-kimi-{size}{(maxTokens > 0 ? $"-limit{maxTokens * 4}" : "")}.bin");
-        using var model = Load("kimik25", maxTokens, gpu, reference);
+        using var model = safetensors is null ? Load("kimik25", maxTokens, gpu, reference) : LoadSafetensors(safetensors, maxTokens, gpu, reference);
         // A resized image differs by Pillow's rounding of a few pixels (8e-5 relative rms here).
         Check(model, size, reference, gpu ? 3e-3 : maxTokens > 0 ? 3e-4 : 2e-5, "transformers", gpu);
         string llamaCpp = Path.Combine(K25, $"reference-kimi-{size}.bin");
@@ -44,10 +52,14 @@ public class KimiVisionTests
     [InlineData("140x84", false)]
     [InlineData("130x75", false)]
     [InlineData("130x75", true)]
-    public void Kimi_k31_tower_from_png_matches_llama_cpp(string size, bool gpu)
+    [InlineData("112x112", false, "tiny-random-kimi-k31-vl-k25text")]
+    [InlineData("140x84", false, "tiny-random-kimi-k31-vl-k25text")]
+    [InlineData("130x75", false, "tiny-random-kimi-k31-vl-k25text")]
+    [InlineData("130x75", true, "tiny-random-kimi-k31-vl-k25text")]
+    public void Kimi_k31_tower_from_png_matches_llama_cpp(string size, bool gpu, string? safetensors = null)
     {
         string reference = Path.Combine(Models, "hf/tiny-random-kimi-k31-vl", $"reference-kimi-{size}.bin");
-        using var model = Load("kimik31", 0, gpu, reference);
+        using var model = safetensors is null ? Load("kimik31", 0, gpu, reference) : LoadSafetensors(safetensors, 0, gpu, reference);
         // libmtmd's own error, 2-3e-4 relative rms from transformers on the K2.5 tower, is 4e-4 here.
         Check(model, size, reference, gpu ? 3e-3 : 1e-3, "llama.cpp", gpu);
     }
@@ -121,6 +133,22 @@ public class KimiVisionTests
         {
             Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
             ImageTokens = maxTokens > 0 ? new ImageTokenLimits(null, maxTokens) : null,
+        });
+    }
+
+    /// <summary>
+    /// The tiny checkpoint <paramref name="name"/> through the Hugging Face importer (#168): K2.5 in the published or transformers' native
+    /// names, or the K3.1 tower with the K2.5 text model (mk_tiny_kimi_vl.py --native).
+    /// </summary>
+    private static LlmModel LoadSafetensors(string name, int maxTokens, bool gpu, string reference)
+    {
+        string dir = Path.Combine(Models, "hf", name);
+        Assert.SkipUnless(File.Exists(Path.Combine(dir, "model.safetensors")) && File.Exists(reference), $"{name} or its reference not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no Vulkan device");
+        return LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions
+        {
+            Devices = [slot!], ContextLength = 256, ImageTokens = maxTokens > 0 ? new ImageTokenLimits(null, maxTokens) : null,
         });
     }
 

@@ -2,7 +2,6 @@ using System.Text;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
-using Sharplight.Runtime;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -22,10 +21,7 @@ public class InternVlReleaseTests
 
     // TiledForced: text put after the generation prompt of the tiled image, llama.cpp's first word where it and the engine sit on a near-tie of
     // the first token (Tiled then holds the rest of llama.cpp's output).
-    // Mapped: the text model is larger than the host's available memory with other jobs running; its weights are used in place from the
-    // memory-mapped file on the CPU, so the slot is budgeted with the physical RAM instead (the planner counts mapped weights against
-    // MemAvailable, #154).
-    public sealed record Release(string Dir, string Gguf, string Mmproj, string Single, string Tiled, string? TiledForced = null, bool Mapped = false);
+    public sealed record Release(string Dir, string Gguf, string Mmproj, string Single, string Tiled, string? TiledForced = null);
 
     // llama-mtmd-cli's greedy output per release (its leading newline dropped): 448x448, then 896x448. A text ending in "…" is llama.cpp's output
     // up to where it leaves transformers on the files' weights (llama.cpp's CPU bf16 matmuls round the activations to bf16); the engine follows
@@ -69,25 +65,18 @@ public class InternVlReleaseTests
             // Q4_K_M text model under the two engines' different 8-bit activations (no float32 reference for the 32B text model here).
             TiledForced: "The"),
         // The same release with unsloth's BF16 text model (65 GB in two split files, BF16/ next to the Q4_K_M; #151): 64 tokens identical on
-        // both images, and with these weights both engines take "This" on the tiled image where the Q4_K_M has a near-tie. Mapped like the
-        // 78B; llama-mtmd-cli ran with --no-repack.
+        // both images, and with these weights both engines take "This" on the tiled image where the Q4_K_M has a near-tie. The text model is
+        // larger than the host's available memory next to the other jobs; the CPU uses its mapped weights in place, which the planner counts
+        // against the physical RAM (#154). llama-mtmd-cli ran with --no-repack.
         ["InternVL3-38B-BF16"] = new("InternVL3-38B", "BF16/InternVL3-38B-Instruct-BF16-00001-of-00002.gguf", "mmproj-F16.gguf",
             "The image is a front page of The New York Times newspaper dated July 21, 1969. The headline reads \"MEN WALK ON MOON\" in large, bold letters. Below the headline, it states \"ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS, PL",
-            "This image is a front page of The New York Times from Monday, July 21, 1969. The headline reads 'MEN WALK ON MOON' with a subheadline 'ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS, PLANT FLAG.' The page includes a",
-            Mapped: true),
+            "This image is a front page of The New York Times from Monday, July 21, 1969. The headline reads 'MEN WALK ON MOON' with a subheadline 'ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS, PLANT FLAG.' The page includes a"),
         // InternViT-6B with the Qwen2.5-72B text model; unsloth's Q4_K_M (45 GB) + F16 mmproj, like the 38B: 64 tokens identical on both images. llama-mtmd-cli ran with
         // --no-repack (its CPU repack copies the Q4_K weights into anonymous memory, which does not fit next to the other jobs).
         ["InternVL3-78B"] = new("InternVL3-78B", "InternVL3-78B-Instruct-Q4_K_M.gguf", "mmproj-F16.gguf",
             "The image is a front page of The New York Times newspaper dated July 21, 1969. The headline reads \"MEN WALK ON MOON\" in large, bold letters. Below the main headline, there is a subheading that states \"ASTRONAUTS LAND ON PLAIN;",
-            "The image is a front page of \"The New York Times\" newspaper dated Monday, July 21, 1969. The headline reads \"MEN WALK ON MOON\" in large, bold letters, indicating a significant historical event. Below the main headline, there is a subheading that states",
-            Mapped: true),
+            "The image is a front page of \"The New York Times\" newspaper dated Monday, July 21, 1969. The headline reads \"MEN WALK ON MOON\" in large, bold letters, indicating a significant historical event. Below the main headline, there is a subheading that states"),
     };
-
-    private static DeviceSlot CpuSlot(Release r)
-    {
-        var cpu = Env.Cpu();
-        return r.Mapped ? new DeviceSlot { Device = cpu.Device, MemoryLimit = cpu.Device.Info.TotalMemory } : cpu;
-    }
 
     public static TheoryData<string, string> Cases()
     {
@@ -112,7 +101,7 @@ public class InternVlReleaseTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), $"{release} GGUF, mmproj or moon-{size}.png not available");
         using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
         {
-            Devices = [CpuSlot(r)], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+            Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         });
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
@@ -169,7 +158,7 @@ public class InternVlReleaseTests
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png) && File.Exists(refPath), $"{release} GGUF, mmproj, moon-{size}.png or its reference not available");
         using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
         {
-            Devices = [CpuSlot(r)], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+            Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         });
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var root = doc.RootElement;

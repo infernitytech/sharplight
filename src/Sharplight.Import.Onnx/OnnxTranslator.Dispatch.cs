@@ -31,6 +31,7 @@ internal sealed partial class OnnxTranslator
         "CausalConvWithState",
         "LinearAttention",
         "TensorScatter",
+        "ImageDecoder",
         "BitShift", "BitwiseAnd", "BitwiseOr", "BitwiseXor", "BitwiseNot", "BitCast",
     ];
 
@@ -439,6 +440,9 @@ internal sealed partial class OnnxTranslator
                 break;
             case "EyeLike":
                 EyeLike(n, ins);
+                break;
+            case "ImageDecoder":
+                ImageDecoder(n, ins);
                 break;
             default:
                 throw new NotSupportedException($"{op} on a runtime-dependent tensor is not supported (only constant-foldable uses are).");
