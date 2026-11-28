@@ -365,7 +365,11 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   the accumulator layout. The block shares 64-key K / V tiles copied with `cp.async` into a two-stage ring (three at head size 128, where the
   block has the SM to itself: +0.5-1 % at 16K-128K, `SHARPLIGHT_ATTN_STAGES`; 16-byte chunks, XOR swizzle; `ldmatrix` for K, `ldmatrix.trans` for V), one block barrier per tile. Masks are applied only on tiles that cross a row's
   limits (diagonal, window start), and tiles a warp's rows cannot see are skipped by a warp-uniform branch. Blocks run the longest query
-  tiles first. With multi-sequence runs grid y enumerates the query tiles of all runs (ceil(T / tile rows) + runs blocks, each finds
+  tiles first. Single-sequence passes of 16-64 query tiles and at most 8 waves (head sizes 128-256, f16 caches, no window or chunk) take
+  a tail split (`FN_TAIL`, `SHARPLIGHT_ATTN_TAIL=0` off): extra grid rows for pieces; each block evaluates eight candidate plans (which of the
+  shortest query tiles get 2-4 key ranges) in a fluid model of the block scheduler on n_past, one per warp, and pieces publish partials
+  that the last one to arrive merges in piece order (deterministic; unsplit tiles are bit-identical to the plain grid). Qwen3-8B shapes,
+  2,048 rows: -2 to -5 % per pass from 2K keys, head size 256 -5 to -8 % ([benchmarks.md §141](benchmarks.md)). With multi-sequence runs grid y enumerates the query tiles of all runs (ceil(T / tile rows) + runs blocks, each finds
   its run by a warp prefix sum), so short prompts launch no empty blocks ([benchmarks.md §80.2](benchmarks.md)). For multi-sequence runs (serving's prompt and mixed steps) a block takes the query heads of one KV head
   (`FN_HG`, a multiple of the warps per block; each K / V tile feeds all of them): gpt-oss-20b, 8 prompts of 256 rows, 72.3 → 69.2 µs
   per layer ([benchmarks.md §82](benchmarks.md); `SHARPLIGHT_ATTN_HG=1` / `=0` everywhere / nowhere). It serves sliding windows, chunked attention, soft caps, sinks, grouped-query heads, multi-sequence runs (also paged)

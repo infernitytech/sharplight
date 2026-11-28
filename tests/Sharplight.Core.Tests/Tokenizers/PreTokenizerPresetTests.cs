@@ -22,6 +22,20 @@ public class PreTokenizerPresetTests
         "mellum2", "k2-horizon", "nemotron-3.5-embed", "talkie", "flint", "glm4", "f2llmv2",
     ];
 
+    /// <summary>
+    /// ggml-org's Inkling-2-Mini GGUFs write "inkling2": the o200k split with ignore_merges and no BOS (llama.cpp 115deee, as Inkling 2's
+    /// tokenizer.json).
+    /// </summary>
+    [Fact]
+    public void Inkling2_SplitsAsO200k_IgnoringMerges()
+    {
+        const string text = "The capital of France's 1234567 ünïcödé 日本語 \n\n  spaces";
+        var inkling = PreTokenizerPreset.Resolve("inkling2");
+        Assert.Equal(Split(PreTokenizerPreset.Resolve("gpt-4o"), text), Split(inkling, text));
+        Assert.True(inkling.IgnoreMerges);
+        Assert.False(inkling.DefaultAddBos);
+    }
+
     [Theory]
     [MemberData(nameof(LlamaCppPresets))]
     public void LlamaCppPresetResolves(string pre)

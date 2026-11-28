@@ -169,6 +169,12 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   pp512 / 2048 / 8192 1.01 / 0.97 / 0.91x (prefill attention, ~210 TFLOPS, is the long-prompt gap), decode within the run spread; one
   multi-output matvec for q / k / v at one row, bit-identical (72 fewer launches per Qwen3-8B step; -1.4 to -9 % where launches run in
   order, unchanged under CUDA's concurrent lanes); the serving text check no longer flags Markdown. Next: §116.4.
+  Round 50 (§141, #59, RTX PRO 4500): `attn_prefill_native` is level with vLLM 0.34's FLASH_ATTN (FA2) per 2,048-row pass (6,144 keys
+  before: 1.634 against 1.626 ms) and Qwen3-8B-FP8 pp8192 is 1.02x of vLLM there; what costs is the last wave of short grids (512
+  blocks: 6.2 waves on 82 SMs, 2.7 on the PRO 6000's 188). A tail split gives the last wave's query tiles 2-4 key ranges (device-side
+  plan from n_past, fixed-order merge): prefill attention -3.4 % at pp8192, -4 to -8 % per pass at 6-14K keys, pp32768 +2.1 % (1.05x of
+  vLLM). Measured and not kept: software-pipelined S = Q · Kᵀ (ptxas hoists the MMAs anyway), FN_MR = 2 at head size 128 (spills),
+  8,192-row passes (+1 %). Next: §141.5 (PRO 6000 re-measure, MMA issue-bound core).
 - **Feed round 1 (§74)**: the verified feed's GGUF K-quant models fully on the GPU against llama.cpp b11177, CUDA and Vulkan (Gemma 4
   31B, Qwen3.8 27B, Qwen3-8B, all Q4_K_M). The largest gap was attention at head sizes above 128: Gemma 4's 512-wide global layers ran
   the per-(head, query) kernel (Gemma prefill 0.32-0.79x of llama.cpp, 36 % of pp2048), and the 256-wide layers of both large models
@@ -335,9 +341,9 @@ GPU (Vulkan):
   the two split-tile launches no longer wait on a barrier (pp512 +10 %, §28.2).
   Left: the expert GEMM's weight fetch (64-row tiles still about 65 % full before the split launch), and the
   dual gate/up and slot-sum fusions for the batched expert GEMM (they cover the int-dot matvec only).
-  #66 (§141): expert-sorted activation rows from one base address (dual gate / up -5 %) and the dual gate / up gemm_cm2 storing the
+  #66 (§142): expert-sorted activation rows from one base address (dual gate / up -5 %) and the dual gate / up gemm_cm2 storing the
   down projection's sorted f16 rows (its gather skipped): pp2048 / pp8192 +3 / +6 %, 0.74x of our CUDA provider at both sizes (CUDA re-measured: 31,974 / 29,619 tok/s). Scales
-  through shared memory, shallower activation prefetch, GPF 3-4 and other tile layouts measured slower (§141.4): the 128-row tile
+  through shared memory, shallower activation prefetch, GPF 3-4 and other tile layouts measured slower (§142.4): the 128-row tile
   is register- and latency-bound at 8 warps per SM within 48 KiB; the slot-sum fusion is still open.
   Serving (§43): 16-64 sequences now take the grouped GEMM from half the expert count of items (16 streams +48-79 %).
   Round 8 (§46): an expert-grouped form of the skinny GEMM (16-row expert tiles, MXFP4 fetched raw and decoded after the MMAs)

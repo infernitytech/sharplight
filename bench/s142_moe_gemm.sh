@@ -1,7 +1,7 @@
 #!/bin/bash
-# Section 141 (#66): grouped MXFP4 gemm_cm2 on Vulkan for gpt-oss prefill — expert-sorted single-base activation addresses and the
+# Section 142 (#66): grouped MXFP4 gemm_cm2 on Vulkan for gpt-oss prefill — expert-sorted single-base activation addresses and the
 # dual gate / up GEMM's sorted f16 store (the down projection's gather skipped), against the previous forms.
-#   MODEL=<gpt-oss-20b HF dir> bench/s141_moe_gemm.sh [prefill|profile|kernel]
+#   MODEL=<gpt-oss-20b HF dir> bench/s142_moe_gemm.sh [prefill|profile|kernel]
 # prefill: `--bench N` (one N-row chunk), the three settings interleaved, REPS times each.
 # profile: per-node GPU times of one 2048-row prefill (SHARPLIGHT_VK_PROFILE=2), summed by kernel class.
 # kernel:  BenchTests.MoePrefill (mxfp4, 2048 rows) for the addressing forms.

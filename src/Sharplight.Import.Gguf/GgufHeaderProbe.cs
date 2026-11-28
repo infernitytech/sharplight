@@ -11,6 +11,15 @@ public static unsafe class GgufHeaderProbe
     /// <summary>The most dimensions a tensor may have (as <see cref="GgufFile"/> accepts).</summary>
     private const uint MaxTensorDimensions = 8;
 
+    /// <summary>
+    /// Whether the prefix starts a big-endian GGUF file (version 2 or 3 stored byte-swapped, as llama.cpp writes for s390x). Sharplight reads
+    /// little-endian files only; <see cref="ReadMetadata"/> returns nothing for such a file.
+    /// </summary>
+    /// <param name="prefix">The first bytes of a file.</param>
+    public static bool IsBigEndian(ReadOnlySpan<byte> prefix)
+        => prefix.Length >= 8 && System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(prefix) == GgufFile.Magic
+            && System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(prefix[4..]) is 2 or 3;
+
     /// <summary>The metadata key/values that the prefix contains completely, in file order (empty when it is not GGUF).</summary>
     /// <param name="prefix">The first bytes of a GGUF file.</param>
     public static IReadOnlyDictionary<string, object> ReadMetadata(ReadOnlySpan<byte> prefix)

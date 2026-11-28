@@ -1,0 +1,9 @@
+2.14.0+cu130 NVIDIA RTX PRO 4500 Blackwell
+npast 0 torch.float16: 0.295 ms 116.6 TFLOPS
+npast 0 torch.bfloat16: 0.291 ms 118.2 TFLOPS
+npast 2048 torch.float16: 0.733 ms 140.6 TFLOPS
+npast 2048 torch.bfloat16: 0.721 ms 143.0 TFLOPS
+npast 6144 torch.float16: 1.632 ms 147.4 TFLOPS
+npast 6144 torch.bfloat16: 1.613 ms 149.1 TFLOPS
+FA one pass 8192: 3.528
+FA 4x2048: [0.295, 0.731, 1.198, 1.661] 3.885

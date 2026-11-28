@@ -45,6 +45,23 @@ public sealed class CompatibilityTests
     }
 
     [Fact]
+    public async Task Gguf_BigEndian_IsRejectedWithItsReason()
+    {
+        // taronaeo/Gemma-4-E4B-IT-BE-GGUF (sweep 2026-11-28): big-endian files for s390x; the probe read up to its limit and found no header.
+        using var dir = new TempDir();
+        string path = dir.File("big-endian.gguf");
+        var bytes = TinyGguf(UnmappedArchitecture);
+        Array.Reverse(bytes, 4, 4);
+        File.WriteAllBytes(path, bytes);
+        var (probe, ranges) = await ProbeGgufAsync(path);
+        Assert.Equal(CompatibilityState.UnsupportedWeightFormat, probe.Compatibility.State);
+        Assert.Contains("big-endian", probe.Compatibility.Reason, StringComparison.Ordinal);
+        Assert.True(probe.Compatibility.IsUnsupported);
+        Assert.Equal(1, ranges.Reads);
+        Assert.Throws<NotSupportedException>(() => Sharplight.Import.Gguf.GgufFile.Open(path).Dispose());
+    }
+
+    [Fact]
     public async Task Gguf_Projector_IsNotAModel()
     {
         string path = Gguf("mmproj-tiny-random-glm4v-f32.gguf");

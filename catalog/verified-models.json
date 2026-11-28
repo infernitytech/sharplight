@@ -4164,7 +4164,7 @@
       ],
       "verification": {
         "reference": "llama.cpp HEAD 15fcfc7, transformers",
-        "summary": "Llama 4 vision tower embeddings within 2e-3 relative rms of transformers in float32 on the mmproj's weights (one tile; 2x2 tiles + global view, CPU); a 4-block / 2-expert cut of the Q4_K_M text model with the image matches transformers on its weights (prompt ids, top-5 logits within 0.15, 16 teacher-forced greedy steps); the full Q4_K_M model describes both images correctly (pinned greedy text, llama-mtmd-cli is not row-comparable for llama4 images) and answers a text prompt with 64 greedy tokens identical to llama.cpp",
+        "summary": "Llama 4 vision tower embeddings within 2e-3 relative rms of transformers in float32 on the mmproj\u0027s weights (one tile; 2x2 tiles \u002B global view, CPU); a 4-block / 2-expert cut of the Q4_K_M text model with the image matches transformers on its weights (prompt ids, top-5 logits within 0.15, 16 teacher-forced greedy steps); the full Q4_K_M model describes both images correctly (pinned greedy text, llama-mtmd-cli is not row-comparable for llama4 images) and answers a text prompt with 64 greedy tokens identical to llama.cpp",
         "providers": [
           "CPU"
         ],
@@ -4174,7 +4174,7 @@
           "Sharplight.Vision.Tests.Llama4VisionTests"
         ]
       },
-      "notes": "Llama 4 vision tower (1.7 GB F16 mmproj) with the 109B-total / 17B-active MoE text model (65 GB Q4_K_M in two split files, used in place from the memory-mapped files on the CPU); image path follows transformers (llama.cpp's llama4 path differs in pixel shuffle, GELU, tile separators and tiling)",
+      "notes": "Llama 4 vision tower (1.7 GB F16 mmproj) with the 109B-total / 17B-active MoE text model (65 GB Q4_K_M in two split files, used in place from the memory-mapped files on the CPU); image path follows transformers (llama.cpp\u0027s llama4 path differs in pixel shuffle, GELU, tile separators and tiling)",
       "licenseNotice": "Llama 4 Community License: commercial use is allowed under its conditions (attribution such as \u0022Built with Llama\u0022, the Acceptable Use Policy, and a separate licence from Meta above 700 million monthly active users). The Acceptable Use Policy does not grant the rights to Llama 4\u0027s multimodal models to individuals domiciled in, or companies with their principal place of business in, the European Union (end users of a product or service that incorporates them are not affected). Read it before you use the model.",
       "doc": [
         {
@@ -4182,8 +4182,8 @@
           "cells": {
             "repositories": "ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF",
             "formats": "GGUF Q4_K_M \u002B mmproj (F16)",
-            "verification": "Tower within 2e-3 of transformers on the mmproj's weights; a 4-block cut of the text model with images matches transformers on its weights; full model describes one tile and 2x2 tiles + global view correctly; text decoder: 64 greedy tokens identical to llama.cpp (CPU)",
-            "notes": "Llama 4 vision tower (1.7 GB F16 mmproj) with the 109B-total / 17B-active MoE text model (65 GB Q4_K_M in two split files, used in place from the memory-mapped files on the CPU); image path follows transformers (llama.cpp's llama4 path differs in pixel shuffle, GELU, tile separators and tiling)"
+            "verification": "Tower within 2e-3 of transformers on the mmproj\u0027s weights; a 4-block cut of the text model with images matches transformers on its weights; full model describes one tile and 2x2 tiles \u002B global view correctly; text decoder: 64 greedy tokens identical to llama.cpp (CPU)",
+            "notes": "Llama 4 vision tower (1.7 GB F16 mmproj) with the 109B-total / 17B-active MoE text model (65 GB Q4_K_M in two split files, used in place from the memory-mapped files on the CPU); image path follows transformers (llama.cpp\u0027s llama4 path differs in pixel shuffle, GELU, tile separators and tiling)"
           }
         }
       ]
@@ -6483,6 +6483,29 @@
               "sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
             }
           ]
+        },
+        {
+          "id": "iq4-nl-gguf",
+          "label": "IQ4_NL GGUF (ggml-org)",
+          "format": "gguf",
+          "quantization": "IQ4_NL",
+          "recommended": false,
+          "memoryBytes": 20674785067,
+          "companions": [],
+          "verification": "Greedy text of 32 tokens identical to llama.cpp 115deee (CUDA) for two raw prompts, and the tokenizer identical to llama.cpp on the parity spec\u0027s 7 texts and to transformers on the sweep text, on CUDA (sweep 2026-11-28, docs/model-support.md section 33); the text decoder only (the mmproj is not loaded)",
+          "repository": "ggml-org/Inkling-2-Mini-GGUF",
+          "revision": "0bdc580634ceac4c4d921f452777bf44228de9af",
+          "include": [
+            "Inkling-2-Mini-IQ4_NL.gguf"
+          ],
+          "primary": "Inkling-2-Mini-IQ4_NL.gguf",
+          "files": [
+            {
+              "path": "Inkling-2-Mini-IQ4_NL.gguf",
+              "size": 17627940768,
+              "sha256": "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4"
+            }
+          ]
         }
       ],
       "companions": [],
@@ -6505,8 +6528,8 @@
         {
           "section": "1.1",
           "cells": {
-            "repositories": "thinkingmachines/Inkling-2-Mini",
-            "formats": "safetensors NVFP4 / MXFP8 (release)"
+            "repositories": "thinkingmachines/Inkling-2-Mini, ggml-org/Inkling-2-Mini-GGUF",
+            "formats": "safetensors NVFP4 / MXFP8 (release), GGUF IQ4_NL"
           }
         }
       ]
@@ -28642,6 +28665,111 @@
       "doc": []
     },
     {
+      "id": "hs-embed-1",
+      "name": "hs-embed-1",
+      "kind": "embeddings",
+      "family": "mmBERT",
+      "architecture": "modernbert",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Hindsight (Vectorize)",
+        "url": "https://github.com/vectorize-io/hindsight"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 659633094,
+          "companions": [],
+          "repository": "hindsight-ai/hs-embed-1",
+          "revision": "241c31fa81801ed1fedc5370a008b89d8ccba025",
+          "include": [
+            "config.json",
+            "config_sentence_transformers.json",
+            "modules.json",
+            "sentence_bert_config.json",
+            "1_Pooling/config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1636,
+              "gitOid": "a132fd405ef07522aa5fc6a6dd078278d836b61f"
+            },
+            {
+              "path": "config_sentence_transformers.json",
+              "size": 284,
+              "gitOid": "5e51ea8599feb7707391b2c363f8a75654c9ae65"
+            },
+            {
+              "path": "modules.json",
+              "size": 230,
+              "gitOid": "2c787222b8b9fc64a5a5c6bcf7506e2c4906bec5"
+            },
+            {
+              "path": "sentence_bert_config.json",
+              "size": 55,
+              "gitOid": "b3030f4edaca7791ed3d3bfd6dd41bb25b54718c"
+            },
+            {
+              "path": "1_Pooling/config.json",
+              "size": 297,
+              "gitOid": "84b3013adecdb0068a03f56484b57dc81f0be4aa"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 34363286,
+              "sha256": "f34b44a6dc8a0eef651bfa10e8325057530152606a69d9c3b6ae02efb1558f0a"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 613,
+              "gitOid": "875df14490a16a69bd2be490bc240731f7edc398"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 223460792,
+              "sha256": "b895e633a8eb6fab7ddf2281419f80c42b09f9c6566bff7b709da82595611fd4"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "sentence-transformers",
+        "summary": "8 texts: tokens identical, cosine similarity to sentence-transformers\u0027 embeddings above 0.9999995 on CPU and CUDA",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-11-28",
+        "tests": [
+          "ReferenceTests.Embeddings"
+        ]
+      },
+      "notes": "ModernBERT (mmBERT-small) bi-encoder, mean pooling, 384 dimensions; companion of hs-rerank-1; popularity sweep 2026-11-28.",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "hs-embed-1 (embeddings)",
+            "repositories": "hindsight-ai/hs-embed-1",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
       "id": "hs-rerank-1",
       "name": "hs-rerank-1",
       "kind": "reranker",
@@ -35081,7 +35209,7 @@
           "Sharplight.Families.Tests.StepStateSnapshotTests"
         ]
       },
-      "notes": "the reasoning-effort steering follows each request\u0027s effort (`reasoning_effort`, default high, none with thinking off); llama.cpp b12798 does not load KRAFTON\u0027s official GGUFs because of those tensors",
+      "notes": "the reasoning-effort steering follows each request\u0027s effort (\u0060reasoning_effort\u0060, default high, none with thinking off); llama.cpp b12798 does not load KRAFTON\u0027s official GGUFs because of those tensors",
       "doc": [
         {
           "section": "1.1",
