@@ -712,7 +712,6 @@ public sealed partial class GraphLowerer
             return new KernelVariant(FlashWhen(plan), cm2Kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), rows), runs is null ? 1u : (uint)Rows(b, runs)));
         }
 
-
         if (encoder && RegisterSoftmax(plan))
         {
             macros["FE_REG"] = "1";

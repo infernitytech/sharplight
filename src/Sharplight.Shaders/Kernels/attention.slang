@@ -2374,7 +2374,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // ---------------------------------------------------------------------------------------------
 // Causal prefill flash attention on workgroup-scope cooperative matrices (DeviceFeatures.MatrixWorkgroup, VK_NV_cooperative_matrix2;
 // in the spirit of llama.cpp's flash_attn_cm2.comp). Takes what `fe` takes with FE_CAUSAL for padded head sizes above 256 (Gemma 4's
-// global layers), without LOOKAHEAD, WINDOW, HAS_MASK, sinks, PAGED or key splits: f16 or q8_0 caches, one sequence or MULTI_SEQ runs.
+// global layers), without LOOKAHEAD, WINDOW, HAS_MASK, sinks or key splits: f16 or q8_0 caches, one sequence, MULTI_SEQ runs or PAGED caches.
 // A workgroup of 256 invocations handles FC_BR queries of one head. The driver distributes the matrices over the workgroup: Q as
 // FC_NQ A operands of FC_BR x FC_DK, the output as FC_NO accumulators of FC_BR x FC_DC (f32), the scores of one tile of FC_BC keys.
 // K / V tiles come straight from the cache through tensor layouts (q8_0 rows through a decode function: d · q rounded once to f16, as
