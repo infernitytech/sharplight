@@ -430,7 +430,11 @@ public sealed unsafe class ExpertStore : IDisposable
                 pool.CountUse(tensor, e);
             }
 
-            pool[slot] = new ExpertSlotPool.Slot { Tensor = tensor, Expert = e, LastUse = ++_clock, Predicted = predicted };
+            // Pinned until its read is submitted (which sets Loading): a slot taken earlier in this loop is otherwise evictable, and the
+            // frequency policy's first victim is often a newcomer read once, so a later expert of the same prefetch took the slot again and
+            // both reads landed in it; whichever finished last decided the weights a pass then computed with (results that changed from run
+            // to run, docs/benchmarks.md section 144).
+            pool[slot] = new ExpertSlotPool.Slot { Tensor = tensor, Expert = e, Pins = 1, LastUse = ++_clock, Predicted = predicted };
             tensor.SlotOf[e] = slot;
             missing.Add((e, slot));
         }
@@ -438,7 +442,17 @@ public sealed unsafe class ExpertStore : IDisposable
         if (missing.Count > 0)
         {
             _prefetched += missing.Count;
-            SubmitLocked(tensor, missing);
+            try
+            {
+                SubmitLocked(tensor, missing);
+            }
+            finally
+            {
+                foreach (var (_, slot) in missing)
+                {
+                    pool[slot].Pins--;
+                }
+            }
         }
 
         return missing.Count;
@@ -458,9 +472,10 @@ public sealed unsafe class ExpertStore : IDisposable
     /// <paramref name="group"/>) that a later pass is predicted to select. With <paramref name="readAhead"/> the store reads those the cache
     /// lacks, as far as slots that no pass holds allow, submitted at the next <see cref="Acquire"/> behind that pass's own reads (the pass that
     /// follows a prediction is the predicting layer's, which must not wait for them). The access trace records the prediction (<c>P</c>) either
-    /// way. A predicted read is not evicted before the predicted layer's next pass of its weight, and counts a use only when that pass uses it.
+    /// way, with <paramref name="scores"/> (each expert's normalized router score, empty when the graph passes none) as a fifth column. A
+    /// predicted read is not evicted before the predicted layer's next pass of its weight, and counts a use only when that pass uses it.
     /// </summary>
-    internal void Predict(DiskExpertTensor[] tensors, string group, ReadOnlySpan<int> experts, bool readAhead)
+    internal void Predict(DiskExpertTensor[] tensors, string group, ReadOnlySpan<int> experts, ReadOnlySpan<float> scores, bool readAhead)
     {
         if (tensors.Length == 0 || experts.IsEmpty)
         {
@@ -470,7 +485,13 @@ public sealed unsafe class ExpertStore : IDisposable
         lock (_lock)
         {
             _predictions++;
-            _trace?.WriteLine($"P\t{group}\t{tensors[0].Name}\t{string.Join(',', experts.ToArray())}");
+            if (_trace is not null)
+            {
+                string line = $"P\t{group}\t{tensors[0].Name}\t{string.Join(',', experts.ToArray())}";
+                _trace.WriteLine(scores.IsEmpty ? line
+                    : line + "\t" + string.Join(',', scores.ToArray().Select(s => s.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture))));
+            }
+
             if (readAhead)
             {
                 _pendingPredictions.Add((tensors, experts.ToArray()));

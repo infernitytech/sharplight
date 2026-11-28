@@ -215,6 +215,54 @@ public sealed unsafe class ExpertStoreTests
         }
     }
 
+    /// <summary>
+    /// A prefetch into a pool whose experts were all used twice: under the frequency policy each newcomer (used once) is the least frequent
+    /// slot, so the slots the prefetch takes must not be evictable before their reads are submitted. Earlier, every newcomer after the first
+    /// took the previous newcomer's slot, so several reads filled one slot and the experts read ahead were lost or held another's bytes.
+    /// </summary>
+    [Fact]
+    public void APrefetchKeepsEveryExpertItReads_AlsoWhenNewcomersAreTheLeastFrequent()
+    {
+        var (file, gate, _, gateData, _) = Weights();
+        using var __ = file;
+        using var store = Store();
+        store.TryRegister(gate, "blk.0#experts", 2);
+        var tensor = store.Find(gate)!;
+        var pointers = new nint[Experts];
+        fixed (nint* p = pointers)
+        {
+            store.ChunkExperts(tensor);
+            for (int e = 136; e < Experts; e++)
+            {
+                UseExpert(store, tensor, pointers, e, 1);   // flushes the load-time probe's experts out of the cache
+            }
+
+            for (int e = 0; e < 64; e++)
+            {
+                UseExpert(store, tensor, pointers, e, 2);
+            }
+
+            int[] ahead = Enumerable.Range(100, 16).ToArray();
+            store.Prefetch(tensor, null, ahead);
+            store.ResetStatistics();
+            store.Acquire(tensor, null, ahead, (byte**)p, null, false);
+            try
+            {
+                Assert.Equal(0, store.Statistics.Misses);
+                Assert.Equal(ahead.Length, store.Statistics.ReadAhead);
+                Assert.Equal(ahead.Length, ahead.Select(e => pointers[e]).Distinct().Count());
+                foreach (int e in ahead)
+                {
+                    AssertExpert((byte*)pointers[e], gateData, e);
+                }
+            }
+            finally
+            {
+                store.Release(tensor, null, ahead);
+            }
+        }
+    }
+
     private static void UseExpert(ExpertStore store, DiskExpertTensor tensor, nint[] pointers, int expert, int times)
     {
         fixed (nint* p = pointers)

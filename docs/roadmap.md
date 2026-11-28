@@ -418,6 +418,11 @@ GPU (Vulkan):
   +2-7 %, CUDA split decode of Qwen3.6-35B-A3B 1.3-1.5x, outputs unchanged (81 % of the predictions right; with them the replay's waits
   drop below Belady's without prediction). Next: prediction for prefill, confidence-based admission, spare VRAM as a second tier, GPU
   prefill from the slots, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host.
+  Round 9 (§144): a prefetch race fixed (since round 7 a slot taken for a read ahead could be taken again in the same loop, so multi-pass
+  prefill with a large cache computed with wrong experts, the logits changing run to run); the largest automatic pass (2048 rows) when experts
+  stay on disk: a 1705-token prompt reads 2.1-2.5x fewer bytes (31 / 23 against 65 / 57 GB), prefill 0-12 % faster on this 4 GB/s host. Admission by the router's score measured no
+  better than a rank count (kept as `SHARPLIGHT_EXPERT_PREDICT_MASS`). Next: predicting two layers ahead, spare VRAM as a second tier, GPU
+  prefill from the slots, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host.
 - **Chunked delta rule, split form**: tried and dropped (#115, benchmarks §134). FLA's split (short sequential state pass,
   chunk-parallel W / U0 and output kernels) made 27B prefill 1–4 % slower on Vulkan and CUDA: the new kernels are bound by
   memory traffic and the sequential pass only got 1.6x shorter. The patch is in `bench/results/s134/`. The remaining

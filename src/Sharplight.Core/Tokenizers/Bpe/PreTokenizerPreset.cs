@@ -55,7 +55,7 @@ internal sealed partial record PreTokenizerPreset(PreTokenizer Splitter, bool Ig
                 return new(new DefaultRegexStages([Gpt4oPattern]), true, false);
 
             // o200k (gpt-oss, MiniMax-M2, Kanana 2): the same word pattern as Llama 4, with the merges applied (llama.cpp GPT4O).
-            case "gpt-4o" or "minimax-m2" or "kanana2" or "talkie" or "inkling":
+            case "gpt-4o" or "minimax-m2" or "kanana2" or "talkie" or "inkling" or "gigachat4":
                 return new(new DefaultRegexStages([Gpt4oPattern]), false, false);
 
             // Inkling 2 as upstream llama.cpp converts it (ggml-org's Inkling-2-Mini GGUFs): the o200k split with ignore_merges, as

@@ -20159,7 +20159,7 @@ q8_0 caches at head sizes 128 / 256 / 512 (window, sinks) and f8e4m3_b32 at 512.
 
 ### 140.3 Open
 
-* Vulkan (#198): `fe` at head size 512 with 32-key tiles (Gemma 4 31B 128K prefill on Vulkan 0.80x of CUDA, §83.9) and q8_0 caches on `fe`.
+* Vulkan (#198, §146): q8_0 caches on `fe` done; 32-key tiles measured slower, the remaining gap is #208.
 * The 128K prefill itself (900 tok/s here) was not compared with llama.cpp (its pp131072 takes another ~3 minutes per repetition).
 
 ### 140.4 Commands
@@ -20437,6 +20437,115 @@ cd bench/s58_attn   # CUDA 13.2's nvcc needs gcc <= 15 on Fedora 44: -ccbin g++-
   -DHAS_SINKS=0 -DFN_WARPS=8 -DFN_MR=1 -DFN_STAGES=3 -DFN_BC=64 -DFN_TAIL=1 -DFN_SLOTS=188 \
   -DKFILE='"../../src/Sharplight.Shaders/Kernels/attn_prefill_native.cu"' bench_attn.cu -o b && NOREF=1 ./b
 
+## 144. MoE experts on disk, round 9: a prefetch race fixed (multi-pass prefill with a large cache computed with wrong experts), the largest prompt pass with experts on disk (2.1-2.5x fewer bytes read), admission by router score measured (no better than a rank count) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 4500) (2026-11-28)
+
+Issue #204, on top of round 8 (§145, #181). Same host, model file and options as §145: one RTX PRO 4500 of the 2-GPU container, AMD EPYC 7663,
+the 8-thread `pread` reader (the container refuses io_uring), the model on the overlay NVMe (~4 GB/s). Other agents' builds and tests load
+the CPU (load average 15-67 of 112), so single runs vary by up to 2x. The prefill tables give the best of three alternating runs. Misses,
+reads and bytes are deterministic. Logs, the prompt, the scored trace and the replay are in [`bench/results/s144/`](../bench/results/s144).
+
+### 144.1 The prefetch race
+
+With a 4.2 GiB cache and 512-row passes, a 1705-token prompt (`prompt.txt`: the first 4500 characters of docs/roadmap.md) gave different
+last-token logits on `--cpu` in every run, with the prediction off as well (5 of 5 differed). None equalled resident experts (max |Δ| 0.06-0.44,
+one argmax changed), while the 1.5 GiB cache, a single 2048-row pass and round 6's eviction policy (`SHARPLIGHT_EXPERT_CACHE_POLICY=slru`)
+gave the resident logits bit for bit. `ExpertStore.PrefetchLocked` (the layer's later weights read behind its first product, a chunked
+pass's next chunk) took a slot per missing expert and set the slot's `Loading` only when it submitted the reads after the loop. Until then a
+slot taken earlier in the loop was unpinned and not loading, so a later `Take` in the same loop could evict it. The frequency policy (round 7,
+§138) picks exactly that newcomer, read once and the least frequent. The next expert then got the same slot, two reads filled it, and
+whichever finished last decided the bytes that a pass computed with. The LRU never picks the newest slot, which hid the race. Round 8's
+predicted reads were never affected, because `Slot.Predicted` already protects a slot when it is taken. A slot is now pinned from `Take`
+until its read is submitted. With the fix, 7 of 7 runs (prediction on and off) equal the resident logits.
+`ExpertStoreTests.APrefetchKeepsEveryExpertItReads_AlsoWhenNewcomersAreTheLeastFrequent` fails without the fix (two experts share a slot).
+The race can hit any read-ahead, decode included. The decode texts of §138 / §145 equal the resident run, and §145's output claim holds
+for those runs.
+
+### 144.2 Rows per pass with experts on disk
+
+A prompt pass of 512 rows selects most of a layer's 256 experts (167 on average here), so each pass reads nearly all routed experts once;
+the automatic choice gave 512 rows on every offloading placement (the footprint check counts all weights against the GPU and halves to the
+floor; CPU-only placements always take 512). With experts that may stay on disk on an offloading placement, `LlmModel.BatchTokens` now takes
+the largest automatic pass (2048 rows, at most the context times the sequences). 1705 tokens, `-n 64`, prediction on (best 5):
+
+| provider | cache | rows per pass | prompt (best of 3) | decode (best of 3) | read | misses | waited |
+|---|---|---:|---:|---:|---:|---:|---:|
+| CPU | 1.5 GiB | 512 | 12.7 s | 16.0 tok/s | 64.9 GB | 18,973 | 4.5 s |
+| | | **2048 (automatic)** | 13.0 s | 15.8 tok/s | **31.4 GB** | 10,638 | 3.2 s |
+| CPU | 4.2 GiB | 512 | 14.0 s | 19.0 tok/s | 57.4 GB | 15,372 | 3.5 s |
+| | | **2048** | **12.9 s** | 18.9 tok/s | **23.2 GB** | 6,459 | 1.4 s |
+| CUDA split | 1.5 GiB | 512 | 8.7 s | 22.7 tok/s | 65.0 GB | 18,997 | 3.2 s |
+| | | **2048** | **7.8 s** | 21.4 tok/s | **31.6 GB** | 10,752 | 2.2 s |
+| CUDA split | 4.2 GiB | 512 | 9.0 s | 32.2 tok/s | 57.3 GB | 15,165 | 2.8 s |
+| | | **2048** | **7.9 s** | 30.7 tok/s | **23.3 GB** | 6,478 | 1.4 s |
+| CPU, resident experts | | 512 / 2048 | 11.0 / 11.9 s | 27.9 / 27.7 tok/s | | | |
+
+The larger pass reads 2.1-2.5x fewer bytes. On this host, which reads faster than the CPU computes (the prediction overlaps the 512-row
+passes' reads, §145), prefill gains 0-12 %. On a read-bound host, prefill time follows the bytes. On CUDA the 2048-row activations take
+the place of two layers of experts on the GPU (37 instead of 35 layers on disk at `--gpu-mem 6`): decode at 4.2 GiB is ~5 % slower
+(30.7 against 32.2 tok/s, every run). Texts equal those of resident experts at the same rows per pass (512: `697ae4…`, 2048: `ca1f21…`
+on the CPU). `--batch` still overrides the choice.
+
+The first, noisier runs before the fix showed CUDA 1.5 GiB prefill at 17.0 → 7.8 s (512 → 2048). The 512-row run hit a load spike: the
+repeats give 8.7 s.
+
+### 144.3 Prediction for prefill
+
+Round 8 already predicts prompt passes whose distinct experts fit one chunk of the cache (a quarter of a pool): 176-1120 experts per pool
+here, against 167-250 per pass. CPU prefill at 1.5 GiB and 512 rows took 28.0 s without the prediction and 12.9 s with it (`cpu_1.3G_pred0_b512`
+/ `pred1`), at 4.2 GiB 18.5 → 16.5 s. Passes only chunk with caches of a few layers' experts. There a prediction of the next layer's first
+chunk would have to fit behind the current layer's pinned chunk and the read-ahead of the next one, which take the whole pool for a gate / up
+pair. That was not built.
+
+### 144.4 Admission by router score
+
+`ExpertPrefetch` now takes the router's top-k values next to the ids. The access trace writes each predicted expert's normalized score
+(top-k values over their sum, or their softmax when they are logits). `SHARPLIGHT_EXPERT_PREDICT_MASS=<share>` admits per row the best
+ranks until their scores reach the share (at most `SHARPLIGHT_EXPERT_PREDICT_RANKS` when set). The mean normalized scores of the 8 ranks
+are 0.25, 0.17, 0.13, 0.11, 0.10, 0.09, 0.08, 0.07; shares 0.5 / 0.7 / 0.9 take 3.1 / 4.8 / 7.0 ranks on average. Replay of the essay trace
+(`--predict 3,4,5,6,8,m0.5,...,w0.12 --protected-only`, `sim.txt`), misses / reads in % of the accesses at 8 % cached:
+
+| admission | misses | reads | | admission | misses | reads |
+|---|---:|---:|---|---|---:|---:|
+| best 4 | 27.0 | 43.7 | | mass 0.6 | 27.6 | 43.8 |
+| best 5 (default) | 23.0 | 45.0 | | mass 0.7 | 24.0 | 44.9 |
+| best 6 | 19.1 | 47.1 | | mass 0.8 | 19.9 | 46.9 |
+| best 8 | 12.9 | 54.6 | | mass 0.85 / 0.9 | 17.5 / 15.7 | 48.7 / 50.3 |
+| | | | | score ≥ 0.08 | 19.0 | 49.0 |
+
+At equal bytes, admission by score misses as often as a rank count, or slightly more. The next layer's router, run one layer early, does
+not rank its own mistakes by score. The real runs agree (CPU, code prompt, 1.5 GiB, 64 tokens, `cpu_code_1.3G_*.log`): best 5 11,898
+misses / 24.52 GB, mass 0.7 12,800 / 24.47 GB, best 6 9,657 / 25.35 GB, mass 0.8 10,382 / 25.24 GB, all 8 6,112 / 28.26 GB. The texts are
+identical and equal resident experts. The default stays at 5 ranks; the variable and the scored trace stay for other models.
+
+### 144.5 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests (new: `ExpertStoreTests.APrefetchKeepsEveryExpertItReads_AlsoWhenNewcomersAreTheLeastFrequent`) | 1695 / 0 failed / 332 skipped (after merging main) |
+| Sharplight.Cpu.Tests (new: `DiskExpertPredictionTests.AdmissionByScoreTakesTheBestRanksUpToTheShare`; the prediction node's scores input) | 1483 / 0 failed / 62 skipped |
+| Sharplight.Cuda.Tests `DiskExpertRelayoutTests` | 1 / 0 failed |
+| Sharplight.Vulkan.Tests `StreamedExpertsTests` on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`) | 10 / 0 failed |
+
+### 144.6 Next
+
+#213: predicting two layers ahead where the drive is slow, spare VRAM as a second tier, GPU prefill from the slots, Vulkan slot imports and
+the prediction nodes on Vulkan, GPUDirect Storage / DirectStorage readers, AVX-512 / NEON fused dots, Qwen3.8-Flash-Next and DeepSeek-V3.1
+(best 5 against all 8, now with 2048-row prompt passes) on a read-bound host. Also: whether CUDA split text becomes reproducible run to run
+with the race fixed (split decode copies from the same slots).
+
+### 144.7 Reproduce
+
+```bash
+M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+bench/results/s144/repeat.sh $M bench/results/s144/prompt.txt          # 512 / automatic rows, CPU and CUDA, three rounds
+bench/results/s144/prefill.sh $M bench/results/s144/prompt.txt         # the same once, with the prediction off as well, and resident experts
+CLI=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
+$CLI $M --cpu --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 4G --ctx 4096 --batch 512 --chat -p "$(cat bench/results/s144/prompt.txt)" \
+  --logits /tmp/disk.bin                                               # compare with the same without --experts-on-disk
+python3 bench/expert_cache_sim.py <(zcat bench/results/s144/qwen36-35b-a3b-essay-512-scored.trace.tsv.gz) --predict 5,m0.7,w0.08 --protected-only
+SHARPLIGHT_EXPERT_PREDICT_MASS=0.8 $CLI $M --cpu ...                                                  # admission by score
+```
+
 ## 145. MoE experts on disk, round 8: next-layer expert prediction (Qwen3.6-35B-A3B UD-Q4_K_M, CUDA split decode with 26 % of the experts cached 26.6 → 34.8 tok/s, waits on reads -48 %, +5 % bytes read; outputs unchanged; RTX PRO 4500) (2026-11-28)
 
 Issue #181. Branch `issue-181` (`main` at `05adf79f` merged). Same host and model file as §138: GPU 0 of the 2-GPU container (RTX PRO 4500
@@ -20552,6 +20661,85 @@ SHARPLIGHT_EXPERT_PREDICT=trace SHARPLIGHT_EXPERT_TRACE=/tmp/trace.tsv $CLI $M -
 python3 bench/expert_cache_sim.py /tmp/trace.tsv --predict 3,5,8 --fractions 0.05,0.08,0.15,0.26   # or the .trace.tsv.gz in s145, gunzipped
 SHARPLIGHT_EXPERT_PREDICT=0 $CLI $M --provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 4G --ctx 4096 --chat -p "..." -n 256
 SHARPLIGHT_EXPERT_PREDICT_RANKS=8 $CLI $M --provider cuda ...                                        # all 8 predicted experts
+```
+
+## 146. Vulkan `fe` at head size 512: q8_0 caches on the register-softmax kernel (Gemma 4 31B q8_0 prompts 8K 480 → 2565 tok/s, 32K 139 → 1909 tok/s, 1.35 / 1.55x of llama.cpp Vulkan); 32-key tiles measured slower (128K prefill stays at 0.81x of CUDA) (2026-11-28)
+
+Issue #198 (split out of #178). fedora-blackwell, RTX PRO 6000 Blackwell Max-Q (96 GB, 188 SMs, driver 610.57.04), Vulkan unless noted;
+the desktop's compositor and browser held ~1.6 GB of the GPU and were idle. unsloth/gemma-4-31B-it-GGUF `gemma-4-31B-it-Q4_K_M.gguf`.
+The baseline is `main` at 612433c9, built in a separate worktree and run in the same hold. llama.cpp is the b11177 Vulkan release build.
+Raw output is in [`bench/results/s146/`](../bench/results/s146) (`final/` the hold, `explore/` the A/B profiles, `trace/` greedy
+output); scripts `bench/s146_fe_q8.sh`, `bench/s146_trace.sh`.
+
+### 146.1 q8_0 caches on `fe`
+
+Before, `fe` took f32 / f16 caches only. With q8_0 caches, Gemma's 50 window layers (head size 256) ran the staged `fa` and its ten
+global layers (512) the per-(head, query) kernel, which took four minutes for a 32K prompt. Now the register-softmax `fe` also takes
+q8_0 rows at every head size that is a multiple of 32. Its loader already read q8_0 into registers (scale and 8 quants per 8-value
+piece, the same 4 registers as an f16 piece). The tile store now converts each value to f16 once (d · q in f32, rounded once, as
+attn_decode_native.cu's ND_KVQ8 and the CUDA prefill kernel's FN_KVQ8 of §140). `SHARPLIGHT_ATTN_FE_Q8=0` restores the old kernels.
+On CUDA the hand-written kernel keeps q8_0 (§140); `SHARPLIGHT_NATIVE_ATTN=2` now leaves q8_0 prompts on `fe` too.
+
+Prefill (`--bench N --ctx N+256`, mean ± sd of two timed prefills; the baseline at 32K is one prefill) against
+`llama-bench -fa 1 -p 8192,32768 -n 0 -r 2` with the same cache types:
+
+| prompt | KV | `main` | **this change** | llama.cpp Vulkan | ratio to llama.cpp |
+|---|---|---:|---:|---:|---:|
+| 8K | q8_0 | 480.2 ± 4.6 | **2565.1 ± 9.7** | 1903.4 ± 3.9 | 0.25 → **1.35** |
+| 32K | q8_0 | 139.2 (235 s) | **1908.6 ± 4.3** | 1228.6 ± 0.0 | 0.11 → **1.55** |
+| 8K | f16 | 2567.6 ± 1.7 | 2565.9 ± 2.3 (unchanged) | 2178.8 ± 6.4 | 1.18 |
+| 32K | f16 | 2134.9 ± 3.9 | 2136.0 ± 9.5 (unchanged) | 1683.0 ± 1.5 | 1.27 |
+
+At 8K q8_0 runs as fast as f16. At 32K it is 11 % slower: each tile's rows are read as 16-bit quant words and scales, then converted.
+Output (greedy, 48 tokens after §140's 923-token chat prompt, `bench/s146_trace.sh`): q8_0 on `fe`, q8_0 on the old kernels and f16
+give the same tokens. The runner-up logit gaps differ by 0.16 on average (max 0.78) between the two q8_0 runs, and by 0.17 / 0.15
+from f16's gaps (§140 measured 0.17 on CUDA). Tests: `StatefulTests.CachedAttentionLongPrefill` gains q8_0 at head sizes 256 and 512.
+The attention suites (StatefulTests, LookaheadAttentionTests, PagedAttentionTests: 147 cases) pass on Vulkan, with
+`SHARPLIGHT_ATTN_FE_WIDE_KEYS=32`, on CUDA, and on CUDA with `SHARPLIGHT_NATIVE_ATTN=2`.
+
+### 146.2 32-key tiles at head size 512 (§83.9 lever 2): slower
+
+On NVIDIA Vulkan the limit is 48 KiB of shared memory. Two 32-key tiles of 512-wide f16 rows (32.5 KiB each) and the pair's 16 KiB
+score exchange don't fit together. `FE_KVSHARE` (`SHARPLIGHT_ATTN_FE_WIDE_KEYS=32`) lets K and V take turns in one buffer, which the
+exchange also reuses: K is stored, V is fetched during Q·Kᵀ, then comes the exchange, V is stored over K, and the next K is fetched
+during P·V. That is six workgroup barriers per 32 keys instead of four per 16. It works (same tests), but it is slower:
+
+| `fe` at head size 512 | GPU ms per global layer, 16K prompt (8 passes of 2,048 rows) | registers / spill (bytes) |
+|---|---:|---:|
+| 16-key tiles (default) | 78.5-80.3 | 255 / 32 |
+| 32-key tiles, shared buffer | 83.6-84.1 | 255 / 96 |
+| the same, V fetched after the exchange | 82.0-82.2 | |
+| 16-key tiles, V fetched during Q·Kᵀ and the next K during P·V (one of them in registers) | 78.7-80.5 | 255 / 80 |
+| 16-key tiles, the output rescale skipped when no row maximum moved (as CUDA's `__any_sync`) | 109.0-109.7 | |
+| the same, only the multiply behind the branch | 446.7-462.7 | |
+
+The kernel is register-bound. A subgroup's query fragments and output accumulators take 192 of its 255 registers at head size 512,
+even with the head dimensions split between subgroup pairs. NVIDIA's Vulkan compiler spills whatever extra state a change adds
+(32-key scores, a branch around the coopmat accumulators). Only the shared-buffer form stayed in the code, as the A/B switch; the
+default is 16 keys. `SHARPLIGHT_ATTN_FE_WIDE_ROWS=32` (32 queries per workgroup) still works with either.
+
+128K f16 prefill (one prefill each, `SHARPLIGHT_BENCH_PREFILL_REPEATS=0`):
+
+| | tok/s | ratio to CUDA |
+|---|---:|---:|
+| Vulkan, 16-key tiles | 1317.1 (99.5 s) | 0.81 |
+| Vulkan, 32-key tiles | 1296.0 (101.1 s) | 0.80 |
+| CUDA (`attn_prefill_native.cu`) | 1617.8 (81.0 s) | |
+
+Profile at 16K (`SHARPLIGHT_VK_PROFILE=1`, `SHARPLIGHT_CUDA_PROFILE=1`): attention takes 1080 ms on Vulkan and 685 ms on CUDA, most
+of the difference in the ten 512-wide layers. CUDA's kernel stages its tiles with cp.async in a three-stage ring of ~100 KiB and needs
+no registers for the copies; Vulkan's `fe` has neither. The lever left is a flash attention on workgroup-scope cooperative matrices
+(VK_NV_cooperative_matrix2, as `gemm_cm2`): #208.
+
+### 146.3 Commands
+
+```bash
+export SHARPLIGHT_VK_DEVICES=0 GGML_VK_VISIBLE_DEVICES=0
+BASE_CLI=<main worktree>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight LLAMA_VK=~/llama-ref/vulkan/llama-b11177 \
+  bench/s146_fe_q8.sh bench/results/s146/final ~/models/gguf/gemma-4-31B/gemma-4-31B-it-Q4_K_M.gguf   # parts: q8 f16 llama 128k
+bench/s146_trace.sh bench/results/s146/trace ~/models/gguf/gemma-4-31B/gemma-4-31B-it-Q4_K_M.gguf bench/results/s146/trace/prompt.txt
+# A/B: SHARPLIGHT_ATTN_FE_WIDE_KEYS=16|32, SHARPLIGHT_ATTN_FE_Q8=0|1; per-layer profile:
+SHARPLIGHT_VK_PROFILE=2 SHARPLIGHT_BENCH_PREFILL_REPEATS=0 sharplight <gguf> --provider vulkan --bench 16384 --ctx 16640
 ```
 
 ## 148. CUDA K-quant decode steps of 5-8 rows on the skinny GEMM instead of the int-dot matvec (RTX PRO 4500: Gemma 4 31B Q4_K_M at 8 rows 69.2 → 41.3 ms, Qwen3-8B 17.0 → 10.2 ms; 1-4 rows unchanged) (2026-11-28)

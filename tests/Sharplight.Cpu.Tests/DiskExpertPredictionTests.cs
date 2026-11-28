@@ -86,6 +86,8 @@ public sealed class DiskExpertPredictionTests
         var predictions = disk.Plan.Segments.Where(s => s.Nodes.Any(n => n.Op == StandardOps.ExpertPrefetch)).ToList();
         Assert.Equal(Layers - 1, predictions.Count);
         Assert.All(predictions, s => Assert.Equal(1, s.DeviceSlot));
+        // The prediction carries the router's top-k values next to the ids (the scores of the trace and of SHARPLIGHT_EXPERT_PREDICT_MASS).
+        Assert.All(disk.Graph.Nodes.Where(n => n.Op == StandardOps.ExpertPrefetch), n => Assert.Equal(2, n.Inputs.Length));
         Assert.DoesNotContain(resident.Graph.Nodes, n => n.Op == StandardOps.ExpertPrefetch);
 
         float[] Run(CompiledModel m, int step)
@@ -106,5 +108,19 @@ public sealed class DiskExpertPredictionTests
         Assert.True(stats.PredictedReads > 0, stats.ToString());
         Assert.True(stats.PredictedUsed > 0, stats.ToString());
         Assert.True(stats.PredictedUsed <= stats.ReadAhead && stats.PredictedReads <= stats.Prefetched, stats.ToString());
+    }
+
+    [Fact]
+    public void AdmissionByScoreTakesTheBestRanksUpToTheShare()
+    {
+        float[] row = [0.4f, 0.25f, 0.15f, 0.1f, 0.05f, 0.03f, 0.01f, 0.01f];
+        Assert.Equal(5, new ExpertAdmission(0, 0).Ranks(row));
+        Assert.Equal(3, new ExpertAdmission(3, 0).Ranks(row));
+        Assert.Equal(8, ExpertAdmission.All.Ranks(row));
+        Assert.Equal(1, new ExpertAdmission(int.MaxValue, 0.4f).Ranks(row));
+        Assert.Equal(3, new ExpertAdmission(int.MaxValue, 0.75f).Ranks(row));
+        Assert.Equal(4, new ExpertAdmission(4, 0.99f).Ranks(row));
+        Assert.Equal(8, new ExpertAdmission(int.MaxValue, 1f).Ranks(row));
+        Assert.Equal(1, new ExpertAdmission(0, 0).Ranks(1));
     }
 }

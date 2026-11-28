@@ -5,7 +5,7 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// Decoder-only transformer with multi-head latent attention (canonical arch <c>latent_decoder</c>): DeepSeek-V2/V2-Lite/V3/R1,
-/// Kimi-K2, GLM-4.7-Flash, Mistral 4, MiniCPM3, PLM, Hunyuan v4 and Raon-1 mini / nano are this graph with different hyper-parameters. Attention is the
+/// Kimi-K2, GLM-4.7-Flash, Mistral 4, MiniCPM3, PLM, Hunyuan v4, Raon-1 mini / nano and GigaChat4 are this graph with different hyper-parameters. Attention is the
 /// <see cref="LatentAttention"/> block (latent KV cache, absorbed queries); the feed-forward part is a gated MLP or a routed
 /// mixture of experts with optional shared experts. Optional vision tower (Kimi-VL, K2.5, K3.1): hyper-parameters <c>latent_decoder.vision.*</c> and
 /// weights <c>vision.*</c> as documented on <see cref="Vision.VisionParameters"/>, in the primary source or an auxiliary <see cref="AuxiliaryRoles.Mmproj"/>
@@ -66,8 +66,16 @@ namespace Sharplight.Architectures;
 /// its last that many positions), their own geometry <c>attention.sliding.{head_count,latent_rank,nope_dim,value_dim,scale}</c> (defaults: the full
 /// layers' values, scale 1/sqrt(nope + rope)) and rope base <c>rope.base_sliding</c> (frequency factors <c>rope.freq_factors_sliding</c>); they attend
 /// densely, without an indexer.</item>
-/// <item>Sandwich norms (Hunyuan v4 Flash): per layer optional <c>attention.out_norm.weight</c> / <c>mlp.out_norm.weight</c> RMS-normalize the
+/// <item>Sandwich norms (Hunyuan v4 Flash, GigaChat4): per layer optional <c>attention.out_norm.weight</c> / <c>mlp.out_norm.weight</c> RMS-normalize the
 /// attention / feed-forward output before its residual add.</item>
+/// <item>Gated norms (GigaChat4): a decoder norm (input, post-attention, sandwich and output norms, the compressed query and latent norms) with
+/// the sibling weights <c>{norm}.gate_up.weight</c> [r, D] / <c>{norm}.gate_down.weight</c> [D, r] is multiplied by
+/// <c>norm.gate_scale</c> · sigmoid(gate_down · silu(gate_up · n)) of its own output n (<see cref="GatedRmsNorm"/>). <c>attention.q_latent_scale</c> /
+/// <c>attention.latent_scale</c> (default 1) scale the normalized compressed query (also the indexer's query input) and latent.</item>
+/// <item>Gated DeltaNet layers (GigaChat4): a layer with <c>linear_attention.qkv.weight</c> and <c>linear_attention.alpha.weight</c> is a
+/// <see cref="GatedDeltaNetAttention"/> layer (scalar decay per value head, Qwen3-Next's layout; hyper-parameters <c>linear_attention.key_head_count</c>
+/// etc. documented there) with a convolution window and a recurrent state instead of a latent cache, like the per-channel
+/// <see cref="ChannelDeltaAttention"/> layers (Kimi-Linear, Ling 3, GLM-5.3-Flash, Raon-1).</item>
 /// <item>Engram n-gram memory (DeepSeek-V4.1, Hunyuan v4 Flash; hyper-connected models only): <c>engram.*</c> (<see cref="EngramOptions"/>, weights on
 /// <see cref="EngramMemory"/>).</item>
 /// <item>Reasoning-effort steering (Raon-1): the per-layer vector <c>layers.{i}.mlp.steering</c> (f32 [H]) times a factor is added to those
