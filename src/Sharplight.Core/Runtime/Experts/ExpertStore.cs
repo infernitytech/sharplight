@@ -6,7 +6,7 @@ namespace Sharplight.Runtime.Experts;
 /// <summary>
 /// Routed experts left on disk (<see cref="Tasks.TaskLoadOptions.ExpertsOnDisk"/>): when the experts a placement puts on the CPU do not fit host
 /// memory, they stay in the model file and the CPU reads the ones a pass selects into a cache of fixed-size slots (one expert of one weight
-/// each, least recently used evicted first) through an <see cref="IExpertReader"/> (io_uring on Linux, else positional reads on threads),
+/// each, the least used evicted first: <see cref="ExpertSlotPool"/>) through an <see cref="IExpertReader"/> (io_uring on Linux, else positional reads on threads),
 /// bypassing the page cache. The weights' bytes are used as stored, so the results equal those of the resident experts. One store serves
 /// every compiled graph of a model; it decides once, from the first placement that puts experts on the CPU, whether they go to disk and how
 /// large the cache is.
@@ -36,6 +36,7 @@ public sealed unsafe class ExpertStore : IDisposable
     private readonly IExpertReader _reader;
     private readonly bool _ownsReader;
     private readonly Action<string>? _log;
+    private readonly StreamWriter? _trace = OpenTrace();
     private readonly Dictionary<(string Path, long Offset), DiskExpertTensor> _tensors = [];
     private readonly Dictionary<string, IExpertFile> _files = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<DiskExpertTensor>> _groups = new(StringComparer.Ordinal);
@@ -215,6 +216,15 @@ public sealed unsafe class ExpertStore : IDisposable
             return true;
         }
     }
+
+    /// <summary>
+    /// The eviction policy: <c>SHARPLIGHT_EXPERT_CACHE_POLICY</c> <c>slru</c> keeps round 6's segmented LRU (for comparisons), anything else the
+    /// frequency-aware default.
+    /// </summary>
+    internal static ExpertCachePolicy Policy
+        => string.Equals(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_CACHE_POLICY"), "slru", StringComparison.OrdinalIgnoreCase)
+            ? ExpertCachePolicy.SegmentedLru
+            : ExpertCachePolicy.Frequency;
 
     /// <summary>Host memory kept free beside the cache (<see cref="HostReserveVariable"/>).</summary>
     internal static long HostReserve => long.TryParse(Environment.GetEnvironmentVariable(HostReserveVariable), out long mib) && mib >= 0 ? mib << 20 : 4L << 30;
@@ -402,6 +412,7 @@ public sealed unsafe class ExpertStore : IDisposable
             }
 
             _evictions += evicted ? 1 : 0;
+            pool.CountUse(tensor, e);
             pool[slot] = new ExpertSlotPool.Slot { Tensor = tensor, Expert = e, LastUse = ++_clock };
             tensor.SlotOf[e] = slot;
             missing.Add((e, slot));
@@ -429,6 +440,7 @@ public sealed unsafe class ExpertStore : IDisposable
         lock (_lock)
         {
             EnsureLayout();
+            _trace?.WriteLine($"A\t{first.Group}\t{first.Name}\t{string.Join(',', experts.ToArray())}");
             PinLocked(first, experts, waits);
             if (second is not null)
             {
@@ -504,11 +516,13 @@ public sealed unsafe class ExpertStore : IDisposable
                 ref var held = ref pool[slot];
                 if (held.Uses == 0)
                 {
+                    // Read ahead for this pass: the read already counted the use.
                     _readAhead++;
                 }
                 else
                 {
                     _hits++;
+                    pool.CountUse(tensor, e);
                 }
 
                 held.Pins++;
@@ -548,6 +562,7 @@ public sealed unsafe class ExpertStore : IDisposable
             }
 
             _misses++;
+            pool.CountUse(tensor, e);
             _evictions += evicted ? 1 : 0;
             pool[slot] = new ExpertSlotPool.Slot { Tensor = tensor, Expert = e, Pins = 1, Uses = 1, LastUse = ++_clock };
             tensor.SlotOf[e] = slot;
@@ -679,7 +694,7 @@ public sealed unsafe class ExpertStore : IDisposable
             // A pass holds slots: the weights registered since get pools of their own at the smallest size.
             foreach (var size in tensors.Where(t => t.Pool is null).GroupBy(t => t.SlotBytes))
             {
-                var pool = new ExpertSlotPool(size.Key, MinSlots(size));
+                var pool = new ExpertSlotPool(size.Key, MinSlots(size), Policy);
                 _pools.Add(pool);
                 foreach (var (device, pin, _) in _pinners)
                 {
@@ -689,6 +704,7 @@ public sealed unsafe class ExpertStore : IDisposable
                 foreach (var t in size)
                 {
                     t.Pool = pool;
+                    pool.Track(t);
                 }
             }
 
@@ -710,7 +726,7 @@ public sealed unsafe class ExpertStore : IDisposable
             int count = size.Count();
             long share = (long)(budget * (count * (double)size.Key / totalWeight));
             long slots = Math.Min(Math.Max(share / size.Key, MinSlots(size)), size.Sum(t => (long)t.Experts));
-            var pool = new ExpertSlotPool(size.Key, (int)slots);
+            var pool = new ExpertSlotPool(size.Key, (int)slots, Policy);
             _pools.Add(pool);
             foreach (var (device, pin, _) in _pinners)
             {
@@ -720,6 +736,7 @@ public sealed unsafe class ExpertStore : IDisposable
             foreach (var t in size)
             {
                 t.Pool = pool;
+                pool.Track(t);
                 Array.Fill(t.SlotOf, -1);
             }
         }
@@ -800,6 +817,13 @@ public sealed unsafe class ExpertStore : IDisposable
             + (double.IsFinite(estimate.WarmTokensPerSecond) ? $"~{estimate.WarmTokensPerSecond:F2} tok/s once the {cacheBytes / (double)(1L << 30):F1} GiB cache holds its share (reads only; compute adds to it)." : "all of it cached once warm."));
     }
 
+    /// <summary>
+    /// The access trace (<c>SHARPLIGHT_EXPERT_TRACE</c>, a file path): one line per pass that holds experts (<c>A</c>, layer group, weight,
+    /// experts), for replaying cache policies offline (<c>bench/expert_cache_sim.py</c>).
+    /// </summary>
+    private static StreamWriter? OpenTrace()
+        => Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_TRACE") is { Length: > 0 } path ? new StreamWriter(path, append: false) { AutoFlush = false } : null;
+
     private static string Gib(long bytes) => $"{bytes / (double)(1L << 30):F1} GiB";
 
     /// <inheritdoc/>
@@ -813,6 +837,7 @@ public sealed unsafe class ExpertStore : IDisposable
             }
 
             _disposed = true;
+            _trace?.Dispose();
             foreach (var pool in _pools)
             {
                 pool.WaitForReads();

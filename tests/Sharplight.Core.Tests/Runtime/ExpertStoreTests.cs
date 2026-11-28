@@ -7,7 +7,7 @@ namespace Sharplight.Core.Tests.Runtime;
 
 /// <summary>
 /// The cache of routed experts left on disk (<see cref="ExpertStore"/>): an acquired expert's bytes are the stored ones, repeated experts
-/// hit, the least recently used expert no pass holds is evicted, held experts never are, prefetches count as hits, and the decision to
+/// hit, the least used expert no pass holds is evicted (the least recently used among equals), held experts never are, prefetches count as hits, and the decision to
 /// leave experts on disk follows the host budget and the cache asked for.
 /// </summary>
 public sealed unsafe class ExpertStoreTests
@@ -165,6 +165,65 @@ public sealed unsafe class ExpertStoreTests
             store.Acquire(tensor, null, favourites, (byte**)p, null, false);
             store.Release(tensor, null, favourites);
             Assert.Equal(4, store.Statistics.Hits);
+        }
+    }
+
+    /// <summary>
+    /// Frequency-aware eviction: with every slot holding an expert used at least twice (the segmented LRU would evict its least recently
+    /// used, the most used expert here), the expert used least goes first, and a newcomer used once is the next to go.
+    /// </summary>
+    [Fact]
+    public void TheMostUsedExpertOutlivesMoreRecentLessUsedOnes()
+    {
+        var (file, gate, _, gateData, _) = Weights();
+        using var __ = file;
+        using var store = Store();
+        store.TryRegister(gate, "blk.0#experts", 2);
+        var tensor = store.Find(gate)!;
+        var pointers = new nint[Experts];
+        fixed (nint* p = pointers)
+        {
+            store.ChunkExperts(tensor);
+            Assert.Equal(64, store.Statistics.CacheSlots);
+            void Use(int expert, int times)
+            {
+                UseExpert(store, tensor, pointers, expert, times);
+            }
+
+            for (int e = 110; e < Experts; e++)
+            {
+                Use(e, 1);   // flushes the load-time probe's experts out of the cache
+            }
+
+            Use(0, 10);
+            for (int e = 1; e < 64; e++)
+            {
+                Use(e, 2);
+            }
+
+            Use(100, 1);   // evicts expert 1 (two uses, the oldest of those)
+            Use(101, 1);   // evicts expert 100 (one use)
+            store.ResetStatistics();
+            Use(0, 1);
+            Use(101, 1);
+            Use(2, 1);
+            Assert.Equal(3, store.Statistics.Hits);
+            Use(1, 1);
+            Use(100, 1);
+            Assert.Equal(2, store.Statistics.Misses);
+            AssertExpert((byte*)pointers[100], gateData, 100);
+        }
+    }
+
+    private static void UseExpert(ExpertStore store, DiskExpertTensor tensor, nint[] pointers, int expert, int times)
+    {
+        fixed (nint* p = pointers)
+        {
+            for (int i = 0; i < times; i++)
+            {
+                store.Acquire(tensor, null, [expert], (byte**)p, null, false);
+                store.Release(tensor, null, [expert]);
+            }
         }
     }
 
