@@ -75,8 +75,9 @@ graph segment ──GraphLowerer──▶ KernelProgram (launches, buffers, args
 - **Device features** use the neutral names: `fp16`, `subgroup_ops`, `int_dot` (`dp4a`) and `subgroup_size_control` (the warp size
   is fixed at 32) on every listed GPU; from compute capability 8.0 the tensor-core features `matrix_f16`, `matrix_bf16`, `matrix_int8`,
   `matrix_mma_layout`, the `bf16` type, `native_gemm_f16` and `native_gemm_kquant`; from 8.9 (Ada, Hopper, Blackwell) `matrix_fp8`, `fp8` and
-  `native_gemm_fp8` ([kernels written in CUDA C++](#kernels-written-in-cuda-c)); on 8.9 (Ada) `native_gemm_int8` (the int8 MMA prompt
-  GEMM); from 9.0 `tensor_copies`; on 12.x with a CUDA 12.9
+  `native_gemm_fp8` ([kernels written in CUDA C++](#kernels-written-in-cuda-c)); on 8.9 (Ada) `native_gemm_int8` and `native_gemm_int8_preferred` (the int8 MMA prompt
+  GEMM for every format it takes), on 12.x `native_gemm_int8` alone (the int8 MMA prompt GEMM for Q4_K / Q5_K from 256 rows and large Q8_0
+  products from 128; [benchmarks.md §155](benchmarks.md)); from 9.0 `tensor_copies`; on 12.x with a CUDA 12.9
   driver or later `block_scaled_fp8` (the block-scaled E4M3 MMA, used only in the opt-in block-scaled FP8 mode), `block_scaled_fp4` (the
   block-scaled E2M1 MMA: the FP4 GEMM of NVFP4 weights) and `register_reallocation`
   (`setmaxnreg`: the FP8 GEMM's copy warpgroup); `library_gemm` when cuBLASLt is installed
@@ -284,7 +285,7 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   131.5 µs) and stays on `gemm_fp8_native.cu`. `SHARPLIGHT_FP8_DECODE_KERNEL=0` / `=1`: off / also for dual pairs.
 
 - **`gemm_mmq_native.cu`** (`native_gemm_int8`, set on compute capability 8.9, where GeForce cards run f16 MMAs with f32 accumulation
-  at half rate and int8 at four times that): prompt-sized products (from 65 rows, `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS`) of Q4_K, Q5_K, Q6_K
+  at half rate and int8 at four times that, and on 12.x with narrower rules, below): prompt-sized products (from 65 rows, `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS`) of Q4_K, Q5_K, Q6_K
   and Q8_0 weights on `mma.sync.m16n8k32` s8 (Q6_K: two m16n8k16 per 32 values, one per 16-value scale), llama.cpp's MMQ scheme: the
   activations quantized to q8_1 per 32 values (`quantize_q8_1`), the weights unpacked to int8 rows in shared memory, each 32-value
   block's int32 sums scaled into f32 accumulators with the weight's sub-block scale / minimum and the activation block's scale. The
@@ -295,7 +296,11 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   half the SMs, reduced in the last block per tile. With the feature the K-quant formats take the int8 GEMMs by default (rows 33-64
   stay on the K-quant decode GEMM); `SHARPLIGHT_NATIVE_MMQ=0` keeps gemm_cm2 (or the generated `mmq.slang` for its formats), `=1`
   enables it on other devices from 8.0 for measurements. Qwen3-8B Q4_K_M pp512 6919 → 12419 tok/s on the RTX 4090 (mean of the runs, 1.02x of
-  llama.cpp CUDA; [benchmarks.md §147](benchmarks.md)). Prompt passes then carry 8-bit activations, as llama.cpp's do.
+  llama.cpp CUDA; [benchmarks.md §147](benchmarks.md)). Prompt passes then carry 8-bit activations, as llama.cpp's do. On Blackwell
+  12.x (f16 at full rate, int8 at twice that; no `native_gemm_int8_preferred`) it serves Q4_K / Q5_K from 256 rows and Q8_0 from 128 rows
+  for the matmuls Q8_0 takes the int8 GEMMs for anyway (N and K of at least 4096); Q6_K (its 6-bit unpack makes the kernel 15-30 % slower
+  than gemm_cm2 there) and smaller batches keep the f16 GEMMs ([benchmarks.md §155](benchmarks.md)). `SHARPLIGHT_NATIVE_MMQ=1` applies the
+  Ada rules anywhere, `SHARPLIGHT_NATIVE_MMQ_FORMATS` / `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS` override the formats / rows.
 
 - **`gemm_kq_native.cu`** (`native_gemm_kquant`, compute capability 8.0+): K-quant (Q4_K, Q5_K, Q6_K, the GGUF block layout) projections
   at decode batches of 9-64 rows (single matmuls from the first batch past the matvec, `SHARPLIGHT_NATIVE_KQ_MIN_ROWS`), the q / k / v
