@@ -39,6 +39,41 @@ public static class PackagePrecompiler
         return session.Store();
     }
 
+    /// <summary>
+    /// Precompiles the package for every device of every available provider in <paramref name="providers"/> (both stages) and for device
+    /// profiles without their devices (the portable stage only), in one run that writes everything in one append: the --all-devices
+    /// semantics plus devices that are not present. A profile its provider does not compile for, or whose compilation fails for a reason
+    /// other than the model (a missing compiler library, ...), is reported in <see cref="PackagePrecompileReport.Skipped"/>.
+    /// </summary>
+    /// <param name="packagePath">The package to compile and update.</param>
+    /// <param name="providers">The execution providers whose devices to precompile for (may be empty); unavailable ones are reported as skipped.</param>
+    /// <param name="profiles">The devices that are not present, with the provider that generates their code.</param>
+    /// <param name="options">How to compile, or <see langword="null"/> for the defaults.</param>
+    /// <param name="progress">Receives the stage of each provider, device and profile, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels between kernels; nothing is written then.</param>
+    /// <returns>What was produced and stored.</returns>
+    /// <exception cref="MissingSymbolBoundException">A non-LLM graph has a symbolic dimension without a bound.</exception>
+    public static async Task<PackagePrecompileReport> PrecompileAsync(string packagePath, IEnumerable<IExecutionProvider> providers,
+        IEnumerable<DeviceProfileTarget> profiles, PrecompileOptions? options = null, IProgress<PrecompileProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(providers);
+        ArgumentNullException.ThrowIfNull(profiles);
+        using var session = new PrecompileSession(packagePath, options ?? new PrecompileOptions(), progress, cancellationToken);
+        foreach (var provider in providers)
+        {
+            await session.CompileProviderAsync(provider).ConfigureAwait(false);
+        }
+
+        foreach (var target in profiles)
+        {
+            ArgumentNullException.ThrowIfNull(target);
+            await session.CompileProfileTargetAsync(target.Provider, target.Profile).ConfigureAwait(false);
+        }
+
+        return session.Store();
+    }
+
     /// <summary>Precompiles the package for one device of <paramref name="provider"/> (both stages).</summary>
     /// <param name="packagePath">The package to compile and update.</param>
     /// <param name="provider">The execution provider of the device.</param>
