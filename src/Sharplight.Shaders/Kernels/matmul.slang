@@ -68,6 +68,12 @@
 #ifndef DUAL_Y16
 #define DUAL_Y16 0
 #endif
+// MOE_Y16 (dual gemm_cm2 with MOE): the store writes the epilogue's values as the expert-sorted f16 rows the next expert GEMM reads
+// (y16 + 2 N o for sorted position o, the layout of moe_gather_x16) instead of f32 rows per item into y. MOE_Y16_RS (byte offset of
+// the rows' scale words in y16): row-ranged rows, see the store. The CUDA form is gemm_moe_native.cu's NM_Y16.
+#ifndef MOE_Y16
+#define MOE_Y16 0
+#endif
 #ifndef DUAL_Y16_RANGE
 #define DUAL_Y16_RANGE 0
 #endif
@@ -92,8 +98,8 @@ struct Params
 #if MOE && defined(MOE_EPI_FIELDS)
     MOE_EPI_FIELDS   // tables the expert epilogue reads (e.g. the experts' biases, the router weights)
 #endif
-#if DUAL_Y16
-    uint8_t* y16;   // the f16 copy of y (dense rows of N halves)
+#if DUAL_Y16 || MOE_Y16
+    uint8_t* y16;   // the f16 copy of y (dense rows of N halves); MOE_Y16: the expert-sorted f16 rows
 #endif
 #if DUAL_Y16_RANGE
     uint* y16_flags;   // per row: 0, or the bits of the largest magnitude from 2^15 on (f16_range_fixup clears them)
@@ -1406,6 +1412,13 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     uint64_t xrb0 = uint64_t(p.x) + (uint64_t(t0 + tid / GQ) * X_STRIDE + (tid % GQ) * 8) * 2;
     #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
         { dst = 0; if ((t) < ROWS_LIVE) dst = GX_LOAD16(xrb0 + (uint64_t(it) * (GTHREADS / GQ) * X_STRIDE + (k)) * 2); }
+#elif X_F16 && MOE && X_SORTED && GTHREADS % GQ == 0 && !defined(X_ITEM_ADDR)
+    // Expert-sorted rows are the tile's rows in sequence (row rowOff + t): as for dense rows, one base address and constant
+    // offsets serve every item (rows past the tile's live rows are not loaded). The per-item 64-bit addresses cost registers
+    // the 128-row tile (at the 255 limit, spilling) needs: dual MXFP4 gate / up at 2048 rows 1505 → 1435 us (#66).
+    uint64_t xrb0 = uint64_t(p.x) + (uint64_t(rowOff + tid / GQ) * X_STRIDE + (tid % GQ) * 8) * 2;
+    #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
+        { dst = 0; if ((t) < ROWS_LIVE) dst = GX_LOAD16(xrb0 + (uint64_t(it) * (GTHREADS / GQ) * X_STRIDE + (k)) * 2); }
 #elif X_F16
     // Per-item row addresses are loop invariant (the row is clamped; rows past the tile load zeros).
     uint64_t xrb[GA_PER_T];
@@ -1786,9 +1799,27 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
                 {
 #if MOE_RANGED
                     float inv = gRowInverse[t];
-                    yb[uint64_t(gItem[t]) * N + n] = MOE_EPI(m0[e] * inv, m1 * inv, expert, n);
+                    float v = MOE_EPI(m0[e] * inv, m1 * inv, expert, n);
 #else
-                    yb[uint64_t(gItem[t]) * N + n] = MOE_EPI(m0[e], m1, expert, n);
+                    float v = MOE_EPI(m0[e], m1, expert, n);
+#endif
+#if MOE_Y16
+                    // The sorted store (as gemm_moe_native.cu's NM_Y16): the value as the next expert GEMM's input, f16 at the
+                    // row's sorted position. MOE_Y16_RS (row-ranged rows): a value of 2^15 or more is stored as an f16 infinity
+                    // with its f32 value at y[o, n], and the row's scale word set to 1 for moe_range_fixup.
+                    uint64_t o = uint64_t(rowOff + t);
+                    uint h = f32tof16(v);
+#ifdef MOE_Y16_RS
+                    if (abs(v) >= 32768.0)
+                    {
+                        h = 0x7C00u;
+                        yb[o * N + n] = v;
+                        *(uint*)(p.y16 + MOE_Y16_RS + o * 4) = 1u;
+                    }
+#endif
+                    *(uint16_t*)(p.y16 + (o * N + n) * 2) = uint16_t(h);
+#else
+                    yb[uint64_t(gItem[t]) * N + n] = v;
 #endif
                 }
             }

@@ -20103,3 +20103,84 @@ SHARPLIGHT_ATTN_TAIL=0 $CLI ~/models/hfsnap/Qwen3-8B-FP8 --provider cuda --bench
 VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0 $VLLM_VENV/bin/python -I bench/vllm_single.py ~/models/hfsnap/Qwen3-8B-FP8 qwen3-8b-fp8 \
   --points pp --reps 5 --depth 32768 --max-len 33280 --gpu-util 0.85 --out vllm.json
 ```
+
+## 142. Vulkan grouped MXFP4 expert GEMM: expert-sorted rows from one base address, the dual gate / up GEMM stores the down projection's sorted f16 rows (gpt-oss-20b prefill pp2048 +3 %, pp8192 +6 %, GPU time per 2,048 rows 91.7 → 85.9 ms; outputs bit-identical; RTX PRO 6000) (2026-11-28)
+
+Issue #66 on the MultiClaude board (follow-up of #8 / §118), branch `issue-66`. The RTX PRO 6000 Blackwell Max-Q of §116 (188 SMs,
+300 W cap), GPU 0 reserved for this session. Raw output in [`bench/results/s142/`](../bench/results/s142), commands in
+`bench/s142_moe_gemm.sh`.
+
+### 142.1 Where the grouped gemm_cm2 loses
+
+`BenchTests.MoePrefill` (mxfp4, 2,048 tokens, 4 of 32 experts, skewed routing; min GPU time per launch): the dual gate / up launch
+1505 µs, the down launch 749 µs. Diagnostics (`SHARPLIGHT_GEMM_MACROS=GEMM_EXP=n`): no weight loads after the first step 963 µs,
+no activation loads 1213 µs, the E8M0 scale byte replaced by a constant 1379 µs. The 128-row tile (4 warps of 64 x 64) is at the
+register limit and spills (`SHARPLIGHT_VK_PIPELINE_STATS=1`: 255 registers, 160 bytes of local memory), two workgroups per SM.
+
+### 142.2 Changes
+
+- **Expert-sorted rows from one base address** (matmul.slang, gemm_cm2 with `MOE` and `X_SORTED`): the sorted f16 rows of a routing
+  tile are consecutive, so one base address and constant offsets serve every activation item, as for dense rows; the per-item 64-bit
+  addresses (16 registers) are gone. Dual gate / up 1505 → 1430 µs (spill 160 → 96 bytes), down unchanged (743-749 µs). Diagnostic
+  `SHARPLIGHT_GEMM_MACROS=X_ITEM_ADDR=1` restores the per-item addresses.
+- **The dual gate / up gemm_cm2 stores the down projection's input** (`MOE_Y16`, the Vulkan form of `gemm_moe_native.cu`'s `NM_Y16`):
+  the epilogue's value goes to the expert-sorted f16 rows at the row's sorted position instead of an f32 row per item, so the down
+  projection's `moe_gather_x16` is skipped. With row-ranged rows (`MOE_Y16_RS`, the default) a value of 2^15 or more is stored as an
+  f16 infinity with its f32 value in the spill rows and the row's scale word set to 1; `moe_range_fixup` (shared with CUDA) then
+  stores such rows scaled and clears every other word, as the ranged gather would. `MoeSortedStore.Producer` now covers the gemm_cm2
+  batches too (on CUDA: batches below the hand-written GEMM's range). `SHARPLIGHT_MOE_SORTED_STORE_CM2=0` keeps the f32 store and the gather.
+
+Per kernel class, one 2,048-row prefill (`profile.txt`, ms; `old` = both off, `addr` = the addressing only):
+
+| | old | addr | new |
+|---|---:|---:|---:|
+| expert gate / up | 40.82 | 39.37 | 39.05 |
+| expert down | 20.77 | 21.22 | 21.00 |
+| moe gather (+ fix-up) | 3.48 | 3.20 | 0.78 + 0.10 |
+| dense matmuls | 16.24 | 16.27 | 15.47 |
+| GPU time | 91.72 | 90.28 | 85.94 |
+
+### 142.3 Prefill
+
+`--bench N` (one N-row chunk), best of each run, three interleaved repetitions (`prefill.txt`), tok/s:
+
+| tokens | old | addr | new | change |
+|---|---:|---:|---:|---:|
+| 512 | 16,800-18,299 | 17,064-18,390 | 17,373-17,427 | noise |
+| 2,048 | 22,363-23,028 | 22,601-23,135 | 23,336-23,660 | +3 % |
+| 8,192 | 20,482-20,655 | 21,109-21,272 | 21,692-21,847 | +6 % |
+
+CUDA, same build and card (`cuda_prefill.txt`, one run each): 31,974 / 29,619 tok/s at 2,048 / 8,192 (§118: 28,356 / 29,460), so Vulkan is
+at 0.74x of CUDA at both sizes (0.72x / 0.70x before). On CUDA the sorted store now also serves the gemm_cm2 batches below the hand-written
+GEMM's range; logits there are bit-identical too (803- and 69-token prompts, `old` against `new`).
+
+**Outputs.** The values are unchanged: the store rounds each value as the gather did, and the addressing changes no arithmetic. The
+last-token logits of the 803-token README prompt and the 6 greedy tokens after it (`--trace`, `SHARPLIGHT_TRACE_LOGITS`) are
+bit-identical between `old` and `new`.
+
+### 142.4 Measured and not kept
+
+All on the dual gate / up launch of 142.1 (1430 µs with 142.2):
+
+- **Scales through shared memory** (patch: `bench/results/s142/not_kept_scale_staging_gpfx.patch`, also `GPF_X`): 16 threads load each step's E8M0 scales as 16-byte rows (16 rows of one block) into a
+  double-buffered shared tile one step ahead, and the stage decode reads them there instead of one byte load per 32 weights. 1580-1726 µs
+  in the two forms tried (scale registers held per set, or stored at the next fetch): the extra registers spill more than the byte
+  loads cost. With the activations prefetched one step instead of two (below), 1482 µs.
+- **Activations one step ahead, weights two** (`GPF_X 1`): no spill (254 registers), but 1540 µs; the activations need the two steps.
+- GPF 3 / 4 (1690 / 1738 µs), 32-value K blocks (2017 µs), `GNBUF=2` (1684 µs), the 8-warp 128 x 128 layout `SHARPLIGHT_GEMM2_CFG=2,4,4,2`
+  (186 registers, no spill, one workgroup per SM: 1438 µs, the same) and 4,2,2,4 (1512 µs).
+
+The kernel is latency-bound at 8 warps per SM: without weight loads it reaches ~283 TFLOPS, with them ~190. Larger or deeper tiles
+need more than Vulkan's 48 KiB of shared memory per workgroup or more registers; CUDA's `gemm_moe_native` (4-stage `cp.async` ring
+of raw codes, 98 KB) stays 1.3x faster.
+
+### 142.5 Tests
+
+`MoeTests.SortedStoreScalesLargeRows` (new; two gpt-oss-style blocks with fused gate / up halves on one routing, every seventh token
+300x larger, 300 / 600 tokens, the Vulkan form of `CudaCodeTests.NativeMoeSortedStoreScalesLargeRows`) runs the sorted store and the
+fix-up; with `SHARPLIGHT_F16_RANGE=0` it fails (infinities), with `SHARPLIGHT_MOE_SORTED_STORE_CM2=0` it passes the same tolerance.
+
+```bash
+MODEL=~/models/hfsnap/gpt-oss-20b bench/s142_moe_gemm.sh prefill|profile|kernel
+SHARPLIGHT_VK_PIPELINE_STATS=1 ...   # registers and local memory (spill) of the gemm_cm2 tiles
+```

@@ -870,52 +870,84 @@ public sealed partial class GraphLowerer
             }
             if (!skipGrouped || !dualCm2)
             {
-                _writeGroup = split ? new object() : null;
-                Emit(groupedLabel, groupedNodes,
-                    [.. coopTiles.Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b),
-                        Grouped(split && t > 32 ? Rows(t, "MOE_MIN_ROWS", t / 2 + 1) : Gemm2Macros(groupedMacros, t)),
-                        b => TileGrid(cm2TileMajor, Grid.Div(gridN, Columns(t)), tiles(b))))],
-                    groupedArgs, groupedReads, [groupedOut]);
-                if (split)
-                {
-                    Emit(groupedLabel + " half tiles", groupedNodes,
-                        [.. coopTiles.Where(t => t > 32).Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b),
-                            Grouped(Rows(t / 2, "MOE_MAX_ROWS", t / 2)),
-                            b => TileGrid(cm2TileMajor, Grid.Div(gridN, Columns(t / 2)), tiles(b))))],
-                        groupedArgs, groupedReads, [groupedOut]);
-                }
-
-                _writeGroup = null;
                 // The hand-written grouped MXFP4 GEMM with the same epilogue (its CUDA form), when there is one.
                 string? nativeEpilogue = isDual ? d.Cuda : biased ? bb.Cuda : "";
-                if (nativeMoe && nativeEpilogue is not null)
+                bool nativeForm = nativeMoe && nativeEpilogue is not null;
+                // The grouped gemm_cm2 launches' batches.
+                Func<Bindings, bool> cm2Serves = b => items(b) > mv && coopTiles.Contains(tile(b)) && !isWide(b) && !isNative(b);
+                // The dual product's sorted f16 store for the down projection (switched on by it, see MoeSortedStore), on gemm_cm2 and
+                // on the hand-written grouped GEMM.
+                MoeSortedStore? store = null;
+                if (isDual && DiagnosticSwitches.MoeSortedStore && DiagnosticSwitches.MoeSortedHalfActivations && d.Y.IsDense
+                    && dualN % 2 == 0 && d.Nodes.Length > 0 && d.Nodes[^1].Output is { } storedOutput && _refs.TryGetValue(storedOutput, out var spill)
+                    && spill.Buffer == d.Y.Buffer && spill.ByteOffset == d.Y.ByteOffset)
+                {
+                    bool rangedRows = DiagnosticSwitches.F16RangeGuard;
+                    long sortedBytes = maxItems * dualN * 2;
+                    _moeSortedRows ??= NewBuffer(BufferKind.Activations, "moe-y16", 0);
+                    _moeSortedRows.Bytes = Math.Max(_moeSortedRows.Bytes, sortedBytes + (rangedRows ? maxItems * 4 : 0));
+                    bool cm2Store = DiagnosticSwitches.MoeSortedStoreCm2;
+                    store = new MoeSortedStore
+                    {
+                        Output = storedOutput,
+                        Spill = d.Y,
+                        Rows = new TensorRef(_moeSortedRows, 0, DataType.F16, [maxItems, dualN], [dualN, 1], null),
+                        RangeScales = rangedRows ? sortedBytes : null,
+                        RouteSerial = _moeRouteSerial,
+                        Width = dualN,
+                        MaxItems = maxItems,
+                        Producer = b => (nativeForm && isNative(b)) || (cm2Store && cm2Serves(b)),
+                    };
+                }
+
+                // One set of launches per store: f32 rows per item, or (when the down projection reads them) the sorted f16 rows.
+                var cm2Store2 = store;
+                foreach (bool sorted in store is null || !DiagnosticSwitches.MoeSortedStoreCm2 ? [false] : new[] { false, true })
+                {
+                    Func<Bindings, bool> form = sorted ? cm2Store2!.Serves : cm2Store2 is null ? _ => true : b => !cm2Store2.Serves(b);
+                    Dictionary<string, string> Sorted(Dictionary<string, string> macros)
+                    {
+                        if (!sorted)
+                        {
+                            return macros;
+                        }
+
+                        var r = new Dictionary<string, string>(macros) { ["MOE_Y16"] = "1" };
+                        if (cm2Store2!.RangeScales is { } words)
+                        {
+                            r["MOE_Y16_RS"] = words.ToString(CultureInfo.InvariantCulture) + "ull";
+                        }
+
+                        return r;
+                    }
+
+                    KernelArg[] args = sorted
+                        ? [Pointer(gemmX), Pointer(w), Pointer(d.W2), scratchArg, Pointer(d.Y), .. d.Tables.Select(Pointer), Pointer(cm2Store2!.Rows), TokenArg(ids)]
+                        : groupedArgs;
+                    TensorRef[] outs = sorted ? [d.Y, cm2Store2!.Rows] : [groupedOut];
+                    string suffix = sorted ? " sorted f16" : "";
+                    _writeGroup = split ? new object() : null;
+                    Emit(groupedLabel + suffix, groupedNodes,
+                        [.. coopTiles.Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b) && form(b),
+                            Grouped(Sorted(split && t > 32 ? Rows(t, "MOE_MIN_ROWS", t / 2 + 1) : Gemm2Macros(groupedMacros, t))),
+                            b => TileGrid(cm2TileMajor, Grid.Div(gridN, Columns(t)), tiles(b))))],
+                        args, groupedReads, outs);
+                    if (split)
+                    {
+                        Emit(groupedLabel + " half tiles" + suffix, groupedNodes,
+                            [.. coopTiles.Where(t => t > 32).Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b) && form(b),
+                                Grouped(Sorted(Rows(t / 2, "MOE_MAX_ROWS", t / 2))),
+                                b => TileGrid(cm2TileMajor, Grid.Div(gridN, Columns(t / 2)), tiles(b))))],
+                            args, groupedReads, outs);
+                    }
+
+                    _writeGroup = null;
+                }
+
+                if (nativeForm)
                 {
                     nativeOn = true;
                     long nativeN = isDual ? dualN : N;
-                    // The dual product's sorted f16 store for the down projection (switched on by it, see MoeSortedStore).
-                    MoeSortedStore? store = null;
-                    if (isDual && DiagnosticSwitches.MoeSortedStore && DiagnosticSwitches.MoeSortedHalfActivations && d.Y.IsDense
-                        && dualN % 2 == 0 && d.Nodes.Length > 0 && d.Nodes[^1].Output is { } storedOutput && _refs.TryGetValue(storedOutput, out var spill)
-                        && spill.Buffer == d.Y.Buffer && spill.ByteOffset == d.Y.ByteOffset)
-                    {
-                        bool rangedRows = DiagnosticSwitches.F16RangeGuard;
-                        long sortedBytes = maxItems * dualN * 2;
-                        _moeSortedRows ??= NewBuffer(BufferKind.Activations, "moe-y16", 0);
-                        _moeSortedRows.Bytes = Math.Max(_moeSortedRows.Bytes, sortedBytes + (rangedRows ? maxItems * 4 : 0));
-                        var nativeServes = isNative;
-                        store = new MoeSortedStore
-                        {
-                            Output = storedOutput,
-                            Spill = d.Y,
-                            Rows = new TensorRef(_moeSortedRows, 0, DataType.F16, [maxItems, dualN], [dualN, 1], null),
-                            RangeScales = rangedRows ? sortedBytes : null,
-                            RouteSerial = _moeRouteSerial,
-                            Width = dualN,
-                            MaxItems = maxItems,
-                            Native = nativeServes,
-                        };
-                    }
-
                     foreach (int nativeTile in NativeMoeTiles)
                     {
                         var (bn, stages, minBlocks, table) = NativeMoeConfig(nativeN, isDual, nativeTile);
@@ -987,19 +1019,20 @@ public sealed partial class GraphLowerer
                         }
                     }
 
-                    if (store is not null)
-                    {
-                        if (store.RangeScales is { } words)
-                        {
-                            Emit($"moe-range-fixup {store.Output.Name}", groupedNodes,
-                                [new KernelVariant(store.Serves, Lib("moe.slang", "moe_range_fixup",
-                                    Macros(("K", dualN), ("S", S), ("Y_RS", words + "ull"))), b => new Grid(Grid.Div(items(b), 256)))],
-                                [Pointer(store.Rows), Pointer(d.Y), TokenArg(ids)],
-                                [store.Rows, d.Y], [store.Rows]);
-                        }
+                }
 
-                        _moeSortedStore = store;
+                if (store is not null)
+                {
+                    if (store.RangeScales is { } words)
+                    {
+                        Emit($"moe-range-fixup {store.Output.Name}", groupedNodes,
+                            [new KernelVariant(store.Serves, Lib("moe.slang", "moe_range_fixup",
+                                Macros(("K", dualN), ("S", S), ("Y_RS", words + "ull"))), b => new Grid(Grid.Div(items(b), 256)))],
+                            [Pointer(store.Rows), Pointer(d.Y), TokenArg(ids)],
+                            [store.Rows, d.Y], [store.Rows]);
                     }
+
+                    _moeSortedStore = store;
                 }
             }
             if (skinnyMoe)
