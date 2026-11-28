@@ -48,14 +48,14 @@ public sealed class ThreeDPageTests
         => page.Panel.Parameters.Single(parameter => parameter.Key == key).Deserialize(value);
 
     [Fact]
-    public void Kind_HasAPage_ButIsNotRunnableUntilTheEngineHasAModel()
+    public void Kind_HasAPage_AndIsRunnable()
     {
-        Assert.False(ModelKindCatalog.For(ModelKinds.ThreeDGeneration).Runnable);
+        Assert.True(ModelKindCatalog.For(ModelKinds.ThreeDGeneration).Runnable);
         using var services = new TestServices();
         var main = new MainWindowViewModel(services.Services);
         Assert.True(main.OpenKind(ModelKinds.ThreeDGeneration, null));
         Assert.Same(main.ThreeD, main.Navigation.ForKind(ModelKinds.ThreeDGeneration)!.Page);
-        Assert.True(main.ThreeD.IsKindPlanned);
+        Assert.False(main.ThreeD.IsKindPlanned);
     }
 
     [Fact]

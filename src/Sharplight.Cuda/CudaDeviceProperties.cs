@@ -175,6 +175,13 @@ internal sealed class CudaDeviceProperties
             features.UnionWith([DeviceFeatures.MatrixFp8, DeviceFeatures.Float8, DeviceFeatures.NativeGemmFp8]);
         }
 
+        if (computeCapability == 89)
+        {
+            // Ada: f16 MMAs with f32 accumulation at half rate on GeForce cards, int8 at four times that, so K-quant prompt GEMMs run on
+            // the int8 MMA GEMM (gemm_mmq_native.cu; RTX 4090, benchmarks.md section 147).
+            features.Add(DeviceFeatures.NativeGemmInt8);
+        }
+
         if (computeCapability >= 90)
         {
             // Tensor copies (cp.async.bulk.tensor with mbarriers): the warp-specialized FP8 GEMM (gemm_fp8_tma.cu).

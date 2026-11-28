@@ -23,6 +23,13 @@ internal static class ExpertPrediction
     /// <summary>Nodes of a copied router at most (norm, product, bias, score function, selection bias, group limits, top-k).</summary>
     private const int MaxRouterNodes = 48;
 
+    /// <summary>
+    /// How many routed layers ahead each disk layer predicts: <c>SHARPLIGHT_EXPERT_PREDICT_AHEAD</c>, 1 (default, the next layer) or 2 (also
+    /// the layer after it, from the same hidden state: its reads get two layers of compute to finish, for a slow drive; docs/benchmarks.md
+    /// section 151).
+    /// </summary>
+    public static int Ahead => int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_AHEAD"), out int a) ? Math.Clamp(a, 1, 2) : 1;
+
     /// <summary>Whether the graphs get prediction nodes.</summary>
     public static bool IsEnabled => Environment.GetEnvironmentVariable(Variable) is not ("0" or "off" or "false");
 
@@ -32,27 +39,32 @@ internal static class ExpertPrediction
     /// without it a row admits a fixed count, <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> or by default 5/8 of k (5 of 8; the replay of
     /// docs/benchmarks.md section 145: the best 5 of 8 are right ~90 % of the time, all 8 save a few more waits for ~20 % more bytes read).
     /// </summary>
-    public static ExpertAdmission Admission
-    {
-        get
-        {
-            bool ranksSet = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_RANKS"), out int r) && r > 0;
-            if (float.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_MASS"), System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out float mass) && mass > 0)
-            {
-                return new ExpertAdmission(ranksSet ? r : int.MaxValue, Math.Min(mass, 1f));
-            }
+    public static ExpertAdmission Admission => AdmissionAt(1);
 
-            return new ExpertAdmission(ranksSet ? r : -1, 0);
+    /// <summary>
+    /// The admission of predictions <paramref name="ahead"/> routed layers ahead: <see cref="Admission"/> for the next layer; two layers
+    /// ahead <c>SHARPLIGHT_EXPERT_PREDICT_RANKS2</c> when set, else the same as the next layer's.
+    /// </summary>
+    public static ExpertAdmission AdmissionAt(int ahead)
+    {
+        bool ranksSet = (ahead >= 2 && int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_RANKS2"), out int r) && r > 0)
+            || (int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_RANKS"), out r) && r > 0);
+        if (float.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_MASS"), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float mass) && mass > 0)
+        {
+            return new ExpertAdmission(ranksSet ? r : int.MaxValue, Math.Min(mass, 1f));
         }
+
+        return new ExpertAdmission(ranksSet ? r : -1, 0);
     }
 
     /// <summary>Whether a prediction reads ahead (else it is only traced).</summary>
     public static bool ReadsAhead => Environment.GetEnvironmentVariable(Variable) is not "trace";
 
     /// <summary>
-    /// The graph with prediction nodes for every pair of consecutive routed layers whose experts <paramref name="plan"/> leaves on disk, or
-    /// null when there is no such pair (or the prediction is off).
+    /// The graph with prediction nodes for every pair of consecutive routed layers whose experts <paramref name="plan"/> leaves on disk (with
+    /// <see cref="Ahead"/> 2 also for every such layer and the routed layer after the next), or null when there is no such pair (or the
+    /// prediction is off).
     /// </summary>
     public static ComputeGraph? Rewrite(ComputeGraph graph, PlacementPlan plan)
     {
@@ -82,45 +94,53 @@ internal static class ExpertPrediction
 
         var rewriter = new GraphRewriter(graph);
         int predicted = 0;
+        int ahead = Ahead;
         for (int i = 0; i + 1 < layers.Count; i++)
         {
             var (group, products) = layers[i];
-            var (nextGroup, nextProducts) = layers[i + 1];
-            if (!plan.DiskExpertGroups.Contains(group + PlacementPlanner.ExpertGroupSuffix)
-                || !plan.DiskExpertGroups.Contains(nextGroup + PlacementPlanner.ExpertGroupSuffix)
-                || NormInput(products[0].Inputs[0]) is not { } hidden
-                || !TryRouter(nextProducts[0], out var chain, out var norm, out var topK)
-                || hidden.Shape[-1] != norm.Inputs[0].Shape[-1])
+            if (!plan.DiskExpertGroups.Contains(group + PlacementPlanner.ExpertGroupSuffix) || NormInput(products[0].Inputs[0]) is not { } hidden)
             {
                 continue;
             }
 
+            // Nearest first: the store submits predictions in the order they come, so the next layer's reads go before the one after.
             var anchor = graph.Nodes[products[0].Id - 1];
-            var copies = new Dictionary<Value, Value>();
-            Value Map(Value v) => copies.TryGetValue(v, out var c) ? c : v;
-            try
+            for (int distance = 1; distance <= ahead && i + distance < layers.Count; distance++)
             {
-                foreach (var n in chain.OrderBy(n => n.Id))
+                var (nextGroup, nextProducts) = layers[i + distance];
+                if (!plan.DiskExpertGroups.Contains(nextGroup + PlacementPlanner.ExpertGroupSuffix)
+                    || !TryRouter(nextProducts[0], out var chain, out var norm, out var topK)
+                    || hidden.Shape[-1] != norm.Inputs[0].Shape[-1])
                 {
-                    var inputs = n.Inputs.Select((v, k) => n == norm && k == 0 ? hidden : Map(v)).ToList();
-                    var outputs = rewriter.InsertAfter(anchor, n.Op, n.Attributes, inputs, group);
-                    for (int k = 0; k < outputs.Length; k++)
-                    {
-                        copies[n.Outputs[k]] = outputs[k];
-                    }
+                    continue;
                 }
 
-                string weights = string.Join(',', nextProducts.Select(p => p.Inputs[1].Weight!.Name).Distinct());
-                rewriter.InsertAfter(anchor, StandardOps.ExpertPrefetch,
-                    Attributes.From(("weights", weights), ("group", nextGroup + PlacementPlanner.ExpertGroupSuffix)),
-                    [copies[topK.Outputs[1]], copies[topK.Outputs[0]]], group);
-                predicted++;
-            }
-            catch (ArgumentException)
-            {
-                // A router whose copy does not infer on this hidden state (the widths are checked above, so this is not expected): no
-                // prediction for this layer.
-                continue;
+                var copies = new Dictionary<Value, Value>();
+                Value Map(Value v) => copies.TryGetValue(v, out var c) ? c : v;
+                try
+                {
+                    foreach (var n in chain.OrderBy(n => n.Id))
+                    {
+                        var inputs = n.Inputs.Select((v, k) => n == norm && k == 0 ? hidden : Map(v)).ToList();
+                        var outputs = rewriter.InsertAfter(anchor, n.Op, n.Attributes, inputs, group);
+                        for (int k = 0; k < outputs.Length; k++)
+                        {
+                            copies[n.Outputs[k]] = outputs[k];
+                        }
+                    }
+
+                    string weights = string.Join(',', nextProducts.Select(p => p.Inputs[1].Weight!.Name).Distinct());
+                    rewriter.InsertAfter(anchor, StandardOps.ExpertPrefetch,
+                        Attributes.From(("weights", weights), ("group", nextGroup + PlacementPlanner.ExpertGroupSuffix), ("ahead", (long)distance)),
+                        [copies[topK.Outputs[1]], copies[topK.Outputs[0]]], group);
+                    predicted++;
+                }
+                catch (ArgumentException)
+                {
+                    // A router whose copy does not infer on this hidden state (the widths are checked above, so this is not expected): no
+                    // prediction for this pair.
+                    continue;
+                }
             }
         }
 

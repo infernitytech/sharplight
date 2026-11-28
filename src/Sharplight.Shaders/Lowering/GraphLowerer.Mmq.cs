@@ -13,10 +13,17 @@ public sealed partial class GraphLowerer
     /// <see cref="MmqLargeOnlyFormats"/> use it by default only for matmuls with <paramref name="n"/> and
     /// <paramref name="k"/> of at least <see cref="MmqLargeDimension"/> (smaller grids lose to the f16 GEMM's split-K).
     /// </summary>
+    /// <remarks>
+    /// Where the hand-written int8 MMA GEMM serves the format (<see cref="UseNativeMmq"/>, GeForce Ada) and <c>SHARPLIGHT_MMQ</c> is unset,
+    /// the format takes the int8 GEMMs at every size.
+    /// </remarks>
     private bool UseMmq(DataType type, long n, long k)
         => _opt.Has(DeviceFeatures.MatrixInt8) && _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32
-           && k % 32 == 0 && MmqFormats.Contains(type) && (type == ShaderTypes.Q8_0R || type == DataType.IQ4_NL || k % 256 == 0)
-           && (!MmqLargeOnlyFormats.Contains(type) || (n >= MmqLargeDimension && k >= MmqLargeDimension));
+           && k % 32 == 0 && (MmqFormats.Contains(type) || NativeMmqByDefault(type, k)) && (type == ShaderTypes.Q8_0R || type == DataType.IQ4_NL || k % 256 == 0)
+           && (!MmqLargeOnlyFormats.Contains(type) || NativeMmqByDefault(type, k) || (n >= MmqLargeDimension && k >= MmqLargeDimension));
+
+    /// <summary>True when the format takes the int8 GEMMs because the hand-written int8 MMA GEMM serves it (no <c>SHARPLIGHT_MMQ</c> list).</summary>
+    private bool NativeMmqByDefault(DataType type, long k) => DiagnosticSwitches.MmqFormats is null && UseNativeMmq(type, k);
 
     /// <summary>
     /// Formats of <see cref="MmqFormats"/> that take the int8 GEMM only for large matmuls (see <see cref="UseMmq"/>): Q8_0 by
@@ -52,6 +59,14 @@ public sealed partial class GraphLowerer
     private static long MmqMinRows => DiagnosticSwitches.MmqMinRows ?? 33;
 
     /// <summary>
+    /// Activation rows from which the int8 GEMMs serve a matmul with weights of <paramref name="type"/>: <see cref="MmqMinRows"/>, or
+    /// <see cref="NativeMmqMinRows"/> for formats that take them only because the hand-written int8 MMA GEMM serves them
+    /// (<see cref="NativeMmqByDefault"/>; smaller batches keep the K-quant decode GEMM, which is faster there).
+    /// </summary>
+    private long MmqMinRowsFor(DataType type, long k)
+        => DiagnosticSwitches.MmqMinRows is null && !MmqFormats.Contains(type) && NativeMmqByDefault(type, k) ? NativeMmqMinRows : MmqMinRows;
+
+    /// <summary>
     /// Activation rows from which the fp8 GEMM serves a matmul: from 17 rows (above the skinny GEMM) its E4M3 operands read the
     /// weights at about the 1-row matvec's speed, ahead of gemm_cm2 on f16-decoded weights (Blackwell, FP8 [5120→17408] at
     /// 64 rows: 80 vs 116 µs). Weights [<paramref name="n"/>, <paramref name="k"/>] that the hand-written FP8 GEMM's decode form takes
@@ -63,7 +78,7 @@ public sealed partial class GraphLowerer
         => DiagnosticSwitches.Fp8GemmMinRows ?? (NativeFp8DecodeColumns != NativeFp8Tile && UseNativeFp8Gemm(type, n, k) ? NativeFp8DecodeMinRows : 17);
 
     /// <summary>First row count served by the 8-bit GEMM of <paramref name="p"/> with activations encoded as <paramref name="code"/>.</summary>
-    private long QuantizedGemmMinRows(MatMulPlan p, ActivationCode code) => code == ActivationCode.Fp8 ? Fp8GemmMinRows(p.W.Type, p.N, p.K) : MmqMinRows;
+    private long QuantizedGemmMinRows(MatMulPlan p, ActivationCode code) => code == ActivationCode.Fp8 ? Fp8GemmMinRows(p.W.Type, p.N, p.K) : MmqMinRowsFor(p.W.Type, p.K);
 
     /// <summary>
     /// K values staged per step of the int8 GEMM: the largest of 128, 64 and 32 dividing K (longer steps amortize the
@@ -150,8 +165,25 @@ public sealed partial class GraphLowerer
     /// Emits the activation quantization and the int8 GEMM launches (plus split-K reduction) of a planned matmul for
     /// batches of at least <see cref="MmqMinRows"/> rows. The caller keeps its f16 GEMM launches off that range.
     /// </summary>
+    /// <remarks>
+    /// From <see cref="NativeMmqMinRows"/> rows the hand-written int8 MMA GEMM (<c>gemm_mmq_native.cu</c>) serves the matmul where
+    /// <see cref="UseNativeMmq"/> holds.
+    /// </remarks>
     private void EmitMmq(MatMulPlan p) => EmitQuantizedGemm(p, "mmq", ActivationCode.Q8_1, MmqBlockK(p.W.Type, p.K),
-        (tileRows, split) => Lib("mmq.slang", "gemm_mmq", MmqMacros(p.W.Type, p.N, p.K, tileRows, split)));
+        (tileRows, split) => Lib("mmq.slang", "gemm_mmq", MmqMacros(p.W.Type, p.N, p.K, tileRows, split)),
+        nativeEmit: UseNativeMmq(p.W.Type, p.K)
+            ? (quantized, min, max) =>
+            {
+                if (!NativeMmqAligned(p.W, quantized))
+                {
+                    return false;
+                }
+
+                EmitNativeMmq(p, quantized, min, max);
+                return true;
+            }
+            : null,
+        nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRows : null);
 
     /// <summary>
     /// Emits an 8-bit tensor-core GEMM (activations quantized to <paramref name="code"/>, 64- or 128-token tiles of the
@@ -161,11 +193,12 @@ public sealed partial class GraphLowerer
     /// <paramref name="native"/> gives the launch variants of the hand-written provider GEMM for the quantized activations and a
     /// row range from <see cref="NativeGemmMinRows"/> (same arguments), or null. <paramref name="fusedKernel"/>, when given, compiles the
     /// split-K form that reduces in the last workgroup of each tile (splitk.slang, SPLITK_FUSED), which then replaces the partial
-    /// launch and the reduction.
+    /// launch and the reduction. <paramref name="nativeEmit"/>, when given instead of <paramref name="native"/>, emits a hand-written GEMM
+    /// with launch arguments of its own for the quantized activations and the same row range, returning false when it does not apply.
     /// </summary>
     private void EmitQuantizedGemm(MatMulPlan p, string name, ActivationCode code, int blockK, Func<int, int, CompiledKernel> kernel,
         bool tokenTilesFirst = false, Func<TensorRef, long, long, KernelVariant[]?>? native = null, Func<int, int, CompiledKernel>? fusedKernel = null,
-        long? nativeMinRows = null)
+        long? nativeMinRows = null, Func<TensorRef, long, long, bool>? nativeEmit = null)
     {
 
         long n = p.N;
@@ -185,7 +218,7 @@ public sealed partial class GraphLowerer
         var quantized = QuantizedActivations(label, [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, k, minRows, rowsMax, code);
         long nativeMin = Math.Max(minRows, nativeMinRows ?? NativeGemmMinRows);
         var nativeVariants = rowsMax >= nativeMin ? native?.Invoke(quantized, nativeMin, rowsMax) : null;
-        if (nativeVariants is null)
+        if (nativeVariants is null && !(rowsMax >= nativeMin && nativeEmit is not null && nativeEmit(quantized, nativeMin, rowsMax)))
         {
             nativeMin = long.MaxValue;
         }

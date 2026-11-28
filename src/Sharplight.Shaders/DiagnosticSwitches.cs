@@ -282,6 +282,25 @@ internal static class DiagnosticSwitches
     /// <summary>Activation rows from which the int8 GEMM serves a matmul.</summary>
     public static long? MmqMinRows { get; } = Read("SHARPLIGHT_MMQ_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ=0</c>: prompt matmuls keep the generated int8 GEMM (or gemm_cm2) where the hand-written int8 MMA GEMM
+    /// (<c>gemm_mmq_native.cu</c>, <c>DeviceFeatures.NativeGemmInt8</c>) would serve them; <c>=1</c> also turns it on for CUDA devices
+    /// of compute capability 8.0 and later without the feature (measurements).
+    /// </summary>
+    public static string? NativeMmq { get; } = Read("SHARPLIGHT_NATIVE_MMQ");
+
+    /// <summary><c>SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=n</c>: activation rows from which the hand-written int8 MMA GEMM serves a matmul.</summary>
+    public static long? NativeMmqMinRows { get; } = Read("SHARPLIGHT_NATIVE_MMQ_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary><c>SHARPLIGHT_NATIVE_MMQ_BM=64|128</c>: token rows of the hand-written int8 MMA GEMM's tile, or null (chosen per batch).</summary>
+    public static int? NativeMmqTileRows { get; } = Read("SHARPLIGHT_NATIVE_MMQ_BM") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary><c>SHARPLIGHT_NATIVE_MMQ_SPLIT=n</c>: forced K split of the hand-written int8 MMA GEMM, or null (chosen per grid).</summary>
+    public static int? NativeMmqSplit { get; } = Read("SHARPLIGHT_NATIVE_MMQ_SPLIT") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary><c>SHARPLIGHT_NATIVE_MMQ_DUAL=0</c>: gate / up pairs on the int8 MMA GEMM run two launches and the elementwise launch.</summary>
+    public static bool NativeMmqDual { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL");
+
     /// <summary>Activation rows from which the vendor GEMM library serves a matmul, or null for the default.</summary>
     public static long? LibraryGemmMinRows { get; } = Read("SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS") is { } lv ? long.Parse(lv, CultureInfo.InvariantCulture) : null;
 
@@ -509,6 +528,10 @@ internal static class DiagnosticSwitches
     /// (instead of one launch for norm, group and norm, e.g. Gemma's post-attention norm, residual add and pre-feed-forward norm).
     /// </summary>
     public static bool NormHeadAndTail { get; } = IsNotZero("SHARPLIGHT_NORM_HEAD_TAIL");
+
+    /// <summary>Extra macros for the hand-written int8 MMA GEMM (<c>SHARPLIGHT_NATIVE_MMQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
+    public static IReadOnlyDictionary<string, string> NativeMmqExtraMacros { get; } = (Read("SHARPLIGHT_NATIVE_MMQ_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
     /// <summary>Extra macros for the cooperative-matrix K-quant decode GEMM (<c>SHARPLIGHT_COOP_KQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> CoopKQuantExtraMacros { get; } = (Read("SHARPLIGHT_COOP_KQ_MACROS") ?? "")

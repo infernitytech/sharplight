@@ -251,6 +251,11 @@ public sealed partial class GraphLowerer
         var kquantDual = dualFp8 ? null : EmitNativeKQuantDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
             a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output),
             DualEpilogueSource(a, bNode, group, output, "gemm_kq.slang"), fusedBelow);
+        // K-quant / Q8_0 pairs on the hand-written int8 MMA GEMM (prompt batches, above the K-quant decode GEMM's dual form): its dual
+        // form, the group in its store.
+        var mmqDual = dualFp8 ? null : EmitNativeMmqDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
+            a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output),
+            kquantDual is null ? fusedBelow : Math.Max(fusedBelow, NativeKQuantMaxRows));
         var dualCondition = _launchCondition;
         _launchCondition = b => (dualCondition?.Invoke(b) ?? true) && !fp4Dual(rows(b));
         var dualGemm2 = dualFp8 ? null : EmitDualGemm2($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
@@ -258,7 +263,7 @@ public sealed partial class GraphLowerer
             library ? LibraryGemmMinRows : long.MaxValue);
         _launchCondition = b => (outer?.Invoke(b) ?? true) && rows(b) > fusedBelow && !(dualFp8 && dualFp8Serves(rows(b))) && !nativeDual(rows(b))
                                 && !(dualGemm2?.Invoke(rows(b)) ?? false) && !(kquantDual?.Invoke(rows(b)) ?? false)
-                                && !fp4Dual(rows(b));
+                                && !(mmqDual?.Invoke(rows(b)) ?? false) && !fp4Dual(rows(b));
         LowerMatMul(a);
         LowerMatMul(bNode);
         LowerElementwise(group, [output]);
@@ -511,7 +516,7 @@ public sealed partial class GraphLowerer
         bool skinnyHere = skinny && SkinnyMaxRowsFor(plan.N, plan.W) >= skinnyMin;
         // One f16 copy of x for every f16 tensor-core launch of this matmul (skinny GEMM, gemm_cm2), emitted under the outer
         // condition so that the matmuls reading the same rows (Q/K/V, gate/up, ...) share it.
-        var half = SharedHalfActivations(plan, intDot, skinny && !intDot, mmq ? MmqMinRows : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
+        var half = SharedHalfActivations(plan, intDot, skinny && !intDot, mmq ? MmqMinRowsFor(plan.W.Type, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
         if (intDot)
         {
             var outsideIntDot = OutsideIntDotRange(plan.X, plan.RowsPerLead, plan.W.Type, plan.K, plan.N);
@@ -538,7 +543,8 @@ public sealed partial class GraphLowerer
             var beforeMmq = _launchCondition;
             _launchCondition = outer;
             EmitMmq(plan);
-            _launchCondition = b => (beforeMmq?.Invoke(b) ?? true) && plan.RowCount(b) < MmqMinRows;
+            long mmqMin = MmqMinRowsFor(plan.W.Type, plan.K);
+            _launchCondition = b => (beforeMmq?.Invoke(b) ?? true) && plan.RowCount(b) < mmqMin;
         }
         else if (fp8Gemm)
         {

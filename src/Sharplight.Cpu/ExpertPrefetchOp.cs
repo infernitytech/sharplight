@@ -24,10 +24,11 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
     /// <summary>The scores handed to the store, in <c>_experts</c>' order.</summary>
     private readonly float[] _predictedWeights;
     private float[] _row = [];
-    private ExpertAdmission? _admission;
+    private readonly ExpertAdmission _admission;
 
-    public ExpertPrefetchOp(TRef ids, TRef? scores, ExpertStore store, DiskExpertTensor[] tensors, string group, bool readAhead)
+    public ExpertPrefetchOp(TRef ids, TRef? scores, ExpertStore store, DiskExpertTensor[] tensors, string group, bool readAhead, ExpertAdmission admission)
     {
+        _admission = readAhead ? admission : ExpertAdmission.All;
         _ids = ids;
         _scores = scores;
         _store = store;
@@ -53,7 +54,7 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
         }
 
         // Traced predictions keep every rank (for the replay); read-ahead admits the best ones.
-        var admission = _admission ??= _readAhead ? ExpertPrediction.Admission : ExpertAdmission.All;
+        var admission = _admission;
         int limit = _store.ChunkExperts(_tensors[0]);
         int* ids = (int*)_ids.P;
         float* scores = _scores is null ? null : (float*)_scores.P;
