@@ -321,11 +321,11 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   - strided concatenation slices from Resize (batch-strided) and plain fused elementwise kernels (any outer strides, §120)
     only: convs / GEMMs would need an output batch stride;
   - convnext b8 1.5x strict (low-K GEMMs, split-K reductions); raft 1.25x strict / 1.04x fast (SIMT bmm for the
-    correlation volume, about 290 small concats); Faster / Mask R-CNN on the CPU backend 2.1-2.3x of ORT CPU;
+    correlation volume, about 290 small concats);
   - `fes` for head sizes above 64; a compute-unit query (VK_NV_shader_sm_builtins / VK_AMD_shader_core_properties)
     instead of the per-device-type `ConcurrentWorkgroups`;
-  - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; encoder GEMMs stream each layer's weights
-    from DRAM (vit b1 1.1x, resnet50 b8 1.05x).
+  - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; CPU vit b8 1.03x of ORT CPU after the
+    L2-blocked GEMM on prepacked weights (§151; Faster / Mask R-CNN on the CPU now 0.86 / 0.98x, vit b1 1.00x, resnet50 b8 0.95x).
 - **Sharplight Studio**: desktop app (Avalonia) for model search, download, conversion, chat and serving.
   Sizing round 2 (studio.md "Load options"): the load panel shows the engine's own footprint for one slot (window-sized session caches,
   KV type) with a GPU / CPU (expert) offload / does-not-fit verdict, the longest context that fits on the GPU and with offload, and what
