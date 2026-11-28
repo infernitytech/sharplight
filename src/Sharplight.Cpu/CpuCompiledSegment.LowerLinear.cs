@@ -120,6 +120,28 @@ internal sealed unsafe partial class CpuCompiledSegment
         _refs[n.Output] = y;
     }
 
+    /// <summary>
+    /// A next-layer expert prediction (<c>ExpertPrefetch</c>): a step that hands the predicted experts to the expert store, or nothing when
+    /// the predicted layer's weights are not on disk.
+    /// </summary>
+    private void LowerExpertPrefetch(Node n)
+    {
+        if (_options.DiskExperts is not { } store)
+        {
+            return;
+        }
+
+        var tensors = n.Attributes.Get("weights", "").Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(store.FindByName).OfType<Runtime.Experts.DiskExpertTensor>().ToArray();
+        if (tensors.Length == 0)
+        {
+            return;
+        }
+
+        var ids = Dense(Ref(n.Inputs[0]));
+        AddStep(new ExpertPrefetchOp(ids, store, tensors, n.Attributes.Get("group", ""), Runtime.Experts.ExpertPrediction.ReadsAhead), ids);
+    }
+
     /// <summary>The disk-backed form of an expert weight (<see cref="CompileOptions.DiskExperts"/>), or null when it is resident.</summary>
     private Runtime.Experts.DiskExpertTensor? DiskExperts(Value weight)
         => weight.Weight is { } w && _options.DiskExperts is { } store ? store.Find(w) : null;

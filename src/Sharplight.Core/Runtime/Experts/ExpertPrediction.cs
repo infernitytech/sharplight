@@ -1,0 +1,220 @@
+using Sharplight.Graph;
+using Sharplight.Graph.Optimization;
+
+namespace Sharplight.Runtime.Experts;
+
+/// <summary>
+/// Next-layer expert prediction for routed experts on disk: in every layer whose experts are on disk and whose next routed layer's experts
+/// are too, the next layer's router (its norm, router product, biases and top-k, copied) is applied to this layer's hidden state, the input
+/// of the norm before this layer's experts, and an <see cref="StandardOps.ExpertPrefetch"/> node hands the predicted experts to the store.
+/// The nodes run on the CPU right before the layer's expert products; the store submits the predicted reads behind the layer's own (at its
+/// next <see cref="ExpertStore.Acquire"/>), so they overlap the layer's expert products and the next layer's attention without delaying
+/// the reads the layer waits for. A prediction only decides what is read ahead: results do not change.
+/// </summary>
+/// <remarks>
+/// <c>SHARPLIGHT_EXPERT_PREDICT</c>: <c>0</c> / <c>off</c> adds no nodes, <c>trace</c> adds them but only writes the predictions to the
+/// access trace (<c>SHARPLIGHT_EXPERT_TRACE</c>, lines <c>P</c>), anything else (and unset) reads ahead.
+/// </remarks>
+internal static class ExpertPrediction
+{
+    /// <summary>The environment variable that switches the prediction.</summary>
+    public const string Variable = "SHARPLIGHT_EXPERT_PREDICT";
+
+    /// <summary>Nodes of a copied router at most (norm, product, bias, score function, selection bias, group limits, top-k).</summary>
+    private const int MaxRouterNodes = 48;
+
+    /// <summary>Whether the graphs get prediction nodes.</summary>
+    public static bool IsEnabled => Environment.GetEnvironmentVariable(Variable) is not ("0" or "off" or "false");
+
+    /// <summary>
+    /// The predicted experts of a row that are read ahead, of its top-k: the best <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c>, by default 5/8 of k
+    /// (5 of 8). The replay (docs/benchmarks.md section 143) puts the trade there: the best 5 of 8 predicted experts are right ~90 % of the time,
+    /// all 8 save a few more waits for ~20 % more bytes read.
+    /// </summary>
+    public static int Ranks(int k) => int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_RANKS"), out int r) && r > 0
+        ? Math.Min(r, k)
+        : Math.Max(1, (5 * k + 7) / 8);
+
+    /// <summary>Whether a prediction reads ahead (else it is only traced).</summary>
+    public static bool ReadsAhead => Environment.GetEnvironmentVariable(Variable) is not "trace";
+
+    /// <summary>
+    /// The graph with prediction nodes for every pair of consecutive routed layers whose experts <paramref name="plan"/> leaves on disk, or
+    /// null when there is no such pair (or the prediction is off).
+    /// </summary>
+    public static ComputeGraph? Rewrite(ComputeGraph graph, PlacementPlan plan)
+    {
+        if (!IsEnabled || plan.DiskExpertGroups.Count < 2 || graph.Nodes.Any(n => n.Op == StandardOps.ExpertPrefetch))
+        {
+            return null;
+        }
+
+        // The routed expert products of each layer, layers in graph order.
+        var layers = new List<(string Group, List<Node> Products)>();
+        var byGroup = new Dictionary<string, List<Node>>();
+        foreach (var n in graph.Nodes)
+        {
+            if (!PlacementPlanner.IsRoutedExpertProduct(n))
+            {
+                continue;
+            }
+
+            if (!byGroup.TryGetValue(n.Group, out var products))
+            {
+                byGroup[n.Group] = products = [];
+                layers.Add((n.Group, products));
+            }
+
+            products.Add(n);
+        }
+
+        var rewriter = new GraphRewriter(graph);
+        int predicted = 0;
+        for (int i = 0; i + 1 < layers.Count; i++)
+        {
+            var (group, products) = layers[i];
+            var (nextGroup, nextProducts) = layers[i + 1];
+            if (!plan.DiskExpertGroups.Contains(group + PlacementPlanner.ExpertGroupSuffix)
+                || !plan.DiskExpertGroups.Contains(nextGroup + PlacementPlanner.ExpertGroupSuffix)
+                || NormInput(products[0].Inputs[0]) is not { } hidden
+                || !TryRouter(nextProducts[0], out var chain, out var norm, out var topK)
+                || hidden.Shape[-1] != norm.Inputs[0].Shape[-1])
+            {
+                continue;
+            }
+
+            var anchor = graph.Nodes[products[0].Id - 1];
+            var copies = new Dictionary<Value, Value>();
+            Value Map(Value v) => copies.TryGetValue(v, out var c) ? c : v;
+            try
+            {
+                foreach (var n in chain.OrderBy(n => n.Id))
+                {
+                    var inputs = n.Inputs.Select((v, k) => n == norm && k == 0 ? hidden : Map(v)).ToList();
+                    var outputs = rewriter.InsertAfter(anchor, n.Op, n.Attributes, inputs, group);
+                    for (int k = 0; k < outputs.Length; k++)
+                    {
+                        copies[n.Outputs[k]] = outputs[k];
+                    }
+                }
+
+                string weights = string.Join(',', nextProducts.Select(p => p.Inputs[1].Weight!.Name).Distinct());
+                rewriter.InsertAfter(anchor, StandardOps.ExpertPrefetch,
+                    Attributes.From(("weights", weights), ("group", nextGroup + PlacementPlanner.ExpertGroupSuffix)), [copies[topK.Outputs[1]]], group);
+                predicted++;
+            }
+            catch (ArgumentException)
+            {
+                // A router whose copy does not infer on this hidden state (the widths are checked above, so this is not expected): no
+                // prediction for this layer.
+                continue;
+            }
+        }
+
+        return predicted > 0 ? rewriter.Build() : null;
+    }
+
+    /// <summary>The input of the norm that <paramref name="x"/> (an expert product's input) comes from, through views; null when there is none.</summary>
+    private static Value? NormInput(Value x)
+    {
+        for (int depth = 0; depth < 8 && x.Producer is { } p; depth++)
+        {
+            if (IsNorm(p))
+            {
+                return p.Inputs[0];
+            }
+
+            if (p.Op.Category != OpCategory.View || p.Inputs.Length != 1)
+            {
+                return null;
+            }
+
+            x = p.Inputs[0];
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The router of <paramref name="product"/>'s layer: the top-k whose indices are the product's ids (through views), and the nodes from the
+    /// norm that its scores start from (included) to the top-k. False when the ids do not come from such a router, or the router reads
+    /// anything but the norm's input, weights and constants (token ids of hash routing, states).
+    /// </summary>
+    private static bool TryRouter(Node product, out HashSet<Node> chain, out Node norm, out Node topK)
+    {
+        chain = [];
+        norm = null!;
+        topK = null!;
+        var ids = product.Inputs[2];
+        while (ids.Producer is { } p && p.Op.Name != "TopK")
+        {
+            if (p.Op.Category != OpCategory.View || p.Inputs.Length != 1)
+            {
+                return false;
+            }
+
+            ids = p.Inputs[0];
+        }
+
+        if (ids.Producer is not { } top || top.Outputs.Length != 2 || ids != top.Outputs[1])
+        {
+            return false;
+        }
+
+        topK = top;
+        Node? found = null;
+        var pending = new Stack<Node>([top]);
+        chain.Add(top);
+        while (pending.Count > 0)
+        {
+            var n = pending.Pop();
+            var inputs = n == found ? n.Inputs.Skip(1) : n.Inputs;
+            foreach (var v in inputs)
+            {
+                if (v.Kind is ValueKind.Weight or ValueKind.Constant)
+                {
+                    continue;
+                }
+
+                if (v.Producer is not { } p || p.Writes.Length > 0 || p.Op.Category == OpCategory.ControlFlow || p.Inputs.Any(i => i.Kind == ValueKind.State)
+                    || p.Group != product.Group)
+                {
+                    return false;
+                }
+
+                if (chain.Contains(p))
+                {
+                    continue;
+                }
+
+                if (IsNorm(p))
+                {
+                    if (found is not null && found != p)
+                    {
+                        return false;
+                    }
+
+                    found = p;
+                }
+
+                chain.Add(p);
+                if (chain.Count > MaxRouterNodes)
+                {
+                    return false;
+                }
+
+                pending.Push(p);
+            }
+        }
+
+        if (found is null)
+        {
+            return false;
+        }
+
+        norm = found;
+        return true;
+    }
+
+    private static bool IsNorm(Node n) => n.Op.Name is "RmsNorm" or "LayerNorm";
+}

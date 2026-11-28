@@ -53,6 +53,11 @@ public sealed unsafe class ExpertStore : IDisposable
     private long _misses;
     private long _prefetched;
     private long _readAhead;
+    private long _predictions;
+    /// <summary>Predictions waiting for the next <see cref="Acquire"/> to submit their reads behind its own.</summary>
+    private readonly List<(DiskExpertTensor[] Tensors, int[] Experts)> _pendingPredictions = [];
+    private long _predictedReads;
+    private long _predictedUsed;
     private long _evictions;
     private long _bytesRead;
     private long _readWaitTicks;
@@ -129,7 +134,7 @@ public sealed unsafe class ExpertStore : IDisposable
             lock (_lock)
             {
                 return new ExpertCacheStatistics(_hits, _readAhead, _misses, _prefetched, _evictions, _bytesRead, Stopwatch.GetElapsedTime(0, _readWaitTicks),
-                    _pools.Sum(p => p.Bytes), _pools.Sum(p => p.Count));
+                    _pools.Sum(p => p.Bytes), _pools.Sum(p => p.Count), _predictions, _predictedReads, _predictedUsed);
             }
         }
     }
@@ -170,6 +175,9 @@ public sealed unsafe class ExpertStore : IDisposable
             _misses = 0;
             _prefetched = 0;
             _readAhead = 0;
+            _predictions = 0;
+            _predictedReads = 0;
+            _predictedUsed = 0;
             _evictions = 0;
             _bytesRead = 0;
             _readWaitTicks = 0;
@@ -394,7 +402,7 @@ public sealed unsafe class ExpertStore : IDisposable
         }
     }
 
-    private void PrefetchLocked(DiskExpertTensor tensor, ReadOnlySpan<int> experts)
+    private int PrefetchLocked(DiskExpertTensor tensor, ReadOnlySpan<int> experts, bool predicted = false)
     {
         var pool = tensor.Pool!;
         var missing = new List<(int Expert, int Slot)>();
@@ -412,8 +420,17 @@ public sealed unsafe class ExpertStore : IDisposable
             }
 
             _evictions += evicted ? 1 : 0;
-            pool.CountUse(tensor, e);
-            pool[slot] = new ExpertSlotPool.Slot { Tensor = tensor, Expert = e, LastUse = ++_clock };
+            if (predicted)
+            {
+                // Held for the predicted pass instead of counted: a wrong prediction leaves the expert's frequency as it was.
+                tensor.PredictedSlots.Add(slot);
+            }
+            else
+            {
+                pool.CountUse(tensor, e);
+            }
+
+            pool[slot] = new ExpertSlotPool.Slot { Tensor = tensor, Expert = e, LastUse = ++_clock, Predicted = predicted };
             tensor.SlotOf[e] = slot;
             missing.Add((e, slot));
         }
@@ -423,6 +440,56 @@ public sealed unsafe class ExpertStore : IDisposable
             _prefetched += missing.Count;
             SubmitLocked(tensor, missing);
         }
+
+        return missing.Count;
+    }
+
+    /// <summary>The disk-backed weight named <paramref name="name"/>, or null when no such weight is registered.</summary>
+    internal DiskExpertTensor? FindByName(string name)
+    {
+        lock (_lock)
+        {
+            return _tensors.Values.FirstOrDefault(t => t.Name == name);
+        }
+    }
+
+    /// <summary>
+    /// A next-layer prediction (<see cref="ExpertPrediction"/>): the experts of <paramref name="tensors"/> (one layer's weights, placement group
+    /// <paramref name="group"/>) that a later pass is predicted to select. With <paramref name="readAhead"/> the store reads those the cache
+    /// lacks, as far as slots that no pass holds allow, submitted at the next <see cref="Acquire"/> behind that pass's own reads (the pass that
+    /// follows a prediction is the predicting layer's, which must not wait for them). The access trace records the prediction (<c>P</c>) either
+    /// way. A predicted read is not evicted before the predicted layer's next pass of its weight, and counts a use only when that pass uses it.
+    /// </summary>
+    internal void Predict(DiskExpertTensor[] tensors, string group, ReadOnlySpan<int> experts, bool readAhead)
+    {
+        if (tensors.Length == 0 || experts.IsEmpty)
+        {
+            return;
+        }
+
+        lock (_lock)
+        {
+            _predictions++;
+            _trace?.WriteLine($"P\t{group}\t{tensors[0].Name}\t{string.Join(',', experts.ToArray())}");
+            if (readAhead)
+            {
+                _pendingPredictions.Add((tensors, experts.ToArray()));
+            }
+        }
+    }
+
+    /// <summary>Submits the reads of the pending predictions. Holds the lock.</summary>
+    private void SubmitPredictionsLocked()
+    {
+        foreach (var (tensors, experts) in _pendingPredictions)
+        {
+            foreach (var tensor in tensors)
+            {
+                _predictedReads += PrefetchLocked(tensor, experts, predicted: true);
+            }
+        }
+
+        _pendingPredictions.Clear();
     }
 
     /// <summary>
@@ -464,6 +531,11 @@ public sealed unsafe class ExpertStore : IDisposable
                         PrefetchLocked(member, experts);
                     }
                 }
+            }
+
+            if (_pendingPredictions.Count > 0)
+            {
+                SubmitPredictionsLocked();
             }
         }
 
@@ -516,8 +588,14 @@ public sealed unsafe class ExpertStore : IDisposable
                 ref var held = ref pool[slot];
                 if (held.Uses == 0)
                 {
-                    // Read ahead for this pass: the read already counted the use.
+                    // Read ahead for this pass: the read already counted the use (a prediction's read counts it now).
                     _readAhead++;
+                    if (held.Predicted)
+                    {
+                        _predictedUsed++;
+                        held.Predicted = false;
+                        pool.CountUse(tensor, e);
+                    }
                 }
                 else
                 {
@@ -573,6 +651,18 @@ public sealed unsafe class ExpertStore : IDisposable
         {
             waits.Add(SubmitLocked(tensor, missing));
         }
+
+        // The predicted experts this pass did not select may be evicted again.
+        foreach (int predicted in tensor.PredictedSlots)
+        {
+            ref var held = ref pool[predicted];
+            if (held.Tensor == tensor && held.Predicted)
+            {
+                held.Predicted = false;
+            }
+        }
+
+        tensor.PredictedSlots.Clear();
     }
 
     /// <summary>Writes the cached experts' addresses. Holds the lock.</summary>
