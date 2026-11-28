@@ -34,6 +34,11 @@ public static class ImageCodec
             return TiffDecoder.Decode(data);
         }
 
+        if (data.Length >= 12 && data.StartsWith("RIFF"u8) && data.Slice(8, 4).SequenceEqual("WEBP"u8))
+        {
+            return WebP.WebPDecoder.Decode(data);
+        }
+
         string? unsupported = UnsupportedFormatName(data);
         if (unsupported is not null)
         {
@@ -123,11 +128,6 @@ public static class ImageCodec
         if (data.StartsWith((ReadOnlySpan<byte>)[0xFF, 0x4F, 0xFF, 0x51]))
         {
             return "JPEG 2000 (raw codestream)";
-        }
-
-        if (data.Length >= 12 && data.StartsWith("RIFF"u8) && data.Slice(8, 4).SequenceEqual("WEBP"u8))
-        {
-            return "WebP";
         }
 
         if (data.Length >= 12 && data.Slice(4, 4).SequenceEqual("ftyp"u8))
