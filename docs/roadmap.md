@@ -174,7 +174,12 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   blocks: 6.2 waves on 82 SMs, 2.7 on the PRO 6000's 188). A tail split gives the last wave's query tiles 2-4 key ranges (device-side
   plan from n_past, fixed-order merge): prefill attention -3.4 % at pp8192, -4 to -8 % per pass at 6-14K keys, pp32768 +2.1 % (1.05x of
   vLLM). Measured and not kept: software-pipelined S = Q · Kᵀ (ptxas hoists the MMAs anyway), FN_MR = 2 at head size 128 (spills),
-  8,192-row passes (+1 %). Next: §141.5 (PRO 6000 re-measure, MMA issue-bound core).
+  8,192-row passes (+1 %). Next: the MMA issue-bound core (§141.5).
+  Re-measured on the RTX PRO 6000 (§143, #199): Qwen3-8B-FP8 pp512 / 2048 / 8192 / 32768 1.09 / 1.07 / 1.01 / 1.05-1.09x of vLLM 0.33
+  (the GPU time is §116.1's; the host side caught up). The tail split is neutral on 188 SMs (kernel +7 % at 2K keys, -2 % at d 256 from
+  6K; per-device gate: #205); one 8,192-row pass takes 11-13 % off the attention but only 1.7 % off the wall time, so
+  `AutomaticMaxBatchTokens` stays 2,048 (serving steps would hold the other streams 4x longer). `s42_gap.sh` needs
+  `SL_ARGS="--provider cuda"` (the default provider is Vulkan).
 - **Feed round 1 (§74)**: the verified feed's GGUF K-quant models fully on the GPU against llama.cpp b11177, CUDA and Vulkan (Gemma 4
   31B, Qwen3.8 27B, Qwen3-8B, all Q4_K_M). The largest gap was attention at head sizes above 128: Gemma 4's 512-wide global layers ran
   the per-(head, query) kernel (Gemma prefill 0.32-0.79x of llama.cpp, 36 % of pp2048), and the 256-wide layers of both large models

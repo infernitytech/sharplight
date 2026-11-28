@@ -20184,3 +20184,91 @@ fix-up; with `SHARPLIGHT_F16_RANGE=0` it fails (infinities), with `SHARPLIGHT_MO
 MODEL=~/models/hfsnap/gpt-oss-20b bench/s142_moe_gemm.sh prefill|profile|kernel
 SHARPLIGHT_VK_PIPELINE_STATS=1 ...   # registers and local memory (spill) of the gemm_cm2 tiles
 ```
+
+## 143. Qwen3-8B-FP8 prefill against vLLM re-measured on the RTX PRO 6000 after the tail split: pp512 / 2048 / 8192 / 32768 1.09 / 1.07 / 1.01 / 1.09x; the tail split is neutral on 188 SMs, one 8,192-row pass gains 2 % (default stays 2,048) (2026-11-28)
+
+Issue #199 (follow-up of §141.5). The RTX PRO 6000 Blackwell Max-Q of §116 (188 SMs, 300 W cap, driver 610.57.04, sm_120), CUDA provider
+at `main` `05adf79f` (#59's tail split and #66 included); vLLM 0.33.0 (torch 2.14 cu130, FLASH_ATTN) in `~/.venvs/vllm` with
+`VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0`; checkpoint `Qwen/Qwen3-8B-FP8`. No other process on the GPU during the runs
+(`nvidia-smi pmon`); the host ran other projects' builds and tests, and the card hit its software power cap, so the FP8 GEMMs drift by
+2-4 % between runs (the same kernels in `prof_fp8_8192_b8192_tail{0,1}.txt`). Raw output in
+[`bench/results/s143/`](../bench/results/s143).
+
+**Pitfall.** `bench/s42_gap.sh` runs the CLI's default provider, the first GPU provider, which is Vulkan: without
+`SL_ARGS="--provider cuda"` the "Sharplight" rows are Vulkan's (pp512 / 2048 / 8192 14,538 / 19,235 / 16,029 tok/s, 0.67 / 0.80 / 0.78x
+of vLLM; `vulkan_default/`). The script's header now says so.
+
+### 143.1 Against vLLM
+
+`bench/s42_gap.sh` (one process per length, median of 5 prefills after a warm-up):
+
+| Qwen3-8B-FP8, tok/s | pp512 | pp2048 | pp8192 | pp32768 | decode, short | decode at 8,192 |
+|---|---:|---:|---:|---:|---:|---:|
+| Sharplight (CUDA) | 23,765 | 25,736 | 20,858 | 12,679 / 12,183 | 151.4 (d512) | 135.0 |
+| vLLM 0.33 | 21,856 | 24,151 | 20,580 | 11,642 | 137.8 (d16) | 124.3 |
+| ratio | **1.09x** | **1.07x** | **1.01x** | **1.05-1.09x** | 1.10x | 1.09x |
+| §116.1 (2026-11-26) | 1.01x | 0.97x | 0.91x | | 0.96x | 0.92x |
+
+The prefill GPU time at pp8192 is the same as in §116.1 (`prof_fp8_8192_tail1.txt` 388.3 ms against 392.5 ms, attention 94.5 against
+94.5 ms); what moved is the host side: the median wall time went from 445 ms (53 ms above the GPU time) to 393 ms (level with it), with
+the same 2,048-row passes. vLLM is unchanged (20,218 → 20,580 at pp8192). pp32768: two runs of each (12,679 / 12,183 tok/s,
+2,584 / 2,690 ms), vLLM one run of 5.
+
+### 143.2 Tail split on 188 SMs
+
+Whole model (`SHARPLIGHT_CUDA_PROFILE=1 ... --bench 8192 --ctx 8448`, `prof_fp8_8192_tail{0,1}.txt`), `attn_prefill_native` per pass
+kind, ms over 36 layers:
+
+| | passes 1-3 (0 / 2K / 4K keys before) | pass 4 (6K keys) | total | prefill median (wall) |
+|---|---:|---:|---:|---:|
+| `SHARPLIGHT_ATTN_TAIL=0` | 53.7 | 39.8 | 93.6 | 391.6 ms |
+| tail split (default) | 55.1 | 39.3 | 94.4 | 392.8 ms |
+
+pp32768 (16 passes up to 30K keys): 2,651 / 2,663 ms without, 2,584 / 2,690 ms with the split — within the run spread. The model of
+`bench/s141_tail_sim.py --slots 188` (`tail_sim_188.txt`) expected 1.105 → 1.049 of the ideal from 6K keys (-5 %); the kernel does not
+get it. Kernel only (bench/s58_attn harness, 32 / 8 heads, 2,048 rows, `FN_SLOTS=188`; d 256 with `FN_BC=32 FN_STAGES=2`, the
+lowering's choice; `kernel_tail.txt`), ms plain → tail split:
+
+| keys before | d 128 | d 256 |
+|---|---|---|
+| 0 | 0.166 → 0.168 | 0.338 → 0.338 |
+| 2,048 | 0.424 → 0.455 (+7 %) | 0.860 → 0.879 (+2 %) |
+| 6,144 | 0.958 → 0.958 | 1.913 → 1.878 (-2 %) |
+| 14,336 | 2.005 → 2.009 | 4.061 → 3.969 (-2 %) |
+
+The plain kernel already runs at 243-257 TFLOPS here from 2K keys (§141.3 on 82 SMs: 1.636 ms at 6K = 147 TFLOPS), against the
+model's 1.105 of the ideal: the grid runs the longest query tiles first, so the third wave holds the shortest ones and its idle SMs cost
+less than the fluid model assumes, while a split pays its partial stores, the merge and 256 extra blocks in a pass of 0.4-2 ms. At 2K keys
+(pieces of 2 on six tiles) the split is a measured loss. The split stays on: on this card it is neutral at the model's depths (-2 % at
+d 256 from 6K keys, +7 % on the 0.4 ms pass at 2K keys), and on the 82-SM card it gives -4 to -8 % per pass. A per-device gate (the
+plan's predicted gain against a merge cost, or a minimum of waves) is follow-up #205.
+
+### 143.3 One 8,192-row pass (`--batch 8192`)
+
+| pp8192 | GPU time (profile) | attention | gate / up GEMM | down | q / k / v | o | prefill median (wall) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 x 2,048 rows (default) | 388.3-389.7 ms | 93.6-94.4 | 146.3-147.4 | 66.0-66.6 | 36.1-36.4 | 22.0-22.1 | 391.6-392.8 ms |
+| 1 x 8,192 rows | 367.2-378.2 ms | 82.1-84.6 | 134.4-139.3 | 64.0-66.5 | 32.5-33.8 | 20.8-21.8 | 385.2-386.2 ms |
+
+(Ranges: the tail-on and tail-off runs; at 8,192 rows the grid has 2,048 blocks, 10.9 waves, so the tail variant is not taken and the two
+runs differ only by the power drift.) One pass takes 11-13 % off the attention (fuller waves, as §141.1 predicted for this card) and
+3-9 % off the GEMMs at M = 8,192, but the wall median improves by 1.7 % only (the profile's GPU time is a sum of kernel times; the
+2,048-row passes overlap their host work with the GPU). pp32768 with `--batch 8192`: 2,618.5 ms (12,514 tok/s), inside the spread of
+the default. `LlmModel.AutomaticMaxBatchTokens` stays 2,048: the 2 % appear only on prompts of more than 2,048 tokens, while serving
+steps of 8,192 rows would hold every decoding stream for ~380 ms instead of ~95 ms (inter-token latency of the other streams), and the
+activation bound grows 4x for every model.
+
+### 143.4 Reproduce
+
+```bash
+O=bench/results/s143; M=~/models/hfsnap/Qwen3-8B-FP8
+SL_ARGS="--provider cuda" bench/s42_gap.sh $O qwen3-8b-fp8 sharplight $M          # SHARPLIGHT_ATTN_TAIL=0 for the plain kernel
+SL_ARGS="--provider cuda --batch 8192" LENS=8192 bench/s42_gap.sh $O qwen3-8b-fp8_b8192 sharplight $M
+VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0 VLLM_VENV=~/.venvs/vllm bench/s42_gap.sh $O qwen3-8b-fp8 vllm $M
+SHARPLIGHT_CUDA_PROFILE=1 samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M --provider cuda --bench 8192 --ctx 8448 [--batch 8192]
+python3 bench/s141_tail_sim.py --slots 188
+cd bench/s58_attn   # CUDA 13.2's nvcc needs gcc <= 15 on Fedora 44: -ccbin g++-15
+~/.local/cuda-13.2/bin/nvcc -ccbin g++-15 -O3 -arch=sm_120 -std=c++17 -DHQ=32 -DHKV=8 -DD=128 -DDV=128 -DTQ=2048 -DNPAST=6144 -DWINDOW=0 \
+  -DHAS_SINKS=0 -DFN_WARPS=8 -DFN_MR=1 -DFN_STAGES=3 -DFN_BC=64 -DFN_TAIL=1 -DFN_SLOTS=188 \
+  -DKFILE='"../../src/Sharplight.Shaders/Kernels/attn_prefill_native.cu"' bench_attn.cu -o b && NOREF=1 ./b
+```
