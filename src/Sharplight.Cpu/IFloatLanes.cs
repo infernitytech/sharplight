@@ -37,6 +37,12 @@ internal unsafe interface IFloatLanes<TSelf>
     /// <summary>Lane-wise maximum.</summary>
     public static abstract TSelf Max(TSelf a, TSelf b);
 
+    /// <summary>
+    /// Lane-wise maximum in the platform's native form (one <c>maxps</c> on x86: <paramref name="b"/> where either lane is NaN, either
+    /// zero for ±0), which is several instructions cheaper than the IEEE <see cref="Max"/>.
+    /// </summary>
+    public static abstract TSelf MaxNative(TSelf a, TSelf b);
+
     /// <summary>Lane-wise minimum.</summary>
     public static abstract TSelf Min(TSelf a, TSelf b);
 

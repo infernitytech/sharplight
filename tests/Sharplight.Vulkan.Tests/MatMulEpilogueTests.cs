@@ -58,10 +58,11 @@ public sealed class MatMulEpilogueTests
 
         var g = tg.B.Build();
         Step Rows(int t) => new(t, 0, (x, Rnd.F((long)t * k, 1 + t)));
-        // Int-dot weights: the q8_1 activations of the int-dot rows err by up to ~1 %; fp8 weights: the E4M3 activations by up to ~3 %
-        // per value. A bias read before its product is written (or a product missing its bias, 0.5 on average) is far off either way.
+        // Int-dot weights: the q8_1 activations of the int-dot rows (and of the int8 MMA prompt GEMM, CUDA on Ada) err by up to ~1 %;
+        // fp8 weights: the E4M3 activations by up to ~3 % per value. A bias read before its product is written (or a product missing its
+        // bias, 0.5 on average) is far off either way.
         bool fp8 = type.StartsWith("f8", StringComparison.Ordinal);
-        double tolerance = fp8 ? 0.15 : weightType.IsQuantized ? 6e-2 : 2e-3;
+        double tolerance = fp8 ? 0.15 : weightType.IsQuantized ? 8e-2 : 2e-3;
         Diff.Check($"MatMul({type}) q/k/v/router + bias", g, [Rows(1), Rows(5), Rows(16), Rows(40), Rows(64), Rows(300), Rows(448)], atol: tolerance,
             rtol: fp8 ? 5e-2 : tolerance,
             maxTokens: 448, what: $"{k}->{qWidth}+{kvWidth}+{kvWidth}");
