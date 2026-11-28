@@ -481,6 +481,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NativeAttentionFp8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_ATTN_F8");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_ATTN_Q8=0</c>: prompt rows over q8_0 caches keep the generated flash kernels (and, at head size 512, the
+    /// per-(head, query) kernel) instead of <c>attn_prefill_native.cu</c> with raw q8_0 stages (CUDA).
+    /// </summary>
+    public static bool NativeAttentionQ8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_ATTN_Q8");
+
     /// <summary><c>SHARPLIGHT_COOP_KQ_NT=1|2</c>: 64-row weight tiles per workgroup of the cooperative-matrix K-quant decode GEMM, or null for the default.</summary>
     public static int? CoopKQuantWeightTiles { get; } = Read("SHARPLIGHT_COOP_KQ_NT") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
 
