@@ -8,7 +8,7 @@ namespace Sharplight.Vulkan.Tests;
 /// bit-identically to a step of that row alone, as speculative verification needs (its rows must reproduce plain decoding).
 /// Matmuls over every weight format family (f32 matvec formats, the IQ codebook formats, the integer-dot formats whose single rows take the f32 matvec
 /// or the integer-dot matvec, block FP8) and widths that put few-row batches on the int-dot matvec or the skinny GEMM,
-/// single and as fused gate / up pairs, and expert-indexed (MoE) matmuls; rows 2-4 against single-row steps over the same rows.
+/// single, as fused gate / up pairs and as projections sharing x (q / k / v), and expert-indexed (MoE) matmuls; rows 2-4 against single-row steps over the same rows.
 /// The f32 matvec writes its sums as an explicit chain of fused multiply-adds, so its variants agree by construction. So does
 /// the integer-dot matvec of the formats whose single rows take it (K-quants, <c>MQ_FMA_CHAIN</c> in <c>mmvq.slang</c>); left
 /// to the driver, its variants that split K over several subgroups contracted differently (q4_k / q5_k [2048→48], q6_k
@@ -48,6 +48,38 @@ public sealed class RowInvarianceTests
         var u = tg.B.MatMul(x, tg.RandW("wu", DataType.Get(fmt), 0.1f, n, k));
         tg.B.Output("y", tg.B.Mul(tg.B.Silu(g), u));
         Check(tg, x, k);
+    }
+
+    /// <summary>Shapes for <see cref="SharedInputMatMul"/>: K and the widths of two or three projections of one x.</summary>
+    public static IEnumerable<object[]> SharedInputCases()
+    {
+        foreach (var fmt in new[] { "f32", "f16", "bf16", "q8_0", "f8e4m3_b128" })
+        {
+            foreach (var (k, widths) in new[] { (5120, "4096,1024,1024"), (2048, "2048,1101"), (1024, "1024,512,256"), (5120, "10240,6144") })
+            {
+                yield return [fmt, k, widths];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Projections sharing x (q / k / v), which single rows and the row-invariant buckets run as one multi-output split-K matvec
+    /// (<c>matvec_sk_multi</c>, #156): each member's rows of 2-4-row steps equal its single-row steps, with members at 8 and at
+    /// 1-2 rows per workgroup and a last member whose width is not a multiple of the rows per workgroup.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(SharedInputCases))]
+    public void SharedInputMatMul(string fmt, int k, string widths)
+    {
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        int[] n = [.. widths.Split(',').Select(int.Parse)];
+        for (int i = 0; i < n.Length; i++)
+        {
+            tg.B.Output($"y{i}", tg.B.MatMul(x, tg.RandW($"w{i}", DataType.Get(fmt), 0.1f, n[i], k)));
+        }
+
+        Check(tg, x, k, widths: n);
     }
 
     /// <summary>
@@ -108,7 +140,7 @@ public sealed class RowInvarianceTests
     /// Runs rows 1-4 one per step, then the same rows in one step of 2, 3 and 4 rows each, and compares bit for bit;
     /// <paramref name="againstPlain"/> also compares the single-row steps with those of a compile without row invariance (NVIDIA only).
     /// </summary>
-    private static void Check(TG tg, Value x, int k, bool againstPlain = false)
+    private static void Check(TG tg, Value x, int k, bool againstPlain = false, int[]? widths = null)
     {
         Gpu.Require();
         const int Rows = 4;
@@ -145,16 +177,25 @@ public sealed class RowInvarianceTests
         for (int t = 2; t <= Rows; t++)
         {
             var batched = outputs[Rows + t - 2];
-            int width = batched.Length / t;
-            for (int r = 0; r < t; r++)
+            int[] outputWidths = widths ?? [batched.Length / t];
+            int batchedBase = 0, singleBase = 0;
+            for (int o = 0; o < outputWidths.Length; o++)
             {
-                for (int i = 0; i < width; i++)
+                int width = outputWidths[o];
+                for (int r = 0; r < t; r++)
                 {
-                    if (BitConverter.SingleToInt32Bits(batched[r * width + i]) != BitConverter.SingleToInt32Bits(single[r][i]))
+                    for (int i = 0; i < width; i++)
                     {
-                        Assert.Fail($"{t}-row step, row {r}, column {i}: {batched[r * width + i]:R} vs {single[r][i]:R} in a single-row step");
+                        float b = batched[batchedBase + r * width + i], s = single[r][singleBase + i];
+                        if (BitConverter.SingleToInt32Bits(b) != BitConverter.SingleToInt32Bits(s))
+                        {
+                            Assert.Fail($"{t}-row step, output {o}, row {r}, column {i}: {b:R} vs {s:R} in a single-row step");
+                        }
                     }
                 }
+
+                batchedBase += t * width;
+                singleBase += width;
             }
         }
     }

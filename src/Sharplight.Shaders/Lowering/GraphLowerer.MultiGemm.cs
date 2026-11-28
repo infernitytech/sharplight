@@ -109,10 +109,7 @@ public sealed partial class GraphLowerer
             return [.. variants];
         }
 
-        var condition = _launchCondition;
-        var rows = p.RowCount;
-        if (!group.MatvecParts.TryAdd(p.Node, new MultiMatvecPart(p.X, p.W, p.Y, macros, b => (condition?.Invoke(b) ?? true) && rows(b) == 1,
-                TokenArg(p.X, 1))))
+        if (!group.MatvecParts.TryAdd(p.Node, new MultiMatvecPart(p.X, p.W, p.Y, macros, _launchCondition, p.RowCount, TokenArg(p.X, 1))))
         {
             group.MatvecUsable = false;
             return [.. variants];
@@ -122,7 +119,8 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The multi-output single-row matvec of a group (matmul.slang <c>matvec_sk_multi</c>) for the decode steps of one row: one launch
+    /// The multi-output matvec of a group (matmul.slang <c>matvec_sk_multi</c>) for the decode steps of one row and the row-invariant
+    /// buckets (<see cref="InvariantBucket"/>: verification rows, 2-8 columns; #156): one launch
     /// over the members' weights instead of one per member (Qwen3-8B-FP8 on an RTX PRO 6000: k and v alone at 6.9 µs each, ~0.6 TB/s).
     /// Each member keeps its own K split, rows per workgroup and fma chain, so every output equals its own launch's (and the batched
     /// rows of <see cref="InvariantRows"/> stay identical to single ones). Emitted when every member records a matvec of one format,
@@ -149,6 +147,40 @@ public sealed partial class GraphLowerer
 
         long k = first.Weight.Shape[1];
         long[] widths = [.. parts.Select(pt => pt.Weight.Shape[0])];
+        var variants = new List<KernelVariant>();
+        long previous = 0;
+        for (long columns = 1; columns <= MatvecMaxRows; columns *= 2)
+        {
+            if (columns > 1 && !InvariantBucket(columns))
+            {
+                continue;
+            }
+
+            variants.Add(MultiMatvecVariant(parts, shared, k, widths, columns, previous));
+            previous = columns;
+        }
+
+        Func<Bindings, bool> serves = b => variants.Any(v => v.When(b));
+        KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
+        KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
+        var outer = _launchCondition;
+        _launchCondition = null;
+        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} matvec_sk", group.Members, [.. variants],
+            [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), Pointer(first.Output), .. weights, .. outputs, first.Tokens],
+            [first.Activations, .. parts.Select(pt => pt.Weight)], [.. parts.Select(pt => pt.Output)]);
+        _launchCondition = outer;
+        group.MatvecServes = serves;
+    }
+
+    /// <summary>
+    /// The variant of <c>matvec_sk_multi</c> for <paramref name="columns"/> rows of x (1, or a row-invariant bucket serving rows
+    /// above <paramref name="previous"/>): each member keeps the K split, rows per workgroup and fma chain of its own
+    /// <see cref="MatvecVariants"/> launch at that column count (<see cref="InvariantSplitKMatvecRows"/> in the buckets), so every
+    /// member's rows are bit-identical to its own launch and so to single-row steps.
+    /// </summary>
+    private KernelVariant MultiMatvecVariant(List<MultiMatvecPart> parts, Dictionary<string, string> shared, long k, long[] widths, long columns,
+        long previous)
+    {
         var macros = new Dictionary<string, string>(shared, StringComparer.Ordinal)
         {
             ["N"] = widths.Sum().ToString(CultureInfo.InvariantCulture),
@@ -156,17 +188,26 @@ public sealed partial class GraphLowerer
             ["MULTI"] = parts.Count.ToString(CultureInfo.InvariantCulture),
             ["MULTI_O1"] = widths[0].ToString(CultureInfo.InvariantCulture),
             ["MULTI_O2"] = (parts.Count > 2 ? widths[0] + widths[1] : widths.Sum()).ToString(CultureInfo.InvariantCulture),
+            ["MV_COLS"] = columns.ToString(CultureInfo.InvariantCulture),
         };
         long workgroups = 0;
+        long maxRows = 1;
         for (int i = 0; i < parts.Count; i++)
         {
             int sg = SplitKMatvecSubgroups(widths[i], k);
             long rows = SplitKMatvecRows(widths[i], dual: false);
+            if (columns > 1)
+            {
+                rows = InvariantSplitKMatvecRows(widths[i], dual: false, rows);
+            }
+
+            maxRows = Math.Max(maxRows, rows);
             bool chain = shared.ContainsKey("MV_FMA_CHAIN") || InvariantRows > 0 || rows > 1;
             macros[$"MVM_SG{i}"] = sg.ToString(CultureInfo.InvariantCulture);
             macros[$"MVM_R{i}"] = rows.ToString(CultureInfo.InvariantCulture);
             macros[$"MVM_CH{i}"] = chain ? "1" : "0";
             macros[$"MVM_N{i}"] = widths[i].ToString(CultureInfo.InvariantCulture);
+            macros[$"MVM_YS{i}"] = parts[i].Macros.TryGetValue("Y_STRIDE", out var ys) ? ys : widths[i].ToString(CultureInfo.InvariantCulture);
             if (i > 0)
             {
                 macros[$"MVM_WG{i}"] = workgroups.ToString(CultureInfo.InvariantCulture);
@@ -180,18 +221,10 @@ public sealed partial class GraphLowerer
             macros["MVM_WG2"] = workgroups.ToString(CultureInfo.InvariantCulture);
         }
 
-        Func<Bindings, bool> serves = b => parts.All(pt => pt.Serves(b));
+        macros["MVM_PART"] = Math.Max(16, 8 * maxRows * columns).ToString(CultureInfo.InvariantCulture);
+        Func<Bindings, bool> serves = b => parts.All(pt => (pt.Condition?.Invoke(b) ?? true) && pt.RowCount(b) is var r && r > previous && r <= columns);
         uint grid = (uint)workgroups;
-        KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
-        KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
-        var outer = _launchCondition;
-        _launchCondition = null;
-        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} matvec_sk", group.Members,
-            [new KernelVariant(serves, Lib("matmul.slang", "matvec_sk_multi", macros), _ => new Grid(grid))],
-            [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), Pointer(first.Output), .. weights, .. outputs, first.Tokens],
-            [first.Activations, .. parts.Select(pt => pt.Weight)], [.. parts.Select(pt => pt.Output)]);
-        _launchCondition = outer;
-        group.MatvecServes = serves;
+        return new KernelVariant(serves, Lib("matmul.slang", "matvec_sk_multi", macros), _ => new Grid(grid));
     }
 
     /// <summary>The bias row of a split-K reduction epilogue that is a lone Add of a row vector, else null.</summary>
