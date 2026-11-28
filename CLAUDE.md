@@ -124,6 +124,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   router / indexer top-k near-ties that f16 GEMM inputs flip. First run `tests/Sharplight.Families.Tests/tools/f16_robustness.py <dir> <n>`
   (transformers with f16-rounded Linear weights and inputs). If its `rel` is large, pick another `TINY_SEED` / `TINY_WEIGHT_STD`. Vulkan on
   llvmpipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, f32 GEMMs, no tensor cores) runs the GPU lowering without a GPU.
+  A real-weight cut whose greedy reference has one sub-0.01 margin: list that step in the case's `GpuNearTies`. The GPUs then check it
+  teacher-forced, and the step may pick a token within 0.01 of the top (#219). To find such a step, `--trace` with `SHARPLIGHT_TRACE_IDS`
+  prints every step's gap. Small f32 matmuls (MoE routers) switch from the SIMT GEMM to split-f16 by the rows per pass, so `--batch` /
+  `MaxBatchTokens` can move a near tie.
 - Vision towers (mmproj): `ClipGgufMapping` maps each `clip.projector_type` onto the canonical `VisionParameters` keys that
   `VisionTowerGraph` / `VisionPreprocessor` / `Qwen35Multimodal` interpret; a new projector is usually a table entry plus a few keys.
   Without `LlmLoadOptions.ImageTokens.MaxTokens` the image bound is the tower's `max_pixels` where that is below 1024 tokens, else 1024

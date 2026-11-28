@@ -23,10 +23,16 @@ public class FamilyGenerationTests
     /// <summary>
     /// One model to generate with. <c>Kind</c> "ids": <c>Ids</c> are the expected generated token ids (transformers); "text": <c>Text</c> is the
     /// expected continuation of <c>Tokens</c> greedy tokens (llama.cpp). <c>F32KvCache</c> keeps the KV caches in f32 (models whose top-k selection
-    /// of cache entries has near-ties that f16 rounding flips).
+    /// of cache entries has near-ties that f16 rounding flips). <c>GpuNearTies</c>: steps of an "ids" case whose reference margin is below
+    /// the f16 GEMMs' logit error; on the GPU such a case is checked teacher-forced on the reference history (every other step must pick
+    /// the reference token, these may pick another one within <see cref="NearTieTolerance"/> of it), so a flip there does not derail the
+    /// steps after it. Needs the prompt ids of the case's reference logits file.
     /// </summary>
     public sealed record Case(string Name, string Path, string Prompt, string Kind, int[] Ids, string Text, bool NeedsCpuFallback = false, bool Large = false, int Tokens = 40,
-        bool F32KvCache = false);
+        bool F32KvCache = false, int[]? GpuNearTies = null);
+
+    /// <summary>How far below the top logit the reference token of a <see cref="Case.GpuNearTies"/> step may fall on the GPU.</summary>
+    private const float NearTieTolerance = 0.01f;
 
     private static readonly string P1 = "Once upon a time, in a small village by the sea, there lived";
     private static readonly string P2 = "The capital of France is a city that, in the year 1900 and beyond, was known for many things such as art";
@@ -334,7 +340,8 @@ public class FamilyGenerationTests
         Assert.True(worst <= LogitTolerance(gpu) * scale, $"prompt logits differ from transformers by {worst:G4} (largest reference logit {scale:G4})");
     }
 
-    private static (int[] Ids, string Text) Generate(string path, string prompt, int n, string provider, bool cpuFallback, ReferenceLogits? reference = null, bool f32Kv = false)
+    private static (int[] Ids, string Text) Generate(string path, string prompt, int n, string provider, bool cpuFallback, ReferenceLogits? reference = null, bool f32Kv = false,
+        int[]? teacherIds = null, int[]? nearTies = null)
     {
         var (model, slots) = Load(path, provider, cpuFallback, f32Kv);
         try
@@ -342,6 +349,12 @@ public class FamilyGenerationTests
             if (reference is not null)
             {
                 CheckLogits(model, reference, provider != CpuProvider);
+            }
+
+            if (teacherIds is not null && reference is not null)
+            {
+                CheckTeacherForced(model, reference.PromptIds, teacherIds, nearTies ?? []);
+                return (teacherIds, "");
             }
 
             using var session = model.CreateSession(WellKnown.DecodeGraph);
@@ -355,6 +368,43 @@ public class FamilyGenerationTests
             foreach (var s in slots)
             {
                 s.Device.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Feeds <paramref name="ids"/> after the prompt one at a time and checks that each step's top token is the next reference id, except at
+    /// the <paramref name="nearTies"/> steps, where the reference id only has to be within <see cref="NearTieTolerance"/> of the top logit.
+    /// </summary>
+    private static void CheckTeacherForced(LlmModel model, int[] promptIds, int[] ids, int[] nearTies)
+    {
+        using var session = model.CreateSession(WellKnown.DecodeGraph);
+        var logits = session.Process(promptIds);
+        for (int step = 0; step < ids.Length; step++)
+        {
+            int top = 0;
+            for (int i = 1; i < logits.Length; i++)
+            {
+                if (logits[i] > logits[top])
+                {
+                    top = i;
+                }
+            }
+
+            int expected = ids[step];
+            if (Array.IndexOf(nearTies, step) >= 0)
+            {
+                Assert.True(logits[top] - logits[expected] <= NearTieTolerance,
+                    $"near-tie step {step}: reference token {expected} is {logits[top] - logits[expected]:G4} below the top token {top}");
+            }
+            else
+            {
+                Assert.True(top == expected, $"step {step}: top token {top} ({logits[top]:G6}), reference token {expected} ({logits[expected]:G6})");
+            }
+
+            if (step + 1 < ids.Length)
+            {
+                logits = session.Process([expected]);
             }
         }
     }
@@ -389,7 +439,9 @@ public class FamilyGenerationTests
         var reference = c.Kind == "ids" ? ReferenceLogits.TryLoad(path) : null;
         try
         {
-            result = Generate(path, c.Prompt, c.Kind == "ids" ? c.Ids.Length : c.Tokens, provider, c.NeedsCpuFallback, reference, c.F32KvCache);
+            bool teacherForced = gpu && c.Kind == "ids" && c.GpuNearTies is not null;
+            result = Generate(path, c.Prompt, c.Kind == "ids" ? c.Ids.Length : c.Tokens, provider, c.NeedsCpuFallback, reference, c.F32KvCache,
+                teacherForced ? c.Ids : null, teacherForced ? c.GpuNearTies : null);
         }
         catch (SkipException s)
         {
