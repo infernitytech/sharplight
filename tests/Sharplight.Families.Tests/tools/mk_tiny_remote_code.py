@@ -46,13 +46,16 @@ FAMILIES = {
     # GigaChat4 (gigachat4, ai-sage): Gated DeltaNet layers (fused qkvz / ba, grouped value heads, sigmoid-gated norm times 2) and, at
     # full_attention_layers, latent attention with an output gate, the alpha scaling of query latent and latent and a DSA indexer (top-4, so prompts
     # beyond 4 tokens select); GatedNorm everywhere, sandwich norms, clamped SwiGLU, a dense first layer, then sigmoid-routed experts, soft-capped
-    # logits. head_dim is the rotary size yarn reads. The NextN layer is built but not imported.
+    # logits. head_dim is the rotary size yarn reads. The NextN layer is built but not imported. Seed 24, weight std 0.08: the seed-0 weights had a
+    # 0.001 near-tie in the layer-3 indexer's top-4 at prompt row 19 that f16 rounding flips (torch's own run with f16-rounded Linear weights and
+    # inputs moved the prompt logits by 3.2 of 16, as the GPU tensor-core GEMMs did); this one moves them by 0.06 and keeps all 24 greedy ids.
     "gigachat4": ("ai-sage/GigaChat4-37B-A4B", dict(hidden_size=64, intermediate_size=128, moe_intermediate_size=32, num_hidden_layers=8,
                                                    num_attention_heads=4, num_key_value_heads=4, q_lora_rank=32, kv_lora_rank=16, qk_rope_head_dim=8,
                                                    qk_nope_head_dim=16, qk_head_dim=24, v_head_dim=16, head_dim=8, n_routed_experts=8,
                                                    num_experts_per_tok=2, linear_num_key_heads=2, linear_num_value_heads=4, linear_key_head_dim=16,
                                                    linear_value_head_dim=16, full_attention_layers=[3, 7], index_n_heads=4, index_head_dim=16,
-                                                   index_topk=4, max_position_embeddings=4096, return_dict=True)),
+                                                   index_topk=4, max_position_embeddings=4096, return_dict=True,
+                                                   _seed=24, _weight_std=0.08)),
     # Aion 1.0 (aion_instruct): the Qwen3 layer with sliding layers from layer_types; YaRN on the full layers' rope, plain rope on the sliding ones.
     "aion_instruct": ("microsoft/Aion-1.0-Instruct-2.3B", dict(hidden_size=64, intermediate_size=128, num_attention_heads=4, num_key_value_heads=2,
                                                              head_dim=16, sliding_window=5, max_position_embeddings=4096,

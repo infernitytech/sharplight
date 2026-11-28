@@ -16,9 +16,9 @@ internal static class LinearAttentionFamilyCases
     private static readonly int[] KimiLinearIds = [557, 11, 454, 503, 751, 672, 454, 385, 944, 952, 13, 911, 677, 155, 45, 827, 460, 405, 842, 897, 370, 530, 232, 708];
     private static readonly int[] BailingHybridIds = [993, 61, 888, 389, 1011, 903, 269, 297, 320, 898, 247, 417, 258, 60, 97, 170, 348, 847, 381, 89, 437, 49, 180, 880];
     private static readonly int[] MiniMaxIds = [830, 765, 140, 69, 325, 1019, 707, 784, 359, 498, 815, 198, 45, 784, 770, 149, 450, 325, 607, 1006, 476, 253, 815, 435];
-    // GigaChat4: the 22nd token is a 0.004 near-tie (logits soft-capped at 30), so 21 are compared.
-    private static readonly int[] GigaChat4Ids = [71425, 83482, 37717, 57473, 17732, 111357, 97175, 58642, 120975, 75964, 18211, 6072, 99467, 88960, 61290, 22948,
-        42424, 40094, 107922, 1404, 96708];
+    // GigaChat4 (seed 24): the 22nd token is a 0.012 near-tie, so 21 are compared (smallest margin among them 0.067).
+    private static readonly int[] GigaChat4Ids = [10000, 89701, 127207, 50782, 19539, 69480, 61744, 104090, 38101, 42912, 106559, 93766, 114293, 81707, 54456,
+        43848, 73300, 76037, 72276, 96593, 12558];
     private static readonly int[] MiniMaxLlamaCppIds = [923, 717, 383, 934, 416, 119, 26, 785, 782, 17, 799, 314, 598, 434, 979, 934, 103, 466, 812, 71, 825, 860, 226, 383];
 
     /// <summary>The cases, appended to the case list of <see cref="FamilyGenerationTests"/>.</summary>
@@ -39,7 +39,8 @@ internal static class LinearAttentionFamilyCases
         new("tiny-random-minimax-llamacpp f32 GGUF (minimax-01, llama.cpp)", "gguf/tiny-random-minimax-llamacpp.gguf", Prompt, "ids", MiniMaxLlamaCppIds, ""),
         // GigaChat4 (remote code, tools/mk_tiny_remote_code.py gigachat4): Gated DeltaNet layers (grouped value heads, sigmoid-gated norm × 2) and
         // latent attention with an output gate, alpha-scaled query latent / latent and a top-4 DSA indexer; gated norms, sandwich norms, clamped SwiGLU,
-        // soft-capped logits. The GGUF is the same checkpoint in ai-sage's gigachat4 layout (tools/mk_tiny_gigachat4_gguf.py).
+        // soft-capped logits. The GGUF is the same checkpoint in ai-sage's gigachat4 layout (tools/mk_tiny_gigachat4_gguf.py), its prompt logits checked
+        // against the HF reference_logits.json copied beside it as tiny-random-gigachat4-f32.reference_logits.json.
         new("tiny-random-gigachat4 HF (gigachat4, remote code)", "hf/tiny-random-gigachat4", Prompt, "ids", GigaChat4Ids, ""),
         new("tiny-random-gigachat4 f32 GGUF (gigachat4, ai-sage layout)", "gguf/tiny-random-gigachat4-f32.gguf", Prompt, "ids", GigaChat4Ids, ""),
         // ai-sage/GigaChat4-37B-A4B-GGUF Q4_K_M (67a2535) cut to blocks 0-3 and 7 and 16 experts (tools/truncate-gguf-remote.py ... 0 --select-layers 0-3,7

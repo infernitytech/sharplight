@@ -4533,12 +4533,18 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
 - **Header check** (`bench/ModelSweep`): the four GGUF variants of both sizes (Q4_K_M, Q6_K, Q8_0, BF16), the FP8 releases, `-bf16` and `-base`
   checkpoints all pass the check and import (`latent_decoder`; the base checkpoints have no chat template).
 - **Tiny models**: `mk_tiny_remote_code.py gigachat4` (8 layers, full attention at 3 and 7, indexer top-4 so prompts select; the dense
-  regime gives other ids from the first token) and `mk_tiny_gigachat4_gguf.py` (the same weights in ai-sage's layout): 21 greedy ids and the
-  prompt logits identical to the remote code (transformers 5.24, float32) on the CPU (`LinearAttentionFamilyCases`).
+  regime gives another first id and moves the prompt logits by 14) and `mk_tiny_gigachat4_gguf.py` (the same weights in ai-sage's layout): 21
+  greedy ids and the prompt logits of the remote code (transformers 5.24, float32) on CPU and Vulkan (llvmpipe); the GGUF case reads the HF
+  checkpoint's logits from `tiny-random-gigachat4-f32.reference_logits.json` beside it (`LinearAttentionFamilyCases`). The first checkpoint
+  (seed 0, weight std 0.15) failed the logit check on Vulkan and CUDA on the RTX 4090 (3.24 of 16.4) because of the checkpoint itself:
+  the layer-3 indexer's top-4 at prompt row 19 had a 0.001 near-tie. Rounding every Linear's weight and input to f16 in transformers
+  (`tools/f16_robustness.py`) moves the logits by 3.20 and flips that selection and later expert routings. llvmpipe has no tensor-core
+  GEMMs, computes in f32 and passed. Seed 24 with weight std 0.08, picked from a search over 32 seeds × 2 stds, has no top-k ties. The
+  same rounding moves its logits by 0.06 (0.35 %) and keeps all 24 ids.
 - **Real weights**: the Q4_K_M cut to blocks 0-3 and 7 with 16 experts (`truncate-gguf-remote.py ... --select-layers 0-3,7 --experts 16`,
   artifact `models/gigachat4-q4km-cut-issue-191.tar.gz`) against transformers in float32 on exactly the cut's weights (`tools/gigachat4-gguf-to-hf.py`):
   prompt logits within 1.3e-3 (rms 2.8e-4) and 24 of 24 greedy ids with f32 activations; with the default CPU int-dot path (8-bit activations,
   29 prompt rows) the logits are within 0.2 (rms 0.04, correlation 0.9997) and the ids agree for 8 tokens until a 0.05 margin. The full Q4_K_M
   (mapped, `--cpu --gpu-mem 60` on a host with 8 GB free) answers "What is the capital of France?" correctly in its thinking at 0.8 tok/s.
-- **Open**: Vulkan / CUDA (#200; this session had no GPU), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
+- **Open**: the tiny and cut cases on NVIDIA Vulkan / CUDA and the full model on a GPU (#200; no GPU in these sessions), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
   licence notice).
