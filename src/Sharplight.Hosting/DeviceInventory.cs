@@ -33,8 +33,16 @@ public sealed class DeviceInventory : IDisposable
     /// <summary>The devices opened so far.</summary>
     public IReadOnlyList<IComputeDevice> OpenedDevices => _pool.Devices;
 
-    /// <summary>The CPU device, or null when the CPU provider is not available.</summary>
-    public HostDevice? Cpu => Devices.FirstOrDefault(device => !device.IsGpu);
+    /// <summary>
+    /// The CPU device: the device of the <c>cpu</c> provider (<c>CpuExecutionProvider.ProviderName</c>), else the first non-GPU device;
+    /// null when there is none. Software Vulkan devices (Mesa's llvmpipe) report <see cref="DeviceKind.Cpu"/> and are listed before
+    /// the CPU provider, so the first non-GPU device alone would pick them over the much faster native CPU path.
+    /// </summary>
+    public HostDevice? Cpu => Devices.FirstOrDefault(device => device.Provider.Name == CpuProviderName)
+        ?? Devices.FirstOrDefault(device => !device.IsGpu);
+
+    /// <summary>The name of the native CPU provider (<c>CpuExecutionProvider.ProviderName</c>; Hosting does not reference it).</summary>
+    internal const string CpuProviderName = "cpu";
 
     /// <summary>Opens <paramref name="device"/> (once; later calls return the same instance).</summary>
     /// <param name="device">The device.</param>

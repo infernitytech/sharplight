@@ -73,8 +73,9 @@ public static class PlacementPlanner
         }
 
         RegisterDiskExperts(graph, options.Compile.DiskExperts, diskGroups, groupOf);
-        var nodeSlot = AssignNodes(graph, slots, groupDevice, fallbackSlot, groupOf);
-        var segments = BuildSegments(graph, nodeSlot, slots, options.GroupDataDependentCounts);
+        var prediction = PredictionNodes(graph);
+        var nodeSlot = AssignNodes(graph, slots, groupDevice, fallbackSlot, groupOf, prediction);
+        var segments = BuildSegments(graph, nodeSlot, slots, options.GroupDataDependentCounts, prediction);
         return new PlacementPlan
         {
             Slots = slots,
@@ -290,6 +291,46 @@ public static class PlacementPlanner
     }
 
     /// <summary>
+    /// The next-layer expert predictions (<see cref="Experts.ExpertPrediction"/>): every <c>ExpertPrefetch</c> node and the copied router nodes
+    /// whose outputs only predictions read. They run on the CPU fallback, in segments of their own, so the layers' segments stay as they are.
+    /// </summary>
+    private static HashSet<Node> PredictionNodes(ComputeGraph graph)
+    {
+        var prediction = new HashSet<Node>(graph.Nodes.Where(n => n.Op == StandardOps.ExpertPrefetch));
+        if (prediction.Count == 0)
+        {
+            return prediction;
+        }
+
+        var consumers = new Dictionary<Value, List<Node>>();
+        foreach (var n in graph.Nodes)
+        {
+            foreach (var v in n.Inputs)
+            {
+                if (!consumers.TryGetValue(v, out var list))
+                {
+                    consumers[v] = list = [];
+                }
+
+                list.Add(n);
+            }
+        }
+
+        var graphOutputs = graph.Outputs.Values.ToHashSet();
+        for (int i = graph.Nodes.Count - 1; i >= 0; i--)
+        {
+            var n = graph.Nodes[i];
+            if (!prediction.Contains(n) && n.Writes.Length == 0 && n.Outputs.Any(consumers.ContainsKey) && !n.Outputs.Any(graphOutputs.Contains)
+                && n.Outputs.All(o => !consumers.TryGetValue(o, out var users) || users.All(prediction.Contains)))
+            {
+                prediction.Add(n);
+            }
+        }
+
+        return prediction;
+    }
+
+    /// <summary>
     /// Adds the weightless chains that reduce the region's per-slot outputs (the weighting of the k slots and their sum), so the fallback
     /// returns one row per token instead of k: a chain is followed for a few nodes of the same group and taken only when it ends in a node with
     /// fewer elements per row than the region value it started from.
@@ -340,7 +381,7 @@ public static class PlacementPlanner
     /// Whether <paramref name="n"/> is an expert-indexed product over a weight bank with more experts than a row selects, so that a row reads
     /// only part of the weight (routed experts, as opposed to a bank every row runs through, such as shared experts with constant ids).
     /// </summary>
-    private static bool IsRoutedExpertProduct(Node n)
+    internal static bool IsRoutedExpertProduct(Node n)
         => n.Op.Name == "MatMulId" && n.Inputs.Length == 3 && n.Inputs[1].Weight is { } w && w.Shape.Rank == 3 && !w.Shape[0].IsSymbolic
            && n.Inputs[2].Shape is { Rank: 2 } ids && !ids[1].IsSymbolic && w.Shape[0].Fixed > ids[1].Fixed;
 
@@ -601,13 +642,14 @@ public static class PlacementPlanner
     private static bool IsHostOnly(Node n) => n.Inputs.Concat(n.Outputs).Any(v => v.Type.Kind == DataTypeKind.String);
 
     /// <summary>Device of every node: its group's device, the fallback for ops that device cannot run, and views follow their input.</summary>
-    private static int[] AssignNodes(ComputeGraph graph, List<DeviceSlot> slots, Dictionary<string, int> groupDevice, int fallbackSlot, Func<Node, string> groupOf)
+    private static int[] AssignNodes(ComputeGraph graph, List<DeviceSlot> slots, Dictionary<string, int> groupDevice, int fallbackSlot, Func<Node, string> groupOf,
+        HashSet<Node> prediction)
     {
         var nodeSlot = new int[graph.Nodes.Count];
         for (int i = 0; i < graph.Nodes.Count; i++)
         {
             var n = graph.Nodes[i];
-            int s = groupDevice[groupOf(n)];
+            int s = prediction.Contains(n) && fallbackSlot >= 0 ? fallbackSlot : groupDevice[groupOf(n)];
             if (n.Op.Category is not (OpCategory.View or OpCategory.ControlFlow) && !slots[s].Device.Supports(n).IsSupported)
             {
                 if (fallbackSlot >= 0 && slots[fallbackSlot].Device.Supports(n).IsSupported)
@@ -821,7 +863,7 @@ public static class PlacementPlanner
         => n.Op.Category != OpCategory.ControlFlow && n.Attributes.Get("count_symbol", "") is { Length: > 0 } symbol
            && graph.DynamicSymbols.Any(d => d.Key == symbol);
 
-    private static List<GraphSegment> BuildSegments(ComputeGraph graph, int[] nodeSlot, List<DeviceSlot> slots, bool groupCounts)
+    private static List<GraphSegment> BuildSegments(ComputeGraph graph, int[] nodeSlot, List<DeviceSlot> slots, bool groupCounts, HashSet<Node> prediction)
     {
         // A GPU learns a data-dependent count only when its segment has finished (the count is read back with the outputs); the CPU
         // publishes it as soon as the node has run. Ordered by count level, the counts of one level share a segment, which ends where
@@ -838,7 +880,9 @@ public static class PlacementPlanner
             bool afterCount = schedule is { } s
                 ? previous >= 0 && s.Level[previous] != s.Level[i]
                 : runs.Count > 0 && slots[runs[^1].Slot].Device.Info.Kind != DeviceKind.Cpu && PublishesCount(runs[^1].Nodes[^1], graph);
-            if (runs.Count == 0 || runs[^1].Slot != nodeSlot[i] || controlFlow || runs[^1].Nodes[^1].Op.Category == OpCategory.ControlFlow || afterCount)
+            // Expert predictions run in segments of their own (the layers' segments and their GPU twins stay as without them).
+            bool predictionEdge = runs.Count > 0 && prediction.Contains(runs[^1].Nodes[^1]) != prediction.Contains(graph.Nodes[i]);
+            if (runs.Count == 0 || runs[^1].Slot != nodeSlot[i] || controlFlow || runs[^1].Nodes[^1].Op.Category == OpCategory.ControlFlow || afterCount || predictionEdge)
             {
                 runs.Add((nodeSlot[i], []));
             }

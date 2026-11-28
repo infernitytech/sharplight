@@ -20,6 +20,63 @@ internal static class HfSentenceTransformers
         AddPrompts(md, dir);
         AddMaxSequenceLength(md, dir);
         AddCrossEncoder(md, config);
+        HfLateInteraction.AddTo(md, dir, config);
+    }
+
+    /// <summary>Whether <paramref name="dir"/> is a sentence-transformers sparse encoder with a SPLADE pooling module (masked-LM logits, max-pooled).</summary>
+    public static bool IsSplade(string dir) => SpladeConfig(dir) is not null;
+
+    /// <summary>The config file of the SpladePooling module listed in <c>modules.json</c>, or null.</summary>
+    private static string? SpladeConfig(string dir)
+    {
+        string modules = Path.Combine(dir, "modules.json");
+        if (!File.Exists(modules))
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(modules));
+        foreach (var module in doc.RootElement.EnumerateArray())
+        {
+            string type = module.TryGetProperty("type", out var typeElement) ? typeElement.GetString() ?? "" : "";
+            if (type.EndsWith(".SpladePooling", StringComparison.Ordinal))
+            {
+                string path = module.TryGetProperty("path", out var pathElement) ? pathElement.GetString() ?? "" : "";
+                return Path.Combine(dir, path, "config.json");
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// SPLADE pooling: sentence-transformers' activation "relu" is log(1 + relu(x)), "log1p_relu" adds another log(1 + x); the pooling must
+    /// be "max" (the SPLADE models' default).
+    /// </summary>
+    private static void AddSplade(IDictionary<string, object> md, string config)
+    {
+        string activation = "relu";
+        if (File.Exists(config))
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(config));
+            var root = doc.RootElement;
+            if (root.TryGetProperty("pooling_strategy", out var strategy) && strategy.GetString() is { } s && s != "max")
+            {
+                throw new NotSupportedException($"{config}: SPLADE pooling_strategy '{s}' is not supported (only max).");
+            }
+
+            if (root.TryGetProperty("activation_function", out var a) && a.GetString() is { } act)
+            {
+                activation = act;
+            }
+        }
+
+        md[CanonicalKeys.SparseActivation] = activation switch
+        {
+            "relu" => "log1p_relu",
+            "log1p_relu" => "log1p_log1p_relu",
+            _ => throw new NotSupportedException($"{config}: SPLADE activation_function '{activation}' is not supported (relu, log1p_relu)."),
+        };
     }
 
     /// <summary>Pooling / normalization from <c>modules.json</c>.</summary>
@@ -47,6 +104,10 @@ internal static class HfSentenceTransformers
             else if (type.EndsWith(".Dense", StringComparison.Ordinal))
             {
                 CheckDense(dir, path);
+            }
+            else if (type.EndsWith(".SpladePooling", StringComparison.Ordinal))
+            {
+                AddSplade(md, Path.Combine(dir, path, "config.json"));
             }
         }
 

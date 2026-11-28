@@ -1,0 +1,126 @@
+using Sharplight.Graph;
+using Sharplight.Runtime;
+using Sharplight.Runtime.Experts;
+using Sharplight.Tests;
+
+namespace Sharplight.Cpu.Tests;
+
+/// <summary>
+/// Next-layer expert prediction (<see cref="ExpertPrediction"/>) for routed experts on disk: the compiled graph applies the next layer's router
+/// to the current layer's hidden state in a CPU segment of its own, the store reads the predicted experts ahead, and the outputs stay those
+/// of the resident experts bit for bit.
+/// </summary>
+public sealed class DiskExpertPredictionTests
+{
+    private const int Hidden = 64;
+    private const int Inner = 32;
+    private const int Experts = 64;
+    private const int Slots = 4;
+    private const int Layers = 3;
+
+    // Per layer: a dense product, then a routed MoE block (RmsNorm, router, top-k, softmax over the selected scores, gate / up / down).
+    private static ComputeGraph BuildGraph(FileWeights file, out Value x, out long denseBytes)
+    {
+        var tg = new TestGraph();
+        Value Weight(string name, int seed, params long[] dims)
+        {
+            var info = file.AddF32(name, Kit.Rand((int)dims.Aggregate(1L, (a, b) => a * b), seed, 0.2f), dims);
+            tg.Weights[name] = info;
+            return tg.B.Weight(name);
+        }
+
+        x = tg.InF("x", TestGraph.T, Hidden);
+        var h = x;
+        for (int layer = 0; layer < Layers; layer++)
+        {
+            using var _ = tg.B.Group($"layers.{layer}");
+            // A small residual update: consecutive layers see similar hidden states, as in a real model.
+            h = tg.B.Add(h, tg.B.MatMul(h, tg.WF($"dense{layer}", Kit.Rand(Hidden * Hidden, layer, 0.02f), Hidden, Hidden)));
+            var normed = tg.B.RmsNorm(h, tg.WF($"norm{layer}", Enumerable.Repeat(1f, Hidden).ToArray(), Hidden), 1e-6f);
+            // Every layer routes with the same router, so the prediction from the previous layer is mostly right.
+            var logits = tg.B.MatMul(normed, tg.WF($"router{layer}", Kit.Rand(Hidden * Experts, 99, 1f), Hidden, Experts));
+            var top = tg.B.Emit("TopK", [logits], Attributes.From(("k", (long)Slots)));
+            var ids = top[1];
+            var slotWeights = tg.B.Reshape(tg.B.Emit1("Softmax", [top[0]]), 0, Slots, 1);
+            var gate = tg.B.Emit1("MatMulId", [normed, Weight($"gate{layer}", 10 + layer, Experts, Inner, Hidden), ids]);
+            var up = tg.B.Emit1("MatMulId", [normed, Weight($"up{layer}", 20 + layer, Experts, Inner, Hidden), ids]);
+            var act = tg.B.Mul(tg.B.Emit1("Silu", [gate]), up);
+            var down = tg.B.Emit1("MatMulId", [act, Weight($"down{layer}", 30 + layer, Experts, Hidden, Inner), ids]);
+            var summed = tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, slotWeights), 0, 2, 1)]);
+            h = tg.B.Add(h, tg.B.Reshape(summed, 0, Hidden));
+        }
+
+        tg.B.Output("y", h);
+        denseBytes = Layers * (2 * Hidden * Hidden + Hidden * Experts + Hidden) * sizeof(float);
+        return tg.B.Build();
+    }
+
+    private static PlacementOptions Options(IComputeDevice device, IComputeDevice fallback, long denseBytes, ExpertStore? store) => new()
+    {
+        Devices = [new DeviceSlot { Device = device, MemoryLimit = denseBytes + (64 << 10) }],
+        Fallback = new DeviceSlot { Device = fallback },
+        Compile = new CompileOptions
+        {
+            MaxTokens = 64,
+            ContextLength = 4,
+            DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot },
+            DiskExperts = store,
+        },
+        ReservePerDevice = 0,
+        ReservePerSegment = 0,
+    };
+
+    [Fact]
+    public void PredictionsReadAheadWithoutChangingTheOutput()
+    {
+        using var file = new FileWeights();
+        var graph = BuildGraph(file, out var x, out long denseBytes);
+        using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        // The smallest cache (64 slots per pool) against 3 x 64 experts per weight: every token reads.
+        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4));
+        using var resident = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, null));
+        using var disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
+
+        Assert.Equal(Layers, disk.Plan.DiskExpertGroups.Count);
+        var predictions = disk.Plan.Segments.Where(s => s.Nodes.Any(n => n.Op == StandardOps.ExpertPrefetch)).ToList();
+        Assert.Equal(Layers - 1, predictions.Count);
+        Assert.All(predictions, s => Assert.Equal(1, s.DeviceSlot));
+        // The prediction carries the router's top-k values next to the ids (the scores of the trace and of SHARPLIGHT_EXPERT_PREDICT_MASS).
+        Assert.All(disk.Graph.Nodes.Where(n => n.Op == StandardOps.ExpertPrefetch), n => Assert.Equal(2, n.Inputs.Length));
+        Assert.DoesNotContain(resident.Graph.Nodes, n => n.Op == StandardOps.ExpertPrefetch);
+
+        float[] Run(CompiledModel m, int step)
+        {
+            Kit.Set(m, x, Kit.Rand(Hidden, 100 + step));
+            var p = Kit.P(1);
+            m.Run(p);
+            return Kit.Out(m, "y", p);
+        }
+
+        for (int step = 0; step < 6; step++)
+        {
+            Assert.Equal(Run(resident, step), Run(disk, step));
+        }
+
+        var stats = store.Statistics;
+        Assert.Equal(6 * (Layers - 1), stats.Predictions);
+        Assert.True(stats.PredictedReads > 0, stats.ToString());
+        Assert.True(stats.PredictedUsed > 0, stats.ToString());
+        Assert.True(stats.PredictedUsed <= stats.ReadAhead && stats.PredictedReads <= stats.Prefetched, stats.ToString());
+    }
+
+    [Fact]
+    public void AdmissionByScoreTakesTheBestRanksUpToTheShare()
+    {
+        float[] row = [0.4f, 0.25f, 0.15f, 0.1f, 0.05f, 0.03f, 0.01f, 0.01f];
+        Assert.Equal(5, new ExpertAdmission(0, 0).Ranks(row));
+        Assert.Equal(3, new ExpertAdmission(3, 0).Ranks(row));
+        Assert.Equal(8, ExpertAdmission.All.Ranks(row));
+        Assert.Equal(1, new ExpertAdmission(int.MaxValue, 0.4f).Ranks(row));
+        Assert.Equal(3, new ExpertAdmission(int.MaxValue, 0.75f).Ranks(row));
+        Assert.Equal(4, new ExpertAdmission(4, 0.99f).Ranks(row));
+        Assert.Equal(8, new ExpertAdmission(int.MaxValue, 1f).Ranks(row));
+        Assert.Equal(1, new ExpertAdmission(0, 0).Ranks(1));
+    }
+}

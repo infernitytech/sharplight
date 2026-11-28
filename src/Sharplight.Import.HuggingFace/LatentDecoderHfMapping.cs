@@ -7,7 +7,7 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// Hugging Face checkpoints with multi-head latent attention → canonical <c>latent_decoder</c> (vocabulary documented on
 /// <c>LatentDecoderAdapter</c>): <c>deepseek_v2</c>, <c>deepseek_v3</c> / <c>kimi_k2</c>, <c>glm4_moe_lite</c> (GLM-4.7-Flash),
-/// <c>minicpm3</c>, <c>hy_v4</c> (Hunyuan v4, <c>LatentDecoderHfMapping.HyV4.cs</c>), <c>hy_v4_flash</c> (Hy4-flash, <c>LatentDecoderHfMapping.HyV4Flash.cs</c>), <c>glm5_next</c> (GLM-5.3-Flash, <c>LatentDecoderHfMapping.Glm5Next.cs</c>), <c>xing4_0</c> (Xing4.0, <c>LatentDecoderHfMapping.Xing40.cs</c>) and <c>mistral4</c> (softmax routing over groups scored by their two best experts, Llama-4-style query temperature). The combined <c>kv_b_proj</c> is split into the per-head absorbed key/value up-projections; per-expert
+/// <c>minicpm3</c>, <c>hy_v4</c> (Hunyuan v4, <c>LatentDecoderHfMapping.HyV4.cs</c>), <c>hy_v4_flash</c> (Hy4-flash, <c>LatentDecoderHfMapping.HyV4Flash.cs</c>), <c>glm5_next</c> (GLM-5.3-Flash, <c>LatentDecoderHfMapping.Glm5Next.cs</c>), <c>xing4_0</c> (Xing4.0, <c>LatentDecoderHfMapping.Xing40.cs</c>), <c>gigachat4</c> (GigaChat4, <c>LatentDecoderHfMapping.GigaChat4.cs</c>) and <c>mistral4</c> (softmax routing over groups scored by their two best experts, Llama-4-style query temperature). The combined <c>kv_b_proj</c> is split into the per-head absorbed key/value up-projections; per-expert
 /// tensors are stacked; multi-token-prediction layers (after <c>num_hidden_layers</c>) map like decoder layers below
 /// <c>mtp.layers.{j}.</c>, with their NextN tensors (<see cref="HfNextnTensors"/>).
 /// </summary>
@@ -18,10 +18,10 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
 
     /// <inheritdoc/>
     public IReadOnlyList<string> ModelTypes { get; } =
-        ["deepseek_v2", "deepseek_v3", "kimi_k2", "glm4_moe_lite", "minicpm3", "mistral4", "hy_v4", "kimi_linear", "bailing_hybrid", "deepseek_v32", "glm_moe_dsa", "glm5_next", "glm5_next_text", "xing4_0", "kimi_k3", "kimi_k31", "hy_v4_flash", "raon1_mini", "raon1_nano"];
+        ["deepseek_v2", "deepseek_v3", "kimi_k2", "glm4_moe_lite", "minicpm3", "mistral4", "hy_v4", "kimi_linear", "bailing_hybrid", "deepseek_v32", "glm_moe_dsa", "glm5_next", "glm5_next_text", "xing4_0", "kimi_k3", "kimi_k31", "hy_v4_flash", "raon1_mini", "raon1_nano", "gigachat4"];
 
     /// <inheritdoc/>
-    public IEnumerable<string> Validate(HfConfig config) => IsHyV4Flash(config) ? ValidateHyV4Flash(config) : [];
+    public IEnumerable<string> Validate(HfConfig config) => IsHyV4Flash(config) ? ValidateHyV4Flash(config) : IsGigaChat4(config) ? ValidateGigaChat4(config) : [];
 
     private static bool IsMiniCpm(HfConfig c) => c.ModelType == "minicpm3";
 
@@ -107,6 +107,10 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         {
             AddHyV4HyperParameters(md, a, c);
         }
+        else if (IsGigaChat4(c))
+        {
+            AddGigaChat4HyperParameters(md, a, c);
+        }
         else if (HasIndexer(c) && !IsGlm5Next(c))
         {
             md[a + "attention.indexer.token_budget"] = c.Int("index_topk");
@@ -121,7 +125,8 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
     /// DeepSeek-V3.2 and GLM-5 (DSA): a sparse-attention indexer picks <c>index_topk</c> tokens per query (Hunyuan v4 has one too, see
     /// <c>AddHyV4HyperParameters</c>).
     /// </summary>
-    private static bool HasIndexer(HfConfig c) => c.ModelType is "deepseek_v32" or "glm_moe_dsa" || IsGlm5Next(c) || (IsKimiK3(c) && DsaConfig(c) is not null);
+    private static bool HasIndexer(HfConfig c) => c.ModelType is "deepseek_v32" or "glm_moe_dsa" || IsGlm5Next(c) || (IsKimiK3(c) && DsaConfig(c) is not null)
+        || (IsGigaChat4(c) && c.GetInt("index_topk") is not null);
 
     /// <summary>The DSA indexer tensors below <c>self_attn.indexer.</c>, HF suffix to canonical suffix (norm and head weights in f32).</summary>
     private static readonly Dictionary<string, string> s_indexerTensors = new(StringComparer.Ordinal)
@@ -329,7 +334,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            if (TryMapGlobal(c, name, w, collector) || (IsRaon1(c) && TryMapRaon1Global(name, w, collector)) || ((IsHyV4(c) || IsHyV4Flash(c)) && TryMapHyV4Global(name, w, collector)))
+            if (TryMapGlobal(c, name, w, collector) || (IsGigaChat4(c) && TryMapGigaChat4Global(name, w, collector)) || (IsRaon1(c) && TryMapRaon1Global(name, w, collector)) || ((IsHyV4(c) || IsHyV4Flash(c)) && TryMapHyV4Global(name, w, collector)))
             {
                 continue;
             }
@@ -352,6 +357,11 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
             }
 
             int layer = int.Parse(m.Groups[1].Value);
+            if (IsGigaChat4(c) && layer >= layers)
+            {
+                continue;   // the multi-token-prediction layer is not imported
+            }
+
             string suffix = IsRaon1(c) ? NormalizeRaon1Suffix(m.Groups[2].Value)
                 : IsDeltaHybrid(c) ? NormalizeDeltaHybridSuffix(c, m.Groups[2].Value) : m.Groups[2].Value;
             // Multi-token-prediction (NextN) layers follow the trunk: an ordinary layer plus the NextN tensors, below mtp.layers.{j}.
@@ -368,6 +378,10 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
                 continue;
             }
             else if (layer < layers && IsDeltaHybrid(c) && IsDeltaLayer(c, layer) && TryMapDeltaLayer(c, prefix, suffix, w, collector, convolutions))
+            {
+                continue;
+            }
+            else if (IsGigaChat4(c) && TryMapGigaChat4Layer(c, layer, prefix, suffix, w, collector))
             {
                 continue;
             }

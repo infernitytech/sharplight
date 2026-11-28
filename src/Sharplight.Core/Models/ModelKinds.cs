@@ -16,6 +16,14 @@ public static class ModelKinds
     /// <summary>A query and documents in, relevance scores out (<c>Sharplight.Llm.Embeddings.ITextReranker</c>).</summary>
     public const string TextReranking = "text-reranking";
 
+    /// <summary>
+    /// Texts in, one vector per token out, scored by late interaction (MaxSim): ColBERT-style retrieval (<c>Sharplight.Llm.Embeddings.IMultiVectorEmbedder</c>).
+    /// </summary>
+    public const string MultiVectorEmbedding = "multi-vector-embedding";
+
+    /// <summary>Texts in, sparse weights over the vocabulary out: SPLADE-style learned sparse retrieval (<c>Sharplight.Llm.Embeddings.ISparseEmbedder</c>).</summary>
+    public const string SparseEmbedding = "sparse-embedding";
+
     /// <summary>Audio in, text with timestamps out (<c>Sharplight.Speech.ISpeechRecognizer</c>).</summary>
     public const string SpeechRecognition = "speech-recognition";
 

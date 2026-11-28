@@ -12,7 +12,7 @@ namespace Sharplight.Architectures;
 /// <remarks>
 /// Per query row t and key position j: <c>score = Σ_h w[t, h] · relu(q[t, h] · k[j])</c> with q = the query input projected by
 /// <c>attention.indexer.q_up.weight</c> [H·D, q_in] (DSA: the normalized compressed query), k = LayerNorm(<c>attention.indexer.k.weight</c>
-/// [D, hidden] · h) with <c>attention.indexer.k_norm.{weight,bias}</c>, and w = <c>attention.indexer.head_weights.weight</c> [H, hidden] · h
+/// [D, hidden] · h) with <c>attention.indexer.k_norm.{weight,bias}</c> (an RMS norm when there is no bias, GigaChat4), and w = <c>attention.indexer.head_weights.weight</c> [H, hidden] · h
 /// scaled by 1/sqrt(H·D) (the reference's per-head and softmax scales; positive factors commute with the relu). The rotary part of q and k
 /// (the layer's rope dimensions, at the start or at the end of each row) is rotated like the attention's, with the indexer's pairing style.
 /// The selection is <c>IndexerTopK</c>; rows that see at most the budget keep every position.
@@ -73,7 +73,8 @@ internal sealed class SparseAttentionIndexer(SparseAttentionIndexerOptions optio
 
         var q = b.Reshape(b.Linear(queryInput, prefix + "attention.indexer.q_up.weight", name: $"{prefix}indexer_q"), 0, heads, dims);
         q = ScalableSoftmax.Apply(b, q, logPositions, prefix + "attention.indexer.ssmax");
-        var k = valuePooled
+        // The key norm is a LayerNorm with bias (DeepSeek), or an RMS norm without one (value-pooled keys, GigaChat4).
+        var k = valuePooled || !b.HasWeight(prefix + "attention.indexer.k_norm.bias")
             ? b.RmsNorm(b.Linear(h, prefix + "attention.indexer.k.weight"), b.Weight(prefix + "attention.indexer.k_norm.weight"), options.NormEps, $"{prefix}indexer_k")
             : b.Emit1("LayerNorm", [b.Linear(h, prefix + "attention.indexer.k.weight"), b.Weight(prefix + "attention.indexer.k_norm.weight"),
                 b.Weight(prefix + "attention.indexer.k_norm.bias")], Attributes.From(("eps", options.NormEps)), $"{prefix}indexer_k");

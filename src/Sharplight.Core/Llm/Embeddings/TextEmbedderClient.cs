@@ -56,9 +56,13 @@ internal sealed class TextEmbedderClient : ITextEmbedder
     internal PackedBatchRunner Runner => _runner;
 
     /// <summary>Compiles a packed-sequence graph of <paramref name="model"/> for its batch settings (<see cref="TaskLoadOptions.MaxBatchTokens"/> rows).</summary>
-    internal static PackedBatchRunner Compile(TaskModel model, string graph, string output)
+    /// <param name="model">The model.</param>
+    /// <param name="graph">The packed-sequence graph.</param>
+    /// <param name="output">The output read back.</param>
+    /// <param name="maxTokens">Rows per batch when positive and below the load options' (graphs with very wide outputs, such as SPLADE's vocabulary logits).</param>
+    internal static PackedBatchRunner Compile(TaskModel model, string graph, string output, int maxTokens = 0)
     {
-        int maxTokens = model.Options.MaxBatchTokens;
+        maxTokens = maxTokens > 0 ? Math.Min(maxTokens, model.Options.MaxBatchTokens) : model.Options.MaxBatchTokens;
         var compiled = model.Compile(model.Definition.Graph(graph), new Dictionary<string, long> { [WellKnown.SequenceSymbol] = MaxBatchSequences },
             maxTokens, contextLength: 1);
         try

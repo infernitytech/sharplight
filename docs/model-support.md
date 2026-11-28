@@ -3775,7 +3775,7 @@ Check of the tool path: stabilityai/sd-turbo (`StableDiffusionPipeline`) and Wan
 | 3 | google/embeddinggemma-2 | 2026-09-14 | 587k / 3.5k | HF `embedding_gemma2` with audio and vision towers | **verified** (bring-up round 3, section 25): the release stores the composite model without the `model.` prefix and keys `per_layer_config` by zero-padded indices; both are read now |
 | 4 | nvidia/Nemotron-3.5-Rerank-1B-BF16 | 2026-11-13 | 894 / 2 | `mistral3` sequence classifier (`is_causal: false`, mean pooling, `score` head, sentence-transformers prompt template, remote code), NVIDIA license | rejected (`language_model.score.weight` unmapped). Needs the bidirectional Ministral 3 path plus the score head of 23.8 on a decoder, and the prompt template; about 1 day |
 | 5 | tencent/OmniEVIE-4B | 2026-11-24 | 399 / 20 | `qwen3_5` with custom projection heads | rejected (`custom_text_proj`, `mlp_w1`, ... unmapped) |
-| 6 | Linkup-Platform/linkup-sparseup-embed-v2 | 2026-11-18 | 224 / 15 | ModernBERT SPLADE (`vocab_fold_index`) | rejected: sparse (SPLADE) output not implemented |
+| 6 | Linkup-Platform/linkup-sparseup-embed-v2 | 2026-11-18 | 224 / 15 | ModernBERT SPLADE (`vocab_fold_index`) | rejected: SPLADE output exists since #26 (section 35) for BERT MLM heads; ModernBERT MLM heads and `vocab_fold_index` are not read yet |
 | 7 | perplexity-ai/pplx-embed-v2-context-0.6b, jinaai/jina-embeddings-v5-text-nano, knowledgator/EdgeCoder | 2026-10 / 01 / 10 | 2.2k, 84k, 3.3k | `pplx_contextual_qwen3_5`, `jina_embeddings_v5`, `deberta-v2` | rejected: model_type not supported |
 | 8 | opensearch-project/opensearch-neural-embed-v1, microsoft/harrier-oss-v1-27b, facebook/meta-encoder-v1 | 2026-11 / 03 / 11 | 615, 7.7k, 936 | `qwen3`, `gemma3_text`, `muse_glimmer` | import; tokenizers identical. Not compared |
 | 9 | minishlab/blink-8M, -code-16M, -multilingual-64M | 2026-11 | 2.7k / 33 | model2vec static embeddings | not checked (no importer) |
@@ -4342,10 +4342,46 @@ values are 0 with a false observation flag, which is what uni2ts' imputation lea
 Verification of the sampling model: the mixture parameters of every step are compared with uni2ts' distribution object; the sampled forecast (20000
 seeded paths) is compared in probability space with the quantiles of 20000 torch samples: every reference quantile at level l lies between the
 forecast's quantiles at l ± 0.025 (about five standard errors), which holds for all 6 748 checks of the eight cases (torch's RNG is not reproduced, and
-level-space bounds fail in heavy tails, where torch's own seeds differ by up to a quarter of the forecast range on the constant series). Not done: multivariate series and
-covariates (the variate ids and the variate bias; the multivariate API of section 30 exists, Moirai's default `ForecastAsync(TimeSeriesForecastRequest)` forecasts every
-target on its own), batching several series in one pass, a KV cache for Moirai-MoE's patch-by-patch decoding (every pass re-scales the path, so the
-reference re-runs the whole sequence too).
+level-space bounds fail in heavy tails, where torch's own seeds differ by up to a quarter of the forecast range on the constant series). Not done:
+batching several independent series in one pass, multivariate requests on Moirai-MoE (it keeps the default implementation of section 30), the
+automatic patch size for multivariate requests on Moirai 1.1 (refused; uni2ts' validation loss over several targets and covariates is not ported), a KV
+cache for Moirai-MoE's patch-by-patch decoding (every pass re-scales the path, so the reference re-runs the whole sequence too).
+
+### 29.1 Multivariate series and covariates (2026-11-28, issue #112)
+
+Moirai 1.1 and 2.0 implement `ForecastAsync(TimeSeriesForecastRequest)` natively (`SupportsCovariates` true), as uni2ts packs `target_dim` > 1,
+`feat_dynamic_real` and `past_feat_dynamic_real`. Every series is a variate (`MoiraiVariates`): the targets, then the covariates with a known future (uni2ts'
+`feat_dynamic_real`), then the past-only ones (`past_feat_dynamic_real`), up to 128 per request. All take the last context-length steps, left-padded to
+whole patches, and share the time ids, which follow the patches where any target is observed (uni2ts reduces the observation mask over the targets; the
+covariates do not count). Each variate has its own standard scaler (`PackedStdScaler` groups by sample and variate) over its observed values outside the
+prediction rows: a known-future covariate's horizon values are not prediction rows, so they enter its scaler. A request with one target and no covariates
+takes the univariate path unchanged.
+
+The variate attention bias (`encoder.layers.{i}.self_attn.var_attn_bias.emb.weight` [2, heads]: row 1 for keys of the same variate, row 0 for others)
+is exact: graphs rebuilt with the adapter dimension `variateColumns` = C (`TimeSeriesGraphs.VariateColumnsDimension`, C = the variate count rounded up to
+a multiple of 8, through `TaskModel.DefinitionFor`, so `.slm` packages work too) take an f32 input `variates` [rows, C] with the one-hot variate id of every
+row. After the rotary embedding the keys get the C one-hot columns and the queries per head `(w0 + onehot · (w1 − w0)) · √d`, so the score scale
+1 / √d turns their product into exactly the pair's bias. Univariate graphs are unchanged (the bias is a per-head constant there). The multivariate graphs
+compile on first use per C (and patch size), with the row bound the request needs (doubled when a larger one comes).
+
+- **Moirai 1.1**: one pass; rows in uni2ts' order (targets' context patches, targets' horizon patches with the mask embedding, the known-future
+  covariates' context and horizon patches with their values, the past-only covariates' context patches), attention over all rows. Every target is
+  sampled from its own mixtures (one seeded generator for all targets).
+- **Moirai 2.0**: rows ordered by time id (per patch the rows of all variates), so uni2ts' mask, causal in time across variates, is a span per row; a
+  known-future covariate's horizon rows join a pass once the fed rows reach their time (the first pass reads the last context row of every target, which
+  sees none of them). Longer horizons feed every target its level's forecast in one sequence per level and pool the levels × levels forecasts per target,
+  as the univariate path does.
+
+Reference: `reference_moirai.py --multivariate <model>` (refs/<model>-multivariate.json, the format of section 30) feeds uni2ts' forward directly (whole
+history as the context, missing values 0 with a false flag in every series): Moirai2Forecast.predict imputes with CausalMeanImputation and slices
+`feat_dynamic_real` to the context length, which does not fit covariates with a future. uni2ts' Moirai2Forecast.forward breaks on several targets once the
+horizon needs a second pass (the first fed block is rearranged with `predict_token = num_predict_token` though the rows of all targets are predicted
+together, an einops shape error); the script patches that one argument to the assigned row count, as the later blocks already use. Seven cases: two and
+three targets, two targets with leading and inner gaps, two targets over 150 steps (three passes on 2.0), one target with a past-only and two known-future
+covariates (one with gaps), one target with a covariate over 200 steps, two targets with a known-future covariate. Moirai 2.0 matches every quantile within
+1.3e-6 of the forecast's range (CPU and GPU, `Moirai2_multivariate_forecasts_match_the_reference`); Moirai 1.1 (patch size 32) every scaler and mixture
+parameter within 6e-6 (`Moirai1_multivariate_distributions_match_the_reference`), and the sampled quantiles pass the probability-space check of 20000
+samples (`Moirai1_multivariate_sampled_quantiles_match_the_reference_statistically`).
 
 ## 30. Time series: Chronos-2, multivariate series and covariates (2026-11-27, issue #91)
 
@@ -4365,7 +4401,7 @@ covariate's fed-back forecast with its known values).
 
 API: `ITimeSeriesForecaster.ForecastAsync(TimeSeriesForecastRequest, options)` takes several targets (aligned, equal length) and covariates
 (`TimeSeriesCovariate`: a history and, for known-future covariates, the values over the horizon); all series of one request are one group. Models with
-`SupportsCovariates` (Chronos-2) forecast the group jointly; the others get a default implementation that forecasts every target on its own and rejects
+`SupportsCovariates` (Chronos-2, Moirai 1.1 / 2.0 since #112, section 29.1) forecast the group jointly; the others get a default implementation that forecasts every target on its own and rejects
 covariates (`NotSupportedException`). Without a horizon option, the known futures' length is the horizon. Categorical covariates (the pipeline's ordinal /
 target encoding of string columns) are not supported; encode them as numbers.
 
@@ -4387,7 +4423,7 @@ step. Requested levels outside the native ones are interpolated as `interpolate_
 
 Not done: categorical covariates, the pipeline's cross-learning mode (several requests as one group) and batching several requests in one pass (section 31 batches
 Chronos-Bolt only),
-Moirai's multivariate path (variate ids, the variate attention bias, covariate rows; see section 29), TimesFM's covariates.
+TimesFM's covariates (Moirai's multivariate path is section 29.1).
 
 ## 31. Time series: forecasting endpoint and batched Chronos-Bolt (2026-11-27, issue #92)
 
@@ -4476,7 +4512,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | # | Model | Kind | dl30 / likes | Format | Status |
 |---|---|---|---|---|---|
 | 1 | ggml-org/Inkling-2-Mini-GGUF (873k), ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF (98k) | text | 873k / 121 | GGUF `inkling2_loop`, BF16 / Q8_0 / IQ4_NL / NVFP4; GSQ-RCO IQ2–IQ3 mixes | **fixed + verified** (IQ4_NL): every file passed the header check and then failed loading with "Pre-tokenizer 'inkling2' is not supported". Upstream llama.cpp's converter writes `tokenizer.ggml.pre = inkling2` (o200k split, `ignore_merges`, no BOS, as tokenizer.json). Now: 32 greedy tokens identical to llama.cpp 115deee on CUDA for both raw prompts of `tools/parity/spec.json`, the spec's 7 tokenizer texts identical to `llama-tokenize`, the sweep text identical to transformers. The GSQ-RCO files import; their `dspark-*` drafters are rejected (#193) |
-| 2 | ai-sage/GigaChat4-37B-A4B (+ `-GGUF` 33k, 708B-A41B) | text | 815 / 108 | HF / GGUF `gigachat4` | rejected (model_type / architecture). Hybrid Gated DeltaNet + MLA with an indexer + 192-expert MoE, GatedNorm sandwich norms; not in upstream llama.cpp. #191 |
+| 2 | ai-sage/GigaChat4-37B-A4B (+ `-GGUF` 33k, 708B-A41B) | text | 815 / 108 | HF / GGUF `gigachat4` | **supported** since section 34 (#191): hybrid Gated DeltaNet + MLA with an indexer + 192-expert MoE, GatedNorm sandwich norms; not in upstream llama.cpp |
 | 3 | Aleph-Alpha/Kolibri-1.1-GGUF | text | 50k / 37 | GGUF `kolibri1` | **check fixed**: the header check accepted every file and the import then failed on a missing k weight; Kolibri 1.1's `attention.kv_source_map` and `attention.indexer.types` are now rejected from the header with that reason. Support: #192 |
 | 4 | taronaeo/Gemma-4-E4B-IT-BE-GGUF | text | 111k / 0 | big-endian GGUF (s390x) | **check fixed**: the probe found no header (ModelSweep overflowed its range loop, Studio read 64 MiB and showed "header could not be read"); big-endian files are now rejected with that reason after the first read (`GgufHeaderProbe.IsBigEndian`, `GgufFile.Open`) |
 | 5 | KRAFTON/Raon-1-mini (+ `-gguf` 32k) | text | 2.0k / 208 | HF MXFP8, GGUF `raon1` | imports (supported since section 23 by the Raon-1 work); the GGUF's `dflash-raon-1-mini` is reported as a draft file |
@@ -4509,3 +4545,80 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
   `SWEEP_IDS=1` prints the token ids for a reference run outside the sweep.
 
 Catalog: `inkling-2-mini` gained the ggml-org IQ4_NL GGUF variant (17.6 GB, text decoder; the entry stays partial), `hs-embed-1` is new.
+
+## 34. GigaChat4 (2026-11-28, issue #191)
+
+`ai-sage/GigaChat4-37B-A4B` (HF `gigachat4`, remote code, block-scaled FP8) and its `-GGUF` repository (`general.architecture gigachat4`, written
+by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the 708B-A41B sibling (same model type), run on the latent decoder:
+
+- **Layers**: Gated DeltaNet at every layer outside `full_attention_layers` (Qwen3-Next's layout: fused `in_proj_qkvz` / `in_proj_ba`, value heads
+  grouped by key head, a scalar decay per value head; output RMS norm gated by sigmoid(z) and scaled by `linear_sigmoid_gate_scale` 2), as the new
+  `GatedDeltaNetAttention` mixer next to the per-channel `ChannelDeltaAttention`; DeepSeek MLA at the others with a per-channel sigmoid output gate
+  (`gated_attention`), the compressed query and latent scaled by sqrt(hidden / rank) after their norms (`use_mla_scaling_factor`;
+  `attention.q_latent_scale` / `attention.latent_scale`, the indexer reads the scaled query latent) and a DSA indexer (top-2048, rope-first neox
+  pairs, key RMS norm without bias). Every norm is a `GatedNorm` (RMS norm · 2 · sigmoid(W_down · silu(W_up · n)), rank 16; `GatedRmsNorm`,
+  canonical `{norm}.gate_up.weight` / `{norm}.gate_down.weight`, `norm.gate_scale`), with sandwich norms after both sub-layers, SwiGLU clamped at
+  10 in every MLP (gate before the SiLU, up symmetric), DeepSeek-V3 sigmoid routing (192 experts, top 8, one shared expert, scale 2.5) and logits
+  soft-capped at 30. The NextN layer is not imported (#201).
+- **GGUF**: llama.cpp's qwen3next names for the delta layers (`attn_qkv` = [q | k | v], `attn_gate` = z, `ssm_*`), deepseek2's for MLA (`attn_k_b` /
+  `attn_v_b`, `attn_gate` the output gate), `{norm}_gate_up` / `{norm}_gate_down` for the gates, `attention.recurrent_layers` marking the delta
+  layers. The files store none of the gating factors or the latent scaling, and the converter folds none of them into the weights (every norm,
+  gate, convolution, `ssm_a` and `ssm_dt` tensor of the Q4_K_M file equals the safetensors one; the quantized projections correlate 0.997 with
+  scale 1), so the mapping takes GigaChat4's fixed values (2, 2, sqrt(hidden / rank); the same in the 708B config). Pre-tokenizer `gigachat4` is
+  the o200k split (`gpt-4o`).
+- **Header check** (`bench/ModelSweep`): the four GGUF variants of both sizes (Q4_K_M, Q6_K, Q8_0, BF16), the FP8 releases, `-bf16` and `-base`
+  checkpoints all pass the check and import (`latent_decoder`; the base checkpoints have no chat template).
+- **Tiny models**: `mk_tiny_remote_code.py gigachat4` (8 layers, full attention at 3 and 7, indexer top-4 so prompts select; the dense
+  regime gives another first id and moves the prompt logits by 14) and `mk_tiny_gigachat4_gguf.py` (the same weights in ai-sage's layout): 21
+  greedy ids and the prompt logits of the remote code (transformers 5.24, float32) on CPU and Vulkan (llvmpipe); the GGUF case reads the HF
+  checkpoint's logits from `tiny-random-gigachat4-f32.reference_logits.json` beside it (`LinearAttentionFamilyCases`). The first checkpoint
+  (seed 0, weight std 0.15) failed the logit check on Vulkan and CUDA on the RTX 4090 (3.24 of 16.4) because of the checkpoint itself:
+  the layer-3 indexer's top-4 at prompt row 19 had a 0.001 near-tie. Rounding every Linear's weight and input to f16 in transformers
+  (`tools/f16_robustness.py`) moves the logits by 3.20 and flips that selection and later expert routings. llvmpipe has no tensor-core
+  GEMMs, computes in f32 and passed. Seed 24 with weight std 0.08, picked from a search over 32 seeds × 2 stds, has no top-k ties. The
+  same rounding moves its logits by 0.06 (0.35 %) and keeps all 24 ids.
+- **Real weights**: the Q4_K_M cut to blocks 0-3 and 7 with 16 experts (`truncate-gguf-remote.py ... --select-layers 0-3,7 --experts 16`,
+  artifact `models/gigachat4-q4km-cut-issue-191.tar.gz`) against transformers in float32 on exactly the cut's weights (`tools/gigachat4-gguf-to-hf.py`):
+  prompt logits within 1.3e-3 (rms 2.8e-4) and 24 of 24 greedy ids with f32 activations; with the default CPU int-dot path (8-bit activations,
+  29 prompt rows) the logits are within 0.2 (rms 0.04, correlation 0.9997) and the ids agree for 8 tokens until a 0.05 margin. The full Q4_K_M
+  (mapped, `--cpu --gpu-mem 60` on a host with 8 GB free) answers "What is the capital of France?" correctly in its thinking at 0.8 tok/s.
+- **CUDA** (#200, RTX PRO 4500 Blackwell): the tiny HF and GGUF cases give the 21 ids and pass the prompt-logit check; the cut gives all 24 ids
+  of transformers (the case now compares 24, with the int-dot matvec off as in every family case; with it on, CUDA leaves them at the 9th
+  token like the CPU int-dot path) and its prompt logits are within 0.022 of transformers (largest logit 10.7; 0.053 with int-dot; the
+  artifact now holds `GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.reference_logits.json` so the case checks them). The full Q4_K_M fits the 32 GB
+  GPU and answers "What is the capital of France? Answer in one sentence." with "The capital of France is Paris." after its thinking, at
+  147 tok/s decode. `RecurrentRollbackTests` (both tiny models) and `HubSweepFamilyServingTests` (the f32 GGUF) pass on CPU and CUDA
+  (`SHARPLIGHT_TEST_PROVIDER=cuda`, now honoured by both suites). The HF checkpoint's bf16 weights take f16 tensor-core GEMMs for batched
+  rows and the matvec for single rows, which moves one random prompt's 23rd greedy id; it passes with `matrix_f16` disabled, so the HF
+  checkpoint stays out of the serving test. So the `GatedRmsNorm` and grouped-head (`Tile`) paths agree with transformers on CUDA.
+- **Open**: NVIDIA Vulkan (#219; the RTX PRO 4500 container has no working Vulkan ICD), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
+  licence notice).
+
+## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)
+
+Two task kinds next to text embeddings and rerankers (docs/api-overview.md section 5): `multi-vector-embedding`
+(`IMultiVectorEmbedder`, also an `ITextReranker` by MaxSim) and `sparse-embedding` (`ISparseEmbedder`).
+
+- Import: Stanford ColBERT checkpoints (`architectures` `HF_ColBERT`; `artifact.metadata` gives the query / document lengths, markers,
+  `attend_to_mask_tokens`, `mask_punctuation`; `linear.weight` becomes `embedding_projection.0`), PyLate models (`config_sentence_transformers.json`
+  with `similarity_fn_name` MaxSim; the PyLate Dense module is the projection) and sentence-transformers SparseEncoder folders with a
+  `SpladePooling` module (BertForMaskedLM; `cls.predictions.*` becomes `mlm_head.*`, PyTorch `.bin` weights through the restricted unpickler).
+  The canonical keys are `late_interaction.*` and `sparse.activation` (CanonicalKeys).
+- Graphs: ColBERT runs the per-token `embed` graph (pooling "none", projection, L2 norm). Query expansion pads with [MASK] and, unless
+  the model attends to them, gives every row of the query only the real tokens as keys (packed row spans). SPLADE has its own
+  `sparse_embed` graph (MLM transform, vocabulary projection, max over the sequence, relu, log1p; at most 2048 tokens per pass).
+- References: `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py` (PyLate 1.6 encode, cross-checked against a
+  colbert-ai-style re-implementation with transformers for the Stanford checkpoints; sentence-transformers 5.3 SparseEncoder), venv with torch
+  CPU, transformers, sentence-transformers and pylate (fedora-ws: `~/venvs/retrieval`). Tests: `RetrievalReferenceTests`.
+
+| Model | Kind | Reference | CPU | GPU lowering (Vulkan on llvmpipe) | `.slm` (CPU) |
+|---|---|---|---|---|---|
+| colbert-ir/colbertv2.0 | ColBERT (BERT-base, 128 dims, query expansion) | PyLate = colbert-ai | tokens identical, min cos 1.000000, MaxSim err 1e-5 | identical, 1e-5 | identical |
+| answerdotai/answerai-colbert-small-v1 | ColBERT (MiniLM, 96 dims) | PyLate = colbert-ai | identical, 1e-5 | identical, 1e-5 | - |
+| lightonai/GTE-ModernColBERT-v1 | PyLate (ModernBERT, no query expansion) | PyLate | identical, 0 | identical, 0 | identical |
+| naver/splade-cocondenser-ensembledistil | SPLADE (BERT MLM, `.bin`) | ST SparseEncoder | tokens identical, max weight err 1e-5 | 1e-5 | identical |
+| prithivida/Splade_PP_en_v1 | SPLADE (BERT MLM, `.bin`) | ST SparseEncoder | 1e-5 | 2e-5 | - |
+
+One early run took the Vulkan rows on an RTX 4090 (F16 matrices): MaxSim within 0.003, sparse weights within 0.0023, min cosine
+0.999998. CUDA was not run. Not done yet (follow-up issues): ColPali / ColQwen (vision late interaction), the Studio Search page with
+ColBERT / SPLADE indexes, HTTP endpoints for multi-vector and sparse embeddings, and DistilBERT / ModernBERT SPLADE models (opensearch inference-free sparse, linkup-sparseup).

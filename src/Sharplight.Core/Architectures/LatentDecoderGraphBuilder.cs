@@ -17,6 +17,8 @@ internal sealed partial class LatentDecoderGraphBuilder
     private readonly LatentAttention[] _attentions;   // per trunk layer: NoPE layers have no rotary dimensions (the whole head is non-rotary)
     private readonly bool _ssmax;
     private readonly ChannelDeltaAttention _delta;
+    private readonly GatedDeltaNetAttention _gatedDelta;   // GigaChat4: Qwen3-Next-style Gated DeltaNet layers (scalar decay per value head)
+    private readonly bool[] _gatedDeltaLayers;
     private readonly IMlpActivation _activation;
     private readonly StateDefinition?[] _caches;
     private readonly (StateDefinition Conv, StateDefinition State)?[] _deltaStates;
@@ -64,8 +66,10 @@ internal sealed partial class LatentDecoderGraphBuilder
         _residuals = AttentionResiduals.Read(_src, _hp.Eps);
         _steeringScale = _src.Arch("mlp.steering_scale", 0f);
         Efforts = Enumerable.Range(0, _hp.LayerCount).Any(il => _src.Weight($"layers.{il}.mlp.steering") is not null) ? ReadEfforts(_src) : null;
-        _deltaStates = [.. Enumerable.Range(0, _hp.LayerCount).Select(il => ChannelDeltaAttention.IsPresent(_src.Weight, $"layers.{il}.")
-            ? _delta.DefineStates($"layers.{il}") : ((StateDefinition, StateDefinition)?)null)];
+        _gatedDelta = new GatedDeltaNetAttention(_src);
+        _gatedDeltaLayers = [.. Enumerable.Range(0, _hp.LayerCount).Select(il => GatedDeltaNetAttention.IsPresent(_src.Weight, $"layers.{il}."))];
+        _deltaStates = [.. Enumerable.Range(0, _hp.LayerCount).Select(il => _gatedDeltaLayers[il] ? _gatedDelta.DefineStates($"layers.{il}", options.RecurrentStateType)
+            : ChannelDeltaAttention.IsPresent(_src.Weight, $"layers.{il}.") ? _delta.DefineStates($"layers.{il}") : ((StateDefinition, StateDefinition)?)null)];
         _caches = new StateDefinition?[_hp.LayerCount];
         _engram = _hp.HyperConnections is null ? null : EngramOptions.Read(_src);
         _engramWindow = _engram is null ? null : EngramMemory.WindowState(_engram);
@@ -305,7 +309,7 @@ internal sealed partial class LatentDecoderGraphBuilder
                     : StreamHyperConnections.Mean(b, x, streams.Streams, _hp.HiddenSize);
             }
 
-            var hidden = b.RmsNorm(x, b.Weight("output_norm.weight"), _hp.Eps, "result_norm");
+            var hidden = Norm(b, x, "output_norm.weight", "result_norm");
             var rows = b.Gather(hidden, outRows, "selected_rows");
             if (_hp.LogitScale != 1f)
             {
@@ -339,11 +343,11 @@ internal sealed partial class LatentDecoderGraphBuilder
             return ResidualAttentionLayer(b, x, p, il, headIds, rotate, temperature, _residuals);
         }
 
-        var h = b.RmsNorm(x, b.Weight(p + "input_norm.weight"), _hp.Eps, $"{p}attn_norm");
+        var h = Norm(b, x, p + "input_norm.weight", $"{p}attn_norm");
         var attention = PostNorm(b, Mixer(b, h, p, il, headIds, rotate, temperature), p + "attention.");
         x = b.Add(ResidualBranch(b, attention), x, $"{p}attn_residual");
 
-        h = b.RmsNorm(x, b.Weight(p + "post_attention_norm.weight"), _hp.Eps, $"{p}post_attn_norm");
+        h = Norm(b, x, p + "post_attention_norm.weight", $"{p}post_attn_norm");
         var ffn = PostNorm(b, FeedForward(b, h, p), p + "mlp.");
         return AddPerLayerInput(b, b.Add(ResidualBranch(b, ffn), x, $"{p}l_out"), p, il, 1);
     }
@@ -354,7 +358,7 @@ internal sealed partial class LatentDecoderGraphBuilder
     {
         if (il >= 0 && _deltaStates[il] is { } delta)
         {
-            return _delta.Build(b, h, p, delta.Conv, delta.State);
+            return _gatedDeltaLayers[il] ? _gatedDelta.Build(b, h, p, delta.Conv, delta.State) : _delta.Build(b, h, p, delta.Conv, delta.State);
         }
 
         if (il >= 0 && _compressedStates[il] is { } compressed)
@@ -411,12 +415,12 @@ internal sealed partial class LatentDecoderGraphBuilder
         }
 
         var (input, post, mixing) = StreamHyperConnections.Collapse(b, x, p + "attention_hc.", hc, _hp.HiddenSize);
-        var h = b.RmsNorm(input, b.Weight(p + "input_norm.weight"), _hp.Eps, $"{p}attn_norm");
+        var h = Norm(b, input, p + "input_norm.weight", $"{p}attn_norm");
         var attention = PostNorm(b, Mixer(b, h, p, il, headIds, rotate, temperature), p + "attention.");
         x = StreamHyperConnections.Merge(b, x, ResidualBranch(b, attention), post, mixing, hc, _hp.HiddenSize, $"{p}attn_residual");
 
         (input, post, mixing) = StreamHyperConnections.Collapse(b, x, p + "mlp_hc.", hc, _hp.HiddenSize);
-        h = b.RmsNorm(input, b.Weight(p + "post_attention_norm.weight"), _hp.Eps, $"{p}post_attn_norm");
+        h = Norm(b, input, p + "post_attention_norm.weight", $"{p}post_attn_norm");
         var ffn = PostNorm(b, FeedForward(b, h, p), p + "mlp.");
         x = StreamHyperConnections.Merge(b, x, ResidualBranch(b, ffn), post, mixing, hc, _hp.HiddenSize, $"{p}l_out");
         return AddPerLayerInput(b, x, p, il, hc.Streams);
@@ -431,12 +435,12 @@ internal sealed partial class LatentDecoderGraphBuilder
         var (attentionPre, post, mixing) = StreamHyperConnections.Weigh(b, x, p + "attention_hc.", hc);
         var input = _laggedPre is null ? StreamHyperConnections.Stream(b, x, 0, hidden)
             : StreamHyperConnections.Apply(b, x, _laggedPre, hc, hidden, $"{p}attention_hc.input");
-        var h = b.RmsNorm(input, b.Weight(p + "input_norm.weight"), _hp.Eps, $"{p}attn_norm");
+        var h = Norm(b, input, p + "input_norm.weight", $"{p}attn_norm");
         var attention = Mixer(b, h, p, il, headIds, rotate, temperature);
         x = StreamHyperConnections.Merge(b, x, ResidualBranch(b, attention), post, mixing, hc, hidden, $"{p}attn_residual");
 
         (_laggedPre, post, mixing) = StreamHyperConnections.Weigh(b, x, p + "mlp_hc.", hc);
-        h = b.RmsNorm(StreamHyperConnections.Apply(b, x, attentionPre, hc, hidden, $"{p}mlp_hc.input"), b.Weight(p + "post_attention_norm.weight"), _hp.Eps,
+        h = Norm(b, StreamHyperConnections.Apply(b, x, attentionPre, hc, hidden, $"{p}mlp_hc.input"), p + "post_attention_norm.weight",
             $"{p}post_attn_norm");
         var ffn = FeedForward(b, h, p);
         return StreamHyperConnections.Merge(b, x, ResidualBranch(b, ffn), post, mixing, hc, hidden, $"{p}l_out");
@@ -454,12 +458,12 @@ internal sealed partial class LatentDecoderGraphBuilder
             residuals.Push(b, x, _hp.HiddenSize);
         }
 
-        var h = b.RmsNorm(input, b.Weight(p + "input_norm.weight"), _hp.Eps, $"{p}attn_norm");
+        var h = Norm(b, input, p + "input_norm.weight", $"{p}attn_norm");
         var attention = ResidualBranch(b, Mixer(b, h, p, il, headIds, rotate, temperature));
         x = restart ? attention : b.Add(attention, x, $"{p}attn_residual");
 
         input = residuals.Mix(b, x, p + "mlp_res.score.weight", _hp.HiddenSize, $"{p}mlp_res");
-        h = b.RmsNorm(input, b.Weight(p + "post_attention_norm.weight"), _hp.Eps, $"{p}post_attn_norm");
+        h = Norm(b, input, p + "post_attention_norm.weight", $"{p}post_attn_norm");
         var ffn = FeedForward(b, h, p);
         return b.Add(ResidualBranch(b, ffn), x, $"{p}l_out");
     }
@@ -468,9 +472,12 @@ internal sealed partial class LatentDecoderGraphBuilder
     private Value? Temperature(GraphBuilder b, Value positions)
         => _hp.TemperatureScale == 0f ? null : AttentionTemperature.Build(b, positions, _hp.TemperatureScale, _hp.TemperatureLength);
 
-    // Sandwich norms (Hunyuan v4 Flash): a sub-layer's output is RMS-normalized by <block>out_norm.weight when the layer has one.
+    // Sandwich norms (Hunyuan v4 Flash, GigaChat4): a sub-layer's output is RMS-normalized by <block>out_norm.weight when the layer has one.
     private Value PostNorm(GraphBuilder b, Value branch, string block)
-        => b.TryWeight(block + "out_norm.weight") is { } weight ? b.RmsNorm(branch, weight, _hp.Eps, $"{block}out_norm") : branch;
+        => b.HasWeight(block + "out_norm.weight") ? Norm(b, branch, block + "out_norm.weight", $"{block}out_norm") : branch;
+
+    // An RMS norm of the decoder by its weight name, gated when the norm has gate weights (GigaChat4, see GatedRmsNorm).
+    private Value Norm(GraphBuilder b, Value x, string weightName, string name) => GatedRmsNorm.Apply(b, x, weightName, _hp.Eps, _hp.NormGateScale, name);
 
     private Value ResidualBranch(GraphBuilder b, Value branch) => _hp.ResidualScale == 1f ? branch : b.Scale(branch, _hp.ResidualScale);
 
