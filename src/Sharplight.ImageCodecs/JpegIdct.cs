@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>
 /// The accurate integer inverse DCT of libjpeg-turbo (jidctint.c <c>jpeg_idct_islow</c>: CONST_BITS 13, PASS1_BITS 2),

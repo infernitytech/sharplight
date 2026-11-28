@@ -1,4 +1,4 @@
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>One color component of a JPEG frame: sampling factors, coefficient storage and decoder state.</summary>
 internal sealed class JpegComponent

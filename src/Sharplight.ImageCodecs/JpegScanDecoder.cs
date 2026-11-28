@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>
 /// Huffman-decodes one JPEG scan (sequential, or one progressive pass with spectral selection and successive approximation,

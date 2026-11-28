@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>
 /// Decodes baseline/extended sequential and progressive Huffman JPEG (8-bit, 1 or 3 components, any sampling factors)

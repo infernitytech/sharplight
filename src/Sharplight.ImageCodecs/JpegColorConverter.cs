@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>YCbCr to RGB conversion with libjpeg's fixed-point tables (jdcolor.c <c>ycc_rgb_convert</c>, SCALEBITS 16).</summary>
 internal static class JpegColorConverter

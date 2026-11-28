@@ -1,4 +1,4 @@
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>A canonical JPEG Huffman table (DHT), decoded bit by bit with the per-length max-code scheme of libjpeg.</summary>
 internal sealed class JpegHuffmanTable

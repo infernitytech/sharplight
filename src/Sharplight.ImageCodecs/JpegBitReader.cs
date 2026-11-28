@@ -1,4 +1,4 @@
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>
 /// Reads entropy-coded JPEG data MSB first, removing stuffed zero bytes. Like libjpeg it feeds zero bits once a marker

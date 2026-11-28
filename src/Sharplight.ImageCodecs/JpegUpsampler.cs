@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>
 /// Chroma upsampling exactly as libjpeg-turbo's default (fancy) decoder does it (jdsample.c): triangle filters for 2:1

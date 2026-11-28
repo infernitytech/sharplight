@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>
 /// Decodes the first image of a baseline TIFF: little or big endian, strips or tiles, chunky planar configuration,

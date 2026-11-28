@@ -1,6 +1,6 @@
 using StbImageSharp;
 
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>Adapts StbImageSharp (PNG, BMP, GIF, PSD, TGA) to <see cref="DecodedImage"/>, dropping alpha.</summary>
 internal static class StbImageDecoder

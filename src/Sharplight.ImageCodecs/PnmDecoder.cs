@@ -1,4 +1,4 @@
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>
 /// Decodes Netpbm images (P1/P4 bitmaps, P2/P5 graymaps, P3/P6 pixmaps) like Pillow's PpmImagePlugin: samples are

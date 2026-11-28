@@ -1,6 +1,6 @@
 using System.IO.Compression;
 
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>Decompresses TIFF strips or tiles: PackBits (32773), LZW (5) and Deflate (8, 32946).</summary>
 internal static class TiffDecompressor

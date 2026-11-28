@@ -1,4 +1,4 @@
-namespace Sharplight.Import.Onnx.Images;
+namespace Sharplight.ImageCodecs;
 
 /// <summary>Frame-level JPEG parameters from the SOF marker.</summary>
 /// <param name="Width">Image width in pixels.</param>
