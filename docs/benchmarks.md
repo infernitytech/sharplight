@@ -18790,6 +18790,9 @@ compile's in the last bit. So on RADV, speculative output on K-quant weights can
 tie. The plain-compile comparison in the test therefore runs on NVIDIA only. A vendor-specific form, or the explicit form in
 plain compiles too, would close that gap; both are left open.
 
+Update (#102, #79): plain SPIR-V compiles now take the explicit `MQ_FMA_CHAIN` form too, so plain and row-invariant
+single-row kernels are the same `precise` code on every driver, and the plain-compile comparison runs on every vendor.
+
 CUDA (same lowering, Slang → CUDA C++ → NVRTC) needed no change: on main, all K-quant cases already pass there, including
 the comparison with the plain compile. With the explicit form, its rows still agreed with each other but no longer with
 NVRTC's plain compile. So `MQ_FMA_CHAIN` applies to SPIR-V targets only.
