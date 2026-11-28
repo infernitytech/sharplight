@@ -435,7 +435,7 @@ GPU (Vulkan):
   spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1.
   Round 11 (§156): the read depth and the prediction's ranks are chosen at load from a probe of the drive (`ExpertReadTuning`): the thread
   reader doubles its depth (up to 64) while the throughput still scales, and every rank is read ahead where one read takes ≥ 8 reads' share
-  of the bandwidth. With 5 ms per read: 8 → 64 in flight and all ranks, waits -29 %, 2.49 → 2.89 tok/s; NVMe, bandwidth limits and 2 ms per
+  of the bandwidth. With 5 ms per read: 8 → 32-64 in flight and all ranks, waits -29 / -34 %, decode +16 / +70 %; NVMe, bandwidth limits and 2 ms per
   read keep best 5. Next (#257): io_uring ring depth, spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction,
   Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1.
 - **Chunked delta rule, split form**: tried and dropped (#115, benchmarks §134). FLA's split (short sequential state pass,
