@@ -660,6 +660,12 @@ internal static class DiagnosticSwitches
     /// <summary>Threads per workgroup (128 or 256) of the sequential pass of the chunked delta rule (0 = by column block).</summary>
     public static int DeltaChunkThreads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_THREADS") ?? "0", CultureInfo.CurrentCulture);
 
+    /// <summary>
+    /// Heads per workgroup of the chunked SSD scan's <c>delta_chunk_prep</c>, which computes C Bᵀ once for them (0 = chosen by the
+    /// lowering per batch; rounded down to a divisor of the heads per B / C group).
+    /// </summary>
+    public static int SsdPrepHeads { get; } = int.Parse(Read("SHARPLIGHT_SSD_PREP_HEADS") ?? "0", CultureInfo.CurrentCulture);
+
     /// <summary>Whether prefill batches run the causal conv1d token-parallel (<c>SHARPLIGHT_CONV1D_PARALLEL=0</c> disables).</summary>
     public static bool Conv1dParallel { get; } = IsNotZero("SHARPLIGHT_CONV1D_PARALLEL");
 
