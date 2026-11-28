@@ -22,6 +22,14 @@ public sealed class TcpSegmentTransport : ISegmentTransport
     /// <inheritdoc/>
     public async Task<ISegmentConnection> ConnectAsync(SegmentEndpoint endpoint, CancellationToken cancellationToken)
     {
+        var (stream, _) = await ConnectStreamAsync(endpoint, cancellationToken).ConfigureAwait(false);
+        return new StreamSegmentConnection(stream, owner: null, endpoint.ToString(), _options.MaxFrameBytes);
+    }
+
+    /// <summary>Connects and runs the client side of the TLS handshake: the byte stream (owning the socket) and its socket.</summary>
+    /// <exception cref="IOException">The worker cannot be reached in time, or the handshake failed.</exception>
+    internal async Task<(Stream Stream, Socket Socket)> ConnectStreamAsync(SegmentEndpoint endpoint, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(endpoint);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_options.ConnectTimeout);
@@ -30,7 +38,7 @@ public sealed class TcpSegmentTransport : ISegmentTransport
         {
             Configure(socket);
             await socket.ConnectAsync(endpoint.Host, endpoint.Port, timeout.Token).ConfigureAwait(false);
-            return await WrapAsync(socket, endpoint.ToString(), client: endpoint, timeout.Token).ConfigureAwait(false);
+            return (await WrapAsync(socket, client: endpoint, timeout.Token).ConfigureAwait(false), socket);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -50,7 +58,10 @@ public sealed class TcpSegmentTransport : ISegmentTransport
     }
 
     /// <inheritdoc/>
-    public ISegmentListener Listen(SegmentEndpoint endpoint)
+    public ISegmentListener Listen(SegmentEndpoint endpoint) => ListenTcp(endpoint);
+
+    /// <summary>Binds and listens (<see cref="Listen"/> with the concrete listener type).</summary>
+    internal TcpSegmentListener ListenTcp(SegmentEndpoint endpoint)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         var address = endpoint.Host is "*" or "0.0.0.0" ? IPAddress.Any
@@ -77,12 +88,20 @@ public sealed class TcpSegmentTransport : ISegmentTransport
     /// <summary>Sets up an accepted socket and runs the server side of the TLS handshake.</summary>
     internal async Task<ISegmentConnection> AcceptedAsync(Socket socket, CancellationToken cancellationToken)
     {
+        string name = socket.RemoteEndPoint?.ToString() ?? "peer";
+        var stream = await AcceptedStreamAsync(socket, cancellationToken).ConfigureAwait(false);
+        return new StreamSegmentConnection(stream, owner: null, name, _options.MaxFrameBytes);
+    }
+
+    /// <summary>Sets up an accepted socket and runs the server side of the TLS handshake: the byte stream (owning the socket).</summary>
+    internal async Task<Stream> AcceptedStreamAsync(Socket socket, CancellationToken cancellationToken)
+    {
         try
         {
             Configure(socket);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_options.ConnectTimeout);
-            return await WrapAsync(socket, socket.RemoteEndPoint?.ToString() ?? "peer", client: null, timeout.Token).ConfigureAwait(false);
+            return await WrapAsync(socket, client: null, timeout.Token).ConfigureAwait(false);
         }
         catch
         {
@@ -102,7 +121,7 @@ public sealed class TcpSegmentTransport : ISegmentTransport
         }
     }
 
-    private async Task<ISegmentConnection> WrapAsync(Socket socket, string name, SegmentEndpoint? client, CancellationToken cancellationToken)
+    private async Task<Stream> WrapAsync(Socket socket, SegmentEndpoint? client, CancellationToken cancellationToken)
     {
         var network = new NetworkStream(socket, ownsSocket: true);
         SslStream? tls = null;
@@ -127,6 +146,6 @@ public sealed class TcpSegmentTransport : ISegmentTransport
             throw;
         }
 
-        return new StreamSegmentConnection(tls ?? (Stream)network, owner: null, name, _options.MaxFrameBytes);
+        return tls ?? (Stream)network;
     }
 }
