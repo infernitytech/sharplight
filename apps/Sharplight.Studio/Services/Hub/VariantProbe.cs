@@ -45,7 +45,9 @@ internal static class VariantProbe
         var metadata = first.Metadata;
         var shape = ModelShapeReader.FromGguf(GgufHeaderProbe.ShapeOf(metadata));
         var architecture = CompatibilityChecker.FromGguf(metadata, null) with { WeightsChecked = false };
-        if (!readWeightFormats || architecture.State is CompatibilityState.UnsupportedArchitecture or CompatibilityState.Projector or CompatibilityState.Unknown)
+        // A drafter architecture is final from the header alone (ReadHeaderAsync stops before the tensor table for it).
+        if (!readWeightFormats || architecture.State is CompatibilityState.UnsupportedArchitecture or CompatibilityState.Projector or CompatibilityState.Unknown
+                or CompatibilityState.DraftModel)
         {
             return new ModelProbe(shape, architecture, architecture);
         }
