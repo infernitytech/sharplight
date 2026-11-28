@@ -642,9 +642,9 @@ public sealed class LlmModel : IDisposable
             && (devices.Count == 0 || SessionFootprint(floor, context).Total > capacity))
         {
             // Routed experts that may stay on disk, on a placement that offloads anyway: a prompt pass selects nearly every expert, so each
-            // pass reads (or streams from host memory) every layer's experts once; the largest pass reads them least often. Qwen3.6-35B-A3B
-            // with a 1.5 GiB cache prefilled 1705 tokens 2.2x as fast on CUDA split (7.8 against 17.0 s) and read 31 instead of 65 GB
-            // (docs/benchmarks.md section 144); the activations' few hundred MiB cost the GPU about two layers of experts.
+            // pass reads every layer's experts once; the largest pass reads them least often. A 1705-token prompt of Qwen3.6-35B-A3B read
+            // 2.1-2.5x fewer bytes (31 / 23 against 65 / 57 GB with 1.5 / 4.2 GiB caches) and prefilled 0-12 % faster on a host that reads
+            // 4 GB/s (docs/benchmarks.md section 144); on CUDA the larger activations cost about two layers of experts (decode -5 %).
             _options.Log?.Invoke($"Rows per forward pass: {rows} (automatic, experts on disk: the largest pass reads the experts least often).");
             return rows;
         }

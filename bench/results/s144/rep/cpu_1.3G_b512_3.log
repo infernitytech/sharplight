@@ -1,0 +1,176 @@
+Graph optimization (sharplight-ir/1): decode 2074 -> 2074 nodes, decode_embeddings 2073 -> 2073 nodes [85 ms]
+Loaded Qwen3.6-35B-A3B (qwen3_5): 733 tensors, 22.12 GB, vocab 248320 [735 ms]
+Experts on disk: io_uring is unavailable (io_uring_setup: EPERM (blocked by a seccomp profile or kernel.io_uring_disabled)); reading with 8 threads instead.
+Experts on disk: 15.9 GiB of routed experts on the CPU exceed the 1.3 GiB cache asked for; they stay in the model file and are read on demand (threads x8) into a 1.3 GiB cache.
+Compiling 35 / 35 (AMD EPYC 7663 56-Core Processor)
+Compiling 40 / 40 (AMD EPYC 7663 56-Core Processor)
+Compiling 49 / 49 (AMD EPYC 7663 56-Core Processor)
+Compiling 93 / 93 (AMD EPYC 7663 56-Core Processor)
+Compiling 98 / 98 (AMD EPYC 7663 56-Core Processor)
+Compiling 107 / 107 (AMD EPYC 7663 56-Core Processor)
+Compiling 151 / 151 (AMD EPYC 7663 56-Core Processor)
+Compiling 156 / 156 (AMD EPYC 7663 56-Core Processor)
+Compiling 165 / 165 (AMD EPYC 7663 56-Core Processor)
+Compiling 204 / 204 (AMD EPYC 7663 56-Core Processor)
+Compiling 209 / 209 (AMD EPYC 7663 56-Core Processor)
+Compiling 218 / 218 (AMD EPYC 7663 56-Core Processor)
+Compiling 262 / 262 (AMD EPYC 7663 56-Core Processor)
+Compiling 267 / 267 (AMD EPYC 7663 56-Core Processor)
+Compiling 276 / 276 (AMD EPYC 7663 56-Core Processor)
+Compiling 320 / 320 (AMD EPYC 7663 56-Core Processor)
+Compiling 325 / 325 (AMD EPYC 7663 56-Core Processor)
+Compiling 334 / 334 (AMD EPYC 7663 56-Core Processor)
+Compiling 378 / 378 (AMD EPYC 7663 56-Core Processor)
+Compiling 383 / 383 (AMD EPYC 7663 56-Core Processor)
+Compiling 392 / 392 (AMD EPYC 7663 56-Core Processor)
+Compiling 431 / 431 (AMD EPYC 7663 56-Core Processor)
+Compiling 436 / 436 (AMD EPYC 7663 56-Core Processor)
+Compiling 445 / 445 (AMD EPYC 7663 56-Core Processor)
+Compiling 489 / 489 (AMD EPYC 7663 56-Core Processor)
+Compiling 494 / 494 (AMD EPYC 7663 56-Core Processor)
+Compiling 503 / 503 (AMD EPYC 7663 56-Core Processor)
+Compiling 547 / 547 (AMD EPYC 7663 56-Core Processor)
+Compiling 552 / 552 (AMD EPYC 7663 56-Core Processor)
+Compiling 561 / 561 (AMD EPYC 7663 56-Core Processor)
+Compiling 605 / 605 (AMD EPYC 7663 56-Core Processor)
+Compiling 610 / 610 (AMD EPYC 7663 56-Core Processor)
+Compiling 619 / 619 (AMD EPYC 7663 56-Core Processor)
+Compiling 658 / 658 (AMD EPYC 7663 56-Core Processor)
+Compiling 663 / 663 (AMD EPYC 7663 56-Core Processor)
+Compiling 672 / 672 (AMD EPYC 7663 56-Core Processor)
+Compiling 716 / 716 (AMD EPYC 7663 56-Core Processor)
+Compiling 721 / 721 (AMD EPYC 7663 56-Core Processor)
+Compiling 730 / 730 (AMD EPYC 7663 56-Core Processor)
+Compiling 774 / 774 (AMD EPYC 7663 56-Core Processor)
+Compiling 779 / 779 (AMD EPYC 7663 56-Core Processor)
+Compiling 788 / 788 (AMD EPYC 7663 56-Core Processor)
+Compiling 832 / 832 (AMD EPYC 7663 56-Core Processor)
+Compiling 837 / 837 (AMD EPYC 7663 56-Core Processor)
+Compiling 846 / 846 (AMD EPYC 7663 56-Core Processor)
+Compiling 885 / 885 (AMD EPYC 7663 56-Core Processor)
+Compiling 890 / 890 (AMD EPYC 7663 56-Core Processor)
+Compiling 899 / 899 (AMD EPYC 7663 56-Core Processor)
+Compiling 943 / 943 (AMD EPYC 7663 56-Core Processor)
+Compiling 948 / 948 (AMD EPYC 7663 56-Core Processor)
+Compiling 957 / 957 (AMD EPYC 7663 56-Core Processor)
+Compiling 1001 / 1001 (AMD EPYC 7663 56-Core Processor)
+Compiling 1006 / 1006 (AMD EPYC 7663 56-Core Processor)
+Compiling 1015 / 1015 (AMD EPYC 7663 56-Core Processor)
+Compiling 1059 / 1059 (AMD EPYC 7663 56-Core Processor)
+Compiling 1064 / 1064 (AMD EPYC 7663 56-Core Processor)
+Compiling 1073 / 1073 (AMD EPYC 7663 56-Core Processor)
+Compiling 1112 / 1112 (AMD EPYC 7663 56-Core Processor)
+Compiling 1117 / 1117 (AMD EPYC 7663 56-Core Processor)
+Compiling 1126 / 1126 (AMD EPYC 7663 56-Core Processor)
+Compiling 1170 / 1170 (AMD EPYC 7663 56-Core Processor)
+Compiling 1175 / 1175 (AMD EPYC 7663 56-Core Processor)
+Compiling 1184 / 1184 (AMD EPYC 7663 56-Core Processor)
+Compiling 1228 / 1228 (AMD EPYC 7663 56-Core Processor)
+Compiling 1233 / 1233 (AMD EPYC 7663 56-Core Processor)
+Compiling 1242 / 1242 (AMD EPYC 7663 56-Core Processor)
+Compiling 1286 / 1286 (AMD EPYC 7663 56-Core Processor)
+Compiling 1291 / 1291 (AMD EPYC 7663 56-Core Processor)
+Compiling 1300 / 1300 (AMD EPYC 7663 56-Core Processor)
+Compiling 1339 / 1339 (AMD EPYC 7663 56-Core Processor)
+Compiling 1344 / 1344 (AMD EPYC 7663 56-Core Processor)
+Compiling 1353 / 1353 (AMD EPYC 7663 56-Core Processor)
+Compiling 1397 / 1397 (AMD EPYC 7663 56-Core Processor)
+Compiling 1402 / 1402 (AMD EPYC 7663 56-Core Processor)
+Compiling 1411 / 1411 (AMD EPYC 7663 56-Core Processor)
+Compiling 1455 / 1455 (AMD EPYC 7663 56-Core Processor)
+Compiling 1460 / 1460 (AMD EPYC 7663 56-Core Processor)
+Compiling 1469 / 1469 (AMD EPYC 7663 56-Core Processor)
+Compiling 1513 / 1513 (AMD EPYC 7663 56-Core Processor)
+Compiling 1518 / 1518 (AMD EPYC 7663 56-Core Processor)
+Compiling 1527 / 1527 (AMD EPYC 7663 56-Core Processor)
+Compiling 1566 / 1566 (AMD EPYC 7663 56-Core Processor)
+Compiling 1571 / 1571 (AMD EPYC 7663 56-Core Processor)
+Compiling 1580 / 1580 (AMD EPYC 7663 56-Core Processor)
+Compiling 1624 / 1624 (AMD EPYC 7663 56-Core Processor)
+Compiling 1629 / 1629 (AMD EPYC 7663 56-Core Processor)
+Compiling 1638 / 1638 (AMD EPYC 7663 56-Core Processor)
+Compiling 1682 / 1682 (AMD EPYC 7663 56-Core Processor)
+Compiling 1687 / 1687 (AMD EPYC 7663 56-Core Processor)
+Compiling 1696 / 1696 (AMD EPYC 7663 56-Core Processor)
+Compiling 1740 / 1740 (AMD EPYC 7663 56-Core Processor)
+Compiling 1745 / 1745 (AMD EPYC 7663 56-Core Processor)
+Compiling 1754 / 1754 (AMD EPYC 7663 56-Core Processor)
+Compiling 1793 / 1793 (AMD EPYC 7663 56-Core Processor)
+Compiling 1798 / 1798 (AMD EPYC 7663 56-Core Processor)
+Compiling 1807 / 1807 (AMD EPYC 7663 56-Core Processor)
+Compiling 1851 / 1851 (AMD EPYC 7663 56-Core Processor)
+Compiling 1856 / 1856 (AMD EPYC 7663 56-Core Processor)
+Compiling 1865 / 1865 (AMD EPYC 7663 56-Core Processor)
+Compiling 1909 / 1909 (AMD EPYC 7663 56-Core Processor)
+Compiling 1914 / 1914 (AMD EPYC 7663 56-Core Processor)
+Compiling 1923 / 1923 (AMD EPYC 7663 56-Core Processor)
+Compiling 1967 / 1967 (AMD EPYC 7663 56-Core Processor)
+Compiling 1976 / 1976 (AMD EPYC 7663 56-Core Processor)
+Compiling 2244 / 2244 (AMD EPYC 7663 56-Core Processor)
+Compiled 'decode' in 3145 ms
+slot 0 AMD EPYC 7663 56-Core Processor: 47 groups, 4.85 GiB weights+state
+slot 1 AMD EPYC 7663 56-Core Processor: 35 groups, 15.89 GiB weights+state
+35 routed-expert group(s) on disk
+105 segment(s): [0@0: 35 nodes] → [1@1: 5 nodes] → [2@1: 9 nodes] → [3@0: 44 nodes] → [4@1: 5 nodes] → [5@1: 9 nodes] → [6@0: 44 nodes] → [7@1: 5 nodes] → [8@1: 9 nodes] → [9@0: 39 nodes] → [10@1: 5 nodes] → [11@1: 9 nodes] → [12@0: 44 nodes] → [13@1: 5 nodes] → [14@1: 9 nodes] → [15@0: 44 nodes] → [16@1: 5 nodes] → [17@1: 9 nodes] → [18@0: 44 nodes] → [19@1: 5 nodes] → [20@1: 9 nodes] → [21@0: 39 nodes] → [22@1: 5 nodes] → [23@1: 9 nodes] → [24@0: 44 nodes] → [25@1: 5 nodes] → [26@1: 9 nodes] → [27@0: 44 nodes] → [28@1: 5 nodes] → [29@1: 9 nodes] → [30@0: 44 nodes] → [31@1: 5 nodes] → [32@1: 9 nodes] → [33@0: 39 nodes] → [34@1: 5 nodes] → [35@1: 9 nodes] → [36@0: 44 nodes] → [37@1: 5 nodes] → [38@1: 9 nodes] → [39@0: 44 nodes] → [40@1: 5 nodes] → [41@1: 9 nodes] → [42@0: 44 nodes] → [43@1: 5 nodes] → [44@1: 9 nodes] → [45@0: 39 nodes] → [46@1: 5 nodes] → [47@1: 9 nodes] → [48@0: 44 nodes] → [49@1: 5 nodes] → [50@1: 9 nodes] → [51@0: 44 nodes] → [52@1: 5 nodes] → [53@1: 9 nodes] → [54@0: 44 nodes] → [55@1: 5 nodes] → [56@1: 9 nodes] → [57@0: 39 nodes] → [58@1: 5 nodes] → [59@1: 9 nodes] → [60@0: 44 nodes] → [61@1: 5 nodes] → [62@1: 9 nodes] → [63@0: 44 nodes] → [64@1: 5 nodes] → [65@1: 9 nodes] → [66@0: 44 nodes] → [67@1: 5 nodes] → [68@1: 9 nodes] → [69@0: 39 nodes] → [70@1: 5 nodes] → [71@1: 9 nodes] → [72@0: 44 nodes] → [73@1: 5 nodes] → [74@1: 9 nodes] → [75@0: 44 nodes] → [76@1: 5 nodes] → [77@1: 9 nodes] → [78@0: 44 nodes] → [79@1: 5 nodes] → [80@1: 9 nodes] → [81@0: 39 nodes] → [82@1: 5 nodes] → [83@1: 9 nodes] → [84@0: 44 nodes] → [85@1: 5 nodes] → [86@1: 9 nodes] → [87@0: 44 nodes] → [88@1: 5 nodes] → [89@1: 9 nodes] → [90@0: 44 nodes] → [91@1: 5 nodes] → [92@1: 9 nodes] → [93@0: 39 nodes] → [94@1: 5 nodes] → [95@1: 9 nodes] → [96@0: 44 nodes] → [97@1: 5 nodes] → [98@1: 9 nodes] → [99@0: 44 nodes] → [100@1: 5 nodes] → [101@1: 9 nodes] → [102@0: 44 nodes] → [103@1: 9 nodes] → [104@0: 268 nodes]
+Ready (decode)
+--- rendered prompt ---
+<|im_start|>user
+Summarize the following text in three sentences.
+
+# Roadmap
+
+> **Note (2026-11-26):** open work from this document has been moved to the project issue board as backlog issues
+> (performance rounds, feature waves, Studio/platform tracks and the "Other" items). The board is the authoritative
+> list of planned work; this document stays as technical context (goals, measurements and the history of the
+> benchmark rounds) and is updated as rounds complete.
+
+Goals: run every architecture llama.cpp supports, match or beat llama.cpp and vLLM on the same hardware, and cover the
+full ONNX operator set. Optimizations stay generic (op and kernel selection, not per model); hardware paths are device
+features with a fallback and a disable switch; anything consumers see goes through the provider abstraction.
+
+Numbers below refer to sections of [benchmarks.md](benchmarks.md).
+
+## In progress
+
+- **Prefill against vLLM on identical weights** (§38-§40, same HF bf16 / FP8 checkpoints on both sides): prompts prefill in
+  passes of up to 2048 rows and the server prefills a prompt in whole passes; round 4 (§39) added a grouped tile order for
+  large-weight GEMMs, a dual bf16 gate / up GEMM and a register softmax in the prefill attention; round 5 (§40) converts bf16
+  weights after the MMAs instead of at the fetch (bf16 GEMMs +10-14 %) and lets the dual GEMM store the down projection's f16
+  input. pp2048 is now at 1.02x (Qwen3-0.6B), 1.02x (Llama-1B), 0.90x (Qwen3-8B bf16) and 0.74x (FP8) of
+  vLLM; pp8192 at 0.91x / 0.93x / 0.89x / 0.74x (same statistic on both sides, median of 5: pp2048 1.05x / 0.98x / 0.87x /
+  0.72x; GGUF against llama.cpp 1.65x / 1.02x / 0.93x for Qwen3-0.6B Q8_0 / Llama-1B Q8_0 / Qwen3-8B Q4_K_M, §40.9). Decode is level.
+  Round 6 (§42): per-model gap table with the identical procedure (Qwen3-8B bf16 0.87-0.89x, Llama-3.1-8B bf16 0.86-0.89x,
+  Qwen3-8B-FP8 0.71-0.74x of vLLM; Llama-3.1-8B Q4_K_M 0.91x → 0.97x and Qwen3.8-27B Q8_0 0.94-1.00x of llama.cpp; decode
+  1.00-1.05x); the dual gate / up GEMM now serves quantized weights; stream-K in one launch was built and measured (no gain
+  end to end, not kept); the FP8 GEMM is bound by L2 fetch bandwidth against MMAs at ~335 TFLOPS (§42.3). Next: the FP8 and
+  bf16 GEMM fetch (bigger tiles with less L2 traffic per FLOP), norms writing the f16 / E4M3 activations at prefill sizes,
+  the K/V staging of the attention kernel, Gemma-3 from Hugging Face.
+  Round 7 (§44): row norms write the GEMMs' f16 / E4M3 activations from 128 rows and skip their f32 rows when every reader takes
+  the copy (Qwen3-8B-FP8 pp2048 +3 %, bf16 +1.6 %, Q4_K_M +0.8 %, greedy output byte-identical); against §42's vLLM figures
+  Qwen3-8B bf16 0.91-0.92x, Llama-3.1-8B 0.91-0.92x, Qwen3-8B-FP8 0.76-0.78x. Gemma 3 vision-language checkpoints import as their
+  text decoder (gemma-3-12b-it matches transformers). Separate K/V staging in `fe` was slower (it runs at 255 registers, one
+  workgroup per SM; staging is 23 % of its time); bigger FP8 / bf16 GEMM tiles do not fit 48 KB of shared memory and 255
+  registers (§44.3). Next: attention at 8192 tokens (20 % of the FP8 pass), the down projection's E4M3 input.
+  Round 8 (§46): fresh vLLM 0.33.0 baseline with the identical procedures (vLLM measures 1.5-6 % faster prefill than in §42):
+  Qwen3-8B bf16 0.86-0.88x, Llama-3.1-8B 0.88-0.89x, Qwen3-8B-FP8 0.70-0.75x, decode 1.02x.
+  Round 9 (§47): prefill unchanged. FP8 GEMM 64-row tiles where they pad fewer rows (129-192, 257-320 rows) gain 12-13 % per mixed
+  step but not in serving, so they are opt-in (`SHARPLIGHT_FP8_SHORT_TILES=1`); the int8 / fp8 split-K variants are now probed every
+  64 rows (a tile-height change had left row counts without a GEMM launch). Host overhead per step is ~0.1 ms (0.5 %).
+  Next: FP8 prefill GEMM (§44.3), why per-step FP8 gains do not reach serving, decode-row attention in mixed steps.
+  Round 10 (§49): serving steps carry up to 2048 rows (the automatic rows per pass were capped at one slot's context: 512 in the
+  serving benchmark, against vLLM's 8192); a 64-stream round is ~75 % decode-only steps and prompt waves at the budget, which is
+  also why the 64-row FP8 tiles of round 9 never met their step sizes. Qwen3-8B-FP8 serving at 64 streams 0.74x → 0.79x of vLLM,
+  0.83x at 16. Next: FP8 prefill GEMM, Qwen3-8B-FP8 decode steps at 16-64 sequences, TTFT at 16 streams (now 1.4x vLLM's).
+  Round 11 (§50): load-adaptive step budget (at least 768 rows, 32 per sequence holding a slot, the oldest prompt always whole,
+  `--min-step-tokens`<|im_end|>
+<|im_start|>assistant
+<think>
+
+-----------------------
+Experts on disk: 105 weights in 35 layers (15.9 GiB) read with threads x8; 0.5 GB/s measured; a decode step reads up to 0.53 GB: about 0.99 tok/s from a cold cache, ~1.09 tok/s once the 1.5 GiB cache holds its share (reads only; compute adds to it).
+Here's a thinking process:
+
+1.  **Analyze User Input:**
+   - **Input Text:** A technical roadmap document for a project (likely a machine learning inference engine, given references to llama.cpp, vLLM, ONNX, GEMM, FP8/bf16, prefill
+prompt: 1705 tok in 12680 ms (134.5 tok/s) | generated: 64 tok, 16.03 tok/s
+experts on disk (threads x8): hit rate 24.3 % (31720 hits, 79915 read ahead, 18973 misses, 82913 prefetched, 99523 evictions), read 64.95 GB, waited 2.51 s, cache 1.5 GiB in 2419 slots; predicted 73556 reads, 68927 used
