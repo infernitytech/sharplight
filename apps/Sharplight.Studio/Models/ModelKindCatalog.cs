@@ -55,7 +55,7 @@ internal static class ModelKindCatalog
         new(ModelKinds.MultiVectorEmbedding, "Multi-vector embedding", "IconEmbed", [], Runnable: true),
         new(ModelKinds.SparseEmbedding, "Sparse embedding", "IconEmbed", [], Runnable: true),
         new(ModelKinds.TimeSeriesForecasting, "Time series", "IconStats", [ModelTask.TimeSeries], Runnable: true),
-        // The 3D page exists; the kind turns runnable with the first image-to-3D adapter in the engine (until then Discover marks 3D models unsupported).
+        // 3D runs image-to-mesh models (TripoSR, #27).
         new(ModelKinds.ThreeDGeneration, "3D", "IconCube", [ModelTask.ThreeD], Runnable: true),
         new("bio", "Bio", "IconBio", [ModelTask.Bio], Runnable: false),
         new("robotics", "Robotics", "IconChip", [ModelTask.Robotics], Runnable: false),
