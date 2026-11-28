@@ -216,9 +216,10 @@ history, outputs gallery, export) so every type looks and behaves the same; chat
   /v1/embeddings).
 - S4: screenshot tests per page, docs, then a Linux Studio release when the user says.
 
-**macOS track** (branch `macos/round-1`, docs/macos.md; user decisions 2026-11-15): no Mac locally, so testing runs on
-GitHub's macOS / Linux-arm64 runners. Pushing only `macos/round-1` is allowed for CI runs (privacy scan first).
-- M1: merge main into it (again after each big merge), keep macOS + Linux CI green, then merge it into main.
+**macOS track** (docs/macos.md; user decisions 2026-11-15): no Mac locally, so testing runs on GitHub's macOS /
+Linux-arm64 runners. Since the board migration the mirror is the only way to GitHub: `macos.yml` runs on `main` for pushes
+touching the Metal / MoltenVK / CPU projects and weekly (#31).
+- M1: done — `macos/round-1` and the Metal rounds are merged into main and the branches deleted (#36).
 - M2: native Metal execution provider (plan in docs/macos.md), behind the same provider abstraction and device features.
 - M3: NEON CPU kernel performance against llama.cpp on the Arm64 runners.
 - Studio `.app` stays an unsigned CI artifact until the user asks for signing.
