@@ -150,6 +150,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   writes the published layouts from transformers' native `kimi_k25` (whose `save_pretrained` does not reverse the weight conversion correctly).
   Llama 4 (`llama4`, #130): the engine follows transformers, not llama.cpp HEAD (its pixel shuffle transposes each view's tokens, tanh GELU,
   no tile separators, llava-uhd tiling); HEAD's converter writes the blocks' `post_attention_layernorm` as `attn_post_norm` (read as ln2).
+  Scout end to end (#166, `Llama4ScoutTests`): the full 65 GB Q4_K_M runs mapped on the CPU (text decoder token-identical to llama.cpp,
+  image descriptions pinned); the image path is checked on a 4-block / 2-expert cut (`truncate-gguf-remote.py ... 4 --experts 2`) against
+  `llama4_scout_reference.py` (transformers f32 on the cut's dequantized weights). Cut, PNGs and references: artifact
+  `models/llama4-scout-cut-issue-166.tar.gz` (its files belong in `~/models/gguf/Llama-4-Scout-17B-16E-Instruct/`).
   Llama4ImageProcessor needs torchvision (`~/venvs/llama4` on fedora-blackwell: torch 2.11 CPU + torchvision 0.26 + transformers 5.24) and
   computes the resized side in a float32 tensor when the canvas is smaller than the image (one pixel less at times; `Llama4Canvas` mirrors it).
   Real towers whose text model is too big are tested tower-only (`Llama4VisionTests`: `GgufImporter.Open(mmproj)` → `VisionTowerGraph.Build`

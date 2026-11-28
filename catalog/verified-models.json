@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-11-27",
+  "updated": "2026-11-28",
   "docSections": [
     {
       "id": "1.1",
@@ -4164,17 +4164,17 @@
       ],
       "verification": {
         "reference": "llama.cpp HEAD 15fcfc7, transformers",
-        "summary": "TODO",
+        "summary": "Llama 4 vision tower embeddings within 2e-3 relative rms of transformers in float32 on the mmproj's weights (one tile; 2x2 tiles + global view, CPU); a 4-block / 2-expert cut of the Q4_K_M text model with the image matches transformers on its weights (prompt ids, top-5 logits within 0.15, 16 teacher-forced greedy steps); the full Q4_K_M model describes both images correctly (pinned greedy text, llama-mtmd-cli is not row-comparable for llama4 images) and answers a text prompt with 64 greedy tokens identical to llama.cpp",
         "providers": [
           "CPU"
         ],
-        "date": "2026-11-27",
+        "date": "2026-11-28",
         "tests": [
           "Sharplight.Vision.Tests.Llama4ScoutTests",
           "Sharplight.Vision.Tests.Llama4VisionTests"
         ]
       },
-      "notes": "TODO",
+      "notes": "Llama 4 vision tower (1.7 GB F16 mmproj) with the 109B-total / 17B-active MoE text model (65 GB Q4_K_M in two split files, used in place from the memory-mapped files on the CPU); image path follows transformers (llama.cpp's llama4 path differs in pixel shuffle, GELU, tile separators and tiling)",
       "licenseNotice": "Llama 4 Community License: commercial use is allowed under its conditions (attribution such as \u0022Built with Llama\u0022, the Acceptable Use Policy, and a separate licence from Meta above 700 million monthly active users). The Acceptable Use Policy does not grant the rights to Llama 4\u0027s multimodal models to individuals domiciled in, or companies with their principal place of business in, the European Union (end users of a product or service that incorporates them are not affected). Read it before you use the model.",
       "doc": [
         {
@@ -4182,8 +4182,8 @@
           "cells": {
             "repositories": "ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF",
             "formats": "GGUF Q4_K_M \u002B mmproj (F16)",
-            "verification": "TODO",
-            "notes": "TODO"
+            "verification": "Tower within 2e-3 of transformers on the mmproj's weights; a 4-block cut of the text model with images matches transformers on its weights; full model describes one tile and 2x2 tiles + global view correctly; text decoder: 64 greedy tokens identical to llama.cpp (CPU)",
+            "notes": "Llama 4 vision tower (1.7 GB F16 mmproj) with the 109B-total / 17B-active MoE text model (65 GB Q4_K_M in two split files, used in place from the memory-mapped files on the CPU); image path follows transformers (llama.cpp's llama4 path differs in pixel shuffle, GELU, tile separators and tiling)"
           }
         }
       ]

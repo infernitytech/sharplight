@@ -43,12 +43,13 @@ public class Llama4ScoutTests
 
     private static string ImagePrompt(LlmModel model, VisionEncoder vision, string question) => Render(model, vision.Parameters.ImageToken + question);
 
-    // The full model's greedy descriptions (64 tokens, CPU). llama-mtmd-cli (HEAD 15fcfc7, CPU, --temp 0 -n 64) on 336x336: see SingleTileLlamaCpp.
-    public const string Single = "";
-    public const string Tiled = "";
+    // The full model's greedy descriptions (up to 64 tokens, CPU; the single tile ends with <|eot|> earlier). llama-mtmd-cli (HEAD 15fcfc7, CPU,
+    // -ngl 0 --temp 0 -n 64) on 336x336 reads the same headline: see SingleTileLlamaCpp.
+    public const string Single = "The image depicts the front page of The New York Times newspaper, dated July 21, 1969. The headline reads \"MEN WALK ON MOON\" in large black text, with the subheading \"ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS, PLANT FLAG\" below it.";
+    public const string Tiled = "The image presents a vintage newspaper, specifically **The New York Times**, dated **Monday, July 21, 1969**. The front page features a prominent headline that reads: \n\n**\"MEN WALK ON MOON\"** \n\nfollowed by \n\n**\"ASTRONAUTS LAND ON PLAIN; COL";
 
     /// <summary>llama-mtmd-cli's description of the 336×336 image, for comparison only (not row-comparable, see the class notes).</summary>
-    public const string SingleTileLlamaCpp = "";
+    public const string SingleTileLlamaCpp = "The image depicts a mock front page of The New York Times, featuring a headline that reads \"MEN WALK ON MOON\" in large black text. The newspaper's name is displayed prominently at the top, with the date and edition information below it.\n\n**Headline and Subheadings:**\n\n* **Main Head";
 
     [Theory]
     [InlineData("336x336")]
