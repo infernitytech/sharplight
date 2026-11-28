@@ -40,10 +40,12 @@
 // Macros: HQ, HKV, D, DV (multiples of 64 up to 256), VRS (value row stride), QS0, QS1, SCALE, WINDOW, CHUNK, HAS_SOFTCAP, SOFTCAP,
 // HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED, PAGE_BS, PAGE_MB, RT_N_PAST, MIX_RUN, FN_WARPS (4 or 8), FN_MR (16-row fragments per
 // warp, default 1; the lowering takes 2 at head size 64, where deep contexts gain 7-12 %, and 1 at 128, where 2 spills), FN_STAGES
-// (2 or 3, default 2), FN_BC (keys per tile, 16, 32 or 64; default 64 up to head size 128, 32 up to 256, else 16).
+// (2 or 3, default 2), FN_BC (keys per tile, 16, 32 or 64; default 64 up to head size 128, 32 up to 256, else 16), FN_TAIL and
+// FN_SLOTS (the tail split of single-sequence passes, see fn_tail_makespan; p.part holds the pieces' partials, p.arrivals their counters).
 // Dynamic shared memory: FN_STAGES stages of FN_BC key and value rows, then (FN_DS = 2) the score exchange of FN_XCH floats.
-// Grid: x = HQ, y = query tiles: without MULTI_SEQ those of the T rows; with MULTI_SEQ ceil(T / FN_BR) + runs, a bound on the tiles of all
-// runs together, which the blocks enumerate run by run (the run count is grid y minus ceil(T / FN_BR)); z = 1.
+// Grid: x = HQ, y = query tiles: without MULTI_SEQ those of the T rows (FN_TAIL: plus ceil(tiles / 2) rows for pieces); with MULTI_SEQ
+// ceil(T / FN_BR) + runs, a bound on the tiles of all runs together, which the blocks enumerate run by run (the run count is grid y minus
+// ceil(T / FN_BR)); z = 1.
 #ifndef FN_WARPS
 #define FN_WARPS 4
 #endif
@@ -85,6 +87,9 @@
 #endif
 #ifndef FN_HG
 #define FN_HG 0
+#endif
+#ifndef FN_TAIL
+#define FN_TAIL 0
 #endif
 #define FN_THREADS (FN_WARPS * 32)
 #define FN_DS ((D > 256 || DV > 256) ? 2 : 1)   // warps sharing a row group (head dimensions split between them)
@@ -136,7 +141,8 @@
 #define FN_NEG (-1.0e30f)
 
 #if (D % (64 * FN_DS)) != 0 || (DV % (64 * FN_DS)) != 0 || D > 512 || DV > 512 || (HQ % HKV) != 0 || (FN_BC != 16 && FN_BC != 32 && FN_BC != 64) \
-    || (FN_WARPS % FN_DS) != 0 || (FN_HG && (FN_DS != 1 || ((HQ / HKV) % FN_WARPS) != 0)) || (FN_KVF8 && FN_KVQ8)
+    || (FN_WARPS % FN_DS) != 0 || (FN_HG && (FN_DS != 1 || ((HQ / HKV) % FN_WARPS) != 0)) || (FN_KVF8 && FN_KVQ8) \
+    || (FN_TAIL && (MULTI_SEQ || FN_HG || FN_DS != 1 || FN_RAW))
 #error "attn_prefill_native: unsupported head sizes"
 #endif
 
@@ -352,6 +358,167 @@ __device__ __forceinline__ void fn_load(const FnParams& p, fn_u32 sbase, fn_u64 
 }
 #endif
 
+// The first FN_STAGES - 1 stages of a block's key loop over [jFirst, jStop) (rows past jEnd zero-filled), one copy group each.
+__device__ __forceinline__ void fn_prologue(const FnParams& p, fn_u32 sbase, fn_u64 kvBase, fn_u32 hk, fn_u32 jFirst, fn_u32 jStop, fn_u32 jEnd,
+                                            fn_u32 tid)
+{
+#pragma unroll
+    for (fn_u32 st = 0; st < FN_STAGES - 1; st++)
+    {
+        if (jFirst + st * FN_BC < jStop)
+        {
+            fn_load(p, sbase + st * FN_RSTAGE, kvBase, hk, jFirst + st * FN_BC, jEnd, tid);
+        }
+        asm volatile("cp.async.commit_group;\n" ::);
+    }
+}
+
+// Keys [jFirst, jEnd) query tile blk reads (rows t0 .. t0 + FN_BR of a run of qT rows after nPast keys): from the first query's window /
+// chunk start (at a tile boundary) to the last query's causal end.
+__device__ __forceinline__ void fn_tile_keys(const FnParams& p, fn_u32 qRow0, fn_u32 qT, fn_u32 nPast, fn_u32 blk, fn_u32& jFirst, fn_u32& jEnd)
+{
+    const fn_u32 t0 = blk * FN_BR;
+#if LOOKAHEAD
+    // Row limits never decrease within a run, so the block's last row has the largest.
+    jEnd = nPast + min(qT, t0 + FN_BR) + (fn_u32)p.look[qRow0 + min(qT, t0 + FN_BR) - 1];
+#else
+    jEnd = nPast + min(qT, t0 + FN_BR);
+#endif
+    jFirst = 0;
+#if WINDOW
+    jFirst = nPast + t0 + 1 > WINDOW ? (nPast + t0 + 1 - WINDOW) / FN_BC * FN_BC : 0;
+#if LOOKAHEAD && LOOK_BLOCK
+    // The first query's block stays visible beyond its window (block starts never decrease within a run).
+    jFirst = min(jFirst, (nPast + t0 - fn_look_back(p.look, qRow0 + t0)) / FN_BC * FN_BC);
+#endif
+#endif
+#if CHUNK
+    jFirst = max(jFirst, (nPast + t0) / CHUNK * CHUNK / FN_BC * FN_BC);
+#endif
+}
+
+#if FN_TAIL
+// Tail split (single sequence; FN_SLOTS = blocks the GPU runs at once): the blocks of a launch start in grid order, longest query tiles
+// first, so the last wave holds the shortest tiles and leaves SMs idle while its last blocks finish. The launch gets FN_TAIL extra rows
+// of grid y (the lowering passes ceil(tiles / 2)) for pieces: a query tile of all heads whose keys exceed the work left per SM when it
+// starts is split into k key ranges (blocks of their own, partials merged by the last piece to finish). Which tiles, and into how many
+// pieces, is the candidate plan with the shortest makespan in a model of the block scheduler (each block to the SM that frees first,
+// a block's time its key tiles plus FN_TAIL_C0, a piece's plus FN_TAIL_EX for the merge); candidate 0 splits nothing, so the model
+// never prefers a plan slower than the plain grid. Every block evaluates the candidates (one per lane of warp 0, a few microseconds)
+// and finds its tile and piece from the winner; the plan only depends on T, n_past and the grid, so all blocks agree.
+#define FN_TAIL_NC 8                 // candidates (KMAX, MINP): none, (2, 4), (2, 8), (3, 4), (3, 8), (4, 4), (4, 8), (4, 16)
+#define FN_TAIL_TILES 64             // longest grid the plan considers (two tile rows per lane; more query tiles: no split)
+#define FN_TAIL_MINP 4               // fewest key tiles of a piece (the smallest MINP of the candidates)
+#define FN_TAIL_MIN_TILES 16         // shorter grids: no split (the model misjudges few rows)
+#ifndef FN_TAIL_C0
+#define FN_TAIL_C0 1.0f
+#endif
+#ifndef FN_TAIL_EX
+#define FN_TAIL_EX 1.0f
+#endif
+#define FN_TAIL_SLOT (FN_THREADS * FN_MR * (FN_NO * 4 + 4))   // floats of one piece's partial: O, then (m_a, m_b, l_a, l_b) per thread
+
+__device__ __forceinline__ void fn_tail_candidate(fn_u32 c, fn_u32& kmax, fn_u32& minp)
+{
+    kmax = c == 0 ? 1 : c < 7 ? 2 + (c - 1) / 2 : 4;
+    minp = c == 0 ? 1 : c < 7 ? 4u << ((c - 1) % 2) : 16;
+}
+
+// Pieces of a query tile of `kt` key tiles when `rem` key tiles of work per SM are left as it starts, at most 1 + `left`.
+__device__ __forceinline__ fn_u32 fn_tail_pieces(fn_u32 kt, float rem, fn_u32 kmax, fn_u32 minp, fn_u32 left)
+{
+    fn_u32 k = 1;
+    if ((float)kt > rem)
+    {
+        k = min(kmax, (fn_u32)ceilf((float)kt / fmaxf(rem, 1.0f)));
+        k = min(k, max(1u, kt / minp));
+    }
+    return min(k, 1 + left);
+}
+
+// Inclusive prefix sum over the lanes of a warp.
+template <typename T>
+__device__ __forceinline__ T fn_scan(T x, fn_u32 lane)
+{
+#pragma unroll
+    for (fn_u32 off = 1; off < 32; off <<= 1)
+    {
+        const T y = __shfl_up_sync(0xffffffffu, x, off);
+        x += lane >= off ? y : (T)0;
+    }
+    return x;
+}
+
+// One warp's view of the tail plan: lane l holds tile rows 2l and 2l + 1 of the grid order (row i = query tile nt - 1 - i).
+struct FnTailRows
+{
+    fn_u32 kt[2];     // key tiles of the rows (0 past nt)
+    float rem[2];     // work per slot left when the row starts (key tiles)
+};
+
+__device__ __forceinline__ FnTailRows fn_tail_rows(const FnParams& p, fn_u32 qT, fn_u32 nPast, fn_u32 nt, fn_u32 lane)
+{
+    FnTailRows r;
+#pragma unroll
+    for (fn_u32 e = 0; e < 2; e++)
+    {
+        const fn_u32 i = 2 * lane + e;
+        r.kt[e] = 0;
+        if (i < nt)
+        {
+            fn_u32 jf, je;
+            fn_tile_keys(p, 0, qT, nPast, nt - 1 - i, jf, je);
+            r.kt[e] = (je - jf + FN_BC - 1) / FN_BC;
+        }
+    }
+    const fn_u32 incl = fn_scan(r.kt[0] + r.kt[1], lane), total = __shfl_sync(0xffffffffu, incl, 31);
+    const fn_u32 before = incl - r.kt[0] - r.kt[1];
+    r.rem[0] = (float)((total - before) * HQ) / (float)FN_SLOTS;
+    r.rem[1] = (float)((total - before - r.kt[0]) * HQ) / (float)FN_SLOTS;
+    return r;
+}
+
+// Makespan of candidate c in a fluid model of the block scheduler: block j of the grid order starts when the work before it, less half a
+// block per slot still running, is spread over the FN_SLOTS slots (at 0 in the first wave); the latest finish of a row's last block.
+// Plans with more than `cap` extra rows are not taken (3e38).
+__device__ __forceinline__ float fn_tail_makespan(const FnTailRows& r, fn_u32 cap, fn_u32 c, fn_u32 lane)
+{
+    fn_u32 kmax, minp;
+    fn_tail_candidate(c, kmax, minp);
+    fn_u32 k[2], m[2];
+    float w[2];
+#pragma unroll
+    for (fn_u32 e = 0; e < 2; e++)
+    {
+        k[e] = r.kt[e] > 0 ? fn_tail_pieces(r.kt[e], r.rem[e], kmax, minp, 3) : 0;
+        w[e] = (float)r.kt[e] / (float)max(k[e], 1u) + FN_TAIL_C0 + (k[e] > 1 ? FN_TAIL_EX : 0.0f);
+        m[e] = HQ * k[e];
+    }
+    const fn_u32 extra = fn_scan((k[0] > 1 ? k[0] - 1 : 0) + (k[1] > 1 ? k[1] - 1 : 0), lane);
+    const fn_u32 jIncl = fn_scan(m[0] + m[1], lane);
+    const float workIncl = fn_scan((float)m[0] * w[0] + (float)m[1] * w[1], lane);
+    fn_u32 j = jIncl - m[0] - m[1];
+    float work = workIncl - (float)m[0] * w[0] - (float)m[1] * w[1], span = 0.0f;
+#pragma unroll
+    for (fn_u32 e = 0; e < 2; e++)
+    {
+        if (m[e] > 0)
+        {
+            const float last = work + (float)(m[e] - 1) * w[e];
+            const float start = j + m[e] - 1 < FN_SLOTS ? 0.0f : fmaxf(0.0f, (last - (float)FN_SLOTS * w[e] * 0.5f) / (float)FN_SLOTS);
+            span = fmaxf(span, start + w[e]);
+        }
+        work += (float)m[e] * w[e];
+        j += m[e];
+    }
+#pragma unroll
+    for (fn_u32 off = 16; off > 0; off >>= 1)
+    {
+        span = fmaxf(span, __shfl_xor_sync(0xffffffffu, span, off));
+    }
+    return __shfl_sync(0xffffffffu, extra, 31) > cap ? 3.0e38f : span;
+}
+#endif
 
 extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnParams p)
 {
@@ -421,6 +588,112 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
         kvBase = (fn_u64)(fn_u32)run[0] * SLOT_CTX * HKV;
 #endif
     }
+#elif FN_TAIL
+    const fn_u32 nt = (qT + FN_BR - 1) / FN_BR, cap = gridDim.y - nt;
+    if (blockIdx.y < nt)
+    {
+        // The plain grid's tile (most blocks keep it): its query rows into L1 while n_past and the plan are resolved.
+        const fn_u32 t = (nt - 1 - blockIdx.y) * FN_BR + rowGroup * FN_WR + (lane >> 2);
+#pragma unroll
+        for (fn_u32 r = 0; r < FN_WR; r += 8)
+        {
+            const float* q = p.q + (fn_u64)min(t + r, qT - 1) * QS0 + (fn_u64)h * QS1 + (lane & 3) * (D / 4);
+            asm volatile("prefetch.global.L1 [%0];\n" :: "l"(q));
+        }
+    }
+    nPast = p.rt[RT_N_PAST];
+    fn_u32 blk = 0, piece = 0, pieces = 1, slot0 = 0, splitRow = 0;   // slot0: first partial slot of the tile's pieces
+    const bool plan = nt >= FN_TAIL_MIN_TILES && nt <= FN_TAIL_TILES;
+    const FnTailRows rows = fn_tail_rows(p, qT, nPast, plan ? nt : 0, lane);
+    // Rows no candidate splits come before the first one whose keys exceed the work left per slot (and can make two pieces of FN_TAIL_MINP
+    // tiles): blocks before it keep the plain grid's tile without evaluating the plan (every warp finds the row itself, no barrier).
+    const fn_u32 may0 = __ballot_sync(0xffffffffu, rows.kt[0] >= 2 * FN_TAIL_MINP && (float)rows.kt[0] > rows.rem[0]);
+    const fn_u32 may1 = __ballot_sync(0xffffffffu, rows.kt[1] >= 2 * FN_TAIL_MINP && (float)rows.kt[1] > rows.rem[1]);
+    const fn_u32 firstSplit = min(may0 ? 2 * (__ffs(may0) - 1) : nt, may1 ? 2 * (__ffs(may1) - 1) + 1 : nt);
+    if (blockIdx.y < firstSplit)
+    {
+        if (blockIdx.y >= nt)
+        {
+            return;
+        }
+        blk = nt - 1 - blockIdx.y;
+    }
+    else
+    {
+        __shared__ float fnSpan[FN_TAIL_NC];
+        __shared__ fn_u32 fnPick[5];
+        if (plan)
+        {
+            for (fn_u32 c = warp; c < FN_TAIL_NC; c += FN_WARPS)
+            {
+                const float span = fn_tail_makespan(rows, cap, c, lane);
+                if (lane == 0)
+                {
+                    fnSpan[c] = span;
+                }
+            }
+        }
+        __syncthreads();
+        if (warp == 0)
+        {
+            fn_u32 best = 0;
+            if (plan)
+            {
+                for (fn_u32 c = 1; c < FN_TAIL_NC; c++)
+                {
+                    best = fnSpan[c] < fnSpan[best] ? c : best;
+                }
+            }
+            // The winner's rows: grid y in order, each query tile (longest first) taking as many rows as it has pieces.
+            fn_u32 kmax, minp;
+            fn_tail_candidate(best, kmax, minp);
+            fn_u32 k[2];
+#pragma unroll
+            for (fn_u32 e = 0; e < 2; e++)
+            {
+                k[e] = rows.kt[e] == 0 ? 0 : best == 0 ? 1 : fn_tail_pieces(rows.kt[e], rows.rem[e], kmax, minp, 3);
+            }
+            if (!plan)
+            {
+                k[0] = 2 * lane < nt ? 1 : 0;
+                k[1] = 2 * lane + 1 < nt ? 1 : 0;
+            }
+            const fn_u32 yIncl = fn_scan(k[0] + k[1], lane);
+            const fn_u32 sIncl = fn_scan((k[0] > 1 ? k[0] : 0) + (k[1] > 1 ? k[1] : 0), lane);
+            const fn_u32 rIncl = fn_scan((k[0] > 1 ? 1u : 0u) + (k[1] > 1 ? 1u : 0u), lane);
+            fn_u32 y = yIncl - k[0] - k[1], sl = sIncl - (k[0] > 1 ? k[0] : 0) - (k[1] > 1 ? k[1] : 0), sr = rIncl - (k[0] > 1 ? 1u : 0u) - (k[1] > 1 ? 1u : 0u);
+            if (lane == 0)
+            {
+                fnPick[0] = 0xffffffffu;
+            }
+            __syncwarp();
+#pragma unroll
+            for (fn_u32 e = 0; e < 2; e++)
+            {
+                if (k[e] > 0 && blockIdx.y >= y && blockIdx.y < y + k[e])
+                {
+                    fnPick[0] = nt - 1 - (2 * lane + e);
+                    fnPick[1] = blockIdx.y - y;
+                    fnPick[2] = k[e];
+                    fnPick[3] = sl;
+                    fnPick[4] = sr;
+                }
+                y += k[e];
+                sl += k[e] > 1 ? k[e] : 0;
+                sr += k[e] > 1 ? 1 : 0;
+            }
+        }
+        __syncthreads();
+        if (fnPick[0] == 0xffffffffu)
+        {
+            return;   // grid rows the plan leaves unused
+        }
+        blk = fnPick[0];
+        piece = fnPick[1];
+        pieces = fnPick[2];
+        slot0 = fnPick[3];
+        splitRow = fnPick[4];
+    }
 #else
     const fn_u32 blk = gridDim.y - 1 - blockIdx.y;   // longest query tiles first
     nPast = p.rt[RT_N_PAST];
@@ -430,35 +703,23 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
     }
 #endif
     const fn_u32 t0 = blk * FN_BR;
-    // Keys the block reads: from the first query's window / chunk start to the last query's causal end.
-#if LOOKAHEAD
-    // Row limits never decrease within a run, so the block's last row has the largest.
-    const fn_u32 jEnd = nPast + min(qT, t0 + FN_BR) + (fn_u32)p.look[qRow0 + min(qT, t0 + FN_BR) - 1];
+    fn_u32 jFirst, jEnd;
+    fn_tile_keys(p, qRow0, qT, nPast, blk, jFirst, jEnd);
+#if FN_TAIL
+    // This piece's key tiles: [jFirst, jStop) of the tile's [jFirst, jEnd) (rows past jEnd are zero-filled as before).
+    fn_u32 jStop = jEnd;
+    if (pieces > 1)
+    {
+        const fn_u32 n = (jEnd - jFirst + FN_BC - 1) / FN_BC, first = jFirst;
+        jFirst = first + n * piece / pieces * FN_BC;
+        jStop = min(jEnd, first + n * (piece + 1) / pieces * FN_BC);
+    }
 #else
-    const fn_u32 jEnd = nPast + min(qT, t0 + FN_BR);
-#endif
-    fn_u32 jFirst = 0;
-#if WINDOW
-    jFirst = nPast + t0 + 1 > WINDOW ? (nPast + t0 + 1 - WINDOW) / FN_BC * FN_BC : 0;
-#if LOOKAHEAD && LOOK_BLOCK
-    // The first query's block stays visible beyond its window (block starts never decrease within a run).
-    jFirst = min(jFirst, (nPast + t0 - fn_look_back(p.look, qRow0 + t0)) / FN_BC * FN_BC);
-#endif
-#endif
-#if CHUNK
-    jFirst = max(jFirst, (nPast + t0) / CHUNK * CHUNK / FN_BC * FN_BC);
+    const fn_u32 jStop = jEnd;
 #endif
 
     const fn_u32 sbase = fn_smem(smem);
-#pragma unroll
-    for (fn_u32 st = 0; st < FN_STAGES - 1; st++)
-    {
-        if (jFirst + st * FN_BC < jEnd)
-        {
-            fn_load(p, sbase + st * FN_RSTAGE, kvBase, hk, jFirst + st * FN_BC, jEnd, tid);
-        }
-        asm volatile("cp.async.commit_group;\n" ::);
-    }
+    fn_prologue(p, sbase, kvBase, hk, jFirst, jStop, jEnd, tid);
 
     // This warp's rows: tw0 + 16 mr + g (a) and + 8 (b); Q · SCALE as A fragments.
     const fn_u32 tw0 = t0 + (FN_HG ? 0 : rowGroup * FN_WR);
@@ -538,14 +799,14 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
     }
 
     fn_u32 stage = 0;
-    for (fn_u32 j0 = jFirst; j0 < jEnd; j0 += FN_BC)
+    for (fn_u32 j0 = jFirst; j0 < jStop; j0 += FN_BC)
     {
         // Tile j0 complete (the FN_STAGES - 2 later tiles may still be in flight); the slot of the previous tile, which every warp
         // has finished reading, takes the tile FN_STAGES - 1 ahead.
         asm volatile("cp.async.wait_group %0;\n" :: "n"(FN_STAGES - 2));
         __syncthreads();
         const fn_u32 ahead = j0 + (FN_STAGES - 1) * FN_BC;
-        if (ahead < jEnd)
+        if (ahead < jStop)
         {
             fn_load(p, sbase + ((stage + FN_STAGES - 1) % FN_STAGES) * FN_RSTAGE, kvBase, hk, ahead, jEnd, tid);
         }
@@ -730,13 +991,17 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             }
             l[mr][0] = l[mr][0] * corrA + pa;
             l[mr][1] = l[mr][1] * corrB + pb;
-#pragma unroll
-            for (fn_u32 i = 0; i < FN_NO; i++)
+            // Most tiles raise no row maximum of the warp: their factors are exactly 1 (ex2(0)), and the products are skipped.
+            if (__any_sync(0xffffffffu, corrA != 1.0f || corrB != 1.0f))
             {
-                o[mr][i][0] *= corrA;
-                o[mr][i][1] *= corrA;
-                o[mr][i][2] *= corrB;
-                o[mr][i][3] *= corrB;
+#pragma unroll
+                for (fn_u32 i = 0; i < FN_NO; i++)
+                {
+                    o[mr][i][0] *= corrA;
+                    o[mr][i][1] *= corrA;
+                    o[mr][i][2] *= corrB;
+                    o[mr][i][3] *= corrB;
+                }
             }
         }
 
@@ -762,6 +1027,87 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
         stage = (stage + 1) % FN_STAGES;
     }
     asm volatile("cp.async.wait_group 0;\n" ::);
+
+#if FN_TAIL
+    if (pieces > 1)
+    {
+        // Split tile: publish this piece's partial (O unnormalized, row maxima, this lane's partial sums), count the arrival; the
+        // last piece merges all of them in piece order (the result does not depend on which piece finished last) and writes O.
+        float* part = p.part + (fn_u64)((slot0 + piece) * gridDim.x + blockIdx.x) * FN_TAIL_SLOT;
+#pragma unroll
+        for (fn_u32 mr = 0; mr < FN_MR; mr++)
+        {
+#pragma unroll
+            for (fn_u32 i = 0; i < FN_NO; i++)
+            {
+                __stcg((float4*)part + (mr * FN_NO + i) * FN_THREADS + tid, make_float4(o[mr][i][0], o[mr][i][1], o[mr][i][2], o[mr][i][3]));
+            }
+            __stcg((float4*)part + (FN_MR * FN_NO + mr) * FN_THREADS + tid, make_float4(m[mr][0], m[mr][1], l[mr][0], l[mr][1]));
+        }
+        __threadfence();
+        __syncthreads();
+        __shared__ fn_u32 fnLast;
+        if (tid == 0)
+        {
+            fn_u32* counter = p.arrivals + splitRow * gridDim.x + blockIdx.x;
+            const fn_u32 before = atomicAdd(counter, 1u);
+            fnLast = before == pieces - 1 ? 1u : 0u;
+            if (before == pieces - 1)
+            {
+                atomicExch(counter, 0u);   // every launch leaves the counters zero
+            }
+        }
+        __syncthreads();
+        if (fnLast == 0)
+        {
+            return;
+        }
+        __threadfence();
+        const float* parts = p.part + (fn_u64)(slot0 * gridDim.x + blockIdx.x) * FN_TAIL_SLOT;
+#pragma unroll
+        for (fn_u32 mr = 0; mr < FN_MR; mr++)
+        {
+            float4 ml[4];
+            float mA = FN_NEG, mB = FN_NEG;
+            for (fn_u32 q = 0; q < pieces; q++)
+            {
+                const float4 x = __ldcg((const float4*)(parts + (fn_u64)q * gridDim.x * FN_TAIL_SLOT) + (FN_MR * FN_NO + mr) * FN_THREADS + tid);
+                if (q < 4)
+                {
+                    ml[q] = x;
+                }
+                mA = fmaxf(mA, x.x);
+                mB = fmaxf(mB, x.y);
+            }
+            float lA = 0.0f, lB = 0.0f;
+#pragma unroll
+            for (fn_u32 i = 0; i < FN_NO; i++)
+            {
+                o[mr][i][0] = o[mr][i][1] = o[mr][i][2] = o[mr][i][3] = 0.0f;
+            }
+            for (fn_u32 q = 0; q < pieces && q < 4; q++)
+            {
+                const float* pq = parts + (fn_u64)q * gridDim.x * FN_TAIL_SLOT;
+                const float fA = fn_exp2((ml[q].x - mA) * FN_L2E), fB = fn_exp2((ml[q].y - mB) * FN_L2E);
+                lA += ml[q].z * fA;
+                lB += ml[q].w * fB;
+#pragma unroll
+                for (fn_u32 i = 0; i < FN_NO; i++)
+                {
+                    const float4 x = __ldcg((const float4*)pq + (mr * FN_NO + i) * FN_THREADS + tid);
+                    o[mr][i][0] += x.x * fA;
+                    o[mr][i][1] += x.y * fA;
+                    o[mr][i][2] += x.z * fB;
+                    o[mr][i][3] += x.w * fB;
+                }
+            }
+            m[mr][0] = mA;
+            m[mr][1] = mB;
+            l[mr][0] = lA;
+            l[mr][1] = lB;
+        }
+    }
+#endif
 
 #pragma unroll
     for (fn_u32 mr = 0; mr < FN_MR; mr++)

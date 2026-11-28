@@ -126,7 +126,7 @@ public sealed partial class GraphLowerer
     /// with runs, ceil(rows / tile rows) + runs, a bound on the tiles of all runs together, which the kernel enumerates (no empty blocks for
     /// the tiles a short run does not have). <paramref name="mixRun"/> &gt; 0 skips runs shorter than that (mixed steps, where split-K decoding takes them).
     /// </summary>
-    private KernelVariant NativeFlashVariant(AttentionPlan plan, Func<Bindings, bool> when, long mixRun = 0, bool headBlocks = false)
+    private KernelVariant NativeFlashVariant(AttentionPlan plan, Func<Bindings, bool> when, long mixRun = 0, bool headBlocks = false, bool tail = false)
     {
         var q = plan.Q;
         var runs = plan.Runs;
@@ -165,6 +165,12 @@ public sealed partial class GraphLowerer
             macros["FN_KVQ8"] = "1";
         }
 
+        if (tail)
+        {
+            macros["FN_TAIL"] = "1";
+            macros["FN_SLOTS"] = _opt.ComputeUnits.ToString(CultureInfo.InvariantCulture);
+        }
+
         var kernel = _compiler.CompileCuda("attn_prefill_native.cu", "", "attn_prefill_native", warps * 32, NativeAttentionSharedBytes(plan), _opt.Target,
             macros, _opt.Cache);
         // Above head size 256 two warps share each row group (FN_DS); with head groups the warps share their rows.
@@ -173,6 +179,69 @@ public sealed partial class GraphLowerer
         return runs is null
             ? new KernelVariant(when, kernel, b => new Grid(heads, Grid.Div(Rows(b, q), rows), 1))
             : new KernelVariant(when, kernel, b => new Grid(heads, Grid.Div(Rows(b, q), rows) + (uint)Rows(b, runs), 1));
+    }
+
+    /// <summary>Query tiles (128 rows) of a grid the tail split of <c>attn_prefill_native.cu</c> plans at most (<c>FN_TAIL_TILES</c>).</summary>
+    private const int NativeTailMaxTiles = 64;
+
+    /// <summary>Fewest query tiles of a pass the tail split plans (<c>FN_TAIL_MIN_TILES</c>; shorter passes keep the plain grid).</summary>
+    private const int NativeTailMinTiles = 16;
+
+    /// <summary>Most waves (blocks per SM) of a pass that takes the tail split: longer grids lose less to their last wave than the plan costs.</summary>
+    private const int NativeTailMaxWaves = 8;
+
+    /// <summary>
+    /// Longest grid (query tiles) for which <paramref name="plan"/>'s single-sequence prompt passes take the tail split of
+    /// <c>attn_prefill_native.cu</c> (<c>FN_TAIL</c>), or 0 where they never do. The blocks of a pass start in grid order, longest query
+    /// tiles first; with few waves (RTX PRO 6000: a 2,048-row pass of 32 heads is 512 blocks on 188 SMs, 2.7 waves) the last wave
+    /// leaves SMs idle. The tail split gives the shortest tiles' key ranges to 2-4 blocks each (partials merged by the last one), chosen
+    /// on the device from n_past by a model of the block scheduler. It needs one block per SM (8 warps: head sizes above 64 up to
+    /// 256), f16 caches (not the raw f8e4m3_b32 / q8_0 rows), no window or chunk (the short uniform blocks of a window lose more to the plan than to the tail), the plain grid
+    /// (no head groups) and the SM count; it serves passes of <see cref="NativeTailMinTiles"/> tiles up to the smaller of
+    /// <see cref="NativeTailMaxTiles"/> and <see cref="NativeTailMaxWaves"/> waves. RTX PRO 4500 (82 SMs), Qwen3-8B shapes, 2,048 rows:
+    /// n_past 0 0.260 → 0.264 ms, 2,048 0.721 → 0.705, 6,144 1.634 → 1.563, 14,336 3.509 → 3.324; head size 256 at 6,144: 3.381 → 3.123.
+    /// </summary>
+    private long NativeTailTiles(AttentionPlan plan, bool headGroups)
+    {
+        long headSize = Math.Max(plan.D, plan.DV);
+        if (!DiagnosticSwitches.NativeAttentionTail || plan.Runs is not null || plan.Seq is not null || headGroups || _opt.ComputeUnits <= 0
+            || NativeAttentionRawBlockBytes(plan) > 0 || headSize <= 64 || headSize > 256 || NativeAttentionWarps(headSize) != 8 || NativeAttentionFragments(headSize) != 1
+            || plan.Macros["WINDOW"] != "0" || plan.Macros["CHUNK"] != "0" || plan.Macros.ContainsKey("LOOKAHEAD"))
+        {
+            return 0;
+        }
+
+        long rows = plan.Q.Symbol is null ? plan.Q.Shape[0] : Bound(Dim.Sym(plan.Q.Symbol));
+        long tiles = Math.Min(Math.Min((rows + 127) / 128, NativeTailMaxTiles), NativeTailMaxWaves * (long)_opt.ComputeUnits / plan.HQ);
+        return tiles >= NativeTailMinTiles ? tiles : 0;
+    }
+
+    /// <summary>Extra grid rows of the tail split for a pass of <paramref name="tiles"/> query tiles (the kernel's cap on extra pieces).</summary>
+    private static long NativeTailExtraRows(long tiles) => (tiles + 1) / 2;
+
+    /// <summary>
+    /// Scratch of the tail split for grids up to <paramref name="tiles"/> query tiles: a partial (O of 8 warps' 16 rows, then the row
+    /// maxima and sums per thread) for each piece of a split tile, at most twice the extra rows per head.
+    /// </summary>
+    private static long NativeTailScratchBytes(AttentionPlan plan, long tiles) => 2 * NativeTailExtraRows(tiles) * plan.HQ * 256 * (plan.DV / 2 + 4) * 4;
+
+    /// <summary>Arrival counters of the tail split for grids up to <paramref name="tiles"/> query tiles: one per split tile and head.</summary>
+    private static long NativeTailCounters(AttentionPlan plan, long tiles) => NativeTailExtraRows(tiles) * plan.HQ;
+
+    /// <summary>
+    /// The tail-split variant of <c>attn_prefill_native.cu</c> (see <see cref="NativeTailTiles"/>) for bindings <paramref name="when"/>
+    /// selects whose pass has <see cref="NativeTailMinTiles"/> to <paramref name="tiles"/> query tiles; grid y = tiles + extra rows.
+    /// </summary>
+    private KernelVariant NativeTailVariant(AttentionPlan plan, Func<Bindings, bool> when, long tiles)
+    {
+        var q = plan.Q;
+        var plain = NativeFlashVariant(plan, when, tail: true);
+        return new KernelVariant(b => when(b) && Grid.Div(Rows(b, q), 128) >= NativeTailMinTiles && Grid.Div(Rows(b, q), 128) <= tiles, plain.Kernel,
+            b =>
+            {
+                long n = Grid.Div(Rows(b, q), 128);
+                return new Grid((uint)plan.HQ, (uint)(n + NativeTailExtraRows(n)), 1);
+            });
     }
 
     /// <summary>

@@ -722,6 +722,12 @@ internal static class DiagnosticSwitches
     public static bool MoeSortedStore { get; } = IsNotZero("SHARPLIGHT_MOE_SORTED_STORE");
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_MOE_SORTED_STORE_CM2=0</c>) keeps the sorted f16 store (see <see cref="MoeSortedStore"/>) to the hand-written
+    /// grouped GEMM: the dual gate / up gemm_cm2 then stores f32 rows per item and the down projection gathers them (#66).
+    /// </summary>
+    public static bool MoeSortedStoreCm2 { get; } = IsNotZero("SHARPLIGHT_MOE_SORTED_STORE_CM2");
+
+    /// <summary>
     /// False (<c>SHARPLIGHT_MOE_TOKEN_ROWS=0</c>) gathers the expert-sorted f16 rows of the gate / up GEMM's activations for the
     /// hand-written grouped GEMM instead of letting it read its items' token rows from the f16 copy another GEMM (the router) reads.
     /// </summary>
@@ -942,6 +948,12 @@ internal static class DiagnosticSwitches
     /// wherever it can, <c>=0</c> nowhere; unset, the lowering's rule.
     /// </summary>
     public static bool? NativeAttentionHeadGroups { get; } = Read("SHARPLIGHT_ATTN_HG") switch { "1" => true, "0" => false, _ => null };
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_TAIL=0</c>: single-sequence prompt passes of the hand-written prefill attention keep the plain grid instead of
+    /// splitting the key ranges of the last wave's query tiles (<c>FN_TAIL</c>).
+    /// </summary>
+    public static bool NativeAttentionTail { get; } = IsNotZero("SHARPLIGHT_ATTN_TAIL");
 
     /// <summary><c>SHARPLIGHT_NORM_THREADS=n</c>: threads per workgroup of the fused row norms (experiments), or null for the default.</summary>
     public static int? RowNormThreads { get; } = Read("SHARPLIGHT_NORM_THREADS") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
