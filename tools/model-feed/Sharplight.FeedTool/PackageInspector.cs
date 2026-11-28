@@ -1,8 +1,8 @@
 using System.Globalization;
 using Sharplight.Graph;
+using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Package;
-using Sharplight.Runtime;
 
 namespace Sharplight.FeedTool;
 
@@ -67,9 +67,11 @@ internal static class PackageInspector
     }
 
     /// <summary>
-    /// Measures the per-slot state of <paramref name="decode"/>: exactly at the default and the maximum context, and the growth per token
-    /// between half the maximum and the maximum (where sliding windows are saturated), so state + per-token · context is exact at long
-    /// contexts and an upper bound at short ones.
+    /// Measures the per-slot state of <paramref name="decode"/> as the single-sequence session holds it (<see cref="LlmModel.EstimateSessionFootprint"/>:
+    /// the caches only sliding-window attention reads are window-sized rings, not a row per position): exactly at the default and the
+    /// maximum context, and the growth per token between half the maximum and the maximum (where the rings are in use), so
+    /// state + per-token · context is exact at long contexts and an upper bound at short ones. The activation estimate is the session's
+    /// for a prompt batch at the default context (one logits row).
     /// </summary>
     /// <param name="decode">The decode graph.</param>
     /// <param name="maxTokens">The model's maximum context.</param>
@@ -89,7 +91,7 @@ internal static class PackageInspector
         long atHalf = StateBytes(decode, half);
         long perToken = Math.Max(0, (atMax - atHalf) / Math.Max(1, max - half));
         long fixedBytes = Math.Max(0, atMax - (perToken * max));
-        long activations = PlacementPlanner.Estimate(decode, new CompileOptions { MaxTokens = PrefillTokens, ContextLength = defaultTokens }).ActivationBytes;
+        long activations = LlmModel.EstimateSessionFootprint(decode, defaultTokens, PrefillTokens).ActivationBytes;
         return new ContextMemory(perToken, fixedBytes, defaultTokens, StateBytes(decode, defaultTokens), max, atMax, activations);
     }
 
@@ -119,8 +121,9 @@ internal static class PackageInspector
         return bytes > 0 ? new ExpertMemory(bytes, perToken) : null;
     }
 
+    // The session's rings hold a prompt batch beyond the window, so the state is sized for the prefill batch the activations assume.
     private static long StateBytes(ComputeGraph decode, int context) =>
-        PlacementPlanner.Estimate(decode, new CompileOptions { MaxTokens = 1, ContextLength = context }).StateBytes;
+        LlmModel.EstimateSessionFootprint(decode, context, PrefillTokens).StateBytes;
 
     private static int? ContextLength(IEnumerable<KeyValuePair<string, object>> properties)
     {

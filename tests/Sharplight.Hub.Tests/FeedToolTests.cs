@@ -339,4 +339,29 @@ public sealed class FeedToolTests
         await File.WriteAllBytesAsync(Path.Combine(staged, FeedLayout.PayloadReuseFileName), FeedJson.Write(new PayloadReuse { Version = "1.0.0", File = published.PrimaryFile!.Name }, FeedJsonContext.Default.PayloadReuse), TestContext.Current.CancellationToken);
         await Assert.ThrowsAsync<FeedFormatException>(() => new FeedPublisher().PublishAsync(feed, [staged], key, new FeedPublishOptions { Channel = FeedChannels.Unstable }, TestContext.Current.CancellationToken));
     }
+
+    /// <summary>
+    /// The per-slot figures of a sliding-window decoder are the single-sequence session's (window-sized rings for the window layers), not the
+    /// plain graph's row per position in every cache: tiny random Gemma 4 (<c>gguf/tiny-random-gemma4-vl-f32.gguf</c>, 8-key windows on every
+    /// other layer).
+    /// </summary>
+    [Fact]
+    public void Measure_SizesTheSessionsWindowRings()
+    {
+        string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "gguf", "tiny-random-gemma4-vl-f32.gguf");
+        Assert.SkipUnless(File.Exists(path), $"{path} not present");
+        using var model = Sharplight.Llm.LlmModel.Load(TestHost.Loader, path, new Sharplight.Llm.LlmLoadOptions { Devices = [], ContextLength = 1024 });
+        var decode = model.Definition.Graph(WellKnown.DecodeGraph);
+        // A context long enough for the rings of 512-row passes (at the model's own 1,024 positions a ring would hold more than half of it).
+        const int Context = 8192;
+
+        var context = PackageInspector.Measure(decode, Context)!;
+        long plainAtMax = Sharplight.Llm.LlmModel.EstimateSessionFootprint(decode, Context, 512, windowKv: false).StateBytes;
+        Assert.Equal(Sharplight.Llm.LlmModel.EstimateSessionFootprint(decode, Context, 512).StateBytes, context.MaxBytes);
+        Assert.True(context.MaxBytes < plainAtMax, $"session state {context.MaxBytes} against the plain graph's {plainAtMax}");
+        // The window layers' rings do not grow with the context: per token only the full layers' caches remain, about half the plain graph's.
+        long plainPerToken = plainAtMax / Context;
+        Assert.InRange(context.KvBytesPerToken, plainPerToken / 4, (plainPerToken * 3) / 4);
+        Assert.Equal(context.MaxBytes, context.StateBytesPerSlot + (context.KvBytesPerToken * Context));
+    }
 }
