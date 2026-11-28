@@ -20053,7 +20053,9 @@ Per kernel class, one 2,048-row prefill (`profile.txt`, ms; `old` = both off, `a
 | 2,048 | 22,363-23,028 | 22,601-23,135 | 23,336-23,660 | +3 % |
 | 8,192 | 20,482-20,655 | 21,109-21,272 | 21,692-21,847 | +6 % |
 
-Against CUDA on this card (§118: 28,356 / 29,460 at 2,048 / 8,192) Vulkan is now at 0.83x / 0.74x.
+CUDA, same build and card (`cuda_prefill.txt`, one run each): 31,974 / 29,619 tok/s at 2,048 / 8,192 (§118: 28,356 / 29,460), so Vulkan is
+at 0.74x of CUDA at both sizes (0.72x / 0.70x before). On CUDA the sorted store now also serves the gemm_cm2 batches below the hand-written
+GEMM's range; logits there are bit-identical too (803- and 69-token prompts, `old` against `new`).
 
 **Outputs.** The values are unchanged: the store rounds each value as the gather did, and the addressing changes no arithmetic. The
 last-token logits of the 803-token README prompt and the 6 greedy tokens after it (`--trace`, `SHARPLIGHT_TRACE_LOGITS`) are

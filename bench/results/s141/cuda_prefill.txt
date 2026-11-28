@@ -1,0 +1,2 @@
+prefill 2048 tok: best 64 ms = 31974.3 tok/s 
+prefill 8192 tok: best 277 ms = 29618.6 tok/s 
