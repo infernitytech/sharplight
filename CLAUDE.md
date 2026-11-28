@@ -162,7 +162,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   their BOS default from the pre-tokenizer preset (`PreTokenizerPreset.DefaultAddBos`), which must match llama-vocab.cpp's per-pre `add_bos`
   (ggml-org's pixtral-12b lost its BOS before #132 and flipped a token).
   InternVL (`internvl`, #100): tiled towers with a class token run the trunk on S = patches + one class row per view (`trunk_order` /
-  `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first). For
+  `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first); set for the PIL-referenced towers (internvl, minicpmv, gemma3, idefics3, #139), not LFM2-VL. For
   real-model references use the GGUF files' own weights (`internvl_reference.py --gguf --mmproj`): ggml-org's files differ from the -hf release by
   f16 rounding, which InternViT amplifies to ~10 % in the embeddings. Chat templates that don't render image parts (string-only chatml, as in the InternVL3 / MiMo-VL GGUFs; probed by
   `ChatTemplate.TakesImageParts`) get the parts flattened into text with the tower's `ImageToken` by `ModelService` (#136).

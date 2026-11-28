@@ -607,8 +607,8 @@ whole tiles of `clip.vision.image_size`, cut into a tile grid plus an overview; 
 processor's (`<fake_token_around_image><row_r_col_c>` per tile, newlines between tile rows, `\n\n<fake_token_around_image><global-img>` before the
 overview). Verified: tiny checkpoints vs transformers (`Tiny_vl_gguf_mmproj_image_prompt_matches_transformers` with tiny-random-gemma3-vl and
 tiny-random-idefics3: embeddings 2e-7 / 4e-7 relative RMS, logits, greedy and, for Idefics3, the processor's expanded prompt; CPU and Vulkan),
-preprocessing vs transformers' PIL processors (`SiglipVlPreprocessTests`: same tile grids, pixels within rounding; Pillow 13 runs some resizes
-vertical pass first, older Pillow and Sharplight horizontal first), and SmolVLM-256M-Instruct (f16 text GGUF and mmproj converted at llama.cpp
+preprocessing vs transformers' PIL processors (`SiglipVlPreprocessTests`: same tile grids, pixels within one 8-bit step; both run Pillow 11+'s
+resize pass order, `resize.pass_order` `pillow`, which runs some resizes vertical pass first), and SmolVLM-256M-Instruct (f16 text GGUF and mmproj converted at llama.cpp
 HEAD) whose 60-token greedy description of the test image is identical to llama-mtmd-cli's on the CPU and the GPU. The ggml-org SmolVLM mmproj
 predates `preproc_image_size`; llama.cpp then slices it differently from transformers, Sharplight keeps transformers' longest edge.
 
