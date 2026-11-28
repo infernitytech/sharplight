@@ -197,6 +197,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   limit, `PaddedTokenBound`), `rope.layout` `alternating` for Kimi-VL (llama.cpp's converter leaves its q / k unpermuted, and llama.cpp's own kimivl
   graph is wrong there and in its grid resampling: compare Kimi-VL with its remote code, not llama-mtmd-cli). Tiny checkpoints: `mk_tiny_kimi_vl.py`
   writes the published layouts from transformers' native `kimi_k25` (whose `save_pretrained` does not reverse the weight conversion correctly).
+  K3.1's prompt (#167, `image_prompt` `kimi_k31`): the template's plain-text placeholder is swapped for `image_token` in the prompt text
+  (`VisionParameters.WithImageTokens`) and the layout writes `image WxH` (original size) through `MultimodalContext.EncodeText`; compare layouts with
+  `mtmd_prompt_ids.c` (libmtmd chunks, image rows as -1).
   Llama 4 (`llama4`, #130): the engine follows transformers, not llama.cpp HEAD (its pixel shuffle transposes each view's tokens, tanh GELU,
   no tile separators, llava-uhd tiling); HEAD's converter writes the blocks' `post_attention_layernorm` as `attn_post_norm` (read as ln2).
   Scout end to end (#166, `Llama4ScoutTests`): the full 65 GB Q4_K_M runs mapped on the CPU (text decoder token-identical to llama.cpp,
