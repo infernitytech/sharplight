@@ -4591,8 +4591,18 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   (`SHARPLIGHT_TEST_PROVIDER=cuda`, now honoured by both suites). The HF checkpoint's bf16 weights take f16 tensor-core GEMMs for batched
   rows and the matvec for single rows, which moves one random prompt's 23rd greedy id; it passes with `matrix_f16` disabled, so the HF
   checkpoint stays out of the serving test. So the `GatedRmsNorm` and grouped-head (`Tile`) paths agree with transformers on CUDA.
-- **Open**: NVIDIA Vulkan (#219; the RTX PRO 4500 container has no working Vulkan ICD), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
-  licence notice).
+- **NVIDIA Vulkan** (#219, RTX PRO 6000 Blackwell Max-Q): the tiny HF and GGUF cases give the 21 ids and pass the prompt-logit check, and
+  `RecurrentRollbackTests` (both tiny models) and `HubSweepFamilyServingTests` (the f32 GGUF) pass, so `GatedRmsNorm` and the `Tile` head
+  repeat are right on Vulkan too. The cut's prompt logits are within 0.022 of transformers with 2048 rows per pass (CUDA 0.021). With the
+  test's 256 rows they are within 0.082 (CUDA 0.083 on this GPU). Its 7th greedy step, a 0.0013 margin in float32, then picks 6412 by 0.003
+  on both providers. This is not a Vulkan difference. At 256-1024 rows the four MoE routers (f32 [2560 → 16]) run the exact f32 SIMT GEMM;
+  at 2048 they run the split-f16 GEMM. Combined with the native K-quant decode GEMM's f16 rounding elsewhere, the first lands on the other
+  side of an expert near tie (0.020-0.021 with `native_gemm_kquant` off at either row count; all-f32 GEMMs give 0.0014 with either). The
+  RTX PRO 4500's pass in #200 was luck. On GPUs the cut case is therefore checked teacher-forced on transformers' 24 ids
+  (`Case.GpuNearTies`): the 7th may be another token within 0.01 of the top, and every other step (margins ≥ 0.035) has to match. The
+  CPU keeps the plain greedy comparison. The full Q4_K_M on Vulkan answers the one-sentence prompt with "The capital of France is Paris."
+  after its thinking, at 154 tok/s decode (95 tokens).
+- **Open**: the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
 
 ## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)
 
