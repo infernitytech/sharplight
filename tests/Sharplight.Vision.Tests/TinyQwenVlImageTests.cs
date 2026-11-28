@@ -24,7 +24,7 @@ namespace Sharplight.Vision.Tests;
 /// layer scales, pixel shuffle and the LayerNorm-GELU projector, tiles then the thumbnail framed by &lt;img&gt; / &lt;/img&gt;; -rms: the 6B ViT's RMS
 /// norms with full-width query / key norms; mk_tiny_siglip_vl.py, GGUF variants only) and the tiny MiniCPM-V 4.6 checkpoints (SigLIP tower with NaViT
 /// position buckets, the window-attention ViT merger and the 2×2 DownsampleMLP on an overview plus slices, the &lt;image&gt; / &lt;slice&gt; prompt with
-/// the image id, Qwen3.5 text model; -4x: without the ViT merger; mk_tiny_minicpmv.py, GGUF variants only) and the tiny MiniCPM-V 4.7 ones (the same
+/// the image id, Qwen3.5 text model; -4x: without the ViT merger; mk_tiny_minicpmv.py, both ways) and the tiny MiniCPM-V 4.7 ones (the same
 /// tower, the image on one canvas of M-RoPE positions, which must equal transformers'; mk_tiny_minicpmv.py --v47, GGUF variants only). The tiny
 /// perceiver-resampler MiniCPM-V checkpoints (openbmb's remote code:
 /// tiny-random-minicpmv4_5 with the SigLIP tower and a Qwen3 text model, tiny-random-minicpmv2_5 with the Idefics2 tower, row buckets, the 2.5 slice
@@ -86,6 +86,10 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-inkling2-small-vl", true)]
     [InlineData("tiny-random-mistral3-vl", false)]
     [InlineData("tiny-random-mistral3-vl", true)]
+    [InlineData("tiny-random-minicpmv4_6", false)]
+    [InlineData("tiny-random-minicpmv4_6", true)]
+    [InlineData("tiny-random-minicpmv4_6-4x", false)]
+    [InlineData("tiny-random-minicpmv4_6-4x", true)]
     public void Tiny_qwen_vl_image_prompt_matches_transformers(string name, bool gpu)
     {
         string dir = Path.Combine(Home, "models/hf", name);

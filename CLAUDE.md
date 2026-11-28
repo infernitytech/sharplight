@@ -177,6 +177,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   slices, overview first. References: transformers' AutoProcessor takes the torchvision image processor once torchvision is installed (its resize
   differs from Pillow's) — pass the PIL one (`minicpmv_reference.py`); llama-mtmd-cli turns `enable_thinking` on, so force it off in a template copy
   (`--chat-template "$(cat file)"`) to compare with the engine's default.
+  Its safetensors (`minicpmv4_6`, #142, `MiniCpmV46HfMapping`) import into the same canonical tower as the mmproj (`MappingTests` checks the tiny
+  ones bit for bit); `downsample_mode` 4x in config.json drops the ViT merger (the test loads a symlinked copy with that config).
   MiniCPM-V 4.7 (`minicpmv4_7`, #140): 4.6 plus canvas M-RoPE positions (`image_positions` `canvas`, `MiniCpmVCanvasPositions` mirrors
   transformers' `get_rope_index`, torch's float32 linspace included). llama.cpp HEAD positions the separators and following text differently, so
   transformers is the reference (its 4x text diverges from llama.cpp's); the tiny GGUF needs the converter's `--no-mtp`.

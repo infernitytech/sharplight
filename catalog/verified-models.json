@@ -4585,6 +4585,64 @@
               "sha256": "34754a0bc132e94de58d4ff50041b3481ebbad19bcde01977bdf32d5b0c9c547"
             }
           ]
+        },
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 3393754341,
+          "companions": [],
+          "repository": "openbmb/MiniCPM-V-4.6",
+          "revision": "97328f3c2d70c4645b6a35594807eb6932068635",
+          "include": [
+            "chat_template.jinja",
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "preprocessor_config.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 7301,
+              "gitOid": "f25b6ac32579e33b2d7041442e76d9137a0311fa"
+            },
+            {
+              "path": "config.json",
+              "size": 2378,
+              "gitOid": "dbe7f74b10746936eb2637ba14f5bf5515b5721c"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 214,
+              "gitOid": "b80dd7cba268869847631d044ba360aeff64ba7c"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2600957528,
+              "sha256": "aa67da5820411176d0f9593a00265bc25a73c45f62dc5a605a93b1b5516a0d34"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 315,
+              "gitOid": "f8619291054b6d574c16d9903c0070aa61c73bd0"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 19992481,
+              "sha256": "33861e37bb955af1e3f3061182b820f347eba2b9c2c1011c82794bf0d6e77b54"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 8997,
+              "gitOid": "9b6fab078fcc380bdd4ab6fa8d9ac3310d6709d9"
+            }
+          ]
         }
       ],
       "companions": [
@@ -4611,7 +4669,7 @@
       ],
       "verification": {
         "reference": "llama.cpp, transformers",
-        "summary": "64 greedy tokens of two image descriptions (the overview alone; overview \u002B 1x2 slices) identical to llama-mtmd-cli (HEAD a07831a, thinking off) and to transformers on the mmproj\u0027s weights (F16 \u002B F16 mmproj, CPU and GPU); a third size against transformers; tiny MiniCPM-V 4.6 towers (16x and 4x) vs transformers",
+        "summary": "64 greedy tokens of two image descriptions (the overview alone; overview \u002B 1x2 slices) identical to llama-mtmd-cli (HEAD a07831a, thinking off) and to transformers on the mmproj\u0027s weights (F16 \u002B F16 mmproj, CPU and GPU); a third size against transformers; the BF16 safetensors (#142): 64 greedy tokens identical to transformers in float32 on the same weights for the three sizes, 16x and (downsample_mode 4x) 4x; tiny MiniCPM-V 4.6 towers (16x and 4x) vs transformers, from GGUF and from safetensors",
         "providers": [
           "CPU",
           "Vulkan"
@@ -4624,9 +4682,9 @@
         {
           "section": "1.3",
           "cells": {
-            "repositories": "openbmb/MiniCPM-V-4.6-gguf",
-            "formats": "GGUF F16 \u002B mmproj (F16)",
-            "verification": "64 greedy tokens identical to llama-mtmd-cli and to transformers on the mmproj\u0027s weights (overview alone and overview \u002B 1x2 slices, CPU and GPU); tiny MiniCPM-V 4.6 towers vs transformers",
+            "repositories": "openbmb/MiniCPM-V-4.6-gguf, openbmb/MiniCPM-V-4.6",
+            "formats": "GGUF F16 \u002B mmproj (F16), safetensors (BF16)",
+            "verification": "64 greedy tokens identical to llama-mtmd-cli and to transformers on the mmproj\u0027s weights (overview alone and overview \u002B 1x2 slices, CPU and GPU); safetensors: 64 greedy tokens identical to transformers on the same weights (three sizes, 16x and 4x); tiny MiniCPM-V 4.6 towers vs transformers, from GGUF and safetensors",
             "notes": "The older perceiver-resampler releases are a follow-up (#141); MiniCPM-V 4.7 has its own row"
           }
         }
