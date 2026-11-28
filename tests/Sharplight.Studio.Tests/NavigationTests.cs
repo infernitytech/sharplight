@@ -33,6 +33,8 @@ public sealed class NavigationTests
         { ModelKindCatalog.Reranker, "text", "Search" },
         { ModelKinds.TextEmbedding, "text", "Search" },
         { ModelKinds.TextReranking, "text", "Search" },
+        { ModelKinds.MultiVectorEmbedding, "text", "Search" },
+        { ModelKinds.SparseEmbedding, "text", "Search" },
         { ModelKinds.ImageGeneration, "images", "Generate" },
         { ModelKinds.ImageClassification, "images", "Vision" },
         { ModelKinds.ImageEmbedding, "images", "Vision" },

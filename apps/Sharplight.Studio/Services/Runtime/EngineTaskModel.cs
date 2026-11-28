@@ -137,6 +137,15 @@ internal sealed class EngineTaskModel : IEngineModel
     /// <inheritdoc/>
     public async Task<RerankerLease> AcquireRerankerAsync(CancellationToken cancellationToken)
     {
+        if (Kind == Sharplight.Models.ModelKinds.MultiVectorEmbedding)
+        {
+            // A ColBERT model's client scores documents by MaxSim as well.
+            var client = await AcquireClientAsync<IMultiVectorEmbedder>(cancellationToken).ConfigureAwait(false);
+            return client.Client is ITextReranker maxSim
+                ? new RerankerLease(maxSim, client)
+                : throw Disposed(client, new InvalidOperationException($"{Id} does not rerank."));
+        }
+
         if (Kind != ModelKindCatalog.Reranker)
         {
             throw new NotSupportedException($"{Id} ({Kind}) is not a reranking model.");
@@ -152,6 +161,12 @@ internal sealed class EngineTaskModel : IEngineModel
             lease.Dispose();
             throw;
         }
+    }
+
+    private static Exception Disposed(IDisposable lease, Exception error)
+    {
+        lease.Dispose();
+        return error;
     }
 
     /// <inheritdoc/>

@@ -32,8 +32,9 @@ internal static class ModelInspector
                 capabilities |= ModelCapabilities.Vision;
             }
 
-            string kind = KindOf(definition.Description.Kind, graphs, definition.Name, definition.Metadata.TryGetValue(CanonicalKeys.Name, out var general) ? general as string : null);
-            if (kind == ModelKindCatalog.Embeddings)
+            string kind = KindOf(definition.Description.Kind, graphs, definition.Name, definition.Metadata.TryGetValue(CanonicalKeys.Name, out var general) ? general as string : null,
+                definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionQueryMarker));
+            if (kind is ModelKindCatalog.Embeddings or ModelKinds.MultiVectorEmbedding or ModelKinds.SparseEmbedding)
             {
                 capabilities = (capabilities & ~ModelCapabilities.Chat) | ModelCapabilities.Embedding;
             }
@@ -54,9 +55,24 @@ internal static class ModelInspector
     /// graph (a reranker) or pooling through the embed graph (embeddings). A model with a decode graph stays a language model whatever auxiliary
     /// graphs it carries (the decoder adapters add embed and classify graphs to every model); only a name that says so (Qwen3-Reranker) makes it a reranker.
     /// A declared <c>embeddings</c> kind (older feed packages of cross-encoders) becomes a reranker only for an encoder with a classify graph and no decode graph.
+    /// Late-interaction encoders (ColBERT: the <see cref="CanonicalKeys.LateInteractionQueryMarker"/> key, <paramref name="lateInteraction"/>) are
+    /// <see cref="ModelKinds.MultiVectorEmbedding"/> and SPLADE encoders (a <see cref="WellKnown.SparseEmbedGraph"/>) <see cref="ModelKinds.SparseEmbedding"/>.
     /// </summary>
-    internal static string KindOf(string declared, IReadOnlySet<string> graphs, string name, string? generalName)
+    internal static string KindOf(string declared, IReadOnlySet<string> graphs, string name, string? generalName, bool lateInteraction = false)
     {
+        if (declared is ModelKinds.TextGeneration or ModelKindCatalog.Embeddings && !graphs.Contains(WellKnown.DecodeGraph))
+        {
+            if (lateInteraction && graphs.Contains(WellKnown.EmbedGraph))
+            {
+                return ModelKinds.MultiVectorEmbedding;
+            }
+
+            if (graphs.Contains(WellKnown.SparseEmbedGraph))
+            {
+                return ModelKinds.SparseEmbedding;
+            }
+        }
+
         // Packages published before the feed declared cross-encoders as rerankers say "embeddings": an encoder (no decode graph) that scores
         // pairs through a classify graph is a reranker. Embedding models carry the embed graph only.
         if (declared == ModelKindCatalog.Embeddings)
@@ -357,6 +373,10 @@ internal static class ModelInspector
         var architectures = root.TryGetProperty("architectures", out var list) && list.ValueKind == System.Text.Json.JsonValueKind.Array
             ? list.EnumerateArray().Select(entry => entry.GetString() ?? "").ToList()
             : [];
+        if (RetrievalKindOfFolder(System.IO.Path.GetDirectoryName(config)!, architectures) is { } retrieval)
+        {
+            return retrieval;
+        }
         bool encoder = modelType is not null && s_encoderModelTypes.Contains(modelType);
         bool named = folder.Contains("rerank", StringComparison.OrdinalIgnoreCase);
         if (named || encoder && architectures.Any(name => name.EndsWith("ForSequenceClassification", StringComparison.Ordinal)) && LabelCount(root) <= 1)
@@ -378,6 +398,47 @@ internal static class ModelInspector
         }
 
         return folder.Contains("orpheus", StringComparison.OrdinalIgnoreCase) ? ModelKinds.SpeechSynthesis : ModelKinds.TextGeneration;
+    }
+
+    /// <summary>
+    /// The kind of a ColBERT or SPLADE checkpoint folder, or null: Stanford ColBERT checkpoints declare the <c>HF_ColBERT</c> architecture,
+    /// PyLate models score by <c>MaxSim</c> in <c>config_sentence_transformers.json</c> (both <see cref="ModelKinds.MultiVectorEmbedding"/>), and
+    /// sentence-transformers SparseEncoder folders pool with <c>SpladePooling</c> in <c>modules.json</c> (<see cref="ModelKinds.SparseEmbedding"/>).
+    /// </summary>
+    internal static string? RetrievalKindOfFolder(string directory, IReadOnlyList<string> architectures)
+    {
+        if (architectures.Any(name => name.Equals("HF_ColBERT", StringComparison.Ordinal))
+            || File.Exists(System.IO.Path.Combine(directory, "artifact.metadata")) && architectures.Any(name => name.Contains("ColBERT", StringComparison.OrdinalIgnoreCase)))
+        {
+            return ModelKinds.MultiVectorEmbedding;
+        }
+
+        try
+        {
+            string sentenceTransformers = System.IO.Path.Combine(directory, "config_sentence_transformers.json");
+            if (File.Exists(sentenceTransformers))
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(sentenceTransformers));
+                if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && document.RootElement.TryGetProperty("similarity_fn_name", out var similarity) && similarity.ValueKind == System.Text.Json.JsonValueKind.String
+                    && string.Equals(similarity.GetString(), "MaxSim", StringComparison.OrdinalIgnoreCase))
+                {
+                    return ModelKinds.MultiVectorEmbedding;
+                }
+            }
+
+            string modules = System.IO.Path.Combine(directory, "modules.json");
+            if (File.Exists(modules) && File.ReadAllText(modules).Contains("SpladePooling", StringComparison.Ordinal))
+            {
+                return ModelKinds.SparseEmbedding;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return null;
+        }
+
+        return null;
     }
 
     /// <summary>The Hugging Face <c>model_type</c> values of the bidirectional encoders Sharplight imports as embedding models and cross-encoder rerankers.</summary>

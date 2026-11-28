@@ -83,7 +83,10 @@ internal interface ILoadedModel
     public Task<EmbedderLease> AcquireEmbedderAsync(CancellationToken cancellationToken)
         => throw new NotSupportedException($"{Id} ({Kind}) is not an embedding model.");
 
-    /// <summary>Leases the reranker of a reranking model (kind <see cref="ModelKindCatalog.Reranker"/>), loading the model first when it sleeps.</summary>
+    /// <summary>
+    /// Leases the reranker of a reranking model (kind <see cref="ModelKindCatalog.Reranker"/>, or a ColBERT model of kind
+    /// <c>multi-vector-embedding</c>, which scores by MaxSim), loading the model first when it sleeps.
+    /// </summary>
     /// <param name="cancellationToken">Cancels waiting for the load.</param>
     /// <exception cref="NotSupportedException">The model is not a reranking model.</exception>
     public Task<RerankerLease> AcquireRerankerAsync(CancellationToken cancellationToken)
