@@ -86,6 +86,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         if (IsKimiK3(c))
         {
             AddKimiK3HyperParameters(md, a, c);
+            KimiVisionHfMapping.AddVisionHyperParameters(c, md, Architecture, hidden, 65536);
         }
         else if (IsRaon1(c))
         {
@@ -323,7 +324,29 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         foreach (var (fullName, tensor) in tensors.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             var w = tensor.ToWeightInfo();
-            // Kimi K3: the text model below language_model., the vision tower is not imported.
+            if (IsKimiK3(c) && KimiVisionHfMapping.IsVisionTensor(fullName))
+            {
+                // Kimi K3.1's MoonViT tower and patchmergerv2 projector (KimiVisionHfMapping); a tower of another kind is not imported.
+                if (KimiVisionHfMapping.VisionConfig(c) is not { } vc)
+                {
+                    continue;
+                }
+
+                if (KimiVisionHfMapping.MapVisionTensor(fullName, tensor, KimiVisionHfMapping.Heads(vc)) is not { } mapped)
+                {
+                    collector.AddUnmapped(fullName);
+                    continue;
+                }
+
+                foreach (var v in mapped)
+                {
+                    collector.Add(v);
+                }
+
+                continue;
+            }
+
+            // Kimi K3: the text model below language_model.
             if ((IsKimiK3(c) ? KimiK3TextName(fullName) : fullName) is not { } name)
             {
                 continue;

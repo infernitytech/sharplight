@@ -17,6 +17,14 @@ rope's row order, norm0 / norm1, mlp.fc0 / fc1, wo); the generator loads the K2.
 outputs are unchanged.
 
     python mk_tiny_kimi_vl.py <models/hf directory>
+    python mk_tiny_kimi_vl.py <models/hf directory> --native   (issue #168)
+
+--native loads tiny-random-kimi-k25-vl with transformers and writes its state dict as is to tiny-random-kimi-k25-vl-native: transformers'
+native kimi_k25 names (model.vision_tower.layers.N.attn.{q,k,v}_proj with the q / k rows permuted by PermuteForRope, model.mm_projector.in_proj /
+out_proj, fused experts), with the K2.5 checkpoint's config, tokenizer, preprocessor and reference_image.json (the same model).
+--native also writes tiny-random-kimi-k31-vl-k25text: the K3.1 tower and projector of tiny-random-kimi-k31-vl with the K2.5 text model (config
+kimi_k25 with K3.1's vision_config and preprocessor; the libmtmd reference-kimi-*.bin files of the K3.1 tower), the safetensors counterpart of
+pairing the K3.1 mmproj with the K2.5 text GGUF.
 """
 import json, os, shutil, sys
 import torch
@@ -209,6 +217,36 @@ def kimi_k31(out, seed=3):
               open(os.path.join(out, "preprocessor_config.json"), "w"), indent=2)
     write_tokenizer(out)
 
+
+def kimi_k25_native(root):
+    from transformers import Kimi_K25ForConditionalGeneration
+    src, out = os.path.join(root, "tiny-random-kimi-k25-vl"), os.path.join(root, "tiny-random-kimi-k25-vl-native")
+    os.makedirs(out, exist_ok=True)
+    model = Kimi_K25ForConditionalGeneration.from_pretrained(src, dtype=torch.float32).eval()
+    state = {k: v.contiguous() for k, v in model.state_dict().items() if "time_position_embeddings" not in k}
+    assert "model.vision_tower.layers.0.attn.q_proj.weight" in state, sorted(state)[:20]
+    save_file(state, os.path.join(out, "model.safetensors"), metadata={"format": "pt"})
+    for f in ("config.json", "preprocessor_config.json", "tokenizer.json", "tokenizer_config.json", "reference_image.json"):
+        shutil.copy(os.path.join(src, f), out)
+    print("kimi-k25 native written")
+
+    from safetensors.torch import load_file
+    k31, out = os.path.join(root, "tiny-random-kimi-k31-vl"), os.path.join(root, "tiny-random-kimi-k31-vl-k25text")
+    os.makedirs(out, exist_ok=True)
+    text = {k: v for k, v in load_file(os.path.join(src, "model.safetensors")).items() if k.startswith("language_model.")}
+    tower = load_file(os.path.join(k31, "model.safetensors"))
+    save_file({**text, **tower}, os.path.join(out, "model.safetensors"), metadata={"format": "pt"})
+    config = json.load(open(os.path.join(src, "config.json")))
+    config["vision_config"] = json.load(open(os.path.join(k31, "config.json")))["vision_config"]
+    json.dump(config, open(os.path.join(out, "config.json"), "w"), indent=2)
+    for f in ["preprocessor_config.json", "tokenizer.json", "tokenizer_config.json"] + [f for f in os.listdir(k31) if f.startswith("reference-kimi-")]:
+        shutil.copy(os.path.join(k31, f), out)
+    print("kimi-k31 tower with the k25 text model written")
+
+
+if "--native" in sys.argv:
+    kimi_k25_native(root)
+    sys.exit(0)
 
 model = native_model(0)
 kimi_vl(model, os.path.join(root, "tiny-random-kimi-vl"))

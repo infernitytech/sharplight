@@ -197,6 +197,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   limit, `PaddedTokenBound`), `rope.layout` `alternating` for Kimi-VL (llama.cpp's converter leaves its q / k unpermuted, and llama.cpp's own kimivl
   graph is wrong there and in its grid resampling: compare Kimi-VL with its remote code, not llama-mtmd-cli). Tiny checkpoints: `mk_tiny_kimi_vl.py`
   writes the published layouts from transformers' native `kimi_k25` (whose `save_pretrained` does not reverse the weight conversion correctly).
+  Kimi safetensors (#168, `KimiVisionHfMapping`): published `wqkv` rows are `alternating` as stored; native `kimi_k25` q / k rows are un-permuted
+  (`PermuteForRope` inverse). `mk_tiny_kimi_vl.py --native` writes the native-name K2.5 copy and the K3.1 tower paired with the K2.5 text model
+  (artifact `models/tiny-kimi-vl-hf-issue-168.tar.gz`).
   Llama 4 (`llama4`, #130): the engine follows transformers, not llama.cpp HEAD (its pixel shuffle transposes each view's tokens, tanh GELU,
   no tile separators, llava-uhd tiling); HEAD's converter writes the blocks' `post_attention_layernorm` as `attn_post_norm` (read as ln2).
   Scout end to end (#166, `Llama4ScoutTests`): the full 65 GB Q4_K_M runs mapped on the CPU (text decoder token-identical to llama.cpp,
