@@ -567,11 +567,18 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
     return uint(*(uint8_t*)(uint64_t(table) + uint64_t(row >> 4) * 16 * rowBytes + 256 * (rowBytes / 17) + uint64_t(block) * 16 + (row & 15)));
 }
 
+// 16 bytes from an address that is a multiple of 16 (an address CUDA C++ may read as one uint4). A plain `*(uint4*)p` goes to
+// SPIR-V as a load with the element alignment (`Aligned 4`), which NVIDIA's Vulkan compiler splits into four 4-byte loads: the
+// Q4_K gemm_cm2 tile [4096 → 14336] at 512 rows took 337 instead of 317 µs (RTX PRO 6000, #160, benchmarks.md section 139).
+// Other targets: a plain load.
+#define LOAD16A(p) loadAligned<16>((uint4*)(p))
+
 // Start of row `row`. The address is computed on integers: NVIDIA's driver truncates a 64-bit OpPtrAccessChain index on a byte
 // pointer to 32 bits, which breaks rows that start 4 GiB or more into a table.
 // Alignment in bytes (1-16) that a byte offset guarantees, and vector loads at addresses of a known alignment (a compile-time
 // constant). CUDA faults on a vector load whose address is not a multiple of its size, SPIR-V and MSL only assume the element
-// alignment: on CUDA the loads are split into the widest aligned parts, elsewhere they are the plain vector loads.
+// alignment: on CUDA the loads are split into the widest aligned parts, elsewhere they are vector loads that declare the
+// vector's alignment where the address has it (loadAligned, see LOAD16A).
 #define ALIGN_OF(x) (((x) & 15) == 0 ? 16u : ((x) & 7) == 0 ? 8u : ((x) & 3) == 0 ? 4u : ((x) & 1) == 0 ? 2u : 1u)
 #if SL_TARGET_CUDA
 uint4 load_u4_aligned(uint8_t* p, uint align)
@@ -612,8 +619,26 @@ uint2 load_u2_aligned(uint8_t* p, uint align)
 #define LOAD_U4_ALIGNED(p, align) load_u4_aligned((uint8_t*)(p), align)
 #define LOAD_U2_ALIGNED(p, align) load_u2_aligned((uint8_t*)(p), align)
 #else
-#define LOAD_U4_ALIGNED(p, align) (*(uint4*)(p))
-#define LOAD_U2_ALIGNED(p, align) (*(uint2*)(p))
+// The loads carry the alignment (SPIR-V `Aligned`) where it is that of the vector: with the element alignment NVIDIA's Vulkan
+// compiler splits a vector load into 4-byte loads.
+uint4 load_u4_aligned(uint8_t* p, uint align)
+{
+    if (align >= 16)
+    {
+        return loadAligned<16>((uint4*)p);
+    }
+    return *(uint4*)p;
+}
+uint2 load_u2_aligned(uint8_t* p, uint align)
+{
+    if (align >= 8)
+    {
+        return loadAligned<8>((uint2*)p);
+    }
+    return *(uint2*)p;
+}
+#define LOAD_U4_ALIGNED(p, align) load_u4_aligned((uint8_t*)(p), align)
+#define LOAD_U2_ALIGNED(p, align) load_u2_aligned((uint8_t*)(p), align)
 #endif
 // Alignment of the code rows of repacked Q8_0 weights ([K / 32 f16 scales][K int8] per row).
 #ifdef ROW_BYTES

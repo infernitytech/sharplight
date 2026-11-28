@@ -449,7 +449,10 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         Interlocked.Add(ref KernelLoadTicks, Stopwatch.GetTimestamp() - start);
         if (DiagnosticSwitches.Trace)
         {
-            Console.Error.WriteLine($"[cuda] kernel {kernel.Name}:{kernel.EntryPoint} {kernel.CacheKey[..12]} block {ptx.ThreadsX}x{ptx.ThreadsY}x{ptx.ThreadsZ} (max {maxThreads}), dynamic shared {ptx.SharedBytes} B in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms");
+            int registers = 0;
+            CudaApi.cuFuncGetAttribute(&registers, CudaApi.FunctionRegisters, function);
+            Console.Error.WriteLine($"[cuda] kernel {kernel.Name}:{kernel.EntryPoint} {kernel.CacheKey[..12]} block {ptx.ThreadsX}x{ptx.ThreadsY}x{ptx.ThreadsZ} (max {maxThreads}), {registers} registers, " +
+                                    $"static shared {staticShared} B, dynamic shared {ptx.SharedBytes} B, {perSm} blocks per SM in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms");
         }
 
         return new CudaKernel(module, function, ptx.ThreadsX, ptx.ThreadsY, ptx.ThreadsZ, ptx.SharedBytes) { TensorMaps = ptx.TensorMaps, WaitsForPrevious = ptx.WaitsForPrevious, HasIndependentPrologue = ptx.HasIndependentPrologue, ResidentBlocks = residentBlocks, BlocksPerMultiprocessor = residentBlocks > 0 ? perSm : 0, SharedPerBlock = sharedPerBlock };

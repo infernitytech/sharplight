@@ -272,20 +272,30 @@ public sealed partial class GraphLowerer
         {
             // gemm_cm2's multi-output form only where the target compiles CUDA C++: on the NVIDIA Vulkan driver gpt-oss-20b's
             // 64-sequence decode step lost 2.5 % with it (16.85 → 17.28 ms; benchmarks.md section 61), the fp8 form gained 1 %.
+            // SHARPLIGHT_MULTI_GEMM_VK_MIN_ROWS enables it there from a batch size on (#160, benchmarks.md section 139).
+            long minRows = MatvecMaxRows + 1;
             if (!family && !_compiler.CompilesCuda(_opt.Target))
             {
-                continue;
+                if (DiagnosticSwitches.MultiGemmVulkanMinRows is not { } vulkanMinRows)
+                {
+                    continue;
+                }
+
+                minRows = Math.Max(minRows, vulkanMinRows);
             }
 
             if (group.Members.All(m => group.Parts.ContainsKey((m, family))))
             {
-                EmitMultiGemm(group, family);
+                EmitMultiGemm(group, family, minRows);
             }
         }
     }
 
-    /// <summary>The multi-output GEMM of <paramref name="group"/> on one kernel family (see <see cref="EmitMultiGemm(MultiGemmGroup)"/>).</summary>
-    private void EmitMultiGemm(MultiGemmGroup group, bool family)
+    /// <summary>
+    /// The multi-output GEMM of <paramref name="group"/> on one kernel family (see <see cref="EmitMultiGemm(MultiGemmGroup)"/>), for
+    /// batches of at least <paramref name="minRows"/> rows.
+    /// </summary>
+    private void EmitMultiGemm(MultiGemmGroup group, bool family, long minRows)
     {
         void Skip(string why)
         {
@@ -338,7 +348,7 @@ public sealed partial class GraphLowerer
         var tiledSplits = new SortedSet<(int TileRows, int Split)>();
         long scratchBytes = 0;
         long tiles = 0;
-        for (long rows = MatvecMaxRows + 1; rows <= rowsMax; rows++)
+        for (long rows = minRows; rows <= rowsMax; rows++)
         {
             int split = Split(rows);
             int tileRows = TileRows(rows);
@@ -363,7 +373,7 @@ public sealed partial class GraphLowerer
         group.Serves[family] = b =>
         {
             long rows = rowsOf(b);
-            return rows > MatvecMaxRows && rows <= rowsMax && fits.Contains((TileRows(rows), Split(rows))) && parts.All(pt => pt.Serves(b));
+            return rows >= minRows && rows <= rowsMax && fits.Contains((TileRows(rows), Split(rows))) && parts.All(pt => pt.Serves(b));
         };
 
         if (DiagnosticSwitches.MultiGemmDebug)

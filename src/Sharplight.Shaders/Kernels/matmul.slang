@@ -960,6 +960,35 @@ using namespace linalg;
 #endif
 #endif
 #define GQ (GBK / 8)
+// GEMM_X_ALIGN / GEMM_W_ALIGN (macros, 0 or 1): the 16-byte activation / 16-bit weight loads of gemm_cm2 declare their 16-byte
+// alignment (LOAD16A) or only the element's (a plain load); quantized weights always declare it. Neither changes a result, only
+// the code NVIDIA's Vulkan compiler makes (CUDA C++ loads are the same either way). Measured per format (#160, benchmarks.md
+// section 139, RTX PRO 6000): the declared alignment of the activations helps the K-quant tiles a little and slows the f16 / bf16
+// ones, that of 16-bit weights helps f16 and slows bf16 [14336 → 4096].
+#ifndef GEMM_X_ALIGN
+#if WFMT == FMT_Q4_K || WFMT == FMT_Q5_K || WFMT == FMT_Q6_K
+#define GEMM_X_ALIGN 1
+#else
+#define GEMM_X_ALIGN 0
+#endif
+#endif
+#ifndef GEMM_W_ALIGN
+#if WFMT == FMT_BF16
+#define GEMM_W_ALIGN 0
+#else
+#define GEMM_W_ALIGN 1
+#endif
+#endif
+#if GEMM_X_ALIGN
+#define GX_LOAD16(p) LOAD16A(p)
+#else
+#define GX_LOAD16(p) (*(uint4*)(p))
+#endif
+#if GEMM_W_ALIGN
+#define GW_LOAD16(p) LOAD16A(p)
+#else
+#define GW_LOAD16(p) (*(uint4*)(p))
+#endif
 #define GAS (GBK + 8)
 #define GA_PER_T (GBM * GBK / 8 / GTHREADS)
 // Weights are fetched 16 values per item, or (MXFP4R, when the threads divide the tile evenly) one whole 32-value block per item,
@@ -1039,10 +1068,10 @@ void load16h(uint8_t* w, uint row, uint g16, out uint4 lo, out uint4 hi)
     uint8_t* blk = rowStart(w, ROW_BYTES, row) + uint64_t(g16 >> 4) * KQ_BLOCK;
     uint idx = (g16 & 15) * 16, j = idx >> 6, upper = (idx >> 5) & 1, l0 = idx & 31;
     // The block header (f16 d, f16 dmin, 12 scale bytes) as one aligned 16-byte load instead of a word and 2-3 byte loads.
-    uint4 head = *(uint4*)blk;
-    uint4 q = (*(uint4*)(blk + (KQ_BLOCK - 128 + 32 * j + l0)) >> (4 * upper)) & 0x0F0F0F0Fu;
+    uint4 head = LOAD16A(blk);
+    uint4 q = (LOAD16A(blk + (KQ_BLOCK - 128 + 32 * j + l0)) >> (4 * upper)) & 0x0F0F0F0Fu;
 #if WFMT == FMT_Q5_K
-    q |= ((*(uint4*)(blk + 16 + l0) >> (2 * j + upper)) & 0x01010101u) << 4;
+    q |= ((LOAD16A(blk + 16 + l0) >> (2 * j + upper)) & 0x01010101u) << 4;
 #endif
 #undef KQ_BLOCK
     float sc, mn;
@@ -1129,7 +1158,7 @@ void load16h(uint8_t* w, uint row, uint g16, out uint4 lo, out uint4 hi)
     hi = uint4(fp4_h2(q.z, false, s1, s2), fp4_h2(q.z, true, s1, s2), fp4_h2(q.w, false, s1, s2), fp4_h2(q.w, true, s1, s2));
 #elif WFMT == FMT_MXFP4R
     // As MXFP4 below, from the aligned split layout (common.slang): one aligned 16-byte load holds both nibble halves of the block.
-    uint4 q = (*(uint4*)(mxfp4r_codes(w, ROW_BYTES, row) + uint64_t(g16 >> 1) * 16) >> (4 * (g16 & 1))) & 0x0F0F0F0Fu;
+    uint4 q = (LOAD16A(mxfp4r_codes(w, ROW_BYTES, row) + uint64_t(g16 >> 1) * 16) >> (4 * (g16 & 1))) & 0x0F0F0F0Fu;
     float s = e8m0_half(mxfp4r_scale(w, ROW_BYTES, row, g16 >> 1)) * 32768.0;
     half2 s1 = half2(half(min(s, 32768.0)));
     half2 s2 = half2(half(max(s / 32768.0, 1.0)));
@@ -1150,8 +1179,8 @@ void load16h(uint8_t* w, uint row, uint g16, out uint4 lo, out uint4 hi)
     load16h_fp8(w, ROW_BYTES, row, g16, lo, hi);
 #elif WFMT == FMT_F16
     uint4* p16 = (uint4*)(rowStart(w, ROW_BYTES, row) + uint64_t(g16) * 32);
-    lo = p16[0];
-    hi = p16[1];
+    lo = GW_LOAD16(p16);
+    hi = GW_LOAD16(p16 + 1);
 #else
     lo = load8h(w, row, g16 * 2);
     hi = load8h(w, row, g16 * 2 + 1);
@@ -1212,7 +1241,7 @@ WRow wrow(uint8_t* w, uint row)
 }
 void wload(WRow r, uint g32, out uint raw[GW_RAW])
 {
-    uint4 c = *(uint4*)(r.a + uint64_t(g32) * 16);
+    uint4 c = LOAD16A(r.a + uint64_t(g32) * 16);
     raw[0] = c.x; raw[1] = c.y; raw[2] = c.z; raw[3] = c.w;
     raw[4] = uint(*(uint8_t*)(r.b + uint64_t(g32) * 16));
 }
@@ -1366,17 +1395,17 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     }
 #if SPLIT_LO
     #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
-        { dst = 0; lo = 0; if ((t) < ROWS_LIVE) { dst = *(uint4*)(xrb[it] + uint64_t(k) * 2); lo = *(uint4*)(xrb[it] + (uint64_t(K) + (k)) * 2); } }
+        { dst = 0; lo = 0; if ((t) < ROWS_LIVE) { dst = GX_LOAD16(xrb[it] + uint64_t(k) * 2); lo = GX_LOAD16(xrb[it] + (uint64_t(K) + (k)) * 2); } }
 #else
     #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
-        { dst = 0; if ((t) < ROWS_LIVE) dst = *(uint4*)(xrb[it] + uint64_t(k) * 2); }
+        { dst = 0; if ((t) < ROWS_LIVE) dst = GX_LOAD16(xrb[it] + uint64_t(k) * 2); }
 #endif
 #elif X_F16 && !MOE && GTHREADS % GQ == 0
     // Dense rows: item it of a thread reads row t0 + tid / GQ + it * (GTHREADS / GQ), so one base address and constant
     // offsets serve every item (rows past the tile are not loaded, so their addresses need no clamp).
     uint64_t xrb0 = uint64_t(p.x) + (uint64_t(t0 + tid / GQ) * X_STRIDE + (tid % GQ) * 8) * 2;
     #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
-        { dst = 0; if ((t) < ROWS_LIVE) dst = *(uint4*)(xrb0 + (uint64_t(it) * (GTHREADS / GQ) * X_STRIDE + (k)) * 2); }
+        { dst = 0; if ((t) < ROWS_LIVE) dst = GX_LOAD16(xrb0 + (uint64_t(it) * (GTHREADS / GQ) * X_STRIDE + (k)) * 2); }
 #elif X_F16
     // Per-item row addresses are loop invariant (the row is clamped; rows past the tile load zeros).
     uint64_t xrb[GA_PER_T];
@@ -1386,7 +1415,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         xrb[it] = uint64_t(p.x) + (uint64_t(ROW_OF(t < ROWS_LIVE ? t : t0)) * X_STRIDE + ((tid + it * GTHREADS) % GQ) * 8) * 2;
     }
     #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
-        { dst = 0; if ((t) < ROWS_LIVE) dst = *(uint4*)(xrb[it] + uint64_t(k) * 2); }
+        { dst = 0; if ((t) < ROWS_LIVE) dst = GX_LOAD16(xrb[it] + uint64_t(k) * 2); }
 #else
     #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
         { float4 a = 0, b = 0;                                                                          \
@@ -1422,7 +1451,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         { ws[set][it][0] = 0; ws[set][it][1] = 0;                                                       \
           if (N % GBN == 0 || (row) < N)                                                                \
           { uint4* hp = (uint4*)(uint64_t(wbase) + uint64_t(row) * 2 * uint64_t(K) + uint64_t(g) * 32);  \
-            ws[set][it][0] = hp[0]; ws[set][it][1] = hp[1]; } }
+            ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
     #define WSTAGE(set, it, ob, row) { gB[ob] = ws[set][it][0]; gB[(ob) + 1] = ws[set][it][1]; }
 #elif GEMM_SPLIT
     #define WLOAD(set, it, row, g)                                                                      \
@@ -1430,7 +1459,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
           if (N % GBN == 0 || (row) < N)                                                                \
           { uint4* hp = (uint4*)(uint64_t(wbase) + uint64_t(row) * 4 * uint64_t(K) + uint64_t(g) * 32);  \
             uint4* lp = (uint4*)(uint64_t(hp) + 2 * uint64_t(K));                                       \
-            ws[set][it][0] = hp[0]; ws[set][it][1] = hp[1]; wsl[set][it][0] = lp[0]; wsl[set][it][1] = lp[1]; } }
+            ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); wsl[set][it][0] = GW_LOAD16(lp); wsl[set][it][1] = GW_LOAD16(lp + 1); } }
     #define WSTAGE(set, it, ob, row)                                                                    \
         { gB[ob] = ws[set][it][0]; gB[(ob) + 1] = ws[set][it][1]; gBl[ob] = wsl[set][it][0]; gBl[(ob) + 1] = wsl[set][it][1]; }
 #elif WFMT == FMT_BF16 || WFMT == FMT_F16
@@ -1448,20 +1477,20 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
           ws[set][it][0] = 0; ws[set][it][1] = 0;                                                       \
           if (N % GBN_OUT == 0 || wrow < N)                                                             \
           { uint4* hp = (uint4*)(dualBase + uint64_t(it * (GTHREADS / (GBK / 16)) / 2) * ROW_BYTES + uint64_t(g) * 32); \
-            ws[set][it][0] = hp[0]; ws[set][it][1] = hp[1]; } }
+            ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
 #elif DUAL
     #define WLOAD(set, it, row, g)                                                                      \
         { uint tr = (row) - n0, wrow = n0 + (tr >> 5) * 16 + (tr & 15);                                 \
           ws[set][it][0] = 0; ws[set][it][1] = 0;                                                       \
           if (N % GBN_OUT == 0 || wrow < N)                                                             \
           { uint4* hp = (uint4*)(rowStart(((tr >> 4) & 1) != 0 ? wbase2 : wbase, ROW_BYTES, wrow) + uint64_t(g) * 32); \
-            ws[set][it][0] = hp[0]; ws[set][it][1] = hp[1]; } }
+            ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
 #else
     #define WLOAD(set, it, row, g)                                                                      \
         { ws[set][it][0] = 0; ws[set][it][1] = 0;                                                       \
           if (N % GBN == 0 || (row) < N)                                                                \
           { uint4* hp = (uint4*)(rowStart(wbase, ROW_BYTES, row) + uint64_t(g) * 32);                   \
-            ws[set][it][0] = hp[0]; ws[set][it][1] = hp[1]; } }
+            ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
 #endif
 #if WFMT == FMT_BF16
     #define WSTAGE(set, it, ob, row) { gB[ob] = bf16x8_h(ws[set][it][0]); gB[(ob) + 1] = bf16x8_h(ws[set][it][1]); }
