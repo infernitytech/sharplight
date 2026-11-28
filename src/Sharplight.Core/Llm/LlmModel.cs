@@ -603,7 +603,9 @@ public sealed class LlmModel : IDisposable
     /// <see cref="AutomaticMaxBatchTokens"/>, 1024 and <see cref="AutomaticMinBatchTokens"/> (at most the context length times
     /// <see cref="LlmLoadOptions.Sequences"/>) whose
     /// estimated footprint (<see cref="PlacementPlanner.Estimate"/>: weights, one sequence's state, activations) fits the devices'
-    /// available memory. Fixed by the first compilation of the model, so every session and decoder agrees. A prefix language model
+    /// available memory. With routed experts that may stay on disk (<see cref="DiskExperts"/>) on a placement that offloads anyway (CPU only,
+    /// or the footprint at the smallest choice exceeds the devices), the largest (<see cref="AutomaticMaxBatchTokens"/>): every prompt pass
+    /// reads nearly every expert. Fixed by the first compilation of the model, so every session and decoder agrees. A prefix language model
     /// (<see cref="VisionParameters.PrefixImageAttention"/>, PaliGemma) gets at least <see cref="PrefixPassRows"/>, also over a smaller
     /// <see cref="TaskLoadOptions.MaxBatchTokens"/>: its image + prompt prefix is one bidirectional block, whose rows must be in one pass.
     /// </summary>
@@ -629,17 +631,29 @@ public sealed class LlmModel : IDisposable
 
         int floor = Math.Max(AutomaticMinBatchTokens, prefix);
         var devices = _options.Devices.Where(slot => slot.Device.Info.Kind != DeviceKind.Cpu).ToList();
+        int context = _options.ContextLength > 0 ? _options.ContextLength : AutomaticMaxBatchTokens;
+        // Rows of one step may come from every sequence decoded together (serving slots), each up to its context.
+        long stepRows = (long)context * Math.Max(1, _options.Sequences);
+        int rows = (int)Math.Max(floor, Math.Min(AutomaticMaxBatchTokens, stepRows));
+        long reserve = _options.ReservePerDevice ?? DefaultReserve;
+        long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
+        if (DiskExperts is not null && Definition.Graphs.TryGetValue(WellKnown.DecodeGraph, out var decode)
+            && decode.Nodes.Any(PlacementPlanner.IsRoutedExpertProduct)
+            && (devices.Count == 0 || SessionFootprint(floor, context).Total > capacity))
+        {
+            // Routed experts that may stay on disk, on a placement that offloads anyway: a prompt pass selects nearly every expert, so each
+            // pass reads (or streams from host memory) every layer's experts once; the largest pass reads them least often. Qwen3.6-35B-A3B
+            // with a 1.5 GiB cache prefilled 1705 tokens 2.2x as fast on CUDA split (7.8 against 17.0 s) and read 31 instead of 65 GB
+            // (docs/benchmarks.md section 144); the activations' few hundred MiB cost the GPU about two layers of experts.
+            _options.Log?.Invoke($"Rows per forward pass: {rows} (automatic, experts on disk: the largest pass reads the experts least often).");
+            return rows;
+        }
+
         if (devices.Count == 0 || !Definition.Graphs.ContainsKey(WellKnown.DecodeGraph))
         {
             return floor;
         }
 
-        long reserve = _options.ReservePerDevice ?? DefaultReserve;
-        long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
-        int context = _options.ContextLength > 0 ? _options.ContextLength : AutomaticMaxBatchTokens;
-        // Rows of one step may come from every sequence decoded together (serving slots), each up to its context.
-        long stepRows = (long)context * Math.Max(1, _options.Sequences);
-        int rows = (int)Math.Max(floor, Math.Min(AutomaticMaxBatchTokens, stepRows));
         while (rows > floor && SessionFootprint(rows, context).Total > capacity)
         {
             rows = Math.Max(floor, rows / 2);

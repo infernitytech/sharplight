@@ -12,7 +12,12 @@ the replay applies a prediction after the next access. --predict R1,R2,... repla
 predicted experts of each prediction read ahead (a read ahead counts a use, as in the store) and reports, per cache size,
 the misses (reads a pass waits for) and all reads per access (misses + predicted reads), both in % of the accesses.
 
-    python bench/expert_cache_sim.py trace.tsv [--fractions 0.05,0.08,0.15,0.26] [--skip-prefill N] [--predict 8,4]
+Round 9 traces a fifth column on "P" lines: each predicted expert's normalized router score (its top-k value over the row's
+top-k sum, the largest over the pass's rows). An --predict entry is then also an admission by score: "m0.8" reads per
+prediction the best experts until their scores reach 0.8 of the row (SHARPLIGHT_EXPERT_PREDICT_MASS), "m0.8r6" at most 6 of
+them, "w0.1" every expert scored at least 0.1.
+
+    python bench/expert_cache_sim.py trace.tsv [--fractions 0.05,0.08,0.15,0.26] [--skip-prefill N] [--predict 8,5,m0.8,w0.1]
 """
 import argparse
 import collections
@@ -33,7 +38,8 @@ def read_trace(path, predictions=None):
         g = parts[1]
         ids = [int(x) for x in parts[3].split(",") if x]
         if parts[0] == "P":
-            pending.append((g, ids))
+            scores = [float(x) for x in parts[4].split(",")] if len(parts) > 4 and parts[4] else None
+            pending.append((g, ids, scores))
             continue
         if g != group and group is not None:
             accesses.append((group, sorted(current)))
@@ -257,6 +263,27 @@ class Opt(Policy):
         return best and best[0]
 
 
+def admit(ids, scores, spec):
+    """The predicted experts an admission `spec` reads (see the module doc): a rank count, "m<share>[r<ranks>]" or "w<score>"."""
+    if spec[0] == "w":
+        if scores is None:
+            sys.exit("score admission needs a trace with scores (round 9)")
+        return [e for e, w in zip(ids, scores) if w >= float(spec[1:])]
+    if spec[0] == "m":
+        if scores is None:
+            sys.exit("score admission needs a trace with scores (round 9)")
+        share, _, cap = spec[1:].partition("r")
+        order = sorted(zip(ids, scores), key=lambda x: -x[1])[: int(cap) if cap else None]
+        out, covered = [], 0.0
+        for e, w in order:
+            out.append(e)
+            covered += w
+            if covered >= float(share):
+                break
+        return out
+    return ids[: int(spec)]
+
+
 def run_predicted(policy, accesses, predictions, ranks, skip, protect=True):
     """Frequency policy with predicted read-ahead: returns misses and reads per access unit and the share of predicted reads used.
     With `protect` a predicted unit cannot be evicted until its layer's next access, and counts a use only when that access uses
@@ -280,8 +307,8 @@ def run_predicted(policy, accesses, predictions, ranks, skip, protect=True):
             misses += m
             reads += m
             total += len(keys)
-        for pg, pids in predictions[i]:
-            for e in pids[:ranks]:
+        for pg, pids, pscores in predictions[i]:
+            for e in admit(pids, pscores, ranks):
                 k = (pg, e)
                 if k in policy.items:
                     continue
@@ -314,7 +341,9 @@ def main():
     ap.add_argument("--fractions", default="0.05,0.08,0.15,0.26,0.4")
     ap.add_argument("--skip-prefill", type=int, default=-1, help="accesses to leave out of the hit rate (default: one per layer, the prefill)")
     ap.add_argument("--policies", default="lru,slru,lfu,opt")
-    ap.add_argument("--predict", default="", help="replay the frequency policy with the best R predicted experts read ahead, for each R")
+    ap.add_argument("--predict", default="", help="replay the frequency policy with predicted experts read ahead, for each admission: "
+                    "R (the best R), m<share>[r<R>] (scores up to a share of the row), w<score> (scores at least)")
+    ap.add_argument("--protected-only", action="store_true", help="leave out the unprotected variants")
     args = ap.parse_args()
     if args.predict:
         return main_predict(args)
@@ -356,7 +385,7 @@ def main_predict(args):
     made = sum(len(p) for p in predictions[skip:])
     hit = tot = 0
     for i in range(skip, len(accesses) - 1):
-        for pg, pids in predictions[i]:
+        for pg, pids, _ in predictions[i]:
             # the access of the predicted layer: the next access of group pg
             for j in range(i + 1, min(i + 4, len(accesses))):
                 if accesses[j][0] == pg:
@@ -366,15 +395,16 @@ def main_predict(args):
                     break
     print(f"{len(accesses)} layer accesses, {len(groups)} layers, {units} experts; {made} predictions, "
           f"{100 * hit / max(tot, 1):.1f} % of the predicted experts selected; rates over accesses {skip}..")
-    ranks = [int(r) for r in args.predict.split(",")]
+    ranks = args.predict.split(",")
+    protects = (True,) if args.protected_only else (False, True)
     print("cached | frequency misses | " + " | ".join(f"best {r}{' unprotected' if not protect else ''}: misses / reads / used"
-                                                      for r in ranks for protect in (False, True)) + " | Belady misses")
+                                                      for r in ranks for protect in protects) + " | Belady misses")
     for f in [float(x) for x in args.fractions.split(",")]:
         cap = max(1, int(units * f))
         base = 1 - run(Lfu(cap), accesses, skip)
         row = [f"{100 * base:.1f} %"]
         for r in ranks:
-            for protect in (False, True):
+            for protect in protects:
                 m, rd, u = run_predicted(Lfu(cap), accesses, predictions, r, skip, protect)
                 row.append(f"{100 * m:.1f} / {100 * rd:.1f} / {100 * u:.0f} %")
         future = collections.defaultdict(collections.deque)
