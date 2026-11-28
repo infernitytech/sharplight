@@ -17,7 +17,8 @@ public sealed partial class GraphLowerer
     /// (RTX PRO 6000, Qwen3.8-27B Q8_0 decode steps at 5-8 rows: Vulkan 25.9-26.9 → 23.4-25.0 ms, CUDA 26.2-27.9 → 22.6-23.9 ms;
     /// at 2-4 rows it loses 3-12 %; benchmarks section 129). That changes the rounding of batched 5-8-row steps (serving), not
     /// that of speculative verification rows: those keep the single-row arithmetic (<see cref="InvariantRows"/>), so greedy MTP
-    /// output still equals plain decoding.
+    /// output still equals plain decoding. K-quants on CUDA C++ compiles likewise keep 1-4 rows (and the row-invariant ones) where the
+    /// skinny GEMM takes 5-8 rows (<see cref="KQuantSkinnyFromFiveRows"/>).
     /// </summary>
     private long IntDotMaxRows(DataType type, long k, long n)
     {
@@ -28,7 +29,7 @@ public sealed partial class GraphLowerer
 
         if (type != ShaderTypes.Q8_0R && type != DataType.Q8_0)
         {
-            return 8;
+            return KQuantSkinnyFromFiveRows(type, k, n) ? Math.Max(CudaKQuantIntDotMaxRows, InvariantRows) : 8;
         }
 
         if (!(DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)))
@@ -42,6 +43,22 @@ public sealed partial class GraphLowerer
 
     /// <summary>Largest row count of the Q8_0 int-dot matvec where the direct skinny GEMM takes the rows above it (<see cref="IntDotMaxRows"/>).</summary>
     private const long Q8DirectSkinnyIntDotMaxRows = 4;
+
+    /// <summary>Largest row count of the K-quant int-dot matvec on CUDA C++ compiles where the skinny GEMM takes the rows above it (<see cref="KQuantSkinnyFromFiveRows"/>).</summary>
+    private const long CudaKQuantIntDotMaxRows = 4;
+
+    /// <summary>
+    /// True when the int-dot matvec of K-quant weights (Q4_K / Q5_K / Q6_K) of depth <paramref name="k"/> and <paramref name="n"/> outputs
+    /// stops at <see cref="CudaKQuantIntDotMaxRows"/> rows and leaves 5-8 rows to the skinny GEMM (<c>gemm_sk</c> on the shared f16 copy of x):
+    /// CUDA C++ (NVRTC) compiles, where the matvec at 5-8 rows is the slower kernel, when the skinny GEMM serves 8 rows at this width
+    /// (<see cref="SkinnyRowsFor"/>: from 1024 outputs). Decode steps at 8 rows (benchmarks §148): Gemma 4 31B Q4_K_M 69.2 → 41.3 ms on the RTX
+    /// PRO 4500, 49.3 → 40.3 ms on the RTX 4090 (§137.3). Vulkan keeps the matvec up to 8 rows: its SPIR-V compile is faster there (Gemma at
+    /// 8 rows 34 ms on the RTX 4090). Row-invariant (verification) rows above 4 stay on the matvec's single-row layout.
+    /// </summary>
+    private bool KQuantSkinnyFromFiveRows(DataType type, long k, long n)
+        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K) && _compiler.CompilesCuda(_opt.Target)
+           && DiagnosticSwitches.CudaKQuantSkinny && DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)
+           && (DiagnosticSwitches.SkinnyGemmMaxRows ?? SkinnyRowsFor(n, type)) >= MatvecMaxRows;
 
     /// <summary>
     /// First row count the skinny GEMM serves for a matmul whose small batches take the int-dot matvec: right above the int-dot
