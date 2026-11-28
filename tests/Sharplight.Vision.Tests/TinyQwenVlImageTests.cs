@@ -35,7 +35,9 @@ namespace Sharplight.Vision.Tests;
 /// (gated depthwise-convolution and grouped-query attention layers with q/k norms, the Qwen2-VL merger, the LFM3 hybrid language model;
 /// mk_tiny_siglip_vl.py lfm3_vl, both ways since #155) has its reference from hf_image_reference.py (160×96), as does the tiny Inkling 2 Small checkpoint
 /// (class row, pre-norm, layer scales, pairwise 2-D rope, the 2×2 merger MLP, the block-residual language model with image rows past its embedding
-/// norm; mk_tiny_inkling2.py small-vl, 96×64, both ways). The tiny Llama 4 (class row per tile after its
+/// norm; mk_tiny_inkling2.py small-vl, 96×64, both ways). The tiny Kimi-VL and K2.5 checkpoints (MoonViT: complex 2-D rope, bicubic position
+/// grid, the 2×2 merger MLP, the DeepSeek-V3 latent decoder; mk_tiny_kimi_vl.py, both ways since #168; -native: K2.5 in transformers' native kimi_k25
+/// names with the q / k rows permuted for its rotate-half rope, mk_tiny_kimi_vl.py --native) share reference_image.json. The tiny Llama 4 (class row per tile after its
 /// patches, pairwise 2-D rope, pre / post LayerNorms, pixel shuffle and the GELU adapter, tiles then the global view with the tile separators of
 /// Llama4Processor, the Llama 4 MoE text model; mk_tiny_llama4_vl.py, GGUF variant only) has its reference from siglip_vl_reference.py.
 /// </summary>
@@ -90,6 +92,12 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-internvl", true)]
     [InlineData("tiny-random-internvl-rms", false)]
     [InlineData("tiny-random-internvl-rms", true)]
+    [InlineData("tiny-random-kimi-vl", false)]
+    [InlineData("tiny-random-kimi-vl", true)]
+    [InlineData("tiny-random-kimi-k25-vl", false)]
+    [InlineData("tiny-random-kimi-k25-vl", true)]
+    [InlineData("tiny-random-kimi-k25-vl-native", false)]
+    [InlineData("tiny-random-kimi-k25-vl-native", true)]
     [InlineData("tiny-random-lfm3-vl", false)]
     [InlineData("tiny-random-lfm3-vl", true)]
     public void Tiny_qwen_vl_image_prompt_matches_transformers(string name, bool gpu)

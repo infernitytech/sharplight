@@ -30,6 +30,7 @@ internal static class HfArchitectureMappings
         Register(new Lfm2VlHfMapping());
         Register(new Lfm3VlHfMapping());
         Register(new InternVlHfMapping());
+        Register(new KimiVlHfMapping());
         Register(new MiniMaxHfMapping());
         Register(new MambaHfMapping());
         Register(new LatentDecoderHfMapping());
