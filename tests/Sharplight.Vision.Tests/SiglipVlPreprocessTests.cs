@@ -25,6 +25,7 @@ public class SiglipVlPreprocessTests
     [InlineData("tiny-random-gemma3-vl")]
     [InlineData("tiny-random-idefics3")]
     [InlineData("tiny-random-internvl")]
+    [InlineData("hf:tiny-random-internvl")]
     [InlineData("tiny-random-minicpmv4_6")]
     [InlineData("tiny-random-llama4-vl")]
     [InlineData("LFM2-VL-450M")]
