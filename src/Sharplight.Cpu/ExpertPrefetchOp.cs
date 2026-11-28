@@ -4,30 +4,40 @@ using Sharplight.Runtime.Experts;
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// A next-layer expert prediction (<c>ExpertPrefetch</c>): passes the distinct predicted experts of a decode-sized pass (the best
-/// <see cref="ExpertPrediction.Ranks"/> of each row's top-k) to the expert store, which reads ahead those its cache lacks. Passes that
-/// select more experts than a chunk of the cache (prefill) predict nothing: they read their experts chunk by chunk anyway.
+/// A next-layer expert prediction (<c>ExpertPrefetch</c>): passes the distinct predicted experts of a decode-sized pass to the expert store,
+/// which reads ahead those its cache lacks. A row admits its best ranks by <see cref="ExpertPrediction.Admission"/>: a fixed count, or as many
+/// as the router's normalized top-k scores need to reach a share of the row's weight. Passes that select more experts than a chunk of the
+/// cache (prefill) predict nothing: they read their experts chunk by chunk anyway.
 /// </summary>
 internal sealed unsafe class ExpertPrefetchOp : CpuOp
 {
     private readonly TRef _ids;
+    private readonly TRef? _scores;
     private readonly ExpertStore _store;
     private readonly DiskExpertTensor[] _tensors;
     private readonly string _group;
     private readonly bool _readAhead;
     private readonly bool[] _seen;
     private readonly int[] _experts;
-    private int _ranks = -1;
+    /// <summary>Per distinct predicted expert, its largest normalized score over the pass's rows (for the trace).</summary>
+    private readonly float[] _weights;
+    /// <summary>The scores handed to the store, in <c>_experts</c>' order.</summary>
+    private readonly float[] _predictedWeights;
+    private float[] _row = [];
+    private ExpertAdmission? _admission;
 
-    public ExpertPrefetchOp(TRef ids, ExpertStore store, DiskExpertTensor[] tensors, string group, bool readAhead)
+    public ExpertPrefetchOp(TRef ids, TRef? scores, ExpertStore store, DiskExpertTensor[] tensors, string group, bool readAhead)
     {
         _ids = ids;
+        _scores = scores;
         _store = store;
         _tensors = tensors;
         _group = group;
         _readAhead = readAhead;
         _seen = new bool[tensors[0].Experts];
         _experts = new int[tensors[0].Experts];
+        _weights = new float[tensors[0].Experts];
+        _predictedWeights = new float[tensors[0].Experts];
     }
 
     public override string Name => "ExpertPrefetch";
@@ -37,24 +47,48 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
         var d = OpHelpers.Dims(_ids, p);
         long rows = d[0];
         int k = (int)d[1];
-        // Traced predictions keep every rank (for the replay); read-ahead takes the best ones.
-        if (_ranks < 0)
+        if (_row.Length < k)
         {
-            _ranks = _readAhead ? ExpertPrediction.Ranks(k) : k;
+            _row = new float[k];
         }
 
-        int ranks = Math.Min(_ranks, k);
+        // Traced predictions keep every rank (for the replay); read-ahead admits the best ones.
+        var admission = _admission ??= _readAhead ? ExpertPrediction.Admission : ExpertAdmission.All;
         int limit = _store.ChunkExperts(_tensors[0]);
         int* ids = (int*)_ids.P;
+        float* scores = _scores is null ? null : (float*)_scores.P;
         int count = 0;
         // Row by row, best-scored first (top-k sorts): the trace keeps the ranks of a single row.
-        for (long i = 0; i < rows * ranks && count <= limit; i++)
+        for (long r = 0; r < rows && count <= limit; r++)
         {
-            int e = ids[i / ranks * k + i % ranks];
-            if ((uint)e < (uint)_seen.Length && !_seen[e])
+            int ranks;
+            if (scores is not null)
             {
-                _seen[e] = true;
-                _experts[count++] = e;
+                Normalize(scores + r * k, k);
+                ranks = admission.Ranks(_row.AsSpan(0, k));
+            }
+            else
+            {
+                _row.AsSpan(0, k).Clear();
+                ranks = admission.Ranks(k);
+            }
+
+            for (int j = 0; j < ranks; j++)
+            {
+                int e = ids[r * k + j];
+                if ((uint)e >= (uint)_seen.Length)
+                {
+                    continue;
+                }
+
+                if (!_seen[e])
+                {
+                    _seen[e] = true;
+                    _weights[e] = 0;
+                    _experts[count++] = e;
+                }
+
+                _weights[e] = Math.Max(_weights[e], _row[j]);
             }
         }
 
@@ -65,7 +99,41 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
 
         if (count > 0 && count <= limit)
         {
-            _store.Predict(_tensors, _group, new Span<int>(_experts, 0, count), _readAhead);
+            var weights = scores is null ? default : new Span<float>(_predictedWeights, 0, count);
+            for (int i = 0; i < weights.Length; i++)
+            {
+                weights[i] = _weights[_experts[i]];
+            }
+
+            _store.Predict(_tensors, _group, new Span<int>(_experts, 0, count), weights, _readAhead);
+        }
+    }
+
+    /// <summary>
+    /// A row's top-k values as shares of the row's weight, in <c>_row</c>: values that are all non-negative (probabilities, sigmoid scores)
+    /// divided by their sum, else (logits) their softmax.
+    /// </summary>
+    private void Normalize(float* v, int k)
+    {
+        bool negative = false;
+        float max = float.NegativeInfinity;
+        for (int j = 0; j < k; j++)
+        {
+            negative |= v[j] < 0;
+            max = Math.Max(max, v[j]);
+        }
+
+        float sum = 0;
+        for (int j = 0; j < k; j++)
+        {
+            float x = negative ? MathF.Exp(v[j] - max) : v[j];
+            _row[j] = float.IsFinite(x) ? x : 0;
+            sum += _row[j];
+        }
+
+        for (int j = 0; j < k; j++)
+        {
+            _row[j] = sum > 0 ? _row[j] / sum : 1f / k;
         }
     }
 }

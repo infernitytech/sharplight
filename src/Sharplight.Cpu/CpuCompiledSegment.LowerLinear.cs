@@ -139,7 +139,15 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         var ids = Dense(Ref(n.Inputs[0]));
-        AddStep(new ExpertPrefetchOp(ids, store, tensors, n.Attributes.Get("group", ""), Runtime.Experts.ExpertPrediction.ReadsAhead), ids);
+        if (n.Inputs.Length > 1)
+        {
+            var scores = Dense(Ref(n.Inputs[1]));
+            AddStep(new ExpertPrefetchOp(ids, scores, store, tensors, n.Attributes.Get("group", ""), Runtime.Experts.ExpertPrediction.ReadsAhead), ids, scores);
+        }
+        else
+        {
+            AddStep(new ExpertPrefetchOp(ids, null, store, tensors, n.Attributes.Get("group", ""), Runtime.Experts.ExpertPrediction.ReadsAhead), ids);
+        }
     }
 
     /// <summary>The disk-backed form of an expert weight (<see cref="CompileOptions.DiskExperts"/>), or null when it is resident.</summary>

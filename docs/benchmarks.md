@@ -20437,6 +20437,115 @@ cd bench/s58_attn   # CUDA 13.2's nvcc needs gcc <= 15 on Fedora 44: -ccbin g++-
   -DHAS_SINKS=0 -DFN_WARPS=8 -DFN_MR=1 -DFN_STAGES=3 -DFN_BC=64 -DFN_TAIL=1 -DFN_SLOTS=188 \
   -DKFILE='"../../src/Sharplight.Shaders/Kernels/attn_prefill_native.cu"' bench_attn.cu -o b && NOREF=1 ./b
 
+## 144. MoE experts on disk, round 9: a prefetch race fixed (multi-pass prefill with a large cache computed with wrong experts), the largest prompt pass with experts on disk (2.1-2.5x fewer bytes read), admission by router score measured (no better than a rank count) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 4500) (2026-11-28)
+
+Issue #204, on top of round 8 (§145, #181). Same host, model file and options as §145: one RTX PRO 4500 of the 2-GPU container, AMD EPYC 7663,
+the 8-thread `pread` reader (the container refuses io_uring), the model on the overlay NVMe (~4 GB/s). Other agents' builds and tests load
+the CPU (load average 15-67 of 112), so single runs vary by up to 2x. The prefill tables give the best of three alternating runs. Misses,
+reads and bytes are deterministic. Logs, the prompt, the scored trace and the replay are in [`bench/results/s144/`](../bench/results/s144).
+
+### 144.1 The prefetch race
+
+With a 4.2 GiB cache and 512-row passes, a 1705-token prompt (`prompt.txt`: the first 4500 characters of docs/roadmap.md) gave different
+last-token logits on `--cpu` in every run, with the prediction off as well (5 of 5 differed). None equalled resident experts (max |Δ| 0.06-0.44,
+one argmax changed), while the 1.5 GiB cache, a single 2048-row pass and round 6's eviction policy (`SHARPLIGHT_EXPERT_CACHE_POLICY=slru`)
+gave the resident logits bit for bit. `ExpertStore.PrefetchLocked` (the layer's later weights read behind its first product, a chunked
+pass's next chunk) took a slot per missing expert and set the slot's `Loading` only when it submitted the reads after the loop. Until then a
+slot taken earlier in the loop was unpinned and not loading, so a later `Take` in the same loop could evict it. The frequency policy (round 7,
+§138) picks exactly that newcomer, read once and the least frequent. The next expert then got the same slot, two reads filled it, and
+whichever finished last decided the bytes that a pass computed with. The LRU never picks the newest slot, which hid the race. Round 8's
+predicted reads were never affected, because `Slot.Predicted` already protects a slot when it is taken. A slot is now pinned from `Take`
+until its read is submitted. With the fix, 7 of 7 runs (prediction on and off) equal the resident logits.
+`ExpertStoreTests.APrefetchKeepsEveryExpertItReads_AlsoWhenNewcomersAreTheLeastFrequent` fails without the fix (two experts share a slot).
+The race can hit any read-ahead, decode included. The decode texts of §138 / §145 equal the resident run, and §145's output claim holds
+for those runs.
+
+### 144.2 Rows per pass with experts on disk
+
+A prompt pass of 512 rows selects most of a layer's 256 experts (167 on average here), so each pass reads nearly all routed experts once;
+the automatic choice gave 512 rows on every offloading placement (the footprint check counts all weights against the GPU and halves to the
+floor; CPU-only placements always take 512). With experts that may stay on disk on an offloading placement, `LlmModel.BatchTokens` now takes
+the largest automatic pass (2048 rows, at most the context times the sequences). 1705 tokens, `-n 64`, prediction on (best 5):
+
+| provider | cache | rows per pass | prompt (best of 3) | decode (best of 3) | read | misses | waited |
+|---|---|---:|---:|---:|---:|---:|---:|
+| CPU | 1.5 GiB | 512 | 12.7 s | 16.0 tok/s | 64.9 GB | 18,973 | 4.5 s |
+| | | **2048 (automatic)** | 13.0 s | 15.8 tok/s | **31.4 GB** | 10,638 | 3.2 s |
+| CPU | 4.2 GiB | 512 | 14.0 s | 19.0 tok/s | 57.4 GB | 15,372 | 3.5 s |
+| | | **2048** | **12.9 s** | 18.9 tok/s | **23.2 GB** | 6,459 | 1.4 s |
+| CUDA split | 1.5 GiB | 512 | 8.7 s | 22.7 tok/s | 65.0 GB | 18,997 | 3.2 s |
+| | | **2048** | **7.8 s** | 21.4 tok/s | **31.6 GB** | 10,752 | 2.2 s |
+| CUDA split | 4.2 GiB | 512 | 9.0 s | 32.2 tok/s | 57.3 GB | 15,165 | 2.8 s |
+| | | **2048** | **7.9 s** | 30.7 tok/s | **23.3 GB** | 6,478 | 1.4 s |
+| CPU, resident experts | | 512 / 2048 | 11.0 / 11.9 s | 27.9 / 27.7 tok/s | | | |
+
+The larger pass reads 2.1-2.5x fewer bytes. On this host, which reads faster than the CPU computes (the prediction overlaps the 512-row
+passes' reads, §145), prefill gains 0-12 %. On a read-bound host, prefill time follows the bytes. On CUDA the 2048-row activations take
+the place of two layers of experts on the GPU (37 instead of 35 layers on disk at `--gpu-mem 6`): decode at 4.2 GiB is ~5 % slower
+(30.7 against 32.2 tok/s, every run). Texts equal those of resident experts at the same rows per pass (512: `697ae4…`, 2048: `ca1f21…`
+on the CPU). `--batch` still overrides the choice.
+
+The first, noisier runs before the fix showed CUDA 1.5 GiB prefill at 17.0 → 7.8 s (512 → 2048). The 512-row run hit a load spike: the
+repeats give 8.7 s.
+
+### 144.3 Prediction for prefill
+
+Round 8 already predicts prompt passes whose distinct experts fit one chunk of the cache (a quarter of a pool): 176-1120 experts per pool
+here, against 167-250 per pass. CPU prefill at 1.5 GiB and 512 rows took 28.0 s without the prediction and 12.9 s with it (`cpu_1.3G_pred0_b512`
+/ `pred1`), at 4.2 GiB 18.5 → 16.5 s. Passes only chunk with caches of a few layers' experts. There a prediction of the next layer's first
+chunk would have to fit behind the current layer's pinned chunk and the read-ahead of the next one, which take the whole pool for a gate / up
+pair. That was not built.
+
+### 144.4 Admission by router score
+
+`ExpertPrefetch` now takes the router's top-k values next to the ids. The access trace writes each predicted expert's normalized score
+(top-k values over their sum, or their softmax when they are logits). `SHARPLIGHT_EXPERT_PREDICT_MASS=<share>` admits per row the best
+ranks until their scores reach the share (at most `SHARPLIGHT_EXPERT_PREDICT_RANKS` when set). The mean normalized scores of the 8 ranks
+are 0.25, 0.17, 0.13, 0.11, 0.10, 0.09, 0.08, 0.07; shares 0.5 / 0.7 / 0.9 take 3.1 / 4.8 / 7.0 ranks on average. Replay of the essay trace
+(`--predict 3,4,5,6,8,m0.5,...,w0.12 --protected-only`, `sim.txt`), misses / reads in % of the accesses at 8 % cached:
+
+| admission | misses | reads | | admission | misses | reads |
+|---|---:|---:|---|---|---:|---:|
+| best 4 | 27.0 | 43.7 | | mass 0.6 | 27.6 | 43.8 |
+| best 5 (default) | 23.0 | 45.0 | | mass 0.7 | 24.0 | 44.9 |
+| best 6 | 19.1 | 47.1 | | mass 0.8 | 19.9 | 46.9 |
+| best 8 | 12.9 | 54.6 | | mass 0.85 / 0.9 | 17.5 / 15.7 | 48.7 / 50.3 |
+| | | | | score ≥ 0.08 | 19.0 | 49.0 |
+
+At equal bytes, admission by score misses as often as a rank count, or slightly more. The next layer's router, run one layer early, does
+not rank its own mistakes by score. The real runs agree (CPU, code prompt, 1.5 GiB, 64 tokens, `cpu_code_1.3G_*.log`): best 5 11,898
+misses / 24.52 GB, mass 0.7 12,800 / 24.47 GB, best 6 9,657 / 25.35 GB, mass 0.8 10,382 / 25.24 GB, all 8 6,112 / 28.26 GB. The texts are
+identical and equal resident experts. The default stays at 5 ranks; the variable and the scored trace stay for other models.
+
+### 144.5 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests (new: `ExpertStoreTests.APrefetchKeepsEveryExpertItReads_AlsoWhenNewcomersAreTheLeastFrequent`) | 1695 / 0 failed / 332 skipped (after merging main) |
+| Sharplight.Cpu.Tests (new: `DiskExpertPredictionTests.AdmissionByScoreTakesTheBestRanksUpToTheShare`; the prediction node's scores input) | 1483 / 0 failed / 62 skipped |
+| Sharplight.Cuda.Tests `DiskExpertRelayoutTests` | 1 / 0 failed |
+| Sharplight.Vulkan.Tests `StreamedExpertsTests` on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`) | 10 / 0 failed |
+
+### 144.6 Next
+
+#213: predicting two layers ahead where the drive is slow, spare VRAM as a second tier, GPU prefill from the slots, Vulkan slot imports and
+the prediction nodes on Vulkan, GPUDirect Storage / DirectStorage readers, AVX-512 / NEON fused dots, Qwen3.8-Flash-Next and DeepSeek-V3.1
+(best 5 against all 8, now with 2048-row prompt passes) on a read-bound host. Also: whether CUDA split text becomes reproducible run to run
+with the race fixed (split decode copies from the same slots).
+
+### 144.7 Reproduce
+
+```bash
+M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+bench/results/s144/repeat.sh $M bench/results/s144/prompt.txt          # 512 / automatic rows, CPU and CUDA, three rounds
+bench/results/s144/prefill.sh $M bench/results/s144/prompt.txt         # the same once, with the prediction off as well, and resident experts
+CLI=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
+$CLI $M --cpu --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 4G --ctx 4096 --batch 512 --chat -p "$(cat bench/results/s144/prompt.txt)" \
+  --logits /tmp/disk.bin                                               # compare with the same without --experts-on-disk
+python3 bench/expert_cache_sim.py <(zcat bench/results/s144/qwen36-35b-a3b-essay-512-scored.trace.tsv.gz) --predict 5,m0.7,w0.08 --protected-only
+SHARPLIGHT_EXPERT_PREDICT_MASS=0.8 $CLI $M --cpu ...                                                  # admission by score
+```
+
 ## 145. MoE experts on disk, round 8: next-layer expert prediction (Qwen3.6-35B-A3B UD-Q4_K_M, CUDA split decode with 26 % of the experts cached 26.6 → 34.8 tok/s, waits on reads -48 %, +5 % bytes read; outputs unchanged; RTX PRO 4500) (2026-11-28)
 
 Issue #181. Branch `issue-181` (`main` at `05adf79f` merged). Same host and model file as §138: GPU 0 of the 2-GPU container (RTX PRO 4500
