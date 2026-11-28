@@ -305,6 +305,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   experts on disk on an offloading placement the automatic rows per pass are 2048 (each prompt pass reads nearly every expert). `P` trace
   lines carry normalized router scores; `SHARPLIGHT_EXPERT_PREDICT_MASS` / replay `m0.8`, `w0.1` admit by score, measured no better than
   a rank count. To check outputs, compare `--logits` files with a resident-experts run at the same `--batch` (texts of 64 tokens hid the race).
+- ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
+  I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). ImageDecoder folds constant bytes only; its JPEG
+  decoder (`Import.Onnx/Images/`) is bit-exact with Pillow's libjpeg-turbo, which the node tests compare exactly — StbImageSharp's JPEG is
+  ±2 off, so keep it for PNG / BMP / GIF only. `tools/gen-onnx-ml-tests.py` writes the map cases (MapProto / SequenceProto data).
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).

@@ -20,8 +20,10 @@ The survey below was taken before the following work; the tables and "missing op
 | `com.microsoft.QLinearConv` (`channels_last`), `com.microsoft.Unique` | Implemented (#13): NHWC QLinearConv around the channels-first quantized conv; Unique in order of first occurrence with inverse indices and counts. QLinearMul now rounds `(a - a_zp)(b - b_zp) · (a_s · b_s / y_s)` and QLinearLeakyRelu uses a 256-entry lookup table, both as onnxruntime computes them (bit-exact on Vulkan too); the QLinear* elementwise, pooling and concat ops have contrib tests now. |
 | Cast / CastLike float → INT2 / INT4 / UINT2 / UINT4 node tests | Not an engine gap (#13): the spec leaves float → integer casts of out-of-range values undefined, and the node tests take the expected value from `np.astype(ml_dtypes.int4)`, which wraps around with ml_dtypes ≤ 0.5 and returns 0 with 0.7. Test data generated with ml_dtypes 0.7 therefore failed 24 tests per provider. The conformance runner now leaves those undefined elements out of the comparison (`NodeTestRunner.UndefinedCastElements`); the in-range elements still compare exactly. Sharplight wraps around. |
 | bertsquad-12 CPU `Scale` on an i32 graph input | Fixed earlier (integer pass-through no longer reaches the f32-only `Scale`); bertsquad-12 matches onnxruntime exactly on CPU and Vulkan. |
+| `ImageDecoder` | Implemented (#54) for encoded bytes known at import (an initializer, or a graph input pinned through `OnnxImportOptions.ConstantInputs`): the decoded image's shape depends on the data, so the op folds into a constant; runtime bytes are rejected. Codecs in `Sharplight.Import.Onnx/Images`: own JPEG (baseline and progressive, bit-exact with Pillow's libjpeg-turbo: islow IDCT, fancy upsampling, its YCbCr tables), Netpbm and TIFF (none / PackBits / LZW / Deflate) decoders, StbImageSharp (public domain) for PNG, BMP, GIF, PSD and TGA. Grayscale uses Pillow's `convert("L")` luma, as the reference does. JPEG 2000 and WebP are not supported (2 of the 9 node tests, skip-listed). |
+| `ai.onnx.ml.ZipMap`, `CastMap`, `DictVectorizer` | Implemented (#54). Maps are translator values: keys and values tensors (`OnnxGraphAdapter.MapKeysName` / `MapValuesName` name the graph inputs and outputs), ZipMap's sequence of maps the class labels `[C]` and the rows `[N, C]`. DictVectorizer and CastMap (DENSE / SPARSE, TO_FLOAT / TO_INT64 / TO_STRING) gather by keys known at import or compare runtime keys. Extra tests from `tools/gen-onnx-ml-tests.py` (onnxruntime references; its Python binding cannot feed `map(int64, string)`, so those two cases state onnxruntime's rules). |
 
-Still open in the operator matrix (follow-up issues): com.microsoft SparseAttention / PagedAttention (#52), ImageDecoder and the ai.onnx.ml map ops ZipMap / CastMap / DictVectorizer (#54). Control flow (If, Loop, Scan), the sequence and optional ops and the rest of the ai.onnx opset pass all their node tests; the remaining node-test failures are the skip-listed non-reproducible random ops (Bernoulli, training Dropout), 64-bit BitCast and ImageDecoder.
+Still open in the operator matrix (follow-up issues): com.microsoft SparseAttention / PagedAttention (#52). Control flow (If, Loop, Scan), the sequence and optional ops and the rest of the ai.onnx opset pass all their node tests; the remaining node-test failures are the skip-listed non-reproducible random ops (Bernoulli, training Dropout), 64-bit BitCast and ImageDecoder's JPEG 2000 and WebP cases.
 
 Open: `gliner-small` still fails at import (`Expand` to a symbolic extent at a position other than the outermost; the runtime word count appears as an inner dimension), `grounding-dino-tiny` and `bertsquad-12-int8` (runtime-B `MatMulInteger`) are unchanged, and `ssd-12-int8` differs from onnxruntime 1.32 references (1.31 references matched; CPU and Vulkan agree to 1e-7, the int8 requantization of onnxruntime changed between versions).
 
@@ -469,7 +471,7 @@ Extra tests went from 170 to 171 of 172.
 | `ms_murmur_hash3` (extra) | unsupported op | fixed: com.microsoft MurmurHash3 (CPU kernel) |
 | `ms_word_conv_embedding` (extra) | test-harness issue | the op is implemented from existing IR ops and runs on Vulkan. onnxruntime never writes the output row of a word whose first id is 0, so the stored reference for that word is uninitialized memory. `tools/gen-onnx-contrib-tests.py` now avoids such words; the test passes once the contrib tests are regenerated |
 | `ms_matmul_integer_to_float`, `ms_dynamic_quantize_matmul` (extra) | test-harness issue | fixed (2026-11-17): onnxruntime's x86 u8s8 kernels on CPUs without VNNI add byte-pair products in saturating int16 (`vpmaddubsw`), so the stored references depended on the machine that generated them. `tools/gen-onnx-contrib-tests.py` computes these two cases with an exact int32 numpy reference (`exact=True`; `--only` regenerates single cases); Sharplight matched it all along |
-| 9 × `test_image_decoder_*` | unsupported op | open: needs image codecs |
+| 9 × `test_image_decoder_*` | unsupported op | 7 fixed (#54): ImageDecoder folds constant bytes (bmp, jpeg, png, pnm, tiff); open: `jpeg2k`, `webp` (no codec) |
 | 6 × `test_bernoulli*` | not reproducible | open: the reference depends on the reference implementation's RNG |
 | 4 × `test_training_dropout*` | not reproducible | open: random training masks |
 | 2 × `test_bitcast_*64*` | unsupported type | open: 64-bit values travel as 32-bit |
@@ -596,7 +598,7 @@ Extra tests (ai.onnx.ml, strings, signal, com.microsoft; onnxruntime outputs):
 | Hardmax | 1, 11, 13 | yes | 7/7 | 7/7 | 7/7 |  |
 | Identity | 1, 13, 14, 16, 19, 21, 23, 24, 25 | yes | 153/153 | 153/153 | 153/153 |  |
 | If | 1, 11, 13, 16, 19, 21, 23, 24, 25 | yes | 7/7 | 7/7 | 7/7 |  |
-| ImageDecoder | 20 | no | 0/9 | 0/9 | 0/9 |  |
+| ImageDecoder | 20 | yes | 7/9 | - | 7/9 | #54: constant bytes only; jpeg2k, webp skip-listed. cuda not run yet, vulkan on llvmpipe |
 | InstanceNormalization | 1, 6, 22 | yes | 2/2 | 2/2 | 2/2 |  |
 | IsInf | 10, 20 | yes | 4/4 | 4/4 | 4/4 |  |
 | IsNaN | 9, 13, 20 | yes | 2/2 | 2/2 | 2/2 |  |
@@ -726,9 +728,9 @@ Extra tests (ai.onnx.ml, strings, signal, com.microsoft; onnxruntime outputs):
 |---|---|---|---|---|---|---|
 | ArrayFeatureExtractor | 1 | yes | 2/2 | 2/2 | 2/2 |  |
 | Binarizer | 1 | yes | 2/2 | 2/2 | 2/2 |  |
-| CastMap | 1 | no | - | - | - |  |
+| CastMap | 1 | yes | 5/5 | - | 5/5 (2 via CPU) | #54; cuda not run yet, vulkan on llvmpipe |
 | CategoryMapper | 1 | yes | 2/2 | 2/2 (2 via CPU) | 2/2 (2 via CPU) |  |
-| DictVectorizer | 1 | no | - | - | - |  |
+| DictVectorizer | 1 | yes | 2/2 | - | 2/2 (1 via CPU) | #54; cuda not run yet, vulkan on llvmpipe |
 | FeatureVectorizer | 1 | yes | 1/1 | 1/1 | 1/1 |  |
 | Imputer | 1 | yes | 2/2 | 2/2 | 2/2 |  |
 | LabelEncoder | 1, 2, 4 | yes | 11/11 | 11/11 (7 via CPU) | 11/11 (7 via CPU) |  |
@@ -742,7 +744,7 @@ Extra tests (ai.onnx.ml, strings, signal, com.microsoft; onnxruntime outputs):
 | TreeEnsemble | 5 | yes | 6/6 | 6/6 | 6/6 |  |
 | TreeEnsembleClassifier | 1, 3, 5 | yes | 10/10 | 10/10 (1 via CPU) | 10/10 (1 via CPU) |  |
 | TreeEnsembleRegressor | 1, 3, 5 | yes | 4/4 | 4/4 | 4/4 |  |
-| ZipMap | 1 | no | - | - | - |  |
+| ZipMap | 1 | yes | 3/3 | - | 3/3 (1 via CPU) | #54; cuda not run yet, vulkan on llvmpipe |
 
 #### ai.onnx.preview
 
