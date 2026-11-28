@@ -1,0 +1,305 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Text;
+
+namespace Sharplight.ThreeD;
+
+/// <summary>
+/// Writes a <see cref="Mesh3D"/> as binary PLY (vertices with normals and colours, triangles; readable back with <see cref="ReadPly(Stream)"/>), Wavefront OBJ
+/// (with the common <c>v x y z r g b</c> vertex-colour extension) or binary glTF 2.0 (<c>.glb</c>: one mesh, triangles or points, <c>COLOR_0</c> when there are
+/// colours), the formats 3D viewers and tools open.
+/// </summary>
+public static class MeshFiles
+{
+    private const uint GlbMagic = 0x46546C67;   // "glTF"
+    private const uint JsonChunk = 0x4E4F534A;  // "JSON"
+    private const uint BinChunk = 0x004E4942;   // "BIN\0"
+
+    /// <summary>Writes <paramref name="mesh"/> as binary little-endian PLY.</summary>
+    /// <param name="mesh">The mesh.</param>
+    /// <param name="stream">Where to write.</param>
+    public static void WritePly(Mesh3D mesh, Stream stream)
+    {
+        ArgumentNullException.ThrowIfNull(mesh);
+        ArgumentNullException.ThrowIfNull(stream);
+        var header = new StringBuilder();
+        header.Append("ply\nformat binary_little_endian 1.0\ncomment written by Sharplight\n");
+        header.Append(CultureInfo.InvariantCulture, $"element vertex {mesh.VertexCount}\nproperty float x\nproperty float y\nproperty float z\n");
+        if (mesh.Normals is not null)
+        {
+            header.Append("property float nx\nproperty float ny\nproperty float nz\n");
+        }
+
+        if (mesh.Colors is not null)
+        {
+            header.Append("property uchar red\nproperty uchar green\nproperty uchar blue\n");
+        }
+
+        header.Append(CultureInfo.InvariantCulture, $"element face {mesh.TriangleCount}\nproperty list uchar int vertex_indices\nend_header\n");
+        stream.Write(Encoding.ASCII.GetBytes(header.ToString()));
+
+        int stride = 12 + (mesh.Normals is null ? 0 : 12) + (mesh.Colors is null ? 0 : 3);
+        var buffer = new byte[stride];
+        for (int i = 0; i < mesh.VertexCount; i++)
+        {
+            int at = 0;
+            for (int axis = 0; axis < 3; axis++, at += 4)
+            {
+                BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(at), mesh.Positions[(3 * i) + axis]);
+            }
+
+            if (mesh.Normals is { } normals)
+            {
+                for (int axis = 0; axis < 3; axis++, at += 4)
+                {
+                    BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(at), normals[(3 * i) + axis]);
+                }
+            }
+
+            if (mesh.Colors is { } colors)
+            {
+                buffer[at] = colors[3 * i];
+                buffer[at + 1] = colors[(3 * i) + 1];
+                buffer[at + 2] = colors[(3 * i) + 2];
+            }
+
+            stream.Write(buffer);
+        }
+
+        var face = new byte[13];
+        face[0] = 3;
+        for (int t = 0; t < mesh.TriangleCount; t++)
+        {
+            for (int corner = 0; corner < 3; corner++)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(face.AsSpan(1 + (4 * corner)), mesh.Indices[(3 * t) + corner]);
+            }
+
+            stream.Write(face);
+        }
+    }
+
+    /// <summary>The PLY bytes of <paramref name="mesh"/>.</summary>
+    /// <param name="mesh">The mesh.</param>
+    public static byte[] ToPly(Mesh3D mesh)
+    {
+        using var stream = new MemoryStream();
+        WritePly(mesh, stream);
+        return stream.ToArray();
+    }
+
+    /// <summary>
+    /// Reads a PLY file (ASCII or binary little-endian): the vertex element's <c>x y z</c>, optional <c>nx ny nz</c> and <c>red green blue</c> (uchar), and the
+    /// face element's index lists (polygons are fanned into triangles). Other properties and elements are skipped.
+    /// </summary>
+    /// <param name="stream">The file.</param>
+    /// <exception cref="InvalidDataException">The file is not a PLY file this reader understands.</exception>
+    public static Mesh3D ReadPly(Stream stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        var reader = new PlyReader(stream);
+        return reader.Read();
+    }
+
+    /// <summary>Reads PLY bytes (see <see cref="ReadPly(Stream)"/>).</summary>
+    /// <param name="bytes">The file's bytes.</param>
+    public static Mesh3D ReadPly(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes, writable: false);
+        return ReadPly(stream);
+    }
+
+    /// <summary>Writes <paramref name="mesh"/> as Wavefront OBJ text (vertex colours as <c>v x y z r g b</c> with 0-1 values, normals as <c>vn</c>).</summary>
+    /// <param name="mesh">The mesh.</param>
+    /// <param name="writer">Where to write.</param>
+    public static void WriteObj(Mesh3D mesh, TextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(mesh);
+        ArgumentNullException.ThrowIfNull(writer);
+        var culture = CultureInfo.InvariantCulture;
+        writer.Write("# written by Sharplight\n");
+        for (int i = 0; i < mesh.VertexCount; i++)
+        {
+            string position = string.Create(culture, $"v {mesh.Positions[3 * i]:R} {mesh.Positions[(3 * i) + 1]:R} {mesh.Positions[(3 * i) + 2]:R}");
+            writer.Write(position);
+            if (mesh.Colors is { } colors)
+            {
+                writer.Write(string.Create(culture, $" {colors[3 * i] / 255.0:0.####} {colors[(3 * i) + 1] / 255.0:0.####} {colors[(3 * i) + 2] / 255.0:0.####}"));
+            }
+
+            writer.Write('\n');
+        }
+
+        if (mesh.Normals is { } normals)
+        {
+            for (int i = 0; i < mesh.VertexCount; i++)
+            {
+                writer.Write(string.Create(culture, $"vn {normals[3 * i]:R} {normals[(3 * i) + 1]:R} {normals[(3 * i) + 2]:R}\n"));
+            }
+        }
+
+        bool withNormals = mesh.Normals is not null;
+        for (int t = 0; t < mesh.TriangleCount; t++)
+        {
+            int a = mesh.Indices[3 * t] + 1;
+            int b = mesh.Indices[(3 * t) + 1] + 1;
+            int c = mesh.Indices[(3 * t) + 2] + 1;
+            writer.Write(withNormals
+                ? string.Create(culture, $"f {a}//{a} {b}//{b} {c}//{c}\n")
+                : string.Create(culture, $"f {a} {b} {c}\n"));
+        }
+
+        if (mesh.TriangleCount == 0 && mesh.VertexCount > 0)
+        {
+            // A point cloud: one point element over every vertex, so viewers that skip unreferenced vertices still show it.
+            writer.Write("p");
+            for (int i = 1; i <= mesh.VertexCount; i++)
+            {
+                writer.Write(string.Create(culture, $" {i}"));
+            }
+
+            writer.Write('\n');
+        }
+    }
+
+    /// <summary>The OBJ text of <paramref name="mesh"/>.</summary>
+    /// <param name="mesh">The mesh.</param>
+    public static string ToObj(Mesh3D mesh)
+    {
+        using var writer = new StringWriter(CultureInfo.InvariantCulture);
+        WriteObj(mesh, writer);
+        return writer.ToString();
+    }
+
+    /// <summary>
+    /// Writes <paramref name="mesh"/> as binary glTF 2.0: one buffer with positions (with their bounds, as glTF requires), normals, colours (unsigned bytes,
+    /// normalized, RGBA) and 32-bit indices; a point cloud is one primitive of mode points.
+    /// </summary>
+    /// <param name="mesh">The mesh.</param>
+    /// <param name="stream">Where to write.</param>
+    public static void WriteGlb(Mesh3D mesh, Stream stream)
+    {
+        ArgumentNullException.ThrowIfNull(mesh);
+        ArgumentNullException.ThrowIfNull(stream);
+        int n = mesh.VertexCount;
+        using var bin = new MemoryStream();
+        var views = new List<string>();
+        var accessors = new List<string>();
+        var attributes = new List<string>();
+        var culture = CultureInfo.InvariantCulture;
+
+        int AddView(byte[] data, int? target)
+        {
+            long offset = bin.Position;
+            bin.Write(data);
+            while (bin.Position % 4 != 0)
+            {
+                bin.WriteByte(0);
+            }
+
+            views.Add(string.Create(culture, $"{{\"buffer\":0,\"byteOffset\":{offset},\"byteLength\":{data.Length}") + (target is { } t ? string.Create(culture, $",\"target\":{t}") : "") + "}");
+            return views.Count - 1;
+        }
+
+        static byte[] Floats(float[] values)
+        {
+            var bytes = new byte[values.Length * 4];
+            for (int i = 0; i < values.Length; i++)
+            {
+                BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(4 * i), values[i]);
+            }
+
+            return bytes;
+        }
+
+        var (min, max) = mesh.GetBounds();
+        int positions = AddView(Floats(mesh.Positions), 34962);
+        accessors.Add(string.Create(culture,
+            $"{{\"bufferView\":{positions},\"componentType\":5126,\"count\":{n},\"type\":\"VEC3\",\"min\":[{min.X:R},{min.Y:R},{min.Z:R}],\"max\":[{max.X:R},{max.Y:R},{max.Z:R}]}}"));
+        attributes.Add(string.Create(culture, $"\"POSITION\":{accessors.Count - 1}"));
+        if (mesh.Normals is { } normals)
+        {
+            int view = AddView(Floats(normals), 34962);
+            accessors.Add(string.Create(culture, $"{{\"bufferView\":{view},\"componentType\":5126,\"count\":{n},\"type\":\"VEC3\"}}"));
+            attributes.Add(string.Create(culture, $"\"NORMAL\":{accessors.Count - 1}"));
+        }
+
+        if (mesh.Colors is { } colors)
+        {
+            // RGBA so every element is 4-byte aligned, as glTF requires of vertex attributes.
+            var rgba = new byte[n * 4];
+            for (int i = 0; i < n; i++)
+            {
+                rgba[4 * i] = colors[3 * i];
+                rgba[(4 * i) + 1] = colors[(3 * i) + 1];
+                rgba[(4 * i) + 2] = colors[(3 * i) + 2];
+                rgba[(4 * i) + 3] = 255;
+            }
+
+            int view = AddView(rgba, 34962);
+            accessors.Add(string.Create(culture, $"{{\"bufferView\":{view},\"componentType\":5121,\"normalized\":true,\"count\":{n},\"type\":\"VEC4\"}}"));
+            attributes.Add(string.Create(culture, $"\"COLOR_0\":{accessors.Count - 1}"));
+        }
+
+        string primitive = $"{{\"attributes\":{{{string.Join(',', attributes)}}}";
+        if (mesh.TriangleCount > 0)
+        {
+            var indices = new byte[mesh.Indices.Length * 4];
+            for (int i = 0; i < mesh.Indices.Length; i++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(indices.AsSpan(4 * i), (uint)mesh.Indices[i]);
+            }
+
+            int view = AddView(indices, 34963);
+            accessors.Add(string.Create(culture, $"{{\"bufferView\":{view},\"componentType\":5125,\"count\":{mesh.Indices.Length},\"type\":\"SCALAR\"}}"));
+            primitive += string.Create(culture, $",\"indices\":{accessors.Count - 1},\"mode\":4");
+        }
+        else
+        {
+            primitive += ",\"mode\":0";
+        }
+
+        primitive += "}";
+        byte[] binary = bin.ToArray();
+        string json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Sharplight\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
+            + $"\"meshes\":[{{\"primitives\":[{primitive}]}}],"
+            + $"\"buffers\":[{{\"byteLength\":{binary.Length.ToString(culture)}}}],"
+            + $"\"bufferViews\":[{string.Join(',', views)}],"
+            + $"\"accessors\":[{string.Join(',', accessors)}]}}";
+        byte[] jsonBytes = Encoding.UTF8.GetBytes(json);
+        int jsonLength = (jsonBytes.Length + 3) & ~3;
+        int total = 12 + 8 + jsonLength + 8 + binary.Length;
+
+        var head = new byte[12];
+        BinaryPrimitives.WriteUInt32LittleEndian(head, GlbMagic);
+        BinaryPrimitives.WriteUInt32LittleEndian(head.AsSpan(4), 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(head.AsSpan(8), (uint)total);
+        stream.Write(head);
+        WriteChunkHeader(stream, jsonLength, JsonChunk);
+        stream.Write(jsonBytes);
+        for (int i = jsonBytes.Length; i < jsonLength; i++)
+        {
+            stream.WriteByte(0x20);
+        }
+
+        WriteChunkHeader(stream, binary.Length, BinChunk);
+        stream.Write(binary);
+    }
+
+    /// <summary>The binary glTF bytes of <paramref name="mesh"/>.</summary>
+    /// <param name="mesh">The mesh.</param>
+    public static byte[] ToGlb(Mesh3D mesh)
+    {
+        using var stream = new MemoryStream();
+        WriteGlb(mesh, stream);
+        return stream.ToArray();
+    }
+
+    private static void WriteChunkHeader(Stream stream, int length, uint type)
+    {
+        var header = new byte[8];
+        BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)length);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), type);
+        stream.Write(header);
+    }
+}

@@ -33,7 +33,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Qwen3-Embedding-0.6B, ERNIE-4.5-0.3B-PT, Llama-3.2-1B-Instruct); only the optional ~800 GB real-checkpoint parity
   models are absent (their tests skip). The stored HF token on fedora-ws is expired — set `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`
   when downloading public models there; `glslc` is at `~/.local/bin/glslc`. `$LLAMA_ROOT` (llama.cpp reference builds
-  for the bench/ scripts) is not provisioned; a llama.cpp checkout at the pinned parity commit 8ca5a80 sits unbuilt in
+  for the bench/ scripts) is `LLAMA_ROOT=~/.local/share/llama.cpp` with the b11177 `cuda12` and `vulkan` release builds (`LLAMA_CUDA_BUILD=cuda12`;
+  the feed models are in `~/models/gguf/feed/`, #4 / benchmarks §137); a llama.cpp checkout at the pinned parity commit 8ca5a80 sits unbuilt in
   `~/scratch/llama.cpp`. On fedora-blackwell the b11177 release builds sit in `~/llama-ref/{cuda12,vulkan}/llama-b11177` (CUDA 12.8 build
   with its cudart libraries copied in; the CUDA 13.4 build needs a newer driver than 610.57; #97); run with `LD_LIBRARY_PATH` set to that folder.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
@@ -65,6 +66,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   encoder rows; the fused `Attention` op's f32 mask combines with `position_bias` / ALiBi on GPU (kernels `main` / `fa`), not with causal or a window.
   Chronos-T5 sample paths decode batched (#116): `TokenPathBatching` rewrites the stored `decode` graph (KV caches in slot form, cross-attention states
   shared by up to N series); each path draws from its own seeded generator, so seeded paths don't depend on the pass grouping (`SamplePathsAsync(…, lanesPerPass)`). Lanes (≤ 256) and contexts (≤ 8) come from a state budget of 256 MiB, 1 GiB on a discrete GPU (#122).
+- 3D (`3d-generation`, #188): the task contract is `Sharplight.ThreeD.IMeshGenerator` → `Mesh3D` (triangles or a point cloud, vertex colours; `MeshFiles`
+  writes PLY / OBJ / GLB and reads PLY), and Studio's 3D page (*Images* → *3D*, `ThreeDPageViewModel`, software `MeshViewer`) is done. No adapter exists
+  yet (#27): the first one registers its factory for the kind and flips `Runnable` for `ModelKinds.ThreeDGeneration` in Studio's `ModelKindCatalog`
+  (until then Discover marks 3D models unsupported and the library refuses to load them).
 - LLM architecture bring-up: tiny remote-code checkpoints come from `tests/Sharplight.Families.Tests/tools/mk_tiny_remote_code.py`
   (references: `hf_greedy_reference.py`); architectures llama.cpp added after the 8ca5a80 pin go in `LlamaCppAdditionsFamilyCases.cs`
   and docs/model-support.md section 26. A CPU-only build of llama.cpp HEAD (`cmake -B build -DGGML_CUDA=OFF`, target
@@ -126,7 +131,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   dense weights (`bilinear_antialias`) must be imported as f32 (the resample is a MatMul with the table as activation; bf16 fails on the CPU).
   Pixtral / Mistral 3 (`pixtral`, #87): llama.cpp HEAD's mmproj converter drops every `language_model.*` tensor before it can copy the
   `[IMG_BREAK]` embedding of an HF-format checkpoint (`convert_tiny_mmproj.py` lets it through); the separator after every row but the last is
-  `merger.row_separator.last` false, the rotary layout `interleaved`.
+  `merger.row_separator.last` false, the rotary layout `interleaved`. HF `mistral3` towers (#132, `Mistral3VisionHfMapping`) permute q/k rows into
+  that layout and resize like transformers (`resize.mode` `longest_edge`), not like llama.cpp. GGUFs without `tokenizer.ggml.add_bos_token` take
+  their BOS default from the pre-tokenizer preset (`PreTokenizerPreset.DefaultAddBos`), which must match llama-vocab.cpp's per-pre `add_bos`
+  (ggml-org's pixtral-12b lost its BOS before #132 and flipped a token).
   InternVL (`internvl`, #100): tiled towers with a class token run the trunk on S = patches + one class row per view (`trunk_order` /
   `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first). For
   real-model references use the GGUF files' own weights (`internvl_reference.py --gguf --mmproj`): ggml-org's files differ from the -hf release by
@@ -199,6 +207,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `llamacpp_greedy.c`'s logits JSON.
 - GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
   GPU(s) assigned to your session on multi-GPU machines.
+- Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup (SPIR-V keeps several sharing
+  the activation loads; #4, benchmarks §137: on the RTX 4090 the shared layout is 1.5-1.6x slower on CUDA). Re-measure both providers after
+  touching `IntDotLayout`.
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
@@ -234,7 +245,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SHARPLIGHT_EXPERT_CACHE_POLICY=slru` for round 6's policy). Tune policies offline: `SHARPLIGHT_EXPERT_TRACE=<file>` records each pass's
   experts, `bench/expert_cache_sim.py <file>` replays it (LRU / SLRU / frequency / Belady). CUDA split decode picks its share by measured
   time, so split runs are not reproducible text-wise; compare disk policies on `--cpu` runs.
-  Next-layer prediction (#181, §143): `ExpertPrediction` rewrites the graph after placement (re-plans) when ≥ 2 expert groups are on disk:
+  Next-layer prediction (#181, §145): `ExpertPrediction` rewrites the graph after placement (re-plans) when ≥ 2 expert groups are on disk:
   the next layer's router chain (norm → top-k) copied onto this layer's MoE-norm input, ending in an `ExpertPrefetch` node; the planner
   puts those nodes on the CPU fallback in segments of their own (`PredictionNodes`), so layer segments and CUDA twins are unchanged.
   Predicted slots are held (`Slot.Predicted`) until the predicted weight's next `Acquire`. `SHARPLIGHT_EXPERT_PREDICT=0|trace`,

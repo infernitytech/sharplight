@@ -30,7 +30,7 @@ internal static class ExpertPrediction
     /// The admission of read-ahead predictions: <c>SHARPLIGHT_EXPERT_PREDICT_MASS</c> (a share in (0, 1]) admits per row the best ranks whose
     /// normalized router scores reach that share of the row's weight, at most <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> (unset: every rank);
     /// without it a row admits a fixed count, <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> or by default 5/8 of k (5 of 8; the replay of
-    /// docs/benchmarks.md section 143: the best 5 of 8 are right ~90 % of the time, all 8 save a few more waits for ~20 % more bytes read).
+    /// docs/benchmarks.md section 145: the best 5 of 8 are right ~90 % of the time, all 8 save a few more waits for ~20 % more bytes read).
     /// </summary>
     public static ExpertAdmission Admission
     {

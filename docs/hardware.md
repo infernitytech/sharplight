@@ -128,7 +128,7 @@ holds and no read fills; `ExpertStore.Statistics` has hits, misses, prefetches, 
 (`LlmModel.DiskExperts`, `TaskModel.DiskExperts`; the CLI prints them after a run and per phase of `--bench`). A layer's first product (gate /
 up) queues the same experts of the layer's later product (down) behind its own reads, so those overlap its compute; between disk layers
 the next layer's router runs on the current hidden state and the best 5 of its 8 predicted experts are read behind the layer's own reads
-(next-layer prediction, `SHARPLIGHT_EXPERT_PREDICT=0` off, `SHARPLIGHT_EXPERT_PREDICT_RANKS`; benchmarks §143: about half the waits); a pass that selects more
+(next-layer prediction, `SHARPLIGHT_EXPERT_PREDICT=0` off, `SHARPLIGHT_EXPERT_PREDICT_RANKS`; benchmarks §145: about half the waits); a pass that selects more
 experts than a quarter of a pool (prefill) runs in chunks of experts in id order, the next chunk read while the current one computes. The
 bytes are used as stored and an expert's items always run together, so the outputs equal those of resident experts bit for bit
 (`DiskExpertTests`, `StreamedExpertsTests.DiskExpertsMatchTheResidentExperts`). Expert weights must be one contiguous range of a file

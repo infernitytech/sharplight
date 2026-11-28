@@ -174,7 +174,12 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   blocks: 6.2 waves on 82 SMs, 2.7 on the PRO 6000's 188). A tail split gives the last wave's query tiles 2-4 key ranges (device-side
   plan from n_past, fixed-order merge): prefill attention -3.4 % at pp8192, -4 to -8 % per pass at 6-14K keys, pp32768 +2.1 % (1.05x of
   vLLM). Measured and not kept: software-pipelined S = Q · Kᵀ (ptxas hoists the MMAs anyway), FN_MR = 2 at head size 128 (spills),
-  8,192-row passes (+1 %). Next: §141.5 (PRO 6000 re-measure, MMA issue-bound core).
+  8,192-row passes (+1 %). Next: the MMA issue-bound core (§141.5).
+  Re-measured on the RTX PRO 6000 (§143, #199): Qwen3-8B-FP8 pp512 / 2048 / 8192 / 32768 1.09 / 1.07 / 1.01 / 1.05-1.09x of vLLM 0.33
+  (the GPU time is §116.1's; the host side caught up). The tail split is neutral on 188 SMs (kernel +7 % at 2K keys, -2 % at d 256 from
+  6K; per-device gate: #205); one 8,192-row pass takes 11-13 % off the attention but only 1.7 % off the wall time, so
+  `AutomaticMaxBatchTokens` stays 2,048 (serving steps would hold the other streams 4x longer). `s42_gap.sh` needs
+  `SL_ARGS="--provider cuda"` (the default provider is Vulkan).
 - **Feed round 1 (§74)**: the verified feed's GGUF K-quant models fully on the GPU against llama.cpp b11177, CUDA and Vulkan (Gemma 4
   31B, Qwen3.8 27B, Qwen3-8B, all Q4_K_M). The largest gap was attention at head sizes above 128: Gemma 4's 512-wide global layers ran
   the per-(head, query) kernel (Gemma prefill 0.32-0.79x of llama.cpp, 36 % of pp2048), and the 256-wide layers of both large models
@@ -200,6 +205,10 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   0.04 tok/s against llama.cpp's 24.41 ± 0.14 (1.03x; §79's 0.80x was closed by §81's tensor-core decode attention). q8_0 caches on the
   hand-written CUDA prefill attention (raw rows staged and converted per tile, also at head size 512): Gemma's 8K q8_0 prompt 251 →
   1624 tok/s, 1.04x / 1.06x of llama.cpp at 8K / 32K with q8_0 KV. Next: Vulkan's `fe` at head size 512 (32-key tiles, q8_0; #198).
+- **Feed round 7, RTX 4090 (§137)**: the three feed models on a 24 GB Ada card against llama.cpp b11177: decode level on CUDA (1.00-1.09x)
+  and 5-14 % ahead on Vulkan, batched decode 1.4-2.7x at 16-64 sequences, but CUDA prefill 0.58-0.78x (K-quant prompt GEMMs, #182) and
+  Vulkan prefill 0.80-1.0x. The CUDA int-dot matvec at 2-8 rows runs one weight row per workgroup (decode steps at 4 rows -35 to -39 %,
+  Gemma 4 31B at 8 sequences 0.54x → 0.67x of llama.cpp). Next: the K-quant decode GEMM from 5 rows on CUDA (#209), Gemma at 32K on 24 GB (#210), CUDA prefill (#182).
 - **Serving round 1 (§60)**: a per-step serving profile (`SHARPLIGHT_STEP_PROFILE`), asynchronous CUDA / Vulkan executions with token
   streaming overlapped with the next step, first runs of a shape launched while they are recorded, and window-sized KV caches for
   sliding-window layers (`window_kv`: gpt-oss's window layers hold 0.07 instead of 12 GiB at 4 x 128K, so four 128K streams fit:
@@ -404,7 +413,7 @@ GPU (Vulkan):
   next to go) replaces the segmented LRU: Qwen3.6-35B-A3B with ~9 % of its experts cached 35-48 → 55 % hits, 9-27 % fewer bytes read (equal at 26 %
   cached); an access trace (`SHARPLIGHT_EXPERT_TRACE`) and an offline replay (`bench/expert_cache_sim.py`, Belady's optimum 17 points higher at
   8 %). Next: next-layer expert prediction, spare VRAM as a second tier, GPU prefill from the slots, Vulkan slot imports, GPUDirect Storage.
-  Round 8 (§143): next-layer expert prediction: the next layer's router copied onto the current hidden state (a CPU segment before the
+  Round 8 (§145): next-layer expert prediction: the next layer's router copied onto the current hidden state (a CPU segment before the
   layer's experts), the best 5 of 8 predicted experts read behind the layer's own reads and held until their pass: misses -47-53 %, bytes
   +2-7 %, CUDA split decode of Qwen3.6-35B-A3B 1.3-1.5x, outputs unchanged (81 % of the predictions right; with them the replay's waits
   drop below Belady's without prediction). Next: prediction for prefill, confidence-based admission, spare VRAM as a second tier, GPU

@@ -1,0 +1,16 @@
+== 2026-11-28T16:47:11Z llama gemma4-31b vulkan A
+|   256 |     64 |    1 |    320 |   11.881 |    21.55 |    1.518 |    42.16 |   13.399 |    23.88 |
+|   256 |     64 |    1 |    320 |    0.150 |  1702.47 |    1.475 |    43.38 |    1.626 |   196.83 |
+ggml_vulkan: Device memory allocation of size 1073741824 failed.
+ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory
+0.28.983.465 E alloc_tensor_range: failed to allocate Vulkan0 buffer of size 1073741824
+llama_batched_bench: error: failed to create the llama_context
+0.29.196.457 E llama_init_from_model: failed to initialize the context: failed to allocate buffer for kv cache
+== 2026-11-28T16:48:28Z llama gemma4-31b vulkan B
+|   256 |     64 |    1 |    320 |    0.401 |   637.71 |    1.487 |    43.04 |    1.888 |   169.47 |
+|   256 |     64 |    1 |    320 |    0.152 |  1687.25 |    1.627 |    39.34 |    1.778 |   179.94 |
+ggml_vulkan: Device memory allocation of size 1073741824 failed.
+ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory
+0.29.980.554 E alloc_tensor_range: failed to allocate Vulkan0 buffer of size 1073741824
+0.30.081.148 E llama_init_from_model: failed to initialize the context: failed to allocate buffer for kv cache
+llama_batched_bench: error: failed to create the llama_context

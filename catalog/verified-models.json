@@ -10410,7 +10410,7 @@
       ],
       "verification": {
         "reference": "llama.cpp, transformers",
-        "summary": "64 greedy tokens of an image description identical to llama-mtmd-cli (b12798; Q8_0 \u002B BF16 mmproj, CPU and GPU); tiny Mistral 3 tower, [IMG_BREAK] layout, logits and greedy vs transformers",
+        "summary": "64 greedy tokens of an image description identical to llama-mtmd-cli (b12798; Q8_0 \u002B BF16 mmproj, CPU and GPU); tiny Mistral 3 tower, [IMG_BREAK] layout, logits and greedy vs transformers; the safetensors tower vs transformers on the tiny Mistral 3 (#132)",
         "providers": [
           "CPU",
           "Vulkan"
@@ -10426,7 +10426,94 @@
             "repositories": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
             "formats": "GGUF Q8_0 \u002B mmproj (BF16)",
             "verification": "64 greedy tokens identical to llama-mtmd-cli (CPU and GPU); tower, [IMG_BREAK] layout and greedy vs transformers on a tiny Mistral 3",
-            "notes": "Pixtral-12B and the safetensors tower are #132"
+            "notes": "safetensors (Mistral3ForConditionalGeneration) import the same tower (#132)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pixtral-12b",
+      "name": "Pixtral 12B",
+      "kind": "text-generation",
+      "family": "Mistral",
+      "architecture": "llama",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Mistral AI",
+        "countryOfOrigin": "FR",
+        "url": "https://mistral.ai"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": true,
+          "memoryBytes": 10002019185,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "ggml-org/pixtral-12b-GGUF",
+          "revision": "cba1ea4420bc2b4f15f50fdec59e30769880a63c",
+          "include": [
+            "pixtral-12b-Q4_K_M.gguf"
+          ],
+          "primary": "pixtral-12b-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "pixtral-12b-Q4_K_M.gguf",
+              "size": 7477204608,
+              "sha256": "8c87eb351c62c4f1d2e98d3d4eed7c1674a4f1869bfb8fa6c9afa0dbbca72147"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (F16)",
+          "repository": "ggml-org/pixtral-12b-GGUF",
+          "revision": "cba1ea4420bc2b4f15f50fdec59e30769880a63c",
+          "include": [
+            "mmproj-pixtral-12b-f16.gguf"
+          ],
+          "primary": "mmproj-pixtral-12b-f16.gguf",
+          "files": [
+            {
+              "path": "mmproj-pixtral-12b-f16.gguf",
+              "size": 870070176,
+              "sha256": "b4819558d6524a2e5623a06104ee085253a6dfd2b51470c60771ec33976f81bb"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "llama.cpp",
+        "summary": "64 greedy tokens of an image description identical to llama-mtmd-cli (HEAD 15fcfc735, CPU; Q4_K_M \u002B F16 mmproj, 512x384 image); image embeddings within 3.4e-3 relative rms of libmtmd\u0027s",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-28",
+        "tests": []
+      },
+      "notes": "pixtral mmproj without patch merger (patch 16, LLaVA GELU projector), [IMG_BREAK] rows and [IMG_END]; the GGUF has no add_bos_token key, BOS comes from the pixtral pre-tokenizer\u0027s default as in llama.cpp",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "ggml-org/pixtral-12b-GGUF",
+            "formats": "GGUF Q4_K_M \u002B mmproj (F16)",
+            "verification": "64 greedy tokens identical to llama-mtmd-cli (CPU)",
+            "notes": "the safetensors release (LlavaForConditionalGeneration) is not imported (#206)"
           }
         }
       ]

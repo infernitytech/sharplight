@@ -19805,6 +19805,108 @@ the latency of each chunk's sequential steps (global P / C / B fragment loads, s
 Accuracy: `ChunkedSsdTests`, `ChunkedDeltaRuleTests`, `StepStateSnapshotTests` (CUDA, also with `SHARPLIGHT_SSD_PREP_HEADS=24` / `48`) and
 `ChunkedScanModelTests` (granite-4.0-h-350m and -tiny, `SHARPLIGHT_TEST_LARGE=1`, CUDA) pass unchanged.
 
+## 137. Feed round 7 on the RTX 4090: the three feed models against llama.cpp b11177 on a 24 GB Ada card; the CUDA int-dot matvec at 2-8 rows with one weight row per workgroup (Q4_K_M decode steps at 4 rows -35 to -39 %, at 8 rows -20 to -37 %; Gemma 4 31B at 8 sequences 0.54x → 0.67x of llama.cpp CUDA) (2026-11-28)
+
+Issue #4, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), CUDA 13 driver; llama.cpp b11177 release builds (CUDA 12.8 build with its
+cudart, `LLAMA_CUDA_BUILD=cuda12`, and the Vulkan build). Models: Qwen3-8B, Qwen3.8 27B and Gemma 4 31B, all Q4_K_M (§74's files).
+The first feed rounds (§74-§83) ran on 32 GB Blackwell cards; this is the first full feed table on Ada. The host was shared with other
+agents' jobs (load 40-50, RAM nearly exhausted at times): one Vulkan pass of the 27B batched run (B) stalled on host memory and is left out.
+Raw output: `bench/results/s137/` (`feed/`, `batched/`, `batched-oom/` = the sizes that do not fit 24 GB).
+
+### 137.1 Single stream (bench/s74_feed.sh)
+
+Prefill tok/s (best of 5) and decode tok/s (best step rate of the `--bench` pass; the "at depth" rows are BatchBench means, `--refill`),
+against llama-bench means (-fa 1). Ratio = Sharplight / llama.cpp on the same provider.
+
+| model | provider | pp512 | pp2048 | pp8192 | pp32768 | decode | decode at 8K / 32K |
+|---|---|---|---|---|---|---|---|
+| Qwen3-8B | CUDA | 7008 / 11993 = 0.58x | 9048 / 12156 = 0.74x | 8029 / 10851 = 0.74x | 5805 / 7437 = 0.78x | 163.8 / 164.4 = 1.00x | - / 88.7 vs 88.6 = 1.00x |
+| Qwen3-8B | Vulkan | 7874 / 8467 = 0.93x | 9988 / 10140 = 0.99x | 8683 / 8990 = 0.97x | 6024 / 6497 = 0.93x | 158.5 / 163.9 = 0.97x | - / 90.4 vs 82.5 = 1.10x |
+| Qwen3.8 27B | CUDA | 2084 / 2887 = 0.72x | 2351 / 3018 = 0.78x | 2278 / 2938 = 0.78x | 1848 / 2639 = 0.70x | 52.5 / 48.0 = 1.09x | - / 46.6 vs 44.5 = 1.05x |
+| Qwen3.8 27B | Vulkan | 2279 / 2518 = 0.91x | 2607 / 2596 = 1.00x | 2497 / 2545 = 0.98x | 2180 / 2302 = 0.95x | 53.2 / 46.7 = 1.14x | - / 47.6 vs 43.7 = 1.09x |
+| Gemma 4 31B | CUDA | 1951 / 2956 = 0.66x | 1899 / 2940 = 0.65x | 1822 / 2814 = 0.65x | 1596 / 2376 = 0.67x | 43.7 / 43.2 = 1.01x | 41.8 vs 41.3 = 1.01x / does not fit |
+| Gemma 4 31B | Vulkan | 2054 / 2424 = 0.85x | 1993 / 2478 = 0.80x | 1882 / 2321 = 0.81x | 1607 / 1854 = 0.87x | 45.8 / 42.1 = 1.09x | 43.3 vs 41.0 = 1.05x / does not fit |
+
+* Decode is level with llama.cpp on CUDA and 5-14 % ahead on Vulkan; the Vulkan lead of the Blackwell rounds (1.8-3.4x, against
+  llama.cpp's Vulkan backend there) does not carry over: on Ada llama.cpp's Vulkan backend decodes as fast as its CUDA one.
+* **Prefill on CUDA is the gap on Ada**: 0.58-0.78x of llama.cpp CUDA for the K-quant prompt GEMMs (on the RTX PRO 6000 the same models
+  are at 0.91-1.0x, §133). llama.cpp runs its MMQ int8 MMA kernels here; ours dequantize to f16. That is #182.
+* Gemma 4 31B at a 32K depth does not fit on 24 GB in Sharplight ("needs 22.92 GiB", the placement planner refuses) while llama.cpp
+  runs it (38.1 tok/s CUDA, 35.4 Vulkan); likewise 16 sequences at depth 256 (23.93 GiB) and the 27B at 48 / 64 sequences
+  (`batched-oom/`). Follow-up: #210.
+
+### 137.2 Batched decode (bench/same_stat_batched.sh, depth 256..319, mean step ms of A and B passes)
+
+| model | provider | 1 | 8 | 16 | 32 | 48 | 64 |
+|---|---|---|---|---|---|---|---|
+| Qwen3-8B | CUDA | 6.06 vs 6.23 = 1.03x | | 7.51 vs 10.87 = 1.45x | 8.79 vs 14.26 = 1.62x | 10.34 vs 17.04 = 1.65x | 12.77 vs 20.30 = 1.59x |
+| Qwen3-8B | Vulkan | 6.35 vs 6.65 = 1.05x | | 8.04 vs 15.90 = 1.98x | 9.69 vs 17.95 = 1.85x | 13.17 vs 19.63 = 1.49x | 16.13 vs 22.05 = 1.37x |
+| Qwen3.8 27B | CUDA | 19.04 vs 20.31 = 1.07x | | 27.85 vs 45.32 = 1.63x | 34.87 vs 63.98 = 1.84x | | |
+| Qwen3.8 27B | Vulkan (A only) | 18.98 vs 21.16 = 1.11x | | 29.15 vs 77.93 = 2.67x | 39.19 vs 100.16 = 2.56x | | |
+| Gemma 4 31B | CUDA | 22.55 vs 22.62 = 1.00x | **61.34 vs 32.84 = 0.54x** | | | | |
+| Gemma 4 31B | Vulkan | 21.88 vs 24.05 = 1.10x | 34.11 vs 41.95 = 1.23x | | | | |
+
+(Sharplight ms vs llama.cpp ms = llama-batched-bench t_tg / 64. Batched numbers were taken before 137.3's change; only the 8-row row is
+affected by it.)
+
+### 137.3 The CUDA int-dot matvec at 2-8 rows
+
+Gemma at 8 sequences on CUDA was the one row below llama.cpp, and the profile (`gemma8_profile.txt`, per-launch minima) shows the same
+int-dot matvec compiled through NVRTC taking 2.4x its SPIR-V time: dual gate / up [5376→21504]x2 463 µs on CUDA vs 189 µs on Vulkan, 45 % of
+the step. The layout the lowering picks at 2-8 rows (several weight rows per workgroup sharing the activation loads) is what Vulkan wants,
+but the CUDA C++ compile loses more than the shared loads save. Layouts forced on Qwen3-8B CUDA (`SHARPLIGHT_MMVQ_LAYOUT=rows,subgroups`,
+4 / 8 rows step ms): default 11.1 / 18.1, 1,4 7.8 / 13.5, 2,2 7.7 / 13.1, **1,2 7.2 / 10.7**; Vulkan default 8.1 / 12.4.
+
+Kept: CUDA C++ compiles use one weight row per workgroup at 2-8 rows; the subgroups (the K split) stay those of the shared layout, so every
+output row keeps its sums bit for bit (row-invariant verification compiles are unaffected; `SHARPLIGHT_MMVQ_CUDA_ROWS=0` restores the old
+layout). Decode step ms on CUDA, old → new (`mmvq_cuda_rows.txt`, mean ± sd of two runs each):
+
+| rows | Qwen3-8B | Qwen3.8 27B | Gemma 4 31B |
+|---|---|---|---|
+| 1 | 6.04 → 6.05 | 18.97 → 18.97 | 22.5 → 22.5 |
+| 2 | 6.71 → 6.20 | 21.73 → 20.12 | 25.97 → 23.4 |
+| 3 | 10.99 → 7.22 | 35.93 → 23.30 | 44.2 → 26.6 |
+| 4 | 11.12 → 7.30 | 36.50 → 23.85 | 44.8 → 27.2 |
+| 6 | 17.70 → 11.00 | 50.63 → 36.60 | 60.3 → 47.8 |
+| 8 | 18.07 → 11.32 | 51.75 → 37.63 | 61.3 → 49.1 |
+
+Gemma at 8 sequences: 61.3 → 49.1 ms = 0.67x of llama.cpp CUDA (32.8 ms). Batches of 2-8 rows are MTP verification and small serving
+batches, so this is also the CUDA speculative path on Ada.
+
+Measured, not kept (yet):
+
+* From 5 rows the hand-written K-quant decode GEMM beats the new matvec (`SHARPLIGHT_MMVQ_MAX_ROWS=4 SHARPLIGHT_NATIVE_KQ_MIN_ROWS=5`,
+  `kq_down_overrides.txt` / `gemma_cuda_2to8.txt`): 8 rows Qwen3-8B 11.3 → 9.3 ms, 27B 37.6 → 36.2, Gemma 49.3 → 40.3 (5 / 6 rows likewise;
+  4 rows unchanged). Wiring it into the defaults touches the fused gate / up and half-copy row ranges (`IntDotMaxRows` callers,
+  `NativeKQuantMinRows`) and needs the verification rows checked: #209. Even then CUDA at 8 rows (40 ms) stays behind Vulkan
+  (34 ms) on the same card: the NVRTC matvec is still the slower compile.
+* Gemma 4's unweighted v norm in the cache write (§83.9 lever 4): a prototype absorbed the RmsNorm into `rope_row` / `rope_qkv`, but the
+  lowering of the fused value rows was not finished; dropped from this round (60 launches of ~2.7 µs per step, ~0.7 % of a decode step).
+* Vulkan `gemm_kq` at 16-64 rows on the RTX 4090 (§83.9 lever 1, `kq_harness_4090_vulkan*.txt`): Q4_K [12288→4096] 46 / 53 / 63 / 77 µs at
+  16 / 32 / 48 / 64 rows; the CUDA native K-quant GEMM at 32 rows with a 4-way K split: 46 µs (`SHARPLIGHT_NATIVE_KQ_SPLIT`, default 55 µs),
+  Q6_K best at 8 (67 vs 110 µs). Not changed here: the batched table above is already 1.4-2.7x of llama.cpp.
+
+### 137.4 Accuracy
+
+`*RowInvariance*` (Sharplight.Vulkan.Tests, 135 tests on CUDA and on Vulkan) and `VerificationRowInvarianceTests` (Families, CUDA: the
+Qwen3-0.6B Q8_0 / Q4_K_M cases pass, the two 27B Q8_0 / FP8 cases skip, their files are not on fedora-ws) pass; the layout change keeps
+each output row's K split, so the plain sums are those of the old layout.
+
+### 137.5 Reproduce
+
+```bash
+export CUDA_VISIBLE_DEVICES=<i> SHARPLIGHT_VK_DEVICES=<i> GGML_VK_VISIBLE_DEVICES=<i> LLAMA_ROOT=~/.local/share/llama.cpp LLAMA_CUDA_BUILD=cuda12
+F=~/models/gguf/feed
+for P in cuda vulkan; do
+  bench/same_stat_batched.sh out/batched qwen3-8b $F/Qwen3-8B-Q4_K_M.gguf $P 1,16,32,48,64 A sl-first
+  LENS="512 2048 8192 32768" DEPTHS="32768" SEQS="" bench/s74_feed.sh out/feed qwen3-8b $F/Qwen3-8B-Q4_K_M.gguf $P
+done
+bench/same_stat_batched.sh out/batched gemma4-31b-x8 $F/gemma-4-31B-it-Q4_K_M.gguf cuda 1,8 A sl-first llama-per-size
+# 2-8-row steps, A/B of the layout (SHARPLIGHT_MMVQ_CUDA_ROWS=0 = old)
+BB=bench/BatchBench/bin/Release/net11.0/BatchBench
+$BB $F/Qwen3-8B-Q4_K_M.gguf --provider cuda --slots 8 --ctx 512 --depth 256 --sizes 1,2,3,4,6,8 --modes greedy --refill --warmup 64 --reps 64
+```
+
 ## 138. MoE experts on disk, round 7: frequency-aware eviction (Qwen3.6-35B-A3B UD-Q4_K_M with ~9 % of its experts cached: hit rate 35-48 → 55 %, 9-27 % fewer bytes read; RTX PRO 4500, CUDA) (2026-11-28)
 
 Issue #5. Branch `issue-5` (`main` at `54fbbd0f` merged). GPU 0 of a 2-GPU container host (RTX PRO 4500 Blackwell 32 GB, AMD EPYC 7663, a container whose
@@ -20248,17 +20350,104 @@ MODEL=~/models/hfsnap/gpt-oss-20b bench/s142_moe_gemm.sh prefill|profile|kernel
 SHARPLIGHT_VK_PIPELINE_STATS=1 ...   # registers and local memory (spill) of the gemm_cm2 tiles
 ```
 
-## 143. MoE experts on disk, round 8: next-layer expert prediction (Qwen3.6-35B-A3B UD-Q4_K_M, CUDA split decode with 26 % of the experts cached 26.6 → 34.8 tok/s, waits on reads -48 %, +5 % bytes read; outputs unchanged; RTX PRO 4500) (2026-11-28)
+## 143. Qwen3-8B-FP8 prefill against vLLM re-measured on the RTX PRO 6000 after the tail split: pp512 / 2048 / 8192 / 32768 1.09 / 1.07 / 1.01 / 1.05-1.09x; the tail split is neutral on 188 SMs, one 8,192-row pass gains 2 % (default stays 2,048) (2026-11-28)
+
+Issue #199 (follow-up of §141.5). The RTX PRO 6000 Blackwell Max-Q of §116 (188 SMs, 300 W cap, driver 610.57.04, sm_120), CUDA provider
+at `main` `05adf79f` (#59's tail split and #66 included); vLLM 0.33.0 (torch 2.14 cu130, FLASH_ATTN) in `~/.venvs/vllm` with
+`VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0`; checkpoint `Qwen/Qwen3-8B-FP8`. No other process on the GPU during the runs
+(`nvidia-smi pmon`); the host ran other projects' builds and tests, and the card hit its software power cap, so the FP8 GEMMs drift by
+2-4 % between runs (the same kernels in `prof_fp8_8192_b8192_tail{0,1}.txt`). Raw output in
+[`bench/results/s143/`](../bench/results/s143).
+
+**Pitfall.** `bench/s42_gap.sh` runs the CLI's default provider, the first GPU provider, which is Vulkan: without
+`SL_ARGS="--provider cuda"` the "Sharplight" rows are Vulkan's (pp512 / 2048 / 8192 14,538 / 19,235 / 16,029 tok/s, 0.67 / 0.80 / 0.78x
+of vLLM; `vulkan_default/`). The script's header now says so.
+
+### 143.1 Against vLLM
+
+`bench/s42_gap.sh` (one process per length, median of 5 prefills after a warm-up):
+
+| Qwen3-8B-FP8, tok/s | pp512 | pp2048 | pp8192 | pp32768 | decode, short | decode at 8,192 |
+|---|---:|---:|---:|---:|---:|---:|
+| Sharplight (CUDA) | 23,765 | 25,736 | 20,858 | 12,679 / 12,183 | 151.4 (d512) | 135.0 |
+| vLLM 0.33 | 21,856 | 24,151 | 20,580 | 11,642 | 137.8 (d16) | 124.3 |
+| ratio | **1.09x** | **1.07x** | **1.01x** | **1.05-1.09x** | 1.10x | 1.09x |
+| §116.1 (2026-11-26) | 1.01x | 0.97x | 0.91x | | 0.96x | 0.92x |
+
+The prefill GPU time at pp8192 is the same as in §116.1 (`prof_fp8_8192_tail1.txt` 388.3 ms against 392.5 ms, attention 94.5 against
+94.5 ms); what moved is the host side: the median wall time went from 445 ms (53 ms above the GPU time) to 393 ms (level with it), with
+the same 2,048-row passes. vLLM is unchanged (20,218 → 20,580 at pp8192). pp32768: two runs of each (12,679 / 12,183 tok/s,
+2,584 / 2,690 ms), vLLM one run of 5.
+
+### 143.2 Tail split on 188 SMs
+
+Whole model (`SHARPLIGHT_CUDA_PROFILE=1 ... --bench 8192 --ctx 8448`, `prof_fp8_8192_tail{0,1}.txt`), `attn_prefill_native` per pass
+kind, ms over 36 layers:
+
+| | passes 1-3 (0 / 2K / 4K keys before) | pass 4 (6K keys) | total | prefill median (wall) |
+|---|---:|---:|---:|---:|
+| `SHARPLIGHT_ATTN_TAIL=0` | 53.7 | 39.8 | 93.6 | 391.6 ms |
+| tail split (default) | 55.1 | 39.3 | 94.4 | 392.8 ms |
+
+pp32768 (16 passes up to 30K keys): 2,651 / 2,663 ms without, 2,584 / 2,690 ms with the split — within the run spread. The model of
+`bench/s141_tail_sim.py --slots 188` (`tail_sim_188.txt`) expected 1.105 → 1.049 of the ideal from 6K keys (-5 %); the kernel does not
+get it. Kernel only (bench/s58_attn harness, 32 / 8 heads, 2,048 rows, `FN_SLOTS=188`; d 256 with `FN_BC=32 FN_STAGES=2`, the
+lowering's choice; `kernel_tail.txt`), ms plain → tail split:
+
+| keys before | d 128 | d 256 |
+|---|---|---|
+| 0 | 0.166 → 0.168 | 0.338 → 0.338 |
+| 2,048 | 0.424 → 0.455 (+7 %) | 0.860 → 0.879 (+2 %) |
+| 6,144 | 0.958 → 0.958 | 1.913 → 1.878 (-2 %) |
+| 14,336 | 2.005 → 2.009 | 4.061 → 3.969 (-2 %) |
+
+The plain kernel already runs at 243-257 TFLOPS here from 2K keys (§141.3 on 82 SMs: 1.636 ms at 6K = 147 TFLOPS), against the
+model's 1.105 of the ideal: the grid runs the longest query tiles first, so the third wave holds the shortest ones and its idle SMs cost
+less than the fluid model assumes, while a split pays its partial stores, the merge and 256 extra blocks in a pass of 0.4-2 ms. At 2K keys
+(pieces of 2 on six tiles) the split is a measured loss. The split stays on: on this card it is neutral at the model's depths (-2 % at
+d 256 from 6K keys, +7 % on the 0.4 ms pass at 2K keys), and on the 82-SM card it gives -4 to -8 % per pass. A per-device gate (the
+plan's predicted gain against a merge cost, or a minimum of waves) is follow-up #205.
+
+### 143.3 One 8,192-row pass (`--batch 8192`)
+
+| pp8192 | GPU time (profile) | attention | gate / up GEMM | down | q / k / v | o | prefill median (wall) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 x 2,048 rows (default) | 388.3-389.7 ms | 93.6-94.4 | 146.3-147.4 | 66.0-66.6 | 36.1-36.4 | 22.0-22.1 | 391.6-392.8 ms |
+| 1 x 8,192 rows | 367.2-378.2 ms | 82.1-84.6 | 134.4-139.3 | 64.0-66.5 | 32.5-33.8 | 20.8-21.8 | 385.2-386.2 ms |
+
+(Ranges: the tail-on and tail-off runs; at 8,192 rows the grid has 2,048 blocks, 10.9 waves, so the tail variant is not taken and the two
+runs differ only by the power drift.) One pass takes 11-13 % off the attention (fuller waves, as §141.1 predicted for this card) and
+3-9 % off the GEMMs at M = 8,192, but the wall median improves by 1.7 % only (the profile's GPU time is a sum of kernel times; the
+2,048-row passes overlap their host work with the GPU). pp32768 with `--batch 8192`: 2,618.5 ms (12,514 tok/s), inside the spread of
+the default. `LlmModel.AutomaticMaxBatchTokens` stays 2,048: the 2 % appear only on prompts of more than 2,048 tokens, while serving
+steps of 8,192 rows would hold every decoding stream for ~380 ms instead of ~95 ms (inter-token latency of the other streams), and the
+activation bound grows 4x for every model.
+
+### 143.4 Reproduce
+
+```bash
+O=bench/results/s143; M=~/models/hfsnap/Qwen3-8B-FP8
+SL_ARGS="--provider cuda" bench/s42_gap.sh $O qwen3-8b-fp8 sharplight $M          # SHARPLIGHT_ATTN_TAIL=0 for the plain kernel
+SL_ARGS="--provider cuda --batch 8192" LENS=8192 bench/s42_gap.sh $O qwen3-8b-fp8_b8192 sharplight $M
+VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0 VLLM_VENV=~/.venvs/vllm bench/s42_gap.sh $O qwen3-8b-fp8 vllm $M
+SHARPLIGHT_CUDA_PROFILE=1 samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M --provider cuda --bench 8192 --ctx 8448 [--batch 8192]
+python3 bench/s141_tail_sim.py --slots 188
+cd bench/s58_attn   # CUDA 13.2's nvcc needs gcc <= 15 on Fedora 44: -ccbin g++-15
+~/.local/cuda-13.2/bin/nvcc -ccbin g++-15 -O3 -arch=sm_120 -std=c++17 -DHQ=32 -DHKV=8 -DD=128 -DDV=128 -DTQ=2048 -DNPAST=6144 -DWINDOW=0 \
+  -DHAS_SINKS=0 -DFN_WARPS=8 -DFN_MR=1 -DFN_STAGES=3 -DFN_BC=64 -DFN_TAIL=1 -DFN_SLOTS=188 \
+  -DKFILE='"../../src/Sharplight.Shaders/Kernels/attn_prefill_native.cu"' bench_attn.cu -o b && NOREF=1 ./b
+
+## 145. MoE experts on disk, round 8: next-layer expert prediction (Qwen3.6-35B-A3B UD-Q4_K_M, CUDA split decode with 26 % of the experts cached 26.6 → 34.8 tok/s, waits on reads -48 %, +5 % bytes read; outputs unchanged; RTX PRO 4500) (2026-11-28)
 
 Issue #181. Branch `issue-181` (`main` at `05adf79f` merged). Same host and model file as §138: GPU 0 of the 2-GPU container (RTX PRO 4500
 Blackwell 32 GB, AMD EPYC 7663), the 8-thread `pread` reader (the container refuses io_uring), the model on the overlay NVMe (~4 GB/s), other
 agents' jobs on the CPU (load average 17-33 of 112), so tok/s carry ±15-30 % noise; misses, reads and bytes are deterministic on `--cpu`. Raw
-output, the traced predictions and the replay in [`bench/results/s143/`](../bench/results/s143).
+output, the traced predictions and the replay in [`bench/results/s145/`](../bench/results/s145).
 
 Round 7 left a pass reading its missing experts when its router has run, with nothing else to overlap them with: the CPU waits for the
 reads, then computes. Round 8 predicts them one layer early.
 
-### 143.1 The prediction
+### 145.1 The prediction
 
 Between two routed layers whose experts are on disk, the compiled graph applies the next layer's router to the current layer's hidden state
 (`ExpertPrediction`, a rewrite after placement): the nodes from the next layer's MoE norm to its top-k are copied, fed with the input of the
@@ -20274,7 +20463,7 @@ than a chunk of the cache) predict nothing. Each row's top-k comes sorted by sco
 `SHARPLIGHT_EXPERT_PREDICT_RANKS` to change). `SHARPLIGHT_EXPERT_PREDICT=0` switches the prediction off, `=trace` only writes it to the
 access trace (lines `P`, all ranks).
 
-### 143.2 The replay
+### 145.2 The replay
 
 The essay of §138 (34-token prompt, 512 tokens), traced on `--cpu` with `SHARPLIGHT_EXPERT_PREDICT=trace`. 81.2 % of the predicted experts
 (all 8 ranks) are the ones the layer then selects. `bench/expert_cache_sim.py --predict 3,5,8` replays the frequency policy with the best R
@@ -20282,19 +20471,21 @@ predictions read ahead, unprotected (counted at the read, evictable at once, the
 predicted access, counted on use, as kept). Misses are the reads a pass waits for, reads all reads (misses + predicted), both in % of the
 expert accesses; "used" is the share of predicted reads the predicted pass used:
 
-| cached | frequency (round 7): misses = reads | best 3: misses / reads / used | best 5 | best 8 | best 8 unprotected | Belady (no prediction) |
+| cached | frequency (round 7): misses = reads | best 3 | best 5 | best 8 | best 8 unprotected | Belady (no prediction) |
 |---:|---:|---:|---:|---:|---:|---:|
-| 5 % | 54.9 % | see sim.txt | | 15.5 / 69.6 / 73 % | 21.2 / 76.0 / 66 % | 33.9 % |
+| 5 % | 54.9 % | 39.5 / 55.9 / 94 % | 28.6 / 58.4 / 89 % | 15.5 / 69.6 / 73 % | 21.2 / 76.0 / 66 % | 33.9 % |
 | 8 % | 42.8 % | 31.4 / 43.7 / 93 % | **23.2 / 45.9 / 87 %** | 13.0 / 55.6 / 71 % | 17.5 / 59.8 / 65 % | 24.9 % |
-| 15 % | 27.5 % | | | 9.3 / 37.1 / 66 % | 10.8 / 37.4 / 68 % | 14.3 % |
+| 15 % | 27.5 % | 20.8 / 28.2 / 91 % | 15.9 / 29.9 / 84 % | 9.3 / 37.1 / 66 % | 10.8 / 37.4 / 68 % | 14.3 % |
 | 26 % | 14.6 % | 11.6 / 15.1 / 89 % | 9.1 / 16.2 / 80 % | 5.4 / 21.1 / 60 % | 5.7 / 20.6 / 71 % | 6.8 % |
+
+(Each cell: misses / reads / used. `sim.txt` also has best 3 and 5 unprotected.)
 
 With the best 5 predicted experts read ahead, the waits fall below those of Belady's optimum without prediction (23.2 against 24.9 % at 8 %
 cached) for 7 % more bytes read; all 8 halve the waits again but read 30 % more. Without protection, newly read predictions (frequency 1)
 evicted each other before their layer ran: in the first engine version (all 8 ranks, unprotected; logs not kept) only 67-75 % of the
 predicted reads were used, against 81 % right.
 
-### 143.3 Real runs
+### 145.3 Real runs
 
 `--cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache <size> --ctx 4096 --chat`, the essay and the red-black-tree prompt of §138;
 `1.3G` lays out a 1.5 GiB cache (9.4 % of the experts), `4G` 4.2 GiB (26 %). Misses are the reads passes waited for, read all bytes read,
@@ -20330,8 +20521,12 @@ non-hits and barely move; misses and waits are the measure here.
 
 **Output.** The CPU-only runs give the same text with the prediction off, best 5 and all 8, at both cache sizes, and it equals the run with
 resident experts (`SHARPLIGHT_SPLIT_EXPERTS=0 --cpu`, `cpu_code_resident.log`). CUDA split text is not reproducible run to run (§138.2).
+These runs prefill their 32-34-token prompts in one pass. Prompts prefilled in several chunked passes at large caches can still differ from
+resident experts, with the prediction off as well: round 7's `PrefetchLocked` can evict a slot it took a moment earlier, before that
+slot's read is submitted, so two reads land in one slot. The prediction's own reads are not affected, because their slots are held while
+being taken. Found and fixed in #204.
 
-### 143.4 Tests
+### 145.4 Tests
 
 | suite | result |
 |---|---|
@@ -20340,21 +20535,21 @@ resident experts (`SHARPLIGHT_SPLIT_EXPERTS=0 --cpu`, `cpu_code_resident.log`). 
 | Sharplight.Cuda.Tests `DiskExpertRelayoutTests` | 1 / 0 failed |
 | Sharplight.Vulkan.Tests `StreamedExpertsTests` on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`) | 10 / 0 failed |
 
-### 143.5 Next
+### 145.5 Next
 
 Predictions for prefill (chunks in predicted order), confidence-based admission (the router's score instead of a fixed rank count),
 predicting two layers ahead where the drive is slow, and the rest of the round-7 list (spare VRAM as a second tier, GPU prefill from the
 slots, Vulkan slot imports, GPUDirect Storage / DirectStorage readers, AVX-512 / NEON fused dots, Qwen3.8-Flash-Next and DeepSeek-V3.1
 re-measured on a read-bound host): #204.
 
-### 143.6 Reproduce
+### 145.6 Reproduce
 
 ```bash
 CLI=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
 M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf     # unsloth/Qwen3.6-35B-A3B-GGUF
 SHARPLIGHT_EXPERT_PREDICT=trace SHARPLIGHT_EXPERT_TRACE=/tmp/trace.tsv $CLI $M --cpu --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 1.3G \
   --ctx 4096 --chat -p "Write a detailed essay about the history of the Roman Empire, its rise, its emperors, and its fall." -n 512
-python3 bench/expert_cache_sim.py /tmp/trace.tsv --predict 3,5,8 --fractions 0.05,0.08,0.15,0.26   # or the .trace.tsv.gz in s143, gunzipped
+python3 bench/expert_cache_sim.py /tmp/trace.tsv --predict 3,5,8 --fractions 0.05,0.08,0.15,0.26   # or the .trace.tsv.gz in s145, gunzipped
 SHARPLIGHT_EXPERT_PREDICT=0 $CLI $M --provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 4G --ctx 4096 --chat -p "..." -n 256
 SHARPLIGHT_EXPERT_PREDICT_RANKS=8 $CLI $M --provider cuda ...                                        # all 8 predicted experts
 ```

@@ -1,0 +1,9 @@
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | Vulkan     |  99 |   1 |           pp512 |      2424.41 ± 46.63 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | Vulkan     |  99 |   1 |          pp2048 |       2478.11 ± 0.69 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | Vulkan     |  99 |   1 |          pp8192 |       2321.14 ± 1.26 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | Vulkan     |  99 |   1 |         pp32768 |       1854.14 ± 4.64 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | Vulkan     |  99 |   1 |           tg128 |         42.05 ± 1.98 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | Vulkan     |  99 |   1 |    tg64 @ d8192 |         41.00 ± 0.03 |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | Vulkan     |  99 |   1 |   tg64 @ d32768 |         35.44 ± 1.35 |
+ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory
+llama_batched_bench: error: failed to create the llama_context
