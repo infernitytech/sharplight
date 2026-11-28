@@ -18790,6 +18790,9 @@ compile's in the last bit. So on RADV, speculative output on K-quant weights can
 tie. The plain-compile comparison in the test therefore runs on NVIDIA only. A vendor-specific form, or the explicit form in
 plain compiles too, would close that gap; both are left open.
 
+Update (#102, #79): plain SPIR-V compiles now take the explicit `MQ_FMA_CHAIN` form too, so plain and row-invariant
+single-row kernels are the same `precise` code on every driver, and the plain-compile comparison runs on every vendor.
+
 CUDA (same lowering, Slang → CUDA C++ → NVRTC) needed no change: on main, all K-quant cases already pass there, including
 the comparison with the plain compile. With the explicit form, its rows still agreed with each other but no longer with
 NVRTC's plain compile. So `MQ_FMA_CHAIN` applies to SPIR-V targets only.
@@ -20741,6 +20744,69 @@ bench/s146_trace.sh bench/results/s146/trace ~/models/gguf/gemma-4-31B/gemma-4-3
 # A/B: SHARPLIGHT_ATTN_FE_WIDE_KEYS=16|32, SHARPLIGHT_ATTN_FE_Q8=0|1; per-layer profile:
 SHARPLIGHT_VK_PROFILE=2 SHARPLIGHT_BENCH_PREFILL_REPEATS=0 sharplight <gguf> --provider vulkan --bench 16384 --ctx 16640
 ```
+
+## 148. CUDA K-quant decode steps of 5-8 rows on the skinny GEMM instead of the int-dot matvec (RTX PRO 4500: Gemma 4 31B Q4_K_M at 8 rows 69.2 → 41.3 ms, Qwen3-8B 17.0 → 10.2 ms; 1-4 rows unchanged) (2026-11-28)
+
+Issue #209, 68a2a82ba96a, one RTX PRO 4500 Blackwell (32 GB, sm_120), CUDA provider (NVRTC). It follows up §137.3, where
+`SHARPLIGHT_MMVQ_MAX_ROWS=4 SHARPLIGHT_NATIVE_KQ_MIN_ROWS=5` sped up 5-8-row Q4_K_M decode steps on the RTX 4090. Raw output is in
+`bench/results/s148/` (`sweep.sh`; BatchBench `--provider cuda --slots 8 --ctx 512 --sizes … --refill --warmup 64 --reps 64`).
+The host was shared with other agents' CPU jobs (load 25-30), so a few passes have outlier steps (sd 5-13 ms). The table uses the
+greedy column's median.
+
+### 148.1 What served the rows
+
+Per-launch profiles at 8 rows (BatchBench `--profile 8`) show that the override's gain does not come from the hand-written K-quant
+GEMM. With `SHARPLIGHT_MMVQ_MAX_ROWS=4`, 5-8 rows go to the **skinny GEMM** (`gemm_sk` on the shared f16 copy of x): for K-quants
+`IntDotSkinnyMinRows` starts it right above the int-dot range wherever it covers 8 rows (`SkinnyMaxRowsFor`, from 1024 outputs).
+`gemm_kq_native` keeps serving 9-64 rows only, because its emission sits behind the `rows > MatvecMaxRows` split-K condition.
+`SHARPLIGHT_NATIVE_KQ_MIN_ROWS=5` changes nothing: 40.86 vs 40.84 ms greedy, the same launches. If you also force
+`SHARPLIGHT_SKINNY_MAX_ROWS=4`, the rows fall to the f32 matvec (94 ms). Gemma at 8 rows, per-launch minima, int-dot matvec → skinny GEMM:
+dual gate / up [5376→21504]x2 422 → 253 µs, [21504→5376] q6_k 251 → 171 µs, q4_k 231 → 133 µs, [5376→8192] 92 → 46 µs, lm head
+[5376→262144] 2901 → 1555 µs.
+
+### 148.2 Kept: CUDA K-quants keep the int-dot matvec up to 4 rows
+
+`IntDotMaxRows` returns 4 for Q4_K / Q5_K / Q6_K on CUDA C++ compiles where the skinny GEMM serves 8 rows at the matmul's width
+(`KQuantSkinnyFromFiveRows`: the skinny GEMM on, f16 tensor-core path usable, `SkinnyRowsFor(n) >= 8`). Otherwise it keeps 8. It
+never returns less than the row-invariant rows: verification rows stay on the int-dot matvec's single-row layout, so MTP output
+still equals plain decoding. `NativeKQuantMinRows` is unchanged (9). Vulkan keeps 8: its SPIR-V matvec is the faster compile
+(Gemma at 8 rows 34 ms on the RTX 4090, §137.3). `SHARPLIGHT_CUDA_KQ_SKINNY=0` restores the old range.
+
+Decode step ms (greedy median), `SHARPLIGHT_CUDA_KQ_SKINNY=0` → default:
+
+| rows | Gemma 4 31B Q4_K_M | Qwen3-8B Q4_K_M |
+|---|---|---|
+| 1 | 25.62 → 25.66 | 6.90 → 6.88 |
+| 2 | 27.80 → 27.64 | 7.32 → 7.30 |
+| 4 | 40.65 → 40.40 | 10.06 → 10.02 |
+| 5 | 66.67 → 39.03 | 16.34 → 9.78 |
+| 6 | 67.55 → 39.76 | 16.56 → 9.94 |
+| 8 | 69.15 → 41.32 | 16.99 → 10.24 |
+
+On the RTX 4090 the same override measured Qwen3-8B / Qwen3.8 27B / Gemma 4 31B at 8 rows 11.3 → 9.3, 37.6 → 36.2 and 49.3 → 40.3 ms
+(§137.3, `bench/results/s137/kq_down_overrides.txt`).
+
+Lower caps (`gemma_overrides.txt`, Gemma): with `SHARPLIGHT_MMVQ_MAX_ROWS=2` the skinny GEMM also takes 3-4 rows, 39.7 / 40.7 →
+37.7 / 38.4 ms (-5 %) on this card. At 2 rows it loses clearly (27.7 → 36.9 ms with `=1`). On the RTX 4090 the skinny GEMM at 4 rows is
+much slower than #4's one-row-per-workgroup matvec (Gemma 38.7 vs 27.2 ms, `bench/results/s137/gemma_cuda_2to8.txt` and §137.3), so
+the cap stays at 4 for every card.
+
+Tests (CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`):
+* Sharplight.Vulkan.Tests `*RowInvariance*`: 141 / 141 pass. That includes the new `KQuantMatMulEightRows` (q4_k / q6_k, 8
+  row-invariant rows, 2-8-row steps against single rows), which fails with `SHARPLIGHT_MMVQ_MAX_ROWS=4` forced (5-row steps on the f32 matvec).
+* Sharplight.Vulkan.Tests `*MatMul*` / `*Skinny*` / `*IntDot*` / `*KQuant*`: 619 pass, 11 skipped.
+* Families `VerificationRowInvarianceTests` and `SpeculativeRowInvarianceTests` now honour `SHARPLIGHT_TEST_PROVIDER=cuda`. Before,
+  they skipped without Vulkan. Qwen3-0.6B Q8_0 / Q4_K_M pass; the tiny-random models are not on this machine.
+
+### 148.3 Why the NVRTC int-dot matvec is slower at 3-8 rows (not changed)
+
+Gemma's dual gate / up int-dot matvec reads 130 MB per step. At 2 rows it takes 174 µs (747 GB/s, near the card's 896 GB/s); at 4
+rows 248 µs (524 GB/s); at 8 rows 422 µs (308 GB/s). The traffic is the same, so the larger buckets stop being bandwidth bound.
+`SHARPLIGHT_CUDA_TRACE=1` (`mmvq_cuda_registers.txt`) shows the CUDA C++ dual kernels as one-warp blocks with 89, 119, 147 and 161
+registers. The largest ones fit 12 blocks = 12 warps per SM (25 % occupancy), which keeps few weight loads in flight. The single
+kernels at the large buckets take 106 registers (16 blocks of one warp). On SPIR-V the NVIDIA Vulkan compiler keeps the same
+kernels at 189 µs at 8 rows on the RTX 4090. Follow-up: #217 (cap registers with `__launch_bounds__` / min blocks per SM, or split the
+activation columns across warps for the dual form).
 
 ## 149. Vulkan flash attention on workgroup-scope cooperative matrices (`fc2`, VK_NV_cooperative_matrix2) at head size 512: 3.3x (f16) / 4.0x (q8_0) slower than `fe`, kept as an opt-in (2026-11-28)
 
