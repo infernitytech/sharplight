@@ -67,6 +67,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `tools/zaya1-gguf-to-zaya-fork.py <llama.cpp checkout> <zaya1.gguf> <out.gguf>`. Raon-1 mini tiny models come from
   `tools/mk_tiny_raon1.py` (#84; copies KRAFTON's remote code from `~/models/hf/Raon-1-mini`); llama.cpp b12798 refuses KRAFTON's official
   Raon-1-mini GGUFs (reasoning-effort steering tensors `ffn_effort_steer` it doesn't know), so compare on a copy without those tensors.
+  Per-request reasoning effort (#124): graphs with `InputRole.SteeringScale` (per-row f32 factor) need it bound by every caller
+  (`InferenceSession.SteeringScale`, `SequenceInput.SteeringScale`, default = `ReasoningEffortSteering.DefaultScale`); the engine folds a
+  non-default factor into the request's `CacheSalt`. Effort references: `tools/raon1_effort_reference.py` (`Raon1EffortTests`).
   Raon-1 nano (#123): `TINY_VARIANT=nano tools/mk_tiny_raon1.py` (copies the remote code from `~/models/hf/Raon-1-nano`, writes a random MTP
   block to `mtp/`); its GGUF arch `raon1nano` only exists in KRAFTON's fork (github krafton-ai/llama.cpp, branch `raon-1-nano`; fedora-ws has a CPU
   build in `~/scratch/llama.cpp-raon`, convert with `PYTHONPATH=gguf-py python convert_hf_to_gguf.py --no-lazy`, lazy mode fails on torch 2.15).
@@ -150,6 +153,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   writes the published layouts from transformers' native `kimi_k25` (whose `save_pretrained` does not reverse the weight conversion correctly).
   Llama 4 (`llama4`, #130): the engine follows transformers, not llama.cpp HEAD (its pixel shuffle transposes each view's tokens, tanh GELU,
   no tile separators, llava-uhd tiling); HEAD's converter writes the blocks' `post_attention_layernorm` as `attn_post_norm` (read as ln2).
+  Scout end to end (#166, `Llama4ScoutTests`): the full 65 GB Q4_K_M runs mapped on the CPU (text decoder token-identical to llama.cpp,
+  image descriptions pinned); the image path is checked on a 4-block / 2-expert cut (`truncate-gguf-remote.py ... 4 --experts 2`) against
+  `llama4_scout_reference.py` (transformers f32 on the cut's dequantized weights). Cut, PNGs and references: artifact
+  `models/llama4-scout-cut-issue-166.tar.gz` (its files belong in `~/models/gguf/Llama-4-Scout-17B-16E-Instruct/`).
   Llama4ImageProcessor needs torchvision (`~/venvs/llama4` on fedora-blackwell: torch 2.11 CPU + torchvision 0.26 + transformers 5.24) and
   computes the resized side in a float32 tensor when the canvas is smaller than the image (one pixel less at times; `Llama4Canvas` mirrors it).
   Real towers whose text model is too big are tested tower-only (`Llama4VisionTests`: `GgufImporter.Open(mmproj)` → `VisionTowerGraph.Build`
@@ -172,6 +179,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - CPU quantized matmuls: `DeviceFeatures.IntDot` (8-bit activations) applies only below `MatMulOp.IntDotGemmMinRows` (32)
   rows; prompt-sized matmuls take the f32 GEMM (dequantized weight panels) either way (#75). `SHARPLIGHT_CPU_PROFILE=1`
   prints separate decode (T=1) and prefill (T>1) op tables; `=min` prints per-op minima (in an LLM `--bench` these are decode-step times).
+  `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=<regex>` keeps f32 activations for matmuls whose weight name matches, for bisecting int-dot drift.
+  Int-dot logits drift about 0.09 RMS from f32 on Raon-1-mini, which is less than llama.cpp CPU's own q8_K drift (0.115; #125). A CPU-only flip at a
+  margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
+  (teacher forcing) and `SHARPLIGHT_TRACE_LOGITS=<file>` (raw f32 logits of every step); `tools/parity/step_logits.py` compares them with
+  `llamacpp_greedy.c`'s logits JSON.
 - GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
   GPU(s) assigned to your session on multi-GPU machines.
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
@@ -195,6 +207,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   rows are batched, which speculative verification and prefix-cache snapshots rely on.
   FLA's split form of the chunked delta rule (stored per-chunk states, chunk-parallel outputs) was measured slower than the
   fused sequential pass on both providers (#115, benchmarks §134; patch in `bench/results/s134/`) — don't redo it without a new idea.
+  `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
+  prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants) and CUDA's SSD state pass takes 64 columns (#162, §136; Vulkan not re-measured).
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).

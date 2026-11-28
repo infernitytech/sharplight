@@ -107,4 +107,10 @@ public enum InputRole
     /// attends; with the symbol bound to 1 no row looks ahead (the single entry is ignored, a pass of plain causal rows).
     /// </summary>
     AttentionLookahead,
+    /// <summary>
+    /// Per-row factor [T, 1] f32 of the reasoning-effort steering vectors some layers add to their feed-forward output (Raon-1's
+    /// <c>mlp.steering</c>): every row of a sequence carries the factor of the sequence's reasoning effort (<see cref="Llm.ReasoningEffortSteering"/>),
+    /// so sequences with different efforts share a step.
+    /// </summary>
+    SteeringScale,
 }

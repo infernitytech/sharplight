@@ -6,12 +6,23 @@ internal sealed partial class LatentDecoderGraphBuilder
 {
     /// <summary>
     /// The feed-forward block of the layer below <paramref name="p"/>: routed experts when the layer has a router, the dense MLP otherwise; plus the
-    /// layer's reasoning-effort steering vector <c>mlp.steering</c> [H] times <c>mlp.steering_scale</c> when it has one (Raon-1).
+    /// layer's reasoning-effort steering vector <c>mlp.steering</c> [H] when it has one (Raon-1), times each row's factor of the
+    /// <see cref="InputRole.SteeringScale"/> input in the token graphs, else times <c>mlp.steering_scale</c> (the default effort's factor).
     /// </summary>
     private Value FeedForward(GraphBuilder b, Value h, string p)
     {
         var ffn = MoeBlock.IsPresent(b, p + "mlp.") ? Experts(b, h, p) : Mlp(b, h, p, "mlp.", $"{p}ffn_out");
-        if (_steeringScale != 0f && b.TryWeight(p + "mlp.steering") is { } steering)
+        if (b.TryWeight(p + "mlp.steering") is not { } steering)
+        {
+            return ffn;
+        }
+
+        if (_steeringRows is not null)
+        {
+            // fp32(ffn) + alpha · c per row, as the remote code and vLLM add it.
+            ffn = b.Add(ffn, b.Mul(_steeringRows, steering), $"{p}ffn_steered");
+        }
+        else if (_steeringScale != 0f)
         {
             ffn = b.Add(ffn, b.Scale(steering, _steeringScale), $"{p}ffn_steered");
         }

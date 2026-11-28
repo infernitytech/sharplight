@@ -70,6 +70,12 @@ public sealed class Generator(InferenceSession session, ITokenizer tokenizer, Vi
     private IEnumerable<GeneratedToken> Generate(int[] promptTokens, Func<float[]> prefillStep, Func<SamplingRow, int> sampledPrefillStep,
         GenerationOptions options, int? promptRows = null)
     {
+        if (session.ReasoningEfforts is { } efforts)
+        {
+            session.SteeringScale = efforts.TryGetScale(options.ReasoningEffort, out float scale) ? scale
+                : throw new ArgumentException($"Unknown reasoning effort '{options.ReasoningEffort}'; the model knows {string.Join(", ", efforts.Names)}.", nameof(options));
+        }
+
         var sampler = new Sampler(options.Sampling);
         foreach (var t in promptTokens)
         {

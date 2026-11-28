@@ -116,7 +116,7 @@ public sealed class ModelService
             }
         }
         Dictionary<string, object?>? ctx = null;
-        if (r.EnableThinking is bool et)
+        if ((r.EnableThinking ?? (r.ReasoningEffort == ReasoningEffortSteering.None ? false : null)) is bool et)
         {
             (ctx ??= [])["enable_thinking"] = et;
         }
@@ -240,6 +240,7 @@ public sealed class ModelService
             PromptTokens = prompt.Tokens, Sampling = r.Sampling, MaxTokens = r.MaxTokens, MinTokens = r.MinTokens, StopAtEog = !r.IgnoreEos,
             StopStrings = r.StopStrings, StopTokenIds = r.StopTokenIds, Priority = r.Priority, Tenant = r.Tenant, CachePartition = r.CachePartition, CacheSalt = r.CacheSalt, Timeout = r.Timeout,
             Logprobs = r.Logprobs, TopLogprobs = r.TopLogprobs, Constraint = BuildConstraint(r, prompt), Diffusion = r.Diffusion,
+            ReasoningEffort = ReasoningEffort(r),
         };
         template = WithImages(template, prompt);
         var parserOptions = new ChatOutputParserOptions
@@ -250,6 +251,18 @@ public sealed class ModelService
             Harmony = _harmony,
         };
         return Start(template, r.N, () => new ChatOutputParser(parserOptions), ct);
+    }
+
+    /// <summary>
+    /// The reasoning effort a chat request steers by: its own, else <c>none</c> when its prompt turns thinking off (as the remote code and vLLM
+    /// steer such a request), else null (the model's default).
+    /// </summary>
+    private static string? ReasoningEffort(ChatRequest r)
+    {
+        // The template context's enable_thinking wins over EnableThinking (BuildPrompt applies it last).
+        bool? thinking = r.TemplateContext?.TryGetValue("enable_thinking", out var et) == true && et is bool context ? context : r.EnableThinking;
+        bool thinkingOff = thinking == false;
+        return r.ReasoningEffort ?? (thinkingOff ? ReasoningEffortSteering.None : null);
     }
 
     /// <summary>Submits a raw text completion request.</summary>

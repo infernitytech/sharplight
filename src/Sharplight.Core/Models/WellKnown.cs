@@ -145,6 +145,15 @@ public static class WellKnown
     /// </summary>
     public const string DraftTokenMap = "draft_token_map";
     /// <summary>
+    /// The reasoning efforts a model steers its layers by (string[], with <c>none</c> = thinking off; absent: no steering), see
+    /// <see cref="Llm.ReasoningEffortSteering"/>. The graphs take the per-row factor as <see cref="InputRole.SteeringScale"/>.
+    /// </summary>
+    public const string ReasoningEfforts = "reasoning_effort.names";
+    /// <summary>The steering factor of every <see cref="ReasoningEfforts"/> entry (float[], same order).</summary>
+    public const string ReasoningEffortScales = "reasoning_effort.scales";
+    /// <summary>The reasoning effort of requests that name none (string, one of <see cref="ReasoningEfforts"/>).</summary>
+    public const string DefaultReasoningEffort = "reasoning_effort.default";
+    /// <summary>
     /// Name of the decode-graph output a model's <see cref="DraftGraph"/> reads as its hidden states (string property; absent:
     /// <see cref="HiddenOutput"/>, the state after the final norm, which the MTP heads of Qwen3.5 / Qwen3-Next and the NextN heads
     /// of DeepSeek-V3 / GLM-4.5 read). For a head trained on another tap of the decoder (e.g. an EAGLE-style head on a

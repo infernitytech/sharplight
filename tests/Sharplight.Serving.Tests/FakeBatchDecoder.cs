@@ -93,6 +93,10 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     public RecordedList<int[]> LogitsRowsPerStep { get; } = new();
     public RecordedList<(int Slot, int Length)> Truncations { get; } = new();
     public RecordedList<int> Resets { get; } = new();
+    /// <summary>The reasoning efforts the decoder claims to steer by (null: none).</summary>
+    public Sharplight.Llm.ReasoningEffortSteering? ReasoningEfforts { get; set; }
+    /// <summary>Every step input's slot and <see cref="SequenceInput.SteeringScale"/>.</summary>
+    public RecordedList<(int Slot, float? Scale)> SteeringScales { get; } = new();
 
     /// <summary>Replies with <paramref name="reply"/> (then end-of-generation) after a prompt ending in <see cref="Marker"/>; repeats if <paramref name="loop"/>.</summary>
     public void Script(string reply, bool loop = false)
@@ -363,6 +367,7 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
             foreach (var input in inputs)
             {
                 RecordRows(input);
+                SteeringScales.Add((input.Slot, input.SteeringScale));
             }
 
             LogitsRowsPerStep.Add([.. inputs.Select(i => i.OutputRows)]);

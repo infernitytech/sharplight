@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Sharplight.Graph;
 using Sharplight.Runtime;
 
@@ -29,6 +30,18 @@ internal sealed unsafe partial class CpuCompiledSegment
         _refs[n.Output] = y;
     }
 
+    /// <summary>
+    /// <c>SHARPLIGHT_CPU_INT_DOT_EXCLUDE=&lt;regex&gt;</c>: matmuls whose weight name matches keep f32 activations even with
+    /// <see cref="DeviceFeatures.IntDot"/> (diagnostics: bisecting which products the 8-bit activations move, #125).
+    /// </summary>
+    private static readonly Regex? s_intDotExclude =
+        Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_DOT_EXCLUDE") is { Length: > 0 } pattern ? new Regex(pattern, RegexOptions.CultureInvariant) : null;
+
+    /// <summary>Whether the matmul (or the expert pair it leads) quantizes its activations to 8 bits for integer dots.</summary>
+    private bool UsesIntDot(Node n) => _features.Contains(DeviceFeatures.IntDot)
+        && (_options.AllowReducedPrecision || !n.Attributes.Get(StandardOps.F32ActivationsAttribute, false))
+        && s_intDotExclude?.IsMatch(n.Inputs[1].Name ?? string.Empty) != true;
+
     private void LowerMatMul(Node n)
     {
         var ins = n.Inputs;
@@ -36,7 +49,7 @@ internal sealed unsafe partial class CpuCompiledSegment
         var w = WeightOperand(ins[1]);
         var format = Quant.FormatOf(w.Type)!.Value;
         var y = NewDense(n.Output);
-        bool intDot = _features.Contains(DeviceFeatures.IntDot) && (_options.AllowReducedPrecision || !n.Attributes.Get(StandardOps.F32ActivationsAttribute, false));
+        bool intDot = UsesIntDot(n);
         var epilogue = AbsorbEpilogue(n.Output, y, columnBias: true);
         AddStep(new MatMulOp(x, w, y, format, intDot, IsStatic(ins[1]), epilogue), Touched(x, w, y, epilogue?.ColumnBias, epilogue?.Residual));
         _refs[n.Output] = y;
@@ -56,7 +69,7 @@ internal sealed unsafe partial class CpuCompiledSegment
 
         var format = Quant.FormatOf(w.Type)!.Value;
         var y = NewDense(n.Output);
-        bool intDot = _features.Contains(DeviceFeatures.IntDot) && (_options.AllowReducedPrecision || !n.Attributes.Get(StandardOps.F32ActivationsAttribute, false));
+        bool intDot = UsesIntDot(n);
         var disk = DiskExperts(ins[1]);
         // A gate / up pair runs as one op when both weights are resident or both are on disk.
         if (IsStatic(ins[1]) && PairedMatMulId(n) is { } pair && (disk is null) == (DiskExperts(pair.Inputs[1]) is null))
