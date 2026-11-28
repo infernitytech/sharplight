@@ -1,0 +1,190 @@
+using Sharplight.Imaging;
+using Sharplight.Models;
+using Sharplight.Studio.Controls;
+using Sharplight.Studio.Models;
+using Sharplight.Studio.Tests.Fakes;
+using Sharplight.Studio.ViewModels;
+using Sharplight.Studio.ViewModels.Inference;
+using Sharplight.Studio.ViewModels.ThreeD;
+using Sharplight.ThreeD;
+
+namespace Sharplight.Studio.Tests;
+
+/// <summary>The 3D page over a fake generator: the input checks, the run and its options, the stored files, the history, failures, prompt models and the rasterizer.</summary>
+public sealed class ThreeDPageTests
+{
+    private static FakeModel Generator(TestServices services, out FakeMeshGenerator client, MeshGeneratorCapabilities? capabilities = null)
+    {
+        client = capabilities is null ? new FakeMeshGenerator() : new FakeMeshGenerator { Capabilities = capabilities };
+        var model = new FakeModel("triposr") { Kind = ModelKinds.ThreeDGeneration };
+        model.Clients[typeof(IMeshGenerator)] = client;
+        services.Runtime.Add(model);
+        return model;
+    }
+
+    private static async Task<ThreeDPageViewModel> OpenAsync(TestServices services, bool withImage = true)
+    {
+        var page = new ThreeDPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        await page.ModelProbe;
+        if (withImage)
+        {
+            string path = services.Directory + "/chair.png";
+            PngCodec.Write(path, FakeImageGenerator.Gradient(64, 48, 1));
+            Assert.True(await page.Source.SetFileAsync(path));
+        }
+
+        return page;
+    }
+
+    private static async Task RunAsync(ThreeDPageViewModel page)
+    {
+        Assert.True(page.RunCommand.CanExecute(null), page.RunHint);
+        page.RunCommand.Execute(null);
+        await page.Queue.Items[^1].Completion.WaitAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static void Set(ThreeDPageViewModel page, string key, string value)
+        => page.Panel.Parameters.Single(parameter => parameter.Key == key).Deserialize(value);
+
+    [Fact]
+    public void Kind_HasAPage_ButIsNotRunnableUntilTheEngineHasAModel()
+    {
+        Assert.False(ModelKindCatalog.For(ModelKinds.ThreeDGeneration).Runnable);
+        using var services = new TestServices();
+        var main = new MainWindowViewModel(services.Services);
+        Assert.True(main.OpenKind(ModelKinds.ThreeDGeneration, null));
+        Assert.Same(main.ThreeD, main.Navigation.ForKind(ModelKinds.ThreeDGeneration)!.Page);
+        Assert.True(main.ThreeD.IsKindPlanned);
+    }
+
+    [Fact]
+    public async Task RunHint_AsksForAModel_ThenForAnImage()
+    {
+        using var services = new TestServices();
+        var page = await OpenAsync(services, withImage: false);
+        Assert.Equal("Load a 3D model first.", page.RunHint);
+        Assert.False(page.RunCommand.CanExecute(null));
+
+        Generator(services, out _);
+        page = await OpenAsync(services, withImage: false);
+        Assert.Equal("image to mesh", page.ModelInfo);
+        Assert.Equal("Choose an image first.", page.RunHint);
+        Assert.False(page.AcceptsPrompt);
+        // TripoSR-like models do not denoise: their diffusion settings are hidden.
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "steps").IsVisibleNow);
+    }
+
+    [Fact]
+    public async Task Run_SendsTheImageAndOptions_ShowsTheMesh_AndKeepsItsFiles()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client);
+        var page = await OpenAsync(services);
+        Set(page, "resolution", "384");
+        Set(page, "background", "false");
+        Set(page, "foreground", "90");
+        await RunAsync(page);
+
+        Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
+        var request = Assert.Single(client.Requests);
+        Assert.Equal(64, request.Image!.Width);
+        Assert.Null(request.Prompt);
+        var options = Assert.Single(client.Options)!;
+        Assert.Equal(384, options.Resolution);
+        Assert.False(options.RemoveBackground);
+        Assert.Equal(0.9f, options.ForegroundRatio!.Value, 4);
+
+        Assert.True(page.HasResult);
+        Assert.Equal(48 * 24, page.Mesh!.VertexCount);
+        Assert.NotNull(page.Mesh.Normals);
+        Assert.Equal("chair", page.ResultName);
+        Assert.StartsWith("1,152 vertices · 2,304 triangles · 2 × 0.7 × 2", page.ResultSummary, StringComparison.Ordinal);
+        Assert.Contains("vertex colours", page.ResultSummary, StringComparison.Ordinal);
+
+        var item = Assert.Single(page.Gallery.Items);
+        Assert.Equal([ThreeDPageViewModel.PreviewName, ThreeDPageViewModel.GlbName, ThreeDPageViewModel.PlyName], item.Files.Select(file => file.Name));
+        Assert.True(item.HasThumbnail);
+        var stored = MeshFiles.ReadPly(File.ReadAllBytes(item.Files.Single(file => file.Name == ThreeDPageViewModel.PlyName).Path));
+        Assert.Equal(page.Mesh.TriangleCount, stored.TriangleCount);
+        Assert.Equal("1,152", page.History.Items.Single().Record.Metadata["vertices"]);
+    }
+
+    [Fact]
+    public async Task History_RestoresTheObjectAndTheParameters()
+    {
+        using var services = new TestServices();
+        Generator(services, out _);
+        var page = await OpenAsync(services);
+        Set(page, "resolution", "128");
+        await RunAsync(page);
+
+        var reopened = new ThreeDPageViewModel(services.Services, new FakeNavigator());
+        reopened.Panel.ResetToDefaultsCommand.Execute(null);
+        Assert.Equal(256, reopened.Panel.Options.Resolution);
+        reopened.History.RestoreCommand.Execute(reopened.History.Items[0]);
+        Assert.True(reopened.HasResult);
+        Assert.Equal(48 * 24 * 2, reopened.Mesh!.TriangleCount);
+        Assert.Equal(128, reopened.Panel.Options.Resolution);
+        Assert.Equal("chair", reopened.ResultName);
+    }
+
+    [Fact]
+    public async Task Run_ShowsAFailureInTheNotice_AndKeepsItInTheHistory()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client);
+        client.Failure = new ArgumentException("The model needs an image.");
+        var page = await OpenAsync(services);
+        await RunAsync(page);
+
+        Assert.Equal(RunStatus.Failed, page.Queue.Items[0].Status);
+        Assert.Equal("The model needs an image.", page.Notice);
+        Assert.False(page.HasResult);
+        Assert.Equal("The model needs an image.", page.History.Items.Single().Record.Error);
+        Assert.Empty(page.Gallery.Items);
+    }
+
+    [Fact]
+    public async Task PromptModels_AskForAPrompt_AndShowTheDiffusionSettings()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client, new MeshGeneratorCapabilities(AcceptsImage: false, AcceptsPrompt: true, MeshOutputKind.PointCloud, Denoises: true));
+        var page = await OpenAsync(services, withImage: false);
+
+        Assert.Equal("prompt to point cloud", page.ModelInfo);
+        Assert.True(page.AcceptsPrompt);
+        Assert.False(page.AcceptsImage);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "steps").IsVisibleNow);
+        Assert.Equal("Write a prompt first.", page.RunHint);
+        page.Prompt = "  a small wooden chair  ";
+        Set(page, "seed", "7");
+        await RunAsync(page);
+
+        var request = Assert.Single(client.Requests);
+        Assert.Null(request.Image);
+        Assert.Equal("a small wooden chair", request.Prompt);
+        Assert.Equal(7, client.Options[0]!.Seed);
+        Assert.Equal(MeshOutputKind.PointCloud, page.Mesh!.Kind);
+        Assert.StartsWith("1,152 points", page.ResultSummary, StringComparison.Ordinal);
+        Assert.Equal("a small wooden chair", page.History.Items.Single().Record.Input["prompt"]);
+    }
+
+    [Fact]
+    public void Rasterizer_DrawsTheObjectInTheMiddle_AndKeepsTheBackgroundAround()
+    {
+        const uint background = 0xFF101010u;
+        var pixels = new uint[64 * 64];
+        new MeshRasterizer(FakeMeshGenerator.Torus(24, 12)).Render(pixels, 64, 64, 0, 0.6f, 1, background);
+        Assert.Equal(background, pixels[0]);
+        Assert.Equal(background, pixels[^1]);
+        // Seen from above, the ring covers a point halfway out from the centre; the hole in the middle shows the background.
+        Assert.NotEqual(background, pixels[(32 * 64) + 32 + 18]);
+        Assert.True(pixels.Count(pixel => pixel != background) > 600);
+
+        var cloud = FakeMeshGenerator.Torus(24, 12);
+        var points = new uint[64 * 64];
+        new MeshRasterizer(new Mesh3D(cloud.Positions, [], cloud.Colors)).Render(points, 64, 64, 0, 0.6f, 1, background);
+        Assert.InRange(points.Count(pixel => pixel != background), 50, 600);
+    }
+}

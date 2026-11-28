@@ -1,0 +1,57 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:td="using:Sharplight.Studio.ViewModels.ThreeD"
+             xmlns:iv="using:Sharplight.Studio.Views.Inference"
+             xmlns:c="using:Sharplight.Studio.Controls"
+             x:Class="Sharplight.Studio.Views.ThreeDPage"
+             x:DataType="td:ThreeDPageViewModel">
+  <iv:InferenceFrame>
+    <iv:InferenceFrame.Workspace>
+      <!-- Scrolls when the window is too small for the input and the viewer, instead of laying the viewer out over the controls around it. -->
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Grid RowDefinitions="Auto,*" RowSpacing="14">
+        <!-- Input -->
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <TextBlock Classes="h2" Text="Input" />
+            <Border Classes="hint" IsVisible="{Binding IsKindPlanned}">
+              <TextBlock TextWrapping="Wrap" Text="Sharplight does not run 3D models yet. Once the first image-to-3D model is supported, this page turns its result into a mesh you can turn, zoom and export (GLB, OBJ, PLY)." />
+            </Border>
+            <Panel IsVisible="{Binding AcceptsImage}">
+              <iv:ImageInputView DataContext="{Binding Source}" />
+            </Panel>
+            <StackPanel Spacing="4" IsVisible="{Binding AcceptsPrompt}">
+              <TextBlock Classes="label" Text="Prompt" />
+              <TextBox Text="{Binding Prompt}" TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="80" PlaceholderText="A small wooden chair with a red cushion" />
+            </StackPanel>
+            <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="6">
+              <Button Classes="accent" Content="Generate" Command="{Binding RunCommand}" />
+              <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsGenerating}" />
+              <TextBlock Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" />
+              <TextBlock Classes="caption" Text="{Binding ModelInfo}" VerticalAlignment="Center" />
+            </WrapPanel>
+          </StackPanel>
+        </Border>
+        <!-- Result -->
+        <Border Grid.Row="1" Classes="card" ClipToBounds="True">
+          <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+            <Grid ColumnDefinitions="Auto,*">
+              <TextBlock Classes="h2" Text="Object" VerticalAlignment="Center" />
+              <WrapPanel Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" Margin="10,0,0,0" IsVisible="{Binding HasResult}">
+                <Button Classes="small" Content="Reset view" Click="OnResetView" ToolTip.Tip="Back to the three-quarter view (or double-click the object)" />
+                <Button Classes="small" Content="Export GLB" Command="{Binding ExportGlbCommand}" ToolTip.Tip="Binary glTF: opens in Blender, Windows 3D Viewer and web viewers" />
+                <Button Classes="small" Content="Export OBJ" Command="{Binding ExportObjCommand}" ToolTip.Tip="Wavefront OBJ with vertex colours" />
+                <Button Classes="small" Content="Export PLY" Command="{Binding ExportPlyCommand}" ToolTip.Tip="Binary PLY with normals and vertex colours" />
+              </WrapPanel>
+            </Grid>
+            <Border Grid.Row="1" CornerRadius="8" ClipToBounds="True" MinHeight="300">
+              <c:MeshViewer x:Name="Viewer" Mesh="{Binding Mesh}" EmptyText="The object appears here. Drag to turn it, scroll to zoom." />
+            </Border>
+            <TextBlock Grid.Row="2" Classes="caption" Text="{Binding ResultSummary}" TextWrapping="Wrap" IsVisible="{Binding HasResult}" />
+          </Grid>
+        </Border>
+      </Grid>
+      </ScrollViewer>
+    </iv:InferenceFrame.Workspace>
+  </iv:InferenceFrame>
+</UserControl>
