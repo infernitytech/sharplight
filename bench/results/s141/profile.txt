@@ -1,0 +1,25 @@
+== old
+attention: 2.71 ms
+dense matmul: 16.24 ms
+expert down: 20.77 ms
+expert gate/up: 40.82 ms
+GPU time 91.72 ms
+moe gather: 3.48 ms
+other: 7.64 ms
+== addr
+attention: 2.79 ms
+dense matmul: 16.27 ms
+expert down: 21.22 ms
+expert gate/up: 39.37 ms
+GPU time 90.28 ms
+moe gather: 3.20 ms
+other: 7.38 ms
+== new
+attention: 2.79 ms
+dense matmul: 15.47 ms
+expert down: 21.00 ms
+expert gate/up: 39.05 ms
+GPU time 85.94 ms
+moe gather: 0.78 ms
+other: 6.69 ms
+range fixup: 0.10 ms

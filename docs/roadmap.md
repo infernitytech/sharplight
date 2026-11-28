@@ -335,6 +335,10 @@ GPU (Vulkan):
   the two split-tile launches no longer wait on a barrier (pp512 +10 %, §28.2).
   Left: the expert GEMM's weight fetch (64-row tiles still about 65 % full before the split launch), and the
   dual gate/up and slot-sum fusions for the batched expert GEMM (they cover the int-dot matvec only).
+  #66 (§141): expert-sorted activation rows from one base address (dual gate / up -5 %) and the dual gate / up gemm_cm2 storing the
+  down projection's sorted f16 rows (its gather skipped): pp2048 / pp8192 +3 / +6 %, 0.83x / 0.74x of our CUDA provider. Scales
+  through shared memory, shallower activation prefetch, GPF 3-4 and other tile layouts measured slower (§141.4): the 128-row tile
+  is register- and latency-bound at 8 warps per SM within 48 KiB; the slot-sum fusion is still open.
   Serving (§43): 16-64 sequences now take the grouped GEMM from half the expert count of items (16 streams +48-79 %).
   Round 8 (§46): an expert-grouped form of the skinny GEMM (16-row expert tiles, MXFP4 fetched raw and decoded after the MMAs)
   serves up to 12 items per expert (direct path) and the per-item matvec hands over at a quarter of the experts: gpt-oss-20b
