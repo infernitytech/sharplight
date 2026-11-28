@@ -38,11 +38,35 @@ internal sealed class TestModel
     public static ProtoWriter AttrTensor(string name, ProtoWriter t) => new ProtoWriter().Str(1, name).Msg(5, t).Int(20, 4);
 
     /// <summary>A node of the com.microsoft contrib domain.</summary>
-    public TestModel ContribNode(string op, string[] ins, string[] outs, params ProtoWriter[] attrs)
+    public TestModel ContribNode(string op, string[] ins, string[] outs, params ProtoWriter[] attrs) => DomainNode("com.microsoft", op, ins, outs, attrs);
+
+    /// <summary>A node of the given operator domain (ai.onnx.ml, ...).</summary>
+    public TestModel DomainNode(string domain, string op, string[] ins, string[] outs, params ProtoWriter[] attrs)
     {
         Node(op, ins, outs, attrs);
-        _nodes[^1] = [.. _nodes[^1], .. new ProtoWriter().Str(7, "com.microsoft").ToArray()];
+        _nodes[^1] = [.. _nodes[^1], .. new ProtoWriter().Str(7, domain).ToArray()];
         return this;
+    }
+
+    /// <summary>A strings attribute.</summary>
+    public static ProtoWriter AttrStrings(string name, params string[] v)
+    {
+        var w = new ProtoWriter().Str(1, name);
+        foreach (var x in v)
+        {
+            w.Str(9, x);
+        }
+
+        return w.Int(20, 8);
+    }
+
+    /// <summary>A graph input or output of type map(key, tensor(value)), or seq(map(key, tensor(value))).</summary>
+    public static ProtoWriter MapValueInfo(string name, int keyType, int valueType, bool sequence = false)
+    {
+        var value = new ProtoWriter().Msg(1, new ProtoWriter().Int(1, valueType));
+        var map = new ProtoWriter().Msg(5, new ProtoWriter().Int(1, keyType).Msg(2, value));
+        var type = sequence ? new ProtoWriter().Msg(4, new ProtoWriter().Msg(1, map)) : map;
+        return new ProtoWriter().Str(1, name).Msg(2, type);
     }
 
     public TestModel Node(string op, string[] ins, string[] outs, params ProtoWriter[] attrs)
