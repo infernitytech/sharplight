@@ -98,11 +98,22 @@ internal sealed class EngineTaskModel : IEngineModel
     public IAsyncEnumerable<ChatStreamUpdate> StreamChatAsync(ChatInput input, CancellationToken cancellationToken)
         => throw new NotSupportedException($"{Id} is a {Kind} model, not a chat model.");
 
+    /// <summary>
+    /// The kind the model is registered as on the host: <see cref="ModelKind.Embedding"/> for the multi-vector (ColBERT) and sparse (SPLADE)
+    /// embedding models (<see cref="TaskKindClients.HostedKind"/>), <see cref="ModelKind.Task"/> for the other task-layer models.
+    /// </summary>
+    private ModelKind HostedKind => Kind switch
+    {
+        ModelKindCatalog.Embeddings => ModelKind.Embedding,
+        ModelKindCatalog.Reranker => ModelKind.Reranker,
+        _ => TaskKindClients.HostedKind(Kind),
+    };
+
     /// <inheritdoc/>
     public async Task<TaskClientLease<TClient>> AcquireClientAsync<TClient>(CancellationToken cancellationToken)
         where TClient : class, ITaskClient
     {
-        var lease = await _host.AcquireAsync(Id, ModelKind.Task, cancellationToken).ConfigureAwait(false);
+        var lease = await _host.AcquireAsync(Id, HostedKind, cancellationToken).ConfigureAwait(false);
         try
         {
             return new TaskClientLease<TClient>(lease.As<TaskModelInstance>().GetClient<TClient>(), lease);
