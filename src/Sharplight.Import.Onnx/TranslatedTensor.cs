@@ -45,6 +45,13 @@ internal sealed class TranslatedTensor
     public int[]? OnnxPermutation { get; set; }
 
     /// <summary>
+    /// The IR value holds an ONNX <c>[height, width, channels]</c> image of data-dependent size flattened to <c>[height · width, channels]</c>
+    /// (ImageDecoder of runtime bytes); the two entries are the dynamic symbols of the height and the width. Only a graph output and ops that
+    /// do not depend on the layout (unary, Cast, binary with a scalar or 1-D constant) accept it.
+    /// </summary>
+    public string[]? ImageSides { get; set; }
+
+    /// <summary>
     /// A sequence whose structure is known at import time: its elements (tensors or constants). Null for every other kind of value.
     /// </summary>
     public IReadOnlyList<TranslatedTensor>? Sequence { get; init; }

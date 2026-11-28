@@ -275,6 +275,10 @@ internal sealed partial class OnnxTranslator
         {
             _outputLayouts[name] = new OnnxOutputLayout(tensor.LeadingUnits, permutation);
         }
+        else if (tensor.ImageSides is { } sides)
+        {
+            _outputLayouts[name] = new OnnxOutputLayout(0, []) { OuterSymbols = sides };
+        }
     }
 
     // ---- inputs ------------------------------------------------------------------------------------
@@ -627,6 +631,12 @@ internal sealed partial class OnnxTranslator
         if (ins.Any(t => t is { TransposedNonZero: true }))
         {
             NonZeroConsumer(n, ins);
+            return;
+        }
+
+        if (ins.Any(t => t is { ImageSides: not null }))
+        {
+            FlatImageConsumer(n, ins);
             return;
         }
 
