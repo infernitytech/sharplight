@@ -75,7 +75,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,
-  answerai-colbert-small-v1,GTE-ModernColBERT-v1,splade-cocondenser-ensembledistil,Splade_PP_en_v1}`. Vulkan sees every GPU of the machine
+  answerai-colbert-small-v1,GTE-ModernColBERT-v1,splade-cocondenser-ensembledistil,Splade_PP_en_v1}`. Studio's Search page indexes with
+  either (#220: `ISearchEncoder` per kind, `.slsx` version 2 stores sparse pairs / f16 token vectors; ColBERT also fills the *Rerank* picker). Vulkan sees every GPU of the machine
   even with `CUDA_VISIBLE_DEVICES` empty: in a session without a GPU pin it to llvmpipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`).
 - LLM architecture bring-up: tiny remote-code checkpoints come from `tests/Sharplight.Families.Tests/tools/mk_tiny_remote_code.py`
   (references: `hf_greedy_reference.py`); architectures llama.cpp added after the 8ca5a80 pin go in `LlamaCppAdditionsFamilyCases.cs`
@@ -218,8 +219,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - CPU tiers: `SHARPLIGHT_CPU_ISA=scalar|v128|avx2|avx512|...` caps the kernels' tier (`CpuIsa`); on these Zen hosts v128
   still has FMA3 and VEX encoding. To emulate a real pre-AVX x86 (unfused mul + add), run with `DOTNET_EnableAVX=0`.
   Run Sharplight.Cpu.Tests under `v128` and `scalar` too when changing CPU kernels.
-- CPU quantized matmuls: `DeviceFeatures.IntDot` (8-bit activations) applies only below `MatMulOp.IntDotGemmMinRows` (32)
-  rows; prompt-sized matmuls take the f32 GEMM (dequantized weight panels) either way (#75). `SHARPLIGHT_CPU_PROFILE=1`
+- CPU quantized matmuls: with `DeviceFeatures.IntDot` (8-bit activations) `MatMulOp` runs the int-dot rows below
+  `MatMulOp.IntGemmMinRows` (16; `SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS`) rows and the integer GEMM (`IntGemm/`, #80, benchmarks §150: quantized activation tiles x decoded
+  u8 weight panels, VNNI / pmaddubsw tiles on x86 avx512vnni .. v128) from there; without int-dot, on NEON / scalar and with
+  `SHARPLIGHT_CPU_INT_GEMM=0` prompt-sized matmuls take the f32 GEMM (dequantized weight panels; from `IntDotGemmMinRows` = 32 rows with int-dot). `MatMulIdOp` (MoE experts) has no
+  integer GEMM yet. `IntGemmTests.MicroKernel` (`SHARPLIGHT_BENCH=1`) times the tile; random bytes in its float areas are denormals. `SHARPLIGHT_CPU_PROFILE=1`
   prints separate decode (T=1) and prefill (T>1) op tables; `=min` prints per-op minima (in an LLM `--bench` these are decode-step times).
   `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=<regex>` keeps f32 activations for matmuls whose weight name matches, for bisecting int-dot drift.
   Int-dot logits drift about 0.09 RMS from f32 on Raon-1-mini, which is less than llama.cpp CPU's own q8_K drift (0.115; #125). A CPU-only flip at a

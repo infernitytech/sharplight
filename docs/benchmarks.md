@@ -20875,4 +20875,99 @@ attention on this driver. The remaining limits are still the 48 KiB of shared me
 export SHARPLIGHT_VK_DEVICES=0
 bench/s149_fc2.sh bench/results/s149 ~/models/gguf/gemma-4-31B/gemma-4-31B-it-Q4_K_M.gguf   # parts: prof tiles trace
 # A/B: SHARPLIGHT_ATTN_CM2=0|1, SHARPLIGHT_ATTN_CM2_TILE=br,bc,dk,dc
+
+## 150. CPU integer GEMM for prompt-sized quantized matmuls: 8-bit activation tiles against decoded u8 weight panels (Qwen3-0.6B Q8_0 prefill 512 at avx512vnni 2110 → 3913 tok/s, Llama-3.2-1B Q4_K_M 1104 → 2459; v128 1.25x / 1.7x) (2026-11-28)
+
+Follow-up of §124 (issue #80). Before this change, `MatMulOp` ran the f32 GEMM from 32 rows even with `DeviceFeatures.IntDot`: it dequantized the
+weights panel by panel to f32 and multiplied them on the f32 tile. A 512-token prefill therefore ran at the same speed with and without int-dot,
+and at v128 it was bound by the 128-bit f32 tile.
+
+### 150.1 The kernel (`src/Sharplight.Cpu/IntGemm/`)
+
+- **A**: each tile of 4 activation rows is quantized once (`IntDot.Quantize`, 8 bits per 32 values) and packed as `[K/4][4]` int32
+  (4 values per lane). The activation scale and the group sums are stored as `[K/G][4]` floats.
+- **B**: per 512-value chunk, a panel of NR weight rows is decoded once (`IntDot.Decode`: u8 codes, plus a multiplier and an offset per
+  group) and interleaved as `[kc/4][NR]` int32 lanes.
+- **Tile**: 4 rows x NR columns. Per group of G values: `vpdpbusd` (VNNI), or `pmaddubsw` + `pmaddwd` + add, into int32 accumulators.
+  The sums are then converted once and added as `y += a·dx·Σu·q + b·Σdx·q`. This is the same arithmetic as `IntDot.Dot`: the integer
+  part is exact and only the float order differs. G is 32 where the format's multipliers and offsets are constant over 32 values
+  (every format except Q6_K / IQ2_XS / IQ2_S, which use 16; `IntGemmTests.GroupOfMatchesDecoder` checks this on the ggml fixtures).
+- **Codes ≥ 128** (Q8_0, IQ4_NL / IQ4_XS) on tiers without VNNI: the panel stores |u − 128| and a ±1 sign per code, and the tile applies
+  `psignb` to the broadcast activations (the 128·a·Σq term moves into the offsets). A precomputed sign mask with `(q ^ m) − m` was slower
+  (2 ops); `psignb` on ±1 bytes costs 1.
+- **One generic kernel** (`Kernel4x1` / `Kernel4x2`) over per-tier ops structs (`IIntGemmOps<TI, TF>`: 512 / 256 / 128 bits, VNNI /
+  madd / signed). The JIT specializes and inlines it per tier. `IntGemm.Enabled` is false on NEON and scalar, which keep the f32 GEMM.
+- **Gating**: the same as int-dot (`_intDot`: `AllowReducedPrecision` / `F32ActivationsAttribute` / `SHARPLIGHT_CPU_INT_DOT_EXCLUDE`).
+  `SHARPLIGHT_CPU_INT_GEMM=0` turns it off. Epilogues (bias, residual, activation) apply per tile, as on the f32 GEMM.
+
+Single-thread tile throughput, 512 values cache-resident (`IntGemmTests.MicroKernel`, `SHARPLIGHT_BENCH=1`; int8 ops against the f32
+tile's FLOPs from `GemmKernelBenchTests`):
+
+| tier | f32 tile | int tile, codes < 128, G = 32 | codes up to 255 | G = 16 |
+|---|---|---|---|---|
+| avx512vnni | 8x32: 324 | 4x32: 889 | 896 | 678 |
+| avx512 | 8x32: 330 | 4x16: 560 | 368 | 462 |
+| avxvnni | 6x16: 168 | 4x16: 474 | 463 | 377 |
+| avx2 | 6x16: 167 | 4x8: 287 | 242 | 242 |
+| v128 | 6x8: 83 | 4x4: 144 | 126 | 124 |
+
+4x2 vectors beat 4x1 only on the 32-register (AVX-512) and VNNI tiers. On 16 registers the 4x2 tile spills (avx2 269 vs 287, v128 127 vs
+144). `SHARPLIGHT_CPU_INT_GEMM_VECTORS=1|2` overrides the choice. A first run of the micro-benchmark filled the float areas with random
+bytes: those are denormals and made every number meaningless.
+
+### 150.2 Prefill 512
+
+Ryzen 9 9950X, 16 threads on cores 0-15, `--cpu --bench 512`, best prefill tok/s of two interleaved rounds (range shown; machine shared
+with other agents, load 4-16). Raw data: `bench/results/s150/pp512.txt`.
+
+| model | tier | f32 GEMM (`SHARPLIGHT_CPU_INT_GEMM=0`) | integer GEMM | best / best |
+|---|---|---|---|---|
+| Qwen3-0.6B Q8_0 | avx512vnni | 1957-2110 | 3382-3913 | 1.85x |
+| Qwen3-0.6B Q8_0 | avx512 | 1833-1839 | 2480-2815 | 1.53x |
+| Qwen3-0.6B Q8_0 | avxvnni | 1263-1442 | 2513-2550 | 1.77x |
+| Qwen3-0.6B Q8_0 | avx2 (6 rounds) | 1039-1462 | 1089-1822 | 1.25x (medians 1.39x) |
+| Qwen3-0.6B Q8_0 | v128 | 627-724 | 834-905 | 1.25x |
+| Llama-3.2-1B Q4_K_M | avx512vnni | 1010-1104 | 2125-2459 | 2.23x |
+| Llama-3.2-1B Q4_K_M | avx512 | 1018-1023 | 1732-1771 | 1.73x |
+| Llama-3.2-1B Q4_K_M | avxvnni | 618-657 | 1435-1535 | 2.34x |
+| Llama-3.2-1B Q4_K_M | avx2 | 633-687 | 975-1004 | 1.46x |
+| Llama-3.2-1B Q4_K_M | v128 | 346-348 | 537-590 | 1.69x |
+
+Q8_0 at avx2 / v128 gains least: its codes need the sign handling. Decode is unchanged (one row stays on the int-dot rows).
+
+### 150.3 From how many rows
+
+`MatMulOp.IntGemmMinRows` sets where the integer GEMM takes over from the int-dot rows. `rows.txt` has the median of 5 prefill times at 6-24
+prompt tokens for thresholds 5 and 32 (one round, noisy). At 6-8 rows the int-dot rows are as fast or faster. At 12 rows the result is mixed.
+At 16 and 24 rows the integer GEMM wins on every tier: for example, at 24 rows Qwen3 avx512vnni 70 → 56 ms, avx2 88 → 50 ms, v128
+122 → 82 ms; Llama v128 155 → 94 ms. The default is 16 (`SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS`, at least 5, so verification steps of
+≤ 4 rows stay on the row-invariant dots). Without an integer tile, int-dot still gives way to the f32 GEMM at 32 rows.
+
+### 150.4 Accuracy
+
+Last-token logits of a ~300-token prompt against f32 activations (`SHARPLIGHT_DISABLE_FEATURES=int_dot`), relative RMS
+(`bench/results/s150/accuracy.txt`, `acc.sh`):
+
+| model | int-dot + f32 GEMM | integer GEMM |
+|---|---|---|
+| Qwen3-0.6B Q8_0 (avx512vnni / avx2 / v128) | 1.2e-2 | 2.3e-2 |
+| Llama-3.2-1B Q4_K_M | 2.4-2.5e-3 | 0.8-1.0e-2 |
+
+The "int-dot + f32 GEMM" column only quantizes the last row's lm_head. The integer GEMM's drift is the drift every matmul has under int-dot
+(§124: 2.2e-2 for Qwen3 at 15 tokens, where every matmul already ran on int-dot). Argmax is unchanged everywhere.
+
+Tests: `IntGemmTests` compares the GEMM with the scalar row dot for all 16 int-dot formats (16 / 37 / 70 rows, 70 columns, K ≈ 1100: three
+chunks and partial tiles; tolerance 1e-5 of Σ|terms|). It also checks the group-of-32 claim and a fused bias + residual + Relu epilogue.
+With the path off, the row-dot comparison fails as intended. Sharplight.Cpu.Tests passes at the default tier, avx512, avxvnni, avx2, v128,
+`DOTNET_EnableAVX=0` and scalar.
+
+### 150.5 Next
+
+- MoE expert matmuls (`MatMulIdOp`) still run every (row, item) as a single int-dot: #224.
+- A 6-row tile on the 16-register tiers and int16 pair sums for 4-bit codes were not tried.
+
+```
+SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_THREADS=16 taskset -c 0-15 sharplight Llama-3.2-1B-Instruct-Q4_K_M.gguf --cpu --bench 512
+SHARPLIGHT_CPU_INT_GEMM=0 ...   # f32 GEMM for comparison
+SHARPLIGHT_BENCH=1 SHARPLIGHT_CPU_ISA=avx2 dotnet run --project tests/Sharplight.Cpu.Tests -c Release -- -method "*IntGemmTests.MicroKernel"
 ```

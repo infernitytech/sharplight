@@ -1,0 +1,222 @@
+using System.Runtime.InteropServices;
+using Sharplight.Tensors;
+
+namespace Sharplight.Cpu.Tests;
+
+/// <summary>
+/// The integer GEMM of prompt-sized quantized matmuls (<see cref="IntGemm"/>, #80) against the scalar integer dot of every row
+/// (<see cref="IntDot.Dot"/> on the same quantized activations and decoded weights): the int32 sums are exact, only the float
+/// accumulation order differs. Weights are rows of ggml-quantized fixture blocks, wide enough for several K chunks and partial tiles.
+/// Run the suite under <c>SHARPLIGHT_CPU_ISA=avx512|avxvnni|avx2|v128</c> too: the tile kind is fixed per process.
+/// </summary>
+public unsafe class IntGemmTests
+{
+    public static IEnumerable<object[]> Formats() => IntDotTests.DecoderRecords();
+
+    /// <summary>The multipliers and offsets of the formats grouped by 32 are equal for both 16-value halves of every 32 values.</summary>
+    [Theory, MemberData(nameof(Formats))]
+    public void GroupOfMatchesDecoder(int index, string label)
+    {
+        var record = GgmlDequantTests.Load()[index];
+        var format = Quant.FormatOf(record.Type)!.Value;
+        if (IntGemm.GroupOf(format) == IntDot.GroupSize)
+        {
+            return;
+        }
+
+        int k = record.Cols;
+        long rowBytes = record.Type.ByteSize(k);
+        var u = new byte[k];
+        var a = new float[k / IntDot.GroupSize];
+        var b = new float[k / IntDot.GroupSize];
+        for (int r = 0; r < record.Rows; r++)
+        {
+            fixed (byte* src = record.Blocks, pu = u)
+            fixed (float* pa = a, pb = b)
+            {
+                IntDot.Decode(format, src + r * rowBytes, k, pu, pa, pb);
+            }
+
+            for (int g = 0; g < a.Length; g += 2)
+            {
+                Assert.True(a[g] == a[g + 1] && b[g] == b[g + 1], $"{label} row {r} group {g}: ({a[g]}, {b[g]}) vs ({a[g + 1]}, {b[g + 1]})");
+            }
+        }
+    }
+
+    [Theory, MemberData(nameof(Formats))]
+    public void MatchesRowDots(int index, string label)
+    {
+        Assert.SkipUnless(IntGemm.Enabled, "no integer GEMM tile on this tier");
+        var record = GgmlDequantTests.Load()[index];
+        var format = Quant.FormatOf(record.Type)!.Value;
+        const int N = 70;
+        int reps = (int)Math.Ceiling(1100.0 / record.Cols);
+        int k = record.Cols * reps;
+        long srcRowBytes = record.Type.ByteSize(record.Cols);
+        long rowBytes = record.Type.ByteSize(k);
+        var weights = new byte[N * rowBytes];
+        for (int n = 0; n < N; n++)
+        {
+            for (int j = 0; j < reps; j++)
+            {
+                int src = (n + j) % record.Rows;
+                Array.Copy(record.Blocks, src * srcRowBytes, weights, n * rowBytes + j * srcRowBytes, srcRowBytes);
+            }
+        }
+
+        foreach (int m in new[] { MatMulOp.IntGemmMinRows, 37, 70 })
+        {
+            var tg = new TestGraph();
+            var w = tg.W("w", record.Type, new Shape(N, k), weights, zeroCopy: false);
+            var xin = tg.InF("x", TestGraph.T, k);
+            tg.B.Output("y", tg.B.MatMul(xin, w));
+            using var model = Kit.Compile(tg.B.Build(), maxTokens: 128, intDot: true);
+            var x = Kit.Rand(m * k, 31 + m, 2f);
+            Kit.Set(model, xin, x);
+            var p = Kit.P(m);
+            model.Run(p);
+            var y = Kit.Out(model, "y", p);
+            Compare(format, weights, rowBytes, N, k, x, m, y, $"{label} M={m}");
+        }
+    }
+
+    /// <summary>A fused bias + residual + activation epilogue on the integer GEMM equals the unfused ops on the same product.</summary>
+    [Fact]
+    public void Epilogue()
+    {
+        Assert.SkipUnless(IntGemm.Enabled, "no integer GEMM tile on this tier");
+        const int K = 1024 + 64;
+        const int N = 40;
+        const int M = 37;
+        var values = Kit.Rand(N * K, 42, 0.2f);
+        var weights = new byte[DataType.Get("q8_0").ByteSize(K) * N];
+        fixed (float* src = values)
+        fixed (byte* dst = weights)
+        {
+            Quant.Quantize(WeightFormat.Q8_0, src, values.Length, dst);
+        }
+
+        var b = Kit.Rand(N, 43);
+        var r = Kit.Rand(M * N, 44);
+        var tg = new TestGraph();
+        var xin = tg.InF("x", TestGraph.T, K);
+        var rin = tg.InF("r", TestGraph.T, N);
+        var w = tg.W("w", DataType.Get("q8_0"), new Shape(N, K), weights, zeroCopy: false);
+        var bv = tg.WF("b", b, N);
+        tg.B.Output("full", tg.B.Unary("Relu", tg.B.Add(rin, tg.B.Add(tg.B.MatMul(xin, w), bv))));
+        tg.B.Output("plain", tg.B.MatMul(xin, w));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: 64, intDot: true);
+        Kit.Set(m, xin, Kit.Rand(M * K, 41));
+        Kit.Set(m, rin, r);
+        var p = Kit.P(M);
+        m.Run(p);
+        var plain = Kit.Out(m, "plain", p);
+        Kit.AssertClose(plain.Select((v, i) => Math.Max(0f, v + b[i % N] + r[i])).ToArray(), Kit.Out(m, "full", p), 1e-5, 1e-6, "full");
+    }
+
+    /// <summary>Single-thread throughput of the integer tile on a cache-resident chunk; run with SHARPLIGHT_BENCH=1.</summary>
+    [Fact]
+    public void MicroKernel()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        Assert.SkipUnless(IntGemm.Enabled, "no integer GEMM tile on this tier");
+        int kc = IntGemm.KC;
+        foreach (var (group, signs) in new[] { (32, false), (32, true), (16, false) })
+        {
+            long aBytes = IntGemm.ATileBytes(kc, group);
+            long bBytes = IntGemm.BChunkBytes(kc, group, signs);
+            byte* a = (byte*)NativeMemory.AlignedAlloc((nuint)aBytes, 64);
+            byte* b = (byte*)NativeMemory.AlignedAlloc((nuint)bBytes, 64);
+            float* c = (float*)NativeMemory.AlignedAlloc((nuint)(IntGemm.MR * IntGemm.NR * 4), 64);
+            var rng = new Random(3);
+            for (long i = 0; i < aBytes; i++)
+            {
+                a[i] = (byte)rng.Next(64);
+            }
+
+            for (long i = 0; i < bBytes; i++)
+            {
+                b[i] = (byte)rng.Next(64);
+            }
+
+            var p = new IntGemm.Panels(a, kc, 0, b, kc, group, signs);
+            for (int i = 0; i < p.Groups * IntGemm.MR; i++)
+            {
+                p.Adx[i] = 0.01f;
+                p.Ags[i] = 0.5f;
+            }
+
+            for (int i = 0; i < p.Groups * IntGemm.NR; i++)
+            {
+                p.Ba[i] = 0.02f;
+                p.Bb[i] = -0.1f;
+            }
+
+            int reps = 20000;
+            double best = double.MaxValue;
+            for (int round = 0; round < 5; round++)
+            {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int r = 0; r < reps; r++)
+                {
+                    IntGemm.Tile(p, c, IntGemm.NR, r > 0);
+                }
+
+                best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
+            }
+
+            double ops = 2.0 * IntGemm.MR * IntGemm.NR * kc * reps;
+            Console.Error.WriteLine($"int tile {IntGemm.MR}x{IntGemm.NR} kc={kc} group={group} signs={signs}: {ops / best / 1e9:F1} GOP/s single thread");
+            NativeMemory.AlignedFree(a);
+            NativeMemory.AlignedFree(b);
+            NativeMemory.AlignedFree(c);
+        }
+    }
+
+    private static void Compare(WeightFormat format, byte[] weights, long rowBytes, int n, int k, float[] x, int m, float[] y, string label)
+    {
+        long qBytes = IntDot.RowBytes(k);
+        byte* q = (byte*)NativeMemory.AlignedAlloc((nuint)qBytes, 64);
+        byte* u = (byte*)NativeMemory.AlignedAlloc((nuint)k, 64);
+        var a = new float[k / IntDot.GroupSize];
+        var b = new float[k / IntDot.GroupSize];
+        try
+        {
+            var row = IntDot.RowAt(q, k);
+            for (int t = 0; t < m; t++)
+            {
+                fixed (float* px = &x[t * k])
+                {
+                    IntDot.Quantize(px, k, row);
+                }
+
+                for (int c = 0; c < n; c++)
+                {
+                    float expected;
+                    double magnitude = 0;
+                    fixed (byte* pw = weights)
+                    fixed (float* pa = a, pb = b)
+                    {
+                        IntDot.Decode(format, pw + c * rowBytes, k, u, pa, pb);
+                        expected = IntDot.Dot(CpuIsaLevel.Scalar, u, pa, pb, IntDot.HasSmallCodes(format), row, k);
+                        for (int i = 0; i < k; i++)
+                        {
+                            double xv = Math.Abs((double)row.LaneScales[i / 4] * row.Q[i]);
+                            magnitude += (Math.Abs((double)pa[i / 16] * u[i]) + Math.Abs(pb[i / 16])) * xv;
+                        }
+                    }
+
+                    float actual = y[t * n + c];
+                    Assert.True(Math.Abs(expected - actual) <= 1e-5 * magnitude + 1e-6,
+                        $"{label} [{t}, {c}]: {actual} vs row dot {expected} (magnitude {magnitude})");
+                }
+            }
+        }
+        finally
+        {
+            NativeMemory.AlignedFree(q);
+            NativeMemory.AlignedFree(u);
+        }
+    }
+}
