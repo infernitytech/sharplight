@@ -22,9 +22,10 @@ public sealed partial class GraphLowerer
     /// The chunked (WY-form, tensor-core) gated delta rule for long runs, or null when the device or the head sizes do not
     /// allow it. Needs f16 cooperative matrices on 32-wide subgroups, head sizes that are multiples of 16 and the tiles in
     /// shared memory. Precision: f32 activations get the two-part f16 split (about 22 mantissa bits) unless reduced
-    /// precision is allowed, which takes one f16 product per step.
+    /// precision is allowed, which takes one f16 product per step. <paramref name="ssd"/>: the plan of the Mamba-2 SSD form, which on
+    /// CUDA takes whole 64-column heads per workgroup where they fit.
     /// </summary>
-    private DeltaChunkPlan? ChunkedDeltaPlan(long dk, long dv)
+    private DeltaChunkPlan? ChunkedDeltaPlan(long dk, long dv, bool ssd = false)
     {
         if (!DiagnosticSwitches.DeltaChunked || !_opt.Has(DeviceFeatures.MatrixF16) || !_opt.Has(DeviceFeatures.Float16)
             || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32 || dk % 16 != 0 || dv % 16 != 0 || dk > 256)
@@ -33,7 +34,10 @@ public sealed partial class GraphLowerer
         }
 
         int parts = DiagnosticSwitches.DeltaChunkParts is 1 or 2 ? DiagnosticSwitches.DeltaChunkParts : HalfActivations ? 1 : 2;
-        int[] candidates = DiagnosticSwitches.DeltaChunkColumns > 0 ? [DiagnosticSwitches.DeltaChunkColumns] : [32, 16];
+        // SSD on CUDA: 64 columns (granite-4.0-h-tiny, RTX PRO 4500, T = 512 / 2048 / 8192: 112 / 428 / 1728 us instead of 118 / 453 /
+        // 1890 with 32; the SSD pass has no step 4, so 64 columns fit with eight subgroups). Vulkan keeps the delta rule's plan.
+        bool wideSsd = ssd && _opt.Target == ShaderTarget.Ptx;
+        int[] candidates = DiagnosticSwitches.DeltaChunkColumns > 0 ? [DiagnosticSwitches.DeltaChunkColumns] : wideSsd ? [64, 32, 16] : [32, 16];
         foreach (int columns in candidates)
         {
             if (columns % 16 == 0 && dv % columns == 0 && DeltaChunkSharedBytes(dk, columns, parts) <= _opt.MaxSharedMemory
@@ -42,7 +46,8 @@ public sealed partial class GraphLowerer
                 // Four subgroups for the two-part form on 32 columns: fewer registers, so two workgroups fit on a
                 // multiprocessor, which outweighs the halved parallelism inside one (27B at T = 2048: 520 vs 609 us); the
                 // one-part form and 16 columns are faster with eight (242 vs 290 us).
-                int threads = DiagnosticSwitches.DeltaChunkThreads is 128 or 256 ? DiagnosticSwitches.DeltaChunkThreads : parts == 2 && columns >= 32 ? 128 : 256;
+                int threads = DiagnosticSwitches.DeltaChunkThreads is 128 or 256 ? DiagnosticSwitches.DeltaChunkThreads
+                    : parts == 2 && columns >= 32 && !(wideSsd && columns == 64) ? 128 : 256;
                 return new DeltaChunkPlan(parts, columns, threads);
             }
         }
@@ -115,13 +120,75 @@ public sealed partial class GraphLowerer
         Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, qkKernel, b => new Grid(Grid.Div(QRows(b) + DeltaChunkRows, 4), (uint)hk))],
             args, [q, k], [qkPlanes]);
 
-        var prepKernel = Lib("chunked.slang", "delta_chunk_prep", macros);
-        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, prepKernel, b => new Grid((uint)hv, Grid.Div((maxRunRows > 0 ? maxRunRows : QRows(b)) + extraRows, DeltaChunkRows), Runs(b)))],
+        // SSD: one prep workgroup computes C Bᵀ once for `heads` heads of a B / C group; the variant is chosen per batch (SsdPrepHeads).
+        uint PrepChunks(Bindings b) => Grid.Div((maxRunRows > 0 ? maxRunRows : QRows(b)) + extraRows, DeltaChunkRows);
+        int[] headOptions = ssd is null ? [1] : SsdPrepHeadOptions(hv / hk);
+        int PrepHeads(Bindings b) => SsdPrepHeads(headOptions, hv, Grid.Div(QRows(b), DeltaChunkRows));
+        var prepVariants = headOptions.Select(heads =>
+        {
+            var prepMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal);
+            foreach (var (key, value) in Macros(("SSD_HPW", heads)))
+            {
+                prepMacros[key] = value;
+            }
+
+            var kernel = Lib("chunked.slang", "delta_chunk_prep", prepMacros);
+            Func<Bindings, bool> selected = headOptions.Length == 1 ? when : b => when(b) && PrepHeads(b) == heads;
+            return new KernelVariant(selected, kernel, b => new Grid((uint)(hv / heads), PrepChunks(b), Runs(b)));
+        }).ToArray();
+        Emit($"delta_chunk {name}", nodes, prepVariants,
             args, [qkPlanes, g, beta, .. ssdA, .. runTable], [tpPlanes, cumDecay]);
 
         var stateKernel = Lib("chunked.slang", "delta_chunk_state", macros);
         Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, stateKernel, b => new Grid((uint)hv, (uint)(dv / plan.Columns), Runs(b)))],
             args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st]);
+    }
+
+    /// <summary>Workgroups of the SSD form's <c>delta_chunk_prep</c> below which it takes fewer heads per workgroup.</summary>
+    private const long SsdPrepMinWorkgroups = 64;
+
+    /// <summary>
+    /// Heads per workgroup the SSD form's <c>delta_chunk_prep</c> is compiled for (divisors of the heads per B / C group, ascending):
+    /// about an eighth, half and all of a group's heads, or only <c>SHARPLIGHT_SSD_PREP_HEADS</c>.
+    /// </summary>
+    private static int[] SsdPrepHeadOptions(long headsPerGroup)
+    {
+        static int Divisor(long of, long atMost)
+        {
+            long d = Math.Clamp(atMost, 1, of);
+            while (of % d != 0)
+            {
+                d--;
+            }
+
+            return (int)d;
+        }
+
+        if (DiagnosticSwitches.SsdPrepHeads > 0)
+        {
+            return [Divisor(headsPerGroup, DiagnosticSwitches.SsdPrepHeads)];
+        }
+
+        return new[] { Divisor(headsPerGroup, headsPerGroup / 8), Divisor(headsPerGroup, headsPerGroup / 2), (int)headsPerGroup }
+            .Distinct().Order().ToArray();
+    }
+
+    /// <summary>
+    /// Heads per <c>delta_chunk_prep</c> workgroup for a batch of <paramref name="chunks"/> chunks: the most heads that still leave
+    /// <see cref="SsdPrepMinWorkgroups"/> workgroups. The redundant C Bᵀ per workgroup is the fixed cost, the per-head P writes the
+    /// rest (granite-4.0-h-tiny, 48 heads, RTX PRO 4500: 6 heads at T = 512, 24 at 2048, 48 at 8192; benchmarks §136).
+    /// </summary>
+    private static int SsdPrepHeads(int[] options, long heads, long chunks)
+    {
+        for (int i = options.Length - 1; i > 0; i--)
+        {
+            if (heads / options[i] * chunks >= SsdPrepMinWorkgroups)
+            {
+                return options[i];
+            }
+        }
+
+        return options[0];
     }
 
     private static long Align256(long bytes) => (bytes + 255) / 256 * 256;

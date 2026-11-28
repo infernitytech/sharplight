@@ -19764,3 +19764,42 @@ next to a second slot's short run, then a decode step) checks it on the top-1 to
 state moves the chunk ends (as for the delta rule).
 
 RWKV-7 (per-channel decay plus the low-rank a bᵀ term, FLA `chunk_dplr`) is not part of this change: #161.
+
+## 136. Chunked Mamba-2 SSD: C Bᵀ once per head block in `delta_chunk_prep`, 64-column state pass on CUDA (granite-4.0-h-tiny Q8_0 scan per layer T = 2048: 638 → 477 µs; granite-4.0-h-350m prefill T = 8192 64.2k → 74.0k tok/s; RTX PRO 4500, CUDA) (2026-11-28)
+
+Issue #162, follow-up of §135. The two leads named there:
+
+* **C Bᵀ per head block.** Without the delta correction the SSD form's P only needs C Bᵀ, which every head of a B / C group
+  shares (granite: 48 heads, 1 group). The SSD `delta_chunk_prep` is now a separate body (`chunked.slang`, `KERNEL_DELTA_CHUNK_PREP && SSD`):
+  a workgroup takes `SSD_HPW` consecutive heads of one group, computes C Bᵀ once, and writes each head's dt, G and
+  P = exp(G_t − G_s) (C Bᵀ)_ts from it (four columns per thread, 8-byte stores). The redundant C Bᵀ is the fixed cost per workgroup and
+  more heads per workgroup win until the grid gets too small, so the lowering compiles the prep for about an eighth, half and all of a
+  group's heads (6 / 24 / 48 on granite) and picks the most heads that still give 64 workgroups for the batch (6 at T = 512, 24 at 2048,
+  48 at 8192); `SHARPLIGHT_SSD_PREP_HEADS` forces one value.
+* **Triangular tiles.** Tb and P are lower triangular: `delta_chunk_state` skips their tiles above the diagonal (loads and MMAs of steps 4
+  and 6a, for the delta rule too: the skipped products were exact zeros, so the outputs are unchanged), and the SSD prep doesn't write them.
+* **State pass plan.** Under SSD on CUDA the sequential pass takes 64 state columns with 8 subgroups where the head size allows it
+  (the SSD pass has no step 4, so it fits): fewer workgroups (48 instead of 96) but no repeated P / C / B loads per column block. Vulkan
+  keeps the delta rule's plan (32 columns, 4 subgroups); it could not be measured here (no Vulkan driver on this host).
+
+Minimum kernel time per layer launch (µs), `SHARPLIGHT_CUDA_PROFILE=1`, `--bench T --ctx T+256 --batch T --provider cuda`, RTX PRO 4500
+Blackwell (82 SMs), f32 activations (two-part operands):
+
+| model | T | prep before → after | state before → after | qk + prep + state | prefill tok/s |
+|---|---|---|---|---|---|
+| granite-4.0-h-tiny Q8_0 | 512 | 46 → 18 | 118 → 110 | 167 → 131 | 10.8k → 11.2k |
+| | 2048 | 172 → 45 | 463 → 428 | 638 → 477 | 17.9k → 19.0k |
+| | 8192 | 677 → 155 | 1846 → 1725 | 2541 → 1898 | 17.9k → 18.9k |
+| granite-4.0-h-350m bf16 (P = 32: state plan unchanged) | 512 | 47 → 18 | 89 → 91 | 138 → 111 | 45.3k → 48.4k |
+| | 2048 | 170 → 43 | 344 → 350 | 517 → 397 | 68.4k → 77.1k |
+| | 8192 | 673 → 154 | 1692 → 1606 | 2379 → 1774 | 64.2k → 74.0k |
+
+Heads per prep workgroup, granite-4.0-h-tiny (prep µs; 1 = the old per-head form): T = 512: 1 → 46, 4 → 28, 6 → 18, 8 → 21, 12 → 26, 24 → 43,
+48 → 74; T = 2048: 1 → 170, 6 → 68, 12 → 53, 24 → 44, 48 → 77; T = 8192: 1 → 664, 6 → 216, 12 → 176, 24 → 173, 48 → 157.
+State pass at T = 512 / 2048 / 8192 (µs): 32 columns × 4 subgroups (old) 118 / 463 / 1846, 32 × 8 136 / 531 / 2354, 16 × 4 160 / 622 / 2745,
+16 × 8 154 / 602 / 2997, 64 × 4 152 / 622 / 2790, **64 × 8 112 / 428 / 1728**.
+
+The state pass is still most of the scan (~90 %): 13.5 µs per chunk at 48 workgroups, far above its tensor-core work. It is bound by
+the latency of each chunk's sequential steps (global P / C / B fragment loads, seven barriers), not by throughput.
+Accuracy: `ChunkedSsdTests`, `ChunkedDeltaRuleTests`, `StepStateSnapshotTests` (CUDA, also with `SHARPLIGHT_SSD_PREP_HEADS=24` / `48`) and
+`ChunkedScanModelTests` (granite-4.0-h-350m and -tiny, `SHARPLIGHT_TEST_LARGE=1`, CUDA) pass unchanged.
