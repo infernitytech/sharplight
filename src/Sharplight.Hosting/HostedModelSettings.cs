@@ -18,7 +18,7 @@ public sealed record HostedModelSettings
     /// <summary>What the model does.</summary>
     public required ModelKind Kind { get; init; }
 
-    /// <summary>The task kind of a <see cref="ModelKind.Task"/> model, else null.</summary>
+    /// <summary>The task kind of a <see cref="ModelKind.Task"/> model, the optional one of an embedding or reranker model (<see cref="HostedModelOptions.Task"/>), else null.</summary>
     public string? Task { get; init; }
 
     /// <summary>The device specification (<see cref="DeviceSpecifications"/>).</summary>

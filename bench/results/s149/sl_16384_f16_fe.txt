@@ -1,0 +1,365 @@
+Graph optimization (sharplight-ir/1): decode 1678 -> 1668 nodes, decode_embeddings 1676 -> 1666 nodes, embed 1555 -> 1545 nodes, classify 1558 -> 1548 nodes [74 ms]
+Loaded Gemma-4-31B-It (decoder): 833 tensors, 18.31 GB, vocab 262144 [579 ms]
+Rows per forward pass: 2048 (automatic, 91432 MiB available).
+[pipeline] matmul.slang gemm_cm2: Register Count=84, Binary Size=13056, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang splitk_reduce: Register Count=16, Binary Size=640, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq.slang mmvq: Register Count=60, Binary Size=5760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq.slang mmvq: Register Count=95, Binary Size=26240, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] gemm_kq.slang gemm_kq: Register Count=150, Binary Size=26240, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=26640
+[pipeline] matmul.slang matvec_sk: Register Count=40, Binary Size=5760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] matmul.slang matvec: Register Count=40, Binary Size=12032, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=248, Binary Size=42496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] mmvq.slang mmvq: Register Count=37, Binary Size=3840, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=8
+[pipeline] matmul.slang gemm_cm2: Register Count=254, Binary Size=54016, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang gemm_cm2: Register Count=81, Binary Size=12672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] mmvq.slang mmvq: Register Count=70, Binary Size=8832, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=82, Binary Size=12160, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang matvec: Register Count=40, Binary Size=11648, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=255, Binary Size=52608, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=48640
+[pipeline] mmvq.slang mmvq: Register Count=37, Binary Size=3712, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] elementwise.slang main: Register Count=16, Binary Size=768, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] data.slang cache_write: Register Count=16, Binary Size=896, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] gemm_kq.slang gemm_kq: Register Count=111, Binary Size=15488, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18432
+[pipeline] matmul.slang gemm_cm2: Register Count=253, Binary Size=44800, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] elementwise.slang main: Register Count=122, Binary Size=11904, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=23200
+[pipeline] mmvq.slang mmvq: Register Count=95, Binary Size=26240, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] mmvq_epi.slang mmvq: Register Count=128, Binary Size=59392, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=512
+[pipeline] gemm_kq.slang gemm_kq: Register Count=147, Binary Size=25216, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=26640
+[pipeline] matmul.slang splitk_reduce: Register Count=18, Binary Size=1536, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] data.slang gather: Register Count=23, Binary Size=2304, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] rope.slang rope_row: Register Count=16, Binary Size=2048, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] matmul.slang gemm_cm2: Register Count=78, Binary Size=14080, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] gemm_kq_dual.slang gemm_kq: Register Count=143, Binary Size=23808, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=26624
+[pipeline] gemm_kq.slang gemm_kq: Register Count=198, Binary Size=26112, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=43008
+[pipeline] matmul.slang gemm_cm2: Register Count=255, Binary Size=54528, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=48640
+[pipeline] matmul.slang gemm_cm2: Register Count=247, Binary Size=42496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] mmvq.slang mmvq: Register Count=128, Binary Size=45312, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=512
+[pipeline] matmul.slang splitk_reduce: Register Count=16, Binary Size=768, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=82, Binary Size=14336, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] data.slang f16_range_unscale: Register Count=23, Binary Size=2432, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] matmul.slang gemm_cm2: Register Count=158, Binary Size=28672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] mmvq.slang mmvq: Register Count=38, Binary Size=5376, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=16
+[pipeline] data.slang f16_range_unscale: Register Count=23, Binary Size=2432, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] matmul.slang matvec: Register Count=40, Binary Size=11648, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq.slang mmvq: Register Count=96, Binary Size=25856, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=256
+[pipeline] mmvq.slang mmvq: Register Count=47, Binary Size=9088, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] mmvq.slang mmvq: Register Count=72, Binary Size=12800, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] matmul.slang gemm_cm2: Register Count=142, Binary Size=25344, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] gemm_kq.slang gemm_kq: Register Count=174, Binary Size=32000, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=34832
+[pipeline] data.slang to_f16: Register Count=18, Binary Size=2688, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang splitk_reduce: Register Count=18, Binary Size=1664, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=248, Binary Size=42496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang matvec_sk: Register Count=40, Binary Size=5760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] matmul.slang gemm_cm2: Register Count=253, Binary Size=44800, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang gemm_cm2: Register Count=146, Binary Size=26752, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] elementwise.slang main: Register Count=122, Binary Size=12032, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=23200
+[pipeline] gemm_kq.slang gemm_kq: Register Count=143, Binary Size=19968, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=26624
+[pipeline] matmul.slang gemm_cm2: Register Count=79, Binary Size=12672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] norm.slang main: Register Count=16, Binary Size=1664, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq.slang mmvq: Register Count=128, Binary Size=45312, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=512
+[pipeline] gemm_kq.slang gemm_kq: Register Count=172, Binary Size=30592, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=34832
+[pipeline] matmul.slang gemm_cm2: Register Count=84, Binary Size=13056, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang matvec_sk: Register Count=40, Binary Size=5760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=64
+[pipeline] gemm_kq_dual.slang gemm_kq: Register Count=168, Binary Size=28416, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=34816
+[pipeline] elementwise.slang main: Register Count=102, Binary Size=9344, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=23200
+[pipeline] matmul.slang splitk_reduce: Register Count=17, Binary Size=1152, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] gemm_kq.slang gemm_kq: Register Count=115, Binary Size=20352, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18448
+[pipeline] matmul.slang gemm_cm2: Register Count=247, Binary Size=42496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang gemm_cm2: Register Count=146, Binary Size=28800, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] sample.slang sample: Register Count=80, Binary Size=91264, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18440
+[pipeline] matmul.slang gemm_cm2: Register Count=158, Binary Size=31104, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] mmvq.slang mmvq: Register Count=39, Binary Size=8064, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] matmul.slang gemm_cm2: Register Count=80, Binary Size=13184, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang gemm_cm2: Register Count=110, Binary Size=17280, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] gemm_kq.slang gemm_kq: Register Count=117, Binary Size=20864, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18448
+[pipeline] mmvq.slang mmvq: Register Count=95, Binary Size=26240, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] mmvq.slang mmvq: Register Count=128, Binary Size=35456, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] gemm_kq.slang gemm_kq: Register Count=116, Binary Size=29824, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=22544
+[pipeline] matmul.slang gemm_cm2: Register Count=103, Binary Size=15616, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] matmul.slang splitk_reduce: Register Count=16, Binary Size=640, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq.slang mmvq: Register Count=128, Binary Size=45696, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=512
+[pipeline] matmul.slang splitk_reduce: Register Count=19, Binary Size=1920, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang matvec: Register Count=40, Binary Size=11648, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq.slang mmvq: Register Count=37, Binary Size=3712, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq_dual.slang mmvq: Register Count=62, Binary Size=6400, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=106, Binary Size=16256, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] rope.slang rope_row: Register Count=26, Binary Size=2944, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] matmul.slang gemm_cm2: Register Count=253, Binary Size=45056, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang matvec_sk: Register Count=40, Binary Size=5760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] gemm_kq.slang gemm_kq: Register Count=203, Binary Size=37760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=43024
+[pipeline] matmul.slang gemm_cm2: Register Count=158, Binary Size=28672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] gemm_kq.slang gemm_kq: Register Count=168, Binary Size=22912, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=34816
+[pipeline] matmul.slang matvec: Register Count=40, Binary Size=11648, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang matvec_sk_multi: Register Count=40, Binary Size=11904, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=64
+[pipeline] matmul.slang gemm_cm2: Register Count=146, Binary Size=26624, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] data.slang fill: Register Count=16, Binary Size=512, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] elementwise.slang main: Register Count=102, Binary Size=9344, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=23200
+[pipeline] matmul.slang gemm_cm2: Register Count=106, Binary Size=17920, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] mmvq.slang mmvq: Register Count=40, Binary Size=13440, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=64
+[pipeline] gemm_kq_dual.slang gemm_kq: Register Count=195, Binary Size=33408, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=43008
+[pipeline] gemm_kq.slang gemm_kq: Register Count=201, Binary Size=35840, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=43024
+[pipeline] matmul.slang gemm_cm2: Register Count=110, Binary Size=19072, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] gemm_kq.slang gemm_kq: Register Count=148, Binary Size=27776, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=26640
+[pipeline] matmul.slang gemm_cm2: Register Count=247, Binary Size=42496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang gemm_cm2: Register Count=158, Binary Size=29184, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] mmvq.slang mmvq: Register Count=128, Binary Size=45312, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=512
+[pipeline] matmul.slang splitk_reduce: Register Count=18, Binary Size=1536, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=255, Binary Size=52608, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=48640
+[pipeline] mmvq.slang mmvq: Register Count=166, Binary Size=59008, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=512
+[pipeline] matmul.slang splitk_reduce: Register Count=16, Binary Size=768, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang matvec_sk: Register Count=40, Binary Size=5760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] gemm_kq.slang gemm_kq: Register Count=149, Binary Size=26368, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=26640
+[pipeline] data.slang to_f16_ranged: Register Count=46, Binary Size=6528, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] mmvq.slang mmvq: Register Count=70, Binary Size=8832, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] elementwise.slang main: Register Count=118, Binary Size=7296, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=1024
+[pipeline] data.slang cache_write: Register Count=16, Binary Size=896, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq_dual.slang mmvq: Register Count=78, Binary Size=17280, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=84, Binary Size=13056, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang gemm_cm2: Register Count=247, Binary Size=42496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang matvec: Register Count=40, Binary Size=11648, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] gemm_kq.slang gemm_kq: Register Count=149, Binary Size=35584, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=30736
+[pipeline] matmul.slang gemm_cm2: Register Count=248, Binary Size=42368, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang gemm_cm2: Register Count=110, Binary Size=17280, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] gemm_kq.slang gemm_kq: Register Count=198, Binary Size=25984, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=43008
+[pipeline] mmvq.slang mmvq: Register Count=60, Binary Size=5760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=80, Binary Size=13184, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang splitk_reduce: Register Count=18, Binary Size=1664, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq.slang mmvq: Register Count=95, Binary Size=26112, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=128
+[pipeline] matmul.slang gemm_cm2: Register Count=106, Binary Size=16128, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] matmul.slang matvec_sk: Register Count=40, Binary Size=5760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=64
+[pipeline] gemm_kq.slang gemm_kq: Register Count=168, Binary Size=22912, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=34816
+[pipeline] matmul.slang gemm_cm2: Register Count=84, Binary Size=13056, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang splitk_reduce: Register Count=18, Binary Size=1536, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] gemm_kq.slang gemm_kq: Register Count=172, Binary Size=34176, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=34832
+[pipeline] matmul.slang gemm_cm2: Register Count=253, Binary Size=45056, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang gemm_cm2: Register Count=254, Binary Size=53376, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul_dual.slang gemm_cm2: Register Count=255, Binary Size=94976, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang gemm_cm2: Register Count=110, Binary Size=17920, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] data.slang f16_range_unscale: Register Count=23, Binary Size=2432, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] matmul.slang matvec_sk: Register Count=40, Binary Size=5760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=64
+[pipeline] matmul.slang matvec_sk: Register Count=40, Binary Size=6784, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=64
+[pipeline] matmul.slang splitk_reduce: Register Count=17, Binary Size=1152, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang matvec: Register Count=40, Binary Size=11648, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] data.slang gather: Register Count=16, Binary Size=1024, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang splitk_reduce: Register Count=19, Binary Size=1920, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=80, Binary Size=13184, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] mmvq.slang mmvq: Register Count=37, Binary Size=3712, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=146, Binary Size=26624, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] gemm_kq.slang gemm_kq: Register Count=174, Binary Size=32256, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=34832
+[pipeline] matmul.slang gemm_cm2: Register Count=79, Binary Size=12672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang gemm_cm2: Register Count=247, Binary Size=42496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] mmvq_dual.slang mmvq: Register Count=168, Binary Size=55168, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=768
+[pipeline] matmul.slang gemm_cm2: Register Count=255, Binary Size=54528, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=48640
+[pipeline] gemm_kq.slang gemm_kq: Register Count=177, Binary Size=40704, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=38928
+[pipeline] matmul.slang gemm_cm2: Register Count=255, Binary Size=54528, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=48640
+[pipeline] matmul.slang gemm_cm2: Register Count=248, Binary Size=42496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang gemm_cm2: Register Count=84, Binary Size=13056, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] mmvq.slang mmvq: Register Count=72, Binary Size=12800, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] mmvq.slang mmvq: Register Count=128, Binary Size=45184, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] matmul.slang splitk_reduce: Register Count=18, Binary Size=1664, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang matvec_sk: Register Count=34, Binary Size=11392, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=272
+[pipeline] matmul.slang gemm_cm2: Register Count=158, Binary Size=29184, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] matmul.slang gemm_cm2: Register Count=146, Binary Size=26752, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] data.slang f16_range_fixup: Register Count=16, Binary Size=2048, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=4
+[pipeline] matmul.slang gemm_cm2: Register Count=248, Binary Size=42368, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] gemm_kq.slang gemm_kq: Register Count=198, Binary Size=25984, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=43008
+[pipeline] matmul.slang matvec: Register Count=40, Binary Size=11648, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] gemm_kq.slang gemm_kq: Register Count=117, Binary Size=20864, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18448
+[pipeline] gemm_kq.slang gemm_kq: Register Count=124, Binary Size=28928, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=22544
+[pipeline] matmul.slang gemm_cm2: Register Count=253, Binary Size=45312, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] gemm_kq.slang gemm_kq: Register Count=201, Binary Size=40832, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=43024
+[pipeline] matmul.slang gemm_cm2: Register Count=252, Binary Size=52224, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang matvec_sk_multi: Register Count=40, Binary Size=11904, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=64
+[pipeline] matmul.slang matvec: Register Count=40, Binary Size=12032, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq.slang quantize_q8_1: Register Count=16, Binary Size=1536, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=79, Binary Size=12672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] mmvq.slang mmvq: Register Count=47, Binary Size=9088, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] matmul.slang gemm_cm2: Register Count=106, Binary Size=16128, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] matmul.slang gemm_cm2: Register Count=158, Binary Size=29184, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] gemm_kq.slang gemm_kq: Register Count=115, Binary Size=20352, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18448
+[pipeline] gemm_kq.slang gemm_kq: Register Count=115, Binary Size=19072, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18448
+[pipeline] elementwise.slang main: Register Count=122, Binary Size=12288, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=23200
+[pipeline] matmul.slang gemm_cm2: Register Count=146, Binary Size=26624, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] matmul.slang splitk_reduce: Register Count=16, Binary Size=640, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang splitk_reduce: Register Count=19, Binary Size=1920, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang matvec_sk: Register Count=40, Binary Size=5760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] gemm_kq.slang gemm_kq: Register Count=203, Binary Size=37888, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=43024
+[pipeline] mmvq.slang mmvq: Register Count=128, Binary Size=35456, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=128
+[pipeline] matmul.slang splitk_reduce: Register Count=16, Binary Size=640, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=79, Binary Size=12672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang gemm_cm2: Register Count=247, Binary Size=42496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] mmvq.slang mmvq: Register Count=37, Binary Size=3712, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=158, Binary Size=28672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] mmvq_dual.slang mmvq: Register Count=168, Binary Size=108416, Stack Size=0, Local Memory Size=68719477120, Shared Memory Size=4096
+[pipeline] matmul.slang gemm_cm2: Register Count=81, Binary Size=12672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang gemm_cm2: Register Count=106, Binary Size=16256, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] matmul.slang gemm_cm2: Register Count=110, Binary Size=17920, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] mmvq_epi.slang mmvq: Register Count=37, Binary Size=4096, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] rope.slang rope_row: Register Count=16, Binary Size=2176, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] gemm_kq.slang gemm_kq: Register Count=214, Binary Size=47488, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=47120
+[pipeline] matmul.slang gemm_cm2: Register Count=84, Binary Size=13056, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang gemm_cm2: Register Count=82, Binary Size=14976, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] gemm_kq.slang gemm_kq: Register Count=111, Binary Size=15488, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18432
+[pipeline] gemm_kq.slang gemm_kq: Register Count=152, Binary Size=35712, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=30736
+[pipeline] gemm_kq.slang gemm_kq: Register Count=149, Binary Size=26368, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=26640
+[pipeline] matmul.slang gemm_cm2: Register Count=158, Binary Size=28672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] matmul.slang gemm_cm2: Register Count=248, Binary Size=42496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang splitk_reduce: Register Count=16, Binary Size=768, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=253, Binary Size=45312, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] mmvq.slang mmvq: Register Count=166, Binary Size=59008, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] matmul.slang gemm_cm2: Register Count=110, Binary Size=17792, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] matmul.slang gemm_cm2: Register Count=249, Binary Size=42240, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang splitk_reduce: Register Count=16, Binary Size=768, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] gemm_kq.slang gemm_kq: Register Count=186, Binary Size=41344, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=38928
+[pipeline] matmul.slang matvec_sk_multi: Register Count=40, Binary Size=17920, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=64
+[pipeline] gemm_kq.slang gemm_kq: Register Count=143, Binary Size=19968, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=26624
+[pipeline] matmul.slang gemm_cm2: Register Count=82, Binary Size=12160, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang gemm_cm2: Register Count=106, Binary Size=16128, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] matmul.slang splitk_reduce: Register Count=18, Binary Size=1536, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] elementwise.slang main: Register Count=16, Binary Size=896, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq.slang mmvq: Register Count=70, Binary Size=8832, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=158, Binary Size=28672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] data.slang to_f16_ranged: Register Count=46, Binary Size=7936, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] matmul.slang gemm_cm2: Register Count=110, Binary Size=17280, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] matmul_dual.slang matvec_sk: Register Count=40, Binary Size=6272, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] elementwise.slang main: Register Count=122, Binary Size=12416, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=23200
+[pipeline] matmul.slang gemm_cm2: Register Count=158, Binary Size=28672, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] norm.slang main: Register Count=16, Binary Size=1664, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang splitk_reduce: Register Count=17, Binary Size=1152, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang splitk_reduce: Register Count=16, Binary Size=640, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq_epi.slang mmvq: Register Count=70, Binary Size=10496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=78, Binary Size=13952, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=31232
+[pipeline] matmul.slang gemm_cm2: Register Count=248, Binary Size=42368, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] mmvq.slang quantize_q8_1: Register Count=17, Binary Size=1536, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang matvec_sk: Register Count=40, Binary Size=6656, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] matmul.slang gemm_cm2: Register Count=252, Binary Size=52224, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang gemm_cm2: Register Count=158, Binary Size=31616, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] matmul.slang gemm_cm2: Register Count=110, Binary Size=17280, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] matmul.slang gemm_cm2: Register Count=146, Binary Size=26752, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] gemm_kq.slang gemm_kq: Register Count=143, Binary Size=20096, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=26624
+[pipeline] matmul.slang splitk_reduce: Register Count=18, Binary Size=1664, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq.slang mmvq: Register Count=37, Binary Size=3712, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] data.slang to_f16_ranged: Register Count=29, Binary Size=4224, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] matmul_dual.slang matvec: Register Count=48, Binary Size=24064, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=2560
+[pipeline] matmul.slang gemm_cm2: Register Count=248, Binary Size=42496, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] gemm_kq.slang gemm_kq: Register Count=174, Binary Size=32256, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=34832
+[pipeline] matmul.slang gemm_cm2: Register Count=142, Binary Size=25344, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] mmvq.slang mmvq: Register Count=96, Binary Size=25856, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=256
+[pipeline] matmul.slang gemm_cm2: Register Count=252, Binary Size=52224, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] matmul.slang gemm_cm2: Register Count=249, Binary Size=42240, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] mmvq.slang mmvq: Register Count=37, Binary Size=3712, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=110, Binary Size=17280, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] rope.slang rope_row: Register Count=29, Binary Size=3072, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] matmul.slang gemm_cm2: Register Count=110, Binary Size=17280, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] matmul.slang gemm_cm2: Register Count=106, Binary Size=16256, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] matmul.slang gemm_cm2: Register Count=146, Binary Size=28544, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=29440
+[pipeline] matmul.slang gemm_cm2: Register Count=248, Binary Size=42368, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] mmvq.slang mmvq: Register Count=37, Binary Size=3712, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] mmvq_epi.slang mmvq: Register Count=96, Binary Size=33024, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=256
+[pipeline] gemm_kq.slang gemm_kq: Register Count=216, Binary Size=46976, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=47120
+[pipeline] matmul.slang splitk_reduce: Register Count=19, Binary Size=1920, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] matmul.slang gemm_cm2: Register Count=110, Binary Size=19712, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] gemm_kq.slang gemm_kq: Register Count=119, Binary Size=20480, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18448
+[pipeline] mmvq.slang quantize_q8_1: Register Count=16, Binary Size=1536, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] data.slang f16_range_unscale: Register Count=23, Binary Size=2432, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] matmul.slang gemm_cm2: Register Count=103, Binary Size=15616, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] matmul.slang splitk_reduce: Register Count=16, Binary Size=640, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] gemm_kq_dual.slang gemm_kq: Register Count=111, Binary Size=17536, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18432
+[pipeline] mmvq.slang mmvq: Register Count=47, Binary Size=9088, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] gemm_kq.slang gemm_kq: Register Count=168, Binary Size=22912, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=34816
+[pipeline] mmvq.slang mmvq: Register Count=47, Binary Size=9088, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] matmul.slang gemm_cm2: Register Count=106, Binary Size=17792, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35840
+[pipeline] mmvq.slang mmvq: Register Count=128, Binary Size=45696, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=512
+[pipeline] matmul.slang gemm_cm2: Register Count=255, Binary Size=54528, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=48640
+[pipeline] matmul.slang gemm_cm2: Register Count=248, Binary Size=42368, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] mmvq.slang mmvq: Register Count=95, Binary Size=26240, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=256
+[pipeline] matmul.slang gemm_cm2: Register Count=248, Binary Size=42368, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=40960
+[pipeline] gemm_kq.slang gemm_kq: Register Count=203, Binary Size=37888, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=43024
+[pipeline] mmvq.slang mmvq: Register Count=128, Binary Size=45312, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=512
+[pipeline] matmul.slang matvec_sk: Register Count=40, Binary Size=5760, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] matmul.slang matvec: Register Count=40, Binary Size=11648, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] attention.slang decode_combine: Register Count=80, Binary Size=16128, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=7952
+[pipeline] attention.slang fa_mqa: Register Count=219, Binary Size=34560, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=44288
+[pipeline] attention.slang fa_mqa: Register Count=247, Binary Size=45312, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=39168
+[pipeline] attention.slang fe: Register Count=255, Binary Size=41728, Stack Size=0, Local Memory Size=68719476768, Shared Memory Size=48640
+[pipeline] attention.slang fe: Register Count=255, Binary Size=58112, Stack Size=0, Local Memory Size=68719476976, Shared Memory Size=48640
+[pipeline] attention.slang fa_mqa: Register Count=217, Binary Size=34304, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=44288
+[pipeline] attention.slang fe: Register Count=255, Binary Size=58112, Stack Size=0, Local Memory Size=68719476976, Shared Memory Size=48640
+[pipeline] attention.slang main: Register Count=40, Binary Size=29056, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=1552
+[pipeline] attention.slang fa_mqa: Register Count=247, Binary Size=45184, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=39168
+[pipeline] attention.slang fe: Register Count=255, Binary Size=41728, Stack Size=0, Local Memory Size=68719476768, Shared Memory Size=48640
+[pipeline] attention.slang main: Register Count=40, Binary Size=51840, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=3600
+[pipeline] attention.slang decode_combine: Register Count=72, Binary Size=15488, Stack Size=0, Local Memory Size=68719476752, Shared Memory Size=6928
+[pipeline] data.slang to_f16_ranged: Register Count=29, Binary Size=4224, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] mmvq.slang quantize_q8_1: Register Count=17, Binary Size=1536, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+Compiling 291 / 291, 279 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 18.31 / 18.31 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'decode', window-sized caches of 3088 rows for the 1024-key window layers in 2734 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 62 groups, 20.68 GiB weights+state
+1 segment(s): [0@0: 1669 nodes]
+Ready (decode)
+segment 0: 956 dispatches, 725 barriers per step
+--- prefill T=16384 profile, segment 0
+GPU time 6659.43 ms
+  2376.884 ms  35.7%    480x  min   4455.7 us  matmul2 [5376→21504]x2 q4_k fused[GeluTanh,Mul] gemm2 gemm_cm2 T=2048,1,1
+  1084.239 ms  16.3%    480x  min    571.3 us  attention fe T=2048,1,1
+   750.010 ms  11.3%    240x  min   2845.1 us  matmul [21504→5376] q6_k gemm_cm2 T=2048,1,1
+   635.117 ms   9.5%    240x  min   2464.3 us  matmul [21504→5376] q4_k gemm_cm2 T=2048,1,1
+   396.268 ms   6.0%    400x  min    883.3 us  matmul [8192→5376] q4_k gemm_cm2 T=2048,1,1
+   395.593 ms   5.9%    400x  min    893.5 us  matmul [5376→8192] q4_k gemm_cm2 T=2048,1,1
+   356.686 ms   5.4%    600x  min    520.4 us  matmul [5376→4096] q4_k gemm_cm2 T=2048,1,1
+   160.198 ms   2.4%     80x  min   1822.3 us  matmul [5376→16384] q4_k gemm_cm2 T=2048,1,1
+   157.705 ms   2.4%     80x  min   1795.7 us  matmul [16384→5376] q4_k gemm_cm2 T=2048,1,1
+   138.536 ms   2.1%    200x  min    623.8 us  matmul [5376→4096] q6_k gemm_cm2 T=2048,1,1
+    40.225 ms   0.6%    480x  min     65.0 us  rope+norm rope_row T=2048,1,1
+    27.067 ms   0.4%    480x  min     50.7 us  RmsNorm+fused[Add,Mul]+RmsNorm main T=2048,1,1
+    26.701 ms   0.4%    480x  min     50.7 us  RmsNorm+fused[Add]+RmsNorm main T=2048,1,1
+    22.822 ms   0.3%     80x  min    257.0 us  matmul [5376→2048] q4_k split-k gemm_cm2 T=2048,1,1
+    19.849 ms   0.3%    480x  min     22.5 us  cache_write cache_write T=2048,1,1
+    18.817 ms   0.3%    480x  min     22.5 us  RmsNorm main T=2048,1,1
+    17.870 ms   0.3%    480x  min     16.4 us  rope+norm+cache_write rope_row T=2048,1,1
+    11.920 ms   0.2%    400x  min     22.3 us  matmul [8192→5376] q4_k x→ranged f16 to_f16_ranged T=2048,1,1
+     8.456 ms   0.1%     80x  min    101.2 us  matmul [16384→5376] q4_k x→ranged f16 to_f16_ranged T=2048,1,1
+     4.611 ms   0.1%      8x  min    528.4 us  matmul [5376→262144] q4_k fused[Scale,Tanh,Scale] int-dot mmvq T=2048,1,1
+     2.485 ms   0.0%    400x  min      6.1 us  matmul [8192→5376] q4_k f16 range f16_range_unscale T=2048,1,1
+     1.971 ms   0.0%    480x  min      3.5 us  matmul2 [5376→21504]x2 q4_k fused[GeluTanh,Mul] f16 range f16_range_fixup T=2048,1,1
+     1.477 ms   0.0%    240x  min      6.1 us  matmul [21504→5376] q6_k f16 range f16_range_unscale T=2048,1,1
+     1.476 ms   0.0%    240x  min      5.5 us  matmul [21504→5376] q4_k f16 range f16_range_unscale T=2048,1,1
+     1.153 ms   0.0%     80x  min     12.3 us  matmul split-k reduce splitk_reduce T=2048,1,1
+     0.528 ms   0.0%     16x  min      4.1 us  gather gather T=2048,1,1
+     0.491 ms   0.0%     80x  min      6.1 us  matmul [16384→5376] q4_k f16 range f16_range_unscale T=2048,1,1
+     0.219 ms   0.0%      8x  min     26.6 us  fused[Scale]+RmsNorm main T=2048,1,1
+     0.033 ms   0.0%      8x  min      4.1 us  matmul [5376→262144] q4_k fused[Scale,Tanh,Scale] x→q8 quantize_q8_1 T=2048,1,1
+     0.028 ms   0.0%      8x  min      3.3 us  sample sample T=2048,1,1
+
+--- decode x64 profile, segment 0
+GPU time 1186.48 ms
+   318.193 ms  26.8%   3840x  min     79.8 us  matmul2 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq T=1,1,1
+   144.160 ms  12.2%   1920x  min     71.7 us  matmul [21504→5376] q6_k int-dot mmvq T=1,1,1
+   125.943 ms  10.6%   3840x  min     19.3 us  attention fa_mqa T=1,1,1
+   113.348 ms   9.6%   1920x  min     53.2 us  matmul [21504→5376] q4_k int-dot mmvq T=1,1,1
+    78.788 ms   6.6%   3200x  min     22.5 us  matmul [8192→5376] q4_k int-dot mmvq T=1,1,1
+    70.698 ms   6.0%   3200x  min     20.3 us  matmul [5376→8192] q4_k int-dot mmvq T=1,1,1
+    57.011 ms   4.8%   4800x  min     11.5 us  matmul [5376→4096] q4_k int-dot mmvq T=1,1,1
+    30.647 ms   2.6%     64x  min    473.1 us  matmul [5376→262144] q4_k fused[Scale,Tanh,Scale] int-dot mmvq T=1,1,1
+    30.527 ms   2.6%    640x  min     43.0 us  matmul [16384→5376] q4_k int-dot mmvq T=1,1,1
+    28.186 ms   2.4%   1600x  min     16.6 us  matmul [5376→4096] q6_k int-dot mmvq T=1,1,1
+    27.176 ms   2.3%   3840x  min      4.1 us  attention combine decode_combine T=1,1,1
+    26.558 ms   2.2%   3840x  min      5.1 us  RmsNorm+fused[Add,Mul]+RmsNorm main T=1,1,1
+    23.590 ms   2.0%    640x  min     36.7 us  matmul [5376→16384] q4_k int-dot mmvq T=1,1,1
+    22.487 ms   1.9%   3840x  min      5.3 us  RmsNorm+fused[Add]+RmsNorm main T=1,1,1
+    17.056 ms   1.4%   3840x  min      3.8 us  rope+norm+cache_write rope_row T=1,1,1
+    17.037 ms   1.4%   3840x  min      3.4 us  RmsNorm main T=1,1,1
+    15.713 ms   1.3%   3840x  min      2.5 us  cache_write cache_write T=1,1,1
+    14.517 ms   1.2%   3840x  min      3.3 us  rope+norm rope_row T=1,1,1
+     7.438 ms   0.6%   3200x  min      1.8 us  matmul [8192→5376] q4_k x→q8 quantize_q8_1 T=1,1,1
+     5.011 ms   0.4%    640x  min      7.5 us  matmul [5376→2048] q4_k int-dot mmvq T=1,1,1
+     4.338 ms   0.4%   1920x  min      2.0 us  matmul [21504→5376] q6_k x→q8 quantize_q8_1 T=1,1,1
+     4.336 ms   0.4%   1920x  min      2.0 us  matmul [21504→5376] q4_k x→q8 quantize_q8_1 T=1,1,1
+     2.448 ms   0.2%    640x  min      1.9 us  matmul [16384→5376] q4_k x→q8 quantize_q8_1 T=1,1,1
+     0.519 ms   0.0%    128x  min      3.6 us  gather gather T=1,1,1
+     0.393 ms   0.0%     64x  min      6.1 us  fused[Scale]+RmsNorm main T=1,1,1
+     0.213 ms   0.0%     64x  min      3.3 us  sample sample T=1,1,1
+     0.150 ms   0.0%     64x  min      2.0 us  matmul [5376→262144] q4_k fused[Scale,Tanh,Scale] x→q8 quantize_q8_1 T=1,1,1
+
+prefill 16384 tok: best 6756 ms = 2425.1 tok/s | decode: best 40.11, median 33.35, mean 31.99 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 24.93 | prefill median of 1: 6755.9 ms = 2425.1 tok/s | per run: prefill 2425.1 ± 0.0 tok/s of 1, decode 31.99 ± 0.00 tok/s of 1 (31.99)

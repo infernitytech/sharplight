@@ -35351,16 +35351,20 @@
       "companions": [],
       "verification": {
         "reference": "ai-sage\u0027s remote code (modeling_gigachat4.py, transformers 5.24) in float32; llama.cpp has no gigachat4 architecture",
-        "summary": "Q4_K_M cut to blocks 0-3 and 7 with 16 experts: prompt logits within 1.3e-3 of transformers in float32 on exactly the cut\u0027s weights and 24 greedy ids identical with f32 activations (8 with the default int-dot path, which leaves them at a 0.05 margin); the full Q4_K_M answers a chat prompt correctly on the CPU; tiny checkpoints (HF and GGUF) identical to the remote code on CPU",
+        "summary": "Q4_K_M cut to blocks 0-3 and 7 with 16 experts: prompt logits within 1.3e-3 (CPU, f32 activations) and 0.022 (CUDA) of transformers in float32 on exactly the cut\u0027s weights (largest logit 10.7) and 24 greedy ids identical on CPU and CUDA without the int-dot matvec (8 with it: 8-bit activations leave them at a 0.05 margin); the full Q4_K_M answers a chat prompt correctly on the CPU, on CUDA (RTX PRO 4500, 147 tok/s) and on NVIDIA Vulkan (RTX PRO 6000, 154 tok/s); tiny checkpoints (HF and GGUF) identical to the remote code on CPU, CUDA and Vulkan, batched serving and recurrent-state rollback checked on all three; on GPUs the cut is compared teacher-forced, its 7th id (a 0.0013 margin, an expert-routing near tie under f16 GEMMs) may differ",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
         "date": "2026-11-28",
         "tests": [
-          "Sharplight.Families.Tests.FamilyGenerationTests"
+          "Sharplight.Families.Tests.FamilyGenerationTests",
+          "Sharplight.Families.Tests.HubSweepFamilyServingTests",
+          "Sharplight.Families.Tests.RecurrentRollbackTests"
         ]
       },
-      "notes": "the multi-token-prediction layer is not imported; GPU providers not yet compared (#200); the MTP head is #201; ai-sage\u0027s GGUFs come from their own converter",
+      "notes": "the multi-token-prediction layer is not imported; the MTP head is #201; ai-sage\u0027s GGUFs come from their own converter",
       "licenseNotice": "GigaChat4 is under the Noncommercial License for individuals 1.0: personal, non-commercial use only; generating outputs for commercial purposes is prohibited, and so is use by charitable, educational, research or government organizations. Read the licence before you use the model.",
       "doc": [
         {

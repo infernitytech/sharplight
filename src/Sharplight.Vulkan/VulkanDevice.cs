@@ -241,6 +241,9 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             cooperativeMatrixFlexibleDimensions = true,
             cooperativeMatrixTensorAddressing = true,
             cooperativeMatrixBlockLoads = true,
+            cooperativeMatrixReductions = true,           // row maxima / sums of the cm2 flash attention (attention.slang `fc2`)
+            cooperativeMatrixConversions = true,          // accumulators into A operands, f32 into f16 matrices
+            cooperativeMatrixPerElementOperations = true, // the causal mask
         };
         if (coopMat2)
         {

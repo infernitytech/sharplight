@@ -21,7 +21,10 @@ public sealed class HostedModelOptions
 
     /// <summary>
     /// For <see cref="ModelKind.Task"/> models: the task kind (<c>speech-recognition</c>, <c>speech-synthesis</c>, <c>image-generation</c>,
-    /// ... as in <c>Sharplight.Models.ModelKinds</c>).
+    /// ... as in <c>Sharplight.Models.ModelKinds</c>). Optional for <see cref="ModelKind.Embedding"/> models (<c>text-embedding</c>,
+    /// <c>multi-vector-embedding</c>, <c>sparse-embedding</c>; default: what the model is) and <see cref="ModelKind.Reranker"/> models
+    /// (<c>text-reranking</c>, or <c>multi-vector-embedding</c> for a ColBERT model ranking by MaxSim; default: <c>text-reranking</c>, which
+    /// also takes ColBERT models).
     /// </summary>
     public string? Task { get; set; }
 

@@ -20,6 +20,15 @@ model.safetensors of Salesforce/<name>). fedora-blackwell has the environment in
   (no samples).
 
     python -I tools/timeseries-reference/reference_moirai.py --auto moirai-1.1-R-small
+- --multivariate (writes refs/<model>-multivariate.json, #112): requests with several targets and covariates in the format of reference_chronos2.py
+  (per case "targets", "covariates" [{"name", "history", "future" or null}], "horizon", "levels", "forecasts" [{"quantiles", "mean"}] per target). The
+  module is fed directly (MoiraiForecast._get_distr / Moirai2Forecast.forward with target_dim = targets, feat_dynamic_real for the covariates with a
+  known future (history + horizon steps), past_feat_dynamic_real for the past-only ones), the whole history as the context (context_length = its
+  length, so no gluonts padding or slicing); missing values are 0 with a false observation flag in every series (as AddObservedValuesIndicator; this
+  bypasses Moirai2Forecast.predict, whose CausalMeanImputation and context slicing of feat_dynamic_real do not fit covariates with a future). Moirai 1.1
+  (patch size 32): per target also "loc", "scale" and "params" as above, and the quantiles / mean of SAMPLES seeded samples.
+
+    python -I tools/timeseries-reference/reference_moirai.py --multivariate moirai-2.0-R-small moirai-1.1-R-small
 - Moirai-MoE (config without patch sizes other than 16 whose weights hold encoder.centroid): MoiraiMoEForecast at context_length = min(len(history), 1000).
   The module is decoder-only: the last context row's mixture is the next patch, which is sampled and fed back (re-scaled with it) for the next. Per
   forecast patch j the reference feeds a fixed path (feed_j = the Student-t component's location of step j, mapped back to the series' scale) and
@@ -227,9 +236,176 @@ def distribution(distr, context, horizon, patch_size):
     return {"loc": float(distr.loc[0, rows[0], 0]), "scale": float(distr.scale[0, rows[0], 0]), "params": params}
 
 
+def values(a):
+    return [None if math.isnan(v) else float(v) for v in a]
+
+
+def multivariate_cases():
+    """(name, targets, covariates [(name, history, future or None)], horizon) in the spirit of reference_chronos2.py's multivariate cases."""
+    rng = np.random.default_rng(11)
+    t = np.arange(1400)
+    # Two related targets: the second lags the first by 6 steps.
+    a = 20 + 4 * np.sin(2 * math.pi * t / 48) + rng.normal(0, 0.2, t.size)
+    b = 5 + 2 * np.sin(2 * math.pi * (t - 6) / 48) + rng.normal(0, 0.2, t.size)
+    c = 1 + 0.01 * t + rng.normal(0, 0.1, t.size)
+    # A target driven by a known-future promotion flag and a temperature, plus a past-only related series.
+    promo = (rng.random(t.size) < 0.15).astype(np.float64)
+    temperature = 15 + 8 * np.sin(2 * math.pi * t / 96) + rng.normal(0, 0.5, t.size)
+    related = 3 + np.sin(2 * math.pi * t / 24) + rng.normal(0, 0.1, t.size)
+    sales = 100 + 30 * promo + 1.5 * temperature + 4 * related + rng.normal(0, 2, t.size)
+    temperature_gaps = temperature.copy()
+    temperature_gaps[[310, 311, 400]] = np.nan
+    # Gaps: the first target starts later (leading missing patches), the second has holes; the time ids follow the union of the targets.
+    a_gaps = a[:300].copy()
+    a_gaps[:70] = np.nan
+    b_gaps = b[:300].copy()
+    b_gaps[[5, 100, 101, 102, 250]] = np.nan
+    return [
+        ("multivariate", [a[:400], b[:400]], [], 48),
+        ("three_targets", [a[:250], b[:250], c[:250]], [], 40),
+        ("multivariate_gaps", [a_gaps, b_gaps], [], 64),
+        ("multivariate_long_horizon", [a[:300], b[:300]], [], 150),
+        ("covariates", [sales[:300]], [
+            ("related", related[:300], None),
+            ("promo", promo[:300], promo[300:348]),
+            ("temperature", temperature_gaps[:300], temperature_gaps[300:348]),
+        ], 48),
+        ("covariates_long_horizon", [sales[:200]], [
+            ("promo", promo[:200], promo[200:400]),
+            ("related", related[:200], None),
+        ], 200),
+        ("targets_and_covariates", [sales[:300], temperature[:300]], [
+            ("promo", promo[:300], promo[300:364]),
+        ], 64),
+    ]
+
+
+def tensors(targets, covariates, horizon):
+    """The forward() inputs of MoiraiForecast / Moirai2Forecast: zero-filled values with observation flags, batch 1."""
+    def fill(x):
+        x = np.asarray(x, dtype=np.float32)
+        return torch.tensor(np.where(np.isnan(x), 0, x).astype(np.float32))[None], torch.tensor(~np.isnan(x))[None]
+
+    target, observed = fill(np.stack(targets, axis=-1))
+    context = target.shape[1]
+    inputs = {"past_target": target, "past_observed_target": observed, "past_is_pad": torch.zeros(1, context, dtype=torch.bool)}
+    known = [np.concatenate([h, f]) for _, h, f in covariates if f is not None]
+    past = [h for _, h, f in covariates if f is None]
+    if known:
+        inputs["feat_dynamic_real"], inputs["observed_feat_dynamic_real"] = fill(np.stack(known, axis=-1))
+    if past:
+        inputs["past_feat_dynamic_real"], inputs["past_observed_feat_dynamic_real"] = fill(np.stack(past, axis=-1))
+    return inputs, context, len(known), len(past)
+
+
+def patch_moirai2_recursion():
+    """uni2ts' Moirai2Forecast.forward feeds the first block of a horizon longer than one pass back with predict_token = num_predict_token, which only
+    fits one target (the rows of all targets are predicted together). Rebuilds forward with the token count of the assigned rows (as the later blocks
+    already use), so several targets recurse as one target does."""
+    import inspect, re, textwrap
+    import uni2ts.model.moirai2.forecast as forecast
+    source = textwrap.dedent(inspect.getsource(forecast.Moirai2Forecast.forward))
+    marker = re.compile(r"predict_token=self\.module\.num_predict_token,(\s*\)\s*expand_prediction_mask)")
+    assert len(marker.findall(source)) == 1, "uni2ts' Moirai2Forecast.forward changed; check the multivariate recursion"
+    namespace = {}
+    exec(compile(marker.sub(r"predict_token=len(adjusted_assign_index),\1", source), forecast.__file__, "exec"), forecast.__dict__, namespace)
+    forecast.Moirai2Forecast.forward = namespace["forward"]
+
+
+def moirai2_multivariate(path):
+    from uni2ts.model.moirai2 import Moirai2Forecast, Moirai2Module
+    patch_moirai2_recursion()
+    module = Moirai2Module.from_pretrained(path).eval()
+
+    def forecast(targets, covariates, horizon, levels):
+        inputs, context, known, past = tensors(targets, covariates, horizon)
+        model = Moirai2Forecast(module=module, prediction_length=horizon, context_length=context, target_dim=len(targets),
+                                feat_dynamic_real_dim=known, past_feat_dynamic_real_dim=past).eval()
+        with torch.no_grad():
+            native = model(**inputs).double().numpy()[0]   # [9, horizon(, targets)]
+        if native.ndim == 2:
+            native = native[:, :, None]
+        out = []
+        for d in range(len(targets)):
+            q = native[:, :, d].T   # [horizon, 9]
+            out.append({"quantiles": select(q, levels), "mean": q[:, LEVELS.index(0.5)].tolist()})
+        return out
+
+    return forecast
+
+
+def moirai1_multivariate(path, patch_size=32):
+    from uni2ts.model.moirai import MoiraiForecast, MoiraiModule
+    module = MoiraiModule.from_pretrained(path).eval()
+
+    def forecast(targets, covariates, horizon, levels):
+        inputs, context, known, past = tensors(targets, covariates, horizon)
+        dims = len(targets)
+        model = MoiraiForecast(module=module, prediction_length=horizon, context_length=context, patch_size=patch_size, num_samples=SAMPLES,
+                               target_dim=dims, feat_dynamic_real_dim=known, past_feat_dynamic_real_dim=past).eval()
+        with torch.no_grad():
+            distr = model._get_distr(patch_size, **inputs)
+            torch.manual_seed(0)
+            drawn = distr.sample(torch.Size((SAMPLES,)))   # [samples, 1, rows, max patch]
+        start = dims * model.context_token_length(patch_size)
+        tokens = model.prediction_token_length(patch_size)
+        out = []
+        for d in range(dims):
+            rows = [start + d * tokens + s // patch_size for s in range(horizon)]
+            cols = [s % patch_size for s in range(horizon)]
+
+            def at(x):
+                return x[0, rows, cols].double().tolist()
+
+            mixture = distr.base_dist
+            student, normal, negbin, lognormal = mixture.components
+            params = {
+                "weights": mixture.weights.probs[0, rows, cols].double().tolist(),
+                "student_t": {"df": at(student.df), "loc": at(student.loc), "scale": at(student.scale)},
+                "normal": {"loc": at(normal.loc)},
+                "negative_binomial": {"total_count": at(negbin.total_count), "logits": at(negbin.logits)},
+                "log_normal": {"loc": at(lognormal.loc), "scale": at(lognormal.scale)},
+            }
+            samples = drawn[:, 0, rows, cols].double().numpy()
+            out.append({"quantiles": np.quantile(samples, levels, axis=0).tolist(), "mean": samples.mean(axis=0).tolist(),
+                        "loc": float(distr.loc[0, rows[0], 0]), "scale": float(distr.scale[0, rows[0], 0]), "params": params})
+        return out
+
+    return forecast
+
+
+def main_multivariate(names):
+    for name in names:
+        path = ROOT + "/" + name
+        with open(path + "/config.json") as f:
+            config = json.load(f)
+        forecast = moirai2_multivariate(path) if "quantile_levels" in config else moirai1_multivariate(path)
+        out = []
+        for case, targets, covariates, horizon in multivariate_cases():
+            forecasts = forecast(targets, covariates, horizon, LEVELS)
+            out.append({
+                "name": case,
+                "targets": [values(x) for x in targets],
+                "covariates": [{"name": n, "history": values(h), "future": None if f is None else values(f)} for n, h, f in covariates],
+                "horizon": horizon,
+                "levels": LEVELS,
+                "forecasts": forecasts,
+                "history": values(targets[0]),
+                "quantiles": forecasts[0]["quantiles"],
+                "mean": forecasts[0]["mean"],
+            })
+            print(name, case, "ok", flush=True)
+        with open(f"{ROOT}/refs/{name}-multivariate.json", "w") as f:
+            json.dump({"model": name, "cases": out}, f)
+        print(name, "ok")
+
+
 def main():
     torch.set_num_threads(8)
     os.makedirs(ROOT + "/refs", exist_ok=True)
+    if "--multivariate" in sys.argv[1:]:
+        main_multivariate([a for a in sys.argv[1:] if a != "--multivariate"])
+        return
     auto = "--auto" in sys.argv[1:]
     for name in [a for a in sys.argv[1:] if a != "--auto"]:
         path = ROOT + "/" + name

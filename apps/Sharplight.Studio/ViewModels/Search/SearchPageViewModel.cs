@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
 using Sharplight.Studio.Services.Pages;
@@ -16,8 +15,9 @@ using Sharplight.Studio.ViewModels.Inference.Parameters;
 namespace Sharplight.Studio.ViewModels.Search;
 
 /// <summary>
-/// The Search page (kind <c>embeddings</c>): a folder of documents is read (PDF, Office, HTML, Markdown, text and source), cut into
-/// passages along their structure and embedded by the chosen text embedding model. The index is stored for that model and updated
+/// The Search page (kinds <c>embeddings</c>, <c>sparse-embedding</c> and <c>multi-vector-embedding</c>): a folder of documents is read
+/// (PDF, Office, HTML, Markdown, text and source), cut into passages along their structure and encoded by the chosen model: a dense text
+/// embedding (cosine similarity), SPLADE weights (an inverted index, dot product) or ColBERT token vectors (MaxSim over every passage). The index is stored for that model and updated
 /// incrementally (only changed, added and removed files are processed). A question is answered with the closest passages by embedding
 /// similarity, BM25 keywords or both (reciprocal rank fusion), optionally reranked, and with a resident chat model <c>Ask</c> writes an
 /// answer from the top passages with citations. Built from the shared inference blocks (picker, parameters, queue, history, outputs); both indexing and searching are runs
@@ -39,7 +39,7 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
     /// <param name="navigator">Moves to the library and Discover.</param>
     /// <param name="parser">Reads the documents; the default reads every supported format.</param>
     public SearchPageViewModel(StudioServices services, INavigator navigator, IDocumentParser? parser = null)
-        : base(services, navigator, ModelKindCatalog.Embeddings, "search", CreateParameters(services))
+        : base(services, navigator, SearchKinds, "search", CreateParameters(services))
     {
         _parser = parser ?? new StructuredDocumentParser();
         _indexer = new SearchIndexer(_parser);
@@ -51,7 +51,7 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
                 OnInputChanged();
             }
         };
-        Rerankers = new ModelPickerViewModel(services, ModelKindCatalog.Reranker);
+        Rerankers = new ModelPickerViewModel(services, RerankerKinds);
         Rerankers.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ModelPickerViewModel.HasModels))
@@ -61,6 +61,12 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         };
         UpdateRerankers();
     }
+
+    /// <summary>The kinds of the models that index a folder: dense, sparse (SPLADE) and late-interaction (ColBERT) embeddings.</summary>
+    public static IReadOnlyList<string> SearchKinds { get; } = [ModelKindCatalog.Embeddings, Sharplight.Models.ModelKinds.SparseEmbedding, Sharplight.Models.ModelKinds.MultiVectorEmbedding];
+
+    /// <summary>The kinds of the models that rerank: cross-encoders and decoder rerankers, and ColBERT models (MaxSim scores).</summary>
+    public static IReadOnlyList<string> RerankerKinds { get; } = [ModelKindCatalog.Reranker, Sharplight.Models.ModelKinds.MultiVectorEmbedding];
 
     /// <summary>The resident reranking models and the chosen one (used when <c>Rerank results</c> is on).</summary>
     public ModelPickerViewModel Rerankers { get; }
@@ -135,7 +141,7 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
     public bool IsWorking => Queue.IsBusy;
 
     /// <summary>What to do next, for the hint under the buttons.</summary>
-    public string RunHint => !HasModel ? "Load a text embedding model first."
+    public string RunHint => !HasModel ? "Load a text embedding model (dense, SPLADE or ColBERT) first."
         : FolderPath.Length == 0 ? "Choose a folder of documents to index."
         : !HasIndex ? "Index the folder, then ask a question."
         : _index!.ModelId != SelectedModel?.Id ? $"The index was made with {_index.ModelId}; index the folder again for this model."
@@ -295,7 +301,12 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
     private void SetIndex(SearchIndex? index)
     {
         _index = index;
-        IndexSummary = index is null ? "" : $"{index.FileCount} documents, {index.Chunks.Count} passages, {index.ModelId}";
+        IndexSummary = index is null ? "" : $"{index.FileCount} documents, {index.Chunks.Count} passages, {index.ModelId}" + index.Vectors switch
+        {
+            IndexVectors.Sparse => " (sparse)",
+            IndexVectors.MultiVector => " (token vectors)",
+            _ => "",
+        };
         OnPropertyChanged(nameof(HasIndex));
         OnInputChanged();
     }
@@ -421,8 +432,8 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         try
         {
             context.Report(null, "Loading the model");
-            using var lease = await model.AcquireEmbedderAsync(context.CancellationToken).ConfigureAwait(false);
-            update = await _indexer.UpdateAsync(folder, previous, model.Id, lease.Embedder, DocumentPrompt(lease.Embedder), options.ChunkCharacters, options.OverlapCharacters,
+            using var lease = await SearchEncoderLease.AcquireAsync(model, context.CancellationToken).ConfigureAwait(false);
+            update = await _indexer.UpdateAsync(folder, previous, model.Id, lease.Encoder, options.ChunkCharacters, options.OverlapCharacters,
                 context.Report, checkpoint: index =>
                 {
                     SearchIndexStore.Save(file, index);
@@ -591,16 +602,21 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         else
         {
             context.Report(null, "Loading the model");
-            using var lease = await model.AcquireEmbedderAsync(context.CancellationToken).ConfigureAwait(false);
+            using var lease = await SearchEncoderLease.AcquireAsync(model, context.CancellationToken).ConfigureAwait(false);
+            if (lease.Encoder.Vectors != index.Vectors)
+            {
+                throw new InvalidOperationException($"The index holds {index.Vectors} vectors, {model.Id} makes {lease.Encoder.Vectors} ones. Index the folder again.");
+            }
+
             context.Report(0.5, "Embedding the question");
-            var embedded = await lease.Embedder.EmbedAsync([query], new TextEmbeddingOptions { Prompt = QueryPrompt(lease.Embedder) }, context.CancellationToken).ConfigureAwait(false);
+            var embedded = await lease.Encoder.EncodeQueryAsync(query, context.CancellationToken).ConfigureAwait(false);
             if (options.Mode == SearchMode.Hybrid)
             {
-                ranked = await Task.Run(() => Fuse(index, embedded.Vectors[0], query, pool, wanted), context.CancellationToken).ConfigureAwait(false);
+                ranked = await Task.Run(() => Fuse(index, embedded, query, pool, wanted), context.CancellationToken).ConfigureAwait(false);
             }
             else
             {
-                ranked = await Task.Run(() => index.Rank(embedded.Vectors[0], wanted).Select(hit => (hit.Index, (double)hit.Score)).ToList(), context.CancellationToken).ConfigureAwait(false);
+                ranked = await Task.Run(() => index.Rank(embedded, wanted).Select(hit => (hit.Index, (double)hit.Score)).ToList(), context.CancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -616,7 +632,7 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         return hits;
     }
 
-    private static IReadOnlyList<(int Index, double Score)> Fuse(SearchIndex index, float[] question, string query, int pool, int wanted)
+    private static IReadOnlyList<(int Index, double Score)> Fuse(SearchIndex index, SearchVector question, string query, int pool, int wanted)
     {
         var semantic = index.Rank(question, pool).Select(hit => hit.Index).ToList();
         var keyword = index.Keyword(query, pool).Select(hit => hit.Index).ToList();
@@ -700,20 +716,16 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         }
     }
 
-    private static string? QueryPrompt(ITextEmbedder embedder) => embedder.Prompts.ContainsKey("query") ? "query" : null;
-
-    private static string? DocumentPrompt(ITextEmbedder embedder) => embedder.Prompts.ContainsKey("document") ? "document" : null;
-
     private static ParameterPanelViewModel<SearchOptions> CreateParameters(StudioServices services)
     {
         ParameterViewModel[] parameters =
         [
-            new ChoiceParameterViewModel("mode", "Search mode", "Semantic ranks by meaning (embeddings), Keyword by the words themselves (BM25), Hybrid combines both rankings by reciprocal rank fusion, which finds both paraphrases and exact names, numbers and codes.",
+            new ChoiceParameterViewModel("mode", "Search mode", "Semantic ranks by the model: by meaning (dense embeddings), by learned term weights (SPLADE) or token by token (ColBERT, MaxSim). Keyword ranks by the words themselves (BM25), Hybrid combines both rankings by reciprocal rank fusion, which finds both paraphrases and exact names, numbers and codes.",
                 [new(SearchMode.Semantic, "Semantic"), new(SearchMode.Keyword, "Keyword (BM25)"), new(SearchMode.Hybrid, "Hybrid")]),
             new NumberParameterViewModel("topk", "Results", "How many passages a search lists.", 1, 50, 1, 5),
             new NumberParameterViewModel("chunk", "Passage length", "Documents are cut into passages of about this many characters, along headings, pages and slides first; shorter passages find details, longer ones keep context. Changing it indexes the folder again.", 200, 4000, 100, 1000),
             new NumberParameterViewModel("overlap", "Overlap", "Characters that consecutive passages share, so an answer on a boundary is not lost.", 0, 1000, 50, 150),
-            new BoolParameterViewModel("rerank", "Rerank results", "Score the closest passages again with the chosen reranking model (a cross-encoder reads the question and each passage together) and list the best of them. Shown when a reranking model is loaded."),
+            new BoolParameterViewModel("rerank", "Rerank results", "Score the closest passages again with the chosen reranking model (a cross-encoder reads the question and each passage together; a ColBERT model compares their token vectors) and list the best of them. Shown when a reranking or ColBERT model is loaded."),
         ];
         ParameterPreset[] presets =
         [

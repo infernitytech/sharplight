@@ -20,7 +20,8 @@ namespace Sharplight.Architectures;
 /// <c>encoder.layers.{i}.self_attn.{q,k}_norm.weight</c>, <c>encoder.layers.{i}.ffn.{fc_gate,fc1,fc2}.weight</c>, <c>encoder.norm.weight</c>; Moirai 1.x:
 /// <c>mask_encoding.weight</c> [1, d], per patch size p <c>in_proj.p{p}.{weight,bias}</c> and the fused distribution head <c>param_proj.p{p}.{weight,bias}</c>
 /// (rows ordered step-major, see <see cref="TimeSeriesGraphs.DistributionOutput"/>); Moirai 2.0: the residual blocks
-/// <c>{in,out}_proj.{hidden,output,residual}_layer.{weight,bias}</c>.
+/// <c>{in,out}_proj.{hidden,output,residual}_layer.{weight,bias}</c>; Moirai 1.x and 2.0 multivariate graphs (dimension
+/// <see cref="TimeSeriesGraphs.VariateColumnsDimension"/>) also read <c>encoder.layers.{i}.self_attn.var_attn_bias.emb.weight</c> [2, heads].
 /// </remarks>
 public sealed class MoiraiAdapter : IModelAdapter
 {
@@ -36,10 +37,11 @@ public sealed class MoiraiAdapter : IModelAdapter
         var src = sources.Primary;
         var p = MoiraiParameters.From(src);
         var graphs = new Dictionary<string, ComputeGraph>(StringComparer.Ordinal);
+        int variates = (int)options.Dimensions.GetValueOrDefault(TimeSeriesGraphs.VariateColumnsDimension, 0);
         ModelComponent component;
         if (p.Is2)
         {
-            graphs[TimeSeriesGraphs.QuantileDecoderGraph] = MoiraiGraph.BuildDecoder(p, src.Weight);
+            graphs[TimeSeriesGraphs.QuantileDecoderGraph] = MoiraiGraph.BuildDecoder(p, src.Weight, variates);
             int sequence = Patches(p.ContextLength, p.PatchSize) + Patches(p.MaxHorizon, p.PatchSize) + p.PredictTokens;
             component = new ModelComponent
             {
@@ -82,7 +84,7 @@ public sealed class MoiraiAdapter : IModelAdapter
         {
             foreach (int size in p.PatchSizes)
             {
-                graphs[TimeSeriesGraphs.MaskedEncoderGraph(size)] = MoiraiGraph.BuildEncoder(p, size, src.Weight);
+                graphs[TimeSeriesGraphs.MaskedEncoderGraph(size)] = MoiraiGraph.BuildEncoder(p, size, src.Weight, variates);
             }
 
             int smallest = p.PatchSizes.Min();

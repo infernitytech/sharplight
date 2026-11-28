@@ -1,0 +1,6 @@
+  1075.573 ms  16.3%    480x  min    569.2 us  attention fe T=2048,1,1
+   125.944 ms  10.6%   3840x  min     19.3 us  attention fa_mqa T=1,1,1
+    27.795 ms   2.3%   3840x  min      4.1 us  attention combine decode_combine T=1,1,1
+[pipeline] attention.slang fe: Register Count=255, Binary Size=41728, Stack Size=0, Local Memory Size=68719476768, Shared Memory Size=48640
+[pipeline] attention.slang fe: Register Count=255, Binary Size=58112, Stack Size=0, Local Memory Size=68719476976, Shared Memory Size=48640
+prefill 16384 tok: best 6697 ms = 2446.3 tok/s | decode: best 44.26, median 43.94, mean 43.65 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 22.60 | prefill median of 1: 6697.4 ms = 2446.3 tok/s | per run: prefill 2446.3 ± 0.0 tok/s of 1, decode 43.65 ± 0.00 tok/s of 1 (43.65)

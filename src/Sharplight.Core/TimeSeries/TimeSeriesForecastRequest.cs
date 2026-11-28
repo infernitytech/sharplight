@@ -3,7 +3,7 @@ namespace Sharplight.TimeSeries;
 /// <summary>
 /// A multivariate forecasting task for <see cref="ITimeSeriesForecaster.ForecastAsync(TimeSeriesForecastRequest, TimeSeriesForecastOptions?, CancellationToken)"/>:
 /// one or more target series that are forecast jointly, plus covariates. All series of one request form one group: models with group attention
-/// (<see cref="ITimeSeriesForecaster.SupportsCovariates"/>, Chronos-2) share information across them; other models forecast every target on its own and
+/// (<see cref="ITimeSeriesForecaster.SupportsCovariates"/>, Chronos-2; Moirai's variate attention) share information across them; other models forecast every target on its own and
 /// reject covariates.
 /// </summary>
 public sealed record TimeSeriesForecastRequest

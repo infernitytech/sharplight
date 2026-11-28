@@ -114,6 +114,14 @@ public static class WellKnown
     /// sequence's last row, C = vocabulary).
     /// </summary>
     public const string ClassifyGraph = "classify";
+    /// <summary>
+    /// Packed-sequence graph of a sparse (SPLADE) model with the inputs of <see cref="EmbedGraph"/>: the masked-LM logits of every token,
+    /// max-pooled over each sequence and activated as the model's <see cref="Models.CanonicalKeys.SparseActivation"/> says; output
+    /// <see cref="SparseEmbeddingsOutput"/> [B, V] (one weight per vocabulary entry, mostly zero).
+    /// </summary>
+    public const string SparseEmbedGraph = "sparse_embed";
+    /// <summary>Name of the output of <see cref="SparseEmbedGraph"/>.</summary>
+    public const string SparseEmbeddingsOutput = "sparse_embeddings";
     /// <summary>Name of the embedding graph output (pooled vectors).</summary>
     public const string EmbeddingsOutput = "embeddings";
     /// <summary>Name of the logits output of the decoder and classifier graphs.</summary>
