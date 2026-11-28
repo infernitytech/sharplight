@@ -1,4 +1,5 @@
 using Sharplight.Package;
+using Sharplight.Runtime;
 using Sharplight.Studio.Services.Precompile;
 
 namespace Sharplight.Studio.Tests.Fakes;
@@ -13,11 +14,32 @@ internal sealed class FakePrecompiler : IPrecompileService
 
     public List<string> Calls { get; } = [];
 
+    /// <summary>The targets of every call, in call order (<see cref="PrecompileTargets.ThisMachine"/> for the plain overload).</summary>
+    public List<PrecompileTargets> Targets { get; } = [];
+
+    public List<KnownDevice> Known { get; } = [];
+
+    /// <summary>Builds the profile of a known model; the default names it after the model and records the driver as its code target.</summary>
+    public Func<KnownDevice, KnownDeviceOptions, DeviceProfile> CreateKnown { get; set; } = (device, options) => new DeviceProfile
+    {
+        Provider = device.Provider,
+        Name = device.Name,
+        CodeTarget = "driver-" + (options.Driver ?? "default"),
+        SubgroupSize = 32,
+        MaxSharedMemory = 49152,
+        Features = [.. options.OptionalFeatures.Order(StringComparer.Ordinal)],
+    };
+
+    public Func<DeviceProfile, bool> CompilesFor { get; set; } = _ => true;
+
     public List<PrecompileProgress> Steps { get; } = [];
 
     public TaskCompletionSource? Gate { get; set; }
 
     public Func<string, IProgress<PrecompileProgress>, CancellationToken, Task<PackagePrecompileReport>>? Run { get; set; }
+
+    /// <summary>Replaces the whole behavior with the targets at hand (e.g. the real <c>PrecompileService</c>); checked before <see cref="Run"/>.</summary>
+    public Func<string, PrecompileTargets, IProgress<PrecompileProgress>, CancellationToken, Task<PackagePrecompileReport>>? RunTargets { get; set; }
 
     public PackagePrecompileReport Report { get; set; } = new("", [], [], [], [], 0, 0, TimeSpan.Zero);
 
@@ -29,9 +51,20 @@ internal sealed class FakePrecompiler : IPrecompileService
         }
     }
 
-    public async Task<PackagePrecompileReport> PrecompileAsync(string path, IProgress<PrecompileProgress> progress, CancellationToken cancellationToken)
+    public Task<PackagePrecompileReport> PrecompileAsync(string path, IProgress<PrecompileProgress> progress, CancellationToken cancellationToken)
+        => PrecompileAsync(path, PrecompileTargets.ThisMachine, progress, cancellationToken);
+
+    public IReadOnlyList<KnownDevice> KnownDevices() => Known;
+
+    public DeviceProfile CreateKnownProfile(KnownDevice device, KnownDeviceOptions options) => CreateKnown(device, options);
+
+    public bool CanCompileFor(DeviceProfile profile) => CompilesFor(profile);
+
+    public async Task<PackagePrecompileReport> PrecompileAsync(string path, PrecompileTargets targets, IProgress<PrecompileProgress> progress,
+        CancellationToken cancellationToken)
     {
         Calls.Add(path);
+        Targets.Add(targets);
         lock (_busy)
         {
             _busy.Add(path);
@@ -39,6 +72,11 @@ internal sealed class FakePrecompiler : IPrecompileService
 
         try
         {
+            if (RunTargets is not null)
+            {
+                return await RunTargets(path, targets, progress, cancellationToken);
+            }
+
             if (Run is not null)
             {
                 return await Run(path, progress, cancellationToken);
