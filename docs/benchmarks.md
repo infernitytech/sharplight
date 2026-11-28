@@ -20005,4 +20005,182 @@ Vulkan is now 0.95x of llama.cpp CUDA's 12160 (section 133.1) and 1.12x of llama
 bench/results/s139/mb.sh vulkan|cuda q4_k "4096,14336;14336,4096" [SHARPLIGHT_GEMM_MACROS=GEMM_EXP=2] [SHARPLIGHT_GEMM_MACROS=GEMM_X_ALIGN=0]
 SHARPLIGHT_DUMP_KERNELS=dir ...     # now also writes each kernel's SPIR-V (.spv; spirv-dis it) / CUDA (.cu.txt) next to the source
 SHARPLIGHT_CUDA_TRACE=1 ...          # now prints registers, static shared memory and blocks per SM of every CUDA kernel
+
+## 141. Prefill attention on sm_120: level with FlashAttention-2 per pass; a tail split for the last wave (Qwen3-8B-FP8 prefill attention -3.4 % at pp8192, pp32768 +2.1 % = 1.05x of vLLM; RTX PRO 4500, CUDA) (2026-11-28)
+
+Issue #59 (from §116.1: Qwen3-8B-FP8 pp8192 0.91x of vLLM 0.33 on the RTX PRO 6000, `attn_prefill_native` 94.5 of 392 ms). Measured on
+the RTX PRO 4500 Blackwell (82 SMs, sm_120, 200 W; `mma.sync` f16 → f32 peak 238 TFLOPS measured), CUDA 13.2, driver 595; vLLM 0.34.0
+(torch 2.14 cu130, FLASH_ATTN = FlashAttention 2) in a venv on the same GPU. The RTX PRO 6000 was not available to this session.
+
+### 141.1 Where we stand against vLLM
+
+| | Sharplight | vLLM 0.34 | ratio |
+|---|---|---|---|
+| attention kernel, 2,048 rows after 0 / 2,048 / 6,144 keys (32 / 8 heads, d 128; ms) | 0.260 / 0.721 / 1.634 | 0.291 / 0.721 / 1.613 (bf16) | 1.12 / 1.00 / 0.99 |
+| the four 2,048-row passes of an 8,192-token prompt / one 8,192-row pass (ms) | 3.83 / 3.55 | 3.89 / 3.53 | |
+| Qwen3-8B-FP8 pp8192, whole model (tok/s, median of 5) | 13,528 | 13,291 | **1.02x** |
+| Qwen3-8B-FP8 pp32768 (tok/s) | 7,801 → **7,967** (tail split) | 7,624 | 1.02 → **1.05x** |
+
+vLLM runs pp8192 as one 8,192-row pass (`max_num_batched_tokens` 16,384); we run four 2,048-row passes. One pass would save ~8 % of
+the attention (more blocks, fuller waves), but `--batch 8192` takes the whole model only from 600 to 597 ms here, so the default stays.
+On this card our kernel equals FA2 per pass, and the whole model is already ahead of vLLM. The 0.91x of §116.1 is particular to the
+PRO 6000: its 188 SMs run a 2,048-row pass's 512 blocks (16 query tiles x 32 heads, one block per SM) in 2.72 waves, so the third wave
+leaves 28 % of the SMs idle while it runs. vLLM's single 8,192-row pass has 2,048 blocks (10.9 waves). Raw: `bench/results/s141/`.
+
+### 141.2 Inside the kernel (ablations, 2,048 rows after 6,144 keys, 1.653 ms = 147 TFLOPS)
+
+| change | ms | reading |
+|---|---|---|
+| no K / V copies at all | 1.417 | the copies cost 14 %, but not as bandwidth: copying the same (L2-resident) tile every time is 1.647 |
+| no `ldmatrix` of V | 1.518 | shared-memory traffic of the MMA operands with the copies |
+| no softmax (P = S) | 1.542 | the cap for overlapping softmax with MMAs: 7 % |
+| no P · V MMAs / no S MMAs | 1.399 / 1.389 | |
+| 64 query heads instead of 32 (grid 6.2 → 7.8 waves) | +6.6 % TFLOPS | the last wave |
+
+Measured and not kept: a software-pipelined key loop (S of tile j + 1 issued before the softmax of tile j, separate K and V rings that keep
+the two-tile prefetch distance; the next tile's MMAs interleaved with the P · V steps in the source). It is correct, but it takes 251-255
+registers and runs at 1.667-1.694 ms, because ptxas hoists the next tile's MMAs ahead of the softmax either way. Also not kept:
+`FN_MR = 2` at head size 128 (spills, 1.72-2.80 ms), 32-key tiles, 2 / 4 stages (±1 %), 4 warps. Kept: the O rescale skipped when no row
+maximum of the warp changed (the factors are exactly 1, so it is bit-identical): 1.653 → 1.634 ms.
+
+### 141.3 Tail split (`FN_TAIL`)
+
+Single-sequence passes of 16-64 query tiles and at most 8 waves (head sizes 128-256, f16 caches, no window / chunk; `SHARPLIGHT_ATTN_TAIL=0`
+turns it off) launch ceil(tiles / 2) extra grid rows. Each block evaluates eight candidate plans (split each of the shortest query
+tiles, whose keys exceed the work left per SM when it starts, into 2-4 key ranges of at least 4-16 tiles) in a fluid model of the
+block scheduler on n_past, one candidate per warp, and keeps the plan with the shortest makespan ("no split" is a candidate).
+Blocks before the first tile any candidate could split skip the plan; they only prefetch their Q rows into L1 while n_past is read.
+Pieces store their partial O, row maxima and sums in the attention scratch. The last piece to arrive (arrival counters in the decode
+counters' buffer, reset by it) merges them in piece order, so results are deterministic. Unsplit tiles are bit-identical to the plain
+grid. The model's choices against an exact replay of the scheduler are in `bench/s141_tail_sim.py` (82 SMs: 1.10 → 1.02 of the ideal
+from 2K keys; 188 SMs: 1.105 → 1.049 at 6K). A first version that replayed the scheduler exactly on the device cost ~18 µs per block,
+and the serial fluid version ~5 µs; the warp-parallel one costs ~0.
+
+Kernel (bench/s58_attn harness, 32 / 8 heads, 2,048 rows; ms, plain → tail split):
+
+| keys before | d 128 | d 256 |
+|---|---|---|
+| 0 | 0.260 → 0.264 | 0.535 → 0.532 |
+| 2,048 | 0.721 → 0.707 | 1.475 → 1.397 |
+| 4,096 | 1.180 → 1.133 | 2.425 → 2.251 |
+| 6,144 | 1.636 → 1.565 | 3.385 → 3.124 |
+| 14,336 | 3.514 → 3.323 | 7.145 → 6.537 |
+
+Longer grids lose 1-2 % to the plan (4,096 rows: 2.648 → 2.668 ms, 8,192 rows: 6.83 → 6.97 at 4K keys), which is why the lowering
+takes the tail variant only up to 8 waves (`NativeTailMaxWaves`). A 700-key sliding window got 4 % slower (short, uniform blocks), hence
+no windows. Whole model (`SHARPLIGHT_CUDA_PROFILE=1`, pp8192): attention 146.9 → 141.9 ms (`prof_fp8_8192_tail{0,1}.txt`). The GEMMs
+drift by ±1-2 % between runs on this 200 W card, so the prefill medians go 606.1 / 608.3 → 604.8 / 606.2 ms (+0.3 %) and pp32768 goes
+4200.5 → 4112.9 ms (+2.1 %).
+
+### 141.4 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Cuda.Tests `*Attention*` (new `NativeAttentionTailSplitMatchesTheGeneratedKernel`: two 2,048-row passes of 32 heads against `fa`; fails with a broken merge) | 9 / 0 failed, also with `SHARPLIGHT_ATTN_TAIL=0` |
+| Sharplight.Vulkan.Tests `*Attention*` classes on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`) | 100 / 0 failed |
+| bench/s58_attn harness against its f32 reference: windows 700 / 3,000, sinks, head size 256, n_past 1,000-1,500 | max error 1.5-1.8e-4, as without the split |
+
+### 141.5 Next
+
+- Re-measure §116.1 on the RTX PRO 6000 (188 SMs). The model expects -5 % per 2,048-row pass from 6K keys. Also check whether `--batch 8192`
+  pays off there: two thirds of the SMs fill only 2.7 waves.
+- The core is MMA issue / latency bound at ~62 % of the `mma.sync` peak, level with FA2. Beyond FA2 it needs either fewer shared-memory
+  operand bytes per MMA (two query fragments per warp without spilling: Q from shared memory, 4-warp blocks two per SM) or a
+  warp-specialized form. sm_120 has no wgmma / tcgen05, so FA3's ping-pong would have to be built from `mma.sync`.
+- The tail split for multi-sequence runs (serving prompt steps) and head size 64 (gpt-oss: 4 warps, two blocks per SM, so the
+  slots need the register occupancy).
+
+### 141.6 Reproduce
+
+```bash
+cd bench/s58_attn
+nvcc -O3 -arch=sm_120 -std=c++17 -DHQ=32 -DHKV=8 -DD=128 -DDV=128 -DTQ=2048 -DNPAST=6144 -DWINDOW=0 -DHAS_SINKS=0 -DFN_WARPS=8 -DFN_MR=1 \
+  -DFN_STAGES=3 -DFN_BC=64 -DFN_TAIL=1 -DFN_SLOTS=82 -DKFILE='"../../src/Sharplight.Shaders/Kernels/attn_prefill_native.cu"' bench_attn.cu -o b && NOREF=1 ./b
+python3 bench/s141_tail_sim.py --slots 82,188
+$VLLM_VENV/bin/python bench/s141_fa2_kernel.py                      # vLLM's FA2 kernel on the same shapes
+CLI=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
+SHARPLIGHT_ATTN_TAIL=0 $CLI ~/models/hfsnap/Qwen3-8B-FP8 --provider cuda --bench 32768 --ctx 33024   # and without the switch
+VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0 $VLLM_VENV/bin/python -I bench/vllm_single.py ~/models/hfsnap/Qwen3-8B-FP8 qwen3-8b-fp8 \
+  --points pp --reps 5 --depth 32768 --max-len 33280 --gpu-util 0.85 --out vllm.json
+```
+
+## 142. Vulkan grouped MXFP4 expert GEMM: expert-sorted rows from one base address, the dual gate / up GEMM stores the down projection's sorted f16 rows (gpt-oss-20b prefill pp2048 +3 %, pp8192 +6 %, GPU time per 2,048 rows 91.7 → 85.9 ms; outputs bit-identical; RTX PRO 6000) (2026-11-28)
+
+Issue #66 on the MultiClaude board (follow-up of #8 / §118), branch `issue-66`. The RTX PRO 6000 Blackwell Max-Q of §116 (188 SMs,
+300 W cap), GPU 0 reserved for this session. Raw output in [`bench/results/s142/`](../bench/results/s142), commands in
+`bench/s142_moe_gemm.sh`.
+
+### 142.1 Where the grouped gemm_cm2 loses
+
+`BenchTests.MoePrefill` (mxfp4, 2,048 tokens, 4 of 32 experts, skewed routing; min GPU time per launch): the dual gate / up launch
+1505 µs, the down launch 749 µs. Diagnostics (`SHARPLIGHT_GEMM_MACROS=GEMM_EXP=n`): no weight loads after the first step 963 µs,
+no activation loads 1213 µs, the E8M0 scale byte replaced by a constant 1379 µs. The 128-row tile (4 warps of 64 x 64) is at the
+register limit and spills (`SHARPLIGHT_VK_PIPELINE_STATS=1`: 255 registers, 160 bytes of local memory), two workgroups per SM.
+
+### 142.2 Changes
+
+- **Expert-sorted rows from one base address** (matmul.slang, gemm_cm2 with `MOE` and `X_SORTED`): the sorted f16 rows of a routing
+  tile are consecutive, so one base address and constant offsets serve every activation item, as for dense rows; the per-item 64-bit
+  addresses (16 registers) are gone. Dual gate / up 1505 → 1430 µs (spill 160 → 96 bytes), down unchanged (743-749 µs). Diagnostic
+  `SHARPLIGHT_GEMM_MACROS=X_ITEM_ADDR=1` restores the per-item addresses.
+- **The dual gate / up gemm_cm2 stores the down projection's input** (`MOE_Y16`, the Vulkan form of `gemm_moe_native.cu`'s `NM_Y16`):
+  the epilogue's value goes to the expert-sorted f16 rows at the row's sorted position instead of an f32 row per item, so the down
+  projection's `moe_gather_x16` is skipped. With row-ranged rows (`MOE_Y16_RS`, the default) a value of 2^15 or more is stored as an
+  f16 infinity with its f32 value in the spill rows and the row's scale word set to 1; `moe_range_fixup` (shared with CUDA) then
+  stores such rows scaled and clears every other word, as the ranged gather would. `MoeSortedStore.Producer` now covers the gemm_cm2
+  batches too (on CUDA: batches below the hand-written GEMM's range). `SHARPLIGHT_MOE_SORTED_STORE_CM2=0` keeps the f32 store and the gather.
+
+Per kernel class, one 2,048-row prefill (`profile.txt`, ms; `old` = both off, `addr` = the addressing only):
+
+| | old | addr | new |
+|---|---:|---:|---:|
+| expert gate / up | 40.82 | 39.37 | 39.05 |
+| expert down | 20.77 | 21.22 | 21.00 |
+| moe gather (+ fix-up) | 3.48 | 3.20 | 0.78 + 0.10 |
+| dense matmuls | 16.24 | 16.27 | 15.47 |
+| GPU time | 91.72 | 90.28 | 85.94 |
+
+### 142.3 Prefill
+
+`--bench N` (one N-row chunk), best of each run, three interleaved repetitions (`prefill.txt`), tok/s:
+
+| tokens | old | addr | new | change |
+|---|---:|---:|---:|---:|
+| 512 | 16,800-18,299 | 17,064-18,390 | 17,373-17,427 | noise |
+| 2,048 | 22,363-23,028 | 22,601-23,135 | 23,336-23,660 | +3 % |
+| 8,192 | 20,482-20,655 | 21,109-21,272 | 21,692-21,847 | +6 % |
+
+CUDA, same build and card (`cuda_prefill.txt`, one run each): 31,974 / 29,619 tok/s at 2,048 / 8,192 (§118: 28,356 / 29,460), so Vulkan is
+at 0.74x of CUDA at both sizes (0.72x / 0.70x before). On CUDA the sorted store now also serves the gemm_cm2 batches below the hand-written
+GEMM's range; logits there are bit-identical too (803- and 69-token prompts, `old` against `new`).
+
+**Outputs.** The values are unchanged: the store rounds each value as the gather did, and the addressing changes no arithmetic. The
+last-token logits of the 803-token README prompt and the 6 greedy tokens after it (`--trace`, `SHARPLIGHT_TRACE_LOGITS`) are
+bit-identical between `old` and `new`.
+
+### 142.4 Measured and not kept
+
+All on the dual gate / up launch of 142.1 (1430 µs with 142.2):
+
+- **Scales through shared memory** (patch: `bench/results/s142/not_kept_scale_staging_gpfx.patch`, also `GPF_X`): 16 threads load each step's E8M0 scales as 16-byte rows (16 rows of one block) into a
+  double-buffered shared tile one step ahead, and the stage decode reads them there instead of one byte load per 32 weights. 1580-1726 µs
+  in the two forms tried (scale registers held per set, or stored at the next fetch): the extra registers spill more than the byte
+  loads cost. With the activations prefetched one step instead of two (below), 1482 µs.
+- **Activations one step ahead, weights two** (`GPF_X 1`): no spill (254 registers), but 1540 µs; the activations need the two steps.
+- GPF 3 / 4 (1690 / 1738 µs), 32-value K blocks (2017 µs), `GNBUF=2` (1684 µs), the 8-warp 128 x 128 layout `SHARPLIGHT_GEMM2_CFG=2,4,4,2`
+  (186 registers, no spill, one workgroup per SM: 1438 µs, the same) and 4,2,2,4 (1512 µs).
+
+The kernel is latency-bound at 8 warps per SM: without weight loads it reaches ~283 TFLOPS, with them ~190. Larger or deeper tiles
+need more than Vulkan's 48 KiB of shared memory per workgroup or more registers; CUDA's `gemm_moe_native` (4-stage `cp.async` ring
+of raw codes, 98 KB) stays 1.3x faster.
+
+### 142.5 Tests
+
+`MoeTests.SortedStoreScalesLargeRows` (new; two gpt-oss-style blocks with fused gate / up halves on one routing, every seventh token
+300x larger, 300 / 600 tokens, the Vulkan form of `CudaCodeTests.NativeMoeSortedStoreScalesLargeRows`) runs the sorted store and the
+fix-up; with `SHARPLIGHT_F16_RANGE=0` it fails (infinities), with `SHARPLIGHT_MOE_SORTED_STORE_CM2=0` it passes the same tolerance.
+
+```bash
+MODEL=~/models/hfsnap/gpt-oss-20b bench/s142_moe_gemm.sh prefill|profile|kernel
+SHARPLIGHT_VK_PIPELINE_STATS=1 ...   # registers and local memory (spill) of the gemm_cm2 tiles
 ```

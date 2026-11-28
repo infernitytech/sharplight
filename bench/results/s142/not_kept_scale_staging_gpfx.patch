@@ -1,0 +1,250 @@
+diff --git a/src/Sharplight.Shaders/Kernels/matmul.slang b/src/Sharplight.Shaders/Kernels/matmul.slang
+index 9b67995a..117c3be0 100644
+--- a/src/Sharplight.Shaders/Kernels/matmul.slang
++++ b/src/Sharplight.Shaders/Kernels/matmul.slang
+@@ -1245,6 +1245,13 @@ void wload(WRow r, uint g32, out uint raw[GW_RAW])
+     raw[0] = c.x; raw[1] = c.y; raw[2] = c.z; raw[3] = c.w;
+     raw[4] = uint(*(uint8_t*)(r.b + uint64_t(g32) * 16));
+ }
++// The codes only (GW_SC: the scales come from the shared tile gSc).
++void wload_codes(WRow r, uint g32, out uint raw[GW_RAW])
++{
++    uint4 c = LOAD16A(r.a + uint64_t(g32) * 16);
++    raw[0] = c.x; raw[1] = c.y; raw[2] = c.z; raw[3] = c.w;
++    raw[4] = 0;
++}
+ void wdecode(uint raw[GW_RAW], out uint4 o[4])
+ {
+     uint4 c = uint4(raw[0], raw[1], raw[2], raw[3]);
+@@ -1262,6 +1269,11 @@ void wdecode(uint raw[GW_RAW], out uint4 o[4])
+ #endif
+ 
+ #ifdef KERNEL_GEMM_CM2
++#if GW_UNIT == 32
++// GW_SC (see gemm_cm2): the E8M0 scales of two K steps, [step parity][tile row group][block of the step] x 16 bytes (one per row).
++#define GW_NSC (GBN / 16 * (GBK / 32))
++groupshared uint gSc[2 * GW_NSC * 4];
++#endif
+ groupshared float gC[WARPS_M * WARPS_N * 256];
+ #if MOE
+ groupshared uint gItem[GBM];
+@@ -1371,7 +1383,18 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
+ #ifndef GPF
+ #define GPF 1
+ #endif
+-    uint4 xs[GPF][GA_PER_T];
++    // GPF_X: register sets of prefetched activations. 1 with two weight sets (GPF 2, single-buffered tiles): the activations
++    // (expert-sorted f16 rows, L2 resident) are loaded one step ahead and the raw weights two; the second activation set cost
++    // 32 registers of the 128-row tile, which spilled at the 255 limit.
++#ifndef GPF_X
++#if GPF == 2 && GNBUF == 1 && !SPLIT_LO
++#define GPF_X 1
++#else
++#define GPF_X GPF
++#endif
++#endif
++#define XSET(set) ((set) % GPF_X)
++    uint4 xs[GPF_X][GA_PER_T];
+ #ifdef GW_RAW
+     uint ws[GPF][GB_PER_T][GW_RAW];
+ #else
+@@ -1406,6 +1429,13 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
+     uint64_t xrb0 = uint64_t(p.x) + (uint64_t(t0 + tid / GQ) * X_STRIDE + (tid % GQ) * 8) * 2;
+     #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
+         { dst = 0; if ((t) < ROWS_LIVE) dst = GX_LOAD16(xrb0 + (uint64_t(it) * (GTHREADS / GQ) * X_STRIDE + (k)) * 2); }
++#elif X_F16 && MOE && X_SORTED && GTHREADS % GQ == 0 && !defined(X_ITEM_ADDR)
++    // Expert-sorted rows are the tile's rows in sequence (row rowOff + t), so as for dense rows one base address and constant
++    // offsets serve every item (rows past the tile's live rows are not loaded). Saves the per-item 64-bit addresses (registers
++    // of the 128-row tile, which is at the 255 limit).
++    uint64_t xrb0 = uint64_t(p.x) + (uint64_t(rowOff + tid / GQ) * X_STRIDE + (tid % GQ) * 8) * 2;
++    #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
++        { dst = 0; if ((t) < ROWS_LIVE) dst = GX_LOAD16(xrb0 + (uint64_t(it) * (GTHREADS / GQ) * X_STRIDE + (k)) * 2); }
+ #elif X_F16
+     // Per-item row addresses are loop invariant (the row is clamped; rows past the tile load zeros).
+     uint64_t xrb[GA_PER_T];
+@@ -1436,16 +1466,62 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
+         wr[it] = wrow(wbase, min(n0 + idx / (GBK / GW_UNIT), uint(N) - 1));
+ #endif
+     }
++    // GW_SC (MXFP4R, two register sets on a single-buffered tile, the loop where register set = step parity): the E8M0 scales
++    // of a step are not loaded per unit (one byte load per 32 weights, ~8 % of the dual gate / up GEMM at 2048 rows on the RTX PRO
++    // 6000) but as 16-byte rows of 16 scales by GW_NSC threads, one step ahead of the codes: FETCH of step u loads the scales of
++    // step u + 1 into scs[set], STAGE of step t stores them into gSc[(t + 1) % 2] and decodes step t with gSc[t % 2] (written by
++    // the previous STAGE, a barrier ago). Same scale bytes, same decode.
++#if GPF == 2 && GNBUF == 1 && !defined(GW_SC)
++#define GW_SC 1
++#endif
++#ifndef GW_SC
++#define GW_SC 0
++#endif
++#if GW_SC
++    uint64_t scBase = 0;
++    if (tid < GW_NSC)
++    {
++        uint gi = tid / (GBK / 32);
++#if DUAL
++        uint8_t* sm = (gi & 1) != 0 ? wbase2 : wbase;
++        uint srow = min(n0 + (gi >> 1) * 16, uint(N) - 1);
++#else
++        uint8_t* sm = wbase;
++        uint srow = min(n0 + gi * 16, uint(N) - 1);
++#endif
++        scBase = uint64_t(sm) + uint64_t(srow >> 4) * 16 * ROW_BYTES + 256 * (ROW_BYTES / 17) + (tid % (GBK / 32)) * 16;
++    }
++    uint4 scs = 0;
++    // FETCH of step u: store the scales of step u (loaded by the previous FETCH) into gSc[u % 2], load those of step u + 1.
++    #define SCLOAD(set, k0)                                                                             \
++        { if (tid < GW_NSC) { uint so = ((set) * GW_NSC + tid) * 4;                                       \
++            gSc[so] = scs.x; gSc[so + 1] = scs.y; gSc[so + 2] = scs.z; gSc[so + 3] = scs.w;              \
++            if ((k0) < kEnd && GEMM_EXP != 3) scs = LOAD16A(scBase + uint64_t((k0) / 32) * 16); } }
++    #define SCSTORE(set, par)
++    #define SCFIRST() { if (tid < GW_NSC) scs = LOAD16A(scBase + uint64_t(kBeg / 32) * 16); }
++    #define WLOAD_UNIT wload_codes
++#else
++    #define SCLOAD(set, k0)
++    #define SCSTORE(set, par)
++    #define WLOAD_UNIT wload
++#endif
+     // Rows past N stage the decode of zero codes, which the stores never read back.
+ #if DUAL
+     #define WLOAD(set, it, row, g)                                                                      \
+         { uint tr = (row) - n0;                                                                         \
+           [ForceUnroll] for (uint u = 0; u < GW_RAW; u++) ws[set][it][u] = 0;                             \
+-          if (N % GBN_OUT == 0 || n0 + (tr >> 5) * 16 + (tr & 15) < N) wload(wr[it], g, ws[set][it]); }
++          if (N % GBN_OUT == 0 || n0 + (tr >> 5) * 16 + (tr & 15) < N) WLOAD_UNIT(wr[it], g, ws[set][it]); }
+ #else
+-    #define WLOAD(set, it, row, g) { [ForceUnroll] for (uint u = 0; u < GW_RAW; u++) ws[set][it][u] = 0; if (N % GBN == 0 || (row) < N) wload(wr[it], g, ws[set][it]); }
++    #define WLOAD(set, it, row, g) { [ForceUnroll] for (uint u = 0; u < GW_RAW; u++) ws[set][it][u] = 0; if (N % GBN == 0 || (row) < N) WLOAD_UNIT(wr[it], g, ws[set][it]); }
+ #endif
++#if GW_SC
++    // r, q: the unit's tile row and block of the step (STAGE's loop variables); set = the step's parity.
++    #define WSTAGE(set, it, ob, row)                                                                    \
++        { ws[set][it][4] = (gSc[((set) * GW_NSC + (r >> 4) * (GBK / 32) + q) * 4 + ((r & 15) >> 2)] >> (8 * (r & 3))) & 0xFFu; \
++          uint4 d[GW_UNIT / 8]; wdecode(ws[set][it], d); [ForceUnroll] for (uint u = 0; u < GW_UNIT / 8; u++) gB[(ob) + u] = d[u]; }
++#else
+     #define WSTAGE(set, it, ob, row) { uint4 d[GW_UNIT / 8]; wdecode(ws[set][it], d); [ForceUnroll] for (uint u = 0; u < GW_UNIT / 8; u++) gB[(ob) + u] = d[u]; }
++#endif
+ #elif GEMM_SPLIT && !SPLIT_LO
+     #define WLOAD(set, it, row, g)                                                                      \
+         { ws[set][it][0] = 0; ws[set][it][1] = 0;                                                       \
+@@ -1520,24 +1596,34 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
+ #else
+     #define X_K(k0, q) ((k0) + (q) * 8)
+ #endif
+-    #define FETCH(set, k0)                                                                              \
++#ifndef SCLOAD
++    #define SCLOAD(set, k0)
++    #define SCSTORE(set, par)
++#endif
++#ifndef GW_SC
++#define GW_SC 0
++#endif
++    #define FETCH_X(set, k0)                                                                            \
+     [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)                                                \
+     {                                                                                                   \
+         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                       \
+         uint t = t0 + r;                                                                                \
+-        if (GEMM_EXP != 4 || (k0) == kBeg) GEMM_LOAD_X(t, X_K(k0, q), xs[set][it], XS_LO(set, it))      \
+-    }                                                                                                   \
++        if (GEMM_EXP != 4 || (k0) == kBeg) GEMM_LOAD_X(t, X_K(k0, q), xs[XSET(set)][it], XS_LO(set, it)) \
++    }
++    #define FETCH(set, k0) FETCH_X(set, k0) FETCH_W(set, k0)
++    #define FETCH_W(set, k0)                                                                            \
+     [ForceUnroll] for (uint it = 0; it < GB_PER_T; it++)                                                \
+     {                                                                                                   \
+         uint idx = tid + it * GTHREADS, r = idx / (GBK / GW_UNIT), q = idx % (GBK / GW_UNIT);           \
+         if (GEMM_EXP != 3 || (k0) == kBeg) WLOAD(set, it, n0 + r, (k0) / GW_UNIT + q)                  \
+-    }
++    }                                                                                                   \
++    SCLOAD(set, (k0) + GBK)
+     #define STAGE(set, buf)                                                                             \
+     [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)                                                \
+     {                                                                                                   \
+         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                       \
+         uint ia = ((buf) * GBM * GAS + r * GAS + q * 8) / 8;                                            \
+-        gA[ia] = xs[set][it];                                                                           \
++        gA[ia] = xs[XSET(set)][it];                                                                     \
+         STAGE_LO_A(set, it, ia)                                                                         \
+     }                                                                                                   \
+     [ForceUnroll] for (uint it = 0; it < GB_PER_T; it++)                                                \
+@@ -1545,7 +1631,8 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
+         uint idx = tid + it * GTHREADS, r = idx / (GBK / GW_UNIT), q = idx % (GBK / GW_UNIT);           \
+         uint ob = ((buf) * GBN * GAS + r * GAS + q * GW_UNIT) / 8;                                      \
+         WSTAGE(set, it, ob, n0 + r)                                                                     \
+-    }
++    }                                                                                                   \
++    SCSTORE(set, (set) ^ 1)
+ #if SPLIT_LO
+     // The three products of a 16-value K slice (hi·lo, lo·hi, then hi·hi) accumulate on the tensor cores from zero, and the
+     // slice sum is added to the f32 accumulator with an IEEE add: the tensor cores' accumulation (truncating alignment)
+@@ -1630,13 +1717,57 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
+         GroupMemoryBarrierWithGroupSync();
+         if (s + 4 < steps) { FETCH(0, kBeg + (s + 4) * GBK) }
+     }
++#elif GPF == 2 && GPF_X == 1
++    // Two weight register sets and one activation set (see GPF_X), the loop unrolled by two so that the sets stay static:
++    // entering step s, smem holds step s and weight set (s + 1) % 2 the loads of step s + 1; the activations of step s + 1 are
++    // issued with the weights of step s + 2, before the MMAs of step s.
++    uint steps = (kEnd - kBeg) / GBK;
++#if GW_SC
++    SCFIRST()
++#endif
++    if (steps > 0)
++    {
++        FETCH(0, kBeg)
++#if GW_SC
++        GroupMemoryBarrierWithGroupSync();
++#endif
++        STAGE(0, 0u)
++    }
++    if (steps > 1) { FETCH_W(1, kBeg + GBK) }
++    GroupMemoryBarrierWithGroupSync();
++    for (uint s = 0; s < steps; s += 2)
++    {
++        if (s + 2 < steps) { FETCH_W(0, kBeg + (s + 2) * GBK) }
++        if (s + 1 < steps) { FETCH_X(1, kBeg + (s + 1) * GBK) }
++        COMPUTE(0u)
++        GroupMemoryBarrierWithGroupSync();
++        if (s + 1 >= steps) break;
++        STAGE(1, 0u)
++        GroupMemoryBarrierWithGroupSync();
++        if (s + 3 < steps) { FETCH_W(1, kBeg + (s + 3) * GBK) }
++        if (s + 2 < steps) { FETCH_X(0, kBeg + (s + 2) * GBK) }
++        COMPUTE(0u)
++        GroupMemoryBarrierWithGroupSync();
++        if (s + 2 < steps)
++        {
++            STAGE(0, 0u)
++            GroupMemoryBarrierWithGroupSync();
++        }
++    }
+ #elif GPF == 2
+     // Two register sets, the loop unrolled by two so that the sets stay static: entering step s, smem holds step s and set
+     // (s + 1) % 2 the loads of step s + 1.
+     uint steps = (kEnd - kBeg) / GBK;
++#if GW_SC
++    // The scales of step 0 (the FETCHes store those the previous one loaded).
++    SCFIRST()
++#endif
+     if (steps > 0)
+     {
+         FETCH(0, kBeg)
++#if GW_SC
++        GroupMemoryBarrierWithGroupSync();
++#endif
+         STAGE(0, 0u)
+     }
+     if (steps > 1) { FETCH(1, kBeg + GBK) }
+@@ -1720,7 +1851,12 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
+     #undef COMPUTE
+     #undef X_K
+     #undef FETCH
++    #undef FETCH_X
++    #undef FETCH_W
++    #undef XSET
+     #undef STAGE
++    #undef SCLOAD
++    #undef SCSTORE
+     #undef GEMM_LOAD_X
+     #undef STAGE_LO_A
+     #undef XS_LO

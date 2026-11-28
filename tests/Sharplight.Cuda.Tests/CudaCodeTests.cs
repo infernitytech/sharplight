@@ -589,23 +589,50 @@ public sealed class CudaCodeTests
         }
     }
 
-    /// <summary>
-    /// Causal attention of <see cref="NativeAttentionMatchesTheCpu"/>: three prompt chunks written to f16 caches and attended, the outputs of
-    /// all chunks concatenated.
-    /// </summary>
-    private static float[] RunCachedAttention(IComputeDevice device, int headSize, int window, bool sinks)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NativeAttentionTailSplitMatchesTheGeneratedKernel(bool sinks)
     {
-        const int Hq = 8, Hkv = 2;
-        int[] chunks = [150, 70, 5];
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeAttention), "The GPU has no hand-written flash attention (compute capability below 8.0).");
+
+        // Two 2,048-row passes of 32 query heads (head size 128): 16 query tiles of 32 heads, a short grid whose last wave the tail split
+        // of attn_prefill_native.cu divides (the second pass, after 2,048 keys, splits on GPUs of fewer than ~190 SMs); the generated flash
+        // kernel serves the same attention with the feature disabled.
+        int[] chunks = [2048, 2048];
+        var actual = RunCachedAttention(provider.OpenDevice(info), 128, 0, sinks, 32, 8, chunks);
+        var generated = new DeviceOptions();
+        generated.DisabledFeatures.Add(DeviceFeatures.NativeAttention);
+        var reference = RunCachedAttention(provider.OpenDevice(info, generated), 128, 0, sinks, 32, 8, chunks);
+        for (int i = 0; i < reference.Length; i++)
+        {
+            Assert.True(Math.Abs(reference[i] - actual[i]) <= 5e-3 + 5e-3 * Math.Abs(reference[i]), $"o[{i}]: {actual[i]} vs the generated kernel's {reference[i]}");
+        }
+    }
+
+    /// <summary>Per-head sink logits of the attention tests (repeated over the heads).</summary>
+    private static readonly float[] SinkLogits = [1.5f, -2f, 0.7f, 4f, 0f, -1f, 2.5f, 0.3f];
+
+    /// <summary>
+    /// Causal attention of <see cref="NativeAttentionMatchesTheCpu"/>: prompt chunks (default 150, 70 and 5 rows of 8 query heads on 2 KV
+    /// heads) written to f16 caches and attended, the outputs of all chunks concatenated.
+    /// </summary>
+    private static float[] RunCachedAttention(IComputeDevice device, int headSize, int window, bool sinks, int hq = 8, int hkv = 2, int[]? passes = null)
+    {
+        int[] chunks = passes ?? [150, 70, 5];
         int total = chunks.Sum();
+        int maxRows = Math.Max(256, chunks.Max());
         using (device)
         {
             var tg = new TG("cuda-native-attention");
-            var qi = tg.InF("q", TG.T, Hq, headSize);
-            var ki = tg.InF("k", TG.T, Hkv, headSize);
-            var vi = tg.InF("v", TG.T, Hkv, headSize);
-            var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, headSize);
-            var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, headSize);
+            var qi = tg.InF("q", TG.T, hq, headSize);
+            var ki = tg.InF("k", TG.T, hkv, headSize);
+            var vi = tg.InF("v", TG.T, hkv, headSize);
+            var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), hkv, headSize);
+            var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), hkv, headSize);
             tg.B.CacheWrite(kc, ki);
             tg.B.CacheWrite(vc, vi);
             tg.B.RuntimeScalar("n_past");
@@ -619,7 +646,7 @@ public sealed class CudaCodeTests
             if (sinks)
             {
                 attrs.Add(("sinks", true));
-                inputs = [.. inputs, tg.WF("sinks", [1.5f, -2f, 0.7f, 4f, 0f, -1f, 2.5f, 0.3f], Hq)];
+                inputs = [.. inputs, tg.WF("sinks", [.. Enumerable.Range(0, hq).Select(h => SinkLogits[h % SinkLogits.Length])], hq)];
             }
 
             tg.B.Output("o", tg.B.Emit1("CachedAttention", inputs, Attributes.From([.. attrs])));
@@ -627,25 +654,25 @@ public sealed class CudaCodeTests
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
                 Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions { MaxTokens = 256, ContextLength = 256 },
+                Compile = new CompileOptions { MaxTokens = maxRows, ContextLength = Math.Max(256, total) },
                 ReservePerDevice = 0,
             });
             float[] Values(int count, float step, float amplitude) => [.. Enumerable.Range(0, count).Select(i => amplitude * MathF.Sin(i * step))];
-            var q = Values(total * Hq * headSize, 0.37f, 2f);
-            var k = Values(total * Hkv * headSize, 0.53f, 2f);
-            var v = Values(total * Hkv * headSize, 0.71f, 1f);
-            var output = new float[total * Hq * headSize];
+            var q = Values(total * hq * headSize, 0.37f, 2f);
+            var k = Values(total * hkv * headSize, 0.53f, 2f);
+            var v = Values(total * hkv * headSize, 0.71f, 1f);
+            var output = new float[total * hq * headSize];
             int past = 0;
             foreach (int c in chunks)
             {
-                model.SetInput<float>(qi, q.AsSpan(past * Hq * headSize, c * Hq * headSize));
-                model.SetInput<float>(ki, k.AsSpan(past * Hkv * headSize, c * Hkv * headSize));
-                model.SetInput<float>(vi, v.AsSpan(past * Hkv * headSize, c * Hkv * headSize));
+                model.SetInput<float>(qi, q.AsSpan(past * hq * headSize, c * hq * headSize));
+                model.SetInput<float>(ki, k.AsSpan(past * hkv * headSize, c * hkv * headSize));
+                model.SetInput<float>(vi, v.AsSpan(past * hkv * headSize, c * hkv * headSize));
                 var parameters = new RunParameters();
                 parameters.Symbols["T"] = c;
                 parameters.Scalars["n_past"] = past;
                 model.Run(parameters);
-                model.GetOutput<float>("o", output.AsSpan(past * Hq * headSize, c * Hq * headSize));
+                model.GetOutput<float>("o", output.AsSpan(past * hq * headSize, c * hq * headSize));
                 past += c;
             }
 
