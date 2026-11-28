@@ -95,14 +95,9 @@ internal sealed partial class OnnxTranslator
             {
                 (cos, sin) = RuntimeRotaryRows(cosCache, sinCache, Idx(positionIds), s, name);
             }
-            else if (starts is [var p])
-            {
-                (cos, sin) = RotaryTables(cosCache, sinCache, [.. Enumerable.Range(0, (int)s).Select(i => p + i)], name);
-            }
             else
             {
-                var positions = _b.Add(Rs(start!, 0, 1), F32Const([.. Enumerable.Range(0, (int)s).Select(i => (float)i)], name + ".offsets"));
-                (cos, sin) = RuntimeRotaryRows(cosCache, sinCache, Emit("Cast", [positions], Attributes.From(("type", "i32"))), s, name);
+                (cos, sin) = RotaryAtStarts(cosCache, sinCache, s, starts, start, name);
             }
 
             bool interleaved = n.Int("rotary_interleaved", 0) != 0;
@@ -249,6 +244,18 @@ internal sealed partial class OnnxTranslator
         var rows = _b.Constant(name + ".row", DataType.F32, new Shape(t, 1), ToBytes([.. Enumerable.Range(0, (int)t).Select(j => (float)j)]));
         var kept = _b.Mul(Grow(pastBuffer, past), _b.Binary("Less", rows, first));
         return _b.Add(kept, Emit("BatchMatMul", [select, fresh]));
+    }
+
+    /// <summary>cos/sin rows of the positions p_b + 0..S-1: the constant start <paramref name="starts"/>[0] or the runtime starts [B].</summary>
+    private (Value Cos, Value Sin) RotaryAtStarts(OnnxConst cosCache, OnnxConst sinCache, long s, long[]? starts, Value? start, string name)
+    {
+        if (starts is [var p])
+        {
+            return RotaryTables(cosCache, sinCache, [.. Enumerable.Range(0, (int)s).Select(i => p + i)], name);
+        }
+
+        var positions = _b.Add(Rs(start!, 0, 1), F32Const([.. Enumerable.Range(0, (int)s).Select(i => (float)i)], name + ".offsets"));
+        return RuntimeRotaryRows(cosCache, sinCache, Emit("Cast", [positions], Attributes.From(("type", "i32"))), s, name);
     }
 
     /// <summary>cos/sin cache rows of runtime positions [B, S] (i32) as [B, S, 1, R/2].</summary>

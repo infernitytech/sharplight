@@ -106,10 +106,13 @@ def words(chars):
 
 
 class Case:
-    def __init__(self, name, op, inputs, outputs, attrs=None, inits=None, domain=MS, opset=21, extra_nodes=(), ref=None, exact=False):
+    def __init__(self, name, op, inputs, outputs, attrs=None, inits=None, domain=MS, opset=21, extra_nodes=(), ref=None, exact=False,
+                 shared=None):
         """inputs: list of (name, array or None for an absent optional input); inits: {name: array} (constant inputs); ref: a numpy
         reference (inputs and constants by name -> outputs) for operators only onnxruntime's GPU providers implement; exact: use ref
-        even where onnxruntime runs the case, because its CPU kernel is not exact on every machine."""
+        even where onnxruntime runs the case, because its CPU kernel is not exact on every machine; shared: {input: output} pairs that
+        onnxruntime must run in one buffer (SparseAttention's past / present key and value)."""
+        self.shared = shared or {}
         self.name, self.op, self.inputs, self.outputs = name, op, inputs, outputs
         self.attrs, self.inits, self.domain, self.opset = attrs or {}, inits or {}, domain, opset
         self.extra_nodes = extra_nodes
@@ -574,7 +577,132 @@ def cases():
              [("ys", None), ("yz", None), ("a", qa), ("as", None), ("az", None), ("b", u8(B, 3, 4, 4)), ("bs", None), ("bz", None)], ["y"],
              {"axis": 1}, inits={"ys": ys_, "yz": yz, "as": as_, "az": az, "bs": bs_, "bz": bz}),
     ]
+
+    # ---- SparseAttention (Phi-3-small block-sparse attention): CSR block masks cycled over heads, a shared past / present buffer -------
+    out += sparse_attention_cases(cos16, sin16)
     return out
+
+
+def block_layouts(count, blocks, local, stride):
+    """Phi-3-small style block masks [count, blocks, blocks]: the `local` latest blocks plus every stride-th block column (shifted per
+    layout), causal at block level."""
+    layouts = np.zeros((count, blocks, blocks), np.int32)
+    for l in range(count):
+        for r in range(blocks):
+            for c in range(r + 1):
+                layouts[l, r, c] = r - c < local or (c + l + 1) % stride == 0
+    return layouts
+
+
+def csr(layouts):
+    rows = np.stack([np.concatenate([[0], np.cumsum(l.sum(1))]) for l in layouts]).astype(np.int32)
+    cols = np.full((len(layouts), int(rows[:, -1].max())), -1, np.int32)
+    for i, l in enumerate(layouts):
+        c = np.concatenate([np.nonzero(r)[0] for r in l])
+        cols[i, :len(c)] = c
+    return rows, cols
+
+
+def ref_sparse_attention(v, layouts, nq, nkv, block, cos=None, sin=None, packed=False, scale=None):
+    """numpy SparseAttention (float64): row b's new tokens start at key_total_sequence_lengths[b] - S and overwrite those rows of the
+    past buffer; query i of row b sees key j <= p_b + i whose block pair is set in layout h mod L."""
+    q = v["q"]
+    b_, s, _ = q.shape
+    pk, pv, lengths = v["pk"].astype(np.float64).copy(), v["pv"].astype(np.float64).copy(), v["ktl"]
+    d = pk.shape[3]
+    if packed:
+        q, k, val = q[..., :nq * d], q[..., nq * d:(nq + nkv) * d], q[..., (nq + nkv) * d:]
+    else:
+        k, val = v["k"], v["v"]
+    qh, kh, vh = q.reshape(b_, s, nq, d).astype(np.float64), k.reshape(b_, s, nkv, d).astype(np.float64), val.reshape(b_, s, nkv, d)
+
+    def rotate(x, positions):
+        half = cos.shape[1]
+        c, sn = cos[positions][:, None, :], sin[positions][:, None, :]
+        x1, x2 = x[..., :half], x[..., half:2 * half]
+        return np.concatenate([x1 * c - x2 * sn, x2 * c + x1 * sn, x[..., 2 * half:]], axis=-1)
+
+    y = np.zeros((b_, s, nq, d))
+    for b in range(b_):
+        p = int(lengths[b]) - s
+        if cos is not None:
+            qh[b], kh[b] = rotate(qh[b], np.arange(p, p + s)), rotate(kh[b], np.arange(p, p + s))
+        pk[b, :, p:p + s], pv[b, :, p:p + s] = kh[b].transpose(1, 0, 2), vh[b].transpose(1, 0, 2)
+        for h in range(nq):
+            layout, g = layouts[h % len(layouts)], h // (nq // nkv)
+            for i in range(s):
+                pos = p + i
+                seen = [j for j in range(pos + 1) if layout[pos // block, j // block]]
+                scores = pk[b, g, seen] @ qh[b, i, h] * (scale or 1 / np.sqrt(d))
+                w = np.exp(scores - scores.max())
+                y[b, i, h] = (w / w.sum()) @ pv[b, g, seen]
+    return [y.reshape(b_, s, nq * d), pk, pv]
+
+
+def sparse_attention_cases(cos16, sin16):
+    B, NQ, NKV, BLOCK, M = 2, 4, 2, 4, 16
+
+    def case(name, s, lengths, layouts, rotary=False, packed=False, attrs=None, ref=False, constant=False):
+        d = 16 if rotary else 8
+        rows, cols = csr(layouts)
+        ins = [("q", f32(B, s, (NQ + 2 * NKV) * d)), ("k", None), ("v", None)] if packed else \
+              [("q", f32(B, s, NQ * d)), ("k", f32(B, s, NKV * d)), ("v", f32(B, s, NKV * d))]
+        ins += [("pk", f32(B, NKV, M, d)), ("pv", f32(B, NKV, M, d)), ("rows", None), ("cols", None),
+                ("total", np.array(max(lengths), np.int32)), ("ktl", None if constant else np.array(lengths, np.int32))]
+        inits = {"rows": rows, "cols": cols} | ({"ktl": np.array(lengths, np.int32)} if constant else {})
+        if rotary:
+            ins += [("cos", None), ("sin", None)]
+            inits |= {"cos": cos16, "sin": sin16}
+        a = {"num_heads": NQ, "kv_num_heads": NKV, "sparse_block_size": BLOCK} | (attrs or {})
+        if rotary:
+            a["do_rotary"] = 1
+        reference = (lambda v: ref_sparse_attention(v, layouts, NQ, NKV, BLOCK, cos16 if rotary else None, sin16 if rotary else None,
+                                                    packed, a.get("scale")))
+        return Case(name, "SparseAttention", ins, ["y", "present_k", "present_v"], a, inits=inits, shared={"pk": "present_k", "pv": "present_v"},
+                    ref=reference, exact=ref)
+
+    two = block_layouts(2, M // BLOCK, 1, 2)
+    return [
+        case("ms_sparse_attention_prompt", 8, [8, 8], two),
+        case("ms_sparse_attention_prompt_packed", 8, [8, 8], two, packed=True),
+        case("ms_sparse_attention_decode", 1, [11, 11], two),
+        case("ms_sparse_attention_append", 3, [14, 14], two),
+        case("ms_sparse_attention_one_layout", 6, [10, 10], block_layouts(1, M // BLOCK, 1, 3)),
+        case("ms_sparse_attention_four_layouts", 5, [13, 13], block_layouts(4, M // BLOCK, 1, 2), attrs={"scale": 0.3}),
+        case("ms_sparse_attention_decode_rotary", 1, [9, 9], two, rotary=True),
+        case("ms_sparse_attention_prompt_rotary", 8, [8, 8], two, rotary=True),
+        # Rows of different lengths: onnxruntime's CPU kernel attends inconsistently for rows shorter than total_sequence_length (other heads
+        # than the first read other key ranges), so this case takes the numpy reference of the operator's definition.
+        case("ms_sparse_attention_decode_ragged", 1, [11, 6], two, ref=True),
+        # key_total_sequence_lengths as an initializer: the start rows are resolved at import.
+        case("ms_sparse_attention_append_const_lengths", 3, [14, 14], two, constant=True),
+        case("ms_sparse_attention_prompt_rotary_const_lengths", 8, [8, 8], two, rotary=True, constant=True),
+        case("ms_sparse_attention_decode_ragged_const_lengths", 1, [12, 7], two, ref=True, constant=True),
+    ]
+
+
+def run_shared(session, case):
+    """Runs a case whose inputs and outputs in case.shared are one buffer (bound to the same OrtValue)."""
+    binding = session.io_binding()
+    buffers = {name: np.array(value, copy=True) for name, value in case.feeds().items() if name in case.shared}
+    values = {name: ort.OrtValue.ortvalue_from_numpy(array) for name, array in buffers.items()}
+    for name, value in case.feeds().items():
+        if name in values:
+            binding.bind_ortvalue_input(name, values[name])
+        else:
+            binding.bind_cpu_input(name, value)
+    outputs = [o for o in case.outputs if o]
+    bound = {out: values[inp] for inp, out in case.shared.items()}
+    for out in outputs:
+        if out in bound:
+            binding.bind_ortvalue_output(out, bound[out])
+        else:
+            binding.bind_output(out)
+    session.run_with_iobinding(binding)
+    # The shared outputs live in `buffers`: copy them out while it is alive.
+    results = [np.array(value.numpy(), copy=True) for value in binding.get_outputs()]
+    del buffers
+    return results
 
 
 def write(case, root):
@@ -584,7 +712,7 @@ def write(case, root):
     else:
         try:
             session = ort.InferenceSession(m.SerializeToString(), providers=["CPUExecutionProvider"])
-            results = session.run(None, case.feeds())
+            results = run_shared(session, case) if case.shared else session.run(None, case.feeds())
         except Exception as e:  # noqa: BLE001 - every failure means "no CPU reference"
             if case.ref is None:
                 return f"skipped ({str(e).splitlines()[0][:160]})"
