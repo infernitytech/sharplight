@@ -245,6 +245,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without
   root: `apt-get download libibverbs-dev libibverbs1 libnl-3-200 libnl-route-3-200` + `dpkg-deb -x` (then `LD_LIBRARY_PATH`).
+- macOS / Arm64 (docs/macos.md): no Mac or Arm64 machine in the swarm; `.github/workflows/macos.yml` runs on GitHub's `macos-15` and
+  `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). NEON code paths can
+  only be exercised there; locally, `SHARPLIGHT_CPU_ISA=v128` runs the same `Vector128` code where a kernel gates it on `Use128`.
 - GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
   GPU(s) assigned to your session on multi-GPU machines.
 - Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup (SPIR-V keeps several sharing
