@@ -66,6 +66,27 @@ public sealed unsafe class ExpertReadTuningTests
         Assert.Contains(log, m => m.Contains("the prediction reads every rank ahead", StringComparison.Ordinal));
     }
 
+    /// <summary>The ring widens like the threads (its reads in flight are capped in software, docs/benchmarks.md section 157).</summary>
+    [Fact]
+    public void AnIoUringWithALatencyPerReadGetsADeeperQueueAndEveryRank()
+    {
+        var log = new List<string>();
+        using var reader = ExpertReaders.TryCreateIoUring(2, out string? reason, latencySeconds: 0.02);
+        if (reader is null)
+        {
+            Assert.Skip($"io_uring is unavailable here: {reason}");
+        }
+
+        var (file, gate, data) = Weights();
+        using var _ = file;
+        using var store = new ExpertStore(cacheBytes: Experts * ExpertFloats * sizeof(float), reader, ownsReader: false, tunesReader: true, log.Add);
+        AssertReadsAll(store, gate, data);
+
+        Assert.True(reader.Depth >= 16, string.Join('\n', log));
+        Assert.True(store.PredictsAllRanks, string.Join('\n', log));
+        Assert.Contains(log, m => m.Contains("read with io_uring", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void ABandwidthBoundDriveKeepsTheDefaults()
     {

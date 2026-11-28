@@ -21393,8 +21393,8 @@ throughput / bytes per read says how many reads keep the drive busy; from 8 on t
 ```
 
 `SHARPLIGHT_EXPERT_READ_AUTO=0` turns it off; an explicit `SHARPLIGHT_EXPERT_READ_DEPTH` keeps its depth, explicit
-`SHARPLIGHT_EXPERT_PREDICT_RANKS` / `_MASS` their admission. The io_uring ring is not widened (its depth is fixed at setup; 32 by default,
-#257). The single-read time is the fastest sample: in a first run (`run1/nvme_auto.log`) other jobs' I/O made the NVMe's reads take
+`SHARPLIGHT_EXPERT_PREDICT_RANKS` / `_MASS` their admission. The io_uring ring is not widened (its depth is fixed at setup; 32 by default;
+§157 widens it). The single-read time is the fastest sample: in a first run (`run1/nvme_auto.log`) other jobs' I/O made the NVMe's reads take
 4.2 ms on average of the fastest half (1.6 GB/s measured by the fixed run's probe at the same time), which turned every rank on.
 
 The emulated latency (`SHARPLIGHT_EXPERT_READ_LATENCY_US`) spun (`Thread.Yield`) through the last 1.5 ms of every read; on 64 threads that
@@ -21456,3 +21456,68 @@ DRIVES=lim1000 bench/results/s156/auto.sh $M bench/results/s156/run1 1.3G 128
 
 Next: #257 (io_uring at the tuned depth, spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, Vulkan slot
 imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host).
+
+## 157. MoE experts on disk, round 12: the io_uring reader widened by the probe (a 64-entry ring with the reads in flight capped in software) and an emulated latency on the ring (20 ms per read: qd32 → qd64, waits -17 %, 1.35 → 1.67 tok/s; the NVMe stays at qd32) (Gemma 4 26B-A4B UD-Q4_K_S; Ryzen 9 7950X) (2026-11-29)
+
+Issue #257, on top of round 11 (§156), whose probe widened only the thread reader: io_uring's depth was the ring's size, fixed at setup, so the
+default reader on Linux kept 32 reads in flight whatever the drive. Host: fedora-ws (Ryzen 9 7950X, 62 GB, a local NVMe with io_uring,
+Linux 7.1), shared with other agents' jobs (load average 18-33 of 32), so tok/s carry ±15 % noise; misses, bytes and the waits on reads are
+the steadier numbers. Logs are in [`bench/results/s157/run1`](../bench/results/s157/run1).
+
+### 157.1 The reader
+
+`IoUringExpertReader` (src/Sharplight.Core/Runtime/Experts) now sets up a ring with room for `ExpertReadTuning.MaxDepth` = 64 reads (or the
+depth asked for, if more) and caps the reads in flight in software at its depth (32 by default, `SHARPLIGHT_EXPERT_READ_DEPTH`).
+`TryWiden` raises the cap up to the ring's room and queues what waited; it returns false once the ring is full, so the probe's doubling stops
+(`ExpertStore` now takes the reader's reported depth after a widening instead of assuming the doubled one). The ring's 64 entries cost about
+6 KiB.
+
+To measure it, `SHARPLIGHT_EXPERT_READ_LATENCY_US` with `SHARPLIGHT_EXPERT_READER=io_uring` emulates the latency on the ring: every read is
+queued behind a linked kernel timeout (`IORING_OP_TIMEOUT` + `IOSQE_IO_LINK`, `IORING_TIMEOUT_ETIME_SUCCESS` so the expiry does not cancel the
+read; Linux 5.16+), which holds the read's place in flight for the latency without a thread. Without `SHARPLIGHT_EXPERT_READER=io_uring` a
+latency (and any bandwidth limit) still implies the thread reader, as in §151 / §156. The two emulations differ: the ring waits the latency
+*then* transfers, the thread reader overlaps them (a read is due at its start + the latency). On the ring a 5 ms latency plus the transfer of
+32 × 1.8 MB from the real NVMe already keeps the drive near its bandwidth, so the probe does not widen there; from 10 ms on it does.
+
+### 157.2 Runs
+
+CPU (`--cpu --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 1.3G --batch 64`; 10.7 GiB of experts in 25 layers on disk), the essay
+prompt of §145, 128 tokens (`uring.sh`). *fixed* is `SHARPLIGHT_EXPERT_READ_AUTO=0` (qd32, best 5), *auto* the default, *threads auto* the
+thread reader under its own (overlapping) latency emulation for reference. Bytes and misses include the prompt pass:
+
+| drive | reader | chosen | decode | misses | read | waited |
+|---|---|---|---:|---:|---:|---:|
+| 20 ms per read | io_uring fixed | qd32, best 5 | 1.35 tok/s | 5,737 | 44.71 GB | 59.41 s |
+| | **io_uring auto** | **qd64, all ranks** | **1.67** | 3,879 | 56.32 GB | **49.56 s** |
+| | threads auto | x64, all ranks | 1.80 | 3,889 | 56.32 GB | 46.14 s |
+| 10 ms per read | io_uring fixed | qd32, best 5 | 2.25 | 5,743 | 44.71 GB | 31.01 s |
+| | **io_uring auto** | **qd64, all ranks** | **2.45** | 3,879 | 56.33 GB | **26.10 s** |
+| | threads auto | x64, all ranks | 2.73 | 3,888 | 56.31 GB | 22.63 s |
+| 5 ms per read | io_uring fixed | qd32, best 5 | 3.02 | 5,742 | 44.71 GB | 17.88 s |
+| | **io_uring auto** | **qd32, all ranks** | **3.18** | 3,883 | 56.34 GB | **14.63 s** |
+| | threads auto | x32, all ranks | 3.64 | 3,888 | 56.34 GB | 10.90 s |
+| NVMe | io_uring fixed | qd32, best 5 | 4.31 | 5,741 | 44.70 GB | 4.15 s |
+| | **io_uring auto** | **qd32, best 5** | 4.28 | 5,738 | 44.70 GB | 4.14 s |
+| | threads auto | x8, best 5 | 4.52 | 5,747 | 44.72 GB | 4.31 s |
+
+The probe's single reads on the ring took 20.62 / 10.55 / 5.54 / 0.50 ms (45 / 30 / 16 / 1.7 reads in flight to keep the drive busy): at 20 and
+10 ms the ring went to 64 (the most it has room for), and every rank was read ahead from 5 ms on; on the NVMe nothing changed. Waits fell by
+17 % / 16 % / 18 % and decode rose by 24 % / 9 % / 5 %. The thread reader waits less at the same nominal latency only because its emulation
+overlaps latency and transfer. All 12 texts are identical.
+
+### 157.3 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests `ExpertReaderTests` (new: io_uring widens up to its room, never narrower, and still reads the file's bytes; a 20 ms latency on the ring reads the same bytes and holds each read in flight: 25 reads 4 at a time take ≥ 7 latencies), `ExpertReadTuningTests` (new: an io_uring with 20 ms per read is widened to ≥ 16 with every rank); whole suite | 1708 / 0 failed / 1 skipped |
+| Sharplight.Cpu.Tests `DiskExpertTests`, `DiskExpertPredictionTests` | 18 / 0 failed |
+
+### 157.4 Reproduce
+
+```bash
+M=~/models/gguf/gemma-4-26B-A4B-it/gemma-4-26B-A4B-it-UD-Q4_K_S.gguf
+DRIVES="lat20000 lat10000 lat5000 nvme" THREADS=1 bench/results/s157/uring.sh $M bench/results/s157/run1 1.3G 128
+```
+
+Next: #264 (spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, Vulkan slot imports, GPUDirect Storage,
+DeepSeek-V3.1 on a read-bound host, a bandwidth limit on the ring).
