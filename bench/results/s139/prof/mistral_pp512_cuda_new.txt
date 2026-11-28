@@ -1,0 +1,25 @@
+--- prefill T=512 profile, segment 0
+GPU time 43.74 ms
+    18.093 ms  41.4%     64x  min    264.0 us  matmul [4096→14336] q4_k split-k gemm_cm2 T=512,R=1|1,2,3
+     5.788 ms  13.2%     16x  min    358.6 us  matmul [14336→4096] q6_k split-k gemm_cm2 T=512,R=1|1,2,3
+     4.819 ms  11.0%     16x  min    297.0 us  matmul [14336→4096] q4_k split-k gemm_cm2 T=512,R=1|1,2,3
+     3.126 ms   7.1%    144x  min      5.0 us  matmul split-k reduce splitk_reduce T=512,R=1|1,2,3
+     2.924 ms   6.7%     32x  min     89.3 us  matmul [4096→4096] q4_k split-k gemm_cm2 T=512,R=1|1,2,3
+     2.545 ms   5.8%     16x  min    155.9 us  matmul [4096→4096+1024+1024] q4_k split-k gemm_cm2 T=512,R=1|1,2,3
+     1.677 ms   3.8%     16x  min    102.7 us  matmul [4096→4096+1024] q4_k split-k gemm_cm2 T=512,R=1|1,2,3
+     1.194 ms   2.7%     32x  min     36.4 us  fused[Silu,Mul] main T=512,R=1|1,2,3
+     0.798 ms   1.8%     32x  min     24.3 us  attention attn_prefill_native T=512,R=1|1,2,3
+     0.690 ms   1.6%     64x  min      8.1 us  fused[Add]+RmsNorm main T=512,R=1|1,2,3
+     0.549 ms   1.3%     16x  min     32.5 us  matmul [4096→1024] q6_k split-k gemm_cm2 T=512,R=1|1,2,3
+     0.339 ms   0.8%     32x  min      9.5 us  rope+qkv+cache_write rope_qkv T=512,R=1|1,2,3
+     0.266 ms   0.6%     16x  min     16.0 us  matmul [4096→4096+1024+1024] split-k reduce splitk_reduce T=512,R=1|1,2,3
+     0.232 ms   0.5%     16x  min     13.9 us  matmul [4096→4096+1024] split-k reduce splitk_reduce T=512,R=1|1,2,3
+     0.202 ms   0.5%     16x  min     11.9 us  matmul [14336→4096] q6_k x→ranged f16 to_f16_ranged T=512,R=1|1,2,3
+     0.195 ms   0.4%     16x  min     11.8 us  matmul [14336→4096] q4_k x→ranged f16 to_f16_ranged T=512,R=1|1,2,3
+     0.157 ms   0.4%     32x  min      4.0 us  matmul [4096→4096] q4_k x→ranged f16 to_f16_ranged T=512,R=1|1,2,3
+     0.082 ms   0.2%      1x  min     82.3 us  matmul [4096→32768] q6_k int-dot mmvq T=512,R=1|1,2,3
+     0.046 ms   0.1%      2x  min      4.7 us  gather gather T=512,R=1|1,2,3
+     0.009 ms   0.0%      1x  min      9.2 us  RmsNorm main T=512,R=1|1,2,3
+     0.007 ms   0.0%      1x  min      6.9 us  matmul [4096→32768] q6_k x→q8 quantize_q8_1 T=512,R=1|1,2,3
+     0.004 ms   0.0%      1x  min      4.4 us  sample sample T=512,R=1|1,2,3
+

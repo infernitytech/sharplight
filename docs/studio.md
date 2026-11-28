@@ -358,8 +358,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
 
   Models load with one parallel slot by default (a single-sequence session; raise *Parallel slots* for concurrent API clients, each slot
   holding its own cache). Example, Gemma 4 31B Q4_K_M with one slot: weights and state 20.7 GiB at 32K and 28.2 GiB at 128K (23.0 GiB
-  with a q8_0 cache); the estimate adds the activation bound of the 512-row prompt batch (about 3.1 GiB), so the panel shows 23.8 GiB at
-  32K and 31.6 GiB at 128K (26.2 GiB with q8_0): on a 32 GB card 128K fits with a q8_0 cache or with CPU offload.
+  with a q8_0 cache); the estimate adds the session's activation bound for the 512-row prompt batch, which counts one logits row (a session
+  reads only a pass's last row) — about 1.2 GiB from the graph's shapes, where the bound with 512 logits rows of the 262K vocabulary was
+  3.1 GiB — so the panel shows about 22 GiB at 32K and 29.4 GiB at 128K (24.2 GiB with q8_0): on a 32 GB card 128K fits with either cache
+  type, tightly with f16. (Derived from the shapes after #30; the earlier 23.8 / 31.6 / 26.2 GiB were measured with the 512-row bound.)
 
   **Memory figures.** Every fit estimate (load panel, Discover's verified list, Hub search and feed) reads the devices' live figures
   through one shared watch (`DeviceMemoryWatch`): free memory with other applications' use taken off, the memory Studio could hold once
@@ -1076,9 +1078,11 @@ packages in both themes.
   per graph.
 - **Fit estimates.** The load panel's estimate is the engine's own, but free memory can change before the load (other
   applications; the figures are read again every 5 seconds while the panel is open). Its activation figure is the engine's upper bound
-  for the prompt batch (about 3 GiB for Gemma 4 31B at 512 rows). Download badges are approximate: they know the file sizes and, where
-  readable, the attention dimensions, not the exact graph. The feed's memory figures are those of the plain graph (a row per position in
-  every cache), so the feed overstates sliding-window models that the session path sizes with window rings (Gemma 4, gpt-oss).
+  for the prompt batch (one logits row for a single-sequence session, about 1.2 GiB for Gemma 4 31B at 512 rows; a row per slot and draft
+  token with several slots). Download badges are approximate: they know the file sizes and, where readable, the attention dimensions, not
+  the exact graph. The feed's memory figures are the single-sequence session's (window rings for sliding-window layers) in packages built
+  after #30; older packages carry the plain graph's (a row per position in every cache), which overstates sliding-window models (Gemma 4,
+  gpt-oss). With several slots the window layers share a pool sized per slot like the session's rings, so the per-slot figure is close but not exact.
 - **KV cache types.** F16, Q8_0, Q4_0 and F32 are offered on every device; quantized caches have kernels on the CPU, Vulkan and CUDA
   (docs/kv-cache.md), and a cache whose rows are not whole 32-value blocks stays F16 (the panel then shows no saving).
 - **Compatibility checks.** They are likely verdicts, not guarantees: a GGUF header that maps can still fail on something only its

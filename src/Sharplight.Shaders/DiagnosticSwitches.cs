@@ -7,7 +7,8 @@ namespace Sharplight.Shaders;
 /// The switches are diagnostics and tuning knobs: the defaults are the shipped behavior, and each "disable" switch
 /// selects a kernel that is also the portable fallback on devices lacking the feature.
 /// <list type="bullet">
-/// <item><c>SHARPLIGHT_DUMP_KERNELS=&lt;dir&gt;</c>: write the source and macros of every compiled kernel to the directory.</item>
+/// <item><c>SHARPLIGHT_DUMP_KERNELS=&lt;dir&gt;</c>: write the source and macros of every compiled kernel to the directory, and next to it the
+/// code it compiled to (<c>.spv</c> SPIR-V, <c>.cu.txt</c> CUDA C++ / PTX, <c>.metal</c>).</item>
 /// <item><c>SHARPLIGHT_COMPILE_THREADS=n</c>: number of kernels compiled with Slang at the same time (default: half the processor
 /// count, between 2 and 8; more threads make the weight upload that overlaps the compilation slower).</item>
 /// <item><c>SHARPLIGHT_NO_DUAL=1</c>: do not fuse gate/up matmul pairs into one dual matvec.</item>
@@ -797,6 +798,13 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_MULTI_GEMM_MAX_ROWS=n</c>: the largest batch the split-K multi-output GEMM serves, or null for the default.</summary>
     public static long? MultiGemmMaxRows { get; } = Read("SHARPLIGHT_MULTI_GEMM_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MULTI_GEMM_VK_MIN_ROWS=n</c>: on targets without CUDA C++ (Vulkan), the multi-output gemm_cm2 also serves batches of
+    /// at least n rows (default: none, see GraphLowerer.EmitMultiGemm). Where a member's own K split differs from the concatenation's,
+    /// its outputs round differently.
+    /// </summary>
+    public static long? MultiGemmVulkanMinRows { get; } = Read("SHARPLIGHT_MULTI_GEMM_VK_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
     /// <summary><c>SHARPLIGHT_MULTI_DEBUG=1</c>: report on stderr why a multi-output group got no GEMM.</summary>
     public static bool MultiGemmDebug { get; } = Read("SHARPLIGHT_MULTI_DEBUG") == "1";

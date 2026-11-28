@@ -19572,7 +19572,8 @@ of `--bench 512`, `prof/mistral_pp512_*.txt`):
 
 So NVIDIA's Vulkan compile of the Q4_K tile runs 14-23 % slower than NVRTC's, and the q / k / v multi-output GEMM is CUDA-only (it
 cost gpt-oss-20b's 64-sequence decode 2.5 % on Vulkan, section 61). Both are code-generation matters, not output changes; follow-up
-issue #160.
+issue #160. Section 139 found the cause, 16-byte loads that SPIR-V declared only 4-byte aligned, and closed most of the gap
+(0.95x).
 
 ### 133.4 Commands
 
@@ -19895,4 +19896,113 @@ SHARPLIGHT_EXPERT_TRACE=/tmp/trace.tsv $CLI $M --provider cuda --cpu-offload --g
   -p "Write a detailed essay about the history of the Roman Empire, its rise, its emperors, and its fall." -n 512
 python3 bench/expert_cache_sim.py /tmp/trace.tsv --fractions 0.05,0.08,0.15,0.26,0.4     # or bench/results/s138/*.trace.tsv.gz, gunzipped
 SHARPLIGHT_EXPERT_CACHE_POLICY=slru $CLI $M --provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 1.3G --ctx 4096 --chat -p "..." -n 256
+```
+
+## 139. Vulkan gemm_cm2: 16-byte loads declare their alignment (Mistral-7B Q4_K_M pp512 on Vulkan 11040 → 11600 tok/s, 0.91x → 0.95x of llama.cpp CUDA; no output change; RTX PRO 6000) (2026-11-28)
+
+#160, the Vulkan gap of section 133.3. RTX PRO 6000 Blackwell Max-Q, driver 610.57.04, `main` `ecf05291`. Raw results:
+[`bench/results/s139/`](../bench/results/s139).
+
+### 139.1 Cause
+
+Both providers run the same gemm_cm2 tiles, the same macros and K splits, and the same occupancy: 246-255 registers, 40 KB of
+shared memory and 2 workgroups per SM for the 128 x 128 tile on both. The `GEMM_EXP` diagnostic modes split the Q4_K tile
+[4096 → 14336] at T = 512 into its parts (µs; `BenchTests.MatMulPrefill`, which now also runs on the CUDA provider):
+
+| mode | CUDA | Vulkan before | Vulkan after |
+|---|---:|---:|---:|
+| full kernel | 289 | 337 | 317 |
+| MMAs only (1: no loads after the first step) | 179 | 177 | 175 |
+| loads, decode and staging only (2: no MMAs) | 179 | 224 | 190 |
+| no weight loads (3) | 207 | 229 | 222 |
+
+So the tensor-core part is level, and the fetch path was 25 % slower on Vulkan. The SPIR-V showed why. Slang emits a
+`*(uint4*)p` through a physical-storage-buffer pointer as `OpLoad ... Aligned 4`, which is the element's alignment, not the
+vector's. NVIDIA's Vulkan compiler must then assume 4-byte alignment. CUDA C++ reads the same expression as a 16-byte
+`ld.global.v4`. Neither the explicit `fma` in the packed-half decode (`codes_h2`) nor the pipeline-depth switches helped:
+
+* `GPF` 2 / 3: 570-645 µs.
+* `SHARPLIGHT_GEMM_BK=32`: 433 µs.
+* `SHARPLIGHT_GEMM_GROUP=0`: unchanged.
+
+### 139.2 Change
+
+`LOAD16A(p)` (common.slang) is `loadAligned<16>`. It emits `Aligned 16` on SPIR-V and a plain load on CUDA / Metal.
+
+* It covers gemm_cm2's 16-byte loads of K-quant, MXFP4R and f16 weights, and of the K-quant tiles' f16 activations.
+* `LOAD_U4_ALIGNED` / `LOAD_U2_ALIGNED` emit `Aligned 16` / `Aligned 8` on SPIR-V where the compile-time alignment allows it
+  (Q8_0R in gemm_cm2, the FP8 GEMM, mmq).
+* Every such address is one that the CUDA provider already reads as a vector, which faults when misaligned, so the
+  alignment is guaranteed.
+* Loads are bit-identical. Greedy Mistral-7B ids and runner-up gaps are unchanged on a 185-token prompt, and
+  Sharplight.Vulkan.Tests passes on both providers (matmul / MoE / dual / skinny / fusion / FP8 / mmq / row-invariance classes,
+  720 tests each).
+
+The macros `GEMM_X_ALIGN` / `GEMM_W_ALIGN` select the alignment of the activation loads and of the 16-bit weight loads. The
+measurements (`align_sweep.txt`) do not favour one setting everywhere:
+
+* Aligned 16-bit weights help f16 (e.g. 288 → 274 µs) and slow bf16 [14336 → 4096] (321 → 346).
+* Aligned activations slow f16 / bf16 [14336 → 4096] by 4-12 % and are within noise for the K-quants.
+
+So the defaults are:
+
+* activations: aligned for Q4_K / Q5_K / Q6_K only;
+* 16-bit weights: aligned except bf16.
+
+Identical kernels compiled under different macro strings measured up to ±4 % apart, so differences below that are noise.
+
+### 139.3 Results
+
+GEMM microbenchmark (T = 512, 4 weight copies, minimum µs per launch, Vulkan before → after; CUDA for reference):
+
+| weights | 5120→17408 | 17408→5120 | 4096→14336 | 14336→4096 | 4096→4096 |
+|---|---:|---:|---:|---:|---:|
+| q4_k | 510 → 528 | 473 → 462 | 339 → 317 | 389 → 354 | 105.6 → 99.6 |
+| q5_k | 541 → 557 | 545 → 507 | 364 → 330 | 432 → 385 | 122.1 → 105.7 |
+| q6_k | 615 → 610 | 535 → 532 | 374 → 366 | 406 → 402 | 113.9 → 111.8 |
+| q8_0 | 450 → 444 | 477 → 460 | 308 → 302 | 362 → 356 | 113.5 → 110.5 |
+| f16 | 471 → 423 | 483 → 454 | 287 → 274 | 356 → 347 | 105.0 → 101.8 |
+| bf16 | 483 → 483 | 449 → 449 | 299 → 298 | 322 → 327 | 91.6 → 90.6 |
+| CUDA q4_k | 512 | 426 | 295 | 322 | 93.4 |
+
+Q4_K 5120→17408 is about 3 % slower, at the edge of that noise; every other Q4_K / Q5_K shape is 3-14 % faster.
+
+Mistral-7B-Instruct-v0.3 Q4_K_M pp512 (`sharplight <gguf> --bench 512 --ctx 768 --batch 512`, three interleaved rounds):
+
+| | best tok/s | median of 5 |
+|---|---|---|
+| Vulkan before | 10952 / 10981 / 11036 | 47.8-48.3 ms |
+| Vulkan after | 11512 / 11541 / 11600 | 45.4-45.7 ms |
+| CUDA (unchanged) | 12062 / 12064 / 12102 | 45.2-46.1 ms |
+| llama.cpp b11177 Vulkan (`llama-bench -r 5`) | 10385 ± 297 | |
+
+Vulkan is now 0.95x of llama.cpp CUDA's 12160 (section 133.1) and 1.12x of llama.cpp Vulkan. GPU time per prefill step:
+48.3-48.8 → 45.9-46.3 ms (CUDA 43.7 ms). Per launch, Vulkan before → after (CUDA):
+
+* q4_k [4096 → 14336]: 313.7 → 297.2 µs (264.0)
+* q4_k [14336 → 4096]: 378.0 → 330.4 (297.0)
+* q4_k [4096 → 4096]: 101.6 → 93.4-95.4 (89.3)
+* q6_k [14336 → 4096]: 383-386, unchanged (358.6)
+
+### 139.4 Measured and not kept
+
+* **Multi-output q / k / v GEMM on Vulkan for prefill rows.** `SHARPLIGHT_MULTI_GEMM_VK_MIN_ROWS=n`, opt-in. It enables
+  `EmitMultiGemm` on Vulkan for batches of n rows and more. Mistral pp512: [4096 → 4096+1024+1024] takes 168.1 µs plus a
+  10.2 µs reduce, the same as the three separate launches (95.4 + 30.1 + 30.1 + 3 × 4.1). The step GPU time is 45.2-46.3 ms
+  either way. Where the members' K splits differ from the concatenation's, the outputs round differently, so the default
+  stays off.
+* **Unconditional prefetch in gemm_cm2's K loop.** `FETCH(0, more ? k0 + GBK : k0)` instead of `if (more) FETCH(...)`:
+  * gains where N is large: q4_k 5120→17408 −12 % on Vulkan, −17 % on CUDA; f16 / bf16 4096→14336 −7 %;
+  * losses elsewhere: q4_k 14336→4096 +8 % on CUDA, q6_k 5120→17408 +9 %, mxfp4 5120→17408 +19 % on Vulkan
+    (`fetch_always_sweep.txt`).
+
+  Peeling the last step instead (a branch-free body without the redundant fetch) was slower on Vulkan (q4_k 4096→14336
+  343 µs). Neither was kept; a shape rule for the first is follow-up work.
+
+### 139.5 Commands
+
+```bash
+bench/results/s139/mb.sh vulkan|cuda q4_k "4096,14336;14336,4096" [SHARPLIGHT_GEMM_MACROS=GEMM_EXP=2] [SHARPLIGHT_GEMM_MACROS=GEMM_X_ALIGN=0]
+SHARPLIGHT_DUMP_KERNELS=dir ...     # now also writes each kernel's SPIR-V (.spv; spirv-dis it) / CUDA (.cu.txt) next to the source
+SHARPLIGHT_CUDA_TRACE=1 ...          # now prints registers, static shared memory and blocks per SM of every CUDA kernel
 ```
