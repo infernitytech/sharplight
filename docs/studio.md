@@ -100,7 +100,8 @@ chat model to answer from the passages with citations. Reads PDF, Word, PowerPoi
 classification, object detection, segmentation, depth estimation, OCR, upscaling, audio, embeddings, time series, 3D, bio,
 robotics) with the number of library and resident models of that kind. The engine runs text generation (the chat page), speech to
 text (Transcribe), text to speech (Speak), image generation (Image), the image models (classification, embedding, object detection,
-depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series) and embeddings today. The cards of the runnable kinds open their page; the other kinds say
+depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series) and embeddings today. 3D has its page
+(*Images* → *3D*) ahead of the engine's first 3D model, so its card still says *Not yet supported*. The cards of the runnable kinds open their page; the other kinds say
 *Not yet supported* and their buttons lead to the library filtered to that kind and to Discover filtered to that model type. When
 the engine gains a kind, its card opens a page of its own, built from the shared pieces described under *Inference pages* below.
 
@@ -728,6 +729,21 @@ the history restores the forecast and the parameters. A file that cannot be read
 Models with covariate support (Chronos-2) list the other numeric columns as *Covariates*: each ticked column is a related series the model draws on, and the forecast is still of the chosen
 column. A covariate marked *Known in future* takes its values in the rows after the target's last observed value (leave those target cells empty) as its future; the horizon is then that
 number of rows unless set, a longer horizon pads the future with unknown values and a shorter one truncates it. Other covariates are past-only. The run records the covariates in its metadata.
+
+**3D** (`3d-generation`, `IMeshGenerator`; under *Images*). The page for image-to-3D and reconstruction models. The engine has no adapter of this kind yet
+(TripoSR, Hunyuan3D, TRELLIS and VGGT are planned), so the kind is not runnable: the page says so, the library does not load 3D models and Discover marks
+them *Not yet supported*. The page itself is complete and runs any model whose task client is an `IMeshGenerator`; the first adapter only has to flip
+`Runnable` for the kind in `ModelKindCatalog`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
+a prompt; a text-only model hides the image. The options are *Detail* (the marching-cubes grid: 128, 256, 384 or 512 cells per side), *Remove background*,
+*Object size* (the share of the image the object fills after cropping) and, for models that denoise (`Denoises`: Hunyuan3D, TRELLIS), *Steps*, *Guidance*
+and *Seed*; presets *Draft*, *Default* and *Fine*. The result is shown in an orbit viewer (`Controls/MeshViewer`, drawn by the software rasterizer
+`MeshRasterizer`: depth buffer, smooth two-sided shading of the vertex colours, points as small squares, so it needs no GPU and renders the same in the
+headless tests): drag to turn, the wheel or + / - to zoom, the arrow keys to turn in steps, a double click, Home or *Reset view* for the three-quarter view.
+A large mesh renders at half resolution while it is dragged. Below the viewer: vertices, triangles (or points), the size along each axis and whether there are
+vertex colours. *Export GLB*, *Export OBJ* and *Export PLY* write the object (`Sharplight.ThreeD.MeshFiles`). Every run keeps `preview.png` (the gallery
+thumbnail), `mesh.glb` and `mesh.ply`; the history restores the object from `mesh.ply` with the parameters.
+
+![3D](images/studio/studio-3d.png)
 
 **Vision** (one page for `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `ocr` and `image-upscaling`; the mode follows the
 kind of the chosen model, and the parameters that do not apply are hidden). Choose or drop an image (PNG through the engine's codec,

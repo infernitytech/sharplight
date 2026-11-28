@@ -48,6 +48,12 @@ public sealed class PageScreenshotTests
         ("video", (model, _) => model.NavigateAsync(model.Video)),
         ("vision", (model, _) => model.NavigateAsync(model.Vision)),
         ("enhance", (model, _) => model.NavigateAsync(model.Enhance)),
+        ("3d", (model, _) => model.NavigateAsync(model.ThreeD)),
+        ("3d-result", async (model, _) =>
+        {
+            await model.NavigateAsync(model.ThreeD);
+            model.ThreeD.Show(Fakes.FakeMeshGenerator.Torus(96, 48).WithNormals(), "torus");
+        }),
         ("tasks", (model, _) => model.NavigateAsync(model.Tasks)),
         ("server", (model, _) => model.NavigateAsync(model.Server)),
         ("stats", (model, _) => model.NavigateAsync(model.Stats)),

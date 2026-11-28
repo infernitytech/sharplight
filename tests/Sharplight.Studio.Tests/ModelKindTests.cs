@@ -178,12 +178,12 @@ public sealed class ModelKindTests
     public async Task Library_ShowsKinds_AndFiltersByThem()
     {
         using var services = new TestServices();
-        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("llama", ModelKinds.TextGeneration), Entry("sd", "3d-generation"),
+        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("llama", ModelKinds.TextGeneration), Entry("sd", "bio"),
             Entry("whisper", ModelKinds.SpeechRecognition, inferred: true)]);
         var library = CreateLibrary(services);
         await library.RefreshAsync();
 
-        Assert.Equal(["All kinds (4)", "Text generation (2)", "Speech to text (1)", "3D (1)"], library.KindFilters.Select(filter => filter.Title));
+        Assert.Equal(["All kinds (4)", "Text generation (2)", "Speech to text (1)", "Bio (1)"], library.KindFilters.Select(filter => filter.Title));
         Assert.True(library.HasKindFilter);
         Assert.Equal(4, library.VisibleEntries.Count);
         Assert.Equal("Text generation", library.Entries[0].KindTitle);
@@ -192,7 +192,7 @@ public sealed class ModelKindTests
         Assert.Contains("cannot run models of this kind yet", library.Entries[2].KindToolTip, StringComparison.Ordinal);
         Assert.Contains("guessed", library.Entries[3].KindToolTip, StringComparison.Ordinal);
 
-        library.SelectedKindFilter = library.KindFilters.Single(filter => filter.Kind == "3d-generation");
+        library.SelectedKindFilter = library.KindFilters.Single(filter => filter.Kind == "bio");
         Assert.Equal(["sd"], library.VisibleEntries.Select(entry => entry.Id));
         Assert.False(library.IsFilteredEmpty);
 
@@ -206,10 +206,10 @@ public sealed class ModelKindTests
     public async Task Library_FilterFollowsDeletes_AndFallsBackToAllKinds()
     {
         using var services = new TestServices();
-        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", "3d-generation")]);
+        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", "bio")]);
         var library = CreateLibrary(services);
         await library.RefreshAsync();
-        library.SelectKind("3d-generation");
+        library.SelectKind("bio");
 
         var sd = library.Entries.Single(entry => entry.Id == "sd");
         await library.DeleteCommand.ExecuteAsync(sd);
@@ -225,14 +225,14 @@ public sealed class ModelKindTests
     public async Task Library_DoesNotLoadAKindTheEngineCannotRun()
     {
         using var services = new TestServices();
-        services.Library.Entries.Add(Entry("sd", "3d-generation"));
+        services.Library.Entries.Add(Entry("sd", "bio"));
         var library = CreateLibrary(services);
         await library.RefreshAsync();
 
         library.LoadCommand.Execute(library.Entries[0]);
 
         Assert.Null(library.LoadPanel);
-        Assert.Contains("3d model", library.Status, StringComparison.Ordinal);
+        Assert.Contains("bio model", library.Status, StringComparison.Ordinal);
         Assert.Contains("cannot run", library.Status, StringComparison.Ordinal);
     }
 
@@ -267,14 +267,14 @@ public sealed class ModelKindTests
     public async Task TasksPage_CountsModelsPerKind_AndRoutesTheCards()
     {
         using var services = new TestServices();
-        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", "3d-generation"), Entry("sd2", "3d-generation")]);
+        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", "bio"), Entry("sd2", "bio")]);
         services.Runtime.Add(new FakeModel("qwen"));
         var navigator = new FakeNavigator();
         var page = new TasksPageViewModel(services.Services, navigator);
         await page.ActivateAsync();
 
         var text = page.Kinds.Single(card => card.Info.Id == ModelKinds.TextGeneration);
-        var image = page.Kinds.Single(card => card.Info.Id == "3d-generation");
+        var image = page.Kinds.Single(card => card.Info.Id == "bio");
         Assert.Equal(1, text.LibraryCount);
         Assert.Equal(1, text.ResidentCount);
         Assert.Equal("1 in library, 1 resident", text.Summary);
@@ -288,7 +288,7 @@ public sealed class ModelKindTests
         image.OpenCommand.Execute(null);
         image.BrowseCommand.Execute(null);
         image.ShowLibraryCommand.Execute(null);
-        Assert.Equal(["chat", "library:3d-generation", "discover:ThreeD", "library:3d-generation"], navigator.Visited);
+        Assert.Equal(["chat", "library:bio", "discover:Bio", "library:bio"], navigator.Visited);
 
         // A kind without a Hub task (video enhancement) browses the verified list of its kind.
         page.Kinds.Single(card => card.Info.Id == ModelKinds.VideoEnhancement).BrowseCommand.Execute(null);

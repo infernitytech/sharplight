@@ -1,0 +1,4 @@
+== 2026-11-28T16:47:08Z sharplight gemma4-31b vulkan A
+exit 134
+== 2026-11-28T16:49:52Z sharplight gemma4-31b vulkan B
+exit 134

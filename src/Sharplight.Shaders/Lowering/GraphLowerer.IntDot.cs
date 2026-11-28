@@ -451,6 +451,15 @@ public sealed partial class GraphLowerer
             subgroups *= 2;
         }
 
+        // CUDA C++ (NVRTC) compiles lose more than the shared activation loads gain: on the RTX 4090, one weight row per workgroup
+        // takes Qwen3-8B / Qwen3.8 27B / Gemma 4 31B Q4_K_M decode steps at 4 rows from 11.1 / 36.5 / 44.8 to 7.3 / 23.9 / 27.2 ms, at
+        // 8 rows from 18.1 / 51.7 / 61.3 to 11.3 / 37.6 / 49.1 ms (benchmarks section 137). The subgroups stay those of the shared
+        // layout, so every output row keeps its K split and its sums, bit for bit.
+        if (rowsPerGroup > 1 && DiagnosticSwitches.IntDotCudaSingleRow && _compiler.CompilesCuda(_opt.Target))
+        {
+            rowsPerGroup = 1;
+        }
+
         return (rowsPerGroup, subgroups, _opt.SubgroupSize);
     }
 

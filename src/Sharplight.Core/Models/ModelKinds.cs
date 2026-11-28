@@ -81,4 +81,10 @@ public static class ModelKinds
     /// Chronos-2 also forecasts several series jointly with covariates).
     /// </summary>
     public const string TimeSeriesForecasting = "time-series";
+
+    /// <summary>
+    /// An image (or a prompt) in, a 3D object out: a triangle mesh with vertex colours, or a coloured point cloud (<c>Sharplight.ThreeD.IMeshGenerator</c>;
+    /// image-to-3D models such as TripoSR, Hunyuan3D and TRELLIS, reconstruction models such as VGGT).
+    /// </summary>
+    public const string ThreeDGeneration = "3d-generation";
 }

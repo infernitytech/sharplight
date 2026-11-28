@@ -1,0 +1,8 @@
+[N=512] prefill 512 tok: best 249 ms = 2054.1 tok/s | decode: best 45.81, median 45.64, mean 45.62 tok/s | GPU ms/step: best 21.58, median 21.62, wall best 21.83 | prefill median of 5: 249.8 ms = 2050.0 tok/s | per run: prefill 2048.6 ± 6.2 tok/s of 5, decode 45.62 ± 0.00 tok/s of 1 (45.62)
+[N=2048] prefill 2048 tok: best 1028 ms = 1993.1 tok/s | decode: best 44.39, median 44.33, mean 44.26 tok/s | GPU ms/step: best 22.30, median 22.32, wall best 22.53 | prefill median of 5: 1030.7 ms = 1986.9 tok/s | per run: prefill 1987.9 ± 3.5 tok/s of 5, decode 44.26 ± 0.00 tok/s of 1 (44.26)
+[N=8192] prefill 8192 tok: best 4354 ms = 1881.6 tok/s | decode: best 43.18, median 43.09, mean 43.06 tok/s | GPU ms/step: best 22.96, median 22.97, wall best 23.16 | prefill median of 5: 4375.9 ms = 1872.1 tok/s | per run: prefill 1874.3 ± 5.3 tok/s of 5, decode 43.06 ± 0.00 tok/s of 1 (43.06)
+[N=32768] prefill 32768 tok: best 20395 ms = 1606.7 tok/s | decode: best 39.68, median 39.39, mean 39.22 tok/s | GPU ms/step: best 24.98, median 24.99, wall best 25.20 | prefill median of 5: 20431.8 ms = 1603.8 tok/s | per run: prefill 1603.8 ± 2.2 tok/s of 5, decode 39.22 ± 0.00 tok/s of 1 (39.22)
+[decode depth 8192] | 1 | 34.7 | 956 / 725 | 23.12 / 23.22, 23.02; mean 23.25 ± 0.17 |
+[decode depth 32768] Unhandled exception. System.InsufficientMemoryException: Model does not fit: needs 22.92 GiB, group 'layers.59' (0.57 GiB) has no room and no fallback device is configured.
+[batched depth 256]
+Unhandled exception. System.InsufficientMemoryException: Model does not fit: needs 37.68 GiB, group 'layers.35' (0.47 GiB) has no room and no fallback device is configured.

@@ -1,0 +1,16 @@
+== 2026-11-28T17:23:33Z sharplight gemma4-31b-x8 vulkan A
+decoder: MultiSequenceDecoder, slots 8, vocab 262144, device sampling: True, KV paged 256 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 64 steps after 64 warm-up steps (slots refilled to the depth before the warm-up and the timed steps); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | download |
+|---|---|---|---|---|
+| 1 | 31.5 | 956 / 725 | 21.78 / 21.84, 21.67; mean 21.89 ± 0.23 | 21.89 / 21.94, 21.65; mean 22.03 ± 0.25 |
+| 8 | 48.3 | 956 / 725 | 33.79 / 34.11, 33.70; mean 34.11 ± 0.22 | 35.16 / 35.57, 33.69; mean 35.60 ± 0.23 |
+exit 0
+== 2026-11-28T17:26:03Z sharplight gemma4-31b-x8 vulkan B
+decoder: MultiSequenceDecoder, slots 8, vocab 262144, device sampling: True, KV paged 256 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 64 steps after 64 warm-up steps (slots refilled to the depth before the warm-up and the timed steps); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | download |
+|---|---|---|---|---|
+| 1 | 64.8 | 956 / 725 | 21.75 / 21.81, 21.67; mean 21.86 ± 0.10 | 21.88 / 21.92, 21.65; mean 21.92 ± 0.03 |
+| 8 | 37.6 | 956 / 725 | 33.84 / 34.14, 33.75; mean 34.12 ± 0.14 | 35.08 / 35.47, 33.72; mean 35.49 ± 0.23 |
+exit 0
