@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Kimi K3 and K3.1 (HF <c>kimi_k3</c> / <c>kimi_k31</c>, the language model below <c>language_model.</c>; the vision tower is not imported): Kimi-Linear
+/// Kimi K3 and K3.1 (HF <c>kimi_k3</c> / <c>kimi_k31</c>, the language model below <c>language_model.</c>; a MoonViT tower with a <c>patchmerger</c> / <c>patchmergerv2</c> projector, K3.1's, through <see cref="KimiVisionHfMapping"/>): Kimi-Linear
 /// layers with block attention residuals (<c>attn_res_block_size</c>; the per-layer <c>*_res_norm</c> / <c>*_res_proj</c> pairs become one score vector
 /// each), the situ activation in every MLP (<c>activation_situ_beta</c> / <c>activation_situ_linear_beta</c>), latent MoE (<c>routed_expert_hidden_size</c>,
 /// <c>routed_expert_norm</c> after the expert sum), the bounded delta-attention gate (<c>linear_attn_config.gate_lower_bound</c>) with a full-rank output
