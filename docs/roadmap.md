@@ -208,7 +208,11 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
 - **Feed round 7, RTX 4090 (§137)**: the three feed models on a 24 GB Ada card against llama.cpp b11177: decode level on CUDA (1.00-1.09x)
   and 5-14 % ahead on Vulkan, batched decode 1.4-2.7x at 16-64 sequences, but CUDA prefill 0.58-0.78x (K-quant prompt GEMMs, #182) and
   Vulkan prefill 0.80-1.0x. The CUDA int-dot matvec at 2-8 rows runs one weight row per workgroup (decode steps at 4 rows -35 to -39 %,
-  Gemma 4 31B at 8 sequences 0.54x → 0.67x of llama.cpp). Next: the K-quant decode GEMM from 5 rows on CUDA (#209), Gemma at 32K on 24 GB (#210), CUDA prefill (#182).
+  Gemma 4 31B at 8 sequences 0.54x → 0.67x of llama.cpp). Next: the K-quant decode GEMM from 5 rows on CUDA (#209), Gemma at 32K on 24 GB (#210).
+- **CUDA prefill on Ada (§147)**: K-quant / Q8_0 prompt GEMMs on a hand-written int8 MMA GEMM (`native_gemm_int8`, llama.cpp's MMQ
+  scheme: q8_1 activations, per-32-value scales in the f32 epilogue): Qwen3-8B Q4_K_M on the RTX 4090 at 1.02 / 1.03 / 1.00 / 0.97x of
+  llama.cpp CUDA at pp512 / 2048 / 8192 / 32768 (was 0.58-0.78x). Prompt logits now carry 8-bit activation noise on Ada, as llama.cpp's.
+  Next: sm_120 (#215), the kernel's staging (~220 of 660 TOPS) and q8_1 rows from the dual store (#216).
 - **Serving round 1 (§60)**: a per-step serving profile (`SHARPLIGHT_STEP_PROFILE`), asynchronous CUDA / Vulkan executions with token
   streaming overlapped with the next step, first runs of a shape launched while they are recorded, and window-sized KV caches for
   sliding-window layers (`window_kv`: gpt-oss's window layers hold 0.07 instead of 12 GiB at 4 x 128K, so four 128K streams fit:
@@ -345,8 +349,9 @@ GPU (Vulkan):
   needs a deeper kernel-managed pipeline within the 48 KB of shared memory Vulkan exposes.
   The down projection's E4M3 rows cannot come from the dual GEMM's store: a 128-output tile costs ~240 µs per 2,048-row
   layer to save ~45 µs of quantize_fp8 (§118.3).
-- **K-quant MMQ**: the integer-dot path for Q4_K / Q5_K / Q6_K is still 6 % slower than the f16 path on the 27B
-  Q4_K_M (§24.4) and stays opt-in; any int8 path changes greedy output against the f16 default. 27B Q4_K_M prefill
+- **K-quant MMQ**: the generated integer-dot GEMM (`mmq.slang`) for Q4_K / Q5_K / Q6_K is still 6 % slower than the f16 path on the 27B
+  Q4_K_M (§24.4) and stays opt-in; any int8 path changes greedy output against the f16 default. On GeForce Ada the hand-written
+  int8 MMA GEMM takes these formats by default (§147); other devices are not measured yet (#215). 27B Q4_K_M prefill
   is still 2–4 % behind llama.cpp CUDA (§18).
 - **MoE expert GEMMs**: gpt-oss is at 0.95x / 1.10x of llama.cpp CUDA at pp512 / pp2048 and 0.97x in decode (§24);
   sinks now run on the causal `fe` (§118: attention 8.7 → 3.1 ms per 2,048 rows, pp8192 +21 %), so of the 2,048-row gap to our CUDA

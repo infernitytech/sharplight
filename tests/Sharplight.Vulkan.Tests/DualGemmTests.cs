@@ -21,6 +21,8 @@ public sealed class DualGemmTests
     [InlineData("q6_k", 300, 2048, 1024)]
     [InlineData("q5_k", 640, 1024, 2048)]
     [InlineData("q4_0", 512, 2048, 1024)]
+    [InlineData("q4_k", 300, 1001, 1024)]
+    [InlineData("q6_k", 200, 97, 2048)]
     public void DualMatchesSeparateBitwise(string fmt, int t, int n, int k = 1024, string activation = "Silu")
     {
         Gpu.Require();
