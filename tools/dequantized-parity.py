@@ -19,6 +19,8 @@ of three prompts. Modes:
   vptq-dense    <original-dir> with the VPTQ dense weights (tools/vptq-reference-dense.py math)
   exl2-dense    the EXL2 checkpoint's own config and unquantized tensors with the dense weights (tools/exl2-reference-dense.py math,
                 bit-identical to exllamav2's reconstruct)
+  spqr-dense    the SpQR checkpoint's own config (without its quantization_config) and unquantized tensors, every projection replaced
+                by spqr_quant's own dequantize() with the input permutation applied (tools/spqr-reference-dense.py), in F16
 --layer0 saves the output of decoder layer 0 for the parity text (float32 [tokens, hidden]) to compare modes with each other.
 The tools/*-reference-dense.py scripts must be importable from this directory (they are run as modules here, without writing files).
 """
@@ -138,6 +140,23 @@ elif mode == "exl2-dense":
     assert not unexpected and all("rotary" in k or k == "lm_head.weight" for k in missing), (missing, unexpected)
     if "lm_head.weight" in missing:
         model.tie_weights()
+    model = model.cuda()
+elif mode == "spqr-dense":
+    tok = AutoTokenizer.from_pretrained(ck)
+    raw = json.load(open(Path(ck) / "config.json"))
+    qcfg = raw.pop("quantization_config")
+    config = AutoConfig.for_model(**raw)
+    model = AutoModelForCausalLM.from_config(config, dtype=torch.float16)
+    dense = tool_functions("spqr-reference-dense.py")["dense"]
+    state = {}
+    with safe_open(str(Path(ck) / "model.safetensors"), "pt") as f:
+        for key in f.keys():
+            if key.endswith(".dense_weights"):
+                state[key[: -len(".dense_weights")] + ".weight"] = dense(f, key[: -len(".dense_weights")], qcfg)
+            elif not key.endswith((".row_offsets", ".col_vals", ".in_perm")):
+                state[key] = f.get_tensor(key)
+    missing, unexpected = model.load_state_dict(state, strict=False)
+    assert not unexpected and all("rotary" in k for k in missing), (missing, unexpected)
     model = model.cuda()
 else:
     tok = AutoTokenizer.from_pretrained(original)
