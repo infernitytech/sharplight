@@ -19805,6 +19805,107 @@ the latency of each chunk's sequential steps (global P / C / B fragment loads, s
 Accuracy: `ChunkedSsdTests`, `ChunkedDeltaRuleTests`, `StepStateSnapshotTests` (CUDA, also with `SHARPLIGHT_SSD_PREP_HEADS=24` / `48`) and
 `ChunkedScanModelTests` (granite-4.0-h-350m and -tiny, `SHARPLIGHT_TEST_LARGE=1`, CUDA) pass unchanged.
 
+## 137. Feed round 7 on the RTX 4090: the three feed models against llama.cpp b11177 on a 24 GB Ada card; the CUDA int-dot matvec at 2-8 rows with one weight row per workgroup (Q4_K_M decode steps at 4 rows -35 to -39 %, at 8 rows -20 to -37 %; Gemma 4 31B at 8 sequences 0.54x → 0.67x of llama.cpp CUDA) (2026-11-28)
+
+Issue #4, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), CUDA 13 driver; llama.cpp b11177 release builds (CUDA 12.8 build with its
+cudart, `LLAMA_CUDA_BUILD=cuda12`, and the Vulkan build). Models: Qwen3-8B, Qwen3.8 27B and Gemma 4 31B, all Q4_K_M (§74's files).
+The first feed rounds (§74-§83) ran on 32 GB Blackwell cards; this is the first full feed table on Ada. The host was shared with other
+agents' jobs (load 40-50, RAM nearly exhausted at times): one Vulkan pass of the 27B batched run (B) stalled on host memory and is left out.
+Raw output: `bench/results/s137/` (`feed/`, `batched/`, `batched-oom/` = the sizes that do not fit 24 GB).
+
+### 137.1 Single stream (bench/s74_feed.sh)
+
+Prefill tok/s (best of 5) and decode tok/s (best step rate of the `--bench` pass; the "at depth" rows are BatchBench means, `--refill`),
+against llama-bench means (-fa 1). Ratio = Sharplight / llama.cpp on the same provider.
+
+| model | provider | pp512 | pp2048 | pp8192 | pp32768 | decode | decode at 8K / 32K |
+|---|---|---|---|---|---|---|---|
+| Qwen3-8B | CUDA | 7008 / 11993 = 0.58x | 9048 / 12156 = 0.74x | 8029 / 10851 = 0.74x | 5805 / 7437 = 0.78x | 163.8 / 164.4 = 1.00x | - / 88.7 vs 88.6 = 1.00x |
+| Qwen3-8B | Vulkan | 7874 / 8467 = 0.93x | 9988 / 10140 = 0.99x | 8683 / 8990 = 0.97x | 6024 / 6497 = 0.93x | 158.5 / 163.9 = 0.97x | - / 90.4 vs 82.5 = 1.10x |
+| Qwen3.8 27B | CUDA | 2084 / 2887 = 0.72x | 2351 / 3018 = 0.78x | 2278 / 2938 = 0.78x | 1848 / 2639 = 0.70x | 52.5 / 48.0 = 1.09x | - / 46.6 vs 44.5 = 1.05x |
+| Qwen3.8 27B | Vulkan | 2279 / 2518 = 0.91x | 2607 / 2596 = 1.00x | 2497 / 2545 = 0.98x | 2180 / 2302 = 0.95x | 53.2 / 46.7 = 1.14x | - / 47.6 vs 43.7 = 1.09x |
+| Gemma 4 31B | CUDA | 1951 / 2956 = 0.66x | 1899 / 2940 = 0.65x | 1822 / 2814 = 0.65x | 1596 / 2376 = 0.67x | 43.7 / 43.2 = 1.01x | 41.8 vs 41.3 = 1.01x / does not fit |
+| Gemma 4 31B | Vulkan | 2054 / 2424 = 0.85x | 1993 / 2478 = 0.80x | 1882 / 2321 = 0.81x | 1607 / 1854 = 0.87x | 45.8 / 42.1 = 1.09x | 43.3 vs 41.0 = 1.05x / does not fit |
+
+* Decode is level with llama.cpp on CUDA and 5-14 % ahead on Vulkan; the Vulkan lead of the Blackwell rounds (1.8-3.4x, against
+  llama.cpp's Vulkan backend there) does not carry over: on Ada llama.cpp's Vulkan backend decodes as fast as its CUDA one.
+* **Prefill on CUDA is the gap on Ada**: 0.58-0.78x of llama.cpp CUDA for the K-quant prompt GEMMs (on the RTX PRO 6000 the same models
+  are at 0.91-1.0x, §133). llama.cpp runs its MMQ int8 MMA kernels here; ours dequantize to f16. That is #182.
+* Gemma 4 31B at a 32K depth does not fit on 24 GB in Sharplight ("needs 22.92 GiB", the placement planner refuses) while llama.cpp
+  runs it (38.1 tok/s CUDA, 35.4 Vulkan); likewise 16 sequences at depth 256 (23.93 GiB) and the 27B at 48 / 64 sequences
+  (`batched-oom/`). Follow-up: #210.
+
+### 137.2 Batched decode (bench/same_stat_batched.sh, depth 256..319, mean step ms of A and B passes)
+
+| model | provider | 1 | 8 | 16 | 32 | 48 | 64 |
+|---|---|---|---|---|---|---|---|
+| Qwen3-8B | CUDA | 6.06 vs 6.23 = 1.03x | | 7.51 vs 10.87 = 1.45x | 8.79 vs 14.26 = 1.62x | 10.34 vs 17.04 = 1.65x | 12.77 vs 20.30 = 1.59x |
+| Qwen3-8B | Vulkan | 6.35 vs 6.65 = 1.05x | | 8.04 vs 15.90 = 1.98x | 9.69 vs 17.95 = 1.85x | 13.17 vs 19.63 = 1.49x | 16.13 vs 22.05 = 1.37x |
+| Qwen3.8 27B | CUDA | 19.04 vs 20.31 = 1.07x | | 27.85 vs 45.32 = 1.63x | 34.87 vs 63.98 = 1.84x | | |
+| Qwen3.8 27B | Vulkan (A only) | 18.98 vs 21.16 = 1.11x | | 29.15 vs 77.93 = 2.67x | 39.19 vs 100.16 = 2.56x | | |
+| Gemma 4 31B | CUDA | 22.55 vs 22.62 = 1.00x | **61.34 vs 32.84 = 0.54x** | | | | |
+| Gemma 4 31B | Vulkan | 21.88 vs 24.05 = 1.10x | 34.11 vs 41.95 = 1.23x | | | | |
+
+(Sharplight ms vs llama.cpp ms = llama-batched-bench t_tg / 64. Batched numbers were taken before 137.3's change; only the 8-row row is
+affected by it.)
+
+### 137.3 The CUDA int-dot matvec at 2-8 rows
+
+Gemma at 8 sequences on CUDA was the one row below llama.cpp, and the profile (`gemma8_profile.txt`, per-launch minima) shows the same
+int-dot matvec compiled through NVRTC taking 2.4x its SPIR-V time: dual gate / up [5376→21504]x2 463 µs on CUDA vs 189 µs on Vulkan, 45 % of
+the step. The layout the lowering picks at 2-8 rows (several weight rows per workgroup sharing the activation loads) is what Vulkan wants,
+but the CUDA C++ compile loses more than the shared loads save. Layouts forced on Qwen3-8B CUDA (`SHARPLIGHT_MMVQ_LAYOUT=rows,subgroups`,
+4 / 8 rows step ms): default 11.1 / 18.1, 1,4 7.8 / 13.5, 2,2 7.7 / 13.1, **1,2 7.2 / 10.7**; Vulkan default 8.1 / 12.4.
+
+Kept: CUDA C++ compiles use one weight row per workgroup at 2-8 rows; the subgroups (the K split) stay those of the shared layout, so every
+output row keeps its sums bit for bit (row-invariant verification compiles are unaffected; `SHARPLIGHT_MMVQ_CUDA_ROWS=0` restores the old
+layout). Decode step ms on CUDA, old → new (`mmvq_cuda_rows.txt`, mean ± sd of two runs each):
+
+| rows | Qwen3-8B | Qwen3.8 27B | Gemma 4 31B |
+|---|---|---|---|
+| 1 | 6.04 → 6.05 | 18.97 → 18.97 | 22.5 → 22.5 |
+| 2 | 6.71 → 6.20 | 21.73 → 20.12 | 25.97 → 23.4 |
+| 3 | 10.99 → 7.22 | 35.93 → 23.30 | 44.2 → 26.6 |
+| 4 | 11.12 → 7.30 | 36.50 → 23.85 | 44.8 → 27.2 |
+| 6 | 17.70 → 11.00 | 50.63 → 36.60 | 60.3 → 47.8 |
+| 8 | 18.07 → 11.32 | 51.75 → 37.63 | 61.3 → 49.1 |
+
+Gemma at 8 sequences: 61.3 → 49.1 ms = 0.67x of llama.cpp CUDA (32.8 ms). Batches of 2-8 rows are MTP verification and small serving
+batches, so this is also the CUDA speculative path on Ada.
+
+Measured, not kept (yet):
+
+* From 5 rows the hand-written K-quant decode GEMM beats the new matvec (`SHARPLIGHT_MMVQ_MAX_ROWS=4 SHARPLIGHT_NATIVE_KQ_MIN_ROWS=5`,
+  `kq_down_overrides.txt` / `gemma_cuda_2to8.txt`): 8 rows Qwen3-8B 11.3 → 9.3 ms, 27B 37.6 → 36.2, Gemma 49.3 → 40.3 (5 / 6 rows likewise;
+  4 rows unchanged). Wiring it into the defaults touches the fused gate / up and half-copy row ranges (`IntDotMaxRows` callers,
+  `NativeKQuantMinRows`) and needs the verification rows checked: #209. Even then CUDA at 8 rows (40 ms) stays behind Vulkan
+  (34 ms) on the same card: the NVRTC matvec is still the slower compile.
+* Gemma 4's unweighted v norm in the cache write (§83.9 lever 4): a prototype absorbed the RmsNorm into `rope_row` / `rope_qkv`, but the
+  lowering of the fused value rows was not finished; dropped from this round (60 launches of ~2.7 µs per step, ~0.7 % of a decode step).
+* Vulkan `gemm_kq` at 16-64 rows on the RTX 4090 (§83.9 lever 1, `kq_harness_4090_vulkan*.txt`): Q4_K [12288→4096] 46 / 53 / 63 / 77 µs at
+  16 / 32 / 48 / 64 rows; the CUDA native K-quant GEMM at 32 rows with a 4-way K split: 46 µs (`SHARPLIGHT_NATIVE_KQ_SPLIT`, default 55 µs),
+  Q6_K best at 8 (67 vs 110 µs). Not changed here: the batched table above is already 1.4-2.7x of llama.cpp.
+
+### 137.4 Accuracy
+
+`*RowInvariance*` (Sharplight.Vulkan.Tests on CUDA and Vulkan) and `VerificationRowInvarianceTests` (Families, CUDA) pass; the layout
+change keeps each output row's K split, so the plain sums are those of the old layout.
+
+### 137.5 Reproduce
+
+```bash
+export CUDA_VISIBLE_DEVICES=<i> SHARPLIGHT_VK_DEVICES=<i> GGML_VK_VISIBLE_DEVICES=<i> LLAMA_ROOT=~/.local/share/llama.cpp LLAMA_CUDA_BUILD=cuda12
+F=~/models/gguf/feed
+for P in cuda vulkan; do
+  bench/same_stat_batched.sh out/batched qwen3-8b $F/Qwen3-8B-Q4_K_M.gguf $P 1,16,32,48,64 A sl-first
+  LENS="512 2048 8192 32768" DEPTHS="32768" SEQS="" bench/s74_feed.sh out/feed qwen3-8b $F/Qwen3-8B-Q4_K_M.gguf $P
+done
+bench/same_stat_batched.sh out/batched gemma4-31b-x8 $F/gemma-4-31B-it-Q4_K_M.gguf cuda 1,8 A sl-first llama-per-size
+# 2-8-row steps, A/B of the layout (SHARPLIGHT_MMVQ_CUDA_ROWS=0 = old)
+BB=bench/BatchBench/bin/Release/net11.0/BatchBench
+$BB $F/Qwen3-8B-Q4_K_M.gguf --provider cuda --slots 8 --ctx 512 --depth 256 --sizes 1,2,3,4,6,8 --modes greedy --refill --warmup 64 --reps 64
+```
+
 ## 138. MoE experts on disk, round 7: frequency-aware eviction (Qwen3.6-35B-A3B UD-Q4_K_M with ~9 % of its experts cached: hit rate 35-48 → 55 %, 9-27 % fewer bytes read; RTX PRO 4500, CUDA) (2026-11-28)
 
 Issue #5. Branch `issue-5` (`main` at `54fbbd0f` merged). GPU 0 of a 2-GPU container host (RTX PRO 4500 Blackwell 32 GB, AMD EPYC 7663, a container whose
