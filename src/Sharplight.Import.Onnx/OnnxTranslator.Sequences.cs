@@ -73,7 +73,7 @@ internal sealed partial class OnnxTranslator
     private static TranslatedTensor BoolConst(bool value) => TranslatedTensor.Const(OnnxConst.FromInts(OnnxType.Bool, [], [value ? 1 : 0]));
 
     private static TranslatedTensor Element(TranslatedTensor? t, int i)
-        => t is { IsTensor: true } ? t : throw new NotSupportedException($"sequence element {i} is not a tensor (nested sequences and optionals are not supported)");
+        => t is { IsTensor: true } ? t : throw new NotSupportedException($"sequence element {i} is not a tensor (nested sequences, maps and optionals are not supported)");
 
     /// <summary>The elements of a sequence known at import time.</summary>
     private static IReadOnlyList<TranslatedTensor> Elements(TranslatedTensor t, string what)
@@ -95,6 +95,11 @@ internal sealed partial class OnnxTranslator
     private TranslatedTensor SequenceInsert(TranslatedTensor?[] ins)
     {
         var tensor = Element(ins[1], 0);
+        if (ins[0]!.HasMaps)
+        {
+            throw new NotSupportedException("SequenceInsert into a sequence of maps");
+        }
+
         if (ins[0]!.Stacked)
         {
             if (Opt(ins, 2) is not null)
@@ -121,6 +126,11 @@ internal sealed partial class OnnxTranslator
     private TranslatedTensor SequenceAt(TranslatedTensor?[] ins)
     {
         var seq = ins[0]!;
+        if (seq.HasMaps)
+        {
+            return MapAt(seq, ins[1]!);
+        }
+
         if (seq.Sequence is { } list && ins[1]!.IsConst)
         {
             return list[Position(ins, 1, list.Count, 0, insert: false)];
@@ -154,7 +164,7 @@ internal sealed partial class OnnxTranslator
 
     private static TranslatedTensor SequenceLength(TranslatedTensor seq)
     {
-        long length = seq.Stacked ? SymbolicInts.Encode(seq.V!.Shape[0]) : Elements(seq, "SequenceLength").Count;
+        long length = seq.HasMaps ? MapCount(seq) : seq.Stacked ? SymbolicInts.Encode(seq.V!.Shape[0]) : Elements(seq, "SequenceLength").Count;
         return TranslatedTensor.Const(OnnxConst.FromInts(OnnxType.Int64, [], [length]));
     }
 
@@ -194,6 +204,11 @@ internal sealed partial class OnnxTranslator
     private TranslatedTensor ConcatFromSequence(OnnxNode n, TranslatedTensor seq)
     {
         bool newAxis = n.Int("new_axis", 0) == 1;
+        if (seq.HasMaps)
+        {
+            throw new NotSupportedException("ConcatFromSequence of a sequence of maps");
+        }
+
         if (seq.Stacked)
         {
             return ConcatStacked(seq.V!, n.Int("axis", 0), newAxis);

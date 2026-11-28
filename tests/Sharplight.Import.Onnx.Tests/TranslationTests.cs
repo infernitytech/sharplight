@@ -58,10 +58,10 @@ public class TranslationTests
     public void UnsupportedOps_AreAllListedInOneError()
     {
         var m = new TestModel().Input("x", "N", 4).Output("y", "N", 4)
-            .Node("MadeUpOp", ["x"], ["a"]).Node("ImageDecoder", ["a"], ["b"]).Node("NotAnOnnxOp", ["b"], ["c"]).Node("Relu", ["c"], ["y"]);
+            .Node("MadeUpOp", ["x"], ["a"]).Node("AlsoMadeUp", ["a"], ["b"]).Node("NotAnOnnxOp", ["b"], ["c"]).Node("Relu", ["c"], ["y"]);
         var e = Assert.Throws<NotSupportedException>(() => m.Build());
         Assert.Contains("MadeUpOp", e.Message);
-        Assert.Contains("ImageDecoder", e.Message);
+        Assert.Contains("AlsoMadeUp", e.Message);
         Assert.Contains("NotAnOnnxOp", e.Message);
         Assert.DoesNotContain("Relu", e.Message);
     }

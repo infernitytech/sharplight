@@ -62,6 +62,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   multivariate requests and covariates go through `ITimeSeriesForecaster.ForecastAsync(TimeSeriesForecastRequest)` (default implementation for univariate models).
   Moirai 1.1 / 2.0 multivariate (#112, model-support 29.1): graphs rebuilt with adapter dimension `variateColumns` (one-hot `variates` input carrying the
   variate attention bias); references `reference_moirai.py --multivariate <name>` → `refs/<name>-multivariate.json` (patches a uni2ts multi-target recursion bug).
+  Moirai-MoE multivariate and 1.1 multivariate `AutoPatchSize` (#218, 29.2): `--multivariate moirai-moe-*` (fast with `MOIRAI_MOE_SAMPLES=20`), `--auto --multivariate` → `refs/<name>-auto-multivariate.json`; the refs are in artifact `refs/moirai-multivariate-issue-218.tar.gz`.
   HTTP (#92): `POST /v1/timeseries/forecast` (`TimeSeriesApi`, Sharplight.Serving.Tests `TimeSeriesApiTests` / `TimeSeriesRealTests`); independent series go through
   `ForecastBatchAsync` — Chronos-Bolt's graph has a symbolic series axis `S` (old `.slm` files keep the rank-2 graph, one series per pass).
   Chronos-T5 masks missing values (#93) through the encode graph's `key_bias` input (`encoder.key_bias`) and gives the cross-attention only the observed
@@ -188,6 +189,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   past the 256-row sliding window (llama.cpp and Sharplight match the release code), and HF `generate` applies generation_config.json's
   repetition_penalty, so take plain greedy from argmax of forward passes. Tests rendering a chat template must pass the tokenizer's BOS string to
   `ChatTemplate` (templates that write `bos_token` themselves, LFM3) as the serving path does; `""` silently drops it.
+  LFM3-VL safetensors (`lfm3_vl`, #155, `Lfm3VlHfMapping`) give the same canonical tower; the release keeps its image processor settings only in
+  `processor_config.json` (`image_processor`), and the test assets (tiny checkpoint, moon image, references) are artifact `models/lfm3-vl-assets-issue-109.tar.gz`.
   Inkling 2 (`inkling2v`, #129): unresized images padded with pixel −1 (`resize.mode` `pad`), the class row through the trunk-order inputs
   (`ClassRowPerView` also covers an untiled tower without output layout), `rope.layout` `pairwise`. Tiny mmproj files may lack `clip.use_gelu`,
   so a projector's `DefaultActivation` must be the checkpoint's own. llama.cpp's f16 / bf16 matmuls round activations (3e-3 / 1.3e-2 relative
@@ -271,6 +274,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off). `gemm_kq_native` only serves 9-64 rows:
   `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect.
+- Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
+  `CreateBatchDecoder` shrinks a default-sized paged pool, then halves its rows per step below `LlmModel.BatchTokens` (≥ 128) until
+  `LlmModel.DecoderNeed` fits. Code that steps a `MultiSequenceDecoder` itself must chunk prompts by `dec.MaxBatchTokens`, not by the
+  load option. `BatchBench --log` prints what the decoder gave way on.
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
@@ -328,6 +335,14 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   not pay off where reads are bandwidth-bound. Emulate slow drives with `SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` / `SHARPLIGHT_EXPERT_READ_LATENCY_US`
   (thread reader) and replay with time (`expert_cache_sim.py --read-time T --read-latency L`, admission `A+B`). The CUDA split stays
   non-reproducible text-wise with the race fixed (its share is timed).
+- ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
+  I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
+  cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,
+  #237; fixed `[H, W, C]` with `OnnxImportOptions.ImageSizes` / a declared shape, else flattened `[H·W, C]` + `OnnxOutputLayout.OuterSymbols`).
+  Codecs live in the leaf project `Sharplight.ImageCodecs` (`ImageCodec.Decode`): own JPEG, JPEG 2000, WebP, Netpbm and TIFF decoders
+  bit-exact with Pillow (libjpeg-turbo / OpenJPEG / libwebp), which the node tests compare exactly — StbImageSharp's JPEG is ±2 off, so keep
+  it for PNG / BMP / GIF only. `Sharplight.ImageCodecs.Tests` compares fixtures with Pillow decodes (`tools/gen-jpeg2000-tests.py`,
+  `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough).
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Sharplight.Graph;
 using Sharplight.Runtime;
@@ -61,9 +62,9 @@ internal static class NodeTestRunner
         var initializers = model.Graph.Initializers.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         var inputInfos = model.Graph.Inputs.Where(i => !initializers.Contains(i.Name)).ToList();
         var outputInfos = model.Graph.Outputs;
-        if (inputInfos.Concat(outputInfos).FirstOrDefault(i => i.Kind == OnnxValueKind.Map || (i.Kind != OnnxValueKind.Tensor && i.Innermost is null)) is { } map)
+        if (inputInfos.Concat(outputInfos).FirstOrDefault(i => i.Kind != OnnxValueKind.Tensor && i.Innermost is null) is { } untyped)
         {
-            return new(NodeTestStatus.HarnessUnsupported, $"'{map.Name}' is a map or a sequence/optional without a tensor element type");
+            return new(NodeTestStatus.HarnessUnsupported, $"'{untyped.Name}' is a sequence, optional or map without a tensor element type");
         }
 
         var values = new Dictionary<string, TestValue>(StringComparer.Ordinal);
@@ -85,13 +86,20 @@ internal static class NodeTestRunner
             return new(NodeTestStatus.HarnessUnsupported, e.Message);
         }
 
-        // Sequence inputs are fed element by element (OnnxGraphAdapter.SequenceElementName); empty optional inputs are absent.
+        // Sequence inputs are fed element by element (OnnxGraphAdapter.SequenceElementName), map inputs as their keys and values
+        // (OnnxGraphAdapter.MapKeysName / MapValuesName); empty optional inputs are absent.
         var inputs = new Dictionary<string, TestTensor>(StringComparer.Ordinal);
         var owner = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (name, value) in values)
         {
+            if (value is { Maps: not null, SingleMap: false })
+            {
+                return new(NodeTestStatus.HarnessUnsupported, $"input '{name}' is a sequence of maps");
+            }
+
             var tensors = value.Elements?.Select((e, k) => (OnnxGraphAdapter.SequenceElementName(name, k), e))
-                ?? (value.Tensor is { } t ? [(name, t)] : []);
+                ?? (value.Maps is [var m] ? [(OnnxGraphAdapter.MapKeysName(name), m.Keys), (OnnxGraphAdapter.MapValuesName(name), m.Values)]
+                    : value.Tensor is { } t ? [(name, t)] : []);
             foreach (var (tensorName, tensor) in tensors)
             {
                 inputs[tensorName] = tensor;
@@ -228,14 +236,14 @@ internal static class NodeTestRunner
                     {
                         var strings = new string[elements];
                         compiled.GetOutput(name, strings.AsSpan());
-                        actual[name] = layout is null ? (shape, [], strings) : (layout.OnnxShape(shape), [], layout.ToOnnx<string>(strings, shape));
+                        actual[name] = layout is null ? (shape, [], strings) : (layout.OnnxShape(shape, run.Symbols), [], layout.ToOnnx<string>(strings, shape));
                         continue;
                     }
 
                     var buffer = new byte[value.Type.ByteSize(elements)];
                     compiled.GetOutput(name, buffer);
                     var decoded = ElementCodec.Decode(value.Type, buffer);
-                    actual[name] = layout is null ? (shape, decoded, null) : (layout.OnnxShape(shape), layout.ToOnnx<double>(decoded, shape), null);
+                    actual[name] = layout is null ? (shape, decoded, null) : (layout.OnnxShape(shape, run.Symbols), layout.ToOnnx<double>(decoded, shape), null);
                 }
             }
             catch (Exception e)
@@ -310,6 +318,11 @@ internal static class NodeTestRunner
             return actual.TryGetValue(name, out var a) ? Compare(name, tensor, a.Shape, a.Values, a.Strings, undefined) : $"output '{name}' is missing";
         }
 
+        if (expected.Maps is { } maps)
+        {
+            return CompareMaps(name, maps, expected.SingleMap, actual);
+        }
+
         if (expected.Elements is not { } elements)
         {
             return actual.ContainsKey(name) || actual.ContainsKey(OnnxGraphAdapter.SequenceElementName(name, 0)) ? $"output '{name}' should be an empty optional" : null;
@@ -343,6 +356,55 @@ internal static class NodeTestRunner
             if (Compare(OnnxGraphAdapter.SequenceElementName(name, k), elements[k], produced[k].Shape, produced[k].Values, produced[k].Strings) is { } mismatch)
             {
                 return mismatch;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Compares a map, or a sequence of maps, with its keys and values outputs (<see cref="OnnxGraphAdapter.MapKeysName"/>): one map's keys
+    /// [L] and values [L], or the keys [C] every map of a sequence shares and the values [N, C] (map n in row n). Maps compare by key, in
+    /// any key order (onnxruntime returns sorted maps).
+    /// </summary>
+    private static string? CompareMaps(string name, IReadOnlyList<TestMap> maps, bool single,
+        Dictionary<string, (long[] Shape, double[] Values, string[]? Strings)> actual)
+    {
+        if (!actual.TryGetValue(OnnxGraphAdapter.MapKeysName(name), out var keys) || !actual.TryGetValue(OnnxGraphAdapter.MapValuesName(name), out var values))
+        {
+            return $"output '{name}': no keys and values outputs";
+        }
+
+        long count = single ? 1 : values.Shape.Length == 2 ? values.Shape[0] : -1;
+        if (count != maps.Count)
+        {
+            return $"output '{name}': {count} maps of values shape [{string.Join(", ", values.Shape)}], expected {maps.Count}";
+        }
+
+        string[] keyNames = keys.Strings ?? [.. keys.Values.Select(k => k.ToString(CultureInfo.InvariantCulture))];
+        int width = keyNames.Length;
+        for (int k = 0; k < maps.Count; k++)
+        {
+            var map = maps[k];
+            string[] wantKeys = map.Keys.Strings ?? [.. map.Keys.Values.Select(v => v.ToString(CultureInfo.InvariantCulture))];
+            if (wantKeys.Length != width || !wantKeys.Order(StringComparer.Ordinal).SequenceEqual(keyNames.Order(StringComparer.Ordinal)))
+            {
+                return $"output '{name}' map {k}: keys {{{string.Join(", ", keyNames)}}}, expected {{{string.Join(", ", wantKeys)}}}";
+            }
+
+            var column = keyNames.Select((key, i) => (key, i)).ToDictionary(p => p.key, p => p.i, StringComparer.Ordinal);
+            for (int j = 0; j < width; j++)
+            {
+                int at = k * width + column[wantKeys[j]];
+                bool same = map.Values.Strings is { } wantStrings
+                    ? values.Strings is { } got && got[at] == wantStrings[j]
+                    : Close(map.Values.Values[j], values.Values[at], map.Values.IsFloat, Rtol);
+                if (!same)
+                {
+                    object gotValue = values.Strings is { } s ? s[at] : values.Values[at];
+                    object wantValue = map.Values.Strings is { } w ? w[j] : map.Values.Values[j];
+                    return $"output '{name}' map {k} [{wantKeys[j]}] = {gotValue}, expected {wantValue}";
+                }
             }
         }
 

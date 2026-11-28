@@ -28,7 +28,14 @@ model.safetensors of Salesforce/<name>). fedora-blackwell has the environment in
   bypasses Moirai2Forecast.predict, whose CausalMeanImputation and context slicing of feat_dynamic_real do not fit covariates with a future). Moirai 1.1
   (patch size 32): per target also "loc", "scale" and "params" as above, and the quantiles / mean of SAMPLES seeded samples.
 
-    python -I tools/timeseries-reference/reference_moirai.py --multivariate moirai-2.0-R-small moirai-1.1-R-small
+    python -I tools/timeseries-reference/reference_moirai.py --multivariate moirai-2.0-R-small moirai-1.1-R-small moirai-moe-1.0-R-small
+  Moirai-MoE (#218): MoiraiMoEForecast with target_dim / feat_dynamic_real / past_feat_dynamic_real; per target "steps" as for the univariate MoE
+  (every target fed its Student-t locations), the quantiles / mean of MOE_SAMPLES seeded forward() paths.
+- --auto --multivariate (writes refs/<model>-auto-multivariate.json, #218, Moirai 1.1): per case with a history longer than the horizon the validation
+  loss of every patch size (MoiraiForecast._val_loss with context_length = history - horizon, i.e. the whole history as the validation window), the
+  chosen patch size and per target ("distributions") that size's distribution on the whole history (loc, scale, params; no samples).
+
+    python -I tools/timeseries-reference/reference_moirai.py --auto --multivariate moirai-1.1-R-small
 - Moirai-MoE (config without patch sizes other than 16 whose weights hold encoder.centroid): MoiraiMoEForecast at context_length = min(len(history), 1000).
   The module is decoder-only: the last context row's mixture is the next patch, which is sampled and fed back (re-scaled with it) for the next. Per
   forecast patch j the reference feeds a fixed path (feed_j = the Student-t component's location of step j, mapped back to the series' scale) and
@@ -374,14 +381,126 @@ def moirai1_multivariate(path, patch_size=32):
     return forecast
 
 
-def main_multivariate(names):
+def mixture_params(distr, rows, cols=None):
+    """The mixture parameters after the domain maps at rows (and columns, or every column of the rows) of batch 0."""
+    def at(x):
+        return (x[0, rows, cols] if cols is not None else x[0, rows]).double().tolist()
+
+    mixture = distr.base_dist
+    student, normal, negbin, lognormal = mixture.components
+    return {
+        "weights": at(mixture.weights.probs),
+        "student_t": {"df": at(student.df), "loc": at(student.loc), "scale": at(student.scale)},
+        "normal": {"loc": at(normal.loc)},
+        "negative_binomial": {"total_count": at(negbin.total_count), "logits": at(negbin.logits)},
+        "log_normal": {"loc": at(lognormal.loc), "scale": at(lognormal.scale)},
+    }
+
+
+def moirai_moe_multivariate(path):
+    """Moirai-MoE with target_dim / feat_dynamic_real / past_feat_dynamic_real (#218): per forecast patch j and target d the distribution of the
+    target's next patch after a fixed fed path (every target fed its Student-t locations, as moirai_moe), plus MOE_SAMPLES seeded forward() paths."""
+    from uni2ts.model.moirai_moe import MoiraiMoEForecast, MoiraiMoEModule
+    module = MoiraiMoEModule.from_pretrained(path).eval()
+    ps = 16
+
+    def forecast(targets, covariates, horizon, levels):
+        inputs, context, known, past = tensors(targets, covariates, horizon)
+        dims = len(targets)
+        model = MoiraiMoEForecast(module=module, prediction_length=horizon, context_length=context, patch_size=ps, num_samples=MOE_SAMPLES,
+                                  target_dim=dims, feat_dynamic_real_dim=known, past_feat_dynamic_real_dim=past).eval()
+        steps = [[] for _ in range(dims)]
+        with torch.no_grad():
+            target, observed_mask, sample_id, time_id, variate_id, prediction_mask = model._convert(ps, **inputs)
+            ctx = model.context_token_length(ps)
+            tokens = model.prediction_token_length(ps)
+            for j in range(tokens):
+                distr = model.module(target, observed_mask, sample_id, time_id, variate_id, prediction_mask, torch.ones_like(time_id) * ps)
+                feeds = []
+                for d in range(dims):
+                    row = d * ctx + ctx - 1 if j == 0 else dims * ctx + d * tokens + j - 1
+                    student = distr.base_dist.components[0]
+                    feed = (student.loc[0, row] * distr.scale[0, row, 0] + distr.loc[0, row, 0]).float()
+                    steps[d].append({"loc": float(distr.loc[0, row, 0]), "scale": float(distr.scale[0, row, 0]), "params": mixture_params(distr, row),
+                                     "feed": feed.double().tolist()})
+                    feeds.append((dims * ctx + d * tokens + j, feed))
+                for row, feed in feeds:
+                    target[0, row] = feed
+                    prediction_mask[0, row] = False
+            torch.manual_seed(0)
+            samples = model(**inputs).double().numpy()[0]   # [samples, horizon(, targets)]
+        if samples.ndim == 2:
+            samples = samples[:, :, None]
+        return [{"quantiles": np.quantile(samples[:, :, d], levels, axis=0).tolist(), "mean": samples[:, :, d].mean(axis=0).tolist(),
+                 "steps": steps[d], "patch_size": ps} for d in range(dims)]
+
+    return forecast
+
+
+def moirai1_auto_multivariate(path):
+    """MoiraiForecast(patch_size="auto") on multivariate requests (#218): per patch size MoiraiForecast._val_loss as forward() feeds it, with
+    context_length = len(history) - horizon so the validation window is the whole history (no gluonts padding; cases with a history not longer than the
+    horizon are skipped), then the distribution of the chosen size on the whole history as moirai1_multivariate (no samples)."""
+    from uni2ts.model.moirai import MoiraiForecast, MoiraiModule
+    module = MoiraiModule.from_pretrained(path).eval()
+
+    def forecast(targets, covariates, horizon, levels):
+        inputs, context, known, past = tensors(targets, covariates, horizon)
+        dims = len(targets)
+        validation = MoiraiForecast(module=module, prediction_length=horizon, context_length=context - horizon, patch_size="auto", num_samples=100,
+                                    target_dim=dims, feat_dynamic_real_dim=known, past_feat_dynamic_real_dim=past).eval()
+        assert validation.past_length == context
+        val_inputs = {"target": inputs["past_target"], "observed_target": inputs["past_observed_target"], "is_pad": inputs["past_is_pad"]}
+        if known:
+            val_inputs["feat_dynamic_real"] = inputs["feat_dynamic_real"][:, :context]
+            val_inputs["observed_feat_dynamic_real"] = inputs["observed_feat_dynamic_real"][:, :context]
+        if past:
+            val_inputs["past_feat_dynamic_real"] = inputs["past_feat_dynamic_real"][:, :context - horizon]
+            val_inputs["past_observed_feat_dynamic_real"] = inputs["past_observed_feat_dynamic_real"][:, :context - horizon]
+        with torch.no_grad():
+            losses = torch.stack([validation._val_loss(patch_size=ps, **val_inputs) for ps in module.patch_sizes])
+            best = int(module.patch_sizes[int(losses.argmin(dim=0)[0])])
+            model = MoiraiForecast(module=module, prediction_length=horizon, context_length=context, patch_size=best, num_samples=100,
+                                   target_dim=dims, feat_dynamic_real_dim=known, past_feat_dynamic_real_dim=past).eval()
+            distr = model._get_distr(best, **inputs)
+        start = dims * model.context_token_length(best)
+        tokens = model.prediction_token_length(best)
+        out = []
+        for d in range(dims):
+            rows = [start + d * tokens + s // best for s in range(horizon)]
+            cols = [s % best for s in range(horizon)]
+            out.append({"loc": float(distr.loc[0, rows[0], 0]), "scale": float(distr.scale[0, rows[0], 0]), "params": mixture_params(distr, rows, cols)})
+        return {"val_loss": losses[:, 0].double().tolist(), "patch_size": best, "distributions": out}
+
+    return forecast
+
+
+def main_multivariate(names, auto=False):
     for name in names:
         path = ROOT + "/" + name
         with open(path + "/config.json") as f:
             config = json.load(f)
-        forecast = moirai2_multivariate(path) if "quantile_levels" in config else moirai1_multivariate(path)
+        if auto:
+            forecast = moirai1_auto_multivariate(path)
+        else:
+            forecast = (moirai2_multivariate(path) if "quantile_levels" in config else moirai_moe_multivariate(path) if is_moe(path)
+                        else moirai1_multivariate(path))
         out = []
         for case, targets, covariates, horizon in multivariate_cases():
+            if auto:
+                if len(targets[0]) <= horizon:
+                    continue
+                entry = forecast(targets, covariates, horizon, LEVELS)
+                out.append({
+                    "name": case,
+                    "targets": [values(x) for x in targets],
+                    "covariates": [{"name": n, "history": values(h), "future": None if f is None else values(f)} for n, h, f in covariates],
+                    "horizon": horizon,
+                    "levels": LEVELS,
+                    **entry,
+                })
+                print(name, case, "ok", flush=True)
+                continue
             forecasts = forecast(targets, covariates, horizon, LEVELS)
             out.append({
                 "name": case,
@@ -395,7 +514,7 @@ def main_multivariate(names):
                 "mean": forecasts[0]["mean"],
             })
             print(name, case, "ok", flush=True)
-        with open(f"{ROOT}/refs/{name}-multivariate.json", "w") as f:
+        with open(f"{ROOT}/refs/{name}{'-auto' if auto else ''}-multivariate.json", "w") as f:
             json.dump({"model": name, "cases": out}, f)
         print(name, "ok")
 
@@ -404,7 +523,7 @@ def main():
     torch.set_num_threads(8)
     os.makedirs(ROOT + "/refs", exist_ok=True)
     if "--multivariate" in sys.argv[1:]:
-        main_multivariate([a for a in sys.argv[1:] if a != "--multivariate"])
+        main_multivariate([a for a in sys.argv[1:] if a not in ("--multivariate", "--auto")], auto="--auto" in sys.argv[1:])
         return
     auto = "--auto" in sys.argv[1:]
     for name in [a for a in sys.argv[1:] if a != "--auto"]:
