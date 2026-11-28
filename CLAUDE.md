@@ -124,8 +124,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   GigaChat4 (#191, docs/model-support.md section 34): tiny models from `mk_tiny_remote_code.py gigachat4` (stage the repo files in
   `$TINY_SOURCE_DIR/gigachat4/` where the HF token is expired) and `mk_tiny_gigachat4_gguf.py`; real-weight references by cutting the GGUF
   (`truncate-gguf-remote.py <local dir> main <file> <out> 0 --select-layers ... --experts E`) and `tools/gigachat4-gguf-to-hf.py` (streams f32
-  tensors; /tmp on fedora-ws is a quota-limited tmpfs, write to ~/scratch). A model larger than MemAvailable runs on the CPU mapped with
-  `--cpu --gpu-mem <total RAM GiB>` (the CPU slot's memory limit).
+  tensors; /tmp on fedora-ws is a quota-limited tmpfs, write to ~/scratch). A model larger than MemAvailable runs on the CPU mapped: the planner
+  counts weights the CPU uses in place from a mapped file (`IComputeDevice.UsesMappedWeightsInPlace`) against the physical RAM, copies and
+  states against MemAvailable, and `PlacementPlan.Describe` warns when decoding will page (#154); `--gpu-mem` on the CPU caps all bytes.
   The GPU variants of `HubSweepFamilyServingTests` and `RecurrentRollbackTests` run on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda` (#200).
 - A tiny random checkpoint that passes on the CPU but misses its GPU logit check by a lot on both NVIDIA providers may just be fragile:
   router / indexer top-k near-ties that f16 GEMM inputs flip. First run `tests/Sharplight.Families.Tests/tools/f16_robustness.py <dir> <n>`
@@ -178,8 +179,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   config dir from the GGUFs; 6B-ViT releases get `--vision-only` references (the tower in float32 needs ~35 GB RAM, the text model doesn't fit).
   InternLM2-text InternVL 2.5 (2B / 26B, #147): llama.cpp's converter fails on OpenGVLab's checkpoints, use
   `convert_internlm2_internvl.py`; big GGUFs on the CPU need llama-mtmd-cli `--no-repack` (repacking copies Q4_K weights into anonymous memory).
-  Text models larger than MemAvailable (InternVL3-78B Q4_K_M, InternVL3-38B BF16 split files in `InternVL3-38B/BF16/`, #151) use a `Mapped`
-  row; with ~40 GB available both engines stream the 65 GB BF16 weights from disk (~25 min per image in llama.cpp, ~15 in the engine).
+  Text models larger than MemAvailable (InternVL3-78B Q4_K_M, InternVL3-38B BF16 split files in `InternVL3-38B/BF16/`, #151) load on the
+  plain CPU slot (#154); with ~40 GB available both engines stream the 65 GB BF16 weights from disk (~25 min per image in llama.cpp, ~15 in the engine).
   MiniCPM-V 4.6 (`minicpmv4_6`, #101): the ViT merger after one trunk layer halves the grid (symbol `P`, inputs `vit_merger_spans` /
   `merged_window_spans`; patches nested by 4×4 then 2×2 window); NaViT position buckets (`position_embedding.interpolation` `bucket`); llava-uhd
   slices, overview first. References: transformers' AutoProcessor takes the torchvision image processor once torchvision is installed (its resize
@@ -204,6 +205,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   limit, `PaddedTokenBound`), `rope.layout` `alternating` for Kimi-VL (llama.cpp's converter leaves its q / k unpermuted, and llama.cpp's own kimivl
   graph is wrong there and in its grid resampling: compare Kimi-VL with its remote code, not llama-mtmd-cli). Tiny checkpoints: `mk_tiny_kimi_vl.py`
   writes the published layouts from transformers' native `kimi_k25` (whose `save_pretrained` does not reverse the weight conversion correctly).
+  Real K2.5 / K2.6 / K3.1 towers (#169, `KimiVisionTests.Kimi_real_tower_matches_references`): tower only, next to a 1-layer width-7168 stub text
+  GGUF (`mk_kimi_stub_text_gguf.py`); assets in artifact `models/kimi-real-towers-issue-169.tar.gz`. libmtmd is 3e-3 to 1.4e-2 off on these towers
+  (f16 GELU table, outlier tokens on K3.1): the float32 references are `kimi_k25_gguf_vision_reference.py` / `kimi_k31_gguf_vision_reference.py`.
   Kimi safetensors (#168, `KimiVisionHfMapping`): published `wqkv` rows are `alternating` as stored; native `kimi_k25` q / k rows are un-permuted
   (`PermuteForRope` inverse). `mk_tiny_kimi_vl.py --native` writes the native-name K2.5 copy and the K3.1 tower paired with the K2.5 text model
   (artifact `models/tiny-kimi-vl-hf-issue-168.tar.gz`).

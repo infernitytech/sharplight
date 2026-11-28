@@ -51,13 +51,13 @@ public static class PlacementPlanner
 
         bool splitExperts = fallbackSlot >= 0 && options.SplitExperts && Environment.GetEnvironmentVariable("SHARPLIGHT_SPLIT_EXPERTS") is not ("0" or "false");
         var groupOf = GroupKeys(graph, fallbackSlot >= 0, splitExperts);
-        var (groupOrder, groupBytes) = MeasureGroups(graph, options.Compile, groupOf);
+        var (groupOrder, groupBytes, mappedBytes) = MeasureGroups(graph, options.Compile, groupOf);
         var transfers = splitExperts ? MeasureExpertTransfers(graph, options.Compile, groupOf) : [];
         bool stream = splitExperts && options.StreamExpertsMinRows > 0 && slots[fallbackSlot].Device.Info.Kind == DeviceKind.Cpu
             && options.Devices.Any(d => d.Device.StreamsWeights);
         var sparseBytes = stream && CompiledModel.SparseExpertRows > 0 && options.Devices.Any(d => d.Device.StreamsSelectedExperts)
             ? SparseExpertBytes(graph, groupOf, CompiledModel.SparseExpertRows) : [];
-        var groupDevice = AssignGroups(groupOrder, groupBytes, transfers, stream, sparseBytes, options, slots.Count, fallbackSlot, out long[] used);
+        var groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, stream, sparseBytes, options, slots.Count, fallbackSlot, out long[] used);
         var diskGroups = DiskExpertGroups(groupDevice, groupBytes, options, fallbackSlot, splitExperts, used);
         bool diskSparse = false;
         if (diskGroups.Count > 0 && (stream || sparseBytes.Count > 0))
@@ -68,7 +68,7 @@ public static class PlacementPlanner
             stream = false;
             diskSparse = sparseBytes.Count > 0 && options.Devices.All(d => d.Device.CopiesFromExpertCache);
             sparseBytes = diskSparse ? sparseBytes : [];
-            groupDevice = AssignGroups(groupOrder, groupBytes, transfers, stream, sparseBytes, options, slots.Count, fallbackSlot, out used, twins: diskSparse);
+            groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, stream, sparseBytes, options, slots.Count, fallbackSlot, out used, twins: diskSparse);
             diskGroups = [.. groupDevice.Where(kv => kv.Value == fallbackSlot && IsExpertGroup(kv.Key)).Select(kv => kv.Key)];
         }
 
@@ -82,6 +82,7 @@ public static class PlacementPlanner
             Segments = segments,
             GroupDevice = groupDevice,
             BytesPerSlot = Enumerable.Range(0, slots.Count).ToDictionary(i => i, i => used[i]),
+            PagedBytesPerSlot = PagedBytes(groupDevice, groupBytes, mappedBytes, diskGroups, options),
             StreamedSegments = stream || diskSparse ? StreamedSegments(segments, slots, fallbackSlot, groupOf) : new Dictionary<int, int>(),
             StreamsPrefill = stream,
             DiskExpertGroups = diskGroups,
@@ -386,10 +387,12 @@ public static class PlacementPlanner
            && n.Inputs[2].Shape is { Rank: 2 } ids && !ids[1].IsSymbolic && w.Shape[0].Fixed > ids[1].Fixed;
 
     /// <summary>Bytes of weights and state per placement group (each weight and state counted once, in its first group), groups in graph order.</summary>
-    private static (List<string> Order, Dictionary<string, long> Bytes) MeasureGroups(ComputeGraph graph, CompileOptions compile, Func<Node, string> groupOf)
+    private static (List<string> Order, Dictionary<string, long> Bytes, Dictionary<string, long> Mapped) MeasureGroups(ComputeGraph graph, CompileOptions compile,
+        Func<Node, string> groupOf)
     {
         var order = new List<string>();
         var bytes = new Dictionary<string, long>();
+        var mapped = new Dictionary<string, long>();
         var seenWeights = new HashSet<WeightInfo>();
         var seenStates = new HashSet<StateDefinition>();
         foreach (var n in graph.Nodes)
@@ -398,6 +401,7 @@ public static class PlacementPlanner
             if (!bytes.ContainsKey(group))
             {
                 bytes[group] = 0;
+                mapped[group] = 0;
                 order.Add(group);
             }
 
@@ -407,6 +411,10 @@ public static class PlacementPlanner
                 if (v.Weight is { } w && seenWeights.Add(w) && compile.SharedWeights?.IsResident(w) != true)
                 {
                     bytes[group] += w.ByteSize;
+                    if (w.Source.TryGetPointer() != 0)
+                    {
+                        mapped[group] += w.ByteSize;
+                    }
                 }
 
                 if (v.State is { } s && seenStates.Add(s))
@@ -416,7 +424,7 @@ public static class PlacementPlanner
             }
         }
 
-        return (order, bytes);
+        return (order, bytes, mapped);
     }
 
     /// <summary>
@@ -472,7 +480,8 @@ public static class PlacementPlanner
         return bytes;
     }
 
-    private static Dictionary<string, int> AssignGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> transfers, bool stream,
+    private static Dictionary<string, int> AssignGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> mappedBytes,
+        Dictionary<string, long> transfers, bool stream,
         Dictionary<string, long> sparseBytes, PlacementOptions options, int slotCount, int fallbackSlot, out long[] used, bool twins = false)
     {
         var expertGroups = groupOrder.Where(IsExpertGroup).ToList();
@@ -494,11 +503,11 @@ public static class PlacementPlanner
         Dictionary<string, int> groupDevice;
         while (true)
         {
-            groupDevice = FillGroups(groupOrder, groupBytes, options, slotCount, fallbackSlot, pinned, Overhead(pinned), out used);
+            groupDevice = FillGroups(groupOrder, groupBytes, mappedBytes, options, slotCount, fallbackSlot, pinned, Overhead(pinned), out used);
             for (int repeat = 0; repeat < 3; repeat++)
             {
                 var moved = Moved(groupDevice);
-                var refill = FillGroups(groupOrder, groupBytes, options, slotCount, fallbackSlot, pinned, Overhead(moved), out var refillUsed);
+                var refill = FillGroups(groupOrder, groupBytes, mappedBytes, options, slotCount, fallbackSlot, pinned, Overhead(moved), out var refillUsed);
                 bool stable = Moved(refill).ToHashSet().SetEquals(moved);
                 groupDevice = refill;
                 used = refillUsed;
@@ -517,6 +526,36 @@ public static class PlacementPlanner
         }
 
         return groupDevice;
+    }
+
+    /// <summary>
+    /// Per pipeline device that uses memory-mapped weights in place (<see cref="IComputeDevice.UsesMappedWeightsInPlace"/>): the bytes of the
+    /// mapped weights placed on it beyond what its available memory holds next to its other bytes, which decoding pages in from the file
+    /// (<see cref="PlacementPlan.PagedBytesPerSlot"/>). Devices without such bytes are left out.
+    /// </summary>
+    private static Dictionary<int, long> PagedBytes(Dictionary<string, int> groupDevice, Dictionary<string, long> groupBytes, Dictionary<string, long> mappedBytes,
+        HashSet<string> diskGroups, PlacementOptions options)
+    {
+        var paged = new Dictionary<int, long>();
+        for (int i = 0; i < options.Devices.Count; i++)
+        {
+            var d = options.Devices[i];
+            if (d.MemoryLimit is not null || !d.Device.UsesMappedWeightsInPlace)
+            {
+                continue;
+            }
+
+            var groups = groupDevice.Where(kv => kv.Value == i && !diskGroups.Contains(kv.Key)).Select(kv => kv.Key).ToList();
+            long mapped = groups.Sum(g => mappedBytes.GetValueOrDefault(g));
+            long other = groups.Sum(g => groupBytes[g]) - mapped;
+            long beyond = mapped - Math.Max(0, d.Device.AvailableMemory - options.ReservePerDevice - other);
+            if (beyond > 0)
+            {
+                paged[i] = beyond;
+            }
+        }
+
+        return paged;
     }
 
     /// <summary>Key of <see cref="MeasureExpertTransfers"/>'s entry for the graph outputs.</summary>
@@ -572,20 +611,36 @@ public static class PlacementPlanner
     /// <summary>
     /// One greedy fill (see <see cref="AssignGroups"/>) with the <paramref name="pinned"/> groups on the fallback slot; they do not count toward
     /// the shares. <paramref name="overhead"/> bytes are kept free on every device.
+    /// On a device that uses memory-mapped weights in place (<see cref="IComputeDevice.UsesMappedWeightsInPlace"/>, the CPU) the mapped weights
+    /// (<paramref name="mappedBytes"/>) are file-backed page cache the kernel can reclaim and read again: they count against the physical
+    /// memory (<see cref="DeviceInfo.TotalMemory"/>), and only the other bytes (copies, states) against the available memory. A slot's
+    /// <see cref="DeviceSlot.MemoryLimit"/> stays a cap on all bytes.
     /// </summary>
-    private static Dictionary<string, int> FillGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, PlacementOptions options, int slotCount, int fallbackSlot, HashSet<string> pinned, long overhead, out long[] used)
+    private static Dictionary<string, int> FillGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> mappedBytes, PlacementOptions options,
+        int slotCount, int fallbackSlot, HashSet<string> pinned, long overhead, out long[] used)
     {
         int nPipe = options.Devices.Count;
         var capacity = new long[nPipe];
+        var physical = new long[nPipe];
+        var inPlace = new bool[nPipe];
         var share = new double[nPipe];
         for (int i = 0; i < nPipe; i++)
         {
             var d = options.Devices[i];
             capacity[i] = Math.Max(0, (d.MemoryLimit ?? d.Device.AvailableMemory) - options.ReservePerDevice - overhead);
+            inPlace[i] = d.MemoryLimit is null && d.Device.UsesMappedWeightsInPlace;
+            physical[i] = inPlace[i] ? Math.Max(capacity[i], d.Device.Info.TotalMemory - options.ReservePerDevice - overhead) : capacity[i];
             share[i] = d.Weight ?? capacity[i];
         }
 
-        long largest = nPipe > 0 ? capacity.Max() : 0;
+        // Bytes of each device that need room in its available memory (all of them, except mapped weights on an in-place device).
+        var resident = new long[nPipe];
+        var placed = new long[slotCount];
+        used = placed;
+        long Resident(int i, string g) => inPlace[i] ? groupBytes[g] - mappedBytes.GetValueOrDefault(g) : groupBytes[g];
+        bool Fits(int i, string g) => resident[i] + Resident(i, g) <= capacity[i] && placed[i] + groupBytes[g] <= physical[i];
+
+        long largest = nPipe > 0 ? physical.Max() : 0;
         bool Offloaded(string g) => fallbackSlot >= 0 && IsTableGroup(g) && groupBytes[g] > largest;
         long total = groupBytes.Where(kv => !Offloaded(kv.Key) && !pinned.Contains(kv.Key)).Sum(kv => kv.Value);
 
@@ -597,19 +652,18 @@ public static class PlacementPlanner
         }
 
         var groupDevice = new Dictionary<string, int>();
-        used = new long[slotCount];
         int cur = 0;
         foreach (var g in groupOrder)
         {
             long b = groupBytes[g];
-            if (pinned.Contains(g) || (fallbackSlot >= 0 && IsTableGroup(g) && (cur >= nPipe || used[cur] + b > capacity[cur])))
+            if (pinned.Contains(g) || (fallbackSlot >= 0 && IsTableGroup(g) && (cur >= nPipe || !Fits(cur, g))))
             {
                 groupDevice[g] = fallbackSlot;
                 used[fallbackSlot] += b;
                 continue;
             }
 
-            while (cur < nPipe && (used[cur] + b > capacity[cur] || (used[cur] > 0 && used[cur] + b / 2 > target[cur] && cur < nPipe - 1)))
+            while (cur < nPipe && (!Fits(cur, g) || (used[cur] > 0 && used[cur] + b / 2 > target[cur] && cur < nPipe - 1)))
             {
                 cur++;
             }
@@ -631,6 +685,10 @@ public static class PlacementPlanner
 
             groupDevice[g] = slot;
             used[slot] += b;
+            if (slot < nPipe)
+            {
+                resident[slot] += Resident(slot, g);
+            }
         }
 
         return groupDevice;

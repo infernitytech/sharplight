@@ -795,6 +795,21 @@ Kimi-VL's remote code in float32 on the mmproj's own weights (`kimi_vl_gguf_visi
 on Vulkan and CUDA) and the greedy description through the GGUF's template, which reads the front page ("MEN WALK ON MOON", `KimiVisionTests`).
 llama-mtmd-cli on the same files describes "a collage of newspaper clippings with various letters"; with the mmproj's q / k rows permuted into its
 split order (as its K2.5 converter does) it reads the headline too, so llama.cpp's Kimi-VL support is broken by its converter.
+Real K2.5 / K2.6 / K3.1 towers (#169; the text models are ~1T parameters, so tower only): bartowski/moonshotai_Kimi-K2.5-GGUF's f16 mmproj,
+unsloth/Kimi-K2.6-GGUF's `mmproj-F16.gguf` and a K3.1 mmproj converted by llama.cpp HEAD (15fcfc735, `convert_hf_to_gguf.py --mmproj`, f16) from
+moonshotai/Kimi-K3.1-Pro's vision_tower / mm_projector tensors alone (0.9 GB in the last two shards, fetched by HTTP range requests with
+`fetch_hf_vision_tensors.py`), loaded next to a one-layer deepseek2 stub of width 7168 (`mk_kimi_stub_text_gguf.py`; the engine and libmtmd
+both need a text model of the projector's width), on the moon image at 896×896 (the 64×64 grid itself, 1024 tokens) and 640×480 (resampled,
+414 tokens). The mmproj's q / k rows are llama.cpp's split order, not transformers' native order: inverting the converter's permutation gives
+back the release's own bf16 tensors exactly (2.5e-7 relative, `kimi_k25_gguf_vision_reference.py --check`), and that script loads them with
+`from_pretrained`, so transformers 5.24's own conversion (PermuteForRope) runs. The engine vs transformers' native kimi_k25 in float32 on the
+files' weights: K2.5 1.7-1.8e-5, K2.6 1.4-1.6e-5 relative rms (CPU and Vulkan on llvmpipe). K3.1 against the same transformers modules with
+K3.1's changes (`kimi_k31_gguf_vision_reference.py`: RMS norms with eps = float32 epsilon, no biases, 12 × 128 attention, bilinear half-pixel
+grid, patchmergerv2; with a kimik25 file it reproduces the transformers reference exactly): 1.4-2.3e-5. libmtmd is 3-5e-3 from transformers
+on K2.5 / K2.6 (the engine the same: ggml's CPU GELU is an f16 table lookup, and its f16 matmuls round the activations), and 7e-3 / 1.4e-2
+from the K3.1 references: per-layer dumps show the same 4e-4 deviation in the first layers, amplified by a few tokens that grow into
+outliers (row norms 70-140 against a median of 11) from layer 19 on; an f32 mmproj or no flash attention does not change it. No catalog
+entries: only the towers are verified, not the text models.
 
 **internvl (#100, 2026-11-27).** InternVL 2.5 / 3 / 3.5 (`clip.projector_type` `internvl`, Qwen2 / Qwen3 / InternLM2 text models, canonical `decoder`):
 the InternViT tower — patch convolution with bias, the class row `v.class_embd` (row 0 of `v.position_embd` is its position, the 32×32 grid the
@@ -847,8 +862,8 @@ to a near-tie (" a" 27.19 / " sub" 27.02 in the engine). The converted files' te
 InternVL's system prompt (both engines use it as is). InternVL3-78B (unsloth Q4_K_M text, 45 GB, + F16 mmproj; Qwen2.5-72B text): tower within 8.5e-4 relative rms of transformers
 (`--vision-only`) and 64 greedy tokens identical to llama-mtmd-cli on both images. Neither engine's weights fit in the ~40 GB available next to
 the other jobs, so both read them from the memory-mapped file: llama-mtmd-cli needs `--no-repack` (its CPU repack copies the weights into
-anonymous memory and gets OOM-killed), and the engine's placement planner counts mapped CPU weights against MemAvailable, so the test budgets
-that slot with the physical RAM (#154). The 38B's BF16 text model (76 GB) does not fit in RAM next to the other jobs on
+anonymous memory and gets OOM-killed), and the engine's placement planner counts weights the CPU uses in place from a mapped file against the
+physical RAM instead of MemAvailable (#154; before that the test budgeted the CPU slot with the physical RAM). The 38B's BF16 text model (76 GB) does not fit in RAM next to the other jobs on
 fedora-blackwell (#151). Chat templates that take text content only (the InternVL GGUFs' Qwen2 template) still need the
 image token in the text (#136).
 
@@ -1162,6 +1177,7 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | tiny Inkling 2 Small vision-language (`hf/tiny-random-inkling2-small-vl`, `gguf/tiny-random-inkling2-small-vl-f32.gguf`, `gguf/mmproj-tiny-random-inkling2-small-vl-f32.gguf`, #129) | `mk_tiny_inkling2.py ~/models/hf 2 small-vl` (transformers 5.24; tokenizer of `hf/tiny-random-GPTNeoXForCausalLM`), `hf_image_reference.py hf/tiny-random-inkling2-small-vl 96 64 --new-tokens 16`, HEAD's `convert_tiny_gguf.py` for the text GGUF and `convert_hf_to_gguf.py --mmproj --outtype f32` for the mmproj (it keeps every tensor f32); with the rows below in the artifact `models/tiny-inkling2-vl-assets-issue-129.tar.gz` (extract into `~/models`) |
 | tiny Kimi vision-language (`hf/tiny-random-kimi-vl`, `hf/tiny-random-kimi-k25-vl`, `hf/tiny-random-kimi-k31-vl` (tower only), their `gguf/` + `gguf/mmproj-*` files, #131; `hf/tiny-random-kimi-k25-vl-native` and `hf/tiny-random-kimi-k31-vl-k25text`, #168) | `mk_tiny_kimi_vl.py ~/models/hf` (then `… --native` for the two #168 directories) (transformers 5.24 with the native `kimi_k25`; tokenizer of `hf/tiny-random-GPTNeoXForCausalLM` plus the media tokens), `kimi_vl_reference.py <dir>` sandboxed with `TINY_SOURCE_DIR` = `stage_remote.py`'s stage holding `moonshotai/Kimi-VL-A3B-Instruct`'s code as `kimivl/` (Kimi-VL runs its remote MoonViT code, transformers 5 needs no more than the `is_torch_fx_available` shim the script sets), `kimi_vision_reference.py hf/tiny-random-kimi-k25-vl` and `… 64` (PNGs and `hf-kimi-*.bin`), `mtmd_image_embeddings` with the K2.5 text GGUF for the `reference-kimi-*.bin` of both towers; HEAD's `convert_tiny_gguf.py` for the text GGUFs and `convert_tiny_mmproj.py` for the mmproj files (all f32); artifact `models/tiny-kimi-vl-assets-issue-131.tar.gz` (extract into `~/models`) |
 | Kimi-VL-A3B-Thinking-2506 (`gguf/Kimi-VL-A3B-Thinking-2506/`, #131) | ggml-org/Kimi-VL-A3B-Thinking-2506-GGUF's `Kimi-VL-A3B-Thinking-2506-Q4_K_M.gguf` and `mmproj-Kimi-VL-A3B-Thinking-2506-f16.gguf`, `moon-{896x896,640x480}.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic) and `hf-moon-{size}-f16.bin` from `kimi_vl_gguf_vision_reference.py <llama.cpp> <mmproj> <png> <out>` (sandboxed, `TINY_SOURCE_DIR` as for `kimi_vl_reference.py`) |
+| Kimi K2.5 / K2.6 / K3.1 real towers (`gguf/Kimi-K2.5/` with `kimi-k25-stub-text-f32.gguf`, `gguf/Kimi-K2.6/`, `gguf/Kimi-K3.1-Pro/`: mmproj, `moon-{896x896,640x480}.png`, `hf-moon-*.bin` (K3.1: `torch-moon-*.bin`), `reference-moon-*.bin`, #169) | mmproj files: bartowski/moonshotai_Kimi-K2.5-GGUF `mmproj-moonshotai_Kimi-K2.5-f16.gguf`, unsloth/Kimi-K2.6-GGUF `mmproj-F16.gguf` saved as `mmproj-Kimi-K2.6-F16.gguf`, K3.1: `fetch_hf_vision_tensors.py moonshotai/Kimi-K3.1-Pro <dir>/model.safetensors <index>` plus the repo's config.json / preprocessor_config.json, then llama.cpp HEAD `convert_hf_to_gguf.py <dir> --mmproj --outtype f16`; stub `mk_kimi_stub_text_gguf.py <llama.cpp> gguf/tiny-random-kimi-k25-vl-f32.gguf <out>`; PNGs: llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic; references `kimi_k25_gguf_vision_reference.py <llama.cpp> <mmproj> hf- moon-*.png`, `kimi_k31_gguf_vision_reference.py <llama.cpp> <mmproj> torch- moon-*.png`, `mtmd_image_embeddings <stub> <mmproj> <png> reference-moon-<size>.bin`; everything but the K2.5 / K2.6 mmproj files is artifact `models/kimi-real-towers-issue-169.tar.gz` (extract into `~/models/gguf`) |
 | Inkling-2-Small vision (`gguf/Inkling-2-Small-GGUF/mmproj-{F16,BF16}.gguf`, `moon-{640x480,630x470}.png`, `hf-moon-*.bin`, `reference-moon-*.bin`, #129) | unsloth/Inkling-2-Small-GGUF's mmproj files next to the #85 cut; the PNGs are llama.cpp's `tools/mtmd/test-1.jpeg` resized bicubically with Pillow; `inkling2_vision_reference.py <llama.cpp> <mmproj> <png> hf-moon-<size>-<prec>.bin` (needs torchvision) and `mtmd_image_embeddings <cut gguf> <mmproj> <png> reference-moon-<size>-<prec>.bin` (build line in the file) |
 | Inkling-2-Small cuts (`hf/Inkling-2-Small-L12-E16`, `gguf/Inkling-2-Small-GGUF/Inkling-2-Small-Q8_0-L12-E16.gguf`, #85) | `tools/truncate-hf-remote.py` / `tools/truncate-gguf-remote.py` with the arguments in the `LogprobReferenceTests` comments (about 11 and 8 GB); references `tools/inkling2-reference.py` (safetensors) and `tools/inkling2-gguf-to-hf.py` + `tools/hf-logprob-reference.py` (GGUF) |
 | GGUF references | `tools/model-assets/llamacpp_ids.py <runtime dir> <gguf> <prompt> <n>` (llama-server, CPU, greedy, `return_tokens`) |
@@ -4094,8 +4110,8 @@ against numpy). The MTP block, the dfly draft layers and the vision tower are no
   llama.cpp's for a 32-token chat prompt and a 5519-token one, and the chat template (reasoning effort `high` by default, the answer starts
   in `<think:opensource>`) renders exactly as jinja2 renders it. The table is a gathered weight: on the CPU every weight stays in the
   mapped file (peak RSS 24 GB for the chat answer below, 34 GB with the long prompt), on Vulkan / CUDA the whole model is 78.9 GiB of
-  device memory. The CPU slot needs `--gpu-mem 90` on a machine with ~40 GB MemAvailable: the planner counts mapped weights against free
-  RAM (#154). With `--cpu-offload --gpu-mem 56` (a 64 GB-class GPU) 53.5 GiB stay on the GPU and 25.4 GiB of layers on the CPU (24.8 tok/s
+  device memory. On a machine with ~40 GB MemAvailable the CPU slot used to need `--gpu-mem 90`; since #154 the planner counts mapped
+  weights against the physical RAM. With `--cpu-offload --gpu-mem 56` (a 64 GB-class GPU) 53.5 GiB stay on the GPU and 25.4 GiB of layers on the CPU (24.8 tok/s
   decode); that placement compiles the CPU groups' experts a second time as streamed GPU segments, and their IQ2 lookup grids (constants
   without a `WeightInfo`) made the Vulkan segment throw `ArgumentNullException` until #126 (`StreamedExpertsTests.StreamedIqExpertsMatchTheGpu`).
   Decode: 77.8 tok/s Vulkan, 94.7 CUDA, 2.2 CPU (llama.cpp HEAD CPU without repacking pages its experts in from disk here, ~0.25 tok/s).
