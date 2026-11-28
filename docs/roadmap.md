@@ -433,6 +433,11 @@ GPU (Vulkan):
   already busy), at most 5 % fewer waits with a per-read latency, where reading all 8 ranks one layer ahead with 32 reads in flight gains
   more (waits -21 %). CUDA split decode text is still not reproducible run to run (the time-measured split, not the race). Next (#235):
   spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1.
+  Round 11 (§156): the read depth and the prediction's ranks are chosen at load from a probe of the drive (`ExpertReadTuning`): the thread
+  reader doubles its depth (up to 64) while the throughput still scales, and every rank is read ahead where one read takes ≥ 8 reads' share
+  of the bandwidth. With 5 ms per read: 8 → 64 in flight and all ranks, waits -29 %, 2.49 → 2.89 tok/s; NVMe, bandwidth limits and 2 ms per
+  read keep best 5. Next (#257): io_uring ring depth, spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction,
+  Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1.
 - **Chunked delta rule, split form**: tried and dropped (#115, benchmarks §134). FLA's split (short sequential state pass,
   chunk-parallel W / U0 and output kernels) made 27B prefill 1–4 % slower on Vulkan and CUDA: the new kernels are bound by
   memory traffic and the sequential pass only got 1.6x shorter. The patch is in `bench/results/s134/`. The remaining

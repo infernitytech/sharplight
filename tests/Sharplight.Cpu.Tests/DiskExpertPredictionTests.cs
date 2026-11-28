@@ -159,6 +159,49 @@ public sealed class DiskExpertPredictionTests
     }
 
     [Fact]
+    public void ADriveWithALatencyPerReadReadsEveryRankAheadWithoutChangingTheOutput()
+    {
+        // The store's own reader (the emulated latency is read when it is created): its probe widens it and picks every rank (section 156).
+        // 20 ms per read: a loaded host's scheduling delays do not hide that the reads overlap.
+        var log = new List<string>();
+        Environment.SetEnvironmentVariable(ExpertReaders.ReadLatencyVariable, "20000");
+        ExpertStore store;
+        try
+        {
+            store = new ExpertStore(cacheBytes: 1, log: log.Add);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ExpertReaders.ReadLatencyVariable, null);
+        }
+
+        using (store)
+        {
+            using var file = new FileWeights();
+            var graph = BuildGraph(file, out var x, out long denseBytes);
+            using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+            using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+            using var resident = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, null));
+            using var disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
+            for (int step = 0; step < 4; step++)
+            {
+                Kit.Set(resident, x, Kit.Rand(Hidden, 100 + step));
+                Kit.Set(disk, x, Kit.Rand(Hidden, 100 + step));
+                var pr = Kit.P(1);
+                var pd = Kit.P(1);
+                resident.Run(pr);
+                disk.Run(pd);
+                Assert.Equal(Kit.Out(resident, "y", pr), Kit.Out(disk, "y", pd));
+            }
+
+            Assert.True(store.PredictsAllRanks, string.Join('\n', log));
+            Assert.StartsWith("threads x", store.ReaderName, StringComparison.Ordinal);
+            Assert.DoesNotContain("threads x8,", store.ReaderName, StringComparison.Ordinal);
+            Assert.True(store.Statistics.PredictedReads > 0, store.Statistics.ToString());
+        }
+    }
+
+    [Fact]
     public void AdmissionByScoreTakesTheBestRanksUpToTheShare()
     {
         float[] row = [0.4f, 0.25f, 0.15f, 0.1f, 0.05f, 0.03f, 0.01f, 0.01f];
