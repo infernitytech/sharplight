@@ -413,6 +413,11 @@ GPU (Vulkan):
   next to go) replaces the segmented LRU: Qwen3.6-35B-A3B with ~9 % of its experts cached 35-48 → 55 % hits, 9-27 % fewer bytes read (equal at 26 %
   cached); an access trace (`SHARPLIGHT_EXPERT_TRACE`) and an offline replay (`bench/expert_cache_sim.py`, Belady's optimum 17 points higher at
   8 %). Next: next-layer expert prediction, spare VRAM as a second tier, GPU prefill from the slots, Vulkan slot imports, GPUDirect Storage.
+  Round 8 (§145): next-layer expert prediction: the next layer's router copied onto the current hidden state (a CPU segment before the
+  layer's experts), the best 5 of 8 predicted experts read behind the layer's own reads and held until their pass: misses -47-53 %, bytes
+  +2-7 %, CUDA split decode of Qwen3.6-35B-A3B 1.3-1.5x, outputs unchanged (81 % of the predictions right; with them the replay's waits
+  drop below Belady's without prediction). Next: prediction for prefill, confidence-based admission, spare VRAM as a second tier, GPU
+  prefill from the slots, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host.
 - **Chunked delta rule, split form**: tried and dropped (#115, benchmarks §134). FLA's split (short sequential state pass,
   chunk-parallel W / U0 and output kernels) made 27B prefill 1–4 % slower on Vulkan and CUDA: the new kernels are bound by
   memory traffic and the sequential pass only got 1.6x shorter. The patch is in `bench/results/s134/`. The remaining

@@ -414,6 +414,13 @@ public sealed class CompiledModel : IDisposable
         ct.ThrowIfCancellationRequested();
         var placing = new LoadProgressCounter(placement.Compile.Progress, LoadStage.Placing, 1, graph.Name);
         var plan = PlacementPlanner.Plan(graph, placement);
+        if (Experts.ExpertPrediction.Rewrite(graph, plan) is { } predicted)
+        {
+            // Next-layer expert prediction between the layers whose experts stay on disk: place the graph with the prediction nodes.
+            graph = predicted;
+            plan = PlacementPlanner.Plan(graph, placement);
+        }
+
         placing.Complete();
         // Segments report through one combined count per stage.
         var progress = placement.Compile.Progress is { } target ? new SegmentProgress(target) : null;
