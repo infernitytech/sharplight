@@ -532,6 +532,16 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool AttentionFeQ8 { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_Q8");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_CM2=1</c> (default 0): causal prompt rows of padded head sizes above 256 (Gemma 4's global layers) over f16 / q8_0 caches
+    /// run the flash attention on workgroup-scope cooperative matrices (attention.slang <c>fc2</c>, VK_NV_cooperative_matrix2) instead of
+    /// <c>fe</c>; see <c>GraphLowerer.WorkgroupMatrixFlash</c>. Measured 3.3-4x slower than <c>fe</c> (docs/benchmarks.md section 149).
+    /// </summary>
+    public static bool AttentionWorkgroupMatrix { get; } = IsSet("SHARPLIGHT_ATTN_CM2");
+
+    /// <summary>Tile of <c>fc2</c> (<c>SHARPLIGHT_ATTN_CM2_TILE=br,bc,dk,dc</c>: queries, keys, key and value dimensions per operand; default 32,32,64,64, the fastest measured).</summary>
+    public static int[] AttentionWorkgroupMatrixTile { get; } = (Read("SHARPLIGHT_ATTN_CM2_TILE") ?? "32,32,64,64").Split(',').Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+
     /// <summary>Queries per <c>fe</c> workgroup with the register softmax (<c>SHARPLIGHT_ATTN_FE_ROWS</c>: 64 or 128).</summary>
     public static int AttentionRegisterSoftmaxRows { get; } = int.Parse(Read("SHARPLIGHT_ATTN_FE_ROWS") ?? "128", CultureInfo.InvariantCulture);
 
