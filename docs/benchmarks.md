@@ -21367,3 +21367,92 @@ log with `--log`. An explicit pool keeps its size; when nothing fits, the decode
 * Qwen3.8 27B at 48 sequences would need 16-bit recurrent states (`--reduced-precision`, bf16: 3.45 GiB; not measured here); neither engine fits f32.
 * Correctness: `DecoderFitTests` (Families; CPU, tiny Cohere2 MoE with 8-key windows): an explicit pool keeps its size and the decoder
   takes 128 rows per step, a default pool halves, both decode the tokens of the unconstrained decoder; nothing fitting still throws.
+
+## 156. MoE experts on disk, round 11: the read depth and the read-ahead ranks chosen from a probe of the drive (5 ms per read: 8 → 32 reads in flight and every rank, waits -34 %, 1.81 → 3.08 tok/s; the NVMe, a bandwidth limit and 2 ms per read keep the defaults) (Gemma 4 26B-A4B UD-Q4_K_S; Ryzen 9 7950X) (2026-11-28)
+
+Issue #235, on top of round 10 (§151), which found that a drive with a latency per read wants more reads in flight
+(`SHARPLIGHT_EXPERT_READ_DEPTH=32`) and all 8 ranks read ahead (`SHARPLIGHT_EXPERT_PREDICT_RANKS=8`), while a bandwidth-bound drive loses
+with every extra byte. Both are now chosen at load. Host: fedora-ws (Ryzen 9 7950X, 62 GB, a local NVMe with io_uring), shared with other
+agents' jobs (load average 25-43 of 32, swap full), so tok/s carry ±15-25 % noise; misses, bytes and the waits on reads are the steadier
+numbers. Logs are in [`bench/results/s156/`](../bench/results/s156): `run1` with the old spinning latency emulation (below), `run2` with
+whole-millisecond sleeps, `run3` with the final one (`nanosleep`).
+
+### 156.1 The tuning
+
+`ExpertReadTuning` (src/Sharplight.Core/Runtime/Experts): at its first layout, a store that owns its reader (every load; stores given a
+reader, as in tests, do not tune) reads 8 single experts one at a time and keeps the fastest as the time of one read alone, latency
+included. It then reads 2 × depth experts at once for the throughput, and while that throughput is at least half of what depth reads of
+that time would deliver side by side (the drive did not saturate) and the last doubling gained 25 %, it doubles the depth
+(`IExpertReader.TryWiden`; the thread reader starts threads, up to 64) and measures again. Last, reads in flight = time of one read ×
+throughput / bytes per read says how many reads keep the drive busy; from 8 on the store sets `PredictsAllRanks` and the prediction
+(`ExpertPrefetchOp`) reads every rank instead of the best 5 of 8. The probe's experts stay in the cache. The log line says what was found:
+
+```
+... read with threads x64, 5000 us latency; 6.6 GB/s measured; ... A read alone takes 5.01 ms (1.80 MB): 18.2 reads in flight keep the drive busy; reading 64 at a time (was 8), the prediction reads every rank ahead.
+... read with io_uring qd32; 6.6 GB/s measured; ... A read alone takes 0.42 ms (1.80 MB): 1.5 reads in flight keep the drive busy; reading 32 at a time.
+```
+
+`SHARPLIGHT_EXPERT_READ_AUTO=0` turns it off; an explicit `SHARPLIGHT_EXPERT_READ_DEPTH` keeps its depth, explicit
+`SHARPLIGHT_EXPERT_PREDICT_RANKS` / `_MASS` their admission. The io_uring ring is not widened (its depth is fixed at setup; 32 by default,
+#257). The single-read time is the fastest sample: in a first run (`run1/nvme_auto.log`) other jobs' I/O made the NVMe's reads take
+4.2 ms on average of the fastest half (1.6 GB/s measured by the fixed run's probe at the same time), which turned every rank on.
+
+The emulated latency (`SHARPLIGHT_EXPERT_READ_LATENCY_US`) spun (`Thread.Yield`) through the last 1.5 ms of every read; on 64 threads that
+took the cores the compute needs (`run1/lat5000_auto.log`: fewer waits but 0.70 tok/s), and on a loaded host a yield can give the time slice
+away for milliseconds. It now sleeps with `nanosleep` on Linux (`Thread.Sleep` has whole milliseconds), as a real read blocks its thread.
+
+### 156.2 Runs
+
+CPU (`--cpu --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 1.3G --batch 64`; 10.7 GiB of experts in 25 layers on disk, the cache
+about 12 % of them), the essay prompt of §145, 128 tokens (`auto.sh`). *fixed* is the old default (`SHARPLIGHT_EXPERT_READ_AUTO=0`: 8 threads
+or io_uring qd32, best 5), *auto* the new one, *d32 r8* §151's hand choice, *auto r8* the automatic depth with all 8 ranks forced. Bytes and
+misses include the prompt pass:
+
+| drive | setting | chosen | decode | misses | read | waited |
+|---|---|---|---:|---:|---:|---:|
+| 5 ms per read (run 3) | fixed | x8, best 5 | 1.81 tok/s | 5,743 | 44.71 GB | 17.47 s |
+| | **auto** | **x32, all ranks** | **3.08** | 3,884 | 56.33 GB | **11.48 s** |
+| | d32 r8 | x32, all ranks | 2.58 | 3,882 | 56.33 GB | 12.25 s |
+| 5 ms per read (run 2) | fixed | x8, best 5 | 2.49 | 5,744 | 44.71 GB | 16.41 s |
+| | **auto** | **x64, all ranks** | **2.89** | 3,889 | 56.32 GB | **11.60 s** |
+| | d32 r8 | x32, all ranks | 2.64 | 3,880 | 56.33 GB | 12.04 s |
+| 2 ms per read (run 3) | fixed | x8, best 5 | 3.47 | 5,745 | 44.71 GB | 6.87 s |
+| | **auto** | **x16, best 5** | **4.13** | 5,734 | 44.70 GB | 6.72 s |
+| | d32 r8 | x32, all ranks | 4.12 | 3,884 | 56.33 GB | 5.31 s |
+| 2 ms per read (run 2) | fixed | x8, best 5 | 3.35 | 5,744 | 44.71 GB | 6.93 s |
+| | **auto** | **x16, best 5** | **3.60** | 5,734 | 44.70 GB | 6.88 s |
+| | d32 r8 | x32, all ranks | 2.43 | 3,880 | 56.32 GB | 8.48 s |
+| | auto r8 | x16, all ranks | 2.79 | 3,888 | 56.35 GB | 6.33 s |
+| 1000 MB/s (run 1) | fixed | x8, best 5 | 1.81 | 5,737 | 44.71 GB | 30.00 s |
+| | **auto** | **x8, best 5** | 1.85 | 5,742 | 44.72 GB | 29.87 s |
+| | d32 r8 | x32, all ranks | 1.75 | 3,886 | 56.36 GB | 34.96 s |
+| NVMe, io_uring (run 2) | fixed | qd32, best 5 | 3.99 | 5,741 | 44.70 GB | 4.80 s |
+| | **auto** | **qd32, best 5** | 3.98 | 5,739 | 44.71 GB | 4.75 s |
+| | auto r8 | qd32, all ranks | 3.58 | 3,880 | 56.33 GB | 3.72 s |
+
+The tuning reproduces §151's hand choice where it pays (5 ms: waits -29 / -34 %, decode +16 / +70 %; the probe stopped at 32 or 64 by the
+25 % gain rule, both pipeline the latency) and leaves the bandwidth-bound drive alone (1000 MB/s: 0.8 reads in flight; all ranks wait 17 %
+longer there). 2 ms per read (6.8-7.6 reads in flight) sits just below the threshold: all ranks cut the waits by 8-21 %, but decode was the
+same in run 3 and 22-33 % slower in run 2; on the NVMe (1.5) all ranks cut the waits by 22 % and decode was 10 % slower. The 26 % more
+bytes cost copy and cache work on a busy CPU, so best 5 stays there; the threshold can move down once a quiet host measures this better.
+The deeper queue alone (auto at 2 ms, x16) gives +4-19 % decode. Gemma's experts are 1.8 MB per weight (Qwen3.6-35B-A3B's 0.6 MB): the
+threshold counts reads, so a drive with the same latency reaches it sooner with smaller experts. All 28 texts of the three runs are identical.
+
+### 156.3 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests `ExpertReadTuningTests` (new: the decisions from measured times, the thread reader widening and still reading the file's bytes, a 20 ms reader widened to ≥ 16 with every rank, a 20 MB/s reader kept, a store given a reader not tuned; 20 ms per read so a loaded host's scheduling delays do not hide the overlap); whole suite | 1705 / 0 failed / 1 skipped |
+| Sharplight.Cpu.Tests `DiskExpertPredictionTests.ADriveWithALatencyPerReadReadsEveryRankAheadWithoutChangingTheOutput` (new: a store's own 20 ms reader is widened, every rank read ahead, output equal to resident experts over 4 steps); whole suite | 1730 / 0 failed / 69 skipped |
+
+### 156.4 Reproduce
+
+```bash
+M=~/models/gguf/gemma-4-26B-A4B-it/gemma-4-26B-A4B-it-UD-Q4_K_S.gguf
+DRIVES="lat5000 lat2000" bench/results/s156/auto.sh $M bench/results/s156/run3 1.3G 128
+DRIVES="lat5000 lat2000 nvme" RANKS8=1 bench/results/s156/auto.sh $M bench/results/s156/run2 1.3G 128   # run 2 had ms-rounded sleeps
+DRIVES=lim1000 bench/results/s156/auto.sh $M bench/results/s156/run1 1.3G 128
+```
+
+Next: #257 (io_uring at the tuned depth, spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, Vulkan slot
+imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host).

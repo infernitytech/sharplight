@@ -94,9 +94,18 @@ internal sealed class PrecompileSession : IDisposable
         }
     }
 
-    /// <summary>The portable stage for a profile (no device).</summary>
+    /// <summary>
+    /// The portable stage for a profile (no device), and the device stage too where the provider compiles device code without the
+    /// device (<see cref="IOfflineDeviceCodeCompiler"/>: CUDA's per-architecture cubins) and the binary tier is wanted.
+    /// </summary>
     public async Task CompileProfileAsync(IExecutionProvider provider, DeviceProfile profile)
     {
+        if (WantsDeviceCode && provider is IOfflineDeviceCodeCompiler offline && Safe(() => offline.CanCompileDeviceCodeFor(profile), _ => false))
+        {
+            await CompileProfileWithDeviceCodeAsync(provider, offline, profile).ConfigureAwait(false);
+            return;
+        }
+
         var (portable, elapsed) = await CompilePortableAsync(provider, profile, profile.Name).ConfigureAwait(false);
         _portable[portable.Id] = (portable, profile.Name);
         _results.Add(new DevicePrecompileResult(provider.Name, profile.Name, CodeSetSummary.Of(portable, null, elapsed), null,
@@ -233,9 +242,41 @@ internal sealed class PrecompileSession : IDisposable
         Report(provider.Name, name, nothing ? PrecompileStage.Skipped : PrecompileStage.Completed, note ?? Summary(portableSummary, deviceSummary));
     }
 
+    /// <summary>Both stages for a profile in one pass (<see cref="IOfflineDeviceCodeCompiler.CompileWithDeviceCodeAsync"/>).</summary>
+    private async Task CompileProfileWithDeviceCodeAsync(IExecutionProvider provider, IOfflineDeviceCodeCompiler offline, DeviceProfile profile)
+    {
+        Report(provider.Name, profile.Name, PrecompileStage.Portable,
+            $"Generating {provider.PortableCodeFormat ?? "portable code"} and device code for {profile.Name}");
+        var request = PortableRequest(provider, profile, profile.Name);
+        var stopwatch = Stopwatch.StartNew();
+        var sets = await offline.CompileWithDeviceCodeAsync(request, _cancellationToken).ConfigureAwait(false);
+        var elapsed = stopwatch.Elapsed;
+        _portable[sets.Portable.Id] = (sets.Portable, profile.Name);
+        if (!sets.DeviceCode.IsEmpty)
+        {
+            _deviceCode[sets.DeviceCode.Id] = (sets.DeviceCode, profile.Name);
+        }
+
+        var portableSummary = CodeSetSummary.Of(sets.Portable, null, elapsed);
+        var deviceSummary = sets.DeviceCode.IsEmpty ? null : CodeSetSummary.Of(sets.DeviceCode, null, elapsed);
+        bool nothing = sets.Portable.IsEmpty && deviceSummary is null;
+        string? note = nothing ? "nothing to precompile" : deviceSummary is null ? "no device code for this profile" : null;
+        _results.Add(new DevicePrecompileResult(provider.Name, profile.Name, portableSummary, deviceSummary, note));
+        Report(provider.Name, profile.Name, nothing ? PrecompileStage.Skipped : PrecompileStage.Completed, nothing ? "nothing to precompile" : Summary(portableSummary, deviceSummary));
+    }
+
     private async Task<(PortableCodeSet Set, TimeSpan Elapsed)> CompilePortableAsync(IExecutionProvider provider, DeviceProfile? profile, string device)
     {
         Report(provider.Name, device, PrecompileStage.Portable, $"Generating {provider.PortableCodeFormat ?? "portable code"} for {device}");
+        var request = PortableRequest(provider, profile, device);
+        var stopwatch = Stopwatch.StartNew();
+        var set = await provider.CompilePortableAsync(request, _cancellationToken).ConfigureAwait(false);
+        return (set, stopwatch.Elapsed);
+    }
+
+    /// <summary>The request of the portable stage: the model's compilation for <paramref name="profile"/>, reporting its kernels.</summary>
+    private PortableCompilationRequest PortableRequest(IExecutionProvider provider, DeviceProfile? profile, string device)
+    {
         var kernels = new ForwardingProgress(kernelProgress =>
         {
             _options.Progress?.Report(kernelProgress);
@@ -247,9 +288,7 @@ internal sealed class PrecompileSession : IDisposable
             Stored = _source.CompilationCaches,
             DeviceOptions = DeviceOptions(includeCache: true),
         };
-        var stopwatch = Stopwatch.StartNew();
-        var set = await provider.CompilePortableAsync(request, _cancellationToken).ConfigureAwait(false);
-        return (set, stopwatch.Elapsed);
+        return request;
     }
 
     /// <summary>

@@ -16,6 +16,17 @@ public interface IExpertReader : IDisposable
     /// <summary>Whether reads may target device memory (<see cref="ExpertReadDestination.DeviceBuffer"/>).</summary>
     public bool SupportsDeviceDestinations { get; }
 
+    /// <summary>Reads in flight at most (threads or queue entries), or 0 when the backend does not say.</summary>
+    public int Depth => 0;
+
+    /// <summary>
+    /// Raises the reads in flight to <paramref name="depth"/> (<see cref="ExpertStore"/> does when its probe finds a drive whose reads are bound by a
+    /// latency rather than by bandwidth). A depth at or below <see cref="Depth"/> leaves it as it is.
+    /// </summary>
+    /// <param name="depth">Reads in flight wanted.</param>
+    /// <returns>False when the backend's depth is fixed.</returns>
+    public bool TryWiden(int depth) => false;
+
     /// <summary>Opens a file for reading; the reader may bypass the page cache (<see cref="IExpertFile.Alignment"/> then says how).</summary>
     /// <param name="path">The file.</param>
     /// <returns>The open file; dispose it after the last batch that reads it completed.</returns>

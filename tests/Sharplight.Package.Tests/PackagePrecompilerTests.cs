@@ -51,6 +51,41 @@ public sealed class PackagePrecompilerTests
         Assert.Single(CompilationArtifacts.Matching(file, device, device.ArtifactTargets[1]));
     }
 
+    /// <summary>A provider that compiles device code without the device (CUDA's cubin-arch, #250) gets the binary tier for a profile too.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(ArtifactTiers.Code)]
+    [InlineData(ArtifactTiers.Binary)]
+    public async Task ProfilesGetOfflineDeviceCodeWhereTheProviderCompilesIt(string? tier)
+    {
+        using var tmp = new TempDir();
+        var path = Package(tmp);
+        var provider = new FakeOfflineCodeProvider(new FakeCodeProvider(s_cpu.Value, ["1"]));
+        var options = new PrecompileOptions
+        {
+            SymbolBounds = Options.SymbolBounds,
+            Tiers = tier is null ? null : new HashSet<string>(StringComparer.Ordinal) { tier },
+        };
+
+        var report = await PackagePrecompiler.PrecompileAsync(path, provider, Profile("fake", "Remote GPU"), options,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        var result = Assert.Single(report.Devices);
+        bool binary = tier != ArtifactTiers.Code;
+        Assert.Equal(binary ? 1 : 0, provider.OfflineCalls);
+        Assert.NotNull(result.Portable);
+        Assert.Equal(binary, result.DeviceCode is not null);
+        Assert.Equal(binary ? null : "device code needs the device", result.Note);
+        var stored = ModelPackage.ReadArtifactSets(path).Select(s => ArtifactDescriptor.Get(s.Descriptor, ArtifactDescriptorKeys.Kind)).Order(StringComparer.Ordinal);
+        string[] expected = tier switch
+        {
+            null => ["fake-arch", "spirv"],
+            ArtifactTiers.Code => ["spirv"],
+            _ => ["fake-arch"],
+        };
+        Assert.Equal(expected, stored);
+    }
+
     [Fact]
     public async Task DevicesAndProfilesOfAbsentDevicesCompileInOneRun()
     {

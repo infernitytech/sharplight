@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Sharplight.Cuda.Interop;
@@ -38,6 +40,16 @@ internal sealed partial class NvrtcTranslator : KernelTranslator
 
     /// <summary>The compute capability (major * 10 + minor) the PTX targets.</summary>
     public int ComputeCapability { get; }
+
+    /// <summary>
+    /// When set, every translation also has NVRTC compile the kernel to machine code for the real architecture (<c>sm_XY</c>) and records
+    /// that cubin here under <see cref="ArchCubinKey"/> of the returned code (the offline device stage of a profile,
+    /// <see cref="CudaProfileDevice"/>). The returned code is the same as without it, so it does not change the kernel's cache key.
+    /// </summary>
+    public ConcurrentDictionary<string, byte[]>? ArchCubins { get; init; }
+
+    /// <summary>The key of a translation's cubin in <see cref="ArchCubins"/>: the SHA-256 of the code <see cref="Translate"/> returned.</summary>
+    public static string ArchCubinKey(byte[] code) => Convert.ToHexString(SHA256.HashData(code));
 
     /// <inheritdoc />
     public override ShaderTarget Target => ShaderTarget.Ptx;
@@ -95,6 +107,7 @@ internal sealed partial class NvrtcTranslator : KernelTranslator
 
         byte[] ptx;
         byte[]? cubin = null;
+        byte[]? archCubin = null;
         int dynamicShared = 0;
         bool dependent = false;
         // A kernel that issues griddepcontrol.wait itself runs work before it (loads of weights no earlier launch writes).
@@ -110,6 +123,11 @@ internal sealed partial class NvrtcTranslator : KernelTranslator
             if (CompilesSass(source, ComputeCapability))
             {
                 cubin = Compile(source, fileName, Options(ComputeCapability, FamilySpecific(source), real: true), cubin: true);
+            }
+
+            if (ArchCubins is not null)
+            {
+                archCubin = cubin ?? Compile(source, fileName, Options(ComputeCapability, FamilySpecific(source), real: true), cubin: true);
             }
         }
         catch (DllNotFoundException e)
@@ -130,7 +148,13 @@ internal sealed partial class NvrtcTranslator : KernelTranslator
         string sharedLine = dynamicShared > 0 ? $"{CudaPtx.SharedHeader}{dynamicShared}\n" : "";
         string dependentLine = dependent ? CudaPtx.DependentHeader + "\n" + (prologue ? CudaPtx.PrologueHeader + "\n" : "") : "";
         string cubinLine = cubin is null ? "" : $"{CudaPtx.CubinHeader}sm_{ComputeCapability} {Convert.ToBase64String(cubin)}\n";
-        return [.. Encoding.UTF8.GetBytes(threadsLine + sharedLine + mapsLine + dependentLine + cubinLine), .. ptx];
+        byte[] result = [.. Encoding.UTF8.GetBytes(threadsLine + sharedLine + mapsLine + dependentLine + cubinLine), .. ptx];
+        if (archCubin is not null)
+        {
+            ArchCubins![ArchCubinKey(result)] = archCubin;
+        }
+
+        return result;
     }
 
     /// <summary>

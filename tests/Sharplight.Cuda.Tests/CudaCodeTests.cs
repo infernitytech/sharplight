@@ -117,6 +117,73 @@ public sealed class CudaCodeTests
         Assert.All(portable.Entries.Values, code => Assert.Contains($".target sm_{computeCapability}", Encoding.UTF8.GetString(code.Span)));
     }
 
+    /// <summary>
+    /// The offline device stage (#250): one pass gives the same PTX as the portable stage and an <c>sm_XY</c> cubin from NVRTC for every
+    /// kernel, matched on the architecture; stored PTX without its cubin is translated again, stored pairs are reused.
+    /// </summary>
+    [Theory]
+    [InlineData(75)]
+    [InlineData(89)]
+    [InlineData(120)]
+    public async Task ProfileDeviceCompilesArchitectureCubinsForEveryKernel(int computeCapability)
+    {
+        RequireNvrtc();
+        var provider = new CudaProvider();
+        var profile = Profile(computeCapability);
+        var noStore = new DeviceOptions { UseCompilationCache = false };
+        Assert.True(provider.CanCompileDeviceCodeFor(profile));
+        var portableOnly = await provider.CompilePortableAsync(new PortableCompilationRequest(profile, Workload) { DeviceOptions = noStore },
+            TestContext.Current.CancellationToken);
+
+        var sets = await provider.CompileWithDeviceCodeAsync(new PortableCompilationRequest(profile, Workload) { DeviceOptions = noStore },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(portableOnly.Id, sets.Portable.Id);
+        Assert.Equal(portableOnly.Entries.Keys.Order(StringComparer.Ordinal), sets.Portable.Entries.Keys.Order(StringComparer.Ordinal));
+        var device = sets.DeviceCode;
+        Assert.Equal(ArtifactTiers.Binary, ArtifactDescriptor.Get(device.Descriptor, ArtifactDescriptorKeys.Tier));
+        Assert.Equal(CudaCodeGenerator.ArchCubinKind, device.Kind);
+        Assert.Equal($"sm_{computeCapability}", ArtifactDescriptor.Get(device.Descriptor, ArtifactDescriptorKeys.Target));
+        Assert.StartsWith("nvrtc-", ArtifactDescriptor.Get(device.Descriptor, ArtifactDescriptorKeys.Compiler));
+        var kernels = sets.Portable.Entries.Where(e => !LibraryKernel.TryParse(e.Value.Span, out _, out _))
+            .Select(e => CudaCodeGenerator.ArchCubinKeyPrefix + e.Key[SlangCompiler.KernelKeyPrefix.Length..]).Order(StringComparer.Ordinal);
+        Assert.Equal(kernels, device.Entries.Keys.Order(StringComparer.Ordinal));
+        Assert.All(device.Entries.Values, cubin => Assert.True(cubin.Span.StartsWith((ReadOnlySpan<byte>)[0x7f, (byte)'E', (byte)'L', (byte)'F'])));
+        // A live device of that compute capability (and no other) consults the set.
+        Assert.True(CudaCodeGenerator.CreateArchCubinTarget("cuda", computeCapability, null).Matches(device.Descriptor));
+        Assert.False(CudaCodeGenerator.CreateArchCubinTarget("cuda", computeCapability == 89 ? 86 : 89, null).Matches(device.Descriptor));
+
+        // PTX stored alone is compiled again for its cubins; PTX stored with them is reused as it is.
+        var again = await provider.CompileWithDeviceCodeAsync(new PortableCompilationRequest(profile, Workload)
+        {
+            DeviceOptions = noStore,
+            Stored = new MemoryStore([portableOnly.ToArtifactSet()]),
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(device.Entries.Keys.Order(StringComparer.Ordinal), again.DeviceCode.Entries.Keys.Order(StringComparer.Ordinal));
+        var reused = await provider.CompileWithDeviceCodeAsync(new PortableCompilationRequest(profile, Workload)
+        {
+            DeviceOptions = noStore,
+            Stored = new MemoryStore([sets.Portable.ToArtifactSet(), device.ToArtifactSet()]),
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(sets.Portable.Entries.Count, reused.Portable.ReusedEntries);
+        Assert.Equal(device.Entries.Keys.Order(StringComparer.Ordinal), reused.DeviceCode.Entries.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task DisabledKernelBinariesGiveNoArchitectureCubins()
+    {
+        RequireNvrtc();
+        var provider = new CudaProvider();
+        var options = new DeviceOptions { UseCompilationCache = false };
+        options.DisabledFeatures.Add(DeviceFeatures.KernelBinaries);
+
+        var sets = await provider.CompileWithDeviceCodeAsync(new PortableCompilationRequest(Profile(89), Workload) { DeviceOptions = options },
+            TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(sets.Portable.Entries);
+        Assert.True(sets.DeviceCode.IsEmpty);
+    }
+
     [Fact]
     public void ProviderListsTheDriversDevices()
     {
