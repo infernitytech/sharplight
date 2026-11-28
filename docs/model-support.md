@@ -4783,7 +4783,8 @@ Verification:
 - **Real model, CPU**: Kolibri-1.1-IQ2_XXS-GSQ-RCO (18.9 GB, 16.6 tok/s on the EPYC 7663) against llama.cpp PR 32891:
   - A 62-token chat prompt (dense regime) matches for 30 tokens, up to a 0.074 near tie; llama.cpp uses 8-bit activations on the CPU.
   - A 3442-token prompt (sparse selection) matches all 48 tokens.
-  - POOL_RESULT
+  - A 19913-token prompt (pools of blocks) matches all 32 tokens; its smallest margin is 0.06. On the CPU, Sharplight takes 5 min and
+    llama.cpp without flash attention 17 min.
 - **GPU**: the kernels compile to SPIR-V, CUDA C++, Metal and PTX (`IndexerKernelCodeTests`, `IndexerCodeTests`, `Nvfp4Tests`). The GPU runs
   (oracle tests `SparseAttentionTests.IndexerTopKPoolAndForcedAcrossSteps`, `Nvfp4Tests.MatchesTheCpu`, the family cases on CUDA / Vulkan
   and the real model on a GPU) are #259.
