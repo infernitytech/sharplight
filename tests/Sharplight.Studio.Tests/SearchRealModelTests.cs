@@ -3,7 +3,7 @@ using Sharplight.Studio.ViewModels.Search;
 
 namespace Sharplight.Studio.Tests;
 
-/// <summary>The Search page with the real all-MiniLM-L6-v2 embedder over a generated corpus in every supported format (skipped when the model is missing).</summary>
+/// <summary>The Search page with the real all-MiniLM-L6-v2 embedder, SPLADE and ColBERT models over a generated corpus in every supported format (skipped when a model is missing).</summary>
 public sealed class SearchRealModelTests
 {
     private static readonly (string Query, string Expected)[] s_questions =
@@ -17,7 +17,7 @@ public sealed class SearchRealModelTests
         ("Why is the ocean salty?", "ocean.html"),
     ];
 
-    private static void Corpus(string folder)
+    internal static void Corpus(string folder)
     {
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "cats.md"), "# Cats\nCats sleep for most of the day, purr when they are content and chase mice at night.\n\n# Dogs\nDogs bark at strangers and love long walks.\n");
@@ -89,5 +89,83 @@ public sealed class SearchRealModelTests
         await reopened.Queue.Items.Last().Completion.WaitAsync(TimeSpan.FromMinutes(1), ct);
         Assert.Equal("cats.md", reopened.Results[0].FileName);
         Assert.Equal("Volcanoes", reopened.Results[0].Hit.Heading);
+    }
+
+    [Theory]
+    [InlineData("answerai-colbert-small-v1", Sharplight.Models.ModelKinds.MultiVectorEmbedding, " (token vectors)")]
+    [InlineData("GTE-ModernColBERT-v1", Sharplight.Models.ModelKinds.MultiVectorEmbedding, " (token vectors)")]
+    [InlineData("splade-cocondenser-ensembledistil", Sharplight.Models.ModelKinds.SparseEmbedding, " (sparse)")]
+    public async Task RetrievalModels_FindTheRightFileInEveryFormat(string name, string kind, string suffix)
+    {
+        string path = RealStudioSession.Require("hf/" + name);
+        using var session = new RealStudioSession();
+        var ct = TestContext.Current.CancellationToken;
+        await session.LoadAsync("retrieval", path, kind, ct);
+        string folder = Path.Combine(session.Directory, "docs");
+        Corpus(folder);
+
+        var page = new SearchPageViewModel(session.Services, new Fakes.FakeNavigator());
+        await page.ActivateAsync();
+        Assert.True(page.HasModel);
+        page.SetFolder(folder);
+        page.IndexCommand.Execute(null);
+        await RealStudioSession.FinishAsync(page, minutes: 10);
+        Assert.EndsWith(suffix, page.IndexSummary, StringComparison.Ordinal);
+        Assert.StartsWith("7 documents, ", page.IndexSummary, StringComparison.Ordinal);
+
+        foreach (var mode in new[] { SearchMode.Semantic, SearchMode.Hybrid })
+        {
+            page.Panel.Apply(new Dictionary<string, string> { ["mode"] = mode, ["topk"] = "3" });
+            foreach (var (query, expected) in s_questions)
+            {
+                page.Query = query;
+                page.SearchCommand.Execute(null);
+                await RealStudioSession.FinishAsync(page, minutes: 2);
+                Assert.True(expected == page.Results[0].FileName, $"{name} {mode}: '{query}' -> {page.Results[0].FileName} ({page.Results[0].Location}), expected {expected}");
+            }
+        }
+
+        // The stored index of the model comes back after a restart.
+        var reopened = new SearchPageViewModel(session.Services, new Fakes.FakeNavigator());
+        await reopened.ActivateAsync();
+        reopened.SetFolder(folder);
+        await reopened.StoredIndexLoad;
+        Assert.Equal(page.IndexSummary, reopened.IndexSummary);
+        reopened.Panel.Apply(new Dictionary<string, string> { ["mode"] = SearchMode.Semantic });
+        reopened.Query = s_questions[3].Query;
+        reopened.SearchCommand.Execute(null);
+        await RealStudioSession.FinishAsync(reopened, minutes: 2);
+        Assert.Equal(s_questions[3].Expected, reopened.Results[0].FileName);
+    }
+
+    [Fact]
+    public async Task AColbertModel_ReranksTheResultsOfADenseIndex()
+    {
+        string embed = RealStudioSession.Require("hf/" + (Directory.Exists(Path.Combine(RealStudioSession.Home, "models", "hf", "all-MiniLM-L6-v2")) ? "all-MiniLM-L6-v2" : "Qwen3-Embedding-0.6B"));
+        string colbert = RealStudioSession.Require("hf/answerai-colbert-small-v1");
+        using var session = new RealStudioSession();
+        var ct = TestContext.Current.CancellationToken;
+        await session.LoadAsync("minilm", embed, ModelKindCatalog.Embeddings, ct);
+        await session.LoadAsync("colbert", colbert, Sharplight.Models.ModelKinds.MultiVectorEmbedding, ct);
+        string folder = Path.Combine(session.Directory, "docs");
+        Corpus(folder);
+
+        var page = new SearchPageViewModel(session.Services, new Fakes.FakeNavigator());
+        await page.ActivateAsync();
+        page.Picker.Select(page.Picker.Models.Single(option => option.Model.Id == "minilm").Model);
+        Assert.True(page.CanRerank);
+        Assert.Equal("colbert", page.Rerankers.SelectedModel?.Id);
+        page.SetFolder(folder);
+        page.IndexCommand.Execute(null);
+        await RealStudioSession.FinishAsync(page, minutes: 5);
+        page.Panel.Apply(new Dictionary<string, string> { ["rerank"] = "true", ["topk"] = "3", ["mode"] = SearchMode.Semantic });
+        foreach (var (query, expected) in s_questions)
+        {
+            page.Query = query;
+            page.SearchCommand.Execute(null);
+            await RealStudioSession.FinishAsync(page, minutes: 2);
+            Assert.True(expected == page.Results[0].FileName, $"rerank: '{query}' -> {page.Results[0].FileName}, expected {expected}");
+            Assert.Equal("colbert", page.History.Items[0].Record.Metadata["reranker"]);
+        }
     }
 }

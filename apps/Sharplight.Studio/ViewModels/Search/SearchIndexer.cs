@@ -7,7 +7,7 @@ namespace Sharplight.Studio.ViewModels.Search;
 
 /// <summary>
 /// Builds and updates the index of a folder. Files whose size and modification time match the previous index are kept; a file with another
-/// time is hashed and re-embedded only when its content changed; new files are added and files that are gone are dropped. Progress is
+/// time is hashed and encoded again only when its content changed; new files are added and files that are gone are dropped. Progress is
 /// checkpointed, so a cancelled or crashed run resumes where it stopped: the next run finds the finished files unchanged.
 /// </summary>
 /// <param name="parser">Reads the documents.</param>
@@ -35,11 +35,26 @@ internal sealed class SearchIndexer(IDocumentParser parser)
     /// <param name="report">Progress (fraction or null, text).</param>
     /// <param name="checkpoint">Called with the index so far every few files and when the run is cancelled; may store it.</param>
     /// <param name="cancellationToken">Cancels the run (after a last checkpoint).</param>
-    public async Task<IndexUpdate> UpdateAsync(string folder, SearchIndex? previous, string modelId, ITextEmbedder embedder, string? documentPrompt,
+    public Task<IndexUpdate> UpdateAsync(string folder, SearchIndex? previous, string modelId, ITextEmbedder embedder, string? documentPrompt,
+        int chunkCharacters, int overlapCharacters, Action<double?, string> report, Action<SearchIndex>? checkpoint, CancellationToken cancellationToken)
+        => UpdateAsync(folder, previous, modelId, new DenseSearchEncoder(embedder, documentPrompt, null), chunkCharacters, overlapCharacters, report, checkpoint, cancellationToken);
+
+    /// <summary>Brings the index of <paramref name="folder"/> up to date with a dense, sparse or late-interaction model.</summary>
+    /// <param name="folder">The folder.</param>
+    /// <param name="previous">The stored index of the folder, or null. It is reused only for the same model, vectors and passage settings.</param>
+    /// <param name="modelId">The model's id.</param>
+    /// <param name="encoder">Encodes the passages.</param>
+    /// <param name="chunkCharacters">The passage length.</param>
+    /// <param name="overlapCharacters">The passage overlap.</param>
+    /// <param name="report">Progress (fraction or null, text).</param>
+    /// <param name="checkpoint">Called with the index so far every few files and when the run is cancelled; may store it.</param>
+    /// <param name="cancellationToken">Cancels the run (after a last checkpoint).</param>
+    public async Task<IndexUpdate> UpdateAsync(string folder, SearchIndex? previous, string modelId, ISearchEncoder encoder,
         int chunkCharacters, int overlapCharacters, Action<double?, string> report, Action<SearchIndex>? checkpoint, CancellationToken cancellationToken)
     {
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        bool reusable = previous is not null && previous.ModelId == modelId && previous.ChunkCharacters == chunkCharacters && previous.OverlapCharacters == overlapCharacters;
+        bool reusable = previous is not null && previous.ModelId == modelId && previous.Vectors == encoder.Vectors
+            && previous.ChunkCharacters == chunkCharacters && previous.OverlapCharacters == overlapCharacters;
         var state = new Dictionary<string, (IndexedFile File, List<IndexedChunk> Chunks)>(StringComparer.Ordinal);
         if (reusable)
         {
@@ -84,7 +99,7 @@ internal sealed class SearchIndexer(IDocumentParser parser)
                     continue;
                 }
 
-                var outcome = await IndexFileAsync(path, relative, info, known ? old : null, embedder, documentPrompt, chunkCharacters, overlapCharacters, cancellationToken).ConfigureAwait(false);
+                var outcome = await IndexFileAsync(path, relative, info, known ? old : null, encoder, chunkCharacters, overlapCharacters, cancellationToken).ConfigureAwait(false);
                 state[relative] = (outcome.File, outcome.Chunks);
                 if (outcome.File.Error.Length > 0)
                 {
@@ -107,7 +122,7 @@ internal sealed class SearchIndexer(IDocumentParser parser)
                 sinceCheckpoint++;
                 if (checkpoint is not null && (sinceCheckpoint >= CheckpointFiles || clock.Elapsed - lastCheckpoint > s_checkpointInterval))
                 {
-                    checkpoint(Build(folder, modelId, chunkCharacters, overlapCharacters, state));
+                    checkpoint(Build(folder, modelId, encoder, chunkCharacters, overlapCharacters, state));
                     sinceCheckpoint = 0;
                     lastCheckpoint = clock.Elapsed;
                 }
@@ -115,11 +130,11 @@ internal sealed class SearchIndexer(IDocumentParser parser)
         }
         catch (OperationCanceledException)
         {
-            checkpoint?.Invoke(Build(folder, modelId, chunkCharacters, overlapCharacters, state));
+            checkpoint?.Invoke(Build(folder, modelId, encoder, chunkCharacters, overlapCharacters, state));
             throw;
         }
 
-        var index = Build(folder, modelId, chunkCharacters, overlapCharacters, state);
+        var index = Build(folder, modelId, encoder, chunkCharacters, overlapCharacters, state);
         return new IndexUpdate(index, added, changed, removed, unchanged, failed);
     }
 
@@ -138,7 +153,7 @@ internal sealed class SearchIndexer(IDocumentParser parser)
     }
 
     private async Task<(IndexedFile File, List<IndexedChunk> Chunks, bool Reembedded)> IndexFileAsync(string path, string relative, FileInfo info, (IndexedFile File, List<IndexedChunk> Chunks)? old,
-        ITextEmbedder embedder, string? documentPrompt, int chunkCharacters, int overlapCharacters, CancellationToken cancellationToken)
+        ISearchEncoder encoder, int chunkCharacters, int overlapCharacters, CancellationToken cancellationToken)
     {
         long ticks = info.LastWriteTimeUtc.Ticks;
         if (info.Length > parser.MaxBytes(path))
@@ -161,10 +176,15 @@ internal sealed class SearchIndexer(IDocumentParser parser)
             {
                 var batch = pieces.Skip(start).Take(BatchSize).ToList();
                 string[] texts = [.. batch.Select(piece => piece.Heading.Length > 0 && !piece.Text.StartsWith(piece.Heading, StringComparison.Ordinal) ? piece.Heading + "\n" + piece.Text : piece.Text)];
-                var vectors = await embedder.EmbedAsync(texts, new TextEmbeddingOptions { Prompt = documentPrompt }, cancellationToken).ConfigureAwait(false);
+                var vectors = await encoder.EncodeDocumentsAsync(texts, cancellationToken).ConfigureAwait(false);
                 for (int j = 0; j < batch.Count; j++)
                 {
-                    chunks.Add(new IndexedChunk(path, batch[j].Start, batch[j].Text, SearchIndex.Normalize(vectors.Vectors[j]), batch[j].Page, batch[j].Line, batch[j].Heading));
+                    var vector = vectors[j];
+                    chunks.Add(new IndexedChunk(path, batch[j].Start, batch[j].Text, vector.Dense, batch[j].Page, batch[j].Line, batch[j].Heading)
+                    {
+                        Sparse = vector.Sparse,
+                        Tokens = vector.Tokens is { } tokens ? SearchIndex.ToHalf(tokens) : null,
+                    });
                 }
             }
 
@@ -201,7 +221,7 @@ internal sealed class SearchIndexer(IDocumentParser parser)
         return Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
     }
 
-    private static SearchIndex Build(string folder, string modelId, int chunkCharacters, int overlapCharacters, Dictionary<string, (IndexedFile File, List<IndexedChunk> Chunks)> state)
+    private static SearchIndex Build(string folder, string modelId, ISearchEncoder encoder, int chunkCharacters, int overlapCharacters, Dictionary<string, (IndexedFile File, List<IndexedChunk> Chunks)> state)
     {
         var ordered = state.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Value).ToList();
         return new SearchIndex(folder, modelId, ordered.Count(entry => entry.File.Error.Length == 0), [.. ordered.SelectMany(entry => entry.Chunks)])
@@ -209,6 +229,8 @@ internal sealed class SearchIndexer(IDocumentParser parser)
             Files = [.. ordered.Select(entry => entry.File)],
             ChunkCharacters = chunkCharacters,
             OverlapCharacters = overlapCharacters,
+            Vectors = encoder.Vectors,
+            TokenDimensions = encoder.Vectors == IndexVectors.MultiVector ? encoder.Dimensions : 0,
         };
     }
 

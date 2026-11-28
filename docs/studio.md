@@ -32,7 +32,7 @@ entries; where a page is ambiguous it goes with its output:
 
 | Group | Entries (page) | Model kinds that open there |
 |---|---|---|
-| **Text** | Chat; Search | text generation (also vision-language chat with images); embeddings, rerankers |
+| **Text** | Chat; Search | text generation (also vision-language chat with images); embeddings, SPLADE (sparse) and ColBERT (multi-vector) models, rerankers |
 | **Images** | Generate (Image: generation and editing); Vision | image generation; classification, image embedding, detection, segmentation, depth, OCR, upscaling |
 | **Video** | Generate (Video); Enhance | video generation; video enhancement (SeedVR2, also enlarges images) |
 | **Audio** | Transcribe; Speak; Music & tools (Audio) | speech recognition; speech synthesis; music and audio generation, source separation, audio tagging, codecs, voice activity |
@@ -659,10 +659,23 @@ of the side panel keep working as before (the last 200 runs).
 
 ![Image gallery](images/studio/studio-image-gallery.png)
 
-**Search** (text embeddings). The input is a folder; *Index* reads every supported document in it (up to 5,000; `.git`, `.hg`, `.svn`
-and `node_modules` folders are skipped), cuts the text into overlapping passages (*Passage length* and *Overlap* in characters, cut at
-paragraph, sentence or word ends where possible, and **never across a structural boundary**), embeds them in batches with the chosen
-model and stores the result.
+**Search** (text embeddings: kinds `embeddings`, `sparse-embedding` and `multi-vector-embedding`). The input is a folder; *Index* reads
+every supported document in it (up to 5,000; `.git`, `.hg`, `.svn` and `node_modules` folders are skipped), cuts the text into
+overlapping passages (*Passage length* and *Overlap* in characters, cut at paragraph, sentence or word ends where possible, and **never
+across a structural boundary**), encodes them in batches with the chosen model and stores the result. What a passage keeps follows the
+model's kind:
+
+- *Dense* (text embedding models, `ITextEmbedder`): one normalized embedding, searched by cosine similarity.
+- *Sparse* (SPLADE, `ISparseEmbedder`, e.g. naver/splade-cocondenser-ensembledistil, prithivida/Splade_PP_en_v1): the passage's
+  vocabulary weights (expansion terms included), searched through an inverted index by dot product; passages that share no term with
+  the question are not listed. A passage longer than the model's input (512 tokens) is encoded in pieces whose weights are merged by
+  maximum, as the model pools its own tokens. The index summary says *(sparse)*.
+- *Late interaction* (ColBERT, `IMultiVectorEmbedder`, e.g. colbert-ir/colbertv2.0, answerdotai/answerai-colbert-small-v1,
+  lightonai/GTE-ModernColBERT-v1): the passage's token vectors as 16-bit floats (2 bytes per dimension and token: a 1,000-character
+  passage at 128 dimensions is about 60 KB), scored against the question's vectors by MaxSim over every passage (brute force, in parallel;
+  fine for a local folder). The score shown is MaxSim divided by the number of query vectors (the mean best cosine). A passage longer
+  than the model's document length (180 tokens for colbertv2.0, 300 for answerai / GTE-ModernColBERT) is encoded in pieces whose vectors
+  are joined, at most 1,024 vectors per passage, so the whole passage is searchable. The index summary says *(token vectors)*.
 
 - *Formats.* Markdown (sections under `#` headings; fenced code is never a heading), HTML (text only: scripts, styles, comments and tags
   are dropped; sections under `<h1>`..`<h6>`), PDF (one section per page), DOCX (sections under Title and Heading paragraphs, tables as
@@ -678,8 +691,9 @@ model and stores the result.
   200 to 1 (zip bombs); a damaged file is reported, not fatal.
 - *Stored index.* Each folder's index is one compact binary file, `indexes/<hash of the folder>.slsx`, in the Search page's folder of
   the storage mode's data folder (`pages/search`; see *Storage modes*): the model's id, the passage settings, every file's
-  fingerprint (relative path, size, modification time, SHA-256), and every passage with its position and text and its embedding as
-  16-bit floats (about 2 bytes per dimension). It is written to a temporary file and moved into place, so an interrupted write never
+  fingerprint (relative path, size, modification time, SHA-256), and every passage with its position and text and its encoding in
+  16-bit floats: the embedding (about 2 bytes per dimension), the (vocabulary id, weight) pairs of a sparse model or the token vectors
+  of a ColBERT model (file version 2; version 1 files, dense only, still load). It is written to a temporary file and moved into place, so an interrupted write never
   damages the last index; a damaged or unknown file is ignored and the folder is indexed again. Choosing the folder (or restoring a
   search from the history) loads its index in the background; a search then needs no indexing, also after a restart.
 - *Incremental updates.* *Index* on an indexed folder only works on what changed: a file whose size and modification time match is
@@ -693,10 +707,11 @@ model and stores the result.
 - *Watch.* With *Keep the index up to date while this page is open* on, the folder is watched; two seconds after the last change an
   incremental update runs (when nothing else is running and an index of the chosen model exists; else it waits for the queue to be
   idle). Leaving the page stops the watcher; coming back checks the folder once.
-- *Search modes.* *Semantic* ranks by cosine similarity of the embeddings (the question is embedded with the model's `query` prompt when
-  it has one). *Keyword* ranks by BM25 (k1 1.2, b 0.75, lower-cased letter and digit words) and does not use the model. *Hybrid* takes
+- *Search modes.* *Semantic* ranks by the model: cosine similarity of the embeddings (the question is embedded with the model's `query`
+  prompt when it has one), the sparse dot product or MaxSim. *Keyword* ranks by BM25 (k1 1.2, b 0.75, lower-cased letter and digit words) and does not use the model. *Hybrid* takes
   the top 50 of each ranking and combines them by reciprocal rank fusion (`sum 1 / (60 + rank)`), which finds paraphrases and exact
-  names, numbers and error codes together. The score shown is the cosine similarity (semantic), the share of the best BM25 score
+  names, numbers and error codes together (with a sparse or ColBERT index as with a dense one). The score shown is the cosine similarity,
+  dot product or mean MaxSim (semantic), the share of the best BM25 score
   (keyword) or of the best possible fused score (hybrid); the reranker's own score when reranked.
 - *Results.* Each result shows its rank (`[1]`), score, file (relative to the folder), its place (`page 3`, `slide 2 · Results`,
   `line 41 · Install`, `sheet 1 · Prices`) and the passage with the words of the question highlighted. *Open* opens the document in
@@ -712,10 +727,11 @@ model and stores the result.
 
 Indexing and searching are runs of the queue (progress per document, cancel, history), the history restores a past search with its
 parameters, and every search keeps `results.json` in the outputs. Presets *Precise*, *Balanced* and *Context*.
-With a reranking model resident (kind *Reranker*, e.g. ms-marco-MiniLM-L6-v2, bge-reranker or Qwen3-Reranker), the *Rerank results*
-switch appears: a search then takes the nearest 4x *Results* passages (at least 20) from the index (from the chosen mode), scores each
-against the question with the reranker (a cross-encoder reads both together) and lists the best of them by the reranker's score; the
-run records the reranker in its metadata. The same model answers `/v1/rerank` (also `/v2/rerank`, `/rerank`) of the embedded server.
+With a reranking model resident (kind *Reranker*, e.g. ms-marco-MiniLM-L6-v2, bge-reranker or Qwen3-Reranker, or a ColBERT model, whose
+client is also an `ITextReranker`), the *Rerank results* switch appears and the *Rerank* picker lists them: a search then takes the
+nearest 4x *Results* passages (at least 20) from the index (from the chosen mode), scores each against the question with the reranker
+(a cross-encoder reads both together; ColBERT scores by MaxSim, truncating each passage to its document length) and lists the best of
+them by the reranker's score; the run records the reranker in its metadata. The same model answers `/v1/rerank` (also `/v2/rerank`, `/rerank`) of the embedded server.
 
 **Time series** (forecasting, `time-series`, `ITimeSeriesForecaster`; Chronos, Chronos-Bolt, TimesFM and Moirai). The input is a CSV, TSV or semicolon-separated file (choose, or drop it on the page). Its numeric
 columns are the series (empty or non-numeric cells are missing values); a leading column of dates is the time axis. *Column* picks the series to forecast (the first numeric column
@@ -779,7 +795,11 @@ with a small built-in font (upper-case letters, digits and basic punctuation).
 architecture of a BERT-like type, a sentence-transformers `modules.json` or "embed" in the name: embeddings; an encoder
 `...ForSequenceClassification` with one label, or "rerank" in the name: reranker; a Qwen3-TTS configuration: text to speech) and a
 GGUF file by its architecture (`bert`, `nomic-bert`, `jina-bert-*`; a ranking `pooling_type` or "rerank" in the name: reranker). A
-package whose graphs include `classify` is a reranker. They load through the load panel without context and cache settings.
+package whose graphs include `classify` is a reranker. ColBERT folders (`architectures` `HF_ColBERT`, or a PyLate
+`config_sentence_transformers.json` with `similarity_fn_name` `MaxSim`) are *Multi-vector embedding* models and SPLADE folders (a
+`modules.json` with `SpladePooling`) *Sparse embedding* models; their packages are told apart by the `late_interaction.query_marker`
+metadata and the `sparse_embed` graph (they import as encoder text-generation models). They load through the load panel without context
+and cache settings, with the embedding load defaults, and open the Search page.
 
 The library recognizes the image models without a package: a diffusers folder (`model_index.json`), a single-file checkpoint (its
 safetensors header or GGUF tensor table names the UNet, or a GGUF names a diffusion transformer such as FLUX; a `.ckpt` only by its

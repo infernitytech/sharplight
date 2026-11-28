@@ -41,6 +41,8 @@ public static class TaskKindClients
         [ModelKinds.AudioSeparation] = typeof(IAudioSeparator),
         [ModelKinds.TextEmbedding] = typeof(ITextEmbedder),
         [ModelKinds.TextReranking] = typeof(ITextReranker),
+        [ModelKinds.MultiVectorEmbedding] = typeof(IMultiVectorEmbedder),
+        [ModelKinds.SparseEmbedding] = typeof(ISparseEmbedder),
         [ModelKinds.TimeSeriesForecasting] = typeof(ITimeSeriesForecaster),
         [ModelKinds.ThreeDGeneration] = typeof(IMeshGenerator),
     }.ToFrozenDictionary(StringComparer.Ordinal);

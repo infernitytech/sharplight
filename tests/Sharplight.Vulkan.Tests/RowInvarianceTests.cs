@@ -132,7 +132,8 @@ public sealed class RowInvarianceTests
 
     /// <summary>
     /// Runs rows 1-<paramref name="rows"/> one per step, then the same rows in one step of 2 to <paramref name="rows"/> rows each, and compares
-    /// bit for bit; <paramref name="againstPlain"/> also compares the single-row steps with those of a compile without row invariance (NVIDIA only).
+    /// bit for bit; <paramref name="againstPlain"/> also compares the single-row steps with those of a compile without row invariance
+    /// (every vendor: plain and row-invariant SPIR-V compiles share the explicit <c>MQ_FMA_CHAIN</c> sum, #102 / #79).
     /// </summary>
     private static void Check(TG tg, Value x, int k, bool againstPlain = false, int rows = 4)
     {
@@ -152,7 +153,7 @@ public sealed class RowInvarianceTests
 
         var outputs = Diff.RunVulkan(graph, steps, maxTokens: 16, rowInvariantRows: rows);
         var single = outputs[..rows];
-        if (againstPlain && Gpu.Device!.Info.Vendor == "NVIDIA")
+        if (againstPlain)
         {
             var plain = Diff.RunVulkan(graph, steps[..rows], maxTokens: 16);
             for (int r = 0; r < rows; r++)

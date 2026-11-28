@@ -46,6 +46,29 @@ public sealed class PagedAttentionTests
     }
 
     /// <summary>
+    /// The script above at head size 512 (Gemma 4's global layers) over 16-row blocks (the serving default: each 32-key tile of the Vulkan
+    /// flash attention on workgroup-scope cooperative matrices, attention.slang <c>fc2</c>, spans two pages) and 64-row blocks (tiles inside
+    /// one page).
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 16)]
+    [InlineData("q8_0", 16)]
+    [InlineData("f16", 64)]
+    [InlineData("q8_0", 64)]
+    public void PagedWideHeads(string cacheType, int blockSize)
+    {
+        var script = new List<(int Slot, int Tokens)[]>
+        {
+            new[] { (0, 70), (1, 5) },
+            new[] { (0, 1), (1, 1), (2, 40) },
+            new[] { (0, 2), (1, 130), (2, 1) },
+            new[] { (0, 33), (2, 1) },   // slot 0: new sequence
+            new[] { (0, 1), (1, 1), (2, 1) },
+        };
+        Check(cacheType, 512, 512, 16, 2, ThreeSlots, ThreeSlotContext, 640 / blockSize, script, resetStep: 3, maxTokens: 192, blockSize: blockSize);
+    }
+
+    /// <summary>
     /// More sequences than the decode kernel's rows (64 on CUDA): short prompts of all of them (the mixed form, every run short), a
     /// decode row each (no run long enough for flash attention: its launch runs no blocks), decode rows next to one prompt chunk of 40
     /// rows (both halves of the mixed form), then decode rows again.
@@ -68,7 +91,7 @@ public sealed class PagedAttentionTests
     }
 
     private static void Check(string cacheType, int D, int valueDims, int Hq, int Hkv, int slots, int slotContext, int poolBlocks,
-        List<(int Slot, int Tokens)[]> script, int resetStep, int maxTokens)
+        List<(int Slot, int Tokens)[]> script, int resetStep, int maxTokens, int blockSize = BlockSize)
     {
         Gpu.Require();
         bool latent = valueDims != D;
@@ -94,7 +117,7 @@ public sealed class PagedAttentionTests
         }
 
         tg.B.Output("o", tg.B.Emit1("CachedAttention", [qi, kc, vc], Attributes.From([.. attrs])));
-        var g = MultiSequence.Transform(tg.B.Build(), slots, BlockSize, slotContext / BlockSize).Graph;
+        var g = MultiSequence.Transform(tg.B.Build(), slots, blockSize, slotContext / blockSize).Graph;
         Value In(string name) => g.Inputs.Single(v => v.Name == name);
 
         // Blocks are handed out from a shuffled free list; slot 0 starts over at resetStep (its blocks return to the list).
@@ -119,7 +142,7 @@ public sealed class PagedAttentionTests
             for (int u = 0; u < step.Length; u++)
             {
                 var (slot, n) = step[u];
-                while (owned[slot].Count * BlockSize < length[slot] + n)
+                while (owned[slot].Count * blockSize < length[slot] + n)
                 {
                     owned[slot].Add(free.Pop());
                 }
@@ -139,13 +162,13 @@ public sealed class PagedAttentionTests
                 length[slot] += n;
             }
 
-            var table = new int[slots * (slotContext / BlockSize)];
+            var table = new int[slots * (slotContext / blockSize)];
             Array.Fill(table, -1);
             for (int s = 0; s < slots; s++)
             {
                 for (int j = 0; j < owned[s].Count; j++)
                 {
-                    table[s * (slotContext / BlockSize) + j] = owned[s][j];
+                    table[s * (slotContext / blockSize) + j] = owned[s][j];
                 }
             }
 
@@ -166,7 +189,7 @@ public sealed class PagedAttentionTests
         }
 
         var (atol, rtol) = cacheType switch { "q8_0" => (5e-3, 1e-2), "f8e4m3_b32" => (1e-2, 2e-2), "q4_0" => (3e-2, 5e-2), _ => (2e-3, 5e-3) };
-        Diff.Check("CachedAttention.paged", g, steps, atol: atol, rtol: rtol, maxTokens: maxTokens, ctx: poolBlocks * BlockSize,
+        Diff.Check("CachedAttention.paged", g, steps, atol: atol, rtol: rtol, maxTokens: maxTokens, ctx: poolBlocks * blockSize,
             what: $"{cacheType} D={D} v_dims={valueDims} Hq={Hq} Hkv={Hkv}");
     }
 }

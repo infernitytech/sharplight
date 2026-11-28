@@ -1,0 +1,5 @@
+avx2 Qwen3-0.6B-Q8_0 four more interleaved rounds (best prefill of --bench 512):
+gemm=1 1821.8 | gemm=0 1185.4
+gemm=1 1446.1 | gemm=0 1141.4
+gemm=1 1701.4 | gemm=0 1132.5
+gemm=1 1467.4 | gemm=0 1038.5

@@ -609,6 +609,44 @@ public sealed partial class GraphLowerer
         => CausalFlash(plan) && RegisterSoftmax(plan) && FeDimensionSplit(plan) > 1 && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16);
 
     /// <summary>
+    /// Whether causal prompt rows run the flash attention on workgroup-scope cooperative matrices (attention.slang <c>fc2</c>,
+    /// <see cref="DeviceFeatures.MatrixWorkgroup"/>) instead of <c>fe</c>: where <see cref="CausalWideFlash"/> holds (padded head sizes above
+    /// 256: Gemma 4's global layers), over f16 or q8_0 caches whose head sizes split into whole operands (paged: key tiles inside one page or of whole pages of at least 16 rows), without a
+    /// window, lookahead, mask or sinks, when <c>SHARPLIGHT_ATTN_CM2=1</c>. Off by default: on the RTX PRO 6000 (driver 610.57) it is 3.3x (f16) /
+    /// 4.0x (q8_0) slower than <c>fe</c> at Gemma 4 31B's global layers (docs/benchmarks.md section 149).
+    /// </summary>
+    private bool WorkgroupMatrixFlash(AttentionPlan plan)
+    {
+        int[] tile = DiagnosticSwitches.AttentionWorkgroupMatrixTile;
+        bool kv = (plan.K.Type == DataType.F16 || plan.K.Type == DataType.Q8_0) && plan.V.Type == plan.K.Type;
+        return DiagnosticSwitches.AttentionWorkgroupMatrix && _opt.Has(DeviceFeatures.MatrixWorkgroup) && CausalWideFlash(plan) && kv
+               && (plan.Pages is null || PagesFit(plan.Node.Attributes.Get("block_size", 0L), tile[1])) && plan.Sinks is null && plan.Mask is null && !plan.Macros.ContainsKey("LOOKAHEAD")
+               && plan.Node.Attributes.Get("window", 0) == 0 && plan.D % tile[2] == 0 && plan.DV % tile[3] == 0;
+    }
+
+    /// <summary>Whether <c>fc2</c>'s key tiles of <paramref name="keys"/> rows lie inside one page or cover whole pages of at least 16 rows.</summary>
+    private static bool PagesFit(long blockSize, int keys) => blockSize >= 16 && (blockSize % keys == 0 || keys % blockSize == 0);
+
+    /// <summary>The <c>fc2</c> macros (tile from <see cref="DiagnosticSwitches.AttentionWorkgroupMatrixTile"/>) and its queries per workgroup.</summary>
+    private static (Dictionary<string, string> Macros, int BlockRows) WorkgroupMatrixFlashMacros(Dictionary<string, string> macros)
+    {
+        int[] tile = DiagnosticSwitches.AttentionWorkgroupMatrixTile;
+        var m = new Dictionary<string, string>(macros)
+        {
+            ["FC_BR"] = tile[0].ToString(CultureInfo.InvariantCulture),
+            ["FC_BC"] = tile[1].ToString(CultureInfo.InvariantCulture),
+            ["FC_DK"] = tile[2].ToString(CultureInfo.InvariantCulture),
+            ["FC_DC"] = tile[3].ToString(CultureInfo.InvariantCulture),
+        };
+        foreach (var (name, value) in DiagnosticSwitches.AttentionExtraMacros)
+        {
+            m[name] = value;
+        }
+
+        return (m, tile[0]);
+    }
+
+    /// <summary>
     /// Many queries (prefill, vision encoders): tensor-core flash attention (f16 Q/K/V/P) when the device and shapes allow
     /// it. Head sizes are padded in the kernel; the padded tiles must fit shared memory. f32 caches keep the exact kernel
     /// unless reduced precision is allowed; quantized caches are converted to f16 tiles.
@@ -665,6 +703,13 @@ public sealed partial class GraphLowerer
         if (causal)
         {
             macros["FE_CAUSAL"] = "1";
+        }
+
+        if (keySplits == 1 && plan.SequenceRows == 0 && WorkgroupMatrixFlash(plan))
+        {
+            var (cm2, rows) = WorkgroupMatrixFlashMacros(macros);
+            var cm2Kernel = Lib("attention.slang", "fc2", cm2);
+            return new KernelVariant(FlashWhen(plan), cm2Kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), rows), runs is null ? 1u : (uint)Rows(b, runs)));
         }
 
         if (encoder && RegisterSoftmax(plan))
@@ -1225,6 +1270,14 @@ public sealed partial class GraphLowerer
         {
             // The kernel of the flash variant (see LowerAttention), so a prompt's rows sum alike in mixed and prompt-only steps.
             return (decodeVariant, SkipWithoutLongRuns(NativeFlashVariant(plan, when, MixedFlashMinRunRows, DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null), q, runs));
+        }
+
+        if (causal && WorkgroupMatrixFlash(plan))
+        {
+            // The kernel of the flash variant, as above.
+            var (cm2, rows) = WorkgroupMatrixFlashMacros(new Dictionary<string, string>(plan.Macros) { ["MIX_RUN"] = flashMacros["MIX_RUN"] });
+            return (decodeVariant, SkipWithoutLongRuns(
+                new KernelVariant(when, Lib("attention.slang", "fc2", cm2), b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), rows), (uint)Rows(b, runs))), q, runs));
         }
 
         return (decodeVariant, SkipWithoutLongRuns(

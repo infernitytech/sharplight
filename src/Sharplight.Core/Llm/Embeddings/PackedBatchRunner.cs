@@ -126,13 +126,14 @@ internal sealed class PackedBatchRunner : IDisposable
             int len = seq.Tokens.Length;
             _seqBuf[s * 2] = r;
             _seqBuf[s * 2 + 1] = len;
+            int attend = seq.AttendRows > 0 ? Math.Min(seq.AttendRows, len) : len;
             for (int t = 0; t < len; t++)
             {
                 _tokBuf[r + t] = seq.Tokens[t];
                 _posBuf[r + t] = t;
                 _typeBuf[r + t] = seq.TokenTypes is { } tt ? tt[t] : 0;
                 _rowBuf[(r + t) * 2] = r;
-                _rowBuf[(r + t) * 2 + 1] = len;
+                _rowBuf[(r + t) * 2 + 1] = attend;
             }
             r += len;
         }
