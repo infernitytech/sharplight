@@ -139,14 +139,15 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         var ids = Dense(Ref(n.Inputs[0]));
+        var admission = Runtime.Experts.ExpertPrediction.AdmissionAt((int)n.Attributes.Get("ahead", 1L));
         if (n.Inputs.Length > 1)
         {
             var scores = Dense(Ref(n.Inputs[1]));
-            AddStep(new ExpertPrefetchOp(ids, scores, store, tensors, n.Attributes.Get("group", ""), Runtime.Experts.ExpertPrediction.ReadsAhead), ids, scores);
+            AddStep(new ExpertPrefetchOp(ids, scores, store, tensors, n.Attributes.Get("group", ""), Runtime.Experts.ExpertPrediction.ReadsAhead, admission), ids, scores);
         }
         else
         {
-            AddStep(new ExpertPrefetchOp(ids, null, store, tensors, n.Attributes.Get("group", ""), Runtime.Experts.ExpertPrediction.ReadsAhead), ids);
+            AddStep(new ExpertPrefetchOp(ids, null, store, tensors, n.Attributes.Get("group", ""), Runtime.Experts.ExpertPrediction.ReadsAhead, admission), ids);
         }
     }
 

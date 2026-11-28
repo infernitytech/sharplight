@@ -125,6 +125,61 @@ public class ChannelsLastTests
     }
 
     /// <summary>
+    /// Channels-last max / average pooling and global mean / max on their own, at channel counts that cover the four-vector groups,
+    /// single vectors and scalar tails of every tier, with direct (strided) and separable (stride-1) windows, padding, dilation and
+    /// ceil mode.
+    /// </summary>
+    [Theory]
+    [InlineData("max", 64, 13, 15, 3, 3, 2, 1, 1, false, false)]
+    [InlineData("max", 136, 9, 11, 5, 5, 1, 2, 1, false, false)]
+    [InlineData("max", 75, 10, 12, 5, 3, 1, 1, 1, false, false)]
+    [InlineData("max", 13, 8, 9, 3, 3, 1, 1, 2, false, false)]
+    [InlineData("max", 40, 9, 10, 2, 2, 2, 0, 1, true, false)]
+    [InlineData("avg", 100, 11, 12, 3, 3, 1, 1, 1, false, false)]
+    [InlineData("avg", 100, 11, 12, 3, 3, 1, 1, 1, false, true)]
+    [InlineData("avg", 72, 12, 9, 3, 3, 2, 1, 1, true, true)]
+    [InlineData("avg", 33, 7, 8, 5, 5, 1, 2, 2, false, false)]
+    [InlineData("avg", 200, 6, 7, 3, 3, 1, 0, 1, false, false)]
+    public void Pool(string mode, int c, int h, int w, int kh, int kw, int s, int pad, int dil, bool ceil, bool includePad)
+    {
+        int[] k = [kh, kw];
+        int[] st = [s, s];
+        int[] pads = [pad, pad + (kw > kh ? 1 : 0), pad, pad];
+        int[] dl = [dil, dil];
+        foreach (int n in new[] { 1, 2 })
+        {
+            var x = Kit.Rand(n * h * w * c, 31 + n);
+            var tg = new TestGraph();
+            var xin = tg.InF("x", TestGraph.T, h, w, c);
+            var a = Attributes.From(
+                ("mode", mode), ("kernel", k.Select(v => (long)v).ToArray()), ("strides", st.Select(v => (long)v).ToArray()),
+                ("pads", pads.Select(v => (long)v).ToArray()), ("dilations", dl.Select(v => (long)v).ToArray()), ("ceil_mode", ceil),
+                ("count_include_pad", includePad));
+            var pool = tg.B.Emit1("Pool", [tg.B.Permute(xin, 0, 3, 1, 2)], a);
+            tg.B.Output("y", tg.B.Unary("Relu", pool));
+            var gx = tg.B.Permute(xin, 0, 3, 1, 2);
+            tg.B.Output("mean", tg.B.Emit1("Reduce", [gx], Attributes.From(("mode", "mean"), ("axes", new long[] { 2, 3 }), ("keepdims", true))));
+            tg.B.Output("max", tg.B.Emit1("Reduce", [gx], Attributes.From(("mode", "max"), ("axes", new long[] { 2, 3 }), ("keepdims", false))));
+            using var m = Kit.Compile(tg.B.Build(), maxTokens: 2);
+            var p = Kit.P(n);
+            var nchw = Nchw(x, n, c, h, w);
+            var exp = SRef.Pool(nchw, n, c, h, w, mode == "max", k, st, pads, dl, ceil, includePad, out _, out _).Select(v => Math.Max(0, v)).ToArray();
+            var expMean = SRef.Reduce(nchw, [n, c, h, w], [2, 3], "mean", true, out _);
+            var expMax = SRef.Reduce(nchw, [n, c, h, w], [2, 3], "max", false, out _);
+            for (int run = 0; run < 2; run++)
+            {
+                // Two runs: the second one after other inputs, so an output left partly unwritten would show.
+                Kit.Set(m, xin, run == 0 ? x.Select(v => -v).ToArray() : x);
+                m.Run(p);
+            }
+
+            Kit.AssertClose(exp, Kit.Out(m, "y", p), 1e-5, 1e-5, $"{mode} N={n}");
+            Kit.AssertClose(expMean, Kit.Out(m, "mean", p), 1e-5, 1e-5, $"mean N={n}");
+            Kit.AssertClose(expMax, Kit.Out(m, "max", p), 0, 0, $"max N={n}");
+        }
+    }
+
+    /// <summary>
     /// A YOLO-style block: a channel split of a channels-last conv output (views), a conv and a SiLU written out on one part,
     /// a per-channel scale, a channel concat with the other part, and a conv over the concat.
     /// </summary>
