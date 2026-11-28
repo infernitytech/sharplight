@@ -106,7 +106,8 @@ void main(uint3 dtid : SV_DispatchThreadID, uniform Params p)
 
 #ifdef KERNEL_ROPE_ROW
 // ---------------------------------------------------------------------------------------------
-// Row variant: one workgroup per (t, h). NORM: RmsNorm (weight w[D], EPS) of the row before rotating.
+// Row variant: one workgroup per (t, h). NORM: RmsNorm (weight w[D], EPS; NORM_W = 0: no weight) of the row before rotating.
+// With ROT = 0 nothing rotates: a cache write of normalized rows (Gemma 4's unweighted v norm).
 // CACHE_OUT: store into a [ctx, H, D] cache at row rt[RT_N_PAST] + t (CACHE_F16: f16 cache) instead of y.
 struct RowParams
 {
@@ -145,6 +146,10 @@ void store(RowParams p, uint t, uint h, uint i, float v)
 #endif
 }
 
+#ifndef NORM_W
+#define NORM_W 1
+#endif
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void rope_row(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform RowParams p)
@@ -176,7 +181,7 @@ void rope_row(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Row
         i0 = 2 * i; i1 = 2 * i + 1;
 #endif
         float x0 = xr[i0] * scale, x1 = xr[i1] * scale;
-#if NORM
+#if NORM && NORM_W
         x0 *= p.w[i0]; x1 *= p.w[i1];
 #endif
         if (i < ROT / 2)
@@ -200,7 +205,7 @@ void rope_row(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Row
 // The q, k and v rows of one attention layer in one launch (one workgroup per QKV_RPW (t, head of q, k or v) rows): workgroups h < HQ rotate
 // query head h of xq (strides QS0, QS1; NORM_Q: RmsNorm with wq, EPS_Q, first) into yq [T, HQ, D]; HQ <= h < HQ + HK rotate key
 // head h - HQ of xk (KS0, KS1; NORM_K with wk, EPS_K) into the key cache kc; the last HK copy value head h - HQ - HK of xv (VS0, VS1)
-// into the value cache vc. Both caches are [ctx, HK, D] rows of the same positions (rope_row's CACHE_OUT row; CACHE_F16: f16).
+// into the value cache vc (NORM_V: an unweighted RmsNorm with EPS_V first). Both caches are [ctx, HK, D] rows of the same positions (rope_row's CACHE_OUT row; CACHE_F16: f16).
 // The rope macros (D, ROT, NEOX, ...) are those of rope_row, shared by q and k.
 struct QkvParams
 {
@@ -225,6 +230,11 @@ struct QkvParams
 };
 
 groupshared float qkvRed[64];
+
+#ifndef NORM_V
+#define NORM_V 0
+#define EPS_V 0
+#endif
 
 // Cache element index of (t, key head h, dimension i).
 uint64_t qkv_cache_index(QkvParams p, uint t, uint h, uint i)
@@ -391,9 +401,15 @@ void rope_qkv_row_warp(QkvParams p, uint row, uint lane)
     {
         uint hv = h - HQ - HK;
         float* vr = p.xv + uint64_t(t) * VS0 + uint64_t(hv) * VS1;
+        float scale = 1.0;
+        if (NORM_V != 0)
+        {
+            scale = qkv_rms_scale_warp(vr, lane, EPS_V);
+        }
+
         for (uint i = lane; i < D; i += 32)
         {
-            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), vr[i]);
+            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), NORM_V != 0 ? vr[i] * scale : vr[i]);
         }
     }
 }
@@ -421,9 +437,15 @@ void rope_qkv_row(QkvParams p, uint row, uint lt)
     {
         uint hv = h - HQ - HK;
         float* vr = p.xv + uint64_t(t) * VS0 + uint64_t(hv) * VS1;
+        float scale = 1.0;
+        if (NORM_V != 0)
+        {
+            scale = qkv_rms_scale(vr, lt, EPS_V);
+        }
+
         for (uint i = lt; i < D; i += 64)
         {
-            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), vr[i]);
+            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), NORM_V != 0 ? vr[i] * scale : vr[i]);
         }
     }
 }

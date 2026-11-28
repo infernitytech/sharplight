@@ -176,6 +176,12 @@ internal static class DiagnosticSwitches
     public static bool NoRopeQkv { get; } = IsSet("SHARPLIGHT_NO_ROPE_QKV");
 
     /// <summary>
+    /// Keeps an unweighted value RmsNorm (Gemma 4's v norm) as its own launch instead of computing it in the cache write that stores the
+    /// values (<c>SHARPLIGHT_NO_NORM_CACHE_WRITE=1</c>).
+    /// </summary>
+    public static bool NoNormCacheWrite { get; } = IsSet("SHARPLIGHT_NO_NORM_CACHE_WRITE");
+
+    /// <summary>
     /// Rows per warp of <c>rope_qkv</c>'s warp form (<c>SHARPLIGHT_ROPE_QKV_WARP=n</c>; 0 keeps the 64-thread workgroups per row; unset:
     /// the lowering's default).
     /// </summary>

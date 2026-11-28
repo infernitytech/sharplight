@@ -873,6 +873,22 @@ public sealed partial class GraphLowerer
             }
         }
 
+        // An unweighted RmsNorm of the rows a cache write stores as they are (Gemma 4's v norm): the write normalizes each row itself
+        // (rope_row without rotation, or the value rows of rope_qkv; f16 / f32 caches).
+        foreach (var unit in units)
+        {
+            if (!DiagnosticSwitches.NoNormCacheWrite && unit.Node is { Op.Name: "CacheWrite" } cacheWrite && cacheWrite.Inputs[1] is var nv
+                && nv.Producer is { Op.Name: "RmsNorm" } valueNorm && valueNorm.Inputs.Length == 1 && SingleUse(nv) && unitOfNode.ContainsKey(valueNorm)
+                && !absorbed.Contains(valueNorm) && !IsQuantizedKv(cacheWrite.Inputs[0].Type) && cacheWrite.Attributes.Get("compression", 1L) == 1
+                && cacheWrite.Inputs[0].Shape.Rank == 3 && nv.Shape.Rank == 3 && nv.Shape[2] is { IsSymbolic: false } d && d.Fixed % 2 == 0
+                && cacheWrite.Inputs[0].Shape[1].Equals(nv.Shape[1]) && cacheWrite.Inputs[0].Shape[2].Equals(nv.Shape[2]))
+            {
+                (unit.Absorbed ??= []).Add(valueNorm);
+                absorbed.Add(valueNorm);
+                _absorbedNorms[nv] = valueNorm;
+            }
+        }
+
         GroupLayerRopes(units, absorbed);
         units.RemoveAll(u => u.Node is not null && absorbed.Contains(u.Node));
     }
@@ -944,7 +960,7 @@ public sealed partial class GraphLowerer
                 continue;
             }
 
-            keyUnit.Absorbed = [.. keyUnit.Absorbed ?? [], .. queryUnit.Absorbed ?? [], queryRope, valueWrite];
+            keyUnit.Absorbed = [.. keyUnit.Absorbed ?? [], .. queryUnit.Absorbed ?? [], queryRope, .. valueUnit.Absorbed ?? [], valueWrite];
             absorbed.Add(queryRope);
             absorbed.Add(valueWrite);
             _ropeQkv[keyWrite] = (queryRope, valueWrite);
