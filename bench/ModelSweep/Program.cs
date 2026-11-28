@@ -177,12 +177,17 @@ namespace ModelSweep
             var tensors = new List<GgufTensorEntry>();
             foreach (var shard in shards)
             {
-                int count = 1 << 21;
+                long count = 1 << 21;
                 byte[] prefix;
                 IReadOnlyDictionary<int, int>? shardTypes;
                 while (true)
                 {
                     prefix = await hub.GetFilePrefixAsync(repo, shard.Path, (int)Math.Min(count, shard.Size));
+                    if (GgufHeaderProbe.IsBigEndian(prefix))
+                    {
+                        throw new NotSupportedException(GgufSupport.BigEndianReason);
+                    }
+
                     shardTypes = GgufHeaderProbe.ReadTensorTypes(prefix);
                     if (shardTypes is not null || prefix.Length >= shard.Size || count >= 1 << 30)
                     {
@@ -418,6 +423,11 @@ namespace ModelSweep
                     var ids = model.Tokenizer.Encode(TestText, addSpecial: false);
                     string back = model.Tokenizer.Decode(ids);
                     tokens = $"{ids.Length}{(back == TestText ? "" : " ROUNDTRIP-DIFF")}";
+                    if (Environment.GetEnvironmentVariable("SWEEP_IDS") == "1")
+                    {
+                        tokens += $" ids [{string.Join(", ", ids)}]";   // for a reference outside the sweep (no llama.cpp on the machine)
+                    }
+
                     if (header is not null && LlamaTokenize(path) is { } reference)
                     {
                         tokens += reference.SequenceEqual(ids) ? " =llama.cpp" : $" LLAMA-DIFF ours [{string.Join(' ', ids)}] llama.cpp [{string.Join(' ', reference)}]";
