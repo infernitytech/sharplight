@@ -41,6 +41,11 @@ internal sealed unsafe class ExpertSlotPool : IDisposable
         public int Uses;
         /// <summary>The batch filling the slot, or null once it is filled.</summary>
         public ExpertReadBatch? Loading;
+        /// <summary>
+        /// Whether a next-layer prediction read the expert (<see cref="ExpertStore.Predict"/>) for a pass that has not run yet: the slot is
+        /// not evicted until the predicted layer's next pass of this weight, which uses it or lets it go.
+        /// </summary>
+        public bool Predicted;
     }
 
     public ExpertSlotPool(long slotBytes, int count, ExpertCachePolicy policy = ExpertCachePolicy.Frequency)
@@ -125,8 +130,8 @@ internal sealed unsafe class ExpertSlotPool : IDisposable
     public byte* Address(int slot) => Arena + slot * SlotBytes;
 
     /// <summary>
-    /// A slot to fill: a free one, else the least recently used one that is neither held nor being filled (its expert forgotten), or -1 when
-    /// every slot is held or being filled.
+    /// A slot to fill: a free one, else the least frequently (or recently) used one that is neither held nor being filled nor waiting for its
+    /// predicted pass (its expert forgotten), or -1 when every slot is.
     /// </summary>
     /// <param name="evicted">Whether a cached expert was evicted.</param>
     public int Take(out bool evicted)
@@ -165,7 +170,7 @@ internal sealed unsafe class ExpertSlotPool : IDisposable
 
             bool protectedSlot = s.Uses >= 2;
             protectedCount += protectedSlot ? 1 : 0;
-            if (s.Pins != 0 || s.Loading is not null)
+            if (s.Pins != 0 || s.Loading is not null || s.Predicted)
             {
                 continue;
             }
@@ -222,7 +227,7 @@ internal sealed unsafe class ExpertSlotPool : IDisposable
         for (int i = 0; i < _slots.Length; i++)
         {
             ref var s = ref _slots[i];
-            if (s.Pins != 0 || s.Loading is not null)
+            if (s.Pins != 0 || s.Loading is not null || s.Predicted)
             {
                 continue;
             }

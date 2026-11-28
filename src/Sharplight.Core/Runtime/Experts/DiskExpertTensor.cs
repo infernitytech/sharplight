@@ -36,6 +36,9 @@ internal sealed class DiskExpertTensor
     private static long RoundUp(long value, long unit) => (value + unit - 1) / unit * unit;
 
     /// <summary>The weight's name (for logs).</summary>
+    /// <summary>Slots read by predictions (<see cref="ExpertStore.Predict"/>) since the weight's last pass; the next pass releases them.</summary>
+    public List<int> PredictedSlots { get; } = [];
+
     public string Name { get; }
 
     /// <summary>The placement group of the layer's routed experts (<c>&lt;layer&gt;#experts</c>): the tensors read together.</summary>
