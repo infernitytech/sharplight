@@ -20972,13 +20972,13 @@ SHARPLIGHT_CPU_INT_GEMM=0 ...   # f32 GEMM for comparison
 SHARPLIGHT_BENCH=1 SHARPLIGHT_CPU_ISA=avx2 dotnet run --project tests/Sharplight.Cpu.Tests -c Release -- -method "*IntGemmTests.MicroKernel"
 ```
 
-## 151. ONNX CPU: Faster / Mask R-CNN 1.8-1.9x → 0.86 / 0.98x of ORT CPU (ScatterElements, RoiAlign, TopK, NMS); L2-blocked GEMM on prepacked f32 weights (vit b8 1.15x → 1.03x) (2026-11-28)
+## 152. ONNX CPU: Faster / Mask R-CNN 1.8-1.9x → 0.86 / 0.98x of ORT CPU (ScatterElements, RoiAlign, TopK, NMS); L2-blocked GEMM on prepacked f32 weights (vit b8 1.15x → 1.03x) (2026-11-28)
 
 Issue #74 (follow-up of the §98.5 CPU rows). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3, AVX2, 7-core CCDs with 32 MB L3), shared
 with other agents (load 6-35 during the runs). 8 threads pinned to cores 14-21 (`SHARPLIGHT_CPU_THREADS=8`, `taskset`; onnxruntime
 1.32.0 CPU EP with `intra_op_num_threads=8` on the same cores). Same-session A/B: this branch, `main` at 2767886b (`sl@main`) and ORT,
 interleaved, three rounds; minimum over rounds of each process's min-of-N (N = 10 for the R-CNNs and vit b8, 20 otherwise). Raw data
-and script: [`bench/results/s151/`](../bench/results/s151) (`s151.jsonl`, `ab.sh`). Parity against the ORT references passes on every
+and script: [`bench/results/onnx-cpu-1128/`](../bench/results/onnx-cpu-1128) (`ab.jsonl`, `ab.sh`). Parity against the ORT references passes on every
 Sharplight row.
 
 | model | batch | main | #74 | change | ORT CPU | main / ORT | #74 / ORT |
@@ -20990,7 +20990,7 @@ Sharplight row.
 | resnet50 | 1 | 13.0 | 13.4 | +3 % (noise: no code on its path changed) | 12.2 | 1.06x | 1.09x |
 | resnet50 | 8 | 79.6 | 79.6 | 0 % | 83.9 | 0.95x | 0.95x |
 
-### 151.1 Where Faster R-CNN's CPU time went (`SHARPLIGHT_CPU_PROFILE=min`, sum of per-op minima)
+### 152.1 Where Faster R-CNN's CPU time went (`SHARPLIGHT_CPU_PROFILE=min`, sum of per-op minima)
 
 Before: 603 ms, of which **ScatterElements 242 ms** (40 %), RoiAlign 89 ms, TopK 16 ms, NonMaxSuppression 13 ms; the convs (~180 ms,
 the large 3x3 ones at ~690 GFLOPS) and the 1024x12544 box-head GEMM (46 ms, ~560 GFLOPS) were already near the machine's peak.
@@ -21012,7 +21012,7 @@ After: 277 ms in the profile (Faster), Mask R-CNN's mask head (21 `Conv.cl` 3x3 
 largest item. Left: Cast f32→i32 (184 ops, 10 ms, one of them 6.7 ms), the ScatterElements copies (could write in place when the input
 dies), the data-dependent segments' small ops.
 
-### 151.2 Encoder GEMMs: L2 row blocking on prepacked weights
+### 152.2 Encoder GEMMs: L2 row blocking on prepacked weights
 
 The roadmap entry said the encoder GEMMs "stream each layer's weights from DRAM". Measured, the traffic that hurt was the other operand:
 `MatMulOp.GemmBody` gives each task one 16-column weight panel over all rows of its row block, and with many rows (vit b8: 1,576 rows,
@@ -21030,7 +21030,7 @@ The L2 budget (64-512 KB) and tasks per thread (4-16) measured flat within noise
 vit b1 (197 rows) gains little: its A operand (600 KB) was already close to L2. resnet50 goes through the conv GEMMs (no change; 0.95x at b8).
 Left on vit: Attention.tiled (41 ms at b8) and the Gelu epilogue (~10 ms).
 
-### 151.3 Tests
+### 152.3 Tests
 
 * Sharplight.Cpu.Tests (after merging main with #80): 1531 pass, 63 skipped (also under `SHARPLIGHT_CPU_ISA=v128` / `scalar`: 0 failures), new `DataMovementTests.ScatterElements_parallel` (every axis, duplicates, negative
   indices, index tensors smaller than the data, all reductions), `TopK_special_values` (NaN, ±0, ±inf, ties, k < and = the axis

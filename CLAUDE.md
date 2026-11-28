@@ -226,7 +226,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
   (teacher forcing) and `SHARPLIGHT_TRACE_LOGITS=<file>` (raw f32 logits of every step); `tools/parity/step_logits.py` compares them with
   `llamacpp_greedy.c`'s logits JSON.
-- ONNX CPU benchmarks (#74, benchmarks §151): `bench/results/s151/ab.sh` runs this build, another build's `OnnxBench.dll` and ORT CPU
+- ONNX CPU benchmarks (#74, benchmarks §152): `bench/results/onnx-cpu-1128/ab.sh` runs this build, another build's `OnnxBench.dll` and ORT CPU
   pinned to the same cores (a venv with the `onnxruntime` CPU wheel is enough for `ort_latency.py ... cpu`). The onnx wheel ships no
   backend node test data: write it with `onnx.backend.test.case.node.collect_testcases(None)` the way `backend-test-tools generate-data`
   writes model cases, into `~/models/onnx/backend-node-<version>` (found by Sharplight.Import.Onnx.Conformance). GEMMs on prepacked f32

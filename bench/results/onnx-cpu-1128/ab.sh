@@ -1,7 +1,7 @@
 #!/bin/bash
-# §151 A/B: 3 interleaved rounds of this build (sl), another build (sl@main) and onnxruntime CPU (ort-cpu), 8 threads pinned to cores 14-21.
+# §152 A/B: 3 interleaved rounds of this build (sl), another build (sl@main) and onnxruntime CPU (ort-cpu), 8 threads pinned to cores 14-21.
 # usage: ab.sh <out.jsonl>   env: NEW / BASE = OnnxBench.dll of the two builds, ORT_PYTHON = python with the onnxruntime CPU wheel
-OUT=${1:-s151.jsonl}
+OUT=${1:-ab.jsonl}
 export SHARPLIGHT_ONNX_MODELS=${SHARPLIGHT_ONNX_MODELS:-~/models/onnx}
 R=$SHARPLIGHT_ONNX_MODELS/ref; C=${CORES:-14-21}
 H=$(cd "$(dirname "$0")/../../onnx" && pwd)
