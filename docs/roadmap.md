@@ -491,7 +491,7 @@ Devices without f16 matrix units keep strict. Open: the q4 decoders and the SIMT
   Chunked prefill overlaps the stages; several decoders over one pipeline overlap their steps. Round 2 (§115): f16 / bf16 boundary
   values (`RemoteSegmentOptions.BoundaryPrecision`, half the bytes per hop); the per-step protocol cost measured at ~0.1 ms on an idle
   machine (round 1's 0.15-0.35 ms was a contended pod). Next: decode micro-batches inside one serving engine, concurrent executions on a
-  worker, an RDMA transport.
+  worker, verifying the RDMA transport (`RdmaSegmentTransport`, #58: verbs over a TCP bootstrap, tested on an in-process fabric) on hardware.
 - Later: tensor and expert parallel across nodes for RDMA networks (InfiniBand / RoCE) and large MoE models; over TCP the
   per-layer all-reduces cost several milliseconds per token.
 
@@ -516,5 +516,9 @@ llama.cpp's ARM CPU and Adreno OpenCL backends. Not started.
 ## Other
 
 - `optimize` command for `.slm` packages: done (`sharplight-convert optimize`, see [model-format.md](model-format.md)).
-- Device-profile open issues (offline compilation for devices not present).
+- Re-quantizing `.slm` weights without the source: done (`sharplight-convert quantize`, #44; ggml reference quantizers, no importance matrix).
+- Offline compilation for devices not present: portable code for any exported or shipped profile (Vulkan, CUDA, Metal), and
+  profiles of known NVIDIA GPU models built without the device (`IKnownDeviceCatalog`, `precompile --profile cuda:rtx-4090`, #34).
+  Open: driver-independent cubins compiled offline for a known model's real architecture, known Apple GPU families for Metal,
+  choosing a known device in Studio's precompile dialog (follow-up issues of #34).
 - Known flake: an occasional `vkCreateDevice` failure when tests create devices in parallel.

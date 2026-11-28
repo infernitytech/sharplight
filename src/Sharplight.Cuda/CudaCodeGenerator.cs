@@ -111,19 +111,28 @@ internal sealed class CudaCodeGenerator
     }
 
     /// <summary>The profile of a device with these code generation settings.</summary>
-    public DeviceProfile CreateProfile(DeviceInfo info, IReadOnlyDictionary<string, string> properties) => new()
+    public DeviceProfile CreateProfile(DeviceInfo info, IReadOnlyDictionary<string, string> properties)
+        => CreateProfile(info, ComputeCapability, MaxSharedMemory, EnabledFeatures, SubmissionBudgetMs, ConcurrentWorkgroups, properties);
+
+    /// <summary>
+    /// The profile of a device whose generator would be built with these settings (the arguments of the constructor), without building
+    /// one: the profile of a live device (<see cref="CudaDevice.CreateProfile"/>) and of a known GPU model
+    /// (<see cref="CudaProvider.CreateKnownProfile"/>) both come from here.
+    /// </summary>
+    public static DeviceProfile CreateProfile(DeviceInfo info, int computeCapability, long maxSharedMemory, IReadOnlySet<string> enabledFeatures,
+        double submissionBudgetMs, int concurrentWorkgroups, IReadOnlyDictionary<string, string> properties) => new()
     {
         Provider = info.Provider,
         Name = info.Name,
         Vendor = info.Vendor,
         Kind = info.Kind,
         TotalMemory = info.TotalMemory,
-        CodeTarget = CodeTarget,
+        CodeTarget = CodeTargetOf(computeCapability),
         SubgroupSize = WarpSize,
-        MaxSharedMemory = MaxSharedMemory,
-        Features = [.. EnabledFeatures.Order(StringComparer.Ordinal)],
-        SubmissionBudgetMs = SubmissionBudgetMs,
-        ConcurrentWorkgroups = ConcurrentWorkgroups,
+        MaxSharedMemory = maxSharedMemory,
+        Features = [.. enabledFeatures.Order(StringComparer.Ordinal)],
+        SubmissionBudgetMs = submissionBudgetMs,
+        ConcurrentWorkgroups = concurrentWorkgroups,
         Properties = properties,
     };
 

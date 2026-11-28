@@ -1,9 +1,10 @@
 # macOS and Apple Silicon
 
-Status of macOS round 1 (merged into `develop`) and round 2 (branch `macos/round-2`: the MoltenVK prefill regression, see
-[below](#moltenvk-prefill-regression-round-2)). Sharplight runs on Apple Silicon Macs with the
-CPU provider (NEON kernels), with the native Metal provider ([`Sharplight.Metal`](#native-metal-provider), branch
-`macos/metal-r1`) and with the Vulkan provider through a bundled MoltenVK.
+Status of the macOS track. Rounds 1 and 2 (MoltenVK, NEON CPU kernels, Studio `.app`) and Metal rounds 1-4 are all merged
+into `main`; the `macos/*` branches were deleted after the branch audit of 2026-11-26 (#36). Sharplight runs on Apple
+Silicon Macs with the CPU provider (NEON kernels), with the native Metal provider ([`Sharplight.Metal`](#native-metal-provider))
+and with the Vulkan provider through a bundled MoltenVK. The `macos/round-N` / `macos/metal-rN` branch names below are
+historical.
 
 Nothing here changes Linux or Windows: the MoltenVK loading, the portability-subset handling and the Arm64 kernels are
 only active on macOS or Arm64 hosts. The x64 kernels, their greedy outputs and the x64 test suites are unchanged.
@@ -20,8 +21,10 @@ only active on macOS or Arm64 hosts. The x64 kernels, their greedy outputs and t
 | `Sharplight Studio.app` (unsigned, ad-hoc signed zip artifact) | ✓ | — |
 | Studio Velopack package (`studio.yml`, `osx-arm64`) with MoltenVK | ✓ (`pack-studio.sh` requires `libMoltenVK.dylib`) | — |
 
-The workflow is [`.github/workflows/macos.yml`](../.github/workflows/macos.yml). It runs only for `macos/**`
-branches and on manual dispatch. Round 1's last full run: 43736304439 (all three jobs green). The MoltenVK LLM benchmark
+The workflow is [`.github/workflows/macos.yml`](../.github/workflows/macos.yml). Since the macOS branches are merged
+(#31) it runs on the GitHub mirror's `main` for pushes that touch `src/Sharplight.Metal`, `src/Sharplight.Vulkan.MoltenVK`,
+`src/Sharplight.Cpu` or the workflow itself, every Sunday (kernel library and lowering changes reach Metal and MoltenVK
+through that run), and on manual dispatch. Runs of one ref queue instead of cancelling each other (they take hours). Round 1's last full run: 43736304439 (all three jobs green). The MoltenVK LLM benchmark
 runs in its own job (`macos-bench`, in parallel with the suites): the defaults and a set of switches at 128 and 512 prompt
 tokens, then the prefill's kernel list.
 
@@ -214,8 +217,12 @@ Before this round an Arm64 host ran the `v128` tier, which is effectively scalar
 NEON tiers are 13.7x faster in prefill and 13x faster in decode, and `sdot` adds another 26 % in decode; on the M1 VM
 prefill is 18.6x faster and decode 3.5x (the VM's decode is memory bound and noisy).
 
-Not covered yet: the elementwise kernels of `ScalarMath` / `BinaryOp` / `ReduceOp` and the NCHW depthwise convolution still
-only have AVX tiers (the channels-last convs, depthwise and pooling have NEON kernels since §121 of docs/benchmarks.md) (they run their scalar or portable code on Arm64), and `Simd.Prefetch` is a no-op (.NET has no Arm
+Element-wise kernels: `BinaryOp`, the reductions' combine, Clip / Scale and the transcendental unary kernels
+(`UnaryVectorLoops`) have NEON forms; the correctly rounded unary kernels (abs, neg, square, sqrt, reciprocal, rsqrt:
+`ExactUnaryVectorLoops`, bit-identical to the scalar loop, `ExactUnaryVectorTests`), HardSwish / HardSigmoid and the min
+reduction got theirs in #31. Not covered yet: the NCHW depthwise convolution still only has AVX tiers (the channels-last
+convs, depthwise and pooling have NEON kernels since §121 of docs/benchmarks.md), the remaining scalar unary kinds
+(trigonometric, rounding, ELU family) run their scalar loops on every tier, and `Simd.Prefetch` is a no-op (.NET has no Arm
 prefetch intrinsic).
 
 ## Sharplight Studio.app

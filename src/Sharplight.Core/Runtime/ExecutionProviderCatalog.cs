@@ -71,4 +71,38 @@ public sealed class ExecutionProviderCatalog
         provider = _providers.FirstOrDefault(p => p.CanCompileFor(profile));
         return provider is not null;
     }
+
+    /// <summary>
+    /// The device models the registered providers can describe without having them (<see cref="IKnownDeviceCatalog"/>), in provider
+    /// order; no driver is probed.
+    /// </summary>
+    public IReadOnlyList<KnownDevice> KnownDevices()
+        => [.. _providers.OfType<IKnownDeviceCatalog>().SelectMany(c => c.KnownDevices)];
+
+    /// <summary>
+    /// The profile of a known device model (<see cref="IKnownDeviceCatalog.CreateKnownProfile"/>), for offline precompilation for a
+    /// device that is not present; no driver is probed.
+    /// </summary>
+    /// <param name="provider">The provider name (e.g. <c>cuda</c>).</param>
+    /// <param name="id">The device model (<see cref="KnownDevice.Id"/>).</param>
+    /// <param name="options">The target machine, or <see langword="null"/> for the provider's defaults.</param>
+    /// <param name="profile">The profile, or <see langword="null"/> when no registered provider of that name knows the model.</param>
+    /// <returns><see langword="true"/> when the profile was built.</returns>
+    /// <exception cref="ArgumentException">The provider knows the model but rejects <paramref name="options"/>.</exception>
+    public bool TryCreateKnownProfile(string provider, string id, KnownDeviceOptions? options, [NotNullWhen(true)] out DeviceProfile? profile)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentNullException.ThrowIfNull(id);
+        foreach (var catalog in _providers.Where(p => p.Name == provider).OfType<IKnownDeviceCatalog>())
+        {
+            if (catalog.KnownDevices.Any(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase)))
+            {
+                profile = catalog.CreateKnownProfile(id, options);
+                return true;
+            }
+        }
+
+        profile = null;
+        return false;
+    }
 }

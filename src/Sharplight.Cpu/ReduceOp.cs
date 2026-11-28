@@ -198,6 +198,19 @@ internal sealed unsafe class ReduceOp : CpuOp
                             m = Math.Min(m, s.GetElement(l));
                         }
                     }
+                else if (CpuIsa.UseNeon && n >= 4)
+                {
+                    var s = Vector128.Create(float.PositiveInfinity);
+                    for (; i + 4 <= n; i += 4)
+                    {
+                        s = Vector128.Min(s, Vector128.Load(p + i));
+                    }
+
+                    for (int l = 0; l < 4; l++)
+                    {
+                        m = Math.Min(m, s.GetElement(l));
+                    }
+                }
                 for (; i < n; i++)
                     {
                         if (p[i] < m)

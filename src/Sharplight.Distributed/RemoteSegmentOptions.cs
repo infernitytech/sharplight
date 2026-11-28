@@ -8,7 +8,10 @@ public sealed class RemoteSegmentOptions
     /// <summary>The segment workers in pipeline order, as <c>host:port</c>.</summary>
     public IList<string> Workers { get; set; } = [];
 
-    /// <summary>How the coordinator reaches the workers. Default: <see cref="TcpSegmentTransport"/> without TLS.</summary>
+    /// <summary>
+    /// How the coordinator reaches the workers. Default: the transport <c>SHARPLIGHT_SEGMENT_TRANSPORT</c> names (<see cref="SegmentTransports"/>),
+    /// else <see cref="TcpSegmentTransport"/> without TLS.
+    /// </summary>
     public ISegmentTransport? Transport { get; set; }
 
     /// <summary>Heartbeat period on an idle connection. Default 1 s.</summary>
@@ -39,8 +42,8 @@ public sealed class RemoteSegmentOptions
     /// </summary>
     public BoundaryPrecision BoundaryPrecision { get; set; } = ParseBoundaryPrecision(Environment.GetEnvironmentVariable("SHARPLIGHT_REMOTE_BOUNDARY"));
 
-    /// <summary>The transport to use: <see cref="Transport"/>, or TCP without TLS.</summary>
-    internal ISegmentTransport ResolvedTransport => Transport ?? new TcpSegmentTransport();
+    /// <summary>The transport to use: <see cref="Transport"/>, or the environment's (TCP without TLS by default).</summary>
+    internal ISegmentTransport ResolvedTransport => Transport ?? SegmentTransports.FromEnvironment();
 
     /// <summary>Reads a boundary precision name (<c>f32</c>, <c>f16</c>, <c>bf16</c>; null or empty: f32).</summary>
     /// <exception cref="ArgumentException">Another name.</exception>

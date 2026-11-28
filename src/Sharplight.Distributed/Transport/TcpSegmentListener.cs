@@ -9,6 +9,14 @@ internal sealed class TcpSegmentListener(TcpSegmentTransport transport, Socket s
 
     public async Task<ISegmentConnection> AcceptAsync(CancellationToken cancellationToken)
     {
+        var accepted = await AcceptSocketAsync(cancellationToken).ConfigureAwait(false);
+        return await transport.AcceptedAsync(accepted, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Waits for the next TCP connection (before any handshake).</summary>
+    /// <exception cref="OperationCanceledException">Cancelled, or the listener was disposed.</exception>
+    internal async Task<Socket> AcceptSocketAsync(CancellationToken cancellationToken)
+    {
         Socket accepted;
         try
         {
@@ -19,7 +27,7 @@ internal sealed class TcpSegmentListener(TcpSegmentTransport transport, Socket s
             throw new OperationCanceledException("The listener was closed.", e, cancellationToken);
         }
 
-        return await transport.AcceptedAsync(accepted, cancellationToken).ConfigureAwait(false);
+        return accepted;
     }
 
     public void Dispose() => socket.Dispose();

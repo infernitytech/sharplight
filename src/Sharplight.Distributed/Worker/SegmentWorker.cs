@@ -51,7 +51,7 @@ public sealed class SegmentWorker : IDisposable
 
         _model = model;
         _options = options;
-        _transport = options.Transport ?? new TcpSegmentTransport();
+        _transport = options.Transport ?? SegmentTransports.FromEnvironment();
         _weights = new Dictionary<string, WeightInfo>(model.Weights, StringComparer.Ordinal);
         foreach (var weight in model.Graphs.Values.SelectMany(DefinitionCodec.WithSubgraphs).SelectMany(g => g.Weights).Select(v => v.Weight!))
         {
@@ -173,7 +173,18 @@ public sealed class SegmentWorker : IDisposable
         {
             while (!_stopping.IsCancellationRequested)
             {
-                var connection = await listener.AcceptAsync(_stopping.Token).ConfigureAwait(false);
+                ISegmentConnection connection;
+                try
+                {
+                    connection = await listener.AcceptAsync(_stopping.Token).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is IOException or System.Security.Authentication.AuthenticationException && !_stopping.IsCancellationRequested)
+                {
+                    // One peer's failed handshake (TLS refused, no RDMA on its side, a timeout) must not stop the worker accepting others.
+                    Log($"segment worker: a connection handshake failed: {e.Message}");
+                    continue;
+                }
+
                 _ = Task.Run(() => Serve(connection));
             }
 
