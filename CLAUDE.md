@@ -242,7 +242,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SHARPLIGHT_ATTN_FE_Q8=0` for the old `fa` / per-(head, query) kernels; #198, benchmarks §146). Every 512-wide form sits at 255 registers
   on NVIDIA Vulkan (192 for the query fragments and output accumulators), so changes that add live state or branch around the
   coopmat accumulators spill: 32-key tiles (`SHARPLIGHT_ATTN_FE_WIDE_KEYS=32`, K / V sharing one 48 KiB buffer) were ~5 % slower, a
-  skipped rescale 1.4-5.6x slower. The remaining gap to CUDA is #208 (cooperative-matrix-2 attention).
+  skipped rescale 1.4-5.6x slower. Cooperative-matrix-2 attention (`fc2`, `SHARPLIGHT_ATTN_CM2=1`, #208, benchmarks §149) works (paged
+  caches too: one clipped tensor load per page; clip coordinates are matrix coordinates and move the slice origin) but is 3.3x (f16) /
+  4.0x (q8_0) slower than `fe` on driver 610.57: even without its softmax, the driver's workgroup-scope loads and products cost 2.5x `fe`.
+  Re-measure on new NVIDIA drivers before building on workgroup-scope matrices.
 - CUDA prefill attention (`attn_prefill_native.cu`): single-sequence passes of 16-64 query tiles split the last wave's tiles into key
   ranges (`FN_TAIL`, #59, benchmarks §141; `SHARPLIGHT_ATTN_TAIL=0` off). The plan depends on the SM count, T and n_past, so split rows
   round differently from the plain grid (deterministic per GPU and shape). `bench/s58_attn/bench_attn.cu` times the kernel alone

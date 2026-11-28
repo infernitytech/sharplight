@@ -1,0 +1,11 @@
+Graph optimization (sharplight-ir/1): decode 1678 -> 1668 nodes, decode_embeddings 1676 -> 1666 nodes, embed 1555 -> 1545 nodes, classify 1558 -> 1548 nodes [78 ms]
+Loaded Gemma-4-31B-It (decoder): 833 tensors, 18.31 GB, vocab 262144 [658 ms]
+Rows per forward pass: 2048 (automatic, 91422 MiB available).
+Compiling 287 / 287, 286 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 18.31 / 18.31 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'decode' in 3046 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 62 groups, 17.96 GiB weights+state
+1 segment(s): [0@0: 1669 nodes]
+Ready (decode)
+The provided text consists of a single sentence repeated multiple times. It states that there are notes regarding the history of Paris, spanning from Roman Lutetia to modern times. These notes cover key eras including the medieval period, the Renaissance, the
+prompt: 923 tok in 396 ms | generated: 48 tok, 54.68 tok/s

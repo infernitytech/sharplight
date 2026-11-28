@@ -2370,6 +2370,217 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 }
 #endif
 
+#ifdef KERNEL_FC2
+// ---------------------------------------------------------------------------------------------
+// Causal prefill flash attention on workgroup-scope cooperative matrices (DeviceFeatures.MatrixWorkgroup, VK_NV_cooperative_matrix2;
+// in the spirit of llama.cpp's flash_attn_cm2.comp). Takes what `fe` takes with FE_CAUSAL for padded head sizes above 256 (Gemma 4's
+// global layers), without LOOKAHEAD, WINDOW, HAS_MASK, sinks, PAGED or key splits: f16 or q8_0 caches, one sequence or MULTI_SEQ runs.
+// A workgroup of 256 invocations handles FC_BR queries of one head. The driver distributes the matrices over the workgroup: Q as
+// FC_NQ A operands of FC_BR x FC_DK, the output as FC_NO accumulators of FC_BR x FC_DC (f32), the scores of one tile of FC_BC keys.
+// K / V tiles come straight from the cache through tensor layouts (q8_0 rows through a decode function: d · q rounded once to f16, as
+// `fe`'s tile store); rows past the key count are clamped to zero. The row maxima and sums go through row reductions (results smeared
+// over the row), the causal mask through a per-element function. P is scaled by 2^12 before its f16 conversion (as in `fe`), the row
+// sums too, so the final division cancels it. The tile's P·V products accumulate into the rescaled output on the tensor cores.
+// Opt-in (SHARPLIGHT_ATTN_CM2=1): 3.3-4x slower than `fe` on NVIDIA's driver 610.57, at 255 registers with spills; docs/benchmarks.md
+// section 149.
+using namespace linalg;
+#ifndef FC_BR
+#define FC_BR 32
+#endif
+#ifndef FC_BC
+#define FC_BC 32
+#endif
+#ifndef FC_DK
+#define FC_DK 64                                   // key dimensions per Q·Kᵀ operand
+#endif
+#ifndef FC_DC
+#define FC_DC 64                                   // value dimensions per output accumulator
+#endif
+#if D % FC_DK != 0 || DV % FC_DC != 0
+#error "fc2 takes head sizes split into whole operands"
+#endif
+// Paged caches: a key tile spans FC_NP pages of FC_PB rows (PAGE_BS >= FC_BC: one), each filled by its own load clipped to its keys.
+#if PAGED
+#if PAGE_BS % FC_BC != 0 && FC_BC % PAGE_BS != 0
+#error "fc2 takes key tiles of whole pages or inside one page"
+#endif
+#define FC_PAGES p.pages
+#if PAGE_BS >= FC_BC
+#define FC_NP 1
+#else
+#define FC_NP (FC_BC / PAGE_BS)
+#endif
+#else
+#define FC_PAGES ((int*)nullptr)
+#define FC_NP 1
+#endif
+#define FC_PB (FC_BC / FC_NP)
+#define FC_NQ (D / FC_DK)
+#define FC_NO (DV / FC_DC)
+#define FC_P_SCALE 4096.0
+typealias FcQ32 = CoopMat<float, MemoryScope.Workgroup, FC_BR, FC_DK, CoopMatMatrixUse.MatrixAccumulator>;
+typealias FcQ = CoopMat<half, MemoryScope.Workgroup, FC_BR, FC_DK, CoopMatMatrixUse.MatrixA>;
+typealias FcK = CoopMat<half, MemoryScope.Workgroup, FC_DK, FC_BC, CoopMatMatrixUse.MatrixB>;
+typealias FcS = CoopMat<float, MemoryScope.Workgroup, FC_BR, FC_BC, CoopMatMatrixUse.MatrixAccumulator>;
+typealias FcP = CoopMat<half, MemoryScope.Workgroup, FC_BR, FC_BC, CoopMatMatrixUse.MatrixA>;
+typealias FcV = CoopMat<half, MemoryScope.Workgroup, FC_BC, FC_DC, CoopMatMatrixUse.MatrixB>;
+typealias FcO = CoopMat<float, MemoryScope.Workgroup, FC_BR, FC_DC, CoopMatMatrixUse.MatrixAccumulator>;
+
+#if KV_FMT == FMT_Q8_0
+struct FcQ8Block { uint16_t d; int8_t q[32]; };
+half fc_decode_q8(FcQ8Block* b, uint32_t blockCoord[2], uint32_t c[2])
+{
+    return half(h2f(b.d) * float(b.q[c[1]]));
+}
+#elif KV_FMT != FMT_F16
+#error "fc2 takes f16 or q8_0 caches"
+#endif
+
+float fc_max(float a, float b) { return max(a, b); }
+float fc_add(float a, float b) { return a + b; }
+float fc_first(float a, float b) { return a; }
+
+// The scaled scores of one tile with the causal mask: key j0 + c is visible to query t0 + r when j0 + c <= nPast + t0 + r.
+struct FcMask : IFunc<float, uint32_t, uint32_t, float>
+{
+    int lim;   // nPast + t0 - j0
+    float operator()(uint32_t r, uint32_t c, float v)
+    {
+        return int(c) <= lim + int(r) ? v * SCALE : -1e30;
+    }
+};
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void fc2(uint3 gid : SV_GroupID, uniform Params p)
+{
+    uint h = gid.x, t0 = gid.y * FC_BR;
+    uint hk = h / (HQ / HKV);
+#if MULTI_SEQ
+    int4 run = int4(p.runs[gid.z * 4], p.runs[gid.z * 4 + 1], p.runs[gid.z * 4 + 2], p.runs[gid.z * 4 + 3]);
+    if (t0 >= uint(run.z)) return;
+#if MIX_RUN > 0
+    if (uint(run.z) < MIX_RUN) return;
+#endif
+    uint nPast = uint(run.w), qT = uint(run.z), qRow0 = uint(run.y), slot = uint(run.x);
+#else
+    uint nPast = p.rt[RT_N_PAST];
+    t0 = ((p.T + FC_BR - 1) / FC_BR - 1 - gid.y) * FC_BR;   // the longest blocks first
+    uint qT = p.T, qRow0 = 0, slot = 0;
+#endif
+    uint L = nPast + min(qT, t0 + FC_BR);   // keys the block's last query sees
+
+    // Q rows qRow0 + t0 .. (clamped to zero past the run), columns h · QS1 + d of rows QS0 apart.
+    var lq = TensorLayout<2, CoopMatClampMode.Constant>().Dimension(qRow0 + qT, QS0).Stride(QS0, 1);
+    FcQ qa[FC_NQ];
+    [ForceUnroll]
+    for (uint k = 0; k < FC_NQ; k++)
+    {
+        FcQ32 q32 = FcQ32.Load(p.q, FcQ32(0.0), lq.Slice(qRow0 + t0, FC_BR, h * QS1 + k * FC_DK, FC_DK));
+        qa[k] = FcQ(q32);
+    }
+    // K / V tiles: cache rows (key j at seq_row(slot, j)), columns hk · KV_KS1 + d of rows KV_KS0 apart (q8_0: strides in blocks). A
+    // slice ends at its last visible key, so rows past it load as zeros. FC_NP > 1: every page's keys come from their own load, a slice
+    // of its FC_PB rows clipped to tile keys i · FC_PB .. (the clip moves the slice's origin there; elements outside it keep the matrix's
+    // values).
+#if KV_FMT == FMT_F16
+    half* kb = (half*)p.kc;
+    half* vb = (half*)p.vc;
+#define FC_LAYOUT(rEnd, S0) TensorLayout<2, CoopMatClampMode.Constant>().Dimension(rEnd, uint(S0)).Stride(uint(S0), 1)
+#define FC_DECODE
+#else
+    FcQ8Block* kb = (FcQ8Block*)p.kc;
+    FcQ8Block* vb = (FcQ8Block*)p.vc;
+#define FC_LAYOUT(rEnd, S0) TensorLayout<2, CoopMatClampMode.Constant>().Dimension(rEnd, uint(S0)).Stride(uint(S0 / 32), 1).BlockSize(1, 32)
+#define FC_DECODE , fc_decode_q8
+#endif
+    var kT = TensorView<2, false, 1, 0>();   // K rows are [keys, D]; the B operand of Q·Kᵀ is their transpose
+#if FC_NP > 1
+    var vI = TensorView<2, false, 0, 1>();
+#endif
+
+    FcO o[FC_NO];
+    [ForceUnroll] for (uint i = 0; i < FC_NO; i++) o[i] = FcO(0.0);
+    FcS m = FcS(-1e30), l = FcS(0.0);
+    for (uint j0 = 0; j0 < L; j0 += FC_BC)
+    {
+        uint r0[FC_NP], rEnd[FC_NP];
+        [ForceUnroll]
+        for (uint i = 0; i < FC_NP; i++)
+        {
+            uint j = j0 + i * FC_PB;
+            r0[i] = uint(seq_row(FC_PAGES, slot, j));
+            rEnd[i] = r0[i] + (L > j ? min(uint(FC_PB), L - j) : 0);
+        }
+        FcS s = FcS(0.0);
+        [ForceUnroll]
+        for (uint k = 0; k < FC_NQ; k++)
+        {
+#if FC_NP > 1
+            FcK kt = FcK(0.0);
+            [ForceUnroll]
+            for (uint i = 0; i < FC_NP; i++)
+            {
+                kt = FcK.Load(kb, kt, FC_LAYOUT(rEnd[i], KV_KS0).Slice(r0[i], FC_PB, hk * KV_KS1 + k * FC_DK, FC_DK),
+                              kT.Clip(0, FC_DK, i * FC_PB, FC_PB) FC_DECODE);
+            }
+#else
+            FcK kt = FcK.Load(kb, FcK(0.0), FC_LAYOUT(rEnd[0], KV_KS0).Slice(r0[0], FC_BC, hk * KV_KS1 + k * FC_DK, FC_DK), kT FC_DECODE);
+#endif
+            s = coopMatMulAdd<float, false>(qa[k], kt, s);
+        }
+        FcMask mask;
+        mask.lim = int(nPast + t0) - int(j0);
+        s = s.MapElement(mask);
+        FcS mx = s.ReduceRow<FC_BC>(fc_max);
+        FcS corr;
+        for (uint e = 0; e < FcS.GetLength(); e++)
+        {
+            float mNew = max(m[e], mx[e]);
+            corr[e] = exp(m[e] - mNew);
+            m[e] = mNew;
+            s[e] = s[e] > -1e29 ? exp(s[e] - mNew) * FC_P_SCALE : 0.0;
+        }
+        FcS ps = s.ReduceRow<FC_BC>(fc_add);
+        for (uint e = 0; e < FcS.GetLength(); e++)
+        {
+            l[e] = l[e] * corr[e] + ps[e];
+        }
+        FcP pa = FcP(s);
+        FcO c = corr.ReduceRow<FC_DC>(fc_first);
+        [ForceUnroll]
+        for (uint i = 0; i < FC_NO; i++)
+        {
+#if FC_NP > 1
+            FcV v = FcV(0.0);
+            [ForceUnroll]
+            for (uint pp = 0; pp < FC_NP; pp++)
+            {
+                v = FcV.Load(vb, v, FC_LAYOUT(rEnd[pp], KV_VS0).Slice(r0[pp], FC_PB, hk * KV_VS1 + i * FC_DC, FC_DC),
+                             vI.Clip(pp * FC_PB, FC_PB, 0, FC_DC) FC_DECODE);
+            }
+#else
+            FcV v = FcV.Load(vb, FcV(0.0), FC_LAYOUT(rEnd[0], KV_VS0).Slice(r0[0], FC_BC, hk * KV_VS1 + i * FC_DC, FC_DC) FC_DECODE);
+#endif
+            o[i] = coopMatMulAdd<float, false>(pa, v, o[i] * c);
+        }
+    }
+
+    // o / l into rows qRow0 + t0 .. of [T, HQ, DV] (rows past the run dropped).
+    for (uint e = 0; e < FcS.GetLength(); e++)
+    {
+        l[e] = l[e] > 0 ? 1.0 / l[e] : 0.0;
+    }
+    var lo = TensorLayout<2, CoopMatClampMode.Constant>().Dimension(qRow0 + qT, HQ * DV).Stride(HQ * DV, 1);
+    [ForceUnroll]
+    for (uint i = 0; i < FC_NO; i++)
+    {
+        FcO f = l.ReduceRow<FC_DC>(fc_first);
+        (o[i] * f).Store(p.o, lo.Slice(qRow0 + t0, FC_BR, h * DV + i * FC_DC, FC_DC));
+    }
+}
+#endif
+
 #ifdef KERNEL_FES
 // ---------------------------------------------------------------------------------------------
 // Flash attention for bidirectional encoders without matrix units (the f32 counterpart of `fe`, same forms: FULL_ATTN with
