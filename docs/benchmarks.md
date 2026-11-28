@@ -20248,7 +20248,7 @@ MODEL=~/models/hfsnap/gpt-oss-20b bench/s142_moe_gemm.sh prefill|profile|kernel
 SHARPLIGHT_VK_PIPELINE_STATS=1 ...   # registers and local memory (spill) of the gemm_cm2 tiles
 ```
 
-## 143. Qwen3-8B-FP8 prefill against vLLM re-measured on the RTX PRO 6000 after the tail split: pp512 / 2048 / 8192 / 32768 1.09 / 1.07 / 1.01 / 1.09x; the tail split is neutral on 188 SMs, one 8,192-row pass gains 2 % (default stays 2,048) (2026-11-28)
+## 143. Qwen3-8B-FP8 prefill against vLLM re-measured on the RTX PRO 6000 after the tail split: pp512 / 2048 / 8192 / 32768 1.09 / 1.07 / 1.01 / 1.05-1.09x; the tail split is neutral on 188 SMs, one 8,192-row pass gains 2 % (default stays 2,048) (2026-11-28)
 
 Issue #199 (follow-up of §141.5). The RTX PRO 6000 Blackwell Max-Q of §116 (188 SMs, 300 W cap, driver 610.57.04, sm_120), CUDA provider
 at `main` `05adf79f` (#59's tail split and #66 included); vLLM 0.33.0 (torch 2.14 cu130, FLASH_ATTN) in `~/.venvs/vllm` with
