@@ -1,0 +1,2 @@
+llama_batched_bench: error: failed to create the llama_context
+peak MiB: 15530

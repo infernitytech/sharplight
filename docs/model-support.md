@@ -415,7 +415,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 |---|---|---|---|---|---|---|
 | `lfm2` | LFM2/LFM2.5 350M-2.6B | gated short-conv (k=3) + GQA attn, QK-norm | **supported** | - | lfm2, lfm2_vl | gguf/LFM2.5-1.2B-Instruct, hf/LFM2.5-1.2B-Instruct, hf/tiny-random-lfm2 |
 | `lfm2moe` | LFM2-8B-A1B, LFM2.5-8B-A1B | lfm2 + MoE sigmoid bias | **supported** | - | lfm2_moe | gguf/LFM2.5-8B-A1B, hf/tiny-random-lfm2-moe |
-| `lfm3` | LFM3-1.7B, LFM3-VL/Omni (text part) | gated conv + sliding/full attention (own rope bases, partial rope via `rope_freqs`), QK-norm, per-head sigmoid gate, sandwich norms | **supported** (GGUF: tiny random and real LFM3-1.7B Q8_0 vs llama.cpp 8ca5a80 greedy ids on CPU and Vulkan; b11177 predates lfm3. The non-causal "d1" decision variant (bidirectional full-attention layers, no cache) is not supported; no transformers class. HF `lfm3` (round 11): tiny checkpoint vs the remote code and llama.cpp 8ca5a80, LFM3-1.7B bf16 vs transformers) | - | lfm3 | gguf/LFM3-1.7B, gguf/tiny-random-lfm3-f32, hf/tiny-random-lfm3 |
+| `lfm3` | LFM3-1.7B, LFM3-VL/Omni (text part) | gated conv + sliding/full attention (own rope bases, partial rope via `rope_freqs`), QK-norm, per-head sigmoid gate, sandwich norms | **supported** (GGUF: tiny random and real LFM3-1.7B Q8_0 vs llama.cpp 8ca5a80 greedy ids on CPU and Vulkan; b11177 predates lfm3. The non-causal "d1" decision variant (bidirectional full-attention layers, no cache) is not supported; no transformers class. HF `lfm3` (round 11): tiny checkpoint vs the remote code and llama.cpp 8ca5a80, LFM3-1.7B bf16 vs transformers) | - | lfm3, lfm3_vl | gguf/LFM3-1.7B, gguf/tiny-random-lfm3-f32, hf/tiny-random-lfm3, hf/tiny-random-lfm3-vl, hf/LFM3-VL-2B |
 | `inkling` | Inkling, Inkling-Small (Thinking Machines; text decoder) | rope-less GQA attention, sliding-window layers with their own kv head count, q/k norms with scale 1/head_dim, residual short convolutions of k / v / attention output / MLP output, query-conditioned relative position bias, log-floor query temperature, sigmoid MoE whose shared experts are scored by the router, embedding norm, padded vocabulary | **supported** (text decoder on the hybrid stack: `HybridAttention` relative bias (CachedAttention `relative_bias`, CPU and Vulkan), residual short convolutions and per-layer head counts, `MoeBlock` shared-expert sinks; HF `inkling_mm_model` in the published `model.llm.*` layout and GGUF from unsloth's fork; tiny model vs transformers and the fork's llama.cpp (same 24 ids), CPU and Vulkan, batched decoding matches single-sequence decoding; every Inkling-Small GGUF and the Inkling checkpoint pass the check and import from their headers, none runs here (the smallest file is 75 GB). The vision / audio towers and the MTP layers are not imported. Inkling 2 Mini (`inkling2_loop`) runs on the `block_residual_decoder` adapter since bring-up round 3 (section 25); `inkling2` (Small) is not mapped, see section 10) | - | inkling_mm_model | hf/tiny-random-inkling, gguf/tiny-random-inkling-f32.gguf |
 
 ### Linear attn
@@ -700,8 +700,23 @@ llama-mtmd-cli (HEAD ed2153e70, F16 and Q8_0) agrees for the first ~30 tokens an
 the reference prefers "." by more than 0.6 logits. References: transformers 5.24.1's own `lfm3` / `lfm3_vl` classes drift from the release code by
 ~0.1 logits once a prompt exceeds the 256-row sliding window (llama.cpp and Sharplight agree with the release code to 1e-3 on a 374-token text
 prompt), and `generate` applies generation_config.json's repetition_penalty 1.1, so `lfm3vl_reference.py` runs the release code with
-`trust_remote_code` and greedy by full forward passes (its cached decode does not run under 5.24). The `lfm3_vl` safetensors import is #155; video
+`trust_remote_code` and greedy by full forward passes (its cached decode does not run under 5.24). Video
 (`MTMD_VIDEO_TEMPLATE_LFM3*`) is out of scope.
+
+**lfm3_vl safetensors (#155, 2026-11-28).** The Hugging Face importer reads `Lfm3VlForConditionalGeneration` checkpoints (`model_type` `lfm3_vl`,
+`Lfm3VlHfMapping`) into the same canonical `hybrid` model with tower as the `lfm3vl` mmproj: the text model through `Lfm2HfMapping` as `lfm3`
+(`model.language_model.*`); the tower `model.vision_tower.*`: `patchifier.weight` (or transformers' `patch_embed.weight`) [hidden, 3·2·16·16] is
+already the canonical (channel, frame, row, column) kernel, `embedding_norm` → `vision.patch_norm`, per layer `operator_norm` / `ffn_norm` →
+`input_norm` / `post_attention_norm`, `feed_forward.w1/w3/w2` → `mlp.gate/up/down`, `self_attn.{q,k,v,out}_proj` and `{q,k}_layernorm` →
+`attention.*`, `conv.in_proj` / `conv.out_proj` as they are and `conv.spatial_conv` [hidden, 1, 3, 3] → `conv.spatial` [9, hidden] (f32); the
+projector `model.multi_modal_projector.{layer_norm, linear_1, linear_2}` → `vision.merger.{norm, up, down}` (LayerNorm, eps
+`projector_layer_norm_eps`, exact GELU). Keys: `conv_layers` from `vision_config.layer_types` ("conv"), `head_count_kv` from
+`num_key_value_heads`, q/k norms, rope base from `rope_parameters.rope_theta`, merge `downsample_factor`; preprocessing from
+`preprocessor_config.json`, else `processor_config.json`'s `image_processor` (the release has only that): `size.shortest_edge` /
+`longest_edge` → min / max pixels (defaults 65536 / 16777216), `resample` (3 = bicubic), mean / std. Other layer types, kernel sizes or
+activations are rejected. Verified: `Tiny_qwen_vl_image_prompt_matches_transformers` with hf/tiny-random-lfm3-vl (embeddings 8e-7 relative RMS,
+logits, greedy; CPU and Vulkan) and `Lfm3VlCheckpointTests` (LFM3-VL-2B bf16 safetensors vs `reference_moon.json`: embeddings 1.2e-5 relative
+RMS on the CPU, 2e-3 on Vulkan, the 64 greedy tokens of the image prompt identical on both).
 
 **pixtral (#87, 2026-11-27).** Mistral 3 / Ministral 3 / Pixtral (`clip.projector_type` `pixtral`, the `mistral3` or `llama` text model, canonical
 `decoder`): patch convolution without bias, the RMS pre-norm `v.pre_ln` (`vision.patch_norm`), RMS-norm blocks with the gated SiLU MLP, no position

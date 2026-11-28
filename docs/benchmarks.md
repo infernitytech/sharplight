@@ -19836,7 +19836,8 @@ against llama-bench means (-fa 1). Ratio = Sharplight / llama.cpp on the same pr
   are at 0.91-1.0x, §133). llama.cpp runs its MMQ int8 MMA kernels here; ours dequantize to f16. That is #182.
 * Gemma 4 31B at a 32K depth does not fit on 24 GB in Sharplight ("needs 22.92 GiB", the placement planner refuses) while llama.cpp
   runs it (38.1 tok/s CUDA, 35.4 Vulkan); likewise 16 sequences at depth 256 (23.93 GiB) and the 27B at 48 / 64 sequences
-  (`batched-oom/`). Follow-up: #210.
+  (`batched-oom/`). Follow-up: #210 — fixed in §154 (both Gemma cases run; llama.cpp fails at 16 sequences too, and neither engine fits
+  the 27B at 48 / 64 with f32 recurrent state).
 
 ### 137.2 Batched decode (bench/same_stat_batched.sh, depth 256..319, mean step ms of A and B passes)
 
@@ -21302,3 +21303,67 @@ End to end that is 0.1-0.5 ms (≤ 1-2 %), inside this shared host's run-to-run 
 ResNet-50); a fused form needs per-task partial sums in the conv kernels' epilogues and a reduction across tasks, which costs more
 complexity than the remaining time is worth. The larger non-conv share in yolov10n is `Concat` + `Copy` (2.3 ms, 12 % of its profile),
 filed as a follow-up.
+
+## 154. Batch decoders fit a 24 GB card instead of being refused: Gemma 4 31B Q4_K_M at a 32K depth (38.4 / 39.6 tok/s against llama.cpp's 37.4 / 36.7, CUDA / Vulkan) and at 16 sequences (llama.cpp b11177 runs out of memory there) on the RTX 4090 (2026-11-28)
+
+Issue #210 (follow-up of §137.1), fedora-ws, one RTX 4090 (24 GB, 24564 MiB), llama.cpp b11177 (CUDA 12.8 and Vulkan builds), §137's
+files. Raw output and the script: `bench/results/s154/` (`run.sh`; peak = highest `nvidia-smi` used memory of the card during the run).
+
+### 154.1 Where the memory went
+
+§137's BatchBench call at depth 32768 (`--slots 2 --ctx 33280 --kv-tokens 33792 --batch 2048`) was refused with "needs 22.92 GiB". That is
+weights + state only (the planner leaves activations, library workspaces and the driver to the 1 GiB reserve):
+
+| part | GiB | |
+|---|---|---|
+| weights | 17.05 | the GGUF's tensors; the output head is the tied embedding, counted once |
+| global layers' KV (10 layers, 4 KV heads × 512, K and V f16) | 2.58 | 33792 pool rows × 80 KiB |
+| window layers' KV (50 layers, 16 KV heads × 256) | 3.30 | window-sized pool of 270 blocks = 4320 rows × 800 KiB |
+| sum | 22.92 | available 23.1 GiB less the 1 GiB reserve: 22.1 |
+
+The window-sized caches did their job (a row per position would be 25.8 GiB), but their pool holds every slot's window and margin
+(1024 + 64 keys + 3 blocks = 71 blocks per slot) **plus the new rows of one step**: at 2048 rows per step that term alone is 128 blocks,
+1.56 GiB. llama.cpp's sliding-window cache is `n_swa + n_ubatch` = 1024 + 512 rows per sequence. With the reserve at 0
+(`SHARPLIGHT_DEVICE_RESERVE_MIB=0`) the plan passed and the allocation failed at layer 57 (Sharplight 23110 MiB allocated of which
+activations 878 MiB, ~900 MiB CUDA context and modules outside it), so the reserve is not the problem; the step size is.
+
+The 16-sequence run (`--slots 16 --ctx 512`, "needs 23.93 GiB") has no window-sized caches (a 16-slot window pool would be larger than the
+8192-token pool itself), so every layer keeps a row per position: 8192 × 880 KiB = 6.88 GiB. llama-batched-bench sizes its cache for
+16 × 320 tokens; at 16 × 512 Sharplight's default pool reserves 60 % more.
+
+Qwen3.8 27B at 48 / 64 sequences is recurrent state: 48 gated-delta layers × 48 heads × 128 × 128 f32 = 144 MiB per sequence, 6.9 GiB at
+48 sequences next to 15.65 GiB of weights. llama.cpp's f32 `rs` cache is the same size and fails as well (below).
+
+### 154.2 The change
+
+`LlmModel.CreateBatchDecoder` (no fallback device) now fits the decoder to the devices before compiling it (`FitDecoder`; the bound is
+the planner's own: weights + state + the rows-dependent part of the activation estimate within the available memory less the reserve):
+a default-sized paged pool (no `kvCacheTokens`) shrinks to the largest that fits (at least one context plus a block per slot, as the
+model host already did for hosted models, §105.5), then the rows per step halve below `BatchTokens` (at least 128). The decoder's
+`MaxBatchTokens` reports the choice, which the engine already budgets by; `BatchBench` now chunks its prefill by it and prints the load
+log with `--log`. An explicit pool keeps its size; when nothing fits, the decoder asked for is compiled and refused as before.
+
+### 154.3 Results
+
+| case | engine | provider | what the decoder gave way on | decode | peak MiB |
+|---|---|---|---|---|---|
+| Gemma 4 31B, depth 32768, 1 sequence | Sharplight | CUDA | 512 rows per step instead of 2048 | 26.06 ms = **38.4 tok/s** | 23566 |
+| | llama.cpp (`llama-bench -d 32768 -n 64`) | CUDA | | 37.42 tok/s | 22286 |
+| | Sharplight | Vulkan | 512 rows per step | 25.23 ms = **39.6 tok/s** | 23306 |
+| | llama.cpp | Vulkan | | 36.66 tok/s | 21992 |
+| Gemma 4 31B, 16 sequences at depth 256..319 | Sharplight | CUDA | pool 8192 → 5840 tokens | 30.72 ms per step (1 sequence: 22.51) | 23828 |
+| | llama.cpp (`llama-batched-bench -c 5120 -npl 16`) | CUDA | | out of memory (6400 MiB KV buffer) | |
+| | Sharplight | Vulkan | pool 8192 → 6256 tokens | 31.69 ms per step (1 sequence: 21.86) | 24000 |
+| | llama.cpp | Vulkan | | out of memory | |
+| Qwen3.8 27B, 48 sequences | Sharplight | CUDA / Vulkan | nothing fits | refused (24.64 GiB) | |
+| | llama.cpp (`-c 15360 -npl 48`) | CUDA / Vulkan | | out of memory (`rs` cache) | |
+
+* At a 32K depth Sharplight now decodes 3 % (CUDA) / 8 % (Vulkan) faster than llama.cpp; it holds 1.3 GiB more. Most of that is the
+  second slot of BatchBench's two-slot decoder (a one-slot decoder is a session; the second slot's window ring is 71 blocks × 16 rows ×
+  800 KiB = 0.9 GiB) and the window pool's margin blocks.
+* llama.cpp b11177 does not run 16 Gemma 4 31B sequences on 24 GB either: §137.1's "llama-batched-bench runs it" came from runs
+  where it failed after the one-sequence pass. Its Vulkan backend spreads layers over every visible GPU unless pinned
+  (`GGML_VK_VISIBLE_DEVICES`); unpinned on this two-GPU host it "ran" all three cases (`run.sh` now pins it).
+* Qwen3.8 27B at 48 sequences would need 16-bit recurrent states (`--reduced-precision`, bf16: 3.45 GiB; not measured here); neither engine fits f32.
+* Correctness: `DecoderFitTests` (Families; CPU, tiny Cohere2 MoE with 8-key windows): an explicit pool keeps its size and the decoder
+  takes 128 rows per step, a default pool halves, both decode the tokens of the unconstrained decoder; nothing fitting still throws.

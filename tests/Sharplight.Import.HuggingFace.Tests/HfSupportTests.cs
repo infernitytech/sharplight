@@ -24,6 +24,7 @@ public sealed class HfSupportTests : IDisposable
     [InlineData("qwen4_exp_text", SupportLevel.Supported)]
     [InlineData("hrm_text", SupportLevel.Supported)]
     [InlineData("lfm3", SupportLevel.Supported)]
+    [InlineData("lfm3_vl", SupportLevel.Supported)]
     [InlineData("spark2_5", SupportLevel.Supported)]
     [InlineData("clover_moe", SupportLevel.Supported)]
     [InlineData("nemotron_h_omni", SupportLevel.Supported)]
