@@ -210,6 +210,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup (SPIR-V keeps several sharing
   the activation loads; #4, benchmarks §137: on the RTX 4090 the shared layout is 1.5-1.6x slower on CUDA). Re-measure both providers after
   touching `IntDotLayout`.
+- CUDA prompt GEMMs on Ada (`native_gemm_int8`, set for compute capability 8.9; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`; #182,
+  benchmarks §147): Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on int8 `mma.sync` with q8_1 activations, so CUDA prompt logits on
+  Ada carry 8-bit activation noise (Qwen3-8B Q4_K_M: 0.05-0.09 RMS from the CPU's f32 GEMM, f16 path 0.01-0.02); tests that pin prompt
+  logits tightly on CUDA must disable `native_gemm_int8`. A/B: `SHARPLIGHT_NATIVE_MMQ=0`; `=1` enables it on other GPUs from 8.0 (not
+  measured on sm_120 yet); `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_DEBUG_NOEPI=1,...` strips kernel parts for timing.
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in

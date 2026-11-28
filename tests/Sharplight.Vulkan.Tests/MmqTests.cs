@@ -5,7 +5,8 @@ using Sharplight.Tensors;
 namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
-/// The int8 tensor-core GEMM (<c>mmq.slang</c>, prefill batches of 65+ rows, needs <c>matrix_int8</c>) against the CPU oracle,
+/// The int8 tensor-core GEMMs (<c>mmq.slang</c> from 33 rows, needs <c>matrix_int8</c>; on CUDA with <c>native_gemm_int8</c> the
+/// hand-written <c>gemm_mmq_native.cu</c> from 65 rows) against the CPU oracle,
 /// and the f16 tensor-core GEMM that replaces it when the feature is disabled. Every supported weight format is switched to
 /// the int8 GEMM for these tests (by default only some formats use it).
 /// </summary>
@@ -114,6 +115,19 @@ public sealed class MmqTests
         const int K = 256;
         const int T = 1000;
         Run(fmt, T, 3000, K, Rnd.ExactInt8((long)T * K, 7), atol: 2e-3, rtol: 1e-3, disabled: s_noHalfOperands);
+    }
+
+    /// <summary>
+    /// A grid of one weight tile with a long K: the hand-written int8 MMA GEMM (CUDA, <c>native_gemm_int8</c>) splits K four ways and
+    /// reduces in the last block of the tile; other GEMMs take their own splits.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public void SplitK(string fmt)
+    {
+        const int K = 2048;
+        const int T = 100;
+        Run(fmt, T, 96, K, Rnd.ExactInt8((long)T * K, 11), atol: 4e-3, rtol: 1e-3, disabled: s_noHalfOperands);
     }
 
     /// <summary>With <c>matrix_int8</c> disabled the same batches run on the f16 tensor-core GEMM.</summary>

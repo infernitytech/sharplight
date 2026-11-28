@@ -75,7 +75,8 @@ graph segment ──GraphLowerer──▶ KernelProgram (launches, buffers, args
 - **Device features** use the neutral names: `fp16`, `subgroup_ops`, `int_dot` (`dp4a`) and `subgroup_size_control` (the warp size
   is fixed at 32) on every listed GPU; from compute capability 8.0 the tensor-core features `matrix_f16`, `matrix_bf16`, `matrix_int8`,
   `matrix_mma_layout`, the `bf16` type, `native_gemm_f16` and `native_gemm_kquant`; from 8.9 (Ada, Hopper, Blackwell) `matrix_fp8`, `fp8` and
-  `native_gemm_fp8` ([kernels written in CUDA C++](#kernels-written-in-cuda-c)); from 9.0 `tensor_copies`; on 12.x with a CUDA 12.9
+  `native_gemm_fp8` ([kernels written in CUDA C++](#kernels-written-in-cuda-c)); on 8.9 (Ada) `native_gemm_int8` (the int8 MMA prompt
+  GEMM); from 9.0 `tensor_copies`; on 12.x with a CUDA 12.9
   driver or later `block_scaled_fp8` (the block-scaled E4M3 MMA, used only in the opt-in block-scaled FP8 mode), `block_scaled_fp4` (the
   block-scaled E2M1 MMA: the FP4 GEMM of NVFP4 weights) and `register_reallocation`
   (`setmaxnreg`: the FP8 GEMM's copy warpgroup); `library_gemm` when cuBLASLt is installed
@@ -281,6 +282,20 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   blocks walk their tiles, and the first K block's weights are loaded before `griddepcontrol.wait`. Qwen3-8B-FP8 down [12288 → 4096] at
   16 rows 69.8 → 67.4 µs, 16-sequence step -1.0 % ([benchmarks.md §84](benchmarks.md)); the dual pair is slower on it (141.8 against
   131.5 µs) and stays on `gemm_fp8_native.cu`. `SHARPLIGHT_FP8_DECODE_KERNEL=0` / `=1`: off / also for dual pairs.
+
+- **`gemm_mmq_native.cu`** (`native_gemm_int8`, set on compute capability 8.9, where GeForce cards run f16 MMAs with f32 accumulation
+  at half rate and int8 at four times that): prompt-sized products (from 65 rows, `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS`) of Q4_K, Q5_K, Q6_K
+  and Q8_0 weights on `mma.sync.m16n8k32` s8 (Q6_K: two m16n8k16 per 32 values, one per 16-value scale), llama.cpp's MMQ scheme: the
+  activations quantized to q8_1 per 32 values (`quantize_q8_1`), the weights unpacked to int8 rows in shared memory, each 32-value
+  block's int32 sums scaled into f32 accumulators with the weight's sub-block scale / minimum and the activation block's scale. The
+  MMAs start from the bits of 1.5 · 2^23, so the sum reads as a float without a conversion, and `fma(F, d_w, -1.5 · 2^23 · d_w)` is
+  the exactly rounded `d_w · C` (three FFMAs per accumulator and block). 128 weight rows x 64 / 128 tokens per block of 8 warps, 128-value
+  K steps (activations by `cp.async`, weights through registers during the previous step's MMAs) in two stages; a dual gate / up form
+  (`MQN_DUAL`, interleaved rows, the activation product in the store; `SHARPLIGHT_NATIVE_MMQ_DUAL=0`) and a K split for grids under
+  half the SMs, reduced in the last block per tile. With the feature the K-quant formats take the int8 GEMMs by default (rows 33-64
+  stay on the K-quant decode GEMM); `SHARPLIGHT_NATIVE_MMQ=0` keeps gemm_cm2 (or the generated `mmq.slang` for its formats), `=1`
+  enables it on other devices from 8.0 for measurements. Qwen3-8B Q4_K_M pp512 7016 → 13160 tok/s on the RTX 4090 (1.08x of
+  llama.cpp CUDA; [benchmarks.md §147](benchmarks.md)). Prompt passes then carry 8-bit activations, as llama.cpp's do.
 
 - **`gemm_kq_native.cu`** (`native_gemm_kquant`, compute capability 8.0+): K-quant (Q4_K, Q5_K, Q6_K, the GGUF block layout) projections
   at decode batches of 9-64 rows (single matmuls from the first batch past the matvec, `SHARPLIGHT_NATIVE_KQ_MIN_ROWS`), the q / k / v
