@@ -2,7 +2,7 @@
 
 Status: survey written 2026-11-13 against llama.cpp `master` (src/llama-arch.cpp `LLM_ARCH_NAMES`, src/models/*.cpp graph builders, tools/mtmd/models) and the Sharplight tree as found in the working copy. Reference runtime for parity outputs: llama.cpp build b11177 (`llama-completion`).
 
-Contents: 1 summary, 2 what Sharplight supports today, 3 building blocks ranked by unlock value, 4 architecture matrix, 5 bring-up waves, 6 Qwen3.8-Next (qwen4exp) deep dive, 7 multimodal projectors, 8 test assets and llama.cpp reference outputs, 9 how the references were produced, 10 the real-checkpoint sweep (round 10), 11 bring-up round 11 (the sweep's open rows), 12 text to speech, 13 speech to text.
+Contents: 1 summary, 2 what Sharplight supports today, 3 building blocks ranked by unlock value, 4 architecture matrix, 5 bring-up waves, 6 Qwen3.8-Next (qwen4exp) deep dive, 7 multimodal projectors, 8 test assets and llama.cpp reference outputs, 9 how the references were produced, 10 the real-checkpoint sweep (round 10), 11 bring-up round 11 (the sweep's open rows), 12 text to speech, 13 speech to text; later sections: the vision, audio, image and video task layers (14-18, 22), the popularity sweeps (17, 19-21, 23, 33), bring-up rounds 2-3 (24, 25), llama.cpp additions (26) and time series (27-32).
 
 ## 1. Summary
 
@@ -4443,3 +4443,52 @@ Vulkan and with `SHARPLIGHT_TEST_PROVIDER=cuda`). Batched paths, and the 8-serie
 (base and large "before" columns were measured with the 256-lane cap and the 256 MiB budget, i.e. the budget alone limited them.) Series batching pays on the
 GPU, more so once a whole 8-series batch of default forecasts (160 paths) fits one pass per step: at 64 lanes it took three. The wider cap costs a single
 20-path forecast nothing (64-69 ms Vulkan at 64, 160 and 256 lanes). The 160 / 256-lane runs of chronos-t5-small: 219 / 194 ms (Vulkan), 214 / 182 ms (CUDA).
+
+## 33. Popularity sweep 2026-11-28 (issue #24)
+
+The Hub's most downloaded and trending models of the three days since section 23, per kind, minus what sections 10 to 25 already cover.
+Ranking as in section 23 (`GET /api/models?pipeline_tag=<tag>&sort=trendingScore|downloads|createdAt&limit=60`, queried 2026-11-28, created
+since 2026-10-25) for the text, vision-language, speech, vision, image-generation and embedding tags; fine-tunes and re-uploads skipped unless
+they are the most downloaded file of the model. Check: `bench/ModelSweep` (header check + real import + tokenizer, as in section 10); output
+compared where the fix touched it. Machine: an RTX PRO 4500 Blackwell (32 GB) whose container has no working Vulkan driver, so the GPU runs
+are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026-11-28) built for CUDA here (`-DGGML_CUDA=ON
+-DCMAKE_CUDA_ARCHITECTURES=120`), since no b11177 / 8ca5a80 runtime is on the machine and only HEAD has `inkling2`.
+
+### 33.1 Results
+
+| # | Model | Kind | dl30 / likes | Format | Status |
+|---|---|---|---|---|---|
+| 1 | ggml-org/Inkling-2-Mini-GGUF (873k), ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF (98k) | text | 873k / 121 | GGUF `inkling2_loop`, BF16 / Q8_0 / IQ4_NL / NVFP4; GSQ-RCO IQ2–IQ3 mixes | **fixed + verified** (IQ4_NL): every file passed the header check and then failed loading with "Pre-tokenizer 'inkling2' is not supported". Upstream llama.cpp's converter writes `tokenizer.ggml.pre = inkling2` (o200k split, `ignore_merges`, no BOS, as tokenizer.json). Now: 32 greedy tokens identical to llama.cpp 115deee on CUDA for both raw prompts of `tools/parity/spec.json`, the spec's 7 tokenizer texts identical to `llama-tokenize`, the sweep text identical to transformers. The GSQ-RCO files import; their `dspark-*` drafters are rejected (#193) |
+| 2 | ai-sage/GigaChat4-37B-A4B (+ `-GGUF` 33k, 708B-A41B) | text | 815 / 108 | HF / GGUF `gigachat4` | rejected (model_type / architecture). Hybrid Gated DeltaNet + MLA with an indexer + 192-expert MoE, GatedNorm sandwich norms; not in upstream llama.cpp. #191 |
+| 3 | Aleph-Alpha/Kolibri-1.1-GGUF | text | 50k / 37 | GGUF `kolibri1` | **check fixed**: the header check accepted every file and the import then failed on a missing k weight; Kolibri 1.1's `attention.kv_source_map` and `attention.indexer.types` are now rejected from the header with that reason. Support: #192 |
+| 4 | taronaeo/Gemma-4-E4B-IT-BE-GGUF | text | 111k / 0 | big-endian GGUF (s390x) | **check fixed**: the probe found no header (ModelSweep overflowed its range loop, Studio read 64 MiB and showed "header could not be read"); big-endian files are now rejected with that reason after the first read (`GgufHeaderProbe.IsBigEndian`, `GgufFile.Open`) |
+| 5 | KRAFTON/Raon-1-mini (+ `-gguf` 32k) | text | 2.0k / 208 | HF MXFP8, GGUF `raon1` | imports (supported since section 23 by the Raon-1 work); the GGUF's `dflash-raon-1-mini` is reported as a draft file |
+| 6 | tencent/WeMM-Ecom-35B-A3B, migtissera/Tess-4.5-26B-A3B, Akahsizrr/voltron-1.1-mini | text | 2.2k, 108, 483 | `qwen3_5_moe`, `inkling2_loop` NVFP4, `lfm3` | import; tokenizers identical to transformers. Not run |
+| 7 | LiquidAI/LFM3-Audio-2B-GGUF | any-to-any | 360k / 50 | GGUF `lfm3` | imports as text (the audio parts are not implemented, as LFM3-Omni in 23.2) |
+| 8 | incoai/Inkling-2-Mini-DFlash2 | drafter | 9k / 39 | HF `DFlash2DraftModel` (`qwen3`) | rejected with a misleading tokenizer error; the HF drafter form is not mapped (the GGUF form is). #193 |
+| 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
+| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: #171) |
+| 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | rejected (conformer with CTC / RNN-T heads, custom code). #195 |
+| 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/` | do not load: the codec folder is missing (the omnivoice package takes the base model's). #194 |
+| 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |
+| 14 | hindsight-ai/hs-embed-1 | embeddings | 39k / 10 | ModernBERT (mmBERT-small) F32, mean pooling | **verified**, no code change: 8 texts tokenized identically, cosine to sentence-transformers above 0.9999995 on CPU and CUDA (`ReferenceTests.Embeddings`, new fixture); catalog entry `hs-embed-1` (companion of hs-rerank-1) |
+| 15 | knowledgator/EdgeCoder-Multilingual-61M, -31M | embeddings | 3.5k / 31 | `deberta-v2` | rejected. DeBERTa-v2/v3 HF import: #196 |
+| 16 | laion/clap2-large-audioxl-s1B, tencent/OmniEVIE-4B, Nemotron-3.5-Rerank-1B | embeddings | 3.7k, 861, 1.7k | `clap2`, `qwen3_5` + heads, `mistral3` | rejected (`clap2` model_type; the other two as in 23.7) |
+| 17 | apple/DepthPro2 (+ -H / -L / -B / -S), llamaindex/OCRia-nano-1, Remtir/AksonOCR-Lite | vision | 0–28k / 1.4k | no safetensors / GGUF in the repositories (Core ML, LiteRT or own formats) | not checked |
+| 18 | briaai/RMBG-3.0 | vision (matting) | 623 / 692 | gated | not checked (this token has no access; RMBG-2.0 is verified, section 14) |
+| 19 | JustANormalTinkerer/hayai-ocr-v2.7-supernova | vision (OCR) | 5.7k / 13 | `hayai` | rejected: model_type not supported |
+| 20 | inclusionAI/Ming-Image-0.2-Design, kandinskylab/Kandinsky-ImageSR-2.0, MiniMax-H3-Image | image generation | 714, 974, 1.1M | `bailingmm_moe_v2_lite`, `KandinskyImageSRPipeline`, `MiniMaxH3ImagePipeline` | rejected (pipelines not supported; MiniMax-H3 as section 23.5) |
+
+### 33.2 Fixes
+
+- **`inkling2` pre-tokenizer** (`PreTokenizerPreset`): the o200k pattern with `ignore_merges` and no default BOS, as upstream llama.cpp maps it
+  (`PreTokenizerPresetTests.Inkling2_SplitsAsO200k_IgnoringMerges`).
+- **Header check = import for tokenizers** (`GgufSupport.Validate`): a byte-level BPE file (`tokenizer.ggml.model` gpt2) whose
+  `tokenizer.ggml.pre` has no preset is rejected with the import's message (`GgufValidationTests.ByteLevelPreTokenizer_IsChecked`).
+- **Kolibri 1.1** files are rejected from the header (`Kolibri1GgufMapping.Validate`, `GgufValidationTests.Kolibri11_SharedKvAndIndexer_AreProblems`).
+- **Big-endian GGUF** files: a clear reason in the importer, the header check, Studio's variant probe (one read instead of 64 MiB;
+  `CompatibilityTests.Gguf_BigEndian_IsRejectedWithItsReason`) and ModelSweep, whose growing range loop also overflowed an `int` at 2 GiB.
+- **Tools**: `bench/ParitySweep --cuda` runs on the CUDA provider (machines without a working Vulkan driver); `bench/ModelSweep` with
+  `SWEEP_IDS=1` prints the token ids for a reference run outside the sweep.
+
+Catalog: `inkling-2-mini` gained the ggml-org IQ4_NL GGUF variant (17.6 GB, text decoder; the entry stays partial), `hs-embed-1` is new.

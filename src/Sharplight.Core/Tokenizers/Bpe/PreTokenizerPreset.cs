@@ -57,6 +57,11 @@ internal sealed partial record PreTokenizerPreset(PreTokenizer Splitter, bool Ig
             case "gpt-4o" or "minimax-m2" or "kanana2" or "talkie" or "inkling" or "gigachat4":
                 return new(new DefaultRegexStages([Gpt4oPattern]), false, false);
 
+            // Inkling 2 as upstream llama.cpp converts it (ggml-org's Inkling-2-Mini GGUFs): the o200k split with ignore_merges, as
+            // tokenizer.json has it, and no BOS.
+            case "inkling2":
+                return new(new DefaultRegexStages([Gpt4oPattern]), true, false);
+
             // Ling / Ring 2.0 (llama.cpp BAILINGMOE): single digits; tokenizer.json's possessive quantifiers become atomic groups.
             case "bailingmoe" or "bailingmoe2" or "llada-moe":
                 return new(new DefaultRegexStages([@"'(?i:[sdmt]|ll|ve|re)|(?>[^\r\n\p{L}\p{N}]?)\p{L}+|\p{N}| ?(?>[^\s\p{L}\p{N}]+)[\r\n]*|\s*[\r\n]|\s+(?!\S)|\s+"]), false, false);
