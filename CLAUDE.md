@@ -318,6 +318,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   not pay off where reads are bandwidth-bound. Emulate slow drives with `SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` / `SHARPLIGHT_EXPERT_READ_LATENCY_US`
   (thread reader) and replay with time (`expert_cache_sim.py --read-time T --read-latency L`, admission `A+B`). The CUDA split stays
   non-reproducible text-wise with the race fixed (its share is timed).
+- ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
+  I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). ImageDecoder folds constant bytes only; its JPEG
+  decoder (`Import.Onnx/Images/`) is bit-exact with Pillow's libjpeg-turbo, which the node tests compare exactly — StbImageSharp's JPEG is
+  ±2 off, so keep it for PNG / BMP / GIF only. `tools/gen-onnx-ml-tests.py` writes the map cases (MapProto / SequenceProto data).
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).

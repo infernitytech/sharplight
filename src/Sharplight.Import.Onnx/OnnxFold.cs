@@ -15,7 +15,7 @@ internal static partial class OnnxFold
         "Sin", "Cos", "Tan", "Asin", "Acos", "Atan", "Sinh", "Cosh", "Asinh", "Acosh", "Atanh", "Round", "Sign", "Softplus", "Softsign", "Mod", "IsNaN", "IsInf",
         "Tile", "NonZero", "EyeLike", "QuantizeLinear", "DequantizeLinear", "CastLike", "ArgMax", "ArgMin", "BatchNormalization",
         "MatMul",
-        "HannWindow", "HammingWindow", "BlackmanWindow", "MelWeightMatrix",
+        "HannWindow", "HammingWindow", "BlackmanWindow", "MelWeightMatrix", "ImageDecoder",
     ];
 
     /// <summary>
@@ -152,6 +152,8 @@ internal static partial class OnnxFold
                 return [Input(n, ins, 0).CastTo((int)n.Int("to", OnnxType.Float), n.Int("saturate", 1) != 0)];
             case "Shape":
                 return FoldShape(n, ins);
+            case "ImageDecoder":
+                return [FoldImageDecoder(n, ins)];
             case "Size":
                 return [OnnxConst.ScalarInt(Input(n, ins, 0).Count)];
             case "Add":

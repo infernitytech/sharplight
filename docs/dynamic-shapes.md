@@ -218,6 +218,11 @@ ONNX sequences and optionals have no IR representation: they are resolved by the
   symbolic length inward is rejected.
 * **Optionals** are their value, or an empty marker (`TranslatedTensor.None`). `Optional`, `OptionalHasElement` (a constant)
   and `OptionalGetElement` are resolved at import; whether an optional holds a value is therefore always known at import.
+* **Maps** (ai.onnx.ml, #54) are their keys and their values, two 1-D tensors of one length (`TranslatedTensor.MapKeys` /
+  `MapValues`). `ZipMap` gives a sequence of maps that share their keys (the class labels, a constant `[C]`) with the values
+  stacked as `[N, C]`; `SequenceAt` / `SequenceLength` accept it. `DictVectorizer` and `CastMap` become constant gathers when the
+  keys are known at import, else comparisons of the runtime keys (`LabelEncode` against the vocabulary, a rank by `Less` for
+  CastMap's ascending key order). Other ops on maps are rejected.
 * `If` with a compile-time condition, `Identity`, `Loop` and `Scan` pass sequences and optionals through. A runtime `If` whose
   branches return them, or subgraphs that read a runtime sequence of the enclosing graph, are rejected.
 
@@ -226,7 +231,10 @@ Graph inputs and outputs: a sequence input is one graph input per element, named
 shapes by `InputShapes` under the element names. An optional input holds a value unless it is listed in
 `OnnxImportOptions.AbsentInputs`. A sequence output is one output per element when its length is known at import, or one
 output under the sequence's own name with the elements stacked along the outermost axis when it is not; an empty optional
-output has no graph output. The conformance harness feeds and compares `SequenceProto` / `OptionalProto` test data this way.
+output has no graph output. A map input is two inputs `name.keys` / `name.values` (`OnnxGraphAdapter.MapKeysName` /
+`MapValuesName`; the length is `InputShapes["name.keys"]`), a map output (or ZipMap's sequence of maps) the same two outputs, the
+values `[C]` (`[N, C]` for the sequence, map n in row n). The conformance harness feeds and compares `SequenceProto` /
+`OptionalProto` / `MapProto` test data this way.
 
 ## 5. DynamicQuantizeLinear with a symbolic batch
 

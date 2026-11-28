@@ -144,6 +144,12 @@ internal sealed partial class OnnxTranslator
             info = NamedType(info.Element, info.Name);
         }
 
+        if (info.Kind == OnnxValueKind.Map)
+        {
+            _env[info.Name] = DeclareMapInput(info);
+            return;
+        }
+
         if (info.Kind == OnnxValueKind.Sequence)
         {
             int length = _opts.SequenceInputLengths.TryGetValue(info.Name, out var l) ? l : throw new NotSupportedException(
@@ -233,6 +239,13 @@ internal sealed partial class OnnxTranslator
         if (!_env.TryGetValue(output.Name, out var tensor))
         {
             throw new InvalidDataException($"Graph output '{output.Name}' is never produced.");
+        }
+
+        if (tensor.HasMaps)
+        {
+            DeclareTensorOutput(OnnxGraphAdapter.MapKeysName(output.Name), tensor.MapKeys!);
+            DeclareTensorOutput(OnnxGraphAdapter.MapValuesName(output.Name), tensor.MapValues!);
+            return;
         }
 
         if (tensor.Sequence is { } elements)
@@ -585,7 +598,7 @@ internal sealed partial class OnnxTranslator
             ins[i] = n.Inputs[i] == "" ? null : Get(n.Inputs[i]);
         }
 
-        if (TrySequenceOp(n, ins))
+        if (TryMapOp(n, ins) || TrySequenceOp(n, ins))
         {
             return;
         }
