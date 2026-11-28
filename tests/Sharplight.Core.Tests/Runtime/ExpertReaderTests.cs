@@ -10,7 +10,22 @@ public sealed unsafe class ExpertReaderTests
     private const int FileBytes = (3 << 20) + 12345;
 
     [Fact]
-    public void ThreadsReadTheFileBytes() => AssertReadsMatch(ExpertReaders.CreateThreads(4));
+    public void ThreadsReadTheFileBytes() => _ = AssertReadsMatch(ExpertReaders.CreateThreads(4));
+
+    /// <summary>
+    /// The diagnostic bandwidth limit and latency (<see cref="ExpertReaders.ReadLimitVariable"/>, <see cref="ExpertReaders.ReadLatencyVariable"/>)
+    /// read the same bytes, no faster than the emulated drive.
+    /// </summary>
+    [Fact]
+    public void ALimitedReaderReadsTheFileBytesAtTheEmulatedSpeed()
+    {
+        const double BytesPerSecond = 100e6;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        long bytes = AssertReadsMatch(new ThreadPoolExpertReader(4, BytesPerSecond, 0.002));
+        double seconds = watch.Elapsed.TotalSeconds;
+        Assert.True(seconds >= 0.95 * bytes / BytesPerSecond, $"{bytes} bytes in {seconds:0.000} s");
+        Assert.Contains("limited to 100 MB/s, 2000 us latency", new ThreadPoolExpertReader(1, BytesPerSecond, 0.002).Name, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void IoUringReadsTheFileBytes()
@@ -21,7 +36,7 @@ public sealed unsafe class ExpertReaderTests
             Assert.Skip($"io_uring is unavailable here: {reason}");
         }
 
-        AssertReadsMatch(reader);
+        _ = AssertReadsMatch(reader);
     }
 
     /// <summary>The default reader is io_uring where it works and the threads otherwise, and says why it fell back.</summary>
@@ -41,7 +56,8 @@ public sealed unsafe class ExpertReaderTests
         return true;
     }
 
-    private static void AssertReadsMatch(IExpertReader reader)
+    /// <returns>The bytes read.</returns>
+    private static long AssertReadsMatch(IExpertReader reader)
     {
         using var _ = reader;
         string path = Path.Combine(Path.GetTempPath(), $"sharplight-reader-{Guid.NewGuid():N}.bin");
@@ -60,6 +76,7 @@ public sealed unsafe class ExpertReaderTests
                 .Append((Offset: (FileBytes - 5000) / alignment * alignment, Length: 3 * alignment + 8192))
                 .ToList();
             long total = ranges.Sum(r => r.Length);
+            long bytesRead;
             byte* buffer = (byte*)NativeMemory.AlignedAlloc((nuint)total, 4096);
             try
             {
@@ -73,6 +90,7 @@ public sealed unsafe class ExpertReaderTests
 
                 var batch = reader.Submit(CollectionsMarshal.AsSpan(reads));
                 batch.Wait();
+                bytesRead = batch.BytesRead;
                 Assert.True(batch.IsCompleted);
                 Assert.Equal(ranges.Sum(r => Math.Min(r.Length, FileBytes - r.Offset)), batch.BytesRead);
                 at = 0;
@@ -82,6 +100,8 @@ public sealed unsafe class ExpertReaderTests
                     Assert.True(new ReadOnlySpan<byte>(buffer + at, valid).SequenceEqual(data.AsSpan((int)offset, valid)), $"range at {offset}");
                     at += length;
                 }
+
+                return bytesRead;
             }
             finally
             {

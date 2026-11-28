@@ -295,4 +295,62 @@ public class BenchTests
         double gflops = 4.0 * rows * rows * heads * d / sec / 1e9;
         Report($"EncoderAttention rows={rows,-5} heads={heads,-3} {sec * 1e6,9:F1} us  {gflops,8:F1} GFLOP/s  (p10 of {Iters} runs, threads {CpuParallel.Threads}, {CpuIsa.Name(CpuIsa.Level)})");
     }
+
+    /// <summary>
+    /// Channels-last pooling on its own (<see cref="ChannelsLastPoolOp"/> on a [1, H, W, C] buffer): ResNet-50's stem max pool,
+    /// YOLO's SPPF 5x5 stride-1 max pool, a 3x3 stride-1 average pool and the global means before classifier heads.
+    /// </summary>
+    [Theory]
+    [InlineData("max", 64, 112, 112, 3, 2, 1), InlineData("max", 128, 20, 20, 5, 1, 2), InlineData("avg", 64, 56, 56, 3, 1, 1)]
+    [InlineData("global", 2048, 7, 7, 0, 0, 0), InlineData("global", 1280, 7, 7, 0, 0, 0), InlineData("global", 256, 56, 56, 0, 0, 0)]
+    public unsafe void PoolThroughput(string mode, int c, int h, int w, int k, int s, int pad)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        if (int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_THREADS"), out var thr))
+        {
+            CpuParallel.Threads = thr;
+        }
+
+        bool global = mode == "global";
+        int ho = global ? 1 : (h + 2 * pad - k) / s + 1;
+        int wo = global ? 1 : (w + 2 * pad - k) / s + 1;
+        var x = NewRef([1, c, h, w], ChannelsLast.Strides([1, c, h, w]));
+        var y = global ? NewRef([1, c], [c, 1]) : NewRef([1, c, ho, wo], ChannelsLast.Strides([1, c, ho, wo]));
+        var data = Kit.Rand(c * h * w, 1);
+        data.AsSpan().CopyTo(new Span<float>(x.P, data.Length));
+        CpuOp op = global ? ChannelsLastPoolOp.Global(x, y, false) : new ChannelsLastPoolOp(x, y, mode == "max", [k, k], [s, s], [pad, pad, pad, pad], [1, 1], false);
+        var p = new Runtime.RunParameters();
+        for (int i = 0; i < 20; i++)
+        {
+            op.Run(p);
+        }
+
+        const int Iters = 500;
+        var times = new double[Iters];
+        for (int i = 0; i < Iters; i++)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            op.Run(p);
+            times[i] = Stopwatch.GetElapsedTime(t0).TotalSeconds;
+        }
+
+        Array.Sort(times);
+        double sec = times[Iters / 10];
+        double gbps = 4.0 * ((long)c * h * w + (long)c * ho * wo) / sec / 1e9;
+        Report($"Pool {mode,-6} c={c,-4} {h}x{w} k{k} s{s} p{pad} {sec * 1e6,8:F1} us  {gbps,6:F1} GB/s  (p10 of {Iters} runs, threads {CpuParallel.Threads}, {CpuIsa.Name(CpuIsa.Level)})");
+        System.Runtime.InteropServices.NativeMemory.AlignedFree(x.Buf.Ptr);
+        System.Runtime.InteropServices.NativeMemory.AlignedFree(y.Buf.Ptr);
+    }
+
+    private static unsafe TRef NewRef(long[] dims, long[] strides)
+    {
+        long n = 1;
+        foreach (var d in dims)
+        {
+            n *= d;
+        }
+
+        var buf = new Buf { Bytes = n * 4, Ptr = (byte*)System.Runtime.InteropServices.NativeMemory.AlignedAlloc((nuint)(n * 4), 64) };
+        return new TRef { Type = DataType.F32, Dims = dims, Strides = strides, Buf = buf, P = buf.Ptr };
+    }
 }
