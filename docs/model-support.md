@@ -4546,5 +4546,14 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   prompt logits within 1.3e-3 (rms 2.8e-4) and 24 of 24 greedy ids with f32 activations; with the default CPU int-dot path (8-bit activations,
   29 prompt rows) the logits are within 0.2 (rms 0.04, correlation 0.9997) and the ids agree for 8 tokens until a 0.05 margin. The full Q4_K_M
   (mapped, `--cpu --gpu-mem 60` on a host with 8 GB free) answers "What is the capital of France?" correctly in its thinking at 0.8 tok/s.
-- **Open**: the tiny and cut cases on NVIDIA Vulkan / CUDA and the full model on a GPU (#200; no GPU in these sessions), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
+- **CUDA** (#200, RTX PRO 4500 Blackwell): the tiny HF and GGUF cases give the 21 ids and pass the prompt-logit check; the cut gives all 24 ids
+  of transformers (the case now compares 24, with the int-dot matvec off as in every family case; with it on, CUDA leaves them at the 9th
+  token like the CPU int-dot path) and its prompt logits are within 0.022 of transformers (largest logit 10.7; 0.053 with int-dot; the
+  artifact now holds `GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.reference_logits.json` so the case checks them). The full Q4_K_M fits the 32 GB
+  GPU and answers "What is the capital of France? Answer in one sentence." with "The capital of France is Paris." after its thinking, at
+  147 tok/s decode. `RecurrentRollbackTests` (both tiny models) and `HubSweepFamilyServingTests` (the f32 GGUF) pass on CPU and CUDA
+  (`SHARPLIGHT_TEST_PROVIDER=cuda`, now honoured by both suites). The HF checkpoint's bf16 weights take f16 tensor-core GEMMs for batched
+  rows and the matvec for single rows, which moves one random prompt's 23rd greedy id; it passes with `matrix_f16` disabled, so the HF
+  checkpoint stays out of the serving test. So the `GatedRmsNorm` and grouped-head (`Tile`) paths agree with transformers on CUDA.
+- **Open**: NVIDIA Vulkan (#219; the RTX PRO 4500 container has no working Vulkan ICD), the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial
   licence notice).
