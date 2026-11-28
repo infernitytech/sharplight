@@ -62,6 +62,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   multivariate requests and covariates go through `ITimeSeriesForecaster.ForecastAsync(TimeSeriesForecastRequest)` (default implementation for univariate models).
   Moirai 1.1 / 2.0 multivariate (#112, model-support 29.1): graphs rebuilt with adapter dimension `variateColumns` (one-hot `variates` input carrying the
   variate attention bias); references `reference_moirai.py --multivariate <name>` → `refs/<name>-multivariate.json` (patches a uni2ts multi-target recursion bug).
+  Moirai-MoE multivariate and 1.1 multivariate `AutoPatchSize` (#218, 29.2): `--multivariate moirai-moe-*` (fast with `MOIRAI_MOE_SAMPLES=20`), `--auto --multivariate` → `refs/<name>-auto-multivariate.json`; the refs are in artifact `refs/moirai-multivariate-issue-218.tar.gz`.
   HTTP (#92): `POST /v1/timeseries/forecast` (`TimeSeriesApi`, Sharplight.Serving.Tests `TimeSeriesApiTests` / `TimeSeriesRealTests`); independent series go through
   `ForecastBatchAsync` — Chronos-Bolt's graph has a symbolic series axis `S` (old `.slm` files keep the rank-2 graph, one series per pass).
   Chronos-T5 masks missing values (#93) through the encode graph's `key_bias` input (`encoder.key_bias`) and gives the cross-attention only the observed
