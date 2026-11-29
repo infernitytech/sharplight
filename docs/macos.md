@@ -225,7 +225,27 @@ the tile's single-thread throughput (`IntGemmTests.MicroKernel`, `int-tile` noti
 `neondot` `--bench 128` with `SHARPLIGHT_CPU_INT_GEMM=0` (the f32 GEMM) next to the tier table. An `smmla` 2x8x8x2 tile is
 the next step once .NET exposes i8mm.
 
-Measured on CI (Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, prefill of 128 tokens and decode, best run):
+First CI results (#307, run 46226283204 on main, commit 80a7fd90, 2026-11-29; [benchmarks.md section 182](benchmarks.md)):
+`IntGemmTests` / `MoeIntGemmTests` (with `NeonDotHasTheSdotTile`) pass on both hosts, so `Dp.DotProductBySelectedQuadruplet`
+works as emulated. The tile runs at 120.6 GOP/s on one Neoverse N2 core and 209.5 on one M1 core (4x8, group 32; signed codes the
+same, group 16 82.4 / 150.6). Qwen2.5-0.5B-Instruct Q4_K_M `--cpu --bench 128` prefill (best run) on `neondot`: 427.9 tok/s on the
+tile against 214.4 on the f32 GEMM (`SHARPLIGHT_CPU_INT_GEMM=0`) on the N2 (2.0x), 568.9 against 248.8 on the M1 VM (2.3x); decode
+is unchanged by the switch (55.5 / 81.1 tok/s, the fused int-dot matvec of #302). Against llama.cpp CPU, prefill went from 1.40x /
+1.61x (pp128 / pp512) to 2.87x / 3.31x for the Q4_K_M model on the N2 and from 0.56x / 0.97x to 1.18x / 2.15x for Qwen3-0.6B Q8_0;
+on the M1 VM 2.42x / 3.45x (Q4_K_M) and 0.56x / 0.80x (Q8_0, the one prefill still behind; llama.cpp repacks Q8_0 into `sdot`
+tiles there). The f32 GEMM is slower at prompt sizes everywhere measured, so the defaults stay (4x8, from `IntGemmMinRows` = 16
+rows). The `Integer GEMM sweep` step (`bench/arm64/int_gemm_sweep.sh`, `int-gemm-sweep` notices) times the tile against the 4x4
+tile and the f32 GEMM at 128 rows and against the int-dot matvec at 8 / 16 / 32 rows for the next round.
+
+Tier table of that run (Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, best prefill / best decode tok/s; the M1 VM is noisy, its medians
+are up to 36 % lower: `neon` 60.6, `v128` 106.4 prefill):
+
+| Host | `scalar` | `v128` | `neon` | `neondot` | `neondot`, `SHARPLIGHT_CPU_INT_GEMM=0` |
+| --- | --- | --- | --- | --- | --- |
+| Linux arm64, Neoverse N2, 4 vCPU | 12.7 / 1.44 | 77.2 / 1.43 | 210.2 / 14.2 | 427.9 / 55.5 | 214.4 / 55.8 |
+| macOS arm64, Apple M1 (virtual), 3 vCPU | 8.4 / 5.03 | 152.4 / 5.08 | 94.5 / 15.5 | 568.9 / 81.1 | 248.8 / 82.2 |
+
+Measured on CI before the `sdot` tile and the fused int-dot matvec (run of #292; Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, prefill of 128 tokens and decode, best run):
 
 | Host | `scalar` | `v128` | `neon` | `neondot` |
 | --- | --- | --- | --- | --- |
