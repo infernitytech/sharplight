@@ -130,7 +130,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         var targets = new List<DeviceMemory>();
         foreach (var part in DeviceSpecifications.Split(device ?? _options.Defaults.Device))
         {
-            if (FindTarget(memory, part) is { } target && !targets.Contains(target))
+            if (FindTarget(memory, part, footprint.Total, cpuOffload) is { } target && !targets.Contains(target))
             {
                 targets.Add(target);
             }
@@ -155,9 +155,9 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
 
     /// <summary>
     /// The memory entry of one part of a device specification: a pool id as listed, else the inventory device it names; <c>auto</c> is the
-    /// GPU with the most free memory (else the CPU).
+    /// GPU the default placement takes (<see cref="AutoPlacement"/>; else the CPU).
     /// </summary>
-    private DeviceMemory? FindTarget(List<DeviceMemory> memory, string part)
+    private DeviceMemory? FindTarget(List<DeviceMemory> memory, string part, long bytes, bool offload)
     {
         if (memory.FirstOrDefault(entry => entry.Id.Equals(part, StringComparison.OrdinalIgnoreCase)) is { } listed)
         {
@@ -169,10 +169,15 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
             return memory.First(entry => entry.Id == named.Id);
         }
 
-        return memory.Where(entry => entry.IsGpu).MaxBy(entry => entry.FreeBytes)
+        return AutoPlacement.Choose(memory.Where(entry => entry.IsGpu), Rank, entry => (entry.FreeBytes, entry.UsableBytes), bytes, _options.Reserve,
+                offload && Devices.Cpu is not null)
             ?? (Devices.Cpu is { } cpu ? memory.FirstOrDefault(entry => entry.Id == cpu.Id) : null)
             ?? memory.FirstOrDefault(entry => !entry.IsGpu);
     }
+
+    // Pools that are no device of this machine (segment workers) come after every local GPU: the placement does not choose them.
+    private int Rank(DeviceMemory entry)
+        => DevicePreference.Rank(Devices.Devices.FirstOrDefault(device => device.Id == entry.Id)?.Info.Kind ?? DeviceKind.Other);
 
     /// <summary>Unloads every model.</summary>
     public void Dispose() => Host.Dispose();
@@ -259,7 +264,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
             if (Devices.FindOpened(device) is { } opened)
             {
                 var info = opened.GetMemoryInfo();
-                memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, info.Total, info.Available, info.IsExact));
+                memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, info.Total, info.Available, info.IsExact, info.Capacity));
                 continue;
             }
 

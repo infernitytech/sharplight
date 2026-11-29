@@ -28,7 +28,7 @@ internal sealed class GenerateVideoCommand
     private readonly Option<string?> _sampler = new("--sampler") { Description = $"Sampler: {string.Join(", ", Samplers.Flow)} (default: the model's)." };
     private readonly Option<string?> _noise = new("--noise") { Description = "Raw little-endian f32 file with the initial latents [C, T, h, w] (reproduces another implementation's run)." };
     private readonly Option<bool> _cpu = new("--cpu") { Description = "Run on the CPU instead of the GPU." };
-    private readonly Option<int> _device = new("--device") { Description = "Device index of the provider." };
+    private readonly Option<int?> _device = new("--device") { Description = "Device index of the provider (default: a discrete GPU when there is one)." };
     private readonly Option<bool> _reducedPrecision = new("--reduced-precision") { Description = "Opt-in: f16 products where the default keeps near-f32 accuracy." };
 
     public Command Build()

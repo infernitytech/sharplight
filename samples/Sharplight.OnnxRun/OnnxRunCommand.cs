@@ -21,7 +21,7 @@ internal sealed class OnnxRunCommand
         DefaultValueFactory = _ => ProviderCpu,
     };
 
-    private readonly Option<int> _device = OptionFactory.Integer("--device", "Device index within the provider.", 0, minimum: 0, helpName: "index");
+    private readonly Option<int?> _device = OptionFactory.OptionalInteger("--device", "Device index within the provider; default: a discrete GPU when there is one.", minimum: 0, helpName: "index");
 
     private readonly Option<int> _batch = OptionFactory.Integer("--batch", "Value of the symbolic batch dimension.", 1, helpName: "size");
 

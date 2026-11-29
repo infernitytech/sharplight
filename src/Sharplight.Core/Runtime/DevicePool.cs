@@ -32,14 +32,17 @@ public sealed class DevicePool : IDisposable
         }
     }
 
-    /// <summary>The <paramref name="index"/>-th device of the first available provider named <paramref name="providerName"/>.</summary>
+    /// <summary>
+    /// The <paramref name="index"/>-th device of the first available provider named <paramref name="providerName"/>, or the provider's
+    /// preferred device (discrete GPUs first, <see cref="DevicePreference"/>) without an index.
+    /// </summary>
     /// <param name="providers">The providers to choose from.</param>
     /// <param name="providerName">The provider name, e.g. <c>vulkan</c>.</param>
-    /// <param name="index">The device index within the provider.</param>
+    /// <param name="index">The position in the provider's device list, or <see langword="null"/> for the preferred device.</param>
     /// <param name="options">Device options for the first open, or <see langword="null"/>.</param>
     /// <exception cref="InvalidOperationException">No available provider has this name.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The provider has no device with this index.</exception>
-    public IComputeDevice Open(ExecutionProviderCatalog providers, string providerName, int index = 0, DeviceOptions? options = null)
+    public IComputeDevice Open(ExecutionProviderCatalog providers, string providerName, int? index = null, DeviceOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(providers);
         if (!providers.TryFind(providerName, out var provider))
@@ -48,12 +51,13 @@ public sealed class DevicePool : IDisposable
         }
 
         var devices = provider.GetDevices();
-        if (index < 0 || index >= devices.Count)
+        int position = index ?? 0;
+        if (position < 0 || position >= devices.Count)
         {
             throw new ArgumentOutOfRangeException(nameof(index), $"Provider '{providerName}' has {devices.Count} device(s).");
         }
 
-        return Open(provider, devices[index], options);
+        return Open(provider, index is null ? DevicePreference.Order(devices)[0] : devices[position], options);
     }
 
     /// <summary>Snapshot of the devices opened so far.</summary>
