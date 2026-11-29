@@ -4,7 +4,7 @@ namespace Sharplight.Import.CosyVoice;
 internal static class CosyVoiceSpecialTokens
 {
     /// <summary>All of them: control tokens, breath and noise marks, English (ARPAbet) and Mandarin (pinyin) phoneme tokens.</summary>
-    public static readonly string[] All =
+    public static readonly IReadOnlyList<string> All =
     [
         "<|im_start|>", "<|im_end|>", "<|endofprompt|>", "[breath]", "<strong>", "</strong>", "[noise]", "[laughter]", "[cough]", "[clucking]",
         "[accent]", "[quick_breath]", "<laughter>", "</laughter>", "[hissing]", "[sigh]", "[vocalized-noise]", "[lipsmack]", "[mn]",

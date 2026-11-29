@@ -48,7 +48,7 @@ public sealed class UltralyticsAdapter : IModelAdapter
         if (labels.Length == 0 && !endToEnd)
         {
             long masks = protos is null ? 0 : outputs[1].Value.Shape[1].Fixed;
-            labels = channels - 4 - masks == CocoLabels.Names.Length ? CocoLabels.Names : [];
+            labels = channels - 4 - masks == CocoLabels.Names.Count ? CocoLabels.Names.ToArray() : [];
         }
 
         var processor = new ImageProcessorConfig

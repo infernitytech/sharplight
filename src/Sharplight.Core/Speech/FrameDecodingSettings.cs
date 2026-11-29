@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text.Json;
 using Sharplight.Models;
 
@@ -11,7 +12,7 @@ namespace Sharplight.Speech;
 internal sealed record FrameDecodingSettings
 {
     /// <summary>The decoding names this class reads.</summary>
-    public static readonly string[] Decodings = ["ctc", "rnnt", "tdt"];
+    public static readonly FrozenSet<string> Decodings = FrozenSet.Create(StringComparer.Ordinal, "ctc", "rnnt", "tdt");
 
     /// <summary>"ctc", "rnnt" or "tdt".</summary>
     public required string Decoding { get; init; }

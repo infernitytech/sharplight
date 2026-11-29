@@ -11,17 +11,17 @@ namespace Sharplight.Graph;
 public static partial class StandardOps
 {
     /// <summary>Binary ops that return i32 when both inputs are i32 (otherwise f32).</summary>
-    public static readonly string[] IntegerPreservingBinaryNames = ["Add", "Sub", "Mul", "Div", "Max", "Min", "Mod", "Pow"];
+    public static readonly IReadOnlyList<string> IntegerPreservingBinaryNames = ["Add", "Sub", "Mul", "Div", "Max", "Min", "Mod", "Pow"];
 
     /// <summary>Unary ops that return i32 for an i32 input (otherwise f32).</summary>
-    public static readonly string[] IntegerPreservingUnaryNames = ["Neg", "Abs", "Sign"];
+    public static readonly IReadOnlyList<string> IntegerPreservingUnaryNames = ["Neg", "Abs", "Sign"];
 
     /// <summary>
     /// Two-operand bitwise ops on i32 with numpy-style broadcasting, returning i32: <c>BitAnd</c>, <c>BitOr</c>, <c>BitXor</c>,
     /// <c>ShiftLeft</c> and <c>ShiftRight</c>. A shift amount outside 0..31 shifts every bit out (left: 0; right: 0, or -1 for a
     /// negative value). ShiftRight is arithmetic; attribute <c>unsigned</c> (bool) makes it logical.
     /// </summary>
-    public static readonly string[] BitwiseBinaryNames = ["BitAnd", "BitOr", "BitXor", "ShiftLeft", "ShiftRight"];
+    public static readonly IReadOnlyList<string> BitwiseBinaryNames = ["BitAnd", "BitOr", "BitXor", "ShiftLeft", "ShiftRight"];
 
     /// <summary>Bitwise complement of an i32 tensor. Output: i32, shape of x.</summary>
     public static readonly OpSchema BitNot = new("BitNot", OpCategory.Elementwise, 1, 1, (i, a) => [new(RequireI32(i[0], "BitNot"), i[0].Shape)]);
