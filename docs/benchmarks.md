@@ -22309,6 +22309,77 @@ misses its reference (0.021) on main as well. Tests: Sharplight.Cpu.Tests (new `
 `WinogradConvTests.WritesIntoAConcat`: every producer kind against the NCHW lowering, and the number of concat steps left), also under
 `SHARPLIGHT_CPU_ISA=v128` / `scalar`; the CPU cases of Sharplight.Import.Onnx.Conformance; Sharplight.Import.Onnx.Tests.
 
+## 169. MoE integer GEMM: vectorized weight panel packing, A tiles from the rows quantized once per token, an 8-item threshold without VNNI (granite-4.0-h-tiny Q8_0 prefill 512 350 → 374 tok/s, gate / up op time -7 %; PackB 5.8 → 2.0 µs per 8 x 1536 panel; prefill 64 +5-8 %) (AMD EPYC 7663, avx2 tier) (2026-11-29)
+
+Follow-up of §162 (issue #290). Host: 68a2a82ba96a (Zen 3: AVX2, no AVX-512 / AVX-VNNI, so the `avx2` tile kind with sign bytes for
+Q8_0), shared with other agents' jobs at a load average of 16-100; 16 threads pinned to cores 80-95. Raw data: [`bench/results/s169`](../bench/results/s169)
+(`ab.sh`, `threshold.txt`).
+
+### 169.1 Where the panel time went
+
+`IntGemmTests.PanelPackVersusTiles` (`SHARPLIGHT_BENCH=1`, one thread) times one expert panel of granite's gate projection shape:
+NR weight rows of K = 1536 packed chunk by chunk (`IntGemm.PackB`) against the 12 tiles of 48 items over the same chunks.
+
+| tier | format | PackB before | PackB after | 12 tiles |
+|---|---|---:|---:|---:|
+| avx2 (4x8, sign bytes) | Q8_0 | 5.81 µs | 1.99 µs | 10.8 µs |
+| avx2 (4x8) | Q4_K | 3.95 µs | 2.11 µs | 8.7 µs |
+| v128 (4x4, sign bytes) | Q8_0 | 2.96 µs | 1.13 µs | 10.6 µs |
+| v128 (4x4) | Q4_K | 3.30 µs | 1.06 µs | 8.8 µs |
+
+So on avx2 the packing was 35 % of a MoE panel (Q8_0) and is now 15 %. On the VNNI tiers the tile is 3-6x faster than here
+(§150.1), so packing should weigh more there; this host cannot measure them.
+
+### 169.2 The change (`src/Sharplight.Cpu/IntGemm/IntGemm.cs`, `MatMulIdOp.cs`)
+
+- **PackB** decodes four rows into a four-row scratch (`IntGemm.PackBScratchBytes`), then interleaves them with SSE2 4 x 4 int32
+  transposes (`Interleave4`) instead of one strided scalar store per int32. The sign split (x86 without VNNI) and #293's `u ^ 0x80`
+  flip (`sdot`) are per byte, so each now runs once over the interleaved codes, in place (256-bit sign split where the tier has it).
+  Edge panels zero their missing columns after it. `IntGemmTests.PackBMatchesScalarInterleave` checks the packed bytes against the
+  old scalar packing for every decoder format, full and partial panels, both chunk positions, plain and signed chunks.
+  Arm64 has no SSE2 transposes and keeps a scalar interleave (only the per-row strided loop goes).
+- **A tiles**: `MatMulIdOp` used to quantize each (token, slot) item again in `PackA`, top-k times per token. Now `QuantizeItems`
+  quantizes each token once, as the integer dots did, and both the integer-dot and the integer-GEMM experts use those rows. The
+  tiles are packed from them (`IntGemm.PackQuantized`; dense `PackA` also goes through it). The bytes are the same, so results do not
+  change. The rows and tiles share one caller buffer.
+- **Threshold**: `IntGemmMinItems` is now 8 on the tiers without VNNI, see 169.4.
+
+### 169.3 Prefill 512
+
+`ab.sh`: `--cpu --batch 512 --bench 512`, `SHARPLIGHT_CPU_PROFILE=1`, main (3a251610) and this branch, interleaved. Op times are the
+sums over the bench's prefill passes. Round 1's base ran during a load spike (median 136 tok/s), so the table uses round 2.
+
+| | main | #290 |
+|---|---:|---:|
+| prefill best (tok/s) | 350.4 | 374.1 (+7 %) |
+| prefill median of 5 (tok/s) | 347.6 | 372.6 |
+| `MatMulId.Q8_0 x2` (gate / up) | 3517 ms | 3260 ms (-7 %) |
+| `MatMulId.Q8_0` (down) | 1799 ms | 1758 ms (-2 %) |
+
+Per call that is 11.6 ms for 2 x 3072 x 512 x 1536 MACs, about 0.83 TOP/s on 16 threads. The tiles alone would be about 2.4 TOP/s
+(16 x 150 GOP/s), so the rest of the gap is not packing. Each call also streams 107 MB of expert weights (64 experts x 2 x 512 x 1536 Q8_0)
+for only ~12 tiles per panel. That is the arithmetic intensity of top-6-of-64 routing at 512 tokens, not something packing can fix.
+
+### 169.4 The item threshold
+
+`threshold.txt`: best prefill tok/s, two rounds, `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS` 5 .. 32 and off (1000000).
+
+| model, prompt | 5 | 6 | 8 | 12 | 16 | 32 | off |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| granite Q8_0, 64 | 244-248 | 252-260 | 248-258 | 230-239 | 231-239 | 200-208 | 149-172 |
+| granite Q8_0, 128 | | | 304-311 | | 288-301 | 238-273 | 158-159 |
+| GigaChat4 cut Q4_K_M, 64 | 708-734 | 785-805 | 778-834 | 752-810 | 786-793 | | |
+
+At 6-8 items granite is 3-8 % faster than at 16; GigaChat4 is flat within the noise, and 5 is slower on both. The default is now
+8 on the tiles without VNNI (avx512 without VNNI / avx2 / v128; measured on avx2 only). The VNNI tiers keep 16 until they are measured (#309). It stays above
+`FusedRowsMax` (4), so speculative verification steps still run on the row-invariant integer dots. Experts with 8-15 items now
+give `MatMulOp`'s integer GEMM result instead of the integer dots' result, which is the same kind of dependence on the item count
+as at 16 (§162.1).
+
+Tests: Sharplight.Cpu.Tests 2148 pass (default avx2, `SHARPLIGHT_CPU_ISA=v128` and `scalar`), and the IntGemm / MoE / MatMulId /
+IntDot classes also pass with `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1` (#293's sdot kind). avx512 / avxvnni
+cannot run on this host (Zen 3).
+
 ## 170. Arm64 CPU: fused int-dot matvec (decode + `sdot` in one pass) for Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (x86 emulation: single-thread matvec 1.4-1.8x, Qwen3-0.6B Q4_K_M v128 decode 45.8 → 52.2 tok/s; Arm64 numbers from the next macos.yml run) (AMD Ryzen 9 7950X, emulated `sdot`) (2026-11-29)
 
 #302, from §166: on Arm64 every int-dot matvec row was decoded into thread scratch (`IntDot.Decode`: u8 codes + a / b per 16 values)
@@ -22486,3 +22557,47 @@ GEMM-path MatMul at these batches (convs plus one 1-row FC at b1), so its ±5-7 
 pack: its GEMMs fit the L3 and are not chunked. Every run passed parity, with worst RMS equal to main's.
 Tests: Sharplight.Cpu.Tests (new `K_chunked_gemm_is_bit_identical`, `K_chunk_sizes`, `CpuTopologyTests.ParsesSysfsCacheSizes`) at
 the default tier, `avx2` and `v128`; Sharplight.Import.Onnx.Tests.
+
+## 173. JPEG 2000 tier-1 single-threaded: OpenJPEG-style stripe-column flags, MQ registers in locals and a branch-free MQ decision (1024x768 RGB, one core: lossless 320-358 → 192-220 ms, lossy 213-256 → 133-159 ms end to end, at or below Pillow / OpenJPEG 2.5.4's 223-273 / 145-162 ms on the same core; bit-identical output) (AMD Ryzen 9 9950X, shared host) (2026-11-29)
+
+Issue #297, follow-up of #255. After #255 the decoder was fast through parallel code-blocks, but a single core spent ~300 / 215 ms in
+tier-1 (`CodeBlockDecoder` + `MqDecoder`), about 2x OpenJPEG. Single-core speed is what sets throughput on a loaded server.
+
+Setup: a 1024x768 RGB gradient with Gaussian noise (σ 20) saved by Pillow 12.3 as `irreversible=False` (1.97 MB) and
+`irreversible=True, quality_layers=[2]` (1.18 MB). `ImageCodec.Decode` timed in a loop (best of 25-40 after warm-up, steady-state
+Tier-1 code), `DOTNET_PROCESSOR_COUNT=1` and `taskset -c <idle core>` so every code-block runs on one core, main and this branch
+alternated on the same core; Pillow (`Image.open(f).load()`, best of 15) pinned to the same core. The host was shared with other
+agents' jobs throughout, so absolute times move by ±15 %; the ratios held across runs.
+
+| | lossless | lossy |
+|---|---:|---:|
+| main (after #255), end to end | 320-358 ms | 213-256 ms |
+| this change, end to end | 192-220 ms | 133-159 ms |
+| Pillow / OpenJPEG 2.5.4, end to end | 223-273 ms | 145-162 ms |
+| tier-1 alone (stopwatch around `DecodeCodeBlocks`), main → this change | 313-347 → 187-191 ms | 192-222 → 121-126 ms |
+| user-mode branch misses (`perf stat`, 24 decodes + start-up), main → this change | 907 M → 475 M | 545 M → 301 M |
+
+What changed (all bit-exact: the 80 fixtures, 80 random Pillow-encoded files and 119 random OpenJPEG-encoded files covering every
+code-block style combination decode identically to main):
+
+1. **Column words.** One 32-bit word per column of a 4-row stripe, as in OpenJPEG's `opj_t1`: significance of the 3 x 6 samples
+   around the column (rows -1..4), signs of rows -1..4, refined / visited bits of rows 0..3. Row r's neighbourhood is `word >> 3r`, so a
+   zero-coding context is one shift and a 512-entry table load, and columns with nothing to do (SP: word 0; MR: no significant row;
+   cleanup run-length: word 0, minus the next stripe's bits in vertically causal mode) cost one test. West / east signs come from the
+   neighbouring words.
+2. **MQ registers in locals.** Each pass copies A, C, CT and the byte position into locals and decodes with an inlined static
+   `MqDecoder.Decode(context, data, ref a, ...)`; state and MPS are one byte per context (`state << 1 | mps`) with one transition
+   table entry (Qe | next after MPS | next after LPS with the switch applied). The segment is copied into a buffer with two 0xFF bytes
+   after it, so BYTEIN needs no end checks, and RENORMD is one shift by `lzcnt(A) - 16` unless a byte boundary falls inside it.
+3. **Branch-free decision** (the largest single step, ~25 %). At low bit-planes refinement and significance decisions are close to
+   50 / 50, so the MPS / LPS branch and the conditional-exchange branches mispredicted about every other decision. The decision is now
+   computed with masks (LPS from the sign of `(C >> 16) - Qe`, exchange from the sign of `A - 2 Qe`), and the context's successor is
+   picked by shifting the transition entry. The same selects written as C# conditionals made the JIT emit branches again and lost the
+   gain (290 vs 193 ms lossless): keep the mask form.
+4. **Register pressure.** The lookup tables live in native memory allocated once, so their addresses are JIT-time constants; the
+   coefficient, flag and MQ buffers are pinned arrays (no `fixed` in the passes); the four rows of a full stripe are unrolled through
+   inlined per-sample helpers with constant shifts (partial and vertically causal stripes take the row loop).
+
+What remains: the significance pass's "decode a sign after a 1" branch is inherent (the second decision depends on the first), and
+the counter check before BYTEIN mispredicts about once per byte. Instruction counts are about unchanged (the branch-free decision
+costs ALU work); the gain is the halved branch misses.

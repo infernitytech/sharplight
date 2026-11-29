@@ -316,7 +316,7 @@ internal sealed unsafe class MatMulOp : CpuOp
     {
         long r0 = (long)tile * IntGemm.MR;
         int rows = (int)Math.Min(IntGemm.MR, _m - r0);
-        byte* scratch = ThreadScratch.Get(ThreadScratch.Worker, IntDot.RowBytes(_k));
+        byte* scratch = ThreadScratch.Get(ThreadScratch.Worker, IntGemm.PackAScratchBytes(_k));
         IntGemm.PackA(_xrows + r0, rows, _k, _group, _aTiles + tile * _aTileBytes, scratch);
     }
 
@@ -337,7 +337,7 @@ internal sealed unsafe class MatMulOp : CpuOp
         long n0 = (long)panel * nr;
         int cols = (int)Math.Min(nr, _n - n0);
         long chunkBytes = (IntGemm.BChunkBytes(IntGemm.KC, _group, _signs) + 63) & ~63L;
-        byte* chunk = ThreadScratch.Get(ThreadScratch.Worker, chunkBytes + IntDot.DecodedBytes(IntGemm.KC));
+        byte* chunk = ThreadScratch.Get(ThreadScratch.Worker, chunkBytes + IntGemm.PackBScratchBytes(IntGemm.KC));
         byte* decode = chunk + chunkBytes;
         float* y = (float*)_y.P;
         for (long kb = 0; kb < _k; kb += IntGemm.KC)

@@ -83,6 +83,140 @@ public unsafe class IntGemmTests
     }
 
     /// <summary>
+    /// The vectorized panel packing (<see cref="IntGemm.PackB"/>, #290) writes exactly the bytes of the scalar per-row interleave it
+    /// replaced, for full and partial panels, both chunk positions and plain and signed chunks.
+    /// </summary>
+    [Theory, MemberData(nameof(Formats))]
+    public void PackBMatchesScalarInterleave(int index, string label)
+    {
+        Assert.SkipUnless(IntGemm.Enabled, "no integer GEMM tile on this tier");
+        var record = GgmlDequantTests.Load()[index];
+        var format = Quant.FormatOf(record.Type)!.Value;
+        int nr = IntGemm.NR;
+        int reps = (int)Math.Ceiling(1100.0 / record.Cols);
+        int k = record.Cols * reps;
+        long srcRowBytes = record.Type.ByteSize(record.Cols);
+        long rowBytes = record.Type.ByteSize(k);
+        var weights = new byte[nr * rowBytes];
+        for (int n = 0; n < nr; n++)
+        {
+            for (int j = 0; j < reps; j++)
+            {
+                Array.Copy(record.Blocks, (n + j) % record.Rows * srcRowBytes, weights, n * rowBytes + j * srcRowBytes, srcRowBytes);
+            }
+        }
+
+        int group = IntGemm.GroupOf(format);
+        long scratchBytes = IntGemm.PackBScratchBytes(IntGemm.KC);
+        byte* scratch = (byte*)NativeMemory.AlignedAlloc((nuint)scratchBytes, 64);
+        try
+        {
+            foreach (bool signs in new[] { false, true })
+            {
+                long chunkBytes = IntGemm.BChunkBytes(IntGemm.KC, group, signs);
+                var expected = new byte[chunkBytes];
+                var actual = new byte[chunkBytes];
+                foreach (int cols in new[] { nr, nr - 1, 3, 1 })
+                {
+                    for (long kb = 0; kb < k; kb += IntGemm.KC)
+                    {
+                        int kc = (int)Math.Min(IntGemm.KC, k - kb);
+                        Array.Fill(expected, (byte)0xA5);
+                        Array.Fill(actual, (byte)0xA5);
+                        new Span<byte>(scratch, (int)scratchBytes).Fill(0x5A);
+                        fixed (byte* w = weights, pe = expected, pa = actual)
+                        {
+                            ReferencePackB(format, w, rowBytes, cols, kb, kc, group, signs, pe);
+                            IntGemm.PackB(format, w, rowBytes, cols, kb, kc, group, signs, pa, scratch);
+                        }
+
+                        long used = IntGemm.BChunkBytes(kc, group, signs);
+                        int diff = Enumerable.Range(0, (int)used).FirstOrDefault(i => expected[i] != actual[i], -1);
+                        Assert.True(diff < 0, $"{label} signs={signs} cols={cols} kb={kb}: byte {diff} of {used}");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            NativeMemory.AlignedFree(scratch);
+        }
+    }
+
+    /// <summary>The scalar PackB of #80 / #293: decode a row, then a strided interleave (and a sign split or u - 128 flip) per row.</summary>
+    private static void ReferencePackB(WeightFormat fmt, byte* w, long rowBytes, int cols, long kb, int kc, int group, bool signs, byte* dst)
+    {
+        int nr = IntGemm.NR;
+        int steps = kc / 4;
+        int groups = kc / group;
+        int* q = (int*)dst;
+        bool flip = signs && IntGemm.UsesSdot;
+        signs &= !IntGemm.UsesSdot;
+        int* sg = signs ? q + (long)steps * nr : null;
+        float* pa = (float*)(dst + (long)kc * nr * (signs ? 2 : 1));
+        float* pb = pa + groups * nr;
+        var u = new byte[kc];
+        var a = new float[kc / IntDot.GroupSize];
+        var b = new float[kc / IntDot.GroupSize];
+        int stride = group / IntDot.GroupSize;
+        float shift = signs || flip ? 128f : 0f;
+        for (int j = 0; j < nr; j++)
+        {
+            if (j >= cols)
+            {
+                for (int s = 0; s < steps; s++)
+                {
+                    q[s * nr + j] = 0;
+                    if (signs)
+                    {
+                        sg[s * nr + j] = 0;
+                    }
+                }
+
+                for (int g = 0; g < groups; g++)
+                {
+                    pa[g * nr + j] = 0f;
+                    pb[g * nr + j] = 0f;
+                }
+
+                continue;
+            }
+
+            fixed (byte* pu = u)
+            fixed (float* fa = a, fb = b)
+            {
+                IntDot.Decode(fmt, w + j * rowBytes + kb / Quant.BlockSize(fmt) * Quant.BlockBytes(fmt), kc, pu, fa, fb);
+            }
+
+            for (int s = 0; s < steps; s++)
+            {
+                int mag = 0;
+                int sgn = 0;
+                for (int i = 0; i < 4; i++)
+                {
+                    int code = u[s * 4 + i];
+                    int v = signs ? Math.Abs(code - 128) & 0xFF : flip ? code ^ 0x80 : code;
+                    mag |= v << (8 * i);
+                    sgn |= (code < 128 ? 0xFF : 0x01) << (8 * i);
+                }
+
+                q[s * nr + j] = mag;
+                if (signs)
+                {
+                    sg[s * nr + j] = sgn;
+                }
+            }
+
+            for (int g = 0; g < groups; g++)
+            {
+                float m = a[g * stride];
+                pa[g * nr + j] = m;
+                pb[g * nr + j] = b[g * stride] + shift * m;
+            }
+        }
+    }
+
+    /// <summary>
     /// The <c>neondot</c> tier has the <c>sdot</c> tile (#293): prompt-sized quantized matmuls take the integer GEMM there, and its
     /// chunks of codes up to 255 carry no sign bytes (the codes are stored as u - 128).
     /// </summary>
@@ -187,6 +321,79 @@ public unsafe class IntGemmTests
             Console.Error.WriteLine($"int tile {IntGemm.MR}x{IntGemm.NR} kc={kc} group={group} signs={signs}: {ops / best / 1e9:F1} GOP/s single thread");
             NativeMemory.AlignedFree(a);
             NativeMemory.AlignedFree(b);
+            NativeMemory.AlignedFree(c);
+        }
+    }
+
+    /// <summary>
+    /// Single-thread time of one MoE expert panel (#290): packing NR weight rows of K = 1536 per chunk (<see cref="IntGemm.PackB"/>)
+    /// against the tiles of 48 items (12 tiles) over the same chunks; run with SHARPLIGHT_BENCH=1.
+    /// </summary>
+    [Fact]
+    public void PanelPackVersusTiles()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        Assert.SkipUnless(IntGemm.Enabled, "no integer GEMM tile on this tier");
+        const int K = 1536;
+        const int Tiles = 12;
+        int nr = IntGemm.NR;
+        foreach (var format in new[] { WeightFormat.Q8_0, WeightFormat.Q4_K })
+        {
+            var type = DataType.Get(format == WeightFormat.Q8_0 ? "q8_0" : "q4_k");
+            long rowBytes = type.ByteSize(K);
+            var values = Kit.Rand(nr * K, 5, 0.2f);
+            var weights = new byte[rowBytes * nr];
+            fixed (float* src = values)
+            fixed (byte* dst = weights)
+            {
+                Quant.Quantize(format, src, values.Length, dst);
+            }
+
+            int group = IntGemm.GroupOf(format);
+            bool signs = IntGemm.NeedsSigns(format is not WeightFormat.Q8_0);
+            long aBytes = IntGemm.ATileBytes(K, group);
+            byte* a = (byte*)NativeMemory.AlignedAlloc((nuint)(aBytes * Tiles), 64);
+            byte* chunk = (byte*)NativeMemory.AlignedAlloc((nuint)IntGemm.BChunkBytes(IntGemm.KC, group, signs), 64);
+            byte* scratch = (byte*)NativeMemory.AlignedAlloc((nuint)IntGemm.PackBScratchBytes(IntGemm.KC), 64);
+            float* c = (float*)NativeMemory.AlignedAlloc((nuint)(Tiles * IntGemm.MR * nr * 4), 64);
+            new Span<byte>(a, (int)(aBytes * Tiles)).Clear();
+            int reps = 2000;
+            double pack = double.MaxValue, tiles = double.MaxValue;
+            fixed (byte* w = weights)
+            {
+                for (int round = 0; round < 5; round++)
+                {
+                    long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    for (int r = 0; r < reps; r++)
+                    {
+                        for (int kb = 0; kb < K; kb += IntGemm.KC)
+                        {
+                            IntGemm.PackB(format, w, rowBytes, nr, kb, IntGemm.KC, group, signs, chunk, scratch);
+                        }
+                    }
+
+                    pack = Math.Min(pack, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
+                    t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    for (int r = 0; r < reps; r++)
+                    {
+                        for (int kb = 0; kb < K; kb += IntGemm.KC)
+                        {
+                            for (int t = 0; t < Tiles; t++)
+                            {
+                                var p = new IntGemm.Panels(a + t * aBytes, K, kb, chunk, IntGemm.KC, group, signs);
+                                IntGemm.Tile(p, c + t * IntGemm.MR * nr, nr, kb > 0);
+                            }
+                        }
+                    }
+
+                    tiles = Math.Min(tiles, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
+                }
+            }
+
+            Console.Error.WriteLine($"{format} panel {nr} x {K}, {Tiles} tiles, signs={signs}: PackB {pack / reps * 1e6:F2} us, tiles {tiles / reps * 1e6:F2} us per panel");
+            NativeMemory.AlignedFree(a);
+            NativeMemory.AlignedFree(chunk);
+            NativeMemory.AlignedFree(scratch);
             NativeMemory.AlignedFree(c);
         }
     }
