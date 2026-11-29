@@ -1,0 +1,130 @@
+run 46226283204 (2026-11-29T04:46:50Z, 80a7fd90, https://github.com/infernitytech/sharplight/actions/runs/46226283204)
+
+## cpu-profile: macOS arm64 (job 'macOS arm64 LLM benchmark (MoltenVK, CPU against llama.cpp)')
+
+cpu profile T=1: 1374.6 ms total
+  MatMul.Q5_0 4864x896+Silu                     297.3 ms  21.6%     1560 calls
+  MatMul.Q5_0 4864x896                          282.1 ms  20.5%     1560 calls
+  MatMul.Q8_0 151936x896                        207.0 ms  15.1%       65 calls
+  CachedAttention.tiled                         194.1 ms  14.1%     1560 calls
+  MatMul.Q6_K 896x4864+Add                      125.6 ms   9.1%      780 calls
+  MatMul.Q4_K 896x4864+Add                       98.0 ms   7.1%      780 calls
+  MatMul.Q5_0 896x896+Bias                       72.7 ms   5.3%     1560 calls
+  MatMul.Q5_0 896x896+Add                        60.3 ms   4.4%     1560 calls
+  MatMul.Q5_0 128x896+Bias                       18.5 ms   1.3%     2340 calls
+  Binary.Mul                                      5.1 ms   0.4%     1560 calls
+  Rope                                            4.4 ms   0.3%     3120 calls
+  MatMul.Q8_0 128x896+Bias                        4.3 ms   0.3%      780 calls
+cpu profile T>1: 7416.2 ms total
+  MatMul.Q5_0 4864x896+Silu                    2135.6 ms  28.8%      168 calls
+  MatMul.Q5_0 4864x896                         1517.2 ms  20.5%      168 calls
+  MatMul.Q6_K 896x4864+Add                     1101.1 ms  14.8%       84 calls
+  MatMul.Q4_K 896x4864+Add                      829.4 ms  11.2%       84 calls
+  CachedAttention.tiled                         624.2 ms   8.4%      168 calls
+  MatMul.Q5_0 896x896+Add                       368.4 ms   5.0%      168 calls
+  MatMul.Q5_0 896x896+Bias                      349.9 ms   4.7%      168 calls
+  Binary.Mul                                    144.6 ms   2.0%      168 calls
+  MatMul.Q5_0 128x896+Bias                      103.3 ms   1.4%      252 calls
+  Rope                                           78.2 ms   1.1%      336 calls
+  MatMul.Q8_0 151936x896                         57.8 ms   0.8%        7 calls
+  Row.RmsNorm                                    44.1 ms   0.6%      343 calls
+
+## cpu-vs-llama.cpp: macOS arm64 (job 'macOS arm64 LLM benchmark (MoltenVK, CPU against llama.cpp)')
+
+**macOS arm64, Apple M1 (virtual), 3 vCPU**, 3 threads; tok/s, mean ± sd of the runs; llama.cpp CPU 1ab7e5a (`llama-bench -p 128,512 -n 128 -r 3 -ngl 0`, no BLAS / Metal), Sharplight `--cpu --bench 128` / `--bench 512` (5 prefills; decode: one run of 64 steps after the prompt). Ratio = Sharplight / llama.cpp.
+
+| Model | Test | llama.cpp | Sharplight | Ratio |
+| --- | --- | --- | --- | --- |
+| smoke | pp128 | 174.3 ± 27.2 | 421.7 ± 108.2 | 2.42x |
+| smoke | pp512 | 164.2 ± 19.7 | 566.8 ± 9.3 | 3.45x |
+| smoke | tg128 (Sharplight: 64 steps after 128) | 86.3 ± 2.6 | 67.7 ± 0.0 | 0.78x |
+| qwen3-0.6b-q8_0 | pp128 | 596.7 ± 17.9 | 332.4 ± 24.7 | 0.56x |
+| qwen3-0.6b-q8_0 | pp512 | 414.0 ± 51.6 | 329.5 ± 19.2 | 0.80x |
+| qwen3-0.6b-q8_0 | tg128 (Sharplight: 64 steps after 128) | 54.9 ± 12.1 | 43.4 ± 0.0 | 0.79x |
+
+## cpu-profile: Linux arm64 (job 'Linux arm64 (Cpu)')
+
+cpu profile T=1: 1366.3 ms total
+  MatMul.Q5_0 4864x896+Silu                     321.3 ms  23.5%     1560 calls
+  MatMul.Q5_0 4864x896                          287.9 ms  21.1%     1560 calls
+  MatMul.Q8_0 151936x896                        180.2 ms  13.2%       65 calls
+  CachedAttention.tiled                         168.1 ms  12.3%     1560 calls
+  MatMul.Q6_K 896x4864+Add                      140.2 ms  10.3%      780 calls
+  MatMul.Q4_K 896x4864+Add                       96.5 ms   7.1%      780 calls
+  MatMul.Q5_0 896x896+Bias                       65.2 ms   4.8%     1560 calls
+  MatMul.Q5_0 896x896+Add                        61.8 ms   4.5%     1560 calls
+  MatMul.Q5_0 128x896+Bias                       22.8 ms   1.7%     2340 calls
+  Rope                                            7.0 ms   0.5%     3120 calls
+  MatMul.Q8_0 128x896+Bias                        5.6 ms   0.4%      780 calls
+  Binary.Mul                                      4.4 ms   0.3%     1560 calls
+cpu profile T>1: 8355.5 ms total
+  MatMul.Q5_0 4864x896+Silu                    2428.3 ms  29.1%      168 calls
+  MatMul.Q5_0 4864x896                         1745.3 ms  20.9%      168 calls
+  MatMul.Q6_K 896x4864+Add                     1353.1 ms  16.2%       84 calls
+  MatMul.Q4_K 896x4864+Add                      978.2 ms  11.7%       84 calls
+  CachedAttention.tiled                         730.8 ms   8.7%      168 calls
+  MatMul.Q5_0 896x896+Bias                      374.9 ms   4.5%      168 calls
+  MatMul.Q5_0 896x896+Add                       367.5 ms   4.4%      168 calls
+  MatMul.Q5_0 128x896+Bias                      103.6 ms   1.2%      252 calls
+  Rope                                           74.4 ms   0.9%      336 calls
+  Binary.Mul                                     67.8 ms   0.8%      168 calls
+  MatMul.Q8_0 128x896+Bias                       36.8 ms   0.4%       84 calls
+  Row.RmsNorm                                    36.4 ms   0.4%      343 calls
+
+## cpu-vs-llama.cpp: Linux arm64 (job 'Linux arm64 (Cpu)')
+
+**Linux arm64, Neoverse N2, 4 vCPU**, 4 threads; tok/s, mean ± sd of the runs; llama.cpp CPU 1ab7e5a (`llama-bench -p 128,512 -n 128 -r 3 -ngl 0`, no BLAS / Metal), Sharplight `--cpu --bench 128` / `--bench 512` (5 prefills; decode: one run of 64 steps after the prompt). Ratio = Sharplight / llama.cpp.
+
+| Model | Test | llama.cpp | Sharplight | Ratio |
+| --- | --- | --- | --- | --- |
+| smoke | pp128 | 145.2 ± 0.3 | 416.2 ± 12.2 | 2.87x |
+| smoke | pp512 | 131.7 ± 0.3 | 435.7 ± 1.7 | 3.31x |
+| smoke | tg128 (Sharplight: 64 steps after 128) | 74.7 ± 3.6 | 51.7 ± 0.0 | 0.69x |
+| qwen3-0.6b-q8_0 | pp128 | 307.5 ± 4.5 | 363.2 ± 8.6 | 1.18x |
+| qwen3-0.6b-q8_0 | pp512 | 167.4 ± 0.1 | 359.2 ± 1.6 | 2.15x |
+| qwen3-0.6b-q8_0 | tg128 (Sharplight: 64 steps after 128) | 88.3 ± 0.9 | 51.6 ± 0.0 | 0.58x |
+
+## int-dot Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int dot q6_k neon k=1024 16384 KiB: decode+dot 2.2 GB/s, fused 4.7 GB/s (2.11x) single thread
+
+## int-dot Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int dot q4_k neon k=1024 16384 KiB: decode+dot 1.7 GB/s, fused 4.2 GB/s (2.47x) single thread
+
+## int-dot Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int dot q5_0 neon k=1024 16384 KiB: decode+dot 1.9 GB/s, fused 2.1 GB/s (1.13x) single thread
+
+## int-dot Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int dot q4_0 neon k=1024 16384 KiB: decode+dot 1.7 GB/s, fused 3.9 GB/s (2.28x) single thread
+
+## int-dot Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int dot q8_0 neon k=1024 16384 KiB: decode+dot 3.3 GB/s, fused 9.2 GB/s (2.82x) single thread
+
+## int-dot Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int dot q6_k neondot k=1024 16384 KiB: decode+dot 4.1 GB/s, fused 6.3 GB/s (1.53x) single thread
+
+## int-dot Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int dot q4_k neondot k=1024 16384 KiB: decode+dot 3.4 GB/s, fused 4.8 GB/s (1.41x) single thread
+
+## int-dot Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int dot q5_0 neondot k=1024 16384 KiB: decode+dot 3.4 GB/s, fused 4.3 GB/s (1.25x) single thread
+
+## int-dot Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int dot q4_0 neondot k=1024 16384 KiB: decode+dot 3.6 GB/s, fused 6.1 GB/s (1.68x) single thread
+
+## int-tile Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int tile 4x8 kc=512 group=16 signs=False: 82.4 GOP/s single thread
+
+## int-tile Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int tile 4x8 kc=512 group=32 signs=True: 120.5 GOP/s single thread
+
