@@ -29,7 +29,8 @@ the tower, bypassing resizing and normalization, so that only the tower, the pro
   each slice's by <slice> / </slice>, a newline between slice rows). minicpmv4_7 (the tiny MiniCPM-V 4.7 of mk_tiny_minicpmv.py --v47): the same
   views and prompt, mm_token_type_ids marking the image rows, so the model lays them out on its canvas of M-RoPE positions; "positions" holds
   those positions ([T, H, W] per prompt row, MiniCPMV4_7Model.get_rope_index).
-- mistral3: one 64×48 image (an 8×6 patch grid, 4×3 merged tokens); the prompt is the processor's ([IMG] per merged token, [IMG_BREAK]
+- mistral3 / llava (the tiny LLaVA + Pixtral of mk_tiny_llava_pixtral.py, no merger: 8×6 tokens): one 64×48 image (an 8×6 patch grid, 4×3
+  merged tokens); the prompt is the processor's ([IMG] per merged token, [IMG_BREAK]
   after every row but the last, [IMG_END]). llama.cpp's mmproj appends the [IMG_BREAK] embedding in the tower, so the reference embeddings
   hold those rows too (the text model's [IMG_BREAK] embedding) and "expanded_ids" writes them as [IMG].
 - llama4: a 2×1 tile grid cut from a 112×56 image plus the global view (the negated 56×56 pattern) last, as Llama4ImageProcessor; the prompt
@@ -134,15 +135,19 @@ with torch.no_grad():
             all_layers = model(input_ids=input_ids, **kwargs).logits[0, -1]
             m.create_masks_for_vision_model = original
             print("max |logit diff| vs causal", (base - causal).abs().max().item(), "vs all layers", (base - all_layers).abs().max().item())
-    elif config.model_type == "mistral3":
+    elif config.model_type in ("mistral3", "llava"):
         width, height = 64, 48
         pixel_values = torch.from_numpy(sine(width, height))[None]
         image_sizes = torch.tensor([[height, width]])
-        features = model.model.get_image_features(pixel_values=pixel_values, image_sizes=image_sizes)
+        if config.model_type == "llava":
+            features = model.model.get_image_features(pixel_values=pixel_values, image_sizes=image_sizes, vision_feature_layer=-1,
+                                                      vision_feature_select_strategy="full")
+        else:
+            features = model.model.get_image_features(pixel_values=pixel_values, image_sizes=image_sizes)
         features = features.pooler_output if hasattr(features, "pooler_output") else features
         features = torch.cat(list(features)) if isinstance(features, (list, tuple)) else features
         features = features.reshape(-1, config.text_config.hidden_size)
-        step = config.vision_config.patch_size * config.spatial_merge_size
+        step = config.vision_config.patch_size * getattr(config, "spatial_merge_size", 1)
         rows, columns = height // step, width // step
         img, brk, end = (tokenizer.convert_tokens_to_ids(t) for t in ("[IMG]", "[IMG_BREAK]", "[IMG_END]"))
         break_row = model.get_input_embeddings().weight[brk][None]
