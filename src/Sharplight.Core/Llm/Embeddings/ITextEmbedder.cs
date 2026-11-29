@@ -15,7 +15,7 @@ namespace Sharplight.Llm.Embeddings;
 /// var embedder = provider.GetRequiredService&lt;ITextEmbedder&gt;();
 ///
 /// // A batch: one vector per text, in input order, plus token counts.
-/// EmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
+/// TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
 ///
 /// // Models that distinguish queries from documents define named prompts.
 /// var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { Prompt = "query" });
@@ -43,12 +43,12 @@ public interface ITextEmbedder : ITaskClient
     /// <param name="options">Prompt, truncation and dimensions, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
     /// <returns>One vector per input and the token counts.</returns>
-    public Task<EmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<TextEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Embeds pre-tokenized inputs as given (no prompt and no special tokens are added; truncated to <see cref="MaxSequenceLength"/>).</summary>
     /// <param name="tokens">The token ids of each input.</param>
     /// <param name="options">Truncation and dimensions (prompts do not apply), or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
     /// <returns>One vector per input and the token counts.</returns>
-    public Task<EmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<TextEmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
 }

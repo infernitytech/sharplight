@@ -88,7 +88,7 @@ public sealed class SmokeRunnerTests
         Assert.Equal(16000, audio.SampleRate);
         Assert.Equal(1, audio.Channels);
         Assert.Equal(24000, audio.Samples.Length);
-        Assert.True(audio.Samples.Max() > 0.1f);
+        Assert.True(audio.Samples.ToArray().Max() > 0.1f);
     }
 
     private static SmokeRunner Runner(TempDir dir, SmokeFeed feed, FakeRuntime runtime, FakeRecognizer vad)

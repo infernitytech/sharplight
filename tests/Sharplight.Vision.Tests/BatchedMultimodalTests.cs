@@ -112,7 +112,7 @@ public class BatchedMultimodalTests
     {
         using var session = model.CreateSession(image is null ? WellKnown.DecodeGraph : WellKnown.DecodeMultimodalGraph);
         var generator = new Generator(session, model.Tokenizer, vision);
-        var options = new GenerationOptions { MaxNewTokens = count, Sampling = SamplingOptions.Greedy, StopAtEog = stopAtEog };
+        var options = new TextGenerationOptions { MaxNewTokens = count, Sampling = SamplingOptions.Greedy, StopAtEog = stopAtEog };
         var tokens = image is null ? generator.Generate(prompt, options) : generator.Generate(prompt, [image], options);
         return [.. tokens.Where(t => t.Id >= 0).Select(t => t.Id)];
     }

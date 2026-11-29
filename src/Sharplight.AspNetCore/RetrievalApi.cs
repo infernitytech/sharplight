@@ -373,15 +373,15 @@ public static class RetrievalApi
         return model.Prompts.ContainsKey(name) ? name : null;
     }
 
-    private static JsonArray EmbeddingData(IReadOnlyList<float[]> vectors, bool base64)
+    private static JsonArray EmbeddingData(IReadOnlyList<ReadOnlyMemory<float>> vectors, bool base64)
     {
         var data = new JsonArray();
         for (int i = 0; i < vectors.Count; i++)
         {
             var vector = vectors[i];
             JsonNode embedding = base64
-                ? JsonValue.Create(Convert.ToBase64String(MemoryMarshal.AsBytes(vector.AsSpan())))
-                : new JsonArray([.. vector.Select(x => (JsonNode)JsonValue.Create(x))]);
+                ? JsonValue.Create(Convert.ToBase64String(MemoryMarshal.AsBytes(vector.Span)))
+                : new JsonArray([.. vector.ToArray().Select(x => (JsonNode)JsonValue.Create(x))]);
             data.Add(new JsonObject { ["object"] = "embedding", ["index"] = i, ["embedding"] = embedding });
         }
 

@@ -103,11 +103,11 @@ public class StableAudio3Tests
         var client = Assert.IsType<FlowAudioDiffusionClient>(generator);
         var latents = new AudioLatents(Frames, Channels, AudioModels.Floats("sa3_latent.f32"));
         var audio = client.Decode(latents, Request(), Options(), CancellationToken.None);
-        Report(gpu, "decoded reference latents", audio.Samples, AudioModels.Floats("sa3_wav.f32"), gpu ? 1e-2 : 1e-3);
+        Report(gpu, "decoded reference latents", audio.Samples.Span, AudioModels.Floats("sa3_wav.f32"), gpu ? 1e-2 : 1e-3);
 
         // The autoencoder's own dither moves the audio about as much as the reference's (34.7 dB there).
         var dithered = client.Decode(latents, Request(), Options() with { DecoderNoise = null, Seed = 5 }, CancellationToken.None);
-        double error = AudioModels.RelativeRms(dithered.Samples, audio.Samples);
+        double error = AudioModels.RelativeRms(dithered.Samples.Span, audio.Samples.Span);
         ParityReport.Write($"stable-audio-3 gpu={gpu} decoder dither: SNR {-20 * Math.Log10(error):F1} dB (reference dither {Snr("sa3_wav_dither.f32", "sa3_wav.f32"):F1} dB)");
         Assert.InRange(-20 * Math.Log10(error), 25, 45);
     }
@@ -135,7 +135,7 @@ public class StableAudio3Tests
         Report(gpu, "final latents", latents.Values, AudioModels.Floats("sa3_latent.f32"), tolerance);
 
         var audio = (await generator.GenerateAsync(Request(), Options())).Audio;
-        Report(gpu, "audio", audio.Samples, AudioModels.Floats("sa3_wav.f32"), tolerance * 2);
+        Report(gpu, "audio", audio.Samples.Span, AudioModels.Floats("sa3_wav.f32"), tolerance * 2);
     }
 
     [Theory]
@@ -171,9 +171,9 @@ public class StableAudio3Tests
         ParityReport.Write($"{name} gpu={gpu} 8 Euler steps with APG in {watch.Elapsed.TotalSeconds:F1} s");
         Report(gpu, $"{name} final latents", latents.Values, AudioModels.Floats($"{tag}_latent.f32"), tolerance);
         var client = Assert.IsType<FlowAudioDiffusionClient>(generator);
-        Report(gpu, $"{name} audio", client.Decode(latents, request, options, CancellationToken.None).Samples, AudioModels.Floats($"{tag}_wav.f32"), tolerance * 2);
+        Report(gpu, $"{name} audio", client.Decode(latents, request, options, CancellationToken.None).Samples.Span, AudioModels.Floats($"{tag}_wav.f32"), tolerance * 2);
         Report(gpu, $"{name} decoded reference latents", client.Decode(new AudioLatents(Frames, Channels, AudioModels.Floats($"{tag}_latent.f32")), request,
-            options, CancellationToken.None).Samples, AudioModels.Floats($"{tag}_wav.f32"), gpu ? 1e-2 : 1e-3);
+            options, CancellationToken.None).Samples.Span, AudioModels.Floats($"{tag}_wav.f32"), gpu ? 1e-2 : 1e-3);
     }
 
     [Fact]

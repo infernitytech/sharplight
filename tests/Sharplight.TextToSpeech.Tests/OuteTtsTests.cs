@@ -54,7 +54,7 @@ public class OuteTtsTests
         double energy = 0;
         for (int i = 0; i < reference.Length; i++)
         {
-            double d = audio.Samples[i] - reference[i];
+            double d = audio.Samples.Span[i] - reference[i];
             error += d * d;
             energy += (double)reference[i] * reference[i];
         }

@@ -196,14 +196,7 @@ public static class AudioApi
                 http.Response.ContentType = "audio/L16; rate=" + synthesizer.SampleRate.ToString(CultureInfo.InvariantCulture) + "; channels=1";
                 await foreach (var chunk in synthesizer.SynthesizeStreamingAsync(input, options, http.RequestAborted))
                 {
-                    var bytes = new byte[chunk.Samples.Length * 2];
-                    for (int i = 0; i < chunk.Samples.Length; i++)
-                    {
-                        short sample = (short)Math.Clamp((int)MathF.Round(chunk.Samples[i] * short.MaxValue), short.MinValue, short.MaxValue);
-                        bytes[2 * i] = (byte)sample;
-                        bytes[2 * i + 1] = (byte)(sample >> 8);
-                    }
-
+                    var bytes = Pcm16(chunk.Samples.Span);
                     await http.Response.Body.WriteAsync(bytes, http.RequestAborted);
                     await http.Response.Body.FlushAsync(http.RequestAborted);
                 }
@@ -309,4 +302,18 @@ public static class AudioApi
         => string.Create(CultureInfo.InvariantCulture, $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}{(vtt ? '.' : ',')}{time.Milliseconds:000}");
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    // Little-endian 16-bit PCM of float samples in [-1, 1] (clamped).
+    private static byte[] Pcm16(ReadOnlySpan<float> samples)
+    {
+        var bytes = new byte[samples.Length * 2];
+        for (int i = 0; i < samples.Length; i++)
+        {
+            short sample = (short)Math.Clamp((int)MathF.Round(samples[i] * short.MaxValue), short.MinValue, short.MaxValue);
+            bytes[2 * i] = (byte)sample;
+            bytes[2 * i + 1] = (byte)(sample >> 8);
+        }
+
+        return bytes;
+    }
 }

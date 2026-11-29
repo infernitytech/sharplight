@@ -99,7 +99,7 @@ internal sealed record SearchIndex(string Folder, string ModelId, int FileCount,
 
     /// <summary>A copy of <paramref name="vector"/> of length 1 (the zero vector stays zero).</summary>
     /// <param name="vector">An embedding.</param>
-    public static float[] Normalize(float[] vector)
+    public static float[] Normalize(ReadOnlySpan<float> vector)
     {
         double sum = 0;
         foreach (float value in vector)
@@ -108,17 +108,24 @@ internal sealed record SearchIndex(string Folder, string ModelId, int FileCount,
         }
 
         float scale = sum > 0 ? (float)(1 / Math.Sqrt(sum)) : 0;
-        return [.. vector.Select(value => value * scale)];
+        var unit = new float[vector.Length];
+        for (int i = 0; i < unit.Length; i++)
+        {
+            unit[i] = vector[i] * scale;
+        }
+
+        return unit;
     }
 
     /// <summary>The vectors of an embedding as 16-bit floats, row-major (how late-interaction indexes keep them).</summary>
     /// <param name="embedding">The token vectors.</param>
     public static Half[] ToHalf(MultiVectorEmbedding embedding)
     {
-        var values = new Half[embedding.Values.Length];
+        var source = embedding.Values.Span;
+        var values = new Half[source.Length];
         for (int i = 0; i < values.Length; i++)
         {
-            values[i] = (Half)embedding.Values[i];
+            values[i] = (Half)source[i];
         }
 
         return values;

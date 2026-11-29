@@ -285,7 +285,7 @@ public sealed class FfmpegEncoderTests
         double sum = 0;
         for (int i = first; i < last; i++)
         {
-            sum += audio.Samples[i] * (double)audio.Samples[i];
+            sum += audio.Samples.Span[i] * (double)audio.Samples.Span[i];
         }
 
         return Math.Sqrt(sum / Math.Max(1, last - first));

@@ -98,7 +98,7 @@ public class TripoSrTests
             Assert.InRange(vertexRatio, 0.98, 1.02);
             Assert.True(chamfer < 2e-3, $"{backend}: chamfer distance {chamfer}");
             Assert.True(Vector3.Distance(meanColor, expectedColor) < 2f, $"{backend}: mean colour {meanColor} vs {expectedColor}");
-            Assert.NotNull(mesh.Normals);
+            Assert.False(mesh.Normals.IsEmpty);
             double volume = SignedVolume(mesh);
             TestContext.Current.SendDiagnosticMessage($"TripoSR {backend}: volume {volume:g4} (reference {SignedVolume(expected):g4})");
             Assert.True(volume > 0, $"{backend}: the triangles face inward (volume {volume})");
@@ -258,11 +258,12 @@ public class TripoSrTests
     private static Mesh3D Turn(Mesh3D mesh)
     {
         var p = new float[mesh.Positions.Length];
+        ReadOnlySpan<float> q = mesh.Positions.Span;
         for (int v = 0; v < mesh.VertexCount; v++)
         {
-            p[3 * v] = -mesh.Positions[(3 * v) + 1];
-            p[(3 * v) + 1] = mesh.Positions[(3 * v) + 2];
-            p[(3 * v) + 2] = -mesh.Positions[3 * v];
+            p[3 * v] = -q[(3 * v) + 1];
+            p[(3 * v) + 1] = q[(3 * v) + 2];
+            p[(3 * v) + 2] = -q[3 * v];
         }
 
         return new Mesh3D(p, mesh.Indices, mesh.Colors);
@@ -271,9 +272,10 @@ public class TripoSrTests
     private static Vector3 MeanColor(Mesh3D mesh)
     {
         var sum = Vector3.Zero;
+        ReadOnlySpan<byte> colors = mesh.Colors.Span;
         for (int v = 0; v < mesh.VertexCount; v++)
         {
-            sum += new Vector3(mesh.Colors![3 * v], mesh.Colors[(3 * v) + 1], mesh.Colors[(3 * v) + 2]);
+            sum += new Vector3(colors[3 * v], colors[(3 * v) + 1], colors[(3 * v) + 2]);
         }
 
         return sum / mesh.VertexCount;
@@ -283,10 +285,11 @@ public class TripoSrTests
     private static double SignedVolume(Mesh3D mesh)
     {
         double volume = 0;
-        for (int t = 0; t < mesh.Indices.Length; t += 3)
+        ReadOnlySpan<int> indices = mesh.Indices.Span;
+        for (int t = 0; t < indices.Length; t += 3)
         {
-            var a = mesh.Position(mesh.Indices[t]);
-            volume += Vector3.Dot(a, Vector3.Cross(mesh.Position(mesh.Indices[t + 1]), mesh.Position(mesh.Indices[t + 2]))) / 6.0;
+            var a = mesh.Position(indices[t]);
+            volume += Vector3.Dot(a, Vector3.Cross(mesh.Position(indices[t + 1]), mesh.Position(indices[t + 2]))) / 6.0;
         }
 
         return volume;

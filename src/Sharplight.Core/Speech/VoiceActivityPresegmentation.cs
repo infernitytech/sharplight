@@ -91,6 +91,6 @@ internal static class VoiceActivityPresegmentation
         int channels = audio.Channels;
         long first = Math.Clamp(start, 0, audio.FrameCount);
         long last = Math.Clamp(end, first, audio.FrameCount);
-        return new AudioBuffer(audio.Samples.AsSpan((int)(first * channels), (int)((last - first) * channels)).ToArray(), audio.SampleRate, channels);
+        return new AudioBuffer(audio.Samples.Span.Slice((int)(first * channels), (int)((last - first) * channels)).ToArray(), audio.SampleRate, channels);
     }
 }

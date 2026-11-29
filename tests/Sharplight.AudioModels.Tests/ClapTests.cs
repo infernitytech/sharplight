@@ -24,14 +24,14 @@ public class ClapTests
         var input = new AudioBuffer(AudioModels.Floats("clap_in.f32"), 48000);
 
         var audio = await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions());
-        double audioError = AudioModels.RelativeRms(audio, AudioModels.Floats("clap_audio_embed.f32"));
+        double audioError = AudioModels.RelativeRms(audio.Span, AudioModels.Floats("clap_audio_embed.f32"));
         Assert.True(audioError < 2e-3, $"audio embedding relative RMS {audioError}");
 
         var expected = AudioModels.Floats("clap_text_embed.f32");
         for (int i = 0; i < s_labels.Length; i++)
         {
             var text = await embedder.EmbedTextAsync(s_labels[i], new AudioEmbeddingOptions());
-            double error = AudioModels.RelativeRms(text, expected.AsSpan(i * 512, 512));
+            double error = AudioModels.RelativeRms(text.Span, expected.AsSpan(i * 512, 512));
             Assert.True(error < 2e-3, $"text embedding '{s_labels[i]}' relative RMS {error}");
         }
     }
@@ -66,9 +66,9 @@ public class ClapTests
         samples.CopyTo(twice, 0);
         samples.CopyTo(twice, samples.Length);
         var averaged = await embedder.EmbedAudioAsync(new AudioBuffer(twice, 48000), new AudioEmbeddingOptions { LongAudio = LongAudioMode.Average });
-        Assert.True(AudioModels.RelativeRms(averaged, first) < 1e-4);
+        Assert.True(AudioModels.RelativeRms(averaged.Span, first.Span) < 1e-4);
         var half = await embedder.EmbedAudioAsync(new AudioBuffer(samples[..(samples.Length / 2)], 48000));
         Assert.Equal(512, half.Length);
-        Assert.True(Math.Abs(half.Sum(v => v * v) - 1.0) < 1e-3);
+        Assert.True(Math.Abs(half.ToArray().Sum(v => v * v) - 1.0) < 1e-3);
     }
 }

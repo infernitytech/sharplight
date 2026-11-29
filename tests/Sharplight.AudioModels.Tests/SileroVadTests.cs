@@ -24,7 +24,7 @@ public class SileroVadTests
         var probabilities = await detector.ComputeProbabilitiesAsync(audio);
         var expected = AudioModels.Floats($"silero_probs_{clip}.f32");
         Assert.Equal(expected.Length, probabilities.Length);
-        float worst = probabilities.Zip(expected, (a, b) => MathF.Abs(a - b)).Max();
+        float worst = probabilities.ToArray().Zip(expected, (a, b) => MathF.Abs(a - b)).Max();
         Assert.True(worst < 1e-3f, $"largest probability difference {worst}");
 
         var segments = await detector.DetectAsync(audio);

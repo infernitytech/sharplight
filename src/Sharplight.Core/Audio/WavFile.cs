@@ -131,7 +131,7 @@ public static class WavFile
         writer.Write("data"u8);
         writer.Write(dataSize);
         var data = new byte[dataSize];
-        Encode(audio.Samples, format, data);
+        Encode(audio.Samples.Span, format, data);
         writer.Write(data);
         if ((dataSize & 1) != 0)
         {
@@ -168,7 +168,7 @@ public static class WavFile
         return samples;
     }
 
-    private static void Encode(float[] samples, WavSampleFormat format, Span<byte> data)
+    private static void Encode(ReadOnlySpan<float> samples, WavSampleFormat format, Span<byte> data)
     {
         for (int i = 0; i < samples.Length; i++)
         {

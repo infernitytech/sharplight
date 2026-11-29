@@ -19,11 +19,11 @@ public sealed class Generator(InferenceSession session, ITokenizer tokenizer, Vi
     public GenerationStats? LastStats { get; private set; }
 
     /// <summary>Continues the session's context with <paramref name="prompt"/> and streams generated text.</summary>
-    public IEnumerable<GeneratedToken> Generate(string prompt, GenerationOptions options, bool parseSpecial = true)
+    public IEnumerable<GeneratedToken> Generate(string prompt, TextGenerationOptions options, bool parseSpecial = true)
         => Generate(tokenizer.Encode(prompt, addSpecial: session.Position == 0, parseSpecial: parseSpecial), options);
 
     /// <summary>Continues the session's context with already tokenized <paramref name="promptTokens"/> and streams generated text.</summary>
-    public IEnumerable<GeneratedToken> Generate(int[] promptTokens, GenerationOptions options)
+    public IEnumerable<GeneratedToken> Generate(int[] promptTokens, TextGenerationOptions options)
         => Generate(promptTokens, () => session.Process(promptTokens), row => session.ProcessSampled(promptTokens, row).Token, options);
 
     /// <summary>Time spent preprocessing and encoding the images of the last multimodal generation.</summary>
@@ -34,7 +34,7 @@ public sealed class Generator(InferenceSession session, ITokenizer tokenizer, Vi
     /// <c>&lt;|image_pad|&gt;</c> token text) per entry of <paramref name="images"/>, in order, and streams generated text.
     /// The architecture's multimodal support expands the placeholders (see <see cref="IMultimodalArchitecture"/>).
     /// </summary>
-    public IEnumerable<GeneratedToken> Generate(string prompt, IReadOnlyList<ImageInput> images, GenerationOptions options, bool parseSpecial = true)
+    public IEnumerable<GeneratedToken> Generate(string prompt, IReadOnlyList<ImageInput> images, TextGenerationOptions options, bool parseSpecial = true)
     {
         if (images.Count == 0)
         {
@@ -69,7 +69,7 @@ public sealed class Generator(InferenceSession session, ITokenizer tokenizer, Vi
         => session.SamplesOnDevice && sampler.DeviceRow(index) is { } row ? deviceStep(row) : sampler.Sample(logitsStep());
 
     private IEnumerable<GeneratedToken> Generate(int[] promptTokens, Func<float[]> prefillStep, Func<SamplingRow, int> sampledPrefillStep,
-        GenerationOptions options, int? promptRows = null)
+        TextGenerationOptions options, int? promptRows = null)
     {
         if (session.ReasoningEfforts is { } efforts)
         {

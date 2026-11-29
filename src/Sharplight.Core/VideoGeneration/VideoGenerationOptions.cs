@@ -38,9 +38,9 @@ public sealed record VideoGenerationOptions
 
     /// <summary>
     /// Explicit initial noise instead of the seeded noise: unit Gaussian values in the model's latent layout [channels, latent frames,
-    /// height / s, width / s]; used to reproduce another implementation's run exactly. <see langword="null"/> draws it from <see cref="Seed"/>.
+    /// height / s, width / s]; used to reproduce another implementation's run exactly. Empty (the default) draws it from <see cref="Seed"/>.
     /// </summary>
-    public float[]? InitialNoise { get; init; }
+    public ReadOnlyMemory<float> InitialNoise { get; init; }
 
     /// <summary>
     /// Every how many steps the streaming call attaches low-resolution preview frames of the current estimate to its update

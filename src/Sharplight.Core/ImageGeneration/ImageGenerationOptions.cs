@@ -33,9 +33,9 @@ public sealed record ImageGenerationOptions
     /// <summary>
     /// Explicit initial noise instead of the seeded noise: unit Gaussian values of all images, image after image, each in the model's
     /// latent layout (for the latent-diffusion pipeline [channels, height / 8, width / 8]); used to reproduce another implementation's
-    /// run exactly. <see langword="null"/> draws the noise from <see cref="Seed"/>.
+    /// run exactly. Empty (the default) draws the noise from <see cref="Seed"/>. Not copied: keep the buffer unchanged while the request runs.
     /// </summary>
-    public float[]? InitialNoise { get; init; }
+    public ReadOnlyMemory<float> InitialNoise { get; init; }
 
     /// <summary>
     /// Every how many steps the streaming call attaches a low-resolution preview of the current estimate to its update

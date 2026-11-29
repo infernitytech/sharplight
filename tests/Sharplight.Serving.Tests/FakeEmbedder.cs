@@ -19,10 +19,10 @@ internal sealed class FakeEmbedder : ITextEmbedder
         return [.. (prefix + text).Select(c => (int)c)];
     }
 
-    public Task<EmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => EmbedTokensAsync([.. texts.Select(t => (IReadOnlyList<int>)Tokenize(t, options))], options, cancellationToken);
 
-    public Task<EmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextEmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -30,7 +30,7 @@ internal sealed class FakeEmbedder : ITextEmbedder
         }
         catch (Exception error)
         {
-            return Task.FromException<EmbeddingResult>(error);
+            return Task.FromException<TextEmbeddingResult>(error);
         }
     }
 
@@ -40,11 +40,11 @@ internal sealed class FakeEmbedder : ITextEmbedder
     {
     }
 
-    private EmbeddingResult EmbedTokens(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options)
+    private TextEmbeddingResult EmbedTokens(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options)
     {
         options ??= new TextEmbeddingOptions();
         Calls.Add(options);
-        var vectors = new List<float[]>();
+        var vectors = new List<ReadOnlyMemory<float>>();
         foreach (var t in tokens)
         {
             if (t.Count > MaxSequenceLength && !options.Truncate)
@@ -66,6 +66,6 @@ internal sealed class FakeEmbedder : ITextEmbedder
 
             vectors.Add(v);
         }
-        return new EmbeddingResult(vectors, [.. tokens.Select(t => Math.Min(t.Count, MaxSequenceLength))]);
+        return new TextEmbeddingResult(vectors, [.. tokens.Select(t => Math.Min(t.Count, MaxSequenceLength))]);
     }
 }

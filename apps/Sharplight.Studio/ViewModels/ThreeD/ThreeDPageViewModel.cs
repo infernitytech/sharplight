@@ -440,13 +440,14 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             return (request, null, $"built-in ({remover.Id} failed)");
         }
 
-        if (result.Alpha is not { } matte || result.Width != image.Width || result.Height != image.Height)
+        if (result.Alpha.IsEmpty || result.Width != image.Width || result.Height != image.Height)
         {
             string message = $"{remover.Id} gives no matte (only matting models such as BiRefNet or RMBG-2.0 do); the model's own background removal was used.";
             Services.Dispatcher.Post(() => Notice = message);
             return (request, null, $"built-in ({remover.Id} gives no matte)");
         }
 
+        var matte = result.Alpha.Span;
         var alpha = new byte[matte.Length];
         for (int i = 0; i < alpha.Length; i++)
         {
@@ -476,7 +477,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         string shape = mesh.TriangleCount > 0
             ? string.Create(culture, $"{mesh.VertexCount:N0} vertices · {mesh.TriangleCount:N0} triangles")
             : string.Create(culture, $"{mesh.VertexCount:N0} points");
-        return shape + string.Create(culture, $" · {size.X:0.##} × {size.Y:0.##} × {size.Z:0.##}") + (mesh.Colors is null ? "" : " · vertex colours");
+        return shape + string.Create(culture, $" · {size.X:0.##} × {size.Y:0.##} × {size.Z:0.##}") + (mesh.Colors.IsEmpty ? "" : " · vertex colours");
     }
 
     /// <summary>The gallery thumbnail: the default view of the object as a PNG.</summary>
