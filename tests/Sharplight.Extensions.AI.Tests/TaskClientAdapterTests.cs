@@ -117,6 +117,20 @@ public class TaskClientAdapterTests
         Assert.IsType<SharplightImageGenerator>(provider.GetRequiredService<IImageGenerator>());
     }
 
+    [Fact]
+    public void AdapterRegistrationsAreIdempotent()
+    {
+        var services = new ServiceCollection()
+            .AddSingleton<ISpeechRecognizer, FakeRecognizer>()
+            .AddKeyedSingleton<ISpeechSynthesizer, FakeSynthesizer>("tts")
+            .AddSharplightSpeechToTextClient()
+            .AddSharplightSpeechToTextClient()
+            .AddSharplightTextToSpeechClient("tts")
+            .AddSharplightTextToSpeechClient("tts");
+        Assert.Single(services, d => d.ServiceType == typeof(ISpeechToTextClient));
+        Assert.Single(services, d => d.ServiceType == typeof(ITextToSpeechClient) && Equals(d.ServiceKey, "tts"));
+    }
+
     private static MemoryStream Wave(AudioBuffer audio)
     {
         var stream = new MemoryStream();

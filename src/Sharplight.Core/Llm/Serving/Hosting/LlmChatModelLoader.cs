@@ -100,7 +100,8 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             var speculator = chat.MtpDraftTokens > 0 && model.HasDraftHead
                 ? model.CreateMtpSpeculator(chat.Slots, chat.MtpDraftTokens, owner.Load.ContextLength, kvTokens, media)
                 : chat.Speculator?.Invoke(model);
-            var options = owner._chat.Engine with { Speculator = speculator ?? owner._chat.Engine.Speculator };
+            var options = owner._chat.Engine.Copy();
+            options.Speculator = speculator ?? owner._chat.Engine.Speculator;
             int? logitsRows = options.Speculator is { } spec
                 ? owner._chat.Slots + Math.Min(owner._chat.Slots, options.SpeculationMaxBatch) * spec.MaxDraftTokens
                 : null;
@@ -123,7 +124,9 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                 // The vision encoder before the engine starts its scheduler thread (which prepares the decode steps on the device).
                 images = media && decoder.EmbeddingWidth > 0 ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
                 engine = new InferenceEngine(decoder, model.Tokenizer, options);
-                var service = new ModelService(engine, model.ChatTemplate, owner._chat.Service with { ModelName = owner.ModelName }, images);
+                var serviceOptions = owner._chat.Service.Copy();
+                serviceOptions.ModelName = owner.ModelName;
+                var service = new ModelService(engine, model.ChatTemplate, serviceOptions, images);
                 _consumed = true;   // the instance owns the model now
                 long head = speculator?.DeviceMemoryBytes ?? 0;
                 return new ChatModelInstance(model, engine, service, decoder.DeviceMemoryBytes + head + (images?.DeviceMemoryBytes ?? 0), images: images);

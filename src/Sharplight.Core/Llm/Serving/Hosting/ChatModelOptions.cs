@@ -4,7 +4,7 @@ using Sharplight.Llm.Serving.Speculative;
 namespace Sharplight.Llm.Serving.Hosting;
 
 /// <summary>How a chat model is served: batching slots, engine and chat-service settings.</summary>
-public sealed record ChatModelOptions
+public sealed class ChatModelOptions
 {
     /// <summary>Concurrent sequences batched per forward pass, each with the load option's context length.</summary>
     public int Slots { get; set; } = 4;

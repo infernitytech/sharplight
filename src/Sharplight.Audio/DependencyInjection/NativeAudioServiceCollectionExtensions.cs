@@ -29,11 +29,11 @@ public static class NativeAudioServiceCollectionExtensions
             services.AddWavAudio();
             if (!services.Any(d => d.ServiceType == typeof(NativeAudioRegistration)))
             {
-                services.AddSingleton<NativeAudioRegistration>();
+                services.TryAddSingleton<NativeAudioRegistration>();
                 services.RemoveAll<IAudioDecoder>();
                 services.RemoveAll<IAudioEncoder>();
-                services.AddSingleton<IAudioDecoder>(_ => NativeAudioLibrary.IsAvailable ? new NativeAudioDecoder() : new WavAudioDecoder());
-                services.AddSingleton<IAudioEncoder>(_ => NativeAudioLibrary.IsAvailable ? new NativeAudioEncoder() : new WavAudioEncoder());
+                services.TryAddSingleton<IAudioDecoder>(_ => NativeAudioLibrary.IsAvailable ? new NativeAudioDecoder() : new WavAudioDecoder());
+                services.TryAddSingleton<IAudioEncoder>(_ => NativeAudioLibrary.IsAvailable ? new NativeAudioEncoder() : new WavAudioEncoder());
             }
 
             services.TryAddSingleton<NativeAudioDeviceProvider>();
