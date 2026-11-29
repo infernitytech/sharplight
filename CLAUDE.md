@@ -243,6 +243,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   not llama-mtmd-cli. MiniCPM-V 4.0's image rows are scaled by the text embedding scale (`embeddings.text_scaled`). openbmb's remote code runs in
   `~/venvs/minicpmv` on fedora-blackwell (torch 2.6 CPU, transformers 4.51), sandboxed (`env -i … HF_HUB_OFFLINE=1`); MiniCPM-V-2_6 is gated, the
   MiniCPM-o-2_6 code has the same processor and tower (but other token ids: compare placeholder text, not ids).
+- DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
+  rows plus the `disentangled_index` attribute, `DisentangledAttention`; CPU AttentionOp and the GPUs' per-(head, query) kernel only). Token
+  classifiers get the `classify_tokens` graph. References: `Fixtures/make_deberta_reference.py` (Embeddings.Tests; fedora-blackwell venv
+  `~/venvs/llama4`, transformers 5.24), real models in `~/models/hf/{deberta-v3-base,deberta-v3-xsmall,DeBERTa-v3-base-mnli-fever-anli,EdgeCoder-31M}`,
+  tiny ones in artifact `models/tiny-deberta-v2-issue-196.tar.gz` (into `~/models/hf`).
 - Quantized HF formats decoded at import (AQLM, HIGGS, VPTQ, EXL2, FP-Quant, SpQR) are checked bit for bit against `tools/*-reference-dense.py`
   (written to `<model>/sharplight-reference/dense.safetensors`) and end to end by `DequantizedCheckpointParityTests` (perplexity within 3 % of
   `tools/dequantized-parity.py <mode>-dense`; runs on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`). SpQR (#23): spqr_quant JIT-builds its CUDA
@@ -347,6 +352,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   rows are batched, which speculative verification and prefix-cache snapshots rely on.
   FLA's split form of the chunked delta rule (stored per-chunk states, chunk-parallel outputs) was measured slower than the
   fused sequential pass on both providers (#115, benchmarks §134; patch in `bench/results/s134/`) — don't redo it without a new idea.
+  ONNX `LinearAttention` takes the chunked kernels for every rule (`NO_DELTA` for linear / gated) and grouped query heads (`KV_REP`: one virtual
+  head per query head, state carried per query head; #159, §159); only per-key-dim decay stays per-column.
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
   prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants) and CUDA's SSD state pass takes 64 columns (#162, §136; Vulkan not re-measured).
 - MoE experts on disk (`ExpertStore`, `--experts-on-disk`): the slot cache evicts by frequency (#5, benchmarks §138;

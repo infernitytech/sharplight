@@ -344,12 +344,14 @@ public static partial class StandardOps
     /// [first, first + count) of its span; with <c>causal</c> additionally only rows ≤ t (self-attention, so q and k rows
     /// coincide). An empty span yields zeros. Lets one pass attend independently within many concatenated sequences.</item>
     /// </list>
+    /// With attribute <c>disentangled_index</c> a last input follows: DeBERTa's disentangled relative position bias (see
+    /// <see cref="DisentangledAttention"/>).
     /// Batched form (attributes <c>sequence_rows</c> = R &gt; 0 and <c>sequence_keys</c> = L &gt; 0, bidirectional, without spans,
     /// window or position biases): the T query rows are T / R sequences of R rows and the S key rows the same number of
     /// sequences of L rows; query rows [b·R, (b+1)·R) see only key rows [b·L, (b+1)·L). Batched encoders (B images or
     /// sentences) run as one op over [B·R, H, D] queries this way.
     /// </summary>
-    public static readonly OpSchema Attention = new("Attention", OpCategory.Composite, 3, 4, (i, a) =>
+    public static readonly OpSchema Attention = new("Attention", OpCategory.Composite, 3, 5, (i, a) =>
     {
         var q = i[0].Shape;
         var v = i[2].Shape;
