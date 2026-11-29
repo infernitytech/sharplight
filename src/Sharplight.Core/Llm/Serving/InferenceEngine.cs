@@ -736,6 +736,7 @@ public sealed class InferenceEngine : IDisposable
     /// Paged KV cache: whether the prompt's blocks and some room to grow (up to <see cref="KvGrowthReserve"/> tokens; one token under
     /// <see cref="KvAdmissionPolicy.Preempt"/>) fit next to what the running sequences still need: the rest of their prompts plus the
     /// same growth reserve. Cache blocks of idle slots count as free; preempted sequences are recomputed before anything new is admitted.
+    /// With a window pool smaller than every slot's window, the window blocks the running sequences and this one keep must fit it too.
     /// </summary>
     private bool HasKvRoomFor(EngineSequence seq)
     {
@@ -778,7 +779,33 @@ public sealed class InferenceEngine : IDisposable
             need -= inUse;
         }
 
-        return available - reserve >= need;
+        return available - reserve >= need && HasWindowRoom();
+
+        // A window pool smaller than every slot's window (IBatchDecoder.KvWindowBlocksTotal): the running sequences and this one each keep
+        // up to a window of blocks (fewer while shorter than a window) next to one step's new rows. Idle slots' window blocks are evicted
+        // when needed (EnsureKvBlocksForDecode), so they count as free.
+        bool HasWindowRoom()
+        {
+            int slotBlocks = _decoder.KvWindowSlotBlocks;
+            if (slotBlocks <= 0)
+            {
+                return true;
+            }
+
+            int bs = _decoder.KvBlockSize;
+            long windowNeed = (_decoder.MaxBatchTokens + bs - 1) / bs;
+            foreach (var a in _active)
+            {
+                int pending = a.Prefilling && a.Leader is null ? a.Prompt.Length - a.PromptPos : 0;
+                windowNeed += WindowBlocks((long)_decoder.Length(a.Slot!.Index) + pending + Growth(a));
+            }
+
+            windowNeed += WindowBlocks((long)seq.Prompt.Length + Growth(seq));
+            return windowNeed <= _decoder.KvWindowBlocksTotal;
+
+            // Blocks of a sequence of this many tokens and a copy-on-write block, at most a window's.
+            long WindowBlocks(long tokens) => Math.Min(slotBlocks, (tokens + bs - 1) / bs + 1);
+        }
 
         int Growth(EngineSequence s)
         {
@@ -1062,9 +1089,12 @@ public sealed class InferenceEngine : IDisposable
     /// <summary>
     /// Attaches the cached blocks that continue a slot holding exactly the first <paramref name="pos"/> tokens of <paramref name="tokens"/>
     /// (a whole number of blocks; <paramref name="hashes"/>: the hashes of the blocks of <paramref name="tokens"/>) and returns the tokens added.
-    /// Nothing is attached when that would take more than <paramref name="freeBudget"/> free (cached) blocks.
+    /// Nothing is attached when that would take more than <paramref name="freeBudget"/> free (cached) blocks, or when fewer than one slot's
+    /// window blocks (<see cref="IBatchDecoder.KvWindowSlotBlocks"/>, the most the attached window can take) are left of
+    /// <paramref name="windowBudget"/>.
     /// </summary>
-    private int AttachCached(EngineSequence seq, EngineSlot slot, IReadOnlyList<int> tokens, List<UInt128> hashes, int pos, int freeBudget = int.MaxValue)
+    private int AttachCached(EngineSequence seq, EngineSlot slot, IReadOnlyList<int> tokens, List<UInt128> hashes, int pos, int freeBudget = int.MaxValue,
+        int windowBudget = int.MaxValue)
     {
         int bs = _decoder.KvBlockSize;
         int first = pos / bs;
@@ -1080,6 +1110,11 @@ public sealed class InferenceEngine : IDisposable
         }
 
         if (freeBudget != int.MaxValue && _decoder.FindKvBlocks(CollectionsMarshal.AsSpan(hashes)[first..], out int inUse) - inUse > freeBudget)
+        {
+            return 0;
+        }
+
+        if (windowBudget != int.MaxValue && windowBudget < _decoder.KvWindowSlotBlocks)
         {
             return 0;
         }
@@ -1554,6 +1589,9 @@ public sealed class InferenceEngine : IDisposable
 
         /// <summary>Free KV blocks (only meaningful with a paged cache).</summary>
         public int KvBlocks;
+
+        /// <summary>Free blocks of the window-sized caches' pool (<see cref="int.MaxValue"/> without one).</summary>
+        public int WindowBlocks;
     }
 
     /// <summary>
@@ -1648,7 +1686,7 @@ public sealed class InferenceEngine : IDisposable
         int stepTokens = StepTokens();
         EncodeMedia();
         var budget = new StepBudget { Tokens = stepTokens, LogitsRows = _decoder.MaxLogitsRows };
-        budget.KvBlocks = EnsureKvBlocksForDecode();
+        (budget.KvBlocks, budget.WindowBlocks) = EnsureKvBlocksForDecode();
         ScheduleDecode(ref budget);
         ScheduleReplay(ref budget);
         ScheduleChunkedPrefill(ref budget);
@@ -1659,7 +1697,7 @@ public sealed class InferenceEngine : IDisposable
             // Paged cache: every running sequence waits for blocks the others hold; the newest gives its blocks back.
             if (Paged && _active.Count > 1)
             {
-                PreemptNewest();
+                PreemptNewest(main: true, window: true);
             }
 
             return;
@@ -1895,12 +1933,14 @@ public sealed class InferenceEngine : IDisposable
 
             int n = Math.Min(Math.Min(s.InputLength, budget.Tokens), budget.LogitsRows);
             int blocks = _decoder.KvBlocksNeeded(s.Slot!.Index, n);
-            if (blocks > budget.KvBlocks)
+            int windowBlocks = _decoder.KvWindowBlocksNeeded(s.Slot!.Index, n);
+            if (blocks > budget.KvBlocks || windowBlocks > budget.WindowBlocks)
             {
                 continue;
             }
 
             budget.KvBlocks -= blocks;
+            budget.WindowBlocks -= windowBlocks;
             AddInput(s, new SequenceInput(s.Slot!.Index, s.Input.AsMemory(0, n), true, n, Speculative: n > 1));
             budget.Tokens -= n;
             budget.LogitsRows -= n;
@@ -1920,9 +1960,10 @@ public sealed class InferenceEngine : IDisposable
             if (CachesBlocks && s.ReplayHashes is { } rh)
             {
                 // Blocks of the preempted context that are still cached come back without recomputation (taking cached free blocks).
-                int free = _decoder.KvBlocksFree;
-                s.ReplayPos += AttachCached(s, s.Slot!, replay, rh, s.ReplayPos, budget.KvBlocks);
+                int free = _decoder.KvBlocksFree, windowFree = _decoder.KvWindowBlocksFree;
+                s.ReplayPos += AttachCached(s, s.Slot!, replay, rh, s.ReplayPos, budget.KvBlocks, budget.WindowBlocks);
                 budget.KvBlocks -= free - _decoder.KvBlocksFree;
+                budget.WindowBlocks -= windowFree - _decoder.KvWindowBlocksFree;
                 if (s.ReplayPos == replay.Length)
                 {
                     s.Replay = null;
@@ -1931,7 +1972,7 @@ public sealed class InferenceEngine : IDisposable
                 }
             }
 
-            int replayRoom = Math.Min(budget.Tokens, KvRoom(s.Slot!, budget.KvBlocks));
+            int replayRoom = Math.Min(budget.Tokens, KvRoom(s.Slot!, budget));
             int chunk = Math.Min(Math.Min(_prefillChunk, replay.Length - s.ReplayPos), replayRoom);
             chunk = ClipToWholeMedia(s, s.ReplayPos, ClipToEncodedMedia(s, s.ReplayPos, chunk), replayRoom);
             if (chunk <= 0)
@@ -1940,6 +1981,7 @@ public sealed class InferenceEngine : IDisposable
             }
 
             budget.KvBlocks -= _decoder.KvBlocksNeeded(s.Slot!.Index, chunk);
+            budget.WindowBlocks -= _decoder.KvWindowBlocksNeeded(s.Slot!.Index, chunk);
             AddInput(s, new SequenceInput(s.Slot!.Index, replay.AsMemory(s.ReplayPos, chunk), false), replay: true);
             budget.Tokens -= chunk;
         }
@@ -1963,9 +2005,10 @@ public sealed class InferenceEngine : IDisposable
             if (CachesBlocks && !s.Request.BypassPrefixCache && s.PromptHashes is { } hashes)
             {
                 // Blocks published since admission (another prompt computed them meanwhile) are attached mid-prompt.
-                int free = _decoder.KvBlocksFree;
-                int added = AttachCached(s, s.Slot!, s.Prompt, hashes, s.PromptPos, budget.KvBlocks);
+                int free = _decoder.KvBlocksFree, windowFree = _decoder.KvWindowBlocksFree;
+                int added = AttachCached(s, s.Slot!, s.Prompt, hashes, s.PromptPos, budget.KvBlocks, budget.WindowBlocks);
                 budget.KvBlocks -= free - _decoder.KvBlocksFree;
+                budget.WindowBlocks -= windowFree - _decoder.KvWindowBlocksFree;
                 if (added > 0)
                 {
                     s.TraceClip = $" attach{added}";
@@ -1976,7 +2019,7 @@ public sealed class InferenceEngine : IDisposable
             }
 
             int rest = s.Prompt.Length - s.PromptPos;
-            int room = KvRoom(s.Slot!, budget.KvBlocks);
+            int room = KvRoom(s.Slot!, budget);
             int chunk = Math.Min(Math.Min(Math.Min(_prefillChunk, rest), budget.Tokens), room);
             bool budgetCut = chunk == budget.Tokens && chunk < rest && rest <= Math.Min(_prefillChunk, room);
             chunk = ClipPrefillChunk(s, chunk);
@@ -2005,6 +2048,7 @@ public sealed class InferenceEngine : IDisposable
             }
 
             budget.KvBlocks -= _decoder.KvBlocksNeeded(s.Slot!.Index, chunk);
+            budget.WindowBlocks -= _decoder.KvWindowBlocksNeeded(s.Slot!.Index, chunk);
             int insideRows = InsideSnapshotRows(s, chunk);
             AddInput(s, new SequenceInput(s.Slot!.Index, s.Prompt.AsMemory(s.PromptPos, chunk), last) { StateSnapshotRows = insideRows });
             budget.Tokens -= chunk;
@@ -2519,6 +2563,9 @@ public sealed class InferenceEngine : IDisposable
         _stepReplay.Add(replay);
     }
 
+    /// <summary>Tokens a slot can still append within the step's free blocks, main and window ones (unbounded without a paged cache).</summary>
+    private int KvRoom(EngineSlot slot, in StepBudget budget) => KvRoom(slot, Math.Min(budget.KvBlocks, budget.WindowBlocks));
+
     /// <summary>Tokens a slot can still append with <paramref name="freeBlocks"/> more blocks (unbounded without a paged cache).</summary>
     private int KvRoom(EngineSlot slot, int freeBlocks)
     {
@@ -2536,59 +2583,69 @@ public sealed class InferenceEngine : IDisposable
     /// <summary>
     /// Paged KV cache: frees blocks until every decoding sequence can append its next tokens, first from idle slots' cached
     /// contexts (least recently used first), then by preempting the newest running sequences (their context is recomputed when
-    /// blocks are free again). Idle contexts also give way to the next chunks of prompts and recomputations. Returns the free
-    /// blocks (<see cref="int.MaxValue"/> without a paged cache).
+    /// blocks are free again). Idle contexts also give way to the next chunks of prompts and recomputations. The same holds for the
+    /// blocks of the window-sized caches when their pool is smaller than every slot's window (<see cref="IBatchDecoder.KvWindowBlocksFree"/>).
+    /// Returns the free blocks and free window blocks (<see cref="int.MaxValue"/> without a paged cache, or without a window pool).
     /// </summary>
-    private int EnsureKvBlocksForDecode()
+    private (int Main, int Window) EnsureKvBlocksForDecode()
     {
         if (!Paged)
         {
-            return int.MaxValue;
+            return (int.MaxValue, int.MaxValue);
         }
 
         while (true)
         {
-            int decode = 0;
-            int chunks = 0;
+            int decode = 0, chunks = 0, windowDecode = 0, windowChunks = 0;
             foreach (var s in _active)
             {
                 int slot = s.Slot!.Index;
-                if (s.Replay is { } replay)
+                int tokens = s.Replay is { } replay ? Math.Min(_prefillChunk, replay.Length - s.ReplayPos)
+                    : s.Prefilling ? (s.Leader is null ? Math.Min(_prefillChunk, s.Prompt.Length - s.PromptPos) : 0)
+                    : s.InputLength;
+                if (s.Replay is not null || s.Prefilling)
                 {
-                    chunks += _decoder.KvBlocksNeeded(slot, Math.Min(_prefillChunk, replay.Length - s.ReplayPos));
-                }
-                else if (s.Prefilling)
-                {
-                    chunks += s.Leader is null ? _decoder.KvBlocksNeeded(slot, Math.Min(_prefillChunk, s.Prompt.Length - s.PromptPos)) : 0;
+                    chunks += _decoder.KvBlocksNeeded(slot, tokens);
+                    windowChunks += _decoder.KvWindowBlocksNeeded(slot, tokens);
                 }
                 else
                 {
-                    decode += _decoder.KvBlocksNeeded(slot, s.InputLength);
+                    decode += _decoder.KvBlocksNeeded(slot, tokens);
+                    windowDecode += _decoder.KvWindowBlocksNeeded(slot, tokens);
                 }
             }
 
             int free = _decoder.KvBlocksFree;
-            if (decode > free)
+            int windowFree = _decoder.KvWindowBlocksFree;
+            bool mainShort = decode > free, windowShort = windowDecode > windowFree;
+            if (mainShort || windowShort)
             {
-                if (!EvictIdleSlot() && !PreemptNewest())
+                if (!EvictIdleSlot(mainShort, windowShort) && !PreemptNewest(mainShort, windowShort))
                 {
-                    return free;
+                    return (free, windowFree);
                 }
             }
-            else if (decode + chunks <= free || !EvictIdleSlot())
+            else
             {
-                return free;
+                bool mainChunks = decode + chunks > free, windowChunksShort = windowDecode + windowChunks > windowFree;
+                if ((!mainChunks && !windowChunksShort) || !EvictIdleSlot(mainChunks, windowChunksShort))
+                {
+                    return (free, windowFree);
+                }
             }
         }
     }
 
-    /// <summary>Drops the cached context of the least recently used idle slot that holds unshared blocks.</summary>
-    private bool EvictIdleSlot()
+    /// <summary>
+    /// Drops the cached context of the least recently used idle slot that holds unshared blocks of the pools that are short:
+    /// <paramref name="main"/> blocks and / or <paramref name="window"/> blocks.
+    /// </summary>
+    private bool EvictIdleSlot(bool main = true, bool window = false)
     {
         EngineSlot? victim = null;
         foreach (var slot in _slots)
         {
-            if (slot.Active is null && slot.Tokens.Count > 0 && _decoder.KvBlocksReleasable(slot.Index) > 0 && (victim is null || slot.LastUsed < victim.LastUsed))
+            if (slot.Active is null && slot.Tokens.Count > 0 && Releases(slot.Index, main, window) && (victim is null || slot.LastUsed < victim.LastUsed))
             {
                 victim = slot;
             }
@@ -2603,17 +2660,22 @@ public sealed class InferenceEngine : IDisposable
         return true;
     }
 
+    /// <summary>Whether resetting the slot frees blocks of a pool that is short (<paramref name="main"/> and / or <paramref name="window"/> blocks).</summary>
+    private bool Releases(int slot, bool main, bool window)
+        => (main && _decoder.KvBlocksReleasable(slot) > 0) || (window && _decoder.KvWindowBlocksReleasable(slot) > 0);
+
     /// <summary>
-    /// Takes the KV blocks of the most recently admitted running sequence that holds unshared blocks (never the only running one);
-    /// it keeps its slot and recomputes its context later.
+    /// Takes the KV blocks of the most recently admitted running sequence that holds unshared blocks of a pool that is short
+    /// (<paramref name="main"/> and / or <paramref name="window"/> blocks; never the only running one); it keeps its slot and recomputes its
+    /// context later.
     /// </summary>
-    private bool PreemptNewest()
+    private bool PreemptNewest(bool main, bool window)
     {
         EngineSequence? victim = null;
         int candidates = 0;
         foreach (var s in _active)
         {
-            if (_decoder.KvBlocksReleasable(s.Slot!.Index) == 0)
+            if (!Releases(s.Slot!.Index, main, window))
             {
                 continue;
             }

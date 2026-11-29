@@ -87,6 +87,9 @@ public sealed record HostedModelSettings
     /// <summary>Recurrent-state snapshots for prefix caching, or null for the default.</summary>
     public int? KvStateSnapshots { get; init; }
 
+    /// <summary>Slots the window-sized KV pool is sized for, or null for all.</summary>
+    public int? KvWindowSlots { get; init; }
+
     /// <summary>Token budget of one engine step, or null.</summary>
     public int? StepTokens { get; init; }
 
@@ -157,6 +160,7 @@ public sealed record HostedModelSettings
             PrefillChunk = defaults.PrefillChunk,
             PrefixCache = defaults.PrefixCache,
             KvStateSnapshots = defaults.KvStateSnapshots,
+            KvWindowSlots = defaults.KvWindowSlots,
             StepTokens = defaults.StepTokens,
             MinStepTokens = defaults.MinStepTokens,
             StepFloor = defaults.StepFloor,
