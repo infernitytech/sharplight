@@ -288,7 +288,9 @@ decoder spreads the fifth bit in a scalar loop (3-4 GB/s, 73 % of the Qwen2.5 de
 - an **ad-hoc** signature (`codesign --sign -`), since Apple Silicon only runs signed code, and a zip
   (`Sharplight-Studio-<version>-macos-arm64.zip`, made with `ditto` to keep the bundle intact).
 
-The CI job `studio-app` uploads the zip as an artifact.
+The CI job `studio-app` uploads the zip as an artifact and also runs the release track's `pack-studio.sh osx-arm64` (with the
+osx-arm64 audio library and FFmpeg built in the job, as native.yml does); a failing pack leaves its output tail as a `velopack`
+annotation (`bench/arm64/read_ci_results.py --velopack`).
 
 Releases use Velopack instead (`.github/workflows/studio.yml`, `osx-arm64` on `macos-15`, through
 `packaging/pack-studio.sh`): the publish on macOS brings `libMoltenVK.dylib` along next to the executable, where the
@@ -484,7 +486,10 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   arithmetic on a padded copy (`UnaryVectorLoops.SiluTail`, `SiluRangeInvarianceTests`).
 - MoltenVK, remaining classes (pre-existing): `ConvMatrixTests` / `ConvChannelsLastTests` fail with `ErrorInitializationFailed`
   (pipeline creation) or all-zero outputs, `MemoryLimitsTests` with out-of-memory on the paravirtual device's staging limits (#323).
-- Studio.app job: the "Velopack package (pack-studio.sh)" step fails on every main run, cause not readable without a token (#314).
+- Studio.app job: the "Velopack package (pack-studio.sh)" step failed on every main run (#314). pack-studio.sh publishes with
+  `SharplightRequireFfmpeg=true` and checks for the native audio library, which studio.yml downloads from native.yml's artifacts but
+  the `studio-app` job never had; it now builds both for osx-arm64 itself (cached by `native/**` + `third_party/**`) and turns a
+  failure's output tail into a `velopack` annotation (`bench/arm64/read_ci_results.py --velopack`).
 - GitHub cuts each annotation at 4096 characters, so only 21 of the 43 Metal and 17 of the 25 MoltenVK "remaining classes"
   failures were readable; whether `ConvMatrixTests` / `ConvEpilogueTests` (the 8x8 split-f16 `conv_cm`) fail on Metal is among the
   unreadable rest. `tools/xunit-annotations.py` now continues a long list in further annotations ("xunit-failures <part> (2)", ...); the next run's
