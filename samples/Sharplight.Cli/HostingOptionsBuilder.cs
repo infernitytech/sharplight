@@ -50,6 +50,23 @@ internal static class HostingOptionsBuilder
         return options;
     }
 
+    /// <summary>
+    /// The hosting device (<see cref="DeviceSpecifications"/>) the command line names: <c>--provider</c> with <c>--device</c> is a device id
+    /// (e.g. <c>cuda:0</c>), an index alone a GPU of the default provider; without an index the provider's preferred GPU is used.
+    /// </summary>
+    public static string DeviceSpecification(RuntimeSettings runtime)
+    {
+        if (runtime.UseCpu)
+        {
+            return DeviceSpecifications.Cpu;
+        }
+
+        var index = runtime.DeviceIndex?.ToString(CultureInfo.InvariantCulture);
+        return runtime.ProviderName is { } provider
+            ? index is null ? provider : $"{provider}:{index}"
+            : index ?? DeviceSpecifications.Gpu;
+    }
+
     private static ModelHostingOptions Load(string path)
     {
         try
@@ -65,13 +82,10 @@ internal static class HostingOptionsBuilder
     private static void ApplyDefaults(HostedModelDefaults defaults, ServeSettings settings, bool fromFile)
     {
         var runtime = settings.Runtime;
-        // --provider names the device by its id (e.g. cuda:0); without it the index is a GPU of the default provider.
-        string index = runtime.DeviceIndex.ToString(CultureInfo.InvariantCulture);
-        var device = runtime.UseCpu ? DeviceSpecifications.Cpu : runtime.ProviderName is { } provider ? $"{provider}:{index}" : index;
-        bool explicitDevice = runtime.UseCpu || runtime.DeviceIndex != 0 || runtime.ProviderName is not null;
+        bool explicitDevice = runtime.UseCpu || runtime.DeviceIndex is not null || runtime.ProviderName is not null;
         if (!fromFile || explicitDevice)
         {
-            defaults.Device = device;
+            defaults.Device = DeviceSpecification(runtime);
         }
 
         defaults.ContextLength = Pick(fromFile, runtime.ContextLength, RuntimeOptionSet.DefaultContextLength, defaults.ContextLength);

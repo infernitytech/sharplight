@@ -71,7 +71,7 @@ public class HardwareLimitsRealTests
     {
         var options = new DeviceOptions();
         Apply(limit, options.MemoryLimits);
-        using var device = provider.OpenDevice(provider.GetDevices()[0], options);
+        using var device = provider.OpenDevice(TestHost.DefaultDevice(provider)!, options);
         using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 });
         using var decoder = model.CreateBatchDecoder(1, 256);
         return Greedy(decoder, model);
@@ -131,7 +131,7 @@ public class HardwareLimitsRealTests
         var provider = Provider(providerName);
         var options = new DeviceOptions();
         options.MemoryLimits.DeviceMemory = 48L << 20;   // the model's weights alone take 140 MiB
-        using (var device = provider.OpenDevice(provider.GetDevices()[0], options))
+        using (var device = provider.OpenDevice(TestHost.DefaultDevice(provider)!, options))
         {
             Assert.Equal(48L << 20, device.GetMemoryInfo().Total);
             var error = Assert.ThrowsAny<Exception>(() =>
@@ -153,7 +153,7 @@ public class HardwareLimitsRealTests
     {
         var options = new DeviceOptions();
         options.MemoryLimits.DeviceMemory = 96L << 20;
-        using var device = provider.OpenDevice(provider.GetDevices()[0], options);
+        using var device = provider.OpenDevice(TestHost.DefaultDevice(provider)!, options);
         var cpuProvider = TestHost.Providers.Discover().First(x => x.Provider.Name == "cpu").Provider;
         using var cpu = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]);
         using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions

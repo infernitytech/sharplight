@@ -4,6 +4,9 @@
     <IsAotCompatible>false</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Shared/BenchDevices.cs" Link="BenchDevices.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../../src/Sharplight.Import.Onnx/Sharplight.Import.Onnx.csproj" />
     <ProjectReference Include="../../../src/Sharplight.Cpu/Sharplight.Cpu.csproj" />
     <ProjectReference Include="../../../src/Sharplight.Vulkan/Sharplight.Vulkan.csproj" />

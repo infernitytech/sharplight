@@ -18,7 +18,7 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>input_activations</c> quantizes them, one without is weight-only; groups name their modules by name, by <c>re:</c> pattern or by
 /// class (<c>Linear</c>, every module).</item>
 /// <item><c>quant_method</c> <c>fp8</c>, <c>mxfp8</c> and <c>fbgemm_fp8</c> quantize the activations (dynamically or with the
-/// declared <c>activation_scheme</c>); GPTQ, AWQ, AutoRound, HQQ, EETQ, AQLM, VPTQ, HIGGS and EXL2 are weight-only; optimum-quanto
+/// declared <c>activation_scheme</c>); GPTQ, AWQ, AutoRound, HQQ, EETQ, AQLM, VPTQ, HIGGS, EXL2 and EXL3 are weight-only; optimum-quanto
 /// is weight-only without <c>activations</c>; torchao by its <c>quant_type</c> configs (<c>...WeightOnlyConfig</c> /
 /// <c>...DynamicActivation...</c>).</item>
 /// </list>
@@ -29,7 +29,7 @@ internal sealed class HfActivationSchemes
 {
     private static readonly HashSet<string> s_weightOnlyMethods = new(StringComparer.OrdinalIgnoreCase)
     {
-        "gptq", "awq", "auto-round", "autoround", "intel/auto-round", "hqq", "eetq", "aqlm", "vptq", "higgs", "exl2",
+        "gptq", "awq", "auto-round", "autoround", "intel/auto-round", "hqq", "eetq", "aqlm", "vptq", "higgs", "exl2", "exl3",
     };
 
     private static readonly HashSet<string> s_activationMethods = new(StringComparer.OrdinalIgnoreCase) { "fp8", "mxfp8", "fbgemm_fp8" };

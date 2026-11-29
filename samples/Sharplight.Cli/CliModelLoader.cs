@@ -63,15 +63,15 @@ internal static class CliModelLoader
     }
 
     /// <summary>
-    /// One slot per physical GPU from <paramref name="first"/> on; the layer shares are the <c>--split</c> weights when there is one per GPU,
+    /// One slot per physical GPU from <paramref name="first"/> on (the preferred ones without it); the layer shares are the <c>--split</c> weights when there is one per GPU,
     /// else every GPU's available memory.
     /// </summary>
-    private static List<DeviceSlot> OpenGpus(IExecutionProvider provider, int first, CliSettings settings, DeviceOptions deviceOptions)
+    private static List<DeviceSlot> OpenGpus(IExecutionProvider provider, int? first, CliSettings settings, DeviceOptions deviceOptions)
     {
         bool weighted = settings.SplitWeights.Count == settings.GpuCount;
-        return [.. Enumerable.Range(0, settings.GpuCount).Select(i => new DeviceSlot
+        return [.. SampleRuntime.GetDevices(provider, first, settings.GpuCount).Select((device, i) => new DeviceSlot
         {
-            Device = provider.OpenDevice(SampleRuntime.GetDevice(provider, first + i), deviceOptions),
+            Device = provider.OpenDevice(device, deviceOptions),
             Weight = weighted ? settings.SplitWeights[i] : null,
             MemoryLimit = settings.GpuMemoryLimitBytes,
         })];
