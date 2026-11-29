@@ -150,8 +150,8 @@ public sealed class CompatibilityTests
     [Fact]
     public void Config_Quantization()
     {
-        var exl3 = CompatibilityChecker.FromConfig("""{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "exl3"}}""");
-        Assert.Equal("Unsupported weight format exl3", exl3.Text);
+        var exllama = CompatibilityChecker.FromConfig("""{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "exllama"}}""");
+        Assert.Equal("Unsupported weight format exllama", exllama.Text);
         var mlx = CompatibilityChecker.FromConfig("""{"model_type": "qwen3", "quantization_config": {"group_size": 32, "bits": 4, "mode": "mxfp6"}}""");
         Assert.Equal("Unsupported weight format mlx (mxfp6)", mlx.Text);
         var modelOpt = CompatibilityChecker.FromConfig("""{"model_type": "nemotron_h"}""", """{"quantization": {"quant_algo": "INT4_AWQ"}}""");
@@ -196,7 +196,7 @@ public sealed class CompatibilityTests
         Assert.Equal(CompatibilityState.Supported, qwen.State);
         Assert.False(qwen.WeightsChecked);
         Assert.Equal(CompatibilityState.Unknown, CompatibilityChecker.FromSummary(Summary([ModelFormat.Gguf])).State);
-        Assert.Equal("Unsupported weight format exl3", CompatibilityChecker.FromSummary(Summary([ModelFormat.Safetensors], type: "qwen2", method: "exl3")).Text);
+        Assert.Equal("Unsupported weight format exllama", CompatibilityChecker.FromSummary(Summary([ModelFormat.Safetensors], type: "qwen2", method: "exllama")).Text);
         Assert.Equal(CompatibilityState.Supported, CompatibilityChecker.FromSummary(Summary([ModelFormat.Safetensors], type: "qwen3_5", method: "mlx")).State);
         Assert.Equal(CompatibilityState.Supported, CompatibilityChecker.FromSummary(Summary([ModelFormat.Safetensors], type: "qwen3", method: "fp8")).State);
         Assert.Equal(CompatibilityState.Projector, CompatibilityChecker.FromSummary(Summary([], arch: "clip", projectors: true)).State);
@@ -211,8 +211,8 @@ public sealed class CompatibilityTests
         Assert.StartsWith("Unsupported architecture toy_unmapped. ", text, StringComparison.Ordinal);
         Assert.DoesNotContain("xxxx", text, StringComparison.Ordinal);
 
-        var format = new UnsupportedWeightFormatException("exl3", "m: weights quantized with exl3 are not supported.");
-        Assert.StartsWith("Unsupported weight format exl3. ", ImportFailure.Describe(format, format.Message), StringComparison.Ordinal);
+        var format = new UnsupportedWeightFormatException("exllama", "m: weights quantized with exllama are not supported.");
+        Assert.StartsWith("Unsupported weight format exllama. ", ImportFailure.Describe(format, format.Message), StringComparison.Ordinal);
         Assert.Equal("Disk full", ImportFailure.Describe(new IOException("Disk full"), "Disk full"));
     }
 
@@ -242,7 +242,7 @@ public sealed class CompatibilityTests
         [
             new HubModelSummary("someone/Toy-Unmapped-GGUF", 900, 1, false, "gguf", "text-generation", null, [ModelFormat.Gguf], ["Q4_K_M"], GgufArchitecture: UnmappedArchitecture),
             new HubModelSummary("Qwen/Qwen3-8B-GGUF", 500, 1, false, "gguf", "text-generation", null, [ModelFormat.Gguf], ["Q4_K_M", "Q5_K_M", "Q8_0"], GgufArchitecture: "qwen3"),
-            new HubModelSummary("someone/Toy-Model-Exl3", 400, 1, false, "transformers", "text-generation", null, [ModelFormat.Safetensors], [], ModelType: "qwen2", QuantizationMethod: "exl3"),
+            new HubModelSummary("someone/Toy-Model-Exllama", 400, 1, false, "transformers", "text-generation", null, [ModelFormat.Safetensors], [], ModelType: "qwen2", QuantizationMethod: "exllama"),
             new HubModelSummary("Qwen/Qwen3-8B", 300, 1, false, "transformers", "text-generation", null, [ModelFormat.Safetensors], [], ModelType: "qwen3"),
         ]);
         services.Hub.Compatibility = (repository, tag) => tag == "Q8_0"
@@ -253,11 +253,11 @@ public sealed class CompatibilityTests
         await search.SearchCommand.ExecuteAsync(null);
 
         // Unsupported results go last; the Hub's order stays otherwise.
-        Assert.Equal(["Qwen/Qwen3-8B-GGUF", "Qwen/Qwen3-8B", "someone/Toy-Unmapped-GGUF", "someone/Toy-Model-Exl3"], search.Results.Select(result => result.Id));
+        Assert.Equal(["Qwen/Qwen3-8B-GGUF", "Qwen/Qwen3-8B", "someone/Toy-Unmapped-GGUF", "someone/Toy-Model-Exllama"], search.Results.Select(result => result.Id));
         Assert.Equal("Supported", search.Results[0].Compatibility.Text);
         Assert.True(search.Results[2].Compatibility.IsBad);
         Assert.Equal("Unsupported architecture toy_unmapped", search.Results[2].Compatibility.Text);
-        Assert.Equal("Unsupported weight format exl3", search.Results[3].Compatibility.Text);
+        Assert.Equal("Unsupported weight format exllama", search.Results[3].Compatibility.Text);
 
         await search.FitEstimate;
         var badges = search.Variants.ToDictionary(variant => variant.Tag, variant => variant.Compatibility!);
