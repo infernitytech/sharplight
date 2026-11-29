@@ -7,8 +7,10 @@ namespace Sharplight.Cpu;
 /// A next-layer expert prediction (<c>ExpertPrefetch</c>): passes the distinct predicted experts of a decode-sized pass to the expert store,
 /// which reads ahead those its cache lacks. A row admits its best ranks by <see cref="ExpertPrediction.Admission"/>: a fixed count, or as many
 /// as the router's normalized top-k scores need to reach a share of the row's weight; without an explicit admission every rank where the store
-/// found a drive bound by a latency per read (<see cref="ExpertStore.PredictsAllRanks"/>). Passes that select more experts than a chunk of the
-/// cache (prefill) predict nothing: they read their experts chunk by chunk anyway.
+/// found a drive bound by a latency per read (<see cref="ExpertStore.PredictsAllRanks"/>). A pass predicted to select more experts than a chunk
+/// of the cache (prefill with a cache of a few layers' experts) reads its experts chunk by chunk in id order; for it the op predicts the first
+/// chunk, the lowest predicted ids, which the store reads into the room the current layer's chunks leave (<see cref="ExpertStore.Predict"/>;
+/// <c>SHARPLIGHT_EXPERT_PREDICT_CHUNKS=0</c> predicts nothing there, as before #264).
 /// </summary>
 internal sealed unsafe class ExpertPrefetchOp : CpuOp
 {
@@ -42,6 +44,9 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
         _predictedWeights = new float[tensors[0].Experts];
     }
 
+    /// <summary>Whether passes predicted to be chunked predict their first chunk (<c>SHARPLIGHT_EXPERT_PREDICT_CHUNKS</c>, default on).</summary>
+    private static readonly bool PredictsChunks = Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_CHUNKS") is not ("0" or "off" or "false");
+
     public override string Name => "ExpertPrefetch";
 
     public override void Run(RunParameters p)
@@ -62,7 +67,8 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
         float* scores = _scores is null ? null : (float*)_scores.P;
         int count = 0;
         // Row by row, best-scored first (top-k sorts): the trace keeps the ranks of a single row.
-        for (long r = 0; r < rows && count <= limit; r++)
+        bool chunks = PredictsChunks && _readAhead;
+        for (long r = 0; r < rows && (chunks || count <= limit); r++)
         {
             int ranks;
             if (scores is not null)
@@ -100,7 +106,14 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
             _seen[_experts[i]] = false;
         }
 
-        if (count > 0 && count <= limit)
+        bool firstChunk = count > limit;
+        if (firstChunk && chunks)
+        {
+            // The predicted pass is chunked in id order: its first chunk is the lowest ids (the store reads as many as each weight's chunk holds).
+            new Span<int>(_experts, 0, count).Sort();
+        }
+
+        if (count > 0 && (count <= limit || chunks))
         {
             var weights = scores is null ? default : new Span<float>(_predictedWeights, 0, count);
             for (int i = 0; i < weights.Length; i++)
@@ -108,7 +121,7 @@ internal sealed unsafe class ExpertPrefetchOp : CpuOp
                 weights[i] = _weights[_experts[i]];
             }
 
-            _store.Predict(_tensors, _group, new Span<int>(_experts, 0, count), weights, _readAhead);
+            _store.Predict(_tensors, _group, new Span<int>(_experts, 0, count), weights, _readAhead, firstChunk);
         }
     }
 

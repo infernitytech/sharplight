@@ -377,4 +377,62 @@ public sealed unsafe class ExpertStoreTests
             Assert.Equal(cache ?? host - other - ExpertStore.HostReserve, store.CacheBytes);
         }
     }
+
+    [Fact]
+    public void AFirstChunkPredictionTakesOnlyTheRoomTheChunksLeave()
+    {
+        var (file, gate, down, gateData, _) = Weights();
+        using var _ = file;
+        var nextData = Enumerable.Range(0, Experts * ExpertFloats).Select(i => 0.5f * i).ToArray();
+        var next = file.AddF32("blk.1.ffn_gate_exps.weight", nextData, Experts, 30, 100);
+        using var store = Store();
+        store.TryRegister(gate, "blk.0#experts", 2);
+        store.TryRegister(down, "blk.0#experts", 2);
+        store.TryRegister(next, "blk.1#experts", 2);
+        var gate0 = store.Find(gate)!;
+        var down0 = store.Find(down)!;
+        var gate1 = store.Find(next)!;
+        var pointers = new nint[Experts];
+        int[] Range(int start, int count) => [.. Enumerable.Range(start, count)];
+        fixed (nint* p = pointers)
+        {
+            // One pool of 64 slots, chunks of 16: the predicted pass reads at most its first 16 experts, and only into slots beyond 32 (a pair's
+            // chunk, or a chunk and the next one read ahead).
+            Assert.Equal(16, store.ChunkExperts(gate0));
+            store.Predict([gate1], "blk.1#experts", Range(0, 24), [], readAhead: true, firstChunk: true);
+            store.Acquire(gate0, null, Range(0, 24), (byte**)p, null, false);
+            Assert.Equal(8, store.Statistics.PredictedReads);   // 40 takeable
+            store.Prefetch(gate0, null, Range(24, 16));
+            store.Release(gate0, null, Range(0, 24));
+
+            // The next chunk holds fewer slots: the waiting prediction reads its other 8 (40 takeable again), and the chunk was read ahead whole.
+            long readAhead = store.Statistics.ReadAhead;
+            store.Acquire(gate0, null, Range(24, 16), (byte**)p, null, false);
+            Assert.Equal(16, store.Statistics.ReadAhead - readAhead);
+            Assert.Equal(16, store.Statistics.PredictedReads);
+            store.Release(gate0, null, Range(24, 16));
+            store.Acquire(down0, null, Range(0, 16), (byte**)p, null, false);
+            store.Release(down0, null, Range(0, 16));
+            Assert.Equal(16, store.Statistics.PredictedReads);
+            long misses = store.Statistics.Misses;
+
+            // The predicted layer arrives: the 16 predicted experts were read ahead, the rest it reads itself.
+            store.Acquire(gate1, null, Range(0, 24), (byte**)p, null, false);
+            foreach (int e in Range(0, 24))
+            {
+                AssertExpert((byte*)pointers[e], nextData, e);
+            }
+
+            store.Release(gate1, null, Range(0, 24));
+            Assert.Equal(8, store.Statistics.Misses - misses);
+            store.Acquire(gate0, null, [100], (byte**)p, null, false);
+            AssertExpert((byte*)pointers[100], gateData, 100);
+            store.Release(gate0, null, [100]);
+        }
+
+        var stats = store.Statistics;
+        Assert.Equal(16, stats.PredictedReads);
+        Assert.Equal(16, stats.PredictedUsed);
+        Assert.Equal(1, stats.ChunkPredictions);
+    }
 }

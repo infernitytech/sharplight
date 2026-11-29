@@ -21742,3 +21742,83 @@ one f16 part (the decay keeps the state small; the timings above show they run c
 SHARPLIGHT_BENCH=1 [SHARPLIGHT_TEST_PROVIDER=cuda] [SHARPLIGHT_DELTA_CHUNK=0] \
   dotnet run --project tests/Sharplight.Import.Onnx.Tests -c Release --no-build -- -method "*LinearAttentionBenchTests*"
 ```
+
+## 160. MoE experts on disk, round 13: chunked prompt passes predict the next layer's first chunk (a 0.6 GiB cache: misses -76 %, +5 % bytes read, read waits 12.3 / 5.2 → 1.5 / 2.4 s on the NVMe and 34.3 → 27.4 s at 600 MB/s; no change at 1.5 GB/s or 2 ms per read; logits equal resident experts) (Qwen3.6-35B-A3B UD-Q4_K_M; AMD EPYC 7663) (2026-11-29)
+
+Issue #264, on top of round 12 (§157). Round 8's prediction (§145, §144.3) only read ahead for passes whose predicted experts fit one chunk
+of the cache (a quarter of a pool). With a cache of a few layers' experts a 2048-row prompt pass selects more than that, runs its experts
+chunk by chunk in id order (`MatMulIdOp.RunFromDisk`), and predicted nothing: every layer's first chunk was read while the layer waited.
+Host: 68a2a82ba96a (112 cores, the overlay NVMe, the 8-thread `pread` reader: the container refuses io_uring), shared with other agents'
+jobs at a load average of 30-180, which moved resident-expert prefill from §144's 11.9 s to 92 s in one run. Wall times and even read waits
+carry that noise (the 1 GiB control, whose passes do not chunk, waited 0.8 / 3.5 s in two identical runs); misses, reads and bytes are exact.
+Logs are in [`bench/results/s160`](../bench/results/s160).
+
+### 160.1 The change
+
+- `ExpertPrefetchOp` (src/Sharplight.Cpu) collects every distinct predicted expert of the pass. When there are more than a chunk, it sorts them
+  and hands them to `ExpertStore.Predict(..., firstChunk: true)` (traced as `C`, which `expert_cache_sim.py` skips) instead of dropping the
+  prediction. `SHARPLIGHT_EXPERT_PREDICT_CHUNKS=0` restores round 12 for A/B runs.
+- The store keeps a first-chunk prediction pending (`PendingPrediction`) and retries it at every `Acquire`. Each weight reads at most its own
+  pool's chunk of the lowest ids: in UD quants the down projection's pool can be smaller than the gate's. Reading the gate's chunk size there
+  left 163 of 327 slots held as predicted through the predicted pass's first `Acquire`, which then failed ("no free slot for 81 experts").
+- A prediction read only takes slots while more than two chunks of the pool stay takeable (`ExpertSlotPool.Takeable`): room for a pair's
+  chunk, or for a chunk plus the next chunk's read-ahead. So it fills what the current layer's last chunks and its down projection leave.
+- A weight's pending part is dropped when the predicted layer's own pass of that weight arrives.
+- A newer prediction of the same layer replaces a pending one.
+- `ExpertCacheStatistics.ChunkPredictions` counts them. The "no free slot" error now lists what holds the pool's slots (held, being read,
+  predicted, per weight).
+
+### 160.2 Runs
+
+CPU (`--cpu --cpu-offload --gpu-mem 6 --experts-on-disk`, automatic 2048 rows per pass, 37 layers / 16.8 GiB of experts on disk), §144's
+1705-token prompt, 8 tokens (`chunks.sh`). At 0.6 GiB (1255 slots in its pools), 35 of the 36 prompt-pass predictions were first-chunk ones.
+Bytes and misses include the 8 decode steps. Two rounds where given, one row each:
+
+| drive | cache | chunks predicted | misses | read | waited | prompt |
+|---|---|---|---:|---:|---:|---:|
+| NVMe | 0.6 GiB | no | 16,619 | 18.45 GB | 12.28 / 5.17 s | 162.9 / 68.8 s |
+| | | **yes** | **3,970** | 19.35 GB | **1.46 / 2.39 s** | 58.7 / 47.7 s |
+| 1.5 GB/s | 0.6 GiB | no | 16,619 | 18.45 GB | 8.99 / 19.29 s | 35.8 / 103.2 s |
+| | | yes | 3,970 | 19.35 GB | 9.49 / 10.44 s | 45.4 / 99.2 s |
+| 600 MB/s | 0.6 GiB | no | 16,619 | 18.45 GB | 34.33 s | 106.3 s |
+| | | **yes** | 3,970 | 19.35 GB | **27.35 s** | 101.6 s |
+| 2 ms per read | 0.6 GiB | no | 16,092 | 18.83 GB | 7.68 s | 81.3 s |
+| | | yes | 3,970 | 19.35 GB | 7.53 s | 67.7 s |
+| NVMe (control) | 1 GiB | no / yes | 3,493 | 18.13 GB | 0.79-3.50 s | 45-100 s |
+
+- Predicting the first chunk turns 12.6k misses into reads ahead (15.5k of the 17.5k predicted reads were used) for 5 % more bytes.
+- On the NVMe and at 600 MB/s, where a layer's first chunk was waited for, waits fell by 20-88 %.
+- At 1.5 GB/s and at 2 ms per read, prefill is compute-bound on this loaded host and the chunk reads already overlapped. The waits stayed
+  the same within the noise, as for two layers ahead in §151.
+- Prefill times follow the host's load, not the change.
+- At 2 ms per read the probe chose every rank (§156), so that run's baseline predicted (and missed) a little differently.
+- The 1 GiB cache does not chunk: its counters are identical with and without the change.
+
+The last-token logits of the 0.6 GiB and 1 GiB runs are bit-identical to resident experts at 2048 rows (sha256 `77918b8c…` for all three,
+`run1/logits.sha256`).
+
+Most of the 0.6 GiB prefill is not reads: ~40-60 s with 1.5-2.4 s of waits against §144's 13 s at 1.5 GiB. Part of that is the load, but the
+chunk loop itself (each chunk a separate `RunProducts` over all items) is worth profiling on a quiet host (#269).
+
+### 160.3 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests `ExpertStoreTests.AFirstChunkPredictionTakesOnlyTheRoomTheChunksLeave` (new: 8 of 16 read beside a 24-expert chunk, the other 8 once the next chunk holds fewer slots, the chunk's read-ahead complete, the predicted pass finds 16 read ahead); whole suite | 1709 / 1 failed / 335 skipped |
+| Sharplight.Cpu.Tests `DiskExpertPredictionTests.ChunkedPassesPredictTheirFirstChunkWithoutChangingTheOutput` (new: 48-row passes on 128 slots, outputs equal resident experts, every prediction a first-chunk one, predicted reads used); whole suite | 1740 / 1 failed / 69 skipped |
+
+The one failure per suite is a probe-timing test, `ExpertReadTuningTests.ADriveWithALatencyPerReadGetsADeeperQueueAndEveryRank` and
+`DiskExpertPredictionTests.ADriveWithALatencyPerReadReadsEveryRankAheadWithoutChangingTheOutput`. Each times 20 ms emulated reads on
+threads, and neither reaches the chunk path (decode-sized passes). Under the host's load the probe measured ~3 reads in flight instead of ~8.
+Run alone, the Core test passed, and the CPU test passed 2 of 3 times (main: 2 of 2) (#283).
+
+### 160.4 Reproduce
+
+```bash
+M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+bench/results/s160/chunks.sh $M bench/results/s144/prompt.txt bench/results/s160/run1                     # NVMe and 1.5 GB/s, 0.6 / 1 GiB, logits
+CACHES=0.6G DRIVES="lat2000 mbps600" ROUNDS=1 LOGITS=0 bench/results/s160/chunks.sh $M bench/results/s144/prompt.txt bench/results/s160/run2
+```
+
+Next: #269 (spare VRAM as a second tier, GPU prefill from the slots, the chunk loop's compute, Vulkan slot imports, GPUDirect Storage,
+DeepSeek-V3.1 on a read-bound host, a bandwidth limit on the ring).
