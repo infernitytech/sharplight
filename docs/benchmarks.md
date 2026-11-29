@@ -22383,8 +22383,8 @@ prefill (macos.yml run 46220253738, `31808611`), a quarter of the f32 GEMM's rat
 
 Tests: `StatefulOpTests.TiledAttentionOnPartialKeyBlocks` gained head sizes 13 / 38 (the lane kernels' scalar tail), 128, and
 14 / 2 heads (7-head groups with an unused lane, causal); Sharplight.Cpu.Tests (2181) green at the default tier, `avx2`, `v128`,
-`v128` + `SHARPLIGHT_CPU_ATTENTION_LANE_FMA=emulate` and `scalar`. A deliberately wrong lane index in the emulation fails 5 of
-those cases, so the lane path is covered.
+`v128` + `SHARPLIGHT_CPU_ATTENTION_LANE_FMA=emulate` and `scalar`. A deliberately wrong lane index in the emulation makes
+these cases fail, so the lane path is covered.
 
 x86, `taskset -c 0-3` (4 threads), loaded shared host:
 
