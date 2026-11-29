@@ -23571,3 +23571,76 @@ at the default ISA, `v128`, `scalar` and `v128` + `SHARPLIGHT_CPU_INT_GEMM_EMULA
 `--logits` on a 40-token prompt with emulated `sdot`: Q8_0 is bit-identical with and without sub-scales. Q4_K_M with sub-scales
 is 0.098 RMS from the f32 GEMM, against 0.086 for the per-16 epilogue. Both are the int-dot level of drift (#125: 0.09), from
 8-bit activation rounding that amplifies float-order differences.
+
+## 187. CUDA int8 MMA GEMM: the dual gate / up store writes the down projection's q8_1 rows (Qwen3-8B Q4_K_M pp2048 / 8192 12787 / 10918 → 13363 / 11408 tok/s, +4.5 %; RTX 4090), and where the kernel's time goes (2026-11-29)
+
+Issue #216, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), host shared with other agents (load average ~45 during the runs).
+Raw output: `bench/results/s187/`. Follow-up of §147.
+
+### 187.1 q8_1 rows from the dual store
+
+`gemm_mmq_native.cu`'s dual gate / up form (`MQN_DUAL`) stored the f32 SwiGLU product, which the down projection's int8 GEMM then
+quantized again (`quantize_q8_1`, 131 µs per layer at 2048 rows, §147.3). With `MQN_Y8` the store also writes the product's q8_1 rows
+([T][N + N / 4], the layout `quantize_q8_1` writes): a warp holds 16 consecutive outputs of a token row (4 lanes x 4 fragments), so each
+32-value block's amax and code sum are reduced over the lane quad and then with the partner warp through shared memory (two barriers
+after the K loop); codes are `round(v * (1 / d))` half away from zero with `d = amax / 127`, each step rounded once (`__fdiv_rn`,
+`__frcp_rn`, `__fmul_rn`, `__fadd_rz` + trunc, as the compiled `quantize_q8_1`), so the rows are bit-identical to the separate launch.
+The lowering registers them as a producer copy of the product (`ProducerQ8Copy`, when a matmul on the int8 GEMMs reads it as x);
+`QuantizedActivations` hands them to that matmul and quantizes the steps the dual form does not serve into the same rows. Once every
+reader takes the copy for the served steps (`ReadersUseCopy`, decided after lowering) the variant with `MQN_Y8` 2 runs, which writes no
+f32 rows at all. `SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0` switches it off.
+
+Kernel alone (`bench/s216_mmq/bench_mmq.cu`, Q4_K [4096 → 12288] x2 dual, 2048 rows, minimum of 80 launches with L2 flushed, three
+alternating runs): f32 rows 1764-1776 µs, f32 + q8_1 rows 1849-1857 µs, q8_1 rows only 1767-1775 µs. So the q8-only store costs the
+same as the old f32 store, and the whole `quantize_q8_1` launch (and its 100 MB read of y) disappears; with both stores the extra
+80 µs leave ~50 µs of the 131.
+
+End to end (`SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=$q LENS="512 2048 8192" bench/s74_feed.sh ... cuda sharplight`, prefill median of 5 tok/s,
+runs alternating q0, q1, q0, q1):
+
+| prompt | `_DUAL_Q8=0` (runs 1 / 2) | default (runs 1 / 2) | change |
+|---|---:|---:|---:|
+| pp512 | 12432 / 12854 | 13054 / 13093 | +3.0 % |
+| pp2048 | 12764 / 12810 | 13387 / 13339 | +4.5 % |
+| pp8192 | 10891 / 10945 | 11414 / 11402 | +4.5 % |
+
+Decode is unchanged (163-164 tok/s best). llama.cpp b11177 (CUDA 12.8 build) measured after the runs on the loaded host: pp512 9192
+(± 2498), pp2048 10867, pp8192 10454; against §147's quieter numbers (12175 / 12345 / 10908) the default is 1.07 / 1.08 / 1.05x.
+
+### 187.2 Where the kernel's time goes
+
+`bench/s216_mmq/bench_mmq.cu` builds the kernel with nvcc (`-gencode arch=compute_89,code=sm_89`), checks it against a double-precision
+reference kernel (and the q8_1 rows byte for byte) and times it. Q4_K [12288 → 4096] at 2048 rows, µs (`MQN_DEBUG_*` as in §147.2;
+"no scale loads" replaces the per-block scale words from shared memory with register constants):
+
+| variant | µs | int8 TOPS |
+|---|---:|---:|
+| full kernel | 889 | 232 |
+| no scale loads | 915 | 225 |
+| no epilogue | 715 | 288 |
+| no weight loads / no activation copies | 843 / 845 | 245 / 244 |
+| no MMA | 816 | 253 |
+| no global loads (weights and activations) | 704 | 293 |
+| no global loads, no epilogue | 469 | 440 |
+| no global loads, no MMA | 666 | 310 |
+| no global loads, no MMA, no epilogue (skeleton) | 320 | - |
+| K32 loop unrolled 2 / 4 (255 registers) | 911 / 933 | 226 / 221 |
+
+Instruction counts from the SASS: 64 IMMA per 128-value step and thread take ~1270 instructions (the K32 loop body 244: 16 IMMA,
+192 FFMA, 6 LDSM, 16 LDS; the rest staging and addressing), ~20 per IMMA. At 46 cycles per IMMA and scheduler (the measured rate;
+peak is 16) that is an IPC of ~0.43 with the two warps each scheduler has (8 warps per SM: 230 registers, 96 KB shared memory per
+block). A plain FFMA loop with the same occupancy and dependency pattern reaches 0.79 FFMA per cycle and scheduler, so the epilogue's
+FFMA count (three per accumulator and 32-value block, the floor for exact per-block scaling of q8_1 activations) is not the limit:
+the kernel waits on latencies (IMMA and LDS results consumed by the next FFMAs) that two warps cannot hide, and the parts are not
+additive. More registers per thread for software pipelining are not available (unrolling only spills into worse schedules), so the
+next step is fewer live registers: the raw weight blocks in a 3-stage `cp.async` ring with B fragments built from the codes (no
+register staging, 32 KB stages), follow-up #352 (a multi-output q / k / v form for small prompts: #353).
+
+### 187.3 Tests
+
+CUDA provider, RTX 4090: DualGemmTests 19 (new: `DownProjectionOfDualMatchesSeparateBitwise` with Q6_K / Q5_K, and
+`DownProjectionOfDualAcrossStepSizes`, one compiled model stepped at 300 / 40 / 129 / 70 / 300 rows, also with an Add reading the
+product so the f32 + q8_1 form runs), Mmq 93, SWEEP_RESULTS: 0 failed. A probe that flips the q8_1 codes in the q8-only variant
+fails all five K-quant down-projection cases, and in the f32 + q8_1 variant the Add case, so the tests run both forms. Vulkan
+(RTX 4090) DualGemmTests 20: 0 failed. The harness checks the dual q8_1 rows for Q4_K / Q6_K, 64- and 128-token tiles, a K split
+of 3, odd T and a partial 64-output tile (N = 1056).

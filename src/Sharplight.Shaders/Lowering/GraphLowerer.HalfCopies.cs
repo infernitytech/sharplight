@@ -337,6 +337,72 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// q8_1 rows of root values written by the launch that produced them (the int8 MMA GEMM's dual gate / up store, see
+    /// <see cref="ProducerQ8Copy"/>): the copy ([rows, K + K / 4] bytes), the row length K and the step row counts it is written for.
+    /// </summary>
+    private readonly Dictionary<Value, (TensorRef Copy, long K, Func<long, bool> Written)> _producerQ8Copies = [];
+
+    /// <summary>
+    /// The q8_1 rows of <paramref name="value"/> (the output <paramref name="y"/> of a launch about to be emitted) for that launch to
+    /// write for the step row counts where <paramref name="written"/> holds (other steps quantize into them); null unless a matmul
+    /// on the int8 GEMMs reads the value as x.
+    /// </summary>
+    private TensorRef? ProducerQ8Copy(Value value, TensorRef y, Func<long, bool> written)
+    {
+        long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
+        if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || k % 32 != 0 || k == 0
+            || RootOf(value) != value || _producerQ8Copies.ContainsKey(value) || _q8Copies.ContainsKey(value) || !Int8GemmReads(value, k))
+        {
+            return null;
+        }
+
+        long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / k;
+        long rowBytes = k + k / 4;
+        var allocation = new object();
+        long offset = _alloc.Allocate(allocation, rows * rowBytes);
+        if (!_rootScratch.TryGetValue(value, out var list))
+        {
+            _rootScratch[value] = list = [];
+        }
+
+        list.Add(allocation);
+        long[] shape = [rows, rowBytes];
+        var copy = new TensorRef(_arena, offset, DataType.U8, shape, TensorRef.DenseStrides(shape), y.Symbol);
+        _producerQ8Copies[value] = (copy, k, written);
+        return copy;
+    }
+
+    /// <summary>True when a matmul of the segment reads <paramref name="value"/> as x (rows of <paramref name="k"/> values) on the int8 GEMMs.</summary>
+    private bool Int8GemmReads(Value value, long k)
+    {
+        foreach (var node in _seg.Nodes)
+        {
+            if (node.Op.Name != "MatMul" || node.Inputs.Length < 2 || RootOf(node.Inputs[0]) != value || node.Inputs[1].Shape.Rank != 2
+                || node.Inputs[0].Shape[-1].IsSymbolic || node.Inputs[0].Shape[-1].Fixed != k)
+            {
+                continue;
+            }
+
+            var w = node.Inputs[1];
+            var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
+            if (type != DataType.F32 && UseMmq(type, w.Shape.Dims[0].Fixed, k))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The producer-written q8_1 rows of <paramref name="root"/> and the step row counts they are written for, when they serve x (the
+    /// root's own dense rows of <paramref name="k"/> values, one activation row per row of x); else null.
+    /// </summary>
+    private (TensorRef Copy, Func<long, bool> Written)? ProducerQ8CopyOf(Value root, TensorRef x, long xStride, long k, long rowsPerLead)
+        => _producerQ8Copies.TryGetValue(root, out var copy) && rowsPerLead == 1 && xStride == k && copy.K == k && x.ByteOffset == Ref(root).ByteOffset
+            ? (copy.Copy, copy.Written) : null;
+
+    /// <summary>
     /// The norm-written q8_1 rows of <paramref name="root"/> and the largest step they are written for, when they serve x (the root's
     /// own dense rows of <paramref name="k"/> values, one activation row per row of x); else null.
     /// </summary>
@@ -357,7 +423,8 @@ public sealed partial class GraphLowerer
     {
         bool half = _halfCopies.TryGetValue(root, out var h) && h.Half.ByteOffset == result.ByteOffset;
         bool fp8 = _fp8Copies.TryGetValue(root, out var f) && f.Copy.ByteOffset == result.ByteOffset;
-        if (result.Buffer != _arena || (!half && !fp8))
+        bool q8 = _producerQ8Copies.TryGetValue(root, out var q) && q.Copy.ByteOffset == result.ByteOffset;
+        if (result.Buffer != _arena || (!half && !fp8 && !q8))
         {
             return;
         }

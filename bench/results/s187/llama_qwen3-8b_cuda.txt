@@ -1,0 +1,4 @@
+# llama.cpp b11177 cuda12, llama-bench -ngl 99 -fa 1 -p 512,2048,8192 -n 0 -r 3, run after the Sharplight A/B (fedora-ws, host load average ~45)
+| qwen3 8B Q4_K - Medium         |   4.68 GiB |     8.19 B | CUDA       |  99 |   1 |           pp512 |    9191.60 ± 2497.90 |
+| qwen3 8B Q4_K - Medium         |   4.68 GiB |     8.19 B | CUDA       |  99 |   1 |          pp2048 |    10867.34 ± 598.25 |
+| qwen3 8B Q4_K - Medium         |   4.68 GiB |     8.19 B | CUDA       |  99 |   1 |          pp8192 |    10454.13 ± 200.66 |

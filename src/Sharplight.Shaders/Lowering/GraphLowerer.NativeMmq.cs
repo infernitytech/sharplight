@@ -100,7 +100,7 @@ public sealed partial class GraphLowerer
     /// </summary>
     private void EmitNativeMmq(MatMulPlan p, TensorRef quantized, long minRows, long rowsMax)
     {
-        var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, "", dual: false);
+        var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, "", dual: false, q8Only: null);
         Emit($"{MatMulLabel(p)} native mmq", [p.Node], variants,
             [Pointer(quantized), Pointer(p.W), Pointer(p.Y), Pointer(scratch), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
             [quantized, p.W], [p.Y, scratch, arrivals]);
@@ -115,10 +115,12 @@ public sealed partial class GraphLowerer
     /// (<paramref name="epilogue"/>, the group's CUDA form from <see cref="DualEpilogueCudaSource"/>): one launch over the interleaved
     /// rows of both matrices, the group applied in its store, for the batches from <see cref="MmqMinRows"/> rows above
     /// <paramref name="fusedBelow"/> where the separate matmuls take the int8 GEMM (instead of two GEMM launches and the elementwise
-    /// launch). Returns the row counts it serves, or null when it does not apply.
+    /// launch). Where a following int8 GEMM reads the group's <paramref name="output"/> as x, the store also writes its q8_1 rows
+    /// (<see cref="ProducerQ8Copy"/>), and only those when every reader takes them for the rows served. Returns the row counts it
+    /// serves, or null when it does not apply.
     /// </summary>
     private Func<long, bool>? EmitNativeMmqDualGemm(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead,
-        TensorRef weightA, TensorRef weightB, TensorRef y, long n, long k, string? epilogue, long fusedBelow)
+        TensorRef weightA, TensorRef weightB, TensorRef y, long n, long k, string? epilogue, long fusedBelow, Value output)
     {
         if (!DiagnosticSwitches.NativeMmqDual || epilogue is null || weightA.Type != weightB.Type || rowsPerLead != 1 || !y.IsDense
             || !UseMmq(weightA.Type, n, k) || !UseNativeMmq(weightA.Type, k) || !QuantizedActivationsAllowed(nodes[0]))
@@ -141,22 +143,36 @@ public sealed partial class GraphLowerer
 
         var tx = x;
         Func<Bindings, long> rowsOf = b => Rows(b, tx);
+        Func<long, bool> serves = r => r >= minRows && r <= rowsMax;
+        // The q8_1 rows of the product for the next int8 GEMM (the down projection after gate / up): written in the store instead of
+        // that GEMM's quantize_q8_1 launch over y (Qwen3-8B at 2048 rows: 131 µs per layer); without f32 rows once every reader
+        // of the product takes them (decided after lowering: ReadersUseCopy).
+        var y8 = DiagnosticSwitches.NativeMmqDualQ8 && n % 32 == 0 ? ProducerQ8Copy(output, y, serves) : null;
+        bool q8Only = false;
+        if (y8 is not null)
+        {
+            _deferredCopyChecks.Add(() => q8Only = ReadersUseCopy(output, minRows, rowsMax));
+        }
+
         var (variants, scratch, arrivals) = NativeMmqVariants(weightA.Type, n, k, minRows, rowsMax, rowsOf,
-            epilogue.Replace("F8N_EPI2", "MQN_EPI2", StringComparison.Ordinal), dual: true);
+            epilogue.Replace("F8N_EPI2", "MQN_EPI2", StringComparison.Ordinal), dual: true, q8Only: y8 is null ? null : () => q8Only);
         Emit($"{label} native mmq", nodes, variants,
-            [Pointer(quantized), Pointer(weightA), Pointer(y), Pointer(weightB), Pointer(scratch), Pointer(arrivals), TokenArg(x, rowsPerLead)],
-            [quantized, weightA, weightB], [y, scratch, arrivals]);
-        return r => r >= minRows && r <= rowsMax;
+            y8 is null
+                ? [Pointer(quantized), Pointer(weightA), Pointer(y), Pointer(weightB), Pointer(scratch), Pointer(arrivals), TokenArg(x, rowsPerLead)]
+                : [Pointer(quantized), Pointer(weightA), Pointer(y), Pointer(weightB), Pointer(y8), Pointer(scratch), Pointer(arrivals), TokenArg(x, rowsPerLead)],
+            [quantized, weightA, weightB], y8 is null ? [y, scratch, arrivals] : [y, y8, scratch, arrivals]);
+        return serves;
     }
 
     /// <summary>
     /// The launch variants of <c>gemm_mmq_native.cu</c> for [<paramref name="n"/>, <paramref name="k"/>] weights of <paramref name="type"/>
     /// at batches of <paramref name="minRows"/> to <paramref name="rowsMax"/> rows: one per (token tile rows, K split), and the split-K
     /// partial slices and arrival counters they use. The <paramref name="dual"/> form's tiles cover the interleaved rows of two matrices
-    /// (2 <paramref name="n"/> rows), its source starting with <paramref name="prefix"/> (the epilogue).
+    /// (2 <paramref name="n"/> rows), its source starting with <paramref name="prefix"/> (the epilogue). With <paramref name="q8Only"/> the dual
+    /// form also stores the q8_1 rows of its products (<c>MQN_Y8</c>): one variant with the f32 rows, one without for when q8Only holds.
     /// </summary>
     private (KernelVariant[] Variants, TensorRef Scratch, TensorRef Arrivals) NativeMmqVariants(DataType type, long n, long k, long minRows, long rowsMax,
-        Func<Bindings, long> rowsOf, string prefix, bool dual)
+        Func<Bindings, long> rowsOf, string prefix, bool dual, Func<bool>? q8Only)
     {
         long tileRowsTotal = dual ? 2 * n : n;
         long columns = Grid.Div(tileRowsTotal, NativeMmqColumns);
@@ -183,10 +199,11 @@ public sealed partial class GraphLowerer
         // and keeping the rotation as without this GEMM keeps sibling matmuls (gate / up) on different slots, so they still run side
         // by side below minRows (Mistral-7B Q4_K_M, 96-token prefill on the RTX PRO 6000: 14.2 → 13.3 ms).
         _splitScratchNext--;
-        var variants = configs.Select(c =>
+        int[] y8Modes = q8Only is null ? [0] : [1, 2];
+        var variants = configs.SelectMany(c => y8Modes.Select(y8 =>
         {
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", type.ByteSize(k) + "ull"), ("MQN_FMT", NativeMmqFormat(type)),
-                ("MQN_BM", c.TileRows), ("MQN_SPLIT", c.Split), ("MQN_DUAL", dual ? 1 : 0));
+                ("MQN_BM", c.TileRows), ("MQN_SPLIT", c.Split), ("MQN_DUAL", dual ? 1 : 0), ("MQN_Y8", y8));
             foreach (var (name, value) in DiagnosticSwitches.NativeMmqExtraMacros)
             {
                 macros[name] = value;
@@ -194,9 +211,10 @@ public sealed partial class GraphLowerer
 
             var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", prefix, "gemm_mmq_native", NativeMmqThreads, 2 * NativeMmqStageBytes(c.TileRows),
                 _opt.Target, macros, _opt.Cache);
-            Func<Bindings, bool> pick = b => rowsOf(b) >= minRows && rowsOf(b) <= rowsMax && NativeMmqTileRows(rowsOf(b)) == c.TileRows && Split(rowsOf(b)) == c.Split;
+            Func<Bindings, bool> pick = b => rowsOf(b) >= minRows && rowsOf(b) <= rowsMax && NativeMmqTileRows(rowsOf(b)) == c.TileRows && Split(rowsOf(b)) == c.Split
+                                             && (y8 == 0 || q8Only!() == (y8 == 2));
             return new KernelVariant(pick, kernel, b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)columns, (uint)c.Split));
-        }).ToArray();
+        })).ToArray();
         return (variants, scratch, arrivals);
     }
 }

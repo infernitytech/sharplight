@@ -304,6 +304,12 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_NATIVE_MMQ_DUAL=0</c>: gate / up pairs on the int8 MMA GEMM run two launches and the elementwise launch.</summary>
     public static bool NativeMmqDual { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0</c>: the int8 MMA GEMM's dual gate / up form stores only the f32 products, and the next matmul
+    /// quantizes them to q8_1 itself (instead of reading the q8_1 rows the dual store writes).
+    /// </summary>
+    public static bool NativeMmqDualQ8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL_Q8");
+
     /// <summary>Activation rows from which the vendor GEMM library serves a matmul, or null for the default.</summary>
     public static long? LibraryGemmMinRows { get; } = Read("SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS") is { } lv ? long.Parse(lv, CultureInfo.InvariantCulture) : null;
 

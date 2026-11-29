@@ -263,6 +263,17 @@ public sealed partial class GraphLowerer
             return normCopy.Copy;
         }
 
+        if (code == ActivationCode.Q8_1 && shareable && ProducerQ8CopyOf(root, x, xStride, k, rowsPerLead) is { } produced)
+        {
+            // The producer writes the rows for some steps only; the others quantize into the same rows.
+            if (_quantizedActivations.TryAdd(cacheKey, produced.Copy))
+            {
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, produced.Copy, produced.Written);
+            }
+
+            return produced.Copy;
+        }
+
         if (code == ActivationCode.Q8_1 && shareable && NormQ8Copy(root, x, xStride, k, rowsPerLead) is { } q8Copy)
         {
             // The norm writes the rows for steps up to q8Copy.MaxRows; larger steps of this reader's range quantize into the same rows.

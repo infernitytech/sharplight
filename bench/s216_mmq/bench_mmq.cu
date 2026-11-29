@@ -1,0 +1,271 @@
+// Harness of gemm_mmq_native.cu (#216): random Q4_K / Q6_K weights and q8_1 activations, checked against a naive double-precision
+// reference kernel (NOREF=1: timing only), timed as the minimum of REPS launches with L2 flushed before each.
+// nvcc -O3 -gencode arch=compute_89,code=sm_89 -std=c++17 -DMQN_FMT=4 -DK=12288 -DN=4096 -DTT=2048 \
+//   -DKFILE='"../../src/Sharplight.Shaders/Kernels/gemm_mmq_native.cu"' bench_mmq.cu -o b && ./b
+// -DMQN_DUAL=1 -DMQN_Y8=1: the dual form's q8_1 rows, checked byte for byte against quantize_q8_1's arithmetic on its f32 output.
+// -DMQN_DUAL=1: the gate / up form (two matrices, SiLU(a) * b in the store); -DMQN_SPLIT=s: K split; -DMQN_BM=64.
+#include <cstdio>
+#include <cstdlib>
+#include <cmath>
+#include <cstring>
+#include <vector>
+#include <cuda_runtime.h>
+#include <cuda_fp16.h>
+
+#ifndef TT
+#define TT 2048
+#endif
+#ifndef REPS
+#define REPS 20
+#endif
+#define Y_STRIDE N
+#if MQN_FMT == 4
+#define BLOCK_BYTES 144
+#elif MQN_FMT == 6
+#define BLOCK_BYTES 210
+#endif
+#define ROW_BYTES ((unsigned long long)(K / 256) * BLOCK_BYTES)
+#define MQN_EPI2(a, b) ((a) / (1.0f + expf(-(a))) * (b))
+#include KFILE
+
+#define CK(x) do { cudaError_t e_ = (x); if (e_ != cudaSuccess) { printf("%s:%d %s\n", __FILE__, __LINE__, cudaGetErrorString(e_)); exit(1); } } while (0)
+
+// Dequantized weight value k of a row (double).
+__device__ double wval(const unsigned char* row, int k)
+{
+#if MQN_FMT == 4
+    const unsigned char* b = row + (k / 256) * 144;
+    const int j = (k % 256) / 32, l = k % 32;
+    const double d = __half2float(*(const __half*)b), dmin = __half2float(*(const __half*)(b + 2));
+    const unsigned char* q = b + 4;
+    int sc, m;
+    if (j < 4)
+    {
+        sc = q[j] & 63;
+        m = q[j + 4] & 63;
+    }
+    else
+    {
+        sc = (q[j + 4] & 0xF) | ((q[j - 4] >> 6) << 4);
+        m = (q[j + 4] >> 4) | ((q[j] >> 6) << 4);
+    }
+    const unsigned char c = b[16 + (j / 2) * 32 + l];
+    const int v = (j & 1) ? (c >> 4) : (c & 0xF);
+    return d * sc * v - dmin * m;
+#else
+    const unsigned char* b = row + (k / 256) * 210;
+    const int i = k % 256, h = i / 128, r = i % 128, quarter = r / 32, l = r % 32;
+    const unsigned char* ql = b + h * 64;
+    const unsigned char* qh = b + 128 + h * 32;
+    const signed char* sc = (const signed char*)(b + 192 + h * 8);
+    int q;
+    if (quarter == 0) q = (ql[l] & 0xF) | (((qh[l] >> 0) & 3) << 4);
+    else if (quarter == 1) q = (ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4);
+    else if (quarter == 2) q = (ql[l] >> 4) | (((qh[l] >> 4) & 3) << 4);
+    else q = (ql[l + 32] >> 4) | (((qh[l] >> 6) & 3) << 4);
+    const double d = __half2float(*(const __half*)(b + 208));
+    return d * sc[quarter * 2 + l / 16] * (q - 32);
+#endif
+}
+
+__global__ void reference(const unsigned char* x, const unsigned char* w, const unsigned char* w1, double* y, int T)
+{
+    const int n = blockIdx.x * blockDim.x + threadIdx.x, t = blockIdx.y;
+    if (n >= N)
+    {
+        return;
+    }
+
+    const signed char* xq = (const signed char*)(x + (size_t)t * MQN_QROW);
+    const float2* xd = (const float2*)(x + (size_t)t * MQN_QROW + K);
+    double s0 = 0, s1 = 0;
+    for (int k = 0; k < K; k++)
+    {
+        const double xv = (double)xd[k / 32].x * xq[k];
+        s0 += xv * wval(w + (size_t)n * ROW_BYTES, k);
+        if (w1)
+        {
+            s1 += xv * wval(w1 + (size_t)n * ROW_BYTES, k);
+        }
+    }
+    y[(size_t)t * N + n] = w1 ? s0 / (1.0 + exp(-s0)) * s1 : s0;
+}
+
+static unsigned rng = 12345;
+static unsigned rnd()
+{
+    rng = rng * 1664525u + 1013904223u;
+    return rng >> 8;
+}
+
+static void make_weights(std::vector<unsigned char>& w)
+{
+    for (auto& b : w)
+    {
+        b = (unsigned char)rnd();
+    }
+    for (size_t r = 0; r < (size_t)N; r++)
+    {
+        for (int sb = 0; sb < K / 256; sb++)
+        {
+            unsigned char* b = w.data() + r * ROW_BYTES + sb * BLOCK_BYTES;
+#if MQN_FMT == 4
+            __half d = __float2half(0.001f + (rnd() % 1000) * 1e-6f), dm = __float2half(0.002f + (rnd() % 1000) * 1e-6f);
+            memcpy(b, &d, 2);
+            memcpy(b + 2, &dm, 2);
+#else
+            __half d = __float2half(0.0005f + (rnd() % 1000) * 1e-6f);
+            memcpy(b + 208, &d, 2);
+#endif
+        }
+    }
+}
+
+int main()
+{
+    const int T = TT;
+    const size_t xbytes = (size_t)T * MQN_QROW, wbytes = (size_t)N * ROW_BYTES;
+    std::vector<unsigned char> hx(xbytes), hw(wbytes), hw1(wbytes);
+    for (int t = 0; t < T; t++)
+    {
+        signed char* q = (signed char*)(hx.data() + (size_t)t * MQN_QROW);
+        float2* d = (float2*)(hx.data() + (size_t)t * MQN_QROW + K);
+        for (int b = 0; b < K / 32; b++)
+        {
+            int sum = 0;
+            for (int i = 0; i < 32; i++)
+            {
+                q[b * 32 + i] = (signed char)((int)(rnd() % 255) - 127);
+                sum += q[b * 32 + i];
+            }
+            d[b].x = 0.01f + (rnd() % 1000) * 1e-5f;
+            d[b].y = d[b].x * sum;
+        }
+    }
+    make_weights(hw);
+    make_weights(hw1);
+    unsigned char *x, *w, *w1, *flush;
+    float *y, *part;
+    double* yr;
+    mq_u32* arrivals;
+    const size_t yn = (size_t)T * N;
+    CK(cudaMalloc(&x, xbytes));
+    CK(cudaMalloc(&w, wbytes));
+    CK(cudaMalloc(&w1, wbytes));
+    CK(cudaMalloc(&y, yn * 4));
+    CK(cudaMalloc(&yr, yn * 8));
+    CK(cudaMalloc(&part, (size_t)(MQN_SPLIT > 1 ? MQN_SPLIT : 1) * T * MQN_PN * 4));
+    CK(cudaMalloc(&arrivals, 1 << 20));
+    CK(cudaMemset(arrivals, 0, 1 << 20));
+    CK(cudaMalloc(&flush, 256 << 20));
+    CK(cudaMemcpy(x, hx.data(), xbytes, cudaMemcpyHostToDevice));
+    CK(cudaMemcpy(w, hw.data(), wbytes, cudaMemcpyHostToDevice));
+    CK(cudaMemcpy(w1, hw1.data(), wbytes, cudaMemcpyHostToDevice));
+
+    MqnParams p{};
+    p.x = x;
+    p.w = w;
+    p.y = y;
+#if MQN_DUAL
+    p.w_1 = w1;
+#endif
+#if MQN_Y8
+    unsigned char* y8;
+    CK(cudaMalloc(&y8, (size_t)T * (N + N / 4)));
+    p.y8 = y8;
+#endif
+    p.part = part;
+    p.arrivals = arrivals;
+    p.T = T;
+#ifndef SMEM
+#define SMEM (2 * (MQN_BM * 144 + MQN_BM * 32 + 128 * 144 + 128 * 64))
+#endif
+    CK(cudaFuncSetAttribute(gemm_mmq_native, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM));
+    dim3 grid((T + MQN_BM - 1) / MQN_BM, (MQN_PN + 127) / 128, MQN_SPLIT);
+    cudaFuncAttributes fa;
+    CK(cudaFuncGetAttributes(&fa, gemm_mmq_native));
+    printf("regs %d local %zu smem %d grid %u x %u x %u\n", fa.numRegs, fa.localSizeBytes, (int)SMEM, grid.x, grid.y, grid.z);
+
+    cudaEvent_t e0, e1;
+    CK(cudaEventCreate(&e0));
+    CK(cudaEventCreate(&e1));
+    float best = 1e30f;
+    for (int r = 0; r < REPS; r++)
+    {
+        CK(cudaMemsetAsync(flush, r, 256 << 20));
+        CK(cudaEventRecord(e0));
+        gemm_mmq_native<<<grid, MQN_THREADS, SMEM>>>(p);
+        CK(cudaEventRecord(e1));
+        CK(cudaEventSynchronize(e1));
+        CK(cudaGetLastError());
+        float ms;
+        CK(cudaEventElapsedTime(&ms, e0, e1));
+        best = fminf(best, ms);
+    }
+    const double ops = (MQN_DUAL ? 4.0 : 2.0) * T * (double)N * K;
+    printf("FMT %d K %d N %d T %d dual %d split %d: %.1f us  %.1f TOPS\n", MQN_FMT, K, N, T, MQN_DUAL, MQN_SPLIT, best * 1e3, ops / (best * 1e-3) * 1e-12);
+
+#if !NOREF
+    reference<<<dim3((N + 127) / 128, T), 128>>>(x, w, MQN_DUAL ? w1 : nullptr, yr, T);
+    CK(cudaDeviceSynchronize());
+    std::vector<float> hy(yn);
+    std::vector<double> hr(yn);
+    CK(cudaMemcpy(hy.data(), y, yn * 4, cudaMemcpyDeviceToHost));
+    CK(cudaMemcpy(hr.data(), yr, yn * 8, cudaMemcpyDeviceToHost));
+    double se = 0, sr = 0, mx = 0;
+    for (size_t i = 0; i < yn; i++)
+    {
+        const double e = hy[i] - hr[i];
+        se += e * e;
+        sr += hr[i] * hr[i];
+        mx = fmax(mx, fabs(e));
+    }
+    const double rel = sqrt(se / sr);
+    printf("check: relative rms %.3e, max abs %.3e (rms %.3e) %s\n", rel, mx, sqrt(sr / yn), rel < 1e-5 ? "OK" : "FAIL");
+    // Bitwise fingerprint of the output (compare kernels that must agree exactly).
+    unsigned long long h = 1469598103934665603ull;
+    for (size_t i = 0; i < yn; i++)
+    {
+        unsigned u;
+        memcpy(&u, &hy[i], 4);
+        h = (h ^ u) * 1099511628211ull;
+    }
+    printf("hash %016llx\n", h);
+#if MQN_Y8
+    {
+        const size_t rb = N + N / 4;
+        std::vector<unsigned char> h8((size_t)T * rb);
+        CK(cudaMemcpy(h8.data(), y8, h8.size(), cudaMemcpyDeviceToHost));
+        size_t bad = 0;
+        for (int t = 0; t < T; t++)
+        {
+            for (int b = 0; b < N / 32; b++)
+            {
+                const float* v = hy.data() + (size_t)t * N + b * 32;
+                float a = 0.0f;
+                for (int i = 0; i < 32; i++)
+                {
+                    a = fmaxf(a, fabsf(v[i]));
+                }
+                const volatile float d = a / 127.0f;
+                const volatile float id = d > 0.0f ? 1.0f / d : 0.0f;
+                int sum = 0;
+                for (int i = 0; i < 32; i++)
+                {
+                    const volatile float sv = v[i] * id;
+                    const int q = (int)roundf(sv);
+                    sum += q;
+                    bad += (signed char)h8[(size_t)t * rb + b * 32 + i] != q;
+                }
+                float2 sc;
+                memcpy(&sc, h8.data() + (size_t)t * rb + N + b * 8, 8);
+                const volatile float ds = d * (float)sum;
+                bad += memcmp(&sc.x, (const void*)&d, 4) != 0 || memcmp(&sc.y, (const void*)&ds, 4) != 0;
+            }
+        }
+        printf("y8: %zu mismatches %s\n", bad, bad == 0 ? "OK" : "FAIL");
+    }
+#endif
+#endif
+    return 0;
+}

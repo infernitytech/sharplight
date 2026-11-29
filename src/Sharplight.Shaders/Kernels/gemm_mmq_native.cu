@@ -19,6 +19,9 @@
 // MQN_DUAL: the gate / up form over two matrices of one format (w, w_1): tile rows alternate between them (even rows w's, odd w_1's),
 // so each thread holds both products of an output and stores MQN_EPI2(gate, up) into y (N columns). Each product is summed exactly
 // as by the single form.
+// MQN_Y8 (dual form, N % 32 == 0): also stores the products as q8_1 rows into y8 ([T][N + N / 4], the next matmul's x), exactly as
+// quantize_q8_1 would quantize y (same amax, d = amax / 127, round half away from zero, d * sum q), so that matmul reads them instead
+// of a quantization launch over y. MQN_Y8 2: only the q8_1 rows (every reader of y takes them).
 //
 // MQN_SPLIT > 1: grid z sums its share of the K steps into slice z of part ([MQN_SPLIT][T][N or 2N interleaved]) and counts its
 // arrival in arrivals[tile]; the last block of a tile adds the slices in slice order (from zero, z = 0 first, so the result does not
@@ -35,6 +38,12 @@
 #endif
 #ifndef MQN_SPLIT
 #define MQN_SPLIT 1
+#endif
+#ifndef MQN_Y8
+#define MQN_Y8 0
+#endif
+#if MQN_Y8 && (!MQN_DUAL || N % 32 != 0)
+#error "gemm_mmq_native: MQN_Y8 needs the dual form and N % 32 == 0"
 #endif
 #if MQN_FMT != 4 && MQN_FMT != 5 && MQN_FMT != 6 && MQN_FMT != 8
 #error "gemm_mmq_native: MQN_FMT 4, 5, 6 or 8"
@@ -67,6 +76,10 @@
 #define MQN_PN N
 #endif
 
+// #pragma unroll with a macro count (nvcc does not expand macros in the pragma itself; NVRTC does).
+#define MQN_PRAGMA(x) _Pragma(#x)
+#define MQN_UNROLL(n) MQN_PRAGMA(unroll n)
+
 typedef unsigned int mq_u32;
 typedef unsigned long long mq_u64;
 
@@ -77,6 +90,9 @@ struct MqnParams
     float* y;
 #if MQN_DUAL
     const unsigned char* w_1;
+#endif
+#if MQN_Y8
+    unsigned char* y8;  // the q8_1 rows of y
 #endif
     float* part;        // MQN_SPLIT > 1: the partial slices
     mq_u32* arrivals;   // MQN_SPLIT > 1: one counter per output tile
@@ -447,7 +463,7 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
 #define MQN_KB_UNROLL 1
 #endif
 #endif
-#pragma unroll MQN_KB_UNROLL
+MQN_UNROLL(MQN_KB_UNROLL)
         for (mq_u32 kb = 0; kb < 4; kb++)
         {
             mq_u32 a[MQN_FM][4];
@@ -645,6 +661,107 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
     }
 #endif
 
+#if MQN_Y8
+    // q8_1 rows of the products. Warp (wt, ww) holds outputs ww * 16 .. ww * 16 + 15 of the tile's 64 (lane t4: j * 4 + t4), so a
+    // 32-value block spans the warps ww and ww ^ 1: the quad's amax and code sums go through shared memory to the partner warp.
+    {
+        __syncthreads();   // every warp is done with the stages
+        float* xmax = (float*)smem;                      // [8 warps][MQN_TM rows]
+        int* xsum = (int*)(smem + 8 * MQN_TM * 4);       // [8 warps][MQN_TM rows]
+        float v[MQN_FM][2][MQN_FN];
+        float amax[MQN_FM][2];
+#pragma unroll
+        for (int i = 0; i < MQN_FM; i++)
+        {
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                float a = 0.0f;
+#pragma unroll
+                for (int j = 0; j < MQN_FN; j++)
+                {
+                    v[i][h][j] = MQN_EPI2(acc[i][j][h * 2], acc[i][j][h * 2 + 1]);
+                    a = fmaxf(a, fabsf(v[i][h][j]));
+                }
+                a = fmaxf(a, __shfl_xor_sync(0xFFFFFFFFu, a, 1));
+                a = fmaxf(a, __shfl_xor_sync(0xFFFFFFFFu, a, 2));
+                amax[i][h] = a;
+                if (t4 == 0)
+                {
+                    xmax[warp * MQN_TM + i * 16 + h * 8 + g] = a;
+                }
+            }
+        }
+        __syncthreads();
+        const mq_u32 partner = wt * MQN_WW + (ww ^ 1);
+        float dq[MQN_FM][2];
+        mq_u32 packed[MQN_FM][2];
+        int qsum[MQN_FM][2];
+#pragma unroll
+        for (int i = 0; i < MQN_FM; i++)
+        {
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                const float a = fmaxf(amax[i][h], xmax[partner * MQN_TM + i * 16 + h * 8 + g]);
+                // quantize_q8_1's arithmetic: d = amax / 127, q = round(v * (1 / d)) (half away from zero), each step rounded once.
+                const float d = __fdiv_rn(a, 127.0f);
+                const float id = d > 0.0f ? __frcp_rn(d) : 0.0f;
+                mq_u32 word = 0;
+                int sum = 0;
+#pragma unroll
+                for (int j = 0; j < MQN_FN; j++)
+                {
+                    const float sv = __fmul_rn(v[i][h][j], id);
+                    const int q = (int)truncf(__fadd_rz(sv, copysignf(0.5f, sv)));
+                    sum += q;
+                    word |= ((mq_u32)q & 0xFFu) << (8 * j);
+                }
+                sum += __shfl_xor_sync(0xFFFFFFFFu, sum, 1);
+                sum += __shfl_xor_sync(0xFFFFFFFFu, sum, 2);
+                dq[i][h] = d;
+                packed[i][h] = word;
+                qsum[i][h] = sum;
+                if (t4 == 0)
+                {
+                    xsum[warp * MQN_TM + i * 16 + h * 8 + g] = sum;
+                }
+            }
+        }
+        __syncthreads();
+        // Lane t4 stores outputs t4 * 4 .. t4 * 4 + 3 of the warp's 16 (byte j of lane l's word is output j * 4 + l).
+        const mq_u32 o4 = blockIdx.y * (MQN_BN / 2) + ww * (MQN_TN / 2) + t4 * 4;
+#pragma unroll
+        for (int i = 0; i < MQN_FM; i++)
+        {
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                mq_u32 word = 0;
+#pragma unroll
+                for (int l = 0; l < 4; l++)
+                {
+                    const mq_u32 from = __shfl_sync(0xFFFFFFFFu, packed[i][h], (lane & ~3u) | (mq_u32)l);
+                    word |= ((from >> (8 * t4)) & 0xFFu) << (8 * l);
+                }
+                const mq_u32 r = i * 16 + h * 8 + g, t = t0 + wt * MQN_TM + r;
+                if (t < p.T && o4 < (mq_u32)N)
+                {
+                    unsigned char* row = p.y8 + (mq_u64)t * (N + N / 4);
+                    *(mq_u32*)(row + o4) = word;
+                    if ((ww & 1) == 0 && t4 == 0)
+                    {
+                        const int s = qsum[i][h] + xsum[partner * MQN_TM + r];
+                        *(float2*)(row + N + (o4 / 32) * 8) = make_float2(dq[i][h], __fmul_rn(dq[i][h], (float)s));
+                    }
+                }
+            }
+        }
+    }
+#endif
+
+#if MQN_Y8 != 2
+    // (MQN_Y8 2: every reader of y takes the q8_1 rows, no f32 rows.)
 #pragma unroll
     for (int i = 0; i < MQN_FM; i++)
     {
@@ -691,4 +808,5 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
             }
         }
     }
+#endif
 }

@@ -325,7 +325,9 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   MMAs start from the bits of 1.5 · 2^23, so the sum reads as a float without a conversion, and `fma(F, d_w, -1.5 · 2^23 · d_w)` is
   the exactly rounded `d_w · C` (three FFMAs per accumulator and block). 128 weight rows x 64 / 128 tokens per block of 8 warps, 128-value
   K steps (activations by `cp.async`, weights through registers during the previous step's MMAs) in two stages; a dual gate / up form
-  (`MQN_DUAL`, interleaved rows, the activation product in the store; `SHARPLIGHT_NATIVE_MMQ_DUAL=0`) and a K split for grids under
+  (`MQN_DUAL`, interleaved rows, the activation product in the store; `SHARPLIGHT_NATIVE_MMQ_DUAL=0`), which also stores the product's
+  q8_1 rows for a following int8 GEMM (`MQN_Y8`, the down projection: no `quantize_q8_1` launch, and no f32 rows when that GEMM is
+  the only reader; bit-identical to the separate quantization; `SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0` off, [benchmarks.md §187](benchmarks.md)), and a K split for grids under
   half the SMs, reduced in the last block per tile. With the feature the K-quant formats take the int8 GEMMs by default (rows 33-64
   stay on the K-quant decode GEMM); `SHARPLIGHT_NATIVE_MMQ=0` keeps gemm_cm2 (or the generated `mmq.slang` for its formats), `=1`
   enables it on other devices from 8.0 for measurements. Qwen3-8B Q4_K_M pp512 6919 → 12419 tok/s on the RTX 4090 (mean of the runs, 1.02x of
