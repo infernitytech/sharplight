@@ -24215,3 +24215,86 @@ On x86 attention is only ~10 % of this model's decode, so the step gains 4 %; on
 stream runs at ~24 GB/s on 4 cores here, so decode attention stays memory-bound at depth. The next macos.yml run gives the Arm64 side:
 `attention byhead` against `attention new` (the micro bench including the 28-layer cases), the `cpu-profile` per-call time against
 §188's 0.34 / 0.40 ms, and the `SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1` decode A/B of `cpu_vs_llama.py` (`--ab-env`).
+
+## 195. Window-sized KV pool below the worst case (`KvWindowSlots`, #366) on a 24 GB GPU — Gemma 4 31B Q4_K_M with 8 slots × 8K loads only with the pool for 1-2 slots' windows; ~800 MiB of device memory per window slot (estimate 838 MiB), decode unchanged; the engine's output on 8 slots is token-identical to full-length caches under the same batching, 0 "window KV blocks" failures (RTX 4090, CUDA / Vulkan) (2026-11-29)
+
+Issue #375 (follow-up of #366), fedora-ws, one RTX 4090 (24 GB, nothing else on it). Raw output and the scripts: `bench/results/s375/`
+(`run.sh`: decoder memory with BatchBench, env `SLOTS`, `CTX`, `KVS`, `BATCH`, `PROV`; `engine.sh`: engine runs, env `DEPTH`, `GEN`;
+`compare.py`: token parity of the runs' ids).
+
+### 195.1 What changed
+
+* `BatchBench --engine N [--gen M] [--serial] [--engine-out file]` runs N greedy chats (prompts of `--depth` text tokens, different per
+  chat) through `InferenceEngine` on the bench's decoder, so admission, step budgets and preemption by main and window KV blocks
+  (docs/kv-cache.md 2.8) are exercised. The plain BatchBench mode steps the decoder itself and cannot run more long sequences than window
+  slots. It prints wall time, completion tok/s and the engine's preemptions, and writes the generated ids for `compare.py`.
+* `BatchBench --log` also prints `LlmModel.EstimateFootprint(slots, ctx, kvTokens, windowSlots)`.
+
+### 195.2 Memory (BatchBench, decode of one / two sequences at depth 4096)
+
+The window layers' ring for one slot is 67 blocks × 16 rows (1024 keys + 3 blocks, no margin without drafts), and a step's rows come on top
+(256 rows = 16 blocks). Process peak = the run's own device memory (`nvidia-smi -q -d PIDS`).
+
+4 slots × 8K, paged pool 16384 tokens, 256 rows per step (all three fit at the same rows):
+
+| window slots | window pool blocks | `EstimateFootprint` state MiB | CUDA process peak MiB | Vulkan process peak MiB | CUDA decode b1 / b2 ms |
+|---|---|---|---|---|---|
+| all (4) | 284 | 4830 | 23420 | 23165 | 23.55 / 25.24 |
+| 2 | 150 | 3155 (−1675) | 21820 (−1600) | 21677 (−1488) | 23.55 / 25.24 |
+| 1 | 83 | 2317 (−2513) | 21012 (−2408) | 20653 (−2512) | 23.55 / – |
+
+* About 800 MiB of measured memory per window slot on CUDA (the estimate counts 838 MiB, the issue's "~0.85 GiB"). Decode step times are
+  the same (the kernels only see a smaller table).
+
+8 slots × 8K (the hosting case), 2048 rows per step asked:
+
+| window slots | paged pool | `EstimateFootprint` state MiB | decoder fit (22646 MiB available) | window pool | CUDA process peak MiB |
+|---|---|---|---|---|---|
+| all (8) | 32768 tokens | 10860 | does not fit at any rows (`InsufficientMemoryException`, 27.7 GiB) | – | – |
+| 2 | 32768 tokens | 5835 | rows per step 512 | 166 blocks | 23460 |
+| 1 | 32768 tokens | 4997 | rows per step 1024 | 131 blocks | 23258 |
+| all (8) | default (65536) | 13420 | does not fit (30.2 GiB) | – | – |
+| 2 | default | 8395 | pool shrunk to 15904 tokens | 262 blocks | 23972 |
+| 1 | default | 7557 | pool shrunk to 26624 tokens | 195 blocks | 23972 |
+
+* With every slot's window (the default) 8 slots × 8K of Gemma 4 31B do not load on a 24 GB card at any rows per step: the window pool
+  alone is 8 × 67 + 8 blocks ≈ 6.8 GiB. With `KvWindowSlots = 2` / 1 they load, and the decoder fit spends the memory saved on rows per
+  step (fixed pool) or on main-pool tokens (default pool: a full layer's row costs 80 KiB here and a window slot 838 MiB, so one window
+  slot is ~10.7K main-pool tokens).
+* At the default rows per step the window pool for 2 slots is 128 + 2 × 67 = 262 blocks. The log's "3 full windows" counts the step's
+  rows as a window too (cosmetic).
+
+### 195.3 Engine path (8 slots × 8K, 512 rows per step, greedy, CUDA)
+
+8 chats submitted at once (concurrent) or one after the other (serial). The references are the default window pool on 2 slots and
+full-length caches for every layer (`SHARPLIGHT_DISABLE_FEATURES=window_kv`, 2 slots × 2K). No run failed, and none raised
+`GrowBlocksForStep`'s "window KV blocks" exception.
+
+| prompts + generated | decoder | concurrent tok/s (preemptions) | serial tok/s | parity |
+|---|---|---|---|---|
+| 1536 + 256 | 8 slots, window slots 2 | 69.4 (0) | 39.5 | 8 / 8 = full caches concurrent; serial 8 / 8 = full caches serial |
+| | 8 slots, window slots 1 | 39.5 (0) | – | 8 / 8 = full caches serial (one chat at a time) |
+| | 2 slots, all window slots / full caches | 69.2 / 68.9 (0) | 39.5 / 39.2 | reference |
+| 512 + 1024 | 8 slots, window slots 2 | 60.6 (183) | 42.8 | 6 / 8 = full caches serial, 7 / 8 = full caches concurrent |
+| | 8 slots, window slots 1 | 42.9 (0) | – | 8 / 8 = full caches serial |
+| | 2 slots, all window slots / full caches | 80.1 / 80.3 (0) | 42.8 / 42.8 | reference (concurrent 5 / 8 = serial) |
+
+* Serial runs are token-identical on every pool. Concurrent runs differ from serial ones only where full-length caches under concurrency
+  differ too (chat 3 at step 14, chat 6 at step 81, chat 2 at step 1011 at 512 + 1024): rows batched together take other GEMM shapes
+  (int8 MMA prompt GEMM, skinny decode GEMMs), which flips near ties. With the same batching (1536 + 256, two long sequences at a time on
+  either decoder) the 2-window-slot engine gives the full-cache tokens exactly, on CUDA and on Vulkan (63.7 tok/s there).
+* Prompts longer than a window: the engine runs as many of them at once as there are window slots, so 8 slots with 2 window slots decode
+  like a 2-slot decoder (69.4 against 68.9 tok/s). In return the other slots stay available for short requests and the main pool for
+  long contexts.
+* Prompts shorter than a window that grow past it (512 + 1024): admission counts a running sequence as min(its blocks + 1, a slot's
+  share), so it admits 3-4 short prompts and then preempts them as they cross the window (183 preemptions, each recomputing its prefix).
+  That is still 1.4x serial but 25 % below the 2-slot decoder. Admission by the blocks a request will hold at prompt + max_tokens is
+  #381. With 1 window slot nothing is admitted next to a long sequence (serial speed, no preemptions).
+
+### 195.4 Tests
+
+`WindowKvParityTests` (12 cases: tiny Cohere2 MoE GGUF / HF and tiny Gemma 4 MoE GGUF, CPU and GPU, including
+`WindowPoolOfOneSlot_DecodesManySequencesLikeFullCaches`), `DecoderFitTests` and `SessionWindowKvTests` pass on Vulkan and on CUDA
+(`SHARPLIGHT_TEST_PROVIDER=cuda`): 21 / 21 each, none skipped. `tiny-random-gemma4-moe` was made for this with
+`tests/Sharplight.Families.Tests/tools/mk_tiny_gemma4_moe.py ~/models/hf/tiny-random-gemma4-vl ~/models/hf/tiny-random-gemma4-moe`
+(transformers 5.24) and llama.cpp HEAD's `convert_hf_to_gguf.py --outtype f32`.
