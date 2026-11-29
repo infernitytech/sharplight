@@ -17,6 +17,7 @@ using Sharplight.Studio.ViewModels.Stats;
 using Sharplight.Studio.ViewModels.Tasks;
 using Sharplight.Studio.ViewModels.Updates;
 using Sharplight.Studio.ViewModels.Video;
+using Sharplight.Studio.ViewModels.Classify;
 using Sharplight.Studio.ViewModels.ThreeD;
 using Sharplight.Studio.ViewModels.TimeSeries;
 using Sharplight.Studio.ViewModels.Vision;
@@ -36,6 +37,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
         Transcribe = new TranscribePageViewModel(services, this);
         Speak = new SpeakPageViewModel(services, this);
         Search = new SearchPageViewModel(services, this);
+        Classify = new ClassifyPageViewModel(services, this);
         Audio = new AudioPageViewModel(services, this);
         Image = new ImagePageViewModel(services, this);
         Video = new VideoPageViewModel(services, this);
@@ -70,6 +72,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
 
     /// <summary>Search page: embeddings over a folder of documents.</summary>
     public SearchPageViewModel Search { get; }
+
+    /// <summary>Classify page: text, zero-shot and token classification.</summary>
+    public ClassifyPageViewModel Classify { get; }
 
     /// <summary>Audio page: audio codecs and voice activity detection.</summary>
     public AudioPageViewModel Audio { get; }

@@ -35,6 +35,9 @@ public sealed class NavigationTests
         { ModelKinds.TextReranking, "text", "Search" },
         { ModelKinds.MultiVectorEmbedding, "text", "Search" },
         { ModelKinds.SparseEmbedding, "text", "Search" },
+        { ModelKinds.TextClassification, "text", "Classify" },
+        { ModelKinds.ZeroShotClassification, "text", "Classify" },
+        { ModelKinds.TokenClassification, "text", "Classify" },
         { ModelKinds.ImageGeneration, "images", "Generate" },
         { ModelKinds.ImageClassification, "images", "Vision" },
         { ModelKinds.ImageEmbedding, "images", "Vision" },
@@ -105,7 +108,7 @@ public sealed class NavigationTests
         var navigation = main.Navigation;
 
         Assert.Equal(["text", "images", "video", "audio", "data", "models"], navigation.Groups.Select(group => group.Id));
-        Assert.Equal(["Chat", "Search"], navigation.Group("text")!.Items.Select(item => item.Title));
+        Assert.Equal(["Chat", "Search", "Classify"], navigation.Group("text")!.Items.Select(item => item.Title));
         Assert.Equal(["Generate", "Vision", "3D"], navigation.Group("images")!.Items.Select(item => item.Title));
         Assert.Equal(["Generate", "Enhance"], navigation.Group("video")!.Items.Select(item => item.Title));
         Assert.Equal(["Transcribe", "Speak", "Music & tools"], navigation.Group("audio")!.Items.Select(item => item.Title));
@@ -114,7 +117,7 @@ public sealed class NavigationTests
         Assert.Equal(["Server", "Statistics", "Settings"], navigation.Footer.Select(item => item.Title));
         Assert.All(navigation.Footer, item => Assert.Null(item.Group));
 
-        PageViewModel[] pages = [main.Chat, main.Search, main.Image, main.Vision, main.ThreeD, main.Video, main.Enhance, main.Transcribe, main.Speak, main.Audio, main.TimeSeries,
+        PageViewModel[] pages = [main.Chat, main.Search, main.Classify, main.Image, main.Vision, main.ThreeD, main.Video, main.Enhance, main.Transcribe, main.Speak, main.Audio, main.TimeSeries,
             main.Models, main.Tasks, main.Server, main.Stats, main.Settings];
         Assert.Equal(pages.ToHashSet(), navigation.Items.Select(item => item.Page).ToHashSet());
         Assert.Equal(pages.Where(page => page != main.Settings), main.Pages);

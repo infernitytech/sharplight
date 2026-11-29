@@ -263,6 +263,20 @@ Cosine similarity above 0.999 per embedding and identical token ids against the 
 | EdgeCoder-31M (encoder backbone) | knowledgator/EdgeCoder-31M | safetensors | CPU, Vulkan | 7 texts: tokens identical, last hidden states within 4e-6 (CPU) / 3e-3 (Vulkan) relative of transformers | 2026-11-29 |
 <!-- verified-catalog:end -->
 
+### 1.6 Text and token classification models
+
+Sequence classifiers (`ITextClassifier`, `/v1/classify`), NLI models used for zero-shot classification (`IZeroShotTextClassifier`,
+`/v1/classify/zero-shot`) and token classifiers / NER (`ITokenClassifier`, `/v1/classify/tokens`) of the BERT, RoBERTa / XLM-RoBERTa,
+DeBERTa-v2 / v3 and ModernBERT encoders, compared with the transformers pipelines (`ClassificationTests`, #274).
+
+<!-- verified-catalog:table 1.6 (generated from catalog/verified-models.json; edit the catalog, then run tools/catalog docs) -->
+| Model | Hub repository | Task | Providers | Verification | Verified |
+|---|---|---|---|---|---|
+| DeBERTa-v3-base-mnli-fever-anli | MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | zero-shot (NLI), text pairs | CPU, Vulkan | 3 texts x 3-4 candidate labels: zero-shot-classification pipeline scores within 6e-6 (single- and multi-label); 6 NLI pairs: tokens identical, logits within 5e-6 (CPU) of transformers | 2026-11-29 |
+| WikiNEuRal multilingual NER | Babelscape/wikineural-multilingual-ner | token classification (NER: PER, ORG, LOC, MISC) | CPU, Vulkan | 6 texts in 3 languages: tokens and character offsets identical, per-token logits within 2e-5, entities of every aggregation strategy (none, simple, first, average, max) identical to the token-classification pipeline (scores within 1e-4) | 2026-11-29 |
+| roberta-base go_emotions | SamLowe/roberta-base-go_emotions | text classification (28 emotions, multi-label) | CPU, Vulkan | 4 texts: the text-classification pipeline's 28 sigmoid scores (multi-label) within 2e-6 | 2026-11-29 |
+<!-- verified-catalog:end -->
+
 ---
 
 ## 2. Speech to text

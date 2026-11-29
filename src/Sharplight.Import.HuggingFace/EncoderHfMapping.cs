@@ -6,7 +6,8 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// Hugging Face bidirectional encoders (<c>bert</c>, <c>roberta</c>, <c>xlm-roberta</c>, <c>nomic_bert</c>, <c>jina_embeddings_v3</c>) → canonical <c>encoder</c>
 /// (vocabulary documented on <c>EncoderAdapter</c>). Base models (<c>BertModel</c>, embedding checkpoints) and sequence
-/// classifiers (<c>*ForSequenceClassification</c>, cross-encoder rerankers) are both handled; model prefixes (<c>bert.</c>,
+/// classifiers (<c>*ForSequenceClassification</c>, cross-encoder rerankers) and token classifiers (<c>*ForTokenClassification</c>, NER: the
+/// <c>classifier</c> becomes <c>token_classifier</c>) are handled, their <c>id2label</c> kept as the label names; model prefixes (<c>bert.</c>,
 /// <c>roberta.</c>) are dropped, RoBERTa's position table is cut to start at position 0 (its first padding_idx + 1 rows are never
 /// used), nomic-bert's and jina-embeddings-v3's fused qkv is split zero-copy. jina-embeddings-v3 (transformers' native form, saved under the
 /// original names <c>encoder.layers.N.mixer.*</c>) is XLM-RoBERTa with rope instead of absolute positions and post-norm GELU layers.
@@ -32,6 +33,13 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
 
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, object> MapHyperParameters(HfConfig c, HuggingFaceImportOptions options)
+    {
+        var md = MapEncoderHyperParameters(c);
+        HfClassifierLabels.Add(md, c);
+        return md;
+    }
+
+    private Dictionary<string, object> MapEncoderHyperParameters(HfConfig c)
     {
         string a = Architecture + ".";
         var md = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -170,6 +178,7 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         int positionOffset = IsRoberta(c) ? (c.GetInt("pad_token_id") ?? DefaultPaddingIndex) + 1 : 0;
         int hidden = c.Int("n_embd", "hidden_size");
         bool isSequenceClassifier = c.Architectures.Any(x => x.Contains("SequenceClassification"));
+        bool isTokenClassifier = HfClassifierLabels.IsTokenClassifier(c);
         bool splade = HfSentenceTransformers.IsSplade(c.Directory);
 
         foreach (var (rawName, tensor) in tensors)
@@ -204,6 +213,13 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
             if (IsIgnored(name, isSequenceClassifier))
             {
                 continue;   // buffers, masked-LM heads and the unused pooler of base models
+            }
+
+            if (isTokenClassifier && name is "classifier.weight" or "classifier.bias")
+            {
+                // BertForTokenClassification / RobertaForTokenClassification: one linear layer on every token row.
+                collector.Add(info.As("token_classifier." + name["classifier.".Length..]));
+                continue;
             }
 
             if (s_global.TryGetValue(name, out var globalName))

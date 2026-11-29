@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using Sharplight.Audio;
 using Sharplight.ImageGeneration;
+using Sharplight.Llm.Classification;
 using Sharplight.Llm.Embeddings;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
@@ -43,6 +44,9 @@ public static class TaskKindClients
         [ModelKinds.TextReranking] = typeof(ITextReranker),
         [ModelKinds.MultiVectorEmbedding] = typeof(IMultiVectorEmbedder),
         [ModelKinds.SparseEmbedding] = typeof(ISparseEmbedder),
+        [ModelKinds.TextClassification] = typeof(ITextClassifier),
+        [ModelKinds.ZeroShotClassification] = typeof(IZeroShotTextClassifier),
+        [ModelKinds.TokenClassification] = typeof(ITokenClassifier),
         [ModelKinds.TimeSeriesForecasting] = typeof(ITimeSeriesForecaster),
         [ModelKinds.ThreeDGeneration] = typeof(IMeshGenerator),
     }.ToFrozenDictionary(StringComparer.Ordinal);
@@ -90,6 +94,14 @@ public static class TaskKindClients
 
         return provider.CanCreate<ISparseEmbedder>(model) ? ModelKinds.SparseEmbedding : ModelKinds.TextEmbedding;
     }
+
+    /// <summary>
+    /// Whether models of task kind <paramref name="kind"/> are encoders that load with <see cref="TextEmbeddingLoadDefaults"/> (batched packed
+    /// sequences, F16 matrices on GPUs): the retrieval kinds and the text, zero-shot and token classification kinds.
+    /// </summary>
+    /// <param name="kind">The task kind (<see cref="ModelKinds"/>).</param>
+    public static bool UsesEncoderDefaults(string kind) => HostedKind(kind) != ModelKind.Task
+        || kind is ModelKinds.TextClassification or ModelKinds.ZeroShotClassification or ModelKinds.TokenClassification;
 
     /// <summary>Whether models of <paramref name="kind"/> run through the task layer (the others are language models).</summary>
     /// <param name="kind">The model kind.</param>
