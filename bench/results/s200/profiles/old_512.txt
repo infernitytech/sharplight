@@ -1,0 +1,56 @@
+Graph optimization (sharplight-ir/1): decode 868 -> 868 nodes, decode_embeddings 867 -> 867 nodes, embed 796 -> 796 nodes, classify 796 -> 796 nodes [45 ms]
+Loaded Qwen3-8B (decoder): 399 tensors, 5.02 GB, vocab 151936 [518 ms]
+Rows per forward pass: 768 (automatic, 30839 MiB available).
+Compiling 245 / 245, 245 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 5.02 / 5.02 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiled 'decode' in 2057 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 38 groups, 4.78 GiB weights+state
+1 segment(s): [0@0: 869 nodes]
+Ready (decode)
+segment 0: 474 launches per step (cuda, one stream)
+--- prefill T=512 profile, segment 0
+GPU time 55.80 ms
+    24.047 ms  43.1%     36x  min    660.9 us  matmul2 [4096→12288]x2 q4_k fused[Silu,Mul] native mmq gemm_mmq_native T=512,R=1|1,2,3
+     8.982 ms  16.1%     18x  min    493.9 us  matmul [12288→4096] q6_k gemm_cm2 T=512,R=1|1,2,3
+     6.559 ms  11.8%     18x  min    361.7 us  matmul [12288→4096] q4_k native mmq gemm_mmq_native T=512,R=1|1,2,3
+     4.548 ms   8.2%     36x  min    124.4 us  matmul [4096→4096] q4_k native mmq gemm_mmq_native T=512,R=1|1,2,3
+     3.447 ms   6.2%     18x  min    187.6 us  matmul [4096→4096+1024+1024] q4_k native mmq gemm_mmq_native T=512,R=1|1,2,3
+     2.666 ms   4.8%     18x  min    144.9 us  matmul [4096→4096+1024] q4_k native mmq gemm_mmq_native T=512,R=1|1,2,3
+     1.174 ms   2.1%     72x  min     13.2 us  fused[Add]+RmsNorm main T=512,R=1|1,2,3
+     0.919 ms   1.6%     36x  min     23.7 us  attention attn_prefill_native T=512,R=1|1,2,3
+     0.830 ms   1.5%     18x  min     44.5 us  matmul [4096→1024] q6_k split-k gemm_cm2 T=512,R=1|1,2,3
+     0.643 ms   1.2%      1x  min    643.1 us  matmul [4096→151936] q6_k int-dot mmvq T=512,R=1|1,2,3
+     0.555 ms   1.0%     36x  min     13.4 us  rope+qkv+cache_write rope_qkv T=512,R=1|1,2,3
+     0.476 ms   0.9%     72x  min      5.7 us  matmul [4096→4096] q4_k x→q8 quantize_q8_1 T=512,R=1|1,2,3
+     0.355 ms   0.6%     18x  min     18.1 us  matmul [12288→4096] q6_k x→ranged f16 to_f16_ranged T=512,R=1|1,2,3
+     0.220 ms   0.4%     36x  min      4.8 us  matmul2 [4096→12288]x2 q4_k fused[Silu,Mul] x→q8 quantize_q8_1 T=512,R=1|1,2,3
+     0.108 ms   0.2%     18x  min      5.2 us  matmul [4096→1024] q6_k x→f16 to_f16 T=512,R=1|1,2,3
+     0.106 ms   0.2%     18x  min      5.3 us  matmul split-k reduce splitk_reduce T=512,R=1|1,2,3
+     0.105 ms   0.2%     18x  min      5.3 us  matmul [12288→4096] q6_k f16 range f16_range_unscale T=512,R=1|1,2,3
+     0.036 ms   0.1%      2x  min      4.5 us  gather gather T=512,R=1|1,2,3
+     0.011 ms   0.0%      1x  min     11.3 us  RmsNorm main T=512,R=1|1,2,3
+     0.004 ms   0.0%      1x  min      4.0 us  sample sample T=512,R=1|1,2,3
+     0.003 ms   0.0%      1x  min      2.6 us  matmul [4096→151936] q6_k x→q8 quantize_q8_1 T=512,R=1|1,2,3
+
+--- decode x64 profile, segment 0
+GPU time 523.37 ms
+   170.305 ms  32.5%   2304x  min     72.1 us  matmul2 [4096→12288]x2 q4_k fused[Silu,Mul] int-dot mmvq T=1,R=1
+    75.616 ms  14.4%   4608x  min     14.9 us  matmul [4096→4096] q4_k int-dot mmvq T=1,R=1
+    71.518 ms  13.7%   1152x  min     58.8 us  matmul [12288→4096] q6_k int-dot mmvq T=1,R=1
+    49.402 ms   9.4%   1152x  min     40.8 us  matmul [12288→4096] q4_k int-dot mmvq T=1,R=1
+    39.801 ms   7.6%     64x  min    620.7 us  matmul [4096→151936] q6_k int-dot mmvq T=1,R=1
+    25.039 ms   4.8%   3456x  min      5.5 us  matmul [4096→1024] q4_k int-dot mmvq T=1,R=1
+    23.606 ms   4.5%   4608x  min      2.9 us  fused[Add]+RmsNorm main T=1,R=1
+    19.184 ms   3.7%   2304x  min      6.3 us  attention attn_decode_native T=1,R=1
+    11.802 ms   2.3%   2304x  min      3.2 us  rope+qkv+cache_write rope_qkv T=1,R=1
+    10.287 ms   2.0%   2304x  min      2.8 us  attention combine decode_combine T=1,R=1
+     9.577 ms   1.8%   1152x  min      6.9 us  matmul [4096→1024] q6_k int-dot mmvq T=1,R=1
+     7.363 ms   1.4%   2304x  min      1.8 us  matmul [4096→4096] q4_k x→q8 quantize_q8_1 T=1,R=1
+     4.177 ms   0.8%   1152x  min      2.1 us  matmul [12288→4096] q6_k x→q8 quantize_q8_1 T=1,R=1
+     4.124 ms   0.8%   1152x  min      2.0 us  matmul [12288→4096] q4_k x→q8 quantize_q8_1 T=1,R=1
+     0.745 ms   0.1%    128x  min      3.4 us  gather gather T=1,R=1
+     0.306 ms   0.1%     64x  min      3.9 us  RmsNorm main T=1,R=1
+     0.265 ms   0.1%     64x  min      2.0 us  sample sample T=1,R=1
+     0.257 ms   0.0%     64x  min      2.6 us  matmul [4096→151936] q6_k x→q8 quantize_q8_1 T=1,R=1
+
+prefill 512 tok: best 59 ms = 8734.6 tok/s | decode: best 96.10, median 95.03, mean 95.08 tok/s | GPU ms/step: best 8.12, median 8.17, wall best 10.41 | prefill median of 5: 60.2 ms = 8504.8 tok/s | per run: prefill 8453.0 ± 272.5 tok/s of 5, decode 95.08 ± 0.00 tok/s of 1 (95.08)

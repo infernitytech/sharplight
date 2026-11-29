@@ -24691,3 +24691,41 @@ the medians of 5; `off` = `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q8_0` = main'
 Every round shows the same sign from 1024 tokens. Correctness: `DualGemmTests` (new cases: Q4_K gate / up with a Q6_K down projection at steps of
 70-1100 rows, with and without a second reader of the product), `MmqTests`, `NormHalfCopyTests`, `SimtGemmTests` on CUDA: 148 / 148 pass.
 Measured on the 82-SM RTX PRO 4500 only. The narrow-Q6_K attn_v cost is a follow-up (a per-shape rule).
+
+## 200. Narrow Q6_K weights off the CUDA int8 MMA GEMM on Blackwell sm_120: Q6_K on it only for N ≥ 4096 (Qwen3-8B Q4_K_M prefill ±0.1 % up to 1024 tokens, +0.3..+0.6 % at 2048-8192) (RTX PRO 4500 Blackwell) (2026-11-29)
+
+Follow-up of §199 (#394). Same machine and setup. Raw data in `bench/results/s200` (README there).
+
+§199 put Q6_K on the int8 MMA GEMM from 1024 rows for every shape. The gain came from the wide down projection [12288 → 4096]. The narrow
+attn_v projection [4096 → 1024] was slower there. With 8 column tiles of 128 rows, its grid is small, and the int8 GEMM's K split fills the
+SMs worse than gemm_cm2's split-K.
+
+**Change** (`GraphLowerer.NativeMmq.cs` / `Mmq.cs`): `NativeMmqMinColumnsFor` gives Q6_K a bound of 4096 output columns (weight rows N)
+where the int8 GEMM is not preferred (Blackwell). Ada and the other formats have no bound. `NativeMmqByDefault` and `MmqMinRowsFor` now take
+n. A narrower Q6_K matmul is not on the int8 GEMMs (`UseMmq` false). So the norm's prefill copy, `Int8GemmMinRows` and the dual gemm_cm2 lower
+it as with Q6_K off, at every row count. A q / k / v group with a member below the bound gets no multi-output widths
+(`NativeMmqGroupWidths`). `SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N=n` overrides the bound, and `=0` gives the §199 rule.
+
+Prefill profiles of attn_v (18 launches, GPU ms; `profiles/`):
+
+| tokens | §199 (int8 GEMM + quantize_q8_1) | this change (gemm_cm2 + to_f16) | GPU total §199 → new |
+|---|---|---|---|
+| 512 | 0.83 + 0.11 (split-K gemm_cm2, below 1024) | identical kernel list | 55.80 → 55.59 |
+| 1024 | 1.90 + 0.18 | 1.60 + 0.18 (split-K) | 113.54 → 113.36 |
+| 2048 | 3.79 + 0.82 | 3.00 + 0.92 | 229.37 → 227.94 |
+
+**End to end** (`run_ab.sh`, Qwen3-8B Q4_K_M, `sharplight --bench N`, 3 interleaved rounds; best tok/s of the rounds and the median of
+the medians of 5; `old` = `SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N=0`):
+
+| N | old best | new best | | old median | new median | |
+|---|---|---|---|---|---|---|
+| 96 | 5601 | 5600 | ±0 | 5532 | 5533 | ±0 |
+| 512 | 9102 | 9100 | ±0 | 8489 | 8488 | ±0 |
+| 1024 | 8829 | 8840 | +0.1 % | 8622 | 8611 | −0.1 % |
+| 2048 | 8750 | 8786 | +0.4 % | 8626 | 8652 | +0.3 % |
+| 4096 | 8358 | 8397 | +0.5 % | 8283 | 8315 | +0.4 % |
+| 8192 | 7773 | 7817 | +0.6 % | 7703 | 7746 | +0.6 % |
+
+From 2048 tokens every round's best is ahead. At 1024 the 0.2 ms saved is within the noise. Correctness: `DualGemmTests`, `MmqTests`,
+`NormHalfCopyTests` and `SimtGemmTests` on CUDA, 148 / 148 pass. Measured on the 82-SM RTX PRO 4500 only. The bound sits between the
+widths Qwen3-8B has (1024 and 4096). Widths between them, e.g. 2048-wide Q6_K attn_v of other models, were not measured.
