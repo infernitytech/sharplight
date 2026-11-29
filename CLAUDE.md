@@ -332,11 +332,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Decode-sized rows use `IntDot.FusedDot` (decode in registers, no scratch row) where `HasFusedDot`: AVX2 grid formats / MXFP4 / Q4_K / Q6_K;
   Arm64 `neon` / `neondot` Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302, `IntDot.FusedNeon.cs`) and Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328,
   `IntDot.FusedNeonExt.cs`: 32-value formats through `ISdotBlock32`, mins from the activation group sums, IQ4 codebook by `IntDot.Lookup16` = `tbl`; generic over `IIntDotSdotOps`; on x86 run them with
-  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, and `IntDotSdotTests` calls the SSSE3 emulation directly; Q5_0's fifth bit comes from a 2 KiB offset table, `Q5SpreadTable`, #326 §181,
-  `SHARPLIGHT_CPU_Q5_SPREAD=cmtst` takes the register form).
+  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, and `IntDotSdotTests` calls the SSSE3 emulation directly; Q5_0's fifth bit comes from the register form `Q5SpreadCompare` on the `sdot`
+  forms and the 2 KiB offset table `Q5SpreadTable` on `neon` (#326 / #342 §181.1: each the faster one there on the N2 and the M1;
+  `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one; one- and two-row dots alike)).
   `IntDot.FusedDot2` (two rows per activation pass, bit-identical to two `FusedDot`s; AVX2 Q4_K / Q6_K, every sdot format) drives
   `MatMulOp`'s decode rows in pairs on the sdot tiers only (#327 §183: off on AVX2, where the 8-thread decode is memory bound and the
-  lm_head was slower; `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1` overrides) and `MatMulIdOp`'s single MoE items at K ≤ 512.
+  lm_head was slower; on Arm64 only the `IntDot.PrefersFusedDot2` formats, i.e. not Q5_1 nor `neon`-tier Q5_0, slower in pairs on the N2, #344 §183.1; `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1` overrides) and `MatMulIdOp`'s single MoE items at K ≤ 512 (`PrefersFusedDot2` formats).
   `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=<regex>` keeps f32 activations for matmuls whose weight name matches, for bisecting int-dot drift.
   Int-dot logits drift about 0.09 RMS from f32 on Raon-1-mini, which is less than llama.cpp CPU's own q8_K drift (0.115; #125). A CPU-only flip at a
   margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
@@ -385,6 +386,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   CPU against llama.cpp CPU on both runners (#242, docs/macos.md "CPU against llama.cpp"): `bench/arm64/cpu_vs_llama.py`; the local `gh`
   token is expired, so read results with `bench/arm64/read_ci_results.py` (anonymous check-run annotations of the public mirror);
   `--tests` prints the suites' counts and failed tests, which `tools/xunit-annotations.py` annotates in the "Failed tests" steps (#261).
+  The M1 VM's decode moves 20-40 % between runs of the same build (sd 8-9 % within a run): compare decode on the N2 (`linux-arm64`)
+  or within one run; the anonymous API limit is per IP and shared by the swarm's machines (#329, benchmarks §170.2).
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
   (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). The PTX a load asks for depends on the SM
   count, so a new model needs its exact `cuDeviceGetName` name and SM count; `KnownGpuProfileTests` (GPU-gated) checks a live GPU's entry.

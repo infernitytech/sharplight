@@ -92,16 +92,17 @@ internal sealed unsafe class MatMulOp : CpuOp
     private readonly bool _fusedDot;
 
     /// <summary>
-    /// Whether the int-dot decode loop takes weight rows in pairs (<see cref="IntDot.FusedDot2"/>, #327): on by default on the Arm64 sdot
-    /// tiers (single-thread bound: 1.1-1.25x per row pair in <c>IntDotSdotTests.MatvecMicroBench</c>), off on AVX2, where 8-thread decode is
-    /// memory bound and the Q6_K lm_head of Qwen3-0.6B took ~7 % longer in pairs (benchmarks §183). <c>SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1</c>
-    /// overrides.
+    /// Whether the int-dot decode loop takes weight rows in pairs (<see cref="IntDot.FusedDot2"/>, #327): null (the default) = on the Arm64
+    /// sdot tiers for the <see cref="IntDot.PrefersFusedDot2"/> formats (single-thread bound: N2 1.0-1.57x per row pair in
+    /// <c>IntDotSdotTests.MatvecMicroBench</c>, Q5_1 and neon-tier Q5_0 slower; benchmarks §183.1), off on AVX2, where 8-thread decode is
+    /// memory bound and the Q6_K lm_head of Qwen3-0.6B took ~7 % longer in pairs (§183). <c>SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0</c> turns
+    /// pairs off, <c>=1</c> on for every <see cref="IntDot.HasFusedDot2"/> format.
     /// </summary>
-    private static readonly bool s_rowPairs = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS") switch
+    private static readonly bool? s_rowPairs = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS") switch
     {
         "0" => false,
         "1" => true,
-        _ => IntDot.UsesSdotFusedDot,
+        _ => null,
     };
 
     /// <summary>The format has a two-row fused dot and <see cref="s_rowPairs"/>: the decode loop takes its weight rows in pairs.</summary>
@@ -179,7 +180,7 @@ internal sealed unsafe class MatMulOp : CpuOp
         _intDot = intDot && IntDot.Supports(fmt) && _k % IntDot.BlockSize == 0 && _k <= int.MaxValue;
         _smallCodes = IntDot.HasSmallCodes(fmt);
         _fusedDot = _intDot && IntDot.HasFusedDot(fmt);
-        _fusedDot2 = _fusedDot && IntDot.HasFusedDot2(fmt) && s_rowPairs;
+        _fusedDot2 = _fusedDot && IntDot.HasFusedDot2(fmt) && (s_rowPairs ?? (IntDot.UsesSdotFusedDot && IntDot.PrefersFusedDot2(fmt)));
         _intGemm = _intDot && IntGemm.Enabled;
         _signs = IntGemm.NeedsSigns(_smallCodes);
         _group = IntGemm.GroupOf(fmt);

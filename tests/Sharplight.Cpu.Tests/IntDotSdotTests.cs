@@ -308,7 +308,7 @@ public unsafe class IntDotSdotTests
                     double pairBytes = (double)(rows & ~1) * rowBytes;
                     if (format == WeightFormat.Q5_0 && IntDot.UsesSdotFusedDot)
                     {
-                        // #326: the two fifth-bit spreads on the host's sdot form (the fused figure above is the table).
+                        // #326: the two fifth-bit spreads on the host's sdot form (the fused figure below is the form's default, #342).
                         string isa = CpuIsa.Name(level);
                         string form = isa is "neondot" or "neon" ? isa : "ssse3";
                         double table = Best(() =>

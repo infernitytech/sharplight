@@ -432,10 +432,11 @@ jobs:
       # The paravirtual runner GPU compiles pipelines slowly (MSL translation and Metal compilation, about 0.6 s each) and Slang
       # compiles on 3 cores, so the suite runs in time-boxed parts: the core kernels (elementwise, norms, matmuls, attention),
       # the MMQ GEMMs, the quantized formats and data kernels, then everything else. -longRunning reports tests that run longer
-      # than 5 minutes (hangs).
+      # than 5 minutes (hangs). Run 46233111362 (#336) took 2.5-4x the usual times (core over 60 minutes with all 814 tests
+      # reported), so core gets 90.
       - name: Vulkan suite, core (MoltenVK)
         if: success() || failure()
-        timeout-minutes: 60
+        timeout-minutes: 90
         run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
 
       - name: Vulkan suite, MMQ GEMMs (MoltenVK)
@@ -560,7 +561,8 @@ jobs:
           [ -f "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" ] && models="$models $RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf"
           python3 bench/arm64/cpu_vs_llama.py --label "macOS arm64, Apple M1 (virtual), 3 vCPU" --threads $(sysctl -n hw.ncpu) \
             --cli samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll \
-            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" $models
+            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" \
+            --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 $models
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()
@@ -744,7 +746,8 @@ jobs:
           [ -f "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" ] && models="$models $RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf"
           python3 bench/arm64/cpu_vs_llama.py --label "Linux arm64, Neoverse N2, 4 vCPU" --threads $(nproc) \
             --cli samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll \
-            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" $models
+            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" \
+            --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 $models
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()
