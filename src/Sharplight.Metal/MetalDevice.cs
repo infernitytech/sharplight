@@ -103,6 +103,13 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <inheritdoc />
     public bool SharesWeights => true;
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// On unified memory this only matters when a model exceeds the GPU's working-set budget: the routed experts the placement leaves on the
+    /// CPU get a streamed GPU compilation too, whose weights the CPU copies into memory the graph's streamed segments share (#313).
+    /// </remarks>
+    public bool StreamsWeights => true;
+
     /// <summary>The submission budget in ms (0 = unlimited).</summary>
     public double SubmissionBudgetMs => Code.SubmissionBudgetMs;
 
@@ -131,6 +138,12 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// (and frees) its buffer, the later ones reuse it.
     /// </summary>
     internal System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<Models.StateDefinition, MetalBuffer>> SharedStates { get; } = new();
+
+    /// <summary>
+    /// Shared buffers per compiled graph (<see cref="CompileOptions.StateScope"/>) and key: the streamed weights
+    /// (<see cref="CompileOptions.StreamWeights"/>) of the graph's streamed segments, by streamed-weight memory and weight ordinal.
+    /// </summary>
+    internal System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<string, SharedArena<MetalBuffer>>> SharedArenas { get; } = new();
 
     internal long PipelineTicks;
     internal int PipelinesCreated;

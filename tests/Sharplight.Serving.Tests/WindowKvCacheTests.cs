@@ -114,11 +114,14 @@ public sealed class WindowKvCacheTests
         Assert.True(e.GetMetrics().Preemptions >= 1);
     }
 
-    [Fact]
-    public async Task SpeculativeDrafts_AreRolledBackInsideTheMargin()
+    [Theory]
+    [InlineData(8)]
+    [InlineData(0)]
+    public async Task SpeculativeDrafts_AreRolledBackInsideTheMargin(int margin)
     {
-        // Drafts that are often wrong: every verification truncates the slot by the rejected rows, which the window margin keeps.
-        var d = new FakeBatchDecoder(4, maxLogitsRows: 32, kvBlockSize: BlockSize, kvBlocks: 256, kvWindow: Window);
+        // Drafts that are often wrong: every verification truncates the slot by the rejected rows of the step just run, whose window
+        // blocks are only trimmed at the next step, so even a margin of 0 keeps them (a target decoder without drafts has 0, #247).
+        var d = new FakeBatchDecoder(4, maxLogitsRows: 32, kvBlockSize: BlockSize, kvBlocks: 256, kvWindow: Window, windowMargin: margin);
         d.Script("0123456789abcdefghijklmnopqrstuvwxyz", loop: true);
         var spec = new GreedyGuessSpeculator(3, c => (c[^1] % 3 == 0) ? c[^1] + 1 : c[^1] + 2);
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { Speculator = spec });
@@ -127,6 +130,23 @@ public sealed class WindowKvCacheTests
         Assert.All(rs, r => Assert.Equal(60, r.Usage.CompletionTokens));
         Assert.All(rs, r => Assert.StartsWith("0123456789abcdefghijklmnopqrstuvwxyz0123", r.Text));
         Assert.Contains(d.Truncations, t => t.Length > 0);
+    }
+
+    [Fact]
+    public async Task ConversationTurns_ReuseTheirSlot_WithoutAMargin()
+    {
+        var d = new FakeBatchDecoder(2, kvBlockSize: BlockSize, kvBlocks: 128, kvWindow: Window, windowMargin: 0);
+        d.Script("0123456789");
+        using var e = new InferenceEngine(d, new FakeTokenizer());
+        string turn = new string('u', 30);
+        var first = await e.Submit(Req(turn)).CompleteAsync();
+        var second = await e.Submit(Req(turn + first.Text + "next")).CompleteAsync();
+        // A prompt that leaves the context before the held window starts the slot over and attaches the cached blocks.
+        var third = await e.Submit(Req(turn + first.Text[..3] + "other")).CompleteAsync();
+        Assert.Equal("0123456789", second.Text);
+        Assert.Equal("0123456789", third.Text);
+        Assert.True(second.Usage.CachedTokens >= 28, $"cached {second.Usage.CachedTokens}");
+        Assert.True(third.Usage.CachedTokens >= 28, $"cached {third.Usage.CachedTokens}");
     }
 
     [Fact]

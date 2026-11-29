@@ -1,7 +1,7 @@
 namespace Sharplight.Llm.Serving.Chat;
 
 /// <summary>Settings of a <see cref="ModelService"/>: reported model name, defaults and chat-template / tool-format overrides.</summary>
-public sealed record ModelServiceOptions
+public sealed class ModelServiceOptions
 {
     /// <summary>Name reported by the APIs.</summary>
     public string ModelName { get; set; } = "sharplight";
@@ -16,4 +16,7 @@ public sealed record ModelServiceOptions
     /// null: PNG only (<see cref="Imaging.PngCodec"/>). Hosts with a general image decoder set it.
     /// </summary>
     public Func<ImageData, Vision.ImageInput>? ImageDecoder { get; set; }
+
+    /// <summary>A shallow copy (the options are a bindable class, so callers adjust the copy instead of the shared instance).</summary>
+    internal ModelServiceOptions Copy() => (ModelServiceOptions)MemberwiseClone();
 }

@@ -3,7 +3,9 @@
 // nvcc -O3 -gencode arch=compute_89,code=sm_89 -std=c++17 -DMQN_FMT=4 -DK=12288 -DN=4096 -DTT=2048 \
 //   -DKFILE='"../../src/Sharplight.Shaders/Kernels/gemm_mmq_native.cu"' bench_mmq.cu -o b && ./b
 // -DMQN_DUAL=1 -DMQN_Y8=1: the dual form's q8_1 rows, checked byte for byte against quantize_q8_1's arithmetic on its f32 output.
-// -DMQN_DUAL=1: the gate / up form (two matrices, SiLU(a) * b in the store); -DMQN_SPLIT=s: K split; -DMQN_BM=64.
+// -DMQN_DUAL=1: the gate / up form (two matrices, SiLU(a) * b in the store); -DMQN_SPLIT=s: K split; -DMQN_BM=64; -DMQN_RAW=0: Q4_K's
+// staged form. WARMUP launches (200) bring the GPU to its sustained clock first; "cycles per block" (SM clock64 of each block, minimum
+// over REPS) is the clock-independent figure to compare forms by. bench/results/s189/harness.sh A/Bs forms over several shapes.
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -18,6 +20,9 @@
 #ifndef REPS
 #define REPS 20
 #endif
+#ifndef WARMUP
+#define WARMUP 200
+#endif
 #define Y_STRIDE N
 #if MQN_FMT == 4
 #define BLOCK_BYTES 144
@@ -26,6 +31,10 @@
 #endif
 #define ROW_BYTES ((unsigned long long)(K / 256) * BLOCK_BYTES)
 #define MQN_EPI2(a, b) ((a) / (1.0f + expf(-(a))) * (b))
+// SM cycles of every block (thread 0, clock64), summed: a time measure independent of the clock the GPU runs at.
+__device__ unsigned long long mqCycles;
+#define MQN_PROBE_BEGIN const long long probe0_ = clock64();
+#define MQN_PROBE_END if (threadIdx.x == 0) { atomicAdd(&mqCycles, (unsigned long long)(clock64() - probe0_)); }
 #include KFILE
 
 #define CK(x) do { cudaError_t e_ = (x); if (e_ != cudaSuccess) { printf("%s:%d %s\n", __FILE__, __LINE__, cudaGetErrorString(e_)); exit(1); } } while (0)
@@ -178,7 +187,7 @@ int main()
     p.arrivals = arrivals;
     p.T = T;
 #ifndef SMEM
-#define SMEM (2 * (MQN_BM * 144 + MQN_BM * 32 + 128 * 144 + 128 * 64))
+#define SMEM MQN_SMEM_BYTES
 #endif
     CK(cudaFuncSetAttribute(gemm_mmq_native, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM));
     dim3 grid((T + MQN_BM - 1) / MQN_BM, (MQN_PN + 127) / 128, MQN_SPLIT);
@@ -189,9 +198,18 @@ int main()
     cudaEvent_t e0, e1;
     CK(cudaEventCreate(&e0));
     CK(cudaEventCreate(&e1));
+    // Warm-up: an idle GPU takes a few hundred ms to reach its boost clock (the first binary of a series timed ~5 % slow).
+    for (int r = 0; r < WARMUP; r++)
+    {
+        gemm_mmq_native<<<grid, MQN_THREADS, SMEM>>>(p);
+    }
+    CK(cudaDeviceSynchronize());
     float best = 1e30f;
+    unsigned long long bestCycles = ~0ull;
     for (int r = 0; r < REPS; r++)
     {
+        const unsigned long long zero = 0;
+        CK(cudaMemcpyToSymbol(mqCycles, &zero, 8));
         CK(cudaMemsetAsync(flush, r, 256 << 20));
         CK(cudaEventRecord(e0));
         gemm_mmq_native<<<grid, MQN_THREADS, SMEM>>>(p);
@@ -201,9 +219,14 @@ int main()
         float ms;
         CK(cudaEventElapsedTime(&ms, e0, e1));
         best = fminf(best, ms);
+        unsigned long long cyc;
+        CK(cudaMemcpyFromSymbol(&cyc, mqCycles, 8));
+        bestCycles = cyc < bestCycles ? cyc : bestCycles;
     }
     const double ops = (MQN_DUAL ? 4.0 : 2.0) * T * (double)N * K;
     printf("FMT %d K %d N %d T %d dual %d split %d: %.1f us  %.1f TOPS\n", MQN_FMT, K, N, T, MQN_DUAL, MQN_SPLIT, best * 1e3, ops / (best * 1e-3) * 1e-12);
+    printf("cycles per block %.0f (kcycles per K step %.3f)\n", (double)bestCycles / (grid.x * grid.y * grid.z),
+        (double)bestCycles / (grid.x * grid.y * grid.z) / (K / 128 / MQN_SPLIT) * 1e-3);
 
 #if !NOREF
     reference<<<dim3((N + 127) / 128, T), 128>>>(x, w, MQN_DUAL ? w1 : nullptr, yr, T);

@@ -17,6 +17,26 @@ API consistency (#360, breaking for callers of the renamed types):
 - `SeedVrImporterServiceCollectionExtensions` → `SeedVrServiceCollectionExtensions`; `FeedFormatException` and
   `FeedVerificationException` are sealed.
 
+Options shapes and registrations (#363, breaking where noted):
+
+- Per-call options are immutable records: `CompileOptions`, `PrecompileOptions`, `LoweringOptions`, `PlacementOptions`,
+  `ChatOutputParserOptions` and `GrammarConstraintOptions` (were init-only classes; copy them with `with`), and `DocumentReaderOptions`,
+  `AudioStreamOptions` and `AudioEncodeOptions` (were settable classes; breaking: set them in the initializer or with `with`).
+  `DocumentReaderOptions.SkippedLabels` / `TaskByLabel` are `IReadOnlySet<string>` / `IReadOnlyDictionary<string, string>` with `init`.
+- Bindable options are classes with settable properties: `EngineOptions`, `ModelHostOptions`, `ModelServiceOptions` and `ChatModelOptions`
+  (were records; breaking: `with` no longer compiles, set the properties instead). `AdapterOptions.Dimensions` is settable.
+- Registrations are idempotent: `AddSharplightServer` registers one `SharplightServerContext` and one engine lifetime service (the first
+  call's model or host is served, later calls add their `configure`); the Extensions.AI adapters (`AddSharplightSpeechToTextClient`,
+  `AddSharplightTextToSpeechClient`, `AddSharplightImageGenerator`) use `TryAdd*`; `AddSharplightAudio` uses `TryAddSingleton`.
+- New `configure` overloads: `AddCpuProvider(Action<CpuProviderOptions>?)` with the new `CpuProviderOptions` (`Threads`: the kernels' degree of
+  parallelism set when the device opens), `AddOnnxImporter(Action<OnnxImportOptions>?)` (the importer opens every model with them; new
+  `OnnxImporter(OnnxImportOptions)` constructor), and `AddSharplightSpeechRecognizer` / `AddSharplightSpeechSynthesizer`
+  (Sharplight.AspNetCore) take `string? name = null` (default: the model's name) and `Action<AudioModels>? configure = null` like the
+  retrieval and classification registrations.
+- Breaking: the Sharplight.AspNetCore `AddSharplightImageGenerator` (serves `/v1/images/generations`) is now `AddSharplightImageGeneration`,
+  so it no longer clashes with the Extensions.AI `AddSharplightImageGenerator` (the M.E.AI `IImageGenerator` adapter) when both packages are
+  referenced.
+
 Read-only buffers and task names (#364, breaking):
 
 - Renamed: `GenerationOptions` → `TextGenerationOptions` (`ITextGenerator`), `EmbeddingResult` → `TextEmbeddingResult`,

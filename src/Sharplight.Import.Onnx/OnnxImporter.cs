@@ -10,6 +10,21 @@ namespace Sharplight.Import.Onnx;
 /// </summary>
 public sealed class OnnxImporter : IModelImporter
 {
+    private readonly OnnxImportOptions? _options;
+
+    /// <summary>An importer that opens models with the default <see cref="OnnxImportOptions"/>.</summary>
+    public OnnxImporter()
+    {
+    }
+
+    /// <summary>An importer that opens every model with <paramref name="options"/> (<see cref="Open(string, OnnxImportOptions?)"/>).</summary>
+    /// <param name="options">The import options; the models opened share the instance.</param>
+    public OnnxImporter(OnnxImportOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _options = options;
+    }
+
     /// <summary>Format identifier of the importer ("onnx").</summary>
     public const string FormatName = "onnx";
 
@@ -143,7 +158,7 @@ public sealed class OnnxImporter : IModelImporter
         return pos == len && sawGraph;
     }
 
-    ModelSource IModelImporter.Open(string path) => Open(path);
+    ModelSource IModelImporter.Open(string path) => Open(path, _options);
 
     /// <summary>
     /// Memory-maps and parses an ONNX model. Initializers become zero-copy weights backed by the mapped file(s); the mappings are

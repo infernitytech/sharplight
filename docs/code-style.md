@@ -79,6 +79,10 @@ public static class TensorExtensions
   Microsoft convention, and the one exception to "folders mirror namespaces"), are idempotent (`TryAdd*`), and are named
   `<Area>ServiceCollectionExtensions`. Options use `Microsoft.Extensions.Options`: options classes have settable properties so they
   bind from configuration; per-request options stay immutable records.
+  Concretely: a type handed to one call (compile, load, request, encode) is a `sealed record` with `init` properties and read-only
+  collections, copied with `with`; a type configured once through `configure` / `IOptions<T>` is a `sealed class` with `set`
+  properties (never a record with setters, never init-only). An `Add*` that has an options type takes `Action<TOptions>? configure = null`.
+  `Add*` names are unique across all packages, since they share the `Microsoft.Extensions.DependencyInjection` namespace.
 - File formats Sharplight defines (package metadata, configs, profiles, manifests, reports) are JSON
   (`System.Text.Json`, source-generated contexts); no YAML, TOML, INI or ad-hoc text formats.
 

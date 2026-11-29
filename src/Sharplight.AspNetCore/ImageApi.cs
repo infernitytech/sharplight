@@ -14,13 +14,13 @@ namespace Sharplight.AspNetCore;
 /// OpenAI-compatible image generation: <c>POST /v1/images/generations</c> with <c>prompt</c>, <c>n</c>, <c>size</c> ("512x512") and
 /// <c>response_format</c> <c>b64_json</c> (PNG; <c>url</c> is not supported), plus the extensions <c>negative_prompt</c>,
 /// <c>steps</c>, <c>guidance_scale</c>, <c>seed</c> and <c>sampler</c>. Generators are registered with
-/// <c>services.AddSharplightImageGenerator(...)</c>; <c>MapSharplightServer</c> maps the endpoint when one is registered. Requests to one generator
+/// <c>services.AddSharplightImageGeneration(...)</c>; <c>MapSharplightServer</c> maps the endpoint when one is registered. Requests to one generator
 /// run one at a time.
 /// </summary>
 /// <example>
 /// <code>
 /// builder.Services.AddImageGenerator(o => { o.ModelPath = "sd15.slm"; o.Devices = [slot]; });
-/// builder.Services.AddSharplightImageGenerator(name: "sd15");   // the container's IImageGenerator
+/// builder.Services.AddSharplightImageGeneration(name: "sd15");   // the container's IImageGenerator
 /// var app = builder.Build();
 /// app.UseSharplightServer();
 /// app.MapSharplightImages();   // POST /v1/images/generations with {"model": "sd15", "prompt": "a lighthouse"}
