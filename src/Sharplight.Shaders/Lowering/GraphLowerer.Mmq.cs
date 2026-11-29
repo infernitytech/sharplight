@@ -20,15 +20,17 @@ public sealed partial class GraphLowerer
     /// </remarks>
     private bool UseMmq(DataType type, long n, long k)
         => _opt.Has(DeviceFeatures.MatrixInt8) && _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32
-           && k % 32 == 0 && (MmqFormats.Contains(type) || NativeMmqByDefault(type, k)) && (type == ShaderTypes.Q8_0R || type == DataType.IQ4_NL || k % 256 == 0)
-           && (!MmqLargeOnlyFormats.Contains(type) || NativeMmqByDefault(type, k) || (n >= MmqLargeDimension && k >= MmqLargeDimension));
+           && k % 32 == 0 && (MmqFormats.Contains(type) || NativeMmqByDefault(type, n, k)) && (type == ShaderTypes.Q8_0R || type == DataType.IQ4_NL || k % 256 == 0)
+           && (!MmqLargeOnlyFormats.Contains(type) || NativeMmqByDefault(type, n, k) || (n >= MmqLargeDimension && k >= MmqLargeDimension));
 
     /// <summary>
     /// True when the format takes the int8 GEMMs at every size because the hand-written int8 MMA GEMM serves it (no <c>SHARPLIGHT_MMQ</c>
-    /// list); the large-only formats only where it is preferred (<see cref="NativeMmqPreferred"/>).
+    /// list) for [<paramref name="n"/>, <paramref name="k"/>] weights; the large-only formats only where it is preferred
+    /// (<see cref="NativeMmqPreferred"/>), and Q6_K elsewhere only from <see cref="NativeMmqMinColumnsFor"/> output columns.
     /// </summary>
-    private bool NativeMmqByDefault(DataType type, long k)
-        => DiagnosticSwitches.MmqFormats is null && UseNativeMmq(type, k) && (NativeMmqPreferred || !MmqLargeOnlyFormats.Contains(type));
+    private bool NativeMmqByDefault(DataType type, long n, long k)
+        => DiagnosticSwitches.MmqFormats is null && UseNativeMmq(type, k) && (NativeMmqPreferred || !MmqLargeOnlyFormats.Contains(type))
+           && n >= NativeMmqMinColumnsFor(type);
 
     /// <summary>
     /// Formats of <see cref="MmqFormats"/> that take the int8 GEMM only for large matmuls (see <see cref="UseMmq"/>):
@@ -82,12 +84,13 @@ public sealed partial class GraphLowerer
     private static long MmqMinRows => DiagnosticSwitches.MmqMinRows ?? 33;
 
     /// <summary>
-    /// Activation rows from which the int8 GEMMs serve a matmul with weights of <paramref name="type"/>: <see cref="MmqMinRows"/>, or
+    /// Activation rows from which the int8 GEMMs serve a matmul with [<paramref name="n"/>, <paramref name="k"/>] weights of
+    /// <paramref name="type"/>: <see cref="MmqMinRows"/>, or
     /// <see cref="NativeMmqMinRowsFor"/> for formats that take them only because the hand-written int8 MMA GEMM serves them
     /// (<see cref="NativeMmqByDefault"/>; smaller batches keep the K-quant decode GEMM, which is faster there).
     /// </summary>
-    private long MmqMinRowsFor(DataType type, long k)
-        => DiagnosticSwitches.MmqMinRows is null && !MmqFormats.Contains(type) && NativeMmqByDefault(type, k) ? NativeMmqMinRowsFor(type) : MmqMinRows;
+    private long MmqMinRowsFor(DataType type, long n, long k)
+        => DiagnosticSwitches.MmqMinRows is null && !MmqFormats.Contains(type) && NativeMmqByDefault(type, n, k) ? NativeMmqMinRowsFor(type) : MmqMinRows;
 
     /// <summary>
     /// Activation rows from which the fp8 GEMM serves a matmul: from 17 rows (above the skinny GEMM) its E4M3 operands read the
@@ -101,7 +104,7 @@ public sealed partial class GraphLowerer
         => DiagnosticSwitches.Fp8GemmMinRows ?? (NativeFp8DecodeColumns != NativeFp8Tile && UseNativeFp8Gemm(type, n, k) ? NativeFp8DecodeMinRows : 17);
 
     /// <summary>First row count served by the 8-bit GEMM of <paramref name="p"/> with activations encoded as <paramref name="code"/>.</summary>
-    private long QuantizedGemmMinRows(MatMulPlan p, ActivationCode code) => code == ActivationCode.Fp8 ? Fp8GemmMinRows(p.W.Type, p.N, p.K) : MmqMinRowsFor(p.W.Type, p.K);
+    private long QuantizedGemmMinRows(MatMulPlan p, ActivationCode code) => code == ActivationCode.Fp8 ? Fp8GemmMinRows(p.W.Type, p.N, p.K) : MmqMinRowsFor(p.W.Type, p.N, p.K);
 
     /// <summary>
     /// K values staged per step of the int8 GEMM: the largest of 128, 64 and 32 dividing K (longer steps amortize the

@@ -38,7 +38,7 @@ public sealed partial class GraphLowerer
         // The separate matmuls take the int8 GEMMs from MmqMinRowsFor rows (where their format is on them): the pair stays below.
         if (UseMmq(weightA.Type, n, k) && QuantizedActivationsAllowed(nodes[0]))
         {
-            servesBelow = Math.Min(servesBelow, MmqMinRowsFor(weightA.Type, k));
+            servesBelow = Math.Min(servesBelow, MmqMinRowsFor(weightA.Type, n, k));
             if (servesBelow <= DualGemm2MinRows + 1)
             {
                 return null;

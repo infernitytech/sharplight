@@ -92,10 +92,10 @@ public sealed partial class GraphLowerer
                 long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
                 ActivationCode reader = UseFp8Gemm(w.Weight, type, k) && !UseMmq(type, n, k) ? ActivationCode.Fp8
                     : UseMmq(type, n, k) ? ActivationCode.Q8_1 : ActivationCode.F16;
-                if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, k) - 1 >= NormCopyPrefillMinRows)
+                if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, k) - 1 >= NormCopyPrefillMinRows)
                 {
                     reader = ActivationCode.F16;
-                    maxRows = Math.Min(maxRows, MmqMinRowsFor(type, k) - 1);
+                    maxRows = Math.Min(maxRows, MmqMinRowsFor(type, n, k) - 1);
                 }
 
                 if (reader == ActivationCode.Q8_1 || (code is { } c && c != reader))
@@ -391,7 +391,7 @@ public sealed partial class GraphLowerer
             var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
             if (type != DataType.F32 && UseMmq(type, w.Shape.Dims[0].Fixed, k))
             {
-                long from = MmqMinRowsFor(type, k);
+                long from = MmqMinRowsFor(type, w.Shape.Dims[0].Fixed, k);
                 first = first is { } f ? Math.Min(f, from) : from;
             }
         }
