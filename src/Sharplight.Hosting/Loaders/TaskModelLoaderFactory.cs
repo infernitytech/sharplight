@@ -11,7 +11,9 @@ namespace Sharplight.Hosting.Loaders;
 /// an embedding model without a <see cref="HostedModelSettings.Task"/> gets the client of what it is (ColBERT → <see cref="IMultiVectorEmbedder"/>,
 /// SPLADE → <see cref="ISparseEmbedder"/>, else <see cref="ITextEmbedder"/>), a reranker the <see cref="ITextReranker"/> (cross-encoders, and
 /// ColBERT models by MaxSim); <see cref="HostedModelSettings.Task"/> can name the kind instead (<see cref="TaskKindClients.RetrievalTasks"/>).
-/// Task models of an embedding kind (<c>multi-vector-embedding</c>, <c>sparse-embedding</c>) are hosted as <see cref="ModelKind.Embedding"/>.
+/// Task models of an embedding kind (<c>multi-vector-embedding</c>, <c>sparse-embedding</c>) are hosted as <see cref="ModelKind.Embedding"/>;
+/// those of the classification kinds (<c>text-classification</c>, <c>zero-shot-classification</c>, <c>token-classification</c>) stay
+/// <see cref="ModelKind.Task"/> models and load with the same encoder defaults.
 /// </summary>
 public sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
 {
@@ -38,7 +40,7 @@ public sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
 
         var hostedKind = retrievalKind ? settings.Kind : TaskKindClients.HostedKind(task);
         bool detect = settings.Kind == ModelKind.Embedding && settings.Task is null;
-        bool retrieval = hostedKind is ModelKind.Embedding or ModelKind.Reranker;
+        bool retrieval = retrievalKind || TaskKindClients.UsesEncoderDefaults(task);
         return new PlacedModelLoader(hostedKind, context, () => FileFootprint.Estimate(settings.Path, settings.Auxiliary.Values), placement =>
         {
             var options = new TaskLoadOptions

@@ -199,6 +199,11 @@ internal sealed partial class DecoderGraphBuilder
                 packed[WellKnown.ClassifyGraph] = BuildPackedClassifier();
             }
 
+            if (TokenClassifierHead.IsPresent(_src))
+            {
+                packed[WellKnown.TokenClassifyGraph] = BuildPackedTokenClassifier();
+            }
+
             if (IsDiffusion)
             {
                 packed[WellKnown.DenoiseGraph] = BuildDenoise();
@@ -527,6 +532,20 @@ internal sealed partial class DecoderGraphBuilder
         using (b.Group("output"))
         {
             SequenceClassifierHead.Output(b, _src, OutputNorm(b, x), inp.SequenceSpans, (v, weight) => _norm.Apply(b, v, weight, _hp.Eps, "classifier_norm"));
+        }
+
+        return b.Build();
+    }
+
+    // The classify_tokens graph of a bidirectional encoder with a token classification head (NER): the packed layers, the output norm, the head on every row.
+    private ComputeGraph BuildPackedTokenClassifier()
+    {
+        var b = new GraphBuilder(WellKnown.TokenClassifyGraph, _src.Weight);
+        var inp = PackedSequences.Declare(b, tokenTypes: false);
+        var x = PackedLayers(b, inp);
+        using (b.Group("output"))
+        {
+            TokenClassifierHead.Output(b, _src, OutputNorm(b, x), (v, weight) => _norm.Apply(b, v, weight, _hp.Eps, "token_classifier_norm"));
         }
 
         return b.Build();

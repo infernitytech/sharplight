@@ -984,6 +984,32 @@ RerankResult scores = await reranker.RerankAsync("what is a vector?", ["a quanti
 // scores.Scores in [0, 1] per document, in input order
 ```
 
+Classification (#274) has three more kinds over the encoders' classifier heads (BERT, RoBERTa / XLM-RoBERTa, DeBERTa-v2 / v3, ModernBERT;
+docs/model-support.md section 39). `ITextClassifier` (`text-classification`, `*ForSequenceClassification`) scores texts or text pairs:
+softmax over the labels, or each label's sigmoid for one-label and multi-label (`problem_type`) heads, as transformers' text-classification
+pipeline does (`TextClassificationOptions.Scoring`, `TopK`). `IZeroShotTextClassifier` (`zero-shot-classification`, NLI heads with an
+"entailment" label) is transformers' zero-shot pipeline: every candidate label becomes a hypothesis (`This example is {}.`) read as a pair
+with the text, scored by the softmax of the entailment logits over the candidates, or with `MultiLabel` by (contradiction, entailment) per
+candidate. `ITokenClassifier` (`token-classification`, `*ForTokenClassification`) labels every token (softmax), finds its character offsets
+in the text and merges word pieces and BIO / IOB2 tags into entities with the pipeline's aggregation strategies (`TokenAggregation` None,
+Simple (default), First, Average, Max; "O" ignored); texts longer than the model's window are read in consecutive windows.
+
+```csharp
+services.AddZeroShotTextClassifier(o => { o.ModelPath = "DeBERTa-v3-base-mnli-fever-anli"; o.Devices = [slot]; });
+services.AddTokenClassifier(o => { o.ModelPath = "wikineural-multilingual-ner"; o.Devices = [slot]; });
+
+var zeroShot = provider.GetRequiredService<IZeroShotTextClassifier>();
+var topics = await zeroShot.ClassifyAsync(["The new GPU doubles the frame rate"], ["technology", "sports", "politics"]);
+string best = topics[0].Top!.Label;                       // "technology"
+
+var ner = provider.GetRequiredService<ITokenClassifier>();
+var found = await ner.ClassifyAsync(["Angela Merkel met Emmanuel Macron in Paris."]);
+// found[0].Entities: PER "Angela Merkel" [0, 13), PER "Emmanuel Macron" [18, 33), LOC "Paris" [37, 42)
+```
+
+An NLI model is both an `ITextClassifier` (its own three labels on premise / hypothesis pairs, `ClassifyPairsAsync`) and an
+`IZeroShotTextClassifier`; rerankers (one-label cross-encoders) are text classifiers too.
+
 Late-interaction and sparse retrieval (#26) are two more kinds. `IMultiVectorEmbedder` (ColBERT: Stanford checkpoints such as
 colbertv2.0 and answerai-colbert-small-v1, PyLate models such as GTE-ModernColBERT-v1) keeps one normalized vector per token; queries
 and documents get their marker token, expanded queries are padded with [MASK], punctuation vectors are dropped from documents, and
@@ -1021,6 +1047,26 @@ and a sparse request to a dense model (`encoding_format: "sparse"`) or the rever
 multi-vector API (`embedding_type`, `input_type`; items `{"object": "embeddings", "embeddings": [[...]]}`) and serves multi-vector models
 only. Token-id inputs are refused for both kinds. A ColBERT model reranks on `/v1/rerank` (MaxSim) when it is registered with
 `AddSharplightReranker` (the client is an `ITextReranker`) or hosted as a `reranker` model.
+
+Text, zero-shot and token classification have routes of their own (Sharplight.AspNetCore `ClassificationApi`; there is no OpenAI convention, so
+the names follow the transformers pipelines and the envelope is the embeddings one: `{"object": "list", "model", "data": [{"index", ...}],
+"usage": {"prompt_tokens", "total_tokens"}}`). `input` is a string or an array of strings in all three.
+
+| Route | Client | Request fields | `data[i]` |
+|---|---|---|---|
+| `POST /v1/classify` | `ITextClassifier` | `model`, `input`, `text_pair` (string or array, one per input: reads each as a pair), `top_k` (default all labels), `function_to_apply` `softmax` / `sigmoid` / `none` (default: the model's own), `truncate` (default true) | `labels`: `[{"label", "score", "logit", "index"}]`, best first |
+| `POST /v1/classify/zero-shot` | `IZeroShotTextClassifier` | `model`, `input`, `candidate_labels` (array, required), `hypothesis_template` (contains `{}`; default `This example is {}.`), `multi_label` (default false), `truncate` | `labels` as above, over the candidates (`index` = position in `candidate_labels`, `logit` = the entailment logit) |
+| `POST /v1/classify/tokens` | `ITokenClassifier` | `model`, `input`, `aggregation_strategy` `none` / `simple` (default) / `first` / `average` / `max`, `ignore_labels` (default `["O"]`) | `entities`: `[{"entity_group", "score", "word", "start", "end", "index"}]`; with `none` the label field is `entity` (the token's own `B-PER`) |
+
+`start` / `end` are character offsets into the input text, `index` of an entity the position of its first token. Invalid fields
+(an unknown `function_to_apply` or `aggregation_strategy`, a `top_k` below 1, `text_pair` of another length than `input`, a
+`hypothesis_template` without `{}`, no `candidate_labels`) are 400 errors with the field as `param`, as are inputs over the model's length
+when `truncate` is false. Register classifiers with `services.AddSharplightTextClassifier(classifier, name)`,
+`AddSharplightZeroShotTextClassifier` and `AddSharplightTokenClassifier` (limits in `ClassificationModels`), or serve the host's `task`
+models of kind `text-classification`, `zero-shot-classification` and `token-classification` (`SharplightServerOptions.ServeHostModels`;
+they load with `TextEmbeddingLoadDefaults` like the retrieval kinds and stay `Task` models). A model of another kind than the route's is a
+404, an unknown name too unless exactly one classifier of the route's kind is registered (it answers to any name). `MapSharplightServer` maps
+the three routes (`SharplightEndpointOptions.Classification`), `MapSharplightClassification()` maps them alone.
 
 Language models describe themselves as `text-generation`; the embedding and reranking factories serve them too when they carry an
 `embed` / `classify` graph, so `TaskClientProvider.Create<ITextEmbedder>(model)` works on any such `TaskModel`. The server and the

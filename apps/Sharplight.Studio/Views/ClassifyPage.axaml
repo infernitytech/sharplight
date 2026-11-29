@@ -1,0 +1,94 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:cl="using:Sharplight.Studio.ViewModels.Classify"
+             xmlns:vi="using:Sharplight.Studio.ViewModels.Vision"
+             xmlns:iv="using:Sharplight.Studio.Views.Inference"
+             xmlns:vw="using:Sharplight.Studio.Views"
+             x:Class="Sharplight.Studio.Views.ClassifyPage"
+             x:DataType="cl:ClassifyPageViewModel">
+  <iv:InferenceFrame>
+    <iv:InferenceFrame.Workspace>
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Grid RowDefinitions="Auto,*" RowSpacing="14">
+        <!-- Input -->
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <TextBlock Classes="h2" Text="Text" />
+            <TextBox Text="{Binding InputText}" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="110" MaxHeight="260" PlaceholderText="Type or paste the text to classify" />
+            <StackPanel Spacing="4" IsVisible="{Binding ShowCandidates}">
+              <TextBlock Classes="label" Text="Candidate labels (optional)" />
+              <TextBox Text="{Binding Candidates}" TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="80" PlaceholderText="travel, cooking, politics  (empty: the model's own labels)" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button Classes="accent" Content="{Binding RunText}" Command="{Binding RunCommand}" />
+              <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsRunning}" />
+              <TextBlock Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock Classes="caption" Text="{Binding ModeDescription}" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+        <!-- Result -->
+        <Border Grid.Row="1" Classes="card" ClipToBounds="True">
+          <Grid RowDefinitions="Auto,*,Auto">
+            <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,10">
+              <TextBlock Classes="h2" Text="Result" VerticalAlignment="Center" />
+              <WrapPanel Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" Margin="10,0,0,0" IsVisible="{Binding HasResult}">
+                <Button Classes="small" Content="Copy" Command="{Binding CopyCommand}" />
+                <Button Classes="small" Content="Export JSON" Command="{Binding ExportJsonCommand}" />
+              </WrapPanel>
+            </Grid>
+            <Panel Grid.Row="1" MinHeight="200">
+              <StackPanel IsVisible="{Binding !HasResult}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+                <Path Classes="icon huge" Data="{StaticResource IconTag}" HorizontalAlignment="Center" />
+                <TextBlock Classes="muted" Text="The labels appear here." HorizontalAlignment="Center" />
+              </StackPanel>
+              <!-- Labels with score bars -->
+              <ScrollViewer IsVisible="{Binding ShowRows}">
+                <ItemsControl ItemsSource="{Binding Rows}" Margin="0,0,8,0">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vi:VisionRowViewModel">
+                      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,8">
+                        <TextBlock Text="{Binding Label}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Classes="caption mono" Text="{Binding ScoreText}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" Classes="thin" Minimum="0" Maximum="1" Value="{Binding Score}" Margin="0,3,0,0" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+              <!-- The text with its entities, and the entity list -->
+              <ScrollViewer IsVisible="{Binding ShowEntities}">
+                <StackPanel Spacing="12" Margin="0,0,8,0">
+                  <vw:EntityTextBlock Segments="{Binding Segments}" TextWrapping="Wrap" FontSize="16" />
+                  <Grid ColumnDefinitions="110,*,70,90" Margin="0,4,0,0">
+                    <TextBlock Classes="caption" Text="Label" />
+                    <TextBlock Grid.Column="1" Classes="caption" Text="Text" />
+                    <TextBlock Grid.Column="2" Classes="caption" Text="Score" />
+                    <TextBlock Grid.Column="3" Classes="caption" Text="Range" />
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding Entities}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="cl:EntityRowViewModel">
+                        <Grid ColumnDefinitions="110,*,70,90" Margin="0,0,0,4">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Border Width="10" Height="10" CornerRadius="2" VerticalAlignment="Center" Background="{Binding Color}" />
+                            <TextBlock Text="{Binding Label}" FontWeight="Medium" />
+                          </StackPanel>
+                          <TextBlock Grid.Column="1" Text="{Binding Text}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Grid.Column="2" Classes="caption mono" Text="{Binding ScoreText}" />
+                          <TextBlock Grid.Column="3" Classes="caption mono" Text="{Binding Range}" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </ScrollViewer>
+            </Panel>
+            <TextBlock Grid.Row="2" Classes="caption" Text="{Binding ResultSummary}" Margin="0,8,0,0" TextWrapping="Wrap" />
+          </Grid>
+        </Border>
+      </Grid>
+      </ScrollViewer>
+    </iv:InferenceFrame.Workspace>
+  </iv:InferenceFrame>
+</UserControl>

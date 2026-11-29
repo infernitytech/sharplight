@@ -31,6 +31,9 @@ internal static class ManifestFactory
         ["audio-codec"] = PackageTasks.AudioCodec,
         ["video-enhancement"] = PackageTasks.VideoEnhancement,
         ["time-series"] = PackageTasks.TimeSeries,
+        ["text-classification"] = PackageTasks.TextClassification,
+        ["zero-shot-classification"] = PackageTasks.ZeroShotClassification,
+        ["token-classification"] = PackageTasks.TokenClassification,
     };
 
     private static readonly string[] CapabilityTags = [PackageCapabilities.Tools, PackageCapabilities.Reasoning, PackageCapabilities.Vision];
@@ -202,6 +205,10 @@ internal static class ManifestFactory
                 return ([PackageTasks.Chat, PackageTasks.Completion], capabilities, new PackageModalities { Input = input, Output = ["text"] });
             case "reranker":
                 return ([PackageTasks.Rerank], capabilities, new PackageModalities { Input = ["text"], Output = ["score"] });
+            case "text-classification" or "zero-shot-classification":
+                return ([TaskOfKind[entry.Kind]], capabilities, new PackageModalities { Input = ["text"], Output = ["labels"] });
+            case "token-classification":
+                return ([PackageTasks.TokenClassification], capabilities, new PackageModalities { Input = ["text"], Output = ["entities"] });
             case "embeddings":
                 return ([PackageTasks.Embedding], capabilities, new PackageModalities { Input = ["text"], Output = ["embedding"] });
             case "speech-recognition":

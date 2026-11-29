@@ -1,0 +1,18 @@
+r1_nvme_0.6G_chunks0 prompt: 1705 tok in 162879 ms (10.5 tok/s) | 16619 misses read 18.45 GB waited 12.28 s predicted 2934 reads, 2585 used 
+r1_nvme_0.6G_chunks1 prompt: 1705 tok in 58707 ms (29.0 tok/s) | 3970 misses read 19.35 GB waited 1.46 s predicted 17502 reads, 15540 used 35 of 288 predictions for a first chunk 
+r1_nvme_1G_chunks0 prompt: 1705 tok in 45111 ms (37.8 tok/s) | 3493 misses read 18.13 GB waited 0.79 s predicted 23160 reads, 20049 used 
+r1_nvme_1G_chunks1 prompt: 1705 tok in 100308 ms (17.0 tok/s) | 3493 misses read 18.13 GB waited 3.50 s predicted 23160 reads, 20049 used 
+r1_mbps1500_0.6G_chunks0 prompt: 1705 tok in 35752 ms (47.7 tok/s) | 16619 misses read 18.45 GB waited 8.99 s predicted 2934 reads, 2585 used 
+r1_mbps1500_0.6G_chunks1 prompt: 1705 tok in 45404 ms (37.6 tok/s) | 3970 misses read 19.35 GB waited 9.49 s predicted 17502 reads, 15540 used 35 of 288 predictions for a first chunk 
+r1_mbps1500_1G_chunks0 prompt: 1705 tok in 50496 ms (33.8 tok/s) | 3493 misses read 18.13 GB waited 4.60 s predicted 23160 reads, 20049 used 
+r1_mbps1500_1G_chunks1 prompt: 1705 tok in 86069 ms (19.8 tok/s) | 3493 misses read 18.13 GB waited 5.79 s predicted 23160 reads, 20049 used 
+r2_nvme_0.6G_chunks0 prompt: 1705 tok in 68792 ms (24.8 tok/s) | 16619 misses read 18.45 GB waited 5.17 s predicted 2934 reads, 2585 used 
+r2_nvme_0.6G_chunks1 prompt: 1705 tok in 47738 ms (35.7 tok/s) | 3970 misses read 19.35 GB waited 2.39 s predicted 17502 reads, 15540 used 35 of 288 predictions for a first chunk 
+r2_nvme_1G_chunks0 prompt: 1705 tok in 73993 ms (23.0 tok/s) | 3493 misses read 18.13 GB waited 2.00 s predicted 23160 reads, 20049 used 
+r2_nvme_1G_chunks1 prompt: 1705 tok in 72064 ms (23.7 tok/s) | 3493 misses read 18.13 GB waited 2.25 s predicted 23160 reads, 20049 used 
+r2_mbps1500_0.6G_chunks0 prompt: 1705 tok in 103222 ms (16.5 tok/s) | 16619 misses read 18.45 GB waited 19.29 s predicted 2934 reads, 2585 used 
+r2_mbps1500_0.6G_chunks1 prompt: 1705 tok in 99211 ms (17.2 tok/s) | 3970 misses read 19.35 GB waited 10.44 s predicted 17502 reads, 15540 used 35 of 288 predictions for a first chunk 
+r2_mbps1500_1G_chunks0 prompt: 1705 tok in 92799 ms (18.4 tok/s) | 3493 misses read 18.13 GB waited 7.42 s predicted 23160 reads, 20049 used 
+r2_mbps1500_1G_chunks1 prompt: 1705 tok in 89573 ms (19.0 tok/s) | 3493 misses read 18.13 GB waited 8.53 s predicted 23160 reads, 20049 used 
+logits 0.6G: identical to resident experts
+logits 1G: identical to resident experts

@@ -218,6 +218,39 @@ internal sealed unsafe class ExpertSlotPool : IDisposable
         return best;
     }
 
+    /// <summary>
+    /// Slots <see cref="Take"/> could hand out now: free ones and those that no pass holds, no read still fills and no prediction waits for.
+    /// </summary>
+    public int Takeable()
+    {
+        int count = 0;
+        foreach (ref var s in _slots.AsSpan())
+        {
+            count += s.Tensor is null || (s.Pins == 0 && !s.Predicted && s.Loading is null or { IsCompleted: true }) ? 1 : 0;
+        }
+
+        return count;
+    }
+
+    /// <summary>What holds the slots, for an error message: held, being read and waiting for a predicted pass, per weight.</summary>
+    public string Describe()
+    {
+        var held = new Dictionary<string, (int Pinned, int Loading, int Predicted)>(StringComparer.Ordinal);
+        foreach (var s in _slots)
+        {
+            if (s.Tensor is not { } t)
+            {
+                continue;
+            }
+
+            var (pinned, loading, predicted) = held.GetValueOrDefault(t.Name);
+            held[t.Name] = (pinned + (s.Pins > 0 ? 1 : 0), loading + (s.Loading is { IsCompleted: false } ? 1 : 0), predicted + (s.Predicted ? 1 : 0));
+        }
+
+        return string.Join(", ", held.Where(h => h.Value != default)
+            .Select(h => $"{h.Key}: {h.Value.Pinned} held, {h.Value.Loading} being read, {h.Value.Predicted} predicted"));
+    }
+
     /// <summary>The slot no pass holds and no read fills whose expert has the lowest frequency, the least recently used among equals.</summary>
     private int LeastFrequent()
     {

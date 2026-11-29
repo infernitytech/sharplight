@@ -3288,7 +3288,7 @@ column says what is missing), **community only**, **not run** (selected, not rea
 | 10 | CohereLabs/cohere-transcribe-03-2026 | Cohere Labs | 2026-03-24 | 94k / 1.2k | HF `cohere_asr` (gated, auto), handy-computer GGUF | **verified (2026-11-19)**: FastConformer encoder projected to a transformer decoder, token-exact greedy vs transformers on CPU, Vulkan and CUDA, 35 s waveform chunking (section 13.5); Apache-2.0. The `cohere-transcribe-arabic-07-2026` variant could not be checked (the gate is not approved for the machine's token: HTTP 403) |
 | 11 | ibm-granite/granite-speech-5.0-2b | IBM | 2026-10-07 | 11k / 85 | HF `granite_speech` (2.3 B) | needs arch: conformer encoder + window Q-former projector + Granite LLM (the Granite text model is supported) |
 | 12 | google/medasr | Google | 2025-12-18 | 7k / 389 | HF `lasr_ctc` (105 M, gated, auto) | needs arch: LASR conformer CTC; Health AI license |
-| 13 | ai-sage/GigaAM-v3 | Sber | 2025-11-19 | 342k / 210 | `pytorch_model.bin` (`gigaam`, MIT) | needs arch: GigaAM conformer (RNN-T / CTC heads, custom code); GigaAM-v4 (Zapformer) is supported since section 39, v3 is #279 |
+| 13 | ai-sage/GigaAM-v3 | Sber | 2025-11-19 | 342k / 210 | `pytorch_model.bin` (`gigaam`, MIT) | needs arch: GigaAM conformer (RNN-T / CTC heads, custom code); GigaAM-v4 (Zapformer) is supported since section 40, v3 is #279 |
 | 14 | nvidia/parakeet-ctc-1.1b | NVIDIA | 2023-12-28 | 47k / 67 | HF `parakeet_ctc`, NVIDIA's own `q8_0.gguf` | not run (maps like the verified parakeet-ctc-0.6b) |
 | 15 | moonshine-ai/moonshine-streaming-medium | Moonshine AI | 2026-01-06 | 44k / 35 | HF `moonshine_streaming` | needs arch: sliding-window streaming encoder |
 | 16 | kyutai/stt-2.6b-en | Kyutai | 2025-06-06 | 0 / 128 | safetensors (moshi) | needs arch: Mimi-token delayed-stream LM (the Mimi codec is supported) |
@@ -4629,7 +4629,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 8 | incoai/Inkling-2-Mini-DFlash2 | drafter | 9k / 39 | HF `DFlash2DraftModel` (`qwen3`) | rejected with a misleading tokenizer error; the HF drafter form is not mapped (the GGUF form is). #193 |
 | 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
 | 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: #171) |
-| 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU) in section 39 (#195); Multilingual-v2 (language-conditioned encoder) still rejected: #279 |
+| 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU) in section 40 (#195); Multilingual-v2 (language-conditioned encoder) still rejected: #279 |
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |
 | 14 | hindsight-ai/hs-embed-1 | embeddings | 39k / 10 | ModernBERT (mmBERT-small) F32, mean pooling | **verified**, no code change: 8 texts tokenized identically, cosine to sentence-transformers above 0.9999995 on CPU and CUDA (`ReferenceTests.Embeddings`, new fixture); catalog entry `hs-embed-1` (companion of hs-rerank-1) |
@@ -4889,20 +4889,62 @@ HF `deberta-v2` (DeBERTa-v2 / v3 and their fine-tunes) imports into the canonica
 - **Not supported**: the convolution layer of DeBERTa-v2 xlarge / xxlarge (`conv_kernel_size`), attention_head_size ≠ hidden / heads.
 
 Verification (`DebertaTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_deberta_reference.py`, transformers 5.24.1;
-all sequences of a model packed into one pass; Vulkan on llvmpipe; CUDA and real-GPU Vulkan are still open):
+all sequences of a model packed into one pass). The GPU column runs on llvmpipe (#196), then on an RTX 4090 with NVIDIA Vulkan
+(`SHARPLIGHT_VK_DEVICES=<index>`, driver 610.57) and CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`; the test's `vulkan` rows are the GPU under test), #273:
+
+| Model | Check | CPU | llvmpipe | RTX 4090 Vulkan | RTX 4090 CUDA |
+|---|---|---|---|---|---|
+| microsoft/deberta-v3-base (spm.model only) | 7 texts, tokens identical; last hidden states, max rel. error | 9.7e-6 | 8.3e-4 | 7.6e-4 | 7.1e-4 |
+| microsoft/deberta-v3-xsmall | as above | 3.2e-6 | 6.6e-4 | 8.1e-4 | 6.9e-4 |
+| knowledgator/EdgeCoder-31M (buckets 512, embed_proj) | as above (min cos on the GPUs 0.999996 / 0.999998) | 3.8e-6 | 3.1e-3 | 4.5e-3 | 2.8e-3 |
+| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | NLI pair logits, max abs. error, same labels | 5.3e-6 | 9.3e-4 | 2.4e-3 | 1.8e-3 |
+| tiny random (v3 classifier, v2 token classifier with exact distances / pos_k / pos_q / position_biased_input, c2p only) | logits / rows | ≤ 1.5e-6 | ≤ 1e-3 | ≤ 9.6e-4 | ≤ 9.6e-4 |
+
+No kernel or lowering errors were found on the NVIDIA GPUs: the `DIS_BIAS` path of the per-(head, query) kernel passes on SPIR-V and NVRTC
+with no changes, and the f16 GEMMs leave EdgeCoder well inside the limits (rows cos > 0.9999, rel. error < 1e-2; logits < 2e-2). The CPU rows
+of a run can fail with "Model does not fit ... has no room" when the shared host is low on MemAvailable (other jobs' processes); that comes
+from the placement planner's RAM budget, not from DeBERTa.
+microsoft/deberta-v3-base / -xsmall ship only `pytorch_model.bin` (loaded directly); download with `hf download ... --exclude` once per pattern.
+
+The catalog lists the two backbones (`deberta-v3-base`, `edgecoder-31m`, level partial: feature extractors, not trained sentence
+embeddings). The task clients over `classify` / `classify_tokens` and the NLI classifier's catalog entry came with #274 (section 39).
+
+## 39. Text, zero-shot and token classification (2026-11-29, issue #274)
+
+Task clients over the encoders' classifier heads (`Sharplight.Llm.Classification`, docs/api-overview.md section 5):
+
+- **Kinds**: `text-classification` (`ITextClassifier`), `zero-shot-classification` (`IZeroShotTextClassifier`, NLI heads with an "entailment"
+  label), `token-classification` (`ITokenClassifier`). Encoders import as `text-generation`, so the factories serve that kind too; a decoder's
+  `classify` graph (vocabulary logits) is not a classifier.
+- **Heads**: `*ForSequenceClassification` of bert / roberta / xlm-roberta / deberta-v2 / modernbert (the `classify` graph, as before) and now
+  `*ForTokenClassification` of all of them: BERT / RoBERTa's `classifier` becomes `token_classifier` (EncoderAdapter), ModernBERT's
+  `head` (dense, `classifier_activation`, norm) + `classifier` become `token_classifier.pre` / `.pre_norm` / `token_classifier`
+  (`TokenClassifierHead` on every row after the final norm, decoder adapter). `id2label` → `classifier.labels` for every architecture
+  (`HfClassifierLabels`); `problem_type` multi_label_classification → `classifier.activation` sigmoid.
+- **Scores** follow the transformers pipelines: text classification softmax, sigmoid for one label or multi-label (`function_to_apply`);
+  zero-shot `entailment_id` = the first label starting with "entail", contradiction = label 0 (or the last when entailment is 0), the text
+  truncated `only_first`; token classification softmax per token, `aggregate` / `aggregate_words` / `group_entities` reproduced
+  (`TokenEntityAggregation`).
+- **Offsets**: the tokenizers have no offset mapping, so `TokenOffsets` finds each token's decoded text in the input in order (case and
+  combining marks ignored for uncased vocabularies, unknown / byte pieces share the gap between their neighbours). Spans never include
+  the leading space (transformers keeps it for tokenizers with `trim_offsets` false, ModernBERT). Entity `Text` is the input slice, not
+  the tokenizer's detokenized string (lowercase for uncased models in transformers). Subwords: WordPiece `##`, else no space before the token.
+- **Long texts**: token classification reads consecutive windows of the model's length (no stride); text classification truncates
+  (longest-first for pairs).
+
+Verification (`ClassificationTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_classification_reference.py`,
+transformers 5.24.1; Vulkan on llvmpipe):
 
 | Model | Check | CPU | Vulkan |
 |---|---|---|---|
-| microsoft/deberta-v3-base (spm.model only) | 7 texts, tokens identical; last hidden states, max rel. error | 9.7e-6 | 8.3e-4 |
-| microsoft/deberta-v3-xsmall | as above | 3.2e-6 | 6.6e-4 |
-| knowledgator/EdgeCoder-31M (buckets 512, embed_proj) | as above | 3.8e-6 | 3.1e-3 |
-| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | NLI pair logits, max abs. error, same labels | 5.3e-6 | 9.3e-4 |
-| tiny random (v3 classifier, v2 token classifier with exact distances / pos_k / pos_q / position_biased_input, c2p only) | logits / rows | ≤ 1.5e-6 | ≤ 1e-3 |
+| tiny random BERT / RoBERTa / ModernBERT token classifiers (HF; BERT and ModernBERT also `.slm`) | 6 texts: tokens and offsets identical; per-token logits, max abs. error | ≤ 4.5e-6 | ≤ 3.7e-6 |
+| Babelscape/wikineural-multilingual-ner | as above; entities of none / simple / first / average / max equal to the pipeline | 1.1e-5 (scores 1e-4) | 8.6e-6 |
+| SamLowe/roberta-base-go_emotions (28 labels, multi-label) | text-classification pipeline scores, max abs. error | 1.2e-6 | 7.2e-7 |
+| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | zero-shot pipeline scores (single- and multi-label) | 5.6e-6 | 2.2e-6 |
 
-The catalog lists the two backbones (`deberta-v3-base`, `edgecoder-31m`, level partial: feature extractors, not trained sentence
-embeddings). Text-classification / NER task clients over `classify` / `classify_tokens` are a follow-up, and so is a catalog entry for the NLI classifier.
+HTTP: `/v1/classify`, `/v1/classify/zero-shot`, `/v1/classify/tokens` (`ClassificationApi`); Studio: *Text* → *Classify*.
 
-## 39. GigaAM-v4 (2026-11-29, issue #195)
+## 40. GigaAM-v4 (2026-11-29, issue #195)
 
 ai-sage/GigaAM-v4 (MIT, released 2026-11-26) is a Russian-first ASR model with English support: a **Zapformer** encoder (not the
 conformer of GigaAM-v3) and two heads, `e2e` (punctuated, cased text) and `raw` (normalized text). The main revision has RNN-T heads

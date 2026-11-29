@@ -2,6 +2,7 @@ using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Sharplight.AspNetCore;
+using Sharplight.Llm.Classification;
 using Sharplight.Llm.Embeddings;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
@@ -122,6 +123,51 @@ public static class SharplightServerServiceCollectionExtensions
             return services;
         }
 
+        /// <summary>Serves <paramref name="classifier"/> on <c>/v1/classify</c> under <paramref name="name"/> (default: its own name).</summary>
+        /// <param name="classifier">The sequence classifier; the caller keeps ownership.</param>
+        /// <param name="name">The model name clients request, or <see langword="null"/> for the classifier's name.</param>
+        /// <param name="configure">Adjusts the registered <see cref="ClassificationModels"/> (default model, limits), or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightTextClassifier(ITextClassifier classifier, string? name = null, Action<ClassificationModels>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(classifier);
+            var models = services.ClassificationModels();
+            models.TextClassifiers[name ?? classifier.Metadata.ModelName] = classifier;
+            models.DefaultTextClassifier ??= name ?? classifier.Metadata.ModelName;
+            configure?.Invoke(models);
+            return services;
+        }
+
+        /// <summary>Serves <paramref name="classifier"/> on <c>/v1/classify/zero-shot</c> under <paramref name="name"/> (default: its own name).</summary>
+        /// <param name="classifier">The zero-shot classifier; the caller keeps ownership.</param>
+        /// <param name="name">The model name clients request, or <see langword="null"/> for the classifier's name.</param>
+        /// <param name="configure">Adjusts the registered <see cref="ClassificationModels"/> (default model, limits), or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightZeroShotTextClassifier(IZeroShotTextClassifier classifier, string? name = null, Action<ClassificationModels>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(classifier);
+            var models = services.ClassificationModels();
+            models.ZeroShotClassifiers[name ?? classifier.Metadata.ModelName] = classifier;
+            models.DefaultZeroShotClassifier ??= name ?? classifier.Metadata.ModelName;
+            configure?.Invoke(models);
+            return services;
+        }
+
+        /// <summary>Serves <paramref name="classifier"/> on <c>/v1/classify/tokens</c> under <paramref name="name"/> (default: its own name).</summary>
+        /// <param name="classifier">The token classifier; the caller keeps ownership.</param>
+        /// <param name="name">The model name clients request, or <see langword="null"/> for the classifier's name.</param>
+        /// <param name="configure">Adjusts the registered <see cref="ClassificationModels"/> (default model, limits), or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightTokenClassifier(ITokenClassifier classifier, string? name = null, Action<ClassificationModels>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(classifier);
+            var models = services.ClassificationModels();
+            models.TokenClassifiers[name ?? classifier.Metadata.ModelName] = classifier;
+            models.DefaultTokenClassifier ??= name ?? classifier.Metadata.ModelName;
+            configure?.Invoke(models);
+            return services;
+        }
+
         /// <summary>Serves <paramref name="recognizer"/> on the audio endpoints under <paramref name="name"/>.</summary>
         /// <param name="recognizer">The recognizer; the caller keeps ownership.</param>
         /// <param name="name">The model name clients pass.</param>
@@ -181,6 +227,18 @@ public static class SharplightServerServiceCollectionExtensions
             return models;
         }
     
+
+        private ClassificationModels ClassificationModels()
+        {
+            if (services.FirstOrDefault(d => d.ServiceType == typeof(ClassificationModels))?.ImplementationInstance is ClassificationModels existing)
+            {
+                return existing;
+            }
+
+            var models = new ClassificationModels();
+            services.AddSingleton(models);
+            return models;
+        }
 
         private RetrievalModels RetrievalModels()
         {
