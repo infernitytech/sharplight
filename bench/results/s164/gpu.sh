@@ -6,7 +6,7 @@
 # CACHES (default "0.6G 4G"), DRIVES (default "nvme"; mbpsNNNN = NNNN MB/s), ROUNDS (default 2), LOGITS=0 skips the logits.
 # Usage: gpu.sh <model.gguf> <prompt file> [out dir]
 set -u
-M=$1; P="$(cat "$2")"; R=${3:-bench/results/s163/run1}; mkdir -p "$R"
+M=$1; P="$(cat "$2")"; R=${3:-bench/results/s164/run1}; mkdir -p "$R"
 CLI=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
 base=(--provider cuda --cpu-offload --gpu-mem 6 --ctx 4096 --chat -p "$P")
 summary() { # log

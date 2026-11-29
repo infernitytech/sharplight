@@ -9,11 +9,21 @@ public static class ImageCodec
 {
     /// <summary>Decodes <paramref name="data"/> to 8-bit gray (1 channel) or RGB (3 channels) as stored; alpha is dropped.</summary>
     /// <param name="data">The encoded image (a complete file).</param>
+    /// <param name="maxPixels">
+    /// The largest width · height accepted. Checked against the header's dimensions before any image-sized buffer is allocated, so
+    /// hostile headers (a tiny file declaring 16384x16384) fail fast; the default is no limit.
+    /// </param>
     /// <returns>The image in its own channel count.</returns>
     /// <exception cref="NotSupportedException">The format (or a feature of it) is not supported.</exception>
+    /// <exception cref="ImageTooLargeException">The header declares more than <paramref name="maxPixels"/> pixels.</exception>
     /// <exception cref="InvalidDataException">The data is malformed.</exception>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data)
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
+        if (maxPixels < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxPixels), maxPixels, "the pixel limit must be positive");
+        }
+
         if (data.Length < 2)
         {
             throw new InvalidDataException("image data is empty or truncated");
@@ -21,27 +31,27 @@ public static class ImageCodec
 
         if (data[0] == 0xFF && data[1] == 0xD8)
         {
-            return JpegDecoder.Decode(data);
+            return JpegDecoder.Decode(data, maxPixels);
         }
 
         if (data[0] == 'P' && data[1] is >= (byte)'1' and <= (byte)'6')
         {
-            return PnmDecoder.Decode(data);
+            return PnmDecoder.Decode(data, maxPixels);
         }
 
         if (data.StartsWith("II*\0"u8) || data.StartsWith("MM\0*"u8))
         {
-            return TiffDecoder.Decode(data);
+            return TiffDecoder.Decode(data, maxPixels);
         }
 
         if (data.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0x00, 0x0C, 0x6A, 0x50, 0x20, 0x20]) || data.StartsWith((ReadOnlySpan<byte>)[0xFF, 0x4F, 0xFF, 0x51]))
         {
-            return Jpeg2000.Jpeg2000Decoder.Decode(data);
+            return Jpeg2000.Jpeg2000Decoder.Decode(data, maxPixels);
         }
 
         if (data.Length >= 12 && data.StartsWith("RIFF"u8) && data.Slice(8, 4).SequenceEqual("WEBP"u8))
         {
-            return WebP.WebPDecoder.Decode(data);
+            return WebP.WebPDecoder.Decode(data, maxPixels);
         }
 
         string? unsupported = UnsupportedFormatName(data);
@@ -50,18 +60,20 @@ public static class ImageCodec
             throw new NotSupportedException($"image format {unsupported} is not supported");
         }
 
-        return StbImageDecoder.Decode(data, IsStbFormat(data));
+        return StbImageDecoder.Decode(data, IsStbFormat(data), maxPixels);
     }
 
     /// <summary>Decodes <paramref name="data"/> and converts it to <paramref name="format"/> (3 channels, or 1 for grayscale).</summary>
     /// <param name="data">The encoded image (a complete file).</param>
     /// <param name="format">The channel layout of the result.</param>
+    /// <param name="maxPixels">The largest width · height accepted, checked before allocation (see <see cref="Decode(ReadOnlySpan{byte}, long)"/>).</param>
     /// <returns>The image with <see cref="DecodedImage.Channels"/> 3 (RGB / BGR) or 1 (grayscale).</returns>
     /// <exception cref="NotSupportedException">The format (or a feature of it) is not supported.</exception>
+    /// <exception cref="ImageTooLargeException">The header declares more than <paramref name="maxPixels"/> pixels.</exception>
     /// <exception cref="InvalidDataException">The data is malformed.</exception>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data, ImagePixelFormat format)
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, ImagePixelFormat format, long maxPixels = PixelLimit.None)
     {
-        var image = Decode(data);
+        var image = Decode(data, maxPixels);
         return format switch
         {
             ImagePixelFormat.Rgb => ToColor(image, bgr: false),

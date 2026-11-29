@@ -21930,14 +21930,61 @@ with the expert GEMM, 2.0-5.6 % without it. The argmax is equal everywhere. This
 thread's tile. With about 48 items per expert, each decoded weight panel feeds only 12 tiles, so `PackB` (decode plus a scalar interleave)
 probably dominates. Follow-up #290 covers cheaper panel packing and packing A tiles from the rows that were already quantized once per token.
 
-## 163. MoE experts on disk, round 14: CUDA prefills the disk layers from the expert cache's slots (prompt 8.0-8.7 s → 4.4-4.6 s at 0.6 and 4 GiB, read-bound at the drive's 6.6 GB/s; logits bit-identical to resident experts), a placement bug that left disk layers with one GPU twin instead of one per layer, and the chunk loop's compute on a quieter host (no cost beyond its reads) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 4500, AMD EPYC 7663) (2026-11-29)
+## 163. ONNX CPU leftovers after #74: in-place ScatterElements, parallel vector Cast / Fill, GELU erf in f32 (Faster R-CNN 0.93x → 0.80x, Mask R-CNN 1.03x → 0.95x, vit b8 1.08x → 1.01x of ORT CPU) (AMD Ryzen 9 9950X) (2026-11-29)
+
+Issue #233 (follow-up of §152). Machine: fedora-blackwell, AMD Ryzen 9 9950X (Zen 5, AVX-512), shared with other agents (load 10-20),
+8 threads pinned to cores 16-23 (`SHARPLIGHT_CPU_THREADS=8`, `taskset`; onnxruntime 1.31.1, CPU EP, `intra_op_num_threads=8` on the same
+cores). Same-session A/B with `bench/results/onnx-cpu-1128/ab.sh` (`CORES=16-23`): this branch, `main` at 6d31d04c (`sl@main`) and ORT,
+interleaved, three rounds, minimum over rounds of each process's min-of-N. Raw data: [`bench/results/onnx-cpu-233/ab.jsonl`](../bench/results/onnx-cpu-233).
+Parity against the ORT references passes on every Sharplight row; the R-CNN outputs are bit-identical to `main`'s.
+
+| model | batch | main | #233 | change | ORT CPU | main / ORT | #233 / ORT |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| fasterrcnn-12 (counts) | 1 | 140.9 | 121.9 | -13 % | 151.8 | 0.93x | **0.80x** |
+| maskrcnn-12 (counts) | 1 | 154.6 | 143.0 | -8 % | 149.9 | 1.03x | **0.95x** |
+| vit-base | 1 | 25.0 | 25.1 | 0 % | 23.5 | 1.06x | 1.07x |
+| vit-base | 8 | 208.9 | 196.3 | -6 % | 193.8 | 1.08x | **1.01x** |
+| resnet50 | 1 | 5.2 | 5.3 | +2 % (noise: no code on its path changed) | 4.8 | 1.09x | 1.11x |
+| resnet50 | 8 | 37.1 | 37.4 | +1 % (noise) | 33.6 | 1.11x | 1.11x |
+
+This host is 2.4-2.6x faster than §152's EPYC 7663 on these models; resnet50 is at 1.1x of ORT here (0.95-1.09x there).
+
+* **ScatterElements in place.** The R-CNN exports place the four RoiAlign levels into a zero `ConstantOfShape` ([rois, 256, 7, 7],
+  50 MB) through a chain of four ScatterElements, each of which copied its 50 MB input first. Lowering now offers the op's input and
+  output for sharing (`CpuCompiledSegment.OfferInPlace`), and before the arena is packed `ShareInPlaceBuffers` merges the output buffer
+  into the input's when the input buffer's last use is that step (no later step, view or alias touches it), it is not a segment input,
+  the op's other inputs live elsewhere, and both are whole, dense, same-sized buffers. The op already skipped its copy when
+  `x.P == y.P`. The chain now runs in one buffer: per-op minima (`SHARPLIGHT_CPU_PROFILE=min`) 17.2 → 5.8 ms (Faster R-CNN); what
+  is left is the scatter itself (reading 12.5 M i64 indices and the updates, ~150 MB per op, bandwidth-bound).
+* **Cast** converted row by row with the row count as the parallel limit, so a dense tensor with few long rows ran on one thread, and
+  f32 ↔ i32 went through the per-element `Load` / `Store` dispatch. Dense inputs are now split into flat element ranges, and f32 → i32 /
+  i32 → f32 use the vector conversions (512 / 256 / 128 bits; .NET's vector `ConvertToInt32` saturates like the scalar cast, NaN → 0).
+  `Cast.f32->i32` 5.5 → 2.7 ms over 184 ops, its largest instance (a 50 MB tensor) 3.6 → 2.4 ms (bandwidth-bound).
+* **Fill** (`ConstantOfShape` / `Range`) ran on one thread; it now fills parallel element ranges. The 50 MB zero fill stays at
+  1.9 ms: it was already write-bandwidth-bound on this host (it may not be on a many-channel EPYC).
+* **GELU.** The vector erf evaluated its rational in double precision (widen, two 4-lane FMA chains, `vdivpd`, narrow). With
+  `SHARPLIGHT_CPU_NO_FUSION=1`, vit b8's plain 3072x768 GEMM takes 51.3 ms (AVX-512) / 88.2 ms (AVX2 tier) against 62.4 / 99.6 ms with
+  the fused Bias + GELU epilogue. GELU now uses the same rational in f32 (`ScalarMath.ErfFastV`, 256- and 512-bit forms): erf error
+  ≤ 2.9e-7 against 1e-7, GELU error ≤ 9.7e-7 for |x| ≤ 8 against 5.9e-7 (numpy emulation over 400k points); the standalone Erf op
+  keeps the double form. The fused GEMM is now 51.9 ms (AVX-512) / 92.8 ms (AVX2), i.e. the epilogue is free on AVX-512.
+* **Not changed:** resnet50 b1 goes through the conv GEMMs; its 3x3 convs at 7x7x512 (9.4 MB of weights each) run ~300 µs against
+  ~220 µs for the same FLOPs at larger spatial sizes, i.e. they stream weights. vit b8's `Attention.tiled` is 18 ms (AVX-512). Mask
+  R-CNN's mask head (157 ms in §152.1) does not run with the survey reference input: it gives 0 detections on both engines, so it
+  could not be profiled here. All three are in #289.
+
+Tests: Sharplight.Cpu.Tests 1748 pass (default, `SHARPLIGHT_CPU_ISA=v128` and `scalar`), new `InPlaceAndBulkTests` (a scatter chain
+on an intermediate next to one whose input stays alive, two runs; the chain's arena holds one data-sized buffer; a 300k-element f32 →
+i32 → f32 cast with NaN / ±inf / out-of-range / ±0 values against the scalar cast; a strided cast; a parallel Fill whose ranges cross
+rows); `GeluUsesAccurateErf` (2e-6) passes with the f32 erf. ONNX backend node tests on the CPU provider (onnx 1.23.2): no failures.
+
+## 164. MoE experts on disk, round 14: CUDA prefills the disk layers from the expert cache's slots (prompt 8.0-8.7 s → 4.4-4.6 s at 0.6 and 4 GiB, read-bound at the drive's 6.6 GB/s; logits bit-identical to resident experts), a placement bug that left disk layers with one GPU twin instead of one per layer, and the chunk loop's compute on a quieter host (no cost beyond its reads) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 4500, AMD EPYC 7663) (2026-11-29)
 
 Issue #269, on top of round 13 (§160). Host: 68a2a82ba96a (one RTX PRO 4500 of two, the overlay NVMe, the 8-thread `pread` reader:
 the container refuses io_uring), shared with other agents' jobs at a load average of 16-47 (quieter than §160's 30-180). Model and prompt as
 in §160: 1705 tokens, 2048 rows per pass, `--provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk`, 37 layers / 16.8 GiB of experts on
-disk. Logs are in [`bench/results/s163`](../bench/results/s163).
+disk. Logs are in [`bench/results/s164`](../bench/results/s164).
 
-### 163.1 The chunk loop's compute (CPU)
+### 164.1 The chunk loop's compute (CPU)
 
 §160 found 0.6 GiB CPU prefill at 40-60 s with only 1.5-2.4 s of read waits. On this quieter host (`--cpu`, `SHARPLIGHT_CPU_PROFILE=1`,
 `cpu_profile_*.log`) the 0.6 GiB cache took 16.4 s against 14.8 s with resident experts at 2048 rows. The prefill MoE ops took 9.00 s against
@@ -21945,7 +21992,7 @@ disk. Logs are in [`bench/results/s163`](../bench/results/s163).
 measurable beyond its reads, so §160's times were the host's load. What dominates CPU prefill is the MoE products themselves (63 % of the pass):
 experts with more than 4 items ran the f32 dequantize-and-dot path here, which #224 (§162, merged meanwhile) moves to the integer tiles.
 
-### 163.2 The change
+### 164.2 The change
 
 - **Streamed prefill from the cache.** Before #269, a placement with experts on disk turned GPU streaming off (`stream = false` in
   `PlacementPlanner`), so the disk layers' prompt passes ran on the CPU. A device that streams from the expert cache
@@ -21975,7 +22022,7 @@ experts with more than 4 items ran the f32 dequantize-and-dot path here, which #
   per memory would read its whole layer at load and then decode on the GPU, while the CPU's predictions kept reading its experts into the
   cache. Those predicted slots wait for an `Acquire` that never comes, about 4 GB of wasted reads in 64 tokens at 0.6 GiB.
 
-### 163.3 Runs
+### 164.3 Runs
 
 `gpu.sh` (this build, `--expert-prefill cpu` against `gpu`) and `main.sh` (main before #269), 64 generated tokens, two rounds each:
 
@@ -22000,7 +22047,7 @@ The two "this, CPU" rows ran at a load average of 39-47. The earlier `run2` gave
 The last-token logits of both caches with GPU prefill are bit-identical to resident experts on the same placement (sha256 `f11d88a7…`,
 `run3/logits.sha256`). Before the placement fix, the disk runs gave `8691bd9c…`: their prompt passes ran on another placement's devices.
 
-### 163.4 Tests
+### 164.4 Tests
 
 | suite | result |
 |---|---|
@@ -22010,12 +22057,12 @@ The last-token logits of both caches with GPU prefill are bit-identical to resid
 | Sharplight.Core.Tests | 1709 / 0 failed / 335 skipped |
 | Sharplight.Hosting.Tests | 34 / 0 failed / 1 skipped |
 
-### 163.5 Reproduce
+### 164.5 Reproduce
 
 ```bash
 M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
-bench/results/s163/gpu.sh $M bench/results/s144/prompt.txt bench/results/s163/run3           # --expert-prefill cpu / gpu, 0.6 / 4 GiB, logits
-bench/results/s163/main.sh <main build>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M bench/results/s144/prompt.txt bench/results/s163/main
+bench/results/s164/gpu.sh $M bench/results/s144/prompt.txt bench/results/s164/run3           # --expert-prefill cpu / gpu, 0.6 / 4 GiB, logits
+bench/results/s164/main.sh <main build>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M bench/results/s144/prompt.txt bench/results/s164/main
 SHARPLIGHT_SPARSE_EXPERT_ROWS=0 …                                                             # nosplit (before SplitsDecode defaulted off)
 ```
 

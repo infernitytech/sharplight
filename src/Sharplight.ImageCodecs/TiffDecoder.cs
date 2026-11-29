@@ -25,20 +25,27 @@ internal sealed class TiffDecoder
     private const int TagTileOffsets = 324;
     private const int TagTileByteCounts = 325;
 
+    private const long MaxSmallLimitTilePixels = 1 << 20;
+
     private readonly byte[] data;
+    private readonly long maxPixels;
     private readonly bool bigEndian;
     private readonly Dictionary<int, uint[]> tags = [];
 
-    private TiffDecoder(byte[] data)
+    private TiffDecoder(byte[] data, long maxPixels)
     {
         this.data = data;
+        this.maxPixels = maxPixels;
         bigEndian = data[0] == 'M';
     }
 
     /// <summary>Decodes the first IFD of a TIFF stream to 1-channel gray or 3-channel RGB.</summary>
+    /// <param name="data">The TIFF file.</param>
+    /// <param name="maxPixels">The largest width · height accepted, checked before the strip / tile buffers are allocated.</param>
+    /// <exception cref="ImageTooLargeException">The IFD declares more than <paramref name="maxPixels"/> pixels (or tiles that large).</exception>
     /// <exception cref="InvalidDataException">The stream is malformed or truncated.</exception>
     /// <exception cref="NotSupportedException">The image uses an unsupported layout, bit depth, photometric interpretation or compression.</exception>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data)
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
         bool little = data.Length >= 8 && data[0] == 'I' && data[1] == 'I' && data[2] == 42 && data[3] == 0;
         bool big = data.Length >= 8 && data[0] == 'M' && data[1] == 'M' && data[2] == 0 && data[3] == 42;
@@ -47,7 +54,7 @@ internal sealed class TiffDecoder
             throw new InvalidDataException("TIFF: invalid header (BigTIFF is not supported)");
         }
 
-        return new TiffDecoder(data.ToArray()).Run();
+        return new TiffDecoder(data.ToArray(), maxPixels).Run();
     }
 
     private DecodedImage Run()
@@ -60,6 +67,7 @@ internal sealed class TiffDecoder
         int photometric = (int)Single(TagPhotometric, uint.MaxValue);
         int predictor = (int)Single(TagPredictor, 1);
         int bits = tags.TryGetValue(TagBitsPerSample, out uint[]? bitValues) ? (int)bitValues[0] : 1;
+        PixelLimit.Check("TIFF", width, height, maxPixels);
         if (width <= 0 || height <= 0 || samples < 1 || (long)width * height * samples > int.MaxValue)
         {
             throw new InvalidDataException("TIFF: invalid image dimensions");
@@ -196,6 +204,13 @@ internal sealed class TiffDecoder
         if (tileWidth <= 0 || tileHeight <= 0 || bits != 8)
         {
             throw new NotSupportedException("TIFF: only 8-bit tiles with a valid tile size are supported");
+        }
+
+        // A tile may be larger than the image, but not unboundedly: up to the pixel limit, or 1024x1024 for small limits.
+        PixelLimit.Check("TIFF tile", tileWidth, tileHeight, Math.Max(maxPixels, MaxSmallLimitTilePixels));
+        if ((long)tileWidth * tileHeight * samples > Array.MaxLength)
+        {
+            throw new InvalidDataException("TIFF: tile size is too large");
         }
 
         int tilesAcross = (width + tileWidth - 1) / tileWidth;

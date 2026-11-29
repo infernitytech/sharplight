@@ -114,7 +114,7 @@ public sealed unsafe class ExpertStore : IDisposable
     /// <summary>
     /// Whether small passes (decode) of the layers with experts on disk run split between the CPU and a GPU that copies its share from the
     /// cache's slots (<see cref="IComputeDevice.CopiesFromExpertCache"/>). Off: measured slower than the CPU alone (Qwen3.6-35B-A3B, RTX PRO 4500,
-    /// 0.6 / 4 GiB caches: 12.8 / 22.2 against 15.2 / 25.9 tok/s, docs/benchmarks.md section 163). Default false; for experiments and tests.
+    /// 0.6 / 4 GiB caches: 12.8 / 22.2 against 15.2 / 25.9 tok/s, docs/benchmarks.md section 164). Default false; for experiments and tests.
     /// </summary>
     public bool SplitsDecode { get; init; }
 

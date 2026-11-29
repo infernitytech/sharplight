@@ -208,7 +208,21 @@ internal static unsafe class UnaryVectorLoops
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static long Gelu(float* x, float* y, long n)
     {
+        // erf in f32 (ScalarMath.ErfFastV): GELU error below 1e-6 for |x| ≤ 8 (5.9e-7 with the double erf); the double-precision erf cost a vit-base b8 forward
+        // ~11 ms in its 3072-wide GEMM epilogues (§163).
         long i = 0;
+        if (CpuIsa.Use512)
+        {
+            var half = Vector512.Create(0.5f);
+            var one = Vector512<float>.One;
+            var r2 = Vector512.Create(0.7071067811865476f);
+            for (; i + 16 <= n; i += 16)
+            {
+                var v = Vector512.Load(x + i);
+                (half * v * (one + ScalarMath.ErfFastV(v * r2))).Store(y + i);
+            }
+        }
+
         if (CpuIsa.Use256)
         {
             var half = Vector256.Create(0.5f);
@@ -217,7 +231,7 @@ internal static unsafe class UnaryVectorLoops
             for (; i + 8 <= n; i += 8)
             {
                 var v = Vector256.Load(x + i);
-                (half * v * (one + ScalarMath.ErfV(v * r2))).Store(y + i);
+                (half * v * (one + ScalarMath.ErfFastV(v * r2))).Store(y + i);
             }
         }
 

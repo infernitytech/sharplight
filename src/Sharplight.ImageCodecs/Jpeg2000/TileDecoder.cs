@@ -3,11 +3,13 @@ namespace Sharplight.ImageCodecs.Jpeg2000;
 /// <summary>Decodes one tile: tier-2, tier-1, dequantization, inverse wavelet, inverse component transform and DC level shift.</summary>
 internal static class TileDecoder
 {
+    /// <summary>Code-blocks per parallel work item: most are 64x64 (about 0.5 ms of tier-1 each), so one is worth a hand-off.</summary>
+    private const int MinBlocksPerChunk = 1;
+
     /// <summary>Decodes <paramref name="tile"/> of <paramref name="codestream"/>.</summary>
     /// <param name="codestream">The parsed codestream.</param>
     /// <param name="tile">The tile to decode.</param>
-    /// <param name="blockDecoder">The tier-1 decoder to use (its buffers are reused).</param>
-    public static DecodedTile Decode(Codestream codestream, TileData tile, CodeBlockDecoder blockDecoder)
+    public static DecodedTile Decode(Codestream codestream, TileData tile)
     {
         var image = codestream.Image;
         int column = tile.Index % image.TilesAcross;
@@ -43,13 +45,23 @@ internal static class TileDecoder
             if (component.Style.IsReversible)
             {
                 integerPlanes[c] = new int[component.Width * component.Height];
-                DecodeCodeBlocks(component, blockDecoder, integerPlanes[c], null);
-                ReversibleWavelet.Inverse(integerPlanes[c], component.Width, component.Resolutions);
             }
             else
             {
                 floatPlanes[c] = new float[component.Width * component.Height];
-                DecodeCodeBlocks(component, blockDecoder, null, floatPlanes[c]);
+            }
+        }
+
+        DecodeCodeBlocks(components, integerPlanes, floatPlanes);
+        for (int c = 0; c < count; c++)
+        {
+            var component = components[c];
+            if (component.Style.IsReversible)
+            {
+                ReversibleWavelet.Inverse(integerPlanes[c], component.Width, component.Resolutions);
+            }
+            else
+            {
                 IrreversibleWavelet.Inverse(floatPlanes[c], component.Width, component.Resolutions);
             }
         }
@@ -68,47 +80,82 @@ internal static class TileDecoder
         return new DecodedTile((int)x0, (int)y0, (int)x1, (int)y1, components, samples);
     }
 
-    /// <summary>Tier-1 decodes every code-block of a tile-component and stores the dequantized coefficients in its sub-band area.</summary>
-    private static void DecodeCodeBlocks(TileComponent component, CodeBlockDecoder blockDecoder, int[]? integers, float[]? floats)
+    /// <summary>
+    /// Tier-1 decodes every code-block of the tile and stores the dequantized coefficients in its sub-band area. Code-blocks are
+    /// independent (T.800 D.1) and cover disjoint plane areas, so they are decoded in parallel, one <see cref="CodeBlockDecoder"/> per worker.
+    /// </summary>
+    private static void DecodeCodeBlocks(TileComponent[] components, int[]?[] integerPlanes, float[]?[] floatPlanes)
     {
-        int stride = component.Width;
-        for (int r = 0; r < component.Resolutions.Length; r++)
+        var jobs = new List<CodeBlockJob>();
+        for (int c = 0; c < components.Length; c++)
         {
-            var resolution = component.Resolutions[r];
-            foreach (var band in resolution.Subbands)
+            var component = components[c];
+            int stride = component.Width;
+            for (int r = 0; r < component.Resolutions.Length; r++)
             {
-                int offsetX = (band.Orientation & 1) != 0 ? component.Resolutions[r - 1].Width : 0;
-                int offsetY = (band.Orientation & 2) != 0 ? component.Resolutions[r - 1].Height : 0;
-                float halfStep = 0.5f * band.StepSize;
-                foreach (var precinct in band.Precincts)
+                var resolution = component.Resolutions[r];
+                foreach (var band in resolution.Subbands)
                 {
-                    foreach (var block in precinct.CodeBlocks)
+                    int offsetX = (band.Orientation & 1) != 0 ? component.Resolutions[r - 1].Width : 0;
+                    int offsetY = (band.Orientation & 2) != 0 ? component.Resolutions[r - 1].Height : 0;
+                    float halfStep = 0.5f * band.StepSize;
+                    foreach (var precinct in band.Precincts)
                     {
-                        if (block.Segments.Count == 0 || block.Width <= 0 || block.Height <= 0)
+                        foreach (var block in precinct.CodeBlocks)
                         {
-                            continue;
-                        }
-
-                        int[] coefficients = blockDecoder.Decode(block, band.Orientation, component.Style.Style, component.RegionOfInterestShift);
-                        RemoveRegionOfInterestShift(coefficients, block.Width * block.Height, component.RegionOfInterestShift);
-                        int origin = ((block.Y0 - band.Y0 + offsetY) * stride) + block.X0 - band.X0 + offsetX;
-                        for (int y = 0; y < block.Height; y++)
-                        {
-                            for (int x = 0; x < block.Width; x++)
+                            if (block.Segments.Count == 0 || block.Width <= 0 || block.Height <= 0)
                             {
-                                int value = coefficients[(y * block.Width) + x];
-                                int target = origin + (y * stride) + x;
-                                if (integers is not null)
-                                {
-                                    integers[target] = value / 2;
-                                }
-                                else
-                                {
-                                    floats![target] = value * halfStep;
-                                }
+                                continue;
                             }
+
+                            int origin = ((block.Y0 - band.Y0 + offsetY) * stride) + block.X0 - band.X0 + offsetX;
+                            jobs.Add(new CodeBlockJob(c, block, band.Orientation, origin, halfStep));
                         }
                     }
+                }
+            }
+        }
+
+        ParallelWork.For(
+            jobs.Count,
+            MinBlocksPerChunk,
+            static () => new CodeBlockDecoder(),
+            (first, last, decoder) =>
+            {
+                for (int j = first; j < last; j++)
+                {
+                    var job = jobs[j];
+                    var component = components[job.Component];
+                    DecodeCodeBlock(job, component, decoder, integerPlanes[job.Component], floatPlanes[job.Component]);
+                }
+            });
+    }
+
+    /// <summary>Tier-1 decodes one code-block into its plane area.</summary>
+    private static void DecodeCodeBlock(CodeBlockJob job, TileComponent component, CodeBlockDecoder decoder, int[]? integers, float[]? floats)
+    {
+        var block = job.Block;
+        int stride = component.Width;
+        int[] coefficients = decoder.Decode(block, job.Orientation, component.Style.Style, component.RegionOfInterestShift);
+        RemoveRegionOfInterestShift(coefficients, block.Width * block.Height, component.RegionOfInterestShift);
+        for (int y = 0; y < block.Height; y++)
+        {
+            var source = coefficients.AsSpan(y * block.Width, block.Width);
+            int target = job.Origin + (y * stride);
+            if (integers is not null)
+            {
+                var row = integers.AsSpan(target, block.Width);
+                for (int x = 0; x < row.Length; x++)
+                {
+                    row[x] = source[x] / 2;
+                }
+            }
+            else
+            {
+                var row = floats.AsSpan(target, block.Width);
+                for (int x = 0; x < row.Length; x++)
+                {
+                    row[x] = source[x] * job.HalfStep;
                 }
             }
         }

@@ -10,6 +10,9 @@ namespace Sharplight.ImageCodecs.Jpeg2000;
 /// </summary>
 internal static class PillowUnpacker
 {
+    /// <summary>Output rows per parallel work item.</summary>
+    private const int MinRowsPerChunk = 32;
+
     /// <summary>Picks the unpacker Pillow would use, or throws where Pillow fails or needs a conversion that is not implemented.</summary>
     /// <param name="mode">The Pillow mode from the file header.</param>
     /// <param name="colorSpace">The colour space reported by OpenJPEG.</param>
@@ -110,34 +113,42 @@ internal static class PillowUnpacker
             planeStart += (long)sampleSizes[c] * (tileWidth / component.SubsamplingX) * (tileHeight / component.SubsamplingY);
         }
 
-        for (int y = 0; y < tileHeight; y++)
-        {
-            int rowStart = ((top + y) * width) + left;
-            for (int x = 0; x < tileWidth; x++)
+        // Rows are independent: they are converted in parallel.
+        ParallelWork.For(
+            tileHeight,
+            MinRowsPerChunk,
+            static () => 0,
+            (first, last, _) =>
             {
-                int target = (rowStart + x) * channels;
-                if (layout == PillowSampleLayout.Color)
+                for (int y = first; y < last; y++)
                 {
-                    for (int c = 0; c < 3; c++)
+                    int rowStart = ((top + y) * width) + left;
+                    for (int x = 0; x < tileWidth; x++)
                     {
-                        int dx = components[c].SubsamplingX;
-                        int dy = components[c].SubsamplingY;
-                        long index = planeStarts[c] + ((long)sampleSizes[c] * (((long)(y / dy) * (tileWidth / dx)) + (x / dx)));
-                        pixels[target + c] = (byte)Shift(offsets[c] + Read(buffer, index, sampleSizes[c]), shifts[c]);
+                        int target = (rowStart + x) * channels;
+                        if (layout == PillowSampleLayout.Color)
+                        {
+                            for (int c = 0; c < 3; c++)
+                            {
+                                int dx = components[c].SubsamplingX;
+                                int dy = components[c].SubsamplingY;
+                                long index = planeStarts[c] + ((long)sampleSizes[c] * (((long)(y / dy) * (tileWidth / dx)) + (x / dx)));
+                                pixels[target + c] = (byte)Shift(offsets[c] + Read(buffer, index, sampleSizes[c]), shifts[c]);
+                            }
+
+                            continue;
+                        }
+
+                        long grayIndex = (long)sampleSizes[0] * (((long)y * tileWidth) + x);
+                        uint value = Shift(offsets[0] + Read(buffer, grayIndex, sampleSizes[0]), shifts[0]);
+                        byte gray = layout == PillowSampleLayout.Gray16 ? (byte)Math.Min((ushort)value, (ushort)255) : (byte)value;
+                        for (int c = 0; c < channels; c++)
+                        {
+                            pixels[target + c] = gray;
+                        }
                     }
-
-                    continue;
                 }
-
-                long grayIndex = (long)sampleSizes[0] * (((long)y * tileWidth) + x);
-                uint value = Shift(offsets[0] + Read(buffer, grayIndex, sampleSizes[0]), shifts[0]);
-                byte gray = layout == PillowSampleLayout.Gray16 ? (byte)Math.Min((ushort)value, (ushort)255) : (byte)value;
-                for (int c = 0; c < channels; c++)
-                {
-                    pixels[target + c] = gray;
-                }
-            }
-        }
+            });
     }
 
     /// <summary>Builds OpenJPEG's opj_decode_tile_data output: each tile-component in turn, packed at its sample size.</summary>

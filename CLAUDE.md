@@ -39,6 +39,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the feed models are in `~/models/gguf/feed/`, #4 / benchmarks §137); a llama.cpp checkout at the pinned parity commit 8ca5a80 sits unbuilt in
   `~/scratch/llama.cpp`. On fedora-blackwell the b11177 release builds sit in `~/llama-ref/{cuda12,vulkan}/llama-b11177` (CUDA 12.8 build
   with its cudart libraries copied in; the CUDA 13.4 build needs a newer driver than 610.57; #97); run with `LD_LIBRARY_PATH` set to that folder.
+- Tiny sparse-indexer / Kimi K3 / CogVLM test models (#268): artifact `models/tiny-sparse-indexer-cases.tar.gz` (extract into `~/models`):
+  `hf/` + `gguf/` of minimax-m3, glm5-next, deepseek-v32, glm-moe-dsa (dense and `-sparse`), hy-v4(-sparse), kimi-k3(-f32), kimi-k31(-shared)-f32,
+  cogvlm (+ mmproj). Regeneration commands and the recovered indexer seeds are in docs/model-support.md section 8.3.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
   initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`; Vulkan suites skip).
   `LLAMA_ROOT=~/llama` holds the b11177 CUDA 12.8 release build with its cudart in `runtime.llama-b11177-cuda12` (#178; use
@@ -212,6 +215,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   MiniCPM-V 4.7 (`minicpmv4_7`, #140): 4.6 plus canvas M-RoPE positions (`image_positions` `canvas`, `MiniCpmVCanvasPositions` mirrors
   transformers' `get_rope_index`, torch's float32 linspace included). llama.cpp HEAD positions the separators and following text differently, so
   transformers is the reference (its 4x text diverges from llama.cpp's); the tiny GGUF needs the converter's `--no-mtp`.
+  4.7 safetensors (#258) go through `MiniCpmV46HfMapping` too (model type → `image_positions`); real-model references and a tiny
+  Qwen3.5-MoE-text checkpoint (the 35B-A3B layout) are artifact `models/minicpmv47-hf-assets-issue-258.tar.gz`.
   LFM3-VL (`lfm3vl`, #109): convolution layers read their 3×3 neighbours through the `conv_neighbors` input (patches stay in merge-window order).
   Real-model references come from the release's own remote code (`lfm3vl_reference.py`): transformers 5.24's native `lfm3` drifts by ~0.1 logits
   past the 256-row sliding window (llama.cpp and Sharplight match the release code), and HF `generate` applies generation_config.json's
@@ -303,6 +308,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `CpuOp.Detail` of Concat / Copy prints operand layouts (`Layout.Describe`: `cl`, `clv`, `d` or strides; #236, §161). Concat and unary ops on
   inputs with non-contiguous rows keep the input's stride order (`CpuCompiledSegment.Permuted.cs`), like channels-last values: readers that
   need row-major data copy it themselves.
+  Ops that may write their output over a dying input call `OfferInPlace(x, y, otherInputs)` after `AddStep` (ScatterElements / ScatterND,
+  #233 §163); `ShareInPlaceBuffers` merges the buffers before the arena is packed when no later step touches the input's buffer, so the
+  op must handle `x.P == y.P`. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without
@@ -408,7 +416,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`ExpertStore.Predict(firstChunk: true)`, trace lines `C`; `SHARPLIGHT_EXPERT_PREDICT_CHUNKS=0` off). Each weight reads at most its own
   pool's chunk, and only into slots beyond two chunks of the pool, retried at every `Acquire`. Predicted slots stay unevictable until their
   weight's next `Acquire`, so a new read-ahead path must keep room for the current layer's chunks, or `PinLocked` throws "no free slot".
-  Round 14 (#269, §163): on CUDA (`IComputeDevice.StreamsFromExpertCache`) the disk layers keep their streamed compilations, so prompt
+  Round 14 (#269, §164): on CUDA (`IComputeDevice.StreamsFromExpertCache`) the disk layers keep their streamed compilations, so prompt
   passes run on the GPU: `CudaSegment.CopyDiskExperts` fills the whole bank from the cache's slots a chunk at a time (acquire, read the next
   chunk ahead, copy, release), logits bit-identical to resident experts on the same placement. `TaskLoadOptions.ExpertPrefillOnDevices` /
   CLI `--expert-prefill cpu` keeps them on the CPU (no env var). `PlacementPlanner.StreamedSegments` looks past the prediction-only CPU
@@ -420,7 +428,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Codecs live in the leaf project `Sharplight.ImageCodecs` (`ImageCodec.Decode`): own JPEG, JPEG 2000, WebP, Netpbm and TIFF decoders
   bit-exact with Pillow (libjpeg-turbo / OpenJPEG / libwebp), which the node tests compare exactly — StbImageSharp's JPEG is ±2 off, so keep
   it for PNG / BMP / GIF only. `Sharplight.ImageCodecs.Tests` compares fixtures with Pillow decodes (`tools/gen-jpeg2000-tests.py`,
-  `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough).
+  `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough). `ImageCodec.Decode(data, maxPixels)` checks the header's size before
+  any image-sized allocation (`ImageTooLargeException`, #255; `ImageDecodeOp` passes its compiled bound) — a new decoder must call
+  `PixelLimit.Check` right after parsing its dimensions. JPEG 2000 tier-1 runs code-blocks in parallel and the wavelet column passes on
+  `Vector<T>` lanes; keep them bit-exact (no FMA, same operation order as the scalar lines).
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).

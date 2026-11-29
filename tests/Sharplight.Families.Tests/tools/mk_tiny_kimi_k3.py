@@ -16,7 +16,9 @@ reference_logits.json) with kimi_k3_reference.py:
 
     python mk_tiny_kimi_k3.py <models/hf directory> <Kimi-K3 remote code directory> [name ...]
 
-The remote code directory holds configuration_kimi_k3.py and modeling_kimi_linear.py (e.g. a Kimi-K3 checkpoint without its weights).
+The remote code directory holds configuration_kimi_k3.py and modeling_kimi_linear.py of the Hub's tiny-random/kimi-k3 (per-key-channel A_log,
+the bounded gate computed before the kernel). moonshotai/Kimi-K3's own modeling_kimi_linear.py has a per-head A_log and computes the gate inside
+chunk_kda (use_gate_in_kernel=True), which kimi_k3_reference.py's stub does not take; with it the case-file ids are not reproduced.
 """
 import json, os, shutil, sys
 import torch
