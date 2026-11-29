@@ -138,8 +138,10 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// </summary>
     private bool PlaceInConcat(Value v, TRef y)
     {
-        if (!_concatSlots.TryGetValue(v, out var slot) || !ChannelsLast.Is(y) || y.Offset != 0 || !y.Buf.InArena || y.Buf.First != int.MaxValue
-            || y.Buf.Pinned)
+        // A width of 1 is left alone: ChannelsLast.PixelStride then falls back to the view's own channels, so a channel range of
+        // the concat would not have uniform pixels and the producers' OutputPixelStride would throw.
+        if (!_concatSlots.TryGetValue(v, out var slot) || !ChannelsLast.Is(y) || y.Dims[3] == 1 || y.Offset != 0 || !y.Buf.InArena
+            || y.Buf.First != int.MaxValue || y.Buf.Pinned)
         {
             return false;
         }

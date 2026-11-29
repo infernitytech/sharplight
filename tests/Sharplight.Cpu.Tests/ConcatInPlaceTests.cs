@@ -50,6 +50,39 @@ public class ConcatInPlaceTests
         }
     }
 
+    /// <summary>
+    /// Concats of two convs over a width of 1 (and a 1x1 spatial size) compile and match NCHW: such channel ranges have no
+    /// uniform pixel stride, so the convs keep their own buffers.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 16, 1)]
+    [InlineData(2, 16, 1)]
+    [InlineData(1, 1, 1)]
+    [InlineData(2, 1, 1)]
+    [InlineData(2, 1, 16)]
+    public void WidthOneConcatsCompile(int n, int h, int w)
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var xin = tg.InF("x", TestGraph.T, h, w, C);
+        var xp = b.Permute(xin, 0, 3, 1, 2);
+        var c1 = b.Unary("Relu", b.Emit1("Conv", [xp, tg.WF("w1", Kit.Rand(32 * C, 62, 0.3f), 32, C, 1, 1)]));
+        var c2 = b.Unary("Relu", b.Emit1("Conv", [xp, tg.WF("w2", Kit.Rand(32 * C, 63, 0.3f), 32, C, 1, 1)]));
+        b.Output("y", b.Emit1("Conv", [b.Concat(1, c1, c2), tg.WF("w3", Kit.Rand(8 * 64, 64, 0.1f), 8, 64, 1, 1)]));
+        var graph = b.Build();
+        var x = Kit.Rand(n * h * w * C, 61);
+        var p = Kit.P(n);
+        float[] Run(bool channelsLast)
+        {
+            using var m = Compile(graph, channelsLast);
+            Kit.Set(m, xin, x);
+            m.Run(p);
+            return Kit.Out(m, "y", p);
+        }
+
+        Kit.AssertClose(Run(false), Run(true), 1e-4, 1e-4, $"N={n} H={h} W={w}");
+    }
+
     private static (ComputeGraph Graph, Value X) Build()
     {
         var tg = new TestGraph();
