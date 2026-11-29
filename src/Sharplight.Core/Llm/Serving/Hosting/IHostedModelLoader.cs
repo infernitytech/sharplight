@@ -6,5 +6,5 @@ public interface IHostedModelLoader
     /// <summary>The kind of model this loader produces.</summary>
     public ModelKind Kind { get; }
     /// <summary>Reads the model's metadata and sizes it without allocating device memory.</summary>
-    public IPreparedModel Prepare(CancellationToken ct);
+    public IPreparedModel Prepare(CancellationToken cancellationToken = default);
 }

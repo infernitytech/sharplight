@@ -27,7 +27,7 @@ public sealed class TaskModelLoader(string taskKind, TaskLoadOptions options, IR
     public ModelKind Kind => hostedKind ?? TaskKindClients.HostedKind(taskKind);
 
     /// <inheritdoc/>
-    public IPreparedModel Prepare(CancellationToken ct)
+    public IPreparedModel Prepare(CancellationToken cancellationToken = default)
     {
         long bytes = FileFootprint.Estimate(options.ModelPath ?? "", options.Auxiliary.Values);
         return new FileSizedPreparedModel(FileSizedPreparedModel.Spread(bytes, devices), () => Load(bytes));

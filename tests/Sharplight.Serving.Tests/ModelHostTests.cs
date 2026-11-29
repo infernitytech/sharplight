@@ -413,15 +413,15 @@ public class ModelHostTests
         });
 
         Assert.False(host.Contains("stored"));
-        using (var lease = await host.AcquireAsync("stored", ct: TestContext.Current.CancellationToken))
+        using (var lease = await host.AcquireAsync("stored", cancellationToken: TestContext.Current.CancellationToken))
         {
             Assert.Equal("stored", lease.Name);
         }
 
         Assert.True(host.Contains("stored"));
         Assert.Equal(ModelState.Loaded, host.Get("stored")!.State);
-        await Assert.ThrowsAsync<ModelNotFoundException>(() => host.AcquireAsync("missing", ct: TestContext.Current.CancellationToken));
-        using (await host.AcquireAsync("stored", ct: TestContext.Current.CancellationToken))
+        await Assert.ThrowsAsync<ModelNotFoundException>(() => host.AcquireAsync("missing", cancellationToken: TestContext.Current.CancellationToken));
+        using (await host.AcquireAsync("stored", cancellationToken: TestContext.Current.CancellationToken))
         {
         }
 
