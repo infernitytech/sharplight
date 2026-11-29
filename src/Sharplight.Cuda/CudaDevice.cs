@@ -298,7 +298,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
         // Slang and NVRTC keep compiling in the background while the weights are uploaded; kernels are loaded as they complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var loading = Task.Run(() => LoadKernels(kernels, cache, compiling, options.CancellationToken));
+        var loading = LoadKernels(kernels, cache, compiling, options.CancellationToken);
         CudaSegment compiled;
         try
         {
@@ -330,23 +330,16 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         return compiled;
     }
 
-    /// <summary>Loads the modules of <paramref name="kernels"/> in parallel, waiting for kernels that are still compiling.</summary>
+    /// <summary>Loads the modules of <paramref name="kernels"/> in parallel on dedicated threads, waiting for kernels that are still compiling.</summary>
     /// <exception cref="KernelCompilationException">Slang, NVRTC or the driver rejected one of the kernels.</exception>
-    private void LoadKernels(IEnumerable<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
-    {
-        try
+    // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
+    // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
+    private Task LoadKernels(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
+        => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
-            Parallel.ForEach(kernels, new ParallelOptions { CancellationToken = ct }, kernel =>
-            {
-                Kernel(kernel, cache);
-                progress.Add();
-            });
-        }
-        catch (AggregateException e)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
-        }
-    }
+            Kernel(kernel, cache);
+            progress.Add();
+        }, ct);
 
     private static void WaitQuietly(Task task)
     {

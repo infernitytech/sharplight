@@ -77,7 +77,7 @@ internal sealed class WorkerConnection : IDisposable
         {
             var hello = new PayloadWriter().UInt32(SegmentProtocol.Magic).Int32(SegmentProtocol.Version).Byte(SegmentProtocol.CoordinatorRole).String(Environment.MachineName);
             connection.Send(FrameKind.Hello, 0, hello.WrittenSpan);
-            var reply = await Task.Run(connection.Receive, cancellationToken).WaitAsync(options.HeartbeatTimeout + TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+            var reply = await TimedReceive.ReceiveAsync(connection, options.HeartbeatTimeout + TimeSpan.FromSeconds(5)).WaitAsync(cancellationToken).ConfigureAwait(false);
             var info = ReadHelloAck(reply, endpoint);
             return new WorkerConnection(connection, endpoint, info, options);
         }

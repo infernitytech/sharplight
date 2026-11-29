@@ -542,6 +542,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `Vector<T>` lanes; keep them bit-exact (no FMA, same operation order as the scalar lines). Tier-1 (`CodeBlockDecoder`, #297, benchmarks §173) uses OpenJPEG's
   per-stripe-column flag words and a branch-free `MqDecoder.Decode` on registers held in locals; conditional (`?:`) selects there
   compile to branches and cost ~50 %, so keep the mask arithmetic, and time it single-core (`DOTNET_PROCESSOR_COUNT=1 taskset -c N`).
+- Load-time and connection work must not block thread-pool threads (#386: cold compiles grew a server's pool to 160 threads, 4-5 s
+  waits for every awaited continuation): blocking bodies go on `LoadThreads.ForEachAsync` / dedicated threads, short parallel loops of a
+  load take `LoadThreads.Options` (bounded dedicated scheduler), timed reads use `TimedReceive`, never `Task.Run(blocking).WaitAsync`.
+  Check with a thread-pool probe in the hosting process (docs/api-overview.md "Threading contract").
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
