@@ -421,7 +421,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
   `CreateBatchDecoder` shrinks a default-sized paged pool, then halves its rows per step below `LlmModel.BatchTokens` (≥ 128) until
   `LlmModel.DecoderNeed` fits. Code that steps a `MultiSequenceDecoder` itself must chunk prompts by `dec.MaxBatchTokens`, not by the
-  load option. `BatchBench --log` prints what the decoder gave way on.
+  load option. `BatchBench --log` prints what the decoder gave way on. `BatchBench --slots 1` is a one-slot multi-sequence decoder
+  (internal `CreateBatchDecoder(..., singleSlotSession: false)`; #247, §190): measure one sequence with it, not with `--slots 2`, whose
+  idle slot's window ring costs ~0.8 GiB on Gemma 4 31B. Target decoders without drafts have no window margin (`WindowKvMarginFor`).
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in

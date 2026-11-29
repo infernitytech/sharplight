@@ -40,7 +40,7 @@ fi
 for D in $DEPTHS; do
   if [ "$WHICH" != llama ]; then
     # shellcheck disable=SC2086
-    r=$(timeout "$T" "$BB" "$MODEL" --provider "$PROV" --slots 2 --ctx $((D + 512)) --kv-tokens $((D + 1024)) --depth "$D" --batch 2048 --sizes 1 --modes greedy \
+    r=$(timeout "$T" "$BB" "$MODEL" --provider "$PROV" --slots ${SLOTS:-1} --ctx $((D + 512)) --kv-tokens $((D + 1024)) --depth "$D" --batch 2048 --sizes 1 --modes greedy \
       --reps 20 --feedback 2>&1 | grep -E '^\| [0-9]|rror|xception' | head -3)
     echo "[decode depth $D] ${r:-failed or timed out}" >> "$S"
   fi
