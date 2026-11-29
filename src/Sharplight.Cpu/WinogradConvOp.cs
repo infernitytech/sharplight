@@ -11,7 +11,10 @@ namespace Sharplight.Cpu;
 /// and the output transform (Aᵀ m A) adds the bias, a residual addend and Relu / Clip in registers (other activations per
 /// stored vector). A task is a block of tiles x a block of output-channel panels and runs over the input channels in chunks
 /// of <see cref="ChannelChunk"/> (transform, then accumulate the products), so everything it touches stays in its core's
-/// caches; the input transform is repeated per panel block, which is cheap against the products. The transforms use the points 0, ±1, ±2: the f32 error is a few
+/// caches; the input transform is repeated per panel block, which is cheap against the products. On a CPU with several
+/// last-level caches (CCDs) the tasks are split into one contiguous range per cache (<see cref="CpuParallel.For(int, Action{int}, int)"/>):
+/// the threads of one CCD run the tasks of the same panel blocks at the same time, so each CCD reads its share of the
+/// transformed weights once into its own L3. The transforms use the points 0, ±1, ±2: the f32 error is a few
 /// times the direct conv's (measured in <c>WinogradConvTests</c>), see <see cref="Applies"/> for the shapes it takes.
 /// </summary>
 internal sealed unsafe class WinogradConvOp : CpuOp
@@ -36,8 +39,13 @@ internal sealed unsafe class WinogradConvOp : CpuOp
     /// </summary>
     private const int ChannelChunk = 64;
 
-    /// <summary>Upper bound of a task's transformed input and product scratch (bytes), about half of a core's L2.</summary>
-    private const long ScratchBytes = 640 * 1024;
+    /// <summary>
+    /// Upper bound of a task's transformed input and product scratch (bytes), a fifth of a 1 MB L2: the task's weight chunks
+    /// and input patches pass through the same L2, and small tasks balance better. Inside ResNet-50 at batch 16 / 32 tasks of
+    /// one 8-tile group ran the 3x3 convs 8-9 % faster than the 16-32-tile tasks of a 640 KiB bound on 16 threads over two
+    /// CCDs, and no slower on one CCD (docs/benchmarks.md §177).
+    /// </summary>
+    private const long ScratchBytes = 192 * 1024;
 
     /// <summary>Planning estimate: f32 multiply-add rate of one thread (flop/s).</summary>
     private const double ThreadFlops = 1.3e11;
@@ -49,6 +57,12 @@ internal sealed unsafe class WinogradConvOp : CpuOp
     /// </summary>
     private const double SharedBytesPerSecond = 1.2e11;
 
+    /// <summary>
+    /// Planning estimate: bandwidth of the reads that miss the CCD's own L3 (bytes/s): with the tasks split by last-level cache,
+    /// each CCD reads the weights of its panel blocks and the input of its tiles once from memory or another CCD.
+    /// </summary>
+    private const double MemoryBytesPerSecond = 5e10;
+
     /// <summary>Planning estimate: fixed cost of one task (s).</summary>
     private const double TaskSeconds = 2e-7;
 
@@ -59,30 +73,34 @@ internal sealed unsafe class WinogradConvOp : CpuOp
     public const int AutoMinBatch = 4;
 
     /// <summary>
-    /// Batch from which <c>auto</c> runs Winograd with AVX-512 when all CPUs of the process share one last-level cache
-    /// (<see cref="CpuTopology.SingleLastLevelCache"/>): Mask R-CNN's mask head (one image per detection) and ResNet-50 from
-    /// batch 16 (docs/benchmarks.md §165).
+    /// Batch from which <c>auto</c> runs Winograd with AVX-512: Mask R-CNN's mask head (one image per detection) and ResNet-50
+    /// from batch 16 (docs/benchmarks.md §165, §177). Until #318 only when all CPUs of the process shared one last-level cache;
+    /// with the tasks split by cache it also wins on threads spread over several CCDs.
     /// </summary>
     public const int AutoMinBatch512 = 16;
 
     /// <summary>
     /// When convs run on Winograd: <c>auto</c> (default) on tiers without AVX-512 from a batch of <see cref="AutoMinBatch"/>,
-    /// with AVX-512 from a batch of <see cref="AutoMinBatch512"/> when the process's CPUs share one last-level cache, <c>n</c>
+    /// with AVX-512 from a batch of <see cref="AutoMinBatch512"/>, <c>n</c>
     /// &gt; 0 from a batch of n on every tier (<c>1</c>: always), <c>0</c> never; batches below the minimum take the direct
     /// conv at run time. Read from <c>SHARPLIGHT_CPU_WINOGRAD</c>; tests and benchmarks set it to compare with the direct
     /// channels-last conv. Measured on a Ryzen 9950X (docs/benchmarks.md §117, §165): with AVX-512 the direct conv's 8x32
-    /// kernels beat Winograd inside models at batch 1 and 8, and on threads spread over both CCDs at every batch (the tasks'
-    /// operand re-reads cross between the L3s); on 8 threads of one CCD Winograd takes 30-40 % off ResNet-50's 3x3 convs at
-    /// batch 16 / 32 and 40 % off Mask R-CNN's mask head (32 RoIs). With AVX2 Winograd wins about 10 % of ResNet-50 at batch
-    /// 8 and loses at batch 1.
+    /// kernels beat Winograd inside models at batch 1 and 8; on 8 threads of one CCD Winograd takes 30-40 % off ResNet-50's 3x3
+    /// convs at batch 16 / 32 and 40 % off Mask R-CNN's mask head (32 RoIs), on 16 threads over two CCDs (tasks split by
+    /// last-level cache, §177) about 20 %. With AVX2 Winograd wins about 10 % of ResNet-50 at batch 8 and loses at batch 1.
     /// </summary>
     internal static string Policy { get; set; } = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_WINOGRAD") is { Length: > 0 } v ? v.Trim() : "auto";
 
     /// <summary>The smallest batch that runs on Winograd under <see cref="Policy"/>, or <see cref="int.MaxValue"/> for none.</summary>
     internal static int MinBatch => int.TryParse(Policy, out int n)
         ? n > 0 ? n : int.MaxValue
-        : !CpuIsa.Use512 ? AutoMinBatch
-        : CpuTopology.SingleLastLevelCache ? AutoMinBatch512 : int.MaxValue;
+        : CpuIsa.Use512 ? AutoMinBatch512 : AutoMinBatch;
+
+    /// <summary>
+    /// Ranges the tasks are split into: one per last-level cache the threads may run on (1 with one cache or
+    /// <c>SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1</c>).
+    /// </summary>
+    private static int Caches => DiagnosticSwitches.NoWinogradCacheSplit ? 1 : Math.Min(CpuTopology.LastLevelCaches, CpuParallel.Threads);
 
     private readonly CpuOp? _direct;  // runs batches below _minBatch
     private readonly int _minBatch;
@@ -241,7 +259,7 @@ internal sealed unsafe class WinogradConvOp : CpuOp
             _plannedTiles = _tiles;
         }
 
-        CpuParallel.For(_pBlocks * _tBlocks, _body);
+        CpuParallel.For(_pBlocks * _tBlocks, _body, Caches);
     }
 
     /// <summary>U = G g Gᵀ per output and input channel, in f64, packed into [position][panel][C][NB].</summary>
@@ -287,7 +305,8 @@ internal sealed unsafe class WinogradConvOp : CpuOp
     /// <summary>
     /// Chooses tiles and panels per task by an estimate of the run time: products and input transforms (repeated per panel
     /// block) spread over the threads with the last task's tail, each task's block of the transformed weights read once
-    /// through the shared caches, and a cost per task; a task's scratch stays within <see cref="ScratchBytes"/>. Every task
+    /// through the shared caches, the reads each CCD's range of tasks makes from memory or another CCD when the tasks are
+    /// split by last-level cache, and a cost per task; a task's scratch stays within <see cref="ScratchBytes"/>. Every task
     /// keeps its transforms in its own core's caches: a schedule of separate transform and product passes over shared
     /// buffers was 1.3-2.5x slower on the two-CCD Ryzen 9950X, whose cross-CCD traffic is slow.
     /// </summary>
@@ -297,6 +316,8 @@ internal sealed unsafe class WinogradConvOp : CpuOp
         int threads = CpuParallel.Threads;
         long groups = (_tiles + _mr - 1) / _mr;
         double inputBytes = (double)_n * _h * _w * _c * 4;
+        double weightBytes = (double)Positions * _c * _panels * _nb * 4;
+        int caches = Caches;
         double best = double.MaxValue;
         _tpt = _mr;
         _npt = 1;
@@ -325,7 +346,12 @@ internal sealed unsafe class WinogradConvOp : CpuOp
                 double weights = (double)Positions * _c * npt * _nb * 4 * tasks;
                 // Every panel block reads the input again (the 6x6 patches overlap by 2.25x, mostly within a task's tiles).
                 double input = inputBytes * pBlocks * (1 + 2.0 / Math.Max(1, tpt / _tw));
-                double time = compute + (weights + input) / SharedBytesPerSecond + tasks * TaskSeconds;
+                // Split by last-level cache, each CCD's range (panel-major) reads its panel blocks' weights and its tiles' input
+                // from memory or another CCD once; with one cache that is the same for every plan.
+                double memory = caches > 1
+                    ? caches * (weightBytes * Math.Max(1.0 / pBlocks, 1.0 / caches) + inputBytes * Math.Min(1.0, (double)pBlocks / caches))
+                    : 0;
+                double time = compute + (weights + input) / SharedBytesPerSecond + memory / MemoryBytesPerSecond + tasks * TaskSeconds;
                 if (time < best)
                 {
                     best = time;

@@ -61,6 +61,12 @@ internal static class DiagnosticSwitches
     public static readonly bool NoConvPrefetch = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_CONV_PREFETCH") == "1";
 
     /// <summary>
+    /// True when Winograd convs split their tasks into one range per participant (<c>SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1</c>),
+    /// as before #318, instead of one range per last-level cache.
+    /// </summary>
+    public static readonly bool NoWinogradCacheSplit = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT") == "1";
+
+    /// <summary>
     /// The by-lane multiply-add micro-kernels of the tiled attention on the 128-bit tier (#303): <c>SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0</c>
     /// keeps the broadcast form on NEON (as before #303); <c>=emulate</c> runs the lane kernels on x86 at <c>SHARPLIGHT_CPU_ISA=v128</c>
     /// (a shuffle per lane instead of <c>fmla v.4s, v.4s, v.s[i]</c>), to check their indexing without an Arm64 host.
