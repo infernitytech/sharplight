@@ -24592,3 +24592,54 @@ Decode (144-145 tok/s at 512, 120 at 8192) and batched decode at 1 / 16 / 64 seq
 this kernel). The raw form stays the default on every compute capability: `NativeMmqRaw` gets no gate. Since the raw ring moved the
 int8 GEMM's speed on Blackwell by ~25 %, the 256-row threshold and Q6_K's exclusion there (both measured against the staged form,
 RTX PRO 6000) deserve a re-measurement (#388).
+
+## 198. CUDA int8 MMA GEMM thresholds on Blackwell sm_120 re-measured with the raw ring: Q4_K / Q5_K from 65 rows instead of 256 (Qwen3-8B Q4_K_M prefill +23.7 / +25.8 / +23.8 % at 96 / 128 / 192 tokens, unchanged from 256), Q6_K stays on the f16 GEMMs (RTX PRO 4500 Blackwell) (2026-11-29)
+
+Follow-up of §197 (#388). The Blackwell rules of `GraphLowerer.NativeMmq.cs` came from the staged form on the RTX PRO 6000 (§155):
+Q4_K / Q5_K on the int8 MMA GEMM only from 256 rows (`NativeMmqMinRowsFor`), Q6_K never (`NativeMmqServes`). Same machine and setup as
+§197 (RTX PRO 4500 Blackwell, 82 SMs, driver 595.112.07, NVRTC lowering, the other GPU busy with someone else's job). Raw data in
+`bench/results/s198` (README there).
+
+**`BenchTests.MatMulPrefill`** (CUDA, 4 weight copies, best of 2 interleaved runs, ms; `def` = the old defaults, f16 GEMMs below 256
+rows and for Q6_K; `nat` = `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=65 SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0`):
+
+| type, shape | 96 def | 96 nat | | 128 def | 128 nat | | 192 def | 192 nat | |
+|---|---|---|---|---|---|---|---|---|---|
+| Q4_K 5120 → 17408 | 0.241 | 0.153 | 0.63x | 0.247 | 0.151 | 0.61x | 0.394 | 0.294 | 0.75x |
+| Q4_K 14336 → 4096 | 0.179 | 0.118 | 0.66x | 0.184 | 0.120 | 0.65x | 0.272 | 0.217 | 0.80x |
+| Q4_K 4096 → 4096 | 0.048 | 0.038 | 0.79x | 0.052 | 0.038 | 0.73x | 0.082 | 0.064 | 0.78x |
+| Q5_K 5120 → 17408 | 0.257 | 0.170 | 0.66x | 0.267 | 0.169 | 0.63x | 0.444 | 0.329 | 0.74x |
+| Q5_K 14336 → 4096 | 0.202 | 0.128 | 0.63x | 0.205 | 0.129 | 0.63x | 0.305 | 0.245 | 0.80x |
+| Q6_K 5120 → 17408 | 0.290 | 0.236 | 0.81x | 0.297 | 0.238 | 0.80x | 0.476 | 0.459 | 0.96x |
+| Q6_K 14336 → 4096 | 0.206 | 0.181 | 0.88x | 0.211 | 0.184 | 0.87x | 0.323 | 0.346 | 1.07x |
+| Q6_K 4096 → 4096 | 0.063 | 0.057 | 0.90x | 0.064 | 0.058 | 0.91x | 0.094 | 0.104 | 1.11x |
+
+Over all six default shapes: Q4_K 0.62-0.87x at 80 rows, 0.60-0.79x at 96, 0.58-0.73x at 128, 0.65-0.81x at 192; Q5_K 0.56-0.81x at
+80-192. At 256 / 512 both forms are the int8 GEMM already (1.00x ± 0.01, the noise floor). Q6_K: 0.77-1.02x at 80-128 rows, then mixed
+by shape (192: 0.92-1.11x, 256: 0.91-1.05x, 512: 0.93-1.09x, 1024: 0.97-1.06x, 2048: 0.92-1.10x).
+
+**End to end**, Qwen3-8B Q4_K_M (`sharplight --bench N`, the prefill line of `bench/s74_feed.sh`; best tok/s of the rounds, 3 rounds up to
+2048, 2 above; `mr65` = `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=65`, `q6` = Q6_K on from 256 rows, `all` = both):
+
+| N | def | mr65 | | q6 | | all | |
+|---|---|---|---|---|---|---|---|
+| 96 | 4531 | 5613 | +23.9 % | 4528 | −0.1 % | 5514 | +21.7 % |
+| 128 | 5806 | 7320 | +26.1 % | 5814 | +0.1 % | 7214 | +24.2 % |
+| 192 | 5354 | 6618 | +23.6 % | 5345 | −0.2 % | 6549 | +22.3 % |
+| 256 | 8655 | 8661 | +0.1 % | 8647 | −0.1 % | 8645 | −0.1 % |
+| 512 | 9086 | 9086 | ±0 | 8972 | −1.3 % | 8961 | −1.4 % |
+| 1024 | 8795 | 8779 | −0.2 % | 8832 | +0.4 % | 8832 | +0.4 % |
+| 2048 | 8680 | 8670 | −0.1 % | 8772 | +1.1 % | 8770 | +1.0 % |
+| 4096 | 8307 | 8286 | −0.3 % | 8384 | +0.9 % | 8377 | +0.8 % |
+| 8192 | 7731 | 7718 | −0.2 % | 7781 | +0.6 % | 7777 | +0.6 % |
+
+The medians of 5 move the same way. Q6_K (half the ffn_down and attn_v matrices of Q4_K_M) costs 1-2 % up to 512 tokens and gains
+0.4-1.1 % from 1024. A build serving Q6_K only from 1024 rows (`NativeMmqMinRowsFor` 1024 for Q6_K, `new_q6k1024/`) did not keep both:
+−0.9 % at 512 (a format on the int8 GEMMs (`UseMmq`) keeps the library / other prompt GEMM paths off for the smaller batches too) and
+only +0.1 / +0.2 / −0.1 % at 1024 / 2048 / 8192, so it was dropped.
+
+**Change**: on Blackwell (`native_gemm_int8` without `native_gemm_int8_preferred`) `NativeMmqMinRowsFor` serves Q4_K / Q5_K from 65
+rows like Ada; Q8_0 keeps 128 (not re-measured here, no Q8_0 A/B in this issue) and Q6_K stays on the f16 GEMMs. The final build against
+the old rules by env (`new/`, 2 rounds, best tok/s): 96: 4527 → 5602 (+23.7 %), 128: 5810 → 7310 (+25.8 %), 192: 5345 → 6618 (+23.8 %),
+256 / 512 / 2048: 8651 / 9101 / 8680 → 8648 / 9091 / 8670 (±0.1 %). Measured on the 82-SM RTX PRO 4500 only; the 188-SM RTX PRO 6000
+(where §155 set 256 against the staged form) is not re-measured. Correctness: `MmqTests` + `DualGemmTests` on CUDA 113 / 113 pass.

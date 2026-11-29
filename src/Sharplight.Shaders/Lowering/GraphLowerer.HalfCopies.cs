@@ -60,7 +60,7 @@ public sealed partial class GraphLowerer
     /// <see cref="ActivationCode.Fp8"/> (the fp8 GEMM); else null. A prediction: whether a reader actually takes the copy is
     /// checked after lowering (<see cref="ReadersUseCopy"/>) before the norm skips its f32 rows. MaxRows bounds the steps the form
     /// serves: a reader that takes the int8 GEMMs only from a row count above <see cref="NormCopyPrefillMinRows"/> (the hand-written
-    /// int8 MMA GEMM's <see cref="MmqMinRowsFor"/>, e.g. 256 rows for Q4_K on Blackwell) reads the f16 copy below it.
+    /// int8 MMA GEMM's <see cref="MmqMinRowsFor"/>, e.g. 128 rows for Q8_0 on Blackwell) reads the f16 copy below it.
     /// </summary>
     private (ActivationCode Code, long MaxRows)? PrefillCopyCode(Value value, long k)
     {

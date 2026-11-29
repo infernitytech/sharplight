@@ -57,8 +57,11 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// True when the hand-written int8 MMA GEMM is preferred over the f16 GEMMs for all its formats from 65 rows
     /// (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>, GeForce Ada; or forced with <c>SHARPLIGHT_NATIVE_MMQ=1</c>). Elsewhere
-    /// (Blackwell) it serves Q4_K / Q5_K from 256 rows and Q8_0 from 128, the matmuls Q8_0 takes the int8 GEMMs for anyway
-    /// (<see cref="MmqLargeOnlyFormats"/>), and leaves Q6_K to the f16 GEMMs.
+    /// (Blackwell) it serves Q4_K / Q5_K from 65 rows and Q8_0 from 128, the matmuls Q8_0 takes the int8 GEMMs for anyway
+    /// (<see cref="MmqLargeOnlyFormats"/>), and leaves Q6_K to the f16 GEMMs even with the raw ring (benchmarks §198, RTX PRO 4500:
+    /// Qwen3-8B Q4_K_M prefill with Q6_K on it −1.0..−1.8 % at 96-192 and 512 tokens, +0.4..+1.0 % at 1024-8192; from 1024 rows only,
+    /// −0.9 % at 512 since a format on the int8 GEMMs keeps the other prompt GEMM paths off below its threshold too, +0.1 / +0.2 % at
+    /// 1024 / 2048).
     /// </summary>
     private bool NativeMmqPreferred => _opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || DiagnosticSwitches.NativeMmq == "1";
 
@@ -97,14 +100,15 @@ public sealed partial class GraphLowerer
            && (!DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RAW", out var raw) || raw != "0");
 
     /// <summary>
-    /// Activation rows from which the hand-written int8 MMA GEMM serves a matmul with weights of <paramref name="type"/>: from 65 where it
-    /// is preferred (smaller batches keep the K-quant decode GEMM, or the generated int8 GEMM for its formats; RTX 4090, µs at 33 / 48 / 64
-    /// rows against the K-quant decode GEMM: Q4_K [4096 → 12288] 94 / 72 / 63 vs 62 / 52 / 66, Q6_K [12288 → 4096] 107 / 108 / 109 vs
-    /// 70 / 66 / 74; at 128 rows 86 vs 156 (gemm_cm2) and 140 vs 166). Elsewhere Q8_0 from 128 and the K-quants from 256 rows (RTX PRO
-    /// 6000 prefill of 96 / 128 / 256 tokens against the f16 GEMMs: Mistral-7B Q4_K_M 0.75 / 0.85 / 1.02x, Qwen3.8-27B Q8_0 0.93 / 1.17 / 1.23x).
+    /// Activation rows from which the hand-written int8 MMA GEMM serves a matmul with weights of <paramref name="type"/>: from 65 (smaller
+    /// batches keep the K-quant decode GEMM, or the generated int8 GEMM for its formats; RTX 4090, µs at 33 / 48 / 64 rows against the
+    /// K-quant decode GEMM: Q4_K [4096 → 12288] 94 / 72 / 63 vs 62 / 52 / 66, Q6_K [12288 → 4096] 107 / 108 / 109 vs 70 / 66 / 74; at 128
+    /// rows 86 vs 156 (gemm_cm2) and 140 vs 166). Where it is not preferred (Blackwell) Q4_K / Q5_K too, since the raw ring (benchmarks
+    /// §198, RTX PRO 4500: MatMulPrefill 0.56-0.87x of the f16 GEMMs at 80-192 rows, Qwen3-8B Q4_K_M prefill +22-26 % at 96 / 128 / 192
+    /// tokens; the staged form's 256, RTX PRO 6000 §155, is gone), but Q8_0 from 128 (Qwen3.8-27B Q8_0 0.93 / 1.17 / 1.23x at 96 / 128 / 256).
     /// </summary>
     private long NativeMmqMinRowsFor(DataType type)
-        => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? 65 : type == ShaderTypes.Q8_0R ? 128 : 256);
+        => DiagnosticSwitches.NativeMmqMinRows ?? (type == ShaderTypes.Q8_0R && !NativeMmqPreferred ? 128 : 65);
 
     /// <summary>Token rows of the hand-written int8 MMA GEMM's tile for <paramref name="rows"/> rows: 64 up to 64 rows, else 128.</summary>
     private static int NativeMmqTileRows(long rows) => DiagnosticSwitches.NativeMmqTileRows ?? (rows <= 64 ? 64 : 128);
