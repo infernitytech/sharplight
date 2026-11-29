@@ -188,7 +188,7 @@ public class PackageQuantizerTests
         using var tmp = new TempDir();
         var p = tmp.File("tiny.slm");
         ModelPackage.Save(p, Definition(), []);
-        Assert.Throws<NotSupportedException>(() => PackageQuantizer.Quantize(p, null, Options(DataType.IQ2_XXS)));
+        Assert.Throws<NotSupportedException>(() => PackageQuantizer.Quantize(p, null, Options(DataType.TQ1_0)));
     }
 
     private static float[] Run(ComputeGraph g)
