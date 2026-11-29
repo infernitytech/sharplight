@@ -825,7 +825,7 @@ The common set (`COMMON_CONTRIB` in tools/onnx-coverage.py) and every other cont
 | SkipGroupNorm | 1 | yes | 1/1 | 1/1 | 1/1 |  |
 | SkipLayerNormalization | 1 | yes | 3/3 | 3/3 | 3/3 |  |
 | SkipSimplifiedLayerNormalization | 1 | yes | 2/2 | 2/2 | 2/2 |  |
-| SparseAttention | 1 | yes | 12/12 | - | - | #52: CPU only so far (the machine had no Vulkan / free GPU) |
+| SparseAttention | 1 | yes | 12/12 | 12/12 | 12/12 | #244: vulkan and cuda checked on RTX 4090 (no CPU fallback) |
 | TransposeMatMul | 1 | yes | 1/1 | 1/1 | 1/1 |  |
 | Trilu | 1 | yes | 1/1 | 1/1 | 1/1 |  |
 | UnfoldTensor | 1 | yes | 1/1 | 1/1 | 1/1 |  |
