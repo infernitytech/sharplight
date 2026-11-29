@@ -28,9 +28,11 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// True when prompt batches of [<paramref name="k"/>] weights of <paramref name="type"/> run on the hand-written int8 MMA GEMM: one of
-    /// its formats, whole 256-value superblocks per row (K % 256 == 0, which also keeps Q8_0R rows 16-byte aligned).
+    /// its formats, whole 256-value superblocks per row (K % 256 == 0, which also keeps Q8_0R rows 16-byte aligned), and room for its
+    /// 128-token tiles (Q8_0R's scale slots take 2 KiB beyond the two stages).
     /// </summary>
-    private bool UseNativeMmq(DataType type, long k) => NativeMmqAvailable && NativeMmqServes(type) && k % 256 == 0;
+    private bool UseNativeMmq(DataType type, long k)
+        => NativeMmqAvailable && NativeMmqServes(type) && k % 256 == 0 && NativeMmqSharedBytes(128, NativeMmqRaw(type), type) <= _opt.MaxSharedMemory;
 
     /// <summary>
     /// True when the hand-written int8 MMA GEMM serves weights of <paramref name="type"/> on this target: one of its formats, Q6_K only
@@ -68,26 +70,29 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Dynamic shared memory of <c>gemm_mmq_native.cu</c> for <paramref name="tileRows"/> tokens of <paramref name="type"/> weights
-    /// (<c>MQN_SMEM_BYTES</c>): two stages of the staged form, or with <paramref name="raw"/> (<c>MQN_RAW</c>, Q4_K / Q5_K) the raw ring:
-    /// two activation stages (<see cref="NativeMmqRawActivationStages"/>; swizzled 128-byte rows and their block scales), three weight stages (64 code bytes and the 16-byte head per
-    /// row), for Q5_K two superblock slots of the 32 high-bit bytes per row, and two (d_w, m_w) tables of 4 x 128 float2.
+    /// (<c>MQN_SMEM_BYTES</c>): two stages of the staged form (Q8_0R: plus two slots of its raw block scales, 8 bytes per row), or with
+    /// <paramref name="raw"/> (<c>MQN_RAW</c>) the raw ring. Q4_K / Q5_K: two activation stages (<see cref="NativeMmqRawActivationStages"/>;
+    /// swizzled 128-byte rows and their block scales), three weight stages (64 code bytes and the 16-byte head per row), for Q5_K two
+    /// superblock slots of the 32 high-bit bytes per row, and two (d_w, m_w) tables of 4 x 128 float2. Q6_K: two stages of the activations
+    /// and the 80 bytes of ql chunks per weight row, two superblock slots of 112 bytes per row (qh, scales, d) and two (d_lo, d_hi) tables.
     /// </summary>
     private static int NativeMmqSharedBytes(int tileRows, bool raw, DataType type)
-        => raw ? NativeMmqRawActivationStages * (tileRows * 128 + tileRows * 32) + 3 * NativeMmqColumns * (64 + 16) + (type == DataType.Q5_K ? 2 * NativeMmqColumns * 32 : 0)
-                 + 2 * NativeMmqColumns * 4 * 8
-               : 2 * NativeMmqStageBytes(tileRows);
+        => raw && type == DataType.Q6_K ? 2 * (tileRows * 128 + tileRows * 32 + NativeMmqColumns * 80) + 2 * NativeMmqColumns * 112 + 2 * NativeMmqColumns * 4 * 8
+           : raw ? NativeMmqRawActivationStages * (tileRows * 128 + tileRows * 32) + 3 * NativeMmqColumns * (64 + 16) + (type == DataType.Q5_K ? 2 * NativeMmqColumns * 32 : 0)
+                   + 2 * NativeMmqColumns * 4 * 8
+           : 2 * NativeMmqStageBytes(tileRows) + (type == ShaderTypes.Q8_0R ? 2 * NativeMmqColumns * 8 : 0);
 
     /// <summary>Activation stages of the raw ring (<c>MQN_RXN</c>: 2, or 3 by <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RXN=3</c> for A/B runs).</summary>
     private static int NativeMmqRawActivationStages
         => DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RXN", out var rxn) && rxn == "3" ? 3 : 2;
 
     /// <summary>
-    /// True when Q4_K / Q5_K launches take the raw ring (<c>MQN_RAW</c>, benchmarks §189 / §191: 11-18 % fewer cycles than the staged
-    /// form on the RTX 4090, bit-identical output): when its 128-token tiles fit the shared memory;
+    /// True when Q4_K / Q5_K / Q6_K launches take the raw ring (<c>MQN_RAW</c>, benchmarks §189 / §191 / §196: 10-18 % fewer cycles than
+    /// the staged form on the RTX 4090, bit-identical output): when its 128-token tiles fit the shared memory;
     /// <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0</c> keeps the staged form.
     /// </summary>
     private bool NativeMmqRaw(DataType type)
-        => (type == DataType.Q4_K || type == DataType.Q5_K) && NativeMmqSharedBytes(128, raw: true, type) <= _opt.MaxSharedMemory
+        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K) && NativeMmqSharedBytes(128, raw: true, type) <= _opt.MaxSharedMemory
            && (!DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RAW", out var raw) || raw != "0");
 
     /// <summary>

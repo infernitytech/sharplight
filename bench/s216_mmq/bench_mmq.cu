@@ -1,4 +1,4 @@
-// Harness of gemm_mmq_native.cu (#216): random Q4_K / Q5_K / Q6_K weights and q8_1 activations, checked against a naive double-precision
+// Harness of gemm_mmq_native.cu (#216): random Q4_K / Q5_K / Q6_K / Q8_0R (MQN_FMT 8) weights and q8_1 activations, checked against a naive double-precision
 // reference kernel (NOREF=1: timing only), timed as the minimum of REPS launches with L2 flushed before each.
 // nvcc -O3 -gencode arch=compute_89,code=sm_89 -std=c++17 -DMQN_FMT=4 -DK=12288 -DN=4096 -DTT=2048 \
 //   -DKFILE='"../../src/Sharplight.Shaders/Kernels/gemm_mmq_native.cu"' bench_mmq.cu -o b && ./b
@@ -40,7 +40,12 @@
 #elif MQN_FMT == 6
 #define BLOCK_BYTES 210
 #endif
+#if MQN_FMT == 8
+// Q8_0R: [K/32 f16 scales][K int8 codes] per row.
+#define ROW_BYTES ((unsigned long long)K / 16 + K)
+#else
 #define ROW_BYTES ((unsigned long long)(K / 256) * BLOCK_BYTES)
+#endif
 #define MQN_EPI2(a, b) ((a) / (1.0f + expf(-(a))) * (b))
 // SM cycles of every block (thread 0, clock64), summed: a time measure independent of the clock the GPU runs at.
 __device__ unsigned long long mqCycles;
@@ -78,6 +83,8 @@ __device__ double wval(const unsigned char* row, int k)
     const int v = ((j & 1) ? (c >> 4) : (c & 0xF)) | (((b[16 + l] >> j) & 1) << 4);
 #endif
     return d * sc * v - dmin * m;
+#elif MQN_FMT == 8
+    return (double)__half2float(*(const __half*)(row + (k / 32) * 2)) * (signed char)row[K / 16 + k];
 #else
     const unsigned char* b = row + (k / 256) * 210;
     const int i = k % 256, h = i / 128, r = i % 128, quarter = r / 32, l = r % 32;
@@ -132,6 +139,13 @@ static void make_weights(std::vector<unsigned char>& w)
     }
     for (size_t r = 0; r < (size_t)WROWS; r++)
     {
+#if MQN_FMT == 8
+        for (int b = 0; b < K / 32; b++)
+        {
+            __half d = __float2half(0.0005f + (rnd() % 1000) * 1e-6f);
+            memcpy(w.data() + r * ROW_BYTES + b * 2, &d, 2);
+        }
+#else
         for (int sb = 0; sb < K / 256; sb++)
         {
             unsigned char* b = w.data() + r * ROW_BYTES + sb * BLOCK_BYTES;
@@ -144,6 +158,7 @@ static void make_weights(std::vector<unsigned char>& w)
             memcpy(b + 208, &d, 2);
 #endif
         }
+#endif
     }
 }
 

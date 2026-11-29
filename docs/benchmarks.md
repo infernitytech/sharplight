@@ -24372,3 +24372,71 @@ to generate) / 16) + 1, a slot's share), under either `KvAdmission` policy (the 
 (`SHARPLIGHT_TEST_PROVIDER=cuda`): 21 / 21 each, none skipped. `tiny-random-gemma4-moe` was made for this with
 `tests/Sharplight.Families.Tests/tools/mk_tiny_gemma4_moe.py ~/models/hf/tiny-random-gemma4-vl ~/models/hf/tiny-random-gemma4-moe`
 (transformers 5.24) and llama.cpp HEAD's `convert_hf_to_gguf.py --outtype f32`.
+
+## 196. CUDA int8 MMA GEMM: Q6_K on the raw cp.async ring (10-15 % fewer cycles, MatMulPrefill 0.85-0.89x, Qwen3-8B Q4_K_M prefill +2-3 % at 2048 / 8192), Q8_0R block scales by cp.async (±1-2 %) (RTX 4090) (2026-11-29)
+
+Follow-up of §191 (#378). RTX 4090 (driver 610.57), NVRTC lowering / nvcc 13.3 harness (`-ccbin g++-15`). Raw data
+`bench/results/s378` (README there).
+
+### 196.1 What changed
+
+* `gemm_mmq_native.cu` `MQN_RAW` now covers Q6_K (default for `MQN_FMT` 4, 5 and 6). Q6_K blocks (210 bytes: ql[128], qh[64],
+  scales[16], d) are only 2-byte aligned, so the ring copies the 16-byte chunks *around* what a step needs and readers add the block's
+  offset m in its first chunk (even, 0..14; the low 4 address bits of a row plus 2 sb, as 210 ≡ 2 mod 16). The weight format is
+  unchanged (no repack).
+* Shared memory (99 KiB): three weight stages as for Q4_K / Q5_K do not fit next to the activations, a (d_lo, d_hi) table and the
+  misalignment slack. Layout at 128 tokens, 98304 B (the staged form's size): two stages of [activation rows | their block scales |
+  per weight row the 5 chunks around the step's 64 ql bytes (80-byte stride)], both issued one step ahead; two superblock slots
+  (`sb & 1`) of the 6 chunks around qh, scales and d per row (112-byte stride), issued two steps ahead with a superblock's first step
+  (or a K split's), so step i + 1's (d_lo, d_hi) table is decoded from them during step i, as Q4_K's scales are. The 80 / 112-byte
+  strides put the B words of rows g, word t4 on 32 different banks without a swizzle. The copies may read up to 14 bytes past a row's
+  last block, inside the 16-byte chunk holding its last byte.
+* B fragments: the step's B words are read once at its top (6 words per B row: ql of both parities and halves, qh of both halves;
+  each 4-byte word at an even offset is two aligned loads and a funnel shift by 0 or 16), then per 32-value block `(ql >> 4 nib) &
+  0x0F0F0F0F | ((qh >> 2 kb) & 0x03030303) << 4`, minus 32 per byte, and two m16n8k16 MMAs with the staged form's scale arithmetic.
+  K32 loop unrolled 4 (`MQN_R6KB_UNROLL`: 2 / 1 run 6-8 / 15-18 % more cycles); 254 registers, no spill (the staged form sat at 255
+  with an 8-byte spill). A `| 0x80 - 0x20 ^ 0x80` byte subtraction instead of `__vsub4` changed nothing.
+* Q8_0R (staged form): its f16 block scales (8 bytes per row and step) now arrive by 8-byte cp.async into two slots two steps ahead
+  and are decoded into the stage's scale words during the previous step, so no WRegs remain. The decode sits after the MMAs: at the
+  top of the step the dual form ran 5-6 % more cycles. Shared memory 98304 → 100352 B (`UseNativeMmq` checks it).
+* Bit-identical: harness hashes equal main's / `MQN_RAW=0`'s for Q6_K and Q8_0R on plain, odd-K/256 rows (K 1280: rows misaligned by
+  2 mod 4), split-K 3 with odd first steps, 64-token tiles on rows offset by 3 (`WROW0=3`), dual + `MQN_Y8` (y8 0 mismatches) and the
+  q / k / v multi form; MmqTests / DualGemmTests on CUDA 113/113 (`MQN_DEBUG_NOX=1` fails q6_k's SplitK, so the ring is what runs).
+  `bench_mmq.cu` writes Q8_0R weights with `-DMQN_FMT=8`.
+* Not done: the lagged epilogue (issue item 3, §189: ±0 / +4 % on Q4_K).
+
+### 196.2 Results
+
+Harness (`bench/results/s378/harness.sh`, SM cycles per block, minimum of 3 interleaved runs):
+
+| shape | Q6_K staged | Q6_K raw | | Q8_0R main | Q8_0R scale ring | |
+|---|---|---|---|---|---|---|
+| [12288 → 4096] T 2048 | 685014 | 614516 | −10.3 % | 491941 | 486287 | −1.1 % |
+| [12288 → 4096] T 512 | 722327 | 621105 | −14.0 % | 503616 | 497247 | −1.3 % |
+| [4096 → 12288] T 2048 | 238178 | 209611 | −12.0 % | 169683 | 167395 | −1.3 % |
+| [4096 → 4096] T 512 | 257143 | 218902 | −14.9 % | 181778 | 177866 | −2.2 % |
+| dual + y8 [4096 → 2 × 12288] T 2048 | 260144 | 223654 | −14.0 % | 172730 | 174362 | +0.9 % |
+
+`BenchTests.MatMulPrefill` Q6_K (CUDA, 4 weight copies, best of 2 runs, ms; `mb.sh`):
+
+| shape | staged 512 | raw 512 | | staged 2048 | raw 2048 | |
+|---|---|---|---|---|---|---|
+| 5120 → 17408 | 0.554 | 0.476 | −14.1 % | 2.080 | 1.764 | −15.2 % |
+| 17408 → 5120 | 0.600 | 0.522 | −13.0 % | 2.160 | 1.918 | −11.2 % |
+| 5120 → 6144 | 0.212 | 0.184 | −13.2 % | 0.728 | 0.634 | −12.9 % |
+| 4096 → 14336 | 0.366 | 0.315 | −13.9 % | 1.352 | 1.167 | −13.7 % |
+| 14336 → 4096 | 0.349 | 0.296 | −15.2 % | 1.479 | 1.301 | −12.0 % |
+| 4096 → 4096 | 0.102 | 0.089 | −12.7 % | 0.395 | 0.342 | −13.4 % |
+
+End to end (`sharplight --bench N`, main's build vs this branch, two interleaved rounds; Q6_K holds attn_v and half of ffn_down in
+Qwen3-8B Q4_K_M):
+
+| model | N | main | branch | |
+|---|---|---|---|---|
+| Qwen3-8B Q4_K_M, median of 5 tok/s | 512 | 13989 / 13812 | 14339 / 14030 | +2.5 / +1.6 % (best 36 ms either way) |
+| | 2048 | 14031 / 14108 | 14408 / 14387 | +2.7 / +2.0 % |
+| | 8192 | 11207 / 11744 | 11931 / 11990 | +6.5 (main's run noisy) / +2.1 % |
+| Qwen3-14B Q8_0, best tok/s | 2048 | 7890 / 7890 | 7813 / 7822 | −1.0 / −0.9 % (run means 7648 / 7703 vs 7659 / 7657) |
+
+Decode is unchanged (it does not run this kernel). The Q8_0R change is a wash (no register staging left, ±1-2 % in the harness,
+within noise end to end).

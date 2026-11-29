@@ -1,0 +1,4 @@
+r1 N=2048 branch | prefill 2048 tok: best 262 ms = 7813.0 tok/s | per run: prefill 7659.0 ± 103.1 tok/s of 5, decode 58.67 ± 0.00 tok/s of 1 (58.67)
+r1 N=2048 main | prefill 2048 tok: best 260 ms = 7890.5 tok/s | per run: prefill 7648.1 ± 156.8 tok/s of 5, decode 56.07 ± 0.00 tok/s of 1 (56.07)
+r2 N=2048 branch | prefill 2048 tok: best 262 ms = 7821.9 tok/s | per run: prefill 7657.0 ± 120.3 tok/s of 5, decode 56.99 ± 0.00 tok/s of 1 (56.99)
+r2 N=2048 main | prefill 2048 tok: best 260 ms = 7890.4 tok/s | per run: prefill 7702.5 ± 106.3 tok/s of 5, decode 58.57 ± 0.00 tok/s of 1 (58.57)
