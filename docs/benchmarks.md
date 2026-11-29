@@ -22446,8 +22446,8 @@ the fused kernel; the `neon` tier is `IntDotSdotWidenNeon`, `smull` / `saddlp` i
 
 `neondot` Q8_0 was lost: xunit's last output line ends without a newline, so the first `::notice` after it started mid-line and
 GitHub ignored it (found in #315, which lost all `attention` notices the same way). Since #311 the step prints a newline first and
-writes one notice per tier (int-tile too). The M1 has no row yet: the `macos` job (Cpu + Vulkan) of this run, which runs the same step, had not finished
-when this was written. Q5_0 gains least (1.13-1.25x; the fifth bit's spread is the costly part of its decode) and is the slowest
+writes one notice per tier (int-tile too). The M1 had no row yet: the `macos` job (Cpu + Vulkan) of this run, which runs the same step, had not finished
+when this was written (both hosts' complete rows of the next run are in §170.2). Q5_0 gains least (1.13-1.25x; the fifth bit's spread is the costly part of its decode) and is the slowest
 fused form on both tiers, which matters because it is most of Qwen2.5-0.5B's decode (below).
 
 Decode against llama.cpp b11177 CPU (tok/s; Sharplight: one run of 64 steps after the 128-token prompt, llama.cpp tg128; ratio in
@@ -22492,6 +22492,74 @@ to each other and to the decoded scalar dot) and the rest of Sharplight.Cpu.Test
 int-dot / quant / matmul classes passed. No NEON-only
 int-dot failure to fix. The job had no xunit annotation step, so this was read from the job log (#325), not from annotations: #311
 adds a `Failed tests` step to the job and `IntDotSdotTests` to its `neon`-tier run.
+
+### 170.2 The first run with #311's reporting (#329)
+
+`macos.yml` run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362) on main, commit 8ac1e3aa (#311,
+#326's Q5_0 offset table and #294's SiLU tail fix included; #327's row pairs not yet), jobs `linux-arm64` (Neoverse N2, 4 vCPU),
+`macos-bench` and `macos` (Apple M1 VM, 3 vCPU); raw annotations in [`bench/results/arm64-329/`](../bench/results/arm64-329)
+(`python3 bench/arm64/read_ci_results.py --run 46233111362 [--tests]`).
+
+Tests. `linux-arm64` now has its `Failed tests` step: Sharplight.Cpu.Tests 2414 total, 2326 passed, **0 failed**, 88 skipped; the
+`neon`-tier run (int-dot / quant / matmul classes, now with `IntDotSdotTests`) 303 total, 302 passed, 0 failed, 1 skipped. So no
+NEON-only int-dot failure on either tier (the suspected JIT lowerings of `MultiplyWideningUpper` / `AddPairwiseWidening` and the
+`Vector128.Shuffle` forms are fine on the N2), and the two `CpuWeightPrefetchTests` of §170.1 are gone with #317.
+The M1 (`macos` job, Cpu + Vulkan via MoltenVK) is green too: Sharplight.Cpu.Tests 2414 / 2326 passed / **0 failed** / 88 skipped
+(run 46226283204 had 4 failures: the two `CpuWeightPrefetchTests` and `MoeTests.GatedPairMatchesSeparateActivation(t: 1, intDot:
+True)` twice, 1 ULP on a SiLU of a large negative gate; that run predates #294's fix, SiLU's vector tail on a padded copy, and the
+test passes now); MoltenVK core 813 / 814, mmq 93 / 93, quant 524 / 525, other 624 / 664 with 0 failed and 40 skipped (25 failures
+before: `ConvMatrixTests` / `ConvChannelsLastTests` / `MemoryLimitsTests`, #323).
+
+Per-step cost outside the ops (#302 item 3). The profiled `--bench 512` run (Qwen2.5-0.5B-Instruct Q4_K_M) now reports its own wall
+time per decode step against its ops' time per step:
+
+| Host | wall mean | wall median | ops per step | wall − ops |
+| --- | --- | --- | --- | --- |
+| N2, 4 vCPU | 21.2 ms | 20.4 ms | 21.8 ms | −0.6 ms |
+| M1 VM, 3 vCPU | 21.0 ms | 18.9 ms | 21.2 ms | −0.2 ms |
+
+(Ops per step = the T=1 profile total over 65 steps, warm-up included, so it slightly overstates the steady step; hence the small
+negative difference.) Measured in one run, there is no per-step cost outside the ops on either host: thread-pool wake-ups
+(`CpuThreadPool`) and the step's host work are within the noise. The 106 ms wall vs 72.7 ms ops of §166 was a property of that
+run (the VM before #302, with 3-4x slower Q5_0 matvecs), not a fixed overhead, so no issue is filed for it. The M1's median is
+2 ms below its mean: single slow steps (VM preemption) pull the mean up.
+
+Decode noise, now the mean ± sd of 3 runs of 64 steps after the 128-token prompt (tok/s; llama.cpp tg128, 3 repetitions):
+
+| Host | Model | llama.cpp | Sharplight | ratio | sd / mean (llama.cpp / Sharplight) |
+| --- | --- | --- | --- | --- | --- |
+| N2, 4 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 75.7 ± 0.6 | 49.5 ± 2.6 | 0.65x | 0.8 / 5.3 % |
+| N2, 4 vCPU | Qwen3-0.6B Q8_0 | 83.0 ± 1.4 | 50.0 ± 0.4 | 0.60x | 1.7 / 0.8 % |
+| M1 VM, 3 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 96.5 ± 7.5 | 53.5 ± 4.6 | 0.55x | 7.8 / 8.6 % |
+| M1 VM, 3 vCPU | Qwen3-0.6B Q8_0 | 67.7 ± 17.5 | 62.2 ± 4.8 | 0.92x | 26 / 7.7 % |
+
+The M1 VM is noisy: Sharplight's decode sd is 8-9 % of the mean there against 1-5 % on the N2, llama.cpp's up to 26 %, and between
+runs the same build moves by more than that (Qwen2.5 on the M1: 67.7 tok/s in §170.1, 53.5 here, while the profiled run's ops per
+step are equal, 21.1 vs 21.2 ms; Qwen3: 43.4 → 62.2 tok/s with llama.cpp 54.9 → 67.7). Compare M1 decode only within one run, and
+ratios rather than tok/s; the N2 is the host for decode A/Bs. On the N2, decode is where §170.1 left it (51.7 / 51.6 → 49.5 / 50.0
+tok/s, within the sd): #326's offset table is the default and its `neondot` Q5_0 fused rate stays at 3.9 GB/s (4.3 in §170.1;
+the table vs `cmtst` spread comparison of this run is #342's, §181).
+
+Prefill (5 prefills per run, tok/s): N2 Qwen2.5 pp128 397.8 ± 7.9 (2.75x llama.cpp), pp512 431.4 ± 1.2 (3.29x); Qwen3 379.0 ± 17.8
+(1.26x), 353.6 ± 6.7 (2.13x). M1 VM Qwen2.5 528.9 ± 33.3 (2.69x), 531.4 ± 34.9 (2.71x); Qwen3 396.7 ± 89.6 (0.67x), 458.1 ± 46.0
+(0.95x): the M1's Q8_0 prefill stays behind llama.cpp (595 / 482 tok/s), as in §170.1 / §182.
+
+`IntDotSdotTests.MatvecMicroBench` (one thread, 16 MiB of K = 1024 rows, weight GB/s, decode into scratch + dot → fused), now
+complete per tier. N2 from this run; M1 from the `macos` job (job 141254858002):
+
+| format | N2 `neondot` | N2 `neon` | M1 `neondot` | M1 `neon` |
+| --- | --- | --- | --- | --- |
+| Q8_0 | 6.8 → 12.8 (1.88x) | 3.3 → 9.1 (2.79x) | 8.4 → 13.9 (1.66x) | 6.4 → 14.3 (2.25x) |
+| Q4_0 | 3.6 → 6.0 (1.68x) | 1.7 → 3.9 (2.27x) | 4.6 → 10.2 (2.22x) | 3.2 → 7.0 (2.16x) |
+| Q5_0 (offset table) | 3.4 → 3.9 (1.14x) | 1.9 → 2.6 (1.38x) | 5.2 → 5.2 (1.01x) | 3.6 → 3.0 (0.84x) |
+| Q4_K | 3.4 → 4.8 (1.41x) | 1.7 → 4.2 (2.50x) | 4.5 → 12.4 (2.76x) | 3.1 → 6.5 (2.07x) |
+| Q6_K | 4.2 → 6.3 (1.52x) | 2.2 → 4.7 (2.11x) | 6.3 → 13.1 (2.09x) | 4.4 → 10.0 (2.27x) |
+
+The `neondot` Q8_0 row lost in §170.1: 6.8 → 12.8 GB/s (1.88x) on the N2. On the M1 it is 13.9 GB/s, as fast as `neon`'s
+`smull` form (14.3): on the M1's cores Q8_0 is bound by the loads, not the multiplies. The M1 runs every fused form but Q5_0 at
+10-14 GB/s per core, 1.5-2.6x the N2. Q5_0 with #326's offset table is the outlier on both hosts and slower than in run 46226283204 (M1
+`neondot` 7.3 → 5.2 GB/s, N2 4.3 → 3.9): the spread lines of the same step give table 4.7 vs `cmtst` 10.2 GB/s on the M1, 4.4 vs
+5.7 on the N2, so the register form wins on both; flipping the default is #342's (§181).
 
 ## 171. CPU tiled attention: f16 K / V converted once per prompt pass, by-lane `fmla` score / PV kernels on NEON (Qwen2.5-0.5B prefill 512: CachedAttention.tiled 1503 → 643 ms at `v128`, 429 → 339 ms at avx512 on x86; Arm64 numbers from the next macos.yml run) (Ryzen 9 7950X, 4 threads) (2026-11-29)
 

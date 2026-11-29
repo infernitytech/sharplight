@@ -1,0 +1,30 @@
+run 46233111362 (8ac1e3aa), job 'macOS arm64 (Cpu + Vulkan via MoltenVK)' (141254858002), completed 2026-11-29T08:57:53Z
+
+## xunit-counts 
+cpu-tests: total 2414, passed 2326, failed 0, skipped 88
+vulkan-core-tests: total 814, passed 813, failed 0, skipped 1
+vulkan-mmq-tests: total 93, passed 93, failed 0, skipped 0
+vulkan-quant-tests: total 525, passed 524, failed 0, skipped 1
+vulkan-other-tests: total 664, passed 624, failed 0, skipped 40 
+
+## int-dot neon macOS ARM64 
+int dot q8_0 neon k=1024 16384 KiB: decode+dot 6.4 GB/s, fused 14.3 GB/s (2.25x) single thread | int dot q4_0 neon k=1024 16384 KiB: decode+dot 3.2 GB/s, fused 7.0 GB/s (2.16x) single thread | int dot q5_0 neon spread (neon) k=1024: table 3.0 GB/s, cmtst 2.7 GB/s (1.10x) single thread | int dot q5_0 neon k=1024 16384 KiB: decode+dot 3.6 GB/s, fused 3.0 GB/s (0.84x) single thread | int dot q4_k neon k=1024 16384 KiB: decode+dot 3.1 GB/s, fused 6.5 GB/s (2.07x) single thread | int dot q6_k neon k=1024 16384 KiB: decode+dot 4.4 GB/s, fused 10.0 GB/s (2.27x) single thread 
+
+## int-dot neondot macOS ARM64 
+int dot q8_0 neondot k=1024 16384 KiB: decode+dot 8.4 GB/s, fused 13.9 GB/s (1.66x) single thread | int dot q4_0 neondot k=1024 16384 KiB: decode+dot 4.6 GB/s, fused 10.2 GB/s (2.22x) single thread | int dot q5_0 neondot spread (neondot) k=1024: table 4.7 GB/s, cmtst 10.2 GB/s (0.45x) single thread | int dot q5_0 neondot k=1024 16384 KiB: decode+dot 5.2 GB/s, fused 5.2 GB/s (1.01x) single thread | int dot q4_k neondot k=1024 16384 KiB: decode+dot 4.5 GB/s, fused 12.4 GB/s (2.76x) single thread | int dot q6_k neondot k=1024 16384 KiB: decode+dot 6.3 GB/s, fused 13.1 GB/s (2.09x) single thread 
+
+## int-pack direct=0 macOS ARM64 
+Q4_K panel 8 x 1536, 12 tiles, signs=False: PackB 1.49 us (decode alone 0.79 us), tiles 6.12 us per panel 
+
+## int-pack direct=1 macOS ARM64 
+Q4_K panel 8 x 1536, 12 tiles, signs=False: PackB 0.98 us (decode alone 0.79 us), tiles 7.13 us per panel 
+
+## int-tile macOS ARM64 
+int tile 4x8 kc=512 group=16 signs=False: 150.4 GOP/s single thread 
+
+## int-tile macOS ARM64 
+int tile 4x8 kc=512 group=32 signs=True: 212.3 GOP/s single thread 
+
+## int-tile macOS ARM64 
+int tile 4x8 kc=512 group=32 signs=False: 211.6 GOP/s single thread 
+

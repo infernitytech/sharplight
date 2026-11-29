@@ -304,6 +304,18 @@ decode op time at 13-17 GB/s, the slowest fused form: 4.3 GB/s single-thread on 
 tier; for Q5_0 also its two fifth-bit spreads, table and `cmtst`, #326 / benchmarks.md §181). Prefill against llama.cpp with the `sdot` GEMM tile is analysed in #307. The M1 VM is noisy (llama.cpp's sd up to 22 % of the
 mean in this run, 27 % in the one before).
 
+The next run on main (46233111362, commit 8ac1e3aa, the first with #311's reporting; benchmarks.md §170.2) had decode at 3 runs per
+bench: N2 Qwen2.5 75.7 → 49.5 ± 2.6 (0.65x), Qwen3 83.0 → 50.0 ± 0.4 (0.60x); M1 VM Qwen2.5 96.5 → 53.5 ± 4.6 (0.55x), Qwen3
+67.7 → 62.2 ± 4.8 (0.92x); prefill N2 2.75x / 3.29x (Qwen2.5 pp128 / pp512) and 1.26x / 2.13x (Qwen3), M1 2.69x / 2.71x and 0.67x / 0.95x.
+Sharplight's decode sd is 8-9 % of the mean on the M1 VM (1-5 % on the N2), and the same build's M1 decode moves by 20-40 % between
+runs: compare M1 numbers only within a run; decode A/Bs belong on the N2. The profiled run's wall time per decode step equals its
+ops' time on both hosts (N2 21.2 ms wall mean vs 21.8 ms ops, M1 21.0 vs 21.2): there is no per-step overhead outside the ops (thread
+pool wake-ups), so §166's 106 ms wall vs 72.7 ms ops on the M1 did not repeat. The `linux-arm64` job's `Failed tests` step shows
+Sharplight.Cpu.Tests and its `neon`-tier run (with `IntDotSdotTests`) without failures. The M1 `macos` job
+is green as well (Sharplight.Cpu.Tests 0 failed; MoltenVK 0 failed in all four groups). Single-thread fused int-dot rates on
+`neondot`: N2 Q8_0 12.8, Q4_0 6.0, Q5_0 3.9, Q4_K 4.8, Q6_K 6.3 GB/s; M1 13.9, 10.2, 5.2, 12.4, 13.1 GB/s (Q5_0's `cmtst` spread is
+faster than the default offset table on both, #342).
+
 ## Sharplight Studio.app
 
 `packaging/macos/build-app.sh <version> [output directory]` (run on macOS) builds `Sharplight Studio.app`:
