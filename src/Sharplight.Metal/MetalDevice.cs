@@ -62,7 +62,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             throw new InvalidOperationException($"Metal device {info.Name}: no command queue.");
         }
 
-        Residency = MetalResidencySet.TryCreate(properties.Handle, Queue);
+        Residency = MetalResidencySet.TryCreate(properties.Handle, Queue, out string? noResidencySet);
+        NoResidencySetReason = noResidencySet;
     }
 
     internal MetalDeviceProperties Properties { get; }
@@ -75,6 +76,9 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// residency sets are unavailable or off, and the segments then make their buffers resident with <c>useResources</c>.
     /// </summary>
     internal MetalResidencySet? Residency { get; }
+
+    /// <summary>Why <see cref="Residency"/> is null (null when the device has a residency set).</summary>
+    internal string? NoResidencySetReason { get; }
 
     /// <summary>Lowering and MSL generation for this device.</summary>
     internal MetalCodeGenerator Code { get; }

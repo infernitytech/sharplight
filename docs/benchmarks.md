@@ -21867,3 +21867,65 @@ What is left of the 21 concats is the channel concats of the C2f / SPPF / PSA bl
 190-217 µs). Only writing the producers (convs, the shortcut Adds, Resize) straight into the concat slices removes them. That needs an output
 pixel stride in `ChannelsLastConvOp`, `WinogradConvOp`, `ChannelsLastDepthwiseOp`, the epilogue's residual and the channels-last elementwise
 ops (#291). The DFL `Row.Softmax` over rows of 16 (173 µs) is next after that.
+
+## 162. CPU integer GEMM for MoE expert matmuls: experts with ≥ 16 items on the int8 tiles (granite-4.0-h-tiny Q8_0 prefill 512, MatMulId op time 9.3 → 3.3 s / 5.6 → 2.1 s; prefill best 185 → 436 tok/s in the profiled run, 1.1-1.7x across tiers on a loaded host; GigaChat4 cut Q4_K_M 1.08-1.37x) (Ryzen 9 7950X) (2026-11-29)
+
+Follow-up of §150 (issue #224). `MatMulIdOp` used to compute every (weight row, item) product of an expert as its own integer dot (`IntDotRows`).
+For the grid formats with fused dots, experts with more than 4 items went to the f32 path instead. A prefill pass gives an expert tens to
+hundreds of items, so the expert matmuls never reached the integer GEMM that §150 added for dense matmuls.
+
+### 162.1 The change (`src/Sharplight.Cpu/MatMulIdOp.cs`)
+
+- **Paths**: `PathOf(count)` sorts the active experts into three groups, each kept in expert order:
+  - integer dots: up to 15 items, or up to 4 for the fused-dot formats;
+  - **integer GEMM**: from `IntGemmMinItems` items (16, which is `MatMulOp.IntGemmMinRows`; override `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS`) on tiers with an `IntGemm` tile;
+  - f32 path: fused-dot formats with 5-15 items, and tiers without a tile.
+- **A**: each GEMM expert's sorted items (`_xrows`) are packed as tiles of 4 items. `IntGemm.PackA` quantizes each item.
+- **Units**: one unit is (expert, weight panel of NR rows, block of the expert's tiles). Tiles are split into blocks only when the units
+  would not keep every thread busy, as in `MatMulOp`. Per 512-value chunk the unit decodes the panel once (`PackB`) and runs it over its tiles.
+- **Output**: the item rows are scattered (`_yrows`), so tiles are computed into a staging buffer at `ldc = NR` and copied to the item rows at the end.
+  Edge tiles need no special case: PackA zeroes the missing rows and PackB the missing columns.
+- **Epilogues**: a gate / up pair's units compute both products of their panel, then `SiLU(gate) * up` for their items.
+  The slot sum runs after the products, unchanged.
+
+**Results equal a plain matmul.** Every output element is computed exactly as `MatMulOp`'s integer GEMM computes it, whatever M is.
+`MoeIntGemmTests.ExpertsWithManyItemsMatchPlainMatMul` checks every decoder format bit for bit: each GEMM expert's items against a plain
+`MatMul` of the same rows on that expert's weight. The gated pair and the slot sum are checked against the separate nodes. The suite
+passes at avx512vnni / avx512 / avxvnni / avx2 / v128.
+
+**Invariance.** A row's result now depends on its expert's item count (below or above 16). This is the same kind of dependence `MatMulOp`
+already has on the rows of a pass. Nothing on the CPU relies on invariance above 4 rows:
+- A speculative verification step has at most 4 rows, so an expert gets at most 4 items and stays on the integer dots.
+- The CPU has no row-invariant compile mode.
+- Disk-backed chunked passes run each expert's items together. `_passIntDotExperts` counts only integer-dot experts, so unit layouts
+  match the pass without chunks.
+- Prefix-cache snapshots and batch composition already move results through `MatMulOp`'s threshold.
+
+### 162.2 Prefill 512
+
+16 threads on cores 0-15, `--cpu --batch 512 --bench 512`, best prefill tok/s of two interleaved rounds. The host was shared, at load
+16-32 from other agents' jobs, so single numbers swing by up to 1.5x. Raw data: `bench/results/s162/pp512.txt` (`bench.sh`).
+Modes:
+- `moeoff`: `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS=1000000`, the expert matmuls on the old paths with the dense integer GEMM on.
+- `gemm0`: `SHARPLIGHT_CPU_INT_GEMM=0`, every integer GEMM off.
+
+| model | tier | gemm0 | moeoff | MoE integer GEMM | vs moeoff |
+|---|---|---|---|---|---|
+| granite-4.0-h-tiny Q8_0 (64 experts, top 6) | avx512vnni | 265 | 299 | 347 | 1.16x |
+| granite-4.0-h-tiny Q8_0 | avx2 | 188 | 195 | 340 | 1.74x |
+| granite-4.0-h-tiny Q8_0 | v128 | 115 | 110 | 178 | 1.62x |
+| GigaChat4-37B-A4B Q4_K_M cut (5 layers, 16 experts) | avx512vnni | 838 | 991 | 1358 | 1.37x |
+| GigaChat4 cut | avx2 | 756 | 815 | 884 | 1.08x |
+| GigaChat4 cut | v128 | 258 | 292 | 370 | 1.27x |
+
+The profiled runs (`SHARPLIGHT_CPU_PROFILE=1`, avx512vnni, `profile-granite-moe{16,off}.txt`) give the op times of the prefill passes
+directly. On granite, `MatMulId.Q8_0 x2` (gate / up) took 9297 → 3258 ms and `MatMulId.Q8_0` (down) 5625 → 2063 ms, both about 2.8x;
+that run's prefill went from 185 to 436 tok/s. Decode is unchanged: a decode step gives an expert at most one item. The sub-16-item counts
+of short prompts (`threshold.txt`, granite `--bench 64` / `128`) show 16 at least as good as 8, while 5 is slower than the integer dots.
+
+**Accuracy.** Last-token logits of a ~300-token prompt (`acc.sh`, `accuracy.txt`), compared with f32 activations: relative RMS 1.9-5.3 %
+with the expert GEMM, 2.0-5.6 % without it. The argmax is equal everywhere. This is the usual 8-bit activation noise of int-dot.
+
+**Absolute throughput is still low.** Granite's gate / up pair runs at about 0.8 TOP/s on 16 threads, against about 0.9 TOP/s for one
+thread's tile. With about 48 items per expert, each decoded weight panel feeds only 12 tiles, so `PackB` (decode plus a scalar interleave)
+probably dominates. Follow-up #290 covers cheaper panel packing and packing A tiles from the rows that were already quantized once per token.
