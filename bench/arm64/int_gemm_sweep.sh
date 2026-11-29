@@ -30,6 +30,9 @@ notes=
 run 128 "tile 4x8" SHARPLIGHT_CPU_INT_GEMM=1
 run 128 "tile 4x4" SHARPLIGHT_CPU_INT_GEMM_VECTORS=1
 run 128 "f32 GEMM" SHARPLIGHT_CPU_INT_GEMM=0
+# Again, alternating (#343: the M1 VM had 4x4 ahead, 440 vs 369, the N2 4x8, 427 vs 367): does the order hold on a noisy host?
+run 128 "tile 4x8 (2nd)" SHARPLIGHT_CPU_INT_GEMM=1
+run 128 "tile 4x4 (2nd)" SHARPLIGHT_CPU_INT_GEMM_VECTORS=1
 for rows in 32 16; do
   run $rows "tile 4x8" SHARPLIGHT_CPU_INT_GEMM=1
   run $rows "int-dot" SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS=33

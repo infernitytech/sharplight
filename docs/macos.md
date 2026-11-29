@@ -239,8 +239,10 @@ tile and the f32 GEMM at 128 rows and against the int-dot matvec at 8 / 16 / 32 
 
 Sweep and tuning (#343, run 46239182931 on main, commit 28f9b18c; [benchmarks.md section 186](benchmarks.md)). On the Neoverse N2,
 prefill tok/s of the smoke model: 4x8 426.8, 4x4 366.6 and f32 GEMM 210.4 at 128 rows; tile against int-dot rows 293.1 / 78.4 at
-32 rows, 232.9 / 74.7 at 16 and 152.9 / 72.4 at 8. The int-dot rows do not scale with the rows above 4. So `MatMulOp.IntGemmMinRows`
-is now 8 on the `sdot` tile and stays 16 on x86, and 4x8 stays the default. The sweep now also times 5 and 6 rows, in one
+32 rows, 232.9 / 74.7 at 16 and 152.9 / 72.4 at 8. On the M1 VM: 4x8 368.9 against 4x4 440.3 at 128 rows (one noisy median), and
+tile against int-dot 339.5 / 55.2 at 32 rows, 224.2 / 54.8 at 16 and 172.8 / 55.2 at 8. The int-dot rows do not scale with the rows
+above 4. So `MatMulOp.IntGemmMinRows` is now 8 on the `sdot` tile and stays 16 on x86. 4x8 stays the default; the next run repeats
+the 128-row pair and times both widths in the micro kernel. The sweep now also times 5 and 6 rows, in one
 multi-line notice. The M1 VM's Qwen3-0.6B Q8_0 prefill was at 0.93x / 1.04x of llama.cpp (pp128 / pp512) in this run, against
 0.56x / 0.80x in run 46226283204. Sharplight's numbers stayed within the VM's noise, while llama.cpp's fell from 597 to 305 tok/s
 at pp128. `cpu_vs_llama.py` now profiles every model, not only the first. Tile epilogue: `sdot` chunks of symmetric formats store
