@@ -22496,10 +22496,13 @@ first `int-dot` notice of that step, neondot Q8_0). #315 puts a bare `echo` befo
 process exits nonzero (the note then starts with `exit N:` and the first exception lines). The `new` / `lane0` / `before` table and
 the `AttentionOp.LaneFma` default decision (flip it where `lane0` wins) are #337, from the next run with that fix.
 
-Tests: the "Cpu suite" step failed on both runners in that run. On the N2 the cause was #306's `CpuWeightPrefetchTests` (`Sse.Prefetch1`
-on Arm64, #325; the code was removed by #317), not the attention kernels. The NEON-tier pass (`SHARPLIGHT_CPU_ISA=neon`, the kernel
-classes) passed, and the attention micro benchmark and the LLM benches ran the lane kernels without errors. The first run where the
-suite is green on both runners is part of #337.
+Tests: the "Cpu suite" step failed on both runners in that run, but not in the attention kernels. On the M1 (`xunit-counts`: 2222 tests,
+2139 passed, 4 failed, 79 skipped) the four failures are #306's two `CpuWeightPrefetchTests` (`Sse.Prefetch1` on Arm64, #325; the code
+was removed by #317) and `MoeTests.GatedPairMatchesSeparateActivation(t: 1, intDot: True)`, which is 1 ULP off at one element
+(-1.37593034E-10 vs -1.37593048E-10, the int-dot decode path, not attention). Every `StatefulOpTests.TiledAttention*` and attention
+case passed with the by-lane kernels on real NEON. The linux-arm64 job had no "Failed tests" step yet; there the same prefetch tests
+failed (#325), and the NEON-tier pass (`SHARPLIGHT_CPU_ISA=neon`, the kernel classes) passed. A run with the suite green on both runners is
+part of #337.
 
 Decode attention (T = 1, `RowTask`) at x86 `v128` is 17-19 % of a decode step for the same reason as item 1 (scalar f16 → f32 per
 key row); on Arm64 it is 4 % (§166), so it is left alone.
