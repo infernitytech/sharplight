@@ -39,10 +39,11 @@ internal static class PackedSequences
 
     /// <summary>
     /// Self-attention confined to each packed sequence (optionally causal within it), with an optional sliding window (keys less than
-    /// <paramref name="window"/> positions away; symmetric when not causal), ALiBi slopes and a learned relative position bias.
+    /// <paramref name="window"/> positions away; symmetric when not causal), ALiBi slopes, a learned relative position bias and DeBERTa's
+    /// disentangled bias (input [T, H, 2W] and column table, see <see cref="DisentangledAttention"/>).
     /// </summary>
     public static Value Attention(GraphBuilder b, Value q, Value k, Value v, Value rowSpans, float scale, bool causal, float softcap = 0, string? name = null,
-        float[]? alibiSlopes = null, int window = 0, RelativePositionBias? positionBias = null)
+        float[]? alibiSlopes = null, int window = 0, RelativePositionBias? positionBias = null, (Value Bias, long[] Columns)? disentangled = null)
     {
         var attrs = new List<(string, object)> { ("scale", scale), ("causal", causal) };
         if (window > 0)
@@ -63,6 +64,12 @@ internal static class PackedSequences
         if (positionBias is not null)
         {
             attrs.AddRange(positionBias.Attributes);
+        }
+
+        if (disentangled is { } d)
+        {
+            attrs.Add((DisentangledAttention.IndexAttribute, d.Columns));
+            return b.Emit1("Attention", [q, k, v, rowSpans, d.Bias], Attributes.From([.. attrs]), name);
         }
 
         return b.Emit1("Attention", [q, k, v, rowSpans], Attributes.From([.. attrs]), name);

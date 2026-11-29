@@ -3858,7 +3858,7 @@ Check of the tool path: stabilityai/sd-turbo (`StableDiffusionPipeline`) and Wan
 | 4 | nvidia/Nemotron-3.5-Rerank-1B-BF16 | 2026-11-13 | 894 / 2 | `mistral3` sequence classifier (`is_causal: false`, mean pooling, `score` head, sentence-transformers prompt template, remote code), NVIDIA license | rejected (`language_model.score.weight` unmapped). Needs the bidirectional Ministral 3 path plus the score head of 23.8 on a decoder, and the prompt template; about 1 day |
 | 5 | tencent/OmniEVIE-4B | 2026-11-24 | 399 / 20 | `qwen3_5` with custom projection heads | rejected (`custom_text_proj`, `mlp_w1`, ... unmapped) |
 | 6 | Linkup-Platform/linkup-sparseup-embed-v2 | 2026-11-18 | 224 / 15 | ModernBERT SPLADE (`vocab_fold_index`) | rejected: SPLADE output exists since #26 (section 35) for BERT MLM heads; ModernBERT MLM heads and `vocab_fold_index` are not read yet |
-| 7 | perplexity-ai/pplx-embed-v2-context-0.6b, jinaai/jina-embeddings-v5-text-nano, knowledgator/EdgeCoder | 2026-10 / 01 / 10 | 2.2k, 84k, 3.3k | `pplx_contextual_qwen3_5`, `jina_embeddings_v5`, `deberta-v2` | rejected: model_type not supported |
+| 7 | perplexity-ai/pplx-embed-v2-context-0.6b, jinaai/jina-embeddings-v5-text-nano, knowledgator/EdgeCoder | 2026-10 / 01 / 10 | 2.2k, 84k, 3.3k | `pplx_contextual_qwen3_5`, `jina_embeddings_v5`, `deberta-v2` | rejected: model_type not supported (EdgeCoder: `deberta-v2` imports since #196, section 38) |
 | 8 | opensearch-project/opensearch-neural-embed-v1, microsoft/harrier-oss-v1-27b, facebook/meta-encoder-v1 | 2026-11 / 03 / 11 | 615, 7.7k, 936 | `qwen3`, `gemma3_text`, `muse_glimmer` | import; tokenizers identical. Not compared |
 | 9 | minishlab/blink-8M, -code-16M, -multilingual-64M | 2026-11 | 2.7k / 33 | model2vec static embeddings | not checked (no importer) |
 
@@ -4632,7 +4632,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |
 | 14 | hindsight-ai/hs-embed-1 | embeddings | 39k / 10 | ModernBERT (mmBERT-small) F32, mean pooling | **verified**, no code change: 8 texts tokenized identically, cosine to sentence-transformers above 0.9999995 on CPU and CUDA (`ReferenceTests.Embeddings`, new fixture); catalog entry `hs-embed-1` (companion of hs-rerank-1) |
-| 15 | knowledgator/EdgeCoder-Multilingual-61M, -31M | embeddings | 3.5k / 31 | `deberta-v2` | rejected. DeBERTa-v2/v3 HF import: #196 |
+| 15 | knowledgator/EdgeCoder-Multilingual-61M, -31M | embeddings | 3.5k / 31 | `deberta-v2` | **verified** (-31M, section 38, #196): last hidden states match transformers on CPU and Vulkan |
 | 16 | laion/clap2-large-audioxl-s1B, tencent/OmniEVIE-4B, Nemotron-3.5-Rerank-1B | embeddings | 3.7k, 861, 1.7k | `clap2`, `qwen3_5` + heads, `mistral3` | rejected (`clap2` model_type; the other two as in 23.7) |
 | 17 | apple/DepthPro2 (+ -H / -L / -B / -S), llamaindex/OCRia-nano-1, Remtir/AksonOCR-Lite | vision | 0–28k / 1.4k | no safetensors / GGUF in the repositories (Core ML, LiteRT or own formats) | not checked |
 | 18 | briaai/RMBG-3.0 | vision (matting) | 623 / 692 | gated | not checked (this token has no access; RMBG-2.0 is verified, section 14) |
@@ -4796,7 +4796,7 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   artifact `models/triposr-reference-issue-27.tar.gz` (`multiclaude artifact get … ~/models/3d/TripoSR -x`).
 - **Open**: Hunyuan3D 2.x (#228), VGGT (#229), the catalog entry (#230), a learned background remover in front of TripoSR (#231), texture baking.
 
-## 37. Kolibri 1.1 (2026-11-28, issue #192)
+## 37. Kolibri 1.1 (2026-11-28, issue #192; GPUs 2026-11-29, #259)
 
 Aleph-Alpha/Kolibri-1.1 (HF `kolibri1_1`, transformers main) and Aleph-Alpha/Kolibri-1.1-GGUF (`kolibri1`, llama.cpp PR 32891) load. Kolibri 1.1
 is Kolibri 1 with two dense leading layers, and with sparse attention in its NoPE global layers (every 5th):
@@ -4834,7 +4834,76 @@ Verification:
   - A 3442-token prompt (sparse selection) matches all 48 tokens.
   - A 19913-token prompt (pools of blocks) matches all 32 tokens; its smallest margin is 0.06. On the CPU, Sharplight takes 5 min and
     llama.cpp without flash attention 17 min.
-- **GPU**: the kernels compile to SPIR-V, CUDA C++, Metal and PTX (`IndexerKernelCodeTests`, `IndexerCodeTests`, `Nvfp4Tests`). The GPU runs
-  (oracle tests `SparseAttentionTests.IndexerTopKPoolAndForcedAcrossSteps`, `Nvfp4Tests.MatchesTheCpu`, the family cases on CUDA / Vulkan
-  and the real model on a GPU) are #259.
+- **GPU** (#259, RTX 4090, CUDA and Vulkan):
+  - The kernels compile to SPIR-V, CUDA C++, Metal and PTX (`IndexerKernelCodeTests`, `IndexerCodeTests`, `Nvfp4Tests`, `Nvfp4CodeTests`).
+  - The oracle tests pass on both providers: `Nvfp4Tests.MatchesTheCpu`, `SparseAttentionTests.IndexerTopKPoolAndForcedAcrossSteps` and the
+    older `IndexerTopKGroupsAcrossSteps` / `IndexerTopKAcrossSteps`.
+  - The four tiny family cases match transformers on CUDA and on Vulkan (`FamilyGenerationTests`).
+  - Batched decoding equals single-sequence decoding on Vulkan (`ExtendedFamilyServingTests`), with the f16 matrix units off for these two
+    models. The f16 GEMMs of prompt-sized passes move a few of the tiny model's values across an NVFP4 rounding step, and its indexer picks
+    then flip. A 37-row prompt pass is then 1.2 logits off token-by-token decoding, and 1e-3 off with f32 GEMMs. The two runs split the
+    prompts into different rows per pass, so only f32 GEMMs make the comparison a check of the multi-sequence and paged indexer kernels.
+  - The DeepSeek-V4 / V4.1, MiniMax-M3, GLM-5.3-Flash, DSA (DeepSeek-V3.2, GLM-MoE-DSA) and Hy-v4 cases present on fedora-ws still pass
+    on both providers. Their sparse-regime tiny models (`*-sparse`) and the Kimi K3 / K3.1 ones are on no machine of the swarm, so those
+    cases were skipped.
+- **Real model, GPU**: Kolibri-1.1-IQ2_XXS on one RTX 4090 (24 GB; 17.8 GiB weights and state at a 4K context, 18.1 GiB at 32K):
+  - Decoding runs at 152 tok/s on CUDA at a 73-token prompt, 116 tok/s at 3395 tokens and 105 tok/s at 23335 tokens.
+  - Vulkan decodes at 107 tok/s at 3395 tokens and 84 tok/s at 23335 tokens.
+  - A 23335-token prompt takes 7.6 s on CUDA and 11.6 s on Vulkan, and 535 s on the CPU (Ryzen 9 7950X, shared).
+  - The reference is the CPU trace, which matched llama.cpp PR 32891 above. Each GPU run is fed the CPU's 48 ids (`SHARPLIGHT_TRACE_IDS`) and
+    its top token compared with the CPU's at every step:
+
+    | Prompt | Regime | CUDA top = CPU | Vulkan top = CPU | Largest deficit of the CPU's token |
+    |---|---|---|---|---|
+    | 73 tokens | dense | 46 / 48 | 47 / 48 | 0.24 |
+    | 3395 tokens | sparse selection | 47 / 48 | 47 / 48 | 0.06 |
+    | 23335 tokens | pools of blocks | 47 / 48 | 45 / 48 | 0.24 |
+
+  - Free-running, CUDA and Vulkan give the same 31 tokens at 23335 tokens and leave the CPU together at a step where the CPU's own margin is
+    0.057. The other free-running divergences are at margins of 0.02 to 0.24 too. These are near ties of a 2-bit model: the CPU uses 8-bit
+    activations, the GPUs f16 GEMMs.
+  - The llama.cpp PR was not built on fedora-ws, so the GPU runs are compared with the CPU trace only. The traces are in the artifact
+    `reports/kolibri11-gpu-issue-259.tar.gz`.
 - **Assets**: the tiny assets are the artifact `models/tiny-kolibri11-issue-192.tar.gz` (extract into `~/models`).
+
+## 38. DeBERTa-v2 / v3 encoders (2026-11-29, issue #196)
+
+HF `deberta-v2` (DeBERTa-v2 / v3 and their fine-tunes) imports into the canonical `encoder` (`DebertaV2HfMapping`):
+
+- **Disentangled attention** (`DisentangledPositions`): the c2p / p2c terms use the shared `rel_embeddings` after their LayerNorm
+  (`norm_rel_ebd`), projected by the layer's key / query projection (`share_att_key`) or by `pos_key_proj` / `pos_query_proj`. They use
+  exact distances or log `position_buckets` (`make_log_bucket_position` in float32, checked for every distance up to ±1024), and the scale
+  1 / √(d · (1 + terms)). The projected tables do not depend on the tokens, so they are computed on the host once per load (derived f32
+  weights `layers.{i}.attention.relative_{keys,queries}`). Each pass multiplies its q / k rows with them (`MatMulId`, the head as the
+  expert) into a [T, H, 2 · 2 span] bias. The `Attention` op adds the bias by distance through the `disentangled_index` column table
+  (`DisentangledAttention`): the CPU AttentionOp (not the tiled path) and the GPUs' per-(head, query) kernel (`DIS_BIAS`) do this.
+  There is no flash-kernel path yet.
+- **Heads**: `…ForSequenceClassification` (ContextPooler with `pooler_hidden_act` → `classifier.pre` / `.out`, the `classify` graph, so
+  `TextRerankerClient` scores pairs) and `…ForTokenClassification` (`token_classifier`, the new `classify_tokens` graph, per-row
+  logits). `id2label` goes into `classifier.labels`. `embed_proj` (embedding_size below hidden_size, EdgeCoder) is the
+  `token_embedding_projection`.
+- **Tokenizer**: tokenizer.json Unigram with the `Strip` normalizer (`tokenizer.strip_whitespace`) and NFC (`tokenizer.unicode_normalization`).
+  Checkpoints with only `spm.model` (microsoft/deberta-v3-base, -xsmall) get the tokenizer.json that transformers 5's DebertaV2Tokenizer
+  builds (`HfTokenizerTranslator.DebertaSpm.cs`). `split_by_punct` is rejected.
+- **Not supported**: the convolution layer of DeBERTa-v2 xlarge / xxlarge (`conv_kernel_size`), attention_head_size ≠ hidden / heads.
+
+Verification (`DebertaTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_deberta_reference.py`, transformers 5.24.1;
+all sequences of a model packed into one pass). The GPU column runs on llvmpipe (#196), then on an RTX 4090 with NVIDIA Vulkan
+(`SHARPLIGHT_VK_DEVICES=<index>`, driver 610.57) and CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`; the test's `vulkan` rows are the GPU under test), #273:
+
+| Model | Check | CPU | llvmpipe | RTX 4090 Vulkan | RTX 4090 CUDA |
+|---|---|---|---|---|---|
+| microsoft/deberta-v3-base (spm.model only) | 7 texts, tokens identical; last hidden states, max rel. error | 9.7e-6 | 8.3e-4 | 7.6e-4 | 7.1e-4 |
+| microsoft/deberta-v3-xsmall | as above | 3.2e-6 | 6.6e-4 | 8.1e-4 | 6.9e-4 |
+| knowledgator/EdgeCoder-31M (buckets 512, embed_proj) | as above (min cos on the GPUs 0.999996 / 0.999998) | 3.8e-6 | 3.1e-3 | 4.5e-3 | 2.8e-3 |
+| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | NLI pair logits, max abs. error, same labels | 5.3e-6 | 9.3e-4 | 2.4e-3 | 1.8e-3 |
+| tiny random (v3 classifier, v2 token classifier with exact distances / pos_k / pos_q / position_biased_input, c2p only) | logits / rows | ≤ 1.5e-6 | ≤ 1e-3 | ≤ 9.6e-4 | ≤ 9.6e-4 |
+
+No kernel or lowering errors were found on the NVIDIA GPUs: the `DIS_BIAS` path of the per-(head, query) kernel passes on SPIR-V and NVRTC
+with no changes, and the f16 GEMMs leave EdgeCoder well inside the limits (rows cos > 0.9999, rel. error < 1e-2; logits < 2e-2). The CPU rows
+of a run can fail with "Model does not fit ... has no room" when the shared host is low on MemAvailable (other jobs' processes); that comes
+from the placement planner's RAM budget, not from DeBERTa.
+microsoft/deberta-v3-base / -xsmall ship only `pytorch_model.bin` (loaded directly); download with `hf download ... --exclude` once per pattern.
+
+The catalog lists the two backbones (`deberta-v3-base`, `edgecoder-31m`, level partial: feature extractors, not trained sentence
+embeddings). Text-classification / NER task clients over `classify` / `classify_tokens` are a follow-up, and so is a catalog entry for the NLI classifier.

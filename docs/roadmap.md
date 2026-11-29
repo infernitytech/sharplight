@@ -445,9 +445,9 @@ GPU (Vulkan):
 - **Chunked scans for other recurrences**: Mamba-2 SSD runs on the chunked delta-rule kernels (benchmarks §135; computing
   C Bᵀ once per group instead of per head is open, #162); RWKV-7 needs a formulation for its per-channel decay and low-rank
   term (FLA `chunk_dplr`, #161).
-- **ONNX `LinearAttention`**: the delta / gated delta rules with Hq = Hkv and per-head decay run on the chunked delta-rule
-  kernels (benchmarks §132); the linear / gated rules (a β-free chunked variant), per-key-dim decay and grouped query
-  heads still take the per-column kernel.
+- **ONNX `LinearAttention`**: all four rules with a per-head decay (or none), grouped query heads included, run on the
+  chunked delta-rule kernels (benchmarks §132, §159); only per-key-dim decay takes the per-column kernel. Grouped heads
+  carry each key/value head's state once per query head (#159 follow-up: one state per key/value head).
 
 CPU:
 

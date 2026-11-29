@@ -202,6 +202,7 @@ public sealed partial class GraphLowerer
         {
             Node = plan.Node, Full = plan.Full, Q = plan.Q, K = plan.K, V = plan.V, Output = plan.Output, Sinks = plan.Sinks, Seq = plan.Seq,
             Runs = plan.Runs, Pages = plan.Pages, RelativeBias = plan.RelativeBias, PositionBias = plan.PositionBias, Selection = plan.Selection,
+            Disentangled = plan.Disentangled, DisentangledIndex = plan.DisentangledIndex,
             Compressed = plan.Compressed, Lookahead = plan.Lookahead, Spans = plan.Spans, Mask = plan.Mask, SequenceRows = plan.SequenceRows,
             Cross = plan.Cross, HQ = plan.HQ, HKV = plan.HKV, D = plan.D, DV = plan.DV, Macros = macros,
         };
@@ -237,9 +238,9 @@ public sealed partial class GraphLowerer
 
     private void LowerAttentionPlan(AttentionPlan plan)
     {
-        if (plan.Selection is not null || plan.Compressed is not null || plan.RelativeBias is not null || plan.Sinks is { Rank: 2 })
+        if (plan.Selection is not null || plan.Compressed is not null || plan.RelativeBias is not null || plan.Disentangled is not null || plan.Sinks is { Rank: 2 })
         {
-            // The relative bias and per-row sinks are read by the per-(head, query) kernel only.
+            // The relative biases and per-row sinks are read by the per-(head, query) kernel only.
             EmitSelectedAttention(plan);
             return;
         }
@@ -432,7 +433,11 @@ public sealed partial class GraphLowerer
         TensorRef? mask = null;
         TensorRef? pages = null;
         bool causal = full && n.Attributes.Get("causal", false);
-        if (full && n.Inputs.Length > 3)
+        // "Attention" with a disentangled relative bias (DeBERTa): the bias is the last input, the column table a constant buffer.
+        long[]? disentangledIndex = full ? DisentangledAttention.Index(n) : null;
+        TensorRef? disentangled = disentangledIndex is null ? null : DenseInput(n.Inputs[^1], "attn-disentangled");
+        TensorRef? disentangledTable = disentangledIndex is null ? null : DisentangledTable(n, disentangledIndex);
+        if (full && DisentangledAttention.LeadingInputs(n) > 3)
         {
             if (n.Inputs[3].Type == DataType.I32)
             {
@@ -474,7 +479,8 @@ public sealed partial class GraphLowerer
             ("HAS_SOFTCAP", softcap > 0), ("SOFTCAP", softcap > 0 ? softcap : 1f), ("HAS_SINKS", sinks is not null), ("SINK_ROWS", sinks is { Rank: 2 }),
             ("SPANS", spans is not null), ("CAUSAL", causal), ("CROSS_ATTN", cross), ("SELECTED", selection?.Shape[^1] ?? 0), ("SEL_HEADS", selection is { Shape.Length: 3 } ? selection.Shape[1] : 1),
             ("SEQ_ROWS", sequenceRows), ("SEQ_KEYS", sequenceKeys), ("HAS_MASK", mask is not null), ("MASK_PER_ROW", mask is not null && n.Inputs[3].Rank == 2),
-            .. AlibiMacros(n), ("REL_BIAS", relativeExtent),
+            .. AlibiMacros(n), ("REL_BIAS", relativeExtent), ("DIS_BIAS", disentangled is null ? 0 : disentangled.Shape[2] / 2),
+            ("DIS_RANGE", disentangledIndex is null ? 0 : (disentangledIndex.Length - 1) / 2),
             ("COMP_ATTN", compressed is not null), ("KV_COMP", compression), ("COMP_SLOT_CTX", seq is null || compressed is null ? 0 : SlotContext(n, compressed))]);
         if (compressed is not null && compressed.Type != k.Type)
         {
@@ -507,6 +513,8 @@ public sealed partial class GraphLowerer
             Selection = selection,
             RelativeBias = relativeBias,
             PositionBias = positionBias,
+            Disentangled = disentangled,
+            DisentangledIndex = disentangledTable,
             Compressed = compressed,
             Lookahead = lookahead,
             Cross = cross,
@@ -575,6 +583,18 @@ public sealed partial class GraphLowerer
         byte[] bytes = MemoryMarshal.AsBytes(table.AsSpan()).ToArray();
         var buffer = NewBuffer(BufferKind.Weight, $"const:position-bias {n.Output.Name}", bytes.Length, init: bytes);
         return new TensorRef(buffer, 0, DataType.F32, [table.Length], [1], null);
+    }
+
+    /// <summary>
+    /// The column table of a disentangled relative bias (i32 [2R + 1], <c>p.disi</c>) as a read-only device buffer uploaded with the weights
+    /// (a buffer for the reason given at <see cref="PositionBiasTable"/>).
+    /// </summary>
+    private TensorRef DisentangledTable(Node n, long[] index)
+    {
+        var columns = index.Select(c => checked((int)c)).ToArray();
+        byte[] bytes = MemoryMarshal.AsBytes(columns.AsSpan()).ToArray();
+        var buffer = NewBuffer(BufferKind.Weight, $"const:disentangled-index {n.Output.Name}", bytes.Length, init: bytes);
+        return new TensorRef(buffer, 0, DataType.I32, [columns.Length], [1], null);
     }
 
     /// <summary>A Slang initializer list of round-trip float literals.</summary>
@@ -1155,9 +1175,9 @@ public sealed partial class GraphLowerer
         Emit($"attention {plan.Node.Output.Name}", [plan.Node],
             variants,
             [Pointer(plan.Q), Pointer(plan.K), Pointer(plan.V), Pointer(o), Pointer(part), Pointer(sinks ?? o), new PointerArg(_runtime, 0),
-             .. SeqArgs(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, lookahead), TokenArg(plan.Q), new UIntArg((uint)firstRow), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [],
+             .. SeqArgs(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead), TokenArg(plan.Q), new UIntArg((uint)firstRow), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [],
              Pointer(arrivals ?? o)],
-            [plan.Q, plan.K, plan.V, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, lookahead)],
+            [plan.Q, plan.K, plan.V, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead)],
             arrivals is null ? outputs : [.. outputs, arrivals]);
     }
 
@@ -1188,7 +1208,7 @@ public sealed partial class GraphLowerer
         long sliceRows = maxRows;
         if (_opt.SubmissionBudgetMs > 0)
         {
-            long entries = plan.Selection?.Shape[^1] ?? (plan.RelativeBias is null ? 0 : Math.Max(plan.Node.Attributes.Get("window", 0), plan.K.Shape[0]));
+            long entries = plan.Selection?.Shape[^1] ?? (plan.RelativeBias is null && plan.Disentangled is null ? 0 : Math.Max(plan.Node.Attributes.Get("window", 0), plan.K.Shape[0]));
             long keys = plan.Compressed is null ? entries : entries + plan.Node.Attributes.Get("window", 0)
                 + (plan.Selection is null ? plan.Compressed.Shape[0] : 0);
             long workPerRow = Math.Max(1, plan.HQ * Math.Max(1, keys) * (plan.D + plan.DV));

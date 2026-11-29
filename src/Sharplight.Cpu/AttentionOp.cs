@@ -23,6 +23,10 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     private readonly int _positionBiasRange;  // R
     private readonly TRef? _relativeBias;     // query-conditioned relative bias [T, Hq, E] by query - key distance in [0, E)
     private readonly int _relativeExtent;     // E
+    private readonly TRef? _disentangled;     // disentangled relative bias [T, Hq, 2W]: per row and head the c2p row (W) then the p2c row (W)
+    private readonly int _disentangledWidth;  // W
+    private readonly int[]? _disentangledIndex; // column of the clamped query - key distance d in [-R, R] at d + R
+    private readonly int _disentangledRange;  // R
     private readonly string? _offsetScalar;   // non-null => cached attention
     private readonly bool _causal;
     private readonly int _hq;
@@ -63,8 +67,19 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     public AttentionOp(TRef q, TRef k, TRef v, TRef? mask, TRef y, float scale, string? offsetScalar, bool causal, int window = 0, float softcap = 0f,
         TRef? rows = null, int slots = 1, TRef? sinks = null, TRef? spans = null, int valueDims = 0, int chunk = 0, float[]? alibiSlopes = null,
         KvPages? pages = null, float[]? positionBias = null, int positionBiasRange = 0, TRef? selection = null, CompressedKv? compressed = null, long sequenceRows = 0, long sequenceKeys = 0,
-        TRef? relativeBias = null, int relativeExtent = 0, TRef? lookahead = null, bool lookaheadBlock = false)
+        TRef? relativeBias = null, int relativeExtent = 0, TRef? lookahead = null, bool lookaheadBlock = false, TRef? disentangled = null,
+        int[]? disentangledIndex = null)
     {
+        _disentangled = disentangled;
+        _disentangledIndex = disentangledIndex;
+        _disentangledWidth = disentangled is null ? 0 : (int)(disentangled.Dims[2] / 2);
+        _disentangledRange = disentangledIndex is null ? 0 : (disentangledIndex.Length - 1) / 2;
+        if (disentangled is not null && (disentangledIndex is null || disentangledIndex.Length % 2 == 0
+            || disentangledIndex.Any(i => i < 0 || i >= _disentangledWidth) || disentangled.Dims[1] != q.Dims[1]))
+        {
+            throw new ArgumentException("Attention: the disentangled bias needs [T, Hq, 2W] rows and an odd-length index table with columns below W.");
+        }
+
         _lookahead = lookahead;
         _lookaheadBlock = lookaheadBlock;
         _relativeBias = relativeBias;
@@ -195,6 +210,11 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         }
 
         _s = _k.Dim(0, p);
+        if (_disentangled is not null && (_s != _t || _disentangled.Dim(0, p) != _t))
+        {
+            throw new InvalidOperationException($"Attention: the disentangled bias is for self-attention ({_t} query rows, {_s} key rows, {_disentangled.Dim(0, p)} bias rows).");
+        }
+
         if (_sequenceRows > 0)
         {
             if (_t % _sequenceRows != 0 || _s != _t / _sequenceRows * _sequenceKeys)
@@ -396,6 +416,8 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 }
 
                 float* relativeRow = _relativeBias is null ? null : (float*)_relativeBias.P + task * _relativeExtent;
+                float* disentangledRow = _disentangled is null ? null : (float*)_disentangled.P + task * 2L * _disentangledWidth;
+                long disentangledStride = (long)_hq * 2 * _disentangledWidth;
                 // A learned logit that attends to nothing: one per head, or one per query row and head (sinks [T, Hq]).
                 float sink = _sinks is null ? float.NegativeInfinity
                     : _sinks.Dims.Length == 2 ? ((float*)_sinks.P)[t * _sinks.Strides[0] + h * _sinks.Strides[1]] : ((float*)_sinks.P)[h * _sinks.Strides[0]];
@@ -439,6 +461,13 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                         {
                             dot += relativeRow[distance];
                         }
+                    }
+
+                    if (disentangledRow != null)
+                    {
+                        // c2p: the query's row at the distance's column; p2c: the key's row (same head) at the same column.
+                        int column = _disentangledIndex![Math.Clamp(queryPosition - j, -_disentangledRange, _disentangledRange) + _disentangledRange];
+                        dot += disentangledRow[column] + ((float*)_disentangled!.P)[j * disentangledStride + h * 2L * _disentangledWidth + _disentangledWidth + column];
                     }
 
                     if (mrow != null)

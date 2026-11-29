@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-11-28",
+  "updated": "2026-11-29",
   "docSections": [
     {
       "id": "1.1",
@@ -35904,17 +35904,19 @@
       "companions": [],
       "verification": {
         "reference": "llama.cpp PR 32891 (Kolibri-1.1 support, CPU, flash attention off) and transformers main\u0027s native kolibri1_1",
-        "summary": "IQ2_XXS greedy chat answers identical to llama.cpp PR 32891 (CPU, flash attention off) for 30 tokens at a 62-token prompt (up to a 0.074 near tie), 48 tokens at 3442 (sparse selection) and 32 tokens at 19913 (pools of blocks), on the CPU; tiny checkpoints (HF and GGUF, small budgets and llama.cpp's constants) identical to transformers' kolibri1_1 and llama.cpp PR 32891, batched decoding equal to single-sequence decoding",
+        "summary": "IQ2_XXS greedy chat answers identical to llama.cpp PR 32891 (CPU, flash attention off) for 30 tokens at a 62-token prompt (up to a 0.074 near tie), 48 tokens at 3442 (sparse selection) and 32 tokens at 19913 (pools of blocks), on the CPU; on CUDA and Vulkan (RTX 4090), teacher-forced on the CPU's ids, the top token equals the CPU's at 45-47 of 48 steps at 73, 3395 and 23335 tokens (the others are near ties within 0.25); tiny checkpoints (HF and GGUF, small budgets and llama.cpp's constants) identical to transformers' kolibri1_1 and llama.cpp PR 32891 on the CPU, CUDA and Vulkan, batched decoding equal to single-sequence decoding",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-11-28",
+        "date": "2026-11-29",
         "tests": [
           "Sharplight.Families.Tests.FamilyGenerationTests",
           "Sharplight.Families.Tests.ExtendedFamilyServingTests"
         ]
       },
-      "notes": "sparse attention (top 2048 keys plus 8 sink and 128 latest positions, pools of 1024 blocks of 16 beyond 16K tokens) with NVFP4 keys and values; the GPU providers are checked in #259",
+      "notes": "sparse attention (top 2048 keys plus 8 sink and 128 latest positions, pools of 1024 blocks of 16 beyond 16K tokens) with NVFP4 keys and values",
       "doc": [
         {
           "section": "1.1",
@@ -37469,6 +37471,181 @@
           "cells": {
             "repositories": "amazon/chronos-2",
             "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "deberta-v3-base",
+      "name": "DeBERTa-v3 base",
+      "kind": "embeddings",
+      "family": "DeBERTa",
+      "architecture": "encoder",
+      "level": "partial",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Microsoft",
+        "countryOfOrigin": "US",
+        "url": "https://www.microsoft.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 829471328,
+          "companions": [],
+          "repository": "microsoft/deberta-v3-base",
+          "revision": "8ccc9b6f36199bec6961081d44eb72fb3f7353f3",
+          "include": [
+            "config.json",
+            "tokenizer_config.json",
+            "spm.model",
+            "pytorch_model.bin"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 579,
+              "gitOid": "904b7ba900060d5ff61289fb29bee393189716c7"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 52,
+              "gitOid": "acfd94e399c5659e4bed75f91b4ee24b111fc7a6"
+            },
+            {
+              "path": "spm.model",
+              "size": 2464616,
+              "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 371146213,
+              "sha256": "691d48a2800b926a19e3051def466fc2cca4f59a15e42ce4a0cf7f1b380b5e33"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "7 texts (one of ~340 tokens): tokens identical (tokenizer built from spm.model), last hidden states within 1e-5 (CPU) / 8e-4 (Vulkan) relative of transformers",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "DebertaTests.Rows_match_transformers"
+        ]
+      },
+      "notes": "DeBERTa-v3 backbone (disentangled attention, log position buckets); a feature extractor for fine-tuning, its pooled vector (CLS) is not a trained sentence embedding. Fine-tuned sequence / token classifiers of deberta-v2 import too (#196).",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "DeBERTa-v3 base (encoder backbone)",
+            "repositories": "microsoft/deberta-v3-base",
+            "formats": "PyTorch .bin"
+          }
+        }
+      ]
+    },
+    {
+      "id": "edgecoder-31m",
+      "name": "EdgeCoder-31M",
+      "kind": "embeddings",
+      "family": "DeBERTa",
+      "architecture": "encoder",
+      "level": "partial",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Knowledgator",
+        "url": "https://knowledgator.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 474054457,
+          "companions": [],
+          "repository": "knowledgator/EdgeCoder-31M",
+          "revision": "7ca6725c36d460acb68df262e6b3aecb5dea4abe",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "added_tokens.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 855,
+              "gitOid": "98c1a18047a9f31fc3602b4047cf9dfa0be1aa9f"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8648864,
+              "gitOid": "91cf6343ed019104bdb2f55473543ee1ce7e79ed"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1315,
+              "gitOid": "d97990f914148256b78fc640156dbce40981c8f7"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 970,
+              "gitOid": "83fb22de184abab1b193b1f6001e3015e865e50b"
+            },
+            {
+              "path": "added_tokens.json",
+              "size": 23,
+              "gitOid": "8ee2b3623dc526b123cde0aaa401755b82299af2"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 62088064,
+              "sha256": "4fdef1642851713319f661dd2d0dee0dba06f78cac930bf3363403ac48c5067a"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "7 texts: tokens identical, last hidden states within 4e-6 (CPU) / 3e-3 (Vulkan) relative of transformers",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "DebertaTests.Rows_match_transformers"
+        ]
+      },
+      "notes": "DeBERTa-v3 RTD backbone with a factorized 128-d token embedding and 512 position buckets (context 2048); meant for fine-tuning, its pooled vector is not a trained sentence embedding.",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "EdgeCoder-31M (encoder backbone)",
+            "repositories": "knowledgator/EdgeCoder-31M",
+            "formats": "safetensors"
           }
         }
       ]
