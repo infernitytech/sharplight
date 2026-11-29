@@ -27,6 +27,12 @@ public interface IWeightRequantizer
     public bool UsesImportance(DataType type) => false;
 
     /// <summary>
+    /// Whether encoding into <paramref name="type"/> needs an importance vector (the encoder has no form without one; ggml's iq2_xxs,
+    /// iq2_xs and iq1_s).
+    /// </summary>
+    public bool RequiresImportance(DataType type) => false;
+
+    /// <summary>
     /// As <see cref="Convert(DataType, ReadOnlySpan{byte}, DataType, Span{byte}, long, long)"/>, encoding every row with the importance
     /// weights <paramref name="importance"/> (<paramref name="rowElements"/> values, one per column; llama.cpp's <c>quant_weights</c>).
     /// An empty <paramref name="importance"/> means the reference encoders.
