@@ -26,6 +26,27 @@ internal static class GgufLayerNames
         => s_inverse.GetOrAdd(ggufArchitecture ?? "", Inverse).GetValueOrDefault(canonicalSuffix);
 
     /// <summary>
+    /// The llama.cpp tensor names of canonical layer weight <c>layers.{layer}.{canonicalSuffix}</c> for architectures whose GGUF blocks are
+    /// not the canonical layers (the pre-mainline fork's <c>zaya</c>: blocks 2i / 2i+1 are layer i's attention / MoE,
+    /// <see cref="ZayaGgufMapping"/>), empty when it has none there; null for architectures that keep the layer index (the suffix tables decide).
+    /// </summary>
+    public static IReadOnlyList<string>? BlockGgufNames(int layer, string canonicalSuffix, string? ggufArchitecture)
+        => RenumbersBlocks(ggufArchitecture) ? ZayaGgufMapping.ImatrixGgufNames(layer, canonicalSuffix) : null;
+
+    /// <summary>
+    /// The canonical name of <c>blk.{block}.{ggufSuffix}</c> for architectures whose blocks are not the canonical layers (see
+    /// <see cref="BlockGgufNames"/>); <paramref name="handled"/> is false for the others.
+    /// </summary>
+    public static string? BlockCanonicalName(int block, string ggufSuffix, string? ggufArchitecture, out bool handled)
+    {
+        handled = RenumbersBlocks(ggufArchitecture);
+        return handled ? ZayaGgufMapping.ImatrixCanonicalName(block, ggufSuffix) : null;
+    }
+
+    private static bool RenumbersBlocks(string? ggufArchitecture)
+        => ggufArchitecture is not null && GgufArchitectureMappings.Find(ggufArchitecture.ToLowerInvariant()) is ZayaGgufMapping;
+
+    /// <summary>
     /// The canonical per-layer suffix of the llama.cpp suffix <paramref name="ggufSuffix"/>, or null. The generic decoder's names come first (a
     /// delta-attention architecture's <c>attn_q</c> is the attention's in attention layers), then the architecture's own.
     /// </summary>
