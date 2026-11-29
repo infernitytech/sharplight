@@ -14,7 +14,8 @@ namespace Sharplight.Cpu;
 /// rows are quantized to 8 bits once and a unit decodes a run of weight rows of one expert, each once, for all of that expert's items;
 /// every (row, item) product is computed alone, so the result does not depend on how many items an expert has. Experts with at least
 /// <see cref="IntGemmMinItems"/> items (prompt passes) run as integer GEMMs instead on tiers with an <see cref="IntGemm"/> tile (#224):
-/// their items give exactly what a plain <see cref="MatMulOp"/> of the same rows gives from <see cref="MatMulOp.IntGemmMinRows"/> rows,
+/// their items give exactly what <see cref="MatMulOp"/>'s integer GEMM gives for the same rows (a plain matmul from
+/// <see cref="MatMulOp.IntGemmMinRows"/> rows),
 /// but other values than the integer dots. A row's result then depends on its expert's item count, as <see cref="MatMulOp"/>'s already
 /// depends on the pass's rows; a verification step (at most <see cref="FusedRowsMax"/> rows, so as many items per expert) stays on the dots.
 /// An expert id of -1 selects no expert: the item's output rows are zero (the slot runs on another device).
@@ -43,11 +44,18 @@ internal sealed unsafe class MatMulIdOp : CpuOp
 
     /// <summary>
     /// Items from which an expert runs as an integer GEMM (<see cref="IntGemm"/>) instead of one integer dot per (row, item): by default
-    /// <see cref="MatMulOp.IntGemmMinRows"/> (16), always above <see cref="FusedRowsMax"/>, so a verification step's items stay on the
+    /// <see cref="IntGemmMinItemsDefault"/>, always above <see cref="FusedRowsMax"/>, so a verification step's items stay on the
     /// row-invariant dots (<c>SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS</c> overrides, for measurements).
     /// </summary>
     private static readonly int IntGemmMinItems =
-        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS"), out var v) && v > FusedRowsMax ? v : MatMulOp.IntGemmMinRows;
+        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS"), out var v) && v > FusedRowsMax ? v : IntGemmMinItemsDefault;
+
+    /// <summary>
+    /// The expert GEMM threshold on every tile (#290, benchmarks §169.4: 6-8 items beat 16 by 3-8 % on granite-4.0-h-tiny prefill 64 / 128
+    /// on the avx2 tier; #309, §174: on avx512vnni / avxvnni an expert of 8 items takes 0.45-0.7x the int-dot time on the GEMM, 1 and
+    /// 8 threads, Q8_0 and Q4_K, prefill end to end within noise of 16).
+    /// </summary>
+    private const int IntGemmMinItemsDefault = 8;
 
     /// <summary>Activation tiles an integer-GEMM unit keeps at least when an expert's tiles are split into row blocks.</summary>
     private const int GemmMinTilesPerBlock = 4;
@@ -127,6 +135,8 @@ internal sealed unsafe class MatMulIdOp : CpuOp
     private byte* _aTiles;
     private int _panels;
     private int _mBlocks;
+    private int _gemmTiles;
+    private int _gemmMaxTiles;
     private byte* _activations;
     private long _activationRows;
     /// <summary>Sorted items of the float path's gated activation pass.</summary>
@@ -526,9 +536,16 @@ internal sealed unsafe class MatMulIdOp : CpuOp
             // after the experts with few items ran on the integer dots.
             PartitionByItems(na, out int gemm, out int many);
             int dot = na - gemm - many;
+            if (dot > 0 || gemm > 0)
+            {
+                // Both paths take the rows quantized once per token (per item with per-slot inputs), the GEMM's tiles packed from them.
+                long tileBytes = gemm > 0 ? LayoutGemmTiles(_active + dot, gemm) : 0;
+                QuantizeItems(ids, items, tileBytes);
+            }
+
             if (dot > 0)
             {
-                RunIntDot(ids, items, dot);
+                RunIntDot(dot);
             }
 
             if (gemm > 0)
@@ -778,13 +795,19 @@ internal sealed unsafe class MatMulIdOp : CpuOp
         }
     }
 
-    /// <summary>Quantizes every distinct activation row once, points each sorted item at its row and runs the units.</summary>
+    /// <summary>
+    /// Quantizes every distinct activation row once into <see cref="_activations"/> and points each sorted item at its row
+    /// (<see cref="_qrows"/>); the same caller buffer holds <paramref name="tileBytes"/> bytes of activation tiles after the rows
+    /// (<see cref="_aTiles"/>).
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private void RunIntDot(int* ids, long items, int activeExperts)
+    private void QuantizeItems(int* ids, long items, long tileBytes)
     {
         long rowBytes = IntDot.RowBytes(_k);
         _activationRows = _perSlot ? items : items / _slots;
-        _activations = ThreadScratch.Get(ThreadScratch.Caller, _activationRows * rowBytes);
+        long rowsBytes = (_activationRows * rowBytes + 63) & ~63L;
+        _activations = ThreadScratch.Get(ThreadScratch.Caller, rowsBytes + tileBytes);
+        _aTiles = _activations + rowsBytes;
         QuantizeActivations(rowBytes);
 
         new Span<int>(_cursor, _experts).Clear();
@@ -799,7 +822,12 @@ internal sealed unsafe class MatMulIdOp : CpuOp
             long pos = _start[e] + _cursor[e]++;
             _qrows[pos] = _activations + (_perSlot ? i : i / _slots) * rowBytes;
         }
+    }
 
+    /// <summary>Runs the integer-dot units of the first <paramref name="activeExperts"/> experts on the items' quantized rows.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void RunIntDot(int activeExperts)
+    {
         // Enough units for every thread, each a run of rows of one expert.
         // A gated pair's units compute both products of their rows.
         int unitProducts = _gated is null ? _products : 1;
@@ -923,12 +951,35 @@ internal sealed unsafe class MatMulIdOp : CpuOp
 
     /// <summary>
     /// The integer GEMMs of <paramref name="count"/> experts with prompt-sized item counts: every expert's sorted items are packed as
-    /// activation tiles of <see cref="IntGemm.MR"/> items (quantized once per expert), then a unit decodes one weight panel of
+    /// activation tiles of <see cref="IntGemm.MR"/> items (from the rows <see cref="QuantizeItems"/> quantized once per token), then a unit decodes one weight panel of
     /// <see cref="IntGemm.NR"/> rows of one expert chunk by chunk for a block of the expert's tiles; the tiles are computed into a staging
     /// buffer and scattered to the items' output rows. A gated pair's units compute both products of their panel, then the gated activation.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void RunIntGemm(int* experts, int count)
+    {
+        _gemmExperts = experts;
+        CpuParallel.For(_gemmTiles, _packABody);
+
+        _panels = (int)((_n + IntGemm.NR - 1) / IntGemm.NR);
+        int unitProducts = _gated is null ? _products : 1;
+        long panels = (long)count * _panels * unitProducts;
+        _mBlocks = 1;
+        while (panels * _mBlocks < 2L * CpuParallel.Threads && _gemmMaxTiles / (_mBlocks * 2) >= GemmMinTilesPerBlock)
+        {
+            _mBlocks *= 2;
+        }
+
+        _unitsPerProduct = (long)count * _panels * _mBlocks;
+        _units = _unitsPerProduct * unitProducts;
+        CpuParallel.For((int)_units, _intGemmBody);
+    }
+
+    /// <summary>
+    /// The activation tiles of the <paramref name="count"/> GEMM experts: <see cref="_tileStart"/>, <see cref="_tileItem"/> and
+    /// <see cref="_tileRows"/> per tile; returns the bytes of the packed tiles.
+    /// </summary>
+    private long LayoutGemmTiles(int* experts, int count)
     {
         int mr = IntGemm.MR;
         int tiles = 0;
@@ -949,30 +1000,16 @@ internal sealed unsafe class MatMulIdOp : CpuOp
             maxTiles = Math.Max(maxTiles, expertTiles);
         }
 
-        _gemmExperts = experts;
+        _gemmTiles = tiles;
+        _gemmMaxTiles = maxTiles;
         _aTileBytes = IntGemm.ATileBytes(_k, _group);
-        _aTiles = ThreadScratch.Get(ThreadScratch.Caller, tiles * _aTileBytes);
-        CpuParallel.For(tiles, _packABody);
-
-        _panels = (int)((_n + IntGemm.NR - 1) / IntGemm.NR);
-        int unitProducts = _gated is null ? _products : 1;
-        long panels = (long)count * _panels * unitProducts;
-        _mBlocks = 1;
-        while (panels * _mBlocks < 2L * CpuParallel.Threads && maxTiles / (_mBlocks * 2) >= GemmMinTilesPerBlock)
-        {
-            _mBlocks *= 2;
-        }
-
-        _unitsPerProduct = (long)count * _panels * _mBlocks;
-        _units = _unitsPerProduct * unitProducts;
-        CpuParallel.For((int)_units, _intGemmBody);
+        return tiles * _aTileBytes;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void PackABody(int tile)
     {
-        byte* scratch = ThreadScratch.Get(ThreadScratch.Worker, IntDot.RowBytes(_k));
-        IntGemm.PackA(_xrows + _tileItem[tile], _tileRows[tile], _k, _group, _aTiles + tile * _aTileBytes, scratch);
+        IntGemm.PackQuantized(_qrows + _tileItem[tile], _tileRows[tile], _k, _group, _aTiles + tile * _aTileBytes);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -999,7 +1036,7 @@ internal sealed unsafe class MatMulIdOp : CpuOp
         long n0 = (long)panel * nr;
         int cols = (int)Math.Min(nr, _n - n0);
         long chunkBytes = (IntGemm.BChunkBytes(IntGemm.KC, _group, _signs) + 63) & ~63L;
-        long decodeBytes = (IntDot.DecodedBytes(IntGemm.KC) + 63) & ~63L;
+        long decodeBytes = IntGemm.PackBScratchBytes(IntGemm.KC);
         byte* chunk = ThreadScratch.Get(ThreadScratch.Worker, chunkBytes + decodeBytes + (long)tilesPerBlock * mr * nr * sizeof(float));
         byte* decode = chunk + chunkBytes;
         float* stage = (float*)(decode + decodeBytes);

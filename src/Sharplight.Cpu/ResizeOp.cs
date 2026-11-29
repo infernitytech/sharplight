@@ -30,6 +30,8 @@ internal sealed unsafe class ResizeOp : CpuOp
     private readonly bool _channelsLast;
     private readonly int _c;
     private readonly long _ps;
+    /// <summary>Channels-last output pixel stride (the channels, or the concat's channels for an output written into a concat, #291).</summary>
+    private readonly long _yps;
     private readonly long _rs;
     private readonly long _is;
     private long _planes;
@@ -49,8 +51,9 @@ internal sealed unsafe class ResizeOp : CpuOp
         _ow = (int)y.Dims[3];
         (_yi0, _yi1, _yw) = Axis(_h, _oh);
         (_xi0, _xi1, _xw) = Axis(_w, _ow);
-        _channelsLast = ChannelsLast.IsView(x) && ChannelsLast.Is(y);
+        _channelsLast = ChannelsLast.IsView(x) && ChannelsLast.IsView(y);
         _c = (int)x.Dims[1];
+        _yps = _channelsLast ? ChannelsLast.OutputPixelStride(y) : 0;
         _ps = _channelsLast ? ChannelsLast.PixelStride(x) : 0;
         _rs = _channelsLast ? ChannelsLast.RowStride(x) : 0;
         _is = _channelsLast ? ChannelsLast.ImageStride(x) : 0;
@@ -171,14 +174,14 @@ internal sealed unsafe class ResizeOp : CpuOp
         long n = task / _oh;
         int oy = (int)(task - n * _oh);
         float* xn = (float*)_x.P + n * _is;
-        float* y = (float*)_y.P + ((n * _oh + oy) * _ow) * _c;
+        float* y = (float*)_y.P + ((n * _oh + oy) * _ow) * _yps;
         int c = _c;
         if (!_linear)
         {
             float* r = xn + _yi0[oy] * _rs;
             for (int ox = 0; ox < _ow; ox++)
             {
-                new ReadOnlySpan<float>(r + _xi0[ox] * _ps, c).CopyTo(new Span<float>(y + (long)ox * c, c));
+                new ReadOnlySpan<float>(r + _xi0[ox] * _ps, c).CopyTo(new Span<float>(y + ox * _yps, c));
             }
 
             return;
@@ -196,7 +199,7 @@ internal sealed unsafe class ResizeOp : CpuOp
             float* b0 = r0 + _xi1[ox] * _ps;
             float* a1 = r1 + _xi0[ox] * _ps;
             float* b1 = r1 + _xi1[ox] * _ps;
-            float* d = y + (long)ox * c;
+            float* d = y + ox * _yps;
             int k = 0;
             if (CpuIsa.Use512)
             {

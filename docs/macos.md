@@ -196,8 +196,8 @@ tiers sit between the portable 128-bit tier and the x86 tiers (a host supports o
 
 | Tier | Requires | Used by |
 | --- | --- | --- |
-| `neon` | `AdvSimd.Arm64` | f32 dot / dot4 / dot4x2, sums, max, exp, scale, axpy; f16 and bf16 → f32 conversion, f16 dot and axpy; 8-bit dequantization (`StoreU8x16` / `StoreI8x16`); the 6 x 16 GEMM micro-kernel with by-lane FMLA (also the gathered form used by the shifted convolution); the activation quantizer of the integer-dot matvec; tiled flash attention (8 lanes as two 128-bit vectors) and the decode attention's softmax |
-| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature; the integer GEMM tile of prompt-sized quantized matmuls (`IntGemm/`, #293: 4x8 `sdot` by element on signed codes, from `IntGemmMinRows` = 16 rows, see below) |
+| `neon` | `AdvSimd.Arm64` | f32 dot / dot4 / dot4x2, sums, max, exp, scale, axpy; f16 and bf16 → f32 conversion, f16 dot and axpy; 8-bit dequantization (`StoreU8x16` / `StoreI8x16`); the 6 x 16 GEMM micro-kernel with by-lane FMLA (also the gathered form used by the shifted convolution); the activation quantizer of the integer-dot matvec; the fused int-dot matvec of Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K with `sdot` emulated by `smull` + `saddlp` + `addp` (#302); tiled flash attention (8 lanes as two 128-bit vectors) and the decode attention's softmax |
+| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature; fused decode + `sdot` matvecs (`IntDot.FusedDot`, #302) for Q8_0, Q4_0, Q5_0, Q4_K and Q6_K, which decode weights in registers instead of into scratch (benchmarks.md section 170); the integer GEMM tile of prompt-sized quantized matmuls (`IntGemm/`, #293: 4x8 `sdot` by element on signed codes, from `IntGemmMinRows` = 16 rows, see below) |
 
 The tiers keep the structure of the x86 ones (same tile shapes, same task splits), and the integer part of the dot is exact
 on every tier, so the reference tests (`IntDotTests` runs every supported tier against the scalar one) cover them. On x64
@@ -270,7 +270,8 @@ profiles and follow-ups in [benchmarks.md section 166](benchmarks.md)):
 (llama.cpp → Sharplight.) Prefill of the Q5_0 / K-quant model is at or above llama.cpp on the f32 GEMM; Q8_0 prefill is behind
 where llama.cpp repacks Q8_0 into `smmla` / `sdot` tiles. This run predates the `sdot` integer GEMM tile (#293, see above),
 which takes prompt-sized quantized matmuls off the f32 GEMM on `neondot`; its first CI numbers are recorded in #307. Decode is the big gap on both hosts: the
-int-dot matvecs decode every weight row into scratch before the dot on NEON (no fused decode + dot as on AVX2; #302), and Q5_0's
+int-dot matvecs decoded every weight row into scratch before the dot on NEON (no fused decode + dot as on AVX2; fused since #302,
+benchmarks.md section 170: `IntDotSdotTests.MatvecMicroBench` prints its single-thread GB/s on both Arm64 tiers as `int-dot` notices), and Q5_0's
 decoder spreads the fifth bit in a scalar loop (3-4 GB/s, 73 % of the Qwen2.5 decode op time; #301). Prefill attention
 (`CachedAttention.tiled`) runs at about a quarter of the GEMMs' rate (#303). The M1 VM is noisy (sd up to 27 % of the mean).
 

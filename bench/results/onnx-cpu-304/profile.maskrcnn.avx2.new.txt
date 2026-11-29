@@ -1,0 +1,88 @@
+RESULT {"manifest":"maskrcnn-12-photo.json","provider":"cpu","stage":"ok","model":"maskrcnn-12-photo","batch":1,"reducedPrecision":false,"splitHalf":true,"fastPrecision":false,"device":"cpu:0 AMD Ryzen 9 7950X 16-Core Processor (Cpu, 64005 MiB)","importMs":350,"nodes":2737,"compileMs":528,"segments":1,"fallbackSegments":0,"fallbackOps":{},"segmentEnds":{},"fixedBatch":false,"firstRunMs":368.588,"outputs":[{"Name":"6568","Count":128,"MaxAbs":0.000244140625,"MaxRel":1.9844222850622614E-06,"Rms":1.2513299929525862E-07,"Scale":980.9901123046875,"Ok":true},{"Name":"6570","Count":32,"MaxAbs":0,"MaxRel":0,"Rms":0,"Scale":37,"Ok":true},{"Name":"6572","Count":32,"MaxAbs":1.9073486328125E-06,"MaxRel":1.182499172050833E-05,"Rms":1.4253474083357801E-06,"Scale":1,"Ok":true},{"Name":"6887","Count":25088,"MaxAbs":2.6494264602661133E-05,"MaxRel":6.205363986549568E-05,"Rms":2.093541005403746E-06,"Scale":1,"Ok":true}],"parityOk":true,"worstRms":2.093541005403746E-06,"earlyRunsMs":[321.901,366.459,267.865,270.3,268.672],"minMs":267.66,"medMs":270.329,"runs":10,"readMinMs":0.032}
+cpu profile (sum of per-op minima): 260.817 ms
+  Conv.cl                                     59.383 ms  22.8%     21 ops
+  Conv.cl.1x1                                 34.320 ms  13.2%     50 ops
+  Conv.cl+Relu                                33.801 ms  13.0%      5 ops
+  MatMul.F32 1024x12544+Bias+Relu             25.930 ms   9.9%      1 ops
+  Binary.Add                                  20.018 ms   7.7%    144 ops
+  Conv.wino+Relu                              16.162 ms   6.2%      4 ops
+  RoiAlign                                    11.760 ms   4.5%      8 ops
+  Binary.Mul                                   9.727 ms   3.7%    103 ops
+  ScatterElements                              9.376 ms   3.6%      8 ops
+  Unary.Relu                                   8.644 ms   3.3%     50 ops
+  Copy                                         6.395 ms   2.5%    357 ops
+  Cast.f32->i32                                5.663 ms   2.2%    204 ops
+  ConvTranspose                                5.321 ms   2.0%      1 ops
+  Fill                                         2.957 ms   1.1%     85 ops
+  NonMaxSuppression                            2.383 ms   0.9%     85 ops
+  Conv.1x1+Sigmoid                             2.257 ms   0.9%      1 ops
+  MatMul.F32 1024x1024+Bias+Relu               2.087 ms   0.8%      1 ops
+  Resize.nearest                               0.987 ms   0.4%      3 ops
+  MatMul.F32 405x1024+Bias                     0.858 ms   0.3%      1 ops
+  Concat                                       0.815 ms   0.3%     36 ops
+  Pool.cl.max                                  0.384 ms   0.1%      2 ops
+  TopK                                         0.371 ms   0.1%      7 ops
+  NonZero                                      0.270 ms   0.1%    101 ops
+  GatherAxis                                   0.258 ms   0.1%    363 ops
+  Binary.Sub                                   0.243 ms   0.1%     48 ops
+slowest instances:
+  MatMul.F32 1024x12544+Bias+Relu                                        25929.8 us
+  Conv.cl+Relu                 1x256x160x120>256 k3s1 22649MF tasks 6x146   25601.0 us
+  Conv.cl                      1x256x160x120>256 k3s1 22649MF tasks 6x146   25359.1 us
+  RoiAlign                                                             7367.9 us
+  ScatterElements                                                      7048.8 us
+  Conv.cl+Relu                 1x256x80x60>256 k3s1 5662MF tasks 6x80    6149.3 us
+  Conv.cl                      1x256x80x60>256 k3s1 5662MF tasks 6x80    6110.9 us
+  ConvTranspose                                                        5321.3 us
+  Cast.f32->i32                                                        4849.8 us
+  Conv.wino+Relu               32x256x14x14>256 k3s1 7399MF tiles 512 tasks 4x18 (30 tiles)    4324.2 us
+  Conv.wino+Relu               32x256x14x14>256 k3s1 7399MF tiles 512 tasks 4x18 (30 tiles)    3974.1 us
+  Conv.wino+Relu               32x256x14x14>256 k3s1 7399MF tiles 512 tasks 4x18 (30 tiles)    3939.7 us
+  Conv.wino+Relu               32x256x14x14>256 k3s1 7399MF tiles 512 tasks 4x18 (30 tiles)    3923.7 us
+  Conv.cl.1x1                  1x256x160x120>256 k1s1 2517MF tasks 1x320    3189.3 us
+  Binary.Add                   1x160x30720 d 1x160x30720 d > 1x160x30720 d    3085.8 us
+  Unary.Relu                                                           2836.5 us
+  Fill                                                                 2776.8 us
+  Binary.Add                   1000x1x1x1 d 1x256x7x7 d > 1000x256x7x7 d    2507.1 us
+  Binary.Add                   1x160x30720 d 1x160x30720 d > 1x160x30720 d    2376.8 us
+  Copy                         1x256x160x120 cl > 1x256x160x120 d      2335.5 us
+  Conv.1x1+Sigmoid             32x256x28x28>81 k1s1g1 1040MF tasks 1x196    2256.8 us
+  MatMul.F32 1024x1024+Bias+Relu                                         2087.3 us
+  Conv.cl                      1x3x640x480>64 k7s2 1445MF rows tasks 1x251    2021.5 us
+  Binary.Mul                   1x320x240x64 d 1x1x1x64 s64,1,1,1 > 1x320x240x64 d    2016.7 us
+  Binary.Add                   1x160x30720 d 1x160x30720 d > 1x160x30720 d    1759.2 us
+  RoiAlign                                                             1736.4 us
+  Unary.Relu                                                           1697.6 us
+  Binary.Add                   1x160x30720 d 1x160x30720 d > 1x160x30720 d    1675.4 us
+  Conv.cl                      1x512x20x15>512 k3s1 1416MF tasks 32x3    1560.2 us
+  Conv.cl                      1x512x20x15>512 k3s1 1416MF tasks 32x3    1556.8 us
+  Conv.cl                      1x512x20x15>512 k3s1 1416MF tasks 32x3    1546.5 us
+  Conv.cl                      1x256x40x30>256 k3s1 1416MF tasks 6x40    1535.9 us
+  Conv.cl                      1x256x40x30>256 k3s1 1416MF tasks 6x40    1532.1 us
+  Conv.cl                      1x256x40x30>256 k3s1 1416MF tasks 6x40    1529.9 us
+  Conv.cl                      1x256x40x30>256 k3s1 1416MF tasks 6x40    1524.0 us
+  Conv.cl.1x1                  1x512x80x60>256 k1s1 1258MF tasks 1x200    1515.9 us
+  Conv.cl                      1x256x40x30>256 k3s1 1416MF tasks 6x40    1515.6 us
+  Conv.cl                      1x256x40x30>256 k3s1 1416MF tasks 6x40    1512.5 us
+  Conv.cl                      1x256x40x30>256 k3s1 1416MF tasks 6x40    1509.3 us
+  Conv.cl+Relu                 1x256x40x30>256 k3s1 1416MF tasks 6x40    1508.8 us
+  Conv.cl.1x1                  1x1024x40x30>2048 k1s2 1258MF tasks 22x10    1476.1 us
+  Conv.cl                      1x128x80x60>128 k3s1 1416MF tasks 2x115    1471.9 us
+  Conv.cl                      1x128x80x60>128 k3s1 1416MF tasks 2x115    1458.6 us
+  Conv.cl                      1x64x160x120>64 k3s1 1416MF tasks 1x214    1457.7 us
+  Conv.cl                      1x128x80x60>128 k3s1 1416MF tasks 2x115    1453.7 us
+  Conv.cl.1x1                  1x256x160x120>512 k1s2 1258MF tasks 1x200    1450.4 us
+  Binary.Mul                   1x160x120x256 d 1x1x1x256 s256,1,1,1 > 1x160x120x256 d    1445.4 us
+  Conv.cl                      1x128x80x60>128 k3s1 1416MF tasks 2x115    1443.9 us
+  Conv.cl                      1x64x160x120>64 k3s1 1416MF tasks 1x214    1443.6 us
+  Conv.cl                      1x64x160x120>64 k3s1 1416MF tasks 1x214    1443.2 us
+  Unary.Relu                                                           1409.0 us
+  Binary.Mul                   1x160x120x256 d 1x1x1x256 s256,1,1,1 > 1x160x120x256 d    1380.3 us
+  Conv.cl.1x1                  1x512x80x60>1024 k1s2 1258MF tasks 4x50    1373.1 us
+  Unary.Relu                                                           1360.0 us
+  ScatterElements                                                      1291.3 us
+  Conv.cl.1x1                  1x64x160x120>256 k1s1 629MF tasks 1x146    1290.6 us
+  Binary.Add                   1x320x240x64 d 1x1x1x64 s64,1,1,1 > 1x320x240x64 d    1285.9 us
+  Binary.Mul                   1x160x120x256 d 1x1x1x256 s256,1,1,1 > 1x160x120x256 d    1131.1 us
+  Binary.Add                   1x160x120x256 d 1x1x1x256 s256,1,1,1 > 1x160x120x256 d    1084.1 us
+  Binary.Mul                   1x160x120x256 d 1x1x1x256 s256,1,1,1 > 1x160x120x256 d     981.4 us

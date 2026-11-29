@@ -98,7 +98,7 @@ internal sealed unsafe partial class ChannelsLastPoolOp
         long ps = _ps;
         long dws = _dw * ps;
         long drs = _dh * _rs;
-        long cs = _c;
+        long cs = _yps;
         int wo = _wo;
         float* xn = (float*)_x.P + n * _is + c + (long)hs * _rs;
         float* yr = (float*)_y.P + (n * _ho + oh) * wo * cs + c;
@@ -221,7 +221,7 @@ internal sealed unsafe partial class ChannelsLastPoolOp
             cp += 4 * l;
         }
 
-        long cs = _c;
+        long cs = _yps;
         int wo = _wo;
         long step = (long)_dw * 4 * l;
         float* yr = (float*)_y.P + (n * _ho + oh) * wo * cs + c;

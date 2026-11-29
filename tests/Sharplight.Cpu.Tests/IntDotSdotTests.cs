@@ -1,0 +1,318 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
+using Sharplight.Tensors;
+
+namespace Sharplight.Cpu.Tests;
+
+/// <summary>
+/// The Arm64 fused integer dots (<see cref="IntDot.FusedDotSdot{TOps}"/>, #302) on every sdot form the host can run (<c>sdot</c> and the
+/// <c>neon</c> widening form on Arm64, the SSSE3 emulation on x86) against the scalar dot of the decoded rows: the integer sums are exact,
+/// only the float order differs; every form gives the same bits, and the two-row dots each row's one-row result.
+/// </summary>
+public unsafe class IntDotSdotTests
+{
+    private static readonly string[] s_types = ["q8_0", "q4_0", "q5_0", "q4_k", "q6_k"];
+
+    /// <summary>The sdot forms this host runs.</summary>
+    public static IEnumerable<object[]> Forms()
+    {
+        if (Dp.IsSupported && AdvSimd.Arm64.IsSupported)
+        {
+            yield return ["neondot"];
+        }
+
+        if (AdvSimd.Arm64.IsSupported)
+        {
+            yield return ["neon"];
+        }
+
+        if (Ssse3.IsSupported)
+        {
+            yield return ["ssse3"];
+        }
+    }
+
+    /// <summary>Weight types and row lengths (odd block counts for the 32-value formats, one to eight blocks for the K-quants).</summary>
+    public static IEnumerable<object[]> Shapes()
+    {
+        foreach (var form in Forms())
+        {
+            foreach (var (type, k) in new[]
+            {
+                ("q8_0", 32), ("q8_0", 96), ("q8_0", 4096), ("q4_0", 32), ("q4_0", 160), ("q4_0", 2048), ("q5_0", 32), ("q5_0", 224),
+                ("q5_0", 896), ("q4_k", 256), ("q4_k", 512), ("q4_k", 2048), ("q6_k", 256), ("q6_k", 768), ("q6_k", 2048),
+            })
+            {
+                yield return [form[0], type, k];
+            }
+        }
+    }
+
+    [Theory, MemberData(nameof(Shapes))]
+    public void RandomRowsMatchDecodedDot(string form, string type, int k)
+    {
+        var dt = DataType.Get(type);
+        var format = Quant.FormatOf(dt)!.Value;
+        const int Rows = 6;
+        var weights = RandomRows(dt, format, k, Rows, seed: k + type.Length);
+        var x = Kit.Rand(k, 11, 2f);
+        using var row = new ActivationRow(k);
+        fixed (float* px = x)
+        {
+            IntDot.Quantize(px, k, row.Q8);
+        }
+
+        long rowBytes = dt.ByteSize(k);
+        fixed (byte* w = weights)
+        {
+            for (int r = 0; r < Rows; r++)
+            {
+                AssertMatches(form, format, w + r * rowBytes, row.Q8, k, $"{type} k={k} row {r}");
+            }
+        }
+    }
+
+    /// <summary>The ggml-quantized fixture records of the five formats.</summary>
+    [Fact]
+    public void FixtureRowsMatchDecodedDot()
+    {
+        var records = GgmlDequantTests.Load();
+        int checkedRows = 0;
+        // Every other record (as IntDotTests.DecoderRecords): the odd ones are random bytes, whose f16 scales may be NaN or infinite.
+        for (int i = 0; i < records.Count; i += 2)
+        {
+            var record = records[i];
+            if (!s_types.Contains(record.Type.Name))
+            {
+                continue;
+            }
+
+            var format = Quant.FormatOf(record.Type)!.Value;
+            int k = record.Cols;
+            long rowBytes = record.Type.ByteSize(k);
+            var x = Kit.Rand(k, 9, 3f);
+            using var row = new ActivationRow(k);
+            fixed (float* px = x)
+            fixed (byte* src = record.Blocks)
+            {
+                IntDot.Quantize(px, k, row.Q8);
+                for (int r = 0; r < record.Rows; r++)
+                {
+                    foreach (var form in Forms())
+                    {
+                        AssertMatches((string)form[0], format, src + r * rowBytes, row.Q8, k, $"{record.Type.Name} record row {r}");
+                    }
+
+                    checkedRows++;
+                }
+            }
+        }
+
+        Assert.True(checkedRows > 0 || !Forms().Any());
+    }
+
+    /// <summary>The two-row Q4_K / Q6_K dots give each row's one-row result bit for bit.</summary>
+    [Theory]
+    [InlineData("q4_k", 512), InlineData("q4_k", 2048), InlineData("q6_k", 512), InlineData("q6_k", 1024)]
+    public void TwoRowsMatchOneRow(string type, int k)
+    {
+        var dt = DataType.Get(type);
+        var format = Quant.FormatOf(dt)!.Value;
+        const int Rows = 6;
+        var weights = RandomRows(dt, format, k, Rows, seed: 4);
+        var x = Kit.Rand(k, 5, 2f);
+        long rowBytes = dt.ByteSize(k);
+        using var row = new ActivationRow(k);
+        fixed (float* px = x)
+        fixed (byte* w = weights)
+        {
+            IntDot.Quantize(px, k, row.Q8);
+            foreach (var form in Forms())
+            {
+                for (int r = 0; r + 1 < Rows; r += 2)
+                {
+                    TwoRows((string)form[0], format, w + r * rowBytes, w + (r + 1) * rowBytes, row.Q8, k, out float first, out float second);
+                    Assert.Equal(OneRow((string)form[0], format, w + r * rowBytes, row.Q8, k), first);
+                    Assert.Equal(OneRow((string)form[0], format, w + (r + 1) * rowBytes, row.Q8, k), second);
+                }
+            }
+        }
+    }
+
+    /// <summary>The host's dispatch (<see cref="IntDot.FusedDot"/>) takes the sdot kernels where it uses them.</summary>
+    [Fact]
+    public void HostDispatchUsesSdotKernels()
+    {
+        if (!IntDot.UsesSdotFusedDot)
+        {
+            return;
+        }
+
+        foreach (var type in s_types)
+        {
+            var dt = DataType.Get(type);
+            var format = Quant.FormatOf(dt)!.Value;
+            Assert.True(IntDot.HasFusedDot(format), type);
+            const int K = 512;
+            var weights = RandomRows(dt, format, K, 1, seed: 2);
+            var x = Kit.Rand(K, 3, 1f);
+            using var row = new ActivationRow(K);
+            fixed (float* px = x)
+            fixed (byte* w = weights)
+            {
+                IntDot.Quantize(px, K, row.Q8);
+                float expected = OneRow((string)Forms().First()[0], format, w, row.Q8, K);
+                Assert.Equal(expected, IntDot.FusedDot(format, w, row.Q8, K));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Single-thread matvec throughput of the host's fused dot against Decode + Dot (<c>SHARPLIGHT_BENCH=1</c>; printed as
+    /// <c>int dot ...</c> lines, which macos.yml turns into notices): weight GB/s over 16 MiB of rows (from memory, as in decode).
+    /// </summary>
+    [Fact]
+    public void MatvecMicroBench()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        const int K = 1024;
+        var x = Kit.Rand(K, 7, 1f);
+        using var row = new ActivationRow(K);
+        fixed (float* px = x)
+        {
+            IntDot.Quantize(px, K, row.Q8);
+        }
+
+        var u = (byte*)NativeMemory.AlignedAlloc((nuint)IntDot.DecodedBytes(K), 64);
+        float* a = (float*)(u + K);
+        float* b = a + K / IntDot.GroupSize;
+        var level = CpuIsa.Level;
+        foreach (var type in s_types)
+        {
+            var dt = DataType.Get(type);
+            var format = Quant.FormatOf(dt)!.Value;
+            if (!IntDot.HasFusedDot(format))
+            {
+                continue;
+            }
+
+            long rowBytes = dt.ByteSize(K);
+            foreach (long totalBytes in new long[] { 16L << 20 })
+            {
+                int rows = (int)(totalBytes / rowBytes);
+                var weights = RandomRows(dt, format, K, rows, seed: 1);
+                float sink = 0f;
+                fixed (byte* pinned = weights)
+                {
+                    byte* w = pinned;
+                    double decoded = Best(() =>
+                    {
+                        for (int r = 0; r < rows; r++)
+                        {
+                            IntDot.Decode(format, w + r * rowBytes, K, u, a, b);
+                            sink += IntDot.Dot(level, u, a, b, IntDot.HasSmallCodes(format), row.Q8, K);
+                        }
+                    });
+                    double fused = Best(() =>
+                    {
+                        for (int r = 0; r < rows; r++)
+                        {
+                            sink += IntDot.FusedDot(format, w + r * rowBytes, row.Q8, K);
+                        }
+                    });
+                    double bytes = (double)rows * rowBytes;
+                    Console.Error.WriteLine($"int dot {type} {CpuIsa.Name(level)} k={K} {(totalBytes >> 10)} KiB: decode+dot {bytes / decoded / 1e9:F1} GB/s, "
+                        + $"fused {bytes / fused / 1e9:F1} GB/s ({decoded / fused:F2}x) single thread{(float.IsNaN(sink) ? " (nan)" : "")}");
+                }
+            }
+        }
+
+        NativeMemory.AlignedFree(u);
+    }
+
+    private static double Best(Action pass)
+    {
+        pass();
+        double best = double.MaxValue;
+        for (int round = 0; round < 7; round++)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            pass();
+            best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
+        }
+
+        return best;
+    }
+
+    private static void AssertMatches(string form, WeightFormat format, byte* w, Q8Row x, int k, string label)
+    {
+        var u = new byte[k];
+        var a = new float[k / IntDot.GroupSize];
+        var b = new float[k / IntDot.GroupSize];
+        fixed (byte* pu = u)
+        fixed (float* pa = a, pb = b)
+        {
+            IntDot.Decode(format, w, k, pu, pa, pb);
+            float expected = IntDot.Dot(CpuIsaLevel.Scalar, pu, pa, pb, IntDot.HasSmallCodes(format), x, k);
+            float actual = OneRow(form, format, w, x, k);
+            double magnitude = 0;
+            for (int i = 0; i < k; i++)
+            {
+                magnitude += Math.Abs((a[i / IntDot.GroupSize] * u[i] + b[i / IntDot.GroupSize]) * x.Q[i] * x.LaneScales[i / 4]);
+            }
+
+            Assert.True(Math.Abs(expected - actual) <= 1e-5 * magnitude + 1e-6, $"{form} {label}: {actual} vs {expected} (magnitude {magnitude})");
+            foreach (var other in Forms())
+            {
+                Assert.Equal(actual, OneRow((string)other[0], format, w, x, k));
+            }
+        }
+    }
+
+    private static float OneRow(string form, WeightFormat f, byte* w, Q8Row x, int k) => form switch
+    {
+        "neondot" => IntDot.FusedDotSdot<IntDotSdotNeon>(f, w, x, k),
+        "neon" => IntDot.FusedDotSdot<IntDotSdotWidenNeon>(f, w, x, k),
+        _ => IntDot.FusedDotSdot<IntDotSdotSsse3>(f, w, x, k),
+    };
+
+    private static void TwoRows(string form, WeightFormat f, byte* w0, byte* w1, Q8Row x, int k, out float r0, out float r1)
+    {
+        switch (form)
+        {
+            case "neondot":
+                IntDot.FusedDot2Sdot<IntDotSdotNeon>(f, w0, w1, x, k, out r0, out r1);
+                break;
+            case "neon":
+                IntDot.FusedDot2Sdot<IntDotSdotWidenNeon>(f, w0, w1, x, k, out r0, out r1);
+                break;
+            default:
+                IntDot.FusedDot2Sdot<IntDotSdotSsse3>(f, w0, w1, x, k, out r0, out r1);
+                break;
+        }
+    }
+
+    /// <summary>Random block bytes (every code, Q8_0's -128 included) with finite f16 scales.</summary>
+    private static byte[] RandomRows(DataType dt, WeightFormat format, int k, int rows, int seed)
+    {
+        var weights = new byte[rows * dt.ByteSize(k)];
+        new Random(seed).NextBytes(weights);
+        int[] halves = format switch
+        {
+            WeightFormat.Q4_K => [0, 2],
+            WeightFormat.Q6_K => [208],
+            _ => [0],
+        };
+        for (long blk = 0; blk < weights.Length / dt.BlockBytes; blk++)
+        {
+            foreach (int at in halves)
+            {
+                float v = (0.01f + 0.001f * (blk % 9)) * (at == 2 ? 0.5f : 1f) * (blk % 5 == 3 ? -1f : 1f);
+                BitConverter.TryWriteBytes(weights.AsSpan((int)(blk * dt.BlockBytes) + at, 2), (Half)v);
+            }
+        }
+
+        return weights;
+    }
+}
