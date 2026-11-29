@@ -147,10 +147,10 @@ internal sealed class DeepSeek4GgufMapping : IGgufArchitectureMapping
         ["per_layer_token_embd.weight"] = "engram.table.weight",
     };
 
-    /// <summary>Per-layer tensors, GGUF suffix to canonical suffix.</summary>
     /// <summary>The per-layer tensors of the trunk, GGUF suffix to canonical suffix (the importance matrix's llama.cpp names, <see cref="GgufLayerNames"/>).</summary>
     internal static IReadOnlyDictionary<string, string> LayerTensors => s_layer;
 
+    /// <summary>Per-layer tensors, GGUF suffix to canonical suffix.</summary>
     private static readonly Dictionary<string, string> s_layer = new(StringComparer.Ordinal)
     {
         ["attn_norm.weight"] = "input_norm.weight",
