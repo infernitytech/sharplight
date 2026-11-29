@@ -89,6 +89,13 @@ public static class CanonicalKeys
 
     /// <summary>Characters (string) a unigram tokenizer removes before tokenizing, with the text lower-cased by <see cref="TokenizerLowercase"/>.</summary>
     public const string TokenizerStripChars = "tokenizer.strip_chars";
+    /// <summary>Unigram: whitespace a <c>Strip</c> normalizer removes from each text segment (string: "left", "right" or "both"; default none).</summary>
+    public const string TokenizerStripWhitespace = "tokenizer.strip_whitespace";
+    /// <summary>
+    /// Unigram: Unicode normalization of the text (string: "nfkc", the default approximation of SentencePiece's nmt_nfkc map, "nfc" or "none";
+    /// transformers 5 builds spm-only DeBERTa-v2 tokenizers with NFC).
+    /// </summary>
+    public const string TokenizerUnicodeNormalization = "tokenizer.unicode_normalization";
     /// <summary>Longest input in tokens the model was trained for (int; embedding / reranking models).</summary>
     public const string TokenizerMaxLength = "tokenizer.max_length";
 

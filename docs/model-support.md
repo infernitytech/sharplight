@@ -3858,7 +3858,7 @@ Check of the tool path: stabilityai/sd-turbo (`StableDiffusionPipeline`) and Wan
 | 4 | nvidia/Nemotron-3.5-Rerank-1B-BF16 | 2026-11-13 | 894 / 2 | `mistral3` sequence classifier (`is_causal: false`, mean pooling, `score` head, sentence-transformers prompt template, remote code), NVIDIA license | rejected (`language_model.score.weight` unmapped). Needs the bidirectional Ministral 3 path plus the score head of 23.8 on a decoder, and the prompt template; about 1 day |
 | 5 | tencent/OmniEVIE-4B | 2026-11-24 | 399 / 20 | `qwen3_5` with custom projection heads | rejected (`custom_text_proj`, `mlp_w1`, ... unmapped) |
 | 6 | Linkup-Platform/linkup-sparseup-embed-v2 | 2026-11-18 | 224 / 15 | ModernBERT SPLADE (`vocab_fold_index`) | rejected: SPLADE output exists since #26 (section 35) for BERT MLM heads; ModernBERT MLM heads and `vocab_fold_index` are not read yet |
-| 7 | perplexity-ai/pplx-embed-v2-context-0.6b, jinaai/jina-embeddings-v5-text-nano, knowledgator/EdgeCoder | 2026-10 / 01 / 10 | 2.2k, 84k, 3.3k | `pplx_contextual_qwen3_5`, `jina_embeddings_v5`, `deberta-v2` | rejected: model_type not supported |
+| 7 | perplexity-ai/pplx-embed-v2-context-0.6b, jinaai/jina-embeddings-v5-text-nano, knowledgator/EdgeCoder | 2026-10 / 01 / 10 | 2.2k, 84k, 3.3k | `pplx_contextual_qwen3_5`, `jina_embeddings_v5`, `deberta-v2` | rejected: model_type not supported (EdgeCoder: `deberta-v2` imports since #196, section 38) |
 | 8 | opensearch-project/opensearch-neural-embed-v1, microsoft/harrier-oss-v1-27b, facebook/meta-encoder-v1 | 2026-11 / 03 / 11 | 615, 7.7k, 936 | `qwen3`, `gemma3_text`, `muse_glimmer` | import; tokenizers identical. Not compared |
 | 9 | minishlab/blink-8M, -code-16M, -multilingual-64M | 2026-11 | 2.7k / 33 | model2vec static embeddings | not checked (no importer) |
 
@@ -4632,7 +4632,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |
 | 14 | hindsight-ai/hs-embed-1 | embeddings | 39k / 10 | ModernBERT (mmBERT-small) F32, mean pooling | **verified**, no code change: 8 texts tokenized identically, cosine to sentence-transformers above 0.9999995 on CPU and CUDA (`ReferenceTests.Embeddings`, new fixture); catalog entry `hs-embed-1` (companion of hs-rerank-1) |
-| 15 | knowledgator/EdgeCoder-Multilingual-61M, -31M | embeddings | 3.5k / 31 | `deberta-v2` | rejected. DeBERTa-v2/v3 HF import: #196 |
+| 15 | knowledgator/EdgeCoder-Multilingual-61M, -31M | embeddings | 3.5k / 31 | `deberta-v2` | **verified** (-31M, section 38, #196): last hidden states match transformers on CPU and Vulkan |
 | 16 | laion/clap2-large-audioxl-s1B, tencent/OmniEVIE-4B, Nemotron-3.5-Rerank-1B | embeddings | 3.7k, 861, 1.7k | `clap2`, `qwen3_5` + heads, `mistral3` | rejected (`clap2` model_type; the other two as in 23.7) |
 | 17 | apple/DepthPro2 (+ -H / -L / -B / -S), llamaindex/OCRia-nano-1, Remtir/AksonOCR-Lite | vision | 0–28k / 1.4k | no safetensors / GGUF in the repositories (Core ML, LiteRT or own formats) | not checked |
 | 18 | briaai/RMBG-3.0 | vision (matting) | 623 / 692 | gated | not checked (this token has no access; RMBG-2.0 is verified, section 14) |
@@ -4865,3 +4865,38 @@ Verification:
   - The llama.cpp PR was not built on fedora-ws, so the GPU runs are compared with the CPU trace only. The traces are in the artifact
     `reports/kolibri11-gpu-issue-259.tar.gz`.
 - **Assets**: the tiny assets are the artifact `models/tiny-kolibri11-issue-192.tar.gz` (extract into `~/models`).
+
+## 38. DeBERTa-v2 / v3 encoders (2026-11-29, issue #196)
+
+HF `deberta-v2` (DeBERTa-v2 / v3 and their fine-tunes) imports into the canonical `encoder` (`DebertaV2HfMapping`):
+
+- **Disentangled attention** (`DisentangledPositions`): the c2p / p2c terms use the shared `rel_embeddings` after their LayerNorm
+  (`norm_rel_ebd`), projected by the layer's key / query projection (`share_att_key`) or by `pos_key_proj` / `pos_query_proj`. They use
+  exact distances or log `position_buckets` (`make_log_bucket_position` in float32, checked for every distance up to ±1024), and the scale
+  1 / √(d · (1 + terms)). The projected tables do not depend on the tokens, so they are computed on the host once per load (derived f32
+  weights `layers.{i}.attention.relative_{keys,queries}`). Each pass multiplies its q / k rows with them (`MatMulId`, the head as the
+  expert) into a [T, H, 2 · 2 span] bias. The `Attention` op adds the bias by distance through the `disentangled_index` column table
+  (`DisentangledAttention`): the CPU AttentionOp (not the tiled path) and the GPUs' per-(head, query) kernel (`DIS_BIAS`) do this.
+  There is no flash-kernel path yet.
+- **Heads**: `…ForSequenceClassification` (ContextPooler with `pooler_hidden_act` → `classifier.pre` / `.out`, the `classify` graph, so
+  `TextRerankerClient` scores pairs) and `…ForTokenClassification` (`token_classifier`, the new `classify_tokens` graph, per-row
+  logits). `id2label` goes into `classifier.labels`. `embed_proj` (embedding_size below hidden_size, EdgeCoder) is the
+  `token_embedding_projection`.
+- **Tokenizer**: tokenizer.json Unigram with the `Strip` normalizer (`tokenizer.strip_whitespace`) and NFC (`tokenizer.unicode_normalization`).
+  Checkpoints with only `spm.model` (microsoft/deberta-v3-base, -xsmall) get the tokenizer.json that transformers 5's DebertaV2Tokenizer
+  builds (`HfTokenizerTranslator.DebertaSpm.cs`). `split_by_punct` is rejected.
+- **Not supported**: the convolution layer of DeBERTa-v2 xlarge / xxlarge (`conv_kernel_size`), attention_head_size ≠ hidden / heads.
+
+Verification (`DebertaTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_deberta_reference.py`, transformers 5.24.1;
+all sequences of a model packed into one pass; Vulkan on llvmpipe; CUDA and real-GPU Vulkan are still open):
+
+| Model | Check | CPU | Vulkan |
+|---|---|---|---|
+| microsoft/deberta-v3-base (spm.model only) | 7 texts, tokens identical; last hidden states, max rel. error | 9.7e-6 | 8.3e-4 |
+| microsoft/deberta-v3-xsmall | as above | 3.2e-6 | 6.6e-4 |
+| knowledgator/EdgeCoder-31M (buckets 512, embed_proj) | as above | 3.8e-6 | 3.1e-3 |
+| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | NLI pair logits, max abs. error, same labels | 5.3e-6 | 9.3e-4 |
+| tiny random (v3 classifier, v2 token classifier with exact distances / pos_k / pos_q / position_biased_input, c2p only) | logits / rows | ≤ 1.5e-6 | ≤ 1e-3 |
+
+The catalog lists the two backbones (`deberta-v3-base`, `edgecoder-31m`, level partial: feature extractors, not trained sentence
+embeddings). Text-classification / NER task clients over `classify` / `classify_tokens` are a follow-up, and so is a catalog entry for the NLI classifier.
