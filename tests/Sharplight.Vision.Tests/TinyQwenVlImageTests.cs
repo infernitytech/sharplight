@@ -20,7 +20,8 @@ namespace Sharplight.Vision.Tests;
 /// unshuffle with LayerNorm and MLP, the LFM2 hybrid language model) checkpoints come from mk_tiny_siglip_vl.py, their references from
 /// siglip_vl_reference.py (GGUF variants only for Gemma 3 and Idefics3: the Hugging Face importer does not read their towers; LFM2-VL both ways).
 /// The tiny Mistral 3 (Pixtral tower: interleaved 2-D rotary embedding, RMS norms, patch merger, [IMG_BREAK] rows; mk_tiny_mistral3_vl.py,
-/// both ways) has its reference from siglip_vl_reference.py too, as do the tiny InternVL checkpoints (InternViT with a class row per tile,
+/// both ways) and the tiny LLaVA + Pixtral (pixtral-12b's layout: no merger, biased projector; mk_tiny_llava_pixtral.py, Hugging Face only, #206)
+/// have their references from siglip_vl_reference.py too, as do the tiny InternVL checkpoints (InternViT with a class row per tile,
 /// layer scales, pixel shuffle and the LayerNorm-GELU projector, tiles then the thumbnail framed by &lt;img&gt; / &lt;/img&gt;; -rms: the 6B ViT's RMS
 /// norms with full-width query / key norms; mk_tiny_siglip_vl.py, both ways since #137) and the tiny MiniCPM-V 4.6 checkpoints (SigLIP tower with NaViT
 /// position buckets, the window-attention ViT merger and the 2×2 DownsampleMLP on an overview plus slices, the &lt;image&gt; / &lt;slice&gt; prompt with
@@ -88,6 +89,8 @@ public class TinyQwenVlImageTests
     [InlineData("tiny-random-inkling2-small-vl", true)]
     [InlineData("tiny-random-mistral3-vl", false)]
     [InlineData("tiny-random-mistral3-vl", true)]
+    [InlineData("tiny-random-llava-pixtral", false)]
+    [InlineData("tiny-random-llava-pixtral", true)]
     [InlineData("tiny-random-minicpmv4_6", false)]
     [InlineData("tiny-random-minicpmv4_6", true)]
     [InlineData("tiny-random-minicpmv4_6-4x", false)]

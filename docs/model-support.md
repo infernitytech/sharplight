@@ -566,7 +566,7 @@ llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file na
 |---|---|---|---|
 | Qwen vision | qwen2vl, qwen3vl (DeepStack), qwen3.5 merger (`qwen3vl_merger`) | Qwen2-VL/2.5-VL, Qwen3-VL(-MoE), Qwen3.5/3.6/3.8 | supported: qwen3_5, Qwen3-VL (DeepStack), Qwen2-VL (`qwen2vl_merger`) and Qwen2.5-VL (`qwen2.5vl_merger`, windowed attention) |
 | SigLIP / LLaVA-like | siglip, llava, internvl, minicpmv, mobilenetv5 (Gemma 3n), gemma4v/uv, kimivl, kimik25, lfm3vl, step3vl, magevl, mimovl, youtuvl, ling3vl, exaone4_5, nemotron-v2-vl, granite4-vision | Gemma 3/4, SmolVLM, InternVL, MiniCPM-V, GLM-4.xV, Kimi-VL, LFM2-VL, Step3-VL | missing (ViT tower graph exists in VisionTowerGraph; per-family resamplers/mergers and preprocessing missing; **done**: paddleocr (SigLIP tower + mlp_AR projector), glm4v (patch norm, bicubic position grid, convolution merger, GLM projector), gemma3, idefics3, lfm2 (the siglip.cpp LFM2 branch), lfm3vl (#109), internvl (#100), minicpmv4_6 (#101), minicpmv4_7 (#140) and kimivl / kimik25 / kimik31 (#131) on the shared tower graph) |
-| Pixtral | pixtral | Mistral-3 / Ministral-3 / Pixtral | supported (#87): Ministral 3 / Mistral Small 3.x with the patch merger; Pixtral-12B (no merger) verified (#132); safetensors `mistral3` towers too (#132) |
+| Pixtral | pixtral | Mistral-3 / Ministral-3 / Pixtral | supported (#87): Ministral 3 / Mistral Small 3.x with the patch merger; Pixtral-12B (no merger) verified (#132); safetensors `mistral3` towers too (#132), `llava` + pixtral (pixtral-12b) and real Ministral-3-3B / pixtral-12b safetensors verified (#206) |
 | Llama 4 | llama4 | Llama 4 | supported (#130): the tower verified against transformers on Scout's mmproj; end to end with the text model not run |
 | OCR / document | deepseekocr(2), paddleocr, dotsocr, dots3note, hunyuanvl, cogvlm | DeepSeek-OCR, PaddleOCR-VL, dots.ocr, HunyuanOCR, CogVLM | missing |
 | Audio encoders | whisper-enc, conformer, voxtral-rt, qwen3a, granite-speech, parakeet, nemotron-transcribe, mimo-audio, lfm3a, gemma4a/ua, muse-spark-audio, nemotron-omni | Ultravox/Voxtral, Qwen3-Omni, Granite-Speech, Gemma 4 audio, ASR | missing (whisper/parakeet ONNX paths exist for ASR separately) |
@@ -746,12 +746,28 @@ follows transformers' PixtralImageProcessor (`resize.mode` `longest_edge`: shrun
 merge units; an image above the encoder's token bound, 1024 tokens unless `ImageTokens.MaxTokens` is raised, is then scaled down like the smart
 resize), so it differs from the mmproj path (llama.cpp's 8..1024-token smart resize) for images that need resizing. Verified:
 tiny-random-mistral3-vl vs transformers (`Tiny_qwen_vl_image_prompt_matches_transformers`: embeddings 5e-7 relative RMS, logits, greedy, CPU and
-Vulkan) and `Target_size_matches_the_reference_pixtral_resize`. `LlavaForConditionalGeneration` checkpoints (`llava`, the mistral-community/pixtral-12b
-safetensors) are not imported (#206). Pixtral-12B through the GGUF entry (ggml-org/pixtral-12b-GGUF Q4_K_M + F16 mmproj: patch 16, no merger, LLaVA
+Vulkan) and `Target_size_matches_the_reference_pixtral_resize`. Pixtral-12B through the GGUF entry (ggml-org/pixtral-12b-GGUF Q4_K_M + F16 mmproj: patch 16, no merger, LLaVA
 projector with biases) on llama.cpp's test image at 512×384 (`PixtralVisionTests`): image embeddings 3.4e-3 relative RMS from libmtmd's (its f16
 activation rounding), 64 greedy tokens identical to llama-mtmd-cli (HEAD 15fcfc735, CPU). That needed a tokenizer fix: the GGUF has no
 `tokenizer.ggml.add_bos_token`, and llama.cpp's default for the `pixtral` / `tekken` pre-tokenizers is BOS, which the engine's preset lacked (without
 BOS the 8th token flipped).
+
+**LLaVA + Pixtral safetensors and real Pixtral towers (#206, 2026-11-29).** `LlavaPixtralHfMapping` imports `LlavaForConditionalGeneration`
+(`llava`) with a `vision_config` of model type `pixtral` (mistral-community/pixtral-12b): the Mistral (or Llama) text model of `DecoderHfMapping` from
+`language_model.model.*` / `language_model.lm_head.*` (or transformers 5's `model.language_model.*` / `lm_head.*`) and the tower of
+`Mistral3VisionHfMapping` (merge 1, no projector norm, `linear_1` → `projector_hidden_act` → `linear_2` with biases; `[IMG_BREAK]` the text embedding
+row). Other LLaVA towers (CLIP) and `vision_feature_select_strategy` `default` are refused. pixtral-12b's config.json leaves most sizes at their
+class defaults, so `vision_config` falls back to `PixtralVisionConfig`'s (width 1024, 24 layers, 16 heads, ffn 4096, 3 channels) and a `mistral`
+`text_config` to `MistralConfig`'s (`HfConfig`'s nested text defaults: 32 heads, SiLU, untied embeddings, ...). References:
+`tools/pixtral_hf_reference.py <dir> <png> <out>` (transformers 5.24 with float32 activations on the checkpoint's bf16 weights, Linear weights upcast
+per call, so the 12B fits in ~30 GB; writes the image rows with the `[IMG_BREAK]` rows as `.bin` and the prompt / greedy as `.json`). Verified:
+tiny-random-llava-pixtral (`mk_tiny_llava_pixtral.py`, pixtral-12b's tokenizer; `Tiny_qwen_vl_image_prompt_matches_transformers`: embeddings 4e-7
+relative RMS, logits and 16 greedy tokens, CPU and Vulkan on llvmpipe) and, in `PixtralHfVisionTests` (CPU): pixtral-12b BF16 on the moon image
+at 512×384 (791 rows: embeddings 4.5e-6 relative RMS, all 64 greedy tokens equal to transformers; the GGUF Q4_K_M path writes "related to space
+exploration" where both say "in space exploration", quantization) and Ministral-3-3B-Instruct-2512-BF16 (`mistral3`, the first real Mistral 3
+safetensors tower) on llama.cpp's test-1.jpeg resized to 644×476 (23 × 17 merged tokens + 16 breaks: embeddings 1.3e-5 relative RMS, 48 greedy
+tokens equal). Assets (references, images, the tiny checkpoint): artifact `models/pixtral-hf-refs-issue-206.tar.gz` (into `~/models/hf`; the
+checkpoints themselves come from the Hub).
 
 **kimivl / kimik25 / kimik31 (#131, 2026-11-27).** MoonViT, the tower of Kimi-VL-A3B (`kimivl`, text `deepseek2`), Kimi K2.5 (`kimik25`, text
 `deepseek2`) and Kimi K3.1 (`kimik31`, text `kimi-k31`), all on the canonical `latent_decoder`, which now takes a vision tower (primary or `mmproj`
@@ -4693,7 +4709,7 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   pairs, key RMS norm without bias). Every norm is a `GatedNorm` (RMS norm · 2 · sigmoid(W_down · silu(W_up · n)), rank 16; `GatedRmsNorm`,
   canonical `{norm}.gate_up.weight` / `{norm}.gate_down.weight`, `norm.gate_scale`), with sandwich norms after both sub-layers, SwiGLU clamped at
   10 in every MLP (gate before the SiLU, up symmetric), DeepSeek-V3 sigmoid routing (192 experts, top 8, one shared expert, scale 2.5) and logits
-  soft-capped at 30. The NextN layer is not imported (#201).
+  soft-capped at 30. The NextN layer is the `--speculate-mtp` draft head (#201, below).
 - **GGUF**: llama.cpp's qwen3next names for the delta layers (`attn_qkv` = [q | k | v], `attn_gate` = z, `ssm_*`), deepseek2's for MLA (`attn_k_b` /
   `attn_v_b`, `attn_gate` the output gate), `{norm}_gate_up` / `{norm}_gate_down` for the gates, `attention.recurrent_layers` marking the delta
   layers. The files store none of the gating factors or the latent scaling, and the converter folds none of them into the weights (every norm,
@@ -4736,7 +4752,20 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   (`Case.GpuNearTies`): the 7th may be another token within 0.01 of the top, and every other step (margins ≥ 0.035) has to match. The
   CPU keeps the plain greedy comparison. The full Q4_K_M on Vulkan answers the one-sentence prompt with "The capital of France is Paris."
   after its thinking, at 154 tok/s decode (95 tokens).
-- **Open**: the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
+- **MTP draft head** (#201): the NextN layer (`num_nextn_predict_layers` 1; HF `model.layers.{num_hidden_layers}.*`, GGUF `blk.32.*` with
+  `nextn.*`) maps below `mtp.layers.0.` like DeepSeek-V3's: a latent-attention layer with the output gate, sandwich GatedNorms and a dense MLP
+  (clamped at the trunk's limit, `mtp.mlp.swiglu_clamp`). Its `enorm` / `hnorm` / `shared_head.norm` are GatedNorms too, so `MtpDraftHead.Build`
+  applies a norm's gate when the norm has one (`normGateScale`) and soft-caps the draft logits like the trunk's. The layer's DSA indexer is
+  dropped (`nextn_is_sparse` false: the draft attends densely), and so are its embedding / LM head copies, which equal the trunk's bit for bit
+  in ai-sage/GigaChat4-37B-A4B (checked by ranged reads of the safetensors); a recurrent NextN block (`nextn_is_linear`, `recurrent_layers`)
+  stays unimported. The remote code has no MTP forward, so the tiny reference is built from its own modules: `mk_tiny_gigachat4_mtp.py` adds
+  a random NextN layer in the release's layout to tiny-random-gigachat4 (→ `tiny-random-gigachat4-mtp`; `mk_tiny_gigachat4_gguf.py` writes
+  it as `blk.8.nextn.*`) and drafts with `GigaChat4DecoderLayer` and `GigaChat4GatedNorm` on the trunk's final-norm hidden states. The engine
+  proposes those drafts (3 prompts × 3 chained drafts, smallest top-2 gap 0.096) and speculative greedy output equals plain greedy output,
+  HF and GGUF, on CPU and Vulkan (llvmpipe) (`SpeculativeDecodingTests.GigaChat4MtpHead_*`). Dropping the head's gates fails every reference
+  case. The random head is accepted 0 of 444 times. Real-weight acceptance is not measured yet. Assets: artifact
+  `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+- Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
 
 ## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)
 

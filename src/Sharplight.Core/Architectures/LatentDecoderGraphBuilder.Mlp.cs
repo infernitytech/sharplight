@@ -71,15 +71,14 @@ internal sealed partial class LatentDecoderGraphBuilder
 
     /// <summary>
     /// The activation of the dense MLP and shared experts of the layer below <paramref name="p"/>: SwiGLU with clamped operands when
-    /// <c>mlp.swiglu_clamp</c> gives the layer a limit (with <c>mlp.swiglu_clamp_input</c> on the gate before the SiLU, see
+    /// <c>mlp.swiglu_clamp</c> gives the layer a limit (<c>mtp.mlp.swiglu_clamp</c> the draft layers) (with <c>mlp.swiglu_clamp_input</c> on the gate before the SiLU, see
     /// <see cref="ClampedSwigluActivation"/>), the model's activation otherwise.
     /// </summary>
     private IMlpActivation MlpActivation(string p)
     {
         int layer = TrunkLayer(p);
-        return layer >= 0 && layer < _hp.MlpSwigluClamp.Length && _hp.MlpSwigluClamp[layer] > 0f
-            ? new ClampedSwigluActivation(_hp.MlpSwigluClamp[layer], _hp.MlpSwigluClampInput)
-            : _activation;
+        float limit = layer < 0 ? _hp.DraftMlpSwigluClamp : layer < _hp.MlpSwigluClamp.Length ? _hp.MlpSwigluClamp[layer] : 0f;
+        return limit > 0f ? new ClampedSwigluActivation(limit, _hp.MlpSwigluClampInput) : _activation;
     }
 
     // The trunk layer index of a weight prefix ("layers.{i}."), -1 for the draft layers ("mtp.layers.{j}.").

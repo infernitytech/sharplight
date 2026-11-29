@@ -1,6 +1,7 @@
 """Writes a GigaChat4 HF checkpoint (tiny-random-gigachat4 from mk_tiny_remote_code.py) as an f32 GGUF in the layout of ai-sage's own converter
 (the `gigachat4` architecture of ai-sage/GigaChat4-37B-A4B-GGUF; llama.cpp has no converter for it). Keys and tensor names follow the released
-Q4_K_M file; the multi-token-prediction layer is left out (the engine does not import it).
+Q4_K_M file. The multi-token-prediction layer (model.layers.{num_hidden_layers}.*, from mk_tiny_gigachat4_mtp.py) becomes blk.{num_hidden_layers}
+with the nextn.* tensors when the checkpoint has it.
 
 Usage: python mk_tiny_gigachat4_gguf.py <hf_dir> <out.gguf>        (needs gguf, numpy, safetensors)
 """
@@ -42,7 +43,7 @@ def main():
     w = GGUFWriter(out, arch)
     w.add_name("tiny-random-gigachat4")
     w.add_uint32(f"{arch}.norm_gate_rank", 16)
-    w.add_uint32(f"{arch}.block_count", L + 1)   # the NextN block counts (and is absent here, like the trunk-only use)
+    w.add_uint32(f"{arch}.block_count", L + 1)   # the NextN block counts (even when the checkpoint has none)
     w.add_uint32(f"{arch}.nextn_predict_layers", 1)
     w.add_uint32(f"{arch}.context_length", c["max_position_embeddings"])
     w.add_uint32(f"{arch}.embedding_length", c["hidden_size"])
@@ -130,14 +131,22 @@ def main():
     norm("output_norm", "model.norm")
     put("output.weight", tensors["lm_head.weight"])
     r = hv // hk
-    for il in range(L):
+    nextn = f"model.layers.{L}.eh_proj.weight" in tensors
+    for il in range(L + 1 if nextn else L):
         p, g = f"model.layers.{il}.", f"blk.{il}."
+        if il == L:
+            norm(g + "nextn.enorm", p + "enorm")
+            norm(g + "nextn.hnorm", p + "hnorm")
+            norm(g + "nextn.shared_head_norm", p + "shared_head.norm")
+            put(g + "nextn.eh_proj.weight", tensors[p + "eh_proj.weight"])
+            put(g + "nextn.embed_tokens.weight", tensors[p + "embed_tokens.weight"])
+            put(g + "nextn.shared_head_head.weight", tensors[p + "shared_head.head.weight"])
         norm(g + "attn_norm", p + "input_layernorm")
         norm(g + "post_attention_norm", p + "post_self_attn_layernorm")
         norm(g + "ffn_norm", p + "post_attention_layernorm")
         norm(g + "post_ffw_norm", p + "post_feedforward_layernorm")
         a = p + "self_attn."
-        if il in full:
+        if il in full or il == L:
             norm(g + "attn_q_a_norm", a + "q_a_layernorm")
             norm(g + "attn_kv_a_norm", a + "kv_a_layernorm")
             put(g + "attn_q_a.weight", tensors[a + "q_a_proj.weight"])
@@ -148,10 +157,11 @@ def main():
             put(g + "attn_v_b.weight", kvb[:, nope:, :])                      # [H, v, latent]
             put(g + "attn_output.weight", tensors[a + "o_proj.weight"])
             put(g + "attn_gate.weight", tensors[a + "gate_proj.weight"])
-            put(g + "indexer.attn_q_b.weight", tensors[a + "indexer.wq_b.weight"])
-            put(g + "indexer.attn_k.weight", tensors[a + "indexer.wk.weight"])
-            put(g + "indexer.k_norm.weight", tensors[a + "indexer.k_norm.weight"])
-            put(g + "indexer.proj.weight", tensors[a + "indexer.weights_proj.weight"])
+            if a + "indexer.wq_b.weight" in tensors:
+                put(g + "indexer.attn_q_b.weight", tensors[a + "indexer.wq_b.weight"])
+                put(g + "indexer.attn_k.weight", tensors[a + "indexer.wk.weight"])
+                put(g + "indexer.k_norm.weight", tensors[a + "indexer.k_norm.weight"])
+                put(g + "indexer.proj.weight", tensors[a + "indexer.weights_proj.weight"])
         else:
             qkvz = tensors[a + "in_proj_qkvz.weight"].reshape(hk, 2 * dk + 2 * r * dv, -1)
             q, k = qkvz[:, :dk], qkvz[:, dk:2 * dk]
@@ -168,7 +178,7 @@ def main():
             put(g + "ssm_norm.weight", tensors[a + "norm.weight"])
             put(g + "ssm_out.weight", tensors[a + "out_proj.weight"])
         m = p + "mlp."
-        if il < c["first_k_dense_replace"]:
+        if il < c["first_k_dense_replace"] or il == L:
             for kind in ("gate", "up", "down"):
                 put(g + f"ffn_{kind}.weight", tensors[m + f"{kind}_proj.weight"])
         else:
