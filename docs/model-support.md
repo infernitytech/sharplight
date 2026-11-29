@@ -4796,7 +4796,7 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   artifact `models/triposr-reference-issue-27.tar.gz` (`multiclaude artifact get … ~/models/3d/TripoSR -x`).
 - **Open**: Hunyuan3D 2.x (#228), VGGT (#229), the catalog entry (#230), a learned background remover in front of TripoSR (#231), texture baking.
 
-## 37. Kolibri 1.1 (2026-11-28, issue #192)
+## 37. Kolibri 1.1 (2026-11-28, issue #192; GPUs 2026-11-29, #259)
 
 Aleph-Alpha/Kolibri-1.1 (HF `kolibri1_1`, transformers main) and Aleph-Alpha/Kolibri-1.1-GGUF (`kolibri1`, llama.cpp PR 32891) load. Kolibri 1.1
 is Kolibri 1 with two dense leading layers, and with sparse attention in its NoPE global layers (every 5th):
@@ -4834,7 +4834,34 @@ Verification:
   - A 3442-token prompt (sparse selection) matches all 48 tokens.
   - A 19913-token prompt (pools of blocks) matches all 32 tokens; its smallest margin is 0.06. On the CPU, Sharplight takes 5 min and
     llama.cpp without flash attention 17 min.
-- **GPU**: the kernels compile to SPIR-V, CUDA C++, Metal and PTX (`IndexerKernelCodeTests`, `IndexerCodeTests`, `Nvfp4Tests`). The GPU runs
-  (oracle tests `SparseAttentionTests.IndexerTopKPoolAndForcedAcrossSteps`, `Nvfp4Tests.MatchesTheCpu`, the family cases on CUDA / Vulkan
-  and the real model on a GPU) are #259.
+- **GPU** (#259, RTX 4090, CUDA and Vulkan):
+  - The kernels compile to SPIR-V, CUDA C++, Metal and PTX (`IndexerKernelCodeTests`, `IndexerCodeTests`, `Nvfp4Tests`, `Nvfp4CodeTests`).
+  - The oracle tests pass on both providers: `Nvfp4Tests.MatchesTheCpu`, `SparseAttentionTests.IndexerTopKPoolAndForcedAcrossSteps` and the
+    older `IndexerTopKGroupsAcrossSteps` / `IndexerTopKAcrossSteps`.
+  - The four tiny family cases match transformers on CUDA and on Vulkan (`FamilyGenerationTests`).
+  - Batched decoding equals single-sequence decoding on Vulkan (`ExtendedFamilyServingTests`), with the f16 matrix units off for these two
+    models. The f16 GEMMs of prompt-sized passes move a few of the tiny model's values across an NVFP4 rounding step, and its indexer picks
+    then flip. A 37-row prompt pass is then 1.2 logits off token-by-token decoding, and 1e-3 off with f32 GEMMs. The two runs split the
+    prompts into different rows per pass, so only f32 GEMMs make the comparison a check of the multi-sequence and paged indexer kernels.
+  - The DeepSeek-V4 / V4.1, MiniMax-M3, GLM-5.3-Flash, DSA (DeepSeek-V3.2, GLM-MoE-DSA) and Hy-v4 cases present on fedora-ws still pass
+    on both providers. Their sparse-regime tiny models (`*-sparse`) and the Kimi K3 / K3.1 ones are on no machine of the swarm, so those
+    cases were skipped.
+- **Real model, GPU**: Kolibri-1.1-IQ2_XXS on one RTX 4090 (24 GB; 17.8 GiB weights and state at a 4K context, 18.1 GiB at 32K):
+  - Decoding runs at 152 tok/s on CUDA at a 73-token prompt, 116 tok/s at 3395 tokens and 105 tok/s at 23335 tokens.
+  - Vulkan decodes at 107 tok/s at 3395 tokens and 84 tok/s at 23335 tokens.
+  - A 23335-token prompt takes 7.6 s on CUDA and 11.6 s on Vulkan, and 535 s on the CPU (Ryzen 9 7950X, shared).
+  - The reference is the CPU trace, which matched llama.cpp PR 32891 above. Each GPU run is fed the CPU's 48 ids (`SHARPLIGHT_TRACE_IDS`) and
+    its top token compared with the CPU's at every step:
+
+    | Prompt | Regime | CUDA top = CPU | Vulkan top = CPU | Largest deficit of the CPU's token |
+    |---|---|---|---|---|
+    | 73 tokens | dense | 46 / 48 | 47 / 48 | 0.24 |
+    | 3395 tokens | sparse selection | 47 / 48 | 47 / 48 | 0.06 |
+    | 23335 tokens | pools of blocks | 47 / 48 | 45 / 48 | 0.24 |
+
+  - Free-running, CUDA and Vulkan give the same 31 tokens at 23335 tokens and leave the CPU together at a step where the CPU's own margin is
+    0.057. The other free-running divergences are at margins of 0.02 to 0.24 too. These are near ties of a 2-bit model: the CPU uses 8-bit
+    activations, the GPUs f16 GEMMs.
+  - The llama.cpp PR was not built on fedora-ws, so the GPU runs are compared with the CPU trace only. The traces are in the artifact
+    `reports/kolibri11-gpu-issue-259.tar.gz`.
 - **Assets**: the tiny assets are the artifact `models/tiny-kolibri11-issue-192.tar.gz` (extract into `~/models`).

@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-11-28",
+  "updated": "2026-11-29",
   "docSections": [
     {
       "id": "1.1",
@@ -35904,17 +35904,19 @@
       "companions": [],
       "verification": {
         "reference": "llama.cpp PR 32891 (Kolibri-1.1 support, CPU, flash attention off) and transformers main\u0027s native kolibri1_1",
-        "summary": "IQ2_XXS greedy chat answers identical to llama.cpp PR 32891 (CPU, flash attention off) for 30 tokens at a 62-token prompt (up to a 0.074 near tie), 48 tokens at 3442 (sparse selection) and 32 tokens at 19913 (pools of blocks), on the CPU; tiny checkpoints (HF and GGUF, small budgets and llama.cpp's constants) identical to transformers' kolibri1_1 and llama.cpp PR 32891, batched decoding equal to single-sequence decoding",
+        "summary": "IQ2_XXS greedy chat answers identical to llama.cpp PR 32891 (CPU, flash attention off) for 30 tokens at a 62-token prompt (up to a 0.074 near tie), 48 tokens at 3442 (sparse selection) and 32 tokens at 19913 (pools of blocks), on the CPU; on CUDA and Vulkan (RTX 4090), teacher-forced on the CPU's ids, the top token equals the CPU's at 45-47 of 48 steps at 73, 3395 and 23335 tokens (the others are near ties within 0.25); tiny checkpoints (HF and GGUF, small budgets and llama.cpp's constants) identical to transformers' kolibri1_1 and llama.cpp PR 32891 on the CPU, CUDA and Vulkan, batched decoding equal to single-sequence decoding",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-11-28",
+        "date": "2026-11-29",
         "tests": [
           "Sharplight.Families.Tests.FamilyGenerationTests",
           "Sharplight.Families.Tests.ExtendedFamilyServingTests"
         ]
       },
-      "notes": "sparse attention (top 2048 keys plus 8 sink and 128 latest positions, pools of 1024 blocks of 16 beyond 16K tokens) with NVFP4 keys and values; the GPU providers are checked in #259",
+      "notes": "sparse attention (top 2048 keys plus 8 sink and 128 latest positions, pools of 1024 blocks of 16 beyond 16K tokens) with NVFP4 keys and values",
       "doc": [
         {
           "section": "1.1",

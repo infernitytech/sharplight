@@ -125,6 +125,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are
   [rounded | raw] keys (`nvfp4`), so block means follow transformers (the mean of raw keys), not llama.cpp. Tiny assets: artifact
   `models/tiny-kolibri11-issue-192.tar.gz`.
+  On a GPU (#259) the tiny Kolibri 1.1 models are fragile under f16 GEMMs: NVFP4 rounding steps amplify them into flipped indexer picks in
+  prompt-sized passes (1.2 logits on a 37-row pass, 1e-3 with `matrix_f16` off), so `ExtendedFamilyServingTests` runs them with f32 GEMMs.
+  Real-model GPU checks: teacher-force the GPU on the CPU trace's ids (`SHARPLIGHT_TRACE_IDS` + `SHARPLIGHT_TRACE_LOGITS`, deficit of the CPU's token).
   GigaChat4 (#191, docs/model-support.md section 34): tiny models from `mk_tiny_remote_code.py gigachat4` (stage the repo files in
   `$TINY_SOURCE_DIR/gigachat4/` where the HF token is expired) and `mk_tiny_gigachat4_gguf.py`; real-weight references by cutting the GGUF
   (`truncate-gguf-remote.py <local dir> main <file> <out> 0 --select-layers ... --experts E`) and `tools/gigachat4-gguf-to-hf.py` (streams f32
