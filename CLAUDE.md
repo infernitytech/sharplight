@@ -39,6 +39,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the feed models are in `~/models/gguf/feed/`, #4 / benchmarks §137); a llama.cpp checkout at the pinned parity commit 8ca5a80 sits unbuilt in
   `~/scratch/llama.cpp`. On fedora-blackwell the b11177 release builds sit in `~/llama-ref/{cuda12,vulkan}/llama-b11177` (CUDA 12.8 build
   with its cudart libraries copied in; the CUDA 13.4 build needs a newer driver than 610.57; #97); run with `LD_LIBRARY_PATH` set to that folder.
+- Tiny sparse-indexer / Kimi K3 / CogVLM test models (#268): artifact `models/tiny-sparse-indexer-cases.tar.gz` (extract into `~/models`):
+  `hf/` + `gguf/` of minimax-m3, glm5-next, deepseek-v32, glm-moe-dsa (dense and `-sparse`), hy-v4(-sparse), kimi-k3(-f32), kimi-k31(-shared)-f32,
+  cogvlm (+ mmproj). Regeneration commands and the recovered indexer seeds are in docs/model-support.md section 8.3.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
   initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`; Vulkan suites skip).
   `LLAMA_ROOT=~/llama` holds the b11177 CUDA 12.8 release build with its cudart in `runtime.llama-b11177-cuda12` (#178; use
@@ -309,6 +312,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `CpuOp.Detail` of Concat / Copy prints operand layouts (`Layout.Describe`: `cl`, `clv`, `d` or strides; #236, §161). Concat and unary ops on
   inputs with non-contiguous rows keep the input's stride order (`CpuCompiledSegment.Permuted.cs`), like channels-last values: readers that
   need row-major data copy it themselves.
+  Ops that may write their output over a dying input call `OfferInPlace(x, y, otherInputs)` after `AddStep` (ScatterElements / ScatterND,
+  #233 §163); `ShareInPlaceBuffers` merges the buffers before the arena is packed when no later step touches the input's buffer, so the
+  op must handle `x.P == y.P`. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without

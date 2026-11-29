@@ -11,6 +11,7 @@ internal sealed unsafe partial class CpuCompiledSegment
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void AllocateArena()
     {
+        ShareInPlaceBuffers();
         int end = _steps.Count;
         foreach (var b in _bufs)
         {
@@ -66,6 +67,59 @@ internal sealed unsafe partial class CpuCompiledSegment
         foreach (var r in _allRefs)
         {
             r.P = r.Buf.Ptr + r.Offset * r.ElemSize;
+        }
+    }
+
+    /// <summary>
+    /// Records that the op of the step just added may write its output <paramref name="y"/> over its input <paramref name="x"/>
+    /// (both whole, same-sized dense arena buffers; <paramref name="otherInputs"/>, the op's other inputs, must not
+    /// live in the input's buffer): <see cref="ShareInPlaceBuffers"/> then gives them one buffer when no later
+    /// step touches the input's. The op must handle <c>x.P == y.P</c> (skip its copy of the input).
+    /// </summary>
+    private void OfferInPlace(TRef x, TRef y, params TRef[] otherInputs)
+    {
+        if (otherInputs.All(o => o.Buf != x.Buf) && x.Buf.InArena && y.Buf.InArena && x.Buf != y.Buf && x.Type == y.Type && x.Offset == 0
+            && y.Offset == 0 && x.IsDense && y.IsDense && x.Buf.Bytes == y.Buf.Bytes && x.Dims.SequenceEqual(y.Dims))
+        {
+            _inPlace.Add((x.Buf, y.Buf, _steps.Count - 1));
+        }
+    }
+
+    /// <summary>
+    /// Merges the output buffer of every offered in-place step into its input buffer when the input buffer's last use is that
+    /// step (no later step, view or alias reads it) and it is not a segment input; runs before the arena is packed. Chains
+    /// (the R-CNN ScatterElements) merge step by step into one buffer.
+    /// </summary>
+    private void ShareInPlaceBuffers()
+    {
+        for (int k = 0; k < _inPlace.Count; k++)
+        {
+            var (xb, yb, step) = _inPlace[k];
+            if (xb.Pinned || xb.Last != step || yb.First != step || !_bufs.Contains(yb))
+            {
+                continue;
+            }
+
+            xb.Last = Math.Max(xb.Last, yb.Last);
+            xb.Pinned |= yb.Pinned;
+            xb.Name = yb.Name;
+            foreach (var r in _allRefs)
+            {
+                if (r.Buf == yb)
+                {
+                    r.Buf = xb;
+                }
+            }
+
+            for (int i = k + 1; i < _inPlace.Count; i++)
+            {
+                if (_inPlace[i].X == yb)
+                {
+                    _inPlace[i] = (xb, _inPlace[i].Y, _inPlace[i].Step);
+                }
+            }
+
+            _bufs.Remove(yb);
         }
     }
 

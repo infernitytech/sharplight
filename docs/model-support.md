@@ -1244,8 +1244,27 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | `sd/`, `whisper.cpp/`, `audio/jfk.wav` | `ggerganov/whisper.cpp` (`ggml-*.bin`), `stable-diffusion-v1-5/stable-diffusion-v1-5` (diffusers files, `v1-5-pruned-emaonly.safetensors`), `second-state/stable-diffusion-v1-5-GGUF`, whisper.cpp `samples/jfk.wav`; the tiny SD pipeline is `tools/make-tiny-diffusion-models.py` (wip/diffusers) |
 | `onnx/` | `bench/onnx/download_models.py`; the conformance data with `tools/gen-onnx-node-tests.py`, `gen-onnx-ml-tests.py`, `gen-onnx-contrib-tests.py` in a venv with onnx 1.23.2 and onnxruntime 1.31 |
 
-Not reproducible from public sources alone: the `-sparse` variants (their seeds, budgets and prompts are arguments of `mk_tiny_dsa_sparse.py`,
-`mk_tiny_group_sparse.py` and `mk_tiny_qwen4exp_sparse.py` that were not recorded).
+The `-sparse` variants of `mk_tiny_dsa_sparse.py` and `mk_tiny_group_sparse.py` (#268; transformers 5.24.1 + torch 2.15 CPU reproduce them
+byte for byte, `P` = the Families prompt, `IDS` = its ids with the tiny GPT-2 tokenizer,
+`53,259,276,486,275,286,282,368,540,362,365,260,276,443,359,13,285,262,608,387,396,289,357,90,561,13,322,940,338,969,308,675,845,345,518,85`, references with
+`hf_greedy_reference.py <dir> 24 "$P" --logits`):
+
+| Model | Command (in `tests/Sharplight.Families.Tests/tools`, `H=$MODELS/hf`) |
+|---|---|
+| `tiny-random-deepseek-v32-sparse` | `mk_tiny_dsa_sparse.py $H/tiny-random-deepseek-v32 $H/tiny-random-deepseek-v32-sparse 8 16 $IDS =11` |
+| `tiny-random-glm-moe-dsa-sparse` | `mk_tiny_dsa_sparse.py $H/tiny-random-glm-moe-dsa $H/tiny-random-glm-moe-dsa-sparse 8 16 $IDS =7` |
+| `tiny-random-hy-v4-sparse` | `mk_tiny_dsa_sparse.py $H/tiny-random-hy-v4 $H/tiny-random-hy-v4-sparse 8 16 $IDS =12` (base: `mk_tiny_hy_v4.py $H/tiny-random-GPTNeoXForCausalLM $H/tiny-random-hy-v4`) |
+| `tiny-random-minimax-m3-sparse` | `mk_tiny_group_sparse.py $H/tiny-random-minimax-m3 $H/tiny-random-minimax-m3-sparse "$P" =11 index_block_size=4 index_topk_blocks=3 index_local_blocks=1` |
+| `tiny-random-glm5-next-sparse` | `mk_tiny_group_sparse.py $H/tiny-random-glm5-next $H/tiny-random-glm5-next-sparse "$P" =8 index_topk=8 index_kpool=4 index_n_heads=16` |
+
+The seeds were recovered by replaying each seed until the greedy ids matched the case files (the search over seeds 1..N picks by the boundary
+gap and would not necessarily land on them). The Kimi K3 / K3.1 generator (`mk_tiny_kimi_k3.py`) takes the remote code of the Hub's
+`tiny-random/kimi-k3` (`configuration_kimi_k3.py`, `modeling_kimi_linear.py`: per-key-channel `A_log`, the bounded gate computed before the
+kernel), not moonshotai/Kimi-K3's, whose `A_log` is per head and whose gate runs inside `chunk_kda` (`kimi_k3_reference.py`'s stub asserts on
+that). CogVLM's remote code needs torchvision and einops in the venv. The GGUFs come from `convert_tiny_gguf.py` / `convert_tiny_cogvlm.py` with
+llama.cpp 8ca5a80. All of these (the dense bases, the sparse variants, the three Kimi `-f32` checkpoints, the Hub's `tiny-random-kimi-k3`,
+`tiny-random-cogvlm` and their GGUFs + the CogVLM mmproj) are in the artifact `models/tiny-sparse-indexer-cases.tar.gz` (extract into
+`~/models`). Still not reproducible: `mk_tiny_qwen4exp_sparse.py`'s variants (arguments not recorded).
 
 Converter notes. A GGUF made from a checkpoint with a real tokenizer (lfm3-hf, clef, vllm-decision2, glm4v, hunyuan-vl, deepseek-ocr) needs `TINY_PRE=auto`: with the default
 GPT-2 pre-tokenizer llama.cpp splits the prompt differently from transformers (clef: `\n\n` as two tokens) and every id differs; `convert_all.py` sets it per
