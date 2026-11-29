@@ -4692,7 +4692,7 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   pairs, key RMS norm without bias). Every norm is a `GatedNorm` (RMS norm · 2 · sigmoid(W_down · silu(W_up · n)), rank 16; `GatedRmsNorm`,
   canonical `{norm}.gate_up.weight` / `{norm}.gate_down.weight`, `norm.gate_scale`), with sandwich norms after both sub-layers, SwiGLU clamped at
   10 in every MLP (gate before the SiLU, up symmetric), DeepSeek-V3 sigmoid routing (192 experts, top 8, one shared expert, scale 2.5) and logits
-  soft-capped at 30. The NextN layer is not imported (#201).
+  soft-capped at 30. The NextN layer is the `--speculate-mtp` draft head (#201, below).
 - **GGUF**: llama.cpp's qwen3next names for the delta layers (`attn_qkv` = [q | k | v], `attn_gate` = z, `ssm_*`), deepseek2's for MLA (`attn_k_b` /
   `attn_v_b`, `attn_gate` the output gate), `{norm}_gate_up` / `{norm}_gate_down` for the gates, `attention.recurrent_layers` marking the delta
   layers. The files store none of the gating factors or the latent scaling, and the converter folds none of them into the weights (every norm,
@@ -4735,7 +4735,20 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   (`Case.GpuNearTies`): the 7th may be another token within 0.01 of the top, and every other step (margins ≥ 0.035) has to match. The
   CPU keeps the plain greedy comparison. The full Q4_K_M on Vulkan answers the one-sentence prompt with "The capital of France is Paris."
   after its thinking, at 154 tok/s decode (95 tokens).
-- **Open**: the MTP draft head (#201). Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
+- **MTP draft head** (#201): the NextN layer (`num_nextn_predict_layers` 1; HF `model.layers.{num_hidden_layers}.*`, GGUF `blk.32.*` with
+  `nextn.*`) maps below `mtp.layers.0.` like DeepSeek-V3's: a latent-attention layer with the output gate, sandwich GatedNorms and a dense MLP
+  (clamped at the trunk's limit, `mtp.mlp.swiglu_clamp`). Its `enorm` / `hnorm` / `shared_head.norm` are GatedNorms too, so `MtpDraftHead.Build`
+  applies a norm's gate when the norm has one (`normGateScale`) and soft-caps the draft logits like the trunk's. The layer's DSA indexer is
+  dropped (`nextn_is_sparse` false: the draft attends densely), and so are its embedding / LM head copies, which equal the trunk's bit for bit
+  in ai-sage/GigaChat4-37B-A4B (checked by ranged reads of the safetensors); a recurrent NextN block (`nextn_is_linear`, `recurrent_layers`)
+  stays unimported. The remote code has no MTP forward, so the tiny reference is built from its own modules: `mk_tiny_gigachat4_mtp.py` adds
+  a random NextN layer in the release's layout to tiny-random-gigachat4 (→ `tiny-random-gigachat4-mtp`; `mk_tiny_gigachat4_gguf.py` writes
+  it as `blk.8.nextn.*`) and drafts with `GigaChat4DecoderLayer` and `GigaChat4GatedNorm` on the trunk's final-norm hidden states. The engine
+  proposes those drafts (3 prompts × 3 chained drafts, smallest top-2 gap 0.096) and speculative greedy output equals plain greedy output,
+  HF and GGUF, on CPU and Vulkan (llvmpipe) (`SpeculativeDecodingTests.GigaChat4MtpHead_*`). Dropping the head's gates fails every reference
+  case. The random head is accepted 0 of 444 times. Real-weight acceptance is not measured yet. Assets: artifact
+  `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+- Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
 
 ## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)
 

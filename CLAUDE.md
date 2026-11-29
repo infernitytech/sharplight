@@ -137,6 +137,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   counts weights the CPU uses in place from a mapped file (`IComputeDevice.UsesMappedWeightsInPlace`) against the physical RAM, copies and
   states against MemAvailable, and `PlacementPlan.Describe` warns when decoding will page (#154); `--gpu-mem` on the CPU caps all bytes.
   The GPU variants of `HubSweepFamilyServingTests` and `RecurrentRollbackTests` run on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda` (#200).
+  The NextN draft head (#201): `mk_tiny_gigachat4_mtp.py <tiny-random-gigachat4> <out>` adds the MTP layer and its reference drafts (the
+  remote code builds none); the tiny assets are artifact `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
 - A tiny random checkpoint that passes on the CPU but misses its GPU logit check by a lot on both NVIDIA providers may just be fragile:
   router / indexer top-k near-ties that f16 GEMM inputs flip. First run `tests/Sharplight.Families.Tests/tools/f16_robustness.py <dir> <n>`
   (transformers with f16-rounded Linear weights and inputs). If its `rel` is large, pick another `TINY_SEED` / `TINY_WEIGHT_STD`. Vulkan on
