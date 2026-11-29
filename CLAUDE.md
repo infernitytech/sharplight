@@ -273,7 +273,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
   rows plus the `disentangled_index` attribute, `DisentangledAttention`; checked on RTX 4090 Vulkan + CUDA, #273). It runs on the CPU's tiled attention, which
   takes packed spans since #275 (`SHARPLIGHT_CPU_NO_TILED_SPANS=1` = the general path), and on GPU `fa` (`DIS_BIAS`, `SHARPLIGHT_ATTN_DIS_FLASH=0` = `main`); `fe` takes
-  no spans. Benchmarks §201, `DebertaTests.Throughput` (explicit). Token
+  no spans. Benchmarks §202, `DebertaTests.Throughput` (explicit). Token
   classifiers get the `classify_tokens` graph. References: `Fixtures/make_deberta_reference.py` (Embeddings.Tests; fedora-blackwell venv
   `~/venvs/llama4`, transformers 5.24), real models in `~/models/hf/{deberta-v3-base,deberta-v3-xsmall,DeBERTa-v3-base-mnli-fever-anli,EdgeCoder-31M}`,
   tiny ones in artifact `models/tiny-deberta-v2-issue-196.tar.gz` (into `~/models/hf`).
@@ -409,6 +409,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   CUDA profiles also get the binary tier offline (#250, `IOfflineDeviceCodeCompiler`): NVRTC SASS per kernel, `kind=cubin-arch
   target=sm_XY` (`cubin-arch/<hash>`), matched on compute capability + ABI only; loads prefer `cubin/` (driver JIT), then `cubin-arch/`,
   then the PTX. Building it re-translates every kernel whose cubin is not stored (`ArchCubinCache`), about 1.5x the PTX-only time.
+  On a live RTX 4090 (#265, benchmarks §201) they serve every kernel and halve the cold load of Qwen3-8B (first token 2.9 s vs 5.0 s) at
+  unchanged run time. To measure cold kernel loads, set `CUDA_CACHE_DISABLE=1` (the driver's JIT cache otherwise hides the PTX JIT) and an
+  empty `SHARPLIGHT_COMPILATION_CACHE` dir; the CLI runs on Vulkan unless given `--provider cuda`, and Vulkan ignores `CUDA_VISIBLE_DEVICES`.
 - GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
   GPU(s) assigned to your session on multi-GPU machines.
   Vulkan on llvmpipe reports `DeviceKind.Cpu`, though it runs segments as device submissions: code that needs "is the native CPU
