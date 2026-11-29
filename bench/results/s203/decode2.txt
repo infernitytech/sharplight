@@ -1,0 +1,8 @@
+r1_0.6G_cpu prompt: 1705 tok in 2867 ms (594.7 tok/s) | generated: 64 tok, 15.83 tok/s | read 42.19 GB waited 2.50 s 
+r1_0.6G_split prompt: 1705 tok in 2864 ms (595.3 tok/s) | generated: 64 tok, 12.84 tok/s | read 44.05 GB waited 3.88 s 
+r1_4G_cpu prompt: 1705 tok in 3020 ms (564.6 tok/s) | generated: 64 tok, 23.72 tok/s | read 24.81 GB waited 1.31 s 
+r1_4G_split prompt: 1705 tok in 2848 ms (598.6 tok/s) | generated: 64 tok, 23.77 tok/s | read 25.21 GB waited 1.39 s 
+r2_0.6G_cpu prompt: 1705 tok in 2863 ms (595.4 tok/s) | generated: 64 tok, 15.36 tok/s | read 42.19 GB waited 2.54 s 
+r2_0.6G_split prompt: 1705 tok in 2815 ms (605.8 tok/s) | generated: 64 tok, 12.89 tok/s | read 43.62 GB waited 3.82 s 
+r2_4G_cpu prompt: 1705 tok in 2865 ms (595.1 tok/s) | generated: 64 tok, 27.04 tok/s | read 24.81 GB waited 1.15 s 
+r2_4G_split prompt: 1705 tok in 2850 ms (598.3 tok/s) | generated: 64 tok, 22.86 tok/s | read 25.59 GB waited 1.40 s 
