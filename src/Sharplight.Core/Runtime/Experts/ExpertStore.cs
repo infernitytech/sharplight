@@ -652,7 +652,7 @@ public sealed unsafe class ExpertStore : IDisposable
     /// takeable slots for the predicted pass's own reads; a prediction stays pending until all its reads are submitted (the next call
     /// retries; the predicted layer's own pass drops it). For a pass that holds the predictions back while it reads its chunks (the CUDA
     /// prefill from the slots, <see cref="Acquire"/> with <c>chunked</c>): called once its reads are done, so the next layer's reads overlap
-    /// this layer's compute and the next layer's attention, where the drive was idle (docs/benchmarks.md section 201).
+    /// this layer's compute and the next layer's attention, where the drive was idle (docs/benchmarks.md section 202).
     /// </summary>
     internal void ReadAheadPredictions()
     {

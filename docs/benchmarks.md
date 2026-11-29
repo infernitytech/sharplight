@@ -24730,15 +24730,15 @@ From 2048 tokens every round's best is ahead. At 1024 the 0.2 ms saved is within
 `NormHalfCopyTests` and `SimtGemmTests` on CUDA, 148 / 148 pass. Measured on the 82-SM RTX PRO 4500 only. The bound sits between the
 widths Qwen3-8B has (1024 and 4096). Widths between them, e.g. 2048-wide Q6_K attn_v of other models, were not measured.
 
-## 201. MoE experts on disk, round 15: the CUDA prefill reads the next layer's predicted experts while this layer computes (prompt at 6 GB/s 3.84 → 3.52 s at 0.6 GiB, 4.31 → 3.13 s at 4 GiB; on a PCIe 5 NVMe 2.77 → 2.42 s and 3.22 → 2.31 s, faster than resident experts' 2.64 s; 0.7 GB fewer bytes read at 0.6 GiB; logits bit-identical to resident experts) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 6000 Blackwell Max-Q, Ryzen 9 9950X) (2026-11-29)
+## 202. MoE experts on disk, round 15: the CUDA prefill reads the next layer's predicted experts while this layer computes (prompt at 6 GB/s 3.84 → 3.52 s at 0.6 GiB, 4.31 → 3.13 s at 4 GiB; on a PCIe 5 NVMe 2.77 → 2.42 s and 3.22 → 2.31 s, faster than resident experts' 2.64 s; 0.7 GB fewer bytes read at 0.6 GiB; logits bit-identical to resident experts) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 6000 Blackwell Max-Q, Ryzen 9 9950X) (2026-11-29)
 
 Issue #298, on top of round 14 (§164). Host: fedora-blackwell, Ryzen 9 9950X, RTX PRO 6000 Blackwell Max-Q (96 GB, capped by
 `--gpu-mem 6` as in §164), Samsung 9100 PRO (PCIe 5) NVMe with io_uring (qd32). Model, prompt and placement as in §160 / §164: 1705
 tokens, 2048 rows per pass, `--provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk`, 39 layers / 17.7 GiB of experts on disk. The
 read-bound case of §164 (68a2a82ba96a's 6.6 GB/s drive) is emulated with `SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=6000` (thread reader).
-Logs are in [`bench/results/s201`](../bench/results/s201).
+Logs are in [`bench/results/s202`](../bench/results/s202).
 
-### 201.1 Where round 14's prefill waited
+### 202.1 Where round 14's prefill waited
 
 In round 14's copy loop, a layer's chunks are read one ahead of the copy. The next layer's first-chunk prediction (§160) was submitted at
 the layer's first `Acquire`, behind that chunk's reads but ahead of the following chunks' read-ahead. So it delayed the layer it ran in.
@@ -24753,7 +24753,7 @@ prediction. Measured with round 14's build (one generated token, so the bytes ar
 Turning the prediction off was faster. Resident experts on the same placement (`--batch 2048`, streamed from host memory) take 2.64 s.
 At 6 GB/s the reads alone need 2.7-2.9 s, so the copy loop left about 1 s of the drive idle.
 
-### 201.2 The change
+### 202.2 The change
 
 - **Chunked acquires.** `CudaSegment.CopyDiskExperts` acquires with `ExpertStore.Acquire(…, chunked: true)`. Pending predictions are not
   submitted inside the loop, and the arriving weights' pending predictions are dropped, since the pass reads what it lacks itself. The
@@ -24767,7 +24767,7 @@ At 6 GB/s the reads alone need 2.7-2.9 s, so the copy loop left about 1 s of the
   prediction.
 - The CPU passes (`MatMulIdOp.RunFromDisk`, decode) acquire as before.
 
-### 201.3 Runs
+### 202.3 Runs
 
 `prefill.sh` (main before #298 as the baseline, against this build), two rounds of one generated token each, values from `run1.txt`:
 
@@ -24788,7 +24788,7 @@ At 6 GB/s the reads alone need 2.7-2.9 s, so the copy loop left about 1 s of the
 - At 6 GB/s the reads alone take 2.74 s (16.43 GB). The 4 GiB cache gets within 0.4 s of that. The 0.6 GiB cache gets within 0.8 s: its
   pools leave room for less than the next layer's whole read-ahead, and the rest is read inside the next layer's loop.
 - Before, 4 GiB was slower than 0.6 GiB: the plain prediction of a pass that fits the cache was submitted at the layer's first
-  `Acquire`, the case §201.1 describes. Now it is faster.
+  `Acquire`, the case §202.1 describes. Now it is faster.
 
 64-token decode on the NVMe (`decode_*`) is unchanged: 18.23 → 18.10 tok/s at 0.6 GiB, 26.21 → 26.23 tok/s at 4 GiB (the CPU decodes the
 disk layers, `ExpertStore.SplitsDecode` off as in §164).
@@ -24796,7 +24796,7 @@ disk layers, `ExpertStore.SplitsDecode` off as in §164).
 The last-token logits of both caches, on both drives, are bit-identical to resident experts on the same placement
 (`run1/logits.sha256`, `d195e9bc…`; this GPU's kernels differ from §164's RTX PRO 4500, `f11d88a7…`).
 
-### 201.4 Tests
+### 202.4 Tests
 
 | suite | result |
 |---|---|
@@ -24805,11 +24805,11 @@ The last-token logits of both caches, on both drives, are bit-identical to resid
 | Sharplight.Cuda.Tests `DiskExpertRelayoutTests` | 1 / 0 failed |
 | Sharplight.Cpu.Tests `DiskExpertTests`, `DiskExpertPredictionTests` | 19 / 0 failed |
 
-### 201.5 Reproduce
+### 202.5 Reproduce
 
 ```bash
 M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
-bench/results/s201/prefill.sh <main build>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M bench/results/s144/prompt.txt bench/results/s201/run1
+bench/results/s202/prefill.sh <main build>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M bench/results/s144/prompt.txt bench/results/s202/run1
 ```
 
 Not done in this round, and moved to round 16 (#398):

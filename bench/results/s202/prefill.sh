@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Section 201: CUDA prefill of the disk layers reading the next layer's predicted experts ahead (this build) against a baseline build
+# Section 202: CUDA prefill of the disk layers reading the next layer's predicted experts ahead (this build) against a baseline build
 # (main before #298), at caches below and above one layer's experts, on the plain drive and with an emulated bandwidth limit
 # (SHARPLIGHT_EXPERT_READ_LIMIT_MBPS, thread reader). Prompt runs generate one token (their bytes read are the prompt's), decode runs 64.
 # The last-token logits of this build are compared with resident experts on the same placement (--cpu-offload --gpu-mem 6, 2048 rows).
 # CACHES (default "0.6G 4G"), DRIVES (default "nvme mbps6000"), ROUNDS (default 2), DECODE=0 skips the 64-token runs, LOGITS=0 the logits.
 # Usage: prefill.sh <baseline cli> <model.gguf> <prompt file> [out dir]
 set -u
-BASE=$1; M=$2; P="$(cat "$3")"; R=${4:-bench/results/s201/run1}; mkdir -p "$R"
+BASE=$1; M=$2; P="$(cat "$3")"; R=${4:-bench/results/s202/run1}; mkdir -p "$R"
 THIS=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
 base=(--provider cuda --cpu-offload --gpu-mem 6 --ctx 4096 --chat -p "$P")
 summary() { # log
