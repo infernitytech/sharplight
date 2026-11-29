@@ -7,7 +7,8 @@ using Sharplight.Samples;
 namespace Sharplight.Convert;
 
 /// <summary>
-/// llama-imatrix's calibration pass on the CPU: the text's tokens (special tokens added as llama-imatrix does) are cut into chunks of
+/// llama-imatrix's calibration pass on a device (the CPU by default; on CUDA / Vulkan the statistics are summed on the GPU and flushed at
+/// the end, <see cref="MatMulInputStatistics.Flush"/>): the text's tokens (special tokens added as llama-imatrix does) are cut into chunks of
 /// <c>chunk</c> tokens, each run as a fresh context in one prompt pass (the first token replaced by BOS when the tokenizer adds one), and the
 /// rows every product multiplies are collected (<see cref="MatMulInputStatistics"/>): every layer weight and expert bank, the output head and
 /// token embedding only with <c>processOutput</c>; plain matmuls of fewer than 16 rows are skipped, as llama-imatrix does.
@@ -16,7 +17,7 @@ internal static class ImportanceCalibration
 {
     /// <summary>The statistics, with the number of chunks they were collected over.</summary>
     public static (MatMulInputStatistics Statistics, int Chunks) Collect(SampleRuntime runtime, string package, string textFile, int chunk, int maxChunks,
-        bool processOutput, int threads, TextWriter output)
+        bool processOutput, int threads, DeviceSpec deviceSpec, TextWriter output)
     {
         if (!File.Exists(textFile))
         {
@@ -40,8 +41,7 @@ internal static class ImportanceCalibration
             options.Settings["threads"] = threads.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        var provider = SampleRuntime.SelectProvider(runtime.Providers, cpu: true);
-        using var device = provider.OpenDevice(SampleRuntime.GetDevice(provider, 0), options);
+        using var device = new DeviceOpener(runtime.Providers).Open(deviceSpec, options);
         using var model = LlmModel.Load(runtime.Loader, package, new LlmLoadOptions
         {
             Devices = [new DeviceSlot { Device = device }],
@@ -57,7 +57,7 @@ internal static class ImportanceCalibration
         }
 
         int chunks = maxChunks > 0 ? Math.Min(maxChunks, available) : available;
-        output.WriteLine($"Calibration: {tokens.Length} tokens, {chunks} chunk(s) of {chunk}{(tokenizer.AddBos && tokenizer.BosId is not null ? ", each starting with BOS" : "")}.");
+        output.WriteLine($"Calibration on {deviceSpec}: {tokens.Length} tokens, {chunks} chunk(s) of {chunk}{(tokenizer.AddBos && tokenizer.BosId is not null ? ", each starting with BOS" : "")}.");
 
         // Two slots: a single slot gets the session decoder (see PplBench); the steps fill slot 0 only.
         using var decoder = model.CreateBatchDecoder(2, chunk, maxLogitsRows: processOutput ? chunk : 1, kvCacheTokens: 0);
@@ -84,6 +84,7 @@ internal static class ImportanceCalibration
             }
         }
 
+        statistics.Flush();
         return (statistics, chunks);
     }
 }

@@ -307,6 +307,15 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   process. On Qwen3-0.6B Q8_0 (40 chunks of `~/scratch/i245/calib.txt`) the counts equal llama-imatrix's, layer 0's first products match to
   6e-7 and deeper ones drift (median 5e-4) with the two engines' 8-bit activation rounding; llama-quantize reads the file and gives the same
   IQ2_M bytes as `quantize --imatrix` with it.
+  GPUs (#338): `imatrix` / `quantize --calibrate` take `--device cuda:0|vulkan:0`; the shared lowering (`GraphLowerer.InputStatistics.cs`,
+  `input_stats.slang`: one thread per column, rows in order, so only the activations differ) adds a launch before every collected product
+  into per-weight `BufferKind.State` buffers (`KernelProgram.InputStatistics`, no `StateDefinition`, untouched by state resets), which
+  `MatMulInputStatistics.Flush()` (also segment dispose) downloads, adds and zeroes — call it before reading `Entries`. With collection on,
+  `ReadersUseCopy` is false and the MoE sorted f16 store is off, so producers keep writing the f32 rows the stats read. Metal ignores it.
+  Device buffers cost 8 E K + 4 E bytes per weight (large for big MoE banks; the placement does not count them). Checked on CUDA
+  (RTX PRO 4500, Qwen3-0.6B Q8_0 and granite-4.0-h-tiny Q8_0, 8 chunks): counts equal the CPU's and llama-imatrix's (MoE: routing near-ties
+  move ~0.3 % of expert items, as CPU vs llama-imatrix), with f32 GEMMs on both engines values agree to a median 2e-5, by default ~2e-3
+  (the providers' activation rounding); IQ2_M from the GPU file differs from the CPU file's in 0.34 % of bytes, as CPU int-dot vs f32 does.
 - Sharplight.Video.Tests (BundledFfmpegTests) needs the bundled FFmpeg libraries in `native/ffmpeg/out/<rid>/` (gitignored, so needed
   once per checkout): without any of them it skips, but fails in CI (`CI` set) or with `SHARPLIGHT_REQUIRE_BUNDLED_FFMPEG=1` (#377). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`
@@ -537,6 +546,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   of the layer's own chunks, and keeps the weights' predicted slots unevictable across the pass's chunks; `EndChunkedPass` frees the
   leftovers. Once every remaining read of the layer is submitted, `ExpertStore.ReadAheadPredictions` reads the next layer's whole predicted
   set (cached ones held too), keeping one chunk of each pool takeable, during this layer's compute.
+  Round 16 (#398, §203): on 68a2a82ba96a's real drive both caches prefill in 2.8 s (within 0.3 s of the drive). A smaller read-ahead reserve
+  or reading ahead at each chunk's release measured no gain. Split decode with disk experts (`--expert-decode split` /
+  `TaskLoadOptions.ExpertDecodeSplit`, default cpu): the GPU share runs on `SplitShareWorker`, overlapping the CPU share's reads, and
+  acquires with `keepPredicted: true` so it doesn't free the CPU share's predictions. It is still slower than the CPU alone on these hosts.
 - ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,

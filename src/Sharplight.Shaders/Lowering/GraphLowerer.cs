@@ -111,6 +111,8 @@ public sealed partial class GraphLowerer
             ScalarSlots = _scalarSlots,
             Symbols = CollectSymbols(),
             ProducedSymbols = _producedSymbols,
+            InputStatistics = _inputStatistics,
+            InputStatisticsCollector = _inputStatistics.Count > 0 ? _opt.MatMulInputStatistics : null,
         };
     }
 
@@ -154,7 +156,9 @@ public sealed partial class GraphLowerer
         {
             var unit = units[index];
             FreeDeadValues(deferred, unit.Level);
+            CollectInputStatistics(unit, after: false);
             LowerUnit(unit);
+            CollectInputStatistics(unit, after: true);
             if (unit.Node is { } lowered)
             {
                 NoteMatMulLowered(lowered);

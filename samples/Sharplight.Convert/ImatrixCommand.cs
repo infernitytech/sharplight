@@ -6,7 +6,7 @@ namespace Sharplight.Convert;
 
 /// <summary>
 /// <c>imatrix &lt;slm&gt; -f text.txt [-o imatrix.gguf] [--chunk 512] [--chunks N]</c>: llama-imatrix's importance matrix computed with the
-/// engine on the CPU (<see cref="ImportanceCalibration"/>), written in llama.cpp's GGUF imatrix format (<see cref="ImportanceMatrixFile.Save"/>),
+/// engine on the CPU or a GPU (<see cref="ImportanceCalibration"/>), written in llama.cpp's GGUF imatrix format (<see cref="ImportanceMatrixFile.Save"/>),
 /// which both <c>sharplight-convert quantize --imatrix</c> and llama-quantize read.
 /// </summary>
 /// <param name="runtime">The providers and loader.</param>
@@ -32,10 +32,11 @@ internal sealed class ImatrixCommand(SampleRuntime runtime)
     private readonly Option<int> _chunks = CalibrationOptions.Chunks();
     private readonly Option<bool> _processOutput = CalibrationOptions.ProcessOutput();
     private readonly Option<int> _threads = CalibrationOptions.Threads(shortAlias: true);
+    private readonly Option<string> _device = CalibrationOptions.Device();
 
     public Command Build()
     {
-        var command = new Command("imatrix", "Computes an importance matrix as llama-imatrix does: the package's prompt pass runs on the CPU over "
+        var command = new Command("imatrix", "Computes an importance matrix as llama-imatrix does: the package's prompt pass runs on --device (default the CPU) over "
             + "chunks of the calibration text (each a fresh context, starting with BOS where the tokenizer adds one), and for every product weight "
             + "the squared activations of each input column are summed (per expert for expert banks). The output head and token embedding only "
             + "with --process-output. The result is a GGUF imatrix file for quantize --imatrix (or llama-quantize).");
@@ -46,6 +47,7 @@ internal sealed class ImatrixCommand(SampleRuntime runtime)
         command.Options.Add(_chunks);
         command.Options.Add(_processOutput);
         command.Options.Add(_threads);
+        command.Options.Add(_device);
         command.SetAction(CommandRunner.Guard((parseResult, _) =>
         {
             Run(parseResult, Console.Out);
@@ -60,7 +62,7 @@ internal sealed class ImatrixCommand(SampleRuntime runtime)
         string text = parseResult.GetValue(_file)!;
         int chunk = parseResult.GetValue(_chunk);
         var (statistics, chunks) = ImportanceCalibration.Collect(runtime, path, text, chunk, parseResult.GetValue(_chunks),
-            parseResult.GetValue(_processOutput), parseResult.GetValue(_threads), output);
+            parseResult.GetValue(_processOutput), parseResult.GetValue(_threads), CalibrationOptions.DeviceOf(parseResult, _device), output);
         string target = parseResult.GetValue(_output)!;
         int written = ImportanceMatrixFile.Save(target, statistics.Entries.Values, [Path.GetFileName(text)], chunks, chunk);
         output.WriteLine($"Saved {target}: {written} entries over {chunks} chunk(s).");
