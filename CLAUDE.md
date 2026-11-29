@@ -297,6 +297,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   backend node test data: write it with `onnx.backend.test.case.node.collect_testcases(None)` the way `backend-test-tools generate-data`
   writes model cases, into `~/models/onnx/backend-node-<version>` (found by Sharplight.Import.Onnx.Conformance). GEMMs on prepacked f32
   weights are L2 row-blocked (`MatMulOp.GemmBlockedBody`; `SHARPLIGHT_CPU_NO_GEMM_L2=1` for the old order, bit-identical either way).
+  Ops that may write their output over a dying input call `OfferInPlace(x, y, otherInputs)` after `AddStep` (ScatterElements / ScatterND,
+  #233 §162); `ShareInPlaceBuffers` merges the buffers before the arena is packed when no later step touches the input's buffer, so the
+  op must handle `x.P == y.P`. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without

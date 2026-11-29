@@ -21822,3 +21822,50 @@ CACHES=0.6G DRIVES="lat2000 mbps600" ROUNDS=1 LOGITS=0 bench/results/s160/chunks
 
 Next: #269 (spare VRAM as a second tier, GPU prefill from the slots, the chunk loop's compute, Vulkan slot imports, GPUDirect Storage,
 DeepSeek-V3.1 on a read-bound host, a bandwidth limit on the ring).
+
+## 162. ONNX CPU leftovers after #74: in-place ScatterElements, parallel vector Cast / Fill, GELU erf in f32 (Faster R-CNN 0.93x → 0.80x, Mask R-CNN 1.03x → 0.95x, vit b8 1.08x → 1.01x of ORT CPU) (AMD Ryzen 9 9950X) (2026-11-29)
+
+Issue #233 (follow-up of §152). Machine: fedora-blackwell, AMD Ryzen 9 9950X (Zen 5, AVX-512), shared with other agents (load 10-20),
+8 threads pinned to cores 16-23 (`SHARPLIGHT_CPU_THREADS=8`, `taskset`; onnxruntime 1.31.1, CPU EP, `intra_op_num_threads=8` on the same
+cores). Same-session A/B with `bench/results/onnx-cpu-1128/ab.sh` (`CORES=16-23`): this branch, `main` at 6d31d04c (`sl@main`) and ORT,
+interleaved, three rounds, minimum over rounds of each process's min-of-N. Raw data: [`bench/results/onnx-cpu-233/ab.jsonl`](../bench/results/onnx-cpu-233).
+Parity against the ORT references passes on every Sharplight row; the R-CNN outputs are bit-identical to `main`'s.
+
+| model | batch | main | #233 | change | ORT CPU | main / ORT | #233 / ORT |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| fasterrcnn-12 (counts) | 1 | 140.9 | 121.9 | -13 % | 151.8 | 0.93x | **0.80x** |
+| maskrcnn-12 (counts) | 1 | 154.6 | 143.0 | -8 % | 149.9 | 1.03x | **0.95x** |
+| vit-base | 1 | 25.0 | 25.1 | 0 % | 23.5 | 1.06x | 1.07x |
+| vit-base | 8 | 208.9 | 196.3 | -6 % | 193.8 | 1.08x | **1.01x** |
+| resnet50 | 1 | 5.2 | 5.3 | +2 % (noise: no code on its path changed) | 4.8 | 1.09x | 1.11x |
+| resnet50 | 8 | 37.1 | 37.4 | +1 % (noise) | 33.6 | 1.11x | 1.11x |
+
+This host is 2.4-2.6x faster than §152's EPYC 7663 on these models; resnet50 is at 1.1x of ORT here (0.95-1.09x there).
+
+* **ScatterElements in place.** The R-CNN exports place the four RoiAlign levels into a zero `ConstantOfShape` ([rois, 256, 7, 7],
+  50 MB) through a chain of four ScatterElements, each of which copied its 50 MB input first. Lowering now offers the op's input and
+  output for sharing (`CpuCompiledSegment.OfferInPlace`), and before the arena is packed `ShareInPlaceBuffers` merges the output buffer
+  into the input's when the input buffer's last use is that step (no later step, view or alias touches it), it is not a segment input,
+  the op's other inputs live elsewhere, and both are whole, dense, same-sized buffers. The op already skipped its copy when
+  `x.P == y.P`. The chain now runs in one buffer: per-op minima (`SHARPLIGHT_CPU_PROFILE=min`) 17.2 → 5.8 ms (Faster R-CNN); what
+  is left is the scatter itself (reading 12.5 M i64 indices and the updates, ~150 MB per op, bandwidth-bound).
+* **Cast** converted row by row with the row count as the parallel limit, so a dense tensor with few long rows ran on one thread, and
+  f32 ↔ i32 went through the per-element `Load` / `Store` dispatch. Dense inputs are now split into flat element ranges, and f32 → i32 /
+  i32 → f32 use the vector conversions (512 / 256 / 128 bits; .NET's vector `ConvertToInt32` saturates like the scalar cast, NaN → 0).
+  `Cast.f32->i32` 5.5 → 2.7 ms over 184 ops, its largest instance (a 50 MB tensor) 3.6 → 2.4 ms (bandwidth-bound).
+* **Fill** (`ConstantOfShape` / `Range`) ran on one thread; it now fills parallel element ranges. The 50 MB zero fill stays at
+  1.9 ms: it was already write-bandwidth-bound on this host (it may not be on a many-channel EPYC).
+* **GELU.** The vector erf evaluated its rational in double precision (widen, two 4-lane FMA chains, `vdivpd`, narrow). With
+  `SHARPLIGHT_CPU_NO_FUSION=1`, vit b8's plain 3072x768 GEMM takes 51.3 ms (AVX-512) / 88.2 ms (AVX2 tier) against 62.4 / 99.6 ms with
+  the fused Bias + GELU epilogue. GELU now uses the same rational in f32 (`ScalarMath.ErfFastV`, 256- and 512-bit forms): erf error
+  ≤ 2.9e-7 against 1e-7, GELU error ≤ 9.7e-7 for |x| ≤ 8 against 5.9e-7 (numpy emulation over 400k points); the standalone Erf op
+  keeps the double form. The fused GEMM is now 51.9 ms (AVX-512) / 92.8 ms (AVX2), i.e. the epilogue is free on AVX-512.
+* **Not changed:** resnet50 b1 goes through the conv GEMMs; its 3x3 convs at 7x7x512 (9.4 MB of weights each) run ~300 µs against
+  ~220 µs for the same FLOPs at larger spatial sizes, i.e. they stream weights. vit b8's `Attention.tiled` is 18 ms (AVX-512). Mask
+  R-CNN's mask head (157 ms in §152.1) does not run with the survey reference input: it gives 0 detections on both engines, so it
+  could not be profiled here. All three are in #289.
+
+Tests: Sharplight.Cpu.Tests 1748 pass (default, `SHARPLIGHT_CPU_ISA=v128` and `scalar`), new `InPlaceAndBulkTests` (a scatter chain
+on an intermediate next to one whose input stays alive, two runs; the chain's arena holds one data-sized buffer; a 300k-element f32 →
+i32 → f32 cast with NaN / ±inf / out-of-range / ±0 values against the scalar cast; a strided cast; a parallel Fill whose ranges cross
+rows); `GeluUsesAccurateErf` (2e-6) passes with the f32 erf. ONNX backend node tests on the CPU provider (onnx 1.23.2): no failures.
