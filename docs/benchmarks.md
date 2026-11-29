@@ -23759,7 +23759,7 @@ FFMA count (three per accumulator and 32-value block, the floor for exact per-bl
 the kernel waits on latencies (IMMA and LDS results consumed by the next FFMAs) that two warps cannot hide, and the parts are not
 additive. More registers per thread for software pipelining are not available (unrolling only spills into worse schedules), so the
 next step is fewer live registers: the raw weight blocks in a 3-stage `cp.async` ring with B fragments built from the codes (no
-register staging, 32 KB stages), follow-up #352 (a multi-output q / k / v form for small prompts: #353).
+register staging, 32 KB stages), follow-up #352 (done: §189, 11-13 % fewer cycles) (a multi-output q / k / v form for small prompts: #353).
 
 ### 187.3 Tests
 
@@ -23857,6 +23857,97 @@ Tests (`--tests`): Sharplight.Cpu.Tests 2470, 2382 passed, 0 failed, 88 skipped 
 `IntGemmMinRows` = 5, `IntGemmTests.MatchesRowDots` now checks the tile at 5 rows on `sdot` (one full and one 1-row tile). On x86
 all 2439 Sharplight.Cpu.Tests pass at the default ISA and at `v128` + `SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`. `IntGemmTests` /
 `MoeIntGemmTests` also pass with `_SUB_SCALES=0` (AMD EPYC 7663).
+
+## 189. CUDA int8 MMA GEMM: Q4_K weights by cp.async in a 3-stage raw ring, B fragments from the nibbles (11-13 % fewer cycles; Qwen3-8B Q4_K_M pp512 / 2048 / 8192 +5.9 / +6.4 / +4.6 %; RTX 4090) (2026-11-29)
+
+Issue #352, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), host shared with other agents. Raw output: `bench/results/s189/`.
+Follow-up of §187.2.
+
+### 189.1 The raw ring
+
+The staged form of `gemm_mmq_native.cu` loads a step's Q4_K words into registers during the previous step's MMAs (`WRegs`, 12
+registers) and unpacks them into int8 rows and float4 scale words in shared memory after the step (`wstore`). `MQN_RAW` (Q4_K only,
+the default where it fits) instead copies everything by `cp.async`:
+
+- A stage holds the activation rows without padding (128 bytes; 16-byte chunk c of row r at chunk c ^ (r & 7), so ldmatrix stays
+  conflict-free), their block scales, the step's 64 raw code bytes of each of the 128 weight rows (chunk c of row r at
+  c ^ ((r >> 1) & 3): the B words of rows g, word t4 fall into 32 different banks; with a 64-byte stride and no swizzle they would
+  conflict 4-way) and the rows' 16-byte superblock heads: 30 KiB at 128 tokens. Three stages plus two 4 KiB scale tables =
+  100352 B (`NativeMmqSharedBytes`; 99 KB is the limit on sm_89 / sm_120).
+- B fragments come from the codes in registers: one LDS.32 of a 64-value group gives b of both its 32-value blocks
+  (`w & 0x0F0F0F0F`, `(w >> 4) & 0x0F0F0F0F`).
+- At the top of step i every thread waits for step i + 1's copies, one barrier makes them visible, step i + 2 is issued into the
+  stage step i - 1 used, and step i + 1's (d_w, m_w) are decoded from its heads into a float2 table (two blocks per thread). Step i
+  reads its own table, so one barrier per step as before. -M * d_w is computed per row pair in the loop (one FMUL each, exact),
+  which halves the table.
+- Each thread's copy sources are set up once (pointer + per-step stride), the K32 loop is unrolled 2.
+
+The products and the accumulation order are those of the staged form: the output is bit-identical (harness hashes over 11
+configurations: single / dual / `MQN_Y8`, K splits 2-4 incl. one step per split, 64- and 128-token tiles, ragged T and N).
+
+### 189.2 Kernel alone
+
+`bench/results/s189/harness.sh` (`bench/s216_mmq/bench_mmq.cu`; it now warms up for 200 launches and prints SM cycles per block, which
+do not move with the boost clock — the µs of the same binary moved by up to 7 % between runs on the shared host):
+
+| shape (Q4_K) | staged µs | raw µs | staged cycles / block | raw cycles / block | cycles |
+|---|---:|---:|---:|---:|---:|
+| [12288 → 4096], 2048 rows | 899 | 763 | 556852 | 491997 | -11.6 % |
+| [12288 → 4096], 512 rows | 230 | 205 | 567604 | 499850 | -11.9 % |
+| [4096 → 12288], 2048 rows | 917 | 818 | 190939 | 168623 | -11.7 % |
+| [4096 → 4096], 512 rows | 87.0 | 79.1 | 199587 | 179832 | -9.9 % |
+| dual + q8_1 rows [4096 → 12288] x2, 2048 rows | 1879 | 1700 | 211901 | 183980 | -13.2 % |
+
+Registers: 254 (dual 225) against 234 (232). Occupancy is set by shared memory either way (one block of 8 warps per SM).
+
+Where the raw form's time goes ([12288 → 4096], 2048 rows, cycles per block; `MQN_DEBUG_NOX`: no copies after the first two steps,
+`MQN_DEBUG_NOEPI`: int32 sums added without scales; both give wrong results): full 491629, no epilogue 352238, no global copies
+472207, neither 310973 (the IMMA floor at the measured 660 TOPS of a pure IMMA loop is ~197000). The copies are now cheap (4 %, 15 %
+in the staged form, §187.2); the epilogue's three FFMAs per accumulator and block remain the largest part.
+
+Tried and dropped (cycles per block on the same shape):
+
+| variant | cycles | vs kept |
+|---|---:|---:|
+| kept: global table one step ahead, K32 loop unrolled 2 | 491629 | - |
+| K32 loop not unrolled (218 registers) | 496963 | +1.1 % |
+| K32 loop unrolled 4 (255) | 513201 | +4.4 % |
+| epilogue lagged one B fragment behind the MMAs (within the K32 block) | ~488000 at unroll 2, 516179 at unroll 1 | ±0 / +4 % |
+| per-warp scale tables decoded at the top of each step (two steps of copies in flight, `wait_group 1`) | 532149 | +8 % |
+| next K32 block's A / B fragments prefetched into registers | 514376-568714 | +5..+16 % |
+| unpadded rows without the swizzle (first draft: 80-byte weight rows, 144-byte activation rows) | did not fit 3 stages | - |
+
+ptxas already issues a K32 block's 16 IMMAs back to back and fills their latency with the previous fragments' FFMAs, so an explicit
+lag gives nothing; the per-warp tables and the register prefetch cost more in decode and register moves than the deeper pipeline wins.
+
+### 189.3 Matmuls and end to end
+
+`BenchTests.MatMulPrefill` (CUDA, Q4_K, 4 weight copies; `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0` for the staged form; ms, two runs each):
+
+| shape | 512 rows staged | 512 rows raw | 2048 rows staged | 2048 rows raw |
+|---|---:|---:|---:|---:|
+| 5120 → 17408 | 0.490 / 0.491 | 0.451 / 0.452 | 1.660 / 1.660 | 1.520 / 1.515 |
+| 17408 → 5120 | 0.659 / 0.621 | 0.573 / 0.570 | 1.685 / 1.676 | 1.573 / 1.571 |
+| 5120 → 6144 | 0.200 / 0.183 | 0.169 / 0.169 | 0.621 / 0.591 | 0.554 / 0.553 |
+| 4096 → 14336 | 0.317 / 0.295 | 0.271 / 0.271 | 1.114 / 1.059 | 0.976 / 0.973 |
+| 14336 → 4096 | 0.294 / 0.279 | 0.262 / 0.247 | 1.204 / 1.180 | 1.077 / 1.075 |
+| 4096 → 4096 | 0.086 / 0.079 | 0.081 / 0.073 | 0.331 / 0.331 | 0.310 / 0.306 |
+
+Qwen3-8B Q4_K_M (`bench/s74_feed.sh ... cuda sharplight`, prefill median of 5, tok/s, runs alternating staged, raw, staged, raw):
+
+| prompt | staged (runs 1 / 2) | raw (runs 1 / 2) | change |
+|---|---:|---:|---:|
+| pp512 | 12912 / 13233 | 14067 / 13627 | +5.9 % |
+| pp2048 | 13442 / 13377 | 14301 / 14239 | +6.4 % |
+| pp8192 | 11464 / 11435 | 11981 / 11967 | +4.6 % |
+
+Decode is unchanged (163.6-164.2 tok/s best). Q4_K_M's Q6_K tensors (the attention V / FFN down of some layers, the lm_head) still run
+the staged form.
+
+### 189.4 Tests
+
+CUDA provider, RTX 4090: MmqTests + DualGemmTests 113, 0 failed. A probe that drops the high-nibble shift in the raw form fails every
+Q4_K case of MmqTests, so the tests run it. Q5_K / Q6_K / Q8_0R keep the staged form (#357); Blackwell is not measured (#358).
 
 ## 190. Window-sized KV pool for one sequence: a one-slot multi-sequence decoder in BatchBench and no window margin without drafts — Gemma 4 31B Q4_K_M at a 32K depth 22076 / 21735 MiB against llama.cpp's 22232 / 21930 (CUDA / Vulkan, process memory), 36.3 / 39.0 tok/s against 35.6 / 37.2 on the RTX 4090 (2026-11-29)
 

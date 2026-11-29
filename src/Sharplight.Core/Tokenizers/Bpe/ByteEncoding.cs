@@ -3,7 +3,7 @@ namespace Sharplight.Tokenizers.Bpe;
 /// <summary>The GPT-2 reversible byte to printable-unicode-char mapping.</summary>
 internal static class ByteEncoding
 {
-    public static readonly char[] ByteToChar = BuildByteToChar();
+    internal static readonly char[] ByteToChar = BuildByteToChar();
 
     /// <summary>Indexed by char; -1 for chars that are not part of the mapping.</summary>
     private static readonly short[] CharToByteTable = BuildCharToByte();

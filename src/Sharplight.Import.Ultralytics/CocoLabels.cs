@@ -3,7 +3,7 @@ namespace Sharplight.Import.Ultralytics;
 /// <summary>The 80 COCO class names in Ultralytics' order, for exports that carry no <c>names</c> metadata.</summary>
 internal static class CocoLabels
 {
-    public static readonly string[] Names =
+    public static readonly IReadOnlyList<string> Names =
     [
         "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog",
         "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball", "kite",

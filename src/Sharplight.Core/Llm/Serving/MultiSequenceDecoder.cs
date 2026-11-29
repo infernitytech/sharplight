@@ -443,6 +443,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             AllowReducedPrecision = c.AllowReducedPrecision,
             RowInvariantRows = Math.Max(c.RowInvariantRows, invariantRows),
             ExactSingleRowActivations = c.ExactSingleRowActivations,
+            MatMulKernels = c.MatMulKernels,
             CacheFor = c.CacheFor,
             Progress = c.Progress,
             CancellationToken = c.CancellationToken,

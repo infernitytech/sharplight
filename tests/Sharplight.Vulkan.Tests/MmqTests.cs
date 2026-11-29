@@ -10,7 +10,6 @@ namespace Sharplight.Vulkan.Tests;
 /// and the f16 tensor-core GEMM that replaces it when the feature is disabled. Every supported weight format is switched to
 /// the int8 GEMM for these tests (by default only some formats use it).
 /// </summary>
-[Collection("Mmq")]
 public sealed class MmqTests
 {
     /// <summary>
@@ -34,34 +33,22 @@ public sealed class MmqTests
 
     public static IEnumerable<object[]> Formats() => s_formats.Select(f => new object[] { f });
 
-    private static void Run(string fmt, int t, int n, int k, float[] x, double atol, double rtol, IReadOnlySet<string>? disabled = null)
-        => WithEveryFormat(() =>
-        {
-            var tg = new TG();
-            var xv = tg.InF("x", TG.T, k);
-            var w = tg.RandW("w", DataType.Get(fmt), 1f, n, k);
-            tg.B.Output("y", tg.B.MatMul(xv, w));
-            Diff.Check("MatMul.mmq." + fmt, tg.B.Build(), new Step(t, 0, (xv, x)), atol: atol, rtol: rtol, maxTokens: Math.Max(t, 64),
-                what: $"T={t} N={n} K={k}", disabledFeatures: disabled);
-        });
+    /// <summary>Every supported weight format on the int8 GEMM at every size.</summary>
+    private static readonly MatMulKernelOptions s_everyFormat = new()
+    {
+        Int8GemmFormats = GraphLowerer.MmqSupportedFormats,
+        Int8GemmLargeOnlyFormats = new HashSet<DataType>(),
+    };
 
-    /// <summary>Runs <paramref name="test"/> with every supported weight format on the int8 GEMM at every size.</summary>
-    private static void WithEveryFormat(Action test)
+    private static void Run(string fmt, int t, int n, int k, float[] x, double atol, double rtol, IReadOnlySet<string>? disabled = null)
     {
         Gpu.Require();
-        var old = GraphLowerer.MmqFormats;
-        var oldLargeOnly = GraphLowerer.MmqLargeOnlyFormats;
-        GraphLowerer.MmqFormats = GraphLowerer.MmqSupportedFormats;
-        GraphLowerer.MmqLargeOnlyFormats = new HashSet<DataType>();
-        try
-        {
-            test();
-        }
-        finally
-        {
-            GraphLowerer.MmqFormats = old;
-            GraphLowerer.MmqLargeOnlyFormats = oldLargeOnly;
-        }
+        var tg = new TG();
+        var xv = tg.InF("x", TG.T, k);
+        var w = tg.RandW("w", DataType.Get(fmt), 1f, n, k);
+        tg.B.Output("y", tg.B.MatMul(xv, w));
+        Diff.Check("MatMul.mmq." + fmt, tg.B.Build(), new Step(t, 0, (xv, x)), atol: atol, rtol: rtol, maxTokens: Math.Max(t, 64),
+            what: $"T={t} N={n} K={k}", disabledFeatures: disabled, matMulKernels: s_everyFormat);
     }
 
     /// <summary>
@@ -73,8 +60,9 @@ public sealed class MmqTests
     [InlineData(4)]
     [InlineData(40)]
     [InlineData(200)]
-    public void NormThenGemms(int t) => WithEveryFormat(() =>
+    public void NormThenGemms(int t)
     {
+        Gpu.Require();
         const int K = 1024;
         var tg = new TG();
         var x = tg.InF("x", TG.T, K);
@@ -83,8 +71,8 @@ public sealed class MmqTests
         var u = tg.B.MatMul(n, tg.RandW("wu", DataType.Q8_0, 0.05f, 1024, K));
         tg.B.Output("h", tg.B.Mul(tg.B.Silu(g), u));
         Diff.Check("NormThenMmq", tg.B.Build(), new Step(t, 0, (x, Rnd.F((long)t * K, 3))), atol: 2e-2, rtol: 2e-2, maxTokens: 256,
-            what: $"T={t}");
-    });
+            what: $"T={t}", matMulKernels: s_everyFormat);
+    }
 
     /// <summary>
     /// Random activations: 8-bit block quantization errs in proportion to the weight row's norm (large for these random

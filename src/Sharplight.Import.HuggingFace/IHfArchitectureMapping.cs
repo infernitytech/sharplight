@@ -5,7 +5,7 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// Everything architecture-specific about importing one Hugging Face <c>model_type</c>: the canonical architecture id,
 /// the hyper-parameter map and the weight name map including value/layout transforms. Adding a model family
-/// is one class implementing this interface plus a <see cref="HfArchitectureMappings.Register"/> call.
+/// is one class implementing this interface plus its entry in <see cref="HfArchitectureMappings"/>.
 /// </summary>
 internal interface IHfArchitectureMapping
 {

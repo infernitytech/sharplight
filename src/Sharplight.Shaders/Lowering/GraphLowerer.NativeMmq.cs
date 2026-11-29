@@ -60,10 +60,28 @@ public sealed partial class GraphLowerer
     private bool NativeMmqPreferred => _opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || DiagnosticSwitches.NativeMmq == "1";
 
     /// <summary>
-    /// Dynamic shared memory of one stage of <c>gemm_mmq_native.cu</c> for <paramref name="tileRows"/> tokens: the int8 activation rows
-    /// (144-byte stride) and their block scales, the 128 int8 weight rows and their block scale words.
+    /// Dynamic shared memory of one stage of <c>gemm_mmq_native.cu</c>'s staged form for <paramref name="tileRows"/> tokens: the int8
+    /// activation rows (144-byte stride) and their block scales, the 128 int8 weight rows and their block scale words.
     /// </summary>
     private static int NativeMmqStageBytes(int tileRows) => tileRows * 144 + tileRows * 32 + NativeMmqColumns * 144 + NativeMmqColumns * 64;
+
+    /// <summary>
+    /// Dynamic shared memory of <c>gemm_mmq_native.cu</c> for <paramref name="tileRows"/> tokens (<c>MQN_SMEM_BYTES</c>): two stages of the
+    /// staged form, or with <paramref name="raw"/> (<c>MQN_RAW</c>, Q4_K) three stages of the raw ring (swizzled 128-byte activation rows
+    /// and their block scales, 64 code bytes and the 16-byte head per weight row) and two (d_w, m_w) tables of 4 x 128 float2.
+    /// </summary>
+    private static int NativeMmqSharedBytes(int tileRows, bool raw)
+        => raw ? 3 * (tileRows * 128 + tileRows * 32 + NativeMmqColumns * 64 + NativeMmqColumns * 16) + 2 * NativeMmqColumns * 4 * 8
+               : 2 * NativeMmqStageBytes(tileRows);
+
+    /// <summary>
+    /// True when Q4_K launches take the raw ring (<c>MQN_RAW</c>, #352, benchmarks §189: 11-13 % fewer cycles than the staged form on the
+    /// RTX 4090, bit-identical output): when its 128-token tiles fit the shared memory; <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0</c> keeps
+    /// the staged form.
+    /// </summary>
+    private bool NativeMmqRaw(DataType type)
+        => type == DataType.Q4_K && NativeMmqSharedBytes(128, raw: true) <= _opt.MaxSharedMemory
+           && (!DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RAW", out var raw) || raw != "0");
 
     /// <summary>
     /// Activation rows from which the hand-written int8 MMA GEMM serves a matmul with weights of <paramref name="type"/>: from 65 where it
@@ -200,6 +218,7 @@ public sealed partial class GraphLowerer
         // by side below minRows (Mistral-7B Q4_K_M, 96-token prefill on the RTX PRO 6000: 14.2 → 13.3 ms).
         _splitScratchNext--;
         int[] y8Modes = q8Only is null ? [0] : [1, 2];
+        bool raw = NativeMmqRaw(type);
         var variants = configs.SelectMany(c => y8Modes.Select(y8 =>
         {
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", type.ByteSize(k) + "ull"), ("MQN_FMT", NativeMmqFormat(type)),
@@ -209,7 +228,8 @@ public sealed partial class GraphLowerer
                 macros[name] = value;
             }
 
-            var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", prefix, "gemm_mmq_native", NativeMmqThreads, 2 * NativeMmqStageBytes(c.TileRows),
+            macros["MQN_RAW"] = raw ? "1" : "0";
+            var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", prefix, "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(c.TileRows, raw),
                 _opt.Target, macros, _opt.Cache);
             Func<Bindings, bool> pick = b => rowsOf(b) >= minRows && rowsOf(b) <= rowsMax && NativeMmqTileRows(rowsOf(b)) == c.TileRows && Split(rowsOf(b)) == c.Split
                                              && (y8 == 0 || q8Only!() == (y8 == 2));
