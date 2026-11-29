@@ -271,6 +271,11 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
 - **Every `...Async` method returns to its caller before any compute.** Compiling graphs, running them, tokenizing, decoding audio
   or images and encoding results run on a background thread; built-in clients use dedicated (long-running) threads, since a graph
   run blocks on device fences and would starve the thread pool. `Task.FromResult` over synchronous work is not allowed.
+- **Loads and segment-worker connections stay off the host's thread pool** (#386): `ModelHost` loads on a dedicated thread, the GPU
+  providers load kernels / create pipelines on threads of their own while Slang / NVRTC compile (`LoadThreads` in Sharplight.Shaders),
+  weight copies and repacks run their parallel loops on its bounded scheduler (`LoadThreads.Options`), and `SegmentWorker` serves each
+  connection on its own thread with handshakes read by `TimedReceive` (no `Task.Run(Receive).WaitAsync`). A cold load used to grow a
+  server's pool to 160 threads and delay its awaited work by 4-5 s; now the pool stays at ~15 threads with sub-10 ms waits.
 - **Streams are produced by a background loop** that queues its items for the consumer and never waits for it (a slow consumer, such
   as a UI that renders every preview, does not slow generation down), and the consumer's `MoveNextAsync` never runs a step itself.
 - **Cancellation** is observed between steps (a denoising step, a decoded audio window, a generated token). A cancelled or abandoned

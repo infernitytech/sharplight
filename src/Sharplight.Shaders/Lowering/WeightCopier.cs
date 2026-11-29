@@ -20,7 +20,7 @@ internal static unsafe class WeightCopier
     {
         const int Parallelism = 4;
         var lazy = weights.Select(b => b.Weight?.Source).OfType<IWeightSource>().Where(source => source.TryGetPointer() == 0).ToList();
-        return Task.Run(() => Parallel.ForEach(lazy, new ParallelOptions { MaxDegreeOfParallelism = Parallelism, CancellationToken = ct }, source =>
+        return LoadThreads.ForEachAsync(lazy, Parallelism, "sharplight-materialize", source =>
         {
             try
             {
@@ -30,7 +30,7 @@ internal static unsafe class WeightCopier
             {
                 // The producer's exception is cached and rethrown by the copy loop's read of this weight.
             }
-        }));
+        }, ct);
     }
 
     /// <summary>
@@ -86,7 +86,7 @@ internal static unsafe class WeightCopier
 
     /// <summary>
     /// Multi-threaded copy: weight sources are usually mmapped files, where a single thread is bound by page-fault handling
-    /// rather than memory bandwidth.
+    /// rather than memory bandwidth. Runs on <see cref="LoadThreads"/>, not the thread pool of the hosting process.
     /// </summary>
     internal static void CopyParallel(byte* src, byte* dst, long bytes)
     {
@@ -98,7 +98,7 @@ internal static unsafe class WeightCopier
 
         nint source = (nint)src;
         nint destination = (nint)dst;
-        Parallel.For(0, (bytes + CopyPieceBytes - 1) / CopyPieceBytes, piece =>
+        Parallel.For(0, (bytes + CopyPieceBytes - 1) / CopyPieceBytes, LoadThreads.Options, piece =>
         {
             long offset = piece * CopyPieceBytes;
             long length = Math.Min(CopyPieceBytes, bytes - offset);
@@ -113,7 +113,7 @@ internal static unsafe class WeightCopier
         nint destination = (nint)dst;
         // Units of whole row groups (megabytes for Fp8B128Grouped) are repacked one per task.
         long rowsPerTask = rowBytes > 65536 ? 1 : RepackRowsPerTask;
-        Parallel.For(0, (rows + rowsPerTask - 1) / rowsPerTask, task =>
+        Parallel.For(0, (rows + rowsPerTask - 1) / rowsPerTask, LoadThreads.Options, task =>
         {
             long firstRow = task * rowsPerTask;
             long taskBytes = Math.Min(rowsPerTask, rows - firstRow) * rowBytes;

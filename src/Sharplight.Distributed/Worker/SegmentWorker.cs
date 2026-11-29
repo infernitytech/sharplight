@@ -185,7 +185,9 @@ public sealed class SegmentWorker : IDisposable
                     continue;
                 }
 
-                _ = Task.Run(() => Serve(connection));
+                // A connection is served for its whole life by blocking reads (a coordinator session or a neighbour's link), so it gets a
+                // thread of its own rather than one of the hosting process's pool threads (#386).
+                new Thread(() => Serve(connection)) { IsBackground = true, Name = $"sharplight-segment {connection.RemoteName}" }.Start();
             }
 
             _completion.TrySetResult();
@@ -207,7 +209,7 @@ public sealed class SegmentWorker : IDisposable
         byte role;
         try
         {
-            var hello = Task.Run(connection.Receive).WaitAsync(_options.ConnectTimeout).GetAwaiter().GetResult();
+            var hello = TimedReceive.Receive(connection, _options.ConnectTimeout);
             var r = new PayloadReader(hello.Payload);
             if (hello.Kind != FrameKind.Hello || r.UInt32() != SegmentProtocol.Magic)
             {

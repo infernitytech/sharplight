@@ -194,7 +194,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
         // Slang keeps compiling in the background while the weights are copied; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var pipelines = Task.Run(() => CreatePipelines(kernels, compiling, options.CancellationToken));
+        var pipelines = CreatePipelines(kernels, compiling, options.CancellationToken);
         MetalSegment compiled;
         try
         {
@@ -225,23 +225,16 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         return compiled;
     }
 
-    /// <summary>Creates the pipelines of <paramref name="kernels"/> in parallel, waiting for kernels that are still compiling.</summary>
+    /// <summary>Creates the pipelines of <paramref name="kernels"/> in parallel on dedicated threads, waiting for kernels that are still compiling.</summary>
     /// <exception cref="KernelCompilationException">Slang rejected one of the kernels.</exception>
-    private void CreatePipelines(IEnumerable<CompiledKernel> kernels, LoadProgressCounter progress, CancellationToken ct)
-    {
-        try
+    // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
+    // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
+    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, LoadProgressCounter progress, CancellationToken ct)
+        => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, "sharplight-metal-pipelines", kernel =>
         {
-            Parallel.ForEach(kernels, new ParallelOptions { CancellationToken = ct }, kernel =>
-            {
-                Pipeline(kernel);
-                progress.Add();
-            });
-        }
-        catch (AggregateException e)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
-        }
-    }
+            Pipeline(kernel);
+            progress.Add();
+        }, ct);
 
     private static void WaitQuietly(Task task)
     {
@@ -544,7 +537,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         const long PagesPerTask = 1024;
         nint start = (nint)data;
         long pages = (length + page - 1) / page;
-        Parallel.For(0, (pages + PagesPerTask - 1) / PagesPerTask, task =>
+        Parallel.For(0, (pages + PagesPerTask - 1) / PagesPerTask, LoadThreads.Options, task =>
         {
             long sum = 0;
             long last = Math.Min(pages, (task + 1) * PagesPerTask);
