@@ -1,7 +1,12 @@
-"""Writes the reference fixtures of the GigaAM-v4 (Zapformer encoder, RNN-T / CTC heads) tests.
+"""Writes the reference fixtures of the GigaAM-v4 and GigaAM-Multilingual-v2 (Zapformer encoder, RNN-T / CTC heads) tests.
 
 Usage (in a venv with torch, transformers, omegaconf, sentencepiece and soundfile; CPU, offline):
-    CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 python make_gigaam_fixtures.py <checkpoint dir> <fixture.json> <wav> [<wav> ...]
+    CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 python make_gigaam_fixtures.py <checkpoint dir> <fixture.json> <wav>[@<language>] [...]
+
+A language-conditioned checkpoint (GigaAM-Multilingual-v2) takes each recording's language tag after an `@` (`jfk.wav@en`, a mix such
+as `@ru-en`, `@auto`; without one the release's default, `auto`); the tag is passed to the release's own encoder call (as its
+`transcribe(..., language=...)` does) and stored in the entry as `language`. Fixture keys are the file names with the tag
+(`jfk@en`), or the bare file name without one.
 
 Per recording (keyed by the file name without extension) the fixture holds every 97th value of the log-mel features [frames, mels]
 and of the encoder output [rows, hidden] (both time-major, the model's [batch, channels, time] tensors transposed), and for each
@@ -30,16 +35,20 @@ def main(model_dir: str, out: str, wavs: list[str]) -> None:
     model = AutoModel.from_pretrained(model_dir, trust_remote_code=True, torch_dtype=torch.float32).eval()
     core = model.model
     fixture = {}
-    for wav in wavs:
+    for item in wavs:
+        wav, _, language = item.partition("@")
         with torch.inference_mode():
             audio, lengths = core.prepare_wav(wav)
             features, feature_lengths = core.preprocessor(audio, lengths)
-            encoded, encoded_lengths = core(audio, lengths)
+            encoded, encoded_lengths = core(audio, lengths, language or None)
             entry = {"features": sample(features[0].T), "encoder": sample(encoded[0].T)}
+            if language:
+                entry["language"] = language
             for name, head in core.heads.items():
                 text, ids, rows = core.decodings[name].decode(head, encoded, encoded_lengths)[0]
                 entry[name] = {"ids": ids, "rows": rows, "text": text}
-        fixture[os.path.splitext(os.path.basename(wav))[0]] = entry
+        key = os.path.splitext(os.path.basename(wav))[0]
+        fixture[key + ("@" + language if language else "")] = entry
     with open(out, "w") as f:
         json.dump(fixture, f)
 

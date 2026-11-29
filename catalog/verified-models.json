@@ -14060,6 +14060,82 @@
       ]
     },
     {
+      "id": "gigaam-multilingual-v2",
+      "name": "GigaAM-Multilingual-v2 (RNN-T)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [
+        "multilingual"
+      ],
+      "variants": [
+        {
+          "id": "f16-safetensors",
+          "label": "F16 safetensors",
+          "format": "safetensors",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 2213633396,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-Multilingual-v2",
+          "revision": "c9d7aee4afe99fcc50064ac3ebab35d7db6fbc36",
+          "include": [
+            "config.json",
+            "e2e_tokenizer.model",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 3561,
+              "gitOid": "934b42686a201790820b5cdcbc0dc2cf599aeee8"
+            },
+            {
+              "path": "e2e_tokenizer.model",
+              "size": 54214,
+              "sha256": "3b049685e51a893350452f31613b47f4bd7640857f53facdf32266de82df3c0a"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1574765402,
+              "sha256": "1ea6b24faa308791b02e6916450a63b2a2ff401a7d890e08deaf34fc2acfe869"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "e2e head with the request\u0027s language (21 languages, auto, mixes such as ru-en): greedy RNN-T token ids and text identical to the remote code on jfk (en, ru-en), GigaAM\u0027s Russian example (ru) and a German LibriVox clip (de, auto); encoder within 4e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmParityTests"
+        ]
+      },
+      "notes": "language-conditioned Zapformer encoder (language embedding, FiLM, late fusion); the language comes from the request (SpeechRecognitionOptions.Language, default auto); full-context windows of up to 30 s; the raw head is not imported",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-Multilingual-v2",
+            "formats": "HF (remote-code \u0060gigaam\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
       "id": "cohere-transcribe-03-2026",
       "name": "Cohere Transcribe 03-2026",
       "kind": "speech-recognition",

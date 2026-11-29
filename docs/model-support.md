@@ -1983,6 +1983,7 @@ adapter, the model knowledge lives in the importers, and only the feature extrac
 | Moonshine tiny, base | Hugging Face `moonshine`; `.slm` | **supported** (CPU and Vulkan) | transformers (encoder output, token-exact greedy ids) | hf/moonshine-{tiny,base}, audio/jfk.wav, audio/librispeech-1272-128104-0004.wav |
 | Parakeet CTC (parakeet-ctc-0.6b; 1.1b maps the same way) and TDT (parakeet-tdt-0.6b-v3); RNN-T maps but is not verified | Hugging Face `parakeet_ctc`, `parakeet_tdt`, `parakeet_rnnt` (transformers format); `.slm` | **supported** (CPU and Vulkan) | transformers (NeMo log-mel features, encoder output, token-exact greedy CTC / TDT ids) | hf/parakeet-ctc-0.6b, hf/parakeet-tdt-0.6b-v3 |
 | GigaAM-v4 (RNN-T main revision, CTC `ctc` branch; e2e head) | Hugging Face `gigaam` (ai-sage's remote-code layout, read without the code); `.slm` | **supported** (CPU; GPUs: #278) | GigaAM's remote code in float32 (torchaudio log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text) | hf/GigaAM-v4, hf/GigaAM-v4-ctc |
+| GigaAM-Multilingual-v2 (21 languages, language-conditioned; e2e head) | Hugging Face `gigaam`; `.slm` | **supported** (CPU, Vulkan on llvmpipe; NVIDIA GPUs with #278; section 40.1) | GigaAM's remote code in float32 with the request's language (encoder output, token-exact greedy RNN-T ids and text) | hf/GigaAM-Multilingual-v2, audio/librivox-rotkaeppchen-de.wav |
 | GigaAM-v3 (`e2e_rnnt` = main, `e2e_ctc`, `rnnt`, `ctc` branches) | Hugging Face `gigaam` (`pytorch_model.bin`, read without the code); `.slm` | **supported** (CPU; GPUs: #278) | GigaAM's remote code in float32 (log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text; section 41) | hf/GigaAM-v3-{e2e-rnnt,e2e-ctc,rnnt,ctc} |
 | Canary (canary-1b-v2) | Hugging Face `canary` (transformers format); `.slm` | **supported** (CPU and Vulkan; transcription and translation prompts, no timestamps) | transformers (encoder output, token-exact greedy ids of an English transcription with punctuation) | hf/canary-1b-v2 |
 | Cohere Transcribe (cohere-transcribe-03-2026, 14 languages) | Hugging Face `cohere_asr` (the Hub layout with NeMo tensor names and transformers' own `save_pretrained` layout); `.slm` | **supported** (CPU, Vulkan, CUDA; transcription with punctuation, recordings over 35 s split on the waveform, no timestamps; section 13.5) | transformers' native `cohere_asr` (features, projected encoder output, token-exact greedy ids on 7 recordings in 5 languages incl. chunked 45-60 s recordings) | hf/cohere-transcribe-03-2026, hf/tiny-random-cohere-asr |
@@ -4687,7 +4688,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 8 | incoai/Inkling-2-Mini-DFlash2 | drafter | 9k / 39 | HF `DFlash2DraftModel` (`qwen3`) | rejected with a misleading tokenizer error; the HF drafter form is not mapped (the GGUF form is). #193 |
 | 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
 | 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: #171) |
-| 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU) in section 40 (#195); Multilingual-v2 (language-conditioned encoder): #270 |
+| 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU) in section 40 (#195); Multilingual-v2 **verified** (CPU) in section 40.1 (#270) |
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |
 | 14 | hindsight-ai/hs-embed-1 | embeddings | 39k / 10 | ModernBERT (mmBERT-small) F32, mean pooling | **verified**, no code change: 8 texts tokenized identically, cosine to sentence-transformers above 0.9999995 on CPU and CUDA (`ReferenceTests.Embeddings`, new fixture); catalog entry `hs-embed-1` (companion of hs-rerank-1) |
@@ -5051,8 +5052,8 @@ to `conformer_asr` with `encoder.type` "zapformer" (`ZapformerEncoder`, behind `
 - **Heads**: the e2e head only (RNN-T: one-layer LSTM prediction network and joint; CTC: a kernel-1 convolution); blank is the last
   class. The `raw` head, the VAD model (`vad.safetensors`) and the long-form VAD segmentation of GigaAM's `transcribe_longform` are
   not imported (long recordings go window by window).
-- **Rejected** with a message: language-conditioned encoders (GigaAM-Multilingual-v2: FiLM / late fusion, #270); streaming-only encoders.
-  GigaAM-v3's conformer encoder is section 41.
+- **Rejected** with a message: streaming-only encoders. GigaAM-v3's conformer encoder is section 41; language-conditioned encoders
+  (GigaAM-Multilingual-v2) are supported since 40.1.
 
 Parity on the CPU against the remote code in float32 (fixtures `tests/Sharplight.Speech.Tests/tools/make_gigaam_fixtures.py`, venv
 `~/venvs/gigaam` on fedora-ws) on jfk.wav, the 29 s LibriSpeech recording and GigaAM's Russian example (11 s), one window each:
@@ -5067,6 +5068,40 @@ Parity on the CPU against the remote code in float32 (fixtures `tests/Sharplight
 The GPU providers (a first Vulkan run of the CTC revision's encoder drifted to 1-2 % of the largest value on the longer clips) are
 checked in #278. Tests: `GigaAmParityTests`, `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog:
 `gigaam-v4`, `gigaam-v4-ctc` (pinned revisions).
+
+### 40.1 GigaAM-Multilingual-v2 (2026-11-29, issue #270)
+
+ai-sage/GigaAM-Multilingual-v2 (MIT, 21 languages, revision c9d7aee, f16 safetensors, 1.6 GB) has the same Zapformer encoder (three
+stacks: 7 / 12 / 6 layers at 1024 / 1280 / 1024, the middle one at half rate with a kernel-3 convolution module, head dims 64) and
+RNN-T heads (e2e vocabulary 4026 + blank, `max_symbols_per_step` 3), plus `cfg.language_conditioning`:
+
+- **Language prompt**: a tag becomes the release's normalized slot vector over 32 slots ("auto" = 0, then the configured languages
+  ru, en, kk, ... from 1; "kz" is an alias of "kk"; a mix such as "ru-en" averages its slots). `GigaAmHfMapping` writes it as the
+  encoder's language prompt (`prompt.count`, `prompt.default_id` from `default_tag`, null → auto as in the release,
+  `prompt.dictionary`, `prompt.mix`); `SpeechEncoder.SelectLanguage` fills the `prompt` input from `SpeechRecognitionOptions.Language`
+  (parts separated by '-', '+' or ','), and unknown languages throw `NotSupportedException` (the release's `unknown_policy` "raise").
+- **Encoder**: `embedding = prompt · language_embedding` (inside the encode graph); FiLM after the layers `every_n` 4 picks (3, 7, ...,
+  23, counted across the stacks): `h · (1 + γ) + β` with `[γ, β] = Linear(128 → 2·width)(embedding)`, before the layer enters its
+  stack's weighted sum and the next layer; after the output norm the late fusion `x + MLP([x, embedding])` (Linear(1152 → 2048), ReLU,
+  Linear(2048 → 1024)), whose first layer is split into the rows' and the language's columns (`ZapformerEncoder`).
+- **Tokenizer**: the e2e SentencePiece model declares its punctuation and a bare "▁" word separator as user-defined pieces (no
+  dummy prefix); SentencePiece decodes them like normal pieces, so the import stores them as normal ones.
+
+Parity against the remote code in float32 (`make_gigaam_fixtures.py ... <wav>@<language>`), one window each, e2e head:
+
+| Clip @ language | encoder max abs error, CPU / Vulkan llvmpipe (values up to 3-5) | greedy e2e ids and text (both) |
+|---|---|---|
+| jfk @ en | 1.7e-5 / 2.4e-5 | identical |
+| jfk @ ru-en (mix) | 4.0e-5 / 5.6e-5 | identical |
+| gigaam-example-ru @ ru | 1.9e-5 / 1.8e-5 | identical |
+| librivox-rotkaeppchen-de @ de | 1.6e-5 / 1.4e-5 | identical ("so wohl stand") |
+| librivox-rotkaeppchen-de @ auto | 1.0e-5 / 1.4e-5 | identical ("so wohlstand": the language changes the text) |
+
+The German clip is 12 s from 0:25 of LibriVox's *Ausgewählte Märchen der Brüder Grimm*, *Rotkäppchen* (public domain,
+archive.org `maerchen_grimm_1406_librivox`, `grimm_10_rotkaeppchen_64kb.mp3`, `ffmpeg -ss 25 -t 12 -ac 1 -ar 16000`) in
+`~/models/audio/librivox-rotkaeppchen-de.wav` (artifact `audio/librivox-rotkaeppchen-de-issue-270.wav`). Vulkan ran on llvmpipe
+(`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, f32 GEMMs); NVIDIA GPUs are not checked yet (with v4's, #278). Tests: `GigaAmParityTests` (also `UnknownLanguageIsRejected`: "ja" throws,
+"kz" decodes like "kk"), `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog: `gigaam-multilingual-v2`.
 
 ## 41. GigaAM-v3 (2026-11-29, issue #279)
 
