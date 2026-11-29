@@ -42,4 +42,20 @@ public class CpuTopologyTests
         Assert.SkipUnless(pinnedToOne, "run pinned to one CPU (taskset -c N) to check this");
         Assert.True(CpuTopology.SingleLastLevelCache);
     }
+
+    [Theory]
+    [InlineData("32768K\n", 32L << 20)]
+    [InlineData("1M", 1L << 20)]
+    [InlineData("512", 512L)]
+    [InlineData("x", 0L)]
+    public void ParsesSysfsCacheSizes(string text, long expected)
+    {
+        Assert.Equal(expected, CpuTopology.ParseSize(text));
+    }
+
+    [Fact]
+    public void LastLevelCacheSizeIsPositive()
+    {
+        Assert.True(CpuTopology.LastLevelCacheBytes > 0);
+    }
 }
