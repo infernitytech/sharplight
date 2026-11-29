@@ -9,7 +9,8 @@ namespace Sharplight.Tensors;
 /// <remarks>
 /// Data types are open-ended: new (quantized) formats can be registered at runtime via
 /// <see cref="Register"/>. A backend that does not know how to read a format simply reports the
-/// consuming op as unsupported and the planner will route it elsewhere.
+/// consuming op as unsupported and the planner will route it elsewhere. The table is deliberately static (docs/code-style.md, #362):
+/// a name maps to one layout for the life of the process, so register from <c>static readonly</c> field initializers only.
 /// </remarks>
 public sealed class DataType : IEquatable<DataType>
 {

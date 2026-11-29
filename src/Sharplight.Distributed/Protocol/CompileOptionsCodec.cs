@@ -9,7 +9,15 @@ internal static class CompileOptionsCodec
     {
         w.Int64(options.MaxTokens).Int64(options.ContextLength).Map(options.SymbolBounds).Strings([.. options.DisabledFeatures]);
         w.Bool(options.AllowReducedPrecision).Bool(options.SplitHalfMatMul).Int32((int)options.MatrixPrecision).Int64(options.RowInvariantRows);
-        w.Int32((int)options.ActivationPrecision).Int32(options.ExactSingleRowActivations switch { null => -1, false => 0, true => 1 });
+        w.Int32((int)options.ActivationPrecision).Int32(Tristate(options.ExactSingleRowActivations));
+        var kernels = options.MatMulKernels;
+        w.Bool(kernels is not null);
+        if (kernels is not null)
+        {
+            WriteFormats(w, kernels.Int8GemmFormats);
+            WriteFormats(w, kernels.Int8GemmLargeOnlyFormats);
+            w.Int32(Tristate(kernels.PreferWorkgroupMatrixGemm));
+        }
     }
 
     /// <summary>The options as sent; the worker adds its own weight sharing, expert store and cancellation.</summary>
@@ -20,21 +28,53 @@ internal static class CompileOptionsCodec
         var bounds = new Dictionary<string, long>(StringComparer.Ordinal);
         r.Map(bounds);
         var disabled = r.Strings().ToHashSet(StringComparer.Ordinal);
+        bool allowReduced = r.Bool();
+        bool splitHalf = r.Bool();
+        var matrixPrecision = (MatrixPrecision)r.Int32();
+        long rowInvariant = r.Int64();
+        var activationPrecision = (ActivationPrecision)r.Int32();
+        bool? exactSingleRow = Tristate(r.Int32());
+        var kernels = r.Bool()
+            ? new MatMulKernelOptions
+            {
+                Int8GemmFormats = ReadFormats(r),
+                Int8GemmLargeOnlyFormats = ReadFormats(r),
+                PreferWorkgroupMatrixGemm = Tristate(r.Int32()),
+            }
+            : null;
         return new CompileOptions
         {
             MaxTokens = maxTokens,
             ContextLength = context,
             SymbolBounds = bounds,
             DisabledFeatures = disabled,
-            AllowReducedPrecision = r.Bool(),
-            SplitHalfMatMul = r.Bool(),
-            MatrixPrecision = (MatrixPrecision)r.Int32(),
-            RowInvariantRows = r.Int64(),
-            ActivationPrecision = (ActivationPrecision)r.Int32(),
-            ExactSingleRowActivations = r.Int32() switch { -1 => null, 0 => false, _ => true },
+            AllowReducedPrecision = allowReduced,
+            SplitHalfMatMul = splitHalf,
+            MatrixPrecision = matrixPrecision,
+            RowInvariantRows = rowInvariant,
+            ActivationPrecision = activationPrecision,
+            ExactSingleRowActivations = exactSingleRow,
+            MatMulKernels = kernels,
             SharedWeights = sharedWeights,
             DiskExperts = diskExperts,
             CancellationToken = cancellationToken,
         };
     }
+
+    private static int Tristate(bool? value) => value switch { null => -1, false => 0, true => 1 };
+
+    private static bool? Tristate(int value) => value switch { -1 => null, 0 => false, _ => true };
+
+    /// <summary>A format set as a presence flag plus the format names.</summary>
+    private static void WriteFormats(PayloadWriter w, IReadOnlySet<Tensors.DataType>? formats)
+    {
+        w.Bool(formats is not null);
+        if (formats is not null)
+        {
+            w.Strings([.. formats.Select(format => format.Name)]);
+        }
+    }
+
+    private static HashSet<Tensors.DataType>? ReadFormats(PayloadReader r)
+        => r.Bool() ? [.. r.Strings().Select(Tensors.DataType.Get)] : null;
 }

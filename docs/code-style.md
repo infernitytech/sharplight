@@ -68,6 +68,17 @@ public static class TensorExtensions
   Microsoft convention, and the one exception to "folders mirror namespaces"), are idempotent (`TryAdd*`), and are named
   `<Area>ServiceCollectionExtensions`. Options use `Microsoft.Extensions.Options`: options classes have settable properties so they
   bind from configuration; per-request options stay immutable records.
+  Exceptions, decided in #362: the type-system tables `OpRegistry` (op schemas) and `DataType` (element formats) stay static.
+  They are append-only and identity-checked (registering a different schema / layout under a taken name throws), their entries
+  are interned values that graphs, `.slm` packages and op attributes name as plain strings and that code outside any
+  container (graph builders, the package reader, kernels) must resolve, and registering once at type initialization
+  (`static readonly` fields) is the only intended use. Built-in lookup tables of an assembly (the importers' architecture
+  mappings, `GgufArchitectureMappings` / `HfArchitectureMappings`) are internal, immutable (`FrozenDictionary`) and have
+  no `Register`; a new model format plugs in as an `IModelImporter` through `services.AddModelImporter<T>()`.
+- Process-wide settable properties (`static { get; set; }`) for behaviour are not allowed: per-compilation choices go into
+  the options of the call (`CompileOptions`, e.g. `CompileOptions.MatMulKernels` for the GPU matmul kernel overrides) and
+  process-wide experiment switches are read-only environment switches (`DiagnosticSwitches`). Public static collections
+  are read-only (`IReadOnlyList<T>`, `FrozenSet<T>`, `FrozenDictionary<TKey, TValue>`), never arrays or mutable sets.
 - File formats Sharplight defines (package metadata, configs, profiles, manifests, reports) are JSON
   (`System.Text.Json`, source-generated contexts); no YAML, TOML, INI or ad-hoc text formats.
 
