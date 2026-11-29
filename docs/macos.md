@@ -208,7 +208,7 @@ tiers sit between the portable 128-bit tier and the x86 tiers (a host supports o
 | Tier | Requires | Used by |
 | --- | --- | --- |
 | `neon` | `AdvSimd.Arm64` | f32 dot / dot4 / dot4x2, sums, max, exp, scale, axpy; f16 and bf16 → f32 conversion, f16 dot and axpy; 8-bit dequantization (`StoreU8x16` / `StoreI8x16`); the 6 x 16 GEMM micro-kernel with by-lane FMLA (also the gathered form used by the shifted convolution); the activation quantizer of the integer-dot matvec; the fused int-dot matvec of Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302) and Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328) with `sdot` emulated by `smull` + `saddlp` + `addp` (#302); tiled flash attention (8 lanes as two 128-bit vectors) and the decode attention's softmax |
-| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature; fused decode + `sdot` matvecs (`IntDot.FusedDot`, #302) for Q8_0, Q4_0, Q5_0, Q4_K and Q6_K (Q4_1, Q5_1, Q5_K, IQ4_NL and IQ4_XS since #328: mins from the activation group sums, the IQ4 codebook by `tbl`), which decode weights in registers instead of into scratch (benchmarks.md section 170); the integer GEMM tile of prompt-sized quantized matmuls (`IntGemm/`, #293: 4x8 `sdot` by element on signed codes, from `IntGemmMinRows` = 16 rows, see below) |
+| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature; fused decode + `sdot` matvecs (`IntDot.FusedDot`, #302) for Q8_0, Q4_0, Q5_0, Q4_K and Q6_K (Q4_1, Q5_1, Q5_K, IQ4_NL and IQ4_XS since #328: mins from the activation group sums, the IQ4 codebook by `tbl`), which decode weights in registers instead of into scratch (benchmarks.md section 170); the integer GEMM tile of prompt-sized quantized matmuls (`IntGemm/`, #293: 4x8 `sdot` by element on signed codes, from `IntGemmMinRows` rows: 16 at first, 8 since #343, 5 since #351; see below) |
 
 The tiers keep the structure of the x86 ones (same tile shapes, same task splits), and the integer part of the dot is exact
 on every tier, so the reference tests (`IntDotTests` runs every supported tier against the scalar one) cover them. On x64
@@ -254,6 +254,17 @@ centered codes (Q4_0 u - 8, Q5_0 / MXFP4 u - 16, Q6_K u - 32, IQ grids u - 64; Q
 skips the offset FMA. Q6_K sums its int8 sub-block scales in int32 and converts once per 32 values (`IntGemmChunkLayout`,
 `SHARPLIGHT_CPU_INT_GEMM_SUB_SCALES=0` for the per-16 float epilogue). Only the x86 emulation has checked this so far; the next run's
 `int-tile` notices measure it.
+
+First numbers of that change (#351, run 46252973191 on main, commit 2b138def; [benchmarks.md section 188](benchmarks.md)). The tile
+on one core: centered codes at group 32 are 1.11-1.12x the old Offsets layout (N2 4x8 136.1 GOP/s, M1 258.0). Q6_K's int32
+sub-scales reach 1.28x / 1.22x the group-16 Offsets row (106.1 / 204.6 GOP/s), so `SubScales` stays the default. 4x8 against 4x4:
+micro kernel 1.05x on the N2, 1.34x on the M1. The repeated 128-row pair split on the M1 VM again (441 vs 461, then 615 vs 412),
+while the N2 kept 4x8 ahead (465 / 450 vs 409 / 406). So 4x8 stays on every `sdot` core. At few rows the N2 tile takes 46-48 ms
+for 5, 6 and 8 rows (two 4-row tiles each), against 61-93 ms for the int-dot rows (1.31x at 5 rows, 1.52x at 6). So
+`MatMulOp.IntGemmMinRows` is now 5 on `neondot` (the minimum above `FusedRowsMax` = 4). Qwen3-0.6B Q8_0 prefill (`--bench 512` profile)
+is 79 % MatMul.Q8_0 on the M1 VM (82 % on the N2) and 16 % (14 %) tiled attention; norms, RoPE and the rest are under 5 %. The gate
+projection with its fused SiLU takes 1.41x the up projection on both hosts. M1 VM prefill against llama.cpp: 1.00x pp128,
+1.37x pp512. Sharplight.Cpu.Tests pass on both Arm64 jobs (2382 passed, 0 failed).
 
 Tier table of that run (Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, best prefill / best decode tok/s; the M1 VM is noisy, its medians
 are up to 36 % lower: `neon` 60.6, `v128` 106.4 prefill):
