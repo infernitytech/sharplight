@@ -47,6 +47,18 @@ public sealed class MachineProfilerTests
     }
 
     [Fact]
+    public void ADiscreteGpu_IsChosenOverAnIntegratedOneWithMoreMemory()
+    {
+        var integrated = new ComputeDeviceOption("vulkan:0", "iGPU", "Vulkan", true, 32 * Gib, [], "gpu-0", IsUnified: true);
+        using var runtime = new FakeRuntime { Devices = [integrated, s_small, FakeRuntime.Cpu] };
+
+        var machine = new MachineProfiler(runtime, _ => null).Describe("/store");
+
+        Assert.Equal(s_small.Id, machine.GpuDeviceId);
+        Assert.False(machine.GpuIsUnified);
+    }
+
+    [Fact]
     public void AnIntegratedGpu_IsMarkedUnified()
     {
         var integrated = s_small with { IsUnified = true };

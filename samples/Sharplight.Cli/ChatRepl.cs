@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Hosting;
@@ -41,7 +40,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
             {
                 Name = settings.Model,
                 Path = modelPath,
-                Device = runtime.UseCpu ? DeviceSpecifications.Cpu : runtime.DeviceIndex.ToString(CultureInfo.InvariantCulture),
+                Device = HostingOptionsBuilder.DeviceSpecification(runtime),
                 ContextLength = runtime.ContextLength,
                 BatchTokens = runtime.BatchTokens,
                 KvCacheType = runtime.KvCacheType.Name,

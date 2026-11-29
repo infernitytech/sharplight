@@ -31,7 +31,7 @@ public sealed class RuntimeOptionSet
     };
 
     /// <summary><c>--device</c>.</summary>
-    public Option<int> Device { get; } = OptionFactory.Integer("--device", "Index of the device to use (see the CLI's --devices).", 0, minimum: 0, helpName: "index");
+    public Option<int?> Device { get; } = OptionFactory.OptionalInteger("--device", "Index of the device to use (see the CLI's --devices); default: a discrete GPU when there is one.", minimum: 0, helpName: "index");
 
     /// <summary><c>--ctx</c>.</summary>
     public Option<int> Context { get; } = OptionFactory.Integer("--ctx", "Context length in tokens (per sequence).", DefaultContextLength, helpName: "tokens");

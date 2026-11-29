@@ -28,7 +28,7 @@ internal sealed class GenerateImageCommand
     private readonly Option<string?> _noise = new("--noise") { Description = "Raw little-endian f32 file with the initial noise (reproduces another implementation's run)." };
     private readonly Option<int> _preview = new("--preview-every") { Description = "Write a latent preview PNG every N steps (0: none)." };
     private readonly Option<bool> _cpu = new("--cpu") { Description = "Run on the CPU instead of the GPU." };
-    private readonly Option<int> _device = new("--device") { Description = "Device index of the provider." };
+    private readonly Option<int?> _device = new("--device") { Description = "Device index of the provider (default: a discrete GPU when there is one)." };
     private readonly Option<int> _runs = new("--runs") { Description = "Generate this many times (timings of warm runs; the last run's images are written).", DefaultValueFactory = _ => 1 };
     private readonly Option<bool> _reducedPrecision = new("--reduced-precision") { Description = "Opt-in: f16 products where the default keeps near-f32 accuracy (faster attention and f32-weight matmuls)." };
 
