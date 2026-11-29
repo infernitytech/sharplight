@@ -62,7 +62,7 @@ internal static class FfmpegContainers
     };
 
     /// <summary>Every format, in registration order.</summary>
-    public static readonly FfmpegContainer[] All = [Mp4, WebM, Mov, Matroska, Gif, Apng];
+    public static readonly IReadOnlyList<FfmpegContainer> All = [Mp4, WebM, Mov, Matroska, Gif, Apng];
 
     /// <summary>The container of a format id.</summary>
     /// <exception cref="ArgumentException">The format is not one of the bundled formats.</exception>

@@ -24,7 +24,7 @@ internal sealed record FluxConfig
     public const float VaeShiftFactor = 0.1159f;
 
     /// <summary>Latent-to-RGB preview factors of the FLUX latent space ([16, 3], row-major).</summary>
-    public static readonly float[] RgbFactors =
+    internal static readonly float[] RgbFactors =
     [
         -0.0346f, 0.0244f, 0.0681f, 0.0034f, 0.0210f, 0.0687f, 0.0275f, -0.0668f, -0.0433f, -0.0174f, 0.0160f, 0.0617f,
         0.0859f, 0.0721f, 0.0329f, 0.0004f, 0.0383f, 0.0115f, 0.0405f, 0.0861f, 0.0915f, -0.0236f, -0.0185f, -0.0259f,

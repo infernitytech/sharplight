@@ -32,8 +32,10 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             int? rows = drafts > 0 ? _chat.Slots + Math.Min(_chat.Slots, _chat.Engine.SpeculationMaxBatch) * drafts : null;
             // Image input: the multimodal decode graph and the vision encoder, loaded with the model and counted in its footprint.
             bool media = _chat.ImageInput && model.SupportsImages && model.SupportsMediaInput && model.Architectures.TryFindMultimodal(model.Definition.Architecture, out _);
-            var fp = model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, mtp, rows, _chat.KvStateSnapshots, media);
-            long headBytes = mtp ? fp.Total - model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, false, rows, _chat.KvStateSnapshots, media).Total : 0;
+            var fp = model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, mtp, rows, _chat.KvStateSnapshots, media, _chat.KvWindowSlots);
+            long headBytes = mtp
+                ? fp.Total - model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, false, rows, _chat.KvStateSnapshots, media, _chat.KvWindowSlots).Total
+                : 0;
             long visionBytes = media ? model.EstimateVisionFootprint().Total : 0;
             // The model is split over the pipeline devices in proportion to their weights (equal when unset).
             var devs = load.Devices;
@@ -110,7 +112,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             try
             {
                 decoder = model.CreateBatchDecoder(owner._chat.Slots, owner.Load.ContextLength, limit, logitsRows, kvTokens,
-                    options.Speculator?.MaxDraftTokens ?? 0, chat.KvStateSnapshots, media);
+                    options.Speculator?.MaxDraftTokens ?? 0, chat.KvStateSnapshots, media, chat.KvWindowSlots);
             }
             catch
             {

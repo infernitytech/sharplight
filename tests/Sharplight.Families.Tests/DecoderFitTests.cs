@@ -64,6 +64,27 @@ public class DecoderFitTests
         Assert.Equal(expected, await Generate(model, dec, ct));
     }
 
+    [Fact]
+    public void WindowSlots_SizeTheWindowPool()
+    {
+        // A window pool for fewer slots than the decoder has (#366): the fitting estimate, the footprint and the compiled pool agree.
+        string path = Path.Combine(Models, ModelPath);
+        Assert.SkipUnless(File.Exists(path), $"{path} not present");
+        using var device = WindowKvParityTests.OpenDevice(gpu: false);
+        using var model = Load(path, device);
+        const int slots = 4;
+        long pool = (long)slots * Context;
+        var graph = model.Definition.Graph(WellKnown.DecodeGraph);
+        long all = model.DecoderNeed(graph, slots, Context, slots, Rows, pool, null, 0);
+        long one = model.DecoderNeed(graph, slots, Context, slots, Rows, pool, null, 0, windowSlots: 1);
+        Assert.True(one < all, $"{one} vs {all}");
+        Assert.Equal(all - one, model.EstimateFootprint(slots, Context, pool).Total - model.EstimateFootprint(slots, Context, pool, windowSlots: 1).Total);
+        using var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: slots, kvCacheTokens: pool, windowSlots: 1);
+        Assert.Equal(KvWindowBlocks.PoolBlocks(1, dec.KvBlockSize, dec.KvWindow, 0, dec.MaxBatchTokens), dec.KvWindowBlocksTotal);
+        using var everySlot = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: slots, kvCacheTokens: pool);
+        Assert.Equal(KvWindowBlocks.PoolBlocks(slots, dec.KvBlockSize, dec.KvWindow, 0, dec.MaxBatchTokens), everySlot.KvWindowBlocksTotal);
+    }
+
     private static LlmModel Load(string path, IComputeDevice device)
         => LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = Context, MaxBatchTokens = Rows });
 

@@ -75,6 +75,12 @@ public sealed record CompileOptions
     public bool? ExactSingleRowActivations { get; init; }
 
     /// <summary>
+    /// Overrides of the backends' choice of prefill matmul kernels (int8 GEMM formats, workgroup-matrix GEMM), for A/B measurements and tests.
+    /// Null (default): the backends' tuned defaults.
+    /// </summary>
+    public MatMulKernelOptions? MatMulKernels { get; init; }
+
+    /// <summary>
     /// Compilation cache to use on a device (kernel binaries, pipeline caches): consulted before compiling and
     /// filled with everything the compilation used. Null = the provider's own per-user caches only.
     /// </summary>
