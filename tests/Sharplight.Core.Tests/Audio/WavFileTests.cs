@@ -26,23 +26,26 @@ public class WavFileTests
         Assert.Equal(audio.SampleRate, read.SampleRate);
         Assert.Equal(channels, read.Channels);
         Assert.Equal(audio.FrameCount, read.FrameCount);
-        for (int i = 0; i < audio.Samples.Length; i++)
+        ReadOnlySpan<float> expected = audio.Samples.Span;
+        ReadOnlySpan<float> actual = read.Samples.Span;
+        for (int i = 0; i < expected.Length; i++)
         {
-            Assert.True(Math.Abs(audio.Samples[i] - read.Samples[i]) <= tolerance + 1e-9, $"sample {i}: {audio.Samples[i]} vs {read.Samples[i]}");
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= tolerance + 1e-9, $"sample {i}: {expected[i]} vs {actual[i]}");
         }
     }
 
     [Fact]
     public void IntegerFormatsClipOutOfRangeSamples()
     {
-        var audio = new AudioBuffer([1.5f, -2f, 0.5f], 8000);
+        var audio = new AudioBuffer(new[] { 1.5f, -2f, 0.5f }, 8000);
         using var stream = new MemoryStream();
         WavFile.Write(stream, audio, WavSampleFormat.Pcm16);
         stream.Position = 0;
         var read = WavFile.Read(stream);
-        Assert.Equal(1f, read.Samples[0], 3);
-        Assert.Equal(-1f, read.Samples[1], 3);
-        Assert.Equal(0.5f, read.Samples[2], 3);
+        var samples = read.Samples.Span;
+        Assert.Equal(1f, samples[0], 3);
+        Assert.Equal(-1f, samples[1], 3);
+        Assert.Equal(0.5f, samples[2], 3);
     }
 
     [Fact]
@@ -82,7 +85,7 @@ public class WavFileTests
         stream.Position = 0;
         var read = WavFile.Read(stream);
         Assert.Equal(16000, read.SampleRate);
-        Assert.Equal([0f, 0.5f, -0.5f, 32767 / 32768f], read.Samples);
+        Assert.Equal([0f, 0.5f, -0.5f, 32767 / 32768f], read.Samples.ToArray());
     }
 
     [Fact]

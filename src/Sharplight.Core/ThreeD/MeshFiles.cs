@@ -25,12 +25,16 @@ public static class MeshFiles
         var header = new StringBuilder();
         header.Append("ply\nformat binary_little_endian 1.0\ncomment written by Sharplight\n");
         header.Append(CultureInfo.InvariantCulture, $"element vertex {mesh.VertexCount}\nproperty float x\nproperty float y\nproperty float z\n");
-        if (mesh.Normals is not null)
+        ReadOnlySpan<float> positions = mesh.Positions.Span;
+        ReadOnlySpan<float> normals = mesh.Normals.Span;
+        ReadOnlySpan<byte> colors = mesh.Colors.Span;
+        ReadOnlySpan<int> indices = mesh.Indices.Span;
+        if (!normals.IsEmpty)
         {
             header.Append("property float nx\nproperty float ny\nproperty float nz\n");
         }
 
-        if (mesh.Colors is not null)
+        if (!colors.IsEmpty)
         {
             header.Append("property uchar red\nproperty uchar green\nproperty uchar blue\n");
         }
@@ -38,17 +42,17 @@ public static class MeshFiles
         header.Append(CultureInfo.InvariantCulture, $"element face {mesh.TriangleCount}\nproperty list uchar int vertex_indices\nend_header\n");
         stream.Write(Encoding.ASCII.GetBytes(header.ToString()));
 
-        int stride = 12 + (mesh.Normals is null ? 0 : 12) + (mesh.Colors is null ? 0 : 3);
+        int stride = 12 + (normals.IsEmpty ? 0 : 12) + (colors.IsEmpty ? 0 : 3);
         var buffer = new byte[stride];
         for (int i = 0; i < mesh.VertexCount; i++)
         {
             int at = 0;
             for (int axis = 0; axis < 3; axis++, at += 4)
             {
-                BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(at), mesh.Positions[(3 * i) + axis]);
+                BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(at), positions[(3 * i) + axis]);
             }
 
-            if (mesh.Normals is { } normals)
+            if (!normals.IsEmpty)
             {
                 for (int axis = 0; axis < 3; axis++, at += 4)
                 {
@@ -56,7 +60,7 @@ public static class MeshFiles
                 }
             }
 
-            if (mesh.Colors is { } colors)
+            if (!colors.IsEmpty)
             {
                 buffer[at] = colors[3 * i];
                 buffer[at + 1] = colors[(3 * i) + 1];
@@ -72,7 +76,7 @@ public static class MeshFiles
         {
             for (int corner = 0; corner < 3; corner++)
             {
-                BinaryPrimitives.WriteInt32LittleEndian(face.AsSpan(1 + (4 * corner)), mesh.Indices[(3 * t) + corner]);
+                BinaryPrimitives.WriteInt32LittleEndian(face.AsSpan(1 + (4 * corner)), indices[(3 * t) + corner]);
             }
 
             stream.Write(face);
@@ -118,11 +122,15 @@ public static class MeshFiles
         ArgumentNullException.ThrowIfNull(writer);
         var culture = CultureInfo.InvariantCulture;
         writer.Write("# written by Sharplight\n");
+        ReadOnlySpan<float> positions = mesh.Positions.Span;
+        ReadOnlySpan<float> normals = mesh.Normals.Span;
+        ReadOnlySpan<byte> colors = mesh.Colors.Span;
+        ReadOnlySpan<int> indices = mesh.Indices.Span;
         for (int i = 0; i < mesh.VertexCount; i++)
         {
-            string position = string.Create(culture, $"v {mesh.Positions[3 * i]:R} {mesh.Positions[(3 * i) + 1]:R} {mesh.Positions[(3 * i) + 2]:R}");
+            string position = string.Create(culture, $"v {positions[3 * i]:R} {positions[(3 * i) + 1]:R} {positions[(3 * i) + 2]:R}");
             writer.Write(position);
-            if (mesh.Colors is { } colors)
+            if (!colors.IsEmpty)
             {
                 writer.Write(string.Create(culture, $" {colors[3 * i] / 255.0:0.####} {colors[(3 * i) + 1] / 255.0:0.####} {colors[(3 * i) + 2] / 255.0:0.####}"));
             }
@@ -130,7 +138,7 @@ public static class MeshFiles
             writer.Write('\n');
         }
 
-        if (mesh.Normals is { } normals)
+        if (!normals.IsEmpty)
         {
             for (int i = 0; i < mesh.VertexCount; i++)
             {
@@ -138,12 +146,12 @@ public static class MeshFiles
             }
         }
 
-        bool withNormals = mesh.Normals is not null;
+        bool withNormals = !normals.IsEmpty;
         for (int t = 0; t < mesh.TriangleCount; t++)
         {
-            int a = mesh.Indices[3 * t] + 1;
-            int b = mesh.Indices[(3 * t) + 1] + 1;
-            int c = mesh.Indices[(3 * t) + 2] + 1;
+            int a = indices[3 * t] + 1;
+            int b = indices[(3 * t) + 1] + 1;
+            int c = indices[(3 * t) + 2] + 1;
             writer.Write(withNormals
                 ? string.Create(culture, $"f {a}//{a} {b}//{b} {c}//{c}\n")
                 : string.Create(culture, $"f {a} {b} {c}\n"));
@@ -201,7 +209,7 @@ public static class MeshFiles
             return views.Count - 1;
         }
 
-        static byte[] Floats(float[] values)
+        static byte[] Floats(ReadOnlySpan<float> values)
         {
             var bytes = new byte[values.Length * 4];
             for (int i = 0; i < values.Length; i++)
@@ -213,19 +221,20 @@ public static class MeshFiles
         }
 
         var (min, max) = mesh.GetBounds();
-        int positions = AddView(Floats(mesh.Positions), 34962);
+        int positions = AddView(Floats(mesh.Positions.Span), 34962);
         accessors.Add(string.Create(culture,
             $"{{\"bufferView\":{positions},\"componentType\":5126,\"count\":{n},\"type\":\"VEC3\",\"min\":[{min.X:R},{min.Y:R},{min.Z:R}],\"max\":[{max.X:R},{max.Y:R},{max.Z:R}]}}"));
         attributes.Add(string.Create(culture, $"\"POSITION\":{accessors.Count - 1}"));
-        if (mesh.Normals is { } normals)
+        if (!mesh.Normals.IsEmpty)
         {
-            int view = AddView(Floats(normals), 34962);
+            int view = AddView(Floats(mesh.Normals.Span), 34962);
             accessors.Add(string.Create(culture, $"{{\"bufferView\":{view},\"componentType\":5126,\"count\":{n},\"type\":\"VEC3\"}}"));
             attributes.Add(string.Create(culture, $"\"NORMAL\":{accessors.Count - 1}"));
         }
 
-        if (mesh.Colors is { } colors)
+        if (!mesh.Colors.IsEmpty)
         {
+            ReadOnlySpan<byte> colors = mesh.Colors.Span;
             // RGBA so every element is 4-byte aligned, as glTF requires of vertex attributes.
             var rgba = new byte[n * 4];
             for (int i = 0; i < n; i++)
@@ -244,10 +253,11 @@ public static class MeshFiles
         string primitive = $"{{\"attributes\":{{{string.Join(',', attributes)}}}";
         if (mesh.TriangleCount > 0)
         {
-            var indices = new byte[mesh.Indices.Length * 4];
-            for (int i = 0; i < mesh.Indices.Length; i++)
+            ReadOnlySpan<int> source = mesh.Indices.Span;
+            var indices = new byte[source.Length * 4];
+            for (int i = 0; i < source.Length; i++)
             {
-                BinaryPrimitives.WriteUInt32LittleEndian(indices.AsSpan(4 * i), (uint)mesh.Indices[i]);
+                BinaryPrimitives.WriteUInt32LittleEndian(indices.AsSpan(4 * i), (uint)source[i]);
             }
 
             int view = AddView(indices, 34963);

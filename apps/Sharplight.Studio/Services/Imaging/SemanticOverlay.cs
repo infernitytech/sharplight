@@ -42,8 +42,9 @@ internal static class SemanticOverlay
             throw new ArgumentException("The segmentation has to be at the size of the image.", nameof(result));
         }
 
-        if (result.Alpha is { } matte)
+        if (!result.Alpha.IsEmpty)
         {
+            var matte = result.Alpha.Span;
             var alpha = new byte[matte.Length];
             for (int i = 0; i < alpha.Length; i++)
             {
@@ -55,9 +56,10 @@ internal static class SemanticOverlay
 
         var rgb = (byte[])image.Rgb.Clone();
         var colors = new Dictionary<int, uint>();
-        for (int i = 0; i < result.Labels.Length; i++)
+        var labels = result.Labels.Span;
+        for (int i = 0; i < labels.Length; i++)
         {
-            int label = result.Labels[i];
+            int label = labels[i];
             if (!colors.TryGetValue(label, out uint color))
             {
                 color = colors[label] = ColorOf(label);

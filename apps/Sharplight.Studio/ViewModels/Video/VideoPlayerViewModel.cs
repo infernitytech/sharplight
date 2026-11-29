@@ -269,7 +269,7 @@ internal sealed partial class VideoPlayerViewModel : ObservableObject
         {
             try
             {
-                float[] rest = audio.Samples.AsSpan((int)(first * audio.Channels)).ToArray();
+                float[] rest = audio.Samples.Span[(int)(first * audio.Channels)..].ToArray();
                 await player.PlayStreamAsync(Single(new AudioBuffer(rest, audio.SampleRate, audio.Channels)), stop.Token).ConfigureAwait(false);
             }
             catch (Exception error) when (error is OperationCanceledException or NotSupportedException or InvalidOperationException or IOException)

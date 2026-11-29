@@ -43,12 +43,12 @@ public interface IMultiVectorEmbedder : ITaskClient
     /// <param name="options">Truncation, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
     /// <returns>One multi-vector embedding per query and the token counts.</returns>
-    public Task<MultiVectorResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<MultiVectorEmbeddingResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Encodes documents (batched); results are in input order.</summary>
     /// <param name="documents">The documents.</param>
     /// <param name="options">Truncation, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
     /// <returns>One multi-vector embedding per document and the token counts.</returns>
-    public Task<MultiVectorResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<MultiVectorEmbeddingResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
 }

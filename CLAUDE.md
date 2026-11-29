@@ -317,6 +317,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Run Sharplight.Cpu.Tests under `v128` and `scalar` too when changing CPU kernels.
   `IFloatLanes.Max` is the IEEE form (`Vector256.Max`: NaN / signed-zero handling, several instructions); hot max loops use
   `MaxNative` (one `maxps`; channels-last pooling, #65 / benchmarks §153).
+  Decode attention (T ≤ 2, #369 §194) splits by key range over all KV heads (`AttentionOp.Positions.cs`: contiguous `[hkv, d]` position
+  rows, four positions per `Dot4x2` / `Axpy4`, one range per thread, parallel merge; `SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1` = the old
+  per-KV-head tasks). The single-op micro bench keeps K / V in L2 / L3; time decode attention as a model sees it (DRAM) with
+  `BenchTests.AttentionThroughputLayers` (28 layers' caches).
   Tiled attention (#303, §171): prompt passes over an f16 cache convert the visible K / V rows to f32 once per pass
   (`SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=1` = per task, as before); NEON runs by-lane `fmla` score / PV kernels (`AttentionOp.Neon.cs`;
   `SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0` off, `=emulate` with `SHARPLIGHT_CPU_ISA=v128` runs them on x86). Bit-identical either way. On by default for every case: on
@@ -401,6 +405,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   then the PTX. Building it re-translates every kernel whose cubin is not stored (`ArchCubinCache`), about 1.5x the PTX-only time.
 - GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
   GPU(s) assigned to your session on multi-GPU machines.
+  Vulkan on llvmpipe reports `DeviceKind.Cpu`, though it runs segments as device submissions: code that needs "is the native CPU
+  provider" must not test `Info.Kind` (the planner asks `IComputeDevice.PublishesCountsAtSegmentEnd`, tests the provider name; #373).
 - Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup (SPIR-V keeps several sharing
   the activation loads; #4, benchmarks §137: on the RTX 4090 the shared layout is 1.5-1.6x slower on CUDA). Re-measure both providers after
   touching `IntDotLayout`.
@@ -415,8 +421,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   reads the product; #216 §187, `SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0` off). `bench/s216_mmq/bench_mmq.cu` times and checks the kernel
   standalone with nvcc (no dotnet round trip; usage in the file; it prints SM cycles per block, which do not move with the boost clock —
   compare those, µs drift by up to 7 % on the shared host; `bench/results/s189/harness.sh` A/Bs forms). The kernel is latency-bound (IPC ~0.4
-  with 8 warps). Q4_K runs the raw ring (`MQN_RAW`, #352 §189: raw blocks by cp.async in 3 stages, B fragments from the nibbles, scale table
-  one step ahead; 100352 B shared memory = `NativeMmqSharedBytes`, bit-identical, 11-13 % fewer cycles); an epilogue lagged one B fragment
+  with 8 warps). Q4_K and Q5_K run the raw ring (`MQN_RAW`, #352 §189 / #357 §191: raw blocks by cp.async, weights in 3 stages,
+  activations in 2 (`MQN_RXN`), Q5_K's high bits in two superblock slots, B fragments from the nibbles, scale table one step ahead;
+  `NativeMmqSharedBytes(tileRows, raw, type)`: 79872 / 88064 B, bit-identical, 11-18 % fewer cycles); an epilogue lagged one B fragment
   behind the MMAs, a per-warp scale table (two steps in flight) and register prefetch of the next K32 block's fragments all measured slower.
   On fedora-ws nvcc 13.3 needs `-ccbin g++-15` (the default gcc 16 is too new). q / k / v groups of one format run as one launch
   (`MQN_MULTI`, `EmitNativeMmqMultiGemm`, #353 §192); each member splits K by `NativeMmqSplitOf` whether or not that form runs (the

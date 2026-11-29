@@ -59,7 +59,7 @@ public class ChronosBoltTests
             var reference = cases[i];
             if (reference.Levels.SequenceEqual(forecaster.QuantileLevels) && (reference.Horizon <= forecaster.PredictionLength || reference.Horizon == horizon))
             {
-                var levels = reference.Levels.Select(level => batch[i].Quantile(level)[..reference.Horizon]).ToArray();
+                var levels = reference.Levels.Select(level => batch[i].Quantile(level).Take(reference.Horizon).ToArray()).ToArray();
                 double referenceError = TimeSeriesModels.RelativeError(levels, reference.Quantiles);
                 Assert.True(referenceError < 1e-4, $"{reference.Name}: batch vs reference error {referenceError:E2}");
             }

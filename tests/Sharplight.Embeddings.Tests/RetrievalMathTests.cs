@@ -8,11 +8,11 @@ public class RetrievalMathTests
     [Fact]
     public void MaxSim_sums_the_best_match_of_every_query_vector()
     {
-        var query = new MultiVectorEmbedding([1, 0, 0, 1], 2);
-        var document = new MultiVectorEmbedding([0.6f, 0.8f, 1, 0, 0, -1], 2);
+        var query = new MultiVectorEmbedding(new float[] { 1, 0, 0, 1 }, 2);
+        var document = new MultiVectorEmbedding(new float[] { 0.6f, 0.8f, 1, 0, 0, -1 }, 2);
         Assert.Equal(1f + 0.8f, LateInteraction.MaxSim(query, document), 5);
-        Assert.Equal(0f, LateInteraction.MaxSim(query, new MultiVectorEmbedding([], 2)));
-        Assert.Throws<ArgumentException>(() => LateInteraction.MaxSim(query, new MultiVectorEmbedding([1, 2, 3], 3)));
+        Assert.Equal(0f, LateInteraction.MaxSim(query, new MultiVectorEmbedding(ReadOnlyMemory<float>.Empty, 2)));
+        Assert.Throws<ArgumentException>(() => LateInteraction.MaxSim(query, new MultiVectorEmbedding(new float[] { 1, 2, 3 }, 3)));
     }
 
     [Fact]

@@ -139,7 +139,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 samples.AddRange(frame.Audio);
             }
 
-            return new AudioBuffer([.. samples], SampleRate);
+            return new AudioBuffer(samples.ToArray(), SampleRate);
         }, cancellationToken).ConfigureAwait(false);
         return new SpeechSynthesisResult(audio, options?.Voice ?? "");
     }
@@ -162,14 +162,14 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 pending.AddRange(generation.Current.Audio);
                 if (++frames % StreamFrames == 0)
                 {
-                    yield return new AudioBuffer([.. pending], SampleRate);
+                    yield return new AudioBuffer(pending.ToArray(), SampleRate);
                     pending.Clear();
                 }
             }
 
             if (pending.Count > 0)
             {
-                yield return new AudioBuffer([.. pending], SampleRate);
+                yield return new AudioBuffer(pending.ToArray(), SampleRate);
             }
         }
         finally

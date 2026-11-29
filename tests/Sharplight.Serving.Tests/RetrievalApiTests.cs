@@ -85,7 +85,7 @@ public sealed class RetrievalApiTests : IAsyncLifetime
         (s, body) = await Post("/v1/embeddings", """{"input":"hello"}""");
         Assert.Equal(HttpStatusCode.OK, s);
         var expected = (await _embedder.EmbedAsync(["hello"], cancellationToken: TestContext.Current.CancellationToken)).Vectors[0];
-        Assert.Equal(expected, body.GetProperty("data")[0].GetProperty("embedding").EnumerateArray().Select(e => e.GetSingle()));
+        Assert.Equal(expected.ToArray(), body.GetProperty("data")[0].GetProperty("embedding").EnumerateArray().Select(e => e.GetSingle()));
     }
 
     [Fact]

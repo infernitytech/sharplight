@@ -160,7 +160,7 @@ internal sealed class AudioGeneratorClient : IAudioGenerator
         float[] condition = Condition(request, out int conditionRows);
 
         float[] noise;
-        if (options.InitialNoise is { } given)
+        if (options.InitialNoise is { IsEmpty: false } given)
         {
             if (given.Length != frames * _latentChannels)
             {

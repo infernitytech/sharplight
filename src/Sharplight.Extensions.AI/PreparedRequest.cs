@@ -8,7 +8,7 @@ internal sealed class PreparedRequest
 {
     public required string Prompt { get; init; }
     public required IReadOnlyList<ImageInput> Images { get; init; }
-    public required GenerationOptions Options { get; init; }
+    public required TextGenerationOptions Options { get; init; }
     public required ToolSchemas Tools { get; init; }
     public required bool HasTools { get; init; }
     /// <summary>The prompt ends inside an open reasoning block.</summary>

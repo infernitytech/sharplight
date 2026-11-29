@@ -209,7 +209,7 @@ public class OmniVoiceTests
         Assert.InRange(length, 1.5, 8.0);
         var design = await synthesizer.SynthesizeAsync("Hello, this is a test.", new SpeechSynthesisOptions { Language = "en", Instructions = "female, british accent", Sampling = greedy }, TestContext.Current.CancellationToken);
         Assert.InRange(design.Audio.Samples.Length / 24000.0, 0.5, 8.0);
-        Assert.True(design.Audio.Samples.Max(MathF.Abs) > 0.1f);
+        Assert.True(design.Audio.Samples.ToArray().Max(MathF.Abs) > 0.1f);
     }
 
     /// <summary>A saved voice (<see cref="IVoiceCloner"/>) speaks exactly like the recording it was made from.</summary>

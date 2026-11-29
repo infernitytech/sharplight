@@ -107,7 +107,7 @@ public class Lfm3VlVisionTests
             [new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText("Describe this image.")])], addGenerationPrompt: true);
         var ids = new List<int>();
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new GenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             ids.Add(t.Id);
             sb.Append(t.Text);

@@ -411,7 +411,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             samples.AddRange(Decode(latents, voice));
         }
 
-        return new AudioBuffer([.. samples], SampleRate);
+        return new AudioBuffer(samples.ToArray(), SampleRate);
     }
 
     private float[] Process(InferenceSession session, float[] rows, int count)

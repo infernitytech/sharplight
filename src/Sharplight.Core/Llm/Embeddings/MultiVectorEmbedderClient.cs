@@ -135,13 +135,13 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
         return new PackedSequence([.. tokens], AttendRows: _attendExpansion ? 0 : real);
     }
 
-    public Task<MultiVectorResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<MultiVectorEmbeddingResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => EmbedAsync(queries, query: true, options, cancellationToken);
 
-    public Task<MultiVectorResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<MultiVectorEmbeddingResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => EmbedAsync(documents, query: false, options, cancellationToken);
 
-    private Task<MultiVectorResult> EmbedAsync(IReadOnlyList<string> texts, bool query, MultiVectorEmbeddingOptions? options, CancellationToken cancellationToken)
+    private Task<MultiVectorEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, bool query, MultiVectorEmbeddingOptions? options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(texts);
         cancellationToken.ThrowIfCancellationRequested();
@@ -149,7 +149,7 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
         return BackgroundCompute.RunAsync(_gate, () => Run(seqs, query), cancellationToken);
     }
 
-    private MultiVectorResult Run(IReadOnlyList<PackedSequence> seqs, bool query)
+    private MultiVectorEmbeddingResult Run(IReadOnlyList<PackedSequence> seqs, bool query)
     {
         var rows = _runner.Run(seqs);
         var result = new MultiVectorEmbedding[rows.Length];
@@ -181,7 +181,7 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
             result[i] = new MultiVectorEmbedding(values, Dimensions, [.. keep.Select(t => tokens[t])]);
         }
 
-        return new MultiVectorResult(result, [.. seqs.Select(s => s.Tokens.Length)]);
+        return new MultiVectorEmbeddingResult(result, [.. seqs.Select(s => s.Tokens.Length)]);
     }
 
     /// <summary>

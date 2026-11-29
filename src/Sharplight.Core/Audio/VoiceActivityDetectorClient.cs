@@ -40,11 +40,11 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<float[]> ComputeProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
+    public Task<ReadOnlyMemory<float>> ComputeProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return BackgroundCompute.RunAsync(_gate, () => Probabilities(audio.ToModelInput(SampleRate).Samples, cancellationToken), cancellationToken);
+        return BackgroundCompute.RunAsync<ReadOnlyMemory<float>>(_gate, () => Probabilities(audio.ToModelInput(SampleRate).Samples.AsArray(), cancellationToken), cancellationToken);
     }
 
     public async Task<IReadOnlyList<SpeechSegment>> DetectAsync(AudioBuffer audio, VoiceActivityDetectionOptions? options = null, CancellationToken cancellationToken = default)
@@ -52,7 +52,7 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
         ArgumentNullException.ThrowIfNull(audio);
         var probabilities = await ComputeProbabilitiesAsync(audio, cancellationToken).ConfigureAwait(false);
         long total = (long)Math.Round(audio.FrameCount * (double)SampleRate / audio.SampleRate);
-        var segments = SpeechSegmentation.FromProbabilities(probabilities, FrameSamples, SampleRate, total, options);
+        var segments = SpeechSegmentation.FromProbabilities(probabilities.Span, FrameSamples, SampleRate, total, options);
         if (audio.SampleRate == SampleRate)
         {
             return segments;

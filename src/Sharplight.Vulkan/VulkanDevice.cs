@@ -109,6 +109,12 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <inheritdoc />
     public bool SharesWeights => true;
 
+    /// <summary>
+    /// Always true: segments run as device submissions, so counts are read back with the outputs, also on CPU implementations such
+    /// as Mesa's llvmpipe, which report <see cref="DeviceKind.Cpu"/> (#373).
+    /// </summary>
+    public bool PublishesCountsAtSegmentEnd => true;
+
     /// <inheritdoc />
     public bool StreamsWeights => true;
 

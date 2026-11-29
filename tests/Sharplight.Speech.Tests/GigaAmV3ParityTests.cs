@@ -49,7 +49,7 @@ public sealed class GigaAmV3ParityTests
         using var model = Load(name, clip, "cpu");
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("features");
-        float[] samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples;
+        float[] samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         Assert.Equal(expected.GetProperty("rows").GetInt32(), features.Frames);
         double error = SpeechEnvironment.MaxError(TimeMajor(features, features.Frames), expected, out double scale);
@@ -65,7 +65,7 @@ public sealed class GigaAmV3ParityTests
         using var model = Load(name, clip, device);
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("encoder");
-        float[] samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples;
+        float[] samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         int frames = features.Frames;
         int rows = expected.GetProperty("rows").GetInt32();

@@ -21,7 +21,7 @@ public class SemanticSegmenterTests
     [Fact]
     public void ResultDescribesClassesAndMasks()
     {
-        var result = new SemanticSegmentation(2, 2, [0, 1, 1, 1], ["wall", "sky"]);
+        var result = new SemanticSegmentation(2, 2, new int[] { 0, 1, 1, 1 }, ["wall", "sky"]);
         Assert.Equal("sky", result.NameOf(1));
         Assert.Equal("class 7", result.NameOf(7));
         Assert.Equal([0, 255, 255, 255], result.Mask(1));
@@ -58,22 +58,23 @@ public class SemanticSegmenterTests
             Assert.Equal("image-segmentation-semantic", model.Description.Kind);
             using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISemanticSegmenter>(model);
             var result = await segmenter.SegmentAsync(image, new SemanticSegmentationOptions { IncludeLogits = true }, TestContext.Current.CancellationToken);
-            var (maxAbs, _, rms) = Env.Compare(result.Logits!, expected);
-            Assert.NotNull(result.Alpha);
+            float[] logits = result.Logits.ToArray();
+            var (maxAbs, _, rms) = Env.Compare(logits, expected);
+            Assert.False(result.Alpha.IsEmpty);
             int agree = 0;
             for (int i = 0; i < expected.Length; i++)
             {
-                agree += (result.Logits![i] > 0) == (expected[i] > 0) ? 1 : 0;
+                agree += (logits[i] > 0) == (expected[i] > 0) ? 1 : 0;
             }
 
             double agreement = (double)agree / expected.Length;
             TestContext.Current.SendDiagnosticMessage($"{name} {backend}: matte logits relative rms {rms:e2}, max abs {maxAbs:e2}, foreground agreement {agreement:p3}");
-            var (alphaMax, _, alphaRms) = Env.Compare([.. result.Logits!.Select(Sigmoid)], [.. expected.Select(Sigmoid)]);
+            var (alphaMax, _, alphaRms) = Env.Compare([.. logits.Select(Sigmoid)], [.. expected.Select(Sigmoid)]);
             TestContext.Current.SendDiagnosticMessage($"{name} {backend}: alpha max abs {alphaMax:e2}, relative rms {alphaRms:e2}");
             int off = 0;
             for (int i = 0; i < expected.Length; i++)
             {
-                off += MathF.Abs(Sigmoid(result.Logits![i]) - Sigmoid(expected[i])) > 0.05f ? 1 : 0;
+                off += MathF.Abs(Sigmoid(logits[i]) - Sigmoid(expected[i])) > 0.05f ? 1 : 0;
             }
 
             TestContext.Current.SendDiagnosticMessage($"{name} {backend}: {off} of {expected.Length} pixels with alpha difference above 0.05");
@@ -111,11 +112,11 @@ public class SemanticSegmenterTests
             Assert.Equal("image-segmentation-semantic", model.Description.Kind);
             using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISemanticSegmenter>(model);
             var result = await segmenter.SegmentAsync(image, new SemanticSegmentationOptions { IncludeLogits = true }, TestContext.Current.CancellationToken);
-            var (maxAbs, _, rms) = Env.Compare(result.Logits!, expectedLogits);
+            var (maxAbs, _, rms) = Env.Compare(result.Logits.ToArray(), expectedLogits);
             int agree = 0;
             for (int i = 0; i < expectedLabels.Length; i++)
             {
-                agree += result.Labels[i] == expectedLabels[i] ? 1 : 0;
+                agree += result.Labels.Span[i] == expectedLabels[i] ? 1 : 0;
             }
 
             double agreement = (double)agree / expectedLabels.Length;

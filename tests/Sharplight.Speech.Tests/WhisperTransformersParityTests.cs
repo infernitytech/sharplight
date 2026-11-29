@@ -37,7 +37,7 @@ public sealed class WhisperTransformersParityTests
         using var model = Load(name, "cpu");
         using var fixture = SpeechEnvironment.Fixture($"jfk.{name}.json");
         var audio = WavFile.Read(SpeechEnvironment.Jfk).ToModelInput(16000);
-        var features = AudioFeatureExtractors.Create(model).Extract(audio.Samples);
+        var features = AudioFeatureExtractors.Create(model).Extract(audio.Samples.Span);
         var window = new float[features.Channels * 3000];
         features.CopyWindow(0, 3000, window);
         double error = SpeechEnvironment.MaxError(window, fixture.RootElement.GetProperty("features"), out double scale);
@@ -53,7 +53,7 @@ public sealed class WhisperTransformersParityTests
         using var model = Load(name, device);
         using var fixture = SpeechEnvironment.Fixture($"jfk.{name}.json");
         var audio = WavFile.Read(SpeechEnvironment.Jfk).ToModelInput(16000);
-        var features = AudioFeatureExtractors.Create(model).Extract(audio.Samples);
+        var features = AudioFeatureExtractors.Create(model).Extract(audio.Samples.Span);
         using var encoder = model.CompileComponent(ModelComponentRoles.Encoder);
         var input = encoder.Graph.Input(InputRole.AudioFeatures);
         var window = new float[input.Shape.Elements()];

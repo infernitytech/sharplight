@@ -39,8 +39,8 @@ internal sealed record DiffusionRun
     /// <summary>Preview every that many steps (0: none).</summary>
     public required int PreviewInterval { get; init; }
 
-    /// <summary>Explicit initial noise, or <see langword="null"/>.</summary>
-    public required float[]? InitialNoise { get; init; }
+    /// <summary>Explicit initial noise, or empty.</summary>
+    public required ReadOnlyMemory<float> InitialNoise { get; init; }
 
     /// <summary>Graph dimensions for a non-native size, or <see langword="null"/>.</summary>
     public required IReadOnlyDictionary<string, long>? Dimensions { get; init; }

@@ -31,13 +31,13 @@ internal sealed class FakeMultiVectorEmbedder : IMultiVectorEmbedder, ITextReran
     public int[] Tokenize(string text, bool query, MultiVectorEmbeddingOptions? options = null)
         => [.. Enumerable.Repeat(0, Math.Min(Words(text).Count() + 2, query ? QueryLength : DocumentLength))];
 
-    public Task<MultiVectorResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
-        => Task.FromResult(new MultiVectorResult([.. queries.Select(query => Embed(query, QueryLength - 2))], [.. queries.Select(_ => QueryLength)]));
+    public Task<MultiVectorEmbeddingResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+        => Task.FromResult(new MultiVectorEmbeddingResult([.. queries.Select(query => Embed(query, QueryLength - 2))], [.. queries.Select(_ => QueryLength)]));
 
-    public Task<MultiVectorResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<MultiVectorEmbeddingResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         Documents.AddRange(documents);
-        return Task.FromResult(new MultiVectorResult([.. documents.Select(document => Embed(document, DocumentLength - 2))], [.. documents.Select(document => Words(document).Count())]));
+        return Task.FromResult(new MultiVectorEmbeddingResult([.. documents.Select(document => Embed(document, DocumentLength - 2))], [.. documents.Select(document => Words(document).Count())]));
     }
 
     public async Task<TextRerankingResult> RerankAsync(string query, IReadOnlyList<string> documents, TextRerankingOptions? options = null, CancellationToken cancellationToken = default)

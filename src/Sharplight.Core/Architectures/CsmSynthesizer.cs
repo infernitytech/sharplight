@@ -260,10 +260,10 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
         {
             cancellationToken.ThrowIfCancellationRequested();
             int end = Math.Min(frames.Count, start + CsmAdapter.CodecChunkFrames);
-            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(CsmAdapter.CodecContextFrames, start)).Samples.ToArray());
+            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(CsmAdapter.CodecContextFrames, start)).Samples.Span);
         }
 
-        return new AudioBuffer([.. samples], SampleRate);
+        return new AudioBuffer(samples.ToArray(), SampleRate);
     }
 
     /// <summary>Decodes frames <c>[first, end)</c> with <paramref name="context"/> frames before them whose audio is dropped.</summary>
@@ -273,7 +273,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
         int count = end - start;
         if (count <= 0)
         {
-            return new AudioBuffer([], SampleRate);
+            return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
         _codec ??= _model.CompileComponent(CsmAdapter.CodecRole, AudioCodecGraphs.DecodeGraph);

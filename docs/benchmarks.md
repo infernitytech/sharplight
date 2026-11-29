@@ -23993,6 +23993,67 @@ Process peak = highest device memory of the run's own process (`nvidia-smi -q -d
 * Correctness: WindowKvParityTests / DecoderFitTests / SessionWindowKvTests (Families, 14 cases, 4 skip without
   tiny-random-gemma4-moe) and Sharplight.Serving.Tests (WindowKvCacheTests with margin 0 cases) pass.
 
+## 191. CUDA int8 MMA GEMM: Q5_K on the raw cp.async ring (12-18 % fewer cycles, Qwen3-8B Q5_K_M prefill +7 / +9 / +7 % at 512 / 2048 / 8192), activations in two stages for Q4_K too (1-5 % fewer cycles, 20 KiB less shared memory) (RTX 4090) (2026-11-29)
+
+Follow-up of §189 (#357). RTX 4090 (driver 610.57), NVRTC lowering / nvcc 13.3 harness. Raw data `bench/results/s357` (README there).
+
+### 191.1 What changed
+
+* `gemm_mmq_native.cu` `MQN_RAW` now covers Q5_K (default for `MQN_FMT` 4 and 5). Per weight row and step the ring copies the 64 code
+  bytes (same swizzle as Q4_K) and the 16-byte head; the 32 high-bit bytes (`qh`) of a superblock serve both of its steps, so they go to
+  two superblock slots (`sb & 1`, 16-byte chunk c of row r at c ^ ((r >> 2) & 1): conflict-free for the g / t4 read pattern) and are
+  copied only with a superblock's first step (or a K split's first step). A B word is `((code >> 4 (kb & 1)) & 0x0F0F0F0F) |
+  (((qh >> (4 half + kb)) & 0x01010101) << 4)` with the high-bit word at the code word's byte offset. Scales decode as Q4_K's.
+* Shared memory: three stages of Q5_K's activations + weights + high bits (3 × 34 KiB + tables) would not fit the 99 KiB. The
+  activations do not need a third stage: in §189's ring the activations of step i + 2 were issued at the top of step i and waited
+  for at the top of step i + 1 — one step of compute between issue and wait, the same as issuing step i + 1's activations at the top of
+  step i into a 2-stage activation ring. Only the weights need step i + 1 resident at the top of step i (the scale table is decoded one
+  step ahead), so they keep 3 stages. `MQN_RXN` (2, or 3 for A/B) is the activation stage count, for both formats.
+  Shared bytes at 128 tokens: Q4_K 100352 → 79872, Q5_K 88064 (`NativeMmqSharedBytes(tileRows, raw, type)`).
+* Bit-identical to the staged form (harness hashes of plain, split-K 3 / 5 with odd first steps, 64-token tiles, dual + `MQN_Y8`;
+  MmqTests / DualGemmTests on CUDA 113/113, also with `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RXN=3`).
+* Not done: issue item 2 (lagged epilogue on Q6_K / Q8_0R's staged layout) — §189 measured the lag ±0 / +4 % on Q4_K, so it was not
+  retried; a raw ring for Q6_K / Q8_0R is a follow-up issue.
+
+### 191.2 Results
+
+Harness (`bench/s216_mmq/bench_mmq.cu` via `harness.sh`, SM cycles per block, minimum of 3 interleaved runs):
+
+| shape | Q5_K staged | Q5_K raw | | Q4_K 3 x-stages | Q4_K 2 x-stages | |
+|---|---|---|---|---|---|---|
+| [12288 → 4096] T 2048 | 644958 | 527269 | −18.2 % | 495942 | 486887 | −1.8 % |
+| [12288 → 4096] T 512 | 655591 | 534272 | −18.5 % | 504337 | 495973 | −1.7 % |
+| [4096 → 12288] T 2048 | 216435 | 180663 | −16.5 % | 169775 | 166901 | −1.7 % |
+| [4096 → 4096] T 512 | 228549 | 190622 | −16.6 % | 180342 | 179301 | −0.6 % |
+| dual + y8 [4096 → 2 × 12288] T 2048 | 225739 | 197812 | −12.4 % | 184257 | 175254 | −4.9 % |
+
+Registers: Q5_K raw 248 (staged 244), Q4_K 254 either way, no spills. K32 unroll 1 / 2 / 4 on Q5_K: 536 / 528 / 526 kcycles (unroll 4
+at 255 registers); 2 stays.
+
+`BenchTests.MatMulPrefill` (CUDA, 4 weight copies, best of 2 runs, ms):
+
+| shape | Q5_K staged 512 | raw 512 | | staged 2048 | raw 2048 | | Q4_K 2048: 3 x-st. | 2 x-st. | |
+|---|---|---|---|---|---|---|---|---|---|
+| 5120 → 17408 | 0.547 | 0.473 | −13.5 % | 1.748 | 1.603 | −8.3 % | 1.496 | 1.424 | −4.8 % |
+| 17408 → 5120 | 0.693 | 0.604 | −12.8 % | 1.840 | 1.659 | −9.8 % | 1.543 | 1.520 | −1.5 % |
+| 5120 → 6144 | 0.203 | 0.178 | −12.3 % | 0.650 | 0.586 | −9.8 % | 0.544 | 0.532 | −2.2 % |
+| 4096 → 14336 | 0.326 | 0.293 | −10.1 % | 1.149 | 1.034 | −10.0 % | 0.956 | 0.938 | −1.9 % |
+| 14336 → 4096 | 0.329 | 0.279 | −15.2 % | 1.253 | 1.138 | −9.2 % | 1.059 | 1.039 | −1.9 % |
+| 4096 → 4096 | 0.094 | 0.079 | −16.0 % | 0.357 | 0.329 | −7.8 % | 0.302 | 0.299 | −1.0 % |
+
+Qwen3-8B prefill (`sharplight --bench N`, median of 5, tok/s, two interleaved rounds):
+
+| model | N | before | after | |
+|---|---|---|---|---|
+| Q5_K_M (staged → raw) | 512 | 12375 / 12351 | 13182 / 13223 | +6.8 / +7.1 % |
+| | 2048 | 12569 / 12548 | 13672 / 13594 | +8.8 / +8.3 % |
+| | 8192 | 10735 / 10723 | 11480 / 11485 | +6.9 / +7.1 % |
+| Q4_K_M (3 → 2 activation stages) | 512 | 14103 / 14073 | 14244 / 14218 | +1.0 / +1.0 % |
+| | 2048 | 14262 / 14298 | 14399 / 14412 | +1.0 / +0.8 % |
+| | 8192 | 11970 / 11947 | 12082 / 12067 | +0.9 / +1.0 % |
+
+Decode is unchanged (it does not run this kernel).
+
 ## 192. CUDA int8 MMA GEMM: the q / k / v multi-output form (one launch over the members' rows, each with its own K split; kernel alone 132.6 → 61.4 µs at 128 rows, 177 → 133 µs at 512 for Qwen3-8B's [4096 → 4096 + 1024 + 1024]), which end to end gains only where the concurrent lanes do not already overlap the separate launches (Qwen3-8B Q4_K_M pp128 +3.9 %, pp512 +1.2 %, 256-2048 within noise; RTX 4090) (2026-11-29)
 
 Issue #353, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), host shared with other agents. Raw output: `bench/results/s353/`.
@@ -24083,3 +24144,74 @@ the per-row form and the separate SiLU op (`OutputEpilogueTileTests`, avx2 / v12
 * Arm64: the dispatch was a larger share there (two NEON vectors per call). The next macos.yml `cpu-profile` notices give the new
   gate / up ratio on the M1 VM and N2; if it stays well above x86's, the remaining lever is a cheaper SiLU formulation for every caller
   (follow-up issue).
+
+## 194. CPU decode attention by key range over all KV heads: the model's K / V rows come from DRAM, the micro bench's from L2 / L3 — contiguous position rows, four-position blocks and a parallel split merge (Qwen3-0.6B Q8_0 decode attention 107 → 91 µs per layer, decode 34.0 → 35.3 tok/s on 4 Zen 4 cores; micro bench 1.14-1.51x at 3 / 4 / 16 threads); Arm64 numbers from the next macos.yml run (2026-11-29)
+
+#369, from §188: in the T = 1 `cpu-profile` of Qwen3-0.6B Q8_0 on CI, `CachedAttention.tiled` took 0.34 ms (N2) / 0.40 ms (M1 VM) per
+call against 0.22 / 0.20 ms in the `attention new` micro bench of the same shape (T = 1, past 512, 16 / 8 heads x 128). Ryzen 9 7950X
+(fedora-ws, shared with other agents' jobs, load 5-35), 4 threads pinned to cores 8-11 unless noted, AVX-512. Raw data and scripts
+in [`bench/results/s369/`](../bench/results/s369) (`ab.sh` micro A/B, `model_ab.sh` model A/B, `summ.py`; `ab4.txt`, `ab4b.txt` and
+`sweep.txt` are from intermediate versions of the kernel, see below).
+
+**Where the gap comes from.** x86 reproduces it, more strongly: before the change the model's decode attention was 0.36 ms per call
+(profile mean, loaded host) and 109 µs as a per-op minimum (`SHARPLIGHT_CPU_PROFILE=min`), against 52-55 µs in the micro bench. The new
+`AttentionOp.Detail` (per-instance profile) shows the model runs exactly the micro bench's case: f16 caches `[4096, 8, 128]` (row
+stride 1024 values, so one head's rows are 2 KiB apart, as in the micro bench's 513-row cache), one split (8 base tasks = 2 x 4
+threads), the row path (T ≤ 2). Of the candidates in the issue:
+
+* layout / strides / f16 vs f32: identical; only the allocation differs (4096 rows vs 513).
+* past 512 → 576: +12 % keys at the end, ~6 % over the 64 steps.
+* thread split: 8 KV-head tasks on 4 threads balance; on 3 threads (the M1 VM) they go 3 / 3 / 2, and by head the micro bench took
+  73.5 µs at 3 threads against 50.6 µs at 4 (1.45x for 1.33x fewer threads).
+* profiling overhead: negligible (CacheWrite's 1.2 µs per call is the floor; CI's `wall - ops` is -0.0 ms).
+* CacheWrite ordering: one row written before the attention, no effect.
+* **cache residency** (the gap): the micro bench repeats one op over 2 MiB of K / V, which stays in L2 / L3; in the model 28 layers'
+  2.1-2.4 MiB come back from DRAM after 0.6 GB of weights. A by-head task streams 256-byte rows 2 KiB apart, i.e. eight interleaved
+  strided streams per position range, with an x86-only software prefetch (`Simd.Prefetch` is a no-op on Arm64).
+  `BenchTests.AttentionThroughputLayers` (new) times the op over 28 layers' caches, one op per layer, as in a model: by head,
+  135-272 µs per op on the loaded host against 75 µs for one layer.
+
+**Change** (`AttentionOp.Positions.cs`): decode-sized passes (the row path, T ≤ 2, one sequence) with the cache's heads interleaved per
+position (`[ctx, hkv, d]`, rows contiguous) split by key range instead of by KV head: a task takes one token and a range of
+positions for **all** KV heads, so it reads each position's `hkv · d` values (2 KiB here) as one contiguous block, which the hardware
+prefetchers follow. Positions go in blocks of four: `Simd.Dot4x2` (both query heads of a GQA pair against four keys; `Dot4` for odd
+groups) and the new `Simd.Axpy4` (one accumulator pass per four value rows, the same bits as four `Axpy` calls). Splits: one key range
+per thread (`SHARPLIGHT_CPU_ATTENTION_SPLITS_PER_THREAD`, at least 32 keys each, rounded to 8 keys instead of 32 so the ranges are
+equal), merged in parallel by KV head. `SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1` restores the by-head tasks. The score dots sum in
+`Dot4`'s order, so outputs move in the last bits against the by-head form (as they already did with the thread count via the split
+count); `CachedAttentionDecodeByPosition` checks GQA groups 1-7, partial blocks, several splits, sinks and a window against the
+reference, and all 2454 Sharplight.Cpu.Tests pass at the default ISA, `v128` and `scalar`.
+
+**Micro bench** (p10 per op, median of 3 interleaved rounds, µs; by head → by position):
+
+| Case | 3 threads | 4 threads | 16 threads |
+| --- | --- | --- | --- |
+| hot, past 512 (`AttentionThroughput`) | 73.5 → 51.5 (1.43x) | 50.6 → 41.2 (1.23x) | 25.1 → 19.8 (1.27x) |
+| hot, past 4096 | 597.6 → 395.6 (1.51x) | 411.4 → 296.0 (1.39x) | 141.2 → 94.5 (1.49x) |
+| 28 layers, past 512 (`AttentionThroughputLayers`) | 106.9 → 80.5 (1.33x) | 76.6 → 67.4 (1.14x) | 55.2 → 37.6 (1.47x) |
+| 28 layers, past 576 | 128.9 → 94.1 (1.37x) | 96.7 → 78.6 (1.23x) | 67.7 → 53.5 (1.27x) |
+| 28 layers, past 4096 | 1040.8 → 751.3 (1.39x) | 861.3 → 669.9 (1.29x) | 815.2 → 610.4 (1.34x) |
+
+The 16-thread runs are on cores 0-15 next to other jobs (sd up to 30 %). Variants measured on the way (28 layers, 4 threads):
+
+* by position with one `Dot` / `Axpy` per head and position (`ab4.txt`): 1.21-1.23x when cold, about even hot (past 512 65 vs 70 µs,
+  4096 436 vs 431 µs).
+* software prefetch of the next 4 / 8 / 16 positions (`sweep.txt`): 5-10 % slower than none (past 4096: 741 / 753 / 737 vs 685 µs);
+  dropped. Two or four key ranges per thread: 5 / 16 % slower than one at past 512, even at 576 and 4096 (the merge grows with the
+  splits); one is the default.
+* serial merge of the splits: at 16 threads the 16 splits x 16 heads of partials made the hot past-512 case 0.87x of by head
+  (28.3 vs 24.7 µs); merged in parallel by KV head it is 1.27x.
+
+**Model** (Qwen3-0.6B Q8_0, `--cpu --bench 512`, 4 threads, by head / by position interleaved, `model_ab.sh`):
+
+| | by head | by position |
+| --- | --- | --- |
+| per-op minimum, 28 layers (2 runs) | 2.993 / 2.993 ms (107 µs per layer) | 2.548 / 2.551 ms (91 µs, 1.17x) |
+| T = 1 profile, attention share of decode ops (3 runs) | 11.8 / 11.5 / 13.3 % | 10.1 / 10.2 / 10.2 % |
+| decode median of 3 runs x 64 steps (3 rounds), tok/s | 34.09 / 34.01 / 34.04 | 35.22 / 35.27 / 35.39 (+3.7 %) |
+
+On x86 attention is only ~10 % of this model's decode, so the step gains 4 %; on CI it is 37 % (N2) / 47 % (M1), where the same
+1.2-1.5x would give 10-15 %. The model's 91 µs is still above the 28-layer micro bench (67 µs) and twice the hot one (41 µs): the K / V
+stream runs at ~24 GB/s on 4 cores here, so decode attention stays memory-bound at depth. The next macos.yml run gives the Arm64 side:
+`attention byhead` against `attention new` (the micro bench including the 28-layer cases), the `cpu-profile` per-call time against
+§188's 0.34 / 0.40 ms, and the `SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1` decode A/B of `cpu_vs_llama.py` (`--ab-env`).
