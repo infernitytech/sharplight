@@ -238,7 +238,8 @@ internal sealed partial class VerifiedCatalogViewModel : ObservableObject
     private void RateFit(IReadOnlyList<DeviceMemory> memory)
     {
         // What the devices can hold for Sharplight (memory other applications occupy is not counted), not their total memory.
-        long gpu = memory.Where(device => device.IsGpu).Sum(device => device.UsableBytes);
+        // Integrated GPUs next to a discrete one are left out: their memory is the system memory (FitAdvisor.GpuBytes).
+        long gpu = _advisor.GpuBytes(memory);
         long system = memory.Where(device => !device.IsGpu).Select(device => device.UsableBytes).DefaultIfEmpty(0).Max();
         foreach (var variant in _all.SelectMany(entry => entry.Variants))
         {
