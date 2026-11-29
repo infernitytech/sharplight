@@ -300,7 +300,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `MaxNative` (one `maxps`; channels-last pooling, #65 / benchmarks §153).
 - CPU quantized matmuls: with `DeviceFeatures.IntDot` (8-bit activations) `MatMulOp` runs the int-dot rows below
   `MatMulOp.IntGemmMinRows` (16; `SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS`) rows and the integer GEMM (`IntGemm/`, #80, benchmarks §150: quantized activation tiles x decoded
-  u8 weight panels, VNNI / pmaddubsw tiles on x86 avx512vnni .. v128) from there; without int-dot, on NEON / scalar and with
+  u8 weight panels, VNNI / pmaddubsw tiles on x86 avx512vnni .. v128, a 4x8 `sdot` tile on Arm64 `neondot` (#293, signed codes; check it on x86 with
+  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`, an SSSE3 emulation)) from there; without int-dot, on `neon` / scalar and with
   `SHARPLIGHT_CPU_INT_GEMM=0` prompt-sized matmuls take the f32 GEMM (dequantized weight panels; from `IntDotGemmMinRows` = 32 rows with int-dot). `MatMulIdOp` (MoE experts) runs
   experts with ≥ 16 items on the same integer GEMM (#224, benchmarks §162; `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS`, `MoeIntGemmTests`: bit for bit
   equal to a plain MatMul of the expert's rows), fewer on the int-dot rows (grid formats 5-15 items on the f32 path). `IntGemmTests.MicroKernel` (`SHARPLIGHT_BENCH=1`) times the tile; random bytes in its float areas are denormals. `SHARPLIGHT_CPU_PROFILE=1`
