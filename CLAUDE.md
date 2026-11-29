@@ -492,6 +492,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
   `spatial.slang` was not enough on the RTX 4090). The integrated RADV / llvmpipe devices are handy for reproducing such driver-precision bugs
   (indices from `vulkaninfo --summary`; they can move: fedora-blackwell lists RADV 0, RTX PRO 6000 1, llvmpipe 2 as of #404).
+- `MatrixPrecision.Full` (`SHARPLIGHT_MATRIX_PRECISION=full`, #76, benchmarks §208): f16 / bf16 weights keep f32-accurate activations (split-f16
+  GEMM with whole weights, `SPLIT_W16`, or the f32 kernels). A new kernel that reads a plain f16 copy of x for a matmul on 16-bit weights
+  must gate on `CoopUsable` / `LibraryGemmUsable` / `MoeTensorCoreGemm` or `FullPrecisionWeights(type)` (`SplitHalfGemmTests.FullPrecision*`).
 - Don't bake large tables into kernels as `static const` arrays (macro initializer lists): NVIDIA's Vulkan compiler copies a
   dynamically indexed one into every thread's local memory, and at 16 KB per thread (T5-large's position-bias table) that
   corrupted other models' memory and lost the device (#88). Pass them as `const:` buffers (`NewBuffer(BufferKind.Weight, "const:…", init:)`).

@@ -64,7 +64,7 @@ public sealed partial class GraphLowerer
     /// <paramref name="maxRows"/> activation rows can run on the vendor GEMM library (see <see cref="UseLibraryGemm"/>).
     /// </summary>
     private bool LibraryGemmUsable(DataType type, long n, long k, long rowsPerLead, long maxRows)
-        => LibraryGemmAvailable && _opt.Has(DeviceFeatures.MatrixF16) && type == DataType.F16 && rowsPerLead == 1 && n >= LibraryGemmMinColumns
+        => LibraryGemmAvailable && _opt.Has(DeviceFeatures.MatrixF16) && type == DataType.F16 && !FullPrecisionWeights(type) && rowsPerLead == 1 && n >= LibraryGemmMinColumns
            && k % 8 == 0 && n % 8 == 0 && (!NativeGemmF16 || k % 64 == 0) && maxRows >= LibraryGemmMinRows && DiagnosticSwitches.Gemm2 && DiagnosticSwitches.GemmHalfActivations;
 
     /// <summary>
@@ -75,7 +75,7 @@ public sealed partial class GraphLowerer
     /// </summary>
     private bool LibraryHalfWeight(Value weight)
     {
-        if (!LibraryGemmAvailable || weight.Type != DataType.BF16 || weight.Shape.Rank != 2 || weight.Shape.Dims.Any(d => d.IsSymbolic)
+        if (!LibraryGemmAvailable || weight.Type != DataType.BF16 || FullPrecisionWeights(weight.Type) || weight.Shape.Rank != 2 || weight.Shape.Dims.Any(d => d.IsSymbolic)
             || weight.Shape[0].Fixed % 8 != 0 || weight.Shape[1].Fixed % 8 != 0)
         {
             return false;
