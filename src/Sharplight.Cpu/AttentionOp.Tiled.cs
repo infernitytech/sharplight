@@ -399,11 +399,12 @@ internal sealed unsafe partial class AttentionOp
 
             var mNew = TL.Max(m, blockMax);
             var mSafe = TL.ZeroIfNegativeInfinity(mNew);
-            var alpha = TL.Exp(TL.Subtract(m, mSafe));
+            // Both arguments are <= 0 (or -inf for keys outside a lane's range / lanes without keys yet), so the cheaper exp serves.
+            var alpha = TL.ExpNonPositive(TL.Subtract(m, mSafe));
             var sum = TL.Zero;
             for (int j = 0; j < nkPad; j++)
             {
-                var pv = TL.Exp(TL.Subtract(TL.Load(sc + j * lanes), mSafe));
+                var pv = TL.ExpNonPositive(TL.Subtract(TL.Load(sc + j * lanes), mSafe));
                 TL.Store(pv, sc + j * lanes);
                 sum = TL.Add(sum, pv);
             }
@@ -611,14 +612,14 @@ internal sealed unsafe partial class AttentionOp
             for (nint i = 0; i < d; i++, q += lanes)
             {
                 var qv = TL.Load(q);
-                a0 = TL.Fma(qv, TL.Broadcast(k0[i]), a0);
-                a1 = TL.Fma(qv, TL.Broadcast(k1[i]), a1);
-                a2 = TL.Fma(qv, TL.Broadcast(k2[i]), a2);
-                a3 = TL.Fma(qv, TL.Broadcast(k3[i]), a3);
-                a4 = TL.Fma(qv, TL.Broadcast(k4[i]), a4);
-                a5 = TL.Fma(qv, TL.Broadcast(k5[i]), a5);
-                a6 = TL.Fma(qv, TL.Broadcast(k6[i]), a6);
-                a7 = TL.Fma(qv, TL.Broadcast(k7[i]), a7);
+                a0 = TL.FmaBroadcast(qv, k0 + i, a0);
+                a1 = TL.FmaBroadcast(qv, k1 + i, a1);
+                a2 = TL.FmaBroadcast(qv, k2 + i, a2);
+                a3 = TL.FmaBroadcast(qv, k3 + i, a3);
+                a4 = TL.FmaBroadcast(qv, k4 + i, a4);
+                a5 = TL.FmaBroadcast(qv, k5 + i, a5);
+                a6 = TL.FmaBroadcast(qv, k6 + i, a6);
+                a7 = TL.FmaBroadcast(qv, k7 + i, a7);
             }
 
             float* s = sc + (long)j * lanes;
@@ -637,7 +638,17 @@ internal sealed unsafe partial class AttentionOp
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void Scores16<TL>(float* qt, float* k0, long kStride, float* sc, int d, int lanes) where TL : struct, IFloatLanes<TL>
     {
-        float* k8 = k0 + 8 * kStride;
+        // Key rows are addressed from two bumped pointers with loop-invariant offsets (base + index * 4): indexing k0[n * kStride + i]
+        // made the JIT recompute every row address per multiply-add, three integer instructions per FMA.
+        nint s1 = (nint)kStride;
+        nint s2 = 2 * s1;
+        nint s3 = 3 * s1;
+        nint s4 = 4 * s1;
+        nint s5 = 5 * s1;
+        nint s6 = 6 * s1;
+        nint s7 = 7 * s1;
+        float* p0 = k0;
+        float* p8 = k0 + 8 * s1;
         var a0 = TL.Zero;
         var a1 = TL.Zero;
         var a2 = TL.Zero;
@@ -655,25 +666,26 @@ internal sealed unsafe partial class AttentionOp
         var a14 = TL.Zero;
         var a15 = TL.Zero;
         float* q = qt;
-        for (nint i = 0; i < d; i++, q += lanes)
+        float* qEnd = qt + (nint)d * lanes;
+        for (; q < qEnd; q += lanes, p0++, p8++)
         {
             var qv = TL.Load(q);
-            a0 = TL.Fma(qv, TL.Broadcast(k0[i]), a0);
-            a1 = TL.Fma(qv, TL.Broadcast(k0[kStride + i]), a1);
-            a2 = TL.Fma(qv, TL.Broadcast(k0[2 * kStride + i]), a2);
-            a3 = TL.Fma(qv, TL.Broadcast(k0[3 * kStride + i]), a3);
-            a4 = TL.Fma(qv, TL.Broadcast(k0[4 * kStride + i]), a4);
-            a5 = TL.Fma(qv, TL.Broadcast(k0[5 * kStride + i]), a5);
-            a6 = TL.Fma(qv, TL.Broadcast(k0[6 * kStride + i]), a6);
-            a7 = TL.Fma(qv, TL.Broadcast(k0[7 * kStride + i]), a7);
-            a8 = TL.Fma(qv, TL.Broadcast(k8[i]), a8);
-            a9 = TL.Fma(qv, TL.Broadcast(k8[kStride + i]), a9);
-            a10 = TL.Fma(qv, TL.Broadcast(k8[2 * kStride + i]), a10);
-            a11 = TL.Fma(qv, TL.Broadcast(k8[3 * kStride + i]), a11);
-            a12 = TL.Fma(qv, TL.Broadcast(k8[4 * kStride + i]), a12);
-            a13 = TL.Fma(qv, TL.Broadcast(k8[5 * kStride + i]), a13);
-            a14 = TL.Fma(qv, TL.Broadcast(k8[6 * kStride + i]), a14);
-            a15 = TL.Fma(qv, TL.Broadcast(k8[7 * kStride + i]), a15);
+            a0 = TL.FmaBroadcast(qv, p0, a0);
+            a1 = TL.FmaBroadcast(qv, p0 + s1, a1);
+            a2 = TL.FmaBroadcast(qv, p0 + s2, a2);
+            a3 = TL.FmaBroadcast(qv, p0 + s3, a3);
+            a4 = TL.FmaBroadcast(qv, p0 + s4, a4);
+            a5 = TL.FmaBroadcast(qv, p0 + s5, a5);
+            a6 = TL.FmaBroadcast(qv, p0 + s6, a6);
+            a7 = TL.FmaBroadcast(qv, p0 + s7, a7);
+            a8 = TL.FmaBroadcast(qv, p8, a8);
+            a9 = TL.FmaBroadcast(qv, p8 + s1, a9);
+            a10 = TL.FmaBroadcast(qv, p8 + s2, a10);
+            a11 = TL.FmaBroadcast(qv, p8 + s3, a11);
+            a12 = TL.FmaBroadcast(qv, p8 + s4, a12);
+            a13 = TL.FmaBroadcast(qv, p8 + s5, a13);
+            a14 = TL.FmaBroadcast(qv, p8 + s6, a14);
+            a15 = TL.FmaBroadcast(qv, p8 + s7, a15);
         }
 
         TL.Store(a0, sc);
@@ -726,14 +738,14 @@ internal sealed unsafe partial class AttentionOp
             for (int j = 0; j < keys; j++, v += vStride, pj += lanes)
             {
                 var pv = TL.Load(pj);
-                o0 = TL.Fma(pv, TL.Broadcast(v[0]), o0);
-                o1 = TL.Fma(pv, TL.Broadcast(v[1]), o1);
-                o2 = TL.Fma(pv, TL.Broadcast(v[2]), o2);
-                o3 = TL.Fma(pv, TL.Broadcast(v[3]), o3);
-                o4 = TL.Fma(pv, TL.Broadcast(v[4]), o4);
-                o5 = TL.Fma(pv, TL.Broadcast(v[5]), o5);
-                o6 = TL.Fma(pv, TL.Broadcast(v[6]), o6);
-                o7 = TL.Fma(pv, TL.Broadcast(v[7]), o7);
+                o0 = TL.FmaBroadcast(pv, v, o0);
+                o1 = TL.FmaBroadcast(pv, v + 1, o1);
+                o2 = TL.FmaBroadcast(pv, v + 2, o2);
+                o3 = TL.FmaBroadcast(pv, v + 3, o3);
+                o4 = TL.FmaBroadcast(pv, v + 4, o4);
+                o5 = TL.FmaBroadcast(pv, v + 5, o5);
+                o6 = TL.FmaBroadcast(pv, v + 6, o6);
+                o7 = TL.FmaBroadcast(pv, v + 7, o7);
             }
 
             TL.Store(o0, o);
@@ -771,22 +783,22 @@ internal sealed unsafe partial class AttentionOp
         for (int j = 0; j < keys; j++, v += vStride, pj += lanes)
         {
             var pv = TL.Load(pj);
-            o0 = TL.Fma(pv, TL.Broadcast(v[0]), o0);
-            o1 = TL.Fma(pv, TL.Broadcast(v[1]), o1);
-            o2 = TL.Fma(pv, TL.Broadcast(v[2]), o2);
-            o3 = TL.Fma(pv, TL.Broadcast(v[3]), o3);
-            o4 = TL.Fma(pv, TL.Broadcast(v[4]), o4);
-            o5 = TL.Fma(pv, TL.Broadcast(v[5]), o5);
-            o6 = TL.Fma(pv, TL.Broadcast(v[6]), o6);
-            o7 = TL.Fma(pv, TL.Broadcast(v[7]), o7);
-            o8 = TL.Fma(pv, TL.Broadcast(v[8]), o8);
-            o9 = TL.Fma(pv, TL.Broadcast(v[9]), o9);
-            o10 = TL.Fma(pv, TL.Broadcast(v[10]), o10);
-            o11 = TL.Fma(pv, TL.Broadcast(v[11]), o11);
-            o12 = TL.Fma(pv, TL.Broadcast(v[12]), o12);
-            o13 = TL.Fma(pv, TL.Broadcast(v[13]), o13);
-            o14 = TL.Fma(pv, TL.Broadcast(v[14]), o14);
-            o15 = TL.Fma(pv, TL.Broadcast(v[15]), o15);
+            o0 = TL.FmaBroadcast(pv, v, o0);
+            o1 = TL.FmaBroadcast(pv, v + 1, o1);
+            o2 = TL.FmaBroadcast(pv, v + 2, o2);
+            o3 = TL.FmaBroadcast(pv, v + 3, o3);
+            o4 = TL.FmaBroadcast(pv, v + 4, o4);
+            o5 = TL.FmaBroadcast(pv, v + 5, o5);
+            o6 = TL.FmaBroadcast(pv, v + 6, o6);
+            o7 = TL.FmaBroadcast(pv, v + 7, o7);
+            o8 = TL.FmaBroadcast(pv, v + 8, o8);
+            o9 = TL.FmaBroadcast(pv, v + 9, o9);
+            o10 = TL.FmaBroadcast(pv, v + 10, o10);
+            o11 = TL.FmaBroadcast(pv, v + 11, o11);
+            o12 = TL.FmaBroadcast(pv, v + 12, o12);
+            o13 = TL.FmaBroadcast(pv, v + 13, o13);
+            o14 = TL.FmaBroadcast(pv, v + 14, o14);
+            o15 = TL.FmaBroadcast(pv, v + 15, o15);
         }
 
         TL.Store(o0, o);

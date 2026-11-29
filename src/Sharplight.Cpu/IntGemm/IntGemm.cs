@@ -178,6 +178,7 @@ internal static unsafe partial class IntGemm
     /// Rows are decoded four at a time and interleaved with 4 x 4 int32 transposes (#290; the scalar strided interleave cost as much as
     /// half of the tiles of a MoE expert's panel). The sign split (x86 without VNNI) and the u - 128 flip (<c>sdot</c>) are per byte, so
     /// they run over the interleaved codes in place. The transposes use SSE2; elsewhere (Arm64) the interleave is scalar.
+    /// Full Q8_0 / Q4_K panels skip the decode scratch and pack straight from the blocks (<see cref="TryPackDirect"/>, #321).
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void PackB(WeightFormat fmt, byte* w, long rowBytes, int cols, long kb, int kc, int group, bool signs, byte* dst, byte* scratch)
@@ -197,6 +198,17 @@ internal static unsafe partial class IntGemm
         int bb = Quant.BlockBytes(fmt);
         int stride = group / IntDot.GroupSize;
         float shift = signs ? 128f : 0f;
+        if (TryPackDirect(fmt, w, rowBytes, cols, kb, kc, group, flipCodes, shift, q, pa, pb))
+        {
+            // Full panels only (no missing columns to clear); the flip is already in the codes.
+            if (signBytes)
+            {
+                SignSplit((byte*)q, (long)kc * nr, (byte*)q, (byte*)q + (long)kc * nr);
+            }
+
+            return;
+        }
+
         for (int j0 = 0; j0 < nr; j0 += 4)
         {
             for (int r = 0; r < 4; r++)
@@ -273,23 +285,14 @@ internal static unsafe partial class IntGemm
     private static void Interleave4(int* r0, int* r1, int* r2, int* r3, int steps, int* dst, int ld)
     {
         int s = 0;
-        if (Sse2.IsSupported)
+        if (Sse2.IsSupported || AdvSimd.Arm64.IsSupported)
         {
+            // 4x4 int32 transposes (SSE2 unpacks / Arm64 zip1-zip2, see Transpose in IntGemm.PackDirect.cs).
             for (; s + 4 <= steps; s += 4)
             {
-                var a = Sse2.LoadVector128(r0 + s);
-                var b = Sse2.LoadVector128(r1 + s);
-                var c = Sse2.LoadVector128(r2 + s);
-                var d = Sse2.LoadVector128(r3 + s);
-                var ab0 = Sse2.UnpackLow(a, b).AsInt64();    // a0 b0 a1 b1
-                var ab1 = Sse2.UnpackHigh(a, b).AsInt64();   // a2 b2 a3 b3
-                var cd0 = Sse2.UnpackLow(c, d).AsInt64();
-                var cd1 = Sse2.UnpackHigh(c, d).AsInt64();
-                int* o = dst + (long)s * ld;
-                Sse2.Store(o, Sse2.UnpackLow(ab0, cd0).AsInt32());
-                Sse2.Store(o + ld, Sse2.UnpackHigh(ab0, cd0).AsInt32());
-                Sse2.Store(o + 2 * ld, Sse2.UnpackLow(ab1, cd1).AsInt32());
-                Sse2.Store(o + 3 * ld, Sse2.UnpackHigh(ab1, cd1).AsInt32());
+                Transpose4x4(
+                    Vector128.Load(r0 + s), Vector128.Load(r1 + s), Vector128.Load(r2 + s), Vector128.Load(r3 + s),
+                    dst + (long)s * ld, ld);
             }
         }
 

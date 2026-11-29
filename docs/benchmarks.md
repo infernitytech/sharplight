@@ -22802,6 +22802,62 @@ stays (MatMulOp uses it). After the removal the branch and main measured the sam
 
 Tests: Sharplight.Cpu.Tests `CpuTopologyTests` (the `CpuWeightPrefetchTests` of #306 went with the mechanism).
 
+## 176. CPU tiled attention: K / V broadcasts folded into the FMAs, a cheaper softmax exp (single thread, avx512: whisper-tiny encoder attention 38.1 → 31.1 ms, ViT-B 1591 → 1220 µs, T=512 prefill 1.31-1.40x; avx2 1.04-1.13x, v128 1.05-1.12x; decode unchanged) (Ryzen 9 7950X, loaded shared host) (2026-11-29)
+
+#305, from §165: single-thread `BenchTests.EncoderAttentionThroughput` ran `AttentionOp.Tiled.cs` at ~90 GFLOP/s here (1500 rows)
+and ~75 (ViT's 197), well below this core's ~155 GFLOP/s of FMAs. Timing the task's phases (Stopwatch around the score kernel, the
+softmax and the PV kernel; 1500 rows: 16.6 / ~4 / 17.2 ms) put both product kernels at ~105 GFLOP/s, and calling the score kernel
+twice per block doubled its time exactly, so they were not waiting on K / V reads. The same loops written on raw `Vector512`
+(`bench/results/s176/lanegroups`) ran at ~150 GFLOP/s, K / V row stride and footprint as in the op included. The difference was in
+the code the JIT made:
+
+1. **Broadcasts folded into the FMAs.** `TL.Fma(qv, TL.Broadcast(k[i]), acc)` through the `IFloatLanes` structs compiles to a
+   `vbroadcastss` plus a register FMA for every multiply-add — the struct wrapper keeps the JIT from containing the broadcast load —
+   while `Vector512.FusedMultiplyAdd(qv, Vector512.Create(*p), acc)` becomes `vfmadd231ps zmm, zmm, dword ptr [p]{1to16}`. The new
+   `IFloatLanes.FmaBroadcast(a, float* b, c)` puts the `Create(*b)` inside the lane type, so the score and PV kernels (both widths,
+   8- and 16-wide loops) now fold every broadcast (`{1to16}` on avx512, `{1to8}` at `avx2` on this AVX-512 host; a real AVX2 CPU keeps
+   `vbroadcastss`, the same as before). Same arithmetic, bit-identical to the old form. Use `FmaBroadcast` in new `IFloatLanes` kernels.
+2. **Hoisted key row addresses.** `Scores16` indexed `k0[n * kStride + i]`, and the JIT recomputed each row's address per FMA (an
+   `lea` / `shl` pair, ~25 integer instructions per 16 FMAs). It now bumps two row pointers and adds loop-invariant offsets
+   (`[p0 + s_n * 4]`).
+3. **Cheaper softmax exp.** The probabilities and the running-max rescale take `VectorExp.ExpNonPositive`: their arguments are ≤ 0
+   or -∞, so there is no upper range and no select chain (a constant-first `MaxNative` clamp at -127 ln 2 that keeps NaN, n by the
+   shifter trick, Cephes' split-ln 2 reduction, a degree-5 minimax polynomial, 2^n from n + 127 shifted into the exponent; n = -127
+   gives exactly 0). Relative error ≤ 3e-7 over the normal range (`VectorExpTests.ExpNonPositiveIsAccurateEnough`) against ~2 ulp
+   for `Exp`; outputs change at the 1e-7 level. A first version computing 2^(x log2 e) directly lost up to 3e-6 for |x| > 44 (the
+   rounding of x log2 e), hence the reduction in x. Alone it gave ~8-9 % at 197 rows before item 1.
+
+Idea 1 of the issue (tasks with two lane groups, 32 query rows on AVX-512, each broadcast feeding two FMAs) did not pay off on Zen 4
+once the broadcasts are folded: in `lanegroups` one and two groups both run scores + PV at 148-157 GFLOP/s (K / V stride 384 / 768,
+1504 / 192 rows), since this core issues one zmm FMA per cycle and the folded loads are not the limit. Zen 5 (two zmm FMAs per cycle)
+may differ: #331 measures it on the Ryzen 9950X and, if it pays, implements it for `FloatLanes512`, together with idea 3 (the block
+max from the score kernels' registers; after this change the softmax is ~10 % of a 197-row task).
+
+`bench/results/s176/ab.sh <base checkout>` (this build vs main 80a7fd90, interleaved, one thread on core 27; best of 2-3 rounds,
+raw lines in `ab-1thread*.txt`; the host had cores 0-15 at 70-95 % load, single runs vary by up to 2x):
+
+| tier | case | main | #305 | |
+| --- | --- | --- | --- | --- |
+| avx512 | EncoderAttention 1500 rows x 6 heads x 64 (f32) | 38104 µs | 31099 µs | 1.23x |
+| avx512 | EncoderAttention 197 rows x 12 heads x 64 | 1591 µs | 1220 µs | 1.30x |
+| avx512 | Attention T=512, f16 cache, 16 / 8 heads x 128 | 11847 µs | 9024 µs | 1.31x |
+| avx512 | Attention T=512, f16 cache, 14 / 2 heads x 64 | 6731 µs | 4818 µs | 1.40x |
+| avx512 | Attention T=1, past 512 / 4096 (row kernel, unchanged) | 195 / 1601 µs | 203 / 1595 µs | — |
+| avx2 | EncoderAttention 1500 / 197 rows | 45448 / 1693 µs | 40237 / 1522 µs | 1.13x / 1.11x |
+| avx2 | Attention T=512, 16 / 8 x 128 and 14 / 2 x 64 | 11629 / 6505 µs | 11180 / 5870 µs | 1.04x / 1.11x |
+| v128 | EncoderAttention 1500 / 197 rows | 68764 / 2565 µs | 62517 / 2331 µs | 1.10x / 1.10x |
+| v128 | Attention T=512, 16 / 8 x 128 and 14 / 2 x 64 | 20039 / 10926 µs | 19064 / 9759 µs | 1.05x / 1.12x |
+
+(The v128 decode rows of the first pass read 0.82x; three more interleaved rounds gave 1271-1281 / 10329-10377 µs against
+1276-1290 / 10281-10450 µs, i.e. noise; `RowTask` is untouched.)
+
+ViT-B/16 end to end (`bench/results/s176/vit.sh`, OnnxBench, 8 threads on cores 16-23 — SMT siblings of busy cores; `vit.jsonl`):
+b1 min 35.15-35.33 → 33.67-33.88 ms, b8 272.8-274.2 → 268.1-269.8 ms; parity worst RMS 4.73e-6 → 4.72e-6 (b1), 4.76e-6 → 4.72e-6 (b8).
+
+Tests: Sharplight.Cpu.Tests (2181 + 2 new exp tests) green at the default tier, `avx2`, `v128`, `v128` +
+`SHARPLIGHT_CPU_ATTENTION_LANE_FMA=emulate`, `scalar`, and `VectorExpTests` / `StatefulOpTests` with `DOTNET_EnableAVX=0`;
+Import.Onnx (survey parity), Speech (whisper.cpp / GigaAM parity), Vision (Gemma 4 26B CPU description) unchanged.
+
 ## 177. ONNX CPU: Winograd tasks split by last-level cache (CCD) and 8-tile tasks — AVX-512 Winograd from batch 16 on any topology (ResNet-50 3x3 convs on 16 threads over two CCDs: b16 26.9 → 21.3 ms, b32 53.8 → 39.5 ms against main's direct conv; Mask R-CNN mask head 12.9 → 8.4 ms) (AMD Ryzen 9 7950X, shared host) (2026-11-29)
 
 Issue #318 (follow-up of §165.2 / #306). Machine: fedora-ws, AMD Ryzen 9 7950X (Zen 4, two CCDs of 8 cores, 1 MB L2 per core, 32 MB L3
@@ -22884,6 +22940,63 @@ Tests: Sharplight.Cpu.Tests 2387 pass (avx512, `avx2`, `v128`, `scalar`; Winogra
 one CPU), new `CpuThreadJobTests` (every item once with 1 / 2 / 8 cache ranges, one participant steals every range, current cache in
 range), `CpuTopologyTests` (the `auto` batch rule now follows the tier only; a process pinned to one CPU sees one cache),
 `WinogradConvTests.Throughput` / `BottleneckThroughput` with b16 / b32 cases (`SHARPLIGHT_BENCH=1`).
+
+## 178. Integer GEMM: Q8_0 / Q4_K weight panels packed straight into the [steps][NR] layout, with no decoded scratch rows (avx512vnni panel PackB: Q8_0 3.81 → 1.47 µs, Q4_K 4.2 → 2.55 µs, same bytes). End to end the result is within this host's noise (granite-4.0-h-tiny Q8_0 prefill: the experts stream from DRAM) (AMD Ryzen 9 9950X, shared host) (2026-11-29)
+
+Follow-up of §174.1 (issue #321). Host: fedora-blackwell, shared with other agents' jobs at a load average of 21-61. Raw data:
+[`bench/results/s178`](../bench/results/s178).
+
+### 178.1 The packer
+
+`IntGemm.PackB` decoded each weight row into a scratch slot (`IntDot.Decode`), then interleaved four slots with 4 x 4 int32
+transposes and scattered each row's multipliers and offsets into the `[kc/G][NR]` columns one by one. For full panels of Q8_0 and
+Q4_K, `IntGemm.TryPackDirect` (`IntGemm.PackDirect.cs`) now reads the blocks of four rows directly:
+- Q8_0: one 32-byte load per row and block, `^ 0x80` (or no flip for `sdot` signed chunks, where u - 128 is the stored byte), and an AVX2
+  4 x 8 in-lane transpose (two SSE2 / Arm64 `zip` 4 x 4 transposes below `avx2`) into 8 steps. The four f16 scales form one vector:
+  multiplier d, offset -128 d + shift · d.
+- Q4_K: the 32 bytes of each 64-value quarter give the low and high nibbles (two transposes). The eight sub-block scales and mins
+  per row are computed as `IntDot.Decode` does, then transposed as floats into `[group][4 columns]` vectors.
+
+The sign split of the tiers without VNNI still runs over the packed codes afterwards. Edge panels (cols < NR), other formats and
+16-value groups keep the generic path. `SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0` turns the direct packer off for A/B runs.
+
+### 178.2 PackB against the tiles
+
+`IntGemmTests.PanelPackVersusTiles` (one thread, one core; panel NR x K = 1536 against 12 tiles of 4 items). The first row is a run
+at a quieter moment (core 4). The rest are the minima of 3 alternated rounds on core 30 (`micro.2.txt`; all runs, including v128
+and emulated `sdot`, in `micro.txt`):
+
+| tier | Q8_0 PackB off → on | Q4_K PackB off → on | 12 tiles |
+|---|---:|---:|---:|
+| avx512vnni (4x32), quieter | 3.81 → 1.47 µs | 4.20 → 2.55 µs | 5.9-6.2 µs |
+| avx512vnni | 4.97 → 1.52 µs | 5.26 → 2.97 µs | 6.5-9.5 µs |
+| avxvnni (4x16) | 1.86 → 0.73 µs | 2.19 → 1.28 µs | 5.7-8.1 µs |
+| avx512 (4x16, sign bytes) | 2.73 → 1.12 µs | 2.31 → 1.34 µs | 4.9-8.9 µs |
+| avx2 (4x8, sign bytes) | 1.16 → 0.56 µs | 1.45 → 0.68 µs | 5.6-8.8 µs |
+
+The direct Q8_0 pack now takes less time than the old `IntDot.Decode` calls alone (1.75 µs on avx512vnni), so the scratch round
+trip really was most of PackB. On avx512vnni that saves ~2.3 µs (Q8_0) / ~1.7 µs (Q4_K) per panel, more than the ~1 µs §174.1
+expected. Q4_K still computes its sub-block scales one row at a time (`Quant.ScaleMin`); that scalar part is most of what remains.
+
+### 178.3 End to end
+
+`ab.sh`: granite-4.0-h-tiny Q8_0, `--cpu --batch 512`, 16 threads on cores 0-15, `SHARPLIGHT_CPU_PROFILE=1` prefill-table
+MatMulId and dense MatMul ms summed over the bench's passes, direct pack on / off alternated per round (`ab.txt`). Min / median:
+
+| prompt | rounds | MatMulId off | MatMulId on | MatMul off | MatMul on | best prefill off | on |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 6 | 1629 / 1720 | 1667 / 2032 | 715 / 762 | 726 / 887 | 327 / 368 ms | 316 / 382 ms |
+| 512 | 12 | 2729 / 3354 | 2854 / 3072 | 1567 / 1928 | 1584 / 1751 | 700 / 898 ms | 721 / 813 ms |
+
+Rounds of one setting spread by 2x (load 21-61), and the minima differ by under 5 % in both directions. With the expert weights
+streaming from DRAM (§169.3), the packing compute is hidden behind memory, as §174.1 expected. The change stays: the bytes are
+identical and the packer is cheaper on every tier, which leaves more room when the weights are in cache (dense MatMul panels reused
+across row tiles, small MoE models). A quiet-host re-measure would settle the end-to-end number.
+
+Tests: `IntGemmTests` / `MoeIntGemmTests` (`PackBMatchesScalarInterleave` checks q8_0 / q4_k full and edge panels, signed and
+unsigned) pass under `SHARPLIGHT_CPU_ISA=avx512vnni|avxvnni|avx512|avx2|v128` and `v128` + `SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`;
+Sharplight.Cpu.Tests 2366 pass at the default tier, `v128` and `scalar`. The Arm64 `zip` transpose runs only on the macos.yml Arm64
+jobs.
 
 ## 179. ONNX CPU: yolov10n's C2f shortcut Adds as conv epilogues after the activation, read at the concat's pixel stride (b1 min 17.57-17.80 → 16.78-16.81 ms; `Binary.Add` 0.66-0.83 → 0.08-0.10 ms, the 7 fused convs +0.06 ms), and an odometer row walk in BinaryOp (isolated 160x160x16 Add at pixel stride 48: 100-108 → 92-93 µs) (AMD EPYC 7663, 8 threads on one CCD) (2026-11-29)
 
