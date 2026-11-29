@@ -208,7 +208,7 @@ internal sealed unsafe class MatMulIdOp : CpuOp
         _intDot = intDot && IntDot.Supports(fmt) && _k % IntDot.BlockSize == 0 && _k <= int.MaxValue;
         _smallCodes = IntDot.HasSmallCodes(fmt);
         _fusedDot = _intDot && IntDot.HasFusedDot(fmt) && _k % Quant.BlockSize(fmt) == 0;
-        _fusedDot2 = _fusedDot && IntDot.HasFusedDot2(fmt) && _k <= PairedDotMaxK;
+        _fusedDot2 = _fusedDot && IntDot.PrefersFusedDot2(fmt) && _k <= PairedDotMaxK;
         _intGemm = _intDot && IntGemm.Enabled;
         _signs = IntGemm.NeedsSigns(_smallCodes);
         _group = IntGemm.GroupOf(fmt);

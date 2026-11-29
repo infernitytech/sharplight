@@ -23272,6 +23272,54 @@ Bit identity end to end: greedy text of Qwen3-0.6B Q8_0 and Qwen2.5-0.5B Q4_K_M 
 sdot, is the same with `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` and `=1`. Tests: Sharplight.Cpu.Tests (2413) pass at the default ISA, with
 `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1`, at `scalar`, and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` with either Q5_0 spread.
 
+### 183.1 Arm64 numbers from CI (#344)
+
+`macos.yml` run [46239182931](https://github.com/infernitytech/sharplight/actions/runs/46239182931) on main, commit 28f9b18c (the
+first with #327 and #328; Q5_0 still on the #326 table spread on every tier, #342's per-form default came later), jobs `linux-arm64`
+(Neoverse N2, 4 vCPU) and `macos-bench` (Apple M1 VM, 3 vCPU); raw annotations in
+[`bench/results/arm64-344/`](../bench/results/arm64-344). The `macos` job (Cpu + Vulkan, which runs the micro bench on the M1) takes
+about 2.5 h and had not finished when this was written, so the M1 has no micro bench row yet.
+
+`IntDotSdotTests.MatvecMicroBench` on the N2 (one thread, 16 MiB of K = 1024 rows, weight GB/s; one-row and pair passes alternate):
+
+| format | `neondot` fused | row pairs | x of fused | | `neon` fused | row pairs | x of fused |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Q8_0 | 12.6 | 19.9 | 1.57x | | 9.1 | 11.2 | 1.22x |
+| Q4_0 | 6.0 | 8.4 | 1.41x | | 4.7 | 4.7 | 1.00x |
+| Q5_0 | 4.1 | 4.9 | 1.20x | | 3.9 | 3.8 | **0.96x** |
+| Q4_K | 6.3 | 6.6 | 1.05x | | 4.2 | 4.3 | 1.03x |
+| Q6_K | 6.3 | 6.3 | 1.00x | | 4.7 | 4.7 | 1.00x |
+| Q4_1 | 6.2 | 7.3 | 1.18x | | 4.7 | 5.1 | 1.09x |
+| Q5_1 | 4.4 | 4.2 | **0.97x** | | 3.5 | 3.0 | **0.86x** |
+| Q5_K | 5.5 | 5.7 | 1.04x | | 4.0 | 4.1 | 1.02x |
+| IQ4_NL | 7.9 | 8.6 | 1.09x | | 4.7 | 4.7 | 1.00x |
+| IQ4_XS | 6.6 | 7.0 | 1.06x | | 4.4 | 4.4 | 1.01x |
+
+The real `sdot` gains more from sharing the activation loads than the x86 emulation predicted (§183: 1.18-1.29x for Q8_0, 1.25x for
+Q4_0): Q8_0 1.57x and Q4_0 1.41x on `neondot`. The widening `neon` form is bound by its `smull` / `saddlp` work, so pairs only help
+Q8_0 and Q4_1 there. Q5_1 is slower in pairs on both tiers (probably register pressure: its fifth bits and mins add live state the pair loop keeps for two rows; not profiled),
+and so is Q5_0 on `neon`. So `MatMulOp` and `MatMulIdOp` now take pairs only for `IntDot.PrefersFusedDot2` formats: every
+`HasFusedDot2` format except Q5_1 (all sdot forms) and Q5_0 on the `neon` form. The others at 1.00-1.05x stay paired: the results are
+bit-identical either way. `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1` still forces pairs for every `HasFusedDot2` format, and `=0` turns them off.
+
+Decode against llama.cpp CPU (tok/s, mean ± sd of 3 runs of 64 steps after the 128-token prompt; llama.cpp tg128, 3 runs; ratio in
+brackets; before = §170.1, run 46226283204, one decode run, without #327):
+
+| Host | Model | llama.cpp before / now | before (§170.1) | now (#327 pairs) |
+| --- | --- | --- | --- | --- |
+| N2, 4 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 74.7 / 81.4 ± 0.6 | 51.7 (0.69x) | 52.1 ± 3.2 (0.64x) |
+| N2, 4 vCPU | Qwen3-0.6B Q8_0 | 88.3 / 89.2 ± 3.2 | 51.6 (0.58x) | 53.7 ± 2.0 (0.60x) |
+| M1 VM, 3 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 86.3 / 56.4 ± 11.1 | 67.7 (0.78x) | 32.4 ± 2.1 (0.57x) |
+| M1 VM, 3 vCPU | Qwen3-0.6B Q8_0 | 54.9 / 45.2 ± 8.1 | 43.4 (0.79x) | 34.9 ± 6.1 (0.77x) |
+
+On the N2 the decode moved by +1 % (Qwen2.5) and +4 % (Qwen3 Q8_0), within the runs' sd; the micro bench's 1.2-1.57x per matvec
+does not show at 4 threads. The profiled Qwen2.5 decode ops take 21.1 ms per step at depth 512 (§170.2 had 21.0 ms). This M1 VM was
+much slower than the one of §170.1 for llama.cpp too (tg128 86.3 → 56.4 for Qwen2.5, sd 20 %), and every op of its decode profile
+is slower (Q5_0 gate 0.191 → 0.347 ms per call, attention 0.124 → 0.190 ms), so its rows say nothing about #327. A direct A/B on
+one host is needed: `cpu_vs_llama.py --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` (#344) adds a "tg128,
+SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0" row per model to both bench steps of `macos.yml` from the next run on. The M1 micro bench rows
+and that A/B come from the next run (follow-up issue).
+
 ## 184. Arm64 CPU: fused NEON int-dot matvecs for Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328; x86 emulation: single-thread matvec 1.2-2.3x of decode + dot; Arm64 numbers from the next macos.yml run) (AMD Ryzen 9 9950X, loaded shared host, emulated `sdot`) (2026-11-29)
 
 The formats #302 left on Decode + Dot on the sdot tiers now decode in registers (`IntDot.FusedNeonExt.cs`), with the structure of
