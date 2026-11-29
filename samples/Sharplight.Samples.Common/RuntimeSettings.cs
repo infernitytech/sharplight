@@ -18,6 +18,8 @@ namespace Sharplight.Samples;
 /// backend's choice (<c>TaskLoadOptions.ExactSingleRowActivations</c>).</param>
 /// <param name="ExpertPrefillOnDevices">With <paramref name="ExpertsOnDisk"/>: GPUs that stream from the expert cache run the disk layers'
 /// prompt passes (<c>TaskLoadOptions.ExpertPrefillOnDevices</c>).</param>
+/// <param name="ExpertDecodeSplit">With <paramref name="ExpertsOnDisk"/>: the disk layers' decode passes run split between the CPU and a GPU
+/// (<c>TaskLoadOptions.ExpertDecodeSplit</c>).</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int DeviceIndex,
@@ -31,4 +33,5 @@ public sealed record RuntimeSettings(
     bool ExpertsOnDisk = false,
     long? ExpertCacheBytes = null,
     bool? ExactQ8 = null,
-    bool ExpertPrefillOnDevices = true);
+    bool ExpertPrefillOnDevices = true,
+    bool ExpertDecodeSplit = false);

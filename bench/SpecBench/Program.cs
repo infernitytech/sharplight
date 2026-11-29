@@ -11,6 +11,7 @@
 // draft acceptance (accepted / verified drafts) and the mean accepted length per verification step (1 + accepted / steps).
 // Draft count 0 is the plain decoder (no speculator). "prompt + 1 token" is t(1 new token): prefill of the depth plus one step.
 using System.Diagnostics;
+using Sharplight.Bench;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Llm.Serving;
@@ -38,7 +39,7 @@ string method = Opt("--method", "mtp")!;
 int gpus = int.Parse(Opt("--gpus", "1")!);
 string? draftFile = Opt("--draft");
 var provider = runtime.SelectProvider(cpu: false);
-var devices = Enumerable.Range(0, gpus).Select(i => provider.OpenDevice(provider.GetDevices()[i], new DeviceOptions())).ToList();
+var devices = BenchDevices.SelectMany(provider, gpus).Select(info => provider.OpenDevice(info, new DeviceOptions())).ToList();
 IComputeDevice? cpuDevice = null;
 if (argv.Contains("--cpu-offload"))
 {
