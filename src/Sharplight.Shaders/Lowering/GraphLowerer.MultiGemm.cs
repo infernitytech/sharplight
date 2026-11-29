@@ -302,7 +302,7 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Records a member's gemm_cm2 launches for the unsplit multi-output GEMM of its group (<see cref="EmitMultiGemmDense"/>): f16
     /// activations of which no row is scaled (row-ranged copies keep the members' launches and their range launch), an epilogue that
-    /// is none or a lone bias row.
+    /// is a lone bias row.
     /// </summary>
     private void NoteMultiGemmDensePart(MatMulPlan p, TensorRef activations, Dictionary<string, string> macros, MatMulEpilogueCode? epilogue,
         MatMulEpilogueCode? multiBias)
@@ -339,8 +339,9 @@ public sealed partial class GraphLowerer
 
         var parts = group.Members.Select(m => group.DenseParts[m]).ToList();
         var first = parts[0];
-        bool bias = first.Bias is not null;
-        if (parts.Any(pt => (pt.Bias is not null) != bias || pt.Activations.Buffer != first.Activations.Buffer
+        // Only with biases: their Adds run as launches of their own otherwise. Without them the separate launches overlap on the queue
+        // and the one launch gains nothing (Llama-3.1-8B bf16 pp2048: -0.5 % to +0.2 %).
+        if (parts.Any(pt => pt.Bias is null || pt.Activations.Buffer != first.Activations.Buffer
                             || pt.Activations.ByteOffset != first.Activations.ByteOffset || pt.Weight.Type != first.Weight.Type
                             || pt.Weight.Shape[1] != first.Weight.Shape[1] || pt.RowsMax != first.RowsMax
                             || new[] { "X_F16", "X_STRIDE", "WFMT", "ROW_BYTES" }.Any(key => pt.Macros.GetValueOrDefault(key) != first.Macros.GetValueOrDefault(key))))
@@ -369,17 +370,17 @@ public sealed partial class GraphLowerer
             ["MULTI"] = parts.Count.ToString(CultureInfo.InvariantCulture),
             ["MULTI_O1"] = widths[0].ToString(CultureInfo.InvariantCulture),
             ["MULTI_O2"] = (parts.Count > 2 ? widths[0] + widths[1] : n).ToString(CultureInfo.InvariantCulture),
-            ["MULTI_BIAS"] = bias ? "1" : "0",
+            ["MULTI_BIAS"] = "1",
         };
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
-        KernelArg[] biases = bias ? [.. parts.Select(pt => Pointer(pt.Bias!))] : [];
+        KernelArg[] biases = [.. parts.Select(pt => Pointer(pt.Bias!))];
         var outer = _launchCondition;
         _launchCondition = null;
-        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type}{(bias ? " fused[Add]" : "")}", group.Members,
+        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} fused[Add]", group.Members,
             [new KernelVariant(serves, Lib("matmul.slang", "gemm_cm2", macros), b => new Grid(Grid.Div(n, Gemm2TileColumns), Grid.Div(rowsOf(b), Gemm2TileRows)))],
             [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), Pointer(first.Output), .. weights, .. outputs, .. biases, first.Tokens],
-            [first.Activations, .. parts.Select(pt => pt.Weight), .. bias ? parts.Select(pt => pt.Bias!) : []], [.. parts.Select(pt => pt.Output)]);
+            [first.Activations, .. parts.Select(pt => pt.Weight), .. parts.Select(pt => pt.Bias!)], [.. parts.Select(pt => pt.Output)]);
         _launchCondition = outer;
         group.DenseServes = serves;
     }
