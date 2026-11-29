@@ -125,6 +125,7 @@ public sealed class LlmModel : IDisposable
             Artifacts = model.Artifacts,
             ExpertsOnDisk = load.ExpertsOnDisk,
             ExpertCacheBytes = load.ExpertCacheBytes,
+            ExpertPrefillOnDevices = load.ExpertPrefillOnDevices,
         };
         var tokenizer = model.CreateTokenizer();
         return new LlmModel(model.Definition, model.Source, tokenizer, options, ownsDefinition: false, model.SharedWeights, model.Architectures, model);

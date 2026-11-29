@@ -52,6 +52,8 @@ public sealed class CompiledModel : IDisposable
     /// CPU at the same time (<see cref="RunSplit"/>).
     /// </summary>
     private readonly ICompiledSegment?[] _sparse;
+    /// <summary>Per segment: whether it has a streamed compilation whose expert banks are on disk (never kept resident for decode).</summary>
+    private readonly bool[] _diskStreamed;
     /// <summary>Per segment with a sparse compilation: the expert ids input of its expert products.</summary>
     private readonly Value?[] _sparseIds;
     /// <summary>
@@ -143,12 +145,15 @@ public sealed class CompiledModel : IDisposable
         _splitTimes = _segmentTimes is null ? null : new (long, double, double, double, int)[segments.Length];
         _residentIn = new int[streamBuffers];
         _residentIn.AsSpan().Fill(-1);
+        _diskStreamed = [.. Enumerable.Range(0, segments.Length).Select(i => streamed[i] is not null && HasDiskExperts(segments[i].Segment, options))];
         if (streamMinRows > 0)
         {
-            // The last streamed segment of each memory: its weights stay there between streaming passes.
+            // The last streamed segment of each memory: its weights stay there between streaming passes. Not one with experts on disk: it
+            // would read its whole layer at load, and decode would run it on the GPU while the CPU's next-layer predictions still read its
+            // experts into the cache (and hold those slots for an Acquire that never comes).
             for (int i = streamed.Length - 1; i >= 0; i--)
             {
-                if (streamed[i] is IStreamedSegment last && _residentIn[_streamBufferOf[i]] < 0)
+                if (streamed[i] is IStreamedSegment last && !_diskStreamed[i] && _residentIn[_streamBufferOf[i]] < 0)
                 {
                     Stream(i, last);
                 }
@@ -172,8 +177,13 @@ public sealed class CompiledModel : IDisposable
         int buffer = _streamBufferOf[i];
         segment.WeightsResident = _residentIn[buffer] == i;
         segment.BeginStreaming();
-        _residentIn[buffer] = i;
+        // A segment with experts on disk copies only for the pass (see the constructor): its memory counts as free after it.
+        _residentIn[buffer] = _diskStreamed[i] ? -1 : i;
     }
+
+    /// <summary>Whether an expert product of <paramref name="segment"/> reads a weight whose experts stay on disk (<see cref="CompileOptions.DiskExperts"/>).</summary>
+    private static bool HasDiskExperts(GraphSegment segment, CompileOptions options)
+        => options.DiskExperts is { } disk && segment.Nodes.Any(n => n.Op.Name == "MatMulId" && n.Inputs[1].Weight is { } w && disk.Find(w) is not null);
 
     /// <summary>
     /// Starts the copy of streamed segment <paramref name="i"/>'s weights for the pass about to run it: of its expert banks only the experts
@@ -525,6 +535,12 @@ public sealed class CompiledModel : IDisposable
         foreach (var (index, slot) in plan.StreamedSegments.OrderBy(kv => kv.Key))
         {
             var segment = plan.Segments[index];
+            if (segmentOptions.DiskExperts is { SplitsDecode: false } && HasDiskExperts(segment, segmentOptions))
+            {
+                // Experts on disk: decode runs them on the CPU (Runtime.Experts.ExpertStore.SplitsDecode).
+                continue;
+            }
+
             if (!plan.Slots[slot].Device.StreamsSelectedExperts || SparseExpertIds(segment) is not { } ids || !SumsOverSlots(segment)
                 || !SlotWeights(segment, ids).Qualifies || segment.Nodes.Any(n => n.Op.Name == "MatMulId" && n.Inputs[1].Shape[0].Fixed / SparseMinExpertsPerSlot < SparseExpertRows * ids.Shape[1].Fixed))
             {

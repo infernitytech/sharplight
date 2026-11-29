@@ -1,0 +1,221 @@
+Graph optimization (sharplight-ir/1): decode 2074 -> 2074 nodes, decode_embeddings 2073 -> 2073 nodes [62 ms]
+Loaded Qwen3.6-35B-A3B (qwen3_5): 733 tensors, 22.12 GB, vocab 248320 [764 ms]
+Experts on disk: io_uring is unavailable (io_uring_setup: EPERM (blocked by a seccomp profile or kernel.io_uring_disabled)); reading with 8 threads instead.
+Rows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+Experts on disk: 17.7 GiB of routed experts on the CPU exceed the 4.0 GiB cache asked for; they stay in the model file and are read on demand (threads x8) into a 4.0 GiB cache.
+Compiling 255 / 255, 255 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 2.08 / 2.08 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 361 / 361, 361 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 2.66 / 2.66 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 366 / 366, 361 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 375 / 375, 361 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 537 / 537, 523 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 2.70 / 2.70 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 542 / 542, 523 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 551 / 551, 523 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 713 / 713, 685 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 2.75 / 2.75 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 718 / 718, 685 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 727 / 727, 685 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 868 / 868, 826 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 2.78 / 2.78 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 873 / 873, 826 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 882 / 882, 826 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1044 / 1044, 988 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 2.83 / 2.83 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 1049 / 1049, 988 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1058 / 1058, 988 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1220 / 1220, 1150 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 2.87 / 2.87 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 1225 / 1225, 1150 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1234 / 1234, 1150 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1396 / 1396, 1312 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 2.92 / 2.92 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 1401 / 1401, 1312 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1410 / 1410, 1312 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1551 / 1551, 1453 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 2.95 / 2.95 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 1556 / 1556, 1453 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1565 / 1565, 1453 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1727 / 1727, 1615 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.00 / 3.00 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 1732 / 1732, 1615 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1741 / 1741, 1615 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1903 / 1903, 1777 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.04 / 3.04 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 1908 / 1908, 1777 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 1917 / 1917, 1777 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2079 / 2079, 1939 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.09 / 3.09 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 2084 / 2084, 1939 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2093 / 2093, 1939 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2234 / 2234, 2080 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.12 / 3.12 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 2239 / 2239, 2080 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2248 / 2248, 2080 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2410 / 2410, 2242 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.17 / 3.17 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 2415 / 2415, 2242 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2424 / 2424, 2242 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2586 / 2586, 2404 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.21 / 3.21 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 2591 / 2591, 2404 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2600 / 2600, 2404 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2762 / 2762, 2566 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.26 / 3.26 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 2767 / 2767, 2566 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2776 / 2776, 2566 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2917 / 2917, 2707 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.29 / 3.29 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 2922 / 2922, 2707 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 2931 / 2931, 2707 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3093 / 3093, 2869 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.34 / 3.34 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 3098 / 3098, 2869 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3107 / 3107, 2869 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3269 / 3269, 3031 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.38 / 3.38 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 3274 / 3274, 3031 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3283 / 3283, 3031 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3445 / 3445, 3193 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.43 / 3.43 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 3450 / 3450, 3193 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3459 / 3459, 3193 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3600 / 3600, 3334 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.46 / 3.46 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 3605 / 3605, 3334 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3614 / 3614, 3334 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3776 / 3776, 3496 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.51 / 3.51 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 3781 / 3781, 3496 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3790 / 3790, 3496 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3952 / 3952, 3658 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.55 / 3.55 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 3957 / 3957, 3658 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 3966 / 3966, 3658 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4128 / 4128, 3820 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.60 / 3.60 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 4133 / 4133, 3820 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4142 / 4142, 3820 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4283 / 4283, 3961 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.63 / 3.63 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 4288 / 4288, 3961 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4297 / 4297, 3961 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4459 / 4459, 4123 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.68 / 3.68 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 4464 / 4464, 4123 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4473 / 4473, 4123 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4635 / 4635, 4285 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.72 / 3.72 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 4640 / 4640, 4285 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4649 / 4649, 4285 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4811 / 4811, 4447 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.77 / 3.77 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 4816 / 4816, 4447 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4825 / 4825, 4447 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4966 / 4966, 4588 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.80 / 3.80 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 4971 / 4971, 4588 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 4980 / 4980, 4588 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 5142 / 5142, 4750 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.85 / 3.85 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 5147 / 5147, 4750 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 5156 / 5156, 4750 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 5318 / 5318, 4912 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.89 / 3.89 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 5323 / 5323, 4912 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 5332 / 5332, 4912 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 5494 / 5494, 5074 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.94 / 3.94 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 5499 / 5499, 5074 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 5508 / 5508, 5074 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 5649 / 5649, 5215 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 3.97 / 3.97 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 5654 / 5654, 5215 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 5663 / 5663, 5215 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 5825 / 5825, 5377 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 4.02 / 4.02 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 5830 / 5830, 5377 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 5839 / 5839, 5377 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 6001 / 6001, 5539 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 4.06 / 4.06 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 6006 / 6006, 5539 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 6015 / 6015, 5539 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 6177 / 6177, 5701 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 4.10 / 4.10 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 6182 / 6182, 5701 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 6191 / 6191, 5701 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 6332 / 6332, 5842 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 4.14 / 4.14 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 6337 / 6337, 5842 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 6346 / 6346, 5842 cached (AMD EPYC 7663 56-Core Processor)
+Compiling 6508 / 6508, 6004 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 4.19 / 4.19 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 6517 / 6517, 6004 cached (AMD EPYC 7663 56-Core Processor)
+Compiled 'decode' in 10032 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 45 groups, 3.94 GiB weights+state
+slot 1 AMD EPYC 7663 56-Core Processor: 37 groups, 16.80 GiB weights+state
+37 routed-expert group(s) on disk
+111 segment(s): [0@0: 35 nodes] → [1@1: 5 nodes] → [2@1: 9 nodes] → [3@0: 44 nodes] → [4@1: 5 nodes] → [5@1: 9 nodes] → [6@0: 44 nodes] → [7@1: 5 nodes] → [8@1: 9 nodes] → [9@0: 39 nodes] → [10@1: 5 nodes] → [11@1: 9 nodes] → [12@0: 44 nodes] → [13@1: 5 nodes] → [14@1: 9 nodes] → [15@0: 44 nodes] → [16@1: 5 nodes] → [17@1: 9 nodes] → [18@0: 44 nodes] → [19@1: 5 nodes] → [20@1: 9 nodes] → [21@0: 39 nodes] → [22@1: 5 nodes] → [23@1: 9 nodes] → [24@0: 44 nodes] → [25@1: 5 nodes] → [26@1: 9 nodes] → [27@0: 44 nodes] → [28@1: 5 nodes] → [29@1: 9 nodes] → [30@0: 44 nodes] → [31@1: 5 nodes] → [32@1: 9 nodes] → [33@0: 39 nodes] → [34@1: 5 nodes] → [35@1: 9 nodes] → [36@0: 44 nodes] → [37@1: 5 nodes] → [38@1: 9 nodes] → [39@0: 44 nodes] → [40@1: 5 nodes] → [41@1: 9 nodes] → [42@0: 44 nodes] → [43@1: 5 nodes] → [44@1: 9 nodes] → [45@0: 39 nodes] → [46@1: 5 nodes] → [47@1: 9 nodes] → [48@0: 44 nodes] → [49@1: 5 nodes] → [50@1: 9 nodes] → [51@0: 44 nodes] → [52@1: 5 nodes] → [53@1: 9 nodes] → [54@0: 44 nodes] → [55@1: 5 nodes] → [56@1: 9 nodes] → [57@0: 39 nodes] → [58@1: 5 nodes] → [59@1: 9 nodes] → [60@0: 44 nodes] → [61@1: 5 nodes] → [62@1: 9 nodes] → [63@0: 44 nodes] → [64@1: 5 nodes] → [65@1: 9 nodes] → [66@0: 44 nodes] → [67@1: 5 nodes] → [68@1: 9 nodes] → [69@0: 39 nodes] → [70@1: 5 nodes] → [71@1: 9 nodes] → [72@0: 44 nodes] → [73@1: 5 nodes] → [74@1: 9 nodes] → [75@0: 44 nodes] → [76@1: 5 nodes] → [77@1: 9 nodes] → [78@0: 44 nodes] → [79@1: 5 nodes] → [80@1: 9 nodes] → [81@0: 39 nodes] → [82@1: 5 nodes] → [83@1: 9 nodes] → [84@0: 44 nodes] → [85@1: 5 nodes] → [86@1: 9 nodes] → [87@0: 44 nodes] → [88@1: 5 nodes] → [89@1: 9 nodes] → [90@0: 44 nodes] → [91@1: 5 nodes] → [92@1: 9 nodes] → [93@0: 39 nodes] → [94@1: 5 nodes] → [95@1: 9 nodes] → [96@0: 44 nodes] → [97@1: 5 nodes] → [98@1: 9 nodes] → [99@0: 44 nodes] → [100@1: 5 nodes] → [101@1: 9 nodes] → [102@0: 44 nodes] → [103@1: 5 nodes] → [104@1: 9 nodes] → [105@0: 39 nodes] → [106@1: 5 nodes] → [107@1: 9 nodes] → [108@0: 44 nodes] → [109@1: 9 nodes] → [110@0: 168 nodes]
+Ready (decode)
+--- rendered prompt ---
+<|im_start|>user
+Summarize the following text in three sentences.
+
+# Roadmap
+
+> **Note (2026-11-26):** open work from this document has been moved to the project issue board as backlog issues
+> (performance rounds, feature waves, Studio/platform tracks and the "Other" items). The board is the authoritative
+> list of planned work; this document stays as technical context (goals, measurements and the history of the
+> benchmark rounds) and is updated as rounds complete.
+
+Goals: run every architecture llama.cpp supports, match or beat llama.cpp and vLLM on the same hardware, and cover the
+full ONNX operator set. Optimizations stay generic (op and kernel selection, not per model); hardware paths are device
+features with a fallback and a disable switch; anything consumers see goes through the provider abstraction.
+
+Numbers below refer to sections of [benchmarks.md](benchmarks.md).
+
+## In progress
+
+- **Prefill against vLLM on identical weights** (§38-§40, same HF bf16 / FP8 checkpoints on both sides): prompts prefill in
+  passes of up to 2048 rows and the server prefills a prompt in whole passes; round 4 (§39) added a grouped tile order for
+  large-weight GEMMs, a dual bf16 gate / up GEMM and a register softmax in the prefill attention; round 5 (§40) converts bf16
+  weights after the MMAs instead of at the fetch (bf16 GEMMs +10-14 %) and lets the dual GEMM store the down projection's f16
+  input. pp2048 is now at 1.02x (Qwen3-0.6B), 1.02x (Llama-1B), 0.90x (Qwen3-8B bf16) and 0.74x (FP8) of
+  vLLM; pp8192 at 0.91x / 0.93x / 0.89x / 0.74x (same statistic on both sides, median of 5: pp2048 1.05x / 0.98x / 0.87x /
+  0.72x; GGUF against llama.cpp 1.65x / 1.02x / 0.93x for Qwen3-0.6B Q8_0 / Llama-1B Q8_0 / Qwen3-8B Q4_K_M, §40.9). Decode is level.
+  Round 6 (§42): per-model gap table with the identical procedure (Qwen3-8B bf16 0.87-0.89x, Llama-3.1-8B bf16 0.86-0.89x,
+  Qwen3-8B-FP8 0.71-0.74x of vLLM; Llama-3.1-8B Q4_K_M 0.91x → 0.97x and Qwen3.8-27B Q8_0 0.94-1.00x of llama.cpp; decode
+  1.00-1.05x); the dual gate / up GEMM now serves quantized weights; stream-K in one launch was built and measured (no gain
+  end to end, not kept); the FP8 GEMM is bound by L2 fetch bandwidth against MMAs at ~335 TFLOPS (§42.3). Next: the FP8 and
+  bf16 GEMM fetch (bigger tiles with less L2 traffic per FLOP), norms writing the f16 / E4M3 activations at prefill sizes,
+  the K/V staging of the attention kernel, Gemma-3 from Hugging Face.
+  Round 7 (§44): row norms write the GEMMs' f16 / E4M3 activations from 128 rows and skip their f32 rows when every reader takes
+  the copy (Qwen3-8B-FP8 pp2048 +3 %, bf16 +1.6 %, Q4_K_M +0.8 %, greedy output byte-identical); against §42's vLLM figures
+  Qwen3-8B bf16 0.91-0.92x, Llama-3.1-8B 0.91-0.92x, Qwen3-8B-FP8 0.76-0.78x. Gemma 3 vision-language checkpoints import as their
+  text decoder (gemma-3-12b-it matches transformers). Separate K/V staging in `fe` was slower (it runs at 255 registers, one
+  workgroup per SM; staging is 23 % of its time); bigger FP8 / bf16 GEMM tiles do not fit 48 KB of shared memory and 255
+  registers (§44.3). Next: attention at 8192 tokens (20 % of the FP8 pass), the down projection's E4M3 input.
+  Round 8 (§46): fresh vLLM 0.33.0 baseline with the identical procedures (vLLM measures 1.5-6 % faster prefill than in §42):
+  Qwen3-8B bf16 0.86-0.88x, Llama-3.1-8B 0.88-0.89x, Qwen3-8B-FP8 0.70-0.75x, decode 1.02x.
+  Round 9 (§47): prefill unchanged. FP8 GEMM 64-row tiles where they pad fewer rows (129-192, 257-320 rows) gain 12-13 % per mixed
+  step but not in serving, so they are opt-in (`SHARPLIGHT_FP8_SHORT_TILES=1`); the int8 / fp8 split-K variants are now probed every
+  64 rows (a tile-height change had left row counts without a GEMM launch). Host overhead per step is ~0.1 ms (0.5 %).
+  Next: FP8 prefill GEMM (§44.3), why per-step FP8 gains do not reach serving, decode-row attention in mixed steps.
+  Round 10 (§49): serving steps carry up to 2048 rows (the automatic rows per pass were capped at one slot's context: 512 in the
+  serving benchmark, against vLLM's 8192); a 64-stream round is ~75 % decode-only steps and prompt waves at the budget, which is
+  also why the 64-row FP8 tiles of round 9 never met their step sizes. Qwen3-8B-FP8 serving at 64 streams 0.74x → 0.79x of vLLM,
+  0.83x at 16. Next: FP8 prefill GEMM, Qwen3-8B-FP8 decode steps at 16-64 sequences, TTFT at 16 streams (now 1.4x vLLM's).
+  Round 11 (§50): load-adaptive step budget (at least 768 rows, 32 per sequence holding a slot, the oldest prompt always whole,
+  `--min-step-tokens`<|im_end|>
+<|im_start|>assistant
+<think>
+
+-----------------------
+Experts on disk: 111 weights in 37 layers (16.8 GiB) read with threads x8; 6.7 GB/s measured; a decode step reads up to 0.56 GB: about 11.80 tok/s from a cold cache, ~15.68 tok/s once the 4.2 GiB cache holds its share (reads only; compute adds to it). A read alone takes 0.20 ms (0.63 MB): 2.1 reads in flight keep the drive busy; reading 8 at a time.
+Here's a thinking process:
+
+1.  **Analyze User Input:**
+   - **Input Text:** A technical roadmap document for a project (likely a machine learning inference engine, given references to llama.cpp, vLLM, ONNX, GEMM, FP8/bf16, prefill
+prompt: 1705 tok in 11717 ms (145.5 tok/s) | generated: 64 tok, 16.51 tok/s
+experts on disk (threads x8): hit rate 55.6 % (44581 hits, 29079 read ahead, 6467 misses, 30032 prefetched, 29645 evictions), read 23.29 GB, waited 1.87 s, cache 4.2 GiB in 6917 slots; predicted 26846 reads, 25612 used

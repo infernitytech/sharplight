@@ -66,6 +66,9 @@ public sealed class RuntimeOptionSet
         "With --experts-on-disk: host memory for the cache of experts read from disk, e.g. 24G (default: sized from the free host memory). "
         + "A cache smaller than the experts on the CPU leaves them on disk even when they would fit.");
 
+    /// <summary><c>--expert-prefill</c>.</summary>
+    public Option<string> ExpertPrefill { get; } = CreateExpertPrefill();
+
     /// <summary><c>--reduced-precision</c>.</summary>
     public Option<bool> ReducedPrecision { get; } = new("--reduced-precision")
     {
@@ -96,6 +99,7 @@ public sealed class RuntimeOptionSet
         command.Options.Add(CpuOffload);
         command.Options.Add(ExpertsOnDisk);
         command.Options.Add(ExpertCache);
+        command.Options.Add(ExpertPrefill);
         command.Options.Add(ReducedPrecision);
         command.Options.Add(ExactQ8);
         command.Options.Add(BlockScaledFp8);
@@ -116,7 +120,8 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(Provider),
             parseResult.GetValue(ExpertsOnDisk),
             parseResult.GetValue(ExpertCache),
-            parseResult.GetValue(ExactQ8));
+            parseResult.GetValue(ExactQ8),
+            parseResult.GetValue(ExpertPrefill) != "cpu");
     }
 
     private IReadOnlyList<string> DisabledFeatures(ParseResult parseResult)
@@ -125,6 +130,18 @@ public sealed class RuntimeOptionSet
         return parseResult.GetValue(BlockScaledFp8) == "off" && !features.Contains(DeviceFeatures.BlockScaledFp8, StringComparer.OrdinalIgnoreCase)
             ? [.. features, DeviceFeatures.BlockScaledFp8]
             : features;
+    }
+
+    private static Option<string> CreateExpertPrefill()
+    {
+        var option = new Option<string>("--expert-prefill")
+        {
+            Description = "With --experts-on-disk: gpu (default) runs the prompt passes of the layers whose experts are on disk on a GPU that streams "
+                + "them from the expert cache (CUDA); cpu keeps those passes on the CPU.",
+            DefaultValueFactory = _ => "gpu",
+        };
+        option.AcceptOnlyFromAmong("gpu", "cpu");
+        return option;
     }
 
     private static Option<string> CreateBlockScaledFp8()

@@ -27,6 +27,8 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
     private readonly List<(CpuOp Op, TRef[] Touches)> _steps = [];
     private readonly List<Buf> _bufs = [];
     private readonly List<TRef> _allRefs = [];
+    /// <summary>Steps that may write their output over a dying input (<see cref="OfferInPlace"/>).</summary>
+    private readonly List<(Buf X, Buf Y, int Step)> _inPlace = [];
     private readonly List<nint> _owned = [];
     /// <summary>Weight memory held through <see cref="CompileOptions.SharedWeights"/> (freed with the last holder).</summary>
     private readonly List<IDisposable> _leases = [];
