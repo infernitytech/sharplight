@@ -373,7 +373,22 @@ internal static unsafe partial class Simd
         return m;
     }
 
-    /// <summary>dst[i] = src[i] * s</summary>
+    /// <summary>Prefetches <paramref name="bytes"/> from <paramref name="p"/> into L2 (and outer caches), one request per 64-byte line.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void PrefetchL2(void* p, long bytes)
+    {
+        if (!Sse.IsSupported)
+        {
+            return;
+        }
+
+        byte* b = (byte*)p;
+        for (long o = 0; o < bytes; o += 64)
+        {
+            Sse.Prefetch1(b + o);
+        }
+    }
+
     /// <summary>Software prefetch of <paramref name="bytes"/> bytes at <paramref name="p"/> into the cache (x86 only, a no-op elsewhere).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Prefetch(void* p, long bytes)

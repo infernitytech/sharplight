@@ -21,6 +21,8 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
     private readonly TRef? _bias;
     private readonly OutputEpilogue? _epilogue;
     private readonly int _c;
+    /// <summary>Output pixel stride (<see cref="_c"/>, or the concat's channels for an output written into a concat, #291).</summary>
+    private readonly long _yps;
     private readonly int _cp;
     private readonly int _h;
     private readonly int _w;
@@ -58,6 +60,7 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
         _bias = bias;
         _epilogue = epilogue;
         _c = (int)x.Dims[1];
+        _yps = ChannelsLast.OutputPixelStride(y);
         _cp = (_c + 15) & ~15;
         _ps = ChannelsLast.PixelStride(x);
         _rs = ChannelsLast.RowStride(x);
@@ -164,9 +167,9 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
         }
 
         float* xr = (float*)_x.P + n * _is + (oh * _sh - _pt) * _rs;
-        long yOff = (n * _ho + oh) * _wo * _c;
-        float* yr = (float*)_y.P + yOff;
-        float* rr = _epilogue?.Residual is { } r ? (float*)r.P + yOff : null;
+        long pixel = (n * _ho + oh) * _wo;
+        float* yr = (float*)_y.P + pixel * _yps;
+        float* rr = _epilogue?.Residual is { } r ? (float*)r.P + pixel * _c : null;
         int c = c0;
         if (CpuIsa.Use512)
         {
@@ -200,7 +203,7 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
         {
             for (int ow = 0; ow < _wo; ow++)
             {
-                float* d = yr + (long)ow * _c + c0;
+                float* d = yr + ow * _yps + c0;
                 ScalarMath.Unary(_epilogue!.Activation!.Value, d, d, c1 - c0, _epilogue.Scale, _epilogue.Bias);
             }
         }
@@ -214,6 +217,7 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
         var lo = TL.Broadcast(_lo);
         var hi = TL.Broadcast(_hi);
         long cs = _c;
+        long ys = _yps;
         float* w = _wpack + c;
         int ow = 0;
         for (; ow < _owLo; ow++)
@@ -243,11 +247,11 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
                 }
             }
 
-            float* d = yr + (long)ow * cs + c;
+            float* d = yr + ow * ys + c;
             Store(a0, d, rr == null ? null : rr + (long)ow * cs + c, lo, hi);
-            Store(a1, d + cs, rr == null ? null : rr + (long)(ow + 1) * cs + c, lo, hi);
-            Store(a2, d + 2 * cs, rr == null ? null : rr + (long)(ow + 2) * cs + c, lo, hi);
-            Store(a3, d + 3 * cs, rr == null ? null : rr + (long)(ow + 3) * cs + c, lo, hi);
+            Store(a1, d + ys, rr == null ? null : rr + (long)(ow + 1) * cs + c, lo, hi);
+            Store(a2, d + 2 * ys, rr == null ? null : rr + (long)(ow + 2) * cs + c, lo, hi);
+            Store(a3, d + 3 * ys, rr == null ? null : rr + (long)(ow + 3) * cs + c, lo, hi);
         }
 
         for (; ow < _wo; ow++)
@@ -276,7 +280,7 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
             }
         }
 
-        Store(a, yr + ow * cs + c, rr == null ? null : rr + ow * cs + c, lo, hi);
+        Store(a, yr + ow * _yps + c, rr == null ? null : rr + ow * cs + c, lo, hi);
     }
 
     private static void Store<TL>(TL v, float* d, float* residual, TL lo, TL hi) where TL : struct, IFloatLanes<TL>
@@ -318,7 +322,7 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
                     a += rr[ow * cs + c];
                 }
 
-                yr[ow * cs + c] = Math.Min(Math.Max(a, _lo), _hi);
+                yr[ow * _yps + c] = Math.Min(Math.Max(a, _lo), _hi);
             }
         }
     }

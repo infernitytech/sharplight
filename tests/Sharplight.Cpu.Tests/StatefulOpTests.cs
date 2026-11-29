@@ -687,4 +687,39 @@ public class StatefulOpTests
         var exp = Ref.Attention(q, T, Hq, D, k, v, S, Hkv, Dv, scale, 0, causal, useMask ? mask : null);
         Kit.AssertClose(exp, Kit.Out(m, "o", p), 2e-5, 2e-4);
     }
+
+    /// <summary>
+    /// The tiled kernel on key counts that end in a partial 32-key block (run only up to the next multiple of 8 keys, #289) and
+    /// value widths that take the 16-column and 8-column passes (ViT: 197 rows, head size 64).
+    /// </summary>
+    [Theory]
+    [InlineData(5, 64, false, false), InlineData(37, 24, false, true), InlineData(197, 64, false, false), InlineData(197, 64, true, false), InlineData(50, 40, true, true)]
+    public void TiledAttentionOnPartialKeyBlocks(int t, int dv, bool causal, bool useMask)
+    {
+        int hq = 4;
+        int hkv = 2;
+        int d = 64;
+        float scale = 0.125f;
+        var q = Kit.Rand(t * hq * d, 11);
+        var k = Kit.Rand(t * hkv * d, 12);
+        var v = Kit.Rand(t * hkv * dv, 13);
+        var mask = Kit.Rand(t * t, 14);
+        var tg = new TestGraph();
+        var tm = TestGraph.T;
+        var qi = tg.InF("q", tm, hq, d);
+        var ki = tg.InF("k", tm, hkv, d);
+        var vi = tg.InF("v", tm, hkv, dv);
+        var mi = tg.InF("mask", tm, t);
+        var ins = useMask ? new[] { qi, ki, vi, mi } : [qi, ki, vi];
+        tg.B.Output("o", tg.B.Emit1("Attention", ins, Attributes.From(("scale", scale), ("causal", causal))));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: t);
+        Kit.Set(m, qi, q);
+        Kit.Set(m, ki, k);
+        Kit.Set(m, vi, v);
+        Kit.Set(m, mi, mask);
+        var p = Kit.P(t);
+        m.Run(p);
+        var exp = Ref.Attention(q, t, hq, d, k, v, t, hkv, dv, scale, 0, causal, useMask ? mask : null);
+        Kit.AssertClose(exp, Kit.Out(m, "o", p), 2e-5, 2e-4);
+    }
 }
