@@ -27,6 +27,8 @@
 // MQN_Y8 (dual form, N % 32 == 0): also stores the products as q8_1 rows into y8 ([T][N + N / 4], the next matmul's x), exactly as
 // quantize_q8_1 would quantize y (same amax, d = amax / 127, round half away from zero, d * sum q), so that matmul reads them instead
 // of a quantization launch over y. MQN_Y8 2: only the q8_1 rows (every reader of y takes them).
+// MQN_Y8_ARG 1 with MQN_Y8 0: the parameters keep y8 but nothing is stored there (the launch's row counts below the readers' first
+// int8 GEMM rows, sharing the argument list of its MQN_Y8 variants).
 //
 // MQN_MULTI (2 or 3): the q / k / v form over two or three matrices of one format and K sharing x, each with its own output (dense
 // rows of its width): rows [0, MULTI_O1) are w's into y, [MULTI_O1, MULTI_O2) w_1's into y_1, the rest w_2's into y_2 (MULTI_O1,
@@ -54,6 +56,9 @@
 #endif
 #ifndef MQN_Y8
 #define MQN_Y8 0
+#endif
+#ifndef MQN_Y8_ARG
+#define MQN_Y8_ARG 0
 #endif
 #ifndef MQN_MULTI
 #define MQN_MULTI 0
@@ -187,7 +192,7 @@ struct MqnParams
     float* y_2;
 #endif
 #endif
-#if MQN_Y8
+#if MQN_Y8 || MQN_Y8_ARG
     unsigned char* y8;  // the q8_1 rows of y
 #endif
     float* part;        // MQN_SPLIT > 1: the partial slices

@@ -416,7 +416,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
   int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198), Q8_0
-  (matmuls of at least 4096 x 4096) from 128, Q6_K stays on the f16 GEMMs (`NativeMmqServes` / `NativeMmqMinRowsFor`). So CUDA prompt
+  (matmuls of at least 4096 x 4096) from 128, Q6_K from 1024 (#391 §199; `NativeMmqServes` / `NativeMmqMinRowsFor`). Below a format's
+  int8 threshold (`MmqMinRowsFor`) its matmuls must lower exactly as with the format off: the dual gate / up writes the down
+  projection's q8_1 rows only from that reader's threshold (`Int8GemmMinRows`, `MQN_Y8_ARG` variant below), and the dual gemm_cm2
+  serves pairs below their own threshold. So CUDA prompt
   logits on Ada and Blackwell carry 8-bit activation noise (Qwen3-8B Q4_K_M: 0.05-0.09 RMS from the CPU's f32 GEMM, f16 path 0.01-0.02); tests that pin prompt logits tightly on CUDA must
   disable `native_gemm_int8`. A/B: `SHARPLIGHT_NATIVE_MMQ=0` off; `=1` the Ada rules on any GPU from 8.0; `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,...`
   / `_MIN_ROWS=n` override formats / rows; `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_DEBUG_NOEPI=1,...` strips kernel parts for timing.

@@ -117,16 +117,20 @@ public sealed class DualGemmTests
     /// The int8 MMA GEMM's dual form stores the q8_1 rows of its product for the down projection (and no f32 rows when that is the
     /// only reader, CUDA on Ada): steps of several sizes on one compiled model, some on the dual form and some below its range (where
     /// the down projection quantizes the f32 rows into the same buffer), must each equal the separate launches. With
-    /// <paramref name="exposeProduct"/> an Add also reads the product (its f32 rows are stored as well).
+    /// <paramref name="exposeProduct"/> an Add also reads the product (its f32 rows are stored as well). A <paramref name="downFmt"/> of
+    /// its own may take the int8 GEMM from more rows than gate / up (Q6_K from 1024 on Blackwell, #391): the dual form then writes the
+    /// q8_1 rows only from there, so the steps also cross 1024 rows.
     /// </summary>
     [Theory]
     [InlineData("q4_k", 2048, 1024)]
     [InlineData("q6_k", 1024, 2048)]
     [InlineData("q4_k", 2048, 1024, true)]
-    public void DownProjectionOfDualAcrossStepSizes(string fmt, int n, int k, bool exposeProduct = false)
+    [InlineData("q4_k", 1024, 1024, false, "q6_k")]
+    [InlineData("q4_k", 1024, 1024, true, "q6_k")]
+    public void DownProjectionOfDualAcrossStepSizes(string fmt, int n, int k, bool exposeProduct = false, string? downFmt = null)
     {
         Gpu.Require();
-        int[] steps = [300, 40, 129, 70, 300];
+        int[] steps = downFmt is null ? [300, 40, 129, 70, 300] : [1100, 300, 1030, 70, 1024, 1023];
         List<float[]> Run(bool exposeGate)
         {
             var tg = new TG();
@@ -134,7 +138,7 @@ public sealed class DualGemmTests
             var g = tg.B.MatMul(x, tg.RandW("wg", DataType.Get(fmt), 0.05f, n, k));
             var u = tg.B.MatMul(x, tg.RandW("wu", DataType.Get(fmt), 0.05f, n, k));
             var h = tg.B.Mul(tg.B.Silu(g), u);
-            tg.B.Output("z", tg.B.MatMul(h, tg.RandW("wd", DataType.Get(fmt), 0.05f, k, n)));
+            tg.B.Output("z", tg.B.MatMul(h, tg.RandW("wd", DataType.Get(downFmt ?? fmt), 0.05f, k, n)));
             if (exposeProduct)
             {
                 // A second reader of the product: the dual store keeps its f32 rows next to the q8_1 rows.
