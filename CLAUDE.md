@@ -293,7 +293,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   mixes with imatrix, type plans of all mixes, the 70B rule on an 80-layer Llama-3-70B-shaped checkpoint; #320: per-architecture rules and
   `tensor_allows_quantization` exclusions (`QuantizationExclusions`) keyed on `general.source_architecture`, plans of all mixes on the tiny
   GLM-5-Next models and Raon-1-mini-preview Q4_K_M; #339: NextN blocks `mtp.layers.N` are llama.cpp's `blk.<trunk + N>` (`LlamaLayer`,
-  `Layers` = trunk + MTP = `n_layer_all`), checked on tiny glm4moe GGUFs from `tools/parity/make_glm4moe_nextn_gguf.py`; compare with `tools/parity/quantize_plan_compare.py <llama-quantize --dry-run log> <--dry-run --list log>`; #340: f32 rows that fit no block nor fallback become f16 as in llama.cpp, bf16 stays bf16). The grid formats (iq1_s .. iq3_s) are
+  `Layers` = trunk + MTP = `n_layer_all`), checked on tiny glm4moe GGUFs from `tools/parity/make_glm4moe_nextn_gguf.py`; compare with `tools/parity/quantize_plan_compare.py <llama-quantize --dry-run log> <--dry-run --list log>`; #340: f32 rows that fit no block nor fallback become f16 as in llama.cpp, bf16 stays bf16; #346: the sparse indexer's key projection (GGUF `indexer.attn_k`) is attention k as in llama.cpp's substring match;
+  compare the mixes whose names are also types with `-t q2_k --mix` — plain `-t q2_k` is `--pure`). The grid formats (iq1_s .. iq3_s) are
   encoded by `Quant.QuantizeRow` only (`IsGridFormat`; iq2_xxs / iq2_xs / iq1_s need importance, `RequiresImportance`), tested by `GgmlQuantizeIqTests`
   (`make_quantize_reference.c --iq`); iq1's tie order follows glibc ≥ 2.39's stable qsort. `Quant.Quantize`
   holds the ggml encoders (reference + `_impl` with importance; `Quant.QuantizeRow` is llama-quantize's call: iq4_nl without weights
@@ -395,7 +396,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   only be exercised there; locally, `SHARPLIGHT_CPU_ISA=v128` runs the same `Vector128` code where a kernel gates it on `Use128`.
   CPU against llama.cpp CPU on both runners (#242, docs/macos.md "CPU against llama.cpp"): `bench/arm64/cpu_vs_llama.py`; the local `gh`
   token is expired, so read results with `bench/arm64/read_ci_results.py` (anonymous check-run annotations of the public mirror);
-  `--tests` prints the suites' counts and failed tests, which `tools/xunit-annotations.py` annotates in the "Failed tests" steps (#261); test steps run through `tools/xunit-run.py <name> <command>`, which annotates a non-zero exit with its code and console tail ("xunit-exit <name>", #392: xunit v3 exits 1 with 0 failed tests when its runner throws, and that is printed only to the log).
+  `--tests` prints the suites' counts and failed tests, which `tools/xunit-annotations.py` annotates in the "Failed tests" steps (#261); test steps run through `tools/xunit-run.py <name> <command>`, which annotates a non-zero exit with its code and console tail ("xunit-exit <name>", #392: xunit v3 exits 1 with 0 failed tests when its runner throws, and that is printed only to the log), also when the step timeout cancels it, and a green suite's `[Long Running Test]` lines as "xunit-slow <name>" notices (#393).
   The M1 VM's decode moves 20-40 % between runs of the same build (sd 8-9 % within a run): compare decode on the N2 (`linux-arm64`)
   or within one run (`cpu_vs_llama.py --ab-env` interleaves the variants' decode runs, #385); the anonymous API limit is per IP and shared by the swarm's machines (#329, benchmarks §170.2).
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
