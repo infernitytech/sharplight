@@ -58,9 +58,11 @@ public sealed partial class GraphLowerer
     /// The activation form the GEMMs reading <paramref name="value"/> as x take at prefill sizes when they all agree on one
     /// that a row norm can write: <see cref="ActivationCode.F16"/> (tensor-core GEMMs over 16-bit or decoded quantized weights),
     /// <see cref="ActivationCode.Fp8"/> (the fp8 GEMM); else null. A prediction: whether a reader actually takes the copy is
-    /// checked after lowering (<see cref="ReadersUseCopy"/>) before the norm skips its f32 rows.
+    /// checked after lowering (<see cref="ReadersUseCopy"/>) before the norm skips its f32 rows. MaxRows bounds the steps the form
+    /// serves: a reader that takes the int8 GEMMs only from a row count above <see cref="NormCopyPrefillMinRows"/> (the hand-written
+    /// int8 MMA GEMM's <see cref="MmqMinRowsFor"/>, e.g. 256 rows for Q4_K on Blackwell) reads the f16 copy below it.
     /// </summary>
-    private ActivationCode? PrefillCopyCode(Value value, long k)
+    private (ActivationCode Code, long MaxRows)? PrefillCopyCode(Value value, long k)
     {
         if (!DiagnosticSwitches.NormPrefillCopy || !_opt.Has(DeviceFeatures.MatrixF16) || !_opt.Has(DeviceFeatures.Float16))
         {
@@ -68,6 +70,7 @@ public sealed partial class GraphLowerer
         }
 
         ActivationCode? code = null;
+        long maxRows = long.MaxValue;
         bool any = false;
         foreach (var node in _seg.Nodes)
         {
@@ -89,6 +92,12 @@ public sealed partial class GraphLowerer
                 long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
                 ActivationCode reader = UseFp8Gemm(w.Weight, type, k) && !UseMmq(type, n, k) ? ActivationCode.Fp8
                     : UseMmq(type, n, k) ? ActivationCode.Q8_1 : ActivationCode.F16;
+                if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, k) - 1 >= NormCopyPrefillMinRows)
+                {
+                    reader = ActivationCode.F16;
+                    maxRows = Math.Min(maxRows, MmqMinRowsFor(type, k) - 1);
+                }
+
                 if (reader == ActivationCode.Q8_1 || (code is { } c && c != reader))
                 {
                     return null;
@@ -99,8 +108,14 @@ public sealed partial class GraphLowerer
             }
         }
 
-        return any ? code : null;
+        return any && code is { } found ? (found, maxRows) : null;
     }
+
+    /// <summary>
+    /// Largest step for which a row norm writes the f16 copy of a value whose readers take the int8 GEMMs above it (see
+    /// <see cref="PrefillCopyCode"/>), by value; values not listed get the copy for every step from <see cref="NormCopyPrefillMinRows"/>.
+    /// </summary>
+    private readonly Dictionary<Value, long> _prefillCopyMaxRows = [];
 
     /// <summary>
     /// Adds an f16 copy output to a row norm for each pass-2 output that a tensor-core matmul reads as x: the norm stores the
@@ -133,7 +148,9 @@ public sealed partial class GraphLowerer
             }
 
             bool small = minRows <= maxRows;
-            bool large = PrefillCopyCode(value, k) == ActivationCode.F16;
+            var prefillCode = PrefillCopyCode(value, k);
+            bool large = prefillCode?.Code == ActivationCode.F16;
+            long prefillMax = large ? prefillCode!.Value.MaxRows : long.MaxValue;
             if (!small && !large)
             {
                 continue;
@@ -149,10 +166,16 @@ public sealed partial class GraphLowerer
             }
 
             list.Add(allocation);
-            bool Written(long rows) => (small && rows >= minRows && rows <= maxRows) || (large && rows >= prefillRows);
+            bool Written(long rows) => (small && rows >= minRows && rows <= maxRows) || (large && rows >= prefillRows && rows <= prefillMax);
             _halfCopies[value] = (half, minRows, maxRows, large ? Written : null, null);
             string smallGuard = $"(p.rows >= {minRows}u && p.rows <= {maxRows}u)";
-            guards[pass2Outputs.Count] = !large ? smallGuard : small ? $"{smallGuard} || p.rows >= {prefillRows}u" : $"p.rows >= {prefillRows}u";
+            string largeGuard = prefillMax == long.MaxValue ? $"p.rows >= {prefillRows}u" : $"(p.rows >= {prefillRows}u && p.rows <= {prefillMax}u)";
+            guards[pass2Outputs.Count] = !large ? smallGuard : small ? $"{smallGuard} || {largeGuard}" : largeGuard;
+            if (large && prefillMax != long.MaxValue)
+            {
+                _prefillCopyMaxRows[value] = prefillMax;
+            }
+
             pass2Outputs.Add((half, pass2Outputs[i].Expr));
             if (large)
             {
@@ -181,7 +204,7 @@ public sealed partial class GraphLowerer
             // The row passes through shared memory (4 bytes per value, next to the norm's own 1 KB).
             if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || k % 128 != 0
                 || k * 4 + 1024 > _opt.MaxSharedMemory || RootOf(value) != value || _fp8Copies.ContainsKey(value)
-                || PrefillCopyCode(value, k) != ActivationCode.Fp8)
+                || PrefillCopyCode(value, k)?.Code != ActivationCode.Fp8)
             {
                 continue;
             }
@@ -349,10 +372,10 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// True when every node of the segment reading <paramref name="value"/> (or a view of it) is a GEMM that takes its
-    /// norm-written copy for all steps of <paramref name="fromRows"/> rows or more, and the value is not a segment output: the
-    /// norm then need not write the f32 rows for those steps.
+    /// norm-written copy for all steps of <paramref name="fromRows"/> to <paramref name="toRows"/> rows, and the value is not a
+    /// segment output: the norm then need not write the f32 rows for those steps.
     /// </summary>
-    private bool ReadersUseCopy(Value value, long fromRows)
+    private bool ReadersUseCopy(Value value, long fromRows, long toRows = long.MaxValue)
     {
         if (_seg.Outputs.Any(o => RootOf(o) == value) || !_copyReaders.TryGetValue(value, out var readers))
         {
@@ -362,7 +385,7 @@ public sealed partial class GraphLowerer
         foreach (var node in _seg.Nodes)
         {
             if (node.Inputs.Any(v => RootOf(v) == value)
-                && !readers.Any(r => r.Nodes.Contains(node) && r.MinRows <= fromRows && r.MaxRows >= r.RowsMax))
+                && !readers.Any(r => r.Nodes.Contains(node) && r.MinRows <= fromRows && r.MaxRows >= Math.Min(r.RowsMax, toRows)))
             {
                 return false;
             }
