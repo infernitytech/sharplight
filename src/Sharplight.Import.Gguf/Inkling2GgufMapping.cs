@@ -31,6 +31,9 @@ internal sealed class Inkling2GgufMapping : IGgufArchitectureMapping
     public string Architecture => "block_residual_decoder";
 
     /// <summary>Per-layer tensors, GGUF suffix to canonical suffix.</summary>
+    /// <summary>The per-layer tensors, GGUF suffix to canonical suffix (the importance matrix's llama.cpp names, <see cref="GgufLayerNames"/>).</summary>
+    internal static IReadOnlyDictionary<string, string> LayerTensors => s_layer;
+
     private static readonly Dictionary<string, string> s_layer = new(StringComparer.Ordinal)
     {
         ["attn_norm.weight"] = "input_norm.weight",

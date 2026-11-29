@@ -320,6 +320,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `general.source_architecture` (`ssm_in` / `ssm_out`, LFM2 `shortconv.*`, RWKV `time_mix_*`, delta-net `ssm_*` / `attn_qkv`; `linear_attention.out`
   is `ssm_out` in Qwen3.5 / GigaChat4, `attn_output` in Kimi-Linear-style hybrids); `quantize --imatrix` maps entries through the package's own weight
   names (`ToCanonical(values, weightNames, arch, …)`). On granite-4.0-h-tiny Q8_0 the 368 entry names equal llama-imatrix b11177's.
+  Non-recurrent mappings with tables of their own (#409) are in `GgufLayerNames.SpecificTables` too: decoder families' `LayerOverrides` (Grok's dense
+  `ffn_*` = `mlp.shared.*`), Gemma 3n / 4 extras, the latent decoder's per-arch tables (`ArchitectureLayerTensors`), Zaya1, Inkling / Inkling 2, DeepSeek4;
+  a new mapping with its own per-layer table belongs there and in `GgufLayerNamesTests.Architectures`.
 - Sharplight.Video.Tests (BundledFfmpegTests) needs the bundled FFmpeg libraries in `native/ffmpeg/out/<rid>/` (gitignored, so needed
   once per checkout): without any of them it skips, but fails in CI (`CI` set) or with `SHARPLIGHT_REQUIRE_BUNDLED_FFMPEG=1` (#377). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`
