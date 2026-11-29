@@ -1,0 +1,7 @@
+EstimateFootprint(slots 8, ctx 8192, kv 32768, window slots 1): weights 17459 MiB, state 4997 MiB, activations 1626 MiB
+The 8-sequence decoder needs 23125 MiB of 22646 MiB available: rows per step 1024 instead of 2048.
+Compiled 'decode' for 8 sequences x 8192 tokens, paged KV cache of 32768 tokens, window-sized caches for the 1024-key window layers (131 blocks, 1 full windows) in 13337 ms
+slot 0 NVIDIA GeForce RTX 4090: 62 groups, 21.15 GiB weights+state
+decoder: MultiSequenceDecoder, slots 8, vocab 262144, device sampling: True, KV paged 2048 x 16, window pool 131 blocks (67 per slot)
+| 1 | 35.4 | 836 / 0 | 23.55 / 23.60, 23.48; mean 23.60 ± 0.04 |
+process peak MiB: 23258
