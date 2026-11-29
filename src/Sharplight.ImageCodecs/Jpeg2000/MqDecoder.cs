@@ -1,10 +1,14 @@
+using System.Runtime.CompilerServices;
+
 namespace Sharplight.ImageCodecs.Jpeg2000;
 
 /// <summary>
-/// The MQ arithmetic decoder (T.800 Annex C) with the 19 EBCOT contexts. Bytes past the end of a segment read as 0xFF,
-/// which is what a terminating marker would supply.
+/// The MQ arithmetic decoder (T.800 Annex C) with the 19 EBCOT contexts. Bytes past the end of a segment read as 0xFF, which is what a
+/// terminating marker would supply. The hot coding passes copy the registers (<see cref="A"/>, <see cref="C"/>, <see cref="Counter"/>,
+/// <see cref="Position"/>) into locals and decode with the inlined <see cref="Decode(byte*, uint*, byte*, ref uint, ref uint, ref int, ref int)"/>,
+/// as OpenJPEG's macros do, so the registers stay in CPU registers for a whole pass.
 /// </summary>
-internal sealed class MqDecoder
+internal sealed unsafe class MqDecoder
 {
     /// <summary>Number of contexts used by tier-1 decoding.</summary>
     public const int ContextCount = 19;
@@ -14,6 +18,9 @@ internal sealed class MqDecoder
 
     /// <summary>The uniform context.</summary>
     public const int UniformContext = 18;
+
+    /// <summary>Bytes of 0xFF after the copied segment: BYTEIN reads at most one byte past the end.</summary>
+    private const int Padding = 2;
 
     private static readonly ushort[] Probabilities =
     [
@@ -42,125 +49,152 @@ internal sealed class MqDecoder
         false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
     ];
 
-    private readonly byte[] states = new byte[ContextCount];
-    private readonly byte[] mostProbableSymbols = new byte[ContextCount];
-    private byte[] data = [];
-    private int position;
-    private int end;
-    private uint c;
-    private uint a;
-    private int counter;
+    /// <summary>
+    /// Per combined context value <c>state &lt;&lt; 1 | mps</c>: Qe in bits 0-15, the combined value after an MPS in bits 16-23 and after
+    /// an LPS (MPS already switched where Table C.2 says so) in bits 24-31.
+    /// </summary>
+    private static readonly uint[] Transitions = BuildTransitions();
+
+    private byte[] buffer = new byte[256];
+
+    /// <summary>The contexts as <c>state &lt;&lt; 1 | mps</c>, indexed by context number.</summary>
+    public byte[] Contexts { get; } = new byte[ContextCount];
+
+    /// <summary>The transition table (see <see cref="Transitions"/>); pinned by the passes.</summary>
+    public static uint[] Table => Transitions;
+
+    /// <summary>The current segment followed by <see cref="Padding"/> bytes of 0xFF.</summary>
+    public byte[] Data => buffer;
+
+    /// <summary>The A register.</summary>
+    public uint A { get; set; }
+
+    /// <summary>The C register.</summary>
+    public uint C { get; set; }
+
+    /// <summary>The bit counter CT.</summary>
+    public int Counter { get; set; }
+
+    /// <summary>The position of the current byte in <see cref="Data"/>.</summary>
+    public int Position { get; set; }
 
     /// <summary>Sets all contexts to their initial states (T.800 Table D.7).</summary>
     public void ResetContexts()
     {
-        Array.Clear(states);
-        Array.Clear(mostProbableSymbols);
-        states[0] = 4;
-        states[RunLengthContext] = 3;
-        states[UniformContext] = 46;
+        Array.Clear(Contexts);
+        Contexts[0] = 4 << 1;
+        Contexts[RunLengthContext] = 3 << 1;
+        Contexts[UniformContext] = 46 << 1;
     }
 
-    /// <summary>Starts decoding the segment <paramref name="start"/>..<paramref name="start"/>+<paramref name="length"/> (INITDEC); contexts are kept.</summary>
-    public void Start(byte[] segmentData, int start, int length)
+    /// <summary>Starts decoding <paramref name="segment"/> (INITDEC); contexts are kept.</summary>
+    public void Start(ReadOnlySpan<byte> segment)
     {
-        data = segmentData;
-        position = start;
-        end = start + length;
-        c = (uint)ByteAt(position) << 16;
-        ByteIn();
-        c <<= 7;
-        counter -= 7;
-        a = 0x8000;
+        if (buffer.Length < segment.Length + Padding)
+        {
+            buffer = new byte[Math.Max(segment.Length + Padding, buffer.Length * 2)];
+        }
+
+        segment.CopyTo(buffer);
+        buffer[segment.Length] = 0xFF;
+        buffer[segment.Length + 1] = 0xFF;
+        fixed (byte* data = buffer)
+        {
+            uint c = (uint)data[0] << 16;
+            uint a = 0;
+            int counter = 0;
+            int position = 0;
+            ByteIn(data, ref c, ref counter, ref position);
+            c <<= 7;
+            counter -= 7;
+            a = 0x8000;
+            A = a;
+            C = c;
+            Counter = counter;
+            Position = position;
+        }
     }
 
-    /// <summary>Decodes one binary decision in context <paramref name="context"/>.</summary>
+    /// <summary>Decodes one decision in context <paramref name="context"/> with the registers held in this object (for rare decisions).</summary>
     public int Decode(int context)
     {
-        int state = states[context];
-        uint probability = Probabilities[state];
-        int symbol = mostProbableSymbols[context];
-        a -= probability;
-        if ((c >> 16) < probability)
+        uint a = A;
+        uint c = C;
+        int counter = Counter;
+        int position = Position;
+        int bit;
+        fixed (byte* contexts = Contexts)
+        fixed (uint* transitions = Transitions)
+        fixed (byte* data = buffer)
         {
-            symbol = ExchangeAfterLps(context, state, probability, symbol);
-            Renormalize();
+            bit = Decode(contexts + context, transitions, data, ref a, ref c, ref counter, ref position);
+        }
+
+        A = a;
+        C = c;
+        Counter = counter;
+        Position = position;
+        return bit;
+    }
+
+    /// <summary>
+    /// Decodes one binary decision (DECODE of T.800 C.3.2 with MPS / LPS exchange and RENORMD) in the context at <paramref name="context"/>,
+    /// with the registers in the caller's locals.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Decode(byte* context, uint* transitions, byte* data, ref uint a, ref uint c, ref int counter, ref int position)
+    {
+        // Branch-free form of the MPS / LPS paths with their conditional exchanges: low bit-plane decisions are close to 50 / 50, so
+        // branches on them mispredict about every other time.
+        uint value = *context;
+        uint entry = transitions[value];
+        uint probability = entry & 0xFFFF;
+        uint lps = ((c >> 16) - probability) >> 31;
+        uint lpsMask = 0 - lps;
+        uint reduced = a - probability;
+        uint exchange = (reduced - probability) >> 31;
+        uint flip = lps ^ exchange;
+        a = (reduced & ~lpsMask) | (probability & lpsMask);
+        c -= (probability << 16) & ~lpsMask;
+
+        // RENORMD. A renormalization (A below 0x8000, always after an LPS) moves the context to its MPS or LPS successor (MPS switched
+        // there). Without a byte boundary inside the shift, the bit-by-bit loop reduces to one shift.
+        int shift = System.Numerics.BitOperations.LeadingZeroCount(a) - 16;
+        uint next = (entry >> (int)(16 + (flip << 3))) & 0xFF;
+        uint keep = (uint)((shift - 1) >> 31);
+        *context = (byte)((value & keep) | (next & ~keep));
+        if (shift <= counter)
+        {
+            a <<= shift;
+            c <<= shift;
+            counter -= shift;
         }
         else
         {
-            c -= probability << 16;
-            if ((a & 0x8000) == 0)
+            do
             {
-                symbol = ExchangeAfterMps(context, state, probability, symbol);
-                Renormalize();
+                if (counter == 0)
+                {
+                    ByteIn(data, ref c, ref counter, ref position);
+                }
+
+                a <<= 1;
+                c <<= 1;
+                counter--;
             }
+            while (a < 0x8000);
         }
 
-        return symbol;
+        return (int)((value & 1) ^ flip);
     }
 
-    /// <summary>LPS_EXCHANGE of T.800 C.3.2.</summary>
-    private int ExchangeAfterLps(int context, int state, uint probability, int symbol)
+    /// <summary>BYTEIN (T.800 C.3.4); the 0xFF padding makes the end of the segment look like a marker.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ByteIn(byte* data, ref uint c, ref int counter, ref int position)
     {
-        bool conditionalExchange = a < probability;
-        a = probability;
-        if (conditionalExchange)
+        if (data[position] == 0xFF)
         {
-            states[context] = NextIfMps[state];
-            return symbol;
-        }
-
-        SwitchState(context, state);
-        return 1 - symbol;
-    }
-
-    /// <summary>MPS_EXCHANGE of T.800 C.3.2.</summary>
-    private int ExchangeAfterMps(int context, int state, uint probability, int symbol)
-    {
-        if (a < probability)
-        {
-            SwitchState(context, state);
-            return 1 - symbol;
-        }
-
-        states[context] = NextIfMps[state];
-        return symbol;
-    }
-
-    /// <summary>Moves a context to its LPS successor, flipping the MPS where the table says so.</summary>
-    private void SwitchState(int context, int state)
-    {
-        if (SwitchesMps[state])
-        {
-            mostProbableSymbols[context] ^= 1;
-        }
-
-        states[context] = NextIfLps[state];
-    }
-
-    /// <summary>RENORMD.</summary>
-    private void Renormalize()
-    {
-        do
-        {
-            if (counter == 0)
-            {
-                ByteIn();
-            }
-
-            a <<= 1;
-            c <<= 1;
-            counter--;
-        }
-        while (a < 0x8000);
-    }
-
-    /// <summary>BYTEIN (T.800 C.3.4).</summary>
-    private void ByteIn()
-    {
-        if (ByteAt(position) == 0xFF)
-        {
-            if (ByteAt(position + 1) > 0x8F)
+            if (data[position + 1] > 0x8F)
             {
                 c += 0xFF00;
                 counter = 8;
@@ -168,21 +202,32 @@ internal sealed class MqDecoder
             else
             {
                 position++;
-                c += (uint)ByteAt(position) << 9;
+                c += (uint)data[position] << 9;
                 counter = 7;
             }
         }
         else
         {
             position++;
-            c += (uint)ByteAt(position) << 8;
+            c += (uint)data[position] << 8;
             counter = 8;
         }
     }
 
-    /// <summary>The segment byte at <paramref name="index"/>, or 0xFF past its end.</summary>
-    private int ByteAt(int index)
+    /// <summary>Builds <see cref="Transitions"/> from Table C.2.</summary>
+    private static uint[] BuildTransitions()
     {
-        return index < end ? data[index] : 0xFF;
+        var table = new uint[Probabilities.Length * 2];
+        for (int state = 0; state < Probabilities.Length; state++)
+        {
+            for (int mps = 0; mps < 2; mps++)
+            {
+                int afterMps = (NextIfMps[state] << 1) | mps;
+                int afterLps = (NextIfLps[state] << 1) | (SwitchesMps[state] ? 1 - mps : mps);
+                table[(state << 1) | mps] = Probabilities[state] | ((uint)afterMps << 16) | ((uint)afterLps << 24);
+            }
+        }
+
+        return table;
     }
 }

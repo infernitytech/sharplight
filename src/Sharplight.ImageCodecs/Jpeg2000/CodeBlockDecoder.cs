@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Sharplight.ImageCodecs.Jpeg2000;
 
 /// <summary>
@@ -6,7 +8,13 @@ namespace Sharplight.ImageCodecs.Jpeg2000;
 /// scaled by two with OpenJPEG's half-step reconstruction bit, i.e. value = 2 * magnitude + 1 below the last decoded
 /// bit-plane. Not thread-safe; reuse one instance per thread.
 /// </summary>
-internal sealed class CodeBlockDecoder
+/// <remarks>
+/// The state is OpenJPEG's: one 32-bit word per column of a 4-row stripe (bordered raster of stripes, see <see cref="Prepare"/>) holding
+/// the significance of the 3 x 6 samples around the column (rows -1..4, columns x-1..x+1), the signs of rows -1..4 and the refined /
+/// visited bits of rows 0..3. Row <c>r</c>'s 3 x 3 neighbourhood is then <c>word &gt;&gt; 3r</c> (bit 4 = the sample itself), a column
+/// with nothing to do is one test, and the MQ registers live in locals for a whole pass.
+/// </remarks>
+internal sealed unsafe class CodeBlockDecoder
 {
     private const int SignContextBase = 9;
     private const int FirstRefinementContext = 14;
@@ -16,8 +24,28 @@ internal sealed class CodeBlockDecoder
     private const int RawStartPlaneDistance = 4;
     private const int MaxBitPlanes = 31;
 
-    // Per-sample state word (bordered raster, see FlagIndex): significance of the 8 neighbours and sign of the 4 cardinal ones, kept
-    // up to date as samples become significant, so a context is one load and a table lookup.
+    // Bits of a column word shifted right by 3 * row: the 3 x 3 neighbourhood (NW N NE / W self E / SW S SE in bits 0-8), the sample's sign,
+    // refined and visited bits. The north neighbour's sign is bit 16 (bit 18 of the unshifted word for row 0), the south one's bit 22.
+    private const uint Self = 1u << 4;
+    private const uint Neighbours = 0x1EF;
+    private const uint CausalNeighbours = 0x02F;
+    private const int SignBit = 19;
+    private const uint Refined = 1u << 20;
+    private const uint Visited = 1u << 21;
+    private const int SouthSignBit = 22;
+    private const int RowZeroNorthSignBit = 18;
+
+    // Unshifted column word masks.
+    private const uint SelfRows = (Self << 0) | (Self << 3) | (Self << 6) | (Self << 9);
+    private const uint VisitedRows = (Visited << 0) | (Visited << 3) | (Visited << 6) | (Visited << 9);
+    private const uint NextStripeBits = (0x1C0u << 9) | (1u << 31);
+
+    // Sign context lookup index (see BuildSignContexts): significance of N W E S in bits 1, 3, 5, 7 (as in the neighbourhood), their
+    // signs in bits 0, 2, 4, 6.
+    private const uint CardinalSignificance = 0xAA;
+    private const uint CausalCardinalSignificance = 0x2A;
+
+    // The 8-bit neighbour masks the context rules are written in.
     private const int West = 1;
     private const int East = 2;
     private const int North = 4;
@@ -26,30 +54,20 @@ internal sealed class CodeBlockDecoder
     private const int NorthEast = 32;
     private const int SouthWest = 64;
     private const int SouthEast = 128;
-    private const int WestNegative = 256;
-    private const int EastNegative = 512;
-    private const int NorthNegative = 1024;
-    private const int SouthNegative = 2048;
-    private const int SignificanceBits = 0xFF;
-    private const int BelowBits = South | SouthWest | SouthEast | SouthNegative;
+    private const int ContextTableSize = 512;
 
-    // The sample's own state, in the same word as its neighbour bits.
-    private const int Significant = 1 << 12;
-    private const int Visited = 1 << 13;
-    private const int Refined = 1 << 14;
-
-    private static readonly byte[][] ZeroCodingContexts = BuildZeroCodingContexts();
+    private static readonly byte[] ZeroCodingContexts = BuildZeroCodingContexts();
     private static readonly byte[] SignContexts = BuildSignContexts();
 
     private readonly MqDecoder mq = new();
     private readonly RawBitDecoder raw = new();
     private int[] coefficients = [];
-    private int[] flags = [];
+    private uint[] flags = [];
     private int width;
     private int height;
-    private int stride;
-    private byte[] zeroContexts = [];
-    private bool verticallyCausal;
+    private int flagStride;
+    private int orientationOffset;
+    private int causalRow;
 
     /// <summary>Decodes <paramref name="block"/> of a sub-band with orientation <paramref name="orientation"/>.</summary>
     /// <param name="block">The code-block with its received segments.</param>
@@ -68,7 +86,7 @@ internal sealed class CodeBlockDecoder
             throw new NotSupportedException($"JPEG 2000 code-blocks with {planePlusOne} bit-planes are not supported");
         }
 
-        byte[] segmentData = block.Data.ToArray();
+        var segmentData = block.Data;
         bool bypass = (style & CodeBlockStyles.Bypass) != 0;
         bool reset = (style & CodeBlockStyles.ResetContexts) != 0;
         bool segmentationSymbols = (style & CodeBlockStyles.SegmentationSymbols) != 0;
@@ -78,13 +96,16 @@ internal sealed class CodeBlockDecoder
         foreach (var segment in block.Segments)
         {
             bool isRaw = bypass && planePlusOne <= bitPlanes - RawStartPlaneDistance && passType < 2;
-            if (isRaw)
+            if (segment.PassCount > 0 && planePlusOne >= 1)
             {
-                raw.Start(segmentData, offset, segment.Length);
-            }
-            else
-            {
-                mq.Start(segmentData, offset, segment.Length);
+                if (isRaw)
+                {
+                    raw.Start(segmentData.Slice(offset, segment.Length));
+                }
+                else
+                {
+                    mq.Start(segmentData.Slice(offset, segment.Length));
+                }
             }
 
             for (int pass = 0; pass < segment.PassCount && planePlusOne >= 1; pass++)
@@ -115,10 +136,26 @@ internal sealed class CodeBlockDecoder
         switch (passType)
         {
             case 0:
-                SignificancePropagation(planePlusOne, isRaw);
+                if (isRaw)
+                {
+                    RawSignificancePropagation(planePlusOne);
+                }
+                else
+                {
+                    SignificancePropagation(planePlusOne);
+                }
+
                 break;
             case 1:
-                MagnitudeRefinement(planePlusOne, isRaw);
+                if (isRaw)
+                {
+                    RawMagnitudeRefinement(planePlusOne);
+                }
+                else
+                {
+                    MagnitudeRefinement(planePlusOne);
+                }
+
                 break;
             default:
                 Cleanup(planePlusOne);
@@ -135,13 +172,15 @@ internal sealed class CodeBlockDecoder
     }
 
     /// <summary>Resizes and clears the state for a new code-block.</summary>
+    /// <remarks>The flag raster has one border column on each side and one border stripe above and below, so updates need no checks.</remarks>
     private void Prepare(int blockWidth, int blockHeight, int orientation, CodeBlockStyles style)
     {
         width = blockWidth;
         height = blockHeight;
-        stride = blockWidth + 2;
+        flagStride = blockWidth + 2;
+        int stripes = (blockHeight + StripeHeight - 1) / StripeHeight;
         int sampleCount = blockWidth * blockHeight;
-        int flagCount = stride * (blockHeight + 2);
+        int flagCount = flagStride * (stripes + 2);
         if (coefficients.Length < sampleCount)
         {
             coefficients = new int[sampleCount];
@@ -149,88 +188,137 @@ internal sealed class CodeBlockDecoder
 
         if (flags.Length < flagCount)
         {
-            flags = new int[flagCount];
+            flags = new uint[flagCount];
         }
 
         Array.Clear(coefficients, 0, sampleCount);
         Array.Clear(flags, 0, flagCount);
-        zeroContexts = ZeroCodingContexts[orientation];
-        verticallyCausal = (style & CodeBlockStyles.VerticallyCausal) != 0;
+        orientationOffset = orientation * ContextTableSize;
+        causalRow = (style & CodeBlockStyles.VerticallyCausal) != 0 ? StripeHeight - 1 : -1;
     }
 
     /// <summary>Significance propagation pass: insignificant samples with a significant neighbour.</summary>
-    private void SignificancePropagation(int planePlusOne, bool isRaw)
+    private void SignificancePropagation(int planePlusOne)
     {
         int one = 1 << planePlusOne;
         int oneAndHalf = one | (one >> 1);
-        for (int stripe = 0; stripe < height; stripe += StripeHeight)
+        int causal = causalRow;
+        int stride = flagStride;
+        int width = this.width;
+        int height = this.height;
+        uint a = mq.A;
+        uint c = mq.C;
+        int counter = mq.Counter;
+        int position = mq.Position;
+        fixed (int* coefficientBase = coefficients)
+        fixed (uint* flagBase = flags)
+        fixed (byte* contexts = mq.Contexts)
+        fixed (byte* data = mq.Data)
+        fixed (uint* transitions = MqDecoder.Table)
+        fixed (byte* zeroContextBase = ZeroCodingContexts)
+        fixed (byte* signContexts = SignContexts)
         {
-            int stripeEnd = Math.Min(stripe + StripeHeight, height);
-            for (int x = 0; x < width; x++)
+            byte* zeroContexts = zeroContextBase + orientationOffset;
+            for (int stripe = 0; stripe * StripeHeight < height; stripe++)
             {
-                for (int y = stripe; y < stripeEnd; y++)
+                int rows = Math.Min(StripeHeight, height - (stripe * StripeHeight));
+                uint* p = flagBase + ((stripe + 1) * stride) + 1;
+                int* column = coefficientBase + (stripe * StripeHeight * width);
+                for (int x = 0; x < width; x++, p++, column++)
                 {
-                    int f = FlagIndex(x, y);
-                    int word = flags[f];
-                    if ((word & (Significant | Visited)) != 0 || (word & SignificanceBits) == 0)
+                    if (*p == 0)
                     {
                         continue;
                     }
 
-                    int context = ZeroCodingContext(f, y);
-                    if (context == 0)
+                    for (int row = 0; row < rows; row++)
                     {
-                        continue;
-                    }
+                        uint neighbourhood = *p >> (3 * row);
+                        uint neighbours = neighbourhood & (row == causal ? CausalNeighbours : Neighbours);
+                        if ((neighbourhood & (Self | Visited)) != 0 || neighbours == 0)
+                        {
+                            continue;
+                        }
 
-                    int bit = isRaw ? raw.Decode() : mq.Decode(context);
-                    if (bit != 0)
-                    {
-                        DecodeSign(f, (y * width) + x, y, oneAndHalf, isRaw);
-                    }
+                        if (MqDecoder.Decode(contexts + zeroContexts[neighbours], transitions, data, ref a, ref c, ref counter, ref position) != 0)
+                        {
+                            uint index = SignContextIndex(p, row, causal);
+                            int entry = signContexts[index];
+                            int negative = MqDecoder.Decode(contexts + (entry >> 1), transitions, data, ref a, ref c, ref counter, ref position) ^ (entry & 1);
+                            column[row * width] = negative != 0 ? -oneAndHalf : oneAndHalf;
+                            MarkSignificant(p, row, negative, stride);
+                        }
 
-                    flags[f] |= Visited;
+                        *p |= Visited << (3 * row);
+                    }
                 }
             }
         }
+
+        mq.A = a;
+        mq.C = c;
+        mq.Counter = counter;
+        mq.Position = position;
     }
 
     /// <summary>Magnitude refinement pass: samples that were significant before this bit-plane.</summary>
-    private void MagnitudeRefinement(int planePlusOne, bool isRaw)
+    private void MagnitudeRefinement(int planePlusOne)
     {
         int half = (1 << planePlusOne) >> 1;
-        for (int stripe = 0; stripe < height; stripe += StripeHeight)
+        int causal = causalRow;
+        int stride = flagStride;
+        int width = this.width;
+        int height = this.height;
+        uint a = mq.A;
+        uint c = mq.C;
+        int counter = mq.Counter;
+        int position = mq.Position;
+        fixed (int* coefficientBase = coefficients)
+        fixed (uint* flagBase = flags)
+        fixed (byte* contexts = mq.Contexts)
+        fixed (byte* data = mq.Data)
+        fixed (uint* transitions = MqDecoder.Table)
         {
-            int stripeEnd = Math.Min(stripe + StripeHeight, height);
-            for (int x = 0; x < width; x++)
+            for (int stripe = 0; stripe * StripeHeight < height; stripe++)
             {
-                for (int y = stripe; y < stripeEnd; y++)
+                int rows = Math.Min(StripeHeight, height - (stripe * StripeHeight));
+                uint* p = flagBase + ((stripe + 1) * stride) + 1;
+                int* column = coefficientBase + (stripe * StripeHeight * width);
+                for (int x = 0; x < width; x++, p++, column++)
                 {
-                    int f = FlagIndex(x, y);
-                    if ((flags[f] & (Significant | Visited)) != Significant)
+                    uint word = *p;
+                    if ((word & SelfRows) == 0)
                     {
                         continue;
                     }
 
-                    int bit;
-                    if (isRaw)
+                    for (int row = 0; row < rows; row++)
                     {
-                        bit = raw.Decode();
-                    }
-                    else
-                    {
-                        int context = (flags[f] & Refined) != 0 ? LaterRefinementContext
-                            : ZeroCodingContext(f, y) != 0 ? RefinementWithNeighboursContext : FirstRefinementContext;
-                        bit = mq.Decode(context);
+                        uint neighbourhood = word >> (3 * row);
+                        if ((neighbourhood & (Self | Visited)) != Self)
+                        {
+                            continue;
+                        }
+
+                        int context = (neighbourhood & Refined) != 0 ? LaterRefinementContext
+                            : (neighbourhood & (row == causal ? CausalNeighbours : Neighbours)) != 0 ? RefinementWithNeighboursContext
+                            : FirstRefinementContext;
+                        int bit = MqDecoder.Decode(contexts + context, transitions, data, ref a, ref c, ref counter, ref position);
+                        int* sample = column + (row * width);
+                        int value = *sample;
+                        *sample = value + ((bit ^ (value >>> 31)) != 0 ? half : -half);
+                        word |= Refined << (3 * row);
                     }
 
-                    int index = (y * width) + x;
-                    int negative = coefficients[index] < 0 ? 1 : 0;
-                    coefficients[index] += (bit ^ negative) != 0 ? half : -half;
-                    flags[f] |= Refined;
+                    *p = word;
                 }
             }
         }
+
+        mq.A = a;
+        mq.C = c;
+        mq.Counter = counter;
+        mq.Position = position;
     }
 
     /// <summary>Cleanup pass: all samples not yet coded in this bit-plane, with run-length coding of empty stripe columns.</summary>
@@ -238,117 +326,214 @@ internal sealed class CodeBlockDecoder
     {
         int one = 1 << planePlusOne;
         int oneAndHalf = one | (one >> 1);
-        for (int stripe = 0; stripe < height; stripe += StripeHeight)
+        int causal = causalRow;
+        int stride = flagStride;
+        uint runLengthMask = causal >= 0 ? ~NextStripeBits : ~0u;
+        uint a = mq.A;
+        uint c = mq.C;
+        int counter = mq.Counter;
+        int position = mq.Position;
+        fixed (int* coefficientBase = coefficients)
+        fixed (uint* flagBase = flags)
+        fixed (byte* contexts = mq.Contexts)
+        fixed (byte* data = mq.Data)
+        fixed (uint* transitions = MqDecoder.Table)
+        fixed (byte* zeroContextBase = ZeroCodingContexts)
+        fixed (byte* signContexts = SignContexts)
         {
-            int stripeEnd = Math.Min(stripe + StripeHeight, height);
-            for (int x = 0; x < width; x++)
+            byte* zeroContexts = zeroContextBase + orientationOffset;
+            for (int stripe = 0; stripe * StripeHeight < height; stripe++)
             {
-                int y = stripe;
-                if (stripeEnd - stripe == StripeHeight && IsRunLengthColumn(x, stripe))
+                int rows = Math.Min(StripeHeight, height - (stripe * StripeHeight));
+                uint* p = flagBase + ((stripe + 1) * stride) + 1;
+                int* column = coefficientBase + (stripe * StripeHeight * width);
+                for (int x = 0; x < width; x++, p++, column++)
                 {
-                    if (mq.Decode(MqDecoder.RunLengthContext) == 0)
+                    int row = 0;
+                    bool decodeSign = false;
+                    if (rows == StripeHeight && (*p & runLengthMask) == 0)
                     {
-                        continue;
+                        // A run-length column: nothing significant, visited or with a significant neighbour, so no visited bits to clear either.
+                        if (MqDecoder.Decode(contexts + MqDecoder.RunLengthContext, transitions, data, ref a, ref c, ref counter, ref position) == 0)
+                        {
+                            continue;
+                        }
+
+                        row = MqDecoder.Decode(contexts + MqDecoder.UniformContext, transitions, data, ref a, ref c, ref counter, ref position) << 1;
+                        row |= MqDecoder.Decode(contexts + MqDecoder.UniformContext, transitions, data, ref a, ref c, ref counter, ref position);
+                        decodeSign = true;
                     }
 
-                    int run = mq.Decode(MqDecoder.UniformContext) << 1;
-                    run |= mq.Decode(MqDecoder.UniformContext);
-                    y = stripe + run;
-                    DecodeSign(FlagIndex(x, y), (y * width) + x, y, oneAndHalf, false);
-                    y++;
+                    for (; row < rows; row++)
+                    {
+                        if (!decodeSign)
+                        {
+                            uint neighbourhood = *p >> (3 * row);
+                            if ((neighbourhood & (Self | Visited)) != 0)
+                            {
+                                continue;
+                            }
+
+                            uint neighbours = neighbourhood & (row == causal ? CausalNeighbours : Neighbours);
+                            decodeSign = MqDecoder.Decode(contexts + zeroContexts[neighbours], transitions, data, ref a, ref c, ref counter, ref position) != 0;
+                        }
+
+                        if (decodeSign)
+                        {
+                            uint index = SignContextIndex(p, row, causal);
+                            int entry = signContexts[index];
+                            int negative = MqDecoder.Decode(contexts + (entry >> 1), transitions, data, ref a, ref c, ref counter, ref position) ^ (entry & 1);
+                            column[row * width] = negative != 0 ? -oneAndHalf : oneAndHalf;
+                            MarkSignificant(p, row, negative, stride);
+                            decodeSign = false;
+                        }
+                    }
+
+                    *p &= ~VisitedRows;
                 }
+            }
+        }
 
-                for (; y < stripeEnd; y++)
+        mq.A = a;
+        mq.C = c;
+        mq.Counter = counter;
+        mq.Position = position;
+    }
+
+    /// <summary>Significance propagation pass of a raw (bypass) segment.</summary>
+    private void RawSignificancePropagation(int planePlusOne)
+    {
+        int one = 1 << planePlusOne;
+        int oneAndHalf = one | (one >> 1);
+        int causal = causalRow;
+        int stride = flagStride;
+        int width = this.width;
+        int height = this.height;
+        fixed (int* coefficientBase = coefficients)
+        fixed (uint* flagBase = flags)
+        {
+            for (int stripe = 0; stripe * StripeHeight < height; stripe++)
+            {
+                int rows = Math.Min(StripeHeight, height - (stripe * StripeHeight));
+                uint* p = flagBase + ((stripe + 1) * stride) + 1;
+                int* column = coefficientBase + (stripe * StripeHeight * width);
+                for (int x = 0; x < width; x++, p++, column++)
                 {
-                    int f = FlagIndex(x, y);
-                    if ((flags[f] & (Significant | Visited)) != 0)
+                    for (int row = 0; row < rows; row++)
                     {
-                        continue;
-                    }
+                        uint neighbourhood = *p >> (3 * row);
+                        uint neighbours = neighbourhood & (row == causal ? CausalNeighbours : Neighbours);
+                        if ((neighbourhood & (Self | Visited)) != 0 || neighbours == 0)
+                        {
+                            continue;
+                        }
 
-                    if (mq.Decode(ZeroCodingContext(f, y)) != 0)
-                    {
-                        DecodeSign(f, (y * width) + x, y, oneAndHalf, false);
-                    }
-                }
+                        if (raw.Decode() != 0)
+                        {
+                            int negative = raw.Decode();
+                            column[row * width] = negative != 0 ? -oneAndHalf : oneAndHalf;
+                            MarkSignificant(p, row, negative, stride);
+                        }
 
-                for (int row = stripe; row < stripeEnd; row++)
-                {
-                    flags[FlagIndex(x, row)] &= ~Visited;
+                        *p |= Visited << (3 * row);
+                    }
                 }
             }
         }
     }
 
-    /// <summary>Whether the four samples of a stripe column are uncoded, insignificant and have no significant neighbour.</summary>
-    private bool IsRunLengthColumn(int x, int stripe)
+    /// <summary>Magnitude refinement pass of a raw (bypass) segment.</summary>
+    private void RawMagnitudeRefinement(int planePlusOne)
     {
-        for (int y = stripe; y < stripe + StripeHeight; y++)
+        int half = (1 << planePlusOne) >> 1;
+        int stride = flagStride;
+        int width = this.width;
+        int height = this.height;
+        fixed (int* coefficientBase = coefficients)
+        fixed (uint* flagBase = flags)
         {
-            int f = FlagIndex(x, y);
-            if ((flags[f] & (Significant | Visited)) != 0 || ZeroCodingContext(f, y) != 0)
+            for (int stripe = 0; stripe * StripeHeight < height; stripe++)
             {
-                return false;
+                int rows = Math.Min(StripeHeight, height - (stripe * StripeHeight));
+                uint* p = flagBase + ((stripe + 1) * stride) + 1;
+                int* column = coefficientBase + (stripe * StripeHeight * width);
+                for (int x = 0; x < width; x++, p++, column++)
+                {
+                    for (int row = 0; row < rows; row++)
+                    {
+                        uint neighbourhood = *p >> (3 * row);
+                        if ((neighbourhood & (Self | Visited)) != Self)
+                        {
+                            continue;
+                        }
+
+                        int bit = raw.Decode();
+                        int* sample = column + (row * width);
+                        int value = *sample;
+                        *sample = value + ((bit ^ (value >>> 31)) != 0 ? half : -half);
+                        *p |= Refined << (3 * row);
+                    }
+                }
             }
         }
-
-        return true;
-    }
-
-    /// <summary>Decodes the sign of a newly significant sample and sets its value to 1.5 times the current bit-plane.</summary>
-    private void DecodeSign(int f, int index, int y, int oneAndHalf, bool isRaw)
-    {
-        int negative;
-        if (isRaw)
-        {
-            negative = raw.Decode();
-        }
-        else
-        {
-            int mask = NeighbourMask(f, y);
-            int entry = SignContexts[(mask & (West | East | North | South)) | ((mask >> 4) & 0xF0)];
-            negative = mq.Decode(entry >> 1) ^ (entry & 1);
-        }
-
-        coefficients[index] = negative != 0 ? -oneAndHalf : oneAndHalf;
-        MarkSignificant(f, negative != 0);
-    }
-
-    /// <summary>Records a newly significant sample in its eight neighbours' masks.</summary>
-    private void MarkSignificant(int f, bool negative)
-    {
-        var n = flags;
-        int up = f - stride;
-        int down = f + stride;
-        n[f] |= Significant;
-        n[f + 1] |= negative ? West | WestNegative : West;
-        n[f - 1] |= negative ? East | EastNegative : East;
-        n[down] |= negative ? North | NorthNegative : North;
-        n[up] |= negative ? South | SouthNegative : South;
-        n[down + 1] |= NorthWest;
-        n[down - 1] |= NorthEast;
-        n[up + 1] |= SouthWest;
-        n[up - 1] |= SouthEast;
-    }
-
-    /// <summary>The neighbour mask of the sample at flag index <paramref name="f"/>, without the next stripe in a causal row.</summary>
-    private int NeighbourMask(int f, int y)
-    {
-        int mask = flags[f];
-        return IsCausalRow(y) ? mask & ~BelowBits : mask;
     }
 
     /// <summary>
-    /// The sign coding context and XOR bit (T.800 Table D.3) per cardinal neighbour state, indexed by the significance bits W E N S
-    /// (bits 0-3) and their sign bits (bits 4-7); entries are <c>context &lt;&lt; 1 | flip</c>.
+    /// The <see cref="SignContexts"/> index of row <paramref name="row"/> of the column word at <paramref name="p"/>: the cardinal
+    /// neighbours' significance from the word, the west / east signs from the neighbouring columns' words.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint SignContextIndex(uint* p, int row, int causal)
+    {
+        int shift = 3 * row;
+        uint word = *p;
+        uint neighbourhood = word >> shift;
+        uint northSign = (word >> (row == 0 ? RowZeroNorthSignBit : 16 + shift)) & 1;
+        uint westSign = (p[-1] >> (SignBit + shift)) & 1;
+        uint eastSign = (p[1] >> (SignBit + shift)) & 1;
+        uint index = northSign | (westSign << 2) | (eastSign << 4);
+        if (row == causal)
+        {
+            return index | (neighbourhood & CausalCardinalSignificance);
+        }
+
+        return index | (neighbourhood & CardinalSignificance) | (((neighbourhood >> SouthSignBit) & 1) << 6);
+    }
+
+    /// <summary>Records a newly significant sample (row <paramref name="row"/> of the column at <paramref name="p"/>) in the words that see it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void MarkSignificant(uint* p, int row, int negative, int stride)
+    {
+        int shift = 3 * row;
+        p[-1] |= 1u << (5 + shift);
+        p[0] |= (1u << (4 + shift)) | ((uint)negative << (SignBit + shift));
+        p[1] |= 1u << (3 + shift);
+        if (row == 0)
+        {
+            uint* up = p - stride;
+            up[-1] |= 1u << 17;
+            up[0] |= (1u << 16) | ((uint)negative << 31);
+            up[1] |= 1u << 15;
+        }
+        else if (row == StripeHeight - 1)
+        {
+            uint* down = p + stride;
+            down[-1] |= 1u << 2;
+            down[0] |= (1u << 1) | ((uint)negative << RowZeroNorthSignBit);
+            down[1] |= 1u;
+        }
+    }
+
+    /// <summary>
+    /// The sign coding context and XOR bit (T.800 Table D.3) per <see cref="SignContextIndex"/>; entries are <c>context &lt;&lt; 1 | flip</c>.
     /// </summary>
     private static byte[] BuildSignContexts()
     {
         var table = new byte[256];
         for (int index = 0; index < 256; index++)
         {
-            int horizontal = Math.Clamp(Contribution(index, West, WestNegative >> 4) + Contribution(index, East, EastNegative >> 4), -1, 1);
-            int vertical = Math.Clamp(Contribution(index, North, NorthNegative >> 4) + Contribution(index, South, SouthNegative >> 4), -1, 1);
+            int horizontal = Math.Clamp(Contribution(index, 3, 2) + Contribution(index, 5, 4), -1, 1);
+            int vertical = Math.Clamp(Contribution(index, 1, 0) + Contribution(index, 7, 6), -1, 1);
             int flip = horizontal < 0 || (horizontal == 0 && vertical < 0) ? 1 : 0;
             int h = Math.Abs(horizontal);
             int v = flip != 0 ? -vertical : vertical;
@@ -359,56 +544,49 @@ internal sealed class CodeBlockDecoder
         return table;
     }
 
-    /// <summary>+1 / -1 for a significant positive / negative neighbour, 0 otherwise.</summary>
-    private static int Contribution(int index, int significance, int negative)
+    /// <summary>+1 / -1 for a significant positive / negative neighbour (significance and sign bit numbers given), 0 otherwise.</summary>
+    private static int Contribution(int index, int significanceBit, int signBit)
     {
-        if ((index & significance) == 0)
+        if (((index >> significanceBit) & 1) == 0)
         {
             return 0;
         }
 
-        return (index & negative) != 0 ? -1 : 1;
+        return ((index >> signBit) & 1) != 0 ? -1 : 1;
     }
 
-    /// <summary>The zero coding context (T.800 Table D.1) of the sample at flag index <paramref name="f"/> in row <paramref name="y"/>.</summary>
-    private int ZeroCodingContext(int f, int y)
+    /// <summary>
+    /// Builds the zero coding context tables (T.800 Table D.1), 512 entries per orientation indexed by the 3 x 3 neighbourhood bits of a
+    /// column word (the sample's own bit 4 is ignored).
+    /// </summary>
+    private static byte[] BuildZeroCodingContexts()
     {
-        return zeroContexts[NeighbourMask(f, y) & SignificanceBits];
-    }
-
-    /// <summary>Whether row <paramref name="y"/> ignores the next stripe (vertically causal mode, last row of a stripe).</summary>
-    private bool IsCausalRow(int y)
-    {
-        return verticallyCausal && (y & (StripeHeight - 1)) == StripeHeight - 1;
-    }
-
-    /// <summary>Index of sample (x, y) in the bordered flag array.</summary>
-    private int FlagIndex(int x, int y)
-    {
-        return ((y + 1) * stride) + x + 1;
-    }
-
-    /// <summary>Builds the zero coding context tables per orientation, indexed by the eight neighbour significance bits.</summary>
-    private static byte[][] BuildZeroCodingContexts()
-    {
-        var tables = new byte[4][];
+        // Neighbourhood bit -> 8-bit neighbour mask.
+        ReadOnlySpan<int> map = [NorthWest, North, NorthEast, West, 0, East, SouthWest, South, SouthEast];
+        var tables = new byte[4 * ContextTableSize];
         for (int orientation = 0; orientation < 4; orientation++)
         {
-            var table = new byte[256];
-            for (int mask = 0; mask < 256; mask++)
+            for (int neighbourhood = 0; neighbourhood < ContextTableSize; neighbourhood++)
             {
+                int mask = 0;
+                for (int bit = 0; bit < map.Length; bit++)
+                {
+                    if (((neighbourhood >> bit) & 1) != 0)
+                    {
+                        mask |= map[bit];
+                    }
+                }
+
                 int h = ((mask & West) != 0 ? 1 : 0) + ((mask & East) != 0 ? 1 : 0);
                 int v = ((mask & North) != 0 ? 1 : 0) + ((mask & South) != 0 ? 1 : 0);
                 int d = System.Numerics.BitOperations.PopCount((uint)mask & (NorthWest | NorthEast | SouthWest | SouthEast));
-                table[mask] = orientation switch
+                tables[(orientation * ContextTableSize) + neighbourhood] = orientation switch
                 {
                     1 => LowPassContext(v, h, d),
                     3 => HighHighContext(h + v, d),
                     _ => LowPassContext(h, v, d),
                 };
             }
-
-            tables[orientation] = table;
         }
 
         return tables;
