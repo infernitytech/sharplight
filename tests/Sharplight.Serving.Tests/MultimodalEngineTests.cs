@@ -123,12 +123,16 @@ public sealed class MultimodalEngineTests
         // Each distinct content is encoded exactly once. Whether both land in one encoder call depends on whether the engine loop
         // admitted the first prompt before the others were submitted, so the number of calls is not asserted.
         Assert.Equal(2, encoder.Calls.Sum());
+        // Likewise "y" counts as a cache hit when it was admitted after "x"'s image was encoded and as part of the shared encode
+        // otherwise, so the hits of the first three prompts are 0 or 1 and only the later prompt's hit is asserted exactly.
+        long hitsBefore = e.GetMetrics().MediaCacheHits;
+        Assert.InRange(hitsBefore, 0, 1);
         var later = await e.Submit(Image(encoder, "dddd ", 7, 8, "w")).CompleteAsync();
         Assert.Null(later.Error);
         Assert.Equal(2, encoder.Calls.Sum());
         var m = e.GetMetrics();
         Assert.Equal(2, m.MediaEncoded);
-        Assert.Equal(1, m.MediaCacheHits);
+        Assert.Equal(hitsBefore + 1, m.MediaCacheHits);
     }
 
     [Fact]
