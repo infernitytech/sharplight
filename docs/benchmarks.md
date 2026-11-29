@@ -21823,22 +21823,22 @@ CACHES=0.6G DRIVES="lat2000 mbps600" ROUNDS=1 LOGITS=0 bench/results/s160/chunks
 Next: #269 (spare VRAM as a second tier, GPU prefill from the slots, the chunk loop's compute, Vulkan slot imports, GPUDirect Storage,
 DeepSeek-V3.1 on a read-bound host, a bandwidth limit on the ring).
 
-## 162. MoE experts on disk, round 14: CUDA prefills the disk layers from the expert cache's slots (prompt 8.0-8.7 s → 4.4-4.6 s at 0.6 and 4 GiB, read-bound at the drive's 6.6 GB/s; logits bit-identical to resident experts), a placement bug that left disk layers with one GPU twin instead of one per layer, and the chunk loop's compute on a quieter host (no cost beyond its reads) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 4500, AMD EPYC 7663) (2026-11-29)
+## 163. MoE experts on disk, round 14: CUDA prefills the disk layers from the expert cache's slots (prompt 8.0-8.7 s → 4.4-4.6 s at 0.6 and 4 GiB, read-bound at the drive's 6.6 GB/s; logits bit-identical to resident experts), a placement bug that left disk layers with one GPU twin instead of one per layer, and the chunk loop's compute on a quieter host (no cost beyond its reads) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 4500, AMD EPYC 7663) (2026-11-29)
 
 Issue #269, on top of round 13 (§160). Host: 68a2a82ba96a (one RTX PRO 4500 of two, the overlay NVMe, the 8-thread `pread` reader:
 the container refuses io_uring), shared with other agents' jobs at a load average of 16-47 (quieter than §160's 30-180). Model and prompt as
 in §160: 1705 tokens, 2048 rows per pass, `--provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk`, 37 layers / 16.8 GiB of experts on
-disk. Logs are in [`bench/results/s162`](../bench/results/s162).
+disk. Logs are in [`bench/results/s163`](../bench/results/s163).
 
-### 162.1 The chunk loop's compute (CPU)
+### 163.1 The chunk loop's compute (CPU)
 
 §160 found 0.6 GiB CPU prefill at 40-60 s with only 1.5-2.4 s of read waits. On this quieter host (`--cpu`, `SHARPLIGHT_CPU_PROFILE=1`,
 `cpu_profile_*.log`) the 0.6 GiB cache took 16.4 s against 14.8 s with resident experts at 2048 rows. The prefill MoE ops took 9.00 s against
 8.25 s, and the 0.75 s difference is the read wait (0.75 s). The chunk loop (`MatMulIdOp.RunFromDisk`, one `RunProducts` per chunk) costs nothing
 measurable beyond its reads, so §160's times were the host's load. What dominates CPU prefill is the MoE products themselves (63 % of the pass):
-experts with more than 4 items run the f32 dequantize-and-dot path, which #224 (integer GEMM for `MatMulIdOp`) addresses.
+experts with more than 4 items ran the f32 dequantize-and-dot path here, which #224 (§162, merged meanwhile) moves to the integer tiles.
 
-### 162.2 The change
+### 163.2 The change
 
 - **Streamed prefill from the cache.** Before #269, a placement with experts on disk turned GPU streaming off (`stream = false` in
   `PlacementPlanner`), so the disk layers' prompt passes ran on the CPU. A device that streams from the expert cache
@@ -21868,7 +21868,7 @@ experts with more than 4 items run the f32 dequantize-and-dot path, which #224 (
   per memory would read its whole layer at load and then decode on the GPU, while the CPU's predictions kept reading its experts into the
   cache. Those predicted slots wait for an `Acquire` that never comes, about 4 GB of wasted reads in 64 tokens at 0.6 GiB.
 
-### 162.3 Runs
+### 163.3 Runs
 
 `gpu.sh` (this build, `--expert-prefill cpu` against `gpu`) and `main.sh` (main before #269), 64 generated tokens, two rounds each:
 
@@ -21893,7 +21893,7 @@ The two "this, CPU" rows ran at a load average of 39-47. The earlier `run2` gave
 The last-token logits of both caches with GPU prefill are bit-identical to resident experts on the same placement (sha256 `f11d88a7…`,
 `run3/logits.sha256`). Before the placement fix, the disk runs gave `8691bd9c…`: their prompt passes ran on another placement's devices.
 
-### 162.4 Tests
+### 163.4 Tests
 
 | suite | result |
 |---|---|
@@ -21903,12 +21903,12 @@ The last-token logits of both caches with GPU prefill are bit-identical to resid
 | Sharplight.Core.Tests | 1709 / 0 failed / 335 skipped |
 | Sharplight.Hosting.Tests | 34 / 0 failed / 1 skipped |
 
-### 162.5 Reproduce
+### 163.5 Reproduce
 
 ```bash
 M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
-bench/results/s162/gpu.sh $M bench/results/s144/prompt.txt bench/results/s162/run3           # --expert-prefill cpu / gpu, 0.6 / 4 GiB, logits
-bench/results/s162/main.sh <main build>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M bench/results/s144/prompt.txt bench/results/s162/main
+bench/results/s163/gpu.sh $M bench/results/s144/prompt.txt bench/results/s163/run3           # --expert-prefill cpu / gpu, 0.6 / 4 GiB, logits
+bench/results/s163/main.sh <main build>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M bench/results/s144/prompt.txt bench/results/s163/main
 SHARPLIGHT_SPARSE_EXPERT_ROWS=0 …                                                             # nosplit (before SplitsDecode defaulted off)
 ```
 

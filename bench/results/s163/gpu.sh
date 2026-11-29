@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Section 162: CUDA prefill of the layers whose experts are on disk, streamed from the expert cache's slots (--expert-prefill gpu, the
+# Section 163: CUDA prefill of the layers whose experts are on disk, streamed from the expert cache's slots (--expert-prefill gpu, the
 # default) against round 13's CPU prefill of those layers (--expert-prefill cpu), at caches below and above one layer's experts, on the
 # plain drive and with an emulated bandwidth limit (SHARPLIGHT_EXPERT_READ_LIMIT_MBPS, thread reader). The last-token logits of each cache
 # are compared with resident experts on the same placement (--cpu-offload --gpu-mem 6, 2048 rows per pass).
 # CACHES (default "0.6G 4G"), DRIVES (default "nvme"; mbpsNNNN = NNNN MB/s), ROUNDS (default 2), LOGITS=0 skips the logits.
 # Usage: gpu.sh <model.gguf> <prompt file> [out dir]
 set -u
-M=$1; P="$(cat "$2")"; R=${3:-bench/results/s162/run1}; mkdir -p "$R"
+M=$1; P="$(cat "$2")"; R=${3:-bench/results/s163/run1}; mkdir -p "$R"
 CLI=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
 base=(--provider cuda --cpu-offload --gpu-mem 6 --ctx 4096 --chat -p "$P")
 summary() { # log
