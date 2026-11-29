@@ -22444,8 +22444,9 @@ the fused kernel; the `neon` tier is `IntDotSdotWidenNeon`, `smull` / `saddlp` i
 | Q4_K | 3.4 | 4.8 | 1.41x | 1.7 | 4.2 | 2.47x |
 | Q6_K | 4.1 | 6.3 | 1.53x | 2.2 | 4.7 | 2.11x |
 
-The step printed ten `int-dot` notices and GitHub keeps at most ten per step, so `neondot` Q8_0 was lost; since #311 the step writes
-one notice per tier. The M1 has no row yet: the `macos` job (Cpu + Vulkan) of this run, which runs the same step, had not finished
+`neondot` Q8_0 was lost: xunit's last output line ends without a newline, so the first `::notice` after it started mid-line and
+GitHub ignored it (found in #315, which lost all `attention` notices the same way). Since #311 the step prints a newline first and
+writes one notice per tier (int-tile too). The M1 has no row yet: the `macos` job (Cpu + Vulkan) of this run, which runs the same step, had not finished
 when this was written. Q5_0 gains least (1.13-1.25x; the fifth bit's spread is the costly part of its decode) and is the slowest
 fused form on both tiers, which matters because it is most of Qwen2.5-0.5B's decode (below).
 
