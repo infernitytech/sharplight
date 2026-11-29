@@ -506,9 +506,16 @@ First run with the annotations: main run [46220253738](https://github.com/infern
 - Metal, f16 range (pre-existing, #312): all four "quantized formats" failures and most of the readable "remaining classes"
   ones are `F16RangeTests` / `MoeTests.RoutedExpertBlockLargeActivations` / `MoeTests.SortedStoreScalesLargeRows` giving NaN or inf:
   `gemm_sg` and the 8x8 MoE GEMM convert activations to f16 without the row-ranged copies (`f16_range_scale`) of the
-  tensor-core paths, so rows beyond 65504 overflow. Fixed by #312 (awaiting the next `metal` run): `gemm_sg` reads the shared
+  tensor-core paths, so rows beyond 65504 overflow. Fixed by #312: `gemm_sg` reads the shared
   row-ranged f16 copy (`to_f16_ranged`, `X_F16`; `f16_range_unscale` / `splitk_reduce` with `X_RS` undo the row scales), and
   `moe_gemm_cm` the ranged expert-sorted rows of `moe_gather_x16` (`X_F16` + `X_SORTED`, row inverses in its store).
+  Confirmed on the runner (#335): in main run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362)
+  (commit 8ac1e3aa, the first `metal` run with #312) the whole Metal job passes with no failed test: unit tests 9 / 0 / 2
+  (passed / failed / skipped, of 11), core 813 / 0 / 1, attention 114 / 0 / 0, quantized formats 617 / 0 / 1, remaining classes
+  485 / 0 / 65 (the five extra skips are the `StreamedExpertsTests` cases below). So the f16 loads compile in MSL and every
+  `F16RangeTests` / large-activation `MoeTests` case passes, with no regression in the other MoE, matmul or fallback tests. The
+  Metal prefill numbers of that job's "LLM benchmark" step are only in its log, which needs a GitHub token, so the cost of
+  `gemm_sg`'s separate x→f16 launch against its halved x reads is not measured yet.
 - Metal, streamed experts: `StreamedExpertsTests` (three tests, five cases) failed with "0 streamed segments" because the Metal
   device does not stream weights (`IComputeDevice.StreamsWeights`); they now skip there (streaming on Metal: #313).
 - Cpu suite: `MoeTests.GatedPairMatchesSeparateActivation(t: 9, intDot: True)` was off by one ulp: the MoE gated activation runs
