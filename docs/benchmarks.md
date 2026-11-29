@@ -22779,6 +22779,89 @@ stays (MatMulOp uses it). After the removal the branch and main measured the sam
 
 Tests: Sharplight.Cpu.Tests `CpuTopologyTests` (the `CpuWeightPrefetchTests` of #306 went with the mechanism).
 
+## 177. ONNX CPU: Winograd tasks split by last-level cache (CCD) and 8-tile tasks — AVX-512 Winograd from batch 16 on any topology (ResNet-50 3x3 convs on 16 threads over two CCDs: b16 26.9 → 21.3 ms, b32 53.8 → 39.5 ms against main's direct conv; Mask R-CNN mask head 12.9 → 8.4 ms) (AMD Ryzen 9 7950X, shared host) (2026-11-29)
+
+Issue #318 (follow-up of §165.2 / #306). Machine: fedora-ws, AMD Ryzen 9 7950X (Zen 4, two CCDs of 8 cores, 1 MB L2 per core, 32 MB L3
+per CCD), shared with other projects' jobs the whole session (load average 10-40 on 32 logical CPUs): model minima of the same build
+moved by up to 2x between processes, so the comparisons rest on per-shape sums of per-op minima (`SHARPLIGHT_CPU_PROFILE=min`,
+`bench/results/onnx-cpu-318/perop.sh`), best of 3-6 interleaved rounds, with the direct 7x7x512 convs (same plan in every variant)
+as a noise control. Raw data: [`bench/results/onnx-cpu-318/`](../bench/results/onnx-cpu-318) (`v1.jsonl` split variants, `v4.jsonl`
+task sizes, `ccd1.jsonl` one CCD, `ab.jsonl` final A/B, `ab.sh` / `summarize.py` to rerun).
+
+### 177.1 Where Winograd loses on two CCDs
+
+Isolated (`WinogradConvTests.Throughput`, hot input and weights, b16) Winograd scales 2x from 8 threads on one CCD to 16 on both
+(256 ch 14x14: 1958 → 841 µs). Inside ResNet-50 at b16 it did not: per-shape sums 64 ch 6.1 → 5.2 ms, 128 ch 6.3 → 5.5, 256 ch 11.3 → 9.6,
+while the direct conv halves (10.4 → 5.1, 13.4 → 6.9, 19.5 → 10.5). The difference to the isolated case is that the input is freshly
+written by the producing 1x1 conv on cores of both CCDs and the weights arrive cold. The L1 fill sources (Zen 4 PMC 0x44
+`LsAnyFillsFromSys`, user mode, whole process, `fills.c`: perf is not installed) do not show a cross-CCD flood: "near cache" fills (another
+CCX) were ~48M for direct and Winograd alike over 25 runs, DRAM fills 395M (direct) / 365M (Winograd) on two CCDs against 190M / 329M on one.
+(The counter sees L2-prefetched lines as L2 hits, so it undercounts streamed operands.) The time goes to the schedule instead:
+
+### 177.2 Tasks split by last-level cache
+
+`CpuParallel.For(n, body, caches)` / `CpuThreadJob(…, caches)`: with `caches` > 1 the items form one contiguous range per L3 instead of
+one per participant; each participant starts in the range of the cache its CPU belongs to (`CpuTopology.CurrentLastLevelCache`:
+`Thread.GetCurrentProcessorId` → the sysfs `shared_cpu_list` groups of the affinity list, `CpuTopology.LastLevelCaches`), the
+participants of one CCD claim that range's items in order, and ranges are stolen as before. Winograd's tasks are panel-major, so the
+threads of one CCD run the tasks of the same panel blocks at the same time and each CCD fetches its half of the transformed weights once
+into its own L3 (with one panel block each CCD takes half the tiles). Per-shape sums, ResNet-50 b16, 16 threads on cores 0-15 (`v1.jsonl`, µs):
+
+| shape (convs) | direct | Winograd, per participant | Winograd, per CCD | per CCD, tile-major order |
+|---|---:|---:|---:|---:|
+| 64x56x56 (3) | 5102 | 5214 | 5508 | 5390 |
+| 128x28x28 (4) | 6859 | 5500 | 5475 | 5444 |
+| 256x14x14 (6) | 10475 | 9566 | **7836** | 9538 |
+
+Tile-major order (each CCD all panels of half the tiles, aligned with the producer's pixel ranges) lost the 256-channel gain.
+
+### 177.3 Smaller tasks
+
+The 64- and 128-channel convs still did not scale. Their plans had 32-tile tasks (`ScratchBytes` 640 KiB of transformed input and
+products, plus up to 590 KB of weight block and the input patches through a 1 MB L2). Lowering the bound (`v4.jsonl`, split per CCD,
+best of 5, µs, b16 / b32):
+
+| scratch bound | 64x56x56 | 128x28x28 | 256x14x14 | 3x3 sum b16 | 3x3 sum b32 |
+|---|---:|---:|---:|---:|---:|
+| direct conv | 5030 | 6670 | 10111 | 27118 | 53759 |
+| 640 KiB, per participant (main's Winograd) | 4753 | 5139 | 8913 | 24659 | 45243 |
+| 640 KiB, per CCD | 5004 | 5327 | 7651 | 23151 | 45550 |
+| 320 KB, per CCD (16-tile tasks) | 4054 | 5152 | 7366 | 21687 | 44340 |
+| 200 KB, per CCD (8-tile tasks) | 3780 | 4795 | 7571 | **21316** | **41374** |
+
+`ScratchBytes` is now 192 KiB: every ResNet-50 / Mask R-CNN shape gets tasks of one 8-tile micro-kernel group (64 ch `1x392`, 128 ch
+`1x98`, 256 ch `2x32` at b16; the mask head `2x64`). The planner also prices, when split by cache, each CCD's reads of its panel blocks'
+weights and its tiles' input from memory or the other CCD (`MemoryBytesPerSecond` 5e10, constant for one cache); it changes no plan of these
+models (the scratch bound decides), but keeps one panel block from being chosen for large weights on many-CCD parts. With the split and
+the smaller tasks the topology condition is gone: `auto` runs Winograd with AVX-512 from batch 16 everywhere, `CpuTopology.SingleLastLevelCache`
+was removed. `SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1` restores per-participant ranges.
+
+### 177.4 Against main (`ab.sh`, 3 interleaved rounds, default policy, best of rounds; per-shape sums of the 3x3 convs in ms, model min in ms)
+
+main runs the direct conv on two CCDs (topology condition), Winograd with 640 KiB tasks on one.
+
+| model | threads | 3x3 convs main → #318 | model main → #318 |
+|---|---|---:|---:|
+| ResNet-50 b16 | 16, both CCDs | 26.9 → 21.3 (-21 %) | 99 → 96 |
+| ResNet-50 b16 | unpinned (32) | 28.0 → 23.0 (-18 %) | 104 → 106 |
+| ResNet-50 b16 | 8, one CCD | 32.0 → 30.8 | 132 → 127 |
+| ResNet-50 b32 | 16, both CCDs | 53.8 → 39.5 (-27 %) | 231 → 218 (-6 %) |
+| ResNet-50 b32 | unpinned (32) | 53.6 → 43.4 (-19 %) | 242 → 236 |
+| ResNet-50 b32 | 8, one CCD | 63.8 → 62.0 | 278 → 273 |
+| Mask R-CNN photo (mask head, 4 convs 32x256x14x14) | 16, both CCDs | 12.9 → 8.4 (-35 %) | 177 → 176 |
+| Mask R-CNN photo | unpinned (32) | 12.6 → 8.0 (-37 %) | 188 → 184 |
+| Mask R-CNN photo | 8, one CCD | 12.6 → 12.8 | 228 → 228 |
+| ResNet-50 b8, `SHARPLIGHT_CPU_ISA=avx2` | 16, both CCDs | 14.4 → 13.9 | 44 → 41 |
+
+Parity against the ORT references passes on every row. The model totals gain less than the 3x3 convs: at this load they resolve
+only changes above ~5 %, and the 1x1 convs after a Winograd conv read its output from the tasks' tile order. The 8-CCD EPYC 7663 (AVX2,
+Winograd from batch 4 there, now also split into eight ranges) and the Ryzen 9950X were not measured here: follow-ups #333 and #332.
+
+Tests: Sharplight.Cpu.Tests 2387 pass (avx512, `avx2`, `v128`, `scalar`; Winograd / topology / job classes also pinned to one CCD and to
+one CPU), new `CpuThreadJobTests` (every item once with 1 / 2 / 8 cache ranges, one participant steals every range, current cache in
+range), `CpuTopologyTests` (the `auto` batch rule now follows the tier only; a process pinned to one CPU sees one cache),
+`WinogradConvTests.Throughput` / `BottleneckThroughput` with b16 / b32 cases (`SHARPLIGHT_BENCH=1`).
+
 ## 178. Integer GEMM: Q8_0 / Q4_K weight panels packed straight into the [steps][NR] layout, with no decoded scratch rows (avx512vnni panel PackB: Q8_0 3.81 → 1.47 µs, Q4_K 4.2 → 2.55 µs, same bytes). End to end the result is within this host's noise (granite-4.0-h-tiny Q8_0 prefill: the experts stream from DRAM) (AMD Ryzen 9 9950X, shared host) (2026-11-29)
 
 Follow-up of §174.1 (issue #321). Host: fedora-blackwell, shared with other agents' jobs at a load average of 21-61. Raw data:
