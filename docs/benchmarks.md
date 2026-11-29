@@ -21701,7 +21701,7 @@ NVRTC's f32 split-K matvec at 4 columns is already as fast as the int-dot matvec
 specific to NVIDIA's Vulkan driver). That is why CUDA keeps f32 single rows by default.
 
 Vulkan could not be measured here (the NVIDIA ICD does not initialize in this container). The expected gain is section 131's int-dot
-column (27B Q8_0 4-row step 28.3 → about 21.8 ms). Vulkan's single-row cost and the SpecBench numbers are follow-up #267.
+column (27B Q8_0 4-row step 28.3 → about 21.8 ms). Vulkan's single-row cost and the SpecBench numbers are in section 158.6 (#267).
 
 ### 158.3 Accuracy
 
@@ -21718,8 +21718,8 @@ under 5 % with f32 single rows. The test's logit bound now starts at the second 
 | Families `VerificationRowInvarianceTests` (Qwen3-0.6B Q8_0 40, Q4_K_M 40 / 700), `IntDotAccuracyTests`, `FamilyGenerationTests`, `LogprobReferenceTests`, `SpeculativeDecodingTests*`, `PrefixCacheParityTests` | 0 failed (most cases skip: models absent here, Vulkan-only cases) |
 | Sharplight.Distributed.Tests | 69 / 0 failed |
 
-Vulkan's row-invariance suites (Q8_0 now has explicit FMA chains on SPIR-V) and `VerificationRowInvarianceTests` with the 27B Q8_0 still
-need a run on the RTX PRO 6000 / RTX 4090 (#267).
+Vulkan's row-invariance suites (Q8_0 now has explicit FMA chains on SPIR-V) and `VerificationRowInvarianceTests` with the 27B Q8_0
+ran on the RTX PRO 6000 (158.6, #267); the RTX 4090 is #403.
 
 ### 158.5 Reproduce
 
@@ -21728,6 +21728,69 @@ M=~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf   # unsloth/Qwen3-8B-GGUF
 for q in 1 0; do SHARPLIGHT_ROW_INVARIANT=4 bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 4 --ctx 2048 \
   --modes greedy --sizes 1,2,3,4 --reps 100 --profile 1,4 --profile-mode greedy --exact-q8 $q; done
 ```
+
+### 158.6 Vulkan (27B Q8_0, RTX PRO 6000) (#267, 2026-11-29/30)
+
+Qwen3.8-27B Q8_0 GGUF with MTP (64 layers: 48 linear attention, 16 full attention), RTX PRO 6000 Blackwell Max-Q, driver 610.57.04, `main` at
+`69748e52`, desktop session on the same GPU. `new` = the Vulkan default (int-dot), `f32` = `--exact-q8 1`. Raw results:
+[`bench/results/s267/`](../bench/results/s267). The int-dot run always preceded its f32 run within a round.
+
+SpecBench `--drafts 0,1,3 --depths 47`, tg median tok/s, rounds 1 / 2 / 3:
+
+| build | k = 0 | k = 1 | k = 3 |
+|---|---|---|---|
+| f32 | 47.8 / 47.3 / 47.4 | 71.1 / 70.3 / 70.5 | 84.9 / 83.6 / 83.7 |
+| int-dot | 51.3 / 49.9 / 49.9 | 83.3 / 81.1 / 81.0 | 115.3 / 112.1 / 112.3 |
+| acceptance f32 → int-dot | | 0.81 → 0.82 | 0.67 → 0.69 |
+
+k = 0 does not regress: +5 to +7 %. k = 1 gains 15-17 %, k = 3 34-36 %. The two forms generate different text, so the acceptance
+differs too, and that is a small part of the k = 3 gain.
+
+BatchBench, `SHARPLIGHT_ROW_INVARIANT=4`, greedy, 100 steps (`prof_ri4_q1.txt` f32, `prof_ri4_q0.txt` int-dot), wall / GPU ms, minima:
+
+| rows | f32 wall / GPU | int-dot wall / GPU | dispatches / barriers f32 → int-dot |
+|---|---:|---:|---|
+| 1 | 20.94 / 20.82 | 19.78 / 19.68 | 821 / 596 → 886 / 677 |
+| 2 | 23.79 / 23.71 | 20.32 / 20.20 | 901 / 596 → 886 / 677 |
+| 3 | 28.23 / 28.15 | 22.81 / 22.71 | 901 / 596 → 886 / 677 |
+| 4 | 31.21 / 31.12 | 23.12 / 23.02 | 901 / 596 → 886 / 677 |
+
+Minimum µs per launch (sums where a group has several launches):
+
+| launch | 1 row f32 | 1 row int-dot | 4 rows f32 | 4 rows int-dot |
+|---|---:|---:|---:|---:|
+| gate / up [5120→17408]x2 | 114.2 | 113.6 | 165.5 | 116.7 |
+| down [17408→5120] | 61.6 | 62.4 | 88.2 | 73.7 |
+| [5120→10240] and [5120→6144] | 55.6 (one `matvec_sk_multi`) | 36.7 + 23.3 | 52.3 + 47.9 | 40.7 + 25.3 |
+| q / k / v [5120→12288 + 1024 + 1024] | 49.5 (one `matvec_sk_multi`) | 42.8 + 2 × 6.2 | 76.8 + 2 × 15.6 | 44.8 + 2 × 7.5 |
+| [6144→5120] | 24.3 | 24.4 | 31.6 | 26.5 |
+| x → q8_1 (down input / [6144→5120] input) | | 2.0 / 1.9 | | 2.0 / 1.9 |
+| lm_head [5120→248320] | 818.9 | 787.5 | 1144.5 | 812.1 |
+| sum of all launch minima per step | 19.45 ms | 19.51 ms | 29.02 ms | 21.66 ms |
+
+With timestamps around each launch, a one-row step costs the same in both forms (20.7 against 20.8 ms): what int-dot loses on the merged
+`matvec_sk_multi` launches (4-6 µs per layer) and the quantize launches, it gets back on the [5120→48] projections and the lm_head. Unprofiled,
+the int-dot step is 1.1 ms (5.5 %) shorter. The cause was not isolated; the profile's timestamps may suppress overlap that the
+separate launches have otherwise. The 4-row step is 26 % shorter, within 1.2 ms of section 131's
+not-invariant int-dot step (21.8 ms, an earlier build).
+
+So issue item 4 (an int-dot multi-output q / k / v launch, q8 copies written by the norm) is not needed, and the Vulkan default stays.
+
+Tests on the RTX PRO 6000 (first four rows at `69748e52`, the others at `c7a077c7`; logs in `tests/`):
+
+| suite | result |
+|---|---|
+| Sharplight.Vulkan.Tests `*RowInvariance*` (Vulkan) | 141 / 0 failed, 0 skipped |
+| `VerificationRowInvarianceTests` with `SHARPLIGHT_TEST_LARGE=1` | Qwen3-0.6B Q8_0 40, Q4_K_M 40 / 700 and the 27B Q8_0 700 pass; FP8 27B skips (not in `hf-vllm/`) |
+| `IntDotAccuracyTests` | Qwen3-0.6B Q8_0: top-1 89 / 89, max logit difference 2.29 % of the spread; Mistral-7B Q4_K_M 96 / 96; 3 skip (models absent) |
+| `SpeculativeRowInvarianceTests` | all skip (tiny models absent) |
+| `FamilyGenerationTests` on Vulkan, Q8_0 | gemma-4-E2B, Nemotron-3-Nano-4B, SmallThinker-4B, LFM3-1.7B, Raon-1-nano pass, no pinned text changed |
+| `CudaParityTests` (`SHARPLIGHT_TEST_CUDA=1`) | Qwen3-0.6B Q8_0 and hf pass, gemma-3-1b skips (absent), **Llama-3.2-1B Q8_0 fails** |
+
+The `CudaParityTests` failure (position 6) is not from this setting: the test switches int-dot off, and null, true and false give the same two
+sequences. It had skipped here for want of the model; #414. The RTX 4090 is not measured yet (#403).
+
+Reproduce: `bench/results/s267/run.sh <27B Q8_0 gguf> <out dir> 3` (the `.slm` of this model has no MTP head).
 
 ## 159. ONNX LinearAttention: the linear / gated rules and grouped query heads on the chunked kernels (N = 1, T = 4096, 8 heads of 128, gated: 53.1 → 3.8 ms on Vulkan, 60.3 → 3.0 ms on CUDA; 32 query heads over 8: 106 → 16.4 ms / 125 → 13.4 ms; RTX 4090) (2026-11-29)
 

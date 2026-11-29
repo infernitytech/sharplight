@@ -1,0 +1,81 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+  Discovering: Sharplight.Families.Tests
+  Discovered:  Sharplight.Families.Tests
+  Starting:    Sharplight.Families.Tests
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/Llama-3.2-1B-Instruct/Llama-3.2-1B-Instruct-Q"···, large: False) [STARTING]
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", large: False, promptLength: 40) [STARTING]
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-llama-eagle3-target", onGpu: False) [STARTING]
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-llama-eagle3-target", onGpu: False) [SKIP]
+      ~/models/hf/tiny-random-llama-eagle3-target not present
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/Llama-3.2-1B-Instruct/Llama-3.2-1B-Instruct-Q"···, large: False) [SKIP]
+      ~/models/gguf/Llama-3.2-1B-Instruct/Llama-3.2-1B-Instruct-Q4_K_M.gguf not present
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/Llama-3.2-1B-Instruct/Llama-3.2-1B-Instruct-Q"···, large: False) [FINISHED] Time: 0.015s
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-llama-eagle3-target", onGpu: False) [FINISHED] Time: 0.015s
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", large: False) [STARTING]
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-llama-eagle3-target", onGpu: True) [STARTING]
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-llama-eagle3-target", onGpu: True) [SKIP]
+      ~/models/hf/tiny-random-llama-eagle3-target not present
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-llama-eagle3-target", onGpu: True) [FINISHED] Time: 0s
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.5", onGpu: False) [STARTING]
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.5", onGpu: False) [SKIP]
+      ~/models/hf/tiny-random-qwen3.5 not present
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.5", onGpu: False) [FINISHED] Time: 0s
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.5", onGpu: True) [STARTING]
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.5", onGpu: True) [SKIP]
+      ~/models/hf/tiny-random-qwen3.5 not present
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.5", onGpu: True) [FINISHED] Time: 0s
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.8-moe", onGpu: False) [STARTING]
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.8-moe", onGpu: False) [SKIP]
+      ~/models/hf/tiny-random-qwen3.8-moe not present
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.8-moe", onGpu: False) [FINISHED] Time: 0s
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.8-moe", onGpu: True) [STARTING]
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.8-moe", onGpu: True) [SKIP]
+      ~/models/hf/tiny-random-qwen3.8-moe not present
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.8-moe", onGpu: True) [FINISHED] Time: 0s
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3-next-moe", onGpu: True) [STARTING]
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3-next-moe", onGpu: True) [SKIP]
+      ~/models/hf/tiny-random-qwen3-next-moe not present
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3-next-moe", onGpu: True) [FINISHED] Time: 0s
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.8-flash-next", onGpu: True) [STARTING]
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.8-flash-next", onGpu: True) [SKIP]
+      ~/models/hf/tiny-random-qwen3.8-flash-next not present
+    Sharplight.Families.Tests.SpeculativeRowInvarianceTests.VerificationRows_EqualSingleRowSteps(name: "tiny-random-qwen3.8-flash-next", onGpu: True) [FINISHED] Time: 0s
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", large: False, promptLength: 40) [OUTPUT] session vs single-row decoder: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", large: False, promptLength: 40) [OUTPUT] single-row vs verification rows: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", large: False, promptLength: 40) [OUTPUT] session vs verification rows: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", large: False, promptLength: 40) [FINISHED] Time: 2.989s
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 40) [STARTING]
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", large: False) [OUTPUT] gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf: top-1 agreement 89/89 (100.0%, exactly the same token 87), max logit difference 2.29% of the spread; reference margins of the flipped tokens: [0.29%, 0.21%]
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", large: False) [FINISHED] Time: 3.495s
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/OLMoE-1B-7B-0924-Instruct/OLMoE-1B-7B-0924-In"···, large: False) [STARTING]
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/OLMoE-1B-7B-0924-Instruct/OLMoE-1B-7B-0924-In"···, large: False) [SKIP]
+      ~/models/gguf/OLMoE-1B-7B-0924-Instruct/OLMoE-1B-7B-0924-Instruct-Q4_K_M.gguf not present
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/OLMoE-1B-7B-0924-Instruct/OLMoE-1B-7B-0924-In"···, large: False) [FINISHED] Time: 0s
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/Mistral-7B-Instruct-v0.3/Mistral-7B-Instruct-"···, large: True) [STARTING]
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 40) [OUTPUT] session vs single-row decoder: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 40) [OUTPUT] single-row vs verification rows: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 40) [OUTPUT] session vs verification rows: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 40) [FINISHED] Time: 1.944s
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 700) [STARTING]
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 700) [OUTPUT] session vs single-row decoder: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 700) [OUTPUT] single-row vs verification rows: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 700) [OUTPUT] session vs verification rows: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 700) [FINISHED] Time: 1.996s
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8"···, large: True, promptLength: 700) [STARTING]
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/Mistral-7B-Instruct-v0.3/Mistral-7B-Instruct-"···, large: True) [OUTPUT] gguf/Mistral-7B-Instruct-v0.3/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf: top-1 agreement 96/96 (100.0%, exactly the same token 94), max logit difference 0.79% of the spread; reference margins of the flipped tokens: [0.07%, 0.10%]
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/Mistral-7B-Instruct-v0.3/Mistral-7B-Instruct-"···, large: True) [FINISHED] Time: 4.395s
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/gpt-oss-20b/gpt-oss-20b-MXFP4.gguf", large: True) [STARTING]
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/gpt-oss-20b/gpt-oss-20b-MXFP4.gguf", large: True) [SKIP]
+      ~/models/gguf/gpt-oss-20b/gpt-oss-20b-MXFP4.gguf not present
+    Sharplight.Families.Tests.IntDotAccuracyTests.MatchesFloatMatvec(file: "gguf/gpt-oss-20b/gpt-oss-20b-MXFP4.gguf", large: True) [FINISHED] Time: 0s
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8"···, large: True, promptLength: 700) [OUTPUT] session vs single-row decoder: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8"···, large: True, promptLength: 700) [OUTPUT] single-row vs verification rows: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8"···, large: True, promptLength: 700) [OUTPUT] session vs verification rows: identical
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8"···, large: True, promptLength: 700) [FINISHED] Time: 12.276s
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "hf-vllm/Qwen3.8-27B-FP8", large: True, promptLength: 700) [STARTING]
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "hf-vllm/Qwen3.8-27B-FP8", large: True, promptLength: 700) [SKIP]
+      ~/models/hf-vllm/Qwen3.8-27B-FP8 not present
+    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "hf-vllm/Qwen3.8-27B-FP8", large: True, promptLength: 700) [FINISHED] Time: 0s
+  Finished:    Sharplight.Families.Tests (ID = 'ed529b1d7f40445b27a32cc555824f5292cd04d8be0525989c8347f458b0a3bd')
+=== TEST EXECUTION SUMMARY ===
+   Sharplight.Families.Tests  Total: 18, Errors: 0, Failed: 0, Skipped: 12, Not Run: 0, Time: 19.309s
