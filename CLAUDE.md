@@ -325,6 +325,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`CanonicalKeys.SourceFusedTensors`, `GgufFusedTensor`; per file, since Qwen3.5 files come fused and unfused), `Save` merges parts with equal
   statistics into the fused entry, `ToCanonical` gives it to each part without one of its own. Packages without the record: only the always
   fused qwen3next `ssm_ba` and plamo2 `attn_qkv` / `ffn_up` are merged. Names equal llama-imatrix's on tiny Qwen3-Next, PLaMo-2, Qwen3.5-0.8B (both forms).
+  Non-recurrent mappings with tables of their own (#409) are in `GgufLayerNames.SpecificTables` too: decoder families' `LayerOverrides` (Grok's dense
+  `ffn_*` = `mlp.shared.*`), Gemma 3n / 4 extras, the latent decoder's per-arch tables (`ArchitectureLayerTensors`), Zaya1, Inkling / Inkling 2, DeepSeek4;
+  a new mapping with its own per-layer table belongs there and in `GgufLayerNamesTests.Architectures`.
 - Sharplight.Video.Tests (BundledFfmpegTests) needs the bundled FFmpeg libraries in `native/ffmpeg/out/<rid>/` (gitignored, so needed
   once per checkout): without any of them it skips, but fails in CI (`CI` set) or with `SHARPLIGHT_REQUIRE_BUNDLED_FFMPEG=1` (#377). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`

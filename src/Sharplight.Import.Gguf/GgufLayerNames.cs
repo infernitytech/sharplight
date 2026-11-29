@@ -72,7 +72,9 @@ internal static class GgufLayerNames
 
     /// <summary>
     /// The per-layer tables (GGUF suffix → canonical suffix) of <paramref name="ggufArchitecture"/> beyond the generic decoder's, most specific
-    /// first; for an unknown architecture those of every recurrent mapping (Qwen3.5's delta-net names before the latent decoder's, RWKV-7
+    /// first (as the mapping's <c>MapWeightName</c> reads them: a decoder family's overrides such as Grok's dense MLP <c>ffn_*</c> = the shared
+    /// expert, the latent decoder's per-architecture tables, Zaya1's router, Inkling / Inkling 2, DeepSeek4); for an unknown architecture those
+    /// of every recurrent mapping (Qwen3.5's delta-net names before the latent decoder's, RWKV-7
     /// before RWKV-6).
     /// </summary>
     internal static IEnumerable<IEnumerable<KeyValuePair<string, string>>> SpecificTables(string? ggufArchitecture)
@@ -99,7 +101,16 @@ internal static class GgufLayerNames
             Rwkv6GgufMapping => [Rwkv6GgufMapping.LayerTensors],
             Rwkv7GgufMapping => [Rwkv7GgufMapping.LayerTensors],
             LatentDecoderGgufMapping when arch == "gigachat4" => [LatentDecoderGgufMapping.GigaChat4DeltaTensors, LatentDecoderGgufMapping.LayerTensors],
-            LatentDecoderGgufMapping => [LatentDecoderGgufMapping.DeltaLayerTensors(arch), LatentDecoderGgufMapping.LayerTensors],
+            LatentDecoderGgufMapping =>
+            [
+                LatentDecoderGgufMapping.DeltaLayerTensors(arch), .. LatentDecoderGgufMapping.ArchitectureLayerTensors(arch), LatentDecoderGgufMapping.LayerTensors,
+            ],
+            GgufDecoderFamilyMapping { LayerOverrides: { } overrides } => [overrides],
+            DecoderGgufMapping when DecoderGgufMapping.ExtendedLayerTensors(arch) is { } extended => [extended],
+            Zaya1GgufMapping => [Zaya1GgufMapping.LayerTensors],
+            InklingGgufMapping => [InklingGgufMapping.LayerTensors],
+            Inkling2GgufMapping => [Inkling2GgufMapping.LayerTensors],
+            DeepSeek4GgufMapping => [DeepSeek4GgufMapping.LayerTensors],
             _ => [],
         };
     }
