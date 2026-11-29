@@ -572,7 +572,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
     // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
     private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
-        => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, "sharplight-vk-pipelines", kernel =>
+        => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
             Pipeline(kernel, cache);
             progress.Add();

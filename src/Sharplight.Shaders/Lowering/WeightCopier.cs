@@ -20,7 +20,7 @@ internal static unsafe class WeightCopier
     {
         const int Parallelism = 4;
         var lazy = weights.Select(b => b.Weight?.Source).OfType<IWeightSource>().Where(source => source.TryGetPointer() == 0).ToList();
-        return LoadThreads.ForEachAsync(lazy, Parallelism, "sharplight-materialize", source =>
+        return LoadThreads.ForEachAsync(lazy, Parallelism, source =>
         {
             try
             {

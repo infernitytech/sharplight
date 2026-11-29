@@ -14,7 +14,7 @@ public sealed class LoadThreadsTests
         var items = Enumerable.Range(0, 100).ToArray();
         int sum = 0;
         int onPool = 0;
-        await LoadThreads.ForEachAsync(items, 8, "test", i =>
+        await LoadThreads.ForEachAsync(items, 8, i =>
         {
             Interlocked.Add(ref sum, i);
             if (Thread.CurrentThread.IsThreadPoolThread)
@@ -31,7 +31,7 @@ public sealed class LoadThreadsTests
     {
         int before = ThreadPool.ThreadCount;
         using var release = new ManualResetEventSlim();
-        var run = LoadThreads.ForEachAsync(Enumerable.Range(0, 64).ToArray(), 32, "test", _ => release.Wait(), CancellationToken.None);
+        var run = LoadThreads.ForEachAsync(Enumerable.Range(0, 64).ToArray(), 32, _ => release.Wait(), CancellationToken.None);
         await Task.Delay(1500, TestContext.Current.CancellationToken);
         int during = ThreadPool.ThreadCount;
         release.Set();
@@ -44,7 +44,7 @@ public sealed class LoadThreadsTests
     public async Task ForEach_faults_with_the_first_exception_and_stops_starting_items()
     {
         int started = 0;
-        var run = LoadThreads.ForEachAsync(Enumerable.Range(0, 1000).ToArray(), 2, "test", i =>
+        var run = LoadThreads.ForEachAsync(Enumerable.Range(0, 1000).ToArray(), 2, i =>
         {
             Interlocked.Increment(ref started);
             if (i == 3)
@@ -63,7 +63,7 @@ public sealed class LoadThreadsTests
     public async Task ForEach_is_cancelled_by_its_token()
     {
         using var cts = new CancellationTokenSource();
-        var run = LoadThreads.ForEachAsync(Enumerable.Range(0, 1000).ToArray(), 2, "test", i =>
+        var run = LoadThreads.ForEachAsync(Enumerable.Range(0, 1000).ToArray(), 2, i =>
         {
             if (i == 5)
             {

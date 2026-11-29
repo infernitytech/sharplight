@@ -21,14 +21,20 @@ internal static class LoadThreads
     public static ParallelOptions Options { get; } = new() { TaskScheduler = Scheduler, MaxDegreeOfParallelism = Environment.ProcessorCount };
 
     /// <summary>
-    /// Runs <paramref name="body"/> for every item on up to <paramref name="threads"/> new dedicated threads (for bodies that block,
+    /// The threads of <see cref="ForEachAsync"/>: one per processor, shared by every load of the process (concurrent loads queue on them
+    /// rather than each starting threads of its own, which multiplied the native allocator's per-thread arenas).
+    /// </summary>
+    private static readonly TaskScheduler s_blocking = new BoundedScheduler(Environment.ProcessorCount, "sharplight-load-wait");
+
+    /// <summary>
+    /// Runs <paramref name="body"/> for every item on up to <paramref name="parallelism"/> dedicated load threads (for bodies that block,
     /// such as waiting for a kernel that is still compiling). Items are taken in order; after the first exception no new item starts.
     /// </summary>
     /// <returns>A task that completes when every started body has returned: faulted with the first exception, or cancelled.</returns>
-    public static Task ForEachAsync<T>(IReadOnlyList<T> items, int threads, string name, Action<T> body, CancellationToken ct)
+    public static Task ForEachAsync<T>(IReadOnlyList<T> items, int parallelism, Action<T> body, CancellationToken ct)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        int count = Math.Min(Math.Max(1, threads), items.Count);
+        int count = Math.Min(Math.Max(1, parallelism), items.Count);
         if (count == 0)
         {
             done.SetResult();
@@ -77,15 +83,11 @@ internal static class LoadThreads
 
         for (int t = 0; t < count; t++)
         {
-            new Thread(Work) { IsBackground = true, Name = count == 1 ? name : $"{name} {t}" }.Start();
+            Task.Factory.StartNew(Work, CancellationToken.None, TaskCreationOptions.DenyChildAttach, s_blocking);
         }
 
         return done.Task;
     }
-
-    /// <summary>Runs <paramref name="work"/> on a new dedicated thread.</summary>
-    public static Task RunAsync(Action work, string name)
-        => ForEachAsync([work], 1, name, static w => w(), CancellationToken.None);
 
     /// <summary>A task scheduler with a bounded number of dedicated threads; idle threads end after <see cref="IdleTimeout"/>.</summary>
     private sealed class BoundedScheduler(int threads, string name) : TaskScheduler
