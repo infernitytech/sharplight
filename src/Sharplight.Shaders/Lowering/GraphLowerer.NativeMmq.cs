@@ -1,3 +1,4 @@
+using System.Globalization;
 using Sharplight.Graph;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -124,7 +125,21 @@ public sealed partial class GraphLowerer
     /// </summary>
     private void EmitNativeMmq(MatMulPlan p, TensorRef quantized, long minRows, long rowsMax)
     {
-        var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, "", dual: false, q8Only: null);
+        var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, "", dual: false, q8Only: null,
+            NativeMmqSplitOf(p.Node, p.N, p.K));
+        // A member of a q / k / v group leaves the batches the group's multi-output form serves to it (emitted after the last member).
+        if (DiagnosticSwitches.NativeMmqMulti is not ("0" or "own") && p.RowsPerLead == 1 && DenseRowsOf(p.Y, p.N)
+            && _multiGemmOf.TryGetValue(p.Node, out var group) && NativeMmqGroupWidths(p.Node) is not null)
+        {
+            var range = TallCondition(minRows, p.RowCount);
+            var rows = p.RowCount;
+            if (group.MmqParts.TryAdd(p.Node, new MultiGemmTallPart(quantized, p.W, p.Y, null, null, p.RowCount, minRows, rowsMax,
+                    b => range(b) && rows(b) <= rowsMax, TokenArg(p.X, p.RowsPerLead))))
+            {
+                variants = Unless(variants, b => !(group.MmqServes?.Invoke(b) ?? false));
+            }
+        }
+
         Emit($"{MatMulLabel(p)} native mmq", [p.Node], variants,
             [Pointer(quantized), Pointer(p.W), Pointer(p.Y), Pointer(scratch), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
             [quantized, p.W], [p.Y, scratch, arrivals]);
@@ -178,8 +193,10 @@ public sealed partial class GraphLowerer
             _deferredCopyChecks.Add(() => q8Only = ReadersUseCopy(output, minRows, rowsMax));
         }
 
+        // The split of the single form's grid (the dual form sums every product exactly as the separate GEMM does).
         var (variants, scratch, arrivals) = NativeMmqVariants(weightA.Type, n, k, minRows, rowsMax, rowsOf,
-            epilogue.Replace("F8N_EPI2", "MQN_EPI2", StringComparison.Ordinal), dual: true, q8Only: y8 is null ? null : () => q8Only);
+            epilogue.Replace("F8N_EPI2", "MQN_EPI2", StringComparison.Ordinal), dual: true, q8Only: y8 is null ? null : () => q8Only,
+            NativeMmqSplitOf(null, n, k));
         Emit($"{label} native mmq", nodes, variants,
             y8 is null
                 ? [Pointer(quantized), Pointer(weightA), Pointer(y), Pointer(weightB), Pointer(scratch), Pointer(arrivals), TokenArg(x, rowsPerLead)]
@@ -194,16 +211,14 @@ public sealed partial class GraphLowerer
     /// partial slices and arrival counters they use. The <paramref name="dual"/> form's tiles cover the interleaved rows of two matrices
     /// (2 <paramref name="n"/> rows), its source starting with <paramref name="prefix"/> (the epilogue). With <paramref name="q8Only"/> the dual
     /// form also stores the q8_1 rows of its products (<c>MQN_Y8</c>): one variant with the f32 rows, one without for when q8Only holds.
+    /// <paramref name="splitOf"/> gives the K split of a row count (<see cref="NativeMmqSplitOf"/>).
     /// </summary>
     private (KernelVariant[] Variants, TensorRef Scratch, TensorRef Arrivals) NativeMmqVariants(DataType type, long n, long k, long minRows, long rowsMax,
-        Func<Bindings, long> rowsOf, string prefix, bool dual, Func<bool>? q8Only)
+        Func<Bindings, long> rowsOf, string prefix, bool dual, Func<bool>? q8Only, Func<long, int> splitOf)
     {
         long tileRowsTotal = dual ? 2 * n : n;
         long columns = Grid.Div(tileRowsTotal, NativeMmqColumns);
-        long steps = k / 128;
-        // The split of the single form's grid (the dual form sums every product exactly as the separate GEMM does).
-        long singleColumns = Grid.Div(n, NativeMmqColumns);
-        int Split(long rows) => NativeMmqSplit(singleColumns * Grid.Div(rows, NativeMmqTileRows(rows)), steps);
+        int Split(long rows) => splitOf(rows);
         var configs = new SortedSet<(int TileRows, int Split)>();
         long scratchBytes = 16;
         for (long rows = minRows; rows <= rowsMax; rows++)
@@ -242,5 +257,141 @@ public sealed partial class GraphLowerer
             return new KernelVariant(pick, kernel, b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)columns, (uint)c.Split));
         })).ToArray();
         return (variants, scratch, arrivals);
+    }
+
+    /// <summary>
+    /// The widths of the q / k / v group of <paramref name="matmul"/> when its members can take the int8 MMA GEMM's multi-output form
+    /// (<see cref="EmitNativeMmqMultiGemm"/>): at most three, one format the GEMM serves at this K, every width but the last a multiple of
+    /// its 128-row column tiles. Null otherwise, or with <c>SHARPLIGHT_NATIVE_MMQ_MULTI=own</c>.
+    /// </summary>
+    private long[]? NativeMmqGroupWidths(Node matmul)
+    {
+        if (DiagnosticSwitches.NativeMmqMulti == "own" || !_multiGemmOf.TryGetValue(matmul, out var group) || group.Members.Count > 3)
+        {
+            return null;
+        }
+
+        // The lowered weight's format (Q8_0 weights are stored as Q8_0R).
+        var w = Ref(group.Members[0].Inputs[1]);
+        long[] widths = [.. group.Members.Select(m => m.Inputs[1].Shape[0].Fixed)];
+        return UseNativeMmq(w.Type, w.Shape[1]) && widths.SkipLast(1).All(width => width % NativeMmqColumns == 0) ? widths : null;
+    }
+
+    /// <summary>
+    /// The K split of the int8 MMA GEMM by row count for [<paramref name="n"/>, <paramref name="k"/>] weights of <paramref name="matmul"/>
+    /// (null: the dual form's pair, split as the single form of n rows). Alone, <see cref="NativeMmqSplit"/> of its grid. A member of a
+    /// q / k / v group that can take the multi-output form (<see cref="NativeMmqGroupWidths"/>) splits as in that form, whether or not
+    /// it runs: so its own launch and the multi-output form sum each product the same way (bit-identical). There the widest member keeps
+    /// its own split and the others split to fill the SMs together (up to 4 ways), as they run after it in the one grid: in their own
+    /// launches k / v [4096 → 1024] of Qwen3-8B at 512 rows split 4 ways (32 tiles each), which in the multi-output form is 256
+    /// short blocks behind q's 128 (RTX 4090, L2 flushed: 181 µs; split 2: 147 µs; separate launches 188 µs).
+    /// </summary>
+    private Func<long, int> NativeMmqSplitOf(Node? matmul, long n, long k)
+    {
+        long steps = k / 128;
+        long sms = Math.Max(1, _opt.ComputeUnits);
+        long ownColumns = Grid.Div(n, NativeMmqColumns);
+        if (matmul is null || NativeMmqGroupWidths(matmul) is not { } widths)
+        {
+            return rows => NativeMmqSplit(ownColumns * Grid.Div(rows, NativeMmqTileRows(rows)), steps);
+        }
+
+        int index = _multiGemmOf[matmul].Members.IndexOf(matmul);
+        int widest = Array.IndexOf(widths, widths.Max());
+        long otherColumns = widths.Where((_, i) => i != widest).Sum(w => Grid.Div(w, NativeMmqColumns));
+        return rows =>
+        {
+            long tokenTiles = Grid.Div(rows, NativeMmqTileRows(rows));
+            if (index == widest || DiagnosticSwitches.NativeMmqSplit is not null)
+            {
+                return NativeMmqSplit(ownColumns * tokenTiles, steps);
+            }
+
+            int split = (int)Math.Clamp(sms / (otherColumns * tokenTiles), 1, 4);
+            return (int)Math.Max(1, Math.Min(split, steps / 4));
+        };
+    }
+
+    /// <summary>
+    /// The q / k / v form of the hand-written int8 MMA GEMM (<c>gemm_mmq_native.cu</c> MQN_MULTI) over the concatenated weight rows of a
+    /// group whose members all run on it from the same q8_1 rows (<see cref="MultiGemmGroup.MmqParts"/>): one launch instead of one per
+    /// member, each block's weight tile in one member's matrix, storing to its output. Grid y runs over every member's (column tile,
+    /// K split) pairs, the widest member's first, each member with its split of <see cref="NativeMmqSplitOf"/>, so every output is the
+    /// product its member's launch computes. The short k / v projections alone fill a fraction of the SMs (Qwen3-8B Q4_K_M,
+    /// [4096 → 1024] at 512 rows: 32 tiles, a quarter of the RTX 4090's SMs). <c>SHARPLIGHT_NATIVE_MMQ_MULTI=0</c> keeps the members' launches.
+    /// </summary>
+    private void EmitNativeMmqMultiGemm(MultiGemmGroup group)
+    {
+        if (group.Members.Count is < 2 or > 3 || !group.Members.All(group.MmqParts.ContainsKey) || NativeMmqGroupWidths(group.Members[0]) is not { } widths)
+        {
+            return;
+        }
+
+        var parts = group.Members.Select(m => group.MmqParts[m]).ToList();
+        var first = parts[0];
+        if (parts.Any(pt => pt.Activations.Buffer != first.Activations.Buffer || pt.Activations.ByteOffset != first.Activations.ByteOffset
+                            || pt.MinRows != first.MinRows || pt.MaxRows != first.MaxRows || pt.Weight.Type != first.Weight.Type
+                            || pt.Weight.Shape[1] != first.Weight.Shape[1]))
+        {
+            return;
+        }
+
+        var type = first.Weight.Type;
+        long n = widths.Sum();
+        long k = first.Weight.Shape[1];
+        var splits = group.Members.Select((m, i) => NativeMmqSplitOf(m, widths[i], k)).ToArray();
+        long[] memberColumns = [.. widths.Select(w => Grid.Div(w, NativeMmqColumns))];
+        var rowsOf = first.Rows;
+        var configs = new SortedSet<(int TileRows, int S0, int S1, int S2)>();
+        (int TileRows, int S0, int S1, int S2) Config(long rows)
+            => (NativeMmqTileRows(rows), splits[0](rows), splits[1](rows), parts.Count > 2 ? splits[2](rows) : 1);
+        long scratchBytes = 16;
+        for (long rows = first.MinRows; rows <= first.MaxRows; rows++)
+        {
+            var c = Config(rows);
+            configs.Add(c);
+            int most = Math.Max(c.S0, Math.Max(c.S1, c.S2));
+            if (most > 1)
+            {
+                scratchBytes = Math.Max(scratchBytes, most * rows * n * 4);
+            }
+        }
+
+        var buffer = SplitScratch(scratchBytes);
+        var scratch = new TensorRef(buffer, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var arrivals = SplitArrivals(Grid.Div(n, NativeMmqColumns) * Grid.Div(first.MaxRows, configs.Min(c => c.TileRows)));
+        Func<Bindings, bool> serves = b => parts.All(pt => pt.Serves(b));
+        bool raw = NativeMmqRaw(type);
+        var variants = configs.Select(c =>
+        {
+            int most = Math.Max(c.S0, Math.Max(c.S1, c.S2));
+            var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", type.ByteSize(k) + "ull"), ("MQN_FMT", NativeMmqFormat(type)),
+                ("MQN_BM", c.TileRows), ("MQN_SPLIT", most), ("MQN_MULTI", parts.Count), ("MULTI_O1", widths[0]),
+                ("MULTI_O2", parts.Count > 2 ? widths[0] + widths[1] : n), ("MQN_S0", c.S0), ("MQN_S1", c.S1));
+            if (parts.Count > 2)
+            {
+                macros["MQN_S2"] = c.S2.ToString(CultureInfo.InvariantCulture);
+            }
+
+            foreach (var (name, value) in DiagnosticSwitches.NativeMmqExtraMacros)
+            {
+                macros[name] = value;
+            }
+
+            macros["MQN_RAW"] = raw ? "1" : "0";
+            var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", "", "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(c.TileRows, raw, type),
+                _opt.Target, macros, _opt.Cache);
+            long units = memberColumns[0] * c.S0 + memberColumns[1] * c.S1 + (parts.Count > 2 ? memberColumns[2] * c.S2 : 0);
+            return new KernelVariant(b => serves(b) && Config(rowsOf(b)) == c, kernel, b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)units, 1));
+        }).ToArray();
+        KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
+        KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
+        var outer = _launchCondition;
+        _launchCondition = null;
+        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {type} native mmq", group.Members, variants,
+            [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), .. weights, .. outputs, Pointer(scratch), Pointer(arrivals), first.Tokens],
+            [first.Activations, .. parts.Select(pt => pt.Weight)], [.. parts.Select(pt => pt.Output), scratch, arrivals]);
+        _launchCondition = outer;
+        group.MmqServes = serves;
     }
 }

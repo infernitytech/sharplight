@@ -625,6 +625,107 @@ public sealed class CudaCodeTests
         }
     }
 
+    /// <summary>
+    /// q / k / v projections of one K-quant format on the hand-written int8 MMA GEMM (<c>gemm_mmq_native.cu</c>, 65+ rows on Ada) run as
+    /// one multi-output launch (MQN_MULTI), each member with the K split its own launch takes in the group. The widest member keeps its
+    /// own split, so its product is bit-identical to the same projection compiled alone. The others are bit-identical where the group's
+    /// split equals their own (K = 512: never split), and otherwise within the split's rounding. Every product is close to the
+    /// CPU's. Biases (as for Qwen2) run after the multi-output launch.
+    /// </summary>
+    [Theory]
+    [InlineData("q4_k", 100, 512, false)]
+    [InlineData("q4_k", 300, 512, true)]
+    [InlineData("q6_k", 200, 512, false)]
+    [InlineData("q8_0", 160, 512, false)]
+    [InlineData("q5_k", 512, 4096, false)]
+    [InlineData("q4_k", 512, 4096, true)]
+    [InlineData("q4_k", 130, 4096, false)]
+    public void NativeMmqMultiGemmMatchesItsMembers(string format, int rows, int k, bool bias)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred), "The GPU does not prefer the int8 MMA GEMM (GeForce Ada).");
+        var type = DataType.Get(format);
+        // q / k / v widths of a 4:1 grouped attention; the last member's width is not a multiple of the 128-row column tiles.
+        int[] widths = k == 512 ? [1024, 256, 208] : [4096, 1024, 1024];
+        var together = RunMmqProjections(provider.OpenDevice(info), rows, k, type, widths, bias, [0, 1, 2]);
+        var cpuProvider = new Cpu.CpuProvider();
+        var cpu = RunMmqProjections(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), rows, k, type, widths, bias, [0, 1, 2]);
+        for (int o = 0; o < widths.Length; o++)
+        {
+            var alone = RunMmqProjections(provider.OpenDevice(info), rows, k, type, widths, bias, [o])[0];
+            bool sameSplit = k == 512 || o == 0;
+            double scale = cpu[o].Max(MathF.Abs);
+            for (int i = 0; i < alone.Length; i++)
+            {
+                if (sameSplit)
+                {
+                    Assert.True(BitConverter.SingleToInt32Bits(alone[i]) == BitConverter.SingleToInt32Bits(together[o][i]),
+                        $"y{o}[{i}]: {together[o][i]} vs {alone[i]} alone");
+                }
+                else
+                {
+                    Assert.True(Math.Abs(alone[i] - together[o][i]) <= 1e-5 * scale, $"y{o}[{i}]: {together[o][i]} vs {alone[i]} alone");
+                }
+
+                // 8-bit activations on the GPU against the CPU's products.
+                Assert.True(Math.Abs(cpu[o][i] - together[o][i]) <= 2e-2 * scale, $"y{o}[{i}]: {together[o][i]} vs the CPU's {cpu[o][i]}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The projections <paramref name="members"/> of <see cref="NativeMmqMultiGemmMatchesItsMembers"/> on one device (the same weights,
+    /// bias rows and activations whichever members a graph holds).
+    /// </summary>
+    private static float[][] RunMmqProjections(IComputeDevice device, int rows, int k, DataType type, int[] widths, bool bias, int[] members)
+    {
+        using (device)
+        {
+            var tg = new TG("cuda-mmq-multi-gemm");
+            // The projections read a norm's output (arena rows, so they share one q8_1 copy), as in an attention layer.
+            var x = tg.B.RmsNorm(tg.InF("x", TG.T, k), tg.W("norm", DataType.F32, new Shape(k), Rnd.WeightBytes(DataType.F32, k, 60, 1f)), 1e-6f);
+            foreach (int o in members)
+            {
+                var w = tg.W("w" + o, type, new Shape(widths[o], k), Rnd.WeightBytes(type, (long)widths[o] * k, 70 + o, 0.05f));
+                var y = tg.B.MatMul(x, w);
+                if (bias)
+                {
+                    y = tg.B.Add(y, tg.W("b" + o, DataType.F32, new Shape(widths[o]), Rnd.WeightBytes(DataType.F32, widths[o], 80 + o, 0.5f)));
+                }
+
+                tg.B.Output("y" + o, y);
+            }
+
+            var graph = tg.B.Build();
+            using var model = CompiledModel.Compile(graph, new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 512, ContextLength = 512 },
+                ReservePerDevice = 0,
+            });
+            var input = new float[rows * k];
+            for (int i = 0; i < input.Length; i++)
+            {
+                input[i] = MathF.Sin(i * 0.37f) + 0.3f * MathF.Cos(i * 0.011f);
+            }
+
+            model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
+            var parameters = new RunParameters();
+            parameters.Symbols["T"] = rows;
+            model.Run(parameters);
+            var outputs = new float[members.Length][];
+            for (int i = 0; i < members.Length; i++)
+            {
+                outputs[i] = new float[rows * widths[members[i]]];
+                model.GetOutput<float>("y" + members[i], outputs[i]);
+            }
+
+            return outputs;
+        }
+    }
+
     [Theory]
     [InlineData(64, 0, true)]
     [InlineData(64, 100, true)]
