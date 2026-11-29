@@ -12,7 +12,7 @@ internal sealed class SurveyOptions
         ProviderName = arguments[1];
         MaxRuns = int.Parse(Value("--runs") ?? "30", CultureInfo.InvariantCulture);
         BudgetSeconds = double.Parse(Value("--budget-s") ?? "4", CultureInfo.InvariantCulture);
-        DeviceIndex = int.Parse(Value("--device") ?? "0", CultureInfo.InvariantCulture);
+        DeviceIndex = Value("--device") is { } device ? int.Parse(device, CultureInfo.InvariantCulture) : null;
         BatchOverride = Value("--batch") is { } batch ? int.Parse(batch, CultureInfo.InvariantCulture) : null;
         DumpDirectory = Value("--dump");
         ReducedPrecision = arguments.Contains("--reduced-precision");
@@ -31,8 +31,8 @@ internal sealed class SurveyOptions
     /// <summary>The timing budget in seconds (at least three runs are always timed).</summary>
     public double BudgetSeconds { get; }
 
-    /// <summary>Index of the device to open.</summary>
-    public int DeviceIndex { get; }
+    /// <summary>Position of the device in the provider's list; null = the first discrete GPU, else the first device.</summary>
+    public int? DeviceIndex { get; }
 
     /// <summary>The batch size overriding the manifest's first batch, or null.</summary>
     public int? BatchOverride { get; }
