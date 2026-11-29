@@ -24291,6 +24291,28 @@ full-length caches for every layer (`SHARPLIGHT_DISABLE_FEATURES=window_kv`, 2 s
   That is still 1.4x serial but 25 % below the 2-slot decoder. Admission by the blocks a request will hold at prompt + max_tokens is
   #381. With 1 window slot nothing is admitted next to a long sequence (serial speed, no preemptions).
 
+### 195.3.1 Admission by the window blocks at prompt + max_tokens (#381)
+
+`HasKvRoomFor` now counts every running sequence and the new one in the window pool as min(ceil((length + pending prompt + tokens still
+to generate) / 16) + 1, a slot's share), under either `KvAdmission` policy (the main pool's admission is unchanged). Same runs as above
+(`bench/results/s381/engine.sh`, raw data `bench/results/s381`, ids compared with the s375 references by `s375/compare.py`):
+
+| prompts + generated | decoder | before: tok/s (preemptions) | after: tok/s (preemptions) | parity after |
+|---|---|---|---|---|
+| 512 + 1024 | 8 slots, window slots 2 | 60.6 (183) | 80.1 (0) | 8 / 8 = full caches concurrent (2 slots) |
+| | 8 slots, window slots 1 | 42.9 (0) | 42.5 (0) | 8 / 8 = full caches serial |
+| 1536 + 256 | 8 slots, window slots 2 | 69.4 (0) | 69.1 (0) | 8 / 8 = full caches concurrent (2 slots) |
+| | 8 slots, window slots 1 | 39.5 (0) | 39.1 (0) | 8 / 8 = full caches serial |
+
+* The 512 + 1024 case now matches the 2-slot decoder (80.1 / 80.3 tok/s) and, batching two at a time like it, its tokens exactly.
+* Short requests that stay within the window (prompt + max_tokens below a window) still run more than n at a time
+  (`WindowKvCacheTests.ShortSequences_RunTogetherInAWindowPoolOfOneWindow`). A request with a large max_tokens that stops early holds
+  a full share in admission's count until it finishes; that is the price of never preempting.
+* Tests: `WindowKvCacheTests.ShortPromptsThatOutgrowTheWindow_AreNotAdmittedOnlyToBePreempted` (Queue / Preempt; 17 preemptions before
+  under Preempt), `MainPoolShort_PreemptedSequencesRecomputeWithinAWindowPool` (was `BothPoolsShort_…`: with a 1-window pool the
+  sequences now run one at a time, so the main pool is made short instead). Serving.Tests 540 / 540 (20 model skips),
+  `WindowKvParityTests` + `SessionWindowKvTests` + `DecoderFitTests` 21 / 21 on CPU and CUDA.
+
 ### 195.4 Tests
 
 `WindowKvParityTests` (12 cases: tiny Cohere2 MoE GGUF / HF and tiny Gemma 4 MoE GGUF, CPU and GPU, including

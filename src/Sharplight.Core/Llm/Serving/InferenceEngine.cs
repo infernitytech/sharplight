@@ -782,8 +782,10 @@ public sealed class InferenceEngine : IDisposable
         return available - reserve >= need && HasWindowRoom();
 
         // A window pool smaller than every slot's window (IBatchDecoder.KvWindowBlocksTotal): the running sequences and this one each keep
-        // up to a window of blocks (fewer while shorter than a window) next to one step's new rows. Idle slots' window blocks are evicted
-        // when needed (EnsureKvBlocksForDecode), so they count as free.
+        // up to a window of blocks (fewer while shorter than a window) next to one step's new rows. A sequence counts by the blocks it holds
+        // once it has generated all its MaxTokens, whatever the admission policy: the window bounds that by a slot's share, and counting the
+        // next token only admits short prompts that outgrow the pool as they decode and are preempted over and over (#381). Idle slots'
+        // window blocks are evicted when needed (EnsureKvBlocksForDecode), so they count as free.
         bool HasWindowRoom()
         {
             int slotBlocks = _decoder.KvWindowSlotBlocks;
@@ -797,11 +799,13 @@ public sealed class InferenceEngine : IDisposable
             foreach (var a in _active)
             {
                 int pending = a.Prefilling && a.Leader is null ? a.Prompt.Length - a.PromptPos : 0;
-                windowNeed += WindowBlocks((long)_decoder.Length(a.Slot!.Index) + pending + Growth(a));
+                windowNeed += WindowBlocks((long)_decoder.Length(a.Slot!.Index) + pending + Remaining(a));
             }
 
-            windowNeed += WindowBlocks((long)seq.Prompt.Length + Growth(seq));
+            windowNeed += WindowBlocks((long)seq.Prompt.Length + Remaining(seq));
             return windowNeed <= _decoder.KvWindowBlocksTotal;
+
+            static long Remaining(EngineSequence s) => Math.Max(1, (long)s.MaxTokens - s.Generated);
 
             // Blocks of a sequence of this many tokens and a copy-on-write block, at most a window's.
             long WindowBlocks(long tokens) => Math.Min(slotBlocks, (tokens + bs - 1) / bs + 1);

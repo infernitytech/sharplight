@@ -180,6 +180,25 @@ public sealed class WindowKvCacheTests
         Assert.True(d.WindowKeysChecked > 8 * 120 * Window / 2, $"only {d.WindowKeysChecked} window keys checked");
     }
 
+    [Theory]
+    [InlineData(KvAdmissionPolicy.Queue)]
+    [InlineData(KvAdmissionPolicy.Preempt)]
+    public async Task ShortPromptsThatOutgrowTheWindow_AreNotAdmittedOnlyToBePreempted(KvAdmissionPolicy admission)
+    {
+        // #381 (Gemma 4 31B, 8 slots, window pool of 2 windows): prompts shorter than a window that generate past it were admitted by
+        // their prompt blocks, then preempted over and over as they grew. Admission counts the window blocks they hold at MaxTokens.
+        int pool = PoolFor(2, 32);
+        var d = new FakeBatchDecoder(8, kvBlockSize: BlockSize, kvBlocks: 512, maxBatchTokens: 32, kvWindow: Window, windowPoolBlocks: pool);
+        d.Script(Loop, loop: true);
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { KvAdmission = admission, StepCost = CostlyRows() });
+        var hs = Enumerable.Range(0, 8).Select(i => e.Submit(Req("p" + (char)('a' + i), max: 40))).ToList();
+        var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
+        Assert.All(rs, r => Assert.Equal(Looped(40), r.Text));
+        Assert.Equal(0, e.GetMetrics().Preemptions);
+        Assert.Contains(d.Steps, step => step.Length > 1);
+        Assert.True(d.PeakWindowBlocksHeld <= pool, $"window blocks held: {d.PeakWindowBlocksHeld} of {pool}");
+    }
+
     [Fact]
     public async Task ShortSequences_RunTogetherInAWindowPoolOfOneWindow()
     {
@@ -260,16 +279,19 @@ public sealed class WindowKvCacheTests
     }
 
     [Fact]
-    public async Task BothPoolsShort_PreemptedSequencesRecompute()
+    public async Task MainPoolShort_PreemptedSequencesRecomputeWithinAWindowPool()
     {
-        int pool = PoolFor(1, 16);
-        var d = new FakeBatchDecoder(3, kvBlockSize: BlockSize, kvBlocks: 14, maxBatchTokens: 16, kvWindow: Window, windowPoolBlocks: pool);
+        // Admission keeps the window pool from running short by decode growth (it counts each sequence's window blocks at MaxTokens, #381),
+        // so the main pool runs short here: the preempted sequences recompute their context within the window pool too.
+        int pool = PoolFor(2, 16);
+        var d = new FakeBatchDecoder(3, kvBlockSize: BlockSize, kvBlocks: 10, maxBatchTokens: 16, kvWindow: Window, windowPoolBlocks: pool);
         d.Script("0123456789abcdefghij");
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { KvAdmission = KvAdmissionPolicy.Preempt });
         var hs = Enumerable.Range(0, 3).Select(i => e.Submit(Req("p" + i, max: 20))).ToList();
         var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
         Assert.All(rs, r => Assert.Equal("0123456789abcdefghij", r.Text));
         Assert.True(e.GetMetrics().Preemptions >= 1);
+        Assert.True(d.PeakWindowBlocksHeld <= pool, $"window blocks held: {d.PeakWindowBlocksHeld} of {pool}");
     }
 
     [Fact]
