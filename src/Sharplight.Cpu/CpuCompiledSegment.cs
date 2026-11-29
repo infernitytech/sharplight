@@ -62,6 +62,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             foreach (var node in segment.Nodes)
             {
                 options.CancellationToken.ThrowIfCancellationRequested();
+                _lowering++;
                 if (!_absorbed.Contains(node))
                 {
                     Lower(node, device);

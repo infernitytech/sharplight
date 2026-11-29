@@ -23271,3 +23271,68 @@ macos.yml run go here.
 Bit identity end to end: greedy text of Qwen3-0.6B Q8_0 and Qwen2.5-0.5B Q4_K_M (Q5_0 / Q8_0 / Q4_K / Q6_K tensors), 40 tokens, emulated
 sdot, is the same with `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` and `=1`. Tests: Sharplight.Cpu.Tests (2413) pass at the default ISA, with
 `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1`, at `scalar`, and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` with either Q5_0 spread.
+
+## 184. Arm64 CPU: fused NEON int-dot matvecs for Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328; x86 emulation: single-thread matvec 1.2-2.3x of decode + dot; Arm64 numbers from the next macos.yml run) (AMD Ryzen 9 9950X, loaded shared host, emulated `sdot`) (2026-11-29)
+
+The formats #302 left on Decode + Dot on the sdot tiers now decode in registers (`IntDot.FusedNeonExt.cs`), with the structure of
+§170: signed codes, `sdot` into int32 lanes, one float conversion per 32 values.
+
+- Q4_1 / Q5_1 / IQ4_NL: one generic 32-value block driver (`ISdotBlock32`; two blocks per iteration on their own accumulators). Q4_1
+  takes the nibbles 0..15 as codes, Q5_1 Q5_0's codes q - 16 (`Q5SpreadTable`) with the offset m + 16 d; the offset term
+  min * sum(x) comes from the activation row's group sums (scalar fma per block). IQ4_NL's codebook is a `tbl` (`IntDot.Lookup16`;
+  `pshufb` in the emulation).
+- Q5_K: Q4_K's kernel (mins from the group sums, shared `KMinsSdot`) on codes nibble | qh bit << 4 (qh shifted by two per sub-block pair).
+- IQ4_XS: the IQ4_NL lookup per sub-block, the 6-bit scale (ls - 32) multiplied in int32, d once per 256 values.
+- Two-row forms (`FusedDot2Sdot`) for all five, so MatMulOp's row pairs (#327) cover them.
+
+`IntDotSdotTests.MatvecMicroBench`, `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` (SSSE3 `sdot` emulation; only the
+ratio to decode + dot on the same emulated tier means anything), k = 1024, 16 MiB of rows, single thread:
+
+| format | decode + dot GB/s | fused GB/s | fused / decode | row pairs / fused |
+|---|---|---|---|---|
+| q4_1 | 4.6 | 7.4 | 1.61x | 0.98x |
+| q5_1 | 5.0 | 5.8 | 1.17x | 1.10x |
+| q5_k | 4.7 | 10.5 | 2.22x | 1.05x |
+| iq4_nl | 4.7 | 9.1 | 1.95x | 1.11x |
+| iq4_xs | 5.2 | 12.0 | 2.32x | 0.93x |
+
+End to end: Qwen3-0.6B Q8_0 re-quantized with `sharplight-convert quantize -t q5_k / q4_1 / q5_1 / iq4_nl / iq4_xs` gives the same
+40-token greedy text at `v128` with the emulated fused dots as with decode + dot. Tests: Sharplight.Cpu.Tests (2438) pass at the default
+ISA and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`; `IntDotSdotTests` covers the five formats (random rows, ggml fixture
+records, two rows vs one). The `int-dot neondot` / `int-dot neon` notices of the next macos.yml run carry the Arm64 numbers.
+
+## 185. ONNX CPU: yolov10n PSA's `/model.10/Concat` with no copy left (the Split source `cv1` writes into the concat too, the ffn residual over its dead Split half; Concat 5 → 4 ops, 0.291-0.311 → 0.261-0.287 ms; whole-model minima within the host's noise) (AMD EPYC 7663, 8 threads, loaded shared host) (2026-11-29)
+
+Follow-up of §180 (issue #341). Data: `bench/results/s185` (`ab.sh`, interleaved main / branch, yolov10n b1,
+`SHARPLIGHT_CPU_PROFILE=min`, `taskset -c 16-23`, host load 13-17).
+
+PSA's concat is [Split_0(`cv1`), `Add_1`]. Since §180 `Add_1` (ffn.1's conv with the residual as shortcut) is written into its
+slot, channels 128..255, but `SliceSourceFits` refused to give the Split source `cv1` the concat's channels 0..255: `Add_1` overlaps
+the source's range, where Split_1 lives, and Split_1 is still read by the attention branch. `PlanConcatsInPlace` now accepts a
+source whose range is partly covered by non-slice inputs (`_overlappedSources`) under two cheap checks:
+
+* plan time (`OverlappedSourceDiesFirst`): every descendant of the source, up to the concat, comes before the concat in segment
+  order and is no segment output. Then the concat's own copy of an overlapping input, the latest possible write over the Split half,
+  follows all its readers (nodes run at or before their position: an absorbed node runs in an earlier absorber's step).
+* lower time (`OverlappedReadsDone`): when an overlapping input's producer would write into the concat (`PlaceInConcat`), every
+  value viewing the concat buffer's channels it covers (the source, Split_1, views of them) has only readers lowered before the
+  current node. Otherwise it keeps its own buffer and the concat copies it. The source is not placed once an overlapping input already
+  wrote into the concat (it would overwrite it).
+
+On yolov10n the attention branch (qkv conv, `/model.10/Add` as the proj conv's shortcut) runs before ffn.1, so both inputs are in
+place and the concat step is gone:
+
+| round | main profile sum (ms) | branch profile sum (ms) | main Concat (5 ops, ms) | branch Concat (4 ops, ms) |
+|---|---:|---:|---:|---:|
+| 1 | 16.53 | 16.07 | 0.291 | 0.267 |
+| 2 | 16.16 | 16.21 | 0.311 | 0.261 |
+| 3 | 16.20 | 16.24 | 0.292 | 0.287 |
+
+The Concat totals are dominated by the head's two big concats (`ax2 … > 1x144x8400` alone moves 146-171 µs between runs), so the
+~25 µs drop is mostly that spread; the gain of the removed `clv` copy is the ~5 µs measured in §180. Parity: yolov10n worst RMS 6.2e-6
+on both builds; resnet50-v1-12 and mobilenetv2-12 b1 unchanged.
+
+Tests: Sharplight.Cpu.Tests `ConcatInPlaceTests.SplitSourceUnderAnOverlappingInput` (PSA-shaped block at N = 1 / 2: no concat step;
+with a reader of the Split half after the ffn's writer the residual keeps its buffer and the concat copies it — without the
+lower-time check that case gives wrong results), `DepthwiseShortcutTests` now expects no copied concat input; all 2439 tests at the
+default ISA, `v128` and `scalar`.

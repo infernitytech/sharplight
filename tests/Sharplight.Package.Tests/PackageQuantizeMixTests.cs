@@ -29,10 +29,12 @@ public class PackageQuantizeMixTests
 
     /// <summary>
     /// A decoder-shaped graph of <paramref name="layers"/> layers (q / k / v / o, gate / up / down, a MoE router and <paramref name="experts"/>
-    /// stacked experts when non-zero) with a tied or separate output head; only the weight names, shapes and uses matter.
+    /// stacked experts when non-zero) with a tied or separate output head, the last <paramref name="mtpLayers"/> of them named as NextN
+    /// blocks (<c>mtp.layers.N.</c>); only the weight names, shapes and uses matter.
     /// </summary>
-    private static ModelDefinition Decoder(int layers, bool tied, int experts = 0, int kvRows = Hidden / 2)
+    private static ModelDefinition Decoder(int layers, bool tied, int experts = 0, int kvRows = Hidden / 2, int mtpLayers = 0)
     {
+        string Prefix(int l) => l < layers - mtpLayers ? $"layers.{l}." : $"mtp.layers.{l - (layers - mtpLayers)}.";
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         int seed = 1;
         void Add(string name, Shape shape) => weights[name] = F32(name, shape, seed++);
@@ -44,7 +46,7 @@ public class PackageQuantizeMixTests
 
         for (int l = 0; l < layers; l++)
         {
-            string p = $"layers.{l}.";
+            string p = Prefix(l);
             Add(p + "attention.q.weight", new Shape(Hidden, Hidden));
             Add(p + "attention.k.weight", new Shape(kvRows, Hidden));
             Add(p + "attention.v.weight", new Shape(kvRows, Hidden));
@@ -69,7 +71,7 @@ public class PackageQuantizeMixTests
         int outputs = 0;
         for (int l = 0; l < layers; l++)
         {
-            string p = $"layers.{l}.";
+            string p = Prefix(l);
             b.Output($"kv{outputs++}", b.Add(b.MatMul(x, b.Weight(p + "attention.k.weight")), b.MatMul(x, b.Weight(p + "attention.v.weight"))));
             x = b.Add(x, b.MatMul(b.MatMul(x, b.Weight(p + "attention.q.weight")), b.Weight(p + "attention.o.weight")));
             if (experts > 0)
@@ -138,6 +140,31 @@ public class PackageQuantizeMixTests
     }
 
     [Fact]
+    public void NextN_blocks_are_the_last_llama_cpp_layers()
+    {
+        // 7 trunk layers and one NextN block are llama.cpp's blk.0-7 with n_layer_all = 8: use_more_bits for 0, 3, 6 and 7 (the NextN
+        // block), not the 0 / 2 / 5 / 6 of a 7-layer count with the NextN block as the first layer.
+        var plan = Plan(Decoder(8, tied: true, mtpLayers: 1), "Q4_K_M");
+        int[] more = [0, 3, 6];
+        for (int l = 0; l < 7; l++)
+        {
+            var expected = more.Contains(l) ? DataType.Q6_K : DataType.Q4_K;
+            Assert.Equal(expected, plan[$"layers.{l}.attention.v.weight"].To);
+            Assert.Equal(expected, plan[$"layers.{l}.mlp.down.weight"].To);
+        }
+
+        Assert.Equal(DataType.Q6_K, plan["mtp.layers.0.attention.v.weight"].To);
+        Assert.Equal(DataType.Q6_K, plan["mtp.layers.0.mlp.down.weight"].To);
+        Assert.Equal(DataType.Q4_K, plan["mtp.layers.0.mlp.up.weight"].To);
+
+        // Q3_K_M raises the first two attention.v in llama order: the trunk's, not the NextN block's.
+        var q3 = Plan(Decoder(8, tied: true, mtpLayers: 1), "Q3_K_M");
+        Assert.Equal(DataType.Q5_K, q3["layers.0.attention.v.weight"].To);
+        Assert.Equal(DataType.Q5_K, q3["layers.1.attention.v.weight"].To);
+        Assert.Equal(DataType.Q4_K, q3["mtp.layers.0.attention.v.weight"].To);
+    }
+
+    [Fact]
     public void Untied_models_keep_the_embedding_table_at_the_base_type()
     {
         var plan = Plan(Decoder(4, tied: false), "Q5_K_M");
@@ -199,6 +226,84 @@ public class PackageQuantizeMixTests
         var plan = Plan(Decoder(8, tied: true), "Q4_K_M", o => o.Overrides.Add((new Regex(@"attention\.v"), DataType.Q8_0)));
         Assert.Equal(DataType.Q8_0, plan["layers.1.attention.v.weight"].To);
         Assert.Equal(DataType.Q8_0, plan["layers.0.attention.v.weight"].To);
+    }
+
+    /// <summary>
+    /// Product weights with rows of <paramref name="columns"/> (GLM-5-Next's tiny <c>attn_q_b</c> has 48): one f32, one bf16, one f16
+    /// and an f32 one an override names.
+    /// </summary>
+    private static ModelDefinition UnusualRows(int columns)
+    {
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        WeightInfo Typed(string name, DataType type, int seed)
+        {
+            var f = Random(64 * columns, seed);
+            byte[] bytes = type == DataType.F32 ? MemoryMarshal.AsBytes(f.AsSpan()).ToArray() : new byte[type.ByteSize(64L * columns)];
+            if (type != DataType.F32)
+            {
+                CpuWeightRequantizer.Instance.Convert(DataType.F32, MemoryMarshal.AsBytes(f.AsSpan()), type, bytes, 64, columns);
+            }
+
+            return new WeightInfo { Name = name, Type = type, Shape = new Shape(64, columns), Source = new BytesSource(bytes) };
+        }
+
+        weights["f32.weight"] = Typed("f32.weight", DataType.F32, 1);
+        weights["bf16.weight"] = Typed("bf16.weight", DataType.BF16, 2);
+        weights["f16.weight"] = Typed("f16.weight", DataType.F16, 3);
+        weights["named.weight"] = Typed("named.weight", DataType.F32, 4);
+        var b = new GraphBuilder("decode", n => weights.GetValueOrDefault(n));
+        var x = b.Input("x", InputRole.Other, DataType.F32, new Shape(Dim.Sym("T"), columns));
+        foreach (var name in weights.Keys)
+        {
+            b.Output(name.Replace(".weight", "", StringComparison.Ordinal), b.MatMul(x, b.Weight(name)));
+        }
+
+        return new ModelDefinition
+        {
+            Architecture = "test_arch",
+            Name = "unusual-rows",
+            Weights = weights,
+            Graphs = new Dictionary<string, ComputeGraph> { ["decode"] = b.Build() },
+            Properties = new Dictionary<string, object>(),
+        };
+    }
+
+    [Theory]
+    [InlineData("q8_0", 48)]
+    [InlineData("Q4_K_M", 48)]
+    [InlineData("q6_k", 48)]
+    [InlineData("q4_0", 80)]
+    public void Rows_that_fit_no_block_nor_fallback_become_f16_as_in_llama_cpp(string type, int columns)
+    {
+        var mix = QuantizationMix.TryGet(type);
+        var options = new PackageQuantizeOptions
+        {
+            Type = mix?.Type ?? DataType.Get(type),
+            Mix = mix,
+            Requantizer = CpuWeightRequantizer.Instance,
+        };
+        options.Overrides.Add((new Regex(@"^named\."), DataType.Q8_0));
+        var plan = PackageQuantizer.Plan(UnusualRows(columns), options).ToDictionary(d => d.Name);
+
+        // llama.cpp's tensor_type_fallback: "must use F16 due to unusual shape".
+        Assert.Equal(DataType.F16, plan["f32.weight"].To);
+        Assert.Contains($"f16 for rows of {columns}", plan["f32.weight"].Reason);
+
+        // bf16 stays bf16 (llama.cpp's f16 can overflow), f16 is already there, and an explicit override keeps the source.
+        Assert.Equal(DataType.BF16, plan["bf16.weight"].To);
+        Assert.Equal(DataType.F16, plan["f16.weight"].To);
+        Assert.Equal(DataType.F32, plan["named.weight"].To);
+        Assert.Contains("do not hold whole", plan["named.weight"].Reason);
+    }
+
+    [Fact]
+    public void Rows_that_fit_the_fallback_still_take_it()
+    {
+        // 96 columns: no Q4_K super-block, but whole Q5_0 blocks (llama.cpp's fallback_type_for).
+        var plan = PackageQuantizer.Plan(UnusualRows(96), new PackageQuantizeOptions { Type = DataType.Q4_K, Requantizer = CpuWeightRequantizer.Instance })
+            .ToDictionary(d => d.Name);
+        Assert.Equal(DataType.Q5_0, plan["f32.weight"].To);
+        Assert.Equal(DataType.Q5_0, plan["bf16.weight"].To);
     }
 
     [Fact]

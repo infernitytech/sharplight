@@ -349,12 +349,15 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     indexer, small delta-attention and MLA latent weights of GLM-5-Next, Raon-1 mini, Kimi K3.1, ...). The architecture comes from the
     `general.source_architecture` metadata (the GGUF `general.architecture` or Hugging Face `model_type`, stored at import since #320;
     `--source-arch` names it for older packages). Plans are compared with `llama-quantize --dry-run` by
-    `tools/parity/quantize_plan_compare.py`. As llama.cpp's `tensor_requires_imatrix`,
+    `tools/parity/quantize_plan_compare.py`. NextN blocks (`mtp.layers.N`) count as llama.cpp's last layers `blk.<trunk + N>` in the
+    layer rules and the `attention.v` / `ffn_down` ranks, and in the layer count (`n_layer_all`, #339). As llama.cpp's `tensor_requires_imatrix`,
     a weight converted to iq1 / iq2 / iq3_xxs (or q2_k in `Q2_K_S`), other than the embedding table and the output head, needs an
     importance-matrix entry (a dry run only lists them). `--imatrix` reads `llama-imatrix` output (GGUF or legacy `.dat`, `ImportanceMatrixFile` in Import.Gguf; llama.cpp
     names are renamed to canonical ones) and encodes with ggml's importance-weighted quantizers (`quantize_q4_K(…, quant_weights)`,
     per expert for stacked experts); weights without an entry use the reference quantizers. K-quant
-    targets fall back to q5_0 / q5_1 / q8_0 / q4_0 (the iq formats to iq4_nl) for rows that are not multiples of 256, as llama.cpp does; weights already stored with
+    targets fall back to q5_0 / q5_1 / q8_0 / q4_0 (the iq formats to iq4_nl) for rows that are not multiples of 256, as llama.cpp does, and f32 weights whose rows fit no block of the target nor of its
+    fallback become f16 (llama.cpp's "must use F16 due to unusual shape", e.g. tiny GLM-5-Next's 48-column `q_up` at q8_0; bf16
+    weights keep bf16 there, where llama.cpp writes f16, and `--tensor-type` targets keep the source, #340); weights already stored with
     as few bits per element as the target are kept unless `--allow-upcast`. The stored graphs are rebuilt against the new weight
     types (and type-checked); WLAY / WACT facts of converted weights (scale row block, activation scheme) are reset, since they
     described the old format. Artifact sets are dropped by default: the re-typed graphs need other kernels (code entries are
