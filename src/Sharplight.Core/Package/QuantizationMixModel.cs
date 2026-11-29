@@ -133,7 +133,9 @@ internal sealed partial class QuantizationMixModel
             return WeightCategory.AttentionV;
         }
 
-        if (name.EndsWith("attention.k.weight", StringComparison.Ordinal))
+        // llama.cpp matches "attn_k.weight" anywhere in the name, so the sparse indexer's key projection (GGUF indexer.attn_k, quantized
+        // where the architecture does not exclude it: DeepSeek-V3.2, glm-dsa) is attention k too (#346).
+        if (name.EndsWith("attention.k.weight", StringComparison.Ordinal) || name.EndsWith("attention.indexer.k.weight", StringComparison.Ordinal))
         {
             return WeightCategory.AttentionK;
         }

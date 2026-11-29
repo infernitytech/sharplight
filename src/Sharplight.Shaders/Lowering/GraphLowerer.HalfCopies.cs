@@ -92,10 +92,10 @@ public sealed partial class GraphLowerer
                 long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
                 ActivationCode reader = UseFp8Gemm(w.Weight, type, k) && !UseMmq(type, n, k) ? ActivationCode.Fp8
                     : UseMmq(type, n, k) ? ActivationCode.Q8_1 : ActivationCode.F16;
-                if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, k) - 1 >= NormCopyPrefillMinRows)
+                if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, k) - 1 >= NormCopyPrefillMinRows)
                 {
                     reader = ActivationCode.F16;
-                    maxRows = Math.Min(maxRows, MmqMinRowsFor(type, k) - 1);
+                    maxRows = Math.Min(maxRows, MmqMinRowsFor(type, n, k) - 1);
                 }
 
                 if (reader == ActivationCode.Q8_1 || (code is { } c && c != reader))
@@ -351,7 +351,7 @@ public sealed partial class GraphLowerer
     {
         long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
         if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || k % 32 != 0 || k == 0
-            || RootOf(value) != value || _producerQ8Copies.ContainsKey(value) || _q8Copies.ContainsKey(value) || !Int8GemmReads(value, k))
+            || RootOf(value) != value || _producerQ8Copies.ContainsKey(value) || _q8Copies.ContainsKey(value) || Int8GemmMinRows(value, k) is null)
         {
             return null;
         }
@@ -372,9 +372,13 @@ public sealed partial class GraphLowerer
         return copy;
     }
 
-    /// <summary>True when a matmul of the segment reads <paramref name="value"/> as x (rows of <paramref name="k"/> values) on the int8 GEMMs.</summary>
-    private bool Int8GemmReads(Value value, long k)
+    /// <summary>
+    /// The first step row count from which a matmul of the segment reads <paramref name="value"/> as x (rows of <paramref name="k"/>
+    /// values) on the int8 GEMMs (the smallest <see cref="MmqMinRowsFor"/> of those readers), or null when none does.
+    /// </summary>
+    private long? Int8GemmMinRows(Value value, long k)
     {
+        long? first = null;
         foreach (var node in _seg.Nodes)
         {
             if (node.Op.Name != "MatMul" || node.Inputs.Length < 2 || RootOf(node.Inputs[0]) != value || node.Inputs[1].Shape.Rank != 2
@@ -387,11 +391,12 @@ public sealed partial class GraphLowerer
             var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
             if (type != DataType.F32 && UseMmq(type, w.Shape.Dims[0].Fixed, k))
             {
-                return true;
+                long from = MmqMinRowsFor(type, w.Shape.Dims[0].Fixed, k);
+                first = first is { } f ? Math.Min(f, from) : from;
             }
         }
 
-        return false;
+        return first;
     }
 
     /// <summary>

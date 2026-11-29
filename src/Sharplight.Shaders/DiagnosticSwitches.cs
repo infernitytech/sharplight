@@ -295,6 +295,12 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=n</c>: activation rows from which the hand-written int8 MMA GEMM serves a matmul.</summary>
     public static long? NativeMmqMinRows { get; } = Read("SHARPLIGHT_NATIVE_MMQ_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N=n</c>: output columns from which Q6_K matmuls take the hand-written int8 MMA GEMM where it is
+    /// not preferred (Blackwell; default 4096, 0 = every width).
+    /// </summary>
+    public static long? NativeMmqQ6KMinColumns { get; } = Read("SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
     /// <summary><c>SHARPLIGHT_NATIVE_MMQ_BM=64|128</c>: token rows of the hand-written int8 MMA GEMM's tile, or null (chosen per batch).</summary>
     public static int? NativeMmqTileRows { get; } = Read("SHARPLIGHT_NATIVE_MMQ_BM") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
 

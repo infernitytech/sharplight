@@ -35,10 +35,10 @@ public sealed partial class GraphLowerer
         => NativeMmqAvailable && NativeMmqServes(type) && k % 256 == 0 && NativeMmqSharedBytes(128, NativeMmqRaw(type), type) <= _opt.MaxSharedMemory;
 
     /// <summary>
-    /// True when the hand-written int8 MMA GEMM serves weights of <paramref name="type"/> on this target: one of its formats, Q6_K only
-    /// where it is preferred (<see cref="NativeMmqPreferred"/>); <c>SHARPLIGHT_NATIVE_MMQ_FORMATS</c> overrides the list.
+    /// True when the hand-written int8 MMA GEMM serves weights of <paramref name="type"/> on this target: one of its formats (from
+    /// <see cref="NativeMmqMinRowsFor"/> rows); <c>SHARPLIGHT_NATIVE_MMQ_FORMATS</c> overrides the list.
     /// </summary>
-    private bool NativeMmqServes(DataType type)
+    private static bool NativeMmqServes(DataType type)
     {
         int format = NativeMmqFormat(type);
         if (format == 0)
@@ -46,22 +46,15 @@ public sealed partial class GraphLowerer
             return false;
         }
 
-        if (DiagnosticSwitches.NativeMmqFormats is { } only)
-        {
-            return only.Contains(format == 8 ? "q8_0" : $"q{format}_k");
-        }
-
-        return format != 6 || NativeMmqPreferred;
+        return DiagnosticSwitches.NativeMmqFormats is not { } only || only.Contains(format == 8 ? "q8_0" : $"q{format}_k");
     }
 
     /// <summary>
     /// True when the hand-written int8 MMA GEMM is preferred over the f16 GEMMs for all its formats from 65 rows
     /// (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>, GeForce Ada; or forced with <c>SHARPLIGHT_NATIVE_MMQ=1</c>). Elsewhere
-    /// (Blackwell) it serves Q4_K / Q5_K from 65 rows and Q8_0 from 128, the matmuls Q8_0 takes the int8 GEMMs for anyway
-    /// (<see cref="MmqLargeOnlyFormats"/>), and leaves Q6_K to the f16 GEMMs even with the raw ring (benchmarks §198, RTX PRO 4500:
-    /// Qwen3-8B Q4_K_M prefill with Q6_K on it −1.0..−1.8 % at 96-192 and 512 tokens, +0.4..+1.0 % at 1024-8192; from 1024 rows only,
-    /// −0.9 % at 512 since a format on the int8 GEMMs keeps the other prompt GEMM paths off below its threshold too, +0.1 / +0.2 % at
-    /// 1024 / 2048).
+    /// (Blackwell) it serves Q4_K / Q5_K from 65 rows, Q8_0 from 128 for the matmuls Q8_0 takes the int8 GEMMs for anyway
+    /// (<see cref="MmqLargeOnlyFormats"/>) and Q6_K from 1024 (see <see cref="NativeMmqMinRowsFor"/>) for weights of at least 4096 rows
+    /// (<see cref="NativeMmqMinColumnsFor"/>).
     /// </summary>
     private bool NativeMmqPreferred => _opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || DiagnosticSwitches.NativeMmq == "1";
 
@@ -105,10 +98,22 @@ public sealed partial class GraphLowerer
     /// K-quant decode GEMM: Q4_K [4096 → 12288] 94 / 72 / 63 vs 62 / 52 / 66, Q6_K [12288 → 4096] 107 / 108 / 109 vs 70 / 66 / 74; at 128
     /// rows 86 vs 156 (gemm_cm2) and 140 vs 166). Where it is not preferred (Blackwell) Q4_K / Q5_K too, since the raw ring (benchmarks
     /// §198, RTX PRO 4500: MatMulPrefill 0.56-0.87x of the f16 GEMMs at 80-192 rows, Qwen3-8B Q4_K_M prefill +22-26 % at 96 / 128 / 192
-    /// tokens; the staged form's 256, RTX PRO 6000 §155, is gone), but Q8_0 from 128 (Qwen3.8-27B Q8_0 0.93 / 1.17 / 1.23x at 96 / 128 / 256).
+    /// tokens; the staged form's 256, RTX PRO 6000 §155, is gone), but Q8_0 from 128 (Qwen3.8-27B Q8_0 0.93 / 1.17 / 1.23x at 96 / 128 / 256)
+    /// and Q6_K from 1024 (§198: Qwen3-8B Q4_K_M prefill with Q6_K on it from 65 rows −1..−2 % up to 512 tokens, +0.4..+1.1 % from 1024;
+    /// §199: from 1024 rows, with the smaller batches lowered as with Q6_K off, ±0.2 % up to 512 and +0.9..+1.2 % at 1024-8192).
     /// </summary>
     private long NativeMmqMinRowsFor(DataType type)
-        => DiagnosticSwitches.NativeMmqMinRows ?? (type == ShaderTypes.Q8_0R && !NativeMmqPreferred ? 128 : 65);
+        => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? 65 : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024 : 65);
+
+    /// <summary>
+    /// Output columns (weight rows N) from which the int8 GEMMs serve a matmul with weights of <paramref name="type"/> because the
+    /// hand-written int8 MMA GEMM serves them (<see cref="NativeMmqByDefault"/>): Q6_K from 4096 where that GEMM is not preferred
+    /// (Blackwell; benchmarks §200: Qwen3-8B's attn_v [4096 → 1024] took 3.79 ms + 0.82 ms quantize_q8_1 on it at 2048 tokens against
+    /// 3.04 ms gemm_cm2 split-K + 0.92 ms to_f16; narrower Q6_K weights lower as with Q6_K off), every width otherwise;
+    /// <c>SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N=n</c> overrides the Q6_K bound (0: every width, the §199 rule).
+    /// </summary>
+    private long NativeMmqMinColumnsFor(DataType type)
+        => type != DataType.Q6_K || NativeMmqPreferred ? 0 : DiagnosticSwitches.NativeMmqQ6KMinColumns ?? 4096;
 
     /// <summary>Token rows of the hand-written int8 MMA GEMM's tile for <paramref name="rows"/> rows: 64 up to 64 rows, else 128.</summary>
     private static int NativeMmqTileRows(long rows) => DiagnosticSwitches.NativeMmqTileRows ?? (rows <= 64 ? 64 : 128);
@@ -135,7 +140,7 @@ public sealed partial class GraphLowerer
     /// </summary>
     private void EmitNativeMmq(MatMulPlan p, TensorRef quantized, long minRows, long rowsMax)
     {
-        var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, "", dual: false, q8Only: null,
+        var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, "", dual: false, q8Only: null, y8From: long.MaxValue,
             NativeMmqSplitOf(p.Node, p.N, p.K));
         // A member of a q / k / v group leaves the batches the group's multi-output form serves to it (emitted after the last member).
         if (DiagnosticSwitches.NativeMmqMulti is not ("0" or "own") && p.RowsPerLead == 1 && DenseRowsOf(p.Y, p.N)
@@ -177,7 +182,7 @@ public sealed partial class GraphLowerer
             return null;
         }
 
-        long minRows = Math.Max(Math.Max(MmqMinRowsFor(weightA.Type, k), NativeMmqMinRowsFor(weightA.Type)), fusedBelow + 1);
+        long minRows = Math.Max(Math.Max(MmqMinRowsFor(weightA.Type, n, k), NativeMmqMinRowsFor(weightA.Type)), fusedBelow + 1);
         long rowsMax = x.Shape[0];
         if (rowsMax < minRows)
         {
@@ -196,16 +201,19 @@ public sealed partial class GraphLowerer
         // The q8_1 rows of the product for the next int8 GEMM (the down projection after gate / up): written in the store instead of
         // that GEMM's quantize_q8_1 launch over y (Qwen3-8B at 2048 rows: 131 µs per layer); without f32 rows once every reader
         // of the product takes them (decided after lowering: ReadersUseCopy).
-        var y8 = DiagnosticSwitches.NativeMmqDualQ8 && n % 32 == 0 ? ProducerQ8Copy(output, y, serves) : null;
+        // Written from the first row count an int8 GEMM reads them at (the down projection's MmqMinRowsFor, which may lie above this
+        // form's: Q6_K from 1024 rows on Blackwell); below it the readers take the f32 rows, as with their format off the int8 GEMMs.
+        long y8From = Math.Max(minRows, Int8GemmMinRows(output, n) ?? long.MaxValue);
+        var y8 = DiagnosticSwitches.NativeMmqDualQ8 && n % 32 == 0 && y8From <= rowsMax ? ProducerQ8Copy(output, y, r => r >= y8From && r <= rowsMax) : null;
         bool q8Only = false;
         if (y8 is not null)
         {
-            _deferredCopyChecks.Add(() => q8Only = ReadersUseCopy(output, minRows, rowsMax));
+            _deferredCopyChecks.Add(() => q8Only = ReadersUseCopy(output, y8From, rowsMax));
         }
 
         // The split of the single form's grid (the dual form sums every product exactly as the separate GEMM does).
         var (variants, scratch, arrivals) = NativeMmqVariants(weightA.Type, n, k, minRows, rowsMax, rowsOf,
-            epilogue.Replace("F8N_EPI2", "MQN_EPI2", StringComparison.Ordinal), dual: true, q8Only: y8 is null ? null : () => q8Only,
+            epilogue.Replace("F8N_EPI2", "MQN_EPI2", StringComparison.Ordinal), dual: true, q8Only: y8 is null ? null : () => q8Only, y8From,
             NativeMmqSplitOf(null, n, k));
         Emit($"{label} native mmq", nodes, variants,
             y8 is null
@@ -220,11 +228,12 @@ public sealed partial class GraphLowerer
     /// at batches of <paramref name="minRows"/> to <paramref name="rowsMax"/> rows: one per (token tile rows, K split), and the split-K
     /// partial slices and arrival counters they use. The <paramref name="dual"/> form's tiles cover the interleaved rows of two matrices
     /// (2 <paramref name="n"/> rows), its source starting with <paramref name="prefix"/> (the epilogue). With <paramref name="q8Only"/> the dual
-    /// form also stores the q8_1 rows of its products (<c>MQN_Y8</c>): one variant with the f32 rows, one without for when q8Only holds.
+    /// form also stores the q8_1 rows of its products (<c>MQN_Y8</c>) from <paramref name="y8From"/> rows: one variant with the f32 rows,
+    /// one without for when q8Only holds, and below <paramref name="y8From"/> one storing the f32 rows only (<c>MQN_Y8_ARG</c>).
     /// <paramref name="splitOf"/> gives the K split of a row count (<see cref="NativeMmqSplitOf"/>).
     /// </summary>
     private (KernelVariant[] Variants, TensorRef Scratch, TensorRef Arrivals) NativeMmqVariants(DataType type, long n, long k, long minRows, long rowsMax,
-        Func<Bindings, long> rowsOf, string prefix, bool dual, Func<bool>? q8Only, Func<long, int> splitOf)
+        Func<Bindings, long> rowsOf, string prefix, bool dual, Func<bool>? q8Only, long y8From, Func<long, int> splitOf)
     {
         long tileRowsTotal = dual ? 2 * n : n;
         long columns = Grid.Div(tileRowsTotal, NativeMmqColumns);
@@ -248,12 +257,17 @@ public sealed partial class GraphLowerer
         // and keeping the rotation as without this GEMM keeps sibling matmuls (gate / up) on different slots, so they still run side
         // by side below minRows (Mistral-7B Q4_K_M, 96-token prefill on the RTX PRO 6000: 14.2 → 13.3 ms).
         _splitScratchNext--;
-        int[] y8Modes = q8Only is null ? [0] : [1, 2];
+        int[] y8Modes = q8Only is null ? [0] : y8From > minRows ? [0, 1, 2] : [1, 2];
         bool raw = NativeMmqRaw(type);
         var variants = configs.SelectMany(c => y8Modes.Select(y8 =>
         {
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", type.ByteSize(k) + "ull"), ("MQN_FMT", NativeMmqFormat(type)),
                 ("MQN_BM", c.TileRows), ("MQN_SPLIT", c.Split), ("MQN_DUAL", dual ? 1 : 0), ("MQN_Y8", y8));
+            if (y8 == 0 && q8Only is not null)
+            {
+                macros["MQN_Y8_ARG"] = "1";
+            }
+
             foreach (var (name, value) in DiagnosticSwitches.NativeMmqExtraMacros)
             {
                 macros[name] = value;
@@ -263,7 +277,7 @@ public sealed partial class GraphLowerer
             var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", prefix, "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(c.TileRows, raw, type),
                 _opt.Target, macros, _opt.Cache);
             Func<Bindings, bool> pick = b => rowsOf(b) >= minRows && rowsOf(b) <= rowsMax && NativeMmqTileRows(rowsOf(b)) == c.TileRows && Split(rowsOf(b)) == c.Split
-                                             && (y8 == 0 || q8Only!() == (y8 == 2));
+                                             && (q8Only is null || (y8 == 0 ? rowsOf(b) < y8From : rowsOf(b) >= y8From && q8Only() == (y8 == 2)));
             return new KernelVariant(pick, kernel, b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)columns, (uint)c.Split));
         })).ToArray();
         return (variants, scratch, arrivals);
@@ -284,7 +298,9 @@ public sealed partial class GraphLowerer
         // The lowered weight's format (Q8_0 weights are stored as Q8_0R).
         var w = Ref(group.Members[0].Inputs[1]);
         long[] widths = [.. group.Members.Select(m => m.Inputs[1].Shape[0].Fixed)];
-        return UseNativeMmq(w.Type, w.Shape[1]) && widths.SkipLast(1).All(width => width % NativeMmqColumns == 0) ? widths : null;
+        // Members narrower than the format's int8 column bound (Q6_K attn_v on Blackwell) stay off the int8 GEMMs and out of the form.
+        return UseNativeMmq(w.Type, w.Shape[1]) && widths.SkipLast(1).All(width => width % NativeMmqColumns == 0)
+               && widths.All(width => width >= NativeMmqMinColumnsFor(w.Type)) ? widths : null;
     }
 
     /// <summary>

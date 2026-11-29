@@ -516,7 +516,7 @@ public sealed partial class GraphLowerer
         bool skinnyHere = skinny && SkinnyMaxRowsFor(plan.N, plan.W) >= skinnyMin;
         // One f16 copy of x for every f16 tensor-core launch of this matmul (skinny GEMM, gemm_cm2), emitted under the outer
         // condition so that the matmuls reading the same rows (Q/K/V, gate/up, ...) share it.
-        var half = SharedHalfActivations(plan, intDot, skinny && !intDot, mmq ? MmqMinRowsFor(plan.W.Type, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
+        var half = SharedHalfActivations(plan, intDot, skinny && !intDot, mmq ? MmqMinRowsFor(plan.W.Type, plan.N, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
         if (intDot)
         {
             var outsideIntDot = OutsideIntDotRange(plan.X, plan.RowsPerLead, plan.W.Type, plan.K, plan.N);
@@ -543,7 +543,7 @@ public sealed partial class GraphLowerer
             var beforeMmq = _launchCondition;
             _launchCondition = outer;
             EmitMmq(plan);
-            long mmqMin = MmqMinRowsFor(plan.W.Type, plan.K);
+            long mmqMin = MmqMinRowsFor(plan.W.Type, plan.N, plan.K);
             _launchCondition = b => (beforeMmq?.Invoke(b) ?? true) && plan.RowCount(b) < mmqMin;
         }
         else if (fp8Gemm)

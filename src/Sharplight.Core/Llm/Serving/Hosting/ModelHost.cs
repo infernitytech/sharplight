@@ -256,7 +256,8 @@ public sealed class ModelHost : IDisposable
                 {
                     SetState(e, ModelState.Loading);
                     e.Error = null;
-                    wait = e.LoadTask = Task.Run(() => DoLoad(e), CancellationToken.None);
+                    // A load compiles and uploads for seconds to minutes: a thread of its own, not one of the host's pool (#386).
+                    wait = e.LoadTask = Task.Factory.StartNew(() => DoLoad(e), CancellationToken.None, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
                 }
                 else
                 {
@@ -686,7 +687,7 @@ public sealed class ModelHost : IDisposable
 
             throw;
         }
-        await Task.Run(() => FinishUnload(e, instance)).ConfigureAwait(false);
+        await Task.Factory.StartNew(() => FinishUnload(e, instance), CancellationToken.None, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).ConfigureAwait(false);
         return true;
     }
 
