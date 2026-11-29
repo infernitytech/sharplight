@@ -7,18 +7,23 @@ namespace Sharplight.ImageCodecs;
 internal sealed class PnmDecoder
 {
     private readonly byte[] data;
+    private readonly long maxPixels;
     private int position;
 
-    private PnmDecoder(byte[] data)
+    private PnmDecoder(byte[] data, long maxPixels)
     {
         this.data = data;
+        this.maxPixels = maxPixels;
     }
 
     /// <summary>Decodes a P1-P6 stream to 1-channel gray (P1, P2, P4, P5) or 3-channel RGB (P3, P6).</summary>
+    /// <param name="data">The Netpbm file.</param>
+    /// <param name="maxPixels">The largest width · height accepted, checked before the pixels are allocated.</param>
     /// <exception cref="InvalidDataException">The stream is malformed or truncated.</exception>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data)
+    /// <exception cref="ImageTooLargeException">The header declares more than <paramref name="maxPixels"/> pixels.</exception>
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
-        return new PnmDecoder(data.ToArray()).Run();
+        return new PnmDecoder(data.ToArray(), maxPixels).Run();
     }
 
     private DecodedImage Run()
@@ -39,6 +44,7 @@ internal sealed class PnmDecoder
             throw new InvalidDataException("PNM: invalid width, height or maxval");
         }
 
+        PixelLimit.Check("PNM", width, height, maxPixels);
         int channels = kind is 3 or 6 ? 3 : 1;
         long count = (long)width * height * channels;
         if (count > int.MaxValue)
