@@ -498,7 +498,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   FLA's split form of the chunked delta rule (stored per-chunk states, chunk-parallel outputs) was measured slower than the
   fused sequential pass on both providers (#115, benchmarks §134; patch in `bench/results/s134/`) — don't redo it without a new idea.
   ONNX `LinearAttention` takes the chunked kernels for every rule (`NO_DELTA` for linear / gated) and grouped query heads (`KV_REP`: one virtual
-  head per query head, state carried per query head; #159, §159); only per-key-dim decay stays per-column.
+  head per query head, state carried per query head; #159, §159); only per-key-dim decay stays per-column. `KV_SHARED` (#277, §202) computes
+  the k planes, G, the solve and Tb once per key/value head (one prep workgroup per key/value head writes its query heads' P planes;
+  `SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0` off). The state pass is latency-bound (time follows the serial products per chunk, not the
+  workgroup count), so one state per key/value head with a loop over its query heads would be slower: don't build it without a new idea.
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
   prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants) and CUDA's SSD state pass takes 64 columns (#162, §136; Vulkan not re-measured).
 - MoE experts on disk (`ExpertStore`, `--experts-on-disk`): the slot cache evicts by frequency (#5, benchmarks §138;

@@ -447,7 +447,8 @@ GPU (Vulkan):
   term (FLA `chunk_dplr`, #161).
 - **ONNX `LinearAttention`**: all four rules with a per-head decay (or none), grouped query heads included, run on the
   chunked delta-rule kernels (benchmarks §132, §159); only per-key-dim decay takes the per-column kernel. Grouped heads
-  carry each key/value head's state once per query head (#159 follow-up: one state per key/value head).
+  compute the key/value-head work (k planes, solve, Tb) once per key/value head and carry the state once per query head:
+  the state pass is latency-bound, so one state per key/value head would be slower (#277, §202).
 
 CPU:
 
