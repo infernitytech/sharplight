@@ -272,4 +272,124 @@ public class PackageQuantizeMixTests
         options.Importance = new Dictionary<string, float[]>(StringComparer.Ordinal) { ["layers.0.attention.q.weight"] = new float[Hidden + 1] };
         Assert.Throws<InvalidDataException>(() => PackageQuantizer.Quantize(p, tmp.File("bad.slm"), options));
     }
+
+    /// <summary>Importance vectors (squared values plus a floor, like mean squared activations) for every product weight of <paramref name="definition"/>.</summary>
+    private static Dictionary<string, float[]> FullImportance(ModelDefinition definition)
+    {
+        var importance = new Dictionary<string, float[]>(StringComparer.Ordinal);
+        int seed = 500;
+        foreach (var w in definition.Weights.Values)
+        {
+            if (w.Name.StartsWith("layers.", StringComparison.Ordinal) && !w.Name.EndsWith(".router.weight", StringComparison.Ordinal))
+            {
+                long k = w.Shape[-1].Fixed;
+                long slices = w.Shape.Rank >= 3 ? w.Shape[0].Fixed : 1;
+                importance[w.Name] = [.. Random((int)(k * slices), seed++).Select(v => v * v + 1e-3f)];
+            }
+        }
+
+        return importance;
+    }
+
+    [Fact]
+    public void Low_bit_iq_mixes_follow_llama_cpp()
+    {
+        // IQ2_M (base iq2_s): its own branch: attn_v / attn_output / the first eighth of ffn_down at iq3_s (gqa 2, no experts), the tied
+        // head at q5_k. IQ2_S has base iq2_xs.
+        var m2 = Plan(Decoder(16, tied: true), "IQ2_M", o => o.Importance = FullImportance(Decoder(16, tied: true)));
+        Assert.Equal(DataType.IQ3_S, m2["layers.5.attention.v.weight"].To);
+        Assert.Equal(DataType.IQ3_S, m2["layers.5.attention.o.weight"].To);
+        Assert.Equal(DataType.IQ3_S, m2["layers.1.mlp.down.weight"].To);
+        Assert.Equal(DataType.IQ2_S, m2["layers.2.mlp.down.weight"].To);
+        Assert.Equal(DataType.IQ2_S, m2["layers.2.attention.q.weight"].To);
+        Assert.Equal(DataType.Q5_K, m2["token_embedding.weight"].To);
+        Assert.Equal(DataType.IQ2_XS, QuantizationMix.TryGet("IQ2_S")!.Type);
+
+        // IQ1_S: attn_output at iq2_xxs, attn_v / ffn_down (first eighth) at q2_k, an untied embedding table at q2_k; gqa 4 → attn_v q4_k.
+        var m1 = Plan(Decoder(8, tied: false, kvRows: Hidden / 4), "IQ1_S");
+        Assert.Equal(DataType.IQ2_XXS, m1["layers.3.attention.o.weight"].To);
+        Assert.Equal(DataType.Q4_K, m1["layers.3.attention.v.weight"].To);
+        Assert.Equal(DataType.Q2_K, m1["layers.0.mlp.down.weight"].To);
+        Assert.Equal(DataType.IQ1_S, m1["layers.1.mlp.down.weight"].To);
+        Assert.Equal(DataType.Q2_K, m1["token_embedding.weight"].To);
+        Assert.Equal(DataType.Q5_K, m1["lm_head.weight"].To);
+    }
+
+    [Fact]
+    public void Iq3_mixes_follow_llama_cpp()
+    {
+        // IQ3_XS (base iq3_s): q / k at iq3_xxs, gate / up at iq3_xxs between the first and last eighth.
+        var xs = Plan(Decoder(16, tied: true), "IQ3_XS");
+        Assert.Equal(DataType.IQ3_XXS, xs["layers.0.attention.q.weight"].To);
+        Assert.Equal(DataType.IQ3_XXS, xs["layers.0.attention.k.weight"].To);
+        Assert.Equal(DataType.IQ3_S, xs["layers.1.mlp.up.weight"].To);
+        Assert.Equal(DataType.IQ3_XXS, xs["layers.2.mlp.up.weight"].To);
+        Assert.Equal(DataType.IQ3_XXS, xs["layers.13.mlp.gate.weight"].To);
+        Assert.Equal(DataType.IQ3_S, xs["layers.14.mlp.gate.weight"].To);
+
+        // IQ3_XXS: q / k at iq2_s, attn_output at iq3_s; without an importance matrix attn_v at iq3_s and ffn_down at q4_k / q3_k.
+        var xxs = Plan(Decoder(16, tied: true), "IQ3_XXS");
+        Assert.Equal(DataType.IQ2_S, xxs["layers.4.attention.q.weight"].To);
+        Assert.Equal(DataType.IQ3_S, xxs["layers.4.attention.o.weight"].To);
+        Assert.Equal(DataType.IQ3_S, xxs["layers.4.attention.v.weight"].To);
+        Assert.Equal(DataType.Q4_K, xxs["layers.1.mlp.down.weight"].To);
+        Assert.Equal(DataType.Q3_K, xxs["layers.2.mlp.down.weight"].To);
+        var withMatrix = Plan(Decoder(16, tied: true), "IQ3_XXS", o => o.Importance = FullImportance(Decoder(16, tied: true)));
+        Assert.Equal(DataType.IQ3_XXS, withMatrix["layers.4.attention.v.weight"].To);
+        Assert.Equal(DataType.IQ3_XXS, withMatrix["layers.2.mlp.down.weight"].To);
+
+        // IQ3_M: attn_v / attn_output at q4_k, ffn_down at q4_k in the first eighth.
+        var m = Plan(Decoder(16, tied: true), "IQ3_M");
+        Assert.Equal(DataType.Q4_K, m["layers.9.attention.v.weight"].To);
+        Assert.Equal(DataType.Q4_K, m["layers.9.attention.o.weight"].To);
+        Assert.Equal(DataType.Q4_K, m["layers.1.mlp.down.weight"].To);
+        Assert.Equal(DataType.IQ3_S, m["layers.2.mlp.down.weight"].To);
+    }
+
+    [Fact]
+    public void Seventy_b_rule_needs_80_layers_and_grouped_heads()
+    {
+        // Q3_K_S keeps attn_v at q3_k, except in llama.cpp's LLM_TYPE_70B (80 layers, n_head != n_head_kv), where it is q5_k.
+        var gqa = Plan(Decoder(80, tied: false), "Q3_K_S");
+        Assert.Equal(DataType.Q5_K, gqa["layers.40.attention.v.weight"].To);
+        Assert.Equal(DataType.Q3_K, Plan(Decoder(79, tied: false), "Q3_K_S")["layers.40.attention.v.weight"].To);
+        Assert.Equal(DataType.Q3_K, Plan(Decoder(80, tied: false, kvRows: Hidden), "Q3_K_S")["layers.40.attention.v.weight"].To);
+    }
+
+    [Fact]
+    public void Very_low_bit_weights_need_importance_data()
+    {
+        using var tmp = new TempDir();
+        var definition = Decoder(2, tied: true);
+        var p = tmp.File("tiny.slm");
+        ModelPackage.Save(p, definition, []);
+        var mix = QuantizationMix.TryGet("IQ2_XXS")!;
+        Assert.True(mix.RequiresImportance);
+        Assert.False(QuantizationMix.TryGet("IQ3_S")!.RequiresImportance);
+        var options = new PackageQuantizeOptions { Type = mix.Type, Mix = mix, Requantizer = CpuWeightRequantizer.Instance };
+        Assert.Throws<InvalidOperationException>(() => PackageQuantizer.Quantize(p, tmp.File("out.slm"), options));
+
+        // A dry run lists the plan (as llama-quantize --dry-run) and logs the weights that would need data.
+        var log = new List<string>();
+        options.DryRun = true;
+        options.Log = log.Add;
+        var dry = PackageQuantizer.Quantize(p, tmp.File("out.slm"), options);
+        Assert.Equal(DataType.IQ2_XXS, dry.Weights.Single(w => w.Name == "layers.0.attention.q.weight").To);
+        Assert.Contains(log, l => l.Contains("need importance matrix data", StringComparison.Ordinal));
+
+        // A matrix without an entry for one of them is refused too; the tied head (q5_k) needs none.
+        options.DryRun = false;
+        var importance = FullImportance(definition);
+        importance.Remove("layers.1.mlp.up.weight");
+        options.Importance = importance;
+        var error = Assert.Throws<InvalidOperationException>(() => PackageQuantizer.Quantize(p, tmp.File("out.slm"), options));
+        Assert.Contains("layers.1.mlp.up.weight", error.Message, StringComparison.Ordinal);
+
+        // A plain (--pure) iq2_xs target needs the data as well; with it the package is written and decodes.
+        options.Importance = FullImportance(definition);
+        var result = PackageQuantizer.Quantize(p, tmp.File("iq2m.slm"), options);
+        Assert.Equal(DataType.IQ2_XXS, result.Weights.Single(w => w.Name == "layers.1.mlp.up.weight").To);
+        var pure = new PackageQuantizeOptions { Type = DataType.IQ2_XS, Requantizer = CpuWeightRequantizer.Instance };
+        Assert.Throws<InvalidOperationException>(() => PackageQuantizer.Quantize(p, tmp.File("pure.slm"), pure));
+    }
 }

@@ -200,9 +200,6 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
     public override string Detail =>
         $"{_n}x{_c}x{_h}x{_w}>{_o} k{_kh}s{_sh} {2.0 * _m * _o * _k / 1e6:F0}MF{(_rowRuns ? " rows" : "")} tasks {_pBlocks}x{_tBlocks}";
 
-    /// <inheritdoc />
-    public override (nint Address, long Bytes) StreamedWeights => ((nint)_wpack, (long)_panels * _k * _nb * 4);
-
     /// <summary>True when a conv with <paramref name="channels"/> inputs runs on the padded copy in kernel-row runs (which may also read NCHW input).</summary>
     public static bool UsesRowRuns(int channels, int dilationW) => dilationW == 1 && channels < RowRunMaxChannels;
 

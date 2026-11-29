@@ -6,8 +6,9 @@ namespace Sharplight.Cpu;
 /// <summary>
 /// The CPU's <see cref="IWeightRequantizer"/>: decodes every weight format the CPU provider reads (the ggml block formats, FP8,
 /// grouped and trellis formats, ...) and encodes f32 / f16 / bf16 and the formats of <c>Quant.Quantize</c> (ggml's reference
-/// quantizers for Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS and block-scaled FP8 E4M3, and ggml's
-/// importance-weighted quantizers of the same formats when an importance vector is given), rows in parallel.
+/// quantizers for Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS and block-scaled FP8 E4M3, ggml's
+/// importance-weighted quantizers of the same formats when an importance vector is given, and ggml's IQ2_XXS / IQ2_XS / IQ2_S / IQ3_XXS /
+/// IQ3_S / IQ1_S / IQ1_M quantizers, of which IQ2_XXS, IQ2_XS and IQ1_S need an importance vector), rows in parallel.
 /// </summary>
 public sealed unsafe class CpuWeightRequantizer : IWeightRequantizer
 {
@@ -23,10 +24,13 @@ public sealed unsafe class CpuWeightRequantizer : IWeightRequantizer
 
     /// <inheritdoc/>
     public bool CanEncode(DataType type)
-        => type == DataType.F32 || type == DataType.F16 || type == DataType.BF16 || (Quant.FormatOf(type) is { } f && Quant.CanQuantize(f));
+        => type == DataType.F32 || type == DataType.F16 || type == DataType.BF16 || (Quant.FormatOf(type) is { } f && Quant.CanQuantizeRow(f));
 
     /// <inheritdoc/>
     public bool UsesImportance(DataType type) => Quant.FormatOf(type) is { } f && Quant.UsesImportance(f);
+
+    /// <inheritdoc/>
+    public bool RequiresImportance(DataType type) => Quant.FormatOf(type) is { } f && Quant.RequiresImportance(f);
 
     /// <inheritdoc/>
     public void Convert(DataType from, ReadOnlySpan<byte> source, DataType to, Span<byte> destination, long rows, long rowElements)
@@ -45,6 +49,11 @@ public sealed unsafe class CpuWeightRequantizer : IWeightRequantizer
         if (!CanEncode(to))
         {
             throw new NotSupportedException($"Encoding {to.Name}");
+        }
+
+        if (!weighted && RequiresImportance(to))
+        {
+            throw new ArgumentException($"Encoding {to.Name} needs an importance vector.", nameof(importance));
         }
 
         long srcRow = from.ByteSize(rowElements);

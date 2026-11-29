@@ -22690,7 +22690,7 @@ Tests: Sharplight.Cpu.Tests 2163 pass (default = avx512vnni, and `scalar`); the 
 under `SHARPLIGHT_CPU_ISA=avx512vnni|avxvnni|avx512|avx2|v128` and with `v128` + `SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`. Item 3 of the
 issue (an AdvSimd `zip1` / `zip2` `Interleave4` for the Arm64 sdot tile) needs an Arm64 runner (follow-up #322).
 
-## 175. ONNX CPU: prefetching the next steps' conv weights during the steps before them (opt-in, no gain: ResNet-50 b1 14.46-14.85 ms off, 14.71-14.73 on, on one CCD; 8.75-9.72 / 8.95-9.05 on two) — the late 7x7x512 convs lose only ~10 % to their cold weights on this host (AMD EPYC 7663, 7 / 14 / 112 threads) (2026-11-29)
+## 175. ONNX CPU: prefetching the next steps' conv weights during the steps before them (removed in #317: 5-10 % slower on the Ryzen 9950X with AVX-512, no gain: ResNet-50 b1 14.46-14.85 ms off, 14.71-14.73 on, on one CCD; 8.75-9.72 / 8.95-9.05 on two) — the late 7x7x512 convs lose only ~10 % to their cold weights on this host (AMD EPYC 7663, 7 / 14 / 112 threads) (2026-11-29)
 
 Issue #306 (follow-up of §165.3). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3, 8 CCDs of 7 cores, 32 MB L3 and 512 KB L2 per core,
 AVX2: the kernels take the 6x16 tiles), 8-channel DDR4. The host ran other jobs the whole session (load average 15-25 on 112 CPUs, cores
@@ -22734,11 +22734,50 @@ Two CCDs (14 threads, cores 7-20): off 8.75-9.72, on 8.95-9.05, 4 MB 8.82-9.18. 
   millisecond of spinning the gain is gone (234 / 204 / 225 / 178), and after ~80 ms the loaded lines read like DRAM (218). A window
   that runs megabytes ahead stages weights several milliseconds early, and on this shared host the L3 does not keep them until then.
 
-The switch stays opt-in (`SHARPLIGHT_CPU_WEIGHT_PREFETCH=1` or a window in KiB, `SHARPLIGHT_CPU_WEIGHT_PREFETCH_SLICE` bytes per claim) for
-an A/B on the Ryzen 9950X with AVX-512, where §165.3 measured a larger share of the stream (215-250 µs against 140). That is follow-up
-#317. Also #318: a Winograd weight layout that each CCD's tasks read once, so the `SingleLastLevelCache` condition of §165.2 can go.
+The switch was left opt-in (`SHARPLIGHT_CPU_WEIGHT_PREFETCH=1` or a window in KiB, `SHARPLIGHT_CPU_WEIGHT_PREFETCH_SLICE` bytes per claim) for
+an A/B on the Ryzen 9950X with AVX-512, where §165.3 measured a larger share of the stream (215-250 µs against 140): §175.4, after which
+it was removed. Also #318: a Winograd weight layout that each CCD's tasks read once, so the `SingleLastLevelCache` condition of §165.2 can go.
 
-Tests: Sharplight.Cpu.Tests `CpuWeightPrefetchTests` (window arithmetic, pool claims pump the window) and `CpuTopologyTests`.
+### 175.4 Ryzen 9 9950X (#317): slower with AVX-512, so the mechanism is gone
+
+Machine: fedora-blackwell, AMD Ryzen 9 9950X (Zen 5, 2 CCDs of 8 cores, 32 MB L3 per CCD, 1 MB L2 per core, AVX-512), DDR5. Shared
+host (load average ~9 of 32 CPUs from other jobs, which mostly sat on the SMT siblings 16-18), so the 16-thread rows are noisy; the
+one-CCD rows (cores 8-15, 8 threads) are consistent. Same `ab.sh`, 3 interleaved rounds; raw output in `bench/results/s317/`.
+ResNet-50 v1-12 b1, min ms:
+
+| variant (cores 8-15, 8 threads) | round 1 | round 2 | round 3 |
+|---|---:|---:|---:|
+| off (AVX-512) | 4.97 | 5.04 | 5.08 |
+| `=1` (16 MB window, 16 KB slices) | 5.38 | 5.54 | 5.58 |
+| `=4096` (4 MB window) | 5.15 | 5.23 | 5.40 |
+| `=1`, `_SLICE=4096` | 4.98 | 5.03 | 5.12 |
+| `=1`, `_SLICE=65536` | 5.40 | 5.30 | 5.36 |
+| off, `SHARPLIGHT_CPU_ISA=avx2` | 7.93 | 8.10 | 8.16 |
+| `=1`, avx2 | 8.24 | 8.23 | 8.30 |
+| `=4096`, avx2 | 8.11 | 8.24 | 8.16 |
+
+A temporary variant with plain loads instead of `prefetcht1` (the loads stay in the L3, see below) was slower as well: off 4.95-5.04,
+`=1` 5.21-5.24, loads 5.29-5.30, loads with a 4 MB window 5.13-5.14, and with 4 KB slices 5.06-5.11. Two CCDs (cores 0-15, 16 threads):
+off 4.05 / 4.08 / 4.72, `=1` 5.05 / 4.25 / 4.85, `=4096` 5.21 / 4.40 / 4.67. Mask R-CNN-12 on the photo references of §165.1
+(`make_photo_refs.py bus.jpg`, 640 x 480, 10 runs): cores 8-15 off 138.7 / 139.8, on 142.1 / 141.4 (+1-2 %); 16 threads were too
+noisy to rank (off 112.8-171.9, on 119.5-174.2, `=4096` 119.3-175.2), and Faster R-CNN-12 likewise (off 84.5-101.9, on 93.2-104.5).
+Off was never beaten.
+
+* **Per-op minima** (`SHARPLIGHT_CPU_PROFILE=min`, cores 8-15): the three 1x512x7x7 3x3 convs take 212-214 µs off and 201-215 on
+  (sum 638 → 627 µs, -11 µs), but the prefetch's extra traffic slows the steps it runs in: the 7x7 1x1 convs 88-97 → 92-102 µs, the
+  sums of all Conv.cl.1x1 ops +5-15 %, the final MatMul 157 → 174 µs. Sum of per-op minima 4.875 ms off, 5.082 on.
+* **Retention** (`l3_retention.c`, 8 threads on cores 8-15, 9.4 MB): read right away 165 µs untouched, 215 after `prefetcht1`, 186
+  after `prefetcht2`, but 26 µs (367 GB/s) after loads; after `DELAY=3000000` spin iterations 125 / 106 / 140 / 58, and after 3·10⁸ all
+  read like DRAM (162-194). Zen 5's L3 is a victim cache of the L2s: loaded lines that the L2 evicts do land in the CCD's L3, while
+  software prefetches this far ahead of use mostly do not help. But even the loads variant above, which really stages the weights, lost:
+  the 7x7x512 convs gain less than the prefetching costs the steps that issue it (their own L2 working set and the DRAM bandwidth they
+  share), and with 8 Zen 5 cores the in-op L2 prefetch of §165.3 already keeps those convs within ~1.7x of the 14x14 ones.
+
+So the mechanism was removed (`CpuWeightPrefetch`, `CpuOp.StreamedWeights`, the prefetch parameter of `CpuThreadPool.Run` /
+`CpuThreadJob`, `DiagnosticSwitches.WeightPrefetchKiB` / `WeightPrefetchSlice`, `CpuWeightPrefetchTests`); `CpuTopology.LastLevelCacheBytes`
+stays (MatMulOp uses it). After the removal the branch and main measured the same (4.98-5.05 against 5.04-5.11 ms).
+
+Tests: Sharplight.Cpu.Tests `CpuTopologyTests` (the `CpuWeightPrefetchTests` of #306 went with the mechanism).
 
 ## 179. ONNX CPU: yolov10n's C2f shortcut Adds as conv epilogues after the activation, read at the concat's pixel stride (b1 min 17.57-17.80 → 16.78-16.81 ms; `Binary.Add` 0.66-0.83 → 0.08-0.10 ms, the 7 fused convs +0.06 ms), and an odometer row walk in BinaryOp (isolated 160x160x16 Add at pixel stride 48: 100-108 → 92-93 µs) (AMD EPYC 7663, 8 threads on one CCD) (2026-11-29)
 

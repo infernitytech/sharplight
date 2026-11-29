@@ -25,13 +25,11 @@ internal sealed class CpuThreadJob
     private readonly int _ranges;
     private readonly int _batch;
     private readonly long[] _counters; // [(r + 1) * stride]: next item of range r; [(ranges + 1) * stride]: done items
-    private readonly CpuWeightPrefetch? _prefetch;
     private ExceptionDispatchInfo? _error;
 
-    public CpuThreadJob(Action<int> body, int count, int participants, CpuWeightPrefetch? prefetch = null)
+    public CpuThreadJob(Action<int> body, int count, int participants)
     {
         _body = body;
-        _prefetch = prefetch;
         _count = count;
         Participants = participants;
         _ranges = Math.Max(1, Math.Min(count, participants + 1));
@@ -66,7 +64,6 @@ internal sealed class CpuThreadJob
             while (Volatile.Read(ref next) < end && (start = Interlocked.Add(ref next, _batch) - _batch) < end)
             {
                 long stop = Math.Min(end, start + _batch);
-                _prefetch?.Pump();
                 for (long i = start; i < stop; i++)
                 {
                     try
