@@ -6,13 +6,13 @@ using Sharplight.Tensors;
 namespace Sharplight.Cpu.Tests;
 
 /// <summary>
-/// The Arm64 fused integer dots (<see cref="IntDot.FusedDotSdot{TOps}"/>, #302) on every sdot form the host can run (<c>sdot</c> and the
+/// The Arm64 fused integer dots (<see cref="IntDot.FusedDotSdot{TOps}"/>, #302; Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS #328) on every sdot form the host can run (<c>sdot</c> and the
 /// <c>neon</c> widening form on Arm64, the SSSE3 emulation on x86) against the scalar dot of the decoded rows: the integer sums are exact,
 /// only the float order differs; every form gives the same bits, and the two-row dots each row's one-row result.
 /// </summary>
 public unsafe class IntDotSdotTests
 {
-    private static readonly string[] s_types = ["q8_0", "q4_0", "q5_0", "q4_k", "q6_k"];
+    private static readonly string[] s_types = ["q8_0", "q4_0", "q5_0", "q4_k", "q6_k", "q4_1", "q5_1", "q5_k", "iq4_nl", "iq4_xs"];
 
     /// <summary>The sdot forms this host runs.</summary>
     public static IEnumerable<object[]> Forms()
@@ -42,6 +42,8 @@ public unsafe class IntDotSdotTests
             {
                 ("q8_0", 32), ("q8_0", 96), ("q8_0", 4096), ("q4_0", 32), ("q4_0", 160), ("q4_0", 2048), ("q5_0", 32), ("q5_0", 224),
                 ("q5_0", 896), ("q4_k", 256), ("q4_k", 512), ("q4_k", 2048), ("q6_k", 256), ("q6_k", 768), ("q6_k", 2048),
+                ("q4_1", 32), ("q4_1", 160), ("q4_1", 2048), ("q5_1", 32), ("q5_1", 224), ("q5_1", 896), ("iq4_nl", 32), ("iq4_nl", 96),
+                ("iq4_nl", 2048), ("q5_k", 256), ("q5_k", 768), ("q5_k", 2048), ("iq4_xs", 256), ("iq4_xs", 512), ("iq4_xs", 2048),
             })
             {
                 yield return [form[0], type, k];
@@ -73,7 +75,7 @@ public unsafe class IntDotSdotTests
         }
     }
 
-    /// <summary>The ggml-quantized fixture records of the five formats.</summary>
+    /// <summary>The ggml-quantized fixture records of the sdot formats.</summary>
     [Fact]
     public void FixtureRowsMatchDecodedDot()
     {
@@ -116,7 +118,9 @@ public unsafe class IntDotSdotTests
     [Theory]
     [InlineData("q8_0", 32), InlineData("q8_0", 96), InlineData("q8_0", 1024), InlineData("q4_0", 32), InlineData("q4_0", 160), InlineData("q4_0", 2048),
      InlineData("q5_0", 32), InlineData("q5_0", 224), InlineData("q5_0", 896), InlineData("q4_k", 512), InlineData("q4_k", 2048), InlineData("q6_k", 512),
-     InlineData("q6_k", 1024)]
+     InlineData("q6_k", 1024), InlineData("q4_1", 32), InlineData("q4_1", 160), InlineData("q5_1", 224), InlineData("q5_1", 896),
+     InlineData("iq4_nl", 96), InlineData("iq4_nl", 1024), InlineData("q5_k", 512), InlineData("q5_k", 1024), InlineData("iq4_xs", 256),
+     InlineData("iq4_xs", 1024)]
     public void TwoRowsMatchOneRow(string type, int k)
     {
         var dt = DataType.Get(type);
@@ -434,7 +438,7 @@ public unsafe class IntDotSdotTests
         new Random(seed).NextBytes(weights);
         int[] halves = format switch
         {
-            WeightFormat.Q4_K => [0, 2],
+            WeightFormat.Q4_K or WeightFormat.Q5_K or WeightFormat.Q4_1 or WeightFormat.Q5_1 => [0, 2],
             WeightFormat.Q6_K => [208],
             _ => [0],
         };
