@@ -102,9 +102,8 @@ public sealed class RealModelTests
         var request = new ModelLoadRequest("qwen", s_qwen, settings, []);
 
         var footprint = await runtime.EstimateFootprintAsync(request, ct);
-        // The test model may be a symbolic link to a shared file: FileInfo.Length of a link is the length of the link itself.
-        var file = new FileInfo(s_qwen);
-        long length = (file.ResolveLinkTarget(returnFinalTarget: true) as FileInfo ?? file).Length;
+        // The test model may be a symbolic link to a shared file (#207).
+        long length = ModelFiles.LengthOf(s_qwen);
         Assert.InRange(footprint.WeightBytes, length / 2, length * 2);
         Assert.True(footprint.StateBytes > 0 && footprint.ActivationBytes > 0);
 
