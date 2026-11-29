@@ -349,7 +349,8 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     indexer, small delta-attention and MLA latent weights of GLM-5-Next, Raon-1 mini, Kimi K3.1, ...). The architecture comes from the
     `general.source_architecture` metadata (the GGUF `general.architecture` or Hugging Face `model_type`, stored at import since #320;
     `--source-arch` names it for older packages). Plans are compared with `llama-quantize --dry-run` by
-    `tools/parity/quantize_plan_compare.py`. As llama.cpp's `tensor_requires_imatrix`,
+    `tools/parity/quantize_plan_compare.py`. NextN blocks (`mtp.layers.N`) count as llama.cpp's last layers `blk.<trunk + N>` in the
+    layer rules and the `attention.v` / `ffn_down` ranks, and in the layer count (`n_layer_all`, #339). As llama.cpp's `tensor_requires_imatrix`,
     a weight converted to iq1 / iq2 / iq3_xxs (or q2_k in `Q2_K_S`), other than the embedding table and the output head, needs an
     importance-matrix entry (a dry run only lists them). `--imatrix` reads `llama-imatrix` output (GGUF or legacy `.dat`, `ImportanceMatrixFile` in Import.Gguf; llama.cpp
     names are renamed to canonical ones) and encodes with ggml's importance-weighted quantizers (`quantize_q4_K(…, quant_weights)`,

@@ -29,10 +29,12 @@ public class PackageQuantizeMixTests
 
     /// <summary>
     /// A decoder-shaped graph of <paramref name="layers"/> layers (q / k / v / o, gate / up / down, a MoE router and <paramref name="experts"/>
-    /// stacked experts when non-zero) with a tied or separate output head; only the weight names, shapes and uses matter.
+    /// stacked experts when non-zero) with a tied or separate output head, the last <paramref name="mtpLayers"/> of them named as NextN
+    /// blocks (<c>mtp.layers.N.</c>); only the weight names, shapes and uses matter.
     /// </summary>
-    private static ModelDefinition Decoder(int layers, bool tied, int experts = 0, int kvRows = Hidden / 2)
+    private static ModelDefinition Decoder(int layers, bool tied, int experts = 0, int kvRows = Hidden / 2, int mtpLayers = 0)
     {
+        string Prefix(int l) => l < layers - mtpLayers ? $"layers.{l}." : $"mtp.layers.{l - (layers - mtpLayers)}.";
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         int seed = 1;
         void Add(string name, Shape shape) => weights[name] = F32(name, shape, seed++);
@@ -44,7 +46,7 @@ public class PackageQuantizeMixTests
 
         for (int l = 0; l < layers; l++)
         {
-            string p = $"layers.{l}.";
+            string p = Prefix(l);
             Add(p + "attention.q.weight", new Shape(Hidden, Hidden));
             Add(p + "attention.k.weight", new Shape(kvRows, Hidden));
             Add(p + "attention.v.weight", new Shape(kvRows, Hidden));
@@ -69,7 +71,7 @@ public class PackageQuantizeMixTests
         int outputs = 0;
         for (int l = 0; l < layers; l++)
         {
-            string p = $"layers.{l}.";
+            string p = Prefix(l);
             b.Output($"kv{outputs++}", b.Add(b.MatMul(x, b.Weight(p + "attention.k.weight")), b.MatMul(x, b.Weight(p + "attention.v.weight"))));
             x = b.Add(x, b.MatMul(b.MatMul(x, b.Weight(p + "attention.q.weight")), b.Weight(p + "attention.o.weight")));
             if (experts > 0)
@@ -135,6 +137,31 @@ public class PackageQuantizeMixTests
         // The tied embedding table is the output head: q6_k.
         Assert.Equal(DataType.Q6_K, plan["token_embedding.weight"].To);
         Assert.Contains("Q4_K_M", plan["layers.0.attention.v.weight"].Reason);
+    }
+
+    [Fact]
+    public void NextN_blocks_are_the_last_llama_cpp_layers()
+    {
+        // 7 trunk layers and one NextN block are llama.cpp's blk.0-7 with n_layer_all = 8: use_more_bits for 0, 3, 6 and 7 (the NextN
+        // block), not the 0 / 2 / 5 / 6 of a 7-layer count with the NextN block as the first layer.
+        var plan = Plan(Decoder(8, tied: true, mtpLayers: 1), "Q4_K_M");
+        int[] more = [0, 3, 6];
+        for (int l = 0; l < 7; l++)
+        {
+            var expected = more.Contains(l) ? DataType.Q6_K : DataType.Q4_K;
+            Assert.Equal(expected, plan[$"layers.{l}.attention.v.weight"].To);
+            Assert.Equal(expected, plan[$"layers.{l}.mlp.down.weight"].To);
+        }
+
+        Assert.Equal(DataType.Q6_K, plan["mtp.layers.0.attention.v.weight"].To);
+        Assert.Equal(DataType.Q6_K, plan["mtp.layers.0.mlp.down.weight"].To);
+        Assert.Equal(DataType.Q4_K, plan["mtp.layers.0.mlp.up.weight"].To);
+
+        // Q3_K_M raises the first two attention.v in llama order: the trunk's, not the NextN block's.
+        var q3 = Plan(Decoder(8, tied: true, mtpLayers: 1), "Q3_K_M");
+        Assert.Equal(DataType.Q5_K, q3["layers.0.attention.v.weight"].To);
+        Assert.Equal(DataType.Q5_K, q3["layers.1.attention.v.weight"].To);
+        Assert.Equal(DataType.Q4_K, q3["mtp.layers.0.attention.v.weight"].To);
     }
 
     [Fact]
