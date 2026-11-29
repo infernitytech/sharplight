@@ -146,7 +146,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
         var valid = codes.Where(c => c >= 0 && c < _vocabSize).ToArray();
         if (valid.Length == 0)
         {
-            return new AudioBuffer([], SampleRate);
+            return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
         _codec ??= _model.Compile(_model.ComponentGraph(OuteTtsAdapter.CodecRole), null, OuteTtsAdapter.MaxCodecFrames);
@@ -184,7 +184,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
         var generator = new Generator(_session, _llm.Tokenizer);
         int promptTokens = _llm.Tokenizer.Encode(prompt, addSpecial: true, parseSpecial: true).Length;
         int budget = Math.Max(1, Math.Min(_session.ContextLength - promptTokens, OuteTtsAdapter.MaxCodecFrames + (words.Count * 8)));
-        var generation = new GenerationOptions { MaxNewTokens = budget, Sampling = sampling, StopAtEog = true };
+        var generation = new TextGenerationOptions { MaxNewTokens = budget, Sampling = sampling, StopAtEog = true };
         using var tokens = generator.Generate(prompt, generation).GetEnumerator();
         var word = new List<int>();
         while (await Task.Run(tokens.MoveNext, cancellationToken).ConfigureAwait(false))

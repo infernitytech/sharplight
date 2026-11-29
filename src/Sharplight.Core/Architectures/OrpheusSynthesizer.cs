@@ -194,7 +194,7 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
         int frames = end - start;
         if (frames <= 0)
         {
-            return new AudioBuffer([], SampleRate);
+            return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
         if (frames > OrpheusAdapter.MaxCodecFrames)
@@ -252,7 +252,7 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
         _session.Reset();
         var generator = new Generator(_session, _llm.Tokenizer);
         int budget = Math.Max(1, Math.Min(_session.ContextLength - prompt.Length, (OrpheusAdapter.MaxCodecFrames * TokensPerFrame) + 16));
-        var generation = new GenerationOptions { MaxNewTokens = budget, Sampling = sampling, StopAtEog = false };
+        var generation = new TextGenerationOptions { MaxNewTokens = budget, Sampling = sampling, StopAtEog = false };
         using var tokens = generator.Generate(prompt, generation).GetEnumerator();
         int index = 0;
         while (await Task.Run(tokens.MoveNext, cancellationToken).ConfigureAwait(false))

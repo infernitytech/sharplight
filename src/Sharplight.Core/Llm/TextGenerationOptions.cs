@@ -1,7 +1,7 @@
 namespace Sharplight.Llm;
 
 /// <summary>Limits, sampling and stop conditions of one <see cref="Generator"/> run.</summary>
-public sealed record GenerationOptions
+public sealed record TextGenerationOptions
 {
     /// <summary>Maximum number of tokens to generate.</summary>
     public int MaxNewTokens { get; init; } = 256;

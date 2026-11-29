@@ -152,7 +152,7 @@ public static class TimeSeriesApi
     }
 
     // A forecast array; non-finite values (a diverging model) become null, which JSON can carry.
-    private static JsonArray Values(float[] values)
+    private static JsonArray Values(IReadOnlyList<float> values)
         => new([.. values.Select(value => float.IsFinite(value) ? JsonValue.Create(value) : null)]);
 
     /// <summary><c>series</c>: an array of series (arrays of numbers or null), or one series as a flat array.</summary>

@@ -164,7 +164,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 
 | kind (`ModelKinds`) | client | whole result | streaming | request options | result |
 |---|---|---|---|---|---|
-| `text-generation` | `ITextGenerator` | `GenerateAsync(prompt)` | `GenerateStreamingAsync` → `GeneratedToken` | `GenerationOptions` | `TextGenerationResult` |
+| `text-generation` | `ITextGenerator` | `GenerateAsync(prompt)` | `GenerateStreamingAsync` → `GeneratedToken` | `TextGenerationOptions` | `TextGenerationResult` |
 | `speech-recognition` | `ISpeechRecognizer` | `TranscribeAsync(AudioBuffer)` | `TranscribeStreamingAsync` → `TranscriptionSegment` | `SpeechRecognitionOptions` | `Transcription` |
 | `speech-synthesis` | `ISpeechSynthesizer` | `SynthesizeAsync(text)` | `SynthesizeStreamingAsync` → `AudioBuffer` | `SpeechSynthesisOptions` | `SpeechSynthesisResult` |
 | `image-generation` | `IImageGenerator` | `GenerateAsync(ImageGenerationRequest)` | `GenerateStreamingAsync` → `ImageGenerationUpdate` | `ImageGenerationOptions` | `ImageGenerationResult` |
@@ -184,9 +184,9 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `audio-separation` | `IAudioSeparator` | `SeparateAsync(AudioBuffer)` | - (`IProgress<double>` reports the fraction done) | `AudioSeparationOptions` (chunk overlap) | `SeparatedStem`s (one per `Stems` entry) |
 | `audio-generation` | `IAudioGenerator` | `GenerateAsync(AudioGenerationRequest)`, `GenerateLatentsAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (denoising steps) | `AudioGenerationOptions` (steps, guidance, shift, seed, noise); `Defaults` → `AudioGenerationDefaults` | `AudioGenerationResult` (audio, seed), `AudioLatents` |
 | `music-generation` | `IMusicGenerator` | `GenerateAsync(MusicGenerationRequest)`, `GenerateCodesAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (code frames, audio pieces) | `MusicGenerationOptions` (guidance, sampling, seed); `Defaults` → `MusicGenerationDefaults` | `AudioGenerationResult`, `CodecCodes` |
-| `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (prompt, dimensions, truncation) | `EmbeddingResult` |
+| `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (prompt, dimensions, truncation) | `TextEmbeddingResult` |
 | `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation) | `TextRerankingResult` |
-| `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedQueriesAsync(queries)`, `EmbedDocumentsAsync(documents)` | - | `MultiVectorEmbeddingOptions` (truncation) | `MultiVectorResult` (`LateInteraction.MaxSim`) |
+| `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedQueriesAsync(queries)`, `EmbedDocumentsAsync(documents)` | - | `MultiVectorEmbeddingOptions` (truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
 | `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
 | `3d-generation` | `IMeshGenerator` | `GenerateAsync(MeshGenerationRequest)` (an `ImageInput` and/or a prompt, see `Capabilities`) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; steps, guidance, seed for diffusion models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF and reads PLY. TripoSR (`triposr`, image → coloured mesh; model-support section 36); Hunyuan3D / TRELLIS / VGGT are planned |
 | `time-series` | `ITimeSeriesForecaster` | `ForecastAsync(history)` (one univariate series, NaN = missing), `ForecastBatchAsync(histories)` | - | `TimeSeriesForecastOptions` (horizon, quantile levels; samples, temperature, top-k, seed for sampling models) | `TimeSeriesForecast` (per quantile level the forecast of every step, `Mean`) |
@@ -248,7 +248,7 @@ var services = new ServiceCollection()
 await using var provider = services.BuildServiceProvider();
 
 var generator = provider.GetRequiredService<ITextGenerator>();
-TextGenerationResult completion = await generator.GenerateAsync("The capital of France is", new GenerationOptions { MaxNewTokens = 32 });
+TextGenerationResult completion = await generator.GenerateAsync("The capital of France is", new TextGenerationOptions { MaxNewTokens = 32 });
 
 var recognizer = provider.GetRequiredKeyedService<ISpeechRecognizer>("whisper");
 Transcription text = await recognizer.TranscribeAsync(WavFile.Read("talk.wav"));
@@ -744,7 +744,7 @@ Generation is a lazy iterator; successive calls continue the same context.
 ```csharp
 using var session = model.CreateSession();
 var generator = new Generator(session, model.Tokenizer);
-var options = new GenerationOptions
+var options = new TextGenerationOptions
 {
     MaxNewTokens = 128,
     Sampling = new SamplingOptions { Temperature = 0.7f, TopP = 0.95f, Seed = 42 },
@@ -970,7 +970,7 @@ services.AddTextEmbedder(o => { o.ModelPath = "bge-small-en-v1.5"; o.Devices = [
 services.AddTextReranker(o => { o.ModelPath = "bge-reranker-v2-m3"; o.Devices = [slot]; });
 var embedder = provider.GetRequiredService<ITextEmbedder>();
 
-EmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
+TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
 float[] vector = result.Vectors[0];                       // embedder.Dimensions long, L2-normalized when the model says so
 var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { Prompt = "query" });   // a prompt the model defines
 var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimensions = 256 });                // Matryoshka cut

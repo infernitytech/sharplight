@@ -220,10 +220,10 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
         {
             cancellationToken.ThrowIfCancellationRequested();
             int end = Math.Min(frames.Count, start + chunk);
-            samples.AddRange(DecodeSlice(frames, start, end, DiaAdapter.CodecContextFrames, DiaAdapter.CodecContextFrames).Samples);
+            samples.AddRange(DecodeSlice(frames, start, end, DiaAdapter.CodecContextFrames, DiaAdapter.CodecContextFrames).Samples.Span);
         }
 
-        return new AudioBuffer([.. samples], SampleRate);
+        return new AudioBuffer(samples.ToArray(), SampleRate);
     }
 
     /// <summary>Encodes a recording into frames of codes (the codec's encoder at 44.1 kHz; the recording is padded to whole frames).</summary>
@@ -245,7 +245,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
         cancellationToken.ThrowIfCancellationRequested();
         var audio = new float[frames * _frameSamples];
-        mono.CopyTo(audio, 0);
+        mono.Span.CopyTo(audio);
         var encoder = _encoder ??= _model.CompileComponent(DiaGraphs.CodecEncoderRole, AudioCodecGraphs.EncodeGraph);
         encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.AudioInput), audio);
         var parameters = new RunParameters();
@@ -455,7 +455,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
         int count = Math.Min(frames.Count, end + lookahead) - begin;
         if (count <= 0)
         {
-            return new AudioBuffer([], SampleRate);
+            return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
         var codec = _decoder ??= _model.CompileComponent(DiaGraphs.CodecDecoderRole, AudioCodecGraphs.DecodeGraph);

@@ -88,10 +88,10 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
         var parts = new List<float>();
         await foreach (var buffer in SynthesizeStreamingAsync(text, options, cancellationToken).ConfigureAwait(false))
         {
-            parts.AddRange(buffer.Samples);
+            parts.AddRange(buffer.Samples.Span);
         }
 
-        return new SpeechSynthesisResult(new AudioBuffer([.. parts], SampleRate), options?.Voice);
+        return new SpeechSynthesisResult(new AudioBuffer(parts.ToArray(), SampleRate), options?.Voice);
     }
 
     /// <inheritdoc/>

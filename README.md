@@ -48,7 +48,7 @@ var services = new ServiceCollection()
 await using var container = services.BuildServiceProvider();
 
 var generator = container.GetRequiredService<ITextGenerator>();
-var result = await generator.GenerateAsync("The capital of France is", new GenerationOptions { MaxNewTokens = 32 });
+var result = await generator.GenerateAsync("The capital of France is", new TextGenerationOptions { MaxNewTokens = 32 });
 Console.WriteLine(result.Text);
 ```
 

@@ -98,11 +98,11 @@ public class DiffusionServingTests
         return (path, reference);
     }
 
-    private static (int[] Prompt, int[] Ids, GenerationOptions Options) Reference(string file)
+    private static (int[] Prompt, int[] Ids, TextGenerationOptions Options) Reference(string file)
     {
         using var json = JsonDocument.Parse(File.ReadAllText(file));
         var r = json.RootElement;
-        var options = new GenerationOptions
+        var options = new TextGenerationOptions
         {
             MaxNewTokens = r.GetProperty("span").GetInt32(),
             StopAtEog = false,

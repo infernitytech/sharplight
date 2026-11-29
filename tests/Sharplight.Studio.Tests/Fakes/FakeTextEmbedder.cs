@@ -25,10 +25,10 @@ internal sealed class FakeTextEmbedder : ITextEmbedder
 
     public int[] Tokenize(string text, TextEmbeddingOptions? options = null) => [.. text.Select(c => (int)c)];
 
-    public Task<EmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => Task.FromResult(Embed(texts, options));
 
-    public Task<EmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextEmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
@@ -37,12 +37,12 @@ internal sealed class FakeTextEmbedder : ITextEmbedder
     {
     }
 
-    private EmbeddingResult Embed(IReadOnlyList<string> texts, TextEmbeddingOptions? options)
+    private TextEmbeddingResult Embed(IReadOnlyList<string> texts, TextEmbeddingOptions? options)
     {
         Calls.Add(options);
         Texts.AddRange(texts);
         var vectors = texts.Select(text => s_topics.Select(topic => (float)CountOf(text, topic)).ToArray()).ToList();
-        return new EmbeddingResult(vectors, [.. texts.Select(text => text.Length)]);
+        return new TextEmbeddingResult(vectors, [.. texts.Select(text => text.Length)]);
     }
 
     private static int CountOf(string text, string word)

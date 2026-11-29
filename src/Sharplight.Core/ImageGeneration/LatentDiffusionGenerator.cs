@@ -545,7 +545,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                     ? new Dictionary<string, long> { [DiffusionGraphs.Height] = height, [DiffusionGraphs.Width] = width }
                     : new Dictionary<string, long> { [DiffusionGraphs.Height] = height, [DiffusionGraphs.Width] = width, [DiffusionGraphs.References] = references },
         };
-        if (run.InitialNoise is not null && run.InitialNoise.Length < run.LatentSize * run.Count)
+        if (!run.InitialNoise.IsEmpty && run.InitialNoise.Length < run.LatentSize * run.Count)
         {
             throw new ArgumentException($"InitialNoise has {run.InitialNoise.Length} values; {run.Count} image(s) of {run.LatentSize} need {run.LatentSize * run.Count}.", nameof(options));
         }
@@ -1234,8 +1234,8 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         => Samplers.Create(run.Sampler, _schedule, run.Steps, run.LatentWidth / _patchSize * (run.LatentHeight / _patchSize));
 
     private float[] InitialNoise(DiffusionRun run, int image, long seed)
-        => run.InitialNoise is { } explicitNoise
-            ? explicitNoise.AsSpan(image * run.LatentSize, run.LatentSize).ToArray()
+        => !run.InitialNoise.IsEmpty
+            ? run.InitialNoise.Span.Slice(image * run.LatentSize, run.LatentSize).ToArray()
             : LatentNoise.Draw(seed, 0, run.LatentSize);
 
     /// <summary>A preview of the current estimate: decoded by the tiny autoencoder when the model has one, else the latent colours.</summary>

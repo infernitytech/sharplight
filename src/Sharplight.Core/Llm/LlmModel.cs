@@ -29,7 +29,7 @@ namespace Sharplight.Llm;
 /// using var model = LlmModel.Load(loader, "qwen3-4b-q4_k_m.gguf", new LlmLoadOptions { Devices = [new DeviceSlot { Device = gpu }] });
 /// using var session = model.CreateSession();
 /// var generator = new Generator(session, model.Tokenizer);
-/// var options = new GenerationOptions { MaxNewTokens = 128, Sampling = SamplingOptions.Greedy };
+/// var options = new TextGenerationOptions { MaxNewTokens = 128, Sampling = SamplingOptions.Greedy };
 /// foreach (var token in generator.Generate("The capital of France is", options))
 /// {
 ///     Console.Write(token.Text);
@@ -54,7 +54,7 @@ public sealed class LlmModel : IDisposable
     public SharedWeights SharedWeights => _sharedWeights;
 
     /// <summary>
-    /// The reasoning efforts the model steers its layers by (Raon-1's steering vectors; <see cref="GenerationOptions.ReasoningEffort"/>,
+    /// The reasoning efforts the model steers its layers by (Raon-1's steering vectors; <see cref="TextGenerationOptions.ReasoningEffort"/>,
     /// <see cref="Serving.GenerationRequest.ReasoningEffort"/>); null for other models.
     /// </summary>
     public ReasoningEffortSteering? ReasoningEfforts { get; }
