@@ -52,4 +52,17 @@ internal static class DiagnosticSwitches
     /// as before #289.
     /// </summary>
     public static readonly bool NoConvPrefetch = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_CONV_PREFETCH") == "1";
+
+    /// <summary>
+    /// The by-lane multiply-add micro-kernels of the tiled attention on the 128-bit tier (#303): <c>SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0</c>
+    /// keeps the broadcast form on NEON (as before #303); <c>=emulate</c> runs the lane kernels on x86 at <c>SHARPLIGHT_CPU_ISA=v128</c>
+    /// (a shuffle per lane instead of <c>fmla v.4s, v.4s, v.s[i]</c>), to check their indexing without an Arm64 host.
+    /// </summary>
+    public static readonly string? AttentionLaneFma = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_ATTENTION_LANE_FMA");
+
+    /// <summary>
+    /// True when the tiled attention converts f16 K / V blocks in every task (<c>SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=1</c>), as before
+    /// #303, instead of converting the visible rows of a prompt pass to f32 once.
+    /// </summary>
+    public static readonly bool NoAttentionConvert = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_ATTENTION_CONVERT") == "1";
 }
