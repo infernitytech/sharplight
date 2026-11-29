@@ -17,6 +17,9 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// <summary>Consumers of every value inside this segment.</summary>
     private readonly Dictionary<Value, List<Node>> _consumers = [];
 
+    /// <summary>The value the last <see cref="AbsorbEpilogue"/> call's op finally writes (its last absorbed node's output, or its own output).</summary>
+    private Value? _epilogueEnd;
+
     /// <summary>Nodes computed by the epilogue of an earlier op; lowering skips them.</summary>
     private readonly HashSet<Node> _absorbed = [];
 
@@ -104,6 +107,7 @@ internal sealed unsafe partial class CpuCompiledSegment
             absorbed.Add(silu.Mul);
         }
 
+        _epilogueEnd = absorbed.Count == 0 ? output : absorbed[^1].Output;
         if (absorbed.Count == 0)
         {
             return null;

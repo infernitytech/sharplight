@@ -13,6 +13,7 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_NO_PAIR=1|true</c>: lower the gate and up expert projections of a layer separately instead of as one pair.</item>
 /// <item><c>SHARPLIGHT_CPU_PROFILE=1|true|min</c>: per-op timing report (<c>min</c>: minimum per op instance).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_POOL_SEPARABLE=1</c>: channels-last pooling always runs the direct window loop (no separable row / column passes).</item>
+/// <item><c>SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1</c>: channel concats copy every input (producers never write into the concat's buffer).</item>
 /// <item><c>SHARPLIGHT_CPU_WINOGRAD=auto|n|0</c>: from which batch (0: never) 3x3 stride-1 channels-last convs run by Winograd F(4x4, 3x3) (<see cref="WinogradConvOp.Policy"/>).</item>
 /// </list>
 /// </summary>
@@ -20,6 +21,12 @@ internal static class DiagnosticSwitches
 {
     /// <summary>True when elementwise fusion is disabled.</summary>
     public static readonly bool NoFusion = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_FUSION") == "1";
+
+    /// <summary>
+    /// True when producers of channel-concat inputs always write buffers of their own (<c>SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1</c>),
+    /// as before #291; the concat then copies every input.
+    /// </summary>
+    public static readonly bool NoConcatInPlace = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE") == "1";
 
     /// <summary>True when matmul weight prepacking is disabled.</summary>
     public static readonly bool NoPrepack = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_PREPACK") == "1";

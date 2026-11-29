@@ -326,7 +326,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   need row-major data copy it themselves.
   Ops that may write their output over a dying input call `OfferInPlace(x, y, otherInputs)` after `AddStep` (ScatterElements / ScatterND,
   #233 §163); `ShareInPlaceBuffers` merges the buffers before the arena is packed when no later step touches the input's buffer, so the
-  op must handle `x.P == y.P`. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
+  op must handle `x.P == y.P`.
+  Channel concats are written in place (#291, §168): `PlanConcatsInPlace` gives each concat input (or C2f Split source) a slot before lowering,
+  and producers call `PlaceInConcat(value, y)` on their fresh channels-last output, which turns it into a view of the concat's buffer (pixel
+  stride = the concat's C). A new channels-last producer must write through `ChannelsLast.OutputPixelStride(y)`, not `y.Dims[1]`, before it
+  calls that. `SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1` turns it off. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without

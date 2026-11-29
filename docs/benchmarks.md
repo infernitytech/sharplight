@@ -22156,3 +22156,51 @@ llama.cpp b11177 CPU on the same four cores (`llama-bench -p 512 -n 64 -r 3 -t 4
 71.6 ± 5.2 tok/s — x86 decode of this model is now at llama.cpp's level (it was 0.4x). The Arm64 numbers come with the next
 macos.yml run (`python3 bench/arm64/read_ci_results.py`); there Q5_0 was 73-79 % of decode op time (§166), the NEON fused dots
 are #302.
+
+## 168. ONNX CPU: producers write straight into their channel concat (yolov10n b1: channel Concat 0.31 → 0.05 ms, 21 → 5 concat steps, sum of per-op minima 8.76-8.86 → 8.61-8.67 ms; outputs bit-identical) (Ryzen 9 7950X, 8 threads) (2026-11-29)
+
+Follow-up of §161 (#291). After #236 the channels-last channel Concats of yolov10n's C2f / SPPF / PSA blocks and its neck were still copies
+(about 1.1 ms of 18 on the EPYC 7663, at ~48 GB/s). They are gone now: the producers write into the concat's output buffer.
+
+How it works (`src/Sharplight.Cpu/CpuCompiledSegment.ConcatInPlace.cs`):
+
+* Before lowering, `PlanConcatsInPlace` gives every rank-4 f32 Concat along the channels a slot for each input it can take in place. An input
+  qualifies when the Concat reads it once, it is produced in the segment, and it is neither a segment output nor a Concat output. A Split
+  source also qualifies (the C2f `cv1` output): the Concat must read its channel Slices in their order at one offset, and those slices must
+  exactly cover the source's channel range. Other readers of a placed value are allowed; they read the view. Each value gets at most one slot.
+* When a producer lowers its channels-last output, `PlaceInConcat` turns the new `TRef` into a view of the concat's output: the channel
+  offset, plus the strides of the whole output, so the pixel stride is the concat's C. The concat's output buffer is made with the first
+  such producer. `AddStep` touches extend its lifetime as usual, and the producer's own buffer is dropped. A conv whose epilogue absorbed a
+  residual Add keeps its own buffer, because the kernels read the residual at the output's own offsets.
+* `TryLowerConcatInPlace` copies only the inputs that are not already in place (same buffer, offset and strides). The C2f split views
+  are views of the concat buffer, so they count as in place.
+* Producers that take an output pixel stride ≠ C (`ChannelsLast.OutputPixelStride`, which accepts views with evenly spaced pixels):
+  `ChannelsLastConvOp` (the tile store, ldc, the contiguous-activation shortcut, the edge tile copy-out; the epilogue keeps dense offsets),
+  `WinogradConvOp`, `ChannelsLastDepthwiseOp`, `ChannelsLastPoolOp` (SPPF), `ResizeOp` (channels-last nearest / linear), and the
+  channels-last elementwise path. The elementwise path takes the [N, H, W, C] views instead of the flat form, and `BinaryOp` / `UnaryOp`
+  now write strided output rows. `SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1` turns the planning off for A/B runs.
+* `BinaryOp.Detail` prints its operand layouts.
+
+yolov10n's 19 channel concats: all but one now need no step. The exception is PSA's `1x128x20x20 clv + cl` (4.8 µs): its first half is
+a Split view, and the attention branch replaces the second half, so the Split source cannot live in the concat. The 5 Concat steps left are
+that one and the head's four rank-3 concats.
+
+Interleaved runs, three rounds of 60 runs each (`BASE=<main checkout> CORES=8-15 bench/results/s168/ab.sh`, profiles in
+`bench/results/s168/{base,new}.{1,2,3}.txt`; quiet host, load < 1):
+
+| round | base min / median ms | new min / median ms | base Σ minima | new Σ minima | Concat base → new | Binary.Add base → new |
+|---|---|---|---|---|---|---|
+| 1 | 9.13 / 9.48 | 9.06 / 9.15 | 8.76 | 8.61 | 0.312 (21) → 0.050 (5) | 0.178 → 0.211 |
+| 2 | 9.05 / 9.27 | 9.13 / 9.33 | 8.77 | 8.67 | 0.315 (21) → 0.050 (5) | 0.181 → 0.230 |
+| 3 | 9.13 / 9.47 | 8.99 / 9.32 | 8.86 | 8.66 | 0.313 (21) → 0.050 (5) | 0.175 → 0.229 |
+
+The convs are unchanged within noise: `Conv.cl+Silu` 4.57-4.62 → 4.62-4.64 ms, `Conv.cl.1x1+Silu` 2.57-2.60 → 2.59-2.60 ms. The shortcut
+Adds that now write into the concat lose part of the gain. They read and write 48- instead of 32- / 16-float pixel strides: the 160x160
+one went from 43 to 53 µs, so all of them add +0.04-0.05 ms. Net per run: about -0.15 ms of the per-op minima here, where memory is fast.
+On the EPYC host of §161 the concats cost 1.1 ms; it was not measured there.
+
+Parity against the ORT references (b1; b2 where a reference exists): yolov10n, resnet50, mobilenetv2, vit-base, Faster R-CNN, Mask R-CNN,
+densenet-9, retinanet-9, shufflenet-v2, depth-anything-v2. Every worst RMS equals main's (yolov10n 7.28e-6, the same as before). ssd-10
+misses its reference (0.021) on main as well. Tests: Sharplight.Cpu.Tests (new `ConcatInPlaceTests` and
+`WinogradConvTests.WritesIntoAConcat`: every producer kind against the NCHW lowering, and the number of concat steps left), also under
+`SHARPLIGHT_CPU_ISA=v128` / `scalar`; the CPU cases of Sharplight.Import.Onnx.Conformance; Sharplight.Import.Onnx.Tests.

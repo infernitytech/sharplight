@@ -13,6 +13,7 @@ internal sealed unsafe class BinaryOp : CpuOp
     private readonly TRef _b;
     private readonly TRef _y;
     private readonly long[] _sa, _sb; // broadcast strides aligned to output rank
+    private readonly bool _yDense;     // otherwise rows at the output's strides (a channel range of a concat, #291; unit last stride)
     private readonly Action<int> _body;
     private RunParameters _p = null!;
     private long _outer;
@@ -20,6 +21,9 @@ internal sealed unsafe class BinaryOp : CpuOp
     private long _l;
     private int _top; // highest dim index still walked per row; dims above it up to rank-1 are merged into the row
     public override string Name => "Binary." + _kind;
+
+    /// <inheritdoc />
+    public override string Detail => $"{Layout.Describe(_a)} {Layout.Describe(_b)} > {Layout.Describe(_y)}";
 
     public BinaryOp(BinaryKind kind, TRef a, TRef b, TRef y, bool fmod = false)
     {
@@ -31,6 +35,11 @@ internal sealed unsafe class BinaryOp : CpuOp
         _body = Body;
         _sa = Align(a, y);
         _sb = Align(b, y);
+        _yDense = y.IsDense;
+        if (!_yDense && !y.LastContiguous)
+        {
+            throw new ArgumentException("Strided outputs need contiguous rows.", nameof(y));
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -89,7 +98,7 @@ internal sealed unsafe class BinaryOp : CpuOp
         {
             long d = _y.Dims[_top];
             long merged = _l * d;
-            if (_sa[_top] != sa * _l || _sb[_top] != sb * _l || total / merged < chunks)
+            if (_sa[_top] != sa * _l || _sb[_top] != sb * _l || (!_yDense && _y.Strides[_top] != _l) || total / merged < chunks)
             {
                 break;
             }
@@ -115,6 +124,7 @@ internal sealed unsafe class BinaryOp : CpuOp
         {
             long ao = 0;
             long bo = 0;
+            long yo = 0;
             long rr = r;
             for (int k = _top; k >= 1; k--)
             {
@@ -124,15 +134,17 @@ internal sealed unsafe class BinaryOp : CpuOp
                 rr = q;
                 ao += ix * _sa[k];
                 bo += ix * _sb[k];
+                yo += ix * _y.Strides[k];
             }
             if (rank >= 2)
             {
                 ao += rr * _sa[0];
                 bo += rr * _sb[0];
+                yo += rr * _y.Strides[0];
             }
             float* pa = (float*)_a.P + ao;
             float* pb = (float*)_b.P + bo;
-            float* py = (float*)_y.P + r * l;
+            float* py = (float*)_y.P + (_yDense ? r * l : yo);
             Apply(_kind, pa, sa, pb, sb, py, l, _fmod);
         }
     }

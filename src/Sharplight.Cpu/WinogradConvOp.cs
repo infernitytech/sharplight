@@ -86,6 +86,8 @@ internal sealed unsafe class WinogradConvOp : CpuOp
     private readonly int _h;
     private readonly int _w;
     private readonly int _o;
+    /// <summary>Output pixel stride (<see cref="_o"/>, or the concat's channels for an output written into a concat, #291).</summary>
+    private readonly long _ldy;
     private readonly int _pt;
     private readonly int _pl;
     private readonly int _ho;
@@ -127,6 +129,7 @@ internal sealed unsafe class WinogradConvOp : CpuOp
         _h = (int)x.Dims[2];
         _w = (int)x.Dims[3];
         _o = (int)y.Dims[1];
+        _ldy = ChannelsLast.OutputPixelStride(y);
         _ho = (int)y.Dims[2];
         _wo = (int)y.Dims[3];
         _pt = pt;
@@ -517,16 +520,17 @@ internal sealed unsafe class WinogradConvOp : CpuOp
                 for (int j = 0; j < wcols; j++)
                 {
                     long off = (pixel + j) * _o + o0 + c;
+                    float* yp = y + (pixel + j) * _ldy + o0 + c;
                     var value = TL.Add(TL.Load(outRow + j * lanes), b);
                     if (residual != null)
                     {
                         value = TL.Add(value, TL.Load(residual + off));
                     }
 
-                    TL.Store(TL.Max(TL.Min(value, hi), lo), y + off);
+                    TL.Store(TL.Max(TL.Min(value, hi), lo), yp);
                     if (!_inlineActivation)
                     {
-                        ScalarMath.Unary(_epilogue!.Activation!.Value, y + off, y + off, lanes, _epilogue.Scale, _epilogue.Bias);
+                        ScalarMath.Unary(_epilogue!.Activation!.Value, yp, yp, lanes, _epilogue.Scale, _epilogue.Bias);
                     }
                 }
             }
