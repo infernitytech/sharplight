@@ -51,7 +51,7 @@ internal static class CpuParallel
         {
             try
             {
-                s_pool.Value.Run(n, Math.Min(n, threads) - 1, body);
+                s_pool.Value.Run(n, Math.Min(n, threads) - 1, body, CpuWeightPrefetch.Current);
             }
             finally
             {

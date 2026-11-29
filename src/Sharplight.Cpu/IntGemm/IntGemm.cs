@@ -64,6 +64,9 @@ internal static unsafe partial class IntGemm
     /// </summary>
     public static bool Enabled { get; } = s_kind != KindNone && Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM") != "0";
 
+    /// <summary>Whether the tile is a VNNI one (avx512vnni / avxvnni).</summary>
+    public static bool Vnni => s_kind is Kind512Vnni or Kind256Vnni;
+
     /// <summary>
     /// Whether the tier shifts the codes of formats whose codes reach 128 by -128 (the 128 · a · sum(q) goes into the offsets):
     /// x86 without VNNI multiplies |u - 128| · sign(q, u - 128) (<see cref="SignBytes"/>), Arm64 <c>sdot</c> multiplies the signed
@@ -93,27 +96,64 @@ internal static unsafe partial class IntGemm
     /// <summary>Bytes of one packed weight chunk of <paramref name="kc"/> values.</summary>
     public static long BChunkBytes(int kc, int group, bool signs) => (long)kc * NR * (signs && SignBytes ? 2 : 1) + 2L * (kc / group) * NR * sizeof(float);
 
+    /// <summary>Bytes of the <see cref="PackB"/> scratch for chunks of up to <paramref name="kc"/> values.</summary>
+    public static long PackBScratchBytes(int kc) => 4 * DecodedSlotBytes(kc);
+
+    /// <summary>Bytes of the <see cref="PackA"/> scratch for rows of <paramref name="k"/> values.</summary>
+    public static long PackAScratchBytes(long k) => MR * IntDot.RowBytes(k);
+
     /// <summary>
     /// Quantizes <paramref name="rows"/> activation rows (at most <see cref="MR"/>, the rest zero) of <paramref name="k"/> values and
-    /// packs them as one tile at <paramref name="dst"/>; <paramref name="scratch"/> holds <see cref="IntDot.RowBytes"/>(k) bytes.
+    /// packs them as one tile at <paramref name="dst"/>; <paramref name="scratch"/> holds <see cref="PackAScratchBytes"/>(k) bytes.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void PackA(float** x, int rows, long k, int group, byte* dst, byte* scratch)
+    {
+        long rowBytes = IntDot.RowBytes(k);
+        byte** q = stackalloc byte*[MR];
+        for (int i = 0; i < rows; i++)
+        {
+            q[i] = scratch + i * rowBytes;
+            IntDot.Quantize(x[i], k, IntDot.RowAt(q[i], k));
+        }
+
+        PackQuantized(q, rows, k, group, dst);
+    }
+
+    /// <summary>
+    /// Packs <paramref name="rows"/> activation rows already quantized by <see cref="IntDot.Quantize"/> (<see cref="IntDot.RowBytes"/>
+    /// layout; at most <see cref="MR"/>, the rest zero) of <paramref name="k"/> values as one tile at <paramref name="dst"/>: the same
+    /// bytes as <see cref="PackA"/> of the float rows (#290: MoE experts pack from the rows quantized once per token).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void PackQuantized(byte** x, int rows, long k, int group, byte* dst)
     {
         int* q = (int*)dst;
         float* dx = (float*)(dst + k * MR);
         long groups = k / group;
         float* gs = dx + groups * MR;
-        var row = IntDot.RowAt(scratch, k);
+        int steps = (int)(k / 4);
+        if (rows == MR)
+        {
+            Interleave4((int*)x[0], (int*)x[1], (int*)x[2], (int*)x[3], steps, q, MR);
+        }
+        else
+        {
+            for (int i = 0; i < MR; i++)
+            {
+                int* src = (int*)x[i < rows ? i : 0];
+                for (long s = 0; s < steps; s++)
+                {
+                    q[s * MR + i] = i < rows ? src[s] : 0;
+                }
+            }
+        }
+
+        int lanesPerGroup = group / 4;
         for (int i = 0; i < MR; i++)
         {
             if (i >= rows)
             {
-                for (long s = 0; s < k / 4; s++)
-                {
-                    q[s * MR + i] = 0;
-                }
-
                 for (long g = 0; g < groups; g++)
                 {
                     dx[g * MR + i] = 0f;
@@ -123,14 +163,7 @@ internal static unsafe partial class IntGemm
                 continue;
             }
 
-            IntDot.Quantize(x[i], k, row);
-            int* src = (int*)row.Q;
-            for (long s = 0; s < k / 4; s++)
-            {
-                q[s * MR + i] = src[s];
-            }
-
-            int lanesPerGroup = group / 4;
+            var row = IntDot.RowAt(x[i], k);
             for (long g = 0; g < groups; g++)
             {
                 dx[g * MR + i] = row.LaneScales[g * lanesPerGroup];
@@ -142,8 +175,13 @@ internal static unsafe partial class IntGemm
     /// <summary>
     /// Decodes values [<paramref name="kb"/>, <paramref name="kb"/> + <paramref name="kc"/>) of <paramref name="cols"/> weight rows
     /// (at most <see cref="NR"/>, the rest zero; row j at <paramref name="w"/> + j · <paramref name="rowBytes"/>) and packs them as one
-    /// chunk at <paramref name="dst"/>. <paramref name="scratch"/> holds <see cref="IntDot.DecodedBytes"/>(kc) bytes.
+    /// chunk at <paramref name="dst"/>. <paramref name="scratch"/> holds <see cref="PackBScratchBytes"/>(kc) bytes.
     /// </summary>
+    /// <remarks>
+    /// Rows are decoded four at a time and interleaved with 4 x 4 int32 transposes (#290; the scalar strided interleave cost as much as
+    /// half of the tiles of a MoE expert's panel). The sign split (x86 without VNNI) and the u - 128 flip (<c>sdot</c>) are per byte, so
+    /// they run over the interleaved codes in place. The transposes use SSE2; elsewhere (Arm64) the interleave is scalar.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void PackB(WeightFormat fmt, byte* w, long rowBytes, int cols, long kb, int kc, int group, bool signs, byte* dst, byte* scratch)
     {
@@ -151,72 +189,120 @@ internal static unsafe partial class IntGemm
         int steps = kc / 4;
         int groups = kc / group;
         int* q = (int*)dst;
+        // Tiers without shifted codes (VNNI) have no signed chunks: their codes stay u, so no 128 shift in the offsets either (#316).
+        signs &= SignBytes || SignedCodes;
         bool signBytes = signs && SignBytes;
         bool flipCodes = signs && SignedCodes;
-        int* sg = signBytes ? q + (long)steps * nr : null;
         float* pa = (float*)(dst + (long)kc * nr * (signBytes ? 2 : 1));
         float* pb = pa + groups * nr;
-        byte* u = scratch;
-        float* a = (float*)(u + ((kc + 63) & ~63L));
-        float* b = a + ((kc / IntDot.GroupSize + 15) & ~15L);
+        long decoded = DecodedSlotBytes(kc);
         int bs = Quant.BlockSize(fmt);
         int bb = Quant.BlockBytes(fmt);
         int stride = group / IntDot.GroupSize;
         float shift = signs ? 128f : 0f;
-        int* mag = stackalloc int[KC / 4];
-        int* sgn = stackalloc int[KC / 4];
-        for (int j = 0; j < nr; j++)
+        for (int j0 = 0; j0 < nr; j0 += 4)
         {
-            if (j >= cols)
+            for (int r = 0; r < 4; r++)
             {
-                for (int s = 0; s < steps; s++)
+                int j = j0 + r;
+                byte* u = scratch + r * decoded;
+                float* a = (float*)(u + ((kc + 63) & ~63L));
+                float* b = a + ((kc / IntDot.GroupSize + 15) & ~15L);
+                if (j >= cols)
                 {
-                    q[s * nr + j] = 0;
-                    if (signBytes)
+                    new Span<byte>(u, kc).Clear();
+                    for (int g = 0; g < groups; g++)
                     {
-                        sg[s * nr + j] = 0;
+                        pa[g * nr + j] = 0f;
+                        pb[g * nr + j] = 0f;
                     }
+
+                    continue;
                 }
 
+                IntDot.Decode(fmt, w + j * rowBytes + kb / bs * bb, kc, u, a, b);
                 for (int g = 0; g < groups; g++)
                 {
-                    pa[g * nr + j] = 0f;
-                    pb[g * nr + j] = 0f;
+                    float m = a[g * stride];
+                    pa[g * nr + j] = m;
+                    pb[g * nr + j] = b[g * stride] + shift * m;
                 }
-
-                continue;
             }
 
-            IntDot.Decode(fmt, w + j * rowBytes + kb / bs * bb, kc, u, a, b);
-            if (signBytes)
+            Interleave4((int*)scratch, (int*)(scratch + decoded), (int*)(scratch + 2 * decoded), (int*)(scratch + 3 * decoded), steps, q + j0, nr);
+        }
+
+        if (!signBytes && !flipCodes)
+        {
+            return;
+        }
+
+        long codes = (long)kc * nr;
+        if (signBytes)
+        {
+            // Unsigned codes stay where they are as |u - 128|; the signs go to the second half.
+            SignSplit((byte*)q, codes, (byte*)q, (byte*)q + codes);
+        }
+        else
+        {
+            FlipCodes((byte*)q, codes);
+        }
+
+        if (cols < nr)
+        {
+            // Missing columns are zero codes (and zero signs), as before the split / flip (an edge panel only).
+            int* sg = signBytes ? q + (long)steps * nr : null;
+            for (int st = 0; st < steps; st++)
             {
-                SignSplit(u, kc, mag, sgn);
-                for (int s = 0; s < steps; s++)
+                for (int j = cols; j < nr; j++)
                 {
-                    q[s * nr + j] = mag[s];
-                    sg[s * nr + j] = sgn[s];
+                    q[st * nr + j] = 0;
+                    if (sg != null)
+                    {
+                        sg[st * nr + j] = 0;
+                    }
                 }
             }
-            else
-            {
-                if (flipCodes)
-                {
-                    FlipCodes(u, kc);
-                }
+        }
+    }
 
-                int* src = (int*)u;
-                for (int s = 0; s < steps; s++)
-                {
-                    q[s * nr + j] = src[s];
-                }
-            }
+    /// <summary>Bytes of one decoded row in the <see cref="PackB"/> scratch.</summary>
+    private static long DecodedSlotBytes(int kc) => (IntDot.DecodedBytes(kc) + 63) & ~63L;
 
-            for (int g = 0; g < groups; g++)
+    /// <summary>
+    /// Writes int32 <c>s</c> of rows r0..r3 to <c>dst[s · ld + 0..3]</c>, i.e. the four rows as columns of a [steps][ld] panel.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Interleave4(int* r0, int* r1, int* r2, int* r3, int steps, int* dst, int ld)
+    {
+        int s = 0;
+        if (Sse2.IsSupported)
+        {
+            for (; s + 4 <= steps; s += 4)
             {
-                float m = a[g * stride];
-                pa[g * nr + j] = m;
-                pb[g * nr + j] = b[g * stride] + shift * m;
+                var a = Sse2.LoadVector128(r0 + s);
+                var b = Sse2.LoadVector128(r1 + s);
+                var c = Sse2.LoadVector128(r2 + s);
+                var d = Sse2.LoadVector128(r3 + s);
+                var ab0 = Sse2.UnpackLow(a, b).AsInt64();    // a0 b0 a1 b1
+                var ab1 = Sse2.UnpackHigh(a, b).AsInt64();   // a2 b2 a3 b3
+                var cd0 = Sse2.UnpackLow(c, d).AsInt64();
+                var cd1 = Sse2.UnpackHigh(c, d).AsInt64();
+                int* o = dst + (long)s * ld;
+                Sse2.Store(o, Sse2.UnpackLow(ab0, cd0).AsInt32());
+                Sse2.Store(o + ld, Sse2.UnpackHigh(ab0, cd0).AsInt32());
+                Sse2.Store(o + 2 * ld, Sse2.UnpackLow(ab1, cd1).AsInt32());
+                Sse2.Store(o + 3 * ld, Sse2.UnpackHigh(ab1, cd1).AsInt32());
             }
+        }
+
+        for (; s < steps; s++)
+        {
+            int* o = dst + (long)s * ld;
+            o[0] = r0[s];
+            o[1] = r1[s];
+            o[2] = r2[s];
+            o[3] = r3[s];
         }
     }
 
@@ -317,25 +403,50 @@ internal static unsafe partial class IntGemm
     }
 
     /// <summary>
-    /// Splits <paramref name="kc"/> codes u into |u - 128| (<paramref name="mag"/>) and a sign per code (<paramref name="signed"/>:
-    /// -1 where u &lt; 128, else +1).
+    /// Splits <paramref name="count"/> codes u (a multiple of 16) into |u - 128| (<paramref name="mag"/>, which may be <paramref name="u"/>)
+    /// and a sign per code (<paramref name="signed"/>: -1 where u &lt; 128, else +1).
     /// </summary>
-    private static void SignSplit(byte* u, int kc, int* mag, int* signed)
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void SignSplit(byte* u, long count, byte* mag, byte* signed)
     {
-        var flip = Vector128.Create((byte)0x80);
-        for (int i = 0; i < kc; i += 16)
+        if (CpuIsa.Use256)
         {
-            var w = (Vector128.Load(u + i) ^ flip).AsSByte();
-            (Vector128.ShiftRightArithmetic(w, 7) | Vector128.Create((sbyte)1)).Store((sbyte*)signed + i);
-            Vector128.Abs(w).Store((sbyte*)mag + i);
+            var flip = Vector256.Create((byte)0x80);
+            long i = 0;
+            for (; i + 32 <= count; i += 32)
+            {
+                var w = (Vector256.Load(u + i) ^ flip).AsSByte();
+                (Vector256.ShiftRightArithmetic(w, 7) | Vector256.Create((sbyte)1)).Store((sbyte*)signed + i);
+                Vector256.Abs(w).Store((sbyte*)mag + i);
+            }
+
+            for (; i < count; i += 16)
+            {
+                SignSplit16(u + i, mag + i, signed + i);
+            }
+
+            return;
+        }
+
+        for (long i = 0; i < count; i += 16)
+        {
+            SignSplit16(u + i, mag + i, signed + i);
         }
     }
 
-    /// <summary>Stores <paramref name="kc"/> codes u as the signed bytes u - 128 (<c>u ^ 0x80</c>), in place.</summary>
-    private static void FlipCodes(byte* u, int kc)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SignSplit16(byte* u, byte* mag, byte* signed)
+    {
+        var w = (Vector128.Load(u) ^ Vector128.Create((byte)0x80)).AsSByte();
+        (Vector128.ShiftRightArithmetic(w, 7) | Vector128.Create((sbyte)1)).Store((sbyte*)signed);
+        Vector128.Abs(w).Store((sbyte*)mag);
+    }
+
+    /// <summary>Stores <paramref name="count"/> codes u (a multiple of 16) as the signed bytes u - 128 (<c>u ^ 0x80</c>), in place.</summary>
+    private static void FlipCodes(byte* u, long count)
     {
         var flip = Vector128.Create((byte)0x80);
-        for (int i = 0; i < kc; i += 16)
+        for (long i = 0; i < count; i += 16)
         {
             (Vector128.Load(u + i) ^ flip).Store(u + i);
         }

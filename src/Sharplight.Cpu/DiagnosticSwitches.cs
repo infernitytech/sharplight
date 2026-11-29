@@ -9,6 +9,7 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_NO_FUSION=1</c>: disable elementwise fusion into producing ops.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PREPACK=1</c>: do not keep a packed copy of static f32 matmul weights.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_GEMM_L2=1</c>: no L2 row blocking of GEMMs on prepacked f32 weights (one panel over all rows per task).</item>
+/// <item><c>SHARPLIGHT_CPU_NO_GEMM_K_CHUNK=1</c>: GEMMs on prepacked f32 weights whose packed operands exceed the L3 budget run all of K in one pass (no K chunks).</item>
 /// <item><c>SHARPLIGHT_CPU_GEMM_MIN_ROWS=n</c>: override the row thresholds from which matmul takes the GEMM path.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PAIR=1|true</c>: lower the gate and up expert projections of a layer separately instead of as one pair.</item>
 /// <item><c>SHARPLIGHT_CPU_PROFILE=1|true|min</c>: per-op timing report (<c>min</c>: minimum per op instance).</item>
@@ -38,6 +39,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static readonly bool NoGemmL2Blocking = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_GEMM_L2") == "1";
 
+    /// <summary>
+    /// True when GEMMs on prepacked f32 weights never split K into chunks whose packed operand slices fit the last-level cache
+    /// (<c>SHARPLIGHT_CPU_NO_GEMM_K_CHUNK=1</c>), as before #304.
+    /// </summary>
+    public static readonly bool NoGemmKChunk = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_GEMM_K_CHUNK") == "1";
+
     /// <summary>True when paired expert projections (gate and up of one layer, see <c>PairedMatMulId</c>) are disabled.</summary>
     public static readonly bool NoExpertPairs = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_PAIR") is "1" or "true";
 
@@ -65,4 +72,14 @@ internal static class DiagnosticSwitches
     /// #303, instead of converting the visible rows of a prompt pass to f32 once.
     /// </summary>
     public static readonly bool NoAttentionConvert = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_ATTENTION_CONVERT") == "1";
+
+    /// <summary>
+    /// Cross-step weight prefetch (<see cref="CpuWeightPrefetch"/>, #306), opt-in: <c>SHARPLIGHT_CPU_WEIGHT_PREFETCH=1</c> prefetches
+    /// up to half the last-level cache ahead, <c>=&lt;n&gt;</c> (n &gt; 1) up to n KiB ahead; unset or 0 off. It measured no gain on a
+    /// Zen 3 EPYC (docs/benchmarks.md §175).
+    /// </summary>
+    public static readonly long WeightPrefetchKiB = long.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_WEIGHT_PREFETCH"), out long kib) && kib > 0 ? kib : 0;
+
+    /// <summary>Bytes the cross-step weight prefetch issues per claim of a parallel loop (<c>SHARPLIGHT_CPU_WEIGHT_PREFETCH_SLICE</c>, default 16 KiB).</summary>
+    public static readonly int WeightPrefetchSlice = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_WEIGHT_PREFETCH_SLICE"), out int slice) && slice >= 64 ? slice : 16384;
 }

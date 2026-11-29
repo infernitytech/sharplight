@@ -51,12 +51,18 @@ public class BenchTests
     [InlineData("f32", 128), InlineData("q8_0", 512), InlineData("q4_k", 512)]
     [InlineData("q8_0", 1, 1024, 1024), InlineData("q8_0", 1, 3072, 1024), InlineData("q4_k", 1, 3072, 1024)]
     [InlineData("f32", 197, 3072, 768), InlineData("f32", 197, 768, 3072), InlineData("f32", 197, 2304, 768), InlineData("f32", 1576, 3072, 768)]
+    [InlineData("f32", 1000, 1024, 12544)]
     public void MatMulThroughput(string type, int tokens, int N = 17408, int K = 5120)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
         if (int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_THREADS"), out var thr))
         {
             CpuParallel.Threads = thr;
+        }
+
+        if (Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_K") is { Length: > 0 } onlyK && onlyK != K.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        {
+            return;   // SHARPLIGHT_BENCH_K=<K> runs only the cases of that inner dimension
         }
 
         var dt = DataType.Get(type);

@@ -8,6 +8,10 @@ namespace Sharplight.Cpu;
 internal static class CpuTopology
 {
     private static readonly Lazy<bool> s_singleLastLevelCache = new(DetectSingleLastLevelCache);
+    private static readonly Lazy<long> s_lastLevelCacheBytes = new(DetectLastLevelCacheBytes);
+
+    /// <summary>Last-level cache size assumed when sysfs does not tell (16 MiB: a small desktop L3).</summary>
+    public const long DefaultLastLevelCacheBytes = 16L << 20;
 
     /// <summary>
     /// True when every CPU the process may run on shares one last-level cache (one L3: a single-CCD Ryzen, a process pinned to
@@ -15,6 +19,92 @@ internal static class CpuTopology
     /// patches) only pay off then on a multi-CCD part, where half of those reads cross to the other CCD's L3.
     /// </summary>
     public static bool SingleLastLevelCache => s_singleLastLevelCache.Value;
+
+    /// <summary>
+    /// Bytes of one last-level cache instance the process runs on: the smallest highest-level cache of the allowed CPUs (one CCD's
+    /// L3 on a Ryzen, also when the process spans several), or <see cref="DefaultLastLevelCacheBytes"/> when unknown.
+    /// </summary>
+    public static long LastLevelCacheBytes => s_lastLevelCacheBytes.Value;
+
+    private static long DetectLastLevelCacheBytes()
+    {
+        try
+        {
+            if (!OperatingSystem.IsLinux() || AllowedCpus() is not { } allowed)
+            {
+                return DefaultLastLevelCacheBytes;
+            }
+
+            long smallest = long.MaxValue;
+            foreach (int cpu in ParseList(allowed))
+            {
+                long size = LastLevelCacheSize(cpu);
+                if (size <= 0)
+                {
+                    return DefaultLastLevelCacheBytes;
+                }
+
+                smallest = Math.Min(smallest, size);
+            }
+
+            return smallest == long.MaxValue ? DefaultLastLevelCacheBytes : smallest;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
+        {
+            return DefaultLastLevelCacheBytes;
+        }
+    }
+
+    /// <summary>The <c>Cpus_allowed_list</c> of <c>/proc/self/status</c>, or null.</summary>
+    private static string? AllowedCpus()
+    {
+        foreach (string line in File.ReadLines("/proc/self/status"))
+        {
+            if (line.StartsWith("Cpus_allowed_list:", StringComparison.Ordinal))
+            {
+                return line["Cpus_allowed_list:".Length..].Trim();
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Bytes of the highest cache level of <paramref name="cpu"/> (sysfs <c>size</c>, e.g. <c>32768K</c>), or 0 when unknown.</summary>
+    private static long LastLevelCacheSize(int cpu)
+    {
+        string? index = LastLevelCacheIndex(cpu);
+        string sizeFile = index is null ? "" : Path.Combine(index, "size");
+        if (index is null || !File.Exists(sizeFile))
+        {
+            return 0;
+        }
+
+        return ParseSize(File.ReadAllText(sizeFile));
+    }
+
+    /// <summary>A sysfs cache size such as <c>32768K</c> or <c>1M</c> in bytes (0 when unparsable).</summary>
+    internal static long ParseSize(string text)
+    {
+        string t = text.Trim();
+        long scale = 1;
+        if (t.EndsWith('K'))
+        {
+            scale = 1L << 10;
+        }
+        else if (t.EndsWith('M'))
+        {
+            scale = 1L << 20;
+        }
+        else if (t.EndsWith('G'))
+        {
+            scale = 1L << 30;
+        }
+
+        string digits = scale == 1 ? t : t[..^1];
+        return long.TryParse(digits, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long v)
+            ? v * scale
+            : 0;
+    }
 
     private static bool DetectSingleLastLevelCache()
     {
@@ -70,6 +160,13 @@ internal static class CpuTopology
     /// <summary>The <c>shared_cpu_list</c> of the highest cache level of <paramref name="cpu"/>, or null when unknown.</summary>
     private static string? LastLevelCacheCpus(int cpu)
     {
+        string? index = LastLevelCacheIndex(cpu);
+        return index is null ? null : File.ReadAllText(Path.Combine(index, "shared_cpu_list")).Trim();
+    }
+
+    /// <summary>The sysfs <c>cache/indexN</c> directory of the highest cache level of <paramref name="cpu"/>, or null when unknown.</summary>
+    private static string? LastLevelCacheIndex(int cpu)
+    {
         string dir = $"/sys/devices/system/cpu/cpu{cpu}/cache";
         if (!Directory.Exists(dir))
         {
@@ -91,7 +188,7 @@ internal static class CpuTopology
             if (level > bestLevel)
             {
                 bestLevel = level;
-                best = File.ReadAllText(listFile).Trim();
+                best = index;
             }
         }
 

@@ -9,12 +9,17 @@ internal sealed class RawBitDecoder
     private int current;
     private int counter;
 
-    /// <summary>Starts reading the segment <paramref name="start"/>..<paramref name="start"/>+<paramref name="length"/>.</summary>
-    public void Start(byte[] segmentData, int start, int length)
+    /// <summary>Starts reading <paramref name="segment"/> (copied).</summary>
+    public void Start(ReadOnlySpan<byte> segment)
     {
-        data = segmentData;
-        position = start;
-        end = start + length;
+        if (data.Length < segment.Length)
+        {
+            data = new byte[Math.Max(segment.Length, data.Length * 2)];
+        }
+
+        segment.CopyTo(data);
+        position = 0;
+        end = segment.Length;
         current = 0;
         counter = 0;
     }
