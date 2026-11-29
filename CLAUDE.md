@@ -306,7 +306,17 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   is added without it), `ImportanceMatrixFile.Save` / `ToGgufName` write llama.cpp's GGUF imatrix; `quantize --calibrate text.txt` runs it in
   process. On Qwen3-0.6B Q8_0 (40 chunks of `~/scratch/i245/calib.txt`) the counts equal llama-imatrix's, layer 0's first products match to
   6e-7 and deeper ones drift (median 5e-4) with the two engines' 8-bit activation rounding; llama-quantize reads the file and gives the same
-  IQ2_M bytes as `quantize --imatrix` with it. Recurrent / hybrid names (#401): `GgufLayerNames` inverts the recurrent mappings' per-layer tables by
+  IQ2_M bytes as `quantize --imatrix` with it.
+  GPUs (#338): `imatrix` / `quantize --calibrate` take `--device cuda:0|vulkan:0`; the shared lowering (`GraphLowerer.InputStatistics.cs`,
+  `input_stats.slang`: one thread per column, rows in order, so only the activations differ) adds a launch before every collected product
+  into per-weight `BufferKind.State` buffers (`KernelProgram.InputStatistics`, no `StateDefinition`, untouched by state resets), which
+  `MatMulInputStatistics.Flush()` (also segment dispose) downloads, adds and zeroes — call it before reading `Entries`. With collection on,
+  `ReadersUseCopy` is false and the MoE sorted f16 store is off, so producers keep writing the f32 rows the stats read. Metal ignores it.
+  Device buffers cost 8 E K + 4 E bytes per weight (large for big MoE banks; the placement does not count them). Checked on CUDA
+  (RTX PRO 4500, Qwen3-0.6B Q8_0 and granite-4.0-h-tiny Q8_0, 8 chunks): counts equal the CPU's and llama-imatrix's (MoE: routing near-ties
+  move ~0.3 % of expert items, as CPU vs llama-imatrix), with f32 GEMMs on both engines values agree to a median 2e-5, by default ~2e-3
+  (the providers' activation rounding); IQ2_M from the GPU file differs from the CPU file's in 0.34 % of bytes, as CPU int-dot vs f32 does.
+  Recurrent / hybrid names (#401): `GgufLayerNames` inverts the recurrent mappings' per-layer tables by
   `general.source_architecture` (`ssm_in` / `ssm_out`, LFM2 `shortconv.*`, RWKV `time_mix_*`, delta-net `ssm_*` / `attn_qkv`; `linear_attention.out`
   is `ssm_out` in Qwen3.5 / GigaChat4, `attn_output` in Kimi-Linear-style hybrids); `quantize --imatrix` maps entries through the package's own weight
   names (`ToCanonical(values, weightNames, arch, …)`). On granite-4.0-h-tiny Q8_0 the 368 entry names equal llama-imatrix b11177's.

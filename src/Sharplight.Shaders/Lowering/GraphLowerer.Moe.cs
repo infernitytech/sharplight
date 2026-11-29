@@ -878,7 +878,8 @@ public sealed partial class GraphLowerer
                 // The dual product's sorted f16 store for the down projection (switched on by it, see MoeSortedStore), on gemm_cm2 and
                 // on the hand-written grouped GEMM.
                 MoeSortedStore? store = null;
-                if (isDual && DiagnosticSwitches.MoeSortedStore && DiagnosticSwitches.MoeSortedHalfActivations && d.Y.IsDense
+                // Not with collected input statistics: the down projection's statistics read the f32 rows.
+                if (isDual && DiagnosticSwitches.MoeSortedStore && DiagnosticSwitches.MoeSortedHalfActivations && d.Y.IsDense && _opt.MatMulInputStatistics is null
                     && dualN % 2 == 0 && d.Nodes.Length > 0 && d.Nodes[^1].Output is { } storedOutput && _refs.TryGetValue(storedOutput, out var spill)
                     && spill.Buffer == d.Y.Buffer && spill.ByteOffset == d.Y.ByteOffset)
                 {
