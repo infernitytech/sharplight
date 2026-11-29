@@ -779,8 +779,12 @@ thumbnail), `mesh.glb` and `mesh.ply`; the history restores the object from `mes
 the page shows *Remove the background with* and a picker of the resident segmentation models: the chosen one runs on the image first and its matte goes to the
 3D model as the object's alpha (`MeshGenerationRequest.ForegroundAlpha`), which works for photos. The run then also keeps the cut-out as `cutout.png` (RGBA) and
 records the background model in its metadata. Without a matting model, with the box unticked, or when the chosen model gives no matte (SegFormer returns labels
-only; the page says so) or fails, the 3D model removes the background itself, which only handles a plain background around the object. Turn *Remove background*
-off for an image that is already cut out on gray.
+only; the page says so) or fails, the 3D model removes the background itself, which only handles a plain background around the object.
+An input file that is already cut out — an RGBA PNG or a WebP with alpha whose transparency is not all-opaque (the input block then says *with
+transparency*) — is its own matte, as in TripoSR's `run.py`, which skips rembg for such files: with *Remove background* on, the file's alpha goes to the
+3D model as `ForegroundAlpha` and no background model runs (the picker hides; the file's alpha wins over a resident matting model because the
+user cut the object out on purpose). The run keeps `cutout.png` and records `background: file alpha`. With *Remove background* off the alpha is
+dropped, as `run.py --no-remove-bg` converts to RGB. Turn *Remove background* off for an image that is already cut out on gray.
 
 ![3D](images/studio/studio-3d.png)
 

@@ -21,6 +21,8 @@
             <Panel IsVisible="{Binding AcceptsImage}">
               <iv:ImageInputView DataContext="{Binding Source}" />
             </Panel>
+            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding UsesFileAlpha}"
+                       Text="The image is already cut out: with Remove background on, its transparency is the object's outline and no background model runs." />
             <StackPanel Spacing="4" IsVisible="{Binding CanUseBackgroundModel}">
               <CheckBox IsChecked="{Binding UseBackgroundModel}" Content="Remove the background with"
                         ToolTip.Tip="Runs a matting model (BiRefNet, RMBG-2.0) on the image first and hands its cut-out to the 3D model (when Remove background is on). Off uses the 3D model's own background removal, which only handles plain backgrounds." />

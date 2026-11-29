@@ -23,7 +23,9 @@ namespace Sharplight.Studio.ViewModels.ThreeD;
 /// parameters, queue, history, outputs); every run keeps <c>mesh.ply</c> (restored by the history), <c>mesh.glb</c> and a <c>preview.png</c> for the gallery.
 /// With <c>Remove background</c> on and a resident matting model (BiRefNet / RMBG-2.0, kind <c>image-segmentation-semantic</c>) chosen in
 /// <see cref="BackgroundModels"/>, the page runs that model first and hands its matte to the generator (<see cref="MeshGenerationRequest.ForegroundAlpha"/>);
-/// the run then also keeps the cut-out as <c>cutout.png</c>. Without one the generator's own (heuristic) background removal applies.
+/// the run then also keeps the cut-out as <c>cutout.png</c>. An input file that is already cut out (an RGBA PNG / WebP whose alpha is not all-opaque,
+/// <see cref="ImageInputViewModel.Alpha"/>) is its own matte: with <c>Remove background</c> on its alpha goes to the generator and no background model runs,
+/// as TripoSR's <c>run.py</c> skips rembg for such files. Without either the generator's own (heuristic) background removal applies.
 /// </summary>
 internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 {
@@ -38,6 +40,9 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
     /// <summary>The cut-out the background model made (RGBA), when one ran.</summary>
     internal const string CutoutName = "cutout.png";
+
+    /// <summary>The run's <c>background</c> metadata when the input file's own alpha was the matte.</summary>
+    internal const string FileAlphaNote = "file alpha";
 
     private const int PreviewSize = 320;
     private static readonly string[] s_diffusionKeys = ["steps", "guidance", "seed"];
@@ -92,8 +97,11 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     [ObservableProperty]
     public partial bool UseBackgroundModel { get; set; } = true;
 
-    /// <summary>A background model is resident and the chosen 3D model takes an image.</summary>
-    public bool CanUseBackgroundModel => BackgroundModels.HasModels && AcceptsImage;
+    /// <summary>A background model is resident, the chosen 3D model takes an image and the input is not already cut out (<see cref="UsesFileAlpha"/>).</summary>
+    public bool CanUseBackgroundModel => BackgroundModels.HasModels && AcceptsImage && !Source.HasAlpha;
+
+    /// <summary>The input file has its own transparency, which becomes the object's matte when <c>Remove background</c> is on.</summary>
+    public bool UsesFileAlpha => AcceptsImage && Source.HasAlpha;
 
     /// <summary>The prompt, for models that take one.</summary>
     [ObservableProperty]
@@ -106,6 +114,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     /// <summary>The chosen model needs an image (true until a probe says otherwise).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanUseBackgroundModel))]
+    [NotifyPropertyChangedFor(nameof(UsesFileAlpha))]
     public partial bool AcceptsImage { get; set; } = true;
 
     /// <summary>What the chosen model produces, once known.</summary>
@@ -225,6 +234,8 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
     private void OnInputChanged()
     {
+        OnPropertyChanged(nameof(CanUseBackgroundModel));
+        OnPropertyChanged(nameof(UsesFileAlpha));
         OnPropertyChanged(nameof(RunHint));
         RunCommand.NotifyCanExecuteChanged();
     }
@@ -291,7 +302,10 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             input["prompt"] = prompt;
         }
 
-        var remover = image is not null && options.RemoveBackground == true && UseBackgroundModel && CanUseBackgroundModel ? BackgroundModels.SelectedModel?.Model : null;
+        // A file that is already cut out is its own matte (TripoSR's run.py skips rembg for RGBA input): it wins over the background model.
+        byte[]? fileAlpha = image is not null && options.RemoveBackground == true ? Source.Alpha : null;
+        var remover = image is not null && fileAlpha is null && options.RemoveBackground == true && UseBackgroundModel && CanUseBackgroundModel
+            ? BackgroundModels.SelectedModel?.Model : null;
         if (remover is not null)
         {
             input["background model"] = remover.Id;
@@ -299,7 +313,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
         Panel.Persist();
         Notice = "";
-        var request = new MeshGenerationRequest { Image = image, Prompt = prompt.Length > 0 ? prompt : null };
+        var request = new MeshGenerationRequest { Image = image, Prompt = prompt.Length > 0 ? prompt : null, ForegroundAlpha = fileAlpha };
         Queue.Enqueue(title, model.Id, context => GenerateAsync(model, remover, request, options, values, input, name, title, context));
         OnPropertyChanged(nameof(IsGenerating));
         RunCommand.NotifyCanExecuteChanged();
@@ -316,7 +330,12 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         byte[]? cutout = null;
         try
         {
-            if (remover is not null && request.Image is { } image)
+            if (request.ForegroundAlpha is { } fileAlpha && request.Image is { } cut)
+            {
+                backgroundNote = FileAlphaNote;
+                cutout = PngCodec.EncodeRgba(cut, fileAlpha, System.IO.Compression.CompressionLevel.Fastest);
+            }
+            else if (remover is not null && request.Image is { } image)
             {
                 context.Report(null, "Removing the background");
                 (request, cutout, backgroundNote) = await RemoveBackgroundAsync(remover, request, image, context.CancellationToken).ConfigureAwait(false);
