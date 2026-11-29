@@ -251,6 +251,9 @@ def pillow_cases():
         ("raw-codestream-rgb", pillow_image(31, 22, "RGB", 16), {"no_jp2": True, "mct": 1}, "j2k"),
         ("raw-codestream-gray-plt", pillow_image(26, 34, "L", 17), {"no_jp2": True, "plt": True, "comment": "fixture"}, "j2k"),
         ("odd-tiny-rgb", pillow_image(3, 5, "RGB", 18), {"num_resolutions": 2}, "jp2"),
+        # Big enough for the parallel tier-1 / wavelet / unpack paths, with widths that are no multiple of the vector width.
+        ("parallel-lossless-rgb", pillow_image(171, 133, "RGB", 19), {"mct": 1}, "jp2"),
+        ("parallel-lossy-rgb", pillow_image(187, 141, "RGB", 20), {"irreversible": True, "quality_layers": [8], "mct": 1}, "jp2"),
     ]
 
 

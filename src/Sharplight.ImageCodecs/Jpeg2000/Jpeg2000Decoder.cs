@@ -22,11 +22,13 @@ internal static class Jpeg2000Decoder
     /// <returns>The image with 1 (gray) or 3 (RGB) channels.</returns>
     /// <exception cref="InvalidDataException">The data is malformed.</exception>
     /// <exception cref="NotSupportedException">The file uses a feature this decoder does not implement.</exception>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data)
+    /// <param name="maxPixels">The largest width · height accepted, checked on the headers before the tile planes are allocated.</param>
+    /// <exception cref="ImageTooLargeException">The JP2 header or the SIZ marker declares more than <paramref name="maxPixels"/> pixels.</exception>
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
         if (data.StartsWith(CodestreamSignature))
         {
-            var codestream = CodestreamReader.Read(data);
+            var codestream = CodestreamReader.Read(data, maxPixels);
             var image = codestream.Image;
             var mode = image.Components.Count switch
             {
@@ -41,12 +43,13 @@ internal static class Jpeg2000Decoder
         if (data.StartsWith(Jp2Signature))
         {
             var header = Jp2FileReader.Read(data);
+            PixelLimit.Check("JPEG 2000", header.Width, header.Height, maxPixels);
             if (header.HasPalette)
             {
                 throw new NotSupportedException("JP2 files with a palette (pclr box) are not supported");
             }
 
-            var codestream = CodestreamReader.Read(data.Slice(header.CodestreamOffset, header.CodestreamLength));
+            var codestream = CodestreamReader.Read(data.Slice(header.CodestreamOffset, header.CodestreamLength), maxPixels);
             return Decode(codestream, ModeOf(header), ColorSpaceOf(header.EnumeratedColorSpace), header.Width, header.Height);
         }
 
@@ -66,10 +69,9 @@ internal static class Jpeg2000Decoder
         }
 
         var pixels = new byte[size];
-        var blockDecoder = new CodeBlockDecoder();
         foreach (var tile in codestream.Tiles)
         {
-            var decoded = TileDecoder.Decode(codestream, tile, blockDecoder);
+            var decoded = TileDecoder.Decode(codestream, tile);
             PillowUnpacker.Unpack(decoded, image, layout, width, height, channels, pixels);
         }
 

@@ -9,6 +9,7 @@ namespace Sharplight.ImageCodecs;
 internal sealed class JpegDecoder
 {
     private readonly byte[] data;
+    private readonly long maxPixels;
     private readonly ushort[]?[] quantizationTables = new ushort[]?[4];
     private readonly JpegHuffmanTable?[] dcTables = new JpegHuffmanTable?[4];
     private readonly JpegHuffmanTable?[] acTables = new JpegHuffmanTable?[4];
@@ -17,17 +18,21 @@ internal sealed class JpegDecoder
     private bool sawJfif;
     private int adobeTransform = -1;
 
-    private JpegDecoder(byte[] data)
+    private JpegDecoder(byte[] data, long maxPixels)
     {
         this.data = data;
+        this.maxPixels = maxPixels;
     }
 
     /// <summary>Decodes a JPEG stream to 1-channel gray or 3-channel RGB.</summary>
+    /// <param name="data">The JPEG file.</param>
+    /// <param name="maxPixels">The largest width · height accepted, checked at the SOF marker before the coefficient buffers are allocated.</param>
     /// <exception cref="InvalidDataException">The stream is malformed.</exception>
+    /// <exception cref="ImageTooLargeException">The frame declares more than <paramref name="maxPixels"/> pixels.</exception>
     /// <exception cref="NotSupportedException">The stream uses an unsupported JPEG feature (arithmetic coding, lossless, 12-bit, CMYK, ...).</exception>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data)
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
-        return new JpegDecoder(data.ToArray()).Run();
+        return new JpegDecoder(data.ToArray(), maxPixels).Run();
     }
 
     private DecodedImage Run()
@@ -160,6 +165,8 @@ internal sealed class JpegDecoder
         {
             throw new InvalidDataException("JPEG: zero image dimension");
         }
+
+        PixelLimit.Check("JPEG", width, height, maxPixels);
 
         if (count is not (1 or 3))
         {

@@ -8,7 +8,10 @@ internal static class CodestreamReader
     /// <summary>Parses <paramref name="data"/>, which starts with the SOC marker.</summary>
     /// <exception cref="InvalidDataException">The codestream is malformed.</exception>
     /// <exception cref="NotSupportedException">The codestream uses packed packet headers or Part 2 / Part 15 extensions.</exception>
-    public static Codestream Read(ReadOnlySpan<byte> data)
+    /// <exception cref="ImageTooLargeException">The SIZ image area (which sizes the tile planes) exceeds <paramref name="maxPixels"/>.</exception>
+    /// <param name="data">The codestream.</param>
+    /// <param name="maxPixels">The largest image area accepted, checked right after the SIZ marker segment.</param>
+    public static Codestream Read(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
         int position = 0;
         if (ReadMarker(data, ref position) != CodestreamMarker.StartOfCodestream
@@ -18,6 +21,7 @@ internal static class CodestreamReader
         }
 
         var image = HeaderMarkerParser.ParseImageHeader(ReadSegment(data, ref position));
+        PixelLimit.Check("JPEG 2000", (long)image.Width - image.OffsetX, (long)image.Height - image.OffsetY, maxPixels);
         var main = new HeaderMarkers();
         int marker = ReadMarker(data, ref position);
         while (marker != CodestreamMarker.StartOfTile)
