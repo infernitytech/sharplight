@@ -9,7 +9,7 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// Decodes the dense rows of one EXL3 module (layout in <see cref="HfExl3Weights"/>). The Hadamard rotations mix 128 input and 128 output
 /// features, so the weight is decoded in independent 128 x 128 tiles, in parallel, a window of 128-row blocks at a time; the window last
-/// decoded is kept until its last row is read (reads are sequential per tensor). Thread-safe.
+/// decoded is kept for the next read (reads are sequential per tensor). Thread-safe.
 /// </summary>
 internal sealed unsafe class HfExl3Decoder
 {
@@ -43,7 +43,8 @@ internal sealed unsafe class HfExl3Decoder
     private readonly int[] _stateShift = new int[256];
     private readonly int _windowBlocks;
     private readonly Lock _gate = new();
-    private Half[]? _rows;
+    // Weak, so that the windows of tensors that were only read in part (samples, slices) do not stay resident.
+    private readonly WeakReference<Half[]?> _rows = new(null);
     private int _window = -1;
 
     /// <param name="trellis">The module's trellis codes.</param>
@@ -98,20 +99,21 @@ internal sealed unsafe class HfExl3Decoder
         int row = (int)(n % windowRows);
         lock (_gate)
         {
-            if (_window != window || _rows is null)
+            if (!_rows.TryGetTarget(out var rows))
             {
-                _rows ??= ArrayPool<Half>.Shared.Rent(windowRows * Inputs);
-                DecodeWindow(window, _rows);
+                rows = GC.AllocateUninitializedArray<Half>(windowRows * Inputs);
+                _rows.SetTarget(rows);
+                _window = -1;
+            }
+
+            if (_window != window)
+            {
+                _window = -1; // in case the decode fails
+                DecodeWindow(window, rows);
                 _window = window;
             }
 
-            MemoryMarshal.AsBytes(_rows.AsSpan(row * Inputs, Inputs)).CopyTo(destination);
-            if (row == windowRows - 1 || n == Outputs - 1)
-            {
-                ArrayPool<Half>.Shared.Return(_rows);
-                _rows = null;
-                _window = -1;
-            }
+            MemoryMarshal.AsBytes(rows.AsSpan(row * Inputs, Inputs)).CopyTo(destination);
         }
     }
 
