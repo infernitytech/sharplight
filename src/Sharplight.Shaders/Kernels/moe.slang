@@ -360,7 +360,16 @@ void moe_gemm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Gem
 // accumulators: a GBM items x GBN rows tile of one expert (GBM = TILE_M of the routing). Shared tiles are double
 // buffered with register prefetch (one barrier per K step); results are staged through shared memory and scattered
 // to the item rows. Requires K % 32 == 0.
+// X_F16 (with X_SORTED, X_STRIDE = K): x holds the routed rows in expert-sorted f16 (moe_gather_x16), row rowOff + r of each tile;
+// with X_RS they are row-ranged (common.slang, f16_range_scale) and the store multiplies each row by its inverse scale, so
+// activations beyond f16's range stay finite (#312). Without X_F16 the f32 rows of the items are converted while loading.
 using namespace linalg;
+#ifndef X_F16
+#define X_F16 0
+#endif
+#if X_F16 && !defined(X_SORTED)
+#error "moe_gemm_cm reads f16 activations only as expert-sorted rows (X_SORTED)"
+#endif
 #define GBM (WARPS_M * FRAG_M * 16)
 #define GBN (WARPS_N * FRAG_N * 16)
 #define GTHREADS (WARPS_M * WARPS_N * 32)
@@ -400,6 +409,9 @@ groupshared uint4 gB[2 * GBN * GAS / 8];
 #endif
 groupshared float gC[WARPS_M * WARPS_N * 256];
 groupshared uint sItem[GBM];
+#ifdef X_RS
+groupshared float gRowInverse[GBM];
+#endif
 
 uint4 load8h(uint8_t* w, uint row, uint g)
 {
@@ -430,6 +442,9 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
     uint wn = (sg % WARPS_N) * (FRAG_N * 16);
     uint8_t* wbase = rowStart(p.w, EXPERT_BYTES, e);
     for (uint r = tid; r < GBM; r += GTHREADS) sItem[r] = r < nrows ? p.scratch[ROW_BASE + rowOff + r] : 0xFFFFFFFFu;
+#ifdef X_RS
+    for (uint r = tid; r < GBM; r += GTHREADS) gRowInverse[r] = r < nrows ? f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(rowOff + r) * 4)) : 1.0;
+#endif
     GroupMemoryBarrierWithGroupSync();
 
 #if MOE_FRAG8
@@ -443,7 +458,16 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
     uint4 xs[GA_PER_T];
     uint4 ws[GB_PER_T];
 
-    #define FETCH(k0)                                                                                   \
+#if X_F16
+    #define FETCH_X(k0)                                                                                 \
+    [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)                                                \
+    {                                                                                                   \
+        uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                     \
+        xs[it] = 0;                                                                                     \
+        if (r < nrows) xs[it] = *(uint4*)(uint64_t(p.x) + (uint64_t(rowOff + r) * X_STRIDE + (k0) + q * 8) * 2); \
+    }
+#else
+    #define FETCH_X(k0)                                                                                 \
     [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)                                                \
     {                                                                                                   \
         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                     \
@@ -456,7 +480,10 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
         }                                                                                               \
         xs[it] = uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),    \
                        f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16));   \
-    }                                                                                                   \
+    }
+#endif
+    #define FETCH(k0)                                                                                   \
+    FETCH_X(k0)                                                                                         \
     [ForceUnroll] for (uint it = 0; it < GB_PER_T; it++)                                                \
     {                                                                                                   \
         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                     \
@@ -531,6 +558,7 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
         cur ^= 1;
     }
     #undef FETCH
+    #undef FETCH_X
     #undef STAGE
 
     // Each subgroup stages its accumulators through its own shared slice and scatters the rows.
@@ -553,7 +581,11 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
                 uint w = lane + q * 32;
                 uint item = sItem[wm + i * 16 + w / 16];
                 uint n = n0 + wn + j * 16 + w % 16;
+#ifdef X_RS
+                if (item != 0xFFFFFFFFu && n < N) p.y[uint64_t(item) * N + n] = gC[sg * 256 + w] * gRowInverse[wm + i * 16 + w / 16];
+#else
                 if (item != 0xFFFFFFFFu && n < N) p.y[uint64_t(item) * N + n] = gC[sg * 256 + w];
+#endif
             }
             GroupMemoryBarrierWithGroupSync();
         }
