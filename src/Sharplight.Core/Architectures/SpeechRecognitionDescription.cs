@@ -20,7 +20,7 @@ namespace Sharplight.Architectures;
 /// <c>periodic_window</c>, <c>preemphasis</c>, <c>pad_mode</c>, <c>log_base</c>, <c>log_guard</c> and <c>mel_normalize</c>, <c>center</c> (default true: frames centered on the hops) and
 /// <c>drop_last_frame</c> (default true) (NeMo's front end: a
 /// symmetric 400-sample window, pre-emphasis 0.97, zero padding, ln(mel + 2⁻²⁴), per-channel normalization; see <c>LogMelSpectrogram</c>); source attachment
-/// <see cref="MelFiltersAttachment"/>: f32 [mel_bins, fft_size / 2 + 1]. Waveform: optional <c>normalize</c> (zero mean and unit variance per
+/// <see cref="MelFiltersAttachment"/>: f32 [mel_bins, fft_size / 2 + 1], optionally <see cref="WindowAttachment"/> (a stored analysis window). Waveform: optional <c>normalize</c> (zero mean and unit variance per
 /// recording, default false). Variable-length encoders (<c>audio.variable_length</c>) take up to <c>audio.max_frames</c> frames per window
 /// (the encoder component's bound of <see cref="WellKnown.AudioFrameSymbol"/>) and append no padding.
 /// </remarks>
@@ -28,6 +28,9 @@ internal static class SpeechRecognitionDescription
 {
     /// <summary>The canonical source attachment of the mel filter bank.</summary>
     public const string MelFiltersAttachment = "feature-extractor/mel-filters";
+
+    /// <summary>The canonical source attachment of an optional stored analysis window (f32 [window size]).</summary>
+    public const string WindowAttachment = "feature-extractor/window";
 
     /// <summary>The attachment that stores the tokenizer.</summary>
     public const string TokenizerAttachment = "tokenizer/tokenizer.json";
@@ -184,11 +187,17 @@ internal static class SpeechRecognitionDescription
             featureConfig["logPeak"] = Json(src.Arch("audio.log_peak", 0.0));
         }
 
+        var attachments = new Dictionary<string, string>(StringComparer.Ordinal) { [ModelComponentAttachments.MelFilters] = MelFiltersAttachment };
+        if (src.Attachments.ContainsKey(WindowAttachment))
+        {
+            attachments[ModelComponentAttachments.Window] = WindowAttachment;
+        }
+
         return new ModelComponent
         {
             Role = ModelComponentRoles.FeatureExtractor,
             Config = featureConfig,
-            Attachments = new Dictionary<string, string>(StringComparer.Ordinal) { [ModelComponentAttachments.MelFilters] = MelFiltersAttachment },
+            Attachments = attachments,
         };
     }
 

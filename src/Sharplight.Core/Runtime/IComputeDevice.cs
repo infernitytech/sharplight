@@ -56,6 +56,13 @@ public interface IComputeDevice : IDisposable
     public bool CopiesFromExpertCache => false;
 
     /// <summary>
+    /// Whether the streamed compilations of <see cref="StreamsWeights"/> also take routed experts left on disk (<see cref="CompileOptions.DiskExperts"/>):
+    /// before a pass they copy its experts from the expert cache's slots into the whole bank, a chunk of the cache at a time, so large passes
+    /// (prefill) of those layers run on the device instead of the CPU. False (the default) keeps them on the CPU.
+    /// </summary>
+    public bool StreamsFromExpertCache => false;
+
+    /// <summary>
     /// Device memory one compiled segment of this device takes beyond the buffers it allocates: driver objects such as its streams and events
     /// and the instantiated graphs of its recorded steps, estimated by the provider. A placement keeps this much free for every device segment
     /// it adds by moving groups to the fallback device (<see cref="PlacementOptions.ReservePerSegment"/> when that is not set). Default 0.

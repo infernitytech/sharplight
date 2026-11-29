@@ -21,6 +21,11 @@ namespace Sharplight.Architectures;
 /// and the depthwise convolution only to the left), <c>encoder.conv.norm</c> ("batch" (default) or "layer": a LayerNorm with <c>conv.norm.{weight,bias}</c>
 /// instead of the folded batch norm) and <c>encoder.attention.chunked</c> (bool: an i32 <see cref="InputRole.RowSpans"/> input [rows, 2] limits every
 /// row's attention, see <see cref="RowSpansInput"/>).
+/// GigaAM-v3's conformer adds <c>encoder.subsampling.type</c> ("conv2d" (default) or "conv1d": the convolutions run over time only with the mel
+/// bins as input channels, weights <c>[O, C, K]</c>, and the last one's channels are the encoder rows, no <c>subsampling.out</c> projection) and
+/// <c>encoder.attention.position</c> ("relative" (default) or "rotary": rotary positions (rotated halves, base <c>encoder.position.base</c>) applied per
+/// head to the normed layer input before the query and key projections, the values projected from the unrotated input; plain softmax attention
+/// with neither <c>attention.position.weight</c> nor the biases u and v).
 /// <para>Weights: <c>encoder.subsampling.{i}.weight</c> [O, C/groups, KT, KW] (padding (K − 1) / 2 on both axes) with optional
 /// <c>.bias</c>; <c>encoder.subsampling.out.weight</c> [H, C · W'] and <c>.bias</c>; per block <c>encoder.layers.{i}.</c>:
 /// <c>ff1_norm</c>, <c>ff1.up</c>, <c>ff1.down</c>, <c>attention_norm</c>, <c>attention.{q,k,v,o}</c>, <c>attention.position.weight</c>
@@ -29,7 +34,8 @@ namespace Sharplight.Architectures;
 /// (batch norm statistics, folded into a scale and shift when loaded), <c>conv.pointwise2</c> [H, H], <c>ff2_norm</c>, <c>ff2.up</c>,
 /// <c>ff2.down</c>, <c>output_norm</c>; projections and norms may have a <c>.bias</c>.</para>
 /// <para>Inputs of the graph it builds: the features [<see cref="WellKnown.AudioFrameSymbol"/>, mel bins] (<see cref="InputRole.AudioFeatures"/>)
-/// and the relative distances [2·rows − 1, 1] (<see cref="InputRole.Positions"/>), rows − 1 down to −(rows − 1).</para>
+/// and the relative distances [2·rows − 1, 1] (<see cref="InputRole.Positions"/>), rows − 1 down to −(rows − 1), or with rotary attention the
+/// row positions [rows, 1], 0 … rows − 1.</para>
 /// </remarks>
 internal sealed class ConformerEncoder : ISpeechEncoderGraph
 {
@@ -52,6 +58,9 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
     private readonly bool _causal;
     private readonly bool _layerNorm;
     private readonly bool _chunked;
+    private readonly bool _conv1d;
+    private readonly bool _rotary;
+    private readonly double _positionBase;
     private readonly float[] _frequencies;
 
     /// <summary>Reads the hyper-parameters and adds the derived weights (f32 kernels, folded batch norms) to <paramref name="weights"/>.</summary>
@@ -79,13 +88,32 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         _causal = src.Arch("encoder.causal", false);
         _layerNorm = src.Arch("encoder.conv.norm", "batch") == "layer";
         _chunked = src.Arch("encoder.attention.chunked", false);
+        _conv1d = src.Arch("encoder.subsampling.type", "conv2d") switch
+        {
+            "conv2d" => false,
+            "conv1d" => true,
+            var other => throw new NotSupportedException($"{src.Architecture}: unknown encoder.subsampling.type '{other}'."),
+        };
+        _rotary = src.Arch("encoder.attention.position", "relative") switch
+        {
+            "relative" => false,
+            "rotary" => true,
+            var other => throw new NotSupportedException($"{src.Architecture}: unknown encoder.attention.position '{other}'."),
+        };
+        if (_rotary && _chunked)
+        {
+            throw new NotSupportedException($"{src.Architecture}: chunked attention needs relative positions.");
+        }
+
         _kernels = new long[_strides.Length];
         for (int i = 0; i < _strides.Length; i++)
         {
             string name = $"encoder.subsampling.{i}.weight";
             var w = src.Weight(name) ?? throw new NotSupportedException($"{src.Architecture}: missing '{name}'.");
             _kernels[i] = w.Shape[2].Fixed;
-            weights[$"encoder.subsampling.{i}.kernel"] = ToF32(w, $"encoder.subsampling.{i}.kernel");
+            // A 1-D convolution over time is a 2-D one with a kernel width of 1 over [T, C, 1].
+            var shape = _conv1d ? new Shape(w.Shape[0], w.Shape[1], w.Shape[2], 1) : w.Shape;
+            weights[$"encoder.subsampling.{i}.kernel"] = ToF32(w, $"encoder.subsampling.{i}.kernel", shape);
         }
 
         float convEps = src.Arch("encoder.conv.norm_eps", 1e-5f);
@@ -101,6 +129,7 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         }
 
         double positionBase = src.Arch("encoder.position.base", 10000.0);
+        _positionBase = positionBase;
         _frequencies = new float[_hidden / 2];
         for (int i = 0; i < _frequencies.Length; i++)
         {
@@ -142,14 +171,15 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
             var features = b.Input("features", InputRole.AudioFeatures, DataType.F32, new Shape(Dim.Sym(WellKnown.AudioFrameSymbol), _melBins));
             x = Subsampling(b, features);
             var rows = x.Shape[0];
-            distances = b.Input("positions", InputRole.Positions, DataType.I32, new Shape(rows + rows - 1, 1));
+            distances = b.Input("positions", InputRole.Positions, DataType.I32, _rotary ? new Shape(rows, 1) : new Shape(rows + rows - 1, 1));
             if (_chunked)
             {
                 spans = b.Input(RowSpansInput, InputRole.RowSpans, DataType.I32, new Shape(rows, 2));
             }
         }
 
-        var positions = PositionEmbeddings(b, distances);
+        var positions = _rotary ? distances : PositionEmbeddings(b, distances);
+        var rope = Attributes.From(("dims", (long)_headDim), ("base", (float)_positionBase), ("style", "neox"));
         float scale = 1f / MathF.Sqrt(_headDim);
         for (int il = 0; il < _layers; il++)
         {
@@ -157,15 +187,21 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
             string p = $"encoder.layers.{il}.";
             x = b.Add(x, b.Scale(FeedForward(b, Norm(b, x, p + "ff1_norm"), p + "ff1."), 0.5f));
             var h = Norm(b, x, p + "attention_norm");
-            var q = Heads(b, Linear(b, h, p + "attention.q"));
-            var k = Heads(b, Linear(b, h, p + "attention.k"));
-            var v = Heads(b, Linear(b, h, p + "attention.v"));
-            var relative = b.Reshape(b.Linear(positions, p + "attention.position.weight"), 0, _heads, _headDim);
-            var content = b.Add(q, b.Weight(p + "attention.bias_u"));
-            var position = b.Add(q, b.Weight(p + "attention.bias_v"));
-            Value[] attentionInputs = spans is null ? [content, position, k, v, relative] : [content, position, k, v, relative, spans];
-            var attention = b.Emit1("RelativeAttention", attentionInputs, Attributes.From(("scale", scale)), $"{p}attn");
-            x = b.Add(x, Linear(b, b.Reshape(attention, 0, _hidden), p + "attention.o", $"{p}attn_out"));
+            if (_rotary)
+            {
+                // GigaAM rotates the normed input per head, then projects it to queries and keys.
+                var rotated = b.Reshape(b.Emit1("Rope", [Heads(b, h), positions], rope), 0, _hidden);
+                var rq = Heads(b, Linear(b, rotated, p + "attention.q"));
+                var rk = Heads(b, Linear(b, rotated, p + "attention.k"));
+                var rv = Heads(b, Linear(b, h, p + "attention.v"));
+                var plain = b.Emit1("Attention", [rq, rk, rv], Attributes.From(("scale", scale), ("causal", false)), $"{p}attn");
+                x = b.Add(x, Linear(b, b.Reshape(plain, 0, _hidden), p + "attention.o", $"{p}attn_out"));
+            }
+            else
+            {
+                x = b.Add(x, RelativeAttentionBlock(b, h, positions, spans, scale, p));
+            }
+
             x = b.Add(x, ConvolutionModule(b, Norm(b, x, p + "conv_norm"), p + "conv."));
             x = b.Add(x, b.Scale(FeedForward(b, Norm(b, x, p + "ff2_norm"), p + "ff2."), 0.5f));
             x = Norm(b, x, p + "output_norm", $"{p}out");
@@ -174,10 +210,23 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         return x;
     }
 
-    // [F, mels] → [F, 1, mels] → the convolution stack → [rows, C, W'] → [rows, C · W'] → the projection [rows, H].
+    private Value RelativeAttentionBlock(GraphBuilder b, Value h, Value positions, Value? spans, float scale, string p)
+    {
+        var q = Heads(b, Linear(b, h, p + "attention.q"));
+        var k = Heads(b, Linear(b, h, p + "attention.k"));
+        var v = Heads(b, Linear(b, h, p + "attention.v"));
+        var relative = b.Reshape(b.Linear(positions, p + "attention.position.weight"), 0, _heads, _headDim);
+        var content = b.Add(q, b.Weight(p + "attention.bias_u"));
+        var position = b.Add(q, b.Weight(p + "attention.bias_v"));
+        Value[] attentionInputs = spans is null ? [content, position, k, v, relative] : [content, position, k, v, relative, spans];
+        var attention = b.Emit1("RelativeAttention", attentionInputs, Attributes.From(("scale", scale)), $"{p}attn");
+        return Linear(b, b.Reshape(attention, 0, _hidden), p + "attention.o", $"{p}attn_out");
+    }
+
+    // [F, mels] → [F, 1, mels] → the convolution stack → [rows, C, W'] → [rows, C · W'] → the projection [rows, H]; 1-D: [F, mels, 1] → [rows, H, 1] → [rows, H].
     private Value Subsampling(GraphBuilder b, Value features)
     {
-        var x = b.Reshape(features, 0, 1, _melBins);
+        var x = _conv1d ? b.Reshape(features, 0, _melBins, 1) : b.Reshape(features, 0, 1, _melBins);
         for (int i = 0; i < _strides.Length; i++)
         {
             string p = $"encoder.subsampling.{i}.";
@@ -185,7 +234,9 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
             long before = _causal ? _kernels[i] - 1 : pad;
             long after = _causal ? _strides[i] - 1 : pad;
             Value[] inputs = b.HasWeight(p + "bias") ? [x, b.Weight(p + "kernel"), b.Weight(p + "bias")] : [x, b.Weight(p + "kernel")];
-            var attributes = Attributes.From(("strides", new[] { _strides[i], _strides[i] }), ("pads", new[] { before, before, after, after }), ("groups", _groups[i]));
+            var attributes = _conv1d
+                ? Attributes.From(("strides", new[] { _strides[i], 1L }), ("pads", new[] { before, 0L, after, 0L }), ("groups", _groups[i]))
+                : Attributes.From(("strides", new[] { _strides[i], _strides[i] }), ("pads", new[] { before, before, after, after }), ("groups", _groups[i]));
             x = b.Emit1("SequenceConv2d", inputs, attributes, $"subsampling{i}");
             if (_activate[i])
             {
@@ -194,6 +245,11 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         }
 
         x = b.Reshape(x, 0, x.Shape[1].Fixed * x.Shape[2].Fixed);
+        if (_conv1d)
+        {
+            return _inputScale != 1f ? b.Scale(x, _inputScale) : x;
+        }
+
         x = b.Linear(x, "encoder.subsampling.out.weight", b.HasWeight("encoder.subsampling.out.bias") ? "encoder.subsampling.out.bias" : null, "subsampling_out");
         return _inputScale != 1f ? b.Scale(x, _inputScale) : x;
     }
@@ -244,7 +300,8 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         => b.Emit1("LayerNorm", b.HasWeight(module + ".bias") ? [v, b.Weight(module + ".weight"), b.Weight(module + ".bias")] : [v, b.Weight(module + ".weight")],
             Attributes.From(("eps", _eps)), name);
 
-    private static WeightInfo ToF32(WeightInfo w, string name) => w.Type == DataType.F32 ? w.As(name, w.Shape) : WeightConversions.ToF32(w, name, w.Shape);
+    private static WeightInfo ToF32(WeightInfo w, string name, Shape? shape = null)
+        => w.Type == DataType.F32 ? w.As(name, shape ?? w.Shape) : WeightConversions.ToF32(w, name, shape ?? w.Shape);
 
     // Batch norm with running statistics as one scale and shift per channel: y = x · w / √(var + eps) + (b − mean · w / √(var + eps)).
     private static void AddFoldedNorm(ModelSource src, IDictionary<string, WeightInfo> weights, string module, float eps)
