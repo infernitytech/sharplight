@@ -22861,3 +22861,47 @@ Tests: Sharplight.Cpu.Tests 2387 pass (avx512, `avx2`, `v128`, `scalar`; Winogra
 one CPU), new `CpuThreadJobTests` (every item once with 1 / 2 / 8 cache ranges, one participant steals every range, current cache in
 range), `CpuTopologyTests` (the `auto` batch rule now follows the tier only; a process pinned to one CPU sees one cache),
 `WinogradConvTests.Throughput` / `BottleneckThroughput` with b16 / b32 cases (`SHARPLIGHT_BENCH=1`).
+
+## 179. ONNX CPU: yolov10n's C2f shortcut Adds as conv epilogues after the activation, read at the concat's pixel stride (b1 min 17.57-17.80 → 16.78-16.81 ms; `Binary.Add` 0.66-0.83 → 0.08-0.10 ms, the 7 fused convs +0.06 ms), and an odometer row walk in BinaryOp (isolated 160x160x16 Add at pixel stride 48: 100-108 → 92-93 µs) (AMD EPYC 7663, 8 threads on one CCD) (2026-11-29)
+
+Follow-up of §168 (#291, issue #310). Since the concats are written in place, the C2f bottleneck's `x + SiLU(conv(...))` Adds read
+and write 16-32 of 48-128 floats per pixel. Data: `bench/results/s179` (`ab.sh`, interleaved main / branch, yolov10n b1,
+`SHARPLIGHT_CPU_PROFILE=min`, `taskset -c 64-71`, the host at load 30-40).
+
+### 179.1 Shortcut epilogue
+
+The conv epilogue only knew `act(conv + residual)` with a residual dense in the output's layout. `OutputEpilogue.Shortcut` adds an
+addend after the activation, read at its own pixel stride (`ChannelsLast.UniformPixels`: a whole tensor or a channel range of a
+concat buffer, e.g. the C2f Split half). `AbsorbEpilogue(..., shortcut: true)` takes it for the channels-last direct and Winograd convs
+(kind 1): an Add after the absorbed activation, or one whose addend has other strides than the output (then without activation it is
+the same sum). Unlike the residual, the conv can still write into its concat (`PlaceInConcat`). `ChannelsLastConvOp` adds the
+shortcut rows after each tile's epilogue (in L1), `WinogradConvOp.OutputTransform` after the activation store.
+
+| round | main min (ms) | branch min (ms) | main profile sum | branch profile sum | main `Binary.Add` (10) | branch `Binary.Add` (3) | branch `Conv.cl+Silu+Add` (7) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 17.57 | 16.79 | 16.89 | 16.17 | 0.834 | 0.090 | 1.415 |
+| 2 | 17.57 | 16.78 | 16.89 | 16.09 | 0.805 | 0.083 | 1.402 |
+| 3 | 17.80 | 16.81 | 16.83 | 16.08 | 0.657 | 0.104 | 1.406 |
+
+Main's 28 `Conv.cl+Silu` take 8.12-8.14 ms; on the branch 22 of them take 6.79-6.80 and the other 6 (`+Silu+Add`; the seventh fused conv
+is the profile's `Conv.cl.1x1+Add` row) 1.40-1.42, so the fused adds cost ~0.06 ms against ~0.6-0.75 ms of separate Adds.
+The three Adds left are PSA / C2fCIB's 20x20x128 dense ones (follow-up). Parity: yolov10n worst RMS 6.2e-6 on both (outputs within
+the reference tolerance), resnet50-v1-12 / mobilenetv2-12 b1 / b2 unchanged (1.4e-6 / 9.2e-7 / 1.1e-6 / 1.4e-6, times within noise).
+
+### 179.2 BinaryOp row walk
+
+A strided channels-last Add (`1x160x160x16 s1228800,7680,48,1 + d > s1228800,7680,48,1`) walks 25600 rows of 16 floats. Each row
+decomposed its index with two 64-bit divisions; `Body` now decomposes a chunk's first row and steps the walked dims like an odometer.
+`BinaryStridedTests.ShortcutAddBench` (`SHARPLIGHT_BENCH=1`, best of 300, 8 threads): main 99.8 / 107.7 / 107.2 µs, branch
+92.3 / 93.0 / 91.7 µs (dense 16-float pixels: 55-57 / 55 µs). The rest of the gap to the dense Add is the 3x larger footprint of the
+48-float pixels. More or fewer chunks (4K-32K elements per chunk) made no measurable difference.
+
+### 179.3 Concats on the EPYC (#291)
+
+§161 measured the concats at ~1.1 ms of ~18 ms here before #291; with the concats in place they are 0.27-0.29 ms (5 ops, the largest
+the detection head's `ax2 1x144x{6400,1600,400}` concat at 144-160 µs, which #291 does not cover). PSA's `/model.10/Concat` still
+copies (its first half is a Split view, the attention branch replaces the second half; ~5 µs, follow-up).
+
+Tests: Sharplight.Cpu.Tests `BinaryStridedTests` (odometer carries across chunks, broadcast operands, rows outside the channel range
+untouched), `ConcatInPlaceTests` / `WinogradConvTests.WritesIntoAConcat` (no BinaryOp left in the C2f graph; direct and Winograd
+shortcut paths), all 2368 tests (after merging main) at the default ISA, `v128` and `scalar`.

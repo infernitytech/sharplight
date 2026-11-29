@@ -23,6 +23,17 @@ internal sealed unsafe class OutputEpilogue
     /// <summary>Activation applied after the additions, or null.</summary>
     public UnaryKind? Activation { get; init; }
 
+    /// <summary>
+    /// Addend applied after the activation, <c>y = act(conv) + shortcut</c> (YOLO C2f bottlenecks, #310), or null: a
+    /// channels-last view with <see cref="ChannelsLast.UniformPixels"/> (e.g. a Split half of a concat buffer) read at its own
+    /// <see cref="ShortcutPixelStride"/>. Only the channels-last direct and Winograd convs take it; <see cref="Apply"/> and
+    /// <see cref="ApplyFrom"/> ignore it.
+    /// </summary>
+    public TRef? Shortcut { get; init; }
+
+    /// <summary>Elements between the pixels of <see cref="Shortcut"/>.</summary>
+    public long ShortcutPixelStride { get; init; }
+
     /// <summary>First activation parameter (Clip: min, LeakyRelu: alpha, ...).</summary>
     public float Scale { get; init; } = 1;
 
@@ -30,7 +41,8 @@ internal sealed unsafe class OutputEpilogue
     public float Bias { get; init; }
 
     /// <summary>Profile name suffix, e.g. "+Add+Relu".</summary>
-    public string Label => (ColumnBias is null ? "" : "+Bias") + (Residual is null ? "" : "+Add") + (Activation is { } a ? "+" + a : "");
+    public string Label => (ColumnBias is null ? "" : "+Bias") + (Residual is null ? "" : "+Add") + (Activation is { } a ? "+" + a : "")
+        + (Shortcut is null ? "" : "+Add");
 
     /// <summary>
     /// Applies the epilogue to <paramref name="n"/> outputs at <paramref name="y"/>, element <paramref name="offset"/> of the output
@@ -94,6 +106,10 @@ internal sealed unsafe class OutputEpilogue
     }
 
     private static void AddInPlace(float* y, float* r, long n) => Add(y, r, y, n);
+
+    /// <summary>Adds <see cref="Shortcut"/>'s channels [<paramref name="c0"/>, + <paramref name="n"/>) of pixel <paramref name="pixel"/> to <paramref name="y"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void AddShortcut(float* y, long pixel, long c0, long n) => Add(y, (float*)Shortcut!.P + pixel * ShortcutPixelStride + c0, y, n);
 
     /// <summary>d[i] = a[i] + b[i]; <paramref name="d"/> may alias <paramref name="a"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]

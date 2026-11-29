@@ -530,6 +530,8 @@ internal sealed unsafe class WinogradConvOp : CpuOp
         int wcols = Math.Min(4, _wo - tw * 4);
         float* y = (float*)_y.P;
         float* residual = _epilogue?.Residual is { } res ? (float*)res.P : null;
+        float* shortcut = _epilogue?.Shortcut is { } sc ? (float*)sc.P : null;
+        long shortcutStride = _epilogue?.ShortcutPixelStride ?? 0;
         float* bias = _bias is null ? null : (float*)_bias.P;
         int lanes = TL.Count;
         float* tmp = stackalloc float[24 * 16];
@@ -568,6 +570,12 @@ internal sealed unsafe class WinogradConvOp : CpuOp
                     if (!_inlineActivation)
                     {
                         ScalarMath.Unary(_epilogue!.Activation!.Value, yp, yp, lanes, _epilogue.Scale, _epilogue.Bias);
+                    }
+
+                    if (shortcut != null)
+                    {
+                        // Added after the activation, read at the addend's own pixel stride (#310).
+                        TL.Store(TL.Add(TL.Load(yp), TL.Load(shortcut + (pixel + j) * shortcutStride + o0 + c)), yp);
                     }
                 }
             }

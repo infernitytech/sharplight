@@ -6,9 +6,9 @@ namespace Sharplight.Cpu.Tests;
 /// <summary>
 /// Channel concats written in place (#291): a C2f-style block (the halves of a conv output split as views, a 3x3 conv, a shortcut
 /// Add, a depthwise conv and a Sigmoid), an SPPF-style block (a conv and two max pools of it) and a neck (a strided conv,
-/// nearest upsampling, a concat with a concat output and a conv with a residual epilogue). Every producer but the
-/// residual conv writes into its concat's buffer, so only the neck's concat copies (the concat output and the residual
-/// conv); results equal the NCHW lowering (channels-last off).
+/// nearest upsampling, a concat with a concat output and a conv plus a strided addend). Both Adds are conv epilogues that
+/// read their addend at its own pixel stride (#310), and every producer writes into its concat's buffer, so only the neck's
+/// concat copies (the concat output); results equal the NCHW lowering (channels-last off).
 /// </summary>
 public class ConcatInPlaceTests
 {
@@ -27,23 +27,31 @@ public class ConcatInPlaceTests
         var x = Kit.Rand(N * H * W * C, 61);
         var (graph, xin) = Build();
         var p = Kit.P(N);
-        (float[] Y, int Concats, int Winograd) Run(bool channelsLast)
+        (float[] Y, int Concats, int Winograd, int Adds) Run(bool channelsLast)
         {
             using var m = Compile(graph, channelsLast);
             Kit.Set(m, xin, x);
             m.Run(p);
             var segment = m.Segments.OfType<CpuCompiledSegment>().Single();
-            return (Kit.Out(m, "y", p), segment.Ops.OfType<ConcatOp>().Count(), segment.Ops.OfType<WinogradConvOp>().Count());
+            return (Kit.Out(m, "y", p), segment.Ops.OfType<ConcatOp>().Count(), segment.Ops.OfType<WinogradConvOp>().Count(),
+                segment.Ops.OfType<BinaryOp>().Count());
         }
 
         var expected = Run(false);
         var actual = Run(true);
         Kit.AssertClose(expected.Y, actual.Y, 1e-4, 1e-4, $"N={N}");
 
-        // cat1 and cat2 need no step; cat3 copies cat2 (a concat output) and the residual conv's output.
+        // cat1 and cat2 need no step; cat3 copies cat2 (a concat output).
         // Without channels-last kernels (the scalar tier) every concat copies.
         bool inPlace = !DiagnosticSwitches.NoConcatInPlace && Kit.Device.EnabledFeatures.Contains(DeviceFeatures.ChannelsLast);
         Assert.Equal(inPlace ? 1 : 3, actual.Concats);
+
+        // Both shortcut Adds (after the 3x3 conv's Relu, and the residual conv's addend at the concat's pixel stride) are conv
+        // epilogues reading their addend at its own pixel stride (#310).
+        if (inPlace)
+        {
+            Assert.Equal(0, actual.Adds);
+        }
         if (winograd && inPlace)
         {
             Assert.True(actual.Winograd > 0, "no Winograd conv");
