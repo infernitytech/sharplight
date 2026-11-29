@@ -529,6 +529,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   chunk ahead, copy, release), logits bit-identical to resident experts on the same placement. `TaskLoadOptions.ExpertPrefillOnDevices` /
   CLI `--expert-prefill cpu` keeps them on the CPU (no env var). `PlacementPlanner.StreamedSegments` looks past the prediction-only CPU
   segments before a layer's experts: before #269 they left disk placements with one streamed / sparse twin instead of one per layer.
+  Round 15 (#298, §201): the copy loop acquires with `chunked: true`. That holds the pending predictions back, so they don't queue ahead
+  of the layer's own chunks, and keeps the weights' predicted slots unevictable across the pass's chunks; `EndChunkedPass` frees the
+  leftovers. Once every remaining read of the layer is submitted, `ExpertStore.ReadAheadPredictions` reads the next layer's whole predicted
+  set (cached ones held too), keeping one chunk of each pool takeable, during this layer's compute.
 - ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,
