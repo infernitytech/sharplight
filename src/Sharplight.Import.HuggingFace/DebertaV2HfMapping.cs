@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
@@ -103,13 +102,7 @@ internal sealed partial class DebertaV2HfMapping : IHfArchitectureMapping
             md[CanonicalKeys.ClassifierHeadActivation] = Activation(c, c.GetString("pooler_hidden_act") ?? "gelu");
         }
 
-        if ((IsSequenceClassifier(c) || IsTokenClassifier(c)) && c.Get("id2label") is { ValueKind: JsonValueKind.Object } map)
-        {
-            md[CanonicalKeys.ClassifierLabels] = map.EnumerateObject()
-                .Select(p => (Index: int.Parse(p.Name, CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? ""))
-                .OrderBy(p => p.Index).Select(p => p.Label).ToArray();
-        }
-
+        HfClassifierLabels.Add(md, c);
         return md;
     }
 

@@ -244,10 +244,16 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/venvs/minicpmv` on fedora-blackwell (torch 2.6 CPU, transformers 4.51), sandboxed (`env -i … HF_HUB_OFFLINE=1`); MiniCPM-V-2_6 is gated, the
   MiniCPM-o-2_6 code has the same processor and tower (but other token ids: compare placeholder text, not ids).
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
-  rows plus the `disentangled_index` attribute, `DisentangledAttention`; CPU AttentionOp and the GPUs' per-(head, query) kernel only). Token
+  rows plus the `disentangled_index` attribute, `DisentangledAttention`; CPU AttentionOp and the GPUs' per-(head, query) kernel only; checked on RTX 4090 Vulkan + CUDA, #273). Token
   classifiers get the `classify_tokens` graph. References: `Fixtures/make_deberta_reference.py` (Embeddings.Tests; fedora-blackwell venv
   `~/venvs/llama4`, transformers 5.24), real models in `~/models/hf/{deberta-v3-base,deberta-v3-xsmall,DeBERTa-v3-base-mnli-fever-anli,EdgeCoder-31M}`,
   tiny ones in artifact `models/tiny-deberta-v2-issue-196.tar.gz` (into `~/models/hf`).
+- Classification (#274, docs/model-support.md section 39): `ITextClassifier` / `IZeroShotTextClassifier` / `ITokenClassifier`
+  (`Sharplight.Llm.Classification`) over `classify` / `classify_tokens`, scored and aggregated like the transformers pipelines; token offsets
+  are found by matching decoded tokens in the text (`TokenOffsets`; the tokenizers have no offset mapping). References:
+  `Fixtures/make_classification_reference.py` (Embeddings.Tests, `~/venvs/llama4`), which also writes the tiny
+  `tiny-random-{bert,roberta,modernbert}-ner` models (tokenizers from `~/models/hf/{wikineural-multilingual-ner,roberta-base-go_emotions}`
+  and `~/scratch/tok/modernbert`); assets in artifact `models/classification-issue-274.tar.gz`. HTTP `/v1/classify{,/zero-shot,/tokens}`.
 - Quantized HF formats decoded at import (AQLM, HIGGS, VPTQ, EXL2, FP-Quant, SpQR) are checked bit for bit against `tools/*-reference-dense.py`
   (written to `<model>/sharplight-reference/dense.safetensors`) and end to end by `DequantizedCheckpointParityTests` (perplexity within 3 % of
   `tools/dequantized-parity.py <mode>-dense`; runs on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`). SpQR (#23): spqr_quant JIT-builds its CUDA
@@ -381,6 +387,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `ExpertStore.PredictsAllRanks` when a read alone takes ≥ 8 reads' share of the bandwidth (`ExpertPrefetchOp` then reads every rank unless
   `_RANKS` / `_MASS` are set). `SHARPLIGHT_EXPERT_READ_LATENCY_US` with `SHARPLIGHT_EXPERT_READER=io_uring` emulates the latency on the ring (a linked kernel timeout before each read, so latency + transfer are serial; the thread emulation overlaps them). `SHARPLIGHT_EXPERT_READ_AUTO=0` off; an explicit `SHARPLIGHT_EXPERT_READ_DEPTH` keeps the depth. Stores
   given a reader (tests) don't tune. On fedora-ws (62 GB, shared) big-model CPU runs need `--batch 64`: the automatic 2048 rows OOM.
+  Round 13 (#264, §160): chunked prompt passes (more predicted experts than a quarter of a pool) predict their first chunk
+  (`ExpertStore.Predict(firstChunk: true)`, trace lines `C`; `SHARPLIGHT_EXPERT_PREDICT_CHUNKS=0` off). Each weight reads at most its own
+  pool's chunk, and only into slots beyond two chunks of the pool, retried at every `Acquire`. Predicted slots stay unevictable until their
+  weight's next `Acquire`, so a new read-ahead path must keep room for the current layer's chunks, or `PinLocked` throws "no free slot".
 - ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,

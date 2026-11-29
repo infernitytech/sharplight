@@ -4904,15 +4904,57 @@ HF `deberta-v2` (DeBERTa-v2 / v3 and their fine-tunes) imports into the canonica
 - **Not supported**: the convolution layer of DeBERTa-v2 xlarge / xxlarge (`conv_kernel_size`), attention_head_size ≠ hidden / heads.
 
 Verification (`DebertaTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_deberta_reference.py`, transformers 5.24.1;
-all sequences of a model packed into one pass; Vulkan on llvmpipe; CUDA and real-GPU Vulkan are still open):
+all sequences of a model packed into one pass). The GPU column runs on llvmpipe (#196), then on an RTX 4090 with NVIDIA Vulkan
+(`SHARPLIGHT_VK_DEVICES=<index>`, driver 610.57) and CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`; the test's `vulkan` rows are the GPU under test), #273:
+
+| Model | Check | CPU | llvmpipe | RTX 4090 Vulkan | RTX 4090 CUDA |
+|---|---|---|---|---|---|
+| microsoft/deberta-v3-base (spm.model only) | 7 texts, tokens identical; last hidden states, max rel. error | 9.7e-6 | 8.3e-4 | 7.6e-4 | 7.1e-4 |
+| microsoft/deberta-v3-xsmall | as above | 3.2e-6 | 6.6e-4 | 8.1e-4 | 6.9e-4 |
+| knowledgator/EdgeCoder-31M (buckets 512, embed_proj) | as above (min cos on the GPUs 0.999996 / 0.999998) | 3.8e-6 | 3.1e-3 | 4.5e-3 | 2.8e-3 |
+| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | NLI pair logits, max abs. error, same labels | 5.3e-6 | 9.3e-4 | 2.4e-3 | 1.8e-3 |
+| tiny random (v3 classifier, v2 token classifier with exact distances / pos_k / pos_q / position_biased_input, c2p only) | logits / rows | ≤ 1.5e-6 | ≤ 1e-3 | ≤ 9.6e-4 | ≤ 9.6e-4 |
+
+No kernel or lowering errors were found on the NVIDIA GPUs: the `DIS_BIAS` path of the per-(head, query) kernel passes on SPIR-V and NVRTC
+with no changes, and the f16 GEMMs leave EdgeCoder well inside the limits (rows cos > 0.9999, rel. error < 1e-2; logits < 2e-2). The CPU rows
+of a run can fail with "Model does not fit ... has no room" when the shared host is low on MemAvailable (other jobs' processes); that comes
+from the placement planner's RAM budget, not from DeBERTa.
+microsoft/deberta-v3-base / -xsmall ship only `pytorch_model.bin` (loaded directly); download with `hf download ... --exclude` once per pattern.
+
+The catalog lists the two backbones (`deberta-v3-base`, `edgecoder-31m`, level partial: feature extractors, not trained sentence
+embeddings). The task clients over `classify` / `classify_tokens` and the NLI classifier's catalog entry came with #274 (section 39).
+
+## 39. Text, zero-shot and token classification (2026-11-29, issue #274)
+
+Task clients over the encoders' classifier heads (`Sharplight.Llm.Classification`, docs/api-overview.md section 5):
+
+- **Kinds**: `text-classification` (`ITextClassifier`), `zero-shot-classification` (`IZeroShotTextClassifier`, NLI heads with an "entailment"
+  label), `token-classification` (`ITokenClassifier`). Encoders import as `text-generation`, so the factories serve that kind too; a decoder's
+  `classify` graph (vocabulary logits) is not a classifier.
+- **Heads**: `*ForSequenceClassification` of bert / roberta / xlm-roberta / deberta-v2 / modernbert (the `classify` graph, as before) and now
+  `*ForTokenClassification` of all of them: BERT / RoBERTa's `classifier` becomes `token_classifier` (EncoderAdapter), ModernBERT's
+  `head` (dense, `classifier_activation`, norm) + `classifier` become `token_classifier.pre` / `.pre_norm` / `token_classifier`
+  (`TokenClassifierHead` on every row after the final norm, decoder adapter). `id2label` → `classifier.labels` for every architecture
+  (`HfClassifierLabels`); `problem_type` multi_label_classification → `classifier.activation` sigmoid.
+- **Scores** follow the transformers pipelines: text classification softmax, sigmoid for one label or multi-label (`function_to_apply`);
+  zero-shot `entailment_id` = the first label starting with "entail", contradiction = label 0 (or the last when entailment is 0), the text
+  truncated `only_first`; token classification softmax per token, `aggregate` / `aggregate_words` / `group_entities` reproduced
+  (`TokenEntityAggregation`).
+- **Offsets**: the tokenizers have no offset mapping, so `TokenOffsets` finds each token's decoded text in the input in order (case and
+  combining marks ignored for uncased vocabularies, unknown / byte pieces share the gap between their neighbours). Spans never include
+  the leading space (transformers keeps it for tokenizers with `trim_offsets` false, ModernBERT). Entity `Text` is the input slice, not
+  the tokenizer's detokenized string (lowercase for uncased models in transformers). Subwords: WordPiece `##`, else no space before the token.
+- **Long texts**: token classification reads consecutive windows of the model's length (no stride); text classification truncates
+  (longest-first for pairs).
+
+Verification (`ClassificationTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_classification_reference.py`,
+transformers 5.24.1; Vulkan on llvmpipe):
 
 | Model | Check | CPU | Vulkan |
 |---|---|---|---|
-| microsoft/deberta-v3-base (spm.model only) | 7 texts, tokens identical; last hidden states, max rel. error | 9.7e-6 | 8.3e-4 |
-| microsoft/deberta-v3-xsmall | as above | 3.2e-6 | 6.6e-4 |
-| knowledgator/EdgeCoder-31M (buckets 512, embed_proj) | as above | 3.8e-6 | 3.1e-3 |
-| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | NLI pair logits, max abs. error, same labels | 5.3e-6 | 9.3e-4 |
-| tiny random (v3 classifier, v2 token classifier with exact distances / pos_k / pos_q / position_biased_input, c2p only) | logits / rows | ≤ 1.5e-6 | ≤ 1e-3 |
+| tiny random BERT / RoBERTa / ModernBERT token classifiers (HF; BERT and ModernBERT also `.slm`) | 6 texts: tokens and offsets identical; per-token logits, max abs. error | ≤ 4.5e-6 | ≤ 3.7e-6 |
+| Babelscape/wikineural-multilingual-ner | as above; entities of none / simple / first / average / max equal to the pipeline | 1.1e-5 (scores 1e-4) | 8.6e-6 |
+| SamLowe/roberta-base-go_emotions (28 labels, multi-label) | text-classification pipeline scores, max abs. error | 1.2e-6 | 7.2e-7 |
+| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | zero-shot pipeline scores (single- and multi-label) | 5.6e-6 | 2.2e-6 |
 
-The catalog lists the two backbones (`deberta-v3-base`, `edgecoder-31m`, level partial: feature extractors, not trained sentence
-embeddings). Text-classification / NER task clients over `classify` / `classify_tokens` are a follow-up, and so is a catalog entry for the NLI classifier.
+HTTP: `/v1/classify`, `/v1/classify/zero-shot`, `/v1/classify/tokens` (`ClassificationApi`); Studio: *Text* → *Classify*.

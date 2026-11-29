@@ -58,7 +58,10 @@ can name it (`text-embedding`, `multi-vector-embedding`, `sparse-embedding`). A 
 (MaxSim; `task` `text-reranking` or `multi-vector-embedding`). `task` models of the two new kinds are hosted as `Embedding` too. To serve
 one ColBERT file both as embedder and reranker, register it twice (an `embedding` and a `reranker` entry). A lease on any of them is an `ITaskClientModel`
 (`FindClient<ITextReranker>()`, `FindClient<ISpeechRecognizer>()` and the like). `TaskClientInstance` registers clients an application
-created itself.
+created itself. `task` models of kind `text-classification`, `zero-shot-classification` and `token-classification` (`ITextClassifier`,
+`IZeroShotTextClassifier`, `ITokenClassifier`) stay `Task` models and load with the same `TextEmbeddingLoadDefaults`; the server serves them on
+`/v1/classify`, `/v1/classify/zero-shot` and `/v1/classify/tokens` (a model hosts one kind: register an NLI checkpoint twice to use it for
+both `text-classification` and `zero-shot-classification`).
 
 ## Options and the JSON form
 

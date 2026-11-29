@@ -226,7 +226,10 @@ internal static class HfSentenceTransformers
         }
     }
 
-    /// <summary>Cross-encoders: sentence-transformers applies a sigmoid to single-label outputs unless the model says otherwise.</summary>
+    /// <summary>
+    /// Cross-encoders and other sequence classifiers: sentence-transformers applies a sigmoid to single-label outputs unless the model says
+    /// otherwise; multi-label heads (<c>problem_type</c> "multi_label_classification") get a sigmoid as in the transformers pipeline.
+    /// </summary>
     private static void AddCrossEncoder(IDictionary<string, object> md, HfConfig config)
     {
         if (!config.Architectures.Any(a => a.EndsWith("ForSequenceClassification", StringComparison.Ordinal)))
@@ -239,7 +242,8 @@ internal static class HfSentenceTransformers
         int labelCount = id2label is { } map ? map.EnumerateObject().Count() : config.GetInt("num_labels") ?? 1;
         md[CanonicalKeys.ClassifierActivation] = activationFunction switch
         {
-            null => labelCount == 1 ? "sigmoid" : "softmax",
+            // transformers' text-classification pipeline: sigmoid for one label and for multi-label heads.
+            null => labelCount == 1 || config.GetString("problem_type") == "multi_label_classification" ? "sigmoid" : "softmax",
             _ when activationFunction.EndsWith("Sigmoid", StringComparison.Ordinal) => "sigmoid",
             _ when activationFunction.EndsWith("Softmax", StringComparison.Ordinal) => "softmax",
             _ => "none",
