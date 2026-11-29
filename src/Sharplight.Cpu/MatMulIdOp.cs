@@ -53,7 +53,7 @@ internal sealed unsafe class MatMulIdOp : CpuOp
         : IntGemm.Vnni ? MatMulOp.IntGemmMinRows : IntGemmMinItemsNoVnni;
 
     /// <summary>
-    /// The expert GEMM threshold on the AVX2 / v128 tiles (#290, benchmarks §169: with the cheaper panel packing, 6-8 items beat 16 by
+    /// The expert GEMM threshold on the AVX2 / v128 tiles (#290, benchmarks §169.4: with the cheaper panel packing, 6-8 items beat 16 by
     /// 3-8 % on granite-4.0-h-tiny prefill 64 / 128 on the avx2 tier; the VNNI tiers were not measured and keep 16).
     /// </summary>
     private const int IntGemmMinItemsNoVnni = 8;
