@@ -514,4 +514,48 @@ public sealed class BenchTests
             Console.WriteLine($"BENCH resnet50 batch {batch}: GPU {ms:F2} ms\n{rep}");
         }
     }
+
+    /// <summary>
+    /// The chunked gated delta rule's three launches at Qwen3.8-27B's shapes (16 key heads, 48 value heads, 128 / 128, f32 state;
+    /// #164): per-launch minima of <c>delta_chunk_qk</c> / <c>prep</c> / <c>state</c> at T = 512 / 2048 / 8192. Both providers
+    /// (<c>SHARPLIGHT_TEST_PROVIDER=cuda</c>); <c>reduced</c> takes the one-part f16 form, otherwise the two-part split.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ChunkedDeltaRule(bool reduced)
+    {
+        RequireBenchVulkanOrCuda();
+        const int hk = 16, hv = 48, dk = 128, dv = 128, maxRows = 8192;
+        var tg = new TG();
+        var q = tg.InF("q", TG.T, hk, dk);
+        var k = tg.InF("k", TG.T, hk, dk);
+        var v = tg.InF("v", TG.T, hv, dv);
+        var g = tg.InF("g", TG.T, hv);
+        var b = tg.InF("b", TG.T, hv);
+        var st = tg.State("ssm", DataType.F32, StateKind.Recurrent, hv, dv, dk);
+        tg.B.Output("o", tg.B.Emit("GatedDeltaRule", [tg.B.L2Norm(q, 1e-6f), tg.B.L2Norm(k, 1e-6f), v, g, b, st],
+            Attributes.From(("scale", 1f / MathF.Sqrt(dk))), writes: [st])[0]);
+        using var m = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = Gpu.Device! }],
+            Compile = new CompileOptions { MaxTokens = maxRows, AllowReducedPrecision = reduced },
+            ReservePerDevice = 0,
+        });
+        Feed(m, q, (long)maxRows * hk * dk);
+        Feed(m, k, (long)maxRows * hk * dk);
+        Feed(m, v, (long)maxRows * hv * dv);
+        m.SetInput(g, MemoryMarshal.AsBytes(Rnd.F((long)maxRows * hv, 2).Select(x => -Math.Abs(x) * 0.1f).ToArray().AsSpan()));
+        m.SetInput(b, MemoryMarshal.AsBytes(Rnd.F((long)maxRows * hv, 3).Select(Math.Abs).ToArray().AsSpan()));
+        foreach (int rows in new[] { 512, 2048, 8192 })
+        {
+            var p = new RunParameters();
+            p.Symbols["T"] = rows;
+            m.Run(p);
+            var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
+            string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
+            Console.WriteLine($"BENCH delta_chunk {TestSwitches.Provider} parts={(reduced ? 1 : 2)} T={rows}: state {Us("delta_chunk_state")} us, "
+                + $"prep {Us("delta_chunk_prep")} us, qk {Us("delta_chunk_qk")} us\n{report}");
+        }
+    }
 }
