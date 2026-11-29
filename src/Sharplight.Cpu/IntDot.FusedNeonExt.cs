@@ -39,7 +39,7 @@ internal static unsafe partial class IntDot
     /// times the block scale (two blocks per iteration on their own accumulators), the mins term min * sum(x) in float per block.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static float DotBlocks32Sdot<TOps, TBlock>(byte* p, Q8Row x, int k)
+    internal static float DotBlocks32Sdot<TOps, TBlock>(byte* p, Q8Row x, int k)
         where TOps : struct, IIntDotSdotOps
         where TBlock : struct, ISdotBlock32
     {

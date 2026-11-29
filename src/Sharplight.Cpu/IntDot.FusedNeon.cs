@@ -45,7 +45,9 @@ internal static unsafe partial class IntDot
             WeightFormat.Q4_K => DotQ4KSdot<TOps>(row, x, k),
             WeightFormat.Q6_K => DotQ6KSdot<TOps>(row, x, k),
             WeightFormat.Q4_1 => DotBlocks32Sdot<TOps, Q4_1SdotBlock>(row, x, k),
-            WeightFormat.Q5_1 => DotBlocks32Sdot<TOps, Q5_1SdotBlock>(row, x, k),
+            WeightFormat.Q5_1 => UsesQ5SpreadCompare<TOps>()
+                ? DotBlocks32Sdot<TOps, Q5_1SdotBlock<Q5SpreadCompare>>(row, x, k)
+                : DotBlocks32Sdot<TOps, Q5_1SdotBlock<Q5SpreadTable>>(row, x, k),
             WeightFormat.IQ4_NL => DotBlocks32Sdot<TOps, Iq4NlSdotBlock>(row, x, k),
             WeightFormat.Q5_K => DotQ5KSdot<TOps>(row, x, k),
             WeightFormat.IQ4_XS => DotIq4XsSdot<TOps>(row, x, k),
@@ -79,8 +81,11 @@ internal static unsafe partial class IntDot
             case WeightFormat.Q4_1:
                 DotBlocks32Sdotx2<TOps, Q4_1SdotBlock>(row0, row1, x, k, out r0, out r1);
                 break;
+            case WeightFormat.Q5_1 when UsesQ5SpreadCompare<TOps>():
+                DotBlocks32Sdotx2<TOps, Q5_1SdotBlock<Q5SpreadCompare>>(row0, row1, x, k, out r0, out r1);
+                break;
             case WeightFormat.Q5_1:
-                DotBlocks32Sdotx2<TOps, Q5_1SdotBlock>(row0, row1, x, k, out r0, out r1);
+                DotBlocks32Sdotx2<TOps, Q5_1SdotBlock<Q5SpreadTable>>(row0, row1, x, k, out r0, out r1);
                 break;
             case WeightFormat.IQ4_NL:
                 DotBlocks32Sdotx2<TOps, Iq4NlSdotBlock>(row0, row1, x, k, out r0, out r1);
@@ -326,14 +331,14 @@ internal static unsafe partial class IntDot
             ? DotQ5_0Sdot<TOps, Q5SpreadCompare>(p, x, k)
             : DotQ5_0Sdot<TOps, Q5SpreadTable>(p, x, k);
 
-    /// <summary>Whether the Q5_0 dots of form <typeparamref name="TOps"/> take <see cref="Q5SpreadCompare"/> (else <see cref="Q5SpreadTable"/>).</summary>
+    /// <summary>Whether the Q5_0 / Q5_1 dots of form <typeparamref name="TOps"/> take <see cref="Q5SpreadCompare"/> (else <see cref="Q5SpreadTable"/>).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool UsesQ5SpreadCompare<TOps>()
         where TOps : struct, IIntDotSdotOps => s_q5Spread ?? typeof(TOps) != typeof(IntDotSdotWidenNeon);
 
     /// <summary>
     /// <c>SHARPLIGHT_CPU_Q5_SPREAD</c>: <c>cmtst</c> = true (<see cref="Q5SpreadCompare"/> on every form), <c>table</c> = false
-    /// (<see cref="Q5SpreadTable"/> on every form), unset = null (per form, see <see cref="DotQ5_0Sdot{TOps}"/>; A/B, #326 / #342).
+    /// (<see cref="Q5SpreadTable"/> on every form), unset = null (per form, see <see cref="DotQ5_0Sdot{TOps}"/>; A/B, #326 / #342; Q5_1 the same, #348).
     /// </summary>
     private static readonly bool? s_q5Spread = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_Q5_SPREAD") switch
     {

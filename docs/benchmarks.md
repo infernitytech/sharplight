@@ -23497,3 +23497,27 @@ Tests: Sharplight.Cpu.Tests `ConcatInPlaceTests.SplitSourceUnderAnOverlappingInp
 with a reader of the Split half after the ffn's writer the residual keeps its buffer and the concat copies it — without the
 lower-time check that case gives wrong results), `DepthwiseShortcutTests` now expects no copied concat input; all 2439 tests at the
 default ISA, `v128` and `scalar`.
+
+## 186. Arm64 CPU: Q5_1's fused dot takes Q5_0's per-form fifth-bit spread (#348; `Q5_1SdotBlock<TSpread>`: `Q5SpreadCompare` on the `sdot` forms, `Q5SpreadTable` on `neon`, `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one). x86 emulation only so far; Arm64 numbers from the next macos.yml run (AMD Ryzen 9 9950X, loaded shared host, emulated `sdot`) (2026-11-29)
+
+#328's `Q5_1SdotBlock` called `Q5SpreadTable.Spread` on every form, so fused Q5_1 on `neondot` paid the table's cost that #342
+measured at 1.30x (N2) / 2.17x (M1) of the register form for Q5_0. The block is now generic over `IQ5Spread`, and
+`IntDot.FusedDotSdot` / `FusedDot2Sdot` pick the spread with Q5_0's rule (`UsesQ5SpreadCompare<TOps>()`). Both spreads give the
+same bytes, so results are bit-identical (one and two rows).
+
+`IntDotSdotTests.MatvecMicroBench` prints the spread A/B for Q5_1 too (`int dot q5_1 <isa> spread (<form>) ...`; macos.yml's
+int-dot annotation greps every `int dot <type> <isa>` line, so it shows up without a workflow change). x86,
+`SHARPLIGHT_BENCH=1 SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, k = 1024, 16 MiB of rows, one thread
+(the SSSE3 emulation of `sdot`; the factor is cmtst time / table time, so above 1 means the table is faster; this tells nothing about Arm64):
+
+| format | table | cmtst | cmtst / table time | fused (default = cmtst on the emulated form) |
+|---|---|---|---|---|
+| Q5_0 | 11.3 GB/s | 11.2 GB/s | 1.01x | 12.2 GB/s |
+| Q5_1 | 10.0 GB/s | 8.6 GB/s | 1.17x | 9.1 GB/s |
+
+Arm64 (`neondot` / `neon` on the N2 and M1) comes from the next macos.yml run (`bench/arm64/read_ci_results.py`); if the register
+form does not win for Q5_1 on `neondot` as it does for Q5_0, the rule needs a per-format split.
+
+Tests: `IntDotSdotTests.Q5SpreadsMatch` now covers Q5_1 (k = 32 / 224 / 896: table = cmtst = the form's default one-row and
+two-row dot, every form); `IntDotSdotTests` with and without `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst`, and all 2445 Cpu tests at
+`v128` with emulated `sdot`.

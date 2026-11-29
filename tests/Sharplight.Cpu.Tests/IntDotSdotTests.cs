@@ -146,12 +146,16 @@ public unsafe class IntDotSdotTests
         }
     }
 
-    /// <summary>Both Q5_0 fifth-bit spreads (<see cref="Q5SpreadTable"/>, <see cref="Q5SpreadCompare"/>) give the same bits on every form.</summary>
+    /// <summary>
+    /// Both fifth-bit spreads (<see cref="Q5SpreadTable"/>, <see cref="Q5SpreadCompare"/>) give the same bits on every form, for Q5_0 and
+    /// Q5_1 (#348), the same as the form's default (one and two rows).
+    /// </summary>
     [Theory]
-    [InlineData(32), InlineData(224), InlineData(896)]
-    public void Q5SpreadsMatch(int k)
+    [InlineData("q5_0", 32), InlineData("q5_0", 224), InlineData("q5_0", 896)]
+    [InlineData("q5_1", 32), InlineData("q5_1", 224), InlineData("q5_1", 896)]
+    public void Q5SpreadsMatch(string type, int k)
     {
-        var dt = DataType.Get("q5_0");
+        var dt = DataType.Get(type);
         var format = Quant.FormatOf(dt)!.Value;
         const int Rows = 8;
         var weights = RandomRows(dt, format, k, Rows, seed: 26 + k);
@@ -167,8 +171,14 @@ public unsafe class IntDotSdotTests
                 for (int r = 0; r < Rows; r++)
                 {
                     byte* p = w + r * rowBytes;
-                    Assert.Equal(Q5Row((string)form[0], false, p, row.Q8, k), Q5Row((string)form[0], true, p, row.Q8, k));
-                    Assert.Equal(OneRow((string)form[0], format, p, row.Q8, k), Q5Row((string)form[0], true, p, row.Q8, k));
+                    float table = Q5Row((string)form[0], true, format, p, row.Q8, k);
+                    Assert.Equal(table, Q5Row((string)form[0], false, format, p, row.Q8, k));
+                    Assert.Equal(table, OneRow((string)form[0], format, p, row.Q8, k));
+                    if (r + 1 < Rows)
+                    {
+                        TwoRows((string)form[0], format, p, p + rowBytes, row.Q8, k, out float first, out _);
+                        Assert.Equal(table, first);
+                    }
                 }
             }
         }
@@ -306,26 +316,26 @@ public unsafe class IntDotSdotTests
 
                     double bytes = (double)rows * rowBytes;
                     double pairBytes = (double)(rows & ~1) * rowBytes;
-                    if (format == WeightFormat.Q5_0 && IntDot.UsesSdotFusedDot)
+                    if (format is WeightFormat.Q5_0 or WeightFormat.Q5_1 && IntDot.UsesSdotFusedDot)
                     {
-                        // #326: the two fifth-bit spreads on the host's sdot form (the fused figure below is the form's default, #342).
+                        // #326 / #348: the two fifth-bit spreads on the host's sdot form (the fused figure below is the form's default, #342).
                         string isa = CpuIsa.Name(level);
                         string form = isa is "neondot" or "neon" ? isa : "ssse3";
                         double table = Best(() =>
                         {
                             for (int r = 0; r < rows; r++)
                             {
-                                sink += Q5Row(form, true, w + r * rowBytes, row.Q8, K);
+                                sink += Q5Row(form, true, format, w + r * rowBytes, row.Q8, K);
                             }
                         });
                         double compare = Best(() =>
                         {
                             for (int r = 0; r < rows; r++)
                             {
-                                sink += Q5Row(form, false, w + r * rowBytes, row.Q8, K);
+                                sink += Q5Row(form, false, format, w + r * rowBytes, row.Q8, K);
                             }
                         });
-                        Console.Error.WriteLine($"int dot q5_0 {isa} spread ({form}) k={K}: table {bytes / table / 1e9:F1} GB/s, "
+                        Console.Error.WriteLine($"int dot {type} {isa} spread ({form}) k={K}: table {bytes / table / 1e9:F1} GB/s, "
                             + $"cmtst {bytes / compare / 1e9:F1} GB/s ({compare / table:F2}x) single thread");
                     }
 
@@ -405,15 +415,25 @@ public unsafe class IntDotSdotTests
         _ => IntDot.FusedDotSdot<IntDotSdotSsse3>(f, w, x, k),
     };
 
-    private static float Q5Row(string form, bool table, byte* w, Q8Row x, int k) => (form, table) switch
-    {
-        ("neondot", true) => IntDot.DotQ5_0Sdot<IntDotSdotNeon, Q5SpreadTable>(w, x, k),
-        ("neondot", false) => IntDot.DotQ5_0Sdot<IntDotSdotNeon, Q5SpreadCompare>(w, x, k),
-        ("neon", true) => IntDot.DotQ5_0Sdot<IntDotSdotWidenNeon, Q5SpreadTable>(w, x, k),
-        ("neon", false) => IntDot.DotQ5_0Sdot<IntDotSdotWidenNeon, Q5SpreadCompare>(w, x, k),
-        (_, true) => IntDot.DotQ5_0Sdot<IntDotSdotSsse3, Q5SpreadTable>(w, x, k),
-        _ => IntDot.DotQ5_0Sdot<IntDotSdotSsse3, Q5SpreadCompare>(w, x, k),
-    };
+    private static float Q5Row(string form, bool table, WeightFormat f, byte* w, Q8Row x, int k) => f == WeightFormat.Q5_1
+        ? (form, table) switch
+        {
+            ("neondot", true) => IntDot.DotBlocks32Sdot<IntDotSdotNeon, Q5_1SdotBlock<Q5SpreadTable>>(w, x, k),
+            ("neondot", false) => IntDot.DotBlocks32Sdot<IntDotSdotNeon, Q5_1SdotBlock<Q5SpreadCompare>>(w, x, k),
+            ("neon", true) => IntDot.DotBlocks32Sdot<IntDotSdotWidenNeon, Q5_1SdotBlock<Q5SpreadTable>>(w, x, k),
+            ("neon", false) => IntDot.DotBlocks32Sdot<IntDotSdotWidenNeon, Q5_1SdotBlock<Q5SpreadCompare>>(w, x, k),
+            (_, true) => IntDot.DotBlocks32Sdot<IntDotSdotSsse3, Q5_1SdotBlock<Q5SpreadTable>>(w, x, k),
+            _ => IntDot.DotBlocks32Sdot<IntDotSdotSsse3, Q5_1SdotBlock<Q5SpreadCompare>>(w, x, k),
+        }
+        : (form, table) switch
+        {
+            ("neondot", true) => IntDot.DotQ5_0Sdot<IntDotSdotNeon, Q5SpreadTable>(w, x, k),
+            ("neondot", false) => IntDot.DotQ5_0Sdot<IntDotSdotNeon, Q5SpreadCompare>(w, x, k),
+            ("neon", true) => IntDot.DotQ5_0Sdot<IntDotSdotWidenNeon, Q5SpreadTable>(w, x, k),
+            ("neon", false) => IntDot.DotQ5_0Sdot<IntDotSdotWidenNeon, Q5SpreadCompare>(w, x, k),
+            (_, true) => IntDot.DotQ5_0Sdot<IntDotSdotSsse3, Q5SpreadTable>(w, x, k),
+            _ => IntDot.DotQ5_0Sdot<IntDotSdotSsse3, Q5SpreadCompare>(w, x, k),
+        };
 
     private static void TwoRows(string form, WeightFormat f, byte* w0, byte* w1, Q8Row x, int k, out float r0, out float r1)
     {
