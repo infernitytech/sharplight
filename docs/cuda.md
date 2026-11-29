@@ -184,6 +184,24 @@ cubins next to 1.9 MiB of PTX.
 JIT and reports the load time against the PTX JIT. `DeviceFeatures.KernelBinaries` disabled (`--disable-features kernel_binaries`)
 produces no cubins.
 
+Measured on a live RTX 4090 (driver 13.3, the profile's default driver 13.0; #265, [benchmarks.md §201](benchmarks.md)). The test passes:
+87 kernels, 0 linked from PTX, 0 cubins rejected. Kernel load time summed over the loading threads, with the driver's JIT cache off
+(`CUDA_CACHE_DISABLE=1`): 6.3-7.0 s from PTX against 0.83-0.94 s from the sm_89 cubins. With the driver's cache warm (`~/.nv/ComputeCache`)
+the PTX loads take 1.0-1.1 s. Qwen3-8B Q4_K_M, cold loads (empty per-user store, JIT cache off), 4 interleaved rounds:
+
+| | code tier only (driver JIT) | code + arch cubins |
+|---|---|---|
+| `precompile --profile cuda:rtx-4090` | 30 s, +36.7 MiB | 50 s, +54.0 MiB (17.4 MiB of cubins) |
+| kernels of the decode graph | 274 linked, 72-99 s summed | 0 linked, 4.2-4.7 s summed |
+| `Compiled 'decode'` | 3.7-4.7 s | 1.73-1.88 s |
+| process wall to the first token (`-p Hello -n 1`) | 4.97-5.09 s | 2.89-3.01 s |
+| decode tok/s, `--bench 512` / `2048` (median of rounds) | 163.8 / 157.3 | 164.8 (+0.6 %) / 158.6 (+0.8 %) |
+| prefill tok/s at 512 / 2048 | 14 683 / 14 752 | 14 654 / 14 707 (−0.2 / −0.3 %, noise) |
+
+The NVRTC cubins are no slower at run time. Decode is slightly faster, and prefill is within the noise. So loads keep the order:
+the driver's cubins, then the architecture's cubins, then the PTX. The architecture's cubins halve the time to the first token, and run
+as fast as the driver's code. A load served by them stores nothing in `cubin/`, so the device keeps using them.
+
 ### Shared memory
 
 The Slang kernels declare their shared arrays statically, and CUDA limits static shared memory to 48 KB per block, the same limit

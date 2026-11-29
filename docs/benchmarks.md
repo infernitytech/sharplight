@@ -23587,6 +23587,45 @@ End to end: Qwen3-0.6B Q8_0 re-quantized with `sharplight-convert quantize -t q5
 ISA and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`; `IntDotSdotTests` covers the five formats (random rows, ggml fixture
 records, two rows vs one). The `int-dot neondot` / `int-dot neon` notices of the next macos.yml run carry the Arm64 numbers.
 
+### 184.1 Arm64 numbers from CI (#345): all five fused forms beat decode + dot on the N2 (1.2-2.8x); Q5_1 takes Q5_0's per-form spread
+
+`macos.yml` run [46239182931](https://github.com/infernitytech/sharplight/actions/runs/46239182931) on main, commit 28f9b18c (the
+first with #328 and #327's row pairs, before #342's per-form Q5_0 spread), job `linux-arm64` (Neoverse N2, 4 vCPU); raw annotations
+and test counts in [`bench/results/arm64-345/`](../bench/results/arm64-345) (`python3 bench/arm64/read_ci_results.py --run 46239182931`).
+
+`IntDotSdotTests.MatvecMicroBench`, one thread, 16 MiB of K = 1024 rows, weight GB/s (fused / decode = the fused speed-up over
+decode + dot; pairs = `FusedDot2` row pairs against one row at a time):
+
+| format | `neondot` decode + dot | `neondot` fused | fused / decode | pairs / fused | `neon` decode + dot | `neon` fused | fused / decode | pairs / fused |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| q4_1 | 3.5 | 6.2 | 1.75x | 1.18x | 1.8 | 4.7 | 2.62x | 1.09x |
+| q5_1 | 3.6 | 4.4 | 1.20x | 0.97x | 2.0 | 3.5 | 1.76x | 0.86x |
+| q5_k | 3.3 | 5.5 | 1.65x | 1.04x | 1.8 | 4.0 | 2.19x | 1.02x |
+| iq4_nl | 3.6 | 7.9 | 2.16x | 1.09x | 1.7 | 4.7 | 2.69x | 1.00x |
+| iq4_xs | 3.1 | 6.6 | 2.11x | 1.06x | 1.6 | 4.4 | 2.79x | 1.01x |
+| *q4_0 (§170)* | 3.6 | 6.0 | 1.65x | 1.41x | 1.7 | 4.7 | 2.73x | 1.00x |
+| *q5_0 (table)* | 3.5 | 4.1 | 1.14x | 1.20x | 1.9 | 3.9 | 2.08x | 0.96x |
+
+So the x86 emulation's ranking holds on the N2 (IQ4_NL / IQ4_XS gain most, Q5_1 least), with larger gains on `neon`, where decode +
+dot's widening products are slow. The codebook formats reach Q4_0's rate and beyond (the `tbl` lookup is no costlier than Q4_0's
+subtract), Q5_K is 0.9x Q4_K's fused rate (5.5 vs 6.3; the qh shifts), Q4_1's mins from the group sums cost nothing measurable.
+The row pairs add 0-18 % on the sdot form and nothing on `neon`, as for the K-quants in §183.
+
+Q5_1 is faster than decode + dot (1.20x / 1.76x) but, like Q5_0 in this run, it ran on the offset table `Q5SpreadTable`. In the
+same run the table / register comparison for Q5_0 was 4.6 vs 5.9 GB/s on `neondot` (cmtst 1.28x) and 3.8 vs 3.7 on `neon`, which
+is what made #342 pick the spread per form. Q5_1's blocks spread the fifth bit exactly as Q5_0's do (`Q5_1SdotBlock<TSpread>`), so
+since #345 Q5_1 follows the same per-form default: `Q5SpreadCompare` on the `sdot` forms, `Q5SpreadTable` on `neon`, and
+`SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces either (one- and two-row dots). The micro bench now prints a `q5_1 ... spread` line too,
+and `IntDotSdotTests.Q5SpreadsMatch` checks both spreads bit for bit on Q5_1. The Arm64 Q5_1 figures with the register spread come
+from the first macos.yml run on main with #345 (#396).
+
+Tests on the Arm64 runners in this run: Sharplight.Cpu.Tests 2382 passed / 0 failed (88 skipped) on the N2, its `neon`-tier run
+354 / 0 (1 skipped), so `IntDotSdotTests` passed on both forms there. The later run
+[46307700909](https://github.com/infernitytech/sharplight/actions/runs/46307700909) (4c2d463a, with #342) repeats the five rows
+within 0.1 GB/s (Q5_1 still on the table there: 4.4 / 3.5 GB/s) and its Arm64 tests are green again (2398 / 0 on the N2, 354 / 0
+on `neon`). No Apple M1 rows: the micro bench step on macOS is in the `metal-bench` job, which runs only on `macos/metal-*`
+branches, so main runs skip it.
+
 ## 185. ONNX CPU: yolov10n PSA's `/model.10/Concat` with no copy left (the Split source `cv1` writes into the concat too, the ffn residual over its dead Split half; Concat 5 → 4 ops, 0.291-0.311 → 0.261-0.287 ms; whole-model minima within the host's noise) (AMD EPYC 7663, 8 threads, loaded shared host) (2026-11-29)
 
 Follow-up of §180 (issue #341). Data: `bench/results/s185` (`ab.sh`, interleaved main / branch, yolov10n b1,
@@ -24729,3 +24768,36 @@ the medians of 5; `old` = `SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N=0`):
 From 2048 tokens every round's best is ahead. At 1024 the 0.2 ms saved is within the noise. Correctness: `DualGemmTests`, `MmqTests`,
 `NormHalfCopyTests` and `SimtGemmTests` on CUDA, 148 / 148 pass. Measured on the 82-SM RTX PRO 4500 only. The bound sits between the
 widths Qwen3-8B has (1024 and 4096). Widths between them, e.g. 2048-wide Q6_K attn_v of other models, were not measured.
+
+## 201. CUDA arch cubins built without the device (`cubin-arch`, #250) on a live GPU: 0 kernels linked, decode graph compiled in 1.8 s instead of 3.7-4.7 s, first token after 2.9 s instead of 5.0 s, run time unchanged (decode +0.6..+0.8 %, prefill ±0.3 %) (RTX 4090) (2026-11-29)
+
+Follow-up of #250 (#265), which built NVRTC SASS for known CUDA profiles without a GPU. RTX 4090 (one GPU of fedora-ws, the other one busy
+with another job), CUDA driver 13.3. Raw data in `bench/results/s201` (README there).
+
+**Test.** `KnownGpuProfileTests.ArchitectureCubinsForTheKnownProfileServeTheLiveDevice` passes: 87 kernels from sm_89 cubins, 0 linked
+from PTX, 0 cubins rejected. A cubin made for the profile's default driver (13.0) loads under 13.3. Kernel load time summed over the
+loading threads, three runs: 6338 / 6956 / 6481 ms from PTX against 940 / 832 / 843 ms from the cubins, with the driver's JIT cache off
+(`CUDA_CACHE_DISABLE=1`). With the cache warm, the PTX took 1036-1066 ms, so measure cold loads with the cache off.
+
+**Real model.** Qwen3-8B Q4_K_M, the same package precompiled twice: `--profile cuda:rtx-4090 --tier code` (PTX only) and
+`--profile cuda:rtx-4090` (PTX + arch cubins). Then `sharplight <pkg> --provider cuda --no-precompile` with an empty per-user artifact store
+and the JIT cache off for every process. 4 interleaved rounds (`run_ab.sh`):
+
+| | code tier | code + arch cubins |
+|---|---|---|
+| precompile (CPU, NVRTC) | 30.2 s, +36.7 MiB | 50.4 s, +54.0 MiB |
+| decode graph kernels | 274 linked, 72-99 s summed | 0 linked, 4.2-4.7 s summed |
+| `Compiled 'decode'` | 3710-4702 ms | 1729-1879 ms |
+| process wall, `-p Hello -n 1` | 4.97-5.09 s | 2.89-3.01 s |
+| process wall, `--bench 512` | 5.50-6.61 s | 3.52-3.56 s |
+| decode tok/s (`--bench 512`), medians of the rounds | 163.45-163.92 | 164.70-164.85 (+0.6 %) |
+| decode tok/s (`--bench 2048`) | 157.16-157.42 | 158.37-158.63 (+0.8 %) |
+| prefill tok/s at 512 (median of 5 per round) | 14 632-14 742 | 14 612-14 730 (−0.2 %) |
+| prefill tok/s at 2048 | 14 706-14 788 | 14 684-14 739 (−0.3 %) |
+
+Every round's decode is ahead with the NVRTC cubins. The prefill ranges overlap. So the code from NVRTC's ptxas is no slower here than
+the driver's ptxas code (§92 found the driver's faster for most kernels on Blackwell; not re-measured there).
+
+**Decision.** The load order stays: `cubin/` (driver), then `cubin-arch/`, then PTX. The arch cubins remove the JIT, about 2 s of the
+first load of an 8B model, and cost nothing at run time. A cubin from the driver, where one is stored, is still preferred, because it was
+built by the newer compiler.
