@@ -1,0 +1,60 @@
+Graph optimization (sharplight-ir/1): decode 1890 -> 1890 nodes, decode_embeddings 1888 -> 1888 nodes [55 ms]
+Loaded Granite 4.0 H Tiny (hybrid): 666 tensors, 7.39 GB, vocab 100352 [426 ms]
+Compiling 1890 / 1890 (AMD EPYC 7663 56-Core Processor)
+Compiled 'decode' in 234 ms
+slot 0 AMD EPYC 7663 56-Core Processor: 42 groups, 6.96 GiB weights+state
+1 segment(s): [0@0: 1890 nodes]
+Ready (decode)
+prefill 512 tok: best 1369 ms = 374.1 tok/s | decode: best 43.89, median 38.49, mean 37.39 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 22.79 | prefill median of 5: 1374.1 ms = 372.6 tok/s | per run: prefill 351.3 ± 45.1 tok/s of 5, decode 37.39 ± 0.00 tok/s of 1 (37.39)
+cpu profile T=1: 1725.0 ms total
+  MatMulId.Q8_0 x2                              381.3 ms  22.1%     2600 calls
+  MatMul.Q8_0 6448x1536                         337.6 ms  19.6%     2340 calls
+  MatMulId.Q8_0                                 215.6 ms  12.5%     2600 calls
+  MatMul.Q8_0 1536x3072                         187.3 ms  10.9%     2340 calls
+  MatMul.Q8_0 100352x1536                       136.5 ms   7.9%       65 calls
+  MatMul.Q8_0 1536x1024+Add                      84.3 ms   4.9%     2600 calls
+  MatMul.Q8_0 1024x1536+Silu                     76.6 ms   4.4%     2600 calls
+  MatMul.Q8_0 1024x1536                          74.4 ms   4.3%     2600 calls
+  SelectiveScan                                  53.9 ms   3.1%     2340 calls
+  CausalConv1d                                   33.6 ms   1.9%     2340 calls
+  MatMul.F32 64x1536                             28.3 ms   1.6%     2600 calls
+  CachedAttention.tiled                          26.2 ms   1.5%      260 calls
+  MatMul.Q8_0 1536x1536                          20.1 ms   1.2%      520 calls
+  Binary.Mul                                     19.1 ms   1.1%     7280 calls
+  Binary.Add                                     11.4 ms   0.7%     5200 calls
+  Row.RmsNorm                                     9.7 ms   0.6%     7605 calls
+  MatMul.Q8_0 512x1536                            9.2 ms   0.5%      520 calls
+  Unary.Silu                                      6.7 ms   0.4%     2340 calls
+  Unary.Scale                                     6.6 ms   0.4%     7930 calls
+  TopK                                            3.7 ms   0.2%     2600 calls
+  Row.Softmax                                     1.0 ms   0.1%     2600 calls
+  Row.ReduceSum                                   0.6 ms   0.0%     2600 calls
+  CacheWrite                                      0.5 ms   0.0%      520 calls
+  Binary.Div                                      0.4 ms   0.0%     2600 calls
+  Gather                                          0.2 ms   0.0%      130 calls
+cpu profile T>1: 11036.9 ms total
+  MatMulId.Q8_0 x2                             3259.7 ms  29.5%      280 calls
+  MatMul.Q8_0 6448x1536                        1958.0 ms  17.7%      252 calls
+  MatMulId.Q8_0                                1758.0 ms  15.9%      280 calls
+  MatMul.Q8_0 1536x3072                         999.6 ms   9.1%      252 calls
+  SelectiveScan                                 660.6 ms   6.0%      252 calls
+  MatMul.Q8_0 1024x1536+Silu                    433.4 ms   3.9%      280 calls
+  MatMul.Q8_0 1024x1536                         414.8 ms   3.8%      280 calls
+  MatMul.Q8_0 1536x1024+Add                     398.8 ms   3.6%      280 calls
+  Binary.Mul                                    187.0 ms   1.7%      784 calls
+  CausalConv1d                                  185.5 ms   1.7%      252 calls
+  CachedAttention.tiled                         115.4 ms   1.0%       28 calls
+  Row.RmsNorm                                   113.8 ms   1.0%      819 calls
+  MatMul.Q8_0 1536x1536                         110.3 ms   1.0%       56 calls
+  MatMul.F32 64x1536                            106.8 ms   1.0%      280 calls
+  Binary.Add                                     80.9 ms   0.7%      560 calls
+  Unary.Silu                                     72.1 ms   0.7%      252 calls
+  Unary.Scale                                    56.7 ms   0.5%      854 calls
+  MatMul.Q8_0 512x1536                           44.2 ms   0.4%       56 calls
+  MatMul.Q8_0 100352x1536                        19.1 ms   0.2%        7 calls
+  TopK                                           18.9 ms   0.2%      280 calls
+  Gather                                         18.6 ms   0.2%       14 calls
+  Row.Softmax                                     9.6 ms   0.1%      280 calls
+  CacheWrite                                      6.8 ms   0.1%       56 calls
+  Binary.Div                                      5.9 ms   0.1%      280 calls
+  Row.ReduceSum                                   2.5 ms   0.0%      280 calls

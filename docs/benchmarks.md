@@ -22309,6 +22309,77 @@ misses its reference (0.021) on main as well. Tests: Sharplight.Cpu.Tests (new `
 `WinogradConvTests.WritesIntoAConcat`: every producer kind against the NCHW lowering, and the number of concat steps left), also under
 `SHARPLIGHT_CPU_ISA=v128` / `scalar`; the CPU cases of Sharplight.Import.Onnx.Conformance; Sharplight.Import.Onnx.Tests.
 
+## 169. MoE integer GEMM: vectorized weight panel packing, A tiles from the rows quantized once per token, an 8-item threshold without VNNI (granite-4.0-h-tiny Q8_0 prefill 512 350 → 374 tok/s, gate / up op time -7 %; PackB 5.8 → 2.0 µs per 8 x 1536 panel; prefill 64 +5-8 %) (AMD EPYC 7663, avx2 tier) (2026-11-29)
+
+Follow-up of §162 (issue #290). Host: 68a2a82ba96a (Zen 3: AVX2, no AVX-512 / AVX-VNNI, so the `avx2` tile kind with sign bytes for
+Q8_0), shared with other agents' jobs at a load average of 16-100; 16 threads pinned to cores 80-95. Raw data: [`bench/results/s169`](../bench/results/s169)
+(`ab.sh`, `threshold.txt`).
+
+### 169.1 Where the panel time went
+
+`IntGemmTests.PanelPackVersusTiles` (`SHARPLIGHT_BENCH=1`, one thread) times one expert panel of granite's gate projection shape:
+NR weight rows of K = 1536 packed chunk by chunk (`IntGemm.PackB`) against the 12 tiles of 48 items over the same chunks.
+
+| tier | format | PackB before | PackB after | 12 tiles |
+|---|---|---:|---:|---:|
+| avx2 (4x8, sign bytes) | Q8_0 | 5.81 µs | 1.99 µs | 10.8 µs |
+| avx2 (4x8) | Q4_K | 3.95 µs | 2.11 µs | 8.7 µs |
+| v128 (4x4, sign bytes) | Q8_0 | 2.96 µs | 1.13 µs | 10.6 µs |
+| v128 (4x4) | Q4_K | 3.30 µs | 1.06 µs | 8.8 µs |
+
+So on avx2 the packing was 35 % of a MoE panel (Q8_0) and is now 15 %. On the VNNI tiers the tile is 3-6x faster than here
+(§150.1), so packing should weigh more there; this host cannot measure them.
+
+### 169.2 The change (`src/Sharplight.Cpu/IntGemm/IntGemm.cs`, `MatMulIdOp.cs`)
+
+- **PackB** decodes four rows into a four-row scratch (`IntGemm.PackBScratchBytes`), then interleaves them with SSE2 4 x 4 int32
+  transposes (`Interleave4`) instead of one strided scalar store per int32. The sign split (x86 without VNNI) and #293's `u ^ 0x80`
+  flip (`sdot`) are per byte, so each now runs once over the interleaved codes, in place (256-bit sign split where the tier has it).
+  Edge panels zero their missing columns after it. `IntGemmTests.PackBMatchesScalarInterleave` checks the packed bytes against the
+  old scalar packing for every decoder format, full and partial panels, both chunk positions, plain and signed chunks.
+  Arm64 has no SSE2 transposes and keeps a scalar interleave (only the per-row strided loop goes).
+- **A tiles**: `MatMulIdOp` used to quantize each (token, slot) item again in `PackA`, top-k times per token. Now `QuantizeItems`
+  quantizes each token once, as the integer dots did, and both the integer-dot and the integer-GEMM experts use those rows. The
+  tiles are packed from them (`IntGemm.PackQuantized`; dense `PackA` also goes through it). The bytes are the same, so results do not
+  change. The rows and tiles share one caller buffer.
+- **Threshold**: `IntGemmMinItems` is now 8 on the tiers without VNNI, see 169.4.
+
+### 169.3 Prefill 512
+
+`ab.sh`: `--cpu --batch 512 --bench 512`, `SHARPLIGHT_CPU_PROFILE=1`, main (3a251610) and this branch, interleaved. Op times are the
+sums over the bench's prefill passes. Round 1's base ran during a load spike (median 136 tok/s), so the table uses round 2.
+
+| | main | #290 |
+|---|---:|---:|
+| prefill best (tok/s) | 350.4 | 374.1 (+7 %) |
+| prefill median of 5 (tok/s) | 347.6 | 372.6 |
+| `MatMulId.Q8_0 x2` (gate / up) | 3517 ms | 3260 ms (-7 %) |
+| `MatMulId.Q8_0` (down) | 1799 ms | 1758 ms (-2 %) |
+
+Per call that is 11.6 ms for 2 x 3072 x 512 x 1536 MACs, about 0.83 TOP/s on 16 threads. The tiles alone would be about 2.4 TOP/s
+(16 x 150 GOP/s), so the rest of the gap is not packing. Each call also streams 107 MB of expert weights (64 experts x 2 x 512 x 1536 Q8_0)
+for only ~12 tiles per panel. That is the arithmetic intensity of top-6-of-64 routing at 512 tokens, not something packing can fix.
+
+### 169.4 The item threshold
+
+`threshold.txt`: best prefill tok/s, two rounds, `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS` 5 .. 32 and off (1000000).
+
+| model, prompt | 5 | 6 | 8 | 12 | 16 | 32 | off |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| granite Q8_0, 64 | 244-248 | 252-260 | 248-258 | 230-239 | 231-239 | 200-208 | 149-172 |
+| granite Q8_0, 128 | | | 304-311 | | 288-301 | 238-273 | 158-159 |
+| GigaChat4 cut Q4_K_M, 64 | 708-734 | 785-805 | 778-834 | 752-810 | 786-793 | | |
+
+At 6-8 items granite is 3-8 % faster than at 16; GigaChat4 is flat within the noise, and 5 is slower on both. The default is now
+8 on the tiles without VNNI (avx512 without VNNI / avx2 / v128; measured on avx2 only). The VNNI tiers keep 16 until they are measured (#309). It stays above
+`FusedRowsMax` (4), so speculative verification steps still run on the row-invariant integer dots. Experts with 8-15 items now
+give `MatMulOp`'s integer GEMM result instead of the integer dots' result, which is the same kind of dependence on the item count
+as at 16 (§162.1).
+
+Tests: Sharplight.Cpu.Tests 2148 pass (default avx2, `SHARPLIGHT_CPU_ISA=v128` and `scalar`), and the IntGemm / MoE / MatMulId /
+IntDot classes also pass with `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1` (#293's sdot kind). avx512 / avxvnni
+cannot run on this host (Zen 3).
+
 ## 170. Arm64 CPU: fused int-dot matvec (decode + `sdot` in one pass) for Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (x86 emulation: single-thread matvec 1.4-1.8x, Qwen3-0.6B Q4_K_M v128 decode 45.8 → 52.2 tok/s; Arm64 numbers from the next macos.yml run) (AMD Ryzen 9 7950X, emulated `sdot`) (2026-11-29)
 
 #302, from §166: on Arm64 every int-dot matvec row was decoded into thread scratch (`IntDot.Decode`: u8 codes + a / b per 16 values)
