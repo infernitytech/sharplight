@@ -1,11 +1,12 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Sharplight.ImageCodecs.Jpeg2000;
 
 /// <summary>
 /// The MQ arithmetic decoder (T.800 Annex C) with the 19 EBCOT contexts. Bytes past the end of a segment read as 0xFF, which is what a
 /// terminating marker would supply. The hot coding passes copy the registers (<see cref="A"/>, <see cref="C"/>, <see cref="Counter"/>,
-/// <see cref="Position"/>) into locals and decode with the inlined <see cref="Decode(byte*, uint*, byte*, ref uint, ref uint, ref int, ref int)"/>,
+/// <see cref="Position"/>) into locals and decode with the inlined <see cref="Decode(int, byte*, ref uint, ref uint, ref int, ref int)"/>,
 /// as OpenJPEG's macros do, so the registers stay in CPU registers for a whole pass.
 /// </summary>
 internal sealed unsafe class MqDecoder
@@ -51,20 +52,22 @@ internal sealed unsafe class MqDecoder
 
     /// <summary>
     /// Per combined context value <c>state &lt;&lt; 1 | mps</c>: Qe in bits 0-15, the combined value after an MPS in bits 16-23 and after
-    /// an LPS (MPS already switched where Table C.2 says so) in bits 24-31.
+    /// an LPS (MPS already switched where Table C.2 says so) in bits 24-31. Native memory that lives as long as the process, so the
+    /// JIT folds the address into the passes as a constant.
     /// </summary>
-    private static readonly uint[] Transitions = BuildTransitions();
+    private static readonly uint* Transitions = BuildTransitions();
 
-    private byte[] buffer = new byte[256];
+    /// <summary>
+    /// The contexts (<c>state &lt;&lt; 1 | mps</c>, indexed by context number) in the first <see cref="ContextBytes"/> bytes, then the
+    /// current segment followed by <see cref="Padding"/> bytes of 0xFF. Pinned, so the passes address contexts and data from one pointer.
+    /// </summary>
+    private byte[] buffer = GC.AllocateArray<byte>(256, pinned: true);
 
-    /// <summary>The contexts as <c>state &lt;&lt; 1 | mps</c>, indexed by context number.</summary>
-    public byte[] Contexts { get; } = new byte[ContextCount];
+    /// <summary>Bytes before the segment data in the buffer, holding the contexts.</summary>
+    public const int ContextBytes = 32;
 
-    /// <summary>The transition table (see <see cref="Transitions"/>); pinned by the passes.</summary>
-    public static uint[] Table => Transitions;
-
-    /// <summary>The current segment followed by <see cref="Padding"/> bytes of 0xFF.</summary>
-    public byte[] Data => buffer;
+    /// <summary>The first byte of the current segment; the contexts are the <see cref="ContextBytes"/> bytes before it.</summary>
+    public byte* Data => (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(buffer)) + ContextBytes;
 
     /// <summary>The A register.</summary>
     public uint A { get; set; }
@@ -81,38 +84,35 @@ internal sealed unsafe class MqDecoder
     /// <summary>Sets all contexts to their initial states (T.800 Table D.7).</summary>
     public void ResetContexts()
     {
-        Array.Clear(Contexts);
-        Contexts[0] = 4 << 1;
-        Contexts[RunLengthContext] = 3 << 1;
-        Contexts[UniformContext] = 46 << 1;
+        Array.Clear(buffer, 0, ContextCount);
+        buffer[0] = 4 << 1;
+        buffer[RunLengthContext] = 3 << 1;
+        buffer[UniformContext] = 46 << 1;
     }
 
     /// <summary>Starts decoding <paramref name="segment"/> (INITDEC); contexts are kept.</summary>
     public void Start(ReadOnlySpan<byte> segment)
     {
-        if (buffer.Length < segment.Length + Padding)
+        int needed = ContextBytes + segment.Length + Padding;
+        if (buffer.Length < needed)
         {
-            buffer = new byte[Math.Max(segment.Length + Padding, buffer.Length * 2)];
+            var larger = GC.AllocateArray<byte>(Math.Max(needed, buffer.Length * 2), pinned: true);
+            buffer.AsSpan(0, ContextBytes).CopyTo(larger);
+            buffer = larger;
         }
 
-        segment.CopyTo(buffer);
-        buffer[segment.Length] = 0xFF;
-        buffer[segment.Length + 1] = 0xFF;
-        fixed (byte* data = buffer)
-        {
-            uint c = (uint)data[0] << 16;
-            uint a = 0;
-            int counter = 0;
-            int position = 0;
-            ByteIn(data, ref c, ref counter, ref position);
-            c <<= 7;
-            counter -= 7;
-            a = 0x8000;
-            A = a;
-            C = c;
-            Counter = counter;
-            Position = position;
-        }
+        segment.CopyTo(buffer.AsSpan(ContextBytes));
+        buffer[ContextBytes + segment.Length] = 0xFF;
+        buffer[ContextBytes + segment.Length + 1] = 0xFF;
+        byte* data = Data;
+        uint c = (uint)data[0] << 16;
+        int counter = 0;
+        int position = 0;
+        ByteIn(data, ref c, ref counter, ref position);
+        A = 0x8000;
+        C = c << 7;
+        Counter = counter - 7;
+        Position = position;
     }
 
     /// <summary>Decodes one decision in context <paramref name="context"/> with the registers held in this object (for rare decisions).</summary>
@@ -122,14 +122,7 @@ internal sealed unsafe class MqDecoder
         uint c = C;
         int counter = Counter;
         int position = Position;
-        int bit;
-        fixed (byte* contexts = Contexts)
-        fixed (uint* transitions = Transitions)
-        fixed (byte* data = buffer)
-        {
-            bit = Decode(contexts + context, transitions, data, ref a, ref c, ref counter, ref position);
-        }
-
+        int bit = Decode(context, Data, ref a, ref c, ref counter, ref position);
         A = a;
         C = c;
         Counter = counter;
@@ -138,16 +131,17 @@ internal sealed unsafe class MqDecoder
     }
 
     /// <summary>
-    /// Decodes one binary decision (DECODE of T.800 C.3.2 with MPS / LPS exchange and RENORMD) in the context at <paramref name="context"/>,
+    /// Decodes one binary decision (DECODE of T.800 C.3.2 with MPS / LPS exchange and RENORMD) in context <paramref name="context"/> (stored before <paramref name="data"/>),
     /// with the registers in the caller's locals.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int Decode(byte* context, uint* transitions, byte* data, ref uint a, ref uint c, ref int counter, ref int position)
+    public static int Decode(int context, byte* data, ref uint a, ref uint c, ref int counter, ref int position)
     {
         // Branch-free form of the MPS / LPS paths with their conditional exchanges: low bit-plane decisions are close to 50 / 50, so
         // branches on them mispredict about every other time.
-        uint value = *context;
-        uint entry = transitions[value];
+        byte* slot = data - ContextBytes + context;
+        uint value = *slot;
+        uint entry = Transitions[value];
         uint probability = entry & 0xFFFF;
         uint lps = ((c >> 16) - probability) >> 31;
         uint lpsMask = 0 - lps;
@@ -162,7 +156,7 @@ internal sealed unsafe class MqDecoder
         int shift = System.Numerics.BitOperations.LeadingZeroCount(a) - 16;
         uint next = (entry >> (int)(16 + (flip << 3))) & 0xFF;
         uint keep = (uint)((shift - 1) >> 31);
-        *context = (byte)((value & keep) | (next & ~keep));
+        *slot = (byte)((value & keep) | (next & ~keep));
         if (shift <= counter)
         {
             a <<= shift;
@@ -215,9 +209,9 @@ internal sealed unsafe class MqDecoder
     }
 
     /// <summary>Builds <see cref="Transitions"/> from Table C.2.</summary>
-    private static uint[] BuildTransitions()
+    private static uint* BuildTransitions()
     {
-        var table = new uint[Probabilities.Length * 2];
+        var table = (uint*)NativeMemory.Alloc((nuint)(Probabilities.Length * 2 * sizeof(uint)));
         for (int state = 0; state < Probabilities.Length; state++)
         {
             for (int mps = 0; mps < 2; mps++)
