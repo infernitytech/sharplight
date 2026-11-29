@@ -111,7 +111,8 @@ internal sealed unsafe partial class CpuCompiledSegment
 
     /// <summary>
     /// Attention over full K/V; the optional fourth input is either an f32 mask ([T, S] or one row for all queries) or i32 per-row
-    /// [start, end) spans. <c>sequence_rows</c> / <c>sequence_keys</c> select the batched form.
+    /// [start, end) spans. <c>sequence_rows</c> / <c>sequence_keys</c> select the batched form. With <c>disentangled_index</c> the last input is
+    /// the disentangled relative bias (DeBERTa's c2p / p2c terms).
     /// </summary>
     private void LowerAttention(Node n)
     {
@@ -120,15 +121,19 @@ internal sealed unsafe partial class CpuCompiledSegment
         var q = RowContig(Ref(ins[0]));
         var k = RowContig(Ref(ins[1]));
         var v = RowContig(Ref(ins[2]));
-        bool hasSpans = ins.Length > 3 && ins[3].Type == DataType.I32;
-        TRef? extra = ins.Length > 3 ? hasSpans ? Dense(Ref(ins[3])) : Ref(ins[3]) : null;
+        int[]? disentangledIndex = DisentangledAttention.Index(n) is { } index ? [.. index.Select(c => (int)c)] : null;
+        int optional = DisentangledAttention.LeadingInputs(n);   // inputs before the disentangled bias
+        TRef? disentangled = disentangledIndex is null ? null : Dense(RefF32(ins[^1]));
+        bool hasSpans = optional > 3 && ins[3].Type == DataType.I32;
+        TRef? extra = optional > 3 ? hasSpans ? Dense(Ref(ins[3])) : Ref(ins[3]) : null;
         var y = NewDense(n.Output);
         var attention = new AttentionOp(
             q, k, v, hasSpans ? null : extra, y, a.Get("scale", 1f), null, a.Get("causal", false), a.Get("window", 0), a.Get("softcap", 0f),
             spans: hasSpans ? extra : null, alibiSlopes: a.Get<float[]?>("alibi_slopes", null),
             positionBias: a.Get<float[]?>("position_bias", null), positionBiasRange: a.Get("position_bias_range", 0),
-            sequenceRows: BatchedAttention.SequenceRows(n), sequenceKeys: BatchedAttention.SequenceKeys(n));
-        AddStep(attention, Touched(q, k, v, extra, y));
+            sequenceRows: BatchedAttention.SequenceRows(n), sequenceKeys: BatchedAttention.SequenceKeys(n),
+            disentangled: disentangled, disentangledIndex: disentangledIndex);
+        AddStep(attention, Touched(q, k, v, extra, disentangled, y));
         _refs[n.Output] = y;
     }
 }

@@ -52,7 +52,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   their companion and report `ok <arch> (<kind>)`; a composite adapter's `ICompositeModelAdapter.DescribeMissingSources` gives the loader's error
   when the companion is missing (#194). OmniVoice fine-tunes without `audio_tokenizer/` take k2-fsa/OmniVoice's from the HF cache or the
   catalog companion; `SHARPLIGHT_OMNIVOICE` / `SHARPLIGHT_OMNIVOICE_REF` point `OmniVoiceTests` at another checkpoint and its references.
-- GigaAM-v4 (#195, model-support section 38): `GigaAmHfMapping` reads ai-sage's remote-code layout without running it → `conformer_asr` with
+- GigaAM-v4 (#195, model-support section 39): `GigaAmHfMapping` reads ai-sage's remote-code layout without running it → `conformer_asr` with
   `encoder.type` "zapformer" (`ZapformerEncoder`; `ConformerAsrAdapter` picks encoders through `ISpeechEncoderGraph`). Checkpoints in
   `~/models/hf/GigaAM-v4` (main = RNN-T) and `~/models/hf/GigaAM-v4-ctc` (the `ctc` branch); references
   `tests/Sharplight.Speech.Tests/tools/make_gigaam_fixtures.py` (fedora-ws venv `~/venvs/gigaam`). The Vulkan device of the speech tests
@@ -247,6 +247,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   not llama-mtmd-cli. MiniCPM-V 4.0's image rows are scaled by the text embedding scale (`embeddings.text_scaled`). openbmb's remote code runs in
   `~/venvs/minicpmv` on fedora-blackwell (torch 2.6 CPU, transformers 4.51), sandboxed (`env -i … HF_HUB_OFFLINE=1`); MiniCPM-V-2_6 is gated, the
   MiniCPM-o-2_6 code has the same processor and tower (but other token ids: compare placeholder text, not ids).
+- DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
+  rows plus the `disentangled_index` attribute, `DisentangledAttention`; CPU AttentionOp and the GPUs' per-(head, query) kernel only). Token
+  classifiers get the `classify_tokens` graph. References: `Fixtures/make_deberta_reference.py` (Embeddings.Tests; fedora-blackwell venv
+  `~/venvs/llama4`, transformers 5.24), real models in `~/models/hf/{deberta-v3-base,deberta-v3-xsmall,DeBERTa-v3-base-mnli-fever-anli,EdgeCoder-31M}`,
+  tiny ones in artifact `models/tiny-deberta-v2-issue-196.tar.gz` (into `~/models/hf`).
 - Quantized HF formats decoded at import (AQLM, HIGGS, VPTQ, EXL2, FP-Quant, SpQR) are checked bit for bit against `tools/*-reference-dense.py`
   (written to `<model>/sharplight-reference/dense.safetensors`) and end to end by `DequantizedCheckpointParityTests` (perplexity within 3 % of
   `tools/dequantized-parity.py <mode>-dense`; runs on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`). SpQR (#23): spqr_quant JIT-builds its CUDA
@@ -302,11 +307,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup (SPIR-V keeps several sharing
   the activation loads; #4, benchmarks §137: on the RTX 4090 the shared layout is 1.5-1.6x slower on CUDA). Re-measure both providers after
   touching `IntDotLayout`.
-- CUDA prompt GEMMs on Ada (`native_gemm_int8`, set for compute capability 8.9; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`; #182,
-  benchmarks §147): Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on int8 `mma.sync` with q8_1 activations, so CUDA prompt logits on
-  Ada carry 8-bit activation noise (Qwen3-8B Q4_K_M: 0.05-0.09 RMS from the CPU's f32 GEMM, f16 path 0.01-0.02); tests that pin prompt
-  logits tightly on CUDA must disable `native_gemm_int8`. A/B: `SHARPLIGHT_NATIVE_MMQ=0`; `=1` enables it on other GPUs from 8.0 (not
-  measured on sm_120 yet); `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_DEBUG_NOEPI=1,...` strips kernel parts for timing.
+- CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
+  #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
+  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 256 rows and Q8_0 (matmuls of at least 4096 x 4096) from 128,
+  Q6_K stays on the f16 GEMMs (`NativeMmqServes` / `NativeMmqMinRowsFor`). So CUDA prompt logits on Ada and Blackwell carry 8-bit activation
+  noise (Qwen3-8B Q4_K_M: 0.05-0.09 RMS from the CPU's f32 GEMM, f16 path 0.01-0.02); tests that pin prompt logits tightly on CUDA must
+  disable `native_gemm_int8`. A/B: `SHARPLIGHT_NATIVE_MMQ=0` off; `=1` the Ada rules on any GPU from 8.0; `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,...`
+  / `_MIN_ROWS=n` override formats / rows; `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_DEBUG_NOEPI=1,...` strips kernel parts for timing.
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off). `gemm_kq_native` only serves 9-64 rows:
   `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect.
@@ -351,6 +358,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   rows are batched, which speculative verification and prefix-cache snapshots rely on.
   FLA's split form of the chunked delta rule (stored per-chunk states, chunk-parallel outputs) was measured slower than the
   fused sequential pass on both providers (#115, benchmarks §134; patch in `bench/results/s134/`) — don't redo it without a new idea.
+  ONNX `LinearAttention` takes the chunked kernels for every rule (`NO_DELTA` for linear / gated) and grouped query heads (`KV_REP`: one virtual
+  head per query head, state carried per query head; #159, §159); only per-key-dim decay stays per-column.
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
   prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants) and CUDA's SSD state pass takes 64 columns (#162, §136; Vulkan not re-measured).
 - MoE experts on disk (`ExpertStore`, `--experts-on-disk`): the slot cache evicts by frequency (#5, benchmarks §138;

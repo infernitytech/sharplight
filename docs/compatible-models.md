@@ -259,6 +259,8 @@ Cosine similarity above 0.999 per embedding and identical token ids against the 
 | hs-rerank-1 (reranker) | hindsight-ai/hs-rerank-1 | safetensors | CPU, Vulkan, CUDA | 6 pairs: tokens identical, logits within 2e-6 (CPU) and 3e-3 (GPU) of sentence-transformers' CrossEncoder | 2026-11-26 |
 | EmbeddingGemma 2 | google/embeddinggemma-2 | safetensors BF16 | CPU, Vulkan, CUDA | tokens identical, cosine similarity 1.000000 to sentence-transformers (float32) on 8 texts and with the query prompt | 2026-11-26 |
 | Multilingual Reranker small (reranker) | Horizon-Labs/multilingual-reranker-small | safetensors | CPU, Vulkan, CUDA | 6 pairs: tokens identical, logits within 5e-6 (CPU) and 2e-3 (GPU) of sentence-transformers' CrossEncoder | 2026-11-26 |
+| DeBERTa-v3 base (encoder backbone) | microsoft/deberta-v3-base | PyTorch .bin | CPU, Vulkan | 7 texts (one of ~340 tokens): tokens identical (tokenizer built from spm.model), last hidden states within 1e-5 (CPU) / 8e-4 (Vulkan) relative of transformers | 2026-11-29 |
+| EdgeCoder-31M (encoder backbone) | knowledgator/EdgeCoder-31M | safetensors | CPU, Vulkan | 7 texts: tokens identical, last hidden states within 4e-6 (CPU) / 3e-3 (Vulkan) relative of transformers | 2026-11-29 |
 <!-- verified-catalog:end -->
 
 ---

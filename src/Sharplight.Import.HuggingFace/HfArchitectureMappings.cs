@@ -42,6 +42,7 @@ internal static class HfArchitectureMappings
         Register(new LlavaOneVision2HfMapping());
         Register(new DecoderHfMapping());
         Register(new EncoderHfMapping());
+        Register(new DebertaV2HfMapping());
         Register(new VitHfMapping());
         Register(new ClipHfMapping());
         Register(new TimmResNetHfMapping());

@@ -127,6 +127,14 @@ float alibi_bias(uint h, uint j, uint qp)
 #ifndef HAS_POS_BIAS
 #define HAS_POS_BIAS 0
 #endif
+// DIS_BIAS = W > 0 (FULL_ATTN self-attention, `main` only): DeBERTa's disentangled relative position bias. The score of query row t and
+// key row j of head h gains dreb[t][h][c] + dreb[j][h][W + c] with c = disi[clamp(t - j, -DIS_RANGE, DIS_RANGE) + DIS_RANGE].
+#ifndef DIS_BIAS
+#define DIS_BIAS 0
+#endif
+#ifndef DIS_RANGE
+#define DIS_RANGE 0
+#endif
 #define HAS_SCORE_BIAS (HAS_ALIBI || HAS_POS_BIAS)
 #if HAS_SCORE_BIAS
 // Additive score bias of head h for key position j and query position qp (ALiBi and/or the learned relative position bias
@@ -657,6 +665,10 @@ struct Params
 #if HAS_POS_BIAS
     float* posb; // [HQ, 2 * POS_BIAS_RANGE + 1] relative position bias by key - query distance (see HAS_POS_BIAS)
 #endif
+#if DIS_BIAS
+    float* dreb; // [T, HQ, 2 * DIS_BIAS] disentangled relative bias: per row and head the c2p row, then the p2c row (see DIS_BIAS)
+    int* disi;   // [2 * DIS_RANGE + 1] column of the clamped query - key row distance
+#endif
 #if LOOKAHEAD
     int* look;   // [T] rows of this pass each query row also sees after its own (Gemma 3's image rows; see LOOKAHEAD)
 #endif
@@ -869,6 +881,13 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #endif
 #if REL_BIAS
         if (valid && j <= qPos && qPos - j < REL_BIAS) s += p.relb[(uint64_t(t) * HQ + h) * REL_BIAS + (qPos - j)];
+#endif
+#if DIS_BIAS
+        if (valid)
+        {
+            uint c = uint(p.disi[clamp(int(qPos) - int(j), -DIS_RANGE, DIS_RANGE) + DIS_RANGE]);
+            s += p.dreb[(uint64_t(t) * HQ + h) * (2 * DIS_BIAS) + c] + p.dreb[(uint64_t(j) * HQ + h) * (2 * DIS_BIAS) + DIS_BIAS + c];
+        }
 #endif
 #if HAS_MASK
         if (valid) s += maskRow[j];

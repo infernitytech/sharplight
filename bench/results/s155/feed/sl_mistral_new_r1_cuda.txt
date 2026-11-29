@@ -1,0 +1,7 @@
+[N=512] prefill 512 tok: best 38 ms = 13317.6 tok/s | decode: best 261.01, median 255.64, mean 254.94 tok/s | GPU ms/step: best 3.80, median 3.87, wall best 3.83 | prefill median of 5: 41.4 ms = 12369.6 tok/s | per run: prefill 12599.9 ± 554.7 tok/s of 5, decode 254.94 ± 0.00 tok/s of 1 (254.94)
+[N=2048] prefill 2048 tok: best 148 ms = 13808.9 tok/s | decode: best 251.58, median 247.89, mean 246.89 tok/s | GPU ms/step: best 3.94, median 4.00, wall best 3.97 | prefill median of 5: 153.2 ms = 13365.4 tok/s | per run: prefill 13477.4 ± 204.5 tok/s of 5, decode 246.89 ± 0.00 tok/s of 1 (246.89)
+[N=8192] prefill 8192 tok: best 656 ms = 12493.9 tok/s | decode: best 222.00, median 219.75, mean 219.03 tok/s | GPU ms/step: best 4.47, median 4.52, wall best 4.50 | prefill median of 5: 660.5 ms = 12403.1 tok/s | per run: prefill 12417.6 ± 47.5 tok/s of 5, decode 219.03 ± 0.00 tok/s of 1 (219.03)
+[N=32768] prefill 32768 tok: best 3362 ms = 9746.6 tok/s | decode: best 153.46, median 152.22, mean 151.45 tok/s | GPU ms/step: best 6.48, median 6.54, wall best 6.52 | prefill median of 5: 3388.1 ms = 9671.5 tok/s | per run: prefill 9674.8 ± 56.8 tok/s of 5, decode 151.45 ± 0.00 tok/s of 1 (151.45)
+[decode depth 32768] failed or timed out
+[batched depth 256]
+failed or timed out

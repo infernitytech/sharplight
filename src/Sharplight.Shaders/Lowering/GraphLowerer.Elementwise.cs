@@ -226,20 +226,23 @@ public sealed partial class GraphLowerer
         var variants = Variants(guards, _ => true);
         if (prefill.Count > 0)
         {
-            // From prefillRows rows the norm writes the GEMMs' copies; it also skips the f32 rows of those values when every reader
-            // takes the copy there, which is known once the whole segment is lowered (until then the kernel writing them is chosen).
+            // From prefillRows rows (up to the value's _prefillCopyMaxRows, where its readers switch to the int8 GEMMs) the norm writes
+            // the GEMMs' copies; it also skips the f32 rows of those values for those steps when every reader takes the copy there,
+            // which is known once the whole segment is lowered (until then the kernel writing them is chosen).
             var skipGuards = new Dictionary<int, string>(guards);
             for (int i = 0; i < valueOutputs && pass2Values is not null && i < pass2Values.Count; i++)
             {
                 if (prefill.Contains(pass2Values[i]))
                 {
-                    skipGuards[i] = $"p.rows < {prefillRows}u";
+                    skipGuards[i] = _prefillCopyMaxRows.TryGetValue(pass2Values[i], out long upTo)
+                        ? $"(p.rows < {prefillRows}u || p.rows > {upTo}u)"
+                        : $"p.rows < {prefillRows}u";
                 }
             }
 
             bool skip = false;
             var values = prefill.ToArray();
-            _deferredCopyChecks.Add(() => skip = values.All(v => ReadersUseCopy(v, prefillRows)));
+            _deferredCopyChecks.Add(() => skip = values.All(v => ReadersUseCopy(v, prefillRows, _prefillCopyMaxRows.GetValueOrDefault(v, long.MaxValue))));
             variants = [.. Variants(guards, _ => !skip), .. Variants(skipGuards, _ => skip)];
         }
 

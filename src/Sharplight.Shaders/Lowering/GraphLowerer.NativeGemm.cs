@@ -396,7 +396,7 @@ public sealed partial class GraphLowerer
         long min = DiagnosticSwitches.Fp8StoreMinRows ?? DefaultFp8StoreMinRows;
         if (min <= 0 || !(Fp8BlockScaled || NativeFp8CopyWarpgroup) || output is null || cudaEpilogue is null || n % 128 != 0 || y.Type != DataType.F32 || !y.IsDense
             || y.Buffer != _arena || RootOf(output) != output || _fp8Copies.ContainsKey(output) || _seg.Outputs.Any(o => RootOf(o) == output)
-            || PrefillCopyCode(output, n) != ActivationCode.Fp8)
+            || PrefillCopyCode(output, n)?.Code != ActivationCode.Fp8)
         {
             return long.MaxValue;
         }

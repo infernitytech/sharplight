@@ -74,18 +74,19 @@ public sealed partial class GraphLowerer
     /// dimension (LinearAttention views its [N, T, ...] operands as N·T rows); <paramref name="maxRunRows"/>, when positive, bounds
     /// every run's row count (the chunk grid of the triangular solve then covers one run instead of the whole batch).
     /// <paramref name="ssd"/>: the Mamba-2 selective scan (macro <c>SSD</c>, see <c>chunked.slang</c>): q = C, k = B, v = x, g = the raw
-    /// dt, beta = the dt bias, plus A and D per head; G and dt then take two planes of the decay scratch.
+    /// dt, beta = the dt bias, plus A and D per head; G and dt then take two planes of the decay scratch. <paramref name="valueHeads"/>,
+    /// when positive, is the value-head count HV of the launches instead of v's head count (LinearAttention's virtual heads, <c>KV_REP</c>).
     /// </summary>
     private void EmitChunkedDeltaRule(Node[] nodes, DeltaChunkPlan plan, Dictionary<string, string> common, int chunkMin,
         TensorRef q, TensorRef k, TensorRef v, TensorRef g, TensorRef beta, TensorRef st, TensorRef o, TensorRef? runs, TensorRef? snapshots = null,
-        long rowsPerSymbol = 1, long maxRunRows = 0, (TensorRef A, TensorRef D)? ssd = null)
+        long rowsPerSymbol = 1, long maxRunRows = 0, (TensorRef A, TensorRef D)? ssd = null, long valueHeads = 0)
     {
         // A static view already counts every row.
         long perSymbol = q.Symbol is null ? 1 : rowsPerSymbol;
         long QRows(Bindings b) => Rows(b, q) * perSymbol;
         long hk = q.Shape[1];
         long dk = q.Shape[2];
-        long hv = v.Shape[1];
+        long hv = valueHeads > 0 ? valueHeads : v.Shape[1];
         long dv = v.Shape[2];
         long scratchRows = q.Shape[0] + DeltaChunkRows;
         long qkBytes = Align256(plan.Parts * 2L * scratchRows * hk * dk * 2);

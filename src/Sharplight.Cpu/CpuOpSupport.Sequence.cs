@@ -128,7 +128,12 @@ internal static partial class CpuOpSupport
             return OpSupport.No("Attention k/v must be f32 or f16");
         }
 
-        if (ins.Length > 3)
+        if (DisentangledAttention.Index(node) is not null && !DisentangledBiasOk(node))
+        {
+            return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention without the batched form");
+        }
+
+        if (DisentangledAttention.LeadingInputs(node) > 3)
         {
             bool isMask = ins[3].Type == DataType.F32 && ins[3].Rank is 1 or 2;
             bool isSpans = ins[3].Type == DataType.I32 && ins[3].Rank == 2 && ins[3].Shape[1] == 2;
@@ -144,6 +149,15 @@ internal static partial class CpuOpSupport
         }
 
         return OpSupport.Yes;
+    }
+
+    /// <summary>Whether the disentangled bias of an Attention node is f32 [T, Hq, 2W] beside a self-attention outside the batched form.</summary>
+    private static bool DisentangledBiasOk(Node node)
+    {
+        var bias = node.Inputs[^1];
+        return DisentangledAttention.LeadingInputs(node) >= 3 && bias.Type == DataType.F32 && bias.Rank == 3 && bias.Shape[1] == node.Inputs[0].Shape[1]
+               && bias.Shape[2] is { IsSymbolic: false } w && w.Fixed % 2 == 0 && node.Inputs[0].Shape[0] == node.Inputs[1].Shape[0]
+               && BatchedAttention.SequenceRows(node) == 0;
     }
 
     private static OpSupport CheckCausalConv1d(Node node)
