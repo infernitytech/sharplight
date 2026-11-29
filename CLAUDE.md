@@ -315,6 +315,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Ops that may write their output over a dying input call `OfferInPlace(x, y, otherInputs)` after `AddStep` (ScatterElements / ScatterND,
   #233 §163); `ShareInPlaceBuffers` merges the buffers before the arena is packed when no later step touches the input's buffer, so the
   op must handle `x.P == y.P`. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
+  The survey's R-CNN inputs give 0 detections (the mask head never runs): `bench/onnx/make_photo_refs.py <image>` (venv with onnxruntime +
+  pillow, `~/venvs/ort` on fedora-blackwell) writes `survey/{fasterrcnn,maskrcnn}-12-photo.json` from a real photo (#289, §165;
+  `bench/results/onnx-cpu-289/ab.sh` uses them). Winograd `auto` also runs on AVX-512 from batch 16 when all CPUs of the process share one
+  L3 (`CpuTopology.SingleLastLevelCache`, Linux sysfs: e.g. `taskset` to one CCD), so CPU benchmarks pinned to one CCD and unpinned runs
+  take different conv paths for batched 3x3 convs (Mask R-CNN's mask head, ResNet-50 ≥ b16). The channels-last conv prefetches its next
+  weight chunk into L2 (`SHARPLIGHT_CPU_NO_CONV_PREFETCH=1` off).
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without
