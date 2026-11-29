@@ -358,7 +358,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Channel concats are written in place (#291, §168): `PlanConcatsInPlace` gives each concat input (or C2f Split source) a slot before lowering,
   and producers call `PlaceInConcat(value, y)` on their fresh channels-last output, which turns it into a view of the concat's buffer (pixel
   stride = the concat's C). A new channels-last producer must write through `ChannelsLast.OutputPixelStride(y)`, not `y.Dims[1]`, before it
-  calls that. `SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1` turns it off. An Add after a channels-last conv's activation (C2f `x + SiLU(conv)`, or an addend
+  calls that. A Split source may also take the concat's channels that non-slice inputs overwrite (PSA, #341 §185) when
+  its descendants run before the concat; an overlapping producer then writes in place only if all readers of the views it covers are
+  lowered (`OverlappedReadsDone`), else the concat copies it. `SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1` turns it off. An Add after a channels-last conv's activation (C2f `x + SiLU(conv)`, or an addend
   whose strides differ from the output's) is `OutputEpilogue.Shortcut`, read at its own pixel stride (#310, §179); `ChannelsLastConvOp` /
   `WinogradConvOp` apply it (`AbsorbEpilogue(..., shortcut: true)`), and `ChannelsLastDepthwiseOp` (`stridedShortcut: true`, any rank-4
   addend strides, e.g. PSA's NCHW attention output; #330 §180); other ops must not be handed one. Without an activation, a residual whose
