@@ -46,6 +46,9 @@ internal sealed unsafe class ConcatOp : CpuOp
 
     public override string Name => "Concat";
 
+    /// <inheritdoc />
+    public override string Detail => $"ax{_axis} {string.Join("+", _xs.Select(Layout.Describe))} > {Layout.Describe(_y)}";
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public override void Run(RunParameters p)
     {
@@ -70,19 +73,22 @@ internal sealed unsafe class ConcatOp : CpuOp
             return;
         }
 
-        // Split axis: the outer one unless it is short, then the largest non-concat axis before the last.
+        // Split axis: the outer one unless it is short, then the largest non-concat axis before the last. In an output whose
+        // rows are not contiguous (a permuted layout) the axis of unit stride is not split (every task would copy runs of a
+        // few elements); the concat axis itself then is, each input along its own extent.
         _split = 0;
         long splitDim = _y.Dim(0, p);
-        for (int k = 1; k < rank - 1 && splitDim < 2 * CpuParallel.Threads; k++)
+        bool permuted = !_y.LastContiguous;
+        for (int k = 1; k < rank - (permuted ? 0 : 1) && splitDim < 2 * CpuParallel.Threads; k++)
         {
-            if (k != _axis && _y.Dims[k] > splitDim)
+            if ((k != _axis || permuted) && !(permuted && _y.Strides[k] == 1) && _y.Dims[k] > splitDim)
             {
                 _split = k;
                 splitDim = _y.Dims[k];
             }
         }
 
-        if (_split == _axis || (_split == 0 && _axis == 0))
+        if ((_split == _axis && !permuted) || (_split == 0 && _axis == 0))
         {
             _split = -1;
             for (int i = 0; i < _xs.Length; i++)
