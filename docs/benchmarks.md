@@ -22070,6 +22070,110 @@ Next: Vulkan streaming from the cache (`StreamsFromExpertCache`), a split decode
 (reads ahead of the next layer during the copy loop), the remaining #269 items (spare VRAM as a second tier, GPUDirect Storage, DeepSeek-V3.1 on a
 read-bound host, a bandwidth limit on the ring).
 
+## 165. ONNX CPU after #233: Winograd on AVX-512 for batched 3x3 convs inside one L3 (Mask R-CNN mask head 4.4-4.9 → 2.3-3.1 ms per conv, ResNet-50 b16 3x3 convs -30-40 %), 7x7x512 convs read each weight panel once (ResNet-50 b1 ~250 → 215-250 µs), tiled attention without padded key blocks (ViT 197 rows -13 %) (AMD Ryzen 9 9950X) (2026-11-29)
+
+Issue #289 (follow-up of §163). Machine: fedora-blackwell, AMD Ryzen 9 9950X (Zen 5, two CCDs of 8 cores, 32 MB L3 each), 8 threads
+pinned to cores 16-23 (the SMT siblings of one CCD, `SHARPLIGHT_CPU_THREADS=8`, `taskset`), onnxruntime 1.31.1 CPU EP on the same cores.
+The host was shared with other projects' jobs the whole session (load average 5-70): the same build's process minima moved by up to 2x
+between rounds (ResNet-50 b8 41-76 ms with one plan), so the conclusions below rest on per-op minima (`SHARPLIGHT_CPU_PROFILE=min`),
+interleaved per-op A/Bs and the single-thread attention bench; the end-to-end table is recorded but resolves only changes above ~20 %.
+Parity against the ORT references passes on every row.
+
+### 165.1 A reference input with detections
+
+The survey input of the R-CNN models (a smooth random image) gives 0 detections on both engines, so the mask head never ran.
+`bench/onnx/make_photo_refs.py <image> [h w]` writes `survey/{fasterrcnn,maskrcnn}-12-photo.json` from a photo with the model zoo's
+preprocessing (BGR minus the Caffe means, CHW); with ultralytics' public `bus.jpg` at 640x480 Mask R-CNN gives 32 detections (7 above
+0.5), Faster R-CNN 39. The mask head then runs four 3x3 convs on [32, 256, 14, 14] (7.4 GFLOP each) and its ConvTranspose. (The "21
+`Conv.cl`" of the issue are the FPN's batch-1 convs; the mask head's are the four `Conv.cl+Relu` at 32x256x14x14.)
+
+### 165.2 Mask head: Winograd within one L3
+
+Direct (channels-last 8x32 tiles over N·196 pixels, `tasks 8x66`) the mask-head convs ran 3.3-4.9 ms, the same ~1.9 TFLOPS as the
+FPN's 160x120 convs: the tiling of small images in a large batch was not the problem (tiles run over the whole batch). Winograd F(4x4,
+3x3) (§117, off on AVX-512 until now) runs them in 2.3-3.1 ms (1.6-2x; 16 tiles per 14x14 image). In §117 it lost inside ResNet-50 at
+b1 / b8 on 16 threads over both CCDs; measured again here (`SHARPLIGHT_CPU_WINOGRAD=0` vs `4` / `16`, sum of the 3x3 convs' per-op minima, ms):
+
+| threads | ResNet-50 b8 | b16 | b32 | Mask R-CNN photo (mask head + FPN 3x3) |
+|---|---:|---:|---:|---:|
+| 8, one CCD: direct → Winograd | 16.1-19.6 → 15.4-16.6 | 40.2-43.3 → 23.8-28.7 | 63.7-75.7 → 46.7-58.3 | mask head 4.4-4.9 → 2.3-3.1 per conv |
+| 16, both CCDs | 10.2-10.6 → 10.3-10.6 | 18.2-18.7 → 16.9-19.2 (model sum +0-7 ms) | 37.4-38.4 → 32.4-33.4 (sum equal) | 20.0-20.2 → 18.1-19.6 (sum equal or worse) |
+| 32 (default, unpinned) | | 19.1-21.0 → 19.7-21.7 | 36.3-60.6 → 34.7-40.7 (sum +5 / -45 ms) | 16.3-17.0 → 14.9-21.3 |
+
+So Winograd pays off on AVX-512 only when the tasks' transformed weights and input patches stay in one L3 (§117's cross-CCD
+diagnosis). `auto` now runs it with AVX-512 from batch 16 (`WinogradConvOp.AutoMinBatch512`) when every CPU the process may run on
+shares one last-level cache (`CpuTopology.SingleLastLevelCache`: Linux affinity list + `/sys/devices/system/cpu/cpuN/cache/index*/
+shared_cpu_list`; false elsewhere): a single-CCD part, a process pinned to one CCD, a monolithic die. Unpinned runs on a two-CCD Ryzen
+keep the direct conv; without AVX-512 nothing changes (Winograd from batch 4). The mask head's batch is symbolic (detections), so
+fewer than 16 detections run the direct op kept inside the Winograd op. Accuracy as in §117 (Mask R-CNN parity RMS 2e-6).
+
+### 165.3 ResNet-50 b1: 7x7x512 3x3 convs stream their weights
+
+These convs (4608x512 f32 weights = 9.4 MB, 49 pixels = 7 tiles of 8) are bound by the weight stream: the ~100 MB of the model's
+weights do not stay in the L3 between runs, and one CCD reads ~55 GB/s (9.4 MB ≈ 170 µs), against ~140 µs of compute at 14x14.
+
+* **Planner.** It chose `tasks 16x2` (each 590 KB weight panel read by two tasks that run at the same time), pricing the second read at
+  the shared caches' 3e11 B/s. Forcing the plan (temporary switch, two rounds): 16x1 243-254 µs, 16x2 269-290, 16x4 307-319, 8x1 302-316.
+  Weight blocks larger than L2 are now priced at a memory bandwidth (`MemoryBytesPerSecond` 5e10) once per tile block, which gives 16x1
+  at b1. Only three shapes change plan in ResNet-50 / R-CNN: 1x512x7x7 16x2 → 16x1, 8x512x7x7 16x5 → 16x2, 1x512x20x15 16x4 → 16x2
+  (per-op equal within noise: 763-840 µs against 785-845).
+* **Prefetch.** Tasks of at most 8 tiles whose weights do not fit L2 prefetch the next weight chunk into L2 (`prefetcht1`), a slice
+  per tile while the current chunk runs (`ChannelsLastConvOp.PrefetchMaxTiles`; `SHARPLIGHT_CPU_NO_CONV_PREFETCH=1` off). On every
+  conv it cost up to 10-30 % end to end at b8 in some rounds (the prefetches take load slots from a load-bound micro-kernel when the
+  weights are hot), so it is limited to the streaming case. Per-op minima with both changes: 1x512x7x7 213-250 µs against 250-260
+  (base, interleaved). It is still ~1.6x the 14x14 time; overlapping the stream with the previous ops is #306.
+* The 1x1 convs at 7x7 (2048 x 512 = 4 MB) behave the same way at ~100-150 µs; their panels fit L2 and keep their plans.
+
+### 165.4 ViT: `Attention.tiled`
+
+ViT-B's attention (197 rows, 12 heads of 64, bidirectional) ran its 197 keys as seven 32-key blocks (224 key slots). A partial last
+block now runs only its keys rounded up to 8 (200 slots); the zero-filled rest was masked to −inf before, so the outputs are
+bit-identical. With 512-bit lanes the score and value passes also take 16 keys / 16 value columns at a time (16 independent FMA
+chains, 32 registers), also bit-identical (same order per accumulator). `BenchTests.EncoderAttentionThroughput` (`SHARPLIGHT_BENCH=1`):
+
+| case | before | after |
+|---|---:|---:|
+| 197 rows, 1 thread (avx512) | 994 µs (120 GFLOP/s) | 858-879 µs (136-139) |
+| 1500 rows, 6 heads, 1 thread | 21.6 ms (160) | 20.3-22.3 ms (155-171) |
+| 197 rows, 8 threads | 141 µs | 130-166 µs (noise) |
+| 197 rows, 1 / 8 threads, avx2 | | 1410 / 180 µs |
+
+The 16-wide passes gained nothing measurable: the kernel is not FMA-latency bound. Without the softmax exp (timing hack) the 197-row
+case takes 705 µs, so the exp is ~19 % and the rest is one broadcast load per FMA; two lane groups per task and a cheaper exp are #305.
+In vit b8 attention is 16.6-16.9 ms of ~185 (9 %).
+
+### 165.5 End to end (`bench/results/onnx-cpu-289/ab.sh`, 3 interleaved rounds, minimum over rounds, ms)
+
+Raw data: [`bench/results/onnx-cpu-289/ab.jsonl`](../bench/results/onnx-cpu-289) (`tag` = `default` AVX-512 or `avx2` =
+`SHARPLIGHT_CPU_ISA=avx2`; `main` at f947cc90 as `sl@main`). At this host's load the rows move by ±20 % between
+rounds (an earlier full run of nearly the same code had vit b8 -13 % and Faster R-CNN +38 %, per-op sums of Faster R-CNN were equal:
+114.9-141.1 base, 119.5-138.3 new). The consistent wins are ResNet-50 b16 (Winograd, -25 % / -31 % in both runs) and vit b1 (-16 % /
+-23 %).
+
+| tier | model | batch | main | #289 | change | ORT CPU | main / ORT | #289 / ORT | parity |
+| avx2 | resnet50-v1-12 | 1 | 8.5 | 9.3 | +10 % | 4.8 | 1.77x | 1.94x | True |
+| avx2 | resnet50-v1-12 | 8 | 54.8 | 54.7 | -0 % | 34.4 | 1.59x | 1.59x | True |
+| avx2 | resnet50-v1-12 | 16 | 123.9 | 109.6 | -11 % | 76.2 | 1.63x | 1.44x | True |
+| avx2 | fasterrcnn-12-photo | 1 | 183.6 | 187.9 | +2 % | 151.4 | 1.21x | 1.24x | True |
+| avx2 | maskrcnn-12-photo | 1 | 219.2 | 226.1 | +3 % | 176.3 | 1.24x | 1.28x | True |
+| avx2 | vit-base-patch16-224 | 1 | 40.3 | 44.6 | +11 % | 23.6 | 1.71x | 1.89x | True |
+| avx2 | vit-base-patch16-224 | 8 | 319.1 | 314.0 | -2 % | 184.6 | 1.73x | 1.70x | True |
+| default | resnet50-v1-12 | 1 | 5.6 | 6.6 | +18 % | 5.1 | 1.11x | 1.31x | True |
+| default | resnet50-v1-12 | 8 | 39.5 | 38.5 | -2 % | 35.0 | 1.13x | 1.10x | True |
+| default | resnet50-v1-12 | 16 | 112.0 | 84.5 | -25 % | 75.0 | 1.49x | 1.13x | True |
+| default | fasterrcnn-12-photo | 1 | 128.9 | 158.3 | +23 % | 150.2 | 0.86x | 1.05x | True |
+| default | maskrcnn-12-photo | 1 | 159.1 | 157.0 | -1 % | 174.3 | 0.91x | 0.90x | True |
+| default | vit-base-patch16-224 | 1 | 30.6 | 23.5 | -23 % | 24.0 | 1.28x | 0.98x | True |
+| default | vit-base-patch16-224 | 8 | 194.7 | 215.1 | +10 % | 185.7 | 1.05x | 1.16x | True |
+
+Tests: Sharplight.Cpu.Tests 1925 pass (default, `SHARPLIGHT_CPU_ISA=avx2`, `v128`, `scalar`; also pinned to one CCD, where the AVX-512
+Winograd rule is active), new `StatefulOpTests.TiledAttentionOnPartialKeyBlocks` (5 / 37 / 50 / 197 keys, value widths 24 / 40 / 64,
+causal, mask, GQA, against `Ref.Attention`) and `CpuTopologyTests` (CPU lists, the `auto` batch rule).
+
+Follow-ups: #304 (R-CNN box head fc6: `MatMul.F32 1024x12544`, 20 ms of Mask R-CNN's ~150 at ~1.3 TFLOPS, the largest single op),
+#305 (attention: two lane groups per task, cheaper exp), #306 (prefetch the next op's weights during the current one; Winograd weights
+read once per CCD so the topology condition can go).
+
 ## 166. Arm64 CPU against llama.cpp CPU from CI: prefill 1.0-1.6x on Qwen2.5-0.5B Q4_K_M, 0.32-0.97x on Qwen3-0.6B Q8_0, decode 0.16-0.35x (Q5_0 matvecs at 3-4 GB/s) (Neoverse N2 4 vCPU, Apple M1 VM 3 vCPU) (2026-11-29)
 
 First results of the #242 comparison (#292). `.github/workflows/macos.yml` run
