@@ -155,10 +155,11 @@ public class WinogradConvTests
         Assert.False(WinogradConvOp.Applies(64, 40, 56, 56, 3, 3, one, one, null));
     }
 
-    /// <summary>ResNet-50's 3x3 convs at batch 1 and 8: Winograd against the direct channels-last conv.</summary>
+    /// <summary>ResNet-50's 3x3 convs at batch 1, 8, 16 and 32: Winograd against the direct channels-last conv.</summary>
     [Theory]
     [InlineData(64, 56, 1), InlineData(128, 28, 1), InlineData(256, 14, 1), InlineData(512, 7, 1)]
     [InlineData(64, 56, 8), InlineData(128, 28, 8), InlineData(256, 14, 8), InlineData(512, 7, 8)]
+    [InlineData(64, 56, 16), InlineData(128, 28, 16), InlineData(256, 14, 16), InlineData(256, 14, 32)]
     public void Throughput(int C, int H, int N)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
@@ -182,6 +183,7 @@ public class WinogradConvTests
     [Theory]
     [InlineData(64, 56, 1), InlineData(128, 28, 1), InlineData(256, 14, 1)]
     [InlineData(64, 56, 8), InlineData(128, 28, 8), InlineData(256, 14, 8)]
+    [InlineData(64, 56, 16), InlineData(128, 28, 16), InlineData(256, 14, 16)]
     public void BottleneckThroughput(int C, int H, int N)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");

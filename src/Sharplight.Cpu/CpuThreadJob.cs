@@ -10,6 +10,12 @@ namespace Sharplight.Cpu;
 /// the same core, which finds the previous op's output for that region in its own caches, while a participant that is
 /// descheduled (a shared machine) still has its remaining items taken by the others. Items are claimed several at a
 /// time when there are many per participant; each range's counter has its own cache line.
+/// <para>
+/// A job split by last-level cache (<c>caches</c> &gt; 1) instead has one contiguous range per cache (CCD): every participant
+/// starts in the range of the cache of the CPU it runs on (<see cref="CpuTopology.CurrentLastLevelCache"/>) and the
+/// participants of one cache claim that range's items in order, so tasks that run at the same time on one CCD share
+/// operands (Winograd's weight blocks) that each CCD then reads once into its own L3; the ranges are stolen as usual.
+/// </para>
 /// </summary>
 internal sealed class CpuThreadJob
 {
@@ -25,14 +31,20 @@ internal sealed class CpuThreadJob
     private readonly int _ranges;
     private readonly int _batch;
     private readonly long[] _counters; // [(r + 1) * stride]: next item of range r; [(ranges + 1) * stride]: done items
+    private readonly bool _byCache;
     private ExceptionDispatchInfo? _error;
 
-    public CpuThreadJob(Action<int> body, int count, int participants)
+    /// <summary>
+    /// A job of <paramref name="count"/> items for the caller and <paramref name="participants"/> workers, split into one range
+    /// per participant, or into one range per last-level cache when <paramref name="caches"/> &gt; 1.
+    /// </summary>
+    public CpuThreadJob(Action<int> body, int count, int participants, int caches = 1)
     {
         _body = body;
         _count = count;
         Participants = participants;
-        _ranges = Math.Max(1, Math.Min(count, participants + 1));
+        _byCache = caches > 1 && participants > 0;
+        _ranges = Math.Max(1, Math.Min(count, _byCache ? caches : participants + 1));
         _batch = Math.Max(1, count / ((participants + 1) * ClaimsPerParticipant));
         _counters = new long[(_ranges + 2) * CounterStride];
         for (int r = 0; r < _ranges; r++)
@@ -54,7 +66,7 @@ internal sealed class CpuThreadJob
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Work(int participant)
     {
-        int own = participant % _ranges;
+        int own = (_byCache ? CpuTopology.CurrentLastLevelCache() : participant) % _ranges;
         for (int k = 0; k < _ranges; k++)
         {
             int r = (own + k) % _ranges;
