@@ -22485,10 +22485,12 @@ different runs at different depths. #311 makes the comparison direct: `cpu_vs_ll
 appends to the profile notice the same run's wall time per step (mean, median) against its ops' time per step. The next run on
 main reads both.
 
-Tests: the `linux-arm64` job's `Cpu suite` step failed in this run, but the job had no xunit annotation step, so which tests failed
-cannot be read without a token (the NEON-tier step without dot products passed; `IntDotSdotTests` was not in it). #325's fix
-(CpuWeightPrefetchTests called `Sse.Prefetch1` on Arm64) landed after this commit, and #317 removed that code since. #311 adds a
-`Failed tests` step to the job and `IntDotSdotTests` to its `neon` tier run.
+Tests: the `linux-arm64` job's `Cpu suite` step failed in this run with two failures, both `CpuWeightPrefetchTests` (`Sse.Prefetch1`
+on Arm64, #325; the code was removed in #317), so `IntDotSdotTests` (at the default `neondot` tier it runs both NEON forms: bit-equal
+to each other and to the decoded scalar dot) and the rest of Sharplight.Cpu.Tests pass on the N2, and the `neon`-tier run of the
+int-dot / quant / matmul classes passed. No NEON-only
+int-dot failure to fix. The job had no xunit annotation step, so this was read from the job log (#325), not from annotations: #311
+adds a `Failed tests` step to the job and `IntDotSdotTests` to its `neon`-tier run.
 
 ## 171. CPU tiled attention: f16 K / V converted once per prompt pass, by-lane `fmla` score / PV kernels on NEON (Qwen2.5-0.5B prefill 512: CachedAttention.tiled 1503 → 643 ms at `v128`, 429 → 339 ms at avx512 on x86; Arm64 numbers from the next macos.yml run) (Ryzen 9 7950X, 4 threads) (2026-11-29)
 
