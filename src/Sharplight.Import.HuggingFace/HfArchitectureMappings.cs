@@ -39,6 +39,7 @@ internal static class HfArchitectureMappings
         Register(new Eagle3HfMapping());
         Register(new Gemma4AssistantHfMapping());
         Register(new PaliGemmaHfMapping());
+        Register(new LlavaPixtralHfMapping());
         Register(new LlavaOneVision2HfMapping());
         Register(new DecoderHfMapping());
         Register(new EncoderHfMapping());
@@ -86,6 +87,7 @@ internal static class HfArchitectureMappings
         Register(new WhisperHfMapping());
         Register(new MoonshineHfMapping());
         Register(new ParakeetHfMapping());
+        Register(new GigaAmHfMapping());
         Register(new Wav2Vec2HfMapping());
         Register(new CanaryHfMapping());
         Register(new CohereAsrHfMapping());

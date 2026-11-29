@@ -161,14 +161,15 @@ public sealed class DiskExpertPredictionTests
     [Fact]
     public void ADriveWithALatencyPerReadReadsEveryRankAheadWithoutChangingTheOutput()
     {
-        // The store's own reader (the emulated latency is read when it is created): its probe widens it and picks every rank (section 156).
-        // 20 ms per read: a loaded host's scheduling delays do not hide that the reads overlap.
+        // The store's own reader (the emulated latency is read when it is created), widened to 32 with every rank read ahead (section 156).
+        // The tuning's outcome is preset: the probe's timing depends on the host's load (on a busy 112-core host 8 reads of 20 ms overlapped
+        // only half-way, #266); the probe's own decisions are ExpertReadTuningTests' (Core.Tests).
         var log = new List<string>();
         Environment.SetEnvironmentVariable(ExpertReaders.ReadLatencyVariable, "20000");
         ExpertStore store;
         try
         {
-            store = new ExpertStore(cacheBytes: 1, log: log.Add);
+            store = new ExpertStore(cacheBytes: 1, log: log.Add) { PresetTuning = (32, true) };
         }
         finally
         {
@@ -195,8 +196,7 @@ public sealed class DiskExpertPredictionTests
             }
 
             Assert.True(store.PredictsAllRanks, string.Join('\n', log));
-            Assert.StartsWith("threads x", store.ReaderName, StringComparison.Ordinal);
-            Assert.DoesNotContain("threads x8,", store.ReaderName, StringComparison.Ordinal);
+            Assert.StartsWith("threads x32, 20000 us latency", store.ReaderName, StringComparison.Ordinal);
             Assert.True(store.Statistics.PredictedReads > 0, store.Statistics.ToString());
         }
     }

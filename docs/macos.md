@@ -220,10 +220,35 @@ prefill is 18.6x faster and decode 3.5x (the VM's decode is memory bound and noi
 Element-wise kernels: `BinaryOp`, the reductions' combine, Clip / Scale and the transcendental unary kernels
 (`UnaryVectorLoops`) have NEON forms; the correctly rounded unary kernels (abs, neg, square, sqrt, reciprocal, rsqrt:
 `ExactUnaryVectorLoops`, bit-identical to the scalar loop, `ExactUnaryVectorTests`), HardSwish / HardSigmoid and the min
-reduction got theirs in #31. Not covered yet: the NCHW depthwise convolution still only has AVX tiers (the channels-last
-convs, depthwise and pooling have NEON kernels since §121 of docs/benchmarks.md), the remaining scalar unary kinds
-(trigonometric, rounding, ELU family) run their scalar loops on every tier, and `Simd.Prefetch` is a no-op (.NET has no Arm
-prefetch intrinsic).
+reduction got theirs in #31. #241 added the NCHW depthwise convolution's 128-bit interior rows (`ConvOp.DwRow128`, stride 1
+and 2 by `uzp1` / `shufps` even lanes, same tap order as the scalar border, also the stride-2 rows on AVX2) and the remaining
+cheap unary kinds on every tier (`LaneUnaryLoops`): Sign, Floor / Ceil / Round, Softsign, LeakyRelu, ThresholdedRelu, IsNaN /
+IsInf, Not bit-identical to the scalar loop, Elu / Celu / Selu via `VectorExp`. Measured on one Zen 4 core at `v128` (65536
+values): Elu 223 → 68 µs, LeakyRelu 203 → 8 µs, Sign 195 → 8 µs; a 64 x 112 x 112 3x3 depthwise 1.97 → 1.18 ms (stride 1)
+and 0.90 → 0.41 ms (stride 2). Not covered yet: the trigonometric / hyperbolic unary kinds and Log still run their scalar
+loops on every tier, and `Simd.Prefetch` is a no-op (.NET has no Arm prefetch intrinsic).
+
+### CPU against llama.cpp
+
+`macos.yml` compares the CPU provider with llama.cpp's CPU backend on both Arm64 runners (#242): the `linux-arm64` job
+(Neoverse N2, 4 vCPU) and the `macos-bench` job (M1 VM, 3 vCPU) build llama.cpp at the pinned `LLAMA_CPP_TAG` (b11177)
+without Metal and BLAS (kernels against kernels; Accelerate would hand llama.cpp's f32 prompt GEMMs to the AMX unit) and run
+[`bench/arm64/cpu_vs_llama.py`](../bench/arm64/cpu_vs_llama.py) on Qwen2.5-0.5B-Instruct Q4_K_M and Qwen3-0.6B Q8_0:
+
+- llama.cpp: `llama-bench -m MODEL -p 128,512 -n 128 -r 3 -t <ncpu> -ngl 0`;
+- Sharplight: `sharplight MODEL --cpu --bench 128` and `--bench 512` with `SHARPLIGHT_CPU_THREADS=<ncpu>` (the per-run
+  means of 5 prefills; decode is one run of 64 steps after the 128-token prompt, against llama.cpp's tg128 from an empty cache);
+- one `SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of the first model (the top 12 ops of decode `T=1` and prefill `T>1`).
+
+The table and the profile excerpt go to the job summary, to the `cpu-bench/` folder of the job's artifact (`results.md`,
+`results.json`, raw logs) and to two `::notice` annotations. Job logs, summaries and artifacts of the public mirror need a
+GitHub token even to read, check-run annotations do not, so `python3 bench/arm64/read_ci_results.py` prints the newest
+run's tables without one (`--run ID` for a given run).
+
+Results: none yet (the first run follows the merge of #242; the table goes here and into docs/benchmarks.md). Expected gap:
+prompt-sized quantized matmuls take the f32 GEMM on Arm64 (no `IntGemm/` tile without an `smmla` intrinsic, see above),
+while llama.cpp b11177 repacks Q4_0, Q4_K, Q5_K, Q6_K, Q8_0, IQ4_NL and MXFP4 weights into interleaved tiles
+(`ggml-cpu/repack.cpp`: 8x8 / 4x8 `smmla` tiles with `i8mm` on the N2, 4x4 / 8x4 `sdot` tiles on the M1).
 
 ## Sharplight Studio.app
 
@@ -380,6 +405,32 @@ Round 5 (issue #243):
 - **8x8 causal `fe`: not needed as a separate kernel.** An 8x8 `fe` would have to keep its output accumulators out of the fragments
   for the same reason as the convolution, and with SIMT accumulators rescaled per key tile it is the `fa` kernel's `FA_FRAG8` form,
   which already serves causal prefill on Metal.
+
+**Round 5 on the runner** (#261). The first `metal` run with round 5 is main run
+[46211857518](https://github.com/infernitytech/sharplight/actions/runs/46211857518) (commit 2168169a, 2026-11-29). Only step
+results were readable then (job logs need a GitHub token, and the swarm's had expired):
+
+| Step | Before round 5 (run 46196077452, f81ce2d8) | Run 46211857518 |
+|---|---|---|
+| Metal unit tests | pass | **fail** |
+| LLM smoke test (Metal), LLM benchmark (Metal against MoltenVK) | pass | pass |
+| Kernel suite, core / attention | pass / pass | pass / pass |
+| Kernel suite, quantized formats and data kernels | fail | fail |
+| Kernel suite, remaining classes (`ConvMatrixTests`, `ConvEpilogueTests`) | fail | fail |
+| Stateful attention, serial dispatches | pass | pass |
+
+So round 5 broke the Metal unit tests (its new test there is `DeviceKeepsItsBuffersInAResidencySetOnMacOS15`), while the
+Metal LLM smoke test and the core and attention suites stay green with residency sets on (or with `useResources`, if the runner
+refused the set). The two failing kernel-suite parts failed before round 5 too; whether the convolution classes are among their
+failures could not be read. A failed unit-test step also skipped the kernel-cache restore (which had no `if:`), so that run compiled
+every pipeline from scratch.
+
+Changes after that run: the residency-set test skips on the paravirtual runner GPU when Metal gives it no residency set, with the
+reason (`MetalDevice.NoResidencySetReason`: macOS version, missing selector, or Metal's `newResidencySetWithDescriptor` error), and
+fails with that reason on real Apple GPUs; the "Failed tests" steps of both macOS suite jobs write each part's counts as a
+`xunit-counts` notice and its failed tests as `xunit-failures <part>` errors (`tools/xunit-annotations.py`; a missing result file,
+i.e. a crashed test process, is reported too), which `bench/arm64/read_ci_results.py --tests [--run ID]` prints without a token.
+The pass / fail counts of the next run go here.
 
 **Open items of the Metal track** (after round 5):
 - Metal 4 tensor operations (`MTLTensor`, `mpp::tensor_ops::matmul2d`) on M5-class GPUs, once Slang emits MSL 4 and a runner (or a

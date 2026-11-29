@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Controls;
 using Sharplight.Studio.Models;
@@ -20,6 +21,9 @@ namespace Sharplight.Studio.ViewModels.ThreeD;
 /// The 3D page (kind <c>3d-generation</c>): an image (and, for models that take one, a prompt) goes to the model's <see cref="IMeshGenerator"/>, and the mesh or
 /// point cloud it returns is shown in an orbit viewer (<see cref="MeshViewer"/>) and exported as glTF, OBJ or PLY. Built from the shared inference blocks (picker,
 /// parameters, queue, history, outputs); every run keeps <c>mesh.ply</c> (restored by the history), <c>mesh.glb</c> and a <c>preview.png</c> for the gallery.
+/// With <c>Remove background</c> on and a resident matting model (BiRefNet / RMBG-2.0, kind <c>image-segmentation-semantic</c>) chosen in
+/// <see cref="BackgroundModels"/>, the page runs that model first and hands its matte to the generator (<see cref="MeshGenerationRequest.ForegroundAlpha"/>);
+/// the run then also keeps the cut-out as <c>cutout.png</c>. Without one the generator's own (heuristic) background removal applies.
 /// </summary>
 internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 {
@@ -31,6 +35,9 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
     /// <summary>The gallery thumbnail.</summary>
     internal const string PreviewName = "preview.png";
+
+    /// <summary>The cut-out the background model made (RGBA), when one ran.</summary>
+    internal const string CutoutName = "cutout.png";
 
     private const int PreviewSize = 320;
     private static readonly string[] s_diffusionKeys = ["steps", "guidance", "seed"];
@@ -48,6 +55,15 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         {
             Panel.SetVisible(key, false);   // shown once a probed model says it denoises
         }
+
+        BackgroundModels = new ModelPickerViewModel(services, ModelKinds.SemanticSegmentation);
+        BackgroundModels.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ModelPickerViewModel.HasModels))
+            {
+                OnPropertyChanged(nameof(CanUseBackgroundModel));
+            }
+        };
     }
 
     /// <inheritdoc/>
@@ -65,6 +81,20 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     /// <summary>The input image.</summary>
     public ImageInputViewModel Source { get; }
 
+    /// <summary>
+    /// The resident per-pixel segmentation models and the chosen one, which cuts the object out before the generator runs (used when
+    /// <see cref="UseBackgroundModel"/> and <c>Remove background</c> are on). Only matting models (BiRefNet, RMBG-2.0) return a matte; for others the
+    /// generator's own background removal applies.
+    /// </summary>
+    public ModelPickerViewModel BackgroundModels { get; }
+
+    /// <summary>Cut the object out with the chosen background model instead of the generator's own background removal.</summary>
+    [ObservableProperty]
+    public partial bool UseBackgroundModel { get; set; } = true;
+
+    /// <summary>A background model is resident and the chosen 3D model takes an image.</summary>
+    public bool CanUseBackgroundModel => BackgroundModels.HasModels && AcceptsImage;
+
     /// <summary>The prompt, for models that take one.</summary>
     [ObservableProperty]
     public partial string Prompt { get; set; } = "";
@@ -75,6 +105,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
     /// <summary>The chosen model needs an image (true until a probe says otherwise).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanUseBackgroundModel))]
     public partial bool AcceptsImage { get; set; } = true;
 
     /// <summary>What the chosen model produces, once known.</summary>
@@ -123,6 +154,13 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
     /// <summary>The model takes only a prompt.</summary>
     private bool NeedsPrompt => AcceptsPrompt && !AcceptsImage;
+
+    /// <inheritdoc/>
+    public override Task ActivateAsync()
+    {
+        BackgroundModels.Refresh();
+        return base.ActivateAsync();
+    }
 
     /// <inheritdoc/>
     protected override void OnModelChanged(ILoadedModel? model)
@@ -253,23 +291,37 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             input["prompt"] = prompt;
         }
 
+        var remover = image is not null && options.RemoveBackground == true && UseBackgroundModel && CanUseBackgroundModel ? BackgroundModels.SelectedModel?.Model : null;
+        if (remover is not null)
+        {
+            input["background model"] = remover.Id;
+        }
+
         Panel.Persist();
         Notice = "";
         var request = new MeshGenerationRequest { Image = image, Prompt = prompt.Length > 0 ? prompt : null };
-        Queue.Enqueue(title, model.Id, context => GenerateAsync(model, request, options, values, input, name, title, context));
+        Queue.Enqueue(title, model.Id, context => GenerateAsync(model, remover, request, options, values, input, name, title, context));
         OnPropertyChanged(nameof(IsGenerating));
         RunCommand.NotifyCanExecuteChanged();
     }
 
-    private async Task GenerateAsync(ILoadedModel model, MeshGenerationRequest request, MeshGenerationOptions options, Dictionary<string, string> values,
-        Dictionary<string, string> input, string name, string title, RunContext context)
+    private async Task GenerateAsync(ILoadedModel model, ILoadedModel? remover, MeshGenerationRequest request, MeshGenerationOptions options,
+        Dictionary<string, string> values, Dictionary<string, string> input, string name, string title, RunContext context)
     {
         var watch = Stopwatch.StartNew();
         Mesh3D? mesh = null;
         RunOutcome outcome = RunOutcome.Completed;
         string? error = null;
+        string? backgroundNote = null;
+        byte[]? cutout = null;
         try
         {
+            if (remover is not null && request.Image is { } image)
+            {
+                context.Report(null, "Removing the background");
+                (request, cutout, backgroundNote) = await RemoveBackgroundAsync(remover, request, image, context.CancellationToken).ConfigureAwait(false);
+            }
+
             context.Report(null, "Loading the model");
             using var lease = await model.AcquireClientAsync<IMeshGenerator>(context.CancellationToken).ConfigureAwait(false);
             context.Report(0, "Generating");
@@ -288,6 +340,11 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
         double seconds = watch.Elapsed.TotalSeconds;
         var metadata = new Dictionary<string, string> { ["time"] = $"{seconds:0.0} s" };
+        if (backgroundNote is not null)
+        {
+            metadata["background"] = backgroundNote;
+        }
+
         Dictionary<string, byte[]>? files = null;
         if (mesh is not null)
         {
@@ -303,6 +360,11 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                 [GlbName] = MeshFiles.ToGlb(mesh),
                 [PlyName] = MeshFiles.ToPly(mesh),
             };
+            if (cutout is not null)
+            {
+                files[CutoutName] = cutout;
+            }
+
             var shown = mesh;
             Services.Dispatcher.Post(() => Show(shown, name));
         }
@@ -319,7 +381,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             Options = values,
             Metadata = metadata,
             Preview = mesh is null ? null : Describe(mesh),
-            Files = files is null ? [] : [PreviewName, GlbName, PlyName],
+            Files = files is null ? [] : cutout is null ? [PreviewName, GlbName, PlyName] : [PreviewName, GlbName, PlyName, CutoutName],
         };
         if (outcome != RunOutcome.Cancelled)
         {
@@ -336,6 +398,43 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             Services.Dispatcher.Post(() => Notice = error);
             throw new InvalidOperationException(error);
         }
+    }
+
+    /// <summary>
+    /// Runs the background model on the request's image and returns the request with its matte as <see cref="MeshGenerationRequest.ForegroundAlpha"/>, the
+    /// cut-out as an RGBA PNG and a note for the run's metadata. A model that gives no matte (a semantic segmenter such as SegFormer) or fails leaves the
+    /// request as it is, so the generator's own background removal applies; the note says why.
+    /// </summary>
+    private async Task<(MeshGenerationRequest Request, byte[]? Cutout, string Note)> RemoveBackgroundAsync(ILoadedModel remover, MeshGenerationRequest request,
+        ImageInput image, CancellationToken cancellationToken)
+    {
+        SemanticSegmentation result;
+        try
+        {
+            using var lease = await remover.AcquireClientAsync<ISemanticSegmenter>(cancellationToken).ConfigureAwait(false);
+            result = await lease.Client.SegmentAsync(image, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception failure) when (failure is not (OperationCanceledException or OutOfMemoryException))
+        {
+            string message = $"{remover.Id} failed ({failure.GetBaseException().Message}); the model's own background removal was used.";
+            Services.Dispatcher.Post(() => Notice = message);
+            return (request, null, $"built-in ({remover.Id} failed)");
+        }
+
+        if (result.Alpha is not { } matte || result.Width != image.Width || result.Height != image.Height)
+        {
+            string message = $"{remover.Id} gives no matte (only matting models such as BiRefNet or RMBG-2.0 do); the model's own background removal was used.";
+            Services.Dispatcher.Post(() => Notice = message);
+            return (request, null, $"built-in ({remover.Id} gives no matte)");
+        }
+
+        var alpha = new byte[matte.Length];
+        for (int i = 0; i < alpha.Length; i++)
+        {
+            alpha[i] = (byte)Math.Clamp((matte[i] * 255f) + 0.5f, 0, 255);
+        }
+
+        return (request with { ForegroundAlpha = alpha }, PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest), remover.Id);
     }
 
     /// <summary>Shows <paramref name="mesh"/> in the viewer.</summary>
@@ -415,7 +514,9 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         [
             new ChoiceParameterViewModel("resolution", "Detail", "Cells per side of the grid the surface is extracted from. Finer grids give more triangles and take longer.",
                 [new("128", "Low (128)"), new("256", "Medium (256)"), new("384", "High (384)"), new("512", "Very high (512)")], "256"),
-            new BoolParameterViewModel("background", "Remove background", "Cut the object out of the image first. Turn it off for an image that already has a plain background.", true),
+            new BoolParameterViewModel("background", "Remove background",
+                "Cut the object out of the image first: with the background model chosen on the page (BiRefNet, RMBG-2.0) when one is loaded, else by removing the plain " +
+                "background around the object. Turn it off for an image that is already cut out on gray.", true),
             new NumberParameterViewModel("foreground", "Object size", "How much of the image the object fills after cropping (percent).", 50, 100, 5, 85),
             new NumberParameterViewModel("steps", "Steps", "Denoising steps of diffusion models (Hunyuan3D, TRELLIS). More are slower and often finer.", 5, 100, 1, 30),
             new NumberParameterViewModel("guidance", "Guidance", "How closely diffusion models follow the image or the prompt.", 1, 15, 0.5, 5),

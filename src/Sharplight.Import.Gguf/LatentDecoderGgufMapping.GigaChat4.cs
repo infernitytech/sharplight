@@ -7,7 +7,9 @@ namespace Sharplight.Import.Gguf;
 /// every norm with its low-rank gate (<c>{norm}_gate_up</c> / <c>{norm}_gate_down</c>, rank <c>norm_gate_rank</c>), sandwich norms
 /// (<c>post_attention_norm</c> after the mixer, <c>post_ffw_norm</c> after the feed-forward block), clamped SwiGLU limits per layer
 /// (<c>swiglu_clamp_exp</c> for the routed experts, <c>swiglu_clamp_shexp</c> for the shared and dense MLPs) and soft-capped logits. The NextN
-/// block is not imported (see the HF mapping).
+/// block (after the trunk's) maps below <c>mtp.layers.0.</c> as the draft head, its <c>nextn.{enorm,hnorm,shared_head_norm}</c> gated too; its
+/// indexer and its embedding / LM head copies (equal to the trunk's) are not imported (see the HF mapping). A recurrent NextN block is not
+/// imported at all.
 /// </summary>
 /// <remarks>
 /// The files store neither the gating factors nor the latent scaling of the remote code's config, and the converter folds none of them into
@@ -22,7 +24,7 @@ internal sealed partial class LatentDecoderGgufMapping
 
     private static bool IsGigaChat4(GgufMetadataView g) => g.GgufArchitecture == "gigachat4";
 
-    /// <summary>Whether trunk layer <paramref name="layer"/> of a GigaChat4 file is a Gated DeltaNet layer.</summary>
+    /// <summary>Whether layer <paramref name="layer"/> of a GigaChat4 file (a trunk or the NextN block) is a Gated DeltaNet layer.</summary>
     private static bool IsGigaChat4DeltaLayer(GgufMetadataView g, int layer)
         => g.Raw("attention.recurrent_layers") is Array values && layer < values.Length && Convert.ToBoolean(values.GetValue(layer));
 
@@ -60,6 +62,10 @@ internal sealed partial class LatentDecoderGgufMapping
         {
             md[a + "mlp.swiglu_clamp"] = TrunkValues(shared, layers);
             md[a + "mlp.swiglu_clamp_input"] = true;
+            if (layers < shared.Length)
+            {
+                md[a + "mtp.mlp.swiglu_clamp"] = Convert.ToSingle(shared.GetValue(layers), System.Globalization.CultureInfo.InvariantCulture);
+            }
         }
 
         if (g.Float("final_logit_softcapping", 0f) is var cap and > 0f)
@@ -126,17 +132,45 @@ internal sealed partial class LatentDecoderGgufMapping
 
         int layer = int.Parse(m.Groups[1].Value);
         string suffix = m.Groups[2].Value;
-        string? canonical = GigaChat4NormSuffix(suffix, s_gigaChat4Norms)
+        bool nextn = layer >= TrunkLayers(g);
+        string? canonical = GigaChat4NormSuffix(suffix, s_gigaChat4Norms) ?? (nextn ? GigaChat4NormSuffix(suffix, s_gigaChat4NextnNorms) : null)
             ?? (IsGigaChat4DeltaLayer(g, layer) ? s_gigaChat4Delta.GetValueOrDefault(suffix) : suffix == "attn_gate.weight" ? "attention.gate.weight" : null);
-        return canonical is null ? null : $"layers.{layer}.{canonical}";
+        return canonical is null ? null : nextn ? $"mtp.layers.{layer - TrunkLayers(g)}.{canonical}" : $"layers.{layer}.{canonical}";
     }
+
+    /// <summary>The gated norms of the NextN block's head (the shared NextN table maps their weights the same way).</summary>
+    private static readonly Dictionary<string, string> s_gigaChat4NextnNorms = new(StringComparer.Ordinal)
+    {
+        ["nextn.enorm"] = "embedding_norm",
+        ["nextn.hnorm"] = "hidden_norm",
+        ["nextn.shared_head_norm"] = "output_norm",
+    };
 
     private static readonly Dictionary<string, string> s_globalGigaChat4Norm = new(StringComparer.Ordinal) { ["output_norm"] = "output_norm" };
 
-    /// <summary>Whether a GigaChat4 tensor belongs to the NextN block, which is not imported.</summary>
-    private static bool IsGigaChat4NextnTensor(string name, GgufMetadataView g)
-        => GgufTensorNames.Block().Match(name) is { Success: true } m && int.Parse(m.Groups[1].Value) >= TrunkLayers(g);
+    /// <summary>
+    /// Whether a GigaChat4 tensor of the NextN block is left out: the indexer (the draft attends densely), the embedding and LM head copies (the
+    /// head uses the trunk's, which they equal) and every tensor of a recurrent NextN block (not a draft head the engine runs).
+    /// </summary>
+    private static bool IsIgnoredGigaChat4NextnTensor(string name, GgufMetadataView g)
+    {
+        var m = GgufTensorNames.Block().Match(name);
+        if (!m.Success)
+        {
+            return false;
+        }
+
+        int layer = int.Parse(m.Groups[1].Value);
+        if (layer < TrunkLayers(g))
+        {
+            return false;
+        }
+
+        string suffix = m.Groups[2].Value;
+        return IsGigaChat4DeltaLayer(g, layer) || suffix.StartsWith("indexer.", StringComparison.Ordinal)
+            || suffix is "nextn.embed_tokens.weight" or "nextn.shared_head_head.weight";
+    }
 
     /// <inheritdoc/>
-    public bool IgnoresTensor(string ggufName, GgufMetadataView gguf) => IsGigaChat4(gguf) && IsGigaChat4NextnTensor(ggufName, gguf);
+    public bool IgnoresTensor(string ggufName, GgufMetadataView gguf) => IsGigaChat4(gguf) && IsIgnoredGigaChat4NextnTensor(ggufName, gguf);
 }

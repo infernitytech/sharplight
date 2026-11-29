@@ -21823,6 +21823,113 @@ CACHES=0.6G DRIVES="lat2000 mbps600" ROUNDS=1 LOGITS=0 bench/results/s160/chunks
 Next: #269 (spare VRAM as a second tier, GPU prefill from the slots, the chunk loop's compute, Vulkan slot imports, GPUDirect Storage,
 DeepSeek-V3.1 on a read-bound host, a bandwidth limit on the ring).
 
+## 161. ONNX CPU: yolov10n's head keeps its transposed layout (Copy 0.84-0.98 → 0.17-0.22 ms, Concat 1.16-1.79 → 1.25-1.35 ms, sum of per-op minima 18.4-19.4 → 17.6-19.8 ms on a loaded host; outputs bit-identical) (AMD EPYC 7663, 8 threads) (2026-11-29)
+
+Follow-up of §153 (#236). `ConcatOp.Detail` and `CopyOp.Detail` now print the operands (`Layout.Describe`: dims plus `cl` channels-last,
+`clv` a channels-last view, `d` dense, else the strides), which showed where the head's time went:
+
+| op (b1, per-op minimum) | before | after | what it was |
+|---|---|---|---|
+| `Copy 1x16x4x8400 s537600,1,16,64 > d` | 420-512 µs | 78-85 µs | the DFL softmax output transposed back for its 1x1 conv; `CopyOp` split it along the source's unit axis, so each of 16 tasks read every source line for one element |
+| `Concat ax2 3 × 1x144xHW (channels-last, flattened) > 1x144x8400 d` | 331-357 µs | 168-176 µs | the anchor concat transposed channels-last data into NCHW; its output now keeps the inputs' order ([8400, 144] in memory) and copies whole runs |
+| `Copy 1x8400x4x16 → d` (softmax input) | 117 µs | gone | the softmax rows are contiguous in the new layout |
+| `Copy 1x8400x80 / 1x8400x4` (Split after the final Transpose) | 117 + 21 µs | gone | Sigmoid and `Concat_5` keep the transposed layout, so the final Transpose is a dense view; `GatherElements` reads strided data in place |
+| `Copy 1x1x1x300x80x1` (Tile of int64 indices) | 120 µs | 16 µs | size-1 axes made every run one element; they are dropped, and broadcast runs are filled |
+| `Concat ax1 1x4x8400 + 1x80x8400` | 123-163 µs | 99-106 µs | now writes the transposed layout |
+| `Reduce.Max` | 80-99 µs | 35 µs | reads contiguous rows |
+
+The changes (`src/Sharplight.Cpu`):
+
+* `CpuCompiledSegment.Permuted.cs`: a Concat whose largest input (at least half the output) has non-contiguous rows stores its output
+  densely in that input's stride order (`StrideOrder`), and a float unary op on such an input writes its output in the input's order instead
+  of materializing it. Both happen only with `DeviceFeatures.ChannelsLast` and never for segment outputs. Readers that need row-major data
+  copy it themselves, as for channels-last values.
+* `CopyOp`: a transposing copy (source unit axis not last, destination last axis contiguous) splits along the destination's last axis in
+  whole 16-element transpose tiles. `ConcatOp`: in an output with non-contiguous rows, the unit-stride axis is never the split axis, but the
+  concat axis can be.
+* `Mem.CopyStrided` drops size-1 inner axes and fills stride-0 runs of 4- and 8-byte elements.
+* `GatherElementsOp` takes strided data.
+
+Interleaved runs, three rounds each (`bench/results/s161/ab.sh`, profiles in `bench/results/s161/{base,new}.{1,2,3}.txt`; the host had a
+load of ~40 from other jobs, so whole-run times are noisy):
+
+| round | base min / median ms | new min / median ms | base Σ minima | new Σ minima | Concat base → new | Copy base → new |
+|---|---|---|---|---|---|---|
+| 1 | 20.22 / 25.83 | 18.84 / 24.57 | 19.41 | 17.62 | 1.79 → 1.25 | 0.98 → 0.17 |
+| 2 | 20.09 / 28.25 | 20.70 / 24.79 | 18.36 | 19.83 | 1.16 → 1.35 | 0.84 → 0.19 |
+| 3 | 19.60 / 20.54 | 19.11 / 19.62 | 18.57 | 17.78 | 1.54 → 1.25 | 0.87 → 0.22 |
+
+Parity (OnnxBench against the ORT references, b1): yolov10n, resnet50, mobilenetv2, vit-base, Faster R-CNN and Mask R-CNN have the same
+worst RMS as main (6.21e-6, 1.38e-6, 1.15e-6, 9.86e-6, 4.81e-7, 0). Their times are unchanged within noise. Tests: Sharplight.Cpu.Tests
+(also under `SHARPLIGHT_CPU_ISA=v128` / `scalar`), Sharplight.Import.Onnx.Conformance and Sharplight.Import.Onnx.Tests, no failures.
+
+What is left of the 21 concats is the channel concats of the C2f / SPPF / PSA blocks: about 1.1 ms, 48 GB/s copies (`1x48x160x160` is
+190-217 µs). Only writing the producers (convs, the shortcut Adds, Resize) straight into the concat slices removes them. That needs an output
+pixel stride in `ChannelsLastConvOp`, `WinogradConvOp`, `ChannelsLastDepthwiseOp`, the epilogue's residual and the channels-last elementwise
+ops (#291). The DFL `Row.Softmax` over rows of 16 (173 µs) is next after that.
+
+## 162. CPU integer GEMM for MoE expert matmuls: experts with ≥ 16 items on the int8 tiles (granite-4.0-h-tiny Q8_0 prefill 512, MatMulId op time 9.3 → 3.3 s / 5.6 → 2.1 s; prefill best 185 → 436 tok/s in the profiled run, 1.1-1.7x across tiers on a loaded host; GigaChat4 cut Q4_K_M 1.08-1.37x) (Ryzen 9 7950X) (2026-11-29)
+
+Follow-up of §150 (issue #224). `MatMulIdOp` used to compute every (weight row, item) product of an expert as its own integer dot (`IntDotRows`).
+For the grid formats with fused dots, experts with more than 4 items went to the f32 path instead. A prefill pass gives an expert tens to
+hundreds of items, so the expert matmuls never reached the integer GEMM that §150 added for dense matmuls.
+
+### 162.1 The change (`src/Sharplight.Cpu/MatMulIdOp.cs`)
+
+- **Paths**: `PathOf(count)` sorts the active experts into three groups, each kept in expert order:
+  - integer dots: up to 15 items, or up to 4 for the fused-dot formats;
+  - **integer GEMM**: from `IntGemmMinItems` items (16, which is `MatMulOp.IntGemmMinRows`; override `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS`) on tiers with an `IntGemm` tile;
+  - f32 path: fused-dot formats with 5-15 items, and tiers without a tile.
+- **A**: each GEMM expert's sorted items (`_xrows`) are packed as tiles of 4 items. `IntGemm.PackA` quantizes each item.
+- **Units**: one unit is (expert, weight panel of NR rows, block of the expert's tiles). Tiles are split into blocks only when the units
+  would not keep every thread busy, as in `MatMulOp`. Per 512-value chunk the unit decodes the panel once (`PackB`) and runs it over its tiles.
+- **Output**: the item rows are scattered (`_yrows`), so tiles are computed into a staging buffer at `ldc = NR` and copied to the item rows at the end.
+  Edge tiles need no special case: PackA zeroes the missing rows and PackB the missing columns.
+- **Epilogues**: a gate / up pair's units compute both products of their panel, then `SiLU(gate) * up` for their items.
+  The slot sum runs after the products, unchanged.
+
+**Results equal a plain matmul.** Every output element is computed exactly as `MatMulOp`'s integer GEMM computes it, whatever M is.
+`MoeIntGemmTests.ExpertsWithManyItemsMatchPlainMatMul` checks every decoder format bit for bit: each GEMM expert's items against a plain
+`MatMul` of the same rows on that expert's weight. The gated pair and the slot sum are checked against the separate nodes. The suite
+passes at avx512vnni / avx512 / avxvnni / avx2 / v128.
+
+**Invariance.** A row's result now depends on its expert's item count (below or above 16). This is the same kind of dependence `MatMulOp`
+already has on the rows of a pass. Nothing on the CPU relies on invariance above 4 rows:
+- A speculative verification step has at most 4 rows, so an expert gets at most 4 items and stays on the integer dots.
+- The CPU has no row-invariant compile mode.
+- Disk-backed chunked passes run each expert's items together. `_passIntDotExperts` counts only integer-dot experts, so unit layouts
+  match the pass without chunks.
+- Prefix-cache snapshots and batch composition already move results through `MatMulOp`'s threshold.
+
+### 162.2 Prefill 512
+
+16 threads on cores 0-15, `--cpu --batch 512 --bench 512`, best prefill tok/s of two interleaved rounds. The host was shared, at load
+16-32 from other agents' jobs, so single numbers swing by up to 1.5x. Raw data: `bench/results/s162/pp512.txt` (`bench.sh`).
+Modes:
+- `moeoff`: `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS=1000000`, the expert matmuls on the old paths with the dense integer GEMM on.
+- `gemm0`: `SHARPLIGHT_CPU_INT_GEMM=0`, every integer GEMM off.
+
+| model | tier | gemm0 | moeoff | MoE integer GEMM | vs moeoff |
+|---|---|---|---|---|---|
+| granite-4.0-h-tiny Q8_0 (64 experts, top 6) | avx512vnni | 265 | 299 | 347 | 1.16x |
+| granite-4.0-h-tiny Q8_0 | avx2 | 188 | 195 | 340 | 1.74x |
+| granite-4.0-h-tiny Q8_0 | v128 | 115 | 110 | 178 | 1.62x |
+| GigaChat4-37B-A4B Q4_K_M cut (5 layers, 16 experts) | avx512vnni | 838 | 991 | 1358 | 1.37x |
+| GigaChat4 cut | avx2 | 756 | 815 | 884 | 1.08x |
+| GigaChat4 cut | v128 | 258 | 292 | 370 | 1.27x |
+
+The profiled runs (`SHARPLIGHT_CPU_PROFILE=1`, avx512vnni, `profile-granite-moe{16,off}.txt`) give the op times of the prefill passes
+directly. On granite, `MatMulId.Q8_0 x2` (gate / up) took 9297 → 3258 ms and `MatMulId.Q8_0` (down) 5625 → 2063 ms, both about 2.8x;
+that run's prefill went from 185 to 436 tok/s. Decode is unchanged: a decode step gives an expert at most one item. The sub-16-item counts
+of short prompts (`threshold.txt`, granite `--bench 64` / `128`) show 16 at least as good as 8, while 5 is slower than the integer dots.
+
+**Accuracy.** Last-token logits of a ~300-token prompt (`acc.sh`, `accuracy.txt`), compared with f32 activations: relative RMS 1.9-5.3 %
+with the expert GEMM, 2.0-5.6 % without it. The argmax is equal everywhere. This is the usual 8-bit activation noise of int-dot.
+
+**Absolute throughput is still low.** Granite's gate / up pair runs at about 0.8 TOP/s on 16 threads, against about 0.9 TOP/s for one
+thread's tile. With about 48 items per expert, each decoded weight panel feeds only 12 tiles, so `PackB` (decode plus a scalar interleave)
+probably dominates. Follow-up #290 covers cheaper panel packing and packing A tiles from the rows that were already quantized once per token.
+
 ## 163. MoE experts on disk, round 14: CUDA prefills the disk layers from the expert cache's slots (prompt 8.0-8.7 s → 4.4-4.6 s at 0.6 and 4 GiB, read-bound at the drive's 6.6 GB/s; logits bit-identical to resident experts), a placement bug that left disk layers with one GPU twin instead of one per layer, and the chunk loop's compute on a quieter host (no cost beyond its reads) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 4500, AMD EPYC 7663) (2026-11-29)
 
 Issue #269, on top of round 13 (§160). Host: 68a2a82ba96a (one RTX PRO 4500 of two, the overlay NVMe, the 8-thread `pread` reader:

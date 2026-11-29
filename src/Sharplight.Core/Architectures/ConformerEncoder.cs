@@ -31,7 +31,7 @@ namespace Sharplight.Architectures;
 /// <para>Inputs of the graph it builds: the features [<see cref="WellKnown.AudioFrameSymbol"/>, mel bins] (<see cref="InputRole.AudioFeatures"/>)
 /// and the relative distances [2·rows − 1, 1] (<see cref="InputRole.Positions"/>), rows − 1 down to −(rows − 1).</para>
 /// </remarks>
-internal sealed class ConformerEncoder
+internal sealed class ConformerEncoder : ISpeechEncoderGraph
 {
     /// <summary>The name of the optional attention spans input [rows, 2] (first key, key count of every row).</summary>
     public const string RowSpansInput = "row_spans";
@@ -108,7 +108,7 @@ internal sealed class ConformerEncoder
         }
     }
 
-    /// <summary>Encoder hidden size.</summary>
+    /// <inheritdoc/>
     public int Hidden => _hidden;
 
     /// <summary>The rows the subsampling makes of <paramref name="frames"/> feature frames (fixed or symbolic).</summary>

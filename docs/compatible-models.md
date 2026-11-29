@@ -296,6 +296,8 @@ Verified on CPU and Vulkan. Reference: transformers (token-exact greedy ids), wh
 | Parakeet as GGUF (TDT 0.6B v3) | handy-computer/parakeet-tdt-0.6b-v3-gguf | transcribe.cpp GGUF F16, Q8_0 | F16: text identical to the Hugging Face checkpoint on 5 clips (English, LibriSpeech, German, Spanish, Japanese); Q8_0: same text except one capital letter in German and a few kana in Japanese | Q4_K_M, Q5_K_M, Q6_K map the same way, not run | 2026-11-16 |
 | Parakeet Ultra | moondream/parakeet-ultra | safetensors F16 | log-mel features, encoder output (CPU 9.5e-7, Vulkan 1.9e-4 of 0.19) and greedy TDT tokens and text identical to transformers on jfk.wav and a 29 s LibriSpeech recording | post-trained parakeet-tdt-0.6b-v3 (25 European languages); its voice-activity head is not imported | 2026-11-26 |
 | Canary 1B v2 | nvidia/canary-1b-v2 | HF, `.slm` | ids identical to transformers (English transcription with punctuation) | translation prompt works; no timestamps | 2026-11-16 |
+| GigaAM-v4 (RNN-T) | ai-sage/GigaAM-v4 | HF (remote-code `gigaam`), `.slm` | e2e head (punctuated, cased): greedy RNN-T token ids and text identical to the remote code on jfk, a 29 s LibriSpeech recording and GigaAM's Russian example; encoder within 1e-5 | Zapformer encoder, full-context windows of up to 30 s; the raw (normalized-text) head is not imported; GPU providers are checked in #278 | 2026-11-29 |
+| GigaAM-v4 (CTC) | ai-sage/GigaAM-v4 (`ctc` branch) | HF (remote-code `gigaam`), `.slm` | e2e head (punctuated, cased characters): greedy CTC token ids and text identical to the remote code on jfk, a 29 s LibriSpeech recording and GigaAM's Russian example; encoder within 2e-4 | the repository's `ctc` branch; Zapformer encoder, full-context windows of up to 30 s; the raw head is not imported; GPU providers are checked in #278 | 2026-11-29 |
 | Cohere Transcribe 03-2026 | CohereLabs/cohere-transcribe-03-2026 | HF, `.slm` | ids identical to transformers' native cohere_asr (greedy, punctuation) on 7 recordings in English, German, French, Spanish and Japanese, incl. 45-60 s recordings split into 35 s chunks | 14 languages, no language detection (requests without a language are English); punctuation always on; no timestamps | 2026-11-19 |
 | Whisper large-v3 | openai/whisper-large-v3, handy-computer/whisper-large-v3-gguf | HF, whisper GGUF Q5_K_M | transcript identical to transformers greedy (English, LibriSpeech, German, Spanish, Japanese); the Q5_K_M file gives the same text | | 2026-11-16 |
 | wav2vec2 CTC (base-960h, XLSR-53 fine-tunes) | facebook/wav2vec2-base-960h, jonatasgrosman/wav2vec2-large-xlsr-53-japanese | HF (`.safetensors` and `pytorch_model.bin`) | base-960h: CTC ids and text identical to transformers on jfk and LibriSpeech, CPU and Vulkan (encoder test); XLSR-53 Japanese (layer-normed, pre-norm variant): text identical to transformers | the other `jonatasgrosman/wav2vec2-large-xlsr-53-*` language models share the layout, not run | 2026-11-16 |
@@ -450,6 +452,18 @@ Reference: transformers (relative RMS of the outputs, CPU and Vulkan identical u
 | Depth Anything 3 large | depth-anything/DA3-LARGE | depth | depth map 1.8e-5 (CPU and Vulkan); CC-BY-NC-4.0 | fixed 504 px square canvas; single-image depth (the camera branch and rays are not read); DualDPT depth branch | 2026-11-18 |
 | RF-DETR large | Roboflow/rf-detr-large | detection | same five detections as transformers, boxes within 0.3 px, scores within 3.3e-3 | fixed 704 px square canvas; detection model only (the instance-segmentation models are not supported) | 2026-11-18 |
 | PP-DocLayoutV3 | PaddlePaddle/PP-DocLayoutV3_safetensors | document layout detection | same ten detections in the same reading order as transformers on a synthetic page, boxes within a pixel, masks, CPU, Vulkan and .slm | document layout analysis: boxes, 25 layout classes, reading order (DetectedObject.ReadingOrder) and per-detection masks; fixed 800 px square canvas (the reference resizes without antialiasing, Sharplight with Pillow's antialiased bicubic); pairs with GLM-OCR through DocumentReader | 2026-11-19 |
+<!-- verified-catalog:end -->
+
+### 5.1 3D generation
+
+Kind `3d-generation` (`IMeshGenerator`, api-overview.md task table): an image in, a coloured triangle mesh out (`MeshFiles` writes PLY, OBJ and
+binary glTF; Studio's *3D* page). Reference: the authors' TripoSR code on the same image (tools/triposr-reference.py): relative RMS of the
+triplanes, the density grid and the marching-cubes mesh (docs/model-support.md section 36).
+
+<!-- verified-catalog:table 5.1 (generated from catalog/verified-models.json; edit the catalog, then run tools/catalog docs) -->
+| Model | Hub repository | Formats | Providers | Verification | Notes | Verified |
+|---|---|---|---|---|---|---|
+| TripoSR | stabilityai/TripoSR | official folder (config.yaml + model.ckpt); .slm | CPU, CUDA | triplanes 1.7e-6, mesh = reference (42078 vertices), CUDA + CPU | image to coloured triangle mesh (marching cubes, grid 256 by default); background removal and foreground ratio as the reference; no prompt | 2026-11-28 |
 <!-- verified-catalog:end -->
 
 ## 6. Audio

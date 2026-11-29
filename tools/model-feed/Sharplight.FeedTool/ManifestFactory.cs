@@ -34,6 +34,7 @@ internal static class ManifestFactory
         ["text-classification"] = PackageTasks.TextClassification,
         ["zero-shot-classification"] = PackageTasks.ZeroShotClassification,
         ["token-classification"] = PackageTasks.TokenClassification,
+        ["3d-generation"] = PackageTasks.ThreeDGeneration,
     };
 
     private static readonly string[] CapabilityTags = [PackageCapabilities.Tools, PackageCapabilities.Reasoning, PackageCapabilities.Vision];
@@ -219,6 +220,8 @@ internal static class ManifestFactory
                 return ([PackageTasks.VoiceActivity], capabilities, new PackageModalities { Input = ["audio"], Output = ["segments"] });
             case "video-enhancement":
                 return ([PackageTasks.VideoEnhancement], capabilities, new PackageModalities { Input = ["video", "image"], Output = ["video", "image"] });
+            case "3d-generation":
+                return ([PackageTasks.ThreeDGeneration], capabilities, new PackageModalities { Input = ["image"], Output = ["mesh"] });
             default:
                 return ([TaskOfKind.GetValueOrDefault(entry.Kind, entry.Kind)], capabilities, new PackageModalities());
         }

@@ -327,6 +327,39 @@
       ]
     },
     {
+      "id": "5.1",
+      "columns": [
+        {
+          "key": "model",
+          "title": "Model"
+        },
+        {
+          "key": "repositories",
+          "title": "Hub repository"
+        },
+        {
+          "key": "formats",
+          "title": "Formats"
+        },
+        {
+          "key": "providers",
+          "title": "Providers"
+        },
+        {
+          "key": "verification",
+          "title": "Verification"
+        },
+        {
+          "key": "notes",
+          "title": "Notes"
+        },
+        {
+          "key": "date",
+          "title": "Verified"
+        }
+      ]
+    },
+    {
       "id": "6",
       "columns": [
         {
@@ -13538,6 +13571,148 @@
           "cells": {
             "repositories": "nvidia/canary-1b-v2",
             "formats": "HF, \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-v4",
+      "name": "GigaAM-v4 (RNN-T)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 961870664,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v4",
+          "revision": "180301a192bb45bc2b2ca122e0d4aab24ffe7a96",
+          "include": [
+            "config.json",
+            "e2e_tokenizer.model",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2826,
+              "gitOid": "e6cdc31cc840333c02a425b6e3dd4ceb074295ec"
+            },
+            {
+              "path": "e2e_tokenizer.model",
+              "size": 14686,
+              "sha256": "f547bcb38e071694ef1ddb25d9d40c86b4ab88cd0b16ab9fd52f27dd52c48e39"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 486276070,
+              "sha256": "2c38690c38edbd9dfc2190f1a2dacdcfbea2a692078457fc145a6034c031840a"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "e2e head (punctuated, cased): greedy RNN-T token ids and text identical to the remote code on jfk, a 29 s LibriSpeech recording and GigaAM\u0027s Russian example; encoder within 1e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmParityTests"
+        ]
+      },
+      "notes": "Zapformer encoder, full-context windows of up to 30 s; the raw (normalized-text) head is not imported; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v4",
+            "formats": "HF (remote-code \u0060gigaam\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-v4-ctc",
+      "name": "GigaAM-v4 (CTC)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 945786861,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v4",
+          "revision": "5b81216afa29c8b5a1a3e64c424c8416e18c1e5b",
+          "include": [
+            "config.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 5517,
+              "gitOid": "f6b327403a486231ee0c0ca21602f2859381020d"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 472290154,
+              "sha256": "f82cd5d3ef5158ac0318a21c207129da04040a191ca1c49078192826e3c01eed"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "e2e head (punctuated, cased characters): greedy CTC token ids and text identical to the remote code on jfk, a 29 s LibriSpeech recording and GigaAM\u0027s Russian example; encoder within 2e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmParityTests"
+        ]
+      },
+      "notes": "the repository\u0027s \u0060ctc\u0060 branch; Zapformer encoder, full-context windows of up to 30 s; the raw head is not imported; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v4 (\u0060ctc\u0060 branch)",
+            "formats": "HF (remote-code \u0060gigaam\u0060), \u0060.slm\u0060"
           }
         }
       ]
@@ -32409,6 +32584,74 @@
           "cells": {
             "repositories": "ByteDance-Seed/SeedVR2-7B (\u002B text embeddings of ByteDance-Seed/SeedVR2-3B)",
             "formats": "official folder (.pth DiT, VAE, text embeddings); .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "triposr",
+      "name": "TripoSR",
+      "kind": "3d-generation",
+      "family": "TripoSR",
+      "architecture": "triposr",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Stability AI",
+        "countryOfOrigin": "GB",
+        "url": "https://stability.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 2331486937,
+          "companions": [],
+          "repository": "stabilityai/TripoSR",
+          "revision": "5b521936b01fbe1890f6f9baed0254ab6351c04a",
+          "include": [
+            "config.yaml",
+            "model.ckpt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.yaml",
+              "size": 987,
+              "gitOid": "fa3e59a701f02679bd1dca02fbaf97306174d291"
+            },
+            {
+              "path": "model.ckpt",
+              "size": 1677246742,
+              "sha256": "429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "TripoSR (VAST-AI-Research/TripoSR, tools/triposr-reference.py)",
+        "summary": "triplanes 1.7e-6, mesh = reference (42078 vertices), CUDA \u002B CPU",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-11-28",
+        "tests": [
+          "TripoSrTests"
+        ]
+      },
+      "notes": "image to coloured triangle mesh (marching cubes, grid 256 by default); background removal and foreground ratio as the reference; no prompt",
+      "doc": [
+        {
+          "section": "5.1",
+          "cells": {
+            "formats": "official folder (config.yaml \u002B model.ckpt); .slm"
           }
         }
       ]

@@ -41,7 +41,7 @@ namespace Sharplight.Architectures;
 /// <item>Mixture of experts with clamped SwiGLU experts: <c>moe.swiglu_clamp</c> (float[layer_count], 0 = plain) with <c>moe.swiglu_clamp_input</c>
 /// (see <see cref="ClampedSwigluActivation"/>); dense layers and shared experts keep the plain activation unless <c>mlp.swiglu_clamp</c>
 /// (float[layer_count], 0 = plain; with <c>mlp.swiglu_clamp_input</c> on the gate before the SiLU) clamps them too (experts without their own limit
-/// follow it).</item>
+/// follow it); <c>mtp.mlp.swiglu_clamp</c> (float, 0 = plain) is the limit of the draft layer's dense MLP.</item>
 /// <item>Sparse-attention indexer (DeepSeek-V3.2, GLM-5, Hunyuan v4, GLM-5.3 and Hunyuan v4 Flash with pooled keys): <c>attention.indexer.*</c>
 /// (<see cref="SparseAttentionIndexerOptions"/>) and per layer the weights <c>attention.indexer.{q_up,k,head_weights}.weight</c>,
 /// <c>attention.indexer.k_norm.{weight,bias}</c> (pooled keys also <c>attention.indexer.{pool_gate,pool_position}.weight</c>, value-pooled
@@ -68,7 +68,8 @@ namespace Sharplight.Architectures;
 /// densely, without an indexer.</item>
 /// <item>Sandwich norms (Hunyuan v4 Flash, GigaChat4): per layer optional <c>attention.out_norm.weight</c> / <c>mlp.out_norm.weight</c> RMS-normalize the
 /// attention / feed-forward output before its residual add.</item>
-/// <item>Gated norms (GigaChat4): a decoder norm (input, post-attention, sandwich and output norms, the compressed query and latent norms) with
+/// <item>Gated norms (GigaChat4): a decoder norm (input, post-attention, sandwich and output norms, the compressed query and latent norms, and
+/// the draft head's <c>mtp.layers.0.{embedding,hidden,output}_norm</c>) with
 /// the sibling weights <c>{norm}.gate_up.weight</c> [r, D] / <c>{norm}.gate_down.weight</c> [D, r] is multiplied by
 /// <c>norm.gate_scale</c> · sigmoid(gate_down · silu(gate_up · n)) of its own output n (<see cref="GatedRmsNorm"/>). <c>attention.q_latent_scale</c> /
 /// <c>attention.latent_scale</c> (default 1) scale the normalized compressed query (also the indexer's query input) and latent.</item>

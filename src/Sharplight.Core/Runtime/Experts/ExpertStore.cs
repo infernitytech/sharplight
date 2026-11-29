@@ -169,6 +169,13 @@ public sealed unsafe class ExpertStore : IDisposable
     /// </summary>
     public bool PredictsAllRanks { get; private set; }
 
+    /// <summary>
+    /// The tuning's outcome to apply instead of timing the drive (tests): a store that tunes its reader widens it to <c>Depth</c> and reads
+    /// every rank ahead when <c>AllRanks</c> is set, as if its probe had found that, so the result does not depend on the host's load (a probe
+    /// on a busy host can see 8 reads of 20 ms each overlap only half-way). The environment overrides of <see cref="ExpertReadTuning"/> still apply.
+    /// </summary>
+    internal (int Depth, bool AllRanks)? PresetTuning { get; init; }
+
     /// <summary>The counters since creation or <see cref="ResetStatistics"/>.</summary>
     public ExpertCacheStatistics Statistics
     {
@@ -998,6 +1005,20 @@ public sealed unsafe class ExpertStore : IDisposable
         bool tune = _tunesReader && ExpertReadTuning.IsEnabled;
         double readSeconds = 0;
         double readBytes = 0;
+        string preset = "";
+        if (tune && PresetTuning is { } p)
+        {
+            int was = _reader.Depth;
+            if (ExpertReadTuning.ChoosesDepth && p.Depth > was)
+            {
+                _reader.TryWiden(Math.Min(p.Depth, ExpertReadTuning.MaxDepth));
+            }
+
+            PredictsAllRanks = ExpertReadTuning.ChoosesRanks && p.AllRanks;
+            preset = $" Preset tuning: reading {_reader.Depth} at a time (was {was})" + (PredictsAllRanks ? ", the prediction reads every rank ahead." : ".");
+            tune = false;
+        }
+
         if (tune)
         {
             // One read at a time: the drive's time per read, latency included. The fastest sample: other jobs' reads slow some of them, and
@@ -1065,7 +1086,7 @@ public sealed unsafe class ExpertStore : IDisposable
         _log?.Invoke($"Experts on disk: {tensors.Count} weights in {_groups.Count} layers ({Gib(diskBytes)}) read with {_reader.Name}; "
             + $"{bandwidth / 1e9:F1} GB/s measured; a decode step reads up to {perToken / 1e9:F2} GB: about {estimate.ColdTokensPerSecond:F2} tok/s from a cold cache, "
             + (double.IsFinite(estimate.WarmTokensPerSecond) ? $"~{estimate.WarmTokensPerSecond:F2} tok/s once the {cacheBytes / (double)(1L << 30):F1} GiB cache holds its share (reads only; compute adds to it)." : "all of it cached once warm.")
-            + tuned);
+            + tuned + preset);
     }
 
     /// <summary>

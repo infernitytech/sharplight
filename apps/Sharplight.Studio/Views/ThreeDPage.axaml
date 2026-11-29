@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:td="using:Sharplight.Studio.ViewModels.ThreeD"
              xmlns:iv="using:Sharplight.Studio.Views.Inference"
+             xmlns:vmi="using:Sharplight.Studio.ViewModels"
              xmlns:c="using:Sharplight.Studio.Controls"
              x:Class="Sharplight.Studio.Views.ThreeDPage"
              x:DataType="td:ThreeDPageViewModel">
@@ -20,6 +21,18 @@
             <Panel IsVisible="{Binding AcceptsImage}">
               <iv:ImageInputView DataContext="{Binding Source}" />
             </Panel>
+            <StackPanel Spacing="4" IsVisible="{Binding CanUseBackgroundModel}">
+              <CheckBox IsChecked="{Binding UseBackgroundModel}" Content="Remove the background with"
+                        ToolTip.Tip="Runs a matting model (BiRefNet, RMBG-2.0) on the image first and hands its cut-out to the 3D model (when Remove background is on). Off uses the 3D model's own background removal, which only handles plain backgrounds." />
+              <ComboBox ItemsSource="{Binding BackgroundModels.Models}" SelectedItem="{Binding BackgroundModels.SelectedModel}" HorizontalAlignment="Stretch"
+                        IsEnabled="{Binding UseBackgroundModel}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vmi:ModelOptionViewModel">
+                    <TextBlock Text="{Binding Id}" TextTrimming="CharacterEllipsis" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </StackPanel>
             <StackPanel Spacing="4" IsVisible="{Binding AcceptsPrompt}">
               <TextBlock Classes="label" Text="Prompt" />
               <TextBox Text="{Binding Prompt}" TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="80" PlaceholderText="A small wooden chair with a red cushion" />

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Sharplight.Runtime;
 
@@ -33,6 +34,25 @@ public sealed class DeviceInventoryTests
 
         Assert.Null(inventory.Cpu);
         Assert.Throws<InvalidOperationException>(() => inventory.Resolve("cpu"));
+    }
+
+    [Fact]
+    public void AutoPlacement_WithoutGpusTargetsTheCpuProviderNotASoftwareVulkanDevice()
+    {
+        var catalog = new ExecutionProviderCatalog(
+        [
+            new ListedProvider("vulkan", [Device("vulkan", 0, "llvmpipe (LLVM 22.1.8, 256 bits)", DeviceKind.Cpu)]),
+            new ListedProvider("cpu", [Device("cpu", 0, "AMD Ryzen 9 7950X", DeviceKind.Cpu)]),
+        ]);
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        services.AddSingleton(catalog);
+        services.AddSharplightHosting(_ => { });
+        using var provider = services.BuildServiceProvider();
+        var manager = provider.GetRequiredService<IModelHostManager>();
+
+        var report = manager.PlanFit(new ModelFootprint(1, 1, 1), "auto");
+
+        Assert.Equal("cpu:0", Assert.Single(report.Devices).Device.Id);
     }
 
     private static DeviceInventory Inventory(params IExecutionProvider[] providers) =>

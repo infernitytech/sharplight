@@ -15,7 +15,8 @@ namespace Sharplight.Architectures;
 /// layer) and read the decoder component's configuration.
 /// </summary>
 /// <remarks>
-/// Hyper-parameters (<c>conformer_asr.</c>): the encoder's (<see cref="ConformerEncoder"/>) and the audio front end's
+/// Hyper-parameters (<c>conformer_asr.</c>): <c>encoder.type</c> ("fastconformer" (default): <see cref="ConformerEncoder"/>; "zapformer": GigaAM's
+/// <see cref="ZapformerEncoder"/>), the encoder's and the audio front end's
 /// (<see cref="SpeechRecognitionDescription"/>; <c>audio.max_frames</c> bounds a window), <c>decoder.type</c> ("ctc", "rnnt" or "tdt"),
 /// <c>decoder.blank_id</c>, transducers: <c>decoder.layer_count</c> (LSTM layers), optional <c>decoder.durations</c> (TDT: the frame advances
 /// the joint's duration logits stand for), <c>decoder.max_symbols_per_step</c> (default 10), <c>joint.activation</c> (default "relu").
@@ -45,7 +46,13 @@ public sealed class ConformerAsrAdapter : IModelAdapter
     {
         var src = sources.Primary;
         var extraWeights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-        var encoder = new ConformerEncoder(src, extraWeights);
+        string encoderType = src.Arch("encoder.type", "fastconformer");
+        ISpeechEncoderGraph encoder = encoderType switch
+        {
+            "fastconformer" => new ConformerEncoder(src, extraWeights),
+            ZapformerEncoder.Type => new ZapformerEncoder(src, extraWeights),
+            var other => throw new NotSupportedException($"{Architecture}: unknown encoder.type '{other}'."),
+        };
         WeightInfo? Lookup(string name) => extraWeights.TryGetValue(name, out var w) ? w : src.Weight(name);
         string decoding = src.Arch<string>("decoder.type");
         bool transducer = decoding switch
@@ -124,7 +131,7 @@ public sealed class ConformerAsrAdapter : IModelAdapter
             {
                 [WellKnown.VocabSize] = vocabulary,
                 [WellKnown.EmbeddingLength] = encoder.Hidden,
-                ["n_layer"] = src.Arch<int>("encoder.layer_count"),
+                ["n_layer"] = encoder is ZapformerEncoder zapformer ? zapformer.LayerCount : src.Arch<int>("encoder.layer_count"),
             },
             Description = speech.Description,
             Attachments = speech.Attachments,
