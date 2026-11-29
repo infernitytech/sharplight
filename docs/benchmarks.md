@@ -23556,7 +23556,7 @@ much slower than the one of §170.1 for llama.cpp too (tg128 86.3 → 56.4 for Q
 is slower (Q5_0 gate 0.191 → 0.347 ms per call, attention 0.124 → 0.190 ms), so its rows say nothing about #327. A direct A/B on
 one host is needed: `cpu_vs_llama.py --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` (#344) adds a "tg128,
 SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0" row per model to both bench steps of `macos.yml` from the next run on. The M1 micro bench rows
-and that A/B come from the next run (#387).
+and that A/B come from the next run (follow-up issue).
 
 ## 184. Arm64 CPU: fused NEON int-dot matvecs for Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328; x86 emulation: single-thread matvec 1.2-2.3x of decode + dot; Arm64 numbers from the next macos.yml run) (AMD Ryzen 9 9950X, loaded shared host, emulated `sdot`) (2026-11-29)
 
@@ -23850,7 +23850,7 @@ Decode in the same run, for #349 (tg, 3 runs of 64 steps after 128): N2 Qwen2.5 
 with `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0`, Qwen3 Q8_0 52.2 ± 1.6 against 55.1 ± 0.6. The quiet N2 is 5-6 % faster without pairs
 in both models, although its micro bench has pairs at 1.57x for Q8_0. The M1 VM splits (Qwen2.5 76.5 ± 21.6 vs 48.6 ± 8.3, Qwen3
 46.1 ± 10.9 vs 60.5 ± 2.9). Decode attention: `CachedAttention.tiled` is 37 % (N2) / 47 % (M1) of the T = 1 profile of Qwen3-0.6B at
-depth 512-576, 0.34 / 0.40 ms per call against 0.22 / 0.20 ms in the micro bench at past 512 (#387).
+depth 512-576, 0.34 / 0.40 ms per call against 0.22 / 0.20 ms in the micro bench at past 512 (follow-up issue).
 
 Tests (`--tests`): Sharplight.Cpu.Tests 2470, 2382 passed, 0 failed, 88 skipped on both the N2 and the M1 (`IntGemmTests`,
 `MoeIntGemmTests` included), the `neon` tier 355 / 354 / 0 failed; every Vulkan (MoltenVK) and Metal suite has 0 failed. With
@@ -24143,7 +24143,7 @@ the per-row form and the separate SiLU op (`OutputEpilogueTileTests`, avx2 / v12
   are 12 KiB apart (3072 floats), all in one L1 set, so they come back from L2. Kept per tile, while the tile is in L1.
 * Arm64: the dispatch was a larger share there (two NEON vectors per call). The next macos.yml `cpu-profile` notices give the new
   gate / up ratio on the M1 VM and N2; if it stays well above x86's, the remaining lever is a cheaper SiLU formulation for every caller
-  (#387).
+  (follow-up issue).
 
 ### 193.1 Arm64 after the per-tile epilogue, and SiLU from e^-|x| (gate / up 1.41 → 1.27 / 1.34 on the M1 VM / Neoverse N2; SiLU 1.6-2x faster per value on x86) (2026-11-29)
 
@@ -24545,4 +24545,4 @@ spills either way. The gain is about twice the RTX 4090's (11-13 %, §189).
 Decode (144-145 tok/s at 512, 120 at 8192) and batched decode at 1 / 16 / 64 sequences are unchanged, as expected (they do not run
 this kernel). The raw form stays the default on every compute capability: `NativeMmqRaw` gets no gate. Since the raw ring moved the
 int8 GEMM's speed on Blackwell by ~25 %, the 256-row threshold and Q6_K's exclusion there (both measured against the staged form,
-RTX PRO 6000) deserve a re-measurement (#387).
+RTX PRO 6000) deserve a re-measurement (#388).
