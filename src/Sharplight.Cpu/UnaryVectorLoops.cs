@@ -112,6 +112,38 @@ internal static unsafe class UnaryVectorLoops
         return i;
     }
 
+    /// <summary>
+    /// SiLU of eight lanes, x * sigmoid(x) from e = e^-|x| (<see cref="VectorExp.ExpNonPositive(Vector256{float})"/>, about half the
+    /// instructions of <see cref="VectorExp.Exp(Vector256{float})"/>): x / (1 + e) for x &gt;= 0, x e / (1 + e) below (#376). Every SiLU
+    /// caller (the op, the MoE gated activation, the GEMM epilogue) goes through these three, so their bits stay equal.
+    /// Large |x| give x and -0 as before; NaN stays NaN, -∞ gives NaN (as x / (1 + e^-x) did).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<float> SiluV(Vector256<float> x)
+    {
+        var e = VectorExp.ExpNonPositive(x | Vector256.Create(-0f));
+        var numerator = Vector256.ConditionalSelect(Vector256.GreaterThanOrEqual(x, Vector256<float>.Zero), x, x * e);
+        return numerator / (Vector256<float>.One + e);
+    }
+
+    /// <summary>SiLU of four lanes, as <see cref="SiluV(Vector256{float})"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> SiluV(Vector128<float> x)
+    {
+        var e = VectorExp.ExpNonPositive(x | Vector128.Create(-0f));
+        var numerator = Vector128.ConditionalSelect(Vector128.GreaterThanOrEqual(x, Vector128<float>.Zero), x, x * e);
+        return numerator / (Vector128<float>.One + e);
+    }
+
+    /// <summary>SiLU of sixteen lanes, as <see cref="SiluV(Vector256{float})"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector512<float> SiluV(Vector512<float> x)
+    {
+        var e = VectorExp.ExpNonPositive(x | Vector512.Create(-0f));
+        var numerator = Vector512.ConditionalSelect(Vector512.GreaterThanOrEqual(x, Vector512<float>.Zero), x, x * e);
+        return numerator / (Vector512<float>.One + e);
+    }
+
     /// <summary>The vector part of <see cref="UnaryKind.Silu"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static long Silu(float* x, float* y, long n)
@@ -119,29 +151,23 @@ internal static unsafe class UnaryVectorLoops
         long i = 0;
         if (CpuIsa.Use512)
         {
-            var one = Vector512<float>.One;
             for (; i + 16 <= n; i += 16)
             {
-                var v = Vector512.Load(x + i);
-                (v / (one + VectorExp.Exp(-v))).Store(y + i);
+                SiluV(Vector512.Load(x + i)).Store(y + i);
             }
         }
         if (CpuIsa.Use256)
         {
-            var one = Vector256<float>.One;
             for (; i + 8 <= n; i += 8)
             {
-                var v = Vector256.Load(x + i);
-                (v / (one + VectorExp.Exp(-v))).Store(y + i);
+                SiluV(Vector256.Load(x + i)).Store(y + i);
             }
         }
         else if (CpuIsa.UseNeon)
         {
-            var one = Vector128<float>.One;
             for (; i + 4 <= n; i += 4)
             {
-                var v = Vector128.Load(x + i);
-                (v / (one + VectorExp.Exp(-v))).Store(y + i);
+                SiluV(Vector128.Load(x + i)).Store(y + i);
             }
         }
 
@@ -160,8 +186,6 @@ internal static unsafe class UnaryVectorLoops
     {
         if (CpuIsa.Use256)
         {
-            var one = Vector256<float>.One;
-            var one512 = Vector512<float>.One;
             bool use512 = CpuIsa.Use512;
             for (int r = 0; r < rows; r++, y += ld)
             {
@@ -170,15 +194,13 @@ internal static unsafe class UnaryVectorLoops
                 {
                     for (; i + 16 <= cols; i += 16)
                     {
-                        var v = Vector512.Load(y + i);
-                        (v / (one512 + VectorExp.Exp(-v))).Store(y + i);
+                        SiluV(Vector512.Load(y + i)).Store(y + i);
                     }
                 }
 
                 for (; i + 8 <= cols; i += 8)
                 {
-                    var v = Vector256.Load(y + i);
-                    (v / (one + VectorExp.Exp(-v))).Store(y + i);
+                    SiluV(Vector256.Load(y + i)).Store(y + i);
                 }
 
                 if (i < cols)
@@ -189,14 +211,12 @@ internal static unsafe class UnaryVectorLoops
         }
         else if (CpuIsa.UseNeon)
         {
-            var one = Vector128<float>.One;
             for (int r = 0; r < rows; r++, y += ld)
             {
                 int i = 0;
                 for (; i + 4 <= cols; i += 4)
                 {
-                    var v = Vector128.Load(y + i);
-                    (v / (one + VectorExp.Exp(-v))).Store(y + i);
+                    SiluV(Vector128.Load(y + i)).Store(y + i);
                 }
 
                 if (i < cols)
@@ -239,13 +259,11 @@ internal static unsafe class UnaryVectorLoops
 
         if (CpuIsa.Use256)
         {
-            var v = Vector256.Load(pad);
-            (v / (Vector256<float>.One + VectorExp.Exp(-v))).Store(pad);
+            SiluV(Vector256.Load(pad)).Store(pad);
         }
         else
         {
-            var v = Vector128.Load(pad);
-            (v / (Vector128<float>.One + VectorExp.Exp(-v))).Store(pad);
+            SiluV(Vector128.Load(pad)).Store(pad);
         }
 
         for (int j = 0; j < rest; j++)
