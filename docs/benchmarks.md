@@ -23084,3 +23084,36 @@ copies (its first half is a Split view, the attention branch replaces the second
 Tests: Sharplight.Cpu.Tests `BinaryStridedTests` (odometer carries across chunks, broadcast operands, rows outside the channel range
 untouched), `ConcatInPlaceTests` / `WinogradConvTests.WritesIntoAConcat` (no BinaryOp left in the C2f graph; direct and Winograd
 shortcut paths), all 2368 tests (after merging main) at the default ISA, `v128` and `scalar`.
+
+## 180. Arm64 CPU: cheaper Q5_0 fifth-bit spread in the fused NEON int-dot (llama.cpp's `table_b2b_1`: one 64-bit table load per 8 values, the weight the nibble minus the table byte; register form `tbl` + `cmtst` + `bic` kept for A/B). x86 emulation only so far; Arm64 numbers from the next macos.yml run (AMD EPYC 7663, emulated `sdot`) (2026-11-29)
+
+Issue #326, follow-up of §170.1 (#311): fused Q5_0 was the slowest fused form on the Neoverse N2 (4.3 GB/s single thread on `neondot`
+against Q4_0's 6.1; `neon` 2.1 against 3.9), and it is Qwen2.5-0.5B Q4_K_M's gate / up / q / o, 52-54 % of its decode op time.
+
+The spread before this change took 10 vector ops per block on top of Q4_0's: two `tbl` byte broadcasts of qh, `and` with the lane's bit,
+`cmeq`, `and 0x10`, `orr` into the nibbles and then the `- 16` that Q4_0 also has. Now the weights are `nibble - offset`, the offset 16
+where the fifth bit is clear (`IQ5Spread`):
+
+- `Q5SpreadTable` (default): a 2 KiB table (256 x 8 bytes) maps each qh byte to its 8 offsets, `ldr d` + `ld1 {v.d}[1]` per 16 values,
+  so the vector pipes see only the lane insert and the subtraction (2 + 2 vector ops per block instead of 10); the byte extracts and
+  loads go to the integer / load pipes. This is llama.cpp's `ggml_vec_dot_q5_0_q8_0` (`table_b2b_1`, also subtracted).
+- `Q5SpreadCompare` (`SHARPLIGHT_CPU_Q5_SPREAD=cmtst`): `tbl` + `cmtst` + `bic` + `sub` per 16 values (8 vector ops per block, no
+  table loads).
+
+Both give the same bytes (`IntDotSdotTests.Q5SpreadTableBytes` against every qh byte, `Q5SpreadsMatch` on every sdot form), and the
+dot the same bits as before on every form (`RandomRowsMatchDecodedDot`, `FixtureRowsMatchDecodedDot`).
+
+x86 emulation (`SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, one core, K = 1024, 16 MiB of rows; the SSSE3 `sdot`
+emulation dominates and x86 has a cheap `pshufb` but a slow 64-bit lane insert, so this says little about Arm64):
+
+| Q5_0 fused, single thread | GB/s |
+|---|---|
+| before (main 7bc14ba3) | 5.2 |
+| table (`Q5SpreadTable`, default) | 5.0-5.6 |
+| register (`Q5SpreadCompare`) | 6.2 |
+
+`IntDotSdotTests.MatvecMicroBench` now also prints `int dot q5_0 <isa> spread (...) : table X GB/s, cmtst Y GB/s` on each tier, which
+macos.yml's `int-dot neondot` / `int-dot neon` notices carry next to the fused figures. To be filled in from the first macos.yml run on
+main after the merge (`python3 bench/arm64/read_ci_results.py`): the two spreads per tier, fused Q5_0 against 4.3 / 2.1 GB/s, and
+Qwen2.5-0.5B Q4_K_M decode tok/s against llama.cpp (0.69x N2 / 0.78x M1 before). If the register form wins on Arm64, flip the default
+(`IntDot.s_q5SpreadCompare`).

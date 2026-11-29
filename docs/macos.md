@@ -281,7 +281,7 @@ integer GEMM tile (#293) and the NEON attention kernels (#303); tok/s, mean ± s
 fifth bit in a scalar loop), now 0.58-0.79x. The rest of the decode gap is mostly Q5_0 (Qwen2.5's gate / up / q / o, 52-54 % of its
 decode op time at 13-17 GB/s, the slowest fused form: 4.3 GB/s single-thread on `neondot`) and Q8_0's matvecs (Qwen3).
 `IntDotSdotTests.MatvecMicroBench` prints the fused kernels' single-thread GB/s on both Arm64 tiers as `int-dot` notices (one per
-tier). Prefill against llama.cpp with the `sdot` GEMM tile is analysed in #307. The M1 VM is noisy (llama.cpp's sd up to 22 % of the
+tier; for Q5_0 also its two fifth-bit spreads, table and `cmtst`, #326 / benchmarks.md §180). Prefill against llama.cpp with the `sdot` GEMM tile is analysed in #307. The M1 VM is noisy (llama.cpp's sd up to 22 % of the
 mean in this run, 27 % in the one before).
 
 ## Sharplight Studio.app
