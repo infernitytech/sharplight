@@ -24497,3 +24497,52 @@ Qwen3-8B Q4_K_M):
 
 Decode is unchanged (it does not run this kernel). The Q8_0R change is a wash (no register staging left, ±1-2 % in the harness,
 within noise end to end).
+
+## 197. CUDA int8 MMA GEMM raw ring (`MQN_RAW`) on Blackwell sm_120: 21-30 % fewer cycles than the staged form for Q4_K / Q5_K, MatMulPrefill Q4_K 0.77-0.81x, Qwen3-8B Q4_K_M prefill +12.6..+16.5 % — no compute-capability gate (RTX PRO 4500 Blackwell) (2026-11-29)
+
+Follow-up of §189 / §191 (#358), which measured the raw cp.async ring on the RTX 4090 only. NVIDIA RTX PRO 4500 Blackwell (sm_120,
+82 SMs, 32 GB, driver 595.112.07, max SM clock 3090 MHz), CUDA 13.2 nvcc for the harness, NVRTC lowering for the rest;
+shared host (other GPU busy). Raw data in `bench/results/s197` (README there). On Blackwell 12.x the kernel serves Q4_K / Q5_K from
+256 rows (`NativeMmqMinRowsFor`); Q6_K stays on the f16 GEMMs, so its raw form (§196) does not run there by default.
+
+**Correctness.** `MmqTests` and `DualGemmTests` with `SHARPLIGHT_TEST_PROVIDER=cuda`: 110 of 113 pass. The three failures are
+`DualGemmTests.DownProjectionOfDualAcrossStepSizes` (q4_k × 2, q6_k) at step T=40, 1-2 ULP between the dual and separate forms; they
+fail identically with `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0` and with `SHARPLIGHT_NATIVE_MMQ=0` (40 rows do not reach the native GEMM
+on Blackwell), so they are not this kernel's (#387).
+
+**Kernel alone** (`bench/results/s189/harness.sh` with `SM=120`, which now takes the architecture; minimum of 3 interleaved runs):
+
+| shape | Q4_K staged cycles/block | Q4_K raw | | Q5_K staged | Q5_K raw | |
+|---|---|---|---|---|---|---|
+| [12288 → 4096] T 2048 | 653979 | 469408 | −28.2 % | 681723 | 525128 | −23.0 % |
+| [12288 → 4096] T 512 | 668514 | 471933 | −29.4 % | | | |
+| [4096 → 12288] T 2048 | 219950 | 159692 | −27.4 % | 228730 | 178836 | −21.8 % |
+| [4096 → 4096] T 512 | 232063 | 164092 | −29.3 % | 241446 | 184212 | −23.7 % |
+| dual + y8 [4096 → 2 × 12288] T 2048 | 193267 | 164534 | −14.9 % | | | |
+
+µs move the same way (Q4_K [12288 → 4096] T 2048: 1794 → 1413 µs). Registers 250 / 254 (staged / raw, Q4_K), 254 / 253 (Q5_K): no
+spills either way. The gain is about twice the RTX 4090's (11-13 %, §189).
+
+**`BenchTests.MatMulPrefill`** Q4_K (CUDA, 4 weight copies, best of 2 interleaved runs per form, ms; `bench/results/s197/mb.sh`):
+
+| shape | staged 512 | raw 512 | | staged 2048 | raw 2048 | |
+|---|---|---|---|---|---|---|
+| 5120 → 17408 | 0.702 | 0.559 | 0.80x | 2.716 | 2.170 | 0.80x |
+| 17408 → 5120 | 0.688 | 0.554 | 0.81x | 2.860 | 2.330 | 0.81x |
+| 5120 → 6144 | 0.282 | 0.222 | 0.79x | 0.993 | 0.793 | 0.80x |
+| 4096 → 14336 | 0.475 | 0.380 | 0.80x | 1.792 | 1.442 | 0.80x |
+| 14336 → 4096 | 0.502 | 0.389 | 0.77x | 1.989 | 1.585 | 0.80x |
+| 4096 → 4096 | 0.146 | 0.116 | 0.79x | 0.537 | 0.430 | 0.80x |
+
+**End to end**, Qwen3-8B Q4_K_M (`bench/s74_feed.sh ... cuda sharplight`, `sharplight --bench N`, order staged / raw / staged / raw):
+
+| N | staged best tok/s | raw best tok/s | | staged median of 5 | raw median of 5 | |
+|---|---|---|---|---|---|---|
+| 512 | 7763 / 7694 | 9048 / 8985 | +16.5 % | 7435 / 7383 | 8521 / 8460 | +14.6 % |
+| 2048 | 7588 / 7529 | 8647 / 8603 | +14.0 % | 7541 / 7482 | 8572 / 8530 | +14.0 % |
+| 8192 | 6868 / 6847 | 7733 / 7707 | +12.6 % | 6834 / 6819 | 7703 / 7670 | +12.6 % |
+
+Decode (144-145 tok/s at 512, 120 at 8192) and batched decode at 1 / 16 / 64 sequences are unchanged, as expected (they do not run
+this kernel). The raw form stays the default on every compute capability: `NativeMmqRaw` gets no gate. Since the raw ring moved the
+int8 GEMM's speed on Blackwell by ~25 %, the 256-row threshold and Q6_K's exclusion there (both measured against the staged form,
+RTX PRO 6000) deserve a re-measurement (#388).

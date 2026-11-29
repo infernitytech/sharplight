@@ -1,0 +1,9 @@
+== -DK=12288 -DN=4096 -DTT=2048
+raw      regs 253    1583.1 us     525128 cycles/block
+staged   regs 254    1904.6 us     681723 cycles/block
+== -DK=4096 -DN=12288 -DTT=2048
+raw      regs 253    1501.2 us     178836 cycles/block
+staged   regs 254    1790.0 us     228730 cycles/block
+== -DK=4096 -DN=4096 -DTT=512
+raw      regs 253     143.4 us     184212 cycles/block
+staged   regs 254     180.2 us     241446 cycles/block
