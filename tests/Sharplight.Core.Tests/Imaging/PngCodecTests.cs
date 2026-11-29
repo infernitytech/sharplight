@@ -68,6 +68,38 @@ public class PngCodecTests
     }
 
     [Fact]
+    public void ReturnsTheAlphaPlane_OfAlphaChannelsAndTransparencyChunks()
+    {
+        byte[] rgba = [1, 2, 3, 255, 4, 5, 6, 0, 7, 8, 9, 128];
+        var image = PngCodec.Decode(TestPng.Build(3, 1, 6, rgba, 4), out byte[]? alpha);
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9 }, image.Rgb);
+        Assert.Equal(new byte[] { 255, 0, 128 }, alpha);
+
+        PngCodec.Decode(TestPng.Build(2, 1, 4, [10, 255, 20, 3], 1), out alpha);
+        Assert.Equal(new byte[] { 255, 3 }, alpha);
+
+        // All-opaque alpha and files without transparency give no plane.
+        PngCodec.Decode(TestPng.Build(2, 1, 6, [1, 2, 3, 255, 4, 5, 6, 255], 0), out alpha);
+        Assert.Null(alpha);
+        PngCodec.Decode(TestPng.Build(1, 1, 2, [1, 2, 3], 0), out alpha);
+        Assert.Null(alpha);
+
+        // tRNS: per palette entry (missing entries opaque), and gray / RGB colour keys.
+        PngCodec.Decode(TestPng.Build(3, 1, 3, [1, 0, 2], 0, [9, 8, 7, 1, 2, 3, 4, 5, 6], transparency: [40, 0]), out alpha);
+        Assert.Equal(new byte[] { 0, 40, 255 }, alpha);
+        PngCodec.Decode(TestPng.Build(2, 1, 0, [7, 8], 0, transparency: [0, 8]), out alpha);
+        Assert.Equal(new byte[] { 255, 0 }, alpha);
+        PngCodec.Decode(TestPng.Build(2, 1, 2, [1, 2, 3, 4, 5, 6], 0, transparency: [0, 4, 0, 5, 0, 6]), out alpha);
+        Assert.Equal(new byte[] { 255, 0 }, alpha);
+
+        // The round trip of EncodeRgba.
+        var rgb = new ImageInput(2, 1, [10, 20, 30, 40, 50, 60]);
+        image = PngCodec.Decode(PngCodec.EncodeRgba(rgb, [0, 200]), out alpha);
+        Assert.Equal(rgb.Rgb, image.Rgb);
+        Assert.Equal(new byte[] { 0, 200 }, alpha);
+    }
+
+    [Fact]
     public void RejectsDamagedAndUnsupportedFiles()
     {
         var png = PngCodec.Encode(RandomImage(4, 4, seed: 1));
@@ -100,7 +132,7 @@ public class PngCodecTests
     /// <summary>Writes PNGs the codec does not produce itself: other color types and row filters.</summary>
     private static class TestPng
     {
-        public static byte[] Build(int width, int height, byte colorType, byte[] samples, byte filter, byte[]? palette = null, byte bitDepth = 8)
+        public static byte[] Build(int width, int height, byte colorType, byte[] samples, byte filter, byte[]? palette = null, byte bitDepth = 8, byte[]? transparency = null)
         {
             int channels = colorType switch
             {
@@ -121,6 +153,11 @@ public class PngCodecTests
             if (palette is not null)
             {
                 Chunk(stream, "PLTE"u8, palette);
+            }
+
+            if (transparency is not null)
+            {
+                Chunk(stream, "tRNS"u8, transparency);
             }
 
             using var compressed = new MemoryStream();

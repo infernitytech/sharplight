@@ -39,6 +39,15 @@ internal sealed partial class ImageInputViewModel : ObservableObject
     /// <summary>The image, or null.</summary>
     public ImageInput? Image { get; private set; }
 
+    /// <summary>
+    /// The transparency of the file the image came from (<c>Width · Height</c> bytes, 255 opaque): set when the file has an alpha channel (RGBA PNG,
+    /// WebP with alpha) or <c>tRNS</c> transparency that is not all-opaque, else null. The 3D page hands it to the generator as the object's matte.
+    /// </summary>
+    public byte[]? Alpha { get; private set; }
+
+    /// <summary>The image comes with transparency (<see cref="Alpha"/>).</summary>
+    public bool HasAlpha => Alpha is not null;
+
     /// <summary>An image is chosen.</summary>
     public bool HasImage => Image is not null;
 
@@ -77,8 +86,8 @@ internal sealed partial class ImageInputViewModel : ObservableObject
 
         try
         {
-            var image = await Task.Run(() => ImageFiles.Read(path));
-            Set(image, path);
+            var (image, alpha) = await Task.Run(() => (ImageFiles.Read(path, out byte[]? alpha), alpha));
+            Set(image, path, alpha);
             return true;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException)
@@ -91,14 +100,24 @@ internal sealed partial class ImageInputViewModel : ObservableObject
     /// <summary>Takes a decoded image (for example a generated one) as the input.</summary>
     /// <param name="image">The image.</param>
     /// <param name="path">The file it came from, or a name to show.</param>
-    public void Set(ImageInput image, string path)
+    /// <param name="alpha">The image's transparency (<c>Width · Height</c> bytes), or null.</param>
+    /// <exception cref="ArgumentException"><paramref name="alpha"/> has the wrong size.</exception>
+    public void Set(ImageInput image, string path, byte[]? alpha = null)
     {
+        ArgumentNullException.ThrowIfNull(image);
+        if (alpha is not null && alpha.Length != image.Width * image.Height)
+        {
+            throw new ArgumentException($"Expected {image.Width * image.Height} alpha bytes, got {alpha.Length}.", nameof(alpha));
+        }
+
         _notice("");
         Image = image;
+        Alpha = alpha;
         Path = path;
-        Summary = $"{image.Width} × {image.Height} pixels";
-        Preview = ImageFiles.ToPng(image);
+        Summary = alpha is null ? $"{image.Width} × {image.Height} pixels" : $"{image.Width} × {image.Height} pixels, with transparency";
+        Preview = ImageFiles.ToPng(image, alpha);
         OnPropertyChanged(nameof(HasImage));
+        OnPropertyChanged(nameof(HasAlpha));
         _changed?.Invoke();
     }
 
@@ -112,10 +131,12 @@ internal sealed partial class ImageInputViewModel : ObservableObject
         }
 
         Image = null;
+        Alpha = null;
         Preview = null;
         Path = "";
         Summary = "";
         OnPropertyChanged(nameof(HasImage));
+        OnPropertyChanged(nameof(HasAlpha));
         _changed?.Invoke();
     }
 
