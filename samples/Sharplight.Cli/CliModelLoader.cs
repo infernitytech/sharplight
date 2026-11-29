@@ -49,6 +49,7 @@ internal static class CliModelLoader
             MaxBatchTokens = runtime.BatchTokens,
             KvCacheType = runtime.KvCacheType,
             AllowReducedPrecision = runtime.ReducedPrecision,
+            ExactSingleRowActivations = runtime.ExactQ8,
             Log = progress.Log,
             Progress = progress,
             CancellationToken = cancellationToken,

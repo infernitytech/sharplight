@@ -370,6 +370,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             DisabledFeatures = c.DisabledFeatures,
             AllowReducedPrecision = c.AllowReducedPrecision,
             RowInvariantRows = Math.Max(c.RowInvariantRows, invariantRows),
+            ExactSingleRowActivations = c.ExactSingleRowActivations,
             CacheFor = c.CacheFor,
             Progress = c.Progress,
             CancellationToken = c.CancellationToken,

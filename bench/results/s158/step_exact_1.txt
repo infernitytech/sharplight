@@ -1,0 +1,7 @@
+decoder: MultiSequenceDecoder, slots 4, vocab 151936, device sampling: True, KV paged 512 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 300 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 32.6 | 329 / 0 | 21.15 / 23.91, 19.28; mean 23.31 ± 1.30 |
+| 2 | 27.3 | 474 / 0 | 19.26 / 23.79, 17.37; mean 23.17 ± 1.42 |
+| 4 | 26.2 | 474 / 0 | 19.85 / 24.21, 19.27; mean 23.67 ± 1.50 |

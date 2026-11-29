@@ -21521,3 +21521,74 @@ DRIVES="lat20000 lat10000 lat5000 nvme" THREADS=1 bench/results/s157/uring.sh $M
 
 Next: #264 (spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, Vulkan slot imports, GPUDirect Storage,
 DeepSeek-V3.1 on a read-bound host, a bandwidth limit on the ring).
+
+## 158. Q8_0 single rows on the int-dot matvec on Vulkan, f32 on CUDA (`ExactSingleRowActivations`; Qwen3-8B Q8_0 on CUDA: int-dot single rows +4.7 % kernel time, verification rows equal) (RTX PRO 4500) (2026-11-29)
+
+#157, a follow-up of section 131. Row-invariant MTP verification keeps every verification row on the single-row arithmetic, which for
+Q8_0 was always the f32 split-K matvec `matvec_sk`. NVIDIA's Vulkan driver runs it at 2-4 columns well below the int-dot matvec (27B
+Q8_0, RTX PRO 6000: 4-row step 28.3 ms against 21.8 ms int-dot; SpecBench k = 3 82 against 106.6 tok/s with row invariance off). If Q8_0
+single rows also take the int-dot matvec (as the K-quants have since section 123), verification rows keep its single-row layout
+(`InvariantBucket`) and run at int-dot speed. In exchange, plain greedy output changes, because activations are quantized to q8_1 (what
+llama.cpp's MMVQ path does too).
+
+### 158.1 Change
+
+* New setting `CompileOptions.ExactSingleRowActivations` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`). Null (the default)
+  leaves the choice to the backend: SPIR-V (Vulkan) compiles take the int-dot matvec for Q8_0 single rows, and CUDA (NVRTC) and Metal
+  keep the f32 matvec. True forces f32 and false forces int-dot on every backend. The product owner decided this per provider (#157):
+  on CUDA the f32 form is faster for single rows and equal for verification rows (below). The setting is carried to cluster workers
+  (`CompileOptionsCodec`). CLI: `--exact-q8 true|false`. BatchBench / SpecBench: `--exact-q8 1|0`.
+* The diagnostic switch `SHARPLIGHT_MMVQ_Q8_DECODE` is gone (the setting replaces it).
+* On SPIR-V, Q8_0's int-dot variants now get the explicit `MQ_FMA_CHAIN` sums that the K-quants already use (section 123, #102), so
+  the plain and the row-invariant compiles contract alike on every driver.
+
+### 158.2 CUDA measurements (Qwen3-8B Q8_0, RTX PRO 4500 Blackwell, driver 610.x)
+
+The GPU was shared with another project's training job for the whole session (55-100 % utilization). Step times varied by up to 2x
+(quiet windows: 10.6 ms per one-row step, under load 18-20 ms; `step_*.txt`), so this compares the minimum time per launch from
+`BatchBench --profile` (`prof_ri4_{exact,new}_{1,2}.txt`, `SHARPLIGHT_ROW_INVARIANT=4`, 100 steps). In those files `new` = int-dot,
+`exact` = f32. µs per layer:
+
+| launch | 1 row f32 | 1 row int-dot | 4 rows (invariant) f32 | 4 rows (invariant) int-dot |
+|---|---:|---:|---:|---:|
+| gate / up [4096→12288]x2 | 132.1-132.6 | 132.4-132.7 | 137.8-139.4 | 134.8-135.4 |
+| down [12288→4096] | 67.2-67.7 | 71.3 | 78.9-80.0 | 79.2 |
+| q / k / v | 35.5-36.2 (one `matvec_sk_multi`) | 24.9 + 7.8 + 7.8 | 26.6 + 2 × 10.5-10.9 | 27.3-28.0 + 2 × 9.4-9.5 |
+| o [4096→4096] | 24.4-24.6 | 24.9 | 26.6-27.1 | 27.3-28.0 |
+| x → q8_1 (o and down inputs) | | 2.1 + 1.9 | | 1.9 + 1.9 |
+| **sum per layer** | **261** | **273** | **292** | **291** |
+| lm_head [4096→151936] | 803-806 | 805-806 | 816-850 | 814-821 |
+
+On CUDA, int-dot single rows cost 12 µs per layer (0.44 ms per token over 36 layers, +4.7 %). The causes: q / k / v lose the merged
+f32 launch, the down projection is 4 µs slower, and two activation-quantize launches are added. Verification rows gain nothing, because
+NVRTC's f32 split-K matvec at 4 columns is already as fast as the int-dot matvec (section 131.2: the slow 4-column `matvec_sk` is
+specific to NVIDIA's Vulkan driver). That is why CUDA keeps f32 single rows by default.
+
+Vulkan could not be measured here (the NVIDIA ICD does not initialize in this container). The expected gain is section 131's int-dot
+column (27B Q8_0 4-row step 28.3 → about 21.8 ms). Vulkan's single-row cost and the SpecBench numbers are follow-up #267.
+
+### 158.3 Accuracy
+
+`IntDotAccuracyTests` (now also on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`), Qwen3-0.6B Q8_0, int-dot forced against the f32 matvecs,
+teacher-forced over 89 chunks of 1-3 rows: top-1 agreement 88 / 89 (the flip is at a 3.5 %-of-spread margin), and every row after the
+first within 5 % of the logit spread. The first row (the lone first token) differs by 22 % of the spread with int-dot single rows, against
+under 5 % with f32 single rows. The test's logit bound now starts at the second row; the top-1 check still covers every row.
+
+### 158.4 Tests (CUDA, RTX PRO 4500)
+
+| suite | result |
+|---|---|
+| Sharplight.Vulkan.Tests `*RowInvariance*` (`SHARPLIGHT_TEST_PROVIDER=cuda`), int-dot single rows and the new default | 141 / 0 failed each |
+| Families `VerificationRowInvarianceTests` (Qwen3-0.6B Q8_0 40, Q4_K_M 40 / 700), `IntDotAccuracyTests`, `FamilyGenerationTests`, `LogprobReferenceTests`, `SpeculativeDecodingTests*`, `PrefixCacheParityTests` | 0 failed (most cases skip: models absent here, Vulkan-only cases) |
+| Sharplight.Distributed.Tests | 69 / 0 failed |
+
+Vulkan's row-invariance suites (Q8_0 now has explicit FMA chains on SPIR-V) and `VerificationRowInvarianceTests` with the 27B Q8_0 still
+need a run on the RTX PRO 6000 / RTX 4090 (#267).
+
+### 158.5 Reproduce
+
+```bash
+M=~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf   # unsloth/Qwen3-8B-GGUF
+for q in 1 0; do SHARPLIGHT_ROW_INVARIANT=4 bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 4 --ctx 2048 \
+  --modes greedy --sizes 1,2,3,4 --reps 100 --profile 1,4 --profile-mode greedy --exact-q8 $q; done
+```

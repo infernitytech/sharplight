@@ -140,8 +140,18 @@ public sealed partial class GraphLowerer
         DataType.Q4Z_G32, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS,
     ];
 
-    /// <summary>Rows (inclusive) from which the int-dot path serves a matmul; single rows may stay on the f32 matvec.</summary>
-    private static long IntDotMinRows(DataType type) => (type == ShaderTypes.Q8_0R || type == DataType.Q8_0) && !DiagnosticSwitches.IntDotDecodeQ8 ? 2 : 1;
+    /// <summary>
+    /// Rows (inclusive) from which the int-dot path serves a matmul: 1, except for Q8_0 where the compile keeps single rows exact in the
+    /// activations (<see cref="ExactSingleRows"/>: f32 matvec, int-dot from 2 rows).
+    /// </summary>
+    private long IntDotMinRows(DataType type) => (type == ShaderTypes.Q8_0R || type == DataType.Q8_0) && ExactSingleRows ? 2 : 1;
+
+    /// <summary>
+    /// Whether Q8_0 single rows stay on the f32 matvec (<see cref="Runtime.CompileOptions.ExactSingleRowActivations"/>); by default only
+    /// SPIR-V compiles take the int-dot matvec for them (#157: NVIDIA's Vulkan driver runs the f32 split-K matvec of row-invariant
+    /// verification rows slowly, while on CUDA it is the faster single-row kernel; benchmarks §158).
+    /// </summary>
+    private bool ExactSingleRows => _opt.Compile.ExactSingleRowActivations ?? _opt.Target != ShaderTarget.SpirV;
 
     /// <summary>
     /// Emits the activation quantization and the integer-dot matvec launches of a matmul (or of a dual matmul when

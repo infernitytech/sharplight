@@ -76,6 +76,12 @@ public class TaskLoadOptions
     public bool AllowReducedPrecision { get; set; }
 
     /// <summary>
+    /// Whether single-row products on Q8_0 weights keep f32 activations (true) or take the integer-dot matvec on 8-bit activations
+    /// (false); null (default) leaves it to the backend: int-dot on Vulkan, f32 on CUDA (see <see cref="CompileOptions.ExactSingleRowActivations"/>).
+    /// </summary>
+    public bool? ExactSingleRowActivations { get; set; }
+
+    /// <summary>
     /// Store F32 matrices (rank ≥ 2 weights, e.g. of Hugging Face checkpoints saved in float32) as F16 at load: half the memory and f16
     /// matrix units on GPUs, at a cosine similarity to the F32 result of ~0.99999 for text embedders. False (default) keeps the stored
     /// types; null = on when the first device is a GPU (what the hosting loader and <c>AddTextEmbedder</c> / <c>AddTextReranker</c> use
