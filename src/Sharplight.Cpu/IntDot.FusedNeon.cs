@@ -47,23 +47,31 @@ internal static unsafe partial class IntDot
         };
 
     /// <summary>
-    /// <see cref="FusedDotSdot{TOps}"/> of two Q4_K or Q6_K rows with one activation row in one pass, each result the same bit for bit
-    /// as alone.
+    /// <see cref="FusedDotSdot{TOps}"/> of two rows (any <see cref="HasSdotFusedDot"/> format) with one activation row in one pass: the
+    /// activation codes and scales loaded once for both rows, each result the same bit for bit as alone.
     /// </summary>
     public static void FusedDot2Sdot<TOps>(WeightFormat f, byte* row0, byte* row1, Q8Row x, int k, out float r0, out float r1)
         where TOps : struct, IIntDotSdotOps
     {
-        if (f == WeightFormat.Q4_K)
+        switch (f)
         {
-            DotQ4KSdotx2<TOps>(row0, row1, x, k, out r0, out r1);
-        }
-        else if (f == WeightFormat.Q6_K)
-        {
-            DotQ6KSdotx2<TOps>(row0, row1, x, k, out r0, out r1);
-        }
-        else
-        {
-            throw new NotSupportedException($"{f} has no two-row Arm64 fused integer dot.");
+            case WeightFormat.Q8_0:
+                DotQ8_0Sdotx2<TOps>(row0, row1, x, k, out r0, out r1);
+                break;
+            case WeightFormat.Q4_0:
+                DotQ4_0Sdotx2<TOps>(row0, row1, x, k, out r0, out r1);
+                break;
+            case WeightFormat.Q5_0:
+                DotQ5_0Sdotx2<TOps>(row0, row1, x, k, out r0, out r1);
+                break;
+            case WeightFormat.Q4_K:
+                DotQ4KSdotx2<TOps>(row0, row1, x, k, out r0, out r1);
+                break;
+            case WeightFormat.Q6_K:
+                DotQ6KSdotx2<TOps>(row0, row1, x, k, out r0, out r1);
+                break;
+            default:
+                throw new NotSupportedException($"{f} has no two-row Arm64 fused integer dot.");
         }
     }
 
@@ -146,9 +154,57 @@ internal static unsafe partial class IntDot
         where TOps : struct, IIntDotSdotOps
     {
         sbyte* q = x.Q + BlockSize * blk;
-        var lanes = TOps.Dot(Vector128<int>.Zero, Vector128.Load((sbyte*)p + 2), Vector128.Load(q));
-        lanes = TOps.Dot(lanes, Vector128.Load((sbyte*)p + 18), Vector128.Load(q + 16));
-        return Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), BlockScale(x, blk) * Quant.H(p), acc);
+        return Q8_0BlockSdot<TOps>(p, Vector128.Load(q), Vector128.Load(q + 16), BlockScale(x, blk), acc);
+    }
+
+    /// <summary>One Q8_0 block against activation codes <paramref name="qa"/>, <paramref name="qb"/> with lane scale <paramref name="xs"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> Q8_0BlockSdot<TOps>(byte* p, Vector128<sbyte> qa, Vector128<sbyte> qb, Vector128<float> xs, Vector128<float> acc)
+        where TOps : struct, IIntDotSdotOps
+    {
+        var lanes = TOps.Dot(Vector128<int>.Zero, Vector128.Load((sbyte*)p + 2), qa);
+        lanes = TOps.Dot(lanes, Vector128.Load((sbyte*)p + 18), qb);
+        return Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), xs * Quant.H(p), acc);
+    }
+
+    /// <summary>Two rows of <see cref="DotQ8_0Sdot{TOps}"/> in one pass: the activation codes and scales loaded once per block pair, each row on its own two accumulators as alone.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void DotQ8_0Sdotx2<TOps>(byte* p0, byte* p1, Q8Row x, int k, out float r0, out float r1)
+        where TOps : struct, IIntDotSdotOps
+    {
+        var acc00 = Vector128<float>.Zero;
+        var acc01 = Vector128<float>.Zero;
+        var acc10 = Vector128<float>.Zero;
+        var acc11 = Vector128<float>.Zero;
+        int blocks = k / BlockSize;
+        int blk = 0;
+        for (; blk + 2 <= blocks; blk += 2, p0 += 68, p1 += 68)
+        {
+            sbyte* q = x.Q + BlockSize * blk;
+            var qa = Vector128.Load(q);
+            var qb = Vector128.Load(q + 16);
+            var qc = Vector128.Load(q + 32);
+            var qd = Vector128.Load(q + 48);
+            var s0 = BlockScale(x, blk);
+            var s1 = BlockScale(x, blk + 1);
+            acc00 = Q8_0BlockSdot<TOps>(p0, qa, qb, s0, acc00);
+            acc10 = Q8_0BlockSdot<TOps>(p1, qa, qb, s0, acc10);
+            acc01 = Q8_0BlockSdot<TOps>(p0 + 34, qc, qd, s1, acc01);
+            acc11 = Q8_0BlockSdot<TOps>(p1 + 34, qc, qd, s1, acc11);
+        }
+
+        if (blk < blocks)
+        {
+            sbyte* q = x.Q + BlockSize * blk;
+            var qa = Vector128.Load(q);
+            var qb = Vector128.Load(q + 16);
+            var s0 = BlockScale(x, blk);
+            acc00 = Q8_0BlockSdot<TOps>(p0, qa, qb, s0, acc00);
+            acc10 = Q8_0BlockSdot<TOps>(p1, qa, qb, s0, acc10);
+        }
+
+        r0 = Vector128.Sum(acc00 + acc01);
+        r1 = Vector128.Sum(acc10 + acc11);
     }
 
     /// <summary>Q4_0 { f16 d; u8 qs[16] }: low nibbles are values 0..15, high nibbles 16..31, the weights q - 8.</summary>
@@ -178,14 +234,62 @@ internal static unsafe partial class IntDot
     private static Vector128<float> Q4_0BlockSdot<TOps>(byte* p, Q8Row x, int blk, Vector128<float> acc)
         where TOps : struct, IIntDotSdotOps
     {
+        sbyte* q = x.Q + BlockSize * blk;
+        return Q4_0BlockSdot<TOps>(p, Vector128.Load(q), Vector128.Load(q + 16), BlockScale(x, blk), acc);
+    }
+
+    /// <summary>One Q4_0 block against activation codes <paramref name="qa"/>, <paramref name="qb"/> with lane scale <paramref name="xs"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> Q4_0BlockSdot<TOps>(byte* p, Vector128<sbyte> qa, Vector128<sbyte> qb, Vector128<float> xs, Vector128<float> acc)
+        where TOps : struct, IIntDotSdotOps
+    {
         var mask = Vector128.Create((byte)0x0F);
         var eight = Vector128.Create((sbyte)8);
-        sbyte* q = x.Q + BlockSize * blk;
         var bits = Vector128.Load(p + 2);
         var w0 = (bits & mask).AsSByte() - eight;
         var w1 = Vector128.ShiftRightLogical(bits, 4).AsSByte() - eight;
-        var lanes = TOps.Dot(TOps.Dot(Vector128<int>.Zero, w0, Vector128.Load(q)), w1, Vector128.Load(q + 16));
-        return Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), BlockScale(x, blk) * Quant.H(p), acc);
+        var lanes = TOps.Dot(TOps.Dot(Vector128<int>.Zero, w0, qa), w1, qb);
+        return Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), xs * Quant.H(p), acc);
+    }
+
+    /// <summary>Two rows of <see cref="DotQ4_0Sdot{TOps}"/> in one pass: the activation codes and scales loaded once per block pair, each row on its own two accumulators as alone.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void DotQ4_0Sdotx2<TOps>(byte* p0, byte* p1, Q8Row x, int k, out float r0, out float r1)
+        where TOps : struct, IIntDotSdotOps
+    {
+        var acc00 = Vector128<float>.Zero;
+        var acc01 = Vector128<float>.Zero;
+        var acc10 = Vector128<float>.Zero;
+        var acc11 = Vector128<float>.Zero;
+        int blocks = k / BlockSize;
+        int blk = 0;
+        for (; blk + 2 <= blocks; blk += 2, p0 += 36, p1 += 36)
+        {
+            sbyte* q = x.Q + BlockSize * blk;
+            var qa = Vector128.Load(q);
+            var qb = Vector128.Load(q + 16);
+            var qc = Vector128.Load(q + 32);
+            var qd = Vector128.Load(q + 48);
+            var s0 = BlockScale(x, blk);
+            var s1 = BlockScale(x, blk + 1);
+            acc00 = Q4_0BlockSdot<TOps>(p0, qa, qb, s0, acc00);
+            acc10 = Q4_0BlockSdot<TOps>(p1, qa, qb, s0, acc10);
+            acc01 = Q4_0BlockSdot<TOps>(p0 + 18, qc, qd, s1, acc01);
+            acc11 = Q4_0BlockSdot<TOps>(p1 + 18, qc, qd, s1, acc11);
+        }
+
+        if (blk < blocks)
+        {
+            sbyte* q = x.Q + BlockSize * blk;
+            var qa = Vector128.Load(q);
+            var qb = Vector128.Load(q + 16);
+            var s0 = BlockScale(x, blk);
+            acc00 = Q4_0BlockSdot<TOps>(p0, qa, qb, s0, acc00);
+            acc10 = Q4_0BlockSdot<TOps>(p1, qa, qb, s0, acc10);
+        }
+
+        r0 = Vector128.Sum(acc00 + acc01);
+        r1 = Vector128.Sum(acc10 + acc11);
     }
 
     /// <summary>
@@ -218,21 +322,69 @@ internal static unsafe partial class IntDot
     private static Vector128<float> Q5_0BlockSdot<TOps>(byte* p, Q8Row x, int blk, Vector128<float> acc)
         where TOps : struct, IIntDotSdotOps
     {
+        sbyte* q = x.Q + BlockSize * blk;
+        return Q5_0BlockSdot<TOps>(p, Vector128.Load(q), Vector128.Load(q + 16), BlockScale(x, blk), acc);
+    }
+
+    /// <summary>One Q5_0 block against activation codes <paramref name="qa"/>, <paramref name="qb"/> with lane scale <paramref name="xs"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> Q5_0BlockSdot<TOps>(byte* p, Vector128<sbyte> qa, Vector128<sbyte> qb, Vector128<float> xs, Vector128<float> acc)
+        where TOps : struct, IIntDotSdotOps
+    {
         var mask = Vector128.Create((byte)0x0F);
         var spreadLow = Vector128.Create((byte)0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1);
         var spreadHigh = Vector128.Create((byte)2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3);
         var bitOf = Vector128.Create(0x8040201008040201UL).AsByte();
         var five = Vector128.Create((byte)0x10);
         var sixteen = Vector128.Create((sbyte)16);
-        sbyte* q = x.Q + BlockSize * blk;
         var qh = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(p + 2)).AsByte();
         var highLow = Vector128.Equals(Vector128.Shuffle(qh, spreadLow) & bitOf, bitOf) & five;
         var highHigh = Vector128.Equals(Vector128.Shuffle(qh, spreadHigh) & bitOf, bitOf) & five;
         var bits = Vector128.Load(p + 6);
         var w0 = ((bits & mask) | highLow).AsSByte() - sixteen;
         var w1 = (Vector128.ShiftRightLogical(bits, 4) | highHigh).AsSByte() - sixteen;
-        var lanes = TOps.Dot(TOps.Dot(Vector128<int>.Zero, w0, Vector128.Load(q)), w1, Vector128.Load(q + 16));
-        return Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), BlockScale(x, blk) * Quant.H(p), acc);
+        var lanes = TOps.Dot(TOps.Dot(Vector128<int>.Zero, w0, qa), w1, qb);
+        return Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), xs * Quant.H(p), acc);
+    }
+
+    /// <summary>Two rows of <see cref="DotQ5_0Sdot{TOps}"/> in one pass: the activation codes and scales loaded once per block pair, each row on its own two accumulators as alone.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void DotQ5_0Sdotx2<TOps>(byte* p0, byte* p1, Q8Row x, int k, out float r0, out float r1)
+        where TOps : struct, IIntDotSdotOps
+    {
+        var acc00 = Vector128<float>.Zero;
+        var acc01 = Vector128<float>.Zero;
+        var acc10 = Vector128<float>.Zero;
+        var acc11 = Vector128<float>.Zero;
+        int blocks = k / BlockSize;
+        int blk = 0;
+        for (; blk + 2 <= blocks; blk += 2, p0 += 44, p1 += 44)
+        {
+            sbyte* q = x.Q + BlockSize * blk;
+            var qa = Vector128.Load(q);
+            var qb = Vector128.Load(q + 16);
+            var qc = Vector128.Load(q + 32);
+            var qd = Vector128.Load(q + 48);
+            var s0 = BlockScale(x, blk);
+            var s1 = BlockScale(x, blk + 1);
+            acc00 = Q5_0BlockSdot<TOps>(p0, qa, qb, s0, acc00);
+            acc10 = Q5_0BlockSdot<TOps>(p1, qa, qb, s0, acc10);
+            acc01 = Q5_0BlockSdot<TOps>(p0 + 22, qc, qd, s1, acc01);
+            acc11 = Q5_0BlockSdot<TOps>(p1 + 22, qc, qd, s1, acc11);
+        }
+
+        if (blk < blocks)
+        {
+            sbyte* q = x.Q + BlockSize * blk;
+            var qa = Vector128.Load(q);
+            var qb = Vector128.Load(q + 16);
+            var s0 = BlockScale(x, blk);
+            acc00 = Q5_0BlockSdot<TOps>(p0, qa, qb, s0, acc00);
+            acc10 = Q5_0BlockSdot<TOps>(p1, qa, qb, s0, acc10);
+        }
+
+        r0 = Vector128.Sum(acc00 + acc01);
+        r1 = Vector128.Sum(acc10 + acc11);
     }
 
     /// <summary>

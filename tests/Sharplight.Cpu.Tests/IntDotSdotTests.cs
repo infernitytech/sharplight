@@ -112,9 +112,11 @@ public unsafe class IntDotSdotTests
         Assert.True(checkedRows > 0 || !Forms().Any());
     }
 
-    /// <summary>The two-row Q4_K / Q6_K dots give each row's one-row result bit for bit.</summary>
+    /// <summary>The two-row dots give each row's one-row result bit for bit (odd block counts for the 32-value formats).</summary>
     [Theory]
-    [InlineData("q4_k", 512), InlineData("q4_k", 2048), InlineData("q6_k", 512), InlineData("q6_k", 1024)]
+    [InlineData("q8_0", 32), InlineData("q8_0", 96), InlineData("q8_0", 1024), InlineData("q4_0", 32), InlineData("q4_0", 160), InlineData("q4_0", 2048),
+     InlineData("q5_0", 32), InlineData("q5_0", 224), InlineData("q5_0", 896), InlineData("q4_k", 512), InlineData("q4_k", 2048), InlineData("q6_k", 512),
+     InlineData("q6_k", 1024)]
     public void TwoRowsMatchOneRow(string type, int k)
     {
         var dt = DataType.Get(type);
@@ -214,21 +216,64 @@ public unsafe class IntDotSdotTests
                             sink += IntDot.Dot(level, u, a, b, IntDot.HasSmallCodes(format), row.Q8, K);
                         }
                     });
-                    double fused = Best(() =>
+                    Action fusedPass = () =>
                     {
                         for (int r = 0; r < rows; r++)
                         {
                             sink += IntDot.FusedDot(format, w + r * rowBytes, row.Q8, K);
                         }
-                    });
+                    };
+                    Action pairPass = () =>
+                    {
+                        for (int r = 0; r + 1 < rows; r += 2)
+                        {
+                            IntDot.FusedDot2(format, w + r * rowBytes, w + (r + 1) * rowBytes, row.Q8, K, out float first, out float second);
+                            sink += first + second;
+                        }
+                    };
+
+                    // One-row and two-row passes alternate, so both see the same memory traffic of other processes.
+                    double fused;
+                    double pairs = double.NaN;
+                    if (IntDot.HasFusedDot2(format))
+                    {
+                        (fused, pairs) = Best(fusedPass, pairPass);
+                    }
+                    else
+                    {
+                        fused = Best(fusedPass);
+                    }
+
                     double bytes = (double)rows * rowBytes;
+                    double pairBytes = (double)(rows & ~1) * rowBytes;
                     Console.Error.WriteLine($"int dot {type} {CpuIsa.Name(level)} k={K} {(totalBytes >> 10)} KiB: decode+dot {bytes / decoded / 1e9:F1} GB/s, "
-                        + $"fused {bytes / fused / 1e9:F1} GB/s ({decoded / fused:F2}x) single thread{(float.IsNaN(sink) ? " (nan)" : "")}");
+                        + $"fused {bytes / fused / 1e9:F1} GB/s ({decoded / fused:F2}x), row pairs {pairBytes / pairs / 1e9:F1} GB/s "
+                        + $"({pairBytes / pairs / (bytes / fused):F2}x of fused) single thread{(float.IsNaN(sink) ? " (nan)" : "")}");
                 }
             }
         }
 
         NativeMemory.AlignedFree(u);
+    }
+
+    /// <summary>The best times of two passes run alternately.</summary>
+    private static (double, double) Best(Action first, Action second)
+    {
+        first();
+        second();
+        double bestFirst = double.MaxValue;
+        double bestSecond = double.MaxValue;
+        for (int round = 0; round < 9; round++)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            first();
+            bestFirst = Math.Min(bestFirst, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
+            t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            second();
+            bestSecond = Math.Min(bestSecond, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
+        }
+
+        return (bestFirst, bestSecond);
     }
 
     private static double Best(Action pass)
