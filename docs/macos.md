@@ -30,12 +30,16 @@ tokens, then the prefill's kernel list.
 
 The macOS job runs the Vulkan suite in four time-boxed parts (`-class` filters in the workflow's `env`):
 
-| Part | Classes | Tests (pass / skip) | Time on `macos-15` |
+| Part | Classes | Tests (pass / skip) | Time on `macos-15` (earlier rounds; run 46233111362) |
 | --- | --- | --- | --- |
-| core | elementwise, norms, RoPE, row ops, reductions, gathers, views, data ops, casts, matmuls, fusion, SIMT / skinny / split-half GEMMs, row invariance, stateful | 612 / 0 | 31 min |
-| MMQ GEMMs | `MmqTests` | 48 / 0 | 6 min |
-| quantized formats and data kernels | quant formats, Bonsai, IQ4, FP8 GEMM, MoE, top-k, pad, resize | 433 / 0 | 10 min |
-| remaining classes | everything else (attention, SSM, convolutions, vision and audio kernels, precompilation...) | 332 / 29 | 7 min |
+| core | elementwise, norms, RoPE, row ops, reductions, gathers, views, data ops, casts, matmuls, fusion, SIMT / skinny / split-half GEMMs, row invariance, stateful | 813 / 1 | 31 min; 60 min (time box hit) |
+| MMQ GEMMs | `MmqTests` | 93 / 0 | 6 min; 27 min |
+| quantized formats and data kernels | quant formats, Bonsai, IQ4, FP8 GEMM, MoE, top-k, pad, resize | 524 / 1 | 10 min; 17 min |
+| remaining classes | everything else (attention, SSM, convolutions, vision and audio kernels, memory limits, precompilation...) | 624 / 40 | 7 min; 29 min |
+
+Counts of main run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362) (commit 8ac1e3aa, the first with
+#323; no failed test in any part, #336). That run took 2.5-4x the earlier times, so the core part, which reported all 814 tests,
+still hit its 60-minute box and failed the job; the box is 90 minutes now.
 
 Compiled kernels persist between runs: the workflow points `SHARPLIGHT_COMPILATION_CACHE` (the per-user artifact store,
 `FileCompilationCache`) at `.kernel-cache` in the workspace and restores / saves it with `actions/cache`, keyed by the kernel
@@ -304,6 +308,18 @@ decode op time at 13-17 GB/s, the slowest fused form: 4.3 GB/s single-thread on 
 tier; for Q5_0 also its two fifth-bit spreads, table and `cmtst`, #326 / benchmarks.md §181). Prefill against llama.cpp with the `sdot` GEMM tile is analysed in #307. The M1 VM is noisy (llama.cpp's sd up to 22 % of the
 mean in this run, 27 % in the one before).
 
+The next run on main (46233111362, commit 8ac1e3aa, the first with #311's reporting; benchmarks.md §170.2) had decode at 3 runs per
+bench: N2 Qwen2.5 75.7 → 49.5 ± 2.6 (0.65x), Qwen3 83.0 → 50.0 ± 0.4 (0.60x); M1 VM Qwen2.5 96.5 → 53.5 ± 4.6 (0.55x), Qwen3
+67.7 → 62.2 ± 4.8 (0.92x); prefill N2 2.75x / 3.29x (Qwen2.5 pp128 / pp512) and 1.26x / 2.13x (Qwen3), M1 2.69x / 2.71x and 0.67x / 0.95x.
+Sharplight's decode sd is 8-9 % of the mean on the M1 VM (1-5 % on the N2), and the same build's M1 decode moves by 20-40 % between
+runs: compare M1 numbers only within a run; decode A/Bs belong on the N2. The profiled run's wall time per decode step equals its
+ops' time on both hosts (N2 21.2 ms wall mean vs 21.8 ms ops, M1 21.0 vs 21.2): there is no per-step overhead outside the ops (thread
+pool wake-ups), so §166's 106 ms wall vs 72.7 ms ops on the M1 did not repeat. The `linux-arm64` job's `Failed tests` step shows
+Sharplight.Cpu.Tests and its `neon`-tier run (with `IntDotSdotTests`) without failures. The M1 `macos` job
+is green as well (Sharplight.Cpu.Tests 0 failed; MoltenVK 0 failed in all four groups). Single-thread fused int-dot rates on
+`neondot`: N2 Q8_0 12.8, Q4_0 6.0, Q5_0 3.9, Q4_K 4.8, Q6_K 6.3 GB/s; M1 13.9, 10.2, 5.2, 12.4, 13.1 GB/s (Q5_0's `cmtst` spread is
+faster than the default offset table on both, #342).
+
 ## Sharplight Studio.app
 
 `packaging/macos/build-app.sh <version> [output directory]` (run on macOS) builds `Sharplight Studio.app`:
@@ -524,6 +540,9 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   arithmetic on a padded copy (`UnaryVectorLoops.SiluTail`, `SiluRangeInvarianceTests`).
 - MoltenVK, remaining classes (pre-existing): `ConvMatrixTests` / `ConvChannelsLastTests` fail with `ErrorInitializationFailed`
   (pipeline creation) or all-zero outputs, `MemoryLimitsTests` with out-of-memory on the paravirtual device's staging limits (#323).
+  Fixed by #323: in run 46233111362 the part passes with no failures (624 passed, 40 skipped of 664; the convolution classes have
+  no skip conditions, so the all-zero `StrictMatchesF32` cases were the 33 KB SIMT tile too; `MemoryLimitsTests.SparseBufferSpansSeveralAllocations`
+  skips there, as the device has no sparse binding; #336).
 - Studio.app job: the "Velopack package (pack-studio.sh)" step failed on every main run (#314). pack-studio.sh publishes with
   `SharplightRequireFfmpeg=true` and checks for the native audio library, which studio.yml downloads from native.yml's artifacts but
   the `studio-app` job never had; it now builds both for osx-arm64 itself (cached by `native/**` + `third_party/**`) and turns a

@@ -6,7 +6,7 @@ namespace Sharplight.Cpu;
 
 /// <summary>
 /// The register form of <see cref="IQ5Spread"/> (the #302 spread, cheaper): each qh half byte-broadcast to 8 lanes (<c>tbl</c>), tested
-/// against the lane's bit (<c>cmtst</c>), 16 where clear (<c>bic</c>). Kept to compare with <see cref="Q5SpreadTable"/> in the micro bench.
+/// against the lane's bit (<c>cmtst</c>), 16 where clear (<c>bic</c>). The default on the <c>sdot</c> forms (#342, benchmarks §181).
 /// </summary>
 internal readonly unsafe struct Q5SpreadCompare : IQ5Spread
 {
