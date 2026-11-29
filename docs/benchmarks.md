@@ -22651,3 +22651,59 @@ an A/B on the Ryzen 9950X with AVX-512, where §165.3 measured a larger share of
 #317. Also #318: a Winograd weight layout that each CCD's tasks read once, so the `SingleLastLevelCache` condition of §165.2 can go.
 
 Tests: Sharplight.Cpu.Tests `CpuWeightPrefetchTests` (window arithmetic, pool claims pump the window) and `CpuTopologyTests`.
+
+## 176. CPU tiled attention: K / V broadcasts folded into the FMAs, a cheaper softmax exp (single thread, avx512: whisper-tiny encoder attention 38.1 → 31.1 ms, ViT-B 1591 → 1220 µs, T=512 prefill 1.31-1.40x; avx2 1.04-1.13x, v128 1.05-1.12x; decode unchanged) (Ryzen 9 7950X, loaded shared host) (2026-11-29)
+
+#305, from §165: single-thread `BenchTests.EncoderAttentionThroughput` ran `AttentionOp.Tiled.cs` at ~90 GFLOP/s here (1500 rows)
+and ~75 (ViT's 197), well below this core's ~155 GFLOP/s of FMAs. Timing the task's phases (Stopwatch around the score kernel, the
+softmax and the PV kernel; 1500 rows: 16.6 / ~4 / 17.2 ms) put both product kernels at ~105 GFLOP/s, and calling the score kernel
+twice per block doubled its time exactly, so they were not waiting on K / V reads. The same loops written on raw `Vector512`
+(`bench/results/s176/lanegroups`) ran at ~150 GFLOP/s, K / V row stride and footprint as in the op included. The difference was in
+the code the JIT made:
+
+1. **Broadcasts folded into the FMAs.** `TL.Fma(qv, TL.Broadcast(k[i]), acc)` through the `IFloatLanes` structs compiles to a
+   `vbroadcastss` plus a register FMA for every multiply-add — the struct wrapper keeps the JIT from containing the broadcast load —
+   while `Vector512.FusedMultiplyAdd(qv, Vector512.Create(*p), acc)` becomes `vfmadd231ps zmm, zmm, dword ptr [p]{1to16}`. The new
+   `IFloatLanes.FmaBroadcast(a, float* b, c)` puts the `Create(*b)` inside the lane type, so the score and PV kernels (both widths,
+   8- and 16-wide loops) now fold every broadcast (`{1to16}` on avx512, `{1to8}` at `avx2` on this AVX-512 host; a real AVX2 CPU keeps
+   `vbroadcastss`, the same as before). Same arithmetic, bit-identical to the old form. Use `FmaBroadcast` in new `IFloatLanes` kernels.
+2. **Hoisted key row addresses.** `Scores16` indexed `k0[n * kStride + i]`, and the JIT recomputed each row's address per FMA (an
+   `lea` / `shl` pair, ~25 integer instructions per 16 FMAs). It now bumps two row pointers and adds loop-invariant offsets
+   (`[p0 + s_n * 4]`).
+3. **Cheaper softmax exp.** The probabilities and the running-max rescale take `VectorExp.ExpNonPositive`: their arguments are ≤ 0
+   or -∞, so there is no upper range and no select chain (a constant-first `MaxNative` clamp at -127 ln 2 that keeps NaN, n by the
+   shifter trick, Cephes' split-ln 2 reduction, a degree-5 minimax polynomial, 2^n from n + 127 shifted into the exponent; n = -127
+   gives exactly 0). Relative error ≤ 3e-7 over the normal range (`VectorExpTests.ExpNonPositiveIsAccurateEnough`) against ~2 ulp
+   for `Exp`; outputs change at the 1e-7 level. A first version computing 2^(x log2 e) directly lost up to 3e-6 for |x| > 44 (the
+   rounding of x log2 e), hence the reduction in x. Alone it gave ~8-9 % at 197 rows before item 1.
+
+Idea 1 of the issue (tasks with two lane groups, 32 query rows on AVX-512, each broadcast feeding two FMAs) did not pay off on Zen 4
+once the broadcasts are folded: in `lanegroups` one and two groups both run scores + PV at 148-157 GFLOP/s (K / V stride 384 / 768,
+1504 / 192 rows), since this core issues one zmm FMA per cycle and the folded loads are not the limit. Zen 5 (two zmm FMAs per cycle)
+may differ: #331 measures it on the Ryzen 9950X and, if it pays, implements it for `FloatLanes512`, together with idea 3 (the block
+max from the score kernels' registers; after this change the softmax is ~10 % of a 197-row task).
+
+`bench/results/s176/ab.sh <base checkout>` (this build vs main 80a7fd90, interleaved, one thread on core 27; best of 2-3 rounds,
+raw lines in `ab-1thread*.txt`; the host had cores 0-15 at 70-95 % load, single runs vary by up to 2x):
+
+| tier | case | main | #305 | |
+| --- | --- | --- | --- | --- |
+| avx512 | EncoderAttention 1500 rows x 6 heads x 64 (f32) | 38104 µs | 31099 µs | 1.23x |
+| avx512 | EncoderAttention 197 rows x 12 heads x 64 | 1591 µs | 1220 µs | 1.30x |
+| avx512 | Attention T=512, f16 cache, 16 / 8 heads x 128 | 11847 µs | 9024 µs | 1.31x |
+| avx512 | Attention T=512, f16 cache, 14 / 2 heads x 64 | 6731 µs | 4818 µs | 1.40x |
+| avx512 | Attention T=1, past 512 / 4096 (row kernel, unchanged) | 195 / 1601 µs | 203 / 1595 µs | — |
+| avx2 | EncoderAttention 1500 / 197 rows | 45448 / 1693 µs | 40237 / 1522 µs | 1.13x / 1.11x |
+| avx2 | Attention T=512, 16 / 8 x 128 and 14 / 2 x 64 | 11629 / 6505 µs | 11180 / 5870 µs | 1.04x / 1.11x |
+| v128 | EncoderAttention 1500 / 197 rows | 68764 / 2565 µs | 62517 / 2331 µs | 1.10x / 1.10x |
+| v128 | Attention T=512, 16 / 8 x 128 and 14 / 2 x 64 | 20039 / 10926 µs | 19064 / 9759 µs | 1.05x / 1.12x |
+
+(The v128 decode rows of the first pass read 0.82x; three more interleaved rounds gave 1271-1281 / 10329-10377 µs against
+1276-1290 / 10281-10450 µs, i.e. noise; `RowTask` is untouched.)
+
+ViT-B/16 end to end (`bench/results/s176/vit.sh`, OnnxBench, 8 threads on cores 16-23 — SMT siblings of busy cores; `vit.jsonl`):
+b1 min 35.15-35.33 → 33.67-33.88 ms, b8 272.8-274.2 → 268.1-269.8 ms; parity worst RMS 4.73e-6 → 4.72e-6 (b1), 4.76e-6 → 4.72e-6 (b8).
+
+Tests: Sharplight.Cpu.Tests (2181 + 2 new exp tests) green at the default tier, `avx2`, `v128`, `v128` +
+`SHARPLIGHT_CPU_ATTENTION_LANE_FMA=emulate`, `scalar`, and `VectorExpTests` / `StatefulOpTests` with `DOTNET_EnableAVX=0`;
+Import.Onnx (survey parity), Speech (whisper.cpp / GigaAM parity), Vision (Gemma 4 26B CPU description) unchanged.
