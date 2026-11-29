@@ -69,10 +69,9 @@ internal static class Jpeg2000Decoder
         }
 
         var pixels = new byte[size];
-        var blockDecoder = new CodeBlockDecoder();
         foreach (var tile in codestream.Tiles)
         {
-            var decoded = TileDecoder.Decode(codestream, tile, blockDecoder);
+            var decoded = TileDecoder.Decode(codestream, tile);
             PillowUnpacker.Unpack(decoded, image, layout, width, height, channels, pixels);
         }
 
