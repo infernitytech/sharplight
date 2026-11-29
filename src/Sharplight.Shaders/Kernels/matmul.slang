@@ -1908,6 +1908,70 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #endif
     return;
 #endif
+#if MULTI > 1 && SPLITK == 1
+    // Unsplit multi-output form (splitk.slang MULTI without SPLITK): the tile's columns are columns n0 - nBase of one member's dense
+    // rows of nMember. With MULTI_BIAS its bias row is replicated into a 16 x 16 tile per fragment column and added on the accumulators.
+    float* my = p.yout;
+    uint nBase = 0, nMember = MULTI_N0;
+#if MULTI_BIAS
+    float* mb = p.mb0;
+#endif
+    if (n0 >= MULTI_O1)
+    {
+        my = p.yout1; nBase = MULTI_O1; nMember = MULTI_N1;
+#if MULTI_BIAS
+        mb = p.mb1;
+#endif
+    }
+#if MULTI > 2
+    if (n0 >= MULTI_O2)
+    {
+        my = p.yout2; nBase = MULTI_O2; nMember = MULTI_N2;
+#if MULTI_BIAS
+        mb = p.mb2;
+#endif
+    }
+#endif
+    [ForceUnroll]
+    for (int j = 0; j < FRAG_N; j++)
+    {
+        uint nCol = n0 - nBase + wn + j * 16;
+#if MULTI_BIAS
+        [ForceUnroll]
+        for (uint e = 0; e < 8; e++)
+        {
+            uint c = nCol + (lane + e * 32) % 16;
+            gC[sg * 256 + lane + e * 32] = c < nMember ? mb[c] : 0.0;
+        }
+        GroupMemoryBarrierWithWaveSync();
+        Acc2 bm = Acc2.Load<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+        GroupMemoryBarrierWithWaveSync();
+#endif
+        [ForceUnroll]
+        for (int i = 0; i < FRAG_M; i++)
+        {
+            uint tRow = t0 + wm + i * 16;
+#if MULTI_BIAS
+            acc[i][j] = bm + acc[i][j];
+#endif
+            if (tRow + 16 <= p.T && nCol + 16 <= nMember)
+            {
+                acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(my + uint64_t(tRow) * nMember + nCol, 0u, nMember);
+                continue;
+            }
+            acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+            GroupMemoryBarrierWithWaveSync();
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e++)
+            {
+                uint w = lane + e * 32, t = tRow + w / 16, n = nCol + w % 16;
+                if (t < p.T && n < nMember) my[uint64_t(t) * nMember + n] = gC[sg * 256 + w];
+            }
+            GroupMemoryBarrierWithWaveSync();
+        }
+    }
+    return;
+#endif
 #if SPLITK_FUSED
     // The partial slices are dense rows of N (the reduction reads them so); the last workgroup of the tile reduces it.
     #define GEMM_PART_STRIDE N

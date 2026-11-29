@@ -898,6 +898,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static long? MultiGemmVulkanMinRows { get; } = Read("SHARPLIGHT_MULTI_GEMM_VK_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS=n</c>: the fewest rows the unsplit multi-output gemm_cm2 of q / k / v groups serves on
+    /// targets without CUDA C++ (Vulkan; also bounded by the grid that fills a wave of tiles); 0 turns it off.
+    /// </summary>
+    public static long MultiGemmDenseMinRows { get; } = long.Parse(Read("SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS") ?? "65", CultureInfo.InvariantCulture);
+
     /// <summary><c>SHARPLIGHT_MULTI_DEBUG=1</c>: report on stderr why a multi-output group got no GEMM.</summary>
     public static bool MultiGemmDebug { get; } = Read("SHARPLIGHT_MULTI_DEBUG") == "1";
 
