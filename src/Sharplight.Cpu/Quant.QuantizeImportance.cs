@@ -8,18 +8,71 @@ namespace Sharplight.Cpu;
 internal static unsafe partial class Quant
 {
     /// <summary>
-    /// Whether <see cref="Quantize"/> uses a non-null importance vector for the format: every quantizable format except q8_0 and
+    /// Whether <see cref="QuantizeRow"/> uses a non-null importance vector for the format: every format it encodes except q8_0 and
     /// f8e4m3_b32 (ggml's quantize_q8_0 ignores its quant_weights).
     /// </summary>
-    public static bool UsesImportance(WeightFormat f) => CanQuantize(f) && f is not (WeightFormat.Q8_0 or WeightFormat.F8E4M3_B32);
+    public static bool UsesImportance(WeightFormat f) => CanQuantizeRow(f) && f is not (WeightFormat.Q8_0 or WeightFormat.F8E4M3_B32);
+
+    /// <summary>
+    /// The 1-3 bit grid formats (iq2_xxs, iq2_xs, iq2_s, iq3_xxs, iq3_s, iq1_s, iq1_m): encoded only by <see cref="QuantizeRow"/>, one
+    /// row at a time (ggml's quantize_&lt;type&gt;), not by <see cref="Quantize"/> (the KV-cache encoders).
+    /// </summary>
+    public static bool IsGridFormat(WeightFormat f) => f is WeightFormat.IQ2_XXS or WeightFormat.IQ2_XS or WeightFormat.IQ2_S or
+        WeightFormat.IQ3_XXS or WeightFormat.IQ3_S or WeightFormat.IQ1_S or WeightFormat.IQ1_M;
+
+    /// <summary>Whether <see cref="QuantizeRow"/> encodes the format: those of <see cref="CanQuantize"/> and the grid formats.</summary>
+    public static bool CanQuantizeRow(WeightFormat f) => CanQuantize(f) || IsGridFormat(f);
+
+    /// <summary>
+    /// Whether ggml's encoder of the format cannot run without importance weights (it asserts on NULL quant_weights): iq2_xxs, iq2_xs and
+    /// iq1_s. iq2_s, iq3_xxs, iq3_s and iq1_m fall back to x²-based weights.
+    /// </summary>
+    public static bool RequiresImportance(WeightFormat f) => f is WeightFormat.IQ2_XXS or WeightFormat.IQ2_XS or WeightFormat.IQ1_S;
 
     /// <summary>
     /// What llama-quantize writes for one row of <paramref name="count"/> values: ggml's quantize_&lt;type&gt;(src, dst, 1, count,
     /// importance) with <paramref name="importance"/> possibly null. Equal to <see cref="Quantize"/> except for iq4_nl without
-    /// importance, where ggml's quantize_iq4_nl searches 16 scales (x² weights) and quantize_row_iq4_nl_ref takes one guess.
+    /// importance, where ggml's quantize_iq4_nl searches 16 scales (x² weights) and quantize_row_iq4_nl_ref takes one guess, and for the
+    /// grid formats (<see cref="IsGridFormat"/>), which only this method encodes.
     /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="importance"/> is null for a format of <see cref="RequiresImportance"/>.</exception>
     public static void QuantizeRow(WeightFormat f, float* src, long count, byte* dst, float* importance)
     {
+        if (IsGridFormat(f))
+        {
+            if (importance == null && RequiresImportance(f))
+            {
+                throw new ArgumentException($"{f} needs importance weights (ggml's quantize_{f.ToString().ToLowerInvariant()} asserts without them).", nameof(importance));
+            }
+
+            switch (f)
+            {
+                case WeightFormat.IQ2_XXS:
+                    QuantizeIq2XxsRow(src, count, dst, importance);
+                    break;
+                case WeightFormat.IQ2_XS:
+                    QuantizeIq2XsRow(src, count, dst, importance);
+                    break;
+                case WeightFormat.IQ2_S:
+                    QuantizeIq2SRow(src, count, dst, importance);
+                    break;
+                case WeightFormat.IQ3_XXS:
+                    QuantizeIq3XxsRow(src, count, dst, importance);
+                    break;
+                case WeightFormat.IQ3_S:
+                    QuantizeIq3SRow(src, count, dst, importance);
+                    break;
+                case WeightFormat.IQ1_S:
+                    QuantizeIq1SRow(src, count, dst, importance);
+                    break;
+                default:
+                    QuantizeIq1MRow(src, count, dst, importance);
+                    break;
+            }
+
+            return;
+        }
+
         if (f == WeightFormat.IQ4_NL && importance == null)
         {
             byte* codes = stackalloc byte[32];

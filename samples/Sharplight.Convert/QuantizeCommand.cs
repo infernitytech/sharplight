@@ -14,7 +14,7 @@ namespace Sharplight.Convert;
 /// </summary>
 internal sealed class QuantizeCommand
 {
-    private const string Encodable = "f32, f16, bf16, q8_0, q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, q3_k, q2_k, iq4_nl, iq4_xs, f8e4m3_b32";
+    private const string Encodable = "f32, f16, bf16, q8_0, q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, q3_k, q2_k, iq4_nl, iq4_xs, iq3_s, iq3_xxs, iq2_s, iq2_xs, iq2_xxs, iq1_m, iq1_s (iq2_xxs, iq2_xs, iq1_s only with --imatrix), f8e4m3_b32";
 
     private static readonly string s_mixes = string.Join(", ", QuantizationMix.All.Select(m => m.Name));
 
@@ -103,8 +103,9 @@ internal sealed class QuantizeCommand
         var command = new Command("quantize", "Re-quantizes the weights of a package without going back to the model's source (e.g. f16 / bf16 / q8_0 "
             + "to q4_k): every weight the graphs read as a product weight (MatMul, MatMulId) or embedding table (Gather) is decoded and encoded "
             + "into the target type with ggml's quantizers (the reference ones, or the importance-weighted ones with --imatrix); a llama.cpp mix "
-            + "such as Q4_K_M chooses per weight as llama-quantize does. K-quant targets fall back to q5_0 / q5_1 / q8_0 / q4_0 for rows that are "
-            + "not multiples of 256. MoE routers, norms, biases and other weights keep their type. Graphs, description and attachments are kept.");
+            + "such as Q4_K_M chooses per weight as llama-quantize does. K-quant targets fall back to q5_0 / q5_1 / q8_0 / q4_0 (iq types to iq4_nl) for rows that are "
+            + "not multiples of 256. Weights converted to iq1 / iq2 / iq3_xxs need importance data, as in llama-quantize. MoE routers, "
+            + "norms, biases and other weights keep their type. Graphs, description and attachments are kept.");
         command.Arguments.Add(_package);
         command.Options.Add(_type);
         command.Options.Add(_output);
