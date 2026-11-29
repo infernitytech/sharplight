@@ -34,7 +34,7 @@ public class RdmaPipelineTests
         var options = TestModels.Options(w1, w2);
         options.PeerForwarding = peerForwarding;
         options.Transport = Transport();
-        using var provider = new RemoteExecutionProvider(options);
+        using var provider = new RemoteProvider(options);
         var remote = provider.OpenAll();
         try
         {
@@ -63,7 +63,7 @@ public class RdmaPipelineTests
         using var w2 = TestModels.StartWorker(path, o => o.Transport = Transport());
         var options = TestModels.Options(w1, w2);
         options.Transport = Transport();
-        using var provider = new RemoteExecutionProvider(options);
+        using var provider = new RemoteProvider(options);
         var remote = provider.OpenAll();
         try
         {

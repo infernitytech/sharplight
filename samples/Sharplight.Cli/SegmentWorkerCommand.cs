@@ -122,7 +122,7 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
             options.DisabledFeatures.Add(feature);
         }
 
-        int count = provider is CpuExecutionProvider ? 1 : gpus;
+        int count = provider is CpuProvider ? 1 : gpus;
         return [.. Enumerable.Range(runtime.DeviceIndex, count).Select(i => new DeviceSlot
         {
             Device = provider.OpenDevice(SampleRuntime.GetDevice(provider, i), options),
@@ -132,7 +132,7 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
 
     private static DeviceSlot OpenCpu()
     {
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
     }
 }

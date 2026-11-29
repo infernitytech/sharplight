@@ -72,9 +72,9 @@ internal sealed class TextRerankerClient : ITextReranker
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
     /// <summary>The model input of one (query, document) pair.</summary>
-    internal PackedSequence Encode(string query, string document, RerankOptions? options = null)
+    internal PackedSequence Encode(string query, string document, TextRerankingOptions? options = null)
     {
-        options ??= new RerankOptions();
+        options ??= new TextRerankingOptions();
         if (Kind == RerankerKind.YesNo)
         {
             var body = _tokenizer.Encode($"<Instruct>: {options.Instruction ?? _instruction}\n<Query>: {query}\n<Document>: {document}", addSpecial: false, parseSpecial: false);
@@ -96,7 +96,7 @@ internal sealed class TextRerankerClient : ITextReranker
         return _layout!.Pair(a, b, MaxSequenceLength, options.Truncate);
     }
 
-    public Task<RerankResult> RerankAsync(string query, IReadOnlyList<string> documents, RerankOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextRerankingResult> RerankAsync(string query, IReadOnlyList<string> documents, TextRerankingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(documents);
@@ -104,7 +104,7 @@ internal sealed class TextRerankerClient : ITextReranker
         return BackgroundCompute.RunAsync(_gate, () => Score(query, documents, options), cancellationToken);
     }
 
-    private RerankResult Score(string query, IReadOnlyList<string> documents, RerankOptions? options)
+    private TextRerankingResult Score(string query, IReadOnlyList<string> documents, TextRerankingOptions? options)
     {
         var seqs = documents.Select(d => Encode(query, d ?? throw new ArgumentNullException(nameof(documents)), options)).ToList();
         var rows = _runner.Run(seqs);
@@ -129,7 +129,7 @@ internal sealed class TextRerankerClient : ITextReranker
                 };
             }
         }
-        return new RerankResult(scores, logits, [.. seqs.Select(s => s.Tokens.Length)]);
+        return new TextRerankingResult(scores, logits, [.. seqs.Select(s => s.Tokens.Length)]);
     }
 
     private static float Sigmoid(float x) => 1f / (1f + MathF.Exp(-x));

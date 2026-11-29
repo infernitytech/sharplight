@@ -140,7 +140,7 @@ internal sealed class KvWindowBlocks
         TableDirty = true;
     }
 
-    /// <summary>Whether the empty <paramref name="slot"/> can share the first <paramref name="blocks"/> blocks of <paramref name="source"/> (their window is held).</summary>
+    /// <summary>Whether an empty slot can share the first <paramref name="blocks"/> blocks of <paramref name="source"/> (their window is held).</summary>
     public bool CanShare(int source, int blocks) => Holds(source, (long)blocks * BlockSize) || blocks == 0;
 
     /// <summary>Shares the first <paramref name="blocks"/> logical blocks of <paramref name="source"/> that it holds with the empty <paramref name="slot"/>.</summary>

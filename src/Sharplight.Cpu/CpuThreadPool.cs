@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// Dedicated worker threads for <see cref="CpuParallel.For"/>. A decode step runs hundreds of short parallel ops, for which
+/// Dedicated worker threads for <see cref="CpuParallel.For(int, Action{int})"/>. A decode step runs hundreds of short parallel ops, for which
 /// waking thread-pool tasks costs more than the work; these workers spin for a short time after each job (like llama.cpp's
 /// threadpool) so the next op starts within microseconds, and block on a monitor once idle. One job runs at a time: the
 /// caller claims work items through the job's counter together with the workers and returns when all items are done.

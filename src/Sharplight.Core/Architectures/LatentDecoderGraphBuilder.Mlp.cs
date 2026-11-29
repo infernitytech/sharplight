@@ -7,7 +7,7 @@ internal sealed partial class LatentDecoderGraphBuilder
     /// <summary>
     /// The feed-forward block of the layer below <paramref name="p"/>: routed experts when the layer has a router, the dense MLP otherwise; plus the
     /// layer's reasoning-effort steering vector <c>mlp.steering</c> [H] when it has one (Raon-1), times each row's factor of the
-    /// <see cref="InputRole.SteeringScale"/> input in the token graphs, else times <c>mlp.steering_scale</c> (the default effort's factor).
+    /// <see cref="Sharplight.Models.InputRole.SteeringScale"/> input in the token graphs, else times <c>mlp.steering_scale</c> (the default effort's factor).
     /// </summary>
     private Value FeedForward(GraphBuilder b, Value h, string p)
     {

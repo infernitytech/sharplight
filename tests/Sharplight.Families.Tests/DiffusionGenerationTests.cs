@@ -83,7 +83,7 @@ public class DiffusionGenerationTests
         }
         else
         {
-            var p = new CpuExecutionProvider();
+            var p = new CpuProvider();
             slot = new DeviceSlot { Device = p.OpenDevice(p.GetDevices()[0]) };
         }
 

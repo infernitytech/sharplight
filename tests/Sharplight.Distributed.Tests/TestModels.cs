@@ -13,7 +13,7 @@ internal static class TestModels
 {
     private static readonly string Gguf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/gguf");
     private static readonly Lazy<ServiceProvider> s_services = new(() => SharplightDefaults.CreateServiceProvider());
-    private static readonly CpuExecutionProvider s_cpu = new();
+    private static readonly CpuProvider s_cpu = new();
 
     /// <summary>A dense model (30 layers).</summary>
     public static string SmolLm => Path.Combine(Gguf, "SmolLM2-135M/SmolLM2-135M.Q8_0.gguf");

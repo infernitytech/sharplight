@@ -9,7 +9,7 @@ internal static class Devices
 {
     private static readonly Lazy<IComputeDevice> s_cpu = new(() =>
     {
-        var provider = new CpuExecutionProvider();
+        var provider = new CpuProvider();
         return provider.OpenDevice(provider.GetDevices()[0]);
     });
 

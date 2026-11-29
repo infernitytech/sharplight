@@ -9,7 +9,7 @@ public class HostMemoryTests
     [Fact]
     public void MemoryFiguresStayWithinTheProcessLimit()
     {
-        var provider = new CpuExecutionProvider();
+        var provider = new CpuProvider();
         using var device = provider.OpenDevice(provider.GetDevices()[0]);
         // The process's cgroup v2 limit (containers), when there is one at the root of its hierarchy.
         const string limitFile = "/sys/fs/cgroup/memory.max";

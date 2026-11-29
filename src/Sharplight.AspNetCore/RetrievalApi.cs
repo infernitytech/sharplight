@@ -505,9 +505,9 @@ public static class RetrievalApi
         }
 
         bool returnDocuments = b.Bool("return_documents") ?? false;
-        var options = new RerankOptions { Instruction = b.Str("instruction"), Truncate = b.Bool("truncate") ?? true };
+        var options = new TextRerankingOptions { Instruction = b.Str("instruction"), Truncate = b.Bool("truncate") ?? true };
 
-        var result = docs.Count == 0 ? new RerankResult([], [], []) : await model.RerankAsync(query, docs, options, http.RequestAborted);
+        var result = docs.Count == 0 ? new TextRerankingResult([], [], []) : await model.RerankAsync(query, docs, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
         var results = RankedResults(result.Scores, docs, topN, returnDocuments);
         await HttpJson.WriteAsync(http, new JsonObject

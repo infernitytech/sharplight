@@ -26,12 +26,12 @@ internal sealed class FakeMultiVectorEmbedder : IMultiVectorEmbedder, ITextReran
     public Task<MultiVectorResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => Embed(documents, false, options);
 
-    public async Task<RerankResult> RerankAsync(string query, IReadOnlyList<string> documents, RerankOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<TextRerankingResult> RerankAsync(string query, IReadOnlyList<string> documents, TextRerankingOptions? options = null, CancellationToken cancellationToken = default)
     {
         var q = (await EmbedQueriesAsync([query], cancellationToken: cancellationToken)).Embeddings[0];
         var d = await EmbedDocumentsAsync(documents, cancellationToken: cancellationToken);
         var scores = d.Embeddings.Select(e => LateInteraction.MaxSim(q, e)).ToArray();
-        return new RerankResult(scores, scores, d.TokenCounts);
+        return new TextRerankingResult(scores, scores, d.TokenCounts);
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;

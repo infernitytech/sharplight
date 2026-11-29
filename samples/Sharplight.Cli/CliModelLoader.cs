@@ -94,7 +94,7 @@ internal static class CliModelLoader
 
     private static DeviceSlot OpenCpuFallback()
     {
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
     }
 }

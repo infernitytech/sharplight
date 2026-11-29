@@ -53,7 +53,7 @@ public sealed record SpeechRecognitionOptions
     public object? VoiceActivityDetectorKey { get; init; }
 
     /// <summary>How the detector's probabilities become speech segments for <see cref="UseVoiceActivityDetection"/>, or <see langword="null"/> for the defaults.</summary>
-    public VoiceActivityOptions? VoiceActivity { get; init; }
+    public VoiceActivityDetectionOptions? VoiceActivity { get; init; }
 
     /// <summary>The defaults.</summary>
     public static SpeechRecognitionOptions Default { get; } = new();
