@@ -9,17 +9,23 @@ namespace Sharplight.Cpu.Tests;
 /// </summary>
 public unsafe class GgmlQuantizeIqTests
 {
-    // Relative RMS error bounds of the round trip (generous: these are 1.5-3.4 bit formats; the byte comparison is the real check).
+    // Relative RMS error bounds of the round trip, a sanity check on top of the byte comparison: ggml's own bytes decode to these
+    // errors (1.5-3.4 bit formats; iq2_xxs on the uniform case 2 is at 0.86, iq3_s on case 3 at 0.63 because ggml's
+    // quantize_row_iq3_s_impl does not advance its code pointers past an all-zero 32-value block, so the following blocks decode wrong).
     private static readonly (int Id, WeightFormat Format, double MaxRelRms)[] s_importanceFormats =
     [
-        (16, WeightFormat.IQ2_XXS, 0.75), (17, WeightFormat.IQ2_XS, 0.70), (22, WeightFormat.IQ2_S, 0.65), (18, WeightFormat.IQ3_XXS, 0.50),
-        (21, WeightFormat.IQ3_S, 0.45), (19, WeightFormat.IQ1_S, 0.90), (29, WeightFormat.IQ1_M, 0.85),
+        (16, WeightFormat.IQ2_XXS, 0.90), (17, WeightFormat.IQ2_XS, 0.70), (22, WeightFormat.IQ2_S, 0.75), (18, WeightFormat.IQ3_XXS, 0.50),
+        (21, WeightFormat.IQ3_S, 0.65), (19, WeightFormat.IQ1_S, 0.90), (29, WeightFormat.IQ1_M, 0.85),
     ];
 
     private static readonly (int Id, WeightFormat Format, double MaxRelRms)[] s_plainFormats =
     [
-        (22, WeightFormat.IQ2_S, 0.65), (18, WeightFormat.IQ3_XXS, 0.50), (21, WeightFormat.IQ3_S, 0.45), (29, WeightFormat.IQ1_M, 0.85),
+        (22, WeightFormat.IQ2_S, 0.75), (18, WeightFormat.IQ3_XXS, 0.50), (21, WeightFormat.IQ3_S, 0.65), (29, WeightFormat.IQ1_M, 0.85),
     ];
+
+    // Case 6 (constant blocks, values of 1e-6 and one spike of 100 per 256) is beyond the grids: ggml's bytes miss by 0.6-0.8, iq1_m
+    // without weights by 4.4. Its bytes are still compared.
+    private const int SpikeCase = 6;
 
     private sealed record Case(int Rows, int Cols, float[] Input, float[] Importance, byte[][] ExpectedImportance, byte[][] ExpectedPlain);
 
@@ -117,6 +123,11 @@ public unsafe class GgmlQuantizeIqTests
 
     private static void AssertRoundTrip(Case c, WeightFormat f, byte[] packed, double bound, int caseIndex)
     {
+        if (caseIndex == SpikeCase)
+        {
+            return;
+        }
+
         var decoded = new float[c.Input.Length];
         fixed (byte* src = packed)
         fixed (float* dst = decoded)
