@@ -306,6 +306,67 @@ public class StatefulOpTests
         }
     }
 
+    /// <summary>
+    /// Decode-sized passes (T = 1, 2) after a prompt, which run by key range over all KV heads (#369): GQA groups of 1 .. 7 (pairs and
+    /// single heads in the score blocks), key counts that leave partial four-position blocks and several splits, with sinks and a window.
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 16, 8, 128, 509, 0, false), InlineData("f32", 16, 8, 64, 130, 0, false), InlineData("f16", 4, 4, 32, 1001, 0, false),
+     InlineData("f32", 14, 2, 64, 77, 0, false), InlineData("f16", 12, 4, 48, 263, 0, false), InlineData("f32", 8, 2, 32, 3, 0, false),
+     InlineData("f16", 8, 4, 32, 300, 37, true), InlineData("f32", 6, 2, 16, 150, 0, true)]
+    public void CachedAttentionDecodeByPosition(string cacheType, int hq, int hkv, int d, int prefix, int window, bool withSinks)
+    {
+        int ctx = prefix + 16;
+        float scale = 1f / MathF.Sqrt(d);
+        int[] chunks = [prefix, 1, 2, 1, 1, 2, 1];
+        int total = chunks.Sum();
+        var q = Kit.Rand(total * hq * d, 14, 2f);
+        var k = Kit.Rand(total * hkv * d, 15);
+        var v = Kit.Rand(total * hkv * d, 16);
+        float[]? sinks = withSinks ? Kit.Rand(hq, 17, 3f) : null;
+        var ct = DataType.Get(cacheType);
+        var tg = new TestGraph();
+        var T = TestGraph.T;
+        var qi = tg.InF("q", T, hq, d);
+        var ki = tg.InF("k", T, hkv, d);
+        var vi = tg.InF("v", T, hkv, d);
+        var kc = tg.State("kc", ct, StateKind.KeyCache, Dim.Sym("ctx"), hkv, d);
+        var vc = tg.State("vc", ct, StateKind.ValueCache, Dim.Sym("ctx"), hkv, d);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        var attrs = new List<(string, object)> { ("scale", scale), ("offset", "n_past") };
+        if (window > 0)
+        {
+            attrs.Add(("window", window));
+        }
+
+        tg.B.RuntimeScalar("n_past");
+        var inputs = new List<Value> { qi, kc, vc };
+        if (sinks is not null)
+        {
+            attrs.Add(("sinks", true));
+            inputs.Add(tg.WF("sinks", sinks, hq));
+        }
+
+        tg.B.Output("o", tg.B.Emit1("CachedAttention", [.. inputs], Attributes.From([.. attrs])));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: prefix, ctx: ctx);
+        Func<float, float> rnd = cacheType == "f16" ? (x => (float)(Half)x) : (x => x);
+        var kr = k.Select(rnd).ToArray();
+        var vr = v.Select(rnd).ToArray();
+        int past = 0;
+        foreach (int c in chunks)
+        {
+            Kit.Set(m, qi, q[(past * hq * d)..((past + c) * hq * d)]);
+            Kit.Set(m, ki, k[(past * hkv * d)..((past + c) * hkv * d)]);
+            Kit.Set(m, vi, v[(past * hkv * d)..((past + c) * hkv * d)]);
+            var p = Kit.P(c, past);
+            m.Run(p);
+            var exp = Ref.Attention(q[(past * hq * d)..((past + c) * hq * d)], c, hq, d, kr, vr, past + c, hkv, d, scale, past, true, null, window, 0f, sinks);
+            Kit.AssertClose(exp, Kit.Out(m, "o", p), 2e-5, 2e-4, $"{hq}/{hkv}x{d} window {window} past {past} T {c}");
+            past += c;
+        }
+    }
+
     /// <summary>Rounds values through q8_0 / q4_0 blocks of 32 (f16 scale), like a quantized KV cache stores them.</summary>
     private static float[] QuantRoundTrip(float[] x, string format)
     {

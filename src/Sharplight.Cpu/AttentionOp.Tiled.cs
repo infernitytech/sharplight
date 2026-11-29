@@ -28,6 +28,9 @@ internal sealed unsafe partial class AttentionOp
     private Action<int>? _tiled512;
     private Action<int>? _tiled128;
     private Action<int>? _rowTask;
+    private Action<int>? _positionTask;
+    private Action<int>? _mergeTask;
+    private bool _byPosition;
     private int _headsPerTask;
     private int _tokensPerTask;
     private int _headBlocks;
@@ -57,6 +60,8 @@ internal sealed unsafe partial class AttentionOp
         _tiled128 = CpuIsa.Use128 ? TiledTask<FloatLanes128x2> : null;
         _laneFma = LaneFma;
         _rowTask = RowTask;
+        _positionTask = PositionTask;
+        _mergeTask = bt => MergeSplit(bt, _hq / _hkv);
         _convertTask = ConvertTask;
     }
 
@@ -89,14 +94,22 @@ internal sealed unsafe partial class AttentionOp
         VisibleKeys(_t - 1, out _, out long maxEnd);
         _splits = 1;
         int threads = CpuParallel.Threads;
-        if (baseTasks < 2L * threads && _sequenceRows <= 0)
+        _byPosition = rowPath && _sequenceRows <= 0 && _hkv > 1 && !DiagnosticSwitches.AttentionByHead
+            && _k.Strides[1] == _d && _k.Strides[0] == _hkv * _k.Strides[1] && _v.Strides[1] == _dv && _v.Strides[0] == _hkv * _v.Strides[1];
+        if (_byPosition)
+        {
+            long wanted = ((long)DiagnosticSwitches.AttentionSplitsPerThread * threads + _tokenBlocks - 1) / _tokenBlocks;
+            _splits = (int)Math.Clamp(Math.Min(wanted, maxEnd / MinKeysPerPositionSplit), 1, 64);
+        }
+        else if (baseTasks < 2L * threads && _sequenceRows <= 0)
         {
             long wanted = (2L * threads + baseTasks - 1) / baseTasks;
             _splits = (int)Math.Clamp(Math.Min(wanted, maxEnd / MinKeysPerSplit), 1, 64);
         }
 
         _splitKeys = (maxEnd + _splits - 1) / _splits;
-        _splitKeys = (_splitKeys + KeyBlock - 1) / KeyBlock * KeyBlock;
+        int splitAlign = _byPosition ? ScoreKeys : KeyBlock;   // by-position tasks have no key blocks: equal splits balance the threads
+        _splitKeys = (_splitKeys + splitAlign - 1) / splitAlign * splitAlign;
 
         // An f16 cache read by several tasks per KV head (every prompt pass) is converted to f32 once, [hkv][rows + ScoreKeys][d]
         // with zero rows after each head's (the padded keys of a partial block), instead of once per task: with seven heads per
@@ -120,6 +133,18 @@ internal sealed unsafe partial class AttentionOp
                 _valuesF32 = _keysF32 + _hkv * (convertRows + ScoreKeys) * _d;
                 CpuParallel.For((int)(_hkv * ((convertRows + KeyBlock - 1) / KeyBlock)), _convertTask!);
             }
+        }
+
+        if (_byPosition)
+        {
+            CpuParallel.For(_tokenBlocks * _splits, _positionTask!);
+            if (_splits > 1)
+            {
+                // Up to 64 splits of every query head: merged in parallel by KV head and token (serially it cost 15 % at 16 threads).
+                CpuParallel.For((int)baseTasks, _mergeTask!);
+            }
+
+            return;
         }
 
         var body = rowPath ? _rowTask! : _tiledLanes == FloatLanes512.Count ? _tiled512! : CpuIsa.Use256 ? _tiled256! : _tiled128!;
@@ -846,50 +871,56 @@ internal sealed unsafe partial class AttentionOp
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void MergeSplits(long baseTasks, int lanes)
     {
-        int dv = _dv;
-        float* acc = stackalloc float[dv];
         for (long bt = 0; bt < baseTasks; bt++)
         {
-            int tokenBlock = (int)(bt % _tokenBlocks);
-            long rest = bt / _tokenBlocks;
-            int headBlock = (int)(rest % _headBlocks);
-            int hk = (int)(rest / _headBlocks);
-            int group = _hq / _hkv;
-            int h0 = hk * group + headBlock * _headsPerTask;
-            int heads = Math.Min(_headsPerTask, group - headBlock * _headsPerTask);
-            long t0 = (long)tokenBlock * _tokensPerTask;
-            int tokens = (int)Math.Min(_tokensPerTask, _t - t0);
-            for (int r = 0; r < lanes; r++)
-            {
-                int ti = r / _headsPerTask;
-                int hi = r % _headsPerTask;
-                if (ti >= tokens || hi >= heads)
-                {
-                    continue;
-                }
+            MergeSplit(bt, lanes);
+        }
+    }
 
-                float max = float.NegativeInfinity;
+    /// <summary>Merges the split partials of base task <paramref name="bt"/> (one KV head, head block and token block) into the output.</summary>
+    private void MergeSplit(long bt, int lanes)
+    {
+        int dv = _dv;
+        float* acc = stackalloc float[dv];
+        int tokenBlock = (int)(bt % _tokenBlocks);
+        long rest = bt / _tokenBlocks;
+        int headBlock = (int)(rest % _headBlocks);
+        int hk = (int)(rest / _headBlocks);
+        int group = _hq / _hkv;
+        int h0 = hk * group + headBlock * _headsPerTask;
+        int heads = Math.Min(_headsPerTask, group - headBlock * _headsPerTask);
+        long t0 = (long)tokenBlock * _tokensPerTask;
+        int tokens = (int)Math.Min(_tokensPerTask, _t - t0);
+        for (int r = 0; r < lanes; r++)
+        {
+            int ti = r / _headsPerTask;
+            int hi = r % _headsPerTask;
+            if (ti >= tokens || hi >= heads)
+            {
+                continue;
+            }
+
+            float max = float.NegativeInfinity;
+            for (int s = 0; s < _splits; s++)
+            {
+                max = MathF.Max(max, _partials[((bt * _splits + s) * lanes + r) * (dv + 2)]);
+            }
+
+            new Span<float>(acc, dv).Clear();
+            float total = 0f;
+            if (max != float.NegativeInfinity)
+            {
                 for (int s = 0; s < _splits; s++)
                 {
-                    max = MathF.Max(max, _partials[((bt * _splits + s) * lanes + r) * (dv + 2)]);
+                    float* pr = _partials + ((bt * _splits + s) * lanes + r) * (dv + 2);
+                    float w = MathF.Exp(pr[0] - max);
+                    total += w * pr[1];
+                    Simd.Axpy(acc, pr + 2, w, dv);
                 }
-
-                new Span<float>(acc, dv).Clear();
-                float total = 0f;
-                if (max != float.NegativeInfinity)
-                {
-                    for (int s = 0; s < _splits; s++)
-                    {
-                        float* pr = _partials + ((bt * _splits + s) * lanes + r) * (dv + 2);
-                        float w = MathF.Exp(pr[0] - max);
-                        total += w * pr[1];
-                        Simd.Axpy(acc, pr + 2, w, dv);
-                    }
-                }
-
-                float* o = (float*)_y.P + ((t0 + ti) * _hq + h0 + hi) * dv;
-                Simd.Scale(acc, o, total > 0f ? 1f / total : 0f, dv);
             }
+
+            float* o = (float*)_y.P + ((t0 + ti) * _hq + h0 + hi) * dv;
+            Simd.Scale(acc, o, total > 0f ? 1f / total : 0f, dv);
         }
     }
 }

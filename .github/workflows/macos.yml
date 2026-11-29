@@ -405,18 +405,23 @@ jobs:
 
       # The tiled attention (#303: by-lane fmla micro-kernels on NEON, f16 rows converted once per prompt pass) against the broadcast
       # form (SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0) and the per-task conversion before #303 (both off), on every core, as ::notice annotations.
+      # Decode (#369): `byhead` runs the T = 1 cases by KV head as before #369 (SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1); `new` and `byhead`
+      # also time AttentionThroughputLayers (28 layers' caches, which leave the caches as in a model).
       - name: Tiled attention (micro benchmark)
         if: success() || failure()
         continue-on-error: true
         env:
           SHARPLIGHT_BENCH: '1'
         run: |
-          for mode in new lane0 before; do
-            lane=1; convert=0
-            if [ $mode != new ]; then lane=0; fi
+          for mode in new byhead lane0 before; do
+            lane=1; convert=0; byhead=0; layers=""
+            if [ $mode = lane0 ] || [ $mode = before ]; then lane=0; fi
             if [ $mode = before ]; then convert=1; fi
-            SHARPLIGHT_CPU_ATTENTION_LANE_FMA=$lane SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=$convert dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
-              -method Sharplight.Cpu.Tests.BenchTests.AttentionThroughput -method Sharplight.Cpu.Tests.BenchTests.EncoderAttentionThroughput 2>&1 \
+            if [ $mode = byhead ]; then byhead=1; fi
+            if [ $mode = new ] || [ $mode = byhead ]; then layers="-method Sharplight.Cpu.Tests.BenchTests.AttentionThroughputLayers"; fi
+            SHARPLIGHT_CPU_ATTENTION_LANE_FMA=$lane SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=$convert SHARPLIGHT_CPU_ATTENTION_BY_HEAD=$byhead \
+              dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+              -method Sharplight.Cpu.Tests.BenchTests.AttentionThroughput -method Sharplight.Cpu.Tests.BenchTests.EncoderAttentionThroughput $layers 2>&1 \
               | tee "$RUNNER_TEMP/attention-$mode.txt" && status=0 || status=$?
             # one notice per mode (a step keeps at most 10): the cases joined with " | ", also when the test process failed (the shell
             # runs with -e -o pipefail). xunit's last output line ends in colour codes without a newline, and a workflow command is
@@ -562,7 +567,7 @@ jobs:
           python3 bench/arm64/cpu_vs_llama.py --label "macOS arm64, Apple M1 (virtual), 3 vCPU" --threads $(sysctl -n hw.ncpu) \
             --cli samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll \
             --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" \
-            --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 $models
+            --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 --ab-env SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1 $models
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()
@@ -699,18 +704,23 @@ jobs:
 
       # The tiled attention (#303: by-lane fmla micro-kernels on NEON, f16 rows converted once per prompt pass) against the broadcast
       # form (SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0) and the per-task conversion before #303 (both off), on every core, as ::notice annotations.
+      # Decode (#369): `byhead` runs the T = 1 cases by KV head as before #369 (SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1); `new` and `byhead`
+      # also time AttentionThroughputLayers (28 layers' caches, which leave the caches as in a model).
       - name: Tiled attention (micro benchmark)
         if: success() || failure()
         continue-on-error: true
         env:
           SHARPLIGHT_BENCH: '1'
         run: |
-          for mode in new lane0 before; do
-            lane=1; convert=0
-            if [ $mode != new ]; then lane=0; fi
+          for mode in new byhead lane0 before; do
+            lane=1; convert=0; byhead=0; layers=""
+            if [ $mode = lane0 ] || [ $mode = before ]; then lane=0; fi
             if [ $mode = before ]; then convert=1; fi
-            SHARPLIGHT_CPU_ATTENTION_LANE_FMA=$lane SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=$convert dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
-              -method Sharplight.Cpu.Tests.BenchTests.AttentionThroughput -method Sharplight.Cpu.Tests.BenchTests.EncoderAttentionThroughput 2>&1 \
+            if [ $mode = byhead ]; then byhead=1; fi
+            if [ $mode = new ] || [ $mode = byhead ]; then layers="-method Sharplight.Cpu.Tests.BenchTests.AttentionThroughputLayers"; fi
+            SHARPLIGHT_CPU_ATTENTION_LANE_FMA=$lane SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=$convert SHARPLIGHT_CPU_ATTENTION_BY_HEAD=$byhead \
+              dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+              -method Sharplight.Cpu.Tests.BenchTests.AttentionThroughput -method Sharplight.Cpu.Tests.BenchTests.EncoderAttentionThroughput $layers 2>&1 \
               | tee "$RUNNER_TEMP/attention-$mode.txt" && status=0 || status=$?
             # one notice per mode (a step keeps at most 10): the cases joined with " | ", also when the test process failed (the shell
             # runs with -e -o pipefail). xunit's last output line ends in colour codes without a newline, and a workflow command is
@@ -747,7 +757,7 @@ jobs:
           python3 bench/arm64/cpu_vs_llama.py --label "Linux arm64, Neoverse N2, 4 vCPU" --threads $(nproc) \
             --cli samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll \
             --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" \
-            --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 $models
+            --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 --ab-env SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1 $models
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()

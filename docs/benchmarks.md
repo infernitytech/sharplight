@@ -24082,3 +24082,74 @@ the per-row form and the separate SiLU op (`OutputEpilogueTileTests`, avx2 / v12
 * Arm64: the dispatch was a larger share there (two NEON vectors per call). The next macos.yml `cpu-profile` notices give the new
   gate / up ratio on the M1 VM and N2; if it stays well above x86's, the remaining lever is a cheaper SiLU formulation for every caller
   (follow-up issue).
+
+## 194. CPU decode attention by key range over all KV heads: the model's K / V rows come from DRAM, the micro bench's from L2 / L3 — contiguous position rows, four-position blocks and a parallel split merge (Qwen3-0.6B Q8_0 decode attention 107 → 91 µs per layer, decode 34.0 → 35.3 tok/s on 4 Zen 4 cores; micro bench 1.14-1.51x at 3 / 4 / 16 threads); Arm64 numbers from the next macos.yml run (2026-11-29)
+
+#369, from §188: in the T = 1 `cpu-profile` of Qwen3-0.6B Q8_0 on CI, `CachedAttention.tiled` took 0.34 ms (N2) / 0.40 ms (M1 VM) per
+call against 0.22 / 0.20 ms in the `attention new` micro bench of the same shape (T = 1, past 512, 16 / 8 heads x 128). Ryzen 9 7950X
+(fedora-ws, shared with other agents' jobs, load 5-35), 4 threads pinned to cores 8-11 unless noted, AVX-512. Raw data and scripts
+in [`bench/results/s369/`](../bench/results/s369) (`ab.sh` micro A/B, `model_ab.sh` model A/B, `summ.py`; `ab4.txt`, `ab4b.txt` and
+`sweep.txt` are from intermediate versions of the kernel, see below).
+
+**Where the gap comes from.** x86 reproduces it, more strongly: before the change the model's decode attention was 0.36 ms per call
+(profile mean, loaded host) and 109 µs as a per-op minimum (`SHARPLIGHT_CPU_PROFILE=min`), against 52-55 µs in the micro bench. The new
+`AttentionOp.Detail` (per-instance profile) shows the model runs exactly the micro bench's case: f16 caches `[4096, 8, 128]` (row
+stride 1024 values, so one head's rows are 2 KiB apart, as in the micro bench's 513-row cache), one split (8 base tasks = 2 x 4
+threads), the row path (T ≤ 2). Of the candidates in the issue:
+
+* layout / strides / f16 vs f32: identical; only the allocation differs (4096 rows vs 513).
+* past 512 → 576: +12 % keys at the end, ~6 % over the 64 steps.
+* thread split: 8 KV-head tasks on 4 threads balance; on 3 threads (the M1 VM) they go 3 / 3 / 2, and by head the micro bench took
+  73.5 µs at 3 threads against 50.6 µs at 4 (1.45x for 1.33x fewer threads).
+* profiling overhead: negligible (CacheWrite's 1.2 µs per call is the floor; CI's `wall - ops` is -0.0 ms).
+* CacheWrite ordering: one row written before the attention, no effect.
+* **cache residency** (the gap): the micro bench repeats one op over 2 MiB of K / V, which stays in L2 / L3; in the model 28 layers'
+  2.1-2.4 MiB come back from DRAM after 0.6 GB of weights. A by-head task streams 256-byte rows 2 KiB apart, i.e. eight interleaved
+  strided streams per position range, with an x86-only software prefetch (`Simd.Prefetch` is a no-op on Arm64).
+  `BenchTests.AttentionThroughputLayers` (new) times the op over 28 layers' caches, one op per layer, as in a model: by head,
+  135-272 µs per op on the loaded host against 75 µs for one layer.
+
+**Change** (`AttentionOp.Positions.cs`): decode-sized passes (the row path, T ≤ 2, one sequence) with the cache's heads interleaved per
+position (`[ctx, hkv, d]`, rows contiguous) split by key range instead of by KV head: a task takes one token and a range of
+positions for **all** KV heads, so it reads each position's `hkv · d` values (2 KiB here) as one contiguous block, which the hardware
+prefetchers follow. Positions go in blocks of four: `Simd.Dot4x2` (both query heads of a GQA pair against four keys; `Dot4` for odd
+groups) and the new `Simd.Axpy4` (one accumulator pass per four value rows, the same bits as four `Axpy` calls). Splits: one key range
+per thread (`SHARPLIGHT_CPU_ATTENTION_SPLITS_PER_THREAD`, at least 32 keys each, rounded to 8 keys instead of 32 so the ranges are
+equal), merged in parallel by KV head. `SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1` restores the by-head tasks. The score dots sum in
+`Dot4`'s order, so outputs move in the last bits against the by-head form (as they already did with the thread count via the split
+count); `CachedAttentionDecodeByPosition` checks GQA groups 1-7, partial blocks, several splits, sinks and a window against the
+reference, and all 2454 Sharplight.Cpu.Tests pass at the default ISA, `v128` and `scalar`.
+
+**Micro bench** (p10 per op, median of 3 interleaved rounds, µs; by head → by position):
+
+| Case | 3 threads | 4 threads | 16 threads |
+| --- | --- | --- | --- |
+| hot, past 512 (`AttentionThroughput`) | 73.5 → 51.5 (1.43x) | 50.6 → 41.2 (1.23x) | 25.1 → 19.8 (1.27x) |
+| hot, past 4096 | 597.6 → 395.6 (1.51x) | 411.4 → 296.0 (1.39x) | 141.2 → 94.5 (1.49x) |
+| 28 layers, past 512 (`AttentionThroughputLayers`) | 106.9 → 80.5 (1.33x) | 76.6 → 67.4 (1.14x) | 55.2 → 37.6 (1.47x) |
+| 28 layers, past 576 | 128.9 → 94.1 (1.37x) | 96.7 → 78.6 (1.23x) | 67.7 → 53.5 (1.27x) |
+| 28 layers, past 4096 | 1040.8 → 751.3 (1.39x) | 861.3 → 669.9 (1.29x) | 815.2 → 610.4 (1.34x) |
+
+The 16-thread runs are on cores 0-15 next to other jobs (sd up to 30 %). Variants measured on the way (28 layers, 4 threads):
+
+* by position with one `Dot` / `Axpy` per head and position (`ab4.txt`): 1.21-1.23x when cold, about even hot (past 512 65 vs 70 µs,
+  4096 436 vs 431 µs).
+* software prefetch of the next 4 / 8 / 16 positions (`sweep.txt`): 5-10 % slower than none (past 4096: 741 / 753 / 737 vs 685 µs);
+  dropped. Two or four key ranges per thread: 5 / 16 % slower than one at past 512, even at 576 and 4096 (the merge grows with the
+  splits); one is the default.
+* serial merge of the splits: at 16 threads the 16 splits x 16 heads of partials made the hot past-512 case 0.87x of by head
+  (28.3 vs 24.7 µs); merged in parallel by KV head it is 1.27x.
+
+**Model** (Qwen3-0.6B Q8_0, `--cpu --bench 512`, 4 threads, by head / by position interleaved, `model_ab.sh`):
+
+| | by head | by position |
+| --- | --- | --- |
+| per-op minimum, 28 layers (2 runs) | 2.993 / 2.993 ms (107 µs per layer) | 2.548 / 2.551 ms (91 µs, 1.17x) |
+| T = 1 profile, attention share of decode ops (3 runs) | 11.8 / 11.5 / 13.3 % | 10.1 / 10.2 / 10.2 % |
+| decode median of 3 runs x 64 steps (3 rounds), tok/s | 34.09 / 34.01 / 34.04 | 35.22 / 35.27 / 35.39 (+3.7 %) |
+
+On x86 attention is only ~10 % of this model's decode, so the step gains 4 %; on CI it is 37 % (N2) / 47 % (M1), where the same
+1.2-1.5x would give 10-15 %. The model's 91 µs is still above the 28-layer micro bench (67 µs) and twice the hot one (41 µs): the K / V
+stream runs at ~24 GB/s on 4 cores here, so decode attention stays memory-bound at depth. The next macos.yml run gives the Arm64 side:
+`attention byhead` against `attention new` (the micro bench including the 28-layer cases), the `cpu-profile` per-call time against
+§188's 0.34 / 0.40 ms, and the `SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1` decode A/B of `cpu_vs_llama.py` (`--ab-env`).

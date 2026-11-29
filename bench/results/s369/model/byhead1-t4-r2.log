@@ -1,0 +1,36 @@
+Graph optimization (sharplight-ir/1): decode 676 -> 676 nodes, decode_embeddings 675 -> 675 nodes, embed 620 -> 620 nodes, classify 620 -> 620 nodes [38 ms]
+Loaded Qwen3-0.6B (decoder): 310 tensors, 0.63 GB, vocab 151936 [295 ms]
+Compiling 676 / 676 (AMD Ryzen 9 7950X 16-Core Processor)
+Compiled 'decode' in 273 ms
+slot 0 AMD Ryzen 9 7950X 16-Core Processor: 30 groups, 1.03 GiB weights+state
+1 segment(s): [0@0: 676 nodes]
+Ready (decode)
+prefill 512 tok: best 425 ms = 1204.5 tok/s | decode: best 33.89, median 31.29, mean 21.75 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 29.50 | prefill median of 5: 431.3 ms = 1187.1 tok/s | per run: prefill 1020.6 ± 264.7 tok/s of 5, decode 21.75 ± 0.00 tok/s of 1 (21.75)
+cpu profile T>1: 3743.9 ms total
+  MatMul.Q8_0 3072x1024+Silu                    576.4 ms  15.4%      196 calls
+  MatMul.Q8_0 1024x3072+Add                     565.0 ms  15.1%      196 calls
+  CachedAttention.tiled                         541.4 ms  14.5%      196 calls
+  MatMul.Q8_0 3072x1024                         501.4 ms  13.4%      196 calls
+  MatMul.Q8_0 1024x2048+Add                     399.9 ms  10.7%      196 calls
+  MatMul.Q8_0 1024x1024                         370.1 ms   9.9%      392 calls
+  MatMul.Q8_0 2048x1024                         360.9 ms   9.6%      196 calls
+  Rope                                          149.4 ms   4.0%      392 calls
+  Binary.Mul                                     95.8 ms   2.6%      196 calls
+  MatMul.Q8_0 151936x1024                        77.4 ms   2.1%        7 calls
+  Row.RmsNorm                                    61.3 ms   1.6%      791 calls
+  CacheWrite                                     37.5 ms   1.0%      392 calls
+  Gather                                          7.4 ms   0.2%       14 calls
+cpu profile T=1: 2963.1 ms total
+  MatMul.Q8_0 151936x1024                       612.2 ms  20.7%       65 calls
+  MatMul.Q8_0 1024x3072+Add                     391.8 ms  13.2%     1820 calls
+  MatMul.Q8_0 3072x1024+Silu                    382.3 ms  12.9%     1820 calls
+  MatMul.Q8_0 3072x1024                         380.6 ms  12.8%     1820 calls
+  CachedAttention.tiled                         340.9 ms  11.5%     1820 calls
+  MatMul.Q8_0 1024x2048+Add                     310.5 ms  10.5%     1820 calls
+  MatMul.Q8_0 1024x1024                         262.0 ms   8.8%     3640 calls
+  MatMul.Q8_0 2048x1024                         252.0 ms   8.5%     1820 calls
+  Rope                                           13.9 ms   0.5%     3640 calls
+  Row.RmsNorm                                     6.9 ms   0.2%     7345 calls
+  Binary.Mul                                      5.7 ms   0.2%     1820 calls
+  CacheWrite                                      4.0 ms   0.1%     3640 calls
+  Gather                                          0.3 ms   0.0%      130 calls
