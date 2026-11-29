@@ -321,6 +321,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `general.source_architecture` (`ssm_in` / `ssm_out`, LFM2 `shortconv.*`, RWKV `time_mix_*`, delta-net `ssm_*` / `attn_qkv`; `linear_attention.out`
   is `ssm_out` in Qwen3.5 / GigaChat4, `attn_output` in Kimi-Linear-style hybrids); `quantize --imatrix` maps entries through the package's own weight
   names (`ToCanonical(values, weightNames, arch, …)`). On granite-4.0-h-tiny Q8_0 the 368 entry names equal llama-imatrix b11177's.
+  Fused tensors (#408): the GGUF importer records the per-layer tensors it split in `general.source_fused_tensors`
+  (`CanonicalKeys.SourceFusedTensors`, `GgufFusedTensor`; per file, since Qwen3.5 files come fused and unfused), `Save` merges parts with equal
+  statistics into the fused entry, `ToCanonical` gives it to each part without one of its own. Packages without the record: only the always
+  fused qwen3next `ssm_ba` and plamo2 `attn_qkv` / `ffn_up` are merged. Names equal llama-imatrix's on tiny Qwen3-Next, PLaMo-2, Qwen3.5-0.8B (both forms).
   Non-recurrent mappings with tables of their own (#409) are in `GgufLayerNames.SpecificTables` too: decoder families' `LayerOverrides` (Grok's dense
   `ffn_*` = `mlp.shared.*`), Gemma 3n / 4 extras, the latent decoder's per-arch tables (`ArchitectureLayerTensors`), Zaya1, Inkling / Inkling 2, DeepSeek4;
   a new mapping with its own per-layer table belongs there and in `GgufLayerNamesTests.Architectures`.
