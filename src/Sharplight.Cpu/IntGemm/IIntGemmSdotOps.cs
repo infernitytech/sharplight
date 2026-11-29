@@ -14,4 +14,7 @@ internal interface IIntGemmSdotOps
     /// 4 activation values of row <paramref name="row"/> (int32 lane <paramref name="row"/> of <paramref name="a"/>).
     /// </summary>
     public static abstract Vector128<int> Dot(Vector128<int> acc, Vector128<sbyte> b, Vector128<sbyte> a, [ConstantExpected(Max = (byte)3)] byte row);
+
+    /// <summary><paramref name="acc"/> + <paramref name="x"/> · <paramref name="s"/> per int32 lane (<c>mla</c>).</summary>
+    public static abstract Vector128<int> MultiplyAdd(Vector128<int> acc, Vector128<int> x, Vector128<int> s);
 }

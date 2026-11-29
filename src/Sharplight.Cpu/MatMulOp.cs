@@ -107,6 +107,7 @@ internal sealed unsafe class MatMulOp : CpuOp
     private readonly bool _intGemm;
     private readonly bool _signs;
     private readonly int _group;
+    private readonly IntGemmChunkLayout _layout;
     private readonly Action<int> _packABody;
     private readonly Action<int> _intGemmBody;
     private byte* _aTiles;
@@ -179,6 +180,7 @@ internal sealed unsafe class MatMulOp : CpuOp
         _intGemm = _intDot && IntGemm.Enabled;
         _signs = IntGemm.NeedsSigns(_smallCodes);
         _group = IntGemm.GroupOf(fmt);
+        _layout = IntGemm.LayoutOf(fmt, _group, _signs);
         _packABody = PackABody;
         _intGemmBody = IntGemmBody;
         _xrows = (float**)Mem.Alloc(maxRows * sizeof(float*), false);
@@ -404,7 +406,7 @@ internal sealed unsafe class MatMulOp : CpuOp
             bool accumulate = kb > 0;
             for (int t = t0; t < t1; t++)
             {
-                var p = new IntGemm.Panels(_aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, _signs);
+                var p = new IntGemm.Panels(_aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, _signs, _layout);
                 float* c = y + (long)t * mr * _n + n0;
                 int rows = (int)Math.Min(mr, _m - (long)t * mr);
                 if (rows == mr && cols == nr)

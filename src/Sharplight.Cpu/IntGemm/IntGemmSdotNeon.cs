@@ -14,4 +14,11 @@ internal readonly struct IntGemmSdotNeon : IIntGemmSdotOps
     {
         return Dp.DotProductBySelectedQuadruplet(acc, b, a, row);
     }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<int> MultiplyAdd(Vector128<int> acc, Vector128<int> x, Vector128<int> s)
+    {
+        return AdvSimd.MultiplyAdd(acc, x, s);
+    }
 }

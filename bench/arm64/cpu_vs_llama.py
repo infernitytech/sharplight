@@ -4,7 +4,8 @@
 For every model: `llama-bench -m MODEL -p 128,512 -n 128 -r 3 -t THREADS` and `sharplight MODEL --cpu --bench 128` /
 `--bench 512` (the per-run means of the bench line: prefill of N tokens from an empty cache, then DECODE_RUNS runs of 64 decode
 steps, SHARPLIGHT_BENCH_DECODE_RUNS; #311: 3 by default, so the decode sd says how noisy a host is), then one
-`SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of the first model for the per-op split of prefill and decode. That run also compares its
+`SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of every model (#343: the first one only before) for the per-op split of prefill and
+decode, one `cpu-profile` notice per model. That run also compares its
 own decode wall time per step with the decode ops' time per step (#311: per-step overhead outside the ops, e.g. thread pool
 wake-ups, shows as wall > ops).
 
@@ -181,32 +182,35 @@ def main():
                     f"{fmt(ours)} | {ratio(ours and ours[0], llama.get('tg128', (0,))[0])} |")
     table = "\n".join(rows)
 
-    profile = []
+    profiles = {}
     if not args.no_profile:
-        name = os.path.splitext(os.path.basename(args.models[0]))[0]
-        _, output = sharplight_bench(args, args.models[0], args.out, name, 512, {"SHARPLIGHT_CPU_PROFILE": "1"})
-        profile = profile_excerpt(output)
-        overhead = decode_overhead(output)
-        if overhead:
-            profile.append(overhead)
+        for model in args.models:
+            name = os.path.splitext(os.path.basename(model))[0]
+            _, output = sharplight_bench(args, model, args.out, name, 512, {"SHARPLIGHT_CPU_PROFILE": "1"})
+            profile = profile_excerpt(output)
+            overhead = decode_overhead(output)
+            if overhead:
+                profile.append(overhead)
+            if profile:
+                profiles[os.path.basename(model)] = profile
 
     markdown = f"### Sharplight CPU vs llama.cpp CPU ({args.label})\n\n{table}\n"
-    if profile:
-        markdown += (f"\n`SHARPLIGHT_CPU_PROFILE=1 --cpu --bench 512` on {os.path.basename(args.models[0])} "
+    for model, profile in profiles.items():
+        markdown += (f"\n`SHARPLIGHT_CPU_PROFILE=1 --cpu --bench 512` on {model} "
                      f"(top {TOP_OPS} ops; T=1 decode, T>1 prefill):\n\n```\n" + "\n".join(profile) + "\n```\n")
     with open(os.path.join(args.out, "results.md"), "w", encoding="utf-8") as file:
         file.write(markdown)
     with open(os.path.join(args.out, "results.json"), "w", encoding="utf-8") as file:
         json.dump({"label": args.label, "threads": args.threads, "llama_build": build, "results": results,
-                   "profile": profile}, file, indent=2)
+                   "profiles": profiles}, file, indent=2)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as file:
             file.write(markdown)
     print(markdown)
     annotate(f"cpu-vs-llama.cpp: {args.label}", table)
-    if profile:
-        annotate(f"cpu-profile: {args.label}", "\n".join(profile))
+    for model, profile in profiles.items():
+        annotate(f"cpu-profile: {args.label}: {model}", "\n".join(profile))
     # Fails the step (continue-on-error in the workflow) when no Sharplight run produced a bench line.
     return 0 if any(v for entry in results for v in entry["sharplight"].values()) else 1
 
