@@ -1536,7 +1536,7 @@ so two workgroups fit per multiprocessor: 609 → 520 µs.
   β-free / identity-T variant to skip the solve.
 
   Implemented for the delta and gated delta rules (one query head per key/value head, a decay per head or none) in
-  section 132; the linear / gated rules, per-key-dim decay and grouped query heads keep the per-column kernel.
+  section 132, for the linear / gated rules and grouped query heads in section 159; per-key-dim decay keeps the per-column kernel.
 
 ### 18.7 Open issues
 
@@ -19485,7 +19485,8 @@ walking every token (`GraphLowerer.LinearAttention.cs`, `EmitChunkedLinearAttent
 * q and k are not normalized (`NORM_Q` / `NORM_K` 0); f32 operands take the two-part f16 split, as GatedDeltaRule does.
 
 The `linear` and `gated` rules (no delta correction; they need a β-free variant of the chunked kernels), per-key-dim decay
-and grouped query heads (q_heads > kv_heads, the opposite grouping of GatedDeltaRule) keep the per-column kernel.
+and grouped query heads (q_heads > kv_heads, the opposite grouping of GatedDeltaRule) keep the per-column kernel (the first
+and last since section 159).
 
 Wall time per run (best of 40, all outputs read back, so the readback of y is included), RTX 4090 (GPU 0, which also drives
 the desktop; two alternated rounds, the better of each shown), past state given:
@@ -21591,4 +21592,52 @@ need a run on the RTX PRO 6000 / RTX 4090 (#267).
 M=~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf   # unsloth/Qwen3-8B-GGUF
 for q in 1 0; do SHARPLIGHT_ROW_INVARIANT=4 bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 4 --ctx 2048 \
   --modes greedy --sizes 1,2,3,4 --reps 100 --profile 1,4 --profile-mode greedy --exact-q8 $q; done
+```
+
+## 159. ONNX LinearAttention: the linear / gated rules and grouped query heads on the chunked kernels (N = 1, T = 4096, 8 heads of 128, gated: 53.1 → 3.8 ms on Vulkan, 60.3 → 3.0 ms on CUDA; 32 query heads over 8: 106 → 16.4 ms / 125 → 13.4 ms; RTX 4090) (2026-11-29)
+
+Issue #159 (follow-up of §132). Two more forms of `LinearAttention` leave the per-column kernel for the chunked delta-rule
+kernels (`chunked.slang`, `GraphLowerer.LinearAttention.cs` `EmitChunkedLinearAttention`):
+
+* **`linear` / `gated` rules** (S_t = e^{g_t} S_{t-1} + v_t k_tᵀ): macro `NO_DELTA`, the chunk algebra with Tb = I and
+  R = V, so U = V. `delta_chunk_prep` computes only Q Kᵀ (no K Kᵀ, no forward substitution, no Tb plane; its pX / pB shared
+  tiles are dropped) and writes G and P; `delta_chunk_state` skips K Sᵀ (step 2) and U = Tb R (step 4), as the SSD form does
+  (shared condition `U_IS_V`), and keeps the decayed state update S ← e^{G_last} S + Kᵀ diag(e^{G_last - G}) U. beta is
+  not read (the g pointer stands in).
+* **Grouped query heads** (q_heads = r·kv_heads, query head j reading key/value head j / r): macro `KV_REP` r. The launches
+  run H = q_heads virtual heads (HK = HV = H); virtual head h reads q and writes y of query head h, and k / v / g / beta of
+  key/value head h / r (`delta_chunk_qk`, `delta_chunk_prep`, the V loads of `delta_chunk_state`). Each key/value head's
+  state is so carried r times, identically (same operands, same code): the past state is copied into every copy, copy 0 is
+  written back. That is r times the prep and state work of one state per key/value head, but already 6-10x faster than the
+  per-column kernel, whose thread per state column also loops over the r query heads. One state per key/value head with
+  r P planes and an output loop over the group in the state pass is left as a follow-up.
+* Per-key-dim decay ([N, T, Hkv·Dk]) stays on the per-column kernel (the chunk algebra needs a scalar decay per row).
+
+Wall time per run (best of 40, all outputs read back, so the readback of y is included: 64 MB for 32 query heads of 128 at
+T = 4096), RTX 4090 (GPU 1, not driving the desktop), past state given, the better of two alternated rounds:
+
+| N × T, Hq / Hkv × D, rule | Vulkan per-column | Vulkan chunked | CUDA per-column | CUDA chunked |
+|---|---|---|---|---|
+| 1 × 4096, 8 / 8 × 128, gated | 53.1 ms | 3.8 ms | 60.3 ms | 3.0 ms |
+| 1 × 4096, 8 / 8 × 128, linear | 38.5 ms | 3.7 ms | 43.3 ms | 3.0 ms |
+| 4 × 1024, 8 / 8 × 128, gated | 16.0 ms | 3.9 ms | 17.0 ms | 3.3 ms |
+| 16 × 256, 8 / 8 × 64, linear | 2.3 ms | 1.9 ms | 2.3 ms | 1.8 ms |
+| 1 × 4096, 16 / 8 × 128, gated_delta | 67.7 ms | 8.3 ms | 84.7 ms | 6.1 ms |
+| 1 × 4096, 32 / 8 × 128, gated_delta | 106.0 ms | 16.4 ms | 125.4 ms | 13.4 ms |
+| 1 × 4096, 32 / 8 × 128, gated | 116.6 ms | 15.8 ms | 122.5 ms | 13.6 ms |
+| 4 × 1024, 16 / 4 × 128, delta | 27.7 ms | 7.8 ms | 30.4 ms | 6.4 ms |
+| (§132 rows, re-run) 1 × 4096, 8 / 8 × 128, gated_delta | 48.6 ms | 4.8 ms | 64.2 ms | 3.4 ms |
+
+The Vulkan chunked 4 × 1024 gated_delta and 16 × 256 delta rows read 12.0 / 5.7 ms in the first round and 4.0 / 2.1 ms in the
+second (a first-round outlier; §132 had 3.9 / 1.9 ms).
+
+Accuracy: `DeviceExtendedOpsTests.ChunkedDeltaRule_MatchesCpu` now has 12 cases (all four rules; T = 64, 100, 128, 150; with
+and without past state; 2, 4, 6 and 8 query heads over 2 key/value heads of 32) and matches the CPU op to 1e-4 relative on
+Vulkan and CUDA. With `SHARPLIGHT_DELTA_CHUNK_PARTS=1` six of them exceed it (including both linear cases and the grouped
+delta / linear ones), which shows the chunked path is the one running; the gated and gated delta cases stay within 1e-4 with
+one f16 part (the decay keeps the state small; the timings above show they run chunked).
+
+```
+SHARPLIGHT_BENCH=1 [SHARPLIGHT_TEST_PROVIDER=cuda] [SHARPLIGHT_DELTA_CHUNK=0] \
+  dotnet run --project tests/Sharplight.Import.Onnx.Tests -c Release --no-build -- -method "*LinearAttentionBenchTests*"
 ```
