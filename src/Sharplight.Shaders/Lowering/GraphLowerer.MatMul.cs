@@ -43,9 +43,9 @@ public sealed partial class GraphLowerer
     /// Use the workgroup-scope matrix GEMM (<see cref="DeviceFeatures.MatrixWorkgroup"/>) for prefill matmuls when the
     /// device has it. Off by default: on the drivers measured so far (NVIDIA Blackwell, 2026) the kernel-staged
     /// gemm_cm2 is as fast for f16 weights and ~1.5x faster for q8_0, whose decode-on-load is per element.
-    /// Defaults to true only when <c>SHARPLIGHT_GEMM_NV2=1</c> is set. Process-wide; set before lowering.
+    /// <see cref="MatMulKernelOptions.PreferWorkgroupMatrixGemm"/> of the compilation turns it on; without it, <c>SHARPLIGHT_GEMM_NV2=1</c>.
     /// </summary>
-    public static bool PreferWorkgroupMatrixGemm { get; set; } = DiagnosticSwitches.WorkgroupMatrixGemm;
+    private bool PreferWorkgroupMatrixGemm => _opt.Compile.MatMulKernels?.PreferWorkgroupMatrixGemm ?? DiagnosticSwitches.WorkgroupMatrixGemm;
 
     /// <summary>
     /// Matrix-vector variants for up to 8 rows of x (memory bound: decode, small batches). Rows up to <see cref="InvariantRows"/>

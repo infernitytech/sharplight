@@ -12,7 +12,7 @@ namespace Sharplight.Video.Ffmpeg;
 internal static class FfmpegLoader
 {
     /// <summary>The libraries in load order (each only depends on the ones before it).</summary>
-    public static readonly string[] Libraries = ["avutil", "swresample", "swscale", "avcodec", "avformat", "avfilter"];
+    internal static readonly string[] Libraries = ["avutil", "swresample", "swscale", "avcodec", "avformat", "avfilter"];
 
     private static readonly Lazy<LoadResult> s_result = new(Load, LazyThreadSafetyMode.ExecutionAndPublication);
 

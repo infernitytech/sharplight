@@ -21,7 +21,7 @@ internal static class LatentDiffusionSource
     public const string SecondTextEncoderPrefix = "text_encoder_2.";
 
     /// <summary>The SD 1.x / 2.x latent-to-RGB preview factors ([4, 3], row-major).</summary>
-    public static readonly float[] StableDiffusion1RgbFactors =
+    internal static readonly float[] StableDiffusion1RgbFactors =
     [
         0.3512f, 0.2297f, 0.3227f,
         0.3250f, 0.4974f, 0.2350f,
