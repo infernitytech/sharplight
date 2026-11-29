@@ -116,36 +116,75 @@ internal sealed unsafe class BinaryOp : CpuOp
     {
         long s = c * _perChunk;
         long e = Math.Min(_outer, s + _perChunk);
+        if (s >= e)
+        {
+            return;
+        }
         int rank = _y.Rank;
+        int top = _top;
         long l = _l;
         long sa = _sa[rank - 1];
         long sb = _sb[rank - 1];
-        for (long r = s; r < e; r++)
+        long[] dims = _y.Dims;
+        long[] ys = _y.Strides;
+        long[] sak = _sa;
+        long[] sbk = _sb;
+
+        // Decompose the chunk's first row once, then step the walked dims like an odometer (#310): short rows at pixel
+        // strides (a channels-last concat slice, 16 of 48 floats per pixel) no longer pay two 64-bit divisions per row.
+        Span<long> ix = stackalloc long[Math.Max(top + 1, 1)];
+        long ao = 0;
+        long bo = 0;
+        long yo = 0;
+        long rr = s;
+        for (int k = top; k >= 1; k--)
         {
-            long ao = 0;
-            long bo = 0;
-            long yo = 0;
-            long rr = r;
-            for (int k = _top; k >= 1; k--)
+            long d = dims[k];
+            long q = rr / d;
+            long i = rr - q * d;
+            rr = q;
+            ix[k] = i;
+            ao += i * sak[k];
+            bo += i * sbk[k];
+            yo += i * ys[k];
+        }
+        if (rank >= 2)
+        {
+            ix[0] = rr;
+            ao += rr * sak[0];
+            bo += rr * sbk[0];
+            yo += rr * ys[0];
+        }
+        float* a = (float*)_a.P;
+        float* b = (float*)_b.P;
+        float* y = (float*)_y.P;
+        BinaryKind kind = _kind;
+        bool fmod = _fmod;
+        bool yDense = _yDense;
+        for (long r = s; ; )
+        {
+            Apply(kind, a + ao, sa, b + bo, sb, y + (yDense ? r * l : yo), l, fmod);
+            if (++r >= e)
             {
-                long d = _y.Dims[k];
-                long q = rr / d;
-                long ix = rr - q * d;
-                rr = q;
-                ao += ix * _sa[k];
-                bo += ix * _sb[k];
-                yo += ix * _y.Strides[k];
+                break;
             }
-            if (rank >= 2)
+            // Carry from the innermost walked dim; dim 0 never wraps inside the output.
+            int k = top;
+            while (true)
             {
-                ao += rr * _sa[0];
-                bo += rr * _sb[0];
-                yo += rr * _y.Strides[0];
+                ao += sak[k];
+                bo += sbk[k];
+                yo += ys[k];
+                if (k == 0 || ++ix[k] < dims[k])
+                {
+                    break;
+                }
+                ix[k] = 0;
+                ao -= dims[k] * sak[k];
+                bo -= dims[k] * sbk[k];
+                yo -= dims[k] * ys[k];
+                k--;
             }
-            float* pa = (float*)_a.P + ao;
-            float* pb = (float*)_b.P + bo;
-            float* py = (float*)_y.P + (_yDense ? r * l : yo);
-            Apply(_kind, pa, sa, pb, sb, py, l, _fmod);
         }
     }
 

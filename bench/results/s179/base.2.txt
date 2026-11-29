@@ -1,0 +1,87 @@
+RESULT {"manifest":"yolov10n.json","provider":"cpu","stage":"ok","model":"yolov10n","batch":1,"reducedPrecision":false,"splitHalf":true,"fastPrecision":false,"device":"cpu:0 AMD EPYC 7663 56-Core Processor (Cpu, 119209 MiB)","importMs":224,"nodes":327,"compileMs":189,"segments":1,"fallbackSegments":0,"fallbackOps":{},"segmentEnds":{},"fixedBatch":false,"firstRunMs":158.365,"outputs":[{"Name":"output0","Count":300,"MaxAbs":6.593763828277588E-07,"MaxRel":1.243679018952263E-05,"Rms":6.21362975169059E-06,"Scale":1,"Ok":true}],"parityOk":true,"worstRms":6.21362975169059E-06,"earlyRunsMs":[27.315,22.185,20.06,19.348,20.011],"minMs":17.567,"medMs":17.958,"runs":60,"readMinMs":0.005}
+cpu profile (sum of per-op minima): 16.892 ms
+  Conv.cl+Silu                                 8.118 ms  48.1%     28 ops
+  Conv.cl.1x1+Silu                             5.093 ms  30.1%     32 ops
+  Binary.Add                                   0.805 ms   4.8%     10 ops
+  Conv.cl.depthwise+Silu                       0.587 ms   3.5%      9 ops
+  Conv.cl.1x1                                  0.429 ms   2.5%      8 ops
+  Concat                                       0.292 ms   1.7%      5 ops
+  BatchMatMul                                  0.244 ms   1.4%      2 ops
+  Copy                                         0.224 ms   1.3%      6 ops
+  Row.Softmax                                  0.222 ms   1.3%      2 ops
+  TopK                                         0.213 ms   1.3%      2 ops
+  Conv.cl.depthwise                            0.158 ms   0.9%      4 ops
+  Unary.Sigmoid                                0.112 ms   0.7%      1 ops
+  Resize.nearest                               0.093 ms   0.6%      2 ops
+  GatherElements                               0.086 ms   0.5%      3 ops
+  Pool.cl.max                                  0.057 ms   0.3%      3 ops
+  Conv.1x1                                     0.048 ms   0.3%      1 ops
+  Conv.cl.1x1+Add                              0.046 ms   0.3%      1 ops
+  Reduce.Max                                   0.033 ms   0.2%      1 ops
+  Binary.Mul                                   0.014 ms   0.1%      1 ops
+  Binary.Sub                                   0.009 ms   0.1%      1 ops
+  Cast.f32->i32                                0.005 ms   0.0%      3 ops
+  Int.Mod                                      0.002 ms   0.0%      1 ops
+  Int.Div                                      0.002 ms   0.0%      1 ops
+  Cast.i32->f32                                0.000 ms   0.0%      3 ops
+slowest instances:
+  Conv.cl+Silu                 1x64x80x80>64 k3s1 472MF tasks 1x134     729.5 us
+  Conv.cl+Silu                 1x64x80x80>64 k3s1 472MF tasks 1x134     725.4 us
+  Conv.cl+Silu                 1x3x640x640>16 k3s2 88MF rows tasks 1x59     629.2 us
+  Conv.cl+Silu                 1x16x320x320>32 k3s2 236MF tasks 1x105     593.2 us
+  Conv.cl+Silu                 1x32x160x160>64 k3s2 236MF tasks 1x89     430.1 us
+  Conv.cl+Silu                 1x128x40x40>64 k3s1 236MF tasks 1x89     366.7 us
+  Conv.cl.1x1+Silu             1x64x80x80>128 k1s1 105MF tasks 1x60     354.5 us
+  Conv.cl+Silu                 1x16x160x160>16 k3s1 118MF tasks 1x68     335.7 us
+  Conv.cl+Silu                 1x16x160x160>16 k3s1 118MF tasks 1x68     310.9 us
+  Conv.cl.1x1+Silu             1x192x80x80>64 k1s1 157MF tasks 1x72     302.9 us
+  Conv.cl.1x1+Silu             1x48x160x160>32 k1s1 79MF tasks 1x55     291.6 us
+  Conv.cl.1x1+Silu             1x32x160x160>32 k1s1 52MF tasks 1x44     290.5 us
+  Conv.cl+Silu                 1x32x80x80>32 k3s1 118MF tasks 1x72      261.5 us
+  Conv.cl.1x1+Silu             1x384x40x40>128 k1s1 157MF tasks 1x89     260.6 us
+  Conv.cl.1x1+Silu             1x128x80x80>64 k1s1 105MF tasks 1x60     246.1 us
+  Conv.cl.1x1+Silu             1x128x40x40>256 k1s1 105MF tasks 1x67     241.0 us
+  Conv.cl+Silu                 1x32x80x80>32 k3s1 118MF tasks 1x72      236.3 us
+  Conv.cl+Silu                 1x32x80x80>32 k3s1 118MF tasks 1x72      232.4 us
+  Conv.cl.1x1+Silu             1x64x80x80>80 k1s1 66MF tasks 1x49       225.7 us
+  Conv.cl+Silu                 1x32x80x80>32 k3s1 118MF tasks 1x72      220.0 us
+  Conv.cl+Silu                 1x32x80x80>32 k3s1 118MF tasks 1x72      219.5 us
+  Conv.cl+Silu                 1x32x80x80>32 k3s1 118MF tasks 1x72      219.5 us
+  Conv.cl.1x1+Silu             1x80x80x80>80 k1s1 82MF tasks 1x60       217.9 us
+  Conv.cl.1x1+Silu             1x96x80x80>64 k1s1 79MF tasks 1x60       211.7 us
+  Conv.cl+Silu                 1x64x80x80>64 k3s2 118MF tasks 1x67      203.4 us
+  Conv.cl+Silu                 1x64x40x40>64 k3s1 118MF tasks 1x67      201.2 us
+  Conv.cl+Silu                 1x64x40x40>64 k3s1 118MF tasks 1x67      199.7 us
+  Conv.cl+Silu                 1x64x40x40>64 k3s1 118MF tasks 1x67      199.5 us
+  Conv.cl+Silu                 1x64x40x40>64 k3s1 118MF tasks 1x67      198.8 us
+  Conv.cl+Silu                 1x64x40x40>64 k3s1 118MF tasks 1x67      198.1 us
+  Conv.cl+Silu                 1x64x40x40>64 k3s1 118MF tasks 1x67      196.0 us
+  Conv.cl+Silu                 1x64x40x40>64 k3s1 118MF tasks 1x67      195.7 us
+  Conv.cl+Silu                 1x64x40x40>64 k3s1 118MF tasks 1x67      195.7 us
+  Conv.cl+Silu                 1x64x40x40>64 k3s1 118MF tasks 1x67      194.9 us
+  Conv.cl+Silu                 1x128x20x20>128 k3s1 118MF tasks 2x34     193.9 us
+  Conv.cl+Silu                 1x128x20x20>128 k3s1 118MF tasks 2x34     189.6 us
+  Conv.cl.1x1+Silu             1x512x20x20>256 k1s1 105MF tasks 1x67     189.1 us
+  Conv.cl.1x1+Silu             1x256x40x40>128 k1s1 105MF tasks 1x67     184.9 us
+  Conv.cl+Silu                 1x256x20x20>64 k3s1 118MF tasks 2x34     184.0 us
+  Row.Softmax                                                           167.8 us
+  BatchMatMul                                                           165.3 us
+  Conv.cl.1x1+Silu             1x192x40x40>128 k1s1 79MF tasks 1x54     158.3 us
+  Conv.cl.1x1+Silu             1x192x40x40>128 k1s1 79MF tasks 1x54     156.8 us
+  Concat                       ax2 1x144x6400 s144,1,144+1x144x1600 s144,1,144+1x144x400 s144,1,144 > 1x144x8400 s1209600,1,144     154.6 us
+  Conv.cl.depthwise+Silu       1x80x80x80 k3s1 tasks 80x1               151.9 us
+  Conv.cl.1x1+Silu             1x384x20x20>256 k1s1 79MF tasks 1x67     151.6 us
+  Conv.cl.1x1+Silu             1x64x80x80>64 k1s1 52MF tasks 1x49       151.3 us
+  Binary.Add                   1x160x160x16 s1228800,7680,48,1 1x160x160x16 d > 1x160x160x16 s1228800,7680,48,1     149.9 us
+  Conv.cl.1x1                  1x80x80x80>80 k1s1 82MF tasks 1x60       149.5 us
+  Conv.cl.1x1+Silu             1x192x40x40>128 k1s1 79MF tasks 1x54     148.9 us
+  Conv.cl.1x1+Silu             1x384x20x20>256 k1s1 79MF tasks 1x67     148.6 us
+  Conv.cl.1x1+Silu             1x384x20x20>256 k1s1 79MF tasks 1x67     144.6 us
+  TopK                                                                  141.9 us
+  Conv.cl.1x1+Silu             1x128x40x40>128 k1s1 52MF tasks 1x45     128.6 us
+  Conv.cl.1x1+Silu             1x128x40x40>128 k1s1 52MF tasks 1x45     122.1 us
+  Conv.cl.depthwise+Silu       1x256x20x20 k7s1 tasks 20x2              114.6 us
+  Binary.Add                   1x80x80x32 s819200,10240,128,1 1x80x80x32 d > 1x80x80x32 s819200,10240,128,1     112.6 us
+  Concat                       ax1 1x4x8400 d+1x80x8400 s672000,1,80 > 1x84x8400 s705600,1,84     112.2 us
+  Unary.Sigmoid                                                         112.0 us
+  Conv.cl.1x1+Silu             1x256x20x20>256 k1s1 52MF tasks 1x34     108.9 us
