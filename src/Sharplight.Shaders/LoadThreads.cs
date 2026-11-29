@@ -102,7 +102,9 @@ internal static class LoadThreads
         protected override void QueueTask(Task task)
         {
             _queue.Add(task);
-            if (Volatile.Read(ref _idle) > 0)
+            // Enough idle threads for every queued task: no new thread. (Only checking for an idle thread left a burst of tasks queued
+            // behind one idle thread, which ran a ForEachAsync of 8 one item at a time.)
+            if (Volatile.Read(ref _idle) >= _queue.Count)
             {
                 return;
             }

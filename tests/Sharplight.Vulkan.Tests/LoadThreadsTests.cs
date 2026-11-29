@@ -41,6 +41,28 @@ public sealed class LoadThreadsTests
     }
 
     [Fact]
+    public async Task ForEach_runs_in_parallel_when_the_scheduler_has_an_idle_thread()
+    {
+        // Leaves an idle thread on the scheduler: a burst of tasks queued behind it must still start threads of their own.
+        await LoadThreads.ForEachAsync([0], 1, _ => { }, CancellationToken.None);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        int concurrent = 0;
+        int peak = 0;
+        await LoadThreads.ForEachAsync(Enumerable.Range(0, 32).ToArray(), 8, _ =>
+        {
+            int now = Interlocked.Increment(ref concurrent);
+            int seen;
+            while ((seen = Volatile.Read(ref peak)) < now && Interlocked.CompareExchange(ref peak, now, seen) != seen)
+            {
+            }
+
+            Thread.Sleep(50);
+            Interlocked.Decrement(ref concurrent);
+        }, CancellationToken.None);
+        Assert.True(peak >= Math.Min(4, Environment.ProcessorCount), $"peak concurrency {peak} of 8");
+    }
+
+    [Fact]
     public async Task ForEach_faults_with_the_first_exception_and_stops_starting_items()
     {
         int started = 0;
