@@ -23156,3 +23156,46 @@ macos.yml's `int-dot neondot` / `int-dot neon` notices carry next to the fused f
 main after the merge (`python3 bench/arm64/read_ci_results.py`): the two spreads per tier, fused Q5_0 against 4.3 / 2.1 GB/s, and
 Qwen2.5-0.5B Q4_K_M decode tok/s against llama.cpp (0.69x N2 / 0.78x M1 before). If the register form wins on Arm64, flip the default
 (`IntDot.s_q5SpreadCompare`).
+
+### 181.1 Arm64 numbers from CI (#342): the register spread wins on `neondot`, the table on `neon`; the default is now per form
+
+`macos.yml` run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362) on main, commit 8ac1e3aa (the
+first with #326), jobs `linux-arm64` (Neoverse N2, 4 vCPU), `macos` (Cpu + Vulkan, Apple M1 VM, 3 vCPU; the micro bench) and
+`macos-bench` (M1 VM; cpu-vs-llama.cpp); raw annotations in [`bench/results/arm64-342/`](../bench/results/arm64-342)
+(`python3 bench/arm64/read_ci_results.py --run 46233111362`).
+
+`IntDotSdotTests.MatvecMicroBench`, Q5_0, one thread, 16 MiB of K = 1024 rows, weight GB/s. The spread line times both
+spreads on the same rows; the fused line is the default dispatch of that build (the table) in a separate pass, so the two table
+figures differ by the run-to-run noise (≈ 10 %):
+
+| host, tier | spread: table | spread: cmtst | cmtst / table | fused (table default) | fused before #326 (§170.1) | decode + dot |
+| --- | --- | --- | --- | --- | --- | --- |
+| N2 `neondot` | 4.4 | **5.7** | 1.30x | 3.9 | 4.3 | 3.4 |
+| N2 `neon` | **2.8** | 2.3 | 0.82x | 2.6 | 2.1 | 1.9 |
+| M1 `neondot` | 4.7 | **10.2** | 2.17x | 5.2 | – | 5.2 |
+| M1 `neon` | **3.0** | 2.7 | 0.90x | 3.0 | – | 3.6 |
+
+So the table, llama.cpp's form, is slower than the register form wherever `sdot` does the products: there the vector pipes are not
+the bottleneck, and the table's per-8-values byte extract + `ldr d` + lane insert chain (integer and load pipes, a dependent
+`ins`) costs more than the 8 vector ops it saves. On the M1 the register form more than doubles. On `neon` (`smull` / `saddlp`
+products, the vector pipes saturated) the table's saved vector ops win, by 10-20 %. Since this change the default is per form:
+`Q5SpreadCompare` on the `sdot` forms (`IntDotSdotNeon`, and the SSSE3 emulation, where §181's x86 numbers also favour it),
+`Q5SpreadTable` on `IntDotSdotWidenNeon`; `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one on every form. Both give the
+same bits (`IntDotSdotTests`, which passed on both runners in this run: Sharplight.Cpu.Tests 2326 passed / 0 failed on each,
+the N2's `neon`-tier run 302 / 0).
+
+Decode against llama.cpp 1ab7e5a CPU in the same run (tok/s; Sharplight: 3 runs of 64 steps after the 128-token prompt, llama.cpp
+tg128; ratio in brackets; before = §170.1, run 46226283204, llama.cpp b11177), i.e. still with the table default on `neondot`:
+
+| Host | Model | llama.cpp | before (§170.1) | with the table (#326) |
+| --- | --- | --- | --- | --- |
+| N2, 4 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 75.7 ± 0.6 | 51.7 (0.69x) | 49.5 ± 2.6 (0.65x) |
+| N2, 4 vCPU | Qwen3-0.6B Q8_0 | 83.0 ± 1.4 | 51.6 (0.58x) | 50.0 ± 0.4 (0.60x) |
+| M1 VM, 3 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 96.5 ± 7.5 | 67.7 (0.78x) | 53.5 ± 4.6 (0.55x) |
+| M1 VM, 3 vCPU | Qwen3-0.6B Q8_0 | 67.7 ± 17.5 | 43.4 (0.79x) | 62.2 ± 4.8 (0.92x) |
+
+The Q5_0 matvecs per call in the decode profile (`--bench 512`, T=1, 65 steps) moved the same way: gate 0.206 → 0.219 ms (N2),
+0.191 → 0.228 ms (M1), up 0.185 → 0.194 / 0.181 → 0.215 ms; Q5_0 is now 56 % (N2) / 62 % (M1) of the decode op time. Qwen3-0.6B
+(no Q5_0) moved by +43 % on the M1 (other merges between the two runs and the VM's noise; llama.cpp's own M1 tg128 sd is 26 %). The table thus cost Qwen2.5 about 5 % (N2) to 20 % (M1)
+of its decode; the register form, at 1.3x / 2.2x the table's single-thread rate, should more than make up for it. The decode
+figures with the new default come from the next macos.yml run on main (#347).

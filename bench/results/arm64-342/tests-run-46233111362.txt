@@ -1,0 +1,23 @@
+run 46233111362 (2026-11-29T06:21:29Z, 8ac1e3aa, https://github.com/infernitytech/sharplight/actions/runs/46233111362)
+
+## xunit-counts (job 'Linux arm64 (Cpu)')
+
+cpu-tests: total 2414, passed 2326, failed 0, skipped 88
+cpu-neon-tests: total 303, passed 302, failed 0, skipped 1
+
+## xunit-counts (job 'macOS arm64 (Metal)')
+
+metal-unit-tests: total 11, passed 9, failed 0, skipped 2
+metal-core-tests: total 814, passed 813, failed 0, skipped 1
+metal-attention-tests: total 114, passed 114, failed 0, skipped 0
+metal-quant-tests: total 618, passed 617, failed 0, skipped 1
+metal-other-tests: total 550, passed 485, failed 0, skipped 65
+
+## xunit-counts (job 'macOS arm64 (Cpu + Vulkan via MoltenVK)')
+
+cpu-tests: total 2414, passed 2326, failed 0, skipped 88
+vulkan-core-tests: total 814, passed 813, failed 0, skipped 1
+vulkan-mmq-tests: total 93, passed 93, failed 0, skipped 0
+vulkan-quant-tests: total 525, passed 524, failed 0, skipped 1
+vulkan-other-tests: total 664, passed 624, failed 0, skipped 40
+

@@ -190,17 +190,27 @@ internal static unsafe partial class IntDot
 
     /// <summary>
     /// Q5_0 { f16 d; u32 qh; u8 qs[16] }: the nibbles minus 16 where the fifth bit of qh is clear (llama.cpp's
-    /// <c>ggml_vec_dot_q5_0_q8_0</c>), i.e. the weights q - 16. The fifth-bit spread is <see cref="Q5SpreadTable"/> (#326;
-    /// <c>SHARPLIGHT_CPU_Q5_SPREAD=cmtst</c> takes <see cref="Q5SpreadCompare"/>).
+    /// <c>ggml_vec_dot_q5_0_q8_0</c>), i.e. the weights q - 16. The fifth-bit spread is the register form <see cref="Q5SpreadCompare"/>
+    /// on the <c>sdot</c> forms and the offset table <see cref="Q5SpreadTable"/> on the widening <c>neon</c> form, the faster one of each
+    /// on the Neoverse N2 and the M1 (#342, benchmarks §181: <c>neondot</c> 1.3x / 2.2x, <c>neon</c> 1.2x / 1.1x the other);
+    /// <c>SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst</c> forces one on every form.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float DotQ5_0Sdot<TOps>(byte* p, Q8Row x, int k)
-        where TOps : struct, IIntDotSdotOps => s_q5SpreadCompare
+        where TOps : struct, IIntDotSdotOps => (s_q5Spread ?? typeof(TOps) != typeof(IntDotSdotWidenNeon))
             ? DotQ5_0Sdot<TOps, Q5SpreadCompare>(p, x, k)
             : DotQ5_0Sdot<TOps, Q5SpreadTable>(p, x, k);
 
-    /// <summary><c>SHARPLIGHT_CPU_Q5_SPREAD=cmtst</c>: the register spread <see cref="Q5SpreadCompare"/> instead of the table (A/B, #326).</summary>
-    private static readonly bool s_q5SpreadCompare = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_Q5_SPREAD") == "cmtst";
+    /// <summary>
+    /// <c>SHARPLIGHT_CPU_Q5_SPREAD</c>: <c>cmtst</c> = true (<see cref="Q5SpreadCompare"/> on every form), <c>table</c> = false
+    /// (<see cref="Q5SpreadTable"/> on every form), unset = null (per form, see <see cref="DotQ5_0Sdot{TOps}"/>; A/B, #326 / #342).
+    /// </summary>
+    private static readonly bool? s_q5Spread = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_Q5_SPREAD") switch
+    {
+        "cmtst" => true,
+        "table" => false,
+        _ => null,
+    };
 
     /// <summary><see cref="DotQ5_0Sdot{TOps}"/> with the fifth-bit spread <typeparamref name="TSpread"/> (every spread gives the same bits).</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
