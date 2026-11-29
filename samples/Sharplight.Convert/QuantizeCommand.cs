@@ -201,7 +201,7 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
                 throw new SampleException("--imatrix and --calibrate exclude each other.", ExitCodes.UsageError);
             }
 
-            options.Importance = LoadImportance(imatrix, output);
+            options.Importance = LoadImportance(imatrix, path, parseResult.GetValue(_sourceArch), output);
         }
         else if (parseResult.GetValue(_calibrate) is { } text)
         {
@@ -231,7 +231,7 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
     }
 
     /// <summary>The imatrix file's entries under the package's weight names.</summary>
-    private static IReadOnlyDictionary<string, float[]> LoadImportance(string imatrix, TextWriter output)
+    private static IReadOnlyDictionary<string, float[]> LoadImportance(string imatrix, string package, string? sourceArchitecture, TextWriter output)
     {
         if (!File.Exists(imatrix))
         {
@@ -248,7 +248,9 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
             throw new SampleException($"Cannot read the importance matrix '{imatrix}': {error.Message}", ExitCodes.UsageError);
         }
 
-        var mapped = ImportanceMatrixFile.ToCanonical(values, out var unmapped);
+        var info = ModelPackageReader.Open(package);
+        var mapped = ImportanceMatrixFile.ToCanonical(values, info.Weights.Select(w => w.Name), sourceArchitecture ?? PackageArgument.SourceArchitecture(info),
+            PackageArgument.SourceFusedTensors(info), out var unmapped);
         output.WriteLine($"Importance matrix: {values.Count} entries.");
         if (unmapped.Count > 0)
         {

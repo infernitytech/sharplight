@@ -1,0 +1,56 @@
+== granite-4.0-h-tiny-Q8_0.gguf round 1 main
+--- prefill T=2048 profile, segment 0
+    17.760 ms  20.9%     36x  min    492.5 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+     1.685 ms   2.0%     36x  min     46.1 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     0.483 ms   0.6%      4x  min    120.6 us  attention attn_prefill_native T=2048,R=1|1,2,3
+     0.158 ms   0.2%     36x  min      3.8 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+prefill 2048 tok: best 86 ms = 23709.4 tok/s | decode: best 145.46, median 144.88, mean 144.45 tok/s | GPU ms/step: best 4.08, median 4.10, wall best 6.87 | prefill median of 5: 88.5 ms = 23141.0 tok/s | per run: prefill 23155.4 ± 537.3 tok/s of 5, decode 144.45 ± 0.00 tok/s of 1 (144.45)
+== granite-4.0-h-tiny-Q8_0.gguf round 1 branch
+--- prefill T=2048 profile, segment 0
+    16.447 ms  19.9%     36x  min    434.2 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+     1.523 ms   1.8%     36x  min     39.9 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     0.474 ms   0.6%      4x  min    111.6 us  attention attn_prefill_native T=2048,R=1|1,2,3
+     0.160 ms   0.2%     36x  min      3.9 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+prefill 2048 tok: best 85 ms = 23960.6 tok/s | decode: best 144.83, median 143.48, mean 142.63 tok/s | GPU ms/step: best 4.09, median 4.11, wall best 6.90 | prefill median of 5: 85.5 ms = 23951.9 tok/s | per run: prefill 23770.3 ± 323.6 tok/s of 5, decode 142.63 ± 0.00 tok/s of 1 (142.63)
+== granite-4.0-h-tiny-Q8_0.gguf round 2 main
+--- prefill T=2048 profile, segment 0
+    16.560 ms  20.4%     36x  min    458.8 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+     1.573 ms   1.9%     36x  min     42.0 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     0.447 ms   0.6%      4x  min    111.4 us  attention attn_prefill_native T=2048,R=1|1,2,3
+     0.163 ms   0.2%     36x  min      3.9 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+prefill 2048 tok: best 86 ms = 23697.0 tok/s | decode: best 144.97, median 143.87, mean 143.47 tok/s | GPU ms/step: best 4.08, median 4.11, wall best 6.90 | prefill median of 5: 86.5 ms = 23687.7 tok/s | per run: prefill 23645.8 ± 86.8 tok/s of 5, decode 143.47 ± 0.00 tok/s of 1 (143.47)
+== granite-4.0-h-tiny-Q8_0.gguf round 2 branch
+--- prefill T=2048 profile, segment 0
+    15.652 ms  19.5%     36x  min    433.2 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+     1.460 ms   1.8%     36x  min     39.9 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     0.451 ms   0.6%      4x  min    111.6 us  attention attn_prefill_native T=2048,R=1|1,2,3
+     0.165 ms   0.2%     36x  min      3.8 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+prefill 2048 tok: best 86 ms = 23876.2 tok/s | decode: best 143.61, median 142.04, mean 141.03 tok/s | GPU ms/step: best 4.11, median 4.13, wall best 6.96 | prefill median of 5: 86.2 ms = 23758.9 tok/s | per run: prefill 23536.2 ± 590.1 tok/s of 5, decode 141.03 ± 0.00 tok/s of 1 (141.03)
+== Qwen3.5-0.8B round 1 main
+--- prefill T=2048 profile, segment 0
+     8.803 ms  25.6%     18x  min    487.4 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+     1.614 ms   4.7%     18x  min     88.7 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     1.527 ms   4.4%      6x  min    253.8 us  attention attn_prefill_native T=2048,R=1|1,2,3
+     1.094 ms   3.2%     18x  min     58.4 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+prefill 2048 tok: best 37 ms = 55913.8 tok/s | decode: best 251.95, median 249.96, mean 248.88 tok/s | GPU ms/step: best 2.59, median 2.61, wall best 3.97 | prefill median of 5: 36.7 ms = 55842.9 tok/s | per run: prefill 55793.6 ± 110.8 tok/s of 5, decode 248.88 ± 0.00 tok/s of 1 (248.88)
+== Qwen3.5-0.8B round 1 branch
+--- prefill T=2048 profile, segment 0
+     7.398 ms  22.7%     18x  min    410.4 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+     1.526 ms   4.7%      6x  min    253.9 us  attention attn_prefill_native T=2048,R=1|1,2,3
+     1.273 ms   3.9%     18x  min     69.6 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     1.098 ms   3.4%     18x  min     58.4 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+prefill 2048 tok: best 35 ms = 58966.0 tok/s | decode: best 251.31, median 249.70, mean 249.07 tok/s | GPU ms/step: best 2.59, median 2.61, wall best 3.98 | prefill median of 5: 34.8 ms = 58919.3 tok/s | per run: prefill 58885.8 ± 75.5 tok/s of 5, decode 249.07 ± 0.00 tok/s of 1 (249.07)
+== Qwen3.5-0.8B round 2 main
+--- prefill T=2048 profile, segment 0
+     8.255 ms  25.5%     18x  min    457.4 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+     1.505 ms   4.7%     18x  min     82.9 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     1.417 ms   4.4%      6x  min    235.5 us  attention attn_prefill_native T=2048,R=1|1,2,3
+     1.086 ms   3.4%     18x  min     58.0 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+prefill 2048 tok: best 35 ms = 59301.3 tok/s | decode: best 251.34, median 248.51, mean 245.02 tok/s | GPU ms/step: best 2.59, median 2.61, wall best 3.98 | prefill median of 5: 34.6 ms = 59154.0 tok/s | per run: prefill 58660.1 ± 802.0 tok/s of 5, decode 245.02 ± 0.00 tok/s of 1 (245.02)
+== Qwen3.5-0.8B round 2 branch
+--- prefill T=2048 profile, segment 0
+     6.956 ms  22.0%     18x  min    384.8 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+     1.469 ms   4.6%      6x  min    236.5 us  attention attn_prefill_native T=2048,R=1|1,2,3
+     1.207 ms   3.8%     18x  min     65.5 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     1.123 ms   3.6%     18x  min     57.3 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+prefill 2048 tok: best 36 ms = 56728.5 tok/s | decode: best 236.82, median 202.06, mean 155.00 tok/s | GPU ms/step: best 2.64, median 2.85, wall best 4.22 | prefill median of 5: 44.0 ms = 46529.2 tok/s | per run: prefill 47348.1 ± 7061.9 tok/s of 5, decode 155.00 ± 0.00 tok/s of 1 (155.00)

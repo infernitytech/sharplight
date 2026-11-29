@@ -247,10 +247,20 @@ void delta_chunk_qk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 
 // Fragment arrays: hi part and (two parts) lo part.
 #define DECL_FRAGS(T, name, n) T name##H[n]; T name##L[n];
-#if PARTS > 1
-#define LOAD_FRAG(T, name, i, layout, ptr, offHi, offLo, stride) { name##H[i] = T.Load<layout>(ptr, uint(offHi), uint(stride)); name##L[i] = T.Load<layout>(ptr, uint(offLo), uint(stride)); }
+// A device-memory fragment of the f16 planes. CUDA: read as 32-bit words (offsets and strides are even), one aligned load per word
+// instead of two 16-bit loads and a merge (#164, benchmarks §204).
+#ifndef WORD_FRAGS
+#define WORD_FRAGS SL_TARGET_CUDA
+#endif
+#if WORD_FRAGS
+#define FRAG(T, layout, ptr, off, stride) T.Load<layout>((uint*)(ptr), uint((off) / 2), uint((stride) / 2))
 #else
-#define LOAD_FRAG(T, name, i, layout, ptr, offHi, offLo, stride) { name##H[i] = T.Load<layout>(ptr, uint(offHi), uint(stride)); }
+#define FRAG(T, layout, ptr, off, stride) T.Load<layout>(ptr, uint(off), uint(stride))
+#endif
+#if PARTS > 1
+#define LOAD_FRAG(T, name, i, layout, ptr, offHi, offLo, stride) { name##H[i] = FRAG(T, layout, ptr, offHi, stride); name##L[i] = FRAG(T, layout, ptr, offLo, stride); }
+#else
+#define LOAD_FRAG(T, name, i, layout, ptr, offHi, offLo, stride) { name##H[i] = FRAG(T, layout, ptr, offHi, stride); }
 #endif
 
 #if defined(KERNEL_DELTA_CHUNK_PREP) && !SSD

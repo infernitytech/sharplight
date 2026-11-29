@@ -34,6 +34,7 @@
 // SHARPLIGHT_CUDA_PROFILE-style per-launch timing, which --profile switches on per segment like on Vulkan.
 using System.Diagnostics;
 using Sharplight;
+using Sharplight.Bench;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Graph;
 using Sharplight.Llm;
@@ -61,7 +62,7 @@ var sizes = Opt("--sizes", "1,2,4,8,16,32,64")!.Split(',').Select(int.Parse).Whe
 string? providerName = Opt("--provider");
 var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover()
     .First(x => x.Availability.IsAvailable && x.Provider.Name != "cpu" && (providerName is null || x.Provider.Name == providerName)).Provider;
-using var device = provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions());
+using var device = provider.OpenDevice(BenchDevices.Select(provider), new DeviceOptions());
 // --kv-type f16|q8_0|...: element type of the KV caches (default: the model's).
 Sharplight.Tensors.DataType? kvType = Opt("--kv-type") is { } kt ? Sharplight.Tensors.DataType.Get(kt) : null;
 using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions

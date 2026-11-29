@@ -9,6 +9,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Bench;
 using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Runtime;
@@ -71,9 +72,9 @@ using var runtime = new SampleRuntime(cuda ? services => services.AddCudaProvide
 var provider = cuda && !cpu
     ? (runtime.Providers.TryFind("cuda", out var cudaProvider) ? cudaProvider : throw new InvalidOperationException("The CUDA provider is not available."))
     : runtime.SelectProvider(cpu);
-// --devices N: the model is placed over the first N devices of the provider (equal weights); --cpu-offload adds the CPU for what does not fit.
-var slots = Enumerable.Range(0, deviceCount)
-    .Select(index => new DeviceSlot { Device = provider.OpenDevice(SampleRuntime.GetDevice(provider, index), new DeviceOptions()), Weight = 1, MemoryLimit = memoryLimit })
+// --devices N: the model is placed over the first N devices of the provider, discrete GPUs first (equal weights); --cpu-offload adds the CPU for what does not fit.
+var slots = BenchDevices.SelectMany(provider, deviceCount)
+    .Select(info => new DeviceSlot { Device = provider.OpenDevice(info, new DeviceOptions()), Weight = 1, MemoryLimit = memoryLimit })
     .ToList();
 DeviceSlot? fallback = null;
 if (cpuOffload)

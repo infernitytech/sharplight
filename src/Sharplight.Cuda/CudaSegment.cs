@@ -527,7 +527,8 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         {
             fixed (nint* slots = _diskSlots[b])
             {
-                store.Acquire(tensor, null, experts, (byte**)slots, null, prefetchLayer: false);
+                // The CPU share of the split pass acquires the weight's other experts: their predicted slots stay held for it.
+                store.Acquire(tensor, null, experts, (byte**)slots, null, prefetchLayer: false, keepPredicted: true);
             }
 
             _diskHeld.Add((tensor, experts));

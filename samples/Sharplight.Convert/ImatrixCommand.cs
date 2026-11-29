@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Sharplight.Import.Gguf;
+using Sharplight.Package;
 using Sharplight.Samples;
 
 namespace Sharplight.Convert;
@@ -64,7 +65,9 @@ internal sealed class ImatrixCommand(SampleRuntime runtime)
         var (statistics, chunks) = ImportanceCalibration.Collect(runtime, path, text, chunk, parseResult.GetValue(_chunks),
             parseResult.GetValue(_processOutput), parseResult.GetValue(_threads), CalibrationOptions.DeviceOf(parseResult, _device), output);
         string target = parseResult.GetValue(_output)!;
-        int written = ImportanceMatrixFile.Save(target, statistics.Entries.Values, [Path.GetFileName(text)], chunks, chunk);
+        var info = ModelPackageReader.Open(path);
+        int written = ImportanceMatrixFile.Save(target, statistics.Entries.Values, [Path.GetFileName(text)], chunks, chunk, PackageArgument.SourceArchitecture(info),
+            PackageArgument.SourceFusedTensors(info));
         output.WriteLine($"Saved {target}: {written} entries over {chunks} chunk(s).");
     }
 }

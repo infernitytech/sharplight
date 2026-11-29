@@ -7,7 +7,7 @@ namespace Sharplight.Speak;
 /// <param name="OutputPath">The WAV file to write.</param>
 /// <param name="Voice">The voice name, or <see langword="null"/> for the default.</param>
 /// <param name="UseCpu">Run on the CPU instead of the GPU.</param>
-/// <param name="DeviceIndex">The device within the provider.</param>
+/// <param name="DeviceIndex">The device within the provider, or null for the preferred one (discrete GPUs first).</param>
 /// <param name="Seed">Seed of the token sampling, or <see langword="null"/>.</param>
 /// <param name="Greedy">Pick the most likely token every time.</param>
 /// <param name="Language">The language code of the text (Kokoro: <c>a</c> American, <c>b</c> British English, <c>phonemes</c> for phoneme input), or <see langword="null"/>.</param>
@@ -16,7 +16,7 @@ namespace Sharplight.Speak;
 /// <param name="ReferencePath">A WAV recording of the voice to speak with (F5-TTS), or <see langword="null"/>.</param>
 /// <param name="ReferenceText">The words of the reference recording, or <see langword="null"/>.</param>
 /// <param name="Instructions">An instruction on how to speak (CosyVoice 3), or <see langword="null"/>.</param>
-internal sealed record SpeakSettings(string ModelPath, string? VocoderPath, string Text, string OutputPath, string? Voice, bool UseCpu, int DeviceIndex, long? Seed,
+internal sealed record SpeakSettings(string ModelPath, string? VocoderPath, string Text, string OutputPath, string? Voice, bool UseCpu, int? DeviceIndex, long? Seed,
     bool Greedy, string? Language, float Speed, bool Stream, string? ReferencePath = null, string? ReferenceText = null, string? Instructions = null)
 {
     /// <summary>The usage text.</summary>
@@ -31,7 +31,7 @@ internal sealed record SpeakSettings(string ModelPath, string? VocoderPath, stri
           --out       output WAV file (default speech.wav)
           --voice     voice of the model (default: the model's own)
           --cpu       use the CPU provider instead of a GPU
-          --device    device index within the provider (default 0)
+          --device    device index within the provider (default: a discrete GPU when there is one)
           --seed      sampling seed;  --greedy  always take the most likely token
           --language  language of the text (Kokoro: a, b or phonemes);  --speed  speaking rate (default 1)
           --stream    decode and write segment by segment
@@ -51,7 +51,7 @@ internal sealed record SpeakSettings(string ModelPath, string? VocoderPath, stri
         bool stream = false;
         string? language = null;
         float speed = 1f;
-        int device = 0;
+        int? device = null;
         long? seed = null;
         string? reference = null;
         string? referenceText = null;

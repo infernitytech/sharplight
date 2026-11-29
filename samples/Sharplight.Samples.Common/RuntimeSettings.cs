@@ -4,7 +4,7 @@ namespace Sharplight.Samples;
 
 /// <summary>Device and sizing choices shared by the LLM samples, as read from <see cref="RuntimeOptionSet"/>.</summary>
 /// <param name="UseCpu">Run on the CPU provider instead of a GPU.</param>
-/// <param name="DeviceIndex">Index of the device within the selected provider.</param>
+/// <param name="DeviceIndex">Index of the device within the selected provider, or null for the preferred one (discrete GPUs first).</param>
 /// <param name="ContextLength">Context length in tokens (per sequence).</param>
 /// <param name="BatchTokens">Maximum rows per forward pass.</param>
 /// <param name="KvCacheType">Element type of the attention KV caches (f16, f32, q8_0, q4_0).</param>
@@ -18,9 +18,11 @@ namespace Sharplight.Samples;
 /// backend's choice (<c>TaskLoadOptions.ExactSingleRowActivations</c>).</param>
 /// <param name="ExpertPrefillOnDevices">With <paramref name="ExpertsOnDisk"/>: GPUs that stream from the expert cache run the disk layers'
 /// prompt passes (<c>TaskLoadOptions.ExpertPrefillOnDevices</c>).</param>
+/// <param name="ExpertDecodeSplit">With <paramref name="ExpertsOnDisk"/>: the disk layers' decode passes run split between the CPU and a GPU
+/// (<c>TaskLoadOptions.ExpertDecodeSplit</c>).</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
-    int DeviceIndex,
+    int? DeviceIndex,
     int ContextLength,
     int BatchTokens,
     DataType KvCacheType,
@@ -31,4 +33,5 @@ public sealed record RuntimeSettings(
     bool ExpertsOnDisk = false,
     long? ExpertCacheBytes = null,
     bool? ExactQ8 = null,
-    bool ExpertPrefillOnDevices = true);
+    bool ExpertPrefillOnDevices = true,
+    bool ExpertDecodeSplit = false);

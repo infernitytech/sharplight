@@ -28,7 +28,7 @@ public interface IExecutionProvider : IDisposable
     public string Name { get; }
     /// <summary>Detects whether the provider can run on this machine (driver/library present, ...).</summary>
     public ProviderAvailability CheckAvailability();
-    /// <summary>Lists the devices; empty when the provider is unavailable.</summary>
+    /// <summary>Lists the devices in the driver's order; empty when the provider is unavailable. Defaults come from <see cref="DevicePreference"/>, not the first entry.</summary>
     public IReadOnlyList<DeviceInfo> GetDevices();
     /// <summary>
     /// Opens a device for compiling and running segments; the caller disposes it.

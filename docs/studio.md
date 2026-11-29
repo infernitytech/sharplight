@@ -953,7 +953,8 @@ them as one physical GPU with two providers:
 - The device lists (load options, Settings > Engine > Load defaults) show both, told apart by the provider: *NVIDIA RTX ... (Vulkan)* and
   *NVIDIA RTX ... (CUDA)*. A GPU with a single provider is listed as before.
 - **Vulkan is the default.** Providers register in the order Vulkan, CPU, CUDA, and the device list puts the entry of the chosen provider first, so the first
-  entry, the default device and every load that names no provider run on Vulkan.
+  entry, the default device and every load that names no provider run on Vulkan. Discrete GPUs come before integrated ones, so an integrated GPU
+  that the Vulkan loader lists first is not the default device (it can still be picked).
 - **Settings > Engine > Compute devices** has a picker per GPU: *Automatic* (Vulkan until per-device data says CUDA is faster: `IProviderPerformanceHints`
   is the hook, `NoProviderHints` the current implementation), *Vulkan* or *CUDA*. The choice is saved by GPU identity (`DeviceProviders` in the settings), moves
   the default device to that GPU's entry of the chosen provider, and applies at once to loads that do not pick a device entry themselves. The load options

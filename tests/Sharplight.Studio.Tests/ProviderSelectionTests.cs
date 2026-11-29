@@ -35,6 +35,32 @@ public sealed class ProviderSelectionTests
     }
 
     [Fact]
+    public void AnIntegratedGpuListedFirst_IsNotTheDefaultDevice()
+    {
+        var integrated = FakeGpuProvider.Gpu("vulkan", "FFFF", "AMD", "AMD RADV RAPHAEL_MENDOCINO") with { Kind = DeviceKind.IntegratedGpu, TotalMemory = 32L << 30 };
+        var software = new DeviceInfo { Provider = "vulkan", Index = 2, Name = "llvmpipe", Kind = DeviceKind.Cpu };
+        var vulkan = new FakeGpuProvider("vulkan", [integrated, FakeGpuProvider.Gpu("vulkan", ProviderFixtures.VulkanUuid, index: 1), software]);
+        var cuda = new FakeGpuProvider("cuda", [FakeGpuProvider.Gpu("cuda", ProviderFixtures.CudaUuid, cudaDriver: "13.2")]);
+        var cpu = new FakeGpuProvider("cpu", [new DeviceInfo { Provider = "cpu", Index = 0, Name = "CPU", Kind = DeviceKind.Cpu }]);
+
+        var selector = new DeviceProviderSelector(DeviceCatalog.Discover(new ExecutionProviderCatalog([vulkan, cuda, cpu])));
+
+        Assert.Equal(["vulkan:1", "cuda:0", "vulkan:0", "cpu:0", "vulkan:2"], selector.Devices.Select(device => device.Id));
+    }
+
+    [Fact]
+    public void ADiscreteGpuThatCannotBeUsed_IsNotPreferredToAnIntegratedOne()
+    {
+        var integrated = FakeGpuProvider.Gpu("vulkan", "FFFF", "AMD", "iGPU") with { Kind = DeviceKind.IntegratedGpu };
+        var vulkan = new FakeGpuProvider("vulkan", [integrated]);
+        var cuda = new FakeGpuProvider("cuda", [FakeGpuProvider.Gpu("cuda", ProviderFixtures.CudaUuid, cudaDriver: "12.4")]);
+
+        var selector = new DeviceProviderSelector(DeviceCatalog.Discover(new ExecutionProviderCatalog([vulkan, cuda])));
+
+        Assert.Equal("vulkan:0", selector.Devices[0].Id);
+    }
+
+    [Fact]
     public void Automatic_IsVulkan_UntilTheHookKnowsBetter()
     {
         Assert.Equal("vulkan:0", Assert.Single(new DeviceProviderSelector(Discover()).Gpus).Effective.Id);

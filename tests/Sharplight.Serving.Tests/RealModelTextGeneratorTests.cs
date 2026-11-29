@@ -25,7 +25,7 @@ public class RealModelTextGeneratorTests
         var cancellation = TestContext.Current.CancellationToken;
         var available = TestHost.Providers.Discover().Where(x => x.Availability.IsAvailable).ToList();
         var provider = available.Where(x => x.Provider.Name != "cpu").Concat(available).First().Provider;
-        using var device = provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions());
+        using var device = provider.OpenDevice(TestHost.DefaultDevice(provider)!, new DeviceOptions());
         var slot = new DeviceSlot { Device = device };
 
         string expected;
