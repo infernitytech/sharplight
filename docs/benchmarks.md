@@ -22156,3 +22156,50 @@ llama.cpp b11177 CPU on the same four cores (`llama-bench -p 512 -n 64 -r 3 -t 4
 71.6 ± 5.2 tok/s — x86 decode of this model is now at llama.cpp's level (it was 0.4x). The Arm64 numbers come with the next
 macos.yml run (`python3 bench/arm64/read_ci_results.py`); there Q5_0 was 73-79 % of decode op time (§166), the NEON fused dots
 are #302.
+
+## 170. Arm64 CPU: fused int-dot matvec (decode + `sdot` in one pass) for Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (x86 emulation: single-thread matvec 1.4-1.8x, Qwen3-0.6B Q4_K_M v128 decode 45.8 → 52.2 tok/s; Arm64 numbers from the next macos.yml run) (AMD Ryzen 9 7950X, emulated `sdot`) (2026-11-29)
+
+#302, from §166: on Arm64 every int-dot matvec row was decoded into thread scratch (`IntDot.Decode`: u8 codes + a / b per 16 values)
+and then dotted (`DotNeonDot`: per 16 values `sdot`, convert, scale multiply, FMA, plus the `OffsetsNeon` pass); x86 AVX2 had
+`FusedDot` for Q4_K / Q6_K, NEON none.
+
+The change (`IntDot.FusedNeon.cs`): llama.cpp's NEON scheme. Weight codes are decoded in registers as signed bytes (Q8_0 as stored,
+Q4_0 q - 8, Q5_0 q - 16 with the fifth bit spread as in `DecodeQ5`, Q6_K q - 32; Q4_K's 0..15 as they are with its mins from the
+activation row's group sums), multiplied by `sdot` into int32 lanes, K-quant group scales applied in int32, and converted to float
+once per 32 values (one activation scale). Kernels are generic over an `IIntDotSdotOps` struct: `IntDotSdotNeon` (`sdot`, `neondot`),
+`IntDotSdotWidenNeon` (`smull` / `smull2` + `saddlp` + `addp`, the `neon` tier without FEAT_DotProd: the same lanes) and
+`IntDotSdotSsse3` (x86 emulation: `pmaddubsw(|w|, sign(q, w))` + `pmaddwd`). The float order is the same for all three, so every form
+gives the same bits. `IntDot.HasFusedDot` / `FusedDot` / `FusedDot2` take them on both Arm64 tiers (and on x86 with
+`SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`); `FusedDot2` (two Q4_K / Q6_K rows, MatMulIdOp's single items) is
+bit-identical to two `FusedDot` calls. As on AVX2, a MatMulIdOp expert with 5-15 items of a fused-dot format now takes the float path on
+Arm64 (`MatMulIdPath.Float`), from 16 the integer GEMM.
+
+Tests: `IntDotSdotTests` runs every form the host has (Arm64: both NEON forms; x86: the emulation) against the scalar dot of the decoded
+rows on random rows (Q8_0's -128 included; odd block counts) and the ggml fixtures, checks that all forms agree bit for bit and that the
+two-row dots equal the one-row ones. Sharplight.Cpu.Tests is green at the default tier, `v128`, `scalar` and `v128` with the emulation
+(with and without `SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`), where `MatMulOp` / `MatMulIdOp` run the new kernels end to end.
+
+Measured on x86 with the emulation (four SSSE3 instructions per `sdot`, so this only bounds the gain from not writing the decoded row;
+`sdot` is one instruction): `IntDotSdotTests.MatvecMicroBench` (`SHARPLIGHT_BENCH=1`, one thread, 16 MiB of K = 1024 rows, weight GB/s),
+`SHARPLIGHT_CPU_ISA=v128` decode + `DotSsse3` against the fused kernel:
+
+| format | decode + dot | fused | |
+| --- | --- | --- | --- |
+| Q8_0 | 10.0 GB/s | 18.1 GB/s | 1.80x |
+| Q4_0 | 5.6 | 8.8 | 1.57x |
+| Q5_0 | 6.1 | 8.6 | 1.41x |
+| Q4_K | 4.9 | 8.4 | 1.71x |
+| Q6_K | 7.4 | 11.1 | 1.51x |
+
+(The AVX2 `FusedDot` against decode + VNNI dot at the default tier: Q4_K 6.6 → 15.7, Q6_K 10.0 → 21.5 GB/s.)
+Qwen3-0.6B, `SHARPLIGHT_CPU_THREADS=4 SHARPLIGHT_CPU_PROFILE=min SHARPLIGHT_CPU_ISA=v128 taskset -c 8-11 sharplight … --cpu --bench 128`
+on a shared host (load average 12-18; [`bench/results/s170/`](../bench/results/s170)), emulation off → on: Q4_K_M decode best 45.8 → 52.2
+tok/s (median 44.3 → 50.3; Q4_K 3072x1024+Silu 2.72 → 2.09 ms per step), Q8_0 33.8 → 35.0 (four threads already read this host's
+shared memory bandwidth: lm head 6.4 ms for 165 MB). Greedy text of Q8_0 is the same; Q4_K_M's 24-token continuation changes at one
+word (other float order at a near tie).
+
+Not changed: `Simd.Prefetch` stays a no-op on Arm64 (.NET has no prefetch intrinsic; an unused load is removed by the JIT and a volatile one
+is an acquire load), the rows are read sequentially per chunk, which the cores' stream prefetchers follow. The matvec split
+(`IntDotMinRowsPerChunk` 16 rows, up to 4 chunks per thread) is the same as on x86. Whether the M1 VM's 106 ms per token against 72.7 ms
+in ops (§166) is VM noise or per-step overhead is left to the CI follow-up: `macos.yml` now prints the micro benchmark on both Arm64 tiers
+(`int-dot` notices, `python3 bench/arm64/read_ci_results.py`) next to the `--bench` tier table and the llama.cpp comparison.
