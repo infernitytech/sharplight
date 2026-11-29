@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 
 namespace Sharplight.Cpu;
@@ -9,7 +10,7 @@ namespace Sharplight.Cpu;
 /// quantized once to 8 bits (<see cref="IntDot.Quantize"/>) and packed per tile of <see cref="MR"/> rows, a panel of <see cref="NR"/>
 /// weight rows is decoded once per <see cref="KC"/> chunk into unsigned codes plus a multiplier and an offset per group
 /// (<see cref="IntDot.Decode"/>), and an MR x NR register tile sums code · activation products exactly in int32 lanes of four
-/// (VNNI <c>vpdpbusd</c>, <c>vpmaddubsw</c> / <c>pmaddubsw</c> + <c>pmaddwd</c>). The int32 sums of a group are converted once
+/// (VNNI <c>vpdpbusd</c>, <c>vpmaddubsw</c> / <c>pmaddubsw</c> + <c>pmaddwd</c>, Arm64 <c>sdot</c> by element). The int32 sums of a group are converted once
 /// and scaled: per group, <c>y += a · dx · sum(u · q) + b · dx · sum(q)</c>, the same arithmetic as <see cref="IntDot.Dot"/>
 /// (exact integer part, other float order).
 /// </summary>
@@ -20,7 +21,12 @@ namespace Sharplight.Cpu;
 /// stay constant over 32 values (the activation scale always does), else 16.
 /// Tiles (single-thread throughput on a 9950X, int8 ops vs the f32 tile's FLOPs): AVX-512 VNNI 4x32 (~890 GOP/s vs 330), AVX-512
 /// 4x16 (560), AVX-VNNI 4x16 (475 vs 167), AVX2 4x8 (290; 240 with sign handling), x86 v128 with SSSE3 4x4 (145 / 125 vs 83).
-/// <c>SHARPLIGHT_CPU_INT_GEMM_VECTORS=1|2</c> overrides the column vectors per tile. NEON and scalar have no tile and keep the f32 GEMM.
+/// Arm64 with dot products (<c>neondot</c>, #293): 4x8 <c>sdot</c> tile (<see cref="KernelSdot4x2{TOps}"/>) on signed codes u - 128
+/// (or u where every code is below 128), one 16-byte activation load per step feeding <c>sdot</c> by element; codes are packed
+/// as signed bytes, no sign bytes. <c>SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1</c> with <c>SHARPLIGHT_CPU_ISA=v128</c> runs that kind on x86 with an
+/// SSSE3 emulation of <c>sdot</c> (packing and kernel checked by <c>IntGemmTests</c> without an Arm64 host).
+/// <c>SHARPLIGHT_CPU_INT_GEMM_VECTORS=1|2</c> overrides the column vectors per tile. NEON without dot products and scalar have no
+/// tile and keep the f32 GEMM.
 /// </remarks>
 internal static unsafe partial class IntGemm
 {
@@ -36,11 +42,13 @@ internal static unsafe partial class IntGemm
     private const int Kind256Vnni = 3;
     private const int Kind256 = 4;
     private const int Kind128 = 5;
+    private const int KindNeonDot = 6;
+    private const int KindSdotEmulated = 7;
 
     private static readonly int s_kind = SelectKind();
 
     private static readonly bool s_wide = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_VECTORS") is { } v ? v == "2"
-        : s_kind is Kind512Vnni or Kind256Vnni;
+        : s_kind is Kind512Vnni or Kind256Vnni or KindNeonDot or KindSdotEmulated;
 
     /// <summary>Weight columns per tile.</summary>
     public static readonly int NR = (s_wide ? 2 : 1) * s_kind switch
@@ -59,8 +67,21 @@ internal static unsafe partial class IntGemm
     /// <summary>Whether the tile is a VNNI one (avx512vnni / avxvnni).</summary>
     public static bool Vnni => s_kind is Kind512Vnni or Kind256Vnni;
 
-    /// <summary>Whether the tier multiplies |u - 128| · sign(q, u - 128) for formats whose codes reach 128 (no VNNI).</summary>
-    public static bool NeedsSigns(bool smallCodes) => !smallCodes && s_kind is Kind512 or Kind256 or Kind128;
+    /// <summary>
+    /// Whether the tier shifts the codes of formats whose codes reach 128 by -128 (the 128 · a · sum(q) goes into the offsets):
+    /// x86 without VNNI multiplies |u - 128| · sign(q, u - 128) (<see cref="SignBytes"/>), Arm64 <c>sdot</c> multiplies the signed
+    /// u - 128. The packed chunks of such formats are "signed" chunks (the <c>signs</c> argument of <see cref="PackB"/>).
+    /// </summary>
+    public static bool NeedsSigns(bool smallCodes) => !smallCodes && s_kind is Kind512 or Kind256 or Kind128 or KindNeonDot or KindSdotEmulated;
+
+    /// <summary>Whether the tile is the Arm64 <c>sdot</c> one (or its x86 emulation), which multiplies signed codes.</summary>
+    public static bool UsesSdot => SignedCodes;
+
+    /// <summary>Whether signed chunks carry a sign byte per code (x86 without VNNI); else their codes are stored as signed bytes u - 128.</summary>
+    private static bool SignBytes => s_kind is Kind512 or Kind256 or Kind128;
+
+    /// <summary>Whether the tile multiplies signed codes (<c>sdot</c>): codes of formats below 128 are stored as they are, the rest as u - 128.</summary>
+    private static bool SignedCodes => s_kind is KindNeonDot or KindSdotEmulated;
 
     /// <summary>
     /// Values per scaled group for <paramref name="f"/>: 32 where the decoded multipliers and offsets are equal for both halves
@@ -73,7 +94,7 @@ internal static unsafe partial class IntGemm
     public static long ATileBytes(long k, int group) => k * MR + 2 * (k / group) * MR * sizeof(float);
 
     /// <summary>Bytes of one packed weight chunk of <paramref name="kc"/> values.</summary>
-    public static long BChunkBytes(int kc, int group, bool signs) => (long)kc * NR * (signs ? 2 : 1) + 2L * (kc / group) * NR * sizeof(float);
+    public static long BChunkBytes(int kc, int group, bool signs) => (long)kc * NR * (signs && SignBytes ? 2 : 1) + 2L * (kc / group) * NR * sizeof(float);
 
     /// <summary>Bytes of the <see cref="PackB"/> scratch for chunks of up to <paramref name="kc"/> values.</summary>
     public static long PackBScratchBytes(int kc) => 4 * DecodedSlotBytes(kc);
@@ -158,7 +179,8 @@ internal static unsafe partial class IntGemm
     /// </summary>
     /// <remarks>
     /// Rows are decoded four at a time and interleaved with 4 x 4 int32 transposes (#290; the scalar strided interleave cost as much as
-    /// half of the tiles of a MoE expert's panel). The sign split is per byte, so it runs over the interleaved codes in place.
+    /// half of the tiles of a MoE expert's panel). The sign split (x86 without VNNI) and the u - 128 flip (<c>sdot</c>) are per byte, so
+    /// they run over the interleaved codes in place. The transposes use SSE2; elsewhere (Arm64) the interleave is scalar.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void PackB(WeightFormat fmt, byte* w, long rowBytes, int cols, long kb, int kc, int group, bool signs, byte* dst, byte* scratch)
@@ -167,7 +189,9 @@ internal static unsafe partial class IntGemm
         int steps = kc / 4;
         int groups = kc / group;
         int* q = (int*)dst;
-        float* pa = (float*)(dst + (long)kc * nr * (signs ? 2 : 1));
+        bool signBytes = signs && SignBytes;
+        bool flipCodes = signs && SignedCodes;
+        float* pa = (float*)(dst + (long)kc * nr * (signBytes ? 2 : 1));
         float* pb = pa + groups * nr;
         long decoded = DecodedSlotBytes(kc);
         int bs = Quant.BlockSize(fmt);
@@ -206,19 +230,33 @@ internal static unsafe partial class IntGemm
             Interleave4((int*)scratch, (int*)(scratch + decoded), (int*)(scratch + 2 * decoded), (int*)(scratch + 3 * decoded), steps, q + j0, nr);
         }
 
-        if (signs)
+        if (!signBytes && !flipCodes)
+        {
+            return;
+        }
+
+        long codes = (long)kc * nr;
+        if (signBytes)
         {
             // Unsigned codes stay where they are as |u - 128|; the signs go to the second half.
-            SignSplit((byte*)q, kc * nr, (byte*)q, (byte*)q + (long)kc * nr);
-            if (cols < nr)
+            SignSplit((byte*)q, codes, (byte*)q, (byte*)q + codes);
+        }
+        else
+        {
+            FlipCodes((byte*)q, codes);
+        }
+
+        if (cols < nr)
+        {
+            // Missing columns are zero codes (and zero signs), as before the split / flip (an edge panel only).
+            int* sg = signBytes ? q + (long)steps * nr : null;
+            for (int st = 0; st < steps; st++)
             {
-                // Missing columns are zero codes and zero signs, as before the split (an edge panel only).
-                int* sg = q + (long)steps * nr;
-                for (int st = 0; st < steps; st++)
+                for (int j = cols; j < nr; j++)
                 {
-                    for (int j = cols; j < nr; j++)
+                    q[st * nr + j] = 0;
+                    if (sg != null)
                     {
-                        q[st * nr + j] = 0;
                         sg[st * nr + j] = 0;
                     }
                 }
@@ -290,6 +328,12 @@ internal static unsafe partial class IntGemm
             case Kind256:
                 Run<IntGemmOps256, Vector256<int>, Vector256<float>>(p, c, ldc, acc);
                 break;
+            case KindNeonDot:
+                RunSdot<IntGemmSdotNeon>(p, c, ldc, acc);
+                break;
+            case KindSdotEmulated:
+                RunSdot<IntGemmSdotSsse3>(p, c, ldc, acc);
+                break;
             case Kind128 when p.Bs != null:
                 Run<IntGemmOps128Signed, Vector128<int>, Vector128<float>>(p, c, ldc, acc);
                 break;
@@ -312,6 +356,20 @@ internal static unsafe partial class IntGemm
         else
         {
             Kernel4x1<TOps, TI, TF>(p, c, ldc, acc);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void RunSdot<TOps>(in Panels p, float* c, long ldc, bool acc)
+        where TOps : struct, IIntGemmSdotOps
+    {
+        if (s_wide)
+        {
+            KernelSdot4x2<TOps>(p, c, ldc, acc);
+        }
+        else
+        {
+            KernelSdot4x1<TOps>(p, c, ldc, acc);
         }
     }
 
@@ -382,8 +440,30 @@ internal static unsafe partial class IntGemm
         Vector128.Abs(w).Store((sbyte*)mag);
     }
 
+    /// <summary>Stores <paramref name="count"/> codes u (a multiple of 16) as the signed bytes u - 128 (<c>u ^ 0x80</c>), in place.</summary>
+    private static void FlipCodes(byte* u, long count)
+    {
+        var flip = Vector128.Create((byte)0x80);
+        for (long i = 0; i < count; i += 16)
+        {
+            (Vector128.Load(u + i) ^ flip).Store(u + i);
+        }
+    }
+
     private static int SelectKind()
     {
+        // The emulation runs on the v128 tier only: the epilogues' vectors are then 4 lanes wide, as on NEON.
+        if (Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT") == "1" && Ssse3.IsSupported
+            && Vector128.IsHardwareAccelerated && CpuIsa.Level == CpuIsaLevel.Vector128)
+        {
+            return KindSdotEmulated;
+        }
+
+        if (CpuIsa.UseNeonDot && Dp.IsSupported)
+        {
+            return KindNeonDot;
+        }
+
         if (CpuIsa.UseAvx512Vnni)
         {
             return Kind512Vnni;
@@ -427,7 +507,7 @@ internal static unsafe partial class IntGemm
         /// <summary>Weight codes, [Groups · Group / 4][NR] int32.</summary>
         public readonly byte* Bq;
 
-        /// <summary>Weight signs (±1 bytes) for <see cref="NeedsSigns"/>, else null.</summary>
+        /// <summary>Weight signs (±1 bytes) for <see cref="NeedsSigns"/> on tiers with <see cref="SignBytes"/>, else null.</summary>
         public readonly byte* Bs;
 
         /// <summary>Weight multipliers, [Groups][NR].</summary>
@@ -457,8 +537,9 @@ internal static unsafe partial class IntGemm
             Ags = (float*)(aTile + k * MR) + groupsK * MR + kb / group * MR;
             int nr = NR;
             Bq = bChunk;
-            Bs = signs ? bChunk + (long)kc * nr : null;
-            Ba = (float*)(bChunk + (long)kc * nr * (signs ? 2 : 1));
+            bool signBytes = signs && SignBytes;
+            Bs = signBytes ? bChunk + (long)kc * nr : null;
+            Ba = (float*)(bChunk + (long)kc * nr * (signBytes ? 2 : 1));
             Bb = Ba + kc / group * nr;
             Groups = kc / group;
             Group = group;

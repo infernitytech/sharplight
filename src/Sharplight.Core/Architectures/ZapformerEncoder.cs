@@ -32,6 +32,12 @@ namespace Sharplight.Architectures;
 /// <c>attention.qk</c> [2 · heads · dq, E], <c>attention.vg</c> [3 · heads · dv, E], <c>attention.o</c> [E, heads · dv], <c>conv.in</c> [2E, E],
 /// <c>conv.depthwise.{weight,bias}</c> [E, 1, K], <c>conv.mean_weights</c> [E], <c>conv.out</c> [E, E], <c>norm.weight</c> (projections with
 /// <c>.bias</c>); <c>rope.{dq}.cos</c> and <c>rope.{dq}.sin</c> [positions, dq / 2]; <c>out_norm.scale</c> and <c>out_norm.eps</c> (scalars).</para>
+/// <para>Language conditioning (GigaAM-Multilingual-v2), with <c>encoder.language.embedding</c> [slots, D]: the graph takes a language prompt
+/// <c>prompt</c> [1, slots] (the normalized slot vector of a language tag) and embeds it (<c>prompt · embedding</c>); the layers listed in
+/// <c>encoder.language.film_layers</c> (indices across the stacks) are followed by <c>h · (1 + γ) + β</c> with
+/// <c>[γ, β] = layers.{i}.film(embedding)</c> (<c>layers.{i}.film.{weight,bias}</c> [2E, D]) before they enter the stack's weighted sum; with
+/// <c>encoder.language.fusion.up.{weight,bias}</c> [F, H + D] and <c>fusion.down.{weight,bias}</c> [H, F] the output norm is followed by
+/// <c>x + down(relu(up([x, embedding])))</c>.</para>
 /// <para>Inputs of the graph it builds: the features [<see cref="WellKnown.AudioFrameSymbol"/>, mel bins] (<see cref="InputRole.AudioFeatures"/>)
 /// and the row positions [rows, 1] (<see cref="InputRole.Positions"/>), 0 … rows − 1.</para>
 /// </remarks>
@@ -52,6 +58,9 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
     private readonly Stack[] _stacks;
     private readonly float _outScale;
     private readonly float _outEps;
+    private readonly int _languageSlots;
+    private readonly HashSet<int> _filmLayers = [];
+    private readonly bool _lateFusion;
 
     /// <summary>Reads the hyper-parameters and adds the derived weights (f32 kernels, scaled projections) to <paramref name="weights"/>.</summary>
     /// <param name="src">The model source.</param>
@@ -124,6 +133,41 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
         // GigaAM's BiasNorm-style output norm adds eps² (its parameter is the square root of the epsilon).
         float outEps = WeightConversions.ReadFloats(Required("encoder.out_norm.eps"))[0];
         _outEps = outEps * outEps;
+
+        if (src.Weight("encoder.language.embedding") is { } embedding)
+        {
+            _languageSlots = (int)embedding.Shape[0].Fixed;
+            int embeddingDim = (int)embedding.Shape[1].Fixed;
+            weights["encoder.language.embedding.transposed"] = WeightInfo.Derived("encoder.language.embedding.transposed", DataType.F32,
+                new Shape(embeddingDim, _languageSlots), () => Bytes(Transpose(WeightConversions.ReadFloats(embedding), _languageSlots, embeddingDim)));
+            foreach (long layer in src.Arch("encoder.language.film_layers", Array.Empty<long>()))
+            {
+                var film = Required($"encoder.layers.{layer}.film.weight");
+                int width = _stacks.First(st => layer >= st.First && layer < st.First + st.Layers).Width;
+                if (film.Shape[0].Fixed != 2 * width || film.Shape[1].Fixed != embeddingDim)
+                {
+                    throw new NotSupportedException($"{src.Architecture}: encoder.layers.{layer}.film.weight is {film.Shape}, expected [{2 * width}, {embeddingDim}].");
+                }
+
+                _filmLayers.Add((int)layer);
+            }
+
+            if (src.Weight("encoder.language.fusion.up.weight") is { } up)
+            {
+                int inner = (int)up.Shape[0].Fixed;
+                if (up.Shape[1].Fixed != _hidden + embeddingDim)
+                {
+                    throw new NotSupportedException($"{src.Architecture}: encoder.language.fusion.up.weight is {up.Shape}, expected [{inner}, {_hidden + embeddingDim}].");
+                }
+
+                // The fusion MLP's first layer over [row, embedding] as two products: the rows' columns and the language's.
+                weights["encoder.language.fusion.up.hidden"] = WeightInfo.Derived("encoder.language.fusion.up.hidden", DataType.F32, new Shape(inner, _hidden),
+                    () => Bytes(Columns(WeightConversions.ReadFloats(up), inner, _hidden + embeddingDim, 0, _hidden)));
+                weights["encoder.language.fusion.up.language"] = WeightInfo.Derived("encoder.language.fusion.up.language", DataType.F32,
+                    new Shape(inner, embeddingDim), () => Bytes(Columns(WeightConversions.ReadFloats(up), inner, _hidden + embeddingDim, _hidden, embeddingDim)));
+                _lateFusion = true;
+            }
+        }
     }
 
     /// <inheritdoc/>
@@ -149,21 +193,41 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
     {
         Value x;
         Value positions;
+        Value? language = null;
         using (b.Group("input"))
         {
             var features = b.Input("features", InputRole.AudioFeatures, DataType.F32, new Shape(Dim.Sym(WellKnown.AudioFrameSymbol), _melBins));
             x = Frontend(b, features);
             positions = b.Input("positions", InputRole.Positions, DataType.I32, new Shape(x.Shape[0], 1));
+            if (_languageSlots > 0)
+            {
+                // The language prompt: the normalized slot vector of the language tag, times the embedding table.
+                var prompt = b.Input("prompt", InputRole.Other, DataType.F32, new Shape(1, _languageSlots));
+                language = b.Linear(prompt, "encoder.language.embedding.transposed", null, "language_embedding");
+            }
         }
 
         foreach (var stack in _stacks)
         {
-            x = RunStack(b, x, positions, stack);
+            x = RunStack(b, x, positions, language, stack);
         }
 
         using (b.Group("encoder.out_norm"))
         {
-            return b.Scale(b.RmsNorm(x, null, _outEps), _outScale, 0f, "encoder_out");
+            x = b.Scale(b.RmsNorm(x, null, _outEps), _outScale, 0f, "encoder_out");
+        }
+
+        if (!_lateFusion)
+        {
+            return x;
+        }
+
+        using (b.Group("encoder.language.fusion"))
+        {
+            // x + down(relu(up([x, embedding]))).
+            const string p = "encoder.language.fusion.";
+            var up = b.Add(b.Linear(x, p + "up.hidden", b.HasWeight(p + "up.bias") ? p + "up.bias" : null), b.Linear(language!, p + "up.language", null));
+            return b.Add(x, Linear(b, b.Unary("Relu", up), p + "down"), "fused_out");
         }
     }
 
@@ -187,7 +251,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
         return Linear(b, x, "encoder.frontend.out", "frontend_out");
     }
 
-    private Value RunStack(GraphBuilder b, Value x, Value positions, Stack stack)
+    private Value RunStack(GraphBuilder b, Value x, Value positions, Value? language, Stack stack)
     {
         using var _ = b.Group($"encoder.stacks.{stack.Index}");
         string p = $"encoder.stacks.{stack.Index}.";
@@ -217,6 +281,11 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
         for (int i = 0; i < stack.Layers; i++)
         {
             h = Layer(b, h, cos, sin, stack, stack.First + i);
+            if (language is not null && _filmLayers.Contains(stack.First + i))
+            {
+                h = Film(b, h, language, stack.Width, $"encoder.layers.{stack.First + i}.film");
+            }
+
             sum = b.Add(sum, b.Scale(h, stack.ResidualScales[i + 1]));
         }
 
@@ -247,6 +316,14 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
         }
 
         return b.RmsNorm(b.Add(x, b.Scale(b.Sub(h, x), 0.25f)), b.Weight(p + "norm.weight"), _eps, p + "out");
+    }
+
+    /// <summary>GigaAM's language FiLM after a layer: <c>h · (1 + γ) + β</c> with <c>[γ, β] = film(embedding)</c>.</summary>
+    private static Value Film(GraphBuilder b, Value h, Value language, int width, string module)
+    {
+        using var _ = b.Group(module);
+        var film = Linear(b, language, module);
+        return b.Add(b.Mul(h, b.Scale(b.Slice(film, 1, 0, width), 1f, 1f)), b.Slice(film, 1, width, width), module + ".out");
     }
 
     private Value Attention(GraphBuilder b, Value queryInput, Value valueInput, Value cos, Value sin, Stack stack, string p)
@@ -388,6 +465,32 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
 
     private static WeightInfo ToF32(WeightInfo w, string name, Shape shape)
         => w.Type != DataType.F32 ? WeightConversions.ToF32(w, name, shape) : w.As(name, shape);
+
+    private static float[] Transpose(float[] values, int rows, int columns)
+    {
+        float[] transposed = new float[values.Length];
+        for (int r = 0; r < rows; r++)
+        {
+            for (int c = 0; c < columns; c++)
+            {
+                transposed[c * rows + r] = values[r * columns + c];
+            }
+        }
+
+        return transposed;
+    }
+
+    /// <summary>Columns <paramref name="first"/> … <paramref name="first"/> + <paramref name="count"/> − 1 of a row-major [rows, columns] matrix.</summary>
+    private static float[] Columns(float[] values, int rows, int columns, int first, int count)
+    {
+        float[] part = new float[rows * count];
+        for (int r = 0; r < rows; r++)
+        {
+            Array.Copy(values, r * columns + first, part, r * count, count);
+        }
+
+        return part;
+    }
 
     private static byte[] Bytes(float[] values) => MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
 

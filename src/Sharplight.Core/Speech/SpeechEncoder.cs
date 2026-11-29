@@ -25,6 +25,8 @@ internal sealed class SpeechEncoder : IDisposable
     private float[]? _promptValues;
     private readonly Dictionary<string, int> _promptDictionary = new(StringComparer.OrdinalIgnoreCase);
     private readonly int _promptDefault;
+    private readonly bool _promptMix;
+    private int[] _promptMixture = [];
     private readonly string _output;
     private readonly Dim _rows;
     private readonly Dim _positionRows;
@@ -62,6 +64,7 @@ internal sealed class SpeechEncoder : IDisposable
             PromptCount = _prompt is null ? 0 : (int)_prompt.Shape[1].Fixed;
             _promptDefault = component.ConfigValue("promptDefault", 0);
             PromptIndex = _promptDefault;
+            _promptMix = component.ConfigValue("promptMix", false);
             foreach (string pair in component.ConfigValue("promptDictionary", "").Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
                 int at = pair.IndexOf('=', StringComparison.Ordinal);
@@ -88,10 +91,21 @@ internal sealed class SpeechEncoder : IDisposable
     /// <summary>The size of the language prompt one-hot of the encoder (0 when it has no prompt).</summary>
     public int PromptCount { get; }
 
-    /// <summary>The language prompt index of the next windows (see <see cref="PromptCount"/>).</summary>
-    public int PromptIndex { get; set; }
+    /// <summary>The language prompt index of the next windows (see <see cref="PromptCount"/>; the first slot of a mixture).</summary>
+    public int PromptIndex
+    {
+        get => _promptMixture.Length > 0 ? _promptMixture[0] : 0;
+        set => _promptMixture = [value];
+    }
 
-    /// <summary>Selects the language prompt for a request: the language's entry of the model's prompt dictionary (a locale such as "de-DE" or a bare code), the default (automatic detection) without one.</summary>
+    /// <summary>The prompt slots of the next windows: one, or the slots of a language mixture, which share the prompt vector equally.</summary>
+    public IReadOnlyList<int> PromptSlots => _promptMixture;
+
+    /// <summary>
+    /// Selects the language prompt for a request: the language's entry of the model's prompt dictionary (a locale such as "de-DE" or a bare code),
+    /// the default (automatic detection) without one. Models whose prompt is a mixture (GigaAM-Multilingual-v2) also take tags whose parts,
+    /// separated by '-', '+' or ',', are all in the dictionary ("ru-en"): each part gets an equal share.
+    /// </summary>
     /// <param name="language">The requested language, or <see langword="null"/>.</param>
     /// <exception cref="NotSupportedException">The model has no prompt for the language.</exception>
     public void SelectLanguage(string? language)
@@ -104,6 +118,14 @@ internal sealed class SpeechEncoder : IDisposable
         if (string.IsNullOrWhiteSpace(language))
         {
             PromptIndex = _promptDefault;
+            return;
+        }
+
+        if (_promptMix && !_promptDictionary.ContainsKey(language)
+            && language.Split(['-', '+', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is { Length: > 1 } parts
+            && parts.All(_promptDictionary.ContainsKey))
+        {
+            _promptMixture = parts.Select(part => _promptDictionary[part]).Distinct().ToArray();
             return;
         }
 
@@ -176,7 +198,11 @@ internal sealed class SpeechEncoder : IDisposable
             {
                 _promptValues ??= new float[PromptCount];
                 Array.Clear(_promptValues);
-                _promptValues[PromptIndex] = 1f;
+                foreach (int slot in _promptMixture)
+                {
+                    _promptValues[slot] += 1f / _promptMixture.Length;
+                }
+
                 _encoder.SetInput<float>(_prompt, _promptValues);
             }
         }

@@ -1,7 +1,8 @@
 using System.Runtime.CompilerServices;
 namespace Sharplight.Cpu;
 
-// Bit-exact ports of ggml's reference quantizers (ggml-quants.c: quantize_row_q4_1_ref, q5_0, q5_1, q4_K, q5_K, q6_K). The float
+// Bit-exact ports of ggml's reference quantizers (ggml-quants.c: quantize_row_q4_1_ref, q5_0, q5_1, q4_K, q5_K, q6_K) and the helpers
+// the other encoders share (Quant.QuantizeLowBit.cs, Quant.QuantizeImportance.cs). The float
 // arithmetic keeps ggml's operation order and is never fused, so the output matches ggml byte for byte.
 internal static unsafe partial class Quant
 {
@@ -125,8 +126,11 @@ internal static unsafe partial class Quant
         Unsafe.WriteUnaligned(dst + 4, qh);
     }
 
-    /// <summary>ggml's make_qx_quants for rmse_type 1 (weights x^2) without importance weights; L receives the codes biased by nmax.</summary>
-    private static float MakeQxQuants(int n, int nmax, float* x, sbyte* L)
+    /// <summary>
+    /// ggml's make_qx_quants for rmse_type 1: weights <paramref name="qw"/>, or x^2 when it is null; L receives the codes biased by nmax.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static float MakeQxQuants(int n, int nmax, float* x, sbyte* L, float* qw)
     {
         float max = 0;
         float amax = 0;
@@ -158,7 +162,7 @@ internal static unsafe partial class Quant
             int l = NearestInt(iscale * x[i]);
             l = Math.Max(-nmax, Math.Min(nmax - 1, l));
             L[i] = (sbyte)(l + nmax);
-            float w = x[i] * x[i];
+            float w = qw != null ? qw[i] : x[i] * x[i];
             sumlx += w * x[i] * l;
             suml2 += w * l * l;
         }
@@ -179,7 +183,7 @@ internal static unsafe partial class Quant
             {
                 int l = NearestInt(iscale * x[i]);
                 l = Math.Max(-nmax, Math.Min(nmax - 1, l));
-                float w = x[i] * x[i];
+                float w = qw != null ? qw[i] : x[i] * x[i];
                 sumlx += w * x[i] * l;
                 suml2 += w * l * l;
             }
@@ -200,8 +204,13 @@ internal static unsafe partial class Quant
         return scale;
     }
 
-    /// <summary>ggml's make_qkx2_quants (use_mad = false): the best scale and minimum for n values, with codes in 0..nmax in L.</summary>
-    private static float MakeQkx2Quants(int n, int nmax, float* x, float* weights, byte* L, float* theMin, byte* Laux, float rmin, float rdelta, int nstep)
+    /// <summary>
+    /// ggml's make_qkx2_quants: the best scale and minimum for n values, with codes in 0..nmax in L; the error is weighted squared
+    /// (or absolute with <paramref name="useMad"/>) difference.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static float MakeQkx2Quants(int n, int nmax, float* x, float* weights, byte* L, float* theMin, byte* Laux, float rmin, float rdelta, int nstep,
+        bool useMad)
     {
         float min = x[0];
         float max = x[0];
@@ -248,7 +257,7 @@ internal static unsafe partial class Quant
             int l = NearestInt(iscale * (x[i] - min));
             L[i] = (byte)Math.Max(0, Math.Min(nmax, l));
             float diff = scale * L[i] + min - x[i];
-            diff = diff * diff;
+            diff = useMad ? MathF.Abs(diff) : diff * diff;
             float w = weights[i];
             bestError += w * diff;
         }
@@ -291,7 +300,7 @@ internal static unsafe partial class Quant
                 for (int i = 0; i < n; ++i)
                 {
                     float diff = thisScale * Laux[i] + thisMin - x[i];
-                    diff = diff * diff;
+                    diff = useMad ? MathF.Abs(diff) : diff * diff;
                     float w = weights[i];
                     curError += w * diff;
                 }
@@ -340,7 +349,7 @@ internal static unsafe partial class Quant
                 weights[l] = avX + MathF.Abs(x[32 * j + l]);
             }
 
-            scales[j] = MakeQkx2Quants(32, nmax, x + 32 * j, weights, L + 32 * j, &mins[j], laux, rmin, 0.1f, nstep);
+            scales[j] = MakeQkx2Quants(32, nmax, x + 32 * j, weights, L + 32 * j, &mins[j], laux, rmin, 0.1f, nstep, false);
             float scale = scales[j];
             if (scale > maxScale)
             {
@@ -363,23 +372,38 @@ internal static unsafe partial class Quant
             byte lm = (byte)NearestInt(invMin * mins[j]);
             ls = Math.Min((byte)63, ls);
             lm = Math.Min((byte)63, lm);
-            if (j < 4)
-            {
-                sc[j] = ls;
-                sc[j + 4] = lm;
-            }
-            else
-            {
-                sc[j + 4] = (byte)((ls & 0xF) | ((lm & 0xF) << 4));
-                sc[j - 4] |= (byte)((ls >> 4) << 6);
-                sc[j - 0] |= (byte)((lm >> 4) << 6);
-            }
+            SetScaleMinK4(j, sc, ls, lm);
         }
 
-        ushort dh = Simd.FloatToHalf(maxScale / 63f);
-        ushort mh = Simd.FloatToHalf(maxMin / 63f);
-        *(ushort*)dst = dh;
-        *(ushort*)(dst + 2) = mh;
+        *(ushort*)dst = Simd.FloatToHalf(maxScale / 63f);
+        *(ushort*)(dst + 2) = Simd.FloatToHalf(maxMin / 63f);
+        RequantizeK4Codes(x, dst, L, nmax);
+    }
+
+    /// <summary>Packs sub-block j's 6-bit scale and minimum into the 12 scale bytes (the inverse of get_scale_min_k4).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SetScaleMinK4(int j, byte* sc, byte ls, byte lm)
+    {
+        if (j < 4)
+        {
+            sc[j] = ls;
+            sc[j + 4] = lm;
+        }
+        else
+        {
+            sc[j + 4] = (byte)((ls & 0xF) | ((lm & 0xF) << 4));
+            sc[j - 4] |= (byte)((ls >> 4) << 6);
+            sc[j - 0] |= (byte)((lm >> 4) << 6);
+        }
+    }
+
+    /// <summary>The q4_K / q5_K tail: recomputes the codes in L (0..nmax) from the stored f16 d, dmin and 6-bit scales and minimums.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void RequantizeK4Codes(float* x, byte* dst, byte* L, int nmax)
+    {
+        ushort dh = *(ushort*)dst;
+        ushort mh = *(ushort*)(dst + 2);
+        byte* sc = dst + 4;
         for (int j = 0; j < 8; ++j)
         {
             GetScaleMinK4(j, sc, out byte s, out byte m);
@@ -420,6 +444,12 @@ internal static unsafe partial class Quant
     {
         byte* L = stackalloc byte[256];
         QuantizeKScalesMins(x, dst, L, 15, -1f, 20);
+        PackQ4KCodes(dst, L);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void PackQ4KCodes(byte* dst, byte* L)
+    {
         byte* q = dst + 16;
         for (int j = 0; j < 256; j += 64)
         {
@@ -438,6 +468,12 @@ internal static unsafe partial class Quant
     {
         byte* L = stackalloc byte[256];
         QuantizeKScalesMins(x, dst, L, 31, -0.5f, 15);
+        PackQ5KCodes(dst, L);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void PackQ5KCodes(byte* dst, byte* L)
+    {
         byte* qh = dst + 16;
         byte* ql = dst + 48;
         new Span<byte>(qh, 32).Clear();
@@ -470,9 +506,12 @@ internal static unsafe partial class Quant
         }
     }
 
-    /// <summary>Q6_K block: { u8 ql[128]; u8 qh[64]; i8 scales[16]; f16 d }.</summary>
+    /// <summary>
+    /// Q6_K block: { u8 ql[128]; u8 qh[64]; i8 scales[16]; f16 d }. With <paramref name="qw"/> (the block's 256 importance weights) this is
+    /// ggml's quantize_row_q6_K_impl, which only swaps the x^2 weights of make_qx_quants for them.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void QuantizeQ6_K(float* x, byte* dst)
+    private static void QuantizeQ6_K(float* x, byte* dst, float* qw)
     {
         sbyte* L = stackalloc sbyte[256];
         float* scales = stackalloc float[16];
@@ -480,7 +519,7 @@ internal static unsafe partial class Quant
         float maxAbsScale = 0;
         for (int ib = 0; ib < 16; ++ib)
         {
-            float scale = MakeQxQuants(16, 32, x + 16 * ib, L + 16 * ib);
+            float scale = MakeQxQuants(16, 32, x + 16 * ib, L + 16 * ib, qw != null ? qw + 16 * ib : null);
             scales[ib] = scale;
             float absScale = MathF.Abs(scale);
             if (absScale > maxAbsScale)

@@ -22069,3 +22069,90 @@ SHARPLIGHT_SPARSE_EXPERT_ROWS=0 …                                             
 Next: Vulkan streaming from the cache (`StreamsFromExpertCache`), a split decode that pays off with experts on disk, prediction-aware GPU prefill
 (reads ahead of the next layer during the copy loop), the remaining #269 items (spare VRAM as a second tier, GPUDirect Storage, DeepSeek-V3.1 on a
 read-bound host, a bandwidth limit on the ring).
+
+## 166. Arm64 CPU against llama.cpp CPU from CI: prefill 1.0-1.6x on Qwen2.5-0.5B Q4_K_M, 0.32-0.97x on Qwen3-0.6B Q8_0, decode 0.16-0.35x (Q5_0 matvecs at 3-4 GB/s) (Neoverse N2 4 vCPU, Apple M1 VM 3 vCPU) (2026-11-29)
+
+First results of the #242 comparison (#292). `.github/workflows/macos.yml` run
+[46220253738](https://github.com/infernitytech/sharplight/actions/runs/46220253738) on main, commit 31808611, jobs `linux-arm64`
+(GitHub `ubuntu-24.04-arm`: Neoverse N2, 4 vCPU) and `macos-bench` (`macos-15`: Apple M1 virtual machine, 3 vCPU).
+`bench/arm64/cpu_vs_llama.py`: llama.cpp b11177 (1ab7e5a) built in CI for the CPU only (no Metal, no BLAS / Accelerate),
+`llama-bench -m MODEL -p 128,512 -n 128 -r 3 -t <ncpu> -ngl 0`, against `sharplight MODEL --cpu --bench 128` / `--bench 512` with
+`SHARPLIGHT_CPU_THREADS=<ncpu>` (means of 5 prefills; decode is one run of 64 steps after the 128-token prompt, llama.cpp's tg128
+starts from an empty cache). Raw annotations (read with `python3 bench/arm64/read_ci_results.py --run 46220253738`):
+[`bench/results/arm64-292/`](../bench/results/arm64-292). Shared CI hardware, one job each: the M1 VM's llama.cpp rows have
+sd up to 27 % of the mean (its Qwen3 pp512 above its pp128 is noise).
+
+Tok/s, mean ± sd; ratio = Sharplight / llama.cpp:
+
+| Host | Model | Test | llama.cpp | Sharplight | Ratio |
+| --- | --- | --- | --- | --- | --- |
+| N2, 4 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | pp128 | 143.6 ± 0.1 | 201.5 ± 1.9 | 1.40x |
+| N2, 4 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | pp512 | 129.9 ± 1.1 | 209.4 ± 0.5 | 1.61x |
+| N2, 4 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | decode | 73.5 ± 0.7 | 17.3 | 0.24x |
+| N2, 4 vCPU | Qwen3-0.6B Q8_0 | pp128 | 304.6 ± 2.5 | 170.3 ± 1.7 | 0.56x |
+| N2, 4 vCPU | Qwen3-0.6B Q8_0 | pp512 | 166.7 ± 0.3 | 162.0 ± 0.3 | 0.97x |
+| N2, 4 vCPU | Qwen3-0.6B Q8_0 | decode | 77.8 ± 1.7 | 27.4 | 0.35x |
+| M1 VM, 3 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | pp128 | 122.1 ± 15.0 | 121.6 ± 26.2 | 1.00x |
+| M1 VM, 3 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | pp512 | 144.2 ± 5.8 | 152.7 ± 15.3 | 1.06x |
+| M1 VM, 3 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | decode | 59.4 ± 16.1 | 9.4 | 0.16x |
+| M1 VM, 3 vCPU | Qwen3-0.6B Q8_0 | pp128 | 260.4 ± 70.4 | 130.7 ± 4.8 | 0.50x |
+| M1 VM, 3 vCPU | Qwen3-0.6B Q8_0 | pp512 | 381.4 ± 102.4 | 120.7 ± 14.4 | 0.32x |
+| M1 VM, 3 vCPU | Qwen3-0.6B Q8_0 | decode | 66.5 ± 11.1 | 22.0 | 0.33x |
+
+`SHARPLIGHT_CPU_PROFILE=1 --cpu --bench 512` on Qwen2.5-0.5B-Instruct Q4_K_M (14 x 64 heads, 24 layers; 896 is not a multiple of
+256, so the Q4_K_M mix stores gate / up / q / o / k as Q5_0, down as Q4_K / Q6_K, the tied lm head as Q8_0). Decode (T=1, 65
+steps), per call, with the weight bytes read:
+
+| op | N2 ms | M1 ms | weight MB | GB/s N2 / M1 | share of decode ops N2 / M1 |
+| --- | --- | --- | --- | --- | --- |
+| MatMul.Q5_0 4864x896+Silu (gate) | 0.747 | 0.967 | 3.00 | 4.0 / 3.1 | 30.6 / 31.9 % |
+| MatMul.Q5_0 4864x896 (up) | 0.727 | 0.963 | 3.00 | 4.1 / 3.1 | 29.8 / 31.8 % |
+| MatMul.Q5_0 896x896+Bias / +Add (q, o) | 0.142 | 0.200 | 0.55 | 3.9 / 2.8 | 11.6 / 13.2 % |
+| MatMul.Q8_0 151936x896 (lm head) | 6.45 | 5.89 | 144.6 | 22.4 / 24.6 | 11.0 / 8.1 % |
+| MatMul.Q6_K 896x4864+Add (down) | 0.285 | 0.271 | 3.58 | 12.5 / 13.2 | 5.8 / 4.5 % |
+| MatMul.Q4_K 896x4864+Add (down) | 0.226 | 0.259 | 2.45 | 10.8 / 9.5 | 4.6 / 4.3 % |
+| CachedAttention.tiled | 0.108 | 0.114 | | | 4.4 / 3.8 % |
+
+Decode op time is 58.6 ms per step on the N2 (the bench measured 57.8 ms) and 72.7 ms on the M1 (the bench run measured 106 ms:
+VM noise in a single 64-step run, or per-step cost outside the ops; #302 checks). At ≈390 MB of weights per token, llama.cpp
+reads ≈29 GB/s on the N2 (Qwen3-0.6B Q8_0: ≈50 GB/s), Sharplight ≈6.7 GB/s.
+
+Prefill (T>1, 7 passes of 512): the f32 GEMM runs the quantized matmuls (no NEON integer GEMM tile) at 158 (N2) / 176 (M1)
+GFLOP/s (Q5_0 4864x896+Silu: 28.2 / 25.4 ms per call), which is ahead of llama.cpp on this model because llama.cpp b11177 does not
+repack Q5_0. It does repack Q4_0, Q4_K, Q5_K, Q6_K, Q8_0, IQ4_NL and MXFP4 into interleaved `smmla` (N2, `i8mm`) / `sdot` (M1)
+tiles (`ggml-cpu/repack.cpp`), hence Qwen3-0.6B Q8_0's 0.32-0.56x at pp128. `CachedAttention.tiled` takes 292 / 213 ms per
+512-row pass (11.8 / 9.5 % of prefill), ≈39 / 53 GFLOP/s.
+
+Follow-ups:
+
+* #301: vectorize Q5_0 / Q5_1's high-bit spread in `IntDot.DecodeQ5` (a scalar 32-iteration loop per block; every ISA).
+* #302: NEON fused int-dot matvecs (decode + `sdot` in registers, int32 per block) for Q8_0 / Q4_K / Q6_K / Q5_0 / Q4_0; NEON
+  has no `IntDot.FusedDot`, so every row is decoded into scratch first.
+* #303: `CachedAttention.tiled` on NEON at a quarter of the GEMMs' rate.
+* #293 (filed with #292): NEON `sdot` / `smmla` tile for the integer GEMM, the Q8_0 prefill gap.
+
+## 167. CPU: Q5_0 / Q5_1 int-dot decode without the scalar high-bit loop (Qwen2.5-0.5B-Instruct Q4_K_M decode best 31.8 → 84.0 tok/s, v128 20.0 → 57.5; Q5_0 4864x896 matvec 430 → 83 µs) (AMD Ryzen 9 9950X, 4 threads) (2026-11-29)
+
+#301, from §166's profile. `IntDot.DecodeQ5` built each block's fifth bit with a 32-iteration scalar loop into a stackalloc buffer;
+it now spreads qh's four bytes over 16 lanes each (`Vector128.Shuffle` with indices 0×8, 1×8 / 2×8, 3×8), ANDs with the lane bits
+`1 << (j % 8)`, compares and masks to 0x10: a handful of `Vector128` ops on every tier (pshufb / tbl), the same codes bit for bit
+(`IntDotTests.DecodeMatchesDequantize` exact; Sharplight.Cpu.Tests green at the default tier, `v128` and `scalar`). The Q5_0 rows
+still decode into scratch before the dot (no `FusedDot`), but now run at about the Q4_K rate, so an AVX2 `FusedDot` for Q5_0 was
+not added.
+
+`SHARPLIGHT_CPU_THREADS=4 SHARPLIGHT_CPU_PROFILE=min taskset -c 12-15 sharplight qwen2.5-0.5b-instruct-q4_k_m.gguf --cpu --bench 512`
+on a shared, loaded host (load average 12-38; [`bench/results/q5-301/`](../bench/results/q5-301)), per-op minima of the decode steps:
+
+| | default (avx512) before | after | `SHARPLIGHT_CPU_ISA=v128` before | after |
+| --- | --- | --- | --- | --- |
+| decode best / median tok/s | 31.8 / 27.6 | 84.0 / 67.6 | 20.0 / 17.6 | 57.5 / 48.6 |
+| sum of per-op minima per step | 30.0 ms | 10.6 ms | 43.1 ms | 15.4 ms |
+| MatMul.Q5_0 4864x896 (+Silu), per call | 428 µs (7.0 GB/s) | 82 µs (36.6 GB/s) | 558 µs | 102 µs |
+| MatMul.Q5_0 896x896 (+Bias / Add), per call | 81 µs | 17 µs | 105 µs | 21 µs |
+| MatMul.Q4_K 896x4864+Add, per call (unchanged) | | 57 µs (43 GB/s) | | 103 µs |
+| prefill 512 best tok/s | 1747 | 1805 | 450 | 462 |
+
+llama.cpp b11177 CPU on the same four cores (`llama-bench -p 512 -n 64 -r 3 -t 4 -ngl 0`, no GPU visible): pp512 471 ± 19, tg64
+71.6 ± 5.2 tok/s — x86 decode of this model is now at llama.cpp's level (it was 0.4x). The Arm64 numbers come with the next
+macos.yml run (`python3 bench/arm64/read_ci_results.py`); there Q5_0 was 73-79 % of decode op time (§166), the NEON fused dots
+are #302.

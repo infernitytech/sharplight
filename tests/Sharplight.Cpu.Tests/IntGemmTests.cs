@@ -7,7 +7,8 @@ namespace Sharplight.Cpu.Tests;
 /// The integer GEMM of prompt-sized quantized matmuls (<see cref="IntGemm"/>, #80) against the scalar integer dot of every row
 /// (<see cref="IntDot.Dot"/> on the same quantized activations and decoded weights): the int32 sums are exact, only the float
 /// accumulation order differs. Weights are rows of ggml-quantized fixture blocks, wide enough for several K chunks and partial tiles.
-/// Run the suite under <c>SHARPLIGHT_CPU_ISA=avx512|avxvnni|avx2|v128</c> too: the tile kind is fixed per process.
+/// Run the suite under <c>SHARPLIGHT_CPU_ISA=avx512|avxvnni|avx2|v128</c> too: the tile kind is fixed per process. The Arm64 <c>sdot</c>
+/// tile runs on x86 with <c>SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1</c> (SSSE3 emulation, same packing and kernel).
 /// </summary>
 public unsafe class IntGemmTests
 {
@@ -83,7 +84,7 @@ public unsafe class IntGemmTests
 
     /// <summary>
     /// The vectorized panel packing (<see cref="IntGemm.PackB"/>, #290) writes exactly the bytes of the scalar per-row interleave it
-    /// replaced, for full and partial panels, both chunk positions and with and without sign bytes.
+    /// replaced, for full and partial panels, both chunk positions and plain and signed chunks.
     /// </summary>
     [Theory, MemberData(nameof(Formats))]
     public void PackBMatchesScalarInterleave(int index, string label)
@@ -142,13 +143,15 @@ public unsafe class IntGemmTests
         }
     }
 
-    /// <summary>The scalar PackB of #80: decode a row, then a strided interleave (and a sign split) per row.</summary>
+    /// <summary>The scalar PackB of #80 / #293: decode a row, then a strided interleave (and a sign split or u - 128 flip) per row.</summary>
     private static void ReferencePackB(WeightFormat fmt, byte* w, long rowBytes, int cols, long kb, int kc, int group, bool signs, byte* dst)
     {
         int nr = IntGemm.NR;
         int steps = kc / 4;
         int groups = kc / group;
         int* q = (int*)dst;
+        bool flip = signs && IntGemm.UsesSdot;
+        signs &= !IntGemm.UsesSdot;
         int* sg = signs ? q + (long)steps * nr : null;
         float* pa = (float*)(dst + (long)kc * nr * (signs ? 2 : 1));
         float* pb = pa + groups * nr;
@@ -156,7 +159,7 @@ public unsafe class IntGemmTests
         var a = new float[kc / IntDot.GroupSize];
         var b = new float[kc / IntDot.GroupSize];
         int stride = group / IntDot.GroupSize;
-        float shift = signs ? 128f : 0f;
+        float shift = signs || flip ? 128f : 0f;
         for (int j = 0; j < nr; j++)
         {
             if (j >= cols)
@@ -192,7 +195,7 @@ public unsafe class IntGemmTests
                 for (int i = 0; i < 4; i++)
                 {
                     int code = u[s * 4 + i];
-                    int v = signs ? Math.Abs(code - 128) & 0xFF : code;
+                    int v = signs ? Math.Abs(code - 128) & 0xFF : flip ? code ^ 0x80 : code;
                     mag |= v << (8 * i);
                     sgn |= (code < 128 ? 0xFF : 0x01) << (8 * i);
                 }
@@ -211,6 +214,22 @@ public unsafe class IntGemmTests
                 pb[g * nr + j] = b[g * stride] + shift * m;
             }
         }
+    }
+
+    /// <summary>
+    /// The <c>neondot</c> tier has the <c>sdot</c> tile (#293): prompt-sized quantized matmuls take the integer GEMM there, and its
+    /// chunks of codes up to 255 carry no sign bytes (the codes are stored as u - 128).
+    /// </summary>
+    [Fact]
+    public void NeonDotHasTheSdotTile()
+    {
+        bool emulated = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT") == "1" && CpuIsa.Level == CpuIsaLevel.Vector128;
+        Assert.SkipUnless(CpuIsa.UseNeonDot || emulated, "neither the neondot tier nor the x86 sdot emulation");
+        Assert.True(IntGemm.UsesSdot);
+        Assert.Equal(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM") != "0", IntGemm.Enabled);
+        Assert.True(IntGemm.NeedsSigns(smallCodes: false));
+        Assert.False(IntGemm.NeedsSigns(smallCodes: true));
+        Assert.Equal(IntGemm.BChunkBytes(IntGemm.KC, 32, signs: false), IntGemm.BChunkBytes(IntGemm.KC, 32, signs: true));
     }
 
     /// <summary>A fused bias + residual + activation epilogue on the integer GEMM equals the unfused ops on the same product.</summary>

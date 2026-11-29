@@ -173,6 +173,58 @@ public sealed class ThreeDPageTests
     }
 
     [Fact]
+    public async Task Run_WithAnRgbaFile_HandsTheFilesAlphaToTheGenerator_InsteadOfTheBackgroundModel()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client);
+        var remover = Remover(services);
+        var page = await OpenAsync(services, withImage: false);
+        Assert.True(page.CanUseBackgroundModel);
+
+        // A pre-cut 64x48 file: the object is the top half, the bottom half is transparent.
+        var image = FakeImageGenerator.Gradient(64, 48, 1);
+        var cut = new byte[64 * 48];
+        cut.AsSpan(0, 64 * 24).Fill(255);
+        cut[64 * 24] = 77;   // a soft edge pixel
+        string path = services.Directory + "/cutout-chair.png";
+        File.WriteAllBytes(path, PngCodec.EncodeRgba(image, cut));
+        Assert.True(await page.Source.SetFileAsync(path));
+        Assert.True(page.Source.HasAlpha);
+        Assert.True(page.UsesFileAlpha);
+        Assert.False(page.CanUseBackgroundModel);   // the picker hides: the file is its own matte
+        Assert.Equal(image.Rgb, page.Source.Image!.Rgb);
+
+        Set(page, "background", "true");
+        await RunAsync(page);
+        Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
+        Assert.Empty(remover.Options);   // the background model did not run
+        var request = Assert.Single(client.Requests);
+        Assert.Equal(cut, request.ForegroundAlpha);
+        var record = page.History.Items.Single().Record;
+        Assert.Equal(ThreeDPageViewModel.FileAlphaNote, record.Metadata["background"]);
+        Assert.False(record.Input.ContainsKey("background model"));
+        var stored = page.Gallery.Items.Single().Files.Single(file => file.Name == ThreeDPageViewModel.CutoutName);
+        PngCodec.Decode(File.ReadAllBytes(stored.Path), out byte[]? storedAlpha);
+        Assert.Equal(cut, storedAlpha);
+
+        // Remove background off: the alpha is dropped, as run.py --no-remove-bg converts to RGB.
+        Set(page, "background", "false");
+        await RunAsync(page);
+        Assert.Null(client.Requests[^1].ForegroundAlpha);
+
+        // An all-opaque RGBA file has no alpha to use: the background model runs as for any photo.
+        string opaque = services.Directory + "/opaque.png";
+        File.WriteAllBytes(opaque, PngCodec.EncodeRgba(image, Enumerable.Repeat((byte)255, 64 * 48).ToArray()));
+        Assert.True(await page.Source.SetFileAsync(opaque));
+        Assert.False(page.Source.HasAlpha);
+        Assert.True(page.CanUseBackgroundModel);
+        Set(page, "background", "true");
+        await RunAsync(page);
+        Assert.Single(remover.Options);
+        Assert.Equal(64 * 48, client.Requests[^1].ForegroundAlpha!.Length);
+    }
+
+    [Fact]
     public async Task History_RestoresTheObjectAndTheParameters()
     {
         using var services = new TestServices();

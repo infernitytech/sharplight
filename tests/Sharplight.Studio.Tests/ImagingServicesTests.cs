@@ -41,6 +41,18 @@ public sealed class ImagingServicesTests
     }
 
     [Fact]
+    public Task ImageFiles_KeepTheAlphaOfAWebP_ThroughThePlatformDecoder() => HeadlessApp.RunAsync(() =>
+    {
+        // A lossless 4x2 WebP (Pillow): the top row opaque (200, 100, 50), the bottom row fully transparent.
+        byte[] webp = Convert.FromBase64String("UklGRiAAAABXRUJQVlA4TBMAAAAvA0AAEA8wZIM8MvMf8JiHiP5HAA==");
+        var image = ImageFiles.Decode(webp, out byte[]? alpha);
+        Assert.Equal((4, 2), (image.Width, image.Height));
+        Assert.Equal(new byte[] { 255, 255, 255, 255, 0, 0, 0, 0 }, alpha);
+        Assert.Equal(new byte[] { 200, 100, 50 }, image.Rgb[..3]);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public void Annotator_DrawsBoxesInTheClassColor_WithoutTouchingTheOriginal()
     {
         var image = new ImageInput(40, 30, new byte[40 * 30 * 3]);
