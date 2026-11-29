@@ -145,7 +145,46 @@ internal static unsafe class UnaryVectorLoops
             }
         }
 
-        return i;
+        return SiluTail(x, y, i, n);
+    }
+
+    /// <summary>
+    /// The last values of a vector <see cref="Silu"/> loop (fewer than a vector) through the same vector arithmetic on a padded copy, so
+    /// every value gets the same result wherever a range starts or ends: the MoE gated activation runs SiLU on column ranges whose widths
+    /// follow the thread count, and its outputs must equal the separate SiLU op's bit for bit (#294: on Arm64 the scalar
+    /// <c>MathF.Exp</c> tail differed from the NEON lanes by an ulp). Returns <paramref name="n"/>, or <paramref name="i"/> without a vector tier.
+    /// </summary>
+    private static long SiluTail(float* x, float* y, long i, long n)
+    {
+        if (i >= n || !(CpuIsa.Use256 || CpuIsa.UseNeon))
+        {
+            return i;
+        }
+
+        float* pad = stackalloc float[8];
+        int rest = (int)(n - i);
+        for (int j = 0; j < 8; j++)
+        {
+            pad[j] = j < rest ? x[i + j] : 0f;
+        }
+
+        if (CpuIsa.Use256)
+        {
+            var v = Vector256.Load(pad);
+            (v / (Vector256<float>.One + VectorExp.Exp(-v))).Store(pad);
+        }
+        else
+        {
+            var v = Vector128.Load(pad);
+            (v / (Vector128<float>.One + VectorExp.Exp(-v))).Store(pad);
+        }
+
+        for (int j = 0; j < rest; j++)
+        {
+            y[i + j] = pad[j];
+        }
+
+        return n;
     }
 
     /// <summary>The vector part of <see cref="UnaryKind.Tanh"/>.</summary>

@@ -454,7 +454,40 @@ reason (`MetalDevice.NoResidencySetReason`: macOS version, missing selector, or 
 fails with that reason on real Apple GPUs; the "Failed tests" steps of both macOS suite jobs write each part's counts as a
 `xunit-counts` notice and its failed tests as `xunit-failures <part>` errors (`tools/xunit-annotations.py`; a missing result file,
 i.e. a crashed test process, is reported too), which `bench/arm64/read_ci_results.py --tests [--run ID]` prints without a token.
-The pass / fail counts of the next run go here.
+
+First run with the annotations: main run [46220253738](https://github.com/infernitytech/sharplight/actions/runs/46220253738)
+(commit 31808611, 2026-11-29; `python3 bench/arm64/read_ci_results.py --tests --run 46220253738`):
+
+| Part | Total | Passed | Failed | Skipped |
+|---|---|---|---|---|
+| Metal unit tests | 10 | 8 | 0 | 2 |
+| Metal kernel suite, core | 814 | 813 | 0 | 1 |
+| Metal kernel suite, attention | 114 | 114 | 0 | 0 |
+| Metal kernel suite, quantized formats and data kernels | 618 | 613 | 4 | 1 |
+| Metal kernel suite, remaining classes | 548 | 447 | 43 | 58 |
+| Cpu suite (macOS arm64) | 1912 | 1801 | 1 | 110 |
+| Vulkan suite (MoltenVK), core / MMQ / quantized | 814 / 93 / 525 | 813 / 93 / 524 | 0 / 0 / 0 | 1 / 0 / 1 |
+| Vulkan suite (MoltenVK), remaining classes | 662 | 599 | 25 | 38 |
+
+- The Metal unit tests pass again (2 skipped, among them the residency-set test): the round-5 failure of run 46211857518 was that
+  test on a paravirtual GPU without a residency set, not a crash; the residency-set code itself therefore still awaits a real Mac.
+- Metal, f16 range (pre-existing, #312): all four "quantized formats" failures and most of the readable "remaining classes"
+  ones are `F16RangeTests` / `MoeTests.RoutedExpertBlockLargeActivations` / `MoeTests.SortedStoreScalesLargeRows` giving NaN or inf:
+  `gemm_sg` and the 8x8 MoE GEMM convert activations to f16 without the row-ranged copies (`f16_range_scale`) of the
+  tensor-core paths, so rows beyond 65504 overflow.
+- Metal, streamed experts: `StreamedExpertsTests` (three tests, five cases) failed with "0 streamed segments" because the Metal
+  device does not stream weights (`IComputeDevice.StreamsWeights`); they now skip there (streaming on Metal: #313).
+- Cpu suite: `MoeTests.GatedPairMatchesSeparateActivation(t: 9, intDot: True)` was off by one ulp: the MoE gated activation runs
+  SiLU on column ranges whose widths follow the thread count, and the range's last values took the scalar `MathF.Exp` instead of
+  the vector lanes' `VectorExp` (they differ by an ulp for some inputs, on x64 too). SiLU's tail now goes through the vector
+  arithmetic on a padded copy (`UnaryVectorLoops.SiluTail`, `SiluRangeInvarianceTests`).
+- MoltenVK, remaining classes (pre-existing): `ConvMatrixTests` / `ConvChannelsLastTests` fail with `ErrorInitializationFailed`
+  (pipeline creation) or all-zero outputs, `MemoryLimitsTests` with out-of-memory on the paravirtual device's staging limits (#323).
+- Studio.app job: the "Velopack package (pack-studio.sh)" step fails on every main run, cause not readable without a token (#314).
+- GitHub cuts each annotation at 4096 characters, so only 21 of the 43 Metal and 17 of the 25 MoltenVK "remaining classes"
+  failures were readable; whether `ConvMatrixTests` / `ConvEpilogueTests` (the 8x8 split-f16 `conv_cm`) fail on Metal is among the
+  unreadable rest. `tools/xunit-annotations.py` now continues a long list in further annotations ("xunit-failures <part> (2)", ...); the next run's
+  complete lists go here (#324).
 
 **Open items of the Metal track** (after round 5):
 - Metal 4 tensor operations (`MTLTensor`, `mpp::tensor_ops::matmul2d`) on M5-class GPUs, once Slang emits MSL 4 and a runner (or a
