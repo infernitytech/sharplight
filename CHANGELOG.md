@@ -1,9 +1,30 @@
 # Changelog
 
-Release notes per version are in [docs/release-notes](docs/release-notes). Prereleases (`-alpha`) are built from `develop` and
+Release notes per version are in [docs/release-notes](docs/release-notes). Prereleases (`-alpha`) are built from `main` and
 have no curated notes; their changes are the commit log.
 
 ## 0.4 (unreleased)
+
+Metal and Arm64 CPU performance, CUDA int8 prompt GEMMs on Ada and Blackwell, many new model architectures and vision towers, time
+series, 3D, retrieval and classification task kinds, `sharplight-convert quantize` / `imatrix` / `optimize`, and an API consistency pass.
+Draft notes: [docs/release-notes/v0.4.md](docs/release-notes/v0.4.md). The entries below list every API change.
+
+Cancellation tokens (#361, breaking for callers that pass the token by name):
+
+- Public Serving / Hosting members (`InferenceEngine`, `ModelService`, `ChatRun`, `GenerationHandle`, `ModelHost`, `SharedWeightLease`,
+  `IHostedModelLoader`) name their token `cancellationToken` (was `ct`); `IHostedModelLoader.Prepare` and `SharedWeightLease.WaitFilled`
+  default it (`= default`).
+
+No process-wide settable state (#362, breaking where noted):
+
+- Breaking: `GraphLowerer.MmqFormats`, `MmqLargeOnlyFormats` and `PreferWorkgroupMatrixGemm` (public static setters) are gone; set them per
+  compilation with `CompileOptions.MatMulKernels` (new `MatMulKernelOptions`: `Int8GemmFormats`, `Int8GemmLargeOnlyFormats`,
+  `PreferWorkgroupMatrixGemm`; null keeps the tuned defaults and the `SHARPLIGHT_MMQ` / `SHARPLIGHT_GEMM_NV2` switches).
+- Public static arrays and sets are read-only (`IReadOnlyList<T>` / `FrozenSet<T>`) or internal: the `StandardOps` name lists,
+  `OnnxFold.Ops`, `OrpheusAdapter.DefaultVoices`, `ByteEncoding.ByteToChar`, `FfmpegContainers.All`, `FfmpegCodecs.Hardware`,
+  `FfmpegLoader.Libraries`, `CosyVoiceSpecialTokens.All`, `CocoLabels.Names`, `FrameDecodingSettings.Decodings`.
+- Multi-node: the segment protocol is version 3 (it carries `CompileOptions.MatMulKernels`); coordinator and segment workers must run
+  the same release.
 
 API consistency (#360, breaking for callers of the renamed types):
 
