@@ -142,6 +142,7 @@ public sealed class GgufImporter : IModelImporter
         string architecture = mapping.ResolveArchitecture(view);
         var metadata = MapMetadata(gguf, mapping, view);
         metadata[CanonicalKeys.Architecture] = architecture;
+        metadata[CanonicalKeys.SourceArchitecture] = view.GgufArchitecture;
         mapping.RefineHyperParameters(metadata, view, weights);
         return (architecture, metadata, weights, attachments);
     }

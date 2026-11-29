@@ -119,11 +119,13 @@ public static class PackageQuantizer
     public static IReadOnlyList<WeightQuantizeDecision> Plan(ModelDefinition definition, PackageQuantizeOptions options)
     {
         var uses = Uses(definition);
-        var model = options.Mix is null ? null : QuantizationMixModel.Read(definition, options.Importance is not null);
+        var architecture = QuantizationMixModel.ArchitectureOf(definition, options.SourceArchitecture);
+        bool projectionIndexer = QuantizationMixModel.HasProjectionIndexer(definition);
+        var model = options.Mix is null ? null : QuantizationMixModel.Read(definition, options.Importance is not null, architecture);
         var result = new List<WeightQuantizeDecision>(definition.Weights.Count);
         foreach (var w in definition.Weights.Values.OrderBy(w => w.Name, StringComparer.Ordinal))
         {
-            var (to, reason) = Choose(w, uses.GetValueOrDefault(w.Name), options, model);
+            var (to, reason) = Choose(w, uses.GetValueOrDefault(w.Name), options, model, architecture, projectionIndexer);
             if (to is not null && ImportanceFor(w, to, options) is not null)
             {
                 reason += ", imatrix";
@@ -136,7 +138,8 @@ public static class PackageQuantizer
     }
 
     /// <summary>The target type of one weight, or <see langword="null"/> to keep it, with the reason.</summary>
-    private static (DataType? Type, string Reason) Choose(WeightInfo w, WeightUse use, PackageQuantizeOptions options, QuantizationMixModel? model)
+    private static (DataType? Type, string Reason) Choose(WeightInfo w, WeightUse use, PackageQuantizeOptions options, QuantizationMixModel? model,
+        QuantizationArchitecture architecture, bool projectionIndexer)
     {
         if (use == WeightUse.None)
         {
@@ -183,9 +186,20 @@ public static class PackageQuantizer
             return (null, "MoE router");
         }
 
+        if (!manual && QuantizationExclusions.Reason(w.Name, architecture, projectionIndexer) is { } kept)
+        {
+            // tensor_allows_quantization: llama.cpp keeps these at their source type with every target, --pure included.
+            return (null, kept);
+        }
+
         if (!manual && options.Mix is { } mix)
         {
             var chosen = QuantizationMixRules.Choose(mix, model!, w.Name, w.Shape[-1].Fixed, options.OutputType, options.TokenEmbeddingType);
+            if (chosen is null)
+            {
+                return (null, $"{mix.Name} rule keeps {w.Type.Name}");
+            }
+
             if (chosen != target)
             {
                 rule = $"{mix.Name} rule";
@@ -331,7 +345,7 @@ public static class PackageQuantizer
             + $"but {(options.Importance is null ? "no importance matrix was given" : "the importance matrix has no entry for them")}: {list}");
     }
 
-    private static double BitsPerElement(DataType t) => t.BlockBytes * 8.0 / t.BlockSize;
+    internal static double BitsPerElement(DataType t) => t.BlockBytes * 8.0 / t.BlockSize;
 
     private static void CheckEncodable(DataType type, IWeightRequantizer requantizer)
     {

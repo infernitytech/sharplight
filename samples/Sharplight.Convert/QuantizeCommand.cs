@@ -83,6 +83,12 @@ internal sealed class QuantizeCommand
         Description = "Also convert weights already stored with as few or fewer bits per element than the target (by default they are kept).",
     };
 
+    private readonly Option<string?> _sourceArch = new("--source-arch")
+    {
+        Description = "The source architecture for llama.cpp's per-architecture rules (GGUF general.architecture or Hugging Face model_type, "
+            + "e.g. glm5-next, raon1, muse-spark), replacing the package's own; packages converted before it was stored need it.",
+    };
+
     private readonly Option<bool> _keepArtifacts = new("--keep-artifacts")
     {
         Description = "Copy the package's precompiled artifact sets (by default they are dropped: the re-typed graphs need other kernels).",
@@ -117,6 +123,7 @@ internal sealed class QuantizeCommand
         command.Options.Add(_keep);
         command.Options.Add(_noEmbeddings);
         command.Options.Add(_allowUpcast);
+        command.Options.Add(_sourceArch);
         command.Options.Add(_keepArtifacts);
         command.Options.Add(_dryRun);
         command.Options.Add(_list);
@@ -147,6 +154,7 @@ internal sealed class QuantizeCommand
             Requantizer = CpuWeightRequantizer.Instance,
             IncludeEmbeddings = !parseResult.GetValue(_noEmbeddings),
             AllowUpcast = parseResult.GetValue(_allowUpcast),
+            SourceArchitecture = parseResult.GetValue(_sourceArch),
             KeepArtifacts = parseResult.GetValue(_keepArtifacts),
             DryRun = parseResult.GetValue(_dryRun),
             Log = output.WriteLine,

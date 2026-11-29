@@ -27,6 +27,12 @@ public static class CanonicalKeys
     public const string Name = "general.name";
     /// <summary>Canonical architecture id (string).</summary>
     public const string Architecture = "general.architecture";
+    /// <summary>
+    /// The source format's own name of the architecture (string): a GGUF file's <c>general.architecture</c> (llama.cpp's name, e.g.
+    /// "glm5-next", "raon1"), a Hugging Face checkpoint's <c>model_type</c> (e.g. "glm5_next", "raon1_mini"). Informational: adapters read
+    /// <see cref="Architecture"/>; re-quantization uses it for llama.cpp's per-architecture mix rules. Packages converted before #320 lack it.
+    /// </summary>
+    public const string SourceArchitecture = "general.source_architecture";
 
     /// <summary>Tokenizer family (string), for example "bpe", "spm" or "wordpiece".</summary>
     public const string TokenizerModel = "tokenizer.model";
