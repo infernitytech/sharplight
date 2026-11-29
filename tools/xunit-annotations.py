@@ -85,11 +85,13 @@ def main(paths):
             print(f"=== {name}: no result file")
             continue
         root = ElementTree.parse(path).getroot()
-        totals = {key: 0 for key in ("total", "passed", "failed", "skipped")}
+        totals = {key: 0 for key in ("total", "passed", "failed", "skipped", "errors")}
         for assembly in root.iter("assembly"):
             for key in totals:
                 totals[key] += int(assembly.get(key) or 0)
         line = f"{name}: total {totals['total']}, passed {totals['passed']}, failed {totals['failed']}, skipped {totals['skipped']}"
+        if totals["errors"]:
+            line += f", errors {totals['errors']}"
         counts.append(line)
         print(f"=== {line}")
         failed = [test for test in root.iter("test") if test.get("result") == "Fail"]
