@@ -19,7 +19,7 @@ internal sealed class MeshRasterizer
     private static readonly Vector3 s_clay = new(0.78f, 0.76f, 0.72f);
 
     private readonly Mesh3D _mesh;
-    private readonly float[]? _normals;
+    private readonly ReadOnlyMemory<float> _normals;
     private readonly Vector3 _center;
     private readonly float _radius;
     private float[] _depth = [];
@@ -30,7 +30,7 @@ internal sealed class MeshRasterizer
     public MeshRasterizer(Mesh3D mesh)
     {
         _mesh = mesh;
-        _normals = mesh.Normals ?? (mesh.TriangleCount > 0 ? mesh.ComputeNormals() : null);
+        _normals = !mesh.Normals.IsEmpty ? mesh.Normals : (mesh.TriangleCount > 0 ? mesh.ComputeNormals() : ReadOnlyMemory<float>.Empty);
         var (min, max) = mesh.GetBounds();
         _center = (min + max) / 2;
         _radius = 0;
@@ -82,17 +82,19 @@ internal sealed class MeshRasterizer
         float cx = width / 2f;
         float cy = height / 2f;
         bool points = _mesh.TriangleCount == 0;
+        var meshColors = _mesh.Colors.Span;
+        var normals = _normals.Span;
         for (int i = 0; i < n; i++)
         {
             var p = Vector3.Transform((_mesh.Position(i) - _center) / _radius, rotation);
             float z = distance - p.Z;   // the camera looks down -Z from +Z
             float inv = z > 0.05f ? 1 / z : 20;
             _screen[i] = new Vector3(cx + (p.X * focal * inv), cy - (p.Y * focal * inv), z);
-            var albedo = _mesh.Colors is { } colors ? new Vector3(colors[3 * i], colors[(3 * i) + 1], colors[(3 * i) + 2]) / 255f : s_clay;
+            var albedo = !meshColors.IsEmpty ? new Vector3(meshColors[3 * i], meshColors[(3 * i) + 1], meshColors[(3 * i) + 2]) / 255f : s_clay;
             float light = 1;
-            if (_normals is not null)
+            if (!normals.IsEmpty)
             {
-                var normal = Vector3.TransformNormal(new Vector3(_normals[3 * i], _normals[(3 * i) + 1], _normals[(3 * i) + 2]), rotation);
+                var normal = Vector3.TransformNormal(new Vector3(normals[3 * i], normals[(3 * i) + 1], normals[(3 * i) + 2]), rotation);
                 light = Ambient + (Diffuse * MathF.Abs(Vector3.Dot(normal, s_light)));
             }
 
@@ -110,7 +112,7 @@ internal sealed class MeshRasterizer
             return;
         }
 
-        var indices = _mesh.Indices;
+        var indices = _mesh.Indices.Span;
         for (int t = 0; t < indices.Length; t += 3)
         {
             int a = indices[t];

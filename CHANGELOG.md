@@ -17,6 +17,20 @@ API consistency (#360, breaking for callers of the renamed types):
 - `SeedVrImporterServiceCollectionExtensions` → `SeedVrServiceCollectionExtensions`; `FeedFormatException` and
   `FeedVerificationException` are sealed.
 
+Read-only buffers and task names (#364, breaking):
+
+- Renamed: `GenerationOptions` → `TextGenerationOptions` (`ITextGenerator`), `EmbeddingResult` → `TextEmbeddingResult`,
+  `MultiVectorResult` → `MultiVectorEmbeddingResult`.
+- Large buffers on results and requests are `ReadOnlyMemory<T>` instead of arrays (arrays still convert implicitly and are not copied):
+  `AudioBuffer.Samples`, `CodecCodes.Values`, `MultiVectorEmbedding.Values`, `TextEmbeddingResult.Vectors` (a list of them), `DepthMap.Values`,
+  `SemanticSegmentation.Labels` / `Logits` / `Alpha`, `Mesh3D.Positions` / `Indices` / `Colors` / `Normals`, and the return values of
+  `IImageEmbedder.EmbedImageAsync` / `EmbedTextAsync`, `IAudioEmbedder.EmbedAudioAsync` / `EmbedTextAsync` and
+  `IVoiceActivityDetector.ComputeProbabilitiesAsync`. Read them through `.Span`.
+- Optional buffers are empty instead of `null` when absent: `SemanticSegmentation.Logits` / `Alpha`, `Mesh3D.Colors` / `Normals`, and the
+  explicit noise `ImageGenerationOptions.InitialNoise`, `VideoGenerationOptions.InitialNoise`, `VideoEnhancementOptions.InitialNoise` /
+  `EncoderNoise`, `AudioGenerationOptions.InitialNoise` (was `ReadOnlyMemory<float>?`); check `.IsEmpty`.
+- `TimeSeriesForecast.Mean`, `Quantiles` and `Quantile(level)` are `IReadOnlyList<float>` (use `Count`).
+
 ## 0.3
 
 CUDA execution provider, LLM serving at vLLM's level, models larger than the GPU (experts in system memory or on disk), native FP8 / MXFP4 / NVFP4,

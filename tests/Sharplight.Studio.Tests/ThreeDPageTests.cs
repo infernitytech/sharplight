@@ -107,7 +107,7 @@ public sealed class ThreeDPageTests
 
         Assert.True(page.HasResult);
         Assert.Equal(48 * 24, page.Mesh!.VertexCount);
-        Assert.NotNull(page.Mesh.Normals);
+        Assert.False(page.Mesh.Normals.IsEmpty);
         Assert.Equal("chair", page.ResultName);
         Assert.StartsWith("1,152 vertices · 2,304 triangles · 2 × 0.7 × 2", page.ResultSummary, StringComparison.Ordinal);
         Assert.Contains("vertex colours", page.ResultSummary, StringComparison.Ordinal);
@@ -298,7 +298,7 @@ public sealed class ThreeDPageTests
 
         var cloud = FakeMeshGenerator.Torus(24, 12);
         var points = new uint[64 * 64];
-        new MeshRasterizer(new Mesh3D(cloud.Positions, [], cloud.Colors)).Render(points, 64, 64, 0, 0.6f, 1, background);
+        new MeshRasterizer(new Mesh3D(cloud.Positions, ReadOnlyMemory<int>.Empty, cloud.Colors)).Render(points, 64, 64, 0, 0.6f, 1, background);
         Assert.InRange(points.Count(pixel => pixel != background), 50, 600);
     }
 }

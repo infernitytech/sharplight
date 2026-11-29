@@ -171,7 +171,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `video-generation` | `IVideoGenerator` | `GenerateAsync(VideoGenerationRequest)` | `GenerateStreamingAsync` → `VideoGenerationUpdate` | `VideoGenerationOptions` | `VideoGenerationResult` |
 | `video-enhancement` | `IVideoEnhancer` | `EnhanceAsync(VideoEnhancementRequest)`, `EnhanceImageAsync(ImageInput)` | `EnhanceStreamingAsync` → `VideoEnhancementUpdate` (finished frames batch by batch) | `VideoEnhancementOptions` (size or scale, frames per batch, colour correction, seed) | `VideoEnhancementResult` |
 | `image-classification` | `IImageClassifier` | `ClassifyAsync(ImageInput)` | - (one image, one result) | `ImageClassificationOptions` | `ImageClassification` |
-| `image-embedding` | `IImageEmbedder` | `EmbedImageAsync(ImageInput)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `ImageEmbeddingOptions` | `float[]`, `ImageClassification` |
+| `image-embedding` | `IImageEmbedder` | `EmbedImageAsync(ImageInput)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `ImageEmbeddingOptions` | `ReadOnlyMemory<float>`, `ImageClassification` |
 | `depth-estimation` | `IDepthEstimator` | `EstimateAsync(ImageInput)` | - | `DepthEstimationOptions` | `DepthMap` (per-pixel values, `ToGrayscale()`) |
 | `object-detection` | `IObjectDetector` | `DetectAsync(ImageInput)` | - | `ObjectDetectionOptions` (score threshold, max detections, optional NMS) | `ObjectDetection` (`DetectedObject`: class, label, score, `BoundingBox` in pixels, `Mask` for instance segmentation models, `ReadingOrder` for document layout models: the objects then come back in reading order; `ObjectDetectionOptions.IncludeMasks`) |
 | `image-segmentation` | `IImageSegmenter` | `EncodeImageAsync(ImageInput)` once per image, then `SegmentAsync(SegmentationImage, SegmentationPrompt)` per prompt (or `SegmentAsync(ImageInput, SegmentationPrompt)`) | - | `ImageSegmentationOptions` (all candidate masks or the best one) | `ImageSegmentation` (`SegmentMask`: per-pixel mask at the image size, predicted IoU, area; object score) |
@@ -180,7 +180,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `audio-codec` | `IAudioCodec` | `EncodeAsync(AudioBuffer)` → codes, `DecodeAsync(CodecCodes)` → `AudioBuffer` | - | `AudioCodecOptions` (number of codebooks) | `CodecCodes` (codebook-major i32 codes) |
 | `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `ComputeProbabilitiesAsync` | - | `VoiceActivityDetectionOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
 | `image-segmentation-semantic` | `ISemanticSegmenter` | `SegmentAsync(ImageInput)` | - | `SemanticSegmentationOptions` (resize to the input, logits) | `SemanticSegmentation` (label map, `ClassNames`, `Mask(classId)`, `Alpha` for matting models) |
-| `audio-embedding` | `IAudioEmbedder` | `EmbedAudioAsync(AudioBuffer)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `AudioEmbeddingOptions`, `AudioClassificationOptions` | `float[]`, `AudioClassification` |
+| `audio-embedding` | `IAudioEmbedder` | `EmbedAudioAsync(AudioBuffer)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `AudioEmbeddingOptions`, `AudioClassificationOptions` | `ReadOnlyMemory<float>`, `AudioClassification` |
 | `audio-separation` | `IAudioSeparator` | `SeparateAsync(AudioBuffer)` | - (`IProgress<double>` reports the fraction done) | `AudioSeparationOptions` (chunk overlap) | `SeparatedStem`s (one per `Stems` entry) |
 | `audio-generation` | `IAudioGenerator` | `GenerateAsync(AudioGenerationRequest)`, `GenerateLatentsAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (denoising steps) | `AudioGenerationOptions` (steps, guidance, shift, seed, noise); `Defaults` → `AudioGenerationDefaults` | `AudioGenerationResult` (audio, seed), `AudioLatents` |
 | `music-generation` | `IMusicGenerator` | `GenerateAsync(MusicGenerationRequest)`, `GenerateCodesAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (code frames, audio pieces) | `MusicGenerationOptions` (guidance, sampling, seed); `Defaults` → `MusicGenerationDefaults` | `AudioGenerationResult`, `CodecCodes` |
@@ -662,7 +662,7 @@ endpoint (`SharplightEndpointOptions.TimeSeries`), `MapSharplightTimeSeries()` m
 using var forecaster = provider.GetRequiredService<TaskClientProvider>().Create<ITimeSeriesForecaster>(model);
 var table = TimeSeriesTable.Load("sales.csv");
 TimeSeriesForecast forecast = await forecaster.ForecastAsync(table.Column("sales").Values, new TimeSeriesForecastOptions { Horizon = 48 });
-float[] median = forecast.Quantile(0.5f), low = forecast.Quantile(0.1f), high = forecast.Quantile(0.9f);
+IReadOnlyList<float> median = forecast.Quantile(0.5f), low = forecast.Quantile(0.1f), high = forecast.Quantile(0.9f);
 
 // Chronos-2: a target with a past-only covariate and a known-future one (its 48 values over the horizon set the horizon).
 var joint = await forecaster.ForecastAsync(new TimeSeriesForecastRequest
@@ -971,7 +971,7 @@ services.AddTextReranker(o => { o.ModelPath = "bge-reranker-v2-m3"; o.Devices = 
 var embedder = provider.GetRequiredService<ITextEmbedder>();
 
 TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
-float[] vector = result.Vectors[0];                       // embedder.Dimensions long, L2-normalized when the model says so
+ReadOnlyMemory<float> vector = result.Vectors[0];         // embedder.Dimensions long, L2-normalized when the model says so
 var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { Prompt = "query" });   // a prompt the model defines
 var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimensions = 256 });                // Matryoshka cut
 ```

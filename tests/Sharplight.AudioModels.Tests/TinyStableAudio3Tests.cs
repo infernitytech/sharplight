@@ -71,7 +71,7 @@ public class TinyStableAudio3Tests
         var audio = client.Decode(latents, request, options, CancellationToken.None);
         var expected = Floats($"{tag}_wav.f32");
         Assert.Equal(expected.Length, audio.Samples.Length);
-        double audioError = AudioModels.RelativeRms(audio.Samples, expected);
+        double audioError = AudioModels.RelativeRms(audio.Samples.Span, expected);
         ParityReport.Write($"tiny-stable-audio-3 {tag} gpu={gpu} audio relative RMS {audioError:E2}");
         Assert.True(audioError < (gpu ? 1e-3 : 1e-4), $"audio relative RMS {audioError}");
     }

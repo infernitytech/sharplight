@@ -44,7 +44,7 @@ internal sealed class FakeEmbedder : ITextEmbedder
     {
         options ??= new TextEmbeddingOptions();
         Calls.Add(options);
-        var vectors = new List<float[]>();
+        var vectors = new List<ReadOnlyMemory<float>>();
         foreach (var t in tokens)
         {
             if (t.Count > MaxSequenceLength && !options.Truncate)

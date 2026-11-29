@@ -200,7 +200,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         yield return new VideoGenerationUpdate(VideoGenerationPhase.Conditioning, 1, 1);
 
         var sampler = Samplers.Create(run.Sampler, _schedule, run.Steps, TokenCount(run));
-        var latents = run.InitialNoise is { } explicitNoise ? explicitNoise.AsSpan(0, run.LatentSize).ToArray() : LatentNoise.Draw(run.Seed, 0, run.LatentSize);
+        var latents = !run.InitialNoise.IsEmpty ? run.InitialNoise.Span[..run.LatentSize].ToArray() : LatentNoise.Draw(run.Seed, 0, run.LatentSize);
         for (int i = 0; i < latents.Length; i++)
         {
             latents[i] *= sampler.InitialNoiseScale;
@@ -319,7 +319,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
                     [VideoDiffusionGraphs.Width] = width,
                 },
         };
-        if (run.InitialNoise is not null && run.InitialNoise.Length < run.LatentSize)
+        if (!run.InitialNoise.IsEmpty && run.InitialNoise.Length < run.LatentSize)
         {
             throw new ArgumentException($"InitialNoise has {run.InitialNoise.Length} values; the latent video needs {run.LatentSize}.", nameof(options));
         }

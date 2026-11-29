@@ -172,7 +172,7 @@ public class CosyVoiceTests
         }
 
         float[] Embed(Sharplight.Audio.AudioBuffer audio)
-            => Normalized(encoders.XVector(Sharplight.Audio.AudioResampler.Resample(audio.ToMono().Samples, 1, audio.SampleRate, 16000)));
+            => Normalized(encoders.XVector(Sharplight.Audio.AudioResampler.Resample(audio.ToMono().Samples.Span, 1, audio.SampleRate, 16000)));
         double similarity = Embed(recording).Zip(Embed(result.Audio), (a, b) => (double)a * b).Sum();
         ParityReport.Write($"CosyVoice 3 end to end {(gpu ? "vulkan" : "cpu")}: {seconds:F2} s of audio in {elapsed:F2} s (real-time factor "
             + $"{elapsed / seconds:F2}); CAM++ speaker similarity to the recording {similarity:F3}");
@@ -217,7 +217,7 @@ public class CosyVoiceTests
                 first = stopwatch.Elapsed.TotalSeconds;
             }
 
-            chunks.Add(chunk.Samples);
+            chunks.Add(chunk.Samples.ToArray());
         }
 
         double total = stopwatch.Elapsed.TotalSeconds;

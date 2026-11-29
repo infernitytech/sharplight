@@ -638,7 +638,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
         {
             cancellationToken.ThrowIfCancellationRequested();
             int end = Math.Min(frames.Count, start + Qwen3TtsAdapter.CodecChunkFrames);
-            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, start)).Samples.ToArray());
+            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, start)).Samples.Span);
         }
 
         return new AudioBuffer(samples.ToArray(), SampleRate);

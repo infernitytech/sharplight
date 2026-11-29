@@ -58,7 +58,7 @@ public class TaskClientAdapterTests
         Assert.Equal("audio/wav", content.MediaType);
         var audio = WavFile.Read(new MemoryStream(content.Data.ToArray()));
         Assert.Equal((8000, 240), (audio.SampleRate, audio.FrameCount));
-        Assert.All(audio.Samples, s => Assert.Equal(0.5f, s, 3));
+        Assert.All(audio.Samples.ToArray(), s => Assert.Equal(0.5f, s, 3));
         Assert.Equal(("bob", 1.25f), (synthesizer.LastOptions!.Voice, synthesizer.LastOptions.Speed));
 
         int chunks = 0;

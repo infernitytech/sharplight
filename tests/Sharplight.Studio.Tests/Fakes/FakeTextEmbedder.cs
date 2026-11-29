@@ -41,7 +41,7 @@ internal sealed class FakeTextEmbedder : ITextEmbedder
     {
         Calls.Add(options);
         Texts.AddRange(texts);
-        var vectors = texts.Select(text => s_topics.Select(topic => (float)CountOf(text, topic)).ToArray()).ToList();
+        var vectors = texts.Select(text => (ReadOnlyMemory<float>)s_topics.Select(topic => (float)CountOf(text, topic)).ToArray()).ToList();
         return new TextEmbeddingResult(vectors, [.. texts.Select(text => text.Length)]);
     }
 

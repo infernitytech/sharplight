@@ -114,7 +114,7 @@ public class VoxCpm2TinyModelTests
         {
             Assert.Equal(48000, buffer.SampleRate);
             Assert.True(buffer.Samples.Length <= VoxCpm2Synthesizer.StreamPatches * synthesizer.SamplesPerPatch);
-            chunks.AddRange(buffer.Samples.ToArray());
+            chunks.AddRange(buffer.Samples.Span);
             buffers++;
         }
 

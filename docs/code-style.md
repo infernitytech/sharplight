@@ -61,6 +61,12 @@ public static class TensorExtensions
 - Follow the .NET Framework Design Guidelines (Microsoft naming, `Async` suffix plus `CancellationToken` on async
   methods, `TryX` patterns, options classes, no `Get`-prefixed properties, collections exposed as read-only interfaces,
   exceptions instead of error codes).
+- Buffers on task results and requests are read-only (#364): `ReadOnlyMemory<T>` for the large ones (audio samples, embedding
+  vectors, logits, label maps, mesh data, explicit noise; constructors and `init` accessors take arrays without copying, so keep them
+  unchanged), `IReadOnlyList<T>` for small ones (forecast steps, token counts). An optional buffer is empty when absent, not
+  `null` (no `ReadOnlyMemory<T>?`: a `null` array converts to an empty, non-null value). Methods that compute a new array the caller
+  owns (`DepthMap.ToGrayscale`, `SemanticSegmentation.Mask`, `Mesh3D.ComputeNormals`) return arrays. Inside the engine,
+  `ReadOnlyMemory<T>.AsArray()` (internal) gets the backing array back without a copy.
 - Cancellation: public members take `CancellationToken cancellationToken = default` as their last parameter (interface
   members and their implementations alike). Internal plumbing that must always forward its caller's token may keep it
   required (`BackgroundCompute`). Options carry a token only for a lifetime-scoped cancellation that later calls check

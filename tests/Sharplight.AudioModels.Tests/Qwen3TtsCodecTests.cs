@@ -25,13 +25,13 @@ public class Qwen3TtsCodecTests
         var codes = await codec.EncodeAsync(input, new AudioCodecOptions { Codebooks = 16 });
         var expected = AudioModels.Ints("qtok_codes.i32");
         Assert.Equal(expected.Length, codes.Values.Length);
-        int wrong = expected.Where((v, i) => v != codes.Values[i]).Count();
+        int wrong = expected.Where((v, i) => v != codes.Values.Span[i]).Count();
         Assert.True(wrong == 0, $"{wrong} of {expected.Length} codes differ");
 
         var decoded = await codec.DecodeAsync(codes);
         var reference = AudioModels.Floats("qtok_dec.f32");
         Assert.Equal(reference.Length, decoded.Samples.Length);
-        double error = AudioModels.RelativeRms(decoded.Samples, reference);
+        double error = AudioModels.RelativeRms(decoded.Samples.Span, reference);
         Assert.True(error < 1e-4, $"relative RMS {error}");
     }
 }

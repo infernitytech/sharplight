@@ -95,7 +95,7 @@ public class ReferenceTests
         double minCos = 1;
         for (int i = 0; i < texts.Count; i++)
         {
-            minCos = Math.Min(minCos, Env.Cosine(result.Vectors[i], refEmb[i]));
+            minCos = Math.Min(minCos, Env.Cosine(result.Vectors[i].Span, refEmb[i]));
         }
 
         double minPromptCos = 1;
@@ -116,7 +116,7 @@ public class ReferenceTests
             var r2 = await m.EmbedAsync(texts.Take(pe.Count).ToList(), o, TestContext.Current.CancellationToken);
             for (int i = 0; i < pe.Count; i++)
             {
-                minPromptCos = Math.Min(minPromptCos, Env.Cosine(r2.Vectors[i], pe[i]));
+                minPromptCos = Math.Min(minPromptCos, Env.Cosine(r2.Vectors[i].Span, pe[i]));
             }
         }
         Env.Summary[$"embed {model} {format.Split('/')[^1]} {device}"] = $"tokens-mismatch={tokenMismatches} minCos={minCos:F6} promptMinCos={minPromptCos:F6}";

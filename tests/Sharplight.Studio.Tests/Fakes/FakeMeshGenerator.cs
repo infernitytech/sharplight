@@ -31,7 +31,7 @@ internal sealed class FakeMeshGenerator : IMeshGenerator
 
         progress?.Report(1);
         var torus = Torus(48, 24);
-        return Task.FromResult(Capabilities.Output == MeshOutputKind.PointCloud ? new Mesh3D(torus.Positions, [], torus.Colors) : torus);
+        return Task.FromResult(Capabilities.Output == MeshOutputKind.PointCloud ? new Mesh3D(torus.Positions, ReadOnlyMemory<int>.Empty, torus.Colors) : torus);
     }
 
     /// <summary>A torus around the Y axis (outer radius 1, tube 0.35), coloured from warm at the top to cool at the bottom.</summary>
@@ -61,7 +61,7 @@ internal sealed class FakeMeshGenerator : IMeshGenerator
             }
         }
 
-        return new Mesh3D([.. positions], [.. indices], [.. colors]);
+        return new Mesh3D(positions.ToArray(), indices.ToArray(), colors.ToArray());
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;

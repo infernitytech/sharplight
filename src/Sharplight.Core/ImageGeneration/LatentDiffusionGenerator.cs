@@ -279,7 +279,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 GuidanceScale = run.Guidance,
                 Count = 1,
                 Refiner = null,
-                InitialNoise = null,
+                InitialNoise = default,
                 Seed = run.Seed,
             };
             refinerSteps = refiner.RefinementSteps(request, refinerOptions, cutoff);

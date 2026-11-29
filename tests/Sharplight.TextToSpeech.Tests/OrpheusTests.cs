@@ -44,7 +44,7 @@ public class OrpheusTests
         double energy = 0;
         for (int i = 0; i < reference.Length; i++)
         {
-            double d = audio.Samples[i] - reference[i];
+            double d = audio.Samples.Span[i] - reference[i];
             error += d * d;
             energy += (double)reference[i] * reference[i];
         }
@@ -121,7 +121,7 @@ public class OrpheusTests
         var result = await synthesizer.SynthesizeAsync("Hello there.", options, TestContext.Current.CancellationToken);
         Assert.Equal(24000, result.Audio.SampleRate);
         Assert.InRange(result.Audio.Samples.Length / 24000.0, 0.5, 8.0);
-        Assert.Contains(result.Audio.Samples, sample => MathF.Abs(sample) > 0.02f);
+        Assert.Contains(result.Audio.Samples.ToArray(), sample => MathF.Abs(sample) > 0.02f);
         int buffers = 0;
         int samples = 0;
         await foreach (var buffer in synthesizer.SynthesizeStreamingAsync("Hello there.", options, TestContext.Current.CancellationToken))

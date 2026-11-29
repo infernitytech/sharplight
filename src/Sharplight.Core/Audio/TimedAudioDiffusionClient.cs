@@ -163,7 +163,7 @@ internal sealed class TimedAudioDiffusionClient : IAudioGenerator
 
         var random = AudioNoise.Create(seed);
         var latent = new float[count];
-        if (options.InitialNoise is { } initial)
+        if (options.InitialNoise is { IsEmpty: false } initial)
         {
             if (initial.Length != count)
             {
