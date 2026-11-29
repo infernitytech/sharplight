@@ -848,7 +848,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         ];
         return new ParameterPanelViewModel<AudioSettings>(services.Pages, "audio", parameters, panel => new AudioSettings(
             new AudioCodecOptions { Codebooks = panel.GetInt("codebooks") },
-            new VoiceActivityOptions
+            new VoiceActivityDetectionOptions
             {
                 Threshold = (float)panel.GetNumber("threshold"),
                 MinSpeechDuration = TimeSpan.FromMilliseconds(panel.GetNumber("minspeech")),

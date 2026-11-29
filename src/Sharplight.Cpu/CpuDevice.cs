@@ -78,7 +78,7 @@ internal sealed class CpuDevice : IComputeDevice
         long total = HostCpuInfo.TotalMemory() ?? GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
         return new DeviceInfo
         {
-            Provider = CpuExecutionProvider.ProviderName,
+            Provider = CpuProvider.ProviderName,
             Index = 0,
             Name = HostCpuInfo.ModelName(),
             Kind = DeviceKind.Cpu,

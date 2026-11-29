@@ -32,7 +32,7 @@ public sealed class SpeculativeRowInvarianceTests
     {
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "hf", name);
         Assert.SkipUnless(Directory.Exists(path), $"{path} not present");
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         using var cpuDevice = cpu.OpenDevice(cpu.GetDevices()[0]);
         using var gpu = onGpu ? OpenGpu() : null;
         using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions

@@ -319,7 +319,7 @@ internal sealed class KvBlockCache
     }
 
     /// <summary>
-    /// Attaches the cached blocks <see cref="Find"/> reports to the slot (whose blocks must all be full) and, for a recurrent model,
+    /// Attaches the cached blocks <see cref="Find(ReadOnlySpan{UInt128}, out int)"/> reports to the slot (whose blocks must all be full) and, for a recurrent model,
     /// restores the state snapshot of the last one into the slot's row. Returns the blocks attached.
     /// </summary>
     /// <exception cref="InvalidOperationException">The slot's last block is not full (<paramref name="length"/> is not a whole number of blocks).</exception>

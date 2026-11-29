@@ -94,7 +94,7 @@ public sealed class DiskExpertRelayoutTests
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         using var gpu = provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions { UseCompilationCache = false });
-        var cpuProvider = new CpuExecutionProvider();
+        var cpuProvider = new CpuProvider();
         using var cpu = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]);
         using var file = new FileWeights();
         var weights = new Dictionary<string, Models.WeightInfo>();

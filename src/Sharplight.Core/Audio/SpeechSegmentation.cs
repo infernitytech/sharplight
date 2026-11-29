@@ -10,9 +10,9 @@ public static class SpeechSegmentation
     /// <param name="totalSamples">The number of samples of the analyzed audio at <paramref name="sampleRate"/>.</param>
     /// <param name="options">Segmentation settings, or <see langword="null"/> for the defaults.</param>
     /// <returns>The segments in samples at <paramref name="sampleRate"/>.</returns>
-    public static IReadOnlyList<SpeechSegment> FromProbabilities(ReadOnlySpan<float> probabilities, int frameSamples, int sampleRate, long totalSamples, VoiceActivityOptions? options = null)
+    public static IReadOnlyList<SpeechSegment> FromProbabilities(ReadOnlySpan<float> probabilities, int frameSamples, int sampleRate, long totalSamples, VoiceActivityDetectionOptions? options = null)
     {
-        options ??= new VoiceActivityOptions();
+        options ??= new VoiceActivityDetectionOptions();
         double minSpeech = sampleRate * options.MinSpeechDuration.TotalSeconds;
         double pad = sampleRate * options.SpeechPad.TotalSeconds;
         double maxSpeech = options.MaxSpeechDuration == TimeSpan.MaxValue ? double.PositiveInfinity : (sampleRate * options.MaxSpeechDuration.TotalSeconds) - frameSamples - (2 * pad);

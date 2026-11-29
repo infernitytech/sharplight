@@ -115,7 +115,7 @@ public class EmbeddingFamilyTests
     {
         if (!vulkan)
         {
-            var cpu = new CpuExecutionProvider();
+            var cpu = new CpuProvider();
             return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
         }
 

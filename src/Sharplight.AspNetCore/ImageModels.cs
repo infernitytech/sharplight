@@ -16,4 +16,21 @@ public sealed class ImageModels
 
     /// <summary>Largest accepted request body.</summary>
     public long MaxRequestBodyBytes { get; set; } = 1024 * 1024;
+
+    private readonly Dictionary<IImageGenerator, SemaphoreSlim> _gates = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The gate that runs one request at a time on <paramref name="generator"/> (one per generator and registration).</summary>
+    internal SemaphoreSlim GateOf(IImageGenerator generator)
+    {
+        lock (_gates)
+        {
+            if (!_gates.TryGetValue(generator, out var gate))
+            {
+                gate = new SemaphoreSlim(1, 1);
+                _gates[generator] = gate;
+            }
+
+            return gate;
+        }
+    }
 }

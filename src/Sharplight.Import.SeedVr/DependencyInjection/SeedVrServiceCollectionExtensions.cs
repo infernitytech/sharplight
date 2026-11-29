@@ -3,7 +3,7 @@ using Sharplight.Import.SeedVr;
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the SeedVR2 checkpoint format.</summary>
-public static class SeedVrImporterServiceCollectionExtensions
+public static class SeedVrServiceCollectionExtensions
 {
     extension(IServiceCollection services)
     {

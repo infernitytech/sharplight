@@ -47,7 +47,7 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
         return BackgroundCompute.RunAsync(_gate, () => Probabilities(audio.ToModelInput(SampleRate).Samples, cancellationToken), cancellationToken);
     }
 
-    public async Task<IReadOnlyList<SpeechSegment>> DetectAsync(AudioBuffer audio, VoiceActivityOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<SpeechSegment>> DetectAsync(AudioBuffer audio, VoiceActivityDetectionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
         var probabilities = await ComputeProbabilitiesAsync(audio, cancellationToken).ConfigureAwait(false);

@@ -55,7 +55,7 @@ public sealed partial class DeepSeekNativeQuantTests : IDisposable
         var (quantized, dequantized, fp8Count, fp4Count) = Build(source);
         Assert.True(fp8Count > 0 && fp4Count > 0, $"{fp8Count} FP8 and {fp4Count} FP4 weights");
 
-        IExecutionProvider provider = vulkan ? new VulkanProvider() : new CpuExecutionProvider();
+        IExecutionProvider provider = vulkan ? new VulkanProvider() : new CpuProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "provider not available");
         var devices = provider.GetDevices();
         var info = vulkan ? devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0] : devices[0];

@@ -1,7 +1,7 @@
 namespace Sharplight.Llm.Embeddings;
 
 /// <summary>Per-request options of <see cref="ITextReranker.RerankAsync"/>.</summary>
-public sealed record RerankOptions
+public sealed record TextRerankingOptions
 {
     /// <summary>Task instruction of decoder (yes / no) rerankers such as Qwen3-Reranker; null = the model's, else a web-search instruction.</summary>
     public string? Instruction { get; init; }

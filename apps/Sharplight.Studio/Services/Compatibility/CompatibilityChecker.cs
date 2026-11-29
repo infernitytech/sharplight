@@ -250,7 +250,7 @@ internal static class CompatibilityChecker
                 return ($"ggml type id {id}", tensors);
             }
 
-            if (!CpuExecutionProvider.SupportsWeightType(type))
+            if (!CpuProvider.SupportsWeightType(type))
             {
                 return (TypeName(type), tensors);
             }

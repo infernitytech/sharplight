@@ -116,7 +116,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
         return Task.FromResult(NewSegmentationImage(image));
     }
 
-    public Task<ImageSegmentation> SegmentAsync(SegmentationImage image, SegmentationPrompt prompt, SegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ImageSegmentation> SegmentAsync(SegmentationImage image, SegmentationPrompt prompt, ImageSegmentationOptions? options = null, CancellationToken cancellationToken = default)
     {
         Options.Add(options);
         Prompts.Add(prompt);

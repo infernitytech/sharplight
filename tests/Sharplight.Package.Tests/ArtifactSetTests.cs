@@ -118,7 +118,7 @@ public class ArtifactSetTests
         Assert.Same(codeSet, Assert.Single(codeOnly));
 
         // A device without targets (the CPU) gets no cache.
-        Assert.Null(artifacts.For(new Cpu.CpuExecutionProvider().OpenDevice(new Cpu.CpuExecutionProvider().GetDevices()[0])));
+        Assert.Null(artifacts.For(new Cpu.CpuProvider().OpenDevice(new Cpu.CpuProvider().GetDevices()[0])));
     }
 
     [Fact]

@@ -1,7 +1,7 @@
 namespace Sharplight.Vision;
 
 /// <summary>Per-request settings of <see cref="IImageSegmenter"/>.</summary>
-public sealed record SegmentationOptions
+public sealed record ImageSegmentationOptions
 {
     /// <summary>
     /// Whether every candidate mask of the model is returned (an ambiguous prompt such as one point has several valid answers: part, object, group);

@@ -139,7 +139,7 @@ public sealed class PrecompileTests
         using var services = new TestServices();
         services.Library.Entries.Add(new LibraryEntry { Id = "described", DisplayName = "described.slm", Path = path, Format = "SLM" });
         services.Precompiler.Run = (package, progress, cancellationToken) =>
-            PackagePrecompiler.PrecompileAsync(package, [new CpuExecutionProvider()], new PrecompileOptions(), progress, cancellationToken);
+            PackagePrecompiler.PrecompileAsync(package, [new CpuProvider()], new PrecompileOptions(), progress, cancellationToken);
         var library = new LibraryViewModel(services.Services, new FakeNavigator());
         await library.RefreshAsync();
         var entry = library.Entries.Single();
