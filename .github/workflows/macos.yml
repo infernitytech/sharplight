@@ -78,7 +78,7 @@ jobs:
         run: dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll --devices
 
       - name: Metal unit tests
-        run: dotnet tests/Sharplight.Metal.Tests/bin/Release/net11.0/Sharplight.Metal.Tests.dll -result-xml "$RUNNER_TEMP/metal-unit-tests.xml"
+        run: python3 tools/xunit-run.py metal-unit-tests dotnet tests/Sharplight.Metal.Tests/bin/Release/net11.0/Sharplight.Metal.Tests.dll -result-xml "$RUNNER_TEMP/metal-unit-tests.xml"
 
       - name: Restore the kernel cache
         if: success() || failure()
@@ -128,28 +128,28 @@ jobs:
         timeout-minutes: 60
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-core-tests.xml" ${{ env.VULKAN_CORE }}
+        run: python3 tools/xunit-run.py metal-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-core-tests.xml" ${{ env.VULKAN_CORE }}
 
       - name: Metal kernel suite, attention
         if: success() || failure()
         timeout-minutes: 30
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-attention-tests.xml" ${{ env.METAL_ATTENTION }}
+        run: python3 tools/xunit-run.py metal-attention-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-attention-tests.xml" ${{ env.METAL_ATTENTION }}
 
       - name: Metal kernel suite, quantized formats and data kernels
         if: success() || failure()
         timeout-minutes: 45
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-quant-tests.xml" ${{ env.VULKAN_QUANT }} ${{ env.VULKAN_MMQ }}
+        run: python3 tools/xunit-run.py metal-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-quant-tests.xml" ${{ env.VULKAN_QUANT }} ${{ env.VULKAN_MMQ }}
 
       - name: Metal kernel suite, remaining classes
         if: success() || failure()
         timeout-minutes: 45
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }} ${{ env.METAL_ATTENTION }}" | sed 's/-class /-class- /g')
+        run: python3 tools/xunit-run.py metal-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }} ${{ env.METAL_ATTENTION }}" | sed 's/-class /-class- /g')
 
       # Diagnostics: the stateful attention classes again with serial dispatches (no concurrency, no reliance on barrier placement).
       - name: Metal stateful attention, serial dispatches (diagnostics)
@@ -315,7 +315,7 @@ jobs:
 
       - name: Cpu suite
         if: success() || failure()
-        run: dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 2 -result-xml "$RUNNER_TEMP/cpu-tests.xml"
+        run: python3 tools/xunit-run.py cpu-tests dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 2 -result-xml "$RUNNER_TEMP/cpu-tests.xml"
 
       - name: Smoke model
         if: success() || failure()
@@ -453,25 +453,27 @@ jobs:
       # the MMQ GEMMs, the quantized formats and data kernels, then everything else. -longRunning reports tests that run longer
       # than 5 minutes (hangs). Run 46233111362 (#336) took 2.5-4x the usual times (core over 60 minutes with all 814 tests
       # reported), so core gets 90.
+      # tools/xunit-run.py repeats a suite's exit code and the console's last and suspicious lines as an ::error ("xunit-exit <name>")
+      # when the process fails: run 46283596035 exited 1 here with 0 failed tests and no readable reason (#392).
       - name: Vulkan suite, core (MoltenVK)
         if: success() || failure()
         timeout-minutes: 90
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
+        run: python3 tools/xunit-run.py vulkan-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
 
       - name: Vulkan suite, MMQ GEMMs (MoltenVK)
         if: success() || failure()
         timeout-minutes: 45
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-mmq-tests.xml" ${{ env.VULKAN_MMQ }}
+        run: python3 tools/xunit-run.py vulkan-mmq-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-mmq-tests.xml" ${{ env.VULKAN_MMQ }}
 
       - name: Vulkan suite, quantized formats and data kernels (MoltenVK)
         if: success() || failure()
         timeout-minutes: 60
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-quant-tests.xml" ${{ env.VULKAN_QUANT }}
+        run: python3 tools/xunit-run.py vulkan-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-quant-tests.xml" ${{ env.VULKAN_QUANT }}
 
       - name: Vulkan suite, remaining classes (MoltenVK)
         if: success() || failure()
         timeout-minutes: 60
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }}" | sed 's/-class /-class- /g')
+        run: python3 tools/xunit-run.py vulkan-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }}" | sed 's/-class /-class- /g')
 
       - name: Save the kernel cache
         if: success() || failure()
@@ -620,14 +622,14 @@ jobs:
         run: dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll --devices
 
       - name: Cpu suite
-        run: dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 4 -result-xml "$RUNNER_TEMP/cpu-tests.xml"
+        run: python3 tools/xunit-run.py cpu-tests dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 4 -result-xml "$RUNNER_TEMP/cpu-tests.xml"
 
       - name: Cpu suite, NEON tier without dot products (kernel tests)
         if: success() || failure()
         env:
           SHARPLIGHT_CPU_ISA: neon
         run: >
-          dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 4
+          python3 tools/xunit-run.py cpu-neon-tests dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 4
           -class Sharplight.Cpu.Tests.IntDotTests -class Sharplight.Cpu.Tests.IntDotSdotTests -class Sharplight.Cpu.Tests.QuantTests
           -class Sharplight.Cpu.Tests.BatchMatMulTests -class Sharplight.Cpu.Tests.ConvTests -class Sharplight.Cpu.Tests.EndToEndTests
           -class Sharplight.Cpu.Tests.MatMulEpilogueTests -result-xml "$RUNNER_TEMP/cpu-neon-tests.xml"
