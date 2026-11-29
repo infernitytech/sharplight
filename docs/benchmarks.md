@@ -22478,6 +22478,29 @@ The by-lane kernels can only be timed on Arm64: macos.yml's new "Tiled attention
 with the `cpu-profile` excerpt (CachedAttention.tiled before: 12.2 ms per call on N2, 8.9 ms on M1). Record them here after the
 first run on main.
 
+**First run on main (#315)**: macos.yml run 46226283204 (main `80a7fd90`, the first with #293 / #302 / #303). The `cpu-profile`
+excerpt of the Qwen2.5-0.5B-Instruct Q4_K_M `--cpu --bench 512` prefill (same command and runners as §166, 7 passes x 24 layers):
+
+| `CachedAttention.tiled`, prefill (168 calls) | before #303 (run 46220253738) | after (run 46226283204) | per 512-row pass | speedup |
+| --- | --- | --- | --- | --- |
+| Neoverse N2, 4 vCPU (`neondot`) | 2043.7 ms (11.8 % of prefill ops) | 730.8 ms (8.7 %) | 292 → 104 ms, ≈39 → 109 GFLOP/s | 2.80x |
+| Apple M1 VM, 3 vCPU (`neondot`) | 1492.9 ms (9.5 %) | 624.2 ms (8.4 %) | 213 → 89 ms, ≈53 → 127 GFLOP/s | 2.39x |
+
+Decode attention (T = 1, `RowTask`, untouched by #303) stays where §166 had it: 0.108 ms per call on the N2 (168.1 ms / 1560 calls,
+12.3 % of the decode ops now that the matvecs got faster with #302) and 0.124 ms on the M1 (0.114 before; VM noise). The share of
+prefill drops less than the time because the same run also has #293's sdot integer GEMM in the other prefill ops.
+
+The micro benchmark step ran on both runners but left no `attention <mode>` notice: xunit's last output line ends in colour codes
+without a newline, so the `::notice` echoed after `dotnet ... | tee` started mid-line and GitHub ignored it (the same swallowed the
+first `int-dot` notice of that step, neondot Q8_0). #315 puts a bare `echo` before the notice and keeps the step going when the test
+process exits nonzero (the note then starts with `exit N:` and the first exception lines). The `new` / `lane0` / `before` table and
+the `AttentionOp.LaneFma` default decision (flip it where `lane0` wins) are #337, from the next run with that fix.
+
+Tests: the "Cpu suite" step failed on both runners in that run. On the N2 the cause was #306's `CpuWeightPrefetchTests` (`Sse.Prefetch1`
+on Arm64, #325; the code was removed by #317), not the attention kernels. The NEON-tier pass (`SHARPLIGHT_CPU_ISA=neon`, the kernel
+classes) passed, and the attention micro benchmark and the LLM benches ran the lane kernels without errors. The first run where the
+suite is green on both runners is part of #337.
+
 Decode attention (T = 1, `RowTask`) at x86 `v128` is 17-19 % of a decode step for the same reason as item 1 (scalar f16 → f32 per
 key row); on Arm64 it is 4 % (§166), so it is left alone.
 
