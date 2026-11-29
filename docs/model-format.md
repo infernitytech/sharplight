@@ -355,7 +355,9 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     importance-matrix entry (a dry run only lists them). `--imatrix` reads `llama-imatrix` output (GGUF or legacy `.dat`, `ImportanceMatrixFile` in Import.Gguf; llama.cpp
     names are renamed to canonical ones) and encodes with ggml's importance-weighted quantizers (`quantize_q4_K(…, quant_weights)`,
     per expert for stacked experts); weights without an entry use the reference quantizers. K-quant
-    targets fall back to q5_0 / q5_1 / q8_0 / q4_0 (the iq formats to iq4_nl) for rows that are not multiples of 256, as llama.cpp does; weights already stored with
+    targets fall back to q5_0 / q5_1 / q8_0 / q4_0 (the iq formats to iq4_nl) for rows that are not multiples of 256, as llama.cpp does, and f32 weights whose rows fit no block of the target nor of its
+    fallback become f16 (llama.cpp's "must use F16 due to unusual shape", e.g. tiny GLM-5-Next's 48-column `q_up` at q8_0; bf16
+    weights keep bf16 there, where llama.cpp writes f16, and `--tensor-type` targets keep the source, #340); weights already stored with
     as few bits per element as the target are kept unless `--allow-upcast`. The stored graphs are rebuilt against the new weight
     types (and type-checked); WLAY / WACT facts of converted weights (scale row block, activation scheme) are reset, since they
     described the old format. Artifact sets are dropped by default: the re-typed graphs need other kernels (code entries are

@@ -228,6 +228,84 @@ public class PackageQuantizeMixTests
         Assert.Equal(DataType.Q8_0, plan["layers.0.attention.v.weight"].To);
     }
 
+    /// <summary>
+    /// Product weights with rows of <paramref name="columns"/> (GLM-5-Next's tiny <c>attn_q_b</c> has 48): one f32, one bf16, one f16
+    /// and an f32 one an override names.
+    /// </summary>
+    private static ModelDefinition UnusualRows(int columns)
+    {
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        WeightInfo Typed(string name, DataType type, int seed)
+        {
+            var f = Random(64 * columns, seed);
+            byte[] bytes = type == DataType.F32 ? MemoryMarshal.AsBytes(f.AsSpan()).ToArray() : new byte[type.ByteSize(64L * columns)];
+            if (type != DataType.F32)
+            {
+                CpuWeightRequantizer.Instance.Convert(DataType.F32, MemoryMarshal.AsBytes(f.AsSpan()), type, bytes, 64, columns);
+            }
+
+            return new WeightInfo { Name = name, Type = type, Shape = new Shape(64, columns), Source = new BytesSource(bytes) };
+        }
+
+        weights["f32.weight"] = Typed("f32.weight", DataType.F32, 1);
+        weights["bf16.weight"] = Typed("bf16.weight", DataType.BF16, 2);
+        weights["f16.weight"] = Typed("f16.weight", DataType.F16, 3);
+        weights["named.weight"] = Typed("named.weight", DataType.F32, 4);
+        var b = new GraphBuilder("decode", n => weights.GetValueOrDefault(n));
+        var x = b.Input("x", InputRole.Other, DataType.F32, new Shape(Dim.Sym("T"), columns));
+        foreach (var name in weights.Keys)
+        {
+            b.Output(name.Replace(".weight", "", StringComparison.Ordinal), b.MatMul(x, b.Weight(name)));
+        }
+
+        return new ModelDefinition
+        {
+            Architecture = "test_arch",
+            Name = "unusual-rows",
+            Weights = weights,
+            Graphs = new Dictionary<string, ComputeGraph> { ["decode"] = b.Build() },
+            Properties = new Dictionary<string, object>(),
+        };
+    }
+
+    [Theory]
+    [InlineData("q8_0", 48)]
+    [InlineData("Q4_K_M", 48)]
+    [InlineData("q6_k", 48)]
+    [InlineData("q4_0", 80)]
+    public void Rows_that_fit_no_block_nor_fallback_become_f16_as_in_llama_cpp(string type, int columns)
+    {
+        var mix = QuantizationMix.TryGet(type);
+        var options = new PackageQuantizeOptions
+        {
+            Type = mix?.Type ?? DataType.Get(type),
+            Mix = mix,
+            Requantizer = CpuWeightRequantizer.Instance,
+        };
+        options.Overrides.Add((new Regex(@"^named\."), DataType.Q8_0));
+        var plan = PackageQuantizer.Plan(UnusualRows(columns), options).ToDictionary(d => d.Name);
+
+        // llama.cpp's tensor_type_fallback: "must use F16 due to unusual shape".
+        Assert.Equal(DataType.F16, plan["f32.weight"].To);
+        Assert.Contains($"f16 for rows of {columns}", plan["f32.weight"].Reason);
+
+        // bf16 stays bf16 (llama.cpp's f16 can overflow), f16 is already there, and an explicit override keeps the source.
+        Assert.Equal(DataType.BF16, plan["bf16.weight"].To);
+        Assert.Equal(DataType.F16, plan["f16.weight"].To);
+        Assert.Equal(DataType.F32, plan["named.weight"].To);
+        Assert.Contains("do not hold whole", plan["named.weight"].Reason);
+    }
+
+    [Fact]
+    public void Rows_that_fit_the_fallback_still_take_it()
+    {
+        // 96 columns: no Q4_K super-block, but whole Q5_0 blocks (llama.cpp's fallback_type_for).
+        var plan = PackageQuantizer.Plan(UnusualRows(96), new PackageQuantizeOptions { Type = DataType.Q4_K, Requantizer = CpuWeightRequantizer.Instance })
+            .ToDictionary(d => d.Name);
+        Assert.Equal(DataType.Q5_0, plan["f32.weight"].To);
+        Assert.Equal(DataType.Q5_0, plan["bf16.weight"].To);
+    }
+
     [Fact]
     public void Q2_K_S_needs_an_importance_matrix()
     {
