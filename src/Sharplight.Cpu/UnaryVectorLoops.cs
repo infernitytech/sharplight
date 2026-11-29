@@ -184,46 +184,23 @@ internal static unsafe class UnaryVectorLoops
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void SiluRows(float* y, long ld, int rows, int cols)
     {
+        int end;
         if (CpuIsa.Use256)
         {
-            bool use512 = CpuIsa.Use512;
-            for (int r = 0; r < rows; r++, y += ld)
+            end = cols & ~7;
+            if (CpuIsa.Use512)
             {
-                int i = 0;
-                if (use512)
-                {
-                    for (; i + 16 <= cols; i += 16)
-                    {
-                        SiluV(Vector512.Load(y + i)).Store(y + i);
-                    }
-                }
-
-                for (; i + 8 <= cols; i += 8)
-                {
-                    SiluV(Vector256.Load(y + i)).Store(y + i);
-                }
-
-                if (i < cols)
-                {
-                    SiluTail(y, y, i, cols);
-                }
+                SiluRows512(y, ld, rows, end);
+            }
+            else
+            {
+                SiluRows256(y, ld, rows, end);
             }
         }
         else if (CpuIsa.UseNeon)
         {
-            for (int r = 0; r < rows; r++, y += ld)
-            {
-                int i = 0;
-                for (; i + 4 <= cols; i += 4)
-                {
-                    SiluV(Vector128.Load(y + i)).Store(y + i);
-                }
-
-                if (i < cols)
-                {
-                    SiluTail(y, y, i, cols);
-                }
-            }
+            end = cols & ~3;
+            SiluRows128(y, ld, rows, end);
         }
         else
         {
@@ -233,6 +210,63 @@ internal static unsafe class UnaryVectorLoops
                 {
                     y[i] = y[i] / (1f + MathF.Exp(-y[i]));
                 }
+            }
+
+            return;
+        }
+
+        // The tails in a pass of their own: a call inside the vector loops makes the JIT spill the hoisted SiLU constants and
+        // reload all of them on every vector (#376: 1.4x the time per value on 4x32 tiles).
+        if (end < cols)
+        {
+            for (int r = 0; r < rows; r++, y += ld)
+            {
+                SiluTail(y, y, end, cols);
+            }
+        }
+    }
+
+    /// <summary>The vector part of <see cref="SiluRows"/> on AVX-512 hosts: <paramref name="end"/> is a multiple of 8.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void SiluRows512(float* y, long ld, int rows, int end)
+    {
+        for (int r = 0; r < rows; r++, y += ld)
+        {
+            int i = 0;
+            for (; i + 16 <= end; i += 16)
+            {
+                SiluV(Vector512.Load(y + i)).Store(y + i);
+            }
+
+            if (i < end)
+            {
+                SiluV(Vector256.Load(y + i)).Store(y + i);
+            }
+        }
+    }
+
+    /// <summary>The vector part of <see cref="SiluRows"/> on AVX2 hosts: <paramref name="end"/> is a multiple of 8.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void SiluRows256(float* y, long ld, int rows, int end)
+    {
+        for (int r = 0; r < rows; r++, y += ld)
+        {
+            for (int i = 0; i < end; i += 8)
+            {
+                SiluV(Vector256.Load(y + i)).Store(y + i);
+            }
+        }
+    }
+
+    /// <summary>The vector part of <see cref="SiluRows"/> on NEON: <paramref name="end"/> is a multiple of 4.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void SiluRows128(float* y, long ld, int rows, int end)
+    {
+        for (int r = 0; r < rows; r++, y += ld)
+        {
+            for (int i = 0; i < end; i += 4)
+            {
+                SiluV(Vector128.Load(y + i)).Store(y + i);
             }
         }
     }
