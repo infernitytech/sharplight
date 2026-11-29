@@ -10,4 +10,7 @@
 - `gemma_interleave.txt`, `short_prompts.txt`: `sharplight --bench N` interleaved, first gating.
 - `prefill_old_vs_new_round1.txt`: 96-32768 tokens, second gating (Q8_0 from 128, K-quants from 256), before the norm-copy bound and the
   scratch-slot fix.
-- `prefill_final.txt`: the shipped gating (with the norm-copy bound and the scratch-slot fix), old vs new interleaved.
+- `prefill_final.txt`: the shipped gating (with the norm-copy bound and the scratch-slot fix) vs `SHARPLIGHT_NATIVE_MMQ=0`, two
+  interleaved rounds, 96-8192 tokens (`sharplight <gguf> --provider cuda --bench N --ctx N+256`).
+- `logits/`: `run.sh`, the three prompts and the `--logits` logs (new = default, old = `SHARPLIGHT_NATIVE_MMQ=0`, cpu = CPU default);
+  the f32 CPU reference ran with `SHARPLIGHT_CPU_INT_GEMM=0 SHARPLIGHT_DISABLE_FEATURES=int_dot`. The .bin files are not kept.

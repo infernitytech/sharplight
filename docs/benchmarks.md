@@ -21368,6 +21368,107 @@ log with `--log`. An explicit pool keeps its size; when nothing fits, the decode
 * Correctness: `DecoderFitTests` (Families; CPU, tiny Cohere2 MoE with 8-key windows): an explicit pool keeps its size and the decoder
   takes 128 rows per step, a default pool halves, both decode the tokens of the unconstrained decoder; nothing fitting still throws.
 
+## 155. CUDA int8 MMA prompt GEMM on Blackwell (sm_120): on by default for Q4_K / Q5_K from 256 rows and large Q8_0 from 128, Q6_K stays on f16 (prefill +7-16 % Mistral-7B Q4_K_M, +14-22 % Qwen3.8-27B Q8_0, +3-11 % Gemma 4 31B Q4_K_M; RTX PRO 6000 Max-Q) (2026-11-29)
+
+Issue #215, fedora-blackwell, one RTX PRO 6000 Blackwell Max-Q (96 GB, 188 SMs, sm_120, driver 610.57), llama.cpp b11177 (CUDA 12.8
+release build). §147's hand-written int8 GEMM (`gemm_mmq_native.cu`) was enabled only on Ada (8.9), where f16 MMAs with f32 accumulation
+run at half rate. On sm_120 f16 is full rate and int8 only twice that, so whether it wins there was open. Raw output: `bench/results/s155/`
+(README there). The card runs at its power cap (throttle reason SW power cap, 1.86-2.24 GHz) and the host was shared with other sessions
+(load 10-18), so absolute numbers vary by ±5-10 % between rounds. Every comparison below interleaves both sides.
+
+### 155.1 Per kernel (BenchTests.MatMulPrefill, one weight copy, ms including the quantize_q8_1 launch)
+
+`SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 SHARPLIGHT_BENCH_ROWS=512|2048`, the default (f16 GEMMs: gemm_cm2 / `mmq.slang` for
+large Q8_0) against `SHARPLIGHT_NATIVE_MMQ=1` (every format on the int8 GEMM):
+
+| product (K → N) | 512: f16 | 512: int8 | 2048: f16 | 2048: int8 |
+|---|---:|---:|---:|---:|
+| Q4_K [4096 → 4096] | 0.107 | 0.100 | 0.379 | 0.312 |
+| Q4_K [4096 → 14336] | 0.326 | 0.298 | 1.097 | 1.088 |
+| Q4_K [14336 → 4096] | 0.327 | 0.331 | 1.440 | 1.161 |
+| Q4_K [5120 → 17408] | 0.477 | 0.388 | 1.685 | 1.636 |
+| Q4_K [5120 → 6144] | 0.208 | 0.241 | 0.690 | 0.644 |
+| Q5_K [14336 → 4096] | 0.340 | 0.340 | 1.532 | 1.210 |
+| Q5_K [5120 → 17408] | 0.506 | 0.405 | 1.858 | 1.741 |
+| Q6_K [4096 → 4096] | 0.116 | 0.143 | 0.411 | 0.459 |
+| Q6_K [4096 → 14336] | 0.390 | 0.434 | 1.235 | 1.643 |
+| Q6_K [14336 → 4096] | 0.384 | 0.481 | 1.520 | 1.714 |
+| Q6_K [5120 → 17408] | 0.523 | 0.587 | 2.056 | 2.461 |
+| Q8_0 [4096 → 4096] | 0.116 | 0.081 | 0.302 | 0.264 |
+| Q8_0 [4096 → 14336] | 0.325 | 0.249 | 1.065 | 0.945 |
+| Q8_0 [14336 → 4096] | 0.338 | 0.264 | 1.100 | 0.987 |
+| Q8_0 [5120 → 17408] | 0.414 | 0.361 | 1.611 | 1.413 |
+
+Q4_K / Q5_K / Q8_0 win by 0-25 % from 512 rows. Q6_K loses by 10-33 %: its 6-bit unpack (two m16n8k16 per 32 values) costs more than
+the doubled MMA rate saves, so it stays on gemm_cm2. Between 112 and 448 rows (`kernel_mid_rows_copies1.txt`, `kernel_copies4_old_vs_new.txt`)
+single products are mixed. At 112-192 rows the int8 GEMM is slower for most shapes (k / v [4096 → 1024]: 0.018 → 0.050 ms, its grid is
+too small), so the row thresholds were set from end-to-end prefill rather than per kernel.
+
+### 155.2 Gating (`CudaDeviceProperties.FeaturesFor`, `GraphLowerer.NativeMmq.cs`)
+
+* 12.x gets `native_gemm_int8` without the new `native_gemm_int8_preferred` (which 8.9 now also sets and which keeps §147's rules there).
+  Without it `NativeMmqServes` drops Q6_K and `NativeMmqMinRowsFor` is 256 rows for Q4_K / Q5_K and 128 for Q8_0R. Q8_0 only reaches the
+  int8 GEMM for the matmuls it took the generated int8 GEMM for already (`MmqLargeOnlyFormats`: N and K ≥ 4096). Smaller Q8_0 products
+  keep gemm_cm2. Thresholds from 96 / 128 / 256-token prefill against the f16 path: Mistral-7B Q4_K_M 0.75 / 0.85 / 1.02x, Qwen3.8-27B
+  Q8_0 0.93 / 1.17 / 1.23x (first gating, everything from 65 rows: `short_prompts.txt`).
+* Two lowering fixes the narrower rules needed. (1) The row norm's f16 copy (`PrefillCopyCode`) used to assume one activation form for every
+  prefill step. With int8 readers only from 256 rows it now writes the f16 copy up to the reader's threshold − 1 (`_prefillCopyMaxRows`,
+  guards `p.rows <= upTo`), and the f32-row skip checks that range (`ReadersUseCopy(value, from, to)`). Without this, 65-255-row steps
+  of Q4_K models lost the copy. (2) The int8 GEMM's K-split scratch slot shifted the slot rotation for the matmul's own f16 launches below
+  its threshold, so gate / up shared one slot and serialized. They now reuse the slot (`_splitScratchNext--`; Mistral-7B 96-token
+  prefill 14.2 → 13.3 ms).
+* Shared memory: two stages of 128-token tiles need 96 KB of dynamic shared memory (`NativeMmqStageBytes`). sm_120 allows 99 KB per
+  block (the same as 8.9), so the 128-token tile runs unchanged. The RTX PRO 4500 (also 12.0) gets the same rules. It was not measured here,
+  but the kernel ratios depend on the architecture, not the SM count.
+* `SHARPLIGHT_NATIVE_MMQ=1` applies the Ada rules on any GPU from 8.0, `=0` disables the int8 GEMM. The new `SHARPLIGHT_NATIVE_MMQ_FORMATS`
+  overrides the formats.
+
+### 155.3 End to end (`sharplight --bench N`, prefill median of 5, two interleaved rounds; `prefill_final.txt`)
+
+Shipped gating against `SHARPLIGHT_NATIVE_MMQ=0` (same build), tok/s, mean of the two rounds:
+
+| prompt | Mistral-7B Q4_K_M off → on | ratio | Qwen3.8-27B Q8_0 off → on | ratio | Gemma 4 31B Q4_K_M off → on | ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| 96 | 6148 → 6579 | (1.07) | 1866 → 1740 | (0.93) | 1489 → 1493 | 1.00 |
+| 128 | 7899 → 8454 | (1.07) | 2140 → 2542 | 1.19 | 1857 → 1856 | 1.00 |
+| 256 | 9228 → 10447 | 1.13 | 2345 → 2862 | 1.22 | 2130 → 2304 | 1.08 |
+| 512 | 9920 → 11462 | 1.16 | 2669 → 3171 | 1.19 | 2236 → 2478 | 1.11 |
+| 2048 | 11594 → 12585 | 1.09 | 2861 → 3303 | 1.15 | 2418 → 2581 | 1.07 |
+| 8192 | 10901 → 11611 | 1.07 | 2805 → 3188 | 1.14 | 2305 → 2370 | 1.03 |
+
+The bracketed ratios are noise. Both sides run identical kernels there: Mistral's K-quants stay on f16 below 256 rows, Qwen's 96-token
+pass is below Q8_0's 128. Round 2 of Mistral was faster on both sides, and the single 96-row Qwen difference flips between rounds
+(1715 vs 2014 in round 1, 1766 vs 1718 in round 2). Gemma 4 31B gains less, presumably because more of its Q4_K_M weights are Q6_K
+tensors, which stay on f16 (not profiled).
+
+`bench/s74_feed.sh` (`LENS="512 2048 8192 32768" DEPTHS="" SEQS=""`, `feed/`; an earlier gating that already excluded Q6_K and served
+everything from 65 rows; same statistic as §137, mean of the per-run rates). llama.cpp b11177 CUDA for reference:
+
+| prompt | Mistral-7B: off / on / llama.cpp | Qwen3.8-27B Q8_0: off / on / llama.cpp | Gemma 4 31B: off / on / llama.cpp |
+|---|---:|---:|---:|
+| pp512 | 11142 / 12432 / 11412 | 2891 / 3506 / 2874 | 2326 / 2616 / 2682 |
+| pp2048 | 12699 / 13426 / 10946 | 3086 / 3844 / 2866 | 2664 / 2781 / 2673 |
+| pp8192 | 11809 / 12401 / 9910 | 3005 / 3704 / 2746 | 2513 / 2643 / 2568 |
+| pp32768 | 9287 / 9684 / 7022 | 2776 / 3329 / 2461 | 2172 / 2382 / 2123 |
+
+With the int8 GEMM, Sharplight CUDA prefill is 1.09-1.38x of llama.cpp on Mistral-7B, 1.22-1.35x on Qwen3.8-27B Q8_0 and 0.98-1.12x on
+Gemma 4 31B. The feed's "all" rows (`SHARPLIGHT_NATIVE_MMQ=1`, Q6_K on int8 too, everything from 65 rows) are 5-20 % below "on" for
+Mistral-7B (pp2048 11935 vs 13426). For Gemma 4 31B they are within the feed's noise of "on" (pp512 2715 vs 2444 / 2788 in its two rounds; Gemma's
+"off" rounds differ by 20 % too). Only Mistral and the per-kernel table speak against Q6_K on int8; `gemma_interleave.txt` (three interleaved
+`--bench` rounds, the first gating) has Gemma 4 31B at 2809 / 3014 (on, Q6_K excluded) against 2731 / 2937 (all) tok/s at 512 / 2048. Decode is unchanged: steps below 65 rows never take the int8 GEMM.
+
+### 155.4 Output changes
+
+Prompt passes of ≥ 256 rows with Q4_K / Q5_K weights and ≥ 128 rows with large Q8_0 ones now multiply 8-bit activations on Blackwell, as on
+Ada since §147. Last-row logits of Mistral-7B Q4_K_M (`sharplight --logits`, three 643-866-token prompts from the repository docs;
+`logits/`), RMS against the CPU provider with f32 GEMMs (`SHARPLIGHT_CPU_INT_GEMM=0 SHARPLIGHT_DISABLE_FEATURES=int_dot`): 0.020 / 0.018 /
+0.022 with the int8 GEMM, 0.010 / 0.010 / 0.011 on the f16 path, and 0.025 / 0.026 / 0.028 for the CPU's own default int8 GEMM (§150). The
+top token agrees in all three. Greedy text of long prompts can therefore differ from earlier builds on Blackwell.
+
+Tests (CUDA provider, RTX PRO 6000, `SHARPLIGHT_TEST_PROVIDER=cuda`, one process per class): Sharplight.Vulkan.Tests Mmq 93, NormHalfCopy 23,
+MatMulEpilogue 16, DualGemm 15, MatMul 168, Fusion 107, SplitHalfGemm 15, SkinnyGemm 46, RowInvariance 141, QuantFormat 197, Moe 131,
+BatchMatMul 19: 0 failed. Sharplight.Core.Tests 1705 (331 skipped): 0 failed.
+
 ## 156. MoE experts on disk, round 11: the read depth and the read-ahead ranks chosen from a probe of the drive (5 ms per read: 8 → 32 reads in flight and every rank, waits -34 %, 1.81 → 3.08 tok/s; the NVMe, a bandwidth limit and 2 ms per read keep the defaults) (Gemma 4 26B-A4B UD-Q4_K_S; Ryzen 9 7950X) (2026-11-28)
 
 Issue #235, on top of round 10 (§151), which found that a drive with a latency per read wants more reads in flight
