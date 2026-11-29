@@ -1,0 +1,8 @@
+P=64 min_items=5 MatMulId.Q8_0 x2 3703.3 ms MatMulId.Q8_0 2042.9 ms 25.5%  load=19.57
+P=64 min_items=8 MatMulId.Q8_0 x2 1479.3 ms MatMulId.Q8_0 816.3 ms 23.4%  load=19.92
+P=64 min_items=16 MatMulId.Q8_0 x2 1231.8 ms MatMulId.Q8_0 656.3 ms 22.7%  load=20.49
+P=64 min_items=1000000 MatMulId.Q8_0 x2 1485.7 ms MatMulId.Q8_0 895.3 ms 23.0%  load=20.17
+P=128 min_items=5 MatMulId.Q8_0 x2 1822.7 ms MatMulId.Q8_0 1004.1 ms 22.5%  load=20.49
+P=128 min_items=8 MatMulId.Q8_0 x2 1428.0 ms MatMulId.Q8_0 813.0 ms 22.9%  load=21.39
+P=128 min_items=16 MatMulId.Q8_0 x2 1510.7 ms MatMulId.Q8_0 885.3 ms 22.9%  load=20.95
+P=128 min_items=1000000 MatMulId.Q8_0 x2 1654.8 ms MatMulId.Q8_0 1048.5 ms 25.4%  load=20.75

@@ -209,7 +209,7 @@ internal static unsafe class UnaryVectorLoops
     public static long Gelu(float* x, float* y, long n)
     {
         // erf in f32 (ScalarMath.ErfFastV): GELU error below 1e-6 for |x| ≤ 8 (5.9e-7 with the double erf); the double-precision erf cost a vit-base b8 forward
-        // ~11 ms in its 3072-wide GEMM epilogues (§162).
+        // ~11 ms in its 3072-wide GEMM epilogues (§163).
         long i = 0;
         if (CpuIsa.Use512)
         {
