@@ -17,7 +17,7 @@ public sealed class TranscribeOptionSet
     public Option<bool> Cpu { get; } = new("--cpu") { Description = "Run on the CPU provider instead of a GPU." };
 
     /// <summary><c>--device</c>.</summary>
-    public Option<int> Device { get; } = OptionFactory.Integer("--device", "Index of the device to use (see sharplight --devices).", 0, minimum: 0, helpName: "index");
+    public Option<int?> Device { get; } = OptionFactory.OptionalInteger("--device", "Index of the device to use (see sharplight --devices); default: a discrete GPU when there is one.", minimum: 0, helpName: "index");
 
     /// <summary><c>--language</c>.</summary>
     public Option<string?> Language { get; } = new("--language", "-l") { Description = "Spoken language (ISO 639-1, e.g. en); detected when omitted.", HelpName = "code" };

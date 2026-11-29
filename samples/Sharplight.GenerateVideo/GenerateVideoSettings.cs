@@ -45,7 +45,7 @@ internal sealed record GenerateVideoSettings
 
     public bool Cpu { get; init; }
 
-    public int Device { get; init; }
+    public int? Device { get; init; }
 
     public bool ReducedPrecision { get; init; }
 }
