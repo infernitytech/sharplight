@@ -690,15 +690,16 @@ public class StatefulOpTests
 
     /// <summary>
     /// The tiled kernel on key counts that end in a partial 32-key block (run only up to the next multiple of 8 keys, #289) and
-    /// value widths that take the 16-column and 8-column passes (ViT: 197 rows, head size 64).
+    /// value widths that take the 16-column and 8-column passes (ViT: 197 rows, head size 64). #303: head sizes that are not a
+    /// multiple of the by-lane kernels' four elements per load, and groups of 7 heads (Qwen2.5-0.5B) whose eighth lane is unused, in
+    /// causal passes where most key blocks skip the range masks.
     /// </summary>
     [Theory]
-    [InlineData(5, 64, false, false), InlineData(37, 24, false, true), InlineData(197, 64, false, false), InlineData(197, 64, true, false), InlineData(50, 40, true, true)]
-    public void TiledAttentionOnPartialKeyBlocks(int t, int dv, bool causal, bool useMask)
+    [InlineData(5, 64, false, false, 64, 4), InlineData(37, 24, false, true, 64, 4), InlineData(197, 64, false, false, 64, 4), InlineData(197, 64, true, false, 64, 4), InlineData(50, 40, true, true, 64, 4)]
+    [InlineData(45, 16, true, false, 38, 4), InlineData(33, 8, false, true, 13, 4), InlineData(100, 64, true, false, 64, 14), InlineData(70, 128, true, true, 128, 14)]
+    public void TiledAttentionOnPartialKeyBlocks(int t, int dv, bool causal, bool useMask, int d, int hq)
     {
-        int hq = 4;
         int hkv = 2;
-        int d = 64;
         float scale = 0.125f;
         var q = Kit.Rand(t * hq * d, 11);
         var k = Kit.Rand(t * hkv * d, 12);

@@ -22355,3 +22355,57 @@ is an acquire load), the rows are read sequentially per chunk, which the cores' 
 (`IntDotMinRowsPerChunk` 16 rows, up to 4 chunks per thread) is the same as on x86. Whether the M1 VM's 106 ms per token against 72.7 ms
 in ops (§166) is VM noise or per-step overhead is left to the CI follow-up: `macos.yml` now prints the micro benchmark on both Arm64 tiers
 (`int-dot` notices, `python3 bench/arm64/read_ci_results.py`) next to the `--bench` tier table and the llama.cpp comparison.
+
+## 171. CPU tiled attention: f16 K / V converted once per prompt pass, by-lane `fmla` score / PV kernels on NEON (Qwen2.5-0.5B prefill 512: CachedAttention.tiled 1503 → 643 ms at `v128`, 429 → 339 ms at avx512 on x86; Arm64 numbers from the next macos.yml run) (Ryzen 9 7950X, 4 threads) (2026-11-29)
+
+#303, from §166's profile: on Arm64 `CachedAttention.tiled` took 11.8 % (Neoverse N2, 2044 ms over 168 calls = 12.2 ms per
+512-row pass of 24 layers, ≈ 39 GFLOP/s) and 9.5 % (M1 VM, 8.9 ms per call) of a `--cpu --bench 512` Qwen2.5-0.5B-Instruct Q4_K_M
+prefill (macos.yml run 46220253738, `31808611`), a quarter of the f32 GEMM's rate. Three changes in `AttentionOp.Tiled.cs` /
+`AttentionOp.Neon.cs`:
+
+1. **f16 caches converted once per pass.** The CPU KV cache is f16 by default, and every task converted each 32-key K / V block
+   it read to f32 (`LoadKeyValueBlock`). A task holds the query rows of one KV head that fill the lanes: with Qwen2.5-0.5B's seven
+   query heads per KV head that is one token per task at 8 lanes, so every K / V row was converted once per query token. A prompt
+   pass read by several tasks per KV head now converts the visible rows [first key of row 0, last row's end) once, in parallel,
+   into `[hkv][rows + 8][d]` f32 (zero rows after each head's, for the padded keys of a partial block), and the tasks read it in
+   place. Up to 64 MB (`MaxConvertedBytes`, e.g. Qwen3-0.6B up to ~8k keys); larger passes keep the per-task conversion.
+   `SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=1` restores it. Bit-identical (same converted values, same sums). This helps every tier;
+   x86 `v128` most, since `Simd.HalfToFloat` has no 128-bit x86 path (scalar), NEON's `fcvtl` conversion is vectorized.
+2. **By-lane multiply-adds on NEON.** The eight-lane `FloatLanes128x2` kernels broadcast one key element (scores) or value column
+   (PV) per pair of multiply-adds: a scalar load and a `dup`, which NEON issues on the vector pipes next to the FMAs. `ScoresLane8`
+   loads four elements of each of eight keys per vector and multiplies by lane (`FusedMultiplyAddBySelectedScalar`, as in
+   `Gemm.Neon.cs`): 16 loads per 64 FMAs instead of 40 loads / dups; `AccumulateValuesLane8` loads eight value columns in two vectors
+   per key (4 loads per 16 FMAs). Same FMA chains in the same order, so bit-identical to the broadcast form. Only on `neon` /
+   `neondot`; `SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0` keeps the broadcast form, `=emulate` runs the lane kernels on x86 at
+   `SHARPLIGHT_CPU_ISA=v128` (a shuffle per lane) to check their indexing.
+3. **Range masks only on boundary blocks.** Key blocks every used lane fully sees (most of a causal pass) skip `KeepInRange`'s
+   compares and selects; unused lanes (the eighth lane of a 7-head group) are never written out.
+
+Tests: `StatefulOpTests.TiledAttentionOnPartialKeyBlocks` gained head sizes 13 / 38 (the lane kernels' scalar tail), 128, and
+14 / 2 heads (7-head groups with an unused lane, causal); Sharplight.Cpu.Tests (2181) green at the default tier, `avx2`, `v128`,
+`v128` + `SHARPLIGHT_CPU_ATTENTION_LANE_FMA=emulate` and `scalar`. A deliberately wrong lane index in the emulation makes
+these cases fail, so the lane path is covered.
+
+x86, `taskset -c 0-3` (4 threads), loaded shared host:
+
+| `BenchTests.AttentionThroughput` T=512, f16 cache | `v128` before | after | avx512 before | after |
+| --- | --- | --- | --- | --- |
+| Qwen2.5-0.5B shape (14 / 2 heads x 64) | 6118 µs, 77 GFLOP/s | 2945 µs, 160 | 2495 µs, 189 | 1683 µs, 280 |
+| Qwen3-0.6B shape (16 / 8 heads x 128) | 11132 µs, 97 GFLOP/s | 5256 µs, 205 | 4684 µs, 230 | 3049 µs, 353 |
+| (the same with an f32 cache before, read in place) | 3112 / 6524 µs | | 2119 / 4862 µs | |
+
+`SHARPLIGHT_CPU_PROFILE=1 sharplight qwen2.5-0.5b-instruct-q4_k_m.gguf --cpu --bench 512` (before = `SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=1`):
+
+| | `v128` before | after | avx512 before | after |
+| --- | --- | --- | --- | --- |
+| CachedAttention.tiled, prefill (168 calls) | 1503 ms (10.8 %) | 643 ms (5.9 %) | 429 ms (9.4 %) | 339 ms (7.7 %) |
+| prefill best / median of 5, tok/s | 314 / 233 | 349 / 328 | 826 / 814 | 850 / 838 |
+
+The by-lane kernels can only be timed on Arm64: macos.yml's new "Tiled attention (micro benchmark)" step (both runners) runs
+`AttentionThroughput` / `EncoderAttentionThroughput` three times — `new`, `lane0` (`SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0`) and
+`before` (both off) — and writes one `attention <mode>` notice each, which `python3 bench/arm64/read_ci_results.py` prints together
+with the `cpu-profile` excerpt (CachedAttention.tiled before: 12.2 ms per call on N2, 8.9 ms on M1). Record them here after the
+first run on main.
+
+Decode attention (T = 1, `RowTask`) at x86 `v128` is 17-19 % of a decode step for the same reason as item 1 (scalar f16 → f32 per
+key row); on Arm64 it is 4 % (§166), so it is left alone.

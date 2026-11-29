@@ -303,6 +303,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Run Sharplight.Cpu.Tests under `v128` and `scalar` too when changing CPU kernels.
   `IFloatLanes.Max` is the IEEE form (`Vector256.Max`: NaN / signed-zero handling, several instructions); hot max loops use
   `MaxNative` (one `maxps`; channels-last pooling, #65 / benchmarks §153).
+  Tiled attention (#303, §171): prompt passes over an f16 cache convert the visible K / V rows to f32 once per pass
+  (`SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=1` = per task, as before); NEON runs by-lane `fmla` score / PV kernels (`AttentionOp.Neon.cs`;
+  `SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0` off, `=emulate` with `SHARPLIGHT_CPU_ISA=v128` runs them on x86). Bit-identical either way.
 - CPU quantized matmuls: with `DeviceFeatures.IntDot` (8-bit activations) `MatMulOp` runs the int-dot rows below
   `MatMulOp.IntGemmMinRows` (16; `SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS`) rows and the integer GEMM (`IntGemm/`, #80, benchmarks §150: quantized activation tiles x decoded
   u8 weight panels, VNNI / pmaddubsw tiles on x86 avx512vnni .. v128, a 4x8 `sdot` tile on Arm64 `neondot` (#293, signed codes; check it on x86 with

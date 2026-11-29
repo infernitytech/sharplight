@@ -226,24 +226,24 @@ public class BenchTests
         Report($"Unary {op}: {best * 1e6:F1} us per {Count} values");
     }
 
-    /// <summary>Cached attention (Qwen3-0.6B shape: 16 query heads, 8 KV heads, head size 128, f16 cache) after <paramref name="past"/> tokens.</summary>
+    /// <summary>
+    /// Cached attention (f16 cache) after <paramref name="past"/> tokens: Qwen3-0.6B's shape (16 query heads, 8 KV heads, head
+    /// size 128) and Qwen2.5-0.5B's (14 / 2 / 64, #303).
+    /// </summary>
     [Theory]
-    [InlineData(1, 512), InlineData(1, 4096), InlineData(512, 0)]
-    public void AttentionThroughput(int tokens, int past)
+    [InlineData(1, 512, 16, 8, 128), InlineData(1, 4096, 16, 8, 128), InlineData(512, 0, 16, 8, 128), InlineData(512, 0, 14, 2, 64)]
+    public void AttentionThroughput(int tokens, int past, int hq, int hkv, int d)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
-        const int Hq = 16;
-        const int Hkv = 8;
-        const int D = 128;
         int ctx = past + tokens;
         var tg = new TestGraph();
         var T = TestGraph.T;
-        var qi = tg.InF("q", T, Hq, D);
-        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
-        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
-        tg.B.Output("o", tg.B.CachedAttention(qi, kc, vc, 1f / MathF.Sqrt(D)));
+        var qi = tg.InF("q", T, hq, d);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), hkv, d);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), hkv, d);
+        tg.B.Output("o", tg.B.CachedAttention(qi, kc, vc, 1f / MathF.Sqrt(d)));
         using var m = Kit.Compile(tg.B.Build(), maxTokens: tokens, ctx: ctx);
-        Kit.Set(m, qi, Kit.Rand(tokens * Hq * D, 1));
+        Kit.Set(m, qi, Kit.Rand(tokens * hq * d, 1));
         var p = Kit.P(tokens, past);
         for (int i = 0; i < 5; i++)
         {
@@ -262,8 +262,8 @@ public class BenchTests
         Array.Sort(times);
         double sec = times[Math.Max(0, iters / 10)];
         double keys = tokens == 1 ? past + 1 : (tokens + 1) / 2.0;
-        double gflops = 4.0 * tokens * Hq * D * keys / sec / 1e9;
-        Report($"Attention T={tokens,-4} past={past,-5} {sec * 1e6,9:F1} us  {gflops,8:F1} GFLOP/s  (p10 of {iters} runs, threads {CpuParallel.Threads}, {CpuIsa.Name(CpuIsa.Level)})");
+        double gflops = 4.0 * tokens * hq * d * keys / sec / 1e9;
+        Report($"Attention T={tokens,-4} past={past,-5} heads={hq}/{hkv}x{d,-3} {sec * 1e6,9:F1} us  {gflops,8:F1} GFLOP/s  (p10 of {iters} runs, threads {CpuParallel.Threads}, {CpuIsa.Name(CpuIsa.Level)})");
     }
 
     /// <summary>Bidirectional encoder attention over f32 Q/K/V: whisper-tiny (1500 rows, 6 heads) and ViT-B (197 rows, 12 heads).</summary>
