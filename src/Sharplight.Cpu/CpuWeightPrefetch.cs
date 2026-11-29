@@ -138,10 +138,15 @@ internal sealed unsafe class CpuWeightPrefetch
         while (o < end && r < _regions.Length)
         {
             long stop = Math.Min(end, _starts[r + 1]);
-            byte* b = (byte*)_regions[r] + (o - _starts[r]);
-            for (long n = stop - o, k = 0; k < n; k += 64)
+            // Create(ops) never builds a window without Sse, but the tests' Create(ops, budget, slice) does (Arm64 CI,
+            // #325): there the slices are still claimed and the cursor advances, just no prefetch is issued.
+            if (Sse.IsSupported)
             {
-                Sse.Prefetch1(b + k);
+                byte* b = (byte*)_regions[r] + (o - _starts[r]);
+                for (long n = stop - o, k = 0; k < n; k += 64)
+                {
+                    Sse.Prefetch1(b + k);
+                }
             }
 
             o = stop;
