@@ -791,7 +791,9 @@ void gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 // gemm_cm: a workgroup of 8 subgroups computes 64 tokens x 128 rows, subgroup (sm, sn) owns a 32x32 block = 4x4 accumulators;
 // x (f32) and W (any WFMT, dequantized via load8) are staged into shared memory as f16 per K step of 32. Requires K % 32 == 0;
 // partial N / T tiles are handled (zero-filled loads, staged stores). GEMM_SPLITK > 1: workgroup z sums only its share of K into
-// partials [GEMM_SPLITK][T][N] (see splitk_reduce).
+// partials [GEMM_SPLITK][T][N] (see splitk_reduce). X_F16: x is an f16 copy (dense rows of X_STRIDE halves), as a rule the
+// row-ranged one (common.slang, f16_range_scale) whose row scales f16_range_unscale (or splitk_reduce with X_RS) undoes after
+// this kernel: converting f32 values beyond 65504 here would give infinities (#312).
 using namespace linalg;
 #ifndef GEMM_SPLITK
 #define GEMM_SPLITK 1
@@ -842,15 +844,22 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         {
             uint r = tid / 4, q = tid % 4;
             uint t = t0 + r;
+            uint o = r * SGS + q * 8;
+#if X_F16
+            uint4 v = 0;
+            if (t < p.T) v = *(uint4*)(uint64_t(p.x) + (uint64_t(t) * X_STRIDE + k0 + q * 8) * 2);
+            uint pw[4] = { v.x, v.y, v.z, v.w };
+            [ForceUnroll] for (uint pe = 0; pe < 4; pe++) { sgA[o + 2 * pe] = half(f16tof32(pw[pe] & 0xFFFFu)); sgA[o + 2 * pe + 1] = half(f16tof32(pw[pe] >> 16)); }
+#else
             float4 a = 0, b = 0;
             if (t < p.T)
             {
                 float4* xp = (float4*)(p.x + uint64_t(t) * X_STRIDE + k0 + q * 8);
                 a = xp[0]; b = xp[1];
             }
-            uint o = r * SGS + q * 8;
             sgA[o + 0] = half(a.x); sgA[o + 1] = half(a.y); sgA[o + 2] = half(a.z); sgA[o + 3] = half(a.w);
             sgA[o + 4] = half(b.x); sgA[o + 5] = half(b.y); sgA[o + 6] = half(b.z); sgA[o + 7] = half(b.w);
+#endif
         }
         // W tile: 128 rows x 32 = 512 groups of 8, two per thread.
         [ForceUnroll]

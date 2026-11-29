@@ -1105,15 +1105,33 @@ public sealed partial class GraphLowerer
         }
         else if (coop)
         {
+            // The expert-sorted f16 rows (shared by the products reading the same x on the same routing), row-ranged under the f16
+            // range guard: converting f32 rows while loading gives infinities beyond 65504 (Metal's 8x8 form, #312).
+            var cmMacros = new Dictionary<string, string>(gm);
+            var cmX = x;
+            if (DiagnosticSwitches.MoeSortedHalfActivations)
+            {
+                cmX = EmitSortedHalfActivations(n, x, xs, perSlot, S, maxItems, maxTiles, K, coopTiles, mv, items, tile, tiles, scratch, scratchArg, ids,
+                    out long? rangeScales);
+                gargs = [Pointer(cmX), Pointer(w), scratchArg, Pointer(y), TokenArg(ids)];
+                cmMacros["X_F16"] = "1";
+                cmMacros["X_SORTED"] = "1";
+                cmMacros["X_STRIDE"] = K.ToString(CultureInfo.InvariantCulture);
+                if (rangeScales is { } offset)
+                {
+                    cmMacros["X_RS"] = offset.ToString(CultureInfo.InvariantCulture) + "ull";
+                }
+            }
+
             Emit(label + " gemm-cm", [n],
                 [.. coopTiles.Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t,
-                    Lib("moe.slang", "moe_gemm_cm", new Dictionary<string, string>(gm)
+                    Lib("moe.slang", "moe_gemm_cm", new Dictionary<string, string>(cmMacros)
                     {
                         ["WARPS_M"] = "2", ["WARPS_N"] = "2", ["FRAG_M"] = (t / 32).ToString(CultureInfo.InvariantCulture), ["FRAG_N"] = "4",
                         ["MOE_FRAG8"] = SmallFragments ? "1" : "0",
                     }),
                     b => new Grid(Grid.Div(N, 128), tiles(b))))],
-                gargs, [x, w, scratch], [y]);
+                gargs, [cmX, w, scratch], [y]);
         }
         else
         {

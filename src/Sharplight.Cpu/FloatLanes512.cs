@@ -25,6 +25,9 @@ internal readonly unsafe struct FloatLanes512(Vector512<float> value) : IFloatLa
     public static FloatLanes512 Fma(FloatLanes512 a, FloatLanes512 b, FloatLanes512 c) => new(Vector512.FusedMultiplyAdd(a._value, b._value, c._value));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static FloatLanes512 FmaBroadcast(FloatLanes512 a, float* b, FloatLanes512 c) => new(Vector512.FusedMultiplyAdd(a._value, Vector512.Create(*b), c._value));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes512 Multiply(FloatLanes512 a, FloatLanes512 b) => new(a._value * b._value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -44,6 +47,9 @@ internal readonly unsafe struct FloatLanes512(Vector512<float> value) : IFloatLa
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes512 Exp(FloatLanes512 x) => new(VectorExp.Exp(x._value));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static FloatLanes512 ExpNonPositive(FloatLanes512 x) => new(VectorExp.ExpNonPositive(x._value));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes512 ZeroIfNegativeInfinity(FloatLanes512 v) =>
