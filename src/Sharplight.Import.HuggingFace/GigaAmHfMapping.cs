@@ -15,7 +15,9 @@ namespace Sharplight.Import.HuggingFace;
 /// (HTK mel filters, a periodic Hann window, frames not centered, ln(max(mel, 1e-9)), no normalization), the encoder and two heads, <c>e2e</c>
 /// (punctuated, cased text) and <c>raw</c> (normalized text), each with its own SentencePiece tokenizer. The e2e head and <c>e2e_tokenizer.model</c>
 /// are imported (blank = the tokenizer's size, the last class); the raw head is skipped. Language-conditioned checkpoints
-/// (GigaAM-Multilingual-v2: FiLM and late fusion) and streaming-only (causal, not dual-mode) encoders are rejected.
+/// (GigaAM-Multilingual-v2) get the encoder's language prompt (<c>prompt.*</c>: the release's slot vector of a language tag), the language
+/// embedding, the FiLM projections of their layers and the late fusion MLP (<c>encoder.language.*</c>). Streaming-only (causal, not
+/// dual-mode) encoders are rejected.
 /// </summary>
 internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
 {
@@ -92,10 +94,30 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
             yield return "gigaam: only one prediction LSTM layer is supported.";
         }
 
-        if (cfg.TryGetProperty("language_conditioning", out var language) && language.ValueKind == JsonValueKind.Object
-            && (Enabled(language, "film") || Enabled(language, "late_fusion")))
+        if (Conditioning(cfg) is { } language)
         {
-            yield return "gigaam: language-conditioned encoders (FiLM, late fusion: GigaAM-Multilingual-v2) are not supported yet.";
+            if (!language.TryGetProperty("languages", out var languages) || languages.ValueKind != JsonValueKind.Array
+                || Int(language, "num_slots", 0) <= languages.GetArrayLength() || Int(language, "embedding_dim", 0) <= 0)
+            {
+                yield return "gigaam: language_conditioning needs languages, num_slots (more than the languages) and embedding_dim.";
+            }
+
+            if (Enabled(language, "film") && Str(language.GetProperty("film"), "placement", "every_n") is not ("every_n" or "all" or "custom"))
+            {
+                yield return $"gigaam: unknown FiLM placement '{Str(language.GetProperty("film"), "placement", "")}'.";
+            }
+
+            if (Enabled(language, "late_fusion") && (Str(language.GetProperty("late_fusion"), "fusion", "mlp") != "mlp"
+                || Str(language.GetProperty("late_fusion"), "activation", "relu") != "relu"))
+            {
+                yield return "gigaam: only the ReLU MLP late fusion is supported.";
+            }
+
+            if (language.TryGetProperty("default_tag", out var tag) && tag.ValueKind == JsonValueKind.String
+                && LanguageSlots(language).All(s => s.Tag != tag.GetString()!.Trim().ToLowerInvariant()))
+            {
+                yield return $"gigaam: the default language '{tag.GetString()}' is not one of the languages.";
+            }
         }
 
         if (Bool(encoder, "causal") && !Bool(encoder, "dual_mode"))
@@ -169,6 +191,32 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
             [p + "audio.max_frames"] = WindowSeconds * (long)rate / hop,
             [p + "audio.chunk_samples"] = WindowSeconds * rate,
         };
+        if (Conditioning(cfg) is { } language)
+        {
+            // The language tag becomes a normalized slot vector (the encoder's language prompt); "auto" is slot 0, the languages follow, a mix
+            // such as "ru-en" averages its slots.
+            var slots = LanguageSlots(language);
+            string defaultTag = language.TryGetProperty("default_tag", out var tag) && tag.ValueKind == JsonValueKind.String
+                ? tag.GetString()!.Trim().ToLowerInvariant()
+                : "auto";
+            hp[p + "prompt.count"] = Int(language, "num_slots", 0);
+            hp[p + "prompt.default_id"] = slots.First(s => s.Tag == defaultTag).Slot;
+            hp[p + "prompt.dictionary"] = string.Join(",", slots.Select(s => $"{s.Tag}={s.Slot}"));
+            hp[p + "prompt.mix"] = true;
+            if (Enabled(language, "film"))
+            {
+                var film = language.GetProperty("film");
+                int total = (int)layers.Sum();
+                int every = Int(film, "every_n", 4);
+                hp[p + "encoder.language.film_layers"] = Str(film, "placement", "every_n") switch
+                {
+                    "all" => Enumerable.Range(0, total).Select(i => (long)i).ToArray(),
+                    "custom" => film.GetProperty("layers").EnumerateArray().Select(e => e.GetInt64()).ToArray(),
+                    _ => Enumerable.Range(0, total).Where(i => i % every == every - 1).Select(i => (long)i).ToArray(),
+                };
+            }
+        }
+
         if (!ctc)
         {
             hp[p + "decoder.layer_count"] = 1;
@@ -195,6 +243,9 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
 
     [GeneratedRegex(@"^model\.encoder\.encoder_embed\.(.+)\.(weight|bias)$")]
     private static partial Regex FrontendName();
+
+    [GeneratedRegex(@"^model\.encoder\.language_film\.projections\.(\d+)\.(weight|bias)$")]
+    private static partial Regex FilmName();
 
     [GeneratedRegex(@"^model\.heads\.e2e\.decoder\.lstm\.(weight|bias)_(ih|hh)_l(\d+)$")]
     private static partial Regex LstmName();
@@ -252,6 +303,10 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
                     ? w.As(target, new Shape(w.Shape[0], w.Shape[1]))
                     : HfTransforms.Plain(w, target));
             }
+            else if (FilmName().Match(name) is { Success: true } film)
+            {
+                weights.Add(HfTransforms.Plain(w, $"encoder.layers.{film.Groups[1].Value}.film.{film.Groups[2].Value}"));
+            }
             else if (LstmName().Match(name) is { Success: true } lstm)
             {
                 string gate = lstm.Groups[2].Value == "ih" ? "input" : "hidden";
@@ -262,6 +317,9 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
                 weights.Add(name switch
                 {
                     "model.encoder.encoder.out_norm.scale" or "model.encoder.encoder.out_norm.eps" => w.As("encoder.out_norm." + Suffix(name), new Shape(1)),
+                    "model.language_embedding.weight" => HfTransforms.Plain(w, "encoder.language.embedding"),
+                    "model.language_fusion.kernel.0.weight" or "model.language_fusion.kernel.0.bias" => HfTransforms.Plain(w, "encoder.language.fusion.up." + Suffix(name)),
+                    "model.language_fusion.kernel.3.weight" or "model.language_fusion.kernel.3.bias" => HfTransforms.Plain(w, "encoder.language.fusion.down." + Suffix(name)),
                     "model.heads.e2e.decoder.embed.weight" => HfTransforms.Plain(w, "decoder.embedding.weight"),
                     "model.heads.e2e.joint.enc.weight" or "model.heads.e2e.joint.enc.bias" => HfTransforms.Plain(w, "joint.encoder." + Suffix(name)),
                     "model.heads.e2e.joint.pred.weight" or "model.heads.e2e.joint.pred.bias" => HfTransforms.Plain(w, "decoder.projection." + Suffix(name)),
@@ -327,7 +385,9 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
         metadata["tokenizer.model"] = "unigram";
         metadata["tokenizer.tokens"] = (string[])[.. spm.Pieces, "<blank>"];
         metadata["tokenizer.scores"] = (float[])[.. spm.Scores, 0f];
-        metadata["tokenizer.token_type"] = (int[])[.. spm.Types, 3];
+        // User-defined pieces (GigaAM-Multilingual-v2's punctuation and its bare "▁" word separator) decode like normal ones in SentencePiece
+        // (the marker becomes a space), so they are imported as normal pieces.
+        metadata["tokenizer.token_type"] = (int[])[.. spm.Types.Select(t => t == 4 ? 1 : t), 3];
         metadata["tokenizer.add_space_prefix"] = spm.AddDummyPrefix;
         int unknown = Array.IndexOf(spm.Types, 2);
         if (unknown >= 0)
@@ -338,6 +398,30 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
 
     private static string Target(JsonElement node)
         => node.ValueKind == JsonValueKind.Object && node.TryGetProperty("_target_", out var t) ? t.GetString() ?? "" : "";
+
+    /// <summary>The <c>language_conditioning</c> node when FiLM or late fusion is enabled.</summary>
+    private static JsonElement? Conditioning(JsonElement cfg)
+        => cfg.TryGetProperty("language_conditioning", out var language) && language.ValueKind == JsonValueKind.Object
+            && (Enabled(language, "film") || Enabled(language, "late_fusion"))
+            ? language
+            : null;
+
+    /// <summary>The release's language slots: "auto" = 0, the languages from 1 in order, and its alias "kz" for "kk".</summary>
+    private static List<(string Tag, int Slot)> LanguageSlots(JsonElement language)
+    {
+        var slots = new List<(string Tag, int Slot)> { ("auto", 0) };
+        if (language.TryGetProperty("languages", out var languages) && languages.ValueKind == JsonValueKind.Array)
+        {
+            slots.AddRange(languages.EnumerateArray().Select((e, i) => (e.GetString()!.Trim().ToLowerInvariant(), i + 1)));
+        }
+
+        if (slots.Find(s => s.Tag == "kk") is { Tag: not null } kk && slots.All(s => s.Tag != "kz"))
+        {
+            slots.Add(("kz", kk.Slot));
+        }
+
+        return slots;
+    }
 
     private static bool Enabled(JsonElement language, string part)
         => language.TryGetProperty(part, out var v) && v.ValueKind == JsonValueKind.Object && Bool(v, "enabled");

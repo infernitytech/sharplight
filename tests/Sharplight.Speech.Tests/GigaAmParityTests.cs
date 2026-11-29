@@ -14,14 +14,23 @@ namespace Sharplight.Speech.Tests;
 /// each one full-context window: the log-mel features, the encoder output, and token-exact greedy decoding with the e2e head's text through
 /// the speech-recognition task client of the service container, on the CPU and on the GPU under test. The checkpoints live in
 /// <c>~/models/hf/GigaAM-v4</c> (revision 180301a, the <c>rnnt</c> main branch) and <c>~/models/hf/GigaAM-v4-ctc</c> (revision 5b81216, the
-/// <c>ctc</c> branch).
+/// <c>ctc</c> branch). ai-sage/GigaAM-Multilingual-v2 (revision c9d7aee, language-conditioned: FiLM, late fusion) in
+/// <c>~/models/hf/GigaAM-Multilingual-v2</c> runs with the language of each case (<c>clip@language</c>: jfk in English, the Russian example in
+/// Russian, a LibriVox recording of Grimm's Rotkäppchen (public domain, 12 s from 0:25, <c>librivox-rotkaeppchen-de.wav</c>) in German and
+/// in automatic mode — which gives other text — and jfk with the mixed tag "ru-en").
 /// </summary>
 public sealed class GigaAmParityTests
 {
     /// <summary>GigaAM's Russian example recording.</summary>
     private const string RussianName = "gigaam-example-ru";
 
-    /// <summary>The checkpoints, recordings and devices.</summary>
+    /// <summary>The language-conditioned checkpoint.</summary>
+    private const string Multilingual = "GigaAM-Multilingual-v2";
+
+    /// <summary>The German recording of the multilingual cases.</summary>
+    private const string GermanName = "librivox-rotkaeppchen-de";
+
+    /// <summary>The checkpoints, recordings (fixture keys: <c>clip</c> or <c>clip@language</c>) and devices.</summary>
     public static TheoryData<string, string, string> Cases()
     {
         var cases = new TheoryData<string, string, string>();
@@ -34,6 +43,12 @@ public sealed class GigaAmParityTests
             }
         }
 
+        foreach (string clip in new[] { SpeechEnvironment.JfkName + "@en", RussianName + "@ru", GermanName + "@de", GermanName + "@auto", SpeechEnvironment.JfkName + "@ru-en" })
+        {
+            cases.Add(Multilingual, clip, "cpu");
+            cases.Add(Multilingual, clip, "vulkan");
+        }
+
         return cases;
     }
 
@@ -42,12 +57,13 @@ public sealed class GigaAmParityTests
     [InlineData("GigaAM-v4", SpeechEnvironment.JfkName)]
     [InlineData("GigaAM-v4", SpeechEnvironment.LibriSpeechName)]
     [InlineData("GigaAM-v4", RussianName)]
+    [InlineData(Multilingual, GermanName + "@de")]
     public void FeaturesMatchReference(string name, string clip)
     {
         using var model = Load(name, clip, "cpu");
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("features");
-        float[] samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples;
+        float[] samples = WavFile.Read(SpeechEnvironment.Audio(Recording(clip))).ToModelInput(16000).Samples;
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         Assert.Equal(expected.GetProperty("rows").GetInt32(), features.Frames);
         double error = SpeechEnvironment.MaxError(TimeMajor(features, features.Frames), expected, out double scale);
@@ -63,13 +79,17 @@ public sealed class GigaAmParityTests
         using var model = Load(name, clip, device);
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("encoder");
-        float[] samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples;
+        float[] samples = WavFile.Read(SpeechEnvironment.Audio(Recording(clip))).ToModelInput(16000).Samples;
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         int frames = features.Frames;
         int rows = expected.GetProperty("rows").GetInt32();
         using var encoder = model.CompileComponent("encoder");
         encoder.SetInput(encoder.Graph.Input(InputRole.AudioFeatures), TimeMajor(features, frames));
         encoder.SetInput(encoder.Graph.Input(InputRole.Positions), Enumerable.Range(0, rows).ToArray());
+        if (encoder.Graph.Inputs.FirstOrDefault(v => v.Input!.Name == "prompt") is { } prompt)
+        {
+            encoder.SetInput(prompt, LanguageVector(Language(clip), (int)prompt.Shape[1].Fixed));
+        }
         var parameters = new RunParameters();
         parameters.Symbols[WellKnown.AudioFrameSymbol] = frames;
         encoder.Run(parameters);
@@ -86,7 +106,7 @@ public sealed class GigaAmParityTests
     public async Task GreedyTokensMatchReference(string name, string clip, string device)
     {
         string path = SpeechEnvironment.HuggingFace(name);
-        Skip(path, clip, device);
+        Skip(path, Recording(clip), device);
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("e2e");
         var services = new ServiceCollection().AddSharplight().AddSpeechRecognizer(o =>
@@ -96,7 +116,8 @@ public sealed class GigaAmParityTests
         });
         await using var provider = services.BuildServiceProvider();
         var result = await provider.GetRequiredService<ISpeechRecognizer>().TranscribeAsync(
-            WavFile.Read(SpeechEnvironment.Audio(clip)), new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word },
+            WavFile.Read(SpeechEnvironment.Audio(Recording(clip))),
+            new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word, Language = Language(clip) },
             TestContext.Current.CancellationToken);
         TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device}: {result.Text}");
         Assert.Equal(expected.GetProperty("ids").EnumerateArray().Select(e => e.GetInt32()).ToArray(), result.Segments.SelectMany(s => s.Tokens).ToArray());
@@ -106,6 +127,49 @@ public sealed class GigaAmParityTests
         Assert.True(segment.Words.Zip(segment.Words.Skip(1)).All(p => p.First.Start <= p.Second.Start), "word times must not decrease");
         // 40 ms per encoder row (hop 10 ms, subsampling 4).
         Assert.Equal(expected.GetProperty("rows")[0].GetInt32() * 0.04, segment.Words[0].Start.TotalSeconds, 3);
+    }
+
+    /// <summary>Unknown languages fail like the release's (<c>unknown_policy</c> "raise"); "kz" is the release's alias of "kk".</summary>
+    [Fact]
+    public async Task UnknownLanguageIsRejected()
+    {
+        string path = SpeechEnvironment.HuggingFace(Multilingual);
+        Skip(path, SpeechEnvironment.JfkName, "cpu");
+        var services = new ServiceCollection().AddSharplight().AddSpeechRecognizer(o =>
+        {
+            o.ModelPath = path;
+            o.Devices = [new DeviceSlot { Device = SpeechEnvironment.Device("cpu")! }];
+        });
+        await using var provider = services.BuildServiceProvider();
+        var recognizer = provider.GetRequiredService<ISpeechRecognizer>();
+        var audio = WavFile.Read(SpeechEnvironment.Jfk);
+        await Assert.ThrowsAsync<NotSupportedException>(() => recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { Language = "ja" },
+            TestContext.Current.CancellationToken));
+        var russian = WavFile.Read(SpeechEnvironment.Audio(RussianName));
+        var kk = await recognizer.TranscribeAsync(russian, new SpeechRecognitionOptions { Language = "kk" }, TestContext.Current.CancellationToken);
+        var kz = await recognizer.TranscribeAsync(russian, new SpeechRecognitionOptions { Language = "kz" }, TestContext.Current.CancellationToken);
+        Assert.NotEmpty(kk.Text);
+        Assert.Equal(kk.Segments.SelectMany(seg => seg.Tokens), kz.Segments.SelectMany(seg => seg.Tokens));
+    }
+
+    /// <summary>The recording of a fixture key (<c>clip</c> or <c>clip@language</c>).</summary>
+    private static string Recording(string clip) => clip.Split('@')[0];
+
+    /// <summary>The language of a fixture key, or <see langword="null"/>.</summary>
+    private static string? Language(string clip) => clip.Contains('@', StringComparison.Ordinal) ? clip[(clip.IndexOf('@', StringComparison.Ordinal) + 1)..] : null;
+
+    /// <summary>The release's slot vector of a language tag ("auto" = 0, the configured languages from 1, a mix "a-b" averaged).</summary>
+    private static float[] LanguageVector(string? language, int slots)
+    {
+        string[] languages = ["ru", "en", "kk", "ky", "uz", "be", "fr", "es", "ba", "ka", "hy", "ro", "tk", "az", "tg", "de", "it", "nl", "pl", "pt", "tt"];
+        string[] parts = (language ?? "auto").Split('-');
+        float[] vector = new float[slots];
+        foreach (string part in parts.Distinct())
+        {
+            vector[part == "auto" ? 0 : Array.IndexOf(languages, part) + 1] += 1f / parts.Distinct().Count();
+        }
+
+        return vector;
     }
 
     private static float[] TimeMajor(AudioFeatures features, int frames)
@@ -125,7 +189,7 @@ public sealed class GigaAmParityTests
     private static TaskModel Load(string name, string clip, string device)
     {
         string path = SpeechEnvironment.HuggingFace(name);
-        Skip(path, clip, device);
+        Skip(path, Recording(clip), device);
         return TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
     }
 
