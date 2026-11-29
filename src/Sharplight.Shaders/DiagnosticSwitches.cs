@@ -616,6 +616,12 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_FA");
 
     /// <summary>
+    /// True (default) when attention with DeBERTa's disentangled bias runs on <c>fa</c> where flash attention applies;
+    /// <c>SHARPLIGHT_ATTN_DIS_FLASH=0</c> keeps it on the per-(head, query) kernel (#275).
+    /// </summary>
+    public static bool AttentionDisentangledFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_DIS_FLASH");
+
+    /// <summary>
     /// True (default) when flash attention over f32 K/V may run in the split-f16 form under strict precision (two f16 parts per
     /// value, three tensor-core products); <c>SHARPLIGHT_ATTN_SPLIT_F16=0</c> leaves those to the f32 scalar kernel.
     /// </summary>

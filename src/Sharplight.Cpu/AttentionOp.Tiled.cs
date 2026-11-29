@@ -5,7 +5,9 @@ namespace Sharplight.Cpu;
 // and V, causal or full, optional sliding window, additive mask and sinks. A task owns the query rows of one KV head that fit
 // into the vector lanes (heads of the GQA group x consecutive tokens, one row per lane), streams the keys in blocks and keeps a running softmax per lane, so every K/V row is converted
 // once per task and every multiply-add works on a full vector of rows. Short queries (decode) split the keys over several
-// tasks whose partial results are merged afterwards.
+// tasks whose partial results are merged afterwards. Packed sequences (i32 spans, no window) give every lane its own key range
+// (a task's tokens may straddle sequences: it streams the union and masks per lane); DeBERTa's disentangled bias is added to the
+// scores of each key block (#275).
 internal sealed unsafe partial class AttentionOp
 {
     private const int KeyBlock = 32;
@@ -49,7 +51,7 @@ internal sealed unsafe partial class AttentionOp
     private void InitTiled()
     {
         bool symmetricWindow = _window > 0 && _offsetScalar is null && !_causal;
-        bool plain = _selection is null && _compressed is null && _rows is null && _spans is null && _pages is null && _alibiSlopes is null && _positionBias is null && _relativeBias is null && _disentangled is null && _kQuant is null && !symmetricWindow
+        bool plain = _selection is null && _compressed is null && _rows is null && (_spans is null || _window == 0) && _pages is null && _alibiSlopes is null && _positionBias is null && _relativeBias is null && _kQuant is null && !symmetricWindow
             && (_sinks is null || _sinks.Dims.Length == 1)
             && _vQuant is null && _chunk == 0 && _softcap == 0f && _dv % ValueColumns == 0
             && _k.Strides[2] == 1 && _v.Strides[2] == 1;
@@ -75,6 +77,20 @@ internal sealed unsafe partial class AttentionOp
             return;
         }
 
+        if (_spans is not null)
+        {
+            int* sp = (int*)_spans.P + t * 2;
+            first = sp[0];
+            end = sp[0] + (long)sp[1];
+            if (_causal)
+            {
+                end = Math.Min(end, t + 1);
+            }
+
+            end = Math.Max(end, first);
+            return;
+        }
+
         end = _offsetScalar is not null ? _causal ? _past + t + 1 : _past + _t : _causal ? Math.Min(_s, t + _s - _t + 1) : _s;
         first = _window > 0 ? Math.Max(0, end - _window) : 0;
     }
@@ -92,9 +108,14 @@ internal sealed unsafe partial class AttentionOp
         _tokenBlocks = (int)(_t / sequenceRows * _blocksPerSequence);
         long baseTasks = (long)_hkv * _headBlocks * _tokenBlocks;
         VisibleKeys(_t - 1, out _, out long maxEnd);
+        if (_spans is not null)
+        {
+            maxEnd = _s;   // spans need not end in order
+        }
+
         _splits = 1;
         int threads = CpuParallel.Threads;
-        _byPosition = rowPath && _sequenceRows <= 0 && _hkv > 1 && !DiagnosticSwitches.AttentionByHead
+        _byPosition = rowPath && _sequenceRows <= 0 && _spans is null && _disentangled is null && _hkv > 1 && !DiagnosticSwitches.AttentionByHead
             && _k.Strides[1] == _d && _k.Strides[0] == _hkv * _k.Strides[1] && _v.Strides[1] == _dv && _v.Strides[0] == _hkv * _v.Strides[1];
         if (_byPosition)
         {
@@ -115,6 +136,11 @@ internal sealed unsafe partial class AttentionOp
         // with zero rows after each head's (the padded keys of a partial block), instead of once per task: with seven heads per
         // KV head (Qwen2.5-0.5B) a task holds one token, so every K / V row was converted once per query token (#303).
         VisibleKeys(0, out long convertFirst, out _);
+        if (_spans is not null)
+        {
+            convertFirst = 0;
+        }
+
         long convertRows = maxEnd - convertFirst;
         long convertBytes = _hkv * (convertRows + ScoreKeys) * (_d + (long)_dv) * sizeof(float);
         bool convert = !rowPath && (_kHalf || _vHalf) && !DiagnosticSwitches.NoAttentionConvert && (long)_headBlocks * _tokenBlocks >= 2 && convertRows > 0 && convertBytes <= MaxConvertedBytes;
@@ -203,6 +229,14 @@ internal sealed unsafe partial class AttentionOp
             for (int r = 0; r < group; r++)
             {
                 sc[(long)r * n + j] = Simd.Dot(qs + (long)r * d, k, d) + bias;
+            }
+
+            if (_disentangled is not null)
+            {
+                for (int r = 0; r < group; r++)
+                {
+                    sc[(long)r * n + j] += DisentangledBias(t, h0 + r, f + j);
+                }
             }
         }
 
@@ -402,6 +436,11 @@ internal sealed unsafe partial class AttentionOp
                 AddMask(sc, lanes, t0, tokens, jb, nk);
             }
 
+            if (_disentangled is not null)
+            {
+                AddDisentangled(sc, lanes, t0, tokens, h0, heads, jb, nk);
+            }
+
             // Blocks whose keys every used lane sees (most of a causal pass) skip the range masks; unused lanes (zero queries,
             // never written out) then just get scores of their own.
             var blockMax = TL.Broadcast(float.NegativeInfinity);
@@ -536,6 +575,50 @@ internal sealed unsafe partial class AttentionOp
                 sc[(long)j * lanes + r] += m[j * ms1];
             }
         }
+    }
+
+    /// <summary>
+    /// Adds the disentangled bias (see <see cref="Sharplight.Graph.DisentangledAttention"/>) to the scores sc[j][lanes] of keys [jb, jb + nk): lane r
+    /// holds token r / heads per task and head r % heads per task; query row t and key row j are their own positions.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void AddDisentangled(float* sc, int lanes, long t0, int tokens, int h0, int heads, long jb, int nk)
+    {
+        int w = _disentangledWidth;
+        int range = _disentangledRange;
+        long rowStride = (long)_hq * 2 * w;
+        float* bias = (float*)_disentangled!.P;
+        fixed (int* index = _disentangledIndex)
+        {
+            for (int r = 0; r < lanes; r++)
+            {
+                int ti = r / _headsPerTask;
+                int hi = r % _headsPerTask;
+                if (ti >= tokens || hi >= heads)
+                {
+                    continue;
+                }
+
+                long t = t0 + ti;
+                float* c2p = bias + t * rowStride + (h0 + hi) * 2L * w;
+                float* p2c = bias + (h0 + hi) * 2L * w + w;
+                for (int j = 0; j < nk; j++)
+                {
+                    long key = jb + j;
+                    int column = index[Math.Clamp(t - key, -range, range) + range];
+                    sc[(long)j * lanes + r] += c2p[column] + p2c[key * rowStride + column];
+                }
+            }
+        }
+    }
+
+    /// <summary>The disentangled bias of query row <paramref name="t"/>, head <paramref name="h"/> and key row <paramref name="j"/>.</summary>
+    private float DisentangledBias(long t, int h, long j)
+    {
+        int column = _disentangledIndex![Math.Clamp(t - j, -_disentangledRange, _disentangledRange) + _disentangledRange];
+        long rowStride = (long)_hq * 2 * _disentangledWidth;
+        float* bias = (float*)_disentangled!.P;
+        return bias[t * rowStride + h * 2L * _disentangledWidth + column] + bias[j * rowStride + h * 2L * _disentangledWidth + _disentangledWidth + column];
     }
 
     /// <summary>Q rows transposed to [d][lanes] and pre-scaled; unused lanes are zero.</summary>
