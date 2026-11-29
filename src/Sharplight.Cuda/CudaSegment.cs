@@ -218,12 +218,49 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             // Buffers are zeroed and weights copied on the device's upload stream; the segment's stream must see them.
             dev.Synchronize();
             RunLaunches(program.ResetLaunches);
+            _inputStatistics = InputStatisticsReadback.Register(program, FlushInputStatistics);
         }
         catch
         {
             Dispose();
             throw;
         }
+    }
+
+    /// <summary>The registration of the segment's input statistics with their collector (<see cref="KernelProgram.InputStatistics"/>), or null.</summary>
+    private IDisposable? _inputStatistics;
+
+    /// <summary>Adds the device sums of the input statistics to their entries and zeroes them (<see cref="Runtime.MatMulInputStatistics.Flush"/>).</summary>
+    private void FlushInputStatistics()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        FlushInputStatisticsNow();
+    }
+
+    private void FlushInputStatisticsNow()
+    {
+        WaitForCompletion();
+        _dev.Enter();
+        InputStatisticsReadback.AddTo(_program, (b, bytes) =>
+        {
+            fixed (byte* target = bytes)
+            {
+                CudaApi.Check(CudaApi.cuMemcpyDtoHAsync(target, _alloc[b].Pointer, (nuint)bytes.Length, _stream), "cuMemcpyDtoHAsync");
+                Synchronize("the download of input statistics " + b.Name);
+            }
+        }, buffers =>
+        {
+            foreach (var b in buffers)
+            {
+                CudaApi.Check(CudaApi.cuMemsetD8Async(_alloc[b].Pointer, 0, (nuint)b.Bytes, _stream), "cuMemsetD8Async");
+            }
+
+            Synchronize("the reset of the input statistics of segment " + Segment.Index);
+        });
     }
 
     /// <inheritdoc />
@@ -2033,6 +2070,25 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             catch (CudaException)
             {
                 // The failure was the execution's; the buffers are freed regardless.
+            }
+        }
+
+        if (_inputStatistics is not null)
+        {
+            try
+            {
+                if (!_dev.IsDisposed)
+                {
+                    FlushInputStatisticsNow();
+                }
+            }
+            catch (CudaException)
+            {
+                // The sums since the last flush are lost with the failed execution.
+            }
+            finally
+            {
+                _inputStatistics.Dispose();
             }
         }
 

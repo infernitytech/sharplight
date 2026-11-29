@@ -95,6 +95,7 @@ internal sealed class SpirvCodeGenerator
             SubmissionBudgetMs = SubmissionBudgetMs,
             ConcurrentWorkgroups = ConcurrentWorkgroups,
             ComputeUnits = ComputeUnits,
+            MatMulInputStatistics = (device as VulkanDevice)?.Options.MatMulInputStatistics,
             Cache = cache,
         });
         // Variants of different launches often share one kernel.
