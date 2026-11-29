@@ -20,7 +20,7 @@ of three prompts. Modes:
   exl2-dense    the EXL2 checkpoint's own config and unquantized tensors with the dense weights (tools/exl2-reference-dense.py math,
                 bit-identical to exllamav2's reconstruct)
   exl3-dense    the EXL3 checkpoint's own config (without its quantization_config) and unquantized tensors with the dense weights
-                (tools/exl3-reference-dense.py's PyTorch decode, within one f16 ulp of exllamav3's get_weight_tensor); a quantized
+                (tools/exl3-reference-dense.py's PyTorch decode, bit-identical to exllamav3's get_weight_tensor); a quantized
                 lm_head is skipped when the config ties the embeddings (transformers and the importer both use the embedding then)
   spqr-dense    the SpQR checkpoint's own config (without its quantization_config) and unquantized tensors, every projection replaced
                 by spqr_quant's own dequantize() with the input permutation applied (tools/spqr-reference-dense.py), in F16

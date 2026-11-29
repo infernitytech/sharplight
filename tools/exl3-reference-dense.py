@@ -11,9 +11,8 @@ from CUDA_VISIBLE_DEVICES) and writes
   X.weight   its `get_weight_tensor()` (Hadamard 128 on both sides with suh / svh, float32 products rounded to f16), transposed to [out, in]
 to <model-dir>/sharplight-reference/dense.safetensors. It also decodes the stored tensors independently in PyTorch (`decode` below:
 per-tile cyclic MSB-first bit streams of 16-bit states, the 3INST / MCG / MUL1 codebooks, tensor_core_perm, Sylvester Hadamard) and
-asserts that the rotated weights agree bit for bit and the dense ones up to one f16 ulp (the same float32 GPU matrix products in
-both, so they agree exactly in practice), printing how many elements differ. The importer's dense weights (exact Hadamard sums)
-differ from these in under 1 % of the values (Exl3ImportTests).
+asserts that both agree bit for bit (the dense products run as the same float32 GPU matmuls, so only the trellis decode is
+independent there). The GPU's products equal sequential float32 FMA chains over the 128 terms, which the importer computes.
 """
 import math
 import sys
@@ -131,9 +130,8 @@ def main():
                 dense = lin.get_weight_tensor().T.contiguous().cpu()
                 mine = decode_rotated(trellis, cb)
                 assert torch.equal(mine.view(torch.int16), rotated.view(torch.int16)), m + ": rotated weights differ"
-                ulps = (decode(f, m).view(torch.int16).int() - dense.view(torch.int16).int()).abs()
-                assert ulps.max().item() <= 1, f"{m}: dense weights differ by {ulps.max().item()} ulp"
-                print(f"{m}: {cb}, {trellis.shape[2] / 16} bits, rotated bit-identical, dense {(ulps > 0).sum().item()} of {ulps.numel()} 1-ulp differences")
+                assert torch.equal(decode(f, m).view(torch.int16), dense.view(torch.int16)), m + ": dense weights differ"
+                print(f"{m}: {cb}, {trellis.shape[2] / 16} bits, rotated and dense bit-identical")
                 if not m.startswith("lm_head"):
                     out[m + ".rotated"] = rotated
                 out[m + ".weight"] = dense

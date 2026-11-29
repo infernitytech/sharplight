@@ -19,7 +19,7 @@ internal sealed unsafe class HfExl3Decoder
     private static readonly int[] s_tilePermutation = TilePermutation();
 
     /// <summary>The entries of exllamav3's scaled Hadamard matrix: <c>±float(1 / sqrt(128))</c>.</summary>
-    private static readonly double s_scale = (float)(1 / Math.Sqrt(HadamardSize));
+    private static readonly float s_scale = (float)(1 / Math.Sqrt(HadamardSize));
 
     private readonly SafetensorsTensor _trellis;
     private readonly int _bits;
@@ -101,20 +101,22 @@ internal sealed unsafe class HfExl3Decoder
     {
         int size = HadamardSize * Height;
         var rotated = ArrayPool<Half>.Shared.Rent(size);
-        var a = ArrayPool<double>.Shared.Rent(size);
-        var t = ArrayPool<double>.Shared.Rent(size);
+        var source = ArrayPool<float>.Shared.Rent(size);
+        var target = ArrayPool<float>.Shared.Rent(size);
         try
         {
             ReconstructRotated(block, rotated);
             for (int i = 0; i < size; i++)
             {
-                a[i] = (double)rotated[i];
+                source[i] = (float)rotated[i];
             }
 
             // Left: H over each 128-row block of W' (rows k, vectors across the 128 columns), rounded, times suh; stored transposed.
             for (int k0 = 0; k0 < Height; k0 += HadamardSize)
             {
-                Butterflies(a.AsSpan(k0 * HadamardSize, HadamardSize * HadamardSize), HadamardSize);
+                int start = k0 * HadamardSize;
+                int count = HadamardSize * HadamardSize;
+                Rotate(source.AsSpan(start, count), target.AsSpan(start, count), HadamardSize);
             }
 
             for (int k = 0; k < Height; k++)
@@ -122,61 +124,73 @@ internal sealed unsafe class HfExl3Decoder
                 float sign = (float)_suh[k];
                 for (int j = 0; j < HadamardSize; j++)
                 {
-                    t[j * Height + k] = (double)(Half)((float)(Half)(a[k * HadamardSize + j] * s_scale) * sign);
+                    source[j * Height + k] = (float)(Half)((float)(Half)target[k * HadamardSize + j] * sign);
                 }
             }
 
             // Right: H over the 128 columns (rows j of the transposed block, vectors across k), rounded, times svh.
-            Butterflies(t.AsSpan(0, size), Height);
+            Rotate(source.AsSpan(0, size), target.AsSpan(0, size), Height);
             for (int j = 0; j < HadamardSize; j++)
             {
                 float scale = (float)_svh[block * HadamardSize + j];
                 for (int k = 0; k < Height; k++)
                 {
-                    rows[j * Height + k] = (Half)((float)(Half)(t[j * Height + k] * s_scale) * scale);
+                    rows[j * Height + k] = (Half)((float)(Half)target[j * Height + k] * scale);
                 }
             }
         }
         finally
         {
             ArrayPool<Half>.Shared.Return(rotated);
-            ArrayPool<double>.Shared.Return(a);
-            ArrayPool<double>.Shared.Return(t);
+            ArrayPool<float>.Shared.Return(source);
+            ArrayPool<float>.Shared.Return(target);
         }
     }
 
     /// <summary>
-    /// The unnormalized Sylvester Walsh-Hadamard transform over 128 rows of <paramref name="rowLength"/> values each (row i becomes
-    /// <c>sum_r H[i, r] row r</c>), exact in double for f16 inputs.
+    /// The scaled Sylvester Hadamard matrix times 128 rows of <paramref name="rowLength"/> values: every output is one float32 FMA chain
+    /// over input rows 0 to 127, the arithmetic of the matrix product exllamav3 runs, so the rounding is its rounding. A fast transform
+    /// rounds differently.
     /// </summary>
-    private static void Butterflies(Span<double> rows, int rowLength)
+    private static void Rotate(ReadOnlySpan<float> source, Span<float> target, int rowLength)
     {
-        for (int h = 1; h < HadamardSize; h <<= 1)
+        int lanes = Vector<float>.Count;
+        int width = 4 * lanes;
+        Span<float> packed = stackalloc float[HadamardSize * width];
+        Span<float> result = stackalloc float[width];
+        var vectors = MemoryMarshal.Cast<float, Vector<float>>(packed);
+        var plus = new Vector<float>(s_scale);
+        var minus = new Vector<float>(-s_scale);
+        for (int c = 0; c < rowLength; c += width)
         {
-            for (int i = 0; i < HadamardSize; i += 2 * h)
+            int take = Math.Min(width, rowLength - c);
+            packed.Clear();
+            for (int r = 0; r < HadamardSize; r++)
             {
-                for (int r = i; r < i + h; r++)
-                {
-                    var x = rows.Slice(r * rowLength, rowLength);
-                    var y = rows.Slice((r + h) * rowLength, rowLength);
-                    var xv = MemoryMarshal.Cast<double, Vector<double>>(x);
-                    var yv = MemoryMarshal.Cast<double, Vector<double>>(y);
-                    for (int v = 0; v < xv.Length; v++)
-                    {
-                        var p = xv[v];
-                        var q = yv[v];
-                        xv[v] = p + q;
-                        yv[v] = p - q;
-                    }
+                source.Slice(r * rowLength + c, take).CopyTo(packed[(r * width)..]);
+            }
 
-                    for (int c = xv.Length * Vector<double>.Count; c < rowLength; c++)
-                    {
-                        double p = x[c];
-                        double q = y[c];
-                        x[c] = p + q;
-                        y[c] = p - q;
-                    }
+            for (int i = 0; i < HadamardSize; i++)
+            {
+                var s0 = Vector<float>.Zero;
+                var s1 = Vector<float>.Zero;
+                var s2 = Vector<float>.Zero;
+                var s3 = Vector<float>.Zero;
+                for (int r = 0; r < HadamardSize; r++)
+                {
+                    // Sylvester order: entry (i, r) is negative when i & r has an odd number of bits.
+                    var h = (BitOperations.PopCount((uint)(i & r)) & 1) != 0 ? minus : plus;
+                    s0 = Vector.FusedMultiplyAdd(h, vectors[r * 4], s0);
+                    s1 = Vector.FusedMultiplyAdd(h, vectors[r * 4 + 1], s1);
+                    s2 = Vector.FusedMultiplyAdd(h, vectors[r * 4 + 2], s2);
+                    s3 = Vector.FusedMultiplyAdd(h, vectors[r * 4 + 3], s3);
                 }
+
+                s0.CopyTo(result);
+                s1.CopyTo(result[lanes..]);
+                s2.CopyTo(result[(2 * lanes)..]);
+                s3.CopyTo(result[(3 * lanes)..]);
+                result[..take].CopyTo(target.Slice(i * rowLength + c, take));
             }
         }
     }

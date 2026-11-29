@@ -22,9 +22,9 @@ namespace Sharplight.Import.HuggingFace;
 /// <para>
 /// Values: exllamav3's <c>get_weight_tensor</c> rotates W' back with the orthonormal Sylvester Hadamard matrix H of order 128 on both
 /// sides, <c>W = f16(f16(f16(H W') * suh) H) * svh</c> (blocks of 128 rows, then of 128 columns; every product and step rounded to F16 as
-/// stored there), and the dense <c>X.weight</c> is its transpose. The sums here are butterflies in double, which are exact for f16
-/// inputs, so each step is the correctly rounded F16 value; exllamav3's float32 matrix products can round the other way near a tie
-/// (one F16 ulp). This is a dequantize-at-import fallback: no block type holds trellis codes, and the activations would need Hadamard
+/// stored there), and the dense <c>X.weight</c> is its transpose. Each output of its float32 products is one FMA chain over the 128
+/// inputs in order (found by comparing summation orders with the GPU's result), which <see cref="HfExl3Decoder"/> repeats, so the dense
+/// values are bit-identical. This is a dequantize-at-import fallback: no block type holds trellis codes, and the activations would need Hadamard
 /// rotations. Output rows are decoded 128 at a time on demand (<see cref="HfExl3Decoder"/>).
 /// </para>
 /// </remarks>
