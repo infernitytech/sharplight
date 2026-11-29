@@ -426,7 +426,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   compare those, µs drift by up to 7 % on the shared host; `bench/results/s189/harness.sh` A/Bs forms). The kernel is latency-bound (IPC ~0.4
   with 8 warps). Q4_K and Q5_K run the raw ring (`MQN_RAW`, #352 §189 / #357 §191: raw blocks by cp.async, weights in 3 stages,
   activations in 2 (`MQN_RXN`), Q5_K's high bits in two superblock slots, B fragments from the nibbles, scale table one step ahead;
-  `NativeMmqSharedBytes(tileRows, raw, type)`: 79872 / 88064 B, bit-identical, 11-18 % fewer cycles); an epilogue lagged one B fragment
+  `NativeMmqSharedBytes(tileRows, raw, type)`: 79872 / 88064 B, bit-identical, 11-18 % fewer cycles; 21-30 % on Blackwell sm_120, #358 §197, so no compute-capability gate; harness `SM=120`); an epilogue lagged one B fragment
   behind the MMAs, a per-warp scale table (two steps in flight) and register prefetch of the next K32 block's fragments all measured slower.
   Q6_K runs it too (#378 §196, 98304 B: 2-byte-aligned blocks, so the copies take the 16-byte chunks around ql / qh / scales and readers
   add the block's offset m = (row address + 2 sb) & 15; ql with the activations in 2 stages, qh + scales + d in two superblock slots;

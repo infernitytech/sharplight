@@ -23556,7 +23556,7 @@ much slower than the one of §170.1 for llama.cpp too (tg128 86.3 → 56.4 for Q
 is slower (Q5_0 gate 0.191 → 0.347 ms per call, attention 0.124 → 0.190 ms), so its rows say nothing about #327. A direct A/B on
 one host is needed: `cpu_vs_llama.py --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` (#344) adds a "tg128,
 SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0" row per model to both bench steps of `macos.yml` from the next run on. The M1 micro bench rows
-and that A/B come from the next run (follow-up issue).
+and that A/B come from the next run (#387).
 
 ## 184. Arm64 CPU: fused NEON int-dot matvecs for Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328; x86 emulation: single-thread matvec 1.2-2.3x of decode + dot; Arm64 numbers from the next macos.yml run) (AMD Ryzen 9 9950X, loaded shared host, emulated `sdot`) (2026-11-29)
 
@@ -23850,7 +23850,7 @@ Decode in the same run, for #349 (tg, 3 runs of 64 steps after 128): N2 Qwen2.5 
 with `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0`, Qwen3 Q8_0 52.2 ± 1.6 against 55.1 ± 0.6. The quiet N2 is 5-6 % faster without pairs
 in both models, although its micro bench has pairs at 1.57x for Q8_0. The M1 VM splits (Qwen2.5 76.5 ± 21.6 vs 48.6 ± 8.3, Qwen3
 46.1 ± 10.9 vs 60.5 ± 2.9). Decode attention: `CachedAttention.tiled` is 37 % (N2) / 47 % (M1) of the T = 1 profile of Qwen3-0.6B at
-depth 512-576, 0.34 / 0.40 ms per call against 0.22 / 0.20 ms in the micro bench at past 512 (follow-up issue).
+depth 512-576, 0.34 / 0.40 ms per call against 0.22 / 0.20 ms in the micro bench at past 512 (#387).
 
 Tests (`--tests`): Sharplight.Cpu.Tests 2470, 2382 passed, 0 failed, 88 skipped on both the N2 and the M1 (`IntGemmTests`,
 `MoeIntGemmTests` included), the `neon` tier 355 / 354 / 0 failed; every Vulkan (MoltenVK) and Metal suite has 0 failed. With
@@ -24143,7 +24143,7 @@ the per-row form and the separate SiLU op (`OutputEpilogueTileTests`, avx2 / v12
   are 12 KiB apart (3072 floats), all in one L1 set, so they come back from L2. Kept per tile, while the tile is in L1.
 * Arm64: the dispatch was a larger share there (two NEON vectors per call). The next macos.yml `cpu-profile` notices give the new
   gate / up ratio on the M1 VM and N2; if it stays well above x86's, the remaining lever is a cheaper SiLU formulation for every caller
-  (follow-up issue).
+  (#387).
 
 ### 193.1 Arm64 after the per-tile epilogue, and SiLU from e^-|x| (gate / up 1.41 → 1.27 / 1.34 on the M1 VM / Neoverse N2; SiLU 1.6-2x faster per value on x86) (2026-11-29)
 
@@ -24497,3 +24497,52 @@ Qwen3-8B Q4_K_M):
 
 Decode is unchanged (it does not run this kernel). The Q8_0R change is a wash (no register staging left, ±1-2 % in the harness,
 within noise end to end).
+
+## 197. CUDA int8 MMA GEMM raw ring (`MQN_RAW`) on Blackwell sm_120: 21-30 % fewer cycles than the staged form for Q4_K / Q5_K, MatMulPrefill Q4_K 0.77-0.81x, Qwen3-8B Q4_K_M prefill +12.6..+16.5 % — no compute-capability gate (RTX PRO 4500 Blackwell) (2026-11-29)
+
+Follow-up of §189 / §191 (#358), which measured the raw cp.async ring on the RTX 4090 only. NVIDIA RTX PRO 4500 Blackwell (sm_120,
+82 SMs, 32 GB, driver 595.112.07, max SM clock 3090 MHz), CUDA 13.2 nvcc for the harness, NVRTC lowering for the rest;
+shared host (other GPU busy). Raw data in `bench/results/s197` (README there). On Blackwell 12.x the kernel serves Q4_K / Q5_K from
+256 rows (`NativeMmqMinRowsFor`); Q6_K stays on the f16 GEMMs, so its raw form (§196) does not run there by default.
+
+**Correctness.** `MmqTests` and `DualGemmTests` with `SHARPLIGHT_TEST_PROVIDER=cuda`: 110 of 113 pass. The three failures are
+`DualGemmTests.DownProjectionOfDualAcrossStepSizes` (q4_k × 2, q6_k) at step T=40, 1-2 ULP between the dual and separate forms; they
+fail identically with `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0` and with `SHARPLIGHT_NATIVE_MMQ=0` (40 rows do not reach the native GEMM
+on Blackwell), so they are not this kernel's (#387).
+
+**Kernel alone** (`bench/results/s189/harness.sh` with `SM=120`, which now takes the architecture; minimum of 3 interleaved runs):
+
+| shape | Q4_K staged cycles/block | Q4_K raw | | Q5_K staged | Q5_K raw | |
+|---|---|---|---|---|---|---|
+| [12288 → 4096] T 2048 | 653979 | 469408 | −28.2 % | 681723 | 525128 | −23.0 % |
+| [12288 → 4096] T 512 | 668514 | 471933 | −29.4 % | | | |
+| [4096 → 12288] T 2048 | 219950 | 159692 | −27.4 % | 228730 | 178836 | −21.8 % |
+| [4096 → 4096] T 512 | 232063 | 164092 | −29.3 % | 241446 | 184212 | −23.7 % |
+| dual + y8 [4096 → 2 × 12288] T 2048 | 193267 | 164534 | −14.9 % | | | |
+
+µs move the same way (Q4_K [12288 → 4096] T 2048: 1794 → 1413 µs). Registers 250 / 254 (staged / raw, Q4_K), 254 / 253 (Q5_K): no
+spills either way. The gain is about twice the RTX 4090's (11-13 %, §189).
+
+**`BenchTests.MatMulPrefill`** Q4_K (CUDA, 4 weight copies, best of 2 interleaved runs per form, ms; `bench/results/s197/mb.sh`):
+
+| shape | staged 512 | raw 512 | | staged 2048 | raw 2048 | |
+|---|---|---|---|---|---|---|
+| 5120 → 17408 | 0.702 | 0.559 | 0.80x | 2.716 | 2.170 | 0.80x |
+| 17408 → 5120 | 0.688 | 0.554 | 0.81x | 2.860 | 2.330 | 0.81x |
+| 5120 → 6144 | 0.282 | 0.222 | 0.79x | 0.993 | 0.793 | 0.80x |
+| 4096 → 14336 | 0.475 | 0.380 | 0.80x | 1.792 | 1.442 | 0.80x |
+| 14336 → 4096 | 0.502 | 0.389 | 0.77x | 1.989 | 1.585 | 0.80x |
+| 4096 → 4096 | 0.146 | 0.116 | 0.79x | 0.537 | 0.430 | 0.80x |
+
+**End to end**, Qwen3-8B Q4_K_M (`bench/s74_feed.sh ... cuda sharplight`, `sharplight --bench N`, order staged / raw / staged / raw):
+
+| N | staged best tok/s | raw best tok/s | | staged median of 5 | raw median of 5 | |
+|---|---|---|---|---|---|---|
+| 512 | 7763 / 7694 | 9048 / 8985 | +16.5 % | 7435 / 7383 | 8521 / 8460 | +14.6 % |
+| 2048 | 7588 / 7529 | 8647 / 8603 | +14.0 % | 7541 / 7482 | 8572 / 8530 | +14.0 % |
+| 8192 | 6868 / 6847 | 7733 / 7707 | +12.6 % | 6834 / 6819 | 7703 / 7670 | +12.6 % |
+
+Decode (144-145 tok/s at 512, 120 at 8192) and batched decode at 1 / 16 / 64 sequences are unchanged, as expected (they do not run
+this kernel). The raw form stays the default on every compute capability: `NativeMmqRaw` gets no gate. Since the raw ring moved the
+int8 GEMM's speed on Blackwell by ~25 %, the 256-row threshold and Q6_K's exclusion there (both measured against the staged form,
+RTX PRO 6000) deserve a re-measurement (#387).
