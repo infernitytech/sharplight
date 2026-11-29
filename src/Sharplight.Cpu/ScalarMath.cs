@@ -244,30 +244,35 @@ internal static unsafe class ScalarMath
                 }
                 break;
             case UnaryKind.Floor:
+                i = LaneUnaryLoops.Floor(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = MathF.Floor(x[i]);
                 }
                 break;
             case UnaryKind.Ceil:
+                i = LaneUnaryLoops.Ceil(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = MathF.Ceiling(x[i]);
                 }
                 break;
             case UnaryKind.Round:
+                i = LaneUnaryLoops.Round(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = MathF.Round(x[i], MidpointRounding.ToEven);
                 }
                 break;
             case UnaryKind.Sign:
+                i = LaneUnaryLoops.Sign(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = x[i] > 0 ? 1f : x[i] < 0 ? -1f : x[i];
                 }
                 break; // NaN and +-0 propagate
             case UnaryKind.Softsign:
+                i = LaneUnaryLoops.Softsign(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = x[i] / (1f + MathF.Abs(x[i]));
@@ -282,48 +287,56 @@ internal static unsafe class ScalarMath
                 }
                 break;
             case UnaryKind.Elu:
+                i = LaneUnaryLoops.Elu(x, y, n, scale);
                 for (; i < n; i++)
                 {
                     y[i] = x[i] >= 0 ? x[i] : scale * (MathF.Exp(x[i]) - 1f);
                 }
                 break;
             case UnaryKind.Celu:
+                i = LaneUnaryLoops.Celu(x, y, n, scale);
                 for (; i < n; i++)
                 {
                     y[i] = MathF.Max(0f, x[i]) + MathF.Min(0f, scale * (MathF.Exp(x[i] / scale) - 1f));
                 }
                 break;
             case UnaryKind.Selu:
+                i = LaneUnaryLoops.Selu(x, y, n, scale, bias);
                 for (; i < n; i++)
                 {
                     y[i] = x[i] > 0 ? bias * x[i] : bias * scale * (MathF.Exp(x[i]) - 1f);
                 }
                 break; // scale = alpha, bias = gamma
             case UnaryKind.LeakyRelu:
+                i = LaneUnaryLoops.LeakyRelu(x, y, n, scale);
                 for (; i < n; i++)
                 {
                     y[i] = x[i] >= 0 ? x[i] : scale * x[i];
                 }
                 break;
             case UnaryKind.ThresholdedRelu:
+                i = LaneUnaryLoops.ThresholdedRelu(x, y, n, scale);
                 for (; i < n; i++)
                 {
                     y[i] = x[i] > scale ? x[i] : 0f;
                 }
                 break;
             case UnaryKind.Not:
+                i = LaneUnaryLoops.Not(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = x[i] != 0 ? 0f : 1f;
                 }
                 break;
             case UnaryKind.IsNaN:
+                i = LaneUnaryLoops.IsNaN(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = float.IsNaN(x[i]) ? 1f : 0f;
                 }
                 break;
             case UnaryKind.IsInf:
+                i = LaneUnaryLoops.IsInf(x, y, n);
                 for (; i < n; i++)
                 {
                     y[i] = float.IsInfinity(x[i]) ? 1f : 0f;

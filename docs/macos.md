@@ -220,10 +220,13 @@ prefill is 18.6x faster and decode 3.5x (the VM's decode is memory bound and noi
 Element-wise kernels: `BinaryOp`, the reductions' combine, Clip / Scale and the transcendental unary kernels
 (`UnaryVectorLoops`) have NEON forms; the correctly rounded unary kernels (abs, neg, square, sqrt, reciprocal, rsqrt:
 `ExactUnaryVectorLoops`, bit-identical to the scalar loop, `ExactUnaryVectorTests`), HardSwish / HardSigmoid and the min
-reduction got theirs in #31. Not covered yet: the NCHW depthwise convolution still only has AVX tiers (the channels-last
-convs, depthwise and pooling have NEON kernels since §121 of docs/benchmarks.md), the remaining scalar unary kinds
-(trigonometric, rounding, ELU family) run their scalar loops on every tier, and `Simd.Prefetch` is a no-op (.NET has no Arm
-prefetch intrinsic).
+reduction got theirs in #31. #241 added the NCHW depthwise convolution's 128-bit interior rows (`ConvOp.DwRow128`, stride 1
+and 2 by `uzp1` / `shufps` even lanes, same tap order as the scalar border, also the stride-2 rows on AVX2) and the remaining
+cheap unary kinds on every tier (`LaneUnaryLoops`): Sign, Floor / Ceil / Round, Softsign, LeakyRelu, ThresholdedRelu, IsNaN /
+IsInf, Not bit-identical to the scalar loop, Elu / Celu / Selu via `VectorExp`. Measured on one Zen 4 core at `v128` (65536
+values): Elu 223 → 68 µs, LeakyRelu 203 → 8 µs, Sign 195 → 8 µs; a 64 x 112 x 112 3x3 depthwise 1.97 → 1.18 ms (stride 1)
+and 0.90 → 0.41 ms (stride 2). Not covered yet: the trigonometric / hyperbolic unary kinds and Log still run their scalar
+loops on every tier, and `Simd.Prefetch` is a no-op (.NET has no Arm prefetch intrinsic).
 
 ## Sharplight Studio.app
 

@@ -767,7 +767,7 @@ number of rows unless set, a longer horizon pads the future with unknown values 
 **3D** (`3d-generation`, `IMeshGenerator`; under *Images*). The page for image-to-3D and reconstruction models. The engine runs TripoSR
 (`stabilityai/TripoSR`: add the downloaded folder, or its `model.ckpt`, to the library; the library recognizes it by its checkpoint, it has no
 `config.json`); Hunyuan3D, TRELLIS and VGGT are planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
-a prompt; a text-only model hides the image. The options are *Detail* (the marching-cubes grid: 128, 256, 384 or 512 cells per side), *Remove background*,
+a prompt; a text-only model hides the image. The options are *Detail* (the marching-cubes grid: 128, 256, 384 or 512 cells per side), *Remove background* (see below),
 *Object size* (the share of the image the object fills after cropping) and, for models that denoise (`Denoises`: Hunyuan3D, TRELLIS), *Steps*, *Guidance*
 and *Seed*; presets *Draft*, *Default* and *Fine*. The result is shown in an orbit viewer (`Controls/MeshViewer`, drawn by the software rasterizer
 `MeshRasterizer`: depth buffer, smooth two-sided shading of the vertex colours, points as small squares, so it needs no GPU and renders the same in the
@@ -775,6 +775,12 @@ headless tests): drag to turn, the wheel or + / - to zoom, the arrow keys to tur
 A large mesh renders at half resolution while it is dragged. Below the viewer: vertices, triangles (or points), the size along each axis and whether there are
 vertex colours. *Export GLB*, *Export OBJ* and *Export PLY* write the object (`Sharplight.ThreeD.MeshFiles`). Every run keeps `preview.png` (the gallery
 thumbnail), `mesh.glb` and `mesh.ply`; the history restores the object from `mesh.ply` with the parameters.
+*Remove background* cuts the object out before the model sees it. When a matting model is loaded (BiRefNet or RMBG-2.0, kind `image-segmentation-semantic`),
+the page shows *Remove the background with* and a picker of the resident segmentation models: the chosen one runs on the image first and its matte goes to the
+3D model as the object's alpha (`MeshGenerationRequest.ForegroundAlpha`), which works for photos. The run then also keeps the cut-out as `cutout.png` (RGBA) and
+records the background model in its metadata. Without a matting model, with the box unticked, or when the chosen model gives no matte (SegFormer returns labels
+only; the page says so) or fails, the 3D model removes the background itself, which only handles a plain background around the object. Turn *Remove background*
+off for an image that is already cut out on gray.
 
 ![3D](images/studio/studio-3d.png)
 

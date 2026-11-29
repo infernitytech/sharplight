@@ -1,10 +1,11 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 
 namespace Sharplight.Cpu;
 
-// Depthwise convolution (groups == C): direct per-plane kernels with AVX-512 / AVX2 interior rows.
+// Depthwise convolution (groups == C): direct per-plane kernels with AVX-512 / AVX2 / 128-bit (NEON, v128) interior rows.
 internal sealed unsafe partial class ConvOp
 {
     /// <summary>Interior outputs per row from which the depthwise rows use the vector loops instead of one AXPY per tap.</summary>
@@ -60,7 +61,7 @@ internal sealed unsafe partial class ConvOp
                 }
 
                 float* row0 = xp + (long)(oh * _sh - _pt) * _w;
-                if (owHi - owLo < DwVectorMinWidth || _sw > 2 || !CpuIsa.Use256)
+                if (owHi - owLo < DwVectorMinWidth || _sw > 2 || !CpuIsa.Use128)
                 {
                     DwAxpyRow(yr, row0, wt, bv, fh0, fh1);
                 }
@@ -74,8 +75,18 @@ internal sealed unsafe partial class ConvOp
 
                     if (_sw == 1)
                     {
-                        ow = CpuIsa.Use512 ? DwRow256(yr, row0, (Vector256<float>*)null, wt, bv, fh0, fh1, ow, owHi) : DwRow256(yr, row0, w256, wt, bv, fh0, fh1, ow, owHi);
+                        if (CpuIsa.Use512)
+                        {
+                            ow = DwRow256(yr, row0, (Vector256<float>*)null, wt, bv, fh0, fh1, ow, owHi);
+                        }
+                        else if (CpuIsa.Use256)
+                        {
+                            ow = DwRow256(yr, row0, w256, wt, bv, fh0, fh1, ow, owHi);
+                        }
                     }
+
+                    // The 128-bit rows: the whole interior on NEON / v128, stride 2 on AVX2, the last outputs of 4 behind the wider loops.
+                    ow = DwRow128(yr, row0, wt, bv, fh0, fh1, ow, owHi);
 
                     DwScalar(yr, row0, wt, bv, fh0, fh1, 0, owLo);
                     DwScalar(yr, row0, wt, bv, fh0, fh1, ow, _wo);
@@ -138,8 +149,89 @@ internal sealed unsafe partial class ConvOp
     }
 
     /// <summary>
+    /// Interior outputs [owLo, owHi) in steps of 8 and then 4, stride 1 or 2 (even lanes of two loads); returns the first one left. The
+    /// multiply-adds are fused where the host has FMA (x86 FMA3, NEON), with the scalar border's order of taps, so the outputs are those of
+    /// <see cref="DwScalar"/> there; an SSE-only host multiplies and adds separately (<see cref="Vec128.MultiplyAdd"/>).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private int DwRow128(float* yr, float* row0, float* wt, float bias, int fh0, int fh1, int owLo, int owHi)
+    {
+        int ow = owLo;
+        if (!CpuIsa.Use128)
+        {
+            return ow;
+        }
+
+        // Stride 2 loads 2 x lanes inputs per tap; the last one is past the final output's tap and must still be inside the row.
+        int reach = -_pl + (_kw - 1) * _dw + 1;
+        for (; ow + 8 <= owHi && (_sw == 1 || (ow + 7) * 2 + reach < _w); ow += 8)
+        {
+            var acc0 = Vector128.Create(bias);
+            var acc1 = acc0;
+            for (int fh = fh0; fh < fh1; fh++)
+            {
+                float* xr = row0 + (long)fh * _dh * _w + ow * _sw - _pl;
+                for (int fw = 0; fw < _kw; fw++)
+                {
+                    float* p = xr + fw * _dw;
+                    var wv = Vector128.Create(wt[fh * _kw + fw]);
+                    if (_sw == 1)
+                    {
+                        acc0 = Vec128.MultiplyAdd(Vector128.Load(p), wv, acc0);
+                        acc1 = Vec128.MultiplyAdd(Vector128.Load(p + 4), wv, acc1);
+                    }
+                    else
+                    {
+                        acc0 = Vec128.MultiplyAdd(EvenLanes(Vector128.Load(p), Vector128.Load(p + 4)), wv, acc0);
+                        acc1 = Vec128.MultiplyAdd(EvenLanes(Vector128.Load(p + 8), Vector128.Load(p + 12)), wv, acc1);
+                    }
+                }
+            }
+
+            acc0.Store(yr + ow);
+            acc1.Store(yr + ow + 4);
+        }
+
+        for (; ow + 4 <= owHi && (_sw == 1 || (ow + 3) * 2 + reach < _w); ow += 4)
+        {
+            var acc = Vector128.Create(bias);
+            for (int fh = fh0; fh < fh1; fh++)
+            {
+                float* xr = row0 + (long)fh * _dh * _w + ow * _sw - _pl;
+                for (int fw = 0; fw < _kw; fw++)
+                {
+                    float* p = xr + fw * _dw;
+                    var v = _sw == 1 ? Vector128.Load(p) : EvenLanes(Vector128.Load(p), Vector128.Load(p + 4));
+                    acc = Vec128.MultiplyAdd(v, Vector128.Create(wt[fh * _kw + fw]), acc);
+                }
+            }
+
+            acc.Store(yr + ow);
+        }
+
+        return ow;
+    }
+
+    /// <summary>Lanes 0, 2 of <paramref name="a"/> and 0, 2 of <paramref name="b"/> (NEON <c>uzp1</c>, SSE <c>shufps</c>).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> EvenLanes(Vector128<float> a, Vector128<float> b)
+    {
+        if (AdvSimd.Arm64.IsSupported)
+        {
+            return AdvSimd.Arm64.UnzipEven(a, b);
+        }
+
+        if (Sse.IsSupported)
+        {
+            return Sse.Shuffle(a, b, 0b10_00_10_00);
+        }
+
+        return Vector128.Create(a.GetElement(0), a.GetElement(2), b.GetElement(0), b.GetElement(2));
+    }
+
+    /// <summary>
     /// One output row as one AXPY per tap over the valid output range (rows too narrow for the interior vector loop, strides
-    /// above 2, or no 256-bit vectors).
+    /// above 2, or no vectors).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void DwAxpyRow(float* yr, float* row0, float* wt, float bias, int fh0, int fh1)

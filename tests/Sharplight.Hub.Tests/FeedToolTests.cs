@@ -240,10 +240,19 @@ public sealed class FeedToolTests
     [InlineData("all-minilm-l6-v2", "embedding")]
     [InlineData("ms-marco-minilm-l6-v2", "rerank")]
     [InlineData("silero-vad-v5", "voice-activity")]
+    [InlineData("triposr", "3d-generation")]
     public void Tasks_FollowKindAndTags(string entryId, string task)
     {
         var entry = Catalog().Entries.Single(candidate => candidate.Id == entryId);
         Assert.Contains(task, ManifestFactory.Describe(entry).Tasks);
+    }
+
+    [Fact]
+    public void ThreeDGeneration_TakesAnImageAndGivesAMesh()
+    {
+        var modalities = ManifestFactory.Describe(Catalog().Entries.Single(candidate => candidate.Id == "triposr")).Modalities;
+        Assert.Equal(["image"], modalities.Input);
+        Assert.Equal(["mesh"], modalities.Output);
     }
 
     private static ProvenanceSource[] Pins(string revision = "1") => [new() { Repository = "org/model", Revision = new string(revision[0], 40), Role = "primary" }];

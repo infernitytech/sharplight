@@ -454,6 +454,18 @@ Reference: transformers (relative RMS of the outputs, CPU and Vulkan identical u
 | PP-DocLayoutV3 | PaddlePaddle/PP-DocLayoutV3_safetensors | document layout detection | same ten detections in the same reading order as transformers on a synthetic page, boxes within a pixel, masks, CPU, Vulkan and .slm | document layout analysis: boxes, 25 layout classes, reading order (DetectedObject.ReadingOrder) and per-detection masks; fixed 800 px square canvas (the reference resizes without antialiasing, Sharplight with Pillow's antialiased bicubic); pairs with GLM-OCR through DocumentReader | 2026-11-19 |
 <!-- verified-catalog:end -->
 
+### 5.1 3D generation
+
+Kind `3d-generation` (`IMeshGenerator`, api-overview.md task table): an image in, a coloured triangle mesh out (`MeshFiles` writes PLY, OBJ and
+binary glTF; Studio's *3D* page). Reference: the authors' TripoSR code on the same image (tools/triposr-reference.py): relative RMS of the
+triplanes, the density grid and the marching-cubes mesh (docs/model-support.md section 36).
+
+<!-- verified-catalog:table 5.1 (generated from catalog/verified-models.json; edit the catalog, then run tools/catalog docs) -->
+| Model | Hub repository | Formats | Providers | Verification | Notes | Verified |
+|---|---|---|---|---|---|---|
+| TripoSR | stabilityai/TripoSR | official folder (config.yaml + model.ckpt); .slm | CPU, CUDA | triplanes 1.7e-6, mesh = reference (42078 vertices), CUDA + CPU | image to coloured triangle mesh (marching cubes, grid 256 by default); background removal and foreground ratio as the reference; no prompt | 2026-11-28 |
+<!-- verified-catalog:end -->
+
 ## 6. Audio
 
 Reference: transformers (EnCodec, DAC, Mimi), onnxruntime and the `silero-vad` package (VAD). CPU and Vulkan.

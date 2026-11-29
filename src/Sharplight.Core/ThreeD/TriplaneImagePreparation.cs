@@ -3,9 +3,10 @@ using Sharplight.Vision;
 namespace Sharplight.ThreeD;
 
 /// <summary>
-/// TripoSR's input preparation: an optional background removal (the background is what connects to the image border in a colour close to the border's
-/// typical colour), the crop to the foreground padded to a square whose side is the foreground's divided by the foreground ratio, composited on 50 % gray
-/// in 8 bits as TripoSR's <c>run.py</c> does; then PyTorch's antialiased bilinear resize to the network's input, ImageNet normalization and patches.
+/// TripoSR's input preparation: the object's cut-out (the request's alpha matte, e.g. from BiRefNet / RMBG run by the caller, else the fallback heuristic: the
+/// background is what connects to the image border in a colour close to the border's typical colour), the crop to the foreground padded to a square whose
+/// side is the foreground's divided by the foreground ratio, composited on 50 % gray in 8 bits as TripoSR's <c>run.py</c> does; then PyTorch's antialiased
+/// bilinear resize to the network's input, ImageNet normalization and patches.
 /// </summary>
 internal static class TriplaneImagePreparation
 {
@@ -17,14 +18,26 @@ internal static class TriplaneImagePreparation
 
     /// <summary>Removes the background (when asked) and frames the foreground on gray.</summary>
     /// <param name="image">The image.</param>
-    /// <param name="removeBackground">Whether to find and replace the background.</param>
+    /// <param name="alpha">The object's alpha matte (one byte per pixel), or <see langword="null"/> to find the background with <see cref="ForegroundMask"/>.</param>
+    /// <param name="removeBackground">Whether to replace the background; when false the image is returned as it is and <paramref name="alpha"/> is ignored.</param>
     /// <param name="ratio">The foreground's share of the prepared image's side.</param>
     /// <returns>The prepared image (the input itself when nothing is removed or no foreground is found).</returns>
-    public static ImageInput Prepare(ImageInput image, bool removeBackground, float ratio)
+    public static ImageInput Prepare(ImageInput image, byte[]? alpha, bool removeBackground, float ratio)
     {
         if (!removeBackground)
         {
             return image;
+        }
+
+        if (alpha is not null)
+        {
+            if (alpha.Length != image.Width * image.Height)
+            {
+                throw new ArgumentException($"The foreground alpha has {alpha.Length} entries; the {image.Width}x{image.Height} image needs {image.Width * image.Height}.",
+                    nameof(alpha));
+            }
+
+            return alpha.AsSpan().ContainsAnyExcept((byte)0) ? Frame(image, alpha, ratio) : image;
         }
 
         var foreground = ForegroundMask(image);
@@ -133,23 +146,39 @@ internal static class TriplaneImagePreparation
         return any ? foreground : null;
     }
 
-    /// <summary>
-    /// TripoSR's <c>resize_foreground</c> and gray compositing: crop to the mask's bounding box (as numpy slices it: the last row and column are left out),
-    /// pad to a square, pad to <c>side / ratio</c>, put the background at 50 % gray; in 8 bits with run.py's float32 rounding.
-    /// </summary>
+    /// <summary>Frames the pixels of a binary foreground mask (see the alpha overload).</summary>
     /// <param name="image">The image.</param>
     /// <param name="foreground">The foreground mask.</param>
     /// <param name="ratio">The foreground ratio.</param>
     public static ImageInput Frame(ImageInput image, bool[] foreground, float ratio)
+    {
+        var alpha = new byte[foreground.Length];
+        for (int p = 0; p < alpha.Length; p++)
+        {
+            alpha[p] = foreground[p] ? (byte)255 : (byte)0;
+        }
+
+        return Frame(image, alpha, ratio);
+    }
+
+    /// <summary>
+    /// TripoSR's <c>resize_foreground</c> and gray compositing: crop to the bounding box of the pixels with nonzero alpha (as numpy slices it: the last row
+    /// and column are left out), pad to a square, pad to <c>side / ratio</c>, blend onto 50 % gray by the alpha (<c>rgb · a + (1 − a) · 0.5</c>); in 8 bits
+    /// with run.py's float32 arithmetic and truncation.
+    /// </summary>
+    /// <param name="image">The image.</param>
+    /// <param name="alpha">The alpha matte, one byte per pixel; at least one is nonzero.</param>
+    /// <param name="ratio">The foreground ratio.</param>
+    public static ImageInput Frame(ImageInput image, byte[] alpha, float ratio)
     {
         int w = image.Width;
         int x1 = int.MaxValue;
         int x2 = -1;
         int y1 = int.MaxValue;
         int y2 = -1;
-        for (int p = 0; p < foreground.Length; p++)
+        for (int p = 0; p < alpha.Length; p++)
         {
-            if (foreground[p])
+            if (alpha[p] != 0)
             {
                 int x = p % w;
                 int y = p / w;
@@ -168,7 +197,7 @@ internal static class TriplaneImagePreparation
         int side = Math.Max(size, (int)(size / r));
         int top = ((size - fh) / 2) + ((side - size) / 2);
         int left = ((size - fw) / 2) + ((side - size) / 2);
-        byte gray = (byte)(int)(0.5f * 255f);
+        byte gray = Blend(0, 0f);
         var output = new byte[3 * side * side];
         Array.Fill(output, gray);
         for (int y = 0; y < fh; y++)
@@ -176,20 +205,28 @@ internal static class TriplaneImagePreparation
             for (int x = 0; x < fw; x++)
             {
                 int p = ((y1 + y) * w) + x1 + x;
-                if (!foreground[p])
+                if (alpha[p] == 0)
                 {
                     continue;
                 }
 
+                float a = alpha[p] / 255f;
                 int o = 3 * (((top + y) * side) + left + x);
                 for (int c = 0; c < 3; c++)
                 {
-                    output[o + c] = (byte)(int)(image.Rgb[(3 * p) + c] / 255f * 255f);
+                    output[o + c] = Blend(image.Rgb[(3 * p) + c], a);
                 }
             }
         }
 
         return new ImageInput(side, side, output);
+    }
+
+    // run.py: image / 255 in float32, rgb * a + (1 - a) * 0.5, then (image * 255).astype(uint8).
+    internal static byte Blend(byte value, float a)
+    {
+        float blended = (value / 255f * a) + ((1f - a) * 0.5f);
+        return (byte)(int)(blended * 255f);
     }
 
     /// <summary>
