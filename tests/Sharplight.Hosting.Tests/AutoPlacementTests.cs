@@ -5,7 +5,7 @@ namespace Sharplight.Hosting.Tests;
 
 /// <summary>
 /// <c>auto</c> on a machine whose Vulkan loader lists an integrated GPU first, with more (shared) memory than the discrete one: RADV on a
-/// Ryzen desktop reports half its system memory as device-local (#407).
+/// Ryzen desktop reports a third of its system memory as device-local (#407).
 /// </summary>
 public sealed class AutoPlacementTests
 {
