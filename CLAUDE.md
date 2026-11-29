@@ -413,8 +413,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   / `_MIN_ROWS=n` override formats / rows; `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_DEBUG_NOEPI=1,...` strips kernel parts for timing.
   The dual gate / up form writes the down projection's q8_1 rows itself (`MQN_Y8`, `ProducerQ8Copy`; f32 rows only when another node
   reads the product; #216 §187, `SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0` off). `bench/s216_mmq/bench_mmq.cu` times and checks the kernel
-  standalone with nvcc (no dotnet round trip; usage in the file). The kernel is latency-bound (IPC ~0.4 with 8 warps at 230 registers):
-  unrolling the K32 loop or removing the scale loads does not help Q4_K.
+  standalone with nvcc (no dotnet round trip; usage in the file; it prints SM cycles per block, which do not move with the boost clock —
+  compare those, µs drift by up to 7 % on the shared host; `bench/results/s189/harness.sh` A/Bs forms). The kernel is latency-bound (IPC ~0.4
+  with 8 warps). Q4_K runs the raw ring (`MQN_RAW`, #352 §189: raw blocks by cp.async in 3 stages, B fragments from the nibbles, scale table
+  one step ahead; 100352 B shared memory = `NativeMmqSharedBytes`, bit-identical, 11-13 % fewer cycles); an epilogue lagged one B fragment
+  behind the MMAs, a per-warp scale table (two steps in flight) and register prefetch of the next K32 block's fragments all measured slower.
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off). `gemm_kq_native` only serves 9-64 rows:
   `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect.
