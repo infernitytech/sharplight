@@ -120,19 +120,20 @@ internal static unsafe partial class IntDot
         var mask = Vector128.Create((byte)0x0F);
         int bytes = hasMin ? 24 : 22;
         int hOffset = hasMin ? 4 : 2;
-        byte* high = stackalloc byte[32];
+        // The fifth bits: qh's bytes spread to eight lanes each, lane j tests bit j % 8 (all lanes vector ops, every tier).
+        var spreadLow = Vector128.Create((byte)0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1);
+        var spreadHigh = Vector128.Create((byte)2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3);
+        var bits = Vector128.Create(0x8040201008040201UL).AsByte();
+        var five = Vector128.Create((byte)0x10);
         for (long blk = 0; blk < nb; blk++, p += bytes, u += 32, a += 2, b += 2)
         {
             float d = Quant.H(p);
-            uint qh = Unsafe.ReadUnaligned<uint>(p + hOffset);
-            for (int j = 0; j < 32; j++)
-            {
-                high[j] = (byte)(((qh >> j) & 1) << 4);
-            }
-
+            var qh = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(p + hOffset)).AsByte();
+            var highLow = Vector128.Equals(Vector128.Shuffle(qh, spreadLow) & bits, bits) & five;
+            var highHigh = Vector128.Equals(Vector128.Shuffle(qh, spreadHigh) & bits, bits) & five;
             var q = Vector128.Load(p + hOffset + 4);
-            ((q & mask) | Vector128.Load(high)).Store(u);
-            (Vector128.ShiftRightLogical(q, 4) | Vector128.Load(high + 16)).Store(u + 16);
+            ((q & mask) | highLow).Store(u);
+            (Vector128.ShiftRightLogical(q, 4) | highHigh).Store(u + 16);
             SetBlock(a, b, d, hasMin ? Quant.H(p + 2) : -16f * d);
         }
     }

@@ -22130,3 +22130,29 @@ Follow-ups:
   has no `IntDot.FusedDot`, so every row is decoded into scratch first.
 * #303: `CachedAttention.tiled` on NEON at a quarter of the GEMMs' rate.
 * #293 (filed with #292): NEON `sdot` / `smmla` tile for the integer GEMM, the Q8_0 prefill gap.
+
+## 167. CPU: Q5_0 / Q5_1 int-dot decode without the scalar high-bit loop (Qwen2.5-0.5B-Instruct Q4_K_M decode best 31.8 → 84.0 tok/s, v128 20.0 → 57.5; Q5_0 4864x896 matvec 430 → 83 µs) (AMD Ryzen 9 9950X, 4 threads) (2026-11-29)
+
+#301, from §166's profile. `IntDot.DecodeQ5` built each block's fifth bit with a 32-iteration scalar loop into a stackalloc buffer;
+it now spreads qh's four bytes over 16 lanes each (`Vector128.Shuffle` with indices 0×8, 1×8 / 2×8, 3×8), ANDs with the lane bits
+`1 << (j % 8)`, compares and masks to 0x10: a handful of `Vector128` ops on every tier (pshufb / tbl), the same codes bit for bit
+(`IntDotTests.DecodeMatchesDequantize` exact; Sharplight.Cpu.Tests green at the default tier, `v128` and `scalar`). The Q5_0 rows
+still decode into scratch before the dot (no `FusedDot`), but now run at about the Q4_K rate, so an AVX2 `FusedDot` for Q5_0 was
+not added.
+
+`SHARPLIGHT_CPU_THREADS=4 SHARPLIGHT_CPU_PROFILE=min taskset -c 12-15 sharplight qwen2.5-0.5b-instruct-q4_k_m.gguf --cpu --bench 512`
+on a shared, loaded host (load average 12-38; [`bench/results/q5-301/`](../bench/results/q5-301)), per-op minima of the decode steps:
+
+| | default (avx512) before | after | `SHARPLIGHT_CPU_ISA=v128` before | after |
+| --- | --- | --- | --- | --- |
+| decode best / median tok/s | 31.8 / 27.6 | 84.0 / 67.6 | 20.0 / 17.6 | 57.5 / 48.6 |
+| sum of per-op minima per step | 30.0 ms | 10.6 ms | 43.1 ms | 15.4 ms |
+| MatMul.Q5_0 4864x896 (+Silu), per call | 428 µs (7.0 GB/s) | 82 µs (36.6 GB/s) | 558 µs | 102 µs |
+| MatMul.Q5_0 896x896 (+Bias / Add), per call | 81 µs | 17 µs | 105 µs | 21 µs |
+| MatMul.Q4_K 896x4864+Add, per call (unchanged) | | 57 µs (43 GB/s) | | 103 µs |
+| prefill 512 best tok/s | 1747 | 1805 | 450 | 462 |
+
+llama.cpp b11177 CPU on the same four cores (`llama-bench -p 512 -n 64 -r 3 -t 4 -ngl 0`, no GPU visible): pp512 471 ± 19, tg64
+71.6 ± 5.2 tok/s — x86 decode of this model is now at llama.cpp's level (it was 0.4x). The Arm64 numbers come with the next
+macos.yml run (`python3 bench/arm64/read_ci_results.py`); there Q5_0 was 73-79 % of decode op time (§166), the NEON fused dots
+are #302.
