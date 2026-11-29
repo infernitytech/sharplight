@@ -56,7 +56,7 @@ public class GgufLayerNamesTests
                 failures.Add($"{canonical} -> {gguf} -> {back ?? "(none)"}");
             }
 
-            var roundTrip = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, [canonical], arch, out var unmapped);
+            var roundTrip = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, [canonical], arch, null, out var unmapped);
             Assert.Empty(unmapped);
             Assert.Equal(canonical, Assert.Single(roundTrip.Keys));
         }
@@ -79,7 +79,7 @@ public class GgufLayerNamesTests
         foreach (var (canonical, gguf) in first)
         {
             string name = $"blk.7.{gguf}";
-            var mapped = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [name] = [1f] }, [$"layers.7.{canonical}"], arch, out _);
+            var mapped = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [name] = [1f] }, [$"layers.7.{canonical}"], arch, null, out _);
             Assert.Equal(name, ImportanceMatrixFile.ToGgufName(Assert.Single(mapped.Keys), arch));
         }
     }

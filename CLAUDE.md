@@ -320,6 +320,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `general.source_architecture` (`ssm_in` / `ssm_out`, LFM2 `shortconv.*`, RWKV `time_mix_*`, delta-net `ssm_*` / `attn_qkv`; `linear_attention.out`
   is `ssm_out` in Qwen3.5 / GigaChat4, `attn_output` in Kimi-Linear-style hybrids); `quantize --imatrix` maps entries through the package's own weight
   names (`ToCanonical(values, weightNames, arch, …)`). On granite-4.0-h-tiny Q8_0 the 368 entry names equal llama-imatrix b11177's.
+  Fused tensors (#408): the GGUF importer records the per-layer tensors it split in `general.source_fused_tensors`
+  (`CanonicalKeys.SourceFusedTensors`, `GgufFusedTensor`; per file, since Qwen3.5 files come fused and unfused), `Save` merges parts with equal
+  statistics into the fused entry, `ToCanonical` gives it to each part without one of its own. Packages without the record: only the always
+  fused qwen3next `ssm_ba` and plamo2 `attn_qkv` / `ffn_up` are merged. Names equal llama-imatrix's on tiny Qwen3-Next, PLaMo-2, Qwen3.5-0.8B (both forms).
 - Sharplight.Video.Tests (BundledFfmpegTests) needs the bundled FFmpeg libraries in `native/ffmpeg/out/<rid>/` (gitignored, so needed
   once per checkout): without any of them it skips, but fails in CI (`CI` set) or with `SHARPLIGHT_REQUIRE_BUNDLED_FFMPEG=1` (#377). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`

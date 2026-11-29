@@ -33,6 +33,13 @@ public static class CanonicalKeys
     /// <see cref="Architecture"/>; re-quantization uses it for llama.cpp's per-architecture mix rules. Packages converted before #320 lack it.
     /// </summary>
     public const string SourceArchitecture = "general.source_architecture";
+    /// <summary>
+    /// The per-layer tensors of the source GGUF file that were split into several weights of the same input (string[], each
+    /// <c>tensor=weight,weight</c> below <c>blk.N.</c> and <c>layers.N.</c>, for example
+    /// <c>ssm_ba.weight=linear_attention.beta.weight,linear_attention.alpha.weight</c>; absent when there are none). Importance matrix files
+    /// name the source file's tensors. Packages converted before #408 lack it.
+    /// </summary>
+    public const string SourceFusedTensors = "general.source_fused_tensors";
 
     /// <summary>Tokenizer family (string), for example "bpe", "spm" or "wordpiece".</summary>
     public const string TokenizerModel = "tokenizer.model";

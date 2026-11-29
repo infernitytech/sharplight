@@ -28,10 +28,11 @@ internal static class PackageArgument
     }
 
     /// <summary>The source format's architecture name of the package (<c>general.source_architecture</c>), or null when it has none.</summary>
-    public static string? SourceArchitecture(string path) => SourceArchitecture(ModelPackageReader.Open(path));
-
-    /// <summary>The source format's architecture name of the package (<c>general.source_architecture</c>), or null when it has none.</summary>
     public static string? SourceArchitecture(PackageInfo package)
         => package.Definition.Metadata.GetValueOrDefault(CanonicalKeys.SourceArchitecture) as string
             ?? package.Definition.Properties.GetValueOrDefault(CanonicalKeys.SourceArchitecture) as string;
+
+    /// <summary>The source GGUF file's tensors that the import split (<see cref="CanonicalKeys.SourceFusedTensors"/>), or null when the package has none.</summary>
+    public static IReadOnlyList<string>? SourceFusedTensors(PackageInfo package)
+        => package.Definition.Metadata.GetValueOrDefault(CanonicalKeys.SourceFusedTensors) as string[];
 }
