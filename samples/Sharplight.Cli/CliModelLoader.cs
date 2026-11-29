@@ -45,6 +45,7 @@ internal static class CliModelLoader
             Fallback = fallback,
             ExpertsOnDisk = runtime.ExpertsOnDisk,
             ExpertCacheBytes = runtime.ExpertCacheBytes,
+            ExpertPrefillOnDevices = runtime.ExpertPrefillOnDevices,
             ContextLength = runtime.ContextLength,
             MaxBatchTokens = runtime.BatchTokens,
             KvCacheType = runtime.KvCacheType,

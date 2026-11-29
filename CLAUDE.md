@@ -423,6 +423,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`ExpertStore.Predict(firstChunk: true)`, trace lines `C`; `SHARPLIGHT_EXPERT_PREDICT_CHUNKS=0` off). Each weight reads at most its own
   pool's chunk, and only into slots beyond two chunks of the pool, retried at every `Acquire`. Predicted slots stay unevictable until their
   weight's next `Acquire`, so a new read-ahead path must keep room for the current layer's chunks, or `PinLocked` throws "no free slot".
+  Round 14 (#269, §164): on CUDA (`IComputeDevice.StreamsFromExpertCache`) the disk layers keep their streamed compilations, so prompt
+  passes run on the GPU: `CudaSegment.CopyDiskExperts` fills the whole bank from the cache's slots a chunk at a time (acquire, read the next
+  chunk ahead, copy, release), logits bit-identical to resident experts on the same placement. `TaskLoadOptions.ExpertPrefillOnDevices` /
+  CLI `--expert-prefill cpu` keeps them on the CPU (no env var). `PlacementPlanner.StreamedSegments` looks past the prediction-only CPU
+  segments before a layer's experts: before #269 they left disk placements with one streamed / sparse twin instead of one per layer.
 - ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,
