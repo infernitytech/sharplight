@@ -22480,3 +22480,53 @@ first run on main.
 
 Decode attention (T = 1, `RowTask`) at x86 `v128` is 17-19 % of a decode step for the same reason as item 1 (scalar f16 → f32 per
 key row); on Arm64 it is 4 % (§166), so it is left alone.
+
+## 175. ONNX CPU: prefetching the next steps' conv weights during the steps before them (opt-in, no gain: ResNet-50 b1 14.46-14.85 ms off, 14.71-14.73 on, on one CCD; 8.75-9.72 / 8.95-9.05 on two) — the late 7x7x512 convs lose only ~10 % to their cold weights on this host (AMD EPYC 7663, 7 / 14 / 112 threads) (2026-11-29)
+
+Issue #306 (follow-up of §165.3). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3, 8 CCDs of 7 cores, 32 MB L3 and 512 KB L2 per core,
+AVX2: the kernels take the 6x16 tiles), 8-channel DDR4. The host ran other jobs the whole session (load average 15-25 on 112 CPUs, cores
+not reserved). ResNet-50 v1-12 at batch 1, `OnnxBench ... cpu --runs 60`, `bench/results/s175/ab.sh` (3 interleaved rounds per
+configuration; raw output in `ab.txt`). No AVX-512 machine was measured, and neither was Mask R-CNN (the photo references of
+§165.1 are not on this host).
+
+### 175.1 The mechanism
+
+`CpuOp.StreamedWeights` names the packed weights a step reads in full on every run (the channels-last conv's panels, Winograd's
+transformed weights). `CpuWeightPrefetch` lays the weights of steps with at least 256 KB end to end in step order. Before each step
+the segment moves a window to the weights *after* that step, bounded by a budget (default half the last-level cache,
+`CpuTopology.LastLevelCacheBytes`), and every claim of a parallel loop on the thread pool (`CpuThreadJob.Work`) issues
+`prefetcht1` for the next slice of the window (16 KB). Lines land in the prefetching core's L2 and spill into its CCD's L3, where
+the step that needs them was meant to find them. It only applies when the weights exceed the budget (ResNet-50: 90 MB in 53
+steps). Instrumented, the window ran fully ahead: every 7x7x512 conv's 9.4 MB had been prefetched before the conv started.
+
+### 175.2 One CCD (7 threads on cores 7-13), ms
+
+| variant | round 1 | round 2 | round 3 |
+|---|---:|---:|---:|
+| main (`sl@main`) | 14.60 | 14.50 | 14.71 |
+| this branch, default (off) | 14.46 | 14.52 | 14.85 |
+| `SHARPLIGHT_CPU_WEIGHT_PREFETCH=1` (16 MB window) | 14.71 | 14.73 | 14.73 |
+| `=4096` (4 MB window) | 14.85 | 14.66 | 14.74 |
+
+During development the same held for slices of 1 KB to 1 MB per claim, windows of 2 to 24 MB, `prefetcht2`, and plain loads instead of
+prefetches (loads +1-3 %): the sum of the three 7x7x512 3x3 convs' cold times stayed at 2490-2560 µs (2497 without), never lower.
+Two CCDs (14 threads, cores 7-20): off 8.75-9.72, on 8.95-9.05, 4 MB 8.82-9.18. Unpinned (112 threads): 9.5-10.8 every way.
+
+### 175.3 Why: the cold weights cost little here, and staged lines do not stay
+
+* **Cold against hot.** A temporary probe ran each channels-last conv twice per run and timed both. The second run reads its
+  weights from L2 / L3: 1x512x7x7 3x3 470-473 → 431-433 µs, the 7x7 1x1 convs 213-218 → 189-192, the 14x14 3x3 convs 384 → 369. On Zen 3
+  with 7 threads the in-op L2 prefetch of §165.3 already hides most of the DRAM stream; perfect staging would gain at most ~0.35 ms of
+  14.5 (2.4 %). The rest of the 7x7 gap to the 14x14 convs (431 against 369 µs hot) is the tiling: 49 pixels make 9 tiles of 6 (10 %
+  padding) and 32 tasks run on 7 threads (5 rounds for 4.6 tasks per thread).
+* **Retention.** `bench/results/s175/l3_retention.c` writes 9.4 MB, flushes it with 256 MB of other writes, lets each of 7 threads
+  prefetch (or load) a seventh, spins for a while and then times each thread reading its neighbour's seventh (so from the shared L3).
+  Read right away: 205 µs untouched (46 GB/s), 175 µs after `prefetcht1`, 152 after `prefetcht2`, 112 after loads. After about a
+  millisecond of spinning the gain is gone (234 / 204 / 225 / 178), and after ~80 ms the loaded lines read like DRAM (218). A window
+  that runs megabytes ahead stages weights several milliseconds early, and on this shared host the L3 does not keep them until then.
+
+The switch stays opt-in (`SHARPLIGHT_CPU_WEIGHT_PREFETCH=1` or a window in KiB, `SHARPLIGHT_CPU_WEIGHT_PREFETCH_SLICE` bytes per claim) for
+an A/B on the Ryzen 9950X with AVX-512, where §165.3 measured a larger share of the stream (215-250 µs against 140). That is follow-up
+#317. Also #318: a Winograd weight layout that each CCD's tasks read once, so the `SingleLastLevelCache` condition of §165.2 can go.
+
+Tests: Sharplight.Cpu.Tests `CpuWeightPrefetchTests` (window arithmetic, pool claims pump the window) and `CpuTopologyTests`.
