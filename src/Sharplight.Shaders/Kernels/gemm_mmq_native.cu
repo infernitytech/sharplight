@@ -15,10 +15,11 @@
 // rows (MQN_FM A fragments of 16 tokens, 4 B fragments of 8 rows). K steps of 128 values: the activation rows and their block scales
 // arrive by cp.async in a ring of two stages, the weights are loaded into registers during the previous step's MMAs and unpacked into
 // int8 rows (144-byte stride, conflict-free ldmatrix) plus per-block scale words.
-// MQN_RAW (Q4_K / Q5_K; the lowering sets it where the ring fits the shared memory): no register staging — the raw weight blocks
-// arrive by cp.async in a 3-stage ring next to the activations (2 stages, MQN_RXN), B fragments are built from the code
-// nibbles (Q5_K: plus the high bits) and the block scales decoded into a small table one step ahead (main loop). Bit-identical to the
-// staged form; 11-13 % fewer cycles on the RTX 4090 for Q4_K (#352), see docs/benchmarks.md for Q5_K (#357).
+// MQN_RAW (Q4_K / Q5_K / Q6_K; the lowering sets it where the ring fits the shared memory): no register staging — the raw weight
+// blocks arrive by cp.async in a 3-stage ring next to the activations (2 stages, MQN_RXN; Q6_K: its own layout, see its main loop),
+// B fragments are built from the code nibbles (Q5_K: plus the high bits, Q6_K: plus the qh bit pairs) and the block scales decoded
+// into a small table one step ahead (main loop). Bit-identical to the staged form; 11-13 % fewer cycles on the RTX 4090 for Q4_K
+// (#352), see docs/benchmarks.md for Q5_K (#357) and Q6_K (#378). Q8_0R stays staged: its codes and scales come by cp.async.
 //
 // MQN_DUAL: the gate / up form over two matrices of one format (w, w_1): tile rows alternate between them (even rows w's, odd w_1's),
 // so each thread holds both products of an output and stores MQN_EPI2(gate, up) into y (N columns). Each product is summed exactly
@@ -85,7 +86,7 @@
 #define MQN_WS (MQN_BN * MQN_RS)
 #define MQN_WD (MQN_BN * 4 * 16)
 #define MQN_STAGE (MQN_XS + MQN_XD + MQN_WS + MQN_WD)
-// MQN_RAW (Q4_K / Q5_K, the default there): raw weight rows by cp.async in a 3-stage ring, see the main loop. MQN_DEBUG_NOX /
+// MQN_RAW (Q4_K / Q5_K / Q6_K, the default there): raw weight rows by cp.async in a ring, see the main loop. MQN_DEBUG_NOX /
 // MQN_DEBUG_NOEPI (timing only, wrong results): no copies after the first two steps / int32 sums added without scales.
 #ifndef MQN_RAW
 #define MQN_RAW (MQN_FMT == 4 || MQN_FMT == 5 || MQN_FMT == 6)
@@ -275,8 +276,9 @@ static __device__ __forceinline__ const unsigned char* mq_wrow(const MqnW& p, mq
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// Weight staging per format. WRegs holds a step's raw weight words (loaded during the previous step's MMAs); wload issues the loads
-// of step s, wstore unpacks them into the stage's int8 rows (ws) and block scale words (wd: [4 blocks][128 rows] float4).
+// Weight staging per format (the staged form, MQN_RAW 0). WRegs holds a step's raw weight words (loaded during the previous step's
+// MMAs); wload issues the loads of step s, wstore unpacks them into the stage's int8 rows (ws) and block scale words (wd: [4 blocks]
+// [128 rows] float4). Q8_0R has no WRegs (wcopy, and the scale slots in the main loop).
 #if MQN_FMT == 4 || MQN_FMT == 5
 #if MQN_FMT == 4
 #define MQN_BB 144
