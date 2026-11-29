@@ -9,6 +9,28 @@ public sealed class PackageQuantizeOptions
     /// <summary>The storage type matrix weights are converted to (e.g. <see cref="DataType.Q4_K"/>).</summary>
     public required DataType Type { get; set; }
 
+    /// <summary>
+    /// A llama.cpp-style mix (e.g. <see cref="QuantizationMix.TryGet"/>("Q4_K_M")) whose per-weight rules choose each weight's type, or
+    /// <see langword="null"/> to give every converted weight <see cref="Type"/> (as <c>llama-quantize --pure</c>). When set,
+    /// <see cref="Type"/> should be the mix's <see cref="QuantizationMix.Type"/>; <see cref="Overrides"/> still win over the mix's rules.
+    /// </summary>
+    public QuantizationMix? Mix { get; set; }
+
+    /// <summary>
+    /// Importance matrix (llama.cpp's imatrix: mean squared activations per input column) by canonical weight name, or
+    /// <see langword="null"/>. Each entry holds <c>K</c> values for a weight of rows of <c>K</c> elements, or <c>E · K</c> for a stacked
+    /// expert weight <c>[E, N, K]</c> (one vector per expert). Weights with an entry are encoded with ggml's importance-weighted
+    /// quantizers (<c>quantize_q4_K(…, quant_weights)</c> etc.) where the requantizer has them; weights without one use the reference
+    /// quantizers.
+    /// </summary>
+    public IReadOnlyDictionary<string, float[]>? Importance { get; set; }
+
+    /// <summary>The type of the output head (and a tied embedding table) with a <see cref="Mix"/> (<c>--output-tensor-type</c>), or <see langword="null"/>.</summary>
+    public DataType? OutputType { get; set; }
+
+    /// <summary>The type of an untied token embedding table with a <see cref="Mix"/> (<c>--token-embedding-type</c>), or <see langword="null"/>.</summary>
+    public DataType? TokenEmbeddingType { get; set; }
+
     /// <summary>Converts the rows; required (the CPU provider's <c>CpuWeightRequantizer.Instance</c>).</summary>
     public required IWeightRequantizer Requantizer { get; set; }
 

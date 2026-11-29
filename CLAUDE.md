@@ -277,10 +277,15 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (written to `<model>/sharplight-reference/dense.safetensors`) and end to end by `DequantizedCheckpointParityTests` (perplexity within 3 % of
   `tools/dequantized-parity.py <mode>-dense`; runs on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`). SpQR (#23): spqr_quant JIT-builds its CUDA
   extension on import (needs `nvcc` and the venv's `ninja` on PATH); synthetic checkpoints: artifact `models/spqr-synth-issue-23.tar.gz` (into `~/models/hf/quant/`).
-- Re-quantizing packages (#44): `sharplight-convert quantize <slm> -t q4_k` (`PackageQuantizer`, rows by `CpuWeightRequantizer`) is
-  byte-identical to `llama-quantize --pure --allow-requantize` (no imatrix); `Quant.Quantize` holds the ggml reference encoders, checked
-  bit for bit by `GgmlQuantizeTests` (fixture from `tests/Sharplight.Cpu.Tests/Fixtures/make_quantize_reference.c`). `PplBench --provider cpu`
-  measures perplexity without a GPU.
+- Re-quantizing packages (#44, #245): `sharplight-convert quantize <slm> -t q4_k` (`PackageQuantizer`, rows by `CpuWeightRequantizer`) is
+  byte-identical to `llama-quantize --pure --allow-requantize`; `-t Q4_K_M` (mix names, `--mix` for names that are also types such as
+  q6_k / q2_k / iq4_xs) applies `llama_tensor_get_type`'s rules (`QuantizationMix` / `QuantizationMixRules` on canonical names) and
+  `--imatrix` (llama-imatrix GGUF or `.dat`, `ImportanceMatrixFile`) ggml's importance-weighted encoders. Checked byte for byte against
+  llama.cpp HEAD's llama-quantize on Qwen3-0.6B Q8_0 (Q2_K..Q6_K mixes, IQ4_XS, imatrix Q4_K_M / Q3_K_M / Q4_0 / Q2_K / IQ4_XS). `Quant.Quantize`
+  holds the ggml encoders (reference + `_impl` with importance; `Quant.QuantizeRow` is llama-quantize's call: iq4_nl without weights
+  searches scales, unlike `quantize_row_iq4_nl_ref`), checked by `GgmlQuantizeTests` / `GgmlQuantizeExtTests` (fixtures from
+  `tests/Sharplight.Cpu.Tests/Fixtures/make_quantize_reference.c [--ext]`, built against ~/scratch/llama.cpp's ggml-quants.c).
+  `PplBench --provider cpu` measures perplexity without a GPU.
 - Sharplight.Video.Tests (BundledFfmpegTests) fails, by design, without the bundled FFmpeg libraries in
   `native/ffmpeg/out/<rid>/` (gitignored, so needed once per checkout). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`

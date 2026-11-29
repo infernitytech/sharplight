@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text.RegularExpressions;
 using Sharplight.Cpu;
+using Sharplight.Import.Gguf;
 using Sharplight.Package;
 using Sharplight.Samples;
 using Sharplight.Tensors;
@@ -13,15 +14,42 @@ namespace Sharplight.Convert;
 /// </summary>
 internal sealed class QuantizeCommand
 {
-    private const string Encodable = "f32, f16, bf16, q8_0, q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, f8e4m3_b32";
+    private const string Encodable = "f32, f16, bf16, q8_0, q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, q3_k, q2_k, iq4_nl, iq4_xs, f8e4m3_b32";
+
+    private static readonly string s_mixes = string.Join(", ", QuantizationMix.All.Select(m => m.Name));
 
     private readonly Argument<string> _package = PackageArgument.Create();
 
     private readonly Option<string> _type = new("--type", "-t")
     {
-        Description = $"Target weight type: {Encodable}.",
+        Description = $"Target weight type ({Encodable}; every converted weight gets it, as llama-quantize --pure) or a llama.cpp mix "
+            + $"({s_mixes}; per-weight rules as llama-quantize without --pure).",
         HelpName = "type",
         Required = true,
+    };
+
+    private readonly Option<bool> _mix = new("--mix")
+    {
+        Description = "With a plain type that is also a llama.cpp file type (q4_0, q5_1, q6_k, q8_0, ...): apply llama.cpp's mix rules of that "
+            + "file type (e.g. the output head at q6_k) instead of giving every weight the type.",
+    };
+
+    private readonly Option<string?> _imatrix = new("--imatrix")
+    {
+        Description = "Importance matrix (llama-imatrix output, GGUF or legacy .dat) for ggml's importance-weighted quantizers.",
+        HelpName = "file",
+    };
+
+    private readonly Option<string?> _outputType = new("--output-tensor-type")
+    {
+        Description = "With a mix: the type of the output head (and of a tied embedding table).",
+        HelpName = "type",
+    };
+
+    private readonly Option<string?> _embeddingType = new("--token-embedding-type")
+    {
+        Description = "With a mix: the type of an untied token embedding table.",
+        HelpName = "type",
     };
 
     private readonly Option<string?> _output = new("-o", "--output")
@@ -74,11 +102,16 @@ internal sealed class QuantizeCommand
     {
         var command = new Command("quantize", "Re-quantizes the weights of a package without going back to the model's source (e.g. f16 / bf16 / q8_0 "
             + "to q4_k): every weight the graphs read as a product weight (MatMul, MatMulId) or embedding table (Gather) is decoded and encoded "
-            + "into the target type with ggml's reference quantizers; K-quant targets fall back to q5_0 / q5_1 / q8_0 for rows that are not "
-            + "multiples of 256. Norms, biases and other weights keep their type. Graphs, description and attachments are kept.");
+            + "into the target type with ggml's quantizers (the reference ones, or the importance-weighted ones with --imatrix); a llama.cpp mix "
+            + "such as Q4_K_M chooses per weight as llama-quantize does. K-quant targets fall back to q5_0 / q5_1 / q8_0 / q4_0 for rows that are "
+            + "not multiples of 256. MoE routers, norms, biases and other weights keep their type. Graphs, description and attachments are kept.");
         command.Arguments.Add(_package);
         command.Options.Add(_type);
         command.Options.Add(_output);
+        command.Options.Add(_mix);
+        command.Options.Add(_imatrix);
+        command.Options.Add(_outputType);
+        command.Options.Add(_embeddingType);
         command.Options.Add(_tensorType);
         command.Options.Add(_keep);
         command.Options.Add(_noEmbeddings);
@@ -97,9 +130,19 @@ internal sealed class QuantizeCommand
     private void Run(ParseResult parseResult, TextWriter output)
     {
         var path = PackageArgument.Require(parseResult.GetValue(_package)!);
+        string typeName = parseResult.GetValue(_type)!;
+        var mix = DataType.TryGet(typeName.Trim().ToLowerInvariant()) is null || parseResult.GetValue(_mix) ? QuantizationMix.TryGet(typeName) : null;
+        if (mix is null && parseResult.GetValue(_mix))
+        {
+            throw new SampleException($"'{typeName}' is not a llama.cpp file type; mixes: {s_mixes}.", ExitCodes.UsageError);
+        }
+
         var options = new PackageQuantizeOptions
         {
-            Type = ParseType(parseResult.GetValue(_type)!),
+            Type = mix?.Type ?? ParseType(typeName),
+            Mix = mix,
+            OutputType = parseResult.GetValue(_outputType) is { } outputType ? ParseType(outputType) : null,
+            TokenEmbeddingType = parseResult.GetValue(_embeddingType) is { } embeddingType ? ParseType(embeddingType) : null,
             Requantizer = CpuWeightRequantizer.Instance,
             IncludeEmbeddings = !parseResult.GetValue(_noEmbeddings),
             AllowUpcast = parseResult.GetValue(_allowUpcast),
@@ -123,6 +166,11 @@ internal sealed class QuantizeCommand
             options.Overrides.Add((ParseRegex(rule[..eq]), ParseType(rule[(eq + 1)..])));
         }
 
+        if (parseResult.GetValue(_imatrix) is { } imatrix)
+        {
+            options.Importance = LoadImportance(imatrix, output);
+        }
+
         var result = PackageQuantizer.Quantize(path, parseResult.GetValue(_output), options);
         if (parseResult.GetValue(_list))
         {
@@ -142,12 +190,40 @@ internal sealed class QuantizeCommand
         }
     }
 
+    /// <summary>The imatrix file's entries under the package's weight names.</summary>
+    private static IReadOnlyDictionary<string, float[]> LoadImportance(string imatrix, TextWriter output)
+    {
+        if (!File.Exists(imatrix))
+        {
+            throw new SampleException($"Importance matrix '{imatrix}' not found.", ExitCodes.UsageError);
+        }
+
+        IReadOnlyDictionary<string, float[]> values;
+        try
+        {
+            values = ImportanceMatrixFile.Load(imatrix);
+        }
+        catch (Exception error) when (error is InvalidDataException or EndOfStreamException)
+        {
+            throw new SampleException($"Cannot read the importance matrix '{imatrix}': {error.Message}", ExitCodes.UsageError);
+        }
+
+        var mapped = ImportanceMatrixFile.ToCanonical(values, out var unmapped);
+        output.WriteLine($"Importance matrix: {values.Count} entries.");
+        if (unmapped.Count > 0)
+        {
+            output.WriteLine($"  {unmapped.Count} with no canonical name (ignored): {string.Join(", ", unmapped.Take(8))}{(unmapped.Count > 8 ? ", ..." : "")}");
+        }
+
+        return mapped;
+    }
+
     private static DataType ParseType(string name)
     {
         var type = DataType.TryGet(name.Trim().ToLowerInvariant());
         if (type is null || !CpuWeightRequantizer.Instance.CanEncode(type))
         {
-            throw new SampleException($"Cannot quantize to '{name}'; supported: {Encodable}.", ExitCodes.UsageError);
+            throw new SampleException($"Cannot quantize to '{name}'; supported: {Encodable}, or a mix: {s_mixes}.", ExitCodes.UsageError);
         }
 
         return type;

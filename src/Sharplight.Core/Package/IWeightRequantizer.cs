@@ -22,4 +22,23 @@ public interface IWeightRequantizer
     /// both types' block sizes. May run rows in parallel.
     /// </summary>
     public void Convert(DataType from, ReadOnlySpan<byte> source, DataType to, Span<byte> destination, long rows, long rowElements);
+
+    /// <summary>Whether <see cref="Convert(DataType, ReadOnlySpan{byte}, DataType, Span{byte}, long, long, ReadOnlySpan{float})"/> uses an importance vector for <paramref name="type"/>.</summary>
+    public bool UsesImportance(DataType type) => false;
+
+    /// <summary>
+    /// As <see cref="Convert(DataType, ReadOnlySpan{byte}, DataType, Span{byte}, long, long)"/>, encoding every row with the importance
+    /// weights <paramref name="importance"/> (<paramref name="rowElements"/> values, one per column; llama.cpp's <c>quant_weights</c>).
+    /// An empty <paramref name="importance"/> means the reference encoders.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The requantizer has no importance-weighted encoder for <paramref name="to"/>.</exception>
+    public void Convert(DataType from, ReadOnlySpan<byte> source, DataType to, Span<byte> destination, long rows, long rowElements, ReadOnlySpan<float> importance)
+    {
+        if (!importance.IsEmpty)
+        {
+            throw new NotSupportedException($"Importance-weighted encoding into {to.Name}");
+        }
+
+        Convert(from, source, to, destination, rows, rowElements);
+    }
 }
