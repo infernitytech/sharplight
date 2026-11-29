@@ -101,8 +101,22 @@ public sealed unsafe class ExpertStore : IDisposable
     /// </summary>
     internal static ExpertStore? ForLoad(Tasks.TaskLoadOptions options)
         => options.ExpertsOnDisk && options.Fallback is { Device.Info.Kind: DeviceKind.Cpu }
-            ? new ExpertStore(options.ExpertCacheBytes, log: options.Log)
+            ? new ExpertStore(options.ExpertCacheBytes, log: options.Log) { PrefillsOnDevices = options.ExpertPrefillOnDevices }
             : null;
+
+    /// <summary>
+    /// Whether GPUs that copy from the cache's slots (<see cref="IComputeDevice.StreamsFromExpertCache"/>) run large passes (prefill) of the
+    /// layers with experts on disk, streaming each pass's experts from the slots chunk by chunk into a whole bank (default). False keeps
+    /// those passes on the CPU, as before round 14 (#269); <see cref="Tasks.TaskLoadOptions.ExpertPrefillOnDevices"/>.
+    /// </summary>
+    public bool PrefillsOnDevices { get; init; } = true;
+
+    /// <summary>
+    /// Whether small passes (decode) of the layers with experts on disk run split between the CPU and a GPU that copies its share from the
+    /// cache's slots (<see cref="IComputeDevice.CopiesFromExpertCache"/>). Off: measured slower than the CPU alone (Qwen3.6-35B-A3B, RTX PRO 4500,
+    /// 0.6 / 4 GiB caches: 12.8 / 22.2 against 15.2 / 25.9 tok/s, docs/benchmarks.md section 162). Default false; for experiments and tests.
+    /// </summary>
+    public bool SplitsDecode { get; init; }
 
     /// <summary>The cache size asked for, or null.</summary>
     public long? RequestedCacheBytes { get; }
