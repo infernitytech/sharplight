@@ -22427,6 +22427,72 @@ is an acquire load), the rows are read sequentially per chunk, which the cores' 
 in ops (§166) is VM noise or per-step overhead is left to the CI follow-up: `macos.yml` now prints the micro benchmark on both Arm64 tiers
 (`int-dot` notices, `python3 bench/arm64/read_ci_results.py`) next to the `--bench` tier table and the llama.cpp comparison.
 
+### 170.1 Arm64 numbers from CI (#311)
+
+`macos.yml` run [46226283204](https://github.com/infernitytech/sharplight/actions/runs/46226283204) on main, commit 80a7fd90 (the
+first with #302, and with #293 / #301 / #303), jobs `linux-arm64` (Neoverse N2, 4 vCPU) and `macos-bench` (Apple M1 VM, 3 vCPU);
+raw annotations in [`bench/results/arm64-311/`](../bench/results/arm64-311) (`python3 bench/arm64/read_ci_results.py --run 46226283204`).
+
+`IntDotSdotTests.MatvecMicroBench` on the N2 (one thread, 16 MiB of K = 1024 rows, weight GB/s; decode into scratch + dot against
+the fused kernel; the `neon` tier is `IntDotSdotWidenNeon`, `smull` / `saddlp` in place of `sdot`):
+
+| format | `neondot` decode + dot | `neondot` fused | | `neon` decode + dot | `neon` fused | |
+| --- | --- | --- | --- | --- | --- | --- |
+| Q8_0 | – | – | | 3.3 GB/s | 9.2 GB/s | 2.82x |
+| Q4_0 | 3.6 GB/s | 6.1 GB/s | 1.68x | 1.7 | 3.9 | 2.28x |
+| Q5_0 | 3.4 | 4.3 | 1.25x | 1.9 | 2.1 | 1.13x |
+| Q4_K | 3.4 | 4.8 | 1.41x | 1.7 | 4.2 | 2.47x |
+| Q6_K | 4.1 | 6.3 | 1.53x | 2.2 | 4.7 | 2.11x |
+
+`neondot` Q8_0 was lost: xunit's last output line ends without a newline, so the first `::notice` after it started mid-line and
+GitHub ignored it (found in #315, which lost all `attention` notices the same way). Since #311 the step prints a newline first and
+writes one notice per tier (int-tile too). The M1 has no row yet: the `macos` job (Cpu + Vulkan) of this run, which runs the same step, had not finished
+when this was written. Q5_0 gains least (1.13-1.25x; the fifth bit's spread is the costly part of its decode) and is the slowest
+fused form on both tiers, which matters because it is most of Qwen2.5-0.5B's decode (below).
+
+Decode against llama.cpp b11177 CPU (tok/s; Sharplight: one run of 64 steps after the 128-token prompt, llama.cpp tg128; ratio in
+brackets; before = run 46220253738, §166):
+
+| Host | Model | llama.cpp | before (§166) | now |
+| --- | --- | --- | --- | --- |
+| N2, 4 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 74.7 ± 3.6 | 17.3 (0.24x) | 51.7 (0.69x) |
+| N2, 4 vCPU | Qwen3-0.6B Q8_0 | 88.3 ± 0.9 | 27.4 (0.35x) | 51.6 (0.58x) |
+| M1 VM, 3 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 86.3 ± 2.6 | 9.4 (0.16x) | 67.7 (0.78x) |
+| M1 VM, 3 vCPU | Qwen3-0.6B Q8_0 | 54.9 ± 12.1 | 22.0 (0.33x) | 43.4 (0.79x) |
+
+(The before → now step also has #301, Q5_0's high bits without the scalar loop, which mattered most for Qwen2.5. Prefill of the
+same run, with the `sdot` integer GEMM tile, is #307's.) Decode profile (`SHARPLIGHT_CPU_PROFILE=1 --bench 512`, Qwen2.5-0.5B
+Q4_K_M, T=1, 65 steps), per call:
+
+| op | N2 ms | M1 ms | weight MB | GB/s N2 / M1 | share of decode ops N2 / M1 |
+| --- | --- | --- | --- | --- | --- |
+| MatMul.Q5_0 4864x896+Silu (gate) | 0.206 | 0.191 | 3.00 | 14.6 / 15.7 | 23.5 / 21.6 % |
+| MatMul.Q5_0 4864x896 (up) | 0.185 | 0.181 | 3.00 | 16.2 / 16.6 | 21.1 / 20.5 % |
+| MatMul.Q5_0 896x896+Bias / +Add (q, o) | 0.041 | 0.043 | 0.55 | 13.5 / 12.9 | 9.3 / 9.7 % |
+| MatMul.Q8_0 151936x896 (lm head) | 2.77 | 3.18 | 144.6 | 52.2 / 45.5 | 13.2 / 15.1 % |
+| MatMul.Q6_K 896x4864+Add (down) | 0.180 | 0.161 | 3.58 | 19.9 / 22.2 | 10.3 / 9.1 % |
+| MatMul.Q4_K 896x4864+Add (down) | 0.124 | 0.126 | 2.45 | 19.8 / 19.4 | 7.1 / 7.1 % |
+| CachedAttention.tiled | 0.108 | 0.124 | | | 12.3 / 14.1 % |
+
+The Q5_0 matvecs went from 3-4 to 13-17 GB/s (3.6-4.0x per call). Q5_0 is still 54 / 52 % of the decode op time and runs at
+about four threads x its single-thread fused rate (4.3 GB/s), i.e. it is bound by the kernel, not by memory: the Q8_0 lm head reads
+45-52 GB/s on the same cores. Llama.cpp reads ≈29 GB/s of weights per token on the N2 (≈390 MB per token), Sharplight ≈20 GB/s.
+
+Per-step overhead (#302 item 3): the profiled run's decode ops take 21.0 ms per step on the N2 and 21.1 ms on the M1 (depth 512,
+the warm-up step included); the unprofiled bench runs (depth 128) measured 19.3 / 14.8 ms per step. So the M1's 106 ms wall against
+72.7 ms in ops of §166 does not repeat: no sign of a large per-step cost outside the ops now, but the two numbers come from
+different runs at different depths. #311 makes the comparison direct: `cpu_vs_llama.py` runs 3 decode runs per bench
+(`SHARPLIGHT_BENCH_DECODE_RUNS=3`, so the decode sd shows the VM's noise; llama.cpp's M1 tg128 sd is 22 % of the mean here) and
+appends to the profile notice the same run's wall time per step (mean, median) against its ops' time per step. The next run on
+main reads both.
+
+Tests: the `linux-arm64` job's `Cpu suite` step failed in this run with two failures, both `CpuWeightPrefetchTests` (`Sse.Prefetch1`
+on Arm64, #325; the code was removed in #317), so `IntDotSdotTests` (at the default `neondot` tier it runs both NEON forms: bit-equal
+to each other and to the decoded scalar dot) and the rest of Sharplight.Cpu.Tests pass on the N2, and the `neon`-tier run of the
+int-dot / quant / matmul classes passed. No NEON-only
+int-dot failure to fix. The job had no xunit annotation step, so this was read from the job log (#325), not from annotations: #311
+adds a `Failed tests` step to the job and `IntDotSdotTests` to its `neon`-tier run.
+
 ## 171. CPU tiled attention: f16 K / V converted once per prompt pass, by-lane `fmla` score / PV kernels on NEON (Qwen2.5-0.5B prefill 512: CachedAttention.tiled 1503 → 643 ms at `v128`, 429 → 339 ms at avx512 on x86; Arm64 numbers from the next macos.yml run) (Ryzen 9 7950X, 4 threads) (2026-11-29)
 
 #303, from §166's profile: on Arm64 `CachedAttention.tiled` took 11.8 % (Neoverse N2, 2044 ms over 168 calls = 12.2 ms per
@@ -23044,3 +23110,164 @@ copies (its first half is a Split view, the attention branch replaces the second
 Tests: Sharplight.Cpu.Tests `BinaryStridedTests` (odometer carries across chunks, broadcast operands, rows outside the channel range
 untouched), `ConcatInPlaceTests` / `WinogradConvTests.WritesIntoAConcat` (no BinaryOp left in the C2f graph; direct and Winograd
 shortcut paths), all 2368 tests (after merging main) at the default ISA, `v128` and `scalar`.
+
+## 180. ONNX CPU: yolov10n's PSA / C2fCIB residual Adds as depthwise-conv epilogues, PSA's ffn residual written into its concat (`Binary.Add` 0.034-0.038 ms / 3 ops → 0.004 ms / 1 op; the two fused depthwise convs 8-15 µs each; `/model.10/Concat` copies one input instead of two, 9-10 → 4-6 µs; whole-model minima within the host's noise) (AMD Ryzen 9 9950X, 8 threads, loaded shared host) (2026-11-29)
+
+Follow-up of §179 (issue #330). Data: `bench/results/s180` (`ab.sh`, interleaved main / branch, yolov10n b1,
+`SHARPLIGHT_CPU_PROFILE=min`, `taskset -c 8-15`, host load 25-40, so model minima moved 7.1-10.9 ms on both builds).
+
+After §179, the Adds still left at 1x128x20x20 were:
+
+* `/model.22/m.0/Add` (C2fCIB): Split half + SiLU(`cv1.4`), a **depthwise** conv. `AbsorbEpilogue` offered the shortcut only to kind-1 convs.
+* `/model.10/attn/Add` (PSA): the attention output (`Reshape(MatMul)`, **NCHW** dense) + `pe`, a depthwise conv without activation.
+  Its addend is neither in the output's layout (no residual) nor channels-last (no shortcut).
+* The third `Binary.Add` in the profile is the head's 1x2x8400 anchor Add (not a residual).
+
+`AbsorbEpilogue(..., stridedShortcut: true)` (kind-2 convs) takes an Add after the activation whose addend has any rank-4 f32 strides.
+`ChannelsLastDepthwiseOp` adds it per output row after the activation: a vector add per pixel when the channels are contiguous,
+a channel-major loop (contiguous along the row) otherwise. Both Adds are gone: `Conv.cl.depthwise+Silu+Add` and
+`Conv.cl.depthwise+Add`.
+
+PSA's ffn residual `/model.10/Add_1` (= `/model.10/Add` + `ffn.1`, a 1x1 conv without activation) was a residual epilogue: its
+addend had the output's strides. A residual is read at the output's own offsets, so the conv kept a buffer of its own and
+`/model.10/Concat` copied both inputs. Without an activation the residual is the same sum as a shortcut, so when the output has a
+planned concat slot, `AbsorbEpilogue` now hands it over as the shortcut. The conv then writes into the concat, and only the
+Split view (`clv`) is copied. Letting `cv1` itself write into the concat would put the Split half that the attention branch still reads
+in the slot that `ffn.1` later overwrites. That needs a liveness check, so it was left out (~5 µs).
+
+| round | main profile sum (ms) | branch profile sum (ms) | main `Binary.Add` (3) | branch `Binary.Add` (1) | branch `dw+Add` / `dw+Silu+Add` (µs) | branch PSA concat (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 5.83 | 6.04 | 0.034 | 0.004 | 10.7 / 7.6 | 4.4 |
+| 2 | 6.12 | 7.16 | 0.034 | 0.004 | 10.9 / 9.6 | 5.7 |
+| 3 | 6.81 | 7.14 | 0.038 | 0.004 | 14.8 / 7.7 | 5.0 |
+
+The expected net gain (~0.03 ms) is far below this host's run-to-run spread, and the profile sums above show only that spread. The
+op rows carry the result: the separate Adds' ~30 µs are gone, and the two depthwise convs that absorbed them pay 1-3 µs each
+(main's 4 `Conv.cl.depthwise` take 0.035-0.053 ms, the branch's 3 + `dw+Add` take 0.042-0.063 ms). Parity: yolov10n worst RMS 1.7e-5
+on both builds. resnet50-v1-12, mobilenetv2-12 and segformer-b0 b1 / b2, and efficientnet-lite4-11 / squeezenet1.1-7 b1, pass with
+unchanged RMS.
+
+Tests: Sharplight.Cpu.Tests `DepthwiseShortcutTests` (CIB and PSA residuals at N = 1 / 2: no BinaryOp, two depthwise shortcuts, one
+copied concat input; NCHW equality; fails on main), all 2397 tests at the default ISA, `v128` and `scalar`.
+
+## 181. Arm64 CPU: cheaper Q5_0 fifth-bit spread in the fused NEON int-dot (llama.cpp's `table_b2b_1`: one 64-bit table load per 8 values, the weight the nibble minus the table byte; register form `tbl` + `cmtst` + `bic` kept for A/B). x86 emulation only so far; Arm64 numbers from the next macos.yml run (AMD EPYC 7663, emulated `sdot`) (2026-11-29)
+
+Issue #326, follow-up of §170.1 (#311): fused Q5_0 was the slowest fused form on the Neoverse N2 (4.3 GB/s single thread on `neondot`
+against Q4_0's 6.1; `neon` 2.1 against 3.9), and it is Qwen2.5-0.5B Q4_K_M's gate / up / q / o, 52-54 % of its decode op time.
+
+The spread before this change took 10 vector ops per block on top of Q4_0's: two `tbl` byte broadcasts of qh, `and` with the lane's bit,
+`cmeq`, `and 0x10`, `orr` into the nibbles and then the `- 16` that Q4_0 also has. Now the weights are `nibble - offset`, the offset 16
+where the fifth bit is clear (`IQ5Spread`):
+
+- `Q5SpreadTable` (default): a 2 KiB table (256 x 8 bytes) maps each qh byte to its 8 offsets, `ldr d` + `ld1 {v.d}[1]` per 16 values,
+  so the vector pipes see only the lane insert and the subtraction (2 + 2 vector ops per block instead of 10); the byte extracts and
+  loads go to the integer / load pipes. This is llama.cpp's `ggml_vec_dot_q5_0_q8_0` (`table_b2b_1`, also subtracted).
+- `Q5SpreadCompare` (`SHARPLIGHT_CPU_Q5_SPREAD=cmtst`): `tbl` + `cmtst` + `bic` + `sub` per 16 values (8 vector ops per block, no
+  table loads).
+
+Both give the same bytes (`IntDotSdotTests.Q5SpreadTableBytes` against every qh byte, `Q5SpreadsMatch` on every sdot form), and the
+dot the same bits as before on every form (`RandomRowsMatchDecodedDot`, `FixtureRowsMatchDecodedDot`).
+
+x86 emulation (`SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, one core, K = 1024, 16 MiB of rows; the SSSE3 `sdot`
+emulation dominates and x86 has a cheap `pshufb` but a slow 64-bit lane insert, so this says little about Arm64):
+
+| Q5_0 fused, single thread | GB/s |
+|---|---|
+| before (main 7bc14ba3) | 5.2 |
+| table (`Q5SpreadTable`, default) | 5.0-5.6 |
+| register (`Q5SpreadCompare`) | 6.2 |
+
+`IntDotSdotTests.MatvecMicroBench` now also prints `int dot q5_0 <isa> spread (...) : table X GB/s, cmtst Y GB/s` on each tier, which
+macos.yml's `int-dot neondot` / `int-dot neon` notices carry next to the fused figures. To be filled in from the first macos.yml run on
+main after the merge (`python3 bench/arm64/read_ci_results.py`): the two spreads per tier, fused Q5_0 against 4.3 / 2.1 GB/s, and
+Qwen2.5-0.5B Q4_K_M decode tok/s against llama.cpp (0.69x N2 / 0.78x M1 before). If the register form wins on Arm64, flip the default
+(`IntDot.s_q5SpreadCompare`).
+
+## 182. Arm64 CPU: first CI numbers of the `sdot` integer GEMM tile (4x8 on `neondot`; Qwen2.5-0.5B Q4_K_M prefill 128 on the tile vs the f32 GEMM 214 → 428 tok/s on Neoverse N2, 249 → 569 on the M1 VM; tile 121 / 210 GOP/s on one core; pp512 vs llama.cpp CPU 1.61x → 3.31x for Q4_K_M, 0.97x → 2.15x for Q8_0 on the N2) (GitHub `ubuntu-24.04-arm` and `macos-15` runners) (2026-11-29)
+
+#307, from #293 (which was checked only through the x86 SSSE3 emulation): macos.yml run 46226283204 on main (commit 80a7fd90, the
+first with #293, #302 and #303), job logs excerpted in [`bench/results/s182/`](../bench/results/s182).
+
+Correctness: Sharplight.Cpu.Tests on both Arm64 hosts runs `IntGemmTests` and `MoeIntGemmTests` (including `NeonDotHasTheSdotTile`)
+green, the first real execution of `Dp.DotProductBySelectedQuadruplet`; the tile needed no fix. The suite's other failures there are
+not the tile's: `CpuWeightPrefetchTests` (both hosts, `Sse.Prefetch1` on Arm64 from #306, issue #325) and
+`MoeTests.GatedPairMatchesSeparateActivation` with int-dot on the M1 (SiLU vector tail, fixed on main by #294 after this run).
+
+Tile, `IntGemmTests.MicroKernel` (`int-tile` notices; one thread, 4x8, KC = 512, int8 multiply-adds x 2 per second):
+
+| Host | group 32, unsigned codes | group 32, signed | group 16, unsigned |
+| --- | --- | --- | --- |
+| Neoverse N2 | 120.6 GOP/s | 120.5 | 82.4 |
+| Apple M1 (VM) | 209.5 | 215.3 | 150.6 |
+
+That is roughly half to 60 % of the `sdot` peak (two 128-bit SIMD pipes on the N2, four on the M1, 32 int8 operations per `sdot`).
+Group 16 (Q6_K-style sub-blocks) is 30 % slower: each group's int32 accumulators are converted and scaled in float, every 4 `sdot`
+steps instead of 8. Signed codes (u - 128 with the offset correction) cost nothing.
+
+Prefill, Qwen2.5-0.5B-Instruct Q4_K_M (`smoke.gguf`: Q5_0 / Q4_K / Q6_K / Q8_0 tensors), `--cpu --bench 128`, best of 5 prefills / best
+decode, tok/s:
+
+| Host | `neondot` (tile) | `neondot`, `SHARPLIGHT_CPU_INT_GEMM=0` (f32 GEMM) | |
+| --- | --- | --- | --- |
+| Neoverse N2, 4 vCPU | 427.9 / 55.5 | 214.4 / 55.8 | 2.00x prefill |
+| M1 VM, 3 vCPU | 568.9 / 81.1 | 248.8 / 82.2 | 2.29x prefill |
+
+Against llama.cpp CPU (b11177 = 1ab7e5a, no BLAS; `bench/arm64/cpu_vs_llama.py`, mean ± sd; before = run 46220253738, §166 /
+docs/macos.md, which had neither the tile nor the fused int-dot matvec):
+
+| Host | Model | pp128 before → now | pp512 before → now |
+| --- | --- | --- | --- |
+| Neoverse N2 | Qwen2.5-0.5B Q4_K_M | 201.5 (1.40x) → 416.2 ± 12.2 (2.87x) | 209.4 (1.61x) → 435.7 ± 1.7 (3.31x) |
+| Neoverse N2 | Qwen3-0.6B Q8_0 | 170.3 (0.56x) → 363.2 ± 8.6 (1.18x) | 162.0 (0.97x) → 359.2 ± 1.6 (2.15x) |
+| M1 VM | Qwen2.5-0.5B Q4_K_M | 121.6 (1.00x) → 421.7 ± 108.2 (2.42x) | 152.7 (1.06x) → 566.8 ± 9.3 (3.45x) |
+| M1 VM | Qwen3-0.6B Q8_0 | 130.7 (0.50x) → 332.4 ± 24.7 (0.56x) | 120.7 (0.32x) → 329.5 ± 19.2 (0.80x) |
+
+(llama.cpp's own numbers moved between the runs, by up to 2.3x on the M1 VM, so compare the Sharplight columns across runs.) The
+prefill profile (`SHARPLIGHT_CPU_PROFILE=1 --bench 512`, smoke model) is now 87-88 % quantized matmuls and 8-9 % `CachedAttention.tiled`
+on both hosts. Qwen3-0.6B Q8_0 on the M1 is the one prefill still behind llama.cpp, which repacks Q8_0 into interleaved `sdot` tiles
+at load time; the CI profiles only the first model, so where its time goes is open.
+
+Tuning (step 4 of #307): the f32 GEMM is about half as fast at prompt sizes on both hosts, so the defaults stay (4x8 tile, from
+`MatMulOp.IntGemmMinRows` = 16 rows, MoE experts from 8 items). Not measured yet: the 4x4 tile (`SHARPLIGHT_CPU_INT_GEMM_VECTORS=1`)
+and the crossover against the int-dot matvec below and around 16 rows. A new macos.yml step on both Arm64 jobs,
+`Integer GEMM sweep (neondot prefill by rows)` (`bench/arm64/int_gemm_sweep.sh`, `int-gemm-sweep` notices), prints the prefill
+medians of 4x8 / 4x4 / f32 GEMM at 128 rows, tile / int-dot at 32 and 16 rows (`SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS=33` for the int-dot
+side) and int-dot / tile at 8 rows (`_MIN_ROWS=6`); the follow-up issue reads it and tunes `IntGemmMinRows` for `neondot` if needed.
+A wider 4x12 tile was not tried: at group 32 the per-group float epilogue, not the B loads, is the likelier limit, and the K-quant
+scales could move into int32 as in the fused matvec (#302).
+
+## 183. CPU int-dot decode: two weight rows per fused dot in MatMulOp (`IntDot.FusedDot2` for Q8_0 / Q4_0 / Q5_0 on the Arm64 sdot tiers; on by default there, off on AVX2). x86 emulation only so far; Arm64 numbers from the next macos.yml run (AMD Ryzen 9 9950X, loaded shared host, emulated `sdot`) (2026-11-29)
+
+#327 (after §170.1: Qwen3-0.6B Q8_0 decode 0.58x of llama.cpp on the Neoverse N2). `IntDot.FusedDot2Sdot` now has the two-row
+form for every Arm64 fused-dot format. Q8_0 / Q4_0 / Q5_0 load each block pair's activation codes and lane scales once for both
+rows, and each row keeps its own two accumulators. Every result matches the one-row dot bit for bit (`IntDotSdotTests.TwoRowsMatchOneRow`,
+odd block counts; `IntDotTests.TwoRowFusedDotMatchesOneRow`). Q5_0 takes the same fifth-bit spread as one row (§181).
+`MatMulOp.IntDotBody` takes rows in pairs (`FusedRowPairs`; an odd last row alone) when `HasFusedDot2` holds and
+`SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS` allows it. The default is on for the sdot tiers (`neon` / `neondot`, and the x86 emulation) and off on AVX2.
+`MatMulIdOp` (single MoE items, K ≤ 512) gets the new formats through `HasFusedDot2` too.
+
+Single-thread micro bench (`IntDotSdotTests.MatvecMicroBench`, K = 1024, 16 MiB of rows from memory). The one-row and pair passes
+now alternate over 25 rounds, because with 9 rounds measured one after the other, other processes' memory traffic made pairs look 0.2-0.5x.
+Two clean runs:
+
+| form | q8_0 | q4_0 | q5_0 | q4_k | q6_k |
+|---|---:|---:|---:|---:|---:|
+| v128 + emulated sdot, fused GB/s | 13.5 / 23.1 | 11.4 / 11.3 | 9.7 / 9.7 | 10.8 / 11.0 | 13.2 / 12.9 |
+| row pairs, x of fused | 1.18 / 1.29 | 1.25 / 1.24 | 1.44 / 0.84* | 1.14 / 1.15 | 1.06 / 0.49* |
+| avx2, fused GB/s | – | – | – | 18.5 / 18.9 | 19.6 / 25.8 |
+| row pairs, x of fused | – | – | – | 1.43 / 1.42 | 1.10 / 1.18 |
+
+\* bursts of the shared host (the same cell was 1.04-1.12x in the other runs).
+
+End to end on x86 (`SHARPLIGHT_CPU_PROFILE=min`, Qwen3-0.6B Q4_K_M `--cpu --bench 128`, 8 threads on cores 0-7, 4 alternating
+runs per setting, sum of the MatMul per-op minima): with AVX2 pairs the matmuls took 9.56 / 9.60 / 10.04 / 11.59 ms against 8.65 / 9.80 / 9.72 / 10.81 ms without.
+The Q6_K lm_head (151936x1024) was slower every time: 3.17-3.79 ms against 2.91-3.46 ms, about 7 %. At 8 threads AVX2 decode is memory
+bound, so sharing the activation loads does not pay off. The paired loop therefore stays off on x86 (`SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1`
+turns it on). On the emulated sdot path the sums were within the host's noise both ways (Qwen3-0.6B Q8_0 15.3-16.8 vs 13.8-16.3 ms).
+Decode tok/s on this host ranged 23-46 for one unchanged setting, so it is not quoted. The Arm64 targets are bound by single-thread compute
+(§170.1: 4.3-6.1 GB/s per core). There the micro bench's 1.1-1.3x per row pair is the expected gain; the N2 / M1 decode rows of the next
+macos.yml run go here.
+
+Bit identity end to end: greedy text of Qwen3-0.6B Q8_0 and Qwen2.5-0.5B Q4_K_M (Q5_0 / Q8_0 / Q4_K / Q6_K tensors), 40 tokens, emulated
+sdot, is the same with `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` and `=1`. Tests: Sharplight.Cpu.Tests (2413) pass at the default ISA, with
+`SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1`, at `scalar`, and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` with either Q5_0 spread.

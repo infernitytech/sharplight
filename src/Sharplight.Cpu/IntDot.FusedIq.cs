@@ -10,8 +10,11 @@ namespace Sharplight.Cpu;
 // 2 * 62 * 127 < 32768), summed to int32 lanes and scaled once in float. No decoded row is written, unlike Decode + Dot.
 internal static unsafe partial class IntDot
 {
-    /// <summary>Whether <paramref name="f"/> has a two-row fused dot (<see cref="FusedDot2"/>): Q4_K and Q6_K with AVX2 or on Arm64.</summary>
-    public static bool HasFusedDot2(WeightFormat f) => HasFusedDot(f) && f is WeightFormat.Q4_K or WeightFormat.Q6_K;
+    /// <summary>
+    /// Whether <paramref name="f"/> has a two-row fused dot (<see cref="FusedDot2"/>): Q4_K and Q6_K with AVX2, every
+    /// <see cref="HasSdotFusedDot"/> format (Q8_0, Q4_0, Q5_0, Q4_K, Q6_K) on the Arm64 tiers.
+    /// </summary>
+    public static bool HasFusedDot2(WeightFormat f) => HasFusedDot(f) && (UsesSdotFusedDot || f is WeightFormat.Q4_K or WeightFormat.Q6_K);
 
     /// <summary>
     /// <see cref="FusedDot"/> of two weight rows with one activation row in one pass, each result the same bit for bit as alone

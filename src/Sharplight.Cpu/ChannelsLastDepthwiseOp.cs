@@ -8,7 +8,8 @@ namespace Sharplight.Cpu;
 /// be a channels-last view): the vector lanes
 /// run over channels, so every tap is one vector load of the input and one of the packed weights ([tap][channel], zero
 /// padded to the vector width). Interior pixels are computed four at a time, reusing each weight vector; the bias, a
-/// residual addend in the output's layout and Relu / Clip are applied in registers. Tasks are (image, output row, channel
+/// residual addend in the output's layout and Relu / Clip are applied in registers; an addend after the activation
+/// (<see cref="OutputEpilogue.Shortcut"/>, any rank-4 strides, #330) is added per output row. Tasks are (image, output row, channel
 /// block) triples.
 /// </summary>
 internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
@@ -205,6 +206,41 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
             {
                 float* d = yr + ow * _yps + c0;
                 ScalarMath.Unary(_epilogue!.Activation!.Value, d, d, c1 - c0, _epilogue.Scale, _epilogue.Bias);
+            }
+        }
+
+        if (_epilogue?.Shortcut is { } s)
+        {
+            AddShortcut(s, yr, n, oh, c0, c1);
+        }
+    }
+
+    /// <summary>Adds channels [c0, c1) of output row <paramref name="oh"/> of image <paramref name="n"/> of the post-activation addend <paramref name="s"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void AddShortcut(TRef s, float* yr, long n, int oh, int c0, int c1)
+    {
+        long ws = s.Dims[3] > 1 ? s.Strides[3] : 0;
+        long cs = s.Dims[1] > 1 ? s.Strides[1] : 1;
+        float* sr = (float*)s.P + (n > 0 ? n * s.Strides[0] : 0) + (oh > 0 ? oh * s.Strides[2] : 0);
+        if (cs == 1)
+        {
+            for (int ow = 0; ow < _wo; ow++)
+            {
+                float* d = yr + ow * _yps + c0;
+                OutputEpilogue.Add(d, sr + ow * ws + c0, d, c1 - c0);
+            }
+
+            return;
+        }
+
+        // Channel-major addend (an NCHW tensor): contiguous along the row, strided in the output.
+        for (int c = c0; c < c1; c++)
+        {
+            float* sc = sr + c * cs;
+            float* yc = yr + c;
+            for (int ow = 0; ow < _wo; ow++)
+            {
+                yc[ow * _yps] += sc[ow * ws];
             }
         }
     }

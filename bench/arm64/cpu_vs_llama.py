@@ -2,8 +2,11 @@
 """Sharplight CPU against llama.cpp CPU on the same GGUF files (macos.yml, #242).
 
 For every model: `llama-bench -m MODEL -p 128,512 -n 128 -r 3 -t THREADS` and `sharplight MODEL --cpu --bench 128` /
-`--bench 512` (the per-run means of the bench line: prefill of N tokens from an empty cache, 64 decode steps), then one
-`SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of the first model for the per-op split of prefill and decode.
+`--bench 512` (the per-run means of the bench line: prefill of N tokens from an empty cache, then DECODE_RUNS runs of 64 decode
+steps, SHARPLIGHT_BENCH_DECODE_RUNS; #311: 3 by default, so the decode sd says how noisy a host is), then one
+`SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of the first model for the per-op split of prefill and decode. That run also compares its
+own decode wall time per step with the decode ops' time per step (#311: per-step overhead outside the ops, e.g. thread pool
+wake-ups, shows as wall > ops).
 
 Writes OUT/results.md (the table and the profile excerpt), OUT/results.json and the raw logs, appends results.md to
 $GITHUB_STEP_SUMMARY, and prints the table and the profile excerpt as `::notice` annotations: check-run annotations of a
@@ -23,6 +26,8 @@ BENCH_LINE = re.compile(
     r"prefill (?P<n>\d+) tok: best [0-9.]+ ms = (?P<pp_best>[0-9.]+) tok/s.*?"
     r"per run: prefill (?P<pp>[0-9.]+) ± (?P<pp_sd>[0-9.]+) tok/s of \d+, decode (?P<tg>[0-9.]+) ± (?P<tg_sd>[0-9.]+) tok/s")
 PROFILE_HEADER = re.compile(r"^cpu profile (?P<phase>\S+): (?P<total>[0-9.]+) ms total")
+PROFILE_LINE = re.compile(r"^  .*?\s(?P<ms>[0-9.]+) ms\s+[0-9.]+%\s+(?P<calls>\d+) calls$")
+DECODE_STEPS = re.compile(r"decode: best (?P<best>[0-9.]+), median (?P<median>[0-9.]+), mean (?P<mean>[0-9.]+) tok/s")
 TOP_OPS = 12
 
 
@@ -66,6 +71,7 @@ def sharplight_bench(args, model, out, name, tokens, extra_env=None):
     """The bench line of `--cpu --bench TOKENS` as a dict (pp, pp_sd, tg, tg_sd, pp_best) and the whole output."""
     env = dict(os.environ)
     env["SHARPLIGHT_CPU_THREADS"] = str(args.threads)
+    env["SHARPLIGHT_BENCH_DECODE_RUNS"] = str(1 if extra_env else args.decode_runs)
     if extra_env:
         env.update(extra_env)
     suffix = ".profile" if extra_env else ""
@@ -86,6 +92,33 @@ def profile_excerpt(output):
             lines.append(line.rstrip())
             kept += 1
     return lines
+
+
+def decode_overhead(output):
+    """Wall against op time per decode step of one SHARPLIGHT_CPU_PROFILE=1 bench run, as a text line ('' when not parsable).
+
+    Ops: the T=1 table's total over its steps (the lm head's call count, the smallest of the table: the 64 timed steps plus the
+    warm-up step, which also pays first-call JIT tiers). Wall: the bench line's mean / median decode step of the same run.
+    """
+    total, steps, decode = None, None, DECODE_STEPS.search(output)
+    in_decode = False
+    for line in output.splitlines():
+        header = PROFILE_HEADER.match(line)
+        if header:
+            in_decode = header["phase"] == "T=1"
+            if in_decode:
+                total = float(header["total"])
+            continue
+        entry = PROFILE_LINE.match(line) if in_decode else None
+        if entry:
+            calls = int(entry["calls"])
+            steps = calls if steps is None else min(steps, calls)
+    if not (total and steps and decode):
+        return ""
+    ops = total / steps
+    mean, median = 1000 / float(decode["mean"]), 1000 / float(decode["median"])
+    return (f"decode per step (profiled --bench 512 run): wall mean {mean:.1f} ms, median {median:.1f} ms; "
+            f"ops {ops:.1f} ms ({total:.1f} ms over {steps} steps incl. warm-up); wall - ops {mean - ops:+.1f} ms")
 
 
 def fmt(rate):
@@ -110,6 +143,7 @@ def main():
     parser.add_argument("--threads", type=int, default=os.cpu_count())
     parser.add_argument("--out", required=True)
     parser.add_argument("--no-profile", action="store_true")
+    parser.add_argument("--decode-runs", type=int, default=3, help="decode runs of 64 steps per Sharplight bench (SHARPLIGHT_BENCH_DECODE_RUNS)")
     parser.add_argument("models", nargs="+")
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -130,7 +164,8 @@ def main():
     rows = [
         f"**{args.label}**, {args.threads} threads; tok/s, mean ± sd of the runs; llama.cpp CPU {build or '(not run)'} "
         f"(`llama-bench -p 128,512 -n 128 -r 3 -ngl 0`, no BLAS / Metal), Sharplight `--cpu --bench 128` / `--bench 512` "
-        f"(5 prefills; decode: one run of 64 steps after the prompt). Ratio = Sharplight / llama.cpp.",
+        f"(5 prefills; decode: {args.decode_runs} run{'s' if args.decode_runs != 1 else ''} of 64 steps after the prompt). "
+        f"Ratio = Sharplight / llama.cpp.",
         "",
         "| Model | Test | llama.cpp | Sharplight | Ratio |",
         "| --- | --- | --- | --- | --- |",
@@ -151,6 +186,9 @@ def main():
         name = os.path.splitext(os.path.basename(args.models[0]))[0]
         _, output = sharplight_bench(args, args.models[0], args.out, name, 512, {"SHARPLIGHT_CPU_PROFILE": "1"})
         profile = profile_excerpt(output)
+        overhead = decode_overhead(output)
+        if overhead:
+            profile.append(overhead)
 
     markdown = f"### Sharplight CPU vs llama.cpp CPU ({args.label})\n\n{table}\n"
     if profile:

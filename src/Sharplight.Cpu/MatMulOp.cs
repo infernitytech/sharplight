@@ -87,6 +87,22 @@ internal sealed unsafe class MatMulOp : CpuOp
     private readonly bool _fused;
     private readonly bool _intDot;
     private readonly bool _fusedDot;
+
+    /// <summary>
+    /// Whether the int-dot decode loop takes weight rows in pairs (<see cref="IntDot.FusedDot2"/>, #327): on by default on the Arm64 sdot
+    /// tiers (single-thread bound: 1.1-1.25x per row pair in <c>IntDotSdotTests.MatvecMicroBench</c>), off on AVX2, where 8-thread decode is
+    /// memory bound and the Q6_K lm_head of Qwen3-0.6B took ~7 % longer in pairs (benchmarks §183). <c>SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1</c>
+    /// overrides.
+    /// </summary>
+    private static readonly bool s_rowPairs = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS") switch
+    {
+        "0" => false,
+        "1" => true,
+        _ => IntDot.UsesSdotFusedDot,
+    };
+
+    /// <summary>The format has a two-row fused dot and <see cref="s_rowPairs"/>: the decode loop takes its weight rows in pairs.</summary>
+    private readonly bool _fusedDot2;
     private readonly bool _smallCodes;
     private readonly bool _intGemm;
     private readonly bool _signs;
@@ -159,6 +175,7 @@ internal sealed unsafe class MatMulOp : CpuOp
         _intDot = intDot && IntDot.Supports(fmt) && _k % IntDot.BlockSize == 0 && _k <= int.MaxValue;
         _smallCodes = IntDot.HasSmallCodes(fmt);
         _fusedDot = _intDot && IntDot.HasFusedDot(fmt);
+        _fusedDot2 = _fusedDot && IntDot.HasFusedDot2(fmt) && s_rowPairs;
         _intGemm = _intDot && IntGemm.Enabled;
         _signs = IntGemm.NeedsSigns(_smallCodes);
         _group = IntGemm.GroupOf(fmt);
@@ -265,6 +282,12 @@ internal sealed unsafe class MatMulOp : CpuOp
         float* a = (float*)(u + ((_k + 63) & ~63L));
         float* b = a + ((_k / IntDot.GroupSize + 15) & ~15L);
         float* y = (float*)_y.P;
+        if (_fusedDot2)
+        {
+            FusedRowPairs(n0, n1, k, rowBytes, y);
+            return;
+        }
+
         for (long n = n0; n < n1; n++)
         {
             if (n + PrefetchRows < n1)
@@ -286,6 +309,40 @@ internal sealed unsafe class MatMulOp : CpuOp
             for (long t = 0; t < _m; t++)
             {
                 y[t * _n + n] = IntDot.Dot(level, u, a, b, _smallCodes, IntDot.RowAt(_activations + t * rowBytes, _k), k);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Output rows <paramref name="n0"/> to <paramref name="n1"/> two weight rows per fused dot (<see cref="IntDot.FusedDot2"/>, #327):
+    /// each activation row's codes and scales loaded once for both, the loop and final sums paid once; an odd last row alone. Every
+    /// output is the one-row result bit for bit.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void FusedRowPairs(long n0, long n1, int k, long rowBytes, float* y)
+    {
+        long n = n0;
+        for (; n + 1 < n1; n += 2)
+        {
+            if (n + 2 + PrefetchRows <= n1)
+            {
+                Simd.Prefetch(_w.P + (n + 2) * _rowBytes, PrefetchRows * _rowBytes);
+            }
+
+            byte* w0 = _w.P + n * _rowBytes;
+            for (long t = 0; t < _m; t++)
+            {
+                IntDot.FusedDot2(_fmt, w0, w0 + _rowBytes, IntDot.RowAt(_activations + t * rowBytes, _k), k, out float first, out float second);
+                y[t * _n + n] = first;
+                y[t * _n + n + 1] = second;
+            }
+        }
+
+        if (n < n1)
+        {
+            for (long t = 0; t < _m; t++)
+            {
+                y[t * _n + n] = IntDot.FusedDot(_fmt, _w.P + n * _rowBytes, IntDot.RowAt(_activations + t * rowBytes, _k), k);
             }
         }
     }

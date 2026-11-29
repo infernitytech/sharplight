@@ -50,6 +50,7 @@ internal sealed unsafe partial class CpuCompiledSegment
         var format = Quant.FormatOf(w.Type)!.Value;
         var y = NewDense(n.Output);
         bool intDot = UsesIntDot(n);
+        CollectInputStatistics(x, null, (ins[1], 1));
         var epilogue = AbsorbEpilogue(n.Output, y, columnBias: true);
         AddStep(new MatMulOp(x, w, y, format, intDot, IsStatic(ins[1]), epilogue), Touched(x, w, y, epilogue?.ColumnBias, epilogue?.Residual));
         _refs[n.Output] = y;
@@ -72,7 +73,15 @@ internal sealed unsafe partial class CpuCompiledSegment
         bool intDot = UsesIntDot(n);
         var disk = DiskExperts(ins[1]);
         // A gate / up pair runs as one op when both weights are resident or both are on disk.
-        if (IsStatic(ins[1]) && PairedMatMulId(n) is { } pair && (disk is null) == (DiskExperts(pair.Inputs[1]) is null))
+        var pair = IsStatic(ins[1]) ? PairedMatMulId(n) : null;
+        if (pair is not null && (disk is null) != (DiskExperts(pair.Inputs[1]) is null))
+        {
+            pair = null;
+        }
+
+        int experts = (int)w.Dims[0];
+        CollectInputStatistics(x, expertIndex, pair is null ? [(ins[1], experts)] : [(ins[1], experts), (pair.Inputs[1], experts)]);
+        if (pair is not null)
         {
             // Gate and up projections of the experts: one pass over both, with the gated activation SiLU(gate) * up when it follows.
             var w2 = Ref(pair.Inputs[1]);
@@ -118,6 +127,27 @@ internal sealed unsafe partial class CpuCompiledSegment
 
         AddStep(new MatMulIdOp(x, w, expertIndex, y, format, intDot, disk: Binding(disk, null)), x, w, expertIndex, y);
         _refs[n.Output] = y;
+    }
+
+    /// <summary>
+    /// With <see cref="DeviceOptions.MatMulInputStatistics"/> on the device: a step before the product that adds its activation rows
+    /// <paramref name="x"/> to the statistics of each product weight (by weight name, with its expert count) the collector accepts. Nothing
+    /// otherwise, and nothing for products whose weight is an activation.
+    /// </summary>
+    private void CollectInputStatistics(TRef x, TRef? ids, params (Value Weight, int Experts)[] weights)
+    {
+        if (_device.MatMulInputStatistics is not { } statistics)
+        {
+            return;
+        }
+
+        var entries = weights.Where(w => w.Weight.Kind == ValueKind.Weight)
+            .Select(w => statistics.Track(w.Weight.Weight?.Name ?? w.Weight.Name ?? $"value{w.Weight.Id}", w.Experts, checked((int)x.Dims[^1])))
+            .OfType<MatMulInputStatistics.Entry>().ToArray();
+        if (entries.Length > 0)
+        {
+            AddStep(new MatMulInputStatsOp(x, ids, entries, statistics.MinRows), ids is null ? [x] : [x, ids]);
+        }
     }
 
     /// <summary>

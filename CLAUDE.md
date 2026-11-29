@@ -288,13 +288,21 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   q6_k / q2_k / iq4_xs) applies `llama_tensor_get_type`'s rules (`QuantizationMix` / `QuantizationMixRules` on canonical names) and
   `--imatrix` (llama-imatrix GGUF or `.dat`, `ImportanceMatrixFile`) ggml's importance-weighted encoders. Checked byte for byte against
   llama.cpp HEAD's llama-quantize on Qwen3-0.6B Q8_0 (Q2_K..Q6_K mixes, IQ4_XS, imatrix Q4_K_M / Q3_K_M / Q4_0 / Q2_K / IQ4_XS; #308: the IQ1 / IQ2 / IQ3
-  mixes with imatrix, type plans of all mixes, the 70B rule on an 80-layer Llama-3-70B-shaped checkpoint). The grid formats (iq1_s .. iq3_s) are
+  mixes with imatrix, type plans of all mixes, the 70B rule on an 80-layer Llama-3-70B-shaped checkpoint; #320: per-architecture rules and
+  `tensor_allows_quantization` exclusions (`QuantizationExclusions`) keyed on `general.source_architecture`, plans of all mixes on the tiny
+  GLM-5-Next models and Raon-1-mini-preview Q4_K_M; compare with `tools/parity/quantize_plan_compare.py <llama-quantize --dry-run log> <--dry-run --list log>`). The grid formats (iq1_s .. iq3_s) are
   encoded by `Quant.QuantizeRow` only (`IsGridFormat`; iq2_xxs / iq2_xs / iq1_s need importance, `RequiresImportance`), tested by `GgmlQuantizeIqTests`
   (`make_quantize_reference.c --iq`); iq1's tie order follows glibc ≥ 2.39's stable qsort. `Quant.Quantize`
   holds the ggml encoders (reference + `_impl` with importance; `Quant.QuantizeRow` is llama-quantize's call: iq4_nl without weights
   searches scales, unlike `quantize_row_iq4_nl_ref`), checked by `GgmlQuantizeTests` / `GgmlQuantizeExtTests` (fixtures from
   `tests/Sharplight.Cpu.Tests/Fixtures/make_quantize_reference.c [--ext]`, built against ~/scratch/llama.cpp's ggml-quants.c).
   `PplBench --provider cpu` measures perplexity without a GPU.
+  `sharplight-convert imatrix <slm> -f text.txt` (#319, `ImportanceCalibration`) is llama-imatrix on the engine: `DeviceOptions.MatMulInputStatistics`
+  on a CPU device makes the lowering add a `MatMulInputStatsOp` before every MatMul / MatMulId (f32 sums in llama-imatrix's order; nothing
+  is added without it), `ImportanceMatrixFile.Save` / `ToGgufName` write llama.cpp's GGUF imatrix; `quantize --calibrate text.txt` runs it in
+  process. On Qwen3-0.6B Q8_0 (40 chunks of `~/scratch/i245/calib.txt`) the counts equal llama-imatrix's, layer 0's first products match to
+  6e-7 and deeper ones drift (median 5e-4) with the two engines' 8-bit activation rounding; llama-quantize reads the file and gives the same
+  IQ2_M bytes as `quantize --imatrix` with it.
 - Sharplight.Video.Tests (BundledFfmpegTests) fails, by design, without the bundled FFmpeg libraries in
   `native/ffmpeg/out/<rid>/` (gitignored, so needed once per checkout). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`
@@ -315,14 +323,18 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - CPU quantized matmuls: with `DeviceFeatures.IntDot` (8-bit activations) `MatMulOp` runs the int-dot rows below
   `MatMulOp.IntGemmMinRows` (16; `SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS`) rows and the integer GEMM (`IntGemm/`, #80, benchmarks §150: quantized activation tiles x decoded
   u8 weight panels, VNNI / pmaddubsw tiles on x86 avx512vnni .. v128, a 4x8 `sdot` tile on Arm64 `neondot` (#293, signed codes; check it on x86 with
-  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`, an SSSE3 emulation)) from there; without int-dot, on `neon` / scalar and with
+  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`, an SSSE3 emulation; on CI it runs 2-2.3x the f32 GEMM's prefill, §182, and macos.yml's `int-gemm-sweep` notices time it by rows)) from there; without int-dot, on `neon` / scalar and with
   `SHARPLIGHT_CPU_INT_GEMM=0` prompt-sized matmuls take the f32 GEMM (dequantized weight panels; from `IntDotGemmMinRows` = 32 rows with int-dot). `MatMulIdOp` (MoE experts) runs
   experts with ≥ 8 items on the same integer GEMM (#224, benchmarks §162; `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS`, `MoeIntGemmTests`: bit for bit
   equal to a plain MatMul of the expert's rows), fewer on the int-dot rows (grid formats 5-15 items on the f32 path). Both MoE paths take the rows quantized once per token (`QuantizeItems`; GEMM tiles via `IntGemm.PackQuantized`); `PackB` decodes 4 rows and interleaves them with 4x4 int32 transposes (#290, `IntGemmTests.PackBMatchesScalarInterleave` pins its bytes, `PanelPackVersusTiles` times it; benchmarks §169), full Q8_0 / Q4_K panels skip the scratch and pack straight from the blocks (`IntGemm.PackDirect.cs`, #321 §178; `SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0` off); the MoE GEMM threshold is 8 items on every tile (#309, §174; `MoeIntGemmTests.ItemThreshold` times both paths per item count). `IntGemmTests.MicroKernel` (`SHARPLIGHT_BENCH=1`) times the tile; random bytes in its float areas are denormals. `SHARPLIGHT_CPU_PROFILE=1`
   prints separate decode (T=1) and prefill (T>1) op tables; `=min` prints per-op minima (in an LLM `--bench` these are decode-step times).
   Decode-sized rows use `IntDot.FusedDot` (decode in registers, no scratch row) where `HasFusedDot`: AVX2 grid formats / MXFP4 / Q4_K / Q6_K;
   Arm64 `neon` / `neondot` Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302, `IntDot.FusedNeon.cs`, generic over `IIntDotSdotOps`; on x86 run them with
-  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, and `IntDotSdotTests` calls the SSSE3 emulation directly).
+  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, and `IntDotSdotTests` calls the SSSE3 emulation directly; Q5_0's fifth bit comes from a 2 KiB offset table, `Q5SpreadTable`, #326 §181,
+  `SHARPLIGHT_CPU_Q5_SPREAD=cmtst` takes the register form).
+  `IntDot.FusedDot2` (two rows per activation pass, bit-identical to two `FusedDot`s; AVX2 Q4_K / Q6_K, every sdot format) drives
+  `MatMulOp`'s decode rows in pairs on the sdot tiers only (#327 §183: off on AVX2, where the 8-thread decode is memory bound and the
+  lm_head was slower; `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1` overrides) and `MatMulIdOp`'s single MoE items at K ≤ 512.
   `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=<regex>` keeps f32 activations for matmuls whose weight name matches, for bisecting int-dot drift.
   Int-dot logits drift about 0.09 RMS from f32 on Raon-1-mini, which is less than llama.cpp CPU's own q8_K drift (0.115; #125). A CPU-only flip at a
   margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
@@ -345,8 +357,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and producers call `PlaceInConcat(value, y)` on their fresh channels-last output, which turns it into a view of the concat's buffer (pixel
   stride = the concat's C). A new channels-last producer must write through `ChannelsLast.OutputPixelStride(y)`, not `y.Dims[1]`, before it
   calls that. `SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1` turns it off. An Add after a channels-last conv's activation (C2f `x + SiLU(conv)`, or an addend
-  whose strides differ from the output's) is `OutputEpilogue.Shortcut`, read at its own pixel stride (#310, §179); only `ChannelsLastConvOp` /
-  `WinogradConvOp` apply it (`AbsorbEpilogue(..., shortcut: true)`), so other ops must not be handed one. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
+  whose strides differ from the output's) is `OutputEpilogue.Shortcut`, read at its own pixel stride (#310, §179); `ChannelsLastConvOp` /
+  `WinogradConvOp` apply it (`AbsorbEpilogue(..., shortcut: true)`), and `ChannelsLastDepthwiseOp` (`stridedShortcut: true`, any rank-4
+  addend strides, e.g. PSA's NCHW attention output; #330 §180); other ops must not be handed one. Without an activation, a residual whose
+  output has a concat slot becomes the shortcut too, so that output is written into the concat. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
   The survey's R-CNN inputs give 0 detections (the mask head never runs): `bench/onnx/make_photo_refs.py <image>` (venv with onnxruntime +
   pillow, `~/venvs/ort` on fedora-blackwell) writes `survey/{fasterrcnn,maskrcnn}-12-photo.json` from a real photo (#289, §165;
   `bench/results/onnx-cpu-289/ab.sh` uses them). Winograd `auto` runs on AVX-512 from batch 16 (Mask R-CNN's mask head, ResNet-50 ≥ b16),

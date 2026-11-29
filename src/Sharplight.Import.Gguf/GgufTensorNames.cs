@@ -20,6 +20,9 @@ internal static partial class GgufTensorNames
     /// <summary>Canonical name of a global (non-layer) tensor, or null.</summary>
     public static string? MapGlobal(string ggufName) => s_global.GetValueOrDefault(ggufName);
 
+    /// <summary>The GGUF name of a canonical global tensor (the inverse of <see cref="MapGlobal"/>), or null.</summary>
+    internal static string? GlobalGgufName(string canonical) => s_global.FirstOrDefault(p => p.Value == canonical).Key;
+
     /// <summary>
     /// Whether every block tensor of the file belongs to the multi-token-prediction (NextN) blocks that follow the trunk
     /// (<c>nextn_predict_layers</c>), as in the <c>mtp-*.gguf</c> draft files converters write next to the model.

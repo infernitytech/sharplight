@@ -330,7 +330,7 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     and stay valid; `--drop-artifacts` drops the sets); a package already carrying the current pipeline id is left unchanged
     unless `--force`. A rewrite also reclaims dead space, like `compact`.
   - `quantize <slm> --type <type|mix> [-o dst.slm] [--mix] [--imatrix file] [--output-tensor-type T] [--token-embedding-type T]
-    [--tensor-type REGEX=TYPE]... [--keep REGEX]... [--no-embeddings] [--allow-upcast] [--keep-artifacts] [--dry-run] [--list]`
+    [--tensor-type REGEX=TYPE]... [--keep REGEX]... [--no-embeddings] [--allow-upcast] [--source-arch NAME] [--keep-artifacts] [--dry-run] [--list]`
     (`PackageQuantizer` in Sharplight.Core, rows converted by the CPU provider's `CpuWeightRequantizer`, #44 / #245): re-quantizes a
     package's weights without the original source. Only weights that every graph reads as the weight operand of `MatMul` /
     `MatMulId` or as a `Gather` table change type (those ops take any format); norms, biases, convolution kernels, MoE routers
@@ -342,7 +342,14 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     `IQ4_XS`, `IQ3_M`, `IQ2_M`, `IQ1_S`, ... — `QuantizationMix`; `--mix` with a type that is also a file type, e.g. `-t q6_k --mix`) applies
     `llama_tensor_get_type`'s rules on the canonical names (`QuantizationMixRules`: output head / tied table at q6_k, `attention.v`
     and `mlp.down` raised in llama.cpp's layers, 8-expert and 70B rules (80 layers with grouped key/value heads), the IQ1 / IQ2 / IQ3
-    branches, ...; the GLM-5-Next / Raon-1 / Muse Spark name rules are not ported, #320). As llama.cpp's `tensor_requires_imatrix`,
+    branches, the per-architecture rules of GLM-5-Next (q_a / q_b / NextN eh_proj at q8_0), Raon-1 mini (MLA latents kept at Q6_K /
+    Q8_0, floors after the chain) and Muse Spark (latent / gate weights at q8_0), #320). With any target, `--pure` included, the weights
+    llama.cpp's `tensor_allows_quantization` excludes keep their type (`QuantizationExclusions`: position / token-type tables, Gemma 3n
+    altup / laurel, RWKV time-mix, T5 relative bias, MiniMax / Qwen3.5 indexer projections, and per architecture the hyper-connection,
+    indexer, small delta-attention and MLA latent weights of GLM-5-Next, Raon-1 mini, Kimi K3.1, ...). The architecture comes from the
+    `general.source_architecture` metadata (the GGUF `general.architecture` or Hugging Face `model_type`, stored at import since #320;
+    `--source-arch` names it for older packages). Plans are compared with `llama-quantize --dry-run` by
+    `tools/parity/quantize_plan_compare.py`. As llama.cpp's `tensor_requires_imatrix`,
     a weight converted to iq1 / iq2 / iq3_xxs (or q2_k in `Q2_K_S`), other than the embedding table and the output head, needs an
     importance-matrix entry (a dry run only lists them). `--imatrix` reads `llama-imatrix` output (GGUF or legacy `.dat`, `ImportanceMatrixFile` in Import.Gguf; llama.cpp
     names are renamed to canonical ones) and encodes with ggml's importance-weighted quantizers (`quantize_q4_K(…, quant_weights)`,

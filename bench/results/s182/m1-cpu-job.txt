@@ -1,0 +1,53 @@
+    Sharplight.Cpu.Tests.MoeTests.GatedPairMatchesSeparateActivation(t: 1, intDot: True, upFirst: False) [FAIL]
+    Sharplight.Cpu.Tests.MoeTests.GatedPairMatchesSeparateActivation(t: 1, intDot: True, upFirst: True) [FAIL]
+    Sharplight.Cpu.Tests.CpuWeightPrefetchTests.PoolJobsPumpThePrefetch [FAIL]
+    Sharplight.Cpu.Tests.CpuWeightPrefetchTests.WindowFollowsTheSteps [FAIL]
+   Sharplight.Cpu.Tests  Total: 2222, Errors: 0, Failed: 4, Skipped: 79, Not Run: 0, Time: 8.422s
+=== SHARPLIGHT_CPU_ISA=scalar
+prefill 128 tok: best 15296 ms = 8.4 tok/s | decode: best 5.03, median 3.94, mean 3.92 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 198.76 | prefill median of 5: 15547.9 ms = 8.2 tok/s | per run: prefill 8.2 ± 0.1 tok/s of 5, decode 3.92 ± 0.00 tok/s of 1 (3.92)
+=== SHARPLIGHT_CPU_ISA=v128
+prefill 128 tok: best 840 ms = 152.4 tok/s | decode: best 5.08, median 3.97, mean 3.09 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 197.04 | prefill median of 5: 1203.5 ms = 106.4 tok/s | per run: prefill 113.5 ± 23.2 tok/s of 5, decode 3.09 ± 0.00 tok/s of 1 (3.09)
+=== SHARPLIGHT_CPU_ISA=neon
+prefill 128 tok: best 1354 ms = 94.5 tok/s | decode: best 15.53, median 11.88, mean 6.76 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 64.41 | prefill median of 5: 2113.4 ms = 60.6 tok/s | per run: prefill 67.4 ± 16.5 tok/s of 5, decode 6.76 ± 0.00 tok/s of 1 (6.76)
+=== SHARPLIGHT_CPU_ISA=neondot
+prefill 128 tok: best 225 ms = 568.9 tok/s | decode: best 81.06, median 78.61, mean 70.76 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 12.34 | prefill median of 5: 227.8 ms = 561.8 tok/s | per run: prefill 555.2 ± 15.7 tok/s of 5, decode 70.76 ± 0.00 tok/s of 1 (70.76)
+=== SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0
+prefill 128 tok: best 514 ms = 248.8 tok/s | decode: best 82.20, median 74.13, mean 69.51 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 12.17 | prefill median of 5: 538.8 ms = 237.6 tok/s | per run: prefill 235.6 ± 13.8 tok/s of 5, decode 69.51 ± 0.00 tok/s of 1 (69.51)
+int tile 4x8 kc=512 group=32 signs=False: 209.5 GOP/s single thread
+int tile 4x8 kc=512 group=32 signs=True: 215.3 GOP/s single thread
+int tile 4x8 kc=512 group=16 signs=False: 150.6 GOP/s single thread
+   Sharplight.Cpu.Tests  Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 0.193s
+   Sharplight.Cpu.Tests  Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 0.706s
+   Sharplight.Cpu.Tests  Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 0.806s
+   Sharplight.Cpu.Tests  Total: 6, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 8.686s
+   Sharplight.Cpu.Tests  Total: 6, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 9.230s
+   Sharplight.Cpu.Tests  Total: 6, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 9.606s
+   Sharplight.Vulkan.Tests  Total: 814, Errors: 0, Failed: 0, Skipped: 1, Not Run: 0, Time: 2306.314s
+   Sharplight.Vulkan.Tests  Total: 93, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 191.560s
+   Sharplight.Vulkan.Tests  Total: 525, Errors: 0, Failed: 0, Skipped: 1, Not Run: 0, Time: 382.657s
+    Sharplight.Vulkan.Tests.ConvChannelsLastTests.MatchesF32(c: 64, hw: 64, o: 64, k: 3, stride: 1, pad: 1, groups: 1, dilation: 1, weightType: "f32") [FAIL]
+    Sharplight.Vulkan.Tests.MemoryLimitsTests.WithoutBarWindowStagingUsesHostMemory [FAIL]
+    Sharplight.Vulkan.Tests.MemoryLimitsTests.StagingShrinksToTheLargestAllocation [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.SplitKAcrossBatches(c: 320, hw: 64, o: 320, simt: False) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.SplitKAcrossBatches(c: 320, hw: 64, o: 320, simt: True) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.SplitKAcrossBatches(c: 640, hw: 32, o: 640, simt: False) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.SplitKAcrossBatches(c: 640, hw: 32, o: 640, simt: True) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictLargeMagnitudes [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictWideRange [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictMatchesF32(c: 64, hw: 20, o: 96, k: 3, stride: 1, pad: 1, groups: 1, weightType: "f32", bias: True) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictMatchesF32(c: 7, hw: 24, o: 64, k: 5, stride: 1, pad: 2, groups: 1, weightType: "f32", bias: True) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictMatchesF32(c: 64, hw: 17, o: 64, k: 3, stride: 2, pad: 1, groups: 2, weightType: "f32", bias: False) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictMatchesF32(c: 256, hw: 14, o: 128, k: 1, stride: 1, pad: 0, groups: 1, weightType: "f32", bias: True) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictMatchesF32(c: 32, hw: 33, o: 48, k: 3, stride: 1, pad: 1, groups: 1, weightType: "f16", bias: True) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictMatchesF32(c: 256, hw: 7, o: 128, k: 3, stride: 1, pad: 1, groups: 1, weightType: "f32", bias: True) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictMatchesF32(c: 64, hw: 56, o: 64, k: 3, stride: 1, pad: 1, groups: 1, weightType: "f32", bias: True) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictMatchesF32(c: 256, hw: 56, o: 128, k: 1, stride: 1, pad: 0, groups: 1, weightType: "f32", bias: False) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictMatchesF32(c: 64, hw: 14, o: 256, k: 1, stride: 1, pad: 0, groups: 1, weightType: "f32", bias: True) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.FastPrecisionLargeMagnitudes [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictChannelSliceInput(k: 1, stride: 1, pad: 0) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.StrictChannelSliceInput(k: 3, stride: 2, pad: 1) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.FastPrecision(c: 64, hw: 20, o: 96, k: 3) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.FastPrecision(c: 7, hw: 24, o: 64, k: 5) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.FastPrecision(c: 256, hw: 7, o: 128, k: 3) [FAIL]
+    Sharplight.Vulkan.Tests.ConvMatrixTests.FastPrecision(c: 256, hw: 56, o: 128, k: 1) [FAIL]
+   Sharplight.Vulkan.Tests  Total: 664, Errors: 0, Failed: 25, Skipped: 40, Not Run: 0, Time: 1810.782s

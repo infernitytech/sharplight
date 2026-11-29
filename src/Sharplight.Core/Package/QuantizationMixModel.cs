@@ -12,11 +12,22 @@ namespace Sharplight.Package;
 internal sealed partial class QuantizationMixModel
 {
     private readonly Dictionary<string, int> _attentionVRank;
+    private readonly HashSet<string> _deltaOutputs;
 
-    private QuantizationMixModel(Dictionary<string, int> attentionVRank)
+    private readonly Dictionary<string, int> _ffnDownRank;
+
+    private QuantizationMixModel(Dictionary<string, int> attentionVRank, HashSet<string> deltaOutputs, Dictionary<string, int> ffnDownRank)
     {
         _attentionVRank = attentionVRank;
+        _deltaOutputs = deltaOutputs;
+        _ffnDownRank = ffnDownRank;
     }
+
+    /// <summary>
+    /// The position of an <c>ffn_down</c>-like weight among all of them in tensor order (llama.cpp's raw <c>i_ffn_down</c> counter, which
+    /// the IQ1 / IQ2 mixes compare with <c>n_layer / 8</c>; a MoE layer with shared experts holds two).
+    /// </summary>
+    public int FfnDownIndex(string name) => _ffnDownRank.GetValueOrDefault(name);
 
     /// <summary>Layers (llama.cpp's <c>n_layer_all</c>): one more than the highest <c>layers.N.</c> index.</summary>
     public int Layers { get; private init; }
@@ -34,7 +45,10 @@ internal sealed partial class QuantizationMixModel
     public bool TiedEmbeddings { get; private init; }
 
     /// <summary>Falcon (llama.cpp keeps some of its weights at other types).</summary>
-    public bool Falcon { get; private init; }
+    public bool Falcon => Architecture == QuantizationArchitecture.Falcon;
+
+    /// <summary>The source architecture, for llama.cpp's per-architecture rules.</summary>
+    public QuantizationArchitecture Architecture { get; private init; }
 
     /// <summary>
     /// A 70B-class model (llama.cpp's <c>LLM_TYPE_70B</c>), here: 80 layers with grouped key/value heads. llama.cpp sets it per
@@ -60,6 +74,13 @@ internal sealed partial class QuantizationMixModel
         var m = LayerPrefix().Match(name);
         return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : -1;
     }
+
+    /// <summary>
+    /// llama.cpp's category of the weight <paramref name="name"/> of this model: <see cref="CategoryOf"/>, except that the output projection
+    /// of a delta-attention layer with separate q / k / v (Kimi-Linear, GLM-5-Next, Raon-1: GGUF <c>attn_output</c>) is attention output,
+    /// while the same canonical name in a Gated DeltaNet layer (Qwen3.5, GigaChat4: <c>ssm_out</c>) stays other.
+    /// </summary>
+    public WeightCategory Category(string name) => _deltaOutputs.Contains(name) ? WeightCategory.AttentionOutput : CategoryOf(name);
 
     /// <summary>llama.cpp's category of a canonical weight name.</summary>
     public static WeightCategory CategoryOf(string name)
@@ -101,9 +122,20 @@ internal sealed partial class QuantizationMixModel
 
         int layer = LayerOf(name);
         string rest = layer >= 0 ? name[(name.IndexOf('.', 7) + 1)..] : name;
+        if (rest == "attention.gate.weight")
+        {
+            // llama.cpp's attn_gate (the per-channel output gate); a linear-attention layer's output gate is ssm_g, category other.
+            return WeightCategory.AttentionGate;
+        }
+
         if (!(rest.StartsWith("mlp.", StringComparison.Ordinal) || rest.StartsWith("moe.", StringComparison.Ordinal)))
         {
             return WeightCategory.Other;
+        }
+
+        if (rest.Contains(".latent_", StringComparison.Ordinal))
+        {
+            return WeightCategory.FfnLatent;
         }
 
         if (rest.EndsWith(".up.weight", StringComparison.Ordinal))
@@ -122,7 +154,8 @@ internal sealed partial class QuantizationMixModel
     /// <summary>Reads the facts of <paramref name="definition"/>.</summary>
     /// <param name="definition">The model.</param>
     /// <param name="hasImportance">Whether an importance matrix is used.</param>
-    public static QuantizationMixModel Read(ModelDefinition definition, bool hasImportance)
+    /// <param name="architecture">The source architecture (<see cref="ArchitectureOf"/>).</param>
+    public static QuantizationMixModel Read(ModelDefinition definition, bool hasImportance, QuantizationArchitecture architecture)
     {
         int layers = 0;
         int experts = 0;
@@ -149,17 +182,83 @@ internal sealed partial class QuantizationMixModel
             rank[name] = rank.Count;
         }
 
-        string? sourceArchitecture = definition.SourceMetadata.GetValueOrDefault(CanonicalKeys.Architecture) as string;
-        return new QuantizationMixModel(rank)
+        // llama-quantize visits a block's tensors in name order; ffn_down < ffn_down_exps < ffn_down_shexp sorts like the canonical
+        // mlp.down < mlp.experts.down < mlp.shared.down. NextN (mtp.) layers follow the trunk.
+        var ffnDownRank = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var name in definition.Weights.Keys.Where(n => CategoryOf(n) == WeightCategory.FfnDown)
+            .OrderBy(n => n.StartsWith("mtp.", StringComparison.Ordinal) ? 1 : 0).ThenBy(n => LayerOf(n.StartsWith("mtp.", StringComparison.Ordinal) ? n[4..] : n))
+            .ThenBy(n => n, StringComparer.Ordinal))
+        {
+            ffnDownRank[name] = ffnDownRank.Count;
+        }
+
+        var deltaOutputs = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in definition.Weights.Keys)
+        {
+            const string Q = "linear_attention.q.weight";
+            if (name.EndsWith("." + Q, StringComparison.Ordinal) && name[..^Q.Length] + "linear_attention.out.weight" is var output
+                && definition.Weights.ContainsKey(output))
+            {
+                deltaOutputs.Add(output);
+            }
+        }
+
+        return new QuantizationMixModel(rank, deltaOutputs, ffnDownRank)
         {
             Layers = layers,
             Experts = experts,
             Gqa = ReadGqa(definition),
             TiedEmbeddings = !definition.Weights.ContainsKey("lm_head.weight"),
-            Falcon = string.Equals(sourceArchitecture, "falcon", StringComparison.Ordinal) || string.Equals(definition.Architecture, "falcon", StringComparison.Ordinal),
+            Architecture = architecture,
             HasImportance = hasImportance,
         };
     }
+
+    /// <summary>
+    /// The architecture llama.cpp's quantizer would see for <paramref name="definition"/>: from the source format's architecture name
+    /// (<see cref="CanonicalKeys.SourceArchitecture"/>: GGUF <c>general.architecture</c> or Hugging Face <c>model_type</c>), else from a
+    /// canonical <c>falcon</c> architecture. Packages converted before the key existed get <see cref="QuantizationArchitecture.Other"/>
+    /// (no per-architecture rule) unless <paramref name="overrideName"/> names one.
+    /// </summary>
+    /// <param name="definition">The model.</param>
+    /// <param name="overrideName">A source architecture name that replaces the stored one, or <see langword="null"/>.</param>
+    public static QuantizationArchitecture ArchitectureOf(ModelDefinition definition, string? overrideName = null)
+    {
+        string? name = overrideName
+            ?? definition.SourceMetadata.GetValueOrDefault(CanonicalKeys.SourceArchitecture) as string
+            ?? definition.Properties.GetValueOrDefault(CanonicalKeys.SourceArchitecture) as string;
+        var recognised = Recognise(name);
+        if (recognised == QuantizationArchitecture.Other
+            && (string.Equals(definition.SourceMetadata.GetValueOrDefault(CanonicalKeys.Architecture) as string, "falcon", StringComparison.Ordinal)
+                || string.Equals(definition.Architecture, "falcon", StringComparison.Ordinal)))
+        {
+            return QuantizationArchitecture.Falcon;
+        }
+
+        return recognised;
+    }
+
+    /// <summary>The architecture of a GGUF architecture or Hugging Face model type name (<c>-</c> and <c>_</c> alike, any case).</summary>
+    public static QuantizationArchitecture Recognise(string? name) => name?.ToLowerInvariant().Replace('-', '_') switch
+    {
+        "falcon" => QuantizationArchitecture.Falcon,
+        "glm5_next" or "glm5_next_text" => QuantizationArchitecture.Glm5Next,
+        "raon1" or "raon1_mini" => QuantizationArchitecture.Raon1Mini,
+        "muse_spark" => QuantizationArchitecture.MuseSpark,
+        "kimi_k31" => QuantizationArchitecture.KimiK31,
+        "xing4_0" => QuantizationArchitecture.Xing40,
+        "metis16" => QuantizationArchitecture.Metis16,
+        "hy_v4_flash" => QuantizationArchitecture.HyV4Flash,
+        "limite" => QuantizationArchitecture.Limite,
+        "inkling2" or "inkling2_text" or "inkling2_loop" or "inkling2_loop_text" => QuantizationArchitecture.Inkling2,
+        "zaya1" or "zaya" => QuantizationArchitecture.Zaya1,
+        "vllm_decision2" => QuantizationArchitecture.VllmDecision2,
+        _ => QuantizationArchitecture.Other,
+    };
+
+    /// <summary>Whether the model's indexers are the <c>indexer.q_proj</c> / <c>k_proj</c> kind (see <see cref="QuantizationExclusions.Reason"/>).</summary>
+    public static bool HasProjectionIndexer(ModelDefinition definition)
+        => definition.Weights.Keys.Any(n => n.EndsWith(".attention.indexer.q.weight", StringComparison.Ordinal));
 
     /// <summary>
     /// Query heads per key/value head of the first layer: from the source metadata's <c>*.attention.head_count</c> /

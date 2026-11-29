@@ -31,6 +31,13 @@ public sealed class PackageQuantizeOptions
     /// <summary>The type of an untied token embedding table with a <see cref="Mix"/> (<c>--token-embedding-type</c>), or <see langword="null"/>.</summary>
     public DataType? TokenEmbeddingType { get; set; }
 
+    /// <summary>
+    /// The source architecture name for llama.cpp's per-architecture rules (GGUF <c>general.architecture</c> or Hugging Face
+    /// <c>model_type</c>, e.g. <c>glm5-next</c>, <c>raon1</c>), replacing the package's <c>general.source_architecture</c>; for packages
+    /// converted before that key was stored. <see langword="null"/> = the package's own.
+    /// </summary>
+    public string? SourceArchitecture { get; set; }
+
     /// <summary>Converts the rows; required (the CPU provider's <c>CpuWeightRequantizer.Instance</c>).</summary>
     public required IWeightRequantizer Requantizer { get; set; }
 

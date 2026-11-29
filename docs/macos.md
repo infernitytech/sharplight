@@ -93,6 +93,13 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
   `SHARPLIGHT_VK_PORTABILITY_FAST_MATH=1` keeps MoltenVK's default.
 - The Vulkan 1.3 features (`subgroupSizeControl`, `computeFullSubgroups`, `shaderIntegerDotProduct`) only count when the
   device reports Vulkan 1.3, since a 1.2 device (an older MoltenVK) could not enable them.
+- **32 KiB of shared memory.** A kernel declaring more makes MoltenVK fail pipeline creation (`ErrorInitializationFailed`)
+  or, at times, run without writing. Every tile choice must check `LoweringOptions.MaxSharedMemory`; the SIMT conv's
+  128x128 tile (33 024 bytes) did not until #323. A failed pipeline creation names the kernel (file, entry point, cache key).
+- **Unified memory.** The paravirtual device has one device-local heap whose host-visible types are not a BAR window: the
+  allocator only treats device-local host-visible memory as a window when the device also has host-visible system memory
+  (#323), so `DeviceMemoryLimits.HostVisibleDeviceMemory = 0` does not hide all staging memory there. It has no
+  `sparseBinding` either, so no buffer exceeds the largest allocation.
 
 On the CI runner (paravirtual GPU of an M1 VM; numbers are indicative only), Qwen2.5-0.5B-Instruct Q4_K_M with
 `--bench 128` runs 610 tok/s prefill and 57 tok/s decode through MoltenVK (round 2; round 1: 544 / 53.6) (485 dispatches and 340 barriers per decode
@@ -218,7 +225,27 @@ the tile's single-thread throughput (`IntGemmTests.MicroKernel`, `int-tile` noti
 `neondot` `--bench 128` with `SHARPLIGHT_CPU_INT_GEMM=0` (the f32 GEMM) next to the tier table. An `smmla` 2x8x8x2 tile is
 the next step once .NET exposes i8mm.
 
-Measured on CI (Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, prefill of 128 tokens and decode, best run):
+First CI results (#307, run 46226283204 on main, commit 80a7fd90, 2026-11-29; [benchmarks.md section 182](benchmarks.md)):
+`IntGemmTests` / `MoeIntGemmTests` (with `NeonDotHasTheSdotTile`) pass on both hosts, so `Dp.DotProductBySelectedQuadruplet`
+works as emulated. The tile runs at 120.6 GOP/s on one Neoverse N2 core and 209.5 on one M1 core (4x8, group 32; signed codes the
+same, group 16 82.4 / 150.6). Qwen2.5-0.5B-Instruct Q4_K_M `--cpu --bench 128` prefill (best run) on `neondot`: 427.9 tok/s on the
+tile against 214.4 on the f32 GEMM (`SHARPLIGHT_CPU_INT_GEMM=0`) on the N2 (2.0x), 568.9 against 248.8 on the M1 VM (2.3x); decode
+is unchanged by the switch (55.5 / 81.1 tok/s, the fused int-dot matvec of #302). Against llama.cpp CPU, prefill went from 1.40x /
+1.61x (pp128 / pp512) to 2.87x / 3.31x for the Q4_K_M model on the N2 and from 0.56x / 0.97x to 1.18x / 2.15x for Qwen3-0.6B Q8_0;
+on the M1 VM 2.42x / 3.45x (Q4_K_M) and 0.56x / 0.80x (Q8_0, the one prefill still behind; llama.cpp repacks Q8_0 into `sdot`
+tiles there). The f32 GEMM is slower at prompt sizes everywhere measured, so the defaults stay (4x8, from `IntGemmMinRows` = 16
+rows). The `Integer GEMM sweep` step (`bench/arm64/int_gemm_sweep.sh`, `int-gemm-sweep` notices) times the tile against the 4x4
+tile and the f32 GEMM at 128 rows and against the int-dot matvec at 8 / 16 / 32 rows for the next round.
+
+Tier table of that run (Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, best prefill / best decode tok/s; the M1 VM is noisy, its medians
+are up to 36 % lower: `neon` 60.6, `v128` 106.4 prefill):
+
+| Host | `scalar` | `v128` | `neon` | `neondot` | `neondot`, `SHARPLIGHT_CPU_INT_GEMM=0` |
+| --- | --- | --- | --- | --- | --- |
+| Linux arm64, Neoverse N2, 4 vCPU | 12.7 / 1.44 | 77.2 / 1.43 | 210.2 / 14.2 | 427.9 / 55.5 | 214.4 / 55.8 |
+| macOS arm64, Apple M1 (virtual), 3 vCPU | 8.4 / 5.03 | 152.4 / 5.08 | 94.5 / 15.5 | 568.9 / 81.1 | 248.8 / 82.2 |
+
+Measured on CI before the `sdot` tile and the fused int-dot matvec (run of #292; Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, prefill of 128 tokens and decode, best run):
 
 | Host | `scalar` | `v128` | `neon` | `neondot` |
 | --- | --- | --- | --- | --- |
@@ -249,31 +276,33 @@ without Metal and BLAS (kernels against kernels; Accelerate would hand llama.cpp
 
 - llama.cpp: `llama-bench -m MODEL -p 128,512 -n 128 -r 3 -t <ncpu> -ngl 0`;
 - Sharplight: `sharplight MODEL --cpu --bench 128` and `--bench 512` with `SHARPLIGHT_CPU_THREADS=<ncpu>` (the per-run
-  means of 5 prefills; decode is one run of 64 steps after the 128-token prompt, against llama.cpp's tg128 from an empty cache);
-- one `SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of the first model (the top 12 ops of decode `T=1` and prefill `T>1`).
+  means of 5 prefills; decode is 3 runs of 64 steps after the 128-token prompt (`SHARPLIGHT_BENCH_DECODE_RUNS=3`, #311; one run
+  before), against llama.cpp's tg128 from an empty cache);
+- one `SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of the first model (the top 12 ops of decode `T=1` and prefill `T>1`, then that
+  run's decode wall time per step against its ops' time per step: per-step cost outside the ops shows as wall > ops, #311).
 
 The table and the profile excerpt go to the job summary, to the `cpu-bench/` folder of the job's artifact (`results.md`,
 `results.json`, raw logs) and to two `::notice` annotations. Job logs, summaries and artifacts of the public mirror need a
 GitHub token even to read, check-run annotations do not, so `python3 bench/arm64/read_ci_results.py` prints the newest
 run's tables without one (`--run ID` for a given run).
 
-Results (run 46220253738 on main, commit 31808611, 2026-11-29; tok/s, mean ± sd; ratio = Sharplight / llama.cpp; per-op
-profiles and follow-ups in [benchmarks.md section 166](benchmarks.md)):
+Results (run 46226283204 on main, commit 80a7fd90, 2026-11-29, the first with the fused NEON int-dot matvecs (#302), the `sdot`
+integer GEMM tile (#293) and the NEON attention kernels (#303); tok/s, mean ± sd; ratio = Sharplight / llama.cpp; per-op profiles in
+[benchmarks.md section 170.1](benchmarks.md), the previous run (31808611) in section 166):
 
 | Host | Model | pp128 | pp512 | decode (tg128 / 64 steps after 128) |
 | --- | --- | --- | --- | --- |
-| Linux arm64, Neoverse N2, 4 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 143.6 → 201.5 (1.40x) | 129.9 → 209.4 (1.61x) | 73.5 → 17.3 (0.24x) |
-| Linux arm64, Neoverse N2, 4 vCPU | Qwen3-0.6B Q8_0 | 304.6 → 170.3 (0.56x) | 166.7 → 162.0 (0.97x) | 77.8 → 27.4 (0.35x) |
-| macOS arm64, M1 VM, 3 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 122.1 → 121.6 (1.00x) | 144.2 → 152.7 (1.06x) | 59.4 → 9.4 (0.16x) |
-| macOS arm64, M1 VM, 3 vCPU | Qwen3-0.6B Q8_0 | 260.4 → 130.7 (0.50x) | 381.4 → 120.7 (0.32x) | 66.5 → 22.0 (0.33x) |
+| Linux arm64, Neoverse N2, 4 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 145.2 → 416.2 (2.87x) | 131.7 → 435.7 (3.31x) | 74.7 → 51.7 (0.69x) |
+| Linux arm64, Neoverse N2, 4 vCPU | Qwen3-0.6B Q8_0 | 307.5 → 363.2 (1.18x) | 167.4 → 359.2 (2.15x) | 88.3 → 51.6 (0.58x) |
+| macOS arm64, M1 VM, 3 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 174.3 → 421.7 (2.42x) | 164.2 → 566.8 (3.45x) | 86.3 → 67.7 (0.78x) |
+| macOS arm64, M1 VM, 3 vCPU | Qwen3-0.6B Q8_0 | 596.7 → 332.4 (0.56x) | 414.0 → 329.5 (0.80x) | 54.9 → 43.4 (0.79x) |
 
-(llama.cpp → Sharplight.) Prefill of the Q5_0 / K-quant model is at or above llama.cpp on the f32 GEMM; Q8_0 prefill is behind
-where llama.cpp repacks Q8_0 into `smmla` / `sdot` tiles. This run predates the `sdot` integer GEMM tile (#293, see above),
-which takes prompt-sized quantized matmuls off the f32 GEMM on `neondot`; its first CI numbers are recorded in #307. Decode is the big gap on both hosts: the
-int-dot matvecs decoded every weight row into scratch before the dot on NEON (no fused decode + dot as on AVX2; fused since #302,
-benchmarks.md section 170: `IntDotSdotTests.MatvecMicroBench` prints its single-thread GB/s on both Arm64 tiers as `int-dot` notices), and Q5_0's
-decoder spreads the fifth bit in a scalar loop (3-4 GB/s, 73 % of the Qwen2.5 decode op time; #301). Prefill attention
-(`CachedAttention.tiled`) runs at about a quarter of the GEMMs' rate (#303). The M1 VM is noisy (sd up to 27 % of the mean).
+(llama.cpp → Sharplight.) Decode was 0.16-0.35x of llama.cpp in the run before (§166: every NEON int-dot row was decoded into scratch before the dot, Q5_0's
+fifth bit in a scalar loop), now 0.58-0.79x. The rest of the decode gap is mostly Q5_0 (Qwen2.5's gate / up / q / o, 52-54 % of its
+decode op time at 13-17 GB/s, the slowest fused form: 4.3 GB/s single-thread on `neondot`) and Q8_0's matvecs (Qwen3).
+`IntDotSdotTests.MatvecMicroBench` prints the fused kernels' single-thread GB/s on both Arm64 tiers as `int-dot` notices (one per
+tier; for Q5_0 also its two fifth-bit spreads, table and `cmtst`, #326 / benchmarks.md §181). Prefill against llama.cpp with the `sdot` GEMM tile is analysed in #307. The M1 VM is noisy (llama.cpp's sd up to 22 % of the
+mean in this run, 27 % in the one before).
 
 ## Sharplight Studio.app
 
