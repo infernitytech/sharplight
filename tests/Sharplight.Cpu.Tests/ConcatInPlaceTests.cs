@@ -91,6 +91,54 @@ public class ConcatInPlaceTests
         Kit.AssertClose(Run(false), Run(true), 1e-4, 1e-4, $"N={n} H={h} W={w}");
     }
 
+    /// <summary>
+    /// A PSA-style block (#341): the conv output's halves a / b as Split views, b read by an attention-like branch
+    /// (b + conv(b)), and the ffn residual o = b' + conv(conv(b')) written into the concat [a, o] over b's channels. The source
+    /// conv writes into the concat too, so no concat step is left. With <paramref name="lateReader"/> a conv of b runs after the
+    /// ffn's writer (a third concat input): b is then still live when o would be written, so o keeps its buffer and the concat
+    /// copies it. Results equal the NCHW lowering.
+    /// </summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    public void SplitSourceUnderAnOverlappingInput(int n, bool lateReader)
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var xin = tg.InF("x", TestGraph.T, H, W, C);
+        var pad1 = Attributes.From(("pads", new long[] { 1, 1, 1, 1 }));
+        var cv1 = b.Emit1("Conv", [b.Permute(xin, 0, 3, 1, 2), tg.WF("w1", Kit.Rand(64 * C, 71, 0.3f), 64, C, 1, 1)]);
+        var a = b.Slice(cv1, 1, 0, 32);
+        var half = b.Slice(cv1, 1, 32, 32);
+        var attn = b.Add(half, b.Emit1("Conv", [half, tg.WF("w2", Kit.Rand(32 * 32 * 9, 72, 0.1f), 32, 32, 3, 3)], pad1));
+        var f0 = b.Unary("Relu", b.Emit1("Conv", [attn, tg.WF("w3", Kit.Rand(32 * 32, 73, 0.2f), 32, 32, 1, 1)]));
+        var o = b.Add(attn, b.Emit1("Conv", [f0, tg.WF("w4", Kit.Rand(32 * 32, 74, 0.2f), 32, 32, 1, 1)]));
+        Value[] parts = lateReader
+            ? [a, o, b.Unary("Relu", b.Emit1("Conv", [half, tg.WF("w5", Kit.Rand(16 * 32, 75, 0.2f), 16, 32, 1, 1)]))]
+            : [a, o];
+        var cat = b.Concat(1, parts);
+        int channels = lateReader ? 80 : 64;
+        b.Output("y", b.Emit1("Conv", [cat, tg.WF("w6", Kit.Rand(8 * channels, 76, 0.1f), 8, channels, 1, 1)]));
+        var graph = b.Build();
+        var x = Kit.Rand(n * H * W * C, 77);
+        var p = Kit.P(n);
+        (float[] Y, int Concats) Run(bool channelsLast)
+        {
+            using var m = Compile(graph, channelsLast);
+            Kit.Set(m, xin, x);
+            m.Run(p);
+            return (Kit.Out(m, "y", p), m.Segments.OfType<CpuCompiledSegment>().Single().Ops.OfType<ConcatOp>().Count());
+        }
+
+        var expected = Run(false);
+        var actual = Run(true);
+        Kit.AssertClose(expected.Y, actual.Y, 1e-4, 1e-4, $"N={n} late={lateReader}");
+        bool inPlace = !DiagnosticSwitches.NoConcatInPlace && Kit.Device.EnabledFeatures.Contains(DeviceFeatures.ChannelsLast);
+        Assert.Equal(inPlace && !lateReader ? 0 : 1, actual.Concats);
+    }
+
     private static (ComputeGraph Graph, Value X) Build()
     {
         var tg = new TestGraph();

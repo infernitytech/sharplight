@@ -290,7 +290,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   llama.cpp HEAD's llama-quantize on Qwen3-0.6B Q8_0 (Q2_K..Q6_K mixes, IQ4_XS, imatrix Q4_K_M / Q3_K_M / Q4_0 / Q2_K / IQ4_XS; #308: the IQ1 / IQ2 / IQ3
   mixes with imatrix, type plans of all mixes, the 70B rule on an 80-layer Llama-3-70B-shaped checkpoint; #320: per-architecture rules and
   `tensor_allows_quantization` exclusions (`QuantizationExclusions`) keyed on `general.source_architecture`, plans of all mixes on the tiny
-  GLM-5-Next models and Raon-1-mini-preview Q4_K_M; compare with `tools/parity/quantize_plan_compare.py <llama-quantize --dry-run log> <--dry-run --list log>`). The grid formats (iq1_s .. iq3_s) are
+  GLM-5-Next models and Raon-1-mini-preview Q4_K_M; #339: NextN blocks `mtp.layers.N` are llama.cpp's `blk.<trunk + N>` (`LlamaLayer`,
+  `Layers` = trunk + MTP = `n_layer_all`), checked on tiny glm4moe GGUFs from `tools/parity/make_glm4moe_nextn_gguf.py`; compare with `tools/parity/quantize_plan_compare.py <llama-quantize --dry-run log> <--dry-run --list log>`; #340: f32 rows that fit no block nor fallback become f16 as in llama.cpp, bf16 stays bf16). The grid formats (iq1_s .. iq3_s) are
   encoded by `Quant.QuantizeRow` only (`IsGridFormat`; iq2_xxs / iq2_xs / iq1_s need importance, `RequiresImportance`), tested by `GgmlQuantizeIqTests`
   (`make_quantize_reference.c --iq`); iq1's tie order follows glibc ≥ 2.39's stable qsort. `Quant.Quantize`
   holds the ggml encoders (reference + `_impl` with importance; `Quant.QuantizeRow` is llama-quantize's call: iq4_nl without weights
@@ -323,16 +324,20 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - CPU quantized matmuls: with `DeviceFeatures.IntDot` (8-bit activations) `MatMulOp` runs the int-dot rows below
   `MatMulOp.IntGemmMinRows` (16; `SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS`) rows and the integer GEMM (`IntGemm/`, #80, benchmarks §150: quantized activation tiles x decoded
   u8 weight panels, VNNI / pmaddubsw tiles on x86 avx512vnni .. v128, a 4x8 `sdot` tile on Arm64 `neondot` (#293, signed codes; check it on x86 with
-  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`, an SSSE3 emulation)) from there; without int-dot, on `neon` / scalar and with
+  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`, an SSSE3 emulation; on CI it runs 2-2.3x the f32 GEMM's prefill, §182, and macos.yml's `int-gemm-sweep` notices time it by rows)) from there; without int-dot, on `neon` / scalar and with
   `SHARPLIGHT_CPU_INT_GEMM=0` prompt-sized matmuls take the f32 GEMM (dequantized weight panels; from `IntDotGemmMinRows` = 32 rows with int-dot). `MatMulIdOp` (MoE experts) runs
   experts with ≥ 8 items on the same integer GEMM (#224, benchmarks §162; `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS`, `MoeIntGemmTests`: bit for bit
   equal to a plain MatMul of the expert's rows), fewer on the int-dot rows (grid formats 5-15 items on the f32 path). Both MoE paths take the rows quantized once per token (`QuantizeItems`; GEMM tiles via `IntGemm.PackQuantized`); `PackB` decodes 4 rows and interleaves them with 4x4 int32 transposes (#290, `IntGemmTests.PackBMatchesScalarInterleave` pins its bytes, `PanelPackVersusTiles` times it; benchmarks §169), full Q8_0 / Q4_K panels skip the scratch and pack straight from the blocks (`IntGemm.PackDirect.cs`, #321 §178; `SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0` off); the MoE GEMM threshold is 8 items on every tile (#309, §174; `MoeIntGemmTests.ItemThreshold` times both paths per item count). `IntGemmTests.MicroKernel` (`SHARPLIGHT_BENCH=1`) times the tile; random bytes in its float areas are denormals. `SHARPLIGHT_CPU_PROFILE=1`
   prints separate decode (T=1) and prefill (T>1) op tables; `=min` prints per-op minima (in an LLM `--bench` these are decode-step times).
   Decode-sized rows use `IntDot.FusedDot` (decode in registers, no scratch row) where `HasFusedDot`: AVX2 grid formats / MXFP4 / Q4_K / Q6_K;
-  Arm64 `neon` / `neondot` Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302, `IntDot.FusedNeon.cs`, generic over `IIntDotSdotOps`; on x86 run them with
+  Arm64 `neon` / `neondot` Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302, `IntDot.FusedNeon.cs`) and Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328,
+  `IntDot.FusedNeonExt.cs`: 32-value formats through `ISdotBlock32`, mins from the activation group sums, IQ4 codebook by `IntDot.Lookup16` = `tbl`; generic over `IIntDotSdotOps`; on x86 run them with
   `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, and `IntDotSdotTests` calls the SSSE3 emulation directly; Q5_0's fifth bit comes from the register form `Q5SpreadCompare` on the `sdot`
   forms and the 2 KiB offset table `Q5SpreadTable` on `neon` (#326 / #342 §181.1: each the faster one there on the N2 and the M1;
-  `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one)).
+  `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one; one- and two-row dots alike)).
+  `IntDot.FusedDot2` (two rows per activation pass, bit-identical to two `FusedDot`s; AVX2 Q4_K / Q6_K, every sdot format) drives
+  `MatMulOp`'s decode rows in pairs on the sdot tiers only (#327 §183: off on AVX2, where the 8-thread decode is memory bound and the
+  lm_head was slower; `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1` overrides) and `MatMulIdOp`'s single MoE items at K ≤ 512.
   `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=<regex>` keeps f32 activations for matmuls whose weight name matches, for bisecting int-dot drift.
   Int-dot logits drift about 0.09 RMS from f32 on Raon-1-mini, which is less than llama.cpp CPU's own q8_K drift (0.115; #125). A CPU-only flip at a
   margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
@@ -354,7 +359,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Channel concats are written in place (#291, §168): `PlanConcatsInPlace` gives each concat input (or C2f Split source) a slot before lowering,
   and producers call `PlaceInConcat(value, y)` on their fresh channels-last output, which turns it into a view of the concat's buffer (pixel
   stride = the concat's C). A new channels-last producer must write through `ChannelsLast.OutputPixelStride(y)`, not `y.Dims[1]`, before it
-  calls that. `SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1` turns it off. An Add after a channels-last conv's activation (C2f `x + SiLU(conv)`, or an addend
+  calls that. A Split source may also take the concat's channels that non-slice inputs overwrite (PSA, #341 §185) when
+  its descendants run before the concat; an overlapping producer then writes in place only if all readers of the views it covers are
+  lowered (`OverlappedReadsDone`), else the concat copies it. `SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1` turns it off. An Add after a channels-last conv's activation (C2f `x + SiLU(conv)`, or an addend
   whose strides differ from the output's) is `OutputEpilogue.Shortcut`, read at its own pixel stride (#310, §179); `ChannelsLastConvOp` /
   `WinogradConvOp` apply it (`AbsorbEpilogue(..., shortcut: true)`), and `ChannelsLastDepthwiseOp` (`stridedShortcut: true`, any rank-4
   addend strides, e.g. PSA's NCHW attention output; #330 §180); other ops must not be handed one. Without an activation, a residual whose
@@ -379,6 +386,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   CPU against llama.cpp CPU on both runners (#242, docs/macos.md "CPU against llama.cpp"): `bench/arm64/cpu_vs_llama.py`; the local `gh`
   token is expired, so read results with `bench/arm64/read_ci_results.py` (anonymous check-run annotations of the public mirror);
   `--tests` prints the suites' counts and failed tests, which `tools/xunit-annotations.py` annotates in the "Failed tests" steps (#261).
+  The M1 VM's decode moves 20-40 % between runs of the same build (sd 8-9 % within a run): compare decode on the N2 (`linux-arm64`)
+  or within one run; the anonymous API limit is per IP and shared by the swarm's machines (#329, benchmarks §170.2).
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
   (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). The PTX a load asks for depends on the SM
   count, so a new model needs its exact `cuDeviceGetName` name and SM count; `KnownGpuProfileTests` (GPU-gated) checks a live GPU's entry.

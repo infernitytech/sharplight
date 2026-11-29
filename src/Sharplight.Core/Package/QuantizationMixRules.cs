@@ -118,7 +118,7 @@ internal static class QuantizationMixRules
             };
         }
 
-        int layer = Math.Max(0, QuantizationMixModel.LayerOf(name));
+        int layer = Math.Max(0, model.LlamaLayer(name));
         int layers = Math.Max(1, model.Layers);
         if (iqLow)
         {

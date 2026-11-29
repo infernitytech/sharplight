@@ -226,10 +226,23 @@ public static class PackageQuantizer
         if (k % target.BlockSize != 0)
         {
             // As llama.cpp: K-quants fall back to a 32-element format of similar precision for rows that are not whole super-blocks.
-            if (Fallback(target) is { } fallback && k % fallback.BlockSize == 0 && options.Requantizer.CanEncode(fallback))
+            if (Fallback(target) is { } fallback && k % fallback.BlockSize == 0)
             {
+                if (!options.Requantizer.CanEncode(fallback))
+                {
+                    return (null, $"rows of {k} do not hold whole {target.Name} blocks");
+                }
+
                 rule += $", {fallback.Name} for rows of {k}";
                 target = fallback;
+            }
+            else if (!manual && w.Type == DataType.F32 && options.Requantizer.CanEncode(DataType.F16))
+            {
+                // llama.cpp's tensor_type_fallback: rows that fit no block of the target nor of its fallback are written as f16 ("must use
+                // F16 due to unusual shape"). Only for f32 sources: llama.cpp writes bf16 sources as f16 too, which can overflow, so bf16
+                // stays bf16 (same size); an explicit --override keeps the source as before.
+                rule += $", f16 for rows of {k}";
+                target = DataType.F16;
             }
             else
             {

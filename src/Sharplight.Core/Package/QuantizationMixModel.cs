@@ -29,8 +29,25 @@ internal sealed partial class QuantizationMixModel
     /// </summary>
     public int FfnDownIndex(string name) => _ffnDownRank.GetValueOrDefault(name);
 
-    /// <summary>Layers (llama.cpp's <c>n_layer_all</c>): one more than the highest <c>layers.N.</c> index.</summary>
-    public int Layers { get; private init; }
+    /// <summary>
+    /// Layers (llama.cpp's <c>n_layer_all</c> = <c>block_count</c>): the trunk layers plus the NextN (MTP) layers the package keeps.
+    /// </summary>
+    public int Layers => TrunkLayers + MtpLayers;
+
+    /// <summary>Trunk layers: one more than the highest <c>layers.N.</c> index.</summary>
+    public int TrunkLayers { get; private init; }
+
+    /// <summary>NextN (multi-token-prediction) layers: one more than the highest <c>mtp.layers.N.</c> index, 0 without them.</summary>
+    public int MtpLayers { get; private init; }
+
+    /// <summary>
+    /// llama.cpp's block index of <paramref name="name"/> (<c>blk.N</c>): <c>layers.N.</c> is N, <c>mtp.layers.N.</c> is the trunk layer
+    /// count plus N (GGUF converters append the NextN blocks after the trunk), else -1.
+    /// </summary>
+    public int LlamaLayer(string name) => LlamaLayer(name, TrunkLayers);
+
+    private static int LlamaLayer(string name, int trunk)
+        => LayerOf(name) is var layer and >= 0 ? layer : MtpLayerOf(name) is var mtp and >= 0 ? trunk + mtp : -1;
 
     /// <summary>The number of <c>attention.v</c>-like weights (<c>n_attention_wv</c>).</summary>
     public int AttentionVCount => _attentionVRank.Count;
@@ -73,6 +90,17 @@ internal sealed partial class QuantizationMixModel
     {
         var m = LayerPrefix().Match(name);
         return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : -1;
+    }
+
+    /// <summary>The <c>mtp.layers.N.</c> index of <paramref name="name"/>, or -1.</summary>
+    public static int MtpLayerOf(string name) => name.StartsWith("mtp.layers.", StringComparison.Ordinal) ? LayerOf(name[4..]) : -1;
+
+    /// <summary>The name after its <c>layers.N.</c> or <c>mtp.layers.N.</c> prefix, or <see langword="null"/> outside decoder blocks.</summary>
+    private static string? BlockTail(string name)
+    {
+        string block = name.StartsWith("mtp.layers.", StringComparison.Ordinal) ? name[4..] : name;
+        var m = LayerPrefix().Match(block);
+        return m.Success ? block[m.Length..] : null;
     }
 
     /// <summary>
@@ -120,8 +148,8 @@ internal sealed partial class QuantizationMixModel
             return WeightCategory.AttentionOutput;
         }
 
-        int layer = LayerOf(name);
-        string rest = layer >= 0 ? name[(name.IndexOf('.', 7) + 1)..] : name;
+        // A NextN block (mtp.layers.N.) is a GGUF blk.N like the trunk's: its mlp weights have the ffn categories.
+        string rest = BlockTail(name) ?? name;
         if (rest == "attention.gate.weight")
         {
             // llama.cpp's attn_gate (the per-channel output gate); a linear-attention layer's output gate is ssm_g, category other.
@@ -157,16 +185,22 @@ internal sealed partial class QuantizationMixModel
     /// <param name="architecture">The source architecture (<see cref="ArchitectureOf"/>).</param>
     public static QuantizationMixModel Read(ModelDefinition definition, bool hasImportance, QuantizationArchitecture architecture)
     {
-        int layers = 0;
+        int trunk = 0;
+        int mtp = 0;
+        foreach (var name in definition.Weights.Keys)
+        {
+            trunk = Math.Max(trunk, LayerOf(name) + 1);
+            mtp = Math.Max(mtp, MtpLayerOf(name) + 1);
+        }
+
         int experts = 0;
         var attentionV = new List<(int Layer, string Name)>();
         foreach (var w in definition.Weights.Values)
         {
-            layers = Math.Max(layers, LayerOf(w.Name) + 1);
             var category = CategoryOf(w.Name);
             if (category is WeightCategory.AttentionV or WeightCategory.AttentionQkv)
             {
-                attentionV.Add((LayerOf(w.Name), w.Name));
+                attentionV.Add((LlamaLayer(w.Name, trunk), w.Name));
             }
 
             if ((category is WeightCategory.FfnUp or WeightCategory.FfnGate or WeightCategory.FfnDown) && w.Name.Contains(".experts.", StringComparison.Ordinal)
@@ -183,11 +217,11 @@ internal sealed partial class QuantizationMixModel
         }
 
         // llama-quantize visits a block's tensors in name order; ffn_down < ffn_down_exps < ffn_down_shexp sorts like the canonical
-        // mlp.down < mlp.experts.down < mlp.shared.down. NextN (mtp.) layers follow the trunk.
+        // mlp.down < mlp.experts.down < mlp.shared.down. NextN (mtp.layers.N) blocks follow the trunk as blk.<trunk + N>, here and in the
+        // attention.v ranks above.
         var ffnDownRank = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var name in definition.Weights.Keys.Where(n => CategoryOf(n) == WeightCategory.FfnDown)
-            .OrderBy(n => n.StartsWith("mtp.", StringComparison.Ordinal) ? 1 : 0).ThenBy(n => LayerOf(n.StartsWith("mtp.", StringComparison.Ordinal) ? n[4..] : n))
-            .ThenBy(n => n, StringComparer.Ordinal))
+            .OrderBy(n => LlamaLayer(n, trunk)).ThenBy(n => n, StringComparer.Ordinal))
         {
             ffnDownRank[name] = ffnDownRank.Count;
         }
@@ -205,7 +239,8 @@ internal sealed partial class QuantizationMixModel
 
         return new QuantizationMixModel(rank, deltaOutputs, ffnDownRank)
         {
-            Layers = layers,
+            TrunkLayers = trunk,
+            MtpLayers = mtp,
             Experts = experts,
             Gqa = ReadGqa(definition),
             TiedEmbeddings = !definition.Weights.ContainsKey("lm_head.weight"),
@@ -290,7 +325,7 @@ internal sealed partial class QuantizationMixModel
             return 1;
         }
 
-        int first = definition.Weights.Keys.Where(n => CategoryOf(n) == WeightCategory.AttentionK).Select(LayerOf).DefaultIfEmpty(-1).Min();
+        int first = definition.Weights.Keys.Where(n => CategoryOf(n) == WeightCategory.AttentionK).Select(LayerOf).Where(l => l >= 0).DefaultIfEmpty(-1).Min();
         if (definition.Weights.TryGetValue($"layers.{first}.attention.q.weight", out var q)
             && definition.Weights.TryGetValue($"layers.{first}.attention.k.weight", out var k)
             && q.Shape.Rank == 2 && k.Shape.Rank == 2 && !q.Shape[0].IsSymbolic && !k.Shape[0].IsSymbolic && k.Shape[0].Fixed > 0)

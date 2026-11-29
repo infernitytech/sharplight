@@ -30,12 +30,16 @@ tokens, then the prefill's kernel list.
 
 The macOS job runs the Vulkan suite in four time-boxed parts (`-class` filters in the workflow's `env`):
 
-| Part | Classes | Tests (pass / skip) | Time on `macos-15` |
+| Part | Classes | Tests (pass / skip) | Time on `macos-15` (earlier rounds; run 46233111362) |
 | --- | --- | --- | --- |
-| core | elementwise, norms, RoPE, row ops, reductions, gathers, views, data ops, casts, matmuls, fusion, SIMT / skinny / split-half GEMMs, row invariance, stateful | 612 / 0 | 31 min |
-| MMQ GEMMs | `MmqTests` | 48 / 0 | 6 min |
-| quantized formats and data kernels | quant formats, Bonsai, IQ4, FP8 GEMM, MoE, top-k, pad, resize | 433 / 0 | 10 min |
-| remaining classes | everything else (attention, SSM, convolutions, vision and audio kernels, precompilation...) | 332 / 29 | 7 min |
+| core | elementwise, norms, RoPE, row ops, reductions, gathers, views, data ops, casts, matmuls, fusion, SIMT / skinny / split-half GEMMs, row invariance, stateful | 813 / 1 | 31 min; 60 min (time box hit) |
+| MMQ GEMMs | `MmqTests` | 93 / 0 | 6 min; 27 min |
+| quantized formats and data kernels | quant formats, Bonsai, IQ4, FP8 GEMM, MoE, top-k, pad, resize | 524 / 1 | 10 min; 17 min |
+| remaining classes | everything else (attention, SSM, convolutions, vision and audio kernels, memory limits, precompilation...) | 624 / 40 | 7 min; 29 min |
+
+Counts of main run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362) (commit 8ac1e3aa, the first with
+#323; no failed test in any part, #336). That run took 2.5-4x the earlier times, so the core part, which reported all 814 tests,
+still hit its 60-minute box and failed the job; the box is 90 minutes now.
 
 Compiled kernels persist between runs: the workflow points `SHARPLIGHT_COMPILATION_CACHE` (the per-user artifact store,
 `FileCompilationCache`) at `.kernel-cache` in the workspace and restores / saves it with `actions/cache`, keyed by the kernel
@@ -203,8 +207,8 @@ tiers sit between the portable 128-bit tier and the x86 tiers (a host supports o
 
 | Tier | Requires | Used by |
 | --- | --- | --- |
-| `neon` | `AdvSimd.Arm64` | f32 dot / dot4 / dot4x2, sums, max, exp, scale, axpy; f16 and bf16 → f32 conversion, f16 dot and axpy; 8-bit dequantization (`StoreU8x16` / `StoreI8x16`); the 6 x 16 GEMM micro-kernel with by-lane FMLA (also the gathered form used by the shifted convolution); the activation quantizer of the integer-dot matvec; the fused int-dot matvec of Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K with `sdot` emulated by `smull` + `saddlp` + `addp` (#302); tiled flash attention (8 lanes as two 128-bit vectors) and the decode attention's softmax |
-| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature; fused decode + `sdot` matvecs (`IntDot.FusedDot`, #302) for Q8_0, Q4_0, Q5_0, Q4_K and Q6_K, which decode weights in registers instead of into scratch (benchmarks.md section 170); the integer GEMM tile of prompt-sized quantized matmuls (`IntGemm/`, #293: 4x8 `sdot` by element on signed codes, from `IntGemmMinRows` = 16 rows, see below) |
+| `neon` | `AdvSimd.Arm64` | f32 dot / dot4 / dot4x2, sums, max, exp, scale, axpy; f16 and bf16 → f32 conversion, f16 dot and axpy; 8-bit dequantization (`StoreU8x16` / `StoreI8x16`); the 6 x 16 GEMM micro-kernel with by-lane FMLA (also the gathered form used by the shifted convolution); the activation quantizer of the integer-dot matvec; the fused int-dot matvec of Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302) and Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328) with `sdot` emulated by `smull` + `saddlp` + `addp` (#302); tiled flash attention (8 lanes as two 128-bit vectors) and the decode attention's softmax |
+| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature; fused decode + `sdot` matvecs (`IntDot.FusedDot`, #302) for Q8_0, Q4_0, Q5_0, Q4_K and Q6_K (Q4_1, Q5_1, Q5_K, IQ4_NL and IQ4_XS since #328: mins from the activation group sums, the IQ4 codebook by `tbl`), which decode weights in registers instead of into scratch (benchmarks.md section 170); the integer GEMM tile of prompt-sized quantized matmuls (`IntGemm/`, #293: 4x8 `sdot` by element on signed codes, from `IntGemmMinRows` = 16 rows, see below) |
 
 The tiers keep the structure of the x86 ones (same tile shapes, same task splits), and the integer part of the dot is exact
 on every tier, so the reference tests (`IntDotTests` runs every supported tier against the scalar one) cover them. On x64
@@ -225,7 +229,27 @@ the tile's single-thread throughput (`IntGemmTests.MicroKernel`, `int-tile` noti
 `neondot` `--bench 128` with `SHARPLIGHT_CPU_INT_GEMM=0` (the f32 GEMM) next to the tier table. An `smmla` 2x8x8x2 tile is
 the next step once .NET exposes i8mm.
 
-Measured on CI (Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, prefill of 128 tokens and decode, best run):
+First CI results (#307, run 46226283204 on main, commit 80a7fd90, 2026-11-29; [benchmarks.md section 182](benchmarks.md)):
+`IntGemmTests` / `MoeIntGemmTests` (with `NeonDotHasTheSdotTile`) pass on both hosts, so `Dp.DotProductBySelectedQuadruplet`
+works as emulated. The tile runs at 120.6 GOP/s on one Neoverse N2 core and 209.5 on one M1 core (4x8, group 32; signed codes the
+same, group 16 82.4 / 150.6). Qwen2.5-0.5B-Instruct Q4_K_M `--cpu --bench 128` prefill (best run) on `neondot`: 427.9 tok/s on the
+tile against 214.4 on the f32 GEMM (`SHARPLIGHT_CPU_INT_GEMM=0`) on the N2 (2.0x), 568.9 against 248.8 on the M1 VM (2.3x); decode
+is unchanged by the switch (55.5 / 81.1 tok/s, the fused int-dot matvec of #302). Against llama.cpp CPU, prefill went from 1.40x /
+1.61x (pp128 / pp512) to 2.87x / 3.31x for the Q4_K_M model on the N2 and from 0.56x / 0.97x to 1.18x / 2.15x for Qwen3-0.6B Q8_0;
+on the M1 VM 2.42x / 3.45x (Q4_K_M) and 0.56x / 0.80x (Q8_0, the one prefill still behind; llama.cpp repacks Q8_0 into `sdot`
+tiles there). The f32 GEMM is slower at prompt sizes everywhere measured, so the defaults stay (4x8, from `IntGemmMinRows` = 16
+rows). The `Integer GEMM sweep` step (`bench/arm64/int_gemm_sweep.sh`, `int-gemm-sweep` notices) times the tile against the 4x4
+tile and the f32 GEMM at 128 rows and against the int-dot matvec at 8 / 16 / 32 rows for the next round.
+
+Tier table of that run (Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, best prefill / best decode tok/s; the M1 VM is noisy, its medians
+are up to 36 % lower: `neon` 60.6, `v128` 106.4 prefill):
+
+| Host | `scalar` | `v128` | `neon` | `neondot` | `neondot`, `SHARPLIGHT_CPU_INT_GEMM=0` |
+| --- | --- | --- | --- | --- | --- |
+| Linux arm64, Neoverse N2, 4 vCPU | 12.7 / 1.44 | 77.2 / 1.43 | 210.2 / 14.2 | 427.9 / 55.5 | 214.4 / 55.8 |
+| macOS arm64, Apple M1 (virtual), 3 vCPU | 8.4 / 5.03 | 152.4 / 5.08 | 94.5 / 15.5 | 568.9 / 81.1 | 248.8 / 82.2 |
+
+Measured on CI before the `sdot` tile and the fused int-dot matvec (run of #292; Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, prefill of 128 tokens and decode, best run):
 
 | Host | `scalar` | `v128` | `neon` | `neondot` |
 | --- | --- | --- | --- | --- |
@@ -283,6 +307,18 @@ decode op time at 13-17 GB/s, the slowest fused form: 4.3 GB/s single-thread on 
 `IntDotSdotTests.MatvecMicroBench` prints the fused kernels' single-thread GB/s on both Arm64 tiers as `int-dot` notices (one per
 tier; for Q5_0 also its two fifth-bit spreads, table and `cmtst`, #326 / benchmarks.md §181). Prefill against llama.cpp with the `sdot` GEMM tile is analysed in #307. The M1 VM is noisy (llama.cpp's sd up to 22 % of the
 mean in this run, 27 % in the one before).
+
+The next run on main (46233111362, commit 8ac1e3aa, the first with #311's reporting; benchmarks.md §170.2) had decode at 3 runs per
+bench: N2 Qwen2.5 75.7 → 49.5 ± 2.6 (0.65x), Qwen3 83.0 → 50.0 ± 0.4 (0.60x); M1 VM Qwen2.5 96.5 → 53.5 ± 4.6 (0.55x), Qwen3
+67.7 → 62.2 ± 4.8 (0.92x); prefill N2 2.75x / 3.29x (Qwen2.5 pp128 / pp512) and 1.26x / 2.13x (Qwen3), M1 2.69x / 2.71x and 0.67x / 0.95x.
+Sharplight's decode sd is 8-9 % of the mean on the M1 VM (1-5 % on the N2), and the same build's M1 decode moves by 20-40 % between
+runs: compare M1 numbers only within a run; decode A/Bs belong on the N2. The profiled run's wall time per decode step equals its
+ops' time on both hosts (N2 21.2 ms wall mean vs 21.8 ms ops, M1 21.0 vs 21.2): there is no per-step overhead outside the ops (thread
+pool wake-ups), so §166's 106 ms wall vs 72.7 ms ops on the M1 did not repeat. The `linux-arm64` job's `Failed tests` step shows
+Sharplight.Cpu.Tests and its `neon`-tier run (with `IntDotSdotTests`) without failures. The M1 `macos` job
+is green as well (Sharplight.Cpu.Tests 0 failed; MoltenVK 0 failed in all four groups). Single-thread fused int-dot rates on
+`neondot`: N2 Q8_0 12.8, Q4_0 6.0, Q5_0 3.9, Q4_K 4.8, Q6_K 6.3 GB/s; M1 13.9, 10.2, 5.2, 12.4, 13.1 GB/s (Q5_0's `cmtst` spread is
+faster than the default offset table on both, #342).
 
 ## Sharplight Studio.app
 
@@ -486,9 +522,16 @@ First run with the annotations: main run [46220253738](https://github.com/infern
 - Metal, f16 range (pre-existing, #312): all four "quantized formats" failures and most of the readable "remaining classes"
   ones are `F16RangeTests` / `MoeTests.RoutedExpertBlockLargeActivations` / `MoeTests.SortedStoreScalesLargeRows` giving NaN or inf:
   `gemm_sg` and the 8x8 MoE GEMM convert activations to f16 without the row-ranged copies (`f16_range_scale`) of the
-  tensor-core paths, so rows beyond 65504 overflow. Fixed by #312 (awaiting the next `metal` run): `gemm_sg` reads the shared
+  tensor-core paths, so rows beyond 65504 overflow. Fixed by #312: `gemm_sg` reads the shared
   row-ranged f16 copy (`to_f16_ranged`, `X_F16`; `f16_range_unscale` / `splitk_reduce` with `X_RS` undo the row scales), and
   `moe_gemm_cm` the ranged expert-sorted rows of `moe_gather_x16` (`X_F16` + `X_SORTED`, row inverses in its store).
+  Confirmed on the runner (#335): in main run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362)
+  (commit 8ac1e3aa, the first `metal` run with #312) the whole Metal job passes with no failed test: unit tests 9 / 0 / 2
+  (passed / failed / skipped, of 11), core 813 / 0 / 1, attention 114 / 0 / 0, quantized formats 617 / 0 / 1, remaining classes
+  485 / 0 / 65 (the five extra skips are the `StreamedExpertsTests` cases below). So the f16 loads compile in MSL and every
+  `F16RangeTests` / large-activation `MoeTests` case passes, with no regression in the other MoE, matmul or fallback tests. The
+  Metal prefill numbers of that job's "LLM benchmark" step are only in its log, which needs a GitHub token, so the cost of
+  `gemm_sg`'s separate x→f16 launch against its halved x reads is not measured yet.
 - Metal, streamed experts: `StreamedExpertsTests` (three tests, five cases) failed with "0 streamed segments" because the Metal
   device does not stream weights (`IComputeDevice.StreamsWeights`); they now skip there (streaming on Metal: #313).
 - Cpu suite: `MoeTests.GatedPairMatchesSeparateActivation(t: 9, intDot: True)` was off by one ulp: the MoE gated activation runs
@@ -497,6 +540,9 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   arithmetic on a padded copy (`UnaryVectorLoops.SiluTail`, `SiluRangeInvarianceTests`).
 - MoltenVK, remaining classes (pre-existing): `ConvMatrixTests` / `ConvChannelsLastTests` fail with `ErrorInitializationFailed`
   (pipeline creation) or all-zero outputs, `MemoryLimitsTests` with out-of-memory on the paravirtual device's staging limits (#323).
+  Fixed by #323: in run 46233111362 the part passes with no failures (624 passed, 40 skipped of 664; the convolution classes have
+  no skip conditions, so the all-zero `StrictMatchesF32` cases were the 33 KB SIMT tile too; `MemoryLimitsTests.SparseBufferSpansSeveralAllocations`
+  skips there, as the device has no sparse binding; #336).
 - Studio.app job: the "Velopack package (pack-studio.sh)" step failed on every main run (#314). pack-studio.sh publishes with
   `SharplightRequireFfmpeg=true` and checks for the native audio library, which studio.yml downloads from native.yml's artifacts but
   the `studio-app` job never had; it now builds both for osx-arm64 itself (cached by `native/**` + `third_party/**`) and turns a
@@ -505,6 +551,25 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   failures were readable; whether `ConvMatrixTests` / `ConvEpilogueTests` (the 8x8 split-f16 `conv_cm`) fail on Metal is among the
   unreadable rest. `tools/xunit-annotations.py` now continues a long list in further annotations ("xunit-failures <part> (2)", ...); the next run's
   complete lists go here (#324).
+  Answered by main run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362) (commit 8ac1e3aa, the first
+  with the continued lists; `python3 bench/arm64/read_ci_results.py --tests --run 46233111362`):
+
+  | Part | Total | Passed | Failed | Skipped |
+  |---|---|---|---|---|
+  | Metal unit tests | 11 | 9 | 0 | 2 |
+  | Metal kernel suite, core | 814 | 813 | 0 | 1 |
+  | Metal kernel suite, attention | 114 | 114 | 0 | 0 |
+  | Metal kernel suite, quantized formats and data kernels | 618 | 617 | 0 | 1 |
+  | Metal kernel suite, remaining classes | 550 | 485 | 0 | 65 |
+  | Linux arm64 Cpu suite / `neon` tier | 2414 / 303 | 2326 / 302 | 0 / 0 | 88 / 1 |
+
+  No Metal part has a failed test, so no `xunit-failures` annotation was written, and `ConvMatrixTests` / `ConvEpilogueTests`
+  pass on the runner's Apple GPU at the strict f32 tolerances (atol 2e-5, rtol 1e-4), including the large-magnitude and wide-range
+  cases. Neither class has a skip condition. The suite does not print which conv kernel `GraphLowerer.ConvMatrixForm` picked, but the
+  runner's Metal device runs the 8x8 simdgroup kernels elsewhere, so these are the 8x8 split-f16 `conv_cm` (`CONV_FRAG8`, PARTS 4) and
+  the reduced-precision PARTS 1 form. A device without matrix features would run the SIMT conv for the same graphs. No bisection with `SHARPLIGHT_CONV_SPLIT_F16=0` or
+  `SHARPLIGHT_MTL_RESIDENCY_SET=0` was needed. The MoltenVK job's lists for that run (`ConvMatrixTests` / `ConvChannelsLastTests` /
+  `MemoryLimitsTests` after #323) are covered by #336.
 
 **Open items of the Metal track** (after round 5):
 - Metal 4 tensor operations (`MTLTensor`, `mpp::tensor_ops::matmul2d`) on M5-class GPUs, once Slang emits MSL 4 and a runner (or a

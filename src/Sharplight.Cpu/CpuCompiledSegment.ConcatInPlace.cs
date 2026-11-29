@@ -13,10 +13,23 @@ internal sealed unsafe partial class CpuCompiledSegment
     private readonly Dictionary<Node, TRef> _concatOutputs = [];
 
     /// <summary>
+    /// Concats whose slice source (a Split) also covers the channels of non-slice inputs (#341, PSA: [Split_0, Add_1] with the
+    /// source's Split_1 half under Add_1): the source's slot and the inputs that write over part of it.
+    /// </summary>
+    private readonly Dictionary<Node, (Value Source, Value[] Overlapping)> _overlappedSources = [];
+
+    /// <summary>Segment order of the nodes (planned when a concat has an overlapped source).</summary>
+    private readonly Dictionary<Node, int> _nodeOrder = [];
+
+    /// <summary>Position in <see cref="_nodeOrder"/> of the node being lowered.</summary>
+    private int _lowering = -1;
+
+    /// <summary>
     /// Plans which values can be written into the output of the channel Concat that reads them. A candidate is a value a
     /// rank-4 f32 Concat along the channels reads once, that is produced in this segment, is not a segment output and not
     /// itself a Concat output; or the source of channel Slices (a Split) that the Concat reads in their order at a
-    /// consistent offset, covering the source's channels exactly. Each value takes at most one concat. Whether the
+    /// consistent offset, the rest of the source's channels covered by other inputs only when the source's readers run before
+    /// the concat (<see cref="OverlappedSourceDiesFirst"/>). Each value takes at most one concat. Whether the
     /// producer then writes in place is decided when it is lowered (<see cref="PlaceInConcat"/>).
     /// </summary>
     private void PlanConcatsInPlace()
@@ -48,9 +61,14 @@ internal sealed unsafe partial class CpuCompiledSegment
                 {
                     var source = slice.Inputs[0];
                     long baseChannel = offsets[i] - start;
-                    if (!_concatSlots.ContainsKey(source) && SliceSourceFits(n, offsets, source, baseChannel) && CanWriteInPlace(source, n))
+                    if (!_concatSlots.ContainsKey(source) && SliceSourceFits(n, offsets, source, baseChannel, out var overlapping)
+                        && CanWriteInPlace(source, n) && (overlapping.Length == 0 || OverlappedSourceDiesFirst(source, n)))
                     {
                         _concatSlots[source] = (n, baseChannel);
+                        if (overlapping.Length > 0)
+                        {
+                            _overlappedSources[n] = (source, overlapping);
+                        }
                     }
                 }
                 else if (n.Inputs.Count(v => v == x) == 1 && !_concatSlots.ContainsKey(x) && CanWriteInPlace(x, n))
@@ -92,10 +110,12 @@ internal sealed unsafe partial class CpuCompiledSegment
 
     /// <summary>
     /// True when channel slices of <paramref name="source"/> read by <paramref name="concat"/> all sit at
-    /// <paramref name="baseChannel"/> + their start, and the concat inputs covering the source's channel range are exactly such slices.
+    /// <paramref name="baseChannel"/> + their start, and the concat inputs covering the source's channel range are such slices or
+    /// non-slice values (<paramref name="overlapping"/>) that will be written over the source's channels they cover.
     /// </summary>
-    private static bool SliceSourceFits(Node concat, long[] offsets, Value source, long baseChannel)
+    private static bool SliceSourceFits(Node concat, long[] offsets, Value source, long baseChannel, out Value[] overlapping)
     {
+        overlapping = [];
         var s = source.Shape;
         if (s.Rank != 4 || s[1].IsSymbolic || baseChannel < 0 || baseChannel + s[1].Fixed > concat.Output.Shape[1].Fixed)
         {
@@ -111,13 +131,130 @@ internal sealed unsafe partial class CpuCompiledSegment
             bool slice = start is not null;
             bool consistent = slice && offsets[j] - start!.Value == baseChannel;
             bool overlaps = offsets[j] < end && xEnd > baseChannel;
-            if ((slice && !consistent) || (overlaps && !consistent) || x == source)
+            if ((slice && !consistent) || x == source || (overlaps && !slice && x.Producer is { Op.Name: "Slice" }))
             {
                 return false;
+            }
+
+            if (overlaps && !slice)
+            {
+                overlapping = [.. overlapping, x];
             }
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// For a slice source whose channels the concat partly overwrites with other inputs: true when everything that may read the
+    /// source (its descendants, up to the concat) runs before the concat and is no segment output, so the concat's copy of an
+    /// overlapping input, the latest write over the source, comes after every read. Whether an overlapping producer may write
+    /// earlier, straight into the concat, is checked when it is lowered (<see cref="OverlappedReadsDone"/>).
+    /// </summary>
+    private bool OverlappedSourceDiesFirst(Value source, Node concat)
+    {
+        if (_nodeOrder.Count == 0)
+        {
+            int i = 0;
+            foreach (var node in _segment.Nodes)
+            {
+                _nodeOrder[node] = i++;
+            }
+        }
+
+        int limit = _nodeOrder[concat];
+        var seen = new HashSet<Value> { source };
+        var pending = new Stack<Value>();
+        pending.Push(source);
+        while (pending.Count > 0)
+        {
+            var v = pending.Pop();
+            if (_segment.Outputs.Contains(v))
+            {
+                return false;
+            }
+
+            if (!_consumers.TryGetValue(v, out var readers))
+            {
+                continue;
+            }
+
+            foreach (var reader in readers)
+            {
+                if (reader == concat)
+                {
+                    continue;
+                }
+
+                if (!_nodeOrder.TryGetValue(reader, out int at) || at >= limit)
+                {
+                    return false;
+                }
+
+                foreach (var y in reader.Outputs)
+                {
+                    if (seen.Add(y))
+                    {
+                        pending.Push(y);
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// For an input <paramref name="v"/> of <paramref name="concat"/> that overlaps its overlapped slice source: true when no
+    /// value viewing the concat's buffer where <paramref name="v"/> goes (the source's Split half, views of it) is read by a node
+    /// that is not lowered yet, so writing <paramref name="v"/> now overwrites nothing still live. Values the source does not
+    /// overlap, or concats without such a source, always pass.
+    /// </summary>
+    private bool OverlappedReadsDone(Node concat, Value v, TRef output, long channel, long channels)
+    {
+        if (!_overlappedSources.TryGetValue(concat, out var plan) || Array.IndexOf(plan.Overlapping, v) < 0)
+        {
+            return true;
+        }
+
+        foreach (var (value, r) in _refs)
+        {
+            if (r.Buf != output.Buf || value == concat.Output || ChannelsDisjoint(r, output, channel, channels))
+            {
+                continue;
+            }
+
+            if (_segment.Outputs.Contains(value))
+            {
+                return false;
+            }
+
+            if (_consumers.TryGetValue(value, out var readers))
+            {
+                foreach (var reader in readers)
+                {
+                    if (reader != concat && (!_nodeOrder.TryGetValue(reader, out int at) || at >= _lowering))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>True when <paramref name="r"/> is a channel range of <paramref name="output"/> outside [channel, channel + channels).</summary>
+    private static bool ChannelsDisjoint(TRef r, TRef output, long channel, long channels)
+    {
+        if (r.Rank != 4 || r.Sym != output.Sym || !r.Strides.AsSpan().SequenceEqual(output.Strides) || r.Dims[0] != output.Dims[0]
+            || r.Dims[2] != output.Dims[2] || r.Dims[3] != output.Dims[3])
+        {
+            return false;
+        }
+
+        long start = r.Offset - output.Offset;
+        return start >= 0 && start + r.Dims[1] <= output.Dims[1] && (start + r.Dims[1] <= channel || start >= channel + channels);
     }
 
     /// <summary>True when <paramref name="v"/> may live in <paramref name="concat"/>'s output: produced here, rank-4 f32 of its batch and size.</summary>
@@ -153,7 +290,13 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         if (y.Sym != output.Sym || y.Dims[0] != output.Dims[0] || y.Dims[2] != output.Dims[2] || y.Dims[3] != output.Dims[3]
-            || slot.Channel + y.Dims[1] > output.Dims[1])
+            || slot.Channel + y.Dims[1] > output.Dims[1] || !OverlappedReadsDone(slot.Concat, v, output, slot.Channel, y.Dims[1]))
+        {
+            return false;
+        }
+
+        // An overlapped source written after an input that covers part of it would overwrite that input.
+        if (_overlappedSources.TryGetValue(slot.Concat, out var plan) && plan.Source == v && plan.Overlapping.Any(_refs.ContainsKey))
         {
             return false;
         }
@@ -185,6 +328,11 @@ internal sealed unsafe partial class CpuCompiledSegment
             bool inPlace = x.Buf == y.Buf && x.Offset == y.Offset + channel && x.Sym == y.Sym && x.Strides.AsSpan().SequenceEqual(y.Strides);
             if (!inPlace)
             {
+                if (!OverlappedReadsDone(n, input, y, channel, x.Dims[1]))
+                {
+                    throw new InvalidOperationException($"Concat {n.Id}: an input would overwrite a slice still read later (concat-in-place plan).");
+                }
+
                 pending.Add(x);
                 offsets.Add(channel);
             }
