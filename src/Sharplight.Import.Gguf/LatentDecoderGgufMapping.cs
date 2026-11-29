@@ -201,6 +201,9 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
         => g.GgufArchitecture == "deepseek2" && g.Int("expert_gating_func", 1) == GatingSigmoid && g.Int("expert_count", 0) == DeepSeekV3Experts
             && g.Int("expert_used_count", 0) == DeepSeekV3ExpertsUsed ? DeepSeekV3Groups : 1;
 
+    /// <summary>The latent decoder's per-layer tensors (GGUF suffix to canonical suffix), for the importance matrix's name inversion (<see cref="GgufLayerNames"/>).</summary>
+    internal static IReadOnlyDictionary<string, string> LayerTensors => s_layer;
+
     /// <summary>Per-layer tensors, GGUF suffix to canonical suffix.</summary>
     private static readonly Dictionary<string, string> s_layer = new(StringComparer.Ordinal)
     {

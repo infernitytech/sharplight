@@ -174,6 +174,9 @@ internal sealed class Qwen35GgufMapping : IGgufArchitectureMapping, IGgufSplitMa
         ["output_hc_up.weight"] = "output_hc.up.weight",
     };
 
+    /// <summary>The per-layer tensors (GGUF suffix to canonical suffix), for the importance matrix's name inversion (<see cref="GgufLayerNames"/>).</summary>
+    internal static IReadOnlyDictionary<string, string> LayerTensors => s_layer;
+
     /// <summary>Per-layer tensors (shared by the trunk and the MTP layers), GGUF suffix to canonical suffix.</summary>
     private static readonly Dictionary<string, string> s_layer = new(StringComparer.Ordinal)
     {
