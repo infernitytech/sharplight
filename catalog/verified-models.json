@@ -13634,6 +13634,290 @@
       ]
     },
     {
+      "id": "gigaam-v3",
+      "name": "GigaAM-v3 (e2e RNN-T)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-pytorch",
+          "label": "F16 PyTorch",
+          "format": "pytorch",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 918920576,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v3",
+          "revision": "7655ad717f8122257385bb4b2f373db3697e8680",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "tokenizer.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1867,
+              "gitOid": "1a435114bb773fddfe73877cbc6da836ef2d6510"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 448928167,
+              "sha256": "afc6dcbae8320ea56f2cddebc0f13fbf62c9d59b6ddcad899782623c8610826a"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 255336,
+              "sha256": "828c12c991019eef952a960661f25a92d6ad279591e2ea466b4aeddf1d20a18a"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "punctuated, cased text: greedy RNN-T token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmV3ParityTests"
+        ]
+      },
+      "notes": "the repository\u0027s \u0060e2e_rnnt\u0060 branch (= main); conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v3 (\u0060e2e_rnnt\u0060 branch)",
+            "formats": "HF (remote-code \u0060gigaam\u0060, \u0060pytorch_model.bin\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-v3-e2e-ctc",
+      "name": "GigaAM-v3 (e2e CTC)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-pytorch",
+          "label": "F16 PyTorch",
+          "format": "pytorch",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 911419222,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v3",
+          "revision": "cec030b4c4f35d928e4a9044a3bdb29ebd499fac",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "tokenizer.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1623,
+              "gitOid": "0ec7d08e5a6d3089406d3c8c1827a4c2f4fa6fbe"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 442405251,
+              "sha256": "9801f83ef3979779982c4f83ec1c234d7571e8c1a5aa2bfc0b09ceb97a16cd75"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 240941,
+              "sha256": "0b9a1960898fbfdf5424ab852ea17445eb3da960fba23e977ff100eb0054fbc8"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "punctuated, cased text: greedy CTC token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmV3ParityTests"
+        ]
+      },
+      "notes": "the repository\u0027s \u0060e2e_ctc\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v3 (\u0060e2e_ctc\u0060 branch)",
+            "formats": "HF (remote-code \u0060gigaam\u0060, \u0060pytorch_model.bin\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-v3-rnnt",
+      "name": "GigaAM-v3 (RNN-T, normalized text)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-pytorch",
+          "label": "F16 PyTorch",
+          "format": "pytorch",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 915998508,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v3",
+          "revision": "c7f128b8accdd9624df905e5c2d7b7a48c27c0d8",
+          "include": [
+            "config.json",
+            "pytorch_model.bin"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2358,
+              "gitOid": "fb8bfa602420a714d74916fcdf02ae86883f5785"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 446387239,
+              "sha256": "a89b662052ad2b8129b334ab45c171b04fc6699d69bd6917575013ff79172ec2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "lower-case characters without punctuation: greedy RNN-T token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmV3ParityTests"
+        ]
+      },
+      "notes": "the repository\u0027s \u0060rnnt\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v3 (\u0060rnnt\u0060 branch)",
+            "formats": "HF (remote-code \u0060gigaam\u0060, \u0060pytorch_model.bin\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-v3-ctc",
+      "name": "GigaAM-v3 (CTC, normalized text)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-pytorch",
+          "label": "F16 PyTorch",
+          "format": "pytorch",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 910630377,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v3",
+          "revision": "15ef3b5a88da78f93134b3cb7f015c70aefa8946",
+          "include": [
+            "config.json",
+            "pytorch_model.bin"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2117,
+              "gitOid": "42208aea01eb1dbf25d6d56be2894e46a793ef10"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 441719299,
+              "sha256": "64d9c925df4bfd57e19f7b26d001106f9c5a35bd088a71c5bde071bf92c4a559"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "lower-case characters without punctuation: greedy CTC token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmV3ParityTests"
+        ]
+      },
+      "notes": "the repository\u0027s \u0060ctc\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v3 (\u0060ctc\u0060 branch)",
+            "formats": "HF (remote-code \u0060gigaam\u0060, \u0060pytorch_model.bin\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
       "id": "gigaam-v4",
       "name": "GigaAM-v4 (RNN-T)",
       "kind": "speech-recognition",

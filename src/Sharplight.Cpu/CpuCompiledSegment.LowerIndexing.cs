@@ -46,6 +46,7 @@ internal sealed unsafe partial class CpuCompiledSegment
         var y = NewDense(n.Output);
         int axis = isNd ? 0 : NormalizeAxis(a.Get("axis", 0L), x.Rank);
         AddStep(new ScatterOp(x, indices, updates, y, axis, isNd, a.Get("reduction", "none")), x, indices, updates, y);
+        OfferInPlace(x, y, indices, updates);
         _refs[n.Output] = y;
     }
 

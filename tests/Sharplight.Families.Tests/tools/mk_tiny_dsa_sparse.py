@@ -4,14 +4,17 @@ every row of the prompt plus 24 greedy tokens, is largest (selections then survi
 
     python mk_tiny_dsa_sparse.py <source dir> <model dir> <index_topk> <heads> <prompt ids comma separated> <seeds>
 
-The sparse test models use index_topk 8 and 16 heads; the reference ids and prompt logits are then written as for the other tiny models.
+<seeds> is a count (seeds 1..N are tried) or =S (only seed S). The sparse test models use index_topk 8 and 16 heads, with the seeds of
+docs/model-support.md section 8.3 (deepseek-v32 =11, glm-moe-dsa =7, hy-v4 =12); the reference ids and prompt logits are then written as for
+the other tiny models.
 """
 import json, os, shutil, sys, torch, transformers
 from safetensors.torch import load_file, save_file
 from transformers import AutoConfig
 
 src, path, topk, heads = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-ids, seeds = [int(x) for x in sys.argv[5].split(",")], int(sys.argv[6])
+ids = [int(x) for x in sys.argv[5].split(",")]
+seeds = [int(sys.argv[6][1:])] if sys.argv[6].startswith("=") else range(1, int(sys.argv[6]) + 1)
 os.makedirs(path, exist_ok=True)
 for n in os.listdir(src):
     if n != "reference_logits.json":
@@ -65,7 +68,7 @@ def smallest_gap(model):
 config = AutoConfig.from_pretrained(path)
 model = getattr(transformers, config.architectures[0]).from_pretrained(path, dtype=torch.float32, config=config, ignore_mismatched_sizes=True)
 best = (-1.0, None)
-for seed in range(1, seeds + 1):
+for seed in seeds:
     candidate = initialize(seed)
     model.load_state_dict({k: v for k, v in candidate.items() if "indexer" in k}, strict=False)
     gap = smallest_gap(model)

@@ -9,7 +9,8 @@ using Sharplight.Tensors;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// ai-sage's GigaAM dual-head ASR checkpoints with a Zapformer encoder (<c>model_type: gigaam</c>, remote code <c>GigaAMModel</c>: GigaAM-v4 with its
+/// ai-sage's GigaAM ASR checkpoints (<c>model_type: gigaam</c>, remote code <c>GigaAMModel</c>). GigaAM-v3's conformer checkpoints map to the
+/// FastConformer encoder (see <c>GigaAmHfMapping.Conformer.cs</c>); the dual-head ones with a Zapformer encoder (GigaAM-v4 with its
 /// <c>rnnt</c> (main) and <c>ctc</c> revisions) → canonical <c>conformer_asr</c> with <c>encoder.type</c> "zapformer" (<c>ConformerAsrAdapter</c>,
 /// <c>ZapformerEncoder</c>), full-context inference. The configuration is the release's Hydra tree under <c>cfg</c>: the torchaudio log-mel front end
 /// (HTK mel filters, a periodic Hann window, frames not centered, ln(max(mel, 1e-9)), no normalization), the encoder and two heads, <c>e2e</c>
@@ -66,15 +67,30 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig config)
     {
-        if (!config.Root.TryGetProperty("cfg", out var cfg) || cfg.ValueKind != JsonValueKind.Object)
+        if (!TryCfg(config, out var cfg))
         {
             yield return "gigaam: no cfg.";
             yield break;
         }
 
+        if (IsConformer(cfg))
+        {
+            foreach (string problem in ValidateConformer(cfg, cfg.GetProperty("encoder")))
+            {
+                yield return problem;
+            }
+
+            if (!cfg.TryGetProperty("preprocessor", out var conformerPre) || !SupportedFrontEnd(conformerPre))
+            {
+                yield return "gigaam: only the uncentered HTK log-mel front end without filter normalization is supported.";
+            }
+
+            yield break;
+        }
+
         if (!cfg.TryGetProperty("encoder", out var encoder) || !Target(encoder).EndsWith("ZapformerEncoder", StringComparison.Ordinal))
         {
-            yield return $"gigaam: only Zapformer encoders are supported (this checkpoint has {Target(encoder)}; GigaAM-v3 and older use a conformer).";
+            yield return $"gigaam: only Zapformer and conformer encoders are supported (this checkpoint has {Target(encoder)}).";
             yield break;
         }
 
@@ -107,6 +123,12 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
                 yield return $"gigaam: unknown FiLM placement '{Str(language.GetProperty("film"), "placement", "")}'.";
             }
 
+            if (Enabled(language, "film") && Str(language.GetProperty("film"), "placement", "every_n") == "custom"
+                && (!language.GetProperty("film").TryGetProperty("layers", out var filmLayers) || filmLayers.ValueKind != JsonValueKind.Array))
+            {
+                yield return "gigaam: a custom FiLM placement needs a list of layers.";
+            }
+
             if (Enabled(language, "late_fusion") && (Str(language.GetProperty("late_fusion"), "fusion", "mlp") != "mlp"
                 || Str(language.GetProperty("late_fusion"), "activation", "relu") != "relu"))
             {
@@ -125,8 +147,7 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
             yield return "gigaam: streaming-only (causal, not dual-mode) Zapformer encoders are not supported.";
         }
 
-        if (!cfg.TryGetProperty("preprocessor", out var pre) || Bool(pre, "center", true) || Str(pre, "mel_scale", "htk") != "htk"
-            || (pre.TryGetProperty("mel_norm", out var melNorm) && melNorm.ValueKind != JsonValueKind.Null))
+        if (!cfg.TryGetProperty("preprocessor", out var pre) || !SupportedFrontEnd(pre))
         {
             yield return "gigaam: only the uncentered HTK log-mel front end without filter normalization is supported.";
         }
@@ -135,8 +156,13 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, object> MapHyperParameters(HfConfig c, HuggingFaceImportOptions options)
     {
+        var cfg = Cfg(c);
+        if (IsConformer(cfg))
+        {
+            return ConformerHyperParameters(cfg);
+        }
+
         string p = Architecture + ".";
-        var cfg = c.Root.GetProperty("cfg");
         var enc = cfg.GetProperty("encoder");
         long[] downsampling = Tuple(enc, "downsampling_factor", "1,2,4,2");
         int count = downsampling.Length;
@@ -148,9 +174,6 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
         long[] layers = Tuple(enc, "num_encoder_layers", "6,8,14,8", count);
         int hidden = enc.TryGetProperty("embed_dim", out var embed) && embed.ValueKind == JsonValueKind.Number ? embed.GetInt32() : (int)dims[0];
         string activation = Str(enc, "activation", "swish").Equals("silu", StringComparison.OrdinalIgnoreCase) ? "silu" : "swish";
-        var pre = cfg.GetProperty("preprocessor");
-        int rate = Int(pre, "sample_rate", 16000);
-        int hop = Int(pre, "hop_length", rate / 100);
         var head = cfg.GetProperty("heads").GetProperty(Head);
         bool ctc = Target(head).EndsWith("CTCHead", StringComparison.Ordinal);
         int classes = ctc ? Int(head, "num_classes", 0) : Int(head.GetProperty("joint"), "num_classes", 0);
@@ -171,26 +194,8 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
             [p + "encoder.norm_eps"] = 1e-6f,
             [p + "decoder.type"] = ctc ? "ctc" : "rnnt",
             [p + "decoder.blank_id"] = classes - 1,
-            [p + "audio.features"] = "log-mel",
-            [p + "audio.sample_rate"] = rate,
-            [p + "audio.fft_size"] = Int(pre, "n_fft", rate / 40),
-            [p + "audio.window_size"] = Int(pre, "win_length", rate / 40),
-            [p + "audio.periodic_window"] = true,
-            [p + "audio.hop_length"] = hop,
-            [p + "audio.mel_bins"] = Int(pre, "features", 64),
-            [p + "audio.center"] = false,
-            [p + "audio.drop_last_frame"] = false,
-            [p + "audio.pad_mode"] = "constant",
-            [p + "audio.log_base"] = "e",
-            [p + "audio.log_floor"] = 1e-9,
-            [p + "audio.dynamic_range"] = 0.0,
-            [p + "audio.log_offset"] = 0.0,
-            [p + "audio.log_scale"] = 1.0,
-            [p + "audio.mel_normalize"] = "none",
-            [p + "audio.variable_length"] = true,
-            [p + "audio.max_frames"] = WindowSeconds * (long)rate / hop,
-            [p + "audio.chunk_samples"] = WindowSeconds * rate,
         };
+        AddFrontEnd(hp, cfg.GetProperty("preprocessor"));
         if (Conditioning(cfg) is { } language)
         {
             // The language tag becomes a normalized slot vector (the encoder's language prompt); "auto" is slot 0, the languages follow, a mix
@@ -253,7 +258,12 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
-        long[] layers = Tuple(c.Root.GetProperty("cfg").GetProperty("encoder"), "num_encoder_layers", "6,8,14,8");
+        if (IsConformer(Cfg(c)))
+        {
+            return ConformerWeights(tensors);
+        }
+
+        long[] layers = Tuple(Cfg(c).GetProperty("encoder"), "num_encoder_layers", "6,8,14,8");
         long[] firstLayer = new long[layers.Length];
         for (int s = 1; s < layers.Length; s++)
         {
@@ -338,12 +348,17 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, IWeightSource> MapAttachments(HfConfig config, string directory)
     {
-        var pre = config.Root.GetProperty("cfg").GetProperty("preprocessor");
+        var pre = Cfg(config).GetProperty("preprocessor");
         int rate = Int(pre, "sample_rate", 16000);
         int fft = Int(pre, "n_fft", rate / 40);
         int mels = Int(pre, "features", 64);
         double low = pre.TryGetProperty("lowfreq", out var lf) && lf.ValueKind == JsonValueKind.Number ? lf.GetDouble() : 0.0;
         double? high = pre.TryGetProperty("highfreq", out var hf) && hf.ValueKind == JsonValueKind.Number ? hf.GetDouble() : null;
+        if (IsConformer(Cfg(config)))
+        {
+            return ConformerAttachments(mels, fft, rate, low, high, Int(pre, "win_length", rate / 40));
+        }
+
         return new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
         {
             ["feature-extractor/mel-filters"] = new MemoryWeightSource(
@@ -357,9 +372,8 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
     /// </summary>
     public void AddMetadata(IDictionary<string, object> metadata, HfConfig config, string directory)
     {
-        var cfg = config.Root.GetProperty("cfg");
-        JsonElement decoding = default;
-        bool hasDecoding = cfg.TryGetProperty("decodings", out var decodings) && decodings.TryGetProperty(Head, out decoding);
+        var cfg = Cfg(config);
+        bool hasDecoding = TryDecoding(cfg, out var decoding);
         if (hasDecoding && decoding.TryGetProperty("vocabulary", out var vocabulary) && vocabulary.ValueKind == JsonValueKind.Array
             && (!decoding.TryGetProperty("model_path", out var path) || path.ValueKind == JsonValueKind.Null))
         {
@@ -394,6 +408,38 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
         {
             metadata["tokenizer.unknown_token_id"] = unknown;
         }
+    }
+
+    /// <summary>torchaudio's uncentered HTK log-mel front end without filter normalization (GigaAM's FeatureExtractor).</summary>
+    private static bool SupportedFrontEnd(JsonElement pre)
+        => !Bool(pre, "center", true) && Str(pre, "mel_scale", "htk") == "htk"
+           && (!pre.TryGetProperty("mel_norm", out var melNorm) || melNorm.ValueKind == JsonValueKind.Null);
+
+    /// <summary>The front end's hyper-parameters: torchaudio's log-mel spectrogram, ln(max(mel, 1e-9)), windows of up to <see cref="WindowSeconds"/>.</summary>
+    private void AddFrontEnd(Dictionary<string, object> hp, JsonElement pre)
+    {
+        string p = Architecture + ".";
+        int rate = Int(pre, "sample_rate", 16000);
+        int hop = Int(pre, "hop_length", rate / 100);
+        hp[p + "audio.features"] = "log-mel";
+        hp[p + "audio.sample_rate"] = rate;
+        hp[p + "audio.fft_size"] = Int(pre, "n_fft", rate / 40);
+        hp[p + "audio.window_size"] = Int(pre, "win_length", rate / 40);
+        hp[p + "audio.periodic_window"] = true;
+        hp[p + "audio.hop_length"] = hop;
+        hp[p + "audio.mel_bins"] = Int(pre, "features", 64);
+        hp[p + "audio.center"] = false;
+        hp[p + "audio.drop_last_frame"] = false;
+        hp[p + "audio.pad_mode"] = "constant";
+        hp[p + "audio.log_base"] = "e";
+        hp[p + "audio.log_floor"] = 1e-9;
+        hp[p + "audio.dynamic_range"] = 0.0;
+        hp[p + "audio.log_offset"] = 0.0;
+        hp[p + "audio.log_scale"] = 1.0;
+        hp[p + "audio.mel_normalize"] = "none";
+        hp[p + "audio.variable_length"] = true;
+        hp[p + "audio.max_frames"] = WindowSeconds * (long)rate / hop;
+        hp[p + "audio.chunk_samples"] = WindowSeconds * rate;
     }
 
     private static string Target(JsonElement node)

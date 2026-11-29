@@ -22,7 +22,10 @@ internal static class AudioFeatureExtractors
         var component = model.Description.Component(role);
         return component.ConfigValue("type", "") switch
         {
-            LogMelSpectrogram.Type => new LogMelSpectrogram(component, model.ReadAttachment(component.Role, ModelComponentAttachments.MelFilters)),
+            LogMelSpectrogram.Type => new LogMelSpectrogram(
+                component,
+                model.ReadAttachment(component.Role, ModelComponentAttachments.MelFilters),
+                component.Attachments.ContainsKey(ModelComponentAttachments.Window) ? model.ReadAttachment(component.Role, ModelComponentAttachments.Window) : default),
             WaveformFeatures.Type => new WaveformFeatures(component),
             KaldiFilterBank.Type => new KaldiFilterBank(component),
             var other => throw new NotSupportedException(

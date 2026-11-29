@@ -5,6 +5,9 @@ smallest relative gap between the last picked and the first dropped group score,
 
     python mk_tiny_group_sparse.py <source dir> <model dir> <prompt> <seeds> key=value ...
 
+<seeds> is a count (seeds 1..N are tried) or =S (only seed S; the test models use minimax-m3 =11 and glm5-next =8, see docs/model-support.md
+section 8.3).
+
 The key=value pairs override the text config (e.g. index_block_size=4 index_topk_blocks=3 for MiniMax-M3, index_topk=8 index_kpool=4
 index_n_heads=16 for GLM-5.3-Flash). The sparse test models are
   tiny-random-minimax-m3-sparse   index_block_size=4 index_topk_blocks=3 index_local_blocks=1
@@ -15,7 +18,8 @@ import json, os, shutil, sys, torch, transformers
 from safetensors.torch import load_file, save_file
 from transformers import AutoConfig, AutoTokenizer
 
-src, path, prompt, seeds = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+src, path, prompt = sys.argv[1], sys.argv[2], sys.argv[3]
+seeds = [int(sys.argv[4][1:])] if sys.argv[4].startswith("=") else range(1, int(sys.argv[4]) + 1)
 overrides = {k: json.loads(v) for k, v in (a.split("=", 1) for a in sys.argv[5:])}
 os.makedirs(path, exist_ok=True)
 for n in os.listdir(src):
@@ -84,7 +88,7 @@ def smallest_gap(model):
 
 config = AutoConfig.from_pretrained(path)
 best = (-1.0, None)
-for seed in range(1, seeds + 1):
+for seed in seeds:
     # Written and loaded again, so that transformers maps the checkpoint layout onto its modules.
     save_file(initialize(seed), weights, metadata={"format": "pt"})
     model = getattr(transformers, config.architectures[0]).from_pretrained(path, dtype=torch.float32, config=config)
