@@ -23587,6 +23587,45 @@ End to end: Qwen3-0.6B Q8_0 re-quantized with `sharplight-convert quantize -t q5
 ISA and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`; `IntDotSdotTests` covers the five formats (random rows, ggml fixture
 records, two rows vs one). The `int-dot neondot` / `int-dot neon` notices of the next macos.yml run carry the Arm64 numbers.
 
+### 184.1 Arm64 numbers from CI (#345): all five fused forms beat decode + dot on the N2 (1.2-2.8x); Q5_1 takes Q5_0's per-form spread
+
+`macos.yml` run [46239182931](https://github.com/infernitytech/sharplight/actions/runs/46239182931) on main, commit 28f9b18c (the
+first with #328 and #327's row pairs, before #342's per-form Q5_0 spread), job `linux-arm64` (Neoverse N2, 4 vCPU); raw annotations
+and test counts in [`bench/results/arm64-345/`](../bench/results/arm64-345) (`python3 bench/arm64/read_ci_results.py --run 46239182931`).
+
+`IntDotSdotTests.MatvecMicroBench`, one thread, 16 MiB of K = 1024 rows, weight GB/s (fused / decode = the fused speed-up over
+decode + dot; pairs = `FusedDot2` row pairs against one row at a time):
+
+| format | `neondot` decode + dot | `neondot` fused | fused / decode | pairs / fused | `neon` decode + dot | `neon` fused | fused / decode | pairs / fused |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| q4_1 | 3.5 | 6.2 | 1.75x | 1.18x | 1.8 | 4.7 | 2.62x | 1.09x |
+| q5_1 | 3.6 | 4.4 | 1.20x | 0.97x | 2.0 | 3.5 | 1.76x | 0.86x |
+| q5_k | 3.3 | 5.5 | 1.65x | 1.04x | 1.8 | 4.0 | 2.19x | 1.02x |
+| iq4_nl | 3.6 | 7.9 | 2.16x | 1.09x | 1.7 | 4.7 | 2.69x | 1.00x |
+| iq4_xs | 3.1 | 6.6 | 2.11x | 1.06x | 1.6 | 4.4 | 2.79x | 1.01x |
+| *q4_0 (§170)* | 3.6 | 6.0 | 1.65x | 1.41x | 1.7 | 4.7 | 2.73x | 1.00x |
+| *q5_0 (table)* | 3.5 | 4.1 | 1.14x | 1.20x | 1.9 | 3.9 | 2.08x | 0.96x |
+
+So the x86 emulation's ranking holds on the N2 (IQ4_NL / IQ4_XS gain most, Q5_1 least), with larger gains on `neon`, where decode +
+dot's widening products are slow. The codebook formats reach Q4_0's rate and beyond (the `tbl` lookup is no costlier than Q4_0's
+subtract), Q5_K is 0.9x Q4_K's fused rate (5.5 vs 6.3; the qh shifts), Q4_1's mins from the group sums cost nothing measurable.
+The row pairs add 0-18 % on the sdot form and nothing on `neon`, as for the K-quants in §183.
+
+Q5_1 is faster than decode + dot (1.20x / 1.76x) but, like Q5_0 in this run, it ran on the offset table `Q5SpreadTable`. In the
+same run the table / register comparison for Q5_0 was 4.6 vs 5.9 GB/s on `neondot` (cmtst 1.28x) and 3.8 vs 3.7 on `neon`, which
+is what made #342 pick the spread per form. Q5_1's blocks spread the fifth bit exactly as Q5_0's do (`Q5_1SdotBlock<TSpread>`), so
+since #345 Q5_1 follows the same per-form default: `Q5SpreadCompare` on the `sdot` forms, `Q5SpreadTable` on `neon`, and
+`SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces either (one- and two-row dots). The micro bench now prints a `q5_1 ... spread` line too,
+and `IntDotSdotTests.Q5SpreadsMatch` checks both spreads bit for bit on Q5_1. The Arm64 Q5_1 figures with the register spread come
+from the first macos.yml run on main with #345 (#396).
+
+Tests on the Arm64 runners in this run: Sharplight.Cpu.Tests 2382 passed / 0 failed (88 skipped) on the N2, its `neon`-tier run
+354 / 0 (1 skipped), so `IntDotSdotTests` passed on both forms there. The later run
+[46307700909](https://github.com/infernitytech/sharplight/actions/runs/46307700909) (4c2d463a, with #342) repeats the five rows
+within 0.1 GB/s (Q5_1 still on the table there: 4.4 / 3.5 GB/s) and its Arm64 tests are green again (2398 / 0 on the N2, 354 / 0
+on `neon`). No Apple M1 rows: the micro bench step on macOS is in the `metal-bench` job, which runs only on `macos/metal-*`
+branches, so main runs skip it.
+
 ## 185. ONNX CPU: yolov10n PSA's `/model.10/Concat` with no copy left (the Split source `cv1` writes into the concat too, the ffn residual over its dead Split half; Concat 5 → 4 ops, 0.291-0.311 → 0.261-0.287 ms; whole-model minima within the host's noise) (AMD EPYC 7663, 8 threads, loaded shared host) (2026-11-29)
 
 Follow-up of §180 (issue #341). Data: `bench/results/s185` (`ab.sh`, interleaved main / branch, yolov10n b1,
@@ -24762,3 +24801,94 @@ the driver's ptxas code (§92 found the driver's faster for most kernels on Blac
 **Decision.** The load order stays: `cubin/` (driver), then `cubin-arch/`, then PTX. The arch cubins remove the JIT, about 2 s of the
 first load of an 8B model, and cost nothing at run time. A cubin from the driver, where one is stored, is still preferred, because it was
 built by the newer compiler.
+
+## 202. MoE experts on disk, round 15: the CUDA prefill reads the next layer's predicted experts while this layer computes (prompt at 6 GB/s 3.84 → 3.52 s at 0.6 GiB, 4.31 → 3.13 s at 4 GiB; on a PCIe 5 NVMe 2.77 → 2.42 s and 3.22 → 2.31 s, faster than resident experts' 2.64 s; 0.7 GB fewer bytes read at 0.6 GiB; logits bit-identical to resident experts) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 6000 Blackwell Max-Q, Ryzen 9 9950X) (2026-11-29)
+
+Issue #298, on top of round 14 (§164). Host: fedora-blackwell, Ryzen 9 9950X, RTX PRO 6000 Blackwell Max-Q (96 GB, capped by
+`--gpu-mem 6` as in §164), Samsung 9100 PRO (PCIe 5) NVMe with io_uring (qd32). Model, prompt and placement as in §160 / §164: 1705
+tokens, 2048 rows per pass, `--provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk`, 39 layers / 17.7 GiB of experts on disk. The
+read-bound case of §164 (68a2a82ba96a's 6.6 GB/s drive) is emulated with `SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=6000` (thread reader).
+Logs are in [`bench/results/s202`](../bench/results/s202).
+
+### 202.1 Where round 14's prefill waited
+
+In round 14's copy loop, a layer's chunks are read one ahead of the copy. The next layer's first-chunk prediction (§160) was submitted at
+the layer's first `Acquire`, behind that chunk's reads but ahead of the following chunks' read-ahead. So it delayed the layer it ran in.
+Once the layer's last chunk arrived, the drive had nothing queued while the layer computed and the next layer ran its attention and
+prediction. Measured with round 14's build (one generated token, so the bytes are the prompt's):
+
+| cache | drive | prompt | prediction off (`SHARPLIGHT_EXPERT_PREDICT=0`) |
+|---|---|---:|---:|
+| 0.6 GiB | NVMe | 2.79 s, 17.15 GB | 2.62 s, 16.23 GB |
+| 0.6 GiB | 6 GB/s | 3.85 s, 17.15 GB, waited 1.84 s | 3.56 s, 16.24 GB |
+
+Turning the prediction off was faster. Resident experts on the same placement (`--batch 2048`, streamed from host memory) take 2.64 s.
+At 6 GB/s the reads alone need 2.7-2.9 s, so the copy loop left about 1 s of the drive idle.
+
+### 202.2 The change
+
+- **Chunked acquires.** `CudaSegment.CopyDiskExperts` acquires with `ExpertStore.Acquire(…, chunked: true)`. Pending predictions are not
+  submitted inside the loop, and the arriving weights' pending predictions are dropped, since the pass reads what it lacks itself. The
+  weights' predicted slots that a chunk does not take stay unevictable for the pass's later chunks; before, the first chunk's `Acquire`
+  released them. `ExpertStore.EndChunkedPass` frees the leftovers, the wrong predictions, after the weight's last chunk.
+- **The next layer read ahead whole.** Once every chunk the layer still needs is cached or being read (`ExpertStore.HoldsOrReads`),
+  `ExpertStore.ReadAheadPredictions` submits the pending next-layer prediction. This happens right after the layer's last `Prefetch`, and
+  again after its last chunk and its release. For a first-chunk prediction it reads every predicted expert, not only the first chunk, as
+  far as each pool keeps one chunk takeable for the predicted pass's own reads. Experts the cache already holds are held for that pass
+  too (otherwise the reads behind them could evict them). These reads overlap the layer's compute, the next layer's attention and its
+  prediction.
+- The CPU passes (`MatMulIdOp.RunFromDisk`, decode) acquire as before.
+
+### 202.3 Runs
+
+`prefill.sh` (main before #298 as the baseline, against this build), two rounds of one generated token each, values from `run1.txt`:
+
+| drive | cache | build | prompt (r1 / r2) | read | read waits | predicted reads / used |
+|---|---|---|---:|---:|---:|---:|
+| NVMe | 0.6 GiB | main | 2.80 / 2.74 s | 17.15 GB | 0.77 s | 15,664 / 13,948 |
+| NVMe | 0.6 GiB | **this** | **2.41 / 2.42 s** | 16.43 GB | 0.21 s | 22,187 / 21,889 |
+| NVMe | 4 GiB | main | 3.29 / 3.16 s | 16.46 GB | 1.16 s | 22,200 / 21,652 |
+| NVMe | 4 GiB | **this** | **2.33 / 2.29 s** | 16.42 GB | 0.11 s | 22,196 / 21,908 |
+| 6 GB/s | 0.6 GiB | main | 3.85 / 3.83 s | 17.15 GB | 1.84 s | 15,664 / 13,948 |
+| 6 GB/s | 0.6 GiB | **this** | **3.52 / 3.52 s** | 16.43 GB | 1.40 s | 22,188 / 21,889 |
+| 6 GB/s | 4 GiB | main | 4.32 / 4.30 s | 16.46 GB | 2.28 s | 22,209 / 21,660 |
+| 6 GB/s | 4 GiB | **this** | **3.13 / 3.12 s** | 16.43 GB | 0.95 s | 22,205 / 21,908 |
+
+- Prompt -8 to -28 %. On the PCIe 5 drive both caches now beat resident experts (2.64 s), whose banks are streamed from host memory.
+- At 0.6 GiB the next layer's first-chunk prediction now reads all its predicted experts instead of the first chunk. So 98.7 % of the
+  predicted reads are used instead of 89 %, and 0.7 GB fewer bytes are read.
+- At 6 GB/s the reads alone take 2.74 s (16.43 GB). The 4 GiB cache gets within 0.4 s of that. The 0.6 GiB cache gets within 0.8 s: its
+  pools leave room for less than the next layer's whole read-ahead, and the rest is read inside the next layer's loop.
+- Before, 4 GiB was slower than 0.6 GiB: the plain prediction of a pass that fits the cache was submitted at the layer's first
+  `Acquire`, the case §202.1 describes. Now it is faster.
+
+64-token decode on the NVMe (`decode_*`) is unchanged: 18.23 → 18.10 tok/s at 0.6 GiB, 26.21 → 26.23 tok/s at 4 GiB (the CPU decodes the
+disk layers, `ExpertStore.SplitsDecode` off as in §164).
+
+The last-token logits of both caches, on both drives, are bit-identical to resident experts on the same placement
+(`run1/logits.sha256`, `d195e9bc…`; this GPU's kernels differ from §164's RTX PRO 4500, `f11d88a7…`).
+
+### 202.4 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests (new `ExpertStoreTests.AChunkedPassHoldsThePredictionBack_ThenReadsItAheadWhole_AndItsChunksKeepTheRestPredicted`: a chunked pass submits no prediction; the read-ahead reads every predicted expert, cached ones held too; the next layer's later chunks find them after reads that fill the takeable slots) | 1712 / 0 failed / 331 skipped |
+| Sharplight.Vulkan.Tests on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`), `StreamedExpertsTests` | 12 / 0 failed / 2 skipped (no sparse expert compilation, as on main) |
+| Sharplight.Cuda.Tests `DiskExpertRelayoutTests` | 1 / 0 failed |
+| Sharplight.Cpu.Tests `DiskExpertTests`, `DiskExpertPredictionTests` | 19 / 0 failed |
+
+### 202.5 Reproduce
+
+```bash
+M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+bench/results/s202/prefill.sh <main build>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M bench/results/s144/prompt.txt bench/results/s202/run1
+```
+
+Not done in this round, and moved to round 16 (#398):
+- the measurement on 68a2a82ba96a's real 6.6 GB/s drive;
+- split decode with experts on disk;
+- Vulkan streaming from the cache;
+- spare VRAM as a second tier, GPUDirect Storage;
+- DeepSeek-V3.1 read-bound;
+- a bandwidth limit on the io_uring reader;
+- Qwen3.8-Flash-Next against llama.cpp.

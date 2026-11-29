@@ -45,7 +45,7 @@ internal static unsafe partial class IntDot
             WeightFormat.Q4_K => DotQ4KSdot<TOps>(row, x, k),
             WeightFormat.Q6_K => DotQ6KSdot<TOps>(row, x, k),
             WeightFormat.Q4_1 => DotBlocks32Sdot<TOps, Q4_1SdotBlock>(row, x, k),
-            WeightFormat.Q5_1 => DotBlocks32Sdot<TOps, Q5_1SdotBlock>(row, x, k),
+            WeightFormat.Q5_1 => DotQ5_1Sdot<TOps>(row, x, k),
             WeightFormat.IQ4_NL => DotBlocks32Sdot<TOps, Iq4NlSdotBlock>(row, x, k),
             WeightFormat.Q5_K => DotQ5KSdot<TOps>(row, x, k),
             WeightFormat.IQ4_XS => DotIq4XsSdot<TOps>(row, x, k),
@@ -80,7 +80,7 @@ internal static unsafe partial class IntDot
                 DotBlocks32Sdotx2<TOps, Q4_1SdotBlock>(row0, row1, x, k, out r0, out r1);
                 break;
             case WeightFormat.Q5_1:
-                DotBlocks32Sdotx2<TOps, Q5_1SdotBlock>(row0, row1, x, k, out r0, out r1);
+                DotQ5_1Sdotx2<TOps>(row0, row1, x, k, out r0, out r1);
                 break;
             case WeightFormat.IQ4_NL:
                 DotBlocks32Sdotx2<TOps, Iq4NlSdotBlock>(row0, row1, x, k, out r0, out r1);
