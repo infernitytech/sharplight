@@ -23328,7 +23328,68 @@ The Q5_0 matvecs per call in the decode profile (`--bench 512`, T=1, 65 steps) m
 0.191 → 0.228 ms (M1), up 0.185 → 0.194 / 0.181 → 0.215 ms; Q5_0 is now 56 % (N2) / 62 % (M1) of the decode op time. Qwen3-0.6B
 (no Q5_0) moved by +43 % on the M1 (other merges between the two runs and the VM's noise; llama.cpp's own M1 tg128 sd is 26 %). The table thus cost Qwen2.5 about 5 % (N2) to 20 % (M1)
 of its decode; the register form, at 1.3x / 2.2x the table's single-thread rate, should more than make up for it. The decode
-figures with the new default come from the next macos.yml run on main (#347).
+figures with the new default come from the next macos.yml run on main (#347, below).
+
+#### With the per-form default (#347)
+
+`macos.yml` run [46247231901](https://github.com/infernitytech/sharplight/actions/runs/46247231901) on main, commit b7ad0e35
+(the first finished run with #342; also carries #327 / #344's two-row dots and #328's fused Q4_1 .. IQ4_XS forms, none of which
+touch Qwen2.5's Q4_K / Q6_K / Q8_0 matmuls), raw annotations in [`bench/results/arm64-347/`](../bench/results/arm64-347)
+(`python3 bench/arm64/read_ci_results.py --run 46247231901`). The run between, 46239182931 (#344's, `bench/results/arm64-344/`,
+commit 28f9b18c: row pairs, still the table on every form), separates the spread from the row pairs.
+
+`IntDotSdotTests.MatvecMicroBench`, Q5_0, one thread, weight GB/s (same setup as above):
+
+| host, tier | spread: table | spread: cmtst | fused, table default (46233111362) | fused, table + row pairs (46239182931) | **fused, per-form default** | row pairs (of fused) |
+| --- | --- | --- | --- | --- | --- | --- |
+| N2 `neondot` | 4.6 | 5.9 | 3.9 | 4.1 (pairs 4.9) | **5.9** | 6.1 (1.02x) |
+| N2 `neon` | 3.8 | 3.7 | 2.6 | 3.9 (pairs 3.8) | **3.9** | 3.8 (0.96x; pairs off here since #344) |
+| M1 `neondot` | 4.9 | 10.1 | 5.2 | – (not in `arm64-344`) | **7.7** | 11.1 (1.44x) |
+| M1 `neon` | 7.1 | 5.4 | 3.0 | – | **5.7** | 7.3 (1.28x; pairs off here since #344) |
+
+So fused `neondot` now runs at the spread line's cmtst figure on the N2 (5.9 = 5.9), 1.44x the table build's fused 4.1 in #344's
+run, and `neon` keeps the table's rate. On the M1 the fused `neondot` figure rose 5.2 → 7.7 GB/s (1.48x, also above the 7.3 before
+#326) but stays below the spread line's 10.1. That gap is not the default selection: the fused pass dispatches the very instance the
+spread line calls (`DotQ5_0Sdot<IntDotSdotNeon, Q5SpreadCompare>`, `s_q5Spread` unset), and `neon`, whose default is the table, shows
+the same ratio against its own spread line (fused 5.7 vs table 7.1, 0.80x; neondot 0.76x), while on the N2 both agree within 3 %. Since
+#327 the fused figure is the best of 25 rounds alternating with the two-row pass, the spread line the best of 7 back-to-back rounds;
+on the M1 VM (whose `neon` table figure itself moved 3.0 → 7.1 between runs) the two measurements differ by 20-25 %. The decode
+profile below confirms the gain on the M1 independently.
+
+On the N2 the two-row dot now gains little over the faster one-row dot (`neondot` 1.02x, against 1.20x with the table; presumably
+the pair's saving, one activation pass for two rows, matters less once the spread no longer waits on table loads); on the M1 it
+still gains 1.44x. The M1's `neon` tier, for which #344 turned Q5_0 pairs off from the N2's 0.96x, gains 1.28x there, but the M1
+decodes on `neondot`, so that does not matter for it.
+
+Decode against llama.cpp 1ab7e5a CPU (tok/s; Sharplight 3 runs of 64 steps after the 128-token prompt, llama.cpp tg128; ratio in brackets):
+
+| Host | Model | table (46233111362) | table + row pairs (46239182931) | **per-form default (46247231901)** | same, `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` |
+| --- | --- | --- | --- | --- | --- |
+| N2, 4 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 49.5 ± 2.6 / 75.7 (0.65x) | 52.1 ± 3.2 / 81.4 (0.64x) | **56.4 ± 0.4** / 80.2 ± 1.2 (**0.70x**) | 58.1 ± 1.6 (0.72x) |
+| N2, 4 vCPU | Qwen3-0.6B Q8_0 | 50.0 ± 0.4 / 83.0 (0.60x) | 53.7 ± 2.0 / 89.2 (0.60x) | 54.7 ± 1.4 / 89.4 ± 0.7 (0.61x) | 54.6 ± 1.1 (0.61x) |
+| M1 VM, 3 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 53.5 ± 4.6 / 96.5 (0.55x) | 32.4 ± 2.1 / 56.4 (0.57x) | 44.3 ± 4.3 / 60.0 ± 10.1 (**0.74x**) | 42.1 ± 3.5 (0.70x) |
+| M1 VM, 3 vCPU | Qwen3-0.6B Q8_0 | 62.2 ± 4.8 / 67.7 (0.92x) | 34.9 ± 6.1 / 45.2 (0.77x) | 35.9 ± 6.9 / 48.6 ± 6.9 (0.74x) | 36.6 ± 7.0 (0.75x) |
+
+On the N2, Qwen2.5 decode is back above §170.1's 51.7 (before #326): +14 % over the table run, +8 % over the table + row pairs run,
+against llama.cpp 0.65x → 0.70x. On the M1 VM the tok/s fell below the table run (53.5 → 44.3), but so did llama.cpp (96.5 → 60.0) and
+Qwen3-0.6B, which has no Q5_0 (62.2 → 35.9): the VM was slower in this run (CLAUDE.md: M1 decode moves 20-40 % between runs). Within
+the run the ratio to llama.cpp rose from 0.55x to 0.74x, and the decode profile (`--bench 512`, T=1, 65 steps; ms per call) shows the
+Q5_0 matvecs, and only they, getting faster:
+
+| | N2: table | N2: table + pairs | **N2: per-form** | M1: table | M1: table + pairs | **M1: per-form** |
+| --- | --- | --- | --- | --- | --- | --- |
+| gate (Q5_0 4864x896+Silu) | 0.219 | 0.207 | **0.183** | 0.228 | 0.347 | **0.152** |
+| up (Q5_0 4864x896) | 0.194 | 0.183 | **0.161** | 0.215 | 0.319 | **0.135** |
+| all Q5_0, ms per step | 12.2 | 11.7 | **10.4** | 13.1 | 20.6 | **8.7** |
+| other ops, ms per step | 9.6 | 9.4 | 9.4 | 8.0 | 14.3 | 10.2 |
+| Q5_0 share of decode op time | 56 % | 55 % | **52 %** | 62 % | 59 % | **46 %** |
+
+On the N2 the other ops stay at 9.4-9.6 ms per step while Q5_0 drops 12.2 → 10.4 ms (-15 %, -11 % against the pairs run). On the M1
+the other ops took 27 % longer than in the table run (a slower VM), yet Q5_0 took 34 % less (13.1 → 8.7 ms per step); per unit of
+"other ops" time the Q5_0 matvecs went from 1.64x (table) and 1.44x (table + pairs) to 0.86x. So the M1's lower tok/s is the
+VM, not the register spread; the profiled run's own step (wall 18.5 ms, ops 18.9 ms) is faster than the table run's (21.0 / 21.2).
+With row pairs off, Qwen2.5 decode is within one sd of the default on both hosts (N2 58.1 ± 1.6 vs 56.4 ± 0.4, M1 42.1 vs 44.3),
+on the N2 in line with its 1.02x micro bench figure; the M1's 1.44x for the two-row dot does not show above its decode noise.
 
 ## 182. Arm64 CPU: first CI numbers of the `sdot` integer GEMM tile (4x8 on `neondot`; Qwen2.5-0.5B Q4_K_M prefill 128 on the tile vs the f32 GEMM 214 → 428 tok/s on Neoverse N2, 249 → 569 on the M1 VM; tile 121 / 210 GOP/s on one core; pp512 vs llama.cpp CPU 1.61x → 3.31x for Q4_K_M, 0.97x → 2.15x for Q8_0 on the N2) (GitHub `ubuntu-24.04-arm` and `macos-15` runners) (2026-11-29)
 
