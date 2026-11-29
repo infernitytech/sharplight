@@ -18,8 +18,17 @@ internal sealed class RequantizedWeightSource : IWeightSource
     private readonly long _rowElements;
     private readonly long _srcRowBytes;
     private readonly long _dstRowBytes;
+    private readonly float[]? _importance;
+    private readonly long _rowsPerSlice;
 
-    public RequantizedWeightSource(WeightInfo weight, DataType to, IWeightRequantizer requantizer)
+    /// <param name="weight">The weight to convert.</param>
+    /// <param name="to">The target type.</param>
+    /// <param name="requantizer">Converts the rows.</param>
+    /// <param name="importance">
+    /// Importance weights: <c>S · K</c> values for <c>S</c> equal slices of the rows (experts of a stacked weight; 1 otherwise), or
+    /// <see langword="null"/>.
+    /// </param>
+    public RequantizedWeightSource(WeightInfo weight, DataType to, IWeightRequantizer requantizer, float[]? importance = null)
     {
         _source = weight.Source;
         _from = weight.Type;
@@ -30,6 +39,14 @@ internal sealed class RequantizedWeightSource : IWeightSource
         _srcRowBytes = _from.ByteSize(_rowElements);
         _dstRowBytes = _to.ByteSize(_rowElements);
         ByteLength = _rows * _dstRowBytes;
+        _importance = importance;
+        long slices = importance is null ? 1 : importance.LongLength / _rowElements;
+        if (importance is not null && (slices < 1 || slices * _rowElements != importance.LongLength || _rows % slices != 0))
+        {
+            throw new ArgumentException($"{importance.LongLength} importance values do not fit {weight.Name} ({_rows} rows of {_rowElements}).", nameof(importance));
+        }
+
+        _rowsPerSlice = _rows / slices;
     }
 
     public long ByteLength { get; }
@@ -48,10 +65,19 @@ internal sealed class RequantizedWeightSource : IWeightSource
         while (offset < end)
         {
             long rows = Math.Min(rowsPerChunk, _rows - row);
+            ReadOnlySpan<float> importance = default;
+            if (_importance is not null)
+            {
+                // A chunk never crosses a slice (expert) boundary: each slice has its own vector.
+                long slice = row / _rowsPerSlice;
+                rows = Math.Min(rows, (slice + 1) * _rowsPerSlice - row);
+                importance = _importance.AsSpan((int)(slice * _rowElements), (int)_rowElements);
+            }
+
             var src = new byte[checked(rows * _srcRowBytes)];
             var dst = new byte[checked(rows * _dstRowBytes)];
             _source.Read(row * _srcRowBytes, src);
-            _requantizer.Convert(_from, src, _to, dst, rows, _rowElements);
+            _requantizer.Convert(_from, src, _to, dst, rows, _rowElements, importance);
             long first = offset - row * _dstRowBytes;
             int n = (int)Math.Min(dst.LongLength - first, end - offset);
             dst.AsSpan((int)first, n).CopyTo(destination[(int)(offset - start)..]);

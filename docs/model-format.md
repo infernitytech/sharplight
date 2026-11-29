@@ -329,14 +329,22 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     into a new package. Weights, description, attachments and artifact sets are carried over (code entries are content addressed
     and stay valid; `--drop-artifacts` drops the sets); a package already carrying the current pipeline id is left unchanged
     unless `--force`. A rewrite also reclaims dead space, like `compact`.
-  - `quantize <slm> --type <type> [-o dst.slm] [--tensor-type REGEX=TYPE]... [--keep REGEX]... [--no-embeddings] [--allow-upcast]
-    [--keep-artifacts] [--dry-run] [--list]` (`PackageQuantizer` in Sharplight.Core, rows converted by the CPU provider's
-    `CpuWeightRequantizer`, #44): re-quantizes a package's weights without the original source. Only weights that every graph reads
-    as the weight operand of `MatMul` / `MatMulId` or as a `Gather` table change type (those ops take any format); norms, biases,
-    convolution kernels and weights no graph reads keep theirs. Each converted weight is decoded to f32 and encoded with ggml's
-    reference quantizers (byte-identical to `llama-quantize --pure` without an importance matrix: f32, f16, bf16, q8_0, q6_k, q5_k,
-    q5_1, q5_0, q4_k, q4_1, q4_0, plus f8e4m3_b32) row by row while the package is written (WDAT stays 64 KiB aligned). K-quant
-    targets fall back to q5_0 / q5_1 / q8_0 for rows that are not multiples of 256, as llama.cpp does; weights already stored with
+  - `quantize <slm> --type <type|mix> [-o dst.slm] [--mix] [--imatrix file] [--output-tensor-type T] [--token-embedding-type T]
+    [--tensor-type REGEX=TYPE]... [--keep REGEX]... [--no-embeddings] [--allow-upcast] [--keep-artifacts] [--dry-run] [--list]`
+    (`PackageQuantizer` in Sharplight.Core, rows converted by the CPU provider's `CpuWeightRequantizer`, #44 / #245): re-quantizes a
+    package's weights without the original source. Only weights that every graph reads as the weight operand of `MatMul` /
+    `MatMulId` or as a `Gather` table change type (those ops take any format); norms, biases, convolution kernels, MoE routers
+    (`*.router.weight`, as llama.cpp's `ffn_gate_inp`) and weights no graph reads keep theirs. Each converted weight is decoded to
+    f32 and encoded with ggml's quantizers row by row while the package is written (WDAT stays 64 KiB aligned): f32, f16, bf16, q8_0,
+    q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, q3_k, q2_k, iq4_nl, iq4_xs, plus f8e4m3_b32. A plain type gives every converted weight
+    that type (byte-identical to `llama-quantize --pure`); a llama.cpp mix name (`Q4_K_M`, `Q5_K_M`, `Q3_K_M`, `Q4_K_S`, `Q2_K`,
+    `IQ4_XS`, ... — `QuantizationMix`; `--mix` with a type that is also a file type, e.g. `-t q6_k --mix`) applies
+    `llama_tensor_get_type`'s rules on the canonical names (`QuantizationMixRules`: output head / tied table at q6_k, `attention.v`
+    and `mlp.down` raised in llama.cpp's layers, 8-expert and 70B rules, ...; the GLM-5-Next / Raon-1 / Muse Spark name rules are
+    not ported). `--imatrix` reads `llama-imatrix` output (GGUF or legacy `.dat`, `ImportanceMatrixFile` in Import.Gguf; llama.cpp
+    names are renamed to canonical ones) and encodes with ggml's importance-weighted quantizers (`quantize_q4_K(…, quant_weights)`,
+    per expert for stacked experts); weights without an entry use the reference quantizers. K-quant
+    targets fall back to q5_0 / q5_1 / q8_0 / q4_0 (iq4_xs to iq4_nl) for rows that are not multiples of 256, as llama.cpp does; weights already stored with
     as few bits per element as the target are kept unless `--allow-upcast`. The stored graphs are rebuilt against the new weight
     types (and type-checked); WLAY / WACT facts of converted weights (scale row block, activation scheme) are reset, since they
     described the old format. Artifact sets are dropped by default: the re-typed graphs need other kernels (code entries are

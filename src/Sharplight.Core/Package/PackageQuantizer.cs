@@ -32,6 +32,11 @@ public static class PackageQuantizer
     public static PackageQuantizeResult Quantize(string path, string? destinationPath, PackageQuantizeOptions options)
     {
         CheckEncodable(options.Type, options.Requantizer);
+        if (options.Mix is { RequiresImportance: true } && options.Importance is null)
+        {
+            throw new InvalidOperationException($"The {options.Mix.Name} mix needs an importance matrix (llama.cpp refuses it without one).");
+        }
+
         foreach (var (_, type) in options.Overrides)
         {
             if (type is { } t)
@@ -47,13 +52,22 @@ public static class PackageQuantizer
         {
             var source = file.Definition;
             var decisions = Plan(source, options);
+            foreach (var d in decisions)
+            {
+                if (d.Converted)
+                {
+                    CheckEncodable(d.To, options.Requantizer);
+                }
+            }
+
+            ReportMissingImportance(decisions, options);
             long before = source.Weights.Values.Sum(w => w.ByteSize);
             var weights = new Dictionary<string, WeightInfo>(source.Weights.Count, StringComparer.Ordinal);
             foreach (var d in decisions)
             {
                 var w = source.Weights[d.Name];
                 weights[d.Name] = d.Converted
-                    ? new WeightInfo { Name = w.Name, Type = d.To, Shape = w.Shape, Source = new RequantizedWeightSource(w, d.To, options.Requantizer), InputOrder = w.InputOrder }
+                    ? new WeightInfo { Name = w.Name, Type = d.To, Shape = w.Shape, Source = new RequantizedWeightSource(w, d.To, options.Requantizer, ImportanceFor(w, d.To, options)), InputOrder = w.InputOrder }
                     : w;
             }
 
@@ -104,10 +118,16 @@ public static class PackageQuantizer
     public static IReadOnlyList<WeightQuantizeDecision> Plan(ModelDefinition definition, PackageQuantizeOptions options)
     {
         var uses = Uses(definition);
+        var model = options.Mix is null ? null : QuantizationMixModel.Read(definition, options.Importance is not null);
         var result = new List<WeightQuantizeDecision>(definition.Weights.Count);
         foreach (var w in definition.Weights.Values.OrderBy(w => w.Name, StringComparer.Ordinal))
         {
-            var (to, reason) = Choose(w, uses.GetValueOrDefault(w.Name), options);
+            var (to, reason) = Choose(w, uses.GetValueOrDefault(w.Name), options, model);
+            if (to is not null && ImportanceFor(w, to, options) is not null)
+            {
+                reason += ", imatrix";
+            }
+
             result.Add(new WeightQuantizeDecision(w.Name, w.Type, to ?? w.Type, reason));
         }
 
@@ -115,7 +135,7 @@ public static class PackageQuantizer
     }
 
     /// <summary>The target type of one weight, or <see langword="null"/> to keep it, with the reason.</summary>
-    private static (DataType? Type, string Reason) Choose(WeightInfo w, WeightUse use, PackageQuantizeOptions options)
+    private static (DataType? Type, string Reason) Choose(WeightInfo w, WeightUse use, PackageQuantizeOptions options, QuantizationMixModel? model)
     {
         if (use == WeightUse.None)
         {
@@ -134,6 +154,7 @@ public static class PackageQuantizer
 
         DataType target = options.Type;
         string rule = (use & WeightUse.Product) != 0 ? "product weight" : "embedding table";
+        bool manual = false;
         foreach (var (pattern, type) in options.Overrides)
         {
             if (pattern.IsMatch(w.Name))
@@ -145,6 +166,7 @@ public static class PackageQuantizer
 
                 target = type;
                 rule = $"/{pattern}/";
+                manual = true;
                 break;
             }
         }
@@ -152,6 +174,22 @@ public static class PackageQuantizer
         if (w.Shape.Rank < 2 || w.Shape.Dims.Any(d => d.IsSymbolic))
         {
             return (null, "not a matrix");
+        }
+
+        if (!manual && IsRouter(w.Name))
+        {
+            // llama.cpp never quantizes MoE routers (ffn_gate_inp), --pure included.
+            return (null, "MoE router");
+        }
+
+        if (!manual && options.Mix is { } mix)
+        {
+            var chosen = QuantizationMixRules.Choose(mix, model!, w.Name, w.Shape[-1].Fixed, options.OutputType, options.TokenEmbeddingType);
+            if (chosen != target)
+            {
+                rule = $"{mix.Name} rule";
+                target = chosen;
+            }
         }
 
         if (w.Type == target)
@@ -192,8 +230,60 @@ public static class PackageQuantizer
         return w.Type == target ? (null, "already " + target.Name) : (target, rule);
     }
 
+    /// <summary>llama.cpp's <c>fallback_type_for</c>: the 32-element format for rows that are not whole 256-element super-blocks.</summary>
     private static DataType? Fallback(DataType t)
-        => t == DataType.Q4_K ? DataType.Q5_0 : t == DataType.Q5_K ? DataType.Q5_1 : t == DataType.Q6_K ? DataType.Q8_0 : null;
+        => t == DataType.Q4_K ? DataType.Q5_0
+            : t == DataType.Q5_K ? DataType.Q5_1
+            : t == DataType.Q6_K ? DataType.Q8_0
+            : t == DataType.Q2_K || t == DataType.Q3_K ? DataType.Q4_0
+            : t == DataType.IQ4_XS ? DataType.IQ4_NL
+            : null;
+
+    /// <summary>MoE router weights (llama.cpp's <c>ffn_gate_inp</c>), which llama.cpp keeps as they are.</summary>
+    private static bool IsRouter(string name) => name.EndsWith(".router.weight", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The importance vector(s) of <paramref name="w"/> when converted to <paramref name="to"/>, or <see langword="null"/> (no matrix, no
+    /// entry, or the requantizer encodes <paramref name="to"/> without one).
+    /// </summary>
+    /// <exception cref="InvalidDataException">The entry's length does not fit the weight.</exception>
+    private static float[]? ImportanceFor(WeightInfo w, DataType to, PackageQuantizeOptions options)
+    {
+        if (options.Importance is null || !options.Importance.TryGetValue(w.Name, out var values) || !options.Requantizer.UsesImportance(to))
+        {
+            return null;
+        }
+
+        long k = w.Shape[-1].Fixed;
+        long slices = w.Shape.Rank >= 3 ? w.Shape.Elements() / (k * w.Shape[-2].Fixed) : 1;
+        if (values.LongLength != k * slices)
+        {
+            throw new InvalidDataException($"The importance matrix holds {values.LongLength} values for {w.Name}, which needs {k * slices} ({slices} x {k}).");
+        }
+
+        return values;
+    }
+
+    private static void ReportMissingImportance(IReadOnlyList<WeightQuantizeDecision> decisions, PackageQuantizeOptions options)
+    {
+        if (options.Importance is null || options.Log is null)
+        {
+            return;
+        }
+
+        var missing = decisions.Where(d => d.Converted && !options.Importance.ContainsKey(d.Name)).Select(d => d.Name).ToList();
+        if (missing.Count > 0)
+        {
+            options.Log($"{missing.Count} converted weight(s) have no importance matrix data: {string.Join(", ", missing.Take(8))}{(missing.Count > 8 ? ", ..." : "")}");
+        }
+
+        var names = decisions.Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
+        var unknown = options.Importance.Keys.Where(n => !names.Contains(n)).ToList();
+        if (unknown.Count > 0)
+        {
+            options.Log($"{unknown.Count} importance matrix entr{(unknown.Count == 1 ? "y matches" : "ies match")} no weight: {string.Join(", ", unknown.Take(8))}{(unknown.Count > 8 ? ", ..." : "")}");
+        }
+    }
 
     private static double BitsPerElement(DataType t) => t.BlockBytes * 8.0 / t.BlockSize;
 
