@@ -19,6 +19,9 @@ of three prompts. Modes:
   vptq-dense    <original-dir> with the VPTQ dense weights (tools/vptq-reference-dense.py math)
   exl2-dense    the EXL2 checkpoint's own config and unquantized tensors with the dense weights (tools/exl2-reference-dense.py math,
                 bit-identical to exllamav2's reconstruct)
+  exl3-dense    the EXL3 checkpoint's own config (without its quantization_config) and unquantized tensors with the dense weights
+                (tools/exl3-reference-dense.py's PyTorch decode, within one f16 ulp of exllamav3's get_weight_tensor); a quantized
+                lm_head is skipped when the config ties the embeddings (transformers and the importer both use the embedding then)
   spqr-dense    the SpQR checkpoint's own config (without its quantization_config) and unquantized tensors, every projection replaced
                 by spqr_quant's own dequantize() with the input permutation applied (tools/spqr-reference-dense.py), in F16
 --layer0 saves the output of decoder layer 0 for the parity text (float32 [tokens, hidden]) to compare modes with each other.
@@ -139,6 +142,28 @@ elif mode == "exl2-dense":
     missing, unexpected = model.load_state_dict(state, strict=False)
     assert not unexpected and all("rotary" in k or k == "lm_head.weight" for k in missing), (missing, unexpected)
     if "lm_head.weight" in missing:
+        model.tie_weights()
+    model = model.cuda()
+elif mode == "exl3-dense":
+    tok = AutoTokenizer.from_pretrained(ck)
+    raw = json.load(open(Path(ck) / "config.json"))
+    raw.pop("quantization_config")
+    config = AutoConfig.for_model(**raw)
+    model = AutoModelForCausalLM.from_config(config, dtype=torch.float16)
+    decode = tool_functions("exl3-reference-dense.py")["decode"]
+    tied = raw.get("tie_word_embeddings", False)
+    state = {}
+    for fn in Path(ck).glob("*.safetensors"):
+        with safe_open(str(fn), "pt") as f:
+            for key in f.keys():
+                module, suffix = key.rsplit(".", 1)
+                if suffix == "trellis" and not (tied and module == "lm_head"):
+                    state[module + ".weight"] = decode(f, module)
+                elif suffix not in ("trellis", "suh", "svh", "su", "sv", "mcg", "mul1"):
+                    state[key] = f.get_tensor(key)
+    missing, unexpected = model.load_state_dict(state, strict=False)
+    assert not unexpected and all("rotary" in k or k == "lm_head.weight" for k in missing), (missing, unexpected)
+    if tied:
         model.tie_weights()
     model = model.cuda()
 elif mode == "spqr-dense":
