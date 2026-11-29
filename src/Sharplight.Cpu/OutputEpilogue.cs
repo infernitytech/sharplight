@@ -26,8 +26,9 @@ internal sealed unsafe class OutputEpilogue
     /// <summary>
     /// Addend applied after the activation, <c>y = act(conv) + shortcut</c> (YOLO C2f bottlenecks, #310), or null: a
     /// channels-last view with <see cref="ChannelsLast.UniformPixels"/> (e.g. a Split half of a concat buffer) read at its own
-    /// <see cref="ShortcutPixelStride"/>. Only the channels-last direct and Winograd convs take it; <see cref="Apply"/> and
-    /// <see cref="ApplyFrom"/> ignore it.
+    /// <see cref="ShortcutPixelStride"/>. Only the channels-last direct and Winograd convs take it, and the channels-last
+    /// depthwise conv, which reads it through its own strides (any rank-4 layout, #330; <see cref="ShortcutPixelStride"/> is 0
+    /// there); <see cref="Apply"/> and <see cref="ApplyFrom"/> ignore it.
     /// </summary>
     public TRef? Shortcut { get; init; }
 
@@ -113,7 +114,7 @@ internal sealed unsafe class OutputEpilogue
 
     /// <summary>d[i] = a[i] + b[i]; <paramref name="d"/> may alias <paramref name="a"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void Add(float* a, float* b, float* d, long n)
+    internal static void Add(float* a, float* b, float* d, long n)
     {
         long i = 0;
         if (CpuIsa.Use512)
