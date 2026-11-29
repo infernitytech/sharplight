@@ -10,9 +10,10 @@ namespace Sharplight.Metal;
 /// A compiled segment on a Metal device: owns the shared-storage buffers of its <see cref="KernelProgram"/> and encodes its launches
 /// into a command buffer per execution, from a recording per distinct binding of the symbolic dimensions (pipelines, arguments, grids
 /// and barrier placement resolved once). On unified memory there is no staging: inputs, runtime scalars and weights are written into
-/// the buffers the kernels read, and outputs are read from the buffers they write.
+/// the buffers the kernels read, and outputs are read from the buffers they write. With <see cref="CompileOptions.StreamWeights"/> the
+/// weights live in memory the graph's streamed segments share and are copied in (by the CPU) before an execution.
 /// </summary>
-public sealed unsafe class MetalSegment : ICompiledSegment, IPartialOutputSegment, IDeviceForwardingSegment
+public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment
 {
     /// <summary>Most steps kept recorded per segment (one per distinct symbol binding).</summary>
     private const int MaxRecordings = 64;
@@ -35,6 +36,15 @@ public sealed unsafe class MetalSegment : ICompiledSegment, IPartialOutputSegmen
     private readonly Dictionary<BufferDecl, (MetalBuffer Source, long SourceOffset)> _forwarded = [];
     private readonly Dictionary<string, MetalRecordedLaunch[]> _recorded = [];
     private readonly Queue<string> _recordOrder = new();
+    /// <summary>With <see cref="CompileOptions.StreamWeights"/>: the weight buffers, copied in at every execution (see <see cref="StreamWeights"/>).</summary>
+    private readonly List<BufferDecl> _streamedWeights = [];
+    /// <summary>The expert banks of the streamed weights stored as is (experts copied apart by <see cref="BeginStreaming(ReadOnlySpan{int})"/>) and their experts.</summary>
+    private readonly Dictionary<BufferDecl, int> _streamedBanks = [];
+    /// <summary>Buffers held in a <see cref="SharedArena{T}"/> of the device (the streamed weights), released instead of freed.</summary>
+    private readonly Dictionary<BufferDecl, SharedArenaBuffer<MetalBuffer>> _sharedArenas = [];
+    /// <summary>The copy of the streamed weights that <see cref="BeginStreaming()"/> started on a worker thread, until an execution waits for it.</summary>
+    private Task? _streaming;
+    private bool _weightsResident;
     /// <summary>Every buffer the kernels may address, made resident for each encoder (pointer arguments are indirect references).</summary>
     private nint[] _resources = [];
     private bool _disposed;
@@ -47,16 +57,42 @@ public sealed unsafe class MetalSegment : ICompiledSegment, IPartialOutputSegmen
         Segment = segment;
         try
         {
+            if (options.StreamWeights && options.SparseExpertSlots > 0)
+            {
+                throw new NotSupportedException("Metal does not compile sparse expert segments (CompileOptions.SparseExpertSlots).");
+            }
+
             long bytes = 0;
+            IReadOnlyDictionary<Models.WeightInfo, int>? banks = null;
             foreach (var b in program.Buffers)
             {
+                // Streamed weights: the streamed segments of one graph on this device share the memory, by weight ordinal.
+                if (b.Kind == BufferKind.Weight && options.StreamWeights && options.StateScope is { } streamScope)
+                {
+                    bytes += ShareArena(streamScope, $"stream{options.StreamBuffer}:" + _streamedWeights.Count, b);
+                    _streamedWeights.Add(b);
+                    banks ??= StreamedExpertBanks.Of(segment);
+                    // Constants baked into the graph (InitialData) have no WeightInfo.
+                    if (b.Weight is { } streamed && banks.TryGetValue(streamed, out int experts) && b.Repack == WeightRepack.None && b.InitialData is null
+                        && streamed.Source.TryGetPointer() != 0 && b.Bytes == streamed.ByteSize && b.Bytes % experts == 0)
+                    {
+                        _streamedBanks[b] = experts;
+                    }
+
+                    continue;
+                }
+
                 bytes += AllocateBuffer(b);
             }
 
             DeviceMemoryBytes = bytes;
             _resources = [.. _alloc.Values.Select(a => a.Handle).Distinct()];
             var uploadTimer = Stopwatch.StartNew();
-            UploadWeights();
+            if (_streamedWeights.Count == 0)
+            {
+                UploadWeights();
+            }
+
             if (DiagnosticSwitches.LoadTiming)
             {
                 Console.Error.WriteLine($"[load] upload segment {segment.Index}: {uploadTimer.ElapsedMilliseconds} ms, {program.Buffers.Where(b => b.Kind == BufferKind.Weight).Sum(b => b.Bytes) / 1e9:F2} GB");
@@ -130,6 +166,145 @@ public sealed unsafe class MetalSegment : ICompiledSegment, IPartialOutputSegmen
         return _alloc[b].WrapsHostMemory ? 0 : b.Bytes;
     }
 
+    /// <summary>Takes the buffer of <paramref name="b"/> from the arena <paramref name="key"/> of <paramref name="scope"/> on the device; returns the bytes newly allocated.</summary>
+    private long ShareArena(object scope, string key, BufferDecl b)
+    {
+        var arenas = _dev.SharedArenas.GetOrCreateValue(scope);
+        SharedArena<MetalBuffer>? arena;
+        lock (arenas)
+        {
+            if (!arenas.TryGetValue(key, out arena))
+            {
+                arenas[key] = arena = new SharedArena<MetalBuffer>();
+            }
+        }
+
+        var shared = arena.Acquire(Math.Max(16, b.Bytes), n => _dev.Allocate(n, $"streamed weight buffer {b.Name}"), _dev.Free, out bool allocated);
+        _sharedArenas[b] = shared;
+        _alloc[b] = shared.Buffer;
+        return allocated ? shared.Bytes : 0;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>The copy (a CPU copy into shared storage) runs on a worker thread, while the caller runs the segment before this one.</remarks>
+    public void BeginStreaming()
+    {
+        if (_streamedWeights.Count > 0 && _streaming is null && !WeightsResident)
+        {
+            _streaming = Task.Run(() => CopyStreamedWeights(null));
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>True when an expert bank of the streamed weights is stored as is in mapped memory (its experts are copied apart).</remarks>
+    public bool StreamsSelectedExperts => _streamedBanks.Count > 0;
+
+    /// <inheritdoc />
+    /// <remarks>The selection is taken on the calling thread; the copy runs on a worker thread, as <see cref="BeginStreaming()"/>'s.</remarks>
+    public void BeginStreaming(ReadOnlySpan<int> expertIds)
+    {
+        if (!StreamsSelectedExperts || _streaming is not null || WeightsResident)
+        {
+            BeginStreaming();
+            return;
+        }
+
+        var used = new bool[_streamedBanks.Values.Max()];
+        foreach (int id in expertIds)
+        {
+            if ((uint)id < (uint)used.Length)
+            {
+                used[id] = true;
+            }
+        }
+
+        _streaming = Task.Run(() => CopyStreamedWeights(used));
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// False also drops a copy <see cref="BeginStreaming()"/> started that no execution consumed (waiting for it first): the memory has been
+    /// overwritten since, so the next <see cref="BeginStreaming()"/> copies again.
+    /// </remarks>
+    public bool WeightsResident
+    {
+        get => _weightsResident;
+        set
+        {
+            _weightsResident = value;
+            if (!value && _streaming is { } stale)
+            {
+                stale.GetAwaiter().GetResult();
+                _streaming = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Waits for the copy <see cref="BeginStreaming()"/> started, or copies the streamed weights now unless they are <see cref="WeightsResident"/>.
+    /// </summary>
+    private void StreamWeights()
+    {
+        var streaming = _streaming;
+        _streaming = null;
+        if (streaming is null && WeightsResident)
+        {
+            return;
+        }
+
+        if (streaming is null)
+        {
+            CopyStreamedWeights(null);
+        }
+        else
+        {
+            streaming.GetAwaiter().GetResult();
+        }
+    }
+
+    /// <summary>
+    /// Copies the streamed weights into their shared buffers: with <paramref name="usedExperts"/>, of the expert banks
+    /// (<see cref="_streamedBanks"/>) only the experts it marks, in runs of consecutive experts at their places in the bank. Every execution
+    /// waits for its command buffers and the graph's streamed segments alternate between memories, so no kernel reads the memory meanwhile.
+    /// </summary>
+    private void CopyStreamedWeights(bool[]? usedExperts)
+    {
+        long total = 0;
+        var timer = Stopwatch.StartNew();
+        foreach (var buffer in _streamedWeights)
+        {
+            if (usedExperts is null || !_streamedBanks.TryGetValue(buffer, out int experts))
+            {
+                CopyWeight(buffer, _alloc[buffer]);
+                total += buffer.Bytes;
+                continue;
+            }
+
+            long expertBytes = buffer.Bytes / experts;
+            for (int e = 0; e < experts; e++)
+            {
+                int run = 0;
+                while (e + run < experts && usedExperts[e + run])
+                {
+                    run++;
+                }
+
+                if (run > 0)
+                {
+                    CopyWeightRange(buffer, _alloc[buffer], e * expertBytes, run * expertBytes);
+                    total += run * expertBytes;
+                    e += run;
+                }
+            }
+        }
+
+        if (DiagnosticSwitches.LoadTiming)
+        {
+            string selected = usedExperts is null ? "" : $", {usedExperts.Count(u => u)} experts of {usedExperts.Length} selected";
+            Console.Error.WriteLine($"[stream] segment {Segment.Index}: {total / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms{selected}");
+        }
+    }
+
     /// <summary>
     /// The buffer of a weight: a view of its memory-mapped file (wrapped once per file, see <see cref="MetalDevice.TryWrapMapping"/>)
     /// when the weight is stored as the kernels read it (no repack), otherwise a new buffer the upload fills.
@@ -198,16 +373,20 @@ public sealed unsafe class MetalSegment : ICompiledSegment, IPartialOutputSegmen
         }
     }
 
-    private static void CopyWeight(BufferDecl buffer, MetalBuffer destination)
+    private static void CopyWeight(BufferDecl buffer, MetalBuffer destination) =>
+        CopyWeightRange(buffer, destination, 0, buffer.Weight?.ByteSize ?? buffer.InitialData!.Length);
+
+    /// <summary>Copies bytes [<paramref name="start"/>, + <paramref name="length"/>) of a weight to the same place in its buffer.</summary>
+    private static void CopyWeightRange(BufferDecl buffer, MetalBuffer destination, long start, long length)
     {
-        long total = buffer.Weight?.ByteSize ?? buffer.InitialData!.Length;
         var source = buffer.Weight?.Source;
         nint pointer = source?.TryGetPointer() ?? 0;
         long rowBytes = buffer.Repack != WeightRepack.None ? WeightRepacker.RowBytes(buffer.Repack, buffer.RepackRowElements) : 1;
         long chunkBytes = Math.Max(rowBytes, WeightChunkBytes - WeightChunkBytes % rowBytes);
-        for (long done = 0; done < total; done += chunkBytes)
+        long end = start + length;
+        for (long done = start; done < end; done += chunkBytes)
         {
-            long chunk = Math.Min(chunkBytes, total - done);
+            long chunk = Math.Min(chunkBytes, end - done);
             WeightCopier.CopyChunk(buffer, source, pointer, done, chunk, destination.Contents + done, rowBytes);
         }
     }
@@ -259,6 +438,11 @@ public sealed unsafe class MetalSegment : ICompiledSegment, IPartialOutputSegmen
     /// <inheritdoc />
     public void Execute(RunParameters parameters)
     {
+        if (_streamedWeights.Count > 0)
+        {
+            StreamWeights();
+        }
+
         var slots = new Span<uint>(_alloc[_program.RuntimeBuffer].Contents, 64);
         foreach (var (name, slot) in _program.ScalarSlots)
         {
@@ -575,11 +759,26 @@ public sealed unsafe class MetalSegment : ICompiledSegment, IPartialOutputSegmen
         }
 
         _disposed = true;
+        try
+        {
+            // A copy BeginStreaming started without an execution may still write the shared weight buffers.
+            _streaming?.Wait();
+        }
+        catch (AggregateException)
+        {
+            // Its failure belongs to the execution that never came.
+        }
+
+        _streaming = null;
         // Every execution waits for its command buffers, so no work of this segment is in flight.
         _recorded.Clear();
         foreach (var (b, a) in _alloc)
         {
-            if (!_leases.ContainsKey(b) && !_borrowedStates.Contains(b))
+            if (_sharedArenas.TryGetValue(b, out var arena))
+            {
+                arena.Release();
+            }
+            else if (!_leases.ContainsKey(b) && !_borrowedStates.Contains(b))
             {
                 _dev.Free(a);
             }
@@ -591,6 +790,7 @@ public sealed unsafe class MetalSegment : ICompiledSegment, IPartialOutputSegmen
         }
 
         _leases.Clear();
+        _sharedArenas.Clear();
         _alloc.Clear();
         _resources = [];
     }

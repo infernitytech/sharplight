@@ -559,6 +559,14 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   `gemm_sg`'s separate x→f16 launch against its halved x reads is not measured yet.
 - Metal, streamed experts: `StreamedExpertsTests` (three tests, five cases) failed with "0 streamed segments" because the Metal
   device does not stream weights (`IComputeDevice.StreamsWeights`); they now skip there (streaming on Metal: #313).
+  #313: `MetalDevice.StreamsWeights` is true and `MetalSegment` is an `IStreamedSegment`: with `CompileOptions.StreamWeights` its
+  weight buffers come from `MetalDevice.SharedArenas` (per graph scope, `stream<StreamBuffer>:<weight ordinal>`, as on Vulkan), and
+  before an execution the CPU copies the weights into them (shared storage, no staging; `BeginStreaming` runs the copy on a worker
+  thread while the previous segment executes), expert banks stored as is only the experts a pass selects. Inputs / outputs and
+  activations are not shared between the streamed twins (the CPU writes them in place, without staging), and there is no sparse
+  (`SparseExpertSlots`) compilation, so `SplitExpertsMatchTheCpu` still skips. On unified memory this only helps a model above the
+  working-set budget (`recommendedMaxWorkingSetSize`); `StreamedAndCpuExpertsMatchTheCpu`, `StreamedSelectedExpertsMatchTheGpu`
+  and `StreamedIqExpertsMatchTheGpu` should now run on the Metal job instead of skipping (to be confirmed on the first main run).
 - Cpu suite: `MoeTests.GatedPairMatchesSeparateActivation(t: 9, intDot: True)` was off by one ulp: the MoE gated activation runs
   SiLU on column ranges whose widths follow the thread count, and the range's last values took the scalar `MathF.Exp` instead of
   the vector lanes' `VectorExp` (they differ by an ulp for some inputs, on x64 too). SiLU's tail now goes through the vector
