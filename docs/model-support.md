@@ -4888,15 +4888,22 @@ HF `deberta-v2` (DeBERTa-v2 / v3 and their fine-tunes) imports into the canonica
 - **Not supported**: the convolution layer of DeBERTa-v2 xlarge / xxlarge (`conv_kernel_size`), attention_head_size ≠ hidden / heads.
 
 Verification (`DebertaTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_deberta_reference.py`, transformers 5.24.1;
-all sequences of a model packed into one pass; Vulkan on llvmpipe; CUDA and real-GPU Vulkan are still open):
+all sequences of a model packed into one pass). The GPU column runs on llvmpipe (#196), then on an RTX 4090 with NVIDIA Vulkan
+(`SHARPLIGHT_VK_DEVICES=<index>`, driver 610.57) and CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`; the test's `vulkan` rows are the GPU under test), #273:
 
-| Model | Check | CPU | Vulkan |
-|---|---|---|---|
-| microsoft/deberta-v3-base (spm.model only) | 7 texts, tokens identical; last hidden states, max rel. error | 9.7e-6 | 8.3e-4 |
-| microsoft/deberta-v3-xsmall | as above | 3.2e-6 | 6.6e-4 |
-| knowledgator/EdgeCoder-31M (buckets 512, embed_proj) | as above | 3.8e-6 | 3.1e-3 |
-| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | NLI pair logits, max abs. error, same labels | 5.3e-6 | 9.3e-4 |
-| tiny random (v3 classifier, v2 token classifier with exact distances / pos_k / pos_q / position_biased_input, c2p only) | logits / rows | ≤ 1.5e-6 | ≤ 1e-3 |
+| Model | Check | CPU | llvmpipe | RTX 4090 Vulkan | RTX 4090 CUDA |
+|---|---|---|---|---|---|
+| microsoft/deberta-v3-base (spm.model only) | 7 texts, tokens identical; last hidden states, max rel. error | 9.7e-6 | 8.3e-4 | 7.6e-4 | 7.1e-4 |
+| microsoft/deberta-v3-xsmall | as above | 3.2e-6 | 6.6e-4 | 8.1e-4 | 6.9e-4 |
+| knowledgator/EdgeCoder-31M (buckets 512, embed_proj) | as above (min cos on the GPUs 0.999996 / 0.999998) | 3.8e-6 | 3.1e-3 | 4.5e-3 | 2.8e-3 |
+| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | NLI pair logits, max abs. error, same labels | 5.3e-6 | 9.3e-4 | 2.4e-3 | 1.8e-3 |
+| tiny random (v3 classifier, v2 token classifier with exact distances / pos_k / pos_q / position_biased_input, c2p only) | logits / rows | ≤ 1.5e-6 | ≤ 1e-3 | ≤ 9.6e-4 | ≤ 9.6e-4 |
+
+No kernel or lowering errors were found on the NVIDIA GPUs: the `DIS_BIAS` path of the per-(head, query) kernel passes on SPIR-V and NVRTC
+with no changes, and the f16 GEMMs leave EdgeCoder well inside the limits (rows cos > 0.9999, rel. error < 1e-2; logits < 2e-2). The CPU rows
+of a run can fail with "Model does not fit ... has no room" when the shared host is low on MemAvailable (other jobs' processes); that comes
+from the placement planner's RAM budget, not from DeBERTa.
+microsoft/deberta-v3-base / -xsmall ship only `pytorch_model.bin` (loaded directly); download with `hf download ... --exclude` once per pattern.
 
 The catalog lists the two backbones (`deberta-v3-base`, `edgecoder-31m`, level partial: feature extractors, not trained sentence
 embeddings). Text-classification / NER task clients over `classify` / `classify_tokens` are a follow-up, and so is a catalog entry for the NLI classifier.
