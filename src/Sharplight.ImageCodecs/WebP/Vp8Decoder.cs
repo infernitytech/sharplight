@@ -94,9 +94,14 @@ internal sealed class Vp8Decoder
     }
 
     /// <summary>Decodes a VP8 key frame to interleaved RGB.</summary>
+    /// <param name="data">The VP8 chunk payload.</param>
+    /// <param name="maxPixels">The largest width · height accepted, checked before the planes are allocated.</param>
     /// <exception cref="InvalidDataException">The bitstream is malformed or truncated.</exception>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data)
+    /// <exception cref="ImageTooLargeException">The frame header declares more than <paramref name="maxPixels"/> pixels.</exception>
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
+        (int width, int height) = ReadSize(data);
+        PixelLimit.Check("WebP (VP8)", width, height, maxPixels);
         var decoder = new Vp8Decoder(data.ToArray());
         decoder.ParseHeaders();
         decoder.DecodeMacroblocks();

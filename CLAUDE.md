@@ -421,7 +421,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Codecs live in the leaf project `Sharplight.ImageCodecs` (`ImageCodec.Decode`): own JPEG, JPEG 2000, WebP, Netpbm and TIFF decoders
   bit-exact with Pillow (libjpeg-turbo / OpenJPEG / libwebp), which the node tests compare exactly — StbImageSharp's JPEG is ±2 off, so keep
   it for PNG / BMP / GIF only. `Sharplight.ImageCodecs.Tests` compares fixtures with Pillow decodes (`tools/gen-jpeg2000-tests.py`,
-  `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough).
+  `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough). `ImageCodec.Decode(data, maxPixels)` checks the header's size before
+  any image-sized allocation (`ImageTooLargeException`, #255; `ImageDecodeOp` passes its compiled bound) — a new decoder must call
+  `PixelLimit.Check` right after parsing its dimensions. JPEG 2000 tier-1 runs code-blocks in parallel and the wavelet column passes on
+  `Vector<T>` lanes; keep them bit-exact (no FMA, same operation order as the scalar lines).
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).

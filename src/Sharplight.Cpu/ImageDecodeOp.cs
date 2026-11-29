@@ -23,7 +23,20 @@ internal sealed unsafe class ImageDecodeOp(TRef x, TRef y, ImagePixelFormat form
             encoded[i] = unchecked((byte)source[i]);
         }
 
-        var image = ImageCodec.Decode(encoded, format);
+        // The compiled bound is checked on the header, before the decoder allocates (hostile headers declaring huge sizes fail fast).
+        long maxPixels = countSymbol is null ? y.Dims[0] * y.Dims[1] : y.Dims[0];
+        DecodedImage image;
+        try
+        {
+            image = ImageCodec.Decode(encoded, format, maxPixels);
+        }
+        catch (ImageTooLargeException exception)
+        {
+            throw new InvalidOperationException(
+                $"ImageDecode: the image is {exception.Height}x{exception.Width} (height x width), more than the compiled bound of {maxPixels} pixels",
+                exception);
+        }
+
         long pixels = (long)image.Width * image.Height;
         if (countSymbol is null)
         {

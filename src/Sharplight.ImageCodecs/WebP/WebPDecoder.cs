@@ -15,8 +15,11 @@ internal static class WebPDecoder
     private const byte AnimationFlag = 0x02;
 
     /// <summary>Decodes a WebP file to 3-channel RGB.</summary>
+    /// <param name="data">The WebP file.</param>
+    /// <param name="maxPixels">The largest width · height accepted (canvas and bitstream), checked before any pixel buffer is allocated.</param>
     /// <exception cref="InvalidDataException">The data is not a well-formed WebP file.</exception>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data)
+    /// <exception cref="ImageTooLargeException">The canvas or the bitstream declares more than <paramref name="maxPixels"/> pixels.</exception>
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
         if (data.Length < RiffHeaderSize + ChunkHeaderSize || !data[..4].SequenceEqual("RIFF"u8) || !data[8..12].SequenceEqual("WEBP"u8))
         {
@@ -34,7 +37,7 @@ internal static class WebPDecoder
         string fourCc = NextChunk(body, ref offset, out ReadOnlySpan<byte> payload);
         if (fourCc == "VP8 " || fourCc == "VP8L")
         {
-            return DecodeBitstream(fourCc, payload);
+            return DecodeBitstream(fourCc, payload, maxPixels);
         }
 
         if (fourCc != "VP8X")
@@ -49,19 +52,27 @@ internal static class WebPDecoder
 
         int canvasWidth = ReadUInt24(payload[4..]) + 1;
         int canvasHeight = ReadUInt24(payload[7..]) + 1;
+        PixelLimit.Check("WebP", canvasWidth, canvasHeight, maxPixels);
+        if ((long)canvasWidth * canvasHeight * 3 > Array.MaxLength)
+        {
+            throw new InvalidDataException($"WebP canvas of {canvasWidth}x{canvasHeight} pixels is too large.");
+        }
+
+        // The bitstreams inside are checked against the canvas: they must match it (still) or fit in it (animation frame).
+        long canvasPixels = (long)canvasWidth * canvasHeight;
         return (payload[0] & AnimationFlag) != 0
-            ? DecodeFirstFrame(body, offset, canvasWidth, canvasHeight)
-            : DecodeStill(body, offset, canvasWidth, canvasHeight);
+            ? DecodeFirstFrame(body, offset, canvasWidth, canvasHeight, canvasPixels)
+            : DecodeStill(body, offset, canvasWidth, canvasHeight, canvasPixels);
     }
 
-    private static DecodedImage DecodeStill(ReadOnlySpan<byte> body, int offset, int canvasWidth, int canvasHeight)
+    private static DecodedImage DecodeStill(ReadOnlySpan<byte> body, int offset, int canvasWidth, int canvasHeight, long maxPixels)
     {
         while (offset < body.Length)
         {
             string fourCc = NextChunk(body, ref offset, out ReadOnlySpan<byte> payload);
             if (fourCc == "VP8 " || fourCc == "VP8L")
             {
-                DecodedImage image = DecodeBitstream(fourCc, payload);
+                DecodedImage image = DecodeBitstream(fourCc, payload, maxPixels);
                 if (image.Width != canvasWidth || image.Height != canvasHeight)
                 {
                     throw new InvalidDataException("WebP image size does not match the VP8X canvas.");
@@ -75,7 +86,7 @@ internal static class WebPDecoder
     }
 
     /// <summary>Decodes the first ANMF frame and places it on a zero (transparent black) canvas.</summary>
-    private static DecodedImage DecodeFirstFrame(ReadOnlySpan<byte> body, int offset, int canvasWidth, int canvasHeight)
+    private static DecodedImage DecodeFirstFrame(ReadOnlySpan<byte> body, int offset, int canvasWidth, int canvasHeight, long maxPixels)
     {
         while (offset < body.Length)
         {
@@ -99,7 +110,7 @@ internal static class WebPDecoder
                 throw new InvalidDataException("WebP animation frame lies outside the canvas.");
             }
 
-            DecodedImage frame = DecodeFrameData(payload[16..]);
+            DecodedImage frame = DecodeFrameData(payload[16..], maxPixels);
             if (frame.Width != frameWidth || frame.Height != frameHeight)
             {
                 throw new InvalidDataException("WebP animation frame size does not match its ANMF header.");
@@ -118,7 +129,7 @@ internal static class WebPDecoder
         throw new InvalidDataException("WebP animation has no frames.");
     }
 
-    private static DecodedImage DecodeFrameData(ReadOnlySpan<byte> frameData)
+    private static DecodedImage DecodeFrameData(ReadOnlySpan<byte> frameData, long maxPixels)
     {
         int offset = 0;
         while (offset < frameData.Length)
@@ -126,15 +137,15 @@ internal static class WebPDecoder
             string fourCc = NextChunk(frameData, ref offset, out ReadOnlySpan<byte> payload);
             if (fourCc == "VP8 " || fourCc == "VP8L")
             {
-                return DecodeBitstream(fourCc, payload);
+                return DecodeBitstream(fourCc, payload, maxPixels);
             }
         }
 
         throw new InvalidDataException("WebP animation frame has no image data.");
     }
 
-    private static DecodedImage DecodeBitstream(string fourCc, ReadOnlySpan<byte> payload) =>
-        fourCc == "VP8L" ? Vp8LDecoder.Decode(payload) : Vp8Decoder.Decode(payload);
+    private static DecodedImage DecodeBitstream(string fourCc, ReadOnlySpan<byte> payload, long maxPixels) =>
+        fourCc == "VP8L" ? Vp8LDecoder.Decode(payload, maxPixels) : Vp8Decoder.Decode(payload, maxPixels);
 
     /// <summary>Returns the FourCC of the chunk at <paramref name="offset"/> and advances past it (and its padding byte).</summary>
     private static string NextChunk(ReadOnlySpan<byte> data, ref int offset, out ReadOnlySpan<byte> payload)
