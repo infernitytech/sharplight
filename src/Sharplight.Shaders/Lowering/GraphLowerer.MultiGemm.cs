@@ -300,7 +300,7 @@ public sealed partial class GraphLowerer
         => _multiGemmOf.TryGetValue(matmul, out var group) ? b => !(group.DenseServes?.Invoke(b) ?? false) : _ => true;
 
     /// <summary>
-    /// Records a member's gemm_cm2 launches for the unsplit multi-output GEMM of its group (<see cref="EmitMultiGemmDense"/>): f16
+    /// Records a member's gemm_cm2 launches for the unsplit multi-output GEMM of its group (<see cref="EmitMultiGemmDense"/>): bf16 / f16 weights, f16
     /// activations of which no row is scaled (row-ranged copies keep the members' launches and their range launch), an epilogue that
     /// is a lone bias row.
     /// </summary>
@@ -310,6 +310,7 @@ public sealed partial class GraphLowerer
         var stored = epilogue ?? multiBias;
         if (DiagnosticSwitches.MultiGemmDenseMinRows <= 0 || !_multiGemmOf.TryGetValue(p.Node, out var group) || _compiler.CompilesCuda(_opt.Target)
             || !MultiGemmCandidate(p) || p.RowsPerLead != 1 || p.WeightParts is not null || macros.ContainsKey("X_RS")
+            || (p.W.Type != DataType.BF16 && p.W.Type != DataType.F16)
             || (stored is not null && EpilogueBias(stored) is null) || !DenseRowsOf(stored?.Output ?? p.Y, p.N))
         {
             return;
@@ -383,6 +384,10 @@ public sealed partial class GraphLowerer
             [first.Activations, .. parts.Select(pt => pt.Weight), .. parts.Select(pt => pt.Bias!)], [.. parts.Select(pt => pt.Output)]);
         _launchCondition = outer;
         group.DenseServes = serves;
+        if (DiagnosticSwitches.MultiGemmDebug)
+        {
+            Console.Error.WriteLine($"unsplit multi-output GEMM of {string.Join(", ", group.Members.Select(m => m.Output.Name))} up to {first.RowsMax} rows");
+        }
     }
 
     /// <summary>
