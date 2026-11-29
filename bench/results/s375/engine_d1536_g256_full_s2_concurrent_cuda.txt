@@ -1,0 +1,4 @@
+EstimateFootprint(slots 2, ctx 2048, kv default, window slots all): weights 17459 MiB, state 3520 MiB, activations 1122 MiB
+Compiled 'decode' for 2 sequences x 2048 tokens, paged KV cache of 4096 tokens in 7313 ms
+decoder: MultiSequenceDecoder, slots 2, vocab 262144, device sampling: True, KV paged 256 x 16
+engine: 8 chats x (1536 prompt + 256 generated), concurrent: 29.7 s, 68.9 completion tok/s, 482 tok/s with prompts, 0 errors, preemptions 0, steps 1039, cached prompt tokens 0

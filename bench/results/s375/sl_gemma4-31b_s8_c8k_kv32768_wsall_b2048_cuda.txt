@@ -1,0 +1,5 @@
+EstimateFootprint(slots 8, ctx 8192, kv 32768, window slots all): weights 17459 MiB, state 10860 MiB, activations 1626 MiB
+Unhandled exception. System.InsufficientMemoryException: Model does not fit: needs 27.66 GiB, group 'layers.47' (0.53 GiB) has no room and no fallback device is configured.
+   at Sharplight.Runtime.CompiledModel.CompilePlaced(ComputeGraph graph, PlacementOptions placement, Boolean retryOnStreamingOom, StrongBox`1 shortfall) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-2/sharplight/src/Sharplight.Core/Runtime/CompiledModel.cs:line 426
+   at Sharplight.Runtime.CompiledModel.Compile(ComputeGraph graph, PlacementOptions placement) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-2/sharplight/src/Sharplight.Core/Runtime/CompiledModel.cs:line 331
+process peak MiB: 386

@@ -306,8 +306,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   process. On Qwen3-0.6B Q8_0 (40 chunks of `~/scratch/i245/calib.txt`) the counts equal llama-imatrix's, layer 0's first products match to
   6e-7 and deeper ones drift (median 5e-4) with the two engines' 8-bit activation rounding; llama-quantize reads the file and gives the same
   IQ2_M bytes as `quantize --imatrix` with it.
-- Sharplight.Video.Tests (BundledFfmpegTests) fails, by design, without the bundled FFmpeg libraries in
-  `native/ffmpeg/out/<rid>/` (gitignored, so needed once per checkout). Fastest route for linux-x64:
+- Sharplight.Video.Tests (BundledFfmpegTests) needs the bundled FFmpeg libraries in `native/ffmpeg/out/<rid>/` (gitignored, so needed
+  once per checkout): without any of them it skips, but fails in CI (`CI` set) or with `SHARPLIGHT_REQUIRE_BUNDLED_FFMPEG=1` (#377). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`
   (built by `native/ffmpeg/build.sh`; rebuild and re-upload when the FFmpeg pins in third_party/sources.json change).
   To build it yourself (~10 min): `ZIG=$(native/sharplight_audio/install-zig.sh ~/.local/share/sharplight/zig | tail -1)
@@ -427,6 +427,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   activations in 2 (`MQN_RXN`), Q5_K's high bits in two superblock slots, B fragments from the nibbles, scale table one step ahead;
   `NativeMmqSharedBytes(tileRows, raw, type)`: 79872 / 88064 B, bit-identical, 11-18 % fewer cycles); an epilogue lagged one B fragment
   behind the MMAs, a per-warp scale table (two steps in flight) and register prefetch of the next K32 block's fragments all measured slower.
+  On fedora-ws nvcc 13.3 needs `-ccbin g++-15` (the default gcc 16 is too new). q / k / v groups of one format run as one launch
+  (`MQN_MULTI`, `EmitNativeMmqMultiGemm`, #353 §192); each member splits K by `NativeMmqSplitOf` whether or not that form runs (the
+  widest its own split, the others filling the SMs together), so it stays bit-identical to the members' own launches
+  (`SHARPLIGHT_NATIVE_MMQ_MULTI=0`; `=own`: the members' own splits, as before #353). It gains little end to end: sibling launches
+  already overlap on the concurrent lanes (`SHARPLIGHT_CUDA_CONCURRENT=0` shows the gap).
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off). `gemm_kq_native` only serves 9-64 rows:
   `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect.
@@ -438,6 +443,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   idle slot's window ring costs ~0.8 GiB on Gemma 4 31B. Target decoders without drafts have no window margin (`WindowKvMarginFor`).
   `windowSlots` / `ChatModelOptions.KvWindowSlots` (#366) sizes the window pool below every slot's ring; then every engine budget that
   reads `KvBlocksFree` / `KvBlocksNeeded` must also read the window gauges (`KvWindowBlocksFree` / `KvWindowBlocksNeeded`, docs/kv-cache.md 2.8).
+  `BatchBench --engine N` runs N greedy chats through `InferenceEngine` on the bench's decoder (`--gen`, `--serial`, `--engine-out` ids);
+  `bench/results/s375/engine.sh` + `compare.py` check token parity. Batched GPU output differs from serial at near ties (other GEMM shapes),
+  so compare runs under the same batching (#375, §195).
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
