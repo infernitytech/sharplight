@@ -22,8 +22,12 @@ public sealed partial class GraphLowerer
            && k % 32 == 0 && (MmqFormats.Contains(type) || NativeMmqByDefault(type, k)) && (type == ShaderTypes.Q8_0R || type == DataType.IQ4_NL || k % 256 == 0)
            && (!MmqLargeOnlyFormats.Contains(type) || NativeMmqByDefault(type, k) || (n >= MmqLargeDimension && k >= MmqLargeDimension));
 
-    /// <summary>True when the format takes the int8 GEMMs because the hand-written int8 MMA GEMM serves it (no <c>SHARPLIGHT_MMQ</c> list).</summary>
-    private bool NativeMmqByDefault(DataType type, long k) => DiagnosticSwitches.MmqFormats is null && UseNativeMmq(type, k);
+    /// <summary>
+    /// True when the format takes the int8 GEMMs at every size because the hand-written int8 MMA GEMM serves it (no <c>SHARPLIGHT_MMQ</c>
+    /// list); the large-only formats only where it is preferred (<see cref="NativeMmqPreferred"/>).
+    /// </summary>
+    private bool NativeMmqByDefault(DataType type, long k)
+        => DiagnosticSwitches.MmqFormats is null && UseNativeMmq(type, k) && (NativeMmqPreferred || !MmqLargeOnlyFormats.Contains(type));
 
     /// <summary>
     /// Formats of <see cref="MmqFormats"/> that take the int8 GEMM only for large matmuls (see <see cref="UseMmq"/>): Q8_0 by
@@ -60,11 +64,11 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Activation rows from which the int8 GEMMs serve a matmul with weights of <paramref name="type"/>: <see cref="MmqMinRows"/>, or
-    /// <see cref="NativeMmqMinRows"/> for formats that take them only because the hand-written int8 MMA GEMM serves them
+    /// <see cref="NativeMmqMinRowsFor"/> for formats that take them only because the hand-written int8 MMA GEMM serves them
     /// (<see cref="NativeMmqByDefault"/>; smaller batches keep the K-quant decode GEMM, which is faster there).
     /// </summary>
     private long MmqMinRowsFor(DataType type, long k)
-        => DiagnosticSwitches.MmqMinRows is null && !MmqFormats.Contains(type) && NativeMmqByDefault(type, k) ? NativeMmqMinRows : MmqMinRows;
+        => DiagnosticSwitches.MmqMinRows is null && !MmqFormats.Contains(type) && NativeMmqByDefault(type, k) ? NativeMmqMinRowsFor(type) : MmqMinRows;
 
     /// <summary>
     /// Activation rows from which the fp8 GEMM serves a matmul: from 17 rows (above the skinny GEMM) its E4M3 operands read the
@@ -166,7 +170,7 @@ public sealed partial class GraphLowerer
     /// batches of at least <see cref="MmqMinRows"/> rows. The caller keeps its f16 GEMM launches off that range.
     /// </summary>
     /// <remarks>
-    /// From <see cref="NativeMmqMinRows"/> rows the hand-written int8 MMA GEMM (<c>gemm_mmq_native.cu</c>) serves the matmul where
+    /// From <see cref="NativeMmqMinRowsFor"/> rows the hand-written int8 MMA GEMM (<c>gemm_mmq_native.cu</c>) serves the matmul where
     /// <see cref="UseNativeMmq"/> holds.
     /// </remarks>
     private void EmitMmq(MatMulPlan p) => EmitQuantizedGemm(p, "mmq", ActivationCode.Q8_1, MmqBlockK(p.W.Type, p.K),
@@ -183,7 +187,7 @@ public sealed partial class GraphLowerer
                 return true;
             }
             : null,
-        nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRows : null);
+        nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRowsFor(p.W.Type) : null);
 
     /// <summary>
     /// Emits an 8-bit tensor-core GEMM (activations quantized to <paramref name="code"/>, 64- or 128-token tiles of the

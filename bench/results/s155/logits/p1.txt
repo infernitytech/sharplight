@@ -1,0 +1,24 @@
+# CUDA provider
+
+`Sharplight.Cuda` is a native execution provider for NVIDIA GPUs next to the Vulkan provider. It exists to close the performance gaps
+to vLLM that the Vulkan path cannot close on NVIDIA hardware: Vulkan compute on the NVIDIA driver is limited to 48 KB of shared
+memory per workgroup, exposes neither the Tensor Memory Accelerator (`cp.async.bulk`, TMA) nor `cp.async`, and has no thread-block
+clusters (see [benchmarks.md §44.3](benchmarks.md#443-tried-and-not-kept) and [§46](benchmarks.md#46-llm-round-8-fresh-vllm-baseline-expert-grouped-skinny-gemm-for-moe-decode-moe-range-guard-2026-11-18)).
+The FP8 GEMM tiles that would cut L2 traffic, the flash-attention tiles that would hide K/V staging and the MoE GEMMs all need one of
+these.
+
+Phase 1 (branch `cuda/provider-r1`) is the provider itself: every op of the shared kernel library runs on CUDA, correct and
+driver-only, with the same lowering as Vulkan. Phase 2 (branch `cuda/provider-r2`) brings the tensor cores to CUDA (CUDA forms of the
+cooperative-matrix fragments on `ldmatrix` / `mma.sync`), removes the active-mask tracking of Slang's CUDA output from the wave
+operations, lowers the tile kernels for the opt-in shared memory above 48 KB, and adds cuBLASLt as an optional library GEMM. Phase 3
+(branch `cuda/provider-r3`) adds kernels written in CUDA C++ that use what the Slang kernels cannot express
+on CUDA ([kernels written in CUDA C++](#kernels-written-in-cuda-c)): an f16 GEMM that replaces cuBLASLt (bf16 prefill at vLLM's
+level without the 541 MB library) and an FP8 GEMM with `cp.async` pipelines in 96 KB of dynamic shared memory, plus CUDA graphs for
+repeated steps and a per-provider decode attention batch. CUDA is now ahead of Vulkan on every measured prefill of a dense model
+(8B bf16 1.10-1.17x, FP8 1.05-1.08x) and on the decode of the 1B models (1.03-1.16x), at vLLM's level for bf16 (0.98-1.06x) without
+cuBLASLt; FP8 prefill stays at 0.78-0.79x of vLLM ([phase 3 numbers](#phase-3-numbers)). Phase 4 (branch `cuda/provider-r4`) gives
+the FP8 GEMM scale layouts it can stream densely (weights in 128-row groups repacked at load, a dense copy of the activation scales)
+and 64-row tiles from 65 rows: FP8 prefill 0.85-0.87x of vLLM (+7-12 %), mixed serving steps 13-20 % faster, and measures the
+batched decode step kernel by kernel against vLLM ([phase 4 numbers](#phase-4-numbers)).
+
+## Requiremen
