@@ -99,7 +99,7 @@ public sealed class CompatibilityTests
         Assert.Contains("IQ2_S", probe.Compatibility.Reason, StringComparison.Ordinal);
         Assert.NotNull(probe.Shape);
         Assert.Equal(28, probe.Shape.Layers);
-        Assert.True(ranges.BytesRead < new FileInfo(path).Length / 4, $"read {ranges.BytesRead} bytes");
+        Assert.True(ranges.BytesRead < ModelFiles.LengthOf(path) / 4, $"read {ranges.BytesRead} bytes");
 
         // Without the weight formats only the first megabyte is read.
         var (shapeOnly, shapeRanges) = await ProbeGgufAsync(path, readWeightFormats: false);
@@ -172,7 +172,7 @@ public sealed class CompatibilityTests
         foreach (var path in new[] { small, large })
         {
             var ranges = new LocalRanges(path);
-            long length = new FileInfo(path).Length;
+            long length = ModelFiles.LengthOf(path);
             var verdict = await VariantProbe.ProbeOnnxAsync(ranges.ReadAsync, length, TestContext.Current.CancellationToken);
             Assert.Equal(CompatibilityState.CheckedAtImport, verdict.State);
             Assert.Contains("Opsets: ai.onnx ", verdict.Reason, StringComparison.Ordinal);
@@ -181,7 +181,7 @@ public sealed class CompatibilityTests
             Assert.True(ranges.BytesRead <= 3 * 64 * 1024, $"read {ranges.BytesRead} of {length} bytes");
         }
 
-        var mnist = await VariantProbe.ProbeOnnxAsync(new LocalRanges(small).ReadAsync, new FileInfo(small).Length, TestContext.Current.CancellationToken);
+        var mnist = await VariantProbe.ProbeOnnxAsync(new LocalRanges(small).ReadAsync, ModelFiles.LengthOf(small), TestContext.Current.CancellationToken);
         Assert.Contains("ai.onnx 12", mnist.Reason, StringComparison.Ordinal);
     }
 
