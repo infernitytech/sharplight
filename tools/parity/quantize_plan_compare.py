@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Compares per-weight types of `llama-quantize --dry-run` with `sharplight-convert quantize --dry-run --list`.
 
-    quantize_plan_compare.py <llama-quantize log> <sharplight-convert log> [--show N] [--f16-fallback]
+    quantize_plan_compare.py <llama-quantize log> <sharplight-convert log> [--show N]
 
 GGUF tensor names are mapped to canonical names (plain decoders, MoE experts / shared experts, MLA, delta attention with separate
 q / k / v, hyper-connections, sparse indexers, NextN). Tensors without a canonical counterpart in the table are skipped and counted.
-llama.cpp turns a weight whose rows fit no block of the chosen type (nor its fallback) into f16; Sharplight keeps the source type there.
-With --f16-fallback such pairs (llama f16, ours unchanged from the source) count as equal.
+llama.cpp turns a weight whose rows fit no block of the chosen type (nor its fallback) into f16, and so does Sharplight for f32
+sources (#340); bf16 sources stay bf16 there (f16 can overflow), so such pairs (bf16 source, llama f16, ours bf16) are counted apart.
 """
 import re
 import sys
@@ -75,7 +75,6 @@ def main():
     if '--show' in sys.argv:
         show = int(sys.argv[sys.argv.index('--show') + 1])
         args.remove(str(show))
-    f16_fallback = '--f16-fallback' in sys.argv
     rows = read_llama(args[0])
     delta_blocks = {int(m.group(1)) for n, _, _ in rows if (m := re.match(r'blk\.(\d+)\.ssm_', n))}
     nextn = [int(m.group(1)) for n, _, _ in rows if (m := re.match(r'blk\.(\d+)\.nextn\.', n))]
@@ -85,7 +84,7 @@ def main():
         g = re.match(r'\s+(\S+)\s+(\S+)\s+-> (\S+)', line)
         if g:
             ours[g.group(1)] = (g.group(2).lower(), g.group(3).lower())
-    compared, skipped, bad = 0, [], []
+    compared, skipped, bad, kept_bf16 = 0, [], [], 0
     for name, src, dst in rows:
         c = canonical(name, delta_blocks, trunk)
         if c is None or c not in ours:
@@ -94,12 +93,16 @@ def main():
             continue
         compared += 1
         mine = ours[c][1]
-        if mine != dst and not (f16_fallback and dst == 'f16' and mine == ours[c][0]):
+        if mine != dst and dst == 'f16' and src == 'bf16' and mine == 'bf16':
+            kept_bf16 += 1
+        elif mine != dst:
             bad.append((c, name, src, dst, mine))
     for c, name, src, dst, mine in bad[:show]:
         print(f'diff {c} ({name}, {src}): llama {dst}, ours {mine}')
     if skipped:
         print(f'{len(skipped)} tensors without a compared canonical weight, e.g. {", ".join(skipped[:5])}')
+    if kept_bf16:
+        print(f'{kept_bf16} bf16 weights with rows that fit no block: llama f16, ours bf16 (expected)')
     print(f'{args[0]}: {compared} weights compared, {len(bad)} differ')
     return 1 if bad else 0
 

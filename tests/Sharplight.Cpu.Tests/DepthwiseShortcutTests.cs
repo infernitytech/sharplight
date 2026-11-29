@@ -7,7 +7,8 @@ namespace Sharplight.Cpu.Tests;
 /// YOLOv10 PSA / C2fCIB residuals (#330): an Add after a channels-last depthwise conv's SiLU whose addend is a Split half
 /// (strided view of a concat buffer), an Add after a depthwise conv without activation whose addend is an NCHW tensor, and a
 /// 1x1 conv's residual Add whose output goes into a concat. All three are conv epilogues (no Binary step), the residual conv
-/// writes into its concat (only the Split view is copied), and the results equal the NCHW lowering (channels-last off).
+/// writes into its concat, and so does the Split source (#341: the ffn's write over the Split half comes after the half's last
+/// reader), so no concat step is left; the results equal the NCHW lowering (channels-last off).
 /// </summary>
 public class DepthwiseShortcutTests
 {
@@ -65,7 +66,7 @@ public class DepthwiseShortcutTests
         {
             Assert.Equal(0, actual.Adds);
             Assert.Equal(2, actual.Shortcuts);
-            Assert.Equal(1, actual.CopiedInputs);
+            Assert.Equal(0, actual.CopiedInputs);
         }
     }
 

@@ -413,10 +413,16 @@ jobs:
             if [ $mode = before ]; then convert=1; fi
             SHARPLIGHT_CPU_ATTENTION_LANE_FMA=$lane SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=$convert dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
               -method Sharplight.Cpu.Tests.BenchTests.AttentionThroughput -method Sharplight.Cpu.Tests.BenchTests.EncoderAttentionThroughput 2>&1 \
-              | tee "$RUNNER_TEMP/attention-$mode.txt"
-            # one notice per mode (a step keeps at most 10): the cases joined with " | "
-            note=$(grep -oE '(Encoder)?Attention [A-Za-z]+=.*' "$RUNNER_TEMP/attention-$mode.txt" | sed -E 's/ +\(p10 of [0-9]+ runs, / (/; s/ +/ /g' | paste -sd '|' - | sed 's/|/ | /g')
-            echo "::notice title=attention $mode ${{ runner.os }} ${{ runner.arch }}::$note"
+              | tee "$RUNNER_TEMP/attention-$mode.txt" && status=0 || status=$?
+            # one notice per mode (a step keeps at most 10): the cases joined with " | ", also when the test process failed (the shell
+            # runs with -e -o pipefail). xunit's last output line ends in colour codes without a newline, and a workflow command is
+            # only read at the start of a line: hence the plain echo before it (#315; run 46226283204 lost every attention notice; #337 records them).
+            note=$(grep -oE '(Encoder)?Attention [A-Za-z]+=.*' "$RUNNER_TEMP/attention-$mode.txt" | sed -E 's/ +\(p10 of [0-9]+ runs, / (/; s/ +/ /g' | paste -sd '|' - | sed 's/|/ | /g' || true)
+            if [ $status -ne 0 ]; then
+              note="exit $status: ${note:-no result line} | $(grep -E 'Exception|FATAL|\[FAIL\]|Error Message' "$RUNNER_TEMP/attention-$mode.txt" | head -3 | tr -s ' ' | paste -sd '|' - | sed 's/|/ | /g' || true)"
+            fi
+            echo
+            echo "::notice title=attention $mode ${{ runner.os }} ${{ runner.arch }}::${note:-no result line}"
           done
 
       # The paravirtual runner GPU compiles pipelines slowly (MSL translation and Metal compilation, about 0.6 s each) and Slang
@@ -695,10 +701,16 @@ jobs:
             if [ $mode = before ]; then convert=1; fi
             SHARPLIGHT_CPU_ATTENTION_LANE_FMA=$lane SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=$convert dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
               -method Sharplight.Cpu.Tests.BenchTests.AttentionThroughput -method Sharplight.Cpu.Tests.BenchTests.EncoderAttentionThroughput 2>&1 \
-              | tee "$RUNNER_TEMP/attention-$mode.txt"
-            # one notice per mode (a step keeps at most 10): the cases joined with " | "
-            note=$(grep -oE '(Encoder)?Attention [A-Za-z]+=.*' "$RUNNER_TEMP/attention-$mode.txt" | sed -E 's/ +\(p10 of [0-9]+ runs, / (/; s/ +/ /g' | paste -sd '|' - | sed 's/|/ | /g')
-            echo "::notice title=attention $mode ${{ runner.os }} ${{ runner.arch }}::$note"
+              | tee "$RUNNER_TEMP/attention-$mode.txt" && status=0 || status=$?
+            # one notice per mode (a step keeps at most 10): the cases joined with " | ", also when the test process failed (the shell
+            # runs with -e -o pipefail). xunit's last output line ends in colour codes without a newline, and a workflow command is
+            # only read at the start of a line: hence the plain echo before it (#315; run 46226283204 lost every attention notice; #337 records them).
+            note=$(grep -oE '(Encoder)?Attention [A-Za-z]+=.*' "$RUNNER_TEMP/attention-$mode.txt" | sed -E 's/ +\(p10 of [0-9]+ runs, / (/; s/ +/ /g' | paste -sd '|' - | sed 's/|/ | /g' || true)
+            if [ $status -ne 0 ]; then
+              note="exit $status: ${note:-no result line} | $(grep -E 'Exception|FATAL|\[FAIL\]|Error Message' "$RUNNER_TEMP/attention-$mode.txt" | head -3 | tr -s ' ' | paste -sd '|' - | sed 's/|/ | /g' || true)"
+            fi
+            echo
+            echo "::notice title=attention $mode ${{ runner.os }} ${{ runner.arch }}::${note:-no result line}"
           done
 
       # Sharplight CPU against llama.cpp CPU (#242, docs/macos.md "CPU against llama.cpp"): llama.cpp built from the pinned tag without

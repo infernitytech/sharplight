@@ -203,8 +203,8 @@ tiers sit between the portable 128-bit tier and the x86 tiers (a host supports o
 
 | Tier | Requires | Used by |
 | --- | --- | --- |
-| `neon` | `AdvSimd.Arm64` | f32 dot / dot4 / dot4x2, sums, max, exp, scale, axpy; f16 and bf16 → f32 conversion, f16 dot and axpy; 8-bit dequantization (`StoreU8x16` / `StoreI8x16`); the 6 x 16 GEMM micro-kernel with by-lane FMLA (also the gathered form used by the shifted convolution); the activation quantizer of the integer-dot matvec; the fused int-dot matvec of Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K with `sdot` emulated by `smull` + `saddlp` + `addp` (#302); tiled flash attention (8 lanes as two 128-bit vectors) and the decode attention's softmax |
-| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature; fused decode + `sdot` matvecs (`IntDot.FusedDot`, #302) for Q8_0, Q4_0, Q5_0, Q4_K and Q6_K, which decode weights in registers instead of into scratch (benchmarks.md section 170); the integer GEMM tile of prompt-sized quantized matmuls (`IntGemm/`, #293: 4x8 `sdot` by element on signed codes, from `IntGemmMinRows` = 16 rows, see below) |
+| `neon` | `AdvSimd.Arm64` | f32 dot / dot4 / dot4x2, sums, max, exp, scale, axpy; f16 and bf16 → f32 conversion, f16 dot and axpy; 8-bit dequantization (`StoreU8x16` / `StoreI8x16`); the 6 x 16 GEMM micro-kernel with by-lane FMLA (also the gathered form used by the shifted convolution); the activation quantizer of the integer-dot matvec; the fused int-dot matvec of Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302) and Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328) with `sdot` emulated by `smull` + `saddlp` + `addp` (#302); tiled flash attention (8 lanes as two 128-bit vectors) and the decode attention's softmax |
+| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature; fused decode + `sdot` matvecs (`IntDot.FusedDot`, #302) for Q8_0, Q4_0, Q5_0, Q4_K and Q6_K (Q4_1, Q5_1, Q5_K, IQ4_NL and IQ4_XS since #328: mins from the activation group sums, the IQ4 codebook by `tbl`), which decode weights in registers instead of into scratch (benchmarks.md section 170); the integer GEMM tile of prompt-sized quantized matmuls (`IntGemm/`, #293: 4x8 `sdot` by element on signed codes, from `IntGemmMinRows` = 16 rows, see below) |
 
 The tiers keep the structure of the x86 ones (same tile shapes, same task splits), and the integer part of the dot is exact
 on every tier, so the reference tests (`IntDotTests` runs every supported tier against the scalar one) cover them. On x64
@@ -518,9 +518,16 @@ First run with the annotations: main run [46220253738](https://github.com/infern
 - Metal, f16 range (pre-existing, #312): all four "quantized formats" failures and most of the readable "remaining classes"
   ones are `F16RangeTests` / `MoeTests.RoutedExpertBlockLargeActivations` / `MoeTests.SortedStoreScalesLargeRows` giving NaN or inf:
   `gemm_sg` and the 8x8 MoE GEMM convert activations to f16 without the row-ranged copies (`f16_range_scale`) of the
-  tensor-core paths, so rows beyond 65504 overflow. Fixed by #312 (awaiting the next `metal` run): `gemm_sg` reads the shared
+  tensor-core paths, so rows beyond 65504 overflow. Fixed by #312: `gemm_sg` reads the shared
   row-ranged f16 copy (`to_f16_ranged`, `X_F16`; `f16_range_unscale` / `splitk_reduce` with `X_RS` undo the row scales), and
   `moe_gemm_cm` the ranged expert-sorted rows of `moe_gather_x16` (`X_F16` + `X_SORTED`, row inverses in its store).
+  Confirmed on the runner (#335): in main run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362)
+  (commit 8ac1e3aa, the first `metal` run with #312) the whole Metal job passes with no failed test: unit tests 9 / 0 / 2
+  (passed / failed / skipped, of 11), core 813 / 0 / 1, attention 114 / 0 / 0, quantized formats 617 / 0 / 1, remaining classes
+  485 / 0 / 65 (the five extra skips are the `StreamedExpertsTests` cases below). So the f16 loads compile in MSL and every
+  `F16RangeTests` / large-activation `MoeTests` case passes, with no regression in the other MoE, matmul or fallback tests. The
+  Metal prefill numbers of that job's "LLM benchmark" step are only in its log, which needs a GitHub token, so the cost of
+  `gemm_sg`'s separate x→f16 launch against its halved x reads is not measured yet.
 - Metal, streamed experts: `StreamedExpertsTests` (three tests, five cases) failed with "0 streamed segments" because the Metal
   device does not stream weights (`IComputeDevice.StreamsWeights`); they now skip there (streaming on Metal: #313).
 - Cpu suite: `MoeTests.GatedPairMatchesSeparateActivation(t: 9, intDot: True)` was off by one ulp: the MoE gated activation runs
@@ -537,6 +544,25 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   failures were readable; whether `ConvMatrixTests` / `ConvEpilogueTests` (the 8x8 split-f16 `conv_cm`) fail on Metal is among the
   unreadable rest. `tools/xunit-annotations.py` now continues a long list in further annotations ("xunit-failures <part> (2)", ...); the next run's
   complete lists go here (#324).
+  Answered by main run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362) (commit 8ac1e3aa, the first
+  with the continued lists; `python3 bench/arm64/read_ci_results.py --tests --run 46233111362`):
+
+  | Part | Total | Passed | Failed | Skipped |
+  |---|---|---|---|---|
+  | Metal unit tests | 11 | 9 | 0 | 2 |
+  | Metal kernel suite, core | 814 | 813 | 0 | 1 |
+  | Metal kernel suite, attention | 114 | 114 | 0 | 0 |
+  | Metal kernel suite, quantized formats and data kernels | 618 | 617 | 0 | 1 |
+  | Metal kernel suite, remaining classes | 550 | 485 | 0 | 65 |
+  | Linux arm64 Cpu suite / `neon` tier | 2414 / 303 | 2326 / 302 | 0 / 0 | 88 / 1 |
+
+  No Metal part has a failed test, so no `xunit-failures` annotation was written, and `ConvMatrixTests` / `ConvEpilogueTests`
+  pass on the runner's Apple GPU at the strict f32 tolerances (atol 2e-5, rtol 1e-4), including the large-magnitude and wide-range
+  cases. Neither class has a skip condition. The suite does not print which conv kernel `GraphLowerer.ConvMatrixForm` picked, but the
+  runner's Metal device runs the 8x8 simdgroup kernels elsewhere, so these are the 8x8 split-f16 `conv_cm` (`CONV_FRAG8`, PARTS 4) and
+  the reduced-precision PARTS 1 form. A device without matrix features would run the SIMT conv for the same graphs. No bisection with `SHARPLIGHT_CONV_SPLIT_F16=0` or
+  `SHARPLIGHT_MTL_RESIDENCY_SET=0` was needed. The MoltenVK job's lists for that run (`ConvMatrixTests` / `ConvChannelsLastTests` /
+  `MemoryLimitsTests` after #323) are covered by #336.
 
 **Open items of the Metal track** (after round 5):
 - Metal 4 tensor operations (`MTLTensor`, `mpp::tensor_ops::matmul2d`) on M5-class GPUs, once Slang emits MSL 4 and a runner (or a
