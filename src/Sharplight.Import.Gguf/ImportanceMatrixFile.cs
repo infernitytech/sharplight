@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.RegularExpressions;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Import.Gguf;
@@ -7,10 +9,92 @@ namespace Sharplight.Import.Gguf;
 /// llama.cpp's importance matrix files (<c>llama-imatrix</c> output, the <c>--imatrix</c> input of <c>llama-quantize</c>): the GGUF format
 /// (<c>&lt;tensor&gt;.in_sum2</c> / <c>&lt;tensor&gt;.counts</c> pairs) and the legacy <c>.dat</c> format. <see cref="Load"/> returns the
 /// values llama-quantize quantizes with (sums divided by the counts, per expert for stacked experts); <see cref="ToCanonical"/> renames
-/// llama.cpp's tensor names (<c>blk.N.ffn_down.weight</c>) to the canonical names of a package (<c>layers.N.mlp.down.weight</c>).
+/// llama.cpp's tensor names (<c>blk.N.ffn_down.weight</c>) to the canonical names of a package (<c>layers.N.mlp.down.weight</c>), and
+/// <see cref="ToGgufName"/> back. <see cref="Save"/> writes collected statistics (<see cref="MatMulInputStatistics"/>) in the GGUF format.
 /// </summary>
-public static class ImportanceMatrixFile
+public static partial class ImportanceMatrixFile
 {
+    /// <summary>
+    /// Writes <paramref name="entries"/> as a llama-imatrix GGUF file: per weight <c>&lt;name&gt;.in_sum2</c> and <c>&lt;name&gt;.in_sum</c>
+    /// [experts, columns] and <c>&lt;name&gt;.counts</c> [experts, 1], all f32, under the GGUF tensor names (<see cref="ToGgufName"/>),
+    /// with <c>general.type</c> "imatrix", <c>imatrix.datasets</c>, <c>imatrix.chunk_count</c> and <c>imatrix.chunk_size</c>. Entries without
+    /// rows are left out, as llama-imatrix leaves out tensors it never saw.
+    /// </summary>
+    /// <param name="path">The file to write (replaced if it exists).</param>
+    /// <param name="entries">The statistics by product weight (canonical names).</param>
+    /// <param name="datasets">The calibration files' names.</param>
+    /// <param name="chunkCount">Chunks the statistics were collected over.</param>
+    /// <param name="chunkSize">Tokens per chunk.</param>
+    /// <returns>The number of entries written.</returns>
+    public static int Save(string path, IEnumerable<MatMulInputStatistics.Entry> entries, IReadOnlyList<string> datasets, int chunkCount, int chunkSize)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        ArgumentNullException.ThrowIfNull(datasets);
+        var writer = new GgufWriter()
+            .AddMetadata("general.type", "imatrix")
+            .AddMetadata("imatrix.datasets", datasets.ToArray())
+            .AddMetadata("imatrix.chunk_count", (uint)chunkCount)
+            .AddMetadata("imatrix.chunk_size", (uint)chunkSize);
+        int written = 0;
+        foreach (var e in entries.OrderBy(e => ToGgufName(e.Weight), StringComparer.Ordinal))
+        {
+            if (e.Counts.All(c => c == 0))
+            {
+                continue;
+            }
+
+            string name = ToGgufName(e.Weight);
+            writer.AddTensorNe($"{name}.in_sum2", DataType.F32, Bytes(e.SumSquares), e.Columns, e.Experts);
+            writer.AddTensorNe($"{name}.counts", DataType.F32, Bytes(e.Counts.Select(c => (float)c).ToArray()), 1, e.Experts);
+            writer.AddTensorNe($"{name}.in_sum", DataType.F32, Bytes(e.Sums), e.Columns, e.Experts);
+            written++;
+        }
+
+        writer.Write(path);
+        return written;
+    }
+
+    /// <summary>
+    /// The llama.cpp tensor name of a canonical weight name (the inverse of <see cref="ToCanonical"/>): <c>layers.N.mlp.down.weight</c> →
+    /// <c>blk.N.ffn_down.weight</c>, <c>lm_head.weight</c> → <c>output.weight</c>; names with no llama.cpp counterpart are returned as they are.
+    /// </summary>
+    /// <param name="canonical">The package's weight name.</param>
+    public static string ToGgufName(string canonical)
+    {
+        ArgumentNullException.ThrowIfNull(canonical);
+        if (GgufTensorNames.GlobalGgufName(canonical) is { } global)
+        {
+            return global;
+        }
+
+        var m = CanonicalLayer().Match(canonical);
+        return m.Success && s_layerGgufNames.TryGetValue(m.Groups[2].Value, out var suffix) ? $"blk.{m.Groups[1].Value}.{suffix}" : canonical;
+    }
+
+    /// <summary>Canonical per-layer suffix → llama.cpp suffix (the first llama.cpp name of each canonical one).</summary>
+    private static readonly Dictionary<string, string> s_layerGgufNames = Inverse(DecoderGgufMapping.LayerTensors);
+
+    private static Dictionary<string, string> Inverse(Dictionary<string, string> map)
+    {
+        var inverse = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (gguf, canonical) in map)
+        {
+            inverse.TryAdd(canonical, gguf);
+        }
+
+        return inverse;
+    }
+
+    [GeneratedRegex(@"^layers\.(\d+)\.(.+)$")]
+    private static partial Regex CanonicalLayer();
+
+    private static ReadOnlyMemory<byte> Bytes(float[] values)
+    {
+        var bytes = new byte[values.Length * sizeof(float)];
+        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
+        return bytes;
+    }
+
     /// <summary>Reads an importance matrix file.</summary>
     /// <param name="path">A GGUF or legacy <c>.dat</c> imatrix file.</param>
     /// <returns>The values by llama.cpp tensor name.</returns>

@@ -361,6 +361,20 @@ jobs:
           echo  # the notices must start on a line of their own (xunit's last line has no newline; #315)
           grep -o 'int tile .*' "$RUNNER_TEMP/int-tile.txt" | while read -r line; do echo "::notice title=int-tile ${{ runner.os }} ${{ runner.arch }}::$line"; done
 
+      # PackB of one weight panel against the tiles it feeds (#322): the direct Q8_0 / Q4_K packers (#321) and the generic decode +
+      # Interleave4 (AdvSimd zip1/zip2 4x4 transposes, SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0), as ::notice annotations.
+      - name: Integer GEMM panel pack (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for direct in 1 0; do
+            SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=$direct dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -method Sharplight.Cpu.Tests.IntGemmTests.PanelPackVersusTiles 2>&1 \
+              | tee "$RUNNER_TEMP/int-pack-$direct.txt"
+            grep -oE '(Q8_0|Q4_K) panel .*' "$RUNNER_TEMP/int-pack-$direct.txt" | while read -r line; do echo "::notice title=int-pack direct=$direct ${{ runner.os }} ${{ runner.arch }}::$line"; done
+          done
+
       # Single-thread matvec throughput of the fused integer dots against Decode + Dot (#302), on both Arm64 tiers, as ::notice annotations.
       - name: Fused integer dot (micro benchmark)
         if: success() || failure()
@@ -623,6 +637,20 @@ jobs:
           echo  # the notices must start on a line of their own (xunit's last line has no newline; #315)
           grep -o 'int tile .*' "$RUNNER_TEMP/int-tile.txt" | while read -r line; do echo "::notice title=int-tile ${{ runner.os }} ${{ runner.arch }}::$line"; done
 
+      # PackB of one weight panel against the tiles it feeds (#322): the direct Q8_0 / Q4_K packers (#321) and the generic decode +
+      # Interleave4 (AdvSimd zip1/zip2 4x4 transposes, SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0), as ::notice annotations.
+      - name: Integer GEMM panel pack (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for direct in 1 0; do
+            SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=$direct dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -method Sharplight.Cpu.Tests.IntGemmTests.PanelPackVersusTiles 2>&1 \
+              | tee "$RUNNER_TEMP/int-pack-$direct.txt"
+            grep -oE '(Q8_0|Q4_K) panel .*' "$RUNNER_TEMP/int-pack-$direct.txt" | while read -r line; do echo "::notice title=int-pack direct=$direct ${{ runner.os }} ${{ runner.arch }}::$line"; done
+          done
+
       # Single-thread matvec throughput of the fused integer dots against Decode + Dot (#302), on both Arm64 tiers, as ::notice annotations.
       - name: Fused integer dot (micro benchmark)
         if: success() || failure()
@@ -728,14 +756,63 @@ jobs:
           ls -l "$app/Contents/MacOS/sharplight-studio" "$app/Contents/Frameworks/libMoltenVK.dylib" "$app/Contents/Resources/sharplight-studio.icns"
           "$app/Contents/MacOS/sharplight-studio" --version
 
-      # The release track's Velopack package (studio.yml, packaging/pack-studio.sh) with MoltenVK inside.
+      # pack-studio.sh publishes with the native audio library and Sharplight's FFmpeg (SharplightRequireFfmpeg=true), which studio.yml
+      # downloads from native.yml's artifacts; this job builds the osx-arm64 ones itself (the same commands as native.yml's macOS jobs),
+      # cached by the native sources (#314: without them every pack failed).
+      - uses: actions/cache@v4
+        id: native-cache
+        with:
+          path: |
+            native/sharplight_audio/out/osx-arm64
+            native/ffmpeg/out/osx-arm64
+          key: native-osx-arm64-${{ hashFiles('native/**', 'third_party/**') }}
+
+      - name: Native libraries (audio, FFmpeg)
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        env:
+          SLA_BUILD: ${{ runner.temp }}/sla-obj
+          SLF_CACHE: ${{ runner.temp }}/slf-cache
+          SLF_BUILD: ${{ runner.temp }}/slf-build
+        run: |
+          brew install --quiet ninja pkgconf
+          native/sharplight_audio/build.sh osx-arm64 --jobs "$(sysctl -n hw.ncpu)"
+          native/sharplight_audio/verify.sh native/sharplight_audio/out osx-arm64
+          native/ffmpeg/build.sh osx-arm64 --jobs "$(sysctl -n hw.ncpu)"
+          native/ffmpeg/verify.sh native/ffmpeg/out osx-arm64
+
+      # The release track's Velopack package (studio.yml, packaging/pack-studio.sh) with MoltenVK inside. On failure the tail of the
+      # output becomes an ::error annotation (title "velopack"), readable without a token like the test annotations
+      # (bench/arm64/read_ci_results.py --velopack).
       - name: Velopack package (pack-studio.sh)
         run: |
-          vpk_version=$(sed -n "s/^  VPK_VERSION: '\(.*\)'.*/\1/p" .github/workflows/studio.yml)
-          dotnet tool install --global vpk --version "$vpk_version"
-          packaging/pack-studio.sh osx-arm64 osx-arm64-unstable "${{ steps.nbgv.outputs.NuGetPackageVersion }}" artifacts/velopack
-          zip=$(ls artifacts/velopack/*Portable*.zip | head -1)
-          unzip -l "$zip" | grep -E 'libMoltenVK.dylib|LICENSE-MoltenVK.txt|MacOS/sharplight-studio$'
+          log="$RUNNER_TEMP/velopack.txt"
+          set +e
+          (
+            set -eo pipefail
+            vpk_version=$(sed -n "s/^  VPK_VERSION: '\(.*\)'.*/\1/p" .github/workflows/studio.yml)
+            echo "vpk $vpk_version"
+            dotnet tool install --global vpk --version "$vpk_version"
+            packaging/pack-studio.sh osx-arm64 osx-arm64-unstable "${{ steps.nbgv.outputs.NuGetPackageVersion }}" artifacts/velopack
+            zip=$(ls artifacts/velopack/*Portable*.zip | head -1)
+            echo "portable zip: $zip"
+            unzip -l "$zip" > "$RUNNER_TEMP/velopack-zip.txt"
+            for f in '/libMoltenVK.dylib$' '/LICENSE-MoltenVK.txt$' '/MacOS/sharplight-studio$' '/libsharplight_audio.dylib$' '/libavcodec[.0-9]*dylib$'; do
+              if ! grep -qE "$f" "$RUNNER_TEMP/velopack-zip.txt"; then
+                echo "the portable zip has no file matching $f:"
+                cat "$RUNNER_TEMP/velopack-zip.txt"
+                exit 1
+              fi
+            done
+          ) 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" != 0 ]; then
+            # Annotation messages are one line in the workflow command: escape %, CR and LF; GitHub keeps 4096 characters, so the
+            # last 30 lines, each cut to 200 characters (dotnet's error lines end in the project path), the whole tail to 3900.
+            msg=$(tail -n 30 "$log" | cut -c1-200 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0}' | tail -c 3900)
+            echo "::error title=velopack::exit $status%0A$msg"
+            exit "$status"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

@@ -41,13 +41,14 @@ internal sealed class CpuThreadPool
     public int Workers => _workers;
 
     /// <summary>
-    /// Runs <paramref name="body"/>(0..<paramref name="count"/>-1) on the caller and up to <paramref name="helpers"/> workers.
-    /// Not reentrant: callers serialize through <see cref="CpuParallel"/>.
+    /// Runs <paramref name="body"/>(0..<paramref name="count"/>-1) on the caller and up to <paramref name="helpers"/> workers,
+    /// split into one item range per participant or, with <paramref name="caches"/> &gt; 1, per last-level cache (see
+    /// <see cref="CpuThreadJob"/>). Not reentrant: callers serialize through <see cref="CpuParallel"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public void Run(int count, int helpers, Action<int> body)
+    public void Run(int count, int helpers, Action<int> body, int caches = 1)
     {
-        var job = new CpuThreadJob(body, count, Math.Min(helpers, _workers));
+        var job = new CpuThreadJob(body, count, Math.Min(helpers, _workers), caches);
         lock (_gate)
         {
             Volatile.Write(ref _job, job);

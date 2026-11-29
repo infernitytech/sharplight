@@ -869,7 +869,17 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
                 return fromBinary;
             }
 
-            var pipeline = Pipelines.Create(module, _pipelineCache);
+            VkPipeline pipeline;
+            try
+            {
+                pipeline = Pipelines.Create(module, _pipelineCache);
+            }
+            catch (VkException e)
+            {
+                // Name the kernel: layered drivers (MoltenVK) reject some kernels at pipeline creation, and CI logs show only this message (#323).
+                throw new VkException(e.Result, $"{Info.Name}: creating the pipeline of kernel {kernel.Name} ({kernel.EntryPoint}, {kernel.CacheKey}) failed with {e.Result}");
+            }
+
             if (_pipelineStats)
             {
                 PrintPipelineStatistics(kernel, pipeline);

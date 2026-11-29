@@ -93,6 +93,13 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
   `SHARPLIGHT_VK_PORTABILITY_FAST_MATH=1` keeps MoltenVK's default.
 - The Vulkan 1.3 features (`subgroupSizeControl`, `computeFullSubgroups`, `shaderIntegerDotProduct`) only count when the
   device reports Vulkan 1.3, since a 1.2 device (an older MoltenVK) could not enable them.
+- **32 KiB of shared memory.** A kernel declaring more makes MoltenVK fail pipeline creation (`ErrorInitializationFailed`)
+  or, at times, run without writing. Every tile choice must check `LoweringOptions.MaxSharedMemory`; the SIMT conv's
+  128x128 tile (33 024 bytes) did not until #323. A failed pipeline creation names the kernel (file, entry point, cache key).
+- **Unified memory.** The paravirtual device has one device-local heap whose host-visible types are not a BAR window: the
+  allocator only treats device-local host-visible memory as a window when the device also has host-visible system memory
+  (#323), so `DeviceMemoryLimits.HostVisibleDeviceMemory = 0` does not hide all staging memory there. It has no
+  `sparseBinding` either, so no buffer exceeds the largest allocation.
 
 On the CI runner (paravirtual GPU of an M1 VM; numbers are indicative only), Qwen2.5-0.5B-Instruct Q4_K_M with
 `--bench 128` runs 610 tok/s prefill and 57 tok/s decode through MoltenVK (round 2; round 1: 544 / 53.6) (485 dispatches and 340 barriers per decode
@@ -290,7 +297,9 @@ mean in this run, 27 % in the one before).
 - an **ad-hoc** signature (`codesign --sign -`), since Apple Silicon only runs signed code, and a zip
   (`Sharplight-Studio-<version>-macos-arm64.zip`, made with `ditto` to keep the bundle intact).
 
-The CI job `studio-app` uploads the zip as an artifact.
+The CI job `studio-app` uploads the zip as an artifact and also runs the release track's `pack-studio.sh osx-arm64` (with the
+osx-arm64 audio library and FFmpeg built in the job, as native.yml does); a failing pack leaves its output tail as a `velopack`
+annotation (`bench/arm64/read_ci_results.py --velopack`).
 
 Releases use Velopack instead (`.github/workflows/studio.yml`, `osx-arm64` on `macos-15`, through
 `packaging/pack-studio.sh`): the publish on macOS brings `libMoltenVK.dylib` along next to the executable, where the
@@ -359,7 +368,7 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   (`DeviceFeatures.MatrixF16Small`) on Apple7 (M1) and later and the Mac2 family: `simdgroup_matrix` has only 8x8 fragments, so
   the kernels written for the 16x16 fragments of `matrix_f16` (Vulkan cooperative matrices) keep their SIMT fallbacks, and a
   dedicated 8x8 GEMM, `gemm_sg` (64 x 128 tiles, 4 x 4 accumulators per SIMD-group, f16 inputs staged in threadgroup memory, f32
-  accumulation), takes the prefill matmuls, split over K when its grid would leave the GPU idle (`SHARPLIGHT_GEMM_SG=0` keeps
+  accumulation; it reads the row-ranged f16 copy of x like the tensor-core GEMMs, #312), takes the prefill matmuls, split over K when its grid would leave the GPU idle (`SHARPLIGHT_GEMM_SG=0` keeps
   the SIMT GEMM). The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
   `fe` is not used there). `int_dot` is reported too: Metal has no packed int8 dot instruction, so the integer-dot matvecs
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
@@ -477,7 +486,9 @@ First run with the annotations: main run [46220253738](https://github.com/infern
 - Metal, f16 range (pre-existing, #312): all four "quantized formats" failures and most of the readable "remaining classes"
   ones are `F16RangeTests` / `MoeTests.RoutedExpertBlockLargeActivations` / `MoeTests.SortedStoreScalesLargeRows` giving NaN or inf:
   `gemm_sg` and the 8x8 MoE GEMM convert activations to f16 without the row-ranged copies (`f16_range_scale`) of the
-  tensor-core paths, so rows beyond 65504 overflow.
+  tensor-core paths, so rows beyond 65504 overflow. Fixed by #312 (awaiting the next `metal` run): `gemm_sg` reads the shared
+  row-ranged f16 copy (`to_f16_ranged`, `X_F16`; `f16_range_unscale` / `splitk_reduce` with `X_RS` undo the row scales), and
+  `moe_gemm_cm` the ranged expert-sorted rows of `moe_gather_x16` (`X_F16` + `X_SORTED`, row inverses in its store).
 - Metal, streamed experts: `StreamedExpertsTests` (three tests, five cases) failed with "0 streamed segments" because the Metal
   device does not stream weights (`IComputeDevice.StreamsWeights`); they now skip there (streaming on Metal: #313).
 - Cpu suite: `MoeTests.GatedPairMatchesSeparateActivation(t: 9, intDot: True)` was off by one ulp: the MoE gated activation runs
@@ -486,7 +497,10 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   arithmetic on a padded copy (`UnaryVectorLoops.SiluTail`, `SiluRangeInvarianceTests`).
 - MoltenVK, remaining classes (pre-existing): `ConvMatrixTests` / `ConvChannelsLastTests` fail with `ErrorInitializationFailed`
   (pipeline creation) or all-zero outputs, `MemoryLimitsTests` with out-of-memory on the paravirtual device's staging limits (#323).
-- Studio.app job: the "Velopack package (pack-studio.sh)" step fails on every main run, cause not readable without a token (#314).
+- Studio.app job: the "Velopack package (pack-studio.sh)" step failed on every main run (#314). pack-studio.sh publishes with
+  `SharplightRequireFfmpeg=true` and checks for the native audio library, which studio.yml downloads from native.yml's artifacts but
+  the `studio-app` job never had; it now builds both for osx-arm64 itself (cached by `native/**` + `third_party/**`) and turns a
+  failure's output tail into a `velopack` annotation (`bench/arm64/read_ci_results.py --velopack`).
 - GitHub cuts each annotation at 4096 characters, so only 21 of the 43 Metal and 17 of the 25 MoltenVK "remaining classes"
   failures were readable; whether `ConvMatrixTests` / `ConvEpilogueTests` (the 8x8 split-f16 `conv_cm`) fail on Metal is among the
   unreadable rest. `tools/xunit-annotations.py` now continues a long list in further annotations ("xunit-failures <part> (2)", ...); the next run's

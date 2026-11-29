@@ -98,9 +98,11 @@ public sealed unsafe class MemoryLimitsTests
         var expected = Reference();
         using var device = Open(limits => limits.MaxAllocation = 1L << 20);
         Assert.Equal(1UL << 20, device.Memory.MaxAllocation);
+        // Without sparse binding (MoltenVK) no buffer exceeds one allocation: upload a target of the largest allocation instead.
+        int targetBytes = device.SparseBinding ? 4 << 20 : 1 << 20;
         using (var uploader = new WeightUploader(device, device.CommandPool, 64L << 20, 1))
         {
-            var target = device.Memory.Allocate(4 << 20, MemoryUsage.Device, "test target");
+            var target = device.Memory.Allocate((ulong)targetBytes, MemoryUsage.Device, "test target");
             try
             {
                 var buffer = new Sharplight.Shaders.Lowering.BufferDecl
@@ -108,8 +110,8 @@ public sealed unsafe class MemoryLimitsTests
                     Id = 0,
                     Kind = Sharplight.Shaders.Lowering.BufferKind.Weight,
                     Name = "w",
-                    Bytes = 4 << 20,
-                    InitialData = new byte[4 << 20],
+                    Bytes = targetBytes,
+                    InitialData = new byte[targetBytes],
                 };
                 uploader.Upload(buffer, target);
                 uploader.Complete();

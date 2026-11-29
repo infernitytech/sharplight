@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Prints the CPU-against-llama.cpp tables (#242) or the test results (--tests, #261) of the public mirror's macos.yml runs, without a token.
 
-bench/arm64/cpu_vs_llama.py writes its table and profile excerpt as ::notice annotations (the IntGemm micro kernel step "int-tile ...", #293; the fused int-dot matvec step "int-dot ...", #302; the tiled attention step "attention ...", #303), tools/xunit-annotations.py the suites'
-counts and failed tests ("xunit-counts" notices, "xunit-failures <file>" errors); check-run annotations of a public repository are
+bench/arm64/cpu_vs_llama.py writes its table and profile excerpt as ::notice annotations (the IntGemm micro kernel step "int-tile ...", #293; the IntGemm panel pack step "int-pack ...", #322; the fused int-dot matvec step "int-dot ...", #302; the tiled attention step "attention ...", #303), tools/xunit-annotations.py the suites'
+counts and failed tests ("xunit-counts" notices, "xunit-failures <file>" errors), and the Studio job's Velopack step the tail of its
+output when it fails ("velopack" errors, --velopack, #314); check-run annotations of a public repository are
 readable anonymously (job logs, step summaries and artifacts are not). Anonymous API calls are limited to
 60 per hour; set GITHUB_TOKEN to lift that.
 
-usage: read_ci_results.py [--repo infernitytech/sharplight] [--runs 10] [--run RUN_ID] [--tests]
+usage: read_ci_results.py [--repo infernitytech/sharplight] [--runs 10] [--run RUN_ID] [--tests | --velopack]
 """
 
 import argparse
@@ -15,8 +16,9 @@ import os
 import urllib.request
 
 API = "https://api.github.com"
-BENCH_TITLES = ("cpu-vs-llama.cpp", "cpu-profile", "int-tile", "int-dot", "attention")
+BENCH_TITLES = ("cpu-vs-llama.cpp", "cpu-profile", "int-tile", "int-pack", "int-dot", "attention")
 TEST_TITLES = ("xunit-counts", "xunit-failures")
+VELOPACK_TITLES = ("velopack",)
 
 
 def get(path):
@@ -46,12 +48,13 @@ def main():
     parser.add_argument("--runs", type=int, default=10, help="newest runs to search for the first one with results")
     parser.add_argument("--run", type=int, help="a specific run id")
     parser.add_argument("--tests", action="store_true", help="test counts and failed tests instead of the CPU benchmark")
+    parser.add_argument("--velopack", action="store_true", help="the Studio job's Velopack packaging errors instead of the CPU benchmark")
     args = parser.parse_args()
     if args.run:
         runs = [get(f"/repos/{args.repo}/actions/runs/{args.run}")]
     else:
         runs = get(f"/repos/{args.repo}/actions/workflows/macos.yml/runs?branch=main&per_page={args.runs}")["workflow_runs"]
-    titles = TEST_TITLES if args.tests else BENCH_TITLES
+    titles = TEST_TITLES if args.tests else VELOPACK_TITLES if args.velopack else BENCH_TITLES
     for run in runs:
         notes = notes_of_run(args.repo, run, titles)
         if not notes:

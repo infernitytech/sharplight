@@ -23,6 +23,20 @@ internal static class VectorExp
     private const float P4 = 1.6666665459e-1f;
     private const float P5 = 5.0000001201e-1f;
 
+    // ExpNonPositive: e^r on r in [-ln 2 / 2, ln 2 / 2], degree-5 minimax for the relative error (the 2^f fit of [-1/2, 1/2] rescaled: 7.5e-8, 2.1e-7 with f32 steps).
+    private const float Q0 = 1.000000119e+00f;
+    private const float Q1 = 9.999996424e-01f;
+    private const float Q2 = 4.999889731e-01f;
+    private const float Q3 = 1.666757464e-01f;
+    private const float Q4 = 4.191537946e-02f;
+    private const float Q5 = 8.297655731e-03f;
+
+    /// <summary>-127 ln 2: the lowest x <see cref="ExpNonPositive(Vector512{float})"/> evaluates, where n = -127 gives the scale 0.</summary>
+    private const float LowestNonPositive = -88.0296936f;
+
+    /// <summary>1.5 * 2^23 + 127: adding it rounds x log2(e) to the integer n and leaves n + 127 in the low mantissa bits.</summary>
+    private const float Shifter = 12583039f;
+
     /// <summary>e^x of eight lanes.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> Exp(Vector256<float> x)
@@ -97,5 +111,71 @@ internal static class VectorExp
         result = Vector512.ConditionalSelect(Vector512.LessThan(x, Vector512.Create(Lowest)), Vector512<float>.Zero, result);
         result = Vector512.ConditionalSelect(Vector512.GreaterThan(x, Vector512.Create(Highest)), Vector512.Create(float.PositiveInfinity), result);
         return Vector512.ConditionalSelect(Vector512.Equals(x, x), result, x);
+    }
+
+    /// <summary>
+    /// e^x of eight lanes for x &lt;= 0 (softmax probabilities of max-shifted scores): x clamped at -127 ln 2, n = round(x log2(e))
+    /// by the shifter trick, r = x - n ln 2 (split ln 2, as in <see cref="Exp(Vector256{float})"/>), a degree-5 polynomial for e^r and 2^n
+    /// from n + 127 shifted into the exponent. Within 3e-7 relative; results below about e^-87.7 are 0 (denormal from e^-87.34), -∞ gives exactly 0, NaN stays NaN.
+    /// About half the instructions of <see cref="Exp(Vector256{float})"/> (no upper range, no select chain).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> ExpNonPositive(Vector256<float> x)
+    {
+        // The constant is the first operand so that a NaN lane passes through (maxps returns its second operand on NaN).
+        var clamped = Vector256.MaxNative(Vector256.Create(LowestNonPositive), x);
+        var j = Vector256.FusedMultiplyAdd(clamped, Vector256.Create(Log2E), Vector256.Create(Shifter));
+        var n = j - Vector256.Create(Shifter);
+        var r = Vector256.FusedMultiplyAdd(n, Vector256.Create(-Ln2Low), Vector256.FusedMultiplyAdd(n, Vector256.Create(-Ln2High), clamped));
+        var p = Vector256.FusedMultiplyAdd(Vector256.Create(Q5), r, Vector256.Create(Q4));
+        p = Vector256.FusedMultiplyAdd(p, r, Vector256.Create(Q3));
+        p = Vector256.FusedMultiplyAdd(p, r, Vector256.Create(Q2));
+        p = Vector256.FusedMultiplyAdd(p, r, Vector256.Create(Q1));
+        p = Vector256.FusedMultiplyAdd(p, r, Vector256.Create(Q0));
+        return p * (j.AsInt32() << 23).AsSingle();
+    }
+
+    /// <summary>
+    /// e^x of four lanes for x &lt;= 0 (softmax probabilities of max-shifted scores): x clamped at -127 ln 2, n = round(x log2(e))
+    /// by the shifter trick, r = x - n ln 2 (split ln 2, as in <see cref="Exp(Vector128{float})"/>), a degree-5 polynomial for e^r and 2^n
+    /// from n + 127 shifted into the exponent. Within 3e-7 relative; results below about e^-87.7 are 0 (denormal from e^-87.34), -∞ gives exactly 0, NaN stays NaN.
+    /// About half the instructions of <see cref="Exp(Vector128{float})"/> (no upper range, no select chain).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<float> ExpNonPositive(Vector128<float> x)
+    {
+        // The constant is the first operand so that a NaN lane passes through (maxps returns its second operand on NaN).
+        var clamped = Vector128.MaxNative(Vector128.Create(LowestNonPositive), x);
+        var j = Vec128.MultiplyAdd(clamped, Vector128.Create(Log2E), Vector128.Create(Shifter));
+        var n = j - Vector128.Create(Shifter);
+        var r = Vec128.MultiplyAdd(n, Vector128.Create(-Ln2Low), Vec128.MultiplyAdd(n, Vector128.Create(-Ln2High), clamped));
+        var p = Vec128.MultiplyAdd(Vector128.Create(Q5), r, Vector128.Create(Q4));
+        p = Vec128.MultiplyAdd(p, r, Vector128.Create(Q3));
+        p = Vec128.MultiplyAdd(p, r, Vector128.Create(Q2));
+        p = Vec128.MultiplyAdd(p, r, Vector128.Create(Q1));
+        p = Vec128.MultiplyAdd(p, r, Vector128.Create(Q0));
+        return p * (j.AsInt32() << 23).AsSingle();
+    }
+
+    /// <summary>
+    /// e^x of sixteen lanes for x &lt;= 0 (softmax probabilities of max-shifted scores): x clamped at -127 ln 2, n = round(x log2(e))
+    /// by the shifter trick, r = x - n ln 2 (split ln 2, as in <see cref="Exp(Vector512{float})"/>), a degree-5 polynomial for e^r and 2^n
+    /// from n + 127 shifted into the exponent. Within 3e-7 relative; results below about e^-87.7 are 0 (denormal from e^-87.34), -∞ gives exactly 0, NaN stays NaN.
+    /// About half the instructions of <see cref="Exp(Vector512{float})"/> (no upper range, no select chain).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<float> ExpNonPositive(Vector512<float> x)
+    {
+        // The constant is the first operand so that a NaN lane passes through (maxps returns its second operand on NaN).
+        var clamped = Vector512.MaxNative(Vector512.Create(LowestNonPositive), x);
+        var j = Vector512.FusedMultiplyAdd(clamped, Vector512.Create(Log2E), Vector512.Create(Shifter));
+        var n = j - Vector512.Create(Shifter);
+        var r = Vector512.FusedMultiplyAdd(n, Vector512.Create(-Ln2Low), Vector512.FusedMultiplyAdd(n, Vector512.Create(-Ln2High), clamped));
+        var p = Vector512.FusedMultiplyAdd(Vector512.Create(Q5), r, Vector512.Create(Q4));
+        p = Vector512.FusedMultiplyAdd(p, r, Vector512.Create(Q3));
+        p = Vector512.FusedMultiplyAdd(p, r, Vector512.Create(Q2));
+        p = Vector512.FusedMultiplyAdd(p, r, Vector512.Create(Q1));
+        p = Vector512.FusedMultiplyAdd(p, r, Vector512.Create(Q0));
+        return p * (j.AsInt32() << 23).AsSingle();
     }
 }
