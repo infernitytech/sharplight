@@ -328,6 +328,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Non-recurrent mappings with tables of their own (#409) are in `GgufLayerNames.SpecificTables` too: decoder families' `LayerOverrides` (Grok's dense
   `ffn_*` = `mlp.shared.*`), Gemma 3n / 4 extras, the latent decoder's per-arch tables (`ArchitectureLayerTensors`), Zaya1, Inkling / Inkling 2, DeepSeek4;
   a new mapping with its own per-layer table belongs there and in `GgufLayerNamesTests.Architectures`.
+  The pre-mainline `zaya` fork renumbers blocks (#413, `GgufLayerNames.BlockGgufNames` / `BlockCanonicalName` → `ZayaGgufMapping`): layer i's
+  attention is `blk.2i`, its MoE `blk.2i+1`; `attention.v` is written under both `cca_val_proj1` / `cca_val_proj2` (same input), both read back into it.
 - Sharplight.Video.Tests (BundledFfmpegTests) needs the bundled FFmpeg libraries in `native/ffmpeg/out/<rid>/` (gitignored, so needed
   once per checkout): without any of them it skips, but fails in CI (`CI` set) or with `SHARPLIGHT_REQUIRE_BUNDLED_FFMPEG=1` (#377). Fastest route for linux-x64:
   `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`

@@ -44,8 +44,9 @@ public static partial class ImportanceMatrixFile
         int written = 0;
         var seen = entries.Where(e => e.Counts.Any(c => c != 0)).ToList();
         var fusedNames = FusedNames(seen, GgufFusedTensor.ToWrite(sourceArchitecture, fusedTensors));
-        var named = seen.Select(e => (Name: fusedNames.GetValueOrDefault(e.Weight) ?? ToGgufName(e.Weight, sourceArchitecture), Entry: e))
-            .DistinctBy(p => fusedNames.ContainsKey(p.Entry.Weight) ? p.Name : p.Entry.Weight, StringComparer.Ordinal)
+        var named = seen.SelectMany(e => (fusedNames.GetValueOrDefault(e.Weight) is { } fused ? [fused] : ToGgufNames(e.Weight, sourceArchitecture))
+                .Select(name => (Name: name, Entry: e)))
+            .DistinctBy(p => fusedNames.ContainsKey(p.Entry.Weight) ? p.Name : p.Entry.Weight + "\n" + p.Name, StringComparer.Ordinal)
             .OrderBy(p => p.Name, StringComparer.Ordinal);
         foreach (var (name, e) in named)
         {
@@ -102,13 +103,29 @@ public static partial class ImportanceMatrixFile
     public static string ToGgufName(string canonical, string? sourceArchitecture = null)
     {
         ArgumentNullException.ThrowIfNull(canonical);
+        return ToGgufNames(canonical, sourceArchitecture)[0];
+    }
+
+    /// <summary>
+    /// The llama.cpp tensor names of a canonical weight name: one, as <see cref="ToGgufName(string, string?)"/>, except where the source
+    /// file stores the weight as several tensors that read the same input (the <c>zaya</c> fork's <c>attention.v</c> =
+    /// <c>cca_val_proj1</c> + <c>cca_val_proj2</c>); <see cref="Save"/> writes the entry under each.
+    /// </summary>
+    private static IReadOnlyList<string> ToGgufNames(string canonical, string? sourceArchitecture)
+    {
         if (GgufTensorNames.GlobalGgufName(canonical) is { } global)
         {
-            return global;
+            return [global];
         }
 
         var m = CanonicalLayer().Match(canonical);
-        return m.Success && GgufLayerNames.GgufSuffix(m.Groups[2].Value, sourceArchitecture) is { } suffix ? $"blk.{m.Groups[1].Value}.{suffix}" : canonical;
+        if (m.Success && GgufLayerNames.BlockGgufNames(int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), m.Groups[2].Value,
+            sourceArchitecture) is { } blockNames)
+        {
+            return blockNames.Count > 0 ? blockNames : [canonical];
+        }
+
+        return [m.Success && GgufLayerNames.GgufSuffix(m.Groups[2].Value, sourceArchitecture) is { } suffix ? $"blk.{m.Groups[1].Value}.{suffix}" : canonical];
     }
 
     [GeneratedRegex(@"^layers\.(\d+)\.(.+)$")]
@@ -179,7 +196,10 @@ public static partial class ImportanceMatrixFile
         var byGgufName = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (string weight in weights)
         {
-            byGgufName.TryAdd(ToGgufName(weight, sourceArchitecture), weight);
+            foreach (string name in ToGgufNames(weight, sourceArchitecture))
+            {
+                byGgufName.TryAdd(name, weight);
+            }
         }
 
         var result = new Dictionary<string, float[]>(StringComparer.Ordinal);
@@ -228,6 +248,12 @@ public static partial class ImportanceMatrixFile
         }
 
         var m = GgufTensorNames.Block().Match(name);
+        if (m.Success && GgufLayerNames.BlockCanonicalName(int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), m.Groups[2].Value,
+            sourceArchitecture, out bool handled) is var blockName && handled)
+        {
+            return blockName;
+        }
+
         return m.Success && GgufLayerNames.CanonicalSuffix(m.Groups[2].Value, sourceArchitecture) is { } suffix ? $"layers.{m.Groups[1].Value}.{suffix}" : null;
     }
 
