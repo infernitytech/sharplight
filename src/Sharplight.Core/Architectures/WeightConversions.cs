@@ -7,7 +7,7 @@ namespace Sharplight.Architectures;
 /// <summary>Reads small f32, f16 or bf16 weights as floats, for adapters that fold or widen them while building graphs.</summary>
 internal static class WeightConversions
 {
-    /// <summary>True for the float types <see cref="ReadFloats"/> reads.</summary>
+    /// <summary>True for the float types <see cref="ReadFloats(WeightInfo)"/> reads.</summary>
     /// <param name="type">A storage type.</param>
     public static bool IsFloat(DataType type) => type == DataType.F32 || type == DataType.F16 || type == DataType.BF16;
 

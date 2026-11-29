@@ -185,10 +185,10 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
     }
 
     /// <summary>
-    /// MaxSim reranking: <see cref="RerankResult.Logits"/> are the MaxSim scores, <see cref="RerankResult.Scores"/> the same divided by the
+    /// MaxSim reranking: <see cref="TextRerankingResult.Logits"/> are the MaxSim scores, <see cref="TextRerankingResult.Scores"/> the same divided by the
     /// query's vector count (the mean best cosine, at most 1).
     /// </summary>
-    public Task<RerankResult> RerankAsync(string query, IReadOnlyList<string> documents, RerankOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextRerankingResult> RerankAsync(string query, IReadOnlyList<string> documents, TextRerankingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(documents);
@@ -201,7 +201,7 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
             var qe = Run([q], query: true).Embeddings[0];
             var de = Run(docs, query: false);
             var logits = de.Embeddings.Select(d => LateInteraction.MaxSim(qe, d)).ToArray();
-            return new RerankResult([.. logits.Select(l => l / Math.Max(1, qe.Count))], logits, [.. de.TokenCounts.Select(c => c + q.Tokens.Length)]);
+            return new TextRerankingResult([.. logits.Select(l => l / Math.Max(1, qe.Count))], logits, [.. de.TokenCounts.Select(c => c + q.Tokens.Length)]);
         }, cancellationToken);
     }
 

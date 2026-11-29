@@ -3,6 +3,20 @@
 Release notes per version are in [docs/release-notes](docs/release-notes). Prereleases (`-alpha`) are built from `develop` and
 have no curated notes; their changes are the commit log.
 
+## 0.4 (unreleased)
+
+API consistency (#360, breaking for callers of the renamed types):
+
+- Execution providers are all `<Name>Provider`: `CpuExecutionProvider` → `CpuProvider`, `RemoteExecutionProvider` → `RemoteProvider`
+  (like `VulkanProvider`, `CudaProvider`, `MetalProvider` and `AddCpuProvider()`).
+- Task options and results follow `<Task>Options` / `<Task>Result`: `SegmentationOptions` → `ImageSegmentationOptions` (`IImageSegmenter`),
+  `VoiceActivityOptions` → `VoiceActivityDetectionOptions`, `RerankOptions` → `TextRerankingOptions`, `RerankResult` → `TextRerankingResult`.
+- `AddSharplightImageGenerator` / `AddSharplightTimeSeriesForecaster` (Sharplight.AspNetCore) moved to
+  `SharplightServerServiceCollectionExtensions` in the `Microsoft.Extensions.DependencyInjection` namespace like the other registrations,
+  and reject an empty `name`; requests to one image generator are serialized per `ImageModels` registration instead of a process-wide table.
+- `SeedVrImporterServiceCollectionExtensions` → `SeedVrServiceCollectionExtensions`; `FeedFormatException` and
+  `FeedVerificationException` are sealed.
+
 ## 0.3
 
 CUDA execution provider, LLM serving at vLLM's level, models larger than the GPU (experts in system memory or on disk), native FP8 / MXFP4 / NVFP4,

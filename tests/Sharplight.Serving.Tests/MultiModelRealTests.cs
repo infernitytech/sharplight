@@ -337,7 +337,7 @@ public class MultiModelRealTests
     public async Task Host_OffloadsLayersToTheCpu_WhenTheGpuBudgetIsTooSmall()
     {
         using var pool = Setup(out var device, new DeviceOptions { MemoryBudget = 900 * MiB })!;
-        var cpuProv = new CpuExecutionProvider();
+        var cpuProv = new CpuProvider();
         using var cpu = cpuProv.OpenDevice(cpuProv.GetDevices()[0]);
         var opts = new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], Fallback = new DeviceSlot { Device = cpu }, ContextLength = 1024, MaxBatchTokens = 128, Log = Console.Error.WriteLine };
         using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0, Log = Console.Error.WriteLine });

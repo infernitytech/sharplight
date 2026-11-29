@@ -154,7 +154,7 @@ public sealed class ModelHost : IDisposable
     private sealed class AdoptedLoader(ModelKind kind) : IHostedModelLoader
     {
         public ModelKind Kind => kind;
-        public IPreparedModel Prepare(CancellationToken ct) => throw new InvalidOperationException("An adopted model cannot be reloaded after it was unloaded.");
+        public IPreparedModel Prepare(CancellationToken cancellationToken) => throw new InvalidOperationException("An adopted model cannot be reloaded after it was unloaded.");
     }
 
     /// <summary>True when a model is registered under <paramref name="name"/>.</summary>
@@ -221,7 +221,7 @@ public sealed class ModelHost : IDisposable
     /// Returns a lease on the model, loading it first when needed (waiting for a load already in progress). Throws
     /// <see cref="ModelNotFoundException"/> for an unknown name and <see cref="ModelDoesNotFitException"/> when it cannot be made to fit.
     /// </summary>
-    public async Task<ModelLease> AcquireAsync(string name, ModelKind? kind = null, CancellationToken ct = default)
+    public async Task<ModelLease> AcquireAsync(string name, ModelKind? kind = null, CancellationToken cancellationToken = default)
     {
         Entry e;
         lock (_gate)
@@ -237,7 +237,7 @@ public sealed class ModelHost : IDisposable
 
         while (true)
         {
-            ct.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
             Task wait;
             lock (_gate)
             {
@@ -263,7 +263,7 @@ public sealed class ModelHost : IDisposable
                     wait = e.Changed.Task;   // loaded but draining, or unloading: wait, then retry (which reloads)
                 }
             }
-            await wait.WaitAsync(ct).ConfigureAwait(false);
+            await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -357,13 +357,13 @@ public sealed class ModelHost : IDisposable
     // ---- loading ----------------------------------------------------------------------------------------------------
 
     /// <summary>Loads a model now (no-op when loaded).</summary>
-    public async Task LoadAsync(string name, CancellationToken ct = default)
+    public async Task LoadAsync(string name, CancellationToken cancellationToken = default)
     {
-        using var lease = await AcquireAsync(name, null, ct).ConfigureAwait(false);
+        using var lease = await AcquireAsync(name, null, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Loads every model registered with <see cref="ModelRegistration.LoadAtStartup"/>, one after another; throws on the first that cannot load.</summary>
-    public async Task LoadStartupModelsAsync(CancellationToken ct = default)
+    public async Task LoadStartupModelsAsync(CancellationToken cancellationToken = default)
     {
         string[] names;
         lock (_gate)
@@ -373,7 +373,7 @@ public sealed class ModelHost : IDisposable
 
         foreach (var n in names)
         {
-            await LoadAsync(n, ct).ConfigureAwait(false);
+            await LoadAsync(n, cancellationToken).ConfigureAwait(false);
         }
     }
 

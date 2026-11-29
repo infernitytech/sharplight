@@ -59,7 +59,7 @@ public class QuantizedModelTests
         }
         else
         {
-            var provider = new CpuExecutionProvider();
+            var provider = new CpuProvider();
             slot = new DeviceSlot { Device = provider.OpenDevice(provider.GetDevices()[0]) };
         }
 

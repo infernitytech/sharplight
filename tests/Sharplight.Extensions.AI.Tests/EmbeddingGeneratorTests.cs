@@ -48,7 +48,7 @@ public class EmbeddingGeneratorTests
     {
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/gguf/all-MiniLM-L6-v2/all-MiniLM-L6-v2-ggml-model-f16.gguf");
         Assert.SkipUnless(File.Exists(path), $"Model not found: {path}");
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         var services = new ServiceCollection().AddSharplight();
         services.AddSharplightEmbeddingGenerator(o =>
         {

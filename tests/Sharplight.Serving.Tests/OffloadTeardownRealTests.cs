@@ -56,7 +56,7 @@ public sealed class OffloadTeardownRealTests
         bool offloaded = providerName != "cpu";
         string path = offloaded ? MoePath : CpuPath;
         Assert.SkipUnless(File.Exists(path), "model not found");
-        var cpuProvider = new CpuExecutionProvider();
+        var cpuProvider = new CpuProvider();
         using var cpu = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]);
         // Disposed last: the provider after the devices, the devices after the models (the order of a stopping process).
         using var cuda = providerName == CudaProvider.ProviderName ? new CudaProvider() : null;

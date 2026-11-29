@@ -14,7 +14,7 @@ namespace Sharplight.Distributed;
 /// The provider is not meant for automatic device selection (hosts list remote devices explicitly); its devices report
 /// <see cref="DeviceKind.Other"/>.
 /// </remarks>
-public sealed class RemoteExecutionProvider : IExecutionProvider
+public sealed class RemoteProvider : IExecutionProvider
 {
     private readonly RemoteSegmentOptions _options;
     private readonly ISegmentTransport _transport;
@@ -28,7 +28,7 @@ public sealed class RemoteExecutionProvider : IExecutionProvider
     /// <summary>Creates the provider; nothing connects until <see cref="GetDevices"/> or <see cref="OpenDevice"/>.</summary>
     /// <param name="options">The workers, transport and timeouts.</param>
     /// <exception cref="FormatException">A worker address is not <c>host:port</c>.</exception>
-    public RemoteExecutionProvider(RemoteSegmentOptions options)
+    public RemoteProvider(RemoteSegmentOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;

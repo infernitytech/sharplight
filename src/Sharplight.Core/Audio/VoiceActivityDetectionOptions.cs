@@ -1,7 +1,7 @@
 namespace Sharplight.Audio;
 
 /// <summary>Settings of one <see cref="IVoiceActivityDetector"/> request: how the per-frame speech probabilities become segments.</summary>
-public sealed record VoiceActivityOptions
+public sealed record VoiceActivityDetectionOptions
 {
     /// <summary>A frame is speech when its probability is at least this. Default 0.5.</summary>
     public float Threshold { get; init; } = 0.5f;

@@ -2,11 +2,13 @@ using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Sharplight.AspNetCore;
+using Sharplight.ImageGeneration;
 using Sharplight.Llm.Classification;
 using Sharplight.Llm.Embeddings;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Speech;
+using Sharplight.TimeSeries;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -214,6 +216,61 @@ public static class SharplightServerServiceCollectionExtensions
             return services;
         }
 
+        /// <summary>
+        /// Serves an image generator on <c>/v1/images/generations</c> under <paramref name="name"/>: <paramref name="generator"/>, or the
+        /// container's <see cref="IImageGenerator"/> when it is <see langword="null"/> (resolved when the endpoint is mapped).
+        /// </summary>
+        /// <param name="generator">The generator (the caller keeps ownership), or <see langword="null"/> for the container's.</param>
+        /// <param name="name">The model name clients pass.</param>
+        /// <param name="configure">Adjusts the registered <see cref="ImageModels"/> (default model, limits), or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightImageGenerator(IImageGenerator? generator = null, string name = "default", Action<ImageModels>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            var models = services.SingletonInstance<ImageModels>();
+            if (generator is not null)
+            {
+                models.Generators[name] = generator;
+            }
+            else
+            {
+                services.AddSingleton(new PendingImageGenerator(name));
+            }
+
+            models.DefaultGenerator ??= name;
+            configure?.Invoke(models);
+            return services;
+        }
+
+        /// <summary>
+        /// Serves a forecaster on <c>/v1/timeseries/forecast</c> under <paramref name="name"/>: <paramref name="forecaster"/>, or the container's
+        /// <see cref="ITimeSeriesForecaster"/> when it is <see langword="null"/> (resolved when the endpoint is mapped).
+        /// </summary>
+        /// <param name="forecaster">The forecaster (the caller keeps ownership), or <see langword="null"/> for the container's.</param>
+        /// <param name="name">The model name clients pass.</param>
+        /// <param name="configure">Adjusts the registered <see cref="TimeSeriesModels"/> (default model, limits), or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightTimeSeriesForecaster(ITimeSeriesForecaster? forecaster = null, string name = "default",
+            Action<TimeSeriesModels>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            var models = services.SingletonInstance<TimeSeriesModels>();
+            if (forecaster is not null)
+            {
+                models.Forecasters[name] = forecaster;
+            }
+            else
+            {
+                services.AddSingleton(new PendingTimeSeriesForecaster(name));
+            }
+
+            models.DefaultForecaster ??= name;
+            configure?.Invoke(models);
+            return services;
+        }
+
         private AudioModelRegistrations AudioModels()
         {
             if (services.FirstOrDefault(d => d.ServiceType == typeof(AudioModelRegistrations))?.ImplementationInstance is AudioModelRegistrations existing)
@@ -226,28 +283,21 @@ public static class SharplightServerServiceCollectionExtensions
             services.AddSingleton(provider => models.Resolve(provider));
             return models;
         }
-    
 
-        private ClassificationModels ClassificationModels()
+        private ClassificationModels ClassificationModels() => services.SingletonInstance<ClassificationModels>();
+
+        private RetrievalModels RetrievalModels() => services.SingletonInstance<RetrievalModels>();
+
+        /// <summary>The registered singleton instance of <typeparamref name="T"/>, registered first when there is none.</summary>
+        private T SingletonInstance<T>()
+            where T : class, new()
         {
-            if (services.FirstOrDefault(d => d.ServiceType == typeof(ClassificationModels))?.ImplementationInstance is ClassificationModels existing)
+            if (services.FirstOrDefault(d => d.ServiceType == typeof(T))?.ImplementationInstance is T existing)
             {
                 return existing;
             }
 
-            var models = new ClassificationModels();
-            services.AddSingleton(models);
-            return models;
-        }
-
-        private RetrievalModels RetrievalModels()
-        {
-            if (services.FirstOrDefault(d => d.ServiceType == typeof(RetrievalModels))?.ImplementationInstance is RetrievalModels existing)
-            {
-                return existing;
-            }
-
-            var models = new RetrievalModels();
+            var models = new T();
             services.AddSingleton(models);
             return models;
         }

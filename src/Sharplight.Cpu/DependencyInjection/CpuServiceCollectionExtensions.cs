@@ -8,10 +8,10 @@ public static class CpuServiceCollectionExtensions
     extension(IServiceCollection services)
     {
         /// <summary>
-        /// Adds the CPU execution provider (<see cref="CpuExecutionProvider"/>). Register it after GPU providers so that discovery lists
+        /// Adds the CPU execution provider (<see cref="CpuProvider"/>). Register it after GPU providers so that discovery lists
         /// the GPUs first. Idempotent.
         /// </summary>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddCpuProvider() => services.AddExecutionProvider<CpuExecutionProvider>();
+        public IServiceCollection AddCpuProvider() => services.AddExecutionProvider<CpuProvider>();
     }
 }

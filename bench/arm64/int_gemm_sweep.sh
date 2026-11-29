@@ -6,8 +6,7 @@
 # Rows = prompt tokens of `--cpu --bench N` (every projection of a prompt pass has N activation rows):
 #   128:   sdot 4x8 tile (default) | 4x4 tile (SHARPLIGHT_CPU_INT_GEMM_VECTORS=1) | f32 GEMM (SHARPLIGHT_CPU_INT_GEMM=0)
 #   16/32: tile (default) | int-dot matvec (SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS=33)
-#   8:     tile (default on neondot since #343: IntGemmMinRows = 8) | int-dot matvec (SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS=33)
-#   5/6:   int-dot matvec (default) | tile (SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS=5), whether 8 should go lower still (#343)
+#   8/6/5: tile (default on neondot: IntGemmMinRows = 8 since #343, 5 since #351) | int-dot matvec (SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS=33)
 # One ::notice with a line per run (GitHub keeps at most 10 notices per step) carries the prefill medians of 5 (tok/s); read it with
 # `python3 bench/arm64/read_ci_results.py`.
 set -u
@@ -37,11 +36,10 @@ for rows in 32 16; do
   run $rows "tile 4x8" SHARPLIGHT_CPU_INT_GEMM=1
   run $rows "int-dot" SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS=33
 done
-run 8 "tile 4x8" SHARPLIGHT_CPU_INT_GEMM=1
-run 8 "int-dot" SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS=33
-for rows in 6 5; do
-  run $rows "int-dot" SHARPLIGHT_CPU_INT_GEMM=1
-  run $rows "tile 4x8" SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS=5
+# 8 / 6 / 5 rows are all two 4-row tiles (#351: the N2 tile 46-48 ms at each, the int-dot rows 61-93 ms).
+for rows in 8 6 5; do
+  run $rows "tile 4x8" SHARPLIGHT_CPU_INT_GEMM=1
+  run $rows "int-dot" SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS=33
 done
 echo "::notice title=int-gemm-sweep $suffix::$notes"
 exit 0

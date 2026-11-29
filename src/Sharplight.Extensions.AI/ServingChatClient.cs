@@ -32,7 +32,7 @@ public sealed class ServingChatClient : IChatClient
     /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the prefix-cache partition of one call (a string).</summary>
     public const string CachePartitionProperty = "sharplight.cache_partition";
 
-    /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the prefix-cache salt of one call (a string, see <see cref="GenerationRequest.CacheSalt"/>).</summary>
+    /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the prefix-cache salt of one call (a string, see <see cref="Sharplight.Llm.Serving.GenerationRequest.CacheSalt"/>).</summary>
     public const string CacheSaltProperty = "sharplight.cache_salt";
 
     /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the priority of one call (an int).</summary>

@@ -54,7 +54,7 @@ public class QuantizedCheckpointTests(ITestOutputHelper output)
         int vocabulary = reference.Shape[1];
         int positions = reference.Shape[0];
 
-        IExecutionProvider provider = vulkan ? new VulkanProvider() : new CpuExecutionProvider();
+        IExecutionProvider provider = vulkan ? new VulkanProvider() : new CpuProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "provider not available");
         var devices = provider.GetDevices();
         var info = vulkan ? devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0] : devices[0];

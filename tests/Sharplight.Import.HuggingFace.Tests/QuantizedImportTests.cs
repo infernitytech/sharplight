@@ -124,7 +124,7 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
 
     private static IComputeDevice? OpenDevice(bool vulkan)
     {
-        IExecutionProvider provider = vulkan ? new VulkanProvider() : new CpuExecutionProvider();
+        IExecutionProvider provider = vulkan ? new VulkanProvider() : new CpuProvider();
         if (!provider.CheckAvailability().IsAvailable)
         {
             return null;

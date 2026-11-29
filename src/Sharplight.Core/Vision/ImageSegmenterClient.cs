@@ -77,7 +77,7 @@ internal sealed class ImageSegmenterClient : IImageSegmenter
         }, cancellationToken);
     }
 
-    public Task<ImageSegmentation> SegmentAsync(SegmentationImage image, SegmentationPrompt prompt, SegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ImageSegmentation> SegmentAsync(SegmentationImage image, SegmentationPrompt prompt, ImageSegmentationOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(prompt);
@@ -96,7 +96,7 @@ internal sealed class ImageSegmenterClient : IImageSegmenter
             throw new ArgumentException($"A prompt can have at most {_maxPromptTokens - 3} points.", nameof(prompt));
         }
 
-        options ??= new SegmentationOptions();
+        options ??= new ImageSegmentationOptions();
         cancellationToken.ThrowIfCancellationRequested();
         return Task.Run(() =>
         {
@@ -113,7 +113,7 @@ internal sealed class ImageSegmenterClient : IImageSegmenter
         _decoder.Dispose();
     }
 
-    private ImageSegmentation Decode(SegmentationImage image, SegmentationPrompt prompt, SegmentationOptions options)
+    private ImageSegmentation Decode(SegmentationImage image, SegmentationPrompt prompt, ImageSegmentationOptions options)
     {
         float sx = (float)_inputSize / image.Width;
         float sy = (float)_inputSize / image.Height;

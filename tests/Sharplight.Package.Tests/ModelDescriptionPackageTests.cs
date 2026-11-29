@@ -20,7 +20,7 @@ public class ModelDescriptionPackageTests
     private const string Vocab = "{\"hello\": 0}";
     private static readonly Lazy<IComputeDevice> s_cpu = new(() =>
     {
-        var provider = new CpuExecutionProvider();
+        var provider = new CpuProvider();
         return provider.OpenDevice(provider.GetDevices()[0]);
     });
 

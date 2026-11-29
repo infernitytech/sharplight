@@ -2,7 +2,7 @@ using Sharplight.Distributed.Transport;
 
 namespace Sharplight.Distributed;
 
-/// <summary>Settings of the remote execution provider (<see cref="RemoteExecutionProvider"/>): the workers and the failure semantics.</summary>
+/// <summary>Settings of the remote execution provider (<see cref="RemoteProvider"/>): the workers and the failure semantics.</summary>
 public sealed class RemoteSegmentOptions
 {
     /// <summary>The segment workers in pipeline order, as <c>host:port</c>.</summary>

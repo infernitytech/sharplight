@@ -1,0 +1,4 @@
+The 1-sequence decoder needs 21501 MiB of 21397 MiB available: rows per step 256 instead of 512.
+decoder: MultiSequenceDecoder, slots 1, vocab 262144, device sampling: True, KV paged 2112 x 16
+| 1 | 50.7 | 956 / 725 | 25.44 / 25.53, 25.28; mean 25.63 ± 0.26 |
+process peak MiB: 21735
