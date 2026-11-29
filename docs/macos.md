@@ -532,6 +532,25 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   failures were readable; whether `ConvMatrixTests` / `ConvEpilogueTests` (the 8x8 split-f16 `conv_cm`) fail on Metal is among the
   unreadable rest. `tools/xunit-annotations.py` now continues a long list in further annotations ("xunit-failures <part> (2)", ...); the next run's
   complete lists go here (#324).
+  Answered by main run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362) (commit 8ac1e3aa, the first
+  with the continued lists; `python3 bench/arm64/read_ci_results.py --tests --run 46233111362`):
+
+  | Part | Total | Passed | Failed | Skipped |
+  |---|---|---|---|---|
+  | Metal unit tests | 11 | 9 | 0 | 2 |
+  | Metal kernel suite, core | 814 | 813 | 0 | 1 |
+  | Metal kernel suite, attention | 114 | 114 | 0 | 0 |
+  | Metal kernel suite, quantized formats and data kernels | 618 | 617 | 0 | 1 |
+  | Metal kernel suite, remaining classes | 550 | 485 | 0 | 65 |
+  | Linux arm64 Cpu suite / `neon` tier | 2414 / 303 | 2326 / 302 | 0 / 0 | 88 / 1 |
+
+  No Metal part has a failed test, so no `xunit-failures` annotation was written, and `ConvMatrixTests` / `ConvEpilogueTests`
+  pass on the runner's Apple GPU at the strict f32 tolerances (atol 2e-5, rtol 1e-4), including the large-magnitude and wide-range
+  cases. Neither class has a skip condition. The suite does not print which conv kernel `GraphLowerer.ConvMatrixForm` picked, but the
+  runner's Metal device runs the 8x8 simdgroup kernels elsewhere, so these are the 8x8 split-f16 `conv_cm` (`CONV_FRAG8`, PARTS 4) and
+  the reduced-precision PARTS 1 form. A device without matrix features would run the SIMT conv for the same graphs. No bisection with `SHARPLIGHT_CONV_SPLIT_F16=0` or
+  `SHARPLIGHT_MTL_RESIDENCY_SET=0` was needed. The MoltenVK job's lists for that run (`ConvMatrixTests` / `ConvChannelsLastTests` /
+  `MemoryLimitsTests` after #323) are covered by #336.
 
 **Open items of the Metal track** (after round 5):
 - Metal 4 tensor operations (`MTLTensor`, `mpp::tensor_ops::matmul2d`) on M5-class GPUs, once Slang emits MSL 4 and a runner (or a
