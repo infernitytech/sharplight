@@ -207,7 +207,7 @@ internal sealed partial class LatentDecoderGraphBuilder
                     return DraftLayer(b, x, j, LatentAttention.HeadIndices(b, positions, _hp.Attention.Heads), Rotation(b, positions),
                         Temperature(b, positions));
                 },
-                chainNormalized: true);
+                chainNormalized: true, normGateScale: _hp.NormGateScale, logitSoftCap: _hp.FinalSoftCap);
         }
 
         if (IncludeEmbeddingsGraph)
