@@ -566,7 +566,13 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   activations are not shared between the streamed twins (the CPU writes them in place, without staging), and there is no sparse
   (`SparseExpertSlots`) compilation, so `SplitExpertsMatchTheCpu` still skips. On unified memory this only helps a model above the
   working-set budget (`recommendedMaxWorkingSetSize`); `StreamedAndCpuExpertsMatchTheCpu`, `StreamedSelectedExpertsMatchTheGpu`
-  and `StreamedIqExpertsMatchTheGpu` should now run on the Metal job instead of skipping (to be confirmed on the first main run).
+  and `StreamedIqExpertsMatchTheGpu` now run on the Metal job instead of skipping.
+  #370 (run 46279319224, the first completed main run with #313, commit 62fe109c): all five cases of those three tests run and pass
+  (`StreamedAndCpuExpertsMatchTheCpu` rows 40 / buffers 1 and 2, rows 3 / buffers 1; `StreamedSelectedExpertsMatchTheGpu`;
+  `StreamedIqExpertsMatchTheGpu`), remaining classes 495 / 0 / 60 (65 skips before; five more tests in the class set since). Still
+  skipping in `StreamedExpertsTests`: `SplitExpertsMatchTheCpu` (no sparse compilation) and
+  `DiskExpertsStreamedForPrefillMatchTheResidentStreamedExperts` (Metal has no `IComputeDevice.StreamsFromExpertCache`, CUDA only, #269).
+  No change to `MetalSegment` was needed.
 - Cpu suite: `MoeTests.GatedPairMatchesSeparateActivation(t: 9, intDot: True)` was off by one ulp: the MoE gated activation runs
   SiLU on column ranges whose widths follow the thread count, and the range's last values took the scalar `MathF.Exp` instead of
   the vector lanes' `VectorExp` (they differ by an ulp for some inputs, on x64 too). SiLU's tail now goes through the vector

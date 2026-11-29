@@ -1,0 +1,6 @@
+EstimateFootprint(slots 4, ctx 8192, kv 16384, window slots 1): weights 17459 MiB, state 2317 MiB, activations 1038 MiB
+Compiled 'decode' for 4 sequences x 8192 tokens, paged KV cache of 16384 tokens, window-sized caches for the 1024-key window layers (83 blocks, 1 full windows) in 4024 ms
+slot 0 NVIDIA GeForce RTX 4090: 62 groups, 19.31 GiB weights+state
+decoder: MultiSequenceDecoder, slots 4, vocab 262144, device sampling: True, KV paged 1024 x 16, window pool 83 blocks (67 per slot)
+| 1 | 32.5 | 956 / 725 | 22.76 / 22.90, 22.65; mean 22.89 ± 0.08 |
+process peak MiB: 20653

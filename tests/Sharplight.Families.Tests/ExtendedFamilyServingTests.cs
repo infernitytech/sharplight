@@ -66,7 +66,9 @@ public class ExtendedFamilyServingTests
             // Kimi K3.1 with a layer that reuses the previous layer's selection; the original checkpoint (MXFP4 experts, tiktoken).
             "hf/tiny-random-kimi-k31-shared-f32",
             "gguf/tiny-random-kimi-k31-shared-f32.gguf",
-            "hf/tiny-random-kimi-k3",
+            // hf/tiny-random-kimi-k3 (the original bf16 / MXFP4 checkpoint) is left out: its greedy distribution is near-uniform over the
+            // 163840-token vocabulary (logprobs ~ -11.9), and one of these prompts has a top-2 margin of 0.00014 at its 13th token, which the
+            // AVX2 batched kernels' accumulation order flips (v128 and scalar keep it; #377). kimi-k31-shared-f32 has the same checkpoint format.
             // Round 9: QSA block selection in its sparse regime (budget of two blocks of 4 plus the tail).
             "hf/tiny-random-qwen3.8-flash-next-sparse",
             "gguf/tiny-random-qwen3.8-flash-next-sparse-f32.gguf",

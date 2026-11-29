@@ -305,6 +305,12 @@ internal static class DiagnosticSwitches
     public static bool NativeMmqDual { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_MULTI=0</c>: q / k / v groups on the int8 MMA GEMM run one launch per member (with the group's K splits, so
+    /// the products are bit-identical to the multi-output form); <c>=own</c>: one launch per member with its own K split (before #353).
+    /// </summary>
+    public static string? NativeMmqMulti { get; } = Read("SHARPLIGHT_NATIVE_MMQ_MULTI");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0</c>: the int8 MMA GEMM's dual gate / up form stores only the f32 products, and the next matmul
     /// quantizes them to q8_1 itself (instead of reading the q8_1 rows the dual store writes).
     /// </summary>
