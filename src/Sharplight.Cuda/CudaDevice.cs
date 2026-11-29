@@ -137,6 +137,9 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// <inheritdoc/>
     public bool CopiesFromExpertCache => true;
 
+    /// <inheritdoc/>
+    public bool StreamsFromExpertCache => true;
+
     /// <summary>The submission budget in ms (0 = unlimited).</summary>
     public double SubmissionBudgetMs => Code.SubmissionBudgetMs;
 

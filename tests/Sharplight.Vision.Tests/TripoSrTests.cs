@@ -148,6 +148,112 @@ public class TripoSrTests
         }
     }
 
+    /// <summary>
+    /// A photo with a textured background (TripoSR's <c>examples/captured.jpeg</c> at 768×1024 as <c>sharplight-photo/photo.png</c>), matted by BiRefNet
+    /// (<c>~/models/vision/BiRefNet</c>, or the folder named by <c>SHARPLIGHT_TRIPOSR_MATTING</c>) through <see cref="ISemanticSegmenter"/> and rounded to
+    /// bytes as Studio's 3D page does, then generated with <see cref="MeshGenerationRequest.ForegroundAlpha"/>. The reference is TripoSR's run.py path
+    /// fed the same cut-out: with <c>SHARPLIGHT_TRIPOSR_WRITE_CUTOUT=1</c> this test writes <c>matte.u8</c> and the RGBA <c>cutout.png</c> next to the
+    /// photo, then <c>tools/triposr-reference.py SRC MODEL_DIR sharplight-photo/cutout.png sharplight-photo</c> writes the reference beside them.
+    /// Skipped without the checkpoint, the matting model, the photo or its reference.
+    /// </summary>
+    [Fact]
+    public async Task PhotoMattedByBiRefNet_MatchesRunPyOnTheSameCutOut()
+    {
+        string photoDir = Path.Combine(ModelDir, "sharplight-photo");
+        string mattingDir = Path.Combine(Home, "models/vision", Environment.GetEnvironmentVariable("SHARPLIGHT_TRIPOSR_MATTING") ?? "BiRefNet");
+        string photoPath = Path.Combine(photoDir, "photo.png");
+        string mattePath = Path.Combine(photoDir, "matte.u8");
+        if (!File.Exists(Path.Combine(ModelDir, "model.ckpt")) || !File.Exists(photoPath) || !File.Exists(Path.Combine(mattingDir, "model.safetensors")))
+        {
+            return;
+        }
+
+        var photo = PngCodec.Read(photoPath);
+        var alpha = await Matte(mattingDir, photo);
+        if (Environment.GetEnvironmentVariable("SHARPLIGHT_TRIPOSR_WRITE_CUTOUT") == "1")
+        {
+            File.WriteAllBytes(mattePath, alpha);
+            File.WriteAllBytes(Path.Combine(photoDir, "cutout.png"), PngCodec.EncodeRgba(photo, alpha));
+            TestContext.Current.SendDiagnosticMessage($"wrote {mattePath} and cutout.png; now run tools/triposr-reference.py on the cut-out");
+        }
+
+        if (!File.Exists(mattePath) || !File.Exists(Path.Combine(photoDir, "reference.json")))
+        {
+            return;
+        }
+
+        // The matte of this run against the one the reference was made from (BiRefNet's own GPU / CPU differences stay within a few levels).
+        var cutoutAlpha = File.ReadAllBytes(mattePath);
+        Assert.Equal(cutoutAlpha.Length, alpha.Length);
+        int matteOff = 0;
+        int matteMax = 0;
+        int foreground = 0;
+        for (int i = 0; i < alpha.Length; i++)
+        {
+            int d = Math.Abs(alpha[i] - cutoutAlpha[i]);
+            matteOff += d > 0 ? 1 : 0;
+            matteMax = Math.Max(matteMax, d);
+            foreground += cutoutAlpha[i] >= 128 ? 1 : 0;
+        }
+
+        TestContext.Current.SendDiagnosticMessage(
+            $"TripoSR photo: matte {foreground} of {alpha.Length} pixels foreground; this run differs from the cut-out's in {matteOff} pixels, max {matteMax} levels");
+        Assert.True(matteMax <= 3, $"the matte differs from the cut-out's by up to {matteMax} levels");
+        Assert.InRange(foreground, alpha.Length / 20, alpha.Length / 2);
+
+        // run.py's preparation of the same RGBA cut-out: identical bytes.
+        var reference = JsonDocument.Parse(File.ReadAllText(Path.Combine(photoDir, "reference.json"))).RootElement;
+        var expectedPrepared = PngCodec.Read(Path.Combine(photoDir, "prepared.png"));
+        var prepared = TriplaneImagePreparation.Prepare(photo, cutoutAlpha, true, 0.85f);
+        Assert.Equal((expectedPrepared.Width, expectedPrepared.Height), (prepared.Width, prepared.Height));
+        Assert.True(expectedPrepared.Rgb.AsSpan().SequenceEqual(prepared.Rgb), "the prepared image differs from run.py's");
+
+        var expectedPlanes = Env.ReadFloats(Path.Combine(photoDir, "scene_codes.f32"));
+        var expected = Turn(MeshFiles.ReadPly(File.ReadAllBytes(Path.Combine(photoDir, "mesh.ply"))));
+        Assert.Equal(reference.GetProperty("vertices").GetInt32(), expected.VertexCount);
+        foreach (var (backend, slot) in Backends())
+        {
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ModelDir, Devices = [slot] });
+            using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
+            var client = Assert.IsType<TriplaneMeshGeneratorClient>(generator);
+            var (_, _, rms) = Env.Compare(client.Triplanes(prepared), expectedPlanes);
+            TestContext.Current.SendDiagnosticMessage($"TripoSR photo {backend}: triplanes rel rms {rms:g4}");
+            Assert.True(rms < 2e-3, $"{backend}: triplanes rel rms {rms}");
+
+            // End to end from the photo and this run's matte, as Studio chains them.
+            var mesh = await generator.GenerateAsync(new MeshGenerationRequest { Image = photo, ForegroundAlpha = alpha }, null, null,
+                TestContext.Current.CancellationToken);
+            double vertexRatio = (double)mesh.VertexCount / expected.VertexCount;
+            double chamfer = Chamfer(mesh, expected);
+            var meanColor = MeanColor(mesh);
+            var expectedColor = MeanColor(expected);
+            TestContext.Current.SendDiagnosticMessage(
+                $"TripoSR photo {backend} mesh: {mesh.VertexCount} vertices / {mesh.TriangleCount} triangles (reference {expected.VertexCount} / {expected.TriangleCount}), " +
+                $"chamfer {chamfer:g4}, mean colour {meanColor} vs {expectedColor}");
+            Assert.InRange(vertexRatio, 0.98, 1.02);
+            Assert.True(chamfer < 2e-3, $"{backend}: chamfer distance {chamfer}");
+            Assert.True(Vector3.Distance(meanColor, expectedColor) < 2f, $"{backend}: mean colour {meanColor} vs {expectedColor}");
+            Assert.True(SignedVolume(mesh) > 0, $"{backend}: the triangles face inward");
+        }
+    }
+
+    // The matte as Studio's 3D page takes it (ThreeDPageViewModel.RemoveBackgroundAsync): SemanticSegmentation.Alpha rounded to bytes.
+    private static async Task<byte[]> Matte(string mattingDir, ImageInput photo)
+    {
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = mattingDir, Devices = [Env.Vulkan() ?? Env.Cpu()] });
+        using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISemanticSegmenter>(model);
+        var result = await segmenter.SegmentAsync(photo, cancellationToken: TestContext.Current.CancellationToken);
+        var matte = Assert.IsType<float[]>(result.Alpha);
+        Assert.Equal((photo.Width, photo.Height), (result.Width, result.Height));
+        var alpha = new byte[matte.Length];
+        for (int i = 0; i < alpha.Length; i++)
+        {
+            alpha[i] = (byte)Math.Clamp((matte[i] * 255f) + 0.5f, 0, 255);
+        }
+
+        return alpha;
+    }
+
     // The engine's output orientation: (x, y, z) → (−y, z, −x).
     private static Mesh3D Turn(Mesh3D mesh)
     {

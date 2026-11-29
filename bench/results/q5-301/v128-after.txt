@@ -1,0 +1,85 @@
+Graph optimization (sharplight-ir/1): decode 604 -> 604 nodes, decode_embeddings 603 -> 603 nodes, embed 556 -> 556 nodes, classify 556 -> 556 nodes [43 ms]
+Loaded qwen2.5-0.5b-instruct (decoder): 291 tensors, 0.49 GB, vocab 151936 [322 ms]
+Compiling 604 / 604 (AMD Ryzen 9 9950X 16-Core Processor)
+Compiled 'decode' in 113 ms
+slot 0 AMD Ryzen 9 9950X 16-Core Processor: 26 groups, 0.50 GiB weights+state
+1 segment(s): [0@0: 604 nodes]
+Ready (decode)
+prefill 512 tok: best 1107 ms = 462.4 tok/s | decode: best 57.46, median 48.55, mean 48.12 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 17.40 | prefill median of 5: 1199.7 ms = 426.8 tok/s | per run: prefill 427.4 ± 30.1 tok/s of 5, decode 48.12 ± 0.00 tok/s of 1 (48.12)
+cpu profile (sum of per-op minima): 15.385 ms
+  MatMul.Q8_0 151936x896                       3.263 ms  21.2%      1 ops
+  CachedAttention.tiled                        3.098 ms  20.1%     24 ops
+  MatMul.Q5_0 4864x896+Silu                    2.573 ms  16.7%     24 ops
+  MatMul.Q5_0 4864x896                         2.356 ms  15.3%     24 ops
+  MatMul.Q6_K 896x4864+Add                     1.285 ms   8.4%     12 ops
+  MatMul.Q4_K 896x4864+Add                     1.233 ms   8.0%     12 ops
+  MatMul.Q5_0 896x896+Bias                     0.509 ms   3.3%     24 ops
+  MatMul.Q5_0 896x896+Add                      0.493 ms   3.2%     24 ops
+  Binary.Mul                                   0.205 ms   1.3%     24 ops
+  MatMul.Q5_0 128x896+Bias                     0.174 ms   1.1%     36 ops
+  Rope                                         0.076 ms   0.5%     48 ops
+  MatMul.Q8_0 128x896+Bias                     0.057 ms   0.4%     12 ops
+  Row.RmsNorm                                  0.049 ms   0.3%     49 ops
+  CacheWrite                                   0.011 ms   0.1%     48 ops
+  Gather                                       0.002 ms   0.0%      2 ops
+slowest instances:
+  MatMul.Q8_0 151936x896                                               3262.7 us
+  CachedAttention.tiled                                                 132.0 us
+  CachedAttention.tiled                                                 131.8 us
+  CachedAttention.tiled                                                 131.3 us
+  CachedAttention.tiled                                                 130.8 us
+  CachedAttention.tiled                                                 130.8 us
+  CachedAttention.tiled                                                 130.2 us
+  CachedAttention.tiled                                                 130.1 us
+  CachedAttention.tiled                                                 129.7 us
+  CachedAttention.tiled                                                 129.4 us
+  CachedAttention.tiled                                                 129.2 us
+  CachedAttention.tiled                                                 129.1 us
+  CachedAttention.tiled                                                 128.7 us
+  CachedAttention.tiled                                                 128.4 us
+  CachedAttention.tiled                                                 128.3 us
+  CachedAttention.tiled                                                 128.2 us
+  CachedAttention.tiled                                                 128.2 us
+  CachedAttention.tiled                                                 128.1 us
+  CachedAttention.tiled                                                 127.9 us
+  CachedAttention.tiled                                                 127.8 us
+  CachedAttention.tiled                                                 127.8 us
+  CachedAttention.tiled                                                 127.6 us
+  CachedAttention.tiled                                                 127.6 us
+  CachedAttention.tiled                                                 127.5 us
+  CachedAttention.tiled                                                 127.1 us
+  MatMul.Q6_K 896x4864+Add                                              111.1 us
+  MatMul.Q5_0 4864x896+Silu                                             110.7 us
+  MatMul.Q4_K 896x4864+Add                                              110.5 us
+  MatMul.Q5_0 4864x896+Silu                                             110.3 us
+  MatMul.Q5_0 4864x896+Silu                                             110.2 us
+  MatMul.Q5_0 4864x896+Silu                                             109.7 us
+  MatMul.Q5_0 4864x896+Silu                                             109.7 us
+  MatMul.Q5_0 4864x896+Silu                                             109.2 us
+  MatMul.Q6_K 896x4864+Add                                              109.1 us
+  MatMul.Q6_K 896x4864+Add                                              109.0 us
+  MatMul.Q5_0 4864x896+Silu                                             108.8 us
+  MatMul.Q5_0 4864x896+Silu                                             108.7 us
+  MatMul.Q5_0 4864x896+Silu                                             108.4 us
+  MatMul.Q6_K 896x4864+Add                                              108.1 us
+  MatMul.Q6_K 896x4864+Add                                              107.7 us
+  MatMul.Q5_0 4864x896+Silu                                             107.5 us
+  MatMul.Q5_0 4864x896+Silu                                             107.5 us
+  MatMul.Q5_0 4864x896+Silu                                             107.4 us
+  MatMul.Q5_0 4864x896+Silu                                             107.4 us
+  MatMul.Q5_0 4864x896+Silu                                             107.2 us
+  MatMul.Q6_K 896x4864+Add                                              107.2 us
+  MatMul.Q5_0 4864x896+Silu                                             107.0 us
+  MatMul.Q6_K 896x4864+Add                                              106.5 us
+  MatMul.Q5_0 4864x896+Silu                                             106.3 us
+  MatMul.Q5_0 4864x896+Silu                                             106.1 us
+  MatMul.Q4_K 896x4864+Add                                              106.1 us
+  MatMul.Q5_0 4864x896+Silu                                             105.8 us
+  MatMul.Q6_K 896x4864+Add                                              105.6 us
+  MatMul.Q6_K 896x4864+Add                                              105.5 us
+  MatMul.Q6_K 896x4864+Add                                              105.3 us
+  MatMul.Q4_K 896x4864+Add                                              105.3 us
+  MatMul.Q6_K 896x4864+Add                                              105.2 us
+  MatMul.Q5_0 4864x896+Silu                                             105.2 us
+  MatMul.Q5_0 4864x896+Silu                                             105.2 us
+  MatMul.Q6_K 896x4864+Add                                              104.7 us

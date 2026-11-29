@@ -52,54 +52,45 @@ public sealed unsafe class ExpertReadTuningTests
     [Fact]
     public void ADriveWithALatencyPerReadGetsADeeperQueueAndEveryRank()
     {
-        var log = new List<string>();
         // 20 ms per read: a loaded host's scheduling delays (a few ms) do not hide that the reads overlap.
-        using var reader = new ThreadPoolExpertReader(2, latencySeconds: 0.02);
-        var (file, gate, data) = Weights();
-        using var _ = file;
-        using var store = new ExpertStore(cacheBytes: Experts * ExpertFloats * sizeof(float), reader, ownsReader: false, tunesReader: true, log.Add);
-        AssertReadsAll(store, gate, data);
-
-        Assert.True(reader.Depth >= 16, string.Join('\n', log));
-        Assert.True(store.PredictsAllRanks, string.Join('\n', log));
-        Assert.True(store.MeasuredReadSeconds >= 0.02);
-        Assert.Contains(log, m => m.Contains("the prediction reads every rank ahead", StringComparison.Ordinal));
+        Tune(() => new ThreadPoolExpertReader(2, latencySeconds: 0.02), (reader, store, log) =>
+        {
+            Assert.True(reader.Depth >= 16, string.Join('\n', log));
+            Assert.True(store.PredictsAllRanks, string.Join('\n', log));
+            Assert.True(store.MeasuredReadSeconds >= 0.02);
+            Assert.Contains(log, m => m.Contains("the prediction reads every rank ahead", StringComparison.Ordinal));
+        });
     }
 
     /// <summary>The ring widens like the threads (its reads in flight are capped in software, docs/benchmarks.md section 157).</summary>
     [Fact]
     public void AnIoUringWithALatencyPerReadGetsADeeperQueueAndEveryRank()
     {
-        var log = new List<string>();
-        using var reader = ExpertReaders.TryCreateIoUring(2, out string? reason, latencySeconds: 0.02);
-        if (reader is null)
+        using (var probe = ExpertReaders.TryCreateIoUring(2, out string? reason, latencySeconds: 0.02))
         {
-            Assert.Skip($"io_uring is unavailable here: {reason}");
+            if (probe is null)
+            {
+                Assert.Skip($"io_uring is unavailable here: {reason}");
+            }
         }
 
-        var (file, gate, data) = Weights();
-        using var _ = file;
-        using var store = new ExpertStore(cacheBytes: Experts * ExpertFloats * sizeof(float), reader, ownsReader: false, tunesReader: true, log.Add);
-        AssertReadsAll(store, gate, data);
-
-        Assert.True(reader.Depth >= 16, string.Join('\n', log));
-        Assert.True(store.PredictsAllRanks, string.Join('\n', log));
-        Assert.Contains(log, m => m.Contains("read with io_uring", StringComparison.Ordinal));
+        Tune(() => ExpertReaders.TryCreateIoUring(2, out _, latencySeconds: 0.02)!, (reader, store, log) =>
+        {
+            Assert.True(reader.Depth >= 16, string.Join('\n', log));
+            Assert.True(store.PredictsAllRanks, string.Join('\n', log));
+            Assert.Contains(log, m => m.Contains("read with io_uring", StringComparison.Ordinal));
+        });
     }
 
     [Fact]
     public void ABandwidthBoundDriveKeepsTheDefaults()
     {
-        var log = new List<string>();
         // 12 kB per read at 20 MB/s: 0.6 ms per read, one at a time or many.
-        using var reader = new ThreadPoolExpertReader(2, bytesPerSecond: 20e6);
-        var (file, gate, data) = Weights();
-        using var _ = file;
-        using var store = new ExpertStore(cacheBytes: Experts * ExpertFloats * sizeof(float), reader, ownsReader: false, tunesReader: true, log.Add);
-        AssertReadsAll(store, gate, data);
-
-        Assert.True(reader.Depth <= 4, string.Join('\n', log));
-        Assert.False(store.PredictsAllRanks, string.Join('\n', log));
+        Tune(() => new ThreadPoolExpertReader(2, bytesPerSecond: 20e6), (reader, store, log) =>
+        {
+            Assert.True(reader.Depth <= 4, string.Join('\n', log));
+            Assert.False(store.PredictsAllRanks, string.Join('\n', log));
+        });
     }
 
     [Fact]
@@ -113,6 +104,34 @@ public sealed unsafe class ExpertReadTuningTests
         Assert.Equal(2, reader.Depth);
         Assert.False(store.PredictsAllRanks);
         Assert.Null(store.MeasuredReadSeconds);
+    }
+
+    /// <summary>
+    /// Lets a store tune a fresh reader and checks the outcome, up to three times: the probe times the drive by the wall clock, and on a loaded
+    /// host (load average 25-180, issue #283) the scheduler can stretch one probe's reads or a single read enough to change a decision. The last
+    /// attempt's failure is reported.
+    /// </summary>
+    private static void Tune(Func<IExpertReader> createReader, Action<IExpertReader, ExpertStore, List<string>> check)
+    {
+        const int Attempts = 3;
+        for (int attempt = 1; ; attempt++)
+        {
+            var log = new List<string>();
+            using var reader = createReader();
+            var (file, gate, data) = Weights();
+            using var _ = file;
+            using var store = new ExpertStore(cacheBytes: Experts * ExpertFloats * sizeof(float), reader, ownsReader: false, tunesReader: true, log.Add);
+            AssertReadsAll(store, gate, data);
+            try
+            {
+                check(reader, store, log);
+                return;
+            }
+            catch (Exception e) when (attempt < Attempts && e is not Xunit.Sdk.SkipException)
+            {
+                TestContext.Current.SendDiagnosticMessage($"Attempt {attempt} of the tuning failed (a loaded host?), retrying: {e.Message}");
+            }
+        }
     }
 
     private static (FileWeights File, WeightInfo Gate, float[] Data) Weights()

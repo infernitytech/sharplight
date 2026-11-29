@@ -197,7 +197,7 @@ tiers sit between the portable 128-bit tier and the x86 tiers (a host supports o
 | Tier | Requires | Used by |
 | --- | --- | --- |
 | `neon` | `AdvSimd.Arm64` | f32 dot / dot4 / dot4x2, sums, max, exp, scale, axpy; f16 and bf16 → f32 conversion, f16 dot and axpy; 8-bit dequantization (`StoreU8x16` / `StoreI8x16`); the 6 x 16 GEMM micro-kernel with by-lane FMLA (also the gathered form used by the shifted convolution); the activation quantizer of the integer-dot matvec; tiled flash attention (8 lanes as two 128-bit vectors) and the decode attention's softmax |
-| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature |
+| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature; the integer GEMM tile of prompt-sized quantized matmuls (`IntGemm/`, #293: 4x8 `sdot` by element on signed codes, from `IntGemmMinRows` = 16 rows, see below) |
 
 The tiers keep the structure of the x86 ones (same tile shapes, same task splits), and the integer part of the dot is exact
 on every tier, so the reference tests (`IntDotTests` runs every supported tier against the scalar one) cover them. On x64
@@ -205,6 +205,18 @@ on every tier, so the reference tests (`IntDotTests` runs every supported tier a
 
 `i8mm` (`smmla`, 2x8 by 8x2 int8 matrix multiply) is available on the Neoverse N2 runner and on M2 and later, but .NET 11
 exposes no intrinsic for it (only `Dp`, `Rdm` and SVE/SVE2 without the matrix instructions), so it is not used yet.
+
+Integer GEMM on `neondot` (#293): `IntGemm` has an `sdot` tile, so `MatMulOp` / `MatMulIdOp` run prompt-sized quantized
+matmuls on 8-bit activations there as on x86 (before, they took the f32 GEMM on dequantized weight panels). The tile is
+4 activation rows x 8 weight columns (`SHARPLIGHT_CPU_INT_GEMM_VECTORS=1` for 4x4): per step one 16-byte load holds 4
+values of all 4 rows, and `sdot vd.4s, vn.16b, vm.4b[row]` multiplies each column's 4 codes with one row's. Codes are
+packed as signed bytes, u - 128 for formats whose codes reach 128 (the shift returns through the offsets, as in the matvec)
+and u as it is for the others; no sign bytes as on x86 without VNNI. `IntGemmTests` / `MoeIntGemmTests` run it on the
+`linux-arm64` and macOS jobs; on x86 the same packing and kernel run with `SHARPLIGHT_CPU_ISA=v128
+SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1` (SSSE3 emulation of `sdot`, for checking logic only — it is slow). The CI jobs print
+the tile's single-thread throughput (`IntGemmTests.MicroKernel`, `int-tile` notices in `read_ci_results.py`) and a
+`neondot` `--bench 128` with `SHARPLIGHT_CPU_INT_GEMM=0` (the f32 GEMM) next to the tier table. An `smmla` 2x8x8x2 tile is
+the next step once .NET exposes i8mm.
 
 Measured on CI (Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, prefill of 128 tokens and decode, best run):
 
@@ -245,10 +257,22 @@ The table and the profile excerpt go to the job summary, to the `cpu-bench/` fol
 GitHub token even to read, check-run annotations do not, so `python3 bench/arm64/read_ci_results.py` prints the newest
 run's tables without one (`--run ID` for a given run).
 
-Results: none yet (the first run follows the merge of #242; the table goes here and into docs/benchmarks.md). Expected gap:
-prompt-sized quantized matmuls take the f32 GEMM on Arm64 (no `IntGemm/` tile without an `smmla` intrinsic, see above),
-while llama.cpp b11177 repacks Q4_0, Q4_K, Q5_K, Q6_K, Q8_0, IQ4_NL and MXFP4 weights into interleaved tiles
-(`ggml-cpu/repack.cpp`: 8x8 / 4x8 `smmla` tiles with `i8mm` on the N2, 4x4 / 8x4 `sdot` tiles on the M1).
+Results (run 46220253738 on main, commit 31808611, 2026-11-29; tok/s, mean ± sd; ratio = Sharplight / llama.cpp; per-op
+profiles and follow-ups in [benchmarks.md section 166](benchmarks.md)):
+
+| Host | Model | pp128 | pp512 | decode (tg128 / 64 steps after 128) |
+| --- | --- | --- | --- | --- |
+| Linux arm64, Neoverse N2, 4 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 143.6 → 201.5 (1.40x) | 129.9 → 209.4 (1.61x) | 73.5 → 17.3 (0.24x) |
+| Linux arm64, Neoverse N2, 4 vCPU | Qwen3-0.6B Q8_0 | 304.6 → 170.3 (0.56x) | 166.7 → 162.0 (0.97x) | 77.8 → 27.4 (0.35x) |
+| macOS arm64, M1 VM, 3 vCPU | Qwen2.5-0.5B-Instruct Q4_K_M | 122.1 → 121.6 (1.00x) | 144.2 → 152.7 (1.06x) | 59.4 → 9.4 (0.16x) |
+| macOS arm64, M1 VM, 3 vCPU | Qwen3-0.6B Q8_0 | 260.4 → 130.7 (0.50x) | 381.4 → 120.7 (0.32x) | 66.5 → 22.0 (0.33x) |
+
+(llama.cpp → Sharplight.) Prefill of the Q5_0 / K-quant model is at or above llama.cpp on the f32 GEMM; Q8_0 prefill is behind
+where llama.cpp repacks Q8_0 into `smmla` / `sdot` tiles. This run predates the `sdot` integer GEMM tile (#293, see above),
+which takes prompt-sized quantized matmuls off the f32 GEMM on `neondot`; its first CI numbers are recorded in #307. Decode is the big gap on both hosts: the
+int-dot matvecs decode every weight row into scratch before the dot on NEON (no fused decode + dot as on AVX2; #302), and Q5_0's
+decoder spreads the fifth bit in a scalar loop (3-4 GB/s, 73 % of the Qwen2.5 decode op time; #301). Prefill attention
+(`CachedAttention.tiled`) runs at about a quarter of the GEMMs' rate (#303). The M1 VM is noisy (sd up to 27 % of the mean).
 
 ## Sharplight Studio.app
 

@@ -345,6 +345,20 @@ jobs:
             echo "=== SHARPLIGHT_CPU_ISA=$isa"
             SHARPLIGHT_CPU_ISA=$isa dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu --bench 128 2>&1 | tail -4
           done
+          # neondot prompt passes on the f32 GEMM instead of the sdot integer GEMM tile (#293), for the comparison
+          echo "=== SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0"
+          SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0 dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu --bench 128 2>&1 | tail -4
+
+      # Single-thread throughput of the integer GEMM tile (#293: sdot 4x8 on neondot), as ::notice annotations.
+      - name: Integer GEMM tile (micro kernel)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -method Sharplight.Cpu.Tests.IntGemmTests.MicroKernel 2>&1 \
+            | tee "$RUNNER_TEMP/int-tile.txt"
+          grep -o 'int tile .*' "$RUNNER_TEMP/int-tile.txt" | while read -r line; do echo "::notice title=int-tile ${{ runner.os }} ${{ runner.arch }}::$line"; done
 
       # The paravirtual runner GPU compiles pipelines slowly (MSL translation and Metal compilation, about 0.6 s each) and Slang
       # compiles on 3 cores, so the suite runs in time-boxed parts: the core kernels (elementwise, norms, matmuls, attention),
@@ -548,6 +562,20 @@ jobs:
             echo "=== SHARPLIGHT_CPU_ISA=$isa"
             SHARPLIGHT_CPU_ISA=$isa dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu --bench 128 2>&1 | tail -4
           done
+          # neondot prompt passes on the f32 GEMM instead of the sdot integer GEMM tile (#293), for the comparison
+          echo "=== SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0"
+          SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0 dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu --bench 128 2>&1 | tail -4
+
+      # Single-thread throughput of the integer GEMM tile (#293: sdot 4x8 on neondot), as ::notice annotations.
+      - name: Integer GEMM tile (micro kernel)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -method Sharplight.Cpu.Tests.IntGemmTests.MicroKernel 2>&1 \
+            | tee "$RUNNER_TEMP/int-tile.txt"
+          grep -o 'int tile .*' "$RUNNER_TEMP/int-tile.txt" | while read -r line; do echo "::notice title=int-tile ${{ runner.os }} ${{ runner.arch }}::$line"; done
 
       # Sharplight CPU against llama.cpp CPU (#242, docs/macos.md "CPU against llama.cpp"): llama.cpp built from the pinned tag without
       # Metal / BLAS (kernels against kernels), both on every core; the table and a SHARPLIGHT_CPU_PROFILE excerpt go to the job summary,
