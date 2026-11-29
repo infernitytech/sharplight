@@ -22331,3 +22331,91 @@ as at 16 (§162.1).
 Tests: Sharplight.Cpu.Tests 2148 pass (default avx2, `SHARPLIGHT_CPU_ISA=v128` and `scalar`), and the IntGemm / MoE / MatMulId /
 IntDot classes also pass with `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1` (#293's sdot kind). avx512 / avxvnni
 cannot run on this host (Zen 3).
+
+## 174. MoE integer GEMM on the VNNI tiers: PackB is ~40 % of an expert panel on avx512vnni (decode, not the interleave), and the 8-item threshold wins there too (an 8-item expert takes 0.45-0.7x the int-dot time), so it is 8 on every tier (AMD Ryzen 9 9950X, avx512vnni / avxvnni / avx512 / avx2) (2026-11-29)
+
+Follow-up of §169 (issue #309). Host: fedora-blackwell (Zen 5, all x86 tiers via `SHARPLIGHT_CPU_ISA`), shared with other agents'
+jobs at a load average of 6-57 (heavy DRAM traffic at times). Raw data: [`bench/results/s174`](../bench/results/s174).
+
+### 174.1 PackB against the tiles
+
+`IntGemmTests.PanelPackVersusTiles` (one thread, core 14; `micro.2.txt`) now also times the `IntDot.Decode` calls alone. Panel: NR rows
+of K = 1536 against 12 tiles of 4 items (granite's gate projection, ~48 items per expert).
+
+| tier (tile) | format | PackB | of which decode | 12 tiles | PackB share |
+|---|---|---:|---:|---:|---:|
+| avx512vnni (4x32) | Q8_0 | 3.63 µs | 1.72 µs | 5.82 µs | 38 % |
+| avx512vnni (4x32) | Q4_K | 4.16 µs | 2.33 µs | 5.79 µs | 42 % |
+| avxvnni (4x16) | Q8_0 | 1.86 µs | 0.88 µs | 5.50 µs | 25 % |
+| avxvnni (4x16) | Q4_K | 2.05 µs | 1.19 µs | 5.56 µs | 27 % |
+| avx512 (4x16, sign bytes) | Q8_0 | 2.19 µs | 0.90 µs | 6.44 µs | 25 % |
+| avx2 (4x8, sign bytes) | Q8_0 | 1.03 µs | 0.44 µs | 5.31 µs | 16 % |
+
+So on avx512vnni the packing is still a big share of a MoE panel. But on avx512vnni Q8_0, skipping parts of PackB (a temporary
+switch, not committed) showed that the SSE2 4 x 4 interleave costs only ~0.75 µs and the per-row multiplier / offset scatter ~0.4 µs.
+The rest is the decode itself plus the writes to and reads from its scratch. AVX-512 16 x 16 and AVX2 8 x 8 int32 transposes (16 / 8 rows
+decoded per pass, one 64- / 32-byte store per step) were tried and measured the same as the 4 x 4 ones (3.75 vs 3.65 µs, 1.69 vs
+1.73 µs), so they were not kept. Decoding Q8_0 / Q4_K straight into the panel layout (no scratch round trip) could save ~1 µs per
+avx512vnni panel at most, ~10 % of an expert's GEMM. In a real prefill the 107 MB of expert weights per call stream from DRAM (§169.3), which
+leaves less to gain (follow-up #321).
+
+### 174.2 The item threshold, per expert
+
+`MoeIntGemmTests.ItemThreshold` (new, `SHARPLIGHT_BENCH=1`) runs one MatMulId in which each of 8 experts gets exactly n items, best of
+31 runs. Eight experts keep the weights in L3, so other jobs' DRAM traffic moves the numbers less than with 64 experts (tried first, ±30 %).
+Each process runs once with `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS=5` (all experts on the GEMM) and once with `=1000000` (all on the
+int-dot rows). `crossover.sh` alternates the two over 3 rounds, at 1 thread (core 14) and 8 threads (cores 8-15). `crossover.py` prints
+GEMM time / int-dot time from the minimum over the rounds (< 1: the GEMM is faster). n = 4 always runs on the dots (the threshold stays
+above `FusedRowsMax`), so the n = 4 column is only a noise check.
+
+| tier | threads | shape | n = 6 | n = 8 | n = 12 | n = 16 |
+|---|---:|---|---:|---:|---:|---:|
+| avx512vnni | 1 | Q8_0 1536 → 1024 | 0.73 | 0.59 | 0.45 | 0.37 |
+| avx512vnni | 1 | Q8_0 512 → 1536 | 0.54 | 0.45 | 0.37 | 0.35 |
+| avx512vnni | 1 | Q4_K 1536 → 1024 | 1.34 | 1.00 | 0.83 | 0.45 |
+| avx512vnni | 1 | Q4_K 512 → 1536 | 0.84 | 0.65 | 0.56 | 0.47 |
+| avx512vnni | 8 | Q8_0 1536 → 1024 | 0.44 | 0.43 | 0.66 | 0.51 |
+| avx512vnni | 8 | Q4_K 1536 → 1024 | 0.87 | 0.71 | 0.76 | 0.63 |
+| avxvnni | 1 | Q8_0 1536 → 1024 | 0.61 | 0.48 | 0.38 | 0.37 |
+| avxvnni | 1 | Q4_K 1536 → 1024 | 0.84 | 0.71 | 0.57 | 0.50 |
+| avxvnni | 8 | Q8_0 1536 → 1024 | 0.61 | 0.46 | 0.37 | 0.34 |
+| avxvnni | 8 | Q4_K 1536 → 1024 | 0.75 | 0.67 | 0.61 | 0.57 |
+| avx512 | 1 | Q4_K 1536 → 1024 | 0.97 | 0.84 | 0.71 | 0.64 |
+| avx2 | 1 | Q4_K 1536 → 1024 | 1.11 | 0.81 | 0.66 | 0.60 |
+| avx2 | 8 | Q4_K 1536 → 1024 | 1.76 | 1.37 | 0.87 | 0.91 |
+
+(All rows: `crossover.txt`.) On both VNNI tiers an expert with 8 items is faster on the GEMM for every shape and thread count (0.43-0.71,
+1.00 once). At 6 items Q4_K can still lose (1.34). That matches the avx2 result of §169.4, where 6-8 items were best end to end, and the
+same table confirms 8 for the tiers without VNNI (avx2 Q4_K at 8 threads, the one row above 1 at n = 8, is noisy: 1.02 at n = 10).
+
+### 174.3 End to end
+
+`threshold.txt` (best prefill of 5, 2 rounds) and `profile.txt` (`SHARPLIGHT_CPU_PROFILE=1` prefill-table MatMulId time summed over the
+bench's passes, 4 rounds; 16 threads on cores 0-15, `--cpu --batch 512`). Min / median over the rounds, MatMulId ms:
+
+| tier | model, prompt | 8 items | 16 items |
+|---|---|---:|---:|
+| avx512vnni | granite-4.0-h-tiny Q8_0, 64 | 1029 / 1102 | 966 / 1071 |
+| avx512vnni | granite, 128 | 1144 / 1359 | 1221 / 1424 |
+| avx512vnni | GigaChat4 cut Q4_K_M, 64 | 405 / 414 | 382 / 409 |
+| avx512vnni | GigaChat4 cut, 128 | 419 / 452 | 414 / 437 |
+| avxvnni | granite, 64 | 1033 / 1122 | 1055 / 1167 |
+| avxvnni | granite, 128 | 1392 / 1431 | 1413 / 1446 |
+| avxvnni | GigaChat4 cut, 64 | 402 / 417 | 397 / 425 |
+| avxvnni | GigaChat4 cut, 128 | 451 / 496 | 456 / 485 |
+
+The differences (-6 % to +6 %) are within this host's noise (the rounds of one setting spread by 10-40 %), and the prefill tok/s in
+`threshold.txt` spread just as much. `threshold.noisy.txt` is an aborted first sweep at load 17-57. With the experts streaming from
+DRAM, the threshold moves the MoE op by a few percent at most, so the decision follows 174.2.
+
+### 174.4 The change
+
+`MatMulIdOp.IntGemmMinItems` is 8 on every tier (`IntGemmMinItemsDefault`); the `IntGemm.Vnni` split and the property are gone.
+`SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS` still overrides. VNNI experts with 8-15 items now give the integer GEMM's result instead of the
+dots', the same kind of item-count dependence as before (§162.1), and verification steps (≤ `FusedRowsMax` items) stay on the dots.
+Also fixed: `IntGemmTests.PackBMatchesScalarInterleave` (#290) failed on avx512vnni / avxvnni for signed chunks, which those tiers never
+pack (`NeedsSigns` is false there, PackB keeps no sign bytes); it now packs signed chunks only on the tiers that use them.
+
+Tests: Sharplight.Cpu.Tests 2163 pass (default = avx512vnni, and `scalar`); the IntGemm / MoeIntGemm / MatMulId / IntDot classes pass
+under `SHARPLIGHT_CPU_ISA=avx512vnni|avxvnni|avx512|avx2|v128` and with `v128` + `SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`. Item 3 of the
+issue (an AdvSimd `zip1` / `zip2` `Interleave4` for the Arm64 sdot tile) needs an Arm64 runner (follow-up #322).

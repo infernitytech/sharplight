@@ -111,7 +111,8 @@ public unsafe class IntGemmTests
         byte* scratch = (byte*)NativeMemory.AlignedAlloc((nuint)scratchBytes, 64);
         try
         {
-            foreach (bool signs in new[] { false, true })
+            // Signed chunks only exist on tiers that shift codes (x86 without VNNI, sdot); VNNI tiers never pack them (#309).
+            foreach (bool signs in IntGemm.NeedsSigns(smallCodes: false) ? new[] { false, true } : new[] { false })
             {
                 long chunkBytes = IntGemm.BChunkBytes(IntGemm.KC, group, signs);
                 var expected = new byte[chunkBytes];
@@ -358,7 +359,13 @@ public unsafe class IntGemmTests
             float* c = (float*)NativeMemory.AlignedAlloc((nuint)(Tiles * IntGemm.MR * nr * 4), 64);
             new Span<byte>(a, (int)(aBytes * Tiles)).Clear();
             int reps = 2000;
-            double pack = double.MaxValue, tiles = double.MaxValue;
+            double pack = double.MaxValue, tiles = double.MaxValue, decode = double.MaxValue;
+            long slot = IntDot.DecodedBytes(IntGemm.KC);
+            byte* du = (byte*)NativeMemory.AlignedAlloc((nuint)slot, 64);
+            float* da = (float*)(du + IntGemm.KC);
+            float* db = da + IntGemm.KC / IntDot.GroupSize;
+            int bs = Quant.BlockSize(format);
+            int bb = Quant.BlockBytes(format);
             fixed (byte* w = weights)
             {
                 for (int round = 0; round < 5; round++)
@@ -378,6 +385,19 @@ public unsafe class IntGemmTests
                     {
                         for (int kb = 0; kb < K; kb += IntGemm.KC)
                         {
+                            for (int j = 0; j < nr; j++)
+                            {
+                                IntDot.Decode(format, w + j * rowBytes + kb / bs * bb, IntGemm.KC, du, da, db);
+                            }
+                        }
+                    }
+
+                    decode = Math.Min(decode, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
+                    t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    for (int r = 0; r < reps; r++)
+                    {
+                        for (int kb = 0; kb < K; kb += IntGemm.KC)
+                        {
                             for (int t = 0; t < Tiles; t++)
                             {
                                 var p = new IntGemm.Panels(a + t * aBytes, K, kb, chunk, IntGemm.KC, group, signs);
@@ -390,8 +410,9 @@ public unsafe class IntGemmTests
                 }
             }
 
-            Console.Error.WriteLine($"{format} panel {nr} x {K}, {Tiles} tiles, signs={signs}: PackB {pack / reps * 1e6:F2} us, tiles {tiles / reps * 1e6:F2} us per panel");
+            Console.Error.WriteLine($"{format} panel {nr} x {K}, {Tiles} tiles, signs={signs}: PackB {pack / reps * 1e6:F2} us (decode alone {decode / reps * 1e6:F2} us), tiles {tiles / reps * 1e6:F2} us per panel");
             NativeMemory.AlignedFree(a);
+            NativeMemory.AlignedFree(du);
             NativeMemory.AlignedFree(chunk);
             NativeMemory.AlignedFree(scratch);
             NativeMemory.AlignedFree(c);

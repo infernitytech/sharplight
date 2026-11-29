@@ -178,4 +178,71 @@ public class MoeIntGemmTests
 
         Assert.Equal(Run(true), Run(false));
     }
+    /// <summary>
+    /// Benchmark (<c>SHARPLIGHT_BENCH=1</c>, #309): one MatMulId over 8 experts (<c>SHARPLIGHT_BENCH_EXPERTS</c>; 8 keep the weights
+    /// in a Zen L3, so DRAM traffic of other jobs moves the numbers less) that all get exactly n items (one slot per token, granite-4.0-h-tiny
+    /// shapes: gate / up K = 1536, N = 1024 and down K = 512, N = 1536), best of 31 runs per n. Run it once with
+    /// <c>SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS=5</c> (every expert on the integer GEMM) and once with <c>=1000000</c> (every expert on the int-dot
+    /// rows) per tier and thread count: where the two curves cross is the item threshold (<c>bench/results/s174/crossover.sh</c>).
+    /// </summary>
+    [Fact]
+    public void ItemThreshold()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        Assert.SkipUnless(IntGemm.Enabled, "no integer GEMM tile on this tier");
+        int E = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_EXPERTS"), out var experts) ? experts : 8;
+        int[] counts = [4, 5, 6, 7, 8, 10, 12, 16, 20, 24];
+        foreach (var (typeName, k, n) in new[] { ("q8_0", 1536, 1024), ("q8_0", 512, 1536), ("q4_k", 1536, 1024), ("q4_k", 512, 1536) })
+        {
+            var type = DataType.Get(typeName);
+            var format = Quant.FormatOf(type)!.Value;
+            long rowBytes = type.ByteSize(k);
+            var values = Kit.Rand(n * k, 7, 0.2f);
+            var row = new byte[rowBytes * n];
+            unsafe
+            {
+                fixed (float* src = values)
+                fixed (byte* dst = row)
+                {
+                    Quant.Quantize(format, src, values.Length, dst);
+                }
+            }
+
+            // Every expert gets the same rows (distinct copies, so each expert streams its own panel).
+            var weights = new byte[E * row.LongLength];
+            for (int e = 0; e < E; e++)
+            {
+                Array.Copy(row, 0, weights, e * row.LongLength, row.LongLength);
+            }
+
+            int maxT = E * counts[^1];
+            var tg = new TestGraph();
+            var xin = tg.InF("x", TestGraph.T, k);
+            var idin = tg.In("ids", DataType.I32, TestGraph.T, 1);
+            var w = tg.W("w", type, new Shape(E, n, k), weights, zeroCopy: false);
+            tg.B.Output("y", tg.B.Emit1("MatMulId", [xin, w, idin]));
+            using var m = Kit.Compile(tg.B.Build(), maxTokens: maxT, intDot: true);
+            var x = Kit.Rand(maxT * k, 11, 2f);
+            var line = new System.Text.StringBuilder($"{typeName} K={k} N={n}:");
+            foreach (int c in counts)
+            {
+                int t = E * c;
+                Kit.Set(m, xin, x[..(t * k)]);
+                Kit.Set(m, idin, Enumerable.Range(0, t).Select(i => i % E).ToArray());
+                var p = Kit.P(t);
+                m.Run(p);
+                double best = double.MaxValue;
+                for (int r = 0; r < 31; r++)
+                {
+                    long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    m.Run(p);
+                    best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
+                }
+
+                line.Append($" n={c} {best * 1e6 / E:F1}");
+            }
+
+            Console.Error.WriteLine(line + " us per expert");
+        }
+    }
 }
