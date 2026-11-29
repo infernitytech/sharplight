@@ -178,6 +178,7 @@ public class MoeIntGemmTests
 
         Assert.Equal(Run(true), Run(false));
     }
+
     /// <summary>
     /// Benchmark (<c>SHARPLIGHT_BENCH=1</c>, #309): one MatMulId over 8 experts (<c>SHARPLIGHT_BENCH_EXPERTS</c>; 8 keep the weights
     /// in a Zen L3, so DRAM traffic of other jobs moves the numbers less) that all get exactly n items (one slot per token, granite-4.0-h-tiny
