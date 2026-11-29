@@ -22664,6 +22664,32 @@ first `int-dot` notice of that step, neondot Q8_0). #315 puts a bare `echo` befo
 process exits nonzero (the note then starts with `exit N:` and the first exception lines). The `new` / `lane0` / `before` table and
 the `AttentionOp.LaneFma` default decision (flip it where `lane0` wins) are #337, from the next run with that fix.
 
+**Micro benchmark table (#337)**: macos.yml run 46247231901 (main `b7ad0e35`, with #315's notice fix). `*BenchTests.AttentionThroughput`
+and `*BenchTests.EncoderAttentionThroughput`, f16 cache, `neondot`, all vCPUs; `new` = by-lane `fmla` kernels (default), `lane0` =
+`SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0` (broadcast kernels, #303's f32 conversion kept), `before` = `lane0` plus
+`SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=1` (the pre-#303 path). µs per call, GFLOP/s in parentheses:
+
+| case | N2 new | N2 lane0 | N2 before | M1 new | M1 lane0 | M1 before |
+| --- | --- | --- | --- | --- | --- | --- |
+| T=1, past 512, 16/8 heads x 128 | 219.0 (19.2) | 218.1 (19.3) | 217.6 (19.3) | 200.9 (20.9) | 200.4 (21.0) | 204.2 (20.6) |
+| T=1, past 4096, 16/8 x 128 | 1757.0 (19.1) | 1758.0 (19.1) | 1754.5 (19.1) | 2528.5 (13.3) | 2690.0 (12.5) | 2531.0 (13.3) |
+| T=512, Qwen3-0.6B shape 16/8 x 128 | **6540.5 (164.5)** | 11616.6 (92.6) | 20124.5 (53.5) | **5652.7 (190.3)** | 7460.1 (144.2) | 14496.8 (74.2) |
+| T=512, Qwen2.5-0.5B shape 14/2 x 64 | **3640.0 (129.3)** | 6345.5 (74.2) | 11036.7 (42.6) | **2808.9 (167.6)** | 3852.5 (122.2) | 6857.2 (68.6) |
+| Encoder 1500 rows x 6 heads | **26891.1 (128.5)** | 39675.2 (87.1) | 39792.9 (86.8) | **19433.1 (177.8)** | 22223.2 (155.5) | 22544.4 (153.3) |
+| Encoder 197 rows x 12 heads | **823.0 (144.9)** | 1386.3 (86.0) | 1393.4 (85.6) | 853.9 (139.6) | 848.1 (140.6) | 973.7 (122.4) |
+
+Prompt attention (T = 512) is 3.0x / 2.6x of `before` on the N2 / M1 for the Qwen3 shape and 3.0x / 2.4x for Qwen2.5; the by-lane
+kernels alone give 1.78x / 1.32x and 1.74x / 1.37x over `lane0`, the conversion once per pass the rest. The encoder (no f16 cache, so no
+conversion: `lane0` ≈ `before`) gains 1.48x (N2) / 1.14x (M1) at 1500 rows and 1.68x / 1.0x at 197 rows. Decode (T = 1, `RowTask`) runs
+none of the changed code; its spread (M1 past 4096: 2528 / 2690 / 2531 µs) is VM noise. The only case where `lane0` is ahead of `new`
+is the M1 197 x 12 encoder, by 0.7 % (848.1 vs 853.9 µs) in a single run, inside the VM's run-to-run spread, so `AttentionOp.LaneFma`
+stays on for every case on both runners.
+
+Tests in that run (`read_ci_results.py --run 46247231901 --tests`): the CPU suite is green on both runners, M1 `cpu-tests` 2470 total,
+2382 passed, 0 failed, 88 skipped; N2 the same counts, and the N2 NEON-tier pass (`cpu-neon-tests`) 355 / 354 passed / 0 failed / 1
+skipped. So the by-lane kernels pass `StatefulOpTests.TiledAttention*` on real NEON on both cores, and #325's prefetch failures are gone
+with #317. No notice started with `exit N:`.
+
 Tests: the "Cpu suite" step failed on both runners in that run, but not in the attention kernels. On the M1 (`xunit-counts`: 2222 tests,
 2139 passed, 4 failed, 79 skipped) the four failures are #306's two `CpuWeightPrefetchTests` (`Sse.Prefetch1` on Arm64, #325; the code
 was removed by #317) and `MoeTests.GatedPairMatchesSeparateActivation(t: 1, intDot: True)`, which is 1 ULP off at one element
