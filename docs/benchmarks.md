@@ -23123,3 +23123,72 @@ unchanged RMS.
 
 Tests: Sharplight.Cpu.Tests `DepthwiseShortcutTests` (CIB and PSA residuals at N = 1 / 2: no BinaryOp, two depthwise shortcuts, one
 copied concat input; NCHW equality; fails on main), all 2397 tests at the default ISA, `v128` and `scalar`.
+
+## 181. Arm64 CPU: cheaper Q5_0 fifth-bit spread in the fused NEON int-dot (llama.cpp's `table_b2b_1`: one 64-bit table load per 8 values, the weight the nibble minus the table byte; register form `tbl` + `cmtst` + `bic` kept for A/B). x86 emulation only so far; Arm64 numbers from the next macos.yml run (AMD EPYC 7663, emulated `sdot`) (2026-11-29)
+
+Issue #326, follow-up of §170.1 (#311): fused Q5_0 was the slowest fused form on the Neoverse N2 (4.3 GB/s single thread on `neondot`
+against Q4_0's 6.1; `neon` 2.1 against 3.9), and it is Qwen2.5-0.5B Q4_K_M's gate / up / q / o, 52-54 % of its decode op time.
+
+The spread before this change took 10 vector ops per block on top of Q4_0's: two `tbl` byte broadcasts of qh, `and` with the lane's bit,
+`cmeq`, `and 0x10`, `orr` into the nibbles and then the `- 16` that Q4_0 also has. Now the weights are `nibble - offset`, the offset 16
+where the fifth bit is clear (`IQ5Spread`):
+
+- `Q5SpreadTable` (default): a 2 KiB table (256 x 8 bytes) maps each qh byte to its 8 offsets, `ldr d` + `ld1 {v.d}[1]` per 16 values,
+  so the vector pipes see only the lane insert and the subtraction (2 + 2 vector ops per block instead of 10); the byte extracts and
+  loads go to the integer / load pipes. This is llama.cpp's `ggml_vec_dot_q5_0_q8_0` (`table_b2b_1`, also subtracted).
+- `Q5SpreadCompare` (`SHARPLIGHT_CPU_Q5_SPREAD=cmtst`): `tbl` + `cmtst` + `bic` + `sub` per 16 values (8 vector ops per block, no
+  table loads).
+
+Both give the same bytes (`IntDotSdotTests.Q5SpreadTableBytes` against every qh byte, `Q5SpreadsMatch` on every sdot form), and the
+dot the same bits as before on every form (`RandomRowsMatchDecodedDot`, `FixtureRowsMatchDecodedDot`).
+
+x86 emulation (`SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, one core, K = 1024, 16 MiB of rows; the SSSE3 `sdot`
+emulation dominates and x86 has a cheap `pshufb` but a slow 64-bit lane insert, so this says little about Arm64):
+
+| Q5_0 fused, single thread | GB/s |
+|---|---|
+| before (main 7bc14ba3) | 5.2 |
+| table (`Q5SpreadTable`, default) | 5.0-5.6 |
+| register (`Q5SpreadCompare`) | 6.2 |
+
+`IntDotSdotTests.MatvecMicroBench` now also prints `int dot q5_0 <isa> spread (...) : table X GB/s, cmtst Y GB/s` on each tier, which
+macos.yml's `int-dot neondot` / `int-dot neon` notices carry next to the fused figures. To be filled in from the first macos.yml run on
+main after the merge (`python3 bench/arm64/read_ci_results.py`): the two spreads per tier, fused Q5_0 against 4.3 / 2.1 GB/s, and
+Qwen2.5-0.5B Q4_K_M decode tok/s against llama.cpp (0.69x N2 / 0.78x M1 before). If the register form wins on Arm64, flip the default
+(`IntDot.s_q5SpreadCompare`).
+
+## 183. CPU int-dot decode: two weight rows per fused dot in MatMulOp (`IntDot.FusedDot2` for Q8_0 / Q4_0 / Q5_0 on the Arm64 sdot tiers; on by default there, off on AVX2). x86 emulation only so far; Arm64 numbers from the next macos.yml run (AMD Ryzen 9 9950X, loaded shared host, emulated `sdot`) (2026-11-29)
+
+#327 (after §170.1: Qwen3-0.6B Q8_0 decode 0.58x of llama.cpp on the Neoverse N2). `IntDot.FusedDot2Sdot` now has the two-row
+form for every Arm64 fused-dot format. Q8_0 / Q4_0 / Q5_0 load each block pair's activation codes and lane scales once for both
+rows, and each row keeps its own two accumulators. Every result matches the one-row dot bit for bit (`IntDotSdotTests.TwoRowsMatchOneRow`,
+odd block counts; `IntDotTests.TwoRowFusedDotMatchesOneRow`). Q5_0 takes the same fifth-bit spread as one row (§181).
+`MatMulOp.IntDotBody` takes rows in pairs (`FusedRowPairs`; an odd last row alone) when `HasFusedDot2` holds and
+`SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS` allows it. The default is on for the sdot tiers (`neon` / `neondot`, and the x86 emulation) and off on AVX2.
+`MatMulIdOp` (single MoE items, K ≤ 512) gets the new formats through `HasFusedDot2` too.
+
+Single-thread micro bench (`IntDotSdotTests.MatvecMicroBench`, K = 1024, 16 MiB of rows from memory). The one-row and pair passes
+now alternate over 25 rounds, because with 9 rounds measured one after the other, other processes' memory traffic made pairs look 0.2-0.5x.
+Two clean runs:
+
+| form | q8_0 | q4_0 | q5_0 | q4_k | q6_k |
+|---|---:|---:|---:|---:|---:|
+| v128 + emulated sdot, fused GB/s | 13.5 / 23.1 | 11.4 / 11.3 | 9.7 / 9.7 | 10.8 / 11.0 | 13.2 / 12.9 |
+| row pairs, x of fused | 1.18 / 1.29 | 1.25 / 1.24 | 1.44 / 0.84* | 1.14 / 1.15 | 1.06 / 0.49* |
+| avx2, fused GB/s | – | – | – | 18.5 / 18.9 | 19.6 / 25.8 |
+| row pairs, x of fused | – | – | – | 1.43 / 1.42 | 1.10 / 1.18 |
+
+\* bursts of the shared host (the same cell was 1.04-1.12x in the other runs).
+
+End to end on x86 (`SHARPLIGHT_CPU_PROFILE=min`, Qwen3-0.6B Q4_K_M `--cpu --bench 128`, 8 threads on cores 0-7, 4 alternating
+runs per setting, sum of the MatMul per-op minima): with AVX2 pairs the matmuls took 9.56 / 9.60 / 10.04 / 11.59 ms against 8.65 / 9.80 / 9.72 / 10.81 ms without.
+The Q6_K lm_head (151936x1024) was slower every time: 3.17-3.79 ms against 2.91-3.46 ms, about 7 %. At 8 threads AVX2 decode is memory
+bound, so sharing the activation loads does not pay off. The paired loop therefore stays off on x86 (`SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1`
+turns it on). On the emulated sdot path the sums were within the host's noise both ways (Qwen3-0.6B Q8_0 15.3-16.8 vs 13.8-16.3 ms).
+Decode tok/s on this host ranged 23-46 for one unchanged setting, so it is not quoted. The Arm64 targets are bound by single-thread compute
+(§170.1: 4.3-6.1 GB/s per core). There the micro bench's 1.1-1.3x per row pair is the expected gain; the N2 / M1 decode rows of the next
+macos.yml run go here.
+
+Bit identity end to end: greedy text of Qwen3-0.6B Q8_0 and Qwen2.5-0.5B Q4_K_M (Q5_0 / Q8_0 / Q4_K / Q6_K tensors), 40 tokens, emulated
+sdot, is the same with `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` and `=1`. Tests: Sharplight.Cpu.Tests (2413) pass at the default ISA, with
+`SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1`, at `scalar`, and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` with either Q5_0 spread.

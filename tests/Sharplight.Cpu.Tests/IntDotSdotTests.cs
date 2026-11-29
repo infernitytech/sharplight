@@ -142,6 +142,62 @@ public unsafe class IntDotSdotTests
         }
     }
 
+    /// <summary>Both Q5_0 fifth-bit spreads (<see cref="Q5SpreadTable"/>, <see cref="Q5SpreadCompare"/>) give the same bits on every form.</summary>
+    [Theory]
+    [InlineData(32), InlineData(224), InlineData(896)]
+    public void Q5SpreadsMatch(int k)
+    {
+        var dt = DataType.Get("q5_0");
+        var format = Quant.FormatOf(dt)!.Value;
+        const int Rows = 8;
+        var weights = RandomRows(dt, format, k, Rows, seed: 26 + k);
+        var x = Kit.Rand(k, 13, 2f);
+        long rowBytes = dt.ByteSize(k);
+        using var row = new ActivationRow(k);
+        fixed (float* px = x)
+        fixed (byte* w = weights)
+        {
+            IntDot.Quantize(px, k, row.Q8);
+            foreach (var form in Forms())
+            {
+                for (int r = 0; r < Rows; r++)
+                {
+                    byte* p = w + r * rowBytes;
+                    Assert.Equal(Q5Row((string)form[0], false, p, row.Q8, k), Q5Row((string)form[0], true, p, row.Q8, k));
+                    Assert.Equal(OneRow((string)form[0], format, p, row.Q8, k), Q5Row((string)form[0], true, p, row.Q8, k));
+                }
+            }
+        }
+    }
+
+    /// <summary>The spread table itself: byte i of each qh byte's entry is 16 where bit i is clear.</summary>
+    [Fact]
+    public void Q5SpreadTableBytes()
+    {
+        var qh = new byte[4];
+        var rng = new Random(5);
+        for (int n = 0; n < 256; n++)
+        {
+            qh[0] = (byte)n;
+            qh[1] = (byte)(255 - n);
+            qh[2] = (byte)rng.Next(256);
+            qh[3] = (byte)rng.Next(256);
+            uint bits = BitConverter.ToUInt32(qh);
+            fixed (byte* p = qh)
+            {
+                Q5SpreadTable.Spread(p, out var low, out var high);
+                Q5SpreadCompare.Spread(p, out var low2, out var high2);
+                Assert.Equal(low, low2);
+                Assert.Equal(high, high2);
+                for (int j = 0; j < 16; j++)
+                {
+                    Assert.Equal((bits >> j & 1) == 0 ? 16 : 0, low[j]);
+                    Assert.Equal((bits >> (16 + j) & 1) == 0 ? 16 : 0, high[j]);
+                }
+            }
+        }
+    }
+
     /// <summary>The host's dispatch (<see cref="IntDot.FusedDot"/>) takes the sdot kernels where it uses them.</summary>
     [Fact]
     public void HostDispatchUsesSdotKernels()
@@ -246,6 +302,29 @@ public unsafe class IntDotSdotTests
 
                     double bytes = (double)rows * rowBytes;
                     double pairBytes = (double)(rows & ~1) * rowBytes;
+                    if (format == WeightFormat.Q5_0 && IntDot.UsesSdotFusedDot)
+                    {
+                        // #326: the two fifth-bit spreads on the host's sdot form (the fused figure above is the table).
+                        string isa = CpuIsa.Name(level);
+                        string form = isa is "neondot" or "neon" ? isa : "ssse3";
+                        double table = Best(() =>
+                        {
+                            for (int r = 0; r < rows; r++)
+                            {
+                                sink += Q5Row(form, true, w + r * rowBytes, row.Q8, K);
+                            }
+                        });
+                        double compare = Best(() =>
+                        {
+                            for (int r = 0; r < rows; r++)
+                            {
+                                sink += Q5Row(form, false, w + r * rowBytes, row.Q8, K);
+                            }
+                        });
+                        Console.Error.WriteLine($"int dot q5_0 {isa} spread ({form}) k={K}: table {bytes / table / 1e9:F1} GB/s, "
+                            + $"cmtst {bytes / compare / 1e9:F1} GB/s ({compare / table:F2}x) single thread");
+                    }
+
                     Console.Error.WriteLine($"int dot {type} {CpuIsa.Name(level)} k={K} {(totalBytes >> 10)} KiB: decode+dot {bytes / decoded / 1e9:F1} GB/s, "
                         + $"fused {bytes / fused / 1e9:F1} GB/s ({decoded / fused:F2}x), row pairs {pairBytes / pairs / 1e9:F1} GB/s "
                         + $"({pairBytes / pairs / (bytes / fused):F2}x of fused) single thread{(float.IsNaN(sink) ? " (nan)" : "")}");
@@ -263,7 +342,7 @@ public unsafe class IntDotSdotTests
         second();
         double bestFirst = double.MaxValue;
         double bestSecond = double.MaxValue;
-        for (int round = 0; round < 9; round++)
+        for (int round = 0; round < 25; round++)
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             first();
@@ -320,6 +399,16 @@ public unsafe class IntDotSdotTests
         "neondot" => IntDot.FusedDotSdot<IntDotSdotNeon>(f, w, x, k),
         "neon" => IntDot.FusedDotSdot<IntDotSdotWidenNeon>(f, w, x, k),
         _ => IntDot.FusedDotSdot<IntDotSdotSsse3>(f, w, x, k),
+    };
+
+    private static float Q5Row(string form, bool table, byte* w, Q8Row x, int k) => (form, table) switch
+    {
+        ("neondot", true) => IntDot.DotQ5_0Sdot<IntDotSdotNeon, Q5SpreadTable>(w, x, k),
+        ("neondot", false) => IntDot.DotQ5_0Sdot<IntDotSdotNeon, Q5SpreadCompare>(w, x, k),
+        ("neon", true) => IntDot.DotQ5_0Sdot<IntDotSdotWidenNeon, Q5SpreadTable>(w, x, k),
+        ("neon", false) => IntDot.DotQ5_0Sdot<IntDotSdotWidenNeon, Q5SpreadCompare>(w, x, k),
+        (_, true) => IntDot.DotQ5_0Sdot<IntDotSdotSsse3, Q5SpreadTable>(w, x, k),
+        _ => IntDot.DotQ5_0Sdot<IntDotSdotSsse3, Q5SpreadCompare>(w, x, k),
     };
 
     private static void TwoRows(string form, WeightFormat f, byte* w0, byte* w1, Q8Row x, int k, out float r0, out float r1)

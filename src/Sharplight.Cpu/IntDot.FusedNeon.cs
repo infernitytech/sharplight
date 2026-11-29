@@ -293,12 +293,24 @@ internal static unsafe partial class IntDot
     }
 
     /// <summary>
-    /// Q5_0 { f16 d; u32 qh; u8 qs[16] }: the nibbles plus the fifth bit of qh (spread to lanes as in <see cref="DecodeQ5"/>), the
-    /// weights q - 16.
+    /// Q5_0 { f16 d; u32 qh; u8 qs[16] }: the nibbles minus 16 where the fifth bit of qh is clear (llama.cpp's
+    /// <c>ggml_vec_dot_q5_0_q8_0</c>), i.e. the weights q - 16. The fifth-bit spread is <see cref="Q5SpreadTable"/> (#326;
+    /// <c>SHARPLIGHT_CPU_Q5_SPREAD=cmtst</c> takes <see cref="Q5SpreadCompare"/>).
     /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float DotQ5_0Sdot<TOps>(byte* p, Q8Row x, int k)
+        where TOps : struct, IIntDotSdotOps => s_q5SpreadCompare
+            ? DotQ5_0Sdot<TOps, Q5SpreadCompare>(p, x, k)
+            : DotQ5_0Sdot<TOps, Q5SpreadTable>(p, x, k);
+
+    /// <summary><c>SHARPLIGHT_CPU_Q5_SPREAD=cmtst</c>: the register spread <see cref="Q5SpreadCompare"/> instead of the table (A/B, #326).</summary>
+    private static readonly bool s_q5SpreadCompare = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_Q5_SPREAD") == "cmtst";
+
+    /// <summary><see cref="DotQ5_0Sdot{TOps}"/> with the fifth-bit spread <typeparamref name="TSpread"/> (every spread gives the same bits).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static float DotQ5_0Sdot<TOps, TSpread>(byte* p, Q8Row x, int k)
         where TOps : struct, IIntDotSdotOps
+        where TSpread : struct, IQ5Spread
     {
         var acc0 = Vector128<float>.Zero;
         var acc1 = Vector128<float>.Zero;
@@ -306,51 +318,64 @@ internal static unsafe partial class IntDot
         int blk = 0;
         for (; blk + 2 <= blocks; blk += 2, p += 44)
         {
-            acc0 = Q5_0BlockSdot<TOps>(p, x, blk, acc0);
-            acc1 = Q5_0BlockSdot<TOps>(p + 22, x, blk + 1, acc1);
+            acc0 = Q5_0BlockSdot<TOps, TSpread>(p, x, blk, acc0);
+            acc1 = Q5_0BlockSdot<TOps, TSpread>(p + 22, x, blk + 1, acc1);
         }
 
         if (blk < blocks)
         {
-            acc0 = Q5_0BlockSdot<TOps>(p, x, blk, acc0);
+            acc0 = Q5_0BlockSdot<TOps, TSpread>(p, x, blk, acc0);
         }
 
         return Vector128.Sum(acc0 + acc1);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<float> Q5_0BlockSdot<TOps>(byte* p, Q8Row x, int blk, Vector128<float> acc)
+    private static Vector128<float> Q5_0BlockSdot<TOps, TSpread>(byte* p, Q8Row x, int blk, Vector128<float> acc)
         where TOps : struct, IIntDotSdotOps
+        where TSpread : struct, IQ5Spread
     {
         sbyte* q = x.Q + BlockSize * blk;
-        return Q5_0BlockSdot<TOps>(p, Vector128.Load(q), Vector128.Load(q + 16), BlockScale(x, blk), acc);
+        return Q5_0BlockSdot<TOps, TSpread>(p, Vector128.Load(q), Vector128.Load(q + 16), BlockScale(x, blk), acc);
     }
 
     /// <summary>One Q5_0 block against activation codes <paramref name="qa"/>, <paramref name="qb"/> with lane scale <paramref name="xs"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<float> Q5_0BlockSdot<TOps>(byte* p, Vector128<sbyte> qa, Vector128<sbyte> qb, Vector128<float> xs, Vector128<float> acc)
+    private static Vector128<float> Q5_0BlockSdot<TOps, TSpread>(byte* p, Vector128<sbyte> qa, Vector128<sbyte> qb, Vector128<float> xs, Vector128<float> acc)
         where TOps : struct, IIntDotSdotOps
+        where TSpread : struct, IQ5Spread
     {
         var mask = Vector128.Create((byte)0x0F);
-        var spreadLow = Vector128.Create((byte)0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1);
-        var spreadHigh = Vector128.Create((byte)2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3);
-        var bitOf = Vector128.Create(0x8040201008040201UL).AsByte();
-        var five = Vector128.Create((byte)0x10);
-        var sixteen = Vector128.Create((sbyte)16);
-        var qh = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(p + 2)).AsByte();
-        var highLow = Vector128.Equals(Vector128.Shuffle(qh, spreadLow) & bitOf, bitOf) & five;
-        var highHigh = Vector128.Equals(Vector128.Shuffle(qh, spreadHigh) & bitOf, bitOf) & five;
+        TSpread.Spread(p + 2, out var offLow, out var offHigh);
         var bits = Vector128.Load(p + 6);
-        var w0 = ((bits & mask) | highLow).AsSByte() - sixteen;
-        var w1 = (Vector128.ShiftRightLogical(bits, 4) | highHigh).AsSByte() - sixteen;
+        var w0 = (bits & mask).AsSByte() - offLow;
+        var w1 = Vector128.ShiftRightLogical(bits, 4).AsSByte() - offHigh;
         var lanes = TOps.Dot(TOps.Dot(Vector128<int>.Zero, w0, qa), w1, qb);
         return Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), xs * Quant.H(p), acc);
     }
 
-    /// <summary>Two rows of <see cref="DotQ5_0Sdot{TOps}"/> in one pass: the activation codes and scales loaded once per block pair, each row on its own two accumulators as alone.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    /// <summary>Two rows of <see cref="DotQ5_0Sdot{TOps}"/> in one pass (the same spread as one row).</summary>
     private static void DotQ5_0Sdotx2<TOps>(byte* p0, byte* p1, Q8Row x, int k, out float r0, out float r1)
         where TOps : struct, IIntDotSdotOps
+    {
+        if (s_q5SpreadCompare)
+        {
+            DotQ5_0Sdotx2<TOps, Q5SpreadCompare>(p0, p1, x, k, out r0, out r1);
+        }
+        else
+        {
+            DotQ5_0Sdotx2<TOps, Q5SpreadTable>(p0, p1, x, k, out r0, out r1);
+        }
+    }
+
+    /// <summary>
+    /// Two rows of <see cref="DotQ5_0Sdot{TOps, TSpread}"/> in one pass: the activation codes and scales loaded once per block pair, each
+    /// row on its own two accumulators as alone.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void DotQ5_0Sdotx2<TOps, TSpread>(byte* p0, byte* p1, Q8Row x, int k, out float r0, out float r1)
+        where TOps : struct, IIntDotSdotOps
+        where TSpread : struct, IQ5Spread
     {
         var acc00 = Vector128<float>.Zero;
         var acc01 = Vector128<float>.Zero;
@@ -367,10 +392,10 @@ internal static unsafe partial class IntDot
             var qd = Vector128.Load(q + 48);
             var s0 = BlockScale(x, blk);
             var s1 = BlockScale(x, blk + 1);
-            acc00 = Q5_0BlockSdot<TOps>(p0, qa, qb, s0, acc00);
-            acc10 = Q5_0BlockSdot<TOps>(p1, qa, qb, s0, acc10);
-            acc01 = Q5_0BlockSdot<TOps>(p0 + 22, qc, qd, s1, acc01);
-            acc11 = Q5_0BlockSdot<TOps>(p1 + 22, qc, qd, s1, acc11);
+            acc00 = Q5_0BlockSdot<TOps, TSpread>(p0, qa, qb, s0, acc00);
+            acc10 = Q5_0BlockSdot<TOps, TSpread>(p1, qa, qb, s0, acc10);
+            acc01 = Q5_0BlockSdot<TOps, TSpread>(p0 + 22, qc, qd, s1, acc01);
+            acc11 = Q5_0BlockSdot<TOps, TSpread>(p1 + 22, qc, qd, s1, acc11);
         }
 
         if (blk < blocks)
@@ -379,8 +404,8 @@ internal static unsafe partial class IntDot
             var qa = Vector128.Load(q);
             var qb = Vector128.Load(q + 16);
             var s0 = BlockScale(x, blk);
-            acc00 = Q5_0BlockSdot<TOps>(p0, qa, qb, s0, acc00);
-            acc10 = Q5_0BlockSdot<TOps>(p1, qa, qb, s0, acc10);
+            acc00 = Q5_0BlockSdot<TOps, TSpread>(p0, qa, qb, s0, acc00);
+            acc10 = Q5_0BlockSdot<TOps, TSpread>(p1, qa, qb, s0, acc10);
         }
 
         r0 = Vector128.Sum(acc00 + acc01);
