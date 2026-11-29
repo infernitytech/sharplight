@@ -24892,3 +24892,96 @@ Not done in this round, and moved to round 16 (#398):
 - DeepSeek-V3.1 read-bound;
 - a bandwidth limit on the io_uring reader;
 - Qwen3.8-Flash-Next against llama.cpp.
+
+## 203. MoE experts on disk, round 16: round 15 on a real read-bound drive (prompt 4.36-4.55 → 2.80-2.85 s at 0.6 and 4 GiB, logits bit-identical to resident experts), the split decode's GPU share on a thread of its own (0.6 GiB 11.0-12.4 → 12.7-13.0 tok/s, 4 GiB 18.0-21.3 → 22.5-23.8 tok/s), still slower than the CPU alone (15.1-15.8 / 24-27 tok/s) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX PRO 4500, AMD EPYC 7663) (2026-11-29)
+
+Issue #398, on top of round 15 (§202). Host: 68a2a82ba96a (one RTX PRO 4500 of two, the overlay NVMe, the 8-thread `pread` reader:
+the container refuses io_uring), shared with other agents' jobs at a load average of 5-18. Model, prompt and placement as in §164 / §202:
+1705 tokens, 2048 rows per pass, `--provider cuda --cpu-offload --gpu-mem 6 --experts-on-disk`. Logs are in
+[`bench/results/s203`](../bench/results/s203).
+
+### 203.1 Round 15 on the real drive
+
+§202 emulated this drive with `SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=6000`. `prefill.sh` (§202's script, `DRIVES=nvme`) with main before
+#298 as the baseline, values from `main.txt`:
+
+| cache | build | prompt (r1 / r2) | read | read waits | predicted reads / used |
+|---|---|---:|---:|---:|---:|
+| 0.6 GiB | main before #298 | 4.44 / 4.55 s | 17.12 GB | 1.80 s | 15,664 / 13,970 |
+| 0.6 GiB | **round 15** | **2.81 / 2.80 s** | 16.39 GB | 0.39 s | 22,180 / 21,905 |
+| 4 GiB | main before #298 | 4.39 / 4.36 s | 16.42 GB | 2.00 s | 22,197 / 21,676 |
+| 4 GiB | **round 15** | **2.84 / 2.85 s** | 16.39 GB | 0.22 s | 22,197 / 21,924 |
+
+- Prompt -35 to -38 %. 16.39 GB in 2.8 s is 5.9 GB/s, within 0.3 s of the drive's measured 6.6 GB/s (2.48 s).
+- On the real drive the 0.6 GiB cache is as fast as the 4 GiB cache: the 0.8 s gap §202 found at 0.6 GiB does not appear. The emulated
+  6 GB/s gives 3.27-3.29 s at 0.6 GiB on this host too (`run1`, `mbps6000`), 0.45 s slower than the real drive, so the emulation (paced
+  reads on top of the drive's own latency) is slower than the drive it stands for.
+- 64-token decode (`decode_*`): 15.22 → 15.42 tok/s at 0.6 GiB, 26.57 → 26.79 tok/s at 4 GiB.
+- The last-token logits of both caches are bit-identical to resident experts on the same placement (`run1/logits.sha256`, `f11d88a7…`,
+  the same as §164 on this GPU).
+
+Two ways to narrow the 0.6 GiB gap, tried against round 15's build:
+- reading the next layer ahead again after each chunk's release;
+- a reserve of an eighth of a pool instead of a quarter (`reserve8/`).
+
+Neither changed the bytes read, the predictions used or the prompt time beyond the noise (±0.1 s, `run1.txt`) on either drive, so both
+were dropped.
+
+### 203.2 Split decode with experts on disk
+
+In the split pass (`CompiledModel.RunSplit`, §145), the GPU share's `Execute` holds its experts in the cache first
+(`CudaSegment.AcquireDiskExperts`). That means waiting for their reads on the calling thread. Only then did the CPU share start, so its own
+reads queued behind the GPU share's wait: two read latencies per layer instead of one (a read alone takes 5 ms on this drive, §156).
+
+The changes:
+- **The GPU share on a thread of its own.** For segments with experts on disk, `RunSplit` starts the GPU share on a dedicated thread
+  (`SplitShareWorker`, not the thread pool) with a copy of the run parameters, runs the CPU share, then joins. The GPU share's exception is
+  rethrown at the join.
+- **Predictions kept for the other share.** The GPU share's `Acquire` passes `keepPredicted: true`. Before, it freed the weight's
+  predicted experts that the CPU share was about to take, and 13-18 % of the split's predicted reads were evicted unused (36,536 of 44,423
+  used against 41,436 of 43,634 on the CPU; now 38,117 of 44,640). The CPU share's acquire frees the leftovers as before, also when it
+  takes no expert.
+- **A load setting for the split.** `TaskLoadOptions.ExpertDecodeSplit` / CLI `--expert-decode cpu|split` (default cpu) sets
+  `ExpertStore.SplitsDecode`, which so far had no setting.
+
+`decode.sh`, 64 generated tokens, two rounds. The serial build is this one with the overlap off. Values from `decode.txt` / `decode2.txt`
+(the latter with `keepPredicted`):
+
+| cache | CPU alone | split, GPU share first (as before) | split, shares overlapped |
+|---|---:|---:|---:|
+| 0.6 GiB | 15.1-15.8 tok/s | 11.0-12.4 | 12.7-13.0 |
+| 4 GiB | 23.7-27.4 tok/s | 18.0-21.3 | 22.5-23.8 |
+
+The overlap closes about half of the loss, but the split still decodes slower than the CPU alone:
+- **0.6 GiB:** decode is bound by the drive. The 64 tokens read 25.8 GB, 0.40 GB per token, which is 61 ms at 6.6 GB/s. A token takes 65 ms.
+  Neither share can speed that up, and the split reads 1.4-1.8 GB more: its predicted slots are held across both shares.
+- **4 GiB:** `--bench 512 -n 64` with `SHARPLIGHT_SEGMENT_TIMING=1` (`segtiming/`):
+  - The CPU runs a disk layer's decode pass in 0.5-1.1 ms. `SplitBalance` gives the GPU 0.4-2 of the 8 slots, and the split pass takes
+    about as long as the CPU pass (+0.07 ms per layer).
+  - The GPU's fixed costs (thread hand-off, input upload, launches, output download and sum, ~0.1 ms) eat what its share saves.
+  - The 39 prediction segments that follow run 0.02-0.04 ms slower each, which `SplitBalance` does not see.
+  - In all, 34.8 against 30.6 ms per step.
+
+So on a host whose CPU decodes a layer's 8 experts in about a millisecond, the split cannot pay off. It stays off by default. It is still
+useful as an opt-in (`--expert-decode split`) where the CPU's share is slow against the GPU (fewer cores, larger experts).
+
+### 203.3 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests (new `SplitShareWorkerTests`: the share runs on another thread while the caller works, its exception surfaces at `Wait` and the worker keeps going, starting twice throws) | 1715 / 0 failed / 335 skipped |
+| Sharplight.Cuda.Tests `DiskExpertRelayoutTests` (opts into the split, so it runs the overlapped shares) | 1 / 0 failed |
+| Sharplight.Vulkan.Tests on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`), `StreamedExpertsTests` | 12 / 0 failed |
+| Sharplight.Cpu.Tests `DiskExpertTests`, `DiskExpertPredictionTests` | 19 / 0 failed |
+
+### 203.4 Reproduce
+
+```bash
+M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+bench/results/s203/prefill.sh <main build>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M bench/results/s144/prompt.txt bench/results/s203/main
+SERIAL=<build with the overlap off> bench/results/s203/decode.sh $M bench/results/s144/prompt.txt bench/results/s203/decode
+```
+
+Not done in this round: Vulkan streaming from the cache (no Vulkan on this host; #405); spare VRAM as a second tier and GPUDirect
+Storage, DeepSeek-V3.1 read-bound (no host has the file), a bandwidth limit on the io_uring reader (needs io_uring), the split decode on
+fedora-blackwell, and Qwen3.8-Flash-Next against llama.cpp (#406).

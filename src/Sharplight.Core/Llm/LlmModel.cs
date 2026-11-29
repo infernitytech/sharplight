@@ -126,6 +126,7 @@ public sealed class LlmModel : IDisposable
             ExpertsOnDisk = load.ExpertsOnDisk,
             ExpertCacheBytes = load.ExpertCacheBytes,
             ExpertPrefillOnDevices = load.ExpertPrefillOnDevices,
+            ExpertDecodeSplit = load.ExpertDecodeSplit,
         };
         var tokenizer = model.CreateTokenizer();
         return new LlmModel(model.Definition, model.Source, tokenizer, options, ownsDefinition: false, model.SharedWeights, model.Architectures, model);

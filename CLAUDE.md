@@ -537,6 +537,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   of the layer's own chunks, and keeps the weights' predicted slots unevictable across the pass's chunks; `EndChunkedPass` frees the
   leftovers. Once every remaining read of the layer is submitted, `ExpertStore.ReadAheadPredictions` reads the next layer's whole predicted
   set (cached ones held too), keeping one chunk of each pool takeable, during this layer's compute.
+  Round 16 (#398, §203): on 68a2a82ba96a's real drive both caches prefill in 2.8 s (within 0.3 s of the drive). A smaller read-ahead reserve
+  or reading ahead at each chunk's release measured no gain. Split decode with disk experts (`--expert-decode split` /
+  `TaskLoadOptions.ExpertDecodeSplit`, default cpu): the GPU share runs on `SplitShareWorker`, overlapping the CPU share's reads, and
+  acquires with `keepPredicted: true` so it doesn't free the CPU share's predictions. It is still slower than the CPU alone on these hosts.
 - ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,

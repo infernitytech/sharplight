@@ -41,6 +41,13 @@ public class TaskLoadOptions
     /// </summary>
     public bool ExpertPrefillOnDevices { get; set; } = true;
 
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: whether the small passes (decode) of the layers whose experts are on disk run split between the CPU
+    /// and a GPU that copies its share of each pass's experts from the expert cache (CUDA), both shares at once. Default false: those passes
+    /// run on the CPU (docs/benchmarks.md sections 164 and 203).
+    /// </summary>
+    public bool ExpertDecodeSplit { get; set; }
+
     /// <summary>Bytes kept free on each device for activations and scratch when placing a graph (null: 1 GiB).</summary>
     public long? ReservePerDevice { get; set; }
 
