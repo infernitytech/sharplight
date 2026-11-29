@@ -44,7 +44,7 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
             CompileComponents(device, artifacts, description, cancellationToken);
         }
         else if (definition.Graphs.ContainsKey(WellKnown.DecodeGraph) || definition.Graphs.ContainsKey(WellKnown.EmbedGraph)
-            || definition.Graphs.ContainsKey(WellKnown.ClassifyGraph))
+            || definition.Graphs.ContainsKey(WellKnown.ClassifyGraph) || definition.Graphs.ContainsKey(WellKnown.TokenClassifyGraph))
         {
             CompileLanguageModel(device, artifacts);
         }
@@ -91,7 +91,7 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
         }
 
         if (definition.Graphs.ContainsKey(WellKnown.EmbedGraph) || definition.Graphs.ContainsKey(WellKnown.ClassifyGraph)
-            || definition.Graphs.ContainsKey(WellKnown.SparseEmbedGraph))
+            || definition.Graphs.ContainsKey(WellKnown.SparseEmbedGraph) || definition.Graphs.ContainsKey(WellKnown.TokenClassifyGraph))
         {
             var load = new TaskLoadOptions { ModelPath = packagePath, Devices = devices, Log = options.Log, Artifacts = artifacts };
             TextEmbeddingLoadDefaults.Apply(load);
@@ -109,6 +109,11 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
             if (definition.Graphs.ContainsKey(WellKnown.SparseEmbedGraph))
             {
                 Optional(WellKnown.SparseEmbedGraph, () => new SparseEmbedderClient(model));
+            }
+
+            if (definition.Graphs.ContainsKey(WellKnown.TokenClassifyGraph))
+            {
+                Optional(WellKnown.TokenClassifyGraph, () => new Llm.Classification.TokenClassifierClient(model));
             }
         }
     }

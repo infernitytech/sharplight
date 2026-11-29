@@ -38,6 +38,7 @@ internal sealed partial class NavigationViewModel : ObservableObject
                 Item("Chat", "Chat with language models, also about images and documents", main.Chat, [ModelKinds.TextGeneration]),
                 Item("Search", "Search and ask a folder of documents (embeddings, SPLADE, ColBERT and rerankers)", main.Search,
                     [ModelKindCatalog.Reranker, ModelKinds.TextEmbedding, ModelKinds.TextReranking]),
+                Item("Classify", "Classify text (sentiment, topics, zero-shot labels) and find entities in it", main.Classify),
             ]),
             new("images", "Images", "IconImage",
             [

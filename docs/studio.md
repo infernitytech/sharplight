@@ -32,7 +32,7 @@ entries; where a page is ambiguous it goes with its output:
 
 | Group | Entries (page) | Model kinds that open there |
 |---|---|---|
-| **Text** | Chat; Search | text generation (also vision-language chat with images); embeddings, SPLADE (sparse) and ColBERT (multi-vector) models, rerankers |
+| **Text** | Chat; Search; Classify | text generation (also vision-language chat with images); embeddings, SPLADE (sparse) and ColBERT (multi-vector) models, rerankers; text, zero-shot and token classification |
 | **Images** | Generate (Image: generation and editing); Vision | image generation; classification, image embedding, detection, segmentation, depth, OCR, upscaling |
 | **Video** | Generate (Video); Enhance | video generation; video enhancement (SeedVR2, also enlarges images) |
 | **Audio** | Transcribe; Speak; Music & tools (Audio) | speech recognition; speech synthesis; music and audio generation, source separation, audio tagging, codecs, voice activity |
@@ -742,6 +742,15 @@ nearest 4x *Results* passages (at least 20) from the index (from the chosen mode
 (a cross-encoder reads both together; ColBERT scores by MaxSim, truncating each passage to its document length) and lists the best of
 them by the reranker's score; the run records the reranker in its metadata. The same model answers `/v1/rerank` (also `/v2/rerank`, `/rerank`) of the embedded server.
 
+**Classify** (kinds `text-classification`, `zero-shot-classification` and `token-classification`; `ITextClassifier`, `IZeroShotTextClassifier`,
+`ITokenClassifier`; *Text* → *Classify*). One page, the mode follows the loaded model's kind. The input is a text box. *Text classification*
+(sentiment, topic, emotion models) lists the labels of the model's head, best first, as score bars (*Labels shown* and *Scoring*: Auto, Softmax,
+Sigmoid or None). An NLI model (*zero-shot*; a label starting with "entail") shows a box for candidate labels (comma or line separated) and the
+*Hypothesis template* (`{}` stands for the label) and *Multi-label* parameters; without candidates it classifies with the labels of its own head.
+*Token classification* (NER, part-of-speech) shows the text with its entities highlighted in the color of their label, a list of them (label,
+text, confidence, character range) and an *Aggregation* choice (None, Simple, First, Average, Max). Results are kept in the run history, copy to
+the clipboard and export as JSON.
+
 **Time series** (forecasting, `time-series`, `ITimeSeriesForecaster`; Chronos, Chronos-Bolt, TimesFM and Moirai). The input is a CSV, TSV or semicolon-separated file (choose, or drop it on the page). Its numeric
 columns are the series (empty or non-numeric cells are missing values); a leading column of dates is the time axis. *Column* picks the series to forecast (the first numeric column
 at first). The options are the *Horizon* (1 to 1024 steps; the model's prediction length when the model is chosen, longer horizons are predicted step by step with a quality
@@ -803,8 +812,12 @@ with a small built-in font (upper-case letters, digits and basic punctuation).
 *Embedding and reranking models* are recognized without a package: a Hugging Face folder by its `config.json` (an encoder `...Model`
 architecture of a BERT-like type, a sentence-transformers `modules.json` or "embed" in the name: embeddings; an encoder
 `...ForSequenceClassification` with one label, or "rerank" in the name: reranker; a Qwen3-TTS configuration: text to speech) and a
-GGUF file by its architecture (`bert`, `nomic-bert`, `jina-bert-*`; a ranking `pooling_type` or "rerank" in the name: reranker). A
-package whose graphs include `classify` is a reranker. ColBERT folders (`architectures` `HF_ColBERT`, or a PyLate
+GGUF file by its architecture (`bert`, `nomic-bert`, `jina-bert-*`; a ranking `pooling_type` or "rerank" in the name: reranker). An encoder `...ForSequenceClassification` with several labels
+is a *Text classification* model (*Zero-shot classification* when `id2label` has a label starting with "entail"), a `...ForTokenClassification`
+a *Token classification* model (bert, roberta, xlm-roberta, deberta-v2, modernbert; a single label or "rerank" in the name stays a reranker). A
+package whose graphs include `classify` is a reranker unless its classifier labels (the `classifier.labels` metadata, else the `classifier_labels`
+property) number more than one; a package with the `classify_tokens` graph is a token classifier. These kinds load like the embedding kinds, with
+the embedding load defaults, and open the Classify page. ColBERT folders (`architectures` `HF_ColBERT`, or a PyLate
 `config_sentence_transformers.json` with `similarity_fn_name` `MaxSim`) are *Multi-vector embedding* models and SPLADE folders (a
 `modules.json` with `SpladePooling`) *Sparse embedding* models; their packages are told apart by the `late_interaction.query_marker`
 metadata and the `sparse_embed` graph (they import as encoder text-generation models). They load through the load panel without context

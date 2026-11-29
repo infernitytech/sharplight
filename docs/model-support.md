@@ -4899,4 +4899,39 @@ all sequences of a model packed into one pass; Vulkan on llvmpipe; CUDA and real
 | tiny random (v3 classifier, v2 token classifier with exact distances / pos_k / pos_q / position_biased_input, c2p only) | logits / rows | ≤ 1.5e-6 | ≤ 1e-3 |
 
 The catalog lists the two backbones (`deberta-v3-base`, `edgecoder-31m`, level partial: feature extractors, not trained sentence
-embeddings). Text-classification / NER task clients over `classify` / `classify_tokens` are a follow-up, and so is a catalog entry for the NLI classifier.
+embeddings). The task clients over `classify` / `classify_tokens` and the NLI classifier's catalog entry came with #274 (section 39).
+
+## 39. Text, zero-shot and token classification (2026-11-29, issue #274)
+
+Task clients over the encoders' classifier heads (`Sharplight.Llm.Classification`, docs/api-overview.md section 5):
+
+- **Kinds**: `text-classification` (`ITextClassifier`), `zero-shot-classification` (`IZeroShotTextClassifier`, NLI heads with an "entailment"
+  label), `token-classification` (`ITokenClassifier`). Encoders import as `text-generation`, so the factories serve that kind too; a decoder's
+  `classify` graph (vocabulary logits) is not a classifier.
+- **Heads**: `*ForSequenceClassification` of bert / roberta / xlm-roberta / deberta-v2 / modernbert (the `classify` graph, as before) and now
+  `*ForTokenClassification` of all of them: BERT / RoBERTa's `classifier` becomes `token_classifier` (EncoderAdapter), ModernBERT's
+  `head` (dense, `classifier_activation`, norm) + `classifier` become `token_classifier.pre` / `.pre_norm` / `token_classifier`
+  (`TokenClassifierHead` on every row after the final norm, decoder adapter). `id2label` → `classifier.labels` for every architecture
+  (`HfClassifierLabels`); `problem_type` multi_label_classification → `classifier.activation` sigmoid.
+- **Scores** follow the transformers pipelines: text classification softmax, sigmoid for one label or multi-label (`function_to_apply`);
+  zero-shot `entailment_id` = the first label starting with "entail", contradiction = label 0 (or the last when entailment is 0), the text
+  truncated `only_first`; token classification softmax per token, `aggregate` / `aggregate_words` / `group_entities` reproduced
+  (`TokenEntityAggregation`).
+- **Offsets**: the tokenizers have no offset mapping, so `TokenOffsets` finds each token's decoded text in the input in order (case and
+  combining marks ignored for uncased vocabularies, unknown / byte pieces share the gap between their neighbours). Spans never include
+  the leading space (transformers keeps it for tokenizers with `trim_offsets` false, ModernBERT). Entity `Text` is the input slice, not
+  the tokenizer's detokenized string (lowercase for uncased models in transformers). Subwords: WordPiece `##`, else no space before the token.
+- **Long texts**: token classification reads consecutive windows of the model's length (no stride); text classification truncates
+  (longest-first for pairs).
+
+Verification (`ClassificationTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_classification_reference.py`,
+transformers 5.24.1; Vulkan on llvmpipe):
+
+| Model | Check | CPU | Vulkan |
+|---|---|---|---|
+| tiny random BERT / RoBERTa / ModernBERT token classifiers (HF; BERT and ModernBERT also `.slm`) | 6 texts: tokens and offsets identical; per-token logits, max abs. error | ≤ 4.5e-6 | ≤ 3.7e-6 |
+| Babelscape/wikineural-multilingual-ner | as above; entities of none / simple / first / average / max equal to the pipeline | 1.1e-5 (scores 1e-4) | 8.6e-6 |
+| SamLowe/roberta-base-go_emotions (28 labels, multi-label) | text-classification pipeline scores, max abs. error | 1.2e-6 | 7.2e-7 |
+| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | zero-shot pipeline scores (single- and multi-label) | 5.6e-6 | 2.2e-6 |
+
+HTTP: `/v1/classify`, `/v1/classify/zero-shot`, `/v1/classify/tokens` (`ClassificationApi`); Studio: *Text* → *Classify*.

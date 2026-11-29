@@ -24,6 +24,18 @@ public static class ModelKinds
     /// <summary>Texts in, sparse weights over the vocabulary out: SPLADE-style learned sparse retrieval (<c>Sharplight.Llm.Embeddings.ISparseEmbedder</c>).</summary>
     public const string SparseEmbedding = "sparse-embedding";
 
+    /// <summary>Texts or text pairs in, label scores out (<c>Sharplight.Llm.Classification.ITextClassifier</c>: sentiment, NLI, topic classifiers).</summary>
+    public const string TextClassification = "text-classification";
+
+    /// <summary>
+    /// Texts and candidate labels in, label scores out, through natural language inference (<c>Sharplight.Llm.Classification.IZeroShotTextClassifier</c>:
+    /// MNLI-trained sequence classifiers).
+    /// </summary>
+    public const string ZeroShotClassification = "zero-shot-classification";
+
+    /// <summary>Texts in, labelled tokens or entities with character offsets out (<c>Sharplight.Llm.Classification.ITokenClassifier</c>: NER, POS tagging).</summary>
+    public const string TokenClassification = "token-classification";
+
     /// <summary>Audio in, text with timestamps out (<c>Sharplight.Speech.ISpeechRecognizer</c>).</summary>
     public const string SpeechRecognition = "speech-recognition";
 
