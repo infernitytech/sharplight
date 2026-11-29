@@ -397,7 +397,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   token is expired, so read results with `bench/arm64/read_ci_results.py` (anonymous check-run annotations of the public mirror);
   `--tests` prints the suites' counts and failed tests, which `tools/xunit-annotations.py` annotates in the "Failed tests" steps (#261).
   The M1 VM's decode moves 20-40 % between runs of the same build (sd 8-9 % within a run): compare decode on the N2 (`linux-arm64`)
-  or within one run; the anonymous API limit is per IP and shared by the swarm's machines (#329, benchmarks §170.2).
+  or within one run (`cpu_vs_llama.py --ab-env` interleaves the variants' decode runs, #385); the anonymous API limit is per IP and shared by the swarm's machines (#329, benchmarks §170.2).
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
   (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). The PTX a load asks for depends on the SM
   count, so a new model needs its exact `cuDeviceGetName` name and SM count; `KnownGpuProfileTests` (GPU-gated) checks a live GPU's entry.
@@ -426,7 +426,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   compare those, µs drift by up to 7 % on the shared host; `bench/results/s189/harness.sh` A/Bs forms). The kernel is latency-bound (IPC ~0.4
   with 8 warps). Q4_K and Q5_K run the raw ring (`MQN_RAW`, #352 §189 / #357 §191: raw blocks by cp.async, weights in 3 stages,
   activations in 2 (`MQN_RXN`), Q5_K's high bits in two superblock slots, B fragments from the nibbles, scale table one step ahead;
-  `NativeMmqSharedBytes(tileRows, raw, type)`: 79872 / 88064 B, bit-identical, 11-18 % fewer cycles); an epilogue lagged one B fragment
+  `NativeMmqSharedBytes(tileRows, raw, type)`: 79872 / 88064 B, bit-identical, 11-18 % fewer cycles; 21-30 % on Blackwell sm_120, #358 §197, so no compute-capability gate; harness `SM=120`); an epilogue lagged one B fragment
   behind the MMAs, a per-warp scale table (two steps in flight) and register prefetch of the next K32 block's fragments all measured slower.
   Q6_K runs it too (#378 §196, 98304 B: 2-byte-aligned blocks, so the copies take the 16-byte chunks around ql / qh / scales and readers
   add the block's offset m = (row address + 2 sb) & 15; ql with the activations in 2 stages, qh + scales + d in two superblock slots;
@@ -439,7 +439,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   already overlap on the concurrent lanes (`SHARPLIGHT_CUDA_CONCURRENT=0` shows the gap).
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off). `gemm_kq_native` only serves 9-64 rows:
-  `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect.
+  `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect. Its dual gate / up form takes the K split of one member's own launch (not of
+  its 2 n-row grid), so it stays bit-identical to the separate launches (#387, `DualGemmTests`).
 - Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
   `CreateBatchDecoder` shrinks a default-sized paged pool, then halves its rows per step below `LlmModel.BatchTokens` (≥ 128) until
   `LlmModel.DecoderNeed` fits. Code that steps a `MultiSequenceDecoder` itself must chunk prompts by `dec.MaxBatchTokens`, not by the

@@ -1,0 +1,4 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 100 %, 7025 MiB, 199.94 W, 2362 MHz, 13365 MHz, 68, P1
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 2 MiB, 7.69 W, 180 MHz, 405 MHz, 40, P8
+4058766, /home/bglueck/vr_baselines/dvp/.venv/bin/python, 2694 MiB
+4071911, /home/bglueck/vr_baselines/dvp/.venv/bin/python, 4316 MiB

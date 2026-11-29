@@ -88,7 +88,8 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// True when Q4_K / Q5_K / Q6_K launches take the raw ring (<c>MQN_RAW</c>, benchmarks §189 / §191 / §196: 10-18 % fewer cycles than
-    /// the staged form on the RTX 4090, bit-identical output): when its 128-token tiles fit the shared memory;
+    /// the staged form on the RTX 4090, bit-identical output; §197: 21-30 % fewer for Q4_K / Q5_K on Blackwell sm_120, so no
+    /// compute-capability gate): when its 128-token tiles fit the shared memory;
     /// <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0</c> keeps the staged form.
     /// </summary>
     private bool NativeMmqRaw(DataType type)

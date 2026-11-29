@@ -8,7 +8,11 @@ steps, SHARPLIGHT_BENCH_DECODE_RUNS; #311: 3 by default, so the decode sd says h
 decode, one `cpu-profile` notice per model. That run also compares its
 own decode wall time per step with the decode ops' time per step (#311: per-step overhead outside the ops, e.g. thread pool
 wake-ups, shows as wall > ops). `--ab-env NAME=VALUE` (repeatable) adds one more `--bench 128` run per model with that
-variable set and a "tg128, NAME=VALUE" row (#344: `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` against the default row pairs).
+variable set and a "tg128, NAME=VALUE" row (#344: `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` against the default row pairs). With
+`--ab-env` the tg128 decode runs are interleaved (#385): DECODE_RUNS rounds of one `--bench 128` process per variant with a
+single decode run each (default, then every A/B setting, the order rotated by one per round), aggregated per variant, so a slow
+phase of a drifting host (the M1 VM) hits every variant instead of one. The A/B processes skip the prefill repeats
+(SHARPLIGHT_BENCH_PREFILL_REPEATS=0, only their decode is reported); pp128 is pooled over the default's processes.
 
 Writes OUT/results.md (the table and the profile excerpt), OUT/results.json and the raw logs, appends results.md to
 $GITHUB_STEP_SUMMARY, and prints the table and the profile excerpt as `::notice` annotations: check-run annotations of a
@@ -26,7 +30,7 @@ import sys
 
 BENCH_LINE = re.compile(
     r"prefill (?P<n>\d+) tok: best [0-9.]+ ms = (?P<pp_best>[0-9.]+) tok/s.*?"
-    r"per run: prefill (?P<pp>[0-9.]+) ± (?P<pp_sd>[0-9.]+) tok/s of \d+, decode (?P<tg>[0-9.]+) ± (?P<tg_sd>[0-9.]+) tok/s")
+    r"per run: prefill (?P<pp>[0-9.]+) ± (?P<pp_sd>[0-9.]+) tok/s of (?P<pp_n>\d+), decode (?P<tg>[0-9.]+) ± (?P<tg_sd>[0-9.]+) tok/s")
 PROFILE_HEADER = re.compile(r"^cpu profile (?P<phase>\S+): (?P<total>[0-9.]+) ms total")
 PROFILE_LINE = re.compile(r"^  .*?\s(?P<ms>[0-9.]+) ms\s+[0-9.]+%\s+(?P<calls>\d+) calls$")
 DECODE_STEPS = re.compile(r"decode: best (?P<best>[0-9.]+), median (?P<median>[0-9.]+), mean (?P<mean>[0-9.]+) tok/s")
@@ -69,13 +73,15 @@ def llama_bench(args, model, out, name):
     return rates
 
 
-def sharplight_bench(args, model, out, name, tokens, extra_env=None, suffix=None):
-    """The bench line of `--cpu --bench TOKENS` as a dict (pp, pp_sd, tg, tg_sd, pp_best) and the whole output.
+def sharplight_bench(args, model, out, name, tokens, extra_env=None, suffix=None, decode_runs=None):
+    """The bench line of `--cpu --bench TOKENS` as a dict (pp, pp_sd, pp_n, tg, tg_sd, pp_best) and the whole output.
 
-    With extra_env and no suffix this is the single-decode-run profile run; with a suffix (A/B runs) it keeps args.decode_runs."""
+    With extra_env and no suffix this is the single-decode-run profile run; otherwise decode_runs (default args.decode_runs)."""
     env = dict(os.environ)
     env["SHARPLIGHT_CPU_THREADS"] = str(args.threads)
-    env["SHARPLIGHT_BENCH_DECODE_RUNS"] = str(1 if extra_env and suffix is None else args.decode_runs)
+    if decode_runs is None:
+        decode_runs = 1 if extra_env and suffix is None else args.decode_runs
+    env["SHARPLIGHT_BENCH_DECODE_RUNS"] = str(decode_runs)
     if extra_env:
         env.update(extra_env)
     if suffix is None:
@@ -84,6 +90,37 @@ def sharplight_bench(args, model, out, name, tokens, extra_env=None, suffix=None
                  os.path.join(out, f"{name}.sharplight-{tokens}{suffix}.log"), env)
     match = BENCH_LINE.search(output)
     return ({k: float(v) for k, v in match.groupdict().items()} if match else None), output
+
+
+def aggregate(benches):
+    """One bench dict from several single-decode-run processes: decode mean and sample sd over the processes, prefill pooled
+    over all their timed prefills (mean and sample sd of the per-prefill rates), best prefill the fastest. None without any."""
+    benches = [b for b in benches if b]
+    if not benches:
+        return None
+    rates = [b["tg"] for b in benches]
+    tg = sum(rates) / len(rates)
+    tg_sd = (sum((r - tg) ** 2 for r in rates) / (len(rates) - 1)) ** 0.5 if len(rates) > 1 else 0.0
+    count = sum(b["pp_n"] for b in benches)
+    pp = sum(b["pp"] * b["pp_n"] for b in benches) / count
+    squares = sum((b["pp_n"] - 1) * b["pp_sd"] ** 2 + b["pp_n"] * (b["pp"] - pp) ** 2 for b in benches)
+    return {"pp": pp, "pp_sd": (squares / (count - 1)) ** 0.5 if count > 1 else 0.0, "pp_n": float(count),
+            "pp_best": max(b["pp_best"] for b in benches), "tg": tg, "tg_sd": tg_sd, "tg_runs": rates}
+
+
+def interleaved_tg128(args, model, out, name):
+    """The default and every --ab-env variant of `--bench 128` in args.decode_runs interleaved rounds (#385), one process
+    with one decode run per variant and round, the start rotated by one per round; returns (default, {setting: bench})."""
+    variants = [(None, {}, "")] + [
+        (setting, {setting.partition("=")[0]: setting.partition("=")[2], "SHARPLIGHT_BENCH_PREFILL_REPEATS": "0"},
+         "." + re.sub(r"[^A-Za-z0-9_.=-]", "_", setting)) for setting in args.ab_env]
+    runs = {setting: [] for setting, _, _ in variants}
+    for round_ in range(args.decode_runs):
+        for index in range(len(variants)):
+            setting, env, suffix = variants[(index + round_) % len(variants)]
+            runs[setting].append(sharplight_bench(args, model, out, name, 128, env or None,
+                                                  f"{suffix}.run{round_ + 1}", decode_runs=1)[0])
+    return aggregate(runs.pop(None)), {setting: aggregate(benches) for setting, benches in runs.items()}
 
 
 def profile_excerpt(output):
@@ -160,12 +197,12 @@ def main():
         name = os.path.splitext(os.path.basename(model))[0]
         llama = llama_bench(args, model, args.out, name)
         build = build or llama.get("build", "")
-        ours = {tokens: sharplight_bench(args, model, args.out, name, tokens)[0] for tokens in (128, 512)}
-        ab = {}
-        for setting in args.ab_env:
-            key, _, value = setting.partition("=")
-            ab[setting] = sharplight_bench(args, model, args.out, name, 128, {key: value},
-                                           "." + re.sub(r"[^A-Za-z0-9_.=-]", "_", setting))[0]
+        if args.ab_env:
+            default, ab = interleaved_tg128(args, model, args.out, name)
+            ours = {128: default, 512: sharplight_bench(args, model, args.out, name, 512)[0]}
+        else:
+            ours = {tokens: sharplight_bench(args, model, args.out, name, tokens)[0] for tokens in (128, 512)}
+            ab = {}
         results.append({"model": name, "llama": {k: v for k, v in llama.items() if k != "build"},
                         "sharplight": {str(k): v for k, v in ours.items()}, "ab": ab})
 
@@ -176,7 +213,8 @@ def main():
     rows = [
         f"**{args.label}**, {args.threads} threads; tok/s, mean ± sd of the runs; llama.cpp CPU {build or '(not run)'} "
         f"(`llama-bench -p 128,512 -n 128 -r 3 -ngl 0`, no BLAS / Metal), Sharplight `--cpu --bench 128` / `--bench 512` "
-        f"(5 prefills; decode: {args.decode_runs} run{'s' if args.decode_runs != 1 else ''} of 64 steps after the prompt). "
+        f"(5 prefills; decode: {args.decode_runs} run{'s' if args.decode_runs != 1 else ''} of 64 steps after the prompt"
+        f"{'; tg128 rows: runs interleaved over the variants, one process per run' if args.ab_env else ''}). "
         f"Ratio = Sharplight / llama.cpp.",
         "",
         "| Model | Test | llama.cpp | Sharplight | Ratio |",

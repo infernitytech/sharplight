@@ -309,6 +309,10 @@ without Metal and BLAS (kernels against kernels; Accelerate would hand llama.cpp
   before), against llama.cpp's tg128 from an empty cache);
 - one `SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of the first model (the top 12 ops of decode `T=1` and prefill `T>1`, then that
   run's decode wall time per step against its ops' time per step: per-step cost outside the ops shows as wall > ops, #311).
+- `--ab-env NAME=VALUE` (repeatable, #344): one more "tg128, NAME=VALUE" row per setting. With it the tg128 decode runs are
+  interleaved (#385): 3 rounds of one `--bench 128` process per variant with one decode run each (default, then the settings,
+  the order rotated per round), aggregated per variant, so the M1 VM's 20-40 % drift between runs hits every variant; the A/B
+  processes skip the prefill repeats, pp128 is pooled over the default's 3 processes.
 
 The table and the profile excerpt go to the job summary, to the `cpu-bench/` folder of the job's artifact (`results.md`,
 `results.json`, raw logs) and to two `::notice` annotations. Job logs, summaries and artifacts of the public mirror need a
