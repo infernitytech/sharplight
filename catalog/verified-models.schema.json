@@ -89,7 +89,8 @@
               "reranker",
               "text-classification",
               "zero-shot-classification",
-              "token-classification"
+              "token-classification",
+              "3d-generation"
             ]
           },
           "family": {

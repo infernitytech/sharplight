@@ -327,6 +327,39 @@
       ]
     },
     {
+      "id": "5.1",
+      "columns": [
+        {
+          "key": "model",
+          "title": "Model"
+        },
+        {
+          "key": "repositories",
+          "title": "Hub repository"
+        },
+        {
+          "key": "formats",
+          "title": "Formats"
+        },
+        {
+          "key": "providers",
+          "title": "Providers"
+        },
+        {
+          "key": "verification",
+          "title": "Verification"
+        },
+        {
+          "key": "notes",
+          "title": "Notes"
+        },
+        {
+          "key": "date",
+          "title": "Verified"
+        }
+      ]
+    },
+    {
       "id": "6",
       "columns": [
         {
@@ -32551,6 +32584,74 @@
           "cells": {
             "repositories": "ByteDance-Seed/SeedVR2-7B (\u002B text embeddings of ByteDance-Seed/SeedVR2-3B)",
             "formats": "official folder (.pth DiT, VAE, text embeddings); .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "triposr",
+      "name": "TripoSR",
+      "kind": "3d-generation",
+      "family": "TripoSR",
+      "architecture": "triposr",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Stability AI",
+        "countryOfOrigin": "GB",
+        "url": "https://stability.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 2331486937,
+          "companions": [],
+          "repository": "stabilityai/TripoSR",
+          "revision": "5b521936b01fbe1890f6f9baed0254ab6351c04a",
+          "include": [
+            "config.yaml",
+            "model.ckpt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.yaml",
+              "size": 987,
+              "gitOid": "fa3e59a701f02679bd1dca02fbaf97306174d291"
+            },
+            {
+              "path": "model.ckpt",
+              "size": 1677246742,
+              "sha256": "429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "TripoSR (VAST-AI-Research/TripoSR, tools/triposr-reference.py)",
+        "summary": "triplanes 1.7e-6, mesh = reference (42078 vertices), CUDA \u002B CPU",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-11-28",
+        "tests": [
+          "TripoSrTests"
+        ]
+      },
+      "notes": "image to coloured triangle mesh (marching cubes, grid 256 by default); background removal and foreground ratio as the reference; no prompt",
+      "doc": [
+        {
+          "section": "5.1",
+          "cells": {
+            "formats": "official folder (config.yaml \u002B model.ckpt); .slm"
           }
         }
       ]
