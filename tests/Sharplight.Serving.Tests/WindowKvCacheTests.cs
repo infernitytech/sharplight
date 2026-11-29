@@ -149,6 +149,147 @@ public sealed class WindowKvCacheTests
         Assert.True(third.Usage.CachedTokens >= 28, $"cached {third.Usage.CachedTokens}");
     }
 
+    private const string Loop = "0123456789abcdefghijklmnopqrstuvwxyz";
+
+    /// <summary>The first <paramref name="n"/> tokens of the looping <see cref="Loop"/> script.</summary>
+    private static string Looped(int n) => string.Concat(Enumerable.Repeat(Loop, n / Loop.Length + 1))[..n];
+
+    /// <summary>A window pool sized for <paramref name="windowSlots"/> slots' windows (margin 8) and one step of <paramref name="batchTokens"/> rows.</summary>
+    private static int PoolFor(int windowSlots, int batchTokens = 64, int margin = 8)
+        => KvWindowBlocks.PoolBlocks(windowSlots, BlockSize, Window, margin, batchTokens);
+
+    [Theory]
+    [InlineData(1, KvAdmissionPolicy.Queue)]
+    [InlineData(2, KvAdmissionPolicy.Queue)]
+    [InlineData(3, KvAdmissionPolicy.Queue)]
+    [InlineData(1, KvAdmissionPolicy.Preempt)]
+    [InlineData(3, KvAdmissionPolicy.Preempt)]
+    public async Task ManyLongSequences_KeepWithinAWindowPoolBelowTheWorstCase(int windowSlots, KvAdmissionPolicy admission)
+    {
+        // 8 slots, but the window pool holds only windowSlots full windows: admission, chunked prefill, decode growth and preemption
+        // keep every step within the free window blocks (the fake fails a step that needs more), and every token is the script's.
+        int pool = PoolFor(windowSlots, 32);
+        var d = new FakeBatchDecoder(8, kvBlockSize: BlockSize, kvBlocks: 512, maxBatchTokens: 32, kvWindow: Window, windowPoolBlocks: pool);
+        d.Script(Loop, loop: true);
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefillChunk = 16, KvAdmission = admission });
+        var hs = Enumerable.Range(0, 8).Select(i => e.Submit(Req(new string((char)('a' + i), 60 + 7 * i), max: 80))).ToList();
+        var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
+        Assert.All(rs, r => Assert.Equal(Looped(80), r.Text));
+        Assert.Equal(pool, d.KvWindowBlocksTotal);
+        Assert.True(d.PeakWindowBlocksHeld <= pool, $"window blocks held: {d.PeakWindowBlocksHeld} of {pool}");
+        Assert.True(d.WindowKeysChecked > 8 * 120 * Window / 2, $"only {d.WindowKeysChecked} window keys checked");
+    }
+
+    [Fact]
+    public async Task ShortSequences_RunTogetherInAWindowPoolOfOneWindow()
+    {
+        // Sequences shorter than a window take only the blocks they fill: a pool of one window plus a step still runs several at once.
+        int pool = PoolFor(1, 32) + 8;
+        var d = new FakeBatchDecoder(8, kvBlockSize: BlockSize, kvBlocks: 512, maxBatchTokens: 32, kvWindow: Window, windowPoolBlocks: pool);
+        d.Script("0");
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CostlyRows() });
+        var hs = Enumerable.Range(0, 8).Select(i => e.Submit(Req("p" + i, max: 2))).ToList();
+        var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
+        Assert.All(rs, r => Assert.Equal("0", r.Text));
+        Assert.Contains(d.Steps, step => step.Length > 1);
+    }
+
+    [Fact]
+    public async Task IdleSlots_GiveBackTheirWindowBlocks()
+    {
+        // Finished conversations keep their slots' window blocks cached until a running sequence needs them.
+        int pool = PoolFor(1, 32);
+        var d = new FakeBatchDecoder(4, kvBlockSize: BlockSize, kvBlocks: 512, maxBatchTokens: 32, kvWindow: Window, windowPoolBlocks: pool);
+        d.Script(Loop, loop: true);
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefillChunk = 16 });
+        for (int i = 0; i < 4; i++)
+        {
+            var r = await e.Submit(Req(new string((char)('a' + i), 50), max: 40)).CompleteAsync();
+            Assert.Equal(Looped(40), r.Text);
+        }
+
+        var last = await e.Submit(Req(new string('a', 50), max: 40)).CompleteAsync();
+        Assert.Equal(Looped(40), last.Text);
+        Assert.True(d.PeakWindowBlocksHeld <= pool);
+    }
+
+    [Fact]
+    public async Task SamplesOfOnePrompt_ForkWithinASmallWindowPool()
+    {
+        int pool = PoolFor(2);
+        var d = new FakeBatchDecoder(4, kvBlockSize: BlockSize, kvBlocks: 256, kvWindow: Window, windowPoolBlocks: pool);
+        d.Script(Loop, loop: true);
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CostlyRows() });
+        string prompt = new('p', 41);
+        var hs = Enumerable.Range(0, 4).Select(_ => e.Submit(Req(prompt, max: 50))).ToList();
+        var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
+        Assert.All(rs, r => Assert.Equal(Looped(50), r.Text));
+        Assert.True(d.Forks >= 1);
+        Assert.True(d.PeakWindowBlocksHeld <= pool);
+    }
+
+    [Theory]
+    [InlineData(8)]
+    [InlineData(0)]
+    public async Task SpeculativeDrafts_KeepWithinASmallWindowPool(int margin)
+    {
+        int pool = PoolFor(2, 64, margin);
+        var d = new FakeBatchDecoder(4, maxLogitsRows: 32, kvBlockSize: BlockSize, kvBlocks: 256, kvWindow: Window, windowMargin: margin, windowPoolBlocks: pool);
+        d.Script(Loop, loop: true);
+        var spec = new GreedyGuessSpeculator(3, c => (c[^1] % 3 == 0) ? c[^1] + 1 : c[^1] + 2);
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { Speculator = spec });
+        var hs = Enumerable.Range(0, 4).Select(i => e.Submit(Req(new string((char)('a' + i), 20 + 9 * i), max: 60))).ToList();
+        var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
+        Assert.All(rs, r => Assert.Equal(Looped(60), r.Text));
+        Assert.Contains(d.Truncations, t => t.Length > 0);
+        Assert.True(d.PeakWindowBlocksHeld <= pool);
+    }
+
+    [Fact]
+    public async Task SharedPrefixes_AttachWithinASmallWindowPool()
+    {
+        int pool = PoolFor(2);
+        var d = new FakeBatchDecoder(8, kvBlockSize: BlockSize, kvBlocks: 256, maxBatchTokens: 64, kvWindow: Window, windowPoolBlocks: pool);
+        d.Script("0123");
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefillChunk = 16, StepCost = CostlyRows() });
+        string prefix = new('s', 128);
+        var hs = Enumerable.Range(0, 8).Select(i => e.Submit(Req(prefix + (char)('a' + i), max: 4))).ToList();
+        var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
+        Assert.All(rs, r => Assert.Equal("0123", r.Text));
+        Assert.Contains(rs, r => r.Usage.CachedTokens >= 128);
+    }
+
+    [Fact]
+    public async Task BothPoolsShort_PreemptedSequencesRecompute()
+    {
+        int pool = PoolFor(1, 16);
+        var d = new FakeBatchDecoder(3, kvBlockSize: BlockSize, kvBlocks: 14, maxBatchTokens: 16, kvWindow: Window, windowPoolBlocks: pool);
+        d.Script("0123456789abcdefghij");
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { KvAdmission = KvAdmissionPolicy.Preempt });
+        var hs = Enumerable.Range(0, 3).Select(i => e.Submit(Req("p" + i, max: 20))).ToList();
+        var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
+        Assert.All(rs, r => Assert.Equal("0123456789abcdefghij", r.Text));
+        Assert.True(e.GetMetrics().Preemptions >= 1);
+    }
+
+    [Fact]
+    public void Gauges_CountTheTrimAndCopyOnWrite()
+    {
+        var window = new KvWindowBlocks(2, 4, 16, 16, window: 6, margin: 0, copyKv: (_, _, _) => true);
+        var kv = new KvBlockCache(2, 4, 64, 16, copyKv: (_, _, _) => true, window: window);
+        Assert.Equal(5, window.SlotBlocks);
+        kv.Grow(0, 30);                                 // 8 window blocks
+        Assert.Equal(8, kv.WindowReleasable(0));
+        kv.Trim(0, 30);                                 // keeps from 30 - 6 + 1 = 25: blocks 6, 7
+        Assert.Equal(14, kv.WindowFree);
+        Assert.Equal(2, kv.WindowReleasable(0));
+        Assert.Equal(0, kv.WindowNeeded(0, 30, 2));     // 30, 31 still fit block 7
+        Assert.Equal(1, kv.WindowNeeded(0, 30, 3));
+        Assert.True(kv.Fork(1, 0));                     // shares blocks 6, 7 (7 partly filled)
+        Assert.Equal(0, kv.WindowReleasable(0));
+        Assert.Equal(1, kv.WindowNeeded(1, 30, 1));     // copy-on-write of the shared block 7
+    }
+
     [Fact]
     public void Truncation_BeforeTheHeldWindow_StartsOver()
     {

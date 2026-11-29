@@ -24053,3 +24053,32 @@ Qwen3-8B prefill (`sharplight --bench N`, median of 5, tok/s, two interleaved ro
 | | 8192 | 11970 / 11947 | 12082 / 12067 | +0.9 / +1.0 % |
 
 Decode is unchanged (it does not run this kernel).
+
+## 193. CPU GEMM SiLU epilogue: one call per stored tile instead of a unary dispatch per tile row — gate / up of Qwen3-0.6B Q8_0 prefill 1.10-1.12x → 1.06-1.08x on AVX2, f32 GEMM 1.058x → 1.049x (AMD EPYC 7663, 4 threads); Arm64 numbers from the next macos.yml run (2026-11-29)
+
+Issue #368 (follow-up of §188), 68a2a82ba96a, 4 threads pinned on a shared host. Raw table: `bench/results/s193/README.md`.
+
+§188's `cpu-profile` showed the gate projection `MatMul.Q8_0 3072x1024+Silu` at 1.41x the up projection of the same shape on the M1 VM
+and on Neoverse N2 (+424 / +546 ms, ~6 % of the prefill). The integer GEMM (and both f32 GEMM bodies) applied the fused epilogue per
+stored tile and per tile row: `OutputEpilogue.Apply` → `ScalarMath.Unary` (the unary switch) → `UnaryVectorLoops.Silu` → `SiluTail`,
+each call for one tile row of NR values, i.e. 8 values = one AVX2 vector, two NEON vectors on the 4x8 `sdot` tile. The epilogue is
+applied once (after the last K chunk), the vector path is taken on every tier; what cost was the four call chains per 32 outputs.
+
+Change: `OutputEpilogue.ApplyTile(y, ld, offset, rows, cols)` takes a whole stored tile; SiLU (with or without bias / residual adds) runs
+as one loop over the tile rows (`UnaryVectorLoops.SiluRows`) with the same vector arithmetic and padded tail as `Silu`, so the bits equal
+the per-row form and the separate SiLU op (`OutputEpilogueTileTests`, avx2 / v128 / scalar). Other activations still go per row.
+
+| path (EPYC 7663, 4 threads) | gate - up before | gate / up before | gate - up after | gate / up after |
+|---|---:|---:|---:|---:|
+| int GEMM avx2 (3 / 2 runs) | +169 .. +195 ms | 1.104-1.118 | +95 .. +125 ms | 1.058-1.077 |
+| v128 + emulated `sdot` | +380 ms | 1.117 | +301 ms | 1.093 |
+| f32 GEMM (`SHARPLIGHT_CPU_INT_GEMM=0`) | +117 ms | 1.058 | +92 ms | 1.049 |
+
+* The x86 rest, ~1.4 ns per output and thread (4-5 cycles), is about the SiLU arithmetic itself (the ~30-instruction `VectorExp.Exp`
+  and a divide per vector); under `v128` on x86 SiLU is the scalar `MathF.Exp` loop (neither `Use256` nor `UseNeon`), so the emulated
+  column only shows the dispatch saving.
+* Applying the epilogue once per task block (all tiles of a panel after the K loop) was no better (+108 / +115 ms): the block's rows
+  are 12 KiB apart (3072 floats), all in one L1 set, so they come back from L2. Kept per tile, while the tile is in L1.
+* Arm64: the dispatch was a larger share there (two NEON vectors per call). The next macos.yml `cpu-profile` notices give the new
+  gate / up ratio on the M1 VM and N2; if it stays well above x86's, the remaining lever is a cheaper SiLU formulation for every caller
+  (follow-up issue).

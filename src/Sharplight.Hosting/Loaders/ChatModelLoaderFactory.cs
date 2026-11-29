@@ -63,6 +63,7 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             Slots = settings.Slots,
             KvCacheTokens = settings.KvCacheTokens,
             KvStateSnapshots = settings.KvStateSnapshots,
+            KvWindowSlots = settings.KvWindowSlots,
             Engine = new EngineOptions
             {
                 MaxQueue = settings.MaxQueue,
