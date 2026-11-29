@@ -49,12 +49,14 @@ public class MappingTests
     }
 
     /// <summary>
-    /// The tiny MiniCPM-V 4.6 checkpoints (with and without the ViT merger) read from safetensors give the canonical tower of their llama.cpp
-    /// mmproj: the same vision parameters and the same tensors, bit for bit (#142).
+    /// The tiny MiniCPM-V 4.6 and 4.7 checkpoints (with and without the ViT merger) read from safetensors give the canonical tower of their llama.cpp
+    /// mmproj: the same vision parameters (4.7: canvas image positions) and the same tensors, bit for bit (#142, #258).
     /// </summary>
     [Theory]
     [InlineData("tiny-random-minicpmv4_6")]
     [InlineData("tiny-random-minicpmv4_6-4x")]
+    [InlineData("tiny-random-minicpmv4_7")]
+    [InlineData("tiny-random-minicpmv4_7-4x")]
     public void Minicpmv4_6_safetensors_give_the_mmproj_tower(string name)
     {
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
