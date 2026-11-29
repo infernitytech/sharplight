@@ -39,6 +39,13 @@ internal readonly unsafe struct FloatLanes128x2(Vector128<float> lower, Vector12
         new(Vec128.MultiplyAdd(a._lower, b._lower, c._lower), Vec128.MultiplyAdd(a._upper, b._upper, c._upper));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static FloatLanes128x2 FmaBroadcast(FloatLanes128x2 a, float* b, FloatLanes128x2 c)
+    {
+        var v = Vector128.Create(*b);
+        return new(Vec128.MultiplyAdd(a._lower, v, c._lower), Vec128.MultiplyAdd(a._upper, v, c._upper));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes128x2 Multiply(FloatLanes128x2 a, FloatLanes128x2 b) => new(a._lower * b._lower, a._upper * b._upper);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -61,6 +68,9 @@ internal readonly unsafe struct FloatLanes128x2(Vector128<float> lower, Vector12
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes128x2 Exp(FloatLanes128x2 x) => new(VectorExp.Exp(x._lower), VectorExp.Exp(x._upper));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static FloatLanes128x2 ExpNonPositive(FloatLanes128x2 x) => new(VectorExp.ExpNonPositive(x._lower), VectorExp.ExpNonPositive(x._upper));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes128x2 ZeroIfNegativeInfinity(FloatLanes128x2 v)
