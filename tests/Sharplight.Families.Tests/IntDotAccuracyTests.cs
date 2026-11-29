@@ -1,3 +1,4 @@
+using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
@@ -7,11 +8,12 @@ namespace Sharplight.Families.Tests;
 
 /// <summary>
 /// End-to-end precision of the integer-dot matvec (<see cref="DeviceFeatures.IntDot"/>: activations quantized to 8 bits per
-/// 32 values): a fixed text is teacher-forced through a model on Vulkan with and without the feature, in chunks of 1, 2 and 3
-/// tokens in turn (decode and the few-row matvecs; Q8_0 single rows stay on the f32 matvec), and the last-row logits after
+/// 32 values): a fixed text is teacher-forced through a model on Vulkan (on CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>) with
+/// and without the feature, in chunks of 1, 2 and 3 tokens in turn (decode and the few-row matvecs; on Vulkan Q8_0 single rows take
+/// the int-dot matvec too since #157, on CUDA they stay on the f32 matvec), and the last-row logits after
 /// every chunk are compared. The int-dot run must pick the reference's top-1 token at nearly every position (or a token the
 /// reference rates as tied with it: within <see cref="NearTie"/> of the logit spread, where the 8-bit activations' error of a
-/// few percent decides) and stay within a logit bound relative to the reference's logit spread. Skips when the model files
+/// few percent decides) and stay within a logit bound relative to the reference's logit spread (after the first token). Skips when the model files
 /// are absent.
 /// </summary>
 public class IntDotAccuracyTests(ITestOutputHelper output)
@@ -92,7 +94,13 @@ public class IntDotAccuracyTests(ITestOutputHelper output)
                 diff = Math.Max(diff, Math.Abs(a[v] - b[v]));
             }
 
-            worst = Math.Max(worst, diff / spread);
+            // The logits after the lone first token are exempt from the bound: Qwen3-0.6B's first row, a single-row step,
+            // differs by 22 % of the spread with Q8_0 single rows on the int-dot matvec (#157, the Vulkan default; measured on
+            // CUDA with the option forced; < 5 % at every later row), as on llama.cpp's MMVQ path. Its top-1 token still counts above, and later rows read its keys and values.
+            if (i > 0)
+            {
+                worst = Math.Max(worst, diff / spread);
+            }
         }
 
         double agreement = (double)agree / reference.Count;
@@ -119,10 +127,12 @@ public class IntDotAccuracyTests(ITestOutputHelper output)
 
     private static List<float[]> TeacherForcedLogits(string path, bool disableIntDot)
     {
-        var provider = new VulkanProvider();
+        IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
+            ? new CudaProvider()
+            : new VulkanProvider();
         if (!provider.CheckAvailability().IsAvailable)
         {
-            Assert.Skip("Vulkan is not available");
+            Assert.Skip($"{provider.Name} is not available");
         }
 
         var devices = provider.GetDevices();

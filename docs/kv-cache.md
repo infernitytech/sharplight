@@ -268,6 +268,13 @@ Defaults and sizing:
   host takes that path whenever the smallest pool would fit (`IPreparedModel.ShrinkableTo`), with or without a CPU fallback, so
   `sharplight serve MODEL --slots 256 --ctx 2560` fills the free memory with KV blocks the way vLLM's `gpu_memory_utilization` does
   instead of refusing the model (benchmarks.md §105.5: Qwen3-8B-FP8 143,264 tokens, Llama-3.1-8B 111,069, gpt-oss-20b 613,478 on 32 GB).
+- `LlmModel.CreateBatchDecoder` itself (no fallback device; #210, benchmarks.md §154): a decoder that would not fit the devices'
+  available memory less the reserve (weights, state and the rows-dependent part of the activation estimate, `LlmModel.DecoderNeed`)
+  first shrinks a default-sized pool (`kvCacheTokens` null) to the largest that fits, at least one full context plus a block per slot,
+  then halves its rows per step (`IBatchDecoder.MaxBatchTokens`, at least 128, the slots' decode rows and a prefix model's block) below
+  `LlmModel.BatchTokens`: the window-sized caches hold a step's new rows next to every slot's window, so for Gemma 4 31B 2048-row steps
+  cost 1.5 GiB more than 512-row ones. An explicit pool keeps its size. When even the smallest choice does not fit, the decoder asked for
+  is compiled (and refused by the planner). Callers that chunk prompts themselves must chunk by the decoder's `MaxBatchTokens`.
 - `EngineOptions.PrefixCache` (default on; `sharplight serve --no-prefix-cache`) turns all prefix reuse off.
 
 Hashing and namespaces (`KvBlockHash`):
@@ -486,7 +493,7 @@ through a second block table (`InputRole.KvWindowBlockTable`, input `kv_window_b
 used (only the table and the cache's row count differ), so CPU, Vulkan, CUDA and Metal run them unchanged.
 
 - `KvWindowBlocks` (inside `KvBlockCache`) keeps, per slot, the blocks a query at the slot's next position reads (the last `window`
-  positions) plus a margin of 64 positions (`MultiSequenceDecoder.WindowKvMargin`) so rejected drafts can be cut back. A step first trims
+  positions) plus a margin (`KvWindowBlocks.Margin`) so the slot can be cut back below its length at its last step. A step first trims
   every slot (after the engine has published the blocks the previous step filled), then grows the slots it feeds. Entries of blocks a
   slot no longer holds name block 0 (the kernels never read them: they lie before every query's window).
 - Prefix caching: a full window block is published under the hash of the main block at its index, so when it leaves the window it stays
@@ -496,10 +503,34 @@ used (only the table and the cache's row count differ), so CPU, Vulkan, CUDA and
 - Forks share the held window blocks (copy-on-write of the partly filled one, through the window caches' own row copies); followers share
   a leader's prefix only as far as the leader still holds its window; `Truncate` to a length whose window was already trimmed starts the
   slot over (length 0); preemption recomputes as before.
-- Size: `KvWindowBlocks.PoolBlocks` = slots × (ceil((window + margin) / block) + 3) + one step's rows, so the window pool never runs out
-  and admission, preemption and the block gauges stay those of the main pool. The feature is used when that is smaller than the main
-  pool (`MultiSequenceDecoder.WindowCacheRows`). `EstimateFootprint` and `KvBytesPerToken` count the window caches at that fixed size, so
-  hosted models fit more context in the same memory.
+- Margin: rejected drafts of the step just run never need one (a slot's window blocks are trimmed at the start of its next step, from the
+  length before the drafts), so target decoders take 0 without drafts and 64 positions (`MultiSequenceDecoder.WindowKvMargin`,
+  `WindowKvMarginFor`) with `draftTokens`; draft-head decoders, which chain draft steps and roll back over several of them, keep 64.
+  Without a margin, a new prompt that leaves the slot's context before its last step starts the slot over and attaches the cached
+  blocks again (#247).
+- Size: `KvWindowBlocks.PoolBlocks` = slots × (ceil((window + margin) / block) + 3) + one step's rows, so by default the window pool
+  never runs out and admission, preemption and the block gauges stay those of the main pool. The feature is used when that is smaller
+  than the main pool (`MultiSequenceDecoder.WindowCacheRows`). `EstimateFootprint` and `KvBytesPerToken` count the window caches at that
+  fixed size, so hosted models fit more context in the same memory.
+- Below the worst case (#366): `CreateBatchDecoder(..., windowSlots: n)` / `EstimateFootprint(..., windowSlots: n)` /
+  `ChatModelOptions.KvWindowSlots` / hosting `KvWindowSlots` size the pool for n slots' windows (`PoolBlocks(n, ...)`, at least 1, at most
+  the slots; `FitDecoder` / `DecoderNeed` use the same n). Gemma 4 31B with 8 slots and 2048 rows per step: each window ring is ~0.85 GiB,
+  so `KvWindowSlots = 2` saves ~5 GiB. The pool can then run out, so the decoder reports window gauges (`IBatchDecoder.KvWindowBlocksTotal`,
+  `KvWindowBlocksFree` and `KvWindowBlocksNeeded(slot, tokens)`, both counted after the trim the next step does first, `KvWindowBlocksReleasable`
+  and `KvWindowSlotBlocks` = one slot's share), and the engine uses them next to the main gauges:
+  admission (`HasKvRoomFor`: each running sequence and the new one counts min(its blocks at prompt + MaxTokens + 1, a slot's share),
+  under either `KvAdmission` policy, plus one step's rows, against the pool's total; idle slots are evicted when needed), the step budget (`StepBudget.WindowBlocks`: decode, chunked prefill and
+  replay rows via `KvRoom`, and attaching cached blocks only with a slot's share left), `EnsureKvBlocksForDecode` (evicts idle slots, then
+  preempts the newest sequence, holding blocks of the pool that is short). `MultiSequenceDecoder.GrowBlocksForStep` throws when a step
+  needs more window blocks than are free; the engine never schedules one. More sequences than n then run at once only while some of them
+  are shorter than a window. Draft-head decoders keep a full-size pool (their steps are not budgeted by the engine). `BatchBench
+  --window-slots n` steps the decoder without the engine, so only up to n long sequences run there (`--engine N` runs N chats through
+  the engine). Measured on Gemma 4 31B Q4_K_M, RTX 4090 (benchmarks.md section 195): ~800 MiB of device memory per window slot (estimate 838 MiB),
+  decode unchanged. 8 slots × 8K load on 24 GB only with `KvWindowSlots` ≤ 2. Engine output is token-identical to full-length caches under
+  the same batching. Long prompts run n at a time (8 slots with n = 2 decode like a 2-slot decoder). Short prompts that will grow past the window
+  count as a full share from the start (#381): counted by their current blocks they were admitted 3-4 at a time and then preempted as they
+  crossed the window (183 preemptions for 8 × (512 + 1024), 60.6 tok/s); now n run at a time, 0 preemptions, 80.1 tok/s like a 2-slot
+  decoder. The window-pool branch of `EnsureKvBlocksForDecode` stays as a safety net (forks, speculative drafts).
 - `DeviceFeatures.WindowKv` = `window_kv` (`LlmLoadOptions.DisabledFeatures`, `SHARPLIGHT_DISABLE_FEATURES=window_kv`) turns it off.
 - Single-sequence sessions (`LlmModel.CreateSession`: the CLI, Studio, one-slot serving): when the decode graph has window-sized caches,
   the session compiles the one-slot paged form of the graph (`SessionKvLayout`) with fixed block tables: the full caches map position p to
@@ -513,8 +544,9 @@ used (only the table and the cache's row count differ), so CPU, Vulkan, CUDA and
   ring. Fallbacks: the plain graph (a row per position everywhere) when `window_kv` or `paged_kv` is disabled, for encoder-decoder graphs,
   graphs without a multi-sequence form, or devices without the paged kernels.
 - Tests: `WindowKvCacheTests` (Serving.Tests: the fake decoder checks every query's window rows through the window table, with prefix
-  hits, forks, preemption and drafts) and `WindowKvParityTests` (Families.Tests: tiny Cohere2 / Gemma 4 MoE with 8-key windows decode
-  token-identically with and without the feature on CPU, Vulkan and CUDA). Measured in benchmarks.md section 60.
+  hits, forks, preemption and drafts, also with a window pool below the worst case: `windowPoolBlocks`) and `WindowKvParityTests`
+  (Families.Tests: tiny Cohere2 / Gemma 4 MoE with 8-key windows decode token-identically with and without the feature on CPU, Vulkan and
+  CUDA, also six concurrent sequences on four slots with a one-slot window pool); `DecoderFitTests.WindowSlots_SizeTheWindowPool`. Measured in benchmarks.md section 60.
 
 ## 3. Steps
 

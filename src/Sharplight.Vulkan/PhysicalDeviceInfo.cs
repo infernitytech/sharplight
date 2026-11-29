@@ -236,7 +236,8 @@ internal sealed unsafe class PhysicalDeviceInfo
         // VK_NV_cooperative_matrix2: workgroup-scope matrices with tensor-addressed / decoded loads. Our kernels use
         // 256-invocation workgroups with f16 inputs and f32 accumulation (the configuration llama.cpp also requires).
         if (CooperativeMatrix && Extensions.Contains("VK_NV_cooperative_matrix2") && coop2.cooperativeMatrixWorkgroupScope
-            && coop2.cooperativeMatrixFlexibleDimensions && coop2.cooperativeMatrixTensorAddressing && coop2.cooperativeMatrixBlockLoads)
+            && coop2.cooperativeMatrixFlexibleDimensions && coop2.cooperativeMatrixTensorAddressing && coop2.cooperativeMatrixBlockLoads
+            && coop2.cooperativeMatrixReductions && coop2.cooperativeMatrixConversions && coop2.cooperativeMatrixPerElementOperations)
         {
             uint fn = 0;
             api.vkGetPhysicalDeviceCooperativeMatrixFlexibleDimensionsPropertiesNV(pd, &fn, null);

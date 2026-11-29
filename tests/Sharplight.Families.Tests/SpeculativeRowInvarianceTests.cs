@@ -1,6 +1,7 @@
 using Sharplight.Cpu;
-using Sharplight.Llm;
+using Sharplight.Cuda;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 using Sharplight.Runtime;
 using Sharplight.Vulkan;
 
@@ -27,13 +28,13 @@ public sealed class SpeculativeRowInvarianceTests
     [InlineData("tiny-random-qwen3.8-moe", true)]
     [InlineData("tiny-random-qwen3-next-moe", true)]
     [InlineData("tiny-random-qwen3.8-flash-next", true)]
-    public void VerificationRows_EqualSingleRowSteps(string name, bool vulkan)
+    public void VerificationRows_EqualSingleRowSteps(string name, bool onGpu)
     {
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "hf", name);
         Assert.SkipUnless(Directory.Exists(path), $"{path} not present");
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         using var cpuDevice = cpu.OpenDevice(cpu.GetDevices()[0]);
-        using var gpu = vulkan ? OpenVulkan() : null;
+        using var gpu = onGpu ? OpenGpu() : null;
         using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
         {
             Devices = [new DeviceSlot { Device = gpu ?? cpuDevice }],
@@ -63,12 +64,15 @@ public sealed class SpeculativeRowInvarianceTests
         }
     }
 
-    private static IComputeDevice OpenVulkan()
+    /// <summary>The GPU device of the test provider: Vulkan, or CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>.</summary>
+    private static IComputeDevice OpenGpu()
     {
-        var provider = new VulkanProvider();
-        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "Vulkan is not available");
+        IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
+            ? new CudaProvider()
+            : new VulkanProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, $"{provider.Name} is not available");
         var device = provider.GetDevices().FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? provider.GetDevices().FirstOrDefault();
-        Assert.SkipWhen(device is null, "no Vulkan device");
+        Assert.SkipWhen(device is null, $"no {provider.Name} device");
         return provider.OpenDevice(device!);
     }
 }

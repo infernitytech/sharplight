@@ -16,12 +16,12 @@ call `services.AddSharplight()`.
 | `Sharplight.Core` | Graph IR, model definition and description, runtime and provider abstractions; the task layer on top of compiled models: text generation (the former `Sharplight.Llm`: sessions, sampling, continuous batching, chat, structured output, speculative decoding, embeddings, reranking), speech recognition and synthesis, image generation; tokenizers and Jinja chat templates; audio (WAV, resampling) and image (PNG, planar tensors) I/O | `LlmModel`, `ITextGenerator`, `TaskModel`, `TaskClientProvider`, `ISpeechRecognizer`, `ISpeechSynthesizer`, `IImageGenerator`, `ModelDescription`, `InferenceEngine`, `ModelService`, `ITextEmbedder`, `ITextReranker`, `WavFile`, `PngCodec` |
 | `Sharplight.Import.Gguf`, `.HuggingFace`, `.Onnx`, `.WhisperCpp`, `.Diffusers`, `.PyTorch`, `.Kokoro`, `.Snac`, `.Chatterbox`, `.CosyVoice`, `.F5Tts`, `.Xtts`, `.SileroVad`, `.Ultralytics` | Format importers into the canonical model source | `GgufImporter`, `HuggingFaceImporter`, `OnnxImporter`, `WhisperCppImporter`, `DiffusersImporter`, `services.AddXxxImporter()` |
 | `Sharplight.Video` | Video encoding and decoding through Sharplight's own LGPL FFmpeg build (shared libraries shipped with the package, bound with FFmpeg.AutoGen): MP4, WebM, MOV, Matroska, GIF, APNG; H.264, AV1, VP9, VP8, ProRes, FFV1 and the machine's hardware encoders; the core adds managed animated PNG and GIF as the fallback | `VideoEncoderCatalog`, `VideoDecoderCatalog`, `IVideoEncoder`, `IVideoDecoder`, `VideoClip`, `services.AddSharplightVideo()` |
-| `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` (+ `Sharplight.Shaders`) | Execution providers (Metal: Apple GPUs on macOS, the same Slang kernels compiled to MSL; CUDA: NVIDIA GPUs through the driver API, the Slang kernels compiled to PTX with NVRTC from `Sharplight.Cuda.Runtime`, bf16 GEMMs optionally on cuBLASLt from `Sharplight.Cuda.Blas.<rid>`, see [cuda.md](cuda.md)) | `CpuExecutionProvider`, `VulkanProvider`, `MetalProvider`, `CudaProvider` |
+| `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` (+ `Sharplight.Shaders`) | Execution providers (Metal: Apple GPUs on macOS, the same Slang kernels compiled to MSL; CUDA: NVIDIA GPUs through the driver API, the Slang kernels compiled to PTX with NVRTC from `Sharplight.Cuda.Runtime`, bf16 GEMMs optionally on cuBLASLt from `Sharplight.Cuda.Blas.<rid>`, see [cuda.md](cuda.md)) | `CpuProvider`, `VulkanProvider`, `MetalProvider`, `CudaProvider` |
 | `Sharplight.Vulkan.MoltenVK` | MoltenVK for the Vulkan provider on macOS (native library only; inactive elsewhere) | none (referenced by `Sharplight.Vulkan`) |
 | `Sharplight.Audio` | Native audio: decoders (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), encoders (WAV, Ogg Opus), playback and capture devices | `IAudioDecoder`, `IAudioEncoder`, `IAudioDeviceProvider`, `services.AddSharplightAudio()` |
 | `Sharplight` | One registration entry point that wires up everything above | `services.AddSharplight()`, `SharplightDefaults.CreateServiceProvider()` |
 | `Sharplight.Hosting` | Model hosting for servers and apps: a `ModelHost` from options or JSON (chat, embedding, reranker and task models on shared devices), placement, fit planning, status for health checks and cluster coordinators ([hosting.md](hosting.md)) | `IModelHostManager`, `ModelHostingOptions`, `HostedModelOptions`, `ModelHostingJson`, `HostStatus`, `FitPlanner`, `services.AddSharplightHosting()` |
-| `Sharplight.Distributed` | Multi-node pipeline parallel inference ([multinode.md](multinode.md)): the remote execution provider whose devices are segment workers on other machines, the worker, the TCP transport (mutual TLS optional) | `RemoteExecutionProvider`, `RemoteComputeDevice`, `RemoteSegmentOptions`, `SegmentWorker`, `TcpSegmentTransport`, `services.AddRemoteSegments()` |
+| `Sharplight.Distributed` | Multi-node pipeline parallel inference ([multinode.md](multinode.md)): the remote execution provider whose devices are segment workers on other machines, the worker, the TCP transport (mutual TLS optional) | `RemoteProvider`, `RemoteComputeDevice`, `RemoteSegmentOptions`, `SegmentWorker`, `TcpSegmentTransport`, `services.AddRemoteSegments()` |
 | `Sharplight.AspNetCore` | OpenAI- and Anthropic-compatible HTTP endpoints for ASP.NET Core | `AddSharplightServer`, `UseSharplightServer`, `MapSharplightServer`, `AddSharplightEmbeddings`, `AddSharplightReranker`, `AddSharplightSpeechRecognizer` |
 | `Sharplight.Hub` | Search and pull Hugging Face models into a local store ([model-hub.md](model-hub.md)) | `HubClient`, `ModelPuller`, `ModelStore` |
 | `Sharplight.Extensions.AI` | `Microsoft.Extensions.AI` adapters | `SharplightChatClient`, `SharplightEmbeddingGenerator`, `SharplightSpeechToTextClient`, `SharplightTextToSpeechClient`, `SharplightImageGenerator` |
@@ -145,7 +145,7 @@ leak when instances are created repeatedly), so only the options of the provider
 | `BuiltinAdapters.RegisterAll()`, `ModelAdapterRegistry.Register(a)`, `ModelAdapterRegistry.RegisterAuxiliaryOnly(arch, role)`, `MultimodalRegistry.Register(m)` | `services.AddBuiltinArchitectures()`, `.AddModelAdapter<T>()`, `.AddAuxiliaryArchitecture(arch, role)`, `.AddMultimodalArchitecture<T>()` |
 | `ModelAdapterRegistry.RegisterComposite(a)` (an `IModelAdapter` with `CanLoad(ModelSourceSet)`) | `services.AddCompositeModelAdapter<T>()` with `T : ICompositeModelAdapter` (`CanLoad(sources)`, `Build(sources, options, architectures)`: component models are built with the catalog it gets) |
 | `services.AddSharplightSpeechSynthesis()` (now in Sharplight.Core) | part of `services.AddBuiltinArchitectures()` |
-| `CpuExecutionProvider.Register()`, `ProviderRegistry.Register(() => new VulkanProvider())`, `VulkanProvider.EnableValidation = true` | `services.AddCpuProvider()`, `.AddVulkanProvider(o => o.EnableValidation = true)` |
+| `CpuProvider.Register()`, `ProviderRegistry.Register(() => new VulkanProvider())`, `VulkanProvider.EnableValidation = true` | `services.AddCpuProvider()`, `.AddVulkanProvider(o => o.EnableValidation = true)` |
 | `ModelImporterRegistry.Open/OpenSet(path)`, `ModelAdapterRegistry.Build(sources)` | `loader.Importers.Open(path)`, `loader.Open(path, auxiliary)`, `loader.Build(sources)` (or `loader.Build(path)`) |
 | `ProviderRegistry.Discover()` (tuples), `ProviderRegistry.ForProfile(p)`, `devicePool.Open("vulkan", 0)` | `providers.Discover()` (`DiscoveredProvider`), `providers.TryFindForProfile(p, out var provider)`, `devicePool.Open(providers, "vulkan", 0)` |
 | `DiffusersImporter.Register()`, `WhisperCppImporter.Register()` | `services.AddDiffusersImporter()`, `.AddWhisperCppImporter()` |
@@ -164,28 +164,31 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 
 | kind (`ModelKinds`) | client | whole result | streaming | request options | result |
 |---|---|---|---|---|---|
-| `text-generation` | `ITextGenerator` | `GenerateAsync(prompt)` | `GenerateStreamingAsync` → `GeneratedToken` | `GenerationOptions` | `TextGenerationResult` |
+| `text-generation` | `ITextGenerator` | `GenerateAsync(prompt)` | `GenerateStreamingAsync` → `GeneratedToken` | `TextGenerationOptions` | `TextGenerationResult` |
 | `speech-recognition` | `ISpeechRecognizer` | `TranscribeAsync(AudioBuffer)` | `TranscribeStreamingAsync` → `TranscriptionSegment` | `SpeechRecognitionOptions` | `Transcription` |
 | `speech-synthesis` | `ISpeechSynthesizer` | `SynthesizeAsync(text)` | `SynthesizeStreamingAsync` → `AudioBuffer` | `SpeechSynthesisOptions` | `SpeechSynthesisResult` |
 | `image-generation` | `IImageGenerator` | `GenerateAsync(ImageGenerationRequest)` | `GenerateStreamingAsync` → `ImageGenerationUpdate` | `ImageGenerationOptions` | `ImageGenerationResult` |
 | `video-generation` | `IVideoGenerator` | `GenerateAsync(VideoGenerationRequest)` | `GenerateStreamingAsync` → `VideoGenerationUpdate` | `VideoGenerationOptions` | `VideoGenerationResult` |
 | `video-enhancement` | `IVideoEnhancer` | `EnhanceAsync(VideoEnhancementRequest)`, `EnhanceImageAsync(ImageInput)` | `EnhanceStreamingAsync` → `VideoEnhancementUpdate` (finished frames batch by batch) | `VideoEnhancementOptions` (size or scale, frames per batch, colour correction, seed) | `VideoEnhancementResult` |
 | `image-classification` | `IImageClassifier` | `ClassifyAsync(ImageInput)` | - (one image, one result) | `ImageClassificationOptions` | `ImageClassification` |
-| `image-embedding` | `IImageEmbedder` | `EmbedImageAsync(ImageInput)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `ImageEmbeddingOptions` | `float[]`, `ImageClassification` |
+| `image-embedding` | `IImageEmbedder` | `EmbedImageAsync(ImageInput)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `ImageEmbeddingOptions` | `ReadOnlyMemory<float>`, `ImageClassification` |
 | `depth-estimation` | `IDepthEstimator` | `EstimateAsync(ImageInput)` | - | `DepthEstimationOptions` | `DepthMap` (per-pixel values, `ToGrayscale()`) |
 | `object-detection` | `IObjectDetector` | `DetectAsync(ImageInput)` | - | `ObjectDetectionOptions` (score threshold, max detections, optional NMS) | `ObjectDetection` (`DetectedObject`: class, label, score, `BoundingBox` in pixels, `Mask` for instance segmentation models, `ReadingOrder` for document layout models: the objects then come back in reading order; `ObjectDetectionOptions.IncludeMasks`) |
-| `image-segmentation` | `IImageSegmenter` | `EncodeImageAsync(ImageInput)` once per image, then `SegmentAsync(SegmentationImage, SegmentationPrompt)` per prompt (or `SegmentAsync(ImageInput, SegmentationPrompt)`) | - | `SegmentationOptions` (all candidate masks or the best one) | `ImageSegmentation` (`SegmentMask`: per-pixel mask at the image size, predicted IoU, area; object score) |
+| `image-segmentation` | `IImageSegmenter` | `EncodeImageAsync(ImageInput)` once per image, then `SegmentAsync(SegmentationImage, SegmentationPrompt)` per prompt (or `SegmentAsync(ImageInput, SegmentationPrompt)`) | - | `ImageSegmentationOptions` (all candidate masks or the best one) | `ImageSegmentation` (`SegmentMask`: per-pixel mask at the image size, predicted IoU, area; object score) |
 | `ocr` | `ITextRecognizer` | `RecognizeAsync(ImageInput)` | - | `TextRecognitionOptions` (max tokens, `Task`, `Input`) | `TextRecognition` (text, `TextRegion`s with optional boxes); also implemented by decoder-only vision-language recognizers (GLM-OCR: tasks `text`, `formula`, `table`). `DocumentReader(IObjectDetector layout, ITextRecognizer recognizer).ReadAsync(page)` runs layout, then OCR per region in reading order, and returns a `DocumentPage` of `DocumentRegion`s |
 | `image-upscaling` | `IImageUpscaler` | `UpscaleAsync(ImageInput)` | - (`IProgress<double>` reports finished tiles) | `ImageUpscalingOptions` (tile size, tile padding) | `ImageInput` at `Scale` times the size |
 | `audio-codec` | `IAudioCodec` | `EncodeAsync(AudioBuffer)` → codes, `DecodeAsync(CodecCodes)` → `AudioBuffer` | - | `AudioCodecOptions` (number of codebooks) | `CodecCodes` (codebook-major i32 codes) |
-| `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `ComputeProbabilitiesAsync` | - | `VoiceActivityOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
+| `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `ComputeProbabilitiesAsync` | - | `VoiceActivityDetectionOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
 | `image-segmentation-semantic` | `ISemanticSegmenter` | `SegmentAsync(ImageInput)` | - | `SemanticSegmentationOptions` (resize to the input, logits) | `SemanticSegmentation` (label map, `ClassNames`, `Mask(classId)`, `Alpha` for matting models) |
-| `audio-embedding` | `IAudioEmbedder` | `EmbedAudioAsync(AudioBuffer)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `AudioEmbeddingOptions`, `AudioClassificationOptions` | `float[]`, `AudioClassification` |
+| `audio-embedding` | `IAudioEmbedder` | `EmbedAudioAsync(AudioBuffer)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `AudioEmbeddingOptions`, `AudioClassificationOptions` | `ReadOnlyMemory<float>`, `AudioClassification` |
 | `audio-separation` | `IAudioSeparator` | `SeparateAsync(AudioBuffer)` | - (`IProgress<double>` reports the fraction done) | `AudioSeparationOptions` (chunk overlap) | `SeparatedStem`s (one per `Stems` entry) |
 | `audio-generation` | `IAudioGenerator` | `GenerateAsync(AudioGenerationRequest)`, `GenerateLatentsAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (denoising steps) | `AudioGenerationOptions` (steps, guidance, shift, seed, noise); `Defaults` → `AudioGenerationDefaults` | `AudioGenerationResult` (audio, seed), `AudioLatents` |
 | `music-generation` | `IMusicGenerator` | `GenerateAsync(MusicGenerationRequest)`, `GenerateCodesAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (code frames, audio pieces) | `MusicGenerationOptions` (guidance, sampling, seed); `Defaults` → `MusicGenerationDefaults` | `AudioGenerationResult`, `CodecCodes` |
-| `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (prompt, dimensions, truncation) | `EmbeddingResult` |
-| `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `RerankOptions` (instruction, truncation) | `RerankResult` |
+| `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (prompt, dimensions, truncation) | `TextEmbeddingResult` |
+| `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation) | `TextRerankingResult` |
+| `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedQueriesAsync(queries)`, `EmbedDocumentsAsync(documents)` | - | `MultiVectorEmbeddingOptions` (truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
+| `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
+| `3d-generation` | `IMeshGenerator` | `GenerateAsync(MeshGenerationRequest)` (an `ImageInput` and/or a prompt, see `Capabilities`) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; steps, guidance, seed for diffusion models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF and reads PLY. TripoSR (`triposr`, image → coloured mesh; model-support section 36); Hunyuan3D / TRELLIS / VGGT are planned |
 | `time-series` | `ITimeSeriesForecaster` | `ForecastAsync(history)` (one univariate series, NaN = missing), `ForecastBatchAsync(histories)` | - | `TimeSeriesForecastOptions` (horizon, quantile levels; samples, temperature, top-k, seed for sampling models) | `TimeSeriesForecast` (per quantile level the forecast of every step, `Mean`) |
 
 Conventions shared by all task clients: each is registered with `services.Add<Client>(o => ...)` (or `AddTaskClient<TClient>`), every
@@ -245,7 +248,7 @@ var services = new ServiceCollection()
 await using var provider = services.BuildServiceProvider();
 
 var generator = provider.GetRequiredService<ITextGenerator>();
-TextGenerationResult completion = await generator.GenerateAsync("The capital of France is", new GenerationOptions { MaxNewTokens = 32 });
+TextGenerationResult completion = await generator.GenerateAsync("The capital of France is", new TextGenerationOptions { MaxNewTokens = 32 });
 
 var recognizer = provider.GetRequiredKeyedService<ISpeechRecognizer>("whisper");
 Transcription text = await recognizer.TranscribeAsync(WavFile.Read("talk.wav"));
@@ -268,6 +271,11 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
 - **Every `...Async` method returns to its caller before any compute.** Compiling graphs, running them, tokenizing, decoding audio
   or images and encoding results run on a background thread; built-in clients use dedicated (long-running) threads, since a graph
   run blocks on device fences and would starve the thread pool. `Task.FromResult` over synchronous work is not allowed.
+- **Loads and segment-worker connections stay off the host's thread pool** (#386): `ModelHost` loads on a dedicated thread, the GPU
+  providers load kernels / create pipelines on threads of their own while Slang / NVRTC compile (`LoadThreads` in Sharplight.Shaders),
+  weight copies and repacks run their parallel loops on its bounded scheduler (`LoadThreads.Options`), and `SegmentWorker` serves each
+  connection on its own thread with handshakes read by `TimedReceive` (no `Task.Run(Receive).WaitAsync`). A cold load used to grow a
+  server's pool to 160 threads and delay its awaited work by 4-5 s; now the pool stays at ~15 threads with sub-10 ms waits.
 - **Streams are produced by a background loop** that queues its items for the consumer and never waits for it (a slow consumer, such
   as a UI that renders every preview, does not slow generation down), and the consumer's `MoveNextAsync` never runs a step itself.
 - **Cancellation** is observed between steps (a denoising step, a decoded audio window, a generated token). A cancelled or abandoned
@@ -563,7 +571,7 @@ using var model = TaskModel.Load(loader, new TaskLoadOptions
 - Classifier-free guidance with SDXL: without a negative prompt the unconditional row is all zeros (the model's
   `force_zeros_for_empty_prompt`); an explicit `NegativePrompt = ""` encodes the empty prompt.
 - `sharplight-generate-image` (samples/Sharplight.GenerateImage) is a command-line front end for all of this.
-- HTTP: `services.AddSharplightImageGenerator(name: "sd15")` serves the container's `IImageGenerator` on the OpenAI-compatible
+- HTTP: `services.AddSharplightImageGeneration(name: "sd15")` serves the container's `IImageGenerator` on the OpenAI-compatible
   `POST /v1/images/generations` (`prompt`, `n`, `size`, `response_format: "b64_json"` with PNG data, plus the extensions
   `negative_prompt`, `steps`, `guidance_scale`, `seed` and `sampler`); `MapSharplight()` maps it when a generator is registered,
   `MapSharplightImages()` maps it alone. Requests to one generator run one at a time.
@@ -659,7 +667,7 @@ endpoint (`SharplightEndpointOptions.TimeSeries`), `MapSharplightTimeSeries()` m
 using var forecaster = provider.GetRequiredService<TaskClientProvider>().Create<ITimeSeriesForecaster>(model);
 var table = TimeSeriesTable.Load("sales.csv");
 TimeSeriesForecast forecast = await forecaster.ForecastAsync(table.Column("sales").Values, new TimeSeriesForecastOptions { Horizon = 48 });
-float[] median = forecast.Quantile(0.5f), low = forecast.Quantile(0.1f), high = forecast.Quantile(0.9f);
+IReadOnlyList<float> median = forecast.Quantile(0.5f), low = forecast.Quantile(0.1f), high = forecast.Quantile(0.9f);
 
 // Chronos-2: a target with a past-only covariate and a known-future one (its 48 values over the horizon set the horizon).
 var joint = await forecaster.ForecastAsync(new TimeSeriesForecastRequest
@@ -741,7 +749,7 @@ Generation is a lazy iterator; successive calls continue the same context.
 ```csharp
 using var session = model.CreateSession();
 var generator = new Generator(session, model.Tokenizer);
-var options = new GenerationOptions
+var options = new TextGenerationOptions
 {
     MaxNewTokens = 128,
     Sampling = new SamplingOptions { Temperature = 0.7f, TopP = 0.95f, Seed = 42 },
@@ -892,7 +900,7 @@ A model larger than one machine runs pipeline parallel over segment workers on o
 unchanged.
 
 ```csharp
-using var remote = new RemoteExecutionProvider(new RemoteSegmentOptions { Workers = ["10.0.0.2:7070", "10.0.0.3:7070"] });
+using var remote = new RemoteProvider(new RemoteSegmentOptions { Workers = ["10.0.0.2:7070", "10.0.0.3:7070"] });
 using var model = LlmModel.Load(loader, path, new LlmLoadOptions
 {
     Devices = [new DeviceSlot { Device = gpu }, .. remote.OpenAll().Select(w => new DeviceSlot { Device = w })],
@@ -947,7 +955,8 @@ app.Run();
 whether an unknown `model` falls back to the default one. Existing OpenAI / Anthropic clients only change their base URL.
 
 With Sharplight.Hosting, `services.AddSharplightHosting(...)` plus `services.AddSharplightServer(o => ...)` serves the container's
-`ModelHost` (chat models, and embedding / reranker models of the host on `/v1/embeddings` and `/v1/rerank`); `GET /admin/status`
+`ModelHost` (chat models, and embedding / reranker models of the host on `/v1/embeddings` and `/v1/rerank`, ColBERT also on
+`/v1/multi-vector`; section 5); `GET /admin/status`
 returns the hosting status. Multi-tenant hosts map the APIs into route groups with their own authentication, per-request resolver
 (models and aliases, defaults, allowed tools, isolation scope), admission hooks and usage reporting: see
 [serving-multitenant.md](serving-multitenant.md).
@@ -966,8 +975,8 @@ services.AddTextEmbedder(o => { o.ModelPath = "bge-small-en-v1.5"; o.Devices = [
 services.AddTextReranker(o => { o.ModelPath = "bge-reranker-v2-m3"; o.Devices = [slot]; });
 var embedder = provider.GetRequiredService<ITextEmbedder>();
 
-EmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
-float[] vector = result.Vectors[0];                       // embedder.Dimensions long, L2-normalized when the model says so
+TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
+ReadOnlyMemory<float> vector = result.Vectors[0];         // embedder.Dimensions long, L2-normalized when the model says so
 var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { Prompt = "query" });   // a prompt the model defines
 var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimensions = 256 });                // Matryoshka cut
 ```
@@ -976,9 +985,93 @@ var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimen
 
 ```csharp
 var reranker = provider.GetRequiredService<ITextReranker>();
-RerankResult scores = await reranker.RerankAsync("what is a vector?", ["a quantity with direction", "a kind of animal"]);
+TextRerankingResult scores = await reranker.RerankAsync("what is a vector?", ["a quantity with direction", "a kind of animal"]);
 // scores.Scores in [0, 1] per document, in input order
 ```
+
+Classification (#274) has three more kinds over the encoders' classifier heads (BERT, RoBERTa / XLM-RoBERTa, DeBERTa-v2 / v3, ModernBERT;
+docs/model-support.md section 39). `ITextClassifier` (`text-classification`, `*ForSequenceClassification`) scores texts or text pairs:
+softmax over the labels, or each label's sigmoid for one-label and multi-label (`problem_type`) heads, as transformers' text-classification
+pipeline does (`TextClassificationOptions.Scoring`, `TopK`). `IZeroShotTextClassifier` (`zero-shot-classification`, NLI heads with an
+"entailment" label) is transformers' zero-shot pipeline: every candidate label becomes a hypothesis (`This example is {}.`) read as a pair
+with the text, scored by the softmax of the entailment logits over the candidates, or with `MultiLabel` by (contradiction, entailment) per
+candidate. `ITokenClassifier` (`token-classification`, `*ForTokenClassification`) labels every token (softmax), finds its character offsets
+in the text and merges word pieces and BIO / IOB2 tags into entities with the pipeline's aggregation strategies (`TokenAggregation` None,
+Simple (default), First, Average, Max; "O" ignored); texts longer than the model's window are read in consecutive windows.
+
+```csharp
+services.AddZeroShotTextClassifier(o => { o.ModelPath = "DeBERTa-v3-base-mnli-fever-anli"; o.Devices = [slot]; });
+services.AddTokenClassifier(o => { o.ModelPath = "wikineural-multilingual-ner"; o.Devices = [slot]; });
+
+var zeroShot = provider.GetRequiredService<IZeroShotTextClassifier>();
+var topics = await zeroShot.ClassifyAsync(["The new GPU doubles the frame rate"], ["technology", "sports", "politics"]);
+string best = topics[0].Top!.Label;                       // "technology"
+
+var ner = provider.GetRequiredService<ITokenClassifier>();
+var found = await ner.ClassifyAsync(["Angela Merkel met Emmanuel Macron in Paris."]);
+// found[0].Entities: PER "Angela Merkel" [0, 13), PER "Emmanuel Macron" [18, 33), LOC "Paris" [37, 42)
+```
+
+An NLI model is both an `ITextClassifier` (its own three labels on premise / hypothesis pairs, `ClassifyPairsAsync`) and an
+`IZeroShotTextClassifier`; rerankers (one-label cross-encoders) are text classifiers too.
+
+Late-interaction and sparse retrieval (#26) are two more kinds. `IMultiVectorEmbedder` (ColBERT: Stanford checkpoints such as
+colbertv2.0 and answerai-colbert-small-v1, PyLate models such as GTE-ModernColBERT-v1) keeps one normalized vector per token; queries
+and documents get their marker token, expanded queries are padded with [MASK], punctuation vectors are dropped from documents, and
+`LateInteraction.MaxSim` scores a pair. The same client is an `ITextReranker` (MaxSim logits, scores divided by the query's vector count).
+`ISparseEmbedder` (SPLADE: sentence-transformers SparseEncoder folders, BertForMaskedLM + SpladePooling) returns `SparseVector`s over the
+vocabulary (log(1 + relu(logits)) max-pooled in the graph, `sparse_embed`); `TokenText` names the terms, `MaxEntries` prunes.
+
+```csharp
+services.AddMultiVectorEmbedder(o => { o.ModelPath = "colbertv2.0"; o.Devices = [slot]; });
+services.AddSparseEmbedder(o => { o.ModelPath = "splade-cocondenser-ensembledistil"; o.Devices = [slot]; });
+
+var colbert = provider.GetRequiredService<IMultiVectorEmbedder>();
+var docs = await colbert.EmbedDocumentsAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);
+var q = (await colbert.EmbedQueriesAsync(["capital of France"])).Embeddings[0];
+float best = docs.Embeddings.Max(d => LateInteraction.MaxSim(q, d));
+
+var splade = provider.GetRequiredService<ISparseEmbedder>();
+var r = await splade.EmbedAsync(["capital of France", "Paris is the capital of France."]);
+float score = r.Vectors[0].Dot(r.Vectors[1]);
+```
+
+Over HTTP (#222) both kinds go through `/v1/embeddings` (register them with `services.AddSharplightSparseEmbeddings(splade)` /
+`AddSharplightMultiVectorEmbeddings(colbert)`, or host them as `embedding` models: Sharplight.Hosting gives a model without a `task` the
+client of what it is). The response keeps OpenAI's envelope (`object: list`, `data[i].index`, `usage`); only `embedding` changes shape:
+
+| Model | `embedding` | Request fields |
+|---|---|---|
+| dense (`ITextEmbedder`) | `[floats]` or a base64 string | `encoding_format` `float` / `base64`, `dimensions`, `prompt_name`, `input_type`, `truncate` |
+| sparse (SPLADE) | `{"indices": [ascending vocabulary ids], "values": [weights]}` | `encoding_format` `sparse` (the default; `float` / `base64` are 400), `max_entries` (keep the largest weights), `return_tokens` (adds `tokens`: the vocabulary text of each index), `truncate` |
+| multi-vector (ColBERT) | `[[floats] per token]`, or one base64 string per token | `input_type` `query` (also `search_query`, `retrieval.query`) or `document` (default; also `passage`, `search_document`), `encoding_format` / `embedding_type` `float` / `base64`, `truncate` (default **true**: ColBERT documents are short) |
+
+`{indices, values}` is Qdrant's sparse vector as is; Milvus takes it as `dict(zip(indices, values))`, Vespa as the cells of a mapped
+tensor, Elasticsearch / OpenSearch `rank_features` with `return_tokens`. A dedicated route was not needed: the model decides the shape,
+and a sparse request to a dense model (`encoding_format: "sparse"`) or the reverse is a 400. `POST /v1/multi-vector` is Jina's
+multi-vector API (`embedding_type`, `input_type`; items `{"object": "embeddings", "embeddings": [[...]]}`) and serves multi-vector models
+only. Token-id inputs are refused for both kinds. A ColBERT model reranks on `/v1/rerank` (MaxSim) when it is registered with
+`AddSharplightReranker` (the client is an `ITextReranker`) or hosted as a `reranker` model.
+
+Text, zero-shot and token classification have routes of their own (Sharplight.AspNetCore `ClassificationApi`; there is no OpenAI convention, so
+the names follow the transformers pipelines and the envelope is the embeddings one: `{"object": "list", "model", "data": [{"index", ...}],
+"usage": {"prompt_tokens", "total_tokens"}}`). `input` is a string or an array of strings in all three.
+
+| Route | Client | Request fields | `data[i]` |
+|---|---|---|---|
+| `POST /v1/classify` | `ITextClassifier` | `model`, `input`, `text_pair` (string or array, one per input: reads each as a pair), `top_k` (default all labels), `function_to_apply` `softmax` / `sigmoid` / `none` (default: the model's own), `truncate` (default true) | `labels`: `[{"label", "score", "logit", "index"}]`, best first |
+| `POST /v1/classify/zero-shot` | `IZeroShotTextClassifier` | `model`, `input`, `candidate_labels` (array, required), `hypothesis_template` (contains `{}`; default `This example is {}.`), `multi_label` (default false), `truncate` | `labels` as above, over the candidates (`index` = position in `candidate_labels`, `logit` = the entailment logit) |
+| `POST /v1/classify/tokens` | `ITokenClassifier` | `model`, `input`, `aggregation_strategy` `none` / `simple` (default) / `first` / `average` / `max`, `ignore_labels` (default `["O"]`) | `entities`: `[{"entity_group", "score", "word", "start", "end", "index"}]`; with `none` the label field is `entity` (the token's own `B-PER`) |
+
+`start` / `end` are character offsets into the input text, `index` of an entity the position of its first token. Invalid fields
+(an unknown `function_to_apply` or `aggregation_strategy`, a `top_k` below 1, `text_pair` of another length than `input`, a
+`hypothesis_template` without `{}`, no `candidate_labels`) are 400 errors with the field as `param`, as are inputs over the model's length
+when `truncate` is false. Register classifiers with `services.AddSharplightTextClassifier(classifier, name)`,
+`AddSharplightZeroShotTextClassifier` and `AddSharplightTokenClassifier` (limits in `ClassificationModels`), or serve the host's `task`
+models of kind `text-classification`, `zero-shot-classification` and `token-classification` (`SharplightServerOptions.ServeHostModels`;
+they load with `TextEmbeddingLoadDefaults` like the retrieval kinds and stay `Task` models). A model of another kind than the route's is a
+404, an unknown name too unless exactly one classifier of the route's kind is registered (it answers to any name). `MapSharplightServer` maps
+the three routes (`SharplightEndpointOptions.Classification`), `MapSharplightClassification()` maps them alone.
 
 Language models describe themselves as `text-generation`; the embedding and reranking factories serve them too when they carry an
 `embed` / `classify` graph, so `TaskClientProvider.Create<ITextEmbedder>(model)` works on any such `TaskModel`. The server and the

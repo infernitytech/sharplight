@@ -31,6 +31,10 @@ internal static class ManifestFactory
         ["audio-codec"] = PackageTasks.AudioCodec,
         ["video-enhancement"] = PackageTasks.VideoEnhancement,
         ["time-series"] = PackageTasks.TimeSeries,
+        ["text-classification"] = PackageTasks.TextClassification,
+        ["zero-shot-classification"] = PackageTasks.ZeroShotClassification,
+        ["token-classification"] = PackageTasks.TokenClassification,
+        ["3d-generation"] = PackageTasks.ThreeDGeneration,
     };
 
     private static readonly string[] CapabilityTags = [PackageCapabilities.Tools, PackageCapabilities.Reasoning, PackageCapabilities.Vision];
@@ -202,6 +206,10 @@ internal static class ManifestFactory
                 return ([PackageTasks.Chat, PackageTasks.Completion], capabilities, new PackageModalities { Input = input, Output = ["text"] });
             case "reranker":
                 return ([PackageTasks.Rerank], capabilities, new PackageModalities { Input = ["text"], Output = ["score"] });
+            case "text-classification" or "zero-shot-classification":
+                return ([TaskOfKind[entry.Kind]], capabilities, new PackageModalities { Input = ["text"], Output = ["labels"] });
+            case "token-classification":
+                return ([PackageTasks.TokenClassification], capabilities, new PackageModalities { Input = ["text"], Output = ["entities"] });
             case "embeddings":
                 return ([PackageTasks.Embedding], capabilities, new PackageModalities { Input = ["text"], Output = ["embedding"] });
             case "speech-recognition":
@@ -212,6 +220,8 @@ internal static class ManifestFactory
                 return ([PackageTasks.VoiceActivity], capabilities, new PackageModalities { Input = ["audio"], Output = ["segments"] });
             case "video-enhancement":
                 return ([PackageTasks.VideoEnhancement], capabilities, new PackageModalities { Input = ["video", "image"], Output = ["video", "image"] });
+            case "3d-generation":
+                return ([PackageTasks.ThreeDGeneration], capabilities, new PackageModalities { Input = ["image"], Output = ["mesh"] });
             default:
                 return ([TaskOfKind.GetValueOrDefault(entry.Kind, entry.Kind)], capabilities, new PackageModalities());
         }

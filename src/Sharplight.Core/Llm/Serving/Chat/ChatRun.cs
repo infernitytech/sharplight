@@ -31,11 +31,11 @@ public sealed class ChatRun
     }
 
     /// <summary>Streams events of all choices (interleaved when N &gt; 1). Abandoning the enumeration cancels the requests.</summary>
-    public async IAsyncEnumerable<ChatEvent> ReadAllAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    public async IAsyncEnumerable<ChatEvent> ReadAllAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         if (_handles.Count == 1)
         {
-            await foreach (var e in Choice(0, ct).ConfigureAwait(false))
+            await foreach (var e in Choice(0, cancellationToken).ConfigureAwait(false))
             {
                 yield return e;
             }
@@ -45,7 +45,7 @@ public sealed class ChatRun
         var ch = Channel.CreateUnbounded<ChatEvent>(new UnboundedChannelOptions { SingleReader = true });
         var tasks = Enumerable.Range(0, _handles.Count).Select(i => Task.Run(async () =>
         {
-            await foreach (var e in Choice(i, ct).ConfigureAwait(false))
+            await foreach (var e in Choice(i, cancellationToken).ConfigureAwait(false))
             {
                 ch.Writer.TryWrite(e);
             }
@@ -53,7 +53,7 @@ public sealed class ChatRun
         _ = Task.WhenAll(tasks).ContinueWith(t => ch.Writer.TryComplete(t.Exception?.GetBaseException()), TaskScheduler.Default);
         try
         {
-            await foreach (var e in ch.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            await foreach (var e in ch.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
                 yield return e;
             }
@@ -64,10 +64,10 @@ public sealed class ChatRun
         }
     }
 
-    private async IAsyncEnumerable<ChatEvent> Choice(int index, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    private async IAsyncEnumerable<ChatEvent> Choice(int index, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var parser = _parserFactory?.Invoke();
-        await foreach (var c in _handles[index].ReadAllAsync(ct).ConfigureAwait(false))
+        await foreach (var c in _handles[index].ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
             if (c.Text.Length > 0)
             {
@@ -125,7 +125,7 @@ public sealed class ChatRun
     }
 
     /// <summary>Waits for all choices and returns them with their usage.</summary>
-    public async Task<ChatResult> CompleteAsync(CancellationToken ct = default)
+    public async Task<ChatResult> CompleteAsync(CancellationToken cancellationToken = default)
     {
         int n = _handles.Count;
         var content = Enumerable.Range(0, n).Select(_ => new StringBuilder()).ToArray();
@@ -133,7 +133,7 @@ public sealed class ChatRun
         var calls = Enumerable.Range(0, n).Select(_ => new List<ToolCall>()).ToArray();
         var lps = Enumerable.Range(0, n).Select(_ => new List<TokenLogprob>()).ToArray();
         var choices = new ChatChoice?[n];
-        await foreach (var e in ReadAllAsync(ct).ConfigureAwait(false))
+        await foreach (var e in ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
             int i = e.Index;
             if (e.Content is not null)

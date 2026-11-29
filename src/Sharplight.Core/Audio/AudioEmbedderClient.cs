@@ -59,21 +59,21 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<float[]> EmbedAudioAsync(AudioBuffer audio, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ReadOnlyMemory<float>> EmbedAudioAsync(AudioBuffer audio, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
         options ??= new AudioEmbeddingOptions();
-        return BackgroundCompute.RunAsync(_gate, () => EmbedAudio(audio, options.LongAudio, options.Normalize, cancellationToken), cancellationToken);
+        return BackgroundCompute.RunAsync<ReadOnlyMemory<float>>(_gate, () => EmbedAudio(audio, options.LongAudio, options.Normalize, cancellationToken), cancellationToken);
     }
 
-    public Task<float[]> EmbedTextAsync(string text, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ReadOnlyMemory<float>> EmbedTextAsync(string text, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(text);
         ObjectDisposedException.ThrowIf(_disposed, this);
         RequireText();
         bool normalize = options?.Normalize ?? true;
-        return BackgroundCompute.RunAsync(_gate, () => Normalized(EmbedText(text), normalize), cancellationToken);
+        return BackgroundCompute.RunAsync<ReadOnlyMemory<float>>(_gate, () => Normalized(EmbedText(text), normalize), cancellationToken);
     }
 
     public Task<AudioClassification> ClassifyZeroShotAsync(AudioBuffer audio, IReadOnlyList<string> candidates, AudioClassificationOptions? options = null,
@@ -171,7 +171,7 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
         {
             cancellationToken.ThrowIfCancellationRequested();
             int from = c * _clipSamples;
-            var clip = RepeatPad(samples.AsSpan(from, Math.Min(_clipSamples, samples.Length - from)));
+            var clip = RepeatPad(samples.Span.Slice(from, Math.Min(_clipSamples, samples.Length - from)));
             var embedding = RunAudio(clip, out scale);
             for (int d = 0; d < sum.Length; d++)
             {

@@ -1,0 +1,304 @@
+using Sharplight.Imaging;
+using Sharplight.Models;
+using Sharplight.Studio.Controls;
+using Sharplight.Studio.Models;
+using Sharplight.Studio.Tests.Fakes;
+using Sharplight.Studio.ViewModels;
+using Sharplight.Studio.ViewModels.Inference;
+using Sharplight.Studio.ViewModels.ThreeD;
+using Sharplight.ThreeD;
+using Sharplight.Vision;
+
+namespace Sharplight.Studio.Tests;
+
+/// <summary>The 3D page over a fake generator: the input checks, the run and its options, the stored files, the history, failures, prompt models and the rasterizer.</summary>
+public sealed class ThreeDPageTests
+{
+    private static FakeModel Generator(TestServices services, out FakeMeshGenerator client, MeshGeneratorCapabilities? capabilities = null)
+    {
+        client = capabilities is null ? new FakeMeshGenerator() : new FakeMeshGenerator { Capabilities = capabilities };
+        var model = new FakeModel("triposr") { Kind = ModelKinds.ThreeDGeneration };
+        model.Clients[typeof(IMeshGenerator)] = client;
+        services.Runtime.Add(model);
+        return model;
+    }
+
+    private static FakeVision Remover(TestServices services, bool matte = true)
+    {
+        var fake = new FakeVision { Matte = matte };
+        var model = new FakeModel("birefnet") { Kind = ModelKinds.SemanticSegmentation };
+        model.Clients[typeof(ISemanticSegmenter)] = fake;
+        services.Runtime.Add(model);
+        return fake;
+    }
+
+    private static async Task<ThreeDPageViewModel> OpenAsync(TestServices services, bool withImage = true)
+    {
+        var page = new ThreeDPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        await page.ModelProbe;
+        if (withImage)
+        {
+            string path = services.Directory + "/chair.png";
+            PngCodec.Write(path, FakeImageGenerator.Gradient(64, 48, 1));
+            Assert.True(await page.Source.SetFileAsync(path));
+        }
+
+        return page;
+    }
+
+    private static async Task RunAsync(ThreeDPageViewModel page)
+    {
+        Assert.True(page.RunCommand.CanExecute(null), page.RunHint);
+        page.RunCommand.Execute(null);
+        await page.Queue.Items[^1].Completion.WaitAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static void Set(ThreeDPageViewModel page, string key, string value)
+        => page.Panel.Parameters.Single(parameter => parameter.Key == key).Deserialize(value);
+
+    [Fact]
+    public void Kind_HasAPage_AndIsRunnable()
+    {
+        Assert.True(ModelKindCatalog.For(ModelKinds.ThreeDGeneration).Runnable);
+        using var services = new TestServices();
+        var main = new MainWindowViewModel(services.Services);
+        Assert.True(main.OpenKind(ModelKinds.ThreeDGeneration, null));
+        Assert.Same(main.ThreeD, main.Navigation.ForKind(ModelKinds.ThreeDGeneration)!.Page);
+        Assert.False(main.ThreeD.IsKindPlanned);
+    }
+
+    [Fact]
+    public async Task RunHint_AsksForAModel_ThenForAnImage()
+    {
+        using var services = new TestServices();
+        var page = await OpenAsync(services, withImage: false);
+        Assert.Equal("Load a 3D model first.", page.RunHint);
+        Assert.False(page.RunCommand.CanExecute(null));
+
+        Generator(services, out _);
+        page = await OpenAsync(services, withImage: false);
+        Assert.Equal("image to mesh", page.ModelInfo);
+        Assert.Equal("Choose an image first.", page.RunHint);
+        Assert.False(page.AcceptsPrompt);
+        // TripoSR-like models do not denoise: their diffusion settings are hidden.
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "steps").IsVisibleNow);
+    }
+
+    [Fact]
+    public async Task Run_SendsTheImageAndOptions_ShowsTheMesh_AndKeepsItsFiles()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client);
+        var page = await OpenAsync(services);
+        Set(page, "resolution", "384");
+        Set(page, "background", "false");
+        Set(page, "foreground", "90");
+        await RunAsync(page);
+
+        Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
+        var request = Assert.Single(client.Requests);
+        Assert.Equal(64, request.Image!.Width);
+        Assert.Null(request.Prompt);
+        var options = Assert.Single(client.Options)!;
+        Assert.Equal(384, options.Resolution);
+        Assert.False(options.RemoveBackground);
+        Assert.Equal(0.9f, options.ForegroundRatio!.Value, 4);
+
+        Assert.True(page.HasResult);
+        Assert.Equal(48 * 24, page.Mesh!.VertexCount);
+        Assert.False(page.Mesh.Normals.IsEmpty);
+        Assert.Equal("chair", page.ResultName);
+        Assert.StartsWith("1,152 vertices · 2,304 triangles · 2 × 0.7 × 2", page.ResultSummary, StringComparison.Ordinal);
+        Assert.Contains("vertex colours", page.ResultSummary, StringComparison.Ordinal);
+
+        var item = Assert.Single(page.Gallery.Items);
+        Assert.Equal([ThreeDPageViewModel.PreviewName, ThreeDPageViewModel.GlbName, ThreeDPageViewModel.PlyName], item.Files.Select(file => file.Name));
+        Assert.True(item.HasThumbnail);
+        var stored = MeshFiles.ReadPly(File.ReadAllBytes(item.Files.Single(file => file.Name == ThreeDPageViewModel.PlyName).Path));
+        Assert.Equal(page.Mesh.TriangleCount, stored.TriangleCount);
+        Assert.Equal("1,152", page.History.Items.Single().Record.Metadata["vertices"]);
+    }
+
+    [Fact]
+    public async Task Run_WithABackgroundModel_HandsItsMatteToTheGenerator_AndKeepsTheCutout()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client);
+        var remover = Remover(services);
+        var page = await OpenAsync(services);
+        Assert.True(page.CanUseBackgroundModel);
+        Assert.Equal("birefnet", page.BackgroundModels.SelectedModel!.Id);
+        await RunAsync(page);
+
+        Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
+        Assert.Single(remover.Options);
+        var request = Assert.Single(client.Requests);
+        // The fake matte: the left half of the 64x48 image is the object.
+        var alpha = request.ForegroundAlpha!;
+        Assert.Equal(64 * 48, alpha.Length);
+        Assert.Equal(255, alpha[0]);
+        Assert.Equal(0, alpha[63]);
+        Assert.True(Assert.Single(client.Options)!.RemoveBackground);
+        var record = page.History.Items.Single().Record;
+        Assert.Equal("birefnet", record.Metadata["background"]);
+        Assert.Equal("birefnet", record.Input["background model"]);
+        var item = Assert.Single(page.Gallery.Items);
+        var cutout = item.Files.Single(file => file.Name == ThreeDPageViewModel.CutoutName);
+        Assert.Equal(6, File.ReadAllBytes(cutout.Path)[25]);   // PNG colour type 6: RGBA
+    }
+
+    [Fact]
+    public async Task Run_WithoutAMatteOrWithTheChoiceOff_LeavesTheBackgroundToTheGenerator()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client);
+        var remover = Remover(services, matte: false);   // a SegFormer-like model: labels, no matte
+        var page = await OpenAsync(services);
+        await RunAsync(page);
+        Assert.Null(client.Requests[^1].ForegroundAlpha);
+        Assert.Contains("gives no matte", page.Notice, StringComparison.Ordinal);
+        Assert.Equal("built-in (birefnet gives no matte)", page.History.Items[0].Record.Metadata["background"]);
+
+        remover.Matte = true;
+        page.UseBackgroundModel = false;
+        await RunAsync(page);
+        Assert.Null(client.Requests[^1].ForegroundAlpha);
+
+        page.UseBackgroundModel = true;
+        Set(page, "background", "false");
+        await RunAsync(page);
+        Assert.Null(client.Requests[^1].ForegroundAlpha);
+        Assert.Single(remover.Options);   // only the first run asked the background model
+    }
+
+    [Fact]
+    public async Task Run_WithAnRgbaFile_HandsTheFilesAlphaToTheGenerator_InsteadOfTheBackgroundModel()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client);
+        var remover = Remover(services);
+        var page = await OpenAsync(services, withImage: false);
+        Assert.True(page.CanUseBackgroundModel);
+
+        // A pre-cut 64x48 file: the object is the top half, the bottom half is transparent.
+        var image = FakeImageGenerator.Gradient(64, 48, 1);
+        var cut = new byte[64 * 48];
+        cut.AsSpan(0, 64 * 24).Fill(255);
+        cut[64 * 24] = 77;   // a soft edge pixel
+        string path = services.Directory + "/cutout-chair.png";
+        File.WriteAllBytes(path, PngCodec.EncodeRgba(image, cut));
+        Assert.True(await page.Source.SetFileAsync(path));
+        Assert.True(page.Source.HasAlpha);
+        Assert.True(page.UsesFileAlpha);
+        Assert.False(page.CanUseBackgroundModel);   // the picker hides: the file is its own matte
+        Assert.Equal(image.Rgb, page.Source.Image!.Rgb);
+
+        Set(page, "background", "true");
+        await RunAsync(page);
+        Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
+        Assert.Empty(remover.Options);   // the background model did not run
+        var request = Assert.Single(client.Requests);
+        Assert.Equal(cut, request.ForegroundAlpha);
+        var record = page.History.Items.Single().Record;
+        Assert.Equal(ThreeDPageViewModel.FileAlphaNote, record.Metadata["background"]);
+        Assert.False(record.Input.ContainsKey("background model"));
+        var stored = page.Gallery.Items.Single().Files.Single(file => file.Name == ThreeDPageViewModel.CutoutName);
+        PngCodec.Decode(File.ReadAllBytes(stored.Path), out byte[]? storedAlpha);
+        Assert.Equal(cut, storedAlpha);
+
+        // Remove background off: the alpha is dropped, as run.py --no-remove-bg converts to RGB.
+        Set(page, "background", "false");
+        await RunAsync(page);
+        Assert.Null(client.Requests[^1].ForegroundAlpha);
+
+        // An all-opaque RGBA file has no alpha to use: the background model runs as for any photo.
+        string opaque = services.Directory + "/opaque.png";
+        File.WriteAllBytes(opaque, PngCodec.EncodeRgba(image, Enumerable.Repeat((byte)255, 64 * 48).ToArray()));
+        Assert.True(await page.Source.SetFileAsync(opaque));
+        Assert.False(page.Source.HasAlpha);
+        Assert.True(page.CanUseBackgroundModel);
+        Set(page, "background", "true");
+        await RunAsync(page);
+        Assert.Single(remover.Options);
+        Assert.Equal(64 * 48, client.Requests[^1].ForegroundAlpha!.Length);
+    }
+
+    [Fact]
+    public async Task History_RestoresTheObjectAndTheParameters()
+    {
+        using var services = new TestServices();
+        Generator(services, out _);
+        var page = await OpenAsync(services);
+        Set(page, "resolution", "128");
+        await RunAsync(page);
+
+        var reopened = new ThreeDPageViewModel(services.Services, new FakeNavigator());
+        reopened.Panel.ResetToDefaultsCommand.Execute(null);
+        Assert.Equal(256, reopened.Panel.Options.Resolution);
+        reopened.History.RestoreCommand.Execute(reopened.History.Items[0]);
+        Assert.True(reopened.HasResult);
+        Assert.Equal(48 * 24 * 2, reopened.Mesh!.TriangleCount);
+        Assert.Equal(128, reopened.Panel.Options.Resolution);
+        Assert.Equal("chair", reopened.ResultName);
+    }
+
+    [Fact]
+    public async Task Run_ShowsAFailureInTheNotice_AndKeepsItInTheHistory()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client);
+        client.Failure = new ArgumentException("The model needs an image.");
+        var page = await OpenAsync(services);
+        await RunAsync(page);
+
+        Assert.Equal(RunStatus.Failed, page.Queue.Items[0].Status);
+        Assert.Equal("The model needs an image.", page.Notice);
+        Assert.False(page.HasResult);
+        Assert.Equal("The model needs an image.", page.History.Items.Single().Record.Error);
+        Assert.Empty(page.Gallery.Items);
+    }
+
+    [Fact]
+    public async Task PromptModels_AskForAPrompt_AndShowTheDiffusionSettings()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client, new MeshGeneratorCapabilities(AcceptsImage: false, AcceptsPrompt: true, MeshOutputKind.PointCloud, Denoises: true));
+        var page = await OpenAsync(services, withImage: false);
+
+        Assert.Equal("prompt to point cloud", page.ModelInfo);
+        Assert.True(page.AcceptsPrompt);
+        Assert.False(page.AcceptsImage);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "steps").IsVisibleNow);
+        Assert.Equal("Write a prompt first.", page.RunHint);
+        page.Prompt = "  a small wooden chair  ";
+        Set(page, "seed", "7");
+        await RunAsync(page);
+
+        var request = Assert.Single(client.Requests);
+        Assert.Null(request.Image);
+        Assert.Equal("a small wooden chair", request.Prompt);
+        Assert.Equal(7, client.Options[0]!.Seed);
+        Assert.Equal(MeshOutputKind.PointCloud, page.Mesh!.Kind);
+        Assert.StartsWith("1,152 points", page.ResultSummary, StringComparison.Ordinal);
+        Assert.Equal("a small wooden chair", page.History.Items.Single().Record.Input["prompt"]);
+    }
+
+    [Fact]
+    public void Rasterizer_DrawsTheObjectInTheMiddle_AndKeepsTheBackgroundAround()
+    {
+        const uint background = 0xFF101010u;
+        var pixels = new uint[64 * 64];
+        new MeshRasterizer(FakeMeshGenerator.Torus(24, 12)).Render(pixels, 64, 64, 0, 0.6f, 1, background);
+        Assert.Equal(background, pixels[0]);
+        Assert.Equal(background, pixels[^1]);
+        // Seen from above, the ring covers a point halfway out from the centre; the hole in the middle shows the background.
+        Assert.NotEqual(background, pixels[(32 * 64) + 32 + 18]);
+        Assert.True(pixels.Count(pixel => pixel != background) > 600);
+
+        var cloud = FakeMeshGenerator.Torus(24, 12);
+        var points = new uint[64 * 64];
+        new MeshRasterizer(new Mesh3D(cloud.Positions, ReadOnlyMemory<int>.Empty, cloud.Colors)).Render(points, 64, 64, 0, 0.6f, 1, background);
+        Assert.InRange(points.Count(pixel => pixel != background), 50, 600);
+    }
+}

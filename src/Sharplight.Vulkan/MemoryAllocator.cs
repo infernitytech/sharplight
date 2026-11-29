@@ -31,7 +31,11 @@ internal sealed unsafe class MemoryAllocator : IDisposable
     private readonly VkPhysicalDeviceMemoryProperties _props;
     /// <summary>Bytes allocated from each heap by this allocator.</summary>
     private readonly ulong[] _heapUsed;
-    /// <summary>The device has device-local memory the host cannot map: device-local host-visible types are a separate (BAR) window.</summary>
+    /// <summary>
+    /// The device has device-local memory the host cannot map and host memory outside the device heaps: device-local host-visible
+    /// types are a separate (BAR) window. Unified-memory devices whose every type is device-local (Apple GPUs through MoltenVK: one
+    /// heap with private and shared types) have no window and nothing else to stage in (#323).
+    /// </summary>
     private readonly bool _discrete;
     private readonly long? _deviceMemoryCap;
     private readonly long? _hostVisibleDeviceCap;
@@ -44,7 +48,7 @@ internal sealed unsafe class MemoryAllocator : IDisposable
         dev.Inst.Api.vkGetPhysicalDeviceMemoryProperties(dev.Phys.Handle, &mp);
         _props = mp;
         _heapUsed = new ulong[mp.memoryHeapCount];
-        _discrete = HasPlainDeviceLocal(uint.MaxValue);
+        _discrete = HasPlainDeviceLocal(uint.MaxValue) && HasHostVisibleSystemMemory();
         _deviceMemoryCap = dev.Limits.DeviceMemory;
         _hostVisibleDeviceCap = dev.Limits.HostVisibleDeviceMemory;
         ulong driverMax = Math.Min(dev.Phys.MaxMemoryAllocationSize, long.MaxValue);
@@ -555,6 +559,21 @@ internal sealed unsafe class MemoryAllocator : IDisposable
         }
 
         return types;
+    }
+
+    /// <summary>A host-visible memory type that is not device-local (system memory the GPU reads over the bus).</summary>
+    private bool HasHostVisibleSystemMemory()
+    {
+        for (uint i = 0; i < _props.memoryTypeCount; i++)
+        {
+            var f = _props.memoryTypes[(int)i].propertyFlags;
+            if ((f & VkMemoryPropertyFlags.HostVisible) != 0 && (f & VkMemoryPropertyFlags.DeviceLocal) == 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private bool HasPlainDeviceLocal(uint bits)

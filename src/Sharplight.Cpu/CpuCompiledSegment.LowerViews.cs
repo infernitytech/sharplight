@@ -107,13 +107,13 @@ internal sealed unsafe partial class CpuCompiledSegment
             axis += n.Output.Rank;
         }
 
-        if (TryLowerChannelsLastConcat(n, axis))
+        if (TryLowerConcatInPlace(n) || TryLowerChannelsLastConcat(n, axis))
         {
             return;
         }
 
         var xs = n.Inputs.Select(Ref).ToArray();
-        var y = NewDense(n.Output);
+        var y = ConcatOrder(n, xs, axis) is { } order ? NewPermuted(n.Output, order) : NewDense(n.Output);
         AddStep(new ConcatOp(xs, y, axis), [.. xs, y]);
         _refs[n.Output] = y;
     }

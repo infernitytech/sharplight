@@ -1,0 +1,11 @@
+lat5000_fixed generated: 128 tok, 2.49 tok/s | experts on disk (threads x8, 5000 us latency) 5744 misses read 44.71 GB waited 16.41 s 
+lat5000_auto generated: 128 tok, 2.89 tok/s | experts on disk (threads x64, 5000 us latency) 3889 misses read 56.32 GB waited 11.60 s 
+lat5000_d32_r8 generated: 128 tok, 2.64 tok/s | experts on disk (threads x32, 5000 us latency) 3880 misses read 56.33 GB waited 12.04 s 
+lat5000_auto_r8 generated: 128 tok, 2.62 tok/s | experts on disk (threads x64, 5000 us latency) 3888 misses read 56.30 GB waited 12.19 s 
+lat2000_fixed generated: 128 tok, 3.35 tok/s | experts on disk (threads x8, 2000 us latency) 5744 misses read 44.71 GB waited 6.93 s 
+lat2000_auto generated: 128 tok, 3.60 tok/s | experts on disk (threads x16, 2000 us latency) 5734 misses read 44.70 GB waited 6.88 s 
+lat2000_d32_r8 generated: 128 tok, 2.43 tok/s | experts on disk (threads x32, 2000 us latency) 3880 misses read 56.32 GB waited 8.48 s 
+lat2000_auto_r8 generated: 128 tok, 2.79 tok/s | experts on disk (threads x16, 2000 us latency) 3888 misses read 56.35 GB waited 6.33 s 
+nvme_fixed generated: 128 tok, 3.99 tok/s | experts on disk (io_uring qd32) 5741 misses read 44.70 GB waited 4.80 s 
+nvme_auto generated: 128 tok, 3.98 tok/s | experts on disk (io_uring qd32) 5739 misses read 44.71 GB waited 4.75 s 
+nvme_auto_r8 generated: 128 tok, 3.58 tok/s | experts on disk (io_uring qd32) 3880 misses read 56.33 GB waited 3.72 s 

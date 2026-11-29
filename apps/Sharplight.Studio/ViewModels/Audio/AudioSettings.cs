@@ -11,5 +11,5 @@ namespace Sharplight.Studio.ViewModels.Audio;
 /// <param name="MusicOptions">The music generation settings (guidance, sampling, seed).</param>
 /// <param name="Generation">The diffusion music request without its prompt and lyrics (the page's texts).</param>
 /// <param name="GenerationOptions">The diffusion settings (steps, guidance, shift, seed).</param>
-internal sealed record AudioSettings(AudioCodecOptions Codec, VoiceActivityOptions VoiceActivity, AudioClassificationOptions Tagging, AudioSeparationOptions Separation, MusicGenerationRequest Music,
+internal sealed record AudioSettings(AudioCodecOptions Codec, VoiceActivityDetectionOptions VoiceActivity, AudioClassificationOptions Tagging, AudioSeparationOptions Separation, MusicGenerationRequest Music,
     MusicGenerationOptions MusicOptions, AudioGenerationRequest Generation, AudioGenerationOptions GenerationOptions);

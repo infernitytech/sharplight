@@ -9,7 +9,7 @@ namespace Sharplight.Llm;
 /// One sequence of autoregressive inference over a compiled decoder graph. Owns the position
 /// counter; persistent state (KV cache, recurrent state) lives inside the compiled model.
 /// Not thread-safe: use one session per sequence and drive it from one thread at a time. Create with
-/// <see cref="LlmModel.CreateSession"/>; most callers use it through a <see cref="Generator"/>.
+/// <see cref="LlmModel.CreateSession(string, long?)"/>; most callers use it through a <see cref="Generator"/>.
 /// <para>Encoder-decoder models (<see cref="IsEncoderDecoder"/>): the first <see cref="Process(ReadOnlySpan{int})"/> of a context takes
 /// the source sequence, runs the encoder over it and starts the decoder with the model's start token; later calls continue the
 /// decoder (generated tokens). <see cref="Position"/> counts decoder rows.</para>
@@ -38,6 +38,8 @@ public sealed class InferenceSession : IDisposable
     private float[] _embBuf = [];
     private float[] _maskBuf = [];
     private float[] _mediaBuf = [];
+    private readonly Value? _steering;          // layers steered by reasoning effort (Raon-1): every row's factor
+    private float[] _steeringBuf = [];
     private readonly int _posAxes;
     private readonly int _textPositionAxes;   // leading position axes that carry a text token's position (the rest are 0)
     private readonly int _maxTokens;
@@ -97,6 +99,15 @@ public sealed class InferenceSession : IDisposable
     /// <summary>The compiled graph (placement plan, profiling and device state).</summary>
     public CompiledModel Compiled => _compiled;
     /// <summary>
+    /// The reasoning efforts the graph steers by (its <see cref="InputRole.SteeringScale"/> input, Raon-1); null for a graph without the input.
+    /// </summary>
+    public ReasoningEffortSteering? ReasoningEfforts { get; }
+    /// <summary>
+    /// The steering factor every row of the following passes carries (<see cref="ReasoningEffortSteering.TryGetScale"/> of the sequence's effort);
+    /// starts at the default effort's. Ignored by graphs without <see cref="InputRole.SteeringScale"/>.
+    /// </summary>
+    public float SteeringScale { get; set; }
+    /// <summary>
     /// Whether the session runs an encoder-decoder model: the first <see cref="Process(ReadOnlySpan{int})"/> of a context encodes the
     /// source sequence (see the class remarks).
     /// </summary>
@@ -113,8 +124,9 @@ public sealed class InferenceSession : IDisposable
     /// the session fills its sequence tables and fixed block tables; null for the plain graph.
     /// </param>
     /// <param name="contextLength">Rows of the context (default: the compiled context length).</param>
+    /// <param name="efforts">The model's reasoning efforts (<see cref="ReasoningEffortSteering.Read"/>), used when the graph takes <see cref="InputRole.SteeringScale"/>.</param>
     internal InferenceSession(CompiledModel compiled, CompiledModel? encoder = null, int decoderStartToken = 0, int textPositionAxes = WellKnown.DefaultTextPositionAxes,
-        SessionKvLayout? kvLayout = null, int? contextLength = null)
+        SessionKvLayout? kvLayout = null, int? contextLength = null, ReasoningEffortSteering? efforts = null)
     {
         _encoder = encoder;
         _textPositionAxes = textPositionAxes;
@@ -129,6 +141,13 @@ public sealed class InferenceSession : IDisposable
         _mediaWeightMask = _graph.TryInput(InputRole.MediaWeightMask);
         _samplingParams = _graph.TryInput(InputRole.SamplingParameters);
         _lookahead = _graph.TryInput(InputRole.AttentionLookahead);
+        _steering = _graph.TryInput(InputRole.SteeringScale);
+        if (_steering is not null)
+        {
+            ReasoningEfforts = efforts ?? throw new ArgumentException("The graph takes reasoning-effort steering factors, but the model lists no reasoning efforts.", nameof(efforts));
+            SteeringScale = efforts.DefaultScale;
+        }
+
         _hidden = _embeddings is null ? 0 : (int)_embeddings.Shape[-1].Fixed;
         _posAxes = _positions is null ? 0 : (int)_positions.Shape[-1].Fixed;
         if (_positions is not null && _positions.Rank == 1)
@@ -354,6 +373,17 @@ public sealed class InferenceSession : IDisposable
 
     private void Execute(int T, bool wantLogits)
     {
+        if (_steering is not null)
+        {
+            if (_steeringBuf.Length < T)
+            {
+                _steeringBuf = new float[_maxTokens];
+            }
+
+            _steeringBuf.AsSpan(0, T).Fill(SteeringScale);
+            _compiled.SetInput<float>(_steering, _steeringBuf.AsSpan(0, T));
+        }
+
         if (_outputRows is not null)
         {
             _compiled.SetInput<int>(_outputRows, [T - 1]);

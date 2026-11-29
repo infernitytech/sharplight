@@ -14,7 +14,7 @@ namespace Sharplight.AspNetCore;
 /// mean and the forecast of every quantile level. Missing values are <c>null</c>; a flat array of numbers is one series. The series are forecast
 /// independently (batched into shared model passes where the model supports it, see <see cref="ITimeSeriesForecaster.ForecastBatchAsync"/>), unless the
 /// request has <c>covariates</c> (<c>[{ "name", "history": [...], "future": [...] }]</c>) or sets <c>"joint": true</c>: then the series are the aligned targets of
-/// one multivariate request (<see cref="TimeSeriesForecastRequest"/>, Chronos-2). Forecasters are registered with <see cref="AddSharplightTimeSeriesForecaster"/>,
+/// one multivariate request (<see cref="TimeSeriesForecastRequest"/>, Chronos-2). Forecasters are registered with <c>services.AddSharplightTimeSeriesForecaster(...)</c>,
 /// or come from the server's <c>ModelHost</c> (task kind <c>time-series</c>) when <see cref="SharplightServerOptions.ServeHostModels"/> is on;
 /// <c>MapSharplightServer</c> maps the endpoint when there is one.
 /// </summary>
@@ -31,41 +31,6 @@ namespace Sharplight.AspNetCore;
 /// </example>
 public static class TimeSeriesApi
 {
-    extension(IServiceCollection services)
-    {
-        /// <summary>
-        /// Serves a forecaster on <c>/v1/timeseries/forecast</c> under <paramref name="name"/>: <paramref name="forecaster"/>, or the container's
-        /// <see cref="ITimeSeriesForecaster"/> when it is <see langword="null"/> (resolved when the endpoint is mapped).
-        /// </summary>
-        /// <param name="forecaster">The forecaster, or <see langword="null"/> for the container's.</param>
-        /// <param name="name">The model name clients pass.</param>
-        /// <param name="configure">Adjusts the registered <see cref="TimeSeriesModels"/> (default model, limits), or <see langword="null"/>.</param>
-        public IServiceCollection AddSharplightTimeSeriesForecaster(ITimeSeriesForecaster? forecaster = null, string name = "default",
-            Action<TimeSeriesModels>? configure = null)
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            var models = services.FirstOrDefault(d => d.ServiceType == typeof(TimeSeriesModels))?.ImplementationInstance as TimeSeriesModels;
-            if (models is null)
-            {
-                models = new TimeSeriesModels();
-                services.AddSingleton(models);
-            }
-
-            if (forecaster is not null)
-            {
-                models.Forecasters[name] = forecaster;
-            }
-            else
-            {
-                services.AddSingleton(new PendingTimeSeriesForecaster(name));
-            }
-
-            models.DefaultForecaster ??= name;
-            configure?.Invoke(models);
-            return services;
-        }
-    }
-
     extension(IEndpointRouteBuilder routes)
     {
         /// <summary>
@@ -187,7 +152,7 @@ public static class TimeSeriesApi
     }
 
     // A forecast array; non-finite values (a diverging model) become null, which JSON can carry.
-    private static JsonArray Values(float[] values)
+    private static JsonArray Values(IReadOnlyList<float> values)
         => new([.. values.Select(value => float.IsFinite(value) ? JsonValue.Create(value) : null)]);
 
     /// <summary><c>series</c>: an array of series (arrays of numbers or null), or one series as a flat array.</summary>

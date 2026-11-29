@@ -55,6 +55,12 @@ namespace Sharplight.Vision;
 /// <item><c>media_weight_rows</c>: which rows of an image use the language model's media weight set (layers with <c>media.</c> weights, visual
 /// experts): <c>all</c> (the default) | <c>all_but_last</c> (CogVLM: the end row uses the text weights);</item>
 /// <item><c>image_token</c> (text of the prompt placeholder that expands to the image rows; default <c>&lt;|image_pad|&gt;</c>);</item>
+/// <item><c>image_placeholder</c> (default none): plain text the chat template writes for an image (Kimi K3's
+/// <c>&lt;|kimi_image_placeholder|&gt;</c>, no token of its own); the prompt text has it replaced by <c>image_token</c> before tokenization
+/// (<see cref="WithImageTokens"/>);</item>
+/// <item><c>image_prompt</c> (default none): <c>kimi_k31</c> (<see cref="KimiK31ImagePrompt"/>) writes an image as
+/// <c>&lt;|media_begin|&gt;image WxH&lt;|media_content|&gt;</c>, its rows, <c>&lt;|media_end|&gt;</c> with the original image size, as Kimi K3.1's
+/// processor (<c>make_image_prompt</c>) and llama.cpp do; a frame already around the placeholder is replaced;</item>
 /// <item><c>deepstack_layers</c> (int[], ascending tower layer indices; default none): DeepStack (Qwen3-VL). The output of each listed
 /// layer is merged like the final hidden states and projected by its own merger; the results are appended to the embedding row, which is
 /// then <see cref="EmbeddingWidth"/> = out_hidden_size·(1 + count) wide. The language model adds the k-th appended block to the hidden
@@ -78,7 +84,9 @@ namespace Sharplight.Vision;
 /// <c>resize.pad_value</c> (0-255 scale, default 0), only an image whose padded area exceeds max_pixels is first resized (aspect preserved, sides
 /// rounded to multiples of patch_size·merge_size); <c>navit</c>, Kimi-VL / K2.5 / K3.1: scaled by min(1, √(P / (max(1, ⌊w/p⌋)·max(1, ⌊h/p⌋))), S·p / w,
 /// S·p / h) with P = max_pixels / patch_size² patches and S = <c>resize.side_limit</c> (default 512) patches per side, the sides truncated (at least 1, at
-/// most S·p), then padded like <c>pad</c>),
+/// most S·p), then padded like <c>pad</c>; <c>longest_edge</c>, transformers' Pixtral processor: shrunk (never enlarged) so that the longer side fits
+/// <c>resize.longest_edge</c> (sides floored), then both sides rounded up to multiples of patch_size·merge_size; an image still above max_pixels
+/// (the encoder's token bound) is then resized as <c>smart</c> does),
 /// <c>image_begin_token</c> / <c>image_end_token</c> (texts of tokens that frame the image rows of the prompt);</item>
 /// <item>Gemma 3 towers: <c>merger.pool</c> with <c>merger.pool.scale</c> <c>mean</c> (the plain average; the default <c>sqrt_hidden</c> is Gemma 4's
 /// √hidden-scaled mean), no standardization, then the RMS norm with the weight <c>vision.merger.pool_norm.weight</c> when present (the soft-embedding
@@ -217,6 +225,11 @@ public sealed record VisionParameters
     public const string ImageSliceFrame = "image";
     /// <summary>Name of the output of the vision-encode graph, f32 [M, <see cref="EmbeddingWidth"/>].</summary>
     public const string EmbeddingsOutput = "embeddings";
+    /// <summary>
+    /// <see cref="ImagePrompt"/> of Kimi K3.1: <c>&lt;|media_begin|&gt;</c>, the text <c>image {width}x{height}</c> of the original image size,
+    /// <c>&lt;|media_content|&gt;</c>, the image rows, <c>&lt;|media_end|&gt;</c>.
+    /// </summary>
+    public const string KimiK31ImagePrompt = "kimi_k31";
     /// <summary>The image placeholder of the Qwen-VL chat templates, the default <see cref="ImageToken"/>.</summary>
     public const string DefaultImageToken = "<|image_pad|>";
     /// <summary>Symbol of the patch count N.</summary>
@@ -256,6 +269,11 @@ public sealed record VisionParameters
     /// and at most <see cref="ResizeSideLimit"/> patches per side, then padded like <see cref="PadResize"/>.
     /// </summary>
     public const string NavitResize = "navit";
+    /// <summary>
+    /// transformers' PixtralImageProcessor resize (Hugging Face Mistral 3 / Pixtral), see <see cref="ResizeMode"/>: the longer side shrunk to
+    /// <see cref="LongestEdge"/>, both sides rounded up to whole merge units.
+    /// </summary>
+    public const string LongestEdgeResize = "longest_edge";
     /// <summary>The Qwen-VL M-RoPE image positions, the default <see cref="ImagePositions"/>.</summary>
     public const string MropeImagePositions = "mrope";
     /// <summary>HunyuanVL's sequential image positions (see <see cref="ImagePositions"/>).</summary>
@@ -387,7 +405,7 @@ public sealed record VisionParameters
     public string ResizePassOrder { get; init; } = HorizontalResizePassOrder;
     /// <summary>Side of the square tiles a tiled tower (Idefics3) cuts the image into, in pixels; 0 = no tiling.</summary>
     public int TileSize { get; init; }
-    /// <summary>With <see cref="TileSize"/>: the longer side of the image before it is fitted to whole tiles.</summary>
+    /// <summary>With <see cref="TileSize"/>: the longer side of the image before it is fitted to whole tiles; with <see cref="LongestEdgeResize"/>: the longest side of a resized image.</summary>
     public int LongestEdge { get; init; }
     /// <summary>
     /// Tiling and prompt layout of a tiled image: <see cref="Idefics3TileLayout"/>, <see cref="Lfm2TileLayout"/>, <see cref="InternVlTileLayout"/>,
@@ -408,7 +426,10 @@ public sealed record VisionParameters
     public bool Standardize { get; init; }
     /// <summary>Whether the normalized pixels are rounded to bfloat16 as the processor computes them (Llama 4: rescale and normalize in bfloat16).</summary>
     public bool NormalizeBfloat16 { get; init; }
-    /// <summary>How images are resized: <see cref="SmartResize"/>, <see cref="FitBudgetResize"/>, <see cref="PadResize"/> or <see cref="NavitResize"/>.</summary>
+    /// <summary>
+    /// How images are resized: <see cref="SmartResize"/>, <see cref="FitBudgetResize"/>, <see cref="PadResize"/>, <see cref="NavitResize"/> or
+    /// <see cref="LongestEdgeResize"/>.
+    /// </summary>
     public string ResizeMode { get; init; } = SmartResize;
     /// <summary>With <see cref="NavitResize"/>: the most patches per side (the processor's patch_limit_on_one_side).</summary>
     public int ResizeSideLimit { get; init; } = 512;
@@ -474,6 +495,24 @@ public sealed record VisionParameters
     public string ImageAttention { get; init; } = CausalImageAttention;
     /// <summary>Text of the prompt placeholder that expands to one row per merged image token.</summary>
     public string ImageToken { get; init; } = DefaultImageToken;
+    /// <summary>
+    /// Plain text the chat template writes for an image instead of <see cref="ImageToken"/> (Kimi K3's <c>&lt;|kimi_image_placeholder|&gt;</c>,
+    /// which the tokenizer splits into ordinary tokens); empty for none. <see cref="WithImageTokens"/> replaces it before tokenization.
+    /// </summary>
+    public string ImagePlaceholder { get; init; } = "";
+    /// <summary>The prompt layout of an image's rows: empty (the architecture's own) or <see cref="KimiK31ImagePrompt"/>.</summary>
+    public string ImagePrompt { get; init; } = "";
+
+    /// <summary>
+    /// <paramref name="prompt"/> with every <see cref="ImagePlaceholder"/> replaced by <see cref="ImageToken"/>, as the model's processor
+    /// replaces the template's placeholder text before tokenization; unchanged without an <see cref="ImagePlaceholder"/>.
+    /// </summary>
+    /// <param name="prompt">The rendered prompt text.</param>
+    public string WithImageTokens(string prompt)
+    {
+        ArgumentNullException.ThrowIfNull(prompt);
+        return ImagePlaceholder.Length > 0 ? prompt.Replace(ImagePlaceholder, ImageToken, StringComparison.Ordinal) : prompt;
+    }
     /// <summary>Per-channel mean of the input normalization.</summary>
     public float[] ImageMean { get; init; } = [0.5f, 0.5f, 0.5f];
     /// <summary>Per-channel standard deviation of the input normalization.</summary>
@@ -640,6 +679,8 @@ public sealed record VisionParameters
             MediaWeightRows = Get("media_weight_rows", AllMediaWeightRows),
             ImageAttention = Get("image_attention", CausalImageAttention),
             ImageToken = Get("image_token", DefaultImageToken),
+            ImagePlaceholder = Get("image_placeholder", ""),
+            ImagePrompt = Get("image_prompt", ""),
             DeepstackLayers = Get("deepstack_layers", Array.Empty<int>()),
             VitMergerLayer = Get("vit_merger.layer", -1),
             ResamplerQueries = Get("resampler.queries", 0),
@@ -793,6 +834,11 @@ public sealed record VisionParameters
             Set("resize.pass_order", ResizePassOrder);
         }
 
+        if (TileSize <= 0 && ResizeMode == LongestEdgeResize)
+        {
+            Set("resize.longest_edge", LongestEdge);
+        }
+
         if (TileSize > 0)
         {
             Set("tile_size", TileSize);
@@ -877,6 +923,17 @@ public sealed record VisionParameters
         {
             Set("image_token", ImageToken);
         }
+
+        if (ImagePlaceholder.Length > 0)
+        {
+            Set("image_placeholder", ImagePlaceholder);
+        }
+
+        if (ImagePrompt.Length > 0)
+        {
+            Set("image_prompt", ImagePrompt);
+        }
+
         if (DeepstackLayers.Length > 0)
         {
             Set("deepstack_layers", DeepstackLayers);
@@ -984,10 +1041,11 @@ public sealed record VisionParameters
         }
 
         if (RopeLayout is not (PairedRopeLayout or SplitRopeLayout or InterleavedRopeLayout or PairwiseRopeLayout or AlternatingRopeLayout)
-            || ResizeMode is not (SmartResize or FitBudgetResize or PadResize or NavitResize) || ResizeSideLimit <= 0)
+            || ResizeMode is not (SmartResize or FitBudgetResize or PadResize or NavitResize or LongestEdgeResize) || ResizeSideLimit <= 0
+            || (ResizeMode == LongestEdgeResize && LongestEdge <= 0))
         {
             throw new InvalidDataException(
-                $"vision: rope.layout '{RopeLayout}' (paired, split, interleaved, pairwise, alternating), resize.mode '{ResizeMode}' (smart, fit_budget, pad, navit) or resize.side_limit {ResizeSideLimit} is not supported.");
+                $"vision: rope.layout '{RopeLayout}' (paired, split, interleaved, pairwise, alternating), resize.mode '{ResizeMode}' (smart, fit_budget, pad, navit, longest_edge with resize.longest_edge) or resize.side_limit {ResizeSideLimit} is not supported.");
         }
 
         if (ClassToken && (WindowSize > 0 || (RopeBase > 0 && (HasLayout || (TileSize > 0 && TileLayout != Llama4TileLayout)))))

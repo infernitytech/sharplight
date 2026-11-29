@@ -169,6 +169,17 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   pp512 / 2048 / 8192 1.01 / 0.97 / 0.91x (prefill attention, ~210 TFLOPS, is the long-prompt gap), decode within the run spread; one
   multi-output matvec for q / k / v at one row, bit-identical (72 fewer launches per Qwen3-8B step; -1.4 to -9 % where launches run in
   order, unchanged under CUDA's concurrent lanes); the serving text check no longer flags Markdown. Next: §116.4.
+  Round 50 (§141, #59, RTX PRO 4500): `attn_prefill_native` is level with vLLM 0.34's FLASH_ATTN (FA2) per 2,048-row pass (6,144 keys
+  before: 1.634 against 1.626 ms) and Qwen3-8B-FP8 pp8192 is 1.02x of vLLM there; what costs is the last wave of short grids (512
+  blocks: 6.2 waves on 82 SMs, 2.7 on the PRO 6000's 188). A tail split gives the last wave's query tiles 2-4 key ranges (device-side
+  plan from n_past, fixed-order merge): prefill attention -3.4 % at pp8192, -4 to -8 % per pass at 6-14K keys, pp32768 +2.1 % (1.05x of
+  vLLM). Measured and not kept: software-pipelined S = Q · Kᵀ (ptxas hoists the MMAs anyway), FN_MR = 2 at head size 128 (spills),
+  8,192-row passes (+1 %). Next: the MMA issue-bound core (§141.5).
+  Re-measured on the RTX PRO 6000 (§143, #199): Qwen3-8B-FP8 pp512 / 2048 / 8192 / 32768 1.09 / 1.07 / 1.01 / 1.05-1.09x of vLLM 0.33
+  (the GPU time is §116.1's; the host side caught up). The tail split is neutral on 188 SMs (kernel +7 % at 2K keys, -2 % at d 256 from
+  6K; per-device gate: #205); one 8,192-row pass takes 11-13 % off the attention but only 1.7 % off the wall time, so
+  `AutomaticMaxBatchTokens` stays 2,048 (serving steps would hold the other streams 4x longer). `s42_gap.sh` needs
+  `SL_ARGS="--provider cuda"` (the default provider is Vulkan).
 - **Feed round 1 (§74)**: the verified feed's GGUF K-quant models fully on the GPU against llama.cpp b11177, CUDA and Vulkan (Gemma 4
   31B, Qwen3.8 27B, Qwen3-8B, all Q4_K_M). The largest gap was attention at head sizes above 128: Gemma 4's 512-wide global layers ran
   the per-(head, query) kernel (Gemma prefill 0.32-0.79x of llama.cpp, 36 % of pp2048), and the 256-wide layers of both large models
@@ -190,6 +201,18 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   Qwen3-8B 2.93 / 2.30 / 2.02 / 1.79x at 16-64 sequences (from 2.09-1.67x), Qwen3.8 27B 3.45-2.62x, Gemma 4 31B 2.65x at 16. 64-query
   `fe` blocks at head size 512 (Gemma 4 31B 128K prefill on Vulkan 513 → 705 tok/s), q8_0 caches on the wide decode forms of both
   providers (Qwen3.8 27B at 32K 1.39x / 1.15x of llama.cpp with q8_0 KV), a row norm + group + row norm in one launch. Next: §83.9.
+- **Feed round 6, Gemma 4 31B at 128K (§140)**: on a 32 GB card with the same statistic as §107, decode after a 128K prompt is 25.20 ±
+  0.04 tok/s against llama.cpp's 24.41 ± 0.14 (1.03x; §79's 0.80x was closed by §81's tensor-core decode attention). q8_0 caches on the
+  hand-written CUDA prefill attention (raw rows staged and converted per tile, also at head size 512): Gemma's 8K q8_0 prompt 251 →
+  1624 tok/s, 1.04x / 1.06x of llama.cpp at 8K / 32K with q8_0 KV. Next: Vulkan's `fe` at head size 512 (32-key tiles, q8_0; #198).
+- **Feed round 7, RTX 4090 (§137)**: the three feed models on a 24 GB Ada card against llama.cpp b11177: decode level on CUDA (1.00-1.09x)
+  and 5-14 % ahead on Vulkan, batched decode 1.4-2.7x at 16-64 sequences, but CUDA prefill 0.58-0.78x (K-quant prompt GEMMs, #182) and
+  Vulkan prefill 0.80-1.0x. The CUDA int-dot matvec at 2-8 rows runs one weight row per workgroup (decode steps at 4 rows -35 to -39 %,
+  Gemma 4 31B at 8 sequences 0.54x → 0.67x of llama.cpp). Next: the K-quant decode GEMM from 5 rows on CUDA (#209), Gemma at 32K on 24 GB (#210).
+- **CUDA prefill on Ada (§147)**: K-quant / Q8_0 prompt GEMMs on a hand-written int8 MMA GEMM (`native_gemm_int8`, llama.cpp's MMQ
+  scheme: q8_1 activations, per-32-value scales in the f32 epilogue): Qwen3-8B Q4_K_M on the RTX 4090 at 1.02 / 1.03 / 1.00 / 0.97x of
+  llama.cpp CUDA at pp512 / 2048 / 8192 / 32768 (was 0.58-0.78x). Prompt logits now carry 8-bit activation noise on Ada, as llama.cpp's.
+  Next: sm_120 (#215), the kernel's staging (~220 of 660 TOPS) and q8_1 rows from the dual store (#216).
 - **Serving round 1 (§60)**: a per-step serving profile (`SHARPLIGHT_STEP_PROFILE`), asynchronous CUDA / Vulkan executions with token
   streaming overlapped with the next step, first runs of a shape launched while they are recorded, and window-sized KV caches for
   sliding-window layers (`window_kv`: gpt-oss's window layers hold 0.07 instead of 12 GiB at 4 x 128K, so four 128K streams fit:
@@ -302,19 +325,20 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   - strided concatenation slices from Resize (batch-strided) and plain fused elementwise kernels (any outer strides, §120)
     only: convs / GEMMs would need an output batch stride;
   - convnext b8 1.5x strict (low-K GEMMs, split-K reductions); raft 1.25x strict / 1.04x fast (SIMT bmm for the
-    correlation volume, about 290 small concats); Faster / Mask R-CNN on the CPU backend 2.1-2.3x of ORT CPU;
+    correlation volume, about 290 small concats);
   - `fes` for head sizes above 64; a compute-unit query (VK_NV_shader_sm_builtins / VK_AMD_shader_core_properties)
     instead of the per-device-type `ConcurrentWorkgroups`;
-  - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; encoder GEMMs stream each layer's weights
-    from DRAM (vit b1 1.1x, resnet50 b8 1.05x).
+  - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; CPU vit b8 1.03x of ORT CPU after the
+    L2-blocked GEMM on prepacked weights (§152; Faster / Mask R-CNN on the CPU now 0.86 / 0.98x, vit b1 1.00x, resnet50 b8 0.95x).
 - **Sharplight Studio**: desktop app (Avalonia) for model search, download, conversion, chat and serving.
   Sizing round 2 (studio.md "Load options"): the load panel shows the engine's own footprint for one slot (window-sized session caches,
   KV type) with a GPU / CPU (expert) offload / does-not-fit verdict, the longest context that fits on the GPU and with offload, and what
   the other KV cache type saves; the device memory figures are read again when a picker opens, after loads and unloads and every 5 s
   while one is visible; the feed's variant ladders show a per-variant fit. Gemma 4 31B Q4_K_M: weights and state 20.7 GiB at 32K and
-  28.2 GiB at 128K (23.0 GiB with q8_0), the total adds an activation bound of ~3.1 GiB at the 512-row prompt batch. Next: feed
-  packages record the session footprint (the feed's figures are the plain graph's, larger for sliding-window models), a tighter
-  activation bound for single-sequence sessions.
+  28.2 GiB at 128K (23.0 GiB with q8_0), the total adds an activation bound of ~3.1 GiB at the 512-row prompt batch. Done in #30: feed
+  packages record the session footprint (`LlmModel.EstimateSessionFootprint`: window rings, so sliding-window models are no longer
+  overstated), and the single-sequence activation bound counts one logits row as the session compiles it (Gemma 4 31B: ~1.2 GiB from the
+  shapes instead of 3.1 GiB; to be confirmed on the GPU with `SizingRealModelTests`, `SHARPLIGHT_STUDIO_GPU_SIZING=1`).
 
 ## Performance ideas
 
@@ -325,8 +349,9 @@ GPU (Vulkan):
   needs a deeper kernel-managed pipeline within the 48 KB of shared memory Vulkan exposes.
   The down projection's E4M3 rows cannot come from the dual GEMM's store: a 128-output tile costs ~240 µs per 2,048-row
   layer to save ~45 µs of quantize_fp8 (§118.3).
-- **K-quant MMQ**: the integer-dot path for Q4_K / Q5_K / Q6_K is still 6 % slower than the f16 path on the 27B
-  Q4_K_M (§24.4) and stays opt-in; any int8 path changes greedy output against the f16 default. 27B Q4_K_M prefill
+- **K-quant MMQ**: the generated integer-dot GEMM (`mmq.slang`) for Q4_K / Q5_K / Q6_K is still 6 % slower than the f16 path on the 27B
+  Q4_K_M (§24.4) and stays opt-in; any int8 path changes greedy output against the f16 default. On GeForce Ada the hand-written
+  int8 MMA GEMM takes these formats by default (§147); other devices are not measured yet (#215). 27B Q4_K_M prefill
   is still 2–4 % behind llama.cpp CUDA (§18).
 - **MoE expert GEMMs**: gpt-oss is at 0.95x / 1.10x of llama.cpp CUDA at pp512 / pp2048 and 0.97x in decode (§24);
   sinks now run on the causal `fe` (§118: attention 8.7 → 3.1 ms per 2,048 rows, pp8192 +21 %), so of the 2,048-row gap to our CUDA
@@ -334,6 +359,10 @@ GPU (Vulkan):
   the two split-tile launches no longer wait on a barrier (pp512 +10 %, §28.2).
   Left: the expert GEMM's weight fetch (64-row tiles still about 65 % full before the split launch), and the
   dual gate/up and slot-sum fusions for the batched expert GEMM (they cover the int-dot matvec only).
+  #66 (§142): expert-sorted activation rows from one base address (dual gate / up -5 %) and the dual gate / up gemm_cm2 storing the
+  down projection's sorted f16 rows (its gather skipped): pp2048 / pp8192 +3 / +6 %, 0.74x of our CUDA provider at both sizes (CUDA re-measured: 31,974 / 29,619 tok/s). Scales
+  through shared memory, shallower activation prefetch, GPF 3-4 and other tile layouts measured slower (§142.4): the 128-row tile
+  is register- and latency-bound at 8 warps per SM within 48 KiB; the slot-sum fusion is still open.
   Serving (§43): 16-64 sequences now take the grouped GEMM from half the expert count of items (16 streams +48-79 %).
   Round 8 (§46): an expert-grouped form of the skinny GEMM (16-row expert tiles, MXFP4 fetched raw and decoded after the MMAs)
   serves up to 12 items per expert (direct path) and the per-item matvec hands over at a quarter of the experts: gpt-oss-20b
@@ -384,7 +413,31 @@ GPU (Vulkan):
   experts; CUDA split decode copies from the page-locked cache slots. DeepSeek-V3.1 Q4_K_M (405 GB) on the 62 GB / 32 GB pod: 0.9-1.2 tok/s
   decode, reads at the disk's 7.3 GB/s. Next: next-layer expert prediction to overlap the reads with the GPU part of the step, spare VRAM
   as a second cache tier, prefill on the GPU from the cache slots (streamed chunks), Vulkan imports of the slots, io_uring on a host that
-  allows it, DirectStorage / GPUDirect Storage readers, a frequency-aware admission (the hit rate is 38-41 % with 8 % of the experts cached).
+  allows it, DirectStorage / GPUDirect Storage readers.
+  Round 7 (§138): frequency-aware eviction (uses counted over every pass, kept after eviction, halved as a pool ages; a newcomer used once is the
+  next to go) replaces the segmented LRU: Qwen3.6-35B-A3B with ~9 % of its experts cached 35-48 → 55 % hits, 9-27 % fewer bytes read (equal at 26 %
+  cached); an access trace (`SHARPLIGHT_EXPERT_TRACE`) and an offline replay (`bench/expert_cache_sim.py`, Belady's optimum 17 points higher at
+  8 %). Next: next-layer expert prediction, spare VRAM as a second tier, GPU prefill from the slots, Vulkan slot imports, GPUDirect Storage.
+  Round 8 (§145): next-layer expert prediction: the next layer's router copied onto the current hidden state (a CPU segment before the
+  layer's experts), the best 5 of 8 predicted experts read behind the layer's own reads and held until their pass: misses -47-53 %, bytes
+  +2-7 %, CUDA split decode of Qwen3.6-35B-A3B 1.3-1.5x, outputs unchanged (81 % of the predictions right; with them the replay's waits
+  drop below Belady's without prediction). Next: prediction for prefill, confidence-based admission, spare VRAM as a second tier, GPU
+  prefill from the slots, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host.
+  Round 9 (§144): a prefetch race fixed (since round 7 a slot taken for a read ahead could be taken again in the same loop, so multi-pass
+  prefill with a large cache computed with wrong experts, the logits changing run to run); the largest automatic pass (2048 rows) when experts
+  stay on disk: a 1705-token prompt reads 2.1-2.5x fewer bytes (31 / 23 against 65 / 57 GB), prefill 0-12 % faster on this 4 GB/s host. Admission by the router's score measured no
+  better than a rank count (kept as `SHARPLIGHT_EXPERT_PREDICT_MASS`). Next: predicting two layers ahead, spare VRAM as a second tier, GPU
+  prefill from the slots, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host.
+  Round 10 (§151): predicting two layers ahead (`SHARPLIGHT_EXPERT_PREDICT_AHEAD=2`, opt-in) measured on emulated slow drives
+  (`SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` / `_LATENCY_US`) and in a timed replay: no gain where reads are bandwidth-bound (the drive is
+  already busy), at most 5 % fewer waits with a per-read latency, where reading all 8 ranks one layer ahead with 32 reads in flight gains
+  more (waits -21 %). CUDA split decode text is still not reproducible run to run (the time-measured split, not the race). Next (#235):
+  spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1.
+  Round 11 (§156): the read depth and the prediction's ranks are chosen at load from a probe of the drive (`ExpertReadTuning`): the thread
+  reader doubles its depth (up to 64) while the throughput still scales, and every rank is read ahead where one read takes ≥ 8 reads' share
+  of the bandwidth. With 5 ms per read: 8 → 32-64 in flight and all ranks, waits -29 / -34 %, decode +16 / +70 %; NVMe, bandwidth limits and 2 ms per
+  read keep best 5. Next (#257): io_uring ring depth, spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction,
+  Vulkan slot imports, GPUDirect Storage, DeepSeek-V3.1.
 - **Chunked delta rule, split form**: tried and dropped (#115, benchmarks §134). FLA's split (short sequential state pass,
   chunk-parallel W / U0 and output kernels) made 27B prefill 1–4 % slower on Vulkan and CUDA: the new kernels are bound by
   memory traffic and the sequential pass only got 1.6x shorter. The patch is in `bench/results/s134/`. The remaining
@@ -392,9 +445,9 @@ GPU (Vulkan):
 - **Chunked scans for other recurrences**: Mamba-2 SSD runs on the chunked delta-rule kernels (benchmarks §135; computing
   C Bᵀ once per group instead of per head is open, #162); RWKV-7 needs a formulation for its per-channel decay and low-rank
   term (FLA `chunk_dplr`, #161).
-- **ONNX `LinearAttention`**: the delta / gated delta rules with Hq = Hkv and per-head decay run on the chunked delta-rule
-  kernels (benchmarks §132); the linear / gated rules (a β-free chunked variant), per-key-dim decay and grouped query
-  heads still take the per-column kernel.
+- **ONNX `LinearAttention`**: all four rules with a per-head decay (or none), grouped query heads included, run on the
+  chunked delta-rule kernels (benchmarks §132, §159); only per-key-dim decay takes the per-column kernel. Grouped heads
+  carry each key/value head's state once per query head (#159 follow-up: one state per key/value head).
 
 CPU:
 
@@ -404,7 +457,8 @@ CPU:
   conv (§25); channels-last convs with layout propagation are done (§30). Winograd F(4x4, 3x3) on the channels-last layout
   (§117): 1.2-2.3x per isolated conv at 3.6x the direct conv's (still f32-class) error, but inside models only AVX2 at batch
   ≥ 4 gains (ResNet-50 b8 -10 %), so it is on there and off with AVX-512 (`SHARPLIGHT_CPU_WINOGRAD`); its transformed
-  weights from DRAM and cross-CCD operand traffic are the limits. Next: cheaper b1 pooling / global-mean ops.
+  weights from DRAM and cross-CCD operand traffic are the limits. Channels-last pooling runs four channel vectors per
+  pass with a separable form for stride-1 windows (§153: 2.3-2.8x per pool in ResNet-50 / yolov10n, under 1 % of either model now).
 - 128-bit GEMM / channels-last conv kernels for the v128 tier and channels-last on NEON are done (§121). The v128 tier
   has SSSE3 `pmaddubsw` int dots and tiled attention too (§124: decode near AVX2, prefill ~half of it). Next: an int8 GEMM
   for prompt-sized quantized matmuls on every tier (#80); SVE kernels.
@@ -442,7 +496,7 @@ Devices without f16 matrix units keep strict. Open: the q4 decoders and the SIMT
   Chunked prefill overlaps the stages; several decoders over one pipeline overlap their steps. Round 2 (§115): f16 / bf16 boundary
   values (`RemoteSegmentOptions.BoundaryPrecision`, half the bytes per hop); the per-step protocol cost measured at ~0.1 ms on an idle
   machine (round 1's 0.15-0.35 ms was a contended pod). Next: decode micro-batches inside one serving engine, concurrent executions on a
-  worker, an RDMA transport.
+  worker, verifying the RDMA transport (`RdmaSegmentTransport`, #58: verbs over a TCP bootstrap, tested on an in-process fabric) on hardware.
 - Later: tensor and expert parallel across nodes for RDMA networks (InfiniBand / RoCE) and large MoE models; over TCP the
   per-layer all-reduces cost several milliseconds per token.
 
@@ -467,5 +521,9 @@ llama.cpp's ARM CPU and Adreno OpenCL backends. Not started.
 ## Other
 
 - `optimize` command for `.slm` packages: done (`sharplight-convert optimize`, see [model-format.md](model-format.md)).
-- Device-profile open issues (offline compilation for devices not present).
+- Re-quantizing `.slm` weights without the source: done (`sharplight-convert quantize`, #44; llama.cpp mixes such as Q4_K_M, importance matrices from `llama-imatrix`, Q2_K / Q3_K / IQ4_NL / IQ4_XS encoders, #245). Open: an engine-side calibration pass that collects the importance matrix itself, IQ2 / IQ3 encoders.
+- Offline compilation for devices not present: portable code for any exported or shipped profile (Vulkan, CUDA, Metal), and
+  profiles of known NVIDIA GPU models built without the device (`IKnownDeviceCatalog`, `precompile --profile cuda:rtx-4090`, #34).
+  Open: driver-independent cubins compiled offline for a known model's real architecture, known Apple GPU families for Metal,
+  choosing a known device in Studio's precompile dialog (follow-up issues of #34).
 - Known flake: an occasional `vkCreateDevice` failure when tests create devices in parallel.

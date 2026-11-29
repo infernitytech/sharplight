@@ -111,4 +111,73 @@ public sealed class ServingChatClientTests
         Assert.Equal(9, request.MaxTokens);
         Assert.Equal("p", request.CachePartition);
     }
+
+    [Fact]
+    public void EachResultOfAToolMessageIsItsOwnTurn()
+    {
+        var (engine, service, _) = Create();
+        using var _ = engine;
+        using var client = new ServingChatClient(service);
+        var request = client.CreateRequest(
+        [
+            new ChatMessage(ChatRole.User, "Weather in Paris and Rome?"),
+            new ChatMessage(ChatRole.Assistant,
+            [
+                new FunctionCallContent("call_1", "weather", new Dictionary<string, object?> { ["city"] = "Paris" }),
+                new FunctionCallContent("call_2", "weather", new Dictionary<string, object?> { ["city"] = "Rome" }),
+            ]),
+            new ChatMessage(ChatRole.Tool,
+            [
+                new FunctionResultContent("call_1", "sunny"),
+                new FunctionResultContent("call_2", System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string, int> { ["celsius"] = 21 })),
+                new FunctionResultContent("call_3", new Dictionary<string, object?> { ["ok"] = true }),
+            ]),
+        ], null);
+
+        Assert.Equal(["user", "assistant", "tool", "tool", "tool"], request.Messages.Select(message => message.Role));
+        Assert.Equal(2, request.Messages[1].ToolCalls!.Count);
+        Assert.Equal(("call_1", "sunny"), (request.Messages[2].ToolCallId, request.Messages[2].Content));
+        Assert.Equal(("call_2", "{\"celsius\":21}"), (request.Messages[3].ToolCallId, request.Messages[3].Content));
+        Assert.Equal(("call_3", "{\"ok\":true}"), (request.Messages[4].ToolCallId, request.Messages[4].Content));
+    }
+
+    [Fact]
+    public void ReasoningAtTheModelsDefaultEffort()
+    {
+        var defaulted = new ChatOptions
+        {
+            Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Medium },
+            AdditionalProperties = new() { [ServingChatClient.ReasoningModelDefaultProperty] = true },
+        };
+        Assert.Equal((true, (string?)null), ServingChatClient.Reasoning(defaulted));
+        Assert.Equal((true, (string?)null), ServingChatClient.Reasoning(defaulted.Clone()));
+        Assert.Equal((true, (string?)null), ServingChatClient.Reasoning(new ChatOptions { AdditionalProperties = new() { [ServingChatClient.ReasoningModelDefaultProperty] = true } }));
+
+        // Another effort wins over the flag; without the flag medium is an explicit medium.
+        defaulted.Reasoning = new ReasoningOptions { Effort = ReasoningEffort.High };
+        Assert.Equal((true, "high"), ServingChatClient.Reasoning(defaulted));
+        defaulted.Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None };
+        Assert.Equal((false, "none"), ServingChatClient.Reasoning(defaulted));
+        Assert.Equal((true, "medium"), ServingChatClient.Reasoning(new ChatOptions { Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Medium } }));
+        Assert.Equal(((bool?)null, (string?)null), ServingChatClient.Reasoning(null));
+    }
+
+    [Fact]
+    public void AnEventWithSeveralPartsKeepsThemAll()
+    {
+        static ChatResponseUpdate Create(IList<AIContent> contents) => new(ChatRole.Assistant, contents);
+        var update = ServingChatClient.ToUpdate(new ChatEvent(0, Content: "hi", Reasoning: "think", ToolCall: new ToolCall("c", "f", "{}"),
+            Finish: Sharplight.Llm.Serving.Chat.ChatFinishReason.ToolCalls, Usage: new GenerationUsage(3, 2, 1)), Create)!;
+
+        Assert.IsType<TextReasoningContent>(update.Contents[0]);
+        Assert.Equal("hi", Assert.IsType<TextContent>(update.Contents[1]).Text);
+        Assert.Equal("f", Assert.IsType<FunctionCallContent>(update.Contents[2]).Name);
+        var usage = Assert.IsType<UsageContent>(update.Contents[3]).Details;
+        Assert.Equal((3L, 2L, 1L), (usage.InputTokenCount!.Value, usage.OutputTokenCount!.Value, usage.CachedInputTokenCount!.Value));
+        Assert.Equal(Microsoft.Extensions.AI.ChatFinishReason.ToolCalls, update.FinishReason);
+
+        Assert.Null(ServingChatClient.ToUpdate(new ChatEvent(0, Logprobs: []), Create));
+        Assert.Throws<InvalidOperationException>(() => ServingChatClient.ToUpdate(new ChatEvent(0, Finish: Sharplight.Llm.Serving.Chat.ChatFinishReason.Error, Error: "boom"), Create));
+        Assert.Throws<InvalidOperationException>(() => ServingChatClient.ToUpdate(new ChatEvent(0, Finish: Sharplight.Llm.Serving.Chat.ChatFinishReason.Timeout), Create));
+    }
 }

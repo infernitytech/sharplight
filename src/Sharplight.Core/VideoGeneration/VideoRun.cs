@@ -48,8 +48,8 @@ internal sealed record VideoRun
     /// <summary>Preview every that many steps (0: none).</summary>
     public required int PreviewInterval { get; init; }
 
-    /// <summary>Explicit initial noise, or <see langword="null"/>.</summary>
-    public required float[]? InitialNoise { get; init; }
+    /// <summary>Explicit initial noise, or empty.</summary>
+    public required ReadOnlyMemory<float> InitialNoise { get; init; }
 
     /// <summary>Graph dimensions for a size other than the model's default, or <see langword="null"/>.</summary>
     public required IReadOnlyDictionary<string, long>? Dimensions { get; init; }

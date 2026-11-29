@@ -70,12 +70,17 @@ graph segment ──GraphLowerer──▶ KernelProgram (launches, buffers, args
   (`ICompiledSegment.CopyStateRows`: recurrent-state snapshots for prefix caching, copy-on-write of a forked slot's KV block) are
   `cuMemcpyDtoDAsync` on the segment's stream, waited for, so hybrid prefix caching and `n` > 1 forks work as on Vulkan.
 - **Module loading.** `CudaDevice` loads each kernel once: its cubin from the model-level cache (`cubin/<kernel hash>`) or the per-user
-  artifact store when present, otherwise it links the PTX into a cubin with the driver's JIT (`cuLinkCreate` / `cuLinkAddData` /
-  `cuLinkComplete`), records it in the cache (so the next load skips the JIT) and loads it with `cuModuleLoadData`.
+  artifact store when present, else the architecture's cubin NVRTC compiled without a device (`cubin-arch/<kernel hash>`, see
+  [two-stage precompilation](#two-stage-precompilation)), otherwise it links the PTX into a cubin with the driver's JIT (`cuLinkCreate` /
+  `cuLinkAddData` / `cuLinkComplete`), records it in the cache (so the next load skips the JIT) and loads it with `cuModuleLoadData`. An
+  architecture cubin the driver rejects (built by a newer CUDA major version than the driver's) is replaced by the linked PTX
+  (`CudaDevice.ArchCubinsRejected`, `SHARPLIGHT_CUDA_TRACE=1` names the kernel).
 - **Device features** use the neutral names: `fp16`, `subgroup_ops`, `int_dot` (`dp4a`) and `subgroup_size_control` (the warp size
   is fixed at 32) on every listed GPU; from compute capability 8.0 the tensor-core features `matrix_f16`, `matrix_bf16`, `matrix_int8`,
   `matrix_mma_layout`, the `bf16` type, `native_gemm_f16` and `native_gemm_kquant`; from 8.9 (Ada, Hopper, Blackwell) `matrix_fp8`, `fp8` and
-  `native_gemm_fp8` ([kernels written in CUDA C++](#kernels-written-in-cuda-c)); from 9.0 `tensor_copies`; on 12.x with a CUDA 12.9
+  `native_gemm_fp8` ([kernels written in CUDA C++](#kernels-written-in-cuda-c)); on 8.9 (Ada) `native_gemm_int8` and `native_gemm_int8_preferred` (the int8 MMA prompt
+  GEMM for every format it takes), on 12.x `native_gemm_int8` alone (the int8 MMA prompt GEMM for Q4_K / Q5_K from 256 rows and large Q8_0
+  products from 128; [benchmarks.md §155](benchmarks.md)); from 9.0 `tensor_copies`; on 12.x with a CUDA 12.9
   driver or later `block_scaled_fp8` (the block-scaled E4M3 MMA, used only in the opt-in block-scaled FP8 mode), `block_scaled_fp4` (the
   block-scaled E2M1 MMA: the FP4 GEMM of NVFP4 weights) and `register_reallocation`
   (`setmaxnreg`: the FP8 GEMM's copy warpgroup); `library_gemm` when cuBLASLt is installed
@@ -143,11 +148,59 @@ The provider implements the contract of [model-format.md](model-format.md#two-st
 | --- | --- | --- | --- |
 | portable (`CompilePortableAsync`, profile) | Slang → CUDA C++ → NVRTC → PTX for `compute_XY` | code tier, `provider=cuda kind=ptx target=ptx_XY`, entries `kernel/<hash>` | NVRTC, no GPU |
 | device (`CompileDeviceSpecificAsync`, opened device) | PTX → cubin with the driver's JIT | binary tier, `kind=cubin`, matched on GPU name, CUDA driver version and kernel ABI, entries `cubin/<hash>` | the driver |
+| device without the device (`IOfflineDeviceCodeCompiler.CompileWithDeviceCodeAsync`, profile) | CUDA C++ → NVRTC → PTX and SASS for `sm_XY` in one pass | code tier as above, plus binary tier `kind=cubin-arch target=sm_XY`, matched on the compute capability and kernel ABI (`compiler=nvrtc-<version>` recorded), entries `cubin-arch/<hash>` | NVRTC, no GPU |
 
 `PortableCodeFormat` is `ptx`; a device profile's `CodeTarget` is `ptx_<major><minor>` (`ptx_120` for compute capability 12.0), so one
 portable set serves every GPU of that compute capability and, through the driver's PTX JIT, newer ones. A model precompiled with both
 stages (`sharplight-convert precompile`, or the CLI's `--save`) loads on a machine without NVRTC: the kernels come from the package
 as PTX and cubins, and nothing is compiled.
+
+**GPUs that are not present.** The set matches every GPU of the compute capability, but which kernels a load asks for also depends on
+the SM count (grid sizes, split-K and stream-K plans, attention tails), the opt-in shared memory and the features (driver version,
+cuBLASLt), so PTX built for another model of the same compute capability serves only the kernels that happen to coincide. For a
+complete set without the GPU, compile for the model itself: `CudaProvider` is an `IKnownDeviceCatalog` over `CudaKnownGpus`
+(Tesla T4 to RTX PRO 6000 Blackwell; name, compute capability, SMs, memory) and builds the profile a live device of that model
+exports (`CudaDeviceProperties.FromKnown`, the same `ToDeviceInfo` / `CudaCodeGenerator.CreateProfile` path, `compute_units` included;
+UUID and PCI bus left out). `KnownDeviceOptions.Driver` is the target's CUDA version (default 13.0, the oldest that runs NVRTC 13.0's
+PTX ISA 9.0; older is rejected), `OptionalFeatures` = `library_gemm` when cuBLASLt is installed there (compute capability 8.0+).
+`sharplight-convert precompile model.slm --profile cuda:rtx-4090` (or a file from `profile --known cuda:<model> --driver ...`). Add a
+model to the table by its `cuDeviceGetName` name and SM count (`profile --device cuda:N` prints both); `KnownGpuProfileTests` checks
+the table entry of a live GPU against its exported profile and that the offline PTX serves its whole load.
+
+**Binary tier without the device (#250).** A profile also gets machine code: `precompile --profile cuda:<model>` (tier `all`, the
+default, or `--tier binary`) runs the workload once on a `CudaProfileDevice` whose `NvrtcTranslator` compiles every kernel to PTX and,
+from the same source, to a cubin for the real architecture (`-arch=sm_XY`, `NvrtcTranslator.ArchCubins`; the family-specific
+`sm_XYf` for `SL_FAMILY_ARCH` kernels; a kernel that already carries its NVRTC cubin, `SL_NVRTC_SASS`, reuses it). The returned PTX
+is unchanged, so the kernel keys are the same as the portable stage's. Stored PTX is reused only where its `cubin-arch/<hash>` is
+stored too (`ArchCubinCache`): the others are translated again, since a cubin can only be built from the source. The set is matched
+on `target=sm_XY` and `abi`, not on the GPU model or driver: a cubin runs on every GPU of that compute capability and, by CUDA's
+minor version compatibility, under every driver of the NVRTC's CUDA major version or later; NVRTC 13.0 cubins therefore cover every
+driver the provider supports (13.0+). The NVRTC version is recorded (`compiler=nvrtc-13.0`) but not matched, so the loading machine
+needs no NVRTC. A device prefers its driver's own cubins (the driver's `ptxas` is the newer one and was faster for most kernels,
+[benchmarks.md §92](benchmarks.md)), then the architecture's, then the PTX. Cost on `tiny-random-qwen1` for `cuda:rtx-4090`
+(44 kernels, fedora-ws under load from other jobs): 10.4-17.4 s for both tiers against 7.1-9.6 s for the PTX alone, 1.4 MiB of
+cubins next to 1.9 MiB of PTX.
+`KnownGpuProfileTests.ArchitectureCubinsForTheKnownProfileServeTheLiveDevice` (GPU) checks that they serve a live load with no
+JIT and reports the load time against the PTX JIT. `DeviceFeatures.KernelBinaries` disabled (`--disable-features kernel_binaries`)
+produces no cubins.
+
+Measured on a live RTX 4090 (driver 13.3, the profile's default driver 13.0; #265, [benchmarks.md §201](benchmarks.md)). The test passes:
+87 kernels, 0 linked from PTX, 0 cubins rejected. Kernel load time summed over the loading threads, with the driver's JIT cache off
+(`CUDA_CACHE_DISABLE=1`): 6.3-7.0 s from PTX against 0.83-0.94 s from the sm_89 cubins. With the driver's cache warm (`~/.nv/ComputeCache`)
+the PTX loads take 1.0-1.1 s. Qwen3-8B Q4_K_M, cold loads (empty per-user store, JIT cache off), 4 interleaved rounds:
+
+| | code tier only (driver JIT) | code + arch cubins |
+|---|---|---|
+| `precompile --profile cuda:rtx-4090` | 30 s, +36.7 MiB | 50 s, +54.0 MiB (17.4 MiB of cubins) |
+| kernels of the decode graph | 274 linked, 72-99 s summed | 0 linked, 4.2-4.7 s summed |
+| `Compiled 'decode'` | 3.7-4.7 s | 1.73-1.88 s |
+| process wall to the first token (`-p Hello -n 1`) | 4.97-5.09 s | 2.89-3.01 s |
+| decode tok/s, `--bench 512` / `2048` (median of rounds) | 163.8 / 157.3 | 164.8 (+0.6 %) / 158.6 (+0.8 %) |
+| prefill tok/s at 512 / 2048 | 14 683 / 14 752 | 14 654 / 14 707 (−0.2 / −0.3 %, noise) |
+
+The NVRTC cubins are no slower at run time. Decode is slightly faster, and prefill is within the noise. So loads keep the order:
+the driver's cubins, then the architecture's cubins, then the PTX. The architecture's cubins halve the time to the first token, and run
+as fast as the driver's code. A load served by them stores nothing in `cubin/`, so the device keeps using them.
 
 ### Shared memory
 
@@ -282,6 +335,26 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   16 rows 69.8 → 67.4 µs, 16-sequence step -1.0 % ([benchmarks.md §84](benchmarks.md)); the dual pair is slower on it (141.8 against
   131.5 µs) and stays on `gemm_fp8_native.cu`. `SHARPLIGHT_FP8_DECODE_KERNEL=0` / `=1`: off / also for dual pairs.
 
+- **`gemm_mmq_native.cu`** (`native_gemm_int8`, set on compute capability 8.9, where GeForce cards run f16 MMAs with f32 accumulation
+  at half rate and int8 at four times that, and on 12.x with narrower rules, below): prompt-sized products (from 65 rows, `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS`) of Q4_K, Q5_K, Q6_K
+  and Q8_0 weights on `mma.sync.m16n8k32` s8 (Q6_K: two m16n8k16 per 32 values, one per 16-value scale), llama.cpp's MMQ scheme: the
+  activations quantized to q8_1 per 32 values (`quantize_q8_1`), the weights unpacked to int8 rows in shared memory, each 32-value
+  block's int32 sums scaled into f32 accumulators with the weight's sub-block scale / minimum and the activation block's scale. The
+  MMAs start from the bits of 1.5 · 2^23, so the sum reads as a float without a conversion, and `fma(F, d_w, -1.5 · 2^23 · d_w)` is
+  the exactly rounded `d_w · C` (three FFMAs per accumulator and block). 128 weight rows x 64 / 128 tokens per block of 8 warps, 128-value
+  K steps (activations by `cp.async`, weights through registers during the previous step's MMAs) in two stages; a dual gate / up form
+  (`MQN_DUAL`, interleaved rows, the activation product in the store; `SHARPLIGHT_NATIVE_MMQ_DUAL=0`), which also stores the product's
+  q8_1 rows for a following int8 GEMM (`MQN_Y8`, the down projection: no `quantize_q8_1` launch, and no f32 rows when that GEMM is
+  the only reader; bit-identical to the separate quantization; `SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0` off, [benchmarks.md §187](benchmarks.md)), and a K split for grids under
+  half the SMs, reduced in the last block per tile. With the feature the K-quant formats take the int8 GEMMs by default (rows 33-64
+  stay on the K-quant decode GEMM); `SHARPLIGHT_NATIVE_MMQ=0` keeps gemm_cm2 (or the generated `mmq.slang` for its formats), `=1`
+  enables it on other devices from 8.0 for measurements. Qwen3-8B Q4_K_M pp512 6919 → 12419 tok/s on the RTX 4090 (mean of the runs, 1.02x of
+  llama.cpp CUDA; [benchmarks.md §147](benchmarks.md)). Prompt passes then carry 8-bit activations, as llama.cpp's do. On Blackwell
+  12.x (f16 at full rate, int8 at twice that; no `native_gemm_int8_preferred`) it serves Q4_K / Q5_K from 256 rows and Q8_0 from 128 rows
+  for the matmuls Q8_0 takes the int8 GEMMs for anyway (N and K of at least 4096); Q6_K (its 6-bit unpack makes the kernel 15-30 % slower
+  than gemm_cm2 there) and smaller batches keep the f16 GEMMs ([benchmarks.md §155](benchmarks.md)). `SHARPLIGHT_NATIVE_MMQ=1` applies the
+  Ada rules anywhere, `SHARPLIGHT_NATIVE_MMQ_FORMATS` / `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS` override the formats / rows.
+
 - **`gemm_kq_native.cu`** (`native_gemm_kquant`, compute capability 8.0+): K-quant (Q4_K, Q5_K, Q6_K, the GGUF block layout) projections
   at decode batches of 9-64 rows (single matmuls from the first batch past the matvec, `SHARPLIGHT_NATIVE_KQ_MIN_ROWS`), the q / k / v
   multi-output form, and a dual gate / up form (`KQ_DUAL`: the tiles interleave the rows of both matrices, 32 outputs of each per block, and
@@ -365,7 +438,11 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   the accumulator layout. The block shares 64-key K / V tiles copied with `cp.async` into a two-stage ring (three at head size 128, where the
   block has the SM to itself: +0.5-1 % at 16K-128K, `SHARPLIGHT_ATTN_STAGES`; 16-byte chunks, XOR swizzle; `ldmatrix` for K, `ldmatrix.trans` for V), one block barrier per tile. Masks are applied only on tiles that cross a row's
   limits (diagonal, window start), and tiles a warp's rows cannot see are skipped by a warp-uniform branch. Blocks run the longest query
-  tiles first. With multi-sequence runs grid y enumerates the query tiles of all runs (ceil(T / tile rows) + runs blocks, each finds
+  tiles first. Single-sequence passes of 16-64 query tiles and at most 8 waves (head sizes 128-256, f16 caches, no window or chunk) take
+  a tail split (`FN_TAIL`, `SHARPLIGHT_ATTN_TAIL=0` off): extra grid rows for pieces; each block evaluates eight candidate plans (which of the
+  shortest query tiles get 2-4 key ranges) in a fluid model of the block scheduler on n_past, one per warp, and pieces publish partials
+  that the last one to arrive merges in piece order (deterministic; unsplit tiles are bit-identical to the plain grid). Qwen3-8B shapes,
+  2,048 rows: -2 to -5 % per pass from 2K keys, head size 256 -5 to -8 % ([benchmarks.md §141](benchmarks.md)). With multi-sequence runs grid y enumerates the query tiles of all runs (ceil(T / tile rows) + runs blocks, each finds
   its run by a warp prefix sum), so short prompts launch no empty blocks ([benchmarks.md §80.2](benchmarks.md)). For multi-sequence runs (serving's prompt and mixed steps) a block takes the query heads of one KV head
   (`FN_HG`, a multiple of the warps per block; each K / V tile feeds all of them): gpt-oss-20b, 8 prompts of 256 rows, 72.3 → 69.2 µs
   per layer ([benchmarks.md §82](benchmarks.md); `SHARPLIGHT_ATTN_HG=1` / `=0` everywhere / nowhere). It serves sliding windows, chunked attention, soft caps, sinks, grouped-query heads, multi-sequence runs (also paged)

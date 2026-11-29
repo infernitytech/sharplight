@@ -291,7 +291,8 @@ public sealed partial class GraphLowerer
     /// the batches <paramref name="decode"/> of up to <paramref name="rowsMax"/> rows: one per (token tile rows, K split), with the bias
     /// store, the row scales of a row-ranged copy of x at byte <paramref name="rangeScales"/> and the <paramref name="extra"/> macros (the
     /// multi-output form's); the split-K partial slices and the arrival counters they use. The <paramref name="dual"/> form's tiles cover
-    /// the interleaved rows of two matrices (2 <paramref name="n"/> rows), its source starting with <paramref name="prefix"/> (the epilogue).
+    /// the interleaved rows of two matrices (2 <paramref name="n"/> rows) with the K split of one matrix's launch, its source starting with
+    /// <paramref name="prefix"/> (the epilogue).
     /// </summary>
     private (KernelVariant[] Variants, TensorRef Scratch, TensorRef Arrivals) NativeKQuantVariants(DataType type, long n, long k, long rowsMax, bool bias,
         long? rangeScales, IReadOnlyDictionary<string, string>? extra, Func<Bindings, bool> decode, Func<Bindings, long> rowsOf, string prefix = "",
@@ -302,7 +303,11 @@ public sealed partial class GraphLowerer
         bool multi = extra?.ContainsKey("MULTI") == true;
         long columns = Grid.Div(tileRowsTotal, NativeKQuantColumns * CoopKQuantWeightTiles(multi));
         long steps = k / 256;
-        int Split(long rows) => NativeKQuantSplit(columns * Grid.Div(rows, NativeKQuantTileRows(rows)), steps, NativeKQuantTileRows(rows));
+        // The dual form splits K as each of its matrices would on its own launch (n rows, not 2 n), so its sums equal the separate
+        // launches' bit for bit (#387: at 40 rows on the RTX PRO 4500 the separate Q4_K [1024 → 2048] launches split in two, the dual
+        // grid of twice their tiles not at all).
+        long splitColumns = Grid.Div(n, NativeKQuantColumns * CoopKQuantWeightTiles(multi));
+        int Split(long rows) => NativeKQuantSplit(splitColumns * Grid.Div(rows, NativeKQuantTileRows(rows)), steps, NativeKQuantTileRows(rows));
         // One variant per (token tile rows, split) over the served batches; the split depends on rows only through the token tiles.
         var configs = new SortedSet<(int TileRows, int Split)>();
         for (long rows = NativeKQuantMinRows; rows <= rowsMax; rows++)

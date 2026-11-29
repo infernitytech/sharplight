@@ -4,9 +4,16 @@ namespace Sharplight.Runtime.Experts;
 
 /// <summary>
 /// Reads through one io_uring (Linux 5.6+, raw system calls, no liburing): the reads of a batch are queued as <c>IORING_OP_READ</c> entries,
-/// up to the ring's depth in flight, on files opened with <c>O_DIRECT</c>; a reaper thread waits for completions, finishes the batches and
+/// up to the reader's depth in flight, on files opened with <c>O_DIRECT</c>; a reaper thread waits for completions, finishes the batches and
 /// queues what did not fit. Created through <see cref="TryCreate"/>, which fails where the kernel or a seccomp profile refuses io_uring.
 /// </summary>
+/// <remarks>
+/// The ring has room for <see cref="ExpertReadTuning.MaxDepth"/> reads (or the depth asked for, if more); the reads in flight are capped in
+/// software at the depth, which <see cref="TryWiden"/> raises up to the ring's room (the store's probe does on a drive whose reads wait on a
+/// latency, docs/benchmarks.md section 157). A diagnostic latency per read (<see cref="ExpertReaders.ReadLatencyVariable"/> with
+/// <c>SHARPLIGHT_EXPERT_READER=io_uring</c>) puts a kernel timeout linked ahead of every read (<c>IORING_OP_TIMEOUT</c> with
+/// <c>IORING_TIMEOUT_ETIME_SUCCESS</c>, Linux 5.16+): the read holds its place in flight for the latency, like a read from a network volume.
+/// </remarks>
 internal sealed unsafe class IoUringExpertReader : IExpertReader
 {
     private const long SetupSyscall = 425;
@@ -14,6 +21,10 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     private const uint EnterGetEvents = 1;
     private const byte OpNop = 0;
     private const byte OpRead = 22;
+    private const byte OpTimeout = 11;
+    private const byte SqeLink = 1 << 2;
+    private const uint TimeoutEtimeSuccess = 1 << 5;
+    private const ulong TimeoutUserData = 1UL << 62;
     private const long SqRingOffset = 0;
     private const long CqRingOffset = 0x8000000;
     private const long SqesOffset = 0x10000000;
@@ -38,7 +49,9 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     private readonly uint* _cqTail;
     private readonly uint _cqMask;
     private readonly byte* _cqes;
-    private readonly int _depth;
+    private readonly int _capacity;
+    private readonly long* _latency;
+    private int _depth;
     private readonly Lock _lock = new();
     private readonly Pending?[] _inFlight;
     private readonly Stack<int> _freeTags = new();
@@ -54,10 +67,19 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
         public long Done { get; set; }
     }
 
-    private IoUringExpertReader(int ring, in Parameters p, int depth)
+    private IoUringExpertReader(int ring, in Parameters p, int depth, int capacity, long latencyNanoseconds)
     {
         _ring = ring;
-        _depth = depth;
+        _capacity = capacity;
+        _depth = Math.Clamp(depth, 1, capacity);
+        if (latencyNanoseconds > 0)
+        {
+            // struct __kernel_timespec; the kernel copies it when it prepares a timeout, the ring keeps it for its lifetime anyway.
+            _latency = (long*)NativeMemory.Alloc(2 * sizeof(long));
+            _latency[0] = latencyNanoseconds / 1_000_000_000;
+            _latency[1] = latencyNanoseconds % 1_000_000_000;
+        }
+
         _sqMapBytes = p.SqOffsets.Array + p.SqEntries * sizeof(uint);
         _cqMapBytes = p.CqOffsets.Cqes + p.CqEntries * (uint)CqeBytes;
         _sqesBytes = p.SqEntries * (nuint)SqeBytes;
@@ -73,8 +95,8 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
         _cqTail = (uint*)(cq + p.CqOffsets.Tail);
         _cqMask = *(uint*)(cq + p.CqOffsets.RingMask);
         _cqes = cq + p.CqOffsets.Cqes;
-        _inFlight = new Pending?[depth];
-        for (int i = depth - 1; i >= 0; i--)
+        _inFlight = new Pending?[capacity];
+        for (int i = capacity - 1; i >= 0; i--)
         {
             _freeTags.Push(i);
         }
@@ -84,16 +106,47 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     }
 
     /// <inheritdoc/>
-    public string Name => $"io_uring qd{_depth}";
+    public string Name => $"io_uring qd{Depth}" + (_latency != null ? $", {(_latency[0] * 1_000_000_000 + _latency[1]) / 1000} us latency" : "");
+
+    /// <inheritdoc/>
+    public int Depth => Volatile.Read(ref _depth);
+
+    /// <summary>Reads the ring has room for: the most <see cref="TryWiden"/> raises the depth to.</summary>
+    public int Capacity => _capacity;
+
+    /// <inheritdoc/>
+    /// <remarks>Raises the cap on the reads in flight, up to <see cref="Capacity"/>; the reader never gets narrower.</remarks>
+    public bool TryWiden(int depth)
+    {
+        lock (_lock)
+        {
+            if (_disposed || (depth > _depth && _depth >= _capacity))
+            {
+                return false;
+            }
+
+            if (depth > _depth)
+            {
+                Volatile.Write(ref _depth, Math.Min(depth, _capacity));
+                SubmitWaiting();
+            }
+
+            return true;
+        }
+    }
 
     /// <inheritdoc/>
     public bool SupportsDeviceDestinations => false;
 
-    /// <summary>Sets up a ring of <paramref name="depth"/> entries, or says why io_uring is unavailable.</summary>
-    /// <param name="depth">Reads in flight at most (rounded up to a power of two by the kernel).</param>
+    /// <summary>
+    /// Sets up a ring with room for <paramref name="depth"/> reads and at least <see cref="ExpertReadTuning.MaxDepth"/>, or says why io_uring is
+    /// unavailable.
+    /// </summary>
+    /// <param name="depth">Reads in flight at most until <see cref="TryWiden"/> raises it.</param>
     /// <param name="reader">The reader, or null.</param>
     /// <param name="reason">Why it failed, or null.</param>
-    public static bool TryCreate(int depth, out IoUringExpertReader? reader, out string? reason)
+    /// <param name="latencySeconds">An emulated latency per read (a diagnostic), or 0 for none.</param>
+    public static bool TryCreate(int depth, out IoUringExpertReader? reader, out string? reason, double latencySeconds = 0)
     {
         reader = null;
         reason = null;
@@ -103,8 +156,13 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
             return false;
         }
 
+        depth = Math.Max(1, depth);
+        int capacity = Math.Max(depth, ExpertReadTuning.MaxDepth);
+        long latency = (long)(Math.Max(0, latencySeconds) * 1e9);
+        // A read with a latency takes two entries (the timeout and the read linked to it).
+        uint entries = (uint)(latency > 0 ? 2 * capacity : capacity);
         var p = default(Parameters);
-        long fd = LinuxFileNative.Syscall(SetupSyscall, depth, (long)&p, 0, 0, 0, 0);
+        long fd = LinuxFileNative.Syscall(SetupSyscall, entries, (long)&p, 0, 0, 0, 0);
         if (fd < 0)
         {
             int errno = Marshal.GetLastPInvokeError();
@@ -119,7 +177,8 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
 
         try
         {
-            reader = new IoUringExpertReader((int)fd, p, (int)Math.Min(p.SqEntries, (uint)depth));
+            capacity = (int)Math.Min(p.SqEntries / (latency > 0 ? 2u : 1u), (uint)capacity);
+            reader = new IoUringExpertReader((int)fd, p, depth, capacity, latency);
             return true;
         }
         catch (Exception e)
@@ -162,12 +221,19 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     {
         uint tail = *_sqTail;
         int added = 0;
-        while (_waiting.Count > 0 && _freeTags.Count > 0)
+        while (_waiting.Count > 0 && _capacity - _freeTags.Count < _depth)
         {
             var pending = _waiting.Dequeue();
             int tag = _freeTags.Pop();
             _inFlight[tag] = pending;
             var file = (ExpertFileHandle)pending.Read.File;
+            if (_latency != null)
+            {
+                WriteEntry(tail, OpTimeout, -1, 0, (nint)_latency, 1, TimeoutUserData | (ulong)tag, SqeLink, TimeoutEtimeSuccess);
+                tail++;
+                added++;
+            }
+
             WriteEntry(tail, OpRead, file.Descriptor, pending.Read.Offset + pending.Done, pending.Read.Destination.HostAddress + (nint)pending.Done,
                 (uint)(pending.Read.Length - pending.Done), (ulong)tag);
             tail++;
@@ -183,16 +249,18 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
         Enter((uint)added, 0, 0);
     }
 
-    private void WriteEntry(uint tail, byte op, int fd, long offset, nint address, uint length, ulong userData)
+    private void WriteEntry(uint tail, byte op, int fd, long offset, nint address, uint length, ulong userData, byte flags = 0, uint opFlags = 0)
     {
         uint index = tail & _sqMask;
         byte* sqe = (byte*)_sqes + index * SqeBytes;
         new Span<byte>(sqe, SqeBytes).Clear();
         sqe[0] = op;
+        sqe[1] = flags;
         *(int*)(sqe + 4) = fd;
         *(long*)(sqe + 8) = offset;
         *(long*)(sqe + 16) = address;
         *(uint*)(sqe + 24) = length;
+        *(uint*)(sqe + 28) = opFlags;
         *(ulong*)(sqe + 32) = userData;
         _sqArray[index] = index;
     }
@@ -237,8 +305,9 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
                 byte* cqe = _cqes + (head & _cqMask) * CqeBytes;
                 ulong userData = *(ulong*)cqe;
                 int result = *(int*)(cqe + 8);
-                if (userData == WakeUserData)
+                if (userData == WakeUserData || (userData & TimeoutUserData) != 0)
                 {
+                    // The wake-up, or the emulated latency ahead of a read (it expired: -ETIME; it failed: the read reports ECANCELED).
                     continue;
                 }
 
@@ -272,7 +341,8 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     {
         if (result < 0)
         {
-            pending.Batch.FailRead(new IOException($"io_uring read of '{pending.Read.File.Path}' at {pending.Read.Offset} failed: errno {-result}."));
+            pending.Batch.FailRead(new IOException($"io_uring read of '{pending.Read.File.Path}' at {pending.Read.Offset} failed: errno {-result}."
+                + (result == -125 && _latency != null ? " (the emulated latency's timeout failed: it needs Linux 5.16+)" : "")));
             return;
         }
 
@@ -321,6 +391,7 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
         LinuxFileNative.Munmap(_cqMap, _cqMapBytes);
         LinuxFileNative.Munmap(_sqMap, _sqMapBytes);
         LinuxFileNative.Close(_ring);
+        NativeMemory.Free(_latency);
     }
 
     /// <summary><c>struct io_uring_params</c>.</summary>

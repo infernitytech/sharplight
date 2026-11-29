@@ -17,6 +17,10 @@ internal sealed unsafe class CopyOp : CpuOp
     private int _split;
     private long _splitDim;
     public override string Name => "Copy";
+
+    /// <inheritdoc />
+    public override string Detail => $"{Layout.Describe(_x)} > {Layout.Describe(_y)}";
+
     public CopyOp(TRef x, TRef y)
     {
         _x = x;
@@ -47,6 +51,20 @@ internal sealed unsafe class CopyOp : CpuOp
                     _split = k;
                     _splitDim = _x.Dims[k];
                 }
+            }
+
+            int last = _x.Rank - 1;
+            if (_x.Strides[_split] == 1 && _x.Strides[last] != 1 && _y.Strides[last] == 1 && _x.Dims[last] >= 2 * Mem.TransposeTile)
+            {
+                // A transposing copy split along the source's contiguous axis makes every task read all source lines for a
+                // few elements each: split along the destination's contiguous axis instead, in whole transpose tiles.
+                _split = last;
+                _splitDim = _x.Dims[last];
+                long tiles = (_splitDim + Mem.TransposeTile - 1) / Mem.TransposeTile;
+                int tileChunks = (int)Math.Min(tiles, want);
+                _chunkRows = (tiles + tileChunks - 1) / tileChunks * Mem.TransposeTile;
+                CpuParallel.For((int)((_splitDim + _chunkRows - 1) / _chunkRows), _body);
+                return;
             }
 
             int chunks = (int)Math.Min(_splitDim, want);

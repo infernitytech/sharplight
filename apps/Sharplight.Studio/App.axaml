@@ -13,7 +13,9 @@
              xmlns:audio="using:Sharplight.Studio.ViewModels.Audio"
              xmlns:image="using:Sharplight.Studio.ViewModels.Image"
              xmlns:video="using:Sharplight.Studio.ViewModels.Video"
+             xmlns:classify="using:Sharplight.Studio.ViewModels.Classify"
              xmlns:timeseries="using:Sharplight.Studio.ViewModels.TimeSeries"
+             xmlns:threed="using:Sharplight.Studio.ViewModels.ThreeD"
              xmlns:vision="using:Sharplight.Studio.ViewModels.Vision"
              x:Class="Sharplight.Studio.App"
              RequestedThemeVariant="Dark">
@@ -51,11 +53,17 @@
     <DataTemplate DataType="video:VideoEnhancementPageViewModel">
       <views:VideoEnhancementPage />
     </DataTemplate>
+    <DataTemplate DataType="classify:ClassifyPageViewModel">
+      <views:ClassifyPage />
+    </DataTemplate>
     <DataTemplate DataType="vision:VisionPageViewModel">
       <views:VisionPage />
     </DataTemplate>
     <DataTemplate DataType="timeseries:TimeSeriesPageViewModel">
       <views:TimeSeriesPage />
+    </DataTemplate>
+    <DataTemplate DataType="threed:ThreeDPageViewModel">
+      <views:ThreeDPage />
     </DataTemplate>
     <DataTemplate DataType="models:ModelsPageViewModel">
       <views:ModelsPage />

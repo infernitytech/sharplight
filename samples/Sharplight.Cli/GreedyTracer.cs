@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using Sharplight.Samples;
 
 namespace Sharplight.Cli;
 
@@ -16,12 +18,23 @@ internal static class GreedyTracer
         var tokenizer = loaded.Model.Tokenizer;
         string text = settings.UseChatTemplate ? TextGenerator.RenderChat(loaded, settings.Prompt) : settings.Prompt;
         int[] prompt = tokenizer.Encode(text, addSpecial: !settings.UseChatTemplate, parseSpecial: true);
+        if (loaded.Session.ReasoningEfforts is { } efforts)
+        {
+            loaded.Session.SteeringScale = efforts.TryGetScale(settings.ReasoningEffort, out float scale) ? scale
+                : throw new SampleException($"Unknown reasoning effort '{settings.ReasoningEffort}'; the model knows {string.Join(", ", efforts.Names)}.");
+        }
 
         var ids = new List<int>();
         var gaps = new List<object[]>();
         float margin = float.MaxValue;
         var sw = Stopwatch.StartNew();
         TimeSpan prefill = default;
+        // Diagnostics (#125): SHARPLIGHT_TRACE_IDS=<id,id,...> feeds these ids instead of the greedy ones (teacher forcing, so two
+        // runtimes are compared on the same history); SHARPLIGHT_TRACE_LOGITS=<file> stores every step's logits as raw float32.
+        int[]? forced = Environment.GetEnvironmentVariable("SHARPLIGHT_TRACE_IDS") is { Length: > 0 } forceList
+            ? [.. forceList.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(int.Parse)]
+            : null;
+        using var logitsOut = Environment.GetEnvironmentVariable("SHARPLIGHT_TRACE_LOGITS") is { Length: > 0 } logitsPath ? File.Create(logitsPath) : null;
         float[] logits = loaded.Session.Process(prompt);
         for (int step = 0; step < settings.MaxNewTokens; step++)
         {
@@ -54,6 +67,12 @@ internal static class GreedyTracer
             ids.Add(best);
             gaps.Add([second, MathF.Round(gap, 4)]);
             output.Write(tokenizer.Decode([best]));
+            logitsOut?.Write(MemoryMarshal.AsBytes(logits.AsSpan()));
+            if (forced is not null && step < forced.Length)
+            {
+                best = forced[step];
+            }
+
             if (step + 1 < settings.MaxNewTokens)
             {
                 logits = loaded.Session.Process([best]);

@@ -126,13 +126,13 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
             throw new NotSupportedException($"The Metal provider generates {MetalCodeGenerator.CodeTarget} code; cannot compile for {profile}.");
         }
 
-        return Task.Run(() =>
+        return Task.Factory.StartNew(() =>
         {
             using var device = new MetalProfileDevice(profile, request.DeviceOptions ?? new DeviceOptions());
             var artifacts = new CompilationArtifacts(request.Stored);
             request.Workload(device, artifacts, cancellationToken);
             return artifacts.PortableCodeFor(device);
-        }, cancellationToken);
+        }, cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
 
     /// <inheritdoc />
@@ -150,7 +150,7 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
             throw new ArgumentException($"Device {device.Info} is not an opened Metal device.", nameof(device));
         }
 
-        return Task.Run(() => metal.CompileDeviceCode(portable, cancellationToken), cancellationToken);
+        return Task.Factory.StartNew(() => metal.CompileDeviceCode(portable, cancellationToken), cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
 
     /// <inheritdoc />

@@ -107,6 +107,10 @@ public sealed unsafe class GgufFile : IDisposable
     /// <exception cref="NotSupportedException">The GGUF version or a tensor type is not supported.</exception>
     public static GgufFile Open(string path) => new(path);
 
+    /// <summary>Why a big-endian GGUF file (see <see cref="GgufHeaderProbe.IsBigEndian"/>) is rejected.</summary>
+    internal const string BigEndianMessage =
+        "The file is a big-endian GGUF (made for big-endian machines such as IBM Z / s390x); only little-endian GGUF files are supported. Use the regular (little-endian) file of the model.";
+
     private static uint ReadVersion(ref GgufReader reader)
     {
         if (reader.ReadU32() != Magic)
@@ -115,6 +119,11 @@ public sealed unsafe class GgufFile : IDisposable
         }
 
         uint version = reader.ReadU32();
+        if (System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(version) is 2 or 3)
+        {
+            throw new NotSupportedException(BigEndianMessage);
+        }
+
         if (version is not (2 or 3))
         {
             throw new NotSupportedException($"Unsupported GGUF version {version}.");

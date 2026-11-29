@@ -36,7 +36,7 @@ internal sealed class CaptureRecording : IRecording
         _input.Stop();
         Drain();
         _input.Dispose();
-        var audio = new AudioBuffer([.. _samples], _input.SampleRate, _input.Channels);
+        var audio = new AudioBuffer(_samples.ToArray(), _input.SampleRate, _input.Channels);
         _encoder.Save(audio, _path);
     }
 

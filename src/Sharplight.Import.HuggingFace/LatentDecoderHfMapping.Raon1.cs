@@ -10,8 +10,8 @@ namespace Sharplight.Import.HuggingFace;
 /// a 4-stream Raon_mHC residual (Helmert-chart stream mixing, streams averaged before the output norm). Layer kinds come from the 1-based
 /// <c>rda_config.rda_layers</c>; the RDA write gate <c>rda_w_proj</c> becomes <c>linear_attention.write.weight</c>; the ten parameters of each mHC site
 /// (<c>{self_attn,mlp}_raon_mhc.*</c>) are packed into <c>{attention,mlp}_hc.{fn.weight,base,scale}</c> as llama.cpp's converter packs them; the MoE
-/// below <c>moe.</c> maps like DeepSeek's <c>mlp.</c>; the reasoning-effort steering vectors become <c>mlp.steering</c> with the default effort's
-/// factor (<c>reasoning_effort_steering</c>). MXFP8 routed experts are resolved before the mapping (<see cref="HfFp8Weights"/>).
+/// below <c>moe.</c> maps like DeepSeek's <c>mlp.</c>; the reasoning-effort steering vectors become <c>mlp.steering</c>, the efforts and their factors
+/// (<c>reasoning_effort_steering</c>) <c>reasoning_effort.*</c>. MXFP8 routed experts are resolved before the mapping (<see cref="HfFp8Weights"/>).
 /// <para>
 /// Raon-1 nano (HF <c>raon1_nano</c>): the same RDA / MLA / Raon_mHC layers with a dense SiLU MLP in every layer, per-layer embeddings (PLE,
 /// <c>per_layer_embedding_dim</c>: <c>model.per_layer_inputs.*</c> → <c>per_layer.*</c>, <c>per_layer_input_gate.*</c> → <c>layers.{i}.per_layer.*</c>,
@@ -75,17 +75,21 @@ internal sealed partial class LatentDecoderHfMapping
         md[a + "hyper_connections.chart_mixing"] = true;
         md[a + "hyper_connections.mixing_transposed"] = true;
 
-        if (RaonDefaultEffortScale(c) is { } scale and not 0f)
+        if (RaonEfforts(c) is { } efforts)
         {
-            md[a + "mlp.steering_scale"] = scale;
+            md[a + "reasoning_effort.names"] = efforts.Names;
+            md[a + "reasoning_effort.scales"] = efforts.Scales;
+            md[a + "reasoning_effort.default"] = efforts.Default;
+            md[a + "mlp.steering_scale"] = efforts.Scales[Array.IndexOf(efforts.Names, efforts.Default)];
         }
     }
 
     /// <summary>
-    /// The factor of the default reasoning effort (<c>reasoning_effort_steering.alpha[default]</c>), which the reference applies to every token of a
-    /// request without a reasoning effort; null without steering.
+    /// The reasoning efforts of <c>reasoning_effort_steering</c> and their factors (<c>alpha</c>), with <c>none</c> (thinking off) at the
+    /// config's <c>none</c> factor when that is above 0, else <see cref="RaonNoThinkingScale"/> (the remote code's <c>NO_THINKING_ALPHA</c>, as
+    /// vLLM, llama.cpp and MLX steer a request with thinking off); null without steering or without a valid default.
     /// </summary>
-    private static float? RaonDefaultEffortScale(HfConfig c)
+    private static (string[] Names, float[] Scales, string Default)? RaonEfforts(HfConfig c)
     {
         if (c.Get("reasoning_effort_steering") is not { ValueKind: JsonValueKind.Object } steering
             || !steering.TryGetProperty("alpha", out var alpha) || alpha.ValueKind != JsonValueKind.Object)
@@ -93,9 +97,32 @@ internal sealed partial class LatentDecoderHfMapping
             return null;
         }
 
+        var names = new List<string> { "none" };
+        var scales = new List<float> { RaonNoThinkingScale };
+        foreach (var e in alpha.EnumerateObject())
+        {
+            if (e.Value.ValueKind != JsonValueKind.Number)
+            {
+                continue;
+            }
+
+            float value = (float)e.Value.GetDouble();
+            if (e.Name == "none")
+            {
+                scales[0] = value > 0f ? value : RaonNoThinkingScale;
+                continue;
+            }
+
+            names.Add(e.Name);
+            scales.Add(value);
+        }
+
         string? effort = steering.TryGetProperty("default", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
-        return effort is not null && alpha.TryGetProperty(effort, out var value) && value.ValueKind == JsonValueKind.Number ? (float)value.GetDouble() : null;
+        return effort is null or "none" || !names.Contains(effort) ? null : ([.. names], [.. scales], effort);
     }
+
+    /// <summary>The steering factor with thinking off when the config gives none above 0 (the remote code's <c>NO_THINKING_ALPHA</c>).</summary>
+    private const float RaonNoThinkingScale = 0.1f;
 
     /// <summary>Renames the MoE block (<c>moe.</c>) to the DeepSeek-style <c>mlp.</c> suffixes <see cref="TryMapLayer"/> knows.</summary>
     private static string NormalizeRaon1Suffix(string suffix)

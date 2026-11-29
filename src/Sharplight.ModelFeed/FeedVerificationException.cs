@@ -4,7 +4,7 @@ namespace Sharplight.ModelFeed;
 /// A feed object failed verification: bad or missing signature, untrusted or revoked key, digest or hash mismatch, an expired index
 /// (freeze) or an older sequence than already seen (rollback). Never retried against the same source.
 /// </summary>
-public class FeedVerificationException : Exception
+public sealed class FeedVerificationException : Exception
 {
     /// <summary>Creates the exception.</summary>
     public FeedVerificationException()

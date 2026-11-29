@@ -1,0 +1,18 @@
+== 2026-11-28T17:01:15Z sharplight qwen38-27b cuda A
+decoder: MultiSequenceDecoder, slots 32, vocab 248320, device sampling: True, KV paged 1024 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 64 steps after 64 warm-up steps (slots refilled to the depth before the warm-up and the timed steps); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | download |
+|---|---|---|---|---|
+| 1 | 27.5 | 854 / 0 | 18.94 / 18.97, 18.91; mean 18.98 ± 0.04 | 19.07 / 19.11, 18.89; mean 19.11 ± 0.03 |
+| 16 | 33.5 | 1070 / 0 | 27.51 / 27.59, 27.46; mean 27.59 ± 0.04 | 29.78 / 29.95, 27.44; mean 30.11 ± 0.51 |
+| 32 | 40.2 | 1070 / 0 | 34.70 / 34.78, 34.58; mean 34.78 ± 0.04 | 38.91 / 39.16, 34.49; mean 39.27 ± 0.33 |
+exit 0
+== 2026-11-28T17:03:54Z sharplight qwen38-27b cuda B
+decoder: MultiSequenceDecoder, slots 32, vocab 248320, device sampling: True, KV paged 1024 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 64 steps after 64 warm-up steps (slots refilled to the depth before the warm-up and the timed steps); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | download |
+|---|---|---|---|---|
+| 1 | 60.4 | 854 / 0 | 18.97 / 19.02, 18.90; mean 19.10 ± 0.48 | 19.17 / 19.32, 18.89; mean 19.57 ± 0.84 |
+| 16 | 71.3 | 1070 / 0 | 27.58 / 27.73, 27.47; mean 28.11 ± 0.98 | 30.21 / 31.32, 27.45; mean 31.97 ± 1.79 |
+| 32 | 90.4 | 1070 / 0 | 34.80 / 34.93, 34.62; mean 34.95 ± 0.12 | 39.01 / 39.12, 34.51; mean 39.12 ± 0.06 |
+exit 0

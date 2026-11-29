@@ -6,11 +6,10 @@ public sealed class CodecCodes
     /// <summary>Creates codes from codebook-major values.</summary>
     /// <param name="codebooks">The number of codebooks (residual quantizer stages).</param>
     /// <param name="frames">The number of frames.</param>
-    /// <param name="values">The codes, codebook-major: <c>values[codebook * frames + frame]</c>.</param>
-    /// <exception cref="ArgumentException">The array length is not <c>codebooks · frames</c>.</exception>
-    public CodecCodes(int codebooks, int frames, int[] values)
+    /// <param name="values">The codes, codebook-major: <c>values[codebook * frames + frame]</c>. Not copied.</param>
+    /// <exception cref="ArgumentException">The length is not <c>codebooks · frames</c>.</exception>
+    public CodecCodes(int codebooks, int frames, ReadOnlyMemory<int> values)
     {
-        ArgumentNullException.ThrowIfNull(values);
         ArgumentOutOfRangeException.ThrowIfNegative(codebooks);
         ArgumentOutOfRangeException.ThrowIfNegative(frames);
         if (values.Length != (long)codebooks * frames)
@@ -30,14 +29,14 @@ public sealed class CodecCodes
     public int Frames { get; }
 
     /// <summary>The codes, codebook-major: <c>Values[codebook * Frames + frame]</c>.</summary>
-    public int[] Values { get; }
+    public ReadOnlyMemory<int> Values { get; }
 
     /// <summary>The code of one codebook at one frame.</summary>
     /// <param name="codebook">The codebook.</param>
     /// <param name="frame">The frame.</param>
-    public int this[int codebook, int frame] => Values[(codebook * Frames) + frame];
+    public int this[int codebook, int frame] => Values.Span[(codebook * Frames) + frame];
 
     /// <summary>The codes of one codebook over all frames.</summary>
     /// <param name="codebook">The codebook.</param>
-    public ReadOnlySpan<int> Codebook(int codebook) => Values.AsSpan(codebook * Frames, Frames);
+    public ReadOnlySpan<int> Codebook(int codebook) => Values.Span.Slice(codebook * Frames, Frames);
 }

@@ -84,6 +84,7 @@ internal sealed class TextGenerator
             PromptTokens = prompt,
             MaxTokens = _settings.MaxNewTokens,
             Sampling = temperature <= 0 ? SamplingParams.GreedyDefault : new SamplingParams { Temperature = temperature, Seed = SamplingSeed },
+            ReasoningEffort = _settings.ReasoningEffort,
         };
         var sw = Stopwatch.StartNew();
         TimeSpan? firstToken = null;
@@ -114,17 +115,18 @@ internal sealed class TextGenerator
             + $" | {(mtp ? "mtp" : "n-gram")} drafts: {m.AcceptedDraftTokens}/{m.DraftTokens} accepted ({m.DraftAcceptanceRate:P0})");
     }
 
-    private GenerationOptions CreateOptions()
+    private TextGenerationOptions CreateOptions()
     {
         float temperature = _settings.Temperature;
-        return new GenerationOptions
+        return new TextGenerationOptions
         {
             MaxNewTokens = _settings.MaxNewTokens,
+            ReasoningEffort = _settings.ReasoningEffort,
             Sampling = temperature <= 0 ? SamplingOptions.Greedy : new SamplingOptions { Temperature = temperature, Seed = SamplingSeed },
         };
     }
 
-    private IEnumerable<GeneratedToken> StartGeneration(Generator generator, IReadOnlyList<ImageInput> images, GenerationOptions options, TextWriter output)
+    private IEnumerable<GeneratedToken> StartGeneration(Generator generator, IReadOnlyList<ImageInput> images, TextGenerationOptions options, TextWriter output)
     {
         if (images.Count > 0)
         {

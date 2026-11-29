@@ -34,6 +34,20 @@ public class TaskLoadOptions
     /// </summary>
     public long? ExpertCacheBytes { get; set; }
 
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: whether a GPU that streams from the expert cache (CUDA) runs the large passes (prefill) of the layers
+    /// whose experts are on disk, copying each pass's experts from the cache into its memory (default true; the results equal the CPU's
+    /// placement-for-streaming results with resident experts). False keeps those passes on the CPU.
+    /// </summary>
+    public bool ExpertPrefillOnDevices { get; set; } = true;
+
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: whether the small passes (decode) of the layers whose experts are on disk run split between the CPU
+    /// and a GPU that copies its share of each pass's experts from the expert cache (CUDA), both shares at once. Default false: those passes
+    /// run on the CPU (docs/benchmarks.md sections 164 and 203).
+    /// </summary>
+    public bool ExpertDecodeSplit { get; set; }
+
     /// <summary>Bytes kept free on each device for activations and scratch when placing a graph (null: 1 GiB).</summary>
     public long? ReservePerDevice { get; set; }
 
@@ -74,6 +88,12 @@ public class TaskLoadOptions
 
     /// <summary>Opt-in: let kernels trade precision for speed (see <see cref="CompileOptions.AllowReducedPrecision"/>).</summary>
     public bool AllowReducedPrecision { get; set; }
+
+    /// <summary>
+    /// Whether single-row products on Q8_0 weights keep f32 activations (true) or take the integer-dot matvec on 8-bit activations
+    /// (false); null (default) leaves it to the backend: int-dot on Vulkan, f32 on CUDA (see <see cref="CompileOptions.ExactSingleRowActivations"/>).
+    /// </summary>
+    public bool? ExactSingleRowActivations { get; set; }
 
     /// <summary>
     /// Store F32 matrices (rank ≥ 2 weights, e.g. of Hugging Face checkpoints saved in float32) as F16 at load: half the memory and f16

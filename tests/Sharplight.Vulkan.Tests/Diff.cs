@@ -32,7 +32,8 @@ internal static class Diff
     }
 
     private static CompiledModel Compile(IComputeDevice dev, ComputeGraph g, long maxTokens, long ctx, IReadOnlySet<string>? disabledFeatures = null,
-        bool allowReducedPrecision = false, bool cpuFallback = false, long rowInvariantRows = 0, MatrixPrecision precision = MatrixPrecision.Strict)
+        bool allowReducedPrecision = false, bool cpuFallback = false, long rowInvariantRows = 0, MatrixPrecision precision = MatrixPrecision.Strict,
+        MatMulKernelOptions? matMulKernels = null)
         => CompiledModel.Compile(g, new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = dev }],
@@ -46,6 +47,7 @@ internal static class Diff
                 AllowReducedPrecision = allowReducedPrecision,
                 MatrixPrecision = precision,
                 RowInvariantRows = rowInvariantRows,
+                MatMulKernels = matMulKernels,
             },
             ReservePerDevice = 0,
         });
@@ -165,14 +167,14 @@ internal static class Diff
     /// (to exercise the portable fallback kernels on a device that has the features); <paramref name="allowReducedPrecision"/>
     /// lets the Vulkan compilation use reduced-precision products. <paramref name="cpuFallback"/> places the nodes Vulkan does not support on the CPU
     /// (a mixed compilation), and <paramref name="inspect"/> sees the Vulkan-side model before the first step. <paramref name="precision"/>
-    /// is the Vulkan compilation's matrix precision.
+    /// is the Vulkan compilation's matrix precision, <paramref name="matMulKernels"/> its matmul kernel overrides.
     /// </summary>
     public static double Check(string op, ComputeGraph g, IReadOnlyList<Step> steps, double atol = 1e-4, double rtol = 1e-4, long maxTokens = 64, long ctx = 64, string? what = null,
         IReadOnlySet<string>? disabledFeatures = null, bool allowReducedPrecision = false, bool cpuFallback = false, Action<CompiledModel>? inspect = null,
-        MatrixPrecision precision = MatrixPrecision.Strict)
+        MatrixPrecision precision = MatrixPrecision.Strict, MatMulKernelOptions? matMulKernels = null)
     {
         Gpu.Require();
-        using var vk = Compile(Gpu.Device!, g, maxTokens, ctx, disabledFeatures, allowReducedPrecision, cpuFallback, precision: precision);
+        using var vk = Compile(Gpu.Device!, g, maxTokens, ctx, disabledFeatures, allowReducedPrecision, cpuFallback, precision: precision, matMulKernels: matMulKernels);
         inspect?.Invoke(vk);
         CompiledModel cpu;
         try
@@ -264,6 +266,7 @@ internal static class Diff
     }
 
     public static double Check(string op, ComputeGraph g, Step step, double atol = 1e-4, double rtol = 1e-4, long maxTokens = 64, long ctx = 64, string? what = null,
-        IReadOnlySet<string>? disabledFeatures = null, bool allowReducedPrecision = false, MatrixPrecision precision = MatrixPrecision.Strict)
-        => Check(op, g, [step], atol, rtol, maxTokens, ctx, what, disabledFeatures, allowReducedPrecision, precision: precision);
+        IReadOnlySet<string>? disabledFeatures = null, bool allowReducedPrecision = false, MatrixPrecision precision = MatrixPrecision.Strict,
+        MatMulKernelOptions? matMulKernels = null)
+        => Check(op, g, [step], atol, rtol, maxTokens, ctx, what, disabledFeatures, allowReducedPrecision, precision: precision, matMulKernels: matMulKernels);
 }

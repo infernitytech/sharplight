@@ -71,7 +71,7 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
         _rows = rows;
         _slotContext = keys.Dims[0] / Math.Max(1, slots);
         _pages = pages;
-        int rowValues = selection.Pooled ? 2 * _dims : _dims;
+        int rowValues = selection.RowValues(_dims);
         if (keys.Dims[1] != 1 || keys.Dims[2] != rowValues)
         {
             throw new ArgumentException($"IndexerTopK: key cache rows [{keys.Dims[1]}, {keys.Dims[2]}] do not match one row of {rowValues} values.");
@@ -198,9 +198,14 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
             scores[g] = GroupScore(t, head, g, visible, rowBase, slot);
         }
 
-        // The latest groups (the query's own and the ones before it) are always picked.
+        // The latest groups (the query's own and the ones before it) and the sink positions are always picked.
         long last = (visible - 1) / group;
         for (long g = Math.Max(0, last - _selection.Local + 1); g <= last && g < candidates; g++)
+        {
+            scores[g] = float.PositiveInfinity;
+        }
+
+        for (long g = 0; g < Math.Min(_selection.Sink, candidates); g++)
         {
             scores[g] = float.PositiveInfinity;
         }
@@ -235,7 +240,8 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
         }
     }
 
-    // Plain selection among the visible positions of the groups the candidates row lists (ascending; ties to lower positions).
+    // Plain selection among the visible positions of the groups the candidates row lists and the always picked sink and latest positions
+    // (ascending; ties to lower positions).
     private void SelectCandidates(long t, int* y, long visible, long rowBase, int slot)
     {
         int size = _selection.CandidateGroup;
@@ -250,7 +256,9 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
             }
         }
 
-        long most = groups.Count * (long)size;
+        long sink = Math.Min(_selection.Sink, visible);
+        long local = Math.Max(sink, visible - _selection.Local);   // positions [local, visible) are the latest ones
+        long most = groups.Count * (long)size + sink + (visible - local);
         var positions = s_positions;
         if (positions is null || positions.Length < most || s_scores is null || s_scores.Length < most)
         {
@@ -259,13 +267,24 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
             s_sorted = new float[positions.Length];
         }
 
+        // Ascending: the sink positions, the listed groups' positions between them and the latest ones, then the latest positions.
         int count = 0;
+        for (long j = 0; j < sink; j++)
+        {
+            positions[count++] = j;
+        }
+
         foreach (long g in groups)
         {
-            for (long j = g * size; j < Math.Min(visible, (g + 1) * size); j++)
+            for (long j = Math.Max(sink, g * size); j < Math.Min(local, (g + 1) * size); j++)
             {
                 positions[count++] = j;
             }
+        }
+
+        for (long j = local; j < visible; j++)
+        {
+            positions[count++] = j;
         }
 
         int budget = _selection.Budget;
@@ -282,7 +301,7 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
         var scores = s_scores!;
         for (int i = 0; i < count; i++)
         {
-            scores[i] = KeyScore(t, 0, KeyRow(positions[i], rowBase, slot));
+            scores[i] = positions[i] < sink || positions[i] >= local ? float.PositiveInfinity : KeyScore(t, 0, KeyRow(positions[i], rowBase, slot));
         }
 
         var sorted = s_sorted!;
@@ -447,18 +466,25 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
 
         float* key = (float*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref pooled[0]);
         new Span<float>(key, _dims).Clear();
+        int half = _selection.Nvfp4 ? _dims : 0;   // NVFP4 rows: the mean of the raw keys
         for (int i = 0; i < group; i++)
         {
             long row = slot >= 0 ? _pages!.Row(slot, g * group + i) : rowBase + g * group + i;
             for (int d = 0; d < _dims; d++)
             {
-                key[d] += CacheValue(row, d);
+                key[d] += CacheValue(row, half + d);
             }
         }
 
         for (int d = 0; d < _dims; d++)
         {
             key[d] /= group;
+        }
+
+        if (_selection.Nvfp4)
+        {
+            var mean = new Span<float>(key, _dims);
+            Nvfp4.RoundGroups(mean, mean);
         }
 
         NormAndRotate(key, g);

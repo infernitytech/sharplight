@@ -16,13 +16,13 @@ internal sealed class FakeTextEmbedder : ITextEmbedder
 
     public int[] Tokenize(string text, TextEmbeddingOptions? options = null) => [.. text.Select(c => (int)c)];
 
-    public Task<EmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         Last = options;
-        return Task.FromResult(new EmbeddingResult([.. texts.Select(t => new float[] { t.Length, 1, 2, 3 }.Take(options?.Dimensions ?? 4).ToArray())], [.. texts.Select(t => t.Length)]));
+        return Task.FromResult(new TextEmbeddingResult([.. texts.Select(t => new float[] { t.Length, 1, 2, 3 }.Take(options?.Dimensions ?? 4).ToArray())], [.. texts.Select(t => t.Length)]));
     }
 
-    public Task<EmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextEmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;

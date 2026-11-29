@@ -79,6 +79,92 @@ public class MiniCpmVVisionTests
         string refPath = Path.Combine(Dir(version), fourX ? $"reference-moon-4x-{size}.json" : $"reference-moon-{size}.json");
         Assert.SkipUnless(File.Exists(png) && File.Exists(refPath), $"moon-{size}.png or its reference not available");
         using var model = Load(version, gpu, fourX ? "mmproj-model-f16-4x.gguf" : "mmproj-model-f16.gguf");
+        CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} f16 {size}", gpu, GpuBound(size, fourX));
+    }
+
+    /// <summary>
+    /// MiniCPM-V 4.6 and 4.7 read from the release's safetensors (openbmb/MiniCPM-V-4.6 in ~/models/hf/MiniCPM-V-4.6, #142; openbmb/MiniCPM-V-4.7-1B
+    /// in ~/models/hf/MiniCPM-V-4.7-1B, #258; bf16) against transformers in float32 on the same weights (minicpmv_reference.py without
+    /// <c>--mmproj</c>; reference-moon-*.json and the moon PNGs next to the checkpoint): the same checks as the GGUF run, for 4.7 the canvas positions
+    /// too. "-4x" loads a copy of the checkpoint whose config.json sets <c>downsample_mode</c> 4x (no ViT merger) against <c>--4x</c> references.
+    /// </summary>
+    [Theory]
+    [InlineData("4.6", "448x448", false)]
+    [InlineData("4.6", "448x448", true)]
+    [InlineData("4.6", "896x448", false)]
+    [InlineData("4.6", "896x448", true)]
+    [InlineData("4.6", "700x448", false)]
+    [InlineData("4.6", "700x448", true)]
+    [InlineData("4.6-4x", "448x448", false)]
+    [InlineData("4.6-4x", "448x448", true)]
+    [InlineData("4.6-4x", "896x448", false)]
+    [InlineData("4.6-4x", "896x448", true)]
+    [InlineData("4.6-4x", "700x448", false)]
+    [InlineData("4.6-4x", "700x448", true)]
+    [InlineData("4.7", "448x448", false)]
+    [InlineData("4.7", "448x448", true)]
+    [InlineData("4.7", "896x448", false)]
+    [InlineData("4.7", "896x448", true)]
+    [InlineData("4.7", "700x448", false)]
+    [InlineData("4.7", "700x448", true)]
+    [InlineData("4.7-4x", "448x448", false)]
+    [InlineData("4.7-4x", "448x448", true)]
+    [InlineData("4.7-4x", "896x448", false)]
+    [InlineData("4.7-4x", "896x448", true)]
+    [InlineData("4.7-4x", "700x448", false)]
+    [InlineData("4.7-4x", "700x448", true)]
+    public void MiniCpmV_safetensors_match_transformers(string variant, string size, bool gpu)
+    {
+        bool fourX = variant.EndsWith("-4x", StringComparison.Ordinal);
+        string version = fourX ? variant[..^3] : variant;
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), version == "4.6" ? "models/hf/MiniCPM-V-4.6" : "models/hf/MiniCPM-V-4.7-1B");
+        string png = Path.Combine(dir, $"moon-{size}.png");
+        string refPath = Path.Combine(dir, fourX ? $"reference-moon-4x-{size}.json" : $"reference-moon-{size}.json");
+        Assert.SkipUnless(File.Exists(Path.Combine(dir, "model.safetensors")) && File.Exists(png) && File.Exists(refPath),
+            $"MiniCPM-V-{version} safetensors, moon-{size}.png or its reference not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no Vulkan device");
+        string? copy = fourX ? FourXCopy(dir) : null;
+        try
+        {
+            using var model = LlmModel.Load(TestHost.Loader, copy ?? dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 2048 });
+            CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} safetensors {size}", gpu, GpuBound(size, fourX));
+        }
+        finally
+        {
+            if (copy is not null)
+            {
+                Directory.Delete(copy, recursive: true);
+            }
+        }
+    }
+
+    // The checkpoint's files linked into a temporary folder whose config.json sets downsample_mode "4x".
+    private static string FourXCopy(string dir)
+    {
+        string copy = Directory.CreateTempSubdirectory("minicpmv-4x-").FullName;
+        foreach (var file in Directory.EnumerateFiles(dir).Where(f => Path.GetFileName(f) != "config.json"))
+        {
+            File.CreateSymbolicLink(Path.Combine(copy, Path.GetFileName(file)), file);
+        }
+
+        var config = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "config.json")))!;
+        config["downsample_mode"] = "4x";
+        File.WriteAllText(Path.Combine(copy, "config.json"), config.ToJsonString());
+        return copy;
+    }
+
+    /// <summary>
+    /// Bound on the GPU's embeddings relative rms. The GPU's tensor-core GEMMs take f16 copies of the activations (as llama.cpp's GPU backends do),
+    /// and the 16x tower amplifies that rounding on the 896×448 image: transformers itself moves by 1.0e-2 with the inputs of every Linear rounded
+    /// to f16 and by 1.85e-2 with only the attention projections' inputs rounded (minicpmv_f16_sensitivity.py; 2.5e-3 / 3.1e-3 at 448×448,
+    /// 4.4e-3 / 1.6e-3 at 700×448), so the engine's 1.9e-2 (bf16 safetensors) and 8.6e-3 (f16 mmproj) on an RTX 4090 are that noise, not a kernel
+    /// error (#260: with f32 GEMMs the GPU matches the CPU to 1.4e-4). The logits and greedy tokens below are the real check there.
+    /// </summary>
+    private static double GpuBound(string size, bool fourX) => size == "896x448" && !fourX ? 3e-2 : 1.5e-2;
+
+    private static void CheckAgainstReference(LlmModel model, string png, string refPath, string label, bool gpu, double gpuBound)
+    {
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var r = doc.RootElement;
         using var vision = model.CreateVisionEncoder();
@@ -87,11 +173,11 @@ public class MiniCpmVVisionTests
         var embeddings = vision.Encode(image);
         var expected = r.GetProperty("embeddings").EnumerateArray().Select(e => e.GetSingle()).ToArray();
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
-        Console.Error.WriteLine($"MiniCPM-V {variant} f16 {size} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
+        Console.Error.WriteLine($"{label} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         // Unresized views match to ~2e-5 on the CPU. A resized view differs from Pillow in a few rounding ties (one 8-bit step on ~0.1 % of the
         // values), which the SigLIP tower turns into ~2e-3 (transformers itself moves by 3e-3 on such pixels); the GPU's reduced-precision
-        // accumulation adds ~3e-3 per view.
-        Assert.True(rms < (gpu ? 1.5e-2 : 5e-3), $"embeddings relative rms {rms}");
+        // accumulation adds ~3e-3 per view, more where the tower amplifies f16 rounding (see GpuBound).
+        Assert.True(rms < (gpu ? gpuBound : 5e-3), $"embeddings relative rms {rms}");
 
         string text = "<|im_start|>user\n" + vision.Parameters.ImageToken + "Describe this image.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
         var ids = model.Tokenizer.Encode(text, addSpecial: false, parseSpecial: true);
@@ -164,7 +250,7 @@ public class MiniCpmVVisionTests
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "Describe this image.")], addGenerationPrompt: true);
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new GenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }

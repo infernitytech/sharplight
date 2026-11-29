@@ -120,12 +120,15 @@ public sealed partial class GraphLowerer
         return split;
     }
 
-    /// <summary>Split-K SIMT gemm: partial sums into a split-K scratch buffer, then <c>splitk_reduce</c>.</summary>
-    private void EmitSimtSplitKMatMul(MatMulPlan p)
+    /// <summary>
+    /// Split-K SIMT gemm: partial sums into a split-K scratch buffer, then <c>splitk_reduce</c>. <paramref name="activations"/>: what the
+    /// GEMM reads (x, or the f16 copy <c>gemm_sg</c> reads).
+    /// </summary>
+    private void EmitSimtSplitKMatMul(MatMulPlan p, TensorRef activations)
     {
         if (p.SmallMatrix)
         {
-            EmitSmallMatrixSplitKMatMul(p);
+            EmitSmallMatrixSplitKMatMul(p, activations);
             return;
         }
 

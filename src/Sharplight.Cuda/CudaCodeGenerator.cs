@@ -21,8 +21,24 @@ internal sealed class CudaCodeGenerator
 
     private const string CodeTargetPrefix = "ptx_";
 
+    /// <summary>Artifact kind of the architecture's binary tier: a cubin per kernel from NVRTC for <c>sm_XY</c> (<see cref="CreateArchCubinTarget"/>).</summary>
+    public const string ArchCubinKind = "cubin-arch";
+
+    /// <summary>Prefix of the architecture tier's cache keys (<c>cubin-arch/&lt;kernel content hash&gt;</c>).</summary>
+    public const string ArchCubinKeyPrefix = "cubin-arch/";
+
+    /// <summary>Version of the kernel argument layout, part of the identity of both binary tiers.</summary>
+    public const string KernelAbiVersion = "1";
+
+    /// <param name="computeCapability">The compute capability (major * 10 + minor).</param>
+    /// <param name="maxSharedMemory">Opt-in shared memory per block.</param>
+    /// <param name="enabledFeatures">The enabled device features.</param>
+    /// <param name="submissionBudgetMs">The submission budget in ms.</param>
+    /// <param name="concurrentWorkgroups">Workgroups resident at once.</param>
+    /// <param name="computeUnits">SMs.</param>
+    /// <param name="archCubins">Also compile every kernel to machine code for the real architecture (<see cref="NvrtcTranslator.ArchCubins"/>).</param>
     public CudaCodeGenerator(int computeCapability, long maxSharedMemory, IReadOnlySet<string> enabledFeatures, double submissionBudgetMs,
-        int concurrentWorkgroups, int computeUnits)
+        int concurrentWorkgroups, int computeUnits, bool archCubins = false)
     {
         ComputeCapability = computeCapability;
         MaxSharedMemory = maxSharedMemory;
@@ -30,7 +46,7 @@ internal sealed class CudaCodeGenerator
         SubmissionBudgetMs = submissionBudgetMs;
         ConcurrentWorkgroups = concurrentWorkgroups;
         ComputeUnits = computeUnits;
-        Translator = new NvrtcTranslator(computeCapability);
+        Translator = new NvrtcTranslator(computeCapability) { ArchCubins = archCubins ? new(StringComparer.Ordinal) : null };
         Compiler = new SlangCompiler(Translator);
     }
 
@@ -79,6 +95,37 @@ internal sealed class CudaCodeGenerator
         [ArtifactDescriptorKeys.Target],
         [SlangCompiler.KernelKeyPrefix]);
 
+    /// <summary>The real architecture of a compute capability (<c>sm_89</c> for 8.9), the target of the architecture tier.</summary>
+    public static string ArchOf(int computeCapability) => "sm_" + computeCapability.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The architecture's binary tier: one cubin per kernel that NVRTC compiled for the real architecture <c>sm_XY</c> without a device
+    /// (<c>cubin-arch/*</c>, content addressed like the PTX). Matched on the architecture and the kernel ABI only: such a cubin runs on
+    /// every GPU of that compute capability, under every driver of the CUDA major version of the NVRTC that built it or later (a driver
+    /// that rejects it falls back to the PTX). <paramref name="compiler"/> (the NVRTC version) is recorded, not matched: a device that
+    /// loads the cubins needs no NVRTC.
+    /// </summary>
+    /// <param name="provider">The provider name.</param>
+    /// <param name="computeCapability">The compute capability.</param>
+    /// <param name="compiler">The NVRTC that compiles the cubins (producer side), or null (consumer side).</param>
+    public static ArtifactTarget CreateArchCubinTarget(string provider, int computeCapability, string? compiler)
+    {
+        var descriptor = new Dictionary<string, string>
+        {
+            [ArtifactDescriptorKeys.Provider] = provider,
+            [ArtifactDescriptorKeys.Tier] = ArtifactTiers.Binary,
+            [ArtifactDescriptorKeys.Kind] = ArchCubinKind,
+            [ArtifactDescriptorKeys.Target] = ArchOf(computeCapability),
+            [ArtifactDescriptorKeys.KernelAbi] = KernelAbiVersion,
+        };
+        if (compiler is not null)
+        {
+            descriptor[ArtifactDescriptorKeys.Compiler] = compiler;
+        }
+
+        return new ArtifactTarget(descriptor, [ArtifactDescriptorKeys.Target, ArtifactDescriptorKeys.KernelAbi], [ArchCubinKeyPrefix]);
+    }
+
     /// <summary>Lowers <paramref name="segment"/>; its kernels may still be compiling when this returns.</summary>
     /// <param name="segment">The segment.</param>
     /// <param name="device">The device compiling (for the per-compilation feature set).</param>
@@ -98,6 +145,7 @@ internal sealed class CudaCodeGenerator
             SubmissionBudgetMs = SubmissionBudgetMs,
             ConcurrentWorkgroups = ConcurrentWorkgroups,
             ComputeUnits = ComputeUnits,
+            MatMulInputStatistics = (device as CudaDevice)?.Options.MatMulInputStatistics,
             AlignedVectorAccess = true,
             Cache = cache,
         });
@@ -111,19 +159,28 @@ internal sealed class CudaCodeGenerator
     }
 
     /// <summary>The profile of a device with these code generation settings.</summary>
-    public DeviceProfile CreateProfile(DeviceInfo info, IReadOnlyDictionary<string, string> properties) => new()
+    public DeviceProfile CreateProfile(DeviceInfo info, IReadOnlyDictionary<string, string> properties)
+        => CreateProfile(info, ComputeCapability, MaxSharedMemory, EnabledFeatures, SubmissionBudgetMs, ConcurrentWorkgroups, properties);
+
+    /// <summary>
+    /// The profile of a device whose generator would be built with these settings (the arguments of the constructor), without building
+    /// one: the profile of a live device (<see cref="CudaDevice.CreateProfile"/>) and of a known GPU model
+    /// (<see cref="CudaProvider.CreateKnownProfile"/>) both come from here.
+    /// </summary>
+    public static DeviceProfile CreateProfile(DeviceInfo info, int computeCapability, long maxSharedMemory, IReadOnlySet<string> enabledFeatures,
+        double submissionBudgetMs, int concurrentWorkgroups, IReadOnlyDictionary<string, string> properties) => new()
     {
         Provider = info.Provider,
         Name = info.Name,
         Vendor = info.Vendor,
         Kind = info.Kind,
         TotalMemory = info.TotalMemory,
-        CodeTarget = CodeTarget,
+        CodeTarget = CodeTargetOf(computeCapability),
         SubgroupSize = WarpSize,
-        MaxSharedMemory = MaxSharedMemory,
-        Features = [.. EnabledFeatures.Order(StringComparer.Ordinal)],
-        SubmissionBudgetMs = SubmissionBudgetMs,
-        ConcurrentWorkgroups = ConcurrentWorkgroups,
+        MaxSharedMemory = maxSharedMemory,
+        Features = [.. enabledFeatures.Order(StringComparer.Ordinal)],
+        SubmissionBudgetMs = submissionBudgetMs,
+        ConcurrentWorkgroups = concurrentWorkgroups,
         Properties = properties,
     };
 

@@ -32,8 +32,9 @@ internal static class ModelInspector
                 capabilities |= ModelCapabilities.Vision;
             }
 
-            string kind = KindOf(definition.Description.Kind, graphs, definition.Name, definition.Metadata.TryGetValue(CanonicalKeys.Name, out var general) ? general as string : null);
-            if (kind == ModelKindCatalog.Embeddings)
+            string kind = KindOf(definition.Description.Kind, graphs, definition.Name, definition.Metadata.TryGetValue(CanonicalKeys.Name, out var general) ? general as string : null,
+                definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionQueryMarker), ClassifierLabelsOf(definition));
+            if (kind is ModelKindCatalog.Embeddings or ModelKinds.MultiVectorEmbedding or ModelKinds.SparseEmbedding)
             {
                 capabilities = (capabilities & ~ModelCapabilities.Chat) | ModelCapabilities.Embedding;
             }
@@ -54,9 +55,41 @@ internal static class ModelInspector
     /// graph (a reranker) or pooling through the embed graph (embeddings). A model with a decode graph stays a language model whatever auxiliary
     /// graphs it carries (the decoder adapters add embed and classify graphs to every model); only a name that says so (Qwen3-Reranker) makes it a reranker.
     /// A declared <c>embeddings</c> kind (older feed packages of cross-encoders) becomes a reranker only for an encoder with a classify graph and no decode graph.
+    /// Late-interaction encoders (ColBERT: the <see cref="CanonicalKeys.LateInteractionQueryMarker"/> key, <paramref name="lateInteraction"/>) are
+    /// <see cref="ModelKinds.MultiVectorEmbedding"/> and SPLADE encoders (a <see cref="WellKnown.SparseEmbedGraph"/>) <see cref="ModelKinds.SparseEmbedding"/>.
+    /// An encoder with the <see cref="WellKnown.TokenClassifyGraph"/> is a <see cref="ModelKinds.TokenClassification"/> model; one with a classify graph and several
+    /// labels (<paramref name="labels"/>; a single label, or none known, is a cross-encoder) that is not named a reranker is a <see cref="ModelKinds.TextClassification"/>
+    /// model, a <see cref="ModelKinds.ZeroShotClassification"/> model when one of its labels starts with "entail" (an NLI head).
     /// </summary>
-    internal static string KindOf(string declared, IReadOnlySet<string> graphs, string name, string? generalName)
+    internal static string KindOf(string declared, IReadOnlySet<string> graphs, string name, string? generalName, bool lateInteraction = false, ClassifierLabelInfo? labels = null)
     {
+        if (declared is ModelKinds.TextGeneration or ModelKindCatalog.Embeddings && !graphs.Contains(WellKnown.DecodeGraph))
+        {
+            if (graphs.Contains(WellKnown.TokenClassifyGraph))
+            {
+                return ModelKinds.TokenClassification;
+            }
+
+            bool reranker = name.Contains("rerank", StringComparison.OrdinalIgnoreCase) || generalName?.Contains("rerank", StringComparison.OrdinalIgnoreCase) == true;
+            if (graphs.Contains(WellKnown.ClassifyGraph) && labels is { Count: > 1 } && !reranker)
+            {
+                return labels.IsNli ? ModelKinds.ZeroShotClassification : ModelKinds.TextClassification;
+            }
+        }
+
+        if (declared is ModelKinds.TextGeneration or ModelKindCatalog.Embeddings && !graphs.Contains(WellKnown.DecodeGraph))
+        {
+            if (lateInteraction && graphs.Contains(WellKnown.EmbedGraph))
+            {
+                return ModelKinds.MultiVectorEmbedding;
+            }
+
+            if (graphs.Contains(WellKnown.SparseEmbedGraph))
+            {
+                return ModelKinds.SparseEmbedding;
+            }
+        }
+
         // Packages published before the feed declared cross-encoders as rerankers say "embeddings": an encoder (no decode graph) that scores
         // pairs through a classify graph is a reranker. Embedding models carry the embed graph only.
         if (declared == ModelKindCatalog.Embeddings)
@@ -89,7 +122,7 @@ internal static class ModelInspector
     /// The kind a model file that is not a package probably has: whisper.cpp model files (by their ggml magic number, whatever their
     /// extension: some repositories ship them as <c>.gguf</c>), GGUF files of the <c>whisper</c> architecture and checkpoint folders of
     /// the speech-recognition families (<see cref="s_speechRecognitionModelTypes"/>) recognize speech, a GGUF named like OuteTTS speaks,
-    /// Kokoro and Orpheus folders speak (see <see cref="KindOfConfig"/>), Stable Diffusion checkpoints and the vision checkpoints are recognized by <see cref="ImageModelProbe"/>, other GGUF files and
+    /// Kokoro and Orpheus folders speak (see <see cref="KindOfConfig"/>), Stable Diffusion checkpoints and the vision checkpoints are recognized by <see cref="ImageModelProbe"/>, TripoSR folders are 3D models, other GGUF files and
     /// checkpoint folders are language models.
     /// </summary>
     private static string InferKind(string path)
@@ -103,6 +136,12 @@ internal static class ModelInspector
         if (ImageModelProbe.KindOf(path) is { } imageKind)
         {
             return imageKind;
+        }
+
+        // TripoSR: its repository folder (or model.ckpt) has no config.json, only config.yaml and the pickle checkpoint.
+        if (new Sharplight.Import.PyTorch.TripoSrImporter().CanOpen(path))
+        {
+            return ModelKinds.ThreeDGeneration;
         }
 
         if (File.Exists(path) && HasGgmlMagic(path))
@@ -357,8 +396,17 @@ internal static class ModelInspector
         var architectures = root.TryGetProperty("architectures", out var list) && list.ValueKind == System.Text.Json.JsonValueKind.Array
             ? list.EnumerateArray().Select(entry => entry.GetString() ?? "").ToList()
             : [];
+        if (RetrievalKindOfFolder(System.IO.Path.GetDirectoryName(config)!, architectures) is { } retrieval)
+        {
+            return retrieval;
+        }
         bool encoder = modelType is not null && s_encoderModelTypes.Contains(modelType);
         bool named = folder.Contains("rerank", StringComparison.OrdinalIgnoreCase);
+        if (!named && encoder && ClassifierKindOfConfig(root, architectures) is { } classifier)
+        {
+            return classifier;
+        }
+
         if (named || encoder && architectures.Any(name => name.EndsWith("ForSequenceClassification", StringComparison.Ordinal)) && LabelCount(root) <= 1)
         {
             // Cross-encoders (one score per pair) and the decoder rerankers (Qwen3-Reranker, scored by a yes/no answer).
@@ -380,6 +428,47 @@ internal static class ModelInspector
         return folder.Contains("orpheus", StringComparison.OrdinalIgnoreCase) ? ModelKinds.SpeechSynthesis : ModelKinds.TextGeneration;
     }
 
+    /// <summary>
+    /// The kind of a ColBERT or SPLADE checkpoint folder, or null: Stanford ColBERT checkpoints declare the <c>HF_ColBERT</c> architecture,
+    /// PyLate models score by <c>MaxSim</c> in <c>config_sentence_transformers.json</c> (both <see cref="ModelKinds.MultiVectorEmbedding"/>), and
+    /// sentence-transformers SparseEncoder folders pool with <c>SpladePooling</c> in <c>modules.json</c> (<see cref="ModelKinds.SparseEmbedding"/>).
+    /// </summary>
+    internal static string? RetrievalKindOfFolder(string directory, IReadOnlyList<string> architectures)
+    {
+        if (architectures.Any(name => name.Equals("HF_ColBERT", StringComparison.Ordinal))
+            || File.Exists(System.IO.Path.Combine(directory, "artifact.metadata")) && architectures.Any(name => name.Contains("ColBERT", StringComparison.OrdinalIgnoreCase)))
+        {
+            return ModelKinds.MultiVectorEmbedding;
+        }
+
+        try
+        {
+            string sentenceTransformers = System.IO.Path.Combine(directory, "config_sentence_transformers.json");
+            if (File.Exists(sentenceTransformers))
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(sentenceTransformers));
+                if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && document.RootElement.TryGetProperty("similarity_fn_name", out var similarity) && similarity.ValueKind == System.Text.Json.JsonValueKind.String
+                    && string.Equals(similarity.GetString(), "MaxSim", StringComparison.OrdinalIgnoreCase))
+                {
+                    return ModelKinds.MultiVectorEmbedding;
+                }
+            }
+
+            string modules = System.IO.Path.Combine(directory, "modules.json");
+            if (File.Exists(modules) && File.ReadAllText(modules).Contains("SpladePooling", StringComparison.Ordinal))
+            {
+                return ModelKinds.SparseEmbedding;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return null;
+        }
+
+        return null;
+    }
+
     /// <summary>The Hugging Face <c>model_type</c> values of the bidirectional encoders Sharplight imports as embedding models and cross-encoder rerankers.</summary>
     // The original checkpoint of Dia (the dia package's layout): a data section with the delay pattern and a model section with the decoder, and no model_type.
     private static bool IsDiaOriginalConfig(System.Text.Json.JsonElement root)
@@ -388,8 +477,46 @@ internal static class ModelInspector
 
     private static readonly HashSet<string> s_encoderModelTypes = new(StringComparer.Ordinal)
     {
-        "bert", "xlm-roberta", "roberta", "modernbert", "nomic_bert", "distilbert", "electra", "eurobert", "jina_bert",
+        "bert", "xlm-roberta", "roberta", "modernbert", "nomic_bert", "distilbert", "electra", "eurobert", "jina_bert", "deberta-v2",
     };
+
+    /// <summary>
+    /// The classification kind of an encoder checkpoint, or null: <c>*ForTokenClassification</c> is <see cref="ModelKinds.TokenClassification"/>, a
+    /// <c>*ForSequenceClassification</c> with several labels is <see cref="ModelKinds.TextClassification"/>, or <see cref="ModelKinds.ZeroShotClassification"/>
+    /// when its <c>id2label</c> has an "entail" label (one label is a cross-encoder reranker).
+    /// </summary>
+    internal static string? ClassifierKindOfConfig(System.Text.Json.JsonElement root, IReadOnlyList<string> architectures)
+    {
+        if (architectures.Any(name => name.EndsWith("ForTokenClassification", StringComparison.Ordinal)))
+        {
+            return ModelKinds.TokenClassification;
+        }
+
+        if (!architectures.Any(name => name.EndsWith("ForSequenceClassification", StringComparison.Ordinal)) || LabelCount(root) <= 1)
+        {
+            return null;
+        }
+
+        var names = root.TryGetProperty("id2label", out var map) && map.ValueKind == System.Text.Json.JsonValueKind.Object
+            ? map.EnumerateObject().Select(entry => entry.Value.GetString() ?? "").ToList()
+            : [];
+        return names.Any(ClassifierLabelInfo.IsEntailment) ? ModelKinds.ZeroShotClassification : ModelKinds.TextClassification;
+    }
+
+    /// <summary>The classifier labels of a package: the names of its <see cref="CanonicalKeys.ClassifierLabels"/> metadata, else the count of its <see cref="WellKnown.ClassifierLabels"/> property, or null.</summary>
+    private static ClassifierLabelInfo? ClassifierLabelsOf(Sharplight.Package.DefinitionInfo definition)
+    {
+        if (definition.Metadata.TryGetValue(CanonicalKeys.ClassifierLabels, out var value) && value is System.Collections.IEnumerable list && value is not string)
+        {
+            var names = list.Cast<object?>().Select(entry => entry?.ToString() ?? "").ToList();
+            if (names.Count > 0)
+            {
+                return new ClassifierLabelInfo(names.Count, names.Any(ClassifierLabelInfo.IsEntailment));
+            }
+        }
+
+        return definition.Properties.TryGetValue(WellKnown.ClassifierLabels, out var count) && ToInt(count) is { } labels ? new ClassifierLabelInfo(labels, false) : null;
+    }
 
     private static int LabelCount(System.Text.Json.JsonElement root)
     {

@@ -202,6 +202,7 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             {
                 ["merger.pool"] = true, ["merger.pool.scale"] = "mean", ["resize.filter"] = "bilinear", ["image_token"] = "<start_of_image>",
                 ["image_begin_token"] = "<start_of_image>", ["image_end_token"] = "<end_of_image>", ["image_attention"] = "bidirectional",
+                ["resize.pass_order"] = "pillow",
             }),
         // Idefics3 / SmolVLM: SigLIP tower, trunk post-norm v.post_ln, pixel shuffle (clip.vision.projector.scale_factor) and the linear
         // mm.model.fc; images are cut into tiles of clip.vision.image_size after a Lanczos resize to clip.vision.preproc_image_size (default
@@ -216,7 +217,7 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             Extra: new Dictionary<string, object>
             {
                 ["resize.filter"] = "lanczos", ["image_token"] = "<image>", ["image_begin_token"] = "<fake_token_around_image>",
-                ["tile.layout"] = "idefics3", ["tile.global_token"] = "<global-img>",
+                ["tile.layout"] = "idefics3", ["tile.global_token"] = "<global-img>", ["resize.pass_order"] = "pillow",
             }),
         // LFM2-VL: SigLIP 2 NaFlex tower (the 16×16 position grid resampled to every view with PyTorch's antialiased bilinear interpolate),
         // trunk post-norm v.post_ln, pixel unshuffle (clip.vision.projector.scale_factor), LayerNorm mm.input_norm (eps 1e-5) and the exact-GELU MLP
@@ -398,7 +399,9 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             Names: KimiNames(), Extra: KimiExtra("pairwise", "bicubic")),
         // Kimi K3.1: the K2.5 tower with RMS norms and no biases, attention head_count·head_dim wide (clip.vision.attention.head_dim), a bilinear
         // (half-pixel) position grid and patchmergerv2: the 2×2 merge, mm.1 → exact GELU → mm.2 (no biases), then the RMS norm mm.post_norm
-        // (eps 1e-5). No public modeling code: the reference is llama.cpp. The prompt's "image WxH" text after <|media_begin|> is not written yet.
+        // (eps 1e-5). No public modeling code: the reference is llama.cpp. Prompt (kimi_k3_processor.py, llama.cpp's has_prompt_img_size): the
+        // template's plain-text <|kimi_image_placeholder|> becomes <|media_begin|>image WxH<|media_content|>, the rows, <|media_end|>, WxH the
+        // original image size.
         ["kimik31"] = new("latent_decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 65536L * 14 * 14, RopeBase: 10000f, NormType: "rms",
             Names: new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -406,7 +409,10 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["mm.1.weight"] = "vision.merger.up.weight",
                 ["mm.post_norm.weight"] = "vision.merger.out_norm.weight",
             },
-            Extra: KimiExtra("pairwise", "bilinear_half_pixel")),
+            Extra: new Dictionary<string, object>(KimiExtra("pairwise", "bilinear_half_pixel"))
+            {
+                ["image_placeholder"] = "<|kimi_image_placeholder|>", ["image_prompt"] = "kimi_k31",
+            }),
         [DeepseekOcr] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "quick_gelu"),
         [DeepseekOcr2] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "silu"),
     };

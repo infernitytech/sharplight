@@ -61,6 +61,17 @@ public static class TensorExtensions
 - Follow the .NET Framework Design Guidelines (Microsoft naming, `Async` suffix plus `CancellationToken` on async
   methods, `TryX` patterns, options classes, no `Get`-prefixed properties, collections exposed as read-only interfaces,
   exceptions instead of error codes).
+- Buffers on task results and requests are read-only (#364): `ReadOnlyMemory<T>` for the large ones (audio samples, embedding
+  vectors, logits, label maps, mesh data, explicit noise; constructors and `init` accessors take arrays without copying, so keep them
+  unchanged), `IReadOnlyList<T>` for small ones (forecast steps, token counts). An optional buffer is empty when absent, not
+  `null` (no `ReadOnlyMemory<T>?`: a `null` array converts to an empty, non-null value). Methods that compute a new array the caller
+  owns (`DepthMap.ToGrayscale`, `SemanticSegmentation.Mask`, `Mesh3D.ComputeNormals`) return arrays. Inside the engine,
+  `ReadOnlyMemory<T>.AsArray()` (internal) gets the backing array back without a copy.
+- Cancellation: public members take `CancellationToken cancellationToken = default` as their last parameter (interface
+  members and their implementations alike). Internal plumbing that must always forward its caller's token may keep it
+  required (`BackgroundCompute`). Options carry a token only for a lifetime-scoped cancellation that later calls check
+  too (`LlmLoadOptions.CancellationToken` / `CompileOptions.CancellationToken`: abandon the model, honored by every
+  recompilation), never for a single call.
 - No static registries or global mutable state for wiring. Composition goes through Microsoft.Extensions.DependencyInjection:
   each library ships `IServiceCollection` extensions (`services.AddSharplight()`, `.AddVulkanProvider()`, `.AddGgufImporter()`, ...)
   in an extension block, and consumers resolve services from the container (docs/api-overview.md "Registration"). The extension
@@ -68,6 +79,21 @@ public static class TensorExtensions
   Microsoft convention, and the one exception to "folders mirror namespaces"), are idempotent (`TryAdd*`), and are named
   `<Area>ServiceCollectionExtensions`. Options use `Microsoft.Extensions.Options`: options classes have settable properties so they
   bind from configuration; per-request options stay immutable records.
+  Concretely: a type handed to one call (compile, load, request, encode) is a `sealed record` with `init` properties and read-only
+  collections, copied with `with`; a type configured once through `configure` / `IOptions<T>` is a `sealed class` with `set`
+  properties (never a record with setters, never init-only). An `Add*` that has an options type takes `Action<TOptions>? configure = null`.
+  `Add*` names are unique across all packages, since they share the `Microsoft.Extensions.DependencyInjection` namespace.
+  Exceptions, decided in #362: the type-system tables `OpRegistry` (op schemas) and `DataType` (element formats) stay static.
+  They are append-only and identity-checked (registering a different schema / layout under a taken name throws), their entries
+  are interned values that graphs, `.slm` packages and op attributes name as plain strings and that code outside any
+  container (graph builders, the package reader, kernels) must resolve, and registering once at type initialization
+  (`static readonly` fields) is the only intended use. Built-in lookup tables of an assembly (the importers' architecture
+  mappings, `GgufArchitectureMappings` / `HfArchitectureMappings`) are internal, immutable (`FrozenDictionary`) and have
+  no `Register`; a new model format plugs in as an `IModelImporter` through `services.AddModelImporter<T>()`.
+- Process-wide settable properties (`static { get; set; }`) for behaviour are not allowed: per-compilation choices go into
+  the options of the call (`CompileOptions`, e.g. `CompileOptions.MatMulKernels` for the GPU matmul kernel overrides) and
+  process-wide experiment switches are read-only environment switches (`DiagnosticSwitches`). Public static collections
+  are read-only (`IReadOnlyList<T>`, `FrozenSet<T>`, `FrozenDictionary<TKey, TValue>`), never arrays or mutable sets.
 - File formats Sharplight defines (package metadata, configs, profiles, manifests, reports) are JSON
   (`System.Text.Json`, source-generated contexts); no YAML, TOML, INI or ad-hoc text formats.
 

@@ -34,6 +34,7 @@ internal static partial class CpuOpSupport
         {
             "Scale" or "Clip" or "BatchMatMul" or "CumSum" or "ArgReduce" or "TopK" or "GridSample" => AllF32(node),
             "Det" or "Inverse" => AllF32(node),
+            "RoundNvfp4" => AllF32(node),
             "LinearAttention" => AllF32(node),
             "Conv" => CheckConv(node),
             "ConvTranspose" => CheckConvTranspose(node),
@@ -58,6 +59,7 @@ internal static partial class CpuOpSupport
             "Reinterpret" => OpSupport.Yes,
             "MatMul" => CheckMatMul(node),
             "MatMulId" => CheckMatMulId(node),
+            "ExpertPrefetch" => OpSupport.Yes,
             "Gather" => CheckGather(node),
             "Rope" => CheckRope(node),
             "CacheWrite" => CheckCacheWrite(node),
@@ -75,6 +77,7 @@ internal static partial class CpuOpSupport
             "Fill" => CheckFill(node),
             "NonZero" or "Unique" => CheckDataDependentInput(node),
             "NonMaxSuppression" => AllF32(node),
+            "ImageDecode" => node.Inputs[0].Type == DataType.I32 ? OpSupport.Yes : OpSupport.No("ImageDecode expects i32 bytes"),
             "RoiAlign" => node.Inputs[0].Type == DataType.F32 && node.Inputs[1].Type == DataType.F32 && node.Inputs[2].Type == DataType.I32
                 ? OpSupport.Yes : OpSupport.No("RoiAlign expects f32 x and rois and i32 batch indices"),
             "Sample" => OpSupport.Yes,

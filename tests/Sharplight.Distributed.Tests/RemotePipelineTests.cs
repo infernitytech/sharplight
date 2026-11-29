@@ -47,7 +47,7 @@ public class RemotePipelineTests
         using var w2 = TestModels.StartWorker(path);
         var options = TestModels.Options(w1, w2);
         options.PeerForwarding = peerForwarding;
-        using var provider = new RemoteExecutionProvider(options);
+        using var provider = new RemoteProvider(options);
         var remote = provider.OpenAll();
         try
         {
@@ -92,7 +92,7 @@ public class RemotePipelineTests
             var options = TestModels.Options(w1, w2);
             options.PeerForwarding = peerForwarding;
             options.BoundaryPrecision = boundary;
-            using var provider = new RemoteExecutionProvider(options);
+            using var provider = new RemoteProvider(options);
             var remote = provider.OpenAll();
             try
             {
@@ -142,7 +142,7 @@ public class RemotePipelineTests
 
         using var w1 = TestModels.StartWorker(path);
         using var w2 = TestModels.StartWorker(path);
-        using var provider = new RemoteExecutionProvider(TestModels.Options(w1, w2));
+        using var provider = new RemoteProvider(TestModels.Options(w1, w2));
         var remote = provider.OpenAll();
         try
         {
@@ -164,7 +164,7 @@ public class RemotePipelineTests
     public void SessionGeneratesTheSameText()
     {
         string path = TestModels.Require(TestModels.SmolLm);
-        var options = new GenerationOptions { MaxNewTokens = 10, Sampling = SamplingOptions.Greedy };
+        var options = new TextGenerationOptions { MaxNewTokens = 10, Sampling = SamplingOptions.Greedy };
         string expected;
         using (var cpu = TestModels.Cpu())
         using (var single = TestModels.Load(path, [cpu]))
@@ -174,7 +174,7 @@ public class RemotePipelineTests
         }
 
         using var worker = TestModels.StartWorker(path);
-        using var provider = new RemoteExecutionProvider(TestModels.Options(worker));
+        using var provider = new RemoteProvider(TestModels.Options(worker));
         var remote = provider.OpenAll();
         try
         {
@@ -198,7 +198,7 @@ public class RemotePipelineTests
         string path = TestModels.Require(TestModels.SmolLm);
         var w1 = TestModels.StartWorker(path);
         using var w2 = TestModels.StartWorker(path);
-        using var provider = new RemoteExecutionProvider(TestModels.Options(w1, w2));
+        using var provider = new RemoteProvider(TestModels.Options(w1, w2));
         var remote = provider.OpenAll();
         try
         {
@@ -235,7 +235,7 @@ public class RemotePipelineTests
         string path = TestModels.Require(TestModels.SmolLm);
         string other = TestModels.Require(TestModels.TinyDeepSeek);
         using var worker = TestModels.StartWorker(other);
-        using var provider = new RemoteExecutionProvider(TestModels.Options(worker));
+        using var provider = new RemoteProvider(TestModels.Options(worker));
         var remote = provider.OpenAll();
         try
         {
@@ -281,7 +281,7 @@ public class RemotePipelineTests
             SourceMetadata = definition.SourceMetadata,
         };
         using var worker = TestModels.StartWorker(path, definition: altered);
-        using var provider = new RemoteExecutionProvider(TestModels.Options(worker));
+        using var provider = new RemoteProvider(TestModels.Options(worker));
         var remote = provider.OpenAll();
         try
         {
@@ -309,7 +309,7 @@ public class RemotePipelineTests
         // Two workers whose CPU devices are capped at 3 GiB and 1 GiB: the larger takes about three times the layers.
         using var big = TestModels.StartWorker(path, o => o.Devices = [new DeviceSlot { Device = TestModels.Cpu(), MemoryLimit = 3L << 30 }]);
         using var small = TestModels.StartWorker(path, o => o.Devices = [new DeviceSlot { Device = TestModels.Cpu(), MemoryLimit = 1L << 30 }]);
-        using var provider = new RemoteExecutionProvider(TestModels.Options(big, small));
+        using var provider = new RemoteProvider(TestModels.Options(big, small));
         var remote = provider.OpenAll();
         try
         {

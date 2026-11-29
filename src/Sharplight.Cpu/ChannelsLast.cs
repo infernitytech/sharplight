@@ -30,6 +30,27 @@ internal static class ChannelsLast
         return ps >= r.Dims[1] && rs >= r.Dims[3] * ps && ImageStride(r) >= r.Dims[2] * rs;
     }
 
+    /// <summary>
+    /// True when the pixels of channels-last view <paramref name="r"/> are evenly spaced over rows and images (pixel m of the
+    /// N·H·W pixels at m · <see cref="PixelStride"/>): a whole tensor, or a channel range of one (an input written into a
+    /// channel concat's output).
+    /// </summary>
+    public static bool UniformPixels(TRef r) => IsView(r) && RowStride(r) == r.Dims[3] * PixelStride(r) && ImageStride(r) == r.Dims[2] * RowStride(r);
+
+    /// <summary>
+    /// The pixel stride an op writing channels-last output <paramref name="y"/> uses: the channel count for a whole tensor (also
+    /// one with a single channel), the view's stride for a channel range with <see cref="UniformPixels"/>; throws for other views.
+    /// </summary>
+    public static long OutputPixelStride(TRef y)
+    {
+        if (y.Rank != 4 || (IsView(y) && !UniformPixels(y)))
+        {
+            throw new ArgumentException("Channels-last outputs must be rank-4 with evenly spaced pixels.", nameof(y));
+        }
+
+        return IsView(y) ? PixelStride(y) : y.Dims[1];
+    }
+
     /// <summary>Elements from one pixel of a channels-last view to the next along W.</summary>
     public static long PixelStride(TRef r) => r.Dims[3] > 1 ? r.Strides[3] : r.Dims[1];
 

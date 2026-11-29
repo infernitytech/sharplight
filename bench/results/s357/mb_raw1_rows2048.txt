@@ -1,0 +1,7 @@
+BENCH matmul q5_k T=2048 5120->17408    1.603 ms     227.7 TFLOP/s
+BENCH matmul q5_k T=2048 17408->5120    1.704 ms     214.3 TFLOP/s
+BENCH matmul q5_k T=2048 5120->6144    0.610 ms     211.1 TFLOP/s
+BENCH matmul q5_k T=2048 4096->14336    1.034 ms     232.6 TFLOP/s
+BENCH matmul q5_k T=2048 14336->4096    1.160 ms     207.3 TFLOP/s
+BENCH matmul q5_k T=2048 4096->4096    0.347 ms     198.0 TFLOP/s
+[0m[37m   Sharplight.Vulkan.Tests  Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 16.468s

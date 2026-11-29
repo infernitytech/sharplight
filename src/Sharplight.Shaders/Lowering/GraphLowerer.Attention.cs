@@ -202,6 +202,7 @@ public sealed partial class GraphLowerer
         {
             Node = plan.Node, Full = plan.Full, Q = plan.Q, K = plan.K, V = plan.V, Output = plan.Output, Sinks = plan.Sinks, Seq = plan.Seq,
             Runs = plan.Runs, Pages = plan.Pages, RelativeBias = plan.RelativeBias, PositionBias = plan.PositionBias, Selection = plan.Selection,
+            Disentangled = plan.Disentangled, DisentangledIndex = plan.DisentangledIndex,
             Compressed = plan.Compressed, Lookahead = plan.Lookahead, Spans = plan.Spans, Mask = plan.Mask, SequenceRows = plan.SequenceRows,
             Cross = plan.Cross, HQ = plan.HQ, HKV = plan.HKV, D = plan.D, DV = plan.DV, Macros = macros,
         };
@@ -237,9 +238,9 @@ public sealed partial class GraphLowerer
 
     private void LowerAttentionPlan(AttentionPlan plan)
     {
-        if (plan.Selection is not null || plan.Compressed is not null || plan.RelativeBias is not null || plan.Sinks is { Rank: 2 })
+        if (plan.Selection is not null || plan.Compressed is not null || plan.RelativeBias is not null || plan.Disentangled is not null || plan.Sinks is { Rank: 2 })
         {
-            // The relative bias and per-row sinks are read by the per-(head, query) kernel only.
+            // The relative biases and per-row sinks are read by the per-(head, query) kernel only.
             EmitSelectedAttention(plan);
             return;
         }
@@ -271,11 +272,21 @@ public sealed partial class GraphLowerer
         int keySplits = (flash || simtFlash) && slices == 1 && !wide ? FlashKeySplits(plan, maxRows) : 1;
         var part = decode is not null ? DecodeScratch(plan, decode, maxRows) : split ? SplitScratch(plan, splits)
             : keySplits > 1 ? AttentionScratch(keySplits * maxRows * plan.HQ * (plan.DV + 2) * 4) : o;
+        // The tail split of the hand-written prefill kernel shares the scratch (one buffer, grown to the largest use) and the counters.
+        bool nativeHeadGroups = DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null;
+        long tailTiles = flash && slices == 1 && keySplits == 1 && NativeFlashAttention(plan) ? NativeTailTiles(plan, nativeHeadGroups) : 0;
+        if (tailTiles > 0)
+        {
+            bool scratch = decode is not null || split || keySplits > 1;
+            part = AttentionScratch(Math.Max(scratch ? part.Shape[0] * 4 : 0, NativeTailScratchBytes(plan, tailTiles)));
+        }
+
         // Split-K decoding merges the partials in the last workgroup of each row instead of a combine launch, where that
         // workgroup's share (its heads one after another) stays small; see FusedDecodeCombineMaxWidth.
         var arrivals = decode is not null && decode.Kernel == "decode" && keySplits == 1 && !plan.Cross && DiagnosticSwitches.AttentionDecodeFusedCombine && _opt.CrossWorkgroupFences
                        && long.Parse(decode.Macros["HPW"], CultureInfo.InvariantCulture) * plan.DV <= (DiagnosticSwitches.AttentionDecodeFusedWidth ?? FusedDecodeCombineMaxWidth)
-            ? DecodeArrivals(Math.Min(maxRows, decode.MaxRows) * decode.Groups) : null;
+            ? DecodeArrivals(Math.Max(Math.Min(maxRows, decode.MaxRows) * decode.Groups, tailTiles > 0 ? NativeTailCounters(plan, tailTiles) : 0)) : null;
+        var tailArrivals = tailTiles > 0 ? arrivals ?? DecodeArrivals(NativeTailCounters(plan, tailTiles)) : null;
         var splitMacros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = splits.ToString(CultureInfo.InvariantCulture) };
 
         // Steps of many sequences beyond the decode kernel's rows that are not long runs only (decode rows next to prompt
@@ -313,9 +324,14 @@ public sealed partial class GraphLowerer
             if (slice == 0 && flash)
             {
                 bool native = keySplits == 1 && NativeFlashAttention(plan);
+                if (native && tailTiles > 0)
+                {
+                    variants.Add(NativeTailVariant(plan, FlashWhen(plan), tailTiles));
+                }
+
                 if (native)
                 {
-                    variants.Add(NativeFlashVariant(plan, FlashWhen(plan), headBlocks: DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null));
+                    variants.Add(NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups));
                 }
 
                 if (!wide || !native)
@@ -339,7 +355,7 @@ public sealed partial class GraphLowerer
                     b => new Grid((uint)plan.HQ, (uint)Math.Min(sliceRows, Rows(b, q) - firstRow))));
             }
 
-            EmitAttentionLaunch(plan, variants, part, firstRow, split || decode is not null || keySplits > 1, slice == 0 ? arrivals : null);
+            EmitAttentionLaunch(plan, variants, part, firstRow, split || decode is not null || keySplits > 1 || tailTiles > 0, slice == 0 ? tailArrivals ?? arrivals : null);
         }
 
         if (keySplits > 1)
@@ -417,7 +433,11 @@ public sealed partial class GraphLowerer
         TensorRef? mask = null;
         TensorRef? pages = null;
         bool causal = full && n.Attributes.Get("causal", false);
-        if (full && n.Inputs.Length > 3)
+        // "Attention" with a disentangled relative bias (DeBERTa): the bias is the last input, the column table a constant buffer.
+        long[]? disentangledIndex = full ? DisentangledAttention.Index(n) : null;
+        TensorRef? disentangled = disentangledIndex is null ? null : DenseInput(n.Inputs[^1], "attn-disentangled");
+        TensorRef? disentangledTable = disentangledIndex is null ? null : DisentangledTable(n, disentangledIndex);
+        if (full && DisentangledAttention.LeadingInputs(n) > 3)
         {
             if (n.Inputs[3].Type == DataType.I32)
             {
@@ -459,7 +479,8 @@ public sealed partial class GraphLowerer
             ("HAS_SOFTCAP", softcap > 0), ("SOFTCAP", softcap > 0 ? softcap : 1f), ("HAS_SINKS", sinks is not null), ("SINK_ROWS", sinks is { Rank: 2 }),
             ("SPANS", spans is not null), ("CAUSAL", causal), ("CROSS_ATTN", cross), ("SELECTED", selection?.Shape[^1] ?? 0), ("SEL_HEADS", selection is { Shape.Length: 3 } ? selection.Shape[1] : 1),
             ("SEQ_ROWS", sequenceRows), ("SEQ_KEYS", sequenceKeys), ("HAS_MASK", mask is not null), ("MASK_PER_ROW", mask is not null && n.Inputs[3].Rank == 2),
-            .. AlibiMacros(n), ("REL_BIAS", relativeExtent),
+            .. AlibiMacros(n), ("REL_BIAS", relativeExtent), ("DIS_BIAS", disentangled is null ? 0 : disentangled.Shape[2] / 2),
+            ("DIS_RANGE", disentangledIndex is null ? 0 : (disentangledIndex.Length - 1) / 2),
             ("COMP_ATTN", compressed is not null), ("KV_COMP", compression), ("COMP_SLOT_CTX", seq is null || compressed is null ? 0 : SlotContext(n, compressed))]);
         if (compressed is not null && compressed.Type != k.Type)
         {
@@ -492,6 +513,8 @@ public sealed partial class GraphLowerer
             Selection = selection,
             RelativeBias = relativeBias,
             PositionBias = positionBias,
+            Disentangled = disentangled,
+            DisentangledIndex = disentangledTable,
             Compressed = compressed,
             Lookahead = lookahead,
             Cross = cross,
@@ -562,6 +585,18 @@ public sealed partial class GraphLowerer
         return new TensorRef(buffer, 0, DataType.F32, [table.Length], [1], null);
     }
 
+    /// <summary>
+    /// The column table of a disentangled relative bias (i32 [2R + 1], <c>p.disi</c>) as a read-only device buffer uploaded with the weights
+    /// (a buffer for the reason given at <see cref="PositionBiasTable"/>).
+    /// </summary>
+    private TensorRef DisentangledTable(Node n, long[] index)
+    {
+        var columns = index.Select(c => checked((int)c)).ToArray();
+        byte[] bytes = MemoryMarshal.AsBytes(columns.AsSpan()).ToArray();
+        var buffer = NewBuffer(BufferKind.Weight, $"const:disentangled-index {n.Output.Name}", bytes.Length, init: bytes);
+        return new TensorRef(buffer, 0, DataType.I32, [columns.Length], [1], null);
+    }
+
     /// <summary>A Slang initializer list of round-trip float literals.</summary>
     private static string Literals(float[] values) => "{ " + string.Join(", ", values.Select(s => F(s) + "f")) + " }";   // "4.0f": "4f" is no float literal
 
@@ -592,6 +627,44 @@ public sealed partial class GraphLowerer
     /// <summary>True when <c>fe</c> serves causal attention with padded head sizes above 256 (register softmax, <c>FE_DS</c> = 2).</summary>
     private bool CausalWideFlash(AttentionPlan plan)
         => CausalFlash(plan) && RegisterSoftmax(plan) && FeDimensionSplit(plan) > 1 && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16);
+
+    /// <summary>
+    /// Whether causal prompt rows run the flash attention on workgroup-scope cooperative matrices (attention.slang <c>fc2</c>,
+    /// <see cref="DeviceFeatures.MatrixWorkgroup"/>) instead of <c>fe</c>: where <see cref="CausalWideFlash"/> holds (padded head sizes above
+    /// 256: Gemma 4's global layers), over f16 or q8_0 caches whose head sizes split into whole operands (paged: key tiles inside one page or of whole pages of at least 16 rows), without a
+    /// window, lookahead, mask or sinks, when <c>SHARPLIGHT_ATTN_CM2=1</c>. Off by default: on the RTX PRO 6000 (driver 610.57) it is 3.3x (f16) /
+    /// 4.0x (q8_0) slower than <c>fe</c> at Gemma 4 31B's global layers (docs/benchmarks.md section 149).
+    /// </summary>
+    private bool WorkgroupMatrixFlash(AttentionPlan plan)
+    {
+        int[] tile = DiagnosticSwitches.AttentionWorkgroupMatrixTile;
+        bool kv = (plan.K.Type == DataType.F16 || plan.K.Type == DataType.Q8_0) && plan.V.Type == plan.K.Type;
+        return DiagnosticSwitches.AttentionWorkgroupMatrix && _opt.Has(DeviceFeatures.MatrixWorkgroup) && CausalWideFlash(plan) && kv
+               && (plan.Pages is null || PagesFit(plan.Node.Attributes.Get("block_size", 0L), tile[1])) && plan.Sinks is null && plan.Mask is null && !plan.Macros.ContainsKey("LOOKAHEAD")
+               && plan.Node.Attributes.Get("window", 0) == 0 && plan.D % tile[2] == 0 && plan.DV % tile[3] == 0;
+    }
+
+    /// <summary>Whether <c>fc2</c>'s key tiles of <paramref name="keys"/> rows lie inside one page or cover whole pages of at least 16 rows.</summary>
+    private static bool PagesFit(long blockSize, int keys) => blockSize >= 16 && (blockSize % keys == 0 || keys % blockSize == 0);
+
+    /// <summary>The <c>fc2</c> macros (tile from <see cref="DiagnosticSwitches.AttentionWorkgroupMatrixTile"/>) and its queries per workgroup.</summary>
+    private static (Dictionary<string, string> Macros, int BlockRows) WorkgroupMatrixFlashMacros(Dictionary<string, string> macros)
+    {
+        int[] tile = DiagnosticSwitches.AttentionWorkgroupMatrixTile;
+        var m = new Dictionary<string, string>(macros)
+        {
+            ["FC_BR"] = tile[0].ToString(CultureInfo.InvariantCulture),
+            ["FC_BC"] = tile[1].ToString(CultureInfo.InvariantCulture),
+            ["FC_DK"] = tile[2].ToString(CultureInfo.InvariantCulture),
+            ["FC_DC"] = tile[3].ToString(CultureInfo.InvariantCulture),
+        };
+        foreach (var (name, value) in DiagnosticSwitches.AttentionExtraMacros)
+        {
+            m[name] = value;
+        }
+
+        return (m, tile[0]);
+    }
 
     /// <summary>
     /// Many queries (prefill, vision encoders): tensor-core flash attention (f16 Q/K/V/P) when the device and shapes allow
@@ -652,6 +725,13 @@ public sealed partial class GraphLowerer
             macros["FE_CAUSAL"] = "1";
         }
 
+        if (keySplits == 1 && plan.SequenceRows == 0 && WorkgroupMatrixFlash(plan))
+        {
+            var (cm2, rows) = WorkgroupMatrixFlashMacros(macros);
+            var cm2Kernel = Lib("attention.slang", "fc2", cm2);
+            return new KernelVariant(FlashWhen(plan), cm2Kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), rows), runs is null ? 1u : (uint)Rows(b, runs)));
+        }
+
         if (encoder && RegisterSoftmax(plan))
         {
             macros["FE_REG"] = "1";
@@ -659,6 +739,7 @@ public sealed partial class GraphLowerer
             macros["FE_BC"] = FeRegisterKeys(plan).ToString(CultureInfo.InvariantCulture);
             macros["FE_DS"] = FeDimensionSplit(plan).ToString(CultureInfo.InvariantCulture);
             macros["FE_QPASS"] = FeQueryPasses(plan).ToString(CultureInfo.InvariantCulture);
+            macros["FE_KVSHARE"] = FeSharedTiles(plan) ? "1" : "0";
         }
 
         foreach (var (name, value) in encoder ? DiagnosticSwitches.AttentionExtraMacros : new Dictionary<string, string>())
@@ -701,8 +782,8 @@ public sealed partial class GraphLowerer
     /// Whether causal prefill attention against a single sequence's KV cache runs <c>fe</c> in its causal form (FE_CAUSAL: 64
     /// queries per workgroup, query fragments and output accumulators in registers, K/V tiles fetched one tile ahead, blocks
     /// only read the keys their last query sees) instead of <c>fa</c> (32 queries, scores and outputs staged through shared
-    /// memory, five workgroup barriers per key tile): plain causal attention over f32 or f16 K/V with padded head sizes up to
-    /// 128, unless <c>SHARPLIGHT_ATTN_FE_CAUSAL=0</c> (its sums round differently from <c>fa</c>'s). RTX PRO 4500, pp2048 in
+    /// memory, five workgroup barriers per key tile): plain causal attention over f32 or f16 K/V (with the register softmax also q8_0,
+    /// see <see cref="FlashTileFits"/>) with padded head sizes up to 128, unless <c>SHARPLIGHT_ATTN_FE_CAUSAL=0</c> (its sums round differently from <c>fa</c>'s). RTX PRO 4500, pp2048 in
     /// 512-token chunks: Qwen3-0.6B Q8_0 +38 %, Qwen3-8B +7.5 %, Llama-3.2-1B +7 %, Mistral-7B +6 %. Multi-sequence steps run
     /// it per run (also in mixed steps), with the tiles of the single-sequence form, so a prompt's rows sum alike in the session
     /// and the batch decoder (speculative decoding reproduces plain decoding). Sliding windows run it too (its key loop starts at
@@ -752,23 +833,32 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Passes in which <c>fe</c> with the register softmax stages its block's queries (<c>FE_QPASS</c>): 1 when the staged rows fit beside
     /// nothing else in the K / V buffer (the larger of the two is allocated), else 2 (head size 512 with 64-query blocks: 33 KiB per pass,
-    /// the size of a 16-key K / V tile).
+    /// the size of a 16-key K / V tile pair or of one 32-key tile).
     /// </summary>
     private int FeQueryPasses(AttentionPlan plan)
     {
         long paddedD = (plan.D + 15) / 16 * 16;
         long paddedDV = (plan.DV + 15) / 16 * 16;
         long keys = FeRegisterKeys(plan);
-        long kv = keys * (paddedD + 8) + keys * (paddedDV + 8);
+        long kv = FeSharedTiles(plan) ? keys * (Math.Max(paddedD, paddedDV) + 8) : keys * (paddedD + 8) + keys * (paddedDV + 8);
         int rows = FeBlockRows(plan);
         return rows * (paddedD + 8) > kv && rows % 32 == 0 ? 2 : 1;
     }
 
     /// <summary>
-    /// Keys per tile of <c>fe</c> with the register softmax (<c>FE_BC</c>): 64, 32 for head sizes above 128 and 16 above 256 (see
-    /// <see cref="FlashTileFits"/>).
+    /// Keys per tile of <c>fe</c> with the register softmax (<c>FE_BC</c>): 64, 32 for head sizes above 128 and above 256
+    /// <see cref="DiagnosticSwitches.AttentionSplitHeadKeys"/> (32: K and V take turns in one buffer, <see cref="FeSharedTiles"/>; 16: both
+    /// tiles at once; see <see cref="FlashTileFits"/>).
     /// </summary>
-    private static int FeRegisterKeys(AttentionPlan plan) => FeDimensionSplit(plan) > 1 ? 16 : WideFlashHead(plan) ? 32 : 64;
+    private static int FeRegisterKeys(AttentionPlan plan)
+        => FeDimensionSplit(plan) > 1 ? (DiagnosticSwitches.AttentionSplitHeadKeys >= 32 ? 32 : 16) : WideFlashHead(plan) ? 32 : 64;
+
+    /// <summary>
+    /// Whether the K and V tiles of <c>fe</c> take turns in one shared buffer that the score exchange of split head dimensions also reuses
+    /// (<c>FE_KVSHARE</c>): head sizes above 256 with 32-key tiles (Gemma 4's 512: 32.5 KiB per tile, two of them and the 16 KiB exchange
+    /// would not fit 48 KiB).
+    /// </summary>
+    private static bool FeSharedTiles(AttentionPlan plan) => FeDimensionSplit(plan) > 1 && FeRegisterKeys(plan) == 32;
 
     /// <summary>
     /// Subgroups sharing a row group of <c>fe</c> with the register softmax (<c>FE_DS</c>): 2 above padded head size 256 (Gemma 4's
@@ -781,7 +871,9 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// K/V types, head sizes and shared memory of <c>fe</c> (f32 or f16 K/V, padded head sizes up to 128; up to 512 with the register
-    /// softmax: 32-key tiles and 64-query blocks up to 256, above that 16-key tiles, 32-query blocks and split head dimensions).
+    /// softmax: 32-key tiles and 64-query blocks up to 256, above that 16-key tiles (32 with <see cref="FeSharedTiles"/>) and split head
+    /// dimensions). The register softmax also takes q8_0 caches (head sizes that are multiples of 32; each value d · q rounded once to
+    /// f16 in the tile, as the CUDA prefill kernel's FN_KVQ8), unless <c>SHARPLIGHT_ATTN_FE_Q8=0</c>.
     /// </summary>
     private bool FlashTileFits(AttentionPlan plan)
     {
@@ -790,14 +882,20 @@ public sealed partial class GraphLowerer
         long paddedDV = (plan.DV + 15) / 16 * 16;
         if (RegisterSoftmax(plan))
         {
-            // FE_BC-key K / V tiles (or the staged Q), and the score exchange of split heads.
+            // FE_BC-key K / V tiles (or the staged Q), and the score exchange of split heads (FE_KVSHARE: one tile at a time, the
+            // exchange in the same buffer). q8_0 rows are converted into the f16 tiles (whole 32-value blocks per row).
+            bool q8 = DiagnosticSwitches.AttentionFeQ8 && plan.K.Type == DataType.Q8_0 && plan.V.Type == DataType.Q8_0
+                      && plan.D % 32 == 0 && plan.DV % 32 == 0;
             long keys = FeRegisterKeys(plan);
             int split = FeDimensionSplit(plan);
             long exchangeBytes = split > 1 ? FeBlockRows(plan) / 16 * split * keys * 16 * 4 : 0;
-            long tileBytes = Math.Max(keys * (paddedD + 8) + keys * (paddedDV + 8), FeBlockRows(plan) / FeQueryPasses(plan) * (paddedD + 8)) * 2 + exchangeBytes;
+            long queryHalves = FeBlockRows(plan) / FeQueryPasses(plan) * (paddedD + 8);
+            long tileBytes = FeSharedTiles(plan)
+                ? Math.Max(Math.Max(keys * (Math.Max(paddedD, paddedDV) + 8), queryHalves) * 2, exchangeBytes)
+                : Math.Max(keys * (paddedD + 8) + keys * (paddedDV + 8), queryHalves) * 2 + exchangeBytes;
             long maxHead = DiagnosticSwitches.AttentionWideRegisterSoftmax ? 512 : 128;
             bool wholeHalves = split == 1 || (paddedD % 32 == 0 && paddedDV % 32 == 0);
-            return kv && paddedD <= maxHead && paddedDV <= maxHead && wholeHalves && tileBytes <= _opt.MaxSharedMemory;
+            return (kv || q8) && paddedD <= maxHead && paddedDV <= maxHead && wholeHalves && tileBytes <= _opt.MaxSharedMemory;
         }
 
         long parts = SplitFlash(plan) ? 2 : 1;
@@ -1077,9 +1175,9 @@ public sealed partial class GraphLowerer
         Emit($"attention {plan.Node.Output.Name}", [plan.Node],
             variants,
             [Pointer(plan.Q), Pointer(plan.K), Pointer(plan.V), Pointer(o), Pointer(part), Pointer(sinks ?? o), new PointerArg(_runtime, 0),
-             .. SeqArgs(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, lookahead), TokenArg(plan.Q), new UIntArg((uint)firstRow), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [],
+             .. SeqArgs(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead), TokenArg(plan.Q), new UIntArg((uint)firstRow), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [],
              Pointer(arrivals ?? o)],
-            [plan.Q, plan.K, plan.V, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, lookahead)],
+            [plan.Q, plan.K, plan.V, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead)],
             arrivals is null ? outputs : [.. outputs, arrivals]);
     }
 
@@ -1110,7 +1208,7 @@ public sealed partial class GraphLowerer
         long sliceRows = maxRows;
         if (_opt.SubmissionBudgetMs > 0)
         {
-            long entries = plan.Selection?.Shape[^1] ?? (plan.RelativeBias is null ? 0 : Math.Max(plan.Node.Attributes.Get("window", 0), plan.K.Shape[0]));
+            long entries = plan.Selection?.Shape[^1] ?? (plan.RelativeBias is null && plan.Disentangled is null ? 0 : Math.Max(plan.Node.Attributes.Get("window", 0), plan.K.Shape[0]));
             long keys = plan.Compressed is null ? entries : entries + plan.Node.Attributes.Get("window", 0)
                 + (plan.Selection is null ? plan.Compressed.Shape[0] : 0);
             long workPerRow = Math.Max(1, plan.HQ * Math.Max(1, keys) * (plan.D + plan.DV));
@@ -1182,6 +1280,7 @@ public sealed partial class GraphLowerer
                 flashMacros["FE_BC"] = FeRegisterKeys(plan).ToString(CultureInfo.InvariantCulture);
                 flashMacros["FE_DS"] = FeDimensionSplit(plan).ToString(CultureInfo.InvariantCulture);
                 flashMacros["FE_QPASS"] = FeQueryPasses(plan).ToString(CultureInfo.InvariantCulture);
+                flashMacros["FE_KVSHARE"] = FeSharedTiles(plan) ? "1" : "0";
             }
         }
 
@@ -1191,6 +1290,14 @@ public sealed partial class GraphLowerer
         {
             // The kernel of the flash variant (see LowerAttention), so a prompt's rows sum alike in mixed and prompt-only steps.
             return (decodeVariant, SkipWithoutLongRuns(NativeFlashVariant(plan, when, MixedFlashMinRunRows, DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null), q, runs));
+        }
+
+        if (causal && WorkgroupMatrixFlash(plan))
+        {
+            // The kernel of the flash variant, as above.
+            var (cm2, rows) = WorkgroupMatrixFlashMacros(new Dictionary<string, string>(plan.Macros) { ["MIX_RUN"] = flashMacros["MIX_RUN"] });
+            return (decodeVariant, SkipWithoutLongRuns(
+                new KernelVariant(when, Lib("attention.slang", "fc2", cm2), b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), rows), (uint)Rows(b, runs))), q, runs));
         }
 
         return (decodeVariant, SkipWithoutLongRuns(

@@ -56,9 +56,13 @@ internal sealed class TextEmbedderClient : ITextEmbedder
     internal PackedBatchRunner Runner => _runner;
 
     /// <summary>Compiles a packed-sequence graph of <paramref name="model"/> for its batch settings (<see cref="TaskLoadOptions.MaxBatchTokens"/> rows).</summary>
-    internal static PackedBatchRunner Compile(TaskModel model, string graph, string output)
+    /// <param name="model">The model.</param>
+    /// <param name="graph">The packed-sequence graph.</param>
+    /// <param name="output">The output read back.</param>
+    /// <param name="maxTokens">Rows per batch when positive and below the load options' (graphs with very wide outputs, such as SPLADE's vocabulary logits).</param>
+    internal static PackedBatchRunner Compile(TaskModel model, string graph, string output, int maxTokens = 0)
     {
-        int maxTokens = model.Options.MaxBatchTokens;
+        maxTokens = maxTokens > 0 ? Math.Min(maxTokens, model.Options.MaxBatchTokens) : model.Options.MaxBatchTokens;
         var compiled = model.Compile(model.Definition.Graph(graph), new Dictionary<string, long> { [WellKnown.SequenceSymbol] = MaxBatchSequences },
             maxTokens, contextLength: 1);
         try
@@ -133,7 +137,7 @@ internal sealed class TextEmbedderClient : ITextEmbedder
         return r;
     }
 
-    public Task<EmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(texts);
         cancellationToken.ThrowIfCancellationRequested();
@@ -141,7 +145,7 @@ internal sealed class TextEmbedderClient : ITextEmbedder
         return BackgroundCompute.RunAsync(_gate, () => EmbedSequences([.. texts.Select(t => Tokenize(t, options))], options), cancellationToken);
     }
 
-    public Task<EmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextEmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(tokens);
         cancellationToken.ThrowIfCancellationRequested();
@@ -177,7 +181,7 @@ internal sealed class TextEmbedderClient : ITextEmbedder
         return BackgroundCompute.RunAsync(_gate, () => EmbedSequences(seqs, options), cancellationToken);
     }
 
-    private EmbeddingResult EmbedSequences(int[][] seqs, TextEmbeddingOptions options)
+    private TextEmbeddingResult EmbedSequences(int[][] seqs, TextEmbeddingOptions options)
     {
         if (seqs.Any(s => s.Length == 0))
         {
@@ -209,7 +213,7 @@ internal sealed class TextEmbedderClient : ITextEmbedder
                 vectors[i] = v;
             }
         }
-        return new EmbeddingResult(vectors, [.. seqs.Select(s => s.Length)]);
+        return new TextEmbeddingResult([.. vectors.Select(v => new ReadOnlyMemory<float>(v))], [.. seqs.Select(s => s.Length)]);
     }
 
     public void Dispose()

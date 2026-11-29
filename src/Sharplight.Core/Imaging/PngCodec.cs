@@ -7,8 +7,9 @@ namespace Sharplight.Imaging;
 /// <summary>
 /// PNG encoding and decoding for 8-bit RGB images (<see cref="ImageInput"/>) with the BCL's zlib, so generated images can be saved and
 /// image inputs read without an imaging dependency. Encoding writes truecolor RGB. Decoding reads non-interlaced PNGs with 8 bits
-/// per sample (gray, gray + alpha, RGB, RGBA, 8-bit palette) and drops the alpha channel; other files (16-bit, Adam7 interlacing,
-/// low bit depths) are rejected, and other image formats are the host's job.
+/// per sample (gray, gray + alpha, RGB, RGBA, 8-bit palette); <see cref="Decode(ReadOnlySpan{byte})"/> drops the alpha channel,
+/// <see cref="Decode(ReadOnlySpan{byte}, out byte[])"/> returns it as a separate plane (alpha channels and <c>tRNS</c> transparency). Other files
+/// (16-bit, Adam7 interlacing, low bit depths) are rejected, and other image formats are the host's job.
 /// </summary>
 public static class PngCodec
 {
@@ -111,10 +112,19 @@ public static class PngCodec
         WriteChunk(stream, "IEND"u8, []);
     }
 
-    /// <summary>Decodes PNG bytes.</summary>
+    /// <summary>Decodes PNG bytes (the alpha channel, if any, is dropped).</summary>
     /// <param name="png">The file contents.</param>
     /// <exception cref="InvalidDataException">The data is not a PNG this decoder supports, or it is damaged (bad CRC, truncated).</exception>
-    public static ImageInput Decode(ReadOnlySpan<byte> png)
+    public static ImageInput Decode(ReadOnlySpan<byte> png) => Decode(png, out _);
+
+    /// <summary>Decodes PNG bytes and returns the file's transparency as a separate plane.</summary>
+    /// <param name="png">The file contents.</param>
+    /// <param name="alpha">
+    /// The opacity of every pixel, <c>Width · Height</c> bytes (255 opaque), from the alpha channel (gray + alpha, RGBA) or the <c>tRNS</c> chunk
+    /// (palette entries, a gray or RGB colour key); null when the file has no transparency or every pixel is opaque.
+    /// </param>
+    /// <exception cref="InvalidDataException">The data is not a PNG this decoder supports, or it is damaged (bad CRC, truncated).</exception>
+    public static ImageInput Decode(ReadOnlySpan<byte> png, out byte[]? alpha)
     {
         if (png.Length < Signature.Length || !png[..Signature.Length].SequenceEqual(Signature))
         {
@@ -123,6 +133,7 @@ public static class PngCodec
 
         var header = default(PngHeader);
         byte[]? palette = null;
+        byte[]? transparency = null;
         using var compressed = new MemoryStream();
         int position = Signature.Length;
         while (true)
@@ -155,6 +166,10 @@ public static class PngCodec
             {
                 palette = data.ToArray();
             }
+            else if (type.SequenceEqual("tRNS"u8))
+            {
+                transparency = data.ToArray();
+            }
             else if (type.SequenceEqual("IDAT"u8))
             {
                 compressed.Write(data);
@@ -172,7 +187,9 @@ public static class PngCodec
 
         compressed.Position = 0;
         var samples = Unfilter(compressed, header);
-        return ToRgb(samples, header, palette);
+        var image = ToRgb(samples, header, palette);
+        alpha = AlphaOf(samples, image, header, transparency);
+        return image;
     }
 
     /// <summary>Reads a PNG file.</summary>
@@ -293,6 +310,62 @@ public static class PngCodec
         }
 
         return new ImageInput(header.Width, header.Height, rgb);
+    }
+
+    /// <summary>The alpha plane of the decoded samples, or null when every pixel is opaque.</summary>
+    private static byte[]? AlphaOf(byte[] samples, ImageInput image, PngHeader header, byte[]? transparency)
+    {
+        int pixels = header.Width * header.Height;
+        var alpha = new byte[pixels];
+        switch (header.ColorType)
+        {
+            case ColorGrayAlpha:
+            case ColorRgba:
+                for (int i = 0; i < pixels; i++)
+                {
+                    alpha[i] = samples[(i * header.Channels) + header.Channels - 1];
+                }
+
+                break;
+            case ColorPalette when transparency is not null:
+                for (int i = 0; i < pixels; i++)
+                {
+                    int entry = samples[i];
+                    alpha[i] = entry < transparency.Length ? transparency[entry] : (byte)255;
+                }
+
+                break;
+            case ColorGray when transparency is { Length: >= 2 }:
+                {
+                    int key = BinaryPrimitives.ReadUInt16BigEndian(transparency);
+                    for (int i = 0; i < pixels; i++)
+                    {
+                        alpha[i] = samples[i] == key ? (byte)0 : (byte)255;
+                    }
+
+                    break;
+                }
+
+            case ColorRgb when transparency is { Length: >= 6 }:
+                {
+                    int red = BinaryPrimitives.ReadUInt16BigEndian(transparency);
+                    int green = BinaryPrimitives.ReadUInt16BigEndian(transparency.AsSpan(2));
+                    int blue = BinaryPrimitives.ReadUInt16BigEndian(transparency.AsSpan(4));
+                    var rgb = image.Rgb;
+                    for (int i = 0; i < pixels; i++)
+                    {
+                        bool keyed = rgb[i * 3] == red && rgb[(i * 3) + 1] == green && rgb[(i * 3) + 2] == blue;
+                        alpha[i] = keyed ? (byte)0 : (byte)255;
+                    }
+
+                    break;
+                }
+
+            default:
+                return null;
+        }
+
+        return alpha.AsSpan().ContainsAnyExcept((byte)255) ? alpha : null;
     }
 
     internal static void WriteChunk(Stream stream, ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)

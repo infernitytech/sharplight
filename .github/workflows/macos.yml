@@ -1,24 +1,41 @@
 name: macOS and ARM64
 
 # macOS (docs/macos.md): Apple Silicon through the bundled MoltenVK, the ARM64 (NEON) CPU kernels, and the Sharplight
-# Studio .app bundle. Runs only for macos/* branches or by hand; main's workflows are unaffected.
+# Studio .app bundle. Runs on pushes to main (and macos/* branches) that touch the Metal provider, the bundled MoltenVK, the CPU
+# kernels or this workflow, once a week on main (kernel library and lowering changes reach Metal / MoltenVK through it), and by
+# hand. Runs of one ref never overlap: a newer push waits for the running one instead of cancelling it (the jobs take hours, and
+# a busy main would otherwise never finish a run).
 #
 # Runners are small (macos-15: 3 cores, 7 GB; ubuntu-24.04-arm: 4 cores, 16 GB), so the suites run with few threads and
 # the LLM smoke test uses Qwen2.5-0.5B-Instruct Q4_K_M (0.5 GB).
 
 on:
   push:
-    branches: ['macos/**']
+    branches: [main, 'macos/**']
+    paths:
+      - 'src/Sharplight.Metal/**'
+      - 'src/Sharplight.Vulkan.MoltenVK/**'
+      - 'src/Sharplight.Cpu/**'
+      - '.github/workflows/macos.yml'
+  schedule:
+    - cron: '17 3 * * 0'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   DOTNET_NOLOGO: 1
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   SMOKE_MODEL_URL: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
   SMOKE_PROMPT: The capital of France is
+  # llama.cpp reference for the CPU and Metal comparisons (bench/arm64/cpu_vs_llama.py, #242) and the second model of the CPU one.
+  LLAMA_CPP_TAG: b11177
+  CPU_BENCH_MODEL2_URL: https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf
   # Compiled kernels (per-user artifact store, FileCompilationCache) in a fixed place the kernel cache steps save and restore.
   SHARPLIGHT_COMPILATION_CACHE: ${{ github.workspace }}/.kernel-cache
   VULKAN_QUANT: -class Sharplight.Vulkan.Tests.QuantFormatTests -class Sharplight.Vulkan.Tests.BonsaiQuantTests -class Sharplight.Vulkan.Tests.Iq4QuantTests -class Sharplight.Vulkan.Tests.Fp8GemmTests -class Sharplight.Vulkan.Tests.MoeTests -class Sharplight.Vulkan.Tests.TopKTests -class Sharplight.Vulkan.Tests.PadTests -class Sharplight.Vulkan.Tests.ResizeTests
@@ -61,9 +78,10 @@ jobs:
         run: dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll --devices
 
       - name: Metal unit tests
-        run: dotnet tests/Sharplight.Metal.Tests/bin/Release/net11.0/Sharplight.Metal.Tests.dll -result-xml "$RUNNER_TEMP/metal-unit-tests.xml"
+        run: python3 tools/xunit-run.py metal-unit-tests dotnet tests/Sharplight.Metal.Tests/bin/Release/net11.0/Sharplight.Metal.Tests.dll -result-xml "$RUNNER_TEMP/metal-unit-tests.xml"
 
       - name: Restore the kernel cache
+        if: success() || failure()
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.metal-kernel-cache
@@ -110,28 +128,28 @@ jobs:
         timeout-minutes: 60
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-core-tests.xml" ${{ env.VULKAN_CORE }}
+        run: python3 tools/xunit-run.py metal-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-core-tests.xml" ${{ env.VULKAN_CORE }}
 
       - name: Metal kernel suite, attention
         if: success() || failure()
         timeout-minutes: 30
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-attention-tests.xml" ${{ env.METAL_ATTENTION }}
+        run: python3 tools/xunit-run.py metal-attention-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-attention-tests.xml" ${{ env.METAL_ATTENTION }}
 
       - name: Metal kernel suite, quantized formats and data kernels
         if: success() || failure()
         timeout-minutes: 45
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-quant-tests.xml" ${{ env.VULKAN_QUANT }} ${{ env.VULKAN_MMQ }}
+        run: python3 tools/xunit-run.py metal-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-quant-tests.xml" ${{ env.VULKAN_QUANT }} ${{ env.VULKAN_MMQ }}
 
       - name: Metal kernel suite, remaining classes
         if: success() || failure()
         timeout-minutes: 45
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }} ${{ env.METAL_ATTENTION }}" | sed 's/-class /-class- /g')
+        run: python3 tools/xunit-run.py metal-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }} ${{ env.METAL_ATTENTION }}" | sed 's/-class /-class- /g')
 
       # Diagnostics: the stateful attention classes again with serial dispatches (no concurrency, no reliance on barrier placement).
       - name: Metal stateful attention, serial dispatches (diagnostics)
@@ -143,14 +161,13 @@ jobs:
           SHARPLIGHT_MTL_SERIAL: 1
         run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -class Sharplight.Vulkan.Tests.StatefulTests -class Sharplight.Vulkan.Tests.PagedAttentionTests 2>&1 | grep -E 'FAIL|Total:' | cut -c1-300
 
+      # Counts and failed tests as ::notice / ::error annotations, readable without a token (bench/arm64/read_ci_results.py --tests, #261);
+      # a result file that is missing (crashed test process) is reported as well.
       - name: Failed tests
         if: success() || failure()
-        run: |
-          for f in "$RUNNER_TEMP"/metal-*.xml; do
-            [ -f "$f" ] || continue
-            echo "=== $(basename "$f")"
-            python3 -c "import sys,xml.etree.ElementTree as E; r=E.parse(sys.argv[1]).getroot(); a=r.find('.//assembly'); print('total', a.get('total'), 'passed', a.get('passed'), 'failed', a.get('failed'), 'skipped', a.get('skipped')); [print('FAIL', t.get('name'), '|', (t.findtext('failure/message') or '')[:400].replace(chr(10),' ')) for t in r.iter('test') if t.get('result')=='Fail']" "$f" | head -80
-          done
+        run: >
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/metal-unit-tests.xml "$RUNNER_TEMP"/metal-core-tests.xml
+          "$RUNNER_TEMP"/metal-attention-tests.xml "$RUNNER_TEMP"/metal-quant-tests.xml "$RUNNER_TEMP"/metal-other-tests.xml
 
       - name: Save the kernel cache
         if: success() || failure()
@@ -174,7 +191,6 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 150
     env:
-      LLAMA_CPP_TAG: b11177
       SHARPLIGHT_COMPILATION_CACHE: ${{ github.workspace }}/.metal-kernel-cache
     steps:
       - uses: actions/checkout@v4
@@ -189,6 +205,7 @@ jobs:
         run: dotnet build samples/Sharplight.Cli -c Release
 
       - name: Restore the kernel cache
+        if: success() || failure()
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.metal-kernel-cache
@@ -298,7 +315,7 @@ jobs:
 
       - name: Cpu suite
         if: success() || failure()
-        run: dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 2 -result-xml "$RUNNER_TEMP/cpu-tests.xml"
+        run: python3 tools/xunit-run.py cpu-tests dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 2 -result-xml "$RUNNER_TEMP/cpu-tests.xml"
 
       - name: Smoke model
         if: success() || failure()
@@ -328,30 +345,135 @@ jobs:
             echo "=== SHARPLIGHT_CPU_ISA=$isa"
             SHARPLIGHT_CPU_ISA=$isa dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu --bench 128 2>&1 | tail -4
           done
+          # neondot prompt passes on the f32 GEMM instead of the sdot integer GEMM tile (#293), for the comparison
+          echo "=== SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0"
+          SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0 dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu --bench 128 2>&1 | tail -4
+
+      # neondot prefill by row count: sdot tile 4x8 / 4x4 / f32 GEMM / int-dot matvec around IntGemmMinRows (#307), as ::notice annotations.
+      - name: Integer GEMM sweep (neondot prefill by rows)
+        if: (success() || failure()) && steps.model.outcome == 'success'
+        continue-on-error: true
+        run: bench/arm64/int_gemm_sweep.sh samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" "${{ runner.os }} ${{ runner.arch }}"
+
+      # Single-thread throughput of the integer GEMM tile (#293: sdot 4x8 on neondot; #343: also 4x4 and the NoOffsets / SubScales
+      # chunk layouts), as ::notice annotations: one per tile width, a line per case (at most 10 notices per step).
+      - name: Integer GEMM tile (micro kernel)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for vectors in 2 1; do
+            SHARPLIGHT_CPU_INT_GEMM_VECTORS=$vectors dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+              -method Sharplight.Cpu.Tests.IntGemmTests.MicroKernel 2>&1 | tee "$RUNNER_TEMP/int-tile-$vectors.txt"
+            echo  # the notices must start on a line of their own (xunit's last line has no newline; #315)
+            lines=$(grep -o 'int tile .*' "$RUNNER_TEMP/int-tile-$vectors.txt" | awk 'NR > 1 { printf "%%0A" } { printf "%s", $0 }')
+            echo "::notice title=int-tile ${{ runner.os }} ${{ runner.arch }} vectors=$vectors::$lines"
+          done
+
+      # Single-thread SiLU (#376): the GEMM epilogue's SiluRows on 4-row tiles and the contiguous op, as one ::notice annotation.
+      - name: SiLU (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+            -method Sharplight.Cpu.Tests.BenchTests.SiluTileThroughput -method Sharplight.Cpu.Tests.BenchTests.UnaryKernelThroughput 2>&1 \
+            | tee "$RUNNER_TEMP/silu.txt"
+          echo  # the notices must start on a line of their own (xunit's last line has no newline; #315)
+          note=$(grep -oE 'SiluRows 4x[0-9]+ tiles: [0-9.]+ ns per value|Unary Silu: [0-9.]+ us per [0-9]+ values' "$RUNNER_TEMP/silu.txt" | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
+          echo "::notice title=silu ${{ runner.os }} ${{ runner.arch }}::${note:-no result line}"
+
+      # PackB of one weight panel against the tiles it feeds (#322): the direct Q8_0 / Q4_K packers (#321) and the generic decode +
+      # Interleave4 (AdvSimd zip1/zip2 4x4 transposes, SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0), as ::notice annotations.
+      - name: Integer GEMM panel pack (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for direct in 1 0; do
+            SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=$direct dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -method Sharplight.Cpu.Tests.IntGemmTests.PanelPackVersusTiles 2>&1 \
+              | tee "$RUNNER_TEMP/int-pack-$direct.txt"
+            grep -oE '(Q8_0|Q4_K) panel .*' "$RUNNER_TEMP/int-pack-$direct.txt" | while read -r line; do echo "::notice title=int-pack direct=$direct ${{ runner.os }} ${{ runner.arch }}::$line"; done
+          done
+
+      # Single-thread matvec throughput of the fused integer dots against Decode + Dot (#302), on both Arm64 tiers, as ::notice annotations.
+      - name: Fused integer dot (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for isa in neondot neon; do
+            SHARPLIGHT_CPU_ISA=$isa dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -method Sharplight.Cpu.Tests.IntDotSdotTests.MatvecMicroBench 2>&1
+          done | tee "$RUNNER_TEMP/int-dot.txt"
+          # xunit's last line ends without a newline (`\e[0m`), and a ::notice that starts mid-line is ignored (#315: run 46226283204
+          # lost its first int-dot line, neondot q8_0); one notice per tier, its formats joined with " | " (a step keeps at most 10)
+          echo
+          for isa in neondot neon; do
+            note=$(grep -oE "int dot [a-z0-9_]+ $isa .*" "$RUNNER_TEMP/int-dot.txt" | paste -sd '|' - | sed 's/|/ | /g')
+            echo "::notice title=int-dot $isa ${{ runner.os }} ${{ runner.arch }}::$note"
+          done
+
+      # The tiled attention (#303: by-lane fmla micro-kernels on NEON, f16 rows converted once per prompt pass) against the broadcast
+      # form (SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0) and the per-task conversion before #303 (both off), on every core, as ::notice annotations.
+      # Decode (#369): `byhead` runs the T = 1 cases by KV head as before #369 (SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1); `new` and `byhead`
+      # also time AttentionThroughputLayers (28 layers' caches, which leave the caches as in a model).
+      - name: Tiled attention (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for mode in new byhead lane0 before; do
+            lane=1; convert=0; byhead=0; layers=""
+            if [ $mode = lane0 ] || [ $mode = before ]; then lane=0; fi
+            if [ $mode = before ]; then convert=1; fi
+            if [ $mode = byhead ]; then byhead=1; fi
+            if [ $mode = new ] || [ $mode = byhead ]; then layers="-method Sharplight.Cpu.Tests.BenchTests.AttentionThroughputLayers"; fi
+            SHARPLIGHT_CPU_ATTENTION_LANE_FMA=$lane SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=$convert SHARPLIGHT_CPU_ATTENTION_BY_HEAD=$byhead \
+              dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+              -method Sharplight.Cpu.Tests.BenchTests.AttentionThroughput -method Sharplight.Cpu.Tests.BenchTests.EncoderAttentionThroughput $layers 2>&1 \
+              | tee "$RUNNER_TEMP/attention-$mode.txt" && status=0 || status=$?
+            # one notice per mode (a step keeps at most 10): the cases joined with " | ", also when the test process failed (the shell
+            # runs with -e -o pipefail). xunit's last output line ends in colour codes without a newline, and a workflow command is
+            # only read at the start of a line: hence the plain echo before it (#315; run 46226283204 lost every attention notice; #337 records them).
+            note=$(grep -oE '(Encoder)?Attention [A-Za-z]+=.*' "$RUNNER_TEMP/attention-$mode.txt" | sed -E 's/ +\(p10 of [0-9]+ runs, / (/; s/ +/ /g' | paste -sd '|' - | sed 's/|/ | /g' || true)
+            if [ $status -ne 0 ]; then
+              note="exit $status: ${note:-no result line} | $(grep -E 'Exception|FATAL|\[FAIL\]|Error Message' "$RUNNER_TEMP/attention-$mode.txt" | head -3 | tr -s ' ' | paste -sd '|' - | sed 's/|/ | /g' || true)"
+            fi
+            echo
+            echo "::notice title=attention $mode ${{ runner.os }} ${{ runner.arch }}::${note:-no result line}"
+          done
 
       # The paravirtual runner GPU compiles pipelines slowly (MSL translation and Metal compilation, about 0.6 s each) and Slang
       # compiles on 3 cores, so the suite runs in time-boxed parts: the core kernels (elementwise, norms, matmuls, attention),
       # the MMQ GEMMs, the quantized formats and data kernels, then everything else. -longRunning reports tests that run longer
-      # than 5 minutes (hangs).
+      # than 5 minutes (hangs). Run 46233111362 (#336) took 2.5-4x the usual times (core over 60 minutes with all 814 tests
+      # reported), so core gets 90.
+      # tools/xunit-run.py repeats a suite's exit code and the console's last and suspicious lines as an ::error ("xunit-exit <name>")
+      # when the process fails: run 46283596035 exited 1 here with 0 failed tests and no readable reason (#392).
       - name: Vulkan suite, core (MoltenVK)
         if: success() || failure()
-        timeout-minutes: 60
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
+        timeout-minutes: 90
+        run: python3 tools/xunit-run.py vulkan-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
 
       - name: Vulkan suite, MMQ GEMMs (MoltenVK)
         if: success() || failure()
         timeout-minutes: 45
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-mmq-tests.xml" ${{ env.VULKAN_MMQ }}
+        run: python3 tools/xunit-run.py vulkan-mmq-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-mmq-tests.xml" ${{ env.VULKAN_MMQ }}
 
       - name: Vulkan suite, quantized formats and data kernels (MoltenVK)
         if: success() || failure()
         timeout-minutes: 60
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-quant-tests.xml" ${{ env.VULKAN_QUANT }}
+        run: python3 tools/xunit-run.py vulkan-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-quant-tests.xml" ${{ env.VULKAN_QUANT }}
 
       - name: Vulkan suite, remaining classes (MoltenVK)
         if: success() || failure()
         timeout-minutes: 60
-        run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }}" | sed 's/-class /-class- /g')
+        run: python3 tools/xunit-run.py vulkan-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }}" | sed 's/-class /-class- /g')
 
       - name: Save the kernel cache
         if: success() || failure()
@@ -359,6 +481,12 @@ jobs:
         with:
           path: ${{ github.workspace }}/.kernel-cache
           key: macos-kernels-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+
+      - name: Failed tests
+        if: success() || failure()
+        run: >
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/cpu-tests.xml "$RUNNER_TEMP"/vulkan-core-tests.xml
+          "$RUNNER_TEMP"/vulkan-mmq-tests.xml "$RUNNER_TEMP"/vulkan-quant-tests.xml "$RUNNER_TEMP"/vulkan-other-tests.xml
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()
@@ -370,11 +498,11 @@ jobs:
   # The MoltenVK LLM benchmark in its own job (in parallel with the suites, its log is readable as soon as it ends): the
   # defaults, then each perf default of main switched off, with the per-kernel GPU profile of the prefill for the defaults.
   macos-bench:
-    name: macOS arm64 LLM benchmark (MoltenVK)
+    name: macOS arm64 LLM benchmark (MoltenVK, CPU against llama.cpp)
     runs-on: macos-15
     # macos/metal-* branches iterate on the Metal provider: only the metal jobs (and the Linux arm64 CPU job) run there (macOS minutes are limited).
     if: ${{ !startsWith(github.ref_name, 'macos/metal-') }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -431,6 +559,39 @@ jobs:
           echo "=== prefill kernels, defaults"
           SHARPLIGHT_VK_PROFILE=1 dotnet $cli "$model" --bench 128 2>&1 | sed -n '/--- prefill T=/,/--- decode x/p' | grep -E 'matmul|attention' | sed -E 's/.*[0-9]+x  min +[0-9.]+ us  //'
 
+      # Sharplight CPU against llama.cpp CPU (#242, docs/macos.md "CPU against llama.cpp"): llama.cpp built from the pinned tag without
+      # Metal / BLAS (kernels against kernels), both on every core; the table and a SHARPLIGHT_CPU_PROFILE excerpt go to the job summary,
+      # the cpu-bench artifact and ::notice annotations (readable without a token: bench/arm64/read_ci_results.py).
+      - name: Build llama.cpp (CPU)
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          git clone --depth 1 --branch "$LLAMA_CPP_TAG" https://github.com/ggml-org/llama.cpp "$RUNNER_TEMP/llama.cpp"
+          cmake -S "$RUNNER_TEMP/llama.cpp" -B "$RUNNER_TEMP/llama.cpp/build" -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF \
+            -DGGML_METAL=OFF -DGGML_BLAS=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama.cpp/build" --target llama-bench -j $(sysctl -n hw.ncpu)
+
+      - name: CPU against llama.cpp
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" "$CPU_BENCH_MODEL2_URL" || true
+          models="${{ steps.model.outputs.path }}"
+          [ -f "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" ] && models="$models $RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf"
+          python3 bench/arm64/cpu_vs_llama.py --label "macOS arm64, Apple M1 (virtual), 3 vCPU" --threads $(sysctl -n hw.ncpu) \
+            --cli samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll \
+            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" \
+            --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 --ab-env SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1 $models
+
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: macos-arm64-cpu-bench
+          path: ${{ runner.temp }}/cpu-bench/
+          if-no-files-found: ignore
+
   linux-arm64:
     name: Linux arm64 (Cpu)
     runs-on: ubuntu-24.04-arm
@@ -461,16 +622,22 @@ jobs:
         run: dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll --devices
 
       - name: Cpu suite
-        run: dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 4 -result-xml "$RUNNER_TEMP/cpu-tests.xml"
+        run: python3 tools/xunit-run.py cpu-tests dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 4 -result-xml "$RUNNER_TEMP/cpu-tests.xml"
 
       - name: Cpu suite, NEON tier without dot products (kernel tests)
         if: success() || failure()
         env:
           SHARPLIGHT_CPU_ISA: neon
         run: >
-          dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 4
-          -class Sharplight.Cpu.Tests.IntDotTests -class Sharplight.Cpu.Tests.QuantTests -class Sharplight.Cpu.Tests.BatchMatMulTests
-          -class Sharplight.Cpu.Tests.ConvTests -class Sharplight.Cpu.Tests.EndToEndTests -class Sharplight.Cpu.Tests.MatMulEpilogueTests
+          python3 tools/xunit-run.py cpu-neon-tests dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 4
+          -class Sharplight.Cpu.Tests.IntDotTests -class Sharplight.Cpu.Tests.IntDotSdotTests -class Sharplight.Cpu.Tests.QuantTests
+          -class Sharplight.Cpu.Tests.BatchMatMulTests -class Sharplight.Cpu.Tests.ConvTests -class Sharplight.Cpu.Tests.EndToEndTests
+          -class Sharplight.Cpu.Tests.MatMulEpilogueTests -result-xml "$RUNNER_TEMP/cpu-neon-tests.xml"
+
+      # Counts and failed tests of both runs as annotations (#311: this job had none, so its failures were invisible without a token).
+      - name: Failed tests
+        if: success() || failure()
+        run: python3 tools/xunit-annotations.py "$RUNNER_TEMP"/cpu-tests.xml "$RUNNER_TEMP"/cpu-neon-tests.xml
 
       - name: Smoke model
         if: success() || failure()
@@ -493,12 +660,142 @@ jobs:
             echo "=== SHARPLIGHT_CPU_ISA=$isa"
             SHARPLIGHT_CPU_ISA=$isa dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu --bench 128 2>&1 | tail -4
           done
+          # neondot prompt passes on the f32 GEMM instead of the sdot integer GEMM tile (#293), for the comparison
+          echo "=== SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0"
+          SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0 dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu --bench 128 2>&1 | tail -4
+
+      # neondot prefill by row count: sdot tile 4x8 / 4x4 / f32 GEMM / int-dot matvec around IntGemmMinRows (#307), as ::notice annotations.
+      - name: Integer GEMM sweep (neondot prefill by rows)
+        if: (success() || failure()) && steps.model.outcome == 'success'
+        continue-on-error: true
+        run: bench/arm64/int_gemm_sweep.sh samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" "${{ runner.os }} ${{ runner.arch }}"
+
+      # Single-thread throughput of the integer GEMM tile (#293: sdot 4x8 on neondot; #343: also 4x4 and the NoOffsets / SubScales
+      # chunk layouts), as ::notice annotations: one per tile width, a line per case (at most 10 notices per step).
+      - name: Integer GEMM tile (micro kernel)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for vectors in 2 1; do
+            SHARPLIGHT_CPU_INT_GEMM_VECTORS=$vectors dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+              -method Sharplight.Cpu.Tests.IntGemmTests.MicroKernel 2>&1 | tee "$RUNNER_TEMP/int-tile-$vectors.txt"
+            echo  # the notices must start on a line of their own (xunit's last line has no newline; #315)
+            lines=$(grep -o 'int tile .*' "$RUNNER_TEMP/int-tile-$vectors.txt" | awk 'NR > 1 { printf "%%0A" } { printf "%s", $0 }')
+            echo "::notice title=int-tile ${{ runner.os }} ${{ runner.arch }} vectors=$vectors::$lines"
+          done
+
+      # Single-thread SiLU (#376): the GEMM epilogue's SiluRows on 4-row tiles and the contiguous op, as one ::notice annotation.
+      - name: SiLU (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+            -method Sharplight.Cpu.Tests.BenchTests.SiluTileThroughput -method Sharplight.Cpu.Tests.BenchTests.UnaryKernelThroughput 2>&1 \
+            | tee "$RUNNER_TEMP/silu.txt"
+          echo  # the notices must start on a line of their own (xunit's last line has no newline; #315)
+          note=$(grep -oE 'SiluRows 4x[0-9]+ tiles: [0-9.]+ ns per value|Unary Silu: [0-9.]+ us per [0-9]+ values' "$RUNNER_TEMP/silu.txt" | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
+          echo "::notice title=silu ${{ runner.os }} ${{ runner.arch }}::${note:-no result line}"
+
+      # PackB of one weight panel against the tiles it feeds (#322): the direct Q8_0 / Q4_K packers (#321) and the generic decode +
+      # Interleave4 (AdvSimd zip1/zip2 4x4 transposes, SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0), as ::notice annotations.
+      - name: Integer GEMM panel pack (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for direct in 1 0; do
+            SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=$direct dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -method Sharplight.Cpu.Tests.IntGemmTests.PanelPackVersusTiles 2>&1 \
+              | tee "$RUNNER_TEMP/int-pack-$direct.txt"
+            grep -oE '(Q8_0|Q4_K) panel .*' "$RUNNER_TEMP/int-pack-$direct.txt" | while read -r line; do echo "::notice title=int-pack direct=$direct ${{ runner.os }} ${{ runner.arch }}::$line"; done
+          done
+
+      # Single-thread matvec throughput of the fused integer dots against Decode + Dot (#302), on both Arm64 tiers, as ::notice annotations.
+      - name: Fused integer dot (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for isa in neondot neon; do
+            SHARPLIGHT_CPU_ISA=$isa dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -method Sharplight.Cpu.Tests.IntDotSdotTests.MatvecMicroBench 2>&1
+          done | tee "$RUNNER_TEMP/int-dot.txt"
+          # xunit's last line ends without a newline (`\e[0m`), and a ::notice that starts mid-line is ignored (#315: run 46226283204
+          # lost its first int-dot line, neondot q8_0); one notice per tier, its formats joined with " | " (a step keeps at most 10)
+          echo
+          for isa in neondot neon; do
+            note=$(grep -oE "int dot [a-z0-9_]+ $isa .*" "$RUNNER_TEMP/int-dot.txt" | paste -sd '|' - | sed 's/|/ | /g')
+            echo "::notice title=int-dot $isa ${{ runner.os }} ${{ runner.arch }}::$note"
+          done
+
+      # The tiled attention (#303: by-lane fmla micro-kernels on NEON, f16 rows converted once per prompt pass) against the broadcast
+      # form (SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0) and the per-task conversion before #303 (both off), on every core, as ::notice annotations.
+      # Decode (#369): `byhead` runs the T = 1 cases by KV head as before #369 (SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1); `new` and `byhead`
+      # also time AttentionThroughputLayers (28 layers' caches, which leave the caches as in a model).
+      - name: Tiled attention (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for mode in new byhead lane0 before; do
+            lane=1; convert=0; byhead=0; layers=""
+            if [ $mode = lane0 ] || [ $mode = before ]; then lane=0; fi
+            if [ $mode = before ]; then convert=1; fi
+            if [ $mode = byhead ]; then byhead=1; fi
+            if [ $mode = new ] || [ $mode = byhead ]; then layers="-method Sharplight.Cpu.Tests.BenchTests.AttentionThroughputLayers"; fi
+            SHARPLIGHT_CPU_ATTENTION_LANE_FMA=$lane SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=$convert SHARPLIGHT_CPU_ATTENTION_BY_HEAD=$byhead \
+              dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+              -method Sharplight.Cpu.Tests.BenchTests.AttentionThroughput -method Sharplight.Cpu.Tests.BenchTests.EncoderAttentionThroughput $layers 2>&1 \
+              | tee "$RUNNER_TEMP/attention-$mode.txt" && status=0 || status=$?
+            # one notice per mode (a step keeps at most 10): the cases joined with " | ", also when the test process failed (the shell
+            # runs with -e -o pipefail). xunit's last output line ends in colour codes without a newline, and a workflow command is
+            # only read at the start of a line: hence the plain echo before it (#315; run 46226283204 lost every attention notice; #337 records them).
+            note=$(grep -oE '(Encoder)?Attention [A-Za-z]+=.*' "$RUNNER_TEMP/attention-$mode.txt" | sed -E 's/ +\(p10 of [0-9]+ runs, / (/; s/ +/ /g' | paste -sd '|' - | sed 's/|/ | /g' || true)
+            if [ $status -ne 0 ]; then
+              note="exit $status: ${note:-no result line} | $(grep -E 'Exception|FATAL|\[FAIL\]|Error Message' "$RUNNER_TEMP/attention-$mode.txt" | head -3 | tr -s ' ' | paste -sd '|' - | sed 's/|/ | /g' || true)"
+            fi
+            echo
+            echo "::notice title=attention $mode ${{ runner.os }} ${{ runner.arch }}::${note:-no result line}"
+          done
+
+      # Sharplight CPU against llama.cpp CPU (#242, docs/macos.md "CPU against llama.cpp"): llama.cpp built from the pinned tag without
+      # Metal / BLAS (kernels against kernels), both on every core; the table and a SHARPLIGHT_CPU_PROFILE excerpt go to the job summary,
+      # the cpu-bench artifact and ::notice annotations (readable without a token: bench/arm64/read_ci_results.py).
+      - name: Build llama.cpp (CPU)
+        if: (success() || failure()) && steps.model.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          git clone --depth 1 --branch "$LLAMA_CPP_TAG" https://github.com/ggml-org/llama.cpp "$RUNNER_TEMP/llama.cpp"
+          cmake -S "$RUNNER_TEMP/llama.cpp" -B "$RUNNER_TEMP/llama.cpp/build" -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF \
+            -DGGML_METAL=OFF -DGGML_BLAS=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama.cpp/build" --target llama-bench -j $(nproc)
+
+      - name: CPU against llama.cpp
+        if: (success() || failure()) && steps.model.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" "$CPU_BENCH_MODEL2_URL" || true
+          models="${{ steps.model.outputs.path }}"
+          [ -f "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" ] && models="$models $RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf"
+          python3 bench/arm64/cpu_vs_llama.py --label "Linux arm64, Neoverse N2, 4 vCPU" --threads $(nproc) \
+            --cli samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll \
+            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" \
+            --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 --ab-env SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1 $models
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
           name: linux-arm64-test-results
-          path: ${{ runner.temp }}/*.xml
+          path: |
+            ${{ runner.temp }}/*.xml
+            ${{ runner.temp }}/cpu-bench/
           if-no-files-found: ignore
 
   studio-app:
@@ -534,14 +831,63 @@ jobs:
           ls -l "$app/Contents/MacOS/sharplight-studio" "$app/Contents/Frameworks/libMoltenVK.dylib" "$app/Contents/Resources/sharplight-studio.icns"
           "$app/Contents/MacOS/sharplight-studio" --version
 
-      # The release track's Velopack package (studio.yml, packaging/pack-studio.sh) with MoltenVK inside.
+      # pack-studio.sh publishes with the native audio library and Sharplight's FFmpeg (SharplightRequireFfmpeg=true), which studio.yml
+      # downloads from native.yml's artifacts; this job builds the osx-arm64 ones itself (the same commands as native.yml's macOS jobs),
+      # cached by the native sources (#314: without them every pack failed).
+      - uses: actions/cache@v4
+        id: native-cache
+        with:
+          path: |
+            native/sharplight_audio/out/osx-arm64
+            native/ffmpeg/out/osx-arm64
+          key: native-osx-arm64-${{ hashFiles('native/**', 'third_party/**') }}
+
+      - name: Native libraries (audio, FFmpeg)
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        env:
+          SLA_BUILD: ${{ runner.temp }}/sla-obj
+          SLF_CACHE: ${{ runner.temp }}/slf-cache
+          SLF_BUILD: ${{ runner.temp }}/slf-build
+        run: |
+          brew install --quiet ninja pkgconf
+          native/sharplight_audio/build.sh osx-arm64 --jobs "$(sysctl -n hw.ncpu)"
+          native/sharplight_audio/verify.sh native/sharplight_audio/out osx-arm64
+          native/ffmpeg/build.sh osx-arm64 --jobs "$(sysctl -n hw.ncpu)"
+          native/ffmpeg/verify.sh native/ffmpeg/out osx-arm64
+
+      # The release track's Velopack package (studio.yml, packaging/pack-studio.sh) with MoltenVK inside. On failure the tail of the
+      # output becomes an ::error annotation (title "velopack"), readable without a token like the test annotations
+      # (bench/arm64/read_ci_results.py --velopack).
       - name: Velopack package (pack-studio.sh)
         run: |
-          vpk_version=$(sed -n "s/^  VPK_VERSION: '\(.*\)'.*/\1/p" .github/workflows/studio.yml)
-          dotnet tool install --global vpk --version "$vpk_version"
-          packaging/pack-studio.sh osx-arm64 osx-arm64-unstable "${{ steps.nbgv.outputs.NuGetPackageVersion }}" artifacts/velopack
-          zip=$(ls artifacts/velopack/*Portable*.zip | head -1)
-          unzip -l "$zip" | grep -E 'libMoltenVK.dylib|LICENSE-MoltenVK.txt|MacOS/sharplight-studio$'
+          log="$RUNNER_TEMP/velopack.txt"
+          set +e
+          (
+            set -eo pipefail
+            vpk_version=$(sed -n "s/^  VPK_VERSION: '\(.*\)'.*/\1/p" .github/workflows/studio.yml)
+            echo "vpk $vpk_version"
+            dotnet tool install --global vpk --version "$vpk_version"
+            packaging/pack-studio.sh osx-arm64 osx-arm64-unstable "${{ steps.nbgv.outputs.NuGetPackageVersion }}" artifacts/velopack
+            zip=$(ls artifacts/velopack/*Portable*.zip | head -1)
+            echo "portable zip: $zip"
+            unzip -l "$zip" > "$RUNNER_TEMP/velopack-zip.txt"
+            for f in '/libMoltenVK.dylib$' '/LICENSE-MoltenVK.txt$' '/MacOS/sharplight-studio$' '/libsharplight_audio.dylib$' '/libavcodec[.0-9]*dylib$'; do
+              if ! grep -qE "$f" "$RUNNER_TEMP/velopack-zip.txt"; then
+                echo "the portable zip has no file matching $f:"
+                cat "$RUNNER_TEMP/velopack-zip.txt"
+                exit 1
+              fi
+            done
+          ) 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" != 0 ]; then
+            # Annotation messages are one line in the workflow command: escape %, CR and LF; GitHub keeps 4096 characters, so the
+            # last 30 lines, each cut to 200 characters (dotnet's error lines end in the project path), the whole tail to 3900.
+            msg=$(tail -n 30 "$log" | cut -c1-200 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0}' | tail -c 3900)
+            echo "::error title=velopack::exit $status%0A$msg"
+            exit "$status"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

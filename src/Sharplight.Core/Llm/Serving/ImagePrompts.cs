@@ -63,7 +63,8 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
         }
 
         var preprocessed = images.Select(_encoder.Preprocess).ToList();
-        var prompt = _architecture.Assemble(new MultimodalContext(_encoder.Definition, LookupToken), request.PromptTokens, preprocessed, 0);
+        var context = new MultimodalContext(_encoder.Definition, LookupToken) { EncodeText = text => _tokenizer.Encode(text, addSpecial: false, parseSpecial: false) };
+        var prompt = _architecture.Assemble(context, request.PromptTokens, preprocessed, 0);
         var media = new List<PromptMedia>(images.Count);
         int row = 0;
         while (row < prompt.Length)

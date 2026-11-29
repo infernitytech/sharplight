@@ -47,6 +47,35 @@ public class InternVlVisionTests
         {
             Devices = [slot!], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         });
+        CheckAgainstReference(model, png, refPath, $"InternVL3 1B f16 {size}", gpu);
+    }
+
+    /// <summary>
+    /// OpenGVLab/InternVL3-1B-hf read from its safetensors (<c>InternVLForConditionalGeneration</c>, bf16, #137; its own untied <c>lm_head</c>) against
+    /// transformers in float32 on the same checkpoint (internvl_reference.py without <c>--gguf</c> / <c>--mmproj</c>, the model's tiling; moon-*.png
+    /// and reference-moon-*.json in the checkpoint directory): the image embeddings, the prompt's top logits and 64 greedy tokens.
+    /// </summary>
+    [Theory]
+    [InlineData("448x448", false)]
+    [InlineData("448x448", true)]
+    [InlineData("896x448", false)]
+    [InlineData("896x448", true)]
+    public void InternVl3_1b_hf_safetensors_match_transformers(string size, bool gpu)
+    {
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/hf/InternVL3-1B-hf");
+        string png = Path.Combine(dir, $"moon-{size}.png");
+        string refPath = Path.Combine(dir, $"reference-moon-{size}.json");
+        Assert.SkipUnless(File.Exists(Path.Combine(dir, "model.safetensors")) && File.Exists(png) && File.Exists(refPath), $"InternVL3-1B-hf, moon-{size}.png or its reference not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no Vulkan device");
+        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 2048 });
+        CheckAgainstReference(model, png, refPath, $"InternVL3 1B hf {size}", gpu);
+    }
+
+    // The image embeddings of every view, the top logits of the prompt (the Qwen2 template with its default system prompt) and the greedy
+    // continuation against an internvl_reference.py file.
+    private static void CheckAgainstReference(LlmModel model, string png, string refPath, string label, bool gpu)
+    {
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var r = doc.RootElement;
         using var vision = model.CreateVisionEncoder();
@@ -55,7 +84,7 @@ public class InternVlVisionTests
         var embeddings = vision.Encode(image);
         var expected = r.GetProperty("embeddings").EnumerateArray().Select(e => e.GetSingle()).ToArray();
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
-        Console.Error.WriteLine($"InternVL3 1B f16 {size} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
+        Console.Error.WriteLine($"{label} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         Assert.True(rms < (gpu ? 5e-3 : 1e-3), $"embeddings relative rms {rms}");
 
         string text = "<|im_start|>system\nYou are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n<|im_start|>user\n"
@@ -119,7 +148,7 @@ public class InternVlVisionTests
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "Describe this image.")], addGenerationPrompt: true);
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new GenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }

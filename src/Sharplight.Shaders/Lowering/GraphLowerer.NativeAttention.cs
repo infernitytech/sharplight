@@ -50,23 +50,30 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Bytes of one stage of <c>attn_prefill_native.cu</c>: a key and a value tile in f16, or their raw f8e4m3_b32 rows
-    /// (<see cref="NativeAttentionFp8"/>: 36 bytes per 32 values).
+    /// Bytes of one stage of <c>attn_prefill_native.cu</c>: a key and a value tile in f16, or their raw rows
+    /// (<see cref="NativeAttentionRawBlockBytes"/> per 32 values).
     /// </summary>
     private static int NativeAttentionStageBytes(AttentionPlan plan)
     {
         long keys = NativeAttentionKeys(Math.Max(plan.D, plan.DV));
-        return (int)(NativeAttentionFp8(plan) ? keys * (plan.D + plan.DV) / 32 * 36 : keys * (plan.D + plan.DV) * 2);
+        int block = NativeAttentionRawBlockBytes(plan);
+        return (int)(block > 0 ? keys * (plan.D + plan.DV) / 32 * block : keys * (plan.D + plan.DV) * 2);
     }
 
     /// <summary>
+    /// Bytes per 32-value block of the raw cache rows <c>attn_prefill_native.cu</c> stages and converts (<c>FN_RAW</c>): 36 for
+    /// f8e4m3_b32 (<see cref="NativeAttentionFp8"/>), 34 for q8_0 (<see cref="NativeAttentionQ8"/>), 0 for f16 caches.
+    /// </summary>
+    private static int NativeAttentionRawBlockBytes(AttentionPlan plan) => NativeAttentionFp8(plan) ? 36 : NativeAttentionQ8(plan) ? 34 : 0;
+
+    /// <summary>
     /// Dynamic shared memory of <c>attn_prefill_native.cu</c> with <paramref name="stages"/> stages: the stages, the score exchange and,
-    /// for f8e4m3_b32 caches, the converted f16 tile (after the raw stages, at a 128-byte boundary).
+    /// for raw f8e4m3_b32 / q8_0 rows, the converted f16 tile (after the raw stages, at a 128-byte boundary; the exchange behind it).
     /// </summary>
     private static int NativeAttentionSharedBytes(AttentionPlan plan, int stages)
     {
         int raw = NativeAttentionStageBytes(plan) * stages;
-        int tile = NativeAttentionFp8(plan) ? (raw + 127) / 128 * 128 - raw + (int)(NativeAttentionKeys(Math.Max(plan.D, plan.DV)) * (plan.D + plan.DV) * 2) : 0;
+        int tile = NativeAttentionRawBlockBytes(plan) > 0 ? (raw + 127) / 128 * 128 - raw + (int)(NativeAttentionKeys(Math.Max(plan.D, plan.DV)) * (plan.D + plan.DV) * 2) : 0;
         return raw + tile + NativeAttentionExchangeBytes(plan);
     }
 
@@ -75,15 +82,25 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32, which <c>attn_prefill_native.cu</c> reads as raw rows
-    /// (<c>FN_KVF8</c>, head sizes up to 256) unless <c>SHARPLIGHT_NATIVE_ATTN_F8=0</c>.
+    /// (<c>FN_KVF8</c>) unless <c>SHARPLIGHT_NATIVE_ATTN_F8=0</c>.
     /// </summary>
     private static bool NativeAttentionFp8(AttentionPlan plan)
         => DiagnosticSwitches.NativeAttentionFp8 && plan.K.Type == DataType.F8E4M3_B32 && plan.V.Type == DataType.F8E4M3_B32;
 
     /// <summary>
+    /// True when <paramref name="plan"/>'s key and value caches are both q8_0, which <c>attn_prefill_native.cu</c> reads as raw rows
+    /// (<c>FN_KVQ8</c>) unless <c>SHARPLIGHT_NATIVE_ATTN_Q8=0</c>: head sizes and value row strides that are multiples of 128, so the
+    /// 34-byte blocks of a row add up to whole 8-byte copies (16-byte ones at 256 and 512). Before, head size 512 (Gemma 4's global
+    /// layers) ran its q8_0 prompts on the per-(head, query) kernel.
+    /// </summary>
+    private static bool NativeAttentionQ8(AttentionPlan plan)
+        => DiagnosticSwitches.NativeAttentionQ8 && plan.K.Type == DataType.Q8_0 && plan.V.Type == DataType.Q8_0
+           && plan.D % 128 == 0 && plan.DV % 128 == 0 && plan.V.Shape[2] % 128 == 0;
+
+    /// <summary>
     /// True when causal attention of many queries against a KV cache runs on the hand-written flash-attention kernel
-    /// (<see cref="DeviceFeatures.NativeAttention"/>, <c>attn_prefill_native.cu</c>) instead of <c>fa</c> / <c>fe</c>: f16 caches (f8e4m3_b32
-    /// up to head size 256, <see cref="NativeAttentionFp8"/>), head sizes
+    /// (<see cref="DeviceFeatures.NativeAttention"/>, <c>attn_prefill_native.cu</c>) instead of <c>fa</c> / <c>fe</c>: f16 caches (raw
+    /// f8e4m3_b32 rows, <see cref="NativeAttentionFp8"/>, or q8_0 rows, <see cref="NativeAttentionQ8"/>), head sizes
     /// that are multiples of 64 up to 256 or of 128 up to 512, grouped-query heads, optionally a sliding window, chunks, a soft cap and sinks, single-sequence or multi-sequence (also
     /// paged); no score biases, spans, masks, selections, compressed entries or relative biases. <c>SHARPLIGHT_NATIVE_ATTN=2</c> keeps
     /// the attentions <c>fe</c> serves (plain causal) on <c>fe</c>, <c>=0</c> all on the generated kernels.
@@ -93,7 +110,7 @@ public sealed partial class GraphLowerer
         var a = plan.Node.Attributes;
         int mode = DiagnosticSwitches.NativeAttention;
         long split = Math.Max(plan.D, plan.DV) > 256 ? 2 : 1;
-        bool types = (plan.K.Type == DataType.F16 && plan.V.Type == DataType.F16) || (NativeAttentionFp8(plan) && split == 1);
+        bool types = (plan.K.Type == DataType.F16 && plan.V.Type == DataType.F16) || NativeAttentionRawBlockBytes(plan) > 0;
         bool shapes = types && plan.D % (64 * split) == 0 && plan.DV % (64 * split) == 0
                       && plan.D <= 512 && plan.DV <= 512 && plan.HQ % plan.HKV == 0 && plan.V.Shape[2] % 8 == 0
                       && plan.Q.Strides[0] % 2 == 0 && plan.Q.Strides[1] % 2 == 0 && plan.Q.ByteOffset % 8 == 0;
@@ -109,7 +126,7 @@ public sealed partial class GraphLowerer
     /// with runs, ceil(rows / tile rows) + runs, a bound on the tiles of all runs together, which the kernel enumerates (no empty blocks for
     /// the tiles a short run does not have). <paramref name="mixRun"/> &gt; 0 skips runs shorter than that (mixed steps, where split-K decoding takes them).
     /// </summary>
-    private KernelVariant NativeFlashVariant(AttentionPlan plan, Func<Bindings, bool> when, long mixRun = 0, bool headBlocks = false)
+    private KernelVariant NativeFlashVariant(AttentionPlan plan, Func<Bindings, bool> when, long mixRun = 0, bool headBlocks = false, bool tail = false)
     {
         var q = plan.Q;
         var runs = plan.Runs;
@@ -143,6 +160,16 @@ public sealed partial class GraphLowerer
         {
             macros["FN_KVF8"] = "1";
         }
+        else if (NativeAttentionQ8(plan))
+        {
+            macros["FN_KVQ8"] = "1";
+        }
+
+        if (tail)
+        {
+            macros["FN_TAIL"] = "1";
+            macros["FN_SLOTS"] = _opt.ComputeUnits.ToString(CultureInfo.InvariantCulture);
+        }
 
         var kernel = _compiler.CompileCuda("attn_prefill_native.cu", "", "attn_prefill_native", warps * 32, NativeAttentionSharedBytes(plan), _opt.Target,
             macros, _opt.Cache);
@@ -152,6 +179,69 @@ public sealed partial class GraphLowerer
         return runs is null
             ? new KernelVariant(when, kernel, b => new Grid(heads, Grid.Div(Rows(b, q), rows), 1))
             : new KernelVariant(when, kernel, b => new Grid(heads, Grid.Div(Rows(b, q), rows) + (uint)Rows(b, runs), 1));
+    }
+
+    /// <summary>Query tiles (128 rows) of a grid the tail split of <c>attn_prefill_native.cu</c> plans at most (<c>FN_TAIL_TILES</c>).</summary>
+    private const int NativeTailMaxTiles = 64;
+
+    /// <summary>Fewest query tiles of a pass the tail split plans (<c>FN_TAIL_MIN_TILES</c>; shorter passes keep the plain grid).</summary>
+    private const int NativeTailMinTiles = 16;
+
+    /// <summary>Most waves (blocks per SM) of a pass that takes the tail split: longer grids lose less to their last wave than the plan costs.</summary>
+    private const int NativeTailMaxWaves = 8;
+
+    /// <summary>
+    /// Longest grid (query tiles) for which <paramref name="plan"/>'s single-sequence prompt passes take the tail split of
+    /// <c>attn_prefill_native.cu</c> (<c>FN_TAIL</c>), or 0 where they never do. The blocks of a pass start in grid order, longest query
+    /// tiles first; with few waves (RTX PRO 6000: a 2,048-row pass of 32 heads is 512 blocks on 188 SMs, 2.7 waves) the last wave
+    /// leaves SMs idle. The tail split gives the shortest tiles' key ranges to 2-4 blocks each (partials merged by the last one), chosen
+    /// on the device from n_past by a model of the block scheduler. It needs one block per SM (8 warps: head sizes above 64 up to
+    /// 256), f16 caches (not the raw f8e4m3_b32 / q8_0 rows), no window or chunk (the short uniform blocks of a window lose more to the plan than to the tail), the plain grid
+    /// (no head groups) and the SM count; it serves passes of <see cref="NativeTailMinTiles"/> tiles up to the smaller of
+    /// <see cref="NativeTailMaxTiles"/> and <see cref="NativeTailMaxWaves"/> waves. RTX PRO 4500 (82 SMs), Qwen3-8B shapes, 2,048 rows:
+    /// n_past 0 0.260 → 0.264 ms, 2,048 0.721 → 0.705, 6,144 1.634 → 1.563, 14,336 3.509 → 3.324; head size 256 at 6,144: 3.381 → 3.123.
+    /// </summary>
+    private long NativeTailTiles(AttentionPlan plan, bool headGroups)
+    {
+        long headSize = Math.Max(plan.D, plan.DV);
+        if (!DiagnosticSwitches.NativeAttentionTail || plan.Runs is not null || plan.Seq is not null || headGroups || _opt.ComputeUnits <= 0
+            || NativeAttentionRawBlockBytes(plan) > 0 || headSize <= 64 || headSize > 256 || NativeAttentionWarps(headSize) != 8 || NativeAttentionFragments(headSize) != 1
+            || plan.Macros["WINDOW"] != "0" || plan.Macros["CHUNK"] != "0" || plan.Macros.ContainsKey("LOOKAHEAD"))
+        {
+            return 0;
+        }
+
+        long rows = plan.Q.Symbol is null ? plan.Q.Shape[0] : Bound(Dim.Sym(plan.Q.Symbol));
+        long tiles = Math.Min(Math.Min((rows + 127) / 128, NativeTailMaxTiles), NativeTailMaxWaves * (long)_opt.ComputeUnits / plan.HQ);
+        return tiles >= NativeTailMinTiles ? tiles : 0;
+    }
+
+    /// <summary>Extra grid rows of the tail split for a pass of <paramref name="tiles"/> query tiles (the kernel's cap on extra pieces).</summary>
+    private static long NativeTailExtraRows(long tiles) => (tiles + 1) / 2;
+
+    /// <summary>
+    /// Scratch of the tail split for grids up to <paramref name="tiles"/> query tiles: a partial (O of 8 warps' 16 rows, then the row
+    /// maxima and sums per thread) for each piece of a split tile, at most twice the extra rows per head.
+    /// </summary>
+    private static long NativeTailScratchBytes(AttentionPlan plan, long tiles) => 2 * NativeTailExtraRows(tiles) * plan.HQ * 256 * (plan.DV / 2 + 4) * 4;
+
+    /// <summary>Arrival counters of the tail split for grids up to <paramref name="tiles"/> query tiles: one per split tile and head.</summary>
+    private static long NativeTailCounters(AttentionPlan plan, long tiles) => NativeTailExtraRows(tiles) * plan.HQ;
+
+    /// <summary>
+    /// The tail-split variant of <c>attn_prefill_native.cu</c> (see <see cref="NativeTailTiles"/>) for bindings <paramref name="when"/>
+    /// selects whose pass has <see cref="NativeTailMinTiles"/> to <paramref name="tiles"/> query tiles; grid y = tiles + extra rows.
+    /// </summary>
+    private KernelVariant NativeTailVariant(AttentionPlan plan, Func<Bindings, bool> when, long tiles)
+    {
+        var q = plan.Q;
+        var plain = NativeFlashVariant(plan, when, tail: true);
+        return new KernelVariant(b => when(b) && Grid.Div(Rows(b, q), 128) >= NativeTailMinTiles && Grid.Div(Rows(b, q), 128) <= tiles, plain.Kernel,
+            b =>
+            {
+                long n = Grid.Div(Rows(b, q), 128);
+                return new Grid((uint)plan.HQ, (uint)(n + NativeTailExtraRows(n)), 1);
+            });
     }
 
     /// <summary>

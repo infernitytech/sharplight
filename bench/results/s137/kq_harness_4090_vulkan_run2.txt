@@ -1,0 +1,16 @@
+[0mBENCH matmul q4_k T=16 4096->12288    0.044 ms      36.6 TFLOP/s
+BENCH matmul q4_k T=16 12288->4096    0.073 ms      22.2 TFLOP/s
+BENCH matmul q6_k T=16 4096->12288    0.098 ms      16.4 TFLOP/s
+BENCH matmul q6_k T=16 12288->4096    0.105 ms      15.3 TFLOP/s
+[0mBENCH matmul q4_k T=32 4096->12288    0.043 ms      74.9 TFLOP/s
+BENCH matmul q4_k T=32 12288->4096    0.079 ms      40.9 TFLOP/s
+BENCH matmul q6_k T=32 4096->12288    0.052 ms      61.7 TFLOP/s
+BENCH matmul q6_k T=32 12288->4096    0.110 ms      29.4 TFLOP/s
+[0mBENCH matmul q4_k T=48 4096->12288    0.077 ms      62.9 TFLOP/s
+BENCH matmul q4_k T=48 12288->4096    0.063 ms      76.1 TFLOP/s
+BENCH matmul q6_k T=48 4096->12288    0.081 ms      59.7 TFLOP/s
+BENCH matmul q6_k T=48 12288->4096    0.113 ms      42.9 TFLOP/s
+[0mBENCH matmul q4_k T=64 4096->12288    0.093 ms      69.1 TFLOP/s
+BENCH matmul q4_k T=64 12288->4096    0.077 ms      83.9 TFLOP/s
+BENCH matmul q6_k T=64 4096->12288    0.098 ms      65.5 TFLOP/s
+BENCH matmul q6_k T=64 12288->4096    0.080 ms      80.7 TFLOP/s

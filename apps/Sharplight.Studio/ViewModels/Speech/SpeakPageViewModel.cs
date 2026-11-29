@@ -509,7 +509,7 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
                             firstAudio = watch.Elapsed.TotalSeconds;
                         }
 
-                        samples.AddRange(segment.Samples);
+                        samples.AddRange(segment.Samples.Span);
                         segments++;
                         context.Report(null, $"{segments} chunks, {samples.Count / (double)lease.Client.SampleRate:0.0} s of audio");
                         playback.Writer.TryWrite(segment);
@@ -520,7 +520,7 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
                     playback.Writer.TryComplete();
                 }
 
-                audio = new AudioBuffer([.. samples], lease.Client.SampleRate);
+                audio = new AudioBuffer(samples.ToArray(), lease.Client.SampleRate);
             }
             else
             {
@@ -652,10 +652,10 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
                 samples.AddRange(new float[client.SampleRate * 3 / 10]);
             }
 
-            samples.AddRange(result.Audio.Samples);
+            samples.AddRange(result.Audio.Samples.Span);
         }
 
-        return new AudioBuffer([.. samples], client.SampleRate);
+        return new AudioBuffer(samples.ToArray(), client.SampleRate);
     }
 
     /// <summary>Plays the streamed chunks back to back on one output stream while they arrive, when the player exists.</summary>

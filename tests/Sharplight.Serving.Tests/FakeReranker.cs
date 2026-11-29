@@ -10,7 +10,7 @@ internal sealed class FakeReranker : ITextReranker
     public TaskClientMetadata Metadata { get; } = new(ModelKinds.TextReranking, "fake-rerank", "fake");
     public int MaxSequenceLength => 512;
 
-    public Task<RerankResult> RerankAsync(string query, IReadOnlyList<string> documents, RerankOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextRerankingResult> RerankAsync(string query, IReadOnlyList<string> documents, TextRerankingOptions? options = null, CancellationToken cancellationToken = default)
         => Task.FromResult(Score(query, documents));
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
@@ -19,10 +19,10 @@ internal sealed class FakeReranker : ITextReranker
     {
     }
 
-    private static RerankResult Score(string query, IReadOnlyList<string> documents)
+    private static TextRerankingResult Score(string query, IReadOnlyList<string> documents)
     {
         var q = query.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var scores = documents.Select(d => q.Count(w => d.ToLowerInvariant().Contains(w)) / (float)q.Length).ToList();
-        return new RerankResult(scores, scores, [.. documents.Select(d => q.Length + d.Split(' ').Length)]);
+        return new TextRerankingResult(scores, scores, [.. documents.Select(d => q.Length + d.Split(' ').Length)]);
     }
 }

@@ -18,6 +18,14 @@ public sealed class BenchTests
         Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
     }
 
+    /// <summary>As <see cref="RequireBench"/>, also on the CUDA provider (<c>SHARPLIGHT_TEST_PROVIDER=cuda</c>), for benchmarks that compare the two compiles.</summary>
+    private static void RequireBenchVulkanOrCuda()
+    {
+        Assert.SkipUnless(TestSwitches.Provider is "vulkan" or "cuda", "Benchmarks the Vulkan or CUDA provider; the provider under test is " + TestSwitches.Provider);
+        Gpu.Require();
+        Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
+    }
+
     private static CompiledModel Compile(ComputeGraph g, long maxTokens = 8) => CompiledModel.Compile(g, new PlacementOptions
     {
         Devices = [new DeviceSlot { Device = Gpu.Device! }],
@@ -28,11 +36,24 @@ public sealed class BenchTests
     /// <summary>Runs the model repeatedly with profiling on; returns average GPU ms per execution and the report.</summary>
     private static (double Ms, string Report) Profile(CompiledModel m, int n, int iters = 20)
     {
-        var seg = (VulkanSegment)m.Segments[0];
         var p = new RunParameters();
         p.Symbols["T"] = n;
         p.Scalars["n_past"] = 0;
         m.Run(p);   // warmup (pipelines)
+        if (m.Segments[0] is Cuda.CudaSegment cuda)
+        {
+            cuda.Profile = true;
+            cuda.ResetProfile();
+            for (int i = 0; i < iters; i++)
+            {
+                m.Run(p);
+            }
+
+            cuda.Profile = false;
+            return (cuda.ProfileData.Values.Sum(v => v.MinMs * v.Count / iters), cuda.ProfileReport(12));
+        }
+
+        var seg = (VulkanSegment)m.Segments[0];
         seg.Profile = true;
         seg.ResetProfile();
         for (int i = 0; i < iters; i++)
@@ -79,7 +100,7 @@ public sealed class BenchTests
     [InlineData("mxfp4")]
     public void MatMulPrefill(string type)
     {
-        RequireBench();
+        RequireBenchVulkanOrCuda();
         if (TestSwitches.BenchmarkTypes is { } only && !only.Contains(type))
         {
             return;

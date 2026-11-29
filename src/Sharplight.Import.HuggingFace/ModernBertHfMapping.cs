@@ -11,7 +11,9 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>local_rope_theta</c>, the fused <c>Wqkv</c> and <c>Wi</c> (activated half first) projections are split, and the first layer has no norm in
 /// front of its attention. The masked-LM head is not used. A sequence classifier (<c>ModernBertForSequenceClassification</c>, cross-encoders such
 /// as hs-rerank-1) keeps its head: <c>head.dense</c>, <c>head.norm</c> and <c>classifier</c> become <c>classifier.pre</c>, <c>classifier.pre_norm</c> and
-/// <c>classifier.out</c>, read after <c>classifier_pooling</c> (cls or mean) with <c>classifier_activation</c>.
+/// <c>classifier.out</c>, read after <c>classifier_pooling</c> (cls or mean) with <c>classifier_activation</c>; a token classifier
+/// (<c>ModernBertForTokenClassification</c>) maps the same modules onto <c>token_classifier.pre</c>, <c>token_classifier.pre_norm</c> and
+/// <c>token_classifier</c>, applied to every row.
 /// </summary>
 internal sealed partial class ModernBertHfMapping : HfDecoderFamilyMapping
 {
@@ -49,6 +51,16 @@ internal sealed partial class ModernBertHfMapping : HfDecoderFamilyMapping
         ["head.norm.bias"] = "classifier.pre_norm.bias",
         ["classifier.weight"] = "classifier.out.weight",
         ["classifier.bias"] = "classifier.out.bias",
+    };
+
+    private static readonly Dictionary<string, string> s_tokenClassifier = new(StringComparer.Ordinal)
+    {
+        ["head.dense.weight"] = "token_classifier.pre.weight",
+        ["head.dense.bias"] = "token_classifier.pre.bias",
+        ["head.norm.weight"] = "token_classifier.pre_norm.weight",
+        ["head.norm.bias"] = "token_classifier.pre_norm.bias",
+        ["classifier.weight"] = "token_classifier.weight",
+        ["classifier.bias"] = "token_classifier.bias",
     };
 
     [GeneratedRegex(@"^model\.layers\.(\d+)\.(.+)$")]
@@ -96,9 +108,22 @@ internal sealed partial class ModernBertHfMapping : HfDecoderFamilyMapping
         {
             collector.Add(HfTransforms.Plain(w, canonical));
         }
+        else if (HfClassifierLabels.IsTokenClassifier(c) && s_tokenClassifier.TryGetValue(bare, out var tokenCanonical))
+        {
+            collector.Add(HfTransforms.Plain(w, tokenCanonical));
+        }
 
         return true;
     }
+
+    private static string HeadActivation(HfConfig c) => (c.GetString("classifier_activation") ?? c.GetString("hidden_activation") ?? "gelu") switch
+    {
+        "gelu" => "gelu",
+        "gelu_new" or "gelu_pytorch_tanh" or "gelu_fast" => "gelu_tanh",
+        "relu" => "relu",
+        "silu" or "swish" => "silu",
+        var other => throw new NotSupportedException($"modernbert: classifier activation '{other}' is not supported."),
+    };
 
     private static bool IsSequenceClassifier(HfConfig c) => c.Architectures.Any(a => a.EndsWith("ForSequenceClassification", StringComparison.Ordinal));
 
@@ -113,17 +138,16 @@ internal sealed partial class ModernBertHfMapping : HfDecoderFamilyMapping
         md["decoder.attention.causal"] = false;
         md["decoder.attention.sliding_window"] = (c.GetInt("local_attention") ?? DefaultLocalAttention) / 2 + 1;
         md["decoder.attention.sliding_layers"] = sliding;
+        HfClassifierLabels.Add(md, c);
+        if (HfClassifierLabels.IsTokenClassifier(c))
+        {
+            md[CanonicalKeys.ClassifierHeadActivation] = HeadActivation(c);
+        }
+
         if (IsSequenceClassifier(c))
         {
             md[CanonicalKeys.ClassifierPooling] = c.GetString("classifier_pooling") ?? "cls";
-            md[CanonicalKeys.ClassifierHeadActivation] = (c.GetString("classifier_activation") ?? c.GetString("hidden_activation") ?? "gelu") switch
-            {
-                "gelu" => "gelu",
-                "gelu_new" or "gelu_pytorch_tanh" or "gelu_fast" => "gelu_tanh",
-                "relu" => "relu",
-                "silu" or "swish" => "silu",
-                var other => throw new NotSupportedException($"modernbert: classifier activation '{other}' is not supported."),
-            };
+            md[CanonicalKeys.ClassifierHeadActivation] = HeadActivation(c);
         }
 
         md["decoder.rope.local_base"] = (float)(c.LayerTypeRopeDouble("sliding_attention", "rope_theta") ?? c.GetDouble("local_rope_theta") ?? DefaultLocalRopeBase);

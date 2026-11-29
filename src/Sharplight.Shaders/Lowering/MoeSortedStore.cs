@@ -4,7 +4,7 @@ namespace Sharplight.Shaders.Lowering;
 
 /// <summary>
 /// The sorted f16 store of a dual expert GEMM (gate / up on the hand-written grouped MXFP4 GEMM, <c>gemm_moe_native.cu</c>
-/// NM_Y16): its group's output written as the expert-sorted f16 rows the next expert product (the down projection) reads, instead
+/// NM_Y16, or on the grouped gemm_cm2, matmul.slang MOE_Y16): its group's output written as the expert-sorted f16 rows the next expert product (the down projection) reads, instead
 /// of f32 rows per item that the down projection's gather converts. Created with the gate / up launches; the down projection
 /// sets <see cref="Consumer"/> when it reads those rows on the same routing, which switches the store on for those batches.
 /// </summary>
@@ -31,12 +31,12 @@ internal sealed class MoeSortedStore
     /// <summary>The largest item count (tokens times slots).</summary>
     public required long MaxItems { get; init; }
 
-    /// <summary>The batches the gate / up products run on the hand-written grouped GEMM.</summary>
-    public required Func<Bindings, bool> Native { get; init; }
+    /// <summary>The batches the gate / up products run on launches with a sorted form (the hand-written grouped GEMM, gemm_cm2).</summary>
+    public required Func<Bindings, bool> Producer { get; init; }
 
     /// <summary>The batches the down projection reads expert-sorted f16 rows in (null until it is lowered, or when it reads f32 rows).</summary>
     public Func<Bindings, bool>? Consumer { get; set; }
 
-    /// <summary>True for the batches the sorted store serves: native gate / up products whose rows the down projection reads sorted.</summary>
-    public bool Serves(Bindings b) => Native(b) && (Consumer?.Invoke(b) ?? false);
+    /// <summary>True for the batches the sorted store serves: gate / up products with a sorted form whose rows the down projection reads sorted.</summary>
+    public bool Serves(Bindings b) => Producer(b) && (Consumer?.Invoke(b) ?? false);
 }

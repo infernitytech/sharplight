@@ -24,7 +24,7 @@ internal sealed class FakeSynthesizer(string architecture = "outetts") : ISpeech
     public List<(string Text, SpeechSynthesisOptions? Options, bool Streaming)> Requests { get; } = [];
 
     /// <summary>A tone of <paramref name="seconds"/>.</summary>
-    public AudioBuffer Tone(double seconds) => new([.. Enumerable.Range(0, (int)(SampleRate * seconds)).Select(i => 0.3f * MathF.Sin(2 * MathF.PI * 440 * i / SampleRate))], SampleRate);
+    public AudioBuffer Tone(double seconds) => new(Enumerable.Range(0, (int)(SampleRate * seconds)).Select(i => 0.3f * MathF.Sin(2 * MathF.PI * 440 * i / SampleRate)).ToArray(), SampleRate);
 
     public Task<SpeechSynthesisResult> SynthesizeAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default)
     {

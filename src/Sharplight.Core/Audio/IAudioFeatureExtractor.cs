@@ -3,7 +3,7 @@ namespace Sharplight.Audio;
 /// <summary>
 /// Turns a mono signal into the frame-level features a speech or audio encoder consumes (the
 /// <see cref="Models.ModelComponentRoles.FeatureExtractor"/> component of a model). Implementations are chosen from the component's
-/// configuration by <see cref="AudioFeatureExtractors.Create"/>. Kept small on purpose: a graph-based extractor (a generic STFT op) can
+/// configuration by <see cref="AudioFeatureExtractors.Create(Sharplight.Tasks.TaskModel)"/>. Kept small on purpose: a graph-based extractor (a generic STFT op) can
 /// replace the host implementation behind it without touching the task clients.
 /// </summary>
 internal interface IAudioFeatureExtractor

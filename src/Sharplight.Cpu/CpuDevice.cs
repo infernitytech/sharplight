@@ -12,7 +12,7 @@ internal sealed class CpuDevice : IComputeDevice
 {
     private readonly DeviceOptions? _options;
 
-    internal CpuDevice(DeviceInfo info, DeviceOptions? options)
+    internal CpuDevice(DeviceInfo info, DeviceOptions? options, int? defaultThreads = null)
     {
         Info = info;
         _options = options;
@@ -21,9 +21,16 @@ internal sealed class CpuDevice : IComputeDevice
         {
             CpuParallel.Threads = count;
         }
+        else if (defaultThreads is > 0)
+        {
+            CpuParallel.Threads = defaultThreads.Value;
+        }
     }
 
     public DeviceInfo Info { get; }
+
+    /// <summary>The collector of product input statistics the device was opened with (<see cref="DeviceOptions.MatMulInputStatistics"/>), or null.</summary>
+    internal MatMulInputStatistics? MatMulInputStatistics => _options?.MatMulInputStatistics;
 
     /// <summary>
     /// State buffers per compiled graph (<see cref="CompileOptions.StateScope"/>): the first segment of the graph that uses a state allocates
@@ -35,6 +42,9 @@ internal sealed class CpuDevice : IComputeDevice
 
     /// <summary>Weights from mapped files are used in place anyway; copies (non-mapped sources, f32 conversions) are shared.</summary>
     public bool SharesWeights => true;
+
+    /// <summary>Weights whose source is memory mapped are read in place (<c>CpuCompiledSegment.LoadWeight</c>), so they are reclaimable page cache.</summary>
+    public bool UsesMappedWeightsInPlace => true;
 
     public long AvailableMemory
     {
@@ -72,7 +82,7 @@ internal sealed class CpuDevice : IComputeDevice
         long total = HostCpuInfo.TotalMemory() ?? GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
         return new DeviceInfo
         {
-            Provider = CpuExecutionProvider.ProviderName,
+            Provider = CpuProvider.ProviderName,
             Index = 0,
             Name = HostCpuInfo.ModelName(),
             Kind = DeviceKind.Cpu,

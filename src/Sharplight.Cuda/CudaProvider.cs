@@ -1,3 +1,4 @@
+using System.Globalization;
 using Sharplight.Cuda.Interop;
 using Sharplight.Runtime;
 
@@ -11,8 +12,20 @@ namespace Sharplight.Cuda;
 /// </summary>
 /// <remarks>The GPU list is process-wide (the driver is initialized once); provider objects are cheap and stateless.</remarks>
 /// <param name="options">Provider options, or <see langword="null"/> for the defaults.</param>
-public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecutionProvider
+public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecutionProvider, IKnownDeviceCatalog, IOfflineDeviceCodeCompiler
 {
+    /// <summary>
+    /// Driver assumed for a known GPU without <see cref="KnownDeviceOptions.Driver"/>: CUDA 13.0 (R580), the oldest that runs the PTX
+    /// of the shipped NVRTC (ISA 9.0), so the profile holds only features every supported driver has.
+    /// </summary>
+    public const string DefaultKnownDriver = "13.0";
+
+    private const int MinimumDriverVersion = 13000;
+
+    private static readonly IReadOnlyList<KnownDevice> s_knownDevices = [.. CudaKnownGpus.All.Select(g => new KnownDevice(ProviderName, g.Id, g.Name,
+        string.Create(CultureInfo.InvariantCulture, $"compute capability {g.ComputeCapability / 10}.{g.ComputeCapability % 10}, {g.Multiprocessors} SMs, {g.MemoryGiB} GiB"),
+        g.ComputeCapability >= 80 ? [DeviceFeatures.LibraryGemm] : []))];
+
     /// <summary>The provider name (<see cref="IExecutionProvider.Name"/>).</summary>
     public const string ProviderName = "cuda";
 
@@ -126,13 +139,55 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
             throw new NotSupportedException($"The CUDA provider generates PTX for a compute capability (code target ptx_XY); cannot compile for {profile}.");
         }
 
-        return Task.Run(() =>
+        return Task.Factory.StartNew(() =>
         {
             using var device = new CudaProfileDevice(profile, request.DeviceOptions ?? new DeviceOptions());
             var artifacts = new CompilationArtifacts(request.Stored);
             request.Workload(device, artifacts, cancellationToken);
             return artifacts.PortableCodeFor(device);
-        }, cancellationToken);
+        }, cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Every profile the provider generates PTX for, unless <see cref="DeviceFeatures.KernelBinaries"/> is disabled in the environment.</remarks>
+    public bool CanCompileDeviceCodeFor(DeviceProfile profile)
+        => CanCompileFor(profile) && !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Runs the workload once on a compile-only device of the profile whose NVRTC compiles every kernel twice: to PTX for
+    /// <c>compute_XY</c> (the portable set, as <see cref="CompilePortableAsync"/>) and to a cubin for the real architecture <c>sm_XY</c>
+    /// (kind <c>cubin-arch</c>, entries <c>cubin-arch/&lt;content hash&gt;</c>, matched on the architecture and kernel ABI). Needs NVRTC,
+    /// no GPU or driver. PTX stored with the model is reused only where its cubin is stored too. The device code is empty when
+    /// <see cref="DeviceFeatures.KernelBinaries"/> is disabled in the request's device options.
+    /// </remarks>
+    public Task<OfflineCodeSets> CompileWithDeviceCodeAsync(PortableCompilationRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Target is not { } profile)
+        {
+            return Task.FromResult(new OfflineCodeSets(PortableCodeSet.Empty(Name), DeviceCodeSet.Empty(Name, "")));
+        }
+
+        if (!CanCompileDeviceCodeFor(profile))
+        {
+            throw new NotSupportedException($"The CUDA provider compiles cubins for a compute capability (code target ptx_XY, kernel binaries enabled); cannot compile for {profile}.");
+        }
+
+        var deviceOptions = request.DeviceOptions ?? new DeviceOptions();
+        bool binaries = !deviceOptions.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries);
+        return Task.Factory.StartNew(() =>
+        {
+            using var device = new CudaProfileDevice(profile, deviceOptions, archCubins: binaries);
+            var artifacts = new CompilationArtifacts(request.Stored);
+            request.Workload(device, artifacts, cancellationToken);
+            var portable = artifacts.PortableCodeFor(device);
+            var cubins = device.ArchCubinTarget is { } target ? artifacts.Recorded.FirstOrDefault(s => ArtifactDescriptor.Id(s.Descriptor) == target.Id) : null;
+            var deviceCode = cubins is null || cubins.Entries.Count == 0
+                ? DeviceCodeSet.Empty(Name, profile.Name)
+                : new DeviceCodeSet(Name, profile.Name, cubins.Descriptor, cubins.Entries, cubins.FallbackHits);
+            return new OfflineCodeSets(portable, deviceCode);
+        }, cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
 
     /// <inheritdoc />
@@ -149,8 +204,62 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
             throw new ArgumentException($"Device {device.Info} is not an opened CUDA device.", nameof(device));
         }
 
-        return Task.Run(() => cuda.CompileDeviceCode(portable, cancellationToken), cancellationToken);
+        return Task.Factory.StartNew(() => cuda.CompileDeviceCode(portable, cancellationToken), cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
+
+    /// <inheritdoc />
+    /// <remarks>The NVIDIA GPU models of <c>CudaKnownGpus</c> (Turing to Blackwell); needs no driver.</remarks>
+    public IReadOnlyList<KnownDevice> KnownDevices => s_knownDevices;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Builds the profile the way an opened <see cref="CudaDevice"/> of that model exports it, from the model's compute capability,
+    /// SM count and memory and the driver version: the same code target, opt-in shared memory, features (block-scaled FP8 / FP4 on
+    /// 12.x need CUDA 12.9; <see cref="DeviceFeatures.LibraryGemm"/> only when <see cref="KnownDeviceOptions.OptionalFeatures"/> says
+    /// cuBLASLt is installed), submission budget and <c>compute_units</c>, so its PTX is what the device's loads ask for.
+    /// <c>SHARPLIGHT_DISABLE_FEATURES</c> and <c>SHARPLIGHT_CUDA_MAX_SHARED</c> apply as on a live device. Device and driver
+    /// identities (UUID, PCI bus) are left out: the profile describes the model.
+    /// </remarks>
+    public DeviceProfile CreateKnownProfile(string id, KnownDeviceOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        options ??= new KnownDeviceOptions();
+        var gpu = CudaKnownGpus.Find(id)
+            ?? throw new ArgumentException($"Unknown CUDA GPU '{id}'; known: {string.Join(", ", CudaKnownGpus.All.Select(g => g.Id))}.", nameof(id));
+        string driverText = options.Driver ?? DefaultKnownDriver;
+        if (!CudaDeviceProperties.TryParseDriverVersion(driverText, out int driver))
+        {
+            throw new ArgumentException($"Driver '{driverText}' is not a CUDA version (major.minor, e.g. 13.0).", nameof(options));
+        }
+
+        if (driver < MinimumDriverVersion)
+        {
+            throw new ArgumentException($"CUDA driver {driverText} cannot run the provider's PTX (ISA 9.0 needs CUDA {DefaultKnownDriver} or later).", nameof(options));
+        }
+
+        var known = s_knownDevices.First(d => d.Id == gpu.Id);
+        foreach (var feature in options.OptionalFeatures)
+        {
+            if (!known.OptionalFeatures.Contains(feature, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException($"'{feature}' is not an optional feature of {gpu.Id} (optional: {(known.OptionalFeatures.Count == 0 ? "none" : string.Join(", ", known.OptionalFeatures))}).", nameof(options));
+            }
+        }
+
+        var properties = CudaDeviceProperties.FromKnown(gpu, driver, options.OptionalFeatures.Contains(DeviceFeatures.LibraryGemm));
+        var info = properties.ToDeviceInfo(-1);
+        var deviceOptions = new DeviceOptions();
+        var capabilities = new Dictionary<string, string>(info.Capabilities)
+        {
+            ["known_device"] = KnownDevicePrefix + gpu.Id,
+        };
+        capabilities.Remove("pci_bus_id");
+        return CudaCodeGenerator.CreateProfile(info, properties.ComputeCapability, properties.KernelSharedMemory,
+            DeviceFeatures.Effective(info.Features, options.DisabledFeatures), deviceOptions.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs),
+            deviceOptions.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups), capabilities);
+    }
+
+    private const string KnownDevicePrefix = ProviderName + ":";
 
     /// <inheritdoc />
     /// <remarks>Does nothing: the GPU list is process-wide.</remarks>

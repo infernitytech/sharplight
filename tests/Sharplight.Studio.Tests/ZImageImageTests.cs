@@ -82,7 +82,7 @@ public sealed class ZImageImageTests
 
         Assert.Equal(ModelKinds.ImageGeneration, ImageModelProbe.KindOf(file));
         Assert.True(ImageModelProbe.NeedsCompanions(file));
-        var entry = new LibraryEntry { Id = id, DisplayName = id, Path = file, Kind = ModelKinds.ImageGeneration, SizeBytes = new FileInfo(file).Length };
+        var entry = new LibraryEntry { Id = id, DisplayName = id, Path = file, Kind = ModelKinds.ImageGeneration, SizeBytes = ModelFiles.LengthOf(file) };
         var panel = new LoadOptionsViewModel(new LibraryEntryViewModel(entry), services, _ => { }, () => { });
         Assert.True(panel.NeedsCompanions);
         Assert.Equal([AuxiliaryRoles.TextEncoder, AuxiliaryRoles.Vae], panel.Companions.Select(c => c.Role));

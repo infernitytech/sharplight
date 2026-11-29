@@ -58,6 +58,11 @@ public readonly record struct SequenceInput(int Slot, ReadOnlyMemory<int> Tokens
     /// the slot's length plus these rows must be a whole number of blocks. 0 for none; ignored unless <see cref="IBatchDecoder.SnapshotsInsideSteps"/>.
     /// </summary>
     public int StateSnapshotRows { get; init; }
+    /// <summary>
+    /// The reasoning-effort steering factor of every row (<see cref="ReasoningEffortSteering.TryGetScale"/> of the sequence's effort;
+    /// <see cref="Models.InputRole.SteeringScale"/>); null = the default effort's. Ignored by decoders without <see cref="IBatchDecoder.ReasoningEfforts"/>.
+    /// </summary>
+    public float? SteeringScale { get; init; }
     /// <summary>Whether the input carries anything besides token ids (embeddings, explicit positions, an offset, media weights or lookahead).</summary>
     public bool HasMultimodalRows => Embeddings is { Count: > 0 } || !Positions.IsEmpty || PositionOffset != 0 || !MediaWeights.IsEmpty || !Lookahead.IsEmpty;
 }

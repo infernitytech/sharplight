@@ -56,6 +56,15 @@ internal sealed class MultiGemmGroup
     /// </summary>
     public Func<Bindings, bool>? MatvecServes { get; set; }
 
+    /// <summary>The members' launches on the hand-written int8 MMA GEMM (<c>gemm_mmq_native.cu</c>), captured while they are lowered.</summary>
+    public Dictionary<Node, MultiGemmTallPart> MmqParts { get; } = [];
+
+    /// <summary>
+    /// The bindings the int8 MMA GEMM's multi-output form serves (null until it is emitted, or when it is not); the members' int8 MMA
+    /// launches skip them.
+    /// </summary>
+    public Func<Bindings, bool>? MmqServes { get; set; }
+
     /// <summary>The members' launches on the FP4 GEMM (NVFP4 weights, FP4 activation rows), captured while they are lowered.</summary>
     public Dictionary<Node, MultiGemmTallPart> Fp4Parts { get; } = [];
 

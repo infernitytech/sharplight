@@ -1,0 +1,26 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 9149 MiB, 36.39 W, 210 MHz, 405 MHz, 61, P8
+gpu util,memused,power,smclk,memclk,temp,pstate: 90 %, 42 MiB, 267.45 W, 2805 MHz, 10501 MHz, 61, P2
+2514, /usr/bin/kwin_wayland, 87 MiB
+200805, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+2514, /usr/bin/kwin_wayland, 14 MiB
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 9241 MiB, 35.45 W, 210 MHz, 405 MHz, 60, P8
+gpu util,memused,power,smclk,memclk,temp,pstate: 95 %, 135 MiB, 297.07 W, 2790 MHz, 10501 MHz, 64, P0
+2514, /usr/bin/kwin_wayland, 87 MiB
+200805, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+614750, /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight-server/tests/Sharplight.Serve
+2514, /usr/bin/kwin_wayland, 14 MiB
+614750, /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight-server/tests/Sharplight.Serve
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 9241 MiB, 35.40 W, 210 MHz, 405 MHz, 60, P8
+gpu util,memused,power,smclk,memclk,temp,pstate: 95 %, 135 MiB, 268.88 W, 2790 MHz, 10501 MHz, 63, P0
+2514, /usr/bin/kwin_wayland, 87 MiB
+200805, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+614750, /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight-server/tests/Sharplight.Serve
+2514, /usr/bin/kwin_wayland, 14 MiB
+614750, /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight-server/tests/Sharplight.Serve
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 10223 MiB, 33.05 W, 210 MHz, 405 MHz, 60, P8
+gpu util,memused,power,smclk,memclk,temp,pstate: 77 %, 433 MiB, 248.07 W, 2790 MHz, 10501 MHz, 63, P0
+2514, /usr/bin/kwin_wayland, 87 MiB
+200805, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+614750, /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight-server/tests/Sharplight.Serve
+2514, /usr/bin/kwin_wayland, 14 MiB
+614750, /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight-server/tests/Sharplight.Serve

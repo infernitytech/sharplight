@@ -25,7 +25,7 @@ internal sealed class HostedTaskModel(params ITaskClient[] clients) : LoadedMode
     {
         public ModelKind Kind => kind;
 
-        public IPreparedModel Prepare(CancellationToken ct) => new Prepared(create);
+        public IPreparedModel Prepare(CancellationToken cancellationToken) => new Prepared(create);
     }
 
     private sealed class Prepared(Func<LoadedModel> create) : IPreparedModel

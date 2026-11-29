@@ -138,7 +138,7 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
             {
                 int first = start;
                 int length = Math.Min(window, samples.Length - first);
-                var segment = await Task.Run(() => RecognizeWindow(samples.AsSpan(first, length).ToArray(), first, options, cancellationToken), cancellationToken).ConfigureAwait(false);
+                var segment = await Task.Run(() => RecognizeWindow(samples.Span.Slice(first, length).ToArray(), first, options, cancellationToken), cancellationToken).ConfigureAwait(false);
                 if (segment is not null)
                 {
                     yield return segment;

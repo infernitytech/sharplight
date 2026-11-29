@@ -14,7 +14,7 @@ namespace Sharplight.Import.HuggingFace;
 /// the module's mask keeps), and the distribution heads (one <c>MultiOutSizeLinear</c> per parameter) become one fused <c>param_proj.p{p}.weight</c>
 /// [p · columns, d] whose rows are ordered (step, column): the mixture logits first, then every component's parameters in config order. The mixture logits keep
 /// the module's layout, in which the logits of component c at step t are row c · max p + t of a head whose rows from components · p on are masked to
-/// their bias. The binary variate bias (<c>var_attn_bias</c>) is kept; a univariate series adds the same bias to every score, so the graph does not read it.
+/// their bias. The binary variate bias (<c>var_attn_bias</c>) is kept; the multivariate graphs read it (a univariate series adds the same bias to every score, so the univariate graphs do not).
 /// </para>
 /// </summary>
 internal sealed class MoiraiHfMapping : IHfArchitectureMapping

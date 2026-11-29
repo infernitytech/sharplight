@@ -186,6 +186,17 @@ public sealed partial class GraphLowerer
             return OpSupport.No("IndexerTopK: mean groups rotate their first channels as neox pairs only");
         }
 
+        if (selection.Nvfp4 && selection.Mean && (selection.PoolNormEps > 0f || selection.PoolRopeDims > 0))
+        {
+            return OpSupport.No("IndexerTopK: NVFP4 mean groups are neither normed nor rotated on the device");
+        }
+
+        if (selection.CandidateGroup > 0 && selection.Forced && node.Inputs[1].Shape[0] is { IsSymbolic: false } context
+            && (context.Fixed + selection.CandidateGroup * 32L - 1) / (selection.CandidateGroup * 32L) > MaxIndexerCandidateWords)
+        {
+            return OpSupport.No($"IndexerTopK: more than {MaxIndexerCandidateWords * 32} candidate groups per row with always picked positions");
+        }
+
         return node.Inputs[0].Shape[2] is { IsSymbolic: false } keyDims && keyDims.Fixed % 8 == 0 && node.Inputs[0].Shape[1] is { IsSymbolic: false }
             ? OpSupport.Yes
             : OpSupport.No("IndexerTopK: the key size must be a multiple of 8");
@@ -284,10 +295,21 @@ public sealed partial class GraphLowerer
         }
 
         var inputs = node.Inputs;
-        bool spans = inputs.Length == 4 && inputs[3].Type == DataType.I32 && inputs[3].Rank == 2 && inputs[3].Shape[1] == 2;
-        bool mask = inputs.Length == 4 && inputs[3].Type == DataType.F32 && inputs[3].Rank is 1 or 2;
+        int leading = DisentangledAttention.LeadingInputs(node);
+        bool spans = leading == 4 && inputs[3].Type == DataType.I32 && inputs[3].Rank == 2 && inputs[3].Shape[1] == 2;
+        bool mask = leading == 4 && inputs[3].Type == DataType.F32 && inputs[3].Rank is 1 or 2;
         bool causal = node.Attributes.Get("causal", false);
-        if (inputs.Length != 3 && !spans && !mask)
+        if (DisentangledAttention.Index(node) is not null)
+        {
+            var dis = inputs[^1];
+            if (mask || dis.Type != DataType.F32 || dis.Rank != 3 || dis.Shape[1] != inputs[0].Shape[1] || dis.Shape[2] is not { IsSymbolic: false } w
+                || w.Fixed % 2 != 0 || inputs[0].Shape[0] != inputs[1].Shape[0] || BatchedAttention.SequenceRows(node) > 0)
+            {
+                return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention without a mask or the batched form");
+            }
+        }
+
+        if (leading != 3 && !spans && !mask)
         {
             return OpSupport.No("Attention: the fourth input must be i32 spans [T, 2] or an f32 mask [T, S] or [S]");
         }

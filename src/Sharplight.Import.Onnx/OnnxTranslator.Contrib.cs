@@ -121,6 +121,9 @@ internal sealed partial class OnnxTranslator
             case "GroupQueryAttention":
                 GroupQueryAttention(n, ins);
                 break;
+            case "SparseAttention":
+                SparseAttention(n, ins);
+                break;
             case "RotaryEmbedding":
                 RotaryEmbedding(n, ins);
                 break;

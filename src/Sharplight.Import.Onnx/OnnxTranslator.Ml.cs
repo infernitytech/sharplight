@@ -11,7 +11,7 @@ internal sealed partial class OnnxTranslator
     [
         "Binarizer", "Scaler", "Normalizer", "ArrayFeatureExtractor", "Imputer", "FeatureVectorizer", "OneHotEncoder", "LabelEncoder",
         "LinearRegressor", "LinearClassifier", "SVMRegressor", "SVMClassifier", "TreeEnsembleRegressor", "TreeEnsembleClassifier", "TreeEnsemble",
-        "CategoryMapper",
+        "CategoryMapper", "ZipMap", "CastMap", "DictVectorizer",
     ];
 
     private void TranslateMl(OnnxNode n, TranslatedTensor?[] ins)

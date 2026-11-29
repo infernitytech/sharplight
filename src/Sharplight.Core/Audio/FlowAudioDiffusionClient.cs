@@ -216,7 +216,7 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator
 
         var random = AudioNoise.Create(seed);
         var x = new float[count];
-        if (options.InitialNoise is { } initial)
+        if (options.InitialNoise is { IsEmpty: false } initial)
         {
             if (initial.Length != count)
             {

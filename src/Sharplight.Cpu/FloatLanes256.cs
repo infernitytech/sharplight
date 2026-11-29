@@ -25,6 +25,9 @@ internal readonly unsafe struct FloatLanes256(Vector256<float> value) : IFloatLa
     public static FloatLanes256 Fma(FloatLanes256 a, FloatLanes256 b, FloatLanes256 c) => new(Vector256.FusedMultiplyAdd(a._value, b._value, c._value));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static FloatLanes256 FmaBroadcast(FloatLanes256 a, float* b, FloatLanes256 c) => new(Vector256.FusedMultiplyAdd(a._value, Vector256.Create(*b), c._value));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes256 Multiply(FloatLanes256 a, FloatLanes256 b) => new(a._value * b._value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -37,10 +40,16 @@ internal readonly unsafe struct FloatLanes256(Vector256<float> value) : IFloatLa
     public static FloatLanes256 Max(FloatLanes256 a, FloatLanes256 b) => new(Vector256.Max(a._value, b._value));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static FloatLanes256 MaxNative(FloatLanes256 a, FloatLanes256 b) => new(Vector256.MaxNative(a._value, b._value));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes256 Min(FloatLanes256 a, FloatLanes256 b) => new(Vector256.Min(a._value, b._value));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes256 Exp(FloatLanes256 x) => new(VectorExp.Exp(x._value));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static FloatLanes256 ExpNonPositive(FloatLanes256 x) => new(VectorExp.ExpNonPositive(x._value));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes256 ZeroIfNegativeInfinity(FloatLanes256 v) =>

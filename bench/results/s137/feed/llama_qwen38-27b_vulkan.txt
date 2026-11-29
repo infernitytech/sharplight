@@ -1,0 +1,8 @@
+| qwen35 27B Q4_K - Medium       |  15.65 GiB |    27.32 B | Vulkan     |  99 |   1 |           pp512 |      2517.89 ± 95.82 |
+| qwen35 27B Q4_K - Medium       |  15.65 GiB |    27.32 B | Vulkan     |  99 |   1 |          pp2048 |       2596.04 ± 3.34 |
+| qwen35 27B Q4_K - Medium       |  15.65 GiB |    27.32 B | Vulkan     |  99 |   1 |          pp8192 |       2545.02 ± 0.79 |
+| qwen35 27B Q4_K - Medium       |  15.65 GiB |    27.32 B | Vulkan     |  99 |   1 |         pp32768 |      2302.02 ± 10.21 |
+| qwen35 27B Q4_K - Medium       |  15.65 GiB |    27.32 B | Vulkan     |  99 |   1 |           tg128 |         46.66 ± 1.66 |
+| qwen35 27B Q4_K - Medium       |  15.65 GiB |    27.32 B | Vulkan     |  99 |   1 |   tg64 @ d32768 |         43.65 ± 0.07 |
+ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory
+llama_batched_bench: error: failed to create the llama_context

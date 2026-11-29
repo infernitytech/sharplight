@@ -245,7 +245,7 @@ public class Qwen3TtsVariantTests
         var audio = synthesizer.DecodeAfter(frames, referenceFrames.Count);
         var expected = Floats(name, "audio");
         Assert.Equal(expected.Length, audio.Samples.Length);
-        double error = RelativeRms(audio.Samples, expected);
+        double error = RelativeRms(audio.Samples.Span, expected);
 
         // The 0.6B model's greedy in-context continuation is near silence (RMS 1e-5): there the error is measured against a 0.01 RMS floor.
         double rms = Math.Sqrt(expected.Average(v => (double)v * v));

@@ -126,6 +126,57 @@ public sealed class SparseAttentionTests
     }
 
     /// <summary>
+    /// Kolibri 1.1's key indexer: a pool of the best mean blocks of NVFP4 key rows ([rounded | raw], the mean of the raw half rounded), then the
+    /// selection with sink and latest positions among the pool's positions (or, without a pool, all positions); exact positions against the CPU
+    /// oracle, with rows below and above both budgets.
+    /// </summary>
+    [Theory]
+    [InlineData("f32", 2, 16, 4, 16, 10, 2, 4, true)]
+    [InlineData("f16", 4, 32, 4, 16, 12, 3, 5, true)]
+    [InlineData("f32", 2, 16, 4, 16, 10, 2, 4, false)]
+    [InlineData("f16", 12, 128, 16, 32, 24, 8, 16, true)]
+    public void IndexerTopKPoolAndForcedAcrossSteps(string cacheType, int heads, int dims, int block, int poolK, int k, int sink, int local, bool pooled)
+    {
+        Gpu.Require();
+        int[] chunks = [5, 3, 1, 1, 40, 1, 7, 1, 30, 1];
+        int total = chunks.Sum();
+        var tg = new TG();
+        var T = TG.T;
+        var qi = tg.InF("q", T, heads, dims);
+        var ki = tg.InF("k", T, 1, 2 * dims);
+        var wi = tg.InF("w", T, heads);
+        var keys = tg.State("keys", DataType.Get(cacheType), StateKind.KeyCache, Dim.Sym("ctx"), 1, 2 * dims);
+        tg.B.CacheWrite(keys, ki);
+        tg.B.RuntimeScalar("n_past");
+        var attributes = Attributes.From(("k", (long)k), ("offset", "n_past"), ("sink", (long)sink), ("local", (long)local), ("nvfp4", true));
+        Value[] inputs = [qi, keys, wi];
+        if (pooled)
+        {
+            var pool = tg.B.Emit1("IndexerTopK", [qi, keys, wi], Attributes.From(("k", (long)poolK), ("offset", "n_past"), ("group", (long)block),
+                ("group_score", "mean"), ("nvfp4", true)));
+            tg.B.Output("pool", pool);
+            inputs = [.. inputs, pool];
+            attributes = attributes.With("candidate_group", (long)block);
+        }
+
+        tg.B.Output("selection", tg.B.Emit1("IndexerTopK", inputs, attributes));
+        var q = Rnd.F(total * heads * dims, 1);
+        var key = Rnd.F(total * 2 * dims, 2);
+        var w = Rnd.F(total * heads, 3);
+        var steps = new List<Step>();
+        int past = 0;
+        foreach (int c in chunks)
+        {
+            steps.Add(new Step(c, past, (qi, q[(past * heads * dims)..((past + c) * heads * dims)]), (ki, key[(past * 2 * dims)..((past + c) * 2 * dims)]),
+                (wi, w[(past * heads)..((past + c) * heads)])));
+            past += c;
+        }
+
+        Diff.Check("IndexerTopK.kolibri", tg.B.Build(), steps, maxTokens: chunks.Max(), ctx: 128,
+            what: $"{cacheType} H={heads} D={dims} block={block} pool={poolK} k={k} sink={sink} local={local} pooled={pooled}");
+    }
+
+    /// <summary>
     /// Attention over given key positions (with skipped entries: below 0 or beyond the row's position), on a latent-attention-like shared K/V cache
     /// with many heads and on a GQA cache with sinks.
     /// </summary>

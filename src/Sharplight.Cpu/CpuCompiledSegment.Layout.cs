@@ -230,7 +230,12 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         var y = NewChannelsLast(n.Output);
-        var epilogue = AbsorbEpilogue(n.Output, y);
+        var epilogue = AbsorbEpilogue(n.Output, y, shortcut: kind == 1, stridedShortcut: kind == 2);
+        if (epilogue?.Residual is null)
+        {
+            // The residual addend is read at the output's own offsets: with one, the conv keeps a buffer of its own.
+            PlaceInConcat(_epilogueEnd!, y);
+        }
         int kh = (int)weight.Dims[2];
         int kw = (int)weight.Dims[3];
         CpuOp op = kind == 2
@@ -238,7 +243,7 @@ internal sealed unsafe partial class CpuCompiledSegment
             : WinogradConvOp.Applies((int)x.Dims[1], (int)y.Dims[1], (int)y.Dims[2], (int)y.Dims[3], kh, kw, strides, dil, epilogue)
             ? WinogradConvOp.Create(x, w, bias, y, pads, epilogue, () => ChannelsLastConvOp.Create(x, w, kh, kw, bias, y, strides, pads, dil, epilogue))
             : ChannelsLastConvOp.Create(x, w, kh, kw, bias, y, strides, pads, dil, epilogue);
-        AddStep(op, Touched(x, bias, y, epilogue?.Residual));
+        AddStep(op, Touched(x, bias, y, epilogue?.Residual, epilogue?.Shortcut));
         _refs[n.Output] = y;
         return true;
     }
@@ -254,6 +259,7 @@ internal sealed unsafe partial class CpuCompiledSegment
 
         var a = n.Attributes;
         var y = NewChannelsLast(n.Output);
+        PlaceInConcat(n.Output, y);
         var op = new ChannelsLastPoolOp(
             x, y, a.Get("mode", "max") == "max", Ints(a, "kernel"), Ints(a, "strides", 1, 1), Ints(a, "pads", 0, 0, 0, 0),
             Ints(a, "dilations", 1, 1), a.Get("count_include_pad", false));
@@ -326,6 +332,12 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         y = NewChannelsLast(n.Output);
+        if (PlaceInConcat(n.Output, y))
+        {
+            // The output is a channel range of a concat's buffer: the flat form would cover the other channels too.
+            flat = false;
+        }
+
         views = flat ? inputs.Select(FlatView).ToArray() : inputs.Select(NhwcView).ToArray();
         yView = flat ? FlatView(y) : NhwcView(y);
         return true;

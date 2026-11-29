@@ -1,0 +1,10 @@
+r1_nvme_0.6G_cpu prompt: 1705 tok in 16123 ms (105.8 tok/s) | generated: 64 tok, 11.85 tok/s | 14238 misses read 40.03 GB waited 3.45 s 
+r1_nvme_0.6G_gpu prompt: 1705 tok in 4453 ms (382.9 tok/s) | generated: 64 tok, 15.06 tok/s | 14320 misses read 43.44 GB waited 4.00 s 
+r1_nvme_4G_cpu prompt: 1705 tok in 17536 ms (97.2 tok/s) | generated: 64 tok, 10.82 tok/s | 6467 misses read 23.29 GB waited 2.50 s 
+r1_nvme_4G_gpu prompt: 1705 tok in 5329 ms (320.0 tok/s) | generated: 64 tok, 15.01 tok/s | 6065 misses read 25.24 GB waited 3.68 s 
+r2_nvme_0.6G_cpu prompt: 1705 tok in 14250 ms (119.7 tok/s) | generated: 64 tok, 5.74 tok/s | 14239 misses read 40.03 GB waited 6.16 s 
+r2_nvme_0.6G_gpu prompt: 1705 tok in 7653 ms (222.8 tok/s) | generated: 64 tok, 15.17 tok/s | 14319 misses read 43.44 GB waited 5.10 s 
+r2_nvme_4G_cpu prompt: 1705 tok in 11717 ms (145.5 tok/s) | generated: 64 tok, 16.51 tok/s | 6467 misses read 23.29 GB waited 1.87 s 
+r2_nvme_4G_gpu prompt: 1705 tok in 4460 ms (382.3 tok/s) | generated: 64 tok, 19.80 tok/s | 6065 misses read 25.24 GB waited 3.17 s 
+logits 0.6G: identical to resident experts
+logits 4G: identical to resident experts

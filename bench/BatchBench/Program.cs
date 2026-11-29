@@ -1,6 +1,7 @@
 // BatchBench <model> [--slots 64] [--ctx 512] [--depth 256] [--sizes 1,2,4,8,16,32,64] [--reps 30] [--profile B[,B...]] [--profile-mode logits|greedy|sampled]
 //            [--modes logits,download,greedy,sampled,no-logits] [--profile-top 40] [--batch 512] [--mixed D+P[x N],...] [--text] [--feedback]
-//            [--warmup 5] [--refill] [--dump-steps <file>]
+//            [--warmup 5] [--refill] [--dump-steps <file>] [--log] [--exact-q8 0|1] [--kv-tokens N] [--window-slots N]
+//            [--engine N [--gen 256] [--serial] [--engine-out <file>]]
 // <model> is a GGUF, a .slm package or a Hugging Face safetensors directory.
 // Prefills every slot with --depth random tokens, then times decode steps of the multi-sequence decoder for each batch size
 // (rows = batch size). Modes per step: "logits" = logits downloaded for every row and arg-max taken on the CPU (the path without a
@@ -13,6 +14,9 @@
 // --refill: before the warm-up and again before the timed steps of each batch size and mode, the timed slots are reset and prefilled
 // to --depth, so the timed steps run at depths --depth .. --depth + reps - 1 like llama-batched-bench's passes (which clear the cache
 // and prefill again). With --warmup 64 --reps 64 --refill a batch size runs llama-batched-bench -npp D -ntg 64 twice, timing the second.
+// --log: the load log (rows per pass, placement plan) on stderr.
+// --exact-q8 1|0: single-row Q8_0 products on the f32 matvec / the int-dot matvec (LlmLoadOptions.ExactSingleRowActivations; default:
+// the backend's choice, int-dot on Vulkan, f32 on CUDA, #157).
 // --dump-steps <file>: appends one CSV line per timed step (batch, mode, step, wall ms, GPU ms) for statistics of one's own.
 // --profile B prints the per-kernel profile (SHARPLIGHT_VK_PROFILE) of steps with B sequences in --profile-mode (default logits).
 // Per batch size it also prints the dispatch / barrier count of the step and the wall time of the first step at that size in the
@@ -63,13 +67,32 @@ Sharplight.Tensors.DataType? kvType = Opt("--kv-type") is { } kt ? Sharplight.Te
 using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
 {
     Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = int.Parse(Opt("--batch", "512")!), KvCacheType = kvType,
+    Log = argv.Contains("--log") ? m => Console.Error.WriteLine(m) : null,
+    ExactSingleRowActivations = Opt("--exact-q8") is { } eq ? eq == "1" : null,
 });
 // --kv-tokens N: paged pool size (0: the contiguous per-slot cache; default: the paged default of slots x ctx).
 long? kvTokens = Opt("--kv-tokens") is { } kv ? long.Parse(kv) : null;
-using var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(slots, ctx, kvCacheTokens: kvTokens);
+// --slots 1 compiles the multi-sequence decoder for one slot (CreateBatchDecoder alone makes a session of it), so one-sequence runs measure
+// a one-slot decoder and its window-sized KV pool rather than a two-slot one (#247).
+// --window-slots N: the window-sized KV pool holds N slots' full windows (#366; default all). The bench steps the decoder itself, without
+// the engine's window budgets, so only --sizes up to N sequences longer than a window run (larger sizes fail when the pool runs out).
+int? windowSlots = Opt("--window-slots") is { } ws ? int.Parse(ws) : null;
+if (argv.Contains("--log"))
+{
+    // The estimate a hosting loader sizes by (LlmModel.EstimateFootprint at the load's rows per step), next to what the decoder fit gives.
+    var est = model.EstimateFootprint(slots, ctx, kvTokens, windowSlots: windowSlots);
+    Console.Error.WriteLine($"EstimateFootprint(slots {slots}, ctx {ctx}, kv {kvTokens?.ToString() ?? "default"}, window slots {windowSlots?.ToString() ?? "all"}): "
+        + $"weights {est.WeightBytes / 1048576} MiB, state {est.StateBytes / 1048576} MiB, activations {est.ActivationBytes / 1048576} MiB");
+}
+
+string? engineChats = Opt("--engine");
+var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(slots, ctx, null, null, kvTokens, 0, null, false, singleSlotSession: false, windowSlots);
+// In --engine mode the engine owns (and disposes) the decoder.
+using var decoderOwner = engineChats is null ? dec : null;
 var sampler = (IDeviceSamplingDecoder)dec;
 Console.WriteLine($"decoder: {dec.GetType().Name}, slots {dec.SlotCount}, vocab {dec.VocabSize}, device sampling: {sampler.SamplesOnDevice}, "
-    + $"KV {(dec.KvBlockSize > 0 ? $"paged {dec.KvBlocksTotal} x {dec.KvBlockSize}" : "contiguous")}");
+    + $"KV {(dec.KvBlockSize > 0 ? $"paged {dec.KvBlocksTotal} x {dec.KvBlockSize}" : "contiguous")}"
+    + (dec.KvWindowBlocksTotal > 0 ? $", window pool {dec.KvWindowBlocksTotal} blocks ({dec.KvWindowSlotBlocks} per slot)" : ""));
 var rng = new Random(1);
 bool text = argv.Contains("--text");
 bool feedback = text || argv.Contains("--feedback");
@@ -91,7 +114,8 @@ int[] Words(int n)
 int[] Toks(int n) => text ? Words(n) : Enumerable.Range(0, n).Select(_ => rng.Next(1000, 30000)).ToArray();
 // Prefill each slot a timed batch size reaches, in chunks of the decoder's rows per step (long depths). Slots above the largest size
 // stay empty, so one sequence at a long depth fits a paged pool (--kv-tokens) sized for it.
-int chunk = int.Parse(Opt("--batch", "512")!);
+// The decoder may take fewer rows per step than --batch when it would not fit the device otherwise.
+int chunk = Math.Min(int.Parse(Opt("--batch", "512")!), dec.MaxBatchTokens);
 int usedSlots = Opt("--mixed") is null ? sizes.Max() : slots;
 int warmup = int.Parse(Opt("--warmup", "5")!);
 bool refill = argv.Contains("--refill");
@@ -116,6 +140,12 @@ void Refill(int count)
     }
 
     Prefill(count);
+}
+
+if (engineChats is not null)
+{
+    await RunEngine(int.Parse(engineChats));
+    return;
 }
 
 Prefill(usedSlots);
@@ -349,5 +379,64 @@ foreach (int b in sizes)
             Console.WriteLine($"--- profile batch {b} ({mode})\n{seg.Report(profileTop)}");
             seg.SetProfile(false);
         }
+    }
+}
+
+// --engine N [--gen 256] [--serial] [--engine-out <file>]: N greedy chats (prompts of --depth text tokens, distinct per chat, seed 1) through
+// the serving engine (InferenceEngine on this decoder, so its admission / step budgets / preemption by main and window KV blocks, #366),
+// all submitted at once (or one after the other with --serial). Prints wall time, completion tokens per second and the engine's
+// preemptions; --engine-out writes each chat's generated ids (one line per chat) for token-exact comparisons between runs.
+async Task RunEngine(int chats)
+{
+    int gen = int.Parse(Opt("--gen", "256")!);
+    var promptRng = new Random(1);
+    var prompts = new int[chats][];
+    for (int c = 0; c < chats; c++)
+    {
+        var ids = new List<int>();
+        while (ids.Count < depth)
+        {
+            ids.AddRange(model.Tokenizer.Encode(string.Join(' ', Enumerable.Range(0, 64).Select(_ => words[promptRng.Next(words.Length)])) + " ", addSpecial: false));
+        }
+
+        prompts[c] = [.. ids.Take(depth)];
+    }
+
+    using var engine = new InferenceEngine(dec, model.Tokenizer, new EngineOptions());
+    var ct = CancellationToken.None;
+    async Task<GenerationResult> Run(int[] prompt) => await engine.Submit(new GenerationRequest
+    {
+        PromptTokens = prompt, MaxTokens = gen, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault,
+    }, ct).CompleteAsync(ct);
+    var sw = Stopwatch.StartNew();
+    GenerationResult[] results;
+    if (argv.Contains("--serial"))
+    {
+        results = new GenerationResult[chats];
+        for (int c = 0; c < chats; c++)
+        {
+            results[c] = await Run(prompts[c]);
+        }
+    }
+    else
+    {
+        results = await Task.WhenAll(prompts.Select(Run));
+    }
+
+    double seconds = sw.Elapsed.TotalSeconds;
+    var m = engine.GetMetrics();
+    int errors = results.Count(r => r.Error is not null);
+    foreach (var r in results.Where(r => r.Error is not null))
+    {
+        Console.WriteLine($"error: {r.Error}");
+    }
+
+    long completion = results.Sum(r => (long)r.Logprobs.Count);
+    Console.WriteLine($"engine: {chats} chats x ({depth} prompt + {gen} generated){(argv.Contains("--serial") ? ", serial" : ", concurrent")}: "
+        + $"{seconds:F1} s, {completion / seconds:F1} completion tok/s, {(chats * (long)depth + completion) / seconds:F0} tok/s with prompts, "
+        + $"{errors} errors, preemptions {m.Preemptions}, steps {m.Steps}, cached prompt tokens {m.CachedPromptTokens}");
+    if (Opt("--engine-out") is { } outPath)
+    {
+        File.WriteAllLines(outPath, results.Select(r => string.Join(' ', r.Logprobs.Select(l => l.TokenId))));
     }
 }

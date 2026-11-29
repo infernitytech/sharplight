@@ -18,7 +18,7 @@ internal sealed unsafe partial class CpuCompiledSegment
     private void LowerGatherElements(Node n)
     {
         var a = n.Attributes;
-        var x = Dense(Ref(n.Inputs[0]));
+        var x = Ref(n.Inputs[0]);
         var indices = Dense(Ref(n.Inputs[1]));
         var y = NewDense(n.Output);
         AddStep(new GatherElementsOp(x, indices, y, NormalizeAxis(a.Get("axis", 0L), x.Rank)), x, indices, y);
@@ -46,6 +46,7 @@ internal sealed unsafe partial class CpuCompiledSegment
         var y = NewDense(n.Output);
         int axis = isNd ? 0 : NormalizeAxis(a.Get("axis", 0L), x.Rank);
         AddStep(new ScatterOp(x, indices, updates, y, axis, isNd, a.Get("reduction", "none")), x, indices, updates, y);
+        OfferInPlace(x, y, indices, updates);
         _refs[n.Output] = y;
     }
 

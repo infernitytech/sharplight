@@ -6,10 +6,12 @@ using Sharplight.ImageGeneration;
 using Sharplight.VideoEnhancement;
 using Sharplight.VideoGeneration;
 using Sharplight.Llm;
+using Sharplight.Llm.Classification;
 using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Speech;
 using Sharplight.Tasks;
+using Sharplight.ThreeD;
 using Sharplight.TimeSeries;
 using Sharplight.Vision;
 
@@ -55,6 +57,7 @@ public static class TaskServiceCollectionExtensions
 
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, ObjectDetectorFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, DepthEstimatorFactory>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, TriplaneMeshGeneratorFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, SemanticSegmenterFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, AudioCodecFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, VoiceActivityDetectorFactory>());
@@ -81,6 +84,31 @@ public static class TaskServiceCollectionExtensions
                 services.AddSingleton<ITaskClientFactory>(new TextEmbedderFactory(ModelKinds.TextEmbedding));
                 services.AddSingleton<ITaskClientFactory>(new TextRerankerFactory(ModelKinds.TextGeneration));
                 services.AddSingleton<ITaskClientFactory>(new TextRerankerFactory(ModelKinds.TextReranking));
+            }
+
+            if (!services.Any(d => d.ServiceType == typeof(ITaskClientFactory) && d.ImplementationInstance is MultiVectorEmbedderFactory))
+            {
+                foreach (var kind in new[] { ModelKinds.TextGeneration, ModelKinds.MultiVectorEmbedding })
+                {
+                    services.AddSingleton<ITaskClientFactory>(new MultiVectorEmbedderFactory(kind, typeof(IMultiVectorEmbedder)));
+                    services.AddSingleton<ITaskClientFactory>(new MultiVectorEmbedderFactory(kind, typeof(ITextReranker)));
+                }
+
+                services.AddSingleton<ITaskClientFactory>(new SparseEmbedderFactory(ModelKinds.TextGeneration));
+                services.AddSingleton<ITaskClientFactory>(new SparseEmbedderFactory(ModelKinds.SparseEmbedding));
+            }
+
+            if (!services.Any(d => d.ServiceType == typeof(ITaskClientFactory) && d.ImplementationInstance is TextClassifierFactory))
+            {
+                // Encoders describe themselves as language models; the classification kinds name the task explicitly.
+                foreach (var kind in new[] { ModelKinds.TextGeneration, ModelKinds.TextClassification, ModelKinds.ZeroShotClassification })
+                {
+                    services.AddSingleton<ITaskClientFactory>(new TextClassifierFactory(kind, typeof(ITextClassifier)));
+                    services.AddSingleton<ITaskClientFactory>(new TextClassifierFactory(kind, typeof(IZeroShotTextClassifier)));
+                }
+
+                services.AddSingleton<ITaskClientFactory>(new TokenClassifierFactory(ModelKinds.TextGeneration));
+                services.AddSingleton<ITaskClientFactory>(new TokenClassifierFactory(ModelKinds.TokenClassification));
             }
 
             return services;
@@ -492,6 +520,23 @@ public static class TaskServiceCollectionExtensions
         public IServiceCollection AddTimeSeriesForecaster(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
             => services.AddTaskClient<ITimeSeriesForecaster>(configure, serviceKey);
 
+        /// <summary>Adds an <see cref="IMeshGenerator"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
+        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddMeshGenerator(Action<TaskLoadOptions> configure, object? serviceKey = null)
+            => services.AddTaskClient<IMeshGenerator>(configure, serviceKey);
+
+        /// <summary>
+        /// Adds an <see cref="IMeshGenerator"/> for one model, configured with access to the container (see
+        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddMeshGenerator(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+            => services.AddTaskClient<IMeshGenerator>(configure, serviceKey);
+
         /// <summary>Adds an <see cref="IAudioGenerator"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
@@ -581,6 +626,156 @@ public static class TaskServiceCollectionExtensions
         {
             ArgumentNullException.ThrowIfNull(configure);
             return services.AddTaskClient<ITextReranker>((options, provider) =>
+            {
+                TextEmbeddingLoadDefaults.Apply(options);
+                configure(options, provider);
+            }, serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="IMultiVectorEmbedder"/> (late-interaction (ColBERT)) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
+        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddMultiVectorEmbedder(Action<TaskLoadOptions> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddMultiVectorEmbedder((options, _) => configure(options), serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="IMultiVectorEmbedder"/> (late-interaction (ColBERT)) for one model, configured with access to the container (see
+        /// <c>AddMultiVectorEmbedder(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddMultiVectorEmbedder(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddTaskClient<IMultiVectorEmbedder>((options, provider) =>
+            {
+                TextEmbeddingLoadDefaults.Apply(options);
+                configure(options, provider);
+            }, serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="ISparseEmbedder"/> (sparse (SPLADE)) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
+        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSparseEmbedder(Action<TaskLoadOptions> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddSparseEmbedder((options, _) => configure(options), serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="ISparseEmbedder"/> (sparse (SPLADE)) for one model, configured with access to the container (see
+        /// <c>AddSparseEmbedder(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSparseEmbedder(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddTaskClient<ISparseEmbedder>((options, provider) =>
+            {
+                TextEmbeddingLoadDefaults.Apply(options);
+                configure(options, provider);
+            }, serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="ITextClassifier"/> (sequence classification) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
+        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddTextClassifier(Action<TaskLoadOptions> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddTextClassifier((options, _) => configure(options), serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="ITextClassifier"/> (sequence classification) for one model, configured with access to the container (see
+        /// <c>AddTextClassifier(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddTextClassifier(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddTaskClient<ITextClassifier>((options, provider) =>
+            {
+                TextEmbeddingLoadDefaults.Apply(options);
+                configure(options, provider);
+            }, serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="IZeroShotTextClassifier"/> (zero-shot classification through NLI) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
+        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddZeroShotTextClassifier(Action<TaskLoadOptions> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddZeroShotTextClassifier((options, _) => configure(options), serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="IZeroShotTextClassifier"/> (zero-shot classification through NLI) for one model, configured with access to the container (see
+        /// <c>AddZeroShotTextClassifier(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddZeroShotTextClassifier(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddTaskClient<IZeroShotTextClassifier>((options, provider) =>
+            {
+                TextEmbeddingLoadDefaults.Apply(options);
+                configure(options, provider);
+            }, serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="ITokenClassifier"/> (token classification, NER) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
+        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddTokenClassifier(Action<TaskLoadOptions> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddTokenClassifier((options, _) => configure(options), serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="ITokenClassifier"/> (token classification, NER) for one model, configured with access to the container (see
+        /// <c>AddTokenClassifier(configure, serviceKey)</c>), e.g. to open a device from the <see cref="Sharplight.Runtime.ExecutionProviderCatalog"/>.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddTokenClassifier(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddTaskClient<ITokenClassifier>((options, provider) =>
             {
                 TextEmbeddingLoadDefaults.Apply(options);
                 configure(options, provider);

@@ -1,11 +1,15 @@
 // Parity harness of the top-20 sweep.
 //
-//   ParitySweep <model path> <spec.json> <out.json> [--cpu] [--gen N] [--no-gen] [--teacher reference.json] [--convert package.slm] [--devices N] [--cpu-offload] [--draft mtp.gguf] [--mtp N] [--gpu-mem GiB]
+//   ParitySweep <model path> <spec.json> <out.json> [--cpu] [--gen N] [--no-gen] [--teacher reference.json] [--convert package.slm] [--devices N] [--cpu-offload] [--draft mtp.gguf] [--mtp N] [--gpu-mem GiB] [--cuda]
+//
+// --cuda runs on the CUDA provider (machines without a working Vulkan driver); the default GPU is the first available one (Vulkan first).
 //
 // spec.json: { "texts": [..], "chats": [{ "name", "messages": [..], "tools": [..], "context": {..} }], "prompts": [..], "chat_prompts": [names] }
 // Output: tokenizer ids + decoded text per text, rendered chat text + ids per conversation, greedy ids per prompt.
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Runtime;
 using Sharplight.Samples;
@@ -21,6 +25,7 @@ string modelPath = args[0];
 var spec = JsonNode.Parse(File.ReadAllText(args[1]))!.AsObject();
 string outPath = args[2];
 bool cpu = args.Contains("--cpu");
+bool cuda = args.Contains("--cuda");
 bool noGen = args.Contains("--no-gen");
 string? teacher = null;
 string? convert = null;
@@ -62,8 +67,10 @@ for (int i = 3; i < args.Length - 1; i++)
     }
 }
 
-using var runtime = new SampleRuntime();
-var provider = runtime.SelectProvider(cpu);
+using var runtime = new SampleRuntime(cuda ? services => services.AddCudaProvider() : null);
+var provider = cuda && !cpu
+    ? (runtime.Providers.TryFind("cuda", out var cudaProvider) ? cudaProvider : throw new InvalidOperationException("The CUDA provider is not available."))
+    : runtime.SelectProvider(cpu);
 // --devices N: the model is placed over the first N devices of the provider (equal weights); --cpu-offload adds the CPU for what does not fit.
 var slots = Enumerable.Range(0, deviceCount)
     .Select(index => new DeviceSlot { Device = provider.OpenDevice(SampleRuntime.GetDevice(provider, index), new DeviceOptions()), Weight = 1, MemoryLimit = memoryLimit })
@@ -75,7 +82,7 @@ if (cpuOffload)
     fallback = new DeviceSlot { Device = cpuProvider.OpenDevice(SampleRuntime.GetDevice(cpuProvider, 0), new DeviceOptions()) };
 }
 
-var result = new JsonObject { ["model"] = Path.GetFileName(modelPath.TrimEnd('/')), ["device"] = cpu ? "cpu" : "vulkan" };
+var result = new JsonObject { ["model"] = Path.GetFileName(modelPath.TrimEnd('/')), ["device"] = cpu ? "cpu" : provider.Name };
 var sw = System.Diagnostics.Stopwatch.StartNew();
 if (convert is not null)
 {
@@ -170,7 +177,7 @@ if (!noGen)
     var greedy = new JsonArray();
     using var session = model.CreateSession();
     var generator = new Generator(session, tok, null);
-    var options = new GenerationOptions { MaxNewTokens = gen, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+    var options = new TextGenerationOptions { MaxNewTokens = gen, Sampling = SamplingOptions.Greedy, StopAtEog = false };
     var prompts = new List<(string Name, int[] Ids)>();
     foreach (var node in spec["prompts"]?.AsArray() ?? [])
     {

@@ -16,7 +16,7 @@ public sealed class SpeechPageTests
     {
         string path = services.Directory + "/" + name;
         int rate = 16000;
-        WavFile.Write(path, new AudioBuffer([.. Enumerable.Range(0, (int)(rate * seconds)).Select(i => 0.2f * MathF.Sin(2 * MathF.PI * 220 * i / rate))], rate));
+        WavFile.Write(path, new AudioBuffer(Enumerable.Range(0, (int)(rate * seconds)).Select(i => 0.2f * MathF.Sin(2 * MathF.PI * 220 * i / rate)).ToArray(), rate));
         return path;
     }
 
@@ -339,7 +339,7 @@ public sealed class SpeechPageTests
 
         Assert.True(main.OpenKind(ModelKinds.SpeechSynthesis, null));
         await WaitFor(() => ReferenceEquals(main.CurrentPage, main.Speak));
-        Assert.False(main.OpenKind("3d-generation", null));
+        Assert.False(main.OpenKind("bio", null));
         Assert.Contains(main.Pages, page => page is TranscribePageViewModel);
         Assert.Contains(main.Pages, page => page is SpeakPageViewModel);
 
@@ -353,7 +353,7 @@ public sealed class SpeechPageTests
     {
         Assert.True(ModelKindCatalog.For(ModelKinds.SpeechRecognition).Runnable);
         Assert.True(ModelKindCatalog.For(ModelKinds.SpeechSynthesis).Runnable);
-        Assert.False(ModelKindCatalog.For("3d-generation").Runnable);
+        Assert.False(ModelKindCatalog.For("bio").Runnable);
 
         using var services = new TestServices();
         var navigator = new FakeNavigator();

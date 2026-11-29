@@ -36,7 +36,10 @@ public sealed class SegmentWorkerOptions
     /// <summary>The expert cache size in bytes with <see cref="ExpertsOnDisk"/> (null: what host memory allows).</summary>
     public long? ExpertCacheBytes { get; set; }
 
-    /// <summary>How the worker accepts connections and reaches its neighbours. Default: <see cref="TcpSegmentTransport"/> without TLS.</summary>
+    /// <summary>
+    /// How the worker accepts connections and reaches its neighbours. Default: the transport <c>SHARPLIGHT_SEGMENT_TRANSPORT</c> names
+    /// (<see cref="SegmentTransports"/>), else <see cref="TcpSegmentTransport"/> without TLS.
+    /// </summary>
     public ISegmentTransport? Transport { get; set; }
 
     /// <summary>A coordinator silent this long (no request, no heartbeat) is considered gone; its segments are released. Default 15 s.</summary>

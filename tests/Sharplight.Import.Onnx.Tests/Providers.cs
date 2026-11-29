@@ -18,7 +18,7 @@ internal static class Providers
 
     private static IComputeDevice OpenCpuDevice()
     {
-        var provider = new CpuExecutionProvider();
+        var provider = new CpuProvider();
         return provider.OpenDevice(provider.GetDevices()[0]);
     }
 

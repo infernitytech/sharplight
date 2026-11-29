@@ -14,4 +14,16 @@ public sealed record MultimodalContext(ModelDefinition Model, Func<string, int?>
     /// <param name="text">The token text.</param>
     /// <exception cref="InvalidOperationException">The tokenizer has no such token.</exception>
     public int RequireToken(string text) => LookupToken(text) ?? throw new InvalidOperationException($"The tokenizer has no token '{text}'.");
+
+    /// <summary>
+    /// Tokenizes plain text the layout writes into the prompt (no special tokens added or parsed), e.g. Kimi K3.1's <c>image WxH</c>;
+    /// <see langword="null"/> when the caller has no tokenizer at hand.
+    /// </summary>
+    public Func<string, int[]>? EncodeText { get; init; }
+
+    /// <summary>The tokens of plain <paramref name="text"/>, or an error when the context has no <see cref="EncodeText"/>.</summary>
+    /// <param name="text">The text.</param>
+    /// <exception cref="InvalidOperationException">The context was created without a text encoder.</exception>
+    public int[] Encode(string text)
+        => (EncodeText ?? throw new InvalidOperationException("This image prompt writes text, but the multimodal context has no text encoder."))(text);
 }

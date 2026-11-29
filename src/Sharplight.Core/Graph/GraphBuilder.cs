@@ -305,6 +305,9 @@ public sealed class GraphBuilder
     /// <summary>Divides by the L2 norm over the last axis.</summary>
     public Value L2Norm(Value x, float eps, string? name = null) => Emit1("L2Norm", [x], Attributes.From(("eps", eps)), name);
 
+    /// <summary>NVFP4 fake quantization over groups of 16 along the last axis (see <see cref="StandardOps.RoundNvfp4"/>).</summary>
+    public Value RoundNvfp4(Value x, string? name = null) => Emit1("RoundNvfp4", [x], null, name);
+
     /// <summary>Reinterprets the value with another shape (element count unchanged); one entry may be -1 to infer it.</summary>
     public Value Reshape(Value x, params long[] shape) => Emit1("Reshape", [x], Attributes.From(("shape", shape)));
 

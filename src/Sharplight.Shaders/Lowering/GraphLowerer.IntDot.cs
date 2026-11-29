@@ -15,9 +15,10 @@ public sealed partial class GraphLowerer
     /// for Q8_0 where the f16 tensor-core path is not usable. Q8_0 where the direct skinny GEMM serves it (<see cref="UseDirectSkinny"/>) up to 8 rows for these
     /// outputs (<see cref="SkinnyRowsFor"/>: from 1024) keeps only 2-4 rows on the matvec: from 5 rows the direct GEMM wins
     /// (RTX PRO 6000, Qwen3.8-27B Q8_0 decode steps at 5-8 rows: Vulkan 25.9-26.9 → 23.4-25.0 ms, CUDA 26.2-27.9 → 22.6-23.9 ms;
-    /// at 2-4 rows it loses 3-12 %; benchmarks section 129). That changes the rounding of batched 5-8-row steps (serving), not
+    /// at 2-4 rows it loses 3-12 %, on the RTX 4090 CUDA 0.7-1.1 % at 3-4 rows; benchmarks sections 129, 129.7). That changes the rounding of batched 5-8-row steps (serving), not
     /// that of speculative verification rows: those keep the single-row arithmetic (<see cref="InvariantRows"/>), so greedy MTP
-    /// output still equals plain decoding.
+    /// output still equals plain decoding. K-quants on CUDA C++ compiles likewise keep 1-4 rows (and the row-invariant ones) where the
+    /// skinny GEMM takes 5-8 rows (<see cref="KQuantSkinnyFromFiveRows"/>).
     /// </summary>
     private long IntDotMaxRows(DataType type, long k, long n)
     {
@@ -28,7 +29,7 @@ public sealed partial class GraphLowerer
 
         if (type != ShaderTypes.Q8_0R && type != DataType.Q8_0)
         {
-            return 8;
+            return KQuantSkinnyFromFiveRows(type, k, n) ? Math.Max(CudaKQuantIntDotMaxRows, InvariantRows) : 8;
         }
 
         if (!(DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)))
@@ -42,6 +43,22 @@ public sealed partial class GraphLowerer
 
     /// <summary>Largest row count of the Q8_0 int-dot matvec where the direct skinny GEMM takes the rows above it (<see cref="IntDotMaxRows"/>).</summary>
     private const long Q8DirectSkinnyIntDotMaxRows = 4;
+
+    /// <summary>Largest row count of the K-quant int-dot matvec on CUDA C++ compiles where the skinny GEMM takes the rows above it (<see cref="KQuantSkinnyFromFiveRows"/>).</summary>
+    private const long CudaKQuantIntDotMaxRows = 4;
+
+    /// <summary>
+    /// True when the int-dot matvec of K-quant weights (Q4_K / Q5_K / Q6_K) of depth <paramref name="k"/> and <paramref name="n"/> outputs
+    /// stops at <see cref="CudaKQuantIntDotMaxRows"/> rows and leaves 5-8 rows to the skinny GEMM (<c>gemm_sk</c> on the shared f16 copy of x):
+    /// CUDA C++ (NVRTC) compiles, where the matvec at 5-8 rows is the slower kernel, when the skinny GEMM serves 8 rows at this width
+    /// (<see cref="SkinnyRowsFor"/>: from 1024 outputs). Decode steps at 8 rows (benchmarks §148): Gemma 4 31B Q4_K_M 69.2 → 41.3 ms on the RTX
+    /// PRO 4500, 49.3 → 40.3 ms on the RTX 4090 (§137.3). Vulkan keeps the matvec up to 8 rows: its SPIR-V compile is faster there (Gemma at
+    /// 8 rows 34 ms on the RTX 4090). Row-invariant (verification) rows above 4 stay on the matvec's single-row layout.
+    /// </summary>
+    private bool KQuantSkinnyFromFiveRows(DataType type, long k, long n)
+        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K) && _compiler.CompilesCuda(_opt.Target)
+           && DiagnosticSwitches.CudaKQuantSkinny && DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)
+           && (DiagnosticSwitches.SkinnyGemmMaxRows ?? SkinnyRowsFor(n, type)) >= MatvecMaxRows;
 
     /// <summary>
     /// First row count the skinny GEMM serves for a matmul whose small batches take the int-dot matvec: right above the int-dot
@@ -123,8 +140,18 @@ public sealed partial class GraphLowerer
         DataType.Q4Z_G32, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS,
     ];
 
-    /// <summary>Rows (inclusive) from which the int-dot path serves a matmul; single rows may stay on the f32 matvec.</summary>
-    private static long IntDotMinRows(DataType type) => (type == ShaderTypes.Q8_0R || type == DataType.Q8_0) && !DiagnosticSwitches.IntDotDecodeQ8 ? 2 : 1;
+    /// <summary>
+    /// Rows (inclusive) from which the int-dot path serves a matmul: 1, except for Q8_0 where the compile keeps single rows exact in the
+    /// activations (<see cref="ExactSingleRows"/>: f32 matvec, int-dot from 2 rows).
+    /// </summary>
+    private long IntDotMinRows(DataType type) => (type == ShaderTypes.Q8_0R || type == DataType.Q8_0) && ExactSingleRows ? 2 : 1;
+
+    /// <summary>
+    /// Whether Q8_0 single rows stay on the f32 matvec (<see cref="Runtime.CompileOptions.ExactSingleRowActivations"/>); by default only
+    /// SPIR-V compiles take the int-dot matvec for them (#157: NVIDIA's Vulkan driver runs the f32 split-K matvec of row-invariant
+    /// verification rows slowly, while on CUDA it is the faster single-row kernel; benchmarks §158).
+    /// </summary>
+    private bool ExactSingleRows => _opt.Compile.ExactSingleRowActivations ?? _opt.Target != ShaderTarget.SpirV;
 
     /// <summary>
     /// Emits the activation quantization and the integer-dot matvec launches of a matmul (or of a dual matmul when
@@ -234,6 +261,17 @@ public sealed partial class GraphLowerer
             }
 
             return normCopy.Copy;
+        }
+
+        if (code == ActivationCode.Q8_1 && shareable && ProducerQ8CopyOf(root, x, xStride, k, rowsPerLead) is { } produced)
+        {
+            // The producer writes the rows for some steps only; the others quantize into the same rows.
+            if (_quantizedActivations.TryAdd(cacheKey, produced.Copy))
+            {
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, produced.Copy, produced.Written);
+            }
+
+            return produced.Copy;
         }
 
         if (code == ActivationCode.Q8_1 && shareable && NormQ8Copy(root, x, xStride, k, rowsPerLead) is { } q8Copy)
@@ -449,6 +487,15 @@ public sealed partial class GraphLowerer
         while (subgroups < 8 && workgroups * subgroups * _opt.SubgroupSize < IntDotTargetThreads && chunks >= subgroups * 2 * _opt.SubgroupSize)
         {
             subgroups *= 2;
+        }
+
+        // CUDA C++ (NVRTC) compiles lose more than the shared activation loads gain: on the RTX 4090, one weight row per workgroup
+        // takes Qwen3-8B / Qwen3.8 27B / Gemma 4 31B Q4_K_M decode steps at 4 rows from 11.1 / 36.5 / 44.8 to 7.3 / 23.9 / 27.2 ms, at
+        // 8 rows from 18.1 / 51.7 / 61.3 to 11.3 / 37.6 / 49.1 ms (benchmarks section 137). The subgroups stay those of the shared
+        // layout, so every output row keeps its K split and its sums, bit for bit.
+        if (rowsPerGroup > 1 && DiagnosticSwitches.IntDotCudaSingleRow && _compiler.CompilesCuda(_opt.Target))
+        {
+            rowsPerGroup = 1;
         }
 
         return (rowsPerGroup, subgroups, _opt.SubgroupSize);

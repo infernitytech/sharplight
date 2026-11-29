@@ -1,7 +1,7 @@
 namespace Sharplight.Runtime;
 
 /// <summary>How a graph is distributed over devices and compiled.</summary>
-public sealed class PlacementOptions
+public sealed record PlacementOptions
 {
     /// <summary>Devices in pipeline order (first device runs the first layers).</summary>
     public required IReadOnlyList<DeviceSlot> Devices { get; init; }
@@ -53,21 +53,8 @@ public sealed class PlacementOptions
     public int StreamBuffers { get; init; } = 1;
 
     /// <summary>A copy with the compile options <paramref name="compile"/> and every other setting kept.</summary>
-    internal PlacementOptions WithCompile(CompileOptions compile) => With(compile, ReservePerDevice);
+    internal PlacementOptions WithCompile(CompileOptions compile) => this with { Compile = compile };
 
     /// <summary>A copy that reserves <paramref name="reservePerDevice"/> bytes on every device, every other setting kept.</summary>
-    internal PlacementOptions WithReserve(long reservePerDevice) => With(Compile, reservePerDevice);
-
-    private PlacementOptions With(CompileOptions compile, long reservePerDevice) => new()
-    {
-        Devices = Devices,
-        Fallback = Fallback,
-        ReservePerDevice = reservePerDevice,
-        ReservePerSegment = ReservePerSegment,
-        Compile = compile,
-        GroupDataDependentCounts = GroupDataDependentCounts,
-        SplitExperts = SplitExperts,
-        StreamExpertsMinRows = StreamExpertsMinRows,
-        StreamBuffers = StreamBuffers,
-    };
+    internal PlacementOptions WithReserve(long reservePerDevice) => this with { ReservePerDevice = reservePerDevice };
 }

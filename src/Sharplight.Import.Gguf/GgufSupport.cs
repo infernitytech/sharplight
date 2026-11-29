@@ -30,6 +30,9 @@ public static class GgufSupport
     public static string? GetPartialSupportNote(string? ggufArchitecture)
         => GgufArchitectureMappings.Find(ggufArchitecture)?.PartialSupport(ggufArchitecture!);
 
+    /// <summary>Why a big-endian GGUF file is rejected (see <see cref="GgufHeaderProbe.IsBigEndian"/>).</summary>
+    public static string BigEndianReason => GgufFile.BigEndianMessage;
+
     /// <summary>
     /// Files of this architecture are multimodal projectors (llama.cpp's <c>clip</c> mmproj files): they are loaded next to the language
     /// model they belong to, not as models of their own.
@@ -70,6 +73,20 @@ public static class GgufSupport
         if (GgufArchitectureMappings.Find(architecture) is not { } mapping)
         {
             return new GgufImportCheck([$"GGUF architecture '{architecture}' has no canonical mapping."], IsComplete: true);
+        }
+
+        // The tokenizer is built from the metadata alone, so an unknown byte-level BPE pre-tokenizer fails the import as surely as an unmapped
+        // tensor; reject it here too, so the header check and the import agree.
+        if (metadata.GetValueOrDefault("tokenizer.ggml.model") is "gpt2" && metadata.GetValueOrDefault("tokenizer.ggml.pre") is string pre)
+        {
+            try
+            {
+                _ = Sharplight.Tokenizers.Bpe.PreTokenizerPreset.Resolve(pre);
+            }
+            catch (NotSupportedException error)
+            {
+                return new GgufImportCheck([error.Message], IsComplete: true);
+            }
         }
 
         // A split model declares the tensor count of all its shards: fewer entries mean a shard is missing (an incomplete upload).

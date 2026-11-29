@@ -46,9 +46,22 @@ internal sealed unsafe class NonMaxSuppressionOp : CpuOp
         long count = 0;
         var candidates = new List<int>();
         var kept = new List<int>();
+
+        // (y1, x1, y2, x2, area) of every box of the batch, computed once instead of on every comparison.
+        var corners = new float[boxCount * 5];
         for (long b = 0; b < batches; b++)
         {
             float* batchBoxes = boxes + b * boxCount * 4;
+            for (long i = 0; i < boxCount; i++)
+            {
+                var (y1, x1, y2, x2) = Corners(batchBoxes + i * 4);
+                corners[i * 5] = y1;
+                corners[i * 5 + 1] = x1;
+                corners[i * 5 + 2] = y2;
+                corners[i * 5 + 3] = x2;
+                corners[i * 5 + 4] = (x2 - x1) * (y2 - y1);
+            }
+
             for (long c = 0; c < classes && _maxPerClass > 0; c++)
             {
                 float* classScores = scores + (b * classes + c) * boxCount;
@@ -70,7 +83,13 @@ internal sealed unsafe class NonMaxSuppressionOp : CpuOp
                         break;
                     }
 
-                    if (kept.All(k => !Suppresses(batchBoxes + k * 4, batchBoxes + candidate * 4)))
+                    bool suppressed = false;
+                    for (int j = 0; j < kept.Count && !suppressed; j++)
+                    {
+                        suppressed = Suppresses(corners, kept[j], candidate);
+                    }
+
+                    if (!suppressed)
                     {
                         kept.Add(candidate);
                         output[count * 3] = (int)b;
@@ -85,20 +104,20 @@ internal sealed unsafe class NonMaxSuppressionOp : CpuOp
         p.Symbols[_countSymbol] = count;
     }
 
-    private bool Suppresses(float* a, float* b)
+    private bool Suppresses(float[] corners, int a, int b)
     {
-        var (ay1, ax1, ay2, ax2) = Corners(a);
-        var (by1, bx1, by2, bx2) = Corners(b);
-        float width = Math.Min(ax2, bx2) - Math.Max(ax1, bx1);
-        float height = Math.Min(ay2, by2) - Math.Max(ay1, by1);
+        ReadOnlySpan<float> ca = corners.AsSpan(a * 5, 5);
+        ReadOnlySpan<float> cb = corners.AsSpan(b * 5, 5);
+        float width = Math.Min(ca[3], cb[3]) - Math.Max(ca[1], cb[1]);
+        float height = Math.Min(ca[2], cb[2]) - Math.Max(ca[0], cb[0]);
         if (width <= 0 || height <= 0)
         {
             return false;
         }
 
         float intersection = width * height;
-        float areaA = (ax2 - ax1) * (ay2 - ay1);
-        float areaB = (bx2 - bx1) * (by2 - by1);
+        float areaA = ca[4];
+        float areaB = cb[4];
         float union = areaA + areaB - intersection;
         if (areaA <= 0 || areaB <= 0 || union <= 0)
         {

@@ -33,15 +33,16 @@ public sealed record VideoEnhancementOptions
 
     /// <summary>
     /// Explicit noise the restoration starts from, instead of the seeded noise: unit Gaussian values in the model's latent layout
-    /// [channels, latent frames, height / s, width / s] of the whole clip as one batch; reproduces another implementation's run exactly.
+    /// [channels, latent frames, height / s, width / s] of the whole clip as one batch; reproduces another implementation's run exactly. Empty (the
+    /// default) draws the noise from the seed.
     /// </summary>
-    public float[]? InitialNoise { get; init; }
+    public ReadOnlyMemory<float> InitialNoise { get; init; }
 
     /// <summary>
     /// Explicit unit Gaussian values for sampling the encoded input's latent distribution (models whose encoder is a variational one), in the
-    /// layout of <see cref="InitialNoise"/>; reproduces another implementation's run exactly.
+    /// layout of <see cref="InitialNoise"/>; reproduces another implementation's run exactly. Empty (the default) draws them from the seed.
     /// </summary>
-    public float[]? EncoderNoise { get; init; }
+    public ReadOnlyMemory<float> EncoderNoise { get; init; }
 
     /// <summary>The defaults.</summary>
     public static VideoEnhancementOptions Default { get; } = new();

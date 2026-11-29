@@ -45,10 +45,13 @@ internal static class CliModelLoader
             Fallback = fallback,
             ExpertsOnDisk = runtime.ExpertsOnDisk,
             ExpertCacheBytes = runtime.ExpertCacheBytes,
+            ExpertPrefillOnDevices = runtime.ExpertPrefillOnDevices,
+            ExpertDecodeSplit = runtime.ExpertDecodeSplit,
             ContextLength = runtime.ContextLength,
             MaxBatchTokens = runtime.BatchTokens,
             KvCacheType = runtime.KvCacheType,
             AllowReducedPrecision = runtime.ReducedPrecision,
+            ExactSingleRowActivations = runtime.ExactQ8,
             Log = progress.Log,
             Progress = progress,
             CancellationToken = cancellationToken,
@@ -92,7 +95,7 @@ internal static class CliModelLoader
 
     private static DeviceSlot OpenCpuFallback()
     {
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
     }
 }

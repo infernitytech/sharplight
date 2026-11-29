@@ -74,7 +74,8 @@ internal static class TimeSeriesModels
                     Future = v.GetProperty("future").ValueKind == JsonValueKind.Null ? ReadOnlyMemory<float>.Empty : Values(v.GetProperty("future")),
                 })],
             };
-            var forecasts = c.GetProperty("forecasts").EnumerateArray().ToArray();
+            // The auto references (--auto --multivariate) carry no forecasts.
+            var forecasts = c.TryGetProperty("forecasts", out var f) ? f.EnumerateArray().ToArray() : [];
             cases.Add(new MultivariateCase(
                 c.GetProperty("name").GetString()!,
                 request,
@@ -91,7 +92,7 @@ internal static class TimeSeriesModels
     /// The largest error of <paramref name="actual"/> against <paramref name="expected"/>, relative to the spread of the expected values (but at least a thousandth
     /// of their largest magnitude, so that a flat forecast does not divide by zero).
     /// </summary>
-    public static double RelativeError(IReadOnlyList<float[]> actual, IReadOnlyList<float[]> expected)
+    public static double RelativeError(IReadOnlyList<IReadOnlyList<float>> actual, IReadOnlyList<IReadOnlyList<float>> expected)
     {
         double low = double.MaxValue;
         double high = double.MinValue;
@@ -99,8 +100,8 @@ internal static class TimeSeriesModels
         double error = 0;
         for (int q = 0; q < expected.Count; q++)
         {
-            Assert.Equal(expected[q].Length, actual[q].Length);
-            for (int t = 0; t < expected[q].Length; t++)
+            Assert.Equal(expected[q].Count, actual[q].Count);
+            for (int t = 0; t < expected[q].Count; t++)
             {
                 low = Math.Min(low, expected[q][t]);
                 high = Math.Max(high, expected[q][t]);

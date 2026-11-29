@@ -16,17 +16,24 @@ namespace Sharplight.Families.Tests;
 /// </summary>
 public class FamilyGenerationTests
 {
-    private const string CpuProvider = "cpu";
+    private const string CpuProviderName = "cpu";
 
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     /// <summary>
     /// One model to generate with. <c>Kind</c> "ids": <c>Ids</c> are the expected generated token ids (transformers); "text": <c>Text</c> is the
     /// expected continuation of <c>Tokens</c> greedy tokens (llama.cpp). <c>F32KvCache</c> keeps the KV caches in f32 (models whose top-k selection
-    /// of cache entries has near-ties that f16 rounding flips).
+    /// of cache entries has near-ties that f16 rounding flips). <c>GpuNearTies</c>: steps of an "ids" case whose reference margin is below
+    /// the f16 GEMMs' logit error; on the GPU such a case is checked teacher-forced on the reference history (every other step must pick
+    /// the reference token, these may pick another one within <see cref="NearTieTolerance"/> of it), so a flip there does not derail the
+    /// steps after it. Needs the prompt ids of the case's reference logits file. <c>Context</c>: the context the model is loaded with (prompt plus
+    /// generated tokens must fit).
     /// </summary>
     public sealed record Case(string Name, string Path, string Prompt, string Kind, int[] Ids, string Text, bool NeedsCpuFallback = false, bool Large = false, int Tokens = 40,
-        bool F32KvCache = false);
+        bool F32KvCache = false, int[]? GpuNearTies = null, int Context = 256);
+
+    /// <summary>How far below the top logit the reference token of a <see cref="Case.GpuNearTies"/> step may fall on the GPU.</summary>
+    private const float NearTieTolerance = 0.01f;
 
     private static readonly string P1 = "Once upon a time, in a small village by the sea, there lived";
     private static readonly string P2 = "The capital of France is a city that, in the year 1900 and beyond, was known for many things such as art";
@@ -247,10 +254,10 @@ public class FamilyGenerationTests
         .. LlamaCppAdditionsFamilyCases.All,
     ];
 
-    private static (LlmModel Model, DeviceSlot[] Slots) Load(string path, string provider, bool cpuFallback, bool f32Kv)
+    private static (LlmModel Model, DeviceSlot[] Slots) Load(string path, string provider, bool cpuFallback, bool f32Kv, int context = 256)
     {
         DeviceSlot slot, fallback = null!;
-        bool gpu = provider != CpuProvider;
+        bool gpu = provider != CpuProviderName;
         if (gpu)
         {
             IExecutionProvider p = provider == CudaProvider.ProviderName ? new CudaProvider() : new VulkanProvider();
@@ -266,12 +273,12 @@ public class FamilyGenerationTests
         }
         else
         {
-            var p = new CpuExecutionProvider();
+            var p = new CpuProvider();
             slot = new DeviceSlot { Device = p.OpenDevice(p.GetDevices()[0]) };
         }
         if (gpu && cpuFallback)
         {
-            var c = new CpuExecutionProvider();
+            var c = new CpuProvider();
             fallback = new DeviceSlot { Device = c.OpenDevice(c.GetDevices()[0]) };
         }
         // Exact greedy strings have no tolerance: the integer-dot matvec (DeviceFeatures.IntDot, on by default for short batches)
@@ -279,7 +286,7 @@ public class FamilyGenerationTests
         // It is off here so these cases check the model wiring; its precision is covered by the Vulkan kernel tests.
         var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
         {
-            Devices = [slot], Fallback = gpu && cpuFallback ? fallback : null, ContextLength = 256, MaxBatchTokens = 256,
+            Devices = [slot], Fallback = gpu && cpuFallback ? fallback : null, ContextLength = context, MaxBatchTokens = 256,
             DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot }, KvCacheType = f32Kv ? Sharplight.Tensors.DataType.F32 : null,
         });
         return (model, gpu && cpuFallback ? [slot, fallback] : [slot]);
@@ -289,13 +296,14 @@ public class FamilyGenerationTests
 
     /// <summary>
     /// Logits of the last prompt position written by <c>tools/hf_greedy_reference.py --logits</c> next to a tiny checkpoint
-    /// (<c>reference_logits.json</c>); null when the directory has none.
+    /// (<c>reference_logits.json</c> in its directory, or <c>&lt;name&gt;.reference_logits.json</c> beside a single-file GGUF, e.g. the HF
+    /// checkpoint's file copied next to its conversion); null when there is none.
     /// </summary>
     private sealed record ReferenceLogits(int[] PromptIds, float[] Logits)
     {
         public static ReferenceLogits? TryLoad(string path)
         {
-            string file = System.IO.Path.Combine(path, "reference_logits.json");
+            string file = Directory.Exists(path) ? System.IO.Path.Combine(path, "reference_logits.json") : System.IO.Path.ChangeExtension(path, ".reference_logits.json");
             if (!File.Exists(file))
             {
                 return null;
@@ -333,19 +341,26 @@ public class FamilyGenerationTests
         Assert.True(worst <= LogitTolerance(gpu) * scale, $"prompt logits differ from transformers by {worst:G4} (largest reference logit {scale:G4})");
     }
 
-    private static (int[] Ids, string Text) Generate(string path, string prompt, int n, string provider, bool cpuFallback, ReferenceLogits? reference = null, bool f32Kv = false)
+    private static (int[] Ids, string Text) Generate(string path, string prompt, int n, string provider, bool cpuFallback, ReferenceLogits? reference = null, bool f32Kv = false,
+        int[]? teacherIds = null, int[]? nearTies = null, int context = 256)
     {
-        var (model, slots) = Load(path, provider, cpuFallback, f32Kv);
+        var (model, slots) = Load(path, provider, cpuFallback, f32Kv, context);
         try
         {
             if (reference is not null)
             {
-                CheckLogits(model, reference, provider != CpuProvider);
+                CheckLogits(model, reference, provider != CpuProviderName);
+            }
+
+            if (teacherIds is not null && reference is not null)
+            {
+                CheckTeacherForced(model, reference.PromptIds, teacherIds, nearTies ?? []);
+                return (teacherIds, "");
             }
 
             using var session = model.CreateSession(WellKnown.DecodeGraph);
             var gen = new Generator(session, model.Tokenizer);
-            var toks = gen.Generate(prompt, new GenerationOptions { MaxNewTokens = n, Sampling = SamplingOptions.Greedy }).ToList();
+            var toks = gen.Generate(prompt, new TextGenerationOptions { MaxNewTokens = n, Sampling = SamplingOptions.Greedy }).ToList();
             return ([.. toks.Where(t => t.Id >= 0).Select(t => t.Id)], string.Concat(toks.Select(t => t.Text)));   // an id of -1 is the flush of trailing partial UTF-8 bytes
         }
         finally
@@ -358,9 +373,46 @@ public class FamilyGenerationTests
         }
     }
 
+    /// <summary>
+    /// Feeds <paramref name="ids"/> after the prompt one at a time and checks that each step's top token is the next reference id, except at
+    /// the <paramref name="nearTies"/> steps, where the reference id only has to be within <see cref="NearTieTolerance"/> of the top logit.
+    /// </summary>
+    private static void CheckTeacherForced(LlmModel model, int[] promptIds, int[] ids, int[] nearTies)
+    {
+        using var session = model.CreateSession(WellKnown.DecodeGraph);
+        var logits = session.Process(promptIds);
+        for (int step = 0; step < ids.Length; step++)
+        {
+            int top = 0;
+            for (int i = 1; i < logits.Length; i++)
+            {
+                if (logits[i] > logits[top])
+                {
+                    top = i;
+                }
+            }
+
+            int expected = ids[step];
+            if (Array.IndexOf(nearTies, step) >= 0)
+            {
+                Assert.True(logits[top] - logits[expected] <= NearTieTolerance,
+                    $"near-tie step {step}: reference token {expected} is {logits[top] - logits[expected]:G4} below the top token {top}");
+            }
+            else
+            {
+                Assert.True(top == expected, $"step {step}: top token {top} ({logits[top]:G6}), reference token {expected} ({logits[expected]:G6})");
+            }
+
+            if (step + 1 < ids.Length)
+            {
+                logits = session.Process([expected]);
+            }
+        }
+    }
+
     private void Run(string name, string provider)
     {
-        bool gpu = provider != CpuProvider;
+        bool gpu = provider != CpuProviderName;
         if (provider == CudaProvider.ProviderName && Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_CUDA") != "1")
         {
             Assert.Skip("the CUDA provider runs with SHARPLIGHT_TEST_CUDA=1 (CUDA_VISIBLE_DEVICES selects the GPU)");
@@ -385,10 +437,12 @@ public class FamilyGenerationTests
             return;
         }
         (int[] ids, string text) result;
-        var reference = Directory.Exists(path) && c.Kind == "ids" ? ReferenceLogits.TryLoad(path) : null;
+        var reference = c.Kind == "ids" ? ReferenceLogits.TryLoad(path) : null;
         try
         {
-            result = Generate(path, c.Prompt, c.Kind == "ids" ? c.Ids.Length : c.Tokens, provider, c.NeedsCpuFallback, reference, c.F32KvCache);
+            bool teacherForced = gpu && c.Kind == "ids" && c.GpuNearTies is not null;
+            result = Generate(path, c.Prompt, c.Kind == "ids" ? c.Ids.Length : c.Tokens, provider, c.NeedsCpuFallback, reference, c.F32KvCache,
+                teacherForced ? c.Ids : null, teacherForced ? c.GpuNearTies : null, c.Context);
         }
         catch (SkipException s)
         {
@@ -406,7 +460,7 @@ public class FamilyGenerationTests
     }
 
     [Theory, MemberData(nameof(CaseNames))]
-    public void Generation_matches_reference_on_cpu(string name) => Run(name, CpuProvider);
+    public void Generation_matches_reference_on_cpu(string name) => Run(name, CpuProviderName);
 
     [Theory, MemberData(nameof(CaseNames))]
     public void Generation_matches_reference_on_vulkan(string name) => Run(name, "vulkan");

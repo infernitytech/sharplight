@@ -117,6 +117,7 @@ selection) or at the front of a model (masks → indices). See "Performance" bel
 | `TopK` with `k_symbol` | `[k, ...]` along the symbolic axis | `k` expression | yes | yes (axis 0) |
 | `Fill` (start, delta, outer expr, inner dims) | `start + i·delta` along axis 0 | — (not data dependent) | yes | yes |
 | `RoiAlign` x, rois `[R, 4]`, batch indices `[R]` | f32 `[R, C, oh, ow]` (R usually data dependent) | R | yes | yes |
+| `ImageDecode` encoded bytes `[n]` | i32 pixels `[h·w, c]` (or a fixed `[h, w, c]`) | `OnnxImportOptions.MaxImagePixels` | yes | fallback |
 
 Consumers of a data-dependent (or any symbolic) outer axis:
 
@@ -131,6 +132,15 @@ Consumers of a data-dependent (or any symbolic) outer axis:
 `Compress` (axis 0 or flattened) is translated as `NonZero` + `GatherAxis`. `NonZero` keeps the ONNX `[rank, nnz]` view
 in the translator: `Transpose`, `Squeeze`, `Gather`/`Slice` of one coordinate row and `GatherND` read the IR `[nnz, rank]`
 value directly.
+
+ONNX `ImageDecoder` of runtime bytes (#237) has two data-dependent dims, height and width. With a known size
+(`OnnxImportOptions.ImageSizes` by output name, or a height and width declared in the model's value_info / output shape) the
+output is a fixed `[h, w, c]` and a run with another size fails. Otherwise the IR output is the flattened `[h·w, c]` (dynamic
+symbol `image_pixels_*`, bounded by `MaxImagePixels`) and the op also publishes `image_height_*` / `image_width_*`, which no
+shape uses: the translator marks the value (`TranslatedTensor.ImageSides`), lets only layout-independent consumers through
+(Identity, Cast, unary ops, binary ops with a scalar or 1-D constant) and gives a graph output an `OnnxOutputLayout` with
+`OuterSymbols`, whose `OnnxShape(irShape, run.Symbols)` restores `[h, w, c]`. The codecs are in `Sharplight.ImageCodecs`
+(a leaf project the CPU provider references), so the core only knows the format-neutral `ImageDecode` op.
 
 Detection post-processing often adds a leading unit dimension (`[1, nbox, 4]`). Because a symbolic dim must be
 outermost, the translator keeps such tensors as `[nbox, 4]` and records the leading unit dims (`TranslatedTensor`).
@@ -218,6 +228,11 @@ ONNX sequences and optionals have no IR representation: they are resolved by the
   symbolic length inward is rejected.
 * **Optionals** are their value, or an empty marker (`TranslatedTensor.None`). `Optional`, `OptionalHasElement` (a constant)
   and `OptionalGetElement` are resolved at import; whether an optional holds a value is therefore always known at import.
+* **Maps** (ai.onnx.ml, #54) are their keys and their values, two 1-D tensors of one length (`TranslatedTensor.MapKeys` /
+  `MapValues`). `ZipMap` gives a sequence of maps that share their keys (the class labels, a constant `[C]`) with the values
+  stacked as `[N, C]`; `SequenceAt` / `SequenceLength` accept it. `DictVectorizer` and `CastMap` become constant gathers when the
+  keys are known at import, else comparisons of the runtime keys (`LabelEncode` against the vocabulary, a rank by `Less` for
+  CastMap's ascending key order). Other ops on maps are rejected.
 * `If` with a compile-time condition, `Identity`, `Loop` and `Scan` pass sequences and optionals through. A runtime `If` whose
   branches return them, or subgraphs that read a runtime sequence of the enclosing graph, are rejected.
 
@@ -226,7 +241,10 @@ Graph inputs and outputs: a sequence input is one graph input per element, named
 shapes by `InputShapes` under the element names. An optional input holds a value unless it is listed in
 `OnnxImportOptions.AbsentInputs`. A sequence output is one output per element when its length is known at import, or one
 output under the sequence's own name with the elements stacked along the outermost axis when it is not; an empty optional
-output has no graph output. The conformance harness feeds and compares `SequenceProto` / `OptionalProto` test data this way.
+output has no graph output. A map input is two inputs `name.keys` / `name.values` (`OnnxGraphAdapter.MapKeysName` /
+`MapValuesName`; the length is `InputShapes["name.keys"]`), a map output (or ZipMap's sequence of maps) the same two outputs, the
+values `[C]` (`[N, C]` for the sequence, map n in row n). The conformance harness feeds and compares `SequenceProto` /
+`OptionalProto` / `MapProto` test data this way.
 
 ## 5. DynamicQuantizeLinear with a symbolic batch
 

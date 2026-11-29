@@ -1,4 +1,5 @@
 using Sharplight.Cpu;
+using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
@@ -37,6 +38,8 @@ public class RecurrentRollbackTests
         { "gguf/tiny-random-zaya1-skip-f32.gguf", "CausalConv1d (ZAYA1 CCA: q/k windows, delayed values), skip expert" },
         { "hf/tiny-random-raon1-mini", "GatedDeltaRule (Raon delta attention: write gate, bounded decay), CausalConv1d, Raon_mHC streams" },
         { "gguf/tiny-random-raon1-nano-f32.gguf", "GatedDeltaRule (fused Raon delta attention), CausalConv1d, Raon_mHC streams, per-layer embeddings" },
+        { "hf/tiny-random-gigachat4", "GatedDeltaRule (GigaChat4 Gated DeltaNet: grouped value heads, scalar decay), CausalConv1d, MLA with a top-4 indexer" },
+        { "gguf/tiny-random-gigachat4-f32.gguf", "GatedDeltaRule (GigaChat4 Gated DeltaNet, ai-sage layout), CausalConv1d, MLA with a top-4 indexer" },
     };
 
     [Theory]
@@ -187,15 +190,18 @@ public class RecurrentRollbackTests
     {
         if (!vulkan)
         {
-            var cpu = new CpuExecutionProvider();
+            var cpu = new CpuProvider();
             return cpu.OpenDevice(cpu.GetDevices()[0]);
         }
 
-        var p = new VulkanProvider();
-        Assert.SkipUnless(p.CheckAvailability().IsAvailable, "Vulkan is not available");
+        // The GPU variant runs on Vulkan, or on CUDA with SHARPLIGHT_TEST_PROVIDER=cuda (hosts without a working Vulkan ICD).
+        IExecutionProvider p = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
+            ? new CudaProvider()
+            : new VulkanProvider();
+        Assert.SkipUnless(p.CheckAvailability().IsAvailable, $"{p.Name} is not available");
         var devs = p.GetDevices();
         var dev = devs.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devs.FirstOrDefault();
-        Assert.SkipWhen(dev is null, "no Vulkan device");
+        Assert.SkipWhen(dev is null, $"no {p.Name} device");
         return p.OpenDevice(dev!);
     }
 }

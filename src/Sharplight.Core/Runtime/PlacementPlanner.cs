@@ -51,37 +51,42 @@ public static class PlacementPlanner
 
         bool splitExperts = fallbackSlot >= 0 && options.SplitExperts && Environment.GetEnvironmentVariable("SHARPLIGHT_SPLIT_EXPERTS") is not ("0" or "false");
         var groupOf = GroupKeys(graph, fallbackSlot >= 0, splitExperts);
-        var (groupOrder, groupBytes) = MeasureGroups(graph, options.Compile, groupOf);
+        var (groupOrder, groupBytes, mappedBytes) = MeasureGroups(graph, options.Compile, groupOf);
         var transfers = splitExperts ? MeasureExpertTransfers(graph, options.Compile, groupOf) : [];
         bool stream = splitExperts && options.StreamExpertsMinRows > 0 && slots[fallbackSlot].Device.Info.Kind == DeviceKind.Cpu
             && options.Devices.Any(d => d.Device.StreamsWeights);
         var sparseBytes = stream && CompiledModel.SparseExpertRows > 0 && options.Devices.Any(d => d.Device.StreamsSelectedExperts)
             ? SparseExpertBytes(graph, groupOf, CompiledModel.SparseExpertRows) : [];
-        var groupDevice = AssignGroups(groupOrder, groupBytes, transfers, stream, sparseBytes, options, slots.Count, fallbackSlot, out long[] used);
+        var groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, stream, sparseBytes, options, slots.Count, fallbackSlot, out long[] used);
         var diskGroups = DiskExpertGroups(groupDevice, groupBytes, options, fallbackSlot, splitExperts, used);
         bool diskSparse = false;
-        if (diskGroups.Count > 0 && (stream || sparseBytes.Count > 0))
+        // GPUs that stream from the expert cache's slots run the disk layers' large passes too: the placement made for streaming stands.
+        bool diskStream = diskGroups.Count > 0 && stream && options.Compile.DiskExperts is { PrefillsOnDevices: true }
+            && options.Devices.All(d => d.Device.StreamsFromExpertCache && d.Device.CopiesFromExpertCache);
+        if (diskGroups.Count > 0 && (stream || sparseBytes.Count > 0) && !diskStream)
         {
-            // Experts read from disk run on the CPU for large passes (no streamed prefill of the mapped file), and small passes split with
+            // Elsewhere experts read from disk run on the CPU for large passes (no streamed prefill of the mapped file), and small passes split with
             // the GPU only where it copies the selected experts from the expert cache's slots: place again without the GPU memory the
             // streaming keeps free (and the sparse banks where they are not used), so more expert layers stay on the devices.
             stream = false;
-            diskSparse = sparseBytes.Count > 0 && options.Devices.All(d => d.Device.CopiesFromExpertCache);
+            diskSparse = sparseBytes.Count > 0 && options.Compile.DiskExperts is { SplitsDecode: true } && options.Devices.All(d => d.Device.CopiesFromExpertCache);
             sparseBytes = diskSparse ? sparseBytes : [];
-            groupDevice = AssignGroups(groupOrder, groupBytes, transfers, stream, sparseBytes, options, slots.Count, fallbackSlot, out used, twins: diskSparse);
+            groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, stream, sparseBytes, options, slots.Count, fallbackSlot, out used, twins: diskSparse);
             diskGroups = [.. groupDevice.Where(kv => kv.Value == fallbackSlot && IsExpertGroup(kv.Key)).Select(kv => kv.Key)];
         }
 
         RegisterDiskExperts(graph, options.Compile.DiskExperts, diskGroups, groupOf);
-        var nodeSlot = AssignNodes(graph, slots, groupDevice, fallbackSlot, groupOf);
-        var segments = BuildSegments(graph, nodeSlot, slots, options.GroupDataDependentCounts);
+        var prediction = PredictionNodes(graph);
+        var nodeSlot = AssignNodes(graph, slots, groupDevice, fallbackSlot, groupOf, prediction);
+        var segments = BuildSegments(graph, nodeSlot, slots, options.GroupDataDependentCounts, prediction);
         return new PlacementPlan
         {
             Slots = slots,
             Segments = segments,
             GroupDevice = groupDevice,
             BytesPerSlot = Enumerable.Range(0, slots.Count).ToDictionary(i => i, i => used[i]),
-            StreamedSegments = stream || diskSparse ? StreamedSegments(segments, slots, fallbackSlot, groupOf) : new Dictionary<int, int>(),
+            PagedBytesPerSlot = PagedBytes(groupDevice, groupBytes, mappedBytes, diskGroups, options),
+            StreamedSegments = stream || diskSparse ? StreamedSegments(segments, slots, fallbackSlot, groupOf, prediction) : new Dictionary<int, int>(),
             StreamsPrefill = stream,
             DiskExpertGroups = diskGroups,
         };
@@ -290,6 +295,46 @@ public static class PlacementPlanner
     }
 
     /// <summary>
+    /// The next-layer expert predictions (<see cref="Experts.ExpertPrediction"/>): every <c>ExpertPrefetch</c> node and the copied router nodes
+    /// whose outputs only predictions read. They run on the CPU fallback, in segments of their own, so the layers' segments stay as they are.
+    /// </summary>
+    private static HashSet<Node> PredictionNodes(ComputeGraph graph)
+    {
+        var prediction = new HashSet<Node>(graph.Nodes.Where(n => n.Op == StandardOps.ExpertPrefetch));
+        if (prediction.Count == 0)
+        {
+            return prediction;
+        }
+
+        var consumers = new Dictionary<Value, List<Node>>();
+        foreach (var n in graph.Nodes)
+        {
+            foreach (var v in n.Inputs)
+            {
+                if (!consumers.TryGetValue(v, out var list))
+                {
+                    consumers[v] = list = [];
+                }
+
+                list.Add(n);
+            }
+        }
+
+        var graphOutputs = graph.Outputs.Values.ToHashSet();
+        for (int i = graph.Nodes.Count - 1; i >= 0; i--)
+        {
+            var n = graph.Nodes[i];
+            if (!prediction.Contains(n) && n.Writes.Length == 0 && n.Outputs.Any(consumers.ContainsKey) && !n.Outputs.Any(graphOutputs.Contains)
+                && n.Outputs.All(o => !consumers.TryGetValue(o, out var users) || users.All(prediction.Contains)))
+            {
+                prediction.Add(n);
+            }
+        }
+
+        return prediction;
+    }
+
+    /// <summary>
     /// Adds the weightless chains that reduce the region's per-slot outputs (the weighting of the k slots and their sum), so the fallback
     /// returns one row per token instead of k: a chain is followed for a few nodes of the same group and taken only when it ends in a node with
     /// fewer elements per row than the region value it started from.
@@ -340,15 +385,17 @@ public static class PlacementPlanner
     /// Whether <paramref name="n"/> is an expert-indexed product over a weight bank with more experts than a row selects, so that a row reads
     /// only part of the weight (routed experts, as opposed to a bank every row runs through, such as shared experts with constant ids).
     /// </summary>
-    private static bool IsRoutedExpertProduct(Node n)
+    internal static bool IsRoutedExpertProduct(Node n)
         => n.Op.Name == "MatMulId" && n.Inputs.Length == 3 && n.Inputs[1].Weight is { } w && w.Shape.Rank == 3 && !w.Shape[0].IsSymbolic
            && n.Inputs[2].Shape is { Rank: 2 } ids && !ids[1].IsSymbolic && w.Shape[0].Fixed > ids[1].Fixed;
 
     /// <summary>Bytes of weights and state per placement group (each weight and state counted once, in its first group), groups in graph order.</summary>
-    private static (List<string> Order, Dictionary<string, long> Bytes) MeasureGroups(ComputeGraph graph, CompileOptions compile, Func<Node, string> groupOf)
+    private static (List<string> Order, Dictionary<string, long> Bytes, Dictionary<string, long> Mapped) MeasureGroups(ComputeGraph graph, CompileOptions compile,
+        Func<Node, string> groupOf)
     {
         var order = new List<string>();
         var bytes = new Dictionary<string, long>();
+        var mapped = new Dictionary<string, long>();
         var seenWeights = new HashSet<WeightInfo>();
         var seenStates = new HashSet<StateDefinition>();
         foreach (var n in graph.Nodes)
@@ -357,6 +404,7 @@ public static class PlacementPlanner
             if (!bytes.ContainsKey(group))
             {
                 bytes[group] = 0;
+                mapped[group] = 0;
                 order.Add(group);
             }
 
@@ -366,6 +414,10 @@ public static class PlacementPlanner
                 if (v.Weight is { } w && seenWeights.Add(w) && compile.SharedWeights?.IsResident(w) != true)
                 {
                     bytes[group] += w.ByteSize;
+                    if (w.Source.TryGetPointer() != 0)
+                    {
+                        mapped[group] += w.ByteSize;
+                    }
                 }
 
                 if (v.State is { } s && seenStates.Add(s))
@@ -375,26 +427,34 @@ public static class PlacementPlanner
             }
         }
 
-        return (order, bytes);
+        return (order, bytes, mapped);
     }
 
     /// <summary>
     /// Greedy fill in graph order: a group moves to the next pipeline device when it does not fit the current one, or when the
     /// current one already holds its share. Groups that fit nowhere go to the fallback slot. A lookup table's group
     /// (<see cref="TableGroupSuffix"/>) that does not fit the current device goes to the fallback slot and the fill continues where it was;
-    /// tables larger than every device do not count toward the shares. <paramref name="used"/> receives the bytes placed on each slot.
+    /// tables larger than every device do not count toward the shares. <c>used</c> receives the bytes placed on each slot.
     /// </summary>
     /// <summary>
     /// The fallback segments that hold only routed experts (and views of their values), each with the slot of the device before it when that device streams weights and
     /// runs every node of the segment (<see cref="PlacementPlan.StreamedSegments"/>).
     /// </summary>
-    private static Dictionary<int, int> StreamedSegments(List<GraphSegment> segments, List<DeviceSlot> slots, int fallbackSlot, Func<Node, string> groupOf)
+    private static Dictionary<int, int> StreamedSegments(List<GraphSegment> segments, List<DeviceSlot> slots, int fallbackSlot, Func<Node, string> groupOf,
+        HashSet<Node> prediction)
     {
         var streamed = new Dictionary<int, int>();
         for (int i = 1; i < segments.Count; i++)
         {
             var segment = segments[i];
-            int device = segments[i - 1].DeviceSlot;
+            // The device of the segment before, past the next-layer predictions' CPU segments (experts on disk) between it and this one.
+            int before = i - 1;
+            while (before > 0 && segments[before].Nodes.All(prediction.Contains))
+            {
+                before--;
+            }
+
+            int device = segments[before].DeviceSlot;
             if (segment.DeviceSlot != fallbackSlot || device == fallbackSlot || !slots[device].Device.StreamsWeights
                 || !segment.Nodes.All(n => (IsExpertGroup(groupOf(n)) || n.Op.Category == OpCategory.View) && slots[device].Device.Supports(n).IsSupported))
             {
@@ -431,7 +491,8 @@ public static class PlacementPlanner
         return bytes;
     }
 
-    private static Dictionary<string, int> AssignGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> transfers, bool stream,
+    private static Dictionary<string, int> AssignGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> mappedBytes,
+        Dictionary<string, long> transfers, bool stream,
         Dictionary<string, long> sparseBytes, PlacementOptions options, int slotCount, int fallbackSlot, out long[] used, bool twins = false)
     {
         var expertGroups = groupOrder.Where(IsExpertGroup).ToList();
@@ -453,11 +514,11 @@ public static class PlacementPlanner
         Dictionary<string, int> groupDevice;
         while (true)
         {
-            groupDevice = FillGroups(groupOrder, groupBytes, options, slotCount, fallbackSlot, pinned, Overhead(pinned), out used);
+            groupDevice = FillGroups(groupOrder, groupBytes, mappedBytes, options, slotCount, fallbackSlot, pinned, Overhead(pinned), out used);
             for (int repeat = 0; repeat < 3; repeat++)
             {
                 var moved = Moved(groupDevice);
-                var refill = FillGroups(groupOrder, groupBytes, options, slotCount, fallbackSlot, pinned, Overhead(moved), out var refillUsed);
+                var refill = FillGroups(groupOrder, groupBytes, mappedBytes, options, slotCount, fallbackSlot, pinned, Overhead(moved), out var refillUsed);
                 bool stable = Moved(refill).ToHashSet().SetEquals(moved);
                 groupDevice = refill;
                 used = refillUsed;
@@ -476,6 +537,36 @@ public static class PlacementPlanner
         }
 
         return groupDevice;
+    }
+
+    /// <summary>
+    /// Per pipeline device that uses memory-mapped weights in place (<see cref="IComputeDevice.UsesMappedWeightsInPlace"/>): the bytes of the
+    /// mapped weights placed on it beyond what its available memory holds next to its other bytes, which decoding pages in from the file
+    /// (<see cref="PlacementPlan.PagedBytesPerSlot"/>). Devices without such bytes are left out.
+    /// </summary>
+    private static Dictionary<int, long> PagedBytes(Dictionary<string, int> groupDevice, Dictionary<string, long> groupBytes, Dictionary<string, long> mappedBytes,
+        HashSet<string> diskGroups, PlacementOptions options)
+    {
+        var paged = new Dictionary<int, long>();
+        for (int i = 0; i < options.Devices.Count; i++)
+        {
+            var d = options.Devices[i];
+            if (d.MemoryLimit is not null || !d.Device.UsesMappedWeightsInPlace)
+            {
+                continue;
+            }
+
+            var groups = groupDevice.Where(kv => kv.Value == i && !diskGroups.Contains(kv.Key)).Select(kv => kv.Key).ToList();
+            long mapped = groups.Sum(g => mappedBytes.GetValueOrDefault(g));
+            long other = groups.Sum(g => groupBytes[g]) - mapped;
+            long beyond = mapped - Math.Max(0, d.Device.AvailableMemory - options.ReservePerDevice - other);
+            if (beyond > 0)
+            {
+                paged[i] = beyond;
+            }
+        }
+
+        return paged;
     }
 
     /// <summary>Key of <see cref="MeasureExpertTransfers"/>'s entry for the graph outputs.</summary>
@@ -531,20 +622,36 @@ public static class PlacementPlanner
     /// <summary>
     /// One greedy fill (see <see cref="AssignGroups"/>) with the <paramref name="pinned"/> groups on the fallback slot; they do not count toward
     /// the shares. <paramref name="overhead"/> bytes are kept free on every device.
+    /// On a device that uses memory-mapped weights in place (<see cref="IComputeDevice.UsesMappedWeightsInPlace"/>, the CPU) the mapped weights
+    /// (<paramref name="mappedBytes"/>) are file-backed page cache the kernel can reclaim and read again: they count against the physical
+    /// memory (<see cref="DeviceInfo.TotalMemory"/>), and only the other bytes (copies, states) against the available memory. A slot's
+    /// <see cref="DeviceSlot.MemoryLimit"/> stays a cap on all bytes.
     /// </summary>
-    private static Dictionary<string, int> FillGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, PlacementOptions options, int slotCount, int fallbackSlot, HashSet<string> pinned, long overhead, out long[] used)
+    private static Dictionary<string, int> FillGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> mappedBytes, PlacementOptions options,
+        int slotCount, int fallbackSlot, HashSet<string> pinned, long overhead, out long[] used)
     {
         int nPipe = options.Devices.Count;
         var capacity = new long[nPipe];
+        var physical = new long[nPipe];
+        var inPlace = new bool[nPipe];
         var share = new double[nPipe];
         for (int i = 0; i < nPipe; i++)
         {
             var d = options.Devices[i];
             capacity[i] = Math.Max(0, (d.MemoryLimit ?? d.Device.AvailableMemory) - options.ReservePerDevice - overhead);
+            inPlace[i] = d.MemoryLimit is null && d.Device.UsesMappedWeightsInPlace;
+            physical[i] = inPlace[i] ? Math.Max(capacity[i], d.Device.Info.TotalMemory - options.ReservePerDevice - overhead) : capacity[i];
             share[i] = d.Weight ?? capacity[i];
         }
 
-        long largest = nPipe > 0 ? capacity.Max() : 0;
+        // Bytes of each device that need room in its available memory (all of them, except mapped weights on an in-place device).
+        var resident = new long[nPipe];
+        var placed = new long[slotCount];
+        used = placed;
+        long Resident(int i, string g) => inPlace[i] ? groupBytes[g] - mappedBytes.GetValueOrDefault(g) : groupBytes[g];
+        bool Fits(int i, string g) => resident[i] + Resident(i, g) <= capacity[i] && placed[i] + groupBytes[g] <= physical[i];
+
+        long largest = nPipe > 0 ? physical.Max() : 0;
         bool Offloaded(string g) => fallbackSlot >= 0 && IsTableGroup(g) && groupBytes[g] > largest;
         long total = groupBytes.Where(kv => !Offloaded(kv.Key) && !pinned.Contains(kv.Key)).Sum(kv => kv.Value);
 
@@ -556,19 +663,18 @@ public static class PlacementPlanner
         }
 
         var groupDevice = new Dictionary<string, int>();
-        used = new long[slotCount];
         int cur = 0;
         foreach (var g in groupOrder)
         {
             long b = groupBytes[g];
-            if (pinned.Contains(g) || (fallbackSlot >= 0 && IsTableGroup(g) && (cur >= nPipe || used[cur] + b > capacity[cur])))
+            if (pinned.Contains(g) || (fallbackSlot >= 0 && IsTableGroup(g) && (cur >= nPipe || !Fits(cur, g))))
             {
                 groupDevice[g] = fallbackSlot;
                 used[fallbackSlot] += b;
                 continue;
             }
 
-            while (cur < nPipe && (used[cur] + b > capacity[cur] || (used[cur] > 0 && used[cur] + b / 2 > target[cur] && cur < nPipe - 1)))
+            while (cur < nPipe && (!Fits(cur, g) || (used[cur] > 0 && used[cur] + b / 2 > target[cur] && cur < nPipe - 1)))
             {
                 cur++;
             }
@@ -590,6 +696,10 @@ public static class PlacementPlanner
 
             groupDevice[g] = slot;
             used[slot] += b;
+            if (slot < nPipe)
+            {
+                resident[slot] += Resident(slot, g);
+            }
         }
 
         return groupDevice;
@@ -601,13 +711,14 @@ public static class PlacementPlanner
     private static bool IsHostOnly(Node n) => n.Inputs.Concat(n.Outputs).Any(v => v.Type.Kind == DataTypeKind.String);
 
     /// <summary>Device of every node: its group's device, the fallback for ops that device cannot run, and views follow their input.</summary>
-    private static int[] AssignNodes(ComputeGraph graph, List<DeviceSlot> slots, Dictionary<string, int> groupDevice, int fallbackSlot, Func<Node, string> groupOf)
+    private static int[] AssignNodes(ComputeGraph graph, List<DeviceSlot> slots, Dictionary<string, int> groupDevice, int fallbackSlot, Func<Node, string> groupOf,
+        HashSet<Node> prediction)
     {
         var nodeSlot = new int[graph.Nodes.Count];
         for (int i = 0; i < graph.Nodes.Count; i++)
         {
             var n = graph.Nodes[i];
-            int s = groupDevice[groupOf(n)];
+            int s = prediction.Contains(n) && fallbackSlot >= 0 ? fallbackSlot : groupDevice[groupOf(n)];
             if (n.Op.Category is not (OpCategory.View or OpCategory.ControlFlow) && !slots[s].Device.Supports(n).IsSupported)
             {
                 if (fallbackSlot >= 0 && slots[fallbackSlot].Device.Supports(n).IsSupported)
@@ -821,13 +932,13 @@ public static class PlacementPlanner
         => n.Op.Category != OpCategory.ControlFlow && n.Attributes.Get("count_symbol", "") is { Length: > 0 } symbol
            && graph.DynamicSymbols.Any(d => d.Key == symbol);
 
-    private static List<GraphSegment> BuildSegments(ComputeGraph graph, int[] nodeSlot, List<DeviceSlot> slots, bool groupCounts)
+    private static List<GraphSegment> BuildSegments(ComputeGraph graph, int[] nodeSlot, List<DeviceSlot> slots, bool groupCounts, HashSet<Node> prediction)
     {
         // A GPU learns a data-dependent count only when its segment has finished (the count is read back with the outputs); the CPU
         // publishes it as soon as the node has run. Ordered by count level, the counts of one level share a segment, which ends where
         // the level changes; in graph order (SHARPLIGHT_COUNT_LEVELS=0) a node that publishes a count ends its segment.
         var schedule = groupCounts && !CountLevelSchedule.DisabledByEnvironment
-            ? CountLevelSchedule.Build(graph, i => slots[nodeSlot[i]].Device.Info.Kind != DeviceKind.Cpu && graph.Nodes[i].Op.Category != OpCategory.ControlFlow)
+            ? CountLevelSchedule.Build(graph, i => slots[nodeSlot[i]].Device.PublishesCountsAtSegmentEnd && graph.Nodes[i].Op.Category != OpCategory.ControlFlow)
             : null;
         var runs = new List<(int Slot, List<Node> Nodes)>();
         int previous = -1;
@@ -837,8 +948,10 @@ public static class PlacementPlanner
             bool controlFlow = graph.Nodes[i].Op.Category == OpCategory.ControlFlow;
             bool afterCount = schedule is { } s
                 ? previous >= 0 && s.Level[previous] != s.Level[i]
-                : runs.Count > 0 && slots[runs[^1].Slot].Device.Info.Kind != DeviceKind.Cpu && PublishesCount(runs[^1].Nodes[^1], graph);
-            if (runs.Count == 0 || runs[^1].Slot != nodeSlot[i] || controlFlow || runs[^1].Nodes[^1].Op.Category == OpCategory.ControlFlow || afterCount)
+                : runs.Count > 0 && slots[runs[^1].Slot].Device.PublishesCountsAtSegmentEnd && PublishesCount(runs[^1].Nodes[^1], graph);
+            // Expert predictions run in segments of their own (the layers' segments and their GPU twins stay as without them).
+            bool predictionEdge = runs.Count > 0 && prediction.Contains(runs[^1].Nodes[^1]) != prediction.Contains(graph.Nodes[i]);
+            if (runs.Count == 0 || runs[^1].Slot != nodeSlot[i] || controlFlow || runs[^1].Nodes[^1].Op.Category == OpCategory.ControlFlow || afterCount || predictionEdge)
             {
                 runs.Add((nodeSlot[i], []));
             }

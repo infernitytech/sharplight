@@ -1,0 +1,88 @@
+RESULT {"manifest":"fasterrcnn-12-photo.json","provider":"cpu","stage":"ok","model":"fasterrcnn-12-photo","batch":1,"reducedPrecision":false,"splitHalf":true,"fastPrecision":false,"device":"cpu:0 AMD Ryzen 9 7950X 16-Core Processor (Cpu, 64005 MiB)","importMs":332,"nodes":2405,"compileMs":520,"segments":1,"fallbackSegments":0,"fallbackOps":{},"segmentEnds":{},"fixedBatch":false,"firstRunMs":309.368,"outputs":[{"Name":"6379","Count":156,"MaxAbs":0.000457763671875,"MaxRel":9.621783718338317E-06,"Rms":1.6249538753202282E-07,"Scale":953.5242919921875,"Ok":true},{"Name":"6381","Count":39,"MaxAbs":0,"MaxRel":0,"Rms":0,"Scale":68,"Ok":true},{"Name":"6383","Count":39,"MaxAbs":1.5795230865478516E-06,"MaxRel":8.969165410749937E-06,"Rms":1.4745849625723852E-06,"Scale":1,"Ok":true}],"parityOk":true,"worstRms":1.4745849625723852E-06,"earlyRunsMs":[219.991,214.166,206.172,189.564,186.975],"minMs":185.69,"medMs":186.975,"runs":10,"readMinMs":0.022}
+cpu profile (sum of per-op minima): 180.513 ms
+  Conv.cl+Relu                                49.331 ms  27.3%     22 ops
+  Conv.cl                                     26.600 ms  14.7%      4 ops
+  MatMul.F32 1024x12544+Bias+Relu             24.675 ms  13.7%      1 ops
+  Conv.cl.1x1+Add+Relu                        13.924 ms   7.7%     16 ops
+  Conv.cl.1x1                                 10.265 ms   5.7%     18 ops
+  RoiAlign                                     9.645 ms   5.3%      4 ops
+  Conv.cl.1x1+Relu                             9.183 ms   5.1%     16 ops
+  ScatterElements                              8.443 ms   4.7%      4 ops
+  Cast.f32->i32                                6.037 ms   3.3%    184 ops
+  Binary.Add                                   5.847 ms   3.2%     57 ops
+  Fill                                         4.326 ms   2.4%     82 ops
+  Copy                                         2.874 ms   1.6%    343 ops
+  NonMaxSuppression                            2.528 ms   1.4%     85 ops
+  MatMul.F32 1024x1024+Bias+Relu               1.968 ms   1.1%      1 ops
+  Resize.nearest                               1.087 ms   0.6%      3 ops
+  MatMul.F32 405x1024+Bias                     0.800 ms   0.4%      1 ops
+  Concat                                       0.765 ms   0.4%     30 ops
+  Pool.cl.max                                  0.618 ms   0.3%      2 ops
+  TopK                                         0.363 ms   0.2%      7 ops
+  Binary.Mul                                   0.248 ms   0.1%     49 ops
+  NonZero                                      0.239 ms   0.1%     88 ops
+  GatherAxis                                   0.199 ms   0.1%    348 ops
+  Binary.Sub                                   0.187 ms   0.1%     36 ops
+  Binary.Greater                               0.082 ms   0.0%      1 ops
+  Binary.Div                                   0.078 ms   0.0%      6 ops
+slowest instances:
+  MatMul.F32 1024x12544+Bias+Relu                                        24675.2 us
+  Conv.cl+Relu                 1x256x160x120>256 k3s1 22649MF tasks 8x110   20641.3 us
+  Conv.cl                      1x256x160x120>256 k3s1 22649MF tasks 8x110   20080.1 us
+  RoiAlign                                                             6982.8 us
+  ScatterElements                                                      6762.4 us
+  Cast.f32->i32                                                        5429.6 us
+  Conv.cl                      1x256x80x60>256 k3s1 5662MF tasks 8x60    4873.6 us
+  Conv.cl+Relu                 1x256x80x60>256 k3s1 5662MF tasks 8x60    4871.2 us
+  Fill                                                                 4310.8 us
+  Conv.cl.1x1                  1x256x160x120>256 k1s1 2517MF tasks 1x300    2938.2 us
+  Binary.Add                   1000x1x1x1 d 1x256x7x7 d > 1000x256x7x7 d    2653.9 us
+  Binary.Add                   1x160x30720 d 1x160x30720 d > 1x160x30720 d    2640.0 us
+  Conv.cl.1x1+Add+Relu         1x64x160x120>256 k1s1 629MF tasks 1x160    2077.3 us
+  MatMul.F32 1024x1024+Bias+Relu                                         1967.8 us
+  Conv.cl.1x1+Add+Relu         1x64x160x120>256 k1s1 629MF tasks 1x160    1891.2 us
+  Conv.cl+Relu                 1x3x640x480>64 k7s2 1445MF rows tasks 1x235    1760.2 us
+  RoiAlign                                                             1620.4 us
+  Conv.cl.1x1+Add+Relu         1x64x160x120>256 k1s1 629MF tasks 1x160    1460.2 us
+  Conv.cl.1x1                  1x256x160x120>512 k1s2 1258MF tasks 1x200    1313.8 us
+  Conv.cl+Relu                 1x512x20x15>512 k3s1 1416MF tasks 16x2    1311.7 us
+  Conv.cl+Relu                 1x512x20x15>512 k3s1 1416MF tasks 16x2    1303.9 us
+  Conv.cl+Relu                 1x256x40x30>256 k3s1 1416MF tasks 8x30    1295.7 us
+  Conv.cl+Relu                 1x512x20x15>512 k3s1 1416MF tasks 16x2    1292.8 us
+  Conv.cl+Relu                 1x256x40x30>256 k3s1 1416MF tasks 8x30    1287.1 us
+  Conv.cl+Relu                 1x256x40x30>256 k3s1 1416MF tasks 8x30    1286.9 us
+  Conv.cl+Relu                 1x256x40x30>256 k3s1 1416MF tasks 8x30    1283.0 us
+  Conv.cl+Relu                 1x256x40x30>256 k3s1 1416MF tasks 8x30    1282.6 us
+  Conv.cl+Relu                 1x256x40x30>256 k3s1 1416MF tasks 8x30    1278.8 us
+  Conv.cl                      1x256x40x30>256 k3s1 1416MF tasks 8x30    1264.2 us
+  Conv.cl+Relu                 1x256x40x30>256 k3s1 1416MF tasks 8x30    1259.4 us
+  Conv.cl.1x1                  1x1024x40x30>2048 k1s2 1258MF tasks 22x10    1249.0 us
+  Conv.cl+Relu                 1x64x160x120>64 k3s1 1416MF tasks 1x240    1248.2 us
+  Conv.cl+Relu                 1x64x160x120>64 k3s1 1416MF tasks 1x240    1243.7 us
+  Conv.cl+Relu                 1x128x80x60>128 k3s1 1416MF tasks 2x120    1239.3 us
+  Conv.cl+Relu                 1x128x80x60>128 k3s1 1416MF tasks 2x120    1238.3 us
+  Conv.cl+Relu                 1x64x160x120>64 k3s1 1416MF tasks 1x240    1236.3 us
+  Conv.cl+Relu                 1x128x80x60>128 k3s1 1416MF tasks 2x120    1221.5 us
+  Conv.cl+Relu                 1x128x80x60>128 k3s1 1416MF tasks 2x120    1219.5 us
+  Conv.cl.1x1                  1x512x80x60>256 k1s1 1258MF tasks 1x200    1212.7 us
+  ScatterElements                                                      1161.9 us
+  Conv.cl.1x1                  1x512x80x60>1024 k1s2 1258MF tasks 4x50    1145.4 us
+  Conv.cl.1x1+Relu             1x256x160x120>64 k1s1 629MF tasks 1x160    1109.5 us
+  Resize.nearest                                                        933.7 us
+  Copy                         1x256x160x120 cl > 1x256x160x120 d       933.2 us
+  Conv.cl.1x1+Add+Relu         1x128x80x60>512 k1s1 629MF tasks 1x150     883.2 us
+  Conv.cl.1x1+Relu             1x256x160x120>64 k1s1 629MF tasks 1x160     867.0 us
+  Conv.cl.1x1+Add+Relu         1x128x80x60>512 k1s1 629MF tasks 1x150     846.1 us
+  RoiAlign                                                              831.1 us
+  MatMul.F32 405x1024+Bias                                              799.6 us
+  NonMaxSuppression                                                     744.1 us
+  Copy                         1x256x80x60 cl > 1x256x80x60 d           741.0 us
+  Conv.cl.1x1+Add+Relu         1x512x20x15>2048 k1s1 629MF tasks 64x2     689.6 us
+  Conv.cl.1x1+Relu             1x512x80x60>128 k1s1 629MF tasks 1x150     654.4 us
+  Conv.cl.1x1+Relu             1x2048x20x15>512 k1s1 629MF tasks 16x5     653.5 us
+  Conv.cl.1x1                  1x1024x40x30>256 k1s1 629MF tasks 2x75     631.8 us
+  Conv.cl.1x1+Add+Relu         1x512x20x15>2048 k1s1 629MF tasks 64x2     631.6 us
+  Conv.cl.1x1+Relu             1x2048x20x15>512 k1s1 629MF tasks 16x5     626.8 us
+  Conv.cl.1x1+Add+Relu         1x512x20x15>2048 k1s1 629MF tasks 64x2     623.9 us
+  Conv.cl.1x1+Add+Relu         1x256x40x30>1024 k1s1 629MF tasks 2x75     622.6 us
+  NonMaxSuppression                                                     617.8 us

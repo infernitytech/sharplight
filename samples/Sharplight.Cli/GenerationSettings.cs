@@ -8,6 +8,7 @@ namespace Sharplight.Cli;
 /// <param name="EnableThinking">Pass <c>enable_thinking</c> to the chat template (for models with a reasoning mode).</param>
 /// <param name="SpeculateMtp">Draft tokens per step from the model's multi-token-prediction head (0: off).</param>
 /// <param name="SpeculateNgram">Draft tokens per step from prompt lookup (0: off; used when <paramref name="SpeculateMtp"/> is off).</param>
+/// <param name="ReasoningEffort">Reasoning effort of models that steer by it (Raon-1); null: the model's default.</param>
 internal sealed record GenerationSettings(
     string Prompt,
     int MaxNewTokens,
@@ -15,7 +16,8 @@ internal sealed record GenerationSettings(
     bool UseChatTemplate,
     bool EnableThinking,
     int SpeculateMtp = 0,
-    int SpeculateNgram = 0)
+    int SpeculateNgram = 0,
+    string? ReasoningEffort = null)
 {
     /// <summary>Draft tokens per step of the selected speculation (0: none).</summary>
     public int DraftTokens => SpeculateMtp > 0 ? SpeculateMtp : SpeculateNgram;

@@ -127,6 +127,14 @@ float alibi_bias(uint h, uint j, uint qp)
 #ifndef HAS_POS_BIAS
 #define HAS_POS_BIAS 0
 #endif
+// DIS_BIAS = W > 0 (FULL_ATTN self-attention, `main` only): DeBERTa's disentangled relative position bias. The score of query row t and
+// key row j of head h gains dreb[t][h][c] + dreb[j][h][W + c] with c = disi[clamp(t - j, -DIS_RANGE, DIS_RANGE) + DIS_RANGE].
+#ifndef DIS_BIAS
+#define DIS_BIAS 0
+#endif
+#ifndef DIS_RANGE
+#define DIS_RANGE 0
+#endif
 #define HAS_SCORE_BIAS (HAS_ALIBI || HAS_POS_BIAS)
 #if HAS_SCORE_BIAS
 // Additive score bias of head h for key position j and query position qp (ALiBi and/or the learned relative position bias
@@ -657,6 +665,10 @@ struct Params
 #if HAS_POS_BIAS
     float* posb; // [HQ, 2 * POS_BIAS_RANGE + 1] relative position bias by key - query distance (see HAS_POS_BIAS)
 #endif
+#if DIS_BIAS
+    float* dreb; // [T, HQ, 2 * DIS_BIAS] disentangled relative bias: per row and head the c2p row, then the p2c row (see DIS_BIAS)
+    int* disi;   // [2 * DIS_RANGE + 1] column of the clamped query - key row distance
+#endif
 #if LOOKAHEAD
     int* look;   // [T] rows of this pass each query row also sees after its own (Gemma 3's image rows; see LOOKAHEAD)
 #endif
@@ -869,6 +881,13 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #endif
 #if REL_BIAS
         if (valid && j <= qPos && qPos - j < REL_BIAS) s += p.relb[(uint64_t(t) * HQ + h) * REL_BIAS + (qPos - j)];
+#endif
+#if DIS_BIAS
+        if (valid)
+        {
+            uint c = uint(p.disi[clamp(int(qPos) - int(j), -DIS_RANGE, DIS_RANGE) + DIS_RANGE]);
+            s += p.dreb[(uint64_t(t) * HQ + h) * (2 * DIS_BIAS) + c] + p.dreb[(uint64_t(j) * HQ + h) * (2 * DIS_BIAS) + DIS_BIAS + c];
+        }
 #endif
 #if HAS_MASK
         if (valid) s += maskRow[j];
@@ -1537,9 +1556,28 @@ using namespace linalg;
 #else
 #define FE_PARTS 1
 #endif
+// FE_KVSHARE (FE_REG with FE_DS = 2): the K and V tiles of a key tile take turns in one buffer, which the pair's score exchange also
+// reuses (instead of feX), so that 32-key tiles of head size 512 fit 48 KiB (K, V: 32.5 KiB each, the exchange 16 KiB). Per tile:
+// K stored, V fetched while Q·Kᵀ runs, the exchange, V stored over K, the next tile's K fetched while P·V runs (six workgroup
+// barriers per tile; the separate tiles take four per 16 keys). Measured slower than 16-key tiles on the RTX PRO 6000 (NVIDIA Vulkan:
+// both forms at 255 registers, this one spills more; docs/benchmarks.md section 146), so the lowering takes it only on request.
+#ifndef FE_KVSHARE
+#define FE_KVSHARE 0
+#endif
+#if FE_KVSHARE && (!FE_REG || FE_DS != 2)
+#error "FE_KVSHARE takes the register softmax with split head dimensions"
+#endif
+#if FE_KVSHARE
+#define FE_VO 0                                    // V over K
+#define FE_KVH (FE_KT > FE_VT ? FE_KT : FE_VT)
+#define FE_XH (2 * (FE_T / 32) * (FE_BC / 16) * 8 * 32)   // halves of the score exchange (f32)
+#define FE_KVX (FE_KVH > FE_XH ? FE_KVH : FE_XH)
+#define FE_BUF (FE_KVX > FE_QT ? FE_KVX : FE_QT)
+#else
 #define FE_VO (FE_PARTS * FE_KT)                   // first half of the V tile (after the K parts)
 #define FE_KVH (FE_PARTS * (FE_KT + FE_VT))
 #define FE_BUF (FE_KVH > FE_PARTS * FE_QT ? FE_KVH : FE_PARTS * FE_QT)
+#endif
 #define FE_KC (FE_DP / 8)                           // 8-value chunks per K row
 #define FE_VC (FE_DVP / 8)
 #define FE_KPT ((FE_BC * FE_KC + FE_T - 1) / FE_T)  // K chunks per thread and tile
@@ -1623,8 +1661,8 @@ float max_abs8(float v[8])
 }
 #endif
 
-// Loads of K and V rows j0 .. j0 + FE_BC into registers (rows >= jEnd and padding columns are zero).
-void fe_fetch(out Kv8 kb[FE_KPT], out Kv8 vb[FE_VPT], uint8_t* kc, uint8_t* vc, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid)
+// Loads of K (V) rows j0 .. j0 + FE_BC into registers (rows >= jEnd and padding columns are zero).
+void fe_fetch_k(out Kv8 kb[FE_KPT], uint8_t* kc, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid)
 {
     [ForceUnroll]
     for (uint k = 0; k < FE_KPT; k++)
@@ -1633,6 +1671,10 @@ void fe_fetch(out Kv8 kb[FE_KPT], out Kv8 vb[FE_VPT], uint8_t* kc, uint8_t* vc, 
         bool valid = i < FE_BC * FE_KC && j0 + r < jEnd && c < D;
         kb[k] = valid ? load_kv8(kc, K_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8();
     }
+}
+
+void fe_fetch_v(out Kv8 vb[FE_VPT], uint8_t* vc, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid)
+{
     [ForceUnroll]
     for (uint k = 0; k < FE_VPT; k++)
     {
@@ -1641,6 +1683,55 @@ void fe_fetch(out Kv8 kb[FE_KPT], out Kv8 vb[FE_VPT], uint8_t* kc, uint8_t* vc, 
         vb[k] = valid ? load_kv8(vc, V_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8();
     }
 }
+
+void fe_fetch(out Kv8 kb[FE_KPT], out Kv8 vb[FE_VPT], uint8_t* kc, uint8_t* vc, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid)
+{
+    fe_fetch_k(kb, kc, kvRow, j0, jEnd, hk, tid);
+    fe_fetch_v(vb, vc, kvRow, j0, jEnd, hk, tid);
+}
+
+#if !FA_SPLIT
+// fe_store's K (V) half (single f16 parts).
+void fe_store_k(Kv8 kb[FE_KPT], uint tid)
+{
+    [ForceUnroll]
+    for (uint k = 0; k < FE_KPT; k++)
+    {
+        uint i = tid + k * FE_T;
+        if (i < FE_BC * FE_KC)
+        {
+            uint o = i / FE_KC * FE_KS + (i % FE_KC) * 8;
+#if KV_FMT == FMT_F16
+            feBuf[o / 8] = kb[k].u;   // already packed halves
+#else
+            float v[8];
+            unpack_kv8(kb[k], v);
+            fe_put8(v, o, FE_KT + o);
+#endif
+        }
+    }
+}
+
+void fe_store_v(Kv8 vb[FE_VPT], uint tid)
+{
+    [ForceUnroll]
+    for (uint k = 0; k < FE_VPT; k++)
+    {
+        uint i = tid + k * FE_T;
+        if (i < FE_BC * FE_VC)
+        {
+            uint o = FE_VO + i / FE_VC * FE_VS + (i % FE_VC) * 8;
+#if KV_FMT == FMT_F16
+            feBuf[o / 8] = vb[k].u;
+#else
+            float v[8];
+            unpack_kv8(vb[k], v);
+            fe_put8(v, o, FE_VT + o);
+#endif
+        }
+    }
+}
+#endif
 
 // Fetched rows into feBuf as f16 parts: K hi at 0, K lo at FE_KT, V hi at FE_VO, V lo at FE_VO + FE_VT. FA_SPLIT: the maxima of
 // the key rows and the V tile first (feScales, zero on entry), then the scaled parts; the maxima are cleared after the caller's
@@ -1712,50 +1803,27 @@ void fe_store(Kv8 kb[FE_KPT], Kv8 vb[FE_VPT], uint tid)
         feScales[FE_VINV] = asuint(1.0 / vScale);
     }
 #else
-    [ForceUnroll]
-    for (uint k = 0; k < FE_KPT; k++)
-    {
-        uint i = tid + k * FE_T;
-        if (i < FE_BC * FE_KC)
-        {
-            uint o = i / FE_KC * FE_KS + (i % FE_KC) * 8;
-#if KV_FMT == FMT_F16 && !FA_SPLIT
-            feBuf[o / 8] = kb[k].u;   // already packed halves
-#else
-            float v[8];
-            unpack_kv8(kb[k], v);
-            fe_put8(v, o, FE_KT + o);
-#endif
-        }
-    }
-    [ForceUnroll]
-    for (uint k = 0; k < FE_VPT; k++)
-    {
-        uint i = tid + k * FE_T;
-        if (i < FE_BC * FE_VC)
-        {
-            uint o = FE_VO + i / FE_VC * FE_VS + (i % FE_VC) * 8;
-#if KV_FMT == FMT_F16 && !FA_SPLIT
-            feBuf[o / 8] = vb[k].u;
-#else
-            float v[8];
-            unpack_kv8(vb[k], v);
-            fe_put8(v, o, FE_VT + o);
-#endif
-        }
-    }
+    fe_store_k(kb, tid);
+    fe_store_v(vb, tid);
 #endif
 }
 
 #if FE_REG
-#if FE_DS > 1
+#if FE_DS > 1 && !FE_KVSHARE
 groupshared float feX[(FE_T / 32) * (FE_BC / 16) * 8 * 32];   // partial scores of each subgroup (FE_DS = 2)
+#define FE_XPUT(i, x) feX[i] = (x)
+#define FE_XGET(i) feX[i]
+#elif FE_DS > 1
+// FE_KVSHARE: the exchange in feBuf, once every subgroup has read the K tile.
+#define FE_XPUT(i, x) feBuf[(i) / 4][(i) % 4] = asuint(x)
+#define FE_XGET(i) asfloat(feBuf[(i) / 4][(i) % 4])
 #endif
 // One key tile of FE_REG (see above): scores S = Q·Kᵀ of the subgroup's 16 rows against the staged FE_BC keys, the online
 // softmax on the accumulators (element e of a fragment: row g + 8 (e >> 2), key column 2c + (e & 1) + 8 ((e >> 1) & 1)), and
 // o = o · corr + P·V with P converted element by element into A operands of the same layout. `part`: the subgroup's share of the
 // head dimensions (FE_DS); every subgroup of the workgroup calls it once per tile (FE_DS = 2 synchronizes the workgroup).
-void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout float2 l2, uint j0, uint jStop, uint sg, uint part, uint lane
+// fe_reg_softmax: the scores and the online softmax (P as A operands, the row factors in corr); fe_reg_pv: o = o · corr + P·V.
+void fe_reg_softmax(FeA qa[FE_NDW], out FeA pa[FE_BC / 16], out float2 corr, inout float2 m2, inout float2 l2, uint j0, uint jStop, uint sg, uint part, uint lane
 #if FE_CAUSAL
     , uint nPast
 #endif
@@ -1782,10 +1850,13 @@ void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout flo
     }
 #if FE_DS > 1
     // The partner's partial scores added (mine + its in part 0, its + mine in part 1: the same sum in both subgroups).
+#if FE_KVSHARE
+    GroupMemoryBarrierWithGroupSync();   // every subgroup has read the K tile
+#endif
     [ForceUnroll]
     for (uint kh = 0; kh < FE_BC / 16; kh++)
     {
-        [ForceUnroll] for (uint e = 0; e < 8; e++) feX[((sg * (FE_BC / 16) + kh) * 8 + e) * 32 + lane] = sc[kh][e];
+        [ForceUnroll] for (uint e = 0; e < 8; e++) FE_XPUT(((sg * (FE_BC / 16) + kh) * 8 + e) * 32 + lane, sc[kh][e]);
     }
     GroupMemoryBarrierWithGroupSync();
     [ForceUnroll]
@@ -1794,7 +1865,7 @@ void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout flo
         [ForceUnroll]
         for (uint e = 0; e < 8; e++)
         {
-            float x = feX[(((sg ^ 1) * (FE_BC / 16) + kh) * 8 + e) * 32 + lane];
+            float x = FE_XGET((((sg ^ 1) * (FE_BC / 16) + kh) * 8 + e) * 32 + lane);
             sc[kh][e] = part == 0 ? sc[kh][e] + x : x + sc[kh][e];
         }
     }
@@ -1828,10 +1899,9 @@ void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout flo
     mx = max(mx, float2(WaveReadLaneAt(mx.x, lane ^ 1), WaveReadLaneAt(mx.y, lane ^ 1)));
     mx = max(mx, float2(WaveReadLaneAt(mx.x, lane ^ 2), WaveReadLaneAt(mx.y, lane ^ 2)));
     float2 mNew = max(m2, mx);
-    float2 corr = float2(exp(m2.x - mNew.x), exp(m2.y - mNew.y));
+    corr = float2(exp(m2.x - mNew.x), exp(m2.y - mNew.y));
     m2 = mNew;
     float2 ps = float2(0, 0);
-    FeA pa[FE_BC / 16];
     [ForceUnroll]
     for (uint kh = 0; kh < FE_BC / 16; kh++)
     {
@@ -1847,6 +1917,10 @@ void fe_reg_tile(FeA qa[FE_NDW], inout FeC o[FE_NOW], inout float2 m2, inout flo
     ps += float2(WaveReadLaneAt(ps.x, lane ^ 1), WaveReadLaneAt(ps.y, lane ^ 1));
     ps += float2(WaveReadLaneAt(ps.x, lane ^ 2), WaveReadLaneAt(ps.y, lane ^ 2));
     l2 = l2 * corr + ps;
+}
+
+void fe_reg_pv(FeA pa[FE_BC / 16], float2 corr, inout FeC o[FE_NOW], uint part)
+{
     // The tile's P·V products accumulate from zero on the tensor cores and are added to the rescaled f32 output with an IEEE
     // add, so the tensor cores' truncating accumulation only rounds sums over one key tile.
     [ForceUnroll]
@@ -1981,7 +2055,11 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         }
         if (pass == 0)
         {
+#if FE_KVSHARE
+            fe_fetch_k(kb, p.kc, kvRow, jStart, jStop, hk, tid);
+#else
             fe_fetch(kb, vb, p.kc, p.vc, kvRow, jStart, jStop, hk, tid);
+#endif
         }
         GroupMemoryBarrierWithGroupSync();
         if (rg * 16 / FE_QR == pass)
@@ -2051,7 +2129,12 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #ifndef FE_EXP
 #define FE_EXP 0
 #endif
-#if FE_EXP != 1
+#if FE_KVSHARE
+        GroupMemoryBarrierWithGroupSync();   // the previous V tile (or the staged Q) is no longer read
+        fe_store_k(kb, tid);
+        GroupMemoryBarrierWithGroupSync();
+        fe_fetch_v(vb, p.vc, kvRow, j0, jStop, hk, tid);   // in flight during Q·Kᵀ
+#elif FE_EXP != 1
         GroupMemoryBarrierWithGroupSync();   // the previous tile (or the staged Q) is no longer read
         fe_store(kb, vb, tid);
         GroupMemoryBarrierWithGroupSync();
@@ -2067,7 +2150,9 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 
 #if FE_REG
-        fe_reg_tile(qa, o, m2, l2, j0, jStop, sg, part, lane
+        FeA pa[FE_BC / 16];
+        float2 corr;
+        fe_reg_softmax(qa, pa, corr, m2, l2, j0, jStop, sg, part, lane
 #if FE_CAUSAL
             , nPast
 #endif
@@ -2078,6 +2163,16 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             , maskRow0, maskRow1
 #endif
             , tq0, qT);
+#if FE_KVSHARE
+        GroupMemoryBarrierWithGroupSync();   // the exchange is read
+        fe_store_v(vb, tid);
+        GroupMemoryBarrierWithGroupSync();
+        if (j0 + FE_BC < jStop)
+        {
+            fe_fetch_k(kb, p.kc, kvRow, j0 + FE_BC, jStop, hk, tid);   // in flight during P·V
+        }
+#endif
+        fe_reg_pv(pa, corr, o, part);
     }
 #else
         // S (16 rows x FE_BC keys) of this subgroup.
@@ -2291,6 +2386,217 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         GroupMemoryBarrierWithWaveSync();
     }
 #endif
+}
+#endif
+
+#ifdef KERNEL_FC2
+// ---------------------------------------------------------------------------------------------
+// Causal prefill flash attention on workgroup-scope cooperative matrices (DeviceFeatures.MatrixWorkgroup, VK_NV_cooperative_matrix2;
+// in the spirit of llama.cpp's flash_attn_cm2.comp). Takes what `fe` takes with FE_CAUSAL for padded head sizes above 256 (Gemma 4's
+// global layers), without LOOKAHEAD, WINDOW, HAS_MASK, sinks or key splits: f16 or q8_0 caches, one sequence, MULTI_SEQ runs or PAGED caches.
+// A workgroup of 256 invocations handles FC_BR queries of one head. The driver distributes the matrices over the workgroup: Q as
+// FC_NQ A operands of FC_BR x FC_DK, the output as FC_NO accumulators of FC_BR x FC_DC (f32), the scores of one tile of FC_BC keys.
+// K / V tiles come straight from the cache through tensor layouts (q8_0 rows through a decode function: d · q rounded once to f16, as
+// `fe`'s tile store); rows past the key count are clamped to zero. The row maxima and sums go through row reductions (results smeared
+// over the row), the causal mask through a per-element function. P is scaled by 2^12 before its f16 conversion (as in `fe`), the row
+// sums too, so the final division cancels it. The tile's P·V products accumulate into the rescaled output on the tensor cores.
+// Opt-in (SHARPLIGHT_ATTN_CM2=1): 3.3-4x slower than `fe` on NVIDIA's driver 610.57, at 255 registers with spills; docs/benchmarks.md
+// section 149.
+using namespace linalg;
+#ifndef FC_BR
+#define FC_BR 32
+#endif
+#ifndef FC_BC
+#define FC_BC 32
+#endif
+#ifndef FC_DK
+#define FC_DK 64                                   // key dimensions per Q·Kᵀ operand
+#endif
+#ifndef FC_DC
+#define FC_DC 64                                   // value dimensions per output accumulator
+#endif
+#if D % FC_DK != 0 || DV % FC_DC != 0
+#error "fc2 takes head sizes split into whole operands"
+#endif
+// Paged caches: a key tile spans FC_NP pages of FC_PB rows (PAGE_BS >= FC_BC: one), each filled by its own load clipped to its keys.
+#if PAGED
+#if PAGE_BS % FC_BC != 0 && FC_BC % PAGE_BS != 0
+#error "fc2 takes key tiles of whole pages or inside one page"
+#endif
+#define FC_PAGES p.pages
+#if PAGE_BS >= FC_BC
+#define FC_NP 1
+#else
+#define FC_NP (FC_BC / PAGE_BS)
+#endif
+#else
+#define FC_PAGES ((int*)nullptr)
+#define FC_NP 1
+#endif
+#define FC_PB (FC_BC / FC_NP)
+#define FC_NQ (D / FC_DK)
+#define FC_NO (DV / FC_DC)
+#define FC_P_SCALE 4096.0
+typealias FcQ32 = CoopMat<float, MemoryScope.Workgroup, FC_BR, FC_DK, CoopMatMatrixUse.MatrixAccumulator>;
+typealias FcQ = CoopMat<half, MemoryScope.Workgroup, FC_BR, FC_DK, CoopMatMatrixUse.MatrixA>;
+typealias FcK = CoopMat<half, MemoryScope.Workgroup, FC_DK, FC_BC, CoopMatMatrixUse.MatrixB>;
+typealias FcS = CoopMat<float, MemoryScope.Workgroup, FC_BR, FC_BC, CoopMatMatrixUse.MatrixAccumulator>;
+typealias FcP = CoopMat<half, MemoryScope.Workgroup, FC_BR, FC_BC, CoopMatMatrixUse.MatrixA>;
+typealias FcV = CoopMat<half, MemoryScope.Workgroup, FC_BC, FC_DC, CoopMatMatrixUse.MatrixB>;
+typealias FcO = CoopMat<float, MemoryScope.Workgroup, FC_BR, FC_DC, CoopMatMatrixUse.MatrixAccumulator>;
+
+#if KV_FMT == FMT_Q8_0
+struct FcQ8Block { uint16_t d; int8_t q[32]; };
+half fc_decode_q8(FcQ8Block* b, uint32_t blockCoord[2], uint32_t c[2])
+{
+    return half(h2f(b.d) * float(b.q[c[1]]));
+}
+#elif KV_FMT != FMT_F16
+#error "fc2 takes f16 or q8_0 caches"
+#endif
+
+float fc_max(float a, float b) { return max(a, b); }
+float fc_add(float a, float b) { return a + b; }
+float fc_first(float a, float b) { return a; }
+
+// The scaled scores of one tile with the causal mask: key j0 + c is visible to query t0 + r when j0 + c <= nPast + t0 + r.
+struct FcMask : IFunc<float, uint32_t, uint32_t, float>
+{
+    int lim;   // nPast + t0 - j0
+    float operator()(uint32_t r, uint32_t c, float v)
+    {
+        return int(c) <= lim + int(r) ? v * SCALE : -1e30;
+    }
+};
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void fc2(uint3 gid : SV_GroupID, uniform Params p)
+{
+    uint h = gid.x, t0 = gid.y * FC_BR;
+    uint hk = h / (HQ / HKV);
+#if MULTI_SEQ
+    int4 run = int4(p.runs[gid.z * 4], p.runs[gid.z * 4 + 1], p.runs[gid.z * 4 + 2], p.runs[gid.z * 4 + 3]);
+    if (t0 >= uint(run.z)) return;
+#if MIX_RUN > 0
+    if (uint(run.z) < MIX_RUN) return;
+#endif
+    uint nPast = uint(run.w), qT = uint(run.z), qRow0 = uint(run.y), slot = uint(run.x);
+#else
+    uint nPast = p.rt[RT_N_PAST];
+    t0 = ((p.T + FC_BR - 1) / FC_BR - 1 - gid.y) * FC_BR;   // the longest blocks first
+    uint qT = p.T, qRow0 = 0, slot = 0;
+#endif
+    uint L = nPast + min(qT, t0 + FC_BR);   // keys the block's last query sees
+
+    // Q rows qRow0 + t0 .. (clamped to zero past the run), columns h · QS1 + d of rows QS0 apart.
+    var lq = TensorLayout<2, CoopMatClampMode.Constant>().Dimension(qRow0 + qT, QS0).Stride(QS0, 1);
+    FcQ qa[FC_NQ];
+    [ForceUnroll]
+    for (uint k = 0; k < FC_NQ; k++)
+    {
+        FcQ32 q32 = FcQ32.Load(p.q, FcQ32(0.0), lq.Slice(qRow0 + t0, FC_BR, h * QS1 + k * FC_DK, FC_DK));
+        qa[k] = FcQ(q32);
+    }
+    // K / V tiles: cache rows (key j at seq_row(slot, j)), columns hk · KV_KS1 + d of rows KV_KS0 apart (q8_0: strides in blocks). A
+    // slice ends at its last visible key, so rows past it load as zeros. FC_NP > 1: every page's keys come from their own load, a slice
+    // of its FC_PB rows clipped to tile keys i · FC_PB .. (the clip moves the slice's origin there; elements outside it keep the matrix's
+    // values).
+#if KV_FMT == FMT_F16
+    half* kb = (half*)p.kc;
+    half* vb = (half*)p.vc;
+#define FC_LAYOUT(rEnd, S0) TensorLayout<2, CoopMatClampMode.Constant>().Dimension(rEnd, uint(S0)).Stride(uint(S0), 1)
+#define FC_DECODE
+#else
+    FcQ8Block* kb = (FcQ8Block*)p.kc;
+    FcQ8Block* vb = (FcQ8Block*)p.vc;
+#define FC_LAYOUT(rEnd, S0) TensorLayout<2, CoopMatClampMode.Constant>().Dimension(rEnd, uint(S0)).Stride(uint(S0 / 32), 1).BlockSize(1, 32)
+#define FC_DECODE , fc_decode_q8
+#endif
+    var kT = TensorView<2, false, 1, 0>();   // K rows are [keys, D]; the B operand of Q·Kᵀ is their transpose
+#if FC_NP > 1
+    var vI = TensorView<2, false, 0, 1>();
+#endif
+
+    FcO o[FC_NO];
+    [ForceUnroll] for (uint i = 0; i < FC_NO; i++) o[i] = FcO(0.0);
+    FcS m = FcS(-1e30), l = FcS(0.0);
+    for (uint j0 = 0; j0 < L; j0 += FC_BC)
+    {
+        uint r0[FC_NP], rEnd[FC_NP];
+        [ForceUnroll]
+        for (uint i = 0; i < FC_NP; i++)
+        {
+            uint j = j0 + i * FC_PB;
+            r0[i] = uint(seq_row(FC_PAGES, slot, j));
+            rEnd[i] = r0[i] + (L > j ? min(uint(FC_PB), L - j) : 0);
+        }
+        FcS s = FcS(0.0);
+        [ForceUnroll]
+        for (uint k = 0; k < FC_NQ; k++)
+        {
+#if FC_NP > 1
+            FcK kt = FcK(0.0);
+            [ForceUnroll]
+            for (uint i = 0; i < FC_NP; i++)
+            {
+                kt = FcK.Load(kb, kt, FC_LAYOUT(rEnd[i], KV_KS0).Slice(r0[i], FC_PB, hk * KV_KS1 + k * FC_DK, FC_DK),
+                              kT.Clip(0, FC_DK, i * FC_PB, FC_PB) FC_DECODE);
+            }
+#else
+            FcK kt = FcK.Load(kb, FcK(0.0), FC_LAYOUT(rEnd[0], KV_KS0).Slice(r0[0], FC_BC, hk * KV_KS1 + k * FC_DK, FC_DK), kT FC_DECODE);
+#endif
+            s = coopMatMulAdd<float, false>(qa[k], kt, s);
+        }
+        FcMask mask;
+        mask.lim = int(nPast + t0) - int(j0);
+        s = s.MapElement(mask);
+        FcS mx = s.ReduceRow<FC_BC>(fc_max);
+        FcS corr;
+        for (uint e = 0; e < FcS.GetLength(); e++)
+        {
+            float mNew = max(m[e], mx[e]);
+            corr[e] = exp(m[e] - mNew);
+            m[e] = mNew;
+            s[e] = s[e] > -1e29 ? exp(s[e] - mNew) * FC_P_SCALE : 0.0;
+        }
+        FcS ps = s.ReduceRow<FC_BC>(fc_add);
+        for (uint e = 0; e < FcS.GetLength(); e++)
+        {
+            l[e] = l[e] * corr[e] + ps[e];
+        }
+        FcP pa = FcP(s);
+        FcO c = corr.ReduceRow<FC_DC>(fc_first);
+        [ForceUnroll]
+        for (uint i = 0; i < FC_NO; i++)
+        {
+#if FC_NP > 1
+            FcV v = FcV(0.0);
+            [ForceUnroll]
+            for (uint pp = 0; pp < FC_NP; pp++)
+            {
+                v = FcV.Load(vb, v, FC_LAYOUT(rEnd[pp], KV_VS0).Slice(r0[pp], FC_PB, hk * KV_VS1 + i * FC_DC, FC_DC),
+                             vI.Clip(pp * FC_PB, FC_PB, 0, FC_DC) FC_DECODE);
+            }
+#else
+            FcV v = FcV.Load(vb, FcV(0.0), FC_LAYOUT(rEnd[0], KV_VS0).Slice(r0[0], FC_BC, hk * KV_VS1 + i * FC_DC, FC_DC) FC_DECODE);
+#endif
+            o[i] = coopMatMulAdd<float, false>(pa, v, o[i] * c);
+        }
+    }
+
+    // o / l into rows qRow0 + t0 .. of [T, HQ, DV] (rows past the run dropped).
+    for (uint e = 0; e < FcS.GetLength(); e++)
+    {
+        l[e] = l[e] > 0 ? 1.0 / l[e] : 0.0;
+    }
+    var lo = TensorLayout<2, CoopMatClampMode.Constant>().Dimension(qRow0 + qT, HQ * DV).Stride(HQ * DV, 1);
+    [ForceUnroll]
+    for (uint i = 0; i < FC_NO; i++)
+    {
+        FcO f = l.ReduceRow<FC_DC>(fc_first);
+        (o[i] * f).Store(p.o, lo.Slice(qRow0 + t0, FC_BR, h * DV + i * FC_DC, FC_DC));
+    }
 }
 #endif
 

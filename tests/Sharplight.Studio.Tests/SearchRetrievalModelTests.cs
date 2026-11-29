@@ -1,0 +1,256 @@
+using Sharplight.Llm.Embeddings;
+using Sharplight.Models;
+using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Library;
+using Sharplight.Studio.Services.Search;
+using Sharplight.Studio.Tests.Fakes;
+using Sharplight.Studio.ViewModels.Search;
+
+namespace Sharplight.Studio.Tests;
+
+/// <summary>The Search page with SPLADE (sparse) and ColBERT (late-interaction) models over fakes, their index store and the kind detection.</summary>
+public sealed class SearchRetrievalModelTests
+{
+    private static string Documents(TestServices services)
+    {
+        string folder = Path.Combine(services.Directory, "docs");
+        Directory.CreateDirectory(Path.Combine(folder, "sub"));
+        File.WriteAllText(Path.Combine(folder, "pets.md"), "The cat sleeps. The dog barks. A cat and a cat and another cat.");
+        File.WriteAllText(Path.Combine(folder, "sub", "sea.txt"), "The ship left the harbour. The ship engine roared.");
+        File.WriteAllText(Path.Combine(folder, "money.txt"), "Tax tax tax. Pay your tax.");
+        return folder;
+    }
+
+    private static async Task RunAsync(SearchPageViewModel page, System.Windows.Input.ICommand command)
+    {
+        command.Execute(null);
+        var item = page.Queue.Items.Last();
+        await item.Completion.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.True(item.Status == ViewModels.Inference.RunStatus.Completed, item.Detail + item.StatusText);
+    }
+
+    [Fact]
+    public async Task ASparseModel_IndexesSparseVectors_SearchesThemByDotProduct_AndTheStoredIndexComesBack()
+    {
+        using var services = new TestServices();
+        var splade = new FakeSparseEmbedder();
+        services.Runtime.Add(new FakeModel("fake-splade") { Kind = ModelKinds.SparseEmbedding, Clients = { [typeof(ISparseEmbedder)] = splade } });
+        var page = new SearchPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        Assert.True(page.HasModel);
+        page.SetFolder(Documents(services));
+        await RunAsync(page, page.IndexCommand);
+        Assert.Equal("3 documents, 3 passages, fake-splade (sparse)", page.IndexSummary);
+
+        page.Query = "where is the ship engine";
+        await RunAsync(page, page.SearchCommand);
+        Assert.Single(page.Results);   // the inverted index leaves out passages that share no term
+        Assert.Equal(Path.Combine("sub", "sea.txt"), page.Results[0].FileName);
+        Assert.Equal(3, page.Results[0].Hit.Score, 3);   // ship 2 × 1 + engine 1 × 1
+
+        // The expansion term finds the cat passage; hybrid fuses it with BM25.
+        page.Panel.Apply(new Dictionary<string, string> { ["mode"] = SearchMode.Hybrid });
+        page.Query = "kitten";
+        await RunAsync(page, page.SearchCommand);
+        Assert.Equal("pets.md", page.Results[0].FileName);
+
+        // A restart: the stored sparse index loads and searches without encoding a passage again.
+        splade.Texts.Clear();
+        var reopened = new SearchPageViewModel(services.Services, new FakeNavigator());
+        await reopened.ActivateAsync();
+        reopened.SetFolder(page.FolderPath);
+        await reopened.StoredIndexLoad;
+        Assert.Equal(page.IndexSummary, reopened.IndexSummary);
+        reopened.Panel.Apply(new Dictionary<string, string> { ["mode"] = SearchMode.Semantic });
+        reopened.Query = "tax";
+        await RunAsync(reopened, reopened.SearchCommand);
+        Assert.Equal("money.txt", reopened.Results[0].FileName);
+        Assert.Equal(4, reopened.Results[0].Hit.Score, 2);
+        Assert.Equal(["tax"], splade.Texts);
+    }
+
+    [Fact]
+    public async Task ALateInteractionModel_IndexesTokenVectors_SearchesByMaxSim_AndSeesTheWholeOfLongPassages()
+    {
+        using var services = new TestServices();
+        var colbert = new FakeMultiVectorEmbedder { DocumentLength = 8 };
+        services.Runtime.Add(new FakeModel("fake-colbert") { Kind = ModelKinds.MultiVectorEmbedding, Clients = { [typeof(IMultiVectorEmbedder)] = colbert } });
+        string folder = Documents(services);
+        File.WriteAllText(Path.Combine(folder, "long.txt"), "one two three four five six seven eight nine ten eleven twelve volcano");
+        var page = new SearchPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        page.SetFolder(folder);
+        await RunAsync(page, page.IndexCommand);
+        Assert.Equal("4 documents, 4 passages, fake-colbert (token vectors)", page.IndexSummary);
+        Assert.All(colbert.Documents, document => Assert.True(colbert.Tokenize(document, query: false).Length < colbert.DocumentLength, document));
+
+        page.Query = "ship engine";
+        await RunAsync(page, page.SearchCommand);
+        Assert.Equal(Path.Combine("sub", "sea.txt"), page.Results[0].FileName);
+        Assert.Equal(1, page.Results[0].Hit.Score, 3);   // both query words find their vector: mean best cosine 1
+
+        // The last word of a passage longer than the document length is found (the passage was encoded in pieces).
+        page.Query = "volcano";
+        await RunAsync(page, page.SearchCommand);
+        Assert.Equal("long.txt", page.Results[0].FileName);
+
+        var reopened = new SearchPageViewModel(services.Services, new FakeNavigator());
+        await reopened.ActivateAsync();
+        reopened.SetFolder(folder);
+        await reopened.StoredIndexLoad;
+        Assert.Equal(page.IndexSummary, reopened.IndexSummary);
+        reopened.Query = "volcano";
+        await RunAsync(reopened, reopened.SearchCommand);
+        Assert.Equal("long.txt", reopened.Results[0].FileName);
+    }
+
+    [Fact]
+    public async Task AColbertModel_IsOfferedAsReranker_AndReranksByMaxSim()
+    {
+        using var services = new TestServices();
+        var embedder = new FakeTextEmbedder();
+        services.Runtime.Add(new FakeModel("fake-embed") { Kind = ModelKindCatalog.Embeddings, Embedder = embedder });
+        var colbert = new FakeMultiVectorEmbedder();
+        var page = new SearchPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        Assert.False(page.CanRerank);
+        services.Runtime.Add(new FakeModel("fake-colbert") { Kind = ModelKinds.MultiVectorEmbedding, Reranker = colbert, Clients = { [typeof(IMultiVectorEmbedder)] = colbert } });
+        Assert.True(page.CanRerank);
+        Assert.Equal("fake-embed", page.SelectedModel?.Id);
+
+        page.SetFolder(Documents(services));
+        await RunAsync(page, page.IndexCommand);
+        page.Panel.Apply(new Dictionary<string, string> { ["rerank"] = "true", ["topk"] = "1" });
+        page.Query = "cat";
+        await RunAsync(page, page.SearchCommand);
+        Assert.Equal(["cat"], colbert.Reranked);
+        Assert.Equal("pets.md", Assert.Single(page.Results).FileName);
+        Assert.Equal("fake-colbert", page.History.Items[0].Record.Metadata["reranker"]);
+    }
+
+    [Fact]
+    public void TheStore_KeepsSparseAndTokenVectors()
+    {
+        using var services = new TestServices();
+        string folder = Path.Combine(services.Directory, "d");
+        string file = Path.Combine(services.Directory, "i.slsx");
+        var sparse = new SearchIndex(folder, "s", 1, [new IndexedChunk(Path.Combine(folder, "a.txt"), 0, "a", []) { Sparse = new SparseVector([3, 70000], [0.5f, 2.25f]) }])
+        {
+            Files = [new IndexedFile("a.txt", 1, 2, "h")],
+            Vectors = IndexVectors.Sparse,
+        };
+        SearchIndexStore.Save(file, sparse);
+        var loaded = SearchIndexStore.Load(file)!;
+        Assert.Equal(IndexVectors.Sparse, loaded.Vectors);
+        Assert.Equal([3, 70000], loaded.Chunks[0].Sparse!.Indices);
+        Assert.Equal([0.5f, 2.25f], loaded.Chunks[0].Sparse!.Values);
+
+        Half[] tokens = [(Half)1, (Half)0, (Half)0.5f, (Half)(-0.25f), (Half)0, (Half)1];
+        var multi = sparse with { Chunks = [new IndexedChunk(Path.Combine(folder, "a.txt"), 0, "a", []) { Tokens = tokens }], Vectors = IndexVectors.MultiVector, TokenDimensions = 3 };
+        SearchIndexStore.Save(file, multi);
+        loaded = SearchIndexStore.Load(file)!;
+        Assert.Equal((IndexVectors.MultiVector, 3), (loaded.Vectors, loaded.TokenDimensions));
+        Assert.Equal(tokens, loaded.Chunks[0].Tokens);
+        Assert.Equal(Path.Combine(folder, "a.txt"), loaded.Chunks[0].File);
+    }
+
+    [Fact]
+    public void TheStore_StillReadsVersion1Indexes()
+    {
+        using var services = new TestServices();
+        string file = Path.Combine(services.Directory, "v1.slsx");
+        using (var writer = new BinaryWriter(File.Create(file), System.Text.Encoding.UTF8))
+        {
+            writer.Write(0x58534C53);
+            writer.Write(1);
+            writer.Write("/d");
+            writer.Write("m");
+            writer.Write(1000);
+            writer.Write(150);
+            writer.Write(2);   // dimensions
+            writer.Write(1);
+            writer.Write("a.txt");
+            writer.Write(1L);
+            writer.Write(2L);
+            writer.Write("h");
+            writer.Write("");
+            writer.Write(1);
+            writer.Write(0);
+            writer.Write(0);
+            writer.Write(0);
+            writer.Write(0);
+            writer.Write("");
+            writer.Write("text");
+            writer.Write((Half)3);
+            writer.Write((Half)4);
+        }
+
+        var loaded = SearchIndexStore.Load(file)!;
+        Assert.Equal(IndexVectors.Dense, loaded.Vectors);
+        Assert.Equal([0.6f, 0.8f], loaded.Chunks[0].Vector);
+    }
+
+    [Fact]
+    public void Pieces_InvertedIndex_AndMerges()
+    {
+        string text = string.Join(' ', Enumerable.Range(0, 50).Select(i => $"w{i}"));
+        var pieces = LongTextSplitter.Split(text, piece => piece.Split(' ').Length + 2, 12);
+        Assert.All(pieces, piece => Assert.True(piece.Split(' ').Length + 2 < 12, piece));
+        Assert.Equal(text.Split(' '), pieces.SelectMany(piece => piece.Split(' ')));
+        Assert.Equal(["short"], LongTextSplitter.Split("short", _ => 3, 12));
+        Assert.Equal(4, LongTextSplitter.Split(text, _ => 100, 12, maxPieces: 4).Count);
+
+        var index = new SparseInvertedIndex([new SparseVector([1, 5], [1, 2]), null, new SparseVector([5], [3]), new SparseVector([7], [1])]);
+        Assert.Equal([(2, 3f), (0, 2f)], index.Search(new SparseVector([5, 9], [1, 1]), 10));
+
+        var merged = SparseSearchEncoder.Max([new SparseVector([1, 5], [1, 2]), new SparseVector([3, 5], [4, 1])]);
+        Assert.Equal([1, 3, 5], merged.Indices);
+        Assert.Equal([1f, 4f, 2f], merged.Values);
+
+        var joined = LateInteractionSearchEncoder.Join([new MultiVectorEmbedding(new float[] { 1, 0 }, 2), new MultiVectorEmbedding(new float[] { 0, 1, 1, 0 }, 2)], 2);
+        Assert.Equal(3, joined.Count);
+    }
+
+    [Theory]
+    [InlineData("""{"model_type":"bert","architectures":["HF_ColBERT"]}""", null, null, ModelKinds.MultiVectorEmbedding)]
+    [InlineData("""{"model_type":"modernbert","architectures":["ModernBertModel"]}""", """[{"idx":0,"type":"sentence_transformers.models.Transformer"},{"idx":1,"type":"pylate.models.Dense.Dense"}]""", """{"similarity_fn_name":"MaxSim"}""", ModelKinds.MultiVectorEmbedding)]
+    [InlineData("""{"model_type":"bert","architectures":["BertForMaskedLM"]}""", """[{"idx":0,"type":"sentence_transformers.sparse_encoder.models.MLMTransformer"},{"idx":1,"type":"sentence_transformers.sparse_encoder.models.SpladePooling"}]""", """{"similarity_fn_name":"dot"}""", ModelKinds.SparseEmbedding)]
+    [InlineData("""{"model_type":"bert","architectures":["BertModel"]}""", """[{"idx":0,"type":"sentence_transformers.models.Transformer"},{"idx":1,"type":"sentence_transformers.models.Pooling"}]""", """{"similarity_fn_name":"cosine"}""", ModelKindCatalog.Embeddings)]
+    public void CheckpointFolders_OfColbertAndSplade_GetTheirKinds(string config, string? modules, string? sentenceTransformers, string kind)
+    {
+        using var services = new TestServices();
+        string folder = Path.Combine(services.Directory, "model");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "config.json"), config);
+        if (modules is not null)
+        {
+            File.WriteAllText(Path.Combine(folder, "modules.json"), modules);
+        }
+
+        if (sentenceTransformers is not null)
+        {
+            File.WriteAllText(Path.Combine(folder, "config_sentence_transformers.json"), sentenceTransformers);
+        }
+
+        Assert.Equal(kind, ModelInspector.Inspect(folder).Kind);
+        Assert.True(ModelKindCatalog.For(kind).Runnable);
+    }
+
+    [Theory]
+    [InlineData("colbertv2.0", ModelKinds.MultiVectorEmbedding)]
+    [InlineData("answerai-colbert-small-v1", ModelKinds.MultiVectorEmbedding)]
+    [InlineData("GTE-ModernColBERT-v1", ModelKinds.MultiVectorEmbedding)]
+    [InlineData("splade-cocondenser-ensembledistil", ModelKinds.SparseEmbedding)]
+    [InlineData("Splade_PP_en_v1", ModelKinds.SparseEmbedding)]
+    public void TheReleasedFolders_GetTheirKinds(string folder, string kind)
+        => Assert.Equal(kind, ModelInspector.Inspect(RealStudioSession.Require("hf/" + folder)).Kind);
+
+    [Fact]
+    public void Packages_AreSortedByTheirMetadataAndGraphs()
+    {
+        Assert.Equal(ModelKinds.MultiVectorEmbedding, ModelInspector.KindOf(ModelKinds.TextGeneration, new HashSet<string> { "embed" }, "colbertv2.0", null, lateInteraction: true));
+        Assert.Equal(ModelKinds.SparseEmbedding, ModelInspector.KindOf(ModelKinds.TextGeneration, new HashSet<string> { "sparse_embed" }, "splade", null));
+        Assert.Equal(ModelKindCatalog.Embeddings, ModelInspector.KindOf(ModelKinds.TextGeneration, new HashSet<string> { "embed" }, "minilm", null));
+        Assert.Equal(ModelKinds.TextGeneration, ModelInspector.KindOf(ModelKinds.TextGeneration, new HashSet<string> { "decode", "embed" }, "qwen3", null, lateInteraction: true));
+    }
+}

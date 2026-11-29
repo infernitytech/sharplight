@@ -17,9 +17,21 @@ namespace Sharplight.Graph;
 /// <param name="PoolRopeGptj">The rotated channels pair up as interleaved (gptj) pairs instead of neox halves (attribute <c>pool_rope_style</c>).</param>
 /// <param name="PoolRopeLast">The rotated channels are the last R of the key instead of the first (attribute <c>pool_rope_last</c>).</param>
 /// <param name="OwnGroup">The row's own group is never a candidate: the tail lists all its visible positions (attribute <c>own_group</c>).</param>
+/// <param name="Sink">The leading positions [0, sink) that are always picked (attribute <c>sink</c>, plain selections only, default 0).</param>
+/// <param name="Nvfp4">
+/// The key cache rows hold [NVFP4-rounded key | raw key] (attribute <c>nvfp4</c>): positions are scored with the rounded half, mean groups average
+/// the raw half and round the mean to NVFP4 (Kolibri 1.1).
+/// </param>
 internal sealed record IndexerSelection(int Budget, int Group, bool Pooled, int Local, bool Tail, bool PerHead, bool Mean = false, float PoolNormEps = 0f,
-    int PoolRopeDims = 0, float PoolRopeBase = 10000f, int CandidateGroup = 0, bool PoolRopeGptj = false, bool PoolRopeLast = false, bool OwnGroup = false)
+    int PoolRopeDims = 0, float PoolRopeBase = 10000f, int CandidateGroup = 0, bool PoolRopeGptj = false, bool PoolRopeLast = false, bool OwnGroup = false,
+    int Sink = 0, bool Nvfp4 = false)
 {
+    /// <summary>Values per key cache row for keys of <paramref name="dims"/> channels: [key | gate] (pooled) or [rounded | raw] (NVFP4) hold two halves.</summary>
+    public int RowValues(int dims) => Pooled || Nvfp4 ? 2 * dims : dims;
+
+    /// <summary>Whether some positions are always picked by a plain selection (<see cref="Sink"/> or <see cref="Local"/> with groups of one position).</summary>
+    public bool Forced => Group == 1 && (Sink > 0 || Local > 0);
+
     /// <summary>Output entries per selection row: the budget plus the tail's G − 1 entries (G with <see cref="OwnGroup"/>).</summary>
     public int Width => Budget + (Tail ? (OwnGroup ? Group : Group - 1) : 0);
 
@@ -53,7 +65,8 @@ internal sealed record IndexerSelection(int Budget, int Group, bool Pooled, int 
         string score = a.Get("group_score", "max");
         var selection = new IndexerSelection((int)budget, (int)group, score == "pooled", (int)a.Get("local", 0L), a.Get("tail", false), a.Get("per_head", false),
             score == "mean", a.Get("pool_norm_eps", 0f), (int)a.Get("pool_rope_dims", 0L), a.Get("pool_rope_base", 10000f),
-            (int)a.Get("candidate_group", 0L), a.Get("pool_rope_style", "neox") == "gptj", a.Get("pool_rope_last", false), a.Get("own_group", false));
+            (int)a.Get("candidate_group", 0L), a.Get("pool_rope_style", "neox") == "gptj", a.Get("pool_rope_last", false), a.Get("own_group", false),
+            (int)a.Get("sink", 0L), a.Get("nvfp4", false));
         if (budget < 1 || group < 1 || budget % group != 0)
         {
             throw new ArgumentException($"IndexerTopK needs k >= 1 as a multiple of group (k {budget}, group {group}).");
@@ -74,9 +87,19 @@ internal sealed record IndexerSelection(int Budget, int Group, bool Pooled, int 
             throw new ArgumentException("IndexerTopK: own_group needs tail and no local groups.");
         }
 
-        if (selection.CandidateGroup < 0 || (selection.CandidateGroup > 0 && (group != 1 || selection.PerHead || selection.Local > 0)))
+        if (selection.CandidateGroup < 0 || (selection.CandidateGroup > 0 && (group != 1 || selection.PerHead)))
         {
-            throw new ArgumentException("IndexerTopK: candidate_group needs a plain selection (group 1, head weights, no local groups).");
+            throw new ArgumentException("IndexerTopK: candidate_group needs a plain selection (group 1, head weights).");
+        }
+
+        if (selection.Sink < 0 || (selection.Sink > 0 && group != 1))
+        {
+            throw new ArgumentException($"IndexerTopK: sink {selection.Sink} needs a plain selection (group 1).");
+        }
+
+        if (selection.Nvfp4 && selection.Pooled)
+        {
+            throw new ArgumentException("IndexerTopK: nvfp4 key rows cannot be pooled groups.");
         }
 
         return selection;

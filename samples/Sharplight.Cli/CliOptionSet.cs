@@ -112,6 +112,12 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         Description = "Enable the model's thinking mode (only for image prompts, where the chat template is always used).",
     };
 
+    private readonly Option<string?> _reasoningEffort = new("--reasoning-effort")
+    {
+        HelpName = "effort",
+        Description = "Reasoning effort of models that steer their layers by it (Raon-1: none, low, medium, high, xhigh, max; none = thinking off); default: the model's.",
+    };
+
     private readonly Option<int> _speculateMtp = OptionFactory.Integer("--speculate-mtp",
         "Speculative decoding with the model's multi-token-prediction head: draft this many tokens per step (0 = off).", 0, minimum: 0, helpName: "tokens");
 
@@ -164,6 +170,7 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         command.Options.Add(_temperature);
         command.Options.Add(_chat);
         command.Options.Add(_think);
+        command.Options.Add(_reasoningEffort);
         command.Options.Add(_speculateMtp);
         command.Options.Add(_speculateNgram);
         command.Validators.Add(ValidateCombination);
@@ -211,7 +218,8 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
             parseResult.GetValue(_chat),
             parseResult.GetValue(_think),
             parseResult.GetValue(_speculateMtp),
-            parseResult.GetValue(_speculateNgram));
+            parseResult.GetValue(_speculateNgram),
+            parseResult.GetValue(_reasoningEffort));
 
         var runtime = _runtime.Read(parseResult);
         var pull = _pull.Read(parseResult, log => PrecompileTargets.Create(sampleRuntime, true, runtime.UseCpu, runtime.ContextLength,

@@ -62,4 +62,23 @@ public static partial class StandardOps
         var n = i[0].Shape.Rank == 0 ? Dim.Of(1) : i[0].Shape[0] * i[0].Shape.InnerElements;
         return [new(i[0].Type, new Shape(count)), new(DataType.I32, new Shape(count)), new(DataType.I32, new Shape(n)), new(DataType.I32, new Shape(count))];
     });
+
+    /// <summary>
+    /// Decodes one encoded image file (bytes as i32 values 0..255, a 1-D tensor of any length) on the host → i32 pixels in HWC order
+    /// (values 0..255). Attribute <c>channels</c> (long, 1 or 3) and <c>pixel_format</c> (string: <c>rgb</c>, <c>bgr</c> or
+    /// <c>grayscale</c>; the provider's codecs define the supported file formats). With <c>height</c> and <c>width</c> (long) the output is
+    /// <c>[height, width, channels]</c> and a run whose image has another size fails. Otherwise both sides are data dependent and the output
+    /// is the flattened <c>[count, channels]</c> (<c>count</c> = height · width, the dynamic symbol <c>count_symbol</c>); the op also
+    /// publishes the decoded height and width as the dynamic symbols <c>height_symbol</c> and <c>width_symbol</c>, which no shape uses.
+    /// </summary>
+    public static readonly OpSchema ImageDecode = new("ImageDecode", OpCategory.Data, 1, 1, (i, a) =>
+    {
+        long channels = a.Get<long>("channels");
+        if (a.Get("count_symbol", "") is { Length: > 0 } count)
+        {
+            return [new(DataType.I32, new Shape(Dim.Sym(count), channels))];
+        }
+
+        return [new(DataType.I32, new Shape(a.Get<long>("height"), a.Get<long>("width"), channels))];
+    });
 }

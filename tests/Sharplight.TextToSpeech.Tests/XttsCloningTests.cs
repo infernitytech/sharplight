@@ -110,7 +110,7 @@ public class XttsCloningTests
         double seconds = cloned.Audio.Samples.Length / (double)cloned.Audio.SampleRate;
 
         float[] Embed(Sharplight.Audio.AudioBuffer audio)
-            => cloning.SpeakerEmbedding(Sharplight.Audio.AudioResampler.Resample(audio.ToMono().Samples, 1, audio.SampleRate, 16000));
+            => cloning.SpeakerEmbedding(Sharplight.Audio.AudioResampler.Resample(audio.ToMono().Samples.Span, 1, audio.SampleRate, 16000));
         var target = Embed(recording);
         double clonedSimilarity = Dot(target, Embed(cloned.Audio));
         double builtInSimilarity = Dot(target, Embed(builtIn.Audio));

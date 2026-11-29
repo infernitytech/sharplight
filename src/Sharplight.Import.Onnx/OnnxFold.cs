@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Sharplight.Tensors;
 
 namespace Sharplight.Import.Onnx;
@@ -6,8 +7,8 @@ namespace Sharplight.Import.Onnx;
 internal static partial class OnnxFold
 {
     /// <summary>Ops that can be evaluated when all their inputs are constants.</summary>
-    public static readonly HashSet<string> Ops =
-    [
+    public static readonly FrozenSet<string> Ops = new HashSet<string>
+    {
         "Constant", "Identity", "Dropout", "Cast", "Shape", "Size", "Add", "Sub", "Mul", "Div", "Pow", "Max", "Min", "Sum", "Neg", "Abs", "Sqrt", "Exp", "Log",
         "Reciprocal", "Floor", "Ceil", "Relu", "Sigmoid", "Tanh", "Erf", "Not", "Equal", "Less", "Greater", "LessOrEqual", "GreaterOrEqual", "And", "Or",
         "Where", "Gather", "Unsqueeze", "Squeeze", "Concat", "Slice", "Reshape", "Flatten", "Transpose", "Expand", "Range", "ConstantOfShape", "Split",
@@ -15,8 +16,8 @@ internal static partial class OnnxFold
         "Sin", "Cos", "Tan", "Asin", "Acos", "Atan", "Sinh", "Cosh", "Asinh", "Acosh", "Atanh", "Round", "Sign", "Softplus", "Softsign", "Mod", "IsNaN", "IsInf",
         "Tile", "NonZero", "EyeLike", "QuantizeLinear", "DequantizeLinear", "CastLike", "ArgMax", "ArgMin", "BatchNormalization",
         "MatMul",
-        "HannWindow", "HammingWindow", "BlackmanWindow", "MelWeightMatrix",
-    ];
+        "HannWindow", "HammingWindow", "BlackmanWindow", "MelWeightMatrix", "ImageDecoder",
+    }.ToFrozenSet();
 
     /// <summary>
     /// Most multiply-adds of a MatMul evaluated on the host. Small constant matmuls (Swin V2's continuous position bias MLP over its
@@ -152,6 +153,8 @@ internal static partial class OnnxFold
                 return [Input(n, ins, 0).CastTo((int)n.Int("to", OnnxType.Float), n.Int("saturate", 1) != 0)];
             case "Shape":
                 return FoldShape(n, ins);
+            case "ImageDecoder":
+                return [FoldImageDecoder(n, ins)];
             case "Size":
                 return [OnnxConst.ScalarInt(Input(n, ins, 0).Count)];
             case "Add":

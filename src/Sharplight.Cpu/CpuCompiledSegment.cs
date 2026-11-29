@@ -27,6 +27,8 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
     private readonly List<(CpuOp Op, TRef[] Touches)> _steps = [];
     private readonly List<Buf> _bufs = [];
     private readonly List<TRef> _allRefs = [];
+    /// <summary>Steps that may write their output over a dying input (<see cref="OfferInPlace"/>).</summary>
+    private readonly List<(Buf X, Buf Y, int Step)> _inPlace = [];
     private readonly List<nint> _owned = [];
     /// <summary>Weight memory held through <see cref="CompileOptions.SharedWeights"/> (freed with the last holder).</summary>
     private readonly List<IDisposable> _leases = [];
@@ -55,10 +57,12 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             }
 
             IndexConsumers();
+            PlanConcatsInPlace();
             var progress = new LoadProgressCounter(options.Progress, LoadStage.Compiling, segment.Nodes.Count, device.Info.Name);
             foreach (var node in segment.Nodes)
             {
                 options.CancellationToken.ThrowIfCancellationRequested();
+                _lowering++;
                 if (!_absorbed.Contains(node))
                 {
                     Lower(node, device);
@@ -89,6 +93,9 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
 
     /// <inheritdoc />
     public long DeviceMemoryBytes => _arenaBytes + _ownedBytes + _weightBytes;
+
+    /// <summary>The ops of the compiled steps, in order (tests).</summary>
+    internal IReadOnlyList<CpuOp> Ops => _steps.Select(s => s.Op).ToList();
 
     /// <summary>Bytes of the shared activation arena.</summary>
     public long ArenaBytes => _arenaBytes;

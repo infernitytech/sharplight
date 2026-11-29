@@ -20,7 +20,7 @@ namespace Sharplight.Architectures;
 /// One instance tracks the checkpoints of one graph under construction; <see cref="Reset"/> starts a new graph.
 /// Variant (Inkling 2): with <paramref name="normalizedValues"/> the result mixes the normalized rows instead of the raw ones, and every score is
 /// multiplied by <paramref name="scoreScale"/> (H^(-1/2) there: the mix is a one-query attention over the normalized rows); the caller decides
-/// when it banks (<see cref="Push"/>) and mixes (<see cref="Mix"/>), and may save and restore the bank (<see cref="Save"/>, <see cref="Restore"/>)
+/// when it banks (<see cref="Push"/>) and mixes (<see cref="Mix(GraphBuilder, Value, Value, int, string)"/>), and may save and restore the bank (<see cref="Save"/>, <see cref="Restore"/>)
 /// or open a bank over the checkpoints added since a saved one (<see cref="Since"/>).
 /// </remarks>
 internal sealed class AttentionResiduals(int blockSize, float eps, bool normalizedValues = false, float scoreScale = 1f)

@@ -1,0 +1,66 @@
+## ResNet-50 v1-12 b1, Ryzen 9 9950X, cores 8-15 (CCD 1), 8 threads, OnnxBench --runs 60, SHARPLIGHT_CPU_PROFILE=min (sum of per-op minima)
+cpu profile (sum of per-op minima): 4.875 ms
+  Conv.cl+Relu                                 2.324 ms  47.7%     17 ops
+  Conv.cl.1x1+Add+Relu                         1.238 ms  25.4%     16 ops
+  Conv.cl.1x1+Relu                             0.885 ms  18.2%     16 ops
+  Conv.cl.1x1                                  0.262 ms   5.4%      4 ops
+  MatMul.F32 1000x2048+Bias                    0.157 ms   3.2%      1 ops
+  Pool.cl.max                                  0.008 ms   0.2%      1 ops
+  Pool.cl.global.avg                           0.001 ms   0.0%      1 ops
+slowest instances:
+  Conv.cl+Relu                 1x512x7x7>512 k3s1 231MF tasks 16x1      213.5 us
+  Conv.cl+Relu                 1x512x7x7>512 k3s1 231MF tasks 16x1      212.5 us
+  Conv.cl+Relu                 1x512x7x7>512 k3s1 231MF tasks 16x1      212.0 us
+  Conv.cl.1x1+Add+Relu         1x1024x14x14>2048 k1s2 206MF tasks 64x2     189.0 us
+  MatMul.F32 1000x2048+Bias                                             156.9 us
+  Conv.cl+Relu                 1x3x224x224>64 k7s2 236MF rows tasks 1x88     135.7 us
+  Conv.cl+Relu                 1x256x14x14>256 k3s1 231MF tasks 8x5     130.9 us
+  Conv.cl+Relu                 1x256x14x14>256 k3s1 231MF tasks 8x5     129.5 us
+  Conv.cl+Relu                 1x256x14x14>256 k3s1 231MF tasks 8x5     129.4 us
+  Conv.cl+Relu                 1x256x14x14>256 k3s1 231MF tasks 8x5     128.9 us
+  Conv.cl+Relu                 1x256x14x14>256 k3s1 231MF tasks 8x5     124.0 us
+  Conv.cl+Relu                 1x256x14x14>256 k3s1 231MF tasks 8x5     121.7 us
+  Conv.cl.1x1+Add+Relu         1x512x28x28>1024 k1s2 206MF tasks 16x4     112.8 us
+  Conv.cl+Relu                 1x128x28x28>128 k3s1 231MF tasks 2x49     112.7 us
+  Conv.cl+Relu                 1x128x28x28>128 k3s1 231MF tasks 2x49     112.5 us
+  Conv.cl+Relu                 1x128x28x28>128 k3s1 231MF tasks 2x49     112.5 us
+  Conv.cl+Relu                 1x64x56x56>64 k3s1 231MF tasks 1x98      112.4 us
+  Conv.cl+Relu                 1x128x28x28>128 k3s1 231MF tasks 2x49     112.1 us
+  Conv.cl+Relu                 1x64x56x56>64 k3s1 231MF tasks 1x98      111.9 us
+  Conv.cl+Relu                 1x64x56x56>64 k3s1 231MF tasks 1x98      111.6 us
+  Conv.cl.1x1+Add+Relu         1x256x56x56>512 k1s2 206MF tasks 1x98     106.2 us
+  Conv.cl.1x1+Relu             1x2048x7x7>512 k1s1 103MF tasks 16x2      96.7 us
+  Conv.cl.1x1+Relu             1x2048x7x7>512 k1s1 103MF tasks 16x2      96.4 us
+  Conv.cl.1x1+Add+Relu         1x512x7x7>2048 k1s1 103MF tasks 64x1      90.3 us
+  Conv.cl.1x1                  1x512x7x7>2048 k1s1 103MF tasks 64x1      90.0 us
+  Conv.cl.1x1+Add+Relu         1x512x7x7>2048 k1s1 103MF tasks 64x1      88.3 us
+  Conv.cl.1x1+Add+Relu         1x256x14x14>1024 k1s1 103MF tasks 32x2      61.4 us
+  Conv.cl.1x1+Add+Relu         1x256x14x14>1024 k1s1 103MF tasks 32x2      61.3 us
+  Conv.cl.1x1+Add+Relu         1x256x14x14>1024 k1s1 103MF tasks 32x2      61.0 us
+  Conv.cl.1x1+Add+Relu         1x256x14x14>1024 k1s1 103MF tasks 32x2      61.0 us
+  Conv.cl.1x1+Add+Relu         1x256x14x14>1024 k1s1 103MF tasks 32x2      60.7 us
+  Conv.cl.1x1+Add+Relu         1x128x28x28>512 k1s1 103MF tasks 1x49      59.8 us
+  Conv.cl.1x1+Relu             1x1024x14x14>256 k1s1 103MF tasks 2x25      59.4 us
+  Conv.cl.1x1+Add+Relu         1x128x28x28>512 k1s1 103MF tasks 1x49      58.9 us
+  Conv.cl.1x1+Add+Relu         1x128x28x28>512 k1s1 103MF tasks 1x49      58.9 us
+  Conv.cl.1x1+Relu             1x1024x14x14>256 k1s1 103MF tasks 2x25      58.7 us
+  Conv.cl.1x1                  1x256x14x14>1024 k1s1 103MF tasks 32x2      58.6 us
+  Conv.cl.1x1+Relu             1x1024x14x14>256 k1s1 103MF tasks 2x25      58.5 us
+  Conv.cl.1x1+Relu             1x1024x14x14>256 k1s1 103MF tasks 2x25      57.8 us
+  Conv.cl.1x1+Add+Relu         1x64x56x56>256 k1s1 103MF tasks 1x66      57.5 us
+  Conv.cl.1x1+Relu             1x1024x14x14>256 k1s1 103MF tasks 2x25      57.4 us
+  Conv.cl.1x1+Relu             1x512x28x28>128 k1s1 103MF tasks 1x49      57.2 us
+  Conv.cl.1x1                  1x64x56x56>256 k1s1 103MF tasks 1x66      57.1 us
+  Conv.cl.1x1                  1x128x28x28>512 k1s1 103MF tasks 1x49      56.3 us
+  Conv.cl.1x1+Relu             1x512x28x28>128 k1s1 103MF tasks 1x49      56.1 us
+  Conv.cl.1x1+Add+Relu         1x64x56x56>256 k1s1 103MF tasks 1x66      56.1 us
+  Conv.cl.1x1+Relu             1x512x28x28>128 k1s1 103MF tasks 1x49      56.0 us
+  Conv.cl.1x1+Add+Relu         1x64x56x56>256 k1s1 103MF tasks 1x66      55.0 us
+  Conv.cl.1x1+Relu             1x256x56x56>64 k1s1 103MF tasks 1x66      51.3 us
+  Conv.cl.1x1+Relu             1x256x56x56>64 k1s1 103MF tasks 1x66      51.1 us
+  Conv.cl.1x1+Relu             1x1024x14x14>512 k1s2 51MF tasks 16x2      47.4 us
+  Conv.cl.1x1+Relu             1x512x28x28>256 k1s2 51MF tasks 1x25      35.1 us
+  Conv.cl.1x1+Relu             1x256x56x56>128 k1s2 51MF tasks 1x49      29.5 us
+  Conv.cl.1x1+Relu             1x64x56x56>64 k1s1 26MF tasks 1x33        16.2 us
+  Pool.cl.max                  64x112x112 k3x3s2 ps 64 tasks 56x1         7.8 us
+  Pool.cl.global.avg           2048x7x7 tasks 1x32                        1.5 us

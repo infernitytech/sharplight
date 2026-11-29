@@ -27,6 +27,15 @@ public static class SharplightApiNames
     /// <summary>Sharplight <c>POST /v1/timeseries/forecast</c>.</summary>
     public const string TimeSeriesForecast = "timeseries.forecast";
 
+    /// <summary>Sharplight <c>POST /v1/classify</c>.</summary>
+    public const string Classify = "classify";
+
+    /// <summary>Sharplight <c>POST /v1/classify/zero-shot</c>.</summary>
+    public const string ClassifyZeroShot = "classify.zero-shot";
+
+    /// <summary>Sharplight <c>POST /v1/classify/tokens</c>.</summary>
+    public const string ClassifyTokens = "classify.tokens";
+
     /// <summary>Anthropic <c>POST /v1/messages</c>.</summary>
     public const string AnthropicMessages = "anthropic.messages";
 
@@ -53,6 +62,9 @@ public static class SharplightApiNames
         ("/v1/audio/translations", OpenAiAudioTranslations),
         ("/v1/images/generations", OpenAiImagesGenerations),
         ("/v1/timeseries/forecast", TimeSeriesForecast),
+        ("/v1/classify/zero-shot", ClassifyZeroShot),
+        ("/v1/classify/tokens", ClassifyTokens),
+        ("/v1/classify", Classify),
         ("/rerank", Rerank),
         ("/v1/models/{id}", ModelsGet),
         ("/v1/models", ModelsList),

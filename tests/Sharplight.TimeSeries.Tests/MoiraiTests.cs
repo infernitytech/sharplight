@@ -35,6 +35,58 @@ public class MoiraiTests
         }
     }
 
+    // Several targets and covariates packed as variates (#112; refs/<name>-multivariate.json from reference_moirai.py --multivariate): Moirai2Forecast's
+    // quantiles of every target exactly, horizons beyond one pass included (the reference fixes uni2ts' multi-target recursion, see the script).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Moirai2_multivariate_forecasts_match_the_reference(bool gpu)
+    {
+        const string name = "moirai-2.0-R-small";
+        string multivariate = name + "-multivariate";
+        TimeSeriesModels.Require(TimeSeriesModels.Model(name), TimeSeriesModels.Reference(multivariate));
+        using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu), TimeSeriesModels.Model(name));
+        using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
+        Assert.True(forecaster.SupportsCovariates);
+        foreach (var expected in TimeSeriesModels.MultivariateCases(multivariate))
+        {
+            var forecast = await forecaster.ForecastAsync(expected.Request, new TimeSeriesForecastOptions { Horizon = expected.Horizon, QuantileLevels = expected.Levels },
+                TestContext.Current.CancellationToken);
+            Assert.Equal(expected.Quantiles.Length, forecast.Targets.Count);
+            for (int d = 0; d < forecast.Targets.Count; d++)
+            {
+                var target = forecast.Targets[d];
+                Assert.Equal(expected.Horizon, target.Horizon);
+                double error = TimeSeriesModels.RelativeError(target.Quantiles, expected.Quantiles[d]);
+                double meanError = TimeSeriesModels.RelativeError([target.Mean], [expected.Mean[d]]);
+                TestContext.Current.TestOutputHelper?.WriteLine($"{expected.Name} target {d}: quantile error {error:E2}, point error {meanError:E2} (of the forecast's range)");
+                Assert.True(error < 1e-4, $"{expected.Name} target {d}: quantile error {error:E2}");
+                Assert.True(meanError < 1e-4, $"{expected.Name} target {d}: point error {meanError:E2}");
+            }
+        }
+    }
+
+    // A request with one target and no covariates is the univariate call; covariates change the forecast.
+    [Fact]
+    public async Task Moirai2_univariate_requests_take_the_univariate_path_and_covariates_matter()
+    {
+        const string name = "moirai-2.0-R-small";
+        TimeSeriesModels.Require(TimeSeriesModels.Model(name), TimeSeriesModels.Reference(name));
+        using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu: false), TimeSeriesModels.Model(name));
+        using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
+        var history = TimeSeriesModels.Cases(name)[0].History;
+        var options = new TimeSeriesForecastOptions { Horizon = 40 };
+        var single = await forecaster.ForecastAsync(history, options, TestContext.Current.CancellationToken);
+        var request = await forecaster.ForecastAsync(TimeSeriesForecastRequest.Univariate(history), options, TestContext.Current.CancellationToken);
+        Assert.Equal(single.Quantiles, request.Targets[0].Quantiles);
+        var covariate = new TimeSeriesCovariate { Name = "ramp", History = Enumerable.Range(0, history.Length).Select(i => (float)Math.Sin(i * 0.3)).ToArray() };
+        var withCovariate = await forecaster.ForecastAsync(new TimeSeriesForecastRequest { Targets = [history], Covariates = [covariate] }, options,
+            TestContext.Current.CancellationToken);
+        Assert.NotEqual(single.Quantiles[4], withCovariate.Targets[0].Quantiles[4]);
+        await Assert.ThrowsAsync<ArgumentException>(() => forecaster.ForecastAsync(new TimeSeriesForecastRequest { Targets = [history, history[..^1]] }, options,
+            TestContext.Current.CancellationToken));
+    }
+
     [Theory]
     [InlineData("moirai-1.1-R-small", false)]
     [InlineData("moirai-1.1-R-small", true)]
@@ -259,6 +311,225 @@ public class MoiraiTests
             }
 
             TestContext.Current.TestOutputHelper?.WriteLine($"{expected.Name}: {outside} of {expected.Levels.Length * expected.Horizon} reference quantiles outside the bracket");
+            Assert.Equal(0, outside);
+        }
+    }
+
+    // Moirai-MoE on several targets and covariates (#218; refs/<name>-multivariate.json from reference_moirai.py --multivariate): per forecast patch the
+    // distribution of every target's next patch after a fixed fed path (every target fed its Student-t locations), as MoiraiMoe_step_distributions_match_the_reference.
+    [Theory]
+    [InlineData("moirai-moe-1.0-R-small", false)]
+    [InlineData("moirai-moe-1.0-R-small", true)]
+    [InlineData("moirai-moe-1.0-R-base", false)]
+    public async Task MoiraiMoe_multivariate_step_distributions_match_the_reference(string name, bool gpu)
+    {
+        string multivariate = name + "-multivariate";
+        TimeSeriesModels.Require(TimeSeriesModels.Model(name), TimeSeriesModels.Reference(multivariate));
+        using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu), TimeSeriesModels.Model(name));
+        using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
+        Assert.True(forecaster.SupportsCovariates);
+        var client = Assert.IsType<MixtureDecoderForecasterClient>(forecaster);
+        using var document = JsonDocument.Parse(File.ReadAllText(TimeSeriesModels.Reference(multivariate)));
+        var cases = TimeSeriesModels.MultivariateCases(multivariate);
+        int index = 0;
+        foreach (var c in document.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            var expected = cases[index++];
+            var steps = c.GetProperty("forecasts").EnumerateArray().Select(f => f.GetProperty("steps").EnumerateArray().ToArray()).ToArray();
+            int targets = steps.Length;
+            var fed = Enumerable.Range(0, targets).Select(_ => new List<float>()).ToArray();
+            double worst = 0;
+            string worstName = "";
+            for (int j = 0; j < steps[0].Length; j++)
+            {
+                var distributions = await client.StepDistributionAsync(expected.Request, expected.Horizon, [.. fed.Select(f => f.ToArray())]);
+                Assert.Equal(targets, distributions.Length);
+                for (int d = 0; d < targets; d++)
+                {
+                    var step = steps[d][j];
+                    var (loc, scale, parameters) = distributions[d];
+                    Assert.Equal(step.GetProperty("loc").GetDouble(), loc, 1e-5 * Math.Max(1, Math.Abs(loc)));
+                    Assert.Equal(step.GetProperty("scale").GetDouble(), scale, 1e-5 * Math.Max(1, scale));
+                    var (error, where) = ParameterError(step.GetProperty("params"), parameters, parameters.Length);
+                    if (error > worst)
+                    {
+                        worst = error;
+                        worstName = $"{where} of target {d} patch {j}";
+                    }
+
+                    fed[d].AddRange(step.GetProperty("feed").EnumerateArray().Select(v => v.GetSingle()));
+                }
+            }
+
+            TestContext.Current.TestOutputHelper?.WriteLine($"{expected.Name}: largest parameter error {worst:E2} ({worstName})");
+            Assert.True(worst < 1e-3, $"{expected.Name}: parameter error {worst:E2} ({worstName})");
+        }
+    }
+
+    // The sampled multivariate Moirai-MoE forecast in probability space, as MoiraiMoe_sampled_quantiles_match_the_reference_statistically.
+    [Theory]
+    [InlineData("moirai-moe-1.0-R-small")]
+    public async Task MoiraiMoe_multivariate_sampled_quantiles_match_the_reference_statistically(string name)
+    {
+        string multivariate = name + "-multivariate";
+        TimeSeriesModels.Require(TimeSeriesModels.Model(name), TimeSeriesModels.Reference(multivariate));
+        using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu: false), TimeSeriesModels.Model(name));
+        using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
+        const float delta = 0.04f;
+        int outside = 0;
+        foreach (var expected in TimeSeriesModels.MultivariateCases(multivariate))
+        {
+            float[] bracket = [.. expected.Levels.SelectMany(l => new[] { Math.Max(0.001f, l - delta), Math.Min(0.999f, l + delta) })];
+            var forecast = await forecaster.ForecastAsync(expected.Request,
+                new TimeSeriesForecastOptions { Horizon = expected.Horizon, QuantileLevels = bracket, SampleCount = 8000, Seed = 5 },
+                TestContext.Current.CancellationToken);
+            Assert.Equal(expected.Quantiles.Length, forecast.Targets.Count);
+            int caseOutside = 0;
+            for (int d = 0; d < forecast.Targets.Count; d++)
+            {
+                for (int l = 0; l < expected.Levels.Length; l++)
+                {
+                    var low = forecast.Targets[d].Quantiles[2 * l];
+                    var high = forecast.Targets[d].Quantiles[(2 * l) + 1];
+                    for (int t = 0; t < expected.Horizon; t++)
+                    {
+                        float value = expected.Quantiles[d][l][t];
+                        float slack = 1e-5f * Math.Max(1f, Math.Abs(value));
+                        if (value < low[t] - slack || value > high[t] + slack)
+                        {
+                            caseOutside++;
+                            TestContext.Current.TestOutputHelper?.WriteLine($"{expected.Name} target {d}: level {expected.Levels[l]} step {t}: {value} not in [{low[t]}, {high[t]}]");
+                        }
+                    }
+                }
+            }
+
+            TestContext.Current.TestOutputHelper?.WriteLine($"{expected.Name}: {caseOutside} reference quantiles outside the bracket");
+            outside += caseOutside;
+        }
+
+        Assert.Equal(0, outside);
+    }
+
+    // The automatic patch size on multivariate requests (#218; refs/<name>-auto-multivariate.json from reference_moirai.py --auto --multivariate): the
+    // validation loss of every patch size (SampleNLLLoss over all targets), the chosen size and its distribution of every target.
+    [Theory]
+    [InlineData("moirai-1.1-R-small", false)]
+    [InlineData("moirai-1.1-R-small", true)]
+    public async Task Moirai1_multivariate_auto_patch_size_matches_the_reference(string name, bool gpu)
+    {
+        string auto = name + "-auto-multivariate";
+        TimeSeriesModels.Require(TimeSeriesModels.Model(name), TimeSeriesModels.Reference(auto));
+        using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu), TimeSeriesModels.Model(name));
+        using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
+        var client = Assert.IsType<MaskedEncoderForecasterClient>(forecaster);
+        using var document = JsonDocument.Parse(File.ReadAllText(TimeSeriesModels.Reference(auto)));
+        var cases = TimeSeriesModels.MultivariateCases(auto);
+        int index = 0;
+        foreach (var c in document.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            var expected = cases[index++];
+            var expectedLosses = c.GetProperty("val_loss").EnumerateArray().Select(v => v.GetDouble()).ToArray();
+            var (losses, patchSize) = await client.ValidationLossesAsync(expected.Request, expected.Horizon);
+            double lossError = losses.Zip(expectedLosses, (a, b) => Math.Abs(a - b) / Math.Max(1, Math.Abs(b))).Max();
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                $"{expected.Name}: patch size {patchSize} (reference {c.GetProperty("patch_size").GetInt32()}), largest validation loss error {lossError:E2}");
+            Assert.True(lossError < 1e-4, $"{expected.Name}: validation loss error {lossError:E2}");
+            Assert.Equal(c.GetProperty("patch_size").GetInt32(), patchSize);
+            var distributions = await client.DistributionAsync(expected.Request, expected.Horizon, TimeSeriesForecastOptions.AutoPatchSize);
+            var targets = c.GetProperty("distributions").EnumerateArray().ToArray();
+            Assert.Equal(targets.Length, distributions.Length);
+            for (int d = 0; d < targets.Length; d++)
+            {
+                var (loc, scale, parameters) = distributions[d];
+                Assert.Equal(targets[d].GetProperty("loc").GetDouble(), loc, 1e-5 * Math.Max(1, Math.Abs(loc)));
+                Assert.Equal(targets[d].GetProperty("scale").GetDouble(), scale, 1e-5 * Math.Max(1, scale));
+                var (worst, worstName) = ParameterError(targets[d].GetProperty("params"), parameters, expected.Horizon);
+                Assert.True(worst < 1e-3, $"{expected.Name} target {d}: parameter error {worst:E2} ({worstName})");
+            }
+        }
+
+        var options = new TimeSeriesForecastOptions { Horizon = cases[0].Horizon, SampleCount = 20, Seed = 1, PatchSize = TimeSeriesForecastOptions.AutoPatchSize };
+        var forecast = await forecaster.ForecastAsync(cases[0].Request, options, TestContext.Current.CancellationToken);
+        Assert.Equal(cases[0].Request.Targets.Count, forecast.Targets.Count);
+        // The validation holds the horizon out: a history no longer than the horizon is refused.
+        var request = cases[0].Request;
+        await Assert.ThrowsAsync<ArgumentException>(() => forecaster.ForecastAsync(request,
+            options with { Horizon = request.Targets[0].Length }, TestContext.Current.CancellationToken));
+    }
+
+    // Several targets and covariates packed as variates of one pass (#112; refs/<name>-multivariate.json from reference_moirai.py --multivariate): per
+    // target the scaler and the mixture parameters of every step against MoiraiForecast._get_distr at patch size 32.
+    [Theory]
+    [InlineData("moirai-1.1-R-small", false)]
+    [InlineData("moirai-1.1-R-small", true)]
+    public async Task Moirai1_multivariate_distributions_match_the_reference(string name, bool gpu)
+    {
+        string multivariate = name + "-multivariate";
+        TimeSeriesModels.Require(TimeSeriesModels.Model(name), TimeSeriesModels.Reference(multivariate));
+        using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu), TimeSeriesModels.Model(name));
+        using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
+        Assert.True(forecaster.SupportsCovariates);
+        var client = Assert.IsType<MaskedEncoderForecasterClient>(forecaster);
+        using var document = JsonDocument.Parse(File.ReadAllText(TimeSeriesModels.Reference(multivariate)));
+        var cases = TimeSeriesModels.MultivariateCases(multivariate);
+        int index = 0;
+        foreach (var c in document.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            var expected = cases[index++];
+            var distributions = await client.DistributionAsync(expected.Request, expected.Horizon, 32);
+            var forecasts = c.GetProperty("forecasts").EnumerateArray().ToArray();
+            Assert.Equal(forecasts.Length, distributions.Length);
+            for (int d = 0; d < forecasts.Length; d++)
+            {
+                var (loc, scale, parameters) = distributions[d];
+                Assert.Equal(forecasts[d].GetProperty("loc").GetDouble(), loc, 1e-5 * Math.Max(1, Math.Abs(loc)));
+                Assert.Equal(forecasts[d].GetProperty("scale").GetDouble(), scale, 1e-5 * Math.Max(1, scale));
+                var (worst, worstName) = ParameterError(forecasts[d].GetProperty("params"), parameters, expected.Horizon);
+                TestContext.Current.TestOutputHelper?.WriteLine($"{expected.Name} target {d}: largest parameter error {worst:E2} ({worstName})");
+                Assert.True(worst < 1e-3, $"{expected.Name} target {d}: parameter error {worst:E2} ({worstName})");
+            }
+        }
+    }
+
+    // The sampled multivariate forecast in probability space, as Moirai1_sampled_quantiles_match_the_reference_statistically.
+    [Theory]
+    [InlineData("moirai-1.1-R-small")]
+    public async Task Moirai1_multivariate_sampled_quantiles_match_the_reference_statistically(string name)
+    {
+        string multivariate = name + "-multivariate";
+        TimeSeriesModels.Require(TimeSeriesModels.Model(name), TimeSeriesModels.Reference(multivariate));
+        using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu: false), TimeSeriesModels.Model(name));
+        using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
+        const float delta = 0.025f;
+        foreach (var expected in TimeSeriesModels.MultivariateCases(multivariate))
+        {
+            float[] bracket = [.. expected.Levels.SelectMany(l => new[] { l - delta, l + delta })];
+            var forecast = await forecaster.ForecastAsync(expected.Request,
+                new TimeSeriesForecastOptions { Horizon = expected.Horizon, QuantileLevels = bracket, SampleCount = 20000, Seed = 5, PatchSize = 32 },
+                TestContext.Current.CancellationToken);
+            Assert.Equal(expected.Quantiles.Length, forecast.Targets.Count);
+            int outside = 0;
+            for (int d = 0; d < forecast.Targets.Count; d++)
+            {
+                for (int l = 0; l < expected.Levels.Length; l++)
+                {
+                    var low = forecast.Targets[d].Quantiles[2 * l];
+                    var high = forecast.Targets[d].Quantiles[(2 * l) + 1];
+                    for (int t = 0; t < expected.Horizon; t++)
+                    {
+                        float value = expected.Quantiles[d][l][t];
+                        float slack = 1e-5f * Math.Max(1f, Math.Abs(value));
+                        if (value < low[t] - slack || value > high[t] + slack)
+                        {
+                            outside++;
+                            TestContext.Current.TestOutputHelper?.WriteLine($"{expected.Name} target {d}: level {expected.Levels[l]} step {t}: {value} not in [{low[t]}, {high[t]}]");
+                        }
+                    }
+                }
+            }
+
+            TestContext.Current.TestOutputHelper?.WriteLine($"{expected.Name}: {outside} reference quantiles outside the bracket");
             Assert.Equal(0, outside);
         }
     }

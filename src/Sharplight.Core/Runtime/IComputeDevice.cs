@@ -29,6 +29,14 @@ public interface IComputeDevice : IDisposable
     public bool SharesWeights => false;
 
     /// <summary>
+    /// Whether compilations on this device use weights from memory-mapped files in place (zero-copy) instead of copying them into device
+    /// memory. Such weights are file-backed pages the operating system can reclaim and read again, so <see cref="PlacementPlanner"/> counts
+    /// them against <see cref="DeviceInfo.TotalMemory"/> rather than <see cref="AvailableMemory"/> (copies and states still count against the
+    /// available memory). False (the default): every weight takes device memory.
+    /// </summary>
+    public bool UsesMappedWeightsInPlace => false;
+
+    /// <summary>
     /// Whether compilations on this device honour <see cref="CompileOptions.StreamWeights"/> (weights copied in at every execution, the
     /// streamed segments of one graph sharing the memory). False (the default): the device keeps every weight it compiles.
     /// </summary>
@@ -46,6 +54,22 @@ public interface IComputeDevice : IDisposable
     /// page-locks or imports, so a split decode pass needs no CPU copy of them.
     /// </summary>
     public bool CopiesFromExpertCache => false;
+
+    /// <summary>
+    /// Whether the streamed compilations of <see cref="StreamsWeights"/> also take routed experts left on disk (<see cref="CompileOptions.DiskExperts"/>):
+    /// before a pass they copy its experts from the expert cache's slots into the whole bank, a chunk of the cache at a time, so large passes
+    /// (prefill) of those layers run on the device instead of the CPU. False (the default) keeps them on the CPU.
+    /// </summary>
+    public bool StreamsFromExpertCache => false;
+
+    /// <summary>
+    /// Whether a data-dependent count (<see cref="Graph.ComputeGraph.DynamicSymbols"/>) a node on this device publishes is known only once
+    /// its segment has finished (read back with the outputs), so <see cref="PlacementPlanner"/> ends the segment after it. The default
+    /// is true for every device that is not a CPU; a CPU device publishes the count as soon as the node has run. Providers whose CPU
+    /// implementations still run segments as device submissions (Vulkan on Mesa's llvmpipe reports <see cref="DeviceKind.Cpu"/>)
+    /// return true.
+    /// </summary>
+    public bool PublishesCountsAtSegmentEnd => Info.Kind != DeviceKind.Cpu;
 
     /// <summary>
     /// Device memory one compiled segment of this device takes beyond the buffers it allocates: driver objects such as its streams and events

@@ -38,7 +38,7 @@ public class HeartbeatTests
             HeartbeatTimeout = TimeSpan.FromSeconds(1),
             ExecuteTimeout = TimeSpan.FromSeconds(60),
         };
-        using var provider = new RemoteExecutionProvider(options);
+        using var provider = new RemoteProvider(options);
         var device = Assert.Single(provider.GetDevices());
         Assert.Equal(1L << 30, device.TotalMemory);
         using var remote = (RemoteComputeDevice)provider.OpenDevice(device);

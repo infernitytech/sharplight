@@ -5,9 +5,10 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// Bidirectional transformer encoder (canonical arch <c>encoder</c>): BERT and its descendants (MiniLM, bge, e5, gte, ...),
-/// RoBERTa / XLM-RoBERTa (bge-m3, bge-reranker, multilingual-e5) and nomic-bert (rotary, SwiGLU). Builds the packed-sequence
-/// graphs <see cref="WellKnown.EmbedGraph"/> (pooled sentence embeddings) and, when the model has a classifier head,
-/// <see cref="WellKnown.ClassifyGraph"/> (cross-encoder scores).
+/// RoBERTa / XLM-RoBERTa (bge-m3, bge-reranker, multilingual-e5), nomic-bert (rotary, SwiGLU) and DeBERTa-v2 / v3 (disentangled
+/// relative attention, see <see cref="DisentangledPositions"/>). Builds the packed-sequence graphs <see cref="WellKnown.EmbedGraph"/>
+/// (pooled sentence embeddings) and, when the model has a classifier head, <see cref="WellKnown.ClassifyGraph"/> (cross-encoder scores,
+/// sequence classifiers) or, with a token classifier, <see cref="WellKnown.TokenClassifyGraph"/> (per-token label logits).
 /// </summary>
 /// <remarks>
 /// Hyper-parameters (<c>encoder.*</c>): <c>layer_count</c>, <c>hidden_size</c>, <c>ffn_hidden_size</c>, <c>attention.head_count</c>,
@@ -27,8 +28,16 @@ namespace Sharplight.Architectures;
 /// (+ optional biases), or instead a mixture of experts (<c>mlp.router.weight</c>, <c>mlp.experts.*</c>; see <see cref="MoeBlock"/>, routing from the
 /// <c>encoder.moe.*</c> keys of <see cref="MoeOptions"/>, the experts use <c>mlp.activation</c>; nomic-embed-text-v2-moe),
 /// <c>mlp_norm.{weight,bias}</c> (LayerNorm of residual + MLP output). Optional classifier head on the first
-/// row (cls): <c>classifier.pre.{weight,bias}</c> (dense + tanh; BERT pooler / RoBERTa head dense) and <c>classifier.out.{weight,bias}</c>
-/// [labels, H].</para>
+/// row (cls): <c>classifier.pre.{weight,bias}</c> (dense + <see cref="CanonicalKeys.ClassifierHeadActivation"/>, default tanh; BERT pooler /
+/// RoBERTa head dense / DeBERTa's ContextPooler with gelu) and <c>classifier.out.{weight,bias}</c> [labels, H]; or a token classifier
+/// <c>token_classifier.{weight,bias}</c> [labels, H] on every row. Optional <c>token_embedding_projection.weight</c> [H, E] (+ bias) maps
+/// narrower embeddings to the hidden size before <c>embedding_norm</c> (DeBERTa's embed_proj). Without a position table, ALiBi or relative
+/// embeddings the layers use rotary positions; <c>relative_embedding.weight</c> selects the disentangled attention
+/// (<see cref="DisentangledPositions"/>: keys <c>attention.relative.*</c>, scores scaled by 1 / √(head size · (1 + terms))).</para>
+/// <para>Sparse (SPLADE) models — <see cref="CanonicalKeys.SparseActivation"/> set and a masked-LM head <c>mlm_head.dense.{weight,bias}</c>,
+/// <c>mlm_head.norm.{weight,bias}</c>, optional <c>mlm_head.decoder.weight</c> [V, H] (else the tied <c>token_embedding.weight</c>) and
+/// <c>mlm_head.decoder.bias</c> — also get <see cref="WellKnown.SparseEmbedGraph"/>: dense, <c>mlp.activation</c>, LayerNorm, the vocabulary
+/// projection, max over each sequence's rows, then the activation (relu and log1p are monotonic, so pooling first is exact).</para>
 /// </remarks>
 public sealed class EncoderAdapter : IModelAdapter
 {
@@ -49,11 +58,13 @@ public sealed class EncoderAdapter : IModelAdapter
         string act = src.Arch("mlp.activation", "gelu");
         var posTable = src.Weight("position_embedding.weight");
         float[]? alibi = AlibiSlopes.Of(nHead, src.Arch("attention.alibi_max_bias", 0f));
-        bool rope = posTable is null && alibi is null;
+        int ctxDefault = src.Arch("context_length", posTable is null ? 2048 : (int)posTable.Shape[0].Fixed);
+        var relative = DisentangledPositions.Read(src, nHead, nEmbd, eps, ctxDefault);
+        bool rope = posTable is null && alibi is null && relative is null;
         int ropeDim = src.Arch("rope.dim", headDim);
         float ropeBase = src.Arch("rope.base", 10000f);
         string ropeStyle = src.Arch("rope.style", "neox");
-        int ctx = src.Arch("context_length", posTable is null ? 2048 : (int)posTable.Shape[0].Fixed);
+        int ctx = ctxDefault;
         if (posTable is not null)
         {
             ctx = (int)Math.Min(ctx, posTable.Shape[0].Fixed);
@@ -64,12 +75,37 @@ public sealed class EncoderAdapter : IModelAdapter
         bool normalize = options.EmbeddingNormalize ?? src.Get(CanonicalKeys.EmbeddingNormalize, true);
         bool hasTypes = src.Weight("token_type_embedding.weight") is not null;
         bool hasClassifier = src.Weight("classifier.out.weight") is not null;
+        bool hasTokenClassifier = src.Weight("token_classifier.weight") is not null;
+        float scale = 1f / MathF.Sqrt(headDim * (relative?.ScaleFactor ?? 1));
+        var weights = src.Weights;
+        if (relative is not null)
+        {
+            var extended = new Dictionary<string, WeightInfo>(src.Weights, StringComparer.Ordinal);
+            relative.AddTables(extended, nLayer);
+            weights = extended;
+        }
+        string? sparse = src.Get<string?>(CanonicalKeys.SparseActivation, null);
+        if (sparse is not null && src.Weight("mlm_head.dense.weight") is null)
+        {
+            throw new InvalidDataException($"encoder: {CanonicalKeys.SparseActivation} is set but the model has no masked-LM head (mlm_head.*).");
+        }
+        string headActivation = src.Get(CanonicalKeys.ClassifierHeadActivation, "tanh");
         int labels = hasClassifier ? (int)src.Weight("classifier.out.weight")!.Shape[0].Fixed : 0;
 
         var graphs = new Dictionary<string, ComputeGraph> { [WellKnown.EmbedGraph] = BuildGraph(WellKnown.EmbedGraph, classify: false) };
         if (hasClassifier)
         {
             graphs[WellKnown.ClassifyGraph] = BuildGraph(WellKnown.ClassifyGraph, classify: true);
+        }
+
+        if (hasTokenClassifier)
+        {
+            graphs[WellKnown.TokenClassifyGraph] = BuildGraph(WellKnown.TokenClassifyGraph, classify: false);
+        }
+
+        if (sparse is not null)
+        {
+            graphs[WellKnown.SparseEmbedGraph] = BuildGraph(WellKnown.SparseEmbedGraph, classify: false);
         }
 
         var props = new Dictionary<string, object>
@@ -83,16 +119,16 @@ public sealed class EncoderAdapter : IModelAdapter
             [WellKnown.CausalAttention] = false,
             ["n_layer"] = nLayer,
         };
-        if (hasClassifier)
+        if (hasClassifier || hasTokenClassifier)
         {
-            props[WellKnown.ClassifierLabels] = labels;
+            props[WellKnown.ClassifierLabels] = hasClassifier ? labels : (int)src.Weight("token_classifier.weight")!.Shape[0].Fixed;
         }
 
         return new ModelDefinition
         {
             Architecture = src.Architecture,
             Name = src.Get(CanonicalKeys.Name, src.Architecture),
-            Weights = src.Weights,
+            Weights = weights,
             Graphs = graphs,
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
@@ -101,7 +137,7 @@ public sealed class EncoderAdapter : IModelAdapter
 
         ComputeGraph BuildGraph(string name, bool classify)
         {
-            var b = new GraphBuilder(name, src.Weight);
+            var b = new GraphBuilder(name, n => weights.TryGetValue(n, out var w) ? w : null);
             var inp = PackedSequences.Declare(b, hasTypes);
             Value x;
             using (b.Group("input"))
@@ -117,8 +153,15 @@ public sealed class EncoderAdapter : IModelAdapter
                     x = b.Add(x, b.Gather(b.Weight("token_type_embedding.weight"), inp.TokenTypes!, "type_embd"));
                 }
 
+                if (b.HasWeight("token_embedding_projection.weight"))
+                {
+                    x = b.Linear(x, "token_embedding_projection.weight", "token_embedding_projection.bias", "inp_proj");   // DeBERTa's embed_proj
+                }
+
                 x = LayerNorm(b, x, "embedding_norm");
             }
+
+            var headIds = relative?.HeadIds(b, x);
             for (int il = 0; il < nLayer; il++)
             {
                 using var _ = b.Group($"layers.{il}");
@@ -132,7 +175,8 @@ public sealed class EncoderAdapter : IModelAdapter
                     q = b.Emit1("Rope", [q, inp.Positions], ra);
                     k = b.Emit1("Rope", [k, inp.Positions], ra);
                 }
-                var attn = PackedSequences.Attention(b, q, k, v, inp.RowSpans, 1f / MathF.Sqrt(headDim), causal: false, name: $"{p}attn", alibiSlopes: alibi);
+                (Value, long[])? disentangled = relative is null ? null : (relative.Bias(b, il, q, k, headIds!, scale), relative.Columns);
+                var attn = PackedSequences.Attention(b, q, k, v, inp.RowSpans, scale, causal: false, name: $"{p}attn", alibiSlopes: alibi, disentangled: disentangled);
                 var o = b.Linear(b.Reshape(attn, 0, nEmbd), p + "attention.o.weight", p + "attention.o.bias", $"{p}attn_out");
                 var layerInput = x;
                 x = LayerNorm(b, b.Add(x, o), p + "attention_norm");
@@ -158,7 +202,15 @@ public sealed class EncoderAdapter : IModelAdapter
             }
             using (b.Group("output"))
             {
-                if (!classify)
+                if (name == WellKnown.SparseEmbedGraph)
+                {
+                    SparseOutput(b, x, inp.SequenceSpans);
+                }
+                else if (name == WellKnown.TokenClassifyGraph)
+                {
+                    b.Output(WellKnown.LogitsOutput, b.Linear(x, "token_classifier.weight", "token_classifier.bias", "logits"));
+                }
+                else if (!classify)
                 {
                     PackedSequences.EmbeddingsOutput(b, x, inp.SequenceSpans, pooling, normalize);
                 }
@@ -167,13 +219,34 @@ public sealed class EncoderAdapter : IModelAdapter
                     var cls = PackedSequences.Pool(b, x, inp.SequenceSpans, "cls", "cls_rows");
                     if (b.HasWeight("classifier.pre.weight"))
                     {
-                        cls = b.Unary("Tanh", b.Linear(cls, "classifier.pre.weight", "classifier.pre.bias"));
+                        var pre = b.Linear(cls, "classifier.pre.weight", "classifier.pre.bias");
+                        cls = headActivation == "tanh" ? b.Unary("Tanh", pre) : TowerBlocks.Activation(b, pre, headActivation);
                     }
 
                     b.Output(WellKnown.LogitsOutput, b.Linear(cls, "classifier.out.weight", "classifier.out.bias", "logits"));
                 }
             }
             return b.Build();
+        }
+
+        void SparseOutput(GraphBuilder b, Value hidden, Value spans)
+        {
+            var h = LayerNorm(b, Act(b, b.Linear(hidden, "mlm_head.dense.weight", "mlm_head.dense.bias")), "mlm_head.norm");
+            string decoder = b.HasWeight("mlm_head.decoder.weight") ? "mlm_head.decoder.weight" : "token_embedding.weight";
+            var logits = b.Linear(h, decoder, "mlm_head.decoder.bias", "mlm_logits");
+            var pooled = b.Unary("Relu", b.Emit1("SequencePool", [logits, spans], Attributes.From(("mode", "max")), "mlm_max"));
+            int logs = sparse switch
+            {
+                "log1p_relu" => 1,
+                "log1p_log1p_relu" => 2,
+                _ => throw new NotSupportedException($"encoder: unknown {CanonicalKeys.SparseActivation} '{sparse}' (log1p_relu, log1p_log1p_relu)."),
+            };
+            for (int i = 0; i < logs; i++)
+            {
+                pooled = b.Unary("Log", b.Emit1("Scale", [pooled], Attributes.From(("scale", 1f), ("bias", 1f))));
+            }
+
+            b.Output(WellKnown.SparseEmbeddingsOutput, pooled);
         }
 
         Value LayerNorm(GraphBuilder b, Value v, string name)

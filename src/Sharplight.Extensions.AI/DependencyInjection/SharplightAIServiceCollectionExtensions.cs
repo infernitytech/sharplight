@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Sharplight.Extensions.AI;
 using Sharplight.Llm;
@@ -160,10 +161,14 @@ public static class SharplightAIServiceCollectionExtensions
             ArgumentNullException.ThrowIfNull(services);
             if (serviceKey is null)
             {
-                return services.AddSingleton(provider => create(provider.GetRequiredService<TClient>()));
+                services.TryAddSingleton(provider => create(provider.GetRequiredService<TClient>()));
+            }
+            else
+            {
+                services.TryAddKeyedSingleton(serviceKey, (provider, key) => create(provider.GetRequiredKeyedService<TClient>(key)));
             }
 
-            return services.AddKeyedSingleton(serviceKey, (provider, key) => create(provider.GetRequiredKeyedService<TClient>(key)));
+            return services;
         }
     }
 

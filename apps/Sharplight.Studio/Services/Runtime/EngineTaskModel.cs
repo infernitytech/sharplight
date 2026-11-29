@@ -98,11 +98,22 @@ internal sealed class EngineTaskModel : IEngineModel
     public IAsyncEnumerable<ChatStreamUpdate> StreamChatAsync(ChatInput input, CancellationToken cancellationToken)
         => throw new NotSupportedException($"{Id} is a {Kind} model, not a chat model.");
 
+    /// <summary>
+    /// The kind the model is registered as on the host: <see cref="ModelKind.Embedding"/> for the multi-vector (ColBERT) and sparse (SPLADE)
+    /// embedding models (<see cref="TaskKindClients.HostedKind"/>), <see cref="ModelKind.Task"/> for the other task-layer models.
+    /// </summary>
+    private ModelKind HostedKind => Kind switch
+    {
+        ModelKindCatalog.Embeddings => ModelKind.Embedding,
+        ModelKindCatalog.Reranker => ModelKind.Reranker,
+        _ => TaskKindClients.HostedKind(Kind),
+    };
+
     /// <inheritdoc/>
     public async Task<TaskClientLease<TClient>> AcquireClientAsync<TClient>(CancellationToken cancellationToken)
         where TClient : class, ITaskClient
     {
-        var lease = await _host.AcquireAsync(Id, ModelKind.Task, cancellationToken).ConfigureAwait(false);
+        var lease = await _host.AcquireAsync(Id, HostedKind, cancellationToken).ConfigureAwait(false);
         try
         {
             return new TaskClientLease<TClient>(lease.As<TaskModelInstance>().GetClient<TClient>(), lease);
@@ -137,6 +148,15 @@ internal sealed class EngineTaskModel : IEngineModel
     /// <inheritdoc/>
     public async Task<RerankerLease> AcquireRerankerAsync(CancellationToken cancellationToken)
     {
+        if (Kind == Sharplight.Models.ModelKinds.MultiVectorEmbedding)
+        {
+            // A ColBERT model's client scores documents by MaxSim as well.
+            var client = await AcquireClientAsync<IMultiVectorEmbedder>(cancellationToken).ConfigureAwait(false);
+            return client.Client is ITextReranker maxSim
+                ? new RerankerLease(maxSim, client)
+                : throw Disposed(client, new InvalidOperationException($"{Id} does not rerank."));
+        }
+
         if (Kind != ModelKindCatalog.Reranker)
         {
             throw new NotSupportedException($"{Id} ({Kind}) is not a reranking model.");
@@ -152,6 +172,12 @@ internal sealed class EngineTaskModel : IEngineModel
             lease.Dispose();
             throw;
         }
+    }
+
+    private static Exception Disposed(IDisposable lease, Exception error)
+    {
+        lease.Dispose();
+        return error;
     }
 
     /// <inheritdoc/>

@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// Dedicated worker threads for <see cref="CpuParallel.For"/>. A decode step runs hundreds of short parallel ops, for which
+/// Dedicated worker threads for <see cref="CpuParallel.For(int, Action{int})"/>. A decode step runs hundreds of short parallel ops, for which
 /// waking thread-pool tasks costs more than the work; these workers spin for a short time after each job (like llama.cpp's
 /// threadpool) so the next op starts within microseconds, and block on a monitor once idle. One job runs at a time: the
 /// caller claims work items through the job's counter together with the workers and returns when all items are done.
@@ -41,13 +41,14 @@ internal sealed class CpuThreadPool
     public int Workers => _workers;
 
     /// <summary>
-    /// Runs <paramref name="body"/>(0..<paramref name="count"/>-1) on the caller and up to <paramref name="helpers"/> workers.
-    /// Not reentrant: callers serialize through <see cref="CpuParallel"/>.
+    /// Runs <paramref name="body"/>(0..<paramref name="count"/>-1) on the caller and up to <paramref name="helpers"/> workers,
+    /// split into one item range per participant or, with <paramref name="caches"/> &gt; 1, per last-level cache (see
+    /// <see cref="CpuThreadJob"/>). Not reentrant: callers serialize through <see cref="CpuParallel"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public void Run(int count, int helpers, Action<int> body)
+    public void Run(int count, int helpers, Action<int> body, int caches = 1)
     {
-        var job = new CpuThreadJob(body, count, Math.Min(helpers, _workers));
+        var job = new CpuThreadJob(body, count, Math.Min(helpers, _workers), caches);
         lock (_gate)
         {
             Volatile.Write(ref _job, job);

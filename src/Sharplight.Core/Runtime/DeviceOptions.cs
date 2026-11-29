@@ -27,6 +27,13 @@ public sealed class DeviceOptions
     /// memory), combined with the <c>SHARPLIGHT_LIMIT_*</c> environment variables; see <see cref="DeviceMemoryLimits"/>.
     /// </summary>
     public DeviceMemoryLimits MemoryLimits { get; } = new();
+    /// <summary>
+    /// Collect the statistics of the activations entering the products of every model compiled on the device
+    /// (<see cref="Runtime.MatMulInputStatistics"/>, llama-imatrix's importance matrix): CPU, Vulkan and CUDA devices; Metal ignores it.
+    /// Null (default): no collection, no extra work. GPU devices accumulate on the device; call
+    /// <see cref="Runtime.MatMulInputStatistics.Flush"/> before reading the entries.
+    /// </summary>
+    public MatMulInputStatistics? MatMulInputStatistics { get; set; }
     /// <summary>Free-form provider settings (e.g. CPU "threads").</summary>
     public Dictionary<string, string> Settings { get; } = new(StringComparer.OrdinalIgnoreCase);
 

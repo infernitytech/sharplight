@@ -121,7 +121,8 @@ public unsafe class IntDotTests
 
     /// <summary>The two-row fused dots give each row's one-row result bit for bit.</summary>
     [Theory]
-    [InlineData("q4_k", 512), InlineData("q4_k", 2048), InlineData("q6_k", 512), InlineData("q6_k", 1024)]
+    [InlineData("q4_k", 512), InlineData("q4_k", 2048), InlineData("q6_k", 512), InlineData("q6_k", 1024), InlineData("q8_0", 96), InlineData("q4_0", 160),
+     InlineData("q5_0", 224)]
     public void TwoRowFusedDotMatchesOneRow(string type, int k)
     {
         var dt = DataType.Get(type);

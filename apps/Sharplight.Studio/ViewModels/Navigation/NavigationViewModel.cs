@@ -36,13 +36,15 @@ internal sealed partial class NavigationViewModel : ObservableObject
             new("text", "Text", "IconDocument",
             [
                 Item("Chat", "Chat with language models, also about images and documents", main.Chat, [ModelKinds.TextGeneration]),
-                Item("Search", "Search and ask a folder of documents (embeddings and rerankers)", main.Search,
+                Item("Search", "Search and ask a folder of documents (embeddings, SPLADE, ColBERT and rerankers)", main.Search,
                     [ModelKindCatalog.Reranker, ModelKinds.TextEmbedding, ModelKinds.TextReranking]),
+                Item("Classify", "Classify text (sentiment, topics, zero-shot labels) and find entities in it", main.Classify),
             ]),
             new("images", "Images", "IconImage",
             [
                 Item("Generate", "Generate and edit images from a prompt", main.Image),
                 Item("Vision", "Classify, detect, segment, estimate depth, read text (OCR) and upscale images", main.Vision),
+                Item("3D", "Turn an image into a 3D mesh or point cloud and look at it from every side", main.ThreeD),
             ]),
             new("video", "Video", "IconVideo",
             [

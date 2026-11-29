@@ -114,6 +114,19 @@ public static class WellKnown
     /// sequence's last row, C = vocabulary).
     /// </summary>
     public const string ClassifyGraph = "classify";
+    /// <summary>
+    /// Packed-sequence graph of a token classifier (NER, part-of-speech tagging: <c>*ForTokenClassification</c>) with the inputs of
+    /// <see cref="EmbedGraph"/>: output <see cref="LogitsOutput"/> [T, C], one row of C label logits per token of the packed sequences.
+    /// </summary>
+    public const string TokenClassifyGraph = "classify_tokens";
+    /// <summary>
+    /// Packed-sequence graph of a sparse (SPLADE) model with the inputs of <see cref="EmbedGraph"/>: the masked-LM logits of every token,
+    /// max-pooled over each sequence and activated as the model's <see cref="Models.CanonicalKeys.SparseActivation"/> says; output
+    /// <see cref="SparseEmbeddingsOutput"/> [B, V] (one weight per vocabulary entry, mostly zero).
+    /// </summary>
+    public const string SparseEmbedGraph = "sparse_embed";
+    /// <summary>Name of the output of <see cref="SparseEmbedGraph"/>.</summary>
+    public const string SparseEmbeddingsOutput = "sparse_embeddings";
     /// <summary>Name of the embedding graph output (pooled vectors).</summary>
     public const string EmbeddingsOutput = "embeddings";
     /// <summary>Name of the logits output of the decoder and classifier graphs.</summary>
@@ -144,6 +157,15 @@ public static class WellKnown
     /// vocabulary). EAGLE-3 drafters predict over such a vocabulary.
     /// </summary>
     public const string DraftTokenMap = "draft_token_map";
+    /// <summary>
+    /// The reasoning efforts a model steers its layers by (string[], with <c>none</c> = thinking off; absent: no steering), see
+    /// <see cref="Llm.ReasoningEffortSteering"/>. The graphs take the per-row factor as <see cref="InputRole.SteeringScale"/>.
+    /// </summary>
+    public const string ReasoningEfforts = "reasoning_effort.names";
+    /// <summary>The steering factor of every <see cref="ReasoningEfforts"/> entry (float[], same order).</summary>
+    public const string ReasoningEffortScales = "reasoning_effort.scales";
+    /// <summary>The reasoning effort of requests that name none (string, one of <see cref="ReasoningEfforts"/>).</summary>
+    public const string DefaultReasoningEffort = "reasoning_effort.default";
     /// <summary>
     /// Name of the decode-graph output a model's <see cref="DraftGraph"/> reads as its hidden states (string property; absent:
     /// <see cref="HiddenOutput"/>, the state after the final norm, which the MTP heads of Qwen3.5 / Qwen3-Next and the NextN heads

@@ -58,6 +58,12 @@ internal sealed class CudaDeviceProperties
     /// <summary>The CUDA version the driver implements (e.g. 13020 for 13.2).</summary>
     public int DriverVersion { get; private init; }
 
+    /// <summary>Whether cuBLASLt (<c>Sharplight.Cuda.Blas</c>) is installed for the device: the library GEMM (<see cref="DeviceFeatures.LibraryGemm"/>).</summary>
+    public bool CuBlasLt { get; private init; }
+
+    /// <summary>The <see cref="CudaKnownGpus"/> model the properties were built from, or <see langword="null"/> for a queried device.</summary>
+    public string? KnownGpu { get; private init; }
+
     /// <summary>
     /// Shared memory per block the kernels are specialized for: the device's opt-in maximum (kernels above the 48 KB static limit
     /// run with dynamic shared memory, see <see cref="SharedMemoryRewriter"/>), or <c>SHARPLIGHT_CUDA_MAX_SHARED</c> bytes
@@ -114,18 +120,44 @@ internal sealed class CudaDeviceProperties
             PciBusId = string.Create(CultureInfo.InvariantCulture,
                 $"{Attribute(CuDeviceAttribute.PciDomainId):x4}:{Attribute(CuDeviceAttribute.PciBusId):x2}:{Attribute(CuDeviceAttribute.PciDeviceId):x2}"),
             DriverVersion = driverVersion,
+            CuBlasLt = CudaBlas.Available,
         };
     }
+
+    /// <summary>
+    /// The properties a device of model <paramref name="gpu"/> reports with a driver of CUDA version <paramref name="driverVersion"/>, for
+    /// the profile of a device that is not present (<see cref="CudaProvider.CreateKnownProfile"/>). Limits that the driver reports the same
+    /// way for every GPU of a compute capability (warp size, shared memory, threads per block) come from the compute capability.
+    /// </summary>
+    public static CudaDeviceProperties FromKnown(CudaKnownGpu gpu, int driverVersion, bool cuBlasLt) => new()
+    {
+        Ordinal = -1,
+        Name = gpu.Name,
+        TotalMemory = (long)gpu.MemoryGiB << 30,
+        ComputeCapability = gpu.ComputeCapability,
+        Multiprocessors = gpu.Multiprocessors,
+        WarpSize = 32,
+        MaxSharedMemoryPerBlock = 48 * 1024,
+        MaxSharedMemoryOptin = CudaKnownGpus.SharedMemoryOptin(gpu.ComputeCapability),
+        MaxSharedMemoryPerMultiprocessor = CudaKnownGpus.SharedMemoryPerMultiprocessor(gpu.ComputeCapability),
+        ReservedSharedMemoryPerBlock = gpu.ComputeCapability >= 80 ? 1024 : 0,
+        MaxThreadsPerBlock = 1024,
+        L2CacheBytes = (long)gpu.L2CacheMiB << 20,
+        ClusterLaunch = gpu.ComputeCapability >= 90,
+        DriverVersion = driverVersion,
+        CuBlasLt = cuBlasLt,
+        KnownGpu = gpu.Id,
+    };
 
     /// <summary>Device features with the neutral names of <see cref="DeviceFeatures"/>, see <see cref="FeaturesFor"/>.</summary>
     /// <remarks>
     /// Adds <see cref="DeviceFeatures.LibraryGemm"/> from compute capability 8.0 when cuBLASLt (package <c>Sharplight.Cuda.Blas</c>) is
-    /// installed.
+    /// installed (<see cref="CuBlasLt"/>).
     /// </remarks>
     public IReadOnlySet<string> Features()
     {
         var features = new HashSet<string>(FeaturesFor(ComputeCapability));
-        if (ComputeCapability >= 80 && CudaBlas.Available)
+        if (ComputeCapability >= 80 && CuBlasLt)
         {
             features.Add(DeviceFeatures.LibraryGemm);
         }
@@ -175,6 +207,21 @@ internal sealed class CudaDeviceProperties
             features.UnionWith([DeviceFeatures.MatrixFp8, DeviceFeatures.Float8, DeviceFeatures.NativeGemmFp8]);
         }
 
+        if (computeCapability == 89)
+        {
+            // Ada: f16 MMAs with f32 accumulation at half rate on GeForce cards, int8 at four times that, so K-quant prompt GEMMs run on
+            // the int8 MMA GEMM (gemm_mmq_native.cu; RTX 4090, benchmarks.md section 147).
+            features.UnionWith([DeviceFeatures.NativeGemmInt8, DeviceFeatures.NativeGemmInt8Preferred]);
+        }
+        else if (computeCapability is >= 120 and < 130)
+        {
+            // Blackwell workstation / desktop: f16 MMAs with f32 accumulation at full rate, int8 at twice that. Q4_K / Q5_K prompt GEMMs
+            // from 65 rows (raw ring, benchmarks.md section 198) and large Q8_0 ones from 128 still win on the int8 MMA GEMM, Q6_K only
+            // from 1024 (no NativeGemmInt8Preferred; RTX PRO 6000 section 155, RTX PRO 4500 sections 198 / 199). The kernel's two stages of
+            // 128-token tiles need 96 KB of dynamic shared memory; 12.0 allows 99 KB per block.
+            features.Add(DeviceFeatures.NativeGemmInt8);
+        }
+
         if (computeCapability >= 90)
         {
             // Tensor copies (cp.async.bulk.tensor with mbarriers): the warp-specialized FP8 GEMM (gemm_fp8_tma.cu).
@@ -210,7 +257,28 @@ internal sealed class CudaDeviceProperties
             ["cluster_launch"] = ClusterLaunch.ToString(),
             ["pci_bus_id"] = PciBusId,
             ["cuda_driver"] = DriverText,
-            ["cublaslt"] = CudaBlas.Version == 0 ? "none" : $"{CudaBlas.Version / 10000}.{CudaBlas.Version / 100 % 100}.{CudaBlas.Version % 100}",
+            ["cublaslt"] = KnownGpu is not null ? (CuBlasLt ? "assumed" : "none")
+                : CudaBlas.Version == 0 ? "none" : $"{CudaBlas.Version / 10000}.{CudaBlas.Version / 100 % 100}.{CudaBlas.Version % 100}",
         },
     };
+
+    /// <summary>Parses a CUDA version as <c>major.minor</c> (<c>13.0</c>) into the driver API's form (13000).</summary>
+    public static bool TryParseDriverVersion(string text, out int version)
+    {
+        version = 0;
+        var parts = text.Trim().Split('.');
+        if (parts.Length is < 1 or > 2 || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int major))
+        {
+            return false;
+        }
+
+        int minor = 0;
+        if (parts.Length == 2 && (!int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out minor) || minor > 99))
+        {
+            return false;
+        }
+
+        version = major * 1000 + minor * 10;
+        return true;
+    }
 }

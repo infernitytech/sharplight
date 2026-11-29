@@ -23,9 +23,10 @@ public sealed record AudioGenerationOptions
 
     /// <summary>
     /// The initial noise itself, <c>frames · channels</c> values in frame-major order (<see cref="IAudioGenerator.LatentFrameRate"/> frames per second,
-    /// <see cref="IAudioGenerator.LatentChannels"/> channels), for reproducing another implementation's run; replaces <see cref="Seed"/>.
+    /// <see cref="IAudioGenerator.LatentChannels"/> channels), for reproducing another implementation's run; replaces <see cref="Seed"/>. Empty (the default) draws it from the
+    /// seed.
     /// </summary>
-    public ReadOnlyMemory<float>? InitialNoise { get; init; }
+    public ReadOnlyMemory<float> InitialNoise { get; init; }
 
     /// <summary>
     /// The noise of the stochastic sampler's steps, one array of <c>frames · channels</c> values (frame-major, as <see cref="InitialNoise"/>) per step, for reproducing

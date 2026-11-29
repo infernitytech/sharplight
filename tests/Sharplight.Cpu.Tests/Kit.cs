@@ -6,7 +6,7 @@ namespace Sharplight.Cpu.Tests;
 
 internal static class Kit
 {
-    public static CpuExecutionProvider Provider = new();
+    public static CpuProvider Provider = new();
     public static IComputeDevice Device = Provider.OpenDevice(Provider.GetDevices()[0]);
 
     /// <summary>

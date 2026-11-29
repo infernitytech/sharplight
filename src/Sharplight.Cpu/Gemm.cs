@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace Sharplight.Cpu;
 
@@ -171,6 +172,84 @@ internal static unsafe partial class Gemm
             for (; i < rows; i++)
             {
                 d[i] = alpha * s[i * sm];
+            }
+
+            for (; i < mr; i++)
+            {
+                d[i] = 0f;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Packs <paramref name="rows"/> (≤ <paramref name="mr"/>) rows <paramref name="src"/>[i][0, <paramref name="k"/>) as
+    /// dst[k·mr + i], zero for the rows past <paramref name="rows"/>: the A panel of row-major activations. Full 8- and 6-row panels
+    /// on AVX transpose 8 x 8 blocks in registers (#304: R-CNN's 1000 x 12544 activations took a fifth of the GEMM's time with the
+    /// scalar loop).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void PackRows(float** src, int mr, int rows, long k, float* dst)
+    {
+        long k0 = 0;
+        if (rows == mr && (mr == 8 || mr == 6) && CpuIsa.Use256 && Avx.IsSupported)
+        {
+            // 6-row panels store 8 lanes per k: the two extra lanes land on the next k's first rows, which the next store
+            // overwrites; the last 8-k block is left to the scalar loop so nothing is written past the panel.
+            long vecEnd = mr == 8 ? k & ~7L : Math.Max(0, (k - 1) & ~7L);
+
+            float* s0 = src[0];
+            float* s1 = src[1];
+            float* s2 = src[2];
+            float* s3 = src[3];
+            float* s4 = src[4];
+            float* s5 = src[5];
+            float* s6 = mr == 8 ? src[6] : src[0];
+            float* s7 = mr == 8 ? src[7] : src[0];
+            for (; k0 < vecEnd; k0 += 8)
+            {
+                var r0 = Avx.LoadVector256(s0 + k0);
+                var r1 = Avx.LoadVector256(s1 + k0);
+                var r2 = Avx.LoadVector256(s2 + k0);
+                var r3 = Avx.LoadVector256(s3 + k0);
+                var r4 = Avx.LoadVector256(s4 + k0);
+                var r5 = Avx.LoadVector256(s5 + k0);
+                var r6 = Avx.LoadVector256(s6 + k0);
+                var r7 = Avx.LoadVector256(s7 + k0);
+                var t0 = Avx.UnpackLow(r0, r1);
+                var t1 = Avx.UnpackHigh(r0, r1);
+                var t2 = Avx.UnpackLow(r2, r3);
+                var t3 = Avx.UnpackHigh(r2, r3);
+                var t4 = Avx.UnpackLow(r4, r5);
+                var t5 = Avx.UnpackHigh(r4, r5);
+                var t6 = Avx.UnpackLow(r6, r7);
+                var t7 = Avx.UnpackHigh(r6, r7);
+                var u0 = Avx.Shuffle(t0, t2, 0x44);
+                var u1 = Avx.Shuffle(t0, t2, 0xEE);
+                var u2 = Avx.Shuffle(t1, t3, 0x44);
+                var u3 = Avx.Shuffle(t1, t3, 0xEE);
+                var u4 = Avx.Shuffle(t4, t6, 0x44);
+                var u5 = Avx.Shuffle(t4, t6, 0xEE);
+                var u6 = Avx.Shuffle(t5, t7, 0x44);
+                var u7 = Avx.Shuffle(t5, t7, 0xEE);
+                float* d = dst + k0 * mr;
+                Avx.Store(d, Avx.Permute2x128(u0, u4, 0x20));
+                Avx.Store(d + mr, Avx.Permute2x128(u1, u5, 0x20));
+                Avx.Store(d + 2 * mr, Avx.Permute2x128(u2, u6, 0x20));
+                Avx.Store(d + 3 * mr, Avx.Permute2x128(u3, u7, 0x20));
+                Avx.Store(d + 4 * mr, Avx.Permute2x128(u0, u4, 0x31));
+                Avx.Store(d + 5 * mr, Avx.Permute2x128(u1, u5, 0x31));
+                Avx.Store(d + 6 * mr, Avx.Permute2x128(u2, u6, 0x31));
+                Avx.Store(d + 7 * mr, Avx.Permute2x128(u3, u7, 0x31));
+            }
+        }
+
+        for (long kk = k0; kk < k; kk++)
+        {
+            float* d = dst + kk * mr;
+            int i = 0;
+            for (; i < rows; i++)
+            {
+                d[i] = src[i][kk];
             }
 
             for (; i < mr; i++)

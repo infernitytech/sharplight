@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-11-27",
+  "updated": "2026-11-29",
   "docSections": [
     {
       "id": "1.1",
@@ -153,6 +153,35 @@
       ]
     },
     {
+      "id": "1.6",
+      "columns": [
+        {
+          "key": "model",
+          "title": "Model"
+        },
+        {
+          "key": "repositories",
+          "title": "Hub repository"
+        },
+        {
+          "key": "task",
+          "title": "Task"
+        },
+        {
+          "key": "providers",
+          "title": "Providers"
+        },
+        {
+          "key": "verification",
+          "title": "Verification"
+        },
+        {
+          "key": "date",
+          "title": "Verified"
+        }
+      ]
+    },
+    {
       "id": "2",
       "columns": [
         {
@@ -282,6 +311,39 @@
         {
           "key": "task",
           "title": "Task"
+        },
+        {
+          "key": "verification",
+          "title": "Verification"
+        },
+        {
+          "key": "notes",
+          "title": "Notes"
+        },
+        {
+          "key": "date",
+          "title": "Verified"
+        }
+      ]
+    },
+    {
+      "id": "5.1",
+      "columns": [
+        {
+          "key": "model",
+          "title": "Model"
+        },
+        {
+          "key": "repositories",
+          "title": "Hub repository"
+        },
+        {
+          "key": "formats",
+          "title": "Formats"
+        },
+        {
+          "key": "providers",
+          "title": "Providers"
         },
         {
           "key": "verification",
@@ -4092,6 +4154,103 @@
       ]
     },
     {
+      "id": "llama-4-scout-17b-16e-instruct",
+      "name": "Llama 4 Scout 17B-16E Instruct",
+      "kind": "text-generation",
+      "family": "Llama 4",
+      "architecture": "llama4",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [
+        "vision",
+        "moe"
+      ],
+      "variants": [
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": true,
+          "memoryBytes": 77575333528,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF",
+          "revision": "42675345da11ade9203a5187595da7b74d4ff2ac",
+          "include": [
+            "Llama-4-Scout-17B-16E-Instruct-Q4_K_M-0000?-of-00002.gguf"
+          ],
+          "primary": "Llama-4-Scout-17B-16E-Instruct-Q4_K_M-00001-of-00002.gguf",
+          "files": [
+            {
+              "path": "Llama-4-Scout-17B-16E-Instruct-Q4_K_M-00001-of-00002.gguf",
+              "size": 49848377344,
+              "sha256": "e1a3539e1b4c205d7038cb276d92dc01709babc5c2eb8225bce3753ba64bbed7"
+            },
+            {
+              "path": "Llama-4-Scout-17B-16E-Instruct-Q4_K_M-00002-of-00002.gguf",
+              "size": 15511520608,
+              "sha256": "53d9a61b90e38330daa4bb07afe56aa3e74a3d3aa31d344c053ebbdcfe5d59fe"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (F16)",
+          "repository": "ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF",
+          "revision": "42675345da11ade9203a5187595da7b74d4ff2ac",
+          "include": [
+            "mmproj-Llama-4-Scout-17B-16E-Instruct-f16.gguf"
+          ],
+          "primary": "mmproj-Llama-4-Scout-17B-16E-Instruct-f16.gguf",
+          "files": [
+            {
+              "path": "mmproj-Llama-4-Scout-17B-16E-Instruct-f16.gguf",
+              "size": 1746780608,
+              "sha256": "a7eec12068ae70f993fbba6eb350c095727be20f7a6ecbe6e431940c1a8823fb"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "llama.cpp HEAD 15fcfc7, transformers",
+        "summary": "Llama 4 vision tower embeddings within 2e-3 relative rms of transformers in float32 on the mmproj\u0027s weights (one tile; 2x2 tiles \u002B global view, CPU); a 4-block / 2-expert cut of the Q4_K_M text model with the image matches transformers on its weights (prompt ids, top-5 logits within 0.15, 16 teacher-forced greedy steps); the full Q4_K_M model describes both images correctly (pinned greedy text, llama-mtmd-cli is not row-comparable for llama4 images) and answers a text prompt with 64 greedy tokens identical to llama.cpp",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-28",
+        "tests": [
+          "Sharplight.Vision.Tests.Llama4ScoutTests",
+          "Sharplight.Vision.Tests.Llama4VisionTests"
+        ]
+      },
+      "notes": "Llama 4 vision tower (1.7 GB F16 mmproj) with the 109B-total / 17B-active MoE text model (65 GB Q4_K_M in two split files, used in place from the memory-mapped files on the CPU); image path follows transformers (llama.cpp\u0027s llama4 path differs in pixel shuffle, GELU, tile separators and tiling)",
+      "licenseNotice": "Llama 4 Community License: commercial use is allowed under its conditions (attribution such as \u0022Built with Llama\u0022, the Acceptable Use Policy, and a separate licence from Meta above 700 million monthly active users). The Acceptable Use Policy does not grant the rights to Llama 4\u0027s multimodal models to individuals domiciled in, or companies with their principal place of business in, the European Union (end users of a product or service that incorporates them are not affected). Read it before you use the model.",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF",
+            "formats": "GGUF Q4_K_M \u002B mmproj (F16)",
+            "verification": "Tower within 2e-3 of transformers on the mmproj\u0027s weights; a 4-block cut of the text model with images matches transformers on its weights; full model describes one tile and 2x2 tiles \u002B global view correctly; text decoder: 64 greedy tokens identical to llama.cpp (CPU)",
+            "notes": "Llama 4 vision tower (1.7 GB F16 mmproj) with the 109B-total / 17B-active MoE text model (65 GB Q4_K_M in two split files, used in place from the memory-mapped files on the CPU); image path follows transformers (llama.cpp\u0027s llama4 path differs in pixel shuffle, GELU, tile separators and tiling)"
+          }
+        }
+      ]
+    },
+    {
       "id": "internvl3.5-1b",
       "name": "InternVL3.5 1B",
       "kind": "text-generation",
@@ -4488,6 +4647,64 @@
               "sha256": "34754a0bc132e94de58d4ff50041b3481ebbad19bcde01977bdf32d5b0c9c547"
             }
           ]
+        },
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 3393754341,
+          "companions": [],
+          "repository": "openbmb/MiniCPM-V-4.6",
+          "revision": "97328f3c2d70c4645b6a35594807eb6932068635",
+          "include": [
+            "chat_template.jinja",
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "preprocessor_config.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 7301,
+              "gitOid": "f25b6ac32579e33b2d7041442e76d9137a0311fa"
+            },
+            {
+              "path": "config.json",
+              "size": 2378,
+              "gitOid": "dbe7f74b10746936eb2637ba14f5bf5515b5721c"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 214,
+              "gitOid": "b80dd7cba268869847631d044ba360aeff64ba7c"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2600957528,
+              "sha256": "aa67da5820411176d0f9593a00265bc25a73c45f62dc5a605a93b1b5516a0d34"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 315,
+              "gitOid": "f8619291054b6d574c16d9903c0070aa61c73bd0"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 19992481,
+              "sha256": "33861e37bb955af1e3f3061182b820f347eba2b9c2c1011c82794bf0d6e77b54"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 8997,
+              "gitOid": "9b6fab078fcc380bdd4ab6fa8d9ac3310d6709d9"
+            }
+          ]
         }
       ],
       "companions": [
@@ -4514,7 +4731,7 @@
       ],
       "verification": {
         "reference": "llama.cpp, transformers",
-        "summary": "64 greedy tokens of two image descriptions (the overview alone; overview \u002B 1x2 slices) identical to llama-mtmd-cli (HEAD a07831a, thinking off) and to transformers on the mmproj\u0027s weights (F16 \u002B F16 mmproj, CPU and GPU); a third size against transformers; tiny MiniCPM-V 4.6 towers (16x and 4x) vs transformers",
+        "summary": "64 greedy tokens of two image descriptions (the overview alone; overview \u002B 1x2 slices) identical to llama-mtmd-cli (HEAD a07831a, thinking off) and to transformers on the mmproj\u0027s weights (F16 \u002B F16 mmproj, CPU and GPU); a third size against transformers; the BF16 safetensors (#142): 64 greedy tokens identical to transformers in float32 on the same weights for the three sizes, 16x and (downsample_mode 4x) 4x; tiny MiniCPM-V 4.6 towers (16x and 4x) vs transformers, from GGUF and from safetensors",
         "providers": [
           "CPU",
           "Vulkan"
@@ -4527,9 +4744,9 @@
         {
           "section": "1.3",
           "cells": {
-            "repositories": "openbmb/MiniCPM-V-4.6-gguf",
-            "formats": "GGUF F16 \u002B mmproj (F16)",
-            "verification": "64 greedy tokens identical to llama-mtmd-cli and to transformers on the mmproj\u0027s weights (overview alone and overview \u002B 1x2 slices, CPU and GPU); tiny MiniCPM-V 4.6 towers vs transformers",
+            "repositories": "openbmb/MiniCPM-V-4.6-gguf, openbmb/MiniCPM-V-4.6",
+            "formats": "GGUF F16 \u002B mmproj (F16), safetensors (BF16)",
+            "verification": "64 greedy tokens identical to llama-mtmd-cli and to transformers on the mmproj\u0027s weights (overview alone and overview \u002B 1x2 slices, CPU and GPU); safetensors: 64 greedy tokens identical to transformers on the same weights (three sizes, 16x and 4x); tiny MiniCPM-V 4.6 towers vs transformers, from GGUF and safetensors",
             "notes": "The older perceiver-resampler releases are a follow-up (#141); MiniCPM-V 4.7 has its own row"
           }
         }
@@ -4576,6 +4793,64 @@
               "sha256": "71bc942bf5e07b839a7e73e4c9faa2fa27f97993cddd124c63b5dcd66a432ee1"
             }
           ]
+        },
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 3978065835,
+          "companions": [],
+          "repository": "openbmb/MiniCPM-V-4.7-1B",
+          "revision": "ad9bf379feb71204c888b22923d63322452407f9",
+          "include": [
+            "chat_template.jinja",
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "preprocessor_config.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 7249,
+              "gitOid": "93107b9f70bdb7a39055d438779c52d5f3c8fc72"
+            },
+            {
+              "path": "config.json",
+              "size": 2575,
+              "gitOid": "f7e1c13b894ba935e120acdaf503a2515b13783a"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 132,
+              "gitOid": "4c73e409ffe7483d35ecb3b60dfb9cbd8def8912"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 3109054480,
+              "sha256": "8c4921ac83182c85190ad10c3aeb118d51e385d2d98ec13b88b514bbf6cac002"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 148,
+              "gitOid": "a7334d890fcf56c83bc3265d9f71f599b0048289"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 19992481,
+              "sha256": "33861e37bb955af1e3f3061182b820f347eba2b9c2c1011c82794bf0d6e77b54"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1436,
+              "gitOid": "466d7fce40974b9219aa237691e18ed980b34c29"
+            }
+          ]
         }
       ],
       "companions": [
@@ -4602,7 +4877,7 @@
       ],
       "verification": {
         "reference": "transformers, llama.cpp",
-        "summary": "64 greedy tokens and the canvas M-RoPE positions of every prompt row identical to transformers 5.24 (float32) for three image sizes (the overview alone; overview \u002B 1x2 slices), with the 16x and the 4x mmproj, CPU and GPU; the 16x text also identical to llama-mtmd-cli (HEAD ed2153e); tiny MiniCPM-V 4.7 towers (16x and 4x) vs transformers",
+        "summary": "64 greedy tokens and the canvas M-RoPE positions of every prompt row identical to transformers 5.24 (float32) for three image sizes (the overview alone; overview \u002B 1x2 slices), with the 16x and the 4x mmproj, CPU and GPU; the 16x text also identical to llama-mtmd-cli (HEAD ed2153e); tiny MiniCPM-V 4.7 towers (16x and 4x) vs transformers; the BF16 safetensors (#258): 64 greedy tokens and the canvas positions identical to transformers in float32 on the same weights for the three sizes, 16x and (downsample_mode 4x) 4x (CPU); tiny MiniCPM-V 4.7 checkpoints (16x, 4x and a Qwen3.5-MoE text model in the 35B-A3B\u0027s fused-expert layout) vs transformers from safetensors",
         "providers": [
           "CPU",
           "Vulkan"
@@ -4615,10 +4890,10 @@
         {
           "section": "1.3",
           "cells": {
-            "repositories": "openbmb/MiniCPM-V-4.7-1B-gguf",
-            "formats": "GGUF F16 \u002B mmproj (BF16; 16x and 4x)",
-            "verification": "64 greedy tokens and the canvas positions identical to transformers (three sizes, 16x and 4x mmproj, CPU and GPU) and, with the 16x mmproj, to llama-mtmd-cli; tiny MiniCPM-V 4.7 towers vs transformers",
-            "notes": "llama.cpp places the image\u0027s separator tokens and the text after it differently from transformers (its 4x text diverges); MiniCPM-V 4.7 35B-A3B (QWEN35MOE) not checked"
+            "repositories": "openbmb/MiniCPM-V-4.7-1B-gguf, openbmb/MiniCPM-V-4.7-1B",
+            "formats": "GGUF F16 \u002B mmproj (BF16; 16x and 4x), safetensors (BF16)",
+            "verification": "64 greedy tokens and the canvas positions identical to transformers (three sizes, 16x and 4x mmproj, CPU and GPU) and, with the 16x mmproj, to llama-mtmd-cli; tiny MiniCPM-V 4.7 towers vs transformers; safetensors: 64 greedy tokens and the canvas positions identical to transformers on the same weights (three sizes, 16x and 4x, CPU)",
+            "notes": "llama.cpp places the image\u0027s separator tokens and the text after it differently from transformers (its 4x text diverges); MiniCPM-V 4.7 35B-A3B (Qwen3.5-MoE text) only checked on a tiny checkpoint of its layout"
           }
         }
       ]
@@ -6386,6 +6661,29 @@
               "sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
             }
           ]
+        },
+        {
+          "id": "iq4-nl-gguf",
+          "label": "IQ4_NL GGUF (ggml-org)",
+          "format": "gguf",
+          "quantization": "IQ4_NL",
+          "recommended": false,
+          "memoryBytes": 20674785067,
+          "companions": [],
+          "verification": "Greedy text of 32 tokens identical to llama.cpp 115deee (CUDA) for two raw prompts, and the tokenizer identical to llama.cpp on the parity spec\u0027s 7 texts and to transformers on the sweep text, on CUDA (sweep 2026-11-28, docs/model-support.md section 33); the text decoder only (the mmproj is not loaded)",
+          "repository": "ggml-org/Inkling-2-Mini-GGUF",
+          "revision": "0bdc580634ceac4c4d921f452777bf44228de9af",
+          "include": [
+            "Inkling-2-Mini-IQ4_NL.gguf"
+          ],
+          "primary": "Inkling-2-Mini-IQ4_NL.gguf",
+          "files": [
+            {
+              "path": "Inkling-2-Mini-IQ4_NL.gguf",
+              "size": 17627940768,
+              "sha256": "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4"
+            }
+          ]
         }
       ],
       "companions": [],
@@ -6408,8 +6706,53 @@
         {
           "section": "1.1",
           "cells": {
-            "repositories": "thinkingmachines/Inkling-2-Mini",
-            "formats": "safetensors NVFP4 / MXFP8 (release)"
+            "repositories": "thinkingmachines/Inkling-2-Mini, ggml-org/Inkling-2-Mini-GGUF",
+            "formats": "safetensors NVFP4 / MXFP8 (release), GGUF IQ4_NL"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inkling-2-small",
+      "name": "Inkling 2 Small",
+      "kind": "text-generation",
+      "family": "Inkling",
+      "architecture": "inkling2",
+      "level": "partial",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Thinking Machines Lab",
+        "countryOfOrigin": "US",
+        "url": "https://thinkingmachines.ai"
+      },
+      "tags": [
+        "moe",
+        "reasoning"
+      ],
+      "variants": [],
+      "companions": [],
+      "verification": {
+        "reference": "transformers 5.24.1 Inkling2ForConditionalGeneration with inkling2_loop\u0027s expert dequantization (tools/inkling2-reference.py)",
+        "summary": "Release weights cut to 12 of 48 layers (both expert formats) and 16 of 384 experts: next-token log-probabilities equal transformers (float32 on the dequantized weights) within 0.003 on CPU, Vulkan and CUDA; the same cut of the unsloth Q8_0 GGUF equals transformers on that file\u0027s weights within 0.003 (Vulkan), 0.015 (CUDA), 0.076 (CPU); the whole model (390 GB) was not run",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Families.Tests.LogprobReferenceTests",
+          "Sharplight.Families.Tests.FamilyGenerationTests"
+        ]
+      },
+      "notes": "multi-token-prediction layers not imported",
+      "doc": [
+        {
+          "section": "1.1",
+          "cells": {
+            "repositories": "thinkingmachines/Inkling-2-Small, unsloth/Inkling-2-Small-GGUF",
+            "formats": "safetensors NVFP4 / MXFP8 (release), GGUF (unsloth: NVFP4 experts with per-expert scales, K-quants)"
           }
         }
       ]
@@ -10245,7 +10588,7 @@
       ],
       "verification": {
         "reference": "llama.cpp, transformers",
-        "summary": "64 greedy tokens of an image description identical to llama-mtmd-cli (b12798; Q8_0 \u002B BF16 mmproj, CPU and GPU); tiny Mistral 3 tower, [IMG_BREAK] layout, logits and greedy vs transformers",
+        "summary": "64 greedy tokens of an image description identical to llama-mtmd-cli (b12798; Q8_0 \u002B BF16 mmproj, CPU and GPU); tiny Mistral 3 tower, [IMG_BREAK] layout, logits and greedy vs transformers; the safetensors tower vs transformers on the tiny Mistral 3 (#132)",
         "providers": [
           "CPU",
           "Vulkan"
@@ -10261,7 +10604,228 @@
             "repositories": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
             "formats": "GGUF Q8_0 \u002B mmproj (BF16)",
             "verification": "64 greedy tokens identical to llama-mtmd-cli (CPU and GPU); tower, [IMG_BREAK] layout and greedy vs transformers on a tiny Mistral 3",
-            "notes": "Pixtral-12B and the safetensors tower are #132"
+            "notes": "safetensors (Mistral3ForConditionalGeneration) import the same tower (#132)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pixtral-12b",
+      "name": "Pixtral 12B",
+      "kind": "text-generation",
+      "family": "Mistral",
+      "architecture": "llama",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Mistral AI",
+        "countryOfOrigin": "FR",
+        "url": "https://mistral.ai"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": true,
+          "memoryBytes": 10002019185,
+          "companions": [
+            "mmproj"
+          ],
+          "repository": "ggml-org/pixtral-12b-GGUF",
+          "revision": "cba1ea4420bc2b4f15f50fdec59e30769880a63c",
+          "include": [
+            "pixtral-12b-Q4_K_M.gguf"
+          ],
+          "primary": "pixtral-12b-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "pixtral-12b-Q4_K_M.gguf",
+              "size": 7477204608,
+              "sha256": "8c87eb351c62c4f1d2e98d3d4eed7c1674a4f1869bfb8fa6c9afa0dbbca72147"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "Vision projector (F16)",
+          "repository": "ggml-org/pixtral-12b-GGUF",
+          "revision": "cba1ea4420bc2b4f15f50fdec59e30769880a63c",
+          "include": [
+            "mmproj-pixtral-12b-f16.gguf"
+          ],
+          "primary": "mmproj-pixtral-12b-f16.gguf",
+          "files": [
+            {
+              "path": "mmproj-pixtral-12b-f16.gguf",
+              "size": 870070176,
+              "sha256": "b4819558d6524a2e5623a06104ee085253a6dfd2b51470c60771ec33976f81bb"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "llama.cpp",
+        "summary": "64 greedy tokens of an image description identical to llama-mtmd-cli (HEAD 15fcfc735, CPU; Q4_K_M \u002B F16 mmproj, 512x384 image); image embeddings within 3.4e-3 relative rms of libmtmd\u0027s",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-28",
+        "tests": []
+      },
+      "notes": "pixtral mmproj without patch merger (patch 16, LLaVA GELU projector), [IMG_BREAK] rows and [IMG_END]; the GGUF has no add_bos_token key, BOS comes from the pixtral pre-tokenizer\u0027s default as in llama.cpp",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "ggml-org/pixtral-12b-GGUF",
+            "formats": "GGUF Q4_K_M \u002B mmproj (F16)",
+            "verification": "64 greedy tokens identical to llama-mtmd-cli (CPU)",
+            "notes": "the safetensors release (LlavaForConditionalGeneration) is not imported (#206)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "paligemma-3b-mix-224",
+      "name": "PaliGemma 3B mix 224",
+      "kind": "text-generation",
+      "family": "PaliGemma",
+      "architecture": "paligemma",
+      "level": "verified",
+      "license": "gemma",
+      "gated": false,
+      "publisher": {
+        "name": "Google",
+        "countryOfOrigin": "US",
+        "url": "https://ai.google.dev"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 23000000000,
+          "companions": [],
+          "repository": "fal/paligemma-3b-mix-224",
+          "revision": "d1d8734c9c3ad0ccfeea4afc270faa356c2ba515",
+          "include": [
+            "added_tokens.json",
+            "config.json",
+            "generation_config.json",
+            "model-*.safetensors",
+            "model.safetensors.index.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer.model",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 24,
+              "gitOid": "ff9246e420971b10c510b39a0de289132c2bf23f"
+            },
+            {
+              "path": "config.json",
+              "size": 1028,
+              "gitOid": "9d4a7b496c93811f47247052b061dda435af2fed"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 137,
+              "gitOid": "6aae7ddfdfa0b117a9975bd2c4830d6222404131"
+            },
+            {
+              "path": "model-00001-of-00003.safetensors",
+              "size": 4953412480,
+              "sha256": "63fd690cdad783794ce4c1d7893ef1f88bc26f4ae94b1925f5d3ad199dbbed87"
+            },
+            {
+              "path": "model-00002-of-00003.safetensors",
+              "size": 4999820608,
+              "sha256": "c24cf160613c9fcf69641b4eace7de94d07aaabba88800815137453a5fc32f38"
+            },
+            {
+              "path": "model-00003-of-00003.safetensors",
+              "size": 1740714288,
+              "sha256": "6222ec75c92d438886eaa3a2c5970c7e7973c213937a799ca6c5106f5fae829a"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 62552,
+              "gitOid": "242066c3d4e40edee88fc0e11671a5fd89336663"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 699,
+              "gitOid": "28cf2b54fa2e3de2f07c11fb13a29c6541ca913b"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 607,
+              "gitOid": "0c18fdd94629ea652e2ef36ed9a422474ad0a8e8"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 17549604,
+              "sha256": "ef6773c135b77b834de1d13c75a4c98ab7a3684ffd602d1831e1f1bf5467c563"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 4264023,
+              "sha256": "8986bb4f423f07f8c7f70d0dbe3526fb2316056c17bae71b1ea975e77a168fc6"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 39968,
+              "gitOid": "960dcec0bccc6e594d865eceb63c8078e164cfb2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "On llama.cpp\u0027s moon-landing image with the \u0022caption en\u0022 and \u0022answer en\u0022 task prompts, the greedy tokens equal transformers fp32 with token_type_ids (bidirectional image \u002B prompt prefix) on these f32 files (CPU, session and engine); a bf16 copy saved by transformers from them matches transformers on the same bf16 weights on CPU, Vulkan and CUDA; tiny PaliGemma checkpoints vs transformers",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-27",
+        "tests": [
+          "Sharplight.Vision.Tests.PaliGemmaVisionTests",
+          "Sharplight.Vision.Tests.TinyQwenVlImageTests"
+        ]
+      },
+      "notes": "fal/paligemma-3b-mix-224 is an ungated copy of google/paligemma-3b-mix-224 (gated) at the same commit with the same files. SigLIP tower and linear projector, the images first and the whole prompt one bidirectional block; task prompts (\u0022caption en\u0022, \u0022answer en ...\u0022, \u0022ocr\u0022, \u0022detect ...\u0022) instead of chat. memoryBytes is set by hand above the file-size estimate (13.9 GB): the f32 weights (11.7 GB) plus the split embedding ran out of memory on a 24 GB RTX 4090 next to a desktop (#105); a bf16 copy (about 6 GB) fits and is what was verified on the GPUs.",
+      "licenseNotice": "Gemma Terms of Use: use is allowed under Google\u0027s terms and its Prohibited Use Policy, which also bind work you build from the model. Read them before you use the model commercially.",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "fal/paligemma-3b-mix-224 (ungated copy of google/paligemma-3b-mix-224)",
+            "formats": "safetensors (F32)",
+            "verification": "greedy tokens identical to transformers with token_type_ids on the test image, caption and VQA prompts (f32 on the CPU; a bf16 copy on CPU, Vulkan and CUDA); tiny PaliGemma vs transformers",
+            "notes": "f32 files plus the split embedding do not fit a 24 GB GPU next to a desktop (a bf16 copy does); PaliGemma 2 (#148) and google/paligemma-3b-pt-224 (loads, section 1.2) have no entry"
           }
         }
       ]
@@ -13065,6 +13629,508 @@
           "cells": {
             "repositories": "nvidia/canary-1b-v2",
             "formats": "HF, \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-v3",
+      "name": "GigaAM-v3 (e2e RNN-T)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-pytorch",
+          "label": "F16 PyTorch",
+          "format": "pytorch",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 918920576,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v3",
+          "revision": "7655ad717f8122257385bb4b2f373db3697e8680",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "tokenizer.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1867,
+              "gitOid": "1a435114bb773fddfe73877cbc6da836ef2d6510"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 448928167,
+              "sha256": "afc6dcbae8320ea56f2cddebc0f13fbf62c9d59b6ddcad899782623c8610826a"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 255336,
+              "sha256": "828c12c991019eef952a960661f25a92d6ad279591e2ea466b4aeddf1d20a18a"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "punctuated, cased text: greedy RNN-T token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmV3ParityTests"
+        ]
+      },
+      "notes": "the repository\u0027s \u0060e2e_rnnt\u0060 branch (= main); conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v3 (\u0060e2e_rnnt\u0060 branch)",
+            "formats": "HF (remote-code \u0060gigaam\u0060, \u0060pytorch_model.bin\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-v3-e2e-ctc",
+      "name": "GigaAM-v3 (e2e CTC)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-pytorch",
+          "label": "F16 PyTorch",
+          "format": "pytorch",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 911419222,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v3",
+          "revision": "cec030b4c4f35d928e4a9044a3bdb29ebd499fac",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "tokenizer.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1623,
+              "gitOid": "0ec7d08e5a6d3089406d3c8c1827a4c2f4fa6fbe"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 442405251,
+              "sha256": "9801f83ef3979779982c4f83ec1c234d7571e8c1a5aa2bfc0b09ceb97a16cd75"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 240941,
+              "sha256": "0b9a1960898fbfdf5424ab852ea17445eb3da960fba23e977ff100eb0054fbc8"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "punctuated, cased text: greedy CTC token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmV3ParityTests"
+        ]
+      },
+      "notes": "the repository\u0027s \u0060e2e_ctc\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v3 (\u0060e2e_ctc\u0060 branch)",
+            "formats": "HF (remote-code \u0060gigaam\u0060, \u0060pytorch_model.bin\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-v3-rnnt",
+      "name": "GigaAM-v3 (RNN-T, normalized text)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-pytorch",
+          "label": "F16 PyTorch",
+          "format": "pytorch",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 915998508,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v3",
+          "revision": "c7f128b8accdd9624df905e5c2d7b7a48c27c0d8",
+          "include": [
+            "config.json",
+            "pytorch_model.bin"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2358,
+              "gitOid": "fb8bfa602420a714d74916fcdf02ae86883f5785"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 446387239,
+              "sha256": "a89b662052ad2b8129b334ab45c171b04fc6699d69bd6917575013ff79172ec2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "lower-case characters without punctuation: greedy RNN-T token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmV3ParityTests"
+        ]
+      },
+      "notes": "the repository\u0027s \u0060rnnt\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v3 (\u0060rnnt\u0060 branch)",
+            "formats": "HF (remote-code \u0060gigaam\u0060, \u0060pytorch_model.bin\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-v3-ctc",
+      "name": "GigaAM-v3 (CTC, normalized text)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-pytorch",
+          "label": "F16 PyTorch",
+          "format": "pytorch",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 910630377,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v3",
+          "revision": "15ef3b5a88da78f93134b3cb7f015c70aefa8946",
+          "include": [
+            "config.json",
+            "pytorch_model.bin"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2117,
+              "gitOid": "42208aea01eb1dbf25d6d56be2894e46a793ef10"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 441719299,
+              "sha256": "64d9c925df4bfd57e19f7b26d001106f9c5a35bd088a71c5bde071bf92c4a559"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "lower-case characters without punctuation: greedy CTC token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmV3ParityTests"
+        ]
+      },
+      "notes": "the repository\u0027s \u0060ctc\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v3 (\u0060ctc\u0060 branch)",
+            "formats": "HF (remote-code \u0060gigaam\u0060, \u0060pytorch_model.bin\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-v4",
+      "name": "GigaAM-v4 (RNN-T)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 961870664,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v4",
+          "revision": "180301a192bb45bc2b2ca122e0d4aab24ffe7a96",
+          "include": [
+            "config.json",
+            "e2e_tokenizer.model",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2826,
+              "gitOid": "e6cdc31cc840333c02a425b6e3dd4ceb074295ec"
+            },
+            {
+              "path": "e2e_tokenizer.model",
+              "size": 14686,
+              "sha256": "f547bcb38e071694ef1ddb25d9d40c86b4ab88cd0b16ab9fd52f27dd52c48e39"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 486276070,
+              "sha256": "2c38690c38edbd9dfc2190f1a2dacdcfbea2a692078457fc145a6034c031840a"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "e2e head (punctuated, cased): greedy RNN-T token ids and text identical to the remote code on jfk, a 29 s LibriSpeech recording and GigaAM\u0027s Russian example; encoder within 1e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmParityTests"
+        ]
+      },
+      "notes": "Zapformer encoder, full-context windows of up to 30 s; the raw (normalized-text) head is not imported; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v4",
+            "formats": "HF (remote-code \u0060gigaam\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-v4-ctc",
+      "name": "GigaAM-v4 (CTC)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 945786861,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-v4",
+          "revision": "5b81216afa29c8b5a1a3e64c424c8416e18c1e5b",
+          "include": [
+            "config.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 5517,
+              "gitOid": "f6b327403a486231ee0c0ca21602f2859381020d"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 472290154,
+              "sha256": "f82cd5d3ef5158ac0318a21c207129da04040a191ca1c49078192826e3c01eed"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "e2e head (punctuated, cased characters): greedy CTC token ids and text identical to the remote code on jfk, a 29 s LibriSpeech recording and GigaAM\u0027s Russian example; encoder within 2e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmParityTests"
+        ]
+      },
+      "notes": "the repository\u0027s \u0060ctc\u0060 branch; Zapformer encoder, full-context windows of up to 30 s; the raw head is not imported; GPU providers are checked in #278",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-v4 (\u0060ctc\u0060 branch)",
+            "formats": "HF (remote-code \u0060gigaam\u0060), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigaam-multilingual-v2",
+      "name": "GigaAM-Multilingual-v2 (RNN-T)",
+      "kind": "speech-recognition",
+      "family": "GigaAM",
+      "architecture": "gigaam",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [
+        "multilingual"
+      ],
+      "variants": [
+        {
+          "id": "f16-safetensors",
+          "label": "F16 safetensors",
+          "format": "safetensors",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 2213633396,
+          "companions": [],
+          "repository": "ai-sage/GigaAM-Multilingual-v2",
+          "revision": "c9d7aee4afe99fcc50064ac3ebab35d7db6fbc36",
+          "include": [
+            "config.json",
+            "e2e_tokenizer.model",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 3561,
+              "gitOid": "934b42686a201790820b5cdcbc0dc2cf599aeee8"
+            },
+            {
+              "path": "e2e_tokenizer.model",
+              "size": 54214,
+              "sha256": "3b049685e51a893350452f31613b47f4bd7640857f53facdf32266de82df3c0a"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1574765402,
+              "sha256": "1ea6b24faa308791b02e6916450a63b2a2ff401a7d890e08deaf34fc2acfe869"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
+        "summary": "e2e head with the request\u0027s language (21 languages, auto, mixes such as ru-en): greedy RNN-T token ids and text identical to the remote code on jfk (en, ru-en), GigaAM\u0027s Russian example (ru) and a German LibriVox clip (de, auto); encoder within 4e-5",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Speech.Tests.GigaAmParityTests"
+        ]
+      },
+      "notes": "language-conditioned Zapformer encoder (language embedding, FiLM, late fusion); the language comes from the request (SpeechRecognitionOptions.Language, default auto); full-context windows of up to 30 s; the raw head is not imported",
+      "doc": [
+        {
+          "section": "2",
+          "cells": {
+            "repositories": "ai-sage/GigaAM-Multilingual-v2",
+            "formats": "HF (remote-code \u0060gigaam\u0060), \u0060.slm\u0060"
           }
         }
       ]
@@ -28500,6 +29566,111 @@
       "doc": []
     },
     {
+      "id": "hs-embed-1",
+      "name": "hs-embed-1",
+      "kind": "embeddings",
+      "family": "mmBERT",
+      "architecture": "modernbert",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Hindsight (Vectorize)",
+        "url": "https://github.com/vectorize-io/hindsight"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 659633094,
+          "companions": [],
+          "repository": "hindsight-ai/hs-embed-1",
+          "revision": "241c31fa81801ed1fedc5370a008b89d8ccba025",
+          "include": [
+            "config.json",
+            "config_sentence_transformers.json",
+            "modules.json",
+            "sentence_bert_config.json",
+            "1_Pooling/config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1636,
+              "gitOid": "a132fd405ef07522aa5fc6a6dd078278d836b61f"
+            },
+            {
+              "path": "config_sentence_transformers.json",
+              "size": 284,
+              "gitOid": "5e51ea8599feb7707391b2c363f8a75654c9ae65"
+            },
+            {
+              "path": "modules.json",
+              "size": 230,
+              "gitOid": "2c787222b8b9fc64a5a5c6bcf7506e2c4906bec5"
+            },
+            {
+              "path": "sentence_bert_config.json",
+              "size": 55,
+              "gitOid": "b3030f4edaca7791ed3d3bfd6dd41bb25b54718c"
+            },
+            {
+              "path": "1_Pooling/config.json",
+              "size": 297,
+              "gitOid": "84b3013adecdb0068a03f56484b57dc81f0be4aa"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 34363286,
+              "sha256": "f34b44a6dc8a0eef651bfa10e8325057530152606a69d9c3b6ae02efb1558f0a"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 613,
+              "gitOid": "875df14490a16a69bd2be490bc240731f7edc398"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 223460792,
+              "sha256": "b895e633a8eb6fab7ddf2281419f80c42b09f9c6566bff7b709da82595611fd4"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "sentence-transformers",
+        "summary": "8 texts: tokens identical, cosine similarity to sentence-transformers\u0027 embeddings above 0.9999995 on CPU and CUDA",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-11-28",
+        "tests": [
+          "ReferenceTests.Embeddings"
+        ]
+      },
+      "notes": "ModernBERT (mmBERT-small) bi-encoder, mean pooling, 384 dimensions; companion of hs-rerank-1; popularity sweep 2026-11-28.",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "hs-embed-1 (embeddings)",
+            "repositories": "hindsight-ai/hs-embed-1",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
       "id": "hs-rerank-1",
       "name": "hs-rerank-1",
       "kind": "reranker",
@@ -30419,6 +31590,269 @@
       ]
     },
     {
+      "id": "replica-harf-eg",
+      "name": "Replica Harf EG (TokenAI)",
+      "kind": "speech-synthesis",
+      "family": "OmniVoice",
+      "architecture": "omnivoice",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "TokenAI",
+        "countryOfOrigin": "EG",
+        "url": "https://tokenai.llc"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors (\u002B OmniVoice audio tokenizer)",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3700000000,
+          "companions": [
+            "audio-tokenizer"
+          ],
+          "repository": "tokenaii/Replica-Harf-EG",
+          "revision": "85ea014605425bb41a9936e07909dc9118005565",
+          "include": [
+            "LICENSE",
+            "README.md",
+            "config.json",
+            "model.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "LICENSE",
+              "size": 3600,
+              "gitOid": "87f8cc8633b0ed44abeca6501710e05bc0b2d2c4"
+            },
+            {
+              "path": "README.md",
+              "size": 7383,
+              "gitOid": "23e19b727910c3961fb449f54e614361d8511cd5"
+            },
+            {
+              "path": "config.json",
+              "size": 2238,
+              "gitOid": "dd518e816a5c4c8eba90820bb7efa49ceafbe223"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2450344144,
+              "sha256": "459f0f1fb0b1387e41c0d389b6ff5281c16ba79c04573328beb905202eec4ac7"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 11423986,
+              "sha256": "408f669b7e2b045fdf54201d815bd364e6667dbd845115da81239c40bc6dcfd1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 562,
+              "gitOid": "4310af8dce4dcbf6aefe4d020b11f743557619d3"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "audio-tokenizer",
+          "role": "vocoder",
+          "additionalRoles": [],
+          "intoVariantFolder": true,
+          "label": "Audio tokenizer (Higgs Audio v2, from k2-fsa/OmniVoice)",
+          "repository": "k2-fsa/OmniVoice",
+          "revision": "c5fdb5ccb189668d56333f77ba2629f4cd7535f4",
+          "include": [
+            "audio_tokenizer/LICENSE",
+            "audio_tokenizer/config.json",
+            "audio_tokenizer/model.safetensors",
+            "audio_tokenizer/preprocessor_config.json"
+          ],
+          "primary": "audio_tokenizer",
+          "files": [
+            {
+              "path": "audio_tokenizer/LICENSE",
+              "size": 9171,
+              "gitOid": "000139f87ffdc03106fc422a3bd3cebebb9808b3"
+            },
+            {
+              "path": "audio_tokenizer/config.json",
+              "size": 2531,
+              "gitOid": "3f9e5ee43d2134dfdc1e38055fbcb24a18af1635"
+            },
+            {
+              "path": "audio_tokenizer/model.safetensors",
+              "size": 805665628,
+              "sha256": "fe7c5e8785e0a05833e1bfc3e002ec7f55af21e306b2e7154a448c1f54ccfb0d"
+            },
+            {
+              "path": "audio_tokenizer/preprocessor_config.json",
+              "size": 206,
+              "gitOid": "aa7431e986f9e13157c60e04be8f52501b718254"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "omnivoice",
+        "summary": "vs the omnivoice package 0.2.1 (CPU, f32, greedy; Egyptian Arabic text, language egyptian arabic; codec from k2-fsa/OmniVoice): prompt ids identical; language-model logits at the first and last of 32 unmasking steps within 7.2e-7 relative RMS; greedy codes identical (0 of 2728 differ); tokenizer reference codes 0 of 2200 differ; decoded audio within 3.6e-6 (relative RMS)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-28",
+        "tests": []
+      },
+      "notes": "LICENSE TERMS, read before use: TokenAI\u0027s custom non-commercial licence (commercial use of any kind, including hosting or serving, is prohibited; the model must keep its name and its TokenAI and OmniVoice attribution); the OmniVoice weights it is fine-tuned from are CC-BY-NC; the audio tokenizer, which the repository does not ship and which is installed from k2-fsa/OmniVoice\u0027s audio_tokenizer/ (as the omnivoice package takes the base model\u0027s), is under the Boson Higgs Audio 2 Community License. An OmniVoice fine-tune for Egyptian Arabic (language \u0060egyptian arabic\u0060): voices as OmniVoice (a recording with its transcript, a designed voice, or one the model chooses).",
+      "licenseNotice": "TokenAI custom non-commercial licence: commercial use (including hosted APIs and paid services) is prohibited and the model must keep its name and attribution. Based on OmniVoice (weights CC-BY-NC); the audio tokenizer installed with it is under the Boson Higgs Audio 2 Community License.",
+      "doc": [
+        {
+          "section": "3",
+          "cells": {
+            "repositories": "tokenaii/Replica-Harf-EG (\u002B audio_tokenizer/ of k2-fsa/OmniVoice)",
+            "formats": "safetensors (\u0060omnivoice\u0060 without its audio tokenizer)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "replica-harf-sa",
+      "name": "Replica Harf SA (TokenAI)",
+      "kind": "speech-synthesis",
+      "family": "OmniVoice",
+      "architecture": "omnivoice",
+      "level": "loads",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "TokenAI",
+        "countryOfOrigin": "EG",
+        "url": "https://tokenai.llc"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors (\u002B OmniVoice audio tokenizer)",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3700000000,
+          "companions": [
+            "audio-tokenizer"
+          ],
+          "repository": "tokenaii/Replica-Harf-SA",
+          "revision": "f7f8ce850894738f97a8b818f660d09f6a02b351",
+          "include": [
+            "LICENSE",
+            "README.md",
+            "config.json",
+            "model.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "LICENSE",
+              "size": 3600,
+              "gitOid": "9a6f7965826b13a6eaf81df81c591cd07171511b"
+            },
+            {
+              "path": "README.md",
+              "size": 7357,
+              "gitOid": "67fadec1583ff970be8e62a3ca1143ce5eb49c57"
+            },
+            {
+              "path": "config.json",
+              "size": 2238,
+              "gitOid": "dd518e816a5c4c8eba90820bb7efa49ceafbe223"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2450344144,
+              "sha256": "3766d905232a24aec8ee99a1103a1d6690629f753c274994923e9f7abb60e217"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 11423986,
+              "sha256": "408f669b7e2b045fdf54201d815bd364e6667dbd845115da81239c40bc6dcfd1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 562,
+              "gitOid": "4310af8dce4dcbf6aefe4d020b11f743557619d3"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "audio-tokenizer",
+          "role": "vocoder",
+          "additionalRoles": [],
+          "intoVariantFolder": true,
+          "label": "Audio tokenizer (Higgs Audio v2, from k2-fsa/OmniVoice)",
+          "repository": "k2-fsa/OmniVoice",
+          "revision": "c5fdb5ccb189668d56333f77ba2629f4cd7535f4",
+          "include": [
+            "audio_tokenizer/LICENSE",
+            "audio_tokenizer/config.json",
+            "audio_tokenizer/model.safetensors",
+            "audio_tokenizer/preprocessor_config.json"
+          ],
+          "primary": "audio_tokenizer",
+          "files": [
+            {
+              "path": "audio_tokenizer/LICENSE",
+              "size": 9171,
+              "gitOid": "000139f87ffdc03106fc422a3bd3cebebb9808b3"
+            },
+            {
+              "path": "audio_tokenizer/config.json",
+              "size": 2531,
+              "gitOid": "3f9e5ee43d2134dfdc1e38055fbcb24a18af1635"
+            },
+            {
+              "path": "audio_tokenizer/model.safetensors",
+              "size": 805665628,
+              "sha256": "fe7c5e8785e0a05833e1bfc3e002ec7f55af21e306b2e7154a448c1f54ccfb0d"
+            },
+            {
+              "path": "audio_tokenizer/preprocessor_config.json",
+              "size": 206,
+              "gitOid": "aa7431e986f9e13157c60e04be8f52501b718254"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "summary": "Loads (the same architecture, configuration and tokenizer as Replica Harf EG, which was compared with the omnivoice package)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-11-28",
+        "tests": []
+      },
+      "notes": "LICENSE TERMS, read before use: TokenAI\u0027s custom non-commercial licence (commercial use of any kind, including hosting or serving, is prohibited; the model must keep its name and its TokenAI and OmniVoice attribution); the OmniVoice weights it is fine-tuned from are CC-BY-NC; the audio tokenizer, which the repository does not ship and which is installed from k2-fsa/OmniVoice\u0027s audio_tokenizer/ (as the omnivoice package takes the base model\u0027s), is under the Boson Higgs Audio 2 Community License. An OmniVoice fine-tune for Saudi Arabic (language \u0060najdi arabic\u0060): voices as OmniVoice (a recording with its transcript, a designed voice, or one the model chooses).",
+      "licenseNotice": "TokenAI custom non-commercial licence: commercial use (including hosted APIs and paid services) is prohibited and the model must keep its name and attribution. Based on OmniVoice (weights CC-BY-NC); the audio tokenizer installed with it is under the Boson Higgs Audio 2 Community License.",
+      "doc": [
+        {
+          "section": "3",
+          "cells": {
+            "repositories": "tokenaii/Replica-Harf-SA (\u002B audio_tokenizer/ of k2-fsa/OmniVoice)",
+            "formats": "safetensors (\u0060omnivoice\u0060 without its audio tokenizer)"
+          }
+        }
+      ]
+    },
+    {
       "id": "vibevoice-1.5b",
       "name": "VibeVoice 1.5B (Microsoft)",
       "kind": "speech-synthesis",
@@ -31568,6 +33002,74 @@
           "cells": {
             "repositories": "ByteDance-Seed/SeedVR2-7B (\u002B text embeddings of ByteDance-Seed/SeedVR2-3B)",
             "formats": "official folder (.pth DiT, VAE, text embeddings); .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "triposr",
+      "name": "TripoSR",
+      "kind": "3d-generation",
+      "family": "TripoSR",
+      "architecture": "triposr",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Stability AI",
+        "countryOfOrigin": "GB",
+        "url": "https://stability.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 2331486937,
+          "companions": [],
+          "repository": "stabilityai/TripoSR",
+          "revision": "5b521936b01fbe1890f6f9baed0254ab6351c04a",
+          "include": [
+            "config.yaml",
+            "model.ckpt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.yaml",
+              "size": 987,
+              "gitOid": "fa3e59a701f02679bd1dca02fbaf97306174d291"
+            },
+            {
+              "path": "model.ckpt",
+              "size": 1677246742,
+              "sha256": "429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "TripoSR (VAST-AI-Research/TripoSR, tools/triposr-reference.py)",
+        "summary": "triplanes 1.7e-6, mesh = reference (42078 vertices), CUDA \u002B CPU",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-11-28",
+        "tests": [
+          "TripoSrTests"
+        ]
+      },
+      "notes": "image to coloured triangle mesh (marching cubes, grid 256 by default); background removal and foreground ratio as the reference; no prompt",
+      "doc": [
+        {
+          "section": "5.1",
+          "cells": {
+            "formats": "official folder (config.yaml \u002B model.ckpt); .slm"
           }
         }
       ]
@@ -34939,13 +36441,178 @@
           "Sharplight.Families.Tests.StepStateSnapshotTests"
         ]
       },
-      "notes": "the reasoning-effort steering vectors are applied with the default effort (high); llama.cpp b12798 does not load KRAFTON\u0027s official GGUFs because of those tensors",
+      "notes": "the reasoning-effort steering follows each request\u0027s effort (\u0060reasoning_effort\u0060, default high, none with thinking off); llama.cpp b12798 does not load KRAFTON\u0027s official GGUFs because of those tensors",
       "doc": [
         {
           "section": "1.1",
           "cells": {
             "repositories": "KRAFTON/Raon-1-mini-gguf, KRAFTON/Raon-1-mini-preview-gguf",
             "formats": "GGUF Q4_K_M"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gigachat4-37b-a4b",
+      "name": "GigaChat4 37B-A4B",
+      "kind": "text-generation",
+      "family": "GigaChat4",
+      "architecture": "gigachat4",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "ai-sage (GigaChat)",
+        "countryOfOrigin": "RU",
+        "url": "https://huggingface.co/ai-sage"
+      },
+      "tags": [
+        "moe",
+        "reasoning"
+      ],
+      "variants": [
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": true,
+          "memoryBytes": 27143683702,
+          "companions": [],
+          "repository": "ai-sage/GigaChat4-37B-A4B-GGUF",
+          "revision": "67a25353c47fd2900865916af388a0cc6ff94699",
+          "tag": "Q4_K_M",
+          "include": [],
+          "primary": "GigaChat4-37B-A4B-Q4_K_M/GigaChat4-37B-A4B-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "GigaChat4-37B-A4B-Q4_K_M/GigaChat4-37B-A4B-Q4_K_M.gguf",
+              "size": 23253070016,
+              "sha256": "336fd6c4e50494aa24f38efb50bee76a08052e664b691df67bc068eecbf6c80a"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "ai-sage\u0027s remote code (modeling_gigachat4.py, transformers 5.24) in float32; llama.cpp has no gigachat4 architecture",
+        "summary": "Q4_K_M cut to blocks 0-3 and 7 with 16 experts: prompt logits within 1.3e-3 (CPU, f32 activations) and 0.022 (CUDA) of transformers in float32 on exactly the cut\u0027s weights (largest logit 10.7) and 24 greedy ids identical on CPU and CUDA without the int-dot matvec (8 with it: 8-bit activations leave them at a 0.05 margin); the full Q4_K_M answers a chat prompt correctly on the CPU, on CUDA (RTX PRO 4500, 147 tok/s) and on NVIDIA Vulkan (RTX PRO 6000, 154 tok/s); tiny checkpoints (HF and GGUF) identical to the remote code on CPU, CUDA and Vulkan, batched serving and recurrent-state rollback checked on all three; on GPUs the cut is compared teacher-forced, its 7th id (a 0.0013 margin, an expert-routing near tie under f16 GEMMs) may differ",
+        "providers": [
+          "CPU",
+          "CUDA",
+          "Vulkan"
+        ],
+        "date": "2026-11-28",
+        "tests": [
+          "Sharplight.Families.Tests.FamilyGenerationTests",
+          "Sharplight.Families.Tests.HubSweepFamilyServingTests",
+          "Sharplight.Families.Tests.RecurrentRollbackTests"
+        ]
+      },
+      "notes": "the multi-token-prediction layer is not imported; the MTP head is #201; ai-sage\u0027s GGUFs come from their own converter",
+      "licenseNotice": "GigaChat4 is under the Noncommercial License for individuals 1.0: personal, non-commercial use only; generating outputs for commercial purposes is prohibited, and so is use by charitable, educational, research or government organizations. Read the licence before you use the model.",
+      "doc": [
+        {
+          "section": "1.1",
+          "cells": {
+            "repositories": "ai-sage/GigaChat4-37B-A4B-GGUF, ai-sage/GigaChat4-37B-A4B",
+            "formats": "GGUF Q4_K_M"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kolibri-1.1",
+      "name": "Kolibri 1.1",
+      "kind": "text-generation",
+      "family": "Kolibri",
+      "architecture": "kolibri1",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Aleph Alpha",
+        "countryOfOrigin": "DE",
+        "url": "https://aleph-alpha.com"
+      },
+      "tags": [
+        "moe",
+        "reasoning"
+      ],
+      "variants": [
+        {
+          "id": "iq2-xxs-gguf",
+          "label": "IQ2_XXS GGUF",
+          "format": "gguf",
+          "quantization": "IQ2_XXS",
+          "recommended": true,
+          "memoryBytes": 22185568771,
+          "companions": [],
+          "quality": "low",
+          "qualityNote": "Aleph Alpha\u0027s GSQ-RCO 2-bit quantisation; fits a 32 GB GPU.",
+          "repository": "Aleph-Alpha/Kolibri-1.1-GGUF",
+          "revision": "90116812a1669494a894b729e677ed75d6068320",
+          "include": [
+            "Kolibri-1.1-IQ2_XXS-GSQ-RCO-2.00bpw.gguf"
+          ],
+          "primary": "Kolibri-1.1-IQ2_XXS-GSQ-RCO-2.00bpw.gguf",
+          "files": [
+            {
+              "path": "Kolibri-1.1-IQ2_XXS-GSQ-RCO-2.00bpw.gguf",
+              "size": 18941665728,
+              "sha256": "4f8de0deddb12e021e53754f679bf6f615c8a83d8a7f347a0e5d935a681e9d4d"
+            }
+          ]
+        },
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": false,
+          "memoryBytes": 52737729539,
+          "companions": [],
+          "level": "partial",
+          "verification": "Not compared with the reference on this file; the architecture was verified on the IQ2_XXS GGUF variant.",
+          "quality": "good",
+          "qualityNote": "The usual balance of size and quality.",
+          "repository": "Aleph-Alpha/Kolibri-1.1-GGUF",
+          "revision": "90116812a1669494a894b729e677ed75d6068320",
+          "include": [
+            "Kolibri-1.1-Q4_K_M.gguf"
+          ],
+          "primary": "Kolibri-1.1-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "Kolibri-1.1-Q4_K_M.gguf",
+              "size": 45508762048,
+              "sha256": "ee511452dceb9171e9b2b7c2e585327dbf097b5852fdd2ffbdc4ee1223d1ab10"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "llama.cpp PR 32891 (Kolibri-1.1 support, CPU, flash attention off) and transformers main\u0027s native kolibri1_1",
+        "summary": "IQ2_XXS greedy chat answers identical to llama.cpp PR 32891 (CPU, flash attention off) for 30 tokens at a 62-token prompt (up to a 0.074 near tie), 48 tokens at 3442 (sparse selection) and 32 tokens at 19913 (pools of blocks), on the CPU; on CUDA and Vulkan (RTX 4090), teacher-forced on the CPU\u0027s ids, the top token equals the CPU\u0027s at 45-47 of 48 steps at 73, 3395 and 23335 tokens (the others are near ties within 0.25); tiny checkpoints (HF and GGUF, small budgets and llama.cpp\u0027s constants) identical to transformers\u0027 kolibri1_1 and llama.cpp PR 32891 on the CPU, CUDA and Vulkan, batched decoding equal to single-sequence decoding",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "Sharplight.Families.Tests.FamilyGenerationTests",
+          "Sharplight.Families.Tests.ExtendedFamilyServingTests"
+        ]
+      },
+      "notes": "sparse attention (top 2048 keys plus 8 sink and 128 latest positions, pools of 1024 blocks of 16 beyond 16K tokens) with NVFP4 keys and values",
+      "doc": [
+        {
+          "section": "1.1",
+          "cells": {
+            "repositories": "Aleph-Alpha/Kolibri-1.1-GGUF",
+            "formats": "GGUF IQ2_XXS"
           }
         }
       ]
@@ -36494,6 +38161,454 @@
           "cells": {
             "repositories": "amazon/chronos-2",
             "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "deberta-v3-base",
+      "name": "DeBERTa-v3 base",
+      "kind": "embeddings",
+      "family": "DeBERTa",
+      "architecture": "encoder",
+      "level": "partial",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Microsoft",
+        "countryOfOrigin": "US",
+        "url": "https://www.microsoft.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 829471328,
+          "companions": [],
+          "repository": "microsoft/deberta-v3-base",
+          "revision": "8ccc9b6f36199bec6961081d44eb72fb3f7353f3",
+          "include": [
+            "config.json",
+            "tokenizer_config.json",
+            "spm.model",
+            "pytorch_model.bin"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 579,
+              "gitOid": "904b7ba900060d5ff61289fb29bee393189716c7"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 52,
+              "gitOid": "acfd94e399c5659e4bed75f91b4ee24b111fc7a6"
+            },
+            {
+              "path": "spm.model",
+              "size": 2464616,
+              "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 371146213,
+              "sha256": "691d48a2800b926a19e3051def466fc2cca4f59a15e42ce4a0cf7f1b380b5e33"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "7 texts (one of ~340 tokens): tokens identical (tokenizer built from spm.model), last hidden states within 1e-5 (CPU) / 8e-4 (Vulkan) relative of transformers",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "DebertaTests.Rows_match_transformers"
+        ]
+      },
+      "notes": "DeBERTa-v3 backbone (disentangled attention, log position buckets); a feature extractor for fine-tuning, its pooled vector (CLS) is not a trained sentence embedding. Fine-tuned sequence / token classifiers of deberta-v2 import too (#196).",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "DeBERTa-v3 base (encoder backbone)",
+            "repositories": "microsoft/deberta-v3-base",
+            "formats": "PyTorch .bin"
+          }
+        }
+      ]
+    },
+    {
+      "id": "edgecoder-31m",
+      "name": "EdgeCoder-31M",
+      "kind": "embeddings",
+      "family": "DeBERTa",
+      "architecture": "encoder",
+      "level": "partial",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Knowledgator",
+        "url": "https://knowledgator.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 474054457,
+          "companions": [],
+          "repository": "knowledgator/EdgeCoder-31M",
+          "revision": "7ca6725c36d460acb68df262e6b3aecb5dea4abe",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "added_tokens.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 855,
+              "gitOid": "98c1a18047a9f31fc3602b4047cf9dfa0be1aa9f"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8648864,
+              "gitOid": "91cf6343ed019104bdb2f55473543ee1ce7e79ed"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1315,
+              "gitOid": "d97990f914148256b78fc640156dbce40981c8f7"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 970,
+              "gitOid": "83fb22de184abab1b193b1f6001e3015e865e50b"
+            },
+            {
+              "path": "added_tokens.json",
+              "size": 23,
+              "gitOid": "8ee2b3623dc526b123cde0aaa401755b82299af2"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 62088064,
+              "sha256": "4fdef1642851713319f661dd2d0dee0dba06f78cac930bf3363403ac48c5067a"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "7 texts: tokens identical, last hidden states within 4e-6 (CPU) / 3e-3 (Vulkan) relative of transformers",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "DebertaTests.Rows_match_transformers"
+        ]
+      },
+      "notes": "DeBERTa-v3 RTD backbone with a factorized 128-d token embedding and 512 position buckets (context 2048); meant for fine-tuning, its pooled vector is not a trained sentence embedding.",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "EdgeCoder-31M (encoder backbone)",
+            "repositories": "knowledgator/EdgeCoder-31M",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
+      "id": "deberta-v3-base-mnli-fever-anli",
+      "name": "DeBERTa-v3-base-mnli-fever-anli",
+      "kind": "zero-shot-classification",
+      "family": "DeBERTa",
+      "architecture": "deberta-v2",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Moritz Laurer",
+        "countryOfOrigin": "DE",
+        "url": "https://huggingface.co/MoritzLaurer"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 826862476,
+          "companions": [],
+          "repository": "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli",
+          "revision": "6f5cf0a2b59cabb106aca4c287eed12e357e90eb",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "model.safetensors",
+            "spm.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1090,
+              "gitOid": "f5ae94167b1efbea3338ba93860abddc9f0de5f3"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8656646,
+              "gitOid": "f9bbf3fa0b51e2c1d9c2bf284e3de29c542720c7"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1284,
+              "gitOid": "13d6406af565bd9e59dd649afd4c2b48bddb6a4c"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 286,
+              "gitOid": "2c9cb07c8fdeeb5ac3ceafb170592e990b204dcd"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 368877646,
+              "sha256": "06d6fd89edd4f97816831626daafbdb0b029cf63bae8edc0bccab1d64e2e7707"
+            },
+            {
+              "path": "spm.model",
+              "size": 2464616,
+              "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "3 texts x 3-4 candidate labels: zero-shot-classification pipeline scores within 6e-6 (single- and multi-label); 6 NLI pairs: tokens identical, logits within 5e-6 (CPU) of transformers",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "ClassificationTests.Zero_shot_scores_match_the_zero_shot_pipeline",
+          "DebertaTests.Pair_logits_match_transformers"
+        ]
+      },
+      "notes": "NLI classifier (entailment, neutral, contradiction): zero-shot classification with candidate labels (IZeroShotTextClassifier, /v1/classify/zero-shot) and premise / hypothesis pairs (ITextClassifier).",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "DeBERTa-v3-base-mnli-fever-anli",
+            "repositories": "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli",
+            "task": "zero-shot (NLI), text pairs"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wikineural-multilingual-ner",
+      "name": "WikiNEuRal multilingual NER",
+      "kind": "token-classification",
+      "family": "BERT",
+      "architecture": "bert",
+      "level": "verified",
+      "license": "cc-by-nc-sa-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Babelscape",
+        "countryOfOrigin": "IT",
+        "url": "https://babelscape.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1218125799,
+          "companions": [],
+          "repository": "Babelscape/wikineural-multilingual-ner",
+          "revision": "bed6ee7a45d2827b6c90a4fd7983f0241ae0a5c1",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1185,
+              "gitOid": "623c7cb42011298b08b062f9111336a25aa02bfc"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1961898,
+              "gitOid": "e4a138e13650ec5fc99f5f09472fe023db93a139"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 333,
+              "gitOid": "15391809f0348d922c801cf80f00c3bb98a704a0"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 112,
+              "gitOid": "e7b0375001f109a6b8873d756ad4f7bbb15fbaa5"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 709106622,
+              "sha256": "34b3e27fbcd0b54c45cc08ffc7b4e07a7a301480b65cd6430bbbd34daa00f6a3"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "6 texts in 3 languages: tokens and character offsets identical, per-token logits within 2e-5, entities of every aggregation strategy (none, simple, first, average, max) identical to the token-classification pipeline (scores within 1e-4)",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "ClassificationTests.Token_logits_and_offsets_match_transformers",
+          "ClassificationTests.Entities_match_the_token_classification_pipeline"
+        ]
+      },
+      "notes": "Multilingual cased BERT NER model (9 languages, IOB2 tags); ITokenClassifier, /v1/classify/tokens.",
+      "licenseNotice": "WikiNEuRal is licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "WikiNEuRal multilingual NER",
+            "repositories": "Babelscape/wikineural-multilingual-ner",
+            "task": "token classification (NER: PER, ORG, LOC, MISC)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "roberta-base-go-emotions",
+      "name": "roberta-base go_emotions",
+      "kind": "text-classification",
+      "family": "RoBERTa",
+      "architecture": "roberta",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Sam Lowe",
+        "countryOfOrigin": "GB",
+        "url": "https://huggingface.co/SamLowe"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 976154738,
+          "companions": [],
+          "repository": "SamLowe/roberta-base-go_emotions",
+          "revision": "d75048347613a25d77de8cf6412eaae9fa7b26be",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1924,
+              "gitOid": "a9d71647a2250ff0d6e4e0d790054415231b4ebe"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2108856,
+              "gitOid": "d535bff2abebc2741089c8d653ff4254a6bccc83"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 380,
+              "gitOid": "2dafa1f1f31d5838218326dd0abe5ec002587516"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 280,
+              "gitOid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 498697004,
+              "sha256": "84d6d338b4cf63f0ed3c990a0ce748d32d1d2965c072f4645accaa71af3888c0"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "4 texts: the text-classification pipeline\u0027s 28 sigmoid scores (multi-label) within 2e-6",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-11-29",
+        "tests": [
+          "ClassificationTests.Multi_label_scores_match_the_text_classification_pipeline"
+        ]
+      },
+      "notes": "Multi-label emotion classifier (problem_type multi_label_classification: independent sigmoid scores); ITextClassifier, /v1/classify.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "roberta-base go_emotions",
+            "repositories": "SamLowe/roberta-base-go_emotions",
+            "task": "text classification (28 emotions, multi-label)"
           }
         }
       ]

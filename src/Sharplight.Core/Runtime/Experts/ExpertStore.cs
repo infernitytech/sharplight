@@ -6,7 +6,7 @@ namespace Sharplight.Runtime.Experts;
 /// <summary>
 /// Routed experts left on disk (<see cref="Tasks.TaskLoadOptions.ExpertsOnDisk"/>): when the experts a placement puts on the CPU do not fit host
 /// memory, they stay in the model file and the CPU reads the ones a pass selects into a cache of fixed-size slots (one expert of one weight
-/// each, least recently used evicted first) through an <see cref="IExpertReader"/> (io_uring on Linux, else positional reads on threads),
+/// each, the least used evicted first: <see cref="ExpertSlotPool"/>) through an <see cref="IExpertReader"/> (io_uring on Linux, else positional reads on threads),
 /// bypassing the page cache. The weights' bytes are used as stored, so the results equal those of the resident experts. One store serves
 /// every compiled graph of a model; it decides once, from the first placement that puts experts on the CPU, whether they go to disk and how
 /// large the cache is.
@@ -32,10 +32,15 @@ public sealed unsafe class ExpertStore : IDisposable
     /// <summary>Experts the read-speed probe reads at most.</summary>
     private const int ProbeExperts = 16;
 
+    /// <summary>Single reads, one at a time, the tuning probe times.</summary>
+    private const int ProbeSingleReads = 8;
+
     private readonly Lock _lock = new();
     private readonly IExpertReader _reader;
     private readonly bool _ownsReader;
+    private readonly bool _tunesReader;
     private readonly Action<string>? _log;
+    private readonly StreamWriter? _trace = OpenTrace();
     private readonly Dictionary<(string Path, long Offset), DiskExpertTensor> _tensors = [];
     private readonly Dictionary<string, IExpertFile> _files = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<DiskExpertTensor>> _groups = new(StringComparer.Ordinal);
@@ -52,6 +57,12 @@ public sealed unsafe class ExpertStore : IDisposable
     private long _misses;
     private long _prefetched;
     private long _readAhead;
+    private long _predictions;
+    /// <summary>Predictions waiting for the next <see cref="Acquire"/> to submit their reads behind its own.</summary>
+    private readonly List<PendingPrediction> _pendingPredictions = [];
+    private long _chunkPredictions;
+    private long _predictedReads;
+    private long _predictedUsed;
     private long _evictions;
     private long _bytesRead;
     private long _readWaitTicks;
@@ -65,11 +76,23 @@ public sealed unsafe class ExpertStore : IDisposable
     /// <param name="reader">The reader, or null for <see cref="ExpertReaders.CreateDefault"/> (then owned by the store).</param>
     /// <param name="log">Receives the decision and the speed estimate, or null.</param>
     public ExpertStore(long? cacheBytes = null, IExpertReader? reader = null, Action<string>? log = null)
+        : this(cacheBytes, reader ?? ExpertReaders.CreateDefault(log), reader is null, reader is null, log)
+    {
+    }
+
+    /// <summary>Creates a store that may tune a reader it does not own (tests).</summary>
+    /// <param name="cacheBytes">As in the public constructor.</param>
+    /// <param name="reader">The reader.</param>
+    /// <param name="ownsReader">Whether the store disposes the reader.</param>
+    /// <param name="tunesReader">Whether the probe widens the reader and picks the prediction's ranks (<see cref="ExpertReadTuning"/>).</param>
+    /// <param name="log">As in the public constructor.</param>
+    internal ExpertStore(long? cacheBytes, IExpertReader reader, bool ownsReader, bool tunesReader, Action<string>? log)
     {
         RequestedCacheBytes = cacheBytes;
         _log = log;
-        _ownsReader = reader is null;
-        _reader = reader ?? ExpertReaders.CreateDefault(log);
+        _ownsReader = ownsReader;
+        _tunesReader = tunesReader;
+        _reader = reader;
     }
 
     /// <summary>
@@ -78,8 +101,27 @@ public sealed unsafe class ExpertStore : IDisposable
     /// </summary>
     internal static ExpertStore? ForLoad(Tasks.TaskLoadOptions options)
         => options.ExpertsOnDisk && options.Fallback is { Device.Info.Kind: DeviceKind.Cpu }
-            ? new ExpertStore(options.ExpertCacheBytes, log: options.Log)
+            ? new ExpertStore(options.ExpertCacheBytes, log: options.Log) {
+                PrefillsOnDevices = options.ExpertPrefillOnDevices,
+                SplitsDecode = options.ExpertDecodeSplit,
+            }
             : null;
+
+    /// <summary>
+    /// Whether GPUs that copy from the cache's slots (<see cref="IComputeDevice.StreamsFromExpertCache"/>) run large passes (prefill) of the
+    /// layers with experts on disk, streaming each pass's experts from the slots chunk by chunk into a whole bank (default). False keeps
+    /// those passes on the CPU, as before round 14 (#269); <see cref="Tasks.TaskLoadOptions.ExpertPrefillOnDevices"/>.
+    /// </summary>
+    public bool PrefillsOnDevices { get; init; } = true;
+
+    /// <summary>
+    /// Whether small passes (decode) of the layers with experts on disk run split between the CPU and a GPU that copies its share from the
+    /// cache's slots (<see cref="IComputeDevice.CopiesFromExpertCache"/>). Off: measured slower than the CPU alone (Qwen3.6-35B-A3B, RTX PRO 4500,
+    /// 0.6 / 4 GiB caches: 12.8 / 22.2 against 15.2 / 25.9 tok/s, docs/benchmarks.md section 164; with the GPU share overlapping the CPU share
+    /// since #398 still 12.8-13.0 / 22.5-23.8 against 15.1-15.8 / 24-27 tok/s, section 203). Default false;
+    /// <see cref="Tasks.TaskLoadOptions.ExpertDecodeSplit"/> (CLI <c>--expert-decode split</c>) for hosts where the CPU's share is slower.
+    /// </summary>
+    public bool SplitsDecode { get; init; }
 
     /// <summary>The cache size asked for, or null.</summary>
     public long? RequestedCacheBytes { get; }
@@ -120,6 +162,25 @@ public sealed unsafe class ExpertStore : IDisposable
     /// <summary>Read throughput the store measured when it laid out its cache, in bytes per second, or null before that.</summary>
     public double? MeasuredReadBytesPerSecond { get; private set; }
 
+    /// <summary>
+    /// Time of one read alone (latency included) that the probe measured when it laid out the cache, or null before that or when the store does not
+    /// tune its reader (<see cref="ExpertReadTuning"/>).
+    /// </summary>
+    public double? MeasuredReadSeconds { get; private set; }
+
+    /// <summary>
+    /// Whether the probe found a drive whose reads wait on a latency with bandwidth to spare, so that the prediction reads every rank of a row
+    /// ahead (unless <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> / <c>_MASS</c> say otherwise; <see cref="ExpertReadTuning"/>).
+    /// </summary>
+    public bool PredictsAllRanks { get; private set; }
+
+    /// <summary>
+    /// The tuning's outcome to apply instead of timing the drive (tests): a store that tunes its reader widens it to <c>Depth</c> and reads
+    /// every rank ahead when <c>AllRanks</c> is set, as if its probe had found that, so the result does not depend on the host's load (a probe
+    /// on a busy host can see 8 reads of 20 ms each overlap only half-way). The environment overrides of <see cref="ExpertReadTuning"/> still apply.
+    /// </summary>
+    internal (int Depth, bool AllRanks)? PresetTuning { get; init; }
+
     /// <summary>The counters since creation or <see cref="ResetStatistics"/>.</summary>
     public ExpertCacheStatistics Statistics
     {
@@ -128,7 +189,7 @@ public sealed unsafe class ExpertStore : IDisposable
             lock (_lock)
             {
                 return new ExpertCacheStatistics(_hits, _readAhead, _misses, _prefetched, _evictions, _bytesRead, Stopwatch.GetElapsedTime(0, _readWaitTicks),
-                    _pools.Sum(p => p.Bytes), _pools.Sum(p => p.Count));
+                    _pools.Sum(p => p.Bytes), _pools.Sum(p => p.Count), _predictions, _predictedReads, _predictedUsed, _chunkPredictions);
             }
         }
     }
@@ -169,6 +230,10 @@ public sealed unsafe class ExpertStore : IDisposable
             _misses = 0;
             _prefetched = 0;
             _readAhead = 0;
+            _predictions = 0;
+            _chunkPredictions = 0;
+            _predictedReads = 0;
+            _predictedUsed = 0;
             _evictions = 0;
             _bytesRead = 0;
             _readWaitTicks = 0;
@@ -215,6 +280,15 @@ public sealed unsafe class ExpertStore : IDisposable
             return true;
         }
     }
+
+    /// <summary>
+    /// The eviction policy: <c>SHARPLIGHT_EXPERT_CACHE_POLICY</c> <c>slru</c> keeps round 6's segmented LRU (for comparisons), anything else the
+    /// frequency-aware default.
+    /// </summary>
+    internal static ExpertCachePolicy Policy
+        => string.Equals(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_CACHE_POLICY"), "slru", StringComparison.OrdinalIgnoreCase)
+            ? ExpertCachePolicy.SegmentedLru
+            : ExpertCachePolicy.Frequency;
 
     /// <summary>Host memory kept free beside the cache (<see cref="HostReserveVariable"/>).</summary>
     internal static long HostReserve => long.TryParse(Environment.GetEnvironmentVariable(HostReserveVariable), out long mib) && mib >= 0 ? mib << 20 : 4L << 30;
@@ -384,25 +458,65 @@ public sealed unsafe class ExpertStore : IDisposable
         }
     }
 
-    private void PrefetchLocked(DiskExpertTensor tensor, ReadOnlySpan<int> experts)
+    private int PrefetchLocked(DiskExpertTensor tensor, ReadOnlySpan<int> experts, bool predicted = false)
+        => PrefetchLocked(tensor, experts, predicted, reserve: 0, out _);
+
+    /// <summary>
+    /// Reads ahead the experts of <paramref name="tensor"/> the cache lacks, in order, while more than <paramref name="reserve"/> slots of its
+    /// pool stay takeable (0: as far as takeable slots allow); <paramref name="complete"/> tells whether every expert is now cached or being read.
+    /// With <paramref name="keepCached"/> (and <paramref name="predicted"/>) the experts already cached are held for the predicted pass too.
+    /// Returns the reads submitted. Holds the lock.
+    /// </summary>
+    private int PrefetchLocked(DiskExpertTensor tensor, ReadOnlySpan<int> experts, bool predicted, int reserve, out bool complete, bool keepCached = false)
     {
         var pool = tensor.Pool!;
         var missing = new List<(int Expert, int Slot)>();
+        int takeable = reserve > 0 ? pool.Takeable() : int.MaxValue;
+        complete = true;
         foreach (int e in experts)
         {
-            if (tensor.SlotOf[e] >= 0)
+            if (tensor.SlotOf[e] is int cached and >= 0)
             {
+                if (keepCached && !pool[cached].Predicted)
+                {
+                    // Held for the predicted pass like a predicted read: else the reads behind it may evict it first.
+                    pool[cached].Predicted = true;
+                    tensor.PredictedSlots.Add(cached);
+                }
+
                 continue;
             }
 
+            if (takeable <= reserve)
+            {
+                complete = false;
+                break;
+            }
+
+            takeable--;
             int slot = pool.Take(out bool evicted);
             if (slot < 0)
             {
+                complete = false;
                 break;
             }
 
             _evictions += evicted ? 1 : 0;
-            pool[slot] = new ExpertSlotPool.Slot { Tensor = tensor, Expert = e, LastUse = ++_clock };
+            if (predicted)
+            {
+                // Held for the predicted pass instead of counted: a wrong prediction leaves the expert's frequency as it was.
+                tensor.PredictedSlots.Add(slot);
+            }
+            else
+            {
+                pool.CountUse(tensor, e);
+            }
+
+            // Pinned until its read is submitted (which sets Loading): a slot taken earlier in this loop is otherwise evictable, and the
+            // frequency policy's first victim is often a newcomer read once, so a later expert of the same prefetch took the slot again and
+            // both reads landed in it; whichever finished last decided the weights a pass then computed with (results that changed from run
+            // to run, docs/benchmarks.md section 144).
+            pool[slot] = new ExpertSlotPool.Slot { Tensor = tensor, Expert = e, Pins = 1, LastUse = ++_clock, Predicted = predicted };
             tensor.SlotOf[e] = slot;
             missing.Add((e, slot));
         }
@@ -410,7 +524,194 @@ public sealed unsafe class ExpertStore : IDisposable
         if (missing.Count > 0)
         {
             _prefetched += missing.Count;
-            SubmitLocked(tensor, missing);
+            try
+            {
+                SubmitLocked(tensor, missing);
+            }
+            finally
+            {
+                foreach (var (_, slot) in missing)
+                {
+                    pool[slot].Pins--;
+                }
+            }
+        }
+
+        return missing.Count;
+    }
+
+    /// <summary>The disk-backed weight named <paramref name="name"/>, or null when no such weight is registered.</summary>
+    internal DiskExpertTensor? FindByName(string name)
+    {
+        lock (_lock)
+        {
+            return _tensors.Values.FirstOrDefault(t => t.Name == name);
+        }
+    }
+
+    /// <summary>
+    /// A next-layer prediction (<see cref="ExpertPrediction"/>): the experts of <paramref name="tensors"/> (one layer's weights, placement group
+    /// <paramref name="group"/>) that a later pass is predicted to select. With <paramref name="readAhead"/> the store reads those the cache
+    /// lacks, as far as slots that no pass holds allow, submitted at the next <see cref="Acquire"/> behind that pass's own reads (the pass that
+    /// follows a prediction is the predicting layer's, which must not wait for them). The access trace records the prediction (<c>P</c>) either
+    /// way, with <paramref name="scores"/> (each expert's normalized router score, empty when the graph passes none) as a fifth column. A
+    /// predicted read is not evicted before the predicted layer's next pass of its weight, and counts a use only when that pass uses it.
+    /// With <paramref name="firstChunk"/> the predicted pass selects more experts than a chunk of the cache (<see cref="ChunkExperts"/>), and
+    /// <paramref name="experts"/> are the lowest ids it is predicted to select in id order (traced as <c>C</c>, which the replay skips); each weight
+    /// reads the first chunk of its own pool's size of them. Their reads may only take slots beyond two chunks of each pool (a pair's chunk, or a chunk and the next one read ahead), so the
+    /// current layer's chunked passes still find their room; until the reads are submitted the store retries at every <see cref="Acquire"/>
+    /// (the current layer's later chunks hold fewer slots), and drops a weight's part once the predicted layer's own pass of it arrives.
+    /// </summary>
+    internal void Predict(DiskExpertTensor[] tensors, string group, ReadOnlySpan<int> experts, ReadOnlySpan<float> scores, bool readAhead, bool firstChunk = false)
+    {
+        if (tensors.Length == 0 || experts.IsEmpty)
+        {
+            return;
+        }
+
+        lock (_lock)
+        {
+            _predictions++;
+            _chunkPredictions += firstChunk ? 1 : 0;
+            if (_trace is not null)
+            {
+                string line = $"{(firstChunk ? 'C' : 'P')}\t{group}\t{tensors[0].Name}\t{string.Join(',', experts.ToArray())}";
+                _trace.WriteLine(scores.IsEmpty ? line
+                    : line + "\t" + string.Join(',', scores.ToArray().Select(s => s.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture))));
+            }
+
+            if (readAhead)
+            {
+                // A newer prediction of the same layer replaces a first-chunk one that is still waiting.
+                _pendingPredictions.RemoveAll(p => p.FirstChunk && p.Group == group);
+                _pendingPredictions.Add(new PendingPrediction(group, [.. tensors], experts.ToArray(), firstChunk));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Submits the reads of the pending predictions: plain ones once, first-chunk ones as far as their pools have room beyond two chunks (kept
+    /// pending until every read is submitted). Holds the lock.
+    /// </summary>
+    private void SubmitPredictionsLocked()
+    {
+        for (int i = 0; i < _pendingPredictions.Count; i++)
+        {
+            var pending = _pendingPredictions[i];
+            bool complete = true;
+            foreach (var tensor in pending.Tensors)
+            {
+                if (!pending.FirstChunk)
+                {
+                    _predictedReads += PrefetchLocked(tensor, pending.Experts, predicted: true);
+                    continue;
+                }
+
+                // A weight's chunks are a quarter of its own pool (ChunkExperts), which may be smaller than the predicting weight's: more
+                // predicted experts than its first chunk would stay held through the predicted pass's first Acquire and starve it.
+                int chunk = Math.Max(1, tensor.Pool!.Count / 4);
+                var experts = pending.Experts.AsSpan(0, Math.Min(chunk, pending.Experts.Length));
+                _predictedReads += PrefetchLocked(tensor, experts, predicted: true, reserve: 2 * chunk, out bool all);
+                complete &= all;
+            }
+
+            if (!pending.FirstChunk || complete)
+            {
+                _pendingPredictions.RemoveAt(i--);
+            }
+        }
+    }
+
+    /// <summary>Whether every expert <paramref name="experts"/> of <paramref name="tensor"/> is cached or being read.</summary>
+    internal bool HoldsOrReads(DiskExpertTensor tensor, ReadOnlySpan<int> experts)
+    {
+        lock (_lock)
+        {
+            foreach (int e in experts)
+            {
+                if (tensor.SlotOf[e] < 0)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Ends a chunked pass of <paramref name="tensor"/> (<see cref="Acquire"/> with <c>chunked</c>) after its last chunk was acquired: its
+    /// predicted experts that the pass did not take may be evicted again.
+    /// </summary>
+    internal void EndChunkedPass(DiskExpertTensor tensor)
+    {
+        lock (_lock)
+        {
+            ClearPredictedLocked(tensor);
+        }
+    }
+
+    /// <summary>
+    /// Reads the pending next-layer predictions (<see cref="Predict"/>) ahead, every predicted expert of each weight in order (also of a
+    /// first-chunk prediction: not only its first chunk), as far as each weight's pool keeps a chunk (<see cref="ChunkExperts"/>) of
+    /// takeable slots for the predicted pass's own reads; a prediction stays pending until all its reads are submitted (the next call
+    /// retries; the predicted layer's own pass drops it). For a pass that holds the predictions back while it reads its chunks (the CUDA
+    /// prefill from the slots, <see cref="Acquire"/> with <c>chunked</c>): called once its reads are done, so the next layer's reads overlap
+    /// this layer's compute and the next layer's attention, where the drive was idle (docs/benchmarks.md section 202).
+    /// </summary>
+    internal void ReadAheadPredictions()
+    {
+        lock (_lock)
+        {
+            if (_pendingPredictions.Count == 0)
+            {
+                return;
+            }
+
+            EnsureLayout();
+            for (int i = 0; i < _pendingPredictions.Count; i++)
+            {
+                var pending = _pendingPredictions[i];
+                bool complete = true;
+                foreach (var tensor in pending.Tensors)
+                {
+                    _predictedReads += PrefetchLocked(tensor, pending.Experts, predicted: true, reserve: Math.Max(1, tensor.Pool!.Count / 4), out bool all,
+                        keepCached: true);
+                    complete &= all;
+                }
+
+                if (complete)
+                {
+                    _pendingPredictions.RemoveAt(i--);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Drops the waiting first-chunk reads of weights whose own pass arrived (<paramref name="first"/>, <paramref name="second"/>): their pass
+    /// reads what it lacks itself. With <paramref name="everyKind"/> also the plain predictions of the weights. Holds the lock.
+    /// </summary>
+    private void DropArrivedPredictionsLocked(DiskExpertTensor first, DiskExpertTensor? second, bool everyKind = false)
+    {
+        for (int i = 0; i < _pendingPredictions.Count; i++)
+        {
+            var pending = _pendingPredictions[i];
+            if (!(pending.FirstChunk || everyKind) || pending.Group != first.Group)
+            {
+                continue;
+            }
+
+            pending.Tensors.Remove(first);
+            if (second is not null)
+            {
+                pending.Tensors.Remove(second);
+            }
+
+            if (pending.Tensors.Count == 0)
+            {
+                _pendingPredictions.RemoveAt(i--);
+            }
         }
     }
 
@@ -419,22 +720,37 @@ public sealed unsafe class ExpertStore : IDisposable
     /// those it lacks, and writes the address of each one's first byte to <paramref name="firstPointers"/>[expert] (and
     /// <paramref name="secondPointers"/>). With <paramref name="prefetchLayer"/> the same experts of the layer's other weights (its later
     /// products) are queued for reading behind these, so their reads overlap this pass's compute. They stay until <see cref="Release"/>.
+    /// With <paramref name="chunked"/> the acquire is one chunk of a pass that takes its weights a chunk at a time and reads the next layer's
+    /// predictions itself (<see cref="EndChunkedPass"/>, <see cref="ReadAheadPredictions"/>; the CUDA prefill from the slots): the pending
+    /// predictions are not submitted (they would queue ahead of the pass's later chunks), the arriving weights' pending predictions are
+    /// dropped (the pass reads what it lacks itself), and the weights' predicted experts that this chunk does not take stay predicted (a
+    /// later chunk of the pass takes them). With <paramref name="keepPredicted"/> (the GPU share of a split decode pass, whose CPU share
+    /// acquires the same weights' other experts at the same time) the weights' predicted experts that this acquire does not take also stay
+    /// predicted: the CPU share's acquire takes them and frees the leftovers. Without it, the GPU share freed the CPU share's predicted
+    /// experts, and the reads around them evicted 13 % of the predictions before their use (docs/benchmarks.md section 203).
     /// </summary>
     /// <exception cref="InvalidOperationException">The cache has too few free slots for the experts.</exception>
     /// <exception cref="IOException">A read failed.</exception>
-    internal void Acquire(DiskExpertTensor first, DiskExpertTensor? second, ReadOnlySpan<int> experts, byte** firstPointers, byte** secondPointers, bool prefetchLayer)
+    internal void Acquire(DiskExpertTensor first, DiskExpertTensor? second, ReadOnlySpan<int> experts, byte** firstPointers, byte** secondPointers, bool prefetchLayer,
+        bool chunked = false, bool keepPredicted = false)
     {
         long started = Stopwatch.GetTimestamp();
         var waits = new List<ExpertReadBatch>();
         lock (_lock)
         {
             EnsureLayout();
-            PinLocked(first, experts, waits);
+            _trace?.WriteLine($"A\t{first.Group}\t{first.Name}\t{string.Join(',', experts.ToArray())}");
+            if (_pendingPredictions.Count > 0)
+            {
+                DropArrivedPredictionsLocked(first, second, everyKind: chunked);
+            }
+
+            PinLocked(first, experts, waits, keepPredicted: chunked || keepPredicted);
             if (second is not null)
             {
                 try
                 {
-                    PinLocked(second, experts, waits);
+                    PinLocked(second, experts, waits, keepPredicted: chunked || keepPredicted);
                 }
                 catch (InvalidOperationException)
                 {
@@ -452,6 +768,11 @@ public sealed unsafe class ExpertStore : IDisposable
                         PrefetchLocked(member, experts);
                     }
                 }
+            }
+
+            if (_pendingPredictions.Count > 0 && !chunked)
+            {
+                SubmitPredictionsLocked();
             }
         }
 
@@ -480,8 +801,11 @@ public sealed unsafe class ExpertStore : IDisposable
         }
     }
 
-    /// <summary>Pins the experts of one weight, taking slots for (and submitting the reads of) those not cached. Holds the lock.</summary>
-    private void PinLocked(DiskExpertTensor tensor, ReadOnlySpan<int> experts, List<ExpertReadBatch> waits)
+    /// <summary>
+    /// Pins the experts of one weight, taking slots for (and submitting the reads of) those not cached; unless <paramref name="keepPredicted"/>,
+    /// the weight's predicted experts that the pass did not select may be evicted again. Holds the lock.
+    /// </summary>
+    private void PinLocked(DiskExpertTensor tensor, ReadOnlySpan<int> experts, List<ExpertReadBatch> waits, bool keepPredicted = false)
     {
         var pool = tensor.Pool!;
         var missing = new List<(int Expert, int Slot)>();
@@ -504,11 +828,20 @@ public sealed unsafe class ExpertStore : IDisposable
                 ref var held = ref pool[slot];
                 if (held.Uses == 0)
                 {
+                    // Read ahead for this pass: the read already counted the use (a prediction's read counts it now).
                     _readAhead++;
+                    if (held.Predicted)
+                    {
+                        _predictedUsed++;
+                        held.Predicted = false;
+                        pool.CountUse(tensor, e);
+                    }
                 }
                 else
                 {
                     _hits++;
+                    pool.CountUse(tensor, e);
+                    held.Predicted = false;
                 }
 
                 held.Pins++;
@@ -544,10 +877,11 @@ public sealed unsafe class ExpertStore : IDisposable
                     }
                 }
 
-                throw new InvalidOperationException($"The expert cache of {pool.Count} slots for '{tensor.Name}' has no free slot for {experts.Length} experts at once.");
+                throw new InvalidOperationException($"The expert cache of {pool.Count} slots for '{tensor.Name}' has no free slot for {experts.Length} experts at once ({pool.Describe()}).");
             }
 
             _misses++;
+            pool.CountUse(tensor, e);
             _evictions += evicted ? 1 : 0;
             pool[slot] = new ExpertSlotPool.Slot { Tensor = tensor, Expert = e, Pins = 1, Uses = 1, LastUse = ++_clock };
             tensor.SlotOf[e] = slot;
@@ -558,6 +892,27 @@ public sealed unsafe class ExpertStore : IDisposable
         {
             waits.Add(SubmitLocked(tensor, missing));
         }
+
+        if (!keepPredicted)
+        {
+            ClearPredictedLocked(tensor);
+        }
+    }
+
+    /// <summary>Lets the cache evict the predicted experts of <paramref name="tensor"/> that its pass did not take. Holds the lock.</summary>
+    private static void ClearPredictedLocked(DiskExpertTensor tensor)
+    {
+        var pool = tensor.Pool!;
+        foreach (int predicted in tensor.PredictedSlots)
+        {
+            ref var held = ref pool[predicted];
+            if (held.Tensor == tensor && held.Predicted)
+            {
+                held.Predicted = false;
+            }
+        }
+
+        tensor.PredictedSlots.Clear();
     }
 
     /// <summary>Writes the cached experts' addresses. Holds the lock.</summary>
@@ -679,7 +1034,7 @@ public sealed unsafe class ExpertStore : IDisposable
             // A pass holds slots: the weights registered since get pools of their own at the smallest size.
             foreach (var size in tensors.Where(t => t.Pool is null).GroupBy(t => t.SlotBytes))
             {
-                var pool = new ExpertSlotPool(size.Key, MinSlots(size));
+                var pool = new ExpertSlotPool(size.Key, MinSlots(size), Policy);
                 _pools.Add(pool);
                 foreach (var (device, pin, _) in _pinners)
                 {
@@ -689,6 +1044,7 @@ public sealed unsafe class ExpertStore : IDisposable
                 foreach (var t in size)
                 {
                     t.Pool = pool;
+                    pool.Track(t);
                 }
             }
 
@@ -710,7 +1066,7 @@ public sealed unsafe class ExpertStore : IDisposable
             int count = size.Count();
             long share = (long)(budget * (count * (double)size.Key / totalWeight));
             long slots = Math.Min(Math.Max(share / size.Key, MinSlots(size)), size.Sum(t => (long)t.Experts));
-            var pool = new ExpertSlotPool(size.Key, (int)slots);
+            var pool = new ExpertSlotPool(size.Key, (int)slots, Policy);
             _pools.Add(pool);
             foreach (var (device, pin, _) in _pinners)
             {
@@ -720,6 +1076,7 @@ public sealed unsafe class ExpertStore : IDisposable
             foreach (var t in size)
             {
                 t.Pool = pool;
+                pool.Track(t);
                 Array.Fill(t.SlotOf, -1);
             }
         }
@@ -738,14 +1095,111 @@ public sealed unsafe class ExpertStore : IDisposable
     private static int MinSlots(IEnumerable<DiskExpertTensor> tensors)
         => Math.Max(MinPoolSlots, 2 * 4 * SmallPassRows * tensors.Max(t => t.SlotsPerRow));
 
-    /// <summary>Reads a few experts to measure the disk and logs what decode speed to expect. Holds the lock.</summary>
+    /// <summary>
+    /// Reads a few experts to measure the disk and logs what decode speed to expect. A store that owns its reader also tunes it
+    /// (<see cref="ExpertReadTuning"/>): it times single reads, widens the reader while the throughput grows with its depth and decides whether
+    /// the prediction reads every rank. Holds the lock.
+    /// </summary>
     private void ProbeAndEstimate(List<DiskExpertTensor> tensors)
     {
         var random = new Random(1);
+        bool tune = _tunesReader && ExpertReadTuning.IsEnabled;
+        double readSeconds = 0;
+        double readBytes = 0;
+        string preset = "";
+        if (tune && PresetTuning is { } p)
+        {
+            int was = _reader.Depth;
+            if (ExpertReadTuning.ChoosesDepth && p.Depth > was)
+            {
+                _reader.TryWiden(Math.Min(p.Depth, ExpertReadTuning.MaxDepth));
+            }
+
+            PredictsAllRanks = ExpertReadTuning.ChoosesRanks && p.AllRanks;
+            preset = $" Preset tuning: reading {_reader.Depth} at a time (was {was})" + (PredictsAllRanks ? ", the prediction reads every rank ahead." : ".");
+            tune = false;
+        }
+
+        if (tune)
+        {
+            // One read at a time: the drive's time per read, latency included. The fastest sample: other jobs' reads slow some of them, and
+            // a drive that is only busy at load must not turn the prediction to every rank (section 156).
+            var single = new List<double>();
+            long singleBytes = 0;
+            for (int i = 0; i < ProbeSingleReads; i++)
+            {
+                if (ProbeReads(tensors, random, 1) is not { } r)
+                {
+                    break;
+                }
+
+                single.Add(r.Seconds);
+                singleBytes += r.Bytes;
+            }
+
+            if (single.Count > 0)
+            {
+                readSeconds = single.Min();
+                readBytes = singleBytes / (double)single.Count;
+            }
+        }
+
+        int depth = Math.Max(1, _reader.Depth);
+        var probe = ProbeReads(tensors, random, tune ? Math.Max(ProbeExperts, 2 * depth) : ProbeExperts);
+        _bytesRead = 0;
+        if (probe is not { } measured)
+        {
+            return;
+        }
+
+        double bandwidth = measured.Bytes / measured.Seconds;
+        string tuned = "";
+        if (tune && readSeconds > 0)
+        {
+            int startDepth = depth;
+            double previous = 0;
+            if (ExpertReadTuning.ChoosesDepth)
+            {
+                while (ExpertReadTuning.ShouldWiden(depth, bandwidth, previous, readSeconds, readBytes) && _reader.TryWiden(2 * depth)
+                    && ProbeReads(tensors, random, 4 * depth) is { } wider)
+                {
+                    previous = bandwidth;
+                    depth = Math.Max(depth + 1, _reader.Depth);
+                    bandwidth = Math.Max(bandwidth, wider.Bytes / wider.Seconds);
+                }
+
+                _bytesRead = 0;
+            }
+
+            double inFlight = ExpertReadTuning.ReadsInFlight(readSeconds, readBytes, bandwidth);
+            PredictsAllRanks = ExpertReadTuning.ChoosesRanks && ExpertReadTuning.ShouldReadAllRanks(readSeconds, readBytes, bandwidth);
+            MeasuredReadSeconds = readSeconds;
+            tuned = $" A read alone takes {readSeconds * 1e3:F2} ms ({readBytes / 1e6:F2} MB): {inFlight:F1} reads in flight keep the drive busy; "
+                + (depth > startDepth ? $"reading {_reader.Depth} at a time (was {startDepth})" : $"reading {_reader.Depth} at a time")
+                + (PredictsAllRanks ? ", the prediction reads every rank ahead." : ".");
+        }
+
+        MeasuredReadBytesPerSecond = bandwidth;
+        long diskBytes = tensors.Sum(t => t.StoredExpertBytes * t.Experts);
+        long perToken = tensors.Sum(t => t.StoredExpertBytes * t.SlotsPerRow);
+        long cacheBytes = _pools.Sum(p => p.Bytes);
+        var estimate = EstimateDecode(perToken, diskBytes, cacheBytes, bandwidth);
+        _log?.Invoke($"Experts on disk: {tensors.Count} weights in {_groups.Count} layers ({Gib(diskBytes)}) read with {_reader.Name}; "
+            + $"{bandwidth / 1e9:F1} GB/s measured; a decode step reads up to {perToken / 1e9:F2} GB: about {estimate.ColdTokensPerSecond:F2} tok/s from a cold cache, "
+            + (double.IsFinite(estimate.WarmTokensPerSecond) ? $"~{estimate.WarmTokensPerSecond:F2} tok/s once the {cacheBytes / (double)(1L << 30):F1} GiB cache holds its share (reads only; compute adds to it)." : "all of it cached once warm.")
+            + tuned + preset);
+    }
+
+    /// <summary>
+    /// Reads up to <paramref name="count"/> random uncached experts into free slots at once (they stay cached) and times them; null when nothing
+    /// could be read or a read failed. Holds the lock.
+    /// </summary>
+    private (long Bytes, double Seconds)? ProbeReads(List<DiskExpertTensor> tensors, Random random, int count)
+    {
         long bytes = 0;
         long started = Stopwatch.GetTimestamp();
-        var batches = new List<(DiskExpertTensor Tensor, int Expert, int Slot, ExpertReadBatch Batch)>();
-        for (int i = 0; i < ProbeExperts && tensors.Count > 0; i++)
+        var batches = new List<(DiskExpertTensor Tensor, int Slot, ExpertReadBatch Batch)>();
+        for (int i = 0; i < count && tensors.Count > 0; i++)
         {
             var tensor = tensors[random.Next(tensors.Count)];
             int e = random.Next(tensor.Experts);
@@ -763,12 +1217,12 @@ public sealed unsafe class ExpertStore : IDisposable
             tensor.Pool[slot] = new ExpertSlotPool.Slot { Tensor = tensor, Expert = e, LastUse = ++_clock };
             tensor.SlotOf[e] = slot;
             var batch = SubmitLocked(tensor, [(e, slot)]);
-            batches.Add((tensor, e, slot, batch));
+            batches.Add((tensor, slot, batch));
             bytes += tensor.ReadRange(e).ReadBytes;
         }
 
         bool failed = false;
-        foreach (var (tensor, _, slot, batch) in batches)
+        foreach (var (tensor, slot, batch) in batches)
         {
             try
             {
@@ -784,21 +1238,15 @@ public sealed unsafe class ExpertStore : IDisposable
         }
 
         double seconds = Stopwatch.GetElapsedTime(started).TotalSeconds;
-        _bytesRead = 0;
-        if (failed || bytes == 0 || seconds <= 0)
-        {
-            return;
-        }
-
-        MeasuredReadBytesPerSecond = bytes / seconds;
-        long diskBytes = tensors.Sum(t => t.StoredExpertBytes * t.Experts);
-        long perToken = tensors.Sum(t => t.StoredExpertBytes * t.SlotsPerRow);
-        long cacheBytes = _pools.Sum(p => p.Bytes);
-        var estimate = EstimateDecode(perToken, diskBytes, cacheBytes, MeasuredReadBytesPerSecond.Value);
-        _log?.Invoke($"Experts on disk: {tensors.Count} weights in {_groups.Count} layers ({Gib(diskBytes)}) read with {_reader.Name}; "
-            + $"{bytes / seconds / 1e9:F1} GB/s measured; a decode step reads up to {perToken / 1e9:F2} GB: about {estimate.ColdTokensPerSecond:F2} tok/s from a cold cache, "
-            + (double.IsFinite(estimate.WarmTokensPerSecond) ? $"~{estimate.WarmTokensPerSecond:F2} tok/s once the {cacheBytes / (double)(1L << 30):F1} GiB cache holds its share (reads only; compute adds to it)." : "all of it cached once warm."));
+        return failed || bytes == 0 || seconds <= 0 ? null : (bytes, seconds);
     }
+
+    /// <summary>
+    /// The access trace (<c>SHARPLIGHT_EXPERT_TRACE</c>, a file path): one line per pass that holds experts (<c>A</c>, layer group, weight,
+    /// experts), for replaying cache policies offline (<c>bench/expert_cache_sim.py</c>).
+    /// </summary>
+    private static StreamWriter? OpenTrace()
+        => Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_TRACE") is { Length: > 0 } path ? new StreamWriter(path, append: false) { AutoFlush = false } : null;
 
     private static string Gib(long bytes) => $"{bytes / (double)(1L << 30):F1} GiB";
 
@@ -813,6 +1261,7 @@ public sealed unsafe class ExpertStore : IDisposable
             }
 
             _disposed = true;
+            _trace?.Dispose();
             foreach (var pool in _pools)
             {
                 pool.WaitForReads();

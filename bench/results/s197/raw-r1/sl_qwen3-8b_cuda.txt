@@ -1,0 +1,8 @@
+[N=512] prefill 512 tok: best 57 ms = 9047.8 tok/s | decode: best 144.94, median 144.09, mean 142.82 tok/s | GPU ms/step: best 6.81, median 6.85, wall best 6.90 | prefill median of 5: 60.1 ms = 8521.1 tok/s | per run: prefill 8551.0 ± 349.5 tok/s of 5, decode 142.82 ± 0.00 tok/s of 1 (142.82)
+[N=2048] prefill 2048 tok: best 237 ms = 8646.9 tok/s | decode: best 139.80, median 139.01, mean 137.93 tok/s | GPU ms/step: best 7.07, median 7.11, wall best 7.15 | prefill median of 5: 238.9 ms = 8572.2 tok/s | per run: prefill 8587.5 ± 33.8 tok/s of 5, decode 137.93 ± 0.00 tok/s of 1 (137.93)
+[N=8192] prefill 8192 tok: best 1059 ms = 7732.7 tok/s | decode: best 120.71, median 120.09, mean 119.21 tok/s | GPU ms/step: best 8.21, median 8.24, wall best 8.28 | prefill median of 5: 1063.5 ms = 7702.5 tok/s | per run: prefill 7708.0 ± 15.4 tok/s of 5, decode 119.21 ± 0.00 tok/s of 1 (119.21)
+[decode depth 32768] Unhandled exception. System.InvalidCastException: Unable to cast object of type 'Sharplight.Llm.Serving.SessionBatchDecoder' to type 'Sharplight.Llm.Serving.MultiSequenceDecoder'.
+[batched depth 256]
+| 1 | 16.0 | 474 / 0 | 6.84 / 6.88, 6.80; mean 6.88 ± 0.03 |
+| 16 | 12.9 | 420 / 0 | 8.16 / 8.39, 8.11; mean 8.33 ± 0.11 |
+| 64 | 28.2 | 384 / 0 | 15.62 / 16.33, 15.57; mean 16.26 ± 0.19 |

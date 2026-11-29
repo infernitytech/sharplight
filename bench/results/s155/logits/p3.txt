@@ -1,0 +1,30 @@
+# Model format v2: portable graphs with tiered, optional precompiled artifacts
+
+Status: container v3 (v2 plus control-flow subgraphs and data-dependent symbols in the IR), artifact tiers, inspection API,
+device profiles, the two-stage provider precompilation contract, `sharplight-convert` (convert, info, optimize, quantize, profile, precompile --all-devices/--device/--profile, strip, compact), the graph
+optimization phase (run by `convert` unless `--no-optimize`, re-runnable on existing packages with `optimize`) and the
+package inspector in Sharplight Studio are implemented. Since 2026-11-15 a package can describe any model kind
+(DESC: kind and components, ATCH: attachments), and precompilation covers every component graph.
+
+## Goals
+
+- One `.slm` file that runs anywhere: device-independent IR graphs and weights are the only required content.
+- The stored graphs are already **optimized** (a device-independent optimization phase ran at conversion), so loading does not
+  repeat that work.
+- **Optional** precompiled artifacts, in any number and for any execution provider, in tiers of decreasing portability:
+  - **Code** – intermediate device code that is independent of the driver: SPIR-V for Vulkan (later PTX for a CUDA provider,
+    DXIL, Metal IR, ...). Keyed by a *device profile* (provider, code target, feature set, limits), not by a physical device.
+  - **Binary** – driver-specific binaries: Vulkan pipeline binaries (VK_KHR_pipeline_binary) or the driver pipeline cache (later
+    CUBIN/SASS, Metal binary archives, ...). Keyed by provider, device identity, driver version and kernel ABI.
+  The tiers are the two stages of the providers' precompilation contract (see "Two-stage precompilation" below).
+  A model can ship with no artifacts, with code for some profiles, and/or with binaries for some well-known device/driver pairs.
+- Extensible: providers, tiers and artifact kinds are named by strings and described by key/value descriptors; a reader skips
+  what it does not understand. Adding a provider needs no format change.
+- Tooling: a converter CLI (`sharplight-convert`) and the package inspector in Sharplight Studio.
+
+## Graph optimization phase (Sharplight.Core)
+
+A pass pipeline over `ComputeGraph`, independent of devices:
+
+- `IGraphPass` (`Name`, `Run(ComputeGraph) -> ComputeGraph`), `GraphOptimizer` runs an ordered list to a fixed point where a
+  pass a

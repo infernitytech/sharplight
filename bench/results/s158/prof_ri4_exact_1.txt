@@ -1,0 +1,38 @@
+decoder: MultiSequenceDecoder, slots 4, vocab 151936, device sampling: True, KV paged 512 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 100 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 35.9 | 329 / 0 | 20.05 / 23.84, 19.37; mean 23.23 ± 1.35 |
+--- profile batch 1 (greedy)
+GPU time 265.10 ms
+   100.489 ms  37.9%    720x  min    132.6 us  matmul2 [4096→12288]x2 q8_0r fused[Silu,Mul] matvec_sk T=1,U=1,R=1|2,3
+    53.369 ms  20.1%    720x  min     67.7 us  matmul [12288→4096] q8_0r matvec_sk T=1,U=1,R=1|2,3
+    30.082 ms  11.3%    720x  min     36.2 us  matmul [4096→4096+1024+1024] q8_0r matvec_sk matvec_sk_multi T=1,U=1,R=1|2,3
+    21.045 ms   7.9%    720x  min     24.6 us  matmul [4096→4096] q8_0r matvec_sk T=1,U=1,R=1|2,3
+    16.551 ms   6.2%     20x  min    806.2 us  matmul [4096→151936] q8_0r matvec_sk T=1,U=1,R=1|2,3
+    16.258 ms   6.1%    720x  min      5.9 us  attention attn_decode_native T=1,U=1,R=1|2,3
+    11.447 ms   4.3%    720x  min      3.0 us  attention combine decode_combine T=1,U=1,R=1|2,3
+     9.418 ms   3.6%   1440x  min      3.5 us  fused[Add]+RmsNorm main T=1,U=1,R=1|2,3
+     5.554 ms   2.1%    720x  min      3.6 us  rope+qkv+cache_write rope_qkv T=1,U=1,R=1|2,3
+     0.539 ms   0.2%     20x  min     20.7 us  sample sample T=1,U=1,R=1|2,3
+     0.214 ms   0.1%     40x  min      2.9 us  gather gather T=1,U=1,R=1|2,3
+     0.131 ms   0.0%     20x  min      3.6 us  RmsNorm main T=1,U=1,R=1|2,3
+
+| 2 | 27.1 | 401 / 0 | 19.74 / 23.84, 18.73; mean 23.27 ± 1.59 |
+| 3 | 25.1 | 401 / 0 | 20.76 / 24.84, 19.52; mean 24.17 ± 1.42 |
+| 4 | 27.9 | 401 / 0 | 25.73 / 27.75, 23.44; mean 26.94 ± 1.01 |
+--- profile batch 4 (greedy)
+GPU time 314.16 ms
+   106.700 ms  34.0%    720x  min    139.4 us  matmul2 [4096→12288]x2 q8_0r fused[Silu,Mul] matvec_sk T=4,U=4,R=4|2,3
+    63.848 ms  20.3%    720x  min     80.0 us  matmul [12288→4096] q8_0r matvec_sk T=4,U=4,R=4|2,3
+    54.898 ms  17.5%   1440x  min     27.1 us  matmul [4096→4096] q8_0r matvec_sk T=4,U=4,R=4|2,3
+    26.618 ms   8.5%   1440x  min     10.5 us  matmul [4096→1024] q8_0r matvec_sk T=4,U=4,R=4|2,3
+    17.327 ms   5.5%     20x  min    849.5 us  matmul [4096→151936] q8_0r matvec_sk T=4,U=4,R=4|2,3
+    14.649 ms   4.7%   1440x  min      3.5 us  fused[Add]+RmsNorm main T=4,U=4,R=4|2,3
+    13.141 ms   4.2%    720x  min     14.8 us  attention attn_decode_native T=4,U=4,R=4|2,3
+    11.727 ms   3.7%    720x  min      3.7 us  rope+qkv+cache_write rope_qkv T=4,U=4,R=4|2,3
+     4.412 ms   1.4%    720x  min      3.5 us  attention combine decode_combine T=4,U=4,R=4|2,3
+     0.543 ms   0.2%     20x  min     26.0 us  sample sample T=4,U=4,R=4|2,3
+     0.191 ms   0.1%     40x  min      2.4 us  gather gather T=4,U=4,R=4|2,3
+     0.104 ms   0.0%     20x  min      3.6 us  RmsNorm main T=4,U=4,R=4|2,3
+

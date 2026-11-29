@@ -83,7 +83,7 @@ public sealed class VideoDecoderCatalog
             return audio;
         }
 
-        float[] samples = audio.Samples.AsSpan((int)(first * audio.Channels), (int)(count * audio.Channels)).ToArray();
+        float[] samples = audio.Samples.Span.Slice((int)(first * audio.Channels), (int)(count * audio.Channels)).ToArray();
         return new AudioBuffer(samples, audio.SampleRate, audio.Channels);
     }
 }

@@ -26,6 +26,8 @@ public class ReferenceTests
         { "Qwen3-Embedding-4B", "hf", "vulkan" },
         // Bring-up round 3: google/embeddinggemma-2 (the release's text embeddings; its audio and vision towers are not imported).
         { "embeddinggemma-2", "hf", "cpu" }, { "embeddinggemma-2", "hf", "vulkan" },
+        // Sweep 2026-11-28: hindsight-ai/hs-embed-1 (ModernBERT / mmBERT-small bi-encoder, mean pooling).
+        { "hs-embed-1", "hf", "cpu" }, { "hs-embed-1", "hf", "vulkan" },
         // 8-bit quantized against the unquantized reference (tolerance 0.995).
         { "bge-small-en-v1.5", "gguf:bge-small-en-v1.5/bge-small-en-v1.5-q8_0.gguf", "cpu" }, { "bge-small-en-v1.5", "gguf:bge-small-en-v1.5/bge-small-en-v1.5-q8_0.gguf", "vulkan" },
         { "nomic-embed-text-v1.5", "gguf:nomic-embed-text-v1.5/nomic-embed-text-v1.5.Q8_0.gguf", "cpu" },
@@ -93,7 +95,7 @@ public class ReferenceTests
         double minCos = 1;
         for (int i = 0; i < texts.Count; i++)
         {
-            minCos = Math.Min(minCos, Env.Cosine(result.Vectors[i], refEmb[i]));
+            minCos = Math.Min(minCos, Env.Cosine(result.Vectors[i].Span, refEmb[i]));
         }
 
         double minPromptCos = 1;
@@ -114,7 +116,7 @@ public class ReferenceTests
             var r2 = await m.EmbedAsync(texts.Take(pe.Count).ToList(), o, TestContext.Current.CancellationToken);
             for (int i = 0; i < pe.Count; i++)
             {
-                minPromptCos = Math.Min(minPromptCos, Env.Cosine(r2.Vectors[i], pe[i]));
+                minPromptCos = Math.Min(minPromptCos, Env.Cosine(r2.Vectors[i].Span, pe[i]));
             }
         }
         Env.Summary[$"embed {model} {format.Split('/')[^1]} {device}"] = $"tokens-mismatch={tokenMismatches} minCos={minCos:F6} promptMinCos={minPromptCos:F6}";

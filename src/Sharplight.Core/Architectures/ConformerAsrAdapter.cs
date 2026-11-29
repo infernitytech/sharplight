@@ -15,13 +15,15 @@ namespace Sharplight.Architectures;
 /// layer) and read the decoder component's configuration.
 /// </summary>
 /// <remarks>
-/// Hyper-parameters (<c>conformer_asr.</c>): the encoder's (<see cref="ConformerEncoder"/>) and the audio front end's
+/// Hyper-parameters (<c>conformer_asr.</c>): <c>encoder.type</c> ("fastconformer" (default): <see cref="ConformerEncoder"/>; "zapformer": GigaAM's
+/// <see cref="ZapformerEncoder"/>), the encoder's and the audio front end's
 /// (<see cref="SpeechRecognitionDescription"/>; <c>audio.max_frames</c> bounds a window), <c>decoder.type</c> ("ctc", "rnnt" or "tdt"),
 /// <c>decoder.blank_id</c>, transducers: <c>decoder.layer_count</c> (LSTM layers), optional <c>decoder.durations</c> (TDT: the frame advances
 /// the joint's duration logits stand for), <c>decoder.max_symbols_per_step</c> (default 10), <c>joint.activation</c> (default "relu").
 /// Streaming models (Nemotron ASR streaming, <see cref="ConformerEncoder"/>'s causal keys) also have <c>encoder.attention.left_context</c> and
 /// <c>encoder.attention.lookahead</c> (rows; the attention chunks are <c>lookahead + 1</c> rows, each row sees its chunk and the chunks of the left context) and
-/// an optional language prompt: <c>prompt.count</c> (one-hot size), <c>prompt.default_id</c>, <c>prompt.dictionary</c> ("name=index" pairs separated by commas) with
+/// an optional language prompt: <c>prompt.count</c> (one-hot size), <c>prompt.default_id</c>, <c>prompt.dictionary</c> ("name=index" pairs separated by commas),
+/// <c>prompt.mix</c> (default false; true: a tag such as "ru-en" whose parts are all in the dictionary averages their slots; GigaAM's Zapformer takes the prompt itself) with
 /// the weights <c>prompt.linear_1.hidden.weight</c> [P, H] with <c>.bias</c>, <c>prompt.linear_1.prompt.weight</c> [P, count] and <c>prompt.linear_2.weight</c> [H, P] with
 /// <c>.bias</c>: the encoder rows pass through <c>linear_2(relu(linear_1([row, one-hot])))</c> before the joint projection.
 /// <para>Weights: CTC <c>ctc.weight</c> [tokens, H] and <c>ctc.bias</c>; transducers <c>joint.encoder.weight</c> [J, H] and <c>.bias</c>,
@@ -45,7 +47,13 @@ public sealed class ConformerAsrAdapter : IModelAdapter
     {
         var src = sources.Primary;
         var extraWeights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-        var encoder = new ConformerEncoder(src, extraWeights);
+        string encoderType = src.Arch("encoder.type", "fastconformer");
+        ISpeechEncoderGraph encoder = encoderType switch
+        {
+            "fastconformer" => new ConformerEncoder(src, extraWeights),
+            ZapformerEncoder.Type => new ZapformerEncoder(src, extraWeights),
+            var other => throw new NotSupportedException($"{Architecture}: unknown encoder.type '{other}'."),
+        };
         WeightInfo? Lookup(string name) => extraWeights.TryGetValue(name, out var w) ? w : src.Weight(name);
         string decoding = src.Arch<string>("decoder.type");
         bool transducer = decoding switch
@@ -86,8 +94,9 @@ public sealed class ConformerAsrAdapter : IModelAdapter
             encoderConfig["leftContext"] = src.Arch("encoder.attention.left_context", 0);
         }
 
-        if (hasPrompt)
+        if (hasPrompt || src.Arch("prompt.count", 0) > 0)
         {
+            encoderConfig["promptMix"] = src.Arch("prompt.mix", false);
             encoderConfig["promptCount"] = src.Arch<int>("prompt.count");
             encoderConfig["promptDefault"] = src.Arch("prompt.default_id", 0);
             encoderConfig["promptDictionary"] = src.Arch("prompt.dictionary", "");
@@ -124,7 +133,7 @@ public sealed class ConformerAsrAdapter : IModelAdapter
             {
                 [WellKnown.VocabSize] = vocabulary,
                 [WellKnown.EmbeddingLength] = encoder.Hidden,
-                ["n_layer"] = src.Arch<int>("encoder.layer_count"),
+                ["n_layer"] = encoder is ZapformerEncoder zapformer ? zapformer.LayerCount : src.Arch<int>("encoder.layer_count"),
             },
             Description = speech.Description,
             Attachments = speech.Attachments,

@@ -58,7 +58,7 @@ public class TinyStableAudioTests
         var audio = (await generator.GenerateAsync(request, options)).Audio;
         var expected = Floats($"{kind}_wav.f32");
         Assert.Equal(expected.Length, audio.Samples.Length);
-        double audioError = AudioModels.RelativeRms(audio.Samples, expected);
+        double audioError = AudioModels.RelativeRms(audio.Samples.Span, expected);
         ParityReport.Write($"tiny-stable-audio {kind} gpu={gpu} audio relative RMS {audioError:E2}");
         Assert.True(audioError < (gpu ? 1e-3 : 1e-4), $"audio relative RMS {audioError}");
     }

@@ -1,29 +1,75 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 
 namespace Sharplight.Runtime.Experts;
 
 /// <summary>
 /// Reads with positional reads (<c>pread</c>) on a few dedicated threads, one read each at a time: the portable backend, and the Linux fallback
 /// where io_uring is unavailable (old kernels, containers whose seccomp profile blocks it). On Linux the files are opened with <c>O_DIRECT</c>.
+/// A diagnostic bandwidth limit (<see cref="ExpertReaders.ReadLimitVariable"/>) emulates a slower drive: the reads then complete no faster than
+/// one channel of that bandwidth would deliver them, in the order they finish; <see cref="ExpertReaders.ReadLatencyVariable"/> adds a latency
+/// to every read (a network volume), which holds the read's thread like a real one. The emulated drive keeps its own clock: a read is due a latency
+/// after it was submitted or after the previous read of its thread was due, whichever is later, not after the thread got to it, so that a loaded
+/// host that wakes the threads late does not add its delays read after read (only the last of a thread's run waits on the scheduler).
 /// </summary>
 internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
 {
-    private readonly BlockingCollection<(ExpertRead Read, ExpertReadBatch Batch)> _queue = new();
-    private readonly Thread[] _threads;
+    private readonly BlockingCollection<(ExpertRead Read, ExpertReadBatch Batch, long Submitted)> _queue = new();
+    private readonly List<Thread> _threads = [];
+    private readonly double _ticksPerByte;
+    private readonly long _latencyTicks;
+    private readonly object _limitLock = new();
+    /// <summary>When the emulated channel has delivered every read so far (Stopwatch ticks).</summary>
+    private long _channelFree;
 
     /// <param name="threads">Reads in flight at most (the queue depth).</param>
-    public ThreadPoolExpertReader(int threads)
+    /// <param name="bytesPerSecond">The emulated drive's bandwidth, or 0 for none.</param>
+    /// <param name="latencySeconds">The emulated drive's latency per read, or 0 for none.</param>
+    public ThreadPoolExpertReader(int threads, double bytesPerSecond = 0, double latencySeconds = 0)
     {
-        _threads = new Thread[Math.Max(1, threads)];
-        for (int i = 0; i < _threads.Length; i++)
+        _latencyTicks = (long)(Math.Max(0, latencySeconds) * Stopwatch.Frequency);
+        _ticksPerByte = bytesPerSecond > 0 ? Stopwatch.Frequency / bytesPerSecond : 0;
+        TryWiden(Math.Max(1, threads));
+    }
+
+    /// <inheritdoc/>
+    public int Depth
+    {
+        get
         {
-            _threads[i] = new Thread(Work) { IsBackground = true, Name = $"Sharplight expert reader {i}" };
-            _threads[i].Start();
+            lock (_threads)
+            {
+                return _threads.Count;
+            }
         }
     }
 
     /// <inheritdoc/>
-    public string Name => $"threads x{_threads.Length}";
+    /// <remarks>Starts threads up to <paramref name="depth"/>; the reader never gets narrower.</remarks>
+    public bool TryWiden(int depth)
+    {
+        lock (_threads)
+        {
+            if (_queue.IsAddingCompleted)
+            {
+                return false;
+            }
+
+            while (_threads.Count < depth)
+            {
+                var thread = new Thread(Work) { IsBackground = true, Name = $"Sharplight expert reader {_threads.Count}" };
+                thread.Start();
+                _threads.Add(thread);
+            }
+
+            return true;
+        }
+    }
+
+    /// <inheritdoc/>
+    public string Name => $"threads x{Depth}"
+        + (_ticksPerByte > 0 ? $", limited to {Stopwatch.Frequency / _ticksPerByte / 1e6:0} MB/s" : "")
+        + (_latencyTicks > 0 ? $", {_latencyTicks * 1e6 / Stopwatch.Frequency:0} us latency" : "");
 
     /// <inheritdoc/>
     public bool SupportsDeviceDestinations => false;
@@ -35,9 +81,10 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
     public ExpertReadBatch Submit(ReadOnlySpan<ExpertRead> reads)
     {
         var batch = new ExpertReadBatch(reads.Length);
+        long submitted = Stopwatch.GetTimestamp();
         foreach (var read in reads)
         {
-            _queue.Add((read, batch));
+            _queue.Add((read, batch, submitted));
         }
 
         return batch;
@@ -45,17 +92,68 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
 
     private void Work()
     {
-        foreach (var (read, batch) in _queue.GetConsumingEnumerable())
+        // When the emulated drive finished this thread's previous read (Stopwatch ticks), on its own clock.
+        long free = 0;
+        foreach (var (read, batch, submitted) in _queue.GetConsumingEnumerable())
         {
             try
             {
-                batch.CompleteRead(ReadFully(read));
+                long done = ReadFully(read);
+                if (_ticksPerByte > 0 || _latencyTicks > 0)
+                {
+                    free = Throttle(Math.Max(submitted, free), done);
+                }
+
+                batch.CompleteRead(done);
             }
             catch (Exception e)
             {
                 batch.FailRead(e);
             }
         }
+    }
+
+    /// <summary>
+    /// Holds a read of <paramref name="bytes"/> that the emulated drive started at <paramref name="started"/> (its submission, or its thread's
+    /// previous read's due time) until the emulated channel has delivered it and its latency has passed; returns that due time.
+    /// </summary>
+    private long Throttle(long started, long bytes)
+    {
+        long due = started + _latencyTicks;
+        if (_ticksPerByte > 0)
+        {
+            lock (_limitLock)
+            {
+                _channelFree = Math.Max(_channelFree, started) + (long)(bytes * _ticksPerByte);
+                due = Math.Max(due, _channelFree + _latencyTicks);
+            }
+        }
+
+        // Sleep to the due time (a real read blocks its thread): spinning the last milliseconds of every read on 32-64 threads took the
+        // cores the compute needs, and yielding on a loaded host gave the time slice away for milliseconds (docs/benchmarks.md section 156).
+        // Thread.Sleep has whole milliseconds; Linux sleeps to the microsecond.
+        while (Stopwatch.GetTimestamp() is var now && now < due)
+        {
+            long ticks = due - now;
+            if (OperatingSystem.IsLinux() && Environment.Is64BitProcess)
+            {
+                long ns = (long)(ticks * (1e9 / Stopwatch.Frequency));
+                long* request = stackalloc long[2];
+                request[0] = ns / 1_000_000_000;
+                request[1] = ns % 1_000_000_000;
+                LinuxFileNative.NanoSleep(request, 0);
+            }
+            else if (ticks * 1000 >= Stopwatch.Frequency)
+            {
+                Thread.Sleep((int)(ticks * 1000 / Stopwatch.Frequency));
+            }
+            else
+            {
+                Thread.Yield();
+            }
+        }
+
+        return due;
     }
 
     /// <summary>Reads the whole range, or up to the end of the file.</summary>
@@ -86,8 +184,14 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
     /// <inheritdoc/>
     public void Dispose()
     {
-        _queue.CompleteAdding();
-        foreach (var thread in _threads)
+        Thread[] threads;
+        lock (_threads)
+        {
+            _queue.CompleteAdding();
+            threads = [.. _threads];
+        }
+
+        foreach (var thread in threads)
         {
             thread.Join();
         }

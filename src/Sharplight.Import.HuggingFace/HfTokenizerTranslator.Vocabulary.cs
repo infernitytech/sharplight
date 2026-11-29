@@ -87,6 +87,7 @@ internal static partial class HfTokenizerTranslator
         {
             md[CanonicalKeys.TokenizerAddSpacePrefix] = AddsSpacePrefix(tok);
             AddTextCanonicalization(md, tok, dir);
+            AddUnigramNormalization(md, tok);
         }
 
         AddPairStyle(md, tok);
@@ -172,6 +173,51 @@ internal static partial class HfTokenizerTranslator
         if (removed.Length > 0)
         {
             md[CanonicalKeys.TokenizerStripChars] = removed;
+        }
+    }
+
+    /// <summary>
+    /// A unigram normalizer's whitespace <c>Strip</c> step (DeBERTa-v3) and Unicode form: NFKC (the approximation of a <c>Precompiled</c>
+    /// nmt_nfkc map, the default) unless the steps name NFC without a precompiled map (transformers 5's spm-only DeBERTa-v2 tokenizer).
+    /// </summary>
+    private static void AddUnigramNormalization(IDictionary<string, object> md, JsonElement tok)
+    {
+        if (!tok.TryGetProperty("normalizer", out var normalizer) || normalizer.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var steps = normalizer.TypeName() == "Sequence" && normalizer.TryGetProperty("normalizers", out var children)
+            ? [.. children.EnumerateArray()] : new List<JsonElement> { normalizer };
+        bool left = false;
+        bool right = false;
+        bool precompiled = false;
+        bool nfc = false;
+        foreach (var step in steps)
+        {
+            switch (step.TypeName())
+            {
+                case "Strip":
+                    left |= !step.TryGetProperty("strip_left", out var l) || l.ValueKind == JsonValueKind.True;
+                    right |= !step.TryGetProperty("strip_right", out var r) || r.ValueKind == JsonValueKind.True;
+                    break;
+                case "Precompiled" or "NFKC":
+                    precompiled = true;
+                    break;
+                case "NFC":
+                    nfc = true;
+                    break;
+            }
+        }
+
+        if (left || right)
+        {
+            md[CanonicalKeys.TokenizerStripWhitespace] = left && right ? "both" : left ? "left" : "right";
+        }
+
+        if (nfc && !precompiled)
+        {
+            md[CanonicalKeys.TokenizerUnicodeNormalization] = "nfc";
         }
     }
 

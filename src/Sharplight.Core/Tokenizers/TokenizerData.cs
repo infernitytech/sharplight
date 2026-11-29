@@ -47,6 +47,12 @@ public sealed record TokenizerData
     /// <summary>Unigram: characters removed from the text before tokenizing (SigLIP's canonicalization drops ASCII punctuation), or <see langword="null"/> for none.</summary>
     public string? StripChars { get; init; }
 
+    /// <summary>Unigram: whitespace stripped from each text segment ("left", "right", "both"), or <see langword="null"/> for none (<see cref="CanonicalKeys.TokenizerStripWhitespace"/>).</summary>
+    public string? StripWhitespace { get; init; }
+
+    /// <summary>Unigram: Unicode normalization ("nfkc" default, "nfc", "none"; <see cref="CanonicalKeys.TokenizerUnicodeNormalization"/>).</summary>
+    public string? UnicodeNormalization { get; init; }
+
     /// <summary>WordPiece: strip accents (default: same as <see cref="Lowercase"/>).</summary>
     public bool? StripAccents { get; init; }
 
@@ -145,6 +151,8 @@ public sealed record TokenizerData
             SplitAtSpaceMarker = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerSplitAtSpaceMarker),
             Lowercase = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerLowercase),
             StripChars = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerStripChars),
+            StripWhitespace = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerStripWhitespace),
+            UnicodeNormalization = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerUnicodeNormalization),
             StripAccents = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerStripAccents),
             BosId = TokenizerMetadataReader.GetInt(md, CanonicalKeys.TokenizerBosId),
             EosId = eos,

@@ -1,0 +1,88 @@
+# #317: bench/results/s175/ab.sh on the Ryzen 9 9950X (fedora-blackwell, shared host, load ~9 of 32); columns: round name minMs medMs parityOk. "loads*" = an uncommitted variant with plain loads instead of prefetcht1.
+## avx512 cores 8-15 threads 8
+1 off 4.965 5.254 True
+1 on 5.379 6.24 True
+1 on4m 5.15 5.625 True
+1 on_s4k 4.984 5.221 True
+1 on_s64k 5.397 5.79 True
+2 off 5.035 5.323 True
+2 on 5.54 5.755 True
+2 on4m 5.229 5.564 True
+2 on_s4k 5.028 5.288 True
+2 on_s64k 5.304 5.568 True
+3 off 5.082 5.595 True
+3 on 5.584 6.206 True
+3 on4m 5.397 5.826 True
+3 on_s4k 5.116 5.902 True
+3 on_s64k 5.356 5.465 True
+## avx2 cores 8-15 threads 8
+1 off 7.933 9.251 True
+1 on 8.243 8.634 True
+1 on4m 8.114 8.526 True
+2 off 8.101 8.4 True
+2 on 8.234 8.698 True
+2 on4m 8.237 8.548 True
+3 off 8.161 8.329 True
+3 on 8.295 8.473 True
+3 on4m 8.162 8.414 True
+## avx512 cores 0-15 threads 16
+1 off 4.048 5.844 True
+1 on 5.046 6.954 True
+1 on4m 5.211 9.78 True
+1 on_s4k 4.99 7.458 True
+2 off 4.077 5.99 True
+2 on 4.248 4.544 True
+2 on4m 4.396 9.675 True
+2 on_s4k 4.758 6.957 True
+3 off 4.722 6.723 True
+3 on 4.847 7.696 True
+3 on4m 4.673 6.159 True
+3 on_s4k 4.816 5.798 True
+## maskrcnn-12-photo avx512 cores 0-15 threads 16
+1 off 125.582 141.772 True
+1 on 150.995 186.911 True
+1 on4m 175.201 185.711 True
+2 off 171.871 186.036 True
+2 on 174.205 190.499 True
+2 on4m 119.332 130.701 True
+3 off 112.8 133.383 True
+3 on 119.461 136.707 True
+3 on4m 119.828 146.704 True
+## fasterrcnn-12-photo avx512 cores 0-15 threads 16
+1 off 90.251 131.767 True
+1 on 93.177 106.28 True
+1 on4m 90.092 100.588 True
+2 off 84.483 98.863 True
+2 on 99.368 103.958 True
+2 on4m 102.023 112.15 True
+3 off 101.877 109.711 True
+3 on 104.497 127.189 True
+3 on4m 104.044 114.086 True
+## maskrcnn-12-photo avx512 cores 8-15 threads 8
+1 off 138.655 143.698 True
+1 on 142.102 144.001 True
+2 off 139.83 144.357 True
+2 on 141.351 145.445 True
+## TMP loads variant (uncommitted) avx512 cores 8-15 threads 8
+1 off 5.035 5.421 True
+1 on 5.219 5.705 True
+1 loads 5.3 5.527 True
+1 loads4m 5.126 5.363 True
+1 loads4m_s4k 5.082 5.457 True
+2 off 4.949 5.226 True
+2 on 5.242 5.445 True
+2 loads 5.293 5.618 True
+2 loads4m 5.135 5.348 True
+2 loads4m_s4k 5.061 5.219 True
+3 off 4.971 5.131 True
+3 on 5.213 5.401 True
+3 loads 5.302 5.52 True
+3 loads4m 5.124 5.493 True
+3 loads4m_s4k 5.109 5.225 True
+## after removal (this branch) vs main, avx512 cores 8-15 threads 8
+1 base 5.105 5.399 True
+1 removed 4.983 5.43 True
+2 base 5.037 5.492 True
+2 removed 5.047 5.67 True
+3 base 5.077 5.753 True
+3 removed 5.013 5.868 True

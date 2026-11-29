@@ -49,7 +49,7 @@ public class AceStepTests
         var audio = (await generator.GenerateAsync(Request(), Options())).Audio;
         var reference = AudioModels.Floats("acestep_wav.f32");
         Assert.Equal(reference.Length, audio.Samples.Length);
-        double audioError = AudioModels.RelativeRms(audio.Samples, reference);
+        double audioError = AudioModels.RelativeRms(audio.Samples.Span, reference);
         ParityReport.Write($"acestep gpu={gpu} audio relative RMS {audioError:E2}");
         Assert.True(audioError < tolerance * 5, $"audio relative RMS {audioError}");
     }

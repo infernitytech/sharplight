@@ -1,0 +1,32 @@
+# KV cache: paged blocks, prefix sharing, quantised storage
+
+Status: quantised KV storage (section 2.4), paged blocks with admission by blocks and preemption by recomputation (section 2.5)
+and prefix caching by block content with cache namespaces and recurrent-state snapshots (section 2.6) are implemented, and the
+paged cache with prefix caching is the default of multi-slot decoders. Sections 2.1-2.3 are the original design; 2.5 and 2.6 say
+where the code differs. The contiguous cache and its limits are described first (the fallback where the devices lack the paged
+kernels, with `--kv-tokens 0`, or a single slot), then the design, the order in which it landed and how each step is tested. The
+engine-facing contract is `IBatchDecoder`.
+
+## 1. Contiguous cache (the fallback)
+
+- `MultiSequence.Transform` keeps every KV state at its single-sequence shape `[Ctx, heads, head_dim]` and compiles it with
+  `Ctx = slots × per-slot context`. Slot `s` owns rows `[s·C, (s+1)·C)`. `CacheWrite` scatters new rows through the
+  `SequenceRows` table, `CachedAttention` reads each run's rows up to the query position.
+- Memory is reserved for the worst case: every slot can hold a full context, whether its request uses 50 tokens or 4000.
+  With 64 slots × 4096 tokens the Llama-1B cache alone is 64 × 4096 × 16 layers × 2 × 512 × 2 bytes = 8 GiB, of which typical
+  chat traffic touches a few percent. Slots, not memory, limit concurrency.
+- Prefix reuse is per slot: a finished slot keeps its tokens, and a new request whose prompt starts with them is put into
+  that slot and skips the shared part (`EngineOptions.PrefixCache`, `GenerationUsage.CachedTokens`), only when both requests
+  have the same cache namespace (partition and salt, section 2.6) and the same non-text content up to that point. Two concurrent
+  requests with the same system prompt each compute and store it.
+- Storage is `LlmLoadOptions.KvCacheType` / `AdapterOptions.KvCacheType`: F16 (default), F32, Q8_0 or Q4_0 (section 2.4),
+  on the CPU and on Vulkan.
+- Recurrent state (Mamba, RWKV, gated delta nets, conv) has a leading `[S]` slot dimension and is small and fixed; it is not
+  part of this design except where noted (prefix sharing cannot reuse it).
+
+## 2. Target
+
+### 2.1 Paged storage
+
+Each KV state becomes a pool of fixed-size blocks: `[NumBlocks, BlockSize, heads, head_dim]` with `BlockSize = 16` rows
+(tun

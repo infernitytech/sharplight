@@ -1,7 +1,7 @@
 namespace Sharplight.Llm.Structured;
 
 /// <summary>Optional behaviour of a <see cref="GrammarConstraint"/>.</summary>
-public sealed class GrammarConstraintOptions
+public sealed record GrammarConstraintOptions
 {
     /// <summary>
     /// When set, the output is unconstrained until this text appears (for example <c>&lt;/think&gt;</c> after a reasoning

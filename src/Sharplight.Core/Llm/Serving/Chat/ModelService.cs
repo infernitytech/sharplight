@@ -116,7 +116,7 @@ public sealed class ModelService
             }
         }
         Dictionary<string, object?>? ctx = null;
-        if (r.EnableThinking is bool et)
+        if ((r.EnableThinking ?? (r.ReasoningEffort == ReasoningEffortSteering.None ? false : null)) is bool et)
         {
             (ctx ??= [])["enable_thinking"] = et;
         }
@@ -132,6 +132,12 @@ public sealed class ModelService
         string text = _template is not null
             ? _template.Render(msgs, addGenerationPrompt: true, ctx, tools)
             : FallbackPrompt(msgs);
+        if (images.Count > 0)
+        {
+            // Templates that write plain placeholder text for an image (Kimi K3) get the tower's image token in its place (#167).
+            text = _images!.Encoder.Parameters.WithImageTokens(text);
+        }
+
         bool addSpecial = Tokenizer.AddBos && _bos is not null && !text.StartsWith(_bos, StringComparison.Ordinal);
         var tokens = Tokenizer.Encode(text, addSpecial, parseSpecial: true);
         return new ChatPrompt(text, tokens, ChatOutputParser.PromptEndsInReasoning(text)) { Images = [.. images.Select(p => DecodeImage(p.Image))] };
@@ -180,7 +186,8 @@ public sealed class ModelService
     public int CountTokens(ChatRequest r)
     {
         var prompt = BuildPrompt(r);
-        return prompt.Tokens.Length + prompt.Images.Sum(image => _images!.Encoder.Preprocess(image).TokenCount - 1);
+        // The architecture's layout, which may add text around an image's rows (begin / end tokens, Kimi K3.1's size text).
+        return WithImages(new GenerationRequest { PromptTokens = prompt.Tokens }, prompt).PromptTokens.Length;
     }
 
     private static string FallbackPrompt(List<Templating.ChatMessage> msgs)
@@ -228,9 +235,9 @@ public sealed class ModelService
 
     /// <summary>Submits a chat request (N independent choices). Admission errors are thrown here, before any output exists.</summary>
     /// <param name="r">The conversation and settings.</param>
-    /// <param name="ct">Cancels all choices.</param>
+    /// <param name="cancellationToken">Cancels all choices.</param>
     /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
-    public ChatRun StartChat(ChatRequest r, CancellationToken ct = default)
+    public ChatRun StartChat(ChatRequest r, CancellationToken cancellationToken = default)
     {
         var prompt = BuildPrompt(r);
         bool useTools = r.Tools.Count > 0 && r.ToolChoice != ToolChoiceMode.None;
@@ -240,6 +247,7 @@ public sealed class ModelService
             PromptTokens = prompt.Tokens, Sampling = r.Sampling, MaxTokens = r.MaxTokens, MinTokens = r.MinTokens, StopAtEog = !r.IgnoreEos,
             StopStrings = r.StopStrings, StopTokenIds = r.StopTokenIds, Priority = r.Priority, Tenant = r.Tenant, CachePartition = r.CachePartition, CacheSalt = r.CacheSalt, Timeout = r.Timeout,
             Logprobs = r.Logprobs, TopLogprobs = r.TopLogprobs, Constraint = BuildConstraint(r, prompt), Diffusion = r.Diffusion,
+            ReasoningEffort = ReasoningEffort(r),
         };
         template = WithImages(template, prompt);
         var parserOptions = new ChatOutputParserOptions
@@ -249,12 +257,24 @@ public sealed class ModelService
             StartsInReasoning = prompt.StartsInReasoning,
             Harmony = _harmony,
         };
-        return Start(template, r.N, () => new ChatOutputParser(parserOptions), ct);
+        return Start(template, r.N, () => new ChatOutputParser(parserOptions), cancellationToken);
+    }
+
+    /// <summary>
+    /// The reasoning effort a chat request steers by: its own, else <c>none</c> when its prompt turns thinking off (as the remote code and vLLM
+    /// steer such a request), else null (the model's default).
+    /// </summary>
+    private static string? ReasoningEffort(ChatRequest r)
+    {
+        // The template context's enable_thinking wins over EnableThinking (BuildPrompt applies it last).
+        bool? thinking = r.TemplateContext?.TryGetValue("enable_thinking", out var et) == true && et is bool context ? context : r.EnableThinking;
+        bool thinkingOff = thinking == false;
+        return r.ReasoningEffort ?? (thinkingOff ? ReasoningEffortSteering.None : null);
     }
 
     /// <summary>Submits a raw text completion request.</summary>
     /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
-    public ChatRun StartCompletion(CompletionRequest r, CancellationToken ct = default)
+    public ChatRun StartCompletion(CompletionRequest r, CancellationToken cancellationToken = default)
     {
         var tokens = r.PromptTokens ?? Tokenizer.Encode(r.Prompt ?? "", addSpecial: true, parseSpecial: true);
         var template = new GenerationRequest
@@ -264,7 +284,7 @@ public sealed class ModelService
             Logprobs = r.Logprobs, TopLogprobs = r.TopLogprobs, Diffusion = r.Diffusion,
             Constraint = r.ResponseFormat is { } format ? Compile("completion|" + format.CacheKey, b => format.AddTo(b), null) : null,
         };
-        return Start(template, r.N, null, ct);
+        return Start(template, r.N, null, cancellationToken);
     }
 
     // ---- structured output ------------------------------------------------------------------------------------------
@@ -363,7 +383,7 @@ public sealed class ModelService
     }
 
     /// <summary>Submits <paramref name="n"/> copies of <paramref name="template"/> (distinct seeds when seeded).</summary>
-    private ChatRun Start(GenerationRequest template, int n, Func<ChatOutputParser>? parser, CancellationToken ct)
+    private ChatRun Start(GenerationRequest template, int n, Func<ChatOutputParser>? parser, CancellationToken cancellationToken)
     {
         n = Math.Max(1, n);
         int maxTokens = template.MaxTokens > 0 ? template.MaxTokens : Options.DefaultMaxTokens;
@@ -373,7 +393,7 @@ public sealed class ModelService
             for (int i = 0; i < n; i++)
             {
                 var sampling = template.Sampling.Seed is long s && i > 0 ? template.Sampling with { Seed = s + i } : template.Sampling;
-                handles.Add(Engine.Submit(template with { Sampling = sampling, MaxTokens = maxTokens }, ct));
+                handles.Add(Engine.Submit(template with { Sampling = sampling, MaxTokens = maxTokens }, cancellationToken));
             }
         }
         catch

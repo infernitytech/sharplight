@@ -54,6 +54,12 @@ internal static partial class HfTokenizerTranslator
             return;
         }
 
+        if (!File.Exists(tokenizerPath) && IsDebertaSpm(dir, config))
+        {
+            AddFromJson(md, ConvertDebertaSpm(dir), dir, config);
+            return;
+        }
+
         if (!File.Exists(tokenizerPath))
         {
             throw new NotSupportedException($"{dir}: no tokenizer.json (SentencePiece-only tokenizers are not supported yet).");

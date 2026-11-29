@@ -1,0 +1,98 @@
+Graph optimization (sharplight-ir/1): decode 2074 -> 2074 nodes, decode_embeddings 2073 -> 2073 nodes [87 ms]
+Loaded Qwen3.6-35B-A3B (qwen3_5): 733 tensors, 22.12 GB, vocab 248320 [732 ms]
+Experts on disk: io_uring is unavailable (io_uring_setup: EPERM (blocked by a seccomp profile or kernel.io_uring_disabled)); reading with 8 threads instead.
+Experts on disk: 15.9 GiB of routed experts on the CPU exceed the 4.0 GiB cache asked for; they stay in the model file and are read on demand (threads x8) into a 4.0 GiB cache.
+Compiling 35 / 35 (AMD EPYC 7663 56-Core Processor)
+Compiling 44 / 44 (AMD EPYC 7663 56-Core Processor)
+Compiling 88 / 88 (AMD EPYC 7663 56-Core Processor)
+Compiling 97 / 97 (AMD EPYC 7663 56-Core Processor)
+Compiling 141 / 141 (AMD EPYC 7663 56-Core Processor)
+Compiling 150 / 150 (AMD EPYC 7663 56-Core Processor)
+Compiling 189 / 189 (AMD EPYC 7663 56-Core Processor)
+Compiling 198 / 198 (AMD EPYC 7663 56-Core Processor)
+Compiling 242 / 242 (AMD EPYC 7663 56-Core Processor)
+Compiling 251 / 251 (AMD EPYC 7663 56-Core Processor)
+Compiling 295 / 295 (AMD EPYC 7663 56-Core Processor)
+Compiling 304 / 304 (AMD EPYC 7663 56-Core Processor)
+Compiling 348 / 348 (AMD EPYC 7663 56-Core Processor)
+Compiling 357 / 357 (AMD EPYC 7663 56-Core Processor)
+Compiling 396 / 396 (AMD EPYC 7663 56-Core Processor)
+Compiling 405 / 405 (AMD EPYC 7663 56-Core Processor)
+Compiling 449 / 449 (AMD EPYC 7663 56-Core Processor)
+Compiling 458 / 458 (AMD EPYC 7663 56-Core Processor)
+Compiling 502 / 502 (AMD EPYC 7663 56-Core Processor)
+Compiling 511 / 511 (AMD EPYC 7663 56-Core Processor)
+Compiling 555 / 555 (AMD EPYC 7663 56-Core Processor)
+Compiling 564 / 564 (AMD EPYC 7663 56-Core Processor)
+Compiling 603 / 603 (AMD EPYC 7663 56-Core Processor)
+Compiling 612 / 612 (AMD EPYC 7663 56-Core Processor)
+Compiling 656 / 656 (AMD EPYC 7663 56-Core Processor)
+Compiling 665 / 665 (AMD EPYC 7663 56-Core Processor)
+Compiling 709 / 709 (AMD EPYC 7663 56-Core Processor)
+Compiling 718 / 718 (AMD EPYC 7663 56-Core Processor)
+Compiling 762 / 762 (AMD EPYC 7663 56-Core Processor)
+Compiling 771 / 771 (AMD EPYC 7663 56-Core Processor)
+Compiling 810 / 810 (AMD EPYC 7663 56-Core Processor)
+Compiling 819 / 819 (AMD EPYC 7663 56-Core Processor)
+Compiling 863 / 863 (AMD EPYC 7663 56-Core Processor)
+Compiling 872 / 872 (AMD EPYC 7663 56-Core Processor)
+Compiling 916 / 916 (AMD EPYC 7663 56-Core Processor)
+Compiling 925 / 925 (AMD EPYC 7663 56-Core Processor)
+Compiling 969 / 969 (AMD EPYC 7663 56-Core Processor)
+Compiling 978 / 978 (AMD EPYC 7663 56-Core Processor)
+Compiling 1017 / 1017 (AMD EPYC 7663 56-Core Processor)
+Compiling 1026 / 1026 (AMD EPYC 7663 56-Core Processor)
+Compiling 1070 / 1070 (AMD EPYC 7663 56-Core Processor)
+Compiling 1079 / 1079 (AMD EPYC 7663 56-Core Processor)
+Compiling 1123 / 1123 (AMD EPYC 7663 56-Core Processor)
+Compiling 1132 / 1132 (AMD EPYC 7663 56-Core Processor)
+Compiling 1176 / 1176 (AMD EPYC 7663 56-Core Processor)
+Compiling 1185 / 1185 (AMD EPYC 7663 56-Core Processor)
+Compiling 1224 / 1224 (AMD EPYC 7663 56-Core Processor)
+Compiling 1233 / 1233 (AMD EPYC 7663 56-Core Processor)
+Compiling 1277 / 1277 (AMD EPYC 7663 56-Core Processor)
+Compiling 1286 / 1286 (AMD EPYC 7663 56-Core Processor)
+Compiling 1330 / 1330 (AMD EPYC 7663 56-Core Processor)
+Compiling 1339 / 1339 (AMD EPYC 7663 56-Core Processor)
+Compiling 1383 / 1383 (AMD EPYC 7663 56-Core Processor)
+Compiling 1392 / 1392 (AMD EPYC 7663 56-Core Processor)
+Compiling 1431 / 1431 (AMD EPYC 7663 56-Core Processor)
+Compiling 1440 / 1440 (AMD EPYC 7663 56-Core Processor)
+Compiling 1484 / 1484 (AMD EPYC 7663 56-Core Processor)
+Compiling 1493 / 1493 (AMD EPYC 7663 56-Core Processor)
+Compiling 1537 / 1537 (AMD EPYC 7663 56-Core Processor)
+Compiling 1546 / 1546 (AMD EPYC 7663 56-Core Processor)
+Compiling 1590 / 1590 (AMD EPYC 7663 56-Core Processor)
+Compiling 1599 / 1599 (AMD EPYC 7663 56-Core Processor)
+Compiling 1638 / 1638 (AMD EPYC 7663 56-Core Processor)
+Compiling 1647 / 1647 (AMD EPYC 7663 56-Core Processor)
+Compiling 1691 / 1691 (AMD EPYC 7663 56-Core Processor)
+Compiling 1700 / 1700 (AMD EPYC 7663 56-Core Processor)
+Compiling 1744 / 1744 (AMD EPYC 7663 56-Core Processor)
+Compiling 1753 / 1753 (AMD EPYC 7663 56-Core Processor)
+Compiling 1797 / 1797 (AMD EPYC 7663 56-Core Processor)
+Compiling 1806 / 1806 (AMD EPYC 7663 56-Core Processor)
+Compiling 2074 / 2074 (AMD EPYC 7663 56-Core Processor)
+Compiled 'decode' in 2849 ms
+slot 0 AMD EPYC 7663 56-Core Processor: 47 groups, 4.85 GiB weights+state
+slot 1 AMD EPYC 7663 56-Core Processor: 35 groups, 15.89 GiB weights+state
+35 routed-expert group(s) on disk
+71 segment(s): [0@0: 35 nodes] → [1@1: 9 nodes] → [2@0: 44 nodes] → [3@1: 9 nodes] → [4@0: 44 nodes] → [5@1: 9 nodes] → [6@0: 39 nodes] → [7@1: 9 nodes] → [8@0: 44 nodes] → [9@1: 9 nodes] → [10@0: 44 nodes] → [11@1: 9 nodes] → [12@0: 44 nodes] → [13@1: 9 nodes] → [14@0: 39 nodes] → [15@1: 9 nodes] → [16@0: 44 nodes] → [17@1: 9 nodes] → [18@0: 44 nodes] → [19@1: 9 nodes] → [20@0: 44 nodes] → [21@1: 9 nodes] → [22@0: 39 nodes] → [23@1: 9 nodes] → [24@0: 44 nodes] → [25@1: 9 nodes] → [26@0: 44 nodes] → [27@1: 9 nodes] → [28@0: 44 nodes] → [29@1: 9 nodes] → [30@0: 39 nodes] → [31@1: 9 nodes] → [32@0: 44 nodes] → [33@1: 9 nodes] → [34@0: 44 nodes] → [35@1: 9 nodes] → [36@0: 44 nodes] → [37@1: 9 nodes] → [38@0: 39 nodes] → [39@1: 9 nodes] → [40@0: 44 nodes] → [41@1: 9 nodes] → [42@0: 44 nodes] → [43@1: 9 nodes] → [44@0: 44 nodes] → [45@1: 9 nodes] → [46@0: 39 nodes] → [47@1: 9 nodes] → [48@0: 44 nodes] → [49@1: 9 nodes] → [50@0: 44 nodes] → [51@1: 9 nodes] → [52@0: 44 nodes] → [53@1: 9 nodes] → [54@0: 39 nodes] → [55@1: 9 nodes] → [56@0: 44 nodes] → [57@1: 9 nodes] → [58@0: 44 nodes] → [59@1: 9 nodes] → [60@0: 44 nodes] → [61@1: 9 nodes] → [62@0: 39 nodes] → [63@1: 9 nodes] → [64@0: 44 nodes] → [65@1: 9 nodes] → [66@0: 44 nodes] → [67@1: 9 nodes] → [68@0: 44 nodes] → [69@1: 9 nodes] → [70@0: 268 nodes]
+Ready (decode)
+--- rendered prompt ---
+<|im_start|>user
+Write a Python implementation of a red-black tree with insert, delete and search, with comments explaining each case.<|im_end|>
+<|im_start|>assistant
+<think>
+
+-----------------------
+Experts on disk: 105 weights in 35 layers (15.9 GiB) read with threads x8; 0.6 GB/s measured; a decode step reads up to 0.53 GB: about 1.09 tok/s from a cold cache, ~1.48 tok/s once the 4.2 GiB cache holds its share (reads only; compute adds to it).
+Here's a thinking process:
+
+1.  **Understand User Request:**
+   - **Data Structure:** Red-Black Tree (RBT)
+   - **Operations:** Insert, Delete, Search
+   - **Language:** Python
+   - **Requirement:** Comments explaining each case (especially for insert/delete
+prompt: 32 tok in 1751 ms (18.3 tok/s) | generated: 64 tok, 17.97 tok/s
+experts on disk (threads x8): hit rate 70.0 % (42965 hits, 6086 read ahead, 12314 misses, 6084 prefetched, 11638 evictions), read 11.74 GB, waited 1.68 s, cache 4.2 GiB in 6913 slots
