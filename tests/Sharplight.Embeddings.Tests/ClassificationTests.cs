@@ -203,8 +203,16 @@ public class ClassificationTests
         Env.RequireModel(Env.Hf(model));
         var services = new ServiceCollection();
         services.AddSharplight();
-        services.AddZeroShotTextClassifier(o => { o.ModelPath = Env.Hf(model); o.Devices = [Env.Device("cpu")]; });
-        services.AddTextClassifier(o => { o.ModelPath = Env.Hf(model); o.Devices = [Env.Device("cpu")]; });
+        services.AddZeroShotTextClassifier(o =>
+        {
+            o.ModelPath = Env.Hf(model);
+            o.Devices = [Env.Device("cpu")];
+        });
+        services.AddTextClassifier(o =>
+        {
+            o.ModelPath = Env.Hf(model);
+            o.Devices = [Env.Device("cpu")];
+        });
         using var provider = services.BuildServiceProvider();
         var zeroShot = provider.GetRequiredService<IZeroShotTextClassifier>();
         Assert.Equal(ModelKinds.ZeroShotClassification, zeroShot.Metadata.Kind);
