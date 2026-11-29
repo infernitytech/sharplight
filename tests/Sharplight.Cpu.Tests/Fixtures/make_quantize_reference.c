@@ -7,12 +7,17 @@
 //   gcc -O2 -ffp-contract=off -I$LLAMA/ggml/include -I$LLAMA/ggml/src make_quantize_reference.c $LLAMA/ggml/src/ggml-quants.c -lm -o mkref
 //   ./mkref ggml_quantize_ref.bin
 //   ./mkref --ext ggml_quantize_ext_ref.bin
+//   ./mkref --iq ggml_quantize_iq_ref.bin
 // (-ffp-contract=off keeps the float arithmetic unfused, as the C# port computes it.)
 //
 // File: int32 caseCount; per case: int32 rows, int32 cols, float[rows*cols] input; then for each of the 8 formats in the order
 // below: int32 ggml type id, byte[rows * cols / blockSize * blockBytes] (rows quantized independently and concatenated).
 // --ext file: int32 caseCount; per case: int32 rows, int32 cols, float[rows*cols] input, float[cols] importance; then the 4
 // reference formats of kExtRef, the 11 importance formats of kImportance and quantize_iq4_nl without weights, each as int32 ggml type id + bytes as above.
+// --iq file (the 1-3 bit grid formats, #308): int32 caseCount; per case: int32 rows, int32 cols, float[rows*cols] input, float[cols]
+// importance (the --ext vectors); then the 7 formats of kIq with importance, then the 4 of them that take NULL weights (kIqNoWeights,
+// llama-quantize without --imatrix), each as int32 ggml type id + bytes. Every row is quantized twice over differently filled
+// destinations and must come out equal (no bytes left unwritten).
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -66,12 +71,25 @@ static const struct { int id; int bs; int bb; quant_imp_fn fn; } kImportance[] =
     { GGML_TYPE_IQ4_XS, 256, 136, quantize_iq4_xs },
 };
 
+static const struct { int id; int bs; int bb; quant_imp_fn fn; } kIq[] = {
+    { GGML_TYPE_IQ2_XXS, 256, 66, quantize_iq2_xxs },
+    { GGML_TYPE_IQ2_XS, 256, 74, quantize_iq2_xs },
+    { GGML_TYPE_IQ2_S, 256, 82, quantize_iq2_s },
+    { GGML_TYPE_IQ3_XXS, 256, 98, quantize_iq3_xxs },
+    { GGML_TYPE_IQ3_S, 256, 110, quantize_iq3_s },
+    { GGML_TYPE_IQ1_S, 256, 50, quantize_iq1_s },
+    { GGML_TYPE_IQ1_M, 256, 56, quantize_iq1_m },
+};
+static const int kIqNoWeights[] = { 2, 3, 4, 6 }; // indices into kIq: iq2_s, iq3_xxs, iq3_s, iq1_m
+
 static int block_size(enum ggml_type t) {
     for (size_t i = 0; i < sizeof(kImportance) / sizeof(kImportance[0]); i++) { if (kImportance[i].id == (int)t) { return kImportance[i].bs; } }
+    for (size_t i = 0; i < sizeof(kIq) / sizeof(kIq[0]); i++) { if (kIq[i].id == (int)t) { return kIq[i].bs; } }
     abort();
 }
 static int block_bytes(enum ggml_type t) {
     for (size_t i = 0; i < sizeof(kImportance) / sizeof(kImportance[0]); i++) { if (kImportance[i].id == (int)t) { return kImportance[i].bb; } }
+    for (size_t i = 0; i < sizeof(kIq) / sizeof(kIq[0]); i++) { if (kIq[i].id == (int)t) { return kIq[i].bb; } }
     abort();
 }
 
@@ -152,8 +170,49 @@ static void emit_ext(FILE * f, int rows, int cols, const float * x) {
     free(w);
 }
 
+static void emit_iq_format(FILE * f, int t, int rows, int cols, const float * x, const float * w) {
+    int id = kIq[t].id;
+    fwrite(&id, 4, 1, f);
+    size_t rb = (size_t)cols / kIq[t].bs * kIq[t].bb;
+    uint8_t * q = calloc(rb, 1);
+    uint8_t * q2 = calloc(rb, 1);
+    for (int r = 0; r < rows; r++) {
+        memset(q, 0xA5, rb);
+        memset(q2, 0x5A, rb);
+        kIq[t].fn(x + (size_t)r * cols, q, 1, cols, w);
+        kIq[t].fn(x + (size_t)r * cols, q2, 1, cols, w);
+        if (memcmp(q, q2, rb) != 0) {
+            fprintf(stderr, "type %d case %d row %d: output depends on the destination's old bytes\n", id, s_case, r);
+            abort();
+        }
+        fwrite(q, 1, rb, f);
+    }
+    free(q);
+    free(q2);
+}
+
+static void emit_iq(FILE * f, int rows, int cols, const float * x) {
+    fwrite(&rows, 4, 1, f);
+    fwrite(&cols, 4, 1, f);
+    fwrite(x, 4, (size_t)rows * cols, f);
+    float * w = malloc((size_t)cols * 4);
+    make_importance(w, cols);
+    fwrite(w, 4, cols, f);
+    for (size_t t = 0; t < sizeof(kIq) / sizeof(kIq[0]); t++) {
+        emit_iq_format(f, (int)t, rows, cols, x, w);
+    }
+    for (size_t t = 0; t < sizeof(kIqNoWeights) / sizeof(kIqNoWeights[0]); t++) {
+        emit_iq_format(f, kIqNoWeights[t], rows, cols, x, NULL);
+    }
+    free(w);
+}
+
 static void emit(FILE * f, int rows, int cols, const float * x) {
     s_case++;
+    if (s_ext == 2) {
+        emit_iq(f, rows, cols, x);
+        return;
+    }
     if (s_ext) {
         emit_ext(f, rows, cols, x);
         return;
@@ -179,6 +238,16 @@ int main(int argc, char ** argv) {
     if (argc > 2 && strcmp(argv[1], "--ext") == 0) {
         s_ext = 1;
         argv++;
+    } else if (argc > 2 && strcmp(argv[1], "--iq") == 0) {
+        s_ext = 2;
+        argv++;
+        iq2xs_init_impl(GGML_TYPE_IQ2_XXS);
+        iq2xs_init_impl(GGML_TYPE_IQ2_XS);
+        iq2xs_init_impl(GGML_TYPE_IQ2_S);
+        iq2xs_init_impl(GGML_TYPE_IQ1_S);
+        iq2xs_init_impl(GGML_TYPE_IQ1_M);
+        iq3xs_init_impl(256);
+        iq3xs_init_impl(512);
     }
     FILE * f = fopen(argv[1], "wb");
     int n = 7;

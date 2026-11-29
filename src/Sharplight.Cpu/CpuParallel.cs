@@ -30,7 +30,15 @@ internal static class CpuParallel
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public static void For(int n, Action<int> body)
+    public static void For(int n, Action<int> body) => For(n, body, 1);
+
+    /// <summary>
+    /// <see cref="For(int, Action{int})"/> with the items split into one contiguous range per last-level cache when
+    /// <paramref name="caches"/> &gt; 1 (<see cref="CpuTopology.LastLevelCaches"/>): the threads of one CCD work through their
+    /// CCD's range together (see <see cref="CpuThreadJob"/>).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void For(int n, Action<int> body, int caches)
     {
         if (n <= 0)
         {
@@ -51,7 +59,7 @@ internal static class CpuParallel
         {
             try
             {
-                s_pool.Value.Run(n, Math.Min(n, threads) - 1, body, CpuWeightPrefetch.Current);
+                s_pool.Value.Run(n, Math.Min(n, threads) - 1, body, caches);
             }
             finally
             {

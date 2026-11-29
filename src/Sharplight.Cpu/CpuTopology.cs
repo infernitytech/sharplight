@@ -3,28 +3,90 @@ namespace Sharplight.Cpu;
 /// <summary>
 /// What the CPU provider knows about the cache topology of the processors the process may run on. On Linux it reads the
 /// affinity list (<c>/proc/self/status</c>) and each allowed CPU's last-level cache (<c>/sys/devices/system/cpu/cpuN/cache</c>);
-/// elsewhere, or when those files are missing, nothing is known and <see cref="SingleLastLevelCache"/> is false.
+/// elsewhere, or when those files are missing, nothing is known and the process counts as running on one last-level cache.
 /// </summary>
 internal static class CpuTopology
 {
-    private static readonly Lazy<bool> s_singleLastLevelCache = new(DetectSingleLastLevelCache);
     private static readonly Lazy<long> s_lastLevelCacheBytes = new(DetectLastLevelCacheBytes);
+    private static readonly Lazy<int[]?> s_cacheDomains = new(DetectCacheDomains);
+    private static readonly Lazy<int> s_lastLevelCaches = new(() => s_cacheDomains.Value is { } map ? map.Max() + 1 : 1);
 
     /// <summary>Last-level cache size assumed when sysfs does not tell (16 MiB: a small desktop L3).</summary>
     public const long DefaultLastLevelCacheBytes = 16L << 20;
-
-    /// <summary>
-    /// True when every CPU the process may run on shares one last-level cache (one L3: a single-CCD Ryzen, a process pinned to
-    /// one CCD, a monolithic die). Kernels whose tasks re-read each other's operands (Winograd's transformed weights and input
-    /// patches) only pay off then on a multi-CCD part, where half of those reads cross to the other CCD's L3.
-    /// </summary>
-    public static bool SingleLastLevelCache => s_singleLastLevelCache.Value;
 
     /// <summary>
     /// Bytes of one last-level cache instance the process runs on: the smallest highest-level cache of the allowed CPUs (one CCD's
     /// L3 on a Ryzen, also when the process spans several), or <see cref="DefaultLastLevelCacheBytes"/> when unknown.
     /// </summary>
     public static long LastLevelCacheBytes => s_lastLevelCacheBytes.Value;
+
+    /// <summary>
+    /// Number of distinct last-level caches among the CPUs the process may run on (two on an unpinned two-CCD Ryzen, eight on
+    /// an EPYC 7663 socket); 1 when they share one (a single-CCD part, a process pinned to one CCD, a monolithic die) or when
+    /// nothing is known.
+    /// </summary>
+    public static int LastLevelCaches => s_lastLevelCaches.Value;
+
+    /// <summary>
+    /// Index (0 .. <see cref="LastLevelCaches"/> - 1) of the last-level cache of the CPU the calling thread runs on right now
+    /// (<see cref="Thread.GetCurrentProcessorId"/>; 0 when unknown). The thread may move afterwards, so this only steers locality.
+    /// </summary>
+    public static int CurrentLastLevelCache()
+    {
+        if (s_cacheDomains.Value is not { } map)
+        {
+            return 0;
+        }
+
+        int cpu = Thread.GetCurrentProcessorId();
+        return (uint)cpu < (uint)map.Length && map[cpu] >= 0 ? map[cpu] : 0;
+    }
+
+    /// <summary>
+    /// CPU number → index of its last-level cache among the allowed CPUs' caches, numbered by first appearance in the
+    /// affinity list (-1 for CPUs the process may not run on); null when unknown or when there is only one.
+    /// </summary>
+    private static int[]? DetectCacheDomains()
+    {
+        try
+        {
+            if (!OperatingSystem.IsLinux() || AllowedCpus() is not { } allowed)
+            {
+                return null;
+            }
+
+            int[] cpus = ParseList(allowed).ToArray();
+            if (cpus.Length == 0)
+            {
+                return null;
+            }
+
+            var ids = new Dictionary<string, int>(StringComparer.Ordinal);
+            var map = new int[cpus.Max() + 1];
+            Array.Fill(map, -1);
+            foreach (int cpu in cpus)
+            {
+                if (LastLevelCacheCpus(cpu) is not { } shared)
+                {
+                    return null;
+                }
+
+                if (!ids.TryGetValue(shared, out int id))
+                {
+                    id = ids.Count;
+                    ids.Add(shared, id);
+                }
+
+                map[cpu] = id;
+            }
+
+            return ids.Count > 1 ? map : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
+        {
+            return null;
+        }
+    }
 
     private static long DetectLastLevelCacheBytes()
     {
@@ -104,57 +166,6 @@ internal static class CpuTopology
         return long.TryParse(digits, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long v)
             ? v * scale
             : 0;
-    }
-
-    private static bool DetectSingleLastLevelCache()
-    {
-        try
-        {
-            if (!OperatingSystem.IsLinux())
-            {
-                return false;
-            }
-
-            string? allowed = null;
-            foreach (string line in File.ReadLines("/proc/self/status"))
-            {
-                if (line.StartsWith("Cpus_allowed_list:", StringComparison.Ordinal))
-                {
-                    allowed = line["Cpus_allowed_list:".Length..].Trim();
-                    break;
-                }
-            }
-
-            if (allowed is null)
-            {
-                return false;
-            }
-
-            string? shared = null;
-            foreach (int cpu in ParseList(allowed))
-            {
-                string? mine = LastLevelCacheCpus(cpu);
-                if (mine is null)
-                {
-                    return false;
-                }
-
-                if (shared is null)
-                {
-                    shared = mine;
-                }
-                else if (shared != mine)
-                {
-                    return false;
-                }
-            }
-
-            return shared is not null;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
-        {
-            return false;
-        }
     }
 
     /// <summary>The <c>shared_cpu_list</c> of the highest cache level of <paramref name="cpu"/>, or null when unknown.</summary>

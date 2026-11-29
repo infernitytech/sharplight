@@ -287,7 +287,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   byte-identical to `llama-quantize --pure --allow-requantize`; `-t Q4_K_M` (mix names, `--mix` for names that are also types such as
   q6_k / q2_k / iq4_xs) applies `llama_tensor_get_type`'s rules (`QuantizationMix` / `QuantizationMixRules` on canonical names) and
   `--imatrix` (llama-imatrix GGUF or `.dat`, `ImportanceMatrixFile`) ggml's importance-weighted encoders. Checked byte for byte against
-  llama.cpp HEAD's llama-quantize on Qwen3-0.6B Q8_0 (Q2_K..Q6_K mixes, IQ4_XS, imatrix Q4_K_M / Q3_K_M / Q4_0 / Q2_K / IQ4_XS). `Quant.Quantize`
+  llama.cpp HEAD's llama-quantize on Qwen3-0.6B Q8_0 (Q2_K..Q6_K mixes, IQ4_XS, imatrix Q4_K_M / Q3_K_M / Q4_0 / Q2_K / IQ4_XS; #308: the IQ1 / IQ2 / IQ3
+  mixes with imatrix, type plans of all mixes, the 70B rule on an 80-layer Llama-3-70B-shaped checkpoint). The grid formats (iq1_s .. iq3_s) are
+  encoded by `Quant.QuantizeRow` only (`IsGridFormat`; iq2_xxs / iq2_xs / iq1_s need importance, `RequiresImportance`), tested by `GgmlQuantizeIqTests`
+  (`make_quantize_reference.c --iq`); iq1's tie order follows glibc ≥ 2.39's stable qsort. `Quant.Quantize`
   holds the ggml encoders (reference + `_impl` with importance; `Quant.QuantizeRow` is llama-quantize's call: iq4_nl without weights
   searches scales, unlike `quantize_row_iq4_nl_ref`), checked by `GgmlQuantizeTests` / `GgmlQuantizeExtTests` (fixtures from
   `tests/Sharplight.Cpu.Tests/Fixtures/make_quantize_reference.c [--ext]`, built against ~/scratch/llama.cpp's ggml-quants.c).
@@ -314,8 +317,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   u8 weight panels, VNNI / pmaddubsw tiles on x86 avx512vnni .. v128, a 4x8 `sdot` tile on Arm64 `neondot` (#293, signed codes; check it on x86 with
   `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`, an SSSE3 emulation)) from there; without int-dot, on `neon` / scalar and with
   `SHARPLIGHT_CPU_INT_GEMM=0` prompt-sized matmuls take the f32 GEMM (dequantized weight panels; from `IntDotGemmMinRows` = 32 rows with int-dot). `MatMulIdOp` (MoE experts) runs
-  experts with ≥ 16 items (8 without VNNI) on the same integer GEMM (#224, benchmarks §162; `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS`, `MoeIntGemmTests`: bit for bit
-  equal to a plain MatMul of the expert's rows), fewer on the int-dot rows (grid formats 5-15 items on the f32 path). Both MoE paths take the rows quantized once per token (`QuantizeItems`; GEMM tiles via `IntGemm.PackQuantized`); `PackB` decodes 4 rows and interleaves them with 4x4 int32 transposes (#290, `IntGemmTests.PackBMatchesScalarInterleave` pins its bytes, `PanelPackVersusTiles` times it; benchmarks §169); the MoE GEMM threshold is 8 items on non-VNNI tiles, 16 on VNNI. `IntGemmTests.MicroKernel` (`SHARPLIGHT_BENCH=1`) times the tile; random bytes in its float areas are denormals. `SHARPLIGHT_CPU_PROFILE=1`
+  experts with ≥ 8 items on the same integer GEMM (#224, benchmarks §162; `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS`, `MoeIntGemmTests`: bit for bit
+  equal to a plain MatMul of the expert's rows), fewer on the int-dot rows (grid formats 5-15 items on the f32 path). Both MoE paths take the rows quantized once per token (`QuantizeItems`; GEMM tiles via `IntGemm.PackQuantized`); `PackB` decodes 4 rows and interleaves them with 4x4 int32 transposes (#290, `IntGemmTests.PackBMatchesScalarInterleave` pins its bytes, `PanelPackVersusTiles` times it; benchmarks §169), full Q8_0 / Q4_K panels skip the scratch and pack straight from the blocks (`IntGemm.PackDirect.cs`, #321 §178; `SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0` off); the MoE GEMM threshold is 8 items on every tile (#309, §174; `MoeIntGemmTests.ItemThreshold` times both paths per item count). `IntGemmTests.MicroKernel` (`SHARPLIGHT_BENCH=1`) times the tile; random bytes in its float areas are denormals. `SHARPLIGHT_CPU_PROFILE=1`
   prints separate decode (T=1) and prefill (T>1) op tables; `=min` prints per-op minima (in an LLM `--bench` these are decode-step times).
   Decode-sized rows use `IntDot.FusedDot` (decode in registers, no scratch row) where `HasFusedDot`: AVX2 grid formats / MXFP4 / Q4_K / Q6_K;
   Arm64 `neon` / `neondot` Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302, `IntDot.FusedNeon.cs`, generic over `IIntDotSdotOps`; on x86 run them with
@@ -341,16 +344,19 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Channel concats are written in place (#291, §168): `PlanConcatsInPlace` gives each concat input (or C2f Split source) a slot before lowering,
   and producers call `PlaceInConcat(value, y)` on their fresh channels-last output, which turns it into a view of the concat's buffer (pixel
   stride = the concat's C). A new channels-last producer must write through `ChannelsLast.OutputPixelStride(y)`, not `y.Dims[1]`, before it
-  calls that. `SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1` turns it off. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
+  calls that. `SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1` turns it off. An Add after a channels-last conv's activation (C2f `x + SiLU(conv)`, or an addend
+  whose strides differ from the output's) is `OutputEpilogue.Shortcut`, read at its own pixel stride (#310, §179); only `ChannelsLastConvOp` /
+  `WinogradConvOp` apply it (`AbsorbEpilogue(..., shortcut: true)`), so other ops must not be handed one. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
   The survey's R-CNN inputs give 0 detections (the mask head never runs): `bench/onnx/make_photo_refs.py <image>` (venv with onnxruntime +
   pillow, `~/venvs/ort` on fedora-blackwell) writes `survey/{fasterrcnn,maskrcnn}-12-photo.json` from a real photo (#289, §165;
-  `bench/results/onnx-cpu-289/ab.sh` uses them). Winograd `auto` also runs on AVX-512 from batch 16 when all CPUs of the process share one
-  L3 (`CpuTopology.SingleLastLevelCache`, Linux sysfs: e.g. `taskset` to one CCD), so CPU benchmarks pinned to one CCD and unpinned runs
-  take different conv paths for batched 3x3 convs (Mask R-CNN's mask head, ResNet-50 ≥ b16). The channels-last conv prefetches its next
+  `bench/results/onnx-cpu-289/ab.sh` uses them). Winograd `auto` runs on AVX-512 from batch 16 (Mask R-CNN's mask head, ResNet-50 ≥ b16),
+  on any topology since #318 (§177): on several L3s its tasks are split into one contiguous range per L3 (`CpuParallel.For(n, body, caches)`,
+  `CpuThreadJob` starts each thread in the range of its CPU's cache, `CpuTopology.LastLevelCaches` / `CurrentLastLevelCache` from Linux sysfs;
+  `SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1` off). Under the swarm's load, compare CPU kernels by per-op minima (`SHARPLIGHT_CPU_PROFILE=min`,
+  `bench/results/onnx-cpu-318/perop.sh`) with the direct convs of the same run as a noise control; model minima move by ±30 %. The channels-last conv prefetches its next
   weight chunk into L2 (`SHARPLIGHT_CPU_NO_CONV_PREFETCH=1` off).
-  Cross-step weight prefetch (#306, §175, opt-in `SHARPLIGHT_CPU_WEIGHT_PREFETCH=1|<KiB>`): `CpuWeightPrefetch` prefetches the
-  `CpuOp.StreamedWeights` of later steps from the thread pool's claims; no gain on the Zen 3 EPYC (cold weights cost the 7x7x512 convs
-  only ~10 % there), the 9950X A/B is #317.
+  A cross-step weight prefetch (#306: thread-pool claims prefetching later steps' packed conv weights) was measured and removed
+  (§175, #317): no gain on Zen 3, 5-10 % slower on the Zen 5 9950X with AVX-512 (also with plain loads); don't re-add it without a new idea.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without

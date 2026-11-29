@@ -61,6 +61,12 @@ internal static class DiagnosticSwitches
     public static readonly bool NoConvPrefetch = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_CONV_PREFETCH") == "1";
 
     /// <summary>
+    /// True when Winograd convs split their tasks into one range per participant (<c>SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1</c>),
+    /// as before #318, instead of one range per last-level cache.
+    /// </summary>
+    public static readonly bool NoWinogradCacheSplit = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT") == "1";
+
+    /// <summary>
     /// The by-lane multiply-add micro-kernels of the tiled attention on the 128-bit tier (#303): <c>SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0</c>
     /// keeps the broadcast form on NEON (as before #303); <c>=emulate</c> runs the lane kernels on x86 at <c>SHARPLIGHT_CPU_ISA=v128</c>
     /// (a shuffle per lane instead of <c>fmla v.4s, v.4s, v.s[i]</c>), to check their indexing without an Arm64 host.
@@ -72,14 +78,4 @@ internal static class DiagnosticSwitches
     /// #303, instead of converting the visible rows of a prompt pass to f32 once.
     /// </summary>
     public static readonly bool NoAttentionConvert = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_ATTENTION_CONVERT") == "1";
-
-    /// <summary>
-    /// Cross-step weight prefetch (<see cref="CpuWeightPrefetch"/>, #306), opt-in: <c>SHARPLIGHT_CPU_WEIGHT_PREFETCH=1</c> prefetches
-    /// up to half the last-level cache ahead, <c>=&lt;n&gt;</c> (n &gt; 1) up to n KiB ahead; unset or 0 off. It measured no gain on a
-    /// Zen 3 EPYC (docs/benchmarks.md §175).
-    /// </summary>
-    public static readonly long WeightPrefetchKiB = long.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_WEIGHT_PREFETCH"), out long kib) && kib > 0 ? kib : 0;
-
-    /// <summary>Bytes the cross-step weight prefetch issues per claim of a parallel loop (<c>SHARPLIGHT_CPU_WEIGHT_PREFETCH_SLICE</c>, default 16 KiB).</summary>
-    public static readonly int WeightPrefetchSlice = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_WEIGHT_PREFETCH_SLICE"), out int slice) && slice >= 64 ? slice : 16384;
 }

@@ -1,8 +1,8 @@
 namespace Sharplight.Cpu.Tests;
 
 /// <summary>
-/// <see cref="CpuTopology"/>: Linux CPU lists, and the Winograd batch rule that depends on whether the process's CPUs share one
-/// last-level cache (#289).
+/// <see cref="CpuTopology"/>: Linux CPU lists, the last-level cache count, and the Winograd batch rule (#289; since #318 it no
+/// longer depends on whether the process's CPUs share one last-level cache).
 /// </summary>
 public class CpuTopologyTests
 {
@@ -17,15 +17,13 @@ public class CpuTopologyTests
     }
 
     [Fact]
-    public void AutoWinogradBatchFollowsTierAndTopology()
+    public void AutoWinogradBatchFollowsTheTier()
     {
         var prev = WinogradConvOp.Policy;
         WinogradConvOp.Policy = "auto";
         try
         {
-            int expected = !CpuIsa.Use512 ? WinogradConvOp.AutoMinBatch
-                : CpuTopology.SingleLastLevelCache ? WinogradConvOp.AutoMinBatch512 : int.MaxValue;
-            Assert.Equal(expected, WinogradConvOp.MinBatch);
+            Assert.Equal(CpuIsa.Use512 ? WinogradConvOp.AutoMinBatch512 : WinogradConvOp.AutoMinBatch, WinogradConvOp.MinBatch);
         }
         finally
         {
@@ -40,7 +38,8 @@ public class CpuTopologyTests
         string status = File.ReadAllText("/proc/self/status");
         bool pinnedToOne = status.Split('\n').Any(l => l.StartsWith("Cpus_allowed_list:", StringComparison.Ordinal) && !l.Contains(',') && !l.Contains('-'));
         Assert.SkipUnless(pinnedToOne, "run pinned to one CPU (taskset -c N) to check this");
-        Assert.True(CpuTopology.SingleLastLevelCache);
+        Assert.Equal(1, CpuTopology.LastLevelCaches);
+        Assert.Equal(0, CpuTopology.CurrentLastLevelCache());
     }
 
     [Theory]

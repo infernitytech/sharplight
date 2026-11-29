@@ -41,8 +41,6 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
     private long _ownedBytes;
     private long _weightBytes;
     private RunParameters? _last;
-    /// <summary>Prefetch of the weight-heavy steps' weights during the steps before them, or null (#306).</summary>
-    private CpuWeightPrefetch? _prefetch;
     private int _disposed;
 
     internal CpuCompiledSegment(GraphSegment segment, CompileOptions options, CpuDevice device)
@@ -81,7 +79,6 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             }
 
             AllocateArena();
-            _prefetch = CpuWeightPrefetch.Create(Ops);
         }
         catch
         {
@@ -131,12 +128,6 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
         }
 
         _last = parameters;
-        if (_prefetch is { } prefetch)
-        {
-            ExecutePrefetching(parameters, prefetch);
-            return;
-        }
-
         if (CpuProfiler.Enabled)
         {
             foreach (var (op, _) in _steps)
@@ -150,33 +141,6 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
         foreach (var (op, _) in _steps)
         {
             op.Run(parameters);
-        }
-    }
-
-    /// <summary>Runs the steps with <paramref name="prefetch"/> moved to each step's successors before it runs.</summary>
-    private void ExecutePrefetching(RunParameters parameters, CpuWeightPrefetch prefetch)
-    {
-        var outer = CpuWeightPrefetch.Current;
-        CpuWeightPrefetch.Current = prefetch;
-        prefetch.Reset();
-        try
-        {
-            for (int i = 0; i < _steps.Count; i++)
-            {
-                prefetch.Enter(i);
-                if (CpuProfiler.Enabled)
-                {
-                    CpuProfiler.Run(_steps[i].Op, parameters);
-                }
-                else
-                {
-                    _steps[i].Op.Run(parameters);
-                }
-            }
-        }
-        finally
-        {
-            CpuWeightPrefetch.Current = outer;
         }
     }
 
