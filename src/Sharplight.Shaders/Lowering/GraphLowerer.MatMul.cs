@@ -685,6 +685,10 @@ public sealed partial class GraphLowerer
         {
             activations = EmitSplitHalfMatMul(plan, epilogue);
         }
+        else if (plan.SmallMatrix)
+        {
+            (activations, plan) = EmitSmallMatrixMatMul(plan);
+        }
         else
         {
             EmitDirectMatMul(plan);
@@ -971,11 +975,8 @@ public sealed partial class GraphLowerer
         var m = p.Macros;
         if (!p.Coop)
         {
-            List<KernelVariant> smallMatrix = p.SmallMatrix
-                ? [new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == 1, SmallMatrixKernel(p, 1), b => SmallMatrixGrid(p, b, 1))]
-                : [];
             Emit(MatMulLabel(p), [p.Node],
-                MemberMatvecVariants(p, m, [.. MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), m, p.N, p.K, p.RowCount), .. smallMatrix,
+                MemberMatvecVariants(p, m, [.. MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), m, p.N, p.K, p.RowCount),
                     .. SimtGemmVariants(p)]),
                 [Pointer(p.X), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
                 [p.X, p.W], [p.Y]);
@@ -1085,7 +1086,7 @@ public sealed partial class GraphLowerer
     {
         if (!p.Coop)
         {
-            EmitSimtSplitKMatMul(p);
+            EmitSimtSplitKMatMul(p, activations);
             return null;
         }
 

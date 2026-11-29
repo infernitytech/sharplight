@@ -6,7 +6,8 @@ namespace Sharplight.Shaders.Lowering;
 /// <summary>
 /// Weight matmuls on 8x8 subgroup matrices (<see cref="Runtime.DeviceFeatures.MatrixF16Small"/>, Metal simdgroup_matrix): the
 /// <c>gemm_sg</c> tile of 64 tokens x 128 rows, split over K when the grid would leave most of the GPU idle (partials into the split-K
-/// scratch, then <c>splitk_reduce</c>).
+/// scratch, then <c>splitk_reduce</c>). It reads the shared f16 copy of x the tensor-core GEMMs read (row-ranged unless
+/// <c>SHARPLIGHT_F16_RANGE=0</c>, so activations beyond f16's range stay finite; #312).
 /// </summary>
 public sealed partial class GraphLowerer
 {
@@ -47,8 +48,64 @@ public sealed partial class GraphLowerer
         return split;
     }
 
-    /// <summary>Split-K <c>gemm_sg</c>: partial sums into the split-K scratch, then <c>splitk_reduce</c>.</summary>
-    private void EmitSmallMatrixSplitKMatMul(MatMulPlan p)
+    /// <summary>
+    /// The matvec launch on f32 x, the f16 copy of x for the rows beyond the matvecs (<see cref="QuantizedActivations"/>: shared by the
+    /// matmuls reading the same rows, row-ranged under the f16 range guard) and the unsplit <c>gemm_sg</c> reading it, followed by the
+    /// undoing of the copy's row scales. Returns the copy and the plan whose macros the split-K launches build on.
+    /// </summary>
+    private (TensorRef Activations, MatMulPlan Plan) EmitSmallMatrixMatMul(MatMulPlan p)
+    {
+        Emit(MatMulLabel(p), [p.Node],
+            MemberMatvecVariants(p, p.Macros, MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), p.Macros, p.N, p.K, p.RowCount)),
+            [Pointer(p.X), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
+            [p.X, p.W], [p.Y]);
+        long rowsMax = p.X.Shape[0] * p.RowsPerLead;
+        if (rowsMax <= MatvecMaxRows)
+        {
+            return (p.X, p);
+        }
+
+        var half = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, MatvecMaxRows + 1, rowsMax,
+            ActivationCode.F16);
+        var halfPlan = new MatMulPlan
+        {
+            Node = p.Node,
+            X = p.X,
+            W = p.W,
+            Y = p.Y,
+            N = p.N,
+            K = p.K,
+            XStride = p.XStride,
+            RowsPerLead = p.RowsPerLead,
+            Macros = WithRangeScales(new Dictionary<string, string>(p.Macros) { ["X_STRIDE"] = p.K.ToString(CultureInfo.InvariantCulture), ["X_F16"] = "1" }, half),
+            Coop = false,
+            SmallMatrix = true,
+            WorkgroupMatrix = false,
+            SplitRows = p.SplitRows,
+        };
+        Emit(MatMulLabel(p), [p.Node],
+            [new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == 1, SmallMatrixKernel(halfPlan, 1), b => SmallMatrixGrid(p, b, 1))],
+            [Pointer(half), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
+            [half, p.W], [p.Y]);
+        if (_rangeScales.TryGetValue(half, out long scales))
+        {
+            // The rows of a row-ranged copy that were scaled leave scaled outputs; split-K undoes them in its reduction.
+            Emit($"{MatMulLabel(p)} f16 range", [p.Node],
+                [new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == 1,
+                    Lib("data.slang", "f16_range_unscale", Macros(("N", p.N), ("Y_STRIDE", p.Macros["Y_STRIDE"]), ("X_RS", scales + "ull"))),
+                    b => new Grid(Grid.Div(p.RowCount(b), 64)))],
+                [Pointer(half), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
+                [half, p.Y], [p.Y]);
+        }
+
+        return (half, halfPlan);
+    }
+
+    /// <summary>
+    /// Split-K <c>gemm_sg</c> reading <paramref name="activations"/> (the f16 copy of <see cref="EmitSmallMatrixMatMul"/>): partial sums
+    /// into the split-K scratch, then <c>splitk_reduce</c>, which also undoes a row-ranged copy's row scales.
+    /// </summary>
+    private void EmitSmallMatrixSplitKMatMul(MatMulPlan p, TensorRef activations)
     {
         long n = p.N;
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
@@ -76,14 +133,23 @@ public sealed partial class GraphLowerer
         Emit($"{MatMulLabel(p)} split-k", [p.Node],
             [.. splits.Select(split => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split,
                 SmallMatrixKernel(p, split), b => SmallMatrixGrid(p, b, (uint)split)))],
-            [Pointer(p.X), Pointer(p.W), new PointerArg(scratch, 0), TokenArg(p.X, p.RowsPerLead)],
-            [p.X, p.W], [partial]);
+            [Pointer(activations), Pointer(p.W), new PointerArg(scratch, 0), TokenArg(p.X, p.RowsPerLead)],
+            [activations, p.W], [partial]);
+
+        // w: unused by the reduction, except that a row-ranged f16 copy (X_RS) goes there for its row scales; the lookup grid of an IQ
+        // weight still leads the arguments (the kernel is built for the weight's format).
+        bool ranged = p.Macros.ContainsKey("X_RS");
+        KernelArg weightArg = Pointer(p.W);
+        KernelArg[] reduceArgs = [new PointerArg(scratch, 0), ranged ? Pointer(activations) : weightArg, Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)];
+        if (ranged && UsesGrid(p.W.Type))
+        {
+            reduceArgs = [WithGridArgument([weightArg])[0], .. reduceArgs];
+        }
 
         Emit($"matmul {p.Node.Output.Name} split-k reduce", [p.Node],
             [.. splits.Select(split => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split,
                 Lib("matmul.slang", "splitk_reduce", new Dictionary<string, string>(p.Macros) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) }),
                 b => new Grid(Grid.Div(p.RowCount(b) * n, 256))))],
-            [new PointerArg(scratch, 0), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
-            [partial], [p.Y]);
+            reduceArgs, ranged ? [partial, activations] : [partial], [p.Y]);
     }
 }
