@@ -166,7 +166,10 @@ public sealed class PrecompileTargetsTests
             Assert.False(cuda.IsSkipped, cuda.Status);
         }
 
-        Assert.Contains($"Stored {(rtx4090 is null ? "1 artifact set" : "2 artifact sets")}", entry.PrecompileStatus, StringComparison.Ordinal);
+        // The CUDA profile stores its PTX and, unless kernel binaries are disabled, its sm_89 cubins (cubin-arch, #250) as a second set.
+        bool archCubins = rtx4090 is not null && !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries);
+        int sets = 1 + (rtx4090 is null ? 0 : 1) + (archCubins ? 1 : 0);
+        Assert.Contains($"Stored {sets} artifact set{(sets == 1 ? "" : "s")}", entry.PrecompileStatus, StringComparison.Ordinal);
 
         await library.ShowArtifactsAsync(entry);
         var inspector = library.Inspector!;
@@ -177,8 +180,15 @@ public sealed class PrecompileTargetsTests
         Assert.Contains("subgroup size 8", stage.Target, StringComparison.Ordinal);
         if (rtx4090 is not null)
         {
-            var ptx = Assert.Single(artifacts.Stages, s => s.Provider == "cuda");
-            Assert.Equal("Portable code", ptx.Stage);
+            var cuda = artifacts.Stages.Where(s => s.Provider == "cuda").ToList();
+            Assert.Single(cuda, s => s.Stage == "Portable code");
+            if (archCubins)
+            {
+                var cubins = Assert.Single(cuda, s => s.Stage == "Device code");
+                Assert.Contains("sm_89", cubins.Target + cubins.Detail, StringComparison.Ordinal);
+            }
+
+            Assert.Equal(archCubins ? 2 : 1, cuda.Count);
         }
     }
 
