@@ -24153,3 +24153,60 @@ On x86 attention is only ~10 % of this model's decode, so the step gains 4 %; on
 stream runs at ~24 GB/s on 4 cores here, so decode attention stays memory-bound at depth. The next macos.yml run gives the Arm64 side:
 `attention byhead` against `attention new` (the micro bench including the 28-layer cases), the `cpu-profile` per-call time against
 §188's 0.34 / 0.40 ms, and the `SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1` decode A/B of `cpu_vs_llama.py` (`--ab-env`).
+
+### 194.1 Arm64: by position wins on both CI hosts (micro bench N2 1.01-1.13x, M1 VM 1.33-3.5x; Qwen3-0.6B Q8_0 decode +7.8 % on the N2 in the same run) (2026-11-29)
+
+#379: macos.yml run 46279319224 (62fe109c, the #369 merge), read with `bench/arm64/read_ci_results.py --run 46279319224` (and
+`--tests`); raw notices in [`bench/results/s194.1/`](../bench/results/s194.1) (`notices.txt`, `tests.txt`, and the previous main
+run 46252973191, still by head, in `prev-run-46252973191.txt`). N2 = `ubuntu-24.04-arm` (Neoverse N2, 4 threads), M1 = `macos-15`
+VM (3 threads), both `neondot`.
+
+**Micro bench** (`attention byhead` = `SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1` against `attention new`, same job, µs per op, p10):
+
+| Case | N2 by head → by position | M1 VM by head → by position |
+| --- | --- | --- |
+| hot, past 512 | 219.4 → 207.9 (1.06x) | 200.9 → 150.2 (1.34x) |
+| hot, past 4096 | 1763.6 → 1565.7 (1.13x) | 4054.2 → 1161.0 (3.49x) |
+| 28 layers, past 512 (`AttentionThroughputLayers`) | 228.7 → 220.2 (1.04x) | 476.3 → 153.2 (3.11x) |
+| 28 layers, past 576 | 254.8 → 245.5 (1.04x) | 549.7 → 214.0 (2.57x) |
+| 28 layers, past 4096 | 1781.2 → 1767.5 (1.01x) | 5263.4 → 2391.6 (2.20x) |
+
+The N2's by-head numbers equal the previous run's (219.5 / 1759.1 µs), and so do the M1's at past 512 (201.0). At past 4096 the M1
+VM's by head took 4054 µs here against 2224 µs in the previous run, so part of that 3.5x is the VM. Against the previous run's
+by head, by position is still 1.92x at past 4096 on the M1. On the N2 the K / V stream runs at ~9 GiB/s either way, from L2 (one
+layer) or from DRAM (28 layers). There the kernel is bound by the dot / axpy work (20 GFLOP/s), not by the strided rows, so the
+change gains little. The M1's by-head form falls to 3-4 GiB/s over 28 layers, and by position keeps 6.5-12.8 GiB/s. The prompt
+cases (T = 512) and the encoder don't take the new path and stay within noise.
+
+**Model profile** (`cpu-profile`, Qwen3-0.6B Q8_0 `--bench 512`, T = 1, `CachedAttention.tiled`):
+
+| | N2 before (run 46252973191) | N2 now | M1 VM before | M1 VM now |
+| --- | --- | --- | --- | --- |
+| ms / calls | 611.4 / 1820 | 528.6 / 1820 | 728.5 / 1820 | 886.3 / 1820 |
+| per call | 0.336 ms | 0.290 ms (1.16x) | 0.400 ms | 0.487 ms |
+| share of decode ops | 36.6 % | 33.3 % | 47.0 % | 37.2 % |
+
+The M1 VM was about 2x slower in this run's LLM job than in the previous one: `MatMul.Q8_0 3072x1024+Silu` took 276.3 ms against
+129.6 ms, and Qwen2.5-0.5B's T = 1 total was 1488 ms against 858 ms. So its attention per call rose 1.22x while the matmuls rose 2.1x.
+Relative to the rest of the step, attention dropped from 47 % to 37 %. Qwen2.5-0.5B (T = 1) on the N2: 170.8 → 140.6 ms (1.21x),
+13.0 → 10.9 %.
+
+**Decode A/B** (`cpu-vs-llama.cpp`, tg, 64 steps after 128, tok/s):
+
+| Model | N2 default | N2 `BY_HEAD=1` | M1 VM default | M1 VM `BY_HEAD=1` |
+| --- | --- | --- | --- | --- |
+| smoke | 57.5 ± 3.0 | 56.2 ± 1.4 (default 1.02x) | 48.1 ± 4.8 | 45.5 ± 3.0 (default 1.06x) |
+| qwen3-0.6b-q8_0 | 56.6 ± 0.2 | 52.5 ± 1.0 (default 1.08x) | 29.3 ± 7.1 | 38.1 ± 0.9 (default 0.77x) |
+
+On the N2, the default gives Qwen3-0.6B decode +7.8 % over by head in the same run. It is also +8.4 % over the previous run's default
+(52.2 tok/s, by head then), and the ratio to llama.cpp went from 0.61x to 0.68x. The M1 VM's Qwen3 row goes the other way. But
+`cpu_vs_llama.py` runs the default and the A/B one after the other, not interleaved, and the default's sd is 7.1 (one slow run of
+three), in a job whose matmuls ran at half the previous run's speed. The micro bench of the same build (2.2-3.1x over 28 layers) and
+the profile's share both favour by position on the M1. Per CLAUDE.md, decode is compared on the N2.
+
+**Tests** (`--tests`): Sharplight.Cpu.Tests 2489 total, 0 failed (92 skipped) on both the N2 and the M1, including
+`StatefulOpTests.CachedAttentionDecodeByPosition`. cpu-neon-tests 355 / 0 failed. The Vulkan (MoltenVK) and Metal suites have 0
+failed.
+
+**Result:** by position wins on both Arm64 hosts and stays the default everywhere, so no ISA gate is added.
+`SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1` remains the A/B switch.
