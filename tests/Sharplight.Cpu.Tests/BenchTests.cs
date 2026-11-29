@@ -227,6 +227,37 @@ public class BenchTests
     }
 
     /// <summary>
+    /// Single-thread time of the GEMM epilogue's SiLU (<see cref="UnaryVectorLoops.SiluRows"/>) on 4-row tiles of <paramref name="cols"/>
+    /// columns at a row stride of 3072 (Qwen3-0.6B's gate projection), as the integer GEMM applies it after storing each tile (#376).
+    /// </summary>
+    [Theory]
+    [InlineData(8), InlineData(16), InlineData(32)]
+    public unsafe void SiluTileThroughput(int cols)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        const int Ld = 3072;
+        const int Rows = 4;
+        const int Width = 3072;
+        var y = Kit.Rand(Rows * Ld, 3, 6f);
+        double best = double.MaxValue;
+        fixed (float* py = y)
+        {
+            for (int round = 0; round < 2000; round++)
+            {
+                long t0 = Stopwatch.GetTimestamp();
+                for (int n0 = 0; n0 < Width; n0 += cols)
+                {
+                    UnaryVectorLoops.SiluRows(py + n0, Ld, Rows, cols);
+                }
+
+                best = Math.Min(best, Stopwatch.GetElapsedTime(t0).TotalSeconds);
+            }
+        }
+
+        Report($"SiluRows 4x{cols} tiles: {best * 1e9 / (Rows * Width):F3} ns per value");
+    }
+
+    /// <summary>
     /// Cached attention (f16 cache) after <paramref name="past"/> tokens: Qwen3-0.6B's shape (16 query heads, 8 KV heads, head
     /// size 128) and Qwen2.5-0.5B's (14 / 2 / 64, #303).
     /// </summary>

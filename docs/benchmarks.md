@@ -24145,6 +24145,58 @@ the per-row form and the separate SiLU op (`OutputEpilogueTileTests`, avx2 / v12
   gate / up ratio on the M1 VM and N2; if it stays well above x86's, the remaining lever is a cheaper SiLU formulation for every caller
   (follow-up issue).
 
+### 193.1 Arm64 after the per-tile epilogue, and SiLU from e^-|x| (gate / up 1.41 → 1.27 / 1.34 on the M1 VM / Neoverse N2; SiLU 1.6-2x faster per value on x86) (2026-11-29)
+
+Issue #376, fedora-ws (Ryzen 9 7950X, shared) and macos.yml run 46279319224 (main 62fe109c, the first completed run with #368).
+Raw data: `bench/results/s376/`.
+
+`cpu-profile` notices of Qwen3-0.6B Q8_0 prefill (T>1, 196 calls each, 4 threads), gate `MatMul.Q8_0 3072x1024+Silu` against up
+`MatMul.Q8_0 3072x1024`:
+
+| runner | run | gate ms | up ms | gate - up | gate / up |
+|---|---|---:|---:|---:|---:|
+| Neoverse N2 (`Linux arm64`) | 46252973191 (§188, before #368) | 1881.9 | 1336.0 | +546 | 1.409 |
+| Neoverse N2 | 46279319224 (#368) | 1793.4 | 1340.8 | +453 | 1.338 |
+| M1 VM (macOS LLM benchmark job) | 46252973191 (§188) | 1464.6 | 1040.8 | +424 | 1.407 |
+| M1 VM | 46279319224 (#368) | 2308.1 | 1816.2 | +492 | 1.271 |
+
+(The M1 VM's absolute times move 20-40 % between runs, §170.2; compare the ratios.) The per-tile epilogue took a sixth of the N2's
+gap away, but gate / up stays far above x86's 1.04-1.09: ~450 ms over 308 M outputs at 4 threads is ~6 ns per value and thread, against
+~0.3 ns of SiLU on x86 (the micro bench below), more than the NEON arithmetic should cost. The next run times `SiluRows` on the
+runners directly (new macos.yml step `silu`, notice `silu <os> <arch>`, `BenchTests.SiluTileThroughput` / `UnaryKernelThroughput(Silu)`).
+
+Change: SiLU's vector form is now `UnaryVectorLoops.SiluV`, e = `VectorExp.ExpNonPositive(-|x|)` (about half the instructions of
+`Exp`, no upper range or select chain), silu = select(x >= 0, x, x e) / (1 + e). `Silu`, `SiluTail` and `SiluRows` all use it, so the
+SiLU op, the MoE gated activation and the GEMM epilogue stay bit-equal (`SiluRangeInvarianceTests`, `OutputEpilogueTileTests`,
+`MoeTests.GatedPairMatchesSeparateActivation`; Sharplight.Cpu.Tests green under avx512 / avx2 / v128 / scalar). Within 1e-6 relative
+of the exact value above -80 (`SiluRangeInvarianceTests.MatchesTheExactValue`, also against `MathF`); large x gives x, very negative x
+-0 / tiny values, ±∞ and NaN as before. A reciprocal estimate + Newton step instead of the divide was slower on Zen 4 (2.8 against
+2.35 µs per 8192 values, avx2) and dropped.
+
+With the new formula's 13 broadcast constants, `SiluRows` with the `SiluTail` call inside its row loop made the JIT spill them around
+the call and reload all of them on every vector: 1.4x slower per value than before on tiles. The vector loops now sit in call-free
+helpers (`SiluRows512` / `256` / `128`) and the tails run in a pass of their own. The old formula gains nothing from that structure (same
+times), so the speed-up below is the arithmetic.
+
+| single thread, 7950X | before | after |
+|---|---:|---:|
+| `Silu` op, 8192 contiguous values, avx512 | 2.8-2.9 µs | 1.6-2.0 µs |
+| `Silu` op, avx2 | 4.4-4.8 µs | 2.2 µs |
+| `SiluRows` 4x32 tiles (VNNI tile), avx512 | 0.382 ns / value | 0.203-0.220 |
+| `SiluRows` 4x16 tiles (AVX-VNNI tile), avx2 | 0.537-0.545 | 0.269 |
+| `SiluRows` 4x8 tiles, avx512 / avx2 | 0.570-0.602 | 0.334-0.366 |
+
+Qwen3-0.6B Q8_0 prefill A/B on 4 pinned cores (`ab.sh`, 5 alternating pairs, medians; the host's load moved whole runs by up to 2x):
+
+| path | gate - up before | gate / up before | gate - up after | gate / up after |
+|---|---:|---:|---:|---:|
+| int GEMM avx512 (VNNI 4x32) | +49.5 ms | 1.092 | +28.2 ms | 1.058 |
+| int GEMM avx2 (AVX-VNNI 4x16) | +55.2 ms | 1.040 | +54.9 ms | 1.040 |
+| f32 GEMM (`SHARPLIGHT_CPU_INT_GEMM=0`) | +45.3 ms | 1.034 | +23.1 ms | 1.019 |
+
+On x86 the expected saving is 13-21 ms of a ~0.5-1.4 s op, at the noise level of this host; the Arm64 effect is for the next
+macos.yml run after this merges (follow-up issue): its `cpu-profile` ratio and the `silu` notices.
+
 ## 194. CPU decode attention by key range over all KV heads: the model's K / V rows come from DRAM, the micro bench's from L2 / L3 — contiguous position rows, four-position blocks and a parallel split merge (Qwen3-0.6B Q8_0 decode attention 107 → 91 µs per layer, decode 34.0 → 35.3 tok/s on 4 Zen 4 cores; micro bench 1.14-1.51x at 3 / 4 / 16 threads); Arm64 numbers from the next macos.yml run (2026-11-29)
 
 #369, from §188: in the T = 1 `cpu-profile` of Qwen3-0.6B Q8_0 on CI, `CachedAttention.tiled` took 0.34 ms (N2) / 0.40 ms (M1 VM) per
