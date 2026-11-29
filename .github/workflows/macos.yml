@@ -428,10 +428,11 @@ jobs:
       # The paravirtual runner GPU compiles pipelines slowly (MSL translation and Metal compilation, about 0.6 s each) and Slang
       # compiles on 3 cores, so the suite runs in time-boxed parts: the core kernels (elementwise, norms, matmuls, attention),
       # the MMQ GEMMs, the quantized formats and data kernels, then everything else. -longRunning reports tests that run longer
-      # than 5 minutes (hangs).
+      # than 5 minutes (hangs). Run 46233111362 (#336) took 2.5-4x the usual times (core over 60 minutes with all 814 tests
+      # reported), so core gets 90.
       - name: Vulkan suite, core (MoltenVK)
         if: success() || failure()
-        timeout-minutes: 60
+        timeout-minutes: 90
         run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
 
       - name: Vulkan suite, MMQ GEMMs (MoltenVK)

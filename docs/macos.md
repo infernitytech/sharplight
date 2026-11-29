@@ -30,12 +30,16 @@ tokens, then the prefill's kernel list.
 
 The macOS job runs the Vulkan suite in four time-boxed parts (`-class` filters in the workflow's `env`):
 
-| Part | Classes | Tests (pass / skip) | Time on `macos-15` |
+| Part | Classes | Tests (pass / skip) | Time on `macos-15` (earlier rounds; run 46233111362) |
 | --- | --- | --- | --- |
-| core | elementwise, norms, RoPE, row ops, reductions, gathers, views, data ops, casts, matmuls, fusion, SIMT / skinny / split-half GEMMs, row invariance, stateful | 612 / 0 | 31 min |
-| MMQ GEMMs | `MmqTests` | 48 / 0 | 6 min |
-| quantized formats and data kernels | quant formats, Bonsai, IQ4, FP8 GEMM, MoE, top-k, pad, resize | 433 / 0 | 10 min |
-| remaining classes | everything else (attention, SSM, convolutions, vision and audio kernels, precompilation...) | 332 / 29 | 7 min |
+| core | elementwise, norms, RoPE, row ops, reductions, gathers, views, data ops, casts, matmuls, fusion, SIMT / skinny / split-half GEMMs, row invariance, stateful | 813 / 1 | 31 min; 60 min (time box hit) |
+| MMQ GEMMs | `MmqTests` | 93 / 0 | 6 min; 27 min |
+| quantized formats and data kernels | quant formats, Bonsai, IQ4, FP8 GEMM, MoE, top-k, pad, resize | 524 / 1 | 10 min; 17 min |
+| remaining classes | everything else (attention, SSM, convolutions, vision and audio kernels, memory limits, precompilation...) | 624 / 40 | 7 min; 29 min |
+
+Counts of main run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362) (commit 8ac1e3aa, the first with
+#323; no failed test in any part, #336). That run took 2.5-4x the earlier times, so the core part, which reported all 814 tests,
+still hit its 60-minute box and failed the job; the box is 90 minutes now.
 
 Compiled kernels persist between runs: the workflow points `SHARPLIGHT_COMPILATION_CACHE` (the per-user artifact store,
 `FileCompilationCache`) at `.kernel-cache` in the workspace and restores / saves it with `actions/cache`, keyed by the kernel
@@ -517,6 +521,9 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   arithmetic on a padded copy (`UnaryVectorLoops.SiluTail`, `SiluRangeInvarianceTests`).
 - MoltenVK, remaining classes (pre-existing): `ConvMatrixTests` / `ConvChannelsLastTests` fail with `ErrorInitializationFailed`
   (pipeline creation) or all-zero outputs, `MemoryLimitsTests` with out-of-memory on the paravirtual device's staging limits (#323).
+  Fixed by #323: in run 46233111362 the part passes with no failures (624 passed, 40 skipped of 664; the convolution classes have
+  no skip conditions, so the all-zero `StrictMatchesF32` cases were the 33 KB SIMT tile too; `MemoryLimitsTests.SparseBufferSpansSeveralAllocations`
+  skips there, as the device has no sparse binding; #336).
 - Studio.app job: the "Velopack package (pack-studio.sh)" step failed on every main run (#314). pack-studio.sh publishes with
   `SharplightRequireFfmpeg=true` and checks for the native audio library, which studio.yml downloads from native.yml's artifacts but
   the `studio-app` job never had; it now builds both for osx-arm64 itself (cached by `native/**` + `third_party/**`) and turns a
