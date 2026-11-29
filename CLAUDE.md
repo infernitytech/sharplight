@@ -299,6 +299,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   backend node test data: write it with `onnx.backend.test.case.node.collect_testcases(None)` the way `backend-test-tools generate-data`
   writes model cases, into `~/models/onnx/backend-node-<version>` (found by Sharplight.Import.Onnx.Conformance). GEMMs on prepacked f32
   weights are L2 row-blocked (`MatMulOp.GemmBlockedBody`; `SHARPLIGHT_CPU_NO_GEMM_L2=1` for the old order, bit-identical either way).
+  `CpuOp.Detail` of Concat / Copy prints operand layouts (`Layout.Describe`: `cl`, `clv`, `d` or strides; #236, §161). Concat and unary ops on
+  inputs with non-contiguous rows keep the input's stride order (`CpuCompiledSegment.Permuted.cs`), like channels-last values: readers that
+  need row-major data copy it themselves.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without

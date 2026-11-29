@@ -21822,3 +21822,48 @@ CACHES=0.6G DRIVES="lat2000 mbps600" ROUNDS=1 LOGITS=0 bench/results/s160/chunks
 
 Next: #269 (spare VRAM as a second tier, GPU prefill from the slots, the chunk loop's compute, Vulkan slot imports, GPUDirect Storage,
 DeepSeek-V3.1 on a read-bound host, a bandwidth limit on the ring).
+
+## 161. ONNX CPU: yolov10n's head keeps its transposed layout (Copy 0.84-0.98 → 0.17-0.22 ms, Concat 1.16-1.79 → 1.25-1.35 ms, sum of per-op minima 18.4-19.4 → 17.6-19.8 ms on a loaded host; outputs bit-identical) (AMD EPYC 7663, 8 threads) (2026-11-29)
+
+Follow-up of §153 (#236). `ConcatOp.Detail` and `CopyOp.Detail` now print the operands (`Layout.Describe`: dims plus `cl` channels-last,
+`clv` a channels-last view, `d` dense, else the strides), which showed where the head's time went:
+
+| op (b1, per-op minimum) | before | after | what it was |
+|---|---|---|---|
+| `Copy 1x16x4x8400 s537600,1,16,64 > d` | 420-512 µs | 78-85 µs | the DFL softmax output transposed back for its 1x1 conv; `CopyOp` split it along the source's unit axis, so each of 16 tasks read every source line for one element |
+| `Concat ax2 3 × 1x144xHW (channels-last, flattened) > 1x144x8400 d` | 331-357 µs | 168-176 µs | the anchor concat transposed channels-last data into NCHW; its output now keeps the inputs' order ([8400, 144] in memory) and copies whole runs |
+| `Copy 1x8400x4x16 → d` (softmax input) | 117 µs | gone | the softmax rows are contiguous in the new layout |
+| `Copy 1x8400x80 / 1x8400x4` (Split after the final Transpose) | 117 + 21 µs | gone | Sigmoid and `Concat_5` keep the transposed layout, so the final Transpose is a dense view; `GatherElements` reads strided data in place |
+| `Copy 1x1x1x300x80x1` (Tile of int64 indices) | 120 µs | 16 µs | size-1 axes made every run one element; they are dropped, and broadcast runs are filled |
+| `Concat ax1 1x4x8400 + 1x80x8400` | 123-163 µs | 99-106 µs | now writes the transposed layout |
+| `Reduce.Max` | 80-99 µs | 35 µs | reads contiguous rows |
+
+The changes (`src/Sharplight.Cpu`):
+
+* `CpuCompiledSegment.Permuted.cs`: a Concat whose largest input (at least half the output) has non-contiguous rows stores its output
+  densely in that input's stride order (`StrideOrder`), and a float unary op on such an input writes its output in the input's order instead
+  of materializing it. Both happen only with `DeviceFeatures.ChannelsLast` and never for segment outputs. Readers that need row-major data
+  copy it themselves, as for channels-last values.
+* `CopyOp`: a transposing copy (source unit axis not last, destination last axis contiguous) splits along the destination's last axis in
+  whole 16-element transpose tiles. `ConcatOp`: in an output with non-contiguous rows, the unit-stride axis is never the split axis, but the
+  concat axis can be.
+* `Mem.CopyStrided` drops size-1 inner axes and fills stride-0 runs of 4- and 8-byte elements.
+* `GatherElementsOp` takes strided data.
+
+Interleaved runs, three rounds each (`bench/results/s161/ab.sh`, profiles in `bench/results/s161/{base,new}.{1,2,3}.txt`; the host had a
+load of ~40 from other jobs, so whole-run times are noisy):
+
+| round | base min / median ms | new min / median ms | base Σ minima | new Σ minima | Concat base → new | Copy base → new |
+|---|---|---|---|---|---|---|
+| 1 | 20.22 / 25.83 | 18.84 / 24.57 | 19.41 | 17.62 | 1.79 → 1.25 | 0.98 → 0.17 |
+| 2 | 20.09 / 28.25 | 20.70 / 24.79 | 18.36 | 19.83 | 1.16 → 1.35 | 0.84 → 0.19 |
+| 3 | 19.60 / 20.54 | 19.11 / 19.62 | 18.57 | 17.78 | 1.54 → 1.25 | 0.87 → 0.22 |
+
+Parity (OnnxBench against the ORT references, b1): yolov10n, resnet50, mobilenetv2, vit-base, Faster R-CNN and Mask R-CNN have the same
+worst RMS as main (6.21e-6, 1.38e-6, 1.15e-6, 9.86e-6, 4.81e-7, 0). Their times are unchanged within noise. Tests: Sharplight.Cpu.Tests
+(also under `SHARPLIGHT_CPU_ISA=v128` / `scalar`), Sharplight.Import.Onnx.Conformance and Sharplight.Import.Onnx.Tests, no failures.
+
+What is left of the 21 concats is the channel concats of the C2f / SPPF / PSA blocks: about 1.1 ms, 48 GB/s copies (`1x48x160x160` is
+190-217 µs). Only writing the producers (convs, the shortcut Adds, Resize) straight into the concat slices removes them. That needs an output
+pixel stride in `ChannelsLastConvOp`, `WinogradConvOp`, `ChannelsLastDepthwiseOp`, the epilogue's residual and the channels-last elementwise
+ops (#291). The DFL `Row.Softmax` over rows of 16 (173 µs) is next after that.
