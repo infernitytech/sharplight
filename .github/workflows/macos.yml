@@ -556,7 +556,8 @@ jobs:
           [ -f "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" ] && models="$models $RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf"
           python3 bench/arm64/cpu_vs_llama.py --label "macOS arm64, Apple M1 (virtual), 3 vCPU" --threads $(sysctl -n hw.ncpu) \
             --cli samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll \
-            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" $models
+            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" \
+            --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 $models
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()
@@ -736,7 +737,8 @@ jobs:
           [ -f "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" ] && models="$models $RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf"
           python3 bench/arm64/cpu_vs_llama.py --label "Linux arm64, Neoverse N2, 4 vCPU" --threads $(nproc) \
             --cli samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll \
-            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" $models
+            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" \
+            --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 $models
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()

@@ -6,7 +6,8 @@ For every model: `llama-bench -m MODEL -p 128,512 -n 128 -r 3 -t THREADS` and `s
 steps, SHARPLIGHT_BENCH_DECODE_RUNS; #311: 3 by default, so the decode sd says how noisy a host is), then one
 `SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of the first model for the per-op split of prefill and decode. That run also compares its
 own decode wall time per step with the decode ops' time per step (#311: per-step overhead outside the ops, e.g. thread pool
-wake-ups, shows as wall > ops).
+wake-ups, shows as wall > ops). `--ab-env NAME=VALUE` (repeatable) adds one more `--bench 128` run per model with that
+variable set and a "tg128, NAME=VALUE" row (#344: `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` against the default row pairs).
 
 Writes OUT/results.md (the table and the profile excerpt), OUT/results.json and the raw logs, appends results.md to
 $GITHUB_STEP_SUMMARY, and prints the table and the profile excerpt as `::notice` annotations: check-run annotations of a
@@ -67,14 +68,17 @@ def llama_bench(args, model, out, name):
     return rates
 
 
-def sharplight_bench(args, model, out, name, tokens, extra_env=None):
-    """The bench line of `--cpu --bench TOKENS` as a dict (pp, pp_sd, tg, tg_sd, pp_best) and the whole output."""
+def sharplight_bench(args, model, out, name, tokens, extra_env=None, suffix=None):
+    """The bench line of `--cpu --bench TOKENS` as a dict (pp, pp_sd, tg, tg_sd, pp_best) and the whole output.
+
+    With extra_env and no suffix this is the single-decode-run profile run; with a suffix (A/B runs) it keeps args.decode_runs."""
     env = dict(os.environ)
     env["SHARPLIGHT_CPU_THREADS"] = str(args.threads)
-    env["SHARPLIGHT_BENCH_DECODE_RUNS"] = str(1 if extra_env else args.decode_runs)
+    env["SHARPLIGHT_BENCH_DECODE_RUNS"] = str(1 if extra_env and suffix is None else args.decode_runs)
     if extra_env:
         env.update(extra_env)
-    suffix = ".profile" if extra_env else ""
+    if suffix is None:
+        suffix = ".profile" if extra_env else ""
     output = run(["dotnet", args.cli, model, "--cpu", "--bench", str(tokens)],
                  os.path.join(out, f"{name}.sharplight-{tokens}{suffix}.log"), env)
     match = BENCH_LINE.search(output)
@@ -144,6 +148,8 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--no-profile", action="store_true")
     parser.add_argument("--decode-runs", type=int, default=3, help="decode runs of 64 steps per Sharplight bench (SHARPLIGHT_BENCH_DECODE_RUNS)")
+    parser.add_argument("--ab-env", action="append", default=[], metavar="NAME=VALUE",
+                        help="one more --bench 128 decode row per model with this variable set (repeatable)")
     parser.add_argument("models", nargs="+")
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -154,8 +160,13 @@ def main():
         llama = llama_bench(args, model, args.out, name)
         build = build or llama.get("build", "")
         ours = {tokens: sharplight_bench(args, model, args.out, name, tokens)[0] for tokens in (128, 512)}
+        ab = {}
+        for setting in args.ab_env:
+            key, _, value = setting.partition("=")
+            ab[setting] = sharplight_bench(args, model, args.out, name, 128, {key: value},
+                                           "." + re.sub(r"[^A-Za-z0-9_.=-]", "_", setting))[0]
         results.append({"model": name, "llama": {k: v for k, v in llama.items() if k != "build"},
-                        "sharplight": {str(k): v for k, v in ours.items()}})
+                        "sharplight": {str(k): v for k, v in ours.items()}, "ab": ab})
 
     def rate(entry, tokens, key):
         bench = entry["sharplight"][str(tokens)]
@@ -179,6 +190,10 @@ def main():
         ours = rate(entry, 128, "tg")
         rows.append(f"| {entry['model']} | tg128 (Sharplight: 64 steps after 128) | {fmt(llama.get('tg128'))} | "
                     f"{fmt(ours)} | {ratio(ours and ours[0], llama.get('tg128', (0,))[0])} |")
+        for setting, bench in entry["ab"].items():
+            other = (bench["tg"], bench["tg_sd"]) if bench else None
+            rows.append(f"| {entry['model']} | tg128, {setting} | {fmt(llama.get('tg128'))} | "
+                        f"{fmt(other)} | {ratio(other and other[0], llama.get('tg128', (0,))[0])} |")
     table = "\n".join(rows)
 
     profile = []
