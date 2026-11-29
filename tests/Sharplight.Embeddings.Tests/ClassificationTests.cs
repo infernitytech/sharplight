@@ -201,6 +201,7 @@ public class ClassificationTests
     {
         const string model = "DeBERTa-v3-base-mnli-fever-anli";
         Env.RequireModel(Env.Hf(model));
+        Env.RequireModel(Env.Hf("tiny-random-bert-ner"));
         var services = new ServiceCollection();
         services.AddSharplight();
         services.AddZeroShotTextClassifier(o =>
