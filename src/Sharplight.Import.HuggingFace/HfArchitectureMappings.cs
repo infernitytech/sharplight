@@ -85,6 +85,7 @@ internal static class HfArchitectureMappings
         Register(new WhisperHfMapping());
         Register(new MoonshineHfMapping());
         Register(new ParakeetHfMapping());
+        Register(new GigaAmHfMapping());
         Register(new Wav2Vec2HfMapping());
         Register(new CanaryHfMapping());
         Register(new CohereAsrHfMapping());

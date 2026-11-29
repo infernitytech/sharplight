@@ -1925,6 +1925,7 @@ adapter, the model knowledge lives in the importers, and only the feature extrac
 | Distil-Whisper (distil-small.en, distil-large-v3.5) | Hugging Face (`whisper` model type; f16 `model.safetensors` beside an `fp32` variant) | **supported** (CPU and Vulkan; same graph, 2-layer decoders) | transformers (encoder output, token-exact greedy ids with and without timestamps, beam search) | hf/distil-small.en, hf/distil-large-v3.5 |
 | Moonshine tiny, base | Hugging Face `moonshine`; `.slm` | **supported** (CPU and Vulkan) | transformers (encoder output, token-exact greedy ids) | hf/moonshine-{tiny,base}, audio/jfk.wav, audio/librispeech-1272-128104-0004.wav |
 | Parakeet CTC (parakeet-ctc-0.6b; 1.1b maps the same way) and TDT (parakeet-tdt-0.6b-v3); RNN-T maps but is not verified | Hugging Face `parakeet_ctc`, `parakeet_tdt`, `parakeet_rnnt` (transformers format); `.slm` | **supported** (CPU and Vulkan) | transformers (NeMo log-mel features, encoder output, token-exact greedy CTC / TDT ids) | hf/parakeet-ctc-0.6b, hf/parakeet-tdt-0.6b-v3 |
+| GigaAM-v4 (RNN-T main revision, CTC `ctc` branch; e2e head) | Hugging Face `gigaam` (ai-sage's remote-code layout, read without the code); `.slm` | **supported** (CPU; GPUs: #278) | GigaAM's remote code in float32 (torchaudio log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text) | hf/GigaAM-v4, hf/GigaAM-v4-ctc |
 | Canary (canary-1b-v2) | Hugging Face `canary` (transformers format); `.slm` | **supported** (CPU and Vulkan; transcription and translation prompts, no timestamps) | transformers (encoder output, token-exact greedy ids of an English transcription with punctuation) | hf/canary-1b-v2 |
 | Cohere Transcribe (cohere-transcribe-03-2026, 14 languages) | Hugging Face `cohere_asr` (the Hub layout with NeMo tensor names and transformers' own `save_pretrained` layout); `.slm` | **supported** (CPU, Vulkan, CUDA; transcription with punctuation, recordings over 35 s split on the waveform, no timestamps; section 13.5) | transformers' native `cohere_asr` (features, projected encoder output, token-exact greedy ids on 7 recordings in 5 languages incl. chunked 45-60 s recordings) | hf/cohere-transcribe-03-2026, hf/tiny-random-cohere-asr |
 | Qwen3-ASR (1.7B), Voxtral Mini 3B: audio language models | Hugging Face (`qwen3_asr` original and `-hf` layouts, `voxtral` with `tekken.json`); transcribe.cpp `qwen3_asr` GGUF | **supported** (CPU and Vulkan), section 13.2 | transformers (token-exact greedy ids) | hf/Qwen3-ASR-1.7B[-hf], speech-gguf/Qwen3-ASR-1.7B-F16.gguf, hf/Voxtral-Mini-3B-2507 |
@@ -3287,7 +3288,7 @@ column says what is missing), **community only**, **not run** (selected, not rea
 | 10 | CohereLabs/cohere-transcribe-03-2026 | Cohere Labs | 2026-03-24 | 94k / 1.2k | HF `cohere_asr` (gated, auto), handy-computer GGUF | **verified (2026-11-19)**: FastConformer encoder projected to a transformer decoder, token-exact greedy vs transformers on CPU, Vulkan and CUDA, 35 s waveform chunking (section 13.5); Apache-2.0. The `cohere-transcribe-arabic-07-2026` variant could not be checked (the gate is not approved for the machine's token: HTTP 403) |
 | 11 | ibm-granite/granite-speech-5.0-2b | IBM | 2026-10-07 | 11k / 85 | HF `granite_speech` (2.3 B) | needs arch: conformer encoder + window Q-former projector + Granite LLM (the Granite text model is supported) |
 | 12 | google/medasr | Google | 2025-12-18 | 7k / 389 | HF `lasr_ctc` (105 M, gated, auto) | needs arch: LASR conformer CTC; Health AI license |
-| 13 | ai-sage/GigaAM-v3 | Sber | 2025-11-19 | 342k / 210 | `pytorch_model.bin` (`gigaam`, MIT) | needs arch: GigaAM conformer (RNN-T / CTC heads, custom code) |
+| 13 | ai-sage/GigaAM-v3 | Sber | 2025-11-19 | 342k / 210 | `pytorch_model.bin` (`gigaam`, MIT) | needs arch: GigaAM conformer (RNN-T / CTC heads, custom code); GigaAM-v4 (Zapformer) is supported since section 38, v3 is #279 |
 | 14 | nvidia/parakeet-ctc-1.1b | NVIDIA | 2023-12-28 | 47k / 67 | HF `parakeet_ctc`, NVIDIA's own `q8_0.gguf` | not run (maps like the verified parakeet-ctc-0.6b) |
 | 15 | moonshine-ai/moonshine-streaming-medium | Moonshine AI | 2026-01-06 | 44k / 35 | HF `moonshine_streaming` | needs arch: sliding-window streaming encoder |
 | 16 | kyutai/stt-2.6b-en | Kyutai | 2025-06-06 | 0 / 128 | safetensors (moshi) | needs arch: Mimi-token delayed-stream LM (the Mimi codec is supported) |
@@ -4628,7 +4629,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 8 | incoai/Inkling-2-Mini-DFlash2 | drafter | 9k / 39 | HF `DFlash2DraftModel` (`qwen3`) | rejected with a misleading tokenizer error; the HF drafter form is not mapped (the GGUF form is). #193 |
 | 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
 | 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: #171) |
-| 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | rejected (conformer with CTC / RNN-T heads, custom code). #195 |
+| 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU) in section 38 (#195); Multilingual-v2 (language-conditioned encoder) still rejected: #279 |
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |
 | 14 | hindsight-ai/hs-embed-1 | embeddings | 39k / 10 | ModernBERT (mmBERT-small) F32, mean pooling | **verified**, no code change: 8 texts tokenized identically, cosine to sentence-transformers above 0.9999995 on CPU and CUDA (`ReferenceTests.Embeddings`, new fixture); catalog entry `hs-embed-1` (companion of hs-rerank-1) |
@@ -4865,3 +4866,40 @@ Verification:
   - The llama.cpp PR was not built on fedora-ws, so the GPU runs are compared with the CPU trace only. The traces are in the artifact
     `reports/kolibri11-gpu-issue-259.tar.gz`.
 - **Assets**: the tiny assets are the artifact `models/tiny-kolibri11-issue-192.tar.gz` (extract into `~/models`).
+
+## 38. GigaAM-v4 (2026-11-29, issue #195)
+
+ai-sage/GigaAM-v4 (MIT, released 2026-11-26) is a Russian-first ASR model with English support: a **Zapformer** encoder (not the
+conformer of GigaAM-v3) and two heads, `e2e` (punctuated, cased text) and `raw` (normalized text). The main revision has RNN-T heads
+with SentencePiece tokenizers, the `ctc` branch CTC heads over characters. The HF layout is remote code (`model_type: gigaam`,
+`GigaAMModel`, a Hydra tree under `cfg`); `GigaAmHfMapping` reads the configuration and tensors without running the code and maps
+to `conformer_asr` with `encoder.type` "zapformer" (`ZapformerEncoder`, behind `ISpeechEncoderGraph` beside `ConformerEncoder`).
+
+- **Front end**: torchaudio's log-mel spectrogram (n_fft 320, hop 160, periodic Hann, HTK filters 0-8 kHz, 64 bins, frames not
+  centered, ln(max(mel, 1e-9)), no normalization): `audio.center` / `audio.drop_last_frame` are new `SpeechRecognitionDescription`
+  keys (default true, NeMo's behaviour); the filter bank is the `feature-extractor/mel-filters` attachment.
+- **Encoder**: a causal convolution front end (three 3×3 convolutions, two of stride 2, and a ConvNeXt block), then stacks of
+  Zapformer layers (v4: 4 / 11 / 4 layers at widths 768 / 1024 / 768, the middle stack at half rate): gated attention with rotary
+  positions from the checkpoint's own tables, a gated depthwise convolution module with a learned mean term, two feed-forwards,
+  each layer ending in `rmsnorm(x + 0.25 · (h − x))`; every stack adds back a weighted sum of its layers' outputs through its
+  (orthogonal, rescaled) projection; a scaled RMS norm ends the encoder. Inference is full-context (the checkpoint is dual-mode; its
+  chunked streaming mode is not implemented). Windows of up to 30 s, as GigaAM's `transcribe`.
+- **Heads**: the e2e head only (RNN-T: one-layer LSTM prediction network and joint; CTC: a kernel-1 convolution); blank is the last
+  class. The `raw` head, the VAD model (`vad.safetensors`) and the long-form VAD segmentation of GigaAM's `transcribe_longform` are
+  not imported (long recordings go window by window).
+- **Rejected** with a message: language-conditioned encoders (GigaAM-Multilingual-v2: FiLM / late fusion) and conformer encoders
+  (GigaAM-v3 and older), both #279; streaming-only encoders.
+
+Parity on the CPU against the remote code in float32 (fixtures `tests/Sharplight.Speech.Tests/tools/make_gigaam_fixtures.py`, venv
+`~/venvs/gigaam` on fedora-ws) on jfk.wav, the 29 s LibriSpeech recording and GigaAM's Russian example (11 s), one window each:
+
+| Check | GigaAM-v4 (RNN-T, 180301a) | GigaAM-v4-ctc (5b81216) |
+|---|---|---|
+| log-mel features (max abs error, values up to 21) | 9e-5 - 3.5e-3 (jfk's silent start: ln of tiny mels) | same front end |
+| encoder output (max abs error, values up to 4-6) | 6e-6 - 9e-6 | 4e-5 - 1.7e-4 |
+| greedy e2e ids and text | identical on all three clips | identical on all three clips |
+| `.slm` package transcribes like its source | yes | yes |
+
+The GPU providers (a first Vulkan run of the CTC revision's encoder drifted to 1-2 % of the largest value on the longer clips) are
+checked in #278. Tests: `GigaAmParityTests`, `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog:
+`gigaam-v4`, `gigaam-v4-ctc` (pinned revisions).

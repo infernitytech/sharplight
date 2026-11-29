@@ -60,6 +60,8 @@ public sealed class SpeechPackageTests : IDisposable
     [InlineData("parakeet-tdt-0.6b-v3", "vulkan")]
     [InlineData("nemotron-3.5-asr-streaming-0.6b", "cpu")]
     [InlineData("Voxtral-Mini-4B-Realtime-2602", "cpu")]
+    [InlineData("GigaAM-v4", "cpu")]
+    [InlineData("GigaAM-v4-ctc", "cpu")]
     public async Task OtherFamiliesPackageAndTranscribeLikeTheirSources(string name, string device)
     {
         string source = SpeechEnvironment.HuggingFace(name);

@@ -1,0 +1,369 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Sharplight.Audio;
+using Sharplight.Models;
+using Sharplight.Tensors;
+
+namespace Sharplight.Import.HuggingFace;
+
+/// <summary>
+/// ai-sage's GigaAM dual-head ASR checkpoints with a Zapformer encoder (<c>model_type: gigaam</c>, remote code <c>GigaAMModel</c>: GigaAM-v4 with its
+/// <c>rnnt</c> (main) and <c>ctc</c> revisions) → canonical <c>conformer_asr</c> with <c>encoder.type</c> "zapformer" (<c>ConformerAsrAdapter</c>,
+/// <c>ZapformerEncoder</c>), full-context inference. The configuration is the release's Hydra tree under <c>cfg</c>: the torchaudio log-mel front end
+/// (HTK mel filters, a periodic Hann window, frames not centered, ln(max(mel, 1e-9)), no normalization), the encoder and two heads, <c>e2e</c>
+/// (punctuated, cased text) and <c>raw</c> (normalized text), each with its own SentencePiece tokenizer. The e2e head and <c>e2e_tokenizer.model</c>
+/// are imported (blank = the tokenizer's size, the last class); the raw head is skipped. Language-conditioned checkpoints
+/// (GigaAM-Multilingual-v2: FiLM and late fusion) and streaming-only (causal, not dual-mode) encoders are rejected.
+/// </summary>
+internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
+{
+    /// <summary>The imported head.</summary>
+    internal const string Head = "e2e";
+
+    /// <summary>The longest window of the encoder, in seconds (GigaAM's <c>transcribe</c> takes up to 30 s; longer recordings go window by window).</summary>
+    private const int WindowSeconds = 30;
+
+    private static readonly Dictionary<string, string> s_layerModules = new(StringComparer.Ordinal)
+    {
+        ["feed_forward1.in_proj"] = "ff1.up",
+        ["feed_forward1.out_proj"] = "ff1.down",
+        ["feed_forward2.in_proj"] = "ff2.up",
+        ["feed_forward2.out_proj"] = "ff2.down",
+        ["self_attn.in_norm"] = "attention.norm",
+        ["self_attn.qk_in_proj"] = "attention.qk",
+        ["self_attn.vg_in_proj"] = "attention.vg",
+        ["self_attn.out_proj"] = "attention.o",
+        ["conv_module.in_proj"] = "conv.in",
+        ["conv_module.depthwise_conv"] = "conv.depthwise",
+        ["conv_module.out_proj"] = "conv.out",
+        ["norm"] = "norm",
+    };
+
+    private static readonly Dictionary<string, string> s_frontendModules = new(StringComparer.Ordinal)
+    {
+        ["conv1"] = "conv0",
+        ["conv2"] = "conv1",
+        ["conv3"] = "conv2",
+        ["convnext.depthwise_conv"] = "convnext.depthwise",
+        ["convnext.pointwise_conv1"] = "convnext.pointwise1",
+        ["convnext.pointwise_conv2"] = "convnext.pointwise2",
+        ["out"] = "out",
+    };
+
+    /// <inheritdoc/>
+    public string Architecture => "conformer_asr";
+
+    /// <inheritdoc/>
+    public IReadOnlyList<string> ModelTypes { get; } = ["gigaam"];
+
+    /// <inheritdoc/>
+    public bool NeedsTokenizer => false;
+
+    /// <inheritdoc/>
+    public IEnumerable<string> Validate(HfConfig config)
+    {
+        if (!config.Root.TryGetProperty("cfg", out var cfg) || cfg.ValueKind != JsonValueKind.Object)
+        {
+            yield return "gigaam: no cfg.";
+            yield break;
+        }
+
+        if (!cfg.TryGetProperty("encoder", out var encoder) || !Target(encoder).EndsWith("ZapformerEncoder", StringComparison.Ordinal))
+        {
+            yield return $"gigaam: only Zapformer encoders are supported (this checkpoint has {Target(encoder)}; GigaAM-v3 and older use a conformer).";
+            yield break;
+        }
+
+        if (!cfg.TryGetProperty("heads", out var heads) || !heads.TryGetProperty(Head, out var head))
+        {
+            yield return "gigaam: only the dual-head ASR models are supported (no heads.e2e; SSL and emotion checkpoints have no transcription head).";
+            yield break;
+        }
+
+        if (!Target(head).EndsWith("RNNTHead", StringComparison.Ordinal) && !Target(head).EndsWith("CTCHead", StringComparison.Ordinal))
+        {
+            yield return $"gigaam: unknown head {Target(head)}.";
+        }
+
+        if (head.TryGetProperty("decoder", out var decoder) && Int(decoder, "pred_rnn_layers", 1) != 1)
+        {
+            yield return "gigaam: only one prediction LSTM layer is supported.";
+        }
+
+        if (cfg.TryGetProperty("language_conditioning", out var language) && language.ValueKind == JsonValueKind.Object
+            && (Enabled(language, "film") || Enabled(language, "late_fusion")))
+        {
+            yield return "gigaam: language-conditioned encoders (FiLM, late fusion: GigaAM-Multilingual-v2) are not supported yet.";
+        }
+
+        if (Bool(encoder, "causal") && !Bool(encoder, "dual_mode"))
+        {
+            yield return "gigaam: streaming-only (causal, not dual-mode) Zapformer encoders are not supported.";
+        }
+
+        if (!cfg.TryGetProperty("preprocessor", out var pre) || Bool(pre, "center", true) || Str(pre, "mel_scale", "htk") != "htk"
+            || (pre.TryGetProperty("mel_norm", out var melNorm) && melNorm.ValueKind != JsonValueKind.Null))
+        {
+            yield return "gigaam: only the uncentered HTK log-mel front end without filter normalization is supported.";
+        }
+    }
+
+    /// <inheritdoc/>
+    public IReadOnlyDictionary<string, object> MapHyperParameters(HfConfig c, HuggingFaceImportOptions options)
+    {
+        string p = Architecture + ".";
+        var cfg = c.Root.GetProperty("cfg");
+        var enc = cfg.GetProperty("encoder");
+        long[] downsampling = Tuple(enc, "downsampling_factor", "1,2,4,2");
+        int count = downsampling.Length;
+        long[] dims = Tuple(enc, "encoder_dim", "320,512,768,512", count);
+        long[] heads = Tuple(enc, "num_heads", "4,4,4,4", count);
+        long[] queryDims = enc.TryGetProperty("query_head_dim", out var q) && q.ValueKind != JsonValueKind.Null
+            ? Tuple(enc, "query_head_dim", "", count)
+            : dims.Zip(heads, (d, h) => d / h).ToArray();
+        long[] layers = Tuple(enc, "num_encoder_layers", "6,8,14,8", count);
+        int hidden = enc.TryGetProperty("embed_dim", out var embed) && embed.ValueKind == JsonValueKind.Number ? embed.GetInt32() : (int)dims[0];
+        string activation = Str(enc, "activation", "swish").Equals("silu", StringComparison.OrdinalIgnoreCase) ? "silu" : "swish";
+        var pre = cfg.GetProperty("preprocessor");
+        int rate = Int(pre, "sample_rate", 16000);
+        int hop = Int(pre, "hop_length", rate / 100);
+        var head = cfg.GetProperty("heads").GetProperty(Head);
+        bool ctc = Target(head).EndsWith("CTCHead", StringComparison.Ordinal);
+        int classes = ctc ? Int(head, "num_classes", 0) : Int(head.GetProperty("joint"), "num_classes", 0);
+        var hp = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [p + "encoder.type"] = "zapformer",
+            [p + "hidden_size"] = hidden,
+            [p + "encoder.layer_count"] = (int)layers.Sum(),
+            [p + "encoder.stacks.layers"] = layers,
+            [p + "encoder.stacks.dims"] = dims,
+            [p + "encoder.stacks.downsampling"] = downsampling,
+            [p + "encoder.stacks.heads"] = heads,
+            [p + "encoder.stacks.query_head_dim"] = queryDims,
+            [p + "encoder.stacks.value_head_dim"] = Tuple(enc, "value_head_dim", "96,96,96,96", count),
+            [p + "encoder.stacks.kernels"] = Tuple(enc, "conv_params", "31,31,15,31", count),
+            [p + "encoder.frontend.causal"] = Bool(enc, "causal_frontend"),
+            [p + "encoder.mlp.activation"] = activation,
+            [p + "encoder.norm_eps"] = 1e-6f,
+            [p + "decoder.type"] = ctc ? "ctc" : "rnnt",
+            [p + "decoder.blank_id"] = classes - 1,
+            [p + "audio.features"] = "log-mel",
+            [p + "audio.sample_rate"] = rate,
+            [p + "audio.fft_size"] = Int(pre, "n_fft", rate / 40),
+            [p + "audio.window_size"] = Int(pre, "win_length", rate / 40),
+            [p + "audio.periodic_window"] = true,
+            [p + "audio.hop_length"] = hop,
+            [p + "audio.mel_bins"] = Int(pre, "features", 64),
+            [p + "audio.center"] = false,
+            [p + "audio.drop_last_frame"] = false,
+            [p + "audio.pad_mode"] = "constant",
+            [p + "audio.log_base"] = "e",
+            [p + "audio.log_floor"] = 1e-9,
+            [p + "audio.dynamic_range"] = 0.0,
+            [p + "audio.log_offset"] = 0.0,
+            [p + "audio.log_scale"] = 1.0,
+            [p + "audio.mel_normalize"] = "none",
+            [p + "audio.variable_length"] = true,
+            [p + "audio.max_frames"] = WindowSeconds * (long)rate / hop,
+            [p + "audio.chunk_samples"] = WindowSeconds * rate,
+        };
+        if (!ctc)
+        {
+            hp[p + "decoder.layer_count"] = 1;
+            hp[p + "decoder.max_symbols_per_step"] = cfg.TryGetProperty("decodings", out var decodings) && decodings.TryGetProperty(Head, out var decoding)
+                ? Int(decoding, "max_symbols_per_step", 10)
+                : 10;
+            hp[p + "joint.activation"] = "relu";
+        }
+
+        return hp;
+    }
+
+    [GeneratedRegex(@"^model\.encoder\.encoder\.encoders\.(\d+)\.layers\.(\d+)\.(.+)\.(weight|bias)$")]
+    private static partial Regex LayerName();
+
+    [GeneratedRegex(@"^model\.encoder\.encoder\.encoders\.(\d+)\.layers\.(\d+)\.conv_module\.weighted_mean\.weights$")]
+    private static partial Regex MeanWeightsName();
+
+    [GeneratedRegex(@"^model\.encoder\.encoder\.encoders\.(\d+)\.(proj\.weight|input_scale|residual_scales)$")]
+    private static partial Regex StackName();
+
+    [GeneratedRegex(@"^model\.encoder\.encoder\.rope_bank\.tables\.ed(\d+)_S\d+_b\d+\.(cos|sin)$")]
+    private static partial Regex RopeName();
+
+    [GeneratedRegex(@"^model\.encoder\.encoder_embed\.(.+)\.(weight|bias)$")]
+    private static partial Regex FrontendName();
+
+    [GeneratedRegex(@"^model\.heads\.e2e\.decoder\.lstm\.(weight|bias)_(ih|hh)_l(\d+)$")]
+    private static partial Regex LstmName();
+
+    /// <inheritdoc/>
+    public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
+    {
+        long[] layers = Tuple(c.Root.GetProperty("cfg").GetProperty("encoder"), "num_encoder_layers", "6,8,14,8");
+        long[] firstLayer = new long[layers.Length];
+        for (int s = 1; s < layers.Length; s++)
+        {
+            firstLayer[s] = firstLayer[s - 1] + layers[s - 1];
+        }
+
+        long Layer(Match m) => firstLayer[int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)] + int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+
+        var weights = new HfWeightCollector();
+        foreach (var (name, tensor) in tensors)
+        {
+            var w = tensor.ToWeightInfo();
+            // Skipped: the raw head, the preprocessor's buffers and the per-stack copies of the rope tables (the shared bank has them all).
+            if (!name.StartsWith("model.", StringComparison.Ordinal) || name.StartsWith("model.heads.raw.", StringComparison.Ordinal)
+                || name.StartsWith("model.preprocessor.", StringComparison.Ordinal)
+                || (name.Contains(".rope_bank.", StringComparison.Ordinal) && name.Contains(".encoders.", StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            if (LayerName().Match(name) is { Success: true } layer)
+            {
+                if (!s_layerModules.TryGetValue(layer.Groups[3].Value, out var module))
+                {
+                    throw new NotSupportedException($"gigaam: tensor '{name}' has no canonical mapping.");
+                }
+
+                weights.Add(HfTransforms.Plain(w, $"encoder.layers.{Layer(layer)}.{module}.{layer.Groups[4].Value}"));
+            }
+            else if (MeanWeightsName().Match(name) is { Success: true } mean)
+            {
+                weights.Add(HfTransforms.Plain(w, $"encoder.layers.{Layer(mean)}.conv.mean_weights"));
+            }
+            else if (StackName().Match(name) is { Success: true } stack)
+            {
+                weights.Add(HfTransforms.Plain(w, $"encoder.stacks.{stack.Groups[1].Value}.{stack.Groups[2].Value}"));
+            }
+            else if (RopeName().Match(name) is { Success: true } rope)
+            {
+                // [1, 1, positions, dq / 2] → [positions, dq / 2].
+                weights.Add(w.As($"encoder.rope.{rope.Groups[1].Value}.{rope.Groups[2].Value}", new Shape(w.Shape[2], w.Shape[3])));
+            }
+            else if (FrontendName().Match(name) is { Success: true } frontend && s_frontendModules.TryGetValue(frontend.Groups[1].Value, out var part))
+            {
+                string target = $"encoder.frontend.{part}.{frontend.Groups[2].Value}";
+                weights.Add(w.Shape.Rank == 4 && w.Shape[2].Fixed == 1 && w.Shape[3].Fixed == 1
+                    ? w.As(target, new Shape(w.Shape[0], w.Shape[1]))
+                    : HfTransforms.Plain(w, target));
+            }
+            else if (LstmName().Match(name) is { Success: true } lstm)
+            {
+                string gate = lstm.Groups[2].Value == "ih" ? "input" : "hidden";
+                weights.Add(HfTransforms.Plain(w, $"decoder.lstm.{lstm.Groups[3].Value}.{gate}.{lstm.Groups[1].Value}"));
+            }
+            else
+            {
+                weights.Add(name switch
+                {
+                    "model.encoder.encoder.out_norm.scale" or "model.encoder.encoder.out_norm.eps" => w.As("encoder.out_norm." + Suffix(name), new Shape(1)),
+                    "model.heads.e2e.decoder.embed.weight" => HfTransforms.Plain(w, "decoder.embedding.weight"),
+                    "model.heads.e2e.joint.enc.weight" or "model.heads.e2e.joint.enc.bias" => HfTransforms.Plain(w, "joint.encoder." + Suffix(name)),
+                    "model.heads.e2e.joint.pred.weight" or "model.heads.e2e.joint.pred.bias" => HfTransforms.Plain(w, "decoder.projection." + Suffix(name)),
+                    "model.heads.e2e.joint.joint_net.1.weight" or "model.heads.e2e.joint.joint_net.1.bias" => HfTransforms.Plain(w, "joint.output." + Suffix(name)),
+                    // The CTC head is a kernel-1 Conv1d [classes, E, 1].
+                    "model.heads.e2e.decoder_layers.0.weight" => w.As("ctc.weight", new Shape(w.Shape[0], w.Shape[1])),
+                    "model.heads.e2e.decoder_layers.0.bias" => HfTransforms.Plain(w, "ctc.bias"),
+                    _ => throw new NotSupportedException($"gigaam: tensor '{name}' has no canonical mapping."),
+                });
+            }
+        }
+
+        return weights.Weights;
+    }
+
+    /// <inheritdoc/>
+    public IReadOnlyDictionary<string, IWeightSource> MapAttachments(HfConfig config, string directory)
+    {
+        var pre = config.Root.GetProperty("cfg").GetProperty("preprocessor");
+        int rate = Int(pre, "sample_rate", 16000);
+        int fft = Int(pre, "n_fft", rate / 40);
+        int mels = Int(pre, "features", 64);
+        double low = pre.TryGetProperty("lowfreq", out var lf) && lf.ValueKind == JsonValueKind.Number ? lf.GetDouble() : 0.0;
+        double? high = pre.TryGetProperty("highfreq", out var hf) && hf.ValueKind == JsonValueKind.Number ? hf.GetDouble() : null;
+        return new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
+        {
+            ["feature-extractor/mel-filters"] = new MemoryWeightSource(
+                () => MemoryMarshal.AsBytes(HtkMelFilterBank.Create(mels, fft, rate, low, high).AsSpan()).ToArray()),
+        };
+    }
+
+    /// <summary>
+    /// The e2e head's vocabulary with the blank as a control token after it: the SentencePiece pieces of its tokenizer file (RNN-T revision), or the
+    /// characters of the decoding's <c>vocabulary</c> (CTC revision; the space as ▁).
+    /// </summary>
+    public void AddMetadata(IDictionary<string, object> metadata, HfConfig config, string directory)
+    {
+        var cfg = config.Root.GetProperty("cfg");
+        JsonElement decoding = default;
+        bool hasDecoding = cfg.TryGetProperty("decodings", out var decodings) && decodings.TryGetProperty(Head, out decoding);
+        if (hasDecoding && decoding.TryGetProperty("vocabulary", out var vocabulary) && vocabulary.ValueKind == JsonValueKind.Array
+            && (!decoding.TryGetProperty("model_path", out var path) || path.ValueKind == JsonValueKind.Null))
+        {
+            string[] chars = vocabulary.EnumerateArray().Select(v => v.GetString()!.Replace(' ', '▁')).ToArray();
+            metadata["tokenizer.model"] = "unigram";
+            metadata["tokenizer.tokens"] = (string[])[.. chars, "<blank>"];
+            metadata["tokenizer.scores"] = new float[chars.Length + 1];
+            metadata["tokenizer.token_type"] = (int[])[.. Enumerable.Repeat(1, chars.Length), 3];
+            metadata["tokenizer.add_space_prefix"] = false;
+            return;
+        }
+
+        string file = hasDecoding && decoding.TryGetProperty("model_path", out var modelPath) && modelPath.GetString() is { } named
+            ? Path.GetFileName(named)
+            : "e2e_tokenizer.model";
+        string full = Path.Combine(directory, file);
+        if (!File.Exists(full))
+        {
+            throw new FileNotFoundException($"gigaam: the {Head} head's tokenizer '{file}' is missing.", full);
+        }
+
+        var spm = SentencePieceModelFile.Read(full);
+        metadata["tokenizer.model"] = "unigram";
+        metadata["tokenizer.tokens"] = (string[])[.. spm.Pieces, "<blank>"];
+        metadata["tokenizer.scores"] = (float[])[.. spm.Scores, 0f];
+        metadata["tokenizer.token_type"] = (int[])[.. spm.Types, 3];
+        metadata["tokenizer.add_space_prefix"] = spm.AddDummyPrefix;
+        int unknown = Array.IndexOf(spm.Types, 2);
+        if (unknown >= 0)
+        {
+            metadata["tokenizer.unknown_token_id"] = unknown;
+        }
+    }
+
+    private static string Target(JsonElement node)
+        => node.ValueKind == JsonValueKind.Object && node.TryGetProperty("_target_", out var t) ? t.GetString() ?? "" : "";
+
+    private static bool Enabled(JsonElement language, string part)
+        => language.TryGetProperty(part, out var v) && v.ValueKind == JsonValueKind.Object && Bool(v, "enabled");
+
+    private static string Suffix(string name) => name[(name.LastIndexOf('.') + 1)..];
+
+    private static int Int(JsonElement element, string key, int fallback)
+        => element.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
+
+    private static bool Bool(JsonElement element, string key, bool fallback = false)
+        => element.TryGetProperty(key, out var v) ? v.ValueKind == JsonValueKind.True || (v.ValueKind != JsonValueKind.False && fallback) : fallback;
+
+    private static string Str(JsonElement element, string key, string fallback)
+        => element.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : fallback;
+
+    /// <summary>A Hydra tuple: "a,b,c", a list or one number (repeated <paramref name="count"/> times when given).</summary>
+    private static long[] Tuple(JsonElement element, string key, string fallback, int count = 0)
+    {
+        long[] values = !element.TryGetProperty(key, out var v) || v.ValueKind == JsonValueKind.Null
+            ? fallback.Split(',').Select(s => long.Parse(s, CultureInfo.InvariantCulture)).ToArray()
+            : v.ValueKind switch
+            {
+                JsonValueKind.String => v.GetString()!.Split(',').Select(s => long.Parse(s.Trim(), CultureInfo.InvariantCulture)).ToArray(),
+                JsonValueKind.Array => v.EnumerateArray().Select(e => e.GetInt64()).ToArray(),
+                _ => [v.GetInt64()],
+            };
+        return count > 0 && values.Length == 1 ? Enumerable.Repeat(values[0], count).ToArray() : values;
+    }
+}

@@ -17,7 +17,8 @@ namespace Sharplight.Architectures;
 /// <c>fft_size</c>, <c>hop_length</c>, <c>mel_bins</c>, <c>chunk_samples</c> (the encoder window, also appended as silence so every window is
 /// complete), optional <c>log_floor</c> (default 1e-10), <c>dynamic_range</c> (log10 units below the recording's peak, default 8),
 /// <c>log_offset</c> (default 4) and <c>log_scale</c> (default 0.25): Whisper's normalization; optional <c>window_size</c>,
-/// <c>periodic_window</c>, <c>preemphasis</c>, <c>pad_mode</c>, <c>log_base</c>, <c>log_guard</c> and <c>mel_normalize</c> (NeMo's front end: a
+/// <c>periodic_window</c>, <c>preemphasis</c>, <c>pad_mode</c>, <c>log_base</c>, <c>log_guard</c> and <c>mel_normalize</c>, <c>center</c> (default true: frames centered on the hops) and
+/// <c>drop_last_frame</c> (default true) (NeMo's front end: a
 /// symmetric 400-sample window, pre-emphasis 0.97, zero padding, ln(mel + 2⁻²⁴), per-channel normalization; see <c>LogMelSpectrogram</c>); source attachment
 /// <see cref="MelFiltersAttachment"/>: f32 [mel_bins, fft_size / 2 + 1]. Waveform: optional <c>normalize</c> (zero mean and unit variance per
 /// recording, default false). Variable-length encoders (<c>audio.variable_length</c>) take up to <c>audio.max_frames</c> frames per window
@@ -166,10 +167,10 @@ internal static class SpeechRecognitionDescription
             ["windowSize"] = Json(src.Arch("audio.window_size", src.Arch<int>("audio.fft_size"))),
             ["periodicWindow"] = Json(src.Arch("audio.periodic_window", true)),
             ["preemphasis"] = Json(src.Arch("audio.preemphasis", 0.0)),
-            ["center"] = Json(true),
+            ["center"] = Json(src.Arch("audio.center", true)),
             ["padMode"] = Json(src.Arch("audio.pad_mode", "reflect")),
             ["trailingPadding"] = Json(maxFrames > 0 ? 0 : src.Arch<int>("audio.chunk_samples")),
-            ["dropLastFrame"] = Json(true),
+            ["dropLastFrame"] = Json(src.Arch("audio.drop_last_frame", true)),
             ["logBase"] = Json(src.Arch("audio.log_base", "10")),
             ["logFloor"] = Json(src.Arch("audio.log_floor", 1e-10)),
             ["logGuard"] = Json(src.Arch("audio.log_guard", 0.0)),
