@@ -23355,7 +23355,7 @@ the other ops took 27 % longer than in the table run (a slower VM), yet Q5_0 too
 "other ops" time the Q5_0 matvecs went from 1.64x (table) and 1.44x (table + pairs) to 0.86x. So the M1's lower tok/s is the
 VM, not the register spread; the profiled run's own step (wall 18.5 ms, ops 18.9 ms) is faster than the table run's (21.0 / 21.2).
 With row pairs off, Qwen2.5 decode is within one sd of the default on both hosts (N2 58.1 ± 1.6 vs 56.4 ± 0.4, M1 42.1 vs 44.3),
-in line with the 1.02x micro bench figure.
+on the N2 in line with its 1.02x micro bench figure; the M1's 1.44x for the two-row dot does not show above its decode noise.
 
 ## 182. Arm64 CPU: first CI numbers of the `sdot` integer GEMM tile (4x8 on `neondot`; Qwen2.5-0.5B Q4_K_M prefill 128 on the tile vs the f32 GEMM 214 → 428 tok/s on Neoverse N2, 249 → 569 on the M1 VM; tile 121 / 210 GOP/s on one core; pp512 vs llama.cpp CPU 1.61x → 3.31x for Q4_K_M, 0.97x → 2.15x for Q8_0 on the N2) (GitHub `ubuntu-24.04-arm` and `macos-15` runners) (2026-11-29)
 
