@@ -12,7 +12,8 @@ namespace Sharplight.Convert;
 /// <c>quantize &lt;slm&gt; --type &lt;type&gt; [-o dst.slm]</c>: re-quantizes a package's product weights and embedding tables
 /// (<see cref="PackageQuantizer"/>), in place or into a new package.
 /// </summary>
-internal sealed class QuantizeCommand
+/// <param name="runtime">The providers and loader (for <c>--calibrate</c>).</param>
+internal sealed class QuantizeCommand(SampleRuntime runtime)
 {
     private const string Encodable = "f32, f16, bf16, q8_0, q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, q3_k, q2_k, iq4_nl, iq4_xs, iq3_s, iq3_xxs, iq2_s, iq2_xs, iq2_xxs, iq1_m, iq1_s (iq2_xxs, iq2_xs, iq1_s only with --imatrix), f8e4m3_b32";
 
@@ -39,6 +40,17 @@ internal sealed class QuantizeCommand
         Description = "Importance matrix (llama-imatrix output, GGUF or legacy .dat) for ggml's importance-weighted quantizers.",
         HelpName = "file",
     };
+
+    private readonly Option<string?> _calibrate = new("--calibrate")
+    {
+        Description = "Compute the importance matrix from this calibration text first (as the imatrix command, on the CPU) and quantize with it.",
+        HelpName = "text.txt",
+    };
+
+    private readonly Option<int> _chunk = CalibrationOptions.Chunk();
+    private readonly Option<int> _chunks = CalibrationOptions.Chunks();
+    private readonly Option<bool> _processOutput = CalibrationOptions.ProcessOutput();
+    private readonly Option<int> _threads = CalibrationOptions.Threads(shortAlias: false);
 
     private readonly Option<string?> _outputType = new("--output-tensor-type")
     {
@@ -117,6 +129,11 @@ internal sealed class QuantizeCommand
         command.Options.Add(_output);
         command.Options.Add(_mix);
         command.Options.Add(_imatrix);
+        command.Options.Add(_calibrate);
+        command.Options.Add(_chunk);
+        command.Options.Add(_chunks);
+        command.Options.Add(_processOutput);
+        command.Options.Add(_threads);
         command.Options.Add(_outputType);
         command.Options.Add(_embeddingType);
         command.Options.Add(_tensorType);
@@ -177,7 +194,19 @@ internal sealed class QuantizeCommand
 
         if (parseResult.GetValue(_imatrix) is { } imatrix)
         {
+            if (parseResult.GetValue(_calibrate) is not null)
+            {
+                throw new SampleException("--imatrix and --calibrate exclude each other.", ExitCodes.UsageError);
+            }
+
             options.Importance = LoadImportance(imatrix, output);
+        }
+        else if (parseResult.GetValue(_calibrate) is { } text)
+        {
+            var (statistics, _) = ImportanceCalibration.Collect(runtime, path, text, parseResult.GetValue(_chunk), parseResult.GetValue(_chunks),
+                parseResult.GetValue(_processOutput), parseResult.GetValue(_threads), output);
+            options.Importance = statistics.Entries.Values.Where(e => e.Counts.Any(c => c > 0)).ToDictionary(e => e.Weight, e => e.Importance(), StringComparer.Ordinal);
+            output.WriteLine($"Importance matrix: {options.Importance.Count} entries from the calibration pass.");
         }
 
         var result = PackageQuantizer.Quantize(path, parseResult.GetValue(_output), options);

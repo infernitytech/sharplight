@@ -93,6 +93,13 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
   `SHARPLIGHT_VK_PORTABILITY_FAST_MATH=1` keeps MoltenVK's default.
 - The Vulkan 1.3 features (`subgroupSizeControl`, `computeFullSubgroups`, `shaderIntegerDotProduct`) only count when the
   device reports Vulkan 1.3, since a 1.2 device (an older MoltenVK) could not enable them.
+- **32 KiB of shared memory.** A kernel declaring more makes MoltenVK fail pipeline creation (`ErrorInitializationFailed`)
+  or, at times, run without writing. Every tile choice must check `LoweringOptions.MaxSharedMemory`; the SIMT conv's
+  128x128 tile (33 024 bytes) did not until #323. A failed pipeline creation names the kernel (file, entry point, cache key).
+- **Unified memory.** The paravirtual device has one device-local heap whose host-visible types are not a BAR window: the
+  allocator only treats device-local host-visible memory as a window when the device also has host-visible system memory
+  (#323), so `DeviceMemoryLimits.HostVisibleDeviceMemory = 0` does not hide all staging memory there. It has no
+  `sparseBinding` either, so no buffer exceeds the largest allocation.
 
 On the CI runner (paravirtual GPU of an M1 VM; numbers are indicative only), Qwen2.5-0.5B-Instruct Q4_K_M with
 `--bench 128` runs 610 tok/s prefill and 57 tok/s decode through MoltenVK (round 2; round 1: 544 / 53.6) (485 dispatches and 340 barriers per decode

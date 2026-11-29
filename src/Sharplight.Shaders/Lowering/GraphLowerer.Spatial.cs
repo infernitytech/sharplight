@@ -197,6 +197,9 @@ public sealed partial class GraphLowerer
 
     private sealed record ConvCfg(ConvTile Tile, int Split, long Kps);
 
+    /// <summary>Shared memory of a conv_gemm tile: <c>As[BK][BM + 1]</c> and <c>Bs[BK][BN + 1]</c> floats.</summary>
+    private static long ConvSharedBytes(ConvTile t) => 4L * ConvBK * (t.BM + 1 + t.BN + 1);
+
     /// <summary>Most output channels of a single-group convolution served by conv_narrow.</summary>
     private const long ConvNarrowMaxOutputs = 8;
 
@@ -210,6 +213,13 @@ public sealed partial class GraphLowerer
         long Units(long wgs, ConvTile t) => weighted ? Math.Max(1, wgs * t.NT / 256) : wgs;
         foreach (var t in s_convTiles)
         {
+            // The 128x128 tile needs 33 KB of shared memory: more than the 32 KiB of Apple GPUs (MoltenVK fails to create the
+            // pipeline, #323).
+            if (ConvSharedBytes(t) > _opt.MaxSharedMemory)
+            {
+                continue;
+            }
+
             // Avoid grossly oversized tiles for small problems.
             if (t.BM > 2 * Math.Max(OG, 16) && t.BM > 32)
             {

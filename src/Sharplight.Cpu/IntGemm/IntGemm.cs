@@ -285,23 +285,14 @@ internal static unsafe partial class IntGemm
     private static void Interleave4(int* r0, int* r1, int* r2, int* r3, int steps, int* dst, int ld)
     {
         int s = 0;
-        if (Sse2.IsSupported)
+        if (Sse2.IsSupported || AdvSimd.Arm64.IsSupported)
         {
+            // 4x4 int32 transposes (SSE2 unpacks / Arm64 zip1-zip2, see Transpose in IntGemm.PackDirect.cs).
             for (; s + 4 <= steps; s += 4)
             {
-                var a = Sse2.LoadVector128(r0 + s);
-                var b = Sse2.LoadVector128(r1 + s);
-                var c = Sse2.LoadVector128(r2 + s);
-                var d = Sse2.LoadVector128(r3 + s);
-                var ab0 = Sse2.UnpackLow(a, b).AsInt64();    // a0 b0 a1 b1
-                var ab1 = Sse2.UnpackHigh(a, b).AsInt64();   // a2 b2 a3 b3
-                var cd0 = Sse2.UnpackLow(c, d).AsInt64();
-                var cd1 = Sse2.UnpackHigh(c, d).AsInt64();
-                int* o = dst + (long)s * ld;
-                Sse2.Store(o, Sse2.UnpackLow(ab0, cd0).AsInt32());
-                Sse2.Store(o + ld, Sse2.UnpackHigh(ab0, cd0).AsInt32());
-                Sse2.Store(o + 2 * ld, Sse2.UnpackLow(ab1, cd1).AsInt32());
-                Sse2.Store(o + 3 * ld, Sse2.UnpackHigh(ab1, cd1).AsInt32());
+                Transpose4x4(
+                    Vector128.Load(r0 + s), Vector128.Load(r1 + s), Vector128.Load(r2 + s), Vector128.Load(r3 + s),
+                    dst + (long)s * ld, ld);
             }
         }
 
