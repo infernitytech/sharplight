@@ -23414,6 +23414,41 @@ End to end: Qwen3-0.6B Q8_0 re-quantized with `sharplight-convert quantize -t q5
 ISA and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`; `IntDotSdotTests` covers the five formats (random rows, ggml fixture
 records, two rows vs one). The `int-dot neondot` / `int-dot neon` notices of the next macos.yml run carry the Arm64 numbers.
 
+### 184.1 Arm64 numbers from CI (#345): all five fused forms beat decode + dot on the N2 (1.2-2.8x); Q5_1 takes Q5_0's per-form spread
+
+`macos.yml` run [46239182931](https://github.com/infernitytech/sharplight/actions/runs/46239182931) on main, commit 28f9b18c (the
+first with #328 and #327's row pairs, before #342's per-form Q5_0 spread), job `linux-arm64` (Neoverse N2, 4 vCPU); raw annotations
+and test counts in [`bench/results/arm64-345/`](../bench/results/arm64-345) (`python3 bench/arm64/read_ci_results.py --run 46239182931`).
+
+`IntDotSdotTests.MatvecMicroBench`, one thread, 16 MiB of K = 1024 rows, weight GB/s (fused / decode = the fused speed-up over
+decode + dot; pairs = `FusedDot2` row pairs against one row at a time):
+
+| format | `neondot` decode + dot | `neondot` fused | fused / decode | pairs / fused | `neon` decode + dot | `neon` fused | fused / decode | pairs / fused |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| q4_1 | 3.5 | 6.2 | 1.75x | 1.18x | 1.8 | 4.7 | 2.62x | 1.09x |
+| q5_1 | 3.6 | 4.4 | 1.20x | 0.97x | 2.0 | 3.5 | 1.76x | 0.86x |
+| q5_k | 3.3 | 5.5 | 1.65x | 1.04x | 1.8 | 4.0 | 2.19x | 1.02x |
+| iq4_nl | 3.6 | 7.9 | 2.16x | 1.09x | 1.7 | 4.7 | 2.69x | 1.00x |
+| iq4_xs | 3.1 | 6.6 | 2.11x | 1.06x | 1.6 | 4.4 | 2.79x | 1.01x |
+| *q4_0 (§170)* | 3.6 | 6.0 | 1.65x | 1.41x | 1.7 | 4.7 | 2.73x | 1.00x |
+| *q5_0 (table)* | 3.5 | 4.1 | 1.14x | 1.20x | 1.9 | 3.9 | 2.08x | 0.96x |
+
+So the x86 emulation's ranking holds on the N2 (IQ4_NL / IQ4_XS gain most, Q5_1 least), with larger gains on `neon`, where decode +
+dot's widening products are slow. The codebook formats reach Q4_0's rate and beyond (the `tbl` lookup is no costlier than Q4_0's
+subtract), Q5_K is 0.9x Q4_K's fused rate (5.5 vs 6.3; the qh shifts), Q4_1's mins from the group sums cost nothing measurable.
+The row pairs add 0-18 % on the sdot form and nothing on `neon`, as for the K-quants in §183.
+
+Q5_1 is faster than decode + dot (1.20x / 1.76x) but, like Q5_0 in this run, it ran on the offset table `Q5SpreadTable`. In the
+same run the table / register comparison for Q5_0 was 4.6 vs 5.9 GB/s on `neondot` (cmtst 1.28x) and 3.8 vs 3.7 on `neon`, which
+is what made #342 pick the spread per form. Q5_1's blocks spread the fifth bit exactly as Q5_0's do (`Q5_1SdotBlock<TSpread>`), so
+since #345 Q5_1 follows the same per-form default: `Q5SpreadCompare` on the `sdot` forms, `Q5SpreadTable` on `neon`, and
+`SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces either (one- and two-row dots). The micro bench now prints a `q5_1 ... spread` line too,
+and `IntDotSdotTests.Q5SpreadsMatch` checks both spreads bit for bit on Q5_1. The Arm64 Q5_1 figures with the register spread come
+from the next macos.yml run (#M1_FOLLOWUP).
+
+Tests on the Arm64 runners in this run: Sharplight.Cpu.Tests 2382 passed / 0 failed (88 skipped) on the N2, its `neon`-tier run
+354 / 0 (1 skipped), so `IntDotSdotTests` passed on both forms there. M1_PLACEHOLDER
+
 ## 185. ONNX CPU: yolov10n PSA's `/model.10/Concat` with no copy left (the Split source `cv1` writes into the concat too, the ffn residual over its dead Split half; Concat 5 → 4 ops, 0.291-0.311 → 0.261-0.287 ms; whole-model minima within the host's noise) (AMD EPYC 7663, 8 threads, loaded shared host) (2026-11-29)
 
 Follow-up of §180 (issue #341). Data: `bench/results/s185` (`ab.sh`, interleaved main / branch, yolov10n b1,
