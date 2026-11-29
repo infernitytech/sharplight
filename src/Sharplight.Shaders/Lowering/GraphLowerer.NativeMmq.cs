@@ -29,7 +29,35 @@ public sealed partial class GraphLowerer
     /// True when prompt batches of [<paramref name="k"/>] weights of <paramref name="type"/> run on the hand-written int8 MMA GEMM: one of
     /// its formats, whole 256-value superblocks per row (K % 256 == 0, which also keeps Q8_0R rows 16-byte aligned).
     /// </summary>
-    private bool UseNativeMmq(DataType type, long k) => NativeMmqAvailable && NativeMmqFormat(type) != 0 && k % 256 == 0;
+    private bool UseNativeMmq(DataType type, long k) => NativeMmqAvailable && NativeMmqServes(type) && k % 256 == 0;
+
+    /// <summary>
+    /// True when the hand-written int8 MMA GEMM serves weights of <paramref name="type"/> on this target: one of its formats, Q6_K only
+    /// where it is preferred (<see cref="NativeMmqPreferred"/>); <c>SHARPLIGHT_NATIVE_MMQ_FORMATS</c> overrides the list.
+    /// </summary>
+    private bool NativeMmqServes(DataType type)
+    {
+        int format = NativeMmqFormat(type);
+        if (format == 0)
+        {
+            return false;
+        }
+
+        if (DiagnosticSwitches.NativeMmqFormats is { } only)
+        {
+            return only.Contains(format == 8 ? "q8_0" : $"q{format}_k");
+        }
+
+        return format != 6 || NativeMmqPreferred;
+    }
+
+    /// <summary>
+    /// True when the hand-written int8 MMA GEMM is preferred over the f16 GEMMs for all its formats from 65 rows
+    /// (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>, GeForce Ada; or forced with <c>SHARPLIGHT_NATIVE_MMQ=1</c>). Elsewhere
+    /// (Blackwell) it serves Q4_K / Q5_K from 256 rows and Q8_0 from 128, the matmuls Q8_0 takes the int8 GEMMs for anyway
+    /// (<see cref="MmqLargeOnlyFormats"/>), and leaves Q6_K to the f16 GEMMs.
+    /// </summary>
+    private bool NativeMmqPreferred => _opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || DiagnosticSwitches.NativeMmq == "1";
 
     /// <summary>
     /// Dynamic shared memory of one stage of <c>gemm_mmq_native.cu</c> for <paramref name="tileRows"/> tokens: the int8 activation rows
@@ -38,11 +66,14 @@ public sealed partial class GraphLowerer
     private static int NativeMmqStageBytes(int tileRows) => tileRows * 144 + tileRows * 32 + NativeMmqColumns * 144 + NativeMmqColumns * 64;
 
     /// <summary>
-    /// Activation rows from which the hand-written int8 MMA GEMM serves a matmul: from 65 (smaller batches keep the K-quant decode GEMM,
-    /// or the generated int8 GEMM for its formats). RTX 4090, µs at 33 / 48 / 64 rows against the K-quant decode GEMM: Q4_K [4096 → 12288]
-    /// 94 / 72 / 63 vs 62 / 52 / 66, Q6_K [12288 → 4096] 107 / 108 / 109 vs 70 / 66 / 74; at 128 rows 86 vs 156 (gemm_cm2) and 140 vs 166.
+    /// Activation rows from which the hand-written int8 MMA GEMM serves a matmul with weights of <paramref name="type"/>: from 65 where it
+    /// is preferred (smaller batches keep the K-quant decode GEMM, or the generated int8 GEMM for its formats; RTX 4090, µs at 33 / 48 / 64
+    /// rows against the K-quant decode GEMM: Q4_K [4096 → 12288] 94 / 72 / 63 vs 62 / 52 / 66, Q6_K [12288 → 4096] 107 / 108 / 109 vs
+    /// 70 / 66 / 74; at 128 rows 86 vs 156 (gemm_cm2) and 140 vs 166). Elsewhere Q8_0 from 128 and the K-quants from 256 rows (RTX PRO
+    /// 6000 prefill of 96 / 128 / 256 tokens against the f16 GEMMs: Mistral-7B Q4_K_M 0.75 / 0.85 / 1.02x, Qwen3.8-27B Q8_0 0.93 / 1.17 / 1.23x).
     /// </summary>
-    private static long NativeMmqMinRows => DiagnosticSwitches.NativeMmqMinRows ?? 65;
+    private long NativeMmqMinRowsFor(DataType type)
+        => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? 65 : type == ShaderTypes.Q8_0R ? 128 : 256);
 
     /// <summary>Token rows of the hand-written int8 MMA GEMM's tile for <paramref name="rows"/> rows: 64 up to 64 rows, else 128.</summary>
     private static int NativeMmqTileRows(long rows) => DiagnosticSwitches.NativeMmqTileRows ?? (rows <= 64 ? 64 : 128);
@@ -95,7 +126,7 @@ public sealed partial class GraphLowerer
             return null;
         }
 
-        long minRows = Math.Max(Math.Max(MmqMinRowsFor(weightA.Type, k), NativeMmqMinRows), fusedBelow + 1);
+        long minRows = Math.Max(Math.Max(MmqMinRowsFor(weightA.Type, k), NativeMmqMinRowsFor(weightA.Type)), fusedBelow + 1);
         long rowsMax = x.Shape[0];
         if (rowsMax < minRows)
         {
@@ -148,6 +179,10 @@ public sealed partial class GraphLowerer
         var buffer = SplitScratch(scratchBytes);
         var scratch = new TensorRef(buffer, 0, DataType.F32, [scratchBytes / 4], [1], null);
         var arrivals = SplitArrivals(columns * Grid.Div(rowsMax, configs.Min(c => c.TileRows)));
+        // The matmul's other launches (the f16 GEMM below minRows, emitted next) take the same slot: they never run in the same step,
+        // and keeping the rotation as without this GEMM keeps sibling matmuls (gate / up) on different slots, so they still run side
+        // by side below minRows (Mistral-7B Q4_K_M, 96-token prefill on the RTX PRO 6000: 14.2 → 13.3 ms).
+        _splitScratchNext--;
         var variants = configs.Select(c =>
         {
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", type.ByteSize(k) + "ull"), ("MQN_FMT", NativeMmqFormat(type)),
