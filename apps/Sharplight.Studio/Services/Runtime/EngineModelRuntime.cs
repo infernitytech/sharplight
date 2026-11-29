@@ -414,10 +414,13 @@ internal sealed class EngineModelRuntime : IModelRuntime
         return _selector.Usable(chosen);
     }
 
-    /// <summary>The GPUs a model can be split over: one entry per GPU, all of the first GPU's provider.</summary>
+    /// <summary>
+    /// The GPUs a model can be split over: one entry per GPU, all of the first one's provider; integrated GPUs only when there is no
+    /// discrete one (<see cref="ComputeDeviceOption.SplitCandidates"/>).
+    /// </summary>
     private List<ComputeDeviceOption> SplittableGpus()
     {
-        var gpus = _selector.Gpus.Select(gpu => gpu.Effective).ToList();
+        var gpus = ComputeDeviceOption.SplitCandidates(_selector.Gpus.Select(gpu => gpu.Effective));
         return gpus.Count == 0 ? [] : [.. gpus.Where(device => device.Provider == gpus[0].Provider)];
     }
 
