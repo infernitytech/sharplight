@@ -22481,6 +22481,83 @@ first run on main.
 Decode attention (T = 1, `RowTask`) at x86 `v128` is 17-19 % of a decode step for the same reason as item 1 (scalar f16 → f32 per
 key row); on Arm64 it is 4 % (§166), so it is left alone.
 
+## 172. ONNX CPU: R-CNN box head fc6 GEMM in L3-sized K chunks, activations packed by AVX transposes under the previous chunk (`MatMul.F32 1024x12544+Bias+Relu` 34.3 → 25.1 ms at avx512, 44.1 → 25.9 ms at avx2; ~0.74 → ~1.03 TFLOPS; vit b8 -8 %; outputs bit-identical) (Ryzen 9 7950X, 8 threads on one CCD) (2026-11-29)
+
+Follow-up of §165 (#304). Faster / Mask R-CNN's first box-head FC multiplies 1000 RoI rows of K = 12544 by a 1024 x 12544 f32 weight.
+It was the largest op of both models on the CPU (34-35 ms here, ~14 % of Mask R-CNN), at ~0.7 TFLOPS where vit's GEMMs on the same cores
+run at ~1.0.
+
+Where the time went (`SHARPLIGHT_BENCH=1 SHARPLIGHT_BENCH_K=12544 SHARPLIGHT_THREADS=8 taskset -c 8-15 ... -method "*BenchTests.MatMulThroughput"`,
+the new `f32 1000, 1024x12544` case):
+
+* Both packed operands are ~50 MB (activations 1000 x 12544 x 4 B, the prepacked weight 51 MB), and one CCD has a 32 MiB L3. The L2 row
+  blocking of §152 (`GemmBlockedBody`: 8 row blocks of 16 tiles x 8 panel groups) walks all of K per task. So every row block streamed the
+  whole weight from DRAM again (8 x 51 MB per run), and each panel group re-read its row block's packed activations.
+* The A pack (`PackBody`) was a scalar, branchy transpose of 12.5 M floats into a 50 MB buffer: 5-7 ms of the 35.
+  `SHARPLIGHT_CPU_NO_GEMM_L2=1` was no better (37-40 ms).
+
+The change (`MatMulOp.RunGemm` prepacked path, `Gemm.PackRows`):
+
+* `MatMulOp.GemmKChunk`: when the packed activations and weights together exceed half the last-level cache
+  (`CpuTopology.LastLevelCacheBytes`: the smallest highest-level cache of the allowed CPUs, from sysfs; 16 MiB when unknown), K is split
+  into equal chunks (multiples of `Gemm.KC`). Two activation buffers and the chunk's weight slice together fit a quarter of the L3: 512 for
+  fc6 on a 32 MiB L3 (24.5 chunks). The chunks run one after the other over all of `GemmBlockedBody`'s tasks. Each tile still sums its K
+  blocks in the same order, so outputs are bit for bit those of the unchunked order (`MatMulEpilogueTests.K_chunked_gemm_is_bit_identical`).
+  `SHARPLIGHT_CPU_NO_GEMM_K_CHUNK=1` turns it off.
+* The activations are packed per chunk into a chunk-sized buffer that stays in L3. Chunk c + 1's pack tasks are interleaved with chunk c's
+  GEMM tasks (`GemmChunkBody`, two buffers), so the DRAM reads of the activation rows overlap the arithmetic.
+* `Gemm.PackRows`: full 8-row (AVX-512 tile) and 6-row (AVX2 tile) A panels transpose 8 x 8 blocks with AVX unpack / shuffle / permute.
+  The 6-row form stores 8 lanes per k; the next k's store overwrites the two extra lanes, and the last block is left to the scalar loop. All
+  f32 GEMMs on activations use it (also the dequantizing path).
+
+Micro benchmark (p10 of 10 runs, 8 threads on cores 8-15, avx512; the host had other agents' jobs on the other CCD):
+
+| variant | ms | GFLOP/s |
+|---|---|---|
+| main | 34.7-37.2 | 690-740 |
+| K chunks of 1792 (L3/2 for A + B), A pack sequential per chunk | 27.1 | 949 |
+| same, the next chunk's pack interleaved with the GEMM tasks | 25.1-25.5 | 1006-1022 |
+| chunk budget L3/4 counting both A buffers (= 512, shipped) | 24.2-24.4 | 1053-1062 |
+| L3/16 (chunks of 256, 49 passes) | 23.8-24.0 | 1068-1081 |
+| L3/32 | 24.9 | 1031-1034 |
+| (vit shapes for scale: `f32 197, 3072x768` / `1576, 3072x768`) | | 1027 / 949 |
+
+The shipped L3/4 is within 1-2 % of the best (L3/16). Smaller chunks mean more barriers, and caches other than this CCD's 32 MiB may want
+more room.
+
+Per-op minima in the models (`SHARPLIGHT_CPU_PROFILE=min`, 10 runs, profiles in `bench/results/onnx-cpu-304/profile.*.txt`; photo
+references from `bench/onnx/make_photo_refs.py bus.jpg` as in §165: 39 / 32 detections):
+
+| tier | model | fc6 base → new ms | sum of per-op minima base → new ms |
+|---|---|---|---|
+| avx512 | Mask R-CNN | 34.30 → 25.06 | 245.2 → 237.0 |
+| avx512 | Faster R-CNN | 35.10 → 24.68 | 198.3 → 180.5 |
+| avx2 | Mask R-CNN | 44.14 → 25.93 | 317.5 → 260.8 |
+| avx2 | Faster R-CNN | 44.52 → 26.08 | 230.8 → 205.5 |
+
+The box head's second FC (1024x1024, not chunked) also gains from the vector pack: 2.17 → 1.99 ms.
+
+End to end, three interleaved rounds (`BASE=<main OnnxBench.dll> ORT_PYTHON=~/venvs/ort/bin/python bench/results/onnx-cpu-304/ab.sh`,
+then again with `SHARPLIGHT_CPU_ISA=avx2 TAG=avx2`; raw data `ab.jsonl`, table from `summarize.py`). Best min / best median ms:
+
+| tier | model | batch | new | main | ORT CPU 1.32 | new / main |
+|---|---|---|---|---|---|---|
+| avx512 | Faster R-CNN photo | 1 | 197.7 / 203.2 | 207.8 / 216.0 | 292.1 / 300.3 | 0.95 |
+| avx512 | Mask R-CNN photo | 1 | 256.2 / 264.9 | 261.2 / 269.3 | 312.9 / 351.0 | 0.98 |
+| avx512 | vit-base | 1 | 38.2 / 40.1 | 41.3 / 45.2 | 47.6 / 48.2 | 0.92 |
+| avx512 | vit-base | 8 | 307.0 / 312.1 | 334.2 / 340.4 | 345.7 / 351.1 | 0.92 |
+| avx512 | resnet50 | 1 / 8 / 16 | 9.5 / 74.4 / 154.2 (min) | 9.6 / 74.5 / 159.9 | 9.5 / 62.5 / 147.4 | 0.99 / 1.00 / 0.96 |
+| avx2 | Faster R-CNN photo | 1 | 240.7 / 249.0 | 239.0 / 248.9 | 281.4 / 289.3 | 1.01 |
+| avx2 | Mask R-CNN photo | 1 | 274.8 / 290.2 | 300.4 / 316.3 | 323.1 / 344.4 | 0.92 |
+| avx2 | vit-base | 1 / 8 | 42.2 / 314.0 (min) | 46.2 / 337.3 | 45.6 / 400.0 | 0.91 / 0.93 |
+| avx2 | resnet50 | 1 / 8 / 16 | 11.5 / 78.4 / 155.3 (min) | 10.7 / 74.7 / 157.1 | 9.5 / 60.8 / 135.4 | 1.07 / 1.05 / 0.99 |
+
+The end-to-end rows are noisier than the per-op minima: other agents' jobs ran on the other CCD and shared DRAM. ResNet-50 has no
+GEMM-path MatMul at these batches (convs plus one 1-row FC at b1), so its ±5-7 % at avx2 is noise. vit's gain comes from the vector A
+pack: its GEMMs fit the L3 and are not chunked. Every run passed parity, with worst RMS equal to main's.
+Tests: Sharplight.Cpu.Tests (new `K_chunked_gemm_is_bit_identical`, `K_chunk_sizes`, `CpuTopologyTests.ParsesSysfsCacheSizes`) at
+the default tier, `avx2` and `v128`; Sharplight.Import.Onnx.Tests.
+
 ## 173. JPEG 2000 tier-1 single-threaded: OpenJPEG-style stripe-column flags, MQ registers in locals and a branch-free MQ decision (1024x768 RGB, one core: lossless 320-358 → 192-220 ms, lossy 213-256 → 133-159 ms end to end, at or below Pillow / OpenJPEG 2.5.4's 223-273 / 145-162 ms on the same core; bit-identical output) (AMD Ryzen 9 9950X, shared host) (2026-11-29)
 
 Issue #297, follow-up of #255. After #255 the decoder was fast through parallel code-blocks, but a single core spent ~300 / 215 ms in

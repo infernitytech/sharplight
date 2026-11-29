@@ -58,6 +58,21 @@ internal sealed unsafe class MatMulOp : CpuOp
     /// </summary>
     private const int GemmL2ActivationBytes = 128 * KB;
 
+    /// <summary>
+    /// Share of the last-level cache (1 / this) above which a prepacked GEMM's packed operands (all activation tiles and all weight
+    /// panels) are processed in K chunks (#304, <see cref="GemmKChunk"/>).
+    /// </summary>
+    private const int GemmKChunkTriggerDivisor = 2;
+
+    /// <summary>
+    /// Share of the last-level cache (1 / this) that one K chunk's operands take: both activation buffers (the chunk being
+    /// multiplied and the next one being packed) and the weight slice (#304; L3/4 and L3/8 within 1 % on the 7950X, L3/2 3 % slower).
+    /// </summary>
+    private const int GemmKChunkCacheDivisor = 4;
+
+    /// <summary>Last-level cache size <see cref="GemmKChunk"/> plans for instead of the detected one when positive (tests).</summary>
+    internal static long CacheBytesOverride;
+
     /// <summary>Tasks per thread of the prepacked (L2-blocked) GEMM, for load balance with dynamic scheduling.</summary>
     private const int GemmTasksPerThread = 8;
     private const int IntDotMinRowsPerChunk = 16;
@@ -85,7 +100,6 @@ internal sealed unsafe class MatMulOp : CpuOp
     private readonly Action<int> _intDotBody;
     private readonly Action<int> _packBody;
     private readonly Action<int> _gemmBody;
-    private readonly Action<int> _gemmBlockedBody;
     private readonly Action<int> _prepackBody;
     private readonly bool _prepack;
     private readonly OutputEpilogue? _epilogue;
@@ -103,6 +117,16 @@ internal sealed unsafe class MatMulOp : CpuOp
     private int _mBlocks;
     private int _panelGroups;
     private int _panelsPerGroup;
+    private long _kb0;
+    private long _kb1;
+    private long _aK;
+    private float* _packNext;
+    private long _nextK0;
+    private long _nextK1;
+    private int _gemmTasks;
+    private int _packTasks;
+    private int _tilesPerPackTask;
+    private readonly Action<int> _gemmChunkBody;
 
     public override string Name => $"MatMul.{_fmt} {_n}x{_k}{_epilogue?.Label}";
 
@@ -145,7 +169,7 @@ internal sealed unsafe class MatMulOp : CpuOp
         _intDotBody = IntDotBody;
         _packBody = PackBody;
         _gemmBody = GemmBody;
-        _gemmBlockedBody = GemmBlockedBody;
+        _gemmChunkBody = GemmChunkBody;
         _prepackBody = PrepackPanel;
         _epilogue = epilogue;
         _epilogueBody = EpilogueBody;
@@ -354,8 +378,6 @@ internal sealed unsafe class MatMulOp : CpuOp
     {
         int mr = Gemm.MR;
         _mTiles = (int)((_m + mr - 1) / mr);
-        _apack = (float*)ThreadScratch.Get(ThreadScratch.Caller, (long)_mTiles * _k * mr * sizeof(float));
-        CpuParallel.For(_mTiles, _packBody);
 
         // Split the rows into blocks only as far as needed to give every thread work: each block dequantizes the weights again.
         _panels = (int)((_n + Gemm.NR - 1) / Gemm.NR);
@@ -383,11 +405,64 @@ internal sealed unsafe class MatMulOp : CpuOp
             _panelGroups = (int)Math.Clamp(((long)GemmTasksPerThread * threads + _mBlocks - 1) / _mBlocks, 1, _panels);
             _panelsPerGroup = (_panels + _panelGroups - 1) / _panelGroups;
             _panelGroups = (_panels + _panelsPerGroup - 1) / _panelsPerGroup;
-            CpuParallel.For(_panelGroups * _mBlocks, _gemmBlockedBody);
+
+            // Operands larger than the last-level cache: one K chunk at a time (#304). Each chunk's activations are packed by tasks
+            // interleaved with the previous chunk's GEMM tasks (two buffers), so their reads from memory overlap the arithmetic.
+            _aK = GemmKChunk(_mTiles * mr, _panels * Gemm.NR, _k);
+            long bufFloats = (long)_mTiles * _aK * mr;
+            bool chunked = _aK < _k;
+            float* bufs = (float*)ThreadScratch.Get(ThreadScratch.Caller, (chunked ? 2 : 1) * bufFloats * sizeof(float));
+            _gemmTasks = _panelGroups * _mBlocks;
+            _packTasks = Math.Min(_gemmTasks, _mTiles);
+            _tilesPerPackTask = (_mTiles + _packTasks - 1) / _packTasks;
+            _packTasks = (_mTiles + _tilesPerPackTask - 1) / _tilesPerPackTask;
+            _kb0 = 0;
+            _kb1 = _aK;
+            _apack = bufs;
+            CpuParallel.For(_mTiles, _packBody);
+            for (int c = 0; _kb0 < _k; c++)
+            {
+                _apack = bufs + (c & 1) * bufFloats;
+                _packNext = bufs + ((c + 1) & 1) * bufFloats;
+                _nextK0 = _kb1;
+                _nextK1 = Math.Min(_k, _nextK0 + _aK);
+                CpuParallel.For(_gemmTasks + (_nextK0 < _k ? _packTasks : 0), _gemmChunkBody);
+                _kb0 = _nextK0;
+                _kb1 = _nextK1;
+            }
+
             return;
         }
 
+        _aK = _k;
+        _kb0 = 0;
+        _kb1 = _k;
+        _apack = (float*)ThreadScratch.Get(ThreadScratch.Caller, (long)_mTiles * _k * mr * sizeof(float));
+        CpuParallel.For(_mTiles, _packBody);
         CpuParallel.For(_panels * _mBlocks, _gemmBody);
+    }
+
+    /// <summary>
+    /// K range (a multiple of <see cref="Gemm.KC"/>, or all of <paramref name="k"/>) that one pass of the prepacked GEMM covers
+    /// (#304). When the packed activations ([<paramref name="rows"/>, K]) and weights ([<paramref name="cols"/>, K]) together exceed
+    /// half the last-level cache, the weights would stream from memory once per row block (and the packed activations once per
+    /// panel group): K is then split into equal chunks whose two activation buffers and weight slice fit a quarter of it, run one
+    /// after the other over all tasks. Every tile still sums its K blocks in order, so the result is bit-identical. R-CNN's fc6
+    /// (1000 x 12544 · 12544 x 1024) on a 32 MiB L3: chunks of 512.
+    /// </summary>
+    internal static long GemmKChunk(long rows, long cols, long k)
+    {
+        long kc = Gemm.KC;
+        long l3 = CacheBytesOverride > 0 ? CacheBytesOverride : CpuTopology.LastLevelCacheBytes;
+        if (DiagnosticSwitches.NoGemmKChunk || (rows + cols) * sizeof(float) * k <= l3 / GemmKChunkTriggerDivisor)
+        {
+            return k;
+        }
+
+        long fit = Math.Max(kc, l3 / GemmKChunkCacheDivisor / ((2 * rows + cols) * sizeof(float)) / kc * kc);
+        long chunks = (k + fit - 1) / fit;
+        long even = ((k + chunks - 1) / chunks + kc - 1) / kc * kc;
+        return Math.Min(k, even);
     }
 
     /// <summary>Packs weight rows [panel·NR, panel·NR + NR) as [K][NR] (zero columns past N); panel p starts at p·K·NR.</summary>
@@ -408,28 +483,54 @@ internal sealed unsafe class MatMulOp : CpuOp
         }
     }
 
-    /// <summary>Packs MR activation rows as [K][MR] (zero rows past the end).</summary>
+    /// <summary>
+    /// Packs MR activation rows over the K range [<see cref="_kb0"/>, <see cref="_kb1"/>) as [K][MR] (zero rows past the end);
+    /// tile t starts at t·<see cref="_aK"/>·MR.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void PackBody(int tile)
+    {
+        PackTile(tile, _apack, _kb0, _kb1);
+    }
+
+    /// <summary>Packs tile <paramref name="tile"/>'s activation rows over [<paramref name="k0"/>, <paramref name="k1"/>) into <paramref name="buffer"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void PackTile(int tile, float* buffer, long k0, long k1)
     {
         int mr = Gemm.MR;
         long r0 = (long)tile * mr;
         int rows = (int)Math.Min(mr, _m - r0);
-        float* dst = _apack + (long)tile * _k * mr;
+        float* dst = buffer + (long)tile * _aK * mr;
         float** src = stackalloc float*[mr];
         for (int i = 0; i < mr; i++)
         {
-            src[i] = i < rows ? _xrows[r0 + i] : null;
+            src[i] = (i < rows ? _xrows[r0 + i] : _xrows[r0]) + k0;
         }
 
-        for (long k = 0; k < _k; k++)
+        Gemm.PackRows(src, mr, rows, k1 - k0, dst);
+    }
+
+    /// <summary>
+    /// One task of a K chunk of the prepacked GEMM: the first 2·<see cref="_packTasks"/> tasks alternate between a GEMM task of this
+    /// chunk and packing a group of activation tiles of the next chunk into the other buffer; the rest are GEMM tasks.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void GemmChunkBody(int task)
+    {
+        bool packs = _nextK0 < _k;
+        if (packs && task < 2 * _packTasks && (task & 1) == 1)
         {
-            float* d = dst + k * mr;
-            for (int i = 0; i < mr; i++)
+            int t0 = (task >> 1) * _tilesPerPackTask;
+            int t1 = Math.Min(_mTiles, t0 + _tilesPerPackTask);
+            for (int t = t0; t < t1; t++)
             {
-                d[i] = i < rows ? src[i][k] : 0f;
+                PackTile(t, _packNext, _nextK0, _nextK1);
             }
+
+            return;
         }
+
+        GemmBlockedBody(packs && task < 2 * _packTasks ? task >> 1 : packs ? task - _packTasks : task);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -493,7 +594,7 @@ internal sealed unsafe class MatMulOp : CpuOp
             bool accumulate = kb > 0;
             for (int t = t0; t < t1; t++)
             {
-                float* a = _apack + ((long)t * _k + kb) * mr;
+                float* a = _apack + ((long)t * _aK + kb - _kb0) * mr;
                 float* c = y + (long)t * mr * _n + n0;
                 int rows = (int)Math.Min(mr, _m - (long)t * mr);
                 if (rows == mr && cols == nr)
@@ -518,8 +619,9 @@ internal sealed unsafe class MatMulOp : CpuOp
     }
 
     /// <summary>
-    /// One row block and one group of panels of a prepacked GEMM: for every K block, each panel runs over all tiles of the block
-    /// while their packed activations stay in L2. Every output tile sums its K blocks in the same order as <see cref="GemmBody"/>.
+    /// One row block and one group of panels of a prepacked GEMM over the K chunk [<see cref="_kb0"/>, <see cref="_kb1"/>): for
+    /// every K block, each panel runs over all tiles of the block while their packed activations stay in L2. Every output tile sums
+    /// its K blocks in the same order as <see cref="GemmBody"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void GemmBlockedBody(int task)
@@ -534,7 +636,7 @@ internal sealed unsafe class MatMulOp : CpuOp
         int p0 = group * _panelsPerGroup;
         int p1 = Math.Min(_panels, p0 + _panelsPerGroup);
         float* y = (float*)_y.P;
-        for (long kb = 0; kb < _k; kb += kcMax)
+        for (long kb = _kb0; kb < _kb1; kb += kcMax)
         {
             int kc = (int)Math.Min(kcMax, _k - kb);
             bool accumulate = kb > 0;
@@ -546,7 +648,7 @@ internal sealed unsafe class MatMulOp : CpuOp
                 float* bpack = _bprepacked + ((long)panel * _k + kb) * nr;
                 for (int t = t0; t < t1; t++)
                 {
-                    float* a = _apack + ((long)t * _k + kb) * mr;
+                    float* a = _apack + ((long)t * _aK + kb - _kb0) * mr;
                     float* c = y + (long)t * mr * _n + n0;
                     int rows = (int)Math.Min(mr, _m - (long)t * mr);
                     if (rows == mr && cols == nr)
