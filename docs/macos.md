@@ -237,6 +237,18 @@ tiles there). The f32 GEMM is slower at prompt sizes everywhere measured, so the
 rows). The `Integer GEMM sweep` step (`bench/arm64/int_gemm_sweep.sh`, `int-gemm-sweep` notices) times the tile against the 4x4
 tile and the f32 GEMM at 128 rows and against the int-dot matvec at 8 / 16 / 32 rows for the next round.
 
+Sweep and tuning (#343, run 46239182931 on main, commit 28f9b18c; [benchmarks.md section 186](benchmarks.md)). On the Neoverse N2,
+prefill tok/s of the smoke model: 4x8 426.8, 4x4 366.6 and f32 GEMM 210.4 at 128 rows; tile against int-dot rows 293.1 / 78.4 at
+32 rows, 232.9 / 74.7 at 16 and 152.9 / 72.4 at 8. The int-dot rows do not scale with the rows above 4. So `MatMulOp.IntGemmMinRows`
+is now 8 on the `sdot` tile and stays 16 on x86, and 4x8 stays the default. The sweep now also times 5 and 6 rows, in one
+multi-line notice. The M1 VM's Qwen3-0.6B Q8_0 prefill was at 0.93x / 1.04x of llama.cpp (pp128 / pp512) in this run, against
+0.56x / 0.80x in run 46226283204. Sharplight's numbers stayed within the VM's noise, while llama.cpp's fell from 597 to 305 tok/s
+at pp128. `cpu_vs_llama.py` now profiles every model, not only the first. Tile epilogue: `sdot` chunks of symmetric formats store
+centered codes (Q4_0 u - 8, Q5_0 / MXFP4 u - 16, Q6_K u - 32, IQ grids u - 64; Q8_0 / IQ4 were already u - 128), so the tile
+skips the offset FMA. Q6_K sums its int8 sub-block scales in int32 and converts once per 32 values (`IntGemmChunkLayout`,
+`SHARPLIGHT_CPU_INT_GEMM_SUB_SCALES=0` for the per-16 float epilogue). Only the x86 emulation has checked this so far; the next run's
+`int-tile` notices measure it.
+
 Tier table of that run (Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, best prefill / best decode tok/s; the M1 VM is noisy, its medians
 are up to 36 % lower: `neon` 60.6, `v128` 106.4 prefill):
 

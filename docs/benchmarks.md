@@ -23336,3 +23336,73 @@ Tests: Sharplight.Cpu.Tests `ConcatInPlaceTests.SplitSourceUnderAnOverlappingInp
 with a reader of the Split half after the ffn's writer the residual keeps its buffer and the concat copies it — without the
 lower-time check that case gives wrong results), `DepthwiseShortcutTests` now expects no copied concat input; all 2439 tests at the
 default ISA, `v128` and `scalar`.
+
+## 186. Arm64 CPU: the `int-gemm-sweep` of #307 (Neoverse N2: the 4x8 `sdot` tile beats the int-dot rows already at 8 rows, 152.9 vs 72.4 tok/s; 4x8 beats 4x4 at 128 rows, 426.8 vs 366.6), so `IntGemmMinRows` = 8 on `neondot` (16 on x86); centered codes without the offset term for symmetric formats and int32 Q6_K sub-block scales in the tile (x86 emulation only so far) (GitHub `ubuntu-24.04-arm` / `macos-15` runners, AMD EPYC 7663 emulated `sdot`) (2026-11-29)
+
+#343, after #307 (§182). Source: macos.yml run 46239182931 on main (commit 28f9b18c, the first with #307's sweep step, #326, #327 and
+#328), `python3 bench/arm64/read_ci_results.py --run 46239182931`, output in
+[`bench/results/s186/`](../bench/results/s186).
+
+**Sweep** (`bench/arm64/int_gemm_sweep.sh`, Qwen2.5-0.5B-Instruct Q4_K_M smoke model, `SHARPLIGHT_CPU_ISA=neondot --cpu --bench N`,
+prefill median of 5, tok/s; Neoverse N2, 4 vCPU):
+
+| Rows | 4x8 tile | 4x4 tile (`_VECTORS=1`) | f32 GEMM (`_INT_GEMM=0`) | int-dot rows |
+| --- | --- | --- | --- | --- |
+| 128 | **426.8** | 366.6 | 210.4 | |
+| 32 | **293.1** | | | 78.4 (`_MIN_ROWS=33`) |
+| 16 | **232.9** | | | 74.7 (`_MIN_ROWS=33`) |
+| 8 | **152.9** (`_MIN_ROWS=6`) | | | 72.4 (default before #343) |
+
+The int-dot rows run at the same ~75 tok/s from 8 to 32 rows: above `FusedRowsMax` = 4 they decode every weight row into scratch and dot
+it with each activation row, so their time is linear in the rows. The tile is 2.1x faster at 8 rows and 3.7x at 32. Changes:
+
+- `MatMulOp.IntGemmMinRows` depends on the tier: 8 on the `sdot` tile, 16 on x86 (§150 measured the x86 tiles). A rough
+  estimate says the tile also wins at 5-7 rows: two 4-row tiles take about as long as at 8, while the int-dot rows scale down
+  to ~5/8 of 110.5 ms. That is not measured, so the sweep now also runs 6 and 5 rows (int-dot by default against
+  `_MIN_ROWS=5`). 8 rows is checked again as tile by default against `_MIN_ROWS=33`, and the sweep writes one multi-line notice
+  instead of one per run: GitHub keeps at most 10 notices per step. The minimum stays above `FusedRowsMax`, so verification
+  steps of up to 4 rows keep the row-invariant dots.
+- 4x8 stays the `neondot` default (`IntGemm.s_wide`): 1.16x the 4x4 tile at 128 rows.
+
+The M1 VM's sweep runs in the `macOS arm64 (Cpu + Vulkan via MoltenVK)` job, which was still running when this was written.
+
+**Tile** (`int-tile`, N2, one thread): group 32 120.4 GOP/s (signed 120.6), group 16 83.0, the same as in §182.
+
+**Q8_0 on the M1 VM** (step 3): the same run's `cpu_vs_llama.py` on the M1 has Qwen3-0.6B Q8_0 at 282.8 ± 26.1 tok/s pp128 against
+llama.cpp's 305.1 ± 32.6 (0.93x) and 268.0 ± 16.8 against 258.5 ± 30.7 at pp512 (1.04x). In §182 the ratios were 0.56x / 0.80x,
+against 597 tok/s for llama.cpp at pp128. Sharplight's own numbers barely moved (332 → 283, inside the VM's sd), while llama.cpp's
+halved, so most of the "0.56x" was the VM's noise on llama.cpp's side. The N2, which is quiet: Q8_0 386.8 vs 305.2 (1.27x) / 367.5 vs
+166.5 (2.21x). `cpu_vs_llama.py` still profiled only the first model, so it now runs a `SHARPLIGHT_CPU_PROFILE=1 --bench 512` of
+every model (one `cpu-profile: <host>: <model>` notice each), and the next run shows where Qwen3 Q8_0's prefill time goes. On the
+code side, PackB is not the limit at prompt sizes: `MatMulOp.RunIntGemm` packs each 8-column chunk once per K chunk and reuses it
+over all 32 row tiles of a 128-row pass (`int-pack`: a Q4_K 8 x 1536 panel is 1.40 µs of packing against 10.41 µs of tiles for
+12 tiles; at 32 tiles the packing is about 5 %).
+
+**Tile epilogue** (steps 3 and 4; code, x86 emulation only). The `sdot` tile's per-group float epilogue was
+`acc += float(sum) · a · dx + b · groupSum`, i.e. a convert, a multiply and two FMAs per accumulator. Group 16 (Q6_K) does that
+every 4 `sdot` steps instead of 8, which is why it runs at 0.69x of group 32.
+
+- *Centered codes* (`IntGemmChunkLayout.NoOffsets`): on `sdot` the codes of symmetric formats are stored as u minus their zero
+  point: Q4_0 u - 8, Q5_0 / MXFP4 u - 16, Q6_K u - 32, IQ2 / IQ3 grids u - 64. Q8_0 / IQ4_NL / IQ4_XS were already stored as
+  u - 128. The offsets are then exactly zero (b + c · m = -c · m + c · m), and the tile skips the `b · groupSum` FMA and the
+  group-sum broadcasts. Q8_0 / IQ4 results are bit-identical to before: their offsets were already zero, so the FMA added 0.
+  Q4_0 / Q5_0 / Q6_K / MXFP4 / IQ grids drop a cancelling term, so their float rounding changes slightly.
+- *Q6_K sub-block scales in int32* (`IntGemmChunkLayout.SubScales`, `IntGemm.SdotSubScales.cs`): the chunk keeps the activation
+  layout of group 16, but holds the int8 sub-block scales as int32 per 16 values and column, and d per 32 values and column. Per 32
+  values, the tile multiplies both halves' `sdot` sums by their scale (`mla`), adds them in int32 (|sum| < 2^25, exact in float),
+  and converts once: `acc += float(sum) · d · dx`. That is one `mla` per accumulator per 16 values, plus the group-32 epilogue without
+  the offset term. `SHARPLIGHT_CPU_INT_GEMM_SUB_SCALES=0` keeps the per-16 float epilogue, on centered codes.
+- x86 is unchanged: VNNI / `pmaddubsw` multiply unsigned codes, so they cannot center them.
+
+`IntGemmTests.MicroKernel` now also prints `NoOffsets` (group 32 signed, group 16) and `SubScales` (group 16) rows on `sdot`
+(6 `int-tile` notices). The emulated numbers are dominated by the SSSE3 `sdot` emulation (52 / 46 GOP/s for every layout) and say
+nothing about NEON. The next macos.yml run gives the N2 / M1 numbers: Q6_K group 16 SubScales against 83 / 151 GOP/s before, and
+the Offsets vs NoOffsets rows for group 32.
+
+Correctness: `IntGemmTests.PackBMatchesScalarInterleave` has a reference packer with the centering and sub-scales, and it checks
+that NoOffsets chunks really have zero offsets. `MatchesRowDots` compares every decoder format against the scalar row dot at
+1e-5 of the magnitude, and `MoeIntGemmTests` checks bit-for-bit equality with plain matmuls. All 2439 Sharplight.Cpu.Tests pass
+at the default ISA, `v128`, `scalar` and `v128` + `SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1` (also with `_SUB_SCALES=0`). Qwen3-0.6B
+`--logits` on a 40-token prompt with emulated `sdot`: Q8_0 is bit-identical with and without sub-scales. Q4_K_M with sub-scales
+is 0.098 RMS from the f32 GEMM, against 0.086 for the per-16 epilogue. Both are the int-dot level of drift (#125: 0.09), from
+8-bit activation rounding that amplifies float-order differences.
