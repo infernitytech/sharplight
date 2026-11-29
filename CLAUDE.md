@@ -214,6 +214,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   MiniCPM-V 4.7 (`minicpmv4_7`, #140): 4.6 plus canvas M-RoPE positions (`image_positions` `canvas`, `MiniCpmVCanvasPositions` mirrors
   transformers' `get_rope_index`, torch's float32 linspace included). llama.cpp HEAD positions the separators and following text differently, so
   transformers is the reference (its 4x text diverges from llama.cpp's); the tiny GGUF needs the converter's `--no-mtp`.
+  4.7 safetensors (#258) go through `MiniCpmV46HfMapping` too (model type → `image_positions`); real-model references and a tiny
+  Qwen3.5-MoE-text checkpoint (the 35B-A3B layout) are artifact `models/minicpmv47-hf-assets-issue-258.tar.gz`.
   LFM3-VL (`lfm3vl`, #109): convolution layers read their 3×3 neighbours through the `conv_neighbors` input (patches stay in merge-window order).
   Real-model references come from the release's own remote code (`lfm3vl_reference.py`): transformers 5.24's native `lfm3` drifts by ~0.1 logits
   past the 256-row sliding window (llama.cpp and Sharplight match the release code), and HF `generate` applies generation_config.json's
@@ -417,7 +419,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Codecs live in the leaf project `Sharplight.ImageCodecs` (`ImageCodec.Decode`): own JPEG, JPEG 2000, WebP, Netpbm and TIFF decoders
   bit-exact with Pillow (libjpeg-turbo / OpenJPEG / libwebp), which the node tests compare exactly — StbImageSharp's JPEG is ±2 off, so keep
   it for PNG / BMP / GIF only. `Sharplight.ImageCodecs.Tests` compares fixtures with Pillow decodes (`tools/gen-jpeg2000-tests.py`,
-  `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough).
+  `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough). `ImageCodec.Decode(data, maxPixels)` checks the header's size before
+  any image-sized allocation (`ImageTooLargeException`, #255; `ImageDecodeOp` passes its compiled bound) — a new decoder must call
+  `PixelLimit.Check` right after parsing its dimensions. JPEG 2000 tier-1 runs code-blocks in parallel and the wavelet column passes on
+  `Vector<T>` lanes; keep them bit-exact (no FMA, same operation order as the scalar lines).
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).

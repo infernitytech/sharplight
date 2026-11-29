@@ -4793,6 +4793,64 @@
               "sha256": "71bc942bf5e07b839a7e73e4c9faa2fa27f97993cddd124c63b5dcd66a432ee1"
             }
           ]
+        },
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 3978065835,
+          "companions": [],
+          "repository": "openbmb/MiniCPM-V-4.7-1B",
+          "revision": "ad9bf379feb71204c888b22923d63322452407f9",
+          "include": [
+            "chat_template.jinja",
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "preprocessor_config.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 7249,
+              "gitOid": "93107b9f70bdb7a39055d438779c52d5f3c8fc72"
+            },
+            {
+              "path": "config.json",
+              "size": 2575,
+              "gitOid": "f7e1c13b894ba935e120acdaf503a2515b13783a"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 132,
+              "gitOid": "4c73e409ffe7483d35ecb3b60dfb9cbd8def8912"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 3109054480,
+              "sha256": "8c4921ac83182c85190ad10c3aeb118d51e385d2d98ec13b88b514bbf6cac002"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 148,
+              "gitOid": "a7334d890fcf56c83bc3265d9f71f599b0048289"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 19992481,
+              "sha256": "33861e37bb955af1e3f3061182b820f347eba2b9c2c1011c82794bf0d6e77b54"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1436,
+              "gitOid": "466d7fce40974b9219aa237691e18ed980b34c29"
+            }
+          ]
         }
       ],
       "companions": [
@@ -4819,7 +4877,7 @@
       ],
       "verification": {
         "reference": "transformers, llama.cpp",
-        "summary": "64 greedy tokens and the canvas M-RoPE positions of every prompt row identical to transformers 5.24 (float32) for three image sizes (the overview alone; overview \u002B 1x2 slices), with the 16x and the 4x mmproj, CPU and GPU; the 16x text also identical to llama-mtmd-cli (HEAD ed2153e); tiny MiniCPM-V 4.7 towers (16x and 4x) vs transformers",
+        "summary": "64 greedy tokens and the canvas M-RoPE positions of every prompt row identical to transformers 5.24 (float32) for three image sizes (the overview alone; overview \u002B 1x2 slices), with the 16x and the 4x mmproj, CPU and GPU; the 16x text also identical to llama-mtmd-cli (HEAD ed2153e); tiny MiniCPM-V 4.7 towers (16x and 4x) vs transformers; the BF16 safetensors (#258): 64 greedy tokens and the canvas positions identical to transformers in float32 on the same weights for the three sizes, 16x and (downsample_mode 4x) 4x (CPU); tiny MiniCPM-V 4.7 checkpoints (16x, 4x and a Qwen3.5-MoE text model in the 35B-A3B\u0027s fused-expert layout) vs transformers from safetensors",
         "providers": [
           "CPU",
           "Vulkan"
@@ -4832,10 +4890,10 @@
         {
           "section": "1.3",
           "cells": {
-            "repositories": "openbmb/MiniCPM-V-4.7-1B-gguf",
-            "formats": "GGUF F16 \u002B mmproj (BF16; 16x and 4x)",
-            "verification": "64 greedy tokens and the canvas positions identical to transformers (three sizes, 16x and 4x mmproj, CPU and GPU) and, with the 16x mmproj, to llama-mtmd-cli; tiny MiniCPM-V 4.7 towers vs transformers",
-            "notes": "llama.cpp places the image\u0027s separator tokens and the text after it differently from transformers (its 4x text diverges); MiniCPM-V 4.7 35B-A3B (QWEN35MOE) not checked"
+            "repositories": "openbmb/MiniCPM-V-4.7-1B-gguf, openbmb/MiniCPM-V-4.7-1B",
+            "formats": "GGUF F16 \u002B mmproj (BF16; 16x and 4x), safetensors (BF16)",
+            "verification": "64 greedy tokens and the canvas positions identical to transformers (three sizes, 16x and 4x mmproj, CPU and GPU) and, with the 16x mmproj, to llama-mtmd-cli; tiny MiniCPM-V 4.7 towers vs transformers; safetensors: 64 greedy tokens and the canvas positions identical to transformers on the same weights (three sizes, 16x and 4x, CPU)",
+            "notes": "llama.cpp places the image\u0027s separator tokens and the text after it differently from transformers (its 4x text diverges); MiniCPM-V 4.7 35B-A3B (Qwen3.5-MoE text) only checked on a tiny checkpoint of its layout"
           }
         }
       ]

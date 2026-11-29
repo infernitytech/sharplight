@@ -83,10 +83,10 @@ public class MiniCpmVVisionTests
     }
 
     /// <summary>
-    /// MiniCPM-V 4.6 read from the release's safetensors (openbmb/MiniCPM-V-4.6 in ~/models/hf/MiniCPM-V-4.6, bf16; #142) against transformers in
-    /// float32 on the same weights (minicpmv_reference.py without <c>--mmproj</c>; reference-moon-*.json and the moon PNGs next to the checkpoint):
-    /// the same checks as the GGUF run. "4.6-4x" loads a copy of the checkpoint whose config.json sets <c>downsample_mode</c> 4x (no ViT merger)
-    /// against <c>--4x</c> references.
+    /// MiniCPM-V 4.6 and 4.7 read from the release's safetensors (openbmb/MiniCPM-V-4.6 in ~/models/hf/MiniCPM-V-4.6, #142; openbmb/MiniCPM-V-4.7-1B
+    /// in ~/models/hf/MiniCPM-V-4.7-1B, #258; bf16) against transformers in float32 on the same weights (minicpmv_reference.py without
+    /// <c>--mmproj</c>; reference-moon-*.json and the moon PNGs next to the checkpoint): the same checks as the GGUF run, for 4.7 the canvas positions
+    /// too. "-4x" loads a copy of the checkpoint whose config.json sets <c>downsample_mode</c> 4x (no ViT merger) against <c>--4x</c> references.
     /// </summary>
     [Theory]
     [InlineData("4.6", "448x448", false)]
@@ -101,14 +101,27 @@ public class MiniCpmVVisionTests
     [InlineData("4.6-4x", "896x448", true)]
     [InlineData("4.6-4x", "700x448", false)]
     [InlineData("4.6-4x", "700x448", true)]
+    [InlineData("4.7", "448x448", false)]
+    [InlineData("4.7", "448x448", true)]
+    [InlineData("4.7", "896x448", false)]
+    [InlineData("4.7", "896x448", true)]
+    [InlineData("4.7", "700x448", false)]
+    [InlineData("4.7", "700x448", true)]
+    [InlineData("4.7-4x", "448x448", false)]
+    [InlineData("4.7-4x", "448x448", true)]
+    [InlineData("4.7-4x", "896x448", false)]
+    [InlineData("4.7-4x", "896x448", true)]
+    [InlineData("4.7-4x", "700x448", false)]
+    [InlineData("4.7-4x", "700x448", true)]
     public void MiniCpmV_safetensors_match_transformers(string variant, string size, bool gpu)
     {
         bool fourX = variant.EndsWith("-4x", StringComparison.Ordinal);
-        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/hf/MiniCPM-V-4.6");
+        string version = fourX ? variant[..^3] : variant;
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), version == "4.6" ? "models/hf/MiniCPM-V-4.6" : "models/hf/MiniCPM-V-4.7-1B");
         string png = Path.Combine(dir, $"moon-{size}.png");
         string refPath = Path.Combine(dir, fourX ? $"reference-moon-4x-{size}.json" : $"reference-moon-{size}.json");
         Assert.SkipUnless(File.Exists(Path.Combine(dir, "model.safetensors")) && File.Exists(png) && File.Exists(refPath),
-            $"MiniCPM-V-4.6 safetensors, moon-{size}.png or its reference not available");
+            $"MiniCPM-V-{version} safetensors, moon-{size}.png or its reference not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
         string? copy = fourX ? FourXCopy(dir) : null;
@@ -129,7 +142,7 @@ public class MiniCpmVVisionTests
     // The checkpoint's files linked into a temporary folder whose config.json sets downsample_mode "4x".
     private static string FourXCopy(string dir)
     {
-        string copy = Directory.CreateTempSubdirectory("minicpmv4_6-4x-").FullName;
+        string copy = Directory.CreateTempSubdirectory("minicpmv-4x-").FullName;
         foreach (var file in Directory.EnumerateFiles(dir).Where(f => Path.GetFileName(f) != "config.json"))
         {
             File.CreateSymbolicLink(Path.Combine(copy, Path.GetFileName(file)), file);
