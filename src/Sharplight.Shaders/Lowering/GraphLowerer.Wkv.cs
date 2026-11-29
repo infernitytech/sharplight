@@ -86,6 +86,12 @@ public sealed partial class GraphLowerer
         }
     }
 
+    /// <summary>
+    /// Value channels per workgroup of the chunked Wkv7 scan: 16 on CUDA (rwkv7-g1h-1.5b, RTX PRO 4500, T = 2048 / 8192: scan 198 / 800 us
+    /// instead of 209 / 852 with 8, benchmarks §207), 8 on Vulkan (not measured); <c>SHARPLIGHT_WKV_CHUNK_BV</c> forces one.
+    /// </summary>
+    private int WkvChunkColumns => DiagnosticSwitches.WkvChunkColumns > 0 ? DiagnosticSwitches.WkvChunkColumns : _opt.Target == ShaderTarget.Ptx ? 16 : 8;
+
     /// <summary>Rows per chunk of the chunked Wkv7 form (fixed by <c>wkv7_chunked.slang</c>).</summary>
     private const int WkvChunkRows = 32;
 
@@ -98,13 +104,13 @@ public sealed partial class GraphLowerer
     /// </summary>
     private bool WkvChunkable(long n)
     {
-        return DiagnosticSwitches.DeltaChunked && DiagnosticSwitches.WkvChunked && n == 64 && DiagnosticSwitches.WkvChunkColumns is 8 or 16
+        return DiagnosticSwitches.DeltaChunked && DiagnosticSwitches.WkvChunked && n == 64 && WkvChunkColumns is 8 or 16
                && _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32 && Wkv7ChunkSharedBytes <= _opt.MaxSharedMemory;
     }
 
     /// <summary>
     /// Shared memory of <c>wkv7_chunk_prep</c> (N = 64, the largest of the three kernels): four f32 [32][32] matrices and four [32][64]
-    /// tiles, which also hold the five padded [32][65] input tiles of its first phase (48 KB).
+    /// tiles, which also hold the five [32][64] input tiles of its first steps (48 KB, so it fits NVIDIA Vulkan's limit).
     /// </summary>
     private const long Wkv7ChunkSharedBytes = (4L * WkvChunkRows * WkvChunkRows + 4 * WkvChunkRows * 64) * 4;
 
@@ -118,7 +124,7 @@ public sealed partial class GraphLowerer
         var r = t[0];
         long H = r.Shape[1];
         long N = r.Shape[2];
-        long bv = DiagnosticSwitches.WkvChunkColumns;
+        long bv = WkvChunkColumns;
         long maxRows = r.Shape[0];
         long scratchRows = maxRows + WkvChunkRows;
         long chunks = (maxRows + WkvChunkRows - 1) / WkvChunkRows;

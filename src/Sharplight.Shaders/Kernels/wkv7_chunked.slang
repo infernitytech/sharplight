@@ -11,8 +11,8 @@
 // Everything but the two products with S0 is independent of the state, so three launches:
 //   wkv7_chunk_prep  per (head, chunk, run), all chunks in parallel: Qe (scratch, by token row), Yv (into y), Ac | Hc (scratch, by chunk slot).
 //                    The intra-chunk matrices take exp(G_x - G_s) per element (every exponent <= 0), so no factor overflows whatever the
-//                    decay (FLA's decay-scaled k / q factorization would need 16-row sub-chunks for that); the solve is a forward
-//                    substitution, one column per thread in registers.
+//                    decay (FLA's decay-scaled k / q factorization would need 16-row sub-chunks for that); (I - Ab)^-1 comes from a forward
+//                    substitution in one warp (a column per lane, in registers), W and Uv are products with it on all threads.
 //   wkv7_chunk_scan  per (head, BV value channels, run), sequential over the run's chunks: S0^T <- Ac S0^T + Hc; each chunk's S0^T replaces
 //                    the Hc block it has read (Hc is not needed any more), so the slot then holds Ac | S0^T.
 //   wkv7_chunk_out   per (head, chunk, run), all chunks in parallel: y += Qe S0^T.
@@ -103,24 +103,35 @@ uint wkv_chunk_base(Wkv7ChunkParams p, uint z)
 
 #ifdef KERNEL_WKV7_CHUNK_PREP
 // ---------------------------------------------------------------------------------------------
-// Workgroup (head h, chunk c of run z), 256 threads. Shared layout (floats, [CH][N] tiles of 2048 and [CH][CH] matrices of 1024), by step:
-//   1     a, r, k, b, G at 2048, 4096, 6144, 8192, 10240 (rows XOR-swizzled, see RAW)
-//   2     Ab, Ak at 0, 1024 (free space)          3   Pb, Pk at 2048, 3072 (over a, read by step 2 only)
-//   4-7   V, W, Uv, K- at 4096, 6144, 8192, 10240 (over r, k, b, G); B- at 0 (over Ab and Ak, after the solves)
-// 48 KB in all, two workgroups per multiprocessor.
+// Workgroup (head h, chunk c of run z), 256 threads; every step but the inverse runs on all of them. Shared memory in units of 1024 floats
+// (a [CH][CH] matrix takes one, a [CH][N] tile two), by step:
+//   1-3  0 Ab, 1 Ak; 2-3 a (RAW), then Pb, Pk (step 3); 4-5 r, 6-7 k, 8-9 b, 10-11 G (RAW); 0 also holds the prefix sums of step 1
+//   4    4-5 A~, 6-7 V (plain rows)          5   8 Inv = (I - Ab)^-1 (warp 0), 10-11 X = Ak V (warps 4-7)
+//   6    W = Inv A~ over A~, Uv = Inv X over X          7   Qe, Yv out; 8-9 K-, 0-1 B-          8   B-^T W, Hc out
+// 48 KB in all, two workgroups per multiprocessor. The matrices are stored whole (zeros above the diagonal), so the products of steps 5-7
+// run over full 4- / 8-row blocks of s. Thread (warp rg = tid / 32, lane l) owns rows rg + 8 i (i < 4), columns l and l + 32 of every
+// [CH][N] operand it keeps in registers (A~, R~, K-, B-, W, Uv; register tiles that reuse each shared load 2-4 times, rows balanced
+// over the triangular sums); in step 1 thread (seg = tid / N, jc = tid % N) loads rows 8 seg .. 8 seg + 7 of channel jc.
 #define NTH 256
 #define MP CH
-#define O_MAT (CH * MP)
-#define O_V (4 * O_MAT)
-#define O_W (O_V + CH * N)
-#define O_U (O_W + CH * N)
-#define O_K (O_U + CH * N)
-#define O_A (2 * O_MAT)
-#define O_R O_V
-#define O_KR O_W
-#define O_BR O_U
-#define O_G O_K
-#define SM_FLOATS (O_K + CH * N)
+#define UNIT (CH * CH)
+#define O_AB 0
+#define O_AK UNIT
+#define O_A (2 * UNIT)
+#define O_PB (2 * UNIT)
+#define O_PK (3 * UNIT)
+#define O_R (4 * UNIT)
+#define O_KR (6 * UNIT)
+#define O_BR (8 * UNIT)
+#define O_G (10 * UNIT)
+#define O_AT (4 * UNIT)
+#define O_V (6 * UNIT)
+#define O_INV (8 * UNIT)
+#define O_X (10 * UNIT)
+#define O_KM (8 * UNIT)
+#define O_BM 0
+#define SM_FLOATS (12 * UNIT)
+#define OWN 4   // own rows per thread (rg + 8 i), each in columns l and l + 32
 groupshared float sm[SM_FLOATS];
 // Element (row t, channel j) of an input tile: channel bits 2-4 flipped by the row's 4-row block, so that the lanes of the intra-chunk
 // products (4 channels x up to 8 row blocks) hit different banks and a row read by consecutive channels stays conflict-free.
@@ -153,42 +164,45 @@ void wkv7_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
     uint row0 = uint(run.y) + start;
     uint nv = min((c + 1) * CH - shift, n) - start;
     uint slot = wkv_chunk_base(p, gid.z) + c;
+    uint seg = tid / N, jc = tid % N;
+    uint rg = tid / 32, l = tid % 32;
 
-    // 1. a, r, k, b and log w of the chunk (rows past its end: zero inputs, no decay); G by a prefix sum per channel.
-    for (uint e = tid; e < CH * N; e += NTH)
+    // 1. a, r, k, b and log w of rows 8 seg .. of channel jc (rows past the chunk's end: zero inputs, no decay); G by a prefix sum per
+    // channel, in registers within the 8 rows, then over the segments.
+    float lw[8];
+    [ForceUnroll]
+    for (uint i = 0; i < 8; i++)
     {
-        uint t = e / N, j = e % N, o = RAW(t, j);
+        uint t = 8 * seg + i, o = RAW(t, jc);
         bool live = t < nv;
-        uint64_t at = (uint64_t(row0 + t) * H + h) * N + j;
+        uint64_t at = (uint64_t(row0 + t) * H + h) * N + jc;
         sm[O_A + o] = live ? p.a[at] : 0.0;
         sm[O_R + o] = live ? p.r[at] : 0.0;
         sm[O_KR + o] = live ? p.k[at] : 0.0;
         sm[O_BR + o] = live ? p.b[at] : 0.0;
-        sm[O_G + o] = live ? max(log(p.w[at]), LW_MIN) : 0.0;
+        lw[i] = live ? max(log(p.w[at]), LW_MIN) : 0.0;
+        if (i > 0) lw[i] += lw[i - 1];
     }
+    sm[O_AB + tid] = lw[7];
     GroupMemoryBarrierWithGroupSync();
-    if (tid < N)
     {
-        float g = 0.0;
-        for (uint t = 0; t < CH; t++)
-        {
-            g += sm[O_G + RAW(t, tid)];
-            sm[O_G + RAW(t, tid)] = g;
-        }
+        float off = 0.0;
+        for (uint s = 0; s < seg; s++) off += sm[O_AB + s * N + jc];
+        [ForceUnroll]
+        for (uint i = 0; i < 8; i++) sm[O_G + RAW(8 * seg + i, jc)] = lw[i] + off;
     }
     GroupMemoryBarrierWithGroupSync();
 
     // Intra-chunk matrices: lane group of 4 (lanes 4 x + jr) per 4x4 tile, lane jr summing the channels j = 4 jj + jr; Ab / Ak in step 2,
     // Pb / Pk in step 3 (32 accumulators each). Tile entries above the diagonal (whose exponents may be positive) are discarded by the
-    // selects. Thread (part = tid / N, column jc) later holds one decay-scaled column.
+    // selects (and the upper tiles, which no lane sums, come out as zeros).
     uint tile = tid / 4, jr = tid % 4;
     uint2 tbs = wkv_tile(tile);
     uint t0 = tbs.x * 4, s0 = tbs.y * 4;
-    uint part = tid / N, jc = tid % N;
     bool tiled = tid < 160;   // the warps holding the lower tiles (0 .. 35) and a few upper ones
     float m0[16], m1[16];
 
-    // 2. Ab, Ak; A~ = a (.) Gamma_{t-1} (part 1) into registers.
+    // 2. Ab, Ak; A~ = a (.) Gamma_{t-1} of the own rows into registers.
     [ForceUnroll]
     for (uint e = 0; e < 16; e++)
     {
@@ -223,11 +237,12 @@ void wkv7_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
             }
         }
     }
-    float xv[CH];
-    if (part == 1)
+    float xa[2 * OWN];
+    [ForceUnroll]
+    for (uint e = 0; e < 2 * OWN; e++)
     {
-        [ForceUnroll]
-        for (uint t = 0; t < CH; t++) xv[t] = sm[O_A + RAW(t, jc)] * (t > 0 ? exp(sm[O_G + RAW(t - 1, jc)]) : 1.0);
+        uint t = rg + 8 * (e / 2), j = l + 32 * (e % 2);
+        xa[e] = sm[O_A + RAW(t, j)] * (t > 0 ? exp(sm[O_G + RAW(t - 1, j)]) : 1.0);
     }
     [ForceUnroll]
     for (uint e = 0; e < 16; e++)
@@ -242,13 +257,13 @@ void wkv7_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
         if (jr == 0)
         {
             uint o = t * MP + s;
-            sm[o] = s < t ? m0[e] : 0.0;
-            sm[O_MAT + o] = s < t ? m1[e] : 0.0;
+            sm[O_AB + o] = s < t ? m0[e] : 0.0;
+            sm[O_AK + o] = s < t ? m1[e] : 0.0;
         }
     }
     GroupMemoryBarrierWithGroupSync();   // a is read for the last time
 
-    // 3. Pb, Pk (over a).
+    // 3. Pb, Pk (over a); R~ = r (.) Gamma_t, K- / B- = k / b (.) Gamma_L / Gamma_t of the own rows into registers; Gamma_L into the slot.
     [ForceUnroll]
     for (uint e = 0; e < 16; e++)
     {
@@ -283,6 +298,18 @@ void wkv7_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
             }
         }
     }
+    float xr[2 * OWN], xk[2 * OWN], xb[2 * OWN];
+    [ForceUnroll]
+    for (uint e = 0; e < 2 * OWN; e++)
+    {
+        uint t = rg + 8 * (e / 2), j = l + 32 * (e % 2);
+        float g = sm[O_G + RAW(t, j)];
+        float dl = exp(sm[O_G + RAW(CH - 1, j)] - g);
+        xr[e] = sm[O_R + RAW(t, j)] * exp(g);
+        xk[e] = sm[O_KR + RAW(t, j)] * dl;
+        xb[e] = sm[O_BR + RAW(t, j)] * dl;
+    }
+    if (seg == 0) p.ac[(uint64_t(slot) * H + h) * SLOT + 2 * N * N + jc] = exp(sm[O_G + RAW(CH - 1, jc)]);
     [ForceUnroll]
     for (uint e = 0; e < 16; e++)
     {
@@ -296,153 +323,179 @@ void wkv7_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
         if (jr == 0)
         {
             uint o = t * MP + s;
-            sm[2 * O_MAT + o] = s <= t ? m0[e] : 0.0;
-            sm[3 * O_MAT + o] = s <= t ? m1[e] : 0.0;
+            sm[O_PB + o] = s <= t ? m0[e] : 0.0;
+            sm[O_PK + o] = s <= t ? m1[e] : 0.0;
         }
     }
+    GroupMemoryBarrierWithGroupSync();   // r, k, b and G are read for the last time
 
-    // 4. Decay-scaled columns: R~ = r (.) Gamma_t (part 0) into the Qe scratch (completed in place by step 4b), K- / B- = k / b (.)
-    // Gamma_L / Gamma_t (parts 2, 3) into registers; Gamma_L into the slot. Then V, A~ (the right-hand side of the W solve) and K-
-    // into their tiles (over r, k and G).
-    float gl = sm[O_G + RAW(CH - 1, jc)];
-    if (part != 1)
+    // 4. A~ and V as plain rows (over r and k).
+    [ForceUnroll]
+    for (uint e = 0; e < 2 * OWN; e++)
     {
-        [ForceUnroll]
-        for (uint t = 0; t < CH; t++)
-        {
-            float g = sm[O_G + RAW(t, jc)];
-            if (part == 0)
-            {
-                if (t < nv) p.qe[(uint64_t(row0 + t) * H + h) * N + jc] = sm[O_R + RAW(t, jc)] * exp(g);
-            }
-            else
-            {
-                xv[t] = sm[(part == 2 ? O_KR : O_BR) + RAW(t, jc)] * exp(gl - g);
-            }
-        }
-    }
-    if (part == 0) p.ac[(uint64_t(slot) * H + h) * SLOT + 2 * N * N + jc] = exp(gl);
-    GroupMemoryBarrierWithGroupSync();
-    for (uint e = tid; e < CH * N; e += NTH)
-    {
-        uint t = e / N, j = e % N;
+        uint t = rg + 8 * (e / 2), j = l + 32 * (e % 2);
+        sm[O_AT + t * N + j] = xa[e];
         sm[O_V + t * N + j] = t < nv ? p.v[(uint64_t(row0 + t) * H + h) * N + j] : 0.0;
     }
-    if (part == 1 || part == 2)
-    {
-        [ForceUnroll]
-        for (uint t = 0; t < CH; t++) sm[(part == 1 ? O_W : O_K) + t * N + jc] = xv[t];
-    }
     GroupMemoryBarrierWithGroupSync();
 
-    // 4a. (I - Ab) W = A~ (part 1, column jc, forward substitution in place); Ak V (part 2) into the Uv tile. Dot products of row t of an
-    // intra-chunk matrix (at m) with column jc of a tile (at x) over s < sEnd, four independent sums.
-#define ROW_DOT(res, m, x, t, sEnd)                                                                                   \
-    {                                                                                                                 \
-        float d0_ = 0.0, d1_ = 0.0, d2_ = 0.0, d3_ = 0.0;                                                             \
-        uint s_ = 0;                                                                                                  \
-        for (; s_ + 4 <= (sEnd); s_ += 4)                                                                             \
-        {                                                                                                             \
-            d0_ += sm[(m) + (t) * MP + s_] * sm[(x) + s_ * N + jc];                                                   \
-            d1_ += sm[(m) + (t) * MP + s_ + 1] * sm[(x) + (s_ + 1) * N + jc];                                         \
-            d2_ += sm[(m) + (t) * MP + s_ + 2] * sm[(x) + (s_ + 2) * N + jc];                                         \
-            d3_ += sm[(m) + (t) * MP + s_ + 3] * sm[(x) + (s_ + 3) * N + jc];                                         \
-        }                                                                                                             \
-        for (; s_ < (sEnd); s_++) d0_ += sm[(m) + (t) * MP + s_] * sm[(x) + s_ * N + jc];                             \
-        res = (d0_ + d1_) + (d2_ + d3_);                                                                              \
-    }
-    if (part == 1)
+    // 5. Inv = (I - Ab)^-1 (warp 0, lane = column, forward substitution in registers; unit lower triangular, so x_t = e_t + sum_{s < t}
+    // Ab[t,s] x_s gives its column for every row); X = Ak V (warps 4-7: warp 4 + g rows g + 4 i (i < 8), columns l and l + 32; row block
+    // s4 of the sum only for the rows i >= s4 at or below it).
+    if (tid < CH)
     {
-        for (uint t = 1; t < CH; t++)
-        {
-            float d;
-            ROW_DOT(d, 0, O_W, t, t)
-            sm[O_W + t * N + jc] += d;
-        }
-    }
-    else if (part == 2)
-    {
+        // Column tid of Inv, row by row; the lane reads back only the entries it has written itself.
         for (uint t = 0; t < CH; t++)
         {
-            float d;
-            ROW_DOT(d, O_MAT, O_V, t, t)
-            sm[O_U + t * N + jc] = d;
+            float d0 = t == tid ? 1.0 : 0.0, d1 = 0.0;
+            uint s = 0;
+            for (; s + 2 <= t; s += 2)
+            {
+                d0 += sm[O_AB + t * MP + s] * sm[O_INV + s * MP + tid];
+                d1 += sm[O_AB + t * MP + s + 1] * sm[O_INV + (s + 1) * MP + tid];
+            }
+            if (s < t) d0 += sm[O_AB + t * MP + s] * sm[O_INV + s * MP + tid];
+            sm[O_INV + t * MP + tid] = d0 + d1;
         }
+    }
+    else if (tid >= 128)
+    {
+        uint g4 = rg - 4;
+        float acc[16];
+        [ForceUnroll]
+        for (uint e = 0; e < 16; e++) acc[e] = 0.0;
+        [loop]
+        for (uint s4 = 0; s4 < CH / 4; s4++)
+        {
+            [ForceUnroll]
+            for (uint q = 0; q < 4; q++)
+            {
+                uint s = 4 * s4 + q;
+                float v0 = sm[O_V + s * N + l], v1 = sm[O_V + s * N + l + 32];
+                [ForceUnroll]
+                for (uint i = 0; i < 8; i++)
+                {
+                    if (i < s4) continue;
+                    float m = sm[O_AK + (g4 + 4 * i) * MP + s];
+                    acc[2 * i] += m * v0;
+                    acc[2 * i + 1] += m * v1;
+                }
+            }
+        }
+        [ForceUnroll]
+        for (uint e = 0; e < 16; e++) sm[O_X + (g4 + 4 * (e / 2)) * N + l + 32 * (e % 2)] = acc[e];
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // 4b. Uv = (I - Ab)^-1 (Ak V) (part 3, column jc, in place); Qe += Pb W (part 0, column jc, in the scratch).
-    if (part == 3)
+    // 6. W = Inv A~, Uv = Inv X (in place: own elements into registers first; row block b of the sum only for the own rows i >= b).
+    float xw[2 * OWN], xu[2 * OWN];
+    [ForceUnroll]
+    for (uint e = 0; e < 2 * OWN; e++)
     {
-        for (uint t = 1; t < CH; t++)
-        {
-            float d;
-            ROW_DOT(d, 0, O_U, t, t)
-            sm[O_U + t * N + jc] += d;
-        }
+        xw[e] = 0.0;
+        xu[e] = 0.0;
     }
-    else if (part == 0)
-    {
-        for (uint t = 0; t < nv; t++)
-        {
-            float d;
-            ROW_DOT(d, 2 * O_MAT, O_W, t, t + 1)
-            p.qe[(uint64_t(row0 + t) * H + h) * N + jc] += d;
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    // B- over Ab and Ak (not needed any more).
-    if (part == 3)
+    [loop]
+    for (uint b8 = 0; b8 < OWN; b8++)
     {
         [ForceUnroll]
-        for (uint t = 0; t < CH; t++) sm[t * N + jc] = xv[t];
-    }
-
-    // 5. Yv = Pk V + Pb Uv (into y), column jc; the rows split over the four parts by cost (row t takes 2 (t + 1) products).
-    {
-        uint tBeg = part == 0 ? 0u : part == 1 ? 16u : part == 2 ? 23u : 28u;
-        uint tEnd = min(nv, part == 0 ? 16u : part == 1 ? 23u : part == 2 ? 28u : 32u);
-        for (uint t = tBeg; t < tEnd; t++)
+        for (uint q = 0; q < 8; q++)
         {
-            float d0, d1;
-            ROW_DOT(d0, 3 * O_MAT, O_V, t, t + 1)
-            ROW_DOT(d1, 2 * O_MAT, O_U, t, t + 1)
-            p.y[(uint64_t(row0 + t) * H + h) * N + jc] = d0 + d1;
+            uint s = 8 * b8 + q;
+            float a0 = sm[O_AT + s * N + l], a1 = sm[O_AT + s * N + l + 32];
+            float x0 = sm[O_X + s * N + l], x1 = sm[O_X + s * N + l + 32];
+            [ForceUnroll]
+            for (uint i = 0; i < OWN; i++)
+            {
+                if (i < b8) continue;
+                float m = sm[O_INV + (rg + 8 * i) * MP + s];
+                xw[2 * i] += m * a0;
+                xw[2 * i + 1] += m * a1;
+                xu[2 * i] += m * x0;
+                xu[2 * i + 1] += m * x1;
+            }
         }
     }
     GroupMemoryBarrierWithGroupSync();
+    [ForceUnroll]
+    for (uint e = 0; e < 2 * OWN; e++)
+    {
+        uint t = rg + 8 * (e / 2), j = l + 32 * (e % 2);
+        sm[O_AT + t * N + j] = xw[e];
+        sm[O_X + t * N + j] = xu[e];
+    }
+    GroupMemoryBarrierWithGroupSync();
 
-    // 7. B-^T W (columns l, l + 32), Hc = K-^T V + B-^T Uv (columns l, l + 32 of Hc): warp w owns rows 8 w .. 8 w + 7,
+    // 7. Qe = R~ + Pb W (scratch), Yv = Pk V + Pb Uv (into y); K- and B- as plain rows (over Inv, and over Ab and Ak).
+    float yv[2 * OWN];
+    [ForceUnroll]
+    for (uint e = 0; e < 2 * OWN; e++) yv[e] = 0.0;
+    [loop]
+    for (uint b8 = 0; b8 < OWN; b8++)
+    {
+        [ForceUnroll]
+        for (uint q = 0; q < 8; q++)
+        {
+            uint s = 8 * b8 + q;
+            float w0 = sm[O_AT + s * N + l], w1 = sm[O_AT + s * N + l + 32];
+            float u0 = sm[O_X + s * N + l], u1 = sm[O_X + s * N + l + 32];
+            float v0 = sm[O_V + s * N + l], v1 = sm[O_V + s * N + l + 32];
+            [ForceUnroll]
+            for (uint i = 0; i < OWN; i++)
+            {
+                if (i < b8) continue;
+                float pb = sm[O_PB + (rg + 8 * i) * MP + s], pk = sm[O_PK + (rg + 8 * i) * MP + s];
+                xr[2 * i] += pb * w0;
+                xr[2 * i + 1] += pb * w1;
+                yv[2 * i] += pk * v0 + pb * u0;
+                yv[2 * i + 1] += pk * v1 + pb * u1;
+            }
+        }
+    }
+    [ForceUnroll]
+    for (uint e = 0; e < 2 * OWN; e++)
+    {
+        uint t = rg + 8 * (e / 2), j = l + 32 * (e % 2);
+        if (t < nv)
+        {
+            uint64_t at = (uint64_t(row0 + t) * H + h) * N + j;
+            p.qe[at] = xr[e];
+            p.y[at] = yv[e];
+        }
+        sm[O_KM + t * N + j] = xk[e];
+        sm[O_BM + t * N + j] = xb[e];
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // 8. B-^T W (columns l, l + 32), Hc = K-^T V + B-^T Uv (columns l, l + 32 of Hc): warp w owns rows 8 w .. 8 w + 7,
     // lane l the columns (stores of a warp are 32 consecutive floats).
-    uint wr = (tid / 32) * 8, l = tid % 32;
+    uint wr = rg * 8;
     float aA[16], aH[16];
     [ForceUnroll]
     for (uint e = 0; e < 16; e++)
     {
-        uint row = wr + e / 2, col = l + 32 * (e % 2);
         aA[e] = 0.0;
         aH[e] = 0.0;
     }
     for (uint t = 0; t < CH; t++)
     {
-        float xk[8], xb[8];
+        float qk[8], qb[8];
         [ForceUnroll]
         for (uint q = 0; q < 8; q++)
         {
-            xk[q] = sm[O_K + t * N + wr + q];
-            xb[q] = sm[t * N + wr + q];
+            qk[q] = sm[O_KM + t * N + wr + q];
+            qb[q] = sm[O_BM + t * N + wr + q];
         }
-        float yw0 = sm[O_W + t * N + l], yw1 = sm[O_W + t * N + l + 32];
+        float yw0 = sm[O_AT + t * N + l], yw1 = sm[O_AT + t * N + l + 32];
         float yv0 = sm[O_V + t * N + l], yv1 = sm[O_V + t * N + l + 32];
-        float yu0 = sm[O_U + t * N + l], yu1 = sm[O_U + t * N + l + 32];
+        float yu0 = sm[O_X + t * N + l], yu1 = sm[O_X + t * N + l + 32];
         [ForceUnroll]
         for (uint q = 0; q < 8; q++)
         {
-            aA[2 * q] += xb[q] * yw0;
-            aA[2 * q + 1] += xb[q] * yw1;
-            aH[2 * q] += xk[q] * yv0 + xb[q] * yu0;
-            aH[2 * q + 1] += xk[q] * yv1 + xb[q] * yu1;
+            aA[2 * q] += qb[q] * yw0;
+            aA[2 * q + 1] += qb[q] * yw1;
+            aH[2 * q] += qk[q] * yv0 + qb[q] * yu0;
+            aH[2 * q + 1] += qk[q] * yv1 + qb[q] * yu1;
         }
     }
     float* dst = p.ac + (uint64_t(slot) * H + h) * SLOT;
