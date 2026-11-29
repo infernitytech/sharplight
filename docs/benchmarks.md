@@ -23260,18 +23260,20 @@ first with #326), jobs `linux-arm64` (Neoverse N2, 4 vCPU), `macos` (Cpu + Vulka
 
 `IntDotSdotTests.MatvecMicroBench`, Q5_0, one thread, 16 MiB of K = 1024 rows, weight GB/s. The spread line times both
 spreads on the same rows; the fused line is the default dispatch of that build (the table) in a separate pass, so the two table
-figures differ by the run-to-run noise (≈ 10 %):
+figures differ by the run-to-run noise (≈ 10 %). The M1's "before" is the `macos` job of run 46226283204 (not in §170.1, which
+was written before that job finished):
 
 | host, tier | spread: table | spread: cmtst | cmtst / table | fused (table default) | fused before #326 (§170.1) | decode + dot |
 | --- | --- | --- | --- | --- | --- | --- |
 | N2 `neondot` | 4.4 | **5.7** | 1.30x | 3.9 | 4.3 | 3.4 |
 | N2 `neon` | **2.8** | 2.3 | 0.82x | 2.6 | 2.1 | 1.9 |
-| M1 `neondot` | 4.7 | **10.2** | 2.17x | 5.2 | – | 5.2 |
-| M1 `neon` | **3.0** | 2.7 | 0.90x | 3.0 | – | 3.6 |
+| M1 `neondot` | 4.7 | **10.2** | 2.17x | 5.2 | 7.3 | 5.2 |
+| M1 `neon` | **3.0** | 2.7 | 0.90x | 3.0 | 2.2 | 3.6 |
 
 So the table, llama.cpp's form, is slower than the register form wherever `sdot` does the products: there the vector pipes are not
 the bottleneck, and the table's per-8-values byte extract + `ldr d` + lane insert chain (integer and load pipes, a dependent
-`ins`) costs more than the 8 vector ops it saves. On the M1 the register form more than doubles. On `neon` (`smull` / `saddlp`
+`ins`) costs more than the 8 vector ops it saves. On the M1 the register form more than doubles, and the table lost 30 % against the old #302 spread there (7.3 → 5.2 GB/s);
+the register form (10.2) is 1.4x that old figure. On `neon` (`smull` / `saddlp`
 products, the vector pipes saturated) the table's saved vector ops win, by 10-20 %. Since this change the default is per form:
 `Q5SpreadCompare` on the `sdot` forms (`IntDotSdotNeon`, and the SSSE3 emulation, where §181's x86 numbers also favour it),
 `Q5SpreadTable` on `IntDotSdotWidenNeon`; `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one on every form. Both give the
