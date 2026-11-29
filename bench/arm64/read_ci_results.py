@@ -2,7 +2,8 @@
 """Prints the CPU-against-llama.cpp tables (#242) or the test results (--tests, #261) of the public mirror's macos.yml runs, without a token.
 
 bench/arm64/cpu_vs_llama.py writes its table and profile excerpt as ::notice annotations (the IntGemm micro kernel step "int-tile ...", #293; the IntGemm panel pack step "int-pack ...", #322; neondot prefill by rows "int-gemm-sweep ...", #307; the fused int-dot matvec step "int-dot ...", #302; the tiled attention step "attention ...", #303; the SiLU micro benchmark "silu ...", #376), tools/xunit-annotations.py the suites'
-counts and failed tests ("xunit-counts" notices, "xunit-failures <file>" errors), and the Studio job's Velopack step the tail of its
+counts and failed tests ("xunit-counts" notices, "xunit-failures <file>" errors), tools/xunit-run.py a suite's
+exit code and console tail when its process fails without a failed test to show ("xunit-exit <name>" errors, #392), and the Studio job's Velopack step the tail of its
 output when it fails ("velopack" errors, --velopack, #314); check-run annotations of a public repository are
 readable anonymously (job logs, step summaries and artifacts are not). Anonymous API calls are limited to
 60 per hour; set GITHUB_TOKEN to lift that.
@@ -17,7 +18,7 @@ import urllib.request
 
 API = "https://api.github.com"
 BENCH_TITLES = ("cpu-vs-llama.cpp", "cpu-profile", "int-tile", "int-pack", "int-gemm-sweep", "int-dot", "attention", "silu")
-TEST_TITLES = ("xunit-counts", "xunit-failures")
+TEST_TITLES = ("xunit-counts", "xunit-failures", "xunit-exit")
 VELOPACK_TITLES = ("velopack",)
 
 

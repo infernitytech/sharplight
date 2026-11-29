@@ -84,7 +84,7 @@ jobs:
               Sharplight.Vulkan.Tests|Sharplight.Import.Onnx.Conformance|Sharplight.Cuda.Tests) continue ;;
             esac
             echo "::group::$name"
-            if ! dotnet run --project "$project" -c Release --no-build -- -result-xml "$RUNNER_TEMP/test-results/$name.xml"; then
+            if ! python3 tools/xunit-run.py "$name" dotnet run --project "$project" -c Release --no-build -- -result-xml "$RUNNER_TEMP/test-results/$name.xml"; then
               # On a line of its own: a suite whose last output line has no line break would swallow the command (#384).
               printf '\n::error::%s failed\n' "$name"
               failed=1
