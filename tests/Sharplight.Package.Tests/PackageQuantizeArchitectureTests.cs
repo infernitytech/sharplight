@@ -211,6 +211,24 @@ public class PackageQuantizeArchitectureTests
     }
 
     [Fact]
+    public void Dsa_indexer_k_takes_the_attention_k_rules()
+    {
+        // llama.cpp's tensor_get_category finds "attn_k.weight" in blk.N.indexer.attn_k.weight (#346): attention k, so IQ3_XS lowers it to
+        // iq3_xxs (and 8 experts would raise it to q8_0, as on the tiny glm-dsa model) while indexer.attn_q_b keeps the mix type.
+        var names = new[] { "layers.0.attention.indexer.q_up.weight", "layers.0.attention.indexer.k.weight", "layers.0.attention.k.weight" };
+        foreach (var arch in new[] { "deepseek32", "glm-dsa" })
+        {
+            var plan = Plan(Model(arch, names), "IQ3_XS");
+            Assert.Equal(DataType.IQ3_XXS, plan["layers.0.attention.indexer.k.weight"]);
+            Assert.Equal(DataType.IQ3_XXS, plan["layers.0.attention.k.weight"]);
+            Assert.Equal(DataType.IQ3_S, plan["layers.0.attention.indexer.q_up.weight"]);
+        }
+
+        Assert.Equal(WeightCategory.AttentionK, QuantizationMixModel.CategoryOf("layers.3.attention.indexer.k.weight"));
+        Assert.Equal(WeightCategory.Other, QuantizationMixModel.CategoryOf("layers.3.attention.indexer.q_up.weight"));
+    }
+
+    [Fact]
     public void Low_bit_iq_ffn_down_rule_counts_tensors_not_layers()
     {
         // 16 layers: n_ffn_down / 8 = 2. With a shared expert per layer the third ffn_down tensor (layer 1's mlp.down) is past it.
