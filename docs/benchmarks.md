@@ -23245,3 +23245,32 @@ macos.yml run go here.
 Bit identity end to end: greedy text of Qwen3-0.6B Q8_0 and Qwen2.5-0.5B Q4_K_M (Q5_0 / Q8_0 / Q4_K / Q6_K tensors), 40 tokens, emulated
 sdot, is the same with `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` and `=1`. Tests: Sharplight.Cpu.Tests (2413) pass at the default ISA, with
 `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1`, at `scalar`, and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` with either Q5_0 spread.
+
+## 184. Arm64 CPU: fused NEON int-dot matvecs for Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328; x86 emulation: single-thread matvec 1.2-2.3x of decode + dot; Arm64 numbers from the next macos.yml run) (AMD Ryzen 9 9950X, loaded shared host, emulated `sdot`) (2026-11-29)
+
+The formats #302 left on Decode + Dot on the sdot tiers now decode in registers (`IntDot.FusedNeonExt.cs`), with the structure of
+§170: signed codes, `sdot` into int32 lanes, one float conversion per 32 values.
+
+- Q4_1 / Q5_1 / IQ4_NL: one generic 32-value block driver (`ISdotBlock32`; two blocks per iteration on their own accumulators). Q4_1
+  takes the nibbles 0..15 as codes, Q5_1 Q5_0's codes q - 16 (`Q5SpreadTable`) with the offset m + 16 d; the offset term
+  min * sum(x) comes from the activation row's group sums (scalar fma per block). IQ4_NL's codebook is a `tbl` (`IntDot.Lookup16`;
+  `pshufb` in the emulation).
+- Q5_K: Q4_K's kernel (mins from the group sums, shared `KMinsSdot`) on codes nibble | qh bit << 4 (qh shifted by two per sub-block pair).
+- IQ4_XS: the IQ4_NL lookup per sub-block, the 6-bit scale (ls - 32) multiplied in int32, d once per 256 values.
+- Two-row forms (`FusedDot2Sdot`) for all five, so MatMulOp's row pairs (#327) cover them.
+
+`IntDotSdotTests.MatvecMicroBench`, `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` (SSSE3 `sdot` emulation; only the
+ratio to decode + dot on the same emulated tier means anything), k = 1024, 16 MiB of rows, single thread:
+
+| format | decode + dot GB/s | fused GB/s | fused / decode | row pairs / fused |
+|---|---|---|---|---|
+| q4_1 | 4.6 | 7.4 | 1.61x | 0.98x |
+| q5_1 | 5.0 | 5.8 | 1.17x | 1.10x |
+| q5_k | 4.7 | 10.5 | 2.22x | 1.05x |
+| iq4_nl | 4.7 | 9.1 | 1.95x | 1.11x |
+| iq4_xs | 5.2 | 12.0 | 2.32x | 0.93x |
+
+End to end: Qwen3-0.6B Q8_0 re-quantized with `sharplight-convert quantize -t q5_k / q4_1 / q5_1 / iq4_nl / iq4_xs` gives the same
+40-token greedy text at `v128` with the emulated fused dots as with decode + dot. Tests: Sharplight.Cpu.Tests (2438) pass at the default
+ISA and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`; `IntDotSdotTests` covers the five formats (random rows, ggml fixture
+records, two rows vs one). The `int-dot neondot` / `int-dot neon` notices of the next macos.yml run carry the Arm64 numbers.
