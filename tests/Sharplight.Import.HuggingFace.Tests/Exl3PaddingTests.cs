@@ -135,6 +135,49 @@ public sealed class Exl3PaddingTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Cuts of padded checkpoints made with tools/truncate-hf-remote.py (DanyDA/Mellum-4b-base 6.0 bpw: MLP 8256 -> 8320, 3INST;
+    /// turboderp/gpt-oss-120b 2.00 bpw without its head: hidden size 2880 -> 2944 and padded biases, MUL1): every module has its real
+    /// shape, and its weight and bias are the corner of the padded ones. Skips when the cuts are absent.
+    /// </summary>
+    [Theory]
+    [InlineData("Mellum-4b-base-exl3-6.0bpw-cut", "model.layers.0.mlp.down_proj", 3072, 8256)]
+    [InlineData("Mellum-4b-base-exl3-6.0bpw-cut", "model.layers.0.mlp.gate_proj", 8256, 3072)]
+    [InlineData("gpt-oss-120b-exl3-2.00bpw-cut", "model.layers.0.self_attn.q_proj", 4096, 2880)]
+    [InlineData("gpt-oss-120b-exl3-2.00bpw-cut", "model.layers.0.self_attn.o_proj", 2880, 4096)]
+    [InlineData("gpt-oss-120b-exl3-2.00bpw-cut", "model.layers.0.mlp.experts.3.down_proj", 2880, 2880)]
+    public void PaddedCheckpointsAreTrimmed(string name, string module, int outputs, int inputs)
+    {
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/hf/quant/exl3", name);
+        if (!File.Exists(Path.Combine(dir, "model.safetensors")))
+        {
+            Assert.Skip("checkpoint not present");
+        }
+
+        using var config = HfConfig.Load(dir);
+        using var checkpoint = SafetensorsCheckpoint.Open(dir);
+        var resolved = HfExl3Weights.Resolve(config, checkpoint.Tensors);
+        var weight = resolved[module + ".weight"];
+        Assert.Equal([outputs, inputs], weight.Shape);
+        var actual = Read(weight);
+        var padded = HfExl3Weights.CreateDecoder(module, checkpoint.Tensors);
+        Assert.True(padded.Width > outputs || padded.Height > inputs);
+        var row = new byte[padded.Height * 2];
+        for (int n = 0; n < outputs; n++)
+        {
+            padded.DecodeRow(n, row);
+            Assert.True(row.AsSpan(0, inputs * 2).SequenceEqual(actual.AsSpan(n * inputs * 2, inputs * 2)), $"row {n}");
+        }
+
+        if (checkpoint.Tensors.TryGetValue(module + ".bias", out var bias))
+        {
+            var values = Read(bias);
+            Assert.Equal(values[..(outputs * 2)], Read(resolved[module + ".bias"]));
+            // The dropped tail is exllamav3's zero padding.
+            Assert.All(values[(outputs * 2)..], value => Assert.Equal(0, value));
+        }
+    }
+
     /// <summary>Reads a weight in pieces that split rows.</summary>
     private static byte[] Read(SafetensorsTensor tensor)
     {
