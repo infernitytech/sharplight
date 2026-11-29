@@ -387,7 +387,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (§175, #317): no gain on Zen 3, 5-10 % slower on the Zen 5 9950X with AVX-512 (also with plain loads); don't re-add it without a new idea.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
-  Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without
+  Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. `IsSupported` also creates a probe queue pair: GitHub's hosted runners have
+  a verbs adapter with an active port whose `ibv_create_qp` fails (EOPNOTSUPP), and the handshake treats that as no device (#384). Headers/libs without
   root: `apt-get download libibverbs-dev libibverbs1 libnl-3-200 libnl-route-3-200` + `dpkg-deb -x` (then `LD_LIBRARY_PATH`).
 - macOS / Arm64 (docs/macos.md): no Mac or Arm64 machine in the swarm; `.github/workflows/macos.yml` runs on GitHub's `macos-15` and
   `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). NEON code paths can

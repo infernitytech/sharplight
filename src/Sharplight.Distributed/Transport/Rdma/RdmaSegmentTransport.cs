@@ -38,15 +38,34 @@ public sealed class RdmaSegmentTransport : ISegmentTransport
     public string Name => "rdma";
 
     /// <summary>
-    /// Whether this machine has a usable RDMA device (libibverbs loads and a device port is active), and if not, why.
+    /// Whether this machine has a usable RDMA device (libibverbs loads, a device port is active and it creates a reliable-connected
+    /// queue pair), and if not, why.
     /// </summary>
+    /// <remarks>
+    /// The queue pair probe matters on virtual machines whose network adapter is a verbs device without RDMA (GitHub's hosted
+    /// runners: an active port, but <c>ibv_create_qp</c> fails with EOPNOTSUPP, #384).
+    /// </remarks>
     /// <param name="device">The device name, or null for any.</param>
     /// <param name="reason">Why not, when false.</param>
     public static bool IsSupported(string? device, out string? reason)
     {
         var provider = VerbsRdmaProvider.Open(device, port: 1, gidIndex: null);
         reason = provider.UnavailableReason;
-        return provider.Available;
+        if (!provider.Available)
+        {
+            return false;
+        }
+
+        try
+        {
+            provider.CreateQueuePair(new RdmaQueueShape(FrameHeader.Size + 1, 1, 1), localAddress: null).Dispose();
+            return true;
+        }
+        catch (IOException e)
+        {
+            reason = $"{provider.DeviceName} creates no queue pair: {e.Message}";
+            return false;
+        }
     }
 
     /// <inheritdoc/>
@@ -80,8 +99,17 @@ public sealed class RdmaSegmentTransport : ISegmentTransport
             if (provider.Available)
             {
                 var local = (socket.LocalEndPoint as IPEndPoint)?.Address;
-                queuePair = provider.CreateQueuePair(new RdmaQueueShape(_options.SlotBytes, _options.SendSlots, _options.ReceiveSlots),
-                    local is { IsIPv4MappedToIPv6: true } ? local.MapToIPv4() : local);
+                try
+                {
+                    queuePair = provider.CreateQueuePair(new RdmaQueueShape(_options.SlotBytes, _options.SendSlots, _options.ReceiveSlots),
+                        local is { IsIPv4MappedToIPv6: true } ? local.MapToIPv4() : local);
+                }
+                catch (IOException e)
+                {
+                    // A device that opens but creates no queue pair (a VM's verbs adapter without RDMA, #384) is no usable device:
+                    // offer no RDMA, so the peer and this side agree on the TCP fallback (or on the error without it).
+                    localReason = e.Message;
+                }
             }
 
             var hello = new RdmaHello(queuePair is not null, _options.SlotBytes, _options.ReceiveSlots, queuePair?.Address);

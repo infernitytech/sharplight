@@ -85,7 +85,8 @@ jobs:
             esac
             echo "::group::$name"
             if ! dotnet run --project "$project" -c Release --no-build -- -result-xml "$RUNNER_TEMP/test-results/$name.xml"; then
-              echo "::error::$name failed"
+              # On a line of its own: a suite whose last output line has no line break would swallow the command (#384).
+              printf '\n::error::%s failed\n' "$name"
               failed=1
             fi
             echo "::endgroup::"
