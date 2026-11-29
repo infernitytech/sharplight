@@ -85,4 +85,15 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Sharplight.Studio.Tests" />
   </ItemGroup>
+  <!-- Program.Version reports the package version (NuGetPackageVersion: 0.4.339-alpha.g62fe109c71 on main, 0.4.5 on a release
+       branch), which is what the Velopack feed and the published-build smoke test see; the informational version of a prerelease
+       carries the commit as build metadata instead (0.4.339-alpha+62fe109c71). -->
+  <Target Name="AddPackageVersionMetadata" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="GetBuildVersion">
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>PackageVersion</_Parameter1>
+        <_Parameter2>$(NuGetPackageVersion)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
 </Project>
