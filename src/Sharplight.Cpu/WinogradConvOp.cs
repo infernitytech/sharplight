@@ -59,19 +59,30 @@ internal sealed unsafe class WinogradConvOp : CpuOp
     public const int AutoMinBatch = 4;
 
     /// <summary>
+    /// Batch from which <c>auto</c> runs Winograd with AVX-512 when all CPUs of the process share one last-level cache
+    /// (<see cref="CpuTopology.SingleLastLevelCache"/>): Mask R-CNN's mask head (one image per detection) and ResNet-50 from
+    /// batch 16 (docs/benchmarks.md §165).
+    /// </summary>
+    public const int AutoMinBatch512 = 16;
+
+    /// <summary>
     /// When convs run on Winograd: <c>auto</c> (default) on tiers without AVX-512 from a batch of <see cref="AutoMinBatch"/>,
-    /// <c>n</c> &gt; 0 from a batch of n on every tier (<c>1</c>: always), <c>0</c> never; batches below the minimum take the
-    /// direct conv at run time. Read from <c>SHARPLIGHT_CPU_WINOGRAD</c>; tests and benchmarks set it to compare with the
-    /// direct channels-last conv. Measured on a Ryzen 9950X (docs/benchmarks.md §117): with AVX-512 the direct conv's 8x32
-    /// kernels beat Winograd inside models at batch 1 and 8; with AVX2 Winograd wins about 10 % of ResNet-50 at batch 8 and
-    /// loses at batch 1.
+    /// with AVX-512 from a batch of <see cref="AutoMinBatch512"/> when the process's CPUs share one last-level cache, <c>n</c>
+    /// &gt; 0 from a batch of n on every tier (<c>1</c>: always), <c>0</c> never; batches below the minimum take the direct
+    /// conv at run time. Read from <c>SHARPLIGHT_CPU_WINOGRAD</c>; tests and benchmarks set it to compare with the direct
+    /// channels-last conv. Measured on a Ryzen 9950X (docs/benchmarks.md §117, §165): with AVX-512 the direct conv's 8x32
+    /// kernels beat Winograd inside models at batch 1 and 8, and on threads spread over both CCDs at every batch (the tasks'
+    /// operand re-reads cross between the L3s); on 8 threads of one CCD Winograd takes 30-40 % off ResNet-50's 3x3 convs at
+    /// batch 16 / 32 and 40 % off Mask R-CNN's mask head (32 RoIs). With AVX2 Winograd wins about 10 % of ResNet-50 at batch
+    /// 8 and loses at batch 1.
     /// </summary>
     internal static string Policy { get; set; } = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_WINOGRAD") is { Length: > 0 } v ? v.Trim() : "auto";
 
     /// <summary>The smallest batch that runs on Winograd under <see cref="Policy"/>, or <see cref="int.MaxValue"/> for none.</summary>
     internal static int MinBatch => int.TryParse(Policy, out int n)
         ? n > 0 ? n : int.MaxValue
-        : CpuIsa.Use512 ? int.MaxValue : AutoMinBatch;
+        : !CpuIsa.Use512 ? AutoMinBatch
+        : CpuTopology.SingleLastLevelCache ? AutoMinBatch512 : int.MaxValue;
 
     private readonly CpuOp? _direct;  // runs batches below _minBatch
     private readonly int _minBatch;

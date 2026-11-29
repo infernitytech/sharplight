@@ -14,6 +14,7 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_PROFILE=1|true|min</c>: per-op timing report (<c>min</c>: minimum per op instance).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_POOL_SEPARABLE=1</c>: channels-last pooling always runs the direct window loop (no separable row / column passes).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1</c>: channel concats copy every input (producers never write into the concat's buffer).</item>
+/// <item><c>SHARPLIGHT_CPU_NO_CONV_PREFETCH=1</c>: the channels-last conv does not prefetch the next weight chunk into L2 (it does for tasks that stream weights larger than L2).</item>
 /// <item><c>SHARPLIGHT_CPU_WINOGRAD=auto|n|0</c>: from which batch (0: never) 3x3 stride-1 channels-last convs run by Winograd F(4x4, 3x3) (<see cref="WinogradConvOp.Policy"/>).</item>
 /// </list>
 /// </summary>
@@ -45,4 +46,10 @@ internal static class DiagnosticSwitches
     /// before #65, instead of the separable form for windows where it reads less.
     /// </summary>
     public static readonly bool NoPoolSeparable = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_POOL_SEPARABLE") == "1";
+
+    /// <summary>
+    /// True when the channels-last conv's tasks do not prefetch their next weight chunk into L2 (<c>SHARPLIGHT_CPU_NO_CONV_PREFETCH=1</c>),
+    /// as before #289.
+    /// </summary>
+    public static readonly bool NoConvPrefetch = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_CONV_PREFETCH") == "1";
 }
