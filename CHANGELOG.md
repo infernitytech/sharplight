@@ -3,11 +3,11 @@
 Release notes per version are in [docs/release-notes](docs/release-notes). Prereleases (`-alpha`) are built from `main` and
 have no curated notes; their changes are the commit log.
 
-## 0.4 (unreleased)
+## 0.4
 
 Metal and Arm64 CPU performance, CUDA int8 prompt GEMMs on Ada and Blackwell, many new model architectures and vision towers, time
 series, 3D, retrieval and classification task kinds, `sharplight-convert quantize` / `imatrix` / `optimize`, and an API consistency pass.
-Draft notes: [docs/release-notes/v0.4.md](docs/release-notes/v0.4.md). The entries below list every API change.
+Details, numbers, breaking changes and known issues: [docs/release-notes/v0.4.md](docs/release-notes/v0.4.md). The entries below list every API change.
 
 Cancellation tokens (#361, breaking for callers that pass the token by name):
 
