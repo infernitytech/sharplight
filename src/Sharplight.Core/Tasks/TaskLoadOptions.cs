@@ -34,6 +34,13 @@ public class TaskLoadOptions
     /// </summary>
     public long? ExpertCacheBytes { get; set; }
 
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: whether a GPU that streams from the expert cache (CUDA) runs the large passes (prefill) of the layers
+    /// whose experts are on disk, copying each pass's experts from the cache into its memory (default true; the results equal the CPU's
+    /// placement-for-streaming results with resident experts). False keeps those passes on the CPU.
+    /// </summary>
+    public bool ExpertPrefillOnDevices { get; set; } = true;
+
     /// <summary>Bytes kept free on each device for activations and scratch when placing a graph (null: 1 GiB).</summary>
     public long? ReservePerDevice { get; set; }
 

@@ -60,13 +60,16 @@ public static class PlacementPlanner
         var groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, stream, sparseBytes, options, slots.Count, fallbackSlot, out long[] used);
         var diskGroups = DiskExpertGroups(groupDevice, groupBytes, options, fallbackSlot, splitExperts, used);
         bool diskSparse = false;
-        if (diskGroups.Count > 0 && (stream || sparseBytes.Count > 0))
+        // GPUs that stream from the expert cache's slots run the disk layers' large passes too: the placement made for streaming stands.
+        bool diskStream = diskGroups.Count > 0 && stream && options.Compile.DiskExperts is { PrefillsOnDevices: true }
+            && options.Devices.All(d => d.Device.StreamsFromExpertCache && d.Device.CopiesFromExpertCache);
+        if (diskGroups.Count > 0 && (stream || sparseBytes.Count > 0) && !diskStream)
         {
-            // Experts read from disk run on the CPU for large passes (no streamed prefill of the mapped file), and small passes split with
+            // Elsewhere experts read from disk run on the CPU for large passes (no streamed prefill of the mapped file), and small passes split with
             // the GPU only where it copies the selected experts from the expert cache's slots: place again without the GPU memory the
             // streaming keeps free (and the sparse banks where they are not used), so more expert layers stay on the devices.
             stream = false;
-            diskSparse = sparseBytes.Count > 0 && options.Devices.All(d => d.Device.CopiesFromExpertCache);
+            diskSparse = sparseBytes.Count > 0 && options.Compile.DiskExperts is { SplitsDecode: true } && options.Devices.All(d => d.Device.CopiesFromExpertCache);
             sparseBytes = diskSparse ? sparseBytes : [];
             groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, stream, sparseBytes, options, slots.Count, fallbackSlot, out used, twins: diskSparse);
             diskGroups = [.. groupDevice.Where(kv => kv.Value == fallbackSlot && IsExpertGroup(kv.Key)).Select(kv => kv.Key)];
@@ -83,7 +86,7 @@ public static class PlacementPlanner
             GroupDevice = groupDevice,
             BytesPerSlot = Enumerable.Range(0, slots.Count).ToDictionary(i => i, i => used[i]),
             PagedBytesPerSlot = PagedBytes(groupDevice, groupBytes, mappedBytes, diskGroups, options),
-            StreamedSegments = stream || diskSparse ? StreamedSegments(segments, slots, fallbackSlot, groupOf) : new Dictionary<int, int>(),
+            StreamedSegments = stream || diskSparse ? StreamedSegments(segments, slots, fallbackSlot, groupOf, prediction) : new Dictionary<int, int>(),
             StreamsPrefill = stream,
             DiskExpertGroups = diskGroups,
         };
@@ -437,13 +440,21 @@ public static class PlacementPlanner
     /// The fallback segments that hold only routed experts (and views of their values), each with the slot of the device before it when that device streams weights and
     /// runs every node of the segment (<see cref="PlacementPlan.StreamedSegments"/>).
     /// </summary>
-    private static Dictionary<int, int> StreamedSegments(List<GraphSegment> segments, List<DeviceSlot> slots, int fallbackSlot, Func<Node, string> groupOf)
+    private static Dictionary<int, int> StreamedSegments(List<GraphSegment> segments, List<DeviceSlot> slots, int fallbackSlot, Func<Node, string> groupOf,
+        HashSet<Node> prediction)
     {
         var streamed = new Dictionary<int, int>();
         for (int i = 1; i < segments.Count; i++)
         {
             var segment = segments[i];
-            int device = segments[i - 1].DeviceSlot;
+            // The device of the segment before, past the next-layer predictions' CPU segments (experts on disk) between it and this one.
+            int before = i - 1;
+            while (before > 0 && segments[before].Nodes.All(prediction.Contains))
+            {
+                before--;
+            }
+
+            int device = segments[before].DeviceSlot;
             if (segment.DeviceSlot != fallbackSlot || device == fallbackSlot || !slots[device].Device.StreamsWeights
                 || !segment.Nodes.All(n => (IsExpertGroup(groupOf(n)) || n.Op.Category == OpCategory.View) && slots[device].Device.Supports(n).IsSupported))
             {
