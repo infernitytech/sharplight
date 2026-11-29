@@ -70,7 +70,7 @@ public sealed unsafe class NativeAudioEncoder : IAudioEncoder
             for (int offset = 0; offset < frames; offset += ChunkFrames)
             {
                 int count = Math.Min(ChunkFrames, frames - offset);
-                fixed (float* pointer = &audio.Samples[offset * channels])
+                fixed (float* pointer = audio.Samples.Span[(offset * channels)..])
                 {
                     NativeException.ThrowIfFailed(NativeMethods.sla_encoder_write(lease.Value, pointer, (ulong)count), "Encoding audio");
                 }

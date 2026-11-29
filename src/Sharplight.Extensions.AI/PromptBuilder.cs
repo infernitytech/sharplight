@@ -9,7 +9,7 @@ using TChatMessage = Sharplight.Templating.ChatMessage;
 
 namespace Sharplight.Extensions.AI;
 
-/// <summary>Maps <see cref="AIChatMessage"/>s and <see cref="ChatOptions"/> onto the chat template and <see cref="GenerationOptions"/>.</summary>
+/// <summary>Maps <see cref="AIChatMessage"/>s and <see cref="ChatOptions"/> onto the chat template and <see cref="TextGenerationOptions"/>.</summary>
 internal static class PromptBuilder
 {
     public static PreparedRequest Prepare(ChatTemplate template, IEnumerable<AIChatMessage> messages, ChatOptions? options,
@@ -52,7 +52,7 @@ internal static class PromptBuilder
         };
     }
 
-    public static GenerationOptions MapOptions(ChatOptions? o, SharplightChatClientOptions client)
+    public static TextGenerationOptions MapOptions(ChatOptions? o, SharplightChatClientOptions client)
     {
         var s = client.Sampling;
         if (o is not null)
@@ -77,7 +77,7 @@ internal static class PromptBuilder
                 s = s with { Seed = seed };
             }
         }
-        return new GenerationOptions
+        return new TextGenerationOptions
         {
             MaxNewTokens = Math.Max(1, o?.MaxOutputTokens ?? client.DefaultMaxOutputTokens),
             Sampling = s,

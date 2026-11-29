@@ -2,7 +2,8 @@ namespace Sharplight.Audio;
 
 /// <summary>
 /// Decoded PCM audio: 32-bit float samples, nominally in [-1, 1], interleaved by channel (frame-major: all channels of frame 0,
-/// then frame 1, ...). Immutable by convention: the sample array is not copied, and consumers must not modify it.
+/// then frame 1, ...). Immutable: the samples are
+/// not copied, so keep the memory the buffer was created over unchanged.
 /// </summary>
 public sealed class AudioBuffer
 {
@@ -11,9 +12,8 @@ public sealed class AudioBuffer
     /// <param name="sampleRate">Frames per second (positive).</param>
     /// <param name="channels">Channel count (positive).</param>
     /// <exception cref="ArgumentException">The rate or channel count is not positive, or the samples are not whole frames.</exception>
-    public AudioBuffer(float[] samples, int sampleRate, int channels = 1)
+    public AudioBuffer(ReadOnlyMemory<float> samples, int sampleRate, int channels = 1)
     {
-        ArgumentNullException.ThrowIfNull(samples);
         if (sampleRate <= 0 || channels <= 0)
         {
             throw new ArgumentException($"Sample rate ({sampleRate}) and channel count ({channels}) must be positive.");
@@ -30,7 +30,7 @@ public sealed class AudioBuffer
     }
 
     /// <summary>Interleaved samples (<see cref="FrameCount"/> · <see cref="Channels"/> values).</summary>
-    public float[] Samples { get; }
+    public ReadOnlyMemory<float> Samples { get; }
 
     /// <summary>Frames per second.</summary>
     public int SampleRate { get; }
@@ -53,6 +53,7 @@ public sealed class AudioBuffer
         }
 
         var mono = new float[FrameCount];
+        ReadOnlySpan<float> samples = Samples.Span;
         float scale = 1f / Channels;
         for (int frame = 0; frame < mono.Length; frame++)
         {
@@ -60,7 +61,7 @@ public sealed class AudioBuffer
             int offset = frame * Channels;
             for (int channel = 0; channel < Channels; channel++)
             {
-                sum += Samples[offset + channel];
+                sum += samples[offset + channel];
             }
 
             mono[frame] = sum * scale;
@@ -74,7 +75,7 @@ public sealed class AudioBuffer
     /// </summary>
     /// <param name="sampleRate">The target rate in frames per second.</param>
     public AudioBuffer Resample(int sampleRate)
-        => sampleRate == SampleRate ? this : new AudioBuffer(AudioResampler.Resample(Samples, Channels, SampleRate, sampleRate), sampleRate, Channels);
+        => sampleRate == SampleRate ? this : new AudioBuffer(AudioResampler.Resample(Samples.Span, Channels, SampleRate, sampleRate), sampleRate, Channels);
 
     /// <summary>
     /// The mono signal at <paramref name="sampleRate"/> that speech and audio models consume (e.g. 16 kHz for Whisper): channels are
@@ -105,11 +106,12 @@ public sealed class AudioBuffer
         int frames = resampled.FrameCount;
         var mixed = new float[frames * channels];
         AudioBuffer source = channels == 1 ? resampled.ToMono() : resampled;
+        ReadOnlySpan<float> sourceSamples = source.Samples.Span;
         for (int frame = 0; frame < frames; frame++)
         {
             for (int channel = 0; channel < channels; channel++)
             {
-                mixed[frame * channels + channel] = source.Samples[frame * source.Channels + (channel % source.Channels)];
+                mixed[frame * channels + channel] = sourceSamples[frame * source.Channels + (channel % source.Channels)];
             }
         }
 

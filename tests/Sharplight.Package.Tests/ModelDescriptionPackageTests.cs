@@ -144,7 +144,7 @@ public class ModelDescriptionPackageTests
                 options.ModelPath = path;
                 options.Devices = [new DeviceSlot { Device = s_cpu.Value }];
             });
-        var audio = new AudioBuffer([.. Enumerable.Range(0, 32).Select(i => i / 32f)], 16000);
+        var audio = new AudioBuffer(Enumerable.Range(0, 32).Select(i => i / 32f).ToArray(), 16000);
         await using (var provider = services.BuildServiceProvider())
         {
             var recognizer = provider.GetRequiredService<ISpeechRecognizer>();
@@ -185,13 +185,14 @@ public class ModelDescriptionPackageTests
     {
         var weights = EncoderWeights();
         double sum = 0;
+        ReadOnlySpan<float> samples = audio.Samples.Span;
         for (int frame = 0; frame < EncoderOnlyRecognizer.Frames; frame++)
         {
             for (int row = 0; row < 4; row++)
             {
                 for (int k = 0; k < EncoderOnlyRecognizer.FeatureSize; k++)
                 {
-                    sum += audio.Samples[frame * EncoderOnlyRecognizer.FeatureSize + k] * weights[row * EncoderOnlyRecognizer.FeatureSize + k];
+                    sum += samples[frame * EncoderOnlyRecognizer.FeatureSize + k] * weights[row * EncoderOnlyRecognizer.FeatureSize + k];
                 }
             }
         }

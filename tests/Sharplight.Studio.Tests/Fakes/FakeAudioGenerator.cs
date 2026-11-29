@@ -53,7 +53,7 @@ internal sealed class FakeAudioGenerator : IAudioGenerator
     {
         Requests.Add(request);
         Options.Add(options);
-        var audio = new AudioBuffer([.. Enumerable.Range(0, (int)(SampleRate * request.Duration.TotalSeconds)).Select(i => 0.2f * MathF.Sin(2 * MathF.PI * 330 * i / SampleRate))], SampleRate);
+        var audio = new AudioBuffer(Enumerable.Range(0, (int)(SampleRate * request.Duration.TotalSeconds)).Select(i => 0.2f * MathF.Sin(2 * MathF.PI * 330 * i / SampleRate)).ToArray(), SampleRate);
         return new AudioGenerationResult(audio, options?.Seed ?? 1);
     }
 

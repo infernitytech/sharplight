@@ -28,7 +28,7 @@ public sealed class EncoderTests
         Assert.SkipUnless(Native.NativeAudioLibrary.IsAvailable, "native library not built");
         var audio = new AudioBuffer(TestSignals.Tone(16000, 1, 4000), 16000, 1);
         AudioBuffer decoded = _decoder.Decode(_encoder.Encode(audio, new AudioEncodeOptions { Format = format }));
-        Assert.True(TestSignals.SnrDb(audio.Samples, decoded.Samples) >= minimumSnr);
+        Assert.True(TestSignals.SnrDb(audio.Samples.Span, decoded.Samples.Span) >= minimumSnr);
     }
 
     [Theory]
@@ -40,7 +40,7 @@ public sealed class EncoderTests
         Assert.SkipUnless(Native.NativeAudioLibrary.IsAvailable, "native library not built");
         float[] tone = TestSignals.Tone(16000, 2, 3000);
         float[] edges = [1f, -1f, 1.5f, -1.5f, 0.99999f, -0.99999f, 0.5f / 32768f, 1.5f / 32768f, 2.5f / 32768f, -0.5f / 32768f, -1.5f / 32768f, 0f];
-        var audio = new AudioBuffer([.. tone, .. edges], 16000, 2);
+        var audio = new AudioBuffer(tone.Concat(edges).ToArray(), 16000, 2);
         using var managed = new MemoryStream();
         WavFile.Write(managed, audio, managedFormat);
         byte[] actual = _encoder.Encode(audio, new AudioEncodeOptions { Format = native });
@@ -65,7 +65,7 @@ public sealed class EncoderTests
         Assert.Equal(rate == 44100 ? 48000 : rate == 16000 ? 48000 : rate, decoded.SampleRate);
         AudioBuffer expected = audio.SampleRate == decoded.SampleRate ? audio : audio.Resample(decoded.SampleRate);
         Assert.Equal(expected.FrameCount, decoded.FrameCount);
-        double snr = TestSignals.SnrDb(expected.Samples, decoded.Samples);
+        double snr = TestSignals.SnrDb(expected.Samples.Span, decoded.Samples.Span);
         Assert.True(snr > 10, $"SNR {snr:F1} dB");
     }
 
@@ -99,10 +99,10 @@ public sealed class EncoderTests
     [Fact]
     public void ConvertToMixesChannelsAndRates()
     {
-        var mono = new AudioBuffer([0.1f, 0.2f, 0.3f], 16000, 1);
+        var mono = new AudioBuffer(new float[] { 0.1f, 0.2f, 0.3f }, 16000, 1);
         AudioBuffer stereo = mono.ConvertTo(16000, 2);
-        Assert.Equal([0.1f, 0.1f, 0.2f, 0.2f, 0.3f, 0.3f], stereo.Samples);
-        Assert.Equal([0.1f, 0.2f, 0.3f], stereo.ConvertTo(16000, 1).Samples, new LooseComparer());
+        Assert.Equal([0.1f, 0.1f, 0.2f, 0.2f, 0.3f, 0.3f], stereo.Samples.ToArray());
+        Assert.Equal([0.1f, 0.2f, 0.3f], stereo.ConvertTo(16000, 1).Samples.ToArray(), new LooseComparer());
         Assert.Same(mono, mono.ConvertTo(16000, 1));
     }
 

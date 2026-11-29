@@ -43,7 +43,7 @@ public sealed class ParakeetParityTests
         using var model = Load(name, clip, "cpu");
         using var fixture = SpeechEnvironment.Fixture($"{name}.json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("features");
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples;
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         var timeMajor = TimeMajor(features, expected.GetProperty("rows").GetInt32());
         double error = SpeechEnvironment.MaxError(timeMajor, expected, out double scale);
@@ -60,7 +60,7 @@ public sealed class ParakeetParityTests
         using var fixture = SpeechEnvironment.Fixture($"{name}.json");
         var entry = fixture.RootElement.GetProperty(clip);
         var expected = entry.GetProperty("encoder");
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples;
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         int frames = entry.GetProperty("features").GetProperty("rows").GetInt32();
         int rows = expected.GetProperty("rows").GetInt32();

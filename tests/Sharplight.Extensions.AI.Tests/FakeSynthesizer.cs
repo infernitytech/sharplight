@@ -24,10 +24,10 @@ internal sealed class FakeSynthesizer : ISpeechSynthesizer
         var samples = new List<float>();
         await foreach (var chunk in SynthesizeStreamingAsync(text, options, cancellationToken))
         {
-            samples.AddRange(chunk.Samples);
+            samples.AddRange(chunk.Samples.Span);
         }
 
-        return new SpeechSynthesisResult(new AudioBuffer([.. samples], SampleRate), options?.Voice);
+        return new SpeechSynthesisResult(new AudioBuffer(samples.ToArray(), SampleRate), options?.Voice);
     }
 
     public async IAsyncEnumerable<AudioBuffer> SynthesizeStreamingAsync(string text, SpeechSynthesisOptions? options = null,

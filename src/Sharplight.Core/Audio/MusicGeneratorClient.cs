@@ -146,7 +146,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
                     var audio = Decode(session.Codes(from, target - from), token);
                     int skip = (emitted - from) * _samplesPerFrame;
                     int count = (end - emitted) * _samplesPerFrame;
-                    piece = new AudioBuffer(audio.Samples.AsSpan(skip, count).ToArray(), SampleRate);
+                    piece = new AudioBuffer(audio.Samples.Span.Slice(skip, count).ToArray(), SampleRate);
                 }
 
                 emit(new AudioGenerationUpdate(end, session.Frames, Audio: piece));

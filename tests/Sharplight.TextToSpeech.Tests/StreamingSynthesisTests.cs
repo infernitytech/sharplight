@@ -31,7 +31,7 @@ public class StreamingSynthesisTests
 
         var (chunks, first, total) = await Collect(synthesizer.SynthesizeStreamingAsync(Text, options, TestContext.Current.CancellationToken));
         var streamed = chunks.SelectMany(c => c).ToArray();
-        var whole = (await synthesizer.SynthesizeAsync(Text, options, TestContext.Current.CancellationToken)).Audio.Samples;
+        var whole = (await synthesizer.SynthesizeAsync(Text, options, TestContext.Current.CancellationToken)).Audio.Samples.ToArray();
         double seconds = streamed.Length / (double)synthesizer.SampleRate;
         ParityReport.Write($"XTTS streaming {(gpu ? "vulkan" : "cpu")}: {chunks.Count} chunks, {seconds:F2} s of audio, time to first audio {first:F2} s, "
             + $"whole utterance {total:F2} s; length difference to the one-shot path {streamed.Length - whole.Length} samples, relative RMS {RelativeError(whole, streamed):E2}");
@@ -70,7 +70,7 @@ public class StreamingSynthesisTests
                 first = watch.Elapsed.TotalSeconds;
             }
 
-            chunks.Add(chunk.Samples);
+            chunks.Add(chunk.Samples.ToArray());
         }
 
         return (chunks, first, watch.Elapsed.TotalSeconds);

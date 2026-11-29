@@ -71,12 +71,12 @@ public class Raon1EffortTests
         foreach (string effort in new[] { "low", "default", "none" })
         {
             session.Reset();
-            var options = new GenerationOptions { MaxNewTokens = 24, StopAtEog = false, Sampling = SamplingOptions.Greedy, ReasoningEffort = Effort(effort) };
+            var options = new TextGenerationOptions { MaxNewTokens = 24, StopAtEog = false, Sampling = SamplingOptions.Greedy, ReasoningEffort = Effort(effort) };
             int[] ids = [.. generator.Generate(reference.PromptIds, options).Where(t => t.Id >= 0).Select(t => t.Id)];
             AssertMatchesReference(effort, reference.Efforts[effort], ids);
         }
 
-        Assert.Throws<ArgumentException>(() => generator.Generate(reference.PromptIds, new GenerationOptions { ReasoningEffort = "minimal" }).ToList());
+        Assert.Throws<ArgumentException>(() => generator.Generate(reference.PromptIds, new TextGenerationOptions { ReasoningEffort = "minimal" }).ToList());
     }
 
     [Fact]

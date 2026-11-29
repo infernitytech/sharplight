@@ -57,11 +57,11 @@ internal static class SpeakApplication
             await foreach (var segment in synthesizer.SynthesizeStreamingAsync(settings.Text, options, cancellationToken))
             {
                 first ??= stopwatch.Elapsed;
-                segments.AddRange(segment.Samples);
+                segments.AddRange(segment.Samples.Span);
             }
 
             Console.Error.WriteLine($"First segment after {first?.TotalSeconds ?? 0:F2} s");
-            audio = new AudioBuffer([.. segments], synthesizer.SampleRate);
+            audio = new AudioBuffer(segments.ToArray(), synthesizer.SampleRate);
         }
         else
         {

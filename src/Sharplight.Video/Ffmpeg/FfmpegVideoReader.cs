@@ -228,7 +228,7 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
             ffmpeg.av_channel_layout_uninit(&layout);
         }
 
-        return samples.Count == 0 ? null : new AudioBuffer([.. samples], rate, channels);
+        return samples.Count == 0 ? null : new AudioBuffer(samples.ToArray(), rate, channels);
     }
 
     /// <inheritdoc />

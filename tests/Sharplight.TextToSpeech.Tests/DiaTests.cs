@@ -202,7 +202,7 @@ public class DiaTests
         var audio = synthesizer.Decode(frames);
         var reference = Floats(kind, "audio.bin");
         Assert.Equal(reference.Length, audio.Samples.Length);
-        double error = RelativeRms(audio.Samples, reference);
+        double error = RelativeRms(audio.Samples.Span, reference);
         ParityReport.Write($"Dia codec {kind} {(gpu ? "vulkan" : "cpu")}: relative RMS {error:E2}");
         Assert.True(error < (gpu ? 1e-3 : 1e-4), $"relative RMS {error:E2}");
     }
@@ -238,12 +238,12 @@ public class DiaTests
         int chunks = 0;
         await foreach (var chunk in synthesizer.SynthesizeStreamingAsync("[S1] Hi.", options, TestContext.Current.CancellationToken))
         {
-            streamed.AddRange(chunk.Samples.ToArray());
+            streamed.AddRange(chunk.Samples.Span);
             chunks++;
         }
 
         Assert.Equal(whole.Audio.Samples.Length, streamed.Count);
-        Assert.True(RelativeRms([.. streamed], whole.Audio.Samples) < 0.05);
+        Assert.True(RelativeRms([.. streamed], whole.Audio.Samples.Span) < 0.05);
         Assert.True(chunks >= 1);
     }
 

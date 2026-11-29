@@ -24,7 +24,7 @@ public interface ITextGenerationBackend : IDisposable
     public int ContextLength { get; }
 
     /// <summary>
-    /// Streams the generated text pieces. Stop strings in <see cref="GenerationOptions.StopStrings"/> may be included in the
+    /// Streams the generated text pieces. Stop strings in <see cref="TextGenerationOptions.StopStrings"/> may be included in the
     /// output (the client trims them). <paramref name="result"/> is complete after the enumeration finishes. Cancelling
     /// <paramref name="cancellationToken"/> (or abandoning the enumeration) stops generation.
     /// </summary>

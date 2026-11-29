@@ -20,10 +20,10 @@ internal sealed class FakeMultiVectorEmbedder : IMultiVectorEmbedder, ITextReran
     public int[] Tokenize(string text, bool query, MultiVectorEmbeddingOptions? options = null)
         => [.. (query ? [-1] : Array.Empty<int>()).Concat(text.Select(c => (int)c)).Take(query ? QueryLength : DocumentLength)];
 
-    public Task<MultiVectorResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<MultiVectorEmbeddingResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => Embed(queries, true, options);
 
-    public Task<MultiVectorResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<MultiVectorEmbeddingResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => Embed(documents, false, options);
 
     public async Task<TextRerankingResult> RerankAsync(string query, IReadOnlyList<string> documents, TextRerankingOptions? options = null, CancellationToken cancellationToken = default)
@@ -40,7 +40,7 @@ internal sealed class FakeMultiVectorEmbedder : IMultiVectorEmbedder, ITextReran
     {
     }
 
-    private Task<MultiVectorResult> Embed(IReadOnlyList<string> texts, bool query, MultiVectorEmbeddingOptions? options)
+    private Task<MultiVectorEmbeddingResult> Embed(IReadOnlyList<string> texts, bool query, MultiVectorEmbeddingOptions? options)
     {
         options ??= new MultiVectorEmbeddingOptions();
         Calls.Add((query, options));
@@ -50,7 +50,7 @@ internal sealed class FakeMultiVectorEmbedder : IMultiVectorEmbedder, ITextReran
         {
             if (text.Length + (query ? 1 : 0) > limit && !options.Truncate)
             {
-                return Task.FromException<MultiVectorResult>(new ArgumentException($"Input has {text.Length} tokens; the model accepts at most {limit}."));
+                return Task.FromException<MultiVectorEmbeddingResult>(new ArgumentException($"Input has {text.Length} tokens; the model accepts at most {limit}."));
             }
 
             var ids = Tokenize(text, query, options);
@@ -70,6 +70,6 @@ internal sealed class FakeMultiVectorEmbedder : IMultiVectorEmbedder, ITextReran
             embeddings.Add(new MultiVectorEmbedding(values, Dimensions, ids));
         }
 
-        return Task.FromResult(new MultiVectorResult(embeddings, [.. embeddings.Select(e => e.Count)]));
+        return Task.FromResult(new MultiVectorEmbeddingResult(embeddings, [.. embeddings.Select(e => e.Count)]));
     }
 }
