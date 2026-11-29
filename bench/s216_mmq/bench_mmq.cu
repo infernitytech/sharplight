@@ -1,10 +1,10 @@
-// Harness of gemm_mmq_native.cu (#216): random Q4_K / Q6_K weights and q8_1 activations, checked against a naive double-precision
+// Harness of gemm_mmq_native.cu (#216): random Q4_K / Q5_K / Q6_K weights and q8_1 activations, checked against a naive double-precision
 // reference kernel (NOREF=1: timing only), timed as the minimum of REPS launches with L2 flushed before each.
 // nvcc -O3 -gencode arch=compute_89,code=sm_89 -std=c++17 -DMQN_FMT=4 -DK=12288 -DN=4096 -DTT=2048 \
 //   -DKFILE='"../../src/Sharplight.Shaders/Kernels/gemm_mmq_native.cu"' bench_mmq.cu -o b && ./b
 // -DMQN_DUAL=1 -DMQN_Y8=1: the dual form's q8_1 rows, checked byte for byte against quantize_q8_1's arithmetic on its f32 output.
-// -DMQN_DUAL=1: the gate / up form (two matrices, SiLU(a) * b in the store); -DMQN_SPLIT=s: K split; -DMQN_BM=64; -DMQN_RAW=0: Q4_K's
-// staged form. WARMUP launches (200) bring the GPU to its sustained clock first; "cycles per block" (SM clock64 of each block, minimum
+// -DMQN_DUAL=1: the gate / up form (two matrices, SiLU(a) * b in the store); -DMQN_SPLIT=s: K split; -DMQN_BM=64; -DMQN_RAW=0: Q4_K's / Q5_K's
+// staged form (-DMQN_RXN=2|3: activation stages of the raw ring). WARMUP launches (200) bring the GPU to its sustained clock first; "cycles per block" (SM clock64 of each block, minimum
 // over REPS) is the clock-independent figure to compare forms by. bench/results/s189/harness.sh A/Bs forms over several shapes.
 #include <cstdio>
 #include <cstdlib>
@@ -26,6 +26,8 @@
 #define Y_STRIDE N
 #if MQN_FMT == 4
 #define BLOCK_BYTES 144
+#elif MQN_FMT == 5
+#define BLOCK_BYTES 176
 #elif MQN_FMT == 6
 #define BLOCK_BYTES 210
 #endif
@@ -42,8 +44,8 @@ __device__ unsigned long long mqCycles;
 // Dequantized weight value k of a row (double).
 __device__ double wval(const unsigned char* row, int k)
 {
-#if MQN_FMT == 4
-    const unsigned char* b = row + (k / 256) * 144;
+#if MQN_FMT == 4 || MQN_FMT == 5
+    const unsigned char* b = row + (k / 256) * BLOCK_BYTES;
     const int j = (k % 256) / 32, l = k % 32;
     const double d = __half2float(*(const __half*)b), dmin = __half2float(*(const __half*)(b + 2));
     const unsigned char* q = b + 4;
@@ -58,8 +60,14 @@ __device__ double wval(const unsigned char* row, int k)
         sc = (q[j + 4] & 0xF) | ((q[j - 4] >> 6) << 4);
         m = (q[j + 4] >> 4) | ((q[j] >> 6) << 4);
     }
+#if MQN_FMT == 4
     const unsigned char c = b[16 + (j / 2) * 32 + l];
     const int v = (j & 1) ? (c >> 4) : (c & 0xF);
+#else
+    // Q5_K: qh[32] at 16 (bit j of byte l is value l's fifth bit in sub-block j), qs[128] at 48.
+    const unsigned char c = b[48 + (j / 2) * 32 + l];
+    const int v = ((j & 1) ? (c >> 4) : (c & 0xF)) | (((b[16 + l] >> j) & 1) << 4);
+#endif
     return d * sc * v - dmin * m;
 #else
     const unsigned char* b = row + (k / 256) * 210;
@@ -118,7 +126,7 @@ static void make_weights(std::vector<unsigned char>& w)
         for (int sb = 0; sb < K / 256; sb++)
         {
             unsigned char* b = w.data() + r * ROW_BYTES + sb * BLOCK_BYTES;
-#if MQN_FMT == 4
+#if MQN_FMT == 4 || MQN_FMT == 5
             __half d = __float2half(0.001f + (rnd() % 1000) * 1e-6f), dm = __float2half(0.002f + (rnd() % 1000) * 1e-6f);
             memcpy(b, &d, 2);
             memcpy(b + 2, &dm, 2);
