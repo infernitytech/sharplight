@@ -19302,12 +19302,46 @@ per step, median over 4 alternated rounds ([`bench/results/s152/`](../bench/resu
 
 5-8 rows are faster on both providers, 2-4 rows unchanged, so the rule stays ungated. Dispatches per step are equal
 (Vulkan 606, CUDA 526): every Q8_0 matmul of the 14B has N ≥ 1024. The Vulkan int-dot matvec is already close to the
-skinny GEMM on Ada (-3 %), the CUDA one is not (-19 %; its 3-8-row steps sit 2.9-3.5 ms above Vulkan's at cap 8, #175).
+skinny GEMM on Ada (-3 %), the CUDA one is not (-19 %; its 3-8-row steps sit 2.9-3.5 ms above Vulkan's at cap 8, #175; gone at 3-4 rows since §137.3, see 129.7).
 
 ```bash
 SHARPLIGHT_VK_DEVICES=0 CUDA_VISIBLE_DEVICES=0 CTX=1024 VARIANTS="cap8 default" \
   bench/results/s129/ab.sh ~/models/gguf/Qwen3-14B/Qwen3-14B-Q8_0.gguf q8 4 bench/results/s152/steps.txt
 python3 bench/results/s129/summ.py bench/results/s152/steps.txt
+```
+
+### 129.7 RTX 4090 CUDA at 3-4 rows after §137.3: no outlier left, the int-dot matvec stays (#175)
+
+#175 asked why CUDA's Q8_0 int-dot matvec cost +3.4 ms per step from 2 to 3 rows in 129.6 while Vulkan rose 0.85 ms. 129.6
+ran `main` at `455843d6`, before #4 (§137.3) gave CUDA C++ compiles one weight row per workgroup at 2-8 rows; until then the 3-8-row
+buckets took the shared layout (4 weight rows sharing the activation loads, 2 at 2 rows), which costs NVRTC more than it saves.
+The Q4_K_M numbers of §137.3 show the same jump; on Q8_0 it is the whole #175 outlier.
+
+Machine: fedora-ws, RTX 4090 (GPU 0, shared with the desktop: other processes held ~12 GB, so the full 15.7 GB model did not fit).
+Model: a 20-block cut of Qwen3-14B Q8_0 (`truncate-gguf-remote.py ... 20`, same widths 5120 / 17408), `main` at `2b138def`.
+BatchBench `--slots 16 --ctx 1024 --modes greedy --reps 20`, GPU minimum per step, median of 3 alternated rounds
+([`bench/results/i175/`](../bench/results/i175)); ms (change against the default). cap2 = `SHARPLIGHT_MMVQ_MAX_ROWS=2` (3-8 rows on the
+direct skinny GEMM), cap8 = int-dot up to 8 rows, cap8 shared = cap8 with `SHARPLIGHT_MMVQ_CUDA_ROWS=0` (the layout 129.6 ran):
+
+| rows | Vulkan default | Vulkan cap2 | Vulkan cap8 | CUDA default | CUDA cap2 | CUDA cap8 | CUDA cap8 shared |
+|---|---|---|---|---|---|---|---|
+| 2 | 8.94 | 8.94, +0.0 % | 8.94, +0.0 % | 8.97 | 8.97, +0.0 % | 8.97, +0.0 % | 9.09, +1.3 % |
+| 3 | 9.35 | 9.30, -0.5 % | 9.35, +0.0 % | 9.29 | 9.39, +1.1 % | 9.29, +0.0 % | **10.81, +16.4 %** |
+| 4 | 9.45 | 9.35, -1.1 % | 9.46, +0.1 % | 9.37 | 9.44, +0.7 % | 9.37, +0.0 % | **10.87, +16.0 %** |
+| 5 | 9.41 | 9.41, +0.0 % | 9.85, +4.7 % | 9.48 | 9.48, +0.0 % | 10.93, +15.3 % | 11.67, +23.1 % |
+| 8 | 9.66 | 9.67, +0.1 % | 10.03, +3.8 % | 9.61 | 9.63, +0.2 % | 11.53, +20.0 % | 11.83, +23.1 % |
+
+* With the shared layout the 2 → 3-row step is +1.72 ms on 20 blocks (= 129.6's +3.4 ms on 40); with one row per workgroup it is
+  +0.32 ms, and CUDA's 3-4-row steps are now 0.06-0.08 ms *below* Vulkan's.
+* 3-4 rows on the direct skinny GEMM (cap2) lose 0.7-1.1 % on CUDA, so CUDA keeps the int-dot matvec there; no per-provider gate.
+  On Vulkan cap2 gains 0.5-1.1 % at 3-4 rows on Ada, but lost 3-12 % on Blackwell (129); not worth an Ada-only Vulkan rule.
+* CUDA's int-dot matvec at 5-8 rows is still 15-20 % slower than the skinny GEMM (Vulkan 4-5 %): the default already keeps those rows off it
+  (129). Verification (row-invariant) rows are unaffected (no code change).
+
+```bash
+python3 -I tools/truncate-gguf-remote.py ~/models/gguf/Qwen3-14B main Qwen3-14B-Q8_0.gguf ~/scratch/i175/q14-20l.gguf 20
+SHARPLIGHT_VK_DEVICES=0 bench/results/i175/ab.sh ~/scratch/i175/q14-20l.gguf q8-20l 3 bench/results/i175/steps.txt
+python3 bench/results/s129/summ.py bench/results/i175/steps.txt
 ```
 
 ## 130. Bidirectional image rows on the flash attention kernels (gemma-3-4b-it image prefill: 2071-token prompt 350 → 146 ms on Vulkan, 270 → 153 ms on CUDA; RTX 4090) (2026-11-27)
