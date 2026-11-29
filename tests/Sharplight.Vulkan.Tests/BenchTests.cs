@@ -526,7 +526,11 @@ public sealed class BenchTests
     public void ChunkedDeltaRule(bool reduced)
     {
         RequireBenchVulkanOrCuda();
-        const int hk = 16, hv = 48, dk = 128, dv = 128, maxRows = 8192;
+        const int hk = 16;
+        const int hv = 48;
+        const int dk = 128;
+        const int dv = 128;
+        const int maxRows = 8192;
         var tg = new TG();
         var q = tg.InF("q", TG.T, hk, dk);
         var k = tg.InF("k", TG.T, hk, dk);
