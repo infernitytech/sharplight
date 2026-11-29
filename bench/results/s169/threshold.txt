@@ -1,0 +1,36 @@
+1 P=64 min_items=8 best 253 ms = 252.8 tok/s load=16.44
+1 P=64 min_items=16 best 272 ms = 235.6 tok/s load=17.04
+1 P=64 min_items=32 best 308 ms = 208.0 tok/s load=18.40
+1 P=64 min_items=1000000 best 371 ms = 172.4 tok/s load=16.86
+1 P=128 min_items=8 best 412 ms = 311.1 tok/s load=18.71
+1 P=128 min_items=16 best 425 ms = 301.1 tok/s load=18.82
+1 P=128 min_items=32 best 469 ms = 272.8 tok/s load=19.23
+1 P=128 min_items=1000000 best 810 ms = 158.1 tok/s load=19.13
+2 P=64 min_items=8 best 254 ms = 252.1 tok/s load=22.96
+2 P=64 min_items=16 best 270 ms = 236.7 tok/s load=21.26
+2 P=64 min_items=32 best 319 ms = 200.5 tok/s load=22.12
+2 P=64 min_items=1000000 best 429 ms = 149.1 tok/s load=22.03
+2 P=128 min_items=8 best 421 ms = 304.2 tok/s load=22.03
+2 P=128 min_items=16 best 444 ms = 288.0 tok/s load=25.66
+2 P=128 min_items=32 best 538 ms = 238.1 tok/s load=25.45
+2 P=128 min_items=1000000 best 807 ms = 158.7 tok/s load=25.23
+1 granite-4.0-h-tiny-Q8_0 P=64 min_items=5 best 262 ms = 243.9 tok/s load=23.41
+1 granite-4.0-h-tiny-Q8_0 P=64 min_items=6 best 254 ms = 252.3 tok/s load=23.86
+1 granite-4.0-h-tiny-Q8_0 P=64 min_items=8 best 258 ms = 248.5 tok/s load=23.87
+1 granite-4.0-h-tiny-Q8_0 P=64 min_items=12 best 278 ms = 230.1 tok/s load=24.68
+1 granite-4.0-h-tiny-Q8_0 P=64 min_items=16 best 268 ms = 238.6 tok/s load=24.31
+1 GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16 P=64 min_items=5 best 87 ms = 734.2 tok/s load=26.45
+1 GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16 P=64 min_items=6 best 80 ms = 804.9 tok/s load=26.45
+1 GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16 P=64 min_items=8 best 77 ms = 833.9 tok/s load=26.01
+1 GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16 P=64 min_items=12 best 85 ms = 751.7 tok/s load=26.01
+1 GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16 P=64 min_items=16 best 81 ms = 793.2 tok/s load=25.53
+2 granite-4.0-h-tiny-Q8_0 P=64 min_items=5 best 258 ms = 247.6 tok/s load=31.41
+2 granite-4.0-h-tiny-Q8_0 P=64 min_items=6 best 246 ms = 260.0 tok/s load=30.58
+2 granite-4.0-h-tiny-Q8_0 P=64 min_items=8 best 248 ms = 257.9 tok/s load=29.81
+2 granite-4.0-h-tiny-Q8_0 P=64 min_items=12 best 267 ms = 239.3 tok/s load=29.83
+2 granite-4.0-h-tiny-Q8_0 P=64 min_items=16 best 277 ms = 231.1 tok/s load=29.36
+2 GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16 P=64 min_items=5 best 90 ms = 707.8 tok/s load=28.93
+2 GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16 P=64 min_items=6 best 82 ms = 785.2 tok/s load=28.93
+2 GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16 P=64 min_items=8 best 82 ms = 778.0 tok/s load=27.25
+2 GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16 P=64 min_items=12 best 79 ms = 809.8 tok/s load=27.25
+2 GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16 P=64 min_items=16 best 81 ms = 785.7 tok/s load=25.71
