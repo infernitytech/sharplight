@@ -304,7 +304,7 @@ internal sealed unsafe class FfmpegVideoWriter : IDisposable
             Check(ffmpeg.av_samples_alloc(output, &lineSize, channels, capacity, _audio->sample_fmt, 0), "allocate audio samples");
             try
             {
-                fixed (float* samples = audio.Samples)
+                fixed (float* samples = audio.Samples.Span)
                 {
                     byte* inputData = (byte*)samples;
                     int converted = Check(ffmpeg.swr_convert(resampler, output, capacity, &inputData, audio.FrameCount), "resample the audio");

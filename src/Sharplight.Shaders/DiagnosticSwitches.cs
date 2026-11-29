@@ -98,7 +98,7 @@ namespace Sharplight.Shaders;
 /// 65504 become infinities, as before the guard (for A/B measurements).</item>
 /// <item><c>SHARPLIGHT_GEMM_BK=32|64</c>: preferred K block of gemm_cm2 (64 when K allows it).</item>
 /// <item><c>SHARPLIGHT_GEMM_X16=0</c>: tensor-core GEMMs read f32 activations instead of an f16 copy.</item>
-/// <item><c>SHARPLIGHT_GEMM_NV2=1</c>: default of <see cref="Lowering.GraphLowerer.PreferWorkgroupMatrixGemm"/>.</item>
+/// <item><c>SHARPLIGHT_GEMM_NV2=1</c>: default of <see cref="Runtime.MatMulKernelOptions.PreferWorkgroupMatrixGemm"/>.</item>
 /// <item><c>SHARPLIGHT_GEMM_NV2_TILE=bt,bn,bk</c>: tile of the workgroup-matrix GEMM (default 128,128,32).</item>
 /// <item><c>SHARPLIGHT_ATTN_FA=0</c>, <c>SHARPLIGHT_ATTN_SPLIT=0</c>, <c>SHARPLIGHT_ATTN_SEQ_FA=0</c>: disable tensor-core
 /// flash attention, split-key decode attention, and flash attention for multi-sequence batches.</item>
@@ -295,6 +295,12 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=n</c>: activation rows from which the hand-written int8 MMA GEMM serves a matmul.</summary>
     public static long? NativeMmqMinRows { get; } = Read("SHARPLIGHT_NATIVE_MMQ_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N=n</c>: output columns from which Q6_K matmuls take the hand-written int8 MMA GEMM where it is
+    /// not preferred (Blackwell; default 4096, 0 = every width).
+    /// </summary>
+    public static long? NativeMmqQ6KMinColumns { get; } = Read("SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
     /// <summary><c>SHARPLIGHT_NATIVE_MMQ_BM=64|128</c>: token rows of the hand-written int8 MMA GEMM's tile, or null (chosen per batch).</summary>
     public static int? NativeMmqTileRows { get; } = Read("SHARPLIGHT_NATIVE_MMQ_BM") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
 
@@ -303,6 +309,18 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_NATIVE_MMQ_DUAL=0</c>: gate / up pairs on the int8 MMA GEMM run two launches and the elementwise launch.</summary>
     public static bool NativeMmqDual { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_MULTI=0</c>: q / k / v groups on the int8 MMA GEMM run one launch per member (with the group's K splits, so
+    /// the products are bit-identical to the multi-output form); <c>=own</c>: one launch per member with its own K split (before #353).
+    /// </summary>
+    public static string? NativeMmqMulti { get; } = Read("SHARPLIGHT_NATIVE_MMQ_MULTI");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0</c>: the int8 MMA GEMM's dual gate / up form stores only the f32 products, and the next matmul
+    /// quantizes them to q8_1 itself (instead of reading the q8_1 rows the dual store writes).
+    /// </summary>
+    public static bool NativeMmqDualQ8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL_Q8");
 
     /// <summary>Activation rows from which the vendor GEMM library serves a matmul, or null for the default.</summary>
     public static long? LibraryGemmMinRows { get; } = Read("SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS") is { } lv ? long.Parse(lv, CultureInfo.InvariantCulture) : null;
@@ -489,7 +507,7 @@ internal static class DiagnosticSwitches
     public static IReadOnlyDictionary<string, string> GemmExtraMacros { get; } = (Read("SHARPLIGHT_GEMM_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
-    /// <summary>Default of <see cref="Lowering.GraphLowerer.PreferWorkgroupMatrixGemm"/>.</summary>
+    /// <summary>Default of <see cref="Runtime.MatMulKernelOptions.PreferWorkgroupMatrixGemm"/>.</summary>
     public static bool WorkgroupMatrixGemm { get; } = IsSet("SHARPLIGHT_GEMM_NV2");
 
     /// <summary>Workgroup-matrix GEMM tile: token tile, column tile, K tile.</summary>

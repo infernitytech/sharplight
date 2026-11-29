@@ -15,7 +15,7 @@ public sealed partial class GraphLowerer
     /// for Q8_0 where the f16 tensor-core path is not usable. Q8_0 where the direct skinny GEMM serves it (<see cref="UseDirectSkinny"/>) up to 8 rows for these
     /// outputs (<see cref="SkinnyRowsFor"/>: from 1024) keeps only 2-4 rows on the matvec: from 5 rows the direct GEMM wins
     /// (RTX PRO 6000, Qwen3.8-27B Q8_0 decode steps at 5-8 rows: Vulkan 25.9-26.9 → 23.4-25.0 ms, CUDA 26.2-27.9 → 22.6-23.9 ms;
-    /// at 2-4 rows it loses 3-12 %; benchmarks section 129). That changes the rounding of batched 5-8-row steps (serving), not
+    /// at 2-4 rows it loses 3-12 %, on the RTX 4090 CUDA 0.7-1.1 % at 3-4 rows; benchmarks sections 129, 129.7). That changes the rounding of batched 5-8-row steps (serving), not
     /// that of speculative verification rows: those keep the single-row arithmetic (<see cref="InvariantRows"/>), so greedy MTP
     /// output still equals plain decoding. K-quants on CUDA C++ compiles likewise keep 1-4 rows (and the row-invariant ones) where the
     /// skinny GEMM takes 5-8 rows (<see cref="KQuantSkinnyFromFiveRows"/>).
@@ -261,6 +261,17 @@ public sealed partial class GraphLowerer
             }
 
             return normCopy.Copy;
+        }
+
+        if (code == ActivationCode.Q8_1 && shareable && ProducerQ8CopyOf(root, x, xStride, k, rowsPerLead) is { } produced)
+        {
+            // The producer writes the rows for some steps only; the others quantize into the same rows.
+            if (_quantizedActivations.TryAdd(cacheKey, produced.Copy))
+            {
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, produced.Copy, produced.Written);
+            }
+
+            return produced.Copy;
         }
 
         if (code == ActivationCode.Q8_1 && shareable && NormQ8Copy(root, x, xStride, k, rowsPerLead) is { } q8Copy)

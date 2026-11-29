@@ -4,7 +4,7 @@ using Sharplight.Llm.Serving.Speculative;
 namespace Sharplight.Llm.Serving.Hosting;
 
 /// <summary>How a chat model is served: batching slots, engine and chat-service settings.</summary>
-public sealed record ChatModelOptions
+public sealed class ChatModelOptions
 {
     /// <summary>Concurrent sequences batched per forward pass, each with the load option's context length.</summary>
     public int Slots { get; set; } = 4;
@@ -21,6 +21,12 @@ public sealed record ChatModelOptions
     /// 0: none). Each costs one slot's recurrent state.
     /// </summary>
     public int? KvStateSnapshots { get; set; }
+    /// <summary>
+    /// Paged cache of a model with sliding-window layers (Gemma 3 / 4, gpt-oss): the slots whose full windows the pool of the window-sized
+    /// caches holds at once (null: all <see cref="Slots"/>). Fewer save memory when few of the sequences are longer than a window; the engine
+    /// then admits and preempts by free window blocks too (<see cref="LlmModel.CreateBatchDecoder"/>'s <c>windowSlots</c>).
+    /// </summary>
+    public int? KvWindowSlots { get; set; }
     /// <summary>
     /// Serve image input through the engine for a model with a vision tower (default on): its decoder is compiled from the multimodal graph
     /// (<see cref="LlmModel.CreateBatchDecoder"/> with media input) and its vision encoder is loaded with it (both counted in the model's

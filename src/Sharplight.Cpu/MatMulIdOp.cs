@@ -108,6 +108,7 @@ internal sealed unsafe class MatMulIdOp : CpuOp
     private readonly bool _intGemm;
     private readonly bool _signs;
     private readonly int _group;
+    private readonly IntGemmChunkLayout _layout;
     private readonly Action<int> _body;
     private readonly Action<int> _packABody;
     private readonly Action<int> _intGemmBody;
@@ -208,10 +209,11 @@ internal sealed unsafe class MatMulIdOp : CpuOp
         _intDot = intDot && IntDot.Supports(fmt) && _k % IntDot.BlockSize == 0 && _k <= int.MaxValue;
         _smallCodes = IntDot.HasSmallCodes(fmt);
         _fusedDot = _intDot && IntDot.HasFusedDot(fmt) && _k % Quant.BlockSize(fmt) == 0;
-        _fusedDot2 = _fusedDot && IntDot.HasFusedDot2(fmt) && _k <= PairedDotMaxK;
+        _fusedDot2 = _fusedDot && IntDot.PrefersFusedDot2(fmt) && _k <= PairedDotMaxK;
         _intGemm = _intDot && IntGemm.Enabled;
         _signs = IntGemm.NeedsSigns(_smallCodes);
         _group = IntGemm.GroupOf(fmt);
+        _layout = IntGemm.LayoutOf(fmt, _group, _signs);
         long maxItems = Math.Max(1, ids.MaxElements);
         _cnt = (int*)Mem.Alloc(_experts * sizeof(int), false);
         _start = (int*)Mem.Alloc(_experts * sizeof(int), false);
@@ -1075,7 +1077,7 @@ internal sealed unsafe class MatMulIdOp : CpuOp
             bool accumulate = kb > 0;
             for (int t = t0; t < t1; t++)
             {
-                var p = new IntGemm.Panels(aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, _signs);
+                var p = new IntGemm.Panels(aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, _signs, _layout);
                 IntGemm.Tile(p, stage + (long)(t - t0) * mr * nr, nr, accumulate);
             }
         }

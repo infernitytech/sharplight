@@ -109,6 +109,12 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <inheritdoc />
     public bool SharesWeights => true;
 
+    /// <summary>
+    /// Always true: segments run as device submissions, so counts are read back with the outputs, also on CPU implementations such
+    /// as Mesa's llvmpipe, which report <see cref="DeviceKind.Cpu"/> (#373).
+    /// </summary>
+    public bool PublishesCountsAtSegmentEnd => true;
+
     /// <inheritdoc />
     public bool StreamsWeights => true;
 
@@ -529,7 +535,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
 
         // Slang keeps compiling in the background while the weights upload; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var pipelines = Task.Run(() => CreatePipelines(kernels, cache, compiling, options.CancellationToken));
+        var pipelines = CreatePipelines(kernels, cache, compiling, options.CancellationToken);
         VulkanSegment compiled;
         try
         {
@@ -561,23 +567,16 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         return compiled;
     }
 
-    /// <summary>Creates the pipelines of <paramref name="kernels"/> in parallel, waiting for kernels that are still compiling.</summary>
+    /// <summary>Creates the pipelines of <paramref name="kernels"/> in parallel on dedicated threads, waiting for kernels that are still compiling.</summary>
     /// <exception cref="KernelCompilationException">Slang rejected one of the kernels.</exception>
-    private void CreatePipelines(IEnumerable<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
-    {
-        try
+    // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
+    // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
+    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
+        => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
-            Parallel.ForEach(kernels, new ParallelOptions { CancellationToken = ct }, kernel =>
-            {
-                Pipeline(kernel, cache);
-                progress.Add();
-            });
-        }
-        catch (AggregateException e)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
-        }
-    }
+            Pipeline(kernel, cache);
+            progress.Add();
+        }, ct);
 
     private static void WaitQuietly(Task task)
     {
@@ -764,7 +763,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         try
         {
-            Parallel.ForEach(items, new ParallelOptions { CancellationToken = cancellationToken }, body);
+            // The load scheduler, not the host's thread pool: pipeline creation blocks in the driver's compiler for a long time (#386).
+            Parallel.ForEach(items, new ParallelOptions { CancellationToken = cancellationToken, TaskScheduler = LoadThreads.Scheduler, MaxDegreeOfParallelism = Environment.ProcessorCount }, body);
         }
         catch (AggregateException e)
         {

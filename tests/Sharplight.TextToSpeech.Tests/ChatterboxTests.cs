@@ -127,7 +127,7 @@ public class ChatterboxTests
         double seconds = result.Audio.Samples.Length / (double)result.Audio.SampleRate;
         ParityReport.Write($"Chatterbox end to end {(gpu ? "vulkan" : "cpu")}: {seconds:F2} s of audio in {stopwatch.Elapsed.TotalSeconds:F2} s (real-time factor {stopwatch.Elapsed.TotalSeconds / seconds:F2})");
         Assert.InRange(seconds, 1.5, 15);
-        Assert.Contains(result.Audio.Samples, v => MathF.Abs(v) > 0.05f);
+        Assert.Contains(result.Audio.Samples.ToArray(), v => MathF.Abs(v) > 0.05f);
     }
 
     // [channels, frames] → [frames, channels].

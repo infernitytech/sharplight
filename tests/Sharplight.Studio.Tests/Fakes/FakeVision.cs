@@ -37,14 +37,14 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
         return Task.FromResult(new ImageClassification([new(0, "tabby cat", 0.71f, 2f), new(1, "tiger cat", 0.2f, 1f), new(2, "Egyptian cat", 0.09f, 0f)]));
     }
 
-    public Task<float[]> EmbedImageAsync(ImageInput image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ReadOnlyMemory<float>> EmbedImageAsync(ImageInput image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         Options.Add(options);
-        return Task.FromResult(Enumerable.Range(0, Dimensions).Select(i => i / 10f).ToArray());
+        return Task.FromResult<ReadOnlyMemory<float>>(Enumerable.Range(0, Dimensions).Select(i => i / 10f).ToArray());
     }
 
-    public Task<float[]> EmbedTextAsync(string text, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
-        => Task.FromResult(new float[Dimensions]);
+    public Task<ReadOnlyMemory<float>> EmbedTextAsync(string text, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+        => Task.FromResult<ReadOnlyMemory<float>>(new float[Dimensions]);
 
     public Task<ImageClassification> ClassifyZeroShotAsync(ImageInput image, IReadOnlyList<string> candidates, ImageClassificationOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -80,7 +80,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
 
         return Task.FromResult(new SemanticSegmentation(image.Width, image.Height, labels, ["sky", "road"])
         {
-            Alpha = Matte ? [.. labels.Select(l => l == 0 ? 1f : 0f)] : null,
+            Alpha = Matte ? labels.Select(l => l == 0 ? 1f : 0f).ToArray() : ReadOnlyMemory<float>.Empty,
         });
     }
 
@@ -116,7 +116,7 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
         return Task.FromResult(NewSegmentationImage(image));
     }
 
-    public Task<ImageSegmentation> SegmentAsync(SegmentationImage image, SegmentationPrompt prompt, SegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ImageSegmentation> SegmentAsync(SegmentationImage image, SegmentationPrompt prompt, ImageSegmentationOptions? options = null, CancellationToken cancellationToken = default)
     {
         Options.Add(options);
         Prompts.Add(prompt);

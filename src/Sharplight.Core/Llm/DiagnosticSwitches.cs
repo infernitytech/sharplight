@@ -19,7 +19,7 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_STEP_SNAPSHOTS=0</c>: recurrent-state snapshots for prefix caching are only copied after a step, so a snapshot
 /// inside a prompt chunk cuts the chunk (<see cref="Serving.IBatchDecoder.SnapshotsInsideSteps"/> is false; for A/B measurements).</item>
 /// <item><c>SHARPLIGHT_DEVICE_RESERVE_MIB=&lt;n&gt;</c>: device memory kept free on every device by a placement that
-/// <see cref="LlmLoadOptions.ReservePerDevice"/> leaves at its default (for measurements).</item>
+/// <see cref="Tasks.TaskLoadOptions.ReservePerDevice"/> leaves at its default (for measurements).</item>
 /// <item><c>SHARPLIGHT_STEP_TILE_AWARE=0|1</c>: prompt rows scheduled around token tiles on measured prices, overriding
 /// <see cref="Serving.EngineOptions.TileAwarePrompts"/>.</item>
 /// <item><c>SHARPLIGHT_STEP_FLOOR_WAVES=1|0|full</c>: the serving scheduler's step-floor policy, overriding

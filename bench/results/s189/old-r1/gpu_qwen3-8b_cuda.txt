@@ -1,0 +1,4 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 12 %, 1584 MiB, 62.05 W, 2550 MHz, 10501 MHz, 60, P2
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 46 MiB, 34.09 W, 210 MHz, 405 MHz, 47, P8
+2514, /usr/bin/kwin_wayland, 74 MiB
+2514, /usr/bin/kwin_wayland, 14 MiB

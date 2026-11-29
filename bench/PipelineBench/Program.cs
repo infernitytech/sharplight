@@ -89,7 +89,7 @@ var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover(
 int localStages = argv.Contains("--remote-only") ? 0 : int.Parse(Opt("--local-stages", "1")!);
 var local = Enumerable.Range(0, localStages).Select(_ => provider.OpenDevice(provider.GetDevices()[int.Parse(Opt("--device", "0")!)])).ToList();
 var workers = (Opt("--workers") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
-using var remoteProvider = new RemoteExecutionProvider(new RemoteSegmentOptions
+using var remoteProvider = new RemoteProvider(new RemoteSegmentOptions
 {
     Workers = workers,
     BoundaryPrecision = RemoteSegmentOptions.ParseBoundaryPrecision(Opt("--boundary") ?? Environment.GetEnvironmentVariable("SHARPLIGHT_REMOTE_BOUNDARY")),

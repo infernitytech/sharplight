@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -19,56 +20,77 @@ public sealed partial class GraphLowerer
     /// </remarks>
     private bool UseMmq(DataType type, long n, long k)
         => _opt.Has(DeviceFeatures.MatrixInt8) && _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32
-           && k % 32 == 0 && (MmqFormats.Contains(type) || NativeMmqByDefault(type, k)) && (type == ShaderTypes.Q8_0R || type == DataType.IQ4_NL || k % 256 == 0)
-           && (!MmqLargeOnlyFormats.Contains(type) || NativeMmqByDefault(type, k) || (n >= MmqLargeDimension && k >= MmqLargeDimension));
+           && k % 32 == 0 && (MmqFormats.Contains(type) || NativeMmqByDefault(type, n, k)) && (type == ShaderTypes.Q8_0R || type == DataType.IQ4_NL || k % 256 == 0)
+           && (!MmqLargeOnlyFormats.Contains(type) || NativeMmqByDefault(type, n, k) || (n >= MmqLargeDimension && k >= MmqLargeDimension));
 
     /// <summary>
     /// True when the format takes the int8 GEMMs at every size because the hand-written int8 MMA GEMM serves it (no <c>SHARPLIGHT_MMQ</c>
-    /// list); the large-only formats only where it is preferred (<see cref="NativeMmqPreferred"/>).
+    /// list) for [<paramref name="n"/>, <paramref name="k"/>] weights; the large-only formats only where it is preferred
+    /// (<see cref="NativeMmqPreferred"/>), and Q6_K elsewhere only from <see cref="NativeMmqMinColumnsFor"/> output columns.
     /// </summary>
-    private bool NativeMmqByDefault(DataType type, long k)
-        => DiagnosticSwitches.MmqFormats is null && UseNativeMmq(type, k) && (NativeMmqPreferred || !MmqLargeOnlyFormats.Contains(type));
+    private bool NativeMmqByDefault(DataType type, long n, long k)
+        => DiagnosticSwitches.MmqFormats is null && UseNativeMmq(type, k) && (NativeMmqPreferred || !MmqLargeOnlyFormats.Contains(type))
+           && n >= NativeMmqMinColumnsFor(type);
 
     /// <summary>
-    /// Formats of <see cref="MmqFormats"/> that take the int8 GEMM only for large matmuls (see <see cref="UseMmq"/>): Q8_0 by
-    /// default, none when <c>SHARPLIGHT_MMQ</c> names the formats. Process-wide; set before lowering.
+    /// Formats of <see cref="MmqFormats"/> that take the int8 GEMM only for large matmuls (see <see cref="UseMmq"/>):
+    /// <see cref="MatMulKernelOptions.Int8GemmLargeOnlyFormats"/> of the compilation, else <see cref="s_defaultMmqLargeOnlyFormats"/>.
     /// </summary>
-    public static IReadOnlySet<DataType> MmqLargeOnlyFormats { get; set; } =
-        DiagnosticSwitches.MmqFormats is null ? new HashSet<DataType> { ShaderTypes.Q8_0R } : new HashSet<DataType>();
+    private IReadOnlySet<DataType> MmqLargeOnlyFormats
+        => _mmqLargeOnlyFormats ??= Int8GemmFormats(_opt.Compile.MatMulKernels?.Int8GemmLargeOnlyFormats) ?? s_defaultMmqLargeOnlyFormats;
+
+    private IReadOnlySet<DataType>? _mmqLargeOnlyFormats;
+
+    /// <summary>Default large-only formats: Q8_0, none when <c>SHARPLIGHT_MMQ</c> names the formats.</summary>
+    private static readonly FrozenSet<DataType> s_defaultMmqLargeOnlyFormats =
+        DiagnosticSwitches.MmqFormats is null ? FrozenSet.Create(ShaderTypes.Q8_0R) : FrozenSet<DataType>.Empty;
 
     /// <summary>Smallest N and K at which the large-only formats take the int8 GEMM.</summary>
     private const long MmqLargeDimension = 4096;
 
     /// <summary>Weight formats the int8 GEMM can unpack (Q8_0 as its repacked form).</summary>
     public static IReadOnlySet<DataType> MmqSupportedFormats { get; } =
-        new HashSet<DataType> { ShaderTypes.Q8_0R, DataType.Q4_K, DataType.Q5_K, DataType.Q6_K, DataType.IQ4_NL, DataType.IQ4_XS };
+        FrozenSet.Create(ShaderTypes.Q8_0R, DataType.Q4_K, DataType.Q5_K, DataType.Q6_K, DataType.IQ4_NL, DataType.IQ4_XS);
 
     /// <summary>
-    /// Weight formats whose prefill matmuls use the int8 GEMM (a subset of <see cref="MmqSupportedFormats"/>). The default
-    /// holds the formats where it beats the f16 tensor-core GEMM on the devices measured (see docs/benchmarks.md); the
-    /// <c>SHARPLIGHT_MMQ</c> switch overrides it. Process-wide; set before lowering.
+    /// Weight formats whose prefill matmuls use the int8 GEMM (a subset of <see cref="MmqSupportedFormats"/>):
+    /// <see cref="MatMulKernelOptions.Int8GemmFormats"/> of the compilation, else <see cref="s_defaultMmqFormats"/>.
     /// </summary>
-    public static IReadOnlySet<DataType> MmqFormats { get; set; } = DefaultMmqFormats();
+    private IReadOnlySet<DataType> MmqFormats => _mmqFormats ??= Int8GemmFormats(_opt.Compile.MatMulKernels?.Int8GemmFormats) ?? s_defaultMmqFormats;
 
-    private static HashSet<DataType> DefaultMmqFormats() => DiagnosticSwitches.MmqFormats switch
+    private IReadOnlySet<DataType>? _mmqFormats;
+
+    /// <summary>
+    /// Default int8 GEMM formats: the formats where it beats the f16 tensor-core GEMM on the devices measured (see docs/benchmarks.md), or the
+    /// list of the <c>SHARPLIGHT_MMQ</c> switch.
+    /// </summary>
+    private static readonly FrozenSet<DataType> s_defaultMmqFormats = DiagnosticSwitches.MmqFormats switch
     {
-        null => [ShaderTypes.Q8_0R, DataType.IQ4_NL, DataType.IQ4_XS],
-        "0" => [],
-        "all" => [.. MmqSupportedFormats],
-        var list => [.. list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-            .Select(name => name == "q8_0" ? ShaderTypes.Q8_0R : DataType.Get(name)).Where(MmqSupportedFormats.Contains)],
+        null => FrozenSet.Create(ShaderTypes.Q8_0R, DataType.IQ4_NL, DataType.IQ4_XS),
+        "0" => FrozenSet<DataType>.Empty,
+        "all" => MmqSupportedFormats.ToFrozenSet(),
+        var list => list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(name => name == "q8_0" ? ShaderTypes.Q8_0R : DataType.Get(name)).Where(MmqSupportedFormats.Contains).ToFrozenSet(),
     };
+
+    /// <summary>
+    /// A format set of <see cref="MatMulKernelOptions"/> in the lowering's terms (Q8_0 as its repacked form, formats the int8 GEMM cannot unpack
+    /// dropped), or null when the option is not set.
+    /// </summary>
+    private static FrozenSet<DataType>? Int8GemmFormats(IReadOnlySet<DataType>? formats)
+        => formats?.Select(format => format == DataType.Q8_0 ? ShaderTypes.Q8_0R : format).Where(MmqSupportedFormats.Contains).ToFrozenSet();
 
     /// <summary>Activation rows from which the int8 GEMM serves a matmul (smaller batches stay on the matvecs and skinny f16 tiles).</summary>
     private static long MmqMinRows => DiagnosticSwitches.MmqMinRows ?? 33;
 
     /// <summary>
-    /// Activation rows from which the int8 GEMMs serve a matmul with weights of <paramref name="type"/>: <see cref="MmqMinRows"/>, or
+    /// Activation rows from which the int8 GEMMs serve a matmul with [<paramref name="n"/>, <paramref name="k"/>] weights of
+    /// <paramref name="type"/>: <see cref="MmqMinRows"/>, or
     /// <see cref="NativeMmqMinRowsFor"/> for formats that take them only because the hand-written int8 MMA GEMM serves them
     /// (<see cref="NativeMmqByDefault"/>; smaller batches keep the K-quant decode GEMM, which is faster there).
     /// </summary>
-    private long MmqMinRowsFor(DataType type, long k)
-        => DiagnosticSwitches.MmqMinRows is null && !MmqFormats.Contains(type) && NativeMmqByDefault(type, k) ? NativeMmqMinRowsFor(type) : MmqMinRows;
+    private long MmqMinRowsFor(DataType type, long n, long k)
+        => DiagnosticSwitches.MmqMinRows is null && !MmqFormats.Contains(type) && NativeMmqByDefault(type, n, k) ? NativeMmqMinRowsFor(type) : MmqMinRows;
 
     /// <summary>
     /// Activation rows from which the fp8 GEMM serves a matmul: from 17 rows (above the skinny GEMM) its E4M3 operands read the
@@ -82,7 +104,7 @@ public sealed partial class GraphLowerer
         => DiagnosticSwitches.Fp8GemmMinRows ?? (NativeFp8DecodeColumns != NativeFp8Tile && UseNativeFp8Gemm(type, n, k) ? NativeFp8DecodeMinRows : 17);
 
     /// <summary>First row count served by the 8-bit GEMM of <paramref name="p"/> with activations encoded as <paramref name="code"/>.</summary>
-    private long QuantizedGemmMinRows(MatMulPlan p, ActivationCode code) => code == ActivationCode.Fp8 ? Fp8GemmMinRows(p.W.Type, p.N, p.K) : MmqMinRowsFor(p.W.Type, p.K);
+    private long QuantizedGemmMinRows(MatMulPlan p, ActivationCode code) => code == ActivationCode.Fp8 ? Fp8GemmMinRows(p.W.Type, p.N, p.K) : MmqMinRowsFor(p.W.Type, p.N, p.K);
 
     /// <summary>
     /// K values staged per step of the int8 GEMM: the largest of 128, 64 and 32 dividing K (longer steps amortize the

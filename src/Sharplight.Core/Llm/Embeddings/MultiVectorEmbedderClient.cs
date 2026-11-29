@@ -135,13 +135,13 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
         return new PackedSequence([.. tokens], AttendRows: _attendExpansion ? 0 : real);
     }
 
-    public Task<MultiVectorResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<MultiVectorEmbeddingResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => EmbedAsync(queries, query: true, options, cancellationToken);
 
-    public Task<MultiVectorResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<MultiVectorEmbeddingResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => EmbedAsync(documents, query: false, options, cancellationToken);
 
-    private Task<MultiVectorResult> EmbedAsync(IReadOnlyList<string> texts, bool query, MultiVectorEmbeddingOptions? options, CancellationToken cancellationToken)
+    private Task<MultiVectorEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, bool query, MultiVectorEmbeddingOptions? options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(texts);
         cancellationToken.ThrowIfCancellationRequested();
@@ -149,7 +149,7 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
         return BackgroundCompute.RunAsync(_gate, () => Run(seqs, query), cancellationToken);
     }
 
-    private MultiVectorResult Run(IReadOnlyList<PackedSequence> seqs, bool query)
+    private MultiVectorEmbeddingResult Run(IReadOnlyList<PackedSequence> seqs, bool query)
     {
         var rows = _runner.Run(seqs);
         var result = new MultiVectorEmbedding[rows.Length];
@@ -181,14 +181,14 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
             result[i] = new MultiVectorEmbedding(values, Dimensions, [.. keep.Select(t => tokens[t])]);
         }
 
-        return new MultiVectorResult(result, [.. seqs.Select(s => s.Tokens.Length)]);
+        return new MultiVectorEmbeddingResult(result, [.. seqs.Select(s => s.Tokens.Length)]);
     }
 
     /// <summary>
-    /// MaxSim reranking: <see cref="RerankResult.Logits"/> are the MaxSim scores, <see cref="RerankResult.Scores"/> the same divided by the
+    /// MaxSim reranking: <see cref="TextRerankingResult.Logits"/> are the MaxSim scores, <see cref="TextRerankingResult.Scores"/> the same divided by the
     /// query's vector count (the mean best cosine, at most 1).
     /// </summary>
-    public Task<RerankResult> RerankAsync(string query, IReadOnlyList<string> documents, RerankOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextRerankingResult> RerankAsync(string query, IReadOnlyList<string> documents, TextRerankingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(documents);
@@ -201,7 +201,7 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
             var qe = Run([q], query: true).Embeddings[0];
             var de = Run(docs, query: false);
             var logits = de.Embeddings.Select(d => LateInteraction.MaxSim(qe, d)).ToArray();
-            return new RerankResult([.. logits.Select(l => l / Math.Max(1, qe.Count))], logits, [.. de.TokenCounts.Select(c => c + q.Tokens.Length)]);
+            return new TextRerankingResult([.. logits.Select(l => l / Math.Max(1, qe.Count))], logits, [.. de.TokenCounts.Select(c => c + q.Tokens.Length)]);
         }, cancellationToken);
     }
 

@@ -318,7 +318,7 @@ public class EndToEndTests
     [Fact]
     public void ProviderSurface()
     {
-        var prov = new CpuExecutionProvider();
+        var prov = new CpuProvider();
         Assert.Equal("cpu", prov.Name);
         Assert.True(prov.CheckAvailability().IsAvailable);
         var info = Assert.Single(prov.GetDevices());

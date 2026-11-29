@@ -125,7 +125,7 @@ public class KimiK31PromptTests
         using var vision = model.CreateVisionEncoder();
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var ids = new Generator(session, model.Tokenizer, vision)
-            .Generate("Look:<|kimi_image_placeholder|>What is it?", [Png(size)], new GenerationOptions { MaxNewTokens = expected.Length, Sampling = SamplingOptions.Greedy })
+            .Generate("Look:<|kimi_image_placeholder|>What is it?", [Png(size)], new TextGenerationOptions { MaxNewTokens = expected.Length, Sampling = SamplingOptions.Greedy })
             .Select(t => t.Id).ToArray();
         Assert.Equal(expected, ids);
     }

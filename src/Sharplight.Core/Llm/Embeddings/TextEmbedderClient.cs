@@ -137,7 +137,7 @@ internal sealed class TextEmbedderClient : ITextEmbedder
         return r;
     }
 
-    public Task<EmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(texts);
         cancellationToken.ThrowIfCancellationRequested();
@@ -145,7 +145,7 @@ internal sealed class TextEmbedderClient : ITextEmbedder
         return BackgroundCompute.RunAsync(_gate, () => EmbedSequences([.. texts.Select(t => Tokenize(t, options))], options), cancellationToken);
     }
 
-    public Task<EmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextEmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(tokens);
         cancellationToken.ThrowIfCancellationRequested();
@@ -181,7 +181,7 @@ internal sealed class TextEmbedderClient : ITextEmbedder
         return BackgroundCompute.RunAsync(_gate, () => EmbedSequences(seqs, options), cancellationToken);
     }
 
-    private EmbeddingResult EmbedSequences(int[][] seqs, TextEmbeddingOptions options)
+    private TextEmbeddingResult EmbedSequences(int[][] seqs, TextEmbeddingOptions options)
     {
         if (seqs.Any(s => s.Length == 0))
         {
@@ -213,7 +213,7 @@ internal sealed class TextEmbedderClient : ITextEmbedder
                 vectors[i] = v;
             }
         }
-        return new EmbeddingResult(vectors, [.. seqs.Select(s => s.Length)]);
+        return new TextEmbeddingResult([.. vectors.Select(v => new ReadOnlyMemory<float>(v))], [.. seqs.Select(s => s.Length)]);
     }
 
     public void Dispose()

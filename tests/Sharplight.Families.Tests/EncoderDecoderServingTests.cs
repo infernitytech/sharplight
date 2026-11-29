@@ -21,7 +21,7 @@ public class EncoderDecoderServingTests
     {
         string path = Path.Combine(Home, "models", "hf", "tiny-random-t5-v1_1");
         Assert.SkipUnless(Directory.Exists(path), $"{path} not present");
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         using var device = cpu.OpenDevice(cpu.GetDevices()[0]);
         using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 8 });
         Assert.True(model.IsEncoderDecoder);

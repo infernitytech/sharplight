@@ -13,7 +13,7 @@ public sealed partial class GraphLowerer
     /// accumulated exactly as in the separate GEMM (same K steps, same tensor-core operations), and the epilogue is the elementwise
     /// kernel's expression, so the output equals that of the separate launches. Returns the rows it serves, or null when it does
     /// not apply. Weights: f16, bf16 and the formats gemm_cm2 decodes 16 values at a time (K-quants, Q8_0, ...) where the separate
-    /// matmuls take gemm_cm2 too (not the int8 GEMM, not MXFP4R's 32-value raw units).
+    /// matmuls take gemm_cm2 too (below the int8 GEMMs' first rows, <see cref="MmqMinRowsFor"/>; not MXFP4R's 32-value raw units).
     /// </summary>
     private Func<long, bool>? EmitDualGemm2(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, TensorRef weightA,
         TensorRef weightB, TensorRef y, long n, long k, string epilogueSource, Value? output = null, long servesBelow = long.MaxValue)
@@ -21,7 +21,7 @@ public sealed partial class GraphLowerer
         long rowsMax = x.Shape[0] * rowsPerLead;
         var layout = Gemm2Layout(Gemm2TileRows, splitHalf: false);
         if (!DiagnosticSwitches.DualGemm2 || !DiagnosticSwitches.Gemm2 || !DiagnosticSwitches.GemmHalfActivations || PreferWorkgroupMatrixGemm
-            || weightB.Type != weightA.Type || WeightFormat(weightA.Type) is null || weightA.Type == ShaderTypes.MXFP4R || UseMmq(weightA.Type, n, k)
+            || weightB.Type != weightA.Type || WeightFormat(weightA.Type) is null || weightA.Type == ShaderTypes.MXFP4R
             || !CoopUsable(nodes[0], weightA.Type, k) || k % 64 != 0 || DiagnosticSwitches.GemmBlockK != 64 || layout[3] % 2 != 0
             || rowsMax <= DualGemm2MinRows)
         {
@@ -33,6 +33,16 @@ public sealed partial class GraphLowerer
         if (DiagnosticSwitches.F16RangeGuard && NormHalfCopy(RootOf(source), x, xStride, k, DualGemm2MinRows + 1) is not { RangeScales: null })
         {
             return null;
+        }
+
+        // The separate matmuls take the int8 GEMMs from MmqMinRowsFor rows (where their format is on them): the pair stays below.
+        if (UseMmq(weightA.Type, n, k) && QuantizedActivationsAllowed(nodes[0]))
+        {
+            servesBelow = Math.Min(servesBelow, MmqMinRowsFor(weightA.Type, n, k));
+            if (servesBelow <= DualGemm2MinRows + 1)
+            {
+                return null;
+            }
         }
 
         long wave = GemmWaveTiles;

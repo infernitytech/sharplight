@@ -177,7 +177,7 @@ if (!noGen)
     var greedy = new JsonArray();
     using var session = model.CreateSession();
     var generator = new Generator(session, tok, null);
-    var options = new GenerationOptions { MaxNewTokens = gen, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+    var options = new TextGenerationOptions { MaxNewTokens = gen, Sampling = SamplingOptions.Greedy, StopAtEog = false };
     var prompts = new List<(string Name, int[] Ids)>();
     foreach (var node in spec["prompts"]?.AsArray() ?? [])
     {

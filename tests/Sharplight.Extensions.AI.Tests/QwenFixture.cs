@@ -28,7 +28,7 @@ public sealed class QwenFixture : IDisposable
         }
         else
         {
-            var cpu = new CpuExecutionProvider();
+            var cpu = new CpuProvider();
             _slot = new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
         }
         Client = SharplightChatClient.Load(TestHost.Loader, Path, new LlmLoadOptions { Devices = [_slot], ContextLength = 1024, MaxBatchTokens = 256 },

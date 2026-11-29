@@ -1,0 +1,57 @@
+## attention before macOS ARM64
+Attention T=1 past=512 heads=16/8x128 210.5 us 20.0 GFLOP/s (threads 3, neondot) | Attention T=1 past=4096 heads=16/8x128 4662.3 us 7.2 GFLOP/s (threads 3, neondot) | Attention T=512 past=0 heads=16/8x128 25008.4 us 43.0 GFLOP/s (threads 3, neondot) | Attention T=512 past=0 heads=14/2x64 7591.6 us 62.0 GFLOP/s (threads 3, neondot) | EncoderAttention rows=1500 heads=6 36420.3 us 94.9 GFLOP/s (threads 3, neondot) | EncoderAttention rows=197 heads=12 1526.0 us 78.1 GFLOP/s (threads 3, neondot)
+
+## attention lane0 macOS ARM64
+Attention T=1 past=512 heads=16/8x128 199.1 us 21.1 GFLOP/s (threads 3, neondot) | Attention T=1 past=4096 heads=16/8x128 3185.5 us 10.5 GFLOP/s (threads 3, neondot) | Attention T=512 past=0 heads=16/8x128 8766.5 us 122.7 GFLOP/s (threads 3, neondot) | Attention T=512 past=0 heads=14/2x64 4751.5 us 99.1 GFLOP/s (threads 3, neondot) | EncoderAttention rows=1500 heads=6 35806.7 us 96.5 GFLOP/s (threads 3, neondot) | EncoderAttention rows=197 heads=12 990.4 us 120.4 GFLOP/s (threads 3, neondot)
+
+## attention new macOS ARM64
+Attention T=1 past=512 heads=16/8x128 202.2 us 20.8 GFLOP/s (threads 3, neondot) | Attention T=1 past=4096 heads=16/8x128 2565.4 us 13.1 GFLOP/s (threads 3, neondot) | Attention T=512 past=0 heads=16/8x128 5310.7 us 202.6 GFLOP/s (threads 3, neondot) | Attention T=512 past=0 heads=14/2x64 2814.8 us 167.2 GFLOP/s (threads 3, neondot) | EncoderAttention rows=1500 heads=6 15897.2 us 217.4 GFLOP/s (threads 3, neondot) | EncoderAttention rows=197 heads=12 633.9 us 188.1 GFLOP/s (threads 3, neondot)
+
+## int-dot neon macOS ARM64
+int dot q8_0 neon k=1024 16384 KiB: decode+dot 6.5 GB/s, fused 13.2 GB/s (2.05x), row pairs 19.7 GB/s (1.49x of fused) single thread | int dot q4_0 neon k=1024 16384 KiB: decode+dot 3.4 GB/s, fused 6.6 GB/s (1.95x), row pairs 9.3 GB/s (1.41x of fused) single thread | int dot q5_0 neon spread (neon) k=1024: table 7.2 GB/s, cmtst 5.6 GB/s (1.28x) single thread | int dot q5_0 neon k=1024 16384 KiB: decode+dot 3.8 GB/s, fused 5.8 GB/s (1.54x), row pairs 7.3 GB/s (1.27x of fused) single thread | int dot q4_k neon k=1024 16384 KiB: decode+dot 3.3 GB/s, fused 8.8 GB/s (2.70x), row pairs 9.2 GB/s (1.05x of fused) single thread | int dot q6_k neon k=1024 16384 KiB: decode+dot 4.5 GB/s, fused 10.2 GB/s (2.28x), row pairs 10.6 GB/s (1.03x of fused) single thread | int dot q4_1 neon k=1024 16384 KiB: decode+dot 3.3 GB/s, fused 7.0 GB/s (2.13x), row pairs 8.4 GB/s (1.19x of fused) single thread | int dot q5_1 neon k=1024 16384 KiB: decode+dot 3.7 GB/s, fused 5.4 GB/s (1.46x), row pairs 6.2 GB/s (1.13x of fused) single thread | int dot q5_k neon k=1024 16384 KiB: decode+dot 3.6 GB/s, fused 8.3 GB/s (2.29x), row pairs 8.6 GB/s (1.04x of fused) single thread | int dot iq4_nl neon k=1024 16384 KiB: decode+dot 3.3 GB/s, fused 9.4 GB/s (2.82x), row pairs 9.9 GB/s (1.05x of fused) single thread | int dot iq4_xs neon k=1024 16384 KiB: decode+dot 3.1 GB/s, fused 8.7 GB/s (2.86x), row pairs 9.1 GB/s (1.04x of fused) single thread
+
+## int-dot neondot macOS ARM64
+int dot q8_0 neondot k=1024 16384 KiB: decode+dot 8.8 GB/s, fused 16.0 GB/s (1.82x), row pairs 26.3 GB/s (1.65x of fused) single thread | int dot q4_0 neondot k=1024 16384 KiB: decode+dot 4.6 GB/s, fused 7.7 GB/s (1.67x), row pairs 12.2 GB/s (1.58x of fused) single thread | int dot q5_0 neondot spread (neondot) k=1024: table 4.6 GB/s, cmtst 9.6 GB/s (0.48x) single thread | int dot q5_0 neondot k=1024 16384 KiB: decode+dot 4.8 GB/s, fused 4.0 GB/s (0.84x), row pairs 4.9 GB/s (1.21x of fused) single thread | int dot q4_k neondot k=1024 16384 KiB: decode+dot 4.4 GB/s, fused 12.6 GB/s (2.86x), row pairs 13.6 GB/s (1.08x of fused) single thread | int dot q6_k neondot k=1024 16384 KiB: decode+dot 6.0 GB/s, fused 13.4 GB/s (2.22x), row pairs 14.1 GB/s (1.05x of fused) single thread | int dot q4_1 neondot k=1024 16384 KiB: decode+dot 4.4 GB/s, fused 8.1 GB/s (1.85x), row pairs 9.7 GB/s (1.21x of fused) single thread | int dot q5_1 neondot k=1024 16384 KiB: decode+dot 4.9 GB/s, fused 5.8 GB/s (1.19x), row pairs 5.8 GB/s (1.00x of fused) single thread | int dot q5_k neondot k=1024 16384 KiB: decode+dot 4.7 GB/s, fused 11.6 GB/s (2.45x), row pairs 12.1 GB/s (1.05x of fused) single thread | int dot iq4_nl neondot k=1024 16384 KiB: decode+dot 4.9 GB/s, fused 11.5 GB/s (2.36x), row pairs 12.8 GB/s (1.11x of fused) single thread | int dot iq4_xs neondot k=1024 16384 KiB: decode+dot 4.0 GB/s, fused 12.7 GB/s (3.16x), row pairs 13.6 GB/s (1.07x of fused) single thread
+
+## int-pack direct=0 macOS ARM64
+Q4_K panel 8 x 1536, 12 tiles, signs=False: PackB 1.56 us (decode alone 0.84 us), tiles 6.57 us per panel
+
+## int-pack direct=1 macOS ARM64
+Q4_K panel 8 x 1536, 12 tiles, signs=False: PackB 0.96 us (decode alone 0.78 us), tiles 6.35 us per panel
+
+## int-tile macOS ARM64
+int tile 4x8 kc=512 group=16 signs=False: 152.2 GOP/s single thread
+
+## int-tile macOS ARM64
+int tile 4x8 kc=512 group=32 signs=True: 215.8 GOP/s single thread
+
+## int-tile macOS ARM64
+int tile 4x8 kc=512 group=32 signs=False: 216.4 GOP/s single thread
+
+## int-gemm-sweep macOS ARM64
+rows=8 tile 4x8: prefill median of 5: 46.3 ms = 172.8 tok/s
+
+## int-gemm-sweep macOS ARM64
+rows=8 int-dot: prefill median of 5: 144.9 ms = 55.2 tok/s
+
+## int-gemm-sweep macOS ARM64
+rows=16 int-dot: prefill median of 5: 292.0 ms = 54.8 tok/s
+
+## int-gemm-sweep macOS ARM64
+rows=16 tile 4x8: prefill median of 5: 71.4 ms = 224.2 tok/s
+
+## int-gemm-sweep macOS ARM64
+rows=32 int-dot: prefill median of 5: 579.2 ms = 55.2 tok/s
+
+## int-gemm-sweep macOS ARM64
+rows=32 tile 4x8: prefill median of 5: 94.3 ms = 339.5 tok/s
+
+## int-gemm-sweep macOS ARM64
+rows=128 f32 GEMM: prefill median of 5: 885.9 ms = 144.5 tok/s
+
+## int-gemm-sweep macOS ARM64
+rows=128 tile 4x4: prefill median of 5: 290.7 ms = 440.3 tok/s
+
+## int-gemm-sweep macOS ARM64
+rows=128 tile 4x8: prefill median of 5: 347.0 ms = 368.9 tok/s
+

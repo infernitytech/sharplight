@@ -1,0 +1,44 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+[37m  Discovering: Sharplight.Vulkan.Tests
+[0m[37m  Discovered:  Sharplight.Vulkan.Tests
+[0m[37m  Starting:    Sharplight.Vulkan.Tests
+[0mGPU time 726.62 ms
+   713.017 ms  98.1%    200x  min   3251.5 us  matmul [5120→17408] q6_k gemm_cm2 T=2048|
+    12.380 ms   1.7%    200x  min     59.6 us  matmul [5120→17408] q6_k x→ranged f16 to_f16_ranged T=2048|
+     1.222 ms   0.2%    200x  min      4.8 us  matmul [5120→17408] q6_k f16 range f16_range_unscale T=2048|
+
+BENCH matmul q6_k T=2048 5120->17408    3.316 ms     110.1 TFLOP/s
+GPU time 798.38 ms
+   740.227 ms  92.7%    200x  min   3372.7 us  matmul [17408→5120] q6_k gemm_cm2 T=2048|
+    56.942 ms   7.1%    200x  min    280.3 us  matmul [17408→5120] q6_k x→ranged f16 to_f16_ranged T=2048|
+     1.206 ms   0.2%    200x  min      4.5 us  matmul [17408→5120] q6_k f16 range f16_range_unscale T=2048|
+
+BENCH matmul q6_k T=2048 17408->5120    3.658 ms      99.8 TFLOP/s
+GPU time 246.72 ms
+   233.797 ms  94.8%    200x  min   1098.5 us  matmul [5120→6144] q6_k gemm_cm2 T=2048|
+    11.737 ms   4.8%    200x  min     56.7 us  matmul [5120→6144] q6_k x→ranged f16 to_f16_ranged T=2048|
+     1.190 ms   0.5%    200x  min      5.0 us  matmul [5120→6144] q6_k f16 range f16_range_unscale T=2048|
+
+BENCH matmul q6_k T=2048 5120->6144    1.160 ms     111.0 TFLOP/s
+GPU time 450.95 ms
+   440.378 ms  97.7%    200x  min   2014.7 us  matmul [4096→14336] q6_k gemm_cm2 T=2048|
+     9.378 ms   2.1%    200x  min     44.6 us  matmul [4096→14336] q6_k x→ranged f16 to_f16_ranged T=2048|
+     1.190 ms   0.3%    200x  min      5.1 us  matmul [4096→14336] q6_k f16 range f16_range_unscale T=2048|
+
+BENCH matmul q6_k T=2048 4096->14336    2.064 ms     116.5 TFLOP/s
+GPU time 553.25 ms
+   510.322 ms  92.2%    200x  min   2434.4 us  matmul [14336→4096] q6_k gemm_cm2 T=2048|
+    41.729 ms   7.5%    200x  min    205.2 us  matmul [14336→4096] q6_k x→ranged f16 to_f16_ranged T=2048|
+     1.202 ms   0.2%    200x  min      3.8 us  matmul [14336→4096] q6_k f16 range f16_range_unscale T=2048|
+
+BENCH matmul q6_k T=2048 14336->4096    2.643 ms      91.0 TFLOP/s
+GPU time 141.21 ms
+   130.382 ms  92.3%    200x  min    630.1 us  matmul [4096→4096] q6_k gemm_cm2 T=2048|
+     9.690 ms   6.9%    200x  min     46.3 us  matmul [4096→4096] q6_k x→ranged f16 to_f16_ranged T=2048|
+     1.136 ms   0.8%    200x  min      3.8 us  matmul [4096→4096] q6_k f16 range f16_range_unscale T=2048|
+
+BENCH matmul q6_k T=2048 4096->4096    0.680 ms     101.0 TFLOP/s
+[37m  Finished:    Sharplight.Vulkan.Tests (ID = '50b0c81efb4adcfe261174dce3c13f68854bef4a3465a345d42685ccc14bc521')
+[0m[37m=== TEST EXECUTION SUMMARY ===
+[0m[37m   Sharplight.Vulkan.Tests  Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 9.138s
+[0m[0m

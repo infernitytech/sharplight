@@ -12,7 +12,7 @@ namespace Sharplight.Import.Diffusers;
 internal static class LtxCheckpoint
 {
     /// <summary>The noise levels of the distilled 13B models' 8-step first pass (Lightricks' published timesteps / 1000).</summary>
-    public static readonly float[] DistilledSigmas = [1.0f, 0.993f, 0.987f, 0.981f, 0.975f, 0.909f, 0.725f, 0.00003f];
+    internal static readonly float[] DistilledSigmas = [1.0f, 0.993f, 0.987f, 0.981f, 0.975f, 0.909f, 0.725f, 0.00003f];
 
     private static readonly string[] s_prefixes = ["", "model.diffusion_model."];
 

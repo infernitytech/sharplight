@@ -27,13 +27,13 @@ public class MusicGenTests
 
         var codes = await generator.GenerateCodesAsync(request, options);
         Assert.Equal(frames, codes.Frames);
-        int wrong = expected.Where((v, i) => v != codes.Values[i]).Count();
+        int wrong = expected.Where((v, i) => v != codes.Values.Span[i]).Count();
         Assert.True(wrong == 0, $"{wrong} of {expected.Length} codes differ");
 
         var audio = (await generator.GenerateAsync(request, options)).Audio;
         var reference = AudioModels.Floats("musicgen_audio.f32");
         Assert.Equal(reference.Length, audio.Samples.Length);
-        double error = AudioModels.RelativeRms(audio.Samples, reference);
+        double error = AudioModels.RelativeRms(audio.Samples.Span, reference);
         Assert.True(error < 2e-3, $"relative RMS {error}");
     }
 
@@ -53,7 +53,7 @@ public class MusicGenTests
         {
             if (update.Audio is { } piece)
             {
-                samples.AddRange(piece.Samples);
+                samples.AddRange(piece.Samples.Span);
                 pieces++;
             }
 

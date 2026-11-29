@@ -43,7 +43,7 @@ coordinators weight their split by it), and the runtime options of the other com
 
 ### A provider whose devices are remote workers
 
-`RemoteExecutionProvider` is an `IExecutionProvider` like the CUDA or CPU provider. Its devices (`RemoteComputeDevice`, provider name
+`RemoteProvider` is an `IExecutionProvider` like the CUDA or CPU provider. Its devices (`RemoteComputeDevice`, provider name
 `remote`, kind `DeviceKind.Other`) are segment workers:
 
 - `GetMemoryInfo()` asks the worker for its live figures (the sum over its devices), so `PlacementPlanner` weights it by free memory and
@@ -184,7 +184,7 @@ Measured on loopback (§88): a killed worker fails the coordinator's next step i
 
 ```csharp
 // Coordinator: the workers as devices after the local GPU.
-using var remote = new RemoteExecutionProvider(new RemoteSegmentOptions { Workers = ["10.0.0.2:7070", "10.0.0.3:7070"] });
+using var remote = new RemoteProvider(new RemoteSegmentOptions { Workers = ["10.0.0.2:7070", "10.0.0.3:7070"] });
 var workers = remote.OpenAll();                                         // RemoteComputeDevice per worker, in pipeline order
 using var model = LlmModel.Load(loader, "qwen3-8b-q4_k_m.gguf", new LlmLoadOptions
 {
@@ -208,7 +208,7 @@ await worker.Completion;
 | Type | What it is |
 |---|---|
 | `RemoteSegmentOptions` | workers (`host:port`, pipeline order), transport, heartbeat interval and timeout, execute and compile timeouts, weight verification, peer forwarding |
-| `RemoteExecutionProvider` | the provider: `GetDevices()` connects and describes every worker, `OpenDevice`, `OpenAll()` |
+| `RemoteProvider` | the provider: `GetDevices()` connects and describes every worker, `OpenDevice`, `OpenAll()` |
 | `RemoteComputeDevice` | one worker as a device: `Endpoint`, `Worker` (`SegmentWorkerInfo`: devices, memory, model, version), `Fault`, `Statistics`, `ResetStatistics()` |
 | `RemoteDevicePool` | opens each worker once for every load that names it, reconnects after a failure (`services.AddRemoteSegments()`; hosting uses it) |
 | `SegmentWorker`, `SegmentWorkerOptions` | the worker: listen and advertised address, devices, fallback, experts on disk, transport, heartbeat timeout, log |

@@ -17,7 +17,7 @@ peak() {   # runs "$@" and appends its output and the peak memory used on $GPU t
   kill $p; echo "peak MiB: $(sort -n "$OUT/.smi" | tail -1)" >> "$OUT/$name.txt"; rm -f "$OUT/.smi"
 }
 D=32768
-peak "sl_gemma4-31b_d32k_$PROV" timeout 1800 "$BB" "$G" --provider "$PROV" --slots 2 --ctx $((D + 512)) --kv-tokens $((D + 1024)) --depth $D --batch 2048 \
+peak "sl_gemma4-31b_d32k_$PROV" timeout 1800 "$BB" "$G" --provider "$PROV" --slots ${SLOTS:-1} --ctx $((D + 512)) --kv-tokens $((D + 1024)) --depth $D --batch 2048 \
   --sizes 1 --modes greedy --reps 20 --feedback --log
 peak "llama_gemma4-31b_d32k_$PROV" env LD_LIBRARY_PATH="$LDIR" timeout 1800 "$LDIR/llama-bench" -m "$G" -ngl 99 -fa 1 -p 0 -n 64 -d $D -r 2
 peak "sl_gemma4-31b_x16_$PROV" timeout 1800 "$BB" "$G" --provider "$PROV" --slots 16 --ctx 512 --depth 256 --sizes 1,16 --modes greedy \

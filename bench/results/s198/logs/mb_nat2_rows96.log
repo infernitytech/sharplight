@@ -1,0 +1,116 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+[37m  Discovering: Sharplight.Vulkan.Tests
+[0m[37m  Discovered:  Sharplight.Vulkan.Tests
+[0m[37m  Starting:    Sharplight.Vulkan.Tests
+[0mGPU time 31.14 ms
+    21.422 ms  68.8%     50x  min    426.1 us  matmul [5120→17408+17408+17408] q4_k native mmq gemm_mmq_native T=96|
+     8.721 ms  28.0%     50x  min    171.9 us  matmul [5120→17408] q4_k native mmq gemm_mmq_native T=96|
+     1.001 ms   3.2%    200x  min      3.4 us  matmul [5120→17408] q4_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q4_k T=96 5120->17408    0.153 ms     111.9 TFLOP/s
+GPU time 31.03 ms
+    21.983 ms  70.8%     50x  min    436.9 us  matmul [17408→5120+5120+5120] q4_k native mmq gemm_mmq_native T=96|
+     7.473 ms  24.1%     50x  min    147.6 us  matmul [17408→5120] q4_k native mmq gemm_mmq_native T=96|
+     1.574 ms   5.1%    200x  min      4.9 us  matmul [17408→5120] q4_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q4_k T=96 17408->5120    0.151 ms     113.3 TFLOP/s
+GPU time 13.17 ms
+     8.427 ms  64.0%     50x  min    165.5 us  matmul [5120→6144+6144+6144] q4_k native mmq gemm_mmq_native T=96|
+     3.865 ms  29.3%     50x  min     75.3 us  matmul [5120→6144] q4_k native mmq gemm_mmq_native T=96|
+     0.882 ms   6.7%    200x  min      2.8 us  matmul [5120→6144] q4_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q4_k T=96 5120->6144    0.063 ms      95.9 TFLOP/s
+GPU time 23.99 ms
+    16.248 ms  67.7%     50x  min    322.0 us  matmul [4096→14336+14336+14336] q4_k native mmq gemm_mmq_native T=96|
+     6.781 ms  28.3%     50x  min    133.4 us  matmul [4096→14336] q4_k native mmq gemm_mmq_native T=96|
+     0.960 ms   4.0%    200x  min      2.8 us  matmul [4096→14336] q4_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q4_k T=96 4096->14336    0.117 ms      96.7 TFLOP/s
+GPU time 24.38 ms
+    17.237 ms  70.7%     50x  min    341.6 us  matmul [14336→4096+4096+4096] q4_k native mmq gemm_mmq_native T=96|
+     5.750 ms  23.6%     50x  min    113.1 us  matmul [14336→4096] q4_k native mmq gemm_mmq_native T=96|
+     1.393 ms   5.7%    200x  min      4.4 us  matmul [14336→4096] q4_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q4_k T=96 14336->4096    0.118 ms      95.5 TFLOP/s
+GPU time 8.05 ms
+     5.283 ms  65.6%     50x  min    104.0 us  matmul [4096→4096+4096+4096] q4_k native mmq gemm_mmq_native T=96|
+     1.982 ms  24.6%     50x  min     38.3 us  matmul [4096→4096] q4_k native mmq gemm_mmq_native T=96|
+     0.783 ms   9.7%    200x  min      2.8 us  matmul [4096→4096] q4_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q4_k T=96 4096->4096    0.038 ms      84.0 TFLOP/s
+GPU time 34.84 ms
+    24.149 ms  69.3%     50x  min    478.8 us  matmul [5120→17408+17408+17408] q5_k native mmq gemm_mmq_native T=96|
+     9.714 ms  27.9%     50x  min    191.9 us  matmul [5120→17408] q5_k native mmq gemm_mmq_native T=96|
+     0.977 ms   2.8%    200x  min      2.8 us  matmul [5120→17408] q5_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q5_k T=96 5120->17408    0.170 ms     100.4 TFLOP/s
+GPU time 33.84 ms
+    23.718 ms  70.1%     50x  min    470.5 us  matmul [17408→5120+5120+5120] q5_k native mmq gemm_mmq_native T=96|
+     8.366 ms  24.7%     50x  min    165.6 us  matmul [17408→5120] q5_k native mmq gemm_mmq_native T=96|
+     1.756 ms   5.2%    200x  min      4.9 us  matmul [17408→5120] q5_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q5_k T=96 17408->5120    0.164 ms     104.4 TFLOP/s
+GPU time 14.59 ms
+     9.359 ms  64.1%     50x  min    185.2 us  matmul [5120→6144+6144+6144] q5_k native mmq gemm_mmq_native T=96|
+     4.373 ms  30.0%     50x  min     84.9 us  matmul [5120→6144] q5_k native mmq gemm_mmq_native T=96|
+     0.860 ms   5.9%    200x  min      2.7 us  matmul [5120→6144] q5_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q5_k T=96 5120->6144    0.070 ms      86.0 TFLOP/s
+GPU time 26.69 ms
+    18.334 ms  68.7%     50x  min    363.4 us  matmul [4096→14336+14336+14336] q5_k native mmq gemm_mmq_native T=96|
+     7.502 ms  28.1%     50x  min    148.3 us  matmul [4096→14336] q5_k native mmq gemm_mmq_native T=96|
+     0.857 ms   3.2%    200x  min      2.6 us  matmul [4096→14336] q5_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q5_k T=96 4096->14336    0.131 ms      86.4 TFLOP/s
+GPU time 26.30 ms
+    18.498 ms  70.3%     50x  min    367.5 us  matmul [14336→4096+4096+4096] q5_k native mmq gemm_mmq_native T=96|
+     6.400 ms  24.3%     50x  min    125.8 us  matmul [14336→4096] q5_k native mmq gemm_mmq_native T=96|
+     1.401 ms   5.3%    200x  min      4.5 us  matmul [14336→4096] q5_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q5_k T=96 14336->4096    0.128 ms      88.2 TFLOP/s
+GPU time 8.60 ms
+     5.626 ms  65.4%     50x  min    110.6 us  matmul [4096→4096+4096+4096] q5_k native mmq gemm_mmq_native T=96|
+     2.162 ms  25.1%     50x  min     41.7 us  matmul [4096→4096] q5_k native mmq gemm_mmq_native T=96|
+     0.814 ms   9.5%    200x  min      2.7 us  matmul [4096→4096] q5_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q5_k T=96 4096->4096    0.041 ms      79.0 TFLOP/s
+GPU time 47.96 ms
+    33.886 ms  70.6%     50x  min    675.3 us  matmul [5120→17408+17408+17408] q6_k native mmq gemm_mmq_native T=96|
+    13.103 ms  27.3%     50x  min    260.4 us  matmul [5120→17408] q6_k native mmq gemm_mmq_native T=96|
+     0.974 ms   2.0%    200x  min      2.8 us  matmul [5120→17408] q6_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q6_k T=96 5120->17408    0.237 ms      72.3 TFLOP/s
+GPU time 47.84 ms
+    34.450 ms  72.0%     50x  min    685.5 us  matmul [17408→5120+5120+5120] q6_k native mmq gemm_mmq_native T=96|
+    11.558 ms  24.2%     50x  min    229.5 us  matmul [17408→5120] q6_k native mmq gemm_mmq_native T=96|
+     1.837 ms   3.8%    200x  min      4.8 us  matmul [17408→5120] q6_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q6_k T=96 17408->5120    0.234 ms      73.3 TFLOP/s
+GPU time 20.10 ms
+    13.172 ms  65.5%     50x  min    261.1 us  matmul [5120→6144+6144+6144] q6_k native mmq gemm_mmq_native T=96|
+     6.031 ms  30.0%     50x  min    119.1 us  matmul [5120→6144] q6_k native mmq gemm_mmq_native T=96|
+     0.895 ms   4.5%    200x  min      2.6 us  matmul [5120→6144] q6_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q6_k T=96 5120->6144    0.098 ms      61.8 TFLOP/s
+GPU time 36.96 ms
+    25.996 ms  70.3%     50x  min    516.7 us  matmul [4096→14336+14336+14336] q6_k native mmq gemm_mmq_native T=96|
+    10.093 ms  27.3%     50x  min    200.1 us  matmul [4096→14336] q6_k native mmq gemm_mmq_native T=96|
+     0.873 ms   2.4%    200x  min      2.7 us  matmul [4096→14336] q6_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q6_k T=96 4096->14336    0.182 ms      62.0 TFLOP/s
+GPU time 37.29 ms
+    26.935 ms  72.2%     50x  min    534.8 us  matmul [14336→4096+4096+4096] q6_k native mmq gemm_mmq_native T=96|
+     8.970 ms  24.1%     50x  min    178.0 us  matmul [14336→4096] q6_k native mmq gemm_mmq_native T=96|
+     1.385 ms   3.7%    200x  min      4.2 us  matmul [14336→4096] q6_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q6_k T=96 14336->4096    0.182 ms      61.8 TFLOP/s
+GPU time 11.91 ms
+     8.173 ms  68.6%     50x  min    161.6 us  matmul [4096→4096+4096+4096] q6_k native mmq gemm_mmq_native T=96|
+     2.917 ms  24.5%     50x  min     57.1 us  matmul [4096→4096] q6_k native mmq gemm_mmq_native T=96|
+     0.825 ms   6.9%    200x  min      2.7 us  matmul [4096→4096] q6_k x→q8 quantize_q8_1 T=96|
+
+BENCH matmul q6_k T=96 4096->4096    0.057 ms      56.2 TFLOP/s
+[37m  Finished:    Sharplight.Vulkan.Tests (ID = '50b0c81efb4adcfe261174dce3c13f68854bef4a3465a345d42685ccc14bc521')
+[0m[37m=== TEST EXECUTION SUMMARY ===
+[0m[37m   Sharplight.Vulkan.Tests  Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 18.823s
+[0m[0m

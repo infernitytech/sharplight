@@ -135,7 +135,7 @@ internal static partial class ImportFailure
     /// <summary>A package's stored weight types: any without CPU kernels (the fallback of every provider) keeps the model from loading.</summary>
     private static ModelCompatibility? FromPackage(PackageInfo package)
     {
-        var unsupported = package.Weights.Where(weight => !CpuExecutionProvider.SupportsWeightType(weight.Type)).ToList();
+        var unsupported = package.Weights.Where(weight => !CpuProvider.SupportsWeightType(weight.Type)).ToList();
         if (unsupported.Count == 0)
         {
             return null;

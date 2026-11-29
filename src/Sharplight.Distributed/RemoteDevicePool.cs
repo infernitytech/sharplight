@@ -49,7 +49,7 @@ public sealed class RemoteDevicePool : IDisposable
             }
 
             var connection = WorkerConnection.OpenAsync(_transport, endpoint, _options, CancellationToken.None).GetAwaiter().GetResult();
-            var info = RemoteComputeDevice.Describe(RemoteExecutionProvider.ProviderName, _nextIndex++, connection, _transport.Name);
+            var info = RemoteComputeDevice.Describe(RemoteProvider.ProviderName, _nextIndex++, connection, _transport.Name);
             var device = new RemoteComputeDevice(connection, info, _options, _pipelines);
             _devices[endpoint] = device;
             return device;

@@ -9,7 +9,7 @@ namespace Sharplight.Llm;
 /// One sequence of autoregressive inference over a compiled decoder graph. Owns the position
 /// counter; persistent state (KV cache, recurrent state) lives inside the compiled model.
 /// Not thread-safe: use one session per sequence and drive it from one thread at a time. Create with
-/// <see cref="LlmModel.CreateSession"/>; most callers use it through a <see cref="Generator"/>.
+/// <see cref="LlmModel.CreateSession(string, long?)"/>; most callers use it through a <see cref="Generator"/>.
 /// <para>Encoder-decoder models (<see cref="IsEncoderDecoder"/>): the first <see cref="Process(ReadOnlySpan{int})"/> of a context takes
 /// the source sequence, runs the encoder over it and starts the decoder with the model's start token; later calls continue the
 /// decoder (generated tokens). <see cref="Position"/> counts decoder rows.</para>

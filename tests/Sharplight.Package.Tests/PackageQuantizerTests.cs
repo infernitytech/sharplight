@@ -193,7 +193,7 @@ public class PackageQuantizerTests
 
     private static float[] Run(ComputeGraph g)
     {
-        var provider = new CpuExecutionProvider();
+        var provider = new CpuProvider();
         using var device = provider.OpenDevice(provider.GetDevices()[0]);
         using var cm = CompiledModel.Compile(g, new PlacementOptions
         {

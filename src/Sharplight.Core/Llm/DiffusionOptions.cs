@@ -1,7 +1,7 @@
 namespace Sharplight.Llm;
 
 /// <summary>
-/// Settings of masked-diffusion decoding (<see cref="DiffusionGenerator"/>): the generated span of <see cref="GenerationOptions.MaxNewTokens"/>
+/// Settings of masked-diffusion decoding (<see cref="DiffusionGenerator"/>): the generated span of <see cref="TextGenerationOptions.MaxNewTokens"/>
 /// tokens starts as mask tokens, and every step runs the model over the whole sequence and reveals some of the masked positions with
 /// their most likely token.
 /// </summary>

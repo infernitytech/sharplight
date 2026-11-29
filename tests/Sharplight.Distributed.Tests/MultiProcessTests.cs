@@ -26,7 +26,7 @@ public class MultiProcessTests
 
         using var first = WorkerProcess.Start(cli, path);
         using var second = WorkerProcess.Start(cli, path);
-        using var provider = new RemoteExecutionProvider(new RemoteSegmentOptions
+        using var provider = new RemoteProvider(new RemoteSegmentOptions
         {
             Workers = [first.Endpoint, second.Endpoint],
             HeartbeatInterval = TimeSpan.FromMilliseconds(200),

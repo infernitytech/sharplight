@@ -21,7 +21,7 @@ public sealed class OnnxGraphAdapter : IModelAdapter
     /// <summary>
     /// Model definition property listing the graph outputs whose IR tensor is laid out differently from the ONNX tensor: an
     /// <c>IReadOnlyDictionary&lt;string, OnnxOutputLayout&gt;</c> by output name (absent when there are none). Apply
-    /// <see cref="OnnxOutputLayout.OnnxShape"/> and <see cref="OnnxOutputLayout.ToOnnx{T}"/> to such an output to get the ONNX tensor.
+    /// <see cref="OnnxOutputLayout.OnnxShape(ReadOnlySpan{long}, IReadOnlyDictionary{string, long})"/> and <see cref="OnnxOutputLayout.ToOnnx{T}"/> to such an output to get the ONNX tensor.
     /// </summary>
     public const string OutputLayoutsProperty = "onnx.output_layouts";
 

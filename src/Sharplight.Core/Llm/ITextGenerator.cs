@@ -16,11 +16,11 @@ public interface ITextGenerator : ITaskClient
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Stops generation between tokens.</param>
     /// <returns>The generated text, its tokens and timings.</returns>
-    public Task<TextGenerationResult> GenerateAsync(string prompt, GenerationOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<TextGenerationResult> GenerateAsync(string prompt, TextGenerationOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Streams a completion token by token.</summary>
     /// <param name="prompt">The prompt text (special tokens in it are parsed).</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Stops generation between tokens.</param>
-    public IAsyncEnumerable<GeneratedToken> GenerateStreamingAsync(string prompt, GenerationOptions? options = null, CancellationToken cancellationToken = default);
+    public IAsyncEnumerable<GeneratedToken> GenerateStreamingAsync(string prompt, TextGenerationOptions? options = null, CancellationToken cancellationToken = default);
 }

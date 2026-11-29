@@ -37,7 +37,7 @@ public static class AudioOutputExtensions
                 while (offset < converted.Samples.Length)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    int accepted = output.Write(converted.Samples.AsSpan(offset));
+                    int accepted = output.Write(converted.Samples.Span.Slice(offset));
                     offset += accepted * channels;
                     if (accepted == 0)
                     {

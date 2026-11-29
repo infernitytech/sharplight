@@ -373,15 +373,15 @@ public static class RetrievalApi
         return model.Prompts.ContainsKey(name) ? name : null;
     }
 
-    private static JsonArray EmbeddingData(IReadOnlyList<float[]> vectors, bool base64)
+    private static JsonArray EmbeddingData(IReadOnlyList<ReadOnlyMemory<float>> vectors, bool base64)
     {
         var data = new JsonArray();
         for (int i = 0; i < vectors.Count; i++)
         {
             var vector = vectors[i];
             JsonNode embedding = base64
-                ? JsonValue.Create(Convert.ToBase64String(MemoryMarshal.AsBytes(vector.AsSpan())))
-                : new JsonArray([.. vector.Select(x => (JsonNode)JsonValue.Create(x))]);
+                ? JsonValue.Create(Convert.ToBase64String(MemoryMarshal.AsBytes(vector.Span)))
+                : new JsonArray([.. vector.ToArray().Select(x => (JsonNode)JsonValue.Create(x))]);
             data.Add(new JsonObject { ["object"] = "embedding", ["index"] = i, ["embedding"] = embedding });
         }
 
@@ -505,9 +505,9 @@ public static class RetrievalApi
         }
 
         bool returnDocuments = b.Bool("return_documents") ?? false;
-        var options = new RerankOptions { Instruction = b.Str("instruction"), Truncate = b.Bool("truncate") ?? true };
+        var options = new TextRerankingOptions { Instruction = b.Str("instruction"), Truncate = b.Bool("truncate") ?? true };
 
-        var result = docs.Count == 0 ? new RerankResult([], [], []) : await model.RerankAsync(query, docs, options, http.RequestAborted);
+        var result = docs.Count == 0 ? new TextRerankingResult([], [], []) : await model.RerankAsync(query, docs, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
         var results = RankedResults(result.Scores, docs, topN, returnDocuments);
         await HttpJson.WriteAsync(http, new JsonObject

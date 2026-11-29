@@ -227,6 +227,37 @@ public class BenchTests
     }
 
     /// <summary>
+    /// Single-thread time of the GEMM epilogue's SiLU (<see cref="UnaryVectorLoops.SiluRows"/>) on 4-row tiles of <paramref name="cols"/>
+    /// columns at a row stride of 3072 (Qwen3-0.6B's gate projection), as the integer GEMM applies it after storing each tile (#376).
+    /// </summary>
+    [Theory]
+    [InlineData(8), InlineData(16), InlineData(32)]
+    public unsafe void SiluTileThroughput(int cols)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        const int Ld = 3072;
+        const int Rows = 4;
+        const int Width = 3072;
+        var y = Kit.Rand(Rows * Ld, 3, 6f);
+        double best = double.MaxValue;
+        fixed (float* py = y)
+        {
+            for (int round = 0; round < 2000; round++)
+            {
+                long t0 = Stopwatch.GetTimestamp();
+                for (int n0 = 0; n0 < Width; n0 += cols)
+                {
+                    UnaryVectorLoops.SiluRows(py + n0, Ld, Rows, cols);
+                }
+
+                best = Math.Min(best, Stopwatch.GetElapsedTime(t0).TotalSeconds);
+            }
+        }
+
+        Report($"SiluRows 4x{cols} tiles: {best * 1e9 / (Rows * Width):F3} ns per value");
+    }
+
+    /// <summary>
     /// Cached attention (f16 cache) after <paramref name="past"/> tokens: Qwen3-0.6B's shape (16 query heads, 8 KV heads, head
     /// size 128) and Qwen2.5-0.5B's (14 / 2 / 64, #303).
     /// </summary>
@@ -264,6 +295,53 @@ public class BenchTests
         double keys = tokens == 1 ? past + 1 : (tokens + 1) / 2.0;
         double gflops = 4.0 * tokens * hq * d * keys / sec / 1e9;
         Report($"Attention T={tokens,-4} past={past,-5} heads={hq}/{hkv}x{d,-3} {sec * 1e6,9:F1} us  {gflops,8:F1} GFLOP/s  (p10 of {iters} runs, threads {CpuParallel.Threads}, {CpuIsa.Name(CpuIsa.Level)})");
+    }
+
+    /// <summary>
+    /// Decode attention as the model runs it (#369): <paramref name="layers"/> independent f16 caches of
+    /// <paramref name="ctx"/> rows (Qwen3-0.6B: 28 layers, 16 / 8 heads x 128, a 4096-row cache), one op per layer, so the K / V
+    /// rows of all layers together exceed the last-level cache as they do between the weights of a decode step; reported per op.
+    /// </summary>
+    [Theory]
+    [InlineData(512, 1), InlineData(512, 28), InlineData(576, 28), InlineData(4096, 28)]
+    public void AttentionThroughputLayers(int past, int layers)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        const int Hq = 16;
+        const int Hkv = 8;
+        const int D = 128;
+        long ctx = Math.Max(4096, past + 1);
+        var tg = new TestGraph();
+        var T = TestGraph.T;
+        var qi = tg.InF("q", T, Hq, D);
+        for (int l = 0; l < layers; l++)
+        {
+            var kc = tg.State($"kc{l}", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+            var vc = tg.State($"vc{l}", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+            tg.B.Output($"o{l}", tg.B.CachedAttention(qi, kc, vc, 1f / MathF.Sqrt(D)));
+        }
+
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: 1, ctx: ctx);
+        Kit.Set(m, qi, Kit.Rand(Hq * D, 1));
+        var p = Kit.P(1, past);
+        for (int i = 0; i < 5; i++)
+        {
+            m.Run(p);
+        }
+
+        int iters = Math.Max(20, 2000 / layers);
+        var times = new double[iters];
+        for (int i = 0; i < iters; i++)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            m.Run(p);
+            times[i] = Stopwatch.GetElapsedTime(t0).TotalSeconds / layers;
+        }
+
+        Array.Sort(times);
+        double sec = times[Math.Max(0, iters / 10)];
+        double mib = 2.0 * (past + 1) * Hkv * D * sizeof(ushort) / (1 << 20);
+        Report($"Attention T=1 past={past,-5} layers={layers,-3} 16/8x128 {sec * 1e6,9:F1} us per op  {mib / 1024 / sec,6:F1} GiB/s K+V  (p10 of {iters} runs, threads {CpuParallel.Threads}, {CpuIsa.Name(CpuIsa.Level)})");
     }
 
     /// <summary>Bidirectional encoder attention over f32 Q/K/V: whisper-tiny (1500 rows, 6 heads) and ViT-B (197 rows, 12 heads).</summary>

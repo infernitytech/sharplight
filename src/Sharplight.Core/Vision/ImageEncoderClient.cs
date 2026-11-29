@@ -98,11 +98,11 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
         }, cancellationToken);
     }
 
-    public Task<float[]> EmbedImageAsync(ImageInput image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ReadOnlyMemory<float>> EmbedImageAsync(ImageInput image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
-        return BackgroundCompute.RunAsync(_gate, () =>
+        return BackgroundCompute.RunAsync<ReadOnlyMemory<float>>(_gate, () =>
         {
             var (pooled, _) = Run(image);
             if (options?.Normalize ?? true)
@@ -114,11 +114,11 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
         }, cancellationToken);
     }
 
-    public Task<float[]> EmbedTextAsync(string text, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ReadOnlyMemory<float>> EmbedTextAsync(string text, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(text);
         cancellationToken.ThrowIfCancellationRequested();
-        return BackgroundCompute.RunAsync(_gate, () =>
+        return BackgroundCompute.RunAsync<ReadOnlyMemory<float>>(_gate, () =>
         {
             var embedding = RunText(text);
             if (options?.Normalize ?? true)

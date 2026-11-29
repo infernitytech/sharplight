@@ -103,6 +103,13 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <inheritdoc />
     public bool SharesWeights => true;
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// On unified memory this only matters when a model exceeds the GPU's working-set budget: the routed experts the placement leaves on the
+    /// CPU get a streamed GPU compilation too, whose weights the CPU copies into memory the graph's streamed segments share (#313).
+    /// </remarks>
+    public bool StreamsWeights => true;
+
     /// <summary>The submission budget in ms (0 = unlimited).</summary>
     public double SubmissionBudgetMs => Code.SubmissionBudgetMs;
 
@@ -131,6 +138,12 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// (and frees) its buffer, the later ones reuse it.
     /// </summary>
     internal System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<Models.StateDefinition, MetalBuffer>> SharedStates { get; } = new();
+
+    /// <summary>
+    /// Shared buffers per compiled graph (<see cref="CompileOptions.StateScope"/>) and key: the streamed weights
+    /// (<see cref="CompileOptions.StreamWeights"/>) of the graph's streamed segments, by streamed-weight memory and weight ordinal.
+    /// </summary>
+    internal System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<string, SharedArena<MetalBuffer>>> SharedArenas { get; } = new();
 
     internal long PipelineTicks;
     internal int PipelinesCreated;
@@ -181,7 +194,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
         // Slang keeps compiling in the background while the weights are copied; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var pipelines = Task.Run(() => CreatePipelines(kernels, compiling, options.CancellationToken));
+        var pipelines = CreatePipelines(kernels, compiling, options.CancellationToken);
         MetalSegment compiled;
         try
         {
@@ -212,23 +225,16 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         return compiled;
     }
 
-    /// <summary>Creates the pipelines of <paramref name="kernels"/> in parallel, waiting for kernels that are still compiling.</summary>
+    /// <summary>Creates the pipelines of <paramref name="kernels"/> in parallel on dedicated threads, waiting for kernels that are still compiling.</summary>
     /// <exception cref="KernelCompilationException">Slang rejected one of the kernels.</exception>
-    private void CreatePipelines(IEnumerable<CompiledKernel> kernels, LoadProgressCounter progress, CancellationToken ct)
-    {
-        try
+    // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
+    // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
+    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, LoadProgressCounter progress, CancellationToken ct)
+        => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
-            Parallel.ForEach(kernels, new ParallelOptions { CancellationToken = ct }, kernel =>
-            {
-                Pipeline(kernel);
-                progress.Add();
-            });
-        }
-        catch (AggregateException e)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
-        }
-    }
+            Pipeline(kernel);
+            progress.Add();
+        }, ct);
 
     private static void WaitQuietly(Task task)
     {
@@ -531,7 +537,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         const long PagesPerTask = 1024;
         nint start = (nint)data;
         long pages = (length + page - 1) / page;
-        Parallel.For(0, (pages + PagesPerTask - 1) / PagesPerTask, task =>
+        Parallel.For(0, (pages + PagesPerTask - 1) / PagesPerTask, LoadThreads.Options, task =>
         {
             long sum = 0;
             long last = Math.Min(pages, (task + 1) * PagesPerTask);

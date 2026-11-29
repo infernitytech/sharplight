@@ -5,8 +5,8 @@ namespace Sharplight.Import.Gguf;
 /// <summary>
 /// Everything architecture-specific about importing one GGUF (llama.cpp) architecture: the canonical
 /// architecture id, the hyper-parameter map and the tensor name map. llama.cpp's naming stays inside this
-/// assembly; adding a model family is one class implementing this interface plus a
-/// <see cref="GgufArchitectureMappings.Register"/> call.
+/// assembly; adding a model family is one class implementing this interface plus its entry in
+/// <see cref="GgufArchitectureMappings"/>.
 /// </summary>
 internal interface IGgufArchitectureMapping
 {

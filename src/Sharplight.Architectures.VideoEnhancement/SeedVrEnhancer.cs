@@ -89,7 +89,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
         ObjectDisposedException.ThrowIf(_disposed, this);
         var plan = EnhancementPlan.Create(request, options ?? VideoEnhancementOptions.Default, Defaults);
         var settings = options ?? VideoEnhancementOptions.Default;
-        if ((settings.InitialNoise is not null || settings.EncoderNoise is not null) && plan.Batches.Count > 1)
+        if ((!settings.InitialNoise.IsEmpty || !settings.EncoderNoise.IsEmpty) && plan.Batches.Count > 1)
         {
             throw new ArgumentException("Explicit noise needs the whole clip in one batch (FramesPerBatch = 0).", nameof(options));
         }
@@ -126,7 +126,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
                 cancellationToken.ThrowIfCancellationRequested();
                 emit(new VideoEnhancementUpdate(VideoEnhancementPhase.Encoding, b, batches));
                 var clip = Prepare(request, plan, b);
-                conditions[b] = Encode(plan, b, clip, b == 0 ? options.EncoderNoise : null);
+                conditions[b] = Encode(plan, b, clip, b == 0 ? options.EncoderNoise : default);
                 kept = batches == 1 ? clip : null;
             }
 
@@ -135,7 +135,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 emit(new VideoEnhancementUpdate(VideoEnhancementPhase.Restoring, b, batches));
-                restored[b] = Restore(plan, b, conditions[b], b == 0 ? options.InitialNoise : null);
+                restored[b] = Restore(plan, b, conditions[b], b == 0 ? options.InitialNoise : default);
             }
 
             var all = new List<ImageInput>(request.Frames.Count);
@@ -167,7 +167,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
     }
 
     /// <summary>Encodes one batch and samples the latent: mean + deviation · noise (scaled latent space, [C, T, h, w]).</summary>
-    private float[] Encode(EnhancementPlan plan, int index, float[] clip, float[]? explicitNoise)
+    private float[] Encode(EnhancementPlan plan, int index, float[] clip, ReadOnlyMemory<float> explicitNoise)
     {
         var batch = plan.Batches[index];
         int size = LatentSize(plan, batch);
@@ -180,7 +180,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
                 encoder.GetOutput<float>(SeedVrGraphs.Mean, mean);
                 encoder.GetOutput<float>(SeedVrGraphs.Deviation, deviation);
             });
-        var noise = explicitNoise?.AsSpan(0, size).ToArray() ?? LatentNoise.Draw(plan.Seed, StreamsPerBatch * index + 1, size);
+        var noise = !explicitNoise.IsEmpty ? explicitNoise.Span[..size].ToArray() : LatentNoise.Draw(plan.Seed, StreamsPerBatch * index + 1, size);
         for (int i = 0; i < size; i++)
         {
             mean[i] += deviation[i] * noise[i];
@@ -190,11 +190,11 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
     }
 
     /// <summary>The one-step restoration: x₀ = x_t − t/1000 · v from noise x_t at the model's timestep.</summary>
-    private float[] Restore(EnhancementPlan plan, int index, float[] condition, float[]? explicitNoise)
+    private float[] Restore(EnhancementPlan plan, int index, float[] condition, ReadOnlyMemory<float> explicitNoise)
     {
         var batch = plan.Batches[index];
         int size = LatentSize(plan, batch);
-        var latent = explicitNoise?.AsSpan(0, size).ToArray() ?? LatentNoise.Draw(plan.Seed, StreamsPerBatch * index, size);
+        var latent = !explicitNoise.IsEmpty ? explicitNoise.Span[..size].ToArray() : LatentNoise.Draw(plan.Seed, StreamsPerBatch * index, size);
         var prediction = new float[size];
         RunGraph(ModelComponentRoles.Transformer, SeedVrGraphs.Restore, Dimensions(plan, batch),
             transformer =>

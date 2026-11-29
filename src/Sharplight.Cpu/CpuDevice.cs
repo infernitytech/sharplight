@@ -12,7 +12,7 @@ internal sealed class CpuDevice : IComputeDevice
 {
     private readonly DeviceOptions? _options;
 
-    internal CpuDevice(DeviceInfo info, DeviceOptions? options)
+    internal CpuDevice(DeviceInfo info, DeviceOptions? options, int? defaultThreads = null)
     {
         Info = info;
         _options = options;
@@ -20,6 +20,10 @@ internal sealed class CpuDevice : IComputeDevice
         if (options?.Settings.TryGetValue("threads", out var threads) == true && int.TryParse(threads, out var count) && count > 0)
         {
             CpuParallel.Threads = count;
+        }
+        else if (defaultThreads is > 0)
+        {
+            CpuParallel.Threads = defaultThreads.Value;
         }
     }
 
@@ -78,7 +82,7 @@ internal sealed class CpuDevice : IComputeDevice
         long total = HostCpuInfo.TotalMemory() ?? GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
         return new DeviceInfo
         {
-            Provider = CpuExecutionProvider.ProviderName,
+            Provider = CpuProvider.ProviderName,
             Index = 0,
             Name = HostCpuInfo.ModelName(),
             Kind = DeviceKind.Cpu,

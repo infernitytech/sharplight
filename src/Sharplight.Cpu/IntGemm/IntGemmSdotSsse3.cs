@@ -20,4 +20,11 @@ internal readonly struct IntGemmSdotSsse3 : IIntGemmSdotOps
         var pairs = Ssse3.MultiplyAddAdjacent(Ssse3.Abs(b), Ssse3.Sign(x, b));
         return acc + Sse2.MultiplyAddAdjacent(pairs, Vector128.Create((short)1));
     }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<int> MultiplyAdd(Vector128<int> acc, Vector128<int> x, Vector128<int> s)
+    {
+        return acc + x * s;
+    }
 }

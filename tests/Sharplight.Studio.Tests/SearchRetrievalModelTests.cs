@@ -207,7 +207,7 @@ public sealed class SearchRetrievalModelTests
         Assert.Equal([1, 3, 5], merged.Indices);
         Assert.Equal([1f, 4f, 2f], merged.Values);
 
-        var joined = LateInteractionSearchEncoder.Join([new MultiVectorEmbedding([1, 0], 2), new MultiVectorEmbedding([0, 1, 1, 0], 2)], 2);
+        var joined = LateInteractionSearchEncoder.Join([new MultiVectorEmbedding(new float[] { 1, 0 }, 2), new MultiVectorEmbedding(new float[] { 0, 1, 1, 0 }, 2)], 2);
         Assert.Equal(3, joined.Count);
     }
 

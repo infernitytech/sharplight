@@ -59,7 +59,7 @@ public class PixtralHfVisionTests
         var greedy = r.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var margins = r.GetProperty("greedy_margins").EnumerateArray().Select(e => e.GetSingle()).ToArray();
         var runnerUp = r.GetProperty("greedy_runner_up").EnumerateArray().Select(e => e.GetInt32()).ToArray();
-        var ids = gen.Generate(prompt, [img], new GenerationOptions { MaxNewTokens = greedy.Length, Sampling = SamplingOptions.Greedy })
+        var ids = gen.Generate(prompt, [img], new TextGenerationOptions { MaxNewTokens = greedy.Length, Sampling = SamplingOptions.Greedy })
             .Select(t => t.Id).ToArray();
         Console.Error.WriteLine($"{name} ({(gpu ? "Vulkan" : "CPU")}): {model.Tokenizer.Decode(ids).ReplaceLineEndings(" ")}");
 

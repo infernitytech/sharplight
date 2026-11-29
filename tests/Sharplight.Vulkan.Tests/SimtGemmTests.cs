@@ -26,7 +26,9 @@ public sealed class SimtGemmTests
 
     /// <summary>
     /// Quantized weights take the same SIMT kernels when the matrix features are disabled (and the int-dot matvec, which
-    /// would otherwise take the 12-row step of q8_0).
+    /// would otherwise take the 12-row step of q8_0). That includes the int8 GEMMs: where CUDA's hand-written int8 MMA GEMM
+    /// serves q8_0 / q4_k (Ada), both take <c>gemm_mmq</c> below 65 rows and <c>gemm_mmq_native</c> from there, with q8_1
+    /// activations (#389).
     /// </summary>
     [Theory]
     [InlineData("q8_0")]
@@ -41,7 +43,7 @@ public sealed class SimtGemmTests
         int[] rows = [12, 40, 100];
         var steps = rows.Select((t, i) => new Step(t, 0, (x, Rnd.F((long)t * 512, 30 + i)))).ToArray();
         Diff.Check("MatMul.simt." + format, tg.B.Build(), steps, atol: 2e-3, rtol: 1e-3, maxTokens: 128, what: format,
-            disabledFeatures: new HashSet<string> { DeviceFeatures.MatrixF16, DeviceFeatures.MatrixWorkgroup, DeviceFeatures.IntDot });
+            disabledFeatures: new HashSet<string> { DeviceFeatures.MatrixF16, DeviceFeatures.MatrixWorkgroup, DeviceFeatures.IntDot, DeviceFeatures.MatrixInt8, DeviceFeatures.NativeGemmInt8 });
     }
 
     /// <summary>

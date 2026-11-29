@@ -81,7 +81,7 @@ public class MoeVariantFamilyServingTests
     {
         if (!vulkan)
         {
-            var cpu = new CpuExecutionProvider();
+            var cpu = new CpuProvider();
             return cpu.OpenDevice(cpu.GetDevices()[0]);
         }
 

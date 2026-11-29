@@ -79,7 +79,7 @@ public class MiniCpmVVisionTests
         string refPath = Path.Combine(Dir(version), fourX ? $"reference-moon-4x-{size}.json" : $"reference-moon-{size}.json");
         Assert.SkipUnless(File.Exists(png) && File.Exists(refPath), $"moon-{size}.png or its reference not available");
         using var model = Load(version, gpu, fourX ? "mmproj-model-f16-4x.gguf" : "mmproj-model-f16.gguf");
-        CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} f16 {size}", gpu);
+        CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} f16 {size}", gpu, GpuBound(size, fourX));
     }
 
     /// <summary>
@@ -128,7 +128,7 @@ public class MiniCpmVVisionTests
         try
         {
             using var model = LlmModel.Load(TestHost.Loader, copy ?? dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 2048 });
-            CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} safetensors {size}", gpu);
+            CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} safetensors {size}", gpu, GpuBound(size, fourX));
         }
         finally
         {
@@ -154,7 +154,16 @@ public class MiniCpmVVisionTests
         return copy;
     }
 
-    private static void CheckAgainstReference(LlmModel model, string png, string refPath, string label, bool gpu)
+    /// <summary>
+    /// Bound on the GPU's embeddings relative rms. The GPU's tensor-core GEMMs take f16 copies of the activations (as llama.cpp's GPU backends do),
+    /// and the 16x tower amplifies that rounding on the 896×448 image: transformers itself moves by 1.0e-2 with the inputs of every Linear rounded
+    /// to f16 and by 1.85e-2 with only the attention projections' inputs rounded (minicpmv_f16_sensitivity.py; 2.5e-3 / 3.1e-3 at 448×448,
+    /// 4.4e-3 / 1.6e-3 at 700×448), so the engine's 1.9e-2 (bf16 safetensors) and 8.6e-3 (f16 mmproj) on an RTX 4090 are that noise, not a kernel
+    /// error (#260: with f32 GEMMs the GPU matches the CPU to 1.4e-4). The logits and greedy tokens below are the real check there.
+    /// </summary>
+    private static double GpuBound(string size, bool fourX) => size == "896x448" && !fourX ? 3e-2 : 1.5e-2;
+
+    private static void CheckAgainstReference(LlmModel model, string png, string refPath, string label, bool gpu, double gpuBound)
     {
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var r = doc.RootElement;
@@ -167,8 +176,8 @@ public class MiniCpmVVisionTests
         Console.Error.WriteLine($"{label} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         // Unresized views match to ~2e-5 on the CPU. A resized view differs from Pillow in a few rounding ties (one 8-bit step on ~0.1 % of the
         // values), which the SigLIP tower turns into ~2e-3 (transformers itself moves by 3e-3 on such pixels); the GPU's reduced-precision
-        // accumulation adds ~3e-3 per view.
-        Assert.True(rms < (gpu ? 1.5e-2 : 5e-3), $"embeddings relative rms {rms}");
+        // accumulation adds ~3e-3 per view, more where the tower amplifies f16 rounding (see GpuBound).
+        Assert.True(rms < (gpu ? gpuBound : 5e-3), $"embeddings relative rms {rms}");
 
         string text = "<|im_start|>user\n" + vision.Parameters.ImageToken + "Describe this image.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
         var ids = model.Tokenizer.Encode(text, addSpecial: false, parseSpecial: true);
@@ -241,7 +250,7 @@ public class MiniCpmVVisionTests
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "Describe this image.")], addGenerationPrompt: true);
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new GenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }

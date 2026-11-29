@@ -53,7 +53,7 @@ public class DemucsTests
                 var estimate = new float[length];
                 for (int i = 0; i < length; i++)
                 {
-                    estimate[i] = stems[s].Audio.Samples[(2 * i) + c];
+                    estimate[i] = stems[s].Audio.Samples.Span[(2 * i) + c];
                 }
 
                 double sdr = Sdr(estimate, expected.AsSpan(((s * 2) + c) * length, length));

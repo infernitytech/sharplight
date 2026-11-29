@@ -22,7 +22,7 @@ public static partial class StandardOps
     /// the attributes some of them read (alpha, beta, gamma) are listed next to the name. Mask-valued ops
     /// (<c>Not</c>, <c>IsNaN</c>, <c>IsInf</c>) produce and consume f32 0/1 masks.
     /// </summary>
-    public static readonly string[] UnaryNames =
+    public static readonly IReadOnlyList<string> UnaryNames =
         ["Neg", "Exp", "Log", "Sqrt", "Rsqrt", "Sigmoid", "Silu", "Gelu", "GeluTanh", "Tanh", "Softplus", "Relu", "Abs", "Square", "Recip",
          "Erf", "HardSwish", "HardSigmoid" /* attrs alpha (0.2), beta (0.5) */,
          "Sin", "Cos", "Tan", "Asin", "Acos", "Atan", "Sinh", "Cosh", "Asinh", "Acosh", "Atanh",
@@ -36,7 +36,7 @@ public static partial class StandardOps
     /// f32 of the broadcast shape (i32 for two i32 inputs of <see cref="IntegerPreservingBinaryNames"/>); comparison and logic ops
     /// return f32 0/1 masks.
     /// </summary>
-    public static readonly string[] BinaryNames =
+    public static readonly IReadOnlyList<string> BinaryNames =
         ["Add", "Sub", "Mul", "Div", "Max", "Min", "Pow",
          "Mod" /* attr fmod (bool): C fmod vs. Python-style sign of divisor */,
          "PRelu" /* x, slope */,
