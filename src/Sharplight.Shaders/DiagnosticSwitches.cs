@@ -513,6 +513,13 @@ internal static class DiagnosticSwitches
     /// <summary>Workgroup-matrix GEMM tile: token tile, column tile, K tile.</summary>
     public static int[] WorkgroupMatrixTile { get; } = (Read("SHARPLIGHT_GEMM_NV2_TILE") ?? "128,128,32").Split(',').Select(int.Parse).ToArray();
 
+    /// <summary>
+    /// Extra macros for the chunked delta-rule / SSD kernels (<c>SHARPLIGHT_DELTA_CHUNK_MACROS=NAME=value,...</c>, e.g. <c>PREFETCH_K=0</c>),
+    /// for kernel experiments.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> DeltaChunkExtraMacros { get; } = (Read("SHARPLIGHT_DELTA_CHUNK_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
     /// <summary>Extra macros for the <c>fe</c> attention kernel (<c>SHARPLIGHT_FE_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> AttentionExtraMacros { get; } = (Read("SHARPLIGHT_FE_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");

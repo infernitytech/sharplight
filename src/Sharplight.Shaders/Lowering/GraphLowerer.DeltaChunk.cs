@@ -22,8 +22,8 @@ public sealed partial class GraphLowerer
     /// The chunked (WY-form, tensor-core) gated delta rule for long runs, or null when the device or the head sizes do not
     /// allow it. Needs f16 cooperative matrices on 32-wide subgroups, head sizes that are multiples of 16 and the tiles in
     /// shared memory. Precision: f32 activations get the two-part f16 split (about 22 mantissa bits) unless reduced
-    /// precision is allowed, which takes one f16 product per step. <paramref name="ssd"/>: the plan of the Mamba-2 SSD form, which on
-    /// CUDA takes whole 64-column heads per workgroup where they fit.
+    /// precision is allowed, which takes one f16 product per step. <paramref name="ssd"/>: the plan of the Mamba-2 SSD form. On CUDA
+    /// the SSD form and the two-part delta rule take 64 columns per workgroup where they fit.
     /// </summary>
     private DeltaChunkPlan? ChunkedDeltaPlan(long dk, long dv, bool ssd = false)
     {
@@ -34,10 +34,12 @@ public sealed partial class GraphLowerer
         }
 
         int parts = DiagnosticSwitches.DeltaChunkParts is 1 or 2 ? DiagnosticSwitches.DeltaChunkParts : HalfActivations ? 1 : 2;
-        // SSD on CUDA: 64 columns (granite-4.0-h-tiny, RTX PRO 4500, T = 512 / 2048 / 8192: 112 / 428 / 1728 us instead of 118 / 453 /
-        // 1890 with 32; the SSD pass has no step 4, so 64 columns fit with eight subgroups). Vulkan keeps the delta rule's plan.
-        bool wideSsd = ssd && _opt.Target == ShaderTarget.Ptx;
-        int[] candidates = DiagnosticSwitches.DeltaChunkColumns > 0 ? [DiagnosticSwitches.DeltaChunkColumns] : wideSsd ? [64, 32, 16] : [32, 16];
+        // CUDA: 64 columns with eight subgroups for the SSD form and the two-part delta rule (benchmarks §136 / §205, RTX PRO 4500:
+        // granite-4.0-h-tiny SSD at T = 2048 / 8192 353 / 1404 us instead of 424 / 1719 with 32 x 4 (#177's state pass); Qwen3.6-35B-A3B
+        // delta rule 477 / 1917 instead of 553 / 2201). The one-part delta rule stays at 32 x 8 (no clear gain on the ONNX bench).
+        // Vulkan keeps 32 columns (not re-measured, #177).
+        bool wide = _opt.Target == ShaderTarget.Ptx && (ssd || parts == 2);
+        int[] candidates = DiagnosticSwitches.DeltaChunkColumns > 0 ? [DiagnosticSwitches.DeltaChunkColumns] : wide ? [64, 32, 16] : [32, 16];
         foreach (int columns in candidates)
         {
             if (columns % 16 == 0 && dv % columns == 0 && DeltaChunkSharedBytes(dk, columns, parts) <= _opt.MaxSharedMemory
@@ -47,7 +49,7 @@ public sealed partial class GraphLowerer
                 // multiprocessor, which outweighs the halved parallelism inside one (27B at T = 2048: 520 vs 609 us); the
                 // one-part form and 16 columns are faster with eight (242 vs 290 us).
                 int threads = DiagnosticSwitches.DeltaChunkThreads is 128 or 256 ? DiagnosticSwitches.DeltaChunkThreads
-                    : parts == 2 && columns >= 32 && !(wideSsd && columns == 64) ? 128 : 256;
+                    : parts == 2 && columns == 32 ? 128 : 256;
                 return new DeltaChunkPlan(parts, columns, threads);
             }
         }
@@ -55,12 +57,15 @@ public sealed partial class GraphLowerer
         return null;
     }
 
-    /// <summary>Shared memory of <c>delta_chunk_state</c>: f16 state / U' planes, R / U planes, f32 staging and G.</summary>
+    /// <summary>
+    /// Shared memory of <c>delta_chunk_state</c>: f16 state / U' planes, R / U planes, f32 staging, and G and dt (double-buffered
+    /// on CUDA) with the per-chunk dt maxima.
+    /// </summary>
     private static long DeltaChunkSharedBytes(long dk, int columns, int parts)
     {
         long rowStride = columns + 8;
         return parts * Math.Max(dk, DeltaChunkRows) * rowStride * 2 + parts * DeltaChunkRows * rowStride * 2
-               + Math.Max(2L * DeltaChunkRows, dk) * columns * 4 + DeltaChunkRows * 4;
+               + Math.Max(2L * DeltaChunkRows, dk) * columns * 4 + 4L * DeltaChunkRows * 4 + 16;
     }
 
     /// <summary>Shared memory of <c>delta_chunk_prep</c>: two f32 64x68 tiles, G and beta.</summary>
@@ -100,6 +105,11 @@ public sealed partial class GraphLowerer
 
         var macros = new Dictionary<string, string>(common, StringComparer.Ordinal);
         foreach (var (key, value) in Macros(("PARTS", plan.Parts), ("BV", plan.Columns), ("STATE_THREADS", plan.StateThreads), ("SROWS", scratchRows), ("CHUNK_MIN", runs is null ? 0 : chunkMin)))
+        {
+            macros[key] = value;
+        }
+
+        foreach (var (key, value) in DiagnosticSwitches.DeltaChunkExtraMacros)
         {
             macros[key] = value;
         }
