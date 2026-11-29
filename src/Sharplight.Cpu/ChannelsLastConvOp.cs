@@ -401,6 +401,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
 
         float* y = (float*)_y.P;
         float* residual = _epilogue?.Residual is { } r ? (float*)r.P : null;
+        bool shortcut = _epilogue?.Shortcut is not null; // added after the activation (#310)
         int chunks = _chunks.Length;
         for (int p = p0; p < p1; p++)
         {
@@ -452,6 +453,14 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
                             }
                         }
 
+                        if (last && shortcut)
+                        {
+                            for (int i = 0; i < rows; i++)
+                            {
+                                _epilogue!.AddShortcut(yt + i * _ldy, m0 + i, o0, cols);
+                            }
+                        }
+
                         continue;
                     }
 
@@ -472,6 +481,11 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
                         else
                         {
                             _epilogue.ApplyFrom(tmp + i * _nb, dst, off + (long)i * _o, cols);
+                        }
+
+                        if (shortcut)
+                        {
+                            _epilogue!.AddShortcut(dst, m0 + i, o0, cols);
                         }
                     }
                 }
