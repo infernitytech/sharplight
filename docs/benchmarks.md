@@ -23018,3 +23018,42 @@ copies (its first half is a Split view, the attention branch replaces the second
 Tests: Sharplight.Cpu.Tests `BinaryStridedTests` (odometer carries across chunks, broadcast operands, rows outside the channel range
 untouched), `ConcatInPlaceTests` / `WinogradConvTests.WritesIntoAConcat` (no BinaryOp left in the C2f graph; direct and Winograd
 shortcut paths), all 2368 tests (after merging main) at the default ISA, `v128` and `scalar`.
+
+## 180. ONNX CPU: yolov10n's PSA / C2fCIB residual Adds as depthwise-conv epilogues, PSA's ffn residual written into its concat (`Binary.Add` 0.034-0.038 ms / 3 ops → 0.004 ms / 1 op; the two fused depthwise convs 8-15 µs each; `/model.10/Concat` copies one input instead of two, 9-10 → 4-6 µs; whole-model minima within the host's noise) (AMD Ryzen 9 9950X, 8 threads, loaded shared host) (2026-11-29)
+
+Follow-up of §179 (issue #330). Data: `bench/results/s180` (`ab.sh`, interleaved main / branch, yolov10n b1,
+`SHARPLIGHT_CPU_PROFILE=min`, `taskset -c 8-15`, host load 25-40, so model minima moved 7.1-10.9 ms on both builds).
+
+After §179, the Adds still left at 1x128x20x20 were:
+
+* `/model.22/m.0/Add` (C2fCIB): Split half + SiLU(`cv1.4`), a **depthwise** conv. `AbsorbEpilogue` offered the shortcut only to kind-1 convs.
+* `/model.10/attn/Add` (PSA): the attention output (`Reshape(MatMul)`, **NCHW** dense) + `pe`, a depthwise conv without activation.
+  Its addend is neither in the output's layout (no residual) nor channels-last (no shortcut).
+* The third `Binary.Add` in the profile is the head's 1x2x8400 anchor Add (not a residual).
+
+`AbsorbEpilogue(..., stridedShortcut: true)` (kind-2 convs) takes an Add after the activation whose addend has any rank-4 f32 strides.
+`ChannelsLastDepthwiseOp` adds it per output row after the activation: a vector add per pixel when the channels are contiguous,
+a channel-major loop (contiguous along the row) otherwise. Both Adds are gone: `Conv.cl.depthwise+Silu+Add` and
+`Conv.cl.depthwise+Add`.
+
+PSA's ffn residual `/model.10/Add_1` (= `/model.10/Add` + `ffn.1`, a 1x1 conv without activation) was a residual epilogue: its
+addend had the output's strides. A residual is read at the output's own offsets, so the conv kept a buffer of its own and
+`/model.10/Concat` copied both inputs. Without an activation the residual is the same sum as a shortcut, so when the output has a
+planned concat slot, `AbsorbEpilogue` now hands it over as the shortcut. The conv then writes into the concat, and only the
+Split view (`clv`) is copied. Letting `cv1` itself write into the concat would put the Split half that the attention branch still reads
+in the slot that `ffn.1` later overwrites. That needs a liveness check, so it was left out (~5 µs).
+
+| round | main profile sum (ms) | branch profile sum (ms) | main `Binary.Add` (3) | branch `Binary.Add` (1) | branch `dw+Add` / `dw+Silu+Add` (µs) | branch PSA concat (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 5.83 | 6.04 | 0.034 | 0.004 | 10.7 / 7.6 | 4.4 |
+| 2 | 6.12 | 7.16 | 0.034 | 0.004 | 10.9 / 9.6 | 5.7 |
+| 3 | 6.81 | 7.14 | 0.038 | 0.004 | 14.8 / 7.7 | 5.0 |
+
+The expected net gain (~0.03 ms) is far below this host's run-to-run spread, and the profile sums above show only that spread. The
+op rows carry the result: the separate Adds' ~30 µs are gone, and the two depthwise convs that absorbed them pay 1-3 µs each
+(main's 4 `Conv.cl.depthwise` take 0.035-0.053 ms, the branch's 3 + `dw+Add` take 0.042-0.063 ms). Parity: yolov10n worst RMS 1.7e-5
+on both builds. resnet50-v1-12, mobilenetv2-12 and segformer-b0 b1 / b2, and efficientnet-lite4-11 / squeezenet1.1-7 b1, pass with
+unchanged RMS.
+
+Tests: Sharplight.Cpu.Tests `DepthwiseShortcutTests` (CIB and PSA residuals at N = 1 / 2: no BinaryOp, two depthwise shortcuts, one
+copied concat input; NCHW equality; fails on main), all 2397 tests at the default ISA, `v128` and `scalar`.

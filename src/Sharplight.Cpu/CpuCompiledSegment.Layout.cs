@@ -230,7 +230,7 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         var y = NewChannelsLast(n.Output);
-        var epilogue = AbsorbEpilogue(n.Output, y, shortcut: kind == 1);
+        var epilogue = AbsorbEpilogue(n.Output, y, shortcut: kind == 1, stridedShortcut: kind == 2);
         if (epilogue?.Residual is null)
         {
             // The residual addend is read at the output's own offsets: with one, the conv keeps a buffer of its own.
