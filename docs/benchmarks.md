@@ -24729,3 +24729,41 @@ the medians of 5; `old` = `SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N=0`):
 From 2048 tokens every round's best is ahead. At 1024 the 0.2 ms saved is within the noise. Correctness: `DualGemmTests`, `MmqTests`,
 `NormHalfCopyTests` and `SimtGemmTests` on CUDA, 148 / 148 pass. Measured on the 82-SM RTX PRO 4500 only. The bound sits between the
 widths Qwen3-8B has (1024 and 4096). Widths between them, e.g. 2048-wide Q6_K attn_v of other models, were not measured.
+
+## 201. DeBERTa's disentangled attention on the flash kernels: CPU tiled attention with packed spans (attention 4.4x, deberta-v3-base 32 x 512 1.29x) and DIS_BIAS on GPU `fa` (1.71x end to end on CUDA) (RTX PRO 4500 Blackwell, EPYC 7663) (2026-11-29)
+
+**Change** (#275). Before, every `Attention` with a disentangled bias (#196) ran the slow paths: the CPU's general per-(query, head) loop and
+the GPU's per-(head, query) kernel `main`.
+- CPU (`AttentionOp.Tiled.cs`): the tiled kernel now takes packed sequences (i32 spans, no window). Each lane gets its own key range from its
+  row's span. A task whose tokens straddle sequences streams the union of their ranges and masks per lane. The kernel also takes the
+  disentangled bias, added to every key block's scores (`AddDisentangled`; `RowTask` for T ≤ 2). This applies to every packed encoder
+  (BERT-like embedding graphs), not only DeBERTa. `SHARPLIGHT_CPU_NO_TILED_SPANS=1` keeps the old path.
+- GPU (`attention.slang` `fa`, `GraphLowerer.Attention.cs` `DisentangledFlash`): `DIS_BIAS` adds `dis_bias(t, j, h)` to each visible
+  score of the softmax pass. Disentangled self-attention over one sequence or spans runs `fa` where flash attention applies (passes of more
+  than 4 rows; split-f16 products under strict precision as usual), with no key splits. `SHARPLIGHT_ATTN_DIS_FLASH=0` keeps it on `main`.
+  `fe` / `fes` don't take spans, and every DeBERTa graph has them, so they get no `DIS_BIAS`. Disentangled attention that `fa` can't take
+  (no tensor-core flash, a soft cap, batched or cross form) keeps `main`.
+
+**Measured** (`DebertaTests.Throughput`, explicit: deberta-v3-base, 32 sequences of 512 tokens in one pass, best of 5 after a warm-up;
+CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda`; the host was shared with other jobs, load average ~39 of 112 threads):
+
+| | before | after | |
+|---|---|---|---|
+| RTX PRO 4500 Blackwell, CUDA | 321.8 ms (50.9k tok/s) | 188.3 ms (87.0k tok/s) | 1.71x |
+| CPU (EPYC 7663) | 5875 ms (2.8k tok/s) | 4568 ms (3.6k tok/s) | 1.29x |
+| CPU attention alone (`SHARPLIGHT_CPU_PROFILE=1`, 72 calls) | 10535 ms (146 ms/call) | 2409 ms (33 ms/call) | 4.4x |
+
+transformers 5.24 / torch 2.15 cu132 on the same GPU, same inputs (`attention_mask` all ones):
+
+| | ms | tok/s |
+|---|---|---|
+| fp32 | 318.0 | 51.5k |
+| tf32 | 233.1 | 70.3k |
+| fp16 | 133.1 | 123.1k |
+| CPU fp32 (default torch threads) | 10823 | 1.5k |
+
+The engine runs f32 activations with f16 tensor-core GEMMs (the default strict precision): on the GPU that is 1.24x transformers' tf32 and
+0.71x its fp16. Accuracy (`DebertaTests` on CUDA, max |row − reference| / max |reference|): deberta-v3-base 7.5e-4 → 9.6e-4, xsmall
+6.9e-4 → 7.2e-4, EdgeCoder-31M 3.9e-3 → 2.3e-3, mnli logits 6.6e-4 → 7.2e-4. On the CPU every model stays at ≤ 7e-6. New tests:
+`PackedSequenceTests.AttentionWithinSpansDisentangled` in Cpu.Tests (naive reference; avx512 / v128 / scalar / lane-FMA emulation, both
+switch settings) and in Vulkan.Tests (against the CPU oracle; `main` and `fa`, run on CUDA).
