@@ -25,6 +25,9 @@ internal sealed class CpuDevice : IComputeDevice
 
     public DeviceInfo Info { get; }
 
+    /// <summary>The collector of product input statistics the device was opened with (<see cref="DeviceOptions.MatMulInputStatistics"/>), or null.</summary>
+    internal MatMulInputStatistics? MatMulInputStatistics => _options?.MatMulInputStatistics;
+
     /// <summary>
     /// State buffers per compiled graph (<see cref="CompileOptions.StateScope"/>): the first segment of the graph that uses a state allocates
     /// (and owns) its buffer, the later ones reuse it.

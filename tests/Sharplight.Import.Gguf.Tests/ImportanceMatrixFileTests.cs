@@ -130,4 +130,60 @@ public class ImportanceMatrixFileTests
         Assert.True(canonical.ContainsKey("layers.1.mlp.up.weight"));
         Assert.Equal(["blk.1.some_new_tensor.weight"], unmapped);
     }
+
+    [Fact]
+    public void SavesCollectedStatisticsInLlamaImatrixLayout()
+    {
+        var statistics = new Sharplight.Runtime.MatMulInputStatistics();
+        var dense = statistics.Track("layers.3.mlp.down.weight", 1, 2)!;
+        dense.SumSquares[0] = 6f;
+        dense.SumSquares[1] = 9f;
+        dense.Sums[0] = 1f;
+        dense.Counts[0] = 3;
+        var experts = statistics.Track("layers.1.mlp.experts.up.weight", 2, 2)!;
+        experts.SumSquares[2] = 8f;
+        experts.SumSquares[3] = 4f;
+        experts.Counts[1] = 4;
+        statistics.Track("layers.0.attention.q.weight", 1, 2);   // never ran: left out
+        var path = Path.Combine(Path.GetTempPath(), $"imatrix-{Guid.NewGuid():N}.gguf");
+        try
+        {
+            Assert.Equal(2, ImportanceMatrixFile.Save(path, statistics.Entries.Values, ["calib.txt"], 5, 512));
+            using (var file = GgufFile.Open(path))
+            {
+                var names = file.Tensors.Select(t => t.Name).Order(StringComparer.Ordinal).ToArray();
+                Assert.Equal(["blk.1.ffn_up_exps.weight.counts", "blk.1.ffn_up_exps.weight.in_sum", "blk.1.ffn_up_exps.weight.in_sum2",
+                    "blk.3.ffn_down.weight.counts", "blk.3.ffn_down.weight.in_sum", "blk.3.ffn_down.weight.in_sum2"], names);
+            }
+
+            var values = ImportanceMatrixFile.Load(path);
+            Assert.Equal([2f, 3f], values["blk.3.ffn_down.weight"]);
+            Assert.Equal([1f, 1f, 2f, 1f], values["blk.1.ffn_up_exps.weight"]);   // expert 0 without rows gets weight 1
+            Assert.Equal(dense.Importance(), values["blk.3.ffn_down.weight"]);
+            Assert.Equal(experts.Importance(), values["blk.1.ffn_up_exps.weight"]);
+            var canonical = ImportanceMatrixFile.ToCanonical(values, out var unmapped);
+            Assert.Empty(unmapped);
+            Assert.Contains("layers.3.mlp.down.weight", canonical.Keys);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData("layers.12.attention.o.weight", "blk.12.attn_output.weight")]
+    [InlineData("layers.0.mlp.experts.gate.weight", "blk.0.ffn_gate_exps.weight")]
+    [InlineData("lm_head.weight", "output.weight")]
+    [InlineData("token_embedding.weight", "token_embd.weight")]
+    [InlineData("layers.2.not_a_llama_tensor.weight", "layers.2.not_a_llama_tensor.weight")]
+    public void GgufNamesInvertCanonicalNames(string canonical, string gguf)
+    {
+        Assert.Equal(gguf, ImportanceMatrixFile.ToGgufName(canonical));
+        if (gguf != canonical)
+        {
+            var back = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, out _);
+            Assert.Equal(canonical, Assert.Single(back.Keys));
+        }
+    }
 }
