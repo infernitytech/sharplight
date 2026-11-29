@@ -57,6 +57,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             }
 
             IndexConsumers();
+            PlanConcatsInPlace();
             var progress = new LoadProgressCounter(options.Progress, LoadStage.Compiling, segment.Nodes.Count, device.Info.Name);
             foreach (var node in segment.Nodes)
             {
@@ -91,6 +92,9 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
 
     /// <inheritdoc />
     public long DeviceMemoryBytes => _arenaBytes + _ownedBytes + _weightBytes;
+
+    /// <summary>The ops of the compiled steps, in order (tests).</summary>
+    internal IReadOnlyList<CpuOp> Ops => _steps.Select(s => s.Op).ToList();
 
     /// <summary>Bytes of the shared activation arena.</summary>
     public long ArenaBytes => _arenaBytes;

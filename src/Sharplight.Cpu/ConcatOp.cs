@@ -26,7 +26,11 @@ internal sealed unsafe class ConcatOp : CpuOp
     private int _split;
     private long _perTask;
 
-    public ConcatOp(TRef[] xs, TRef y, int axis)
+    /// <summary>
+    /// Concatenates <paramref name="xs"/> into <paramref name="y"/> along <paramref name="axis"/>, at <paramref name="offsets"/> along
+    /// that axis (default: one after the other from 0; explicit offsets leave the ranges in between to inputs written in place).
+    /// </summary>
+    public ConcatOp(TRef[] xs, TRef y, int axis, long[]? offsets = null)
     {
         _xs = xs;
         _y = y;
@@ -39,7 +43,7 @@ internal sealed unsafe class ConcatOp : CpuOp
         long o = 0;
         for (int i = 0; i < xs.Length; i++)
         {
-            _offsets[i] = o;
+            _offsets[i] = offsets?[i] ?? o;
             o += xs[i].Dims[axis];
         }
     }

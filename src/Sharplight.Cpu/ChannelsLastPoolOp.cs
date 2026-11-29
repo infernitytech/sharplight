@@ -24,6 +24,8 @@ internal sealed unsafe partial class ChannelsLastPoolOp : CpuOp
     private readonly bool _global;
     private readonly bool _includePad;
     private readonly int _c;
+    /// <summary>Output pixel stride: <see cref="_c"/> (always for the global form's dense [N, C] output), or the concat's channels for an output written into a concat (#291).</summary>
+    private readonly long _yps;
     private readonly int _h;
     private readonly int _w;
     private readonly int _ho;
@@ -126,6 +128,7 @@ internal sealed unsafe partial class ChannelsLastPoolOp : CpuOp
         _max = max;
         _global = global;
         _c = (int)x.Dims[1];
+        _yps = global ? _c : ChannelsLast.OutputPixelStride(y);
         _h = (int)x.Dims[2];
         _w = (int)x.Dims[3];
         _ps = ChannelsLast.PixelStride(x);
@@ -223,7 +226,7 @@ internal sealed unsafe partial class ChannelsLastPoolOp : CpuOp
     [SkipLocalsInit]
     private void Channels<TL>(long row, int c) where TL : struct, IFloatLanes<TL>
     {
-        long cs = _c;
+        long cs = _yps;
         float* x = (float*)_x.P;
         if (_global)
         {
@@ -333,7 +336,7 @@ internal sealed unsafe partial class ChannelsLastPoolOp : CpuOp
             TL.Store(acc, cols + (iw - colStart) * lanes);
         }
 
-        long cs = _c;
+        long cs = _yps;
         int wo = _wo;
         long step = (long)_dw * lanes;
         float* yr = (float*)_y.P + (n * _ho + oh) * wo * cs + c;
@@ -368,7 +371,7 @@ internal sealed unsafe partial class ChannelsLastPoolOp : CpuOp
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void ScalarChannel(long row, int c)
     {
-        long cs = _c;
+        long cs = _yps;
         float* x = (float*)_x.P;
         if (_global)
         {
