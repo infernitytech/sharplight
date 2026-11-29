@@ -22778,3 +22778,60 @@ So the mechanism was removed (`CpuWeightPrefetch`, `CpuOp.StreamedWeights`, the 
 stays (MatMulOp uses it). After the removal the branch and main measured the same (4.98-5.05 against 5.04-5.11 ms).
 
 Tests: Sharplight.Cpu.Tests `CpuTopologyTests` (the `CpuWeightPrefetchTests` of #306 went with the mechanism).
+
+## 178. Integer GEMM: Q8_0 / Q4_K weight panels packed straight into the [steps][NR] layout, with no decoded scratch rows (avx512vnni panel PackB: Q8_0 3.81 → 1.47 µs, Q4_K 4.2 → 2.55 µs, same bytes). End to end the result is within this host's noise (granite-4.0-h-tiny Q8_0 prefill: the experts stream from DRAM) (AMD Ryzen 9 9950X, shared host) (2026-11-29)
+
+Follow-up of §174.1 (issue #321). Host: fedora-blackwell, shared with other agents' jobs at a load average of 21-61. Raw data:
+[`bench/results/s178`](../bench/results/s178).
+
+### 178.1 The packer
+
+`IntGemm.PackB` decoded each weight row into a scratch slot (`IntDot.Decode`), then interleaved four slots with 4 x 4 int32
+transposes and scattered each row's multipliers and offsets into the `[kc/G][NR]` columns one by one. For full panels of Q8_0 and
+Q4_K, `IntGemm.TryPackDirect` (`IntGemm.PackDirect.cs`) now reads the blocks of four rows directly:
+- Q8_0: one 32-byte load per row and block, `^ 0x80` (or no flip for `sdot` signed chunks, where u - 128 is the stored byte), and an AVX2
+  4 x 8 in-lane transpose (two SSE2 / Arm64 `zip` 4 x 4 transposes below `avx2`) into 8 steps. The four f16 scales form one vector:
+  multiplier d, offset -128 d + shift · d.
+- Q4_K: the 32 bytes of each 64-value quarter give the low and high nibbles (two transposes). The eight sub-block scales and mins
+  per row are computed as `IntDot.Decode` does, then transposed as floats into `[group][4 columns]` vectors.
+
+The sign split of the tiers without VNNI still runs over the packed codes afterwards. Edge panels (cols < NR), other formats and
+16-value groups keep the generic path. `SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0` turns the direct packer off for A/B runs.
+
+### 178.2 PackB against the tiles
+
+`IntGemmTests.PanelPackVersusTiles` (one thread, one core; panel NR x K = 1536 against 12 tiles of 4 items). The first row is a run
+at a quieter moment (core 4). The rest are the minima of 3 alternated rounds on core 30 (`micro.2.txt`; all runs, including v128
+and emulated `sdot`, in `micro.txt`):
+
+| tier | Q8_0 PackB off → on | Q4_K PackB off → on | 12 tiles |
+|---|---:|---:|---:|
+| avx512vnni (4x32), quieter | 3.81 → 1.47 µs | 4.20 → 2.55 µs | 5.9-6.2 µs |
+| avx512vnni | 4.97 → 1.52 µs | 5.26 → 2.97 µs | 6.5-9.5 µs |
+| avxvnni (4x16) | 1.86 → 0.73 µs | 2.19 → 1.28 µs | 5.7-8.1 µs |
+| avx512 (4x16, sign bytes) | 2.73 → 1.12 µs | 2.31 → 1.34 µs | 4.9-8.9 µs |
+| avx2 (4x8, sign bytes) | 1.16 → 0.56 µs | 1.45 → 0.68 µs | 5.6-8.8 µs |
+
+The direct Q8_0 pack now takes less time than the old `IntDot.Decode` calls alone (1.75 µs on avx512vnni), so the scratch round
+trip really was most of PackB. On avx512vnni that saves ~2.3 µs (Q8_0) / ~1.7 µs (Q4_K) per panel, more than the ~1 µs §174.1
+expected. Q4_K still computes its sub-block scales one row at a time (`Quant.ScaleMin`); that scalar part is most of what remains.
+
+### 178.3 End to end
+
+`ab.sh`: granite-4.0-h-tiny Q8_0, `--cpu --batch 512`, 16 threads on cores 0-15, `SHARPLIGHT_CPU_PROFILE=1` prefill-table
+MatMulId and dense MatMul ms summed over the bench's passes, direct pack on / off alternated per round (`ab.txt`). Min / median:
+
+| prompt | rounds | MatMulId off | MatMulId on | MatMul off | MatMul on | best prefill off | on |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 6 | 1629 / 1720 | 1667 / 2032 | 715 / 762 | 726 / 887 | 327 / 368 ms | 316 / 382 ms |
+| 512 | 12 | 2729 / 3354 | 2854 / 3072 | 1567 / 1928 | 1584 / 1751 | 700 / 898 ms | 721 / 813 ms |
+
+Rounds of one setting spread by 2x (load 21-61), and the minima differ by under 5 % in both directions. With the expert weights
+streaming from DRAM (§169.3), the packing compute is hidden behind memory, as §174.1 expected. The change stays: the bytes are
+identical and the packer is cheaper on every tier, which leaves more room when the weights are in cache (dense MatMul panels reused
+across row tiles, small MoE models). A quiet-host re-measure would settle the end-to-end number.
+
+Tests: `IntGemmTests` / `MoeIntGemmTests` (`PackBMatchesScalarInterleave` checks q8_0 / q4_k full and edge panels, signed and
+unsigned) pass under `SHARPLIGHT_CPU_ISA=avx512vnni|avxvnni|avx512|avx2|v128` and `v128` + `SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`;
+Sharplight.Cpu.Tests 2366 pass at the default tier, `v128` and `scalar`. The Arm64 `zip` transpose runs only on the macos.yml Arm64
+jobs.

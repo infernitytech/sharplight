@@ -178,6 +178,7 @@ internal static unsafe partial class IntGemm
     /// Rows are decoded four at a time and interleaved with 4 x 4 int32 transposes (#290; the scalar strided interleave cost as much as
     /// half of the tiles of a MoE expert's panel). The sign split (x86 without VNNI) and the u - 128 flip (<c>sdot</c>) are per byte, so
     /// they run over the interleaved codes in place. The transposes use SSE2; elsewhere (Arm64) the interleave is scalar.
+    /// Full Q8_0 / Q4_K panels skip the decode scratch and pack straight from the blocks (<see cref="TryPackDirect"/>, #321).
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void PackB(WeightFormat fmt, byte* w, long rowBytes, int cols, long kb, int kc, int group, bool signs, byte* dst, byte* scratch)
@@ -197,6 +198,17 @@ internal static unsafe partial class IntGemm
         int bb = Quant.BlockBytes(fmt);
         int stride = group / IntDot.GroupSize;
         float shift = signs ? 128f : 0f;
+        if (TryPackDirect(fmt, w, rowBytes, cols, kb, kc, group, flipCodes, shift, q, pa, pb))
+        {
+            // Full panels only (no missing columns to clear); the flip is already in the codes.
+            if (signBytes)
+            {
+                SignSplit((byte*)q, (long)kc * nr, (byte*)q, (byte*)q + (long)kc * nr);
+            }
+
+            return;
+        }
+
         for (int j0 = 0; j0 < nr; j0 += 4)
         {
             for (int r = 0; r < 4; r++)
