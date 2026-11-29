@@ -80,6 +80,44 @@ public class WindowKvParityTests
         Assert.True(cached.GetMetrics().ForkedSequences - forks >= 1 || samples.All(x => x.Cached > 0), "the samples neither forked nor attached the prompt");
     }
 
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public async Task WindowPoolOfOneSlot_DecodesManySequencesLikeFullCaches(string name, bool gpu)
+    {
+        // Four slots whose window pool holds one slot's full window (#366): the engine admits, schedules and preempts by free window
+        // blocks, and every sequence still decodes the tokens of full-length caches.
+        string path = Path.Combine(Models, name);
+        Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
+        var ct = TestContext.Current.CancellationToken;
+        var rng = new Random(11);
+        int[][] prompts;
+        int[][] expected;
+        using (var device = OpenDevice(gpu))
+        using (var full = Load(path, device, window: false))
+        {
+            int vocab = Math.Min(1000, full.Tokenizer.VocabSize);
+            prompts = [.. new[] { 20, 33, 9, 47, 26, 14 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, vocab)).ToArray())];
+            using var engine = new InferenceEngine(full.CreateBatchDecoder(slots: 2), full.Tokenizer, new EngineOptions { PrefixCache = false });
+            expected = new int[prompts.Length][];
+            for (int i = 0; i < prompts.Length; i++)
+            {
+                expected[i] = (await Generate(engine, prompts[i], ct)).Tokens;
+            }
+        }
+
+        using var device2 = OpenDevice(gpu);
+        using var model = Load(path, device2, window: true);
+        var small = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: 4, windowSlots: 1);
+        Assert.Equal(8, small.KvWindow);
+        Assert.Equal(KvWindowBlocks.PoolBlocks(1, small.KvBlockSize, small.KvWindow, 0, small.MaxBatchTokens), small.KvWindowBlocksTotal);
+        using var engine2 = new InferenceEngine(small, model.Tokenizer, new EngineOptions { PrefillChunk = 8 });
+        var results = await Task.WhenAll(prompts.Select(p => Generate(engine2, p, ct)));
+        for (int i = 0; i < prompts.Length; i++)
+        {
+            Assert.Equal(expected[i], results[i].Tokens);
+        }
+    }
+
     private static LlmModel Load(string path, IComputeDevice device, bool window)
     {
         var options = new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 16 };

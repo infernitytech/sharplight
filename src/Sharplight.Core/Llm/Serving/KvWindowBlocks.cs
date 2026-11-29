@@ -58,10 +58,48 @@ internal sealed class KvWindowBlocks
 
     /// <summary>
     /// Blocks a window pool needs so that it never runs out for <paramref name="slots"/> slots with steps of up to <paramref name="batchTokens"/>
-    /// rows: every slot's window and margin, its partly filled block and a copy-on-write block, plus the new rows of one step.
+    /// rows: every slot's window and margin, its partly filled block and a copy-on-write block (<see cref="SlotBlocks"/>), plus the new rows
+    /// of one step. A pool sized for fewer slots than the decoder has runs out when more sequences than that hold full windows: the engine
+    /// then admits, schedules and preempts by the free window blocks too (<see cref="IBatchDecoder.KvWindowBlocksFree"/>).
     /// </summary>
     public static int PoolBlocks(int slots, int blockSize, int window, int margin, int batchTokens)
-        => slots * ((window + margin + blockSize - 1) / blockSize + 3) + (batchTokens + blockSize - 1) / blockSize;
+        => slots * SlotBlocksFor(blockSize, window, margin) + (batchTokens + blockSize - 1) / blockSize;
+
+    /// <summary>
+    /// Window blocks one slot holds at most between steps (its window and margin, its partly filled block and a copy-on-write block): a
+    /// pool sized for <c>n</c> slots (<see cref="PoolBlocks"/>) is <c>n</c> of these plus one step's new rows.
+    /// </summary>
+    public int SlotBlocks => SlotBlocksFor(BlockSize, Window, Margin);
+
+    /// <summary><see cref="SlotBlocks"/> of a pool with these parameters.</summary>
+    public static int SlotBlocksFor(int blockSize, int window, int margin) => (window + margin + blockSize - 1) / blockSize + 3;
+
+    /// <summary>
+    /// Window blocks a slot of <paramref name="length"/> tokens (already trimmed to its window, <see cref="Trim"/>) must newly take to append
+    /// <paramref name="tokens"/>, including the copy of a partly filled block it shares with another slot (<see cref="Unshare"/>).
+    /// </summary>
+    public int Needed(int slot, long length, int tokens)
+        => Math.Max(0, BlocksFor(length + tokens) - _blocks[slot].Count) + (tokens > 0 && SharesTail(slot, length) ? 1 : 0);
+
+    /// <summary>Whether the slot's context ends inside a held window block that another slot also holds.</summary>
+    private bool SharesTail(int slot, long length)
+    {
+        var list = _blocks[slot];
+        long k = length / BlockSize;
+        return length % BlockSize != 0 && k < list.Count && list[(int)k] != None && _pool.RefCount(list[(int)k]) > 1;
+    }
+
+    /// <summary>Window blocks that become free when the slot is reset (those it holds that no other slot holds).</summary>
+    public int Releasable(int slot)
+    {
+        int n = 0;
+        foreach (int b in _blocks[slot])
+        {
+            n += b != None && _pool.RefCount(b) == 1 ? 1 : 0;
+        }
+
+        return n;
+    }
 
     /// <summary>The first logical block a query at position <paramref name="position"/> reads.</summary>
     public int FirstRead(long position) => (int)(Math.Max(0, position - Window + 1) / BlockSize);

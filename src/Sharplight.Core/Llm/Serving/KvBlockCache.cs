@@ -107,6 +107,18 @@ internal sealed class KvBlockCache
     public int Needed(int slot, int length, int tokens)
         => Math.Max(0, BlocksFor((long)length + tokens) - _blocks[slot].Count) + (tokens > 0 && SharesTail(slot, length) ? 1 : 0);
 
+    /// <summary>Free window blocks (<see cref="int.MaxValue"/> without window-sized caches).</summary>
+    public int WindowFree => _window?.Free ?? int.MaxValue;
+
+    /// <summary>
+    /// Window blocks a slot of <paramref name="length"/> tokens must newly take to append <paramref name="tokens"/> once it is trimmed to its
+    /// window (<see cref="Trim"/>; 0 without window-sized caches).
+    /// </summary>
+    public int WindowNeeded(int slot, int length, int tokens) => _window?.Needed(slot, length, tokens) ?? 0;
+
+    /// <summary>Window blocks that become free when the slot is reset (0 without window-sized caches).</summary>
+    public int WindowReleasable(int slot) => _window?.Releasable(slot) ?? 0;
+
     /// <summary>Whether <see cref="Fork"/> works: the device copies KV rows (and recurrent state, for a recurrent model).</summary>
     public bool CanFork => _copyKv is not null && (!_recurrent || _copyState is not null) && _window is not { CanCopy: false };
 
