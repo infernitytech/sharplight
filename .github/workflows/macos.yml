@@ -33,6 +33,9 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   SMOKE_MODEL_URL: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
   SMOKE_PROMPT: The capital of France is
+  # llama.cpp reference for the CPU and Metal comparisons (bench/arm64/cpu_vs_llama.py, #242) and the second model of the CPU one.
+  LLAMA_CPP_TAG: b11177
+  CPU_BENCH_MODEL2_URL: https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf
   # Compiled kernels (per-user artifact store, FileCompilationCache) in a fixed place the kernel cache steps save and restore.
   SHARPLIGHT_COMPILATION_CACHE: ${{ github.workspace }}/.kernel-cache
   VULKAN_QUANT: -class Sharplight.Vulkan.Tests.QuantFormatTests -class Sharplight.Vulkan.Tests.BonsaiQuantTests -class Sharplight.Vulkan.Tests.Iq4QuantTests -class Sharplight.Vulkan.Tests.Fp8GemmTests -class Sharplight.Vulkan.Tests.MoeTests -class Sharplight.Vulkan.Tests.TopKTests -class Sharplight.Vulkan.Tests.PadTests -class Sharplight.Vulkan.Tests.ResizeTests
@@ -78,6 +81,7 @@ jobs:
         run: dotnet tests/Sharplight.Metal.Tests/bin/Release/net11.0/Sharplight.Metal.Tests.dll -result-xml "$RUNNER_TEMP/metal-unit-tests.xml"
 
       - name: Restore the kernel cache
+        if: success() || failure()
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.metal-kernel-cache
@@ -157,14 +161,13 @@ jobs:
           SHARPLIGHT_MTL_SERIAL: 1
         run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -class Sharplight.Vulkan.Tests.StatefulTests -class Sharplight.Vulkan.Tests.PagedAttentionTests 2>&1 | grep -E 'FAIL|Total:' | cut -c1-300
 
+      # Counts and failed tests as ::notice / ::error annotations, readable without a token (bench/arm64/read_ci_results.py --tests, #261);
+      # a result file that is missing (crashed test process) is reported as well.
       - name: Failed tests
         if: success() || failure()
-        run: |
-          for f in "$RUNNER_TEMP"/metal-*.xml; do
-            [ -f "$f" ] || continue
-            echo "=== $(basename "$f")"
-            python3 -c "import sys,xml.etree.ElementTree as E; r=E.parse(sys.argv[1]).getroot(); a=r.find('.//assembly'); print('total', a.get('total'), 'passed', a.get('passed'), 'failed', a.get('failed'), 'skipped', a.get('skipped')); [print('FAIL', t.get('name'), '|', (t.findtext('failure/message') or '')[:400].replace(chr(10),' ')) for t in r.iter('test') if t.get('result')=='Fail']" "$f" | head -80
-          done
+        run: >
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/metal-unit-tests.xml "$RUNNER_TEMP"/metal-core-tests.xml
+          "$RUNNER_TEMP"/metal-attention-tests.xml "$RUNNER_TEMP"/metal-quant-tests.xml "$RUNNER_TEMP"/metal-other-tests.xml
 
       - name: Save the kernel cache
         if: success() || failure()
@@ -188,7 +191,6 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 150
     env:
-      LLAMA_CPP_TAG: b11177
       SHARPLIGHT_COMPILATION_CACHE: ${{ github.workspace }}/.metal-kernel-cache
     steps:
       - uses: actions/checkout@v4
@@ -203,6 +205,7 @@ jobs:
         run: dotnet build samples/Sharplight.Cli -c Release
 
       - name: Restore the kernel cache
+        if: success() || failure()
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.metal-kernel-cache
@@ -374,6 +377,12 @@ jobs:
           path: ${{ github.workspace }}/.kernel-cache
           key: macos-kernels-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
 
+      - name: Failed tests
+        if: success() || failure()
+        run: >
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/cpu-tests.xml "$RUNNER_TEMP"/vulkan-core-tests.xml
+          "$RUNNER_TEMP"/vulkan-mmq-tests.xml "$RUNNER_TEMP"/vulkan-quant-tests.xml "$RUNNER_TEMP"/vulkan-other-tests.xml
+
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
@@ -384,11 +393,11 @@ jobs:
   # The MoltenVK LLM benchmark in its own job (in parallel with the suites, its log is readable as soon as it ends): the
   # defaults, then each perf default of main switched off, with the per-kernel GPU profile of the prefill for the defaults.
   macos-bench:
-    name: macOS arm64 LLM benchmark (MoltenVK)
+    name: macOS arm64 LLM benchmark (MoltenVK, CPU against llama.cpp)
     runs-on: macos-15
     # macos/metal-* branches iterate on the Metal provider: only the metal jobs (and the Linux arm64 CPU job) run there (macOS minutes are limited).
     if: ${{ !startsWith(github.ref_name, 'macos/metal-') }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -444,6 +453,38 @@ jobs:
           # Kernels of the prefill (MoltenVK reports no per-dispatch times: Metal samples timestamps at encoder boundaries).
           echo "=== prefill kernels, defaults"
           SHARPLIGHT_VK_PROFILE=1 dotnet $cli "$model" --bench 128 2>&1 | sed -n '/--- prefill T=/,/--- decode x/p' | grep -E 'matmul|attention' | sed -E 's/.*[0-9]+x  min +[0-9.]+ us  //'
+
+      # Sharplight CPU against llama.cpp CPU (#242, docs/macos.md "CPU against llama.cpp"): llama.cpp built from the pinned tag without
+      # Metal / BLAS (kernels against kernels), both on every core; the table and a SHARPLIGHT_CPU_PROFILE excerpt go to the job summary,
+      # the cpu-bench artifact and ::notice annotations (readable without a token: bench/arm64/read_ci_results.py).
+      - name: Build llama.cpp (CPU)
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          git clone --depth 1 --branch "$LLAMA_CPP_TAG" https://github.com/ggml-org/llama.cpp "$RUNNER_TEMP/llama.cpp"
+          cmake -S "$RUNNER_TEMP/llama.cpp" -B "$RUNNER_TEMP/llama.cpp/build" -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF \
+            -DGGML_METAL=OFF -DGGML_BLAS=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama.cpp/build" --target llama-bench -j $(sysctl -n hw.ncpu)
+
+      - name: CPU against llama.cpp
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" "$CPU_BENCH_MODEL2_URL" || true
+          models="${{ steps.model.outputs.path }}"
+          [ -f "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" ] && models="$models $RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf"
+          python3 bench/arm64/cpu_vs_llama.py --label "macOS arm64, Apple M1 (virtual), 3 vCPU" --threads $(sysctl -n hw.ncpu) \
+            --cli samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll \
+            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" $models
+
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: macos-arm64-cpu-bench
+          path: ${{ runner.temp }}/cpu-bench/
+          if-no-files-found: ignore
 
   linux-arm64:
     name: Linux arm64 (Cpu)
@@ -508,11 +549,38 @@ jobs:
             SHARPLIGHT_CPU_ISA=$isa dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu --bench 128 2>&1 | tail -4
           done
 
+      # Sharplight CPU against llama.cpp CPU (#242, docs/macos.md "CPU against llama.cpp"): llama.cpp built from the pinned tag without
+      # Metal / BLAS (kernels against kernels), both on every core; the table and a SHARPLIGHT_CPU_PROFILE excerpt go to the job summary,
+      # the cpu-bench artifact and ::notice annotations (readable without a token: bench/arm64/read_ci_results.py).
+      - name: Build llama.cpp (CPU)
+        if: (success() || failure()) && steps.model.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          git clone --depth 1 --branch "$LLAMA_CPP_TAG" https://github.com/ggml-org/llama.cpp "$RUNNER_TEMP/llama.cpp"
+          cmake -S "$RUNNER_TEMP/llama.cpp" -B "$RUNNER_TEMP/llama.cpp/build" -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF \
+            -DGGML_METAL=OFF -DGGML_BLAS=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama.cpp/build" --target llama-bench -j $(nproc)
+
+      - name: CPU against llama.cpp
+        if: (success() || failure()) && steps.model.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" "$CPU_BENCH_MODEL2_URL" || true
+          models="${{ steps.model.outputs.path }}"
+          [ -f "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" ] && models="$models $RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf"
+          python3 bench/arm64/cpu_vs_llama.py --label "Linux arm64, Neoverse N2, 4 vCPU" --threads $(nproc) \
+            --cli samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll \
+            --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" $models
+
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
           name: linux-arm64-test-results
-          path: ${{ runner.temp }}/*.xml
+          path: |
+            ${{ runner.temp }}/*.xml
+            ${{ runner.temp }}/cpu-bench/
           if-no-files-found: ignore
 
   studio-app:
