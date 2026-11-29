@@ -470,32 +470,30 @@ internal sealed unsafe class CodeBlockDecoder
         int height = this.height;
         int* coefficientBase = coefficientPointer;
         uint* flagBase = flagPointer;
+        for (int stripe = 0; stripe * StripeHeight < height; stripe++)
         {
-            for (int stripe = 0; stripe * StripeHeight < height; stripe++)
+            int rows = Math.Min(StripeHeight, height - (stripe * StripeHeight));
+            uint* p = flagBase + ((stripe + 1) * stride) + 1;
+            int* column = coefficientBase + (stripe * StripeHeight * width);
+            for (int x = 0; x < width; x++, p++, column++)
             {
-                int rows = Math.Min(StripeHeight, height - (stripe * StripeHeight));
-                uint* p = flagBase + ((stripe + 1) * stride) + 1;
-                int* column = coefficientBase + (stripe * StripeHeight * width);
-                for (int x = 0; x < width; x++, p++, column++)
+                for (int row = 0; row < rows; row++)
                 {
-                    for (int row = 0; row < rows; row++)
+                    uint neighbourhood = *p >> (3 * row);
+                    uint neighbours = neighbourhood & (row == causal ? CausalNeighbours : Neighbours);
+                    if ((neighbourhood & (Self | Visited)) != 0 || neighbours == 0)
                     {
-                        uint neighbourhood = *p >> (3 * row);
-                        uint neighbours = neighbourhood & (row == causal ? CausalNeighbours : Neighbours);
-                        if ((neighbourhood & (Self | Visited)) != 0 || neighbours == 0)
-                        {
-                            continue;
-                        }
-
-                        if (raw.Decode() != 0)
-                        {
-                            int negative = raw.Decode();
-                            column[row * width] = negative != 0 ? -oneAndHalf : oneAndHalf;
-                            MarkSignificant(p, row, negative, stride);
-                        }
-
-                        *p |= Visited << (3 * row);
+                        continue;
                     }
+
+                    if (raw.Decode() != 0)
+                    {
+                        int negative = raw.Decode();
+                        column[row * width] = negative != 0 ? -oneAndHalf : oneAndHalf;
+                        MarkSignificant(p, row, negative, stride);
+                    }
+
+                    *p |= Visited << (3 * row);
                 }
             }
         }
@@ -510,28 +508,26 @@ internal sealed unsafe class CodeBlockDecoder
         int height = this.height;
         int* coefficientBase = coefficientPointer;
         uint* flagBase = flagPointer;
+        for (int stripe = 0; stripe * StripeHeight < height; stripe++)
         {
-            for (int stripe = 0; stripe * StripeHeight < height; stripe++)
+            int rows = Math.Min(StripeHeight, height - (stripe * StripeHeight));
+            uint* p = flagBase + ((stripe + 1) * stride) + 1;
+            int* column = coefficientBase + (stripe * StripeHeight * width);
+            for (int x = 0; x < width; x++, p++, column++)
             {
-                int rows = Math.Min(StripeHeight, height - (stripe * StripeHeight));
-                uint* p = flagBase + ((stripe + 1) * stride) + 1;
-                int* column = coefficientBase + (stripe * StripeHeight * width);
-                for (int x = 0; x < width; x++, p++, column++)
+                for (int row = 0; row < rows; row++)
                 {
-                    for (int row = 0; row < rows; row++)
+                    uint neighbourhood = *p >> (3 * row);
+                    if ((neighbourhood & (Self | Visited)) != Self)
                     {
-                        uint neighbourhood = *p >> (3 * row);
-                        if ((neighbourhood & (Self | Visited)) != Self)
-                        {
-                            continue;
-                        }
-
-                        int bit = raw.Decode();
-                        int* sample = column + (row * width);
-                        int value = *sample;
-                        *sample = value + ((bit ^ (value >>> 31)) != 0 ? half : -half);
-                        *p |= Refined << (3 * row);
+                        continue;
                     }
+
+                    int bit = raw.Decode();
+                    int* sample = column + (row * width);
+                    int value = *sample;
+                    *sample = value + ((bit ^ (value >>> 31)) != 0 ? half : -half);
+                    *p |= Refined << (3 * row);
                 }
             }
         }
