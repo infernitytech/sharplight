@@ -105,7 +105,7 @@ internal sealed class PlyReader
 
         try
         {
-            return new Mesh3D(positions, [.. indices], colors, normals);
+            return new Mesh3D(positions, indices.ToArray(), colors, normals);
         }
         catch (ArgumentException error)
         {

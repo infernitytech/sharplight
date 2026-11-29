@@ -526,7 +526,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
         var speech = SpeechTokens(TextTokens(text), condition, sampling, cancellationToken);
         if (speech.Length == 0)
         {
-            return new AudioBuffer([], SampleRate);
+            return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
         var mel = Mel(speech, voice);

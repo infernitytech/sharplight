@@ -120,12 +120,12 @@ public class ObjectDetectorTests
             Assert.Equal("depth-estimation", model.Description.Kind);
             using var estimator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IDepthEstimator>(model);
             var native = await estimator.EstimateAsync(image, new DepthEstimationOptions { ResizeToInput = false }, TestContext.Current.CancellationToken);
-            var (maxAbs, _, rms) = Env.Compare(native.Values, expected);
+            var (maxAbs, _, rms) = Env.Compare(native.Values.ToArray(), expected);
             TestContext.Current.SendDiagnosticMessage($"{Name} {backend}: depth relative rms {rms:e2}, max abs {maxAbs:e2}");
             Assert.True(rms < 5e-3, $"{backend}: depth relative rms {rms}, max abs {maxAbs}");
             var resized = await estimator.EstimateAsync(image, null, TestContext.Current.CancellationToken);
             Assert.Equal(image.Width, resized.Width);
-            var sample = Enumerable.Range(0, expectedSample.Length).Select(i => resized.Values[i * 997]).ToArray();
+            var sample = Enumerable.Range(0, expectedSample.Length).Select(i => resized.Values.Span[i * 997]).ToArray();
             Assert.True(Env.Compare(sample, expectedSample).Rms < 5e-3, $"{backend}: resized depth");
         }
     }
@@ -159,7 +159,7 @@ public class ObjectDetectorTests
                 using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
                 using var estimator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IDepthEstimator>(model);
                 var native = await estimator.EstimateAsync(image, new DepthEstimationOptions { ResizeToInput = false }, TestContext.Current.CancellationToken);
-                var (maxAbs, _, rms) = Env.Compare(native.Values, expected);
+                var (maxAbs, _, rms) = Env.Compare(native.Values.ToArray(), expected);
                 Assert.True(rms < 5e-3, $"{backend}: depth relative rms {rms}, max abs {maxAbs}");
             }
         }

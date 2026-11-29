@@ -7,13 +7,12 @@ namespace Sharplight.Llm.Embeddings;
 public sealed class MultiVectorEmbedding
 {
     /// <summary>Creates an embedding over <paramref name="values"/> (row-major, <paramref name="dimensions"/> floats per row).</summary>
-    /// <param name="values">The vectors.</param>
+    /// <param name="values">The vectors. Not copied.</param>
     /// <param name="dimensions">Floats per vector.</param>
     /// <param name="tokenIds">The token id of each vector, or <see langword="null"/>.</param>
     /// <exception cref="ArgumentException">The lengths do not fit together.</exception>
-    public MultiVectorEmbedding(float[] values, int dimensions, IReadOnlyList<int>? tokenIds = null)
+    public MultiVectorEmbedding(ReadOnlyMemory<float> values, int dimensions, IReadOnlyList<int>? tokenIds = null)
     {
-        ArgumentNullException.ThrowIfNull(values);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(dimensions);
         if (values.Length % dimensions != 0)
         {
@@ -31,7 +30,7 @@ public sealed class MultiVectorEmbedding
     }
 
     /// <summary>All vectors, row-major.</summary>
-    public float[] Values { get; }
+    public ReadOnlyMemory<float> Values { get; }
 
     /// <summary>Floats per vector.</summary>
     public int Dimensions { get; }
@@ -45,5 +44,5 @@ public sealed class MultiVectorEmbedding
     /// <summary>Vector <paramref name="index"/>.</summary>
     /// <param name="index">The row.</param>
     /// <returns>The vector's floats.</returns>
-    public ReadOnlySpan<float> Vector(int index) => Values.AsSpan(index * Dimensions, Dimensions);
+    public ReadOnlySpan<float> Vector(int index) => Values.Span.Slice(index * Dimensions, Dimensions);
 }

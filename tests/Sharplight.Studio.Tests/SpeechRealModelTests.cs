@@ -121,7 +121,7 @@ public sealed class SpeechRealModelTests
         var output = Assert.Single(page.Gallery.Items);
         var audio = WavFile.Read(output.Files[0].Path);
         Assert.True(audio.Duration.TotalSeconds > 0.5);
-        Assert.Contains(audio.Samples, sample => MathF.Abs(sample) > 0.01f);
+        Assert.Contains(audio.Samples.ToArray(), sample => MathF.Abs(sample) > 0.01f);
         await runtime.UnloadAsync("outetts");
     }
 
@@ -152,7 +152,7 @@ public sealed class SpeechRealModelTests
         var output = Assert.Single(page.Gallery.Items);
         var audio = WavFile.Read(output.Files[0].Path);
         Assert.True(audio.Duration.TotalSeconds > 2, $"{audio.Duration.TotalSeconds:0.0} s of audio");
-        Assert.Contains(audio.Samples, sample => MathF.Abs(sample) > 0.05f);
+        Assert.Contains(audio.Samples.ToArray(), sample => MathF.Abs(sample) > 0.05f);
         await runtime.UnloadAsync("kokoro");
     }
 

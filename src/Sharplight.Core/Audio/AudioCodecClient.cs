@@ -102,7 +102,7 @@ internal sealed class AudioCodecClient : IAudioCodec
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
         int codebooks = Math.Clamp(options?.Codebooks ?? DefaultCodebooks, 1, CodebookCount);
-        return BackgroundCompute.RunAsync(_gate, () => Encode(audio.ToModelInput(SampleRate).Samples, codebooks, cancellationToken), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () => Encode(audio.ToModelInput(SampleRate).Samples.AsArray(), codebooks, cancellationToken), cancellationToken);
     }
 
     public Task<AudioBuffer> DecodeAsync(CodecCodes codes, CancellationToken cancellationToken = default)

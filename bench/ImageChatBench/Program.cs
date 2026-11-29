@@ -116,7 +116,7 @@ void RunSingle()
 {
     using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
     var generator = new Generator(session, model.Tokenizer, vision);
-    var options = new GenerationOptions { MaxNewTokens = tokens, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+    var options = new TextGenerationOptions { MaxNewTokens = tokens, Sampling = SamplingOptions.Greedy, StopAtEog = false };
     var ttft = new List<double>();
     var itl = new List<double>();
     int generated = 0;

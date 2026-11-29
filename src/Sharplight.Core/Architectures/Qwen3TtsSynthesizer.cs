@@ -202,7 +202,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
         ArgumentNullException.ThrowIfNull(recording);
         RequireCloning();
         var all = recording.ToModelInput(SampleRate).Samples;
-        var samples = all.AsSpan(0, Math.Min(all.Length, Qwen3TtsAdapter.MaxReferenceFrames * _frameSamples));
+        var samples = all.Span.Slice(0, Math.Min(all.Length, Qwen3TtsAdapter.MaxReferenceFrames * _frameSamples));
         if (samples.Length < _frameSamples)
         {
             throw new ArgumentException("The reference recording is shorter than one codec frame.", nameof(recording));
@@ -638,10 +638,10 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
         {
             cancellationToken.ThrowIfCancellationRequested();
             int end = Math.Min(frames.Count, start + Qwen3TtsAdapter.CodecChunkFrames);
-            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, start)).Samples.ToArray());
+            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, start)).Samples.Span);
         }
 
-        return new AudioBuffer([.. samples], SampleRate);
+        return new AudioBuffer(samples.ToArray(), SampleRate);
     }
 
     /// <summary>
@@ -670,7 +670,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
         int count = end - start;
         if (count <= 0)
         {
-            return new AudioBuffer([], SampleRate);
+            return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
         _codec ??= _model.CompileComponent(Qwen3TtsAdapter.CodecRole, AudioCodecGraphs.DecodeGraph);

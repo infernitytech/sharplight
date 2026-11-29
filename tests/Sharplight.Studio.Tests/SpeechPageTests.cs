@@ -16,7 +16,7 @@ public sealed class SpeechPageTests
     {
         string path = services.Directory + "/" + name;
         int rate = 16000;
-        WavFile.Write(path, new AudioBuffer([.. Enumerable.Range(0, (int)(rate * seconds)).Select(i => 0.2f * MathF.Sin(2 * MathF.PI * 220 * i / rate))], rate));
+        WavFile.Write(path, new AudioBuffer(Enumerable.Range(0, (int)(rate * seconds)).Select(i => 0.2f * MathF.Sin(2 * MathF.PI * 220 * i / rate)).ToArray(), rate));
         return path;
     }
 

@@ -354,7 +354,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                         var vector = await lease.Client.EmbedImageAsync(image, options.Embedding, token).ConfigureAwait(false);
                         file.Mode = "embedding";
                         file.Dimensions = vector.Length;
-                        file.Embedding = vector;
+                        file.Embedding = vector.ToArray();
                     }
 
                     break;
@@ -409,7 +409,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                     context.Report(null, "Labelling pixels");
                     var result = await lease.Client.SegmentAsync(image, new SemanticSegmentationOptions(), token).ConfigureAwait(false);
                     file.Mode = "semantic";
-                    file.Matte = result.Alpha is not null ? true : null;
+                    file.Matte = !result.Alpha.IsEmpty ? true : null;
                     file.Labels = [.. result.Classes.Select(c => new VisionLabelRecord(c.ClassId, c.Name, c.Pixels / (float)result.Labels.Length))];
                     semanticPng = SemanticOverlay.Render(image, result);
                     break;

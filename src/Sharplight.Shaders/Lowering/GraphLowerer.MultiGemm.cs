@@ -207,6 +207,7 @@ public sealed partial class GraphLowerer
             EmitNativeF16TallMultiGemm(group);
             EmitNativeFp8TallMultiGemm(group);
             EmitNativeFp4MultiGemm(group);
+            EmitNativeMmqMultiGemm(group);
             EmitMultiGemm(group);
             foreach (var emit in group.AfterEmit)
             {
@@ -235,7 +236,8 @@ public sealed partial class GraphLowerer
             return;
         }
 
-        Func<Bindings, bool> matvec = b => group.MatvecServes?.Invoke(b) ?? false;
+        // The multi-output matvec and the int8 MMA GEMM's multi-output form store no bias.
+        Func<Bindings, bool> matvec = b => (group.MatvecServes?.Invoke(b) ?? false) || (group.MmqServes?.Invoke(b) ?? false);
         Func<Bindings, bool> served = b => group.Serves.Values.Any(serves => serves(b)) || matvec(b);
         // Batches whose multi-output GEMM stored the bias (int-dot weights' q / k / v biases) need no launch after it; the multi-output
         // matvec stores none.
@@ -245,7 +247,7 @@ public sealed partial class GraphLowerer
         _launchCondition = outer;
         group.AfterEmit.Add(() =>
         {
-            if (group.Serves.Count == 0 && group.MatvecServes is null)
+            if (group.Serves.Count == 0 && group.MatvecServes is null && group.MmqServes is null)
             {
                 return;
             }

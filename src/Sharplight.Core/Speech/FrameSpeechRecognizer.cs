@@ -109,7 +109,7 @@ internal sealed class FrameSpeechRecognizer : ISpeechRecognizer
             }
 
             var samples = audio.ToModelInput(SampleRate).Samples;
-            var features = await Task.Run(() => _features.Extract(samples), cancellationToken).ConfigureAwait(false);
+            var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
             int content = Math.Max(Math.Min(features.Frames, samples.Length / _features.HopLength), 1);
             for (int seek = 0; seek < content; seek += encoder.MaxFrames)
             {

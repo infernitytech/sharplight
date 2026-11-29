@@ -938,7 +938,7 @@ public static class PlacementPlanner
         // publishes it as soon as the node has run. Ordered by count level, the counts of one level share a segment, which ends where
         // the level changes; in graph order (SHARPLIGHT_COUNT_LEVELS=0) a node that publishes a count ends its segment.
         var schedule = groupCounts && !CountLevelSchedule.DisabledByEnvironment
-            ? CountLevelSchedule.Build(graph, i => slots[nodeSlot[i]].Device.Info.Kind != DeviceKind.Cpu && graph.Nodes[i].Op.Category != OpCategory.ControlFlow)
+            ? CountLevelSchedule.Build(graph, i => slots[nodeSlot[i]].Device.PublishesCountsAtSegmentEnd && graph.Nodes[i].Op.Category != OpCategory.ControlFlow)
             : null;
         var runs = new List<(int Slot, List<Node> Nodes)>();
         int previous = -1;
@@ -948,7 +948,7 @@ public static class PlacementPlanner
             bool controlFlow = graph.Nodes[i].Op.Category == OpCategory.ControlFlow;
             bool afterCount = schedule is { } s
                 ? previous >= 0 && s.Level[previous] != s.Level[i]
-                : runs.Count > 0 && slots[runs[^1].Slot].Device.Info.Kind != DeviceKind.Cpu && PublishesCount(runs[^1].Nodes[^1], graph);
+                : runs.Count > 0 && slots[runs[^1].Slot].Device.PublishesCountsAtSegmentEnd && PublishesCount(runs[^1].Nodes[^1], graph);
             // Expert predictions run in segments of their own (the layers' segments and their GPU twins stay as without them).
             bool predictionEdge = runs.Count > 0 && prediction.Contains(runs[^1].Nodes[^1]) != prediction.Contains(graph.Nodes[i]);
             if (runs.Count == 0 || runs[^1].Slot != nodeSlot[i] || controlFlow || runs[^1].Nodes[^1].Op.Category == OpCategory.ControlFlow || afterCount || predictionEdge)

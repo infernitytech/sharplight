@@ -68,7 +68,7 @@ public class Llama4ScoutTests
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var gen = new Generator(session, model.Tokenizer, vision);
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(ImagePrompt(model, vision, "Describe this image."), [image], new GenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(ImagePrompt(model, vision, "Describe this image."), [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }
@@ -150,7 +150,7 @@ public class Llama4ScoutTests
         string prompt = Render(model, "Explain in two sentences why the sky is blue.");
         using var session = model.CreateSession(WellKnown.DecodeGraph);
         var gen = new Generator(session, model.Tokenizer);
-        var toks = gen.Generate(prompt, new GenerationOptions { MaxNewTokens = TextIds.Length, Sampling = SamplingOptions.Greedy }).ToList();
+        var toks = gen.Generate(prompt, new TextGenerationOptions { MaxNewTokens = TextIds.Length, Sampling = SamplingOptions.Greedy }).ToList();
         Console.Error.WriteLine($"Llama 4 Scout text: {string.Concat(toks.Select(t => t.Text)).ReplaceLineEndings(" ")}");
         Assert.Equal(TextIds, toks.Where(t => t.Id >= 0).Select(t => t.Id).ToArray());
     }

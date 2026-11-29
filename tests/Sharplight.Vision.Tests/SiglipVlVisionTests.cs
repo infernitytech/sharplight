@@ -18,7 +18,8 @@ namespace Sharplight.Vision.Tests;
 /// <item>gemma-3-4b-it (ggml-org/gemma-3-4b-it-GGUF Q4_K_M + mmproj-model-f16), 64 tokens. llama.cpp letterboxes the image into the 896×896 square
 /// (aspect kept, black bars: <c>PAD_CEIL</c>), transformers' Gemma3ImageProcessor and the engine stretch it. On moon-letterbox-896.png (llama.cpp's
 /// own resize done beforehand with Pillow bilinear: 896×684 pasted at y = 106; llama.cpp gives bit-identical embeddings for it and moon.png) the
-/// engine gives llama.cpp's text; on moon.png it shares the first 23 tokens and then takes " front" where llama.cpp takes " clipping".</item>
+/// engine gives llama.cpp's text; on moon.png it shares the first 23 tokens and then takes " front page" where llama.cpp takes " clipping" (the
+/// continuation after that is not checked: it differs between CPU tiers and devices).</item>
 /// </list>
 /// Skipped without the files in models/gguf/SmolVLM-256M-Instruct and models/gguf/gemma-3-4b-it (artifact models/siglip-vl-issue-253.tar.gz, the gemma
 /// GGUFs from ggml-org/gemma-3-4b-it-GGUF; docs/model-support.md section 7).
@@ -35,9 +36,6 @@ public class SiglipVlVisionTests
 
     // The first 23 tokens, which the stretched image shares with llama.cpp's letterboxed one.
     private const string Gemma3SharedPrefix = "Here's a description of the image you sent:\n\n**Overall Impression:**\n\nThe image is a vintage newspaper";
-
-    // The engine's 64 tokens on the stretched moon.png (transformers' preprocessing).
-    private const string Gemma3Stretched = "Here's a description of the image you sent:\n\n**Overall Impression:**\n\nThe image is a vintage newspaper front page of *The New York Times*, dated Monday, July 21, 1969. It's a historic moment captured in print – the first time humans walked on the moon";
 
     [Theory]
     [InlineData(false)]
@@ -76,8 +74,9 @@ public class SiglipVlVisionTests
             Path.Combine(dir, "moon.png"), 64, out int tokens);
         Assert.Equal(256, tokens);
         Console.Error.WriteLine($"gemma-3-4b-it stretched ({(gpu ? "GPU" : "CPU")}): {JsonSerializer.Serialize(text)}");
-        Assert.StartsWith(Gemma3SharedPrefix + " front", text, StringComparison.Ordinal);
-        Assert.Equal(Gemma3Stretched, text);
+        // Past " front page" the stretched image's greedy text depends on the kernels' accumulation order (the CPU's avx2 and v128 tiers
+        // and the run that first recorded it give three different continuations, #377), so only the shared start is checked.
+        Assert.StartsWith(Gemma3SharedPrefix + " front page", text, StringComparison.Ordinal);
     }
 
     private static string Describe(bool gpu, string gguf, string mmproj, string png, int maxNewTokens, out int imageTokens)
@@ -99,7 +98,7 @@ public class SiglipVlVisionTests
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "Describe this image.")], addGenerationPrompt: true);
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new GenerationOptions { MaxNewTokens = maxNewTokens, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = maxNewTokens, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }

@@ -153,7 +153,7 @@ public class Qwen3TtsTests
         var audio = synthesizer.Decode(ReferenceFrames());
         var reference = Floats("audio");
         Assert.Equal(reference.Length, audio.Samples.Length);
-        double error = RelativeRms(audio.Samples, reference);
+        double error = RelativeRms(audio.Samples.Span, reference);
         ParityReport.Write($"Qwen3-TTS codec {(gpu ? "vulkan" : "cpu")}: relative RMS {error:E2}");
         Assert.True(error < 1e-4, $"relative RMS {error:E2}");
     }

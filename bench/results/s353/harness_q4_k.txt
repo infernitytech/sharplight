@@ -1,0 +1,8 @@
+T 128  q(s4) 50.2  k/v(s4) 41.2  sep 132.6  multi(own) 61.4  multi(rule s4) 61.4  | q+k sep 91.4 multi2(s4) 57.3
+T 256  q(s2) 57.3  k/v(s4) 45.1  sep 147.5  multi(own) 104.4  multi(rule s4) 105.5  | q+k sep 102.4 multi2(s4) 90.1
+T 384  q(s1) 74.1  k/v(s4) 48.1  sep 170.3  multi(own) 120.8  multi(rule s2) 123.9  | q+k sep 122.2 multi2(s4) 93.2
+T 512  q(s1) 78.8  k/v(s4) 49.2  sep 177.2  multi(own) 158.7  multi(rule s2) 133.1  | q+k sep 128.0 multi2(s4) 123.9
+T 768  q(s1) 143.4  k/v(s2) 54.3  sep 252.0  multi(own) 193.5  multi(rule s1) 208.9  | q+k sep 197.7 multi2(s2) 164.9
+T 1024  q(s1) 147.3  k/v(s2) 56.3  sep 259.9  multi(own) 254.0  multi(rule s1) 217.2  | q+k sep 203.6 multi2(s2) 201.0
+T 1536  q(s1) 217.1  k/v(s1) 73.7  sep 364.5  multi(own) 335.9  multi(rule s1) 344.1  | q+k sep 290.8 multi2(s1) 279.6
+T 2048  q(s1) 289.8  k/v(s1) 78.7  sep 447.2  multi(own) 406.5  multi(rule s1) 427.0  | q+k sep 368.5 multi2(s1) 358.4

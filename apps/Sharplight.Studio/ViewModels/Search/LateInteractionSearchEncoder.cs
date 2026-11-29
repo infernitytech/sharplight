@@ -58,7 +58,7 @@ internal sealed class LateInteractionSearchEncoder(IMultiVectorEmbedder embedder
         foreach (var embedding in embeddings)
         {
             int take = Math.Min(embedding.Count, rows - filled);
-            embedding.Values.AsSpan(0, take * dimensions).CopyTo(values.AsSpan(filled * dimensions));
+            embedding.Values.Span.Slice(0, take * dimensions).CopyTo(values.AsSpan(filled * dimensions));
             filled += take;
         }
 

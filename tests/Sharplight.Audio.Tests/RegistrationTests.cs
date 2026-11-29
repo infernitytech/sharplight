@@ -34,7 +34,7 @@ public sealed class RegistrationTests
         var services = new ServiceCollection();
         services.AddWavAudio();
         using ServiceProvider provider = services.BuildServiceProvider();
-        var audio = new AudioBuffer([0f, 0.5f, -0.5f, 0.25f], 8000, 1);
+        var audio = new AudioBuffer(new float[] { 0f, 0.5f, -0.5f, 0.25f }, 8000, 1);
         IAudioEncoder encoder = provider.GetRequiredService<IAudioEncoder>();
         Assert.False(encoder.SupportsFormat(AudioEncodingFormat.OggOpus));
         AudioBuffer decoded = provider.GetRequiredService<IAudioDecoder>().Decode(encoder.Encode(audio, new AudioEncodeOptions { Format = AudioEncodingFormat.WavFloat32 }));
