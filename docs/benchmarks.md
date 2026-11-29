@@ -24729,3 +24729,36 @@ the medians of 5; `old` = `SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N=0`):
 From 2048 tokens every round's best is ahead. At 1024 the 0.2 ms saved is within the noise. Correctness: `DualGemmTests`, `MmqTests`,
 `NormHalfCopyTests` and `SimtGemmTests` on CUDA, 148 / 148 pass. Measured on the 82-SM RTX PRO 4500 only. The bound sits between the
 widths Qwen3-8B has (1024 and 4096). Widths between them, e.g. 2048-wide Q6_K attn_v of other models, were not measured.
+
+## 201. CUDA arch cubins built without the device (`cubin-arch`, #250) on a live GPU: 0 kernels linked, decode graph compiled in 1.8 s instead of 3.7-4.7 s, first token after 2.9 s instead of 5.0 s, run time unchanged (decode +0.6..+0.8 %, prefill ±0.3 %) (RTX 4090) (2026-11-29)
+
+Follow-up of #250 (#265), which built NVRTC SASS for known CUDA profiles without a GPU. RTX 4090 (one GPU of fedora-ws, the other one busy
+with another job), CUDA driver 13.3. Raw data in `bench/results/s201` (README there).
+
+**Test.** `KnownGpuProfileTests.ArchitectureCubinsForTheKnownProfileServeTheLiveDevice` passes: 87 kernels from sm_89 cubins, 0 linked
+from PTX, 0 cubins rejected. A cubin made for the profile's default driver (13.0) loads under 13.3. Kernel load time summed over the
+loading threads, three runs: 6338 / 6956 / 6481 ms from PTX against 940 / 832 / 843 ms from the cubins, with the driver's JIT cache off
+(`CUDA_CACHE_DISABLE=1`). With the cache warm, the PTX took 1036-1066 ms, so measure cold loads with the cache off.
+
+**Real model.** Qwen3-8B Q4_K_M, the same package precompiled twice: `--profile cuda:rtx-4090 --tier code` (PTX only) and
+`--profile cuda:rtx-4090` (PTX + arch cubins). Then `sharplight <pkg> --provider cuda --no-precompile` with an empty per-user artifact store
+and the JIT cache off for every process. 4 interleaved rounds (`run_ab.sh`):
+
+| | code tier | code + arch cubins |
+|---|---|---|
+| precompile (CPU, NVRTC) | 30.2 s, +36.7 MiB | 50.4 s, +54.0 MiB |
+| decode graph kernels | 274 linked, 72-99 s summed | 0 linked, 4.2-4.7 s summed |
+| `Compiled 'decode'` | 3710-4702 ms | 1729-1879 ms |
+| process wall, `-p Hello -n 1` | 4.97-5.09 s | 2.89-3.01 s |
+| process wall, `--bench 512` | 5.50-6.61 s | 3.52-3.56 s |
+| decode tok/s (`--bench 512`), medians of the rounds | 163.45-163.92 | 164.70-164.85 (+0.6 %) |
+| decode tok/s (`--bench 2048`) | 157.16-157.42 | 158.37-158.63 (+0.8 %) |
+| prefill tok/s at 512 (median of 5 per round) | 14 632-14 742 | 14 612-14 730 (−0.2 %) |
+| prefill tok/s at 2048 | 14 706-14 788 | 14 684-14 739 (−0.3 %) |
+
+Every round's decode is ahead with the NVRTC cubins. The prefill ranges overlap. So the code from NVRTC's ptxas is no slower here than
+the driver's ptxas code (§92 found the driver's faster for most kernels on Blackwell; not re-measured there).
+
+**Decision.** The load order stays: `cubin/` (driver), then `cubin-arch/`, then PTX. The arch cubins remove the JIT, about 2 s of the
+first load of an 8B model, and cost nothing at run time. A cubin from the driver, where one is stored, is still preferred, because it was
+built by the newer compiler.

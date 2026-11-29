@@ -406,6 +406,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   CUDA profiles also get the binary tier offline (#250, `IOfflineDeviceCodeCompiler`): NVRTC SASS per kernel, `kind=cubin-arch
   target=sm_XY` (`cubin-arch/<hash>`), matched on compute capability + ABI only; loads prefer `cubin/` (driver JIT), then `cubin-arch/`,
   then the PTX. Building it re-translates every kernel whose cubin is not stored (`ArchCubinCache`), about 1.5x the PTX-only time.
+  On a live RTX 4090 (#265, benchmarks §201) they serve every kernel and halve the cold load of Qwen3-8B (first token 2.9 s vs 5.0 s) at
+  unchanged run time. To measure cold kernel loads, set `CUDA_CACHE_DISABLE=1` (the driver's JIT cache otherwise hides the PTX JIT) and an
+  empty `SHARPLIGHT_COMPILATION_CACHE` dir; the CLI runs on Vulkan unless given `--provider cuda`, and Vulkan ignores `CUDA_VISIBLE_DEVICES`.
 - GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
   GPU(s) assigned to your session on multi-GPU machines.
   Vulkan on llvmpipe reports `DeviceKind.Cpu`, though it runs segments as device submissions: code that needs "is the native CPU
