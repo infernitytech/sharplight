@@ -14,4 +14,10 @@ internal enum WeightCategory
     FfnUp,
     FfnGate,
     FfnDown,
+
+    /// <summary>A latent-space MoE projection (llama.cpp's <c>ffn_latent</c>).</summary>
+    FfnLatent,
+
+    /// <summary>A per-channel attention output gate (llama.cpp's <c>attn_gate</c>).</summary>
+    AttentionGate,
 }
