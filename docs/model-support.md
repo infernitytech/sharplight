@@ -590,7 +590,14 @@ session and the batch decoder: `BidirectionalImageRowsTests`, `LookaheadAttentio
 test image, greedy, 64 tokens: CPU, Vulkan and CUDA give the same text; it follows llama-mtmd-cli (CPU build of 8ca5a80, which has the same
 non-causal rule) through "The image is a vintage newspaper" and then words it differently ("front page of *The New York Times*, dated Monday" vs
 "page from *The New York Times*, specifically the front page of a late edition dated Monday"); with causal image rows it already differed at
-"newspaper clipping". **Gemma 4 (#104).** The `gemma4v` mapping sets `image_attention` = `bidirectional_sliding` unless the projection width is
+"newspaper clipping". Rechecked after #139 (#253, `SiglipVlVisionTests`, llama-mtmd-cli b11177 CPU, ggml-org Q4_K_M + mmproj-model-f16, 64 greedy
+tokens of "Describe this image."): the divergence is preprocessing, not the tower or the text model. llama.cpp letterboxes the image into
+896×896 (aspect kept, black bars, `PAD_CEIL` in `img_tool::resize`), transformers' Gemma3ImageProcessor and the engine stretch it. On the
+stretched 640×488 image the engine shares llama.cpp's first 23 tokens ("… The image is a vintage newspaper") and then takes " front" where
+llama.cpp takes " clipping" (teacher-forced on llama.cpp's tokens, 5 of 64 steps differ, by 2.3 logits at step 23; image embeddings 0.88
+relative rms apart). Given llama.cpp's own letterboxed image (Pillow bilinear to 896×684, pasted at y = 106 on black: llama.cpp's embeddings
+for it are bit-identical to those of the original) the embeddings agree within 5e-3 relative rms and the 64 tokens are identical to
+llama-mtmd-cli's; with llama.cpp's embeddings fed into the engine's text model the teacher-forced steps all agree. **Gemma 4 (#104).** The `gemma4v` mapping sets `image_attention` = `bidirectional_sliding` unless the projection width is
 E2B's (1536) or E4B's (2560): the rows of one image attend to each other in the sliding-window layers only, the full-attention layers stay causal
 (transformers' `create_masks_for_vision_model` for `use_bidirectional_attention` "vision", which the 12B, 26B-A4B and 31B configs set and E2B / E4B
 do not; llama.cpp's `mtmd_decode_use_non_causal` with `LLAMA_NON_CAUSAL_TYPE_SWA_ONLY`). The decoder graph gives the lookahead input to the
@@ -609,7 +616,9 @@ overview). Verified: tiny checkpoints vs transformers (`Tiny_vl_gguf_mmproj_imag
 tiny-random-idefics3: embeddings 2e-7 / 4e-7 relative RMS, logits, greedy and, for Idefics3, the processor's expanded prompt; CPU and Vulkan),
 preprocessing vs transformers' PIL processors (`SiglipVlPreprocessTests`: same tile grids, pixels within one 8-bit step; both run Pillow 11+'s
 resize pass order, `resize.pass_order` `pillow`, which runs some resizes vertical pass first), and SmolVLM-256M-Instruct (f16 text GGUF and mmproj converted at llama.cpp
-HEAD) whose 60-token greedy description of the test image is identical to llama-mtmd-cli's on the CPU and the GPU. The ggml-org SmolVLM mmproj
+HEAD) whose 60-token greedy description of the test image is identical to llama-mtmd-cli's on the CPU and the GPU; still identical after
+#139's pass order (#253, `SiglipVlVisionTests`: mmproj converted at 98cc730cc with `preproc_image_size` 2048, 4×4 tiles + overview = 1088
+image rows, llama-mtmd-cli b11177 CPU; checked on the CPU, the GPU case is follow-up #295; assets: artifact `models/siglip-vl-issue-253.tar.gz`, the gemma GGUFs from ggml-org/gemma-3-4b-it-GGUF). The ggml-org SmolVLM mmproj
 predates `preproc_image_size`; llama.cpp then slices it differently from transformers, Sharplight keeps transformers' longest edge.
 
 **PaliGemma (#105, 2026-11-27).** The Hugging Face `paligemma` import reads the SigLIP tower (`vision_tower.vision_model.*`, or `model.vision_tower.*`

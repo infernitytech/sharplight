@@ -109,10 +109,14 @@ public sealed class MetalCodeTests
         var provider = new MetalProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
         using var device = (MetalDevice)provider.OpenDevice(provider.GetDevices()[0]);
-        Assert.NotNull(device.Residency);
+        // GitHub's macOS runners are VMs whose "Apple Paravirtual device" may refuse residency sets; the device then keeps
+        // useResources, which the rest of the suite covers. On real Apple GPUs a missing set is a failure.
+        Assert.SkipWhen(device.Residency is null && device.Info.Name.Contains("Paravirtual", StringComparison.OrdinalIgnoreCase),
+            $"{device.Info.Name} has no residency sets: {device.NoResidencySetReason}");
+        Assert.True(device.Residency is not null, $"{device.Info.Name}: no residency set ({device.NoResidencySetReason})");
         // Buffers are added on allocation, committed before the next execution and removed before they are released.
         var buffer = device.Allocate(1 << 20, "residency test");
-        device.Residency.CommitPending();
+        device.Residency!.CommitPending();
         device.Free(buffer);
     }
 
