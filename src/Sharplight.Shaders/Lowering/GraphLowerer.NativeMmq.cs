@@ -66,21 +66,27 @@ public sealed partial class GraphLowerer
     private static int NativeMmqStageBytes(int tileRows) => tileRows * 144 + tileRows * 32 + NativeMmqColumns * 144 + NativeMmqColumns * 64;
 
     /// <summary>
-    /// Dynamic shared memory of <c>gemm_mmq_native.cu</c> for <paramref name="tileRows"/> tokens (<c>MQN_SMEM_BYTES</c>): two stages of the
-    /// staged form, or with <paramref name="raw"/> (<c>MQN_RAW</c>, Q4_K) three stages of the raw ring (swizzled 128-byte activation rows
-    /// and their block scales, 64 code bytes and the 16-byte head per weight row) and two (d_w, m_w) tables of 4 x 128 float2.
+    /// Dynamic shared memory of <c>gemm_mmq_native.cu</c> for <paramref name="tileRows"/> tokens of <paramref name="type"/> weights
+    /// (<c>MQN_SMEM_BYTES</c>): two stages of the staged form, or with <paramref name="raw"/> (<c>MQN_RAW</c>, Q4_K / Q5_K) the raw ring:
+    /// two activation stages (<see cref="NativeMmqRawActivationStages"/>; swizzled 128-byte rows and their block scales), three weight stages (64 code bytes and the 16-byte head per
+    /// row), for Q5_K two superblock slots of the 32 high-bit bytes per row, and two (d_w, m_w) tables of 4 x 128 float2.
     /// </summary>
-    private static int NativeMmqSharedBytes(int tileRows, bool raw)
-        => raw ? 3 * (tileRows * 128 + tileRows * 32 + NativeMmqColumns * 64 + NativeMmqColumns * 16) + 2 * NativeMmqColumns * 4 * 8
+    private static int NativeMmqSharedBytes(int tileRows, bool raw, DataType type)
+        => raw ? NativeMmqRawActivationStages * (tileRows * 128 + tileRows * 32) + 3 * NativeMmqColumns * (64 + 16) + (type == DataType.Q5_K ? 2 * NativeMmqColumns * 32 : 0)
+                 + 2 * NativeMmqColumns * 4 * 8
                : 2 * NativeMmqStageBytes(tileRows);
 
+    /// <summary>Activation stages of the raw ring (<c>MQN_RXN</c>: 2, or 3 by <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RXN=3</c> for A/B runs).</summary>
+    private static int NativeMmqRawActivationStages
+        => DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RXN", out var rxn) && rxn == "3" ? 3 : 2;
+
     /// <summary>
-    /// True when Q4_K launches take the raw ring (<c>MQN_RAW</c>, #352, benchmarks §189: 11-13 % fewer cycles than the staged form on the
-    /// RTX 4090, bit-identical output): when its 128-token tiles fit the shared memory; <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0</c> keeps
-    /// the staged form.
+    /// True when Q4_K / Q5_K launches take the raw ring (<c>MQN_RAW</c>, benchmarks §189 / §191: 11-18 % fewer cycles than the staged
+    /// form on the RTX 4090, bit-identical output): when its 128-token tiles fit the shared memory;
+    /// <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0</c> keeps the staged form.
     /// </summary>
     private bool NativeMmqRaw(DataType type)
-        => type == DataType.Q4_K && NativeMmqSharedBytes(128, raw: true) <= _opt.MaxSharedMemory
+        => (type == DataType.Q4_K || type == DataType.Q5_K) && NativeMmqSharedBytes(128, raw: true, type) <= _opt.MaxSharedMemory
            && (!DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RAW", out var raw) || raw != "0");
 
     /// <summary>
@@ -229,7 +235,7 @@ public sealed partial class GraphLowerer
             }
 
             macros["MQN_RAW"] = raw ? "1" : "0";
-            var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", prefix, "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(c.TileRows, raw),
+            var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", prefix, "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(c.TileRows, raw, type),
                 _opt.Target, macros, _opt.Cache);
             Func<Bindings, bool> pick = b => rowsOf(b) >= minRows && rowsOf(b) <= rowsMax && NativeMmqTileRows(rowsOf(b)) == c.TileRows && Split(rowsOf(b)) == c.Split
                                              && (y8 == 0 || q8Only!() == (y8 == 2));

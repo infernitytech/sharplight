@@ -23993,6 +23993,67 @@ Process peak = highest device memory of the run's own process (`nvidia-smi -q -d
 * Correctness: WindowKvParityTests / DecoderFitTests / SessionWindowKvTests (Families, 14 cases, 4 skip without
   tiny-random-gemma4-moe) and Sharplight.Serving.Tests (WindowKvCacheTests with margin 0 cases) pass.
 
+## 191. CUDA int8 MMA GEMM: Q5_K on the raw cp.async ring (12-18 % fewer cycles, Qwen3-8B Q5_K_M prefill +7 / +9 / +7 % at 512 / 2048 / 8192), activations in two stages for Q4_K too (1-5 % fewer cycles, 20 KiB less shared memory) (RTX 4090) (2026-11-29)
+
+Follow-up of §189 (#357). RTX 4090 (driver 610.57), NVRTC lowering / nvcc 13.3 harness. Raw data `bench/results/s357` (README there).
+
+### 191.1 What changed
+
+* `gemm_mmq_native.cu` `MQN_RAW` now covers Q5_K (default for `MQN_FMT` 4 and 5). Per weight row and step the ring copies the 64 code
+  bytes (same swizzle as Q4_K) and the 16-byte head; the 32 high-bit bytes (`qh`) of a superblock serve both of its steps, so they go to
+  two superblock slots (`sb & 1`, 16-byte chunk c of row r at c ^ ((r >> 2) & 1): conflict-free for the g / t4 read pattern) and are
+  copied only with a superblock's first step (or a K split's first step). A B word is `((code >> 4 (kb & 1)) & 0x0F0F0F0F) |
+  (((qh >> (4 half + kb)) & 0x01010101) << 4)` with the high-bit word at the code word's byte offset. Scales decode as Q4_K's.
+* Shared memory: three stages of Q5_K's activations + weights + high bits (3 × 34 KiB + tables) would not fit the 99 KiB. The
+  activations do not need a third stage: in §189's ring the activations of step i + 2 were issued at the top of step i and waited
+  for at the top of step i + 1 — one step of compute between issue and wait, the same as issuing step i + 1's activations at the top of
+  step i into a 2-stage activation ring. Only the weights need step i + 1 resident at the top of step i (the scale table is decoded one
+  step ahead), so they keep 3 stages. `MQN_RXN` (2, or 3 for A/B) is the activation stage count, for both formats.
+  Shared bytes at 128 tokens: Q4_K 100352 → 79872, Q5_K 88064 (`NativeMmqSharedBytes(tileRows, raw, type)`).
+* Bit-identical to the staged form (harness hashes of plain, split-K 3 / 5 with odd first steps, 64-token tiles, dual + `MQN_Y8`;
+  MmqTests / DualGemmTests on CUDA 113/113, also with `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RXN=3`).
+* Not done: issue item 2 (lagged epilogue on Q6_K / Q8_0R's staged layout) — §189 measured the lag ±0 / +4 % on Q4_K, so it was not
+  retried; a raw ring for Q6_K / Q8_0R is a follow-up issue.
+
+### 191.2 Results
+
+Harness (`bench/s216_mmq/bench_mmq.cu` via `harness.sh`, SM cycles per block, minimum of 3 interleaved runs):
+
+| shape | Q5_K staged | Q5_K raw | | Q4_K 3 x-stages | Q4_K 2 x-stages | |
+|---|---|---|---|---|---|---|
+| [12288 → 4096] T 2048 | 644958 | 527269 | −18.2 % | 495942 | 486887 | −1.8 % |
+| [12288 → 4096] T 512 | 655591 | 534272 | −18.5 % | 504337 | 495973 | −1.7 % |
+| [4096 → 12288] T 2048 | 216435 | 180663 | −16.5 % | 169775 | 166901 | −1.7 % |
+| [4096 → 4096] T 512 | 228549 | 190622 | −16.6 % | 180342 | 179301 | −0.6 % |
+| dual + y8 [4096 → 2 × 12288] T 2048 | 225739 | 197812 | −12.4 % | 184257 | 175254 | −4.9 % |
+
+Registers: Q5_K raw 248 (staged 244), Q4_K 254 either way, no spills. K32 unroll 1 / 2 / 4 on Q5_K: 536 / 528 / 526 kcycles (unroll 4
+at 255 registers); 2 stays.
+
+`BenchTests.MatMulPrefill` (CUDA, 4 weight copies, best of 2 runs, ms):
+
+| shape | Q5_K staged 512 | raw 512 | | staged 2048 | raw 2048 | | Q4_K 2048: 3 x-st. | 2 x-st. | |
+|---|---|---|---|---|---|---|---|---|---|
+| 5120 → 17408 | 0.547 | 0.473 | −13.5 % | 1.748 | 1.603 | −8.3 % | 1.496 | 1.424 | −4.8 % |
+| 17408 → 5120 | 0.693 | 0.604 | −12.8 % | 1.840 | 1.659 | −9.8 % | 1.543 | 1.520 | −1.5 % |
+| 5120 → 6144 | 0.203 | 0.178 | −12.3 % | 0.650 | 0.586 | −9.8 % | 0.544 | 0.532 | −2.2 % |
+| 4096 → 14336 | 0.326 | 0.293 | −10.1 % | 1.149 | 1.034 | −10.0 % | 0.956 | 0.938 | −1.9 % |
+| 14336 → 4096 | 0.329 | 0.279 | −15.2 % | 1.253 | 1.138 | −9.2 % | 1.059 | 1.039 | −1.9 % |
+| 4096 → 4096 | 0.094 | 0.079 | −16.0 % | 0.357 | 0.329 | −7.8 % | 0.302 | 0.299 | −1.0 % |
+
+Qwen3-8B prefill (`sharplight --bench N`, median of 5, tok/s, two interleaved rounds):
+
+| model | N | before | after | |
+|---|---|---|---|---|
+| Q5_K_M (staged → raw) | 512 | 12375 / 12351 | 13182 / 13223 | +6.8 / +7.1 % |
+| | 2048 | 12569 / 12548 | 13672 / 13594 | +8.8 / +8.3 % |
+| | 8192 | 10735 / 10723 | 11480 / 11485 | +6.9 / +7.1 % |
+| Q4_K_M (3 → 2 activation stages) | 512 | 14103 / 14073 | 14244 / 14218 | +1.0 / +1.0 % |
+| | 2048 | 14262 / 14298 | 14399 / 14412 | +1.0 / +0.8 % |
+| | 8192 | 11970 / 11947 | 12082 / 12067 | +0.9 / +1.0 % |
+
+Decode is unchanged (it does not run this kernel).
+
 ## 193. CPU GEMM SiLU epilogue: one call per stored tile instead of a unary dispatch per tile row — gate / up of Qwen3-0.6B Q8_0 prefill 1.10-1.12x → 1.06-1.08x on AVX2, f32 GEMM 1.058x → 1.049x (AMD EPYC 7663, 4 threads); Arm64 numbers from the next macos.yml run (2026-11-29)
 
 Issue #368 (follow-up of §188), 68a2a82ba96a, 4 threads pinned on a shared host. Raw table: `bench/results/s193/README.md`.
