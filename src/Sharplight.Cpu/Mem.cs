@@ -34,6 +34,30 @@ internal static unsafe class Mem
             Buffer.MemoryCopy(src, dst, es, es);
             return;
         }
+        if (rank >= 2 && UnitInnerAxes(dims) is int units and > 0)
+        {
+            // Size-1 axes (other than the leading one) only cost index steps, and a size-1 last axis makes every run one element.
+            var ss1 = new long[rank - units];
+            var ds1 = new long[rank - units];
+            var dims1 = new long[rank - units];
+            ss1[0] = srcStrides[0];
+            ds1[0] = dstStrides[0];
+            dims1[0] = dims[0];
+            for (int k = 1, j = 1; k < rank; k++)
+            {
+                if (dims[k] != 1)
+                {
+                    ss1[j] = srcStrides[k];
+                    ds1[j] = dstStrides[k];
+                    dims1[j] = dims[k];
+                    j++;
+                }
+            }
+
+            CopyStrided(src, ss1, dst, ds1, dims1, dim0, es);
+            return;
+        }
+
         if (rank >= 3 && (srcStrides[rank - 1] != 1 || dstStrides[rank - 1] != 1) && UnitAxis(srcStrides, dstStrides, dims) is int unit and > 0)
         {
             // An inner axis is contiguous on both sides (e.g. the channels of channels-last views): copy along it, walking the
@@ -94,6 +118,15 @@ internal static unsafe class Mem
             {
                 Buffer.MemoryCopy(s, d, inner * es, inner * es);
             }
+            else if (ss == 0 && ds == 1 && es == 8)
+            {
+                // A broadcast along the run (Expand / Tile of int64 indices).
+                new Span<long>(d, (int)inner).Fill(*(long*)s);
+            }
+            else if (ss == 0 && ds == 1 && es == 4)
+            {
+                new Span<int>(d, (int)inner).Fill(*(int*)s);
+            }
             else
             {
                 for (long i = 0; i < inner; i++)
@@ -119,6 +152,21 @@ internal static unsafe class Mem
         }
     }
 
+    /// <summary>The number of size-1 axes after the leading one.</summary>
+    private static int UnitInnerAxes(long[] dims)
+    {
+        int n = 0;
+        for (int k = 1; k < dims.Length; k++)
+        {
+            if (dims[k] == 1)
+            {
+                n++;
+            }
+        }
+
+        return n;
+    }
+
     /// <summary>An axis in [1, rank - 1) with unit stride on both sides and more than one index, or -1.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static int UnitAxis(long[] srcStrides, long[] dstStrides, long[] dims)
@@ -135,7 +183,7 @@ internal static unsafe class Mem
     }
 
     /// <summary>Tile edge of the blocked transpose copy (a 16 x 16 tile of both sides stays in L1).</summary>
-    private const int TransposeTile = 16;
+    public const int TransposeTile = 16;
 
     /// <summary>
     /// 4-byte copy whose destination is contiguous along the last axis and whose source is contiguous along another axis

@@ -21,6 +21,11 @@ internal sealed unsafe partial class CpuCompiledSegment
             return;
         }
 
+        if (TryPermutedUnary(n, RefF32(n.Inputs[0]), kind, scale, bias))
+        {
+            return;
+        }
+
         var x = RowContig(RefF32(n.Inputs[0]));
         var y = NewDense(n.Output);
         AddStep(new UnaryOp(kind, x, y, scale, bias), x, y);

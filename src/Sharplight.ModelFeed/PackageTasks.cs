@@ -68,4 +68,7 @@ public static class PackageTasks
 
     /// <summary>Token classification and named entity recognition (<c>/v1/classify/tokens</c>).</summary>
     public const string TokenClassification = "token-classification";
+
+    /// <summary>Image to 3D: a coloured mesh or point cloud from an image (<c>Sharplight.ThreeD.IMeshGenerator</c>).</summary>
+    public const string ThreeDGeneration = "3d-generation";
 }

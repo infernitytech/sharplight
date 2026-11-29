@@ -93,8 +93,15 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         }
 
         bool removeBackground = options?.RemoveBackground ?? true;
+        var alpha = request.ForegroundAlpha;
+        if (alpha is not null && alpha.Length != image.Width * image.Height)
+        {
+            throw new ArgumentException($"The foreground alpha has {alpha.Length} entries; the {image.Width}x{image.Height} image needs {image.Width * image.Height}.",
+                nameof(request));
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
-        return BackgroundCompute.RunAsync(_gate, () => Generate(image, removeBackground, ratio, resolution, progress, cancellationToken), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () => Generate(image, alpha, removeBackground, ratio, resolution, progress, cancellationToken), cancellationToken);
     }
 
     /// <summary>The triplanes [3, C, H, W] of a prepared image (tests compare them with the reference).</summary>
@@ -154,9 +161,9 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         return field;
     }
 
-    private Mesh3D Generate(Vision.ImageInput image, bool removeBackground, float ratio, int resolution, IProgress<double>? progress, CancellationToken cancellationToken)
+    private Mesh3D Generate(Vision.ImageInput image, byte[]? alpha, bool removeBackground, float ratio, int resolution, IProgress<double>? progress, CancellationToken cancellationToken)
     {
-        var prepared = TriplaneImagePreparation.Prepare(image, removeBackground, ratio);
+        var prepared = TriplaneImagePreparation.Prepare(image, alpha, removeBackground, ratio);
         var planes = Triplanes(prepared);
         progress?.Report(0.1);
         var field = DensityGrid(planes, resolution, progress, cancellationToken);
