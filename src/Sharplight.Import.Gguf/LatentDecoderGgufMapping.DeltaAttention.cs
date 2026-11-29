@@ -92,6 +92,29 @@ internal sealed partial class LatentDecoderGgufMapping
     /// <summary>Canonical names of the separate convolutions, joined by <see cref="JoinedConvolutions"/>.</summary>
     private const string ConvPart = "linear_attention.conv1d_part.";
 
+    /// <summary>
+    /// The delta-layer tensors of <paramref name="ggufArchitecture"/> (GGUF suffix to canonical suffix, as <see cref="MapDeltaSuffix"/> maps
+    /// them), for the importance matrix's name inversion (<see cref="GgufLayerNames"/>); empty for architectures without delta layers.
+    /// </summary>
+    /// <param name="ggufArchitecture">The GGUF <c>general.architecture</c>.</param>
+    internal static IEnumerable<KeyValuePair<string, string>> DeltaLayerTensors(string ggufArchitecture)
+    {
+        var g = new GgufMetadataView(new Dictionary<string, object>(), ggufArchitecture);
+        if (!IsDeltaHybrid(g))
+        {
+            yield break;
+        }
+
+        string[] specific = ["attn_qkv.weight", "ssm_conv1d.weight", "ssm_f_a.weight", "ssm_f_b.weight", "ssm_g_a.weight", "ssm_g_b.weight", "ssm_g.weight", RaonWriteGate];
+        foreach (string suffix in specific.Concat(s_delta.Keys))
+        {
+            if (MapDeltaSuffix(g, suffix) is { } canonical)
+            {
+                yield return new(suffix, canonical);
+            }
+        }
+    }
+
     /// <summary>Canonical suffix of a delta-layer tensor, or null when it is not delta-attention specific.</summary>
     private static string? MapDeltaSuffix(GgufMetadataView g, string suffix)
     {
