@@ -316,7 +316,8 @@ public sealed class StreamedExpertsTests
 
         tg.B.Output("y", h);
         var graph = tg.B.Build();
-        using var store = new Sharplight.Runtime.Experts.ExpertStore(cacheBytes: 1, Sharplight.Runtime.Experts.ExpertReaders.CreateThreads(4));
+        // Prefill of the disk layers on the CPU (round 13's placement): DiskExpertsStreamedForPrefillMatchTheResidentStreamedExperts covers the GPU's.
+        using var store = new Sharplight.Runtime.Experts.ExpertStore(cacheBytes: 1, Sharplight.Runtime.Experts.ExpertReaders.CreateThreads(4)) { PrefillsOnDevices = false, SplitsDecode = true };
         PlacementOptions Placement(Sharplight.Runtime.Experts.ExpertStore? disk) => new()
         {
             // The dense layers and routers, the transfer buffers and the sparse banks (3 x 8 experts of 32 KiB) only: every layer's experts go to the CPU.
@@ -369,6 +370,99 @@ public sealed class StreamedExpertsTests
 
         var stats = store.Statistics;
         Assert.True(stats.Misses > 0 && stats.Hits + stats.ReadAhead > 0);
+    }
+
+    /// <summary>
+    /// Routed experts on disk on a device that streams from the expert cache (<see cref="IComputeDevice.StreamsFromExpertCache"/>, #269): the
+    /// placement keeps its streamed compilations (one per layer, past the next-layer predictions' CPU segments), prefill-sized passes copy their
+    /// experts from the cache's slots into the whole bank a chunk at a time (the smallest cache: 64 slots per pool, chunks of 16 of the 96
+    /// experts) and run on the GPU, and the outputs equal those of the same placement with resident experts bit for bit.
+    /// </summary>
+    [Theory]
+    [InlineData(20)]
+    [InlineData(48)]
+    public void DiskExpertsStreamedForPrefillMatchTheResidentStreamedExperts(int rows)
+    {
+        Gpu.Require();
+        if (!Gpu.Device!.StreamsFromExpertCache)
+        {
+            Assert.Skip("The device does not stream from the expert cache.");
+        }
+
+        const int experts = 96;
+        using var file = new Sharplight.Tests.FileWeights();
+        var tg = new TG();
+        Value ExpertBank(string name, float[] data, params long[] dims)
+        {
+            tg.Weights[name] = file.AddF32(name, data, dims);
+            return tg.B.Weight(name);
+        }
+
+        var x = tg.InF("x", TG.T, Hidden);
+        var h = x;
+        for (int layer = 0; layer < Layers; layer++)
+        {
+            using var _ = tg.B.Group($"layers.{layer}");
+            h = tg.B.MatMul(h, tg.WF($"dense{layer}", Rnd.F(Hidden * Hidden, layer, 0.1f), Hidden, Hidden));
+            var logits = tg.B.MatMul(h, tg.WF($"router{layer}", Rnd.F(experts * Hidden, 30 + layer, 1f), experts, Hidden));
+            var top = tg.B.Emit("TopK", [logits], Attributes.From(("k", (long)Slots)));
+            var ids = top[1];
+            var slotWeightRows = tg.B.Reshape(tg.B.Emit1("Softmax", [top[0]]), 0, Slots, 1);
+            var gate = tg.B.Emit1("MatMulId", [h, ExpertBank($"gate{layer}", Rnd.F(experts * Inner * Hidden, 10 + layer, 0.1f), experts, Inner, Hidden), ids]);
+            var up = tg.B.Emit1("MatMulId", [h, ExpertBank($"up{layer}", Rnd.F(experts * Inner * Hidden, 40 + layer, 0.1f), experts, Inner, Hidden), ids]);
+            var act = tg.B.Mul(tg.B.Emit1("Silu", [gate]), up);
+            var down = tg.B.Emit1("MatMulId", [act, ExpertBank($"down{layer}", Rnd.F(experts * Hidden * Inner, 20 + layer, 0.1f), experts, Hidden, Inner), ids]);
+            var summed = tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, slotWeightRows), 0, 2, 1)]);
+            h = tg.B.Add(h, tg.B.Reshape(summed, 0, Hidden));
+        }
+
+        tg.B.Output("y", h);
+        var graph = tg.B.Build();
+        using var store = new Sharplight.Runtime.Experts.ExpertStore(cacheBytes: 1, Sharplight.Runtime.Experts.ExpertReaders.CreateThreads(4));
+        const long layerExperts = 3L * experts * Inner * Hidden * sizeof(float);
+        PlacementOptions Placement(Sharplight.Runtime.Experts.ExpertStore? disk) => new()
+        {
+            // The dense layers and routers, the transfer buffers, the sparse banks and the streamed-weight memory (a layer's experts): every
+            // layer's experts go to the CPU.
+            Devices = [new DeviceSlot { Device = Gpu.Device!, MemoryLimit = Layers * (DenseBytes + experts * Hidden * sizeof(float)) + (1280 << 10) + layerExperts + (2 << 20) }],
+            Fallback = new DeviceSlot { Device = Gpu.Cpu },
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 64, DisabledFeatures = Compile.DisabledFeatures, DiskExperts = disk },
+            ReservePerDevice = 0,
+            ReservePerSegment = 0,
+            StreamExpertsMinRows = MinRows,
+        };
+
+        using var resident = CompiledModel.Compile(graph, Placement(null));
+        using var disk = CompiledModel.Compile(graph, Placement(store));
+        Assert.All(Enumerable.Range(0, Layers), l => Assert.Equal(1, disk.Plan.GroupDevice[$"layers.{l}{PlacementPlanner.ExpertGroupSuffix}"]));
+        Assert.All(Enumerable.Range(0, Layers), l => Assert.Equal(0, disk.Plan.GroupDevice[$"layers.{l}"]));
+        Assert.Equal(resident.Plan.GroupDevice, disk.Plan.GroupDevice);
+        Assert.Equal(Layers, disk.Plan.DiskExpertGroups.Count);
+        Assert.Equal(Layers, resident.StreamedSegmentCount);
+        Assert.Equal(Layers, disk.StreamedSegmentCount);
+        Assert.Equal(0, disk.SparseSegmentCount);   // decode of disk layers on the CPU (ExpertStore.SplitsDecode)
+
+        var input = Rnd.F(rows * Hidden, 3);
+        float[] Run(CompiledModel m, int pass)
+        {
+            var data = input.Select(v => v + pass * 0.25f).ToArray();
+            m.SetInput(x, System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()));
+            var p = new RunParameters();
+            p.Symbols["T"] = rows;
+            m.Run(p);
+            var y = new float[rows * Hidden];
+            m.GetOutput<float>("y", y);
+            return y;
+        }
+
+        // Several passes with other inputs: other experts each time, the banks refilled from the cache.
+        for (int pass = 0; pass < 3; pass++)
+        {
+            Assert.Equal(Run(resident, pass), Run(disk, pass));
+        }
+
+        var stats = store.Statistics;
+        Assert.True(stats.Misses + stats.ReadAhead > 0);
     }
 
     /// <summary>

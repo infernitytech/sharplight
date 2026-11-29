@@ -98,7 +98,8 @@ public sealed class DiskExpertRelayoutTests
         using var cpu = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]);
         using var file = new FileWeights();
         var weights = new Dictionary<string, Models.WeightInfo>();
-        using var store = new ExpertStore(CacheBytes, ExpertReaders.CreateThreads(4));
+        // Split decode of the disk layers (off by default, ExpertStore.SplitsDecode) on round 13's placement (prefill on the CPU).
+        using var store = new ExpertStore(CacheBytes, ExpertReaders.CreateThreads(4)) { PrefillsOnDevices = false, SplitsDecode = true };
 
         // The first compilation registers two layers' experts and page-locks the pools for the GPU.
         var twoLayers = BuildGraph(file, weights, 2, out var x2, out long dense2);

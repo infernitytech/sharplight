@@ -8,11 +8,13 @@ namespace Sharplight.Runtime.Experts;
 /// where io_uring is unavailable (old kernels, containers whose seccomp profile blocks it). On Linux the files are opened with <c>O_DIRECT</c>.
 /// A diagnostic bandwidth limit (<see cref="ExpertReaders.ReadLimitVariable"/>) emulates a slower drive: the reads then complete no faster than
 /// one channel of that bandwidth would deliver them, in the order they finish; <see cref="ExpertReaders.ReadLatencyVariable"/> adds a latency
-/// to every read (a network volume), which holds the read's thread like a real one.
+/// to every read (a network volume), which holds the read's thread like a real one. The emulated drive keeps its own clock: a read is due a latency
+/// after it was submitted or after the previous read of its thread was due, whichever is later, not after the thread got to it, so that a loaded
+/// host that wakes the threads late does not add its delays read after read (only the last of a thread's run waits on the scheduler).
 /// </summary>
 internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
 {
-    private readonly BlockingCollection<(ExpertRead Read, ExpertReadBatch Batch)> _queue = new();
+    private readonly BlockingCollection<(ExpertRead Read, ExpertReadBatch Batch, long Submitted)> _queue = new();
     private readonly List<Thread> _threads = [];
     private readonly double _ticksPerByte;
     private readonly long _latencyTicks;
@@ -79,9 +81,10 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
     public ExpertReadBatch Submit(ReadOnlySpan<ExpertRead> reads)
     {
         var batch = new ExpertReadBatch(reads.Length);
+        long submitted = Stopwatch.GetTimestamp();
         foreach (var read in reads)
         {
-            _queue.Add((read, batch));
+            _queue.Add((read, batch, submitted));
         }
 
         return batch;
@@ -89,15 +92,16 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
 
     private void Work()
     {
-        foreach (var (read, batch) in _queue.GetConsumingEnumerable())
+        // When the emulated drive finished this thread's previous read (Stopwatch ticks), on its own clock.
+        long free = 0;
+        foreach (var (read, batch, submitted) in _queue.GetConsumingEnumerable())
         {
             try
             {
-                long started = Stopwatch.GetTimestamp();
                 long done = ReadFully(read);
                 if (_ticksPerByte > 0 || _latencyTicks > 0)
                 {
-                    Throttle(started, done);
+                    free = Throttle(Math.Max(submitted, free), done);
                 }
 
                 batch.CompleteRead(done);
@@ -110,10 +114,10 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
     }
 
     /// <summary>
-    /// Holds a read of <paramref name="bytes"/> started at <paramref name="started"/> until the emulated channel has delivered it and its
-    /// latency has passed.
+    /// Holds a read of <paramref name="bytes"/> that the emulated drive started at <paramref name="started"/> (its submission, or its thread's
+    /// previous read's due time) until the emulated channel has delivered it and its latency has passed; returns that due time.
     /// </summary>
-    private void Throttle(long started, long bytes)
+    private long Throttle(long started, long bytes)
     {
         long due = started + _latencyTicks;
         if (_ticksPerByte > 0)
@@ -148,6 +152,8 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
                 Thread.Yield();
             }
         }
+
+        return due;
     }
 
     /// <summary>Reads the whole range, or up to the end of the file.</summary>

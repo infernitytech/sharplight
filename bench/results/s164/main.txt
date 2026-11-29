@@ -1,0 +1,4 @@
+r1_0.6G_main prompt: 1705 tok in 8366 ms (203.8 tok/s) | generated: 64 tok, 16.27 tok/s | 14284 misses read 40.08 GB waited 2.54 s 
+r1_4G_main prompt: 1705 tok in 8725 ms (195.4 tok/s) | generated: 64 tok, 28.84 tok/s | 6483 misses read 23.31 GB waited 1.41 s 
+r2_0.6G_main prompt: 1705 tok in 8701 ms (196.0 tok/s) | generated: 64 tok, 16.61 tok/s | 14299 misses read 40.09 GB waited 2.58 s 
+r2_4G_main prompt: 1705 tok in 7968 ms (214.0 tok/s) | generated: 64 tok, 12.24 tok/s | 6486 misses read 23.31 GB waited 2.43 s 
