@@ -202,6 +202,37 @@ public sealed class DiskExpertPredictionTests
     }
 
     [Fact]
+    public void ChunkedPassesPredictTheirFirstChunkWithoutChangingTheOutput()
+    {
+        using var file = new FileWeights();
+        var graph = BuildGraph(file, out var x, out long denseBytes);
+        using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        // One pool of 128 slots (chunks of 32) for the 9 weights: a 48-row pass selects nearly all 64 experts of a layer and runs in chunks.
+        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4));
+        using var resident = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, null));
+        using var disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
+        const int Rows = 48;
+        for (int step = 0; step < 4; step++)
+        {
+            Kit.Set(resident, x, Kit.Rand(Rows * Hidden, 200 + step));
+            Kit.Set(disk, x, Kit.Rand(Rows * Hidden, 200 + step));
+            var pr = Kit.P(Rows);
+            var pd = Kit.P(Rows);
+            resident.Run(pr);
+            disk.Run(pd);
+            Assert.Equal(Kit.Out(resident, "y", pr), Kit.Out(disk, "y", pd));
+        }
+
+        var stats = store.Statistics;
+        Assert.Equal(4 * (Layers - 1), stats.Predictions);
+        Assert.Equal(stats.Predictions, stats.ChunkPredictions);
+        Assert.True(stats.PredictedReads > 0, stats.ToString());
+        Assert.True(stats.PredictedUsed > 0, stats.ToString());
+        Assert.True(stats.PredictedUsed <= stats.ReadAhead && stats.PredictedReads <= stats.Prefetched, stats.ToString());
+    }
+
+    [Fact]
     public void AdmissionByScoreTakesTheBestRanksUpToTheShare()
     {
         float[] row = [0.4f, 0.25f, 0.15f, 0.1f, 0.05f, 0.03f, 0.01f, 0.01f];

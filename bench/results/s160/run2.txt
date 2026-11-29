@@ -1,0 +1,4 @@
+r1_lat2000_0.6G_chunks0 prompt: 1705 tok in 81285 ms (21.0 tok/s) | 16092 misses read 18.83 GB waited 7.68 s predicted 4265 reads, 3366 used 
+r1_lat2000_0.6G_chunks1 prompt: 1705 tok in 67650 ms (25.2 tok/s) | 3970 misses read 19.35 GB waited 7.53 s predicted 17502 reads, 15540 used 35 of 288 predictions for a first chunk 
+r1_mbps600_0.6G_chunks0 prompt: 1705 tok in 106325 ms (16.0 tok/s) | 16619 misses read 18.45 GB waited 34.33 s predicted 2934 reads, 2585 used 
+r1_mbps600_0.6G_chunks1 prompt: 1705 tok in 101597 ms (16.8 tok/s) | 3970 misses read 19.35 GB waited 27.35 s predicted 17502 reads, 15540 used 35 of 288 predictions for a first chunk 
