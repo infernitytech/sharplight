@@ -39,6 +39,7 @@ internal static class HfArchitectureMappings
         Register(new Eagle3HfMapping());
         Register(new Gemma4AssistantHfMapping());
         Register(new PaliGemmaHfMapping());
+        Register(new LlavaPixtralHfMapping());
         Register(new LlavaOneVision2HfMapping());
         Register(new DecoderHfMapping());
         Register(new EncoderHfMapping());
