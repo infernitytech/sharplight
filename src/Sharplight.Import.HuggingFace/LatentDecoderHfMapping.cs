@@ -380,9 +380,9 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
             }
 
             int layer = int.Parse(m.Groups[1].Value);
-            if (IsGigaChat4(c) && layer >= layers)
+            if (IsGigaChat4(c) && layer >= layers && !GigaChat4ImportsNextn(c))
             {
-                continue;   // the multi-token-prediction layer is not imported
+                continue;   // a Gated DeltaNet multi-token-prediction layer is not imported
             }
 
             string suffix = IsRaon1(c) ? NormalizeRaon1Suffix(m.Groups[2].Value)

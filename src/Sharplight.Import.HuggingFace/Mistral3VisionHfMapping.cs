@@ -70,7 +70,7 @@ internal static partial class Mistral3VisionHfMapping
     {
         var vc = QwenVisionHfMapping.VisionConfig(c) ?? throw new InvalidDataException("mistral3: config.json has no vision_config.");
         string a = architecture + ".vision.";
-        int Int(string k) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
+        int Int(string k) => VisionInt(vc, k);
         int hidden = Int("hidden_size");
         int heads = Int("num_attention_heads");
         int patch = Int("patch_size");
@@ -91,10 +91,10 @@ internal static partial class Mistral3VisionHfMapping
 
         md[a + "norm_eps"] = 1e-5f;   // PixtralRMSNorm's fixed epsilon
         md[a + "norm.type"] = "rms";
-        md[a + "activation"] = Activation(vc.TryGetProperty("hidden_act", out var ha) ? ha.GetString() : "gelu", "vision_config.hidden_act");
+        md[a + "activation"] = Activation(vc.TryGetProperty("hidden_act", out var ha) ? ha.GetString() : "gelu", "vision_config.hidden_act");   // PixtralVisionConfig: gelu
         md[a + "patch_size"] = patch;
         md[a + "temporal_patch_size"] = 1;
-        md[a + "in_channels"] = vc.TryGetProperty("num_channels", out var nc) && nc.ValueKind == JsonValueKind.Number ? nc.GetInt32() : 3;
+        md[a + "in_channels"] = Int("num_channels");
         md[a + "spatial_merge_size"] = merge;
         md[a + "position_embedding_count"] = 0;
         md[a + "rope.base"] = (float)RopeTheta(vc);
@@ -146,8 +146,8 @@ internal static partial class Mistral3VisionHfMapping
     {
         string name = Strip(rawName) ?? rawName;
         var vc = QwenVisionHfMapping.VisionConfig(c)!.Value;
-        int hidden = vc.GetProperty("hidden_size").GetInt32();
-        int heads = vc.GetProperty("num_attention_heads").GetInt32();
+        int hidden = VisionInt(vc, "hidden_size");
+        int heads = VisionInt(vc, "num_attention_heads");
         if (name == "patch_conv.weight")
         {
             // The convolution kernel [hidden, C, p, p] is the canonical [hidden, C·p·p] in (channel, row, column) order.
@@ -233,6 +233,24 @@ internal static partial class Mistral3VisionHfMapping
 
         return null;
     }
+
+    /// <summary>
+    /// transformers' <c>PixtralVisionConfig</c> defaults, for the keys a <c>vision_config</c> leaves out (mistral-community/pixtral-12b lists only
+    /// head_dim, hidden_act, image_size, patch_size and rope_theta).
+    /// </summary>
+    private static readonly Dictionary<string, int> s_visionDefaults = new(StringComparer.Ordinal)
+    {
+        ["hidden_size"] = 1024,
+        ["intermediate_size"] = 4096,
+        ["num_hidden_layers"] = 24,
+        ["num_attention_heads"] = 16,
+        ["num_channels"] = 3,
+        ["patch_size"] = 16,
+    };
+
+    private static int VisionInt(JsonElement vc, string key)
+        => vc.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32()
+            : s_visionDefaults.TryGetValue(key, out int d) ? d : throw new InvalidDataException($"config.json vision_config.{key} is missing.");
 
     private static double RopeTheta(JsonElement vc)
     {

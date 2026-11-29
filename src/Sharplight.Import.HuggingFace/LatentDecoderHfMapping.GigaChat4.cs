@@ -11,16 +11,24 @@ namespace Sharplight.Import.HuggingFace;
 /// the compressed query / latent (<c>use_mla_scaling_factor</c>: sqrt(hidden / rank)) and a DSA indexer whose key norm is an RMS norm. Every
 /// norm is a <c>GatedNorm</c> (RMS norm times <c>layernorm_gating_weight</c> · sigmoid of a rank-16 projection), the layers have sandwich norms
 /// (<c>layernorm_type</c> <c>pre_post</c>), every MLP the clamped SwiGLU (<c>swiglu_limit</c>), the routing is DeepSeek-V3's, and the logits are
-/// soft-capped. The multi-token-prediction layer (after <c>num_hidden_layers</c>) is not imported: its gated norms are not a NextN head the
-/// engine runs.
+/// soft-capped. The multi-token-prediction layer (after <c>num_hidden_layers</c>, <c>nextn_is_linear</c> false) maps below <c>mtp.layers.0.</c> as the
+/// NextN draft head: a latent-attention layer with a dense MLP, its <c>enorm</c> / <c>hnorm</c> / <c>shared_head.norm</c> gated like every other norm;
+/// its indexer is dropped (<c>nextn_is_sparse</c> false: the draft attends densely), and its embedding / LM head copies equal the trunk's (checked
+/// on ai-sage/GigaChat4-37B-A4B), which the head uses instead.
 /// </summary>
 internal sealed partial class LatentDecoderHfMapping
 {
     private static bool IsGigaChat4(HfConfig c) => c.ModelType == "gigachat4";
 
-    /// <summary>Whether trunk layer <paramref name="layer"/> of a GigaChat4 config is a Gated DeltaNet layer (not in <c>full_attention_layers</c>).</summary>
+    /// <summary>
+    /// Whether layer <paramref name="layer"/> of a GigaChat4 config is a Gated DeltaNet layer (a trunk layer not in <c>full_attention_layers</c>;
+    /// the imported multi-token-prediction layer has latent attention).
+    /// </summary>
     private static bool IsGigaChat4DeltaLayer(HfConfig c, int layer)
-        => !GigaChat4Layers(c, "full_attention_layers").Contains(layer);
+        => layer < c.Int("num_hidden_layers") && !GigaChat4Layers(c, "full_attention_layers").Contains(layer);
+
+    /// <summary>Whether the multi-token-prediction layer is imported as the draft head: a latent-attention one (not <c>nextn_is_linear</c>).</summary>
+    private static bool GigaChat4ImportsNextn(HfConfig c) => c.GetBool("nextn_is_linear") != true;
 
     private static int[] GigaChat4Layers(HfConfig c, string key)
         => c.Get(key) is { ValueKind: JsonValueKind.Array } v ? [.. v.EnumerateArray().Select(e => e.GetInt32())] : [];
@@ -103,6 +111,7 @@ internal sealed partial class LatentDecoderHfMapping
             md[a + "mlp.swiglu_clamp_input"] = true;
             md[a + "moe.swiglu_clamp"] = Enumerable.Repeat((float)limit, layers).ToArray();
             md[a + "moe.swiglu_clamp_input"] = true;
+            md[a + "mtp.mlp.swiglu_clamp"] = (float)limit;   // the draft layer's dense MLP
         }
 
         if (c.GetDouble("final_logit_softcapping") is { } cap and > 0)
@@ -126,6 +135,10 @@ internal sealed partial class LatentDecoderHfMapping
         ["post_feedforward_layernorm"] = "mlp.out_norm",
         ["self_attn.q_a_layernorm"] = "attention.q_down_norm",
         ["self_attn.kv_a_layernorm"] = "attention.kv_down_norm",
+        // The NextN norms of the multi-token-prediction layer (their weights map through HfNextnTensors, their gates here).
+        ["enorm"] = "embedding_norm",
+        ["hnorm"] = "hidden_norm",
+        ["shared_head.norm"] = "output_norm",
     };
 
     /// <summary>The canonical name of a GatedNorm tensor below <paramref name="module"/> → <paramref name="canonicalBase"/>, or null.</summary>
