@@ -1,0 +1,35 @@
+using Sharplight.Runtime;
+
+namespace Sharplight.Hosting.Tests;
+
+/// <summary>An available provider that only lists devices; with <paramref name="open"/> they can be opened (<see cref="Opened"/> records which).</summary>
+internal sealed class ListedProvider(string name, IReadOnlyList<DeviceInfo> devices, Func<DeviceInfo, IComputeDevice>? open = null) : IExecutionProvider
+{
+    public string Name => name;
+
+    public List<int> Opened { get; } = [];
+
+    public string? PortableCodeFormat => null;
+
+    public ProviderAvailability CheckAvailability() => ProviderAvailability.Available();
+
+    public IReadOnlyList<DeviceInfo> GetDevices() => devices;
+
+    public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
+    {
+        Opened.Add(device.Index);
+        return open is null ? throw new NotSupportedException() : open(device);
+    }
+
+    public bool CanCompileFor(DeviceProfile profile) => false;
+
+    public Task<PortableCodeSet> CompilePortableAsync(PortableCompilationRequest request, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public Task<DeviceCodeSet> CompileDeviceSpecificAsync(IComputeDevice device, PortableCodeSet portable, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public void Dispose()
+    {
+    }
+}

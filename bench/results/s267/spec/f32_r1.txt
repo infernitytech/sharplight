@@ -1,0 +1,3 @@
+mtp k=0 depth=47: tg median 47.8 min 47.8 max 47.9 tok/s, prompt + 1 token 36 ms (min 35)
+mtp k=1 depth=47: tg median 71.1 min 70.4 max 73.1 tok/s, prompt + 1 token 35 ms (min 35) acceptance 0.81 (285/351)
+mtp k=3 depth=47: tg median 84.9 min 78.2 max 99.0 tok/s, prompt + 1 token 35 ms (min 35) acceptance 0.67 (425/633)

@@ -17,7 +17,8 @@ internal sealed class BenchArguments
     public double BudgetSeconds { get; init; } = 6;
     /// <summary>Batch size; when the manifest has no reference data for it, the batch-1 data is tiled.</summary>
     public int? Batch { get; init; }
-    public int Device { get; init; }
+    /// <summary>Position in the provider's device list; null = the first discrete GPU, else the first device.</summary>
+    public int? Device { get; init; }
     /// <summary>Print the per-kernel GPU profile (Vulkan) after timing.</summary>
     public bool Profile { get; init; }
     public bool ReducedPrecision { get; init; }
@@ -56,7 +57,7 @@ internal sealed class BenchArguments
             Runs = Value("--runs") is { } runs ? int.Parse(runs, CultureInfo.InvariantCulture) : 30,
             BudgetSeconds = Value("--budget-s") is { } budget ? double.Parse(budget, CultureInfo.InvariantCulture) : 6,
             Batch = Value("--batch") is { } batch ? int.Parse(batch, CultureInfo.InvariantCulture) : null,
-            Device = Value("--device") is { } device ? int.Parse(device, CultureInfo.InvariantCulture) : 0,
+            Device = Value("--device") is { } device ? int.Parse(device, CultureInfo.InvariantCulture) : null,
             Profile = options.Contains("--profile"),
             ReducedPrecision = options.Contains("--reduced-precision"),
             FastPrecision = options.Contains("--fast-precision"),
