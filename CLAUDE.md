@@ -418,6 +418,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   with 8 warps). Q4_K runs the raw ring (`MQN_RAW`, #352 §189: raw blocks by cp.async in 3 stages, B fragments from the nibbles, scale table
   one step ahead; 100352 B shared memory = `NativeMmqSharedBytes`, bit-identical, 11-13 % fewer cycles); an epilogue lagged one B fragment
   behind the MMAs, a per-warp scale table (two steps in flight) and register prefetch of the next K32 block's fragments all measured slower.
+  On fedora-ws nvcc 13.3 needs `-ccbin g++-15` (the default gcc 16 is too new). q / k / v groups of one format run as one launch
+  (`MQN_MULTI`, `EmitNativeMmqMultiGemm`, #353 §192); each member splits K by `NativeMmqSplitOf` whether or not that form runs (the
+  widest its own split, the others filling the SMs together), so it stays bit-identical to the members' own launches
+  (`SHARPLIGHT_NATIVE_MMQ_MULTI=0`; `=own`: the members' own splits, as before #353). It gains little end to end: sibling launches
+  already overlap on the concurrent lanes (`SHARPLIGHT_CUDA_CONCURRENT=0` shows the gap).
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off). `gemm_kq_native` only serves 9-64 rows:
   `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect.

@@ -26,11 +26,18 @@
 // quantize_q8_1 would quantize y (same amax, d = amax / 127, round half away from zero, d * sum q), so that matmul reads them instead
 // of a quantization launch over y. MQN_Y8 2: only the q8_1 rows (every reader of y takes them).
 //
+// MQN_MULTI (2 or 3): the q / k / v form over two or three matrices of one format and K sharing x, each with its own output (dense
+// rows of its width): rows [0, MULTI_O1) are w's into y, [MULTI_O1, MULTI_O2) w_1's into y_1, the rest w_2's into y_2 (MULTI_O1,
+// MULTI_O2 multiples of 128, so a block's weight tile lies in one matrix). Member m splits K MQN_S<m> ways, as its own launch would:
+// grid y runs over every member's (column tile, split) pairs (member 0's first, split 0 of a member's tiles first), grid z is 1, and
+// MQN_SPLIT is the largest split. Each product is summed exactly as by the single form with the member's N and split.
+//
 // MQN_SPLIT > 1: grid z sums its share of the K steps into slice z of part ([MQN_SPLIT][T][N or 2N interleaved]) and counts its
 // arrival in arrivals[tile]; the last block of a tile adds the slices in slice order (from zero, z = 0 first, so the result does not
 // depend on arrival order), stores and resets the counter.
 //
-// Specialization macros: K (a multiple of 256; Q8_0R: 128), N, Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL, MQN_SPLIT, MQN_RAW.
+// Specialization macros: K (a multiple of 256; Q8_0R: 128), N (MQN_MULTI: all rows), Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL,
+// MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2.
 // Dynamic shared memory: MQN_SMEM_BYTES (NativeMmqSharedBytes in GraphLowerer.NativeMmq.cs).
 // Requires 16-byte aligned x and q8_1 rows (K % 64 == 0), weights 16-byte aligned (Q6_K: 2-byte aligned blocks). Grid: x = token
 // tiles, y = weight tiles (128 rows; the dual form 64 outputs), z = K splits.
@@ -45,6 +52,12 @@
 #endif
 #ifndef MQN_Y8
 #define MQN_Y8 0
+#endif
+#ifndef MQN_MULTI
+#define MQN_MULTI 0
+#endif
+#if MQN_MULTI && (MQN_DUAL || MQN_Y8 || MQN_MULTI > 3)
+#error "gemm_mmq_native: MQN_MULTI 2 or 3, without the dual form"
 #endif
 #if MQN_Y8 && (!MQN_DUAL || N % 32 != 0)
 #error "gemm_mmq_native: MQN_Y8 needs the dual form and N % 32 == 0"
@@ -96,6 +109,25 @@
 #else
 #define MQN_PN N
 #endif
+#if MQN_MULTI
+#if MQN_MULTI > 2
+#define MQN_N1 (MULTI_O2 - MULTI_O1)
+#define MQN_N2 (N - MULTI_O2)
+#else
+#define MQN_N1 (N - MULTI_O1)
+#define MQN_N2 0
+#define MQN_S2 1
+#endif
+// Column tiles and (column tile, split) units of each member.
+#define MQN_C0 (MULTI_O1 / MQN_BN)
+#define MQN_C1 ((MQN_N1 + MQN_BN - 1) / MQN_BN)
+#define MQN_C2 ((MQN_N2 + MQN_BN - 1) / MQN_BN)
+#define MQN_U0 (MQN_C0 * MQN_S0)
+#define MQN_U1 (MQN_C1 * MQN_S1)
+#if MULTI_O1 % MQN_BN != 0 || (MQN_MULTI > 2 && MQN_N1 % MQN_BN != 0)
+#error "gemm_mmq_native: MULTI_O1 / MULTI_O2 multiples of 128"
+#endif
+#endif
 
 // #pragma unroll with a macro count (nvcc does not expand macros in the pragma itself; NVRTC does).
 #define MQN_PRAGMA(x) _Pragma(#x)
@@ -111,6 +143,16 @@ struct MqnParams
     float* y;
 #if MQN_DUAL
     const unsigned char* w_1;
+#endif
+#if MQN_MULTI
+    const unsigned char* w_1;
+#if MQN_MULTI > 2
+    const unsigned char* w_2;
+#endif
+    float* y_1;
+#if MQN_MULTI > 2
+    float* y_2;
+#endif
 #endif
 #if MQN_Y8
     unsigned char* y8;  // the q8_1 rows of y
@@ -174,14 +216,24 @@ static __device__ __forceinline__ float mq_h2f(mq_u32 bits)
     return f;
 }
 
+// The weight rows of a block: its matrix (the dual form: both), the first row of its tile and the matrix's last row.
+struct MqnW
+{
+    const unsigned char* w;
+#if MQN_DUAL
+    const unsigned char* w_1;
+#endif
+    mq_u32 row0, last;
+};
+
 // Weight row of tile row r (rows past the matrix clamped to its last). The dual form interleaves w (even rows) and w_1 (odd).
-static __device__ __forceinline__ const unsigned char* mq_wrow(const MqnParams& p, mq_u32 r)
+static __device__ __forceinline__ const unsigned char* mq_wrow(const MqnW& p, mq_u32 r)
 {
 #if MQN_DUAL
     const unsigned char* w = (r & 1) ? p.w_1 : p.w;
-    return w + (mq_u64)min(blockIdx.y * (MQN_BN / 2) + (r >> 1), (mq_u32)N - 1) * ROW_BYTES;
+    return w + (mq_u64)min(p.row0 + (r >> 1), p.last) * ROW_BYTES;
 #else
-    return p.w + (mq_u64)min(blockIdx.y * MQN_BN + r, (mq_u32)N - 1) * ROW_BYTES;
+    return p.w + (mq_u64)min(p.row0 + r, p.last) * ROW_BYTES;
 #endif
 }
 
@@ -206,7 +258,7 @@ struct WRegs
     uint4 head;
 };
 
-static __device__ __forceinline__ void wload(const MqnParams& p, WRegs& r, mq_u32 tid, mq_u32 s)
+static __device__ __forceinline__ void wload(const MqnW& p, WRegs& r, mq_u32 tid, mq_u32 s)
 {
     const mq_u32 sb = s >> 1, half = s & 1;
 #pragma unroll
@@ -290,7 +342,7 @@ static __device__ __forceinline__ void mq_words(const unsigned char* p, mq_u32* 
     }
 }
 
-static __device__ __forceinline__ void wload(const MqnParams& p, WRegs& r, mq_u32 tid, mq_u32 s)
+static __device__ __forceinline__ void wload(const MqnW& p, WRegs& r, mq_u32 tid, mq_u32 s)
 {
     const mq_u32 sb = s >> 1, half = s & 1;
     // Unit tid: row tid / 2, values l = 16 j .. 16 j + 15 of each of the step's four 32-value groups.
@@ -354,7 +406,7 @@ struct WRegs
     uint2 d;
 };
 
-static __device__ __forceinline__ void wcopy(const MqnParams& p, mq_u32 tid, mq_u32 s, mq_u32 ws)
+static __device__ __forceinline__ void wcopy(const MqnW& p, mq_u32 tid, mq_u32 s, mq_u32 ws)
 {
 #pragma unroll
     for (int i = 0; i < 4; i++)
@@ -364,7 +416,7 @@ static __device__ __forceinline__ void wcopy(const MqnParams& p, mq_u32 tid, mq_
     }
 }
 
-static __device__ __forceinline__ void wload(const MqnParams& p, WRegs& r, mq_u32 tid, mq_u32 s)
+static __device__ __forceinline__ void wload(const MqnW& p, WRegs& r, mq_u32 tid, mq_u32 s)
 {
     if (tid < MQN_BN)
     {
@@ -398,8 +450,73 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
     const mq_u32 g = lane >> 2, t4 = lane & 3;
     const mq_u32 t0 = blockIdx.x * MQN_BM;
     const mq_u32 base = (mq_u32)__cvta_generic_to_shared(smem);
+    // The block's column tile (bc: of the concatenated rows, as in part's columns and the arrival counters), K split (bz of split),
+    // its member's weights, output and output width.
+#if MQN_MULTI
+    mq_u32 bc, bz, split, ny;
+    MqnW mw;
+    float* yp;
+    {
+        const mq_u32 u = blockIdx.y;
+        if (u < MQN_U0)
+        {
+            bc = u % MQN_C0;
+            bz = u / MQN_C0;
+            split = MQN_S0;
+            mw.w = p.w;
+            yp = p.y;
+            ny = MULTI_O1;
+            mw.row0 = bc * MQN_BN;
+        }
+#if MQN_MULTI > 2
+        else if (u < MQN_U0 + MQN_U1)
+#else
+        else
+#endif
+        {
+            const mq_u32 v = u - MQN_U0;
+            bz = v / MQN_C1;
+            split = MQN_S1;
+            mw.w = p.w_1;
+            yp = p.y_1;
+            ny = MQN_N1;
+            mw.row0 = (v % MQN_C1) * MQN_BN;
+            bc = MQN_C0 + v % MQN_C1;
+        }
+#if MQN_MULTI > 2
+        else
+        {
+            const mq_u32 v = u - MQN_U0 - MQN_U1;
+            bz = v / MQN_C2;
+            split = MQN_S2;
+            mw.w = p.w_2;
+            yp = p.y_2;
+            ny = MQN_N2;
+            mw.row0 = (v % MQN_C2) * MQN_BN;
+            bc = MQN_C0 + MQN_C1 + v % MQN_C2;
+        }
+#endif
+        mw.last = ny - 1;
+    }
+    // Output column of the member's own rows for the concatenated column col (part's columns).
+    const mq_u32 ycol = bc * MQN_BN - mw.row0;
+#else
+    const mq_u32 bc = blockIdx.y, bz = blockIdx.z, split = MQN_SPLIT, ny = N, ycol = 0;
+    float* const yp = p.y;
+    MqnW mw;
+    mw.w = p.w;
+#if MQN_DUAL
+    mw.w_1 = p.w_1;
+    mw.row0 = bc * (MQN_BN / 2);
+#else
+    mw.row0 = bc * MQN_BN;
+#endif
+    mw.last = N - 1;
+#endif
+    (void)ny;
+    (void)ycol;
 #if MQN_SPLIT > 1
-    const mq_u32 s0 = blockIdx.z * MQN_STEPS / MQN_SPLIT, s1 = (blockIdx.z + 1) * MQN_STEPS / MQN_SPLIT;
+    const mq_u32 s0 = bz * MQN_STEPS / split, s1 = (bz + 1) * MQN_STEPS / split;
 #else
     const mq_u32 s0 = 0, s1 = MQN_STEPS;
 #endif
@@ -483,14 +600,14 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
         {
             const mq_u32 v = u - xitems, r = v >> 2, c = v & 3;
             rdst[i] = MQN_RXS + MQN_XD + r * 64 + ((c ^ ((r >> 1) & 3)) << 4);
-            rsrc[i] = mq_wrow(p, r) + MQN_QS + c * 16;
+            rsrc[i] = mq_wrow(mw, r) + MQN_QS + c * 16;
             rab[i] = 72 | (8 << 16);
         }
         else
         {
             const mq_u32 r = min(u - xitems - MQN_BN * 4, (mq_u32)MQN_BN - 1);
             rdst[i] = MQN_RXS + MQN_XD + MQN_RWS + r * 16;
-            rsrc[i] = mq_wrow(p, r);
+            rsrc[i] = mq_wrow(mw, r);
             rab[i] = 72 | (72 << 16);
         }
     }
@@ -624,10 +741,10 @@ MQN_UNROLL(MQN_RKB_UNROLL)
         const mq_u32 xs = base, ws = xs + MQN_XS + MQN_XD, wd = ws + MQN_WS;
         xcopy(0, s0);
 #if MQN_FMT == 8
-        wcopy(p, tid, s0, ws);
+        wcopy(mw, tid, s0, ws);
 #endif
         mq_commit();
-        wload(p, wr, tid, s0);
+        wload(mw, wr, tid, s0);
         wstore(wr, tid, s0, ws, wd);
     }
 
@@ -644,11 +761,11 @@ MQN_UNROLL(MQN_RKB_UNROLL)
             xcopy(st ^ 1, s + 1);
 #endif
 #if MQN_FMT == 8
-            wcopy(p, tid, s + 1, nx + MQN_XS + MQN_XD);
+            wcopy(mw, tid, s + 1, nx + MQN_XS + MQN_XD);
 #endif
             mq_commit();
 #if !MQN_DEBUG_NOW
-            wload(p, wr, tid, s + 1);
+            wload(mw, wr, tid, s + 1);
 #endif
             (void)nx;
         }
@@ -753,10 +870,10 @@ MQN_UNROLL(MQN_KB_UNROLL)
 #endif
 
 #if MQN_SPLIT > 1
+    if (split > 1)
     {
         // Partial sums of this K range into slice z; the last block of the tile sums the slices.
-        const mq_u32 tiles = gridDim.x * gridDim.y, tile = blockIdx.y * gridDim.x + blockIdx.x;
-        (void)tiles;
+        const mq_u32 tile = bc * gridDim.x + blockIdx.x;
 #pragma unroll
         for (int i = 0; i < MQN_FM; i++)
         {
@@ -768,11 +885,11 @@ MQN_UNROLL(MQN_KB_UNROLL)
                 {
                     continue;
                 }
-                float* pr = p.part + ((mq_u64)blockIdx.z * p.T + t) * MQN_PN;
+                float* pr = p.part + ((mq_u64)bz * p.T + t) * MQN_PN;
 #pragma unroll
                 for (int j = 0; j < MQN_FN; j++)
                 {
-                    const mq_u32 col = blockIdx.y * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2;
+                    const mq_u32 col = bc * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2;
 #if (MQN_PN % 2) == 0
                     if (col + 1 < (mq_u32)MQN_PN)
                     {
@@ -802,7 +919,7 @@ MQN_UNROLL(MQN_KB_UNROLL)
         if (tid == 0)
         {
             const mq_u32 arrived = atomicAdd(p.arrivals + tile, 1u);
-            const bool last = arrived == MQN_SPLIT - 1;
+            const bool last = arrived == split - 1;
             if (last)
             {
                 p.arrivals[tile] = 0;
@@ -825,11 +942,11 @@ MQN_UNROLL(MQN_KB_UNROLL)
 #pragma unroll
                 for (int j = 0; j < MQN_FN; j++)
                 {
-                    const mq_u32 col = blockIdx.y * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2;
+                    const mq_u32 col = bc * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2;
                     float v0 = 0.0f, v1 = 0.0f;
                     if (t < p.T)
                     {
-                        for (mq_u32 z = 0; z < MQN_SPLIT; z++)
+                        for (mq_u32 z = 0; z < split; z++)
                         {
                             const float* pz = p.part + ((mq_u64)z * p.T + t) * MQN_PN;
 #if (MQN_PN % 2) == 0
@@ -932,7 +1049,7 @@ MQN_UNROLL(MQN_KB_UNROLL)
         }
         __syncthreads();
         // Lane t4 stores outputs t4 * 4 .. t4 * 4 + 3 of the warp's 16 (byte j of lane l's word is output j * 4 + l).
-        const mq_u32 o4 = blockIdx.y * (MQN_BN / 2) + ww * (MQN_TN / 2) + t4 * 4;
+        const mq_u32 o4 = bc * (MQN_BN / 2) + ww * (MQN_TN / 2) + t4 * 4;
 #pragma unroll
         for (int i = 0; i < MQN_FM; i++)
         {
@@ -976,32 +1093,36 @@ MQN_UNROLL(MQN_KB_UNROLL)
                 continue;
             }
 
-            float* yr = p.y + (mq_u64)t * Y_STRIDE;
+#if MQN_MULTI
+            float* yr = yp + (mq_u64)t * ny;
+#else
+            float* yr = yp + (mq_u64)t * Y_STRIDE;
+#endif
 #pragma unroll
             for (int j = 0; j < MQN_FN; j++)
             {
                 const float v0 = acc[i][j][h * 2], v1 = acc[i][j][h * 2 + 1];
 #if MQN_DUAL
                 // v0 is w's row o, v1 w_1's: the pair's activation product.
-                const mq_u32 o = blockIdx.y * (MQN_BN / 2) + ww * (MQN_TN / 2) + j * 4 + t4;
+                const mq_u32 o = bc * (MQN_BN / 2) + ww * (MQN_TN / 2) + j * 4 + t4;
                 if (o < (mq_u32)N)
                 {
                     yr[o] = MQN_EPI2(v0, v1);
                 }
 #else
-                const mq_u32 n = blockIdx.y * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2;
-                if (n + 1 < (mq_u32)N && ((mq_u64)(yr + n) & 7) == 0)
+                const mq_u32 n = bc * MQN_BN - ycol + ww * MQN_TN + j * 8 + t4 * 2;
+                if (n + 1 < ny && ((mq_u64)(yr + n) & 7) == 0)
                 {
                     *(float2*)(yr + n) = make_float2(v0, v1);
                 }
                 else
                 {
                     // Last odd column, or a row that is not 8-byte aligned (odd Y_STRIDE / output offset).
-                    if (n < (mq_u32)N)
+                    if (n < ny)
                     {
                         yr[n] = v0;
                     }
-                    if (n + 1 < (mq_u32)N)
+                    if (n + 1 < ny)
                     {
                         yr[n + 1] = v1;
                     }

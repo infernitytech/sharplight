@@ -23992,3 +23992,65 @@ Process peak = highest device memory of the run's own process (`nvidia-smi -q -d
   slot at 512 rows is 67 + 32 = 99 blocks (1.2 GiB), llama.cpp's SWA cache n_swa + n_ubatch = 1536 rows (1.2 GiB).
 * Correctness: WindowKvParityTests / DecoderFitTests / SessionWindowKvTests (Families, 14 cases, 4 skip without
   tiny-random-gemma4-moe) and Sharplight.Serving.Tests (WindowKvCacheTests with margin 0 cases) pass.
+
+## 192. CUDA int8 MMA GEMM: the q / k / v multi-output form (one launch over the members' rows, each with its own K split; kernel alone 132.6 → 61.4 µs at 128 rows, 177 → 133 µs at 512 for Qwen3-8B's [4096 → 4096 + 1024 + 1024]), which end to end gains only where the concurrent lanes do not already overlap the separate launches (Qwen3-8B Q4_K_M pp128 +3.9 %, pp512 +1.2 %, 256-2048 within noise; RTX 4090) (2026-11-29)
+
+Issue #353, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), host shared with other agents. Raw output: `bench/results/s353/`.
+Follow-up of §147.2 / §187 (idea 3 of #216).
+
+### 192.1 The form
+
+`gemm_mmq_native.cu` `MQN_MULTI` (2 or 3, `EmitNativeMmqMultiGemm`): the q / k / v group of `FindMultiGemmGroups` (one format and K,
+every width but the last a multiple of the 128-row column tiles) runs as one launch reading the shared q8_1 rows, each block's weight
+tile in one member's matrix, storing to that member's output. Grid y runs over every member's (column tile, K split) pairs: member 0's
+first, and within a member split 0 of all its tiles first. Each member has its own split (`MQN_S0..2`; partial slices and arrival
+counters are indexed by the concatenated column, so the reduction is the single form's). Q4_K_M files whose `attn_v` is Q6_K give a
+q / k pair in those layers (Qwen3-8B: 18 triples, 18 pairs). Biases (Qwen2) run after the launch, as for the other multi-output forms.
+
+To stay bit-identical to the members' own launches, each member splits K by `NativeMmqSplitOf` whether or not the form runs. The
+widest member keeps its own split (`NativeMmqSplit` of its grid). The others split clamp(SMs / their tiles together, 1, 4) ways, since
+in the one grid they run behind it. Alone, k and v [4096 → 1024] at 512 rows split 4 ways each (32 tiles), which in the combined grid
+means 256 short blocks behind q's 128. The harness (`bench/results/s353/harness.sh` over `bench/s216_mmq/bench_mmq.cu`, L2 flushed,
+µs on the merged #352 raw ring; per-member hashes equal the members' single launches for Q4_K and Q6_K):
+
+| rows | q alone (split) | k or v alone (split) | separate, serial | multi, members' own splits | multi, `NativeMmqSplitOf` | q + k separate | q + k multi |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 50.2 (4) | 41.2 (4) | 132.6 | 61.4 | 61.4 (4) | 91.4 | 57.3 |
+| 256 | 57.3 (2) | 45.1 (4) | 147.5 | 104.4 | 105.5 (4) | 102.4 | 90.1 |
+| 384 | 74.1 (1) | 48.1 (4) | 170.3 | 120.8 | 123.9 (2) | 122.2 | 93.2 |
+| 512 | 78.8 (1) | 49.2 (4) | 177.2 | 158.7 | 133.1 (2) | 128.0 | 123.9 |
+| 768 | 143.4 (1) | 54.3 (2) | 252.0 | 193.5 | 208.9 (1) | 197.7 | 164.9 |
+| 1024 | 147.3 (1) | 56.3 (2) | 259.9 | 254.0 | 217.2 (1) | 203.6 | 201.0 |
+| 1536 | 217.1 (1) | 73.7 (1) | 364.5 | 335.9 | 344.1 (1) | 290.8 | 279.6 |
+| 2048 | 289.8 (1) | 78.7 (1) | 447.2 | 406.5 | 427.0 (1) | 368.5 | 358.4 |
+
+At one block per SM (98-100 KB shared memory, 224-255 registers), q's 128 blocks at 512 rows fill exactly one wave. The members'
+own split puts 256 short blocks behind them, and a k / v block with a 4-way split costs about 2 / 3 of a whole one (reduction and
+pipeline fill). The rule wins at 512 and 1024 and loses 3-15 µs at 384, 768, 1536 and 2048.
+
+### 192.2 End to end
+
+`sharplight Qwen3-8B-Q4_K_M.gguf --provider cuda --bench N` (median ms of 5; three alternating rounds, `ab_merged.txt`; `=own` is
+the members' launches with their own splits, i.e. before #353):
+
+| N | multi (ms, 3 rounds) | `SHARPLIGHT_NATIVE_MMQ_MULTI=own` | |
+|---:|---|---|---:|
+| 128 | 15.2 / 15.2 / 15.2 | 15.8 / 15.8 / 15.8 | +3.9 % |
+| 256 | 21.2 / 21.3 / 21.3 | 20.9 / 21.3 / 21.2 | -0.5 % |
+| 384 | 32.0 / 31.0 / 31.1 | 30.9 / 30.9 / 30.9 | -1.5 % (a second pass: 31.3 / 30.9 vs 31.6 / 31.2, `ab_splits.txt`) |
+| 512 | 37.2 / 36.6 / 36.5 | 37.5 / 37.0 / 37.0 | +1.2 % |
+| 2048 | 145.4 / 145.5 / 145.4 | 145.9 / 145.9 / 145.6 | +0.2 % |
+
+The ~1.4 ms per pp512 the kernel alone predicts (36 layers x ~40 µs) does not show, because the CUDA segment already runs the
+launches of one dependency batch side by side on its concurrent lanes (`CudaConcurrentLanes`): q, k and v overlap without the
+multi-output form. With `SHARPLIGHT_CUDA_CONCURRENT=0` (`ab_concurrent.txt`, before the #352 merge) the form saves 1.8 ms at pp128
+(17.7 → 15.9 ms). With the lanes on it gains 0.6 ms at 128, where the three launches are short and their start-up dominates.
+`=0` (the members' launches with the group's splits) measured the same as `=own` at 512 / 2048 (`ab_qwen3-8b.txt`).
+
+Kept on by default: bit-identical to `=0`, faster at 128 rows, the rest within the run-to-run spread. Tried and dropped: the
+multi-output launch with the members' own splits (`ab_splits.txt`: no better at 256 / 512, 35.3 ms once at 384).
+
+Correctness: `CudaCodeTests.NativeMmqMultiGemmMatchesItsMembers` (Q4_K / Q5_K / Q6_K / Q8_0, K = 512 and 4096, 100-512 rows, with and
+without biases; bitwise against each member compiled alone where the splits agree, within 1e-5 elsewhere, and against the CPU), the
+Cuda.Tests int8 / dual / K-quant cases (25) and Sharplight.Vulkan.Tests' MatMul / DualGemm / Fusion classes on the CUDA provider (423)
+pass.

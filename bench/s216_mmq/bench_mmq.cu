@@ -6,6 +6,9 @@
 // -DMQN_DUAL=1: the gate / up form (two matrices, SiLU(a) * b in the store); -DMQN_SPLIT=s: K split; -DMQN_BM=64; -DMQN_RAW=0: Q4_K's
 // staged form. WARMUP launches (200) bring the GPU to its sustained clock first; "cycles per block" (SM clock64 of each block, minimum
 // over REPS) is the clock-independent figure to compare forms by. bench/results/s189/harness.sh A/Bs forms over several shapes.
+// -DMQN_MULTI=3 -DMULTI_O1=4096 -DMULTI_O2=5120 -DMQN_S0=1 -DMQN_S1=4 -DMQN_S2=4 -DMQN_SPLIT=4 -DN=6144: the q / k / v form over the
+// rows of one N-row matrix, printing each member's hash; -DWROWS=6144 -DWROW0=4096 -DN=1024 runs the single form on rows
+// [WROW0, WROW0 + N) of the same WROWS-row weights, whose hash must equal that member's.
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -24,6 +27,12 @@
 #define WARMUP 200
 #endif
 #define Y_STRIDE N
+#ifndef WROWS
+#define WROWS N
+#endif
+#ifndef WROW0
+#define WROW0 0
+#endif
 #if MQN_FMT == 4
 #define BLOCK_BYTES 144
 #elif MQN_FMT == 6
@@ -113,7 +122,7 @@ static void make_weights(std::vector<unsigned char>& w)
     {
         b = (unsigned char)rnd();
     }
-    for (size_t r = 0; r < (size_t)N; r++)
+    for (size_t r = 0; r < (size_t)WROWS; r++)
     {
         for (int sb = 0; sb < K / 256; sb++)
         {
@@ -133,7 +142,7 @@ static void make_weights(std::vector<unsigned char>& w)
 int main()
 {
     const int T = TT;
-    const size_t xbytes = (size_t)T * MQN_QROW, wbytes = (size_t)N * ROW_BYTES;
+    const size_t xbytes = (size_t)T * MQN_QROW, wbytes = (size_t)WROWS * ROW_BYTES;
     std::vector<unsigned char> hx(xbytes), hw(wbytes), hw1(wbytes);
     for (int t = 0; t < T; t++)
     {
@@ -173,8 +182,17 @@ int main()
 
     MqnParams p{};
     p.x = x;
-    p.w = w;
+    p.w = w + (size_t)WROW0 * ROW_BYTES;
     p.y = y;
+#if MQN_MULTI
+    // Members' outputs: dense rows of their widths, stored one after the other in y ([T][O1] | [T][O2 - O1] | [T][N - O2]).
+    p.w_1 = w + (size_t)MULTI_O1 * ROW_BYTES;
+    p.y_1 = y + (size_t)T * MULTI_O1;
+#if MQN_MULTI > 2
+    p.w_2 = w + (size_t)MULTI_O2 * ROW_BYTES;
+    p.y_2 = y + (size_t)T * MULTI_O2;
+#endif
+#endif
 #if MQN_DUAL
     p.w_1 = w1;
 #endif
@@ -190,7 +208,11 @@ int main()
 #define SMEM MQN_SMEM_BYTES
 #endif
     CK(cudaFuncSetAttribute(gemm_mmq_native, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM));
+#if MQN_MULTI
+    dim3 grid((T + MQN_BM - 1) / MQN_BM, MQN_U0 + MQN_U1 + MQN_C2 * MQN_S2, 1);
+#else
     dim3 grid((T + MQN_BM - 1) / MQN_BM, (MQN_PN + 127) / 128, MQN_SPLIT);
+#endif
     cudaFuncAttributes fa;
     CK(cudaFuncGetAttributes(&fa, gemm_mmq_native));
     printf("regs %d local %zu smem %d grid %u x %u x %u\n", fa.numRegs, fa.localSizeBytes, (int)SMEM, grid.x, grid.y, grid.z);
@@ -229,11 +251,36 @@ int main()
         (double)bestCycles / (grid.x * grid.y * grid.z) / (K / 128 / MQN_SPLIT) * 1e-3);
 
 #if !NOREF
-    reference<<<dim3((N + 127) / 128, T), 128>>>(x, w, MQN_DUAL ? w1 : nullptr, yr, T);
+    reference<<<dim3((N + 127) / 128, T), 128>>>(x, w + (size_t)WROW0 * ROW_BYTES, MQN_DUAL ? w1 : nullptr, yr, T);
     CK(cudaDeviceSynchronize());
     std::vector<float> hy(yn);
     std::vector<double> hr(yn);
     CK(cudaMemcpy(hy.data(), y, yn * 4, cudaMemcpyDeviceToHost));
+#if MQN_MULTI
+    {
+        // Per-member hashes, then the members' rows interleaved back into [T][N] for the reference check.
+        const size_t o[4] = { 0, MULTI_O1, MQN_MULTI > 2 ? MULTI_O2 : N, N };
+        std::vector<float> all(yn);
+        for (int m = 0; m < MQN_MULTI; m++)
+        {
+            const size_t nm = o[m + 1] - o[m];
+            const float* src = hy.data() + (size_t)T * o[m];
+            unsigned long long h = 1469598103934665603ull;
+            for (size_t i = 0; i < (size_t)T * nm; i++)
+            {
+                unsigned u;
+                memcpy(&u, &src[i], 4);
+                h = (h ^ u) * 1099511628211ull;
+            }
+            printf("member %d (rows %zu..%zu) hash %016llx\n", m, o[m], o[m + 1], h);
+            for (int t = 0; t < T; t++)
+            {
+                memcpy(all.data() + (size_t)t * N + o[m], src + (size_t)t * nm, nm * 4);
+            }
+        }
+        hy = all;
+    }
+#endif
     CK(cudaMemcpy(hr.data(), yr, yn * 8, cudaMemcpyDeviceToHost));
     double se = 0, sr = 0, mx = 0;
     for (size_t i = 0; i < yn; i++)
