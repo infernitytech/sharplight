@@ -145,6 +145,7 @@ internal sealed class CudaCodeGenerator
             SubmissionBudgetMs = SubmissionBudgetMs,
             ConcurrentWorkgroups = ConcurrentWorkgroups,
             ComputeUnits = ComputeUnits,
+            MatMulInputStatistics = (device as CudaDevice)?.Options.MatMulInputStatistics,
             AlignedVectorAccess = true,
             Cache = cache,
         });

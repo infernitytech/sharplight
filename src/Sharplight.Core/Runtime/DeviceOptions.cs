@@ -28,9 +28,10 @@ public sealed class DeviceOptions
     /// </summary>
     public DeviceMemoryLimits MemoryLimits { get; } = new();
     /// <summary>
-    /// CPU devices only: collect the statistics of the activations entering the products of every model compiled on the device
-    /// (<see cref="Runtime.MatMulInputStatistics"/>, llama-imatrix's importance matrix). Null (default): no collection, no extra work.
-    /// Other providers ignore it.
+    /// Collect the statistics of the activations entering the products of every model compiled on the device
+    /// (<see cref="Runtime.MatMulInputStatistics"/>, llama-imatrix's importance matrix): CPU, Vulkan and CUDA devices; Metal ignores it.
+    /// Null (default): no collection, no extra work. GPU devices accumulate on the device; call
+    /// <see cref="Runtime.MatMulInputStatistics.Flush"/> before reading the entries.
     /// </summary>
     public MatMulInputStatistics? MatMulInputStatistics { get; set; }
     /// <summary>Free-form provider settings (e.g. CPU "threads").</summary>
