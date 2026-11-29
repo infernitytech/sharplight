@@ -78,4 +78,14 @@ internal static class DiagnosticSwitches
     /// #303, instead of converting the visible rows of a prompt pass to f32 once.
     /// </summary>
     public static readonly bool NoAttentionConvert = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_ATTENTION_CONVERT") == "1";
+
+    /// <summary>
+    /// True when decode-sized cached attention splits its tasks by KV head (<c>SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1</c>), as before #369,
+    /// instead of by key range over all KV heads (each task then reads its positions' K / V rows as one contiguous block).
+    /// </summary>
+    public static readonly bool AttentionByHead = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_ATTENTION_BY_HEAD") == "1";
+
+    /// <summary>Key-range tasks per thread of the by-position decode attention (<c>SHARPLIGHT_CPU_ATTENTION_SPLITS_PER_THREAD=n</c>, default 1: one contiguous range per thread; #369).</summary>
+    public static readonly int AttentionSplitsPerThread =
+        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_ATTENTION_SPLITS_PER_THREAD"), out var n) && n > 0 ? n : 1;
 }
