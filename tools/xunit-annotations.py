@@ -5,7 +5,9 @@ Check-run annotations of the public mirror are readable without a GitHub token (
 so the swarm reads CI test results through them: bench/arm64/read_ci_results.py --tests. One ::notice (title "xunit-counts")
 holds the counts of every file, one ::error per file with failures (title "xunit-failures <file>") lists its failed tests; a
 missing file (the test process crashed before writing it) is an error too. GitHub keeps at most 10 errors and 10 notices per
-step, hence one annotation per file rather than per test.
+step and cuts each message at 4096 characters (#294: run 46220253738 showed 21 of 43 failures), hence one annotation per file
+rather than per test, continued in "xunit-failures <file> (2)", ... while the step's 10 errors last: every file with failures
+gets one, the rest go to the longest lists in order. Test names drop the common "Sharplight." namespace prefix.
 
 usage: xunit-annotations.py RESULT.xml [RESULT.xml ...]
 """
@@ -14,8 +16,10 @@ import os
 import sys
 import xml.etree.ElementTree as ElementTree
 
-MAX_FAILURES = 40
-MESSAGE_CHARS = 300
+MAX_FAILURES = 80
+MESSAGE_CHARS = 200
+ANNOTATION_CHARS = 4000
+MAX_ERRORS = 10
 
 
 def escape(text):
@@ -26,6 +30,50 @@ def one_line(text):
     return " ".join(text.split())
 
 
+def short_name(name):
+    # "Sharplight.Vulkan.Tests.F16RangeTests.X(...)" -> "Vulkan.Tests.F16RangeTests.X(...)"
+    return name.removeprefix("Sharplight.")
+
+
+def chunks(lines):
+    """Lines joined into messages of at most ANNOTATION_CHARS characters (after escaping a line break is 3 characters)."""
+    out, current, size = [], [], 0
+    for line in lines:
+        line = line[:ANNOTATION_CHARS - 10]
+        cost = len(escape(line)) + 3
+        if current and size + cost > ANNOTATION_CHARS:
+            out.append(current)
+            current, size = [], 0
+        current.append(line)
+        size += cost
+    if current:
+        out.append(current)
+    return out
+
+
+def annotations(errors):
+    """(title, text) pairs: one per file first, continuations while MAX_ERRORS lasts; a cut-off list says how many lines it lost."""
+    parts = [(name, chunks(lines)) for name, lines in errors]
+    budget = {name: 1 for name, _ in parts}
+    spare = MAX_ERRORS - len(parts)
+    while spare > 0:
+        open_parts = [(len(c) - budget[name], name) for name, c in parts if len(c) > budget[name]]
+        if not open_parts:
+            break
+        budget[max(open_parts)[1]] += 1
+        spare -= 1
+    out = []
+    for name, c in parts[:MAX_ERRORS]:
+        kept = c[:budget[name]]
+        lost = sum(len(x) for x in c[budget[name]:])
+        for i, lines in enumerate(kept):
+            text = "\n".join(lines)
+            if lost and i == len(kept) - 1:
+                text = text[:ANNOTATION_CHARS - 40] + f"\n... and {lost} more"
+            out.append((f"xunit-failures {name}" + (f" ({i + 1})" if i > 0 else ""), text))
+    return out
+
+
 def main(paths):
     counts = []
     errors = []
@@ -33,7 +81,7 @@ def main(paths):
         name = os.path.basename(path).removesuffix(".xml")
         if not os.path.isfile(path):
             counts.append(f"{name}: no result file")
-            errors.append((name, "no result file (step skipped, or the test process did not finish)"))
+            errors.append((name, ["no result file (step skipped, or the test process did not finish)"]))
             print(f"=== {name}: no result file")
             continue
         root = ElementTree.parse(path).getroot()
@@ -49,7 +97,7 @@ def main(paths):
         for test in failed:
             message = one_line(test.findtext("failure/message") or "")[:MESSAGE_CHARS]
             print(f"FAIL {test.get('name')} | {message}")
-            lines.append(f"{test.get('name')} | {message}")
+            lines.append(f"{short_name(test.get('name') or '')} | {message}")
         # Errors outside of tests (assembly or collection failures) leave no failed test behind.
         for error in root.iter("error"):
             message = one_line(error.findtext("failure/message") or "")[:MESSAGE_CHARS]
@@ -58,11 +106,11 @@ def main(paths):
         if lines:
             if len(lines) > MAX_FAILURES:
                 lines = lines[:MAX_FAILURES] + [f"... and {len(lines) - MAX_FAILURES} more"]
-            errors.append((name, "\n".join(lines)))
+            errors.append((name, lines))
 
     print(f"::notice title=xunit-counts::{escape(chr(10).join(counts))}", flush=True)
-    for name, text in errors:
-        print(f"::error title=xunit-failures {name}::{escape(text)}", flush=True)
+    for title, text in annotations(errors):
+        print(f"::error title={title}::{escape(text)}", flush=True)
     return 0
 
 

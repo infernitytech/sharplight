@@ -336,15 +336,18 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     `MatMulId` or as a `Gather` table change type (those ops take any format); norms, biases, convolution kernels, MoE routers
     (`*.router.weight`, as llama.cpp's `ffn_gate_inp`) and weights no graph reads keep theirs. Each converted weight is decoded to
     f32 and encoded with ggml's quantizers row by row while the package is written (WDAT stays 64 KiB aligned): f32, f16, bf16, q8_0,
-    q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, q3_k, q2_k, iq4_nl, iq4_xs, plus f8e4m3_b32. A plain type gives every converted weight
+    q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, q3_k, q2_k, iq4_nl, iq4_xs, iq3_s, iq3_xxs, iq2_s, iq2_xs, iq2_xxs, iq1_m, iq1_s, plus
+    f8e4m3_b32 (iq2_xxs / iq2_xs / iq1_s only with importance data, #308). A plain type gives every converted weight
     that type (byte-identical to `llama-quantize --pure`); a llama.cpp mix name (`Q4_K_M`, `Q5_K_M`, `Q3_K_M`, `Q4_K_S`, `Q2_K`,
-    `IQ4_XS`, ... — `QuantizationMix`; `--mix` with a type that is also a file type, e.g. `-t q6_k --mix`) applies
+    `IQ4_XS`, `IQ3_M`, `IQ2_M`, `IQ1_S`, ... — `QuantizationMix`; `--mix` with a type that is also a file type, e.g. `-t q6_k --mix`) applies
     `llama_tensor_get_type`'s rules on the canonical names (`QuantizationMixRules`: output head / tied table at q6_k, `attention.v`
-    and `mlp.down` raised in llama.cpp's layers, 8-expert and 70B rules, ...; the GLM-5-Next / Raon-1 / Muse Spark name rules are
-    not ported). `--imatrix` reads `llama-imatrix` output (GGUF or legacy `.dat`, `ImportanceMatrixFile` in Import.Gguf; llama.cpp
+    and `mlp.down` raised in llama.cpp's layers, 8-expert and 70B rules (80 layers with grouped key/value heads), the IQ1 / IQ2 / IQ3
+    branches, ...; the GLM-5-Next / Raon-1 / Muse Spark name rules are not ported, #320). As llama.cpp's `tensor_requires_imatrix`,
+    a weight converted to iq1 / iq2 / iq3_xxs (or q2_k in `Q2_K_S`), other than the embedding table and the output head, needs an
+    importance-matrix entry (a dry run only lists them). `--imatrix` reads `llama-imatrix` output (GGUF or legacy `.dat`, `ImportanceMatrixFile` in Import.Gguf; llama.cpp
     names are renamed to canonical ones) and encodes with ggml's importance-weighted quantizers (`quantize_q4_K(…, quant_weights)`,
     per expert for stacked experts); weights without an entry use the reference quantizers. K-quant
-    targets fall back to q5_0 / q5_1 / q8_0 / q4_0 (iq4_xs to iq4_nl) for rows that are not multiples of 256, as llama.cpp does; weights already stored with
+    targets fall back to q5_0 / q5_1 / q8_0 / q4_0 (the iq formats to iq4_nl) for rows that are not multiples of 256, as llama.cpp does; weights already stored with
     as few bits per element as the target are kept unless `--allow-upcast`. The stored graphs are rebuilt against the new weight
     types (and type-checked); WLAY / WACT facts of converted weights (scale row block, activation scheme) are reset, since they
     described the old format. Artifact sets are dropped by default: the re-typed graphs need other kernels (code entries are

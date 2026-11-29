@@ -36,8 +36,14 @@ internal sealed partial class QuantizationMixModel
     /// <summary>Falcon (llama.cpp keeps some of its weights at other types).</summary>
     public bool Falcon { get; private init; }
 
-    /// <summary>A 70B-class model (llama.cpp's <c>LLM_TYPE_70B</c>, here: 80 layers).</summary>
-    public bool Is70B => Layers == 80;
+    /// <summary>
+    /// A 70B-class model (llama.cpp's <c>LLM_TYPE_70B</c>), here: 80 layers with grouped key/value heads. llama.cpp sets it per
+    /// architecture: llama at 80 layers unless every query head has its own key/value head (then 65B), deci / olmo / qwen2 at 80, jais2 at
+    /// 68. Packages keep no source architecture name (GGUF and Hugging Face imports both say <c>decoder</c>), so this covers the llama and
+    /// qwen2 70B / 72B models (checked against llama-quantize on an 80-layer Llama-3-70B-shaped checkpoint, #308); an 80-layer model of
+    /// another architecture with grouped heads would get the 70B rule where llama.cpp does not apply it.
+    /// </summary>
+    public bool Is70B => Layers == 80 && Gqa > 1;
 
     /// <summary>Whether an importance matrix is used (<c>has_imatrix</c>).</summary>
     public bool HasImportance { get; private init; }

@@ -32,7 +32,7 @@ public static class PackageQuantizer
     public static PackageQuantizeResult Quantize(string path, string? destinationPath, PackageQuantizeOptions options)
     {
         CheckEncodable(options.Type, options.Requantizer);
-        if (options.Mix is { RequiresImportance: true } && options.Importance is null)
+        if (options.Mix is { RequiresImportance: true } && options.Importance is null && !options.DryRun)
         {
             throw new InvalidOperationException($"The {options.Mix.Name} mix needs an importance matrix (llama.cpp refuses it without one).");
         }
@@ -61,6 +61,7 @@ public static class PackageQuantizer
             }
 
             ReportMissingImportance(decisions, options);
+            CheckRequiredImportance(source, decisions, options);
             long before = source.Weights.Values.Sum(w => w.ByteSize);
             var weights = new Dictionary<string, WeightInfo>(source.Weights.Count, StringComparer.Ordinal);
             foreach (var d in decisions)
@@ -236,7 +237,8 @@ public static class PackageQuantizer
             : t == DataType.Q5_K ? DataType.Q5_1
             : t == DataType.Q6_K ? DataType.Q8_0
             : t == DataType.Q2_K || t == DataType.Q3_K ? DataType.Q4_0
-            : t == DataType.IQ4_XS ? DataType.IQ4_NL
+            : t == DataType.IQ4_XS || t == DataType.IQ1_S || t == DataType.IQ1_M || t == DataType.IQ2_XXS || t == DataType.IQ2_XS
+                || t == DataType.IQ2_S || t == DataType.IQ3_XXS || t == DataType.IQ3_S ? DataType.IQ4_NL
             : null;
 
     /// <summary>MoE router weights (llama.cpp's <c>ffn_gate_inp</c>), which llama.cpp keeps as they are.</summary>
@@ -283,6 +285,50 @@ public static class PackageQuantizer
         {
             options.Log($"{unknown.Count} importance matrix entr{(unknown.Count == 1 ? "y matches" : "ies match")} no weight: {string.Join(", ", unknown.Take(8))}{(unknown.Count > 8 ? ", ..." : "")}");
         }
+    }
+
+    /// <summary>
+    /// llama.cpp's <c>tensor_requires_imatrix</c> check ("Missing importance matrix for tensor ... in a very low-bit quantization"): a
+    /// converted weight whose type needs importance data (iq1 / iq2 / iq3_xxs, q2_k in a <c>Q2_K_S</c> mix; never the embedding table or
+    /// the output head), or whose encoder cannot run without it, must have an entry. A dry run only logs the weights.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A weight that needs importance data has none.</exception>
+    private static void CheckRequiredImportance(ModelDefinition definition, IReadOnlyList<WeightQuantizeDecision> decisions, PackageQuantizeOptions options)
+    {
+        var missing = new List<WeightQuantizeDecision>();
+        foreach (var d in decisions)
+        {
+            if (!d.Converted || ImportanceFor(definition.Weights[d.Name], d.To, options) is not null)
+            {
+                continue;
+            }
+
+            bool llama = options.Mix is { } mix
+                ? mix.WeightRequiresImportance(d.To, QuantizationMixModel.CategoryOf(d.Name))
+                : QuantizationMixModel.CategoryOf(d.Name) is not (WeightCategory.TokenEmbedding or WeightCategory.Output)
+                    && (d.To == DataType.IQ3_XXS || d.To == DataType.IQ2_XXS || d.To == DataType.IQ2_XS || d.To == DataType.IQ2_S
+                        || d.To == DataType.IQ1_M || d.To == DataType.IQ1_S);
+            if (llama || options.Requantizer.RequiresImportance(d.To))
+            {
+                missing.Add(d);
+            }
+        }
+
+        if (missing.Count == 0)
+        {
+            return;
+        }
+
+        string list = string.Join(", ", missing.Take(8).Select(d => $"{d.Name} ({d.To.Name})")) + (missing.Count > 8 ? ", ..." : "");
+        if (options.DryRun)
+        {
+            options.Log?.Invoke($"{missing.Count} weight(s) need importance matrix data: {list}");
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"{missing.Count} weight(s) need importance matrix data for their very low-bit type (as llama.cpp's tensor_requires_imatrix), "
+            + $"but {(options.Importance is null ? "no importance matrix was given" : "the importance matrix has no entry for them")}: {list}");
     }
 
     private static double BitsPerElement(DataType t) => t.BlockBytes * 8.0 / t.BlockSize;

@@ -161,6 +161,7 @@ public sealed class StreamedExpertsTests
     public void StreamedSelectedExpertsMatchTheGpu()
     {
         Gpu.Require();
+        RequireStreamedWeights();
         var mapped = new List<NativeSource>();
         try
         {
@@ -214,6 +215,18 @@ public sealed class StreamedExpertsTests
         }
     }
 
+    /// <summary>
+    /// Skips on devices whose compilations keep every weight (<see cref="IComputeDevice.StreamsWeights"/> false: Metal), where the
+    /// planner makes no streamed segments (#294: the Metal kernel suite failed these with "0 streamed segments").
+    /// </summary>
+    private static void RequireStreamedWeights()
+    {
+        if (!Gpu.Device!.StreamsWeights)
+        {
+            Assert.Skip("The device does not stream weights.");
+        }
+    }
+
     [Theory]
     [InlineData(40, 1)]
     [InlineData(40, 2)]
@@ -221,6 +234,7 @@ public sealed class StreamedExpertsTests
     public void StreamedAndCpuExpertsMatchTheCpu(int rows, int buffers)
     {
         Gpu.Require();
+        RequireStreamedWeights();
         var graph = BuildGraph(out var x, out var ids, out var slotWeights);
         var split = new PlacementOptions
         {
@@ -474,6 +488,7 @@ public sealed class StreamedExpertsTests
     public void StreamedIqExpertsMatchTheGpu()
     {
         Gpu.Require();
+        RequireStreamedWeights();
         const int hidden = 256;
         const int inner = 256;
         const int rows = 40;

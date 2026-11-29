@@ -64,9 +64,6 @@ internal static unsafe partial class IntGemm
     /// </summary>
     public static bool Enabled { get; } = s_kind != KindNone && Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM") != "0";
 
-    /// <summary>Whether the tile is a VNNI one (avx512vnni / avxvnni).</summary>
-    public static bool Vnni => s_kind is Kind512Vnni or Kind256Vnni;
-
     /// <summary>
     /// Whether the tier shifts the codes of formats whose codes reach 128 by -128 (the 128 · a · sum(q) goes into the offsets):
     /// x86 without VNNI multiplies |u - 128| · sign(q, u - 128) (<see cref="SignBytes"/>), Arm64 <c>sdot</c> multiplies the signed

@@ -14,7 +14,7 @@ public class CpuThreadJobTests
         for (int round = 0; round < 20; round++)
         {
             var hits = new int[count];
-            pool.Run(count, 5, i => Interlocked.Increment(ref hits[i]), null, caches);
+            pool.Run(count, 5, i => Interlocked.Increment(ref hits[i]), caches);
             Assert.All(hits, h => Assert.Equal(1, h));
         }
     }
@@ -25,7 +25,7 @@ public class CpuThreadJobTests
     {
         // Workers that never show up: the caller alone must still run all items, whichever cache it starts in.
         var hits = new int[100];
-        var job = new CpuThreadJob(i => hits[i]++, hits.Length, 3, null, caches);
+        var job = new CpuThreadJob(i => hits[i]++, hits.Length, 3, caches);
         job.Work(0);
         Assert.True(job.IsComplete);
         Assert.All(hits, h => Assert.Equal(1, h));

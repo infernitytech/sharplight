@@ -46,9 +46,9 @@ internal sealed class CpuThreadPool
     /// <see cref="CpuThreadJob"/>). Not reentrant: callers serialize through <see cref="CpuParallel"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public void Run(int count, int helpers, Action<int> body, CpuWeightPrefetch? prefetch = null, int caches = 1)
+    public void Run(int count, int helpers, Action<int> body, int caches = 1)
     {
-        var job = new CpuThreadJob(body, count, Math.Min(helpers, _workers), prefetch, caches);
+        var job = new CpuThreadJob(body, count, Math.Min(helpers, _workers), caches);
         lock (_gate)
         {
             Volatile.Write(ref _job, job);

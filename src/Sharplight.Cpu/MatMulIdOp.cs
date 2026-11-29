@@ -44,19 +44,18 @@ internal sealed unsafe class MatMulIdOp : CpuOp
 
     /// <summary>
     /// Items from which an expert runs as an integer GEMM (<see cref="IntGemm"/>) instead of one integer dot per (row, item): by default
-    /// <see cref="IntGemmMinItemsNoVnni"/> on the tiers without VNNI, <see cref="MatMulOp.IntGemmMinRows"/> (16) on the VNNI tiers;
-    /// always above <see cref="FusedRowsMax"/>, so a verification step's items stay on the row-invariant dots
-    /// (<c>SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS</c> overrides, for measurements).
+    /// <see cref="IntGemmMinItemsDefault"/>, always above <see cref="FusedRowsMax"/>, so a verification step's items stay on the
+    /// row-invariant dots (<c>SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS</c> overrides, for measurements).
     /// </summary>
     private static readonly int IntGemmMinItems =
-        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS"), out var v) && v > FusedRowsMax ? v
-        : IntGemm.Vnni ? MatMulOp.IntGemmMinRows : IntGemmMinItemsNoVnni;
+        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS"), out var v) && v > FusedRowsMax ? v : IntGemmMinItemsDefault;
 
     /// <summary>
-    /// The expert GEMM threshold on the AVX2 / v128 tiles (#290, benchmarks §169.4: with the cheaper panel packing, 6-8 items beat 16 by
-    /// 3-8 % on granite-4.0-h-tiny prefill 64 / 128 on the avx2 tier; the VNNI tiers were not measured and keep 16).
+    /// The expert GEMM threshold on every tile (#290, benchmarks §169.4: 6-8 items beat 16 by 3-8 % on granite-4.0-h-tiny prefill 64 / 128
+    /// on the avx2 tier; #309, §174: on avx512vnni / avxvnni an expert of 8 items takes 0.45-0.7x the int-dot time on the GEMM, 1 and
+    /// 8 threads, Q8_0 and Q4_K, prefill end to end within noise of 16).
     /// </summary>
-    private const int IntGemmMinItemsNoVnni = 8;
+    private const int IntGemmMinItemsDefault = 8;
 
     /// <summary>Activation tiles an integer-GEMM unit keeps at least when an expert's tiles are split into row blocks.</summary>
     private const int GemmMinTilesPerBlock = 4;

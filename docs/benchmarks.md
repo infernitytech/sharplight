@@ -22602,7 +22602,95 @@ What remains: the significance pass's "decode a sign after a 1" branch is inhere
 the counter check before BYTEIN mispredicts about once per byte. Instruction counts are about unchanged (the branch-free decision
 costs ALU work); the gain is the halved branch misses.
 
-## 175. ONNX CPU: prefetching the next steps' conv weights during the steps before them (opt-in, no gain: ResNet-50 b1 14.46-14.85 ms off, 14.71-14.73 on, on one CCD; 8.75-9.72 / 8.95-9.05 on two) — the late 7x7x512 convs lose only ~10 % to their cold weights on this host (AMD EPYC 7663, 7 / 14 / 112 threads) (2026-11-29)
+## 174. MoE integer GEMM on the VNNI tiers: PackB is ~40 % of an expert panel on avx512vnni (decode, not the interleave), and the 8-item threshold wins there too (an 8-item expert takes 0.45-0.7x the int-dot time), so it is 8 on every tier (AMD Ryzen 9 9950X, avx512vnni / avxvnni / avx512 / avx2) (2026-11-29)
+
+Follow-up of §169 (issue #309). Host: fedora-blackwell (Zen 5, all x86 tiers via `SHARPLIGHT_CPU_ISA`), shared with other agents'
+jobs at a load average of 6-57 (heavy DRAM traffic at times). Raw data: [`bench/results/s174`](../bench/results/s174).
+
+### 174.1 PackB against the tiles
+
+`IntGemmTests.PanelPackVersusTiles` (one thread, core 14; `micro.2.txt`) now also times the `IntDot.Decode` calls alone. Panel: NR rows
+of K = 1536 against 12 tiles of 4 items (granite's gate projection, ~48 items per expert).
+
+| tier (tile) | format | PackB | of which decode | 12 tiles | PackB share |
+|---|---|---:|---:|---:|---:|
+| avx512vnni (4x32) | Q8_0 | 3.63 µs | 1.72 µs | 5.82 µs | 38 % |
+| avx512vnni (4x32) | Q4_K | 4.16 µs | 2.33 µs | 5.79 µs | 42 % |
+| avxvnni (4x16) | Q8_0 | 1.86 µs | 0.88 µs | 5.50 µs | 25 % |
+| avxvnni (4x16) | Q4_K | 2.05 µs | 1.19 µs | 5.56 µs | 27 % |
+| avx512 (4x16, sign bytes) | Q8_0 | 2.19 µs | 0.90 µs | 6.44 µs | 25 % |
+| avx2 (4x8, sign bytes) | Q8_0 | 1.03 µs | 0.44 µs | 5.31 µs | 16 % |
+
+So on avx512vnni the packing is still a big share of a MoE panel. But on avx512vnni Q8_0, skipping parts of PackB (a temporary
+switch, not committed) showed that the SSE2 4 x 4 interleave costs only ~0.75 µs and the per-row multiplier / offset scatter ~0.4 µs.
+The rest is the decode itself plus the writes to and reads from its scratch. AVX-512 16 x 16 and AVX2 8 x 8 int32 transposes (16 / 8 rows
+decoded per pass, one 64- / 32-byte store per step) were tried and measured the same as the 4 x 4 ones (3.75 vs 3.65 µs, 1.69 vs
+1.73 µs), so they were not kept. Decoding Q8_0 / Q4_K straight into the panel layout (no scratch round trip) could save ~1 µs per
+avx512vnni panel at most, ~10 % of an expert's GEMM. In a real prefill the 107 MB of expert weights per call stream from DRAM (§169.3), which
+leaves less to gain (follow-up #321).
+
+### 174.2 The item threshold, per expert
+
+`MoeIntGemmTests.ItemThreshold` (new, `SHARPLIGHT_BENCH=1`) runs one MatMulId in which each of 8 experts gets exactly n items, best of
+31 runs. Eight experts keep the weights in L3, so other jobs' DRAM traffic moves the numbers less than with 64 experts (tried first, ±30 %).
+Each process runs once with `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS=5` (all experts on the GEMM) and once with `=1000000` (all on the
+int-dot rows). `crossover.sh` alternates the two over 3 rounds, at 1 thread (core 14) and 8 threads (cores 8-15). `crossover.py` prints
+GEMM time / int-dot time from the minimum over the rounds (< 1: the GEMM is faster). n = 4 always runs on the dots (the threshold stays
+above `FusedRowsMax`), so the n = 4 column is only a noise check.
+
+| tier | threads | shape | n = 6 | n = 8 | n = 12 | n = 16 |
+|---|---:|---|---:|---:|---:|---:|
+| avx512vnni | 1 | Q8_0 1536 → 1024 | 0.73 | 0.59 | 0.45 | 0.37 |
+| avx512vnni | 1 | Q8_0 512 → 1536 | 0.54 | 0.45 | 0.37 | 0.35 |
+| avx512vnni | 1 | Q4_K 1536 → 1024 | 1.34 | 1.00 | 0.83 | 0.45 |
+| avx512vnni | 1 | Q4_K 512 → 1536 | 0.84 | 0.65 | 0.56 | 0.47 |
+| avx512vnni | 8 | Q8_0 1536 → 1024 | 0.44 | 0.43 | 0.66 | 0.51 |
+| avx512vnni | 8 | Q4_K 1536 → 1024 | 0.87 | 0.71 | 0.76 | 0.63 |
+| avxvnni | 1 | Q8_0 1536 → 1024 | 0.61 | 0.48 | 0.38 | 0.37 |
+| avxvnni | 1 | Q4_K 1536 → 1024 | 0.84 | 0.71 | 0.57 | 0.50 |
+| avxvnni | 8 | Q8_0 1536 → 1024 | 0.61 | 0.46 | 0.37 | 0.34 |
+| avxvnni | 8 | Q4_K 1536 → 1024 | 0.75 | 0.67 | 0.61 | 0.57 |
+| avx512 | 1 | Q4_K 1536 → 1024 | 0.97 | 0.84 | 0.71 | 0.64 |
+| avx2 | 1 | Q4_K 1536 → 1024 | 1.11 | 0.81 | 0.66 | 0.60 |
+| avx2 | 8 | Q4_K 1536 → 1024 | 1.76 | 1.37 | 0.87 | 0.91 |
+
+(All rows: `crossover.txt`.) On both VNNI tiers an expert with 8 items is faster on the GEMM for every shape and thread count (0.43-0.71,
+1.00 once). At 6 items Q4_K can still lose (1.34). That matches the avx2 result of §169.4, where 6-8 items were best end to end, and the
+same table confirms 8 for the tiers without VNNI (avx2 Q4_K at 8 threads, the one row above 1 at n = 8, is noisy: 1.02 at n = 10).
+
+### 174.3 End to end
+
+`threshold.txt` (best prefill of 5, 2 rounds) and `profile.txt` (`SHARPLIGHT_CPU_PROFILE=1` prefill-table MatMulId time summed over the
+bench's passes, 4 rounds; 16 threads on cores 0-15, `--cpu --batch 512`). Min / median over the rounds, MatMulId ms:
+
+| tier | model, prompt | 8 items | 16 items |
+|---|---|---:|---:|
+| avx512vnni | granite-4.0-h-tiny Q8_0, 64 | 1029 / 1102 | 966 / 1071 |
+| avx512vnni | granite, 128 | 1144 / 1359 | 1221 / 1424 |
+| avx512vnni | GigaChat4 cut Q4_K_M, 64 | 405 / 414 | 382 / 409 |
+| avx512vnni | GigaChat4 cut, 128 | 419 / 452 | 414 / 437 |
+| avxvnni | granite, 64 | 1033 / 1122 | 1055 / 1167 |
+| avxvnni | granite, 128 | 1392 / 1431 | 1413 / 1446 |
+| avxvnni | GigaChat4 cut, 64 | 402 / 417 | 397 / 425 |
+| avxvnni | GigaChat4 cut, 128 | 451 / 496 | 456 / 485 |
+
+The differences (-6 % to +6 %) are within this host's noise (the rounds of one setting spread by 10-40 %), and the prefill tok/s in
+`threshold.txt` spread just as much. `threshold.noisy.txt` is an aborted first sweep at load 17-57. With the experts streaming from
+DRAM, the threshold moves the MoE op by a few percent at most, so the decision follows 174.2.
+
+### 174.4 The change
+
+`MatMulIdOp.IntGemmMinItems` is 8 on every tier (`IntGemmMinItemsDefault`); the `IntGemm.Vnni` split and the property are gone.
+`SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS` still overrides. VNNI experts with 8-15 items now give the integer GEMM's result instead of the
+dots', the same kind of item-count dependence as before (§162.1), and verification steps (≤ `FusedRowsMax` items) stay on the dots.
+`IntGemmTests.PackBMatchesScalarInterleave` (#290) also failed on avx512vnni / avxvnni for signed chunks, which those tiers never pack;
+#316 fixed that on main meanwhile (same test change).
+
+Tests: Sharplight.Cpu.Tests 2163 pass (default = avx512vnni, and `scalar`); the IntGemm / MoeIntGemm / MatMulId / IntDot classes pass
+under `SHARPLIGHT_CPU_ISA=avx512vnni|avxvnni|avx512|avx2|v128` and with `v128` + `SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`. Item 3 of the
+issue (an AdvSimd `zip1` / `zip2` `Interleave4` for the Arm64 sdot tile) needs an Arm64 runner (follow-up #322).
+
+## 175. ONNX CPU: prefetching the next steps' conv weights during the steps before them (removed in #317: 5-10 % slower on the Ryzen 9950X with AVX-512, no gain: ResNet-50 b1 14.46-14.85 ms off, 14.71-14.73 on, on one CCD; 8.75-9.72 / 8.95-9.05 on two) — the late 7x7x512 convs lose only ~10 % to their cold weights on this host (AMD EPYC 7663, 7 / 14 / 112 threads) (2026-11-29)
 
 Issue #306 (follow-up of §165.3). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3, 8 CCDs of 7 cores, 32 MB L3 and 512 KB L2 per core,
 AVX2: the kernels take the 6x16 tiles), 8-channel DDR4. The host ran other jobs the whole session (load average 15-25 on 112 CPUs, cores
@@ -22646,8 +22734,130 @@ Two CCDs (14 threads, cores 7-20): off 8.75-9.72, on 8.95-9.05, 4 MB 8.82-9.18. 
   millisecond of spinning the gain is gone (234 / 204 / 225 / 178), and after ~80 ms the loaded lines read like DRAM (218). A window
   that runs megabytes ahead stages weights several milliseconds early, and on this shared host the L3 does not keep them until then.
 
-The switch stays opt-in (`SHARPLIGHT_CPU_WEIGHT_PREFETCH=1` or a window in KiB, `SHARPLIGHT_CPU_WEIGHT_PREFETCH_SLICE` bytes per claim) for
-an A/B on the Ryzen 9950X with AVX-512, where §165.3 measured a larger share of the stream (215-250 µs against 140). That is follow-up
-#317. Also #318: a Winograd weight layout that each CCD's tasks read once, so the `SingleLastLevelCache` condition of §165.2 can go.
+The switch was left opt-in (`SHARPLIGHT_CPU_WEIGHT_PREFETCH=1` or a window in KiB, `SHARPLIGHT_CPU_WEIGHT_PREFETCH_SLICE` bytes per claim) for
+an A/B on the Ryzen 9950X with AVX-512, where §165.3 measured a larger share of the stream (215-250 µs against 140): §175.4, after which
+it was removed. Also #318: a Winograd weight layout that each CCD's tasks read once, so the `SingleLastLevelCache` condition of §165.2 can go.
 
-Tests: Sharplight.Cpu.Tests `CpuWeightPrefetchTests` (window arithmetic, pool claims pump the window) and `CpuTopologyTests`.
+### 175.4 Ryzen 9 9950X (#317): slower with AVX-512, so the mechanism is gone
+
+Machine: fedora-blackwell, AMD Ryzen 9 9950X (Zen 5, 2 CCDs of 8 cores, 32 MB L3 per CCD, 1 MB L2 per core, AVX-512), DDR5. Shared
+host (load average ~9 of 32 CPUs from other jobs, which mostly sat on the SMT siblings 16-18), so the 16-thread rows are noisy; the
+one-CCD rows (cores 8-15, 8 threads) are consistent. Same `ab.sh`, 3 interleaved rounds; raw output in `bench/results/s317/`.
+ResNet-50 v1-12 b1, min ms:
+
+| variant (cores 8-15, 8 threads) | round 1 | round 2 | round 3 |
+|---|---:|---:|---:|
+| off (AVX-512) | 4.97 | 5.04 | 5.08 |
+| `=1` (16 MB window, 16 KB slices) | 5.38 | 5.54 | 5.58 |
+| `=4096` (4 MB window) | 5.15 | 5.23 | 5.40 |
+| `=1`, `_SLICE=4096` | 4.98 | 5.03 | 5.12 |
+| `=1`, `_SLICE=65536` | 5.40 | 5.30 | 5.36 |
+| off, `SHARPLIGHT_CPU_ISA=avx2` | 7.93 | 8.10 | 8.16 |
+| `=1`, avx2 | 8.24 | 8.23 | 8.30 |
+| `=4096`, avx2 | 8.11 | 8.24 | 8.16 |
+
+A temporary variant with plain loads instead of `prefetcht1` (the loads stay in the L3, see below) was slower as well: off 4.95-5.04,
+`=1` 5.21-5.24, loads 5.29-5.30, loads with a 4 MB window 5.13-5.14, and with 4 KB slices 5.06-5.11. Two CCDs (cores 0-15, 16 threads):
+off 4.05 / 4.08 / 4.72, `=1` 5.05 / 4.25 / 4.85, `=4096` 5.21 / 4.40 / 4.67. Mask R-CNN-12 on the photo references of §165.1
+(`make_photo_refs.py bus.jpg`, 640 x 480, 10 runs): cores 8-15 off 138.7 / 139.8, on 142.1 / 141.4 (+1-2 %); 16 threads were too
+noisy to rank (off 112.8-171.9, on 119.5-174.2, `=4096` 119.3-175.2), and Faster R-CNN-12 likewise (off 84.5-101.9, on 93.2-104.5).
+Off was never beaten.
+
+* **Per-op minima** (`SHARPLIGHT_CPU_PROFILE=min`, cores 8-15): the three 1x512x7x7 3x3 convs take 212-214 µs off and 201-215 on
+  (sum 638 → 627 µs, -11 µs), but the prefetch's extra traffic slows the steps it runs in: the 7x7 1x1 convs 88-97 → 92-102 µs, the
+  sums of all Conv.cl.1x1 ops +5-15 %, the final MatMul 157 → 174 µs. Sum of per-op minima 4.875 ms off, 5.082 on.
+* **Retention** (`l3_retention.c`, 8 threads on cores 8-15, 9.4 MB): read right away 165 µs untouched, 215 after `prefetcht1`, 186
+  after `prefetcht2`, but 26 µs (367 GB/s) after loads; after `DELAY=3000000` spin iterations 125 / 106 / 140 / 58, and after 3·10⁸ all
+  read like DRAM (162-194). Zen 5's L3 is a victim cache of the L2s: loaded lines that the L2 evicts do land in the CCD's L3, while
+  software prefetches this far ahead of use mostly do not help. But even the loads variant above, which really stages the weights, lost:
+  the 7x7x512 convs gain less than the prefetching costs the steps that issue it (their own L2 working set and the DRAM bandwidth they
+  share), and with 8 Zen 5 cores the in-op L2 prefetch of §165.3 already keeps those convs within ~1.7x of the 14x14 ones.
+
+So the mechanism was removed (`CpuWeightPrefetch`, `CpuOp.StreamedWeights`, the prefetch parameter of `CpuThreadPool.Run` /
+`CpuThreadJob`, `DiagnosticSwitches.WeightPrefetchKiB` / `WeightPrefetchSlice`, `CpuWeightPrefetchTests`); `CpuTopology.LastLevelCacheBytes`
+stays (MatMulOp uses it). After the removal the branch and main measured the same (4.98-5.05 against 5.04-5.11 ms).
+
+Tests: Sharplight.Cpu.Tests `CpuTopologyTests` (the `CpuWeightPrefetchTests` of #306 went with the mechanism).
+
+## 177. ONNX CPU: Winograd tasks split by last-level cache (CCD) and 8-tile tasks — AVX-512 Winograd from batch 16 on any topology (ResNet-50 3x3 convs on 16 threads over two CCDs: b16 26.9 → 21.3 ms, b32 53.8 → 39.5 ms against main's direct conv; Mask R-CNN mask head 12.9 → 8.4 ms) (AMD Ryzen 9 7950X, shared host) (2026-11-29)
+
+Issue #318 (follow-up of §165.2 / #306). Machine: fedora-ws, AMD Ryzen 9 7950X (Zen 4, two CCDs of 8 cores, 1 MB L2 per core, 32 MB L3
+per CCD), shared with other projects' jobs the whole session (load average 10-40 on 32 logical CPUs): model minima of the same build
+moved by up to 2x between processes, so the comparisons rest on per-shape sums of per-op minima (`SHARPLIGHT_CPU_PROFILE=min`,
+`bench/results/onnx-cpu-318/perop.sh`), best of 3-6 interleaved rounds, with the direct 7x7x512 convs (same plan in every variant)
+as a noise control. Raw data: [`bench/results/onnx-cpu-318/`](../bench/results/onnx-cpu-318) (`v1.jsonl` split variants, `v4.jsonl`
+task sizes, `ccd1.jsonl` one CCD, `ab.jsonl` final A/B, `ab.sh` / `summarize.py` to rerun).
+
+### 177.1 Where Winograd loses on two CCDs
+
+Isolated (`WinogradConvTests.Throughput`, hot input and weights, b16) Winograd scales 2x from 8 threads on one CCD to 16 on both
+(256 ch 14x14: 1958 → 841 µs). Inside ResNet-50 at b16 it did not: per-shape sums 64 ch 6.1 → 5.2 ms, 128 ch 6.3 → 5.5, 256 ch 11.3 → 9.6,
+while the direct conv halves (10.4 → 5.1, 13.4 → 6.9, 19.5 → 10.5). The difference to the isolated case is that the input is freshly
+written by the producing 1x1 conv on cores of both CCDs and the weights arrive cold. The L1 fill sources (Zen 4 PMC 0x44
+`LsAnyFillsFromSys`, user mode, whole process, `fills.c`: perf is not installed) do not show a cross-CCD flood: "near cache" fills (another
+CCX) were ~48M for direct and Winograd alike over 25 runs, DRAM fills 395M (direct) / 365M (Winograd) on two CCDs against 190M / 329M on one.
+(The counter sees L2-prefetched lines as L2 hits, so it undercounts streamed operands.) The time goes to the schedule instead:
+
+### 177.2 Tasks split by last-level cache
+
+`CpuParallel.For(n, body, caches)` / `CpuThreadJob(…, caches)`: with `caches` > 1 the items form one contiguous range per L3 instead of
+one per participant; each participant starts in the range of the cache its CPU belongs to (`CpuTopology.CurrentLastLevelCache`:
+`Thread.GetCurrentProcessorId` → the sysfs `shared_cpu_list` groups of the affinity list, `CpuTopology.LastLevelCaches`), the
+participants of one CCD claim that range's items in order, and ranges are stolen as before. Winograd's tasks are panel-major, so the
+threads of one CCD run the tasks of the same panel blocks at the same time and each CCD fetches its half of the transformed weights once
+into its own L3 (with one panel block each CCD takes half the tiles). Per-shape sums, ResNet-50 b16, 16 threads on cores 0-15 (`v1.jsonl`, µs):
+
+| shape (convs) | direct | Winograd, per participant | Winograd, per CCD | per CCD, tile-major order |
+|---|---:|---:|---:|---:|
+| 64x56x56 (3) | 5102 | 5214 | 5508 | 5390 |
+| 128x28x28 (4) | 6859 | 5500 | 5475 | 5444 |
+| 256x14x14 (6) | 10475 | 9566 | **7836** | 9538 |
+
+Tile-major order (each CCD all panels of half the tiles, aligned with the producer's pixel ranges) lost the 256-channel gain.
+
+### 177.3 Smaller tasks
+
+The 64- and 128-channel convs still did not scale. Their plans had 32-tile tasks (`ScratchBytes` 640 KiB of transformed input and
+products, plus up to 590 KB of weight block and the input patches through a 1 MB L2). Lowering the bound (`v4.jsonl`, split per CCD,
+best of 5, µs, b16 / b32):
+
+| scratch bound | 64x56x56 | 128x28x28 | 256x14x14 | 3x3 sum b16 | 3x3 sum b32 |
+|---|---:|---:|---:|---:|---:|
+| direct conv | 5030 | 6670 | 10111 | 27118 | 53759 |
+| 640 KiB, per participant (main's Winograd) | 4753 | 5139 | 8913 | 24659 | 45243 |
+| 640 KiB, per CCD | 5004 | 5327 | 7651 | 23151 | 45550 |
+| 320 KB, per CCD (16-tile tasks) | 4054 | 5152 | 7366 | 21687 | 44340 |
+| 200 KB, per CCD (8-tile tasks) | 3780 | 4795 | 7571 | **21316** | **41374** |
+
+`ScratchBytes` is now 192 KiB: every ResNet-50 / Mask R-CNN shape gets tasks of one 8-tile micro-kernel group (64 ch `1x392`, 128 ch
+`1x98`, 256 ch `2x32` at b16; the mask head `2x64`). The planner also prices, when split by cache, each CCD's reads of its panel blocks'
+weights and its tiles' input from memory or the other CCD (`MemoryBytesPerSecond` 5e10, constant for one cache); it changes no plan of these
+models (the scratch bound decides), but keeps one panel block from being chosen for large weights on many-CCD parts. With the split and
+the smaller tasks the topology condition is gone: `auto` runs Winograd with AVX-512 from batch 16 everywhere, `CpuTopology.SingleLastLevelCache`
+was removed. `SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1` restores per-participant ranges.
+
+### 177.4 Against main (`ab.sh`, 3 interleaved rounds, default policy, best of rounds; per-shape sums of the 3x3 convs in ms, model min in ms)
+
+main runs the direct conv on two CCDs (topology condition), Winograd with 640 KiB tasks on one.
+
+| model | threads | 3x3 convs main → #318 | model main → #318 |
+|---|---|---:|---:|
+| ResNet-50 b16 | 16, both CCDs | 26.9 → 21.3 (-21 %) | 99 → 96 |
+| ResNet-50 b16 | unpinned (32) | 28.0 → 23.0 (-18 %) | 104 → 106 |
+| ResNet-50 b16 | 8, one CCD | 32.0 → 30.8 | 132 → 127 |
+| ResNet-50 b32 | 16, both CCDs | 53.8 → 39.5 (-27 %) | 231 → 218 (-6 %) |
+| ResNet-50 b32 | unpinned (32) | 53.6 → 43.4 (-19 %) | 242 → 236 |
+| ResNet-50 b32 | 8, one CCD | 63.8 → 62.0 | 278 → 273 |
+| Mask R-CNN photo (mask head, 4 convs 32x256x14x14) | 16, both CCDs | 12.9 → 8.4 (-35 %) | 177 → 176 |
+| Mask R-CNN photo | unpinned (32) | 12.6 → 8.0 (-37 %) | 188 → 184 |
+| Mask R-CNN photo | 8, one CCD | 12.6 → 12.8 | 228 → 228 |
+| ResNet-50 b8, `SHARPLIGHT_CPU_ISA=avx2` | 16, both CCDs | 14.4 → 13.9 | 44 → 41 |
+
+Parity against the ORT references passes on every row. The model totals gain less than the 3x3 convs: at this load they resolve
+only changes above ~5 %, and the 1x1 convs after a Winograd conv read its output from the tasks' tile order. The 8-CCD EPYC 7663 (AVX2,
+Winograd from batch 4 there, now also split into eight ranges) and the Ryzen 9950X were not measured here: follow-ups #333 and #332.
+
+Tests: Sharplight.Cpu.Tests 2387 pass (avx512, `avx2`, `v128`, `scalar`; Winograd / topology / job classes also pinned to one CCD and to
+one CPU), new `CpuThreadJobTests` (every item once with 1 / 2 / 8 cache ranges, one participant steals every range, current cache in
+range), `CpuTopologyTests` (the `auto` batch rule now follows the tier only; a process pinned to one CPU sees one cache),
+`WinogradConvTests.Throughput` / `BottleneckThroughput` with b16 / b32 cases (`SHARPLIGHT_BENCH=1`).
