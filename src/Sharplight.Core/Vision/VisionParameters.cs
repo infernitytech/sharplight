@@ -55,6 +55,12 @@ namespace Sharplight.Vision;
 /// <item><c>media_weight_rows</c>: which rows of an image use the language model's media weight set (layers with <c>media.</c> weights, visual
 /// experts): <c>all</c> (the default) | <c>all_but_last</c> (CogVLM: the end row uses the text weights);</item>
 /// <item><c>image_token</c> (text of the prompt placeholder that expands to the image rows; default <c>&lt;|image_pad|&gt;</c>);</item>
+/// <item><c>image_placeholder</c> (default none): plain text the chat template writes for an image (Kimi K3's
+/// <c>&lt;|kimi_image_placeholder|&gt;</c>, no token of its own); the prompt text has it replaced by <c>image_token</c> before tokenization
+/// (<see cref="WithImageTokens"/>);</item>
+/// <item><c>image_prompt</c> (default none): <c>kimi_k31</c> (<see cref="KimiK31ImagePrompt"/>) writes an image as
+/// <c>&lt;|media_begin|&gt;image WxH&lt;|media_content|&gt;</c>, its rows, <c>&lt;|media_end|&gt;</c> with the original image size, as Kimi K3.1's
+/// processor (<c>make_image_prompt</c>) and llama.cpp do; a frame already around the placeholder is replaced;</item>
 /// <item><c>deepstack_layers</c> (int[], ascending tower layer indices; default none): DeepStack (Qwen3-VL). The output of each listed
 /// layer is merged like the final hidden states and projected by its own merger; the results are appended to the embedding row, which is
 /// then <see cref="EmbeddingWidth"/> = out_hidden_size·(1 + count) wide. The language model adds the k-th appended block to the hidden
@@ -219,6 +225,11 @@ public sealed record VisionParameters
     public const string ImageSliceFrame = "image";
     /// <summary>Name of the output of the vision-encode graph, f32 [M, <see cref="EmbeddingWidth"/>].</summary>
     public const string EmbeddingsOutput = "embeddings";
+    /// <summary>
+    /// <see cref="ImagePrompt"/> of Kimi K3.1: <c>&lt;|media_begin|&gt;</c>, the text <c>image {width}x{height}</c> of the original image size,
+    /// <c>&lt;|media_content|&gt;</c>, the image rows, <c>&lt;|media_end|&gt;</c>.
+    /// </summary>
+    public const string KimiK31ImagePrompt = "kimi_k31";
     /// <summary>The image placeholder of the Qwen-VL chat templates, the default <see cref="ImageToken"/>.</summary>
     public const string DefaultImageToken = "<|image_pad|>";
     /// <summary>Symbol of the patch count N.</summary>
@@ -484,6 +495,24 @@ public sealed record VisionParameters
     public string ImageAttention { get; init; } = CausalImageAttention;
     /// <summary>Text of the prompt placeholder that expands to one row per merged image token.</summary>
     public string ImageToken { get; init; } = DefaultImageToken;
+    /// <summary>
+    /// Plain text the chat template writes for an image instead of <see cref="ImageToken"/> (Kimi K3's <c>&lt;|kimi_image_placeholder|&gt;</c>,
+    /// which the tokenizer splits into ordinary tokens); empty for none. <see cref="WithImageTokens"/> replaces it before tokenization.
+    /// </summary>
+    public string ImagePlaceholder { get; init; } = "";
+    /// <summary>The prompt layout of an image's rows: empty (the architecture's own) or <see cref="KimiK31ImagePrompt"/>.</summary>
+    public string ImagePrompt { get; init; } = "";
+
+    /// <summary>
+    /// <paramref name="prompt"/> with every <see cref="ImagePlaceholder"/> replaced by <see cref="ImageToken"/>, as the model's processor
+    /// replaces the template's placeholder text before tokenization; unchanged without an <see cref="ImagePlaceholder"/>.
+    /// </summary>
+    /// <param name="prompt">The rendered prompt text.</param>
+    public string WithImageTokens(string prompt)
+    {
+        ArgumentNullException.ThrowIfNull(prompt);
+        return ImagePlaceholder.Length > 0 ? prompt.Replace(ImagePlaceholder, ImageToken, StringComparison.Ordinal) : prompt;
+    }
     /// <summary>Per-channel mean of the input normalization.</summary>
     public float[] ImageMean { get; init; } = [0.5f, 0.5f, 0.5f];
     /// <summary>Per-channel standard deviation of the input normalization.</summary>
@@ -650,6 +679,8 @@ public sealed record VisionParameters
             MediaWeightRows = Get("media_weight_rows", AllMediaWeightRows),
             ImageAttention = Get("image_attention", CausalImageAttention),
             ImageToken = Get("image_token", DefaultImageToken),
+            ImagePlaceholder = Get("image_placeholder", ""),
+            ImagePrompt = Get("image_prompt", ""),
             DeepstackLayers = Get("deepstack_layers", Array.Empty<int>()),
             VitMergerLayer = Get("vit_merger.layer", -1),
             ResamplerQueries = Get("resampler.queries", 0),
@@ -892,6 +923,17 @@ public sealed record VisionParameters
         {
             Set("image_token", ImageToken);
         }
+
+        if (ImagePlaceholder.Length > 0)
+        {
+            Set("image_placeholder", ImagePlaceholder);
+        }
+
+        if (ImagePrompt.Length > 0)
+        {
+            Set("image_prompt", ImagePrompt);
+        }
+
         if (DeepstackLayers.Length > 0)
         {
             Set("deepstack_layers", DeepstackLayers);

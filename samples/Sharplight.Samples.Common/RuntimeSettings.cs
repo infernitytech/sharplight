@@ -14,6 +14,8 @@ namespace Sharplight.Samples;
 /// <param name="ProviderName">The GPU provider to use (e.g. <c>metal</c>, <c>vulkan</c>), or <see langword="null"/> for the first available one.</param>
 /// <param name="ExpertsOnDisk">With <paramref name="CpuOffload"/>: leave routed experts that do not fit host memory on disk.</param>
 /// <param name="ExpertCacheBytes">With <paramref name="ExpertsOnDisk"/>: bytes of the expert cache, or null to size it from the free host memory.</param>
+/// <param name="ExactQ8">Single-row products on Q8_0 weights on the f32 matvec (true) or the integer-dot matvec (false); null = the
+/// backend's choice (<c>TaskLoadOptions.ExactSingleRowActivations</c>).</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int DeviceIndex,
@@ -25,4 +27,5 @@ public sealed record RuntimeSettings(
     bool ReducedPrecision = false,
     string? ProviderName = null,
     bool ExpertsOnDisk = false,
-    long? ExpertCacheBytes = null);
+    long? ExpertCacheBytes = null,
+    bool? ExactQ8 = null);

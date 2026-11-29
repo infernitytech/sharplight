@@ -41,8 +41,6 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_NO_REPACK=1</c>: keep Q8_0 and MXFP4 weights in the file layout (no aligned-quants repack).</item>
 /// <item><c>SHARPLIGHT_REPACK_MXFP4=0</c>: keep MXFP4 expert tensors in the file layout (no 16-row-group split into aligned codes
 /// and scales, <c>WeightRepack.Mxfp4Split</c>).</item>
-/// <item><c>SHARPLIGHT_MMVQ_Q8_DECODE=0|1</c>: serve single-row Q8_0 matvecs with the integer-dot matvec too (default off: the
-/// f32 matvec is already at the bandwidth roof there and exact in the activations).</item>
 /// <item><c>SHARPLIGHT_ROW_INVARIANT=n</c>: rows up to which a step computes every row like a single-row step, overriding
 /// <c>CompileOptions.RowInvariantRows</c> (speculative decoding sets it to the verification rows; 0 turns it off).</item>
 /// <item><c>SHARPLIGHT_MMVQ_BLOCK=0</c>: keep the 32-value block formats (Q8_0 as stored, Q4_0, Q5_0, IQ4_NL, MXFP4, and Q4Z / Q8Z / NVFP4 / NVFP4_GS) on the f32
@@ -251,9 +249,6 @@ internal static class DiagnosticSwitches
     /// every target, 0 on none; unset: where the hand-written FP8 GEMM reads them (CUDA).
     /// </summary>
     public static bool? Fp8Grouped { get; } = Environment.GetEnvironmentVariable("SHARPLIGHT_FP8_GROUPED") is { } v ? v != "0" : null;
-
-    /// <summary>True when single-row Q8_0 matvecs use the integer-dot matvec.</summary>
-    public static bool IntDotDecodeQ8 { get; } = IsSet("SHARPLIGHT_MMVQ_Q8_DECODE");
 
     /// <summary>Forced row-invariance bound (<c>SHARPLIGHT_ROW_INVARIANT</c>), or null for the compile option.</summary>
     public static long? RowInvariantRows { get; } = Read("SHARPLIGHT_ROW_INVARIANT") is { } r ? long.Parse(r, CultureInfo.InvariantCulture) : null;

@@ -296,7 +296,13 @@ public static partial class StandardOps
     /// group selection's output (the positions of picked aligned groups of C positions, −1 for positions the row cannot see; every listed group
     /// starts with a visible one). Only the visible positions of the listed groups are candidates: the output is the plain selection over
     /// them (the k best, or all of them in ascending order followed by −1 when there are at most k), e.g. DeepSeek-V4.1's second-level
-    /// selection inside an earlier layer's candidate blocks.
+    /// selection inside an earlier layer's candidate blocks. With <c>sink</c> or <c>local</c> the always picked positions are candidates whether
+    /// their group is listed or not (Kolibri 1.1: the sink and latest positions next to the pool of an earlier layer's block selection).
+    /// Attribute <c>sink</c> (int S, plain selections, default 0): the row's positions [0, S) are always picked, like the <c>local</c> latest ones
+    /// (with groups of one position <c>local</c> counts positions); both count towards <c>k</c>.
+    /// Attribute <c>nvfp4</c> (bool, not with "pooled"): the key cache rows hold [NVFP4-rounded key | raw key] (2·D values); positions are scored
+    /// with the rounded half, and "mean" groups average the raw half and round the mean to NVFP4 (groups of 16 channels, see <see cref="RoundNvfp4"/>)
+    /// before an optional norm and rotation (Kolibri 1.1's block summaries).
     /// Multi-sequence and paged forms as <see cref="CachedAttention"/> (sequence rows [T, 4], runs [U, 4], optional block table; attributes
     /// <c>slots</c>, <c>block_size</c>): row t sees the positions [0, position] of its slot.
     /// </summary>
@@ -305,6 +311,24 @@ public static partial class StandardOps
         var selection = IndexerSelection.From(a);
         var rows = i[0].Shape[0];
         return [new(DataType.I32, selection.PerHead ? new Shape(rows, i[0].Shape[1], Dim.Of(selection.Width)) : new Shape(rows, Dim.Of(selection.Width)))];
+    });
+
+    /// <summary>
+    /// NVFP4 fake quantization (Kolibri 1.1; transformers' <c>nvfp4_fake_quantize</c>, ggml's <c>ggml_round_nvfp4</c>): f32 input of any rank whose last
+    /// dimension is a multiple of 16, f32 output of the same shape. For every group of 16 consecutive values of the last dimension,
+    /// <c>scale = e4m3(clamp(amax / 6, 2^-9, 448))</c> (amax = max |x|; round-to-nearest-even to float8 E4M3FN and back, 2^-9 being its smallest
+    /// subnormal) and <c>y = sign(x) · e2m1(|x| / scale) · scale</c>, where e2m1 rounds to the nearest of {0, 0.5, 1, 1.5, 2, 3, 4, 6} with ties to
+    /// even and saturates at 6 (|v| ≤ 0.25 → 0, &lt; 0.75 → 0.5, ≤ 1.25 → 1, &lt; 1.75 → 1.5, ≤ 2.5 → 2, &lt; 3.5 → 3, ≤ 5 → 4, else 6). The quotient
+    /// is the correctly rounded f32 division x / scale.
+    /// </summary>
+    public static readonly OpSchema RoundNvfp4 = new("RoundNvfp4", OpCategory.Reduction, 1, 1, (i, a) =>
+    {
+        if (i[0].Shape.Rank == 0 || i[0].Shape[-1] is not { IsSymbolic: false } last || last.Fixed % 16 != 0)
+        {
+            throw new ArgumentException($"RoundNvfp4 needs a fixed last dimension that is a multiple of 16, got {i[0].Shape}.");
+        }
+
+        return [new(DataType.F32, i[0].Shape)];
     });
 
     /// <summary>
@@ -320,12 +344,14 @@ public static partial class StandardOps
     /// [first, first + count) of its span; with <c>causal</c> additionally only rows ≤ t (self-attention, so q and k rows
     /// coincide). An empty span yields zeros. Lets one pass attend independently within many concatenated sequences.</item>
     /// </list>
+    /// With attribute <c>disentangled_index</c> a last input follows: DeBERTa's disentangled relative position bias (see
+    /// <see cref="DisentangledAttention"/>).
     /// Batched form (attributes <c>sequence_rows</c> = R &gt; 0 and <c>sequence_keys</c> = L &gt; 0, bidirectional, without spans,
     /// window or position biases): the T query rows are T / R sequences of R rows and the S key rows the same number of
     /// sequences of L rows; query rows [b·R, (b+1)·R) see only key rows [b·L, (b+1)·L). Batched encoders (B images or
     /// sentences) run as one op over [B·R, H, D] queries this way.
     /// </summary>
-    public static readonly OpSchema Attention = new("Attention", OpCategory.Composite, 3, 4, (i, a) =>
+    public static readonly OpSchema Attention = new("Attention", OpCategory.Composite, 3, 5, (i, a) =>
     {
         var q = i[0].Shape;
         var v = i[2].Shape;

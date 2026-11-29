@@ -399,7 +399,9 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             Names: KimiNames(), Extra: KimiExtra("pairwise", "bicubic")),
         // Kimi K3.1: the K2.5 tower with RMS norms and no biases, attention head_count·head_dim wide (clip.vision.attention.head_dim), a bilinear
         // (half-pixel) position grid and patchmergerv2: the 2×2 merge, mm.1 → exact GELU → mm.2 (no biases), then the RMS norm mm.post_norm
-        // (eps 1e-5). No public modeling code: the reference is llama.cpp. The prompt's "image WxH" text after <|media_begin|> is not written yet.
+        // (eps 1e-5). No public modeling code: the reference is llama.cpp. Prompt (kimi_k3_processor.py, llama.cpp's has_prompt_img_size): the
+        // template's plain-text <|kimi_image_placeholder|> becomes <|media_begin|>image WxH<|media_content|>, the rows, <|media_end|>, WxH the
+        // original image size.
         ["kimik31"] = new("latent_decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 65536L * 14 * 14, RopeBase: 10000f, NormType: "rms",
             Names: new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -407,7 +409,10 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["mm.1.weight"] = "vision.merger.up.weight",
                 ["mm.post_norm.weight"] = "vision.merger.out_norm.weight",
             },
-            Extra: KimiExtra("pairwise", "bilinear_half_pixel")),
+            Extra: new Dictionary<string, object>(KimiExtra("pairwise", "bilinear_half_pixel"))
+            {
+                ["image_placeholder"] = "<|kimi_image_placeholder|>", ["image_prompt"] = "kimi_k31",
+            }),
         [DeepseekOcr] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "quick_gelu"),
         [DeepseekOcr2] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 0, RopeBase: 0f, DefaultActivation: "silu"),
     };

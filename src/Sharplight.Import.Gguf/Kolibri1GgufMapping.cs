@@ -6,28 +6,18 @@ namespace Sharplight.Import.Gguf;
 /// The experts are selected by the top-k of the router logits plus the selection bias (<c>exp_probs_b</c>), their weights are the router
 /// activation of the unbiased logits.
 /// </summary>
-internal sealed class Kolibri1GgufMapping : GgufDecoderFamilyMapping, IGgufArchitectureMapping
+/// <remarks>
+/// Kolibri 1.1 files (Aleph-Alpha/Kolibri-1.1-GGUF, llama.cpp PR 32891) add dense leading layers (<c>leading_dense_block_count</c>), sparse
+/// attention in the global layers once <c>attention.indexer.top_k</c> is set (the decoder's key indexer: <c>attention.indexer.types</c> marks
+/// the layers that select pools of <c>attention.indexer.candidate_top_k_blocks</c> blocks of <c>attention.indexer.candidate_block_size</c>
+/// positions, NVFP4 keys and values) and layers reading an earlier layer's keys and values (<c>attention.kv_source_map</c>). llama.cpp fixes the
+/// 8 sink and 128 latest positions and scores with the query heads of key head 0; tiny test files may override them with
+/// <c>attention.indexer.sink_tokens</c>, <c>attention.indexer.local_tokens</c> and <c>attention.indexer.head_count</c>.
+/// </remarks>
+internal sealed class Kolibri1GgufMapping : GgufDecoderFamilyMapping
 {
     /// <inheritdoc/>
     public override IReadOnlyList<string> GgufArchitectures { get; } = ["kolibri1"];
-
-    /// <summary>
-    /// Kolibri 1.1 files (Aleph-Alpha/Kolibri-1.1-GGUF) add layers that reuse another layer's keys and values
-    /// (<c>attention.kv_source_map</c>) and a block-sparse attention indexer on some layers (<c>attention.indexer.types</c>); neither is
-    /// mapped yet, so such a file failed only when the graph was built (a missing k weight) after the header check had accepted it.
-    /// </summary>
-    public IEnumerable<string> Validate(GgufMetadataView gguf)
-    {
-        if (gguf.Raw("attention.kv_source_map") is Array sources && Enumerable.Range(0, sources.Length).Any(i => Convert.ToInt32(sources.GetValue(i)) != i))
-        {
-            yield return "kolibri1: layers sharing another layer's keys and values (attention.kv_source_map, Kolibri 1.1) are not supported yet.";
-        }
-
-        if (gguf.Raw("attention.indexer.types") is Array types && types.Cast<object>().Any(Convert.ToBoolean))
-        {
-            yield return "kolibri1: the block-sparse attention indexer (attention.indexer.types, Kolibri 1.1) is not supported yet.";
-        }
-    }
 
     /// <inheritdoc/>
     protected override void AddHyperParameters(Dictionary<string, object> md, GgufMetadataView g)
@@ -38,5 +28,22 @@ internal sealed class Kolibri1GgufMapping : GgufDecoderFamilyMapping, IGgufArchi
         md[prefix + "attention.sliding_layers"] = sliding;
         md[prefix + "rope.layers"] = sliding;
         md[prefix + "moe.selection_bias_on_logits"] = true;
+        if (g.Int("attention.indexer.top_k", 0) is > 0 and int topK)
+        {
+            int layers = g.Int("block_count");
+            int[] pools = GgufMappingHelpers.PerLayer(g, "attention.indexer.types", layers, 0);
+            md[prefix + "attention.kv_source_layers"] = g.Has("attention.kv_source_map")
+                ? GgufMappingHelpers.PerLayer(g, "attention.kv_source_map", layers)
+                : Enumerable.Range(0, layers).ToArray();
+            md[prefix + "attention.key_indexer.layers"] = Enumerable.Range(0, layers).Select(il => sliding[il] != 0 ? 0 : pools[il] != 0 ? 2 : 1).ToArray();
+            md[prefix + "attention.key_indexer.top_k"] = topK;
+            md[prefix + "attention.key_indexer.sink"] = g.Int("attention.indexer.sink_tokens", 8);
+            md[prefix + "attention.key_indexer.local"] = g.Int("attention.indexer.local_tokens", 128);
+            md[prefix + "attention.key_indexer.heads"] = g.Int("attention.indexer.head_count", g.Int("attention.head_count") / g.Int("attention.head_count_kv"));
+            int blockSize = g.Int("attention.indexer.candidate_block_size");
+            md[prefix + "attention.key_indexer.pool_size"] = blockSize * g.Int("attention.indexer.candidate_top_k_blocks");
+            md[prefix + "attention.key_indexer.block_size"] = blockSize;
+            md[prefix + "attention.key_indexer.nvfp4"] = true;
+        }
     }
 }

@@ -73,6 +73,13 @@ public sealed class RuntimeOptionSet
             + "(e.g. one f16 product in the chunked delta rule of Qwen3.5-style models, and their delta-rule state in bf16).",
     };
 
+    /// <summary><c>--exact-q8</c>.</summary>
+    public Option<bool?> ExactQ8 { get; } = new("--exact-q8")
+    {
+        Description = "true: single-row (decode) products on Q8_0 weights keep f32 activations (the default on CUDA); false: they take "
+            + "the 8-bit integer-dot matvec (the default on Vulkan, faster speculative verification there). Changes greedy output.",
+    };
+
     /// <summary><c>--fp8-block-scaled</c>.</summary>
     public Option<string> BlockScaledFp8 { get; } = CreateBlockScaledFp8();
 
@@ -90,6 +97,7 @@ public sealed class RuntimeOptionSet
         command.Options.Add(ExpertsOnDisk);
         command.Options.Add(ExpertCache);
         command.Options.Add(ReducedPrecision);
+        command.Options.Add(ExactQ8);
         command.Options.Add(BlockScaledFp8);
     }
 
@@ -107,7 +115,8 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(ReducedPrecision),
             parseResult.GetValue(Provider),
             parseResult.GetValue(ExpertsOnDisk),
-            parseResult.GetValue(ExpertCache));
+            parseResult.GetValue(ExpertCache),
+            parseResult.GetValue(ExactQ8));
     }
 
     private IReadOnlyList<string> DisabledFeatures(ParseResult parseResult)

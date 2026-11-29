@@ -23,6 +23,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/.local/share/dotnetup/dotnet` to PATH and set `DOTNET_ROOT` to it) before building. The eval itself exits
   nonzero (a harmless trailing `hash -d`), so don't chain it with `&&`.
 - Build: `dotnet build Sharplight.slnx -c Release`. Keep builds niced on shared machines (`nice -n 10`).
+  The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
+  (`dotnet build bench/BatchBench -c Release`) or they run stale engine DLLs.
 - Tests are xunit v3 executables: `dotnet run --project tests/<Suite> -c Release --no-build` (or `dotnet test`).
 - Many suites need model assets under `~/models` (tiny-* test models, audio, whisper.cpp, sd, onnx) and skip without
   them; the layout table is in docs/handoff/README.md, tiny models are regenerable with `tools/make-tiny-*.py` /
@@ -120,6 +122,14 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   float32 on exactly the file's weights (`tools/inkling2-gguf-to-hf.py` writes them as a checkpoint) rather than with the safetensors
   reference or llama.cpp's own (8-bit activation) numbers. `llamacpp_greedy.c` takes `f32` as 5th argument for an f32 KV cache.
   Community GGUFs can carry a fork converter's key names (unsloth Inkling 2: `qk_clip_threshold`, `d_rel`, ...): read them as fallbacks.
+  Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
+  68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
+  attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are
+  [rounded | raw] keys (`nvfp4`), so block means follow transformers (the mean of raw keys), not llama.cpp. Tiny assets: artifact
+  `models/tiny-kolibri11-issue-192.tar.gz`.
+  On a GPU (#259) the tiny Kolibri 1.1 models are fragile under f16 GEMMs: NVFP4 rounding steps amplify them into flipped indexer picks in
+  prompt-sized passes (1.2 logits on a 37-row pass, 1e-3 with `matrix_f16` off), so `ExtendedFamilyServingTests` runs them with f32 GEMMs.
+  Real-model GPU checks: teacher-force the GPU on the CPU trace's ids (`SHARPLIGHT_TRACE_IDS` + `SHARPLIGHT_TRACE_LOGITS`, deficit of the CPU's token).
   GigaChat4 (#191, docs/model-support.md section 34): tiny models from `mk_tiny_remote_code.py gigachat4` (stage the repo files in
   `$TINY_SOURCE_DIR/gigachat4/` where the HF token is expired) and `mk_tiny_gigachat4_gguf.py`; real-weight references by cutting the GGUF
   (`truncate-gguf-remote.py <local dir> main <file> <out> 0 --select-layers ... --experts E`) and `tools/gigachat4-gguf-to-hf.py` (streams f32
@@ -206,6 +216,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   limit, `PaddedTokenBound`), `rope.layout` `alternating` for Kimi-VL (llama.cpp's converter leaves its q / k unpermuted, and llama.cpp's own kimivl
   graph is wrong there and in its grid resampling: compare Kimi-VL with its remote code, not llama-mtmd-cli). Tiny checkpoints: `mk_tiny_kimi_vl.py`
   writes the published layouts from transformers' native `kimi_k25` (whose `save_pretrained` does not reverse the weight conversion correctly).
+  K3.1's prompt (#167, `image_prompt` `kimi_k31`): the template's plain-text placeholder is swapped for `image_token` in the prompt text
+  (`VisionParameters.WithImageTokens`) and the layout writes `image WxH` (original size) through `MultimodalContext.EncodeText`; compare layouts with
+  `mtmd_prompt_ids.c` (libmtmd chunks, image rows as -1).
   Real K2.5 / K2.6 / K3.1 towers (#169, `KimiVisionTests.Kimi_real_tower_matches_references`): tower only, next to a 1-layer width-7168 stub text
   GGUF (`mk_kimi_stub_text_gguf.py`); assets in artifact `models/kimi-real-towers-issue-169.tar.gz`. libmtmd is 3e-3 to 1.4e-2 off on these towers
   (f16 GELU table, outlier tokens on K3.1): the float32 references are `kimi_k25_gguf_vision_reference.py` / `kimi_k31_gguf_vision_reference.py`.
@@ -228,6 +241,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   not llama-mtmd-cli. MiniCPM-V 4.0's image rows are scaled by the text embedding scale (`embeddings.text_scaled`). openbmb's remote code runs in
   `~/venvs/minicpmv` on fedora-blackwell (torch 2.6 CPU, transformers 4.51), sandboxed (`env -i … HF_HUB_OFFLINE=1`); MiniCPM-V-2_6 is gated, the
   MiniCPM-o-2_6 code has the same processor and tower (but other token ids: compare placeholder text, not ids).
+- DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
+  rows plus the `disentangled_index` attribute, `DisentangledAttention`; CPU AttentionOp and the GPUs' per-(head, query) kernel only). Token
+  classifiers get the `classify_tokens` graph. References: `Fixtures/make_deberta_reference.py` (Embeddings.Tests; fedora-blackwell venv
+  `~/venvs/llama4`, transformers 5.24), real models in `~/models/hf/{deberta-v3-base,deberta-v3-xsmall,DeBERTa-v3-base-mnli-fever-anli,EdgeCoder-31M}`,
+  tiny ones in artifact `models/tiny-deberta-v2-issue-196.tar.gz` (into `~/models/hf`).
 - Quantized HF formats decoded at import (AQLM, HIGGS, VPTQ, EXL2, FP-Quant, SpQR) are checked bit for bit against `tools/*-reference-dense.py`
   (written to `<model>/sharplight-reference/dense.safetensors`) and end to end by `DequantizedCheckpointParityTests` (perplexity within 3 % of
   `tools/dequantized-parity.py <mode>-dense`; runs on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`). SpQR (#23): spqr_quant JIT-builds its CUDA
@@ -275,6 +293,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   count, so a new model needs its exact `cuDeviceGetName` name and SM count; `KnownGpuProfileTests` (GPU-gated) checks a live GPU's entry.
   Studio's *Precompile for other devices…* (#251, `PrecompileTargetsViewModel`) runs local devices and such profiles in one session
   (`PackagePrecompiler.PrecompileAsync(path, providers, DeviceProfileTarget[])`); PTX for a known model needs NVRTC only, no GPU.
+  CUDA profiles also get the binary tier offline (#250, `IOfflineDeviceCodeCompiler`): NVRTC SASS per kernel, `kind=cubin-arch
+  target=sm_XY` (`cubin-arch/<hash>`), matched on compute capability + ABI only; loads prefer `cubin/` (driver JIT), then `cubin-arch/`,
+  then the PTX. Building it re-translates every kernel whose cubin is not stored (`ArchCubinCache`), about 1.5x the PTX-only time.
 - GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
   GPU(s) assigned to your session on multi-GPU machines.
 - Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup (SPIR-V keeps several sharing
@@ -352,9 +373,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (thread reader) and replay with time (`expert_cache_sim.py --read-time T --read-latency L`, admission `A+B`). The CUDA split stays
   non-reproducible text-wise with the race fixed (its share is timed).
   Round 11 (#235, §156): `ExpertReadTuning` — a store that owns its reader times single reads and batches at its first layout, doubles the
-  thread reader's depth (up to 64; `IExpertReader.TryWiden`, io_uring's ring stays at its depth) while throughput still scales, and sets
+  reader's depth (up to 64; `IExpertReader.TryWiden`: threads start, io_uring's ring has room for 64 and caps in-flight reads in software, #257 §157) while throughput still scales, and sets
   `ExpertStore.PredictsAllRanks` when a read alone takes ≥ 8 reads' share of the bandwidth (`ExpertPrefetchOp` then reads every rank unless
-  `_RANKS` / `_MASS` are set). `SHARPLIGHT_EXPERT_READ_AUTO=0` off; an explicit `SHARPLIGHT_EXPERT_READ_DEPTH` keeps the depth. Stores
+  `_RANKS` / `_MASS` are set). `SHARPLIGHT_EXPERT_READ_LATENCY_US` with `SHARPLIGHT_EXPERT_READER=io_uring` emulates the latency on the ring (a linked kernel timeout before each read, so latency + transfer are serial; the thread emulation overlaps them). `SHARPLIGHT_EXPERT_READ_AUTO=0` off; an explicit `SHARPLIGHT_EXPERT_READ_DEPTH` keeps the depth. Stores
   given a reader (tests) don't tune. On fedora-ws (62 GB, shared) big-model CPU runs need `--batch 64`: the automatic 2048 rows OOM.
 - ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
@@ -376,6 +397,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Verification speed: Q8_0 / FP8 verification rows run the f32 split-K matvec at 2-8 columns; on NVIDIA Vulkan that is slow
   unless a workgroup computes several output rows (`InvariantSplitKMatvecRows`, #153, benchmarks §131; check SpecBench k = 1 / 3
   after touching matvec lowering or after driver updates: a slowdown there once went unnoticed for two weeks).
+  Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
+  int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed), f32 matvec on CUDA / Metal (faster there); true / false
+  force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.
 
 ## Style and layout
 

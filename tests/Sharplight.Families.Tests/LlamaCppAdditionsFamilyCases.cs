@@ -45,8 +45,31 @@ internal static class LlamaCppAdditionsFamilyCases
         176847, 59, 16973, 7102, 37229, 459, 30963, 920, 9391, 189003, 44, 167616, 12420, 1928, 7102, 293, 45059, 46];
 
     /// <summary>The cases, appended to the case list of <see cref="FamilyGenerationTests"/>.</summary>
+    // Kolibri 1.1 (tools/mk_tiny_kolibri11.py, transformers' native kolibri1_1): sliding layers and sparse NoPE layers with NVFP4 keys and values,
+    // two pool layers, reindexers and layers reading another layer's keys and values, a dense first layer. The small budgets of tiny-random-kolibri1_1
+    // (top 4 plus 2 sink and 4 latest positions, pools of 4 blocks of 4) make every row past the 10th sparse and past the 16th pooled; smallest
+    // margin 0.023 (step 16). Its GGUF (tools/convert_tiny_kolibri11_gguf.py: llama.cpp PR 32891's converter plus the sink / local keys llama.cpp
+    // fixes at 8 / 128) is checked against the same transformers ids.
+    private static readonly int[] Kolibri11Ids = [176, 502, 1023, 906, 162, 1018, 806, 742, 798, 141, 909, 67, 620, 802, 282, 905, 546, 335, 622, 616, 339, 871, 988, 223];
+
+    // tiny-random-kolibri1_1-llamacpp: llama.cpp's constants (8 sink and 128 latest positions, the query heads of key head 0), top 8, so the rows of
+    // this 237-token prompt past the 144th are sparse (no pools below 16K). transformers and llama.cpp PR 32891 (tools/llamacpp_greedy.c with
+    // LLAMA_GREEDY_FA=0: CPU flash attention rounds the queries to f16, which the NVFP4 rounding amplifies) give the same ids; cut before step 22,
+    // whose top two differ by 0.0056.
+    private const string Kolibri11Prompt = "The old harbor town woke slowly each morning, as the fishing boats creaked against their ropes and the gulls argued over scraps on the stone quay. Marta walked down the hill with a basket on her arm, past the baker who was already sliding trays of bread from the oven, past the school with its faded blue shutters, and past the little square where the men sat playing cards in the shade. She had lived here all her life, and yet every day the light on the water seemed new to her. At the market she bought apples, salted fish, and a bundle of herbs from a woman who told her that rain was coming before the weekend.";
+
+    private static readonly int[] Kolibri11LlamaCppIds = [285, 593, 343, 335, 417, 852, 411, 803, 489, 431, 74, 462, 443, 51, 593, 444, 339, 852, 486, 411, 717, 440];
+
     public static readonly Case[] All =
     [
+        new("tiny-random-kolibri1_1 HF (kolibri1_1 sparse attention, pools, shared KV, transformers)", "hf/tiny-random-kolibri1_1", Prompt, "ids", Kolibri11Ids, "",
+            Tokens: 24, F32KvCache: true),
+        new("tiny-random-kolibri1_1 f32 GGUF (kolibri1 1.1, transformers ids)", "gguf/tiny-random-kolibri1_1-f32.gguf", Prompt, "ids", Kolibri11Ids, "",
+            Tokens: 24, F32KvCache: true),
+        new("tiny-random-kolibri1_1-llamacpp HF (kolibri1_1, llama.cpp constants, transformers)", "hf/tiny-random-kolibri1_1-llamacpp", Kolibri11Prompt, "ids",
+            Kolibri11LlamaCppIds, "", Tokens: 22, F32KvCache: true, Context: 512),
+        new("tiny-random-kolibri1_1-llamacpp f32 GGUF (kolibri1 1.1, llama.cpp PR 32891)", "gguf/tiny-random-kolibri1_1-llamacpp-f32.gguf", Kolibri11Prompt, "ids",
+            Kolibri11LlamaCppIds, "", Tokens: 22, F32KvCache: true, Context: 512),
         // Domyn Edge (domynedge, remote code): sandwich norms, unweighted q norm and weighted k norm, rope only on the sliding-window layers, whose
         // heads are half the size of the full layers' (per-layer head sizes and attention scales). Smallest margin 0.21 (seed 1, weight std 0.08).
         new("tiny-random-domynedge HF (domynedge, remote code)", "hf/tiny-random-domynedge", Prompt, "ids", DomynEdgeIds, ""),

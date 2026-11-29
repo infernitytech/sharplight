@@ -21494,8 +21494,8 @@ throughput / bytes per read says how many reads keep the drive busy; from 8 on t
 ```
 
 `SHARPLIGHT_EXPERT_READ_AUTO=0` turns it off; an explicit `SHARPLIGHT_EXPERT_READ_DEPTH` keeps its depth, explicit
-`SHARPLIGHT_EXPERT_PREDICT_RANKS` / `_MASS` their admission. The io_uring ring is not widened (its depth is fixed at setup; 32 by default,
-#257). The single-read time is the fastest sample: in a first run (`run1/nvme_auto.log`) other jobs' I/O made the NVMe's reads take
+`SHARPLIGHT_EXPERT_PREDICT_RANKS` / `_MASS` their admission. The io_uring ring is not widened (its depth is fixed at setup; 32 by default;
+§157 widens it). The single-read time is the fastest sample: in a first run (`run1/nvme_auto.log`) other jobs' I/O made the NVMe's reads take
 4.2 ms on average of the fastest half (1.6 GB/s measured by the fixed run's probe at the same time), which turned every rank on.
 
 The emulated latency (`SHARPLIGHT_EXPERT_READ_LATENCY_US`) spun (`Thread.Yield`) through the last 1.5 ms of every read; on 64 threads that
@@ -21557,3 +21557,139 @@ DRIVES=lim1000 bench/results/s156/auto.sh $M bench/results/s156/run1 1.3G 128
 
 Next: #257 (io_uring at the tuned depth, spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, Vulkan slot
 imports, GPUDirect Storage, DeepSeek-V3.1 on a read-bound host).
+
+## 157. MoE experts on disk, round 12: the io_uring reader widened by the probe (a 64-entry ring with the reads in flight capped in software) and an emulated latency on the ring (20 ms per read: qd32 → qd64, waits -17 %, 1.35 → 1.67 tok/s; the NVMe stays at qd32) (Gemma 4 26B-A4B UD-Q4_K_S; Ryzen 9 7950X) (2026-11-29)
+
+Issue #257, on top of round 11 (§156), whose probe widened only the thread reader: io_uring's depth was the ring's size, fixed at setup, so the
+default reader on Linux kept 32 reads in flight whatever the drive. Host: fedora-ws (Ryzen 9 7950X, 62 GB, a local NVMe with io_uring,
+Linux 7.1), shared with other agents' jobs (load average 18-33 of 32), so tok/s carry ±15 % noise; misses, bytes and the waits on reads are
+the steadier numbers. Logs are in [`bench/results/s157/run1`](../bench/results/s157/run1).
+
+### 157.1 The reader
+
+`IoUringExpertReader` (src/Sharplight.Core/Runtime/Experts) now sets up a ring with room for `ExpertReadTuning.MaxDepth` = 64 reads (or the
+depth asked for, if more) and caps the reads in flight in software at its depth (32 by default, `SHARPLIGHT_EXPERT_READ_DEPTH`).
+`TryWiden` raises the cap up to the ring's room and queues what waited; it returns false once the ring is full, so the probe's doubling stops
+(`ExpertStore` now takes the reader's reported depth after a widening instead of assuming the doubled one). The ring's 64 entries cost about
+6 KiB.
+
+To measure it, `SHARPLIGHT_EXPERT_READ_LATENCY_US` with `SHARPLIGHT_EXPERT_READER=io_uring` emulates the latency on the ring: every read is
+queued behind a linked kernel timeout (`IORING_OP_TIMEOUT` + `IOSQE_IO_LINK`, `IORING_TIMEOUT_ETIME_SUCCESS` so the expiry does not cancel the
+read; Linux 5.16+), which holds the read's place in flight for the latency without a thread. Without `SHARPLIGHT_EXPERT_READER=io_uring` a
+latency (and any bandwidth limit) still implies the thread reader, as in §151 / §156. The two emulations differ: the ring waits the latency
+*then* transfers, the thread reader overlaps them (a read is due at its start + the latency). On the ring a 5 ms latency plus the transfer of
+32 × 1.8 MB from the real NVMe already keeps the drive near its bandwidth, so the probe does not widen there; from 10 ms on it does.
+
+### 157.2 Runs
+
+CPU (`--cpu --cpu-offload --gpu-mem 6 --experts-on-disk --expert-cache 1.3G --batch 64`; 10.7 GiB of experts in 25 layers on disk), the essay
+prompt of §145, 128 tokens (`uring.sh`). *fixed* is `SHARPLIGHT_EXPERT_READ_AUTO=0` (qd32, best 5), *auto* the default, *threads auto* the
+thread reader under its own (overlapping) latency emulation for reference. Bytes and misses include the prompt pass:
+
+| drive | reader | chosen | decode | misses | read | waited |
+|---|---|---|---:|---:|---:|---:|
+| 20 ms per read | io_uring fixed | qd32, best 5 | 1.35 tok/s | 5,737 | 44.71 GB | 59.41 s |
+| | **io_uring auto** | **qd64, all ranks** | **1.67** | 3,879 | 56.32 GB | **49.56 s** |
+| | threads auto | x64, all ranks | 1.80 | 3,889 | 56.32 GB | 46.14 s |
+| 10 ms per read | io_uring fixed | qd32, best 5 | 2.25 | 5,743 | 44.71 GB | 31.01 s |
+| | **io_uring auto** | **qd64, all ranks** | **2.45** | 3,879 | 56.33 GB | **26.10 s** |
+| | threads auto | x64, all ranks | 2.73 | 3,888 | 56.31 GB | 22.63 s |
+| 5 ms per read | io_uring fixed | qd32, best 5 | 3.02 | 5,742 | 44.71 GB | 17.88 s |
+| | **io_uring auto** | **qd32, all ranks** | **3.18** | 3,883 | 56.34 GB | **14.63 s** |
+| | threads auto | x32, all ranks | 3.64 | 3,888 | 56.34 GB | 10.90 s |
+| NVMe | io_uring fixed | qd32, best 5 | 4.31 | 5,741 | 44.70 GB | 4.15 s |
+| | **io_uring auto** | **qd32, best 5** | 4.28 | 5,738 | 44.70 GB | 4.14 s |
+| | threads auto | x8, best 5 | 4.52 | 5,747 | 44.72 GB | 4.31 s |
+
+The probe's single reads on the ring took 20.62 / 10.55 / 5.54 / 0.50 ms (45 / 30 / 16 / 1.7 reads in flight to keep the drive busy): at 20 and
+10 ms the ring went to 64 (the most it has room for), and every rank was read ahead from 5 ms on; on the NVMe nothing changed. Waits fell by
+17 % / 16 % / 18 % and decode rose by 24 % / 9 % / 5 %. The thread reader waits less at the same nominal latency only because its emulation
+overlaps latency and transfer. All 12 texts are identical.
+
+### 157.3 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests `ExpertReaderTests` (new: io_uring widens up to its room, never narrower, and still reads the file's bytes; a 20 ms latency on the ring reads the same bytes and holds each read in flight: 25 reads 4 at a time take ≥ 7 latencies), `ExpertReadTuningTests` (new: an io_uring with 20 ms per read is widened to ≥ 16 with every rank); whole suite | 1708 / 0 failed / 1 skipped |
+| Sharplight.Cpu.Tests `DiskExpertTests`, `DiskExpertPredictionTests` | 18 / 0 failed |
+
+### 157.4 Reproduce
+
+```bash
+M=~/models/gguf/gemma-4-26B-A4B-it/gemma-4-26B-A4B-it-UD-Q4_K_S.gguf
+DRIVES="lat20000 lat10000 lat5000 nvme" THREADS=1 bench/results/s157/uring.sh $M bench/results/s157/run1 1.3G 128
+```
+
+Next: #264 (spare VRAM as a second tier, GPU prefill from the slots, chunked-pass prediction, Vulkan slot imports, GPUDirect Storage,
+DeepSeek-V3.1 on a read-bound host, a bandwidth limit on the ring).
+
+## 158. Q8_0 single rows on the int-dot matvec on Vulkan, f32 on CUDA (`ExactSingleRowActivations`; Qwen3-8B Q8_0 on CUDA: int-dot single rows +4.7 % kernel time, verification rows equal) (RTX PRO 4500) (2026-11-29)
+
+#157, a follow-up of section 131. Row-invariant MTP verification keeps every verification row on the single-row arithmetic, which for
+Q8_0 was always the f32 split-K matvec `matvec_sk`. NVIDIA's Vulkan driver runs it at 2-4 columns well below the int-dot matvec (27B
+Q8_0, RTX PRO 6000: 4-row step 28.3 ms against 21.8 ms int-dot; SpecBench k = 3 82 against 106.6 tok/s with row invariance off). If Q8_0
+single rows also take the int-dot matvec (as the K-quants have since section 123), verification rows keep its single-row layout
+(`InvariantBucket`) and run at int-dot speed. In exchange, plain greedy output changes, because activations are quantized to q8_1 (what
+llama.cpp's MMVQ path does too).
+
+### 158.1 Change
+
+* New setting `CompileOptions.ExactSingleRowActivations` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`). Null (the default)
+  leaves the choice to the backend: SPIR-V (Vulkan) compiles take the int-dot matvec for Q8_0 single rows, and CUDA (NVRTC) and Metal
+  keep the f32 matvec. True forces f32 and false forces int-dot on every backend. The product owner decided this per provider (#157):
+  on CUDA the f32 form is faster for single rows and equal for verification rows (below). The setting is carried to cluster workers
+  (`CompileOptionsCodec`). CLI: `--exact-q8 true|false`. BatchBench / SpecBench: `--exact-q8 1|0`.
+* The diagnostic switch `SHARPLIGHT_MMVQ_Q8_DECODE` is gone (the setting replaces it).
+* On SPIR-V, Q8_0's int-dot variants now get the explicit `MQ_FMA_CHAIN` sums that the K-quants already use (section 123, #102), so
+  the plain and the row-invariant compiles contract alike on every driver.
+
+### 158.2 CUDA measurements (Qwen3-8B Q8_0, RTX PRO 4500 Blackwell, driver 610.x)
+
+The GPU was shared with another project's training job for the whole session (55-100 % utilization). Step times varied by up to 2x
+(quiet windows: 10.6 ms per one-row step, under load 18-20 ms; `step_*.txt`), so this compares the minimum time per launch from
+`BatchBench --profile` (`prof_ri4_{exact,new}_{1,2}.txt`, `SHARPLIGHT_ROW_INVARIANT=4`, 100 steps). In those files `new` = int-dot,
+`exact` = f32. µs per layer:
+
+| launch | 1 row f32 | 1 row int-dot | 4 rows (invariant) f32 | 4 rows (invariant) int-dot |
+|---|---:|---:|---:|---:|
+| gate / up [4096→12288]x2 | 132.1-132.6 | 132.4-132.7 | 137.8-139.4 | 134.8-135.4 |
+| down [12288→4096] | 67.2-67.7 | 71.3 | 78.9-80.0 | 79.2 |
+| q / k / v | 35.5-36.2 (one `matvec_sk_multi`) | 24.9 + 7.8 + 7.8 | 26.6 + 2 × 10.5-10.9 | 27.3-28.0 + 2 × 9.4-9.5 |
+| o [4096→4096] | 24.4-24.6 | 24.9 | 26.6-27.1 | 27.3-28.0 |
+| x → q8_1 (o and down inputs) | | 2.1 + 1.9 | | 1.9 + 1.9 |
+| **sum per layer** | **261** | **273** | **292** | **291** |
+| lm_head [4096→151936] | 803-806 | 805-806 | 816-850 | 814-821 |
+
+On CUDA, int-dot single rows cost 12 µs per layer (0.44 ms per token over 36 layers, +4.7 %). The causes: q / k / v lose the merged
+f32 launch, the down projection is 4 µs slower, and two activation-quantize launches are added. Verification rows gain nothing, because
+NVRTC's f32 split-K matvec at 4 columns is already as fast as the int-dot matvec (section 131.2: the slow 4-column `matvec_sk` is
+specific to NVIDIA's Vulkan driver). That is why CUDA keeps f32 single rows by default.
+
+Vulkan could not be measured here (the NVIDIA ICD does not initialize in this container). The expected gain is section 131's int-dot
+column (27B Q8_0 4-row step 28.3 → about 21.8 ms). Vulkan's single-row cost and the SpecBench numbers are follow-up #267.
+
+### 158.3 Accuracy
+
+`IntDotAccuracyTests` (now also on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`), Qwen3-0.6B Q8_0, int-dot forced against the f32 matvecs,
+teacher-forced over 89 chunks of 1-3 rows: top-1 agreement 88 / 89 (the flip is at a 3.5 %-of-spread margin), and every row after the
+first within 5 % of the logit spread. The first row (the lone first token) differs by 22 % of the spread with int-dot single rows, against
+under 5 % with f32 single rows. The test's logit bound now starts at the second row; the top-1 check still covers every row.
+
+### 158.4 Tests (CUDA, RTX PRO 4500)
+
+| suite | result |
+|---|---|
+| Sharplight.Vulkan.Tests `*RowInvariance*` (`SHARPLIGHT_TEST_PROVIDER=cuda`), int-dot single rows and the new default | 141 / 0 failed each |
+| Families `VerificationRowInvarianceTests` (Qwen3-0.6B Q8_0 40, Q4_K_M 40 / 700), `IntDotAccuracyTests`, `FamilyGenerationTests`, `LogprobReferenceTests`, `SpeculativeDecodingTests*`, `PrefixCacheParityTests` | 0 failed (most cases skip: models absent here, Vulkan-only cases) |
+| Sharplight.Distributed.Tests | 69 / 0 failed |
+
+Vulkan's row-invariance suites (Q8_0 now has explicit FMA chains on SPIR-V) and `VerificationRowInvarianceTests` with the 27B Q8_0 still
+need a run on the RTX PRO 6000 / RTX 4090 (#267).
+
+### 158.5 Reproduce
+
+```bash
+M=~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf   # unsloth/Qwen3-8B-GGUF
+for q in 1 0; do SHARPLIGHT_ROW_INVARIANT=4 bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 4 --ctx 2048 \
+  --modes greedy --sizes 1,2,3,4 --reps 100 --profile 1,4 --profile-mode greedy --exact-q8 $q; done
+```

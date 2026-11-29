@@ -1,6 +1,6 @@
 // BatchBench <model> [--slots 64] [--ctx 512] [--depth 256] [--sizes 1,2,4,8,16,32,64] [--reps 30] [--profile B[,B...]] [--profile-mode logits|greedy|sampled]
 //            [--modes logits,download,greedy,sampled,no-logits] [--profile-top 40] [--batch 512] [--mixed D+P[x N],...] [--text] [--feedback]
-//            [--warmup 5] [--refill] [--dump-steps <file>] [--log]
+//            [--warmup 5] [--refill] [--dump-steps <file>] [--log] [--exact-q8 0|1]
 // <model> is a GGUF, a .slm package or a Hugging Face safetensors directory.
 // Prefills every slot with --depth random tokens, then times decode steps of the multi-sequence decoder for each batch size
 // (rows = batch size). Modes per step: "logits" = logits downloaded for every row and arg-max taken on the CPU (the path without a
@@ -14,6 +14,8 @@
 // to --depth, so the timed steps run at depths --depth .. --depth + reps - 1 like llama-batched-bench's passes (which clear the cache
 // and prefill again). With --warmup 64 --reps 64 --refill a batch size runs llama-batched-bench -npp D -ntg 64 twice, timing the second.
 // --log: the load log (rows per pass, placement plan) on stderr.
+// --exact-q8 1|0: single-row Q8_0 products on the f32 matvec / the int-dot matvec (LlmLoadOptions.ExactSingleRowActivations; default:
+// the backend's choice, int-dot on Vulkan, f32 on CUDA, #157).
 // --dump-steps <file>: appends one CSV line per timed step (batch, mode, step, wall ms, GPU ms) for statistics of one's own.
 // --profile B prints the per-kernel profile (SHARPLIGHT_VK_PROFILE) of steps with B sequences in --profile-mode (default logits).
 // Per batch size it also prints the dispatch / barrier count of the step and the wall time of the first step at that size in the
@@ -65,6 +67,7 @@ using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
 {
     Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = int.Parse(Opt("--batch", "512")!), KvCacheType = kvType,
     Log = argv.Contains("--log") ? m => Console.Error.WriteLine(m) : null,
+    ExactSingleRowActivations = Opt("--exact-q8") is { } eq ? eq == "1" : null,
 });
 // --kv-tokens N: paged pool size (0: the contiguous per-slot cache; default: the paged default of slots x ctx).
 long? kvTokens = Opt("--kv-tokens") is { } kv ? long.Parse(kv) : null;

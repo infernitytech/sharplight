@@ -61,6 +61,8 @@ public sealed class KimiK31VisionImportTests : IDisposable
         Assert.Equal("alternating", actual.Metadata[a + "rope.layout"]);
         Assert.Equal(65536L * 14 * 14, actual.Metadata[a + "max_pixels"]);
         Assert.Equal("<|media_pad|>", actual.Metadata[a + "image_token"]);
+        Assert.Equal("<|kimi_image_placeholder|>", actual.Metadata[a + "image_placeholder"]);
+        Assert.Equal("kimi_k31", actual.Metadata[a + "image_prompt"]);
     }
 
     private static IEnumerable<(string Name, string DType, long[] Shape, byte[] Data)> ReadTensors(string path)

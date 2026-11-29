@@ -99,6 +99,14 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     /// <exception cref="NotSupportedException">The tower does not take 3-channel input.</exception>
     public PreprocessedImage Process(ImageInput image)
     {
+        var result = ProcessImage(image);
+        result.OriginalWidth = image.Width;
+        result.OriginalHeight = image.Height;
+        return result;
+    }
+
+    private PreprocessedImage ProcessImage(ImageInput image)
+    {
         image.Validate();
         if (p.InChannels != 3)
         {

@@ -153,6 +153,12 @@ internal static partial class KimiVisionHfMapping
         md[a + "resize.mode"] = "navit";
         md[a + "resize.pass_order"] = "pillow";
         md[a + "image_token"] = ImageToken;
+        if (vc.TryGetProperty("mm_projector_type", out var mpt) && mpt.GetString() == "patchmergerv2")
+        {
+            // K3.1's prompt (#167, as the kimik31 mmproj): the template's plain-text placeholder, then <|media_begin|>image WxH<|media_content|>.
+            md[a + "image_placeholder"] = "<|kimi_image_placeholder|>";
+            md[a + "image_prompt"] = "kimi_k31";
+        }
     }
 
     /// <summary>

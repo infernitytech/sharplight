@@ -206,8 +206,9 @@ coopmat shapes, ...; never used for compilation).
   into `LoweringOptions`, lowers, and builds the code-tier `ArtifactTarget`), so the descriptor and every `kernel/<hash>` key are
   identical to a live device of that profile. It lowers, waits for Slang and returns segments that cannot run; no VkInstance,
   VkDevice, memory or pipelines. `DeviceOptions.DisabledFeatures` and the `submission_budget_ms` setting apply as on a live device.
-- `sharplight-convert precompile <slm> --profile <file|name>` stores the code tier for the profile (`--tier binary` is rejected:
-  binaries need the driver, `precompile --device`).
+- `sharplight-convert precompile <slm> --profile <file|name>` stores the code tier for the profile, and the binary tier where the
+  provider compiles device code without the device (`IOfflineDeviceCodeCompiler`: CUDA's per-architecture cubins, `kind=cubin-arch`,
+  [cuda.md](cuda.md#two-stage-precompilation)); for other providers the binaries need the driver (`precompile --device`).
 - Well-known profiles ship embedded in `sharplight-convert` (`profile --list`, `profile --show <name>`), each exported with
   `profile --device` from a real device on the development machine: `rtx-pro-6000-blackwell` (NVIDIA RTX PRO 6000 Blackwell Max-Q,
   driver 610.57.04), `nvidia-no-matrix` (the same export with `--disable-features matrix_f16,matrix_bf16,matrix_int8,matrix_workgroup,bf16`,

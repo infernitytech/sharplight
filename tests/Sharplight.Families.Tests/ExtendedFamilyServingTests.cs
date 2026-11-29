@@ -14,6 +14,14 @@ public class ExtendedFamilyServingTests
 {
     private static readonly string Models = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models");
 
+    /// <summary>
+    /// Models whose Vulkan runs keep the f16 matrix units off. The tiny Kolibri 1.1 checkpoints round their sparse layers' keys and values to
+    /// NVFP4: the f16 GEMMs of prompt-sized passes move some values across a rounding step, and the indexer's picks flip with them (#259; with
+    /// f32 GEMMs a 37-row prompt pass equals token-by-token decoding to 1e-3). The rows per pass differ between the batched and the
+    /// single-sequence run, so only f32 GEMMs make the comparison a check of the indexer's multi-sequence kernels.
+    /// </summary>
+    private static readonly HashSet<string> s_f32Gemms = ["hf/tiny-random-kolibri1_1", "gguf/tiny-random-kolibri1_1-f32.gguf"];
+
     /// <summary>Model paths under ~/models, each on the CPU and on Vulkan.</summary>
     public static TheoryData<string, bool> Cases()
     {
@@ -62,6 +70,9 @@ public class ExtendedFamilyServingTests
             // Round 9: QSA block selection in its sparse regime (budget of two blocks of 4 plus the tail).
             "hf/tiny-random-qwen3.8-flash-next-sparse",
             "gguf/tiny-random-qwen3.8-flash-next-sparse-f32.gguf",
+            // Kolibri 1.1: the key indexer's selection and pools, NVFP4 keys and values, shared KV and pool layers (#192).
+            "hf/tiny-random-kolibri1_1",
+            "gguf/tiny-random-kolibri1_1-f32.gguf",
         ];
         foreach (string model in models)
         {
@@ -79,7 +90,11 @@ public class ExtendedFamilyServingTests
         string path = Path.Combine(Models, name);
         Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 });
+        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        {
+            Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16,
+            DisabledFeatures = vulkan && s_f32Gemms.Contains(name) ? new HashSet<string> { DeviceFeatures.MatrixF16, DeviceFeatures.MatrixF16Small } : new HashSet<string>(),
+        });
         var rng = new Random(3);
         int[][] prompts = [.. new[] { 5, 13, 22, 37 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, 1000)).ToArray())];
         var ct = TestContext.Current.CancellationToken;

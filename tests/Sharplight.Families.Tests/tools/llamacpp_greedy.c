@@ -5,7 +5,8 @@
 //   LD_LIBRARY_PATH=<llama.cpp>/build/bin ./llamacpp_greedy <model.gguf> <prompt> <n_new> [logits: 0/1] [kv cache: f16/f32]
 // The KV cache defaults to llama.cpp's f16; f32 keeps near-tied tiny routers on the reference's experts (Inkling 2 Mini's loop).
 // A prompt "@file" is read from that file. Real checkpoints (#126): LLAMA_GREEDY_CTX (context, default 512), LLAMA_GREEDY_NGL
-// (layers on the GPU of a CUDA / Vulkan build, default 0), LLAMA_GREEDY_THREADS (default 4), LLAMA_GREEDY_REPACK=0 (no CPU repacking). "gaps" lists each step's runner-up id and
+// (layers on the GPU of a CUDA / Vulkan build, default 0), LLAMA_GREEDY_THREADS (default 4), LLAMA_GREEDY_REPACK=0 (no CPU repacking), LLAMA_GREEDY_FA=0 (no flash
+// attention: CPU flash attention rounds the queries to f16, which Kolibri 1.1's NVFP4 key rounding amplifies; #192). "gaps" lists each step's runner-up id and
 // its distance to the greedy logit, for spotting near ties.
 #include "llama.h"
 
@@ -70,6 +71,10 @@ int main(int argc, char ** argv) {
     cp.n_ctx = env_int("LLAMA_GREEDY_CTX", 512);
     cp.n_batch = cp.n_ctx;
     cp.n_ubatch = 512;
+    if (env_int("LLAMA_GREEDY_FA", 1) == 0)
+    {
+        cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+    }
     cp.n_threads = env_int("LLAMA_GREEDY_THREADS", 4);
     cp.n_threads_batch = cp.n_threads;
     if (argc > 5 && strcmp(argv[5], "f32") == 0) {

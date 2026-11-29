@@ -949,7 +949,7 @@ public sealed unsafe class ExpertStore : IDisposable
                     && ProbeReads(tensors, random, 4 * depth) is { } wider)
                 {
                     previous = bandwidth;
-                    depth = Math.Max(2 * depth, _reader.Depth);
+                    depth = Math.Max(depth + 1, _reader.Depth);
                     bandwidth = Math.Max(bandwidth, wider.Bytes / wider.Seconds);
                 }
 

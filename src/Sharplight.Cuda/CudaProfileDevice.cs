@@ -21,8 +21,14 @@ internal sealed class CudaProfileDevice : IComputeDevice
     /// <summary>Records compilations that come without a model-level cache (graphs built in code) into the artifact store.</summary>
     private readonly CompilationArtifacts _ownArtifacts = new();
 
+    /// <param name="profile">The profile.</param>
+    /// <param name="options">Device options.</param>
+    /// <param name="archCubins">
+    /// Also produce the architecture's binary tier (<see cref="CudaCodeGenerator.CreateArchCubinTarget"/>): NVRTC compiles every kernel
+    /// to a cubin for <c>sm_XY</c> as well, recorded as <c>cubin-arch/&lt;hash&gt;</c> in the compilation's cache.
+    /// </param>
     /// <exception cref="ArgumentException">The profile's code target is not <c>ptx_XY</c>.</exception>
-    public CudaProfileDevice(DeviceProfile profile, DeviceOptions options)
+    public CudaProfileDevice(DeviceProfile profile, DeviceOptions options, bool archCubins = false)
     {
         if (!CudaCodeGenerator.TryParseCodeTarget(profile.CodeTarget, out int computeCapability))
         {
@@ -46,10 +52,16 @@ internal sealed class CudaProfileDevice : IComputeDevice
         EnabledFeatures = DeviceFeatures.Effective(Info.Features, options.DisabledFeatures);
         _code = new CudaCodeGenerator(computeCapability, profile.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(profile.SubmissionBudgetMs),
-            options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), CudaCodeGenerator.ComputeUnitsOf(profile.Properties));
+            options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), CudaCodeGenerator.ComputeUnitsOf(profile.Properties), archCubins);
         ArtifactStore = ArtifactStore.For(options);
-        ArtifactTargets = [_code.CreateCodeTarget(Info.Provider)];
+        ArchCubinTarget = archCubins
+            ? CudaCodeGenerator.CreateArchCubinTarget(Info.Provider, computeCapability, NvrtcTranslator.NvrtcVersion is { } nvrtc ? "nvrtc-" + nvrtc : null)
+            : null;
+        ArtifactTargets = ArchCubinTarget is null ? [_code.CreateCodeTarget(Info.Provider)] : [_code.CreateCodeTarget(Info.Provider), ArchCubinTarget];
     }
+
+    /// <summary>The architecture's binary tier this device produces, or null when it produces only the code tier.</summary>
+    public ArtifactTarget? ArchCubinTarget { get; }
 
     /// <summary>The persistent artifact store this device's compilations consult and record into.</summary>
     public ArtifactStore? ArtifactStore { get; }
@@ -61,7 +73,7 @@ internal sealed class CudaProfileDevice : IComputeDevice
 
     public IReadOnlySet<string> EnabledFeatures { get; }
 
-    /// <summary>Only the code tier: cubins need the driver.</summary>
+    /// <summary>The code tier, and the architecture's cubins when the device was created for them (driver cubins need the driver).</summary>
     public IReadOnlyList<ArtifactTarget> ArtifactTargets { get; }
 
     public long AvailableMemory => Info.TotalMemory;
@@ -73,6 +85,11 @@ internal sealed class CudaProfileDevice : IComputeDevice
     public ICompiledSegment Compile(GraphSegment segment, CompileOptions options)
     {
         var cache = options.CacheFor?.Invoke(this) ?? _ownArtifacts.For(this);
+        if (ArchCubinTarget is not null && cache is not null)
+        {
+            cache = new ArchCubinCache(cache);
+        }
+
         var program = _code.Lower(segment, this, options, cache, out var kernels);
         var stopwatch = Stopwatch.StartNew();
         try
@@ -84,6 +101,11 @@ internal sealed class CudaProfileDevice : IComputeDevice
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
         }
 
+        if (ArchCubinTarget is not null && cache is not null)
+        {
+            RecordArchCubins(kernels, cache);
+        }
+
         if (DiagnosticSwitches.LoadTiming)
         {
             Console.Error.WriteLine($"[load] kernels segment {segment.Index}: waited {stopwatch.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}");
@@ -93,6 +115,32 @@ internal sealed class CudaProfileDevice : IComputeDevice
     }
 
     public DeviceProfile CreateProfile() => Profile;
+
+    /// <summary>
+    /// Records the cubin of every kernel that has none in <paramref name="cache"/> yet: NVRTC compiled it next to the PTX
+    /// (<see cref="NvrtcTranslator.ArchCubins"/>), since <see cref="ArchCubinCache"/> serves no PTX without its cubin.
+    /// </summary>
+    /// <exception cref="KernelCompilationException">A kernel has neither a stored cubin nor one NVRTC compiled (it was not translated here).</exception>
+    private void RecordArchCubins(IReadOnlyList<CompiledKernel> kernels, ICompilationCache cache)
+    {
+        var compiled = _code.Translator.ArchCubins!;
+        foreach (var kernel in kernels)
+        {
+            var code = kernel.Code;
+            string key = CudaCodeGenerator.ArchCubinKeyPrefix + kernel.CacheKey;
+            if (LibraryKernel.TryParse(code, out _, out _) || cache.TryGet(key, out _))
+            {
+                continue;
+            }
+
+            if (!compiled.TryGetValue(NvrtcTranslator.ArchCubinKey(code), out var cubin))
+            {
+                throw new KernelCompilationException($"Kernel {kernel.Name}:{kernel.EntryPoint} ({kernel.CacheKey}) has no {CudaCodeGenerator.ArchOf(_code.ComputeCapability)} cubin.");
+            }
+
+            cache.Put(key, cubin);
+        }
+    }
 
     /// <summary>Nothing to release: the device holds no driver objects.</summary>
     public void Dispose()

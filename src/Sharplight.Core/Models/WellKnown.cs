@@ -115,6 +115,11 @@ public static class WellKnown
     /// </summary>
     public const string ClassifyGraph = "classify";
     /// <summary>
+    /// Packed-sequence graph of a token classifier (NER, part-of-speech tagging: <c>*ForTokenClassification</c>) with the inputs of
+    /// <see cref="EmbedGraph"/>: output <see cref="LogitsOutput"/> [T, C], one row of C label logits per token of the packed sequences.
+    /// </summary>
+    public const string TokenClassifyGraph = "classify_tokens";
+    /// <summary>
     /// Packed-sequence graph of a sparse (SPLADE) model with the inputs of <see cref="EmbedGraph"/>: the masked-LM logits of every token,
     /// max-pooled over each sequence and activated as the model's <see cref="Models.CanonicalKeys.SparseActivation"/> says; output
     /// <see cref="SparseEmbeddingsOutput"/> [B, V] (one weight per vocabulary entry, mostly zero).

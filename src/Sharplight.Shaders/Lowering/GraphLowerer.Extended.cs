@@ -11,7 +11,7 @@ namespace Sharplight.Shaders.Lowering;
 /// </summary>
 public sealed partial class GraphLowerer
 {
-    private static string[] ExtendedOpNames => ["LinearAttention", "DeformConv", "Unique", "TfIdf", "TreeEnsemble", "OneVsOne", "LabelEncode", "Dft", "Conv1d", "ConvTranspose1d", "Interpolate1d", "Lstm", "SequenceConv2d", "RelativeAttention"];
+    private static string[] ExtendedOpNames => ["LinearAttention", "DeformConv", "Unique", "TfIdf", "TreeEnsemble", "OneVsOne", "LabelEncode", "Dft", "Conv1d", "ConvTranspose1d", "Interpolate1d", "Lstm", "SequenceConv2d", "RelativeAttention", "RoundNvfp4"];
     private static readonly HashSet<string> s_extendedOps = [.. ExtendedOpNames];
 
     /// <summary>Largest flattened Unique input on the device: the kernels compare every pair of elements.</summary>
@@ -71,6 +71,10 @@ public sealed partial class GraphLowerer
                     && (node.Inputs.Length < 6 || node.Inputs[5].Type == DataType.I32)
                     ? OpSupport.Yes
                     : OpSupport.No("RelativeAttention needs float inputs with fixed head axes");
+            case "RoundNvfp4":
+                return node.Inputs[0].Type == DataType.F32 && node.Inputs[0].Shape[-1] is { IsSymbolic: false } last && last.Fixed % 16 == 0
+                    ? OpSupport.Yes
+                    : OpSupport.No("RoundNvfp4 needs f32 input with a fixed last dimension that is a multiple of 16");
             case "TreeEnsemble":
             case "OneVsOne":
                 return IsFloatType(node.Inputs[0].Type) && !node.Inputs[0].Shape[1].IsSymbolic ? OpSupport.Yes : OpSupport.No($"{op} needs a float [N, F] input");
@@ -97,6 +101,7 @@ public sealed partial class GraphLowerer
             case "Lstm": LowerLstm(n); return true;
             case "SequenceConv2d": LowerSequenceConv2d(n); return true;
             case "RelativeAttention": LowerRelativeAttention(n); return true;
+            case "RoundNvfp4": LowerRoundNvfp4(n); return true;
         }
 
         return false;

@@ -39,6 +39,51 @@ public sealed unsafe class ExpertReaderTests
         _ = AssertReadsMatch(reader);
     }
 
+    /// <summary>
+    /// The ring has room for <see cref="ExpertReadTuning.MaxDepth"/> reads and caps the reads in flight in software: it widens up to that room,
+    /// never narrower, and keeps reading the right bytes.
+    /// </summary>
+    [Fact]
+    public void IoUringWidensUpToItsRoom()
+    {
+        var reader = ExpertReaders.TryCreateIoUring(2, out string? reason);
+        if (reader is null)
+        {
+            Assert.Skip($"io_uring is unavailable here: {reason}");
+        }
+
+        Assert.Equal(2, reader.Depth);
+        Assert.True(reader.TryWiden(8));
+        Assert.True(reader.TryWiden(3));   // never narrower
+        Assert.Equal(8, reader.Depth);
+        Assert.StartsWith("io_uring qd8", reader.Name, StringComparison.Ordinal);
+        Assert.True(reader.TryWiden(1000));   // as far as the ring has room
+        Assert.Equal(ExpertReadTuning.MaxDepth, reader.Depth);
+        Assert.False(reader.TryWiden(ExpertReadTuning.MaxDepth + 1));
+        _ = AssertReadsMatch(reader);
+    }
+
+    /// <summary>
+    /// The emulated latency on the ring (a kernel timeout linked ahead of every read) reads the same bytes and holds each read's place in
+    /// flight for the latency: 25 reads 4 at a time take at least 7 latencies.
+    /// </summary>
+    [Fact]
+    public void IoUringWithALatencyReadsTheFileBytesAfterTheLatency()
+    {
+        const double Latency = 0.02;
+        var reader = ExpertReaders.TryCreateIoUring(4, out string? reason, Latency);
+        if (reader is null)
+        {
+            Assert.Skip($"io_uring is unavailable here: {reason}");
+        }
+
+        Assert.Contains("20000 us latency", reader.Name, StringComparison.Ordinal);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        _ = AssertReadsMatch(reader);
+        double seconds = watch.Elapsed.TotalSeconds;
+        Assert.True(seconds >= 0.95 * 7 * Latency, $"{seconds:0.000} s");
+    }
+
     /// <summary>The default reader is io_uring where it works and the threads otherwise, and says why it fell back.</summary>
     [Fact]
     public void TheDefaultReaderFallsBackToThreads()

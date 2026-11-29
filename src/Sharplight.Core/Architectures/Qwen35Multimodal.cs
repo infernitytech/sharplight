@@ -253,6 +253,8 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         bool lfm2 = vision?.TileLayout == VisionParameters.Lfm2TileLayout;
         bool minicpmv = vision?.TileLayout == VisionParameters.MiniCpmVTileLayout;
         bool llama4 = vision?.TileLayout == VisionParameters.Llama4TileLayout;
+        bool kimiK31 = vision?.ImagePrompt == VisionParameters.KimiK31ImagePrompt;
+        int mediaEnd = kimiK31 ? context.RequireToken(KimiMediaEnd) : -1;
         var toks = new List<int>(tokens.Length);
         var imageIndex = new List<int>(tokens.Length);
         var imageRow = new List<int>(tokens.Length);
@@ -275,15 +277,34 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         }
 
         int img = 0;
-        foreach (var t in tokens)
+        int skip = -1;
+        for (int k = 0; k < tokens.Length; k++)
         {
+            int t = tokens[k];
             if (t != imagePad)
             {
-                Text(t);
+                if (k != skip)
+                {
+                    Text(t);
+                }
+
                 continue;
             }
 
             var im = images[img];
+            if (kimiK31)
+            {
+                KimiK31Layout(context, im, img, toks, imageIndex, imageRow, Text, Rows);
+                if (k + 1 < tokens.Length && tokens[k + 1] == mediaEnd)
+                {
+                    // The frame's own end token: the layout wrote it.
+                    skip = k + 1;
+                }
+
+                img++;
+                continue;
+            }
+
             if (tiled)
             {
                 Idefics3Layout(vision!, context, im, img, Text, Rows);
@@ -345,6 +366,57 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         {
             Tokens = [.. toks], ImageIndex = [.. imageIndex], ImageRow = [.. imageRow], Positions = pos, PositionAxes = axes, NextPosition = nextPosition,
         };
+    }
+
+    private const string KimiMediaBegin = "<|media_begin|>";
+    private const string KimiMediaContent = "<|media_content|>";
+    private const string KimiMediaEnd = "<|media_end|>";
+
+    /// <summary>
+    /// Kimi K3.1's layout (<see cref="VisionParameters.KimiK31ImagePrompt"/>; the processor's <c>make_image_prompt</c>, llama.cpp's
+    /// <c>has_prompt_img_size</c>): <c>&lt;|media_begin|&gt;</c>, the tokens of <c>image {width}x{height}</c> with the image's original size,
+    /// <c>&lt;|media_content|&gt;</c>, the image rows, <c>&lt;|media_end|&gt;</c>. A <c>&lt;|media_begin|&gt;</c> … <c>&lt;|media_content|&gt;</c>
+    /// frame the prompt already wrote right before the placeholder (a processor-rendered prompt, or K2.5's template) is replaced, as is the
+    /// <c>&lt;|media_end|&gt;</c> after it (the caller skips that one).
+    /// </summary>
+    private static void KimiK31Layout(MultimodalContext context, PreprocessedImage image, int img, List<int> toks, List<int> imageIndex,
+        List<int> imageRow, Action<int> text, Action<int, int, int> rows)
+    {
+        int begin = context.RequireToken(KimiMediaBegin);
+        int content = context.RequireToken(KimiMediaContent);
+        if (toks.Count > 0 && toks[^1] == content && imageIndex[^1] < 0)
+        {
+            for (int i = toks.Count - 2; i >= 0 && imageIndex[i] < 0; i--)
+            {
+                if (toks[i] == begin)
+                {
+                    toks.RemoveRange(i, toks.Count - i);
+                    imageIndex.RemoveRange(i, imageIndex.Count - i);
+                    imageRow.RemoveRange(i, imageRow.Count - i);
+                    break;
+                }
+
+                if (toks[i] == content)
+                {
+                    break;
+                }
+            }
+        }
+
+        if (image.OriginalWidth <= 0 || image.OriginalHeight <= 0)
+        {
+            throw new ArgumentException("Kimi K3.1's image prompt needs the original image size (images preprocessed by VisionPreprocessor.Process).");
+        }
+
+        text(begin);
+        foreach (int id in context.Encode(string.Create(CultureInfo.InvariantCulture, $"image {image.OriginalWidth}x{image.OriginalHeight}")))
+        {
+            text(id);
+        }
+
+        text(content);
+        rows(img, 0, image.TokenCount);
+        text(context.RequireToken(KimiMediaEnd));
     }
 
     /// <summary>
