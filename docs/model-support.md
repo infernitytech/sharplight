@@ -4799,16 +4799,22 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
 - **Output.** Turned the way TripoSR's demo shows the object (its +z up becomes +Y up: (x, y, z) → (−y, z, −x)); triangles wind
   counter-clockwise from outside; colours are `round(sigmoid · 255)` (trimesh truncates, so the reference's mean colour is 0.5 lower).
 - **Input preparation** (`TriplaneImagePreparation`): TripoSR's `run.py` removes the background with rembg (U²-Net) unless the image already has
-  an alpha channel. `ImageInput` is RGB, and the engine has no rembg model, so *Remove background* takes the pixels connected to the border
-  within a colour tolerance of the border's median colour as background (works for product shots on plain backgrounds; with no common
-  border colour the image is used as it is). Then the crop / pad of `resize_foreground` (numpy's slicing included) and 50 % gray compositing
-  in 8 bits, then PyTorch's antialiased bilinear resize to 512 and ImageNet normalization.
+  an alpha channel. The client stays format-agnostic and bundles no segmentation model: the caller hands it the cut-out as an 8-bit alpha matte,
+  `MeshGenerationRequest.ForegroundAlpha` (one byte per pixel; #231), typically BiRefNet's / RMBG-2.0's matte (`SemanticSegmentation.Alpha`, section 14,
+  rounded to bytes) or the alpha channel of a cut-out file. Studio's 3D page chains a resident matting model this way. With `RemoveBackground` on and
+  an alpha, the crop box is the pixels with nonzero alpha and the blend is run.py's `rgb · a + (1 − a) · 0.5` in float32, truncated to 8 bits
+  (bit-identical with numpy for every value / alpha pair, `MarchingCubesTests.Preparation_WithAnAlphaMatte_BlendsOnGrayLikeRunPy`). Without an alpha the
+  fallback heuristic takes the pixels connected to the border within a colour tolerance of the border's median colour as background (works for product
+  shots on plain backgrounds, not for photos; with no common border colour the image is used as it is). `RemoveBackground` off ignores the alpha and
+  uses the image as it is (run.py's `--no-remove-bg`). Then the crop / pad of `resize_foreground` (numpy's slicing included) and 50 % gray compositing
+  in 8 bits, then PyTorch's antialiased bilinear resize to 512 and ImageNet normalization. Not checked end to end against rembg's own cut-out:
+  rembg's U²-Net matte differs from BiRefNet's anyway, so the mesh depends on the matting model chosen.
 - **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s.
 - **References**: `tools/triposr-reference.py SRC MODEL_DIR IMAGE` (a checkout of github.com/VAST-AI-Research/TripoSR; torch, transformers
   4.x (5.x renamed the ViT modules), omegaconf, einops, trimesh, scikit-image; torchmcubes and rembg are stubbed) writes
   `sharplight-reference/` next to the weights; `Sharplight.Vision.Tests` `TripoSrTests` reads it (`~/models/3d/TripoSR`). The chair reference is the
   artifact `models/triposr-reference-issue-27.tar.gz` (`multiclaude artifact get … ~/models/3d/TripoSR -x`).
-- **Open**: Hunyuan3D 2.x (#228), VGGT (#229), the catalog entry (#230), a learned background remover in front of TripoSR (#231), texture baking.
+- **Open**: Hunyuan3D 2.x (#228), VGGT (#229), the catalog entry (#230), texture baking.
 
 ## 37. Kolibri 1.1 (2026-11-28, issue #192; GPUs 2026-11-29, #259)
 

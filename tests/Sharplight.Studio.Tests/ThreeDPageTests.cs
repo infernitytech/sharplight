@@ -7,6 +7,7 @@ using Sharplight.Studio.ViewModels;
 using Sharplight.Studio.ViewModels.Inference;
 using Sharplight.Studio.ViewModels.ThreeD;
 using Sharplight.ThreeD;
+using Sharplight.Vision;
 
 namespace Sharplight.Studio.Tests;
 
@@ -20,6 +21,15 @@ public sealed class ThreeDPageTests
         model.Clients[typeof(IMeshGenerator)] = client;
         services.Runtime.Add(model);
         return model;
+    }
+
+    private static FakeVision Remover(TestServices services, bool matte = true)
+    {
+        var fake = new FakeVision { Matte = matte };
+        var model = new FakeModel("birefnet") { Kind = ModelKinds.SemanticSegmentation };
+        model.Clients[typeof(ISemanticSegmenter)] = fake;
+        services.Runtime.Add(model);
+        return fake;
     }
 
     private static async Task<ThreeDPageViewModel> OpenAsync(TestServices services, bool withImage = true)
@@ -108,6 +118,58 @@ public sealed class ThreeDPageTests
         var stored = MeshFiles.ReadPly(File.ReadAllBytes(item.Files.Single(file => file.Name == ThreeDPageViewModel.PlyName).Path));
         Assert.Equal(page.Mesh.TriangleCount, stored.TriangleCount);
         Assert.Equal("1,152", page.History.Items.Single().Record.Metadata["vertices"]);
+    }
+
+    [Fact]
+    public async Task Run_WithABackgroundModel_HandsItsMatteToTheGenerator_AndKeepsTheCutout()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client);
+        var remover = Remover(services);
+        var page = await OpenAsync(services);
+        Assert.True(page.CanUseBackgroundModel);
+        Assert.Equal("birefnet", page.BackgroundModels.SelectedModel!.Id);
+        await RunAsync(page);
+
+        Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
+        Assert.Single(remover.Options);
+        var request = Assert.Single(client.Requests);
+        // The fake matte: the left half of the 64x48 image is the object.
+        var alpha = request.ForegroundAlpha!;
+        Assert.Equal(64 * 48, alpha.Length);
+        Assert.Equal(255, alpha[0]);
+        Assert.Equal(0, alpha[63]);
+        Assert.True(Assert.Single(client.Options)!.RemoveBackground);
+        var record = page.History.Items.Single().Record;
+        Assert.Equal("birefnet", record.Metadata["background"]);
+        Assert.Equal("birefnet", record.Input["background model"]);
+        var item = Assert.Single(page.Gallery.Items);
+        var cutout = item.Files.Single(file => file.Name == ThreeDPageViewModel.CutoutName);
+        Assert.Equal(6, File.ReadAllBytes(cutout.Path)[25]);   // PNG colour type 6: RGBA
+    }
+
+    [Fact]
+    public async Task Run_WithoutAMatteOrWithTheChoiceOff_LeavesTheBackgroundToTheGenerator()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client);
+        var remover = Remover(services, matte: false);   // a SegFormer-like model: labels, no matte
+        var page = await OpenAsync(services);
+        await RunAsync(page);
+        Assert.Null(client.Requests[^1].ForegroundAlpha);
+        Assert.Contains("gives no matte", page.Notice, StringComparison.Ordinal);
+        Assert.Equal("built-in (birefnet gives no matte)", page.History.Items[0].Record.Metadata["background"]);
+
+        remover.Matte = true;
+        page.UseBackgroundModel = false;
+        await RunAsync(page);
+        Assert.Null(client.Requests[^1].ForegroundAlpha);
+
+        page.UseBackgroundModel = true;
+        Set(page, "background", "false");
+        await RunAsync(page);
+        Assert.Null(client.Requests[^1].ForegroundAlpha);
+        Assert.Single(remover.Options);   // only the first run asked the background model
     }
 
     [Fact]
