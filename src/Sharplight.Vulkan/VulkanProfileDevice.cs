@@ -54,6 +54,12 @@ internal sealed class VulkanProfileDevice : IComputeDevice
 
     public DeviceInfo Info { get; }
 
+    /// <summary>
+    /// Always true: segments run as device submissions, so counts are read back with the outputs, also on CPU implementations such
+    /// as Mesa's llvmpipe, which report <see cref="DeviceKind.Cpu"/> (#373).
+    /// </summary>
+    public bool PublishesCountsAtSegmentEnd => true;
+
     public IReadOnlySet<string> EnabledFeatures { get; }
 
     /// <summary>Only the code tier: binaries need the driver.</summary>

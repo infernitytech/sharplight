@@ -63,6 +63,15 @@ public interface IComputeDevice : IDisposable
     public bool StreamsFromExpertCache => false;
 
     /// <summary>
+    /// Whether a data-dependent count (<see cref="Graph.ComputeGraph.DynamicSymbols"/>) a node on this device publishes is known only once
+    /// its segment has finished (read back with the outputs), so <see cref="PlacementPlanner"/> ends the segment after it. The default
+    /// is true for every device that is not a CPU; a CPU device publishes the count as soon as the node has run. Providers whose CPU
+    /// implementations still run segments as device submissions (Vulkan on Mesa's llvmpipe reports <see cref="DeviceKind.Cpu"/>)
+    /// return true.
+    /// </summary>
+    public bool PublishesCountsAtSegmentEnd => Info.Kind != DeviceKind.Cpu;
+
+    /// <summary>
     /// Device memory one compiled segment of this device takes beyond the buffers it allocates: driver objects such as its streams and events
     /// and the instantiated graphs of its recorded steps, estimated by the provider. A placement keeps this much free for every device segment
     /// it adds by moving groups to the fallback device (<see cref="PlacementOptions.ReservePerSegment"/> when that is not set). Default 0.
