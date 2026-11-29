@@ -11,6 +11,12 @@ internal sealed partial class DecoderGgufMapping
 {
     private static bool IsExtended(string architecture) => architecture is "gemma4" or "gemma3n" or "muse-glimmer" or "gemma-embedding2";
 
+    /// <summary>
+    /// The per-layer tensors <paramref name="ggufArchitecture"/> reads before <see cref="LayerTensors"/> (Gemma 3n / 4 extras), or null; for
+    /// <see cref="GgufLayerNames"/>.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string>? ExtendedLayerTensors(string ggufArchitecture) => IsExtended(ggufArchitecture) ? s_extended : null;
+
     /// <summary>Per-layer tensors of the extended architectures, GGUF suffix to canonical suffix.</summary>
     private static readonly Dictionary<string, string> s_extended = new(StringComparer.Ordinal)
     {
