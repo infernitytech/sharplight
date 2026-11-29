@@ -169,7 +169,9 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
             return memory.First(entry => entry.Id == named.Id);
         }
 
-        return memory.Where(entry => entry.IsGpu).MaxBy(entry => entry.FreeBytes) ?? memory.FirstOrDefault(entry => !entry.IsGpu);
+        return memory.Where(entry => entry.IsGpu).MaxBy(entry => entry.FreeBytes)
+            ?? (Devices.Cpu is { } cpu ? memory.FirstOrDefault(entry => entry.Id == cpu.Id) : null)
+            ?? memory.FirstOrDefault(entry => !entry.IsGpu);
     }
 
     /// <summary>Unloads every model.</summary>
