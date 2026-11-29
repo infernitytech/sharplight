@@ -598,7 +598,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   unless a workgroup computes several output rows (`InvariantSplitKMatvecRows`, #153, benchmarks §131; check SpecBench k = 1 / 3
   after touching matvec lowering or after driver updates: a slowdown there once went unnoticed for two weeks).
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
-  int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed), f32 matvec on CUDA / Metal (faster there); true / false
+  int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6), f32 matvec on CUDA / Metal (faster there); true / false
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.
 
 ## Style and layout
