@@ -222,6 +222,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`--chat-template "$(cat file)"`) to compare with the engine's default.
   Its safetensors (`minicpmv4_6`, #142, `MiniCpmV46HfMapping`) import into the same canonical tower as the mmproj (`MappingTests` checks the tiny
   ones bit for bit); `downsample_mode` 4x in config.json drops the ViT merger (the test loads a symlinked copy with that config).
+  On a real GPU the 16x tower amplifies the f16 activation copies of the tensor-core GEMMs on 896×448 (1.9e-2 vs transformers; transformers
+  itself moves 1-2e-2 with f16-rounded Linear inputs, `minicpmv_f16_sensitivity.py`), so that case allows 3e-2 (#260, model-support "MiniCPM-V 4.6 on a real GPU").
   MiniCPM-V 4.7 (`minicpmv4_7`, #140): 4.6 plus canvas M-RoPE positions (`image_positions` `canvas`, `MiniCpmVCanvasPositions` mirrors
   transformers' `get_rope_index`, torch's float32 linspace included). llama.cpp HEAD positions the separators and following text differently, so
   transformers is the reference (its 4x text diverges from llama.cpp's); the tiny GGUF needs the converter's `--no-mtp`.

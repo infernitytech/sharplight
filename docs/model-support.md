@@ -987,6 +987,17 @@ against transformers in float32 on the same weights (`minicpmv_reference.py` wit
 on Vulkan (llvmpipe; this session had no GPU); embeddings 1-2e-5 relative rms for the unresized overview, ~1.5e-3 for resized views (the Pillow
 rounding ties above), prompt logits within 0.01. One llvmpipe run of 4x 896×448 failed once and passed on two reruns (not reproduced).
 
+**MiniCPM-V 4.6 on a real GPU (#260, 2026-11-29).** On an RTX 4090 (Vulkan) the 16x 896×448 case gives 1.9e-2 embeddings relative rms against
+transformers (f16 mmproj 8.6e-3; llvmpipe and CPU 1.7e-3). Per-stage comparison with the CPU (graph cut after each layer): the trunk and the ViT
+merger stay at ~3e-4 up to layer 16, then the error about doubles per layer in layers 16-23, on rows of the first slice. It comes from the f16 copies of
+the activations the tensor-core GEMMs read for 16-bit weights (as llama.cpp's GPU backends do), not from one kernel: `matrix_f16` off, or f32
+activations for every matmul of the tower (`f32_activations` on the MatMuls, the f32 SIMT GEMM), match the CPU to 1.4e-4 at 1.75x the encode time
+(43 → 75 ms for the 3,104 patches); f32 activations for the attention projections alone give 2e-3 here but 5.7e-3 at 700×448 (from 4.1e-3), and
+attention, `F16_RANGE` and the GEMM kernel variant change little. transformers shows the same sensitivity on this image
+(`tests/Sharplight.Families.Tests/tools/minicpmv_f16_sensitivity.py`: every Linear input rounded to f16 moves the embeddings by 1.0e-2, only the
+attention projections' by 1.85e-2, bf16 inputs by 6.9e-2; 2.5e-3 / 4.4e-3 with all f16 at 448×448 / 700×448). So the GPU keeps its f16 GEMMs and
+the test allows 3e-2 at 896×448 (16x); the prompt logits stay within 0.04 and the 64 greedy tokens are identical.
+
 **minicpmv4_7 (#140, 2026-11-27).** MiniCPM-V 4.7 (openbmb/MiniCPM-V-4.7-1B-gguf; `clip.projector_type` `minicpmv4_7`, the QWEN35 text model, canonical
 `qwen3_5`) has the 4.6 tower, slicing and prompt; only the language-model positions differ (`image_positions` `canvas`,
 `MiniCpmVCanvasPositions`, transformers' `MiniCPMV4_7Model.get_rope_index`): each image has the origin o = the position its `<image>` would take
