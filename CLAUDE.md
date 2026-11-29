@@ -421,13 +421,14 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   empty `SHARPLIGHT_COMPILATION_CACHE` dir; the CLI runs on Vulkan unless given `--provider cuda`, and Vulkan ignores `CUDA_VISIBLE_DEVICES`.
 - GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
   GPU(s) assigned to your session on multi-GPU machines.
+  Without it the bench tools (`bench/Shared/BenchDevices.cs`, device printed on stderr) and tests take discrete GPUs first (#404).
+  Vulkan on llvmpipe reports `DeviceKind.Cpu`, though it runs segments as device submissions: code that needs "is the native CPU
+  provider" must not test `Info.Kind` (the planner asks `IComputeDevice.PublishesCountsAtSegmentEnd`, tests the provider name; #373).
 - Default devices (#407): `GetDevices()` keeps the driver's order (fedora-blackwell's Vulkan lists the RADV iGPU first), so never default to
   `GetDevices()[0]`: `DevicePreference.Order` / `Rank` puts discrete GPUs first. `DevicePool.Open(…, name)`, `SampleRuntime.GetDevice(provider, null)`,
   hosting's `gpu` / provider names / `auto` (`AutoPlacement`) and Studio's `DeviceCatalog` use it. Explicit indices, `provider:index` ids and
   `SHARPLIGHT_VK_DEVICES` keep the provider's order. RADV reports an iGPU's shared memory as device-local (here 32 of 96 GB, all "available"):
   don't rank an iGPU against a discrete GPU by memory.
-  Vulkan on llvmpipe reports `DeviceKind.Cpu`, though it runs segments as device submissions: code that needs "is the native CPU
-  provider" must not test `Info.Kind` (the planner asks `IComputeDevice.PublishesCountsAtSegmentEnd`, tests the provider name; #373).
 - Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup (SPIR-V keeps several sharing
   the activation loads; #4, benchmarks §137: on the RTX 4090 the shared layout is 1.5-1.6x slower on CUDA). Re-measure both providers after
   touching `IntDotLayout`.
@@ -477,8 +478,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
-  `spatial.slang` was not enough on the RTX 4090). The integrated RADV / llvmpipe devices (`SHARPLIGHT_VK_DEVICES=1`/`2` on fedora-blackwell) are handy
-  for reproducing such driver-precision bugs.
+  `spatial.slang` was not enough on the RTX 4090). The integrated RADV / llvmpipe devices are handy for reproducing such driver-precision bugs
+  (indices from `vulkaninfo --summary`; they can move: fedora-blackwell lists RADV 0, RTX PRO 6000 1, llvmpipe 2 as of #404).
 - Don't bake large tables into kernels as `static const` arrays (macro initializer lists): NVIDIA's Vulkan compiler copies a
   dynamically indexed one into every thread's local memory, and at 16 KB per thread (T5-large's position-bias table) that
   corrupted other models' memory and lost the device (#88). Pass them as `const:` buffers (`NewBuffer(BufferKind.Weight, "const:…", init:)`).
@@ -551,6 +552,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   of the layer's own chunks, and keeps the weights' predicted slots unevictable across the pass's chunks; `EndChunkedPass` frees the
   leftovers. Once every remaining read of the layer is submitted, `ExpertStore.ReadAheadPredictions` reads the next layer's whole predicted
   set (cached ones held too), keeping one chunk of each pool takeable, during this layer's compute.
+  Round 16 (#398, §203): on 68a2a82ba96a's real drive both caches prefill in 2.8 s (within 0.3 s of the drive). A smaller read-ahead reserve
+  or reading ahead at each chunk's release measured no gain. Split decode with disk experts (`--expert-decode split` /
+  `TaskLoadOptions.ExpertDecodeSplit`, default cpu): the GPU share runs on `SplitShareWorker`, overlapping the CPU share's reads, and
+  acquires with `keepPredicted: true` so it doesn't free the CPU share's predictions. It is still slower than the CPU alone on these hosts.
 - ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,

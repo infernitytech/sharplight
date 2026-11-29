@@ -11,6 +11,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
+using Sharplight.Bench;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -27,7 +28,7 @@ if (!providers.TryFind(options.Provider, out var provider))
     return 2;
 }
 
-using var device = provider.OpenDevice(provider.GetDevices()[0]);
+using var device = provider.OpenDevice(BenchDevices.Select(provider));
 var load = Stopwatch.StartNew();
 using var model = TaskModel.Load(services.GetRequiredService<ModelLoader>(), new TaskLoadOptions
 {

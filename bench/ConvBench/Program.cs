@@ -11,6 +11,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
+using Sharplight.Bench;
 using Sharplight.Cuda;
 using Sharplight.Graph;
 using Sharplight.Models;
@@ -75,7 +76,7 @@ if (!catalog.TryFind(provider, out var executionProvider))
     return 2;
 }
 
-using var device = executionProvider.OpenDevice(executionProvider.GetDevices()[0]);
+using var device = executionProvider.OpenDevice(BenchDevices.Select(executionProvider));
 if (vae is not null)
 {
     VaeDecodeBench.Run(services.GetRequiredService<ModelLoader>(), device, vae, size, strict, runs, top, check, activations, probeSize);
