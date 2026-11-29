@@ -216,9 +216,9 @@ internal sealed class CudaDeviceProperties
         else if (computeCapability is >= 120 and < 130)
         {
             // Blackwell workstation / desktop: f16 MMAs with f32 accumulation at full rate, int8 at twice that. Q4_K / Q5_K prompt GEMMs
-            // from 256 rows and large Q8_0 ones from 128 still win on the int8 MMA GEMM, Q6_K loses (no NativeGemmInt8Preferred; RTX PRO
-            // 6000, benchmarks.md section 155). The kernel's two stages of 128-token tiles need 96 KB of dynamic shared memory; 12.0
-            // allows 99 KB per block.
+            // from 65 rows (raw ring, benchmarks.md section 198) and large Q8_0 ones from 128 still win on the int8 MMA GEMM, Q6_K does
+            // not (no NativeGemmInt8Preferred; RTX PRO 6000 section 155, RTX PRO 4500 section 198). The kernel's two stages of
+            // 128-token tiles need 96 KB of dynamic shared memory; 12.0 allows 99 KB per block.
             features.Add(DeviceFeatures.NativeGemmInt8);
         }
 
