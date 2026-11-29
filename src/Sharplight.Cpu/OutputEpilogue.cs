@@ -68,6 +68,45 @@ internal sealed unsafe class OutputEpilogue
     }
 
     /// <summary>
+    /// Applies the epilogue to a block of <paramref name="rows"/> x <paramref name="cols"/> outputs at <paramref name="y"/> (row stride
+    /// <paramref name="ld"/>, the output's last axis), element <paramref name="offset"/> of the output tensor: a GEMM's stored tiles in one
+    /// call. Same results as <see cref="Apply"/> per row; SiLU (the gate projection of every SwiGLU FFN) runs as one loop over the block
+    /// (<see cref="UnaryVectorLoops.SiluRows"/>, #368) instead of a dispatch per tile row.
+    /// </summary>
+    public void ApplyTile(float* y, long ld, long offset, int rows, int cols)
+    {
+        if (ColumnBias is not null || Residual is not null || Activation is not UnaryKind.Silu)
+        {
+            if (Activation is not UnaryKind.Silu)
+            {
+                for (int i = 0; i < rows; i++)
+                {
+                    Apply(y + i * ld, offset + i * ld, cols);
+                }
+
+                return;
+            }
+
+            for (int i = 0; i < rows; i++)
+            {
+                float* row = y + i * ld;
+                long off = offset + i * ld;
+                if (ColumnBias is { } bias)
+                {
+                    AddInPlace(row, (float*)bias.P + off % Columns, cols);
+                }
+
+                if (Residual is { } residual)
+                {
+                    AddInPlace(row, (float*)residual.P + off, cols);
+                }
+            }
+        }
+
+        UnaryVectorLoops.SiluRows(y, ld, rows, cols);
+    }
+
+    /// <summary>
     /// Writes the epilogue of <paramref name="n"/> raw outputs at <paramref name="src"/> to <paramref name="y"/>, element
     /// <paramref name="offset"/> of the output tensor, in one pass where it can (a copy-out of a GEMM's C block).
     /// </summary>

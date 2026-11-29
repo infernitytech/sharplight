@@ -149,6 +149,75 @@ internal static unsafe class UnaryVectorLoops
     }
 
     /// <summary>
+    /// SiLU in place over a strided block of <paramref name="rows"/> x <paramref name="cols"/> values (row stride <paramref name="ld"/>):
+    /// a GEMM's output tiles in one call (#368). Every value gets the arithmetic of <see cref="Silu"/> plus the scalar tail of
+    /// <see cref="ScalarMath.Unary"/>, so the result equals a per-row <see cref="ScalarMath.Unary"/> bit for bit; the per-row
+    /// dispatch (epilogue checks, the unary switch, the vector loop's call and its tail call) was what made the per-tile epilogue of
+    /// the 4x8 integer GEMM tiles cost 1.41x the matmul on Arm64.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void SiluRows(float* y, long ld, int rows, int cols)
+    {
+        if (CpuIsa.Use256)
+        {
+            var one = Vector256<float>.One;
+            var one512 = Vector512<float>.One;
+            bool use512 = CpuIsa.Use512;
+            for (int r = 0; r < rows; r++, y += ld)
+            {
+                int i = 0;
+                if (use512)
+                {
+                    for (; i + 16 <= cols; i += 16)
+                    {
+                        var v = Vector512.Load(y + i);
+                        (v / (one512 + VectorExp.Exp(-v))).Store(y + i);
+                    }
+                }
+
+                for (; i + 8 <= cols; i += 8)
+                {
+                    var v = Vector256.Load(y + i);
+                    (v / (one + VectorExp.Exp(-v))).Store(y + i);
+                }
+
+                if (i < cols)
+                {
+                    SiluTail(y, y, i, cols);
+                }
+            }
+        }
+        else if (CpuIsa.UseNeon)
+        {
+            var one = Vector128<float>.One;
+            for (int r = 0; r < rows; r++, y += ld)
+            {
+                int i = 0;
+                for (; i + 4 <= cols; i += 4)
+                {
+                    var v = Vector128.Load(y + i);
+                    (v / (one + VectorExp.Exp(-v))).Store(y + i);
+                }
+
+                if (i < cols)
+                {
+                    SiluTail(y, y, i, cols);
+                }
+            }
+        }
+        else
+        {
+            for (int r = 0; r < rows; r++, y += ld)
+            {
+                for (int i = 0; i < cols; i++)
+                {
+                    y[i] = y[i] / (1f + MathF.Exp(-y[i]));
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// The last values of a vector <see cref="Silu"/> loop (fewer than a vector) through the same vector arithmetic on a padded copy, so
     /// every value gets the same result wherever a range starts or ends: the MoE gated activation runs SiLU on column ranges whose widths
     /// follow the thread count, and its outputs must equal the separate SiLU op's bit for bit (#294: on Arm64 the scalar

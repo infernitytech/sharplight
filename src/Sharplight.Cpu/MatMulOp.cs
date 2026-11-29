@@ -425,11 +425,7 @@ internal sealed unsafe class MatMulOp : CpuOp
 
                 if (_epilogue is not null && kb + kc >= _k)
                 {
-                    long r0 = (long)t * mr;
-                    for (int i = 0; i < rows; i++)
-                    {
-                        _epilogue.Apply(c + (long)i * _n, (r0 + i) * _n + n0, cols);
-                    }
+                    _epilogue.ApplyTile(c, _n, (long)t * mr * _n + n0, rows, cols);
                 }
             }
         }
@@ -672,11 +668,7 @@ internal sealed unsafe class MatMulOp : CpuOp
 
                 if (_epilogue is not null && kb + kc >= _k)
                 {
-                    long r0 = (long)t * mr;
-                    for (int i = 0; i < rows; i++)
-                    {
-                        _epilogue.Apply(c + (long)i * _n, (r0 + i) * _n + n0, cols);
-                    }
+                    _epilogue.ApplyTile(c, _n, (long)t * mr * _n + n0, rows, cols);
                 }
             }
         }
@@ -726,11 +718,7 @@ internal sealed unsafe class MatMulOp : CpuOp
 
                     if (_epilogue is not null && last)
                     {
-                        long r0 = (long)t * mr;
-                        for (int i = 0; i < rows; i++)
-                        {
-                            _epilogue.Apply(c + (long)i * _n, (r0 + i) * _n + n0, cols);
-                        }
+                        _epilogue.ApplyTile(c, _n, (long)t * mr * _n + n0, rows, cols);
                     }
                 }
             }
