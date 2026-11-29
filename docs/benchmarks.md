@@ -23857,3 +23857,47 @@ Tests (`--tests`): Sharplight.Cpu.Tests 2470, 2382 passed, 0 failed, 88 skipped 
 `IntGemmMinRows` = 5, `IntGemmTests.MatchesRowDots` now checks the tile at 5 rows on `sdot` (one full and one 1-row tile). On x86
 all 2439 Sharplight.Cpu.Tests pass at the default ISA and at `v128` + `SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`. `IntGemmTests` /
 `MoeIntGemmTests` also pass with `_SUB_SCALES=0` (AMD EPYC 7663).
+
+## 190. Window-sized KV pool for one sequence: a one-slot multi-sequence decoder in BatchBench and no window margin without drafts — Gemma 4 31B Q4_K_M at a 32K depth 22076 / 21735 MiB against llama.cpp's 22232 / 21930 (CUDA / Vulkan, process memory), 36.3 / 39.0 tok/s against 35.6 / 37.2 on the RTX 4090 (2026-11-29)
+
+Issue #247 (follow-up of §154), fedora-ws, one RTX 4090 (24 GB; it also drives the desktop), llama.cpp b11177. Raw output and the script:
+`bench/results/s247/` (`run.sh`; `DEPTH`, `BATCH`, `PROV`, `WHICH`).
+
+### 190.1 What changed
+
+§154 measured one sequence on a two-slot decoder (a one-slot `CreateBatchDecoder` is a `SessionBatchDecoder`), and
+`KvWindowBlocks.PoolBlocks` sizes the window layers' pool for every slot: slots × (ceil((window + margin) / 16) + 3) + one step's rows.
+The idle second slot's ring was 71 blocks × 16 rows × 800 KiB ≈ 0.9 GiB.
+
+* (c) `BatchBench --slots 1` now builds a one-slot multi-sequence decoder (internal `LlmModel.CreateBatchDecoder(..., singleSlotSession:
+  false)`, paged pool of one context by default); `bench/results/s154/run.sh` and `bench/s74_feed.sh` take `SLOTS` (default 1).
+* (b) The window margin (`KvWindowBlocks.Margin`) is 0 for target decoders without `draftTokens` (`MultiSequenceDecoder.WindowKvMarginFor`),
+  64 with them and for draft-head decoders. Rejected drafts of the step just run never needed it: a slot's window blocks are trimmed at
+  the start of its next step, from its length before the drafts. Without a margin a prompt that leaves a slot's context before its last
+  step starts the slot over and attaches its cached blocks (`WindowKvCacheTests`: drafts at margin 0, conversation turns without a margin).
+  4 blocks (50 MiB) per slot for Gemma 4 31B.
+* (a) A window pool below the worst case with admission by free window blocks is #366.
+
+### 190.2 Results
+
+Process peak = highest device memory of the run's own process (`nvidia-smi -q -d PIDS`): whole-card readings moved by ~1.5 GB between
+§154 and this run with the desktop's processes (and both engines' whole-card peaks moved with them), and the decoder fit (§154) saw
+21.1-21.4 GiB available instead of 22.6-23.0.
+
+| case | provider | rows per step | decode | process peak MiB |
+|---|---|---|---|---|
+| depth 32768, one slot | CUDA | 128 (fitted) | 27.58 ms = **36.3 tok/s** | **22076** |
+| llama.cpp `llama-bench -d 32768 -n 64` | CUDA | | 35.58 tok/s | 22232 |
+| depth 32768, one slot | Vulkan | 256 (fitted) | 25.63 ms = **39.0 tok/s** | **21735** |
+| llama.cpp | Vulkan | | 37.20 tok/s | 21930 |
+| depth 32768, two slots (§154's decoder) | CUDA / Vulkan | 512 | does not fit in this run's memory | |
+| depth 16384, two slots | CUDA | 512 | 24.88 ms | 22246 |
+| depth 16384, one slot | CUDA | 512 | 24.90 ms | 21446 (−800) |
+| depth 16384, two slots | Vulkan | 512 | 24.00 ms | 21853 |
+| depth 16384, one slot | Vulkan | 512 | 23.87 ms | 21085 (−768) |
+
+* The decoder fit's own count at 2048 rows and a 32K depth: 24142 MiB (§154, two slots, margin 64) → 23205 MiB (one slot, margin 0).
+* Like for like Sharplight now holds 150-200 MiB less than llama.cpp at a 32K depth and decodes 2-5 % faster. Its window pool for one
+  slot at 512 rows is 67 + 32 = 99 blocks (1.2 GiB), llama.cpp's SWA cache n_swa + n_ubatch = 1536 rows (1.2 GiB).
+* Correctness: WindowKvParityTests / DecoderFitTests / SessionWindowKvTests (Families, 14 cases, 4 skip without
+  tiny-random-gemma4-moe) and Sharplight.Serving.Tests (WindowKvCacheTests with margin 0 cases) pass.

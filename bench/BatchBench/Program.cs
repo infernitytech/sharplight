@@ -71,7 +71,9 @@ using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
 });
 // --kv-tokens N: paged pool size (0: the contiguous per-slot cache; default: the paged default of slots x ctx).
 long? kvTokens = Opt("--kv-tokens") is { } kv ? long.Parse(kv) : null;
-using var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(slots, ctx, kvCacheTokens: kvTokens);
+// --slots 1 compiles the multi-sequence decoder for one slot (CreateBatchDecoder alone makes a session of it), so one-sequence runs measure
+// a one-slot decoder and its window-sized KV pool rather than a two-slot one (#247).
+using var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(slots, ctx, null, null, kvTokens, 0, null, false, singleSlotSession: false);
 var sampler = (IDeviceSamplingDecoder)dec;
 Console.WriteLine($"decoder: {dec.GetType().Name}, slots {dec.SlotCount}, vocab {dec.VocabSize}, device sampling: {sampler.SamplesOnDevice}, "
     + $"KV {(dec.KvBlockSize > 0 ? $"paged {dec.KvBlocksTotal} x {dec.KvBlockSize}" : "contiguous")}");

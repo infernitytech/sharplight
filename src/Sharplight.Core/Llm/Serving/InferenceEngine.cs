@@ -289,12 +289,12 @@ public sealed class InferenceEngine : IDisposable
 
     /// <summary>Queues a request and returns immediately; read the output through the returned handle.</summary>
     /// <param name="request">The prompt tokens and generation settings.</param>
-    /// <param name="ct">Cancels the request (it then finishes with <see cref="FinishReason.Cancelled"/>).</param>
+    /// <param name="cancellationToken">Cancels the request (it then finishes with <see cref="FinishReason.Cancelled"/>).</param>
     /// <exception cref="PromptTooLongException">The prompt leaves no room for at least one generated token.</exception>
     /// <exception cref="QueueFullException"><see cref="EngineOptions.MaxQueue"/> requests are already waiting.</exception>
     /// <exception cref="EngineStoppedException">The engine is draining or disposed.</exception>
     /// <exception cref="EngineException">The prompt is empty or contains ids outside the vocabulary (code <c>invalid_request</c>).</exception>
-    public GenerationHandle Submit(GenerationRequest request, CancellationToken ct = default)
+    public GenerationHandle Submit(GenerationRequest request, CancellationToken cancellationToken = default)
     {
         int n = request.PromptTokens.Length;
         if (n == 0)
@@ -363,9 +363,9 @@ public sealed class InferenceEngine : IDisposable
             Metrics.Submitted();
             Monitor.PulseAll(_gate);
         }
-        if (ct.CanBeCanceled)
+        if (cancellationToken.CanBeCanceled)
         {
-            seq.Registration = ct.Register(() => RequestCancel(seq));
+            seq.Registration = cancellationToken.Register(() => RequestCancel(seq));
         }
 
         return handle;
@@ -481,10 +481,10 @@ public sealed class InferenceEngine : IDisposable
     }
 
     /// <summary>Submits a request and streams its chunks (admission errors are thrown on the first MoveNext).</summary>
-    public async IAsyncEnumerable<GenerationChunk> GenerateAsync(GenerationRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    public async IAsyncEnumerable<GenerationChunk> GenerateAsync(GenerationRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var h = Submit(request, ct);
-        await foreach (var c in h.ReadAllAsync(ct).ConfigureAwait(false))
+        var h = Submit(request, cancellationToken);
+        await foreach (var c in h.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return c;
         }

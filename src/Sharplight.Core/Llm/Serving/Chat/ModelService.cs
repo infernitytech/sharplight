@@ -235,9 +235,9 @@ public sealed class ModelService
 
     /// <summary>Submits a chat request (N independent choices). Admission errors are thrown here, before any output exists.</summary>
     /// <param name="r">The conversation and settings.</param>
-    /// <param name="ct">Cancels all choices.</param>
+    /// <param name="cancellationToken">Cancels all choices.</param>
     /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
-    public ChatRun StartChat(ChatRequest r, CancellationToken ct = default)
+    public ChatRun StartChat(ChatRequest r, CancellationToken cancellationToken = default)
     {
         var prompt = BuildPrompt(r);
         bool useTools = r.Tools.Count > 0 && r.ToolChoice != ToolChoiceMode.None;
@@ -257,7 +257,7 @@ public sealed class ModelService
             StartsInReasoning = prompt.StartsInReasoning,
             Harmony = _harmony,
         };
-        return Start(template, r.N, () => new ChatOutputParser(parserOptions), ct);
+        return Start(template, r.N, () => new ChatOutputParser(parserOptions), cancellationToken);
     }
 
     /// <summary>
@@ -274,7 +274,7 @@ public sealed class ModelService
 
     /// <summary>Submits a raw text completion request.</summary>
     /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
-    public ChatRun StartCompletion(CompletionRequest r, CancellationToken ct = default)
+    public ChatRun StartCompletion(CompletionRequest r, CancellationToken cancellationToken = default)
     {
         var tokens = r.PromptTokens ?? Tokenizer.Encode(r.Prompt ?? "", addSpecial: true, parseSpecial: true);
         var template = new GenerationRequest
@@ -284,7 +284,7 @@ public sealed class ModelService
             Logprobs = r.Logprobs, TopLogprobs = r.TopLogprobs, Diffusion = r.Diffusion,
             Constraint = r.ResponseFormat is { } format ? Compile("completion|" + format.CacheKey, b => format.AddTo(b), null) : null,
         };
-        return Start(template, r.N, null, ct);
+        return Start(template, r.N, null, cancellationToken);
     }
 
     // ---- structured output ------------------------------------------------------------------------------------------
@@ -383,7 +383,7 @@ public sealed class ModelService
     }
 
     /// <summary>Submits <paramref name="n"/> copies of <paramref name="template"/> (distinct seeds when seeded).</summary>
-    private ChatRun Start(GenerationRequest template, int n, Func<ChatOutputParser>? parser, CancellationToken ct)
+    private ChatRun Start(GenerationRequest template, int n, Func<ChatOutputParser>? parser, CancellationToken cancellationToken)
     {
         n = Math.Max(1, n);
         int maxTokens = template.MaxTokens > 0 ? template.MaxTokens : Options.DefaultMaxTokens;
@@ -393,7 +393,7 @@ public sealed class ModelService
             for (int i = 0; i < n; i++)
             {
                 var sampling = template.Sampling.Seed is long s && i > 0 ? template.Sampling with { Seed = s + i } : template.Sampling;
-                handles.Add(Engine.Submit(template with { Sampling = sampling, MaxTokens = maxTokens }, ct));
+                handles.Add(Engine.Submit(template with { Sampling = sampling, MaxTokens = maxTokens }, cancellationToken));
             }
         }
         catch

@@ -1,0 +1,2 @@
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | Vulkan     |  99 |   1 |   tg64 @ d32768 |         37.20 ± 0.76 |
+process peak MiB: 21930
