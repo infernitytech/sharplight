@@ -97,6 +97,47 @@ internal static unsafe class ScalarMath
     public static Vector256<float> ErfV(Vector256<float> x) =>
         Vector256.Narrow(ErfD(Vector256.WidenLower(x)), ErfD(Vector256.WidenUpper(x)));
 
+    /// <summary>
+    /// The rational erf evaluated in f32 (FMA Horner, one f32 divide): absolute error ≤ 3e-7 against 1e-7 for <see cref="ErfV"/>,
+    /// about 4x its throughput. Used where the result feeds a product that hides the difference (GELU).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> ErfFastV(Vector256<float> x)
+    {
+        x = Vector256.Min(Vector256.Max(x, Vector256.Create(-ErfClamp)), Vector256.Create(ErfClamp));
+        var x2 = x * x;
+        var p = Vector256.FusedMultiplyAdd(Vector256.Create((float)A13), x2, Vector256.Create((float)A11));
+        p = Vector256.FusedMultiplyAdd(p, x2, Vector256.Create((float)A9));
+        p = Vector256.FusedMultiplyAdd(p, x2, Vector256.Create((float)A7));
+        p = Vector256.FusedMultiplyAdd(p, x2, Vector256.Create((float)A5));
+        p = Vector256.FusedMultiplyAdd(p, x2, Vector256.Create((float)A3));
+        p = Vector256.FusedMultiplyAdd(p, x2, Vector256.Create((float)A1));
+        var q = Vector256.FusedMultiplyAdd(Vector256.Create((float)B8), x2, Vector256.Create((float)B6));
+        q = Vector256.FusedMultiplyAdd(q, x2, Vector256.Create((float)B4));
+        q = Vector256.FusedMultiplyAdd(q, x2, Vector256.Create((float)B2));
+        q = Vector256.FusedMultiplyAdd(q, x2, Vector256.Create((float)B0));
+        return p * x / q;
+    }
+
+    /// <summary>The 512-bit form of <see cref="ErfFastV(Vector256{float})"/> (same operations per lane, same results).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<float> ErfFastV(Vector512<float> x)
+    {
+        x = Vector512.Min(Vector512.Max(x, Vector512.Create(-ErfClamp)), Vector512.Create(ErfClamp));
+        var x2 = x * x;
+        var p = Vector512.FusedMultiplyAdd(Vector512.Create((float)A13), x2, Vector512.Create((float)A11));
+        p = Vector512.FusedMultiplyAdd(p, x2, Vector512.Create((float)A9));
+        p = Vector512.FusedMultiplyAdd(p, x2, Vector512.Create((float)A7));
+        p = Vector512.FusedMultiplyAdd(p, x2, Vector512.Create((float)A5));
+        p = Vector512.FusedMultiplyAdd(p, x2, Vector512.Create((float)A3));
+        p = Vector512.FusedMultiplyAdd(p, x2, Vector512.Create((float)A1));
+        var q = Vector512.FusedMultiplyAdd(Vector512.Create((float)B8), x2, Vector512.Create((float)B6));
+        q = Vector512.FusedMultiplyAdd(q, x2, Vector512.Create((float)B4));
+        q = Vector512.FusedMultiplyAdd(q, x2, Vector512.Create((float)B2));
+        q = Vector512.FusedMultiplyAdd(q, x2, Vector512.Create((float)B0));
+        return p * x / q;
+    }
+
     // Vector prefixes of the simple unary kinds; each returns the number of elements done (the caller finishes the tail).
     // Relu selects instead of Max so NaN and -0 map to 0 exactly like the scalar loop.
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
