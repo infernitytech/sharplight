@@ -8,10 +8,6 @@ namespace Sharplight.ImageCodecs.Jpeg2000;
 /// </summary>
 internal sealed class CodeBlockDecoder
 {
-    private const byte Significant = 1;
-    private const byte Negative = 2;
-    private const byte Visited = 4;
-    private const byte Refined = 8;
     private const int SignContextBase = 9;
     private const int FirstRefinementContext = 14;
     private const int RefinementWithNeighboursContext = 15;
@@ -20,12 +16,35 @@ internal sealed class CodeBlockDecoder
     private const int RawStartPlaneDistance = 4;
     private const int MaxBitPlanes = 31;
 
+    // Per-sample state word (bordered raster, see FlagIndex): significance of the 8 neighbours and sign of the 4 cardinal ones, kept
+    // up to date as samples become significant, so a context is one load and a table lookup.
+    private const int West = 1;
+    private const int East = 2;
+    private const int North = 4;
+    private const int South = 8;
+    private const int NorthWest = 16;
+    private const int NorthEast = 32;
+    private const int SouthWest = 64;
+    private const int SouthEast = 128;
+    private const int WestNegative = 256;
+    private const int EastNegative = 512;
+    private const int NorthNegative = 1024;
+    private const int SouthNegative = 2048;
+    private const int SignificanceBits = 0xFF;
+    private const int BelowBits = South | SouthWest | SouthEast | SouthNegative;
+
+    // The sample's own state, in the same word as its neighbour bits.
+    private const int Significant = 1 << 12;
+    private const int Visited = 1 << 13;
+    private const int Refined = 1 << 14;
+
     private static readonly byte[][] ZeroCodingContexts = BuildZeroCodingContexts();
+    private static readonly byte[] SignContexts = BuildSignContexts();
 
     private readonly MqDecoder mq = new();
     private readonly RawBitDecoder raw = new();
     private int[] coefficients = [];
-    private byte[] flags = [];
+    private int[] flags = [];
     private int width;
     private int height;
     private int stride;
@@ -130,7 +149,7 @@ internal sealed class CodeBlockDecoder
 
         if (flags.Length < flagCount)
         {
-            flags = new byte[flagCount];
+            flags = new int[flagCount];
         }
 
         Array.Clear(coefficients, 0, sampleCount);
@@ -152,7 +171,8 @@ internal sealed class CodeBlockDecoder
                 for (int y = stripe; y < stripeEnd; y++)
                 {
                     int f = FlagIndex(x, y);
-                    if ((flags[f] & (Significant | Visited)) != 0)
+                    int word = flags[f];
+                    if ((word & (Significant | Visited)) != 0 || (word & SignificanceBits) == 0)
                     {
                         continue;
                     }
@@ -254,7 +274,7 @@ internal sealed class CodeBlockDecoder
 
                 for (int row = stripe; row < stripeEnd; row++)
                 {
-                    flags[FlagIndex(x, row)] &= unchecked((byte)~Visited);
+                    flags[FlagIndex(x, row)] &= ~Visited;
                 }
             }
         }
@@ -285,51 +305,75 @@ internal sealed class CodeBlockDecoder
         }
         else
         {
-            int horizontal = Math.Clamp(SignContribution(flags[f - 1]) + SignContribution(flags[f + 1]), -1, 1);
-            int below = IsCausalRow(y) ? 0 : SignContribution(flags[f + stride]);
-            int vertical = Math.Clamp(SignContribution(flags[f - stride]) + below, -1, 1);
-            var (context, flip) = SignContext(horizontal, vertical);
-            negative = mq.Decode(context) ^ flip;
+            int mask = NeighbourMask(f, y);
+            int entry = SignContexts[(mask & (West | East | North | South)) | ((mask >> 4) & 0xF0)];
+            negative = mq.Decode(entry >> 1) ^ (entry & 1);
         }
 
         coefficients[index] = negative != 0 ? -oneAndHalf : oneAndHalf;
-        flags[f] |= negative != 0 ? (byte)(Significant | Negative) : Significant;
+        MarkSignificant(f, negative != 0);
     }
 
-    /// <summary>The sign coding context and XOR bit for the clamped horizontal and vertical contributions (T.800 Table D.3).</summary>
-    private static (int Context, int Flip) SignContext(int horizontal, int vertical)
+    /// <summary>Records a newly significant sample in its eight neighbours' masks.</summary>
+    private void MarkSignificant(int f, bool negative)
     {
-        int flip = horizontal < 0 || (horizontal == 0 && vertical < 0) ? 1 : 0;
-        int h = Math.Abs(horizontal);
-        int v = flip != 0 ? -vertical : vertical;
-        int offset = h == 0 ? (v == 0 ? 0 : 1) : 3 + v;
-        return (SignContextBase + offset, flip);
+        var n = flags;
+        int up = f - stride;
+        int down = f + stride;
+        n[f] |= Significant;
+        n[f + 1] |= negative ? West | WestNegative : West;
+        n[f - 1] |= negative ? East | EastNegative : East;
+        n[down] |= negative ? North | NorthNegative : North;
+        n[up] |= negative ? South | SouthNegative : South;
+        n[down + 1] |= NorthWest;
+        n[down - 1] |= NorthEast;
+        n[up + 1] |= SouthWest;
+        n[up - 1] |= SouthEast;
+    }
+
+    /// <summary>The neighbour mask of the sample at flag index <paramref name="f"/>, without the next stripe in a causal row.</summary>
+    private int NeighbourMask(int f, int y)
+    {
+        int mask = flags[f];
+        return IsCausalRow(y) ? mask & ~BelowBits : mask;
+    }
+
+    /// <summary>
+    /// The sign coding context and XOR bit (T.800 Table D.3) per cardinal neighbour state, indexed by the significance bits W E N S
+    /// (bits 0-3) and their sign bits (bits 4-7); entries are <c>context &lt;&lt; 1 | flip</c>.
+    /// </summary>
+    private static byte[] BuildSignContexts()
+    {
+        var table = new byte[256];
+        for (int index = 0; index < 256; index++)
+        {
+            int horizontal = Math.Clamp(Contribution(index, West, WestNegative >> 4) + Contribution(index, East, EastNegative >> 4), -1, 1);
+            int vertical = Math.Clamp(Contribution(index, North, NorthNegative >> 4) + Contribution(index, South, SouthNegative >> 4), -1, 1);
+            int flip = horizontal < 0 || (horizontal == 0 && vertical < 0) ? 1 : 0;
+            int h = Math.Abs(horizontal);
+            int v = flip != 0 ? -vertical : vertical;
+            int offset = h == 0 ? (v == 0 ? 0 : 1) : 3 + v;
+            table[index] = (byte)(((SignContextBase + offset) << 1) | flip);
+        }
+
+        return table;
     }
 
     /// <summary>+1 / -1 for a significant positive / negative neighbour, 0 otherwise.</summary>
-    private static int SignContribution(byte neighbour)
+    private static int Contribution(int index, int significance, int negative)
     {
-        if ((neighbour & Significant) == 0)
+        if ((index & significance) == 0)
         {
             return 0;
         }
 
-        return (neighbour & Negative) != 0 ? -1 : 1;
+        return (index & negative) != 0 ? -1 : 1;
     }
 
     /// <summary>The zero coding context (T.800 Table D.1) of the sample at flag index <paramref name="f"/> in row <paramref name="y"/>.</summary>
     private int ZeroCodingContext(int f, int y)
     {
-        int horizontal = (flags[f - 1] & Significant) + (flags[f + 1] & Significant);
-        int vertical = flags[f - stride] & Significant;
-        int diagonal = (flags[f - stride - 1] & Significant) + (flags[f - stride + 1] & Significant);
-        if (!IsCausalRow(y))
-        {
-            vertical += flags[f + stride] & Significant;
-            diagonal += (flags[f + stride - 1] & Significant) + (flags[f + stride + 1] & Significant);
-        }
-
-        return zeroContexts[(horizontal * 15) + (vertical * 5) + diagonal];
+        return zeroContexts[NeighbourMask(f, y) & SignificanceBits];
     }
 
     /// <summary>Whether row <paramref name="y"/> ignores the next stripe (vertically causal mode, last row of a stripe).</summary>
@@ -344,27 +388,24 @@ internal sealed class CodeBlockDecoder
         return ((y + 1) * stride) + x + 1;
     }
 
-    /// <summary>Builds the zero coding context tables per orientation, indexed by 15 * H + 5 * V + D.</summary>
+    /// <summary>Builds the zero coding context tables per orientation, indexed by the eight neighbour significance bits.</summary>
     private static byte[][] BuildZeroCodingContexts()
     {
         var tables = new byte[4][];
         for (int orientation = 0; orientation < 4; orientation++)
         {
-            var table = new byte[45];
-            for (int h = 0; h <= 2; h++)
+            var table = new byte[256];
+            for (int mask = 0; mask < 256; mask++)
             {
-                for (int v = 0; v <= 2; v++)
+                int h = ((mask & West) != 0 ? 1 : 0) + ((mask & East) != 0 ? 1 : 0);
+                int v = ((mask & North) != 0 ? 1 : 0) + ((mask & South) != 0 ? 1 : 0);
+                int d = System.Numerics.BitOperations.PopCount((uint)mask & (NorthWest | NorthEast | SouthWest | SouthEast));
+                table[mask] = orientation switch
                 {
-                    for (int d = 0; d <= 4; d++)
-                    {
-                        table[(h * 15) + (v * 5) + d] = orientation switch
-                        {
-                            1 => LowPassContext(v, h, d),
-                            3 => HighHighContext(h + v, d),
-                            _ => LowPassContext(h, v, d),
-                        };
-                    }
-                }
+                    1 => LowPassContext(v, h, d),
+                    3 => HighHighContext(h + v, d),
+                    _ => LowPassContext(h, v, d),
+                };
             }
 
             tables[orientation] = table;

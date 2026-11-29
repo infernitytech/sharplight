@@ -39,10 +39,14 @@ internal sealed class Vp8LDecoder
     }
 
     /// <summary>Decodes a VP8L bitstream to interleaved RGB (alpha is dropped).</summary>
+    /// <param name="data">The VP8L chunk payload.</param>
+    /// <param name="maxPixels">The largest width · height accepted, checked before the ARGB buffers are allocated.</param>
     /// <exception cref="InvalidDataException">The bitstream is malformed or truncated.</exception>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data)
+    /// <exception cref="ImageTooLargeException">The header declares more than <paramref name="maxPixels"/> pixels.</exception>
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
         (int width, int height) = ReadSize(data);
+        PixelLimit.Check("WebP (VP8L)", width, height, maxPixels);
         var decoder = new Vp8LDecoder(data.ToArray());
         decoder.reader.Skip(8 + 14 + 14 + 1 + 3);
         uint[] argb = decoder.DecodeImageStream(width, height, isMainImage: true);

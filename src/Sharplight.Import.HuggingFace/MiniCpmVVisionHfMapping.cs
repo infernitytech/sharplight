@@ -6,13 +6,13 @@ using Sharplight.Tensors;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Vision tower of Hugging Face MiniCPM-V 4.6 checkpoints (<c>minicpmv4_6</c>: <c>vision_config</c> of model type <c>minicpmv4_6_vision</c>,
+/// Vision tower of Hugging Face MiniCPM-V 4.6 / 4.7 checkpoints (<c>minicpmv4_6</c> / <c>minicpmv4_7</c>: <c>vision_config</c> of model type <c>minicpmv4_6_vision</c> / <c>minicpmv4_7_vision</c>,
 /// <c>model.vision_tower.*</c>, <c>model.merger.*</c>) → the canonical vision vocabulary documented on <c>Sharplight.Vision.VisionParameters</c>,
 /// with the same keys and tensors as the GGUF <c>minicpmv4_6</c> mmproj (<c>ClipGgufMapping</c>): a SigLIP tower whose 70×70 position grid is read
 /// by NaViT buckets, the window-attention ViT merger (<c>vision_tower.vit_merger.*</c>: LayerNorm, attention, then the 2×2 DownsampleMLP
 /// <c>pre_norm</c> → <c>linear_1</c> → GELU-tanh → <c>linear_2</c>) after trunk layer <c>insert_layer_id</c> unless <c>downsample_mode</c> is
 /// <c>4x</c>, the trunk post-norm and the final DownsampleMLP <c>merger.mlp.0</c> (LayerNorm over the 2×2 merged row → <c>linear_1</c> → exact GELU →
-/// <c>linear_2</c>). The llava-uhd slicing comes from <c>preprocessor_config.json</c> (MiniCPMV4_6ImageProcessor): <c>scale_resolution</c> (the tile
+/// <c>linear_2</c>). 4.7 places the image rows by canvas M-RoPE (<c>image_positions</c> <c>canvas</c>), 4.6 by plain M-RoPE. The llava-uhd slicing comes from <c>preprocessor_config.json</c> (MiniCPMV4_6ImageProcessor): <c>scale_resolution</c> (the tile
 /// size), <c>max_slice_nums</c>, <c>slice_mode</c>, <c>image_mean</c> / <c>image_std</c>.
 /// </summary>
 internal static partial class MiniCpmVVisionHfMapping
@@ -91,7 +91,7 @@ internal static partial class MiniCpmVVisionHfMapping
     /// <param name="textHiddenSize">Width of the language model's embeddings.</param>
     public static void AddVisionHyperParameters(HfConfig c, IDictionary<string, object> md, string architecture, int textHiddenSize)
     {
-        var vc = QwenVisionHfMapping.VisionConfig(c) ?? throw new InvalidDataException("minicpmv4_6: config.json has no vision_config.");
+        var vc = QwenVisionHfMapping.VisionConfig(c) ?? throw new InvalidDataException($"{c.ModelType}: config.json has no vision_config.");
         string a = architecture + ".vision.";
         int Int(string k) => vc.TryGetProperty(k, out var v) ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
         int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
@@ -99,7 +99,7 @@ internal static partial class MiniCpmVVisionHfMapping
         CheckSquareTwo(vc, "window_kernel_size");
         if (c.Root.TryGetProperty("merger_times", out var times) && times.ValueKind == JsonValueKind.Number && times.GetInt32() != 1)
         {
-            throw new NotSupportedException($"minicpmv4_6: merger_times {times.GetInt32()} is not supported (only 1, the released checkpoints' value).");
+            throw new NotSupportedException($"{c.ModelType}: merger_times {times.GetInt32()} is not supported (only 1, the released checkpoints' value).");
         }
 
         int patch = Int("patch_size");
@@ -114,7 +114,7 @@ internal static partial class MiniCpmVVisionHfMapping
         {
             "gelu_pytorch_tanh" or "gelu_new" or "gelu_fast" => "gelu_tanh",
             "gelu" => "gelu",
-            _ => throw new NotSupportedException($"minicpmv4_6: vision_config.hidden_act '{act}' is not supported."),
+            _ => throw new NotSupportedException($"{c.ModelType}: vision_config.hidden_act '{act}' is not supported."),
         };
         md[a + "norm.type"] = "layer";
         md[a + "patch_size"] = patch;
@@ -142,7 +142,7 @@ internal static partial class MiniCpmVVisionHfMapping
         float[]? SettingFloats(string k) => Setting(k) is { ValueKind: JsonValueKind.Array } v ? v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray() : null;
         if (!SettingBool("use_image_id", true))
         {
-            throw new NotSupportedException("minicpmv4_6: use_image_id = false is not supported.");
+            throw new NotSupportedException($"{c.ModelType}: use_image_id = false is not supported.");
         }
 
         md[a + "tile_size"] = SettingInt("scale_resolution", 448);
@@ -158,7 +158,7 @@ internal static partial class MiniCpmVVisionHfMapping
         md[a + "image_token"] = "<|image_pad|>";
         md[a + "image_begin_token"] = "<image>";
         md[a + "image_end_token"] = "</image>";
-        md[a + "image_positions"] = "mrope";
+        md[a + "image_positions"] = c.ModelType == "minicpmv4_7" ? "canvas" : "mrope";
     }
 
     /// <summary>Maps one tower or merger tensor; null when it has no canonical counterpart.</summary>
@@ -196,7 +196,7 @@ internal static partial class MiniCpmVVisionHfMapping
     {
         if (e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array && v.EnumerateArray().Any(x => x.GetInt32() != 2))
         {
-            throw new NotSupportedException($"minicpmv4_6: {key} {v.GetRawText()} is not supported (only [2, 2]).");
+            throw new NotSupportedException($"MiniCPM-V: {key} {v.GetRawText()} is not supported (only [2, 2]).");
         }
     }
 
