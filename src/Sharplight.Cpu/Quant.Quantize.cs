@@ -60,6 +60,67 @@ internal static unsafe partial class Quant
         }
     }
 
+    /// <summary>
+    /// Whether <see cref="QuantizeRow"/> supports the format: the formats of <see cref="Quantize"/> plus the weight-only encoders
+    /// (Q2_K, Q3_K, IQ4_NL, IQ4_XS).
+    /// </summary>
+    public static bool CanQuantizeWeights(WeightFormat f) => CanQuantize(f) || f is WeightFormat.Q2_K or WeightFormat.Q3_K or WeightFormat.IQ4_NL or
+        WeightFormat.IQ4_XS;
+
+    /// <summary>
+    /// Quantizes one weight row of <paramref name="count"/> values (a multiple of the format's block size) as ggml's public row quantizers
+    /// (<c>quantize_q4_K(src, dst, 1, count, imatrix)</c> etc., what llama-quantize calls) do, byte for byte. Without
+    /// <paramref name="importance"/> the K-quants and legacy formats take their reference quantizers (<see cref="Quantize"/>) and IQ4_NL /
+    /// IQ4_XS their search weighted by x²; with it (<paramref name="count"/> per-column importances, an imatrix row: mean squared
+    /// activations) Q2_K .. Q6_K, Q4_0 .. Q5_1 and IQ4_NL / IQ4_XS take ggml's importance-weighted searches. Q8_0 and FP8 ignore it.
+    /// </summary>
+    public static void QuantizeRow(WeightFormat f, float* src, long count, byte* dst, float* importance)
+    {
+        if (!CanQuantizeWeights(f))
+        {
+            throw new NotSupportedException($"Quantizing weights to {f}");
+        }
+
+        switch (f)
+        {
+            case WeightFormat.IQ4_NL:
+                QuantizeRowIq4Nl(src, count, dst, importance);
+                return;
+            case WeightFormat.IQ4_XS:
+                QuantizeRowIq4Xs(src, count, dst, importance);
+                return;
+            case WeightFormat.Q8_0 or WeightFormat.F8E4M3_B32:
+                Quantize(f, src, count, dst);
+                return;
+        }
+
+        if (importance is not null)
+        {
+            QuantizeRowWeighted(f, src, count, dst, importance);
+            return;
+        }
+
+        if (f is WeightFormat.Q2_K or WeightFormat.Q3_K)
+        {
+            int bb = BlockBytes(f);
+            for (long b = 0, blocks = count / 256; b < blocks; b++, src += 256, dst += bb)
+            {
+                if (f == WeightFormat.Q2_K)
+                {
+                    QuantizeQ2_K(src, dst);
+                }
+                else
+                {
+                    QuantizeQ3_K(src, dst);
+                }
+            }
+
+            return;
+        }
+
+        Quantize(f, src, count, dst);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void QuantizeQ8_0(float* x, byte* dst)
     {

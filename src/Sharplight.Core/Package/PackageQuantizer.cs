@@ -31,7 +31,7 @@ public static class PackageQuantizer
     /// <exception cref="NotSupportedException">The requantizer cannot encode the target type (or an override's type).</exception>
     public static PackageQuantizeResult Quantize(string path, string? destinationPath, PackageQuantizeOptions options)
     {
-        CheckEncodable(options.Type, options.Requantizer);
+        CheckEncodable(options.Mix?.DefaultType ?? options.Type, options.Requantizer);
         foreach (var (_, type) in options.Overrides)
         {
             if (type is { } t)
@@ -53,7 +53,7 @@ public static class PackageQuantizer
             {
                 var w = source.Weights[d.Name];
                 weights[d.Name] = d.Converted
-                    ? new WeightInfo { Name = w.Name, Type = d.To, Shape = w.Shape, Source = new RequantizedWeightSource(w, d.To, options.Requantizer), InputOrder = w.InputOrder }
+                    ? new WeightInfo { Name = w.Name, Type = d.To, Shape = w.Shape, Source = new RequantizedWeightSource(w, d.To, options.Requantizer, options.Importance?.GetValueOrDefault(d.Name)), InputOrder = w.InputOrder }
                     : w;
             }
 
@@ -101,21 +101,76 @@ public static class PackageQuantizer
     /// </summary>
     /// <param name="definition">The model.</param>
     /// <param name="options">What to convert to.</param>
+    /// <exception cref="InvalidOperationException">The mix needs an importance matrix for a weight that has none.</exception>
     public static IReadOnlyList<WeightQuantizeDecision> Plan(ModelDefinition definition, PackageQuantizeOptions options)
     {
         var uses = Uses(definition);
+        var mix = options.Mix is { } m ? (m, MixState(definition, options)) : default((QuantizationMix, QuantizationMixState)?);
         var result = new List<WeightQuantizeDecision>(definition.Weights.Count);
-        foreach (var w in definition.Weights.Values.OrderBy(w => w.Name, StringComparer.Ordinal))
+
+        // llama.cpp's mix counters advance in tensor order: layer by layer, so walk the weights that way.
+        foreach (var w in definition.Weights.Values.OrderBy(w => WeightCategories.LayerOf(w.Name)).ThenBy(w => w.Name, StringComparer.Ordinal))
         {
-            var (to, reason) = Choose(w, uses.GetValueOrDefault(w.Name), options);
+            var (to, reason) = Choose(w, uses.GetValueOrDefault(w.Name), options, mix);
             result.Add(new WeightQuantizeDecision(w.Name, w.Type, to ?? w.Type, reason));
         }
 
+        result.Sort((a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
         return result;
     }
 
+    /// <summary>The model facts a mix reads, from the definition's metadata and weights.</summary>
+    private static QuantizationMixState MixState(ModelDefinition definition, PackageQuantizeOptions options)
+    {
+        int heads = MetadataInt(definition, ".attention.head_count");
+        int kvHeads = MetadataInt(definition, ".attention.kv_head_count");
+        if (kvHeads == 0)
+        {
+            kvHeads = heads;
+        }
+
+        int experts = MetadataInt(definition, ".moe.expert_count");
+        if (experts == 0)
+        {
+            // Without the hyper-parameter: the leading dimension of stacked expert weights.
+            experts = definition.Weights.Values.Where(w => w.Shape.Rank == 3 && w.Name.Contains(".experts.", StringComparison.Ordinal) && !w.Shape[0].IsSymbolic)
+                .Select(w => (int)w.Shape[0].Fixed).DefaultIfEmpty(0).Max();
+        }
+        int maxLayer = definition.Weights.Keys.Select(WeightCategories.LayerOf).DefaultIfEmpty(-1).Max();
+        int layers = definition.Property("n_layer", 0);
+        if (layers == 0)
+        {
+            layers = MetadataInt(definition, ".layer_count");
+        }
+
+        return new QuantizationMixState
+        {
+            HeadsPerKvHead = kvHeads > 0 ? heads / kvHeads : 0,
+            ExpertCount = experts,
+            LayerCount = Math.Max(layers, maxLayer + 1),
+            AttentionVCount = definition.Weights.Keys.Count(n => WeightCategories.Of(n) is WeightCategory.AttentionV or WeightCategory.AttentionQkv),
+            HasImportance = options.Importance is not null,
+            TiedEmbeddings = !definition.Weights.Keys.Any(n => WeightCategories.Of(n) == WeightCategory.Output),
+        };
+    }
+
+    /// <summary>An integer hyper-parameter by key suffix (the model's own architecture prefix first), or 0.</summary>
+    private static int MetadataInt(ModelDefinition definition, string suffix)
+    {
+        var md = definition.SourceMetadata;
+        object? value = md.TryGetValue(definition.Architecture + suffix, out var own) ? own
+            : md.Where(kv => kv.Key.EndsWith(suffix, StringComparison.Ordinal) && kv.Key.IndexOf('.') == kv.Key.Length - suffix.Length)
+                .Select(kv => kv.Value).FirstOrDefault();
+        if (value is System.Collections.IEnumerable list and not string)
+        {
+            value = list.Cast<object>().FirstOrDefault();
+        }
+
+        return value is IConvertible c ? c.ToInt32(System.Globalization.CultureInfo.InvariantCulture) : 0;
+    }
+
     /// <summary>The target type of one weight, or <see langword="null"/> to keep it, with the reason.</summary>
-    private static (DataType? Type, string Reason) Choose(WeightInfo w, WeightUse use, PackageQuantizeOptions options)
+    private static (DataType? Type, string Reason) Choose(WeightInfo w, WeightUse use, PackageQuantizeOptions options, (QuantizationMix Mix, QuantizationMixState State)? mix)
     {
         if (use == WeightUse.None)
         {
@@ -132,8 +187,9 @@ public static class PackageQuantizer
             return (null, "embedding table");
         }
 
-        DataType target = options.Type;
+        DataType target = mix is { } mx ? mx.Mix.DefaultType : options.Type;
         string rule = (use & WeightUse.Product) != 0 ? "product weight" : "embedding table";
+        bool manual = false;
         foreach (var (pattern, type) in options.Overrides)
         {
             if (pattern.IsMatch(w.Name))
@@ -145,6 +201,7 @@ public static class PackageQuantizer
 
                 target = type;
                 rule = $"/{pattern}/";
+                manual = true;
                 break;
             }
         }
@@ -152,6 +209,25 @@ public static class PackageQuantizer
         if (w.Shape.Rank < 2 || w.Shape.Dims.Any(d => d.IsSymbolic))
         {
             return (null, "not a matrix");
+        }
+
+        long k = w.Shape[-1].Fixed;
+        if (mix is { } chosen && !manual)
+        {
+            if (WeightCategories.NeverQuantized(w.Name))
+            {
+                return (null, "not quantized by llama.cpp mixes");
+            }
+
+            var category = WeightCategories.Of(w.Name);
+            var mixed = chosen.Mix.Choose(category, w.Name, k, chosen.State);
+            rule = mixed == chosen.Mix.DefaultType ? $"{chosen.Mix.Name}" : $"{chosen.Mix.Name} {Describe(category)}";
+            target = mixed;
+            if (chosen.Mix.RequiresImportance && target == chosen.Mix.DefaultType && category is not (WeightCategory.Output or WeightCategory.TokenEmbedding)
+                && options.Importance?.ContainsKey(w.Name) != true)
+            {
+                throw new InvalidOperationException($"The {chosen.Mix.Name} mix needs an importance matrix for {w.Name} ({target.Name}).");
+            }
         }
 
         if (w.Type == target)
@@ -164,7 +240,6 @@ public static class PackageQuantizer
             return (null, $"{w.Type.Name} cannot be decoded");
         }
 
-        long k = w.Shape[-1].Fixed;
         if (k % w.Type.BlockSize != 0)
         {
             return (null, $"rows of {k} do not hold whole {w.Type.Name} blocks");
@@ -172,7 +247,8 @@ public static class PackageQuantizer
 
         if (k % target.BlockSize != 0)
         {
-            // As llama.cpp: K-quants fall back to a 32-element format of similar precision for rows that are not whole super-blocks.
+            // As llama.cpp: 256-element formats fall back to a 32-element format of similar precision for rows that are not whole
+            // super-blocks.
             if (Fallback(target) is { } fallback && k % fallback.BlockSize == 0 && options.Requantizer.CanEncode(fallback))
             {
                 rule += $", {fallback.Name} for rows of {k}";
@@ -189,11 +265,29 @@ public static class PackageQuantizer
             return (null, $"{w.Type.Name} is not wider than {target.Name}");
         }
 
+        if (options.Importance?.ContainsKey(w.Name) == true)
+        {
+            rule += ", imatrix";
+        }
+
         return w.Type == target ? (null, "already " + target.Name) : (target, rule);
     }
 
+    private static string Describe(WeightCategory category) => category switch
+    {
+        WeightCategory.Output => "head",
+        WeightCategory.TokenEmbedding => "tied head",
+        WeightCategory.AttentionV or WeightCategory.AttentionQkv => "value",
+        WeightCategory.AttentionK => "key",
+        WeightCategory.AttentionOutput => "attention output",
+        WeightCategory.FfnDown => "down",
+        _ => "rule",
+    };
+
+    /// <summary>llama.cpp's fallback_type_for: the 32-element format a 256-element format falls back to.</summary>
     private static DataType? Fallback(DataType t)
-        => t == DataType.Q4_K ? DataType.Q5_0 : t == DataType.Q5_K ? DataType.Q5_1 : t == DataType.Q6_K ? DataType.Q8_0 : null;
+        => t == DataType.Q4_K ? DataType.Q5_0 : t == DataType.Q5_K ? DataType.Q5_1 : t == DataType.Q6_K ? DataType.Q8_0
+            : t == DataType.Q2_K || t == DataType.Q3_K ? DataType.Q4_0 : t == DataType.IQ4_XS ? DataType.IQ4_NL : null;
 
     private static double BitsPerElement(DataType t) => t.BlockBytes * 8.0 / t.BlockSize;
 

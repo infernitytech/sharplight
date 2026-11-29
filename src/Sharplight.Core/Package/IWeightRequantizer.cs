@@ -22,4 +22,19 @@ public interface IWeightRequantizer
     /// both types' block sizes. May run rows in parallel.
     /// </summary>
     public void Convert(DataType from, ReadOnlySpan<byte> source, DataType to, Span<byte> destination, long rows, long rowElements);
+
+    /// <summary>
+    /// <see cref="Convert(DataType, ReadOnlySpan{byte}, DataType, Span{byte}, long, long)"/> with an importance vector shared by all
+    /// rows (<paramref name="rowElements"/> values: per column the mean squared activation; empty for none), for the importance-weighted
+    /// encoders. The default implementation only accepts an empty vector.
+    /// </summary>
+    public void Convert(DataType from, ReadOnlySpan<byte> source, DataType to, Span<byte> destination, long rows, long rowElements, ReadOnlySpan<float> importance)
+    {
+        if (!importance.IsEmpty)
+        {
+            throw new NotSupportedException($"{GetType().Name} does not take an importance matrix.");
+        }
+
+        Convert(from, source, to, destination, rows, rowElements);
+    }
 }

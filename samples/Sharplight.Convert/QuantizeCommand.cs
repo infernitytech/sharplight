@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text.RegularExpressions;
 using Sharplight.Cpu;
+using Sharplight.Import.Gguf;
 using Sharplight.Package;
 using Sharplight.Samples;
 using Sharplight.Tensors;
@@ -9,19 +10,34 @@ namespace Sharplight.Convert;
 
 /// <summary>
 /// <c>quantize &lt;slm&gt; --type &lt;type&gt; [-o dst.slm]</c>: re-quantizes a package's product weights and embedding tables
-/// (<see cref="PackageQuantizer"/>), in place or into a new package.
+/// (<see cref="PackageQuantizer"/>), in place or into a new package; <c>--mix q4_k_m</c> picks per-weight types as llama-quantize's file
+/// types do, <c>--imatrix</c> takes a llama.cpp importance matrix.
 /// </summary>
 internal sealed class QuantizeCommand
 {
-    private const string Encodable = "f32, f16, bf16, q8_0, q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, f8e4m3_b32";
+    private const string Encodable = "f32, f16, bf16, q8_0, q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, q3_k, q2_k, iq4_nl, iq4_xs, f8e4m3_b32";
 
     private readonly Argument<string> _package = PackageArgument.Create();
 
     private readonly Option<string> _type = new("--type", "-t")
     {
-        Description = $"Target weight type: {Encodable}.",
+        Description = $"Target weight type: {Encodable}. Every converted weight gets it (as llama-quantize --pure); see --mix for llama.cpp's mixes.",
         HelpName = "type",
-        Required = true,
+    };
+
+    private readonly Option<string?> _mix = new("--mix", "-m")
+    {
+        Description = "A llama.cpp quantization mix instead of one type: "
+            + string.Join(", ", QuantizationMix.All.Select(m => m.Name))
+            + " (llama-quantize's file types: e.g. q4_k_m keeps the head and half the value / down projections at q6_k).",
+        HelpName = "mix",
+    };
+
+    private readonly Option<string?> _imatrix = new("--imatrix")
+    {
+        Description = "A llama.cpp importance matrix (llama-imatrix output, GGUF or legacy .dat): covered weights are encoded with ggml's "
+            + "importance-weighted quantizers, as llama-quantize --imatrix does.",
+        HelpName = "file",
     };
 
     private readonly Option<string?> _output = new("-o", "--output")
@@ -78,6 +94,8 @@ internal sealed class QuantizeCommand
             + "multiples of 256. Norms, biases and other weights keep their type. Graphs, description and attachments are kept.");
         command.Arguments.Add(_package);
         command.Options.Add(_type);
+        command.Options.Add(_mix);
+        command.Options.Add(_imatrix);
         command.Options.Add(_output);
         command.Options.Add(_tensorType);
         command.Options.Add(_keep);
@@ -97,9 +115,19 @@ internal sealed class QuantizeCommand
     private void Run(ParseResult parseResult, TextWriter output)
     {
         var path = PackageArgument.Require(parseResult.GetValue(_package)!);
+        var mixName = parseResult.GetValue(_mix);
+        var typeName = parseResult.GetValue(_type);
+        if ((mixName is null) == (typeName is null))
+        {
+            throw new SampleException("Give either --type or --mix.", ExitCodes.UsageError);
+        }
+
+        var mix = mixName is null ? null : QuantizationMix.TryGet(mixName)
+            ?? throw new SampleException($"Unknown mix '{mixName}'; supported: {string.Join(", ", QuantizationMix.All.Select(m => m.Name))}.", ExitCodes.UsageError);
         var options = new PackageQuantizeOptions
         {
-            Type = ParseType(parseResult.GetValue(_type)!),
+            Type = mix?.DefaultType ?? ParseType(typeName!),
+            Mix = mix,
             Requantizer = CpuWeightRequantizer.Instance,
             IncludeEmbeddings = !parseResult.GetValue(_noEmbeddings),
             AllowUpcast = parseResult.GetValue(_allowUpcast),
@@ -123,6 +151,11 @@ internal sealed class QuantizeCommand
             options.Overrides.Add((ParseRegex(rule[..eq]), ParseType(rule[(eq + 1)..])));
         }
 
+        if (parseResult.GetValue(_imatrix) is { } imatrixPath)
+        {
+            options.Importance = LoadImportance(imatrixPath, path, output);
+        }
+
         var result = PackageQuantizer.Quantize(path, parseResult.GetValue(_output), options);
         if (parseResult.GetValue(_list))
         {
@@ -140,6 +173,31 @@ internal sealed class QuantizeCommand
         {
             output.WriteLine($"Saved {result.PackagePath}: {ByteSize.Format(result.PackageBytes)}, {result.ArtifactSets} artifact set(s) [{result.Elapsed.TotalSeconds:F1} s]");
         }
+    }
+
+    private static IReadOnlyDictionary<string, float[]> LoadImportance(string imatrixPath, string packagePath, TextWriter output)
+    {
+        if (!File.Exists(imatrixPath))
+        {
+            throw new SampleException($"Importance matrix '{imatrixPath}' not found.", ExitCodes.UsageError);
+        }
+
+        IReadOnlyDictionary<string, float[]> matrix;
+        try
+        {
+            matrix = GgufImportanceMatrix.Load(imatrixPath);
+        }
+        catch (InvalidDataException error)
+        {
+            throw new SampleException(error.Message, ExitCodes.UsageError);
+        }
+
+        IReadOnlyList<string> names = [.. ModelPackageReader.Open(packagePath).Weights.Select(w => w.Name)];
+
+        var (byWeight, unmatched) = GgufImportanceMatrix.ForWeights(matrix, names);
+        output.WriteLine($"Importance matrix {Path.GetFileName(imatrixPath)}: {matrix.Count} entries, {byWeight.Count} weights covered"
+            + (unmatched.Count > 0 ? $", {unmatched.Count} entries match no weight (e.g. {unmatched[0]})." : "."));
+        return byWeight;
     }
 
     private static DataType ParseType(string name)

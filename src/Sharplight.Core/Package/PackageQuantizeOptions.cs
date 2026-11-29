@@ -6,8 +6,26 @@ namespace Sharplight.Package;
 /// <summary>How <see cref="PackageQuantizer"/> re-quantizes the weights of a package.</summary>
 public sealed class PackageQuantizeOptions
 {
-    /// <summary>The storage type matrix weights are converted to (e.g. <see cref="DataType.Q4_K"/>).</summary>
+    /// <summary>
+    /// The storage type matrix weights are converted to (e.g. <see cref="DataType.Q4_K"/>). With a <see cref="Mix"/>, set it to the mix's
+    /// <see cref="QuantizationMix.DefaultType"/>.
+    /// </summary>
     public required DataType Type { get; set; }
+
+    /// <summary>
+    /// A llama.cpp-style mix (<see cref="QuantizationMix"/>, e.g. Q4_K_M) choosing each weight's type by its role and layer, or
+    /// <see langword="null"/> to convert every weight to <see cref="Type"/> (as <c>llama-quantize --pure</c>). <see cref="Overrides"/>
+    /// still come first.
+    /// </summary>
+    public QuantizationMix? Mix { get; set; }
+
+    /// <summary>
+    /// Importance matrix (llama.cpp's imatrix: per input column the mean squared activation the weight saw) by weight name, or
+    /// <see langword="null"/>. A weight's entry has one value per column (<c>Shape[-1]</c>), times the leading dimensions for stacked
+    /// weights (one vector per MoE expert). Covered weights are encoded with ggml's importance-weighted quantizers; others with the
+    /// reference ones.
+    /// </summary>
+    public IReadOnlyDictionary<string, float[]>? Importance { get; set; }
 
     /// <summary>Converts the rows; required (the CPU provider's <c>CpuWeightRequantizer.Instance</c>).</summary>
     public required IWeightRequantizer Requantizer { get; set; }

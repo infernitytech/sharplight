@@ -329,16 +329,24 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     into a new package. Weights, description, attachments and artifact sets are carried over (code entries are content addressed
     and stay valid; `--drop-artifacts` drops the sets); a package already carrying the current pipeline id is left unchanged
     unless `--force`. A rewrite also reclaims dead space, like `compact`.
-  - `quantize <slm> --type <type> [-o dst.slm] [--tensor-type REGEX=TYPE]... [--keep REGEX]... [--no-embeddings] [--allow-upcast]
-    [--keep-artifacts] [--dry-run] [--list]` (`PackageQuantizer` in Sharplight.Core, rows converted by the CPU provider's
-    `CpuWeightRequantizer`, #44): re-quantizes a package's weights without the original source. Only weights that every graph reads
-    as the weight operand of `MatMul` / `MatMulId` or as a `Gather` table change type (those ops take any format); norms, biases,
-    convolution kernels and weights no graph reads keep theirs. Each converted weight is decoded to f32 and encoded with ggml's
-    reference quantizers (byte-identical to `llama-quantize --pure` without an importance matrix: f32, f16, bf16, q8_0, q6_k, q5_k,
-    q5_1, q5_0, q4_k, q4_1, q4_0, plus f8e4m3_b32) row by row while the package is written (WDAT stays 64 KiB aligned). K-quant
-    targets fall back to q5_0 / q5_1 / q8_0 for rows that are not multiples of 256, as llama.cpp does; weights already stored with
-    as few bits per element as the target are kept unless `--allow-upcast`. The stored graphs are rebuilt against the new weight
-    types (and type-checked); WLAY / WACT facts of converted weights (scale row block, activation scheme) are reset, since they
+  - `quantize <slm> (--type <type> | --mix <mix>) [--imatrix file] [-o dst.slm] [--tensor-type REGEX=TYPE]... [--keep REGEX]...
+    [--no-embeddings] [--allow-upcast] [--keep-artifacts] [--dry-run] [--list]` (`PackageQuantizer` in Sharplight.Core, rows
+    converted by the CPU provider's `CpuWeightRequantizer`, #44 / #245): re-quantizes a package's weights without the original
+    source. Only weights that every graph reads as the weight operand of `MatMul` / `MatMulId` or as a `Gather` table change type
+    (those ops take any format); norms, biases, convolution kernels and weights no graph reads keep theirs. Each converted weight is
+    decoded to f32 and encoded with ggml's row quantizers (`Quant.QuantizeRow`, bit-exact ports of ggml-quants.c: f32, f16, bf16,
+    q8_0, q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, q3_k, q2_k, iq4_nl, iq4_xs, plus f8e4m3_b32) row by row while the package is
+    written (WDAT stays 64 KiB aligned). `--type` gives every converted weight one type (as `llama-quantize --pure`); `--mix`
+    takes one of llama-quantize's file types (q2_k, q2_k_s, q3_k_s/m/l, q4_0, q4_1, q5_0, q5_1, iq4_nl, iq4_xs, q4_k_s/m, q5_k_s/m,
+    q6_k, q8_0; `QuantizationMix`) whose per-weight rules (llama_tensor_get_type: head at q6_k, value / down projections of some
+    layers higher, ...) are written on the canonical weight names; MoE routers and shared-expert input gates are kept, as llama.cpp
+    does. llama.cpp's architecture-specific exceptions (Falcon, the 70B value rule, per-architecture floors) are not modelled.
+    `--imatrix` reads a `llama-imatrix` file (GGUF or legacy `.dat`, `GgufImportanceMatrix`, llama.cpp names mapped onto canonical
+    ones) and encodes covered weights with ggml's importance-weighted quantizers (per expert for stacked expert weights). On
+    Qwen3-0.6B the result is byte-identical to llama-quantize's for every mix, with and without an imatrix (#245). K-quant / IQ4_XS
+    targets fall back to q5_0 / q5_1 / q8_0 / q4_0 / iq4_nl for rows that are not multiples of 256, as llama.cpp does; weights already
+    stored with as few bits per element as the target are kept unless `--allow-upcast`. The stored graphs are rebuilt against the new
+    weight types (and type-checked); WLAY / WACT facts of converted weights (scale row block, activation scheme) are reset, since they
     described the old format. Artifact sets are dropped by default: the re-typed graphs need other kernels (code entries are
     keyed by content, so old entries would only be dead weight) — precompile the result.
 - Device code stored by `precompile` and by `sharplight --save` holds only the model's pipelines: the device stage creates the

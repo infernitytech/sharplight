@@ -5,8 +5,9 @@ namespace Sharplight.Cpu;
 
 /// <summary>
 /// The CPU's <see cref="IWeightRequantizer"/>: decodes every weight format the CPU provider reads (the ggml block formats, FP8,
-/// grouped and trellis formats, ...) and encodes f32 / f16 / bf16 and the formats of <c>Quant.Quantize</c> (ggml's reference
-/// quantizers for Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K, Q6_K and block-scaled FP8 E4M3), rows in parallel.
+/// grouped and trellis formats, ...) and encodes f32 / f16 / bf16 and the formats of <c>Quant.QuantizeRow</c> (ggml's row quantizers
+/// for Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, IQ4_NL, IQ4_XS, with or without an importance vector, and
+/// block-scaled FP8 E4M3), rows in parallel.
 /// </summary>
 public sealed unsafe class CpuWeightRequantizer : IWeightRequantizer
 {
@@ -22,11 +23,20 @@ public sealed unsafe class CpuWeightRequantizer : IWeightRequantizer
 
     /// <inheritdoc/>
     public bool CanEncode(DataType type)
-        => type == DataType.F32 || type == DataType.F16 || type == DataType.BF16 || (Quant.FormatOf(type) is { } f && Quant.CanQuantize(f));
+        => type == DataType.F32 || type == DataType.F16 || type == DataType.BF16 || (Quant.FormatOf(type) is { } f && Quant.CanQuantizeWeights(f));
 
     /// <inheritdoc/>
     public void Convert(DataType from, ReadOnlySpan<byte> source, DataType to, Span<byte> destination, long rows, long rowElements)
+        => Convert(from, source, to, destination, rows, rowElements, default);
+
+    /// <inheritdoc/>
+    public void Convert(DataType from, ReadOnlySpan<byte> source, DataType to, Span<byte> destination, long rows, long rowElements, ReadOnlySpan<float> importance)
     {
+        if (!importance.IsEmpty && importance.Length != rowElements)
+        {
+            throw new ArgumentException($"Importance of {importance.Length} values for rows of {rowElements}.", nameof(importance));
+        }
+
         var src = Quant.FormatOf(from) ?? throw new NotSupportedException($"Decoding {from.Name}");
         if (!CanEncode(to))
         {
@@ -42,9 +52,11 @@ public sealed unsafe class CpuWeightRequantizer : IWeightRequantizer
 
         fixed (byte* ps = source)
         fixed (byte* pd = destination)
+        fixed (float* pw = importance)
         {
             nint s = (nint)ps;
             nint d = (nint)pd;
+            nint w = importance.IsEmpty ? 0 : (nint)pw;
             long perTask = Math.Max(1, (1L << 16) / Math.Max(1, rowElements));
             long tasks = (rows + perTask - 1) / perTask;
             Parallel.For(0, tasks, t =>
@@ -55,14 +67,14 @@ public sealed unsafe class CpuWeightRequantizer : IWeightRequantizer
                     for (long r = t * perTask, end = Math.Min(rows, r + perTask); r < end; r++)
                     {
                         Quant.Dequantize(src, (byte*)s + r * srcRow, rowElements, f);
-                        Encode(to, f, rowElements, (byte*)d + r * dstRow);
+                        Encode(to, f, rowElements, (byte*)d + r * dstRow, (float*)w);
                     }
                 }
             });
         }
     }
 
-    private static void Encode(DataType to, float* x, long count, byte* dst)
+    private static void Encode(DataType to, float* x, long count, byte* dst, float* importance)
     {
         if (to == DataType.F32)
         {
@@ -86,7 +98,7 @@ public sealed unsafe class CpuWeightRequantizer : IWeightRequantizer
         }
         else
         {
-            Quant.Quantize(Quant.FormatOf(to)!.Value, x, count, dst);
+            Quant.QuantizeRow(Quant.FormatOf(to)!.Value, x, count, dst, importance);
         }
     }
 }
