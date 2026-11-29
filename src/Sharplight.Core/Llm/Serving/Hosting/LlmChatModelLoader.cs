@@ -19,12 +19,12 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     public string Path => path;
 
     /// <inheritdoc/>
-    public IPreparedModel Prepare(CancellationToken ct)
+    public IPreparedModel Prepare(CancellationToken cancellationToken = default)
     {
         var model = LlmModel.Load(loader, path, load);
         try
         {
-            ct.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
             // Speculation with the model's MTP head: rollback records, verification logits rows and the head itself. (A custom
             // speculator's draft count is known only once it is created at load; its records are not reserved here.)
             bool mtp = _chat.MtpDraftTokens > 0 && model.HasDraftHead;

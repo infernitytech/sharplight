@@ -61,6 +61,11 @@ public static class TensorExtensions
 - Follow the .NET Framework Design Guidelines (Microsoft naming, `Async` suffix plus `CancellationToken` on async
   methods, `TryX` patterns, options classes, no `Get`-prefixed properties, collections exposed as read-only interfaces,
   exceptions instead of error codes).
+- Cancellation: public members take `CancellationToken cancellationToken = default` as their last parameter (interface
+  members and their implementations alike). Internal plumbing that must always forward its caller's token may keep it
+  required (`BackgroundCompute`). Options carry a token only for a lifetime-scoped cancellation that later calls check
+  too (`LlmLoadOptions.CancellationToken` / `CompileOptions.CancellationToken`: abandon the model, honored by every
+  recompilation), never for a single call.
 - No static registries or global mutable state for wiring. Composition goes through Microsoft.Extensions.DependencyInjection:
   each library ships `IServiceCollection` extensions (`services.AddSharplight()`, `.AddVulkanProvider()`, `.AddGgufImporter()`, ...)
   in an extension block, and consumers resolve services from the container (docs/api-overview.md "Registration"). The extension
