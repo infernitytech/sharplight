@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Sharplight CPU against llama.cpp CPU on the same GGUF files (macos.yml, #242).
+
+For every model: `llama-bench -m MODEL -p 128,512 -n 128 -r 3 -t THREADS` and `sharplight MODEL --cpu --bench 128` /
+`--bench 512` (the per-run means of the bench line: prefill of N tokens from an empty cache, 64 decode steps), then one
+`SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of the first model for the per-op split of prefill and decode.
+
+Writes OUT/results.md (the table and the profile excerpt), OUT/results.json and the raw logs, appends results.md to
+$GITHUB_STEP_SUMMARY, and prints the table and the profile excerpt as `::notice` annotations: check-run annotations of a
+public repository can be read without a token (bench/arm64/read_ci_results.py), job logs, summaries and artifacts cannot.
+
+usage: cpu_vs_llama.py --label HOST --cli Sharplight.Cli.dll --llama-bench PATH --threads N --out DIR MODEL.gguf...
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+BENCH_LINE = re.compile(
+    r"prefill (?P<n>\d+) tok: best [0-9.]+ ms = (?P<pp_best>[0-9.]+) tok/s.*?"
+    r"per run: prefill (?P<pp>[0-9.]+) ± (?P<pp_sd>[0-9.]+) tok/s of \d+, decode (?P<tg>[0-9.]+) ± (?P<tg_sd>[0-9.]+) tok/s")
+PROFILE_HEADER = re.compile(r"^cpu profile (?P<phase>\S+): (?P<total>[0-9.]+) ms total")
+TOP_OPS = 12
+
+
+def run(command, log_path, env=None):
+    """Runs a command, writes stdout + stderr to log_path and returns the combined output ('' when it failed to start)."""
+    print("+ " + " ".join(command), flush=True)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=3600)
+        output = result.stdout + result.stderr
+        if result.returncode != 0:
+            output += f"\n(exit code {result.returncode})\n"
+    except (OSError, subprocess.TimeoutExpired) as error:
+        output = f"(failed: {error})\n"
+    with open(log_path, "w", encoding="utf-8") as log:
+        log.write(output)
+    return output
+
+
+def llama_bench(args, model, out, name):
+    """llama-bench rates keyed 'pp128', 'pp512', 'tg128' -> (mean, sd), or {} when llama-bench is missing or failed."""
+    if not args.llama_bench or not os.access(args.llama_bench, os.X_OK):
+        return {}
+    output = run([args.llama_bench, "-m", model, "-p", "128,512", "-n", "128", "-r", "3", "-t", str(args.threads),
+                  "-ngl", "0", "-o", "jsonl"], os.path.join(out, f"{name}.llama-bench.log"))
+    rates = {}
+    for line in output.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        test = f"pp{row['n_prompt']}" if row.get("n_gen", 0) == 0 else f"tg{row['n_gen']}"
+        rates[test] = (row["avg_ts"], row["stddev_ts"])
+        rates.setdefault("build", row.get("build_commit", ""))
+    return rates
+
+
+def sharplight_bench(args, model, out, name, tokens, extra_env=None):
+    """The bench line of `--cpu --bench TOKENS` as a dict (pp, pp_sd, tg, tg_sd, pp_best) and the whole output."""
+    env = dict(os.environ)
+    env["SHARPLIGHT_CPU_THREADS"] = str(args.threads)
+    if extra_env:
+        env.update(extra_env)
+    suffix = ".profile" if extra_env else ""
+    output = run(["dotnet", args.cli, model, "--cpu", "--bench", str(tokens)],
+                 os.path.join(out, f"{name}.sharplight-{tokens}{suffix}.log"), env)
+    match = BENCH_LINE.search(output)
+    return ({k: float(v) for k, v in match.groupdict().items()} if match else None), output
+
+
+def profile_excerpt(output):
+    """The TOP_OPS most expensive ops of every phase of a SHARPLIGHT_CPU_PROFILE=1 report."""
+    lines, kept = [], 0
+    for line in output.splitlines():
+        if PROFILE_HEADER.match(line):
+            lines.append(line)
+            kept = 0
+        elif lines and line.startswith("  ") and kept < TOP_OPS:
+            lines.append(line.rstrip())
+            kept += 1
+    return lines
+
+
+def fmt(rate):
+    return f"{rate[0]:.1f} ± {rate[1]:.1f}" if rate else "–"
+
+
+def ratio(ours, theirs):
+    return f"{ours / theirs:.2f}x" if ours and theirs else "–"
+
+
+def annotate(title, text):
+    """A ::notice annotation; GitHub keeps the newlines of %0A-escaped messages (at most 10 notices per step)."""
+    escaped = text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print(f"::notice title={title}::{escaped}", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--label", required=True, help="host name in the table, e.g. 'Linux arm64, Neoverse N2, 4 vCPU'")
+    parser.add_argument("--cli", required=True, help="Sharplight.Cli.dll")
+    parser.add_argument("--llama-bench", default="", help="llama-bench binary (rows without llama.cpp when missing)")
+    parser.add_argument("--threads", type=int, default=os.cpu_count())
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--no-profile", action="store_true")
+    parser.add_argument("models", nargs="+")
+    args = parser.parse_args()
+    os.makedirs(args.out, exist_ok=True)
+
+    results, build = [], ""
+    for model in args.models:
+        name = os.path.splitext(os.path.basename(model))[0]
+        llama = llama_bench(args, model, args.out, name)
+        build = build or llama.get("build", "")
+        ours = {tokens: sharplight_bench(args, model, args.out, name, tokens)[0] for tokens in (128, 512)}
+        results.append({"model": name, "llama": {k: v for k, v in llama.items() if k != "build"},
+                        "sharplight": {str(k): v for k, v in ours.items()}})
+
+    def rate(entry, tokens, key):
+        bench = entry["sharplight"][str(tokens)]
+        return (bench[key], bench[key + "_sd"]) if bench else None
+
+    rows = [
+        f"**{args.label}**, {args.threads} threads; tok/s, mean ± sd of the runs; llama.cpp CPU {build or '(not run)'} "
+        f"(`llama-bench -p 128,512 -n 128 -r 3 -ngl 0`, no BLAS / Metal), Sharplight `--cpu --bench 128` / `--bench 512` "
+        f"(5 prefills; decode: one run of 64 steps after the prompt). Ratio = Sharplight / llama.cpp.",
+        "",
+        "| Model | Test | llama.cpp | Sharplight | Ratio |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for entry in results:
+        llama = entry["llama"]
+        for test, tokens in (("pp128", 128), ("pp512", 512)):
+            ours = rate(entry, tokens, "pp")
+            rows.append(f"| {entry['model']} | {test} | {fmt(llama.get(test))} | {fmt(ours)} | "
+                        f"{ratio(ours and ours[0], llama.get(test, (0,))[0])} |")
+        ours = rate(entry, 128, "tg")
+        rows.append(f"| {entry['model']} | tg128 (Sharplight: 64 steps after 128) | {fmt(llama.get('tg128'))} | "
+                    f"{fmt(ours)} | {ratio(ours and ours[0], llama.get('tg128', (0,))[0])} |")
+    table = "\n".join(rows)
+
+    profile = []
+    if not args.no_profile:
+        name = os.path.splitext(os.path.basename(args.models[0]))[0]
+        _, output = sharplight_bench(args, args.models[0], args.out, name, 512, {"SHARPLIGHT_CPU_PROFILE": "1"})
+        profile = profile_excerpt(output)
+
+    markdown = f"### Sharplight CPU vs llama.cpp CPU ({args.label})\n\n{table}\n"
+    if profile:
+        markdown += (f"\n`SHARPLIGHT_CPU_PROFILE=1 --cpu --bench 512` on {os.path.basename(args.models[0])} "
+                     f"(top {TOP_OPS} ops; T=1 decode, T>1 prefill):\n\n```\n" + "\n".join(profile) + "\n```\n")
+    with open(os.path.join(args.out, "results.md"), "w", encoding="utf-8") as file:
+        file.write(markdown)
+    with open(os.path.join(args.out, "results.json"), "w", encoding="utf-8") as file:
+        json.dump({"label": args.label, "threads": args.threads, "llama_build": build, "results": results,
+                   "profile": profile}, file, indent=2)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as file:
+            file.write(markdown)
+    print(markdown)
+    annotate(f"cpu-vs-llama.cpp: {args.label}", table)
+    if profile:
+        annotate(f"cpu-profile: {args.label}", "\n".join(profile))
+    # Fails the step (continue-on-error in the workflow) when no Sharplight run produced a bench line.
+    return 0 if any(v for entry in results for v in entry["sharplight"].values()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -228,6 +228,28 @@ values): Elu 223 → 68 µs, LeakyRelu 203 → 8 µs, Sign 195 → 8 µs; a 64 x
 and 0.90 → 0.41 ms (stride 2). Not covered yet: the trigonometric / hyperbolic unary kinds and Log still run their scalar
 loops on every tier, and `Simd.Prefetch` is a no-op (.NET has no Arm prefetch intrinsic).
 
+### CPU against llama.cpp
+
+`macos.yml` compares the CPU provider with llama.cpp's CPU backend on both Arm64 runners (#242): the `linux-arm64` job
+(Neoverse N2, 4 vCPU) and the `macos-bench` job (M1 VM, 3 vCPU) build llama.cpp at the pinned `LLAMA_CPP_TAG` (b11177)
+without Metal and BLAS (kernels against kernels; Accelerate would hand llama.cpp's f32 prompt GEMMs to the AMX unit) and run
+[`bench/arm64/cpu_vs_llama.py`](../bench/arm64/cpu_vs_llama.py) on Qwen2.5-0.5B-Instruct Q4_K_M and Qwen3-0.6B Q8_0:
+
+- llama.cpp: `llama-bench -m MODEL -p 128,512 -n 128 -r 3 -t <ncpu> -ngl 0`;
+- Sharplight: `sharplight MODEL --cpu --bench 128` and `--bench 512` with `SHARPLIGHT_CPU_THREADS=<ncpu>` (the per-run
+  means of 5 prefills; decode is one run of 64 steps after the 128-token prompt, against llama.cpp's tg128 from an empty cache);
+- one `SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of the first model (the top 12 ops of decode `T=1` and prefill `T>1`).
+
+The table and the profile excerpt go to the job summary, to the `cpu-bench/` folder of the job's artifact (`results.md`,
+`results.json`, raw logs) and to two `::notice` annotations. Job logs, summaries and artifacts of the public mirror need a
+GitHub token even to read, check-run annotations do not, so `python3 bench/arm64/read_ci_results.py` prints the newest
+run's tables without one (`--run ID` for a given run).
+
+Results: none yet (the first run follows the merge of #242; the table goes here and into docs/benchmarks.md). Expected gap:
+prompt-sized quantized matmuls take the f32 GEMM on Arm64 (no `IntGemm/` tile without an `smmla` intrinsic, see above),
+while llama.cpp b11177 repacks Q4_0, Q4_K, Q5_K, Q6_K, Q8_0, IQ4_NL and MXFP4 weights into interleaved tiles
+(`ggml-cpu/repack.cpp`: 8x8 / 4x8 `smmla` tiles with `i8mm` on the N2, 4x4 / 8x4 `sdot` tiles on the M1).
+
 ## Sharplight Studio.app
 
 `packaging/macos/build-app.sh <version> [output directory]` (run on macOS) builds `Sharplight Studio.app`:
