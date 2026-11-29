@@ -25049,3 +25049,44 @@ SERIAL=<build with the overlap off> bench/results/s203/decode.sh $M bench/result
 Not done in this round: Vulkan streaming from the cache (no Vulkan on this host; #405); spare VRAM as a second tier and GPUDirect
 Storage, DeepSeek-V3.1 read-bound (no host has the file), a bandwidth limit on the io_uring reader (needs io_uring), the split decode on
 fedora-blackwell, and Qwen3.8-Flash-Next against llama.cpp (#406).
+
+## 204. Chunked delta rule on CUDA: f16 fragments loaded as 32-bit words (`delta_chunk_state` 571 → 491 µs with two parts, 296 → 236 µs with one, Vulkan 468 / 223; prep 240 → 186 and 140 → 81 µs; logits bit-identical) (RTX 4090) (2026-11-30)
+
+#164: §134 measured `delta_chunk_state` 35 % slower on CUDA than on Vulkan (RTX PRO 6000, 27B FP8). That model does not fit the
+RTX 4090, so this section uses `BenchTests.ChunkedDeltaRule`: the three launches at the 27B's shapes (16 key heads, 48 value heads,
+128 / 128, f32 state) on both providers.
+
+The K, Q, Tb and P fragments are read from device memory, and `cuda_mma.slang` read each 32-bit word of a fragment as two 16-bit
+loads and a merge. `LOAD_FRAG` now passes the planes as `uint*` on
+CUDA. `sl_ld16` sees the 4-byte element type at compile time, does one load per word and transposes the column-major fragments in
+registers with `movmatrix`. Min of 3 interleaved runs of main / branch, µs:
+
+| T | parts | state CUDA main | state CUDA | state Vulkan | prep CUDA main | prep CUDA | prep Vulkan |
+|---|---|---|---|---|---|---|---|
+| 512 | 2 | 151 | 124 | 129 | 61 | 49 | 54 |
+| 2048 | 2 | 571 | 491 | 468 | 240 | 186 | 192 |
+| 8192 | 2 | 2234 | 1920 | 1868 | 941 | 734 | 763 |
+| 512 | 1 | 75 | 58 | 55 | 37 | 26 | 26 |
+| 2048 | 1 | 296 | 236 | 223 | 140 | 81 | 86 |
+| 8192 | 1 | 1113 | 921 | 893 | 556 | 318 | 355 |
+
+CUDA is 1.03-1.06x Vulkan's state time from T = 2048 (1.20-1.33x before). The CUDA runs fall into two clock states 7 % apart (main 571 or
+614 µs), so compare minima with minima. Vulkan is unchanged within 1 %, apart from outliers of one-part runs at idle clocks.
+
+Real models (`sharplight --bench 2048 --ctx 2304 --batch 2048 --provider cuda`, profile on, two rounds): Qwen3.5-0.8B state 457 → 385 µs
+and prep 83 → 66; granite-4.0-h-tiny Q8_0 (SSD form, 64 columns) state 459 → 433 and prep 42 → 40. Whole prefill moves too little to
+separate from the host's noise (Qwen's second branch run was disturbed by other load). `--logits` of a prompt over both models are byte-identical
+to main's.
+
+Measured and dropped:
+
+- A run-time alignment check in `sl_ld16` instead of the typed pointer: the branch gives every fragment's loads a basic block, and the
+  state pass gets *slower* (2 parts 614 → 680 µs, one part 316 → 463).
+- On top of the word loads: loading step 2's whole K loop first (2 parts 525 → 552), step 6b's K^T before the step 5 barrier (558),
+  `__launch_bounds__(128, 2)` (554), 256 threads (725), 16 columns (616); padded staging rows against bank conflicts 520 (within noise);
+  selects instead of the conditional loads in steps 3 and 5: no change.
+
+Not measured: the RTX PRO 6000 and the 27B FP8 of the issue (follow-up issue). Raw data: `bench/results/s204/`.
+
+Reproduce: `SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet run --project tests/Sharplight.Vulkan.Tests -c Release --no-build -- -method
+Sharplight.Vulkan.Tests.BenchTests.ChunkedDeltaRule` (Vulkan: `SHARPLIGHT_TEST_PROVIDER=vulkan SHARPLIGHT_VK_DEVICES=<gpu>`).
