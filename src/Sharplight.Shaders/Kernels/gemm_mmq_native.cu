@@ -16,7 +16,7 @@
 // arrive by cp.async in a ring of two stages, the weights are loaded into registers during the previous step's MMAs and unpacked into
 // int8 rows (144-byte stride, conflict-free ldmatrix) plus per-block scale words.
 // MQN_RAW (Q4_K / Q5_K; the lowering sets it where the ring fits the shared memory): no register staging — the raw weight blocks
-// arrive by cp.async in a 3-stage ring next to the activations (Q4_K 3 stages, Q5_K 2: MQN_RXN), B fragments are built from the code
+// arrive by cp.async in a 3-stage ring next to the activations (2 stages, MQN_RXN), B fragments are built from the code
 // nibbles (Q5_K: plus the high bits) and the block scales decoded into a small table one step ahead (main loop). Bit-identical to the
 // staged form; 11-13 % fewer cycles on the RTX 4090 for Q4_K (#352), see docs/benchmarks.md for Q5_K (#357).
 //
