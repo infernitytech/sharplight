@@ -349,6 +349,12 @@ jobs:
           echo "=== SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0"
           SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0 dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu --bench 128 2>&1 | tail -4
 
+      # neondot prefill by row count: sdot tile 4x8 / 4x4 / f32 GEMM / int-dot matvec around IntGemmMinRows (#307), as ::notice annotations.
+      - name: Integer GEMM sweep (neondot prefill by rows)
+        if: (success() || failure()) && steps.model.outcome == 'success'
+        continue-on-error: true
+        run: bench/arm64/int_gemm_sweep.sh samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" "${{ runner.os }} ${{ runner.arch }}"
+
       # Single-thread throughput of the integer GEMM tile (#293: sdot 4x8 on neondot), as ::notice annotations.
       - name: Integer GEMM tile (micro kernel)
         if: success() || failure()
@@ -624,6 +630,12 @@ jobs:
           # neondot prompt passes on the f32 GEMM instead of the sdot integer GEMM tile (#293), for the comparison
           echo "=== SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0"
           SHARPLIGHT_CPU_ISA=neondot SHARPLIGHT_CPU_INT_GEMM=0 dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu --bench 128 2>&1 | tail -4
+
+      # neondot prefill by row count: sdot tile 4x8 / 4x4 / f32 GEMM / int-dot matvec around IntGemmMinRows (#307), as ::notice annotations.
+      - name: Integer GEMM sweep (neondot prefill by rows)
+        if: (success() || failure()) && steps.model.outcome == 'success'
+        continue-on-error: true
+        run: bench/arm64/int_gemm_sweep.sh samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" "${{ runner.os }} ${{ runner.arch }}"
 
       # Single-thread throughput of the integer GEMM tile (#293: sdot 4x8 on neondot), as ::notice annotations.
       - name: Integer GEMM tile (micro kernel)

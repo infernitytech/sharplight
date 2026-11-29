@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prints the CPU-against-llama.cpp tables (#242) or the test results (--tests, #261) of the public mirror's macos.yml runs, without a token.
 
-bench/arm64/cpu_vs_llama.py writes its table and profile excerpt as ::notice annotations (the IntGemm micro kernel step "int-tile ...", #293; the IntGemm panel pack step "int-pack ...", #322; the fused int-dot matvec step "int-dot ...", #302; the tiled attention step "attention ...", #303), tools/xunit-annotations.py the suites'
+bench/arm64/cpu_vs_llama.py writes its table and profile excerpt as ::notice annotations (the IntGemm micro kernel step "int-tile ...", #293; the IntGemm panel pack step "int-pack ...", #322; neondot prefill by rows "int-gemm-sweep ...", #307; the fused int-dot matvec step "int-dot ...", #302; the tiled attention step "attention ...", #303), tools/xunit-annotations.py the suites'
 counts and failed tests ("xunit-counts" notices, "xunit-failures <file>" errors), and the Studio job's Velopack step the tail of its
 output when it fails ("velopack" errors, --velopack, #314); check-run annotations of a public repository are
 readable anonymously (job logs, step summaries and artifacts are not). Anonymous API calls are limited to
@@ -16,7 +16,7 @@ import os
 import urllib.request
 
 API = "https://api.github.com"
-BENCH_TITLES = ("cpu-vs-llama.cpp", "cpu-profile", "int-tile", "int-pack", "int-dot", "attention")
+BENCH_TITLES = ("cpu-vs-llama.cpp", "cpu-profile", "int-tile", "int-pack", "int-gemm-sweep", "int-dot", "attention")
 TEST_TITLES = ("xunit-counts", "xunit-failures")
 VELOPACK_TITLES = ("velopack",)
 

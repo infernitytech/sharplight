@@ -23156,3 +23156,56 @@ macos.yml's `int-dot neondot` / `int-dot neon` notices carry next to the fused f
 main after the merge (`python3 bench/arm64/read_ci_results.py`): the two spreads per tier, fused Q5_0 against 4.3 / 2.1 GB/s, and
 Qwen2.5-0.5B Q4_K_M decode tok/s against llama.cpp (0.69x N2 / 0.78x M1 before). If the register form wins on Arm64, flip the default
 (`IntDot.s_q5SpreadCompare`).
+
+## 182. Arm64 CPU: first CI numbers of the `sdot` integer GEMM tile (4x8 on `neondot`; Qwen2.5-0.5B Q4_K_M prefill 128 on the tile vs the f32 GEMM 214 → 428 tok/s on Neoverse N2, 249 → 569 on the M1 VM; tile 121 / 210 GOP/s on one core; pp512 vs llama.cpp CPU 1.61x → 3.31x for Q4_K_M, 0.97x → 2.15x for Q8_0 on the N2) (GitHub `ubuntu-24.04-arm` and `macos-15` runners) (2026-11-29)
+
+#307, from #293 (which was checked only through the x86 SSSE3 emulation): macos.yml run 46226283204 on main (commit 80a7fd90, the
+first with #293, #302 and #303), job logs excerpted in [`bench/results/s182/`](../bench/results/s182).
+
+Correctness: Sharplight.Cpu.Tests on both Arm64 hosts runs `IntGemmTests` and `MoeIntGemmTests` (including `NeonDotHasTheSdotTile`)
+green, the first real execution of `Dp.DotProductBySelectedQuadruplet`; the tile needed no fix. The suite's other failures there are
+not the tile's: `CpuWeightPrefetchTests` (both hosts, `Sse.Prefetch1` on Arm64 from #306, issue #325) and
+`MoeTests.GatedPairMatchesSeparateActivation` with int-dot on the M1 (SiLU vector tail, fixed on main by #294 after this run).
+
+Tile, `IntGemmTests.MicroKernel` (`int-tile` notices; one thread, 4x8, KC = 512, int8 multiply-adds x 2 per second):
+
+| Host | group 32, unsigned codes | group 32, signed | group 16, unsigned |
+| --- | --- | --- | --- |
+| Neoverse N2 | 120.6 GOP/s | 120.5 | 82.4 |
+| Apple M1 (VM) | 209.5 | 215.3 | 150.6 |
+
+That is roughly half to 60 % of the `sdot` peak (two 128-bit SIMD pipes on the N2, four on the M1, 32 int8 operations per `sdot`).
+Group 16 (Q6_K-style sub-blocks) is 30 % slower: each group's int32 accumulators are converted and scaled in float, every 4 `sdot`
+steps instead of 8. Signed codes (u - 128 with the offset correction) cost nothing.
+
+Prefill, Qwen2.5-0.5B-Instruct Q4_K_M (`smoke.gguf`: Q5_0 / Q4_K / Q6_K / Q8_0 tensors), `--cpu --bench 128`, best of 5 prefills / best
+decode, tok/s:
+
+| Host | `neondot` (tile) | `neondot`, `SHARPLIGHT_CPU_INT_GEMM=0` (f32 GEMM) | |
+| --- | --- | --- | --- |
+| Neoverse N2, 4 vCPU | 427.9 / 55.5 | 214.4 / 55.8 | 2.00x prefill |
+| M1 VM, 3 vCPU | 568.9 / 81.1 | 248.8 / 82.2 | 2.29x prefill |
+
+Against llama.cpp CPU (b11177 = 1ab7e5a, no BLAS; `bench/arm64/cpu_vs_llama.py`, mean ± sd; before = run 46220253738, §166 /
+docs/macos.md, which had neither the tile nor the fused int-dot matvec):
+
+| Host | Model | pp128 before → now | pp512 before → now |
+| --- | --- | --- | --- |
+| Neoverse N2 | Qwen2.5-0.5B Q4_K_M | 201.5 (1.40x) → 416.2 ± 12.2 (2.87x) | 209.4 (1.61x) → 435.7 ± 1.7 (3.31x) |
+| Neoverse N2 | Qwen3-0.6B Q8_0 | 170.3 (0.56x) → 363.2 ± 8.6 (1.18x) | 162.0 (0.97x) → 359.2 ± 1.6 (2.15x) |
+| M1 VM | Qwen2.5-0.5B Q4_K_M | 121.6 (1.00x) → 421.7 ± 108.2 (2.42x) | 152.7 (1.06x) → 566.8 ± 9.3 (3.45x) |
+| M1 VM | Qwen3-0.6B Q8_0 | 130.7 (0.50x) → 332.4 ± 24.7 (0.56x) | 120.7 (0.32x) → 329.5 ± 19.2 (0.80x) |
+
+(llama.cpp's own numbers moved between the runs, by up to 2.3x on the M1 VM, so compare the Sharplight columns across runs.) The
+prefill profile (`SHARPLIGHT_CPU_PROFILE=1 --bench 512`, smoke model) is now 87-88 % quantized matmuls and 8-9 % `CachedAttention.tiled`
+on both hosts. Qwen3-0.6B Q8_0 on the M1 is the one prefill still behind llama.cpp, which repacks Q8_0 into interleaved `sdot` tiles
+at load time; the CI profiles only the first model, so where its time goes is open.
+
+Tuning (step 4 of #307): the f32 GEMM is about half as fast at prompt sizes on both hosts, so the defaults stay (4x8 tile, from
+`MatMulOp.IntGemmMinRows` = 16 rows, MoE experts from 8 items). Not measured yet: the 4x4 tile (`SHARPLIGHT_CPU_INT_GEMM_VECTORS=1`)
+and the crossover against the int-dot matvec below and around 16 rows. A new macos.yml step on both Arm64 jobs,
+`Integer GEMM sweep (neondot prefill by rows)` (`bench/arm64/int_gemm_sweep.sh`, `int-gemm-sweep` notices), prints the prefill
+medians of 4x8 / 4x4 / f32 GEMM at 128 rows, tile / int-dot at 32 and 16 rows (`SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS=33` for the int-dot
+side) and int-dot / tile at 8 rows (`_MIN_ROWS=6`); the follow-up issue reads it and tunes `IntGemmMinRows` for `neondot` if needed.
+A wider 4x12 tile was not tried: at group 32 the per-group float epilogue, not the B loads, is the likelier limit, and the K-quant
+scales could move into int32 as in the fused matvec (#302).
