@@ -4867,6 +4867,16 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   uses the image as it is (run.py's `--no-remove-bg`). Then the crop / pad of `resize_foreground` (numpy's slicing included) and 50 % gray compositing
   in 8 bits, then PyTorch's antialiased bilinear resize to 512 and ImageNet normalization. Not checked end to end against rembg's own cut-out:
   rembg's U²-Net matte differs from BiRefNet's anyway, so the mesh depends on the matting model chosen.
+- **Photo through a matting model** (#288, `TripoSrTests.PhotoMattedByBiRefNet_MatchesRunPyOnTheSameCutOut`): TripoSR's `examples/captured.jpeg`
+  (a plush toy on a textured office chair, where the border-colour fallback finds nothing) at 768×1024, matted by `ZhengPeng7/BiRefNet` through
+  `ISemanticSegmenter` (`~/models/vision/BiRefNet`, CPU; 16 % of the pixels foreground) and rounded to bytes as Studio does, against run.py's path
+  fed the same RGBA cut-out (`tools/triposr-reference.py … cutout.png`, CPU, transformers 4.46.3). The prepared image is byte-identical, the
+  triplanes 1.4e-6 relative rms, and the 256³ mesh from `GenerateAsync(photo, ForegroundAlpha)` has 45728 / 91452 vertices / triangles
+  (reference 45729 / 91454) at a chamfer distance of 3e-7, mean colour 0.5 above trimesh's truncated one. Assets: artifact
+  `models/triposr-photo-reference-issue-288.tar.gz` (`sharplight-photo/` with the photo, `matte.u8`, `cutout.png` and the reference; extract into
+  `~/models/3d/TripoSR`); `SHARPLIGHT_TRIPOSR_WRITE_CUTOUT=1` rewrites the matte / cut-out, `SHARPLIGHT_TRIPOSR_MATTING=RMBG-2.0` takes another
+  folder under `~/models/vision`. Checked on the CPU only so far (fedora-ws without a free GPU); on a GPU the matte may move a few levels (the test
+  allows 3) and the mesh is then generated from that matte.
 - **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s.
 - **References**: `tools/triposr-reference.py SRC MODEL_DIR IMAGE` (a checkout of github.com/VAST-AI-Research/TripoSR; torch, transformers
   4.x (5.x renamed the ViT modules), omegaconf, einops, trimesh, scikit-image; torchmcubes and rembg are stubbed) writes
