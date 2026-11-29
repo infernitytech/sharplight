@@ -65,6 +65,8 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
     private readonly int _h;
     private readonly int _w;
     private readonly int _o;
+    /// <summary>Output pixel stride: <see cref="_o"/>, or the concat's channel count when the output is a channel range of a concat (#291).</summary>
+    private readonly long _ldy;
     private readonly int _kh;
     private readonly int _kw;
     private readonly int _sh;
@@ -122,6 +124,12 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
         _h = (int)x.Dims[2];
         _w = (int)x.Dims[3];
         _o = (int)y.Dims[1];
+        _ldy = ChannelsLast.OutputPixelStride(y);
+        if (epilogue?.Residual is not null && _ldy != _o)
+        {
+            throw new ArgumentException("With a residual the output must be a whole channels-last tensor.", nameof(y));
+        }
+
         _ho = (int)y.Dims[2];
         _wo = (int)y.Dims[3];
         _kh = kh;
@@ -191,6 +199,9 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
     /// <inheritdoc />
     public override string Detail =>
         $"{_n}x{_c}x{_h}x{_w}>{_o} k{_kh}s{_sh} {2.0 * _m * _o * _k / 1e6:F0}MF{(_rowRuns ? " rows" : "")} tasks {_pBlocks}x{_tBlocks}";
+
+    /// <inheritdoc />
+    public override (nint Address, long Bytes) StreamedWeights => ((nint)_wpack, (long)_panels * _k * _nb * 4);
 
     /// <summary>True when a conv with <paramref name="channels"/> inputs runs on the padded copy in kernel-row runs (which may also read NCHW input).</summary>
     public static bool UsesRowRuns(int channels, int dilationW) => dilationW == 1 && channels < RowRunMaxChannels;
@@ -424,19 +435,20 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
                     int rows = (int)Math.Min(_mr, _m - m0);
                     float** tp = ptrs + (long)(t - t0) * perTile;
                     long off = m0 * _o + o0;
+                    float* yt = y + m0 * _ldy + o0;
                     if (rows == _mr && cols == _nb)
                     {
-                        Kernel(tp, s0, s1, k0, k1, b, bias, acc, y + off, _o, last && residual != null ? residual + off : null, last ? _lo : float.NegativeInfinity, last ? _hi : float.PositiveInfinity);
-                        if (last && !_inlineActivation && cols == _o)
+                        Kernel(tp, s0, s1, k0, k1, b, bias, acc, yt, _ldy, last && residual != null ? residual + off : null, last ? _lo : float.NegativeInfinity, last ? _hi : float.PositiveInfinity);
+                        if (last && !_inlineActivation && cols == _ldy)
                         {
                             // The tile's rows are contiguous: one call over all of them.
-                            ScalarMath.Unary(_epilogue!.Activation!.Value, y + off, y + off, rows * _o, _epilogue.Scale, _epilogue.Bias);
+                            ScalarMath.Unary(_epilogue!.Activation!.Value, yt, yt, rows * cols, _epilogue.Scale, _epilogue.Bias);
                         }
                         else if (last && !_inlineActivation)
                         {
                             for (int i = 0; i < rows; i++)
                             {
-                                ScalarMath.Unary(_epilogue!.Activation!.Value, y + off + (long)i * _o, y + off + (long)i * _o, cols, _epilogue.Scale, _epilogue.Bias);
+                                ScalarMath.Unary(_epilogue!.Activation!.Value, yt + i * _ldy, yt + i * _ldy, cols, _epilogue.Scale, _epilogue.Bias);
                             }
                         }
 
@@ -452,7 +464,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
 
                     for (int i = 0; i < rows; i++)
                     {
-                        float* dst = y + off + (long)i * _o;
+                        float* dst = yt + i * _ldy;
                         if (_epilogue is null)
                         {
                             new ReadOnlySpan<float>(tmp + i * _nb, cols).CopyTo(new Span<float>(dst, cols));

@@ -111,7 +111,8 @@ public unsafe class IntGemmTests
         byte* scratch = (byte*)NativeMemory.AlignedAlloc((nuint)scratchBytes, 64);
         try
         {
-            // Signed chunks only exist on tiers that shift codes (x86 without VNNI, sdot); VNNI tiers never pack them (#309).
+            // Signed chunks only exist on tiers that shift the codes (NeedsSigns: x86 without VNNI, sdot); VNNI tiles multiply the
+            // unsigned codes, so production never packs a signed chunk there and the reference's sign-byte layout would not fit (#316).
             foreach (bool signs in IntGemm.NeedsSigns(smallCodes: false) ? new[] { false, true } : new[] { false })
             {
                 long chunkBytes = IntGemm.BChunkBytes(IntGemm.KC, group, signs);

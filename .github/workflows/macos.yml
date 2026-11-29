@@ -360,6 +360,38 @@ jobs:
             | tee "$RUNNER_TEMP/int-tile.txt"
           grep -o 'int tile .*' "$RUNNER_TEMP/int-tile.txt" | while read -r line; do echo "::notice title=int-tile ${{ runner.os }} ${{ runner.arch }}::$line"; done
 
+      # Single-thread matvec throughput of the fused integer dots against Decode + Dot (#302), on both Arm64 tiers, as ::notice annotations.
+      - name: Fused integer dot (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for isa in neondot neon; do
+            SHARPLIGHT_CPU_ISA=$isa dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -method Sharplight.Cpu.Tests.IntDotSdotTests.MatvecMicroBench 2>&1
+          done | tee "$RUNNER_TEMP/int-dot.txt"
+          grep -o 'int dot .*' "$RUNNER_TEMP/int-dot.txt" | while read -r line; do echo "::notice title=int-dot ${{ runner.os }} ${{ runner.arch }}::$line"; done
+
+      # The tiled attention (#303: by-lane fmla micro-kernels on NEON, f16 rows converted once per prompt pass) against the broadcast
+      # form (SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0) and the per-task conversion before #303 (both off), on every core, as ::notice annotations.
+      - name: Tiled attention (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for mode in new lane0 before; do
+            lane=1; convert=0
+            if [ $mode != new ]; then lane=0; fi
+            if [ $mode = before ]; then convert=1; fi
+            SHARPLIGHT_CPU_ATTENTION_LANE_FMA=$lane SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=$convert dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+              -method Sharplight.Cpu.Tests.BenchTests.AttentionThroughput -method Sharplight.Cpu.Tests.BenchTests.EncoderAttentionThroughput 2>&1 \
+              | tee "$RUNNER_TEMP/attention-$mode.txt"
+            # one notice per mode (a step keeps at most 10): the cases joined with " | "
+            note=$(grep -oE '(Encoder)?Attention [A-Za-z]+=.*' "$RUNNER_TEMP/attention-$mode.txt" | sed -E 's/ +\(p10 of [0-9]+ runs, / (/; s/ +/ /g' | paste -sd '|' - | sed 's/|/ | /g')
+            echo "::notice title=attention $mode ${{ runner.os }} ${{ runner.arch }}::$note"
+          done
+
       # The paravirtual runner GPU compiles pipelines slowly (MSL translation and Metal compilation, about 0.6 s each) and Slang
       # compiles on 3 cores, so the suite runs in time-boxed parts: the core kernels (elementwise, norms, matmuls, attention),
       # the MMQ GEMMs, the quantized formats and data kernels, then everything else. -longRunning reports tests that run longer
@@ -576,6 +608,38 @@ jobs:
           dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -method Sharplight.Cpu.Tests.IntGemmTests.MicroKernel 2>&1 \
             | tee "$RUNNER_TEMP/int-tile.txt"
           grep -o 'int tile .*' "$RUNNER_TEMP/int-tile.txt" | while read -r line; do echo "::notice title=int-tile ${{ runner.os }} ${{ runner.arch }}::$line"; done
+
+      # Single-thread matvec throughput of the fused integer dots against Decode + Dot (#302), on both Arm64 tiers, as ::notice annotations.
+      - name: Fused integer dot (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for isa in neondot neon; do
+            SHARPLIGHT_CPU_ISA=$isa dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -method Sharplight.Cpu.Tests.IntDotSdotTests.MatvecMicroBench 2>&1
+          done | tee "$RUNNER_TEMP/int-dot.txt"
+          grep -o 'int dot .*' "$RUNNER_TEMP/int-dot.txt" | while read -r line; do echo "::notice title=int-dot ${{ runner.os }} ${{ runner.arch }}::$line"; done
+
+      # The tiled attention (#303: by-lane fmla micro-kernels on NEON, f16 rows converted once per prompt pass) against the broadcast
+      # form (SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0) and the per-task conversion before #303 (both off), on every core, as ::notice annotations.
+      - name: Tiled attention (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          for mode in new lane0 before; do
+            lane=1; convert=0
+            if [ $mode != new ]; then lane=0; fi
+            if [ $mode = before ]; then convert=1; fi
+            SHARPLIGHT_CPU_ATTENTION_LANE_FMA=$lane SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=$convert dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+              -method Sharplight.Cpu.Tests.BenchTests.AttentionThroughput -method Sharplight.Cpu.Tests.BenchTests.EncoderAttentionThroughput 2>&1 \
+              | tee "$RUNNER_TEMP/attention-$mode.txt"
+            # one notice per mode (a step keeps at most 10): the cases joined with " | "
+            note=$(grep -oE '(Encoder)?Attention [A-Za-z]+=.*' "$RUNNER_TEMP/attention-$mode.txt" | sed -E 's/ +\(p10 of [0-9]+ runs, / (/; s/ +/ /g' | paste -sd '|' - | sed 's/|/ | /g')
+            echo "::notice title=attention $mode ${{ runner.os }} ${{ runner.arch }}::$note"
+          done
 
       # Sharplight CPU against llama.cpp CPU (#242, docs/macos.md "CPU against llama.cpp"): llama.cpp built from the pinned tag without
       # Metal / BLAS (kernels against kernels), both on every core; the table and a SHARPLIGHT_CPU_PROFILE excerpt go to the job summary,

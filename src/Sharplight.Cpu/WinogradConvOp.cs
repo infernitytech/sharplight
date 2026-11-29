@@ -97,6 +97,8 @@ internal sealed unsafe class WinogradConvOp : CpuOp
     private readonly int _h;
     private readonly int _w;
     private readonly int _o;
+    /// <summary>Output pixel stride (<see cref="_o"/>, or the concat's channels for an output written into a concat, #291).</summary>
+    private readonly long _ldy;
     private readonly int _pt;
     private readonly int _pl;
     private readonly int _ho;
@@ -138,6 +140,7 @@ internal sealed unsafe class WinogradConvOp : CpuOp
         _h = (int)x.Dims[2];
         _w = (int)x.Dims[3];
         _o = (int)y.Dims[1];
+        _ldy = ChannelsLast.OutputPixelStride(y);
         _ho = (int)y.Dims[2];
         _wo = (int)y.Dims[3];
         _pt = pt;
@@ -172,6 +175,10 @@ internal sealed unsafe class WinogradConvOp : CpuOp
 
     /// <inheritdoc />
     public override string Detail => _ranDirect ? _direct!.Detail : $"{_n}x{_c}x{_h}x{_w}>{_o} k3s1 {2.0 * _n * _ho * _wo * _o * _c * 9 / 1e6:F0}MF tiles {_tiles} tasks {_pBlocks}x{_tBlocks} ({_tpt} tiles)";
+
+    /// <inheritdoc />
+    /// <remarks>With a symbolic batch that may run the direct op, the direct op's weights (small batches stream their weights).</remarks>
+    public override (nint Address, long Bytes) StreamedWeights => _direct is { } d ? d.StreamedWeights : ((nint)_upack, (long)Positions * _panels * _c * _nb * 4);
 
     /// <summary>
     /// True when a conv with these parameters runs on Winograd: a 3x3 kernel at stride 1 without dilation, at least
@@ -528,16 +535,17 @@ internal sealed unsafe class WinogradConvOp : CpuOp
                 for (int j = 0; j < wcols; j++)
                 {
                     long off = (pixel + j) * _o + o0 + c;
+                    float* yp = y + (pixel + j) * _ldy + o0 + c;
                     var value = TL.Add(TL.Load(outRow + j * lanes), b);
                     if (residual != null)
                     {
                         value = TL.Add(value, TL.Load(residual + off));
                     }
 
-                    TL.Store(TL.Max(TL.Min(value, hi), lo), y + off);
+                    TL.Store(TL.Max(TL.Min(value, hi), lo), yp);
                     if (!_inlineActivation)
                     {
-                        ScalarMath.Unary(_epilogue!.Activation!.Value, y + off, y + off, lanes, _epilogue.Scale, _epilogue.Bias);
+                        ScalarMath.Unary(_epilogue!.Activation!.Value, yp, yp, lanes, _epilogue.Scale, _epilogue.Bias);
                     }
                 }
             }

@@ -303,6 +303,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Run Sharplight.Cpu.Tests under `v128` and `scalar` too when changing CPU kernels.
   `IFloatLanes.Max` is the IEEE form (`Vector256.Max`: NaN / signed-zero handling, several instructions); hot max loops use
   `MaxNative` (one `maxps`; channels-last pooling, #65 / benchmarks §153).
+  Tiled attention (#303, §171): prompt passes over an f16 cache convert the visible K / V rows to f32 once per pass
+  (`SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=1` = per task, as before); NEON runs by-lane `fmla` score / PV kernels (`AttentionOp.Neon.cs`;
+  `SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0` off, `=emulate` with `SHARPLIGHT_CPU_ISA=v128` runs them on x86). Bit-identical either way.
 - CPU quantized matmuls: with `DeviceFeatures.IntDot` (8-bit activations) `MatMulOp` runs the int-dot rows below
   `MatMulOp.IntGemmMinRows` (16; `SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS`) rows and the integer GEMM (`IntGemm/`, #80, benchmarks §150: quantized activation tiles x decoded
   u8 weight panels, VNNI / pmaddubsw tiles on x86 avx512vnni .. v128, a 4x8 `sdot` tile on Arm64 `neondot` (#293, signed codes; check it on x86 with
@@ -311,6 +314,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   experts with ≥ 8 items on the same integer GEMM (#224, benchmarks §162; `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS`, `MoeIntGemmTests`: bit for bit
   equal to a plain MatMul of the expert's rows), fewer on the int-dot rows (grid formats 5-15 items on the f32 path). Both MoE paths take the rows quantized once per token (`QuantizeItems`; GEMM tiles via `IntGemm.PackQuantized`); `PackB` decodes 4 rows and interleaves them with 4x4 int32 transposes (#290, `IntGemmTests.PackBMatchesScalarInterleave` pins its bytes, `PanelPackVersusTiles` times it; benchmarks §169); the MoE GEMM threshold is 8 items on every tile (#309, §174; `MoeIntGemmTests.ItemThreshold` times both paths per item count). `IntGemmTests.MicroKernel` (`SHARPLIGHT_BENCH=1`) times the tile; random bytes in its float areas are denormals. `SHARPLIGHT_CPU_PROFILE=1`
   prints separate decode (T=1) and prefill (T>1) op tables; `=min` prints per-op minima (in an LLM `--bench` these are decode-step times).
+  Decode-sized rows use `IntDot.FusedDot` (decode in registers, no scratch row) where `HasFusedDot`: AVX2 grid formats / MXFP4 / Q4_K / Q6_K;
+  Arm64 `neon` / `neondot` Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302, `IntDot.FusedNeon.cs`, generic over `IIntDotSdotOps`; on x86 run them with
+  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, and `IntDotSdotTests` calls the SSSE3 emulation directly).
   `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=<regex>` keeps f32 activations for matmuls whose weight name matches, for bisecting int-dot drift.
   Int-dot logits drift about 0.09 RMS from f32 on Raon-1-mini, which is less than llama.cpp CPU's own q8_K drift (0.115; #125). A CPU-only flip at a
   margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
@@ -321,18 +327,27 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   backend node test data: write it with `onnx.backend.test.case.node.collect_testcases(None)` the way `backend-test-tools generate-data`
   writes model cases, into `~/models/onnx/backend-node-<version>` (found by Sharplight.Import.Onnx.Conformance). GEMMs on prepacked f32
   weights are L2 row-blocked (`MatMulOp.GemmBlockedBody`; `SHARPLIGHT_CPU_NO_GEMM_L2=1` for the old order, bit-identical either way).
+  When their packed operands exceed half the L3 (`CpuTopology.LastLevelCacheBytes`), they run in K chunks with the next chunk's activations
+  packed under the current one (#304, §172; `SHARPLIGHT_CPU_NO_GEMM_K_CHUNK=1` off, also bit-identical; `MatMulOp.CacheBytesOverride` for tests).
   `CpuOp.Detail` of Concat / Copy prints operand layouts (`Layout.Describe`: `cl`, `clv`, `d` or strides; #236, §161). Concat and unary ops on
   inputs with non-contiguous rows keep the input's stride order (`CpuCompiledSegment.Permuted.cs`), like channels-last values: readers that
   need row-major data copy it themselves.
   Ops that may write their output over a dying input call `OfferInPlace(x, y, otherInputs)` after `AddStep` (ScatterElements / ScatterND,
   #233 §163); `ShareInPlaceBuffers` merges the buffers before the arena is packed when no later step touches the input's buffer, so the
-  op must handle `x.P == y.P`. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
+  op must handle `x.P == y.P`.
+  Channel concats are written in place (#291, §168): `PlanConcatsInPlace` gives each concat input (or C2f Split source) a slot before lowering,
+  and producers call `PlaceInConcat(value, y)` on their fresh channels-last output, which turns it into a view of the concat's buffer (pixel
+  stride = the concat's C). A new channels-last producer must write through `ChannelsLast.OutputPixelStride(y)`, not `y.Dims[1]`, before it
+  calls that. `SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1` turns it off. GELU's vector erf is f32 (`ScalarMath.ErfFastV`, ≤ 1e-6 GELU error); the Erf op keeps the double form.
   The survey's R-CNN inputs give 0 detections (the mask head never runs): `bench/onnx/make_photo_refs.py <image>` (venv with onnxruntime +
   pillow, `~/venvs/ort` on fedora-blackwell) writes `survey/{fasterrcnn,maskrcnn}-12-photo.json` from a real photo (#289, §165;
   `bench/results/onnx-cpu-289/ab.sh` uses them). Winograd `auto` also runs on AVX-512 from batch 16 when all CPUs of the process share one
   L3 (`CpuTopology.SingleLastLevelCache`, Linux sysfs: e.g. `taskset` to one CCD), so CPU benchmarks pinned to one CCD and unpinned runs
   take different conv paths for batched 3x3 convs (Mask R-CNN's mask head, ResNet-50 ≥ b16). The channels-last conv prefetches its next
   weight chunk into L2 (`SHARPLIGHT_CPU_NO_CONV_PREFETCH=1` off).
+  Cross-step weight prefetch (#306, §175, opt-in `SHARPLIGHT_CPU_WEIGHT_PREFETCH=1|<KiB>`): `CpuWeightPrefetch` prefetches the
+  `CpuOp.StreamedWeights` of later steps from the thread pool's claims; no gain on the Zen 3 EPYC (cold weights cost the 7x7x512 convs
+  only ~10 % there), the 9950X A/B is #317.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without
@@ -453,7 +468,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough). `ImageCodec.Decode(data, maxPixels)` checks the header's size before
   any image-sized allocation (`ImageTooLargeException`, #255; `ImageDecodeOp` passes its compiled bound) — a new decoder must call
   `PixelLimit.Check` right after parsing its dimensions. JPEG 2000 tier-1 runs code-blocks in parallel and the wavelet column passes on
-  `Vector<T>` lanes; keep them bit-exact (no FMA, same operation order as the scalar lines).
+  `Vector<T>` lanes; keep them bit-exact (no FMA, same operation order as the scalar lines). Tier-1 (`CodeBlockDecoder`, #297, benchmarks §173) uses OpenJPEG's
+  per-stripe-column flag words and a branch-free `MqDecoder.Decode` on registers held in locals; conditional (`?:`) selects there
+  compile to branches and cost ~50 %, so keep the mask arithmetic, and time it single-core (`DOTNET_PROCESSOR_COUNT=1 taskset -c N`).
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).

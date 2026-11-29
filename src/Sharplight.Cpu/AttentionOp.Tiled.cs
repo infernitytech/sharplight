@@ -19,7 +19,11 @@ internal sealed unsafe partial class AttentionOp
     /// <summary>K/V rows the decode kernel prefetches ahead (the cache rows of one head are strided, which hardware prefetchers follow poorly).</summary>
     private const int PrefetchRows = 8;
 
+    /// <summary>Largest f32 copy of an f16 cache's visible rows that a prompt pass converts up front (beyond it, every task converts its blocks).</summary>
+    private const long MaxConvertedBytes = 64L << 20;
+
     private int _tiledLanes;
+    private bool _laneFma;
     private Action<int>? _tiled256;
     private Action<int>? _tiled512;
     private Action<int>? _tiled128;
@@ -32,6 +36,11 @@ internal sealed unsafe partial class AttentionOp
     private int _splits;
     private long _splitKeys;
     private float* _partials;
+    private float* _keysF32;
+    private float* _valuesF32;
+    private long _convertedFirst;
+    private long _convertedRows;
+    private Action<int>? _convertTask;
 
     /// <summary>Chooses the tiled kernel's vector width, or 0 when this attention needs the general path.</summary>
     private void InitTiled()
@@ -46,7 +55,9 @@ internal sealed unsafe partial class AttentionOp
         _tiled256 = TiledTask<FloatLanes256>;
         _tiled512 = TiledTask<FloatLanes512>;
         _tiled128 = CpuIsa.Use128 ? TiledTask<FloatLanes128x2> : null;
+        _laneFma = LaneFma;
         _rowTask = RowTask;
+        _convertTask = ConvertTask;
     }
 
     /// <summary>Visible keys [first, end) of query row <paramref name="t"/>.</summary>
@@ -86,9 +97,29 @@ internal sealed unsafe partial class AttentionOp
 
         _splitKeys = (maxEnd + _splits - 1) / _splits;
         _splitKeys = (_splitKeys + KeyBlock - 1) / KeyBlock * KeyBlock;
-        if (_splits > 1)
+
+        // An f16 cache read by several tasks per KV head (every prompt pass) is converted to f32 once, [hkv][rows + ScoreKeys][d]
+        // with zero rows after each head's (the padded keys of a partial block), instead of once per task: with seven heads per
+        // KV head (Qwen2.5-0.5B) a task holds one token, so every K / V row was converted once per query token (#303).
+        VisibleKeys(0, out long convertFirst, out _);
+        long convertRows = maxEnd - convertFirst;
+        long convertBytes = _hkv * (convertRows + ScoreKeys) * (_d + (long)_dv) * sizeof(float);
+        bool convert = !rowPath && (_kHalf || _vHalf) && !DiagnosticSwitches.NoAttentionConvert && (long)_headBlocks * _tokenBlocks >= 2 && convertRows > 0 && convertBytes <= MaxConvertedBytes;
+        long partialFloats = _splits > 1 ? baseTasks * _splits * lanes * (_dv + 2L) : 0;
+        _keysF32 = null;
+        _valuesF32 = null;
+        if (_splits > 1 || convert)
         {
-            _partials = (float*)ThreadScratch.Get(ThreadScratch.Caller, baseTasks * _splits * lanes * (_dv + 2L) * sizeof(float));
+            float* scratch = (float*)ThreadScratch.Get(ThreadScratch.Caller, partialFloats * sizeof(float) + (convert ? convertBytes : 0));
+            _partials = scratch;
+            if (convert)
+            {
+                _convertedFirst = convertFirst;
+                _convertedRows = convertRows;
+                _keysF32 = scratch + partialFloats;
+                _valuesF32 = _keysF32 + _hkv * (convertRows + ScoreKeys) * _d;
+                CpuParallel.For((int)(_hkv * ((convertRows + KeyBlock - 1) / KeyBlock)), _convertTask!);
+            }
         }
 
         var body = rowPath ? _rowTask! : _tiledLanes == FloatLanes512.Count ? _tiled512! : CpuIsa.Use256 ? _tiled256! : _tiled128!;
@@ -243,7 +274,8 @@ internal sealed unsafe partial class AttentionOp
         int d = _d;
         int dv = _dv;
 
-        long floats = (long)d * lanes + (long)KeyBlock * d + (long)KeyBlock * dv + (long)KeyBlock * lanes + (long)dv * lanes + 4L * lanes;
+        bool laneFma = typeof(TL) == typeof(FloatLanes128x2) && _laneFma;
+        long floats = (long)d * lanes + (long)KeyBlock * d + (long)KeyBlock * dv + (long)KeyBlock * lanes + (long)dv * lanes + 5L * lanes;
         float* qt = (float*)ThreadScratch.Get(ThreadScratch.Worker, floats * sizeof(float));
         float* kb = qt + (long)d * lanes;
         float* vb = kb + (long)KeyBlock * d;
@@ -252,11 +284,14 @@ internal sealed unsafe partial class AttentionOp
         float* state = ot + (long)dv * lanes;
         int* first = (int*)(state + 2L * lanes);
         int* end = first + lanes;
+        float* alphas = (float*)(end + lanes);
 
         long splitBegin = split * _splitKeys;
         long splitEnd = splitBegin + _splitKeys;
         long kbeg = long.MaxValue;
         long kend = 0;
+        long maxFirst = 0;
+        long minEnd = long.MaxValue;
         for (int r = 0; r < lanes; r++)
         {
             int ti = r / _headsPerTask;
@@ -273,6 +308,8 @@ internal sealed unsafe partial class AttentionOp
             VisibleKeys(t0 + ti, out long f, out long e);
             f = Math.Max(f, splitBegin);
             e = Math.Min(e, splitEnd);
+            maxFirst = Math.Max(maxFirst, f);
+            minEnd = Math.Min(minEnd, e);
             if (e > f)
             {
                 first[r] = (int)f;
@@ -305,7 +342,13 @@ internal sealed unsafe partial class AttentionOp
             float* values = vb;
             long kStride = d;
             long vStride = dv;
-            if (nk == KeyBlock && !_kHalf && !_vHalf)
+            if (_keysF32 is not null)
+            {
+                long row = hk * (_convertedRows + ScoreKeys) + jb - _convertedFirst;
+                keys = _keysF32 + row * d;
+                values = _valuesF32 + row * dv;
+            }
+            else if (nk == KeyBlock && !_kHalf && !_vHalf)
             {
                 keys = (float*)_k.P + jb * ks0 + kOffset;
                 values = (float*)_v.P + jb * vs0 + vOffset;
@@ -320,18 +363,38 @@ internal sealed unsafe partial class AttentionOp
             // A partial last block only runs its keys rounded up to ScoreKeys (the zero-filled rest is masked like any key
             // outside the lanes' ranges): ViT's 197 keys take 200 key slots instead of 224.
             int nkPad = (nk + ScoreKeys - 1) / ScoreKeys * ScoreKeys;
-            Scores<TL>(qt, keys, kStride, sc, d, lanes, nkPad);
+            if (laneFma)
+            {
+                ScoresLane8(qt, keys, kStride, sc, d, nkPad);
+            }
+            else
+            {
+                Scores<TL>(qt, keys, kStride, sc, d, lanes, nkPad);
+            }
+
             if (_mask is not null)
             {
                 AddMask(sc, lanes, t0, tokens, jb, nk);
             }
 
+            // Blocks whose keys every used lane sees (most of a causal pass) skip the range masks; unused lanes (zero queries,
+            // never written out) then just get scores of their own.
             var blockMax = TL.Broadcast(float.NegativeInfinity);
-            for (int j = 0; j < nkPad; j++)
+            if (jb >= maxFirst && jb + nkPad <= minEnd)
             {
-                var s = TL.KeepInRange(TL.Load(sc + j * lanes), (int)(jb + j), first, end);
-                TL.Store(s, sc + j * lanes);
-                blockMax = TL.Max(blockMax, s);
+                for (int j = 0; j < nkPad; j++)
+                {
+                    blockMax = TL.Max(blockMax, TL.Load(sc + j * lanes));
+                }
+            }
+            else
+            {
+                for (int j = 0; j < nkPad; j++)
+                {
+                    var s = TL.KeepInRange(TL.Load(sc + j * lanes), (int)(jb + j), first, end);
+                    TL.Store(s, sc + j * lanes);
+                    blockMax = TL.Max(blockMax, s);
+                }
             }
 
             var mNew = TL.Max(m, blockMax);
@@ -347,7 +410,15 @@ internal sealed unsafe partial class AttentionOp
 
             l = TL.Fma(l, alpha, sum);
             m = mNew;
-            AccumulateValues<TL>(sc, values, vStride, ot, alpha, dv, lanes, nkPad);
+            if (laneFma)
+            {
+                TL.Store(alpha, alphas);
+                AccumulateValuesLane8(sc, values, vStride, ot, alphas, dv, nkPad);
+            }
+            else
+            {
+                AccumulateValues<TL>(sc, values, vStride, ot, alpha, dv, lanes, nkPad);
+            }
         }
 
         TL.Store(m, state);
@@ -369,6 +440,54 @@ internal sealed unsafe partial class AttentionOp
                     pr[2 + c] = ot[(long)c * lanes + r];
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Converts (or copies) one block of <see cref="KeyBlock"/> K and V rows of one KV head into the f32 copy of the pass, and
+    /// zero-fills the head's padding rows after its last block.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void ConvertTask(int task)
+    {
+        long blocks = (_convertedRows + KeyBlock - 1) / KeyBlock;
+        int hk = (int)(task / blocks);
+        long j0 = task % blocks * KeyBlock;
+        long n = Math.Min(KeyBlock, _convertedRows - j0);
+        long ks0 = _k.Strides[0];
+        long vs0 = _v.Strides[0];
+        long kOffset = hk * _k.Strides[1];
+        long vOffset = hk * _v.Strides[1];
+        long row0 = hk * (_convertedRows + ScoreKeys) + j0;
+        for (long j = 0; j < n; j++)
+        {
+            long key = _convertedFirst + j0 + j;
+            float* kd = _keysF32 + (row0 + j) * _d;
+            float* vd = _valuesF32 + (row0 + j) * _dv;
+            if (_kHalf)
+            {
+                Simd.HalfToFloat((ushort*)_k.P + key * ks0 + kOffset, kd, _d);
+            }
+            else
+            {
+                Buffer.MemoryCopy((float*)_k.P + key * ks0 + kOffset, kd, _d * sizeof(float), _d * sizeof(float));
+            }
+
+            if (_vHalf)
+            {
+                Simd.HalfToFloat((ushort*)_v.P + key * vs0 + vOffset, vd, _dv);
+            }
+            else
+            {
+                Buffer.MemoryCopy((float*)_v.P + key * vs0 + vOffset, vd, _dv * sizeof(float), _dv * sizeof(float));
+            }
+        }
+
+        if (j0 + n == _convertedRows)
+        {
+            long pad = row0 + n;
+            new Span<float>(_keysF32 + pad * _d, ScoreKeys * _d).Clear();
+            new Span<float>(_valuesF32 + pad * _dv, ScoreKeys * _dv).Clear();
         }
     }
 

@@ -186,6 +186,8 @@ internal static unsafe partial class IntGemm
         int steps = kc / 4;
         int groups = kc / group;
         int* q = (int*)dst;
+        // Tiers without shifted codes (VNNI) have no signed chunks: their codes stay u, so no 128 shift in the offsets either (#316).
+        signs &= SignBytes || SignedCodes;
         bool signBytes = signs && SignBytes;
         bool flipCodes = signs && SignedCodes;
         float* pa = (float*)(dst + (long)kc * nr * (signBytes ? 2 : 1));

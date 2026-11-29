@@ -107,7 +107,7 @@ internal sealed unsafe partial class CpuCompiledSegment
             axis += n.Output.Rank;
         }
 
-        if (TryLowerChannelsLastConcat(n, axis))
+        if (TryLowerConcatInPlace(n) || TryLowerChannelsLastConcat(n, axis))
         {
             return;
         }
