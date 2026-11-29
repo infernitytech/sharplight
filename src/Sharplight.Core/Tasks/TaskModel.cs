@@ -372,6 +372,7 @@ public sealed class TaskModel : IDisposable
                 SymbolBounds = symbolBounds ?? new Dictionary<string, long>(),
                 DisabledFeatures = Options.CompileDisabledFeatures(),
                 AllowReducedPrecision = allowReducedPrecision,
+                ExactSingleRowActivations = Options.ExactSingleRowActivations,
                 ActivationPrecision = ActivationPrecisionOf(graph.Name),
                 CacheFor = Artifacts.For,
                 Progress = Options.Progress,

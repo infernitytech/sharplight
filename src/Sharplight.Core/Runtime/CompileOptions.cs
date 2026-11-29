@@ -65,6 +65,16 @@ public sealed class CompileOptions
     public long RowInvariantRows { get; init; }
 
     /// <summary>
+    /// Whether single-row products on Q8_0 weights stay on the f32 matvec, exact in the activations (true), or take the integer-dot
+    /// matvec on q8_1-quantized activations like the other block and K-quant formats (false; llama.cpp's MMVQ form). Null (default):
+    /// the backend's choice (#157) — Vulkan (SPIR-V) compiles take the int-dot matvec, where row-invariant speculative verification
+    /// (<see cref="RowInvariantRows"/>) then keeps every verification row on its single-row layout and runs at int-dot speed (NVIDIA's
+    /// Vulkan driver runs the f32 split-K matvec slowly at 2-4 columns); CUDA and the other backends keep the f32 matvec, which is
+    /// faster for single rows there. The 8-bit activations move logits by about 0.1-0.2, so the two forms give different greedy output.
+    /// </summary>
+    public bool? ExactSingleRowActivations { get; init; }
+
+    /// <summary>
     /// Compilation cache to use on a device (kernel binaries, pipeline caches): consulted before compiling and
     /// filled with everything the compilation used. Null = the provider's own per-user caches only.
     /// </summary>
@@ -201,6 +211,7 @@ public sealed class CompileOptions
             SplitHalfMatMul = copy.SplitHalfMatMul,
             MatrixPrecision = copy.MatrixPrecision,
             RowInvariantRows = copy.RowInvariantRows,
+            ExactSingleRowActivations = copy.ExactSingleRowActivations,
             CacheFor = copy.CacheFor,
             Progress = copy.Progress,
             CancellationToken = copy.CancellationToken,
@@ -225,6 +236,7 @@ public sealed class CompileOptions
         SplitHalfMatMul = SplitHalfMatMul,
         MatrixPrecision = MatrixPrecision,
         RowInvariantRows = RowInvariantRows,
+        ExactSingleRowActivations = ExactSingleRowActivations,
         CacheFor = CacheFor,
         Progress = progress,
         CancellationToken = CancellationToken,
