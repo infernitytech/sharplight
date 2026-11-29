@@ -32,14 +32,15 @@ internal sealed unsafe class MatMulOp : CpuOp
 
     /// <summary>
     /// Rows from which integer dots give way to the integer GEMM (<see cref="IntGemm"/>) when it is enabled: it wins from about 16
-    /// rows on every x86 tier (#80, benchmarks §150) and already at 8 on the Arm64 <c>sdot</c> tile (#343, §186: Neoverse N2
-    /// prefill of 8 rows 152.9 tok/s on the tile vs 72.4 on the int-dot rows), so 16 on x86 and 8 on <c>neondot</c>
-    /// (<c>SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS</c> overrides, at least 5 so verification steps of up to <see cref="FusedRowsMax"/> rows
-    /// stay on the row-invariant dots).
+    /// rows on every x86 tier (#80, benchmarks §150) and from the smallest allowed count on the Arm64 <c>sdot</c> tile (#343 §186,
+    /// #351 §188: Neoverse N2 prefill of 5 rows 108.3 tok/s on the tile vs 82.4 on the int-dot rows, 6 rows 127.1 vs 83.6; two
+    /// 4-row tiles cost the same from 5 to 8 rows while the int-dot rows scale with them), so 16 on x86 and 5 on <c>neondot</c>
+    /// (<c>SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS</c> overrides; always above <see cref="FusedRowsMax"/>, so verification steps of up to
+    /// 4 rows stay on the row-invariant dots).
     /// </summary>
     public static readonly int IntGemmMinRows =
         int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS"), out var g) && g > FusedRowsMax ? g
-        : IntGemm.UsesSdot ? 8 : 16;
+        : IntGemm.UsesSdot ? FusedRowsMax + 1 : 16;
 
     /// <summary>Largest static f32 weight (bytes) kept a second time in the GEMM's packed B layout.</summary>
     public const long PrepackMaxBytes = 64L << 20;

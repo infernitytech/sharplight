@@ -12,6 +12,27 @@ public sealed class CpuProvider : IExecutionProvider
     /// <summary>The provider name used in <see cref="DeviceInfo.Provider"/> and for <see cref="ExecutionProviderCatalog.TryFind"/>.</summary>
     public const string ProviderName = "cpu";
 
+    private readonly int? _threads;
+
+    /// <summary>A provider with the default <see cref="CpuProviderOptions"/>.</summary>
+    public CpuProvider()
+    {
+    }
+
+    /// <summary>A provider with <paramref name="options"/>.</summary>
+    /// <param name="options">The provider settings.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="CpuProviderOptions.Threads"/> is not positive.</exception>
+    public CpuProvider(CpuProviderOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Threads is { } threads)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(threads, nameof(options));
+        }
+
+        _threads = options.Threads;
+    }
+
     /// <inheritdoc />
     public string Name => ProviderName;
 
@@ -35,7 +56,7 @@ public sealed class CpuProvider : IExecutionProvider
             throw new ArgumentException($"Device {device} does not belong to the cpu provider.");
         }
 
-        return new CpuDevice(device, options);
+        return new CpuDevice(device, options, _threads);
     }
 
     /// <inheritdoc />

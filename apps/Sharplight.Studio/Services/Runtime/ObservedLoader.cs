@@ -9,5 +9,5 @@ internal sealed class ObservedLoader(IHostedModelLoader inner, Action<LoadedMode
     public ModelKind Kind => inner.Kind;
 
     /// <inheritdoc/>
-    public IPreparedModel Prepare(CancellationToken ct) => new ObservedPreparedModel(inner.Prepare(ct), loaded);
+    public IPreparedModel Prepare(CancellationToken cancellationToken) => new ObservedPreparedModel(inner.Prepare(cancellationToken), loaded);
 }

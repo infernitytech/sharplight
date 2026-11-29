@@ -1,7 +1,7 @@
 namespace Sharplight.Runtime;
 
 /// <summary>Bounds for compilation: buffers are sized for the maximum and kernels specialized.</summary>
-public sealed class CompileOptions
+public sealed record CompileOptions
 {
     /// <summary>Maximum tokens per execution (bound for the symbolic token dimension <c>T</c>).</summary>
     public long MaxTokens { get; init; } = 512;
@@ -175,7 +175,7 @@ public sealed class CompileOptions
             merged[k] = v;
         }
 
-        return Copy(merged, Progress);
+        return this with { SymbolBounds = merged };
     }
 
     /// <summary>
@@ -187,72 +187,22 @@ public sealed class CompileOptions
     public CompileOptions WithDisabledFeatures(IEnumerable<string> features)
     {
         ArgumentNullException.ThrowIfNull(features);
-        return Copy(SymbolBounds, Progress, disabledFeatures: new HashSet<string>(DisabledFeatures.Concat(features)));
+        return this with { DisabledFeatures = new HashSet<string>(DisabledFeatures.Concat(features)) };
     }
 
     /// <summary>A copy reporting to <paramref name="progress"/>.</summary>
-    internal CompileOptions WithProgress(IProgress<LoadProgress>? progress) => Copy(SymbolBounds, progress);
+    internal CompileOptions WithProgress(IProgress<LoadProgress>? progress) => this with { Progress = progress };
 
     /// <summary>A copy with the state scope <paramref name="scope"/>.</summary>
-    internal CompileOptions WithStateScope(object scope) => Copy(SymbolBounds, Progress, scope);
+    internal CompileOptions WithStateScope(object scope) => this with { StateScope = scope };
 
     /// <summary>A copy that streams its weights (<see cref="StreamWeights"/>) through the streamed-weight memory <paramref name="buffer"/>.</summary>
-    internal CompileOptions WithStreamedWeights(int buffer) => Copy(SymbolBounds, Progress, streamWeights: true, streamBuffer: buffer);
+    internal CompileOptions WithStreamedWeights(int buffer) => this with { StreamWeights = true, StreamBuffer = buffer };
 
     /// <summary>
     /// A copy for passes of up to <paramref name="maxTokens"/> rows that streams the selected experts only (<see cref="SparseExpertSlots"/> =
     /// <paramref name="slots"/>).
     /// </summary>
     internal CompileOptions WithSparseExperts(long maxTokens, int slots)
-    {
-        var copy = Copy(SymbolBounds, Progress, streamWeights: true, streamBuffer: 0);
-        return new CompileOptions
-        {
-            MaxTokens = maxTokens,
-            ContextLength = copy.ContextLength,
-            SymbolBounds = copy.SymbolBounds,
-            DisabledFeatures = copy.DisabledFeatures,
-            AllowReducedPrecision = copy.AllowReducedPrecision,
-            ActivationPrecision = copy.ActivationPrecision,
-            SplitHalfMatMul = copy.SplitHalfMatMul,
-            MatrixPrecision = copy.MatrixPrecision,
-            RowInvariantRows = copy.RowInvariantRows,
-            ExactSingleRowActivations = copy.ExactSingleRowActivations,
-            MatMulKernels = copy.MatMulKernels,
-            CacheFor = copy.CacheFor,
-            Progress = copy.Progress,
-            CancellationToken = copy.CancellationToken,
-            SharedWeights = copy.SharedWeights,
-            StateScope = copy.StateScope,
-            StreamWeights = true,
-            StreamBuffer = 0,
-            SparseExpertSlots = slots,
-            DiskExperts = copy.DiskExperts,
-        };
-    }
-
-    private CompileOptions Copy(IReadOnlyDictionary<string, long> symbolBounds, IProgress<LoadProgress>? progress, object? stateScope = null,
-        IReadOnlySet<string>? disabledFeatures = null, bool? streamWeights = null, int? streamBuffer = null) => new()
-    {
-        MaxTokens = MaxTokens,
-        ContextLength = ContextLength,
-        SymbolBounds = symbolBounds,
-        DisabledFeatures = disabledFeatures ?? DisabledFeatures,
-        AllowReducedPrecision = AllowReducedPrecision,
-        ActivationPrecision = ActivationPrecision,
-        SplitHalfMatMul = SplitHalfMatMul,
-        MatrixPrecision = MatrixPrecision,
-        RowInvariantRows = RowInvariantRows,
-        ExactSingleRowActivations = ExactSingleRowActivations,
-        MatMulKernels = MatMulKernels,
-        CacheFor = CacheFor,
-        Progress = progress,
-        CancellationToken = CancellationToken,
-        SharedWeights = SharedWeights,
-        StateScope = stateScope ?? StateScope,
-        StreamWeights = streamWeights ?? StreamWeights,
-        StreamBuffer = streamBuffer ?? StreamBuffer,
-        SparseExpertSlots = SparseExpertSlots,
-        DiskExperts = DiskExperts,
-    };
+        => this with { MaxTokens = maxTokens, StreamWeights = true, StreamBuffer = 0, SparseExpertSlots = slots };
 }

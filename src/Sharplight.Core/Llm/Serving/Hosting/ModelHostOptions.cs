@@ -1,7 +1,7 @@
 namespace Sharplight.Llm.Serving.Hosting;
 
 /// <summary>Memory and lifetime policy of a <see cref="ModelHost"/>.</summary>
-public sealed record ModelHostOptions
+public sealed class ModelHostOptions
 {
     /// <summary>Bytes kept free in every memory pool for other applications (a model is only loaded when it fits with this much to spare).</summary>
     public long ReserveBytes { get; set; } = 1L << 30;

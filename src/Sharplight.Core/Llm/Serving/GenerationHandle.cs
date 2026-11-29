@@ -21,12 +21,12 @@ public sealed class GenerationHandle
     public void Cancel() => _cancel();
 
     /// <summary>Streams the chunks until the final one. Abandoning the enumeration cancels the request.</summary>
-    public async IAsyncEnumerable<GenerationChunk> ReadAllAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    public async IAsyncEnumerable<GenerationChunk> ReadAllAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         bool done = false;
         try
         {
-            while (await _channel.Reader.WaitToReadAsync(ct).ConfigureAwait(false))
+            while (await _channel.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 while (_channel.Reader.TryRead(out var c))
                 {
@@ -53,12 +53,12 @@ public sealed class GenerationHandle
     }
 
     /// <summary>Waits for the whole generation and returns the concatenated text.</summary>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled (the request is cancelled too).</exception>
-    public async Task<GenerationResult> CompleteAsync(CancellationToken ct = default)
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled (the request is cancelled too).</exception>
+    public async Task<GenerationResult> CompleteAsync(CancellationToken cancellationToken = default)
     {
         var sb = new System.Text.StringBuilder();
         var lps = new List<TokenLogprob>();
-        await foreach (var c in ReadAllAsync(ct).ConfigureAwait(false))
+        await foreach (var c in ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
             sb.Append(c.Text);
             if (c.Logprobs is not null)

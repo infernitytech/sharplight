@@ -12,7 +12,7 @@ internal sealed class CpuDevice : IComputeDevice
 {
     private readonly DeviceOptions? _options;
 
-    internal CpuDevice(DeviceInfo info, DeviceOptions? options)
+    internal CpuDevice(DeviceInfo info, DeviceOptions? options, int? defaultThreads = null)
     {
         Info = info;
         _options = options;
@@ -20,6 +20,10 @@ internal sealed class CpuDevice : IComputeDevice
         if (options?.Settings.TryGetValue("threads", out var threads) == true && int.TryParse(threads, out var count) && count > 0)
         {
             CpuParallel.Threads = count;
+        }
+        else if (defaultThreads is > 0)
+        {
+            CpuParallel.Threads = defaultThreads.Value;
         }
     }
 

@@ -493,7 +493,7 @@ through a second block table (`InputRole.KvWindowBlockTable`, input `kv_window_b
 used (only the table and the cache's row count differ), so CPU, Vulkan, CUDA and Metal run them unchanged.
 
 - `KvWindowBlocks` (inside `KvBlockCache`) keeps, per slot, the blocks a query at the slot's next position reads (the last `window`
-  positions) plus a margin of 64 positions (`MultiSequenceDecoder.WindowKvMargin`) so rejected drafts can be cut back. A step first trims
+  positions) plus a margin (`KvWindowBlocks.Margin`) so the slot can be cut back below its length at its last step. A step first trims
   every slot (after the engine has published the blocks the previous step filled), then grows the slots it feeds. Entries of blocks a
   slot no longer holds name block 0 (the kernels never read them: they lie before every query's window).
 - Prefix caching: a full window block is published under the hash of the main block at its index, so when it leaves the window it stays
@@ -503,6 +503,11 @@ used (only the table and the cache's row count differ), so CPU, Vulkan, CUDA and
 - Forks share the held window blocks (copy-on-write of the partly filled one, through the window caches' own row copies); followers share
   a leader's prefix only as far as the leader still holds its window; `Truncate` to a length whose window was already trimmed starts the
   slot over (length 0); preemption recomputes as before.
+- Margin: rejected drafts of the step just run never need one (a slot's window blocks are trimmed at the start of its next step, from the
+  length before the drafts), so target decoders take 0 without drafts and 64 positions (`MultiSequenceDecoder.WindowKvMargin`,
+  `WindowKvMarginFor`) with `draftTokens`; draft-head decoders, which chain draft steps and roll back over several of them, keep 64.
+  Without a margin, a new prompt that leaves the slot's context before its last step starts the slot over and attaches the cached
+  blocks again (#247).
 - Size: `KvWindowBlocks.PoolBlocks` = slots × (ceil((window + margin) / block) + 3) + one step's rows, so the window pool never runs out
   and admission, preemption and the block gauges stay those of the main pool. The feature is used when that is smaller than the main
   pool (`MultiSequenceDecoder.WindowCacheRows`). `EstimateFootprint` and `KvBytesPerToken` count the window caches at that fixed size, so

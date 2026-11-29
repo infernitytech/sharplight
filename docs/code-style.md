@@ -61,6 +61,11 @@ public static class TensorExtensions
 - Follow the .NET Framework Design Guidelines (Microsoft naming, `Async` suffix plus `CancellationToken` on async
   methods, `TryX` patterns, options classes, no `Get`-prefixed properties, collections exposed as read-only interfaces,
   exceptions instead of error codes).
+- Cancellation: public members take `CancellationToken cancellationToken = default` as their last parameter (interface
+  members and their implementations alike). Internal plumbing that must always forward its caller's token may keep it
+  required (`BackgroundCompute`). Options carry a token only for a lifetime-scoped cancellation that later calls check
+  too (`LlmLoadOptions.CancellationToken` / `CompileOptions.CancellationToken`: abandon the model, honored by every
+  recompilation), never for a single call.
 - No static registries or global mutable state for wiring. Composition goes through Microsoft.Extensions.DependencyInjection:
   each library ships `IServiceCollection` extensions (`services.AddSharplight()`, `.AddVulkanProvider()`, `.AddGgufImporter()`, ...)
   in an extension block, and consumers resolve services from the container (docs/api-overview.md "Registration"). The extension
@@ -68,6 +73,10 @@ public static class TensorExtensions
   Microsoft convention, and the one exception to "folders mirror namespaces"), are idempotent (`TryAdd*`), and are named
   `<Area>ServiceCollectionExtensions`. Options use `Microsoft.Extensions.Options`: options classes have settable properties so they
   bind from configuration; per-request options stay immutable records.
+  Concretely: a type handed to one call (compile, load, request, encode) is a `sealed record` with `init` properties and read-only
+  collections, copied with `with`; a type configured once through `configure` / `IOptions<T>` is a `sealed class` with `set`
+  properties (never a record with setters, never init-only). An `Add*` that has an options type takes `Action<TOptions>? configure = null`.
+  `Add*` names are unique across all packages, since they share the `Microsoft.Extensions.DependencyInjection` namespace.
   Exceptions, decided in #362: the type-system tables `OpRegistry` (op schemas) and `DataType` (element formats) stay static.
   They are append-only and identity-checked (registering a different schema / layout under a taken name throws), their entries
   are interned values that graphs, `.slm` packages and op attributes name as plain strings and that code outside any

@@ -44,7 +44,7 @@ public sealed class AdapterOptions
     /// generator's denoiser and VAE graphs), by name; empty for the model's native sizes. Adapters document the names they read;
     /// <c>TaskModel.DefinitionFor</c> rebuilds a model with other sizes through this option.
     /// </summary>
-    public IReadOnlyDictionary<string, long> Dimensions { get; init; } = new Dictionary<string, long>();
+    public IReadOnlyDictionary<string, long> Dimensions { get; set; } = new Dictionary<string, long>();
 
     /// <summary>
     /// The type of a KV cache whose rows (per position and head) hold <paramref name="rowLength"/> values: <see cref="KvCacheType"/>,

@@ -9,7 +9,7 @@ internal sealed class FakeTaskLoader(ModelKind kind, Func<LoadedModel> create) :
 
     public int Loads { get; private set; }
 
-    public IPreparedModel Prepare(CancellationToken ct) => new Prepared(this);
+    public IPreparedModel Prepare(CancellationToken cancellationToken) => new Prepared(this);
 
     private sealed class Prepared(FakeTaskLoader owner) : IPreparedModel
     {

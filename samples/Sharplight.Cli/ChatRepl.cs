@@ -60,7 +60,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 load.Log = progress.Log;
                 load.Progress = progress;
             };
-            options.ConfigureChat = (_, chat) => chat.Service = chat.Service with { DefaultMaxTokens = settings.MaxTokens };
+            options.ConfigureChat = (_, chat) => chat.Service.DefaultMaxTokens = settings.MaxTokens;
         });
 
         await using var provider = services.BuildServiceProvider();
