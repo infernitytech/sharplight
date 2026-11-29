@@ -19,7 +19,11 @@ internal sealed unsafe partial class AttentionOp
     /// <summary>K/V rows the decode kernel prefetches ahead (the cache rows of one head are strided, which hardware prefetchers follow poorly).</summary>
     private const int PrefetchRows = 8;
 
+    /// <summary>Largest f32 copy of an f16 cache's visible rows that a prompt pass converts up front (beyond it, every task converts its blocks).</summary>
+    private const long MaxConvertedBytes = 64L << 20;
+
     private int _tiledLanes;
+    private bool _laneFma;
     private Action<int>? _tiled256;
     private Action<int>? _tiled512;
     private Action<int>? _tiled128;
@@ -32,6 +36,11 @@ internal sealed unsafe partial class AttentionOp
     private int _splits;
     private long _splitKeys;
     private float* _partials;
+    private float* _keysF32;
+    private float* _valuesF32;
+    private long _convertedFirst;
+    private long _convertedRows;
+    private Action<int>? _convertTask;
 
     /// <summary>Chooses the tiled kernel's vector width, or 0 when this attention needs the general path.</summary>
     private void InitTiled()
@@ -46,7 +55,9 @@ internal sealed unsafe partial class AttentionOp
         _tiled256 = TiledTask<FloatLanes256>;
         _tiled512 = TiledTask<FloatLanes512>;
         _tiled128 = CpuIsa.Use128 ? TiledTask<FloatLanes128x2> : null;
+        _laneFma = LaneFma;
         _rowTask = RowTask;
+        _convertTask = ConvertTask;
     }
 
     /// <summary>Visible keys [first, end) of query row <paramref name="t"/>.</summary>
@@ -86,9 +97,29 @@ internal sealed unsafe partial class AttentionOp
 
         _splitKeys = (maxEnd + _splits - 1) / _splits;
         _splitKeys = (_splitKeys + KeyBlock - 1) / KeyBlock * KeyBlock;
-        if (_splits > 1)
+
+        // An f16 cache read by several tasks per KV head (every prompt pass) is converted to f32 once, [hkv][rows + ScoreKeys][d]
+        // with zero rows after each head's (the padded keys of a partial block), instead of once per task: with seven heads per
+        // KV head (Qwen2.5-0.5B) a task holds one token, so every K / V row was converted once per query token (#303).
+        VisibleKeys(0, out long convertFirst, out _);
+        long convertRows = maxEnd - convertFirst;
+        long convertBytes = _hkv * (convertRows + ScoreKeys) * (_d + (long)_dv) * sizeof(float);
+        bool convert = !rowPath && (_kHalf || _vHalf) && !DiagnosticSwitches.NoAttentionConvert && (long)_headBlocks * _tokenBlocks >= 2 && convertRows > 0 && convertBytes <= MaxConvertedBytes;
+        long partialFloats = _splits > 1 ? baseTasks * _splits * lanes * (_dv + 2L) : 0;
+        _keysF32 = null;
+        _valuesF32 = null;
+        if (_splits > 1 || convert)
         {
-            _partials = (float*)ThreadScratch.Get(ThreadScratch.Caller, baseTasks * _splits * lanes * (_dv + 2L) * sizeof(float));
+            float* scratch = (float*)ThreadScratch.Get(ThreadScratch.Caller, partialFloats * sizeof(float) + (convert ? convertBytes : 0));
+            _partials = scratch;
+            if (convert)
+            {
+                _convertedFirst = convertFirst;
+                _convertedRows = convertRows;
+                _keysF32 = scratch + partialFloats;
+                _valuesF32 = _keysF32 + _hkv * (convertRows + ScoreKeys) * _d;
+                CpuParallel.For((int)(_hkv * ((convertRows + KeyBlock - 1) / KeyBlock)), _convertTask!);
+            }
         }
 
         var body = rowPath ? _rowTask! : _tiledLanes == FloatLanes512.Count ? _tiled512! : CpuIsa.Use256 ? _tiled256! : _tiled128!;
@@ -243,7 +274,8 @@ internal sealed unsafe partial class AttentionOp
         int d = _d;
         int dv = _dv;
 
-        long floats = (long)d * lanes + (long)KeyBlock * d + (long)KeyBlock * dv + (long)KeyBlock * lanes + (long)dv * lanes + 4L * lanes;
+        bool laneFma = typeof(TL) == typeof(FloatLanes128x2) && _laneFma;
+        long floats = (long)d * lanes + (long)KeyBlock * d + (long)KeyBlock * dv + (long)KeyBlock * lanes + (long)dv * lanes + 5L * lanes;
         float* qt = (float*)ThreadScratch.Get(ThreadScratch.Worker, floats * sizeof(float));
         float* kb = qt + (long)d * lanes;
         float* vb = kb + (long)KeyBlock * d;
@@ -252,11 +284,14 @@ internal sealed unsafe partial class AttentionOp
         float* state = ot + (long)dv * lanes;
         int* first = (int*)(state + 2L * lanes);
         int* end = first + lanes;
+        float* alphas = (float*)(end + lanes);
 
         long splitBegin = split * _splitKeys;
         long splitEnd = splitBegin + _splitKeys;
         long kbeg = long.MaxValue;
         long kend = 0;
+        long maxFirst = 0;
+        long minEnd = long.MaxValue;
         for (int r = 0; r < lanes; r++)
         {
             int ti = r / _headsPerTask;
@@ -273,6 +308,8 @@ internal sealed unsafe partial class AttentionOp
             VisibleKeys(t0 + ti, out long f, out long e);
             f = Math.Max(f, splitBegin);
             e = Math.Min(e, splitEnd);
+            maxFirst = Math.Max(maxFirst, f);
+            minEnd = Math.Min(minEnd, e);
             if (e > f)
             {
                 first[r] = (int)f;
@@ -305,7 +342,13 @@ internal sealed unsafe partial class AttentionOp
             float* values = vb;
             long kStride = d;
             long vStride = dv;
-            if (nk == KeyBlock && !_kHalf && !_vHalf)
+            if (_keysF32 is not null)
+            {
+                long row = hk * (_convertedRows + ScoreKeys) + jb - _convertedFirst;
+                keys = _keysF32 + row * d;
+                values = _valuesF32 + row * dv;
+            }
+            else if (nk == KeyBlock && !_kHalf && !_vHalf)
             {
                 keys = (float*)_k.P + jb * ks0 + kOffset;
                 values = (float*)_v.P + jb * vs0 + vOffset;
@@ -317,25 +360,48 @@ internal sealed unsafe partial class AttentionOp
                 LoadKeyValueBlock(kb, vb, hk, jb, nk);
             }
 
-            Scores<TL>(qt, keys, kStride, sc, d, lanes);
+            // A partial last block only runs its keys rounded up to ScoreKeys (the zero-filled rest is masked like any key
+            // outside the lanes' ranges): ViT's 197 keys take 200 key slots instead of 224.
+            int nkPad = (nk + ScoreKeys - 1) / ScoreKeys * ScoreKeys;
+            if (laneFma)
+            {
+                ScoresLane8(qt, keys, kStride, sc, d, nkPad);
+            }
+            else
+            {
+                Scores<TL>(qt, keys, kStride, sc, d, lanes, nkPad);
+            }
+
             if (_mask is not null)
             {
                 AddMask(sc, lanes, t0, tokens, jb, nk);
             }
 
+            // Blocks whose keys every used lane sees (most of a causal pass) skip the range masks; unused lanes (zero queries,
+            // never written out) then just get scores of their own.
             var blockMax = TL.Broadcast(float.NegativeInfinity);
-            for (int j = 0; j < KeyBlock; j++)
+            if (jb >= maxFirst && jb + nkPad <= minEnd)
             {
-                var s = TL.KeepInRange(TL.Load(sc + j * lanes), (int)(jb + j), first, end);
-                TL.Store(s, sc + j * lanes);
-                blockMax = TL.Max(blockMax, s);
+                for (int j = 0; j < nkPad; j++)
+                {
+                    blockMax = TL.Max(blockMax, TL.Load(sc + j * lanes));
+                }
+            }
+            else
+            {
+                for (int j = 0; j < nkPad; j++)
+                {
+                    var s = TL.KeepInRange(TL.Load(sc + j * lanes), (int)(jb + j), first, end);
+                    TL.Store(s, sc + j * lanes);
+                    blockMax = TL.Max(blockMax, s);
+                }
             }
 
             var mNew = TL.Max(m, blockMax);
             var mSafe = TL.ZeroIfNegativeInfinity(mNew);
             var alpha = TL.Exp(TL.Subtract(m, mSafe));
             var sum = TL.Zero;
-            for (int j = 0; j < KeyBlock; j++)
+            for (int j = 0; j < nkPad; j++)
             {
                 var pv = TL.Exp(TL.Subtract(TL.Load(sc + j * lanes), mSafe));
                 TL.Store(pv, sc + j * lanes);
@@ -344,7 +410,15 @@ internal sealed unsafe partial class AttentionOp
 
             l = TL.Fma(l, alpha, sum);
             m = mNew;
-            AccumulateValues<TL>(sc, values, vStride, ot, alpha, dv, lanes);
+            if (laneFma)
+            {
+                TL.Store(alpha, alphas);
+                AccumulateValuesLane8(sc, values, vStride, ot, alphas, dv, nkPad);
+            }
+            else
+            {
+                AccumulateValues<TL>(sc, values, vStride, ot, alpha, dv, lanes, nkPad);
+            }
         }
 
         TL.Store(m, state);
@@ -366,6 +440,54 @@ internal sealed unsafe partial class AttentionOp
                     pr[2 + c] = ot[(long)c * lanes + r];
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Converts (or copies) one block of <see cref="KeyBlock"/> K and V rows of one KV head into the f32 copy of the pass, and
+    /// zero-fills the head's padding rows after its last block.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void ConvertTask(int task)
+    {
+        long blocks = (_convertedRows + KeyBlock - 1) / KeyBlock;
+        int hk = (int)(task / blocks);
+        long j0 = task % blocks * KeyBlock;
+        long n = Math.Min(KeyBlock, _convertedRows - j0);
+        long ks0 = _k.Strides[0];
+        long vs0 = _v.Strides[0];
+        long kOffset = hk * _k.Strides[1];
+        long vOffset = hk * _v.Strides[1];
+        long row0 = hk * (_convertedRows + ScoreKeys) + j0;
+        for (long j = 0; j < n; j++)
+        {
+            long key = _convertedFirst + j0 + j;
+            float* kd = _keysF32 + (row0 + j) * _d;
+            float* vd = _valuesF32 + (row0 + j) * _dv;
+            if (_kHalf)
+            {
+                Simd.HalfToFloat((ushort*)_k.P + key * ks0 + kOffset, kd, _d);
+            }
+            else
+            {
+                Buffer.MemoryCopy((float*)_k.P + key * ks0 + kOffset, kd, _d * sizeof(float), _d * sizeof(float));
+            }
+
+            if (_vHalf)
+            {
+                Simd.HalfToFloat((ushort*)_v.P + key * vs0 + vOffset, vd, _dv);
+            }
+            else
+            {
+                Buffer.MemoryCopy((float*)_v.P + key * vs0 + vOffset, vd, _dv * sizeof(float), _dv * sizeof(float));
+            }
+        }
+
+        if (j0 + n == _convertedRows)
+        {
+            long pad = row0 + n;
+            new Span<float>(_keysF32 + pad * _d, ScoreKeys * _d).Clear();
+            new Span<float>(_valuesF32 + pad * _dv, ScoreKeys * _dv).Clear();
         }
     }
 
@@ -451,13 +573,23 @@ internal sealed unsafe partial class AttentionOp
     }
 
     /// <summary>
-    /// sc[j][lanes] = sum_i qt[i][lanes] * kb[j][i] for the whole key block (key rows <paramref name="kStride"/> apart), eight
-    /// keys at a time.
+    /// sc[j][lanes] = sum_i qt[i][lanes] * kb[j][i] for the first <paramref name="keys"/> keys of the block (a multiple of
+    /// <see cref="ScoreKeys"/>; key rows <paramref name="kStride"/> apart): sixteen keys at a time with 512-bit lanes (32
+    /// registers: sixteen independent multiply-add chains hide the FMA latency), else eight.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void Scores<TL>(float* qt, float* kb, long kStride, float* sc, int d, int lanes) where TL : struct, IFloatLanes<TL>
+    private static void Scores<TL>(float* qt, float* kb, long kStride, float* sc, int d, int lanes, int keys) where TL : struct, IFloatLanes<TL>
     {
-        for (int j = 0; j < KeyBlock; j += ScoreKeys)
+        int j = 0;
+        if (TL.Count >= 16)
+        {
+            for (; j + 2 * ScoreKeys <= keys; j += 2 * ScoreKeys)
+            {
+                Scores16<TL>(qt, kb + j * kStride, kStride, sc + (long)j * lanes, d, lanes);
+            }
+        }
+
+        for (; j < keys; j += ScoreKeys)
         {
             float* k0 = kb + j * kStride;
             float* k1 = k0 + kStride;
@@ -501,14 +633,84 @@ internal sealed unsafe partial class AttentionOp
         }
     }
 
+    /// <summary>The scores of sixteen keys (rows <paramref name="kStride"/> apart) into sc[0..16][lanes].</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void Scores16<TL>(float* qt, float* k0, long kStride, float* sc, int d, int lanes) where TL : struct, IFloatLanes<TL>
+    {
+        float* k8 = k0 + 8 * kStride;
+        var a0 = TL.Zero;
+        var a1 = TL.Zero;
+        var a2 = TL.Zero;
+        var a3 = TL.Zero;
+        var a4 = TL.Zero;
+        var a5 = TL.Zero;
+        var a6 = TL.Zero;
+        var a7 = TL.Zero;
+        var a8 = TL.Zero;
+        var a9 = TL.Zero;
+        var a10 = TL.Zero;
+        var a11 = TL.Zero;
+        var a12 = TL.Zero;
+        var a13 = TL.Zero;
+        var a14 = TL.Zero;
+        var a15 = TL.Zero;
+        float* q = qt;
+        for (nint i = 0; i < d; i++, q += lanes)
+        {
+            var qv = TL.Load(q);
+            a0 = TL.Fma(qv, TL.Broadcast(k0[i]), a0);
+            a1 = TL.Fma(qv, TL.Broadcast(k0[kStride + i]), a1);
+            a2 = TL.Fma(qv, TL.Broadcast(k0[2 * kStride + i]), a2);
+            a3 = TL.Fma(qv, TL.Broadcast(k0[3 * kStride + i]), a3);
+            a4 = TL.Fma(qv, TL.Broadcast(k0[4 * kStride + i]), a4);
+            a5 = TL.Fma(qv, TL.Broadcast(k0[5 * kStride + i]), a5);
+            a6 = TL.Fma(qv, TL.Broadcast(k0[6 * kStride + i]), a6);
+            a7 = TL.Fma(qv, TL.Broadcast(k0[7 * kStride + i]), a7);
+            a8 = TL.Fma(qv, TL.Broadcast(k8[i]), a8);
+            a9 = TL.Fma(qv, TL.Broadcast(k8[kStride + i]), a9);
+            a10 = TL.Fma(qv, TL.Broadcast(k8[2 * kStride + i]), a10);
+            a11 = TL.Fma(qv, TL.Broadcast(k8[3 * kStride + i]), a11);
+            a12 = TL.Fma(qv, TL.Broadcast(k8[4 * kStride + i]), a12);
+            a13 = TL.Fma(qv, TL.Broadcast(k8[5 * kStride + i]), a13);
+            a14 = TL.Fma(qv, TL.Broadcast(k8[6 * kStride + i]), a14);
+            a15 = TL.Fma(qv, TL.Broadcast(k8[7 * kStride + i]), a15);
+        }
+
+        TL.Store(a0, sc);
+        TL.Store(a1, sc + lanes);
+        TL.Store(a2, sc + 2 * lanes);
+        TL.Store(a3, sc + 3 * lanes);
+        TL.Store(a4, sc + 4 * lanes);
+        TL.Store(a5, sc + 5 * lanes);
+        TL.Store(a6, sc + 6 * lanes);
+        TL.Store(a7, sc + 7 * lanes);
+        TL.Store(a8, sc + 8 * lanes);
+        TL.Store(a9, sc + 9 * lanes);
+        TL.Store(a10, sc + 10 * lanes);
+        TL.Store(a11, sc + 11 * lanes);
+        TL.Store(a12, sc + 12 * lanes);
+        TL.Store(a13, sc + 13 * lanes);
+        TL.Store(a14, sc + 14 * lanes);
+        TL.Store(a15, sc + 15 * lanes);
+    }
+
     /// <summary>
-    /// ot[c][lanes] = alpha * ot[c][lanes] + sum_j p[j][lanes] * vb[j][c] (value rows <paramref name="vStride"/> apart), eight
-    /// value columns at a time.
+    /// ot[c][lanes] = alpha * ot[c][lanes] + sum_j p[j][lanes] * vb[j][c] over the first <paramref name="keys"/> keys (value rows
+    /// <paramref name="vStride"/> apart): sixteen value columns at a time with 512-bit lanes, else eight.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void AccumulateValues<TL>(float* p, float* vb, long vStride, float* ot, TL alpha, int dv, int lanes) where TL : struct, IFloatLanes<TL>
+    private static void AccumulateValues<TL>(float* p, float* vb, long vStride, float* ot, TL alpha, int dv, int lanes, int keys) where TL : struct, IFloatLanes<TL>
     {
-        for (int c = 0; c < dv; c += ValueColumns)
+        int c = 0;
+        if (TL.Count >= 16)
+        {
+            for (; c + 2 * ValueColumns <= dv; c += 2 * ValueColumns)
+            {
+                AccumulateValues16<TL>(p, vb + c, vStride, ot + (long)c * lanes, alpha, lanes, keys);
+            }
+        }
+
+        for (; c < dv; c += ValueColumns)
         {
             float* o = ot + (long)c * lanes;
             var o0 = TL.Multiply(TL.Load(o), alpha);
@@ -521,7 +723,7 @@ internal sealed unsafe partial class AttentionOp
             var o7 = TL.Multiply(TL.Load(o + 7 * lanes), alpha);
             float* v = vb + c;
             float* pj = p;
-            for (int j = 0; j < KeyBlock; j++, v += vStride, pj += lanes)
+            for (int j = 0; j < keys; j++, v += vStride, pj += lanes)
             {
                 var pv = TL.Load(pj);
                 o0 = TL.Fma(pv, TL.Broadcast(v[0]), o0);
@@ -543,6 +745,66 @@ internal sealed unsafe partial class AttentionOp
             TL.Store(o6, o + 6 * lanes);
             TL.Store(o7, o + 7 * lanes);
         }
+    }
+
+    /// <summary>Sixteen value columns of <see cref="AccumulateValues{TL}"/>: o[0..16][lanes] with v pointing at the first column.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void AccumulateValues16<TL>(float* p, float* v, long vStride, float* o, TL alpha, int lanes, int keys) where TL : struct, IFloatLanes<TL>
+    {
+        var o0 = TL.Multiply(TL.Load(o), alpha);
+        var o1 = TL.Multiply(TL.Load(o + lanes), alpha);
+        var o2 = TL.Multiply(TL.Load(o + 2 * lanes), alpha);
+        var o3 = TL.Multiply(TL.Load(o + 3 * lanes), alpha);
+        var o4 = TL.Multiply(TL.Load(o + 4 * lanes), alpha);
+        var o5 = TL.Multiply(TL.Load(o + 5 * lanes), alpha);
+        var o6 = TL.Multiply(TL.Load(o + 6 * lanes), alpha);
+        var o7 = TL.Multiply(TL.Load(o + 7 * lanes), alpha);
+        var o8 = TL.Multiply(TL.Load(o + 8 * lanes), alpha);
+        var o9 = TL.Multiply(TL.Load(o + 9 * lanes), alpha);
+        var o10 = TL.Multiply(TL.Load(o + 10 * lanes), alpha);
+        var o11 = TL.Multiply(TL.Load(o + 11 * lanes), alpha);
+        var o12 = TL.Multiply(TL.Load(o + 12 * lanes), alpha);
+        var o13 = TL.Multiply(TL.Load(o + 13 * lanes), alpha);
+        var o14 = TL.Multiply(TL.Load(o + 14 * lanes), alpha);
+        var o15 = TL.Multiply(TL.Load(o + 15 * lanes), alpha);
+        float* pj = p;
+        for (int j = 0; j < keys; j++, v += vStride, pj += lanes)
+        {
+            var pv = TL.Load(pj);
+            o0 = TL.Fma(pv, TL.Broadcast(v[0]), o0);
+            o1 = TL.Fma(pv, TL.Broadcast(v[1]), o1);
+            o2 = TL.Fma(pv, TL.Broadcast(v[2]), o2);
+            o3 = TL.Fma(pv, TL.Broadcast(v[3]), o3);
+            o4 = TL.Fma(pv, TL.Broadcast(v[4]), o4);
+            o5 = TL.Fma(pv, TL.Broadcast(v[5]), o5);
+            o6 = TL.Fma(pv, TL.Broadcast(v[6]), o6);
+            o7 = TL.Fma(pv, TL.Broadcast(v[7]), o7);
+            o8 = TL.Fma(pv, TL.Broadcast(v[8]), o8);
+            o9 = TL.Fma(pv, TL.Broadcast(v[9]), o9);
+            o10 = TL.Fma(pv, TL.Broadcast(v[10]), o10);
+            o11 = TL.Fma(pv, TL.Broadcast(v[11]), o11);
+            o12 = TL.Fma(pv, TL.Broadcast(v[12]), o12);
+            o13 = TL.Fma(pv, TL.Broadcast(v[13]), o13);
+            o14 = TL.Fma(pv, TL.Broadcast(v[14]), o14);
+            o15 = TL.Fma(pv, TL.Broadcast(v[15]), o15);
+        }
+
+        TL.Store(o0, o);
+        TL.Store(o1, o + lanes);
+        TL.Store(o2, o + 2 * lanes);
+        TL.Store(o3, o + 3 * lanes);
+        TL.Store(o4, o + 4 * lanes);
+        TL.Store(o5, o + 5 * lanes);
+        TL.Store(o6, o + 6 * lanes);
+        TL.Store(o7, o + 7 * lanes);
+        TL.Store(o8, o + 8 * lanes);
+        TL.Store(o9, o + 9 * lanes);
+        TL.Store(o10, o + 10 * lanes);
+        TL.Store(o11, o + 11 * lanes);
+        TL.Store(o12, o + 12 * lanes);
+        TL.Store(o13, o + 13 * lanes);
+        TL.Store(o14, o + 14 * lanes);
+        TL.Store(o15, o + 15 * lanes);
     }
 
     /// <summary>Normalizes the lanes' accumulators and writes them to their output rows.</summary>

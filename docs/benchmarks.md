@@ -22070,6 +22070,110 @@ Next: Vulkan streaming from the cache (`StreamsFromExpertCache`), a split decode
 (reads ahead of the next layer during the copy loop), the remaining #269 items (spare VRAM as a second tier, GPUDirect Storage, DeepSeek-V3.1 on a
 read-bound host, a bandwidth limit on the ring).
 
+## 165. ONNX CPU after #233: Winograd on AVX-512 for batched 3x3 convs inside one L3 (Mask R-CNN mask head 4.4-4.9 → 2.3-3.1 ms per conv, ResNet-50 b16 3x3 convs -30-40 %), 7x7x512 convs read each weight panel once (ResNet-50 b1 ~250 → 215-250 µs), tiled attention without padded key blocks (ViT 197 rows -13 %) (AMD Ryzen 9 9950X) (2026-11-29)
+
+Issue #289 (follow-up of §163). Machine: fedora-blackwell, AMD Ryzen 9 9950X (Zen 5, two CCDs of 8 cores, 32 MB L3 each), 8 threads
+pinned to cores 16-23 (the SMT siblings of one CCD, `SHARPLIGHT_CPU_THREADS=8`, `taskset`), onnxruntime 1.31.1 CPU EP on the same cores.
+The host was shared with other projects' jobs the whole session (load average 5-70): the same build's process minima moved by up to 2x
+between rounds (ResNet-50 b8 41-76 ms with one plan), so the conclusions below rest on per-op minima (`SHARPLIGHT_CPU_PROFILE=min`),
+interleaved per-op A/Bs and the single-thread attention bench; the end-to-end table is recorded but resolves only changes above ~20 %.
+Parity against the ORT references passes on every row.
+
+### 165.1 A reference input with detections
+
+The survey input of the R-CNN models (a smooth random image) gives 0 detections on both engines, so the mask head never ran.
+`bench/onnx/make_photo_refs.py <image> [h w]` writes `survey/{fasterrcnn,maskrcnn}-12-photo.json` from a photo with the model zoo's
+preprocessing (BGR minus the Caffe means, CHW); with ultralytics' public `bus.jpg` at 640x480 Mask R-CNN gives 32 detections (7 above
+0.5), Faster R-CNN 39. The mask head then runs four 3x3 convs on [32, 256, 14, 14] (7.4 GFLOP each) and its ConvTranspose. (The "21
+`Conv.cl`" of the issue are the FPN's batch-1 convs; the mask head's are the four `Conv.cl+Relu` at 32x256x14x14.)
+
+### 165.2 Mask head: Winograd within one L3
+
+Direct (channels-last 8x32 tiles over N·196 pixels, `tasks 8x66`) the mask-head convs ran 3.3-4.9 ms, the same ~1.9 TFLOPS as the
+FPN's 160x120 convs: the tiling of small images in a large batch was not the problem (tiles run over the whole batch). Winograd F(4x4,
+3x3) (§117, off on AVX-512 until now) runs them in 2.3-3.1 ms (1.6-2x; 16 tiles per 14x14 image). In §117 it lost inside ResNet-50 at
+b1 / b8 on 16 threads over both CCDs; measured again here (`SHARPLIGHT_CPU_WINOGRAD=0` vs `4` / `16`, sum of the 3x3 convs' per-op minima, ms):
+
+| threads | ResNet-50 b8 | b16 | b32 | Mask R-CNN photo (mask head + FPN 3x3) |
+|---|---:|---:|---:|---:|
+| 8, one CCD: direct → Winograd | 16.1-19.6 → 15.4-16.6 | 40.2-43.3 → 23.8-28.7 | 63.7-75.7 → 46.7-58.3 | mask head 4.4-4.9 → 2.3-3.1 per conv |
+| 16, both CCDs | 10.2-10.6 → 10.3-10.6 | 18.2-18.7 → 16.9-19.2 (model sum +0-7 ms) | 37.4-38.4 → 32.4-33.4 (sum equal) | 20.0-20.2 → 18.1-19.6 (sum equal or worse) |
+| 32 (default, unpinned) | | 19.1-21.0 → 19.7-21.7 | 36.3-60.6 → 34.7-40.7 (sum +5 / -45 ms) | 16.3-17.0 → 14.9-21.3 |
+
+So Winograd pays off on AVX-512 only when the tasks' transformed weights and input patches stay in one L3 (§117's cross-CCD
+diagnosis). `auto` now runs it with AVX-512 from batch 16 (`WinogradConvOp.AutoMinBatch512`) when every CPU the process may run on
+shares one last-level cache (`CpuTopology.SingleLastLevelCache`: Linux affinity list + `/sys/devices/system/cpu/cpuN/cache/index*/
+shared_cpu_list`; false elsewhere): a single-CCD part, a process pinned to one CCD, a monolithic die. Unpinned runs on a two-CCD Ryzen
+keep the direct conv; without AVX-512 nothing changes (Winograd from batch 4). The mask head's batch is symbolic (detections), so
+fewer than 16 detections run the direct op kept inside the Winograd op. Accuracy as in §117 (Mask R-CNN parity RMS 2e-6).
+
+### 165.3 ResNet-50 b1: 7x7x512 3x3 convs stream their weights
+
+These convs (4608x512 f32 weights = 9.4 MB, 49 pixels = 7 tiles of 8) are bound by the weight stream: the ~100 MB of the model's
+weights do not stay in the L3 between runs, and one CCD reads ~55 GB/s (9.4 MB ≈ 170 µs), against ~140 µs of compute at 14x14.
+
+* **Planner.** It chose `tasks 16x2` (each 590 KB weight panel read by two tasks that run at the same time), pricing the second read at
+  the shared caches' 3e11 B/s. Forcing the plan (temporary switch, two rounds): 16x1 243-254 µs, 16x2 269-290, 16x4 307-319, 8x1 302-316.
+  Weight blocks larger than L2 are now priced at a memory bandwidth (`MemoryBytesPerSecond` 5e10) once per tile block, which gives 16x1
+  at b1. Only three shapes change plan in ResNet-50 / R-CNN: 1x512x7x7 16x2 → 16x1, 8x512x7x7 16x5 → 16x2, 1x512x20x15 16x4 → 16x2
+  (per-op equal within noise: 763-840 µs against 785-845).
+* **Prefetch.** Tasks of at most 8 tiles whose weights do not fit L2 prefetch the next weight chunk into L2 (`prefetcht1`), a slice
+  per tile while the current chunk runs (`ChannelsLastConvOp.PrefetchMaxTiles`; `SHARPLIGHT_CPU_NO_CONV_PREFETCH=1` off). On every
+  conv it cost up to 10-30 % end to end at b8 in some rounds (the prefetches take load slots from a load-bound micro-kernel when the
+  weights are hot), so it is limited to the streaming case. Per-op minima with both changes: 1x512x7x7 213-250 µs against 250-260
+  (base, interleaved). It is still ~1.6x the 14x14 time; overlapping the stream with the previous ops is #306.
+* The 1x1 convs at 7x7 (2048 x 512 = 4 MB) behave the same way at ~100-150 µs; their panels fit L2 and keep their plans.
+
+### 165.4 ViT: `Attention.tiled`
+
+ViT-B's attention (197 rows, 12 heads of 64, bidirectional) ran its 197 keys as seven 32-key blocks (224 key slots). A partial last
+block now runs only its keys rounded up to 8 (200 slots); the zero-filled rest was masked to −inf before, so the outputs are
+bit-identical. With 512-bit lanes the score and value passes also take 16 keys / 16 value columns at a time (16 independent FMA
+chains, 32 registers), also bit-identical (same order per accumulator). `BenchTests.EncoderAttentionThroughput` (`SHARPLIGHT_BENCH=1`):
+
+| case | before | after |
+|---|---:|---:|
+| 197 rows, 1 thread (avx512) | 994 µs (120 GFLOP/s) | 858-879 µs (136-139) |
+| 1500 rows, 6 heads, 1 thread | 21.6 ms (160) | 20.3-22.3 ms (155-171) |
+| 197 rows, 8 threads | 141 µs | 130-166 µs (noise) |
+| 197 rows, 1 / 8 threads, avx2 | | 1410 / 180 µs |
+
+The 16-wide passes gained nothing measurable: the kernel is not FMA-latency bound. Without the softmax exp (timing hack) the 197-row
+case takes 705 µs, so the exp is ~19 % and the rest is one broadcast load per FMA; two lane groups per task and a cheaper exp are #305.
+In vit b8 attention is 16.6-16.9 ms of ~185 (9 %).
+
+### 165.5 End to end (`bench/results/onnx-cpu-289/ab.sh`, 3 interleaved rounds, minimum over rounds, ms)
+
+Raw data: [`bench/results/onnx-cpu-289/ab.jsonl`](../bench/results/onnx-cpu-289) (`tag` = `default` AVX-512 or `avx2` =
+`SHARPLIGHT_CPU_ISA=avx2`; `main` at f947cc90 as `sl@main`). At this host's load the rows move by ±20 % between
+rounds (an earlier full run of nearly the same code had vit b8 -13 % and Faster R-CNN +38 %, per-op sums of Faster R-CNN were equal:
+114.9-141.1 base, 119.5-138.3 new). The consistent wins are ResNet-50 b16 (Winograd, -25 % / -31 % in both runs) and vit b1 (-16 % /
+-23 %).
+
+| tier | model | batch | main | #289 | change | ORT CPU | main / ORT | #289 / ORT | parity |
+| avx2 | resnet50-v1-12 | 1 | 8.5 | 9.3 | +10 % | 4.8 | 1.77x | 1.94x | True |
+| avx2 | resnet50-v1-12 | 8 | 54.8 | 54.7 | -0 % | 34.4 | 1.59x | 1.59x | True |
+| avx2 | resnet50-v1-12 | 16 | 123.9 | 109.6 | -11 % | 76.2 | 1.63x | 1.44x | True |
+| avx2 | fasterrcnn-12-photo | 1 | 183.6 | 187.9 | +2 % | 151.4 | 1.21x | 1.24x | True |
+| avx2 | maskrcnn-12-photo | 1 | 219.2 | 226.1 | +3 % | 176.3 | 1.24x | 1.28x | True |
+| avx2 | vit-base-patch16-224 | 1 | 40.3 | 44.6 | +11 % | 23.6 | 1.71x | 1.89x | True |
+| avx2 | vit-base-patch16-224 | 8 | 319.1 | 314.0 | -2 % | 184.6 | 1.73x | 1.70x | True |
+| default | resnet50-v1-12 | 1 | 5.6 | 6.6 | +18 % | 5.1 | 1.11x | 1.31x | True |
+| default | resnet50-v1-12 | 8 | 39.5 | 38.5 | -2 % | 35.0 | 1.13x | 1.10x | True |
+| default | resnet50-v1-12 | 16 | 112.0 | 84.5 | -25 % | 75.0 | 1.49x | 1.13x | True |
+| default | fasterrcnn-12-photo | 1 | 128.9 | 158.3 | +23 % | 150.2 | 0.86x | 1.05x | True |
+| default | maskrcnn-12-photo | 1 | 159.1 | 157.0 | -1 % | 174.3 | 0.91x | 0.90x | True |
+| default | vit-base-patch16-224 | 1 | 30.6 | 23.5 | -23 % | 24.0 | 1.28x | 0.98x | True |
+| default | vit-base-patch16-224 | 8 | 194.7 | 215.1 | +10 % | 185.7 | 1.05x | 1.16x | True |
+
+Tests: Sharplight.Cpu.Tests 1925 pass (default, `SHARPLIGHT_CPU_ISA=avx2`, `v128`, `scalar`; also pinned to one CCD, where the AVX-512
+Winograd rule is active), new `StatefulOpTests.TiledAttentionOnPartialKeyBlocks` (5 / 37 / 50 / 197 keys, value widths 24 / 40 / 64,
+causal, mask, GQA, against `Ref.Attention`) and `CpuTopologyTests` (CPU lists, the `auto` batch rule).
+
+Follow-ups: #304 (R-CNN box head fc6: `MatMul.F32 1024x12544`, 20 ms of Mask R-CNN's ~150 at ~1.3 TFLOPS, the largest single op),
+#305 (attention: two lane groups per task, cheaper exp), #306 (prefetch the next op's weights during the current one; Winograd weights
+read once per CCD so the topology condition can go).
+
 ## 166. Arm64 CPU against llama.cpp CPU from CI: prefill 1.0-1.6x on Qwen2.5-0.5B Q4_K_M, 0.32-0.97x on Qwen3-0.6B Q8_0, decode 0.16-0.35x (Q5_0 matvecs at 3-4 GB/s) (Neoverse N2 4 vCPU, Apple M1 VM 3 vCPU) (2026-11-29)
 
 First results of the #242 comparison (#292). `.github/workflows/macos.yml` run
@@ -22156,3 +22260,152 @@ llama.cpp b11177 CPU on the same four cores (`llama-bench -p 512 -n 64 -r 3 -t 4
 71.6 ± 5.2 tok/s — x86 decode of this model is now at llama.cpp's level (it was 0.4x). The Arm64 numbers come with the next
 macos.yml run (`python3 bench/arm64/read_ci_results.py`); there Q5_0 was 73-79 % of decode op time (§166), the NEON fused dots
 are #302.
+
+## 168. ONNX CPU: producers write straight into their channel concat (yolov10n b1: channel Concat 0.31 → 0.05 ms, 21 → 5 concat steps, sum of per-op minima 8.76-8.86 → 8.61-8.67 ms; outputs bit-identical) (Ryzen 9 7950X, 8 threads) (2026-11-29)
+
+Follow-up of §161 (#291). After #236 the channels-last channel Concats of yolov10n's C2f / SPPF / PSA blocks and its neck were still copies
+(about 1.1 ms of 18 on the EPYC 7663, at ~48 GB/s). They are gone now: the producers write into the concat's output buffer.
+
+How it works (`src/Sharplight.Cpu/CpuCompiledSegment.ConcatInPlace.cs`):
+
+* Before lowering, `PlanConcatsInPlace` gives every rank-4 f32 Concat along the channels a slot for each input it can take in place. An input
+  qualifies when the Concat reads it once, it is produced in the segment, and it is neither a segment output nor a Concat output. A Split
+  source also qualifies (the C2f `cv1` output): the Concat must read its channel Slices in their order at one offset, and those slices must
+  exactly cover the source's channel range. Other readers of a placed value are allowed; they read the view. Each value gets at most one slot.
+* When a producer lowers its channels-last output, `PlaceInConcat` turns the new `TRef` into a view of the concat's output: the channel
+  offset, plus the strides of the whole output, so the pixel stride is the concat's C. The concat's output buffer is made with the first
+  such producer. `AddStep` touches extend its lifetime as usual, and the producer's own buffer is dropped. A conv whose epilogue absorbed a
+  residual Add keeps its own buffer, because the kernels read the residual at the output's own offsets.
+* `TryLowerConcatInPlace` copies only the inputs that are not already in place (same buffer, offset and strides). The C2f split views
+  are views of the concat buffer, so they count as in place.
+* Producers that take an output pixel stride ≠ C (`ChannelsLast.OutputPixelStride`, which accepts views with evenly spaced pixels):
+  `ChannelsLastConvOp` (the tile store, ldc, the contiguous-activation shortcut, the edge tile copy-out; the epilogue keeps dense offsets),
+  `WinogradConvOp`, `ChannelsLastDepthwiseOp`, `ChannelsLastPoolOp` (SPPF), `ResizeOp` (channels-last nearest / linear), and the
+  channels-last elementwise path. The elementwise path takes the [N, H, W, C] views instead of the flat form, and `BinaryOp` / `UnaryOp`
+  now write strided output rows. `SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1` turns the planning off for A/B runs.
+* `BinaryOp.Detail` prints its operand layouts.
+
+yolov10n's 19 channel concats: all but one now need no step. The exception is PSA's `1x128x20x20 clv + cl` (4.8 µs): its first half is
+a Split view, and the attention branch replaces the second half, so the Split source cannot live in the concat. The 5 Concat steps left are
+that one and the head's four rank-3 concats.
+
+Interleaved runs, three rounds of 60 runs each (`BASE=<main checkout> CORES=8-15 bench/results/s168/ab.sh`, profiles in
+`bench/results/s168/{base,new}.{1,2,3}.txt`; quiet host, load < 1):
+
+| round | base min / median ms | new min / median ms | base Σ minima | new Σ minima | Concat base → new | Binary.Add base → new |
+|---|---|---|---|---|---|---|
+| 1 | 9.13 / 9.48 | 9.06 / 9.15 | 8.76 | 8.61 | 0.312 (21) → 0.050 (5) | 0.178 → 0.211 |
+| 2 | 9.05 / 9.27 | 9.13 / 9.33 | 8.77 | 8.67 | 0.315 (21) → 0.050 (5) | 0.181 → 0.230 |
+| 3 | 9.13 / 9.47 | 8.99 / 9.32 | 8.86 | 8.66 | 0.313 (21) → 0.050 (5) | 0.175 → 0.229 |
+
+The convs are unchanged within noise: `Conv.cl+Silu` 4.57-4.62 → 4.62-4.64 ms, `Conv.cl.1x1+Silu` 2.57-2.60 → 2.59-2.60 ms. The shortcut
+Adds that now write into the concat lose part of the gain. They read and write 48- instead of 32- / 16-float pixel strides: the 160x160
+one went from 43 to 53 µs, so all of them add +0.04-0.05 ms. Net per run: about -0.15 ms of the per-op minima here, where memory is fast.
+On the EPYC host of §161 the concats cost 1.1 ms; it was not measured there.
+
+Parity against the ORT references (b1; b2 where a reference exists): yolov10n, resnet50, mobilenetv2, vit-base, Faster R-CNN, Mask R-CNN,
+densenet-9, retinanet-9, shufflenet-v2, depth-anything-v2. Every worst RMS equals main's (yolov10n 7.28e-6, the same as before). ssd-10
+misses its reference (0.021) on main as well. Tests: Sharplight.Cpu.Tests (new `ConcatInPlaceTests` and
+`WinogradConvTests.WritesIntoAConcat`: every producer kind against the NCHW lowering, and the number of concat steps left), also under
+`SHARPLIGHT_CPU_ISA=v128` / `scalar`; the CPU cases of Sharplight.Import.Onnx.Conformance; Sharplight.Import.Onnx.Tests.
+
+## 170. Arm64 CPU: fused int-dot matvec (decode + `sdot` in one pass) for Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (x86 emulation: single-thread matvec 1.4-1.8x, Qwen3-0.6B Q4_K_M v128 decode 45.8 → 52.2 tok/s; Arm64 numbers from the next macos.yml run) (AMD Ryzen 9 7950X, emulated `sdot`) (2026-11-29)
+
+#302, from §166: on Arm64 every int-dot matvec row was decoded into thread scratch (`IntDot.Decode`: u8 codes + a / b per 16 values)
+and then dotted (`DotNeonDot`: per 16 values `sdot`, convert, scale multiply, FMA, plus the `OffsetsNeon` pass); x86 AVX2 had
+`FusedDot` for Q4_K / Q6_K, NEON none.
+
+The change (`IntDot.FusedNeon.cs`): llama.cpp's NEON scheme. Weight codes are decoded in registers as signed bytes (Q8_0 as stored,
+Q4_0 q - 8, Q5_0 q - 16 with the fifth bit spread as in `DecodeQ5`, Q6_K q - 32; Q4_K's 0..15 as they are with its mins from the
+activation row's group sums), multiplied by `sdot` into int32 lanes, K-quant group scales applied in int32, and converted to float
+once per 32 values (one activation scale). Kernels are generic over an `IIntDotSdotOps` struct: `IntDotSdotNeon` (`sdot`, `neondot`),
+`IntDotSdotWidenNeon` (`smull` / `smull2` + `saddlp` + `addp`, the `neon` tier without FEAT_DotProd: the same lanes) and
+`IntDotSdotSsse3` (x86 emulation: `pmaddubsw(|w|, sign(q, w))` + `pmaddwd`). The float order is the same for all three, so every form
+gives the same bits. `IntDot.HasFusedDot` / `FusedDot` / `FusedDot2` take them on both Arm64 tiers (and on x86 with
+`SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`); `FusedDot2` (two Q4_K / Q6_K rows, MatMulIdOp's single items) is
+bit-identical to two `FusedDot` calls. As on AVX2, a MatMulIdOp expert with 5-15 items of a fused-dot format now takes the float path on
+Arm64 (`MatMulIdPath.Float`), from 16 the integer GEMM.
+
+Tests: `IntDotSdotTests` runs every form the host has (Arm64: both NEON forms; x86: the emulation) against the scalar dot of the decoded
+rows on random rows (Q8_0's -128 included; odd block counts) and the ggml fixtures, checks that all forms agree bit for bit and that the
+two-row dots equal the one-row ones. Sharplight.Cpu.Tests is green at the default tier, `v128`, `scalar` and `v128` with the emulation
+(with and without `SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`), where `MatMulOp` / `MatMulIdOp` run the new kernels end to end.
+
+Measured on x86 with the emulation (four SSSE3 instructions per `sdot`, so this only bounds the gain from not writing the decoded row;
+`sdot` is one instruction): `IntDotSdotTests.MatvecMicroBench` (`SHARPLIGHT_BENCH=1`, one thread, 16 MiB of K = 1024 rows, weight GB/s),
+`SHARPLIGHT_CPU_ISA=v128` decode + `DotSsse3` against the fused kernel:
+
+| format | decode + dot | fused | |
+| --- | --- | --- | --- |
+| Q8_0 | 10.0 GB/s | 18.1 GB/s | 1.80x |
+| Q4_0 | 5.6 | 8.8 | 1.57x |
+| Q5_0 | 6.1 | 8.6 | 1.41x |
+| Q4_K | 4.9 | 8.4 | 1.71x |
+| Q6_K | 7.4 | 11.1 | 1.51x |
+
+(The AVX2 `FusedDot` against decode + VNNI dot at the default tier: Q4_K 6.6 → 15.7, Q6_K 10.0 → 21.5 GB/s.)
+Qwen3-0.6B, `SHARPLIGHT_CPU_THREADS=4 SHARPLIGHT_CPU_PROFILE=min SHARPLIGHT_CPU_ISA=v128 taskset -c 8-11 sharplight … --cpu --bench 128`
+on a shared host (load average 12-18; [`bench/results/s170/`](../bench/results/s170)), emulation off → on: Q4_K_M decode best 45.8 → 52.2
+tok/s (median 44.3 → 50.3; Q4_K 3072x1024+Silu 2.72 → 2.09 ms per step), Q8_0 33.8 → 35.0 (four threads already read this host's
+shared memory bandwidth: lm head 6.4 ms for 165 MB). Greedy text of Q8_0 is the same; Q4_K_M's 24-token continuation changes at one
+word (other float order at a near tie).
+
+Not changed: `Simd.Prefetch` stays a no-op on Arm64 (.NET has no prefetch intrinsic; an unused load is removed by the JIT and a volatile one
+is an acquire load), the rows are read sequentially per chunk, which the cores' stream prefetchers follow. The matvec split
+(`IntDotMinRowsPerChunk` 16 rows, up to 4 chunks per thread) is the same as on x86. Whether the M1 VM's 106 ms per token against 72.7 ms
+in ops (§166) is VM noise or per-step overhead is left to the CI follow-up: `macos.yml` now prints the micro benchmark on both Arm64 tiers
+(`int-dot` notices, `python3 bench/arm64/read_ci_results.py`) next to the `--bench` tier table and the llama.cpp comparison.
+
+## 171. CPU tiled attention: f16 K / V converted once per prompt pass, by-lane `fmla` score / PV kernels on NEON (Qwen2.5-0.5B prefill 512: CachedAttention.tiled 1503 → 643 ms at `v128`, 429 → 339 ms at avx512 on x86; Arm64 numbers from the next macos.yml run) (Ryzen 9 7950X, 4 threads) (2026-11-29)
+
+#303, from §166's profile: on Arm64 `CachedAttention.tiled` took 11.8 % (Neoverse N2, 2044 ms over 168 calls = 12.2 ms per
+512-row pass of 24 layers, ≈ 39 GFLOP/s) and 9.5 % (M1 VM, 8.9 ms per call) of a `--cpu --bench 512` Qwen2.5-0.5B-Instruct Q4_K_M
+prefill (macos.yml run 46220253738, `31808611`), a quarter of the f32 GEMM's rate. Three changes in `AttentionOp.Tiled.cs` /
+`AttentionOp.Neon.cs`:
+
+1. **f16 caches converted once per pass.** The CPU KV cache is f16 by default, and every task converted each 32-key K / V block
+   it read to f32 (`LoadKeyValueBlock`). A task holds the query rows of one KV head that fill the lanes: with Qwen2.5-0.5B's seven
+   query heads per KV head that is one token per task at 8 lanes, so every K / V row was converted once per query token. A prompt
+   pass read by several tasks per KV head now converts the visible rows [first key of row 0, last row's end) once, in parallel,
+   into `[hkv][rows + 8][d]` f32 (zero rows after each head's, for the padded keys of a partial block), and the tasks read it in
+   place. Up to 64 MB (`MaxConvertedBytes`, e.g. Qwen3-0.6B up to ~8k keys); larger passes keep the per-task conversion.
+   `SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=1` restores it. Bit-identical (same converted values, same sums). This helps every tier;
+   x86 `v128` most, since `Simd.HalfToFloat` has no 128-bit x86 path (scalar), NEON's `fcvtl` conversion is vectorized.
+2. **By-lane multiply-adds on NEON.** The eight-lane `FloatLanes128x2` kernels broadcast one key element (scores) or value column
+   (PV) per pair of multiply-adds: a scalar load and a `dup`, which NEON issues on the vector pipes next to the FMAs. `ScoresLane8`
+   loads four elements of each of eight keys per vector and multiplies by lane (`FusedMultiplyAddBySelectedScalar`, as in
+   `Gemm.Neon.cs`): 16 loads per 64 FMAs instead of 40 loads / dups; `AccumulateValuesLane8` loads eight value columns in two vectors
+   per key (4 loads per 16 FMAs). Same FMA chains in the same order, so bit-identical to the broadcast form. Only on `neon` /
+   `neondot`; `SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0` keeps the broadcast form, `=emulate` runs the lane kernels on x86 at
+   `SHARPLIGHT_CPU_ISA=v128` (a shuffle per lane) to check their indexing.
+3. **Range masks only on boundary blocks.** Key blocks every used lane fully sees (most of a causal pass) skip `KeepInRange`'s
+   compares and selects; unused lanes (the eighth lane of a 7-head group) are never written out.
+
+Tests: `StatefulOpTests.TiledAttentionOnPartialKeyBlocks` gained head sizes 13 / 38 (the lane kernels' scalar tail), 128, and
+14 / 2 heads (7-head groups with an unused lane, causal); Sharplight.Cpu.Tests (2181) green at the default tier, `avx2`, `v128`,
+`v128` + `SHARPLIGHT_CPU_ATTENTION_LANE_FMA=emulate` and `scalar`. A deliberately wrong lane index in the emulation makes
+these cases fail, so the lane path is covered.
+
+x86, `taskset -c 0-3` (4 threads), loaded shared host:
+
+| `BenchTests.AttentionThroughput` T=512, f16 cache | `v128` before | after | avx512 before | after |
+| --- | --- | --- | --- | --- |
+| Qwen2.5-0.5B shape (14 / 2 heads x 64) | 6118 µs, 77 GFLOP/s | 2945 µs, 160 | 2495 µs, 189 | 1683 µs, 280 |
+| Qwen3-0.6B shape (16 / 8 heads x 128) | 11132 µs, 97 GFLOP/s | 5256 µs, 205 | 4684 µs, 230 | 3049 µs, 353 |
+| (the same with an f32 cache before, read in place) | 3112 / 6524 µs | | 2119 / 4862 µs | |
+
+`SHARPLIGHT_CPU_PROFILE=1 sharplight qwen2.5-0.5b-instruct-q4_k_m.gguf --cpu --bench 512` (before = `SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=1`):
+
+| | `v128` before | after | avx512 before | after |
+| --- | --- | --- | --- | --- |
+| CachedAttention.tiled, prefill (168 calls) | 1503 ms (10.8 %) | 643 ms (5.9 %) | 429 ms (9.4 %) | 339 ms (7.7 %) |
+| prefill best / median of 5, tok/s | 314 / 233 | 349 / 328 | 826 / 814 | 850 / 838 |
+
+The by-lane kernels can only be timed on Arm64: macos.yml's new "Tiled attention (micro benchmark)" step (both runners) runs
+`AttentionThroughput` / `EncoderAttentionThroughput` three times — `new`, `lane0` (`SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0`) and
+`before` (both off) — and writes one `attention <mode>` notice each, which `python3 bench/arm64/read_ci_results.py` prints together
+with the `cpu-profile` excerpt (CachedAttention.tiled before: 12.2 ms per call on N2, 8.9 ms on M1). Record them here after the
+first run on main.
+
+Decode attention (T = 1, `RowTask`) at x86 `v128` is 17-19 % of a decode step for the same reason as item 1 (scalar f16 → f32 per
+key row); on Arm64 it is 4 % (§166), so it is left alone.

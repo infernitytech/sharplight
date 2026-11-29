@@ -53,6 +53,24 @@ public class WinogradConvTests
         Assert.True(rmsWino < 1e-5 * rmsRef, $"winograd rms error {rmsWino:E2} against output rms {rmsRef:E2}");
     }
 
+    /// <summary>A Winograd conv writes into a channel concat's buffer (<see cref="ConcatInPlaceTests"/> with Winograd from batch 1).</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void WritesIntoAConcat(int N)
+    {
+        var prev = WinogradConvOp.Policy;
+        WinogradConvOp.Policy = "1";
+        try
+        {
+            ConcatInPlaceTests.Check(N, CpuIsa.Use256);
+        }
+        finally
+        {
+            WinogradConvOp.Policy = prev;
+        }
+    }
+
     /// <summary>Shapes the direct conv runs faster: too few tiles per image, transformed weights too large, other kernels.</summary>
     [Fact]
     public void AppliesOnlyWhereItPays()

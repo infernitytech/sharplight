@@ -231,6 +231,11 @@ internal sealed unsafe partial class CpuCompiledSegment
 
         var y = NewChannelsLast(n.Output);
         var epilogue = AbsorbEpilogue(n.Output, y);
+        if (epilogue?.Residual is null)
+        {
+            // The residual addend is read at the output's own offsets: with one, the conv keeps a buffer of its own.
+            PlaceInConcat(_epilogueEnd!, y);
+        }
         int kh = (int)weight.Dims[2];
         int kw = (int)weight.Dims[3];
         CpuOp op = kind == 2
@@ -254,6 +259,7 @@ internal sealed unsafe partial class CpuCompiledSegment
 
         var a = n.Attributes;
         var y = NewChannelsLast(n.Output);
+        PlaceInConcat(n.Output, y);
         var op = new ChannelsLastPoolOp(
             x, y, a.Get("mode", "max") == "max", Ints(a, "kernel"), Ints(a, "strides", 1, 1), Ints(a, "pads", 0, 0, 0, 0),
             Ints(a, "dilations", 1, 1), a.Get("count_include_pad", false));
@@ -326,6 +332,12 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         y = NewChannelsLast(n.Output);
+        if (PlaceInConcat(n.Output, y))
+        {
+            // The output is a channel range of a concat's buffer: the flat form would cover the other channels too.
+            flat = false;
+        }
+
         views = flat ? inputs.Select(FlatView).ToArray() : inputs.Select(NhwcView).ToArray();
         yView = flat ? FlatView(y) : NhwcView(y);
         return true;

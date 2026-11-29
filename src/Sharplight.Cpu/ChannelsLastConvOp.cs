@@ -34,8 +34,24 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
     /// <summary>Planning estimate: fixed cost of one task (s).</summary>
     private const double TaskSeconds = 2e-7;
 
+    /// <summary>
+    /// Planning estimate: memory bandwidth for weight blocks larger than <see cref="ResidentBlockBytes"/> (bytes/s). Inside a model
+    /// each layer's weights arrive cold, and tasks that share such a block run at the same time on different cores, so every
+    /// task's read of it streams from DRAM (one CCD of a Ryzen 9950X reads ~55 GB/s).
+    /// </summary>
+    private const double MemoryBytesPerSecond = 5e10;
+
+    /// <summary>
+    /// Tasks of at most this many tiles whose weights do not fit L2 prefetch their next weight chunk: they stream the weights
+    /// (late layers at batch 1: ResNet-50's 7x7x512 3x3 convs). With hot weights or many tiles per chunk the prefetches only
+    /// take load slots from the micro-kernel.
+    /// </summary>
+    private const int PrefetchMaxTiles = 8;
+
     /// <summary>Operand blocks up to this size are assumed to stay in a core's L2 between that core's tasks.</summary>
     private const long ResidentBlockBytes = 512 * 1024;
+
+    private static readonly bool s_prefetchWeights = !DiagnosticSwitches.NoConvPrefetch;
 
     private readonly TRef _x;
     private readonly TRef _y;
@@ -49,6 +65,8 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
     private readonly int _h;
     private readonly int _w;
     private readonly int _o;
+    /// <summary>Output pixel stride: <see cref="_o"/>, or the concat's channel count when the output is a channel range of a concat (#291).</summary>
+    private readonly long _ldy;
     private readonly int _kh;
     private readonly int _kw;
     private readonly int _sh;
@@ -87,6 +105,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
     private int _npt;
     private int _tBlocks;
     private int _pBlocks;
+    private bool _prefetch;
     private float* _xpad;
     private long _xpadFloats;
     private long _plannedM = -1;
@@ -105,6 +124,12 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
         _h = (int)x.Dims[2];
         _w = (int)x.Dims[3];
         _o = (int)y.Dims[1];
+        _ldy = ChannelsLast.OutputPixelStride(y);
+        if (epilogue?.Residual is not null && _ldy != _o)
+        {
+            throw new ArgumentException("With a residual the output must be a whole channels-last tensor.", nameof(y));
+        }
+
         _ho = (int)y.Dims[2];
         _wo = (int)y.Dims[3];
         _kh = kh;
@@ -233,7 +258,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
 
     /// <summary>
     /// Chooses panels and tiles per task by an estimate of the run time: the multiply-adds spread over the threads, plus the operand bytes moved through the shared caches (each weight block once
-    /// per tile block and each input block once per panel block, blocks that stay in L2 once per thread), plus a cost per
+    /// per tile block and each input block once per panel block, blocks that stay in L2 once per thread; weight blocks larger than L2 from memory), plus a cost per
     /// task; with few tasks the threads wait for the last one. Late layers with few pixels and large weights then take few tasks that each read their weights once.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -261,14 +286,15 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
                 long tasks = (long)pBlocks * tBlocks;
                 double aBlock = (double)aBytes / pBlocks;
                 double xBlock = (double)xBytes / tBlocks;
-                double aReads = aBlock <= ResidentBlockBytes ? Math.Min(tBlocks, threads) : tBlocks;
+                // Weight blocks that fit L2 are read once per core (from the shared caches); larger ones once per tile block, from memory.
+                double aTime = aBlock <= ResidentBlockBytes ? aBytes * Math.Min(tBlocks, threads) / SharedBytesPerSecond : aBytes * (double)tBlocks / MemoryBytesPerSecond;
                 double xReads = xBlock <= ResidentBlockBytes ? Math.Min(pBlocks, threads) : pBlocks;
                 // Inside a task the panels run outermost: an input block larger than L2 is fetched again for every panel.
                 double inner = xBlock > ResidentBlockBytes ? xBlock * (npt - 1) * tasks : 0;
-                double traffic = aBytes * aReads + xBytes * xReads + inner;
+                double traffic = xBytes * xReads + inner;
                 // Dynamic claiming balances whole tasks: the last task still running costs up to one task's time on top.
                 double compute = flops / ThreadFlops * (1.0 / threads + 1.0 / tasks);
-                double time = compute + traffic / SharedBytesPerSecond + tasks * TaskSeconds;
+                double time = compute + aTime + traffic / SharedBytesPerSecond + tasks * TaskSeconds;
                 if (time < best)
                 {
                     best = time;
@@ -287,6 +313,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
         _ntt = bestNtt;
         _pBlocks = (_panels + _npt - 1) / _npt;
         _tBlocks = (_tiles + _ntt - 1) / _ntt;
+        _prefetch = s_prefetchWeights && (long)_npt * _k * _nb * 4 > ResidentBlockBytes && _ntt <= PrefetchMaxTiles;
     }
 
     /// <summary>Copies padded input row <paramref name="task"/> (image * HP + row) into the zero-padded channels-last buffer.</summary>
@@ -383,25 +410,42 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
                 var (s0, s1, k0, k1) = _chunks[ch];
                 bool acc = ch > 0;
                 bool last = ch == chunks - 1;
+                // The next chunk's weights (the next panel's first chunk after the last one) follow this chunk's in the packed
+                // panels; when they stream from DRAM (see _prefetch) they are fetched into L2 a slice per tile while this chunk runs.
+                byte* next = null;
+                long sliceBytes = 0;
+                if (_prefetch && (!last || p + 1 < p1))
+                {
+                    long values = (long)(s1 - s0 - 1) * _len + (k1 - k0);
+                    next = (byte*)(b + ((long)s0 * _len + k0 + values) * _nb);
+                    sliceBytes = ((values * _nb * 4 + nt - 1) / nt + 63) & ~63L;
+                }
+
                 for (int t = t0; t < t1; t++)
                 {
+                    if (next != null)
+                    {
+                        Simd.PrefetchL2(next + (t - t0) * sliceBytes, sliceBytes);
+                    }
+
                     long m0 = (long)t * _mr;
                     int rows = (int)Math.Min(_mr, _m - m0);
                     float** tp = ptrs + (long)(t - t0) * perTile;
                     long off = m0 * _o + o0;
+                    float* yt = y + m0 * _ldy + o0;
                     if (rows == _mr && cols == _nb)
                     {
-                        Kernel(tp, s0, s1, k0, k1, b, bias, acc, y + off, _o, last && residual != null ? residual + off : null, last ? _lo : float.NegativeInfinity, last ? _hi : float.PositiveInfinity);
-                        if (last && !_inlineActivation && cols == _o)
+                        Kernel(tp, s0, s1, k0, k1, b, bias, acc, yt, _ldy, last && residual != null ? residual + off : null, last ? _lo : float.NegativeInfinity, last ? _hi : float.PositiveInfinity);
+                        if (last && !_inlineActivation && cols == _ldy)
                         {
                             // The tile's rows are contiguous: one call over all of them.
-                            ScalarMath.Unary(_epilogue!.Activation!.Value, y + off, y + off, rows * _o, _epilogue.Scale, _epilogue.Bias);
+                            ScalarMath.Unary(_epilogue!.Activation!.Value, yt, yt, rows * cols, _epilogue.Scale, _epilogue.Bias);
                         }
                         else if (last && !_inlineActivation)
                         {
                             for (int i = 0; i < rows; i++)
                             {
-                                ScalarMath.Unary(_epilogue!.Activation!.Value, y + off + (long)i * _o, y + off + (long)i * _o, cols, _epilogue.Scale, _epilogue.Bias);
+                                ScalarMath.Unary(_epilogue!.Activation!.Value, yt + i * _ldy, yt + i * _ldy, cols, _epilogue.Scale, _epilogue.Bias);
                             }
                         }
 
@@ -417,7 +461,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
 
                     for (int i = 0; i < rows; i++)
                     {
-                        float* dst = y + off + (long)i * _o;
+                        float* dst = yt + i * _ldy;
                         if (_epilogue is null)
                         {
                             new ReadOnlySpan<float>(tmp + i * _nb, cols).CopyTo(new Span<float>(dst, cols));
