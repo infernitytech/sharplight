@@ -21744,7 +21744,8 @@ SpecBench `--drafts 0,1,3 --depths 47`, tg median tok/s, rounds 1 / 2 / 3:
 | acceptance f32 → int-dot | | 0.81 → 0.82 | 0.67 → 0.69 |
 
 k = 0 does not regress: +5 to +7 %. k = 1 gains 15-17 %, k = 3 34-36 %. The two forms generate different text, so the acceptance
-differs too, and that is a small part of the k = 3 gain.
+differs too, and that is a small part of the k = 3 gain. One more round in the opposite order (f32 first; review of #267, branch merged with
+`main` at that point) gave f32 48.5 / 72.0 / 85.7 and int-dot 50.3 / 81.4 / 112.1 tok/s: +3.7 %, +13 %, +31 %.
 
 BatchBench, `SHARPLIGHT_ROW_INVARIANT=4`, greedy, 100 steps (`prof_ri4_q1.txt` f32, `prof_ri4_q0.txt` int-dot), wall / GPU ms, minima:
 
