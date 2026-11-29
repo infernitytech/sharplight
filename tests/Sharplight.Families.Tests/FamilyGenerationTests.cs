@@ -16,7 +16,7 @@ namespace Sharplight.Families.Tests;
 /// </summary>
 public class FamilyGenerationTests
 {
-    private const string CpuProvider = "cpu";
+    private const string CpuProviderName = "cpu";
 
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
@@ -257,7 +257,7 @@ public class FamilyGenerationTests
     private static (LlmModel Model, DeviceSlot[] Slots) Load(string path, string provider, bool cpuFallback, bool f32Kv, int context = 256)
     {
         DeviceSlot slot, fallback = null!;
-        bool gpu = provider != CpuProvider;
+        bool gpu = provider != CpuProviderName;
         if (gpu)
         {
             IExecutionProvider p = provider == CudaProvider.ProviderName ? new CudaProvider() : new VulkanProvider();
@@ -273,12 +273,12 @@ public class FamilyGenerationTests
         }
         else
         {
-            var p = new CpuExecutionProvider();
+            var p = new CpuProvider();
             slot = new DeviceSlot { Device = p.OpenDevice(p.GetDevices()[0]) };
         }
         if (gpu && cpuFallback)
         {
-            var c = new CpuExecutionProvider();
+            var c = new CpuProvider();
             fallback = new DeviceSlot { Device = c.OpenDevice(c.GetDevices()[0]) };
         }
         // Exact greedy strings have no tolerance: the integer-dot matvec (DeviceFeatures.IntDot, on by default for short batches)
@@ -349,7 +349,7 @@ public class FamilyGenerationTests
         {
             if (reference is not null)
             {
-                CheckLogits(model, reference, provider != CpuProvider);
+                CheckLogits(model, reference, provider != CpuProviderName);
             }
 
             if (teacherIds is not null && reference is not null)
@@ -412,7 +412,7 @@ public class FamilyGenerationTests
 
     private void Run(string name, string provider)
     {
-        bool gpu = provider != CpuProvider;
+        bool gpu = provider != CpuProviderName;
         if (provider == CudaProvider.ProviderName && Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_CUDA") != "1")
         {
             Assert.Skip("the CUDA provider runs with SHARPLIGHT_TEST_CUDA=1 (CUDA_VISIBLE_DEVICES selects the GPU)");
@@ -460,7 +460,7 @@ public class FamilyGenerationTests
     }
 
     [Theory, MemberData(nameof(CaseNames))]
-    public void Generation_matches_reference_on_cpu(string name) => Run(name, CpuProvider);
+    public void Generation_matches_reference_on_cpu(string name) => Run(name, CpuProviderName);
 
     [Theory, MemberData(nameof(CaseNames))]
     public void Generation_matches_reference_on_vulkan(string name) => Run(name, "vulkan");

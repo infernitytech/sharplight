@@ -434,7 +434,7 @@ public static class PlacementPlanner
     /// Greedy fill in graph order: a group moves to the next pipeline device when it does not fit the current one, or when the
     /// current one already holds its share. Groups that fit nowhere go to the fallback slot. A lookup table's group
     /// (<see cref="TableGroupSuffix"/>) that does not fit the current device goes to the fallback slot and the fill continues where it was;
-    /// tables larger than every device do not count toward the shares. <paramref name="used"/> receives the bytes placed on each slot.
+    /// tables larger than every device do not count toward the shares. <c>used</c> receives the bytes placed on each slot.
     /// </summary>
     /// <summary>
     /// The fallback segments that hold only routed experts (and views of their values), each with the slot of the device before it when that device streams weights and

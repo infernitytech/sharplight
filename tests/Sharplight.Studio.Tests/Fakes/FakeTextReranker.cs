@@ -14,7 +14,7 @@ internal sealed class FakeTextReranker : ITextReranker
     /// <summary>The documents of every call.</summary>
     public List<IReadOnlyList<string>> Calls { get; } = [];
 
-    public Task<RerankResult> RerankAsync(string query, IReadOnlyList<string> documents, RerankOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<TextRerankingResult> RerankAsync(string query, IReadOnlyList<string> documents, TextRerankingOptions? options = null, CancellationToken cancellationToken = default)
         => Task.FromResult(Score(query, documents));
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
@@ -23,7 +23,7 @@ internal sealed class FakeTextReranker : ITextReranker
     {
     }
 
-    private RerankResult Score(string query, IReadOnlyList<string> documents)
+    private TextRerankingResult Score(string query, IReadOnlyList<string> documents)
     {
         Calls.Add(documents);
         var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(word => word.Trim('?', '.', ',').ToLowerInvariant()).ToHashSet();
@@ -32,6 +32,6 @@ internal sealed class FakeTextReranker : ITextReranker
             var tokens = document.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(word => word.Trim('?', '.', ',').ToLowerInvariant()).ToList();
             return tokens.Count == 0 ? 0f : (float)tokens.Count(words.Contains) / tokens.Count;
         }).ToList();
-        return new RerankResult(scores, scores, [.. documents.Select(document => document.Length)]);
+        return new TextRerankingResult(scores, scores, [.. documents.Select(document => document.Length)]);
     }
 }

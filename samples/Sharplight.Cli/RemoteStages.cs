@@ -14,7 +14,7 @@ internal static class RemoteStages
     /// <exception cref="SegmentWorkerException">A worker cannot be reached.</exception>
     public static List<DeviceSlot> Place(IReadOnlyList<IComputeDevice> local, IReadOnlyList<string> workers, IReadOnlyList<double> split, long? localMemoryLimit)
     {
-        using var provider = new RemoteExecutionProvider(new RemoteSegmentOptions { Workers = [.. workers] });
+        using var provider = new RemoteProvider(new RemoteSegmentOptions { Workers = [.. workers] });
         var remote = provider.OpenAll();
         var devices = local.Concat(remote).ToList();
         bool weighted = split.Count == devices.Count;

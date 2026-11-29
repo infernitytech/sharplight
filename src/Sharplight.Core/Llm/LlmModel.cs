@@ -1086,7 +1086,7 @@ public sealed class LlmModel : IDisposable
     private ICompilationCache? CacheFor(IComputeDevice device) => _artifacts.For(device);
 
     /// <summary>
-    /// The portable code of every graph compiled so far (call after <see cref="CreateSession"/>): the code tier of each device's profile
+    /// The portable code of every graph compiled so far (call after <see cref="CreateSession(string, long?)"/>): the code tier of each device's profile
     /// (<see cref="ArtifactTiers.Code"/>, e.g. SPIR-V). Store it with the model source (e.g. Sharplight.Package's <c>ModelPackage.Save</c> or
     /// <c>ModelPackage.AddArtifacts</c>) so later loads skip kernel generation; add device code with
     /// <see cref="CompilationArtifacts.CompileDeviceCodeAsync"/> of <see cref="Artifacts"/>.

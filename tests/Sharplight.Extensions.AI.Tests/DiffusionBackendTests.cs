@@ -17,7 +17,7 @@ public class DiffusionBackendTests
     public async Task ChatClientPicksDiffusionBackendAndMatchesGenerator()
     {
         Assert.SkipUnless(File.Exists(Path), $"model not found: {Path}");
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         using var device = cpu.OpenDevice(cpu.GetDevices()[0]);
         using var model = LlmModel.Load(TestHost.Loader, Path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 64 });
         var options = new GenerationOptions { MaxNewTokens = 16, StopAtEog = false, Diffusion = new DiffusionOptions { Steps = 8 } };

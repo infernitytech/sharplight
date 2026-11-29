@@ -14,7 +14,7 @@ namespace Sharplight.AspNetCore;
 /// OpenAI-compatible image generation: <c>POST /v1/images/generations</c> with <c>prompt</c>, <c>n</c>, <c>size</c> ("512x512") and
 /// <c>response_format</c> <c>b64_json</c> (PNG; <c>url</c> is not supported), plus the extensions <c>negative_prompt</c>,
 /// <c>steps</c>, <c>guidance_scale</c>, <c>seed</c> and <c>sampler</c>. Generators are registered with
-/// <see cref="AddSharplightImageGenerator"/>; <c>MapSharplight</c> maps the endpoint when one is registered. Requests to one generator
+/// <c>services.AddSharplightImageGenerator(...)</c>; <c>MapSharplightServer</c> maps the endpoint when one is registered. Requests to one generator
 /// run one at a time.
 /// </summary>
 /// <example>
@@ -22,45 +22,12 @@ namespace Sharplight.AspNetCore;
 /// builder.Services.AddImageGenerator(o => { o.ModelPath = "sd15.slm"; o.Devices = [slot]; });
 /// builder.Services.AddSharplightImageGenerator(name: "sd15");   // the container's IImageGenerator
 /// var app = builder.Build();
-/// app.UseSharplight();
+/// app.UseSharplightServer();
 /// app.MapSharplightImages();   // POST /v1/images/generations with {"model": "sd15", "prompt": "a lighthouse"}
 /// </code>
 /// </example>
 public static class ImageApi
 {
-    private static readonly Dictionary<IImageGenerator, SemaphoreSlim> s_gates = new(ReferenceEqualityComparer.Instance);
-
-    extension(IServiceCollection services)
-    {
-        /// <summary>
-        /// Serves an image generator on <c>/v1/images/generations</c> under <paramref name="name"/>: <paramref name="generator"/>, or the
-        /// container's <see cref="IImageGenerator"/> when it is <see langword="null"/> (resolved when the endpoint is mapped).
-        /// </summary>
-        public IServiceCollection AddSharplightImageGenerator(IImageGenerator? generator = null, string name = "default", Action<ImageModels>? configure = null)
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            var models = services.FirstOrDefault(d => d.ServiceType == typeof(ImageModels))?.ImplementationInstance as ImageModels;
-            if (models is null)
-            {
-                models = new ImageModels();
-                services.AddSingleton(models);
-            }
-
-            if (generator is not null)
-            {
-                models.Generators[name] = generator;
-            }
-            else
-            {
-                services.AddSingleton(new PendingImageGenerator(name));
-            }
-
-            models.DefaultGenerator ??= name;
-            configure?.Invoke(models);
-            return services;
-        }
-    }
-
     extension(IEndpointRouteBuilder routes)
     {
         /// <summary>Maps <c>/v1/images/generations</c> for the registered generators (nothing when none are registered).</summary>
@@ -136,16 +103,7 @@ public static class ImageApi
             Seed = body.Get("seed") is { ValueKind: JsonValueKind.Number } seed ? seed.GetInt64() : null,
             Scheduler = body.Str("sampler"),
         };
-        SemaphoreSlim gate;
-        lock (s_gates)
-        {
-            if (!s_gates.TryGetValue(generator, out gate!))
-            {
-                gate = new SemaphoreSlim(1, 1);
-                s_gates[generator] = gate;
-            }
-        }
-
+        var gate = models.GateOf(generator);
         await gate.WaitAsync(http.RequestAborted);
         ImageGenerationResult result;
         try

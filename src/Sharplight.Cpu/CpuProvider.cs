@@ -7,7 +7,7 @@ namespace Sharplight.Cpu;
 /// Execution provider running graphs on the host CPU (multithreaded, SIMD, dequantize-on-the-fly quantized matmul).
 /// It exposes exactly one device describing the host. The provider is stateless and safe to use from any thread.
 /// </summary>
-public sealed class CpuExecutionProvider : IExecutionProvider
+public sealed class CpuProvider : IExecutionProvider
 {
     /// <summary>The provider name used in <see cref="DeviceInfo.Provider"/> and for <see cref="ExecutionProviderCatalog.TryFind"/>.</summary>
     public const string ProviderName = "cpu";

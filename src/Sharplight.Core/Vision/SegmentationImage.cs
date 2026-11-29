@@ -2,7 +2,7 @@ namespace Sharplight.Vision;
 
 /// <summary>
 /// An image encoded by an <see cref="IImageSegmenter"/>: the expensive image stage is done once, any number of prompts can then be segmented
-/// from it quickly (<see cref="IImageSegmenter.SegmentAsync(SegmentationImage, SegmentationPrompt, SegmentationOptions?, CancellationToken)"/>).
+/// from it quickly (<see cref="IImageSegmenter.SegmentAsync(SegmentationImage, SegmentationPrompt, ImageSegmentationOptions?, CancellationToken)"/>).
 /// </summary>
 public sealed class SegmentationImage
 {

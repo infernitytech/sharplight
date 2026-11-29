@@ -26,7 +26,7 @@ public sealed class SpeechRecognitionRealTests
         string jfk = Path.Combine(s_models, "audio", "jfk.wav");
         Assert.SkipUnless(Directory.Exists(model) && File.Exists(jfk), "cohere-transcribe-03-2026 and jfk.wav not found");
         var ct = TestContext.Current.CancellationToken;
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         using var device = cpu.OpenDevice(cpu.GetDevices()[0]);
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();

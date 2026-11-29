@@ -853,7 +853,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
             panel.GetText("template"),
             panel.GetChoice("colormap"),
             panel.GetBool("invert"),
-            new SegmentationOptions { MultipleMasks = true },
+            new ImageSegmentationOptions { MultipleMasks = true },
             new TextRecognitionOptions { MaxTokens = panel.GetInt("maxtokens") },
             new ImageUpscalingOptions { TileSize = panel.GetInt("tile"), TilePadding = panel.GetInt("tilepad") }), presets);
     }

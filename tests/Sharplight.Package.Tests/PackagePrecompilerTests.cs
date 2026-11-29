@@ -12,7 +12,7 @@ public sealed class PackagePrecompilerTests
 {
     private static readonly Lazy<IComputeDevice> s_cpu = new(() =>
     {
-        var provider = new CpuExecutionProvider();
+        var provider = new CpuProvider();
         return provider.OpenDevice(provider.GetDevices()[0]);
     });
 
@@ -148,7 +148,7 @@ public sealed class PackagePrecompilerTests
     {
         using var tmp = new TempDir();
         var path = Package(tmp);
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         Assert.Null(cpu.PortableCodeFormat);
         var request = new PortableCompilationRequest(null, (_, _, _) => throw new InvalidOperationException("the CPU compiles nothing"));
         Assert.True((await cpu.CompilePortableAsync(request, TestContext.Current.CancellationToken)).IsEmpty);
