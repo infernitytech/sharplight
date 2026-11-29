@@ -30,13 +30,19 @@ internal sealed unsafe class MetalResidencySet : IDisposable
 
     /// <summary>
     /// Creates the set on <paramref name="device"/> and attaches it to <paramref name="queue"/>; null before macOS 15, when the device
-    /// has no residency sets, when Metal refuses one, or with <c>SHARPLIGHT_MTL_RESIDENCY_SET=0</c>.
+    /// has no residency sets, when Metal refuses one, or with <c>SHARPLIGHT_MTL_RESIDENCY_SET=0</c> (<paramref name="reason"/> says
+    /// which).
     /// </summary>
-    internal static MetalResidencySet? TryCreate(nint device, nint queue)
+    internal static MetalResidencySet? TryCreate(nint device, nint queue, out string? reason)
     {
-        if (!DiagnosticSwitches.ResidencySet || !OperatingSystem.IsMacOSVersionAtLeast(15)
-            || ObjCRuntime.SendBool(device, Selectors.RespondsToSelector, Selectors.NewResidencySetWithDescriptor) == 0
-            || ObjCRuntime.SendBool(queue, Selectors.RespondsToSelector, Selectors.AddResidencySet) == 0)
+        reason = !DiagnosticSwitches.ResidencySet ? "SHARPLIGHT_MTL_RESIDENCY_SET=0"
+            : !OperatingSystem.IsMacOSVersionAtLeast(15) ? "needs macOS 15"
+            : ObjCRuntime.SendBool(device, Selectors.RespondsToSelector, Selectors.NewResidencySetWithDescriptor) == 0
+                ? "the MTLDevice does not respond to newResidencySetWithDescriptor:error:"
+            : ObjCRuntime.SendBool(queue, Selectors.RespondsToSelector, Selectors.AddResidencySet) == 0
+                ? "the MTLCommandQueue does not respond to addResidencySet:"
+            : null;
+        if (reason is not null)
         {
             return null;
         }
@@ -45,6 +51,7 @@ internal sealed unsafe class MetalResidencySet : IDisposable
         nint descriptor = Foundation.New("MTLResidencySetDescriptor");
         if (descriptor == 0)
         {
+            reason = "no MTLResidencySetDescriptor class";
             return null;
         }
 
@@ -56,9 +63,10 @@ internal sealed unsafe class MetalResidencySet : IDisposable
             nint set = ObjCRuntime.Send(device, Selectors.NewResidencySetWithDescriptor, descriptor, &error);
             if (set == 0)
             {
+                reason = "newResidencySetWithDescriptor failed: " + Foundation.ErrorText(error, "unknown error");
                 if (DiagnosticSwitches.Trace)
                 {
-                    Console.Error.WriteLine("[mtl] no residency set: " + Foundation.ErrorText(error, "unknown error"));
+                    Console.Error.WriteLine("[mtl] no residency set: " + reason);
                 }
 
                 return null;

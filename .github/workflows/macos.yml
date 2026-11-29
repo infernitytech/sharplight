@@ -81,6 +81,7 @@ jobs:
         run: dotnet tests/Sharplight.Metal.Tests/bin/Release/net11.0/Sharplight.Metal.Tests.dll -result-xml "$RUNNER_TEMP/metal-unit-tests.xml"
 
       - name: Restore the kernel cache
+        if: success() || failure()
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.metal-kernel-cache
@@ -160,14 +161,13 @@ jobs:
           SHARPLIGHT_MTL_SERIAL: 1
         run: dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -class Sharplight.Vulkan.Tests.StatefulTests -class Sharplight.Vulkan.Tests.PagedAttentionTests 2>&1 | grep -E 'FAIL|Total:' | cut -c1-300
 
+      # Counts and failed tests as ::notice / ::error annotations, readable without a token (bench/arm64/read_ci_results.py --tests, #261);
+      # a result file that is missing (crashed test process) is reported as well.
       - name: Failed tests
         if: success() || failure()
-        run: |
-          for f in "$RUNNER_TEMP"/metal-*.xml; do
-            [ -f "$f" ] || continue
-            echo "=== $(basename "$f")"
-            python3 -c "import sys,xml.etree.ElementTree as E; r=E.parse(sys.argv[1]).getroot(); a=r.find('.//assembly'); print('total', a.get('total'), 'passed', a.get('passed'), 'failed', a.get('failed'), 'skipped', a.get('skipped')); [print('FAIL', t.get('name'), '|', (t.findtext('failure/message') or '')[:400].replace(chr(10),' ')) for t in r.iter('test') if t.get('result')=='Fail']" "$f" | head -80
-          done
+        run: >
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/metal-unit-tests.xml "$RUNNER_TEMP"/metal-core-tests.xml
+          "$RUNNER_TEMP"/metal-attention-tests.xml "$RUNNER_TEMP"/metal-quant-tests.xml "$RUNNER_TEMP"/metal-other-tests.xml
 
       - name: Save the kernel cache
         if: success() || failure()
@@ -205,6 +205,7 @@ jobs:
         run: dotnet build samples/Sharplight.Cli -c Release
 
       - name: Restore the kernel cache
+        if: success() || failure()
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.metal-kernel-cache
@@ -375,6 +376,12 @@ jobs:
         with:
           path: ${{ github.workspace }}/.kernel-cache
           key: macos-kernels-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+
+      - name: Failed tests
+        if: success() || failure()
+        run: >
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/cpu-tests.xml "$RUNNER_TEMP"/vulkan-core-tests.xml
+          "$RUNNER_TEMP"/vulkan-mmq-tests.xml "$RUNNER_TEMP"/vulkan-quant-tests.xml "$RUNNER_TEMP"/vulkan-other-tests.xml
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()

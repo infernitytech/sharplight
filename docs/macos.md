@@ -406,6 +406,32 @@ Round 5 (issue #243):
   for the same reason as the convolution, and with SIMT accumulators rescaled per key tile it is the `fa` kernel's `FA_FRAG8` form,
   which already serves causal prefill on Metal.
 
+**Round 5 on the runner** (#261). The first `metal` run with round 5 is main run
+[46211857518](https://github.com/infernitytech/sharplight/actions/runs/46211857518) (commit 2168169a, 2026-11-29). Only step
+results were readable then (job logs need a GitHub token, and the swarm's had expired):
+
+| Step | Before round 5 (run 46196077452, f81ce2d8) | Run 46211857518 |
+|---|---|---|
+| Metal unit tests | pass | **fail** |
+| LLM smoke test (Metal), LLM benchmark (Metal against MoltenVK) | pass | pass |
+| Kernel suite, core / attention | pass / pass | pass / pass |
+| Kernel suite, quantized formats and data kernels | fail | fail |
+| Kernel suite, remaining classes (`ConvMatrixTests`, `ConvEpilogueTests`) | fail | fail |
+| Stateful attention, serial dispatches | pass | pass |
+
+So round 5 broke the Metal unit tests (its new test there is `DeviceKeepsItsBuffersInAResidencySetOnMacOS15`), while the
+Metal LLM smoke test and the core and attention suites stay green with residency sets on (or with `useResources`, if the runner
+refused the set). The two failing kernel-suite parts failed before round 5 too; whether the convolution classes are among their
+failures could not be read. A failed unit-test step also skipped the kernel-cache restore (which had no `if:`), so that run compiled
+every pipeline from scratch.
+
+Changes after that run: the residency-set test skips on the paravirtual runner GPU when Metal gives it no residency set, with the
+reason (`MetalDevice.NoResidencySetReason`: macOS version, missing selector, or Metal's `newResidencySetWithDescriptor` error), and
+fails with that reason on real Apple GPUs; the "Failed tests" steps of both macOS suite jobs write each part's counts as a
+`xunit-counts` notice and its failed tests as `xunit-failures <part>` errors (`tools/xunit-annotations.py`; a missing result file,
+i.e. a crashed test process, is reported too), which `bench/arm64/read_ci_results.py --tests [--run ID]` prints without a token.
+The pass / fail counts of the next run go here.
+
 **Open items of the Metal track** (after round 5):
 - Metal 4 tensor operations (`MTLTensor`, `mpp::tensor_ops::matmul2d`) on M5-class GPUs, once Slang emits MSL 4 and a runner (or a
   real Mac) with macOS 26 is available; detected per device, with the simdgroup kernels as the fallback.
