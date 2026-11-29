@@ -176,10 +176,6 @@ internal sealed unsafe class WinogradConvOp : CpuOp
     /// <inheritdoc />
     public override string Detail => _ranDirect ? _direct!.Detail : $"{_n}x{_c}x{_h}x{_w}>{_o} k3s1 {2.0 * _n * _ho * _wo * _o * _c * 9 / 1e6:F0}MF tiles {_tiles} tasks {_pBlocks}x{_tBlocks} ({_tpt} tiles)";
 
-    /// <inheritdoc />
-    /// <remarks>With a symbolic batch that may run the direct op, the direct op's weights (small batches stream their weights).</remarks>
-    public override (nint Address, long Bytes) StreamedWeights => _direct is { } d ? d.StreamedWeights : ((nint)_upack, (long)Positions * _panels * _c * _nb * 4);
-
     /// <summary>
     /// True when a conv with these parameters runs on Winograd: a 3x3 kernel at stride 1 without dilation, at least
     /// <see cref="MinChannels"/> input and output channels (multiples of 16), 256-bit vectors, no column-bias epilogue, and

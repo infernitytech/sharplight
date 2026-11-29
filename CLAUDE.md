@@ -345,9 +345,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   L3 (`CpuTopology.SingleLastLevelCache`, Linux sysfs: e.g. `taskset` to one CCD), so CPU benchmarks pinned to one CCD and unpinned runs
   take different conv paths for batched 3x3 convs (Mask R-CNN's mask head, ResNet-50 ≥ b16). The channels-last conv prefetches its next
   weight chunk into L2 (`SHARPLIGHT_CPU_NO_CONV_PREFETCH=1` off).
-  Cross-step weight prefetch (#306, §175, opt-in `SHARPLIGHT_CPU_WEIGHT_PREFETCH=1|<KiB>`): `CpuWeightPrefetch` prefetches the
-  `CpuOp.StreamedWeights` of later steps from the thread pool's claims; no gain on the Zen 3 EPYC (cold weights cost the 7x7x512 convs
-  only ~10 % there), the 9950X A/B is #317.
+  A cross-step weight prefetch (#306: thread-pool claims prefetching later steps' packed conv weights) was measured and removed
+  (§175, #317): no gain on Zen 3, 5-10 % slower on the Zen 5 9950X with AVX-512 (also with plain loads); don't re-add it without a new idea.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. Headers/libs without
