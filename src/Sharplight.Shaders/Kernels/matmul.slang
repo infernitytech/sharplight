@@ -988,10 +988,19 @@ using namespace linalg;
 #endif
 #endif
 #ifndef GEMM_W_ALIGN
-#if WFMT == FMT_BF16
+#if WFMT == FMT_BF16 && !(MULTI > 1 && (!defined(SPLITK) || SPLITK == 1))
 #define GEMM_W_ALIGN 0
 #else
 #define GEMM_W_ALIGN 1
+#endif
+#endif
+// GEMM_W_BASE: 16-bit weights from one base address per thread instead of one per item (dense GEMMs; the multi-output bf16 tile,
+// #202: with the declared alignment 7.8 → 7.3 ms over gpt-oss-20b's 24 layers at 2048 rows, while [4096 → 2880] lost 7 %).
+#ifndef GEMM_W_BASE
+#if MULTI > 1 && (!defined(SPLITK) || SPLITK == 1) && WFMT == FMT_BF16
+#define GEMM_W_BASE 1
+#else
+#define GEMM_W_BASE 0
 #endif
 #endif
 #if GEMM_X_ALIGN
@@ -1506,6 +1515,14 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
           ws[set][it][0] = 0; ws[set][it][1] = 0;                                                       \
           if (N % GBN_OUT == 0 || wrow < N)                                                             \
           { uint4* hp = (uint4*)(rowStart(((tr >> 4) & 1) != 0 ? wbase2 : wbase, ROW_BYTES, wrow) + uint64_t(g) * 32); \
+            ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
+#elif GEMM_W_BASE && GTHREADS % (GBK / 16) == 0
+    // Item it of a thread reads row n0 + tid / (GBK / 16) + it * (GTHREADS / (GBK / 16)): one base address serves all items.
+    uint64_t wb0 = uint64_t(rowStart(wbase, ROW_BYTES, n0 + tid / (GBK / 16)));
+    #define WLOAD(set, it, row, g)                                                                      \
+        { ws[set][it][0] = 0; ws[set][it][1] = 0;                                                       \
+          if (N % GBN == 0 || (row) < N)                                                                \
+          { uint4* hp = (uint4*)(wb0 + uint64_t(it * (GTHREADS / (GBK / 16))) * ROW_BYTES + uint64_t(g) * 32); \
             ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
 #else
     #define WLOAD(set, it, row, g)                                                                      \

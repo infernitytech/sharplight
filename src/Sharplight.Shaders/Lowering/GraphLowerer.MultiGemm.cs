@@ -325,7 +325,7 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// The unsplit multi-output GEMM of a group (matmul.slang gemm_cm2 with MULTI and no SPLITK) on targets without CUDA C++: one launch
-    /// over the concatenated weight rows for the batches whose concatenated grid fills a wave of 128-row tiles without a K split. Each
+    /// over the concatenated weight rows for the batches whose concatenated grid of 128-row tiles fills a wave (below, wall times are equal: the separate launches overlap). Each
     /// tile stores dense rows of its member's output (with its bias row). Separate launches run in waves of their own: at 2048 rows on
     /// 188 SMs (376 workgroups at once) gpt-oss-20b's q [2880 → 4096] is 512 tiles, so a third of the second wave is idle, and k / v
     /// split K and reduce in a launch each. <c>SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS=0</c> keeps the members' launches.
