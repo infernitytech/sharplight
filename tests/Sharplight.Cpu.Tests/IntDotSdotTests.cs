@@ -293,38 +293,43 @@ public unsafe class IntDotSdotTests
                     };
 
                     // One-row and two-row passes alternate, so both see the same memory traffic of other processes.
-                    double fused;
-                    double pairs = double.NaN;
+                    // #354: on the host's sdot form, Q5_0's two fifth-bit spread passes (#326) join the same loop, so
+                    // the spread line's figures and the fused figure (the form's default, #342) compare directly.
+                    bool spreads = format == WeightFormat.Q5_0 && IntDot.UsesSdotFusedDot;
+                    string isa = CpuIsa.Name(level);
+                    string form = isa is "neondot" or "neon" ? isa : "ssse3";
+                    var passes = new List<Action> { fusedPass };
+                    int pairIndex = -1;
                     if (IntDot.HasFusedDot2(format))
                     {
-                        (fused, pairs) = Best(fusedPass, pairPass);
-                    }
-                    else
-                    {
-                        fused = Best(fusedPass);
+                        pairIndex = passes.Count;
+                        passes.Add(pairPass);
                     }
 
+                    int spreadIndex = passes.Count;
+                    if (spreads)
+                    {
+                        foreach (bool table in new[] { true, false })
+                        {
+                            passes.Add(() =>
+                            {
+                                for (int r = 0; r < rows; r++)
+                                {
+                                    sink += Q5Row(form, table, w + r * rowBytes, row.Q8, K);
+                                }
+                            });
+                        }
+                    }
+
+                    double[] best = passes.Count > 1 ? Best(passes.ToArray()) : new[] { Best(fusedPass) };
+                    double fused = best[0];
+                    double pairs = pairIndex >= 0 ? best[pairIndex] : double.NaN;
                     double bytes = (double)rows * rowBytes;
                     double pairBytes = (double)(rows & ~1) * rowBytes;
-                    if (format == WeightFormat.Q5_0 && IntDot.UsesSdotFusedDot)
+                    if (spreads)
                     {
-                        // #326: the two fifth-bit spreads on the host's sdot form (the fused figure below is the form's default, #342).
-                        string isa = CpuIsa.Name(level);
-                        string form = isa is "neondot" or "neon" ? isa : "ssse3";
-                        double table = Best(() =>
-                        {
-                            for (int r = 0; r < rows; r++)
-                            {
-                                sink += Q5Row(form, true, w + r * rowBytes, row.Q8, K);
-                            }
-                        });
-                        double compare = Best(() =>
-                        {
-                            for (int r = 0; r < rows; r++)
-                            {
-                                sink += Q5Row(form, false, w + r * rowBytes, row.Q8, K);
-                            }
-                        });
+                        double table = best[spreadIndex];
+                        double compare = best[spreadIndex + 1];
                         Console.Error.WriteLine($"int dot q5_0 {isa} spread ({form}) k={K}: table {bytes / table / 1e9:F1} GB/s, "
                             + $"cmtst {bytes / compare / 1e9:F1} GB/s ({compare / table:F2}x) single thread");
                     }
@@ -339,24 +344,27 @@ public unsafe class IntDotSdotTests
         NativeMemory.AlignedFree(u);
     }
 
-    /// <summary>The best times of two passes run alternately.</summary>
-    private static (double, double) Best(Action first, Action second)
+    /// <summary>The best times of several passes run alternately (25 rounds), so all see the same memory traffic of other processes.</summary>
+    private static double[] Best(params Action[] passes)
     {
-        first();
-        second();
-        double bestFirst = double.MaxValue;
-        double bestSecond = double.MaxValue;
-        for (int round = 0; round < 25; round++)
+        foreach (var pass in passes)
         {
-            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            first();
-            bestFirst = Math.Min(bestFirst, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
-            t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            second();
-            bestSecond = Math.Min(bestSecond, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
+            pass();
         }
 
-        return (bestFirst, bestSecond);
+        var best = new double[passes.Length];
+        Array.Fill(best, double.MaxValue);
+        for (int round = 0; round < 25; round++)
+        {
+            for (int i = 0; i < passes.Length; i++)
+            {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                passes[i]();
+                best[i] = Math.Min(best[i], System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
+            }
+        }
+
+        return best;
     }
 
     private static double Best(Action pass)

@@ -23355,6 +23355,10 @@ the same ratio against its own spread line (fused 5.7 vs table 7.1, 0.80x; neond
 #327 the fused figure is the best of 25 rounds alternating with the two-row pass, the spread line the best of 7 back-to-back rounds;
 on the M1 VM (whose `neon` table figure itself moved 3.0 → 7.1 between runs) the two measurements differ by 20-25 %. The decode
 profile below confirms the gain on the M1 independently.
+Since #354, `MatvecMicroBench` times the table and cmtst spread passes in the fused pass's loop (one `Best` over fused, row pairs,
+table and cmtst, 25 alternating rounds; notice format unchanged), so from the next macos.yml run on (the first one that runs
+`Sharplight.Cpu.Tests` after #354) the spread line's figures and the fused `q5_0` figure compare directly. On x86 with the emulated
+`sdot` (`SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, EPYC 7663) the three now read table 6.3 / cmtst 6.3 / fused 6.2 GB/s.
 
 On the N2 the two-row dot now gains little over the faster one-row dot (`neondot` 1.02x, against 1.20x with the table; presumably
 the pair's saving, one activation pass for two rows, matters less once the spread no longer waits on table loads); on the M1 it
