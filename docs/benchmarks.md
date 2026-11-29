@@ -24197,9 +24197,10 @@ Qwen3-0.6B Q8_0 prefill A/B on 4 pinned cores (`ab.sh`, 5 alternating pairs, med
 On x86 the expected saving is 13-21 ms of a ~0.5-1.4 s op, at the noise level of this host; the Arm64 effect is for the next
 macos.yml run after this merges (follow-up issue): its `cpu-profile` ratio and the `silu` notices.
 
-### 193.2 Arm64 after the e^-|x| SiLU: gate / up 1.34 → 1.09 on Neoverse N2, 1.27 → 1.06 on the M1 VM; `SiluRows` 1.29 ns per value on N2 explains ~3/4 of the remaining gap (2026-11-29)
+### 193.2 Arm64 after the e^-|x| SiLU: gate / up 1.34 → 1.09 on Neoverse N2, 1.27 → 1.06 on the M1 VM; `SiluRows` (1.29 / 0.49 ns per value on N2 / M1) explains 3/4-4/5 of the remaining gap (2026-11-29)
 
-Issue #382, macos.yml run 46283596035 (main 80d63441, the first run with #376). Raw notices: `bench/results/s193.2/notices.txt`.
+Issue #382, macos.yml run 46283596035 (main 80d63441, the first run with #376). Raw notices: `bench/results/s193.2/notices.txt` (benchmark jobs and Linux arm64) and `m1-test-job-notices.txt` (the macOS test job's,
+with the M1 `silu` notice).
 
 `cpu-profile` of the prefill (T>1, 4 threads on N2, 3 on the M1 VM), gate (`+Silu`) against up of the same shape:
 
@@ -24219,12 +24220,13 @@ Issue #382, macos.yml run 46283596035 (main 80d63441, the first run with #376). 
 | runner | `Silu` op, 8192 values | `SiluRows` 4x8 | 4x16 | 4x32 |
 |---|---:|---:|---:|---:|
 | Neoverse N2 (`silu Linux ARM64`) | 9.9 µs (1.21 ns / value) | 1.286 ns / value | 1.253 | 1.237 |
-| M1 VM (`silu macOS ARM64`) | M1_OP | M1_8 | M1_16 | M1_32 |
+| M1 VM (`silu macOS ARM64`, the test job's VM) | 3.7 µs (0.45 ns / value) | 0.488 | 0.464 | 0.456 |
 | EPYC 7663 avx2 (shared host, this issue) | 3.6 µs (0.44 ns / value) | 0.586 | 0.488 | 0.448 |
 
 * Qwen3-0.6B's gate has 196 calls x 512 rows x 3072 = 308 M outputs: at the N2's 1.286 ns per value on 4x8 tiles over 4 threads
   that is ~99 ms of the +129 ms gap (77 %); the rest is within the run-to-run movement of the up projection itself (+28 ms between
-  the two runs). On the 4x8 tiles SiLU costs what it costs on contiguous rows (1.29 against 1.21 ns), so the tile shape, the 12 KiB
+  the two runs). On the M1 VM: 0.488 ns x 308 M / 3 threads = ~50 ms of +62 ms (81 %; the notice comes from the test job's VM, the
+  profile from the bench job's). On the 4x8 tiles SiLU costs what it costs on contiguous rows (1.29 against 1.21 ns), so the tile shape, the 12 KiB
   row stride and the `ApplyTile` dispatch add almost nothing: no other cost hides in the fused-gate path, and the x86
   `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1` investigation the issue planned for that case is not needed.
 * The gap fell by more than the arithmetic alone (453 → 129 ms on N2, 6 → ~1.7 ns per value and thread): before #376, the in-loop
@@ -24233,6 +24235,11 @@ Issue #382, macos.yml run 46283596035 (main 80d63441, the first run with #376). 
   value on the N2 (~16 per NEON vector for `ExpNonPositive`'s polynomial, the select and an `fdiv`). A
   `frecpe` + two `frecps` steps instead of the divide could save a part of the ~100 ms (≤ 1 % of the 9.35 s prefill); it was slower
   on Zen 4 (#376) and is not worth a CI round trip at that size, so it is not pursued.
+  The N2 takes 2.6x the M1's time per SiLU value (1.29 against 0.49 ns) while its int8 tile is not slower in that ratio, which points
+  at the N2's vector `fdiv` (and the exp polynomial's latency chain) rather than at anything in the epilogue; that is where a NEON
+  reciprocal form would pay most, if ever needed.
+* The macOS test job of this run failed in "Vulkan suite, core (MoltenVK)" with exit code 1 although its counts show 0 failed tests
+  (813 / 814 passed); unrelated to SiLU, filed as #392.
 * Prefill end to end on the N2 (`cpu-vs-llama.cpp`, Qwen3-0.6B Q8_0): pp512 387.3 → 392.6 tok/s (+1.4 %), pp128 410.2 → 437.9; the
   M1 VM's prefill moves 20-40 % between runs (§170.2) and is not compared.
 
