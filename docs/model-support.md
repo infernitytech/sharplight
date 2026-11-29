@@ -811,6 +811,8 @@ converter does), so they import as `alternating` without a permutation; transfor
 `mm_projector_type` `patchmergerv2`). Tests: `Tiny_qwen_vl_image_prompt_matches_transformers` (tiny Kimi-VL, K2.5 and the native-name K2.5 copy:
 embeddings 7e-7 relative rms on the CPU, prompt logits and greedy ids), `KimiVisionTests` (the PNG cases through safetensors, K3.1's tower paired
 with the K2.5 text model against libmtmd) and `KimiK31VisionImportTests` (the `kimi_k31` routing; needs `hf/tiny-random-kimi-k31-f32`).
+GPU rows verified on CUDA (RTX PRO 4500 Blackwell, #256) with the existing tolerances: the safetensors towers 6e-7 relative rms against
+transformers (2e-6 max |diff|, as on the CPU), the PNG cases 2e-4 against libmtmd, `KimiK31VisionImportTests` passes with its fixture.
 llama.cpp (HEAD ed2153e) runs `kimivl` differently from the reference: q / k unpermuted under its split rope, the position grid resampled with
 antialiased bilinear instead of bicubic and the projector GELU as tanh (on the tiny tower: 9 % relative rms at the native grid size, 29 % on a
 resampled grid; with q / k permuted 4e-4 on the native grid). Its K2.5 / K3.1 graphs agree with the reference to 2-4e-4 (libmtmd's own error on
