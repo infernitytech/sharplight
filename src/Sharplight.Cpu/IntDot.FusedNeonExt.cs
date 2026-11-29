@@ -155,6 +155,36 @@ internal static unsafe partial class IntDot
     }
 
     /// <summary>
+    /// Q5_1 on the sdot form <typeparamref name="TOps"/>: the fifth-bit spread of Q5_0 on the same form (<see cref="UsesQ5SpreadCompare{TOps}"/>:
+    /// the register form on the <c>sdot</c> forms, the table on <c>neon</c>; #345, benchmarks §184.1).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float DotQ5_1Sdot<TOps>(byte* p, Q8Row x, int k)
+        where TOps : struct, IIntDotSdotOps => UsesQ5SpreadCompare<TOps>()
+            ? DotQ5_1Sdot<TOps, Q5SpreadCompare>(p, x, k)
+            : DotQ5_1Sdot<TOps, Q5SpreadTable>(p, x, k);
+
+    /// <summary><see cref="DotQ5_1Sdot{TOps}"/> with the fifth-bit spread <typeparamref name="TSpread"/> (every spread gives the same bits).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static float DotQ5_1Sdot<TOps, TSpread>(byte* p, Q8Row x, int k)
+        where TOps : struct, IIntDotSdotOps
+        where TSpread : struct, IQ5Spread => DotBlocks32Sdot<TOps, Q5_1SdotBlock<TSpread>>(p, x, k);
+
+    /// <summary>Two rows of <see cref="DotQ5_1Sdot{TOps}"/> in one pass (the same spread as one row).</summary>
+    private static void DotQ5_1Sdotx2<TOps>(byte* p0, byte* p1, Q8Row x, int k, out float r0, out float r1)
+        where TOps : struct, IIntDotSdotOps
+    {
+        if (UsesQ5SpreadCompare<TOps>())
+        {
+            DotBlocks32Sdotx2<TOps, Q5_1SdotBlock<Q5SpreadCompare>>(p0, p1, x, k, out r0, out r1);
+        }
+        else
+        {
+            DotBlocks32Sdotx2<TOps, Q5_1SdotBlock<Q5SpreadTable>>(p0, p1, x, k, out r0, out r1);
+        }
+    }
+
+    /// <summary>
     /// Q5_K { f16 d; f16 dmin; u8 scales[12]; u8 qh[32]; u8 qs[128] } per 256 values: Q4_K's arithmetic (<see cref="DotQ4KSdot{TOps}"/>)
     /// on the 5-bit codes 0..31 (nibble | qh bit &lt;&lt; 4; sub-block 2j takes bit 2j, 2j + 1 bit 2j + 1).
     /// </summary>

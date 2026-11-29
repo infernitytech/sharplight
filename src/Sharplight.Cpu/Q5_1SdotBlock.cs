@@ -4,10 +4,13 @@ using System.Runtime.Intrinsics;
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// Q5_1 { f16 d; f16 m; u32 qh; u8 qs[16] } for the Arm64 fused dot: the codes minus 16 as Q5_0 has them (nibble minus
-/// <see cref="Q5SpreadTable"/>'s offset), so the value d * q + m is d * (q - 16) + (m + 16 d).
+/// Q5_1 { f16 d; f16 m; u32 qh; u8 qs[16] } for the Arm64 fused dot: the codes minus 16 as Q5_0 has them (nibble minus the fifth-bit
+/// spread <typeparamref name="TSpread"/>'s offset), so the value d * q + m is d * (q - 16) + (m + 16 d). The spread follows Q5_0's per-form
+/// default (#345, <see cref="IntDot.DotQ5_1Sdot{TOps, TSpread}"/>).
 /// </summary>
-internal readonly unsafe struct Q5_1SdotBlock : ISdotBlock32
+/// <typeparam name="TSpread">The fifth-bit spread (every spread gives the same bits).</typeparam>
+internal readonly unsafe struct Q5_1SdotBlock<TSpread> : ISdotBlock32
+    where TSpread : struct, IQ5Spread
 {
     /// <inheritdoc/>
     public static int Bytes => 24;
@@ -20,7 +23,7 @@ internal readonly unsafe struct Q5_1SdotBlock : ISdotBlock32
     public static Vector128<int> Lanes<TOps>(byte* p, Vector128<sbyte> qa, Vector128<sbyte> qb)
         where TOps : struct, IIntDotSdotOps
     {
-        Q5SpreadTable.Spread(p + 4, out var offLow, out var offHigh);
+        TSpread.Spread(p + 4, out var offLow, out var offHigh);
         var bits = Vector128.Load(p + 8);
         var w0 = (bits & Vector128.Create((byte)0x0F)).AsSByte() - offLow;
         var w1 = Vector128.ShiftRightLogical(bits, 4).AsSByte() - offHigh;
