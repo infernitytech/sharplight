@@ -22481,6 +22481,50 @@ first run on main.
 Decode attention (T = 1, `RowTask`) at x86 `v128` is 17-19 % of a decode step for the same reason as item 1 (scalar f16 → f32 per
 key row); on Arm64 it is 4 % (§166), so it is left alone.
 
+## 173. JPEG 2000 tier-1 single-threaded: OpenJPEG-style stripe-column flags, MQ registers in locals and a branch-free MQ decision (1024x768 RGB, one core: lossless 320-358 → 192-220 ms, lossy 213-256 → 133-159 ms end to end, at or below Pillow / OpenJPEG 2.5.4's 223-273 / 145-162 ms on the same core; bit-identical output) (AMD Ryzen 9 9950X, shared host) (2026-11-29)
+
+Issue #297, follow-up of #255. After #255 the decoder was fast through parallel code-blocks, but a single core spent ~300 / 215 ms in
+tier-1 (`CodeBlockDecoder` + `MqDecoder`), about 2x OpenJPEG. Single-core speed is what sets throughput on a loaded server.
+
+Setup: a 1024x768 RGB gradient with Gaussian noise (σ 20) saved by Pillow 12.3 as `irreversible=False` (1.97 MB) and
+`irreversible=True, quality_layers=[2]` (1.18 MB). `ImageCodec.Decode` timed in a loop (best of 25-40 after warm-up, steady-state
+Tier-1 code), `DOTNET_PROCESSOR_COUNT=1` and `taskset -c <idle core>` so every code-block runs on one core, main and this branch
+alternated on the same core; Pillow (`Image.open(f).load()`, best of 15) pinned to the same core. The host was shared with other
+agents' jobs throughout, so absolute times move by ±15 %; the ratios held across runs.
+
+| | lossless | lossy |
+|---|---:|---:|
+| main (after #255), end to end | 320-358 ms | 213-256 ms |
+| this change, end to end | 192-220 ms | 133-159 ms |
+| Pillow / OpenJPEG 2.5.4, end to end | 223-273 ms | 145-162 ms |
+| tier-1 alone (stopwatch around `DecodeCodeBlocks`), main → this change | 313-347 → 187-191 ms | 192-222 → 121-126 ms |
+| user-mode branch misses (`perf stat`, 24 decodes + start-up), main → this change | 907 M → 475 M | 545 M → 301 M |
+
+What changed (all bit-exact: the 80 fixtures, 80 random Pillow-encoded files and 119 random OpenJPEG-encoded files covering every
+code-block style combination decode identically to main):
+
+1. **Column words.** One 32-bit word per column of a 4-row stripe, as in OpenJPEG's `opj_t1`: significance of the 3 x 6 samples
+   around the column (rows -1..4), signs of rows -1..4, refined / visited bits of rows 0..3. Row r's neighbourhood is `word >> 3r`, so a
+   zero-coding context is one shift and a 512-entry table load, and columns with nothing to do (SP: word 0; MR: no significant row;
+   cleanup run-length: word 0, minus the next stripe's bits in vertically causal mode) cost one test. West / east signs come from the
+   neighbouring words.
+2. **MQ registers in locals.** Each pass copies A, C, CT and the byte position into locals and decodes with an inlined static
+   `MqDecoder.Decode(context, data, ref a, ...)`; state and MPS are one byte per context (`state << 1 | mps`) with one transition
+   table entry (Qe | next after MPS | next after LPS with the switch applied). The segment is copied into a buffer with two 0xFF bytes
+   after it, so BYTEIN needs no end checks, and RENORMD is one shift by `lzcnt(A) - 16` unless a byte boundary falls inside it.
+3. **Branch-free decision** (the largest single step, ~25 %). At low bit-planes refinement and significance decisions are close to
+   50 / 50, so the MPS / LPS branch and the conditional-exchange branches mispredicted about every other decision. The decision is now
+   computed with masks (LPS from the sign of `(C >> 16) - Qe`, exchange from the sign of `A - 2 Qe`), and the context's successor is
+   picked by shifting the transition entry. The same selects written as C# conditionals made the JIT emit branches again and lost the
+   gain (290 vs 193 ms lossless): keep the mask form.
+4. **Register pressure.** The lookup tables live in native memory allocated once, so their addresses are JIT-time constants; the
+   coefficient, flag and MQ buffers are pinned arrays (no `fixed` in the passes); the four rows of a full stripe are unrolled through
+   inlined per-sample helpers with constant shifts (partial and vertically causal stripes take the row loop).
+
+What remains: the significance pass's "decode a sign after a 1" branch is inherent (the second decision depends on the first), and
+the counter check before BYTEIN mispredicts about once per byte. Instruction counts are about unchanged (the branch-free decision
+costs ALU work); the gain is the halved branch misses.
+
 ## 175. ONNX CPU: prefetching the next steps' conv weights during the steps before them (opt-in, no gain: ResNet-50 b1 14.46-14.85 ms off, 14.71-14.73 on, on one CCD; 8.75-9.72 / 8.95-9.05 on two) — the late 7x7x512 convs lose only ~10 % to their cold weights on this host (AMD EPYC 7663, 7 / 14 / 112 threads) (2026-11-29)
 
 Issue #306 (follow-up of §165.3). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3, 8 CCDs of 7 cores, 32 MB L3 and 512 KB L2 per core,
