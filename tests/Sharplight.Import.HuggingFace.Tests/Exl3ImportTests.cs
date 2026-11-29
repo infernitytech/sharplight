@@ -30,7 +30,8 @@ public sealed class Exl3ImportTests
 
         using var checkpoint = SafetensorsCheckpoint.Open(dir);
         using var expected = SafetensorsFile.Open(reference);
-        var resolved = HfExl3Weights.Resolve(checkpoint.Tensors);
+        using var config = HfConfig.Load(dir);
+        var resolved = HfExl3Weights.Resolve(config, checkpoint.Tensors);
         Assert.Equal(count, expected.Tensors.Count);
         foreach (var (tensorName, want) in expected.Tensors)
         {

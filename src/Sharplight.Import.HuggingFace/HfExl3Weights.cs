@@ -25,7 +25,8 @@ namespace Sharplight.Import.HuggingFace;
 /// stored there), and the dense <c>X.weight</c> is its transpose. Each output of its float32 products is one FMA chain over the 128
 /// inputs in order (found by comparing summation orders with the GPU's result), which <see cref="HfExl3Decoder"/> repeats, so the dense
 /// values are bit-identical. This is a dequantize-at-import fallback: no block type holds trellis codes, and the activations would need Hadamard
-/// rotations. Output rows are decoded 128 at a time on demand (<see cref="HfExl3Decoder"/>).
+/// rotations. Output rows are decoded on demand, some blocks of 128 at a time (<see cref="HfExl3Decoder"/>). Modules are padded to multiples of 128
+/// in both features and trimmed back here (<see cref="HfExl3Padding"/>).
 /// </para>
 /// </remarks>
 internal static class HfExl3Weights
@@ -33,8 +34,10 @@ internal static class HfExl3Weights
     private static readonly string[] s_suffixes = [".trellis", ".suh", ".svh", ".su", ".sv", ".mcg", ".mul1"];
 
     /// <summary>The checkpoint tensors with EXL3 modules replaced by dense weights; <paramref name="tensors"/> itself when there are none.</summary>
-    /// <exception cref="NotSupportedException">A module has an unreadable layout.</exception>
-    public static IReadOnlyDictionary<string, SafetensorsTensor> Resolve(IReadOnlyDictionary<string, SafetensorsTensor> tensors)
+    /// <param name="config">The checkpoint config: modules padded to 128 are trimmed to its widths (<see cref="HfExl3Padding"/>).</param>
+    /// <param name="tensors">The checkpoint tensors.</param>
+    /// <exception cref="NotSupportedException">A module has an unreadable layout, or its real width is ambiguous.</exception>
+    public static IReadOnlyDictionary<string, SafetensorsTensor> Resolve(HfConfig config, IReadOnlyDictionary<string, SafetensorsTensor> tensors)
     {
         var modules = Modules(tensors);
         if (modules.Count == 0)
@@ -43,15 +46,40 @@ internal static class HfExl3Weights
         }
 
         var result = new Dictionary<string, SafetensorsTensor>(tensors, StringComparer.Ordinal);
+        var padding = new HfExl3Padding(config);
         foreach (string module in modules)
         {
-            var weight = Convert(module, tensors);
+            var weight = Convert(module, tensors, padding);
             foreach (string suffix in s_suffixes)
             {
                 result.Remove(module + suffix);
             }
 
             result[module + ".weight"] = weight;
+            if (tensors.TryGetValue(module + ".bias", out var bias) && bias.Shape.Length == 1 && bias.Shape[0] > weight.Shape[0])
+            {
+                result[module + ".bias"] = Trimmed(bias, weight.Shape[0], 1);
+            }
+        }
+
+        // exllamav3 stores the modules it left unquantized padded as well (an lm_head kept in F16).
+        foreach (var (name, tensor) in tensors)
+        {
+            if (!name.EndsWith(".weight", StringComparison.Ordinal) || tensor.Shape.Length != 2 || SafetensorsTensor.ElementBytes(tensor.DType) == 0)
+            {
+                continue;
+            }
+
+            string module = name[..^".weight".Length];
+            var (outputs, inputs) = padding.TrimDense(module, tensor.Shape[0], tensor.Shape[1]);
+            if ((outputs, inputs) != (tensor.Shape[0], tensor.Shape[1]))
+            {
+                result[name] = Trimmed(tensor, outputs, inputs);
+                if (tensors.TryGetValue(module + ".bias", out var bias) && bias.Shape.Length == 1 && bias.Shape[0] > outputs)
+                {
+                    result[module + ".bias"] = Trimmed(bias, outputs, 1);
+                }
+            }
         }
 
         return result;
@@ -67,9 +95,9 @@ internal static class HfExl3Weights
             .Order(StringComparer.Ordinal)];
     }
 
-    /// <summary>The decoder of one EXL3 module (also used by the tests for the rotated weight).</summary>
+    /// <summary>The decoder of one EXL3 module (also used by the tests for the rotated weight), trimmed when a <paramref name="padding"/> is given.</summary>
     /// <exception cref="NotSupportedException">The module has an unreadable layout.</exception>
-    public static HfExl3Decoder CreateDecoder(string module, IReadOnlyDictionary<string, SafetensorsTensor> tensors)
+    public static HfExl3Decoder CreateDecoder(string module, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HfExl3Padding? padding = null)
     {
         string name = module + ".weight";
         var trellis = tensors[module + ".trellis"];
@@ -103,31 +131,62 @@ internal static class HfExl3Weights
         var suh = Signs(module, tensors, ".suh", ".su", height);
         var svh = Signs(module, tensors, ".svh", ".sv", width);
         var codebook = mcg ? HfExl3Codebook.Mcg : mul1 ? HfExl3Codebook.Mul1 : HfExl3Codebook.ThreeInst;
-        return new HfExl3Decoder(trellis, (int)height, (int)width, bits, half, codebook, suh, svh);
+        var (outputs, inputs) = padding?.Trim(module, width, height) ?? (width, height);
+        return new HfExl3Decoder(trellis, (int)height, (int)width, bits, half, codebook, suh, svh) { Inputs = (int)inputs, Outputs = (int)outputs };
     }
 
-    private static SafetensorsTensor Convert(string module, IReadOnlyDictionary<string, SafetensorsTensor> tensors)
+    private static SafetensorsTensor Convert(string module, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HfExl3Padding padding)
     {
         string name = module + ".weight";
-        var decoder = CreateDecoder(module, tensors);
+        var decoder = CreateDecoder(module, tensors, padding);
         var trellis = tensors[module + ".trellis"];
         var converted = new WeightInfo
         {
             Name = name,
             Type = DataType.F16,
-            Shape = new Shape([(Dim)decoder.Width, (Dim)decoder.Height]),
-            Source = new HfRowConvertedSource(decoder.Width, decoder.Height * 2L, decoder.DecodeRow),
+            Shape = new Shape([(Dim)decoder.Outputs, (Dim)decoder.Inputs]),
+            Source = new HfRowConvertedSource(decoder.Outputs, decoder.Inputs * 2L, decoder.DecodeRow),
         };
         return new SafetensorsTensor
         {
             Name = name,
             DType = "F16",
             Type = DataType.F16,
-            Shape = [decoder.Width, decoder.Height],
+            Shape = [decoder.Outputs, decoder.Inputs],
             Offset = trellis.Offset,
             ByteLength = converted.ByteSize,
             File = trellis.File,
             Converted = converted,
+        };
+    }
+
+    /// <summary>The first <paramref name="rows"/> rows and <paramref name="columns"/> columns of a stored tensor (a bias has rows of one value).</summary>
+    private static unsafe SafetensorsTensor Trimmed(SafetensorsTensor tensor, long rows, long columns)
+    {
+        int size = SafetensorsTensor.ElementBytes(tensor.DType);
+        long storedRow = (tensor.Shape.Length > 1 ? tensor.Shape[1] : 1) * size;
+        long rowBytes = columns * size;
+        long[] shape = tensor.Shape.Length > 1 ? [rows, columns] : [rows];
+        var type = tensor.Type ?? throw new NotSupportedException($"{tensor.Name}: padded EXL3 tensor of unsupported dtype '{tensor.DType}'.");
+        return new SafetensorsTensor
+        {
+            Name = tensor.Name,
+            DType = tensor.DType,
+            Type = type,
+            Shape = shape,
+            Offset = tensor.Offset,
+            ByteLength = rows * rowBytes,
+            File = tensor.File,
+            Converted = rowBytes == storedRow
+                ? null // a prefix of the stored bytes
+                : new WeightInfo
+                {
+                    Name = tensor.Name,
+                    Type = type,
+                    Shape = new Shape(shape.Select(d => (Dim)d)),
+                    Source = new HfRowConvertedSource(rows, rowBytes,
+                        (row, destination) => new ReadOnlySpan<byte>(tensor.Pointer + row * storedRow, destination.Length).CopyTo(destination)),
+                },
         };
     }
 
