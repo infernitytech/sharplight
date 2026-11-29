@@ -3,7 +3,10 @@ using Sharplight.Runtime;
 
 namespace Sharplight.Cpu;
 
-/// <summary>ONNX GatherElements: picks elements along one axis using an index tensor of the output shape.</summary>
+/// <summary>
+/// ONNX GatherElements: picks elements along one axis using an index tensor of the output shape. The data may be a strided
+/// view (only the picked elements are read, so a transposed input is not copied first).
+/// </summary>
 internal sealed unsafe class GatherElementsOp : CpuOp
 {
     private readonly TRef _x;
@@ -30,7 +33,7 @@ internal sealed unsafe class GatherElementsOp : CpuOp
     {
         _od = OpHelpers.Dims(_idx, p);
         var xd = OpHelpers.Dims(_x, p);
-        _xs = OpHelpers.Strides(xd);
+        _xs = _x.Strides;
         _axisN = xd[_axis];
         _total = OpHelpers.Prod(_od, 0, _od.Length);
         if (_total == 0)
