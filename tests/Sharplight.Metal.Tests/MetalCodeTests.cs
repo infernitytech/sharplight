@@ -78,6 +78,35 @@ public sealed class MetalCodeTests
     }
 
     [Fact]
+    public async Task SimdgroupMatrixGemmsReadRowRangedHalfCopies()
+    {
+        // gemm_sg and the 8x8 grouped expert GEMM read row-ranged f16 copies of their activations (to_f16_ranged, the ranged
+        // moe_gather_x16), so rows beyond f16's range stay finite (#312); their row scales are undone after (f16_range_unscale,
+        // splitk_reduce with X_RS) or in the expert GEMM's store.
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
+        {
+            foreach (var graph in new[] { BuildBlock(), BuildExperts() })
+            {
+                using var model = CompiledModel.Compile(graph, new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions { MaxTokens = 640, ContextLength = 1024, CacheFor = artifacts.For },
+                    ReservePerDevice = 0,
+                });
+            }
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        Assert.Contains(sources, source => source.Contains("to_f16_ranged", StringComparison.Ordinal));
+        Assert.Contains(sources, source => source.Contains("f16_range_unscale", StringComparison.Ordinal));
+        Assert.Contains(sources, source => source.Contains("gemm_sg", StringComparison.Ordinal) && source.Contains("simdgroup_multiply_accumulate", StringComparison.Ordinal));
+        Assert.Contains(sources, source => source.Contains("moe_gather_x16", StringComparison.Ordinal));
+        var experts = Assert.Single(sources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal));
+        Assert.Contains("gRowInverse", experts);
+    }
+
+    [Fact]
     public void ProviderIsUnavailableOffMacOS()
     {
         Assert.SkipWhen(OperatingSystem.IsMacOS(), "Runs off macOS.");
