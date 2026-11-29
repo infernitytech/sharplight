@@ -73,10 +73,14 @@ using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
 long? kvTokens = Opt("--kv-tokens") is { } kv ? long.Parse(kv) : null;
 // --slots 1 compiles the multi-sequence decoder for one slot (CreateBatchDecoder alone makes a session of it), so one-sequence runs measure
 // a one-slot decoder and its window-sized KV pool rather than a two-slot one (#247).
-using var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(slots, ctx, null, null, kvTokens, 0, null, false, singleSlotSession: false);
+// --window-slots N: the window-sized KV pool holds N slots' full windows (#366; default all). The bench steps the decoder itself, without
+// the engine's window budgets, so only --sizes up to N sequences longer than a window run (larger sizes fail when the pool runs out).
+int? windowSlots = Opt("--window-slots") is { } ws ? int.Parse(ws) : null;
+using var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(slots, ctx, null, null, kvTokens, 0, null, false, singleSlotSession: false, windowSlots);
 var sampler = (IDeviceSamplingDecoder)dec;
 Console.WriteLine($"decoder: {dec.GetType().Name}, slots {dec.SlotCount}, vocab {dec.VocabSize}, device sampling: {sampler.SamplesOnDevice}, "
-    + $"KV {(dec.KvBlockSize > 0 ? $"paged {dec.KvBlocksTotal} x {dec.KvBlockSize}" : "contiguous")}");
+    + $"KV {(dec.KvBlockSize > 0 ? $"paged {dec.KvBlocksTotal} x {dec.KvBlockSize}" : "contiguous")}"
+    + (dec.KvWindowBlocksTotal > 0 ? $", window pool {dec.KvWindowBlocksTotal} blocks ({dec.KvWindowSlotBlocks} per slot)" : ""));
 var rng = new Random(1);
 bool text = argv.Contains("--text");
 bool feedback = text || argv.Contains("--feedback");

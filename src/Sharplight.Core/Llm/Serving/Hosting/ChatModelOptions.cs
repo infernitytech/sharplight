@@ -22,6 +22,12 @@ public sealed class ChatModelOptions
     /// </summary>
     public int? KvStateSnapshots { get; set; }
     /// <summary>
+    /// Paged cache of a model with sliding-window layers (Gemma 3 / 4, gpt-oss): the slots whose full windows the pool of the window-sized
+    /// caches holds at once (null: all <see cref="Slots"/>). Fewer save memory when few of the sequences are longer than a window; the engine
+    /// then admits and preempts by free window blocks too (<see cref="LlmModel.CreateBatchDecoder"/>'s <c>windowSlots</c>).
+    /// </summary>
+    public int? KvWindowSlots { get; set; }
+    /// <summary>
     /// Serve image input through the engine for a model with a vision tower (default on): its decoder is compiled from the multimodal graph
     /// (<see cref="LlmModel.CreateBatchDecoder"/> with media input) and its vision encoder is loaded with it (both counted in the model's
     /// footprint), so image requests are batched with text requests and share the prefix cache. Off: text only (image parts are rejected).

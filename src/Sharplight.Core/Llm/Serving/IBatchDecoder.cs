@@ -117,6 +117,26 @@ public interface IBatchDecoder : IDisposable
     public int KvBlocksNeeded(int slot, int tokens) => 0;
     /// <summary>Blocks that become free when the slot is reset (those no other slot shares; 0 when not paged).</summary>
     public int KvBlocksReleasable(int slot) => 0;
+
+    // ---- window-sized KV caches of a paged cache (trivial when the decoder has none, or its window pool never runs out) ----
+
+    /// <summary>
+    /// Blocks of the pool of the caches only sliding-window attention reads (0: none). When it is smaller than every slot's window ring
+    /// (<see cref="KvWindowSlotBlocks"/> per slot plus one step's rows), steps, admission and preemption must keep within
+    /// <see cref="KvWindowBlocksFree"/> as within <see cref="KvBlocksFree"/>.
+    /// </summary>
+    public int KvWindowBlocksTotal => 0;
+    /// <summary>
+    /// Window blocks free once every slot gives back the window blocks its next query no longer reaches (as the next step does first;
+    /// cached ones included); <see cref="int.MaxValue"/> when the decoder has no window pool.
+    /// </summary>
+    public int KvWindowBlocksFree => int.MaxValue;
+    /// <summary>Window blocks a slot must newly take to append <paramref name="tokens"/> tokens, after that trim (0 without a window pool).</summary>
+    public int KvWindowBlocksNeeded(int slot, int tokens) => 0;
+    /// <summary>Window blocks that become free when the slot is reset (those no other slot shares; 0 without a window pool).</summary>
+    public int KvWindowBlocksReleasable(int slot) => 0;
+    /// <summary>Window blocks one slot holds at most between steps (its window, margin, partly filled and copy-on-write blocks; 0 without a window pool).</summary>
+    public int KvWindowSlotBlocks => 0;
     /// <summary>
     /// Makes an empty slot start with the first <paramref name="tokens"/> tokens of <paramref name="source"/>'s context by sharing
     /// its full blocks (no computation, no copy). Returns the tokens shared: <paramref name="tokens"/> rounded down to whole blocks,

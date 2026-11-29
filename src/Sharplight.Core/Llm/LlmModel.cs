@@ -356,17 +356,23 @@ public sealed class LlmModel : IDisposable
     /// rows (<see cref="Serving.SequenceInput.Embeddings"/>) and explicit M-RoPE positions, so image and audio requests are batched with text
     /// ones. Each step then uploads an embedding row per token row (zeros for text). Ignored when the model has no such graph.
     /// </param>
+    /// <param name="windowSlots">
+    /// Paged cache of a model with sliding-window layers: the slots whose windows the pool of the window-sized caches is sized for (null: all,
+    /// so it never runs out). Fewer cost less memory (Gemma 4 31B: ~0.85 GiB per slot at the default 2048 rows per step); the engine then
+    /// admits, schedules and preempts by free window blocks too, so more sequences than that run at once only while some of them are
+    /// shorter than a window (<see cref="Serving.IBatchDecoder.KvWindowBlocksFree"/>).
+    /// </param>
     public Serving.IBatchDecoder CreateBatchDecoder(int slots, int? contextLength = null, long? memoryLimit = null, int? maxLogitsRows = null,
-        long? kvCacheTokens = null, int draftTokens = 0, int? stateSnapshots = null, bool mediaInput = false)
-        => CreateBatchDecoder(slots, contextLength, memoryLimit, maxLogitsRows, kvCacheTokens, draftTokens, stateSnapshots, mediaInput, singleSlotSession: true);
+        long? kvCacheTokens = null, int draftTokens = 0, int? stateSnapshots = null, bool mediaInput = false, int? windowSlots = null)
+        => CreateBatchDecoder(slots, contextLength, memoryLimit, maxLogitsRows, kvCacheTokens, draftTokens, stateSnapshots, mediaInput, singleSlotSession: true, windowSlots);
 
     /// <summary>
-    /// <see cref="CreateBatchDecoder(int, int?, long?, int?, long?, int, int?, bool)"/> that compiles the multi-sequence decoder for a single slot
+    /// <see cref="CreateBatchDecoder(int, int?, long?, int?, long?, int, int?, bool, int?)"/> that compiles the multi-sequence decoder for a single slot
     /// without drafts too (<paramref name="singleSlotSession"/> false), with a paged pool of one context by default: benchmarks of one
     /// sequence then measure the decoder (and window-sized KV pool) of one slot instead of a two-slot decoder's (#247).
     /// </summary>
     internal Serving.IBatchDecoder CreateBatchDecoder(int slots, int? contextLength, long? memoryLimit, int? maxLogitsRows, long? kvCacheTokens,
-        int draftTokens, int? stateSnapshots, bool mediaInput, bool singleSlotSession)
+        int draftTokens, int? stateSnapshots, bool mediaInput, bool singleSlotSession, int? windowSlots = null)
     {
         if (IsDiffusion)
         {
@@ -395,15 +401,17 @@ public sealed class LlmModel : IDisposable
         long rowBound = Math.Max(slots, maxLogitsRows ?? 1);
         long tokens = kvCacheTokens ?? (singleSlotSession || IsPagedKvDisabled ? DefaultKvCacheTokens(slots, ctx) : (long)Math.Max(1, slots) * ctx);
         long paged = tokens > 0 && SupportsPagedKv(graph, slots, ctx) ? PagedRows(tokens) : 0;
-        var (stepRows, fitted) = FitDecoder(graph, slots, ctx, memoryLimit, rowBound, paged, kvCacheTokens is null, stateSnapshots, draftTokens);
+        var (stepRows, fitted) = FitDecoder(graph, slots, ctx, memoryLimit, rowBound, paged, kvCacheTokens is null, stateSnapshots, draftTokens, windowSlots);
         paged = fitted;
         int snapshots = paged > 0 ? stateSnapshots ?? DefaultStateSnapshots(slots, paged) : 0;
         var placement = PlacementFor(memoryLimit, ctx, rowBound, maxTokens: stepRows);
         var dec = Serving.MultiSequenceDecoder.Create(graph, slots, ctx, stepRows, placement, UsesDeviceSampling, paged,
             rollbackRows: draftTokens > 0 ? draftTokens + 1 : 0, hiddenOutput: DraftHiddenSource, textPositionAxes: TextPositionAxes, invariantRows: draftTokens > 0 ? draftTokens + 1 : 0,
             stateSnapshots: snapshots, windowKv: !IsWindowKvDisabled, efforts: ReasoningEfforts,
-            windowMargin: Serving.MultiSequenceDecoder.WindowKvMarginFor(draftTokens));
-        string window = dec.KvWindow > 0 ? $", window-sized caches for the {dec.KvWindow}-key window layers" : "";
+            windowMargin: Serving.MultiSequenceDecoder.WindowKvMarginFor(draftTokens), windowSlots: windowSlots);
+        string window = dec.KvWindow > 0
+            ? $", window-sized caches for the {dec.KvWindow}-key window layers ({dec.KvWindowBlocksTotal} blocks, {dec.KvWindowBlocksTotal / Math.Max(1, dec.KvWindowSlotBlocks)} full windows)"
+            : "";
         string kv = paged > 0 ? $", paged KV cache of {paged} tokens{window}{(dec.KvStateSnapshots > 0 ? $" with {dec.KvStateSnapshots} recurrent-state snapshots" : "")}" : ", contiguous KV cache";
         _options.Log?.Invoke($"Compiled '{graphName}' for {slots} sequences x {ctx} tokens{kv} in {sw.ElapsedMilliseconds} ms\n{dec.Compiled.Plan.Describe()}");
         ReportReady(graphName);
@@ -415,11 +423,12 @@ public sealed class LlmModel : IDisposable
     /// window-sized caches steps of <paramref name="rows"/> rows need, recurrent-state snapshots, rollback records) and the rows-dependent part
     /// of the activation estimate (the granule and resident share are left to the reserve).
     /// </summary>
-    internal long DecoderNeed(ComputeGraph graph, int slots, int ctx, long rowBound, int rows, long pool, int? stateSnapshots, int draftTokens)
+    internal long DecoderNeed(ComputeGraph graph, int slots, int ctx, long rowBound, int rows, long pool, int? stateSnapshots, int draftTokens,
+        int? windowSlots = null)
     {
         long window = pool > 0 && !IsWindowKvDisabled
             ? Serving.MultiSequenceDecoder.WindowCacheRows(graph, slots, rows, pool / Serving.MultiSequenceDecoder.DefaultKvBlockSize,
-                margin: Serving.MultiSequenceDecoder.WindowKvMarginFor(draftTokens))
+                margin: Serving.MultiSequenceDecoder.WindowKvMarginFor(draftTokens), windowSlots: windowSlots)
             : 0;
         ModelFootprint At(int stepRows) => PlacementPlanner.Estimate(graph, new CompileOptions
         {
@@ -448,7 +457,7 @@ public sealed class LlmModel : IDisposable
     /// to the activation arena, library workspaces and driver allocations.
     /// </summary>
     private (int Rows, long Paged) FitDecoder(ComputeGraph graph, int slots, int ctx, long? memoryLimit, long rowBound, long paged, bool shrinkPool,
-        int? stateSnapshots, int draftTokens)
+        int? stateSnapshots, int draftTokens, int? windowSlots)
     {
         int rows = BatchTokens;
         var devices = DevicesWithLimit(memoryLimit);
@@ -459,7 +468,7 @@ public sealed class LlmModel : IDisposable
 
         long reserve = _options.ReservePerDevice ?? (memoryLimit is null ? DefaultReserve : 0);
         long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
-        long Need(int r, long pool) => DecoderNeed(graph, slots, ctx, rowBound, r, pool, stateSnapshots, draftTokens);
+        long Need(int r, long pool) => DecoderNeed(graph, slots, ctx, rowBound, r, pool, stateSnapshots, draftTokens, windowSlots);
         long need = Need(rows, paged);
         if (need <= capacity)
         {
@@ -897,12 +906,13 @@ public sealed class LlmModel : IDisposable
     /// Served with image input (<see cref="CreateBatchDecoder"/>'s <c>mediaInput</c>): the multimodal decode graph's activations plus the vision
     /// encoder (<see cref="EstimateVisionFootprint"/>).
     /// </param>
+    /// <param name="windowSlots">Slots the window-sized caches' pool is sized for (see <see cref="CreateBatchDecoder"/>; null: all).</param>
     public ModelFootprint EstimateFootprint(int slots = 1, int? contextLength = null, long? kvCacheTokens = null, int draftTokens = 0, bool draftHead = false,
-        int? maxLogitsRows = null, int? stateSnapshots = null, bool mediaInput = false)
+        int? maxLogitsRows = null, int? stateSnapshots = null, bool mediaInput = false, int? windowSlots = null)
     {
         if (mediaInput && SupportsMediaInput && !IsDiffusion)
         {
-            var text = EstimateFootprint(slots, contextLength, kvCacheTokens, draftTokens, draftHead, maxLogitsRows, stateSnapshots);
+            var text = EstimateFootprint(slots, contextLength, kvCacheTokens, draftTokens, draftHead, maxLogitsRows, stateSnapshots, windowSlots: windowSlots);
             var vision = EstimateVisionFootprint();
             // The embedding rows of a step: [batch tokens, width] f32 (the multimodal graph's one extra activation of note).
             long width = Definition.Graph(WellKnown.DecodeMultimodalGraph).Inputs.FirstOrDefault(v => v.Input?.Role == InputRole.Embeddings)?.Shape[-1].Fixed ?? 0;
@@ -929,7 +939,7 @@ public sealed class LlmModel : IDisposable
         long rows = maxLogitsRows ?? (long)slots * (Math.Max(0, draftTokens) + 1);
         long windowRows = paged > 0 && !IsWindowKvDisabled
             ? Serving.MultiSequenceDecoder.WindowCacheRows(graph, slots, BatchTokens, paged / Serving.MultiSequenceDecoder.DefaultKvBlockSize,
-                margin: Serving.MultiSequenceDecoder.WindowKvMarginFor(draftTokens))
+                margin: Serving.MultiSequenceDecoder.WindowKvMarginFor(draftTokens), windowSlots: windowSlots)
             : 0;
         if (!multi)
         {

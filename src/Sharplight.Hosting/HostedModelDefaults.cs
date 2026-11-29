@@ -57,6 +57,9 @@ public sealed class HostedModelDefaults
     /// <summary>Recurrent-state snapshots for prefix caching of models with recurrent state (null: the default; 0: none).</summary>
     public int? KvStateSnapshots { get; set; }
 
+    /// <summary>Slots whose full windows the window-sized KV pool of a sliding-window model holds at once (null: all slots; <see cref="Llm.Serving.Hosting.ChatModelOptions.KvWindowSlots"/>).</summary>
+    public int? KvWindowSlots { get; set; }
+
     /// <summary>Token budget of one engine step; null = the model's batch size.</summary>
     public int? StepTokens { get; set; }
 
