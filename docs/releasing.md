@@ -148,6 +148,11 @@ One-time setup on GitHub:
 
 Only the uploading pushes (main, release/*) enter the `studio-release` environment; pull requests and other branches build
 without any secret.
+The environment's *Deployment branches and tags* must list `main` and `release/*` (custom branch policies). Without the
+`main` rule every `package (*)` and `catalog` job of a main push fails with "Branch "main" is not allowed to deploy to
+studio-release" (#334: the policies were `develop` and `release/*`). Check with the anonymous
+`GET /repos/infernitytech/sharplight/environments/studio-release/deployment-branch-policies`; add a rule with
+`gh api -X POST repos/infernitytech/sharplight/environments/studio-release/deployment-branch-policies -f name=main -f type=branch`.
 
 **R2 and cache settings.** Serve the bucket on the custom domain (public access through the domain, not the `r2.dev` URL). Cache
 rules on that domain:
