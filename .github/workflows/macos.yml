@@ -371,6 +371,20 @@ jobs:
             echo "::notice title=int-tile ${{ runner.os }} ${{ runner.arch }} vectors=$vectors::$lines"
           done
 
+      # Single-thread SiLU (#376): the GEMM epilogue's SiluRows on 4-row tiles and the contiguous op, as one ::notice annotation.
+      - name: SiLU (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+            -method Sharplight.Cpu.Tests.BenchTests.SiluTileThroughput -method Sharplight.Cpu.Tests.BenchTests.UnaryKernelThroughput 2>&1 \
+            | tee "$RUNNER_TEMP/silu.txt"
+          echo  # the notices must start on a line of their own (xunit's last line has no newline; #315)
+          note=$(grep -oE 'SiluRows 4x[0-9]+ tiles: [0-9.]+ ns per value|Unary Silu: [0-9.]+ us per [0-9]+ values' "$RUNNER_TEMP/silu.txt" | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
+          echo "::notice title=silu ${{ runner.os }} ${{ runner.arch }}::${note:-no result line}"
+
       # PackB of one weight panel against the tiles it feeds (#322): the direct Q8_0 / Q4_K packers (#321) and the generic decode +
       # Interleave4 (AdvSimd zip1/zip2 4x4 transposes, SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0), as ::notice annotations.
       - name: Integer GEMM panel pack (micro benchmark)
@@ -669,6 +683,20 @@ jobs:
             lines=$(grep -o 'int tile .*' "$RUNNER_TEMP/int-tile-$vectors.txt" | awk 'NR > 1 { printf "%%0A" } { printf "%s", $0 }')
             echo "::notice title=int-tile ${{ runner.os }} ${{ runner.arch }} vectors=$vectors::$lines"
           done
+
+      # Single-thread SiLU (#376): the GEMM epilogue's SiluRows on 4-row tiles and the contiguous op, as one ::notice annotation.
+      - name: SiLU (micro benchmark)
+        if: success() || failure()
+        continue-on-error: true
+        env:
+          SHARPLIGHT_BENCH: '1'
+        run: |
+          dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll \
+            -method Sharplight.Cpu.Tests.BenchTests.SiluTileThroughput -method Sharplight.Cpu.Tests.BenchTests.UnaryKernelThroughput 2>&1 \
+            | tee "$RUNNER_TEMP/silu.txt"
+          echo  # the notices must start on a line of their own (xunit's last line has no newline; #315)
+          note=$(grep -oE 'SiluRows 4x[0-9]+ tiles: [0-9.]+ ns per value|Unary Silu: [0-9.]+ us per [0-9]+ values' "$RUNNER_TEMP/silu.txt" | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
+          echo "::notice title=silu ${{ runner.os }} ${{ runner.arch }}::${note:-no result line}"
 
       # PackB of one weight panel against the tiles it feeds (#322): the direct Q8_0 / Q4_K packers (#321) and the generic decode +
       # Interleave4 (AdvSimd zip1/zip2 4x4 transposes, SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0), as ::notice annotations.

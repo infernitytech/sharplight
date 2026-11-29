@@ -524,7 +524,11 @@ used (only the table and the cache's row count differ), so CPU, Vulkan, CUDA and
   preempts the newest sequence, holding blocks of the pool that is short). `MultiSequenceDecoder.GrowBlocksForStep` throws when a step
   needs more window blocks than are free; the engine never schedules one. More sequences than n then run at once only while some of them
   are shorter than a window. Draft-head decoders keep a full-size pool (their steps are not budgeted by the engine). `BatchBench
-  --window-slots n` steps the decoder without the engine, so only up to n long sequences run there.
+  --window-slots n` steps the decoder without the engine, so only up to n long sequences run there (`--engine N` runs N chats through
+  the engine). Measured on Gemma 4 31B Q4_K_M, RTX 4090 (benchmarks.md section 195): ~800 MiB of device memory per window slot (estimate 838 MiB),
+  decode unchanged. 8 slots × 8K load on 24 GB only with `KvWindowSlots` ≤ 2. Engine output is token-identical to full-length caches under
+  the same batching. Long prompts run n at a time (8 slots with n = 2 decode like a 2-slot decoder). Short prompts that grow past the window
+  are admitted, then preempted (183 preemptions for 8 × (512 + 1024), 25 % below a 2-slot decoder; admission by the eventual need is #381).
 - `DeviceFeatures.WindowKv` = `window_kv` (`LlmLoadOptions.DisabledFeatures`, `SHARPLIGHT_DISABLE_FEATURES=window_kv`) turns it off.
 - Single-sequence sessions (`LlmModel.CreateSession`: the CLI, Studio, one-slot serving): when the decode graph has window-sized caches,
   the session compiles the one-slot paged form of the graph (`SessionKvLayout`) with fixed block tables: the full caches map position p to

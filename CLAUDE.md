@@ -327,7 +327,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   N2 / M1 they win at T = 512 (1.3-1.8x over `=0`) and in the encoder, and tie at T = 1 (#337 table in §171).
   In `IFloatLanes` kernels write `TL.FmaBroadcast(a, p, c)`, not `TL.Fma(a, TL.Broadcast(*p), c)`: only the former folds the load into
   the FMA (`vfmadd231ps …{1to16}`); the struct broadcast costs a `vbroadcastss` per FMA (~30 % of the tiled attention kernels, #305 §176).
-  Softmax probabilities use `VectorExp.ExpNonPositive` (arguments ≤ 0, ≤ 3e-7 relative, about half of `Exp`'s instructions).
+  Softmax probabilities use `VectorExp.ExpNonPositive` (arguments ≤ 0, ≤ 3e-7 relative, about half of `Exp`'s instructions); so does SiLU
+  (`UnaryVectorLoops.SiluV`: e = e^-|x|, x / (1 + e) or x e / (1 + e); #376 §193.1, ~1.9x the old `Exp` form). The SiLU op, the MoE gated
+  activation and the GEMM epilogue all go through `SiluV` and must stay bit-equal: change the three loops (`Silu`, `SiluTail`, `SiluRows`) together.
 - CPU quantized matmuls: with `DeviceFeatures.IntDot` (8-bit activations) `MatMulOp` runs the int-dot rows below
   `MatMulOp.IntGemmMinRows` (16 on x86, 5 on the `sdot` tile, #351 §188; `SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS`) rows and the integer GEMM (`IntGemm/`, #80, benchmarks §150: quantized activation tiles x decoded
   u8 weight panels, VNNI / pmaddubsw tiles on x86 avx512vnni .. v128, a 4x8 `sdot` tile on Arm64 `neondot` (#293, signed codes; check it on x86 with
@@ -441,6 +443,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   idle slot's window ring costs ~0.8 GiB on Gemma 4 31B. Target decoders without drafts have no window margin (`WindowKvMarginFor`).
   `windowSlots` / `ChatModelOptions.KvWindowSlots` (#366) sizes the window pool below every slot's ring; then every engine budget that
   reads `KvBlocksFree` / `KvBlocksNeeded` must also read the window gauges (`KvWindowBlocksFree` / `KvWindowBlocksNeeded`, docs/kv-cache.md 2.8).
+  `BatchBench --engine N` runs N greedy chats through `InferenceEngine` on the bench's decoder (`--gen`, `--serial`, `--engine-out` ids);
+  `bench/results/s375/engine.sh` + `compare.py` check token parity. Batched GPU output differs from serial at near ties (other GEMM shapes),
+  so compare runs under the same batching (#375, §195).
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
