@@ -26486,6 +26486,69 @@ fails all four cases. On CUDA: ConvTests, ConvMatrixTests, ConvEpilogueTests, Co
 ViewTests, PoolTests, FusionTests and ConcatSliceConvTests 300 / 300. Vulkan was not run: this host has no working Vulkan ICD. The
 GEMM stores (MatMul-fed concatenations) are #462: none of the measured models has one at batch > 1.
 
+## 227. Fast-precision convs over channels-last f16 activations with per-item exponents (conv_cl `SCALED`): resnet50 b8 2.13 → 1.73 ms (TensorRT 2.00), b1 0.62 → 0.47 ms, mobilenetv2 b1 0.32 → 0.26 ms; rms against ORT at the fast form's level (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #434, the design of §213.4. Host 68a2a82ba96a, CUDA provider only (its Vulkan ICD does not initialize). Raw data and scripts in
+`bench/results/s434/`: `ab.txt` (`ab.sh SHARPLIGHT_CONV_CL_SCALED=0 -`, OnnxBench `--fast-precision`, 2 rounds) and `cuda-fast-trt.jsonl`
+(`trt.sh`, `parity_bench.py`, 2 interleaved rounds, the TensorRT column).
+
+**What it is.** Under `MatrixPrecision.Fast` (not reduced precision) a conv that conv_cm's scaled form (PARTS 4, HI_ONLY) would take,
+with channel groups of whole 8-value items, now runs conv_cl's scaled form:
+
+- `conv_cl_stage` (SCALED) stores each 8-channel item of a pixel as f16 scaled by its own power of two (`split_scale` of the item's
+  largest magnitude: into [2^14, 2^15)) and the exponent byte in a side tensor of item planes [N][C / 8][H][W] (1/16 of the f16 bytes;
+  planar so that the stage's byte stores and the conv's byte loads coalesce along the pixels).
+- `conv_cl` (SCALED): per K step and 16-pixel block, the block's exponent is the smallest item exponent (one `WaveActiveMin` per
+  block, a single REDUX). The block keeps its scale across steps while the step's values fit it (as conv_cm's `split_b`); each item is
+  multiplied by 2^(cur − s) in half arithmetic (exact apart from underflow). A block whose scale moved converts its accumulators by
+  the factor before the step's products. The epilogue undoes the block scale in the accumulators and the weights' row scales per
+  value (from shared memory). Weights are the hi halves of `SplitWeights(..., taps)`.
+- B items are mapped so that a block's 16 pixels lie in one subgroup: subgroup sg stages B_ITEMS · 32 / KG consecutive pixels, item it
+  of lane l is pixel it · 32 / KG + l / KG, k group l % KG (as before). Tiles need FragN / WarpsM in 1-4 (every tile the lowering picks).
+- Concatenations stay materialized under Fast (no in-place parts); every scaled conv stages its own input.
+
+Default on CUDA C++ targets only; `SHARPLIGHT_CONV_CL_SCALED=1` enables it on Vulkan too (not measured, #468), `=0` disables it.
+`SHARPLIGHT_CONV_CL_MACROS=NAME=v,...` passes experiment macros to the conv kernel.
+
+### 227.1 Wall time (min ms; `ab.sh`, both rounds; TensorRT from `trt.sh`)
+
+| model | batch | conv_cm scaled (`=0`) | conv_cl scaled | TensorRT | rms `=0` | rms scaled |
+|---|---:|---:|---:|---:|---:|---:|
+| resnet50 | 8 | 2.132-2.134 | 1.725-1.727 | 1.995-2.003 | 7.8e-4 | 9.2e-4 |
+| resnet50 | 1 | 0.614-0.626 | 0.471-0.478 | 1.533-1.534 | 8.3e-4 | 8.5e-4 |
+| mobilenetv2 | 8 | 0.616 | 0.585 | 0.555 | 1.75e-3 | 1.72e-3 |
+| mobilenetv2 | 1 | 0.322-0.324 | 0.256-0.257 | 0.303-0.307 | 1.75e-3 | 1.72e-3 |
+| yolov10n | 1 | 0.847-0.850 | 0.810-0.814 | 0.733-0.736 | 4.5e-3 | 4.2e-3 |
+| convnext-tiny | 8 | 2.514-2.527 | 2.490-2.505 | 2.168-2.171 | 7.9e-4 | 7.5e-4 |
+| convnext-tiny | 1 | 0.849-0.854 | 0.840-0.848 | 1.014-1.015 | 7.2e-4 | 7.5e-4 |
+
+rms is `worstRms` against the ORT reference. resnet50 b8 is now 0.86x TensorRT (was 1.07x); reduced precision's plain f16 conv_cl
+(§213.4) is 1.59 ms.
+
+### 227.2 Steps (resnet50 b8, wall min ms)
+
+| variant | ms |
+|---|---:|
+| conv_cm scaled (main) | 2.13 |
+| first form: B_TPP adjacent threads per pixel (conv_cm's mapping), exponent byte per item interleaved like the items | 2.03 |
+| exponents in item planes (pixels adjacent) | 1.86 |
+| block within a subgroup by the item mapping above (the k group per lane as in plain conv_cl) | 1.82 |
+| block scale applied to the accumulators, weight scales from shared memory (were per-value global loads) | 1.78 |
+| one `WaveActiveMin` per block instead of a 5-step shuffle tree over the packed block bytes | 1.73 |
+
+With the per-item exponents and rescaling stripped (`XP` macros of the experiment, results wrong) the kernels time as reduced
+precision's: the remaining 0.14 ms is the rescale itself (the 64 → 64 3×3 convs: 33 vs 23 µs per launch, four blocks and eight
+items per thread per step), with the same occupancy and registers. The f32 → f16 conversion form of the half power of two and
+the select form time the same. Follow-up ideas are in #469.
+
+Tests: `ConvChannelsLastScaledTests` (new: partial tiles, groups, stride, dilation, no padding, split-K, symbolic batch, ±1e6 and
+1e-6 magnitudes, channels whose magnitudes rise and fall along K, all-zero items and leading zero steps, values over 24 binades,
+fused residual + ReLU; TF32-class tolerances 2e-3 of the term magnitude; each case asserts the scaled launch) fails with the
+rescale, the accumulator factors or the epilogue scales removed. `ConvChannelsLastCodeTests` (new) compiles both kernels' forms to
+SPIR-V and CUDA C++ without a device. On CUDA: ActivationPrecisionTests, ConcatSliceConvTests, Conv1dTests, ConvChannelsLast{Code,Scaled,}Tests,
+ConvEpilogueTests, ConvMatrixTests, ConvTests, NormSplitCopyTests, SplitHalfGemmTests 176 / 176; Sharplight.Cuda.Tests
+ConvChannelsLastCudaTests 4 / 4. Vulkan was not run (no working ICD on this host).
+
 ## 228. raft-large: RAFT's convex upsampling as one softmax-weighted-sum launch, 128 x 128 SIMT bmm tiles for the correlation volume (GPU time strict 41.26 → 34.81 ms, -15.6 %; fast 30.30 → 23.82 ms, -21.4 %; outputs as before); its 129 concatenations counted (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Issue #425 (split from #73). raft-large (`nev/raft-large-onnx`, 520 x 960, 12 refinement steps, `bench/onnx/fetch_parity_models.py

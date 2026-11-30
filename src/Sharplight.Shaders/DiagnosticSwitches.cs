@@ -603,6 +603,10 @@ internal static class DiagnosticSwitches
     public static IReadOnlyDictionary<string, string> IntDotExtraMacros { get; } = (Read("SHARPLIGHT_MMVQ_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
+    /// <summary>Extra macros for conv_cl, the convolution only (<c>SHARPLIGHT_CONV_CL_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
+    public static IReadOnlyDictionary<string, string> ConvChannelsLastExtraMacros { get; } = (Read("SHARPLIGHT_CONV_CL_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
     /// <summary>Extra macros for the cooperative-matrix K-quant decode GEMM (<c>SHARPLIGHT_COOP_KQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> CoopKQuantExtraMacros { get; } = (Read("SHARPLIGHT_COOP_KQ_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
@@ -1173,6 +1177,13 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_CONV_CHANNELS_LAST=0</c> keeps them on conv_cm with f32 activations.
     /// </summary>
     public static bool ConvChannelsLast { get; } = IsNotZero("SHARPLIGHT_CONV_CHANNELS_LAST");
+
+    /// <summary>
+    /// Whether fast-precision convolutions (<c>MatrixPrecision.Fast</c>) run conv_cl's scaled form over channels-last f16 activations
+    /// with per-item exponents where it applies: unset, on CUDA C++ targets only (not yet measured on Vulkan); <c>SHARPLIGHT_CONV_CL_SCALED=1</c>
+    /// on every target, <c>=0</c> nowhere (conv_cm's scaled form with f32 activations).
+    /// </summary>
+    public static bool? ConvChannelsLastScaled { get; } = Environment.GetEnvironmentVariable("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;
 
     /// <summary>
     /// Tuning override of conv_cl's tile: <c>SHARPLIGHT_CONV_CL_TILE=warpsM,warpsN,fragN[,tileK]</c> (subgroup rows and columns,
