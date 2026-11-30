@@ -612,7 +612,7 @@ and every image row carries it, the newline columns too (transformers' `HYV4Flas
 reference: the canonical key `engram.media_token` (HF: `image_token_id`; GGUF: the vocabulary's `<｜hy_image▁pad:opensource｜>`, which the converter
 does not store as an id) makes the multimodal graph's image rows enter the n-gram window as that token's compressed id; packages without the key
 keep the pad id. With it the tiny VL model's ids equal the transformers port with `--hash-image-ids` on the CPU for both images at window 64
-(16 ids; libmtmd differs from the 3rd / 4th) and at window 8 (16 / 15 ids before a 0.016 tie). Pooled indexer keys after an image (#478):
+(16 ids; libmtmd differs from the 3rd / 4th) and at window 8 (16 / 15 ids before a 0.016 tie). On CUDA (RTX PRO 4500 Blackwell, #486) every GPU case of `TinyHyV4FlashVisionTests` (GGUF and HF, one pass and 5- / 7-row passes, window 64 / 8 and the sparse budget-8 cases) gives the CPU's ids, none of the near ties (window 64 cos steps 2-4 at 0.032 / 0.029 / 0.016, sine step 11 at 0.047, window 8 cos step 4 at 0.066) flips, and `BatchedMultimodalTests` passes for `hy-v4-flash-vl-tiny` and `hy-v4-flash-vl-sparse-tiny`, so no pinned ids were truncated for the GPU. Vulkan was not run there (no NVIDIA Vulkan ICD; #486 follow-up). Pooled indexer keys after an image (#478):
 a pool rotates at the M-RoPE positions of its first token (llama.cpp's `pool_pos` from the cell's pos / `ext.y` / `ext.x`, transformers'
 `indexer_position_ids`, SGLang's `rope_store`), not at its first cache row; cache rows and time positions part after an image (the text
 continues at p + max(nx + 1, ny)) and image pools rotate their row / column pairs by their own axes. Each sparse layer of an M-RoPE model keeps
