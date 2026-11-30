@@ -164,8 +164,8 @@ if vl:
     for kind in config["rope_parameters"].values():
         kind.update(mrope_section=sections, mrope_interleaved=True)
     config["index_topk"] = 64
-    # llama.cpp's window counts M-RoPE time positions (an image's rows share one), a row-based window counts rows; a window over the whole
-    # test sequence is the same in both.
+    # llama.cpp's window counts M-RoPE time positions (an image's rows share one), Sharplight's, transformers', vLLM's and SGLang's counts rows
+    # (#477); a window over the whole test sequence is the same in both, so libmtmd is a reference.
     config["sliding_window"], config["window_size"] = 64, [63, 0]
     config["architectures"] = ["HYV4FlashForConditionalGeneration"]
     config.update(image_start_token_id=first_image_token, image_end_token_id=first_image_token + 1, image_token_id=first_image_token + 2,

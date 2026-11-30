@@ -592,10 +592,18 @@ rope 16 with sections [4, 2, 2] so a leftover pair exists, 2-layer 32-wide tower
 CUDA (`TinyHyV4FlashVisionTests`): image embeddings within 4e-4 relative rms on an aligned 128×96 image (libmtmd's CPU GELU reads an f16 table)
 and 9e-4 on a 150×70 one resized to 160×64 (Pillow-style vs torch-style bicubic), and the 16 greedy ids after `The picture <image> shows`
 identical for both; dropping either Engram mask or the time axis of the leftover pairs changes them. The batching engine gives the
-single-session ids (`BatchedMultimodalTests`). Known differences from llama.cpp, outside the tiny test's range: llama.cpp's sliding-window mask
-counts M-RoPE time positions (an image's rows share one, so text after an image sees every image row plus a window of positions), Sharplight's
-counts cache rows (the tiny VL model's window, 64, covers the whole test sequence; #477); the pooled indexer keys are rotated at their first cache row,
-llama.cpp's at their first cell's (t, y, x) positions, which only matters in the sparse regime (context beyond `index_topk`, 2048 in the
+single-session ids (`BatchedMultimodalTests`). The sliding window counts rows (cache
+indices: the last 512 rows with the row itself), also over an image (#477). That is what the other implementations do: the transformers pull request
+50903 (`create_sliding_window_causal_mask` with the text row index, `kv_idx > q_idx - window`; Tencent's ms-swift finetune patch imports a transformers class of that name),
+vLLM (`hy_v4_flash/nvidia/swa.py`, 612b02ef: `position = seq_len - (end - start) + row - start`, not the M-RoPE position) and SGLang
+(`hunyuan_v4_flash.py`, 7f43eb06: `seq_len - 1`), and it fits the config's flash-attn `window_size` [511, 0]. llama.cpp deviates: its mask counts
+M-RoPE time positions (an image's rows share one, so text after an image sees every image row plus a window of positions). With the window at 8
+(`Sliding_window_counts_rows_of_the_image` patches the tiny GGUF) the CPU and llvmpipe Vulkan ids equal the transformers port's
+(`hy_v4_flash_vl_hf_reference.py`; 16 ids of the aligned image, 5 of the resized one before a 0.004 tie), prefilled in one pass and in 5-row passes;
+with window 64, which covers the whole test sequence, that script reproduces libmtmd's 16 ids of both images, so the window is the only
+difference. Other known differences: the n-gram rows after an image hash it as the pad id as llama.cpp does, while the transformers port, vLLM
+and SGLang hash the image placeholder id there (#483); the pooled indexer keys are rotated at their first cache row,
+llama.cpp's at their first cell's (t, y, x) positions (likewise transformers, SGLang), which only matters in the sparse regime (context beyond `index_topk`, 2048 in the
 release) after an image (the tiny model's budget covers its prompts; #478). The Hugging Face import of the `vit.*` tower is not done (the
 release's safetensors load as text only; #480); the real release's tower was not run (#481).
 
