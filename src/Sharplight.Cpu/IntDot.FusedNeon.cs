@@ -327,14 +327,14 @@ internal static unsafe partial class IntDot
             ? DotQ5_0Sdot<TOps, Q5SpreadCompare>(p, x, k)
             : DotQ5_0Sdot<TOps, Q5SpreadTable>(p, x, k);
 
-    /// <summary>Whether the Q5_0 dots of form <typeparamref name="TOps"/> take <see cref="Q5SpreadCompare"/> (else <see cref="Q5SpreadTable"/>).</summary>
+    /// <summary>Whether the Q5_0 / Q5_1 dots of form <typeparamref name="TOps"/> take <see cref="Q5SpreadCompare"/> (else <see cref="Q5SpreadTable"/>).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool UsesQ5SpreadCompare<TOps>()
         where TOps : struct, IIntDotSdotOps => s_q5Spread ?? typeof(TOps) != typeof(IntDotSdotWidenNeon);
 
     /// <summary>
     /// <c>SHARPLIGHT_CPU_Q5_SPREAD</c>: <c>cmtst</c> = true (<see cref="Q5SpreadCompare"/> on every form), <c>table</c> = false
-    /// (<see cref="Q5SpreadTable"/> on every form), unset = null (per form, see <see cref="DotQ5_0Sdot{TOps}"/>; A/B, #326 / #342).
+    /// (<see cref="Q5SpreadTable"/> on every form), unset = null (per form, see <see cref="DotQ5_0Sdot{TOps}"/>; A/B, #326 / #342; Q5_1 alike, #348).
     /// </summary>
     private static readonly bool? s_q5Spread = FeatureToggles.Read("SHARPLIGHT_CPU_Q5_SPREAD") switch
     {

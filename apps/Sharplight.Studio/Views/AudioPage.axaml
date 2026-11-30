@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:au="using:Sharplight.Studio.ViewModels.Audio"
              xmlns:iv="using:Sharplight.Studio.Views.Inference"
+             xmlns:views="using:Sharplight.Studio.Views"
              x:Class="Sharplight.Studio.Views.AudioPage"
              x:DataType="au:AudioPageViewModel">
   <iv:InferenceFrame>
@@ -28,6 +29,11 @@
                 <TextBlock Classes="muted" Text="Drop an audio file here or choose one." IsVisible="{Binding !HasAudio}" TextWrapping="Wrap" />
               </StackPanel>
             </DockPanel>
+            <Panel IsVisible="{Binding NeedsAudio}">
+              <Panel IsVisible="{Binding HasAudio}">
+                <views:AudioPlayerView DataContext="{Binding InputPlayer}" />
+              </Panel>
+            </Panel>
             <TextBox Text="{Binding Labels}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="140" VerticalContentAlignment="Top" IsVisible="{Binding IsTagging}"
                      PlaceholderText="One candidate text per line" />
             <StackPanel Orientation="Horizontal" Spacing="10">
@@ -42,10 +48,12 @@
           <StackPanel Spacing="10">
             <TextBlock Classes="h2" Text="Result" />
             <TextBlock Classes="muted" Text="The result appears here once the run is done." IsVisible="{Binding !HasResult}" />
-            <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8" IsVisible="{Binding HasReconstruction}">
-              <Button Classes="accent small" Command="{Binding PlayCommand}" Content="{Binding PlayText}" />
-              <Button Classes="small" Content="Save as WAV" Command="{Binding SaveCommand}" />
-            </WrapPanel>
+            <StackPanel Spacing="8" IsVisible="{Binding HasReconstruction}">
+              <views:AudioPlayerView DataContext="{Binding ResultPlayer}" />
+              <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
+                <Button Classes="small" Content="Save as WAV" Command="{Binding SaveCommand}" />
+              </WrapPanel>
+            </StackPanel>
             <ItemsControl ItemsSource="{Binding Tags}" IsVisible="{Binding IsTagging}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="au:TagScoreViewModel">
@@ -62,11 +70,11 @@
             <ItemsControl ItemsSource="{Binding StemResults}" IsVisible="{Binding IsSeparation}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="au:StemViewModel">
-                  <WrapPanel Orientation="Horizontal" ItemSpacing="8" Margin="0,3">
-                    <TextBlock Text="{Binding Name}" Width="90" VerticalAlignment="Center" FontWeight="Medium" />
-                    <Button Classes="small" Content="Play" Command="{Binding PlayCommand}" />
-                    <Button Classes="small" Content="Save as WAV" Command="{Binding SaveCommand}" />
-                  </WrapPanel>
+                  <Grid ColumnDefinitions="90,*,Auto" ColumnSpacing="8" Margin="0,3">
+                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" FontWeight="Medium" />
+                    <views:AudioPlayerView Grid.Column="1" DataContext="{Binding Player}" />
+                    <Button Grid.Column="2" Classes="small" Content="Save as WAV" Command="{Binding SaveCommand}" VerticalAlignment="Center" />
+                  </Grid>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>

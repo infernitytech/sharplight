@@ -9,8 +9,14 @@ internal sealed class FakeAudio : IAudioPlayer, IAudioRecorder
 
     public string Description => IsAvailable ? "Fake audio." : "No audio device.";
 
-    /// <summary>Files played so far.</summary>
-    public List<string> Played { get; } = [];
+    /// <summary>The shared volume (in memory).</summary>
+    public AudioPlaybackHub Hub { get; } = new();
+
+    /// <summary>Audio played so far through <see cref="PlayAsync"/>.</summary>
+    public List<Sharplight.Audio.AudioBuffer> Played { get; } = [];
+
+    /// <summary>The transport of the last <see cref="PlayAsync"/>.</summary>
+    public AudioTransport? LastTransport { get; private set; }
 
     /// <summary>Gates playback: when set, <see cref="PlayAsync"/> waits for it (or cancellation).</summary>
     public TaskCompletionSource? PlayGate { get; set; }
@@ -18,13 +24,17 @@ internal sealed class FakeAudio : IAudioPlayer, IAudioRecorder
     /// <summary>What a recording writes to the file when it stops.</summary>
     public Action<string>? OnRecorded { get; set; }
 
-    public async Task PlayAsync(string path, CancellationToken cancellationToken)
+    public async Task PlayAsync(Sharplight.Audio.AudioBuffer audio, AudioTransport transport, CancellationToken cancellationToken)
     {
-        Played.Add(path);
+        Played.Add(audio);
+        LastTransport = transport;
         if (PlayGate is { } gate)
         {
             await gate.Task.WaitAsync(cancellationToken);
         }
+
+        transport.TakeSeek(out _);
+        transport.Report(audio.Duration);
     }
 
     /// <summary>The buffers played through <see cref="PlayStreamAsync"/>, in order.</summary>

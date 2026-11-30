@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sp="using:Sharplight.Studio.ViewModels.Speech"
              xmlns:iv="using:Sharplight.Studio.Views.Inference"
+             xmlns:views="using:Sharplight.Studio.Views"
              x:Class="Sharplight.Studio.Views.SpeakPage"
              x:DataType="sp:SpeakPageViewModel">
   <iv:InferenceFrame>
@@ -60,14 +61,19 @@
           <StackPanel Spacing="10">
             <TextBlock Classes="h2" Text="Audio" />
             <TextBlock Classes="muted" Text="The speech appears here once it is generated." IsVisible="{Binding !HasResult}" />
-            <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8" IsVisible="{Binding HasResult}">
-              <Button Classes="accent small" Command="{Binding PlayCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsPlaying}">
+              <Button Classes="small" Command="{Binding StopLiveCommand}">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                  <Path Classes="icon" Data="{StaticResource IconPlay}" Width="12" Height="12" IsVisible="{Binding !IsPlaying}" />
-                  <Path Classes="icon" Data="{StaticResource IconStop}" Width="12" Height="12" IsVisible="{Binding IsPlaying}" />
-                  <TextBlock Text="{Binding PlayText}" />
+                  <Path Classes="icon" Data="{StaticResource IconStop}" Width="12" Height="12" />
+                  <TextBlock Text="Stop live playback" />
                 </StackPanel>
               </Button>
+              <views:AudioVolumeView DataContext="{Binding Player.Hub}" />
+            </StackPanel>
+            <Panel IsVisible="{Binding HasResult}">
+              <views:AudioPlayerView DataContext="{Binding Player}" />
+            </Panel>
+            <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8" IsVisible="{Binding HasResult}">
               <Button Classes="small" Content="Save as WAV" Command="{Binding SaveCommand}" />
               <Button Classes="small" Content="Open in the system player" Command="{Binding OpenResultCommand}" />
             </WrapPanel>

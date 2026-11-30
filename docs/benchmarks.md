@@ -23777,7 +23777,7 @@ End to end: Qwen3-0.6B Q8_0 re-quantized with `sharplight-convert quantize -t q5
 ISA and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`; `IntDotSdotTests` covers the five formats (random rows, ggml fixture
 records, two rows vs one). The `int-dot neondot` / `int-dot neon` notices of the next macos.yml run carry the Arm64 numbers.
 
-### 184.1 Arm64 numbers from CI (#345): all five fused forms beat decode + dot on the N2 (1.2-2.8x); Q5_1 takes the table spread (#396)
+### 184.1 Arm64 numbers from CI (#345): all five fused forms beat decode + dot on the N2 (1.2-2.8x); Q5_1 takes the table spread (#396) — Q5_1 spread default superseded by §184.2
 
 `macos.yml` run [46239182931](https://github.com/infernitytech/sharplight/actions/runs/46239182931) on main, commit 28f9b18c (the
 first with #328 and #327's row pairs, before #342's per-form Q5_0 spread), job `linux-arm64` (Neoverse N2, 4 vCPU); raw annotations
@@ -23850,7 +23850,38 @@ Tests on the Arm64 runners in this run: Sharplight.Cpu.Tests 2382 passed / 0 fai
 [46307700909](https://github.com/infernitytech/sharplight/actions/runs/46307700909) (4c2d463a, with #342) repeats the five rows
 within 0.1 GB/s (Q5_1 still on the table there: 4.4 / 3.5 GB/s) and its Arm64 tests are green again (2398 / 0 on the N2, 354 / 0
 on `neon`). The M1's rows of that run (`macos` job) are in
-[`bench/results/arm64-349/`](../bench/results/arm64-349) and §183.2.
+[`bench/results/arm64-349/`](../bench/results/arm64-349) and §183.2; Q5_1's spread on the M1: §184.2.
+
+### 184.2 Q5_1's spread with the M1 rows: the register form on `neondot` again (#348) (macos.yml runs of 2026-11-29 / 30)
+
+§184.1's two decisions (#396, #426) used the N2 only. The int-dot notices of the macOS job of the same runs, read through the API
+([`bench/results/arm64-348/`](../bench/results/arm64-348)), and the N2 job of the newer run
+[46391135587](https://github.com/infernitytech/sharplight/actions/runs/46391135587) (2fbfffc0; its macOS job was still running), one
+thread, K = 1024, table / cmtst GB/s (cmtst's speed over the table's, 1 / the printed ratio):
+
+| run | Q5_1 `neondot` | Q5_1 `neon` | Q5_0 `neondot` | Q5_0 `neon` |
+| --- | --- | --- | --- | --- |
+| M1 46317118261 | 5.8 / 6.2 (1.08x) | 5.3 / 5.5 (1.03x) | 4.9 / 10.1 (2.08x) | 7.6 / 5.3 (0.70x) |
+| M1 46328547718 | 5.7 / 6.1 (1.08x) | 5.3 / 5.5 (1.03x) | 5.1 / 10.8 (2.08x) | 7.3 / 5.4 (0.75x) |
+| M1 46355779625 | 5.8 / 6.1 (1.06x) | 5.1 / 5.3 (1.04x) | 9.0 / 10.4 (1.16x) | 7.0 / 5.5 (0.78x) |
+| N2 46317118261 (fast runner) | 6.0 / 5.4 (0.90x) | 4.1 / 3.9 (0.93x) | 4.6 / 6.3 (1.39x) | 4.4 / 3.7 (0.84x) |
+| N2 46328547718 | 4.4 / 4.6 (1.04x) | 3.5 / 3.5 (0.98x) | 6.3 / 6.1 (0.97x) | 3.9 / 3.9 (1.00x) |
+| N2 46391135587 | 4.4 / 4.6 (1.04x) | 3.5 / 3.5 (0.99x) | 6.3 / 6.1 (0.97x) | 3.9 / 3.9 (1.00x) |
+
+On `neondot` cmtst is ahead in five of the six Q5_1 pairs: 1.06-1.08x on the M1 every time, 1.04x on the N2 twice; the exception is
+the fast runner whose run #396 decided on. The gain is nowhere near Q5_0's (Q5_1's mins term hides most of the spread), but it is
+consistent on the M1, the host this path matters most for, so since #348 Q5_1 takes Q5_0's per-form rule (`UsesQ5SpreadCompare<TOps>()`:
+`Q5SpreadCompare` on the sdot forms, `Q5SpreadTable` on `neon`). It costs up to 10 % on an N2 like that fast runner's. `neon` stays on
+the table: cmtst is 1.03-1.04x on the M1 (which runs `neondot` anyway) but 0.93-0.99x on the N2.
+
+Row pairs: run 46317118261, the only one so far with cmtst as Q5_1's default, had Q5_1's `neondot` pairs at 7.3 GB/s on the M1
+(1.21x of the one-row 6.0; with the table 5.7, 0.99-1.00x) and 5.6 on the N2 (1.05x of 5.4; with the table 0.97x). §183.1's exclusion
+of Q5_1 from `IntDot.PrefersFusedDot2` was measured on the table; whether pairs should come back on `neondot` is left to the next
+macos.yml run (#350; decode gains little from pairs, §183.2). No other `ISdotBlock32` has a fifth bit, and Q5_K merges its by shifts.
+
+Tests: `IntDotSdotTests` / `IntDotTests` at `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` with
+`SHARPLIGHT_CPU_Q5_SPREAD` unset, `table` and `cmtst`; `Q5SpreadsMatch` also checks both rows of the two-row dot. The x86 emulation's
+own spread lines (Ryzen 9 7950X, shared host): Q5_1 6.5-6.7 / 6.9 GB/s, Q5_0 8.8-9.3 / 8.6-8.9.
 
 ## 185. ONNX CPU: yolov10n PSA's `/model.10/Concat` with no copy left (the Split source `cv1` writes into the concat too, the ffn residual over its dead Split half; Concat 5 → 4 ops, 0.291-0.311 → 0.261-0.287 ms; whole-model minima within the host's noise) (AMD EPYC 7663, 8 threads, loaded shared host) (2026-11-29)
 

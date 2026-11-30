@@ -146,7 +146,7 @@ public unsafe class IntDotSdotTests
         }
     }
 
-    /// <summary>Both fifth-bit spreads (<see cref="Q5SpreadTable"/>, <see cref="Q5SpreadCompare"/>) give the same bits on every form, for Q5_0 and Q5_1 (#345).</summary>
+    /// <summary>Both fifth-bit spreads (<see cref="Q5SpreadTable"/>, <see cref="Q5SpreadCompare"/>) give the same bits on every form, for Q5_0 and Q5_1 (#345), as the default one- and two-row dots (#348).</summary>
     [Theory]
     [InlineData("q5_0", 32), InlineData("q5_0", 224), InlineData("q5_0", 896), InlineData("q5_1", 32), InlineData("q5_1", 224), InlineData("q5_1", 896)]
     public void Q5SpreadsMatch(string type, int k)
@@ -169,6 +169,10 @@ public unsafe class IntDotSdotTests
                     byte* p = w + r * rowBytes;
                     Assert.Equal(Q5Row((string)form[0], format, false, p, row.Q8, k), Q5Row((string)form[0], format, true, p, row.Q8, k));
                     Assert.Equal(OneRow((string)form[0], format, p, row.Q8, k), Q5Row((string)form[0], format, true, p, row.Q8, k));
+                    byte* next = w + (r + 1) % Rows * rowBytes;
+                    TwoRows((string)form[0], format, p, next, row.Q8, k, out float first, out float second);
+                    Assert.Equal(Q5Row((string)form[0], format, true, p, row.Q8, k), first);
+                    Assert.Equal(Q5Row((string)form[0], format, true, next, row.Q8, k), second);
                 }
             }
         }

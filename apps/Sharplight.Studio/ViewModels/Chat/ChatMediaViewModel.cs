@@ -53,6 +53,9 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
         _ = RefreshVoicesAsync();
     }
 
+    /// <summary>The volume answers are read at (shared by every player in Studio).</summary>
+    public AudioPlaybackHub Hub => _services.Player.Hub;
+
     /// <summary>The voices of the chosen speech-synthesis model (<see cref="DefaultVoice"/> first); only the default when the model offers none.</summary>
     public ObservableCollection<string> Voices { get; }
 
@@ -262,6 +265,7 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
         var speech = new CancellationTokenSource();
         _speech = speech;
         IsSpeaking = true;
+        _services.Player.Hub.Claim(this, StopSpeaking);
         try
         {
             await Task.Run(async () =>
@@ -284,6 +288,7 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
             {
                 _speech = null;
                 IsSpeaking = false;
+                _services.Player.Hub.Release(this);
             }
 
             speech.Dispose();
