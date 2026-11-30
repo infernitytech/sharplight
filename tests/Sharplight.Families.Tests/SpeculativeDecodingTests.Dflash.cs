@@ -95,16 +95,18 @@ public partial class SpeculativeDecodingTests
     }
 
     /// <summary>
-    /// A released target and its DFlash drafter (opt-in: <c>SHARPLIGHT_TEST_DFLASH_TARGET</c> and <c>SHARPLIGHT_TEST_DFLASH_DRAFTER</c>,
-    /// optionally <c>SHARPLIGHT_TEST_DFLASH_DRAFTS</c>): greedy output of a raw text prompt with speculation equals the output without,
-    /// and the acceptance rate is reported (to compare with llama.cpp's <c>llama-speculative-simple</c> on the same prompt).
+    /// A released target and its DFlash drafter (opt-in: <c>SHARPLIGHT_TEST_DFLASH_TARGET</c> and <c>SHARPLIGHT_TEST_DFLASH_DRAFTER</c>, a GGUF
+    /// file or an HF checkpoint folder, optionally <c>SHARPLIGHT_TEST_DFLASH_DRAFTS</c>; on the GPU, CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>): greedy
+    /// output of a raw text prompt with speculation equals the output without, and the acceptance rate is reported (to compare with
+    /// llama.cpp's <c>llama-speculative-simple</c> on the same prompt). Inkling-2-Mini (#193): the ggml-org IQ4_NL GGUF with
+    /// incoai/Inkling-2-Mini-DFlash2.
     /// </summary>
     [Fact]
     public async Task DflashDrafter_RealCheckpoint_GreedyOutput_Matches_NonSpeculativeDecoding()
     {
         string? target = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_DFLASH_TARGET");
         string? drafter = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_DFLASH_DRAFTER");
-        Assert.SkipUnless(target is not null && drafter is not null && File.Exists(target) && File.Exists(drafter),
+        Assert.SkipUnless(target is not null && drafter is not null && File.Exists(target) && (File.Exists(drafter) || Directory.Exists(drafter)),
             "SHARPLIGHT_TEST_DFLASH_TARGET / SHARPLIGHT_TEST_DFLASH_DRAFTER not set");
         int drafts = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_DFLASH_DRAFTS"), out int d) ? d : 7;
         using var device = OpenDevice(vulkan: true);

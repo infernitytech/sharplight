@@ -210,7 +210,15 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
                 }
             }
 
-            weights[canonical ?? throw new InvalidDataException($"dflash: unexpected tensor '{name}'.")] = tensor.ToWeightInfo().As(canonical);
+            if (canonical is null)
+            {
+                throw new InvalidDataException($"dflash: unexpected tensor '{name}'.");
+            }
+
+            // Norms, sinks and the convolution base kernels are element-wise operands: f32, as llama.cpp's converter writes them.
+            var info = tensor.ToWeightInfo();
+            weights[canonical] = info.Shape.Rank <= 1 || canonical.EndsWith(".conv.base", StringComparison.Ordinal)
+                ? HfTransforms.ToF32(info, canonical) : info.As(canonical);
         }
 
         var ropeDim = DecoderHfMapping.RopeDim(c, c.GetInt("head_dim") ?? c.GetInt("hidden_size")!.Value / c.GetInt("num_attention_heads")!.Value);

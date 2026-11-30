@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Architectures;
 using Sharplight.Cpu;
+using Sharplight.Cuda;
 using Sharplight.Graph;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
@@ -252,11 +253,14 @@ public partial class SpeculativeDecodingTests
             return cpu.OpenDevice(cpu.GetDevices()[0]);
         }
 
-        var p = new VulkanProvider();
-        Assert.SkipUnless(p.CheckAvailability().IsAvailable, "Vulkan is not available");
+        // The GPU cases run on Vulkan, or on CUDA with SHARPLIGHT_TEST_PROVIDER=cuda (hosts without a working Vulkan ICD).
+        IExecutionProvider p = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
+            ? new CudaProvider()
+            : new VulkanProvider();
+        Assert.SkipUnless(p.CheckAvailability().IsAvailable, $"{p.Name} is not available");
         var devs = p.GetDevices();
         var dev = devs.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devs.FirstOrDefault();
-        Assert.SkipWhen(dev is null, "no Vulkan device");
+        Assert.SkipWhen(dev is null, $"no {p.Name} device");
         return p.OpenDevice(dev!);
     }
 }
