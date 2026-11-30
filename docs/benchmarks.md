@@ -28250,3 +28250,58 @@ SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplig
 bench/results/s247/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl
 ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --profile
 ```
+
+## 248. Conv store epilogues with scalar and per-channel operands (#467): raft-large's mask-head `Mul 0.25` runs in the conv's store, 12 launches (0.27 ms) per pass gone, strict GPU time -0.6 %, fast -1.0 % (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Follow-up of §228. `FoldConvEpilogues` accepted only operands of the conv output's full shape (a residual), so raft-large's mask head
+(`/mask_predictor/conv` [256 -> 576 1x1], then `Mul 0.25`) ran the conv and a separate `fused[Mul]` launch that re-read its 18 MB output,
+12 times per pass.
+
+Now an epilogue group may read, besides the conv value and at most one residual, up to two f32 operands that are scalars (every
+dimension 1) or per-output-channel vectors ([O, 1, 1] or [1, O, 1, 1]) (`ConvEpilogueArgKind`, `MaxConvEpilogueArgs`, as the matmul
+epilogues' scalars and row vectors). The generated function is `conv_epi(m0, r0, a0, a1)`; the kernels' params carry `e0` / `e1` after
+`res` (`EPI_ARGS`, kinds `EPI_K0` / `EPI_K1`: 0 = `e[0]`, 1 = `e[o]`), and every store site calls `CONV_EPI_AT(v, r, o)` / `CONV_EPI(v, idx, o)`
+with its output channel o (conv_epilogue.slang): conv_gemm, conv_splitk_reduce (o = (i / HW) % O), conv_dw, conv_narrow, conv_cm and
+conv_cl. `SHARPLIGHT_NO_CONV_EPILOGUE=1` still turns every conv epilogue off. Outputs are unchanged (same worst RMS on every model below).
+
+### 248.1 raft-large profile (`ONNXBENCH_PROFILE_TOP=200 ... --profile`, 3 passes, `bench/results/s248/*-profile-strict.table`)
+
+| rows | main | branch |
+|---|---|---|
+| conv [256 -> 576 1x1] (36x) | 3.275 ms, min 88.0 us | 3.274 ms, min 87.4 us (`fused[Mul]`) |
+| `fused[Mul] main` (36x) | 0.804 ms, min 21.1 us | — |
+| GPU time (sum) | 110.01 ms | 108.90 ms |
+
+The multiply costs the conv nothing: its store was bound by the 18 MB write, not by arithmetic.
+
+### 248.2 Models (`bench/results/s248/ab.sh`, `ab.jsonl`: main vs branch interleaved, order swapped in round 2, 30 runs, GPU ms min of both rounds)
+
+| model | batch | precision | main | branch |
+|---|---|---|---|---|
+| raft-large | 1 | strict | 33.938 | 33.743 (-0.6 %) |
+| raft-large | 1 | fast | 22.217 | 21.991 (-1.0 %) |
+| resnet50-v1-12 | 1 / 8 | strict | 0.774 / 3.201 | 0.773 / 3.201 |
+| resnet50-v1-12 | 1 / 8 | fast | 0.465 / 1.712 | 0.463 / 1.716 |
+| yolov8n | 1 | strict / fast | 0.935 / 0.649 | 0.934 / 0.649 |
+| segformer-b0 | 1 / 8 | strict | 2.012 / 14.590 | 2.008 / 14.595 |
+| segformer-b0 | 1 / 8 | fast | 1.653 / 13.239 | 1.651 / 13.198 |
+
+The conv survey models (resnet50, yolov8n, segformer) have no conv followed by a scalar or per-channel operation that the importer
+leaves unfolded (BatchNorm folds into the weights), so they are unchanged; the fast-precision parity flags are the same on main.
+
+### 248.3 Tests
+
+`ConvEpilogueTests.ScalarAndChannelOperands` (Mul by a scalar constant, Add of an [O, 1, 1] / [1, O, 1, 1] vector, with and without a
+residual, then Relu) and `ScalarAndChannelOperandsChannelsLast` run against the CPU oracle on conv_cm with and without split-K, SIMT
+conv_gemm with and without split-K (matrix features disabled), conv_dw, conv_narrow and conv_cl with and without split-K (each path
+checked in the launch list), and assert that the group gets no launch of its own (they fail with `SHARPLIGHT_NO_CONV_EPILOGUE=1`).
+Run on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`); the `*Conv*`, `*Fusion*`, `*Concat*`, `*SplitK*`, `*Elementwise*` and `*Epilogue*`
+classes pass there. Vulkan was not run: this host has no NVIDIA Vulkan ICD.
+
+### 248.4 Reproduce
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.ConvEpilogueTests
+bench/results/s248/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl
+ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --profile
+```
