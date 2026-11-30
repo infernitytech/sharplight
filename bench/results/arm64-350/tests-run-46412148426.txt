@@ -1,0 +1,96 @@
+run 46412148426 (2026-11-30T11:45:01Z, 5f107a75, https://github.com/infernitytech/sharplight/actions/runs/46412148426)
+
+## xunit-counts (job 'Linux arm64 (Cpu)')
+
+cpu-tests: total 2534, passed 2425, failed 0, skipped 109
+cpu-neon-tests: total 358, passed 357, failed 0, skipped 1
+
+## xunit-failures metal-other-tests (job 'macOS arm64 (Metal)')
+
+Vulkan.Tests.SegmentIoTests.SharedValuesMatchTheCpu(streamMinRows: 0) | 7 device segments hold 5779556 bytes besides weights, 131072 per value
+Vulkan.Tests.SegmentIoTests.SharedValuesMatchTheCpu(streamMinRows: 16) | 8 device segments hold 6566500 bytes besides weights, 131072 per value
+Vulkan.Tests.InputStatisticsTests.GpuSumsMatchTheCpu(format: \"q8_0\") | Assert.Equal() Failure: Collections differ ↓ (pos 0) Expected: [\"down\", \"experts.down\", \"experts.gate\", \"experts.up\", \"gate\", ···] Actual: []
+Vulkan.Tests.InputStatisticsTests.GpuSumsMatchTheCpu(format: \"q4_k\") | Assert.Equal() Failure: Collections differ ↓ (pos 0) Expected: [\"down\", \"experts.down\", \"experts.gate\", \"experts.up\", \"gate\", ···] Actual: []
+
+## xunit-failures metal-quant-tests (job 'macOS arm64 (Metal)')
+
+Vulkan.Tests.TopKTests.LongRowTies(n: 24000, k: 300, largest: True, levels: 3) | Sharplight.Shaders.KernelCompilationException : Kernel topk.slang:topk_rows_sg needs 1024 threads per threadgroup; the pipeline allows 576.
+Vulkan.Tests.TopKTests.LongRowTies(n: 24000, k: 300, largest: False, levels: 3) | Sharplight.Shaders.KernelCompilationException : Kernel topk.slang:topk_rows_sg needs 1024 threads per threadgroup; the pipeline allows 576.
+Vulkan.Tests.TopKTests.LongRowTies(n: 30000, k: 513, largest: True, levels: 64) | Sharplight.Shaders.KernelCompilationException : Kernel topk.slang:topk_rows_sg needs 1024 threads per threadgroup; the pipeline allows 448.
+Vulkan.Tests.TopKTests.Rows(n: 24000, k: 300, largest: True, seed: 1, disableSubgroups: False) | Sharplight.Shaders.KernelCompilationException : Kernel topk.slang:topk_rows_sg needs 1024 threads per threadgroup; the pipeline allows 576.
+Vulkan.Tests.TopKTests.Rows(n: 24000, k: 300, largest: False, seed: 2, disableSubgroups: False) | Sharplight.Shaders.KernelCompilationException : Kernel topk.slang:topk_rows_sg needs 1024 threads per threadgroup; the pipeline allows 576.
+
+## xunit-counts (job 'macOS arm64 (Metal)')
+
+metal-unit-tests: total 11, passed 9, failed 0, skipped 2
+metal-core-tests: total 998, passed 997, failed 0, skipped 1
+metal-attention-tests: total 129, passed 129, failed 0, skipped 0
+metal-quant-tests: total 632, passed 626, failed 5, skipped 1
+metal-other-tests: total 714, passed 642, failed 4, skipped 68
+
+## xunit-exit metal-other-tests (job 'macOS arm64 (Metal)')
+
+metal-other-tests: exit code 1 (xUnit: failed tests or errors, or an exception in the runner)
+suspicious lines:
+Sharplight.Vulkan.Tests.DeviceLifetimeTests.ModelOfADisposedDeviceThrowsInsteadOfCrashing [SKIP]
+Sharplight.Vulkan.Tests.MemoryLimitsTests.SmallDeviceFailsWithAClearError [SKIP]
+Sharplight.Vulkan.Tests  Total: 714, Errors: 0, Failed: 4, Skipped: 68, Not Run: 0, Time: 680.623s
+last 25 lines:
+    Sharplight.Vulkan.Tests.InputStatisticsTests.GpuSumsMatchTheCpu(format: "q4_k") [FAIL]
+      Assert.Equal() Failure: Collections differ
+                 ↓ (pos 0)
+      Expected: ["down", "experts.down", "experts.gate", "experts.up", "gate", ···]
+      Actual:   []
+      Stack Trace:
+        /_/tests/Sharplight.Vulkan.Tests/InputStatisticsTests.cs(50,0): at Sharplight.Vulkan.Tests.InputStatisticsTests.GpuSumsMatchTheCpu(String format)
+           at InvokeStub_InputStatisticsTests.GpuSumsMatchTheCpu(Object, Span`1)
+           at System.Reflection.MethodBaseInvoker.InvokeWithOneArg(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+    Sharplight.Vulkan.Tests.TwoStagePrecompilationTests.PortableStageGeneratesSpirvForTheProfileWithoutTheDriver [SKIP]
+      Tests Vulkan internals; the provider under test is metal
+    Sharplight.Vulkan.Tests.TwoStagePrecompilationTests.WithoutKernelBinariesTheDeviceCodeIsAValidatedPipelineCache [SKIP]
+      Tests Vulkan internals; the provider under test is metal
+    Sharplight.Vulkan.Tests.TwoStagePrecompilationTests.AWarmArtifactStoreServesAModelWithoutAPackageWithoutCompiling [SKIP]
+      Tests Vulkan internals; the provider under test is metal
+    Sharplight.Vulkan.Tests.TwoStagePrecompilationTests.DeviceStageRejectsPortableCodeOfAnotherProfile [SKIP]
+      Tests Vulkan internals; the provider under test is metal
+    Sharplight.Vulkan.Tests.TwoStagePrecompilationTests.DamagedForeignOrStaleKernelBinariesAreIgnored [SKIP]
+      Tests Vulkan internals; the provider under test is metal
+    Sharplight.Vulkan.Tests.TwoStagePrecompilationTests.DeviceStageProducesKernelBinariesThatLoadsUseWithoutCompiling [SKIP]
+      Tests Vulkan internals; the provider under test is metal
+  Finished:    Sharplight.Vulkan.Tests (ID = '602a4fb78a523927b644ebf1e72c54ef6597f522034ede5d1e838b7848a02345')
+=== TEST EXECUTION SUMMARY ===
+   Sharplight.Vulkan.Tests  Total: 714, Errors: 0, Failed: 4, Skipped: 68, Not Run: 0, Time: 680.623s
+
+
+## xunit-exit metal-quant-tests (job 'macOS arm64 (Metal)')
+
+metal-quant-tests: exit code 1 (xUnit: failed tests or errors, or an exception in the runner)
+suspicious lines:
+Sharplight.Vulkan.Tests  Total: 632, Errors: 0, Failed: 5, Skipped: 1, Not Run: 0, Time: 628.248s
+last 25 lines:
+[mtl] fallback 5, segment 0: Kernel topk.slang:topk_rows_sg needs 1024 threads per threadgroup; the pipeline allows 576.; compiling it again without matrix_f16_8x8, int_dot
+    Sharplight.Vulkan.Tests.TopKTests.Rows(n: 24000, k: 300, largest: False, seed: 2, disableSubgroups: False) [FAIL]
+      Sharplight.Shaders.KernelCompilationException : Kernel topk.slang:topk_rows_sg needs 1024 threads per threadgroup; the pipeline allows 576.
+      Stack Trace:
+        /_/src/Sharplight.Metal/MetalDevice.cs(291,0): at Sharplight.Metal.MetalDevice.CreatePipeline(CompiledKernel kernel)
+           at System.Lazy`1.ViaFactory(LazyThreadSafetyMode mode)
+        --- End of stack trace from previous location ---
+           at System.Lazy`1.CreateValue()
+        /_/src/Sharplight.Metal/MetalDevice.cs(235,0): at Sharplight.Metal.MetalDevice.<>c__DisplayClass73_0.<CreatePipelines>b__0(CompiledKernel kernel)
+        /_/src/Sharplight.Shaders/LoadThreads.cs(59,0): at Sharplight.Shaders.LoadThreads.<>c__DisplayClass7_0`1.<ForEachAsync>g__Work|0()
+        --- End of stack trace from previous location ---
+        /_/src/Sharplight.Metal/MetalDevice.cs(212,0): at Sharplight.Metal.MetalDevice.CompileProgram(GraphSegment segment, CompileOptions options)
+        /_/src/Sharplight.Metal/MetalDevice.cs(175,0): at Sharplight.Metal.MetalDevice.Compile(GraphSegment segment, CompileOptions options)
+        /_/src/Sharplight.Core/Runtime/CompiledModel.cs(472,0): at Sharplight.Runtime.CompiledModel.CompilePlaced(ComputeGraph graph, PlacementOptions placement, Boolean retryOnStreamingOom, StrongBox`1 shortfall)
+        /_/src/Sharplight.Core/Runtime/CompiledModel.cs(339,0): at Sharplight.Runtime.CompiledModel.Compile(ComputeGraph graph, PlacementOptions placement)
+        /_/tests/Sharplight.Vulkan.Tests/Diff.cs(37,0): at Sharplight.Vulkan.Tests.Diff.Compile(IComputeDevice dev, ComputeGraph g, Int64 maxTokens, Int64 ctx, IReadOnlySet`1 disabledFeatures, Boolean allowReducedPrecision, Boolean cpuFallback, Int64 rowInvariantRows, MatrixPrecision precision, MatM
+        /_/tests/Sharplight.Vulkan.Tests/Diff.cs(177,0): at Sharplight.Vulkan.Tests.Diff.Check(String op, ComputeGraph g, IReadOnlyList`1 steps, Double atol, Double rtol, Int64 maxTokens, Int64 ctx, String what, IReadOnlySet`1 disabledFeatures, Boolean allowReducedPrecision, Boolean cpuFallback, Act
+        /_/tests/Sharplight.Vulkan.Tests/Diff.cs(271,0): at Sharplight.Vulkan.Tests.Diff.Check(String op, ComputeGraph g, Step step, Double atol, Double rtol, Int64 maxTokens, Int64 ctx, String what, IReadOnlySet`1 disabledFeatures, Boolean allowReducedPrecision, MatrixPrecision precision, MatMulKer
+        /_/tests/Sharplight.Vulkan.Tests/TopKTests.cs(36,0): at Sharplight.Vulkan.Tests.TopKTests.Rows(Int32 n, Int32 k, Boolean largest, Int32 seed, Boolean disableSubgroups)
+           at InvokeStub_TopKTests.Rows(Object, Span`1)
+           at System.Reflection.MethodBaseInvoker.InvokeWithManyArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+  Finished:    Sharplight.Vulkan.Tests (ID = '602a4fb78a523927b644ebf1e72c54ef6597f522034ede5d1e838b7848a02345')
+=== TEST EXECUTION SUMMARY ===
+   Sharplight.Vulkan.Tests  Total: 632, Errors: 0, Failed: 5, Skipped: 1, Not Run: 0, Time: 628.248s
+
+
