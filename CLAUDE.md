@@ -637,8 +637,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Verification speed: Q8_0 / FP8 verification rows run the f32 split-K matvec at 2-8 columns; on NVIDIA Vulkan that is slow
   unless a workgroup computes several output rows (`InvariantSplitKMatvecRows`, #153, benchmarks §131; check SpecBench k = 1 / 3
   after touching matvec lowering or after driver updates: a slowdown there once went unnoticed for two weeks).
-  Projections sharing x (q / k / v) run one `matvec_sk_multi` launch at one row and in the row-invariant buckets (#156); each
-  member keeps its own launch's K split, rows per workgroup and fma chain (`MultiMatvecVariant`), which is what keeps it bit-identical.
+  Projections sharing x (q / k / v) run one `matvec_sk_multi` launch at one row and in the row-invariant 2-row bucket (#156, benchmarks
+  §216; `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS`, run `SharedInputMatMul` with it at 8 too); each member keeps its own launch's K split, rows per
+  workgroup and fma chain (`MultiMatvecVariant`), which keeps it bit-identical. Judge launch merging by unprofiled steps: timestamps keep
+  separate launches from overlapping, so `--profile` sums overstate the gain. `bench/*` projects are not in Sharplight.slnx: build them
+  explicitly before an A/B, or it measures stale binaries. On fedora-blackwell the NVIDIA GPU is Vulkan index 1 (`SHARPLIGHT_VK_DEVICES=1`; 0 is RADV).
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
   int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6), f32 matvec on CUDA / Metal (faster there); true / false
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.

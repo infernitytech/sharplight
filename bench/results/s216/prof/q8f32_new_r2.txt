@@ -1,0 +1,86 @@
+device: vulkan:1 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+decoder: MultiSequenceDecoder, slots 4, vocab 248320, device sampling: True, KV paged 512 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 100 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 32.1 | 821 / 596 | 20.89 / 21.10, 20.76; mean 21.13 ± 0.14 |
+--- profile batch 1 (greedy)
+GPU time 416.88 ms
+   151.034 ms  36.2%   1280x  min    114.2 us  matmul2 [5120→17408]x2 q8_0r fused[Silu,Mul] matvec_sk T=1,1,1
+    84.494 ms  20.3%   1280x  min     62.6 us  matmul [17408→5120] q8_0r matvec_sk T=1,1,1
+    55.916 ms  13.4%    960x  min     55.6 us  matmul [5120→10240+6144] q8_0r matvec_sk matvec_sk_multi T=1,1,1
+    33.572 ms   8.1%   1280x  min     25.3 us  matmul [6144→5120] q8_0r matvec_sk T=1,1,1
+    16.571 ms   4.0%     20x  min    824.0 us  matmul [5120→248320] q8_0r matvec_sk T=1,1,1
+    16.514 ms   4.0%    320x  min     49.6 us  matmul [5120→12288+1024+1024] q8_0r matvec_sk matvec_sk_multi T=1,1,1
+    14.445 ms   3.5%   2560x  min      5.0 us  fused[Add]+RmsNorm main T=1,1,1
+     9.377 ms   2.2%   1920x  min      3.8 us  matmul [5120→48] q8_0r matvec_sk T=1,1,1
+     7.246 ms   1.7%    960x  min      6.5 us  delta_rule delta_rule T=1,1,1
+     5.185 ms   1.2%    320x  min     15.2 us  attention fa_mqa T=1,1,1
+     3.937 ms   0.9%    960x  min      3.4 us  conv1d conv1d T=1,1,1
+     3.930 ms   0.9%    960x  min      3.8 us  RmsNorm+fused[Silu,Mul] main T=1,1,1
+     3.475 ms   0.8%    960x  min      2.0 us  fused[Add,Softplus,Mul] main T=1,1,1
+     3.472 ms   0.8%    960x  min      1.6 us  fused[Sigmoid] main T=1,1,1
+     1.962 ms   0.5%    320x  min      5.1 us  rope+norm+cache_write rope_row T=1,1,1
+     1.490 ms   0.4%    320x  min      4.1 us  rope+norm rope_row T=1,1,1
+     1.313 ms   0.3%    320x  min      3.8 us  attention combine decode_combine T=1,1,1
+     1.311 ms   0.3%    320x  min      3.1 us  cache_write cache_write T=1,1,1
+     0.733 ms   0.2%     20x  min     36.4 us  sample sample T=1,1,1
+     0.655 ms   0.2%    320x  min      2.0 us  fused[Sigmoid,Mul] main T=1,1,1
+     0.166 ms   0.0%     40x  min      3.6 us  gather gather T=1,1,1
+     0.086 ms   0.0%     20x  min      4.1 us  RmsNorm main T=1,1,1
+
+| 2 | 24.2 | 821 / 596 | 23.75 / 24.01, 23.63; mean 24.04 ± 0.14 |
+--- profile batch 2 (greedy)
+GPU time 474.53 ms
+   172.095 ms  36.3%   1280x  min    126.6 us  matmul2 [5120→17408]x2 q8_0r fused[Silu,Mul] matvec_sk T=2,2,2
+    94.918 ms  20.0%   1280x  min     71.2 us  matmul [17408→5120] q8_0r matvec_sk T=2,2,2
+    68.018 ms  14.3%    960x  min     65.9 us  matmul [5120→10240+6144] q8_0r matvec_sk matvec_sk_multi T=2,2,2
+    35.785 ms   7.5%   1280x  min     27.4 us  matmul [6144→5120] q8_0r matvec_sk T=2,2,2
+    20.587 ms   4.3%    320x  min     61.8 us  matmul [5120→12288+1024+1024] q8_0r matvec_sk matvec_sk_multi T=2,2,2
+    17.366 ms   3.7%     20x  min    846.5 us  matmul [5120→248320] q8_0r matvec_sk T=2,2,2
+    14.803 ms   3.1%   2560x  min      4.9 us  fused[Add]+RmsNorm main T=2,2,2
+    13.280 ms   2.8%   1920x  min      5.7 us  matmul [5120→48] q8_0r matvec_sk T=2,2,2
+     9.770 ms   2.1%    960x  min      9.6 us  delta_rule delta_rule T=2,2,2
+     5.191 ms   1.1%    320x  min     15.2 us  attention fa_mqa T=2,2,2
+     3.929 ms   0.8%    960x  min      3.6 us  conv1d conv1d T=2,2,2
+     3.922 ms   0.8%    960x  min      3.0 us  RmsNorm+fused[Silu,Mul] main T=2,2,2
+     3.482 ms   0.7%    960x  min      2.0 us  fused[Sigmoid] main T=2,2,2
+     3.463 ms   0.7%    960x  min      2.0 us  fused[Add,Softplus,Mul] main T=2,2,2
+     1.968 ms   0.4%    320x  min      5.1 us  rope+norm+cache_write rope_row T=2,2,2
+     1.512 ms   0.3%    320x  min      3.8 us  rope+norm rope_row T=2,2,2
+     1.443 ms   0.3%    320x  min      4.1 us  attention combine decode_combine T=2,2,2
+     1.312 ms   0.3%    320x  min      2.5 us  cache_write cache_write T=2,2,2
+     0.778 ms   0.2%     20x  min     33.1 us  sample sample T=2,2,2
+     0.657 ms   0.1%    320x  min      2.0 us  fused[Sigmoid,Mul] main T=2,2,2
+     0.164 ms   0.0%     40x  min      3.6 us  gather gather T=2,2,2
+     0.088 ms   0.0%     20x  min      4.1 us  RmsNorm main T=2,2,2
+
+| 3 | 30.3 | 901 / 596 | 28.19 / 28.40, 28.07; mean 28.43 ± 0.15 |
+| 4 | 35.6 | 901 / 596 | 31.22 / 31.45, 31.13; mean 31.47 ± 0.14 |
+--- profile batch 4 (greedy)
+GPU time 634.92 ms
+   224.856 ms  35.4%   1280x  min    167.5 us  matmul2 [5120→17408]x2 q8_0r fused[Silu,Mul] matvec_sk T=4,4,4
+   117.379 ms  18.5%   1280x  min     88.4 us  matmul [17408→5120] q8_0r matvec_sk T=4,4,4
+    58.089 ms   9.1%    960x  min     54.3 us  matmul [5120→10240] q8_0r matvec_sk T=4,4,4
+    52.407 ms   8.3%    960x  min     48.0 us  matmul [5120→6144] q8_0r matvec_sk T=4,4,4
+    43.332 ms   6.8%   1280x  min     31.7 us  matmul [6144→5120] q8_0r matvec_sk T=4,4,4
+    26.548 ms   4.2%    320x  min     80.7 us  matmul [5120→12288] q8_0r matvec_sk T=4,4,4
+    23.468 ms   3.7%     20x  min   1151.6 us  matmul [5120→248320] q8_0r matvec_sk T=4,4,4
+    16.808 ms   2.6%   2560x  min      5.1 us  fused[Add]+RmsNorm main T=4,4,4
+    16.701 ms   2.6%   1920x  min      7.3 us  matmul [5120→48] q8_0r matvec_sk T=4,4,4
+    15.051 ms   2.4%    960x  min     13.7 us  delta_rule delta_rule T=4,4,4
+    11.448 ms   1.8%    640x  min     15.6 us  matmul [5120→1024] q8_0r matvec_sk T=4,4,4
+     5.493 ms   0.9%    320x  min     15.9 us  attention fa_mqa T=4,4,4
+     3.941 ms   0.6%    960x  min      3.6 us  conv1d conv1d T=4,4,4
+     3.928 ms   0.6%    960x  min      3.0 us  RmsNorm+fused[Silu,Mul] main T=4,4,4
+     3.480 ms   0.5%    960x  min      2.0 us  fused[Add,Softplus,Mul] main T=4,4,4
+     3.462 ms   0.5%    960x  min      1.6 us  fused[Sigmoid] main T=4,4,4
+     1.966 ms   0.3%    320x  min      6.1 us  rope+norm+cache_write rope_row T=4,4,4
+     1.801 ms   0.3%    320x  min      4.1 us  attention combine decode_combine T=4,4,4
+     1.778 ms   0.3%    320x  min      4.3 us  rope+norm rope_row T=4,4,4
+     1.307 ms   0.2%    320x  min      2.5 us  cache_write cache_write T=4,4,4
+     0.768 ms   0.1%     20x  min     37.3 us  sample sample T=4,4,4
+     0.656 ms   0.1%    320x  min      2.0 us  fused[Sigmoid,Mul] main T=4,4,4
+     0.166 ms   0.0%     40x  min      3.6 us  gather gather T=4,4,4
+     0.086 ms   0.0%     20x  min      4.1 us  RmsNorm main T=4,4,4
+

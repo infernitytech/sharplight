@@ -15,6 +15,14 @@ public sealed partial class GraphLowerer
     /// </summary>
     private static long MultiGemmMaxRows => DiagnosticSwitches.MultiGemmMaxRows ?? 1024;
 
+    /// <summary>
+    /// Largest row-invariant bucket the multi-output matvec serves (<c>SHARPLIGHT_MULTI_MATVEC_MAX_ROWS</c>). From 3 rows the members'
+    /// own launches, which overlap (no barrier between them), are no slower than the merged one although a profile shows them slower
+    /// (timestamps keep launches from overlapping). 27B FP8 / Q8_0 f32 on an RTX PRO 6000, Vulkan steps against separate launches:
+    /// 2 rows about -0.4 %, 3 rows +0.5 to +1 %, 4 rows +0.2 to +1 %, 8 rows +0.3 to +1 %; CUDA no consistent difference (benchmarks.md section 216).
+    /// </summary>
+    private static long MultiMatvecMaxRows => DiagnosticSwitches.MultiMatvecMaxRows ?? 2;
+
     /// <summary>Most weight matrices one multi-output GEMM concatenates (splitk.slang MULTI).</summary>
     private const int MultiGemmMaxMembers = 3;
 
@@ -120,7 +128,7 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// The multi-output matvec of a group (matmul.slang <c>matvec_sk_multi</c>) for the decode steps of one row and the row-invariant
-    /// buckets (<see cref="InvariantBucket"/>: verification rows, 2-8 columns; #156): one launch
+    /// buckets (<see cref="InvariantBucket"/>: verification rows, up to <see cref="MultiMatvecMaxRows"/>; #156): one launch
     /// over the members' weights instead of one per member (Qwen3-8B-FP8 on an RTX PRO 6000: k and v alone at 6.9 µs each, ~0.6 TB/s).
     /// Each member keeps its own K split, rows per workgroup and fma chain, so every output equals its own launch's (and the batched
     /// rows of <see cref="InvariantRows"/> stay identical to single ones). Emitted when every member records a matvec of one format,
@@ -149,7 +157,7 @@ public sealed partial class GraphLowerer
         long[] widths = [.. parts.Select(pt => pt.Weight.Shape[0])];
         var variants = new List<KernelVariant>();
         long previous = 0;
-        for (long columns = 1; columns <= MatvecMaxRows; columns *= 2)
+        for (long columns = 1; columns <= Math.Min(MatvecMaxRows, MultiMatvecMaxRows); columns *= 2)
         {
             if (columns > 1 && !InvariantBucket(columns))
             {

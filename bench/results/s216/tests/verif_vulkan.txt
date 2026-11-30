@@ -1,0 +1,8 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+[37m  Discovering: Sharplight.Families.Tests
+[0m[37m  Discovered:  Sharplight.Families.Tests
+[0m[37m  Starting:    Sharplight.Families.Tests
+[0m[37m  Finished:    Sharplight.Families.Tests (ID = 'ed529b1d7f40445b27a32cc555824f5292cd04d8be0525989c8347f458b0a3bd')
+[0m[37m=== TEST EXECUTION SUMMARY ===
+[0m[37m   Sharplight.Families.Tests  Total: 5, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 38.766s
+[0m[0m
