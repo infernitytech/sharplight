@@ -1,0 +1,12 @@
+main      ok True 1.22e-04 min 3.663 gpuMin 3.021 
+batch     ok True 1.22e-04 min 3.583 gpuMin 2.962 
+no-batch  ok True 1.22e-04 min 3.638 gpuMin 3.024 
+main      ok True 1.22e-04 min 3.652 gpuMin 3.022 
+batch     ok True 1.22e-04 min 3.582 gpuMin 2.963 
+no-batch  ok True 1.22e-04 min 3.642 gpuMin 3.024 
+main      ok True 1.22e-04 min 3.653 gpuMin 3.024 
+batch     ok True 1.22e-04 min 3.582 gpuMin 2.966 
+no-batch  ok True 1.22e-04 min 3.643 gpuMin 3.027 
+main      ok True 1.22e-04 min 3.649 gpuMin 3.022 
+batch     ok True 1.22e-04 min 3.603 gpuMin 2.964 
+no-batch  ok True 1.22e-04 min 3.661 gpuMin 3.03 

@@ -442,7 +442,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   for both (one- and two-row dots alike)).
   `IntDot.FusedDot2` (two rows per activation pass, bit-identical to two `FusedDot`s; AVX2 Q4_K / Q6_K, every sdot format) drives
   `MatMulOp`'s decode rows in pairs on the sdot tiers only (#327 §183: off on AVX2, where the 8-thread decode is memory bound and the
-  lm_head was slower; on Arm64 only the `IntDot.PrefersFusedDot2` formats, i.e. not Q5_1 nor `neon`-tier Q5_0, slower in pairs on the N2, #344 §183.1; decode tok/s gains nothing from pairs on the N2, unresolved on the noisy M1 VM, #349 §183.2; `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1` overrides) and `MatMulIdOp`'s single MoE items at K ≤ 512 (`PrefersFusedDot2` formats).
+  lm_head was slower; on Arm64 only the `IntDot.PrefersFusedDot2` formats, i.e. not `neon`-tier Q5_0 / Q5_1 nor Q5_1 on the table spread, slower in pairs on the N2, #344 §183.1; Q5_1 with the cmtst spread (`neondot` default) pairs again, N2 1.02-1.05x / M1 1.21x, #350 §184.3; decode tok/s gains nothing from pairs on the N2, unresolved on the noisy M1 VM, #349 §183.2; `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1` overrides) and `MatMulIdOp`'s single MoE items at K ≤ 512 (`PrefersFusedDot2` formats).
   `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=<regex>` keeps f32 activations for matmuls whose weight name matches, for bisecting int-dot drift.
   Int-dot logits drift about 0.09 RMS from f32 on Raon-1-mini, which is less than llama.cpp CPU's own q8_K drift (0.115; #125). A CPU-only flip at a
   margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
@@ -503,6 +503,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   CPU against llama.cpp CPU on both runners (#242, docs/macos.md "CPU against llama.cpp"): `bench/arm64/cpu_vs_llama.py`; the local `gh`
   token is expired, so read results with `bench/arm64/read_ci_results.py` (anonymous check-run annotations of the public mirror);
   `--tests` prints the suites' counts and failed tests, which `tools/xunit-annotations.py` annotates in the "Failed tests" steps (#261); test steps run through `tools/xunit-run.py <name> <command>`, which annotates a non-zero exit with its code and console tail ("xunit-exit <name>", #392: xunit v3 exits 1 with 0 failed tests when its runner throws, and that is printed only to the log), also when the step timeout cancels it, and a green suite's `[Long Running Test]` lines as "xunit-slow <name>" notices (#393).
+  M1 CPU micro-benchmark notices come from `macos-bench`, the MoltenVK suites from `macos-arm64` (core) and `macos-vulkan` (the rest); keep each job's step `timeout-minutes` below its job timeout: a job that times out loses every annotation (#549).
   The M1 VM's decode moves 20-40 % between runs of the same build (sd 8-9 % within a run): compare decode on the N2 (`linux-arm64`)
   or within one run (`cpu_vs_llama.py --ab-env` interleaves the variants' decode runs, #385); the anonymous API limit is per IP and shared by the swarm's machines (#329, benchmarks §170.2).
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
@@ -760,6 +761,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   #437 (§231, patches in `bench/results/s231/`): on the RTX PRO 4500 these Q4_0 matvecs already run as fast as the same kernel standalone
   (`q4_matvec.cu`); wave-sized persistent grids, multi-wave dependent launches with an L2 prefetch, a Q4_0 repack (aligned 8 / 16-byte code
   loads) and the rotary key written into the present slice were all measured no faster. Don't redo them without a new idea.
+  Launch batches (#476, §253, `GraphLowerer.LaunchBatch.cs`): the generated one-thread-per-element kernels (`EmitGen`, `EmitElementwiseKernel`)
+  of one dependency level (≤ 2^20 threads each) run as one launch, held back until the level ends or a launch touching their memory is
+  emitted (`Emit` flushes on overlap), pointers shared per buffer + element offset. A new generated kernel stays batchable only if its body
+  indexes its pointers as `p.inN[...]` / `p.outN[...]` and does not use `dtid` / barriers / subgroup ops; `SHARPLIGHT_NO_LAUNCH_BATCH=1` off.
+  MultiHeadAttention's rotary key is now computed in its present-key slice (`TryPlanPermutedSlice`, #437's patch), so a decode step's rotary q /
+  k and present K / V copies are one launch (phi-3.5 q4f16 CUDA GPU time -1.9 %, bit-identical).
 - GPU concatenation slices (#424, benchmarks §226): 2-D conv outputs may be batch-strided slices of a channel concatenation, so every
   conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new
   conv kernel or path in `LowerConv2d` must do the same (`ConvOutputGap(y)`). Conv epilogues also read up to two scalar / per-channel operands (#467, §248: params `e0` / `e1`
@@ -820,7 +827,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Single-row f32 matvecs of a single matrix (`matvec`, `matvec_sk`, `matvec_sk_multi` members) take the chain on every target, in plain compiles
   too (#443, #284): Blackwell's Vulkan compiler contracts the plain sum differently in `matvec_sk` and `matvec_sk_multi`, and the RTX 4090's Vulkan
   compiler (K < 1024) and NVRTC (also one output row per workgroup) contract it into another sum than the chain of row-invariant compiles.
-  `RowInvarianceTests` therefore compares every case with a plain compile (`againstPlain`); keep K < 512 shapes in its cases.
+  `RowInvarianceTests` therefore compares every case with a plain compile (`againstPlain`); keep K < 512 shapes in its cases. Blackwell: §252.
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
   int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6; RTX 4090: one row 2.5 % slower, 4 rows 12-13 % faster, §158.7), f32 matvec on CUDA / Metal (faster there); true / false
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.

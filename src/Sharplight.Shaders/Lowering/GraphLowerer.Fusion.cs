@@ -1186,7 +1186,14 @@ public sealed partial class GraphLowerer
     /// Orders units by dependency level (stable within a level) so independent launches are recorded next to
     /// each other and share barriers. Units touching the same state keep their relative order.
     /// </summary>
-    private static List<LoweringUnit> Schedule(List<LoweringUnit> units)
+    private static List<LoweringUnit> Schedule(List<LoweringUnit> units) => Schedule(units, null);
+
+    /// <summary>
+    /// <see cref="Schedule(List{LoweringUnit})"/>, where a concatenation input in <paramref name="inPlace"/> (computed in its slice through
+    /// a view, <see cref="_permutedSliceInputs"/>; the concatenation's launch does not read it) puts the concatenation at the level of
+    /// the units that write the slice instead of after them, so its copies of the other inputs run next to those kernels.
+    /// </summary>
+    private static List<LoweringUnit> Schedule(List<LoweringUnit> units, Dictionary<Value, Value[]>? inPlace)
     {
         var producer = new Dictionary<Value, int>();
         for (int i = 0; i < units.Count; i++)
@@ -1210,6 +1217,19 @@ public sealed partial class GraphLowerer
             {
                 foreach (var v in n.Inputs.Concat(n.Writes))
                 {
+                    if (n.Op.Name == "Concat" && inPlace is not null && inPlace.TryGetValue(v, out var writers))
+                    {
+                        foreach (var written in writers)
+                        {
+                            if (producer.TryGetValue(written, out int w) && w != i)
+                            {
+                                lv = Math.Max(lv, units[w].Level);
+                            }
+                        }
+
+                        continue;
+                    }
+
                     if (producer.TryGetValue(v, out int p) && p != i)
                     {
                         lv = Math.Max(lv, finish[p]);

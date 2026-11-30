@@ -4,8 +4,27 @@ namespace Sharplight.Shaders.Lowering;
 
 public sealed partial class GraphLowerer
 {
-    /// <summary>Concatenation input → (concatenation output, byte offset of its slice): the producer writes into the slice directly.</summary>
-    private readonly Dictionary<Value, (Value Concat, long ByteOffset)> _concatSlices = [];
+    /// <summary>
+    /// Concatenation input → (concatenation output, byte offset of its slice, strides of the slice or null for the output's own): the
+    /// producer writes into the slice directly. Strides are set for the source of a permuted input (<see cref="TryPlanPermutedSlice"/>).
+    /// </summary>
+    private readonly Dictionary<Value, (Value Concat, long ByteOffset, long[]? Strides)> _concatSlices = [];
+
+    /// <summary>
+    /// Concatenation inputs that are views (permutations) of a value computed in the concatenation's slice
+    /// (<see cref="TryPlanPermutedSlice"/>) → the values whose kernels write that slice: the concatenation does not read the input and
+    /// is scheduled next to those kernels rather than after them.
+    /// </summary>
+    private readonly Dictionary<Value, Value[]> _permutedSliceInputs = [];
+
+    /// <summary>
+    /// Write groups (<see cref="KernelLaunch.WriteGroup"/>) of segment output buffers holding a concatenation with a permuted input computed
+    /// in place: the slice's writers and the concatenation's copies write disjoint elements of the buffer but interleaved byte ranges
+    /// (MultiHeadAttention's present key: per head the past rows, then the new row), which would otherwise order the copy after the
+    /// writers. Launches whose writes all lie in such a buffer join its group (<see cref="Emit"/>); output buffers are never reused for
+    /// other values, and reads still order against the group's writes.
+    /// </summary>
+    private readonly Dictionary<BufferDecl, object> _sliceWriteGroups = [];
 
     /// <summary>Concatenation outputs with at least one input computed in place.</summary>
     private readonly HashSet<Value> _concatSliceRoots = [];
@@ -130,6 +149,12 @@ public sealed partial class GraphLowerer
             long offset = start * rowBytes;
             long bytes = extent * rowBytes;
             start += extent;
+            if (producers.TryGetValue(input, out var view) && view.Op.Name == "Permute")
+            {
+                TryPlanPermutedSlice(concat, input, view, offset, producers, consumers, stridedWriters);
+                continue;
+            }
+
             bool produced = producers.TryGetValue(input, out var producer) && producer.Op.Category != OpCategory.View
                             && producer.Op.Name != "Concat";
             // A plain fused elementwise kernel stores each element through the output's strides with scalar stores, so it fills a slice
@@ -150,9 +175,64 @@ public sealed partial class GraphLowerer
                 continue;
             }
 
-            _concatSlices[input] = (y, offset);
+            _concatSlices[input] = (y, offset, null);
             _concatSliceRoots.Add(y);
         }
+    }
+
+    /// <summary>
+    /// A concatenation input that is a permutation of another value P (MultiHeadAttention's present key: the rotary output
+    /// [B, S, H, D] permuted to [B, H, S, D] after the past keys, #437): P is computed in the slice, through the slice's strides
+    /// permuted back, so the permutation is a view of the slice and the concatenation copies only its other inputs. P qualifies
+    /// when it is the only reader of P and of the permuted value, has a static shape and the output's type, is no segment output, and
+    /// is written element by element through its strides: by a plain elementwise kernel, or as a concatenation whose inputs all are
+    /// such kernels' slices and whose own axis keeps P's dense strides from there on (its slices' byte offsets assume them).
+    /// </summary>
+    private void TryPlanPermutedSlice(Node concat, Value input, Node view, long offset, Dictionary<Value, Node> producers,
+        Dictionary<Value, int> consumers, HashSet<Value> stridedWriters)
+    {
+        var y = concat.Output;
+        var source = view.Inputs[0];
+        int[] perm = view.Attributes.Get<int[]>("perm");
+        if (_concatSlices.ContainsKey(y) || _concatSlices.ContainsKey(source) || _segmentOutputs.Contains(input) || _segmentOutputs.Contains(source)
+            || source.Rank != y.Rank || perm.Length != y.Rank || source.Type != y.Type || !StaticElements(source) || !StaticElements(y)
+            || consumers.GetValueOrDefault(input) != 1 || consumers.GetValueOrDefault(source) != 1 || concat.Inputs.Count(i => i == input) != 1
+            || _channelsLastParts.ContainsKey(source) || _channelsLastParts.ContainsKey(input) || !producers.TryGetValue(source, out var producer))
+        {
+            return;
+        }
+
+        // Output axis i of the view is source axis perm[i], so source axis perm[i] steps by the output's stride i.
+        var outputStrides = TensorRef.DenseStrides(BoundShape(y.Shape));
+        var strides = new long[y.Rank];
+        for (int i = 0; i < perm.Length; i++)
+        {
+            strides[perm[i]] = outputStrides[i];
+        }
+
+        bool written = stridedWriters.Contains(source);
+        Value[] writers = [source];
+        if (!written && producer.Op.Name == "Concat")
+        {
+            int axis = producer.Attributes.Get<int>("axis");
+            if (axis < 0)
+            {
+                axis += source.Rank;
+            }
+
+            var dense = TensorRef.DenseStrides(BoundShape(source.Shape));
+            written = producer.Inputs.All(i => _concatSlices.TryGetValue(i, out var slice) && slice.Concat == source && slice.Strides is null && stridedWriters.Contains(i))
+                      && Enumerable.Range(axis, source.Rank - axis).All(k => strides[k] == dense[k]);
+            writers = [.. producer.Inputs];
+        }
+
+        if (!written)
+        {
+            return;
+        }
+        _concatSlices[source] = (y, offset, strides);
+        _concatSliceRoots.Add(y);
+        _permutedSliceInputs[input] = writers;
     }
 
     /// <summary>
@@ -223,10 +303,19 @@ public sealed partial class GraphLowerer
     /// The slice of the concatenation output that <paramref name="v"/> is computed in (allocating the output on first use): the
     /// output's strides, so dense when the axes before the concatenation axis have extent 1.
     /// </summary>
-    private TensorRef ConcatSlice(Value v, (Value Concat, long ByteOffset) slice)
+    private TensorRef ConcatSlice(Value v, (Value Concat, long ByteOffset, long[]? Strides) slice)
     {
         var y = Produce(slice.Concat);
-        return y with { ByteOffset = y.ByteOffset + slice.ByteOffset, Type = v.Type, Shape = BoundShape(v.Shape), Symbol = v.Shape.Symbol };
+        if (slice.Strides is not null && _segmentOutputs.Contains(slice.Concat))
+        {
+            _sliceWriteGroups.TryAdd(y.Buffer, new object());
+        }
+
+        return y with
+        {
+            ByteOffset = y.ByteOffset + slice.ByteOffset, Type = v.Type, Shape = BoundShape(v.Shape), Symbol = v.Shape.Symbol,
+            Strides = slice.Strides ?? y.Strides,
+        };
     }
 
     /// <summary>True when <paramref name="src"/> already is the slice of the concatenation output <paramref name="y"/> at <paramref name="byteOffset"/>.</summary>

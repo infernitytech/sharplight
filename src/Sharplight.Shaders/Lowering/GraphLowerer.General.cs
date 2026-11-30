@@ -204,52 +204,59 @@ public sealed partial class GraphLowerer
         string[]? inTypes = null, string[]? outTypes = null, bool outsAreReads = false, IReadOnlyList<(string Name, KernelArg Value)>? scalars = null)
     {
         scalars ??= [];
-        int rank = shape.Length;
-        var P = new long[rank];
-        long acc = 1;
-        for (int k = rank - 1; k >= 0; k--)
+        string[] inPointees = [.. ins.Select((r, i) => inTypes?[i] ?? CType(r.Type))];
+        string[] outPointees = [.. outs.Select((r, i) => outTypes?[i] ?? CType(r.Type))];
+        Node[] nodeList = [.. nodes];
+        IReadOnlyList<TensorRef> reads = outsAreReads ? [.. ins, .. outs] : ins;
+        var part = new LaunchPart(name, nodeList, shape, symbol, ins, outs, inPointees, outPointees, body, scalars, reads, outs, EmitAlone);
+        if (!TryBatch(part))
         {
-            P[k] = acc;
-            acc *= shape[k];
-        }
-        long inner = rank == 0 ? 1 : P[0];
-        var sb = new StringBuilder();
-        sb.AppendLine("#include \"math_ext.slang\"");
-        sb.AppendLine("struct Params {");
-        for (int i = 0; i < ins.Count; i++)
-        {
-            sb.AppendLine($"  {(inTypes?[i] ?? CType(ins[i].Type))}* in{i};");
+            EmitAlone();
         }
 
-        for (int i = 0; i < outs.Count; i++)
+        void EmitAlone()
         {
-            sb.AppendLine($"  {(outTypes?[i] ?? CType(outs[i].Type))}* out{i};");
-        }
+            int rank = shape.Length;
+            var P = ElementwiseCodegen.Pitches(shape);
+            long inner = rank == 0 ? 1 : P[0];
+            var sb = new StringBuilder();
+            sb.AppendLine("#include \"math_ext.slang\"");
+            sb.AppendLine("struct Params {");
+            for (int i = 0; i < ins.Count; i++)
+            {
+                sb.AppendLine($"  {inPointees[i]}* in{i};");
+            }
 
-        sb.AppendLine("  uint n;");
-        foreach (var (scalar, _) in scalars)
-        {
-            sb.AppendLine($"  uint {scalar};");
-        }
+            for (int i = 0; i < outs.Count; i++)
+            {
+                sb.AppendLine($"  {outPointees[i]}* out{i};");
+            }
 
-        sb.AppendLine("};");
-        sb.AppendLine("[shader(\"compute\")] [numthreads(256, 1, 1)]");
-        sb.AppendLine("void main(uint3 dtid : SV_DispatchThreadID, uniform Params p) {");
-        sb.AppendLine("  uint idx = dtid.x; if (idx >= p.n) return;");
-        for (int k = 0; k < rank; k++)
-        {
-            sb.AppendLine(k == 0 ? $"  uint d0 = idx / {P[0]}u;" : $"  uint d{k} = (idx / {P[k]}u) % {shape[k]}u;");
-        }
+            sb.AppendLine("  uint n;");
+            foreach (var (scalar, _) in scalars)
+            {
+                sb.AppendLine($"  uint {scalar};");
+            }
 
-        sb.AppendLine(body);
-        sb.AppendLine("}");
-        var kernel = _compiler.Compile("gen.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache);
-        long total = shape.Aggregate(1L, (a, b) => a * b);
-        KernelArg count = symbol is null ? new UIntArg((uint)total) : new SymbolArg(symbol, inner);
-        Emit(name, nodes,
-            [Always(kernel, b => new Grid(Grid.Div((symbol is null ? total : b[symbol] * inner), 256)))],
-            [.. ins.Select(r => (KernelArg)Pointer(r)), .. outs.Select(o => (KernelArg)Pointer(o)), count, .. scalars.Select(v => v.Value)],
-            outsAreReads ? [.. ins, .. outs] : ins, outs);
+            sb.AppendLine("};");
+            sb.AppendLine("[shader(\"compute\")] [numthreads(256, 1, 1)]");
+            sb.AppendLine("void main(uint3 dtid : SV_DispatchThreadID, uniform Params p) {");
+            sb.AppendLine("  uint idx = dtid.x; if (idx >= p.n) return;");
+            for (int k = 0; k < rank; k++)
+            {
+                sb.AppendLine(k == 0 ? $"  uint d0 = idx / {P[0]}u;" : $"  uint d{k} = (idx / {P[k]}u) % {shape[k]}u;");
+            }
+
+            sb.AppendLine(body);
+            sb.AppendLine("}");
+            var kernel = _compiler.Compile("gen.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache);
+            long total = shape.Aggregate(1L, (a, b) => a * b);
+            KernelArg count = symbol is null ? new UIntArg((uint)total) : new SymbolArg(symbol, inner);
+            Emit(name, nodeList,
+                [Always(kernel, b => new Grid(Grid.Div((symbol is null ? total : b[symbol] * inner), 256)))],
+                [.. ins.Select(r => (KernelArg)Pointer(r)), .. outs.Select(o => (KernelArg)Pointer(o)), count, .. scalars.Select(v => v.Value)],
+                reads, outs);
+        }
     }
 
     /// <summary>Raw (bit-exact) strided copy for non-f32 types of equal element size; broadcasting like the f32 path.</summary>

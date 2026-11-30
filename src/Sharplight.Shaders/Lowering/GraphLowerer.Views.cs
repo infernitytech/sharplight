@@ -274,10 +274,12 @@ public sealed partial class GraphLowerer
             return;
         }
 
-        var sources = n.Inputs.Select(Ref).ToList();
+        // A permuted input computed in its slice (TryPlanPermutedSlice) may not be lowered yet (the concatenation is scheduled by its other
+        // inputs): it stands in by its slice, which its producer is checked to have written once every launch is lowered.
+        var sources = n.Inputs.Select((v, i) => _permutedSliceInputs.ContainsKey(v) ? PermutedSlice(n, i, y, axis) : Ref(v)).ToList();
         bool fusable = DiagnosticSwitches.FusedConcat && sources.Count <= FusedConcatMaxInputs
                        && sources.All(s => s.Type == y.Type && s.Rank == y.Rank && s.Shape[axis] > 0);
-        if (n.Inputs.Any(i => _concatSlices.TryGetValue(i, out var slice) && slice.Concat == n.Output))
+        if (_concatSliceRoots.Contains(n.Output))
         {
             // Some inputs were computed in their slices (PlanConcatSlices): copy only the others.
             var computed = new bool[sources.Count];
@@ -285,6 +287,20 @@ public sealed partial class GraphLowerer
             for (int i = 0; i < sources.Count; i++)
             {
                 computed[i] = IsConcatSlice(sources[i], y, offset * y.Strides[axis] * y.Type.ElementSize);
+                if (_permutedSliceInputs.ContainsKey(n.Inputs[i]))
+                {
+                    var input = n.Inputs[i];
+                    var expected = sources[i];
+                    _deferredCopyChecks.Add(() =>
+                    {
+                        if (!_refs.TryGetValue(input, out var written) || written.Buffer != expected.Buffer || written.ByteOffset != expected.ByteOffset
+                            || !written.Shape.SequenceEqual(expected.Shape) || !written.Strides.SequenceEqual(expected.Strides))
+                        {
+                            throw new InvalidOperationException($"Concatenation {n.Output.Name}: input {input.Name} was planned in place but not written in its slice.");
+                        }
+                    });
+                }
+
                 offset += sources[i].Shape[axis];
             }
 
@@ -328,6 +344,22 @@ public sealed partial class GraphLowerer
             EmitCopy(src, dst, $"concat {n.Output.Name}", [n]);
             start += src.Shape[axis];
         }
+    }
+
+    /// <summary>
+    /// The slice of the concatenation output <paramref name="y"/> that its permuted input <paramref name="index"/> (a view of a value
+    /// computed in the slice, <see cref="_permutedSliceInputs"/>) occupies: the output's strides at the input's offset along the axis.
+    /// </summary>
+    private TensorRef PermutedSlice(Node n, int index, TensorRef y, int axis)
+    {
+        long start = 0;
+        for (int i = 0; i < index; i++)
+        {
+            start += BoundShape(n.Inputs[i].Shape)[axis];
+        }
+
+        var input = n.Inputs[index];
+        return y with { ByteOffset = y.ByteOffset + start * y.Strides[axis] * y.Type.ElementSize, Shape = BoundShape(input.Shape), Symbol = input.Shape.Symbol };
     }
 
     /// <summary>Most inputs of a concatenation lowered as one launch (<see cref="LowerConcatFused"/>); each input is a push-constant pointer.</summary>
