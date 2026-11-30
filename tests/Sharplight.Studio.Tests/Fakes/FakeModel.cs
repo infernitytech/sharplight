@@ -120,5 +120,11 @@ internal sealed class FakeModel(string id, ModelCapabilities capabilities = Mode
 
     public int CountTokens(string text) => (text.Length + 3) / 4;
 
+    /// <summary>Tokens of an image for a model with <see cref="ModelCapabilities.Vision"/>; null refuses images.</summary>
+    public int? ImageTokens { get; set; } = 100;
+
+    public Task<int?> CountImageTokensAsync(ImageContent image, CancellationToken cancellationToken)
+        => Task.FromResult(Capabilities.HasFlag(ModelCapabilities.Vision) ? ImageTokens : null);
+
     public EngineMetricsSnapshot? GetMetrics() => null;
 }

@@ -16,21 +16,44 @@ internal static partial class AnswerPrompt
         + "After each statement cite the passages it comes from in square brackets, like [1] or [2][3]. "
         + "If the passages do not contain the answer, say so briefly instead of guessing.";
 
-    /// <summary>The request for <paramref name="question"/> with as many of <paramref name="passages"/> (best first) as fit the context.</summary>
+    /// <summary>The most page images one question attaches (each takes hundreds to thousands of prompt tokens).</summary>
+    public const int MaxImages = 8;
+
+    /// <summary>The text of a page image that is not attached.</summary>
+    public const string ImagePlaceholder = "(a page image; its text is not available)";
+
+    private const string ImageNote = " Some passages are page images, attached in order before the passages; read them and cite them by their passage number.";
+
+    /// <summary>The request for <paramref name="question"/> with as many of <paramref name="passages"/> (best first) as fit the context.
+    /// A page image that does not fit is named by its text only.</summary>
     /// <param name="question">The question.</param>
-    /// <param name="passages">Each passage's label (file and place) and text.</param>
+    /// <param name="passages">The passages, best first; images are attached in their order, at most <see cref="MaxImages"/>.</param>
     /// <param name="contextLength">The chat model's context length in tokens.</param>
     /// <param name="countTokens">Counts a text's tokens in the chat model.</param>
-    /// <returns>The input and how many passages it carries.</returns>
-    public static (ChatInput Input, int Used) Build(string question, IReadOnlyList<(string Label, string Text)> passages, int contextLength, Func<string, int> countTokens)
+    /// <returns>The input and how many passages it carries (its user message holds the attached images).</returns>
+    public static (ChatInput Input, int Used) Build(string question, IReadOnlyList<AnswerPassage> passages, int contextLength, Func<string, int> countTokens)
     {
-        int budget = ContextBudget.Available(contextLength, Math.Min(AnswerTokens, contextLength / 4), countTokens(SystemPrompt) + countTokens(question) + 40);
+        string system = passages.Any(passage => passage.Image is not null) ? SystemPrompt + ImageNote : SystemPrompt;
+        int budget = ContextBudget.Available(contextLength, Math.Min(AnswerTokens, contextLength / 4), countTokens(system) + countTokens(question) + 40);
         var context = new StringBuilder();
+        var images = new List<ImageContent>();
         int used = 0;
         for (int i = 0; i < passages.Count; i++)
         {
-            string block = $"[{i + 1}] {passages[i].Label}\n{passages[i].Text}\n\n";
+            var passage = passages[i];
+            string block = $"[{i + 1}] {passage.Label}\n{passage.Text}\n\n";
             int tokens = countTokens(block);
+            if (passage.Image is { } image && images.Count < MaxImages)
+            {
+                string shown = $"[{i + 1}] {passage.Label}\n(a page image: attached image {images.Count + 1})\n\n";
+                int withImage = countTokens(shown) + passage.ImageTokens;
+                if (withImage <= budget)
+                {
+                    (block, tokens) = (shown, withImage);
+                    images.Add(image);
+                }
+            }
+
             if (tokens > budget)
             {
                 break;
@@ -43,7 +66,7 @@ internal static partial class AnswerPrompt
 
         string user = $"Passages:\n\n{context}Question: {question}";
         var input = new ChatInput(
-            [ChatInputMessage.FromText(ChatRole.System, SystemPrompt), ChatInputMessage.FromText(ChatRole.User, user)],
+            [ChatInputMessage.FromText(ChatRole.System, images.Count > 0 ? system : SystemPrompt), new ChatInputMessage(ChatRole.User, user, images)],
             new SamplingSettings { Temperature = 0.2, TopK = 40, TopP = 0.9, MaxTokens = AnswerTokens },
             EnableThinking: false);
         return (input, used);

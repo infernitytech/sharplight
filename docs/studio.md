@@ -702,8 +702,9 @@ model's kind:
 - *Page images* (ColPali, ColQwen2: `IVisualDocumentEmbedder`, e.g. vidore/colqwen2-v1.0-hf). Such a model also indexes the folder's image
   files (PNG, JPEG, WebP, BMP, GIF up to 64 MB: scans, screenshots, exported slides), one entry per file with all its vectors (about 1,000
   of 128 dimensions, 260 KB per page); text documents are indexed as above. Results show a thumbnail; *Keyword* search matches the file
-  name, *Rerank results* orders the text passages and leaves page images in their places, and *Ask* names a page to the chat model without
-  its content. PDF pages are not rendered to images.
+  name, *Rerank results* orders the text passages and leaves page images in their places, and *Ask* attaches
+  the best page images (at most 8, each when its tokens fit the context) to the question when the chat model reads images, numbered like
+  the passages so answers cite them. A text-only chat model, and pages that do not fit, get only the page's name. PDF pages are not rendered to images.
 
 - *Formats.* Markdown (sections under `#` headings; fenced code is never a heading), HTML (text only: scripts, styles, comments and tags
   are dropped; sections under `<h1>`..`<h6>`), PDF (one section per page), DOCX (sections under Title and Heading paragraphs, tables as

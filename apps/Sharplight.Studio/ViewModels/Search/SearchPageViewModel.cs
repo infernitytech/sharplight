@@ -511,6 +511,7 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         RunOutcome outcome = RunOutcome.Completed;
         string? error = null;
         string answer = "";
+        int pageImages = 0;
         List<SearchHitRecord> hits = [];
         try
         {
@@ -519,7 +520,7 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
             {
                 var shown = hits;
                 Services.Dispatcher.Post(() => Show(shown, index.Folder, query));
-                answer = await AnswerAsync(asker, query, hits, context).ConfigureAwait(false);
+                (answer, pageImages) = await AnswerAsync(asker, query, hits, context).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -551,6 +552,10 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         if (asker is not null)
         {
             metadata["answered by"] = asker.Id;
+            if (pageImages > 0)
+            {
+                metadata["page images read"] = pageImages.ToString(CultureInfo.InvariantCulture);
+            }
         }
 
         if (outcome == RunOutcome.Completed)
@@ -660,10 +665,56 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         Heading = chunk.Heading,
     };
 
-    private async Task<string> AnswerAsync(ILoadedModel asker, string query, List<SearchHitRecord> hits, RunContext context)
+    /// <summary>The hits as passages for the chat model; when it takes images, the best page images come with theirs.</summary>
+    private static async Task<List<AnswerPassage>> PassagesAsync(ILoadedModel asker, List<SearchHitRecord> hits, RunContext context)
+    {
+        var passages = new List<AnswerPassage>(hits.Count);
+        int images = 0;
+        bool takesImages = true;
+        foreach (var hit in hits)
+        {
+            string place = LocationLabel.For(hit.File, hit.Page, hit.Line, hit.Heading);
+            bool isImage = ImageFiles.IsImage(hit.File);
+            var passage = new AnswerPassage(Path.GetFileName(hit.File) + (place.Length > 0 ? ", " + place : ""), isImage ? AnswerPrompt.ImagePlaceholder : hit.Text);
+            if (isImage && takesImages && images < AnswerPrompt.MaxImages
+                && await Task.Run(() => ReadPage(hit.File), context.CancellationToken).ConfigureAwait(false) is { } image)
+            {
+                if (await asker.CountImageTokensAsync(image, context.CancellationToken).ConfigureAwait(false) is { } tokens)
+                {
+                    passage = passage with { Image = image, ImageTokens = tokens };
+                    images++;
+                }
+                else
+                {
+                    // The model is loaded now, so its capabilities are known: no images at all, or only this one is refused.
+                    takesImages = asker.Capabilities.HasFlag(ModelCapabilities.Vision);
+                }
+            }
+
+            passages.Add(passage);
+        }
+
+        return passages;
+    }
+
+    /// <summary>A page image as PNG (the chat's decoder reads fewer formats than the index), or null when the file is gone or unreadable.</summary>
+    private static ImageContent? ReadPage(string path)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            return file.Exists && file.Length <= SearchIndexer.MaxImageBytes ? new ImageContent(ImageFiles.ToPng(ImageFiles.Read(path)), "image/png") : null;
+        }
+        catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<(string Answer, int PageImages)> AnswerAsync(ILoadedModel asker, string query, List<SearchHitRecord> hits, RunContext context)
     {
         context.Report(0.85, $"Asking {asker.Id}");
-        var passages = hits.Select(hit => (Label: Path.GetFileName(hit.File) + (LocationLabel.For(hit.File, hit.Page, hit.Line, hit.Heading) is { Length: > 0 } place ? ", " + place : ""), Text: ImageFiles.IsImage(hit.File) ? "(a page image; its text is not available)" : hit.Text)).ToList();
+        var passages = await PassagesAsync(asker, hits, context).ConfigureAwait(false);
         var (input, _) = AnswerPrompt.Build(query, passages, asker.ContextLength, asker.CountTokens);
         var text = new System.Text.StringBuilder();
         var clock = Stopwatch.StartNew();
@@ -686,7 +737,7 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
             }
         }
 
-        return text.ToString().Trim();
+        return (text.ToString().Trim(), input.Messages.Sum(message => message.Images.Count));
     }
 
     private void Finish(RunOutcome outcome, string? error, RunContext context)
