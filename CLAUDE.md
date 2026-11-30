@@ -105,7 +105,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   model-support section 36): `TripoSrImporter` (Import.PyTorch, `config.yaml` + `model.ckpt` in `~/models/3d/TripoSR`), `TripoSrAdapter` (graphs `triplane`,
   `triplane_density` per grid resolution via the adapter dimension `resolution`, `triplane_points`), `TriplaneMeshGeneratorClient` (host lattice sampling,
   `MarchingCubes`); references `tools/triposr-reference.py` (needs transformers 4.x: 5.x renamed the ViT modules; the 68a2a82ba96a and fedora-ws venvs are `~/venvs/triposr`; fedora-ws has the authors' checkout in `~/src/TripoSR`).
-  The photo case (#288: BiRefNet matte → `ForegroundAlpha`) reads `~/models/3d/TripoSR/sharplight-photo/` (artifact `models/triposr-photo-reference-issue-288.tar.gz`) and `~/models/vision/BiRefNet`.
+  The photo case (#288: BiRefNet matte → `ForegroundAlpha`) reads `~/models/3d/TripoSR/sharplight-photo/` (artifact `models/triposr-photo-reference-issue-288.tar.gz`) and `~/models/vision/BiRefNet`
+  (`ZhengPeng7/BiRefNet`: config.json, model.safetensors and birefnet.py, which the importer reads the settings from; on fedora-ws and fedora-blackwell).
   Background removal (#231): callers pass a matte as `MeshGenerationRequest.ForegroundAlpha` (bytes); Studio's 3D page runs a resident
   `image-segmentation-semantic` matting model (BiRefNet / RMBG-2.0) first; the border-colour heuristic is only the fallback.
   RGBA input files (#287): `PngCodec.Decode(png, out alpha)` / `ImageFiles.Read(path, out alpha)` return the transparency (null when all-opaque;
