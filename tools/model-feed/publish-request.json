@@ -1,12 +1,7 @@
 {
-  "entries": [
-    "nvidia-nemotron-3.5-bolt-74b-a9b-24gb:mixed-precision-safetensors",
-    "nvidia-nemotron-3.5-bolt-e4b:q4-k-m-gguf-nvidia",
-    "sdxl-controlnet-canny-1.0:fp16-diffusers",
-    "sdxl-base-1.0:fp16-diffusers-taesdxl"
-  ],
-  "channel": "unstable",
+  "entries": [],
+  "channel": "stable",
   "promote": [],
   "validityDays": 30,
-  "reason": "List four official packages that an earlier run (45768889634) uploaded but stopped before listing: NVIDIA Nemotron 3.5 Bolt 74B-A9B 24 GB and Bolt E4B (nvidia), the SDXL Canny ControlNet and SDXL base with TAESDXL (stabilityai). SD3.5 Medium with TAESD3 is left out: it was built from a community mirror, and the feed carries official releases only."
+  "reason": "Re-sign both channels so that their listings carry the overlay's ratings (#513); nothing is built or promoted."
 }
