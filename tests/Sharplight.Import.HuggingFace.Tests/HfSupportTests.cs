@@ -69,7 +69,7 @@ public sealed class HfSupportTests : IDisposable
         // Wrappers of a text decoder name the text model type they cannot map; MiMo-V2 rejects sliding layers shaped unlike the global ones.
         Assert.Contains("'toy_text'", Assert.Single(HfSupport.Validate("""{"model_type": "llava_onevision2", "text_config": {"model_type": "toy_text"}}""")),
             StringComparison.Ordinal);
-        Assert.Empty(HfSupport.Validate("""{"model_type": "colpali", "vlm_config": {"model_type": "paligemma", "text_config": {"hidden_size": 2048}}}"""));
+        Assert.Empty(HfSupport.Validate("""{"model_type": "colpali", "vlm_config": {"model_type": "paligemma", "text_config": {"hidden_size": 2048, "intermediate_size": 16384, "num_attention_heads": 8, "num_hidden_layers": 18, "num_key_value_heads": 1, "vocab_size": 257216}}}"""));
         Assert.Contains("'llava'", Assert.Single(HfSupport.Validate("""{"model_type": "colqwen2", "vlm_config": {"model_type": "llava"}}""")), StringComparison.Ordinal);
         Assert.Contains("vlm_config", Assert.Single(HfSupport.Validate("""{"model_type": "colpali"}""")), StringComparison.Ordinal);
         Assert.Contains("'gemma3'", Assert.Single(HfSupport.Validate("""{"model_type": "paligemma", "text_config": {"model_type": "gemma3"}}""")),
