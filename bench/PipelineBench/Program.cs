@@ -1,16 +1,19 @@
 // PipelineBench <model> [--workers h:p,h:p] [--local-stages N] [--provider cpu|cuda|vulkan] [--remote-only] [--slots 8] [--ctx 512]
 //               [--depth 64] [--sizes 1,4,8] [--groups 1,2] [--reps 20] [--prefill 512] [--chunks 512,128] [--tokens 16]
 //               [--split 1,4] (one share per stage) [--boundary f32|f16|bf16] (boundary values on the wire)
+//               [--engine 8 --gen 64] (serving through InferenceEngine lanes, one per group)
 // Stages: the local device (or --local-stages copies of it: the same split in one process), then the segment workers.
 // 1. greedy tokens of one sequence (compare runs for correctness);
 // 2. decode: for each micro-batch count G and batch size B, G multi-sequence decoders (B/G rows each) step concurrently from G threads
 //    through the same stages, so one group's step runs on one stage while another's runs on the next; aggregate tokens/s;
+// 2b. with --engine N [--gen 64]: N concurrent greedy requests through an InferenceEngine with G scheduler lanes (decode micro-batches);
 // 3. prefill of --prefill tokens in chunks (no logits until the last chunk: consecutive chunks overlap on the stages);
 // 4. per worker: executions, round trip, worker time and what the network and protocol added per execution.
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
+using Sharplight.Bench;
 using Sharplight.Distributed;
 using Sharplight.Distributed.Transport;
 using Sharplight.Graph;
@@ -87,7 +90,10 @@ var loader = services.GetRequiredService<ModelLoader>();
 string providerName = Opt("--provider", "cpu")!;
 var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover().First(x => x.Availability.IsAvailable && x.Provider.Name == providerName).Provider;
 int localStages = argv.Contains("--remote-only") ? 0 : int.Parse(Opt("--local-stages", "1")!);
-var local = Enumerable.Range(0, localStages).Select(_ => provider.OpenDevice(provider.GetDevices()[int.Parse(Opt("--device", "0")!)])).ToList();
+// --device i: the position in the provider's device list (default: the first discrete GPU, else the first device).
+int? deviceIndex = Opt("--device") is { } position ? int.Parse(position) : null;
+var localDevice = localStages > 0 ? BenchDevices.Select(provider, deviceIndex) : null;
+var local = Enumerable.Range(0, localStages).Select(_ => provider.OpenDevice(localDevice!)).ToList();
 var workers = (Opt("--workers") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
 using var remoteProvider = new RemoteProvider(new RemoteSegmentOptions
 {
@@ -239,6 +245,45 @@ foreach (int groups in Ints("--groups", "1,2"))
     foreach (var decoder in decoders)
     {
         decoder.Dispose();
+    }
+}
+
+// 2b. Serving (--engine N): an InferenceEngine with G scheduler lanes (decode micro-batches, one decoder of slots / G per lane) over the
+//     stages, N concurrent greedy requests of --depth prompt tokens and --gen generated tokens per round; aggregate tokens/s and ITL.
+if (Opt("--engine") is { } engineArg)
+{
+    int concurrent = int.Parse(engineArg);
+    int gen = int.Parse(Opt("--gen", "64")!);
+    foreach (int groups in Ints("--groups", "1,2"))
+    {
+        var finished = new System.Collections.Concurrent.ConcurrentBag<FinishedRequest>();
+        var lanes = Enumerable.Range(0, groups).Select(g => model.CreateBatchDecoder(slots / groups + (g < slots % groups ? 1 : 0), ctx)).ToList();
+        using var engine = new InferenceEngine(lanes, model.Tokenizer, new EngineOptions { RequestFinished = finished.Add });
+        var rates = new List<double>();
+        var itls = new List<double>();
+        for (int round = 0; round < Math.Max(2, reps / 5) + 1; round++)
+        {
+            finished.Clear();
+            Reset();
+            var watch = Stopwatch.StartNew();
+            var handles = Enumerable.Range(0, concurrent).Select(_ => engine.Submit(new GenerationRequest
+            {
+                PromptTokens = Toks(depth), MaxTokens = gen, Sampling = SamplingParams.GreedyDefault,   // no MinTokens: its EOS mask samples on the host
+            })).ToArray();
+            Task.WhenAll(handles.Select(h => h.CompleteAsync())).GetAwaiter().GetResult();
+            double seconds = watch.Elapsed.TotalSeconds;
+            if (round == 0)
+            {
+                continue;   // warm-up (step shapes, first compilations)
+            }
+
+            rates.Add(finished.Sum(f => f.Usage.CompletionTokens) / seconds);
+            itls.AddRange(finished.Where(f => f.Usage.CompletionTokens > 1).Select(f => f.Timings.Decode.TotalMilliseconds / (f.Usage.CompletionTokens - 1)));
+        }
+
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"engine G={groups} slots={slots} requests={concurrent} gen={gen}: median {Median(rates):F1} tok/s (max {rates.Max():F1}), ITL median {Median(itls):F2} ms"));
+        Report($"engine G={groups}");
     }
 }
 

@@ -44,7 +44,7 @@ dotnet run -c Release --project samples/Sharplight.Cli -- $M --save qwen3-0.6b.s
 
 | Option | Meaning |
 | --- | --- |
-| `--cpu`, `--device N` | Provider and device index (default: first GPU). |
+| `--cpu`, `--device N` | Provider and device index, as `--devices` lists them (default: the first discrete GPU, else the first GPU). |
 | `--ctx`, `--batch` | Context length (4096) and rows per forward pass (512). |
 | `--split a,b`, `--gpu-mem GiB` | Open the device once per weight and cap each slot's memory (multi-device pipeline testing). |
 | `--cpu-offload` | Run layers that do not fit, and unsupported ops, on the CPU. |

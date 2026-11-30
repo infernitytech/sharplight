@@ -369,9 +369,11 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   Models load with one parallel slot by default (a single-sequence session; raise *Parallel slots* for concurrent API clients, each slot
   holding its own cache). Example, Gemma 4 31B Q4_K_M with one slot: weights and state 20.7 GiB at 32K and 28.2 GiB at 128K (23.0 GiB
   with a q8_0 cache); the estimate adds the session's activation bound for the 512-row prompt batch, which counts one logits row (a session
-  reads only a pass's last row) — about 1.2 GiB from the graph's shapes, where the bound with 512 logits rows of the 262K vocabulary was
-  3.1 GiB — so the panel shows about 22 GiB at 32K and 29.4 GiB at 128K (24.2 GiB with q8_0): on a 32 GB card 128K fits with either cache
-  type, tightly with f16. (Derived from the shapes after #30; the earlier 23.8 / 31.6 / 26.2 GiB were measured with the 512-row bound.)
+  reads only a pass's last row) — 1.1 GiB, where the bound with 512 logits rows of the 262K vocabulary was 3.1 GiB — so the panel shows
+  21.8 GiB at 32K and 29.3 GiB at 128K (24.1 GiB with q8_0): on a 32 GB card 128K fits with either cache type, tightly with f16.
+  Measured on CUDA (RTX PRO 4500, #187, `SizingRealModelTests` with `SHARPLIGHT_STUDIO_GPU_SIZING=1 SHARPLIGHT_TEST_PROVIDER=cuda`): the
+  loaded model holds 21.0 / 28.5 / 23.3 GiB, below the estimate by 0.8 GiB each; the device's used memory (CUDA context included) is
+  21.9 / 29.4 / 24.2 GiB. (The earlier 23.8 / 31.6 / 26.2 GiB were estimated with the 512-row bound.)
 
   **Memory figures.** Every fit estimate (load panel, Discover's verified list, Hub search and feed) reads the devices' live figures
   through one shared watch (`DeviceMemoryWatch`): free memory with other applications' use taken off, the memory Studio could hold once
@@ -953,7 +955,8 @@ them as one physical GPU with two providers:
 - The device lists (load options, Settings > Engine > Load defaults) show both, told apart by the provider: *NVIDIA RTX ... (Vulkan)* and
   *NVIDIA RTX ... (CUDA)*. A GPU with a single provider is listed as before.
 - **Vulkan is the default.** Providers register in the order Vulkan, CPU, CUDA, and the device list puts the entry of the chosen provider first, so the first
-  entry, the default device and every load that names no provider run on Vulkan.
+  entry, the default device and every load that names no provider run on Vulkan. Discrete GPUs come before integrated ones, so an integrated GPU
+  that the Vulkan loader lists first is not the default device (it can still be picked).
 - **Settings > Engine > Compute devices** has a picker per GPU: *Automatic* (Vulkan until per-device data says CUDA is faster: `IProviderPerformanceHints`
   is the hook, `NoProviderHints` the current implementation), *Vulkan* or *CUDA*. The choice is saved by GPU identity (`DeviceProviders` in the settings), moves
   the default device to that GPU's entry of the chosen provider, and applies at once to loads that do not pick a device entry themselves. The load options
@@ -1044,7 +1047,7 @@ versions kept them.
   the memory watch (a read on open, periodic reads while watched, only changes beyond 64 MiB reported, a read after a load) and the
   panel re-planning when the figures move; the feed's variant ladder with per-variant fits that follow the memory (`FeedCatalogTests`);
   `SizingRealModelTests` sizes Gemma 4 31B Q4_K_M and OLMoE from the files (no device), and with `SHARPLIGHT_STUDIO_GPU_SIZING=1`
-  loads Gemma on the GPU and checks that the load holds no more than the estimate;
+  loads Gemma on the first GPU (`SHARPLIGHT_TEST_PROVIDER=cuda`: on CUDA) at 32K f16, 128K f16 and 128K q8_0 and checks that the load holds no more than the estimate;
 - fit estimates: the planner (unloading, offload, system memory, split GPUs), the load panel's estimate and suggestions, and the
   download badges;
 - the title bar choice (own or system), and Discover's highlights (sections, filtering, the cache and its lifetime) and the
@@ -1145,7 +1148,7 @@ packages in both themes.
   per graph.
 - **Fit estimates.** The load panel's estimate is the engine's own, but free memory can change before the load (other
   applications; the figures are read again every 5 seconds while the panel is open). Its activation figure is the engine's upper bound
-  for the prompt batch (one logits row for a single-sequence session, about 1.2 GiB for Gemma 4 31B at 512 rows; a row per slot and draft
+  for the prompt batch (one logits row for a single-sequence session, 1.1 GiB for Gemma 4 31B at 512 rows, of which a CUDA load holds 0.3 GiB (#187); a row per slot and draft
   token with several slots). Download badges are approximate: they know the file sizes and, where readable, the attention dimensions, not
   the exact graph. The feed's memory figures are the single-sequence session's (window rings for sliding-window layers) in packages built
   after #30; older packages carry the plain graph's (a row per position in every cache), which overstates sliding-window models (Gemma 4,

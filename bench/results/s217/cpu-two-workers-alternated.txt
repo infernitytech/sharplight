@@ -1,0 +1,24 @@
+stages: 127.0.0.1:7191 (AMD EPYC 7663 56-Core Processor) | 127.0.0.1:7192 (AMD EPYC 7663 56-Core Processor)
+sampling: on the last stage (token ids return)
+greedy: 12095,13,576,6722,315,15344,374,21718 " Paris. The capital of Italy is Rome"
+engine G=1 slots=8 requests=8 gen=128: median 149.2 tok/s (max 150.9), ITL median 50.22 ms
+  [engine G=1] 127.0.0.1:7191: 128 exec, round trip 25.572 ms, worker 25.412 ms, wait 0.031 ms, overhead 0.129 ms, 0.6 KiB out, 0.0 KiB in per exec
+  [engine G=1] 127.0.0.1:7192: 128 exec, round trip 52.881 ms, worker 27.216 ms, wait 25.533 ms, overhead 0.132 ms, 0.8 KiB out, 0.1 KiB in per exec
+engine G=2 slots=8 requests=8 gen=128: median 201.5 tok/s (max 203.6), ITL median 36.44 ms
+  [engine G=2] 127.0.0.1:7191: 256 exec, round trip 17.407 ms, worker 17.034 ms, wait 0.081 ms, overhead 0.293 ms, 0.3 KiB out, 0.0 KiB in per exec
+  [engine G=2] 127.0.0.1:7192: 256 exec, round trip 41.022 ms, worker 22.919 ms, wait 17.811 ms, overhead 0.292 ms, 0.5 KiB out, 0.1 KiB in per exec
+engine G=4 slots=8 requests=8 gen=128: median 161.1 tok/s (max 164.6), ITL median 45.74 ms
+  [engine G=4] 127.0.0.1:7191: 515 exec, round trip 19.920 ms, worker 19.135 ms, wait 0.296 ms, overhead 0.489 ms, 0.2 KiB out, 0.0 KiB in per exec
+  [engine G=4] 127.0.0.1:7192: 515 exec, round trip 52.235 ms, worker 31.502 ms, wait 20.289 ms, overhead 0.445 ms, 0.3 KiB out, 0.1 KiB in per exec
+engine G=1 slots=8 requests=8 gen=128: median 152.0 tok/s (max 152.2), ITL median 49.56 ms
+  [engine G=1] 127.0.0.1:7191: 128 exec, round trip 25.592 ms, worker 25.433 ms, wait 0.025 ms, overhead 0.134 ms, 0.6 KiB out, 0.0 KiB in per exec
+  [engine G=1] 127.0.0.1:7192: 128 exec, round trip 52.483 ms, worker 26.804 ms, wait 25.518 ms, overhead 0.161 ms, 0.8 KiB out, 0.1 KiB in per exec
+engine G=2 slots=8 requests=8 gen=128: median 202.8 tok/s (max 210.5), ITL median 35.53 ms
+  [engine G=2] 127.0.0.1:7191: 256 exec, round trip 15.428 ms, worker 15.019 ms, wait 0.094 ms, overhead 0.315 ms, 0.3 KiB out, 0.0 KiB in per exec
+  [engine G=2] 127.0.0.1:7192: 256 exec, round trip 38.402 ms, worker 22.296 ms, wait 15.585 ms, overhead 0.520 ms, 0.5 KiB out, 0.1 KiB in per exec
+engine G=4 slots=8 requests=8 gen=128: median 162.0 tok/s (max 162.1), ITL median 45.65 ms
+  [engine G=4] 127.0.0.1:7191: 512 exec, round trip 18.760 ms, worker 17.952 ms, wait 0.302 ms, overhead 0.506 ms, 0.2 KiB out, 0.0 KiB in per exec
+  [engine G=4] 127.0.0.1:7192: 512 exec, round trip 48.416 ms, worker 28.956 ms, wait 18.909 ms, overhead 0.551 ms, 0.3 KiB out, 0.1 KiB in per exec
+prefill 128 tok in chunks of 128: median 157.3 ms, 813.9 tok/s
+  [prefill chunk 128] 127.0.0.1:7191: 4 exec, round trip 64.999 ms, worker 64.720 ms, wait 0.029 ms, overhead 0.251 ms, 3.4 KiB out, 0.0 KiB in per exec
+  [prefill chunk 128] 127.0.0.1:7192: 4 exec, round trip 146.741 ms, worker 81.298 ms, wait 64.995 ms, overhead 0.449 ms, 2.9 KiB out, 593.6 KiB in per exec

@@ -78,6 +78,11 @@ public sealed partial class GraphLowerer
         }
 
         FindFusedOutputs(units, consumers);
+        if (!DiagnosticSwitches.NoSlotSumFold)
+        {
+            FindSlotSumReaders(units, consumers);
+        }
+
         FindMultiGemmGroups(units);
         return units;
     }
@@ -1079,6 +1084,41 @@ public sealed partial class GraphLowerer
         }
 
         units.RemoveAll(removed.Contains);
+    }
+
+    /// <summary>Most expert slots a fused group sums in place (<see cref="FindSlotSumReaders"/>): each is an input of its kernel.</summary>
+    private const long SlotSumFoldMaxSlots = 8;
+
+    /// <summary>
+    /// Finds the routed expert sums (<see cref="LoweringUnit.ExpertSum"/>) read only, through one reshape to [T, N], by one fused group
+    /// with a row norm after it (the residual Add + RmsNorm of the next layer's input): that group sums the slots in place where the sum
+    /// would run as its own launch, in the launch's order, so the result is the same and the launch, its write and its barrier are saved.
+    /// </summary>
+    private void FindSlotSumReaders(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
+    {
+        var claimed = new HashSet<LoweringUnit>();
+        foreach (var unit in units)
+        {
+            if (unit.ExpertSum is not { } sum || _segmentOutputs.Contains(sum.Reduce.Output) || sum.Permute.Inputs[0] is not { Type.IsQuantized: false } slots
+                || slots.Type != DataType.F32 || slots.Shape.Rank != 3 || slots.Shape[1].IsSymbolic || slots.Shape[1].Fixed > SlotSumFoldMaxSlots
+                || slots.Shape[2].IsSymbolic || _segmentOutputs.Contains(slots)
+                || !consumers.TryGetValue(sum.Reduce.Output, out var views) || views is not [{ Op.Name: "Reshape" } view]
+                || _segmentOutputs.Contains(view.Output) || view.Output.Shape.Rank != 2 || !view.Output.Shape[0].Equals(slots.Shape[0])
+                || !view.Output.Shape[1].Equals(slots.Shape[2]) || !consumers.TryGetValue(view.Output, out var readers) || readers.Count == 0)
+            {
+                continue;
+            }
+
+            var group = units.FirstOrDefault(u => u.Fused is { } fused && fused.Contains(readers[0]));
+            if (group is not { NormTail: not null, NormHead: null, Dual: null, ConvHead: null, MatMulHead: null, ExpertSum: null }
+                || readers.Any(r => !group.Fused!.Contains(r)) || !group.Fused![0].Output.Shape.Equals(view.Output.Shape)
+                || !claimed.Add(group))   // one sum per group; a second one keeps its launch
+            {
+                continue;
+            }
+
+            _slotSums[view.Output] = null;
+        }
     }
 
     /// <summary>True for a GatherAxis on axis 0 of a static [rows, N] float table with integer indices.</summary>

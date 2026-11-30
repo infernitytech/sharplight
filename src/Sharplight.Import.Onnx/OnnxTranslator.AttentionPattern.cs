@@ -176,7 +176,6 @@ internal sealed partial class OnnxTranslator
         {
             return null;
         }
-
         Value? maskOperand = null;
         if (mask is not null && (maskOperand = AttentionMaskOperand(mask, batch, s, t)) is null)
         {
@@ -209,6 +208,7 @@ internal sealed partial class OnnxTranslator
     /// </summary>
     private Value? AttentionMaskOperand(Value mask, Dim batch, long s, long t)
     {
+        mask = HeadInvariantSource(mask);
         var dims = Enumerable.Repeat(Dim.Of(1), 4 - mask.Rank).Concat(mask.Shape.Dims).ToArray();
         if (mask.Rank > 4 || dims[1] != Dim.Of(1) || dims[3] != Dim.Of(t))
         {
@@ -221,6 +221,21 @@ internal sealed partial class OnnxTranslator
         }
 
         return dims[2] == Dim.Of(s) && dims[0] == Dim.Of(1) && batch == Dim.Of(1) ? Rs(mask, s, t) : null;
+    }
+
+    /// <summary>
+    /// The value a rank-4 mask [B, H, S, T] repeats over its heads (a Tile repeating only axis 1 of a [B, 1, S, T] value: onnxruntime
+    /// GenAI exports tile the attention bias of MultiHeadAttention over the heads), else <paramref name="mask"/>.
+    /// </summary>
+    private static Value HeadInvariantSource(Value mask)
+    {
+        while (mask is { Rank: 4, Producer: { Op.Name: "Tile" } tile } && tile.Inputs[0].Shape[1] == Dim.Of(1)
+               && tile.Attributes.Get<long[]>("repeats") is [1, _, 1, 1])
+        {
+            mask = tile.Inputs[0];
+        }
+
+        return mask;
     }
 
     /// <summary>[B, H, R, D] → the attention row layout [B·R, H, D] (a view when the source is [B, R, H, D] in memory).</summary>

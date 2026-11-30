@@ -13,6 +13,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
+using Sharplight.Bench;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
@@ -44,7 +45,7 @@ var loader = services.GetRequiredService<ModelLoader>();
 string? providerName = Opt("--provider");
 var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover()
     .First(x => x.Availability.IsAvailable && (providerName is null ? x.Provider.Name != "cpu" : x.Provider.Name == providerName)).Provider;
-using var device = provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions());
+using var device = provider.OpenDevice(BenchDevices.Select(provider), new DeviceOptions());
 var load = new LlmLoadOptions
 {
     Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = 2048, ImageTokens = new ImageTokenLimits(null, imageTokens),

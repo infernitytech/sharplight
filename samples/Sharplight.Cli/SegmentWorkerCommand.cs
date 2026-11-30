@@ -123,9 +123,9 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
         }
 
         int count = provider is CpuProvider ? 1 : gpus;
-        return [.. Enumerable.Range(runtime.DeviceIndex, count).Select(i => new DeviceSlot
+        return [.. SampleRuntime.GetDevices(provider, runtime.DeviceIndex, count).Select(device => new DeviceSlot
         {
-            Device = provider.OpenDevice(SampleRuntime.GetDevice(provider, i), options),
+            Device = provider.OpenDevice(device, options),
             MemoryLimit = memory,
         })];
     }

@@ -5,7 +5,7 @@
 //   Wkv6: y_i = sum_j r_j (u_j k_j v_i + S_ij);  S_i = S_i * w + k v_i
 // All token inputs are dense [T, H, N] f32; u [H, N]; state [H, N, N] f32, f16 or bf16 (STATE_FMT, rounded after every token) (MULTI_SEQ: [S, H, N, N], grid z = run of the [U, 4] runs table,
 // a run at position 0 starts from zero state); y dense [T, H, N].
-// Macros: H, N, LPR, RB (N % RB == 0), TB, MULTI_SEQ
+// Macros: H, N, LPR, RB (N % RB == 0), TB, MULTI_SEQ, SEQ_MAX_ROWS
 // ROLLBACK, KR, RW: rollback form (see recurrent.slang); record row per head h: Wkv7 w|k|v|a|b at h * 5N, Wkv6 k|v|w at h * 3N.
 #include "state16.slang"   // STATE_FMT: f32 / f16 / bf16 state (rounded after every token)
 
@@ -16,6 +16,11 @@
 // snapshots [U, 2] i32 (k, row): a run with k > 0 also stores the state after its first k rows (after a replay) into state row `row`.
 #ifndef SNAPSHOT
 #define SNAPSHOT 0
+#endif
+// SEQ_MAX_ROWS (Wkv7, multi-sequence: runs longer than this are left to the chunked form, wkv7_chunked.slang; 0 = serve every run). In
+// the rollback form such a run only replays its committed rows into the state here (the chunked form runs after this kernel).
+#ifndef SEQ_MAX_ROWS
+#define SEQ_MAX_ROWS 0
 #endif
 #ifdef KERNEL_WKV7
 #define REC_W 0
@@ -165,8 +170,17 @@ void wkv6(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform WkvPara
     uint part = ltid.x % LPR;
 #if MULTI_SEQ
     int4 run = int4(p.runs[gid.z * 4], p.runs[gid.z * 4 + 1], p.runs[gid.z * 4 + 2], p.runs[gid.z * 4 + 3]);
+#if SEQ_MAX_ROWS && ROLLBACK
+    bool handoff = run.z > SEQ_MAX_ROWS;   // never tentative: the lowering keeps SEQ_MAX_ROWS at or above the record rows
+    if (handoff && (run.w == 0 || p.commits[gid.z * 4] == 0)) return;
+#elif SEQ_MAX_ROWS
+    if (run.z > SEQ_MAX_ROWS) return;
+#endif
     STATE_T* st = p.state + (((uint64_t(run.x) * H + h) * N) + row) * N + part;
     uint tBeg = uint(run.y), tEnd = uint(run.y + run.z);
+#if SEQ_MAX_ROWS && ROLLBACK
+    if (handoff) tEnd = tBeg;
+#endif
     bool fresh = run.w == 0;
 #else
     STATE_T* st = p.state + (uint64_t(h) * N + row) * N + part;

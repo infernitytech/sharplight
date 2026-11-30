@@ -219,6 +219,9 @@ internal sealed partial class HfConfig : IDisposable
         => Root.TryGetProperty("architectures", out var a) && a.ValueKind == JsonValueKind.Array
             ? a.EnumerateArray().Select(x => x.GetString() ?? "").ToArray() : [];
 
+    /// <summary>The keys of the flat config.</summary>
+    public IEnumerable<string> Keys => _flat.Keys;
+
     /// <summary>Whether the flat config has a non-null value for <paramref name="key"/>.</summary>
     public bool Has(string key) => _flat.TryGetValue(key, out var v) && v.ValueKind != JsonValueKind.Null;
 

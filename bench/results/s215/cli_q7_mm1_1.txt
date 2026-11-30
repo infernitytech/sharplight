@@ -1,0 +1,11 @@
+Graph optimization (sharplight-ir/1): decode 704 -> 704 nodes, decode_embeddings 703 -> 703 nodes, embed 648 -> 648 nodes, classify 648 -> 648 nodes [40 ms]
+Loaded Qwen2.5 7B Instruct (decoder): 339 tensors, 8.09 GB, vocab 152064 [507 ms]
+Rows per forward pass: 2048 (automatic, 30839 MiB available).
+Compiling 126 / 126, 126 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 8.09 / 8.09 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiled 'decode' in 1544 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 30 groups, 7.76 GiB weights+state
+1 segment(s): [0@0: 705 nodes]
+Ready (decode)
+segment 0: 257 launches per step (cuda, one stream)
+prefill 64 tok: best 19 ms = 3440.7 tok/s | decode: best 102.34, median 102.02, mean 101.68 tok/s | GPU ms/step: best 9.69, median 9.71, wall best 9.77 | prefill median of 5: 18.6 ms = 3437.1 tok/s | per run: prefill 3250.8 ± 409.3 tok/s of 5, decode 101.68 ± 0.00 tok/s of 1 (101.68)

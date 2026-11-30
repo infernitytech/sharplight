@@ -70,4 +70,12 @@ internal static class CudaKnownGpus
         90 or 100 or 103 => 228 * 1024,
         _ => 100 * 1024,
     };
+
+    /// <summary>Threads a multiprocessor of compute capability <paramref name="computeCapability"/> keeps resident (CUDA programming guide table).</summary>
+    public static int ThreadsPerMultiprocessor(int computeCapability) => computeCapability switch
+    {
+        75 => 1024,
+        80 or 90 or 100 or 103 => 2048,
+        _ => 1536,
+    };
 }

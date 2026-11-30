@@ -116,7 +116,15 @@ internal sealed unsafe class WeightUploader : IDisposable
     /// </summary>
     internal void UploadRange(BufferDecl buffer, long offset, long length, Allocation destination, ulong destinationOffset)
     {
-        byte* source = (byte*)buffer.Weight!.Source.TryGetPointer() + offset;
+        UploadHost((byte*)buffer.Weight!.Source.TryGetPointer() + offset, length, destination, destinationOffset);
+    }
+
+    /// <summary>
+    /// Copies <paramref name="length"/> bytes of host memory to <paramref name="destinationOffset"/> of <paramref name="destination"/>, the parts
+    /// the device imported directly, the others through the staging buffers. The host memory must not change until <see cref="Complete"/>.
+    /// </summary>
+    internal void UploadHost(byte* source, long length, Allocation destination, ulong destinationOffset)
+    {
         if (_dev.HostImports is { } imports)
         {
             imports.Split(source, length, _pieces);

@@ -32,4 +32,11 @@ public sealed class KernelProgram
     /// reads the value back after the execution and publishes it in <see cref="Runtime.RunParameters.Symbols"/>.
     /// </summary>
     public IReadOnlyDictionary<string, TensorRef> ProducedSymbols { get; init; } = new Dictionary<string, TensorRef>();
+    /// <summary>
+    /// The device sums of the product input statistics (<see cref="LoweringOptions.MatMulInputStatistics"/>), one per collected weight;
+    /// empty without collection. The backend zeroes them after allocation and flushes them through <see cref="InputStatisticsReadback"/>.
+    /// </summary>
+    public IReadOnlyList<InputStatisticsBuffer> InputStatistics { get; init; } = [];
+    /// <summary>The collector <see cref="InputStatistics"/> belong to, or null.</summary>
+    public Runtime.MatMulInputStatistics? InputStatisticsCollector { get; init; }
 }

@@ -15,6 +15,10 @@ namespace Sharplight.Llm.Serving;
 /// and frees finished slots. With a one-slot decoder requests simply run one after another; with a multi-slot decoder they are
 /// batched together.
 /// <para>
+/// Decode micro-batches (<see cref="InferenceEngine(IReadOnlyList{IBatchDecoder}, ITokenizer, EngineOptions?)"/>): an engine over several
+/// decoders of one model runs one such scheduler (lane) per decoder, so over a pipeline of stages several batches are in flight at once.
+/// </para>
+/// <para>
 /// Optional per-request features: output constraints (<see cref="GenerationRequest.Constraint"/>, applied as a token mask
 /// before sampling), minimum lengths, priorities with per-tenant fair queuing, and speculative decoding
 /// (<see cref="EngineOptions.Speculator"/>) that verifies several draft tokens of a sequence in one forward pass.
@@ -64,6 +68,12 @@ public sealed class InferenceEngine : IDisposable
     private const int ParallelSamplingThreshold = 4;
 
     private readonly IBatchDecoder _decoder;
+    /// <summary>The scheduler lanes (this engine first); only the first lane's list holds the others.</summary>
+    private readonly InferenceEngine[] _lanes;
+    /// <summary>The engine the caller holds (the first lane): it numbers the requests of all lanes.</summary>
+    private readonly InferenceEngine _root;
+    /// <summary>Prompt tokens that pick a request's preferred lane (prompts sharing them share cached blocks there).</summary>
+    private const int LaneAffinityTokens = 64;
     private readonly DiffusionBatchDecoder? _diffusion;
     private static readonly DiffusionOptions DefaultDiffusion = new();
     private readonly List<DiffusionSequence> _diffusionBatch = [];
@@ -149,16 +159,23 @@ public sealed class InferenceEngine : IDisposable
     private readonly SpeculationRequest[] _specRequests;
     private readonly ContextView[] _specViews;
 
-    /// <summary>The live counters; most callers want <see cref="GetMetrics"/>.</summary>
-    public EngineMetrics Metrics { get; } = new();
-    /// <summary>How long preparing the decode steps took when the engine started (<see cref="EngineOptions.PrepareDecodeSteps"/>).</summary>
-    public TimeSpan PrepareTime { get; }
+    /// <summary>The live counters (shared by all lanes); most callers want <see cref="GetMetrics"/>.</summary>
+    public EngineMetrics Metrics { get; }
+    /// <summary>How long preparing the decode steps took when the engine started (<see cref="EngineOptions.PrepareDecodeSteps"/>; summed over the lanes).</summary>
+    public TimeSpan PrepareTime { get; private set; }
     /// <summary>The tokenizer of the served model, for encoding prompts.</summary>
     public ITokenizer Tokenizer => _tokenizer;
-    /// <summary>Number of sequences that can run at the same time.</summary>
-    public int SlotCount => _decoder.SlotCount;
-    /// <summary>Context length of one sequence: prompt plus generated tokens (at most the whole paged KV cache).</summary>
-    public int ContextLength => _decoder.KvBlockSize > 0 ? (int)Math.Min(_decoder.ContextLength, (long)_decoder.KvBlocksTotal * _decoder.KvBlockSize) : _decoder.ContextLength;
+    /// <summary>Number of sequences that can run at the same time (over all lanes).</summary>
+    public int SlotCount => _lanes.Sum(l => l._decoder.SlotCount);
+    /// <summary>
+    /// Scheduler lanes: one per decoder given to the engine, each with its own scheduler thread stepping its own sequences as soon as its
+    /// previous step returned (decode micro-batches in flight over a pipeline; see the constructor taking several decoders). 1 for an
+    /// engine over one decoder.
+    /// </summary>
+    public int LaneCount => _lanes.Length;
+    /// <summary>Context length of one sequence: prompt plus generated tokens (at most the whole paged KV cache; the shortest lane's).</summary>
+    public int ContextLength => _lanes.Length == 1 ? OwnContextLength : _lanes.Min(l => l.OwnContextLength);
+    private int OwnContextLength => _decoder.KvBlockSize > 0 ? (int)Math.Min(_decoder.ContextLength, (long)_decoder.KvBlocksTotal * _decoder.KvBlockSize) : _decoder.ContextLength;
     private bool Paged => _decoder.KvBlockSize > 0;
     /// <summary>Prefix caching by block content: a paged decoder that publishes and attaches blocks, and the prefix cache enabled.</summary>
     private bool CachesBlocks => _opt.PrefixCache && _decoder.CachesKvBlocks;
@@ -183,7 +200,83 @@ public sealed class InferenceEngine : IDisposable
     /// <param name="tokenizer">Tokenizer of the same model (end-of-generation tokens, detokenization).</param>
     /// <param name="options">Scheduler settings; defaults when null.</param>
     public InferenceEngine(IBatchDecoder decoder, ITokenizer tokenizer, EngineOptions? options = null)
+        : this(decoder, tokenizer, options, null, null)
     {
+    }
+
+    /// <summary>
+    /// Starts one scheduler lane per decoder (decode micro-batches): each lane is a scheduler of its own (thread, slots, queue, prefix
+    /// cache) over its decoder, and every lane steps as soon as its previous step returned. Over a pipeline of stages (remote segment
+    /// workers, docs/multinode.md) one lane's step then runs on one stage while another's runs on the next, so the stages stay busy instead
+    /// of waiting for one batch to pass through all of them. Requests go to a lane by prompt prefix (a conversation's turns, and prompts
+    /// sharing their first tokens, find their cached blocks) unless that lane holds clearly more sequences than the least loaded one.
+    /// The metrics, <see cref="SlotCount"/> and shutdown cover all lanes. In one process on one device, lanes only add memory: use them
+    /// for pipelines. The engine takes ownership of the decoders.
+    /// </summary>
+    /// <param name="decoders">One decoder per lane, of the same model (e.g. several <see cref="LlmModel.CreateBatchDecoder"/> of one model).</param>
+    /// <param name="tokenizer">Tokenizer of the model.</param>
+    /// <param name="options">Scheduler settings of every lane (<see cref="EngineOptions.MaxQueue"/> applies per lane); defaults when null.</param>
+    /// <exception cref="ArgumentException">No decoder, or a speculator with more than one decoder (lanes do not speculate).</exception>
+    public InferenceEngine(IReadOnlyList<IBatchDecoder> decoders, ITokenizer tokenizer, EngineOptions? options = null)
+        : this(First(decoders, options), tokenizer, options, null, null)
+    {
+        if (decoders.Count == 1)
+        {
+            return;
+        }
+
+        var lanes = new InferenceEngine[decoders.Count];
+        lanes[0] = this;
+        try
+        {
+            for (int i = 1; i < decoders.Count; i++)
+            {
+                lanes[i] = new InferenceEngine(decoders[i], tokenizer, _opt, Metrics, this);
+                PrepareTime += lanes[i].PrepareTime;
+            }
+        }
+        catch
+        {
+            for (int i = 1; i < decoders.Count; i++)
+            {
+                if (lanes[i] is { } lane)
+                {
+                    lane.Dispose();
+                }
+                else
+                {
+                    decoders[i].Dispose();
+                }
+            }
+
+            Dispose();
+            throw;
+        }
+
+        _lanes = lanes;
+    }
+
+    /// <summary>The first lane's decoder, after checking the lane arguments.</summary>
+    private static IBatchDecoder First(IReadOnlyList<IBatchDecoder> decoders, EngineOptions? options)
+    {
+        if (decoders.Count == 0)
+        {
+            throw new ArgumentException("An engine needs at least one decoder.", nameof(decoders));
+        }
+
+        if (decoders.Count > 1 && options?.Speculator is not null)
+        {
+            throw new ArgumentException("Speculative decoding is not supported with several scheduler lanes.", nameof(options));
+        }
+
+        return decoders[0];
+    }
+
+    private InferenceEngine(IBatchDecoder decoder, ITokenizer tokenizer, EngineOptions? options, EngineMetrics? metrics, InferenceEngine? root)
+    {
+        Metrics = metrics ?? new();
+        _root = root ?? this;
+        _lanes = [this];
         _decoder = decoder;
         _diffusion = decoder as DiffusionBatchDecoder;
         _deviceSampler = decoder is IDeviceSamplingDecoder { SamplesOnDevice: true } d ? d : null;
@@ -252,6 +345,14 @@ public sealed class InferenceEngine : IDisposable
     /// </summary>
     internal void PauseAdmission()
     {
+        if (_lanes.Length > 1)
+        {
+            foreach (var lane in _lanes.Skip(1))
+            {
+                lane.PauseAdmission();
+            }
+        }
+
         lock (_gate)
         {
             _admissionPaused = true;
@@ -261,6 +362,14 @@ public sealed class InferenceEngine : IDisposable
     /// <summary>Tests: admits the requests queued since <see cref="PauseAdmission"/> (in one admission pass).</summary>
     internal void ResumeAdmission()
     {
+        if (_lanes.Length > 1)
+        {
+            foreach (var lane in _lanes.Skip(1))
+            {
+                lane.ResumeAdmission();
+            }
+        }
+
         lock (_gate)
         {
             _admissionPaused = false;
@@ -271,18 +380,74 @@ public sealed class InferenceEngine : IDisposable
     /// <summary>A consistent snapshot of queue depth, slot usage, token counters and latency histograms.</summary>
     public EngineMetricsSnapshot GetMetrics()
     {
-        int q, a;
+        int q = 0, a = 0, slots = 0;
+        long capacity = 0, kv = 0, kvActive = 0, cached = 0, evicted = 0;
+        foreach (var lane in _lanes)
+        {
+            lock (lane._gate)
+            {
+                q += lane._queue.Count;
+                a += lane._active.Count;
+            }
+
+            slots += lane._slots.Length;
+            capacity += lane.Paged ? (long)lane._decoder.KvBlocksTotal * lane._decoder.KvBlockSize : (long)lane._slots.Length * lane._decoder.ContextLength;
+            kv += lane._kvTokens;
+            kvActive += lane._kvActiveTokens;
+            cached += lane._kvBlocksCached;
+            evicted += Interlocked.Read(ref lane._kvBlocksEvicted);
+        }
+
+        return Metrics.Snapshot(q, a, slots) with
+        {
+            KvCapacityTokens = capacity, KvTokens = kv, KvActiveTokens = kvActive,
+            KvBlocksCached = (int)Math.Min(int.MaxValue, cached), KvBlocksEvicted = evicted,
+        };
+    }
+
+    /// <summary>
+    /// The lane a request runs on: the one its first prompt tokens and cache namespace hash to (where its prefix is likely cached) while that
+    /// lane has a free slot and holds at most a quarter of its slots more sequences (running and queued) than the least loaded lane; else the
+    /// least loaded lane.
+    /// </summary>
+    private InferenceEngine Route(GenerationRequest request)
+    {
+        var hash = new HashCode();
+        hash.Add(request.CachePartition);
+        hash.Add(request.CacheSalt);
+        foreach (int t in request.PromptTokens.AsSpan(0, Math.Min(request.PromptTokens.Length, LaneAffinityTokens)))
+        {
+            hash.Add(t);
+        }
+
+        var preferred = _lanes[(int)((uint)hash.ToHashCode() % (uint)_lanes.Length)];
+        int preferredLoad = preferred.Load();
+        // The least loaded lane by sequences beyond its slots (lanes may differ by a slot).
+        var least = preferred;
+        int leastLoad = preferredLoad;
+        foreach (var lane in _lanes)
+        {
+            int load = lane.Load();
+            if (load - lane._slots.Length < leastLoad - least._slots.Length)
+            {
+                least = lane;
+                leastLoad = load;
+            }
+        }
+
+        // Affinity only while the preferred lane has a free slot: a request queued behind a full lane would wait for a whole sequence while
+        // another lane has room.
+        int slack = Math.Max(1, preferred._slots.Length / 4);
+        return preferredLoad < preferred._slots.Length && preferredLoad - leastLoad <= slack ? preferred : least;
+    }
+
+    /// <summary>Sequences this lane holds: queued, being admitted and running.</summary>
+    private int Load()
+    {
         lock (_gate)
         {
-            q = _queue.Count;
-            a = _active.Count;
+            return _queue.Count + _active.Count + _transit;
         }
-        long capacity = Paged ? (long)_decoder.KvBlocksTotal * _decoder.KvBlockSize : (long)_slots.Length * _decoder.ContextLength;
-        return Metrics.Snapshot(q, a, _slots.Length) with
-        {
-            KvCapacityTokens = capacity, KvTokens = _kvTokens, KvActiveTokens = _kvActiveTokens,
-            KvBlocksCached = _kvBlocksCached, KvBlocksEvicted = Interlocked.Read(ref _kvBlocksEvicted),
-        };
     }
 
     // ---- submission -------------------------------------------------------------------------------------------------
@@ -295,6 +460,9 @@ public sealed class InferenceEngine : IDisposable
     /// <exception cref="EngineStoppedException">The engine is draining or disposed.</exception>
     /// <exception cref="EngineException">The prompt is empty or contains ids outside the vocabulary (code <c>invalid_request</c>).</exception>
     public GenerationHandle Submit(GenerationRequest request, CancellationToken cancellationToken = default)
+        => _lanes.Length == 1 ? SubmitToLane(request, cancellationToken) : Route(request).SubmitToLane(request, cancellationToken);
+
+    private GenerationHandle SubmitToLane(GenerationRequest request, CancellationToken cancellationToken)
     {
         int n = request.PromptTokens.Length;
         if (n == 0)
@@ -311,10 +479,10 @@ public sealed class InferenceEngine : IDisposable
             }
         }
 
-        if (n >= ContextLength)
+        if (n >= OwnContextLength)
         {
             Metrics.Rejected();
-            throw new PromptTooLongException(n, ContextLength - 1);
+            throw new PromptTooLongException(n, OwnContextLength - 1);
         }
 
         float? steering = SteeringScale(request);
@@ -325,7 +493,7 @@ public sealed class InferenceEngine : IDisposable
         }
 
         var layout = MediaLayout(request);
-        int room = ContextLength - n;
+        int room = OwnContextLength - n;
         int maxTokens = request.MaxTokens > 0 ? Math.Min(request.MaxTokens, room) : room;
         if (_diffusion is not null)
         {
@@ -335,7 +503,7 @@ public sealed class InferenceEngine : IDisposable
         var ch = Channel.CreateUnbounded<GenerationChunk>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
         long now = Stopwatch.GetTimestamp();
         EngineSequence? seq = null;
-        var handle = new GenerationHandle(Interlocked.Increment(ref _nextId), ch, () => RequestCancel(seq!));
+        var handle = new GenerationHandle(Interlocked.Increment(ref _root._nextId), ch, () => RequestCancel(seq!));
         seq = new EngineSequence(handle.Id, request, ch.Writer, maxTokens, now, layout) { SteeringScale = steering };
         if ((request.Timeout ?? _opt.DefaultTimeout) is { } to)
         {
@@ -524,6 +692,17 @@ public sealed class InferenceEngine : IDisposable
     /// <returns>True when every request finished in time.</returns>
     public async Task<bool> DrainAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
     {
+        if (_lanes.Length > 1)
+        {
+            var drained = await Task.WhenAll(_lanes.Select(l => l.DrainLaneAsync(timeout, cancellationToken))).ConfigureAwait(false);
+            return drained.All(d => d);
+        }
+
+        return await DrainLaneAsync(timeout, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> DrainLaneAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
         lock (_gate)
         {
             _draining = true;
@@ -565,7 +744,7 @@ public sealed class InferenceEngine : IDisposable
     }
 
     /// <summary>
-    /// Cancels all requests, stops the scheduler thread and disposes the decoder (and the speculator). Only the first call does this; later
+    /// Cancels all requests, stops the scheduler threads and disposes the decoders (and the speculator). Only the first call does this; later
     /// ones (also concurrent ones) return at once, so the owner must not dispose from two threads when it needs to know the memory is freed.
     /// </summary>
     public void Dispose()
@@ -594,6 +773,13 @@ public sealed class InferenceEngine : IDisposable
         _speculator?.Dispose();
         _decoder.Dispose();
         _profiler?.Dispose();
+        if (_lanes.Length > 1)
+        {
+            foreach (var lane in _lanes.Skip(1))
+            {
+                lane.Dispose();
+            }
+        }
     }
 
     // ---- scheduler --------------------------------------------------------------------------------------------------
@@ -2887,7 +3073,7 @@ public sealed class InferenceEngine : IDisposable
             return new Ending(FinishReason.Stop, null, true);
         }
 
-        if (s.Generated >= s.MaxTokens || contextAfter + 1 > ContextLength)
+        if (s.Generated >= s.MaxTokens || contextAfter + 1 > OwnContextLength)
         {
             return new Ending(FinishReason.Length, null, true);
         }

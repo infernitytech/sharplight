@@ -58,7 +58,7 @@ internal sealed class FitAdvisor
         var device = ResolveDevice(settings.DeviceId);
         var gpus = memory.Where(entry => entry.IsGpu).ToList();
         IReadOnlyList<DeviceMemory> targets = device is null ? []
-            : device.IsSplit ? gpus
+            : device.IsSplit ? SplitMembers(device, gpus)
             : [.. memory.Where(entry => entry.Id == device.Id)];
         // Offloaded layers go to the runtime's CPU device (the first non-GPU one).
         var cpu = _runtime.Devices.FirstOrDefault(option => !option.IsGpu);
@@ -74,6 +74,29 @@ internal sealed class FitAdvisor
             ExpertsOnDisk = settings.ExpertsOnDisk && settings.CpuOffload,
         };
     }
+
+    /// <summary>
+    /// The GPU memory a model could use (<see cref="DeviceMemory.UsableBytes"/>): the GPUs of the split choice added up when the runtime
+    /// offers one, else the largest single GPU. With a discrete GPU present, integrated (unified-memory) GPUs do not count — their memory
+    /// is system memory, which the callers rate on its own.
+    /// </summary>
+    /// <param name="memory">The devices' memory.</param>
+    public long GpuBytes(IReadOnlyList<DeviceMemory> memory)
+    {
+        var gpus = memory.Where(entry => entry.IsGpu).ToList();
+        if (_runtime.Devices.FirstOrDefault(option => option.IsSplit) is { } split)
+        {
+            return SplitMembers(split, gpus).Sum(entry => entry.UsableBytes);
+        }
+
+        var unified = _runtime.Devices.Where(option => option.IsGpu && option.IsUnified).Select(option => option.Id).ToHashSet(StringComparer.Ordinal);
+        var discrete = gpus.Where(entry => !unified.Contains(entry.Id)).ToList();
+        return (discrete.Count > 0 ? discrete : gpus).Select(entry => entry.UsableBytes).DefaultIfEmpty(0).Max();
+    }
+
+    /// <summary>The memory entries of the GPUs <paramref name="split"/> puts layers on (every GPU entry when it names none).</summary>
+    private static List<DeviceMemory> SplitMembers(ComputeDeviceOption split, IReadOnlyList<DeviceMemory> gpus)
+        => split.SplitIds is { } ids ? [.. gpus.Where(entry => ids.Contains(entry.Id, StringComparer.Ordinal))] : [.. gpus];
 
     /// <summary>Plans loading a model of <paramref name="footprint"/> with <paramref name="settings"/>.</summary>
     /// <param name="footprint">The estimated footprint.</param>
@@ -179,7 +202,7 @@ internal sealed class FitAdvisor
             var splitReport = Plan(report.Footprint, splitSettings, memory);
             if (splitReport.Verdict < report.Verdict)
             {
-                suggestions.Add(new FitSuggestion($"Split over all {memory.Count(entry => entry.IsGpu)} GPUs", splitReport.Verdict, splitSettings));
+                suggestions.Add(new FitSuggestion($"Split over all {SplitMembers(split, memory.Where(entry => entry.IsGpu).ToList()).Count} GPUs", splitReport.Verdict, splitSettings));
             }
         }
 
@@ -424,7 +447,7 @@ internal sealed class FitAdvisor
 
     private static ResidentUsage Usage(ILoadedModel model, IReadOnlyList<DeviceMemory> gpus)
     {
-        IReadOnlyList<string> devices = model.Device.IsSplit ? [.. gpus.Select(gpu => gpu.Id)] : [model.Device.Id];
+        IReadOnlyList<string> devices = model.Device.IsSplit ? [.. SplitMembers(model.Device, gpus).Select(gpu => gpu.Id)] : [model.Device.Id];
         bool resident = model.State is ResidentState.Ready or ResidentState.Busy;
         bool evictable = resident && !model.IsPinned && model.ActiveRequests == 0 && model.State == ResidentState.Ready;
         return new ResidentUsage(model.Id, devices, resident ? model.ResidentBytes : 0, evictable, model.LastUsed);

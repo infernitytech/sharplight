@@ -90,6 +90,13 @@ public sealed class HostedModelOptions
     /// </summary>
     public IList<string>? Workers { get; set; }
 
+    /// <summary>
+    /// Chat models: decode micro-batches, scheduler lanes that each step their share of the slots as soon as their previous step returned, so
+    /// over <see cref="Workers"/> the pipeline stages work on several batches at once (<see cref="Llm.Serving.Hosting.ChatModelOptions.MicroBatches"/>).
+    /// Null: <see cref="HostedModelDefaults.MicroBatches"/>.
+    /// </summary>
+    public int? MicroBatches { get; set; }
+
     /// <summary>Free text shown in listings (default: the path).</summary>
     public string? Description { get; set; }
 }

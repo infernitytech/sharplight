@@ -8,6 +8,24 @@
 #define ROWS_PER_WG 4
 #endif
 
+// LayerNorm's split-f16 output (#69): with LN_YS the parameters carry ys, the split rows the split-f16 GEMM reads (data.slang
+// split_rows' layout: per row K hi halves, K lo halves (SPLIT_PARTS 1: none) and 1 / split_scale of the row's largest magnitude,
+// 2 * LN_HALVES * D + 16 bytes), written from the normalized values (bit-identical to split_rows of the f32 output) where
+// LN_SPLIT is 1 (also the f32 rows) or 2 (the split rows only: every reader of the output takes them).
+#ifndef LN_SPLIT
+#define LN_SPLIT 0
+#endif
+#if SPLIT_PARTS == 1
+#define LN_HALVES 1
+#else
+#define LN_HALVES 2
+#endif
+#if LN_YS
+#define LN_YS_FIELD uint8_t* ys;
+#else
+#define LN_YS_FIELD
+#endif
+
 #ifdef KERNEL_SOFTMAX
 // y = softmax(x * SCALE) (LOG_SOFTMAX: log-softmax)
 struct SoftmaxParams { float* x; float* y; uint T; };
@@ -40,7 +58,7 @@ void softmax(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Soft
 
 #ifdef KERNEL_LAYERNORM
 // y = (x - mean) / sqrt(var + EPS) * w + b   (HAS_W / HAS_B)
-struct LnParams { float* x; float* w; float* b; float* y; uint T; };
+struct LnParams { float* x; float* w; float* b; float* y; LN_YS_FIELD uint T; };
 
 [shader("compute")]
 [numthreads(SG * ROWS_PER_WG, 1, 1)]
@@ -77,7 +95,7 @@ void layernorm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Ln
 // (a single subgroup walking a few-thousand-wide row is latency bound). Same math and macros as layernorm.
 #define LN_THREADS 256
 #define LN_PER ((D + LN_THREADS - 1) / LN_THREADS)
-struct LnParams { float* x; float* w; float* b; float* y; uint T; };
+struct LnParams { float* x; float* w; float* b; float* y; LN_YS_FIELD uint T; };
 groupshared float lnPart[LN_THREADS];
 
 float ln_block_sum(float v, uint tid)
@@ -88,6 +106,18 @@ float ln_block_sum(float v, uint tid)
     GroupMemoryBarrierWithGroupSync();
     float total = 0;
     for (uint i = 0; i < LN_THREADS / lanes; i++) total += lnPart[i];
+    GroupMemoryBarrierWithGroupSync();
+    return total;
+}
+
+float ln_block_max(float v, uint tid)
+{
+    v = WaveActiveMax(v);
+    uint lanes = WaveGetLaneCount();
+    if (WaveIsFirstLane()) lnPart[tid / lanes] = v;
+    GroupMemoryBarrierWithGroupSync();
+    float total = 0;
+    for (uint i = 0; i < LN_THREADS / lanes; i++) total = max(total, lnPart[i]);
     GroupMemoryBarrierWithGroupSync();
     return total;
 }
@@ -119,6 +149,9 @@ void layernorm_wg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
         q += tid + k * LN_THREADS < D ? d * d : 0.0;
     }
     float rstd = rsqrt(ln_block_sum(q, tid) / float(D) + EPS);
+#if LN_SPLIT
+    float m = 0;
+#endif
     [ForceUnroll]
     for (uint k = 0; k < LN_PER; k++)
     {
@@ -132,9 +165,35 @@ void layernorm_wg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
 #if HAS_B
             r += p.b[i];
 #endif
+#if LN_SPLIT != 2
             yr[i] = r;
+#endif
+#if LN_SPLIT
+            v[k] = r;
+            m = max(m, abs(r));
+#endif
         }
     }
+#if LN_SPLIT
+    float sc = split_scale(ln_block_max(m, tid));
+    uint64_t ysr = uint64_t(p.ys) + uint64_t(row) * (2 * LN_HALVES * uint64_t(D) + 16);
+    [ForceUnroll]
+    for (uint k = 0; k < LN_PER; k++)
+    {
+        // A lane pair stores one word each: the even lane both hi parts, the odd lane both lo parts.
+        uint i = tid + k * LN_THREADS;
+        uint16_t lo;
+        uint16_t hi = split_h1(v[k] * sc, lo);
+        uint hiOther = WaveReadLaneAt(uint(hi), WaveGetLaneIndex() ^ 1u);
+        uint loOther = WaveReadLaneAt(uint(lo), WaveGetLaneIndex() ^ 1u);
+        if (i < D)
+        {
+            if ((tid & 1u) == 0) *(uint*)(ysr + uint64_t(i) * 2) = uint(hi) | (hiOther << 16);
+            else if (LN_HALVES == 2) *(uint*)(ysr + (uint64_t(D) + i - 1) * 2) = loOther | (uint(lo) << 16);
+        }
+    }
+    if (tid == 0) *(float*)(ysr + 2 * LN_HALVES * uint64_t(D)) = 1.0 / sc;
+#endif
 }
 #endif
 
@@ -146,10 +205,73 @@ void layernorm_wg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
 #define LNC_ROWS 32
 #define LNC_THREADS 256
 #define LNC_PARTS (LNC_THREADS / LNC_ROWS)
-struct LnParams { float* x; float* w; float* b; float* y; uint T; };
+struct LnParams { float* x; float* w; float* b; float* y; LN_YS_FIELD uint T; };
 groupshared float lncPart[LNC_PARTS][LNC_ROWS];
 groupshared float lncStat[2][LNC_ROWS];
 groupshared float lncTile[32][33];
+#define LNC_KEEP 384
+// Block c0 of the 32 rows into lncTile (row rr's value c0 + j at lncTile[j][rr]).
+#define LNC_LOAD_TILE(c0) \
+    GroupMemoryBarrierWithGroupSync(); \
+    [ForceUnroll] for (uint kt = 0; kt < 32 / LNC_PARTS; kt++) \
+    { \
+        uint ct = (c0) + sub + kt * LNC_PARTS; \
+        lncTile[sub + kt * LNC_PARTS][lane] = valid && ct < D ? xr[uint64_t(ct) * SI] : 0.0; \
+    } \
+    GroupMemoryBarrierWithGroupSync()
+#if HAS_W
+#define LNC_W(c) * ((c) < D ? p.w[c] : 0.0)
+#else
+#define LNC_W(c)
+#endif
+#if HAS_B
+#define LNC_B(c) + ((c) < D ? p.b[c] : 0.0)
+#else
+#define LNC_B(c)
+#endif
+// The normalized value c of the tile's row rr (lane = c % 32).
+#define LNC_VALUE(rr, c) ((lncTile[lane][rr] - lncStat[0][rr]) * lncStat[1][rr] LNC_W(c) LNC_B(c))
+// Each row's split scale from the subgroup maximum of lsc (the row's largest magnitude), and its 1 / scale word.
+#define LNC_SCALES() \
+    [ForceUnroll] for (uint ks = 0; ks < 32 / LNC_PARTS; ks++) \
+    { \
+        lsc[ks] = split_scale(WaveActiveMax(lsc[ks])); \
+        uint srow = gid.x * LNC_ROWS + sub + ks * LNC_PARTS; \
+        if (lane == 0 && srow < rows) \
+        { \
+            *(float*)(uint64_t(p.ys) + uint64_t(srow) * (2 * LN_HALVES * uint64_t(D) + 16) + 2 * LN_HALVES * uint64_t(D)) = 1.0 / lsc[ks]; \
+        } \
+    }
+#if LN_SPLIT
+// Value v (column c) of row rr: the f32 row (LN_SPLIT 1) and the split parts scaled by sc, a lane pair storing one word each
+// (the even lane both hi parts, the odd lane both lo parts).
+#define LNC_STORE(rr, c, v, sc) \
+    { \
+        uint orow = gid.x * LNC_ROWS + (rr); \
+        uint16_t lo; \
+        uint16_t hi = split_h1((v) * (sc), lo); \
+        uint hiOther = WaveReadLaneAt(uint(hi), lane ^ 1u); \
+        uint loOther = WaveReadLaneAt(uint(lo), lane ^ 1u); \
+        if (orow < rows && (c) < D) \
+        { \
+            LNC_STORE_F32(orow, c, v); \
+            uint64_t ysr = uint64_t(p.ys) + uint64_t(orow) * (2 * LN_HALVES * uint64_t(D) + 16); \
+            if ((lane & 1u) == 0) *(uint*)(ysr + uint64_t(c) * 2) = uint(hi) | (hiOther << 16); \
+            else if (LN_HALVES == 2) *(uint*)(ysr + (uint64_t(D) + (c) - 1) * 2) = loOther | (uint(lo) << 16); \
+        } \
+    }
+#else
+#define LNC_STORE(rr, c, v, sc) \
+    { \
+        uint orow = gid.x * LNC_ROWS + (rr); \
+        if (orow < rows && (c) < D) { LNC_STORE_F32(orow, c, v); } \
+    }
+#endif
+#if LN_SPLIT == 2
+#define LNC_STORE_F32(orow, c, v)
+#else
+#define LNC_STORE_F32(orow, c, v) p.y[uint64_t(orow) * D + (c)] = (v)
+#endif
 
 [shader("compute")]
 [numthreads(LNC_THREADS, 1, 1)]
@@ -190,32 +312,60 @@ void layernorm_cs(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
         lncStat[1][tid] = rsqrt(t / float(D) + EPS);
     }
     // Output: blocks of 32 values of the 32 rows; read with the rows across the lanes, write with the values across them.
+    // Subgroup sub holds rows sub + 8 k, its lanes 32 consecutive values (the split rows need 32-lane subgroups).
     uint lane = tid % 32, sub = tid / 32;
-    for (uint c0 = 0; c0 < D; c0 += 32)
+#if LN_SPLIT
+    // The split rows' scales need each row's largest magnitude before any split value is stored: rows up to LNC_KEEP values
+    // keep their normalized values in registers, longer ones walk the blocks twice.
+    float lsc[32 / LNC_PARTS];
+    [ForceUnroll] for (uint k = 0; k < 32 / LNC_PARTS; k++) lsc[k] = 0;
+#if D <= LNC_KEEP
+    float lv[D / 32][32 / LNC_PARTS];
+    [ForceUnroll] for (uint blk = 0; blk < D / 32; blk++)
     {
-        GroupMemoryBarrierWithGroupSync();
-        [ForceUnroll] for (uint k = 0; k < 32 / LNC_PARTS; k++)
-        {
-            uint c = c0 + sub + k * LNC_PARTS;
-            lncTile[sub + k * LNC_PARTS][lane] = valid && c < D ? xr[uint64_t(c) * SI] : 0.0;
-        }
-        GroupMemoryBarrierWithGroupSync();
-        uint c = c0 + lane;
+        LNC_LOAD_TILE(blk * 32);
         [ForceUnroll] for (uint k = 0; k < 32 / LNC_PARTS; k++)
         {
             uint rr = sub + k * LNC_PARTS;
-            uint orow = gid.x * LNC_ROWS + rr;
-            if (orow < rows && c < D)
-            {
-                float v = (lncTile[lane][rr] - lncStat[0][rr]) * lncStat[1][rr];
-#if HAS_W
-                v *= p.w[c];
+            float v = LNC_VALUE(rr, blk * 32 + lane);
+            lv[blk][k] = v;
+            lsc[k] = gid.x * LNC_ROWS + rr < rows ? max(lsc[k], abs(v)) : 0.0;
+        }
+    }
+    LNC_SCALES();
+    [ForceUnroll] for (uint blk = 0; blk < D / 32; blk++)
+    {
+        [ForceUnroll] for (uint k = 0; k < 32 / LNC_PARTS; k++)
+        {
+            LNC_STORE(sub + k * LNC_PARTS, blk * 32 + lane, lv[blk][k], lsc[k]);
+        }
+    }
+    return;
+#else
+    for (uint c0 = 0; c0 < D; c0 += 32)
+    {
+        LNC_LOAD_TILE(c0);
+        [ForceUnroll] for (uint k = 0; k < 32 / LNC_PARTS; k++)
+        {
+            uint rr = sub + k * LNC_PARTS;
+            float v = LNC_VALUE(rr, c0 + lane);
+            if (gid.x * LNC_ROWS + rr < rows && c0 + lane < D) lsc[k] = max(lsc[k], abs(v));
+        }
+    }
+    LNC_SCALES();
 #endif
-#if HAS_B
-                v += p.b[c];
 #endif
-                p.y[uint64_t(orow) * D + c] = v;
-            }
+    for (uint c0 = 0; c0 < D; c0 += 32)
+    {
+        LNC_LOAD_TILE(c0);
+        [ForceUnroll] for (uint k = 0; k < 32 / LNC_PARTS; k++)
+        {
+            uint rr = sub + k * LNC_PARTS;
+#if LN_SPLIT
+            LNC_STORE(rr, c0 + lane, LNC_VALUE(rr, c0 + lane), lsc[k]);
+#else
+            LNC_STORE(rr, c0 + lane, LNC_VALUE(rr, c0 + lane), 1.0);
+#endif
         }
     }
 }

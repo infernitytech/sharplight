@@ -894,6 +894,14 @@ uint split_h2(float a, float b, out uint lo)
     return f32tof16(ha) | (f32tof16(hb) << 16);
 }
 
+// One value as its f16 hi part (returned) and lo part, rounded as split_h2 rounds each of its two.
+uint16_t split_h1(float a, out uint16_t lo)
+{
+    float ha = asfloat((asuint(a) + 0x1000u) & 0xFFFFE000u);
+    lo = uint16_t(f32tof16(a - ha));
+    return uint16_t(f32tof16(ha));
+}
+
 // 8 values times s as packed hi parts (returned) and lo parts.
 uint4 split8_scaled(float v[8], float s, out uint4 lo)
 {

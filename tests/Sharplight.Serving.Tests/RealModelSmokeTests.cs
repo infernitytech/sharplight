@@ -17,7 +17,7 @@ public class RealModelSmokeTests
         Assert.SkipUnless(File.Exists(ModelPath), "model not found: " + ModelPath);
         var avail = TestHost.Providers.Discover().Where(x => x.Availability.IsAvailable).ToList();
         var provider = avail.Where(x => x.Provider.Name != "cpu").Concat(avail).First().Provider;
-        using var device = provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions());
+        using var device = provider.OpenDevice(TestHost.DefaultDevice(provider)!, new DeviceOptions());
         using var model = LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 2048, MaxBatchTokens = 256 });
         using var engine = new InferenceEngine(new SessionBatchDecoder(model.CreateSession()), model.Tokenizer);
         var svc = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
