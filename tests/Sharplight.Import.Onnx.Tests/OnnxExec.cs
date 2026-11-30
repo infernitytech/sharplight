@@ -2,6 +2,7 @@ using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;
+using Sharplight.Vulkan;
 
 namespace Sharplight.Import.Onnx.Tests;
 
@@ -78,12 +79,24 @@ internal static class OnnxExec
         }
         if (timedRuns > 1)
         {
+            // SHARPLIGHT_VK_PROFILE=1|2: per-launch GPU times of the timed runs.
+            var profiled = compiled.Segments.OfType<VulkanSegment>().Where(s => s.Profile).ToArray();
+            foreach (var segment in profiled)
+            {
+                segment.ResetProfile();
+            }
+
             for (int r = 0; r < timedRuns; r++)
             {
                 sw.Restart();
                 compiled.Run(run);
                 ReadOutputs(compiled, graph, run);
                 best = Math.Min(best, sw.Elapsed.TotalMilliseconds);
+            }
+
+            foreach (var segment in profiled)
+            {
+                Console.WriteLine(segment.ProfileReport());
             }
         }
 

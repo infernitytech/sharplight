@@ -1,0 +1,400 @@
+== round 1 KV_SHARED=0
+GPU time 31.41 ms
+    27.951 ms  89.0%     40x  min    694.3 us  delta_chunk y.0 delta_chunk_state
+     2.471 ms   7.9%     40x  min     61.1 us  delta_chunk y.0 delta_chunk_prep
+     0.664 ms   2.1%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.164 ms   0.5%     40x  min      4.1 us  linear_attention_state_out main
+     0.160 ms   0.5%     40x  min      3.6 us  linear_attention_state_in main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated_delta: 5.35 ms
+GPU time 10.87 ms
+     7.234 ms  66.5%     40x  min    180.2 us  delta_chunk y.0 delta_chunk_state
+     2.467 ms  22.7%     40x  min     61.4 us  delta_chunk y.0 delta_chunk_prep
+     0.656 ms   6.0%     40x  min     16.3 us  delta_chunk y.0 delta_chunk_qk
+     0.272 ms   2.5%     40x  min      6.1 us  linear_attention_state_in main
+     0.245 ms   2.3%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated_delta: 5.24 ms
+GPU time 4.44 ms
+     1.821 ms  41.0%     40x  min     45.1 us  delta_chunk y.0 delta_chunk_prep
+     1.808 ms  40.8%     40x  min     45.0 us  delta_chunk y.0 delta_chunk_state
+     0.328 ms   7.4%     40x  min      8.2 us  delta_chunk y.0 delta_chunk_qk
+     0.317 ms   7.1%     40x  min      6.6 us  linear_attention_state_in main
+     0.164 ms   3.7%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 delta: 3.34 ms
+GPU time 20.34 ms
+    18.098 ms  89.0%     40x  min    448.5 us  delta_chunk y.0 delta_chunk_state
+     1.237 ms   6.1%     40x  min     30.6 us  delta_chunk y.0 delta_chunk_prep
+     0.676 ms   3.3%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.166 ms   0.8%     40x  min      3.6 us  linear_attention_state_in main
+     0.164 ms   0.8%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated: 4.98 ms
+GPU time 20.28 ms
+    18.072 ms  89.1%     40x  min    450.6 us  delta_chunk y.0 delta_chunk_state
+     1.232 ms   6.1%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_prep
+     0.655 ms   3.2%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.164 ms   0.8%     40x  min      4.1 us  linear_attention_state_out main
+     0.160 ms   0.8%     40x  min      2.5 us  linear_attention_state_in main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 linear: 5.08 ms
+GPU time 7.73 ms
+     4.981 ms  64.5%     40x  min    120.8 us  delta_chunk y.0 delta_chunk_state
+     1.503 ms  19.5%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_prep
+     0.724 ms   9.4%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.272 ms   3.5%     40x  min      6.0 us  linear_attention_state_in main
+     0.246 ms   3.2%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated: 5.06 ms
+GPU time 2.69 ms
+     1.229 ms  45.6%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_state
+     0.655 ms  24.3%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_prep
+     0.328 ms  12.2%     40x  min      8.2 us  delta_chunk y.0 delta_chunk_qk
+     0.318 ms  11.8%     40x  min      6.5 us  linear_attention_state_in main
+     0.164 ms   6.1%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 linear: 3.28 ms
+GPU time 38.37 ms
+    30.276 ms  78.9%     40x  min    725.0 us  delta_chunk y.0 delta_chunk_state
+     4.719 ms  12.3%     40x  min    116.7 us  delta_chunk y.0 delta_chunk_prep
+     3.025 ms   7.9%     40x  min     45.1 us  delta_chunk y.0 delta_chunk_qk
+     0.188 ms   0.5%     40x  min      3.8 us  linear_attention_state_in main
+     0.164 ms   0.4%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=16 Hkv=8 D=128 gated_delta: 7.96 ms
+GPU time 45.34 ms
+    30.979 ms  68.3%     40x  min    769.0 us  delta_chunk y.0 delta_chunk_state
+     8.849 ms  19.5%     40x  min    221.2 us  delta_chunk y.0 delta_chunk_prep
+     5.066 ms  11.2%     40x  min    122.9 us  delta_chunk y.0 delta_chunk_qk
+     0.278 ms   0.6%     40x  min      6.0 us  linear_attention_state_in main
+     0.164 ms   0.4%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated_delta: 12.81 ms
+GPU time 32.42 ms
+    21.891 ms  67.5%     40x  min    544.7 us  delta_chunk y.0 delta_chunk_state
+     5.076 ms  15.7%     40x  min    122.9 us  delta_chunk y.0 delta_chunk_qk
+     5.028 ms  15.5%     40x  min    124.9 us  delta_chunk y.0 delta_chunk_prep
+     0.263 ms   0.8%     40x  min      6.0 us  linear_attention_state_in main
+     0.164 ms   0.5%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated: 13.10 ms
+GPU time 17.19 ms
+    10.138 ms  59.0%     40x  min    251.9 us  delta_chunk y.0 delta_chunk_state
+     4.857 ms  28.3%     40x  min    118.8 us  delta_chunk y.0 delta_chunk_prep
+     1.551 ms   9.0%     40x  min     36.9 us  delta_chunk y.0 delta_chunk_qk
+     0.482 ms   2.8%     40x  min     10.6 us  linear_attention_state_in main
+     0.164 ms   1.0%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=16 Hkv=4 D=128 delta: 8.00 ms
+GPU time 37.13 ms
+    29.475 ms  79.4%     40x  min    731.1 us  delta_chunk y.0 delta_chunk_state
+     4.760 ms  12.8%     40x  min    118.8 us  delta_chunk y.0 delta_chunk_prep
+     2.546 ms   6.9%     40x  min     61.4 us  delta_chunk y.0 delta_chunk_qk
+     0.189 ms   0.5%     40x  min      3.8 us  linear_attention_state_in main
+     0.164 ms   0.4%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=16 Hkv=16 D=128 gated_delta: 8.41 ms
+GPU time 66.95 ms
+    42.405 ms  63.3%     40x  min   1046.5 us  delta_chunk y.0 delta_chunk_state
+    13.363 ms  20.0%     40x  min    333.8 us  delta_chunk y.0 delta_chunk_prep
+    10.551 ms  15.8%     40x  min    257.0 us  delta_chunk y.0 delta_chunk_qk
+     0.387 ms   0.6%     40x  min      8.3 us  linear_attention_state_in main
+     0.247 ms   0.4%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=48 Hkv=48 D=128 gated_delta: 18.87 ms
+GPU time 76.99 ms
+    45.132 ms  58.6%     40x  min   1121.3 us  delta_chunk y.0 delta_chunk_state
+    17.336 ms  22.5%     40x  min    432.1 us  delta_chunk y.0 delta_chunk_prep
+    13.714 ms  17.8%     40x  min    335.9 us  delta_chunk y.0 delta_chunk_qk
+     0.478 ms   0.6%     40x  min     10.6 us  linear_attention_state_in main
+     0.328 ms   0.4%     40x  min      8.2 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=64 Hkv=64 D=128 gated_delta: 23.93 ms
+   Sharplight.Import.Onnx.Tests  Total: 14, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 13.181s
+== round 2 KV_SHARED=0
+GPU time 31.37 ms
+    27.910 ms  89.0%     40x  min    694.3 us  delta_chunk y.0 delta_chunk_state
+     2.463 ms   7.9%     40x  min     61.1 us  delta_chunk y.0 delta_chunk_prep
+     0.664 ms   2.1%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.164 ms   0.5%     40x  min      3.6 us  linear_attention_state_in main
+     0.164 ms   0.5%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated_delta: 5.26 ms
+GPU time 10.87 ms
+     7.225 ms  66.5%     40x  min    180.2 us  delta_chunk y.0 delta_chunk_state
+     2.463 ms  22.7%     40x  min     61.4 us  delta_chunk y.0 delta_chunk_prep
+     0.659 ms   6.1%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.279 ms   2.6%     40x  min      6.0 us  linear_attention_state_in main
+     0.245 ms   2.3%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated_delta: 5.01 ms
+GPU time 4.46 ms
+     1.827 ms  41.0%     40x  min     45.1 us  delta_chunk y.0 delta_chunk_prep
+     1.808 ms  40.6%     40x  min     45.0 us  delta_chunk y.0 delta_chunk_state
+     0.329 ms   7.4%     40x  min      7.7 us  linear_attention_state_in main
+     0.328 ms   7.4%     40x  min      8.2 us  delta_chunk y.0 delta_chunk_qk
+     0.164 ms   3.7%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 delta: 3.27 ms
+GPU time 20.31 ms
+    18.086 ms  89.1%     40x  min    450.6 us  delta_chunk y.0 delta_chunk_state
+     1.228 ms   6.0%     40x  min     30.5 us  delta_chunk y.0 delta_chunk_prep
+     0.662 ms   3.3%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.166 ms   0.8%     40x  min      3.6 us  linear_attention_state_in main
+     0.164 ms   0.8%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated: 4.92 ms
+GPU time 20.32 ms
+    18.096 ms  89.0%     40x  min    450.6 us  delta_chunk y.0 delta_chunk_state
+     1.236 ms   6.1%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_prep
+     0.669 ms   3.3%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.164 ms   0.8%     40x  min      4.1 us  linear_attention_state_out main
+     0.159 ms   0.8%     40x  min      2.5 us  linear_attention_state_in main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 linear: 4.99 ms
+GPU time 7.36 ms
+     4.893 ms  66.5%     40x  min    120.8 us  delta_chunk y.0 delta_chunk_state
+     1.277 ms  17.3%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_prep
+     0.669 ms   9.1%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.277 ms   3.8%     40x  min      6.0 us  linear_attention_state_in main
+     0.246 ms   3.3%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated: 4.94 ms
+GPU time 2.69 ms
+     1.229 ms  45.6%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_state
+     0.655 ms  24.3%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_prep
+     0.328 ms  12.2%     40x  min      8.2 us  delta_chunk y.0 delta_chunk_qk
+     0.319 ms  11.8%     40x  min      6.5 us  linear_attention_state_in main
+     0.164 ms   6.1%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 linear: 3.14 ms
+GPU time 38.11 ms
+    30.183 ms  79.2%     40x  min    725.0 us  delta_chunk y.0 delta_chunk_state
+     4.725 ms  12.4%     40x  min    116.7 us  delta_chunk y.0 delta_chunk_prep
+     2.853 ms   7.5%     40x  min     45.1 us  delta_chunk y.0 delta_chunk_qk
+     0.187 ms   0.5%     40x  min      3.8 us  linear_attention_state_in main
+     0.164 ms   0.4%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=16 Hkv=8 D=128 gated_delta: 7.70 ms
+GPU time 45.55 ms
+    31.190 ms  68.5%     40x  min    767.0 us  delta_chunk y.0 delta_chunk_state
+     8.866 ms  19.5%     40x  min    221.2 us  delta_chunk y.0 delta_chunk_prep
+     5.063 ms  11.1%     40x  min    122.9 us  delta_chunk y.0 delta_chunk_qk
+     0.270 ms   0.6%     40x  min      6.0 us  linear_attention_state_in main
+     0.165 ms   0.4%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated_delta: 12.64 ms
+GPU time 32.41 ms
+    21.887 ms  67.5%     40x  min    544.8 us  delta_chunk y.0 delta_chunk_state
+     5.073 ms  15.7%     40x  min    122.9 us  delta_chunk y.0 delta_chunk_qk
+     5.018 ms  15.5%     40x  min    124.9 us  delta_chunk y.0 delta_chunk_prep
+     0.272 ms   0.8%     40x  min      5.9 us  linear_attention_state_in main
+     0.164 ms   0.5%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated: 14.44 ms
+GPU time 17.22 ms
+    10.160 ms  59.0%     40x  min    251.9 us  delta_chunk y.0 delta_chunk_state
+     4.850 ms  28.2%     40x  min    118.8 us  delta_chunk y.0 delta_chunk_prep
+     1.564 ms   9.1%     40x  min     37.9 us  delta_chunk y.0 delta_chunk_qk
+     0.480 ms   2.8%     40x  min     10.6 us  linear_attention_state_in main
+     0.164 ms   1.0%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=16 Hkv=4 D=128 delta: 7.98 ms
+GPU time 37.15 ms
+    29.497 ms  79.4%     40x  min    735.2 us  delta_chunk y.0 delta_chunk_state
+     4.764 ms  12.8%     40x  min    118.8 us  delta_chunk y.0 delta_chunk_prep
+     2.544 ms   6.8%     40x  min     61.4 us  delta_chunk y.0 delta_chunk_qk
+     0.184 ms   0.5%     40x  min      3.8 us  linear_attention_state_in main
+     0.164 ms   0.4%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=16 Hkv=16 D=128 gated_delta: 8.20 ms
+GPU time 66.88 ms
+    42.280 ms  63.2%     40x  min   1049.6 us  delta_chunk y.0 delta_chunk_state
+    13.371 ms  20.0%     40x  min    333.8 us  delta_chunk y.0 delta_chunk_prep
+    10.599 ms  15.8%     40x  min    259.1 us  delta_chunk y.0 delta_chunk_qk
+     0.388 ms   0.6%     40x  min      8.3 us  linear_attention_state_in main
+     0.246 ms   0.4%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=48 Hkv=48 D=128 gated_delta: 18.87 ms
+GPU time 77.50 ms
+    45.598 ms  58.8%     40x  min   1123.3 us  delta_chunk y.0 delta_chunk_state
+    17.361 ms  22.4%     40x  min    432.1 us  delta_chunk y.0 delta_chunk_prep
+    13.742 ms  17.7%     40x  min    335.9 us  delta_chunk y.0 delta_chunk_qk
+     0.472 ms   0.6%     40x  min     10.6 us  linear_attention_state_in main
+     0.329 ms   0.4%     40x  min      8.2 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=64 Hkv=64 D=128 gated_delta: 23.96 ms
+   Sharplight.Import.Onnx.Tests  Total: 14, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 12.937s
+== round 1 KV_SHARED=1
+GPU time 31.35 ms
+    27.908 ms  89.0%     40x  min    694.3 us  delta_chunk y.0 delta_chunk_state
+     2.463 ms   7.9%     40x  min     61.2 us  delta_chunk y.0 delta_chunk_prep
+     0.656 ms   2.1%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.164 ms   0.5%     40x  min      4.1 us  linear_attention_state_out main
+     0.162 ms   0.5%     40x  min      3.7 us  linear_attention_state_in main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated_delta: 5.32 ms
+GPU time 10.88 ms
+     7.236 ms  66.5%     40x  min    180.2 us  delta_chunk y.0 delta_chunk_state
+     2.469 ms  22.7%     40x  min     61.4 us  delta_chunk y.0 delta_chunk_prep
+     0.657 ms   6.0%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.274 ms   2.5%     40x  min      6.0 us  linear_attention_state_in main
+     0.245 ms   2.3%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated_delta: 5.10 ms
+GPU time 4.43 ms
+     1.817 ms  41.0%     40x  min     45.1 us  delta_chunk y.0 delta_chunk_prep
+     1.806 ms  40.8%     40x  min     45.0 us  delta_chunk y.0 delta_chunk_state
+     0.328 ms   7.4%     40x  min      8.2 us  delta_chunk y.0 delta_chunk_qk
+     0.316 ms   7.1%     40x  min      6.5 us  linear_attention_state_in main
+     0.164 ms   3.7%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 delta: 3.31 ms
+GPU time 20.32 ms
+    18.074 ms  88.9%     40x  min    450.5 us  delta_chunk y.0 delta_chunk_state
+     1.251 ms   6.2%     40x  min     30.6 us  delta_chunk y.0 delta_chunk_prep
+     0.665 ms   3.3%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.167 ms   0.8%     40x  min      3.6 us  linear_attention_state_in main
+     0.164 ms   0.8%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated: 4.94 ms
+GPU time 20.29 ms
+    18.078 ms  89.1%     40x  min    450.6 us  delta_chunk y.0 delta_chunk_state
+     1.234 ms   6.1%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_prep
+     0.654 ms   3.2%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.164 ms   0.8%     40x  min      4.1 us  linear_attention_state_out main
+     0.164 ms   0.8%     40x  min      3.6 us  linear_attention_state_in main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 linear: 4.92 ms
+GPU time 7.31 ms
+     4.846 ms  66.3%     40x  min    120.8 us  delta_chunk y.0 delta_chunk_state
+     1.287 ms  17.6%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_prep
+     0.656 ms   9.0%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.274 ms   3.8%     40x  min      6.0 us  linear_attention_state_in main
+     0.245 ms   3.4%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated: 4.99 ms
+GPU time 2.72 ms
+     1.237 ms  45.5%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_state
+     0.657 ms  24.2%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_prep
+     0.347 ms  12.8%     40x  min      8.2 us  delta_chunk y.0 delta_chunk_qk
+     0.313 ms  11.5%     40x  min      6.5 us  linear_attention_state_in main
+     0.164 ms   6.0%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 linear: 3.29 ms
+GPU time 34.89 ms
+    29.004 ms  83.1%     40x  min    712.7 us  delta_chunk y.0 delta_chunk_state
+     3.508 ms  10.1%     40x  min     86.0 us  delta_chunk y.0 delta_chunk_prep
+     2.035 ms   5.8%     40x  min     32.8 us  delta_chunk y.0 delta_chunk_qk
+     0.181 ms   0.5%     40x  min      3.8 us  linear_attention_state_in main
+     0.164 ms   0.5%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=16 Hkv=8 D=128 gated_delta: 7.68 ms
+GPU time 39.92 ms
+    30.413 ms  76.2%     40x  min    755.7 us  delta_chunk y.0 delta_chunk_state
+     5.784 ms  14.5%     40x  min    143.4 us  delta_chunk y.0 delta_chunk_prep
+     3.288 ms   8.2%     40x  min     79.9 us  delta_chunk y.0 delta_chunk_qk
+     0.268 ms   0.7%     40x  min      6.0 us  linear_attention_state_in main
+     0.164 ms   0.4%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated_delta: 12.52 ms
+GPU time 29.10 ms
+    20.306 ms  69.8%     40x  min    503.8 us  delta_chunk y.0 delta_chunk_state
+     5.059 ms  17.4%     40x  min    112.6 us  delta_chunk y.0 delta_chunk_prep
+     3.295 ms  11.3%     40x  min     79.9 us  delta_chunk y.0 delta_chunk_qk
+     0.276 ms   0.9%     40x  min      5.9 us  linear_attention_state_in main
+     0.164 ms   0.6%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated: 14.20 ms
+GPU time 15.32 ms
+    10.064 ms  65.7%     40x  min    249.9 us  delta_chunk y.0 delta_chunk_state
+     3.877 ms  25.3%     40x  min     94.2 us  delta_chunk y.0 delta_chunk_prep
+     0.753 ms   4.9%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.463 ms   3.0%     40x  min     10.5 us  linear_attention_state_in main
+     0.164 ms   1.1%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=16 Hkv=4 D=128 delta: 7.35 ms
+GPU time 37.12 ms
+    29.473 ms  79.4%     40x  min    733.2 us  delta_chunk y.0 delta_chunk_state
+     4.768 ms  12.8%     40x  min    118.8 us  delta_chunk y.0 delta_chunk_prep
+     2.527 ms   6.8%     40x  min     61.4 us  delta_chunk y.0 delta_chunk_qk
+     0.188 ms   0.5%     40x  min      3.8 us  linear_attention_state_in main
+     0.164 ms   0.4%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=16 Hkv=16 D=128 gated_delta: 8.00 ms
+GPU time 66.78 ms
+    42.231 ms  63.2%     40x  min   1047.6 us  delta_chunk y.0 delta_chunk_state
+    13.369 ms  20.0%     40x  min    333.8 us  delta_chunk y.0 delta_chunk_prep
+    10.550 ms  15.8%     40x  min    258.0 us  delta_chunk y.0 delta_chunk_qk
+     0.380 ms   0.6%     40x  min      8.3 us  linear_attention_state_in main
+     0.246 ms   0.4%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=48 Hkv=48 D=128 gated_delta: 18.84 ms
+GPU time 77.17 ms
+    45.238 ms  58.6%     40x  min   1124.4 us  delta_chunk y.0 delta_chunk_state
+    17.347 ms  22.5%     40x  min    432.1 us  delta_chunk y.0 delta_chunk_prep
+    13.777 ms  17.9%     40x  min    335.9 us  delta_chunk y.0 delta_chunk_qk
+     0.478 ms   0.6%     40x  min     10.5 us  linear_attention_state_in main
+     0.328 ms   0.4%     40x  min      8.2 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=64 Hkv=64 D=128 gated_delta: 24.03 ms
+   Sharplight.Import.Onnx.Tests  Total: 14, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 12.994s
+== round 2 KV_SHARED=1
+GPU time 31.31 ms
+    27.855 ms  89.0%     40x  min    692.2 us  delta_chunk y.0 delta_chunk_state
+     2.463 ms   7.9%     40x  min     61.1 us  delta_chunk y.0 delta_chunk_prep
+     0.666 ms   2.1%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.164 ms   0.5%     40x  min      4.1 us  linear_attention_state_out main
+     0.162 ms   0.5%     40x  min      3.6 us  linear_attention_state_in main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated_delta: 5.33 ms
+GPU time 10.90 ms
+     7.235 ms  66.4%     40x  min    180.2 us  delta_chunk y.0 delta_chunk_state
+     2.467 ms  22.6%     40x  min     61.4 us  delta_chunk y.0 delta_chunk_prep
+     0.669 ms   6.1%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.280 ms   2.6%     40x  min      6.0 us  linear_attention_state_in main
+     0.245 ms   2.3%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated_delta: 5.08 ms
+GPU time 4.47 ms
+     1.839 ms  41.2%     40x  min     45.1 us  delta_chunk y.0 delta_chunk_prep
+     1.810 ms  40.5%     40x  min     45.0 us  delta_chunk y.0 delta_chunk_state
+     0.328 ms   7.3%     40x  min      8.2 us  delta_chunk y.0 delta_chunk_qk
+     0.327 ms   7.3%     40x  min      6.6 us  linear_attention_state_in main
+     0.164 ms   3.7%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 delta: 3.37 ms
+GPU time 20.34 ms
+    18.096 ms  88.9%     40x  min    450.6 us  delta_chunk y.0 delta_chunk_state
+     1.250 ms   6.1%     40x  min     30.5 us  delta_chunk y.0 delta_chunk_prep
+     0.669 ms   3.3%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.166 ms   0.8%     40x  min      3.6 us  linear_attention_state_in main
+     0.164 ms   0.8%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated: 5.05 ms
+GPU time 20.31 ms
+    18.076 ms  89.0%     40x  min    448.5 us  delta_chunk y.0 delta_chunk_state
+     1.244 ms   6.1%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_prep
+     0.661 ms   3.3%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.164 ms   0.8%     40x  min      2.5 us  linear_attention_state_in main
+     0.164 ms   0.8%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 linear: 5.02 ms
+GPU time 7.32 ms
+     4.866 ms  66.5%     40x  min    120.8 us  delta_chunk y.0 delta_chunk_state
+     1.277 ms  17.4%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_prep
+     0.655 ms   8.9%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.273 ms   3.7%     40x  min      6.0 us  linear_attention_state_in main
+     0.245 ms   3.4%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated: 4.99 ms
+GPU time 2.68 ms
+     1.229 ms  45.8%     40x  min     30.7 us  delta_chunk y.0 delta_chunk_state
+     0.655 ms  24.4%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_prep
+     0.328 ms  12.2%     40x  min      8.2 us  delta_chunk y.0 delta_chunk_qk
+     0.309 ms  11.5%     40x  min      6.5 us  linear_attention_state_in main
+     0.164 ms   6.1%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 linear: 3.12 ms
+GPU time 35.18 ms
+    29.127 ms  82.8%     40x  min    714.8 us  delta_chunk y.0 delta_chunk_state
+     3.512 ms  10.0%     40x  min     86.0 us  delta_chunk y.0 delta_chunk_prep
+     2.181 ms   6.2%     40x  min     34.8 us  delta_chunk y.0 delta_chunk_qk
+     0.199 ms   0.6%     40x  min      3.8 us  linear_attention_state_in main
+     0.164 ms   0.5%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=16 Hkv=8 D=128 gated_delta: 7.81 ms
+GPU time 39.88 ms
+    30.374 ms  76.2%     40x  min    753.7 us  delta_chunk y.0 delta_chunk_state
+     5.800 ms  14.5%     40x  min    143.4 us  delta_chunk y.0 delta_chunk_prep
+     3.267 ms   8.2%     40x  min     79.9 us  delta_chunk y.0 delta_chunk_qk
+     0.281 ms   0.7%     40x  min      6.0 us  linear_attention_state_in main
+     0.164 ms   0.4%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated_delta: 12.74 ms
+GPU time 29.02 ms
+    20.340 ms  70.1%     40x  min    505.8 us  delta_chunk y.0 delta_chunk_state
+     4.956 ms  17.1%     40x  min    112.6 us  delta_chunk y.0 delta_chunk_prep
+     3.290 ms  11.3%     40x  min     79.9 us  delta_chunk y.0 delta_chunk_qk
+     0.273 ms   0.9%     40x  min      6.0 us  linear_attention_state_in main
+     0.164 ms   0.6%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated: 12.75 ms
+GPU time 15.34 ms
+    10.090 ms  65.8%     40x  min    249.9 us  delta_chunk y.0 delta_chunk_state
+     3.875 ms  25.3%     40x  min     94.2 us  delta_chunk y.0 delta_chunk_prep
+     0.726 ms   4.7%     40x  min     16.4 us  delta_chunk y.0 delta_chunk_qk
+     0.485 ms   3.2%     40x  min     10.7 us  linear_attention_state_in main
+     0.164 ms   1.1%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=4 T=1024 Hq=16 Hkv=4 D=128 delta: 8.02 ms
+GPU time 37.13 ms
+    29.452 ms  79.3%     40x  min    733.2 us  delta_chunk y.0 delta_chunk_state
+     4.778 ms  12.9%     40x  min    118.8 us  delta_chunk y.0 delta_chunk_prep
+     2.558 ms   6.9%     40x  min     61.4 us  delta_chunk y.0 delta_chunk_qk
+     0.176 ms   0.5%     40x  min      3.7 us  linear_attention_state_in main
+     0.164 ms   0.4%     40x  min      4.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=16 Hkv=16 D=128 gated_delta: 8.34 ms
+GPU time 66.92 ms
+    42.260 ms  63.2%     40x  min   1050.6 us  delta_chunk y.0 delta_chunk_state
+    13.386 ms  20.0%     40x  min    333.8 us  delta_chunk y.0 delta_chunk_prep
+    10.643 ms  15.9%     40x  min    259.1 us  delta_chunk y.0 delta_chunk_qk
+     0.380 ms   0.6%     40x  min      8.3 us  linear_attention_state_in main
+     0.246 ms   0.4%     40x  min      6.1 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=48 Hkv=48 D=128 gated_delta: 18.80 ms
+GPU time 77.22 ms
+    45.311 ms  58.7%     40x  min   1126.4 us  delta_chunk y.0 delta_chunk_state
+    17.365 ms  22.5%     40x  min    432.1 us  delta_chunk y.0 delta_chunk_prep
+    13.743 ms  17.8%     40x  min    336.9 us  delta_chunk y.0 delta_chunk_qk
+     0.476 ms   0.6%     40x  min     10.5 us  linear_attention_state_in main
+     0.328 ms   0.4%     40x  min      8.2 us  linear_attention_state_out main
+LinearAttention N=1 T=4096 Hq=64 Hkv=64 D=128 gated_delta: 24.04 ms
+   Sharplight.Import.Onnx.Tests  Total: 14, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 12.981s

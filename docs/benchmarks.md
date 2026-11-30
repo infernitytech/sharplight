@@ -25993,7 +25993,7 @@ mode; all four modes in the raw files), main 5e5f56ff against this branch in the
 Checks on CUDA: `*RowInvariance*` (Sharplight.Vulkan.Tests with `SHARPLIGHT_TEST_PROVIDER=cuda`, 181 tests), MatMulTests / FusionTests /
 MoeTests / MatMulEpilogueTests (437), Families `VerificationRowInvarianceTests` and `IntDotAccuracyTests` (Qwen3-0.6B Q8_0 / Q4_K_M; the large models skip): all pass.
 
-## 219. ONNX LinearAttention, grouped query heads: the key/value-head work once per key/value head (`KV_SHARED`; 32 query heads over 8 of 128, T = 4096: GPU time 2.08 → 1.80 ms gated delta, 1.48 → 1.31 ms gated; wall 6.28 → 6.02 / 5.67 → 5.50 ms); one state per key/value head not built (RTX PRO 4500 Blackwell, CUDA) (2026-11-29)
+## 219. ONNX LinearAttention, grouped query heads: the key/value-head work once per key/value head (`KV_SHARED`; 32 query heads over 8 of 128, T = 4096: GPU time 2.08 → 1.80 ms gated delta, 1.48 → 1.31 ms gated; wall 6.28 → 6.02 / 5.67 → 5.50 ms; Vulkan GPU time −8 … −12 %); one state per key/value head not built (RTX PRO 4500 Blackwell, CUDA) (2026-11-29)
 
 Issue #277 (follow-up of §159). Since §159 grouped query heads (q_heads = r·kv_heads) run as r virtual heads per key/value head
 (`KV_REP`), and every virtual head computed its key/value head's k planes, cumulative decay G, K Kᵀ, the solve and Tb again.
@@ -26042,8 +26042,8 @@ rounds, the better one each; wall times are dominated by the 64 MB q upload and 
 
 Accuracy: `DeviceExtendedOpsTests.ChunkedDeltaRule_MatchesCpu` (12 cases, 2-8 query heads over 2) passes on CUDA in both forms. With
 `SHARPLIGHT_DELTA_CHUNK_PARTS=1` the same six cases as in §159 exceed 1e-4, so the grouped cases run chunked. `ChunkedDeltaKernelCodeTests`
-(Vulkan.Tests, no device) compiles the three kernels to SPIR-V and CUDA C++ with and without `KV_SHARED`. Vulkan was not measured: the
-NVIDIA Vulkan ICD does not initialize in this host's container (follow-up issue).
+(Vulkan.Tests, no device) compiles the three kernels to SPIR-V and CUDA C++ with and without `KV_SHARED`. Vulkan was not measured on this host:
+its NVIDIA Vulkan ICD does not initialize in the container (#399 below measures it).
 
 ```
 SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda [SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0] \
@@ -26055,6 +26055,38 @@ Re-checked after merging main's chunk-kernel changes (§204 `WORD_FRAGS`, §205 
 32 / 8 gated delta 6.08 / 5.76 → 5.51 / 5.49 ms, 16 / 8 gated delta 3.25 / 3.21 → 3.06 / 3.05 ms, 16 / 4 delta 4 × 1024 3.00 / 3.01 → 2.77 /
 2.95 ms; 32 / 8 gated 5.89 / 5.41 → 5.46 / 5.45 ms. `ChunkedDeltaRule_MatchesCpu` 12 / 12 in both forms, Vulkan.Tests `*Chunk*` /
 `*DeltaRule*` / `*LinearAttention*` on CUDA 75 pass, 5 skipped.
+
+**Vulkan (#399, 2026-11-30; RTX PRO 6000 Blackwell Max-Q, driver 610.57, `SHARPLIGHT_VK_DEVICES=1`, build b8d620c9 plus the profile print
+below).** KV_SHARED is faster there too, so it stays on for both APIs. GPU time per run (mean of the 40 timed runs per case, timestamps with
+`SHARPLIGHT_VK_PROFILE=2`, round 1 / round 2, µs; `kernels-vulkan-rtxpro6000.txt` has all cases, `profile-vulkan-rtxpro6000.txt` the reports):
+
+| N × T, Hq / Hkv × D, rule | qk §159 → shared | prep §159 → shared | state §159 → shared | sum §159 → shared |
+|---|---|---|---|---|
+| 1 × 4096, 16 / 8 × 128, gated_delta | 76 / 71 → 51 / 55 | 118 / 118 → 88 / 88 | 757 / 755 → 725 / 728 | 950 / 944 → 864 / 870 (−8 %) |
+| 1 × 4096, 32 / 8 × 128, gated_delta | 127 / 127 → 82 / 82 | 221 / 222 → 145 / 145 | 774 / 780 → 760 / 759 | 1122 / 1128 → 987 / 986 (−12 %) |
+| 1 × 4096, 32 / 8 × 128, gated | 127 / 127 → 82 / 82 | 126 / 125 → 126 / 124 | 547 / 547 → 508 / 508 | 800 / 799 → 716 / 715 (−10.5 %) |
+| 4 × 1024, 16 / 4 × 128, delta | 39 / 39 → 19 / 18 | 121 / 121 → 97 / 97 | 253 / 254 → 252 / 252 | 414 / 414 → 367 / 367 (−11 %) |
+
+Without the solve (`gated`) the prep does not gain on Vulkan; qk and the state pass do. Rows with Hq = Hkv are equal in both forms.
+Wall time, best of 40, three alternated rounds (`wall-ab-vulkan-rtxpro6000.txt`), dominated by the uploads and readback; differences are
+at the round-to-round spread. The three rows other than 16 / 8 are faster in every round, but only for 32 / 8 gated do the ranges not overlap:
+
+| N × T, Hq / Hkv × D, rule | §159 form | shared |
+|---|---|---|
+| 1 × 4096, 16 / 8 × 128, gated_delta | 4.96 / 5.08 / 5.11 ms | 5.35 / 5.12 / 4.94 ms |
+| 1 × 4096, 32 / 8 × 128, gated_delta | 10.00 / 9.64 / 9.56 ms | 9.67 / 9.58 / 9.53 ms |
+| 1 × 4096, 32 / 8 × 128, gated | 9.31 / 9.33 / 9.31 ms | 9.24 / 9.25 / 9.15 ms |
+| 4 × 1024, 16 / 4 × 128, delta | 4.53 / 4.52 / 4.62 ms | 4.48 / 4.50 / 4.55 ms |
+
+Accuracy: `ChunkedDeltaRule_MatchesCpu` 12 / 12 in both forms. With `SHARPLIGHT_DELTA_CHUNK_PARTS=1` six of its cases exceed the tolerance
+in both forms, with the same first mismatching element and value, so the grouped cases run chunked. Vulkan.Tests on Vulkan (shared form): `*Chunk*` 54
+passed, 2 skipped; `*LinearAttention*` / `*DeltaRule*` 42 passed, 2 skipped. `OnnxExec.Run` prints the Vulkan profile of its timed runs when
+`SHARPLIGHT_VK_PROFILE` is set:
+
+```
+SHARPLIGHT_VK_DEVICES=1 SHARPLIGHT_VK_PROFILE=2 SHARPLIGHT_BENCH=1 [SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0] \
+  dotnet run --project tests/Sharplight.Import.Onnx.Tests -c Release --no-build -- -method "*LinearAttentionBenchTests*" -showLiveOutput
+```
 
 ## 220. Re-quantized packages (`sharplight-convert quantize`, #44) on CUDA against the CPU: q8_0 … q4_0, f16 / bf16, q4_1 / q5_0 / q5_1 tied embedding tables and the q5_0 / q5_1 K-quant fallback rows all compile, run and agree (RTX PRO 4500 Blackwell, CUDA; EPYC 7663) (2026-11-30)
 
@@ -26100,6 +26132,198 @@ PplBench `--seq 1024 --tokens 4096 --text docs.txt` (`cat docs/*.md` at 14e4cd2d
   #44's CPU numbers were not repeated on it.
 
 Raw logs, quantize logs and the scripts: bench/results/s220.
+
+## 221. DeBERTa's disentangled attention on the flash kernels: CPU tiled attention with packed spans (attention 4.4x, deberta-v3-base 32 x 512 1.29x) and DIS_BIAS on GPU `fa` (1.71x end to end on CUDA) (RTX PRO 4500 Blackwell, EPYC 7663) (2026-11-29)
+
+**Change** (#275). Before, every `Attention` with a disentangled bias (#196) ran the slow paths: the CPU's general per-(query, head) loop and
+the GPU's per-(head, query) kernel `main`.
+- CPU (`AttentionOp.Tiled.cs`): the tiled kernel now takes packed sequences (i32 spans, no window). Each lane gets its own key range from its
+  row's span. A task whose tokens straddle sequences streams the union of their ranges and masks per lane. The kernel also takes the
+  disentangled bias, added to every key block's scores (`AddDisentangled`; `RowTask` for T ≤ 2). This applies to every packed encoder
+  (BERT-like embedding graphs), not only DeBERTa. `SHARPLIGHT_CPU_NO_TILED_SPANS=1` keeps the old path.
+- GPU (`attention.slang` `fa`, `GraphLowerer.Attention.cs` `DisentangledFlash`): `DIS_BIAS` adds `dis_bias(t, j, h)` to each visible
+  score of the softmax pass. Disentangled self-attention over one sequence or spans runs `fa` where flash attention applies (passes of more
+  than 4 rows; split-f16 products under strict precision as usual), with no key splits. `SHARPLIGHT_ATTN_DIS_FLASH=0` keeps it on `main`.
+  `fe` / `fes` don't take spans, and every DeBERTa graph has them, so they get no `DIS_BIAS`. Disentangled attention that `fa` can't take
+  (no tensor-core flash, a soft cap, batched or cross form) keeps `main`.
+
+**Measured** (`DebertaTests.Throughput`, explicit: deberta-v3-base, 32 sequences of 512 tokens in one pass, best of 5 after a warm-up;
+CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda`; the host was shared with other jobs, load average ~39 of 112 threads):
+
+| | before | after | |
+|---|---|---|---|
+| RTX PRO 4500 Blackwell, CUDA | 321.8 ms (50.9k tok/s) | 188.3 ms (87.0k tok/s) | 1.71x |
+| CPU (EPYC 7663) | 5875 ms (2.8k tok/s) | 4568 ms (3.6k tok/s) | 1.29x |
+| CPU attention alone (`SHARPLIGHT_CPU_PROFILE=1`, 72 calls) | 10535 ms (146 ms/call) | 2409 ms (33 ms/call) | 4.4x |
+
+transformers 5.24 / torch 2.15 cu132 on the same GPU, same inputs (`attention_mask` all ones):
+
+| | ms | tok/s |
+|---|---|---|
+| fp32 | 318.0 | 51.5k |
+| tf32 | 233.1 | 70.3k |
+| fp16 | 133.1 | 123.1k |
+| CPU fp32 (default torch threads) | 10823 | 1.5k |
+
+The engine runs f32 activations with f16 tensor-core GEMMs (the default strict precision): on the GPU that is 1.24x transformers' tf32 and
+0.71x its fp16. Accuracy (`DebertaTests` on CUDA, max |row − reference| / max |reference|): deberta-v3-base 7.5e-4 → 9.6e-4, xsmall
+6.9e-4 → 7.2e-4, EdgeCoder-31M 3.9e-3 → 2.3e-3, mnli logits 6.6e-4 → 7.2e-4. On the CPU every model stays at ≤ 7e-6. New tests:
+`PackedSequenceTests.AttentionWithinSpansDisentangled` in Cpu.Tests (naive reference; avx512 / v128 / scalar / lane-FMA emulation, both
+switch settings) and in Vulkan.Tests (against the CPU oracle; `main` and `fa`, run on CUDA).
+
+After merging main (2026-11-30), on fedora-blackwell (RTX PRO 6000 Blackwell; Ryzen 9 9950X shared with other jobs, load average ~27 of 32
+threads). Same benchmark, switch off / on alternated twice in one build (`SHARPLIGHT_ATTN_DIS_FLASH`, `SHARPLIGHT_CPU_NO_TILED_SPANS`):
+
+| | old path | flash path | |
+|---|---|---|---|
+| Vulkan | 271.8 / 268.8 ms | 89.8 / 89.9 ms (182k tok/s) | 3.0x |
+| CUDA | 194.2 / 200.1 ms | 97.2 / 96.4 ms (169k tok/s) | 2.0x |
+| CPU | 10614 / 10450 ms | 7795 / 7841 ms (2.1k tok/s) | 1.35x |
+
+`DebertaTests` and Vulkan.Tests `PackedSequenceTests` pass on Vulkan and on CUDA there.
+
+## 222. f16 / bf16 matmuls marked `f32_activations` on the split-f16 GEMM (SPLIT_W16) instead of the f32 SIMT GEMM; CUDA's hand-written f16 GEMM keeps serving them at prompt sizes by intent (Z-Image-Turbo F16 512², CUDA: 177 ms per pass either way, gating it off 236 ms for 8.66e-4 → 8.18e-4 RMS) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+#420. Matmuls marked `StandardOps.F32ActivationsAttribute` (Z-Image / Qwen-Image / Krea 2 / FLUX-family feed-forward down
+projections, T5 and the time-series graphs, ONNX `MatMulNBits` below accuracy level 4) fail `CoopUsable(n, …)`. With f16 / bf16 weights
+they therefore ran the f32 SIMT GEMM on every provider at default precision. Exception: CUDA's library / hand-written f16 GEMM
+(`UseLibraryGemm`, `UseNativeBiasGemm`, the dual native form in `LowerDualMatMul`) checked only the weight type. From 65 rows with
+K % 64 == 0 it served them on the row-ranged f16 copy of x.
+
+Change: `F32AccurateHalfWeights(n, type)` (= `FullPrecisionWeights(type)` or a marked node with 16-bit weights without reduced
+precision) lets `SplitHalfGemmUsable` / `PlanMatMul` give marked nodes the split-f16 GEMM on whole weights (`SPLIT_W16`, two products,
+f32-accurate; §208's form). The library paths now accept such plans (`SplitActivationsOnly`) from their row threshold on. So CUDA's
+prompt-sized marked products stay where they were, and the split GEMM serves the rows below that threshold, K % 64 ≠ 0 and every
+Vulkan / Metal product. That is the precision of before on those paths, only faster. `MatrixPrecision.Full` still refuses the library.
+
+Why CUDA keeps the native GEMM: the mark exists for range and for the int8 activation blocks (their f16 sums overflow on Z-Image's
+10⁵ down-projection inputs and on T5's 10⁴ outliers). The library's f16 copy is row-ranged (`to_f16_ranged`), so range is kept. Its
+mantissa loss is what every unmarked product of the model has already. Z-Image-Turbo's transformer from unsloth's F16 GGUF, 512 × 512,
+synthetic seeded inputs, CUDA against the CPU (f32 activations for marked matmuls), `ZImageMarkedPrecisionTests`, GPU wall ms per
+pass (passes 2-5):
+
+| build | relative RMS from the CPU | ms per pass |
+|---|---|---|
+| main | 8.66e-4 | 177.2 / 177.7 / 177.9 |
+| marked matmuls off the native f16 GEMM (split-f16 for all of them; not kept) | 8.18e-4 | 235.4 / 235.9 / 236.1 |
+| this change | 8.66e-4 (bit-identical to main) | 177.2 / 177.8 / 177.9 |
+
+Gating the native GEMM off costs a third more time per denoising pass for 5 % less error, which the unmarked products dominate, so
+it stays (documented on `UseLibraryGemm`).
+
+Kernel check (`SplitHalfGemmTests.MarkedHalfWeights`, gated FFN + biased projection, against the same graph on f32 weights; CUDA):
+marked f16 / bf16 at 40 rows 2.1e-4 → 0 / 5e-8; at 700 rows with K = 992 (no native GEMM) 0 / 5e-8, unmarked 2.1e-4. At 700 rows with
+K = 1024, marked products stay on the native GEMM (2.1e-4 = unmarked) by intent; with reduced precision the mark is ignored. Before the
+change the 40-row case was already 1.8e-7 on CUDA (SIMT); on Vulkan the split form replaces the SIMT GEMM (2-4x faster for these shapes in
+§208.2's micro bench). Vulkan was not measured: the NVIDIA Vulkan ICD does not initialize in this host's container (follow-up issue).
+CUDA `Sharplight.Vulkan.Tests` classes ActivationPrecision, DualGemm, MatMulEpilogue, MatMul, NormHalfCopy, NormSplitCopy, SimtGemm,
+SkinnyGemm, SplitHalfGemm, RowsSplit: 360 / 360 pass.
+
+```
+SHARPLIGHT_ZIMAGE_F16=cuda SHARPLIGHT_TEST_CUDA=1 SHARPLIGHT_TEST_LOG=1 \
+  dotnet run --project tests/Sharplight.ImageGeneration.Tests -c Release --no-build -- -method "*ZImageMarkedPrecisionTests*" -diagnostics
+```
+
+(`~/models/zimage/gguf/z-image-turbo-F16.gguf` from unsloth/Z-Image-Turbo-GGUF and the `text_encoder` / `vae` folders of
+Tongyi-MAI/Z-Image-Turbo in `~/models/zimage/Z-Image-Turbo`; `SHARPLIGHT_ZIMAGE_F16=vulkan` for Vulkan, `_SIZE` for other sizes.) Raw
+logs: `bench/results/s222`.
+
+## 223. Blackwell's Q4_K / Q5_K int8 MMA GEMM threshold on the 188-SM RTX PRO 6000: 65 rows loses 3-18 % of prefill at 66-80 tokens, wins 9-11 % from 112; now 96 rows above 128 SMs (2026-11-30)
+
+Follow-up of §198 (#390), which set 65 rows on the 82-SM RTX PRO 4500 (the 256 before it came from the staged form, §155). RTX PRO 6000
+Blackwell Max-Q (188 SMs), CUDA, Ryzen 9 9950X; the GPU also drives the desktop. `new` = the defaults, `old` =
+`SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=256` (end to end also `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q8_0`, i.e. Q6_K off, as in §198's
+`run_new.sh`). Raw data and scripts in `bench/results/s223`.
+
+**End to end before the change** (65 rows; `sharplight --bench N`, 3 rounds, order swapped in round 2; best tok/s of the rounds and
+median of the medians of 5). §198's lengths are 96 and up; 66-88 and 112 were added because 96 is near the crossover.
+
+Qwen3-8B Q4_K_M:
+
+| N | old best | new best | | old median | new median | | runs |
+|---|---|---|---|---|---|---|---|
+| 66 | 4878 | 4332 | -11.2% | 4857 | 4314 | -11.2% | 3/3 |
+| 72 | 5208 | 4842 | -7.0% | 5194 | 4832 | -7.0% | 3/3 |
+| 80 | 5692 | 5506 | -3.3% | 5677 | 5497 | -3.2% | 3/3 |
+| 88 | 6135 | 6197 | +1.0% | 6125 | 6190 | +1.1% | 3/3 |
+| 96 | 6628 | 6807 | +2.7% | 6572 | 6776 | +3.1% | 3/3 |
+| 112 | 7414 | 8049 | +8.6% | 7393 | 8030 | +8.6% | 3/3 |
+| 128 | 8306 | 9082 | +9.3% | 8257 | 9055 | +9.7% | 3/3 |
+| 192 | 7944 | 8792 | +10.7% | 7868 | 8750 | +11.2% | 3/3 |
+| 256 | 11882 | 11910 | +0.2% | 11807 | 11824 | +0.1% | 3/3 |
+| 512 | 13702 | 13741 | +0.3% | 12793 | 12830 | +0.3% | 3/3 |
+
+Mistral-7B-Instruct-v0.3 Q4_K_M:
+
+| N | old best | new best | | old median | new median | | runs |
+|---|---|---|---|---|---|---|---|
+| 66 | 5256 | 4302 | -18.1% | 5240 | 4283 | -18.3% | 3/3 |
+| 72 | 5660 | 4966 | -12.2% | 5640 | 4939 | -12.4% | 3/3 |
+| 80 | 6223 | 5711 | -8.2% | 6194 | 5684 | -8.2% | 3/3 |
+| 88 | 6723 | 6576 | -2.2% | 6693 | 6553 | -2.1% | 3/3 |
+| 96 | 7266 | 7208 | -0.8% | 7236 | 7199 | -0.5% | 3/3 |
+| 112 | 8207 | 8984 | +9.5% | 8194 | 8961 | +9.4% | 3/3 |
+| 128 | 9221 | 10223 | +10.9% | 9194 | 10201 | +11.0% | 3/3 |
+| 192 | 8673 | 9610 | +10.8% | 8511 | 9580 | +12.6% | 3/3 |
+| 256 | 13668 | 13698 | +0.2% | 13640 | 13661 | +0.2% | 3/3 |
+| 512 | 15680 | 15687 | +0.0% | 14922 | 14913 | -0.1% | 3/3 |
+
+At 112-192 tokens every round favours `new`; 256 / 512 tie (both on the int8 GEMM). At 96 Qwen3 gains 3 % and Mistral loses 0.5 %. Below, 65
+rows loses up to 11 / 18 %. So the crossover is 85-105 rows here, and neither 65 nor the old 256 fits. Whether the 82-SM card has such a
+range too is open: §198 measured 80 rows only in the micro bench (0.56-0.87x) and nothing below 96 tokens end to end.
+
+**`BenchTests.MatMulPrefill`** (4 weight copies, best of 2 interleaved runs, ms, old / new at 65 rows):
+
+| q4_k | 80 | 96 | 128 | 192 | 256 |
+|---|---|---|---|---|---|
+| 5120->17408 | 0.146 / 0.139 (0.95x) | 0.150 / 0.117 (0.78x) | 0.157 / 0.106 (0.68x) | 0.250 / 0.209 (0.84x) | 0.194 / 0.194 (1.00x) |
+| 17408->5120 | 0.142 / 0.107 (0.75x) | 0.145 / 0.107 (0.74x) | 0.151 / 0.109 (0.72x) | 0.255 / 0.201 (0.79x) | 0.197 / 0.199 (1.01x) |
+| 5120->6144 | 0.049 / 0.054 (1.10x) | 0.050 / 0.047 (0.94x) | 0.056 / 0.047 (0.84x) | 0.110 / 0.084 (0.76x) | 0.072 / 0.072 (1.00x) |
+| 4096->14336 | 0.107 / 0.092 (0.86x) | 0.107 / 0.077 (0.72x) | 0.109 / 0.066 (0.61x) | 0.181 / 0.147 (0.81x) | 0.130 / 0.131 (1.01x) |
+| 14336->4096 | 0.113 / 0.082 (0.73x) | 0.114 / 0.082 (0.72x) | 0.120 / 0.083 (0.69x) | 0.194 / 0.147 (0.76x) | 0.147 / 0.148 (1.01x) |
+| 4096->4096 | 0.032 / 0.032 (1.00x) | 0.033 / 0.032 (0.97x) | 0.034 / 0.033 (0.97x) | 0.058 / 0.053 (0.91x) | 0.047 / 0.047 (1.00x) |
+
+| q5_k | 80 | 96 | 128 | 192 | 256 |
+|---|---|---|---|---|---|
+| 5120->17408 | 0.162 / 0.153 (0.94x) | 0.167 / 0.129 (0.77x) | 0.177 / 0.121 (0.68x) | 0.282 / 0.229 (0.81x) | 0.217 / 0.218 (1.00x) |
+| 17408->5120 | 0.163 / 0.116 (0.71x) | 0.167 / 0.116 (0.69x) | 0.173 / 0.118 (0.68x) | 0.290 / 0.217 (0.75x) | 0.217 / 0.216 (1.00x) |
+| 5120->6144 | 0.056 / 0.057 (1.02x) | 0.058 / 0.051 (0.88x) | 0.067 / 0.051 (0.76x) | 0.123 / 0.091 (0.74x) | 0.081 / 0.081 (1.00x) |
+| 4096->14336 | 0.118 / 0.097 (0.82x) | 0.119 / 0.084 (0.71x) | 0.124 / 0.075 (0.60x) | 0.196 / 0.161 (0.82x) | 0.149 / 0.149 (1.00x) |
+| 14336->4096 | 0.126 / 0.088 (0.70x) | 0.128 / 0.088 (0.69x) | 0.131 / 0.089 (0.68x) | 0.214 / 0.159 (0.74x) | 0.160 / 0.161 (1.01x) |
+| 4096->4096 | 0.032 / 0.034 (1.06x) | 0.033 / 0.034 (1.03x) | 0.035 / 0.034 (0.97x) | 0.058 / 0.056 (0.97x) | 0.050 / 0.050 (1.00x) |
+
+Single products win from 80 rows except the narrow ones (5120 → 6144, 4096 → 4096: 0.94-1.10x at 80-96), so the micro bench understates
+the loss the model sees. Likely cause, not profiled: 128-row tiles make few blocks at these widths (4096 columns: 32, at most 128 with the
+K split), leaving SMs idle, and a tile half full of rows costs a full one, while the f16 GEMMs' smaller tiles fill them.
+
+**Change**: `NativeMmqMinRowsFor` gives Q4_K / Q5_K 96 rows on Blackwell above 128 SMs (`NativeMmqWideUnits`, `NativeMmqWideMinRows`), 65
+below. 96 follows the crossover: 112 would avoid Mistral's −0.5 % and give up Qwen3's +3 %. Final build against `old`:
+
+Qwen3-8B Q4_K_M:
+
+| N | old best | new best | | old median | new median | | runs |
+|---|---|---|---|---|---|---|---|
+| 66 | 4936 | 4933 | -0.1% | 4888 | 4897 | +0.2% | 3/3 |
+| 80 | 5772 | 5751 | -0.4% | 5717 | 5722 | +0.1% | 3/3 |
+| 88 | 6200 | 6208 | +0.1% | 6143 | 6159 | +0.3% | 3/3 |
+| 96 | 6638 | 6775 | +2.1% | 6592 | 6749 | +2.4% | 3/3 |
+| 112 | 7469 | 8023 | +7.4% | 7421 | 8010 | +7.9% | 3/3 |
+| 128 | 8330 | 9061 | +8.8% | 8268 | 9037 | +9.3% | 3/3 |
+
+Mistral-7B-Instruct-v0.3 Q4_K_M:
+
+| N | old best | new best | | old median | new median | | runs |
+|---|---|---|---|---|---|---|---|
+| 66 | 5256 | 5263 | +0.1% | 5236 | 5245 | +0.2% | 3/3 |
+| 80 | 6223 | 6228 | +0.1% | 6200 | 6189 | -0.2% | 3/3 |
+| 88 | 6728 | 6734 | +0.1% | 6706 | 6700 | -0.1% | 3/3 |
+| 96 | 7261 | 7223 | -0.5% | 7240 | 7203 | -0.5% | 3/3 |
+| 112 | 8214 | 8981 | +9.3% | 8181 | 8947 | +9.4% | 3/3 |
+| 128 | 9210 | 10238 | +11.2% | 9192 | 10218 | +11.2% | 3/3 |
+
+66-88 tokens tie with the f16 path (±0.4 %) and the gains from 112 are kept. Not measured: GPUs between 82 and 188 SMs (128 is a guess
+between the two), Q5_K end to end (its micro bench tracks Q4_K's, and it shares the gate). Correctness: `MmqTests` + `DualGemmTests` on
+CUDA 115 / 115 pass.
 
 ## 224. Chunked SSD scan on CUDA: long single runs split into segments that run in parallel (Mamba-2 chunk_state / state_passing) plus an output correction (granite-4.0-h-350m state pass T = 8192 1027 → 432 + 4 + 99 µs, prefill 86.6k → 100.6k tok/s; granite-4.0-h-tiny Q8_0 state pass 1229 → 851 + 8 + 175 µs, prefill +1 %) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
@@ -26177,3 +26401,42 @@ Tests (CUDA): Vulkan.Tests `ChunkedSsdTests` (with the new `SegmentedLongRunsMat
 CUDA-only by default.
 
 Raw data: `bench/results/s224/`.
+
+## 225. Packed encoders on the GPU encoder flash kernel `fe` (SPANS, then DeBERTa's DIS_BIAS there): BERT-like encoders 32 x 512 1.32-1.34x, deberta-v3-base 1.07x end to end (attention 1.29x) on CUDA (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+**Change** (#397, follow-up of §221). Every packed encoder graph (BERT-like embedding models, ColBERT, DeBERTa) has i32 row spans. `fe`
+didn't take `SPANS`, so these graphs all ran on `fa` (32-query blocks, scores and outputs staged through shared memory).
+- `attention.slang` `KERNEL_FE`: `SPANS` in the bidirectional self-attention form (no key splits, window, causal, batched or cross form).
+  The block's key range is the union of its rows' spans (one subgroup min / max reduction and one barrier at the start, from a whole
+  tile). Each row masks to its own span, in the staged softmax and in the register softmax (FE_REG: a `uint4` with the spans of the lane's
+  two rows passed to `fe_reg_softmax`). `DIS_BIAS` adds `dis_bias(dreb, disi, h, t, j)` to each visible score, where the mask is added,
+  in both softmaxes.
+- `GraphLowerer.Attention.cs`: `EncoderFlash` accepts spans (self-attention, not batched). `EmitDisentangledFlashAttention` runs
+  `FlashVariant` (that is `fe`) wherever `EncoderFlash` holds, and keeps `fa` otherwise. `SHARPLIGHT_ATTN_FE=0` gives the old paths
+  (`fa` for both). This also closes a gap: strided K / V (slices of a fused projection, kept only for `fe` / `main`) with a disentangled
+  bias over one sequence now go to `fe`, not to `fa`.
+
+**Measured** (`DebertaTests.Throughput`, explicit: 32 sequences of 512 tokens in one pass, best of 5 after a warm-up, `DEBERTA_BENCH_MODEL`
+for the BERT models; CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`; `SHARPLIGHT_ATTN_FE=1 / 0` alternated twice in one build; host shared
+with other jobs). Default strict precision, so the packed encoders run `fe`'s staged split-f16 softmax (FA_SPLIT, 64-query blocks):
+
+| model | `fa` (FE=0) | `fe` (FE=1) | |
+|---|---|---|---|
+| answerai-colbert-small-v1 (BERT, 12 x 32-dim heads) | 41.6 / 41.5 ms | 31.1 / 30.9 ms (530k tok/s) | 1.34x |
+| colbertv2.0 (BERT-base, 12 x 64) | 72.9 / 73.3 ms | 55.4 / 56.2 ms (293k tok/s) | 1.31x |
+| deberta-v3-base (DIS_BIAS) | 195.7 / 199.7 ms | 183.5 / 184.8 ms (89k tok/s) | 1.07x |
+
+deberta-v3-base attention alone (nsys, `cuda_gpu_kern_sum`, 12 layers of one pass): `fa` 4.39 ms per layer, `fe` 3.41 ms per layer
+(1.29x). The rest of the pass is the GEMMs and the bias preparation (`main_0`), unchanged. transformers fp16 is 133 ms (§221).
+
+Registers (`SHARPLIGHT_CUDA_TRACE=1`): staged FA_SPLIT `fe` with SPANS 236 (colbertv2, D 64), with DIS_BIAS 240 (deberta-v3-base); `fe`
+without spans in FullAttentionTests 228-242. The register softmax (FE_REG, 128-query blocks, only with f16 products) with SPANS: 168 for
+D 64, the same as without spans; with DIS_BIAS 172 (D 64) / 138 (D 32); D 128 255. `fa` has 72-92.
+
+Accuracy (`DebertaTests` on CUDA, max |row − reference| / max |reference|, `fa` → `fe`): deberta-v3-base 9.6e-4 → 8.0e-4, xsmall 7.2e-4 →
+8.6e-4, EdgeCoder-31M 2.3e-3 → 2.3e-3, mnli logits 7.2e-4 → 3.8e-4. The tiny models are unchanged (their passes are short, so they run
+`main`). New Vulkan.Tests cases `PackedSequenceTests.AttentionWithinSpansF16Products` / `AttentionWithinSpansDisentangledF16Products`
+(f16 products, so `fe`'s register softmax with spans over 128-query blocks that hold up to 7 sequences, an empty one included). On CUDA:
+PackedSequenceTests 30/30, FullAttentionTests / LookaheadAttentionTests / SimtEncoderFlashCodeTests 104/104 (with PackedSequenceTests),
+Embeddings.Tests 126 (0 failed, 72 skipped for missing models). Vulkan wasn't run: this host has no working Vulkan ICD. Raw data:
+`bench/results/s225` (CUDA trace of PackedSequenceTests, nsys kernel sums of deberta-v3-base for both kernels).

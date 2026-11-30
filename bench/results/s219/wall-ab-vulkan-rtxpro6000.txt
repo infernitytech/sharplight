@@ -1,0 +1,96 @@
+== round 1 KV_SHARED=0
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated_delta: 4.83 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated_delta: 2.52 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 delta: 1.30 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated: 2.51 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 linear: 2.49 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated: 2.46 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 linear: 1.26 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=8 D=128 gated_delta: 4.96 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated_delta: 10.00 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated: 9.31 ms
+LinearAttention N=4 T=1024 Hq=16 Hkv=4 D=128 delta: 4.53 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=16 D=128 gated_delta: 5.22 ms
+LinearAttention N=1 T=4096 Hq=48 Hkv=48 D=128 gated_delta: 15.42 ms
+LinearAttention N=1 T=4096 Hq=64 Hkv=64 D=128 gated_delta: 20.26 ms
+Failed: 0
+== round 1 KV_SHARED=1
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated_delta: 3.16 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated_delta: 2.61 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 delta: 1.28 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated: 2.52 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 linear: 2.51 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated: 2.38 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 linear: 1.25 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=8 D=128 gated_delta: 5.35 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated_delta: 9.67 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated: 9.24 ms
+LinearAttention N=4 T=1024 Hq=16 Hkv=4 D=128 delta: 4.48 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=16 D=128 gated_delta: 5.22 ms
+LinearAttention N=1 T=4096 Hq=48 Hkv=48 D=128 gated_delta: 15.42 ms
+LinearAttention N=1 T=4096 Hq=64 Hkv=64 D=128 gated_delta: 20.43 ms
+Failed: 0
+== round 2 KV_SHARED=0
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated_delta: 3.14 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated_delta: 2.56 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 delta: 1.25 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated: 2.42 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 linear: 2.52 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated: 2.31 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 linear: 1.24 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=8 D=128 gated_delta: 5.08 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated_delta: 9.64 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated: 9.33 ms
+LinearAttention N=4 T=1024 Hq=16 Hkv=4 D=128 delta: 4.52 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=16 D=128 gated_delta: 5.14 ms
+LinearAttention N=1 T=4096 Hq=48 Hkv=48 D=128 gated_delta: 15.36 ms
+LinearAttention N=1 T=4096 Hq=64 Hkv=64 D=128 gated_delta: 20.33 ms
+Failed: 0
+== round 2 KV_SHARED=1
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated_delta: 3.17 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated_delta: 2.40 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 delta: 1.29 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated: 2.45 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 linear: 2.52 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated: 2.45 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 linear: 1.27 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=8 D=128 gated_delta: 5.12 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated_delta: 9.58 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated: 9.25 ms
+LinearAttention N=4 T=1024 Hq=16 Hkv=4 D=128 delta: 4.50 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=16 D=128 gated_delta: 5.15 ms
+LinearAttention N=1 T=4096 Hq=48 Hkv=48 D=128 gated_delta: 15.36 ms
+LinearAttention N=1 T=4096 Hq=64 Hkv=64 D=128 gated_delta: 20.34 ms
+Failed: 0
+== round 3 KV_SHARED=0
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated_delta: 3.19 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated_delta: 2.42 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 delta: 1.28 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated: 2.45 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 linear: 2.44 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated: 2.36 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 linear: 1.27 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=8 D=128 gated_delta: 5.11 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated_delta: 9.56 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated: 9.31 ms
+LinearAttention N=4 T=1024 Hq=16 Hkv=4 D=128 delta: 4.62 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=16 D=128 gated_delta: 5.21 ms
+LinearAttention N=1 T=4096 Hq=48 Hkv=48 D=128 gated_delta: 15.40 ms
+LinearAttention N=1 T=4096 Hq=64 Hkv=64 D=128 gated_delta: 20.37 ms
+Failed: 0
+== round 3 KV_SHARED=1
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated_delta: 3.20 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated_delta: 2.50 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 delta: 1.29 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 gated: 2.45 ms
+LinearAttention N=1 T=4096 Hq=8 Hkv=8 D=128 linear: 2.53 ms
+LinearAttention N=4 T=1024 Hq=8 Hkv=8 D=128 gated: 2.35 ms
+LinearAttention N=16 T=256 Hq=8 Hkv=8 D=64 linear: 1.28 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=8 D=128 gated_delta: 4.94 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated_delta: 9.53 ms
+LinearAttention N=1 T=4096 Hq=32 Hkv=8 D=128 gated: 9.15 ms
+LinearAttention N=4 T=1024 Hq=16 Hkv=4 D=128 delta: 4.55 ms
+LinearAttention N=1 T=4096 Hq=16 Hkv=16 D=128 gated_delta: 5.17 ms
+LinearAttention N=1 T=4096 Hq=48 Hkv=48 D=128 gated_delta: 15.43 ms
+LinearAttention N=1 T=4096 Hq=64 Hkv=64 D=128 gated_delta: 20.35 ms
+Failed: 0
