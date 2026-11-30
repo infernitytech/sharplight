@@ -790,6 +790,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Contiguous slices also take a Reshape view's source (computed densely in the slice, `_denseConcatSlices`) and a single-reader inner
   Concat (`IsNestableConcat`: its own slices then lie in the outer output; `RootOf` follows the chain), #527 §257: a bidirectional
   ONNX RNN's `Y` (per-step direction concats of reshaped states, `ConcatMany`'s 64-input chunks) needs no copy.
+  Strided slices take a Reshape view's source when its producer stores through all output strides (plain elementwise, or
+  `s_stridedOutputWriters`: GridSample's `YS_*`; #538 §259, RAFT's lookups); a new op there must honour y's strides. Plain elementwise slices
+  need only 16-byte alignment (others 256).
   GEMM-fed concatenation slices (row stride / batch gap in the GEMM stores) were judged not worth building (#462, §244: no surveyed model
   has one that a strided store would fill); `bench/results/s462/matmul_concats.py <model.onnx>...` lists MatMul-fed concats of new models.
 - Softmax-weighted sums (#425, benchmarks §228): `FoldSoftmaxWeightedSums` turns Softmax → Mul → Reduce sum over the softmax axis

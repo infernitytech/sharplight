@@ -29000,3 +29000,66 @@ SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplig
 bench/results/s537/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl   # extra arguments go to OnnxBench
 ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --fast-precision --profile
 ```
+
+## 259. RAFT's correlation lookups and flow slices computed in place (#538): grid_sample stores through the slice's strides, elementwise slices need only 16-byte alignment — raft-large concat launches 25 → 13 per pass (0.39 → 0.16 ms profiled), GPU time -0.2 %, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Follow-up of §247. raft-large (strict precision) still launched 25 concatenation copies per pass:
+
+- 12 for the correlation lookups: `Concat` along axis 3 of four grid_sample outputs [7800, 1, 9, 9], each reshaped to [1, 65, 120, 81].
+  Their slices of the [1, 65, 120, 324] output are strided (81 of every 324 values), and `PlanConcatSlices` took reshaped inputs only
+  into contiguous slices. Now `TryPlanStridedReshapeSlice` also takes them into strided slices. The reshape's source P is computed in
+  the slice through the strides the reshape maps it to (`ViewReshape` of the slice onto P's shape, checked to map back). P's producer
+  must store every element through its output's strides: a plain fused elementwise kernel, or an op in `s_stridedOutputWriters`
+  (GridSample, rank 4, f32: `grid_sample` takes `YS_N` .. `YS_W` for a non-dense y). P and the view need one reader each and fully
+  static shapes.
+- 11 for the update block's `cat([inp, motion features, flow])`: the 2-channel flow (`/Sub_N`) starts at byte 7924800, which is 64- but
+  not 256-byte aligned, so it was refused. Slices that plain fused elementwise kernels write (scalar stores) now need only 16-byte
+  alignment, the alignment readers check before vector loads. These launches remain, though, because the same concatenations also copy
+  the 128-channel context `inp` (`/Relu_output_0`). All 12 steps' concatenations read it, and a value has only one slice, so only step 1
+  gets it in place. The launches now copy `inp` alone (follow-up #565).
+- 2 for the graph inputs (unchanged).
+
+### 259.1 raft-large profile (`ONNXBENCH_PROFILE_TOP=200 ... cuda --profile`, 3 passes, `bench/results/s538/{main,branch}-profile-strict.table`)
+
+| rows | main | branch |
+|---|---|---|
+| concat launches | 75, 1.183 ms | 39, 0.492 ms |
+| grid_sample | 144, 1.672 ms (min 7.8 µs) | 144, 1.686 ms (min 8.2 µs) |
+| GPU time (sum) | 107.88 ms | 107.71 ms |
+
+Strided stores (runs of 9 values) cost grid_sample about 1 %. Unprofiled, the gain is smaller than the concat rows suggest:
+the copies overlapped with other kernels.
+
+### 259.2 Models (`bench/results/s538/ab.sh`, `ab.jsonl`, `summary.py`: main vs branch interleaved, 2 rounds, 30 runs, b1, strict, GPU ms min)
+
+| model | main | branch | worst rms |
+|---|---|---|---|
+| raft-large | 33.499 / 33.621 | 33.439 / 33.547 (0.998x) | 0.02268 both |
+| yolov8n | 0.932 / 0.931 | 0.930 / 0.930 | 3.07e-07 both |
+| convnext-tiny | 1.126 / 1.130 | 1.126 / 1.130 | 3.20e-06 both |
+| yolov10n | 0.919 / 0.925 | 0.919 / 0.921 | 8.33e-06 both |
+| segformer-b0 | 2.005 / 2.011 | 1.999 / 2.007 | 2.78e-07 both |
+| mobilenetv2-12 | 0.340 / 0.342 | 0.340 / 0.341 | 2.39e-06 both |
+| resnet50-v1-12 | 0.772 / 0.774 | 0.770 / 0.772 | 1.67e-06 both |
+| openunmix-vocals | 3.144 / 3.145 | 3.139 / 3.151 | 5.93e-07 both |
+| maskrcnn-12 (photo) | 14.366 / 14.377 | 14.389 / 14.385 | 1.79e-06 both |
+
+The error statistics of every output (max abs, max rel, rms per output) are identical between the builds on all nine models.
+
+### 259.3 Tests
+
+`LookupConcatSliceTests` (Import.Onnx.Tests) builds four GridSample lookups reshaped and concatenated along the last axis, and a
+62 + 2 channel concatenation whose 2-channel elementwise part starts 16-byte aligned and is read by another node too. It checks two
+runs against the CPU and asserts no concat launch (with `SHARPLIGHT_NO_CONCAT_IN_PLACE=1`: some). `GridSampleKernelCodeTests`
+(Vulkan.Tests) compiles `grid_sample` dense and strided (all modes) to SPIR-V and CUDA C++ without a device. Passing on CUDA:
+StridedConcatSliceTests, RecurrentConcatSliceTests, DeviceLinalgOpsTests, GeneralNumericTests, ConcatSliceConvTests and
+ConvConcatInputTests. Vulkan was not run: this host has no Vulkan driver.
+
+### 259.4 Reproduce
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Import.Onnx.Tests.dll -class Sharplight.Import.Onnx.Tests.LookupConcatSliceTests
+dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.GridSampleKernelCodeTests
+bench/results/s538/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl && python3 bench/results/s538/summary.py out.jsonl
+ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --profile
+```

@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
@@ -35,6 +36,12 @@ public sealed partial class GraphLowerer
     /// <summary>Concatenation outputs with at least one input computed in place.</summary>
     private readonly HashSet<Value> _concatSliceRoots = [];
 
+    /// <summary>
+    /// Ops whose lowering stores its rank-4 f32 output element by element through all four output strides (<c>YS_N</c> .. <c>YS_W</c>), so
+    /// it can fill a strided slice through a reshape (<see cref="TryPlanStridedReshapeSlice"/>).
+    /// </summary>
+    private static readonly HashSet<string> s_stridedOutputWriters = ["GridSample"];
+
     /// <summary>Ops whose lowering writes its rank-4 output through the output's outermost stride, so it can fill a batch-strided slice.</summary>
     private static readonly HashSet<string> s_batchStridedWriters = ["Resize"];
 
@@ -55,9 +62,10 @@ public sealed partial class GraphLowerer
     /// <see cref="s_batchStridedWriters"/> and 2-D convolutions, alone or with their fused epilogue, whose value is read elsewhere only by
     /// <see cref="s_stridedReaders"/>). An input qualifies when it is produced by a
     /// launch of this segment (not a view, a segment input or output; another concatenation only into a contiguous slice when it
-    /// is nestable, <see cref="IsNestableConcat"/>; a reshaped value only into a contiguous slice, <see cref="TryPlanReshapedSlice"/>), appears once, and its slice
-    /// starts 256-byte aligned and spans a multiple of 16 bytes per outer index, the alignment kernels may assume for vector
-    /// loads and stores. Off with <c>SHARPLIGHT_NO_CONCAT_IN_PLACE=1</c>. The slice values get the concatenation output as
+    /// is nestable, <see cref="IsNestableConcat"/>; a reshaped value into a contiguous slice, <see cref="TryPlanReshapedSlice"/>, or a strided one
+    /// when its source stores through its strides, <see cref="TryPlanStridedReshapeSlice"/>), appears once, and its slice
+    /// starts 256-byte aligned (16-byte for plain elementwise producers, which store scalars) and spans a multiple of 16 bytes per outer
+    /// index, the alignment kernels may assume for vector loads and stores. Off with <c>SHARPLIGHT_NO_CONCAT_IN_PLACE=1</c>. The slice values get the concatenation output as
     /// their liveness root, so the output stays allocated from the first producer to the last reader of any slice.
     /// </summary>
     private void PlanConcatSlices(List<LoweringUnit> units)
@@ -162,9 +170,17 @@ public sealed partial class GraphLowerer
                 continue;
             }
 
-            if (contiguous && producers.TryGetValue(input, out var reshape) && reshape.Op.Name == "Reshape")
+            if (producers.TryGetValue(input, out var reshape) && reshape.Op.Name == "Reshape")
             {
-                TryPlanReshapedSlice(concat, input, reshape, offset, bytes, producers);
+                if (contiguous)
+                {
+                    TryPlanReshapedSlice(concat, input, reshape, offset, bytes, producers);
+                }
+                else if (strided)
+                {
+                    TryPlanStridedReshapeSlice(concat, input, reshape, offset, producers, consumers, stridedWriters);
+                }
+
                 continue;
             }
 
@@ -181,7 +197,10 @@ public sealed partial class GraphLowerer
                 : stridedWrite || (batchWriter && input.Rank == 4
                   && readers[input].All(r => r.Node == concat || (r.Index == 0 && s_stridedReaders.Contains(r.Node.Op.Name)))
                   && HasSlices(input, axis, batchStrided: true) && (y.Shape.Dims[axis].Fixed - extent) * inner <= MaxConvOutputGap);
-            bool aligned = stridedWrite ? bytes > 0 : offset % 256 == 0 && bytes % 16 == 0 && bytes > 0;
+            // A plain fused elementwise kernel stores scalars, so its contiguous slice need only keep the 16-byte alignment readers check
+            // for vector loads (RAFT's 2-channel flow after 254 channels of 65 x 120 starts 64-byte aligned, #538).
+            bool aligned = stridedWrite ? bytes > 0
+                : offset % (contiguous && produced && stridedWriters.Contains(input) ? 16 : 256) == 0 && bytes % 16 == 0 && bytes > 0;
             if (!produced || !fits || !aligned || input.Type != y.Type || _segmentOutputs.Contains(input) || _concatSlices.ContainsKey(input)
                 || concat.Inputs.Count(i => i == input) != 1)
             {
@@ -217,6 +236,50 @@ public sealed partial class GraphLowerer
 
         _concatSlices[source] = (y, offset, null);
         _denseConcatSlices.Add(source);
+        _concatSliceRoots.Add(y);
+    }
+
+    /// <summary>
+    /// A concatenation input of a strided slice (not contiguous, static elements) that is a reshaped view of a value P whose producer
+    /// stores every element through its output's strides (<see cref="s_stridedOutputWriters"/> or a plain fused elementwise kernel):
+    /// P is computed in the slice through the slice's strides as seen through the reshape, so the view of it is the slice (RAFT's
+    /// correlation lookups: four grid_sample outputs [7800, 1, 9, 9] viewed as [1, 65, 120, 81] and concatenated along the last axis
+    /// into 324-value rows, #538). P and the view must each have one reader, fully static shapes and the output's type, and the reshape
+    /// must be expressible as a view of the slice (PyTorch view rules, <see cref="ViewReshape"/>) that maps back onto it.
+    /// </summary>
+    private void TryPlanStridedReshapeSlice(Node concat, Value input, Node reshape, long offset, Dictionary<Value, Node> producers,
+        Dictionary<Value, int> consumers, HashSet<Value> stridedWriters)
+    {
+        var y = concat.Output;
+        var source = reshape.Inputs[0];
+        if (!producers.TryGetValue(source, out var producer) || producer.Op.Category == OpCategory.View
+            || !(stridedWriters.Contains(source) || (s_stridedOutputWriters.Contains(producer.Op.Name) && source.Rank == 4 && source.Type == DataType.F32))
+            || source.Type != y.Type || input.Type != y.Type || !StaticElements(y) || new[] { source, input, y }.Any(v => v.Shape.Dims.Any(d => d.IsSymbolic))
+            || consumers.GetValueOrDefault(source) != 1 || consumers.GetValueOrDefault(input) != 1 || concat.Inputs.Count(i => i == input) != 1
+            || _segmentOutputs.Contains(input) || _segmentOutputs.Contains(source) || _concatSlices.ContainsKey(source) || _concatSlices.ContainsKey(input)
+            || _channelsLastParts.ContainsKey(source) || _channelsLastParts.ContainsKey(input))
+        {
+            return;
+        }
+
+        var yShape = BoundShape(y.Shape);
+        var slice = new TensorRef(null!, offset, y.Type, BoundShape(input.Shape), TensorRef.DenseStrides(yShape), null);
+        long[] strides;
+        try
+        {
+            strides = ViewReshape(slice, BoundShape(source.Shape), null).Strides;
+            var back = ViewReshape(slice with { Shape = BoundShape(source.Shape), Strides = strides }, slice.Shape, null);
+            if (Enumerable.Range(0, slice.Rank).Any(k => slice.Shape[k] != 1 && back.Strides[k] != slice.Strides[k]))
+            {
+                return;
+            }
+        }
+        catch (NotSupportedException)
+        {
+            return;
+        }
+
+        _concatSlices[source] = (y, offset, strides);
         _concatSliceRoots.Add(y);
     }
 
