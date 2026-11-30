@@ -38,6 +38,12 @@ public sealed class ModelHostingOptions
     /// </summary>
     public bool OnDemand { get; set; }
 
+    /// <summary>
+    /// Threads of the CPU kernels (<see cref="Runtime.DeviceOptions.Threads"/> of the CPU device the host opens, shared by every model on it and
+    /// by CPU offload); null = the engine's default (one per logical processor, or the toggle <c>SHARPLIGHT_CPU_THREADS</c>). Process-wide.
+    /// </summary>
+    public int? CpuThreads { get; set; }
+
     /// <summary>Device features no model may use (see <c>DeviceFeatures</c>); for fallback testing and broken drivers.</summary>
     public List<string> DisabledFeatures { get; set; } = [];
 

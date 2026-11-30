@@ -109,12 +109,21 @@ trailing commas allowed, sizes as bytes or `"2G"`):
 | `lazy` | models without their own `lazy` load on the first request instead of at startup |
 | `onDemand` | also serve the models of the registered `IHostedModelResolver` |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
-| `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type, CPU offload, reduced precision, block-scaled FP8 (`blockScaledFp8`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template |
+| `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
+| `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type, CPU offload, experts on disk (`expertsOnDisk`, `expertReadDepth`, `expertPredictionLayers`, below), matrix precision (`matrixPrecision`, below), reduced precision, block-scaled FP8 (`blockScaledFp8`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template |
 
 Per model: `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` with `task` = the task kind; optional for `embedding` /
 `reranker`, see above), `device`,
 `contextLength`, `batchTokens`, `slots`, `kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `auxiliary` (files by role),
-`lazy`, `pinned`, `cpuOffload`, `blockScaledFp8`, `idleTimeoutSeconds`, `workers` (segment workers for the later pipeline stages), `description`. `HostedModelSettings.Resolve` merges a model with the defaults.
+`lazy`, `pinned`, `cpuOffload`, `expertsOnDisk`, `expertCacheGiB`, `expertReadDepth`, `expertPredictionLayers`, `matrixPrecision`, `blockScaledFp8`, `idleTimeoutSeconds`, `workers` (segment workers for the later pipeline stages), `description`. `HostedModelSettings.Resolve` merges a model with the defaults.
+
+Typed load options (#497; `TaskLoadOptions` properties of the same names, the toggles named stay process-wide overrides):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `matrixPrecision` (defaults or per model) | `strict` | products of f32-weight matmuls, convolutions and attention: `strict` as accurate as f32, `fast` TF32-class accuracy for speed (opt-in), `full` f32-accurate activations on f16 / bf16 weights too. `SHARPLIGHT_MATRIX_PRECISION` overrides it |
+| `expertReadDepth` (defaults or per model) | reader's own | with `expertsOnDisk`: reads of experts in flight at most (32 with io_uring, 8 threads; the store widens it up to 64 on high-latency storage, a depth set here is kept). `SHARPLIGHT_EXPERT_READ_DEPTH` overrides it |
+| `expertPredictionLayers` (defaults or per model) | `1` | with `expertsOnDisk`: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 the next layer, 2 also the one after it (slow drives). `SHARPLIGHT_EXPERT_PREDICT` / `_AHEAD` override it |
 
 Engine defaults that changed on 2026-11-23 (all can be set back):
 

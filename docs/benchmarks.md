@@ -18363,7 +18363,7 @@ Serving (`bench/s16_serve.sh`, 16 / 64 streams of ~250 + 128 tokens, both engine
 | vLLM, 64 streams | 3591, 4130 | 515, 516 | 13.75, 12.13 | 14.2, 11.8 | 16.2, 51.6 |
 
 16 streams: 1.23-1.28x of vLLM's throughput at a third of its TTFT (p99 33 against 13-14 ms: one prompt step per arriving request,
-§114.7); 64 streams level within a 12 % spread between rounds of the same server. To be repeated on a quiet GPU.
+§114.7); 64 streams level within a 12 % spread between rounds of the same server. To be repeated on a quiet GPU. **Superseded by §234.**
 
 **Text check.** The first serving run "failed" its batched greedy text check with one garbage flag (`serve/serve_sharplight_fp8.textcheck.json`):
 a coherent completion that opens a Markdown title (`**The Role of Water and Power in Modern History**  \n**Introduction**`), whose `*`
@@ -27164,3 +27164,165 @@ uncapped).
 2e-4 of the largest value at changing row counts, with and without streamed experts, a repeated pass gives equal outputs, and the memory
 besides weights stays under 24 values' worth (about 21 measured; 44 or more with `SHARPLIGHT_SHARED_SEGMENT_IO=0`, so the test fails there). Metal was not touched and not
 tested.
+
+## 234. Qwen3-8B-FP8, Llama-3.1-8B bf16 and gpt-oss-20b against vLLM 0.33 on the RTX PRO 6000, every run gated on the other processes' SM use: serving 0.95-1.03x of vLLM's throughput at 16 and 64 streams (§116.1's 1.23-1.28x at 16, taken under desktop load, does not hold), pp8192 0.95-0.99x, decode 1.08-1.28x (2026-11-30)
+
+Issue #61 (from §116 and §116.4). RTX PRO 6000 Blackwell Max-Q (188 SMs, 300 W cap, driver 610.57.04), CUDA provider at `main`
+`1c8fbc12`; vLLM 0.33.0 (torch 2.14) in `~/.venvs/vllm` with `VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0`. The Llama
+checkpoint is the `unsloth` mirror of §116. Raw output in [`bench/results/s234/`](../bench/results/s234). No engine code changed.
+
+**Gate.** The card also drives a desktop (compositor, a browser that animates), which uses 0-60 % of the SMs in bursts. `bench/s234_gate.sh`
+starts a run only when the other processes' `nvidia-smi pmon` SM use is <= 6 % over 10 s (and, for the repeated Qwen3-8B-FP8 serving runs, the host's 1 min load average <= 4). It keeps a run only when that use, averaged over the
+seconds in which the engine works (`bench/s234_foreign.py`), is <= 6 %, and repeats it otherwise (up to 4 tries per invocation; Sharplight's second Llama gap run took three invocations, 10 tries in total). The limit was set before the
+first gated run and is the same for both engines. Rejected runs are in `*/disturbed*/`, the ungated first queue in `ungated/`.
+Kept runs: 0.0-6.0 % on average, single seconds up to 36 % (`*.foreign.txt`). Limits of the gate: the GPU is never fully quiet; a Sharplight
+gap run is busy for only 2-8 of pmon's seconds, so its average is coarse (Llama needed 4 + 10 tries, vLLM's 20-35 s runs 1 or 2); the
+card was at its power cap in all serving runs (median 300 W while busy, samples up to 306 W; peaks of 86-90 °C).
+Host load: another agent's builds ran now and then. The kept runs' 1 min load average at start / end (`*.load`) is 0.5-5.4 except for the
+`gap_r1` Llama runs (Sharplight 12.0 / 9.9, vLLM 8.9 / 4.6; the second runs, at 2-3, agree for Sharplight) and Sharplight's `gap_r2` Qwen
+run (5.7 / 6.9). The first Qwen3-8B-FP8 serving pair had 22.4 / 17.1 for Sharplight against 6.3 / 3.0 for vLLM; it is kept in
+`serve/disturbed_hostload/` and replaced by two passes at 1.2-3.8 (`serve_qwen_a`, `serve_qwen_b`, engine order reversed in the second).
+
+vLLM's gpt-oss-20b takes FlashInfer's attention (sliding windows; FLASH_ATTN is not offered), which is JIT-compiled: without nvcc it fails
+to start. It ran with `CUDA_HOME=~/.local/cuda-13.2 NVCC_CCBIN=g++-15`. The other two use FLASH_ATTN without a toolkit, as in §116 / §143.
+
+### 234.1 Prefill and decode (`bench/s42_gap.sh`, two gated runs each, tok/s)
+
+Prefill: median of 5 after a warm-up. Decode, short: Sharplight after 512 tokens, vLLM tg128 at depth 16. At 8,192: both after 8,192 tokens.
+The ratio is of the means; in brackets the lowest and highest ratio that the two runs allow.
+
+| | pp512 | pp2048 | pp8192 | decode, short | decode at 8,192 |
+|---|---:|---:|---:|---:|---:|
+| Qwen3-8B-FP8, Sharplight | 23,380, 22,884 | 25,194, 25,543 | 20,578, 19,163 | 151.7, 151.1 | 135.6, 117.8 |
+| vLLM | 21,379, 21,170 | 20,687, 23,387 | 20,180, 20,052 | 134.6, 133.8 | 112.7, 121.2 |
+| ratio | **1.09x** (1.07-1.10) | **1.15x** (1.08-1.23) | **0.99x** (0.95-1.03) | 1.13x | 1.08x (0.97-1.20) |
+| Llama-3.1-8B bf16, Sharplight | 14,548, 14,098 | 14,787, 14,751 | 13,272, 13,273 | 100.2, 100.1 | 94.1, 94.0 |
+| vLLM | 13,780, 12,168 | 15,826, 15,581 | 13,903, 13,930 | 88.0, 88.6 | 85.0, 82.0 |
+| ratio | **1.10x** (1.02-1.20) | **0.94x** (0.93-0.95) | **0.95x** (0.95-0.95) | 1.13x | 1.13x |
+| gpt-oss-20b, Sharplight | 23,428, 23,267 | 30,113, 30,078 | 27,141, 27,031 | 322.7, 323.0 | 307.2, 307.5 |
+| vLLM | 20,547, 17,310 | 27,150, 27,853 | 27,699, 28,204 | 246.8, 265.9 | 222.0, 257.8 |
+| ratio | **1.23x** (1.13-1.35) | **1.09x** (1.08-1.11) | **0.97x** (0.96-0.98) | 1.26x (1.21-1.31) | 1.28x (1.19-1.39) |
+
+Qwen3-8B-FP8 agrees with §143 (1.09 / 1.07 / 1.01x); the 2nd run's pp8192 and 8,192-deep decode (GPU minimum per step unchanged, 7.10 ms)
+and vLLM's 1st pp2048 were hit by bursts inside the accepted average. Consistent deficits: Llama bf16 prefill at 2,048 and 8,192 rows
+(0.94 / 0.95x) and gpt-oss-20b at 8,192 (0.97x).
+
+### 234.2 Serving (`bench/s16_serve.sh`, 3 rounds per server of ~250 + 128 tokens, ms are medians of the rounds; Qwen3-8B-FP8: two servers per engine, 6 rounds)
+
+| | streams | tok/s, 3 rounds (Qwen: pass a; b) | TTFT p50 / p95 | ITL mean | p50 | p95 | p99 | tok/s ratio |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| Qwen3-8B-FP8, Sharplight | 16 | 1537, 1510, 1492; 1679, 1672, 1658 | 67 / 157 | 9.40 | 8.7 | 9.6 | 34.1 | **0.95x** (0.93-0.99) |
+| vLLM | 16 | 1583, 1570, 1551; 1786, 1779, 1771 | 169 / 174 | 8.39 | 8.3 | 8.9 | 9.5 | |
+| Sharplight | 64 | 3788, 3810, 3787; 4246, 4217, 4198 | 177 / 642 | 14.07 | 10.9 | 19.0 | 88.2 | **1.02x** (1.00-1.04) |
+| vLLM | 64 | 3731, 3685, 3671; 4217, 4196, 4157 | 546 / 684 | 12.78 | 11.0 | 12.2 | 55.5 | |
+| Llama-3.1-8B bf16, Sharplight | 16 | 1157, 1176, 1174 | 70 / 300 | 12.73 | 11.6 | 22.9 | 23.8 | **1.03x** (1.01-1.04) |
+| vLLM | 16 | 1146, 1136, 1129 | 182 / 266 | 12.61 | 12.1 | 13.3 | 14.2 | |
+| Sharplight | 64 | 2714, 2731, 2712 | 286 / 1016 | 20.37 | 15.1 | 19.2 | 142.5 | **0.97x** (0.96-0.98) |
+| vLLM | 64 | 2835, 2773, 2807 | 917 / 1022 | 17.24 | 14.6 | 16.1 | 33.7 | |
+| gpt-oss-20b, Sharplight | 16 | 2260, 2234, 2161 | 62 / 144 | 6.60 | 5.9 | 7.1 | 31.4 | **1.03x** (0.99-1.07) |
+| vLLM | 16 | 2112, 2177, 2172 | 149 / 153 | 6.33 | 6.2 | 7.2 | 8.1 | |
+| Sharplight | 64 | 4784, 4814, 4662 | 147 / 515 | 11.71 | 9.1 | 12.7 | 73.1 | **0.96x** (0.92-0.99) |
+| vLLM | 64 | 5071, 4995, 4877 | 416 / 553 | 9.91 | 8.5 | 10.3 | 21.2 | |
+
+The ratio is of the medians; in brackets lowest over highest round and the reverse (Qwen: within one pass, widest of both). No request errors; every text check clean.
+
+- Throughput is level (0.95-1.03x). **§116.1's 1.23-1.28x at 16 streams does not hold**: Sharplight's 1,613-1,684 tok/s there are near
+  today's 1,492-1,679, while vLLM, measured under the desktop load, had 1,313-1,318 and now has 1,551-1,786.
+- The median first token takes 0.31-0.42x of vLLM's time at every point. The price is the token-latency tail: ITL p99 24-34 against 8-14 ms
+  at 16 streams, 73-143 against 21-55 ms at 64 (prompts ride the decode steps, §114.7).
+- Qwen3-8B-FP8 at 16 streams is the one 16-stream deficit, 0.96x in pass a and 0.94x in pass b; at 64 it is 1.03 / 1.00x. The first pair
+  with the loaded host gave 0.93 / 1.03x, so the host load was not what caused the deficit. Pass b (other processes 0.0-0.3 % of the SMs)
+  is 11-14 % faster than pass a (3.7-4.3 %) for both engines: ratios compare within a pass, absolute tok/s between passes do not. vLLM's
+  pass-a run needed three tries (the rejected ones, 7.2-7.7 %, are in `serve_qwen_a/disturbed/`).
+- The load matters more than the gap: the ungated queue (`ungated/`) gave 0.87 / 0.91x for Qwen and 0.92 / 0.86x for Llama at 16 / 64
+  streams. There the other processes used 10.1 / 11.4 % of the SMs during Sharplight's runs and 2.6 / 0.6 % during vLLM's.
+
+### 234.3 Reproduce
+
+```bash
+export MODELS=qwen3-8b-fp8   # the two Qwen passes
+ENGINES="sharplight vllm" bench/s234_gate.sh serve serve_qwen_a; ENGINES="vllm sharplight" bench/s234_gate.sh serve serve_qwen_b
+unset MODELS
+bench/s234_gate.sh gap gap_r1; bench/s234_gate.sh serve serve; bench/s234_gate.sh gap gap_r2   # re-run a cell: MODELS=... ENGINES=...
+```
+
+## 235. ONNX CPU: #318's Winograd cache split and 8-tile tasks on the 8-CCD EPYC 7663 (AVX2) — the split stays, the AVX2 tier's task bound goes back up to 448 KiB on ≤ 16 threads (Winograd convs, 7 threads of one CCD: ResNet-50 b16 44.9 → 41.4 ms, b8 23.0 → 21.7 ms, Mask R-CNN mask head 30.4 → 26.3 ms; 14 threads over two CCDs -6 … -9 %; 48 threads unchanged) (AMD EPYC 7663, shared host) (2026-11-30)
+
+Issue #333 (follow-up of §177 / #318). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3, 56 cores in 8 CCDs of 7, 512 KB L2 per core,
+32 MB L3 per CCD; CPUs 0-6 + 56-62 share one L3), AVX2 tier, so `auto` runs Winograd from batch 4 and, since #318, splits its tasks into
+eight ranges when unpinned. The host was shared with other projects' jobs (load average 15-60 of 112). The runner's cgroup caps
+this process at 47.6 CPUs (`cpu.max` 4760000/100000), so .NET's `ProcessorCount` and the default thread count are 48, not 112.
+The 56-thread rows ran above that quota and were throttled, so they are only indicative. Per-op minima as in §177
+(`SHARPLIGHT_CPU_PROFILE=min`, `bench/results/onnx-cpu-318/perop.sh`); the sums below are the Winograd convs only (ResNet-50:
+64 ch 56², 128 ch 28², 256 ch 14²; Mask R-CNN photo: the mask head's four 32x256x14x14 convs), best of 4-6 interleaved rounds, in ms,
+with the direct 7x7x512 convs of the same runs as a noise control. Mask R-CNN uses `survey/maskrcnn-12-photo.json`
+(`make_photo_refs.py` on bus.jpg, 32 detections) generated on this host. Raw data:
+[`bench/results/onnx-cpu-333/`](../bench/results/onnx-cpu-333) (`ab.sh`, `summarize.py`; `ab.jsonl` #318 against
+`SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1` and the pre-#318 build 80a7fd90, `sweep.jsonl` task bounds, `final.jsonl`, `shared.jsonl`,
+`rule.jsonl` the attempts below). Parity against the ORT references passed on every row.
+
+### 235.1 #318 on this host
+
+| model | threads | pre-#318 (640 KiB, per participant) | #318, no split | #318 (192 KiB, split) |
+|---|---|---:|---:|---:|
+| ResNet-50 b8 | 7, one CCD | 23.1 | 22.9 | 22.8 |
+| ResNet-50 b8 | 14, two CCDs | 14.2 | 13.3 | 13.8 |
+| ResNet-50 b8 | 48 (8 CCDs) | 9.8 | 8.7 | 8.4 |
+| ResNet-50 b16 | 7, one CCD | **38.6** | 44.3 | 44.6 |
+| ResNet-50 b16 | 14, two CCDs | 23.9 | 24.1 | 25.5 |
+| ResNet-50 b16 | 48 | 14.7 | 14.9 | 14.9 |
+| Mask R-CNN mask head | 7, one CCD | **24.8** | 30.0 | 30.0 |
+| Mask R-CNN mask head | 14, two CCDs | 15.6 | 16.1 | 17.2 |
+| Mask R-CNN mask head | 48 | 9.9 | 9.6 | **8.8** |
+
+The eight-range split helps or is neutral at 48 / 56 threads (the 256-channel convs and the mask head 5-10 %). On two CCDs it is
+within noise (rounds disagree on its sign), so it stays. The smaller tasks lose with AVX2 on few threads. With 6-tile groups and
+16-wide panels, the 192 KiB bound gives 12-tile tasks: 8 x 22 tasks for 256 ch at b16, against 4 x 9 tasks of 30 tiles at 640 KiB.
+
+### 235.2 Task bound sweep (`SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB`, new; split on; `sweep.jsonl`, best of 4)
+
+| model | threads | 192 KiB | 320 | 448 | 640 | 1024 |
+|---|---|---:|---:|---:|---:|---:|
+| ResNet-50 b8 | 7 | 22.9 | 21.1 | 21.8 | 23.2 | 27.6 |
+| ResNet-50 b8 | 14 | 14.1 | 13.5 | 13.2 | 13.6 | 16.0 |
+| ResNet-50 b8 | 48 | **8.5** | 9.2 | 9.0 | 9.8 | 13.2 |
+| ResNet-50 b16 | 7 | 44.7 | 42.3 | 41.4 | 39.0 | 41.6 |
+| ResNet-50 b16 | 14 | 25.6 | 23.9 | 23.7 | 24.7 | 26.1 |
+| ResNet-50 b16 | 48 | 14.8 | 15.0 | 13.7 | 15.5 | 20.1 |
+| Mask R-CNN mask head | 7 | 29.9 | 28.2 | 26.3 | 25.0 | 30.6 |
+| Mask R-CNN mask head | 14 | 17.7 | 16.2 | 15.6 | 15.6 | 16.5 |
+| Mask R-CNN mask head | 48 | 9.1 | 8.8 | 8.6 | 8.5 | 10.4 |
+
+448 KiB (24-36-tile tasks) is the best single bound on 7 and 14 threads. 640 KiB is better only on one CCD at b16 and for the mask
+head. On 48 threads the larger tasks did not win at b8 here, and in the later rounds (`final.jsonl`, `rule.jsonl`) they lost at
+b8 (8.4-8.9 → 9.0-10.3) and b16 (13.7-14.9 → 14.1-14.6).
+
+Two planner changes were tried to keep 448 KiB on many threads; neither is kept:
+- The shared-cache bandwidth multiplied by the cache ranges: each CCD's L3 serves its own range, and 1.2e11 B/s is one CCD's
+  figure. At 48 threads this gave -9 % at b8 and +2-6 % at b16 (`shared.jsonl`). It would also change the two-CCD AVX-512 plans
+  of §177, which this host cannot measure.
+- Tasks above 192 KiB only while there are at least two tasks per thread. This did not recover b8 or b16 at 48 threads
+  (`rule.jsonl` `sl` against `nr` and `k192`).
+
+### 235.3 The change and the result
+
+`WinogradConvOp.ScratchBytes` is now per tier and thread count: 192 KiB with AVX-512 (unchanged, §177). On the tiers without AVX-512
+it is 448 KiB up to 16 threads (`FewThreads`) and 192 KiB above that. `SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n` overrides the bound for
+sweeps. Winograd convs, best of 4 (`rule.jsonl`: `k192` = main, `nr` = 448 KiB, the plan this change gives on ≤ 16 threads; 48 threads
+keep main's plan):
+
+| model | threads | main | this change |
+|---|---|---:|---:|
+| ResNet-50 b8 | 7, one CCD | 23.0 | 21.8 (-5 %) |
+| ResNet-50 b8 | 14, two CCDs | 14.0 | 13.0 (-7 %) |
+| ResNet-50 b16 | 7, one CCD | 44.9 | 41.5 (-8 %) |
+| ResNet-50 b16 | 14, two CCDs | 25.8 | 23.8 (-8 %) |
+| Mask R-CNN mask head | 7, one CCD | 30.4 | 26.3 (-13 %) |
+| Mask R-CNN mask head | 14, two CCDs | 17.3 | 15.7 (-9 %) |
+
+Model minima change by 0-3 %, which this host's noise cannot resolve. The pre-#318 build is still 6-7 % faster on one CCD at b16 and
+for the mask head (640 KiB, 30-tile tasks). A thread-count bound fitted to one host is a coarse rule. The Zen 4 / Zen 5 AVX2 tier
+(`SHARPLIGHT_CPU_ISA=avx2` on the Ryzens) was not re-measured; #332 covers the 9950X's AVX-512 case.
+
+Tests: Sharplight.Cpu.Tests 2480 pass (avx2 here); the Winograd / concat-in-place classes also pass at `v128`, on 8 threads,
+and with `SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=64`.

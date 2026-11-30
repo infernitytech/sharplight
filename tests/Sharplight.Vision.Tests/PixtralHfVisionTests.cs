@@ -1,8 +1,11 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Templating;
+using Sharplight.Tests;
 
 namespace Sharplight.Vision.Tests;
 
@@ -32,7 +35,8 @@ public class PixtralHfVisionTests
         Assert.SkipUnless(File.Exists(Path.Combine(dir, "config.json")) && File.Exists(png) && File.Exists(refJson) && File.Exists(refBin),
             $"{name}, {image}.png or its references not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
-        Assert.SkipWhen(slot is null, "no Vulkan device");
+        Assert.SkipWhen(slot is null, "no GPU device");
+        string where = gpu ? TestGpu.ProviderName : "CPU";
         using var doc = JsonDocument.Parse(File.ReadAllBytes(refJson));
         var r = doc.RootElement;
 
@@ -46,26 +50,61 @@ public class PixtralHfVisionTests
         var expected = Read(refBin, pre.TokenCount, vision.EmbeddingSize);
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
         float range = expected.Max(MathF.Abs);
-        Console.Error.WriteLine($"{name} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2} of range {range:F2}, relative rms {rms:E2}");
-        Assert.True(rms < (gpu ? 2e-2 : 1e-3), $"embeddings relative rms {rms}");
+        Console.Error.WriteLine($"{name} ({where}): embeddings max |diff| {maxAbs:E2} of range {range:F2}, relative rms {rms:E2}");
+        // Measured on the RTX 4090 (#286): 4.9e-3 (Vulkan) and 2.7e-3 (CUDA) at most; the CPU 1.3e-5.
+        Assert.True(rms < (gpu ? 1e-2 : 1e-3), $"embeddings relative rms {rms}");
 
-        // The processor's chat template text (one [IMG] placeholder), rendered with the tokenizer's BOS as the serving path does.
-        string prompt = new ChatTemplate(model.ChatTemplate!, "<s>", "</s>").Render(
+        // The processor's chat template text (one [IMG] placeholder), rendered with the tokenizer's BOS as the serving path does. Ministral's
+        // default system prompt names today and yesterday (strftime_now): the clock is the day the reference was made.
+        string expectedPrompt = r.GetProperty("prompt_text").GetString()!;
+        var environment = ChatTemplate.CreateDefaultEnvironment();
+        if (Regex.Match(expectedPrompt, @"The current date is (\d{4}-\d{2}-\d{2})") is { Success: true } date)
+        {
+            var day = DateTime.Parse(date.Groups[1].Value, CultureInfo.InvariantCulture);
+            environment.Clock = () => day;
+        }
+
+        string prompt = new ChatTemplate(model.ChatTemplate!, "<s>", "</s>", environment).Render(
             [new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText("Describe this image.")])], addGenerationPrompt: true);
-        Assert.Equal(r.GetProperty("prompt_text").GetString(), prompt);
+        Assert.Equal(expectedPrompt, prompt);
 
-        using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+        // The whole model runs on the GPU if it fits (pixtral-12b needs 23 GiB plus the tower: not on a 24 GB card). Only then the layers
+        // without room go to the CPU; the first attempt has no fallback, so that an operator the GPU lacks is an error, not a CPU segment.
+        LlmModel? offloaded = null;
+        InferenceSession session;
+        try
+        {
+            session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+        }
+        catch (InsufficientMemoryException error) when (gpu)
+        {
+            Console.Error.WriteLine($"{name} ({where}): {error.Message} Offloading the rest to the CPU.");
+            offloaded = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot!], Fallback = Env.Cpu(), ContextLength = 2048 });
+            try
+            {
+                session = offloaded.CreateSession(WellKnown.DecodeMultimodalGraph);
+                Console.Error.WriteLine($"{name} ({where}): {session.Compiled.Plan.Describe()}");
+            }
+            catch
+            {
+                offloaded.Dispose();
+                throw;
+            }
+        }
+
+        using var owner = offloaded;
+        using var ownedSession = session;
         var gen = new Generator(session, model.Tokenizer, vision);
         var greedy = r.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var margins = r.GetProperty("greedy_margins").EnumerateArray().Select(e => e.GetSingle()).ToArray();
         var runnerUp = r.GetProperty("greedy_runner_up").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var ids = gen.Generate(prompt, [img], new TextGenerationOptions { MaxNewTokens = greedy.Length, Sampling = SamplingOptions.Greedy })
             .Select(t => t.Id).ToArray();
-        Console.Error.WriteLine($"{name} ({(gpu ? "Vulkan" : "CPU")}): {model.Tokenizer.Decode(ids).ReplaceLineEndings(" ")}");
+        Console.Error.WriteLine($"{name} ({where}): {model.Tokenizer.Decode(ids).ReplaceLineEndings(" ")}");
 
         // A near tie of the reference (bf16 weights, but float32 sums in another order) may flip; the continuations part there.
         int k = Enumerable.Range(0, greedy.Length).FirstOrDefault(i => i >= ids.Length || ids[i] != greedy[i], greedy.Length);
-        if (k < greedy.Length && k < ids.Length && margins[k] < (gpu ? 0.3f : 0.05f) && ids[k] == runnerUp[k])
+        if (k < greedy.Length && k < ids.Length && margins[k] < (gpu ? 0.1f : 0.05f) && ids[k] == runnerUp[k])
         {
             Console.Error.WriteLine($"{name}: greedy step {k} takes the runner-up {ids[k]} of a near tie (margin {margins[k]})");
         }
@@ -74,8 +113,10 @@ public class PixtralHfVisionTests
             Assert.Equal(greedy, ids);
         }
 
-        // On the CPU the continuation has to reach that tie: the first tokens must agree.
-        Assert.True(k >= (gpu ? 8 : 16), $"greedy differs at step {k}");
+        Console.Error.WriteLine($"{name} ({where}): {k} of {greedy.Length} greedy tokens equal{(k < greedy.Length ? $", margin {margins[k]} at step {k}" : "")}");
+
+        // The references' margins below 0.1 are all at step 29 or later (0.006 at pixtral-12b's step 44), and no provider flipped one (#286).
+        Assert.True(k >= 16, $"greedy differs at step {k}");
     }
 
     // int32 rows, int32 width, rows × width float32.

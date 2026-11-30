@@ -1184,6 +1184,10 @@ foreach (var set in store?.ArtifactSets ?? [])
   `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`), next to the older `BlockScaledFp8`, `ReservePerDevice`,
   `LlmLoadOptions.DeviceSampling` / `RecurrentStateType` and `EngineOptions.StepFloor` / `KvAdmission` / `TileAwarePrompts` /
   `BatchTokensPerSequence`.
+  Where loads are configured (#497): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full`),
+  `expertReadDepth`, `expertPredictionLayers` and the host-wide `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
+  `--expert-predict 0|1|2`, `--threads`, `--segment-timing` (`serve --model` keys `precision`, `expert-read-depth`, `expert-predict`);
+  Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
   Engine toggles*; segment workers get the coordinator's toggles ([multinode.md](multinode.md#feature-toggles)).
 - No provider assumes a memory topology or size: memory types, staging sizes and blocks adapt to the device, and

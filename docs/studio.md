@@ -343,8 +343,11 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - prompt batch;
   - KV cache type;
   - n-gram and MTP speculative drafts;
-  - CPU offload;
-  - the **Reduced precision** opt-in.
+  - CPU offload, and with *Read experts from disk* the expert reads in flight (0 = automatic) and the layers read ahead (0-2)
+    (`TaskLoadOptions.ExpertReadDepth` / `ExpertPredictionLayers`, #497);
+  - the **Reduced precision** opt-in;
+  - **Matrix precision**: *Strict* (default), *Fast* (TF32-class) or *Full* (`TaskLoadOptions.MatrixPrecision`; the
+    `SHARPLIGHT_MATRIX_PRECISION` toggle still overrides it).
 
   Below the options, a memory estimate follows every change: the engine's footprint (weights, KV cache, activations) computed
   from the model's graph for these settings (`LlmModel.EstimateFootprint`, as the load sizes itself: with one slot the single-sequence
@@ -495,6 +498,8 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
 - **Compute devices** (on a machine with a GPU): one row per physical GPU with its memory, the provider in use and, on an NVIDIA GPU that Vulkan
   and CUDA both drive, a picker: *Automatic*, *Vulkan* or *CUDA*. See [CUDA and the provider per GPU](#cuda-and-the-provider-per-gpu).
 - The engine's device features, each of which can be switched off to fall back to a portable path.
+- **CPU threads**: threads of the engine's CPU kernels (`CpuThreads` in the settings file, `DeviceOptions.Threads` of the CPU device; 0 = one
+  per logical processor), applied when the CPU device opens, so from the next start.
 - **Engine toggles (advanced)**: name / value rows of engine feature toggles (`FeatureToggles` in the settings file; the `SHARPLIGHT_*` switches,
   prefix optional), set when Studio starts, before any device opens; they win over environment variables. An entry that is not a valid name is
   not saved, or logged and skipped at startup.

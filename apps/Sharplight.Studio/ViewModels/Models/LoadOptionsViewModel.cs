@@ -25,7 +25,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     private static readonly HashSet<string> s_estimated = new(StringComparer.Ordinal)
     {
         nameof(SelectedDevice), nameof(ContextLength), nameof(BatchTokens), nameof(KvCache), nameof(Slots), nameof(CpuOffload),
-        nameof(ExpertsOnDisk), nameof(MtpDraftTokens), nameof(AllowReducedPrecision),
+        nameof(ExpertsOnDisk), nameof(MtpDraftTokens), nameof(AllowReducedPrecision), nameof(MatrixPrecision),
     };
 
     private readonly StudioServices _services;
@@ -109,6 +109,9 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         Slots = defaults.Slots;
         CpuOffload = defaults.CpuOffload;
         ExpertsOnDisk = defaults.ExpertsOnDisk;
+        ExpertReadDepth = defaults.ExpertReadDepth ?? 0;
+        ExpertPredictionLayers = defaults.ExpertPredictionLayers;
+        MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == defaults.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
         NgramDraftTokens = defaults.NgramDraftTokens;
         AllowReducedPrecision = defaults.AllowReducedPrecision;
         MtpDraftTokens = defaults.MtpDraftTokens;
@@ -206,6 +209,21 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// <summary>With CPU offload: leave routed experts that do not fit system memory on disk.</summary>
     [ObservableProperty]
     public partial bool ExpertsOnDisk { get; set; }
+
+    /// <summary>With experts on disk: reads in flight at most; 0 keeps the reader's own depth.</summary>
+    [ObservableProperty]
+    public partial double ExpertReadDepth { get; set; }
+
+    /// <summary>With experts on disk: routed layers whose experts are predicted and read ahead (0-2).</summary>
+    [ObservableProperty]
+    public partial double ExpertPredictionLayers { get; set; }
+
+    /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention.</summary>
+    [ObservableProperty]
+    public partial MatrixPrecisionChoice MatrixPrecision { get; set; }
+
+    /// <summary>The matrix precision choices.</summary>
+    public IReadOnlyList<MatrixPrecisionChoice> MatrixPrecisionChoices => MatrixPrecisionChoice.All;
 
     /// <summary>Prompt-lookup draft tokens (0 = off).</summary>
     [ObservableProperty]
@@ -381,6 +399,9 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             Slots = Math.Max(1, (int)Slots),
             CpuOffload = CpuOffload && CanOffload,
             ExpertsOnDisk = ExpertsOnDisk && CpuOffload && CanOffload,
+            ExpertReadDepth = ExpertReadDepth >= 1 ? (int)ExpertReadDepth : null,
+            ExpertPredictionLayers = Math.Clamp((int)ExpertPredictionLayers, 0, 2),
+            MatrixPrecision = MatrixPrecision.Value,
             NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
             AllowReducedPrecision = AllowReducedPrecision,
             MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),

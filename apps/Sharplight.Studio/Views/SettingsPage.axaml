@@ -445,6 +445,15 @@
               <TextBlock Classes="caption" Text="{Binding EnvironmentDisabled}" IsVisible="{Binding EnvironmentDisabled, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             </StackPanel>
           </Border>
+          <!-- CPU threads -->
+          <Border Classes="card">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="h3" Text="CPU threads" />
+              <NumericUpDown x:Name="CpuThreadsInput" Value="{Binding CpuThreads}" Minimum="0" Maximum="1024" Increment="1" FormatString="0" HorizontalAlignment="Left" MinWidth="160"
+                             AutomationProperties.Name="CPU threads" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="Threads of the engine's CPU kernels, for models on the CPU and layers offloaded to it. 0 = one per logical processor. Restart Studio to apply a change." />
+            </StackPanel>
+          </Border>
           <!-- Engine toggles -->
           <Border Classes="card">
             <StackPanel Spacing="10">

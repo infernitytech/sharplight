@@ -39,6 +39,26 @@ public sealed class HostedModelDefaults
     /// </summary>
     public bool ExpertsOnDisk { get; set; }
 
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most, or null (default) for the reader's own depth, which the expert
+    /// store widens on high-latency storage (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>; <c>SHARPLIGHT_EXPERT_READ_DEPTH</c> overrides it).
+    /// </summary>
+    public int? ExpertReadDepth { get; set; }
+
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 (default) the next layer, 2 also
+    /// the one after it, for slow drives (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>; the toggles <c>SHARPLIGHT_EXPERT_PREDICT</c> /
+    /// <c>_AHEAD</c> override it).
+    /// </summary>
+    public int ExpertPredictionLayers { get; set; } = 1;
+
+    /// <summary>
+    /// Precision of the products of f32-weight matmuls, convolutions and attention: <c>strict</c> (default, as accurate as f32), <c>fast</c>
+    /// (TF32-class, opt-in) or <c>full</c> (f32-accurate activations for f16 / bf16 weights too); see
+    /// <see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>. The toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.
+    /// </summary>
+    public Runtime.MatrixPrecision MatrixPrecision { get; set; }
+
     /// <summary>Allow faster kernels with reduced (f16) precision where the default keeps near-f32 accuracy.</summary>
     public bool ReducedPrecision { get; set; }
 

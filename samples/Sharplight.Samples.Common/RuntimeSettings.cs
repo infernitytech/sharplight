@@ -1,3 +1,4 @@
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Samples;
@@ -21,6 +22,12 @@ namespace Sharplight.Samples;
 /// <param name="ExpertDecodeSplit">With <paramref name="ExpertsOnDisk"/>: the disk layers' decode passes run split between the CPU and a GPU
 /// (<c>TaskLoadOptions.ExpertDecodeSplit</c>).</param>
 /// <param name="FeatureToggles">The feature toggles of <c>--toggle</c> by canonical name, already set for the process; null = none.</param>
+/// <param name="Threads">Threads of the CPU kernels (<c>DeviceOptions.Threads</c>), or null for the engine's default.</param>
+/// <param name="MatrixPrecision">Precision of the products of f32-weight matmuls (<c>TaskLoadOptions.MatrixPrecision</c>), or null for the default.</param>
+/// <param name="ExpertReadDepth">With <paramref name="ExpertsOnDisk"/>: reads in flight at most (<c>TaskLoadOptions.ExpertReadDepth</c>), or null for the reader's own.</param>
+/// <param name="ExpertPredictionLayers">With <paramref name="ExpertsOnDisk"/>: routed layers predicted ahead, 0-2
+/// (<c>TaskLoadOptions.ExpertPredictionLayers</c>), or null for the default (1).</param>
+/// <param name="SegmentTiming">Time every segment's runs (<c>TaskLoadOptions.SegmentTiming</c>; printed by <c>--bench</c>).</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int? DeviceIndex,
@@ -36,4 +43,9 @@ public sealed record RuntimeSettings(
     bool? ExactQ8 = null,
     bool ExpertPrefillOnDevices = true,
     bool ExpertDecodeSplit = false,
-    IReadOnlyDictionary<string, string>? FeatureToggles = null);
+    IReadOnlyDictionary<string, string>? FeatureToggles = null,
+    int? Threads = null,
+    MatrixPrecision? MatrixPrecision = null,
+    int? ExpertReadDepth = null,
+    int? ExpertPredictionLayers = null,
+    bool SegmentTiming = false);

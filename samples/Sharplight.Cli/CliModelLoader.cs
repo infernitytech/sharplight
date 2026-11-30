@@ -16,7 +16,7 @@ internal static class CliModelLoader
         var provider = sampleRuntime.SelectProvider(runtime);
         var deviceInfo = SampleRuntime.GetDevice(provider, runtime.DeviceIndex);
 
-        var deviceOptions = new DeviceOptions();
+        var deviceOptions = new DeviceOptions { Threads = runtime.Threads };
         foreach (var feature in runtime.DisabledFeatures)
         {
             deviceOptions.DisabledFeatures.Add(feature);
@@ -34,7 +34,7 @@ internal static class CliModelLoader
                     MemoryLimit = settings.GpuMemoryLimitBytes,
                 })
                 .ToList();
-        var fallback = runtime.CpuOffload ? OpenCpuFallback() : null;
+        var fallback = runtime.CpuOffload ? OpenCpuFallback(runtime.Threads) : null;
         var progress = new ConsoleLoadProgress();
 
         var loadOptions = new LlmLoadOptions
@@ -47,6 +47,10 @@ internal static class CliModelLoader
             ExpertCacheBytes = runtime.ExpertCacheBytes,
             ExpertPrefillOnDevices = runtime.ExpertPrefillOnDevices,
             ExpertDecodeSplit = runtime.ExpertDecodeSplit,
+            ExpertReadDepth = runtime.ExpertReadDepth,
+            ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? 1,
+            MatrixPrecision = runtime.MatrixPrecision ?? default,
+            SegmentTiming = runtime.SegmentTiming,
             ContextLength = runtime.ContextLength,
             MaxBatchTokens = runtime.BatchTokens,
             KvCacheType = runtime.KvCacheType,
@@ -93,9 +97,9 @@ internal static class CliModelLoader
         return auxiliary;
     }
 
-    private static DeviceSlot OpenCpuFallback()
+    private static DeviceSlot OpenCpuFallback(int? threads)
     {
         var cpu = new CpuProvider();
-        return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
+        return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0], new DeviceOptions { Threads = threads }) };
     }
 }
