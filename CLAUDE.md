@@ -761,6 +761,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   q / k / v with a bias row (Qwen2.5, gpt-oss-20b): their single rows' fused-bias launches (`LowerMatMulBias`) are recorded in
   `MultiGemmGroup.BiasMatvecParts` and replaced by the MULTI_BIAS form (`EmitBiasMultiMatvec`, #60, benchmarks §215); under
   `RowInvariantRows` that fused-bias launch uses `MV_FMA_CHAIN` like the buckets (`RowInvarianceTests.SharedInputBiasMatMul`).
+  CUDA C++ split-K matvecs (`matvec_sk`, `matvec_sk_multi` members) sum all of a thread's accumulators in one transposed xor butterfly
+  (`mv_wave_sums`, `MV_XSUM`, #77, benchmarks §237): bit-identical to Slang's CUDA `WaveActiveSum` per value, 4-row verification steps
+  9-12 % faster; `SHARPLIGHT_MV_XSUM=0` off. A new reduction there must keep each value's pairwise tree (offsets 16 .. 1).
   Single-row split-K matvecs on SPIR-V always take the chain (`SplitKMatvecChain`, #443): Blackwell's Vulkan compiler contracts the plain
   sum differently in `matvec_sk` and `matvec_sk_multi`, the RTX 4090's does not, so `SharedInputSingleRowMatchesSeparate` must also pass on Blackwell Vulkan.
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =

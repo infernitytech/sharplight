@@ -65,6 +65,12 @@ public sealed partial class GraphLowerer
             m = new Dictionary<string, string>(m) { ["MV_FMA_CHAIN"] = "1" };
         }
 
+        if (_opt.Target == ShaderTarget.Ptx && DiagnosticSwitches.MatvecTransposedSum)
+        {
+            // CUDA C++: one transposed butterfly for all of a thread's accumulators, bit-identical to a WaveActiveSum per value (#77).
+            m = new Dictionary<string, string>(m) { ["MV_XSUM"] = "1" };
+        }
+
         KernelVariant SingleRowKernel(Func<Bindings, bool> when, long columns)
         {
             long wgRows = columns > 1 && K >= 1024 ? InvariantSplitKMatvecRows(N, dual, skRows) : skRows;
