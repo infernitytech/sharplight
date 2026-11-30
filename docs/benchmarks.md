@@ -27906,3 +27906,86 @@ int8 GEMM off, so Q4_K runs gemm_cm2).
 
 Not done here: Ada (RTX 4090) and the Vulkan rule (#190's other parts; follow-up issue), and gpt-oss's MXFP4 expert GEMMs (`MoePrefill`
 runs on Vulkan only).
+
+## 242. CUDA prefill attention: the tail split is taken where the replayed block schedule gains ≥ 5 % (4 % above head size 128) — on the RTX PRO 6000 (188 SMs) no longer for 2,048 rows x 32 heads at head size 128 (the +1 to +5 % loss is gone), still for the shapes where it takes 5-12 % off (2026-11-30)
+
+Issue #205 (follow-up of §143.2 and §141.3). RTX PRO 6000 Blackwell Max-Q (188 SMs, 300 W, driver 610.57.04), nvcc 13.2, `bench/s58_attn`
+harness (now `PAST=<n>` at run time), minimum of three processes of 100 launches each in alternating order; plain grid against tail split of
+the same kernel source. Raw data and scripts: [`bench/results/s242/`](../bench/results/s242).
+
+### 242.1 What the split is worth on 188 SMs
+
+§143.2 measured one shape (32 heads x 16 tiles = 2.72 waves) and read it as a property of the card. It is a property of that shape: what
+the split can win is what the plain grid's last wave leaves idle. Change of the pass with the split, %, head size 128 / 256 after 2,048,
+6,144 and 14,336 keys; *gate* is the model's mean gain over these three depths (64 / 32 keys per tile):
+
+| heads x rows | waves | gate % | 2,048 | 6,144 | 14,336 | now |
+|---|---:|---:|---:|---:|---:|---|
+| 24 x 2,048 | 2.04 | 10.1 / 10.5 | +0.5 / -0.8 | -9.5 / -11.3 | -11.1 / -12.3 | split |
+| 32 x 2,048 | 2.72 | 3.7 / 4.4 | +5.3 / +1.6 | +1.1 / -2.0 | -0.3 / -2.2 | plain / split |
+| 24 x 2,560 | 2.55 | 0.7 / 1.3 | +3.9 / +1.9 | +3.6 / +2.4 | +4.2 / +3.1 | plain |
+| 40 x 2,048 | 3.40 | 8.6 / 9.1 | -1.8 / -1.6 | -4.6 / -5.8 | -6.3 / -6.5 | split |
+| 32 x 3,072 | 4.09 | 10.5 / 11.1 | -1.6 / -4.7 | -6.7 / -9.6 | -8.6 / -10.7 | split |
+| 48 x 2,048 | 4.09 | 11.7 / 12.2 | -4.5 / -5.7 | -7.9 / -9.4 | -9.6 / -10.6 | split |
+| 32 x 3,584 | 4.77 | 1.1 / 1.5 | +3.6 / +0.4 | +2.6 / -0.7 | +1.9 / -0.4 | plain |
+| 64 x 2,048 | 5.45 | 4.0 / 4.4 | +1.3 / -1.6 | -0.8 / -3.5 | -1.0 / -3.8 | plain / split |
+| 32 x 4,096 | 5.45 | 4.4 / 4.8 | +1.6 / -2.0 | -0.9 / -3.7 | -1.8 / -4.1 | plain / split |
+| 16 x 8,192 | 5.45 | 3.6 / 3.9 | +1.3 / -1.6 | -1.1 / -3.2 | -1.6 / -3.7 | plain |
+| 40 x 3,584 | 5.96 | -1.5 / -1.1 | +2.8 / +2.0 | +2.0 / +0.9 | +1.6 / +0.7 | plain |
+| 48 x 3,584 | 7.15 | 6.3 / 6.6 | -1.3 / -2.2 | -3.6 / -5.2 | -4.9 / -6.1 | split |
+| 32 x 2,048, 82 SMs (§141.3, not re-run) | 6.24 | 7.0 / 7.4 | -1.9 / -5.3 | -4.3 / -7.7 | -5.4 / -8.5 | split |
+
+Two things make up the difference between model and measurement:
+
+* The tail kernel itself: forced to split nothing it is 1-2 % slower at head size 128 (other code around the key loop: it scales with
+  the keys, so it is not the plan) and 0-1.5 % faster at 256. A device-side cost term cannot recover that, so the decision has to choose the kernel.
+* The rest. The model's exact replay of the scheduler follows the measured change with a nearly constant offset: at head size 128 3-5 points on 188
+  and 82 SMs, at 256 0-4. The *fluid* estimate the blocks use to choose among the candidates does not (32 x 2,048 on 188 SMs after 14K keys: -9.1 %
+  predicted, -5.3 % replayed, -0.2 % measured; 48 x 2,048: -7.3 / -13.9 / -9.4 %). So a threshold on the device-side prediction
+  separates nothing: it would remove the 82-SM gains (-2.3 to -4.3 % predicted) before the losses here.
+
+Not kept: dropping the two-piece candidates, which are the picks behind the losses at 2K-4K keys (32 x 2,048, forced plans at 2K keys:
+no split +1.9 %, two pieces +3.8 / +4.2 %, three +2.1 / +0.9 %): over 1,200 shapes on eight SM counts the replayed mean gain falls by
+0.4-0.9 points where the two-piece plans occur.
+
+### 242.2 The rule
+
+`TailSplitModel` (Sharplight.Shaders) is a host copy of the device plan (candidates, fluid choice) plus the exact replay of the chosen plan, as
+`bench/s141_tail_sim.py` has it. `NativeTailPays` takes the split for a pass of n query tiles when the mean gain after 2,048, 6,144 and
+14,336 keys (n_past is not known when the launch is chosen) is at least 5 % at head sizes up to 128 and 4 % above. It is decided per tile
+count, so one model's 2,048-row and shorter passes can differ; where no count pays, neither the variant nor its scratch exists. The waves bound (8)
+stays. The kernel is unchanged, so passes that split run exactly what they ran before. `SHARPLIGHT_ATTN_TAIL=1` forces the split (as before this
+change), `=0` turns it off. The five shapes 24 x 2,048, 24 x 2,560, 32 / 40 / 48 x 3,584 were measured after the thresholds were set and fall on
+the right side. Known cost of the thresholds: 1-2 % at depth given up at head size 128 and 5.45 waves, for +1.3 to +1.6 % not lost at 2K keys; and head size 256 with 32 x 2,048 keeps
++1.6 % at 2K keys for -2 % from 6K. 16 x 8,192 at head size 256 (3.9 %) misses the gate by 0.1 point and gives up 2-4 %.
+
+On 82 SMs the rule keeps 2,048 rows x 32 heads (7.0 / 7.4 %), the shape of §141.3. It is not re-measured on that card. 128 SMs (RTX 4090), 32 heads: exactly 4
+waves, gate -3.0 %, so the split is off there by the model only.
+
+### 242.3 Whole model
+
+Qwen3-8B-FP8, `--bench 8192 --ctx 8448`, `SHARPLIGHT_CUDA_PROFILE=1`, three rotated runs, `attn_prefill_native` over 36 layers:
+
+| | passes 1-3 | pass 4 | total, three runs |
+|---|---:|---:|---|
+| `SHARPLIGHT_ATTN_TAIL=0` | 52.8 / 53.4 / 53.9 | 39.2 / 39.6 / 40.0 | 91.9 / 93.0 / 93.8 |
+| `SHARPLIGHT_ATTN_TAIL=1` (the old default) | 54.3 / 55.3 / 55.8 | 39.0 / 39.6 / 39.8 | 93.3 / 94.9 / 95.6 |
+| default | 53.2 / 53.8 / 54.0 | 39.4 / 39.8 / 40.0 | 92.6 / 93.6 / 94.1 |
+
+The default is the plain kernel here. It takes 0.7-1.5 ms (0.8-1.6 %) off the old default's attention in each round, 0.3 % of the prefill; the prefill times
+(390-401 ms) drift by more than that.
+
+### 242.4 Tests
+
+`NativeAttentionTailSplitMatchesTheGeneratedKernel` also runs 40 heads x 2,048 rows (split on 188 SMs) and 16 x 2,560 (split by the model on 128 and 82 SMs), and compares the
+second pass, the one that splits, at 6e-5 instead of 5e-3: its outputs are a few 1e-4, so a merge with a 1.5x wrong normalization
+passed before and fails now. With that merge the 40-head cases fail by default and the 32- and 40-head cases with
+`SHARPLIGHT_ATTN_TAIL=1`, so the gate selects what it says. `TailSplitModelTests` (no GPU) pins the decisions above. Sharplight.Cuda.Tests `*Attention*` 17 / 0
+failed (default, `=0`, `=1`); Sharplight.Vulkan.Tests `*Attention*` and `TailSplitModelTests` on CUDA 130 / 0.
+
+### 242.5 Reproduce
+
+```bash
+NVCC=~/.local/cuda-13.2/bin/nvcc bench/results/s242/kernel.sh 188
+python3 bench/s141_tail_sim.py --slots 82,188 [--keys 32]
+```
