@@ -5000,7 +5000,7 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   colour is 0.5 above trimesh's on both, as on the CPU. The times exclude loading the models (the first calls include graph compilation that is not
   cached); other jobs were using the CPU (load 18-23 on 32 threads), which the host's share (preprocessing, sampling, marching cubes) sees.
 - **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s. RTX 4090 (chair, #300, with
-  other jobs on the CPU): Vulkan 0.50-0.53 s, CUDA 0.65-0.79 s; CPU (Ryzen 7950X, same load): 14.8 s.
+  other jobs on the CPU): Vulkan 0.50-0.53 s, CUDA 0.65-0.79 s; CPU (Ryzen 7950X, same load): 14.8-21.8 s.
 - **References**: `tools/triposr-reference.py SRC MODEL_DIR IMAGE` (a checkout of github.com/VAST-AI-Research/TripoSR; torch, transformers
   4.x (5.x renamed the ViT modules), omegaconf, einops, trimesh, scikit-image; torchmcubes and rembg are stubbed) writes
   `sharplight-reference/` next to the weights; `Sharplight.Vision.Tests` `TripoSrTests` reads it (`~/models/3d/TripoSR`). The chair reference is the
