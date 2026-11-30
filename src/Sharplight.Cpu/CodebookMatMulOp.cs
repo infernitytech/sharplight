@@ -1,22 +1,29 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.Intrinsics.X86;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// Additive codebook (AQLM) matrix product (<see cref="Graph.StandardOps.CodebookMatMul"/>): each task decodes four weight rows from
-/// the codes into f32 scratch (the codebook sum per input group) and multiplies every activation row with them; the output group's
-/// scale is applied to the dot product. The weights are never stored dense.
+/// Additive codebook (AQLM) matrix product (<see cref="Graph.StandardOps.CodebookMatMul"/>). Few activation rows are multiplied one by one
+/// with four weight rows decoded in registers (<see cref="CodebookKernels"/>); more rows share blocks of four weight rows decoded into f32
+/// scratch. The output group's scale is applied to the dot product. The weights are never stored dense; codebooks of at
+/// most <see cref="WidenedValues"/> values are kept widened to f32.
 /// </summary>
 internal sealed unsafe class CodebookMatMulOp : CpuOp
 {
     /// <summary>Weight rows decoded and multiplied together.</summary>
     private const int RowBlock = 4;
 
-    /// <summary>Input groups ahead of the decode whose codebook vectors are prefetched (one codebook).</summary>
-    private const int PrefetchGroups = 16;
+    /// <summary>Activation rows up to which every row decodes the weights again (the scratch decode costs about two register decodes).</summary>
+    private const int RegisterRows = 2;
+
+    /// <summary>Columns of four decoded weight rows that stay in the L1 cache.</summary>
+    private const int ScratchColumns = 1024;
+
+    /// <summary>Codebooks up to this many values are widened to f32 once (128 KiB at most, the L2 cache).</summary>
+    private const long WidenedValues = 32768;
 
     private readonly TRef _x;
     private readonly TRef _codes;
@@ -33,7 +40,16 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
     private readonly int _codeBytes;
     private readonly bool _bf16;
     private readonly Action<int> _body;
+    private readonly DotKernel? _kernel;
+    private readonly DecodeKernel? _decode;
+    private readonly bool _widen;
+    private readonly bool _scaleActivations;
     private float[]? _scaleValues;
+    private float[]? _widenedBooks;
+    private float* _widened;
+    private bool _registers;
+    private float* _scaled;
+    private float[] _rowFactors = [];
     private long _m;
     private long _blocksPerTask;
     private long _blocks;
@@ -42,7 +58,11 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
     private static float[]? t_rows;
 
     [ThreadStatic]
-    private static ushort[]? t_bits;
+    private static float[]? t_scaled;
+
+    private delegate void DotKernel(float* x, in CodebookRows rows, float* res);
+
+    private delegate void DecodeKernel(in CodebookRows rows, int row, nint first, nint groups, float* dst);
 
     public override string Name => "CodebookMatMul";
 
@@ -64,6 +84,9 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         _k = _inGroups * _inGroup;
         _codeBytes = codes.Type.BlockBytes;
         _bf16 = books.Type == DataType.BF16;
+        _widen = _codebookCount * _codebookSize * _outGroup * _inGroup <= WidenedValues;
+        (_kernel, _decode) = SelectKernels();
+        _scaleActivations = _kernel is not null && !_widen && !_bf16;
         _body = Body;
     }
 
@@ -76,11 +99,43 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         }
 
         _scaleValues ??= DecodeScales();
+        if (_widen && _widenedBooks is null)
+        {
+            WidenBooks();
+        }
+
+        // Without vector dots of f32 rows (Simd.Dot4 on the x86 v128 tier) the register kernels win at any row count.
+        _registers = _kernel is not null && (_m <= RegisterRows || !(CpuIsa.Use256 || CpuIsa.UseNeon));
+        if (_registers && _scaleActivations)
+        {
+            ScaleActivations();
+        }
+
         _blocks = (_n + RowBlock - 1) / RowBlock;
         int tasks = CpuParallel.Chunks(_blocks * _k * Math.Max(1, _m / 4), 16384);
         tasks = (int)Math.Min(tasks, _blocks);
         _blocksPerTask = (_blocks + tasks - 1) / tasks;
         CpuParallel.For((int)((_blocks + _blocksPerTask - 1) / _blocksPerTask), _body);
+    }
+
+    /// <summary>Scales the activation rows for the f16 register kernels.</summary>
+    private void ScaleActivations()
+    {
+        if (t_scaled is null || t_scaled.Length < _m * _k)
+        {
+            t_scaled = GC.AllocateUninitializedArray<float>((int)(_m * _k), pinned: true);
+        }
+
+        if (_rowFactors.Length < _m)
+        {
+            _rowFactors = new float[_m];
+        }
+
+        _scaled = (float*)Unsafe.AsPointer(ref t_scaled[0]);
+        for (long t = 0; t < _m; t++)
+        {
+            _rowFactors[t] = CodebookKernels.ScaleActivations(_x.F(t), _scaled + t * _k, _k);
+        }
     }
 
     /// <summary>The scales as f32, rounded to the codebook type as the reference dequantization reads them.</summary>
@@ -109,113 +164,220 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         return BitConverter.UInt32BitsToSingle((bits + 0x7FFFu + ((bits >> 16) & 1)) & 0xFFFF0000u);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    /// <summary>The register kernels for this weight, or null (other input groups than eight, odd entry sizes, the scalar tier).</summary>
+    private (DotKernel? Dot, DecodeKernel? Decode) SelectKernels()
+    {
+        if (!CpuIsa.Use128 || _inGroup != 8 || !BitOperations.IsPow2(_outGroup))
+        {
+            return default;
+        }
+
+        if (_codeBytes == 4)
+        {
+            return SelectKernels<CodebookCodes.Masked32>();
+        }
+
+        return _codeBytes == 2
+            ? _codebookSize == 65536 ? SelectKernels<CodebookCodes.Full16>() : SelectKernels<CodebookCodes.Masked16>()
+            : _codebookSize == 256 ? SelectKernels<CodebookCodes.Full8>() : SelectKernels<CodebookCodes.Masked8>();
+    }
+
+    private (DotKernel? Dot, DecodeKernel? Decode) SelectKernels<TCodes>()
+        where TCodes : struct, ICodebookCodes =>
+        _widen ? SelectKernels<TCodes, CodebookValues.Single>()
+        : _bf16 ? SelectKernels<TCodes, CodebookValues.BFloat>()
+        : SelectKernels<TCodes, CodebookValues.Half>();
+
+    private (DotKernel? Dot, DecodeKernel? Decode) SelectKernels<TCodes, TValues>()
+        where TCodes : struct, ICodebookCodes
+        where TValues : struct, ICodebookValues
+    {
+        // Widened f32 vectors are memory operands of 256-bit multiply-adds; 512-bit ones would first join two of them.
+        DotKernel dot = CpuIsa.Use512 && !_widen ? CodebookKernels.Dot4x512<TCodes, TValues>
+            : CpuIsa.Use256 ? CodebookKernels.Dot4x256<TCodes, TValues>
+            : CodebookKernels.Dot4x128<TCodes, TValues>;
+        return (dot, CodebookKernels.Decode<TCodes, TValues>);
+    }
+
+    /// <summary>The codebooks as f32, on a cache line.</summary>
+    private void WidenBooks()
+    {
+        long count = _codebookCount * _codebookSize * _outGroup * _inGroup;
+        var values = GC.AllocateUninitializedArray<float>((int)count + 16, pinned: true);
+        float* aligned = (float*)(((nint)Unsafe.AsPointer(ref values[0]) + 63) & ~63);
+        Widen((ushort*)_books.P, aligned, count);
+        _widened = aligned;
+        _widenedBooks = values;
+    }
+
     private void Body(int task)
     {
         long first = task * _blocksPerTask;
         long last = Math.Min(_blocks, first + _blocksPerTask);
-        if (t_rows is null || t_rows.Length < RowBlock * _k)
+        if (_registers)
         {
-            t_rows = GC.AllocateUninitializedArray<float>((int)(RowBlock * _k), pinned: true);
-            t_bits = GC.AllocateUninitializedArray<ushort>((int)_k, pinned: true);
+            RunRegisters(first, last);
+        }
+        else
+        {
+            RunScratch(first, last);
+        }
+    }
+
+    /// <summary>The weight without its rows (<see cref="SetRows"/>), as the register kernels read it.</summary>
+    private CodebookRows Layout()
+    {
+        long vectorBytes = VectorBytes;
+        return new CodebookRows
+        {
+            Groups = (nint)_inGroups,
+            Codebooks = (nint)_codebookCount,
+            BookBytes = (nint)(_codebookSize * _outGroup * vectorBytes),
+            EntryShift = BitOperations.Log2((ulong)(_outGroup * vectorBytes)),
+            Mask = (nuint)(_codebookSize - 1),
+        };
+    }
+
+    private long VectorBytes => _inGroup * (_widen ? sizeof(float) : sizeof(ushort));
+
+    /// <summary>Selects the block of weight rows from <paramref name="row0"/>; a short last block repeats its last row.</summary>
+    private void SetRows(ref CodebookRows rows, long row0, int count)
+    {
+        byte* books = _widen ? (byte*)_widened : _books.P;
+        for (int r = 0; r < RowBlock; r++)
+        {
+            long row = row0 + Math.Min(r, count - 1);
+            rows.Codes[r] = (long)(_codes.P + row / _outGroup * _inGroups * _codebookCount * _codeBytes);
+            rows.Books[r] = (long)(books + row % _outGroup * VectorBytes);
+        }
+    }
+
+    /// <summary>Every activation row times the weight row blocks <paramref name="first"/> .. <paramref name="last"/>, decoded in registers.</summary>
+    private void RunRegisters(long first, long last)
+    {
+        float* res = stackalloc float[RowBlock];
+        var rows = Layout();
+        for (long block = first; block < last; block++)
+        {
+            long row0 = block * RowBlock;
+            int count = (int)Math.Min(RowBlock, _n - row0);
+            SetRows(ref rows, row0, count);
+            for (long t = 0; t < _m; t++)
+            {
+                float* y = (float*)_y.P + t * _n;
+                _kernel!(_scaleActivations ? _scaled + t * _k : _x.F(t), in rows, res);
+                float factor = _scaleActivations ? _rowFactors[t] : 1;
+                for (int r = 0; r < count; r++)
+                {
+                    y[row0 + r] = res[r] * factor * _scaleValues![(row0 + r) / _outGroup];
+                }
+            }
+        }
+    }
+
+    /// <summary>Every activation row times the weight row blocks <paramref name="first"/> .. <paramref name="last"/>, decoded into f32 scratch.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void RunScratch(long first, long last)
+    {
+        long chunkGroups = Math.Max(1, ScratchColumns / _inGroup);
+        long width = chunkGroups * _inGroup;
+        if (t_rows is null || t_rows.Length < RowBlock * width)
+        {
+            t_rows = GC.AllocateUninitializedArray<float>((int)(RowBlock * width), pinned: true);
         }
 
         fixed (float* rows = t_rows)
-        fixed (ushort* bits = t_bits)
         {
-            float* res = stackalloc float[RowBlock];
+            float* res = stackalloc float[2 * RowBlock];
+            var layout = Layout();
             for (long block = first; block < last; block++)
             {
                 long row0 = block * RowBlock;
                 int count = (int)Math.Min(RowBlock, _n - row0);
-                for (int r = 0; r < count; r++)
+                SetRows(ref layout, row0, count);
+                for (long g0 = 0; g0 < _inGroups; g0 += chunkGroups)
                 {
-                    DecodeRow(row0 + r, rows + r * _k, bits);
+                    long groups = Math.Min(chunkGroups, _inGroups - g0);
+                    long columns = groups * _inGroup;
+                    for (int r = 0; r < RowBlock; r++)
+                    {
+                        if (_decode is not null)
+                        {
+                            _decode(in layout, r, (nint)g0, (nint)groups, rows + r * width);
+                        }
+                        else
+                        {
+                            DecodeRow(row0 + Math.Min(r, count - 1), g0, groups, rows + r * width);
+                        }
+                    }
+
+                    for (long t = 0; t < _m; t += 2)
+                    {
+                        int pair = t + 1 < _m ? 2 : 1;
+                        float* x0 = _x.F(t) + g0 * _inGroup;
+                        if (pair == 2)
+                        {
+                            Simd.Dot4x2(x0, _x.F(t + 1) + g0 * _inGroup, rows, rows + width, rows + 2 * width, rows + 3 * width, columns, res);
+                        }
+                        else
+                        {
+                            Simd.Dot4(x0, rows, rows + width, rows + 2 * width, rows + 3 * width, columns, res);
+                        }
+
+                        for (int p = 0; p < pair; p++)
+                        {
+                            float* y = (float*)_y.P + (t + p) * _n + row0;
+                            for (int r = 0; r < count; r++)
+                            {
+                                y[r] = g0 == 0 ? res[p * RowBlock + r] : y[r] + res[p * RowBlock + r];
+                            }
+                        }
+                    }
                 }
 
                 for (long t = 0; t < _m; t++)
                 {
-                    float* x = _x.F(t);
                     float* y = (float*)_y.P + t * _n + row0;
-                    if (count == RowBlock)
+                    for (int r = 0; r < count; r++)
                     {
-                        Simd.Dot4(x, rows, rows + _k, rows + 2 * _k, rows + 3 * _k, _k, res);
-                        for (int r = 0; r < RowBlock; r++)
-                        {
-                            y[r] = res[r] * _scaleValues![(row0 + r) / _outGroup];
-                        }
-                    }
-                    else
-                    {
-                        for (int r = 0; r < count; r++)
-                        {
-                            y[r] = Simd.Dot(x, rows + r * _k, _k) * _scaleValues![(row0 + r) / _outGroup];
-                        }
+                        y[r] *= _scaleValues![(row0 + r) / _outGroup];
                     }
                 }
             }
         }
     }
 
-    /// <summary>Writes weight row <paramref name="row"/> without its scale: the codebook sum of every input group.</summary>
+    /// <summary>
+    /// Writes <paramref name="groups"/> input groups from <paramref name="g0"/> of weight row <paramref name="row"/> without its scale: the
+    /// codebook sum of every group (the form without register kernels).
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private void DecodeRow(long row, float* dst, ushort* bits)
+    private void DecodeRow(long row, long g0, long groups, float* dst)
     {
         long outGroup = row / _outGroup;
         long within = row % _outGroup;
         long mask = _codebookSize - 1;
-        ushort* books = (ushort*)_books.P;
-        byte* codes = _codes.P + outGroup * _inGroups * _codebookCount * _codeBytes;
-        long vectorStride = _outGroup * _inGroup;
-        if (_codebookCount == 1)
+        byte* codes = _codes.P + (outGroup * _inGroups + g0) * _codebookCount * _codeBytes;
+        for (long c = 0; c < _codebookCount; c++)
         {
-            // One codebook: gather the selected vectors' bits, then widen the row at once.
-            ushort* src = books + within * _inGroup;
-            for (long g = 0; g < _inGroups; g++)
+            long book = (c * _codebookSize * _outGroup + within) * _inGroup;
+            for (long g = 0; g < groups; g++)
             {
-                if (g + PrefetchGroups < _inGroups)
-                {
-                    // The vectors are random reads from a table larger than L2: ask for them a few groups ahead.
-                    Prefetch(src + (ReadCode(codes, g + PrefetchGroups) & mask) * vectorStride);
-                }
-
-                long code = ReadCode(codes, g) & mask;
-                ushort* v = src + code * vectorStride;
-                ushort* d = bits + g * _inGroup;
-                if (_inGroup == 8)
-                {
-                    *(ulong*)d = *(ulong*)v;
-                    *(ulong*)(d + 4) = *(ulong*)(v + 4);
-                }
-                else
-                {
-                    for (long b = 0; b < _inGroup; b++)
-                    {
-                        d[b] = v[b];
-                    }
-                }
+                long entry = book + (ReadCode(codes, g * _codebookCount + c) & mask) * _outGroup * _inGroup;
+                Add(entry, dst + g * _inGroup, accumulate: c > 0);
             }
-
-            Widen(bits, dst, _k);
-            return;
         }
+    }
 
-        float* part = stackalloc float[(int)_inGroup];
-        for (long g = 0; g < _inGroups; g++)
+    /// <summary>Writes or adds the codebook vector at value <paramref name="entry"/> of the codebooks.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Add(long entry, float* dst, bool accumulate)
+    {
+        for (long b = 0; b < _inGroup; b++)
         {
-            float* d = dst + g * _inGroup;
-            for (long c = 0; c < _codebookCount; c++)
-            {
-                long code = ReadCode(codes, g * _codebookCount + c) & mask;
-                Widen(books + ((c * _codebookSize + code) * _outGroup + within) * _inGroup, c == 0 ? d : part, _inGroup);
-                if (c > 0)
-                {
-                    for (long b = 0; b < _inGroup; b++)
-                    {
-                        d[b] += part[b];
-                    }
-                }
-            }
+            float v = _widen ? _widened[entry + b]
+                : _bf16 ? Simd.BFloatToFloat(((ushort*)_books.P)[entry + b]) : Simd.HalfToFloat(((ushort*)_books.P)[entry + b]);
+            dst[b] = accumulate ? dst[b] + v : v;
         }
     }
 
@@ -228,16 +390,6 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         else
         {
             Simd.HalfToFloat(src, dst, n);
-        }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void Prefetch(void* address)
-    {
-        // Arm64 has no prefetch intrinsic in .NET: there the decode's own read brings the line.
-        if (Sse.IsSupported)
-        {
-            Sse.Prefetch0(address);
         }
     }
 
