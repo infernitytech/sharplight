@@ -1,0 +1,6 @@
+tiny T=512 cuda 64x8 r1 state=70.3 prep=15.2 qk=2.7 segpass= segfix= | best 44 ms = 11557.2 tok/s median of 5: 44.6 ms = 11483.4 tok/s 
+tiny T=2048 cuda 64x8 r1 state=286.7 prep=40.4 qk=3.9 segpass= segfix= | best 103 ms = 19956.9 tok/s median of 5: 106.1 ms = 19310.3 tok/s 
+tiny T=8192 cuda 64x8 r1 state=1327.3 prep=151.1 qk=16.9 segpass= segfix= | best 411 ms = 19938.3 tok/s median of 5: 416.1 ms = 19687.2 tok/s 
+tiny T=512 cuda 64x8 r2 state=70.9 prep=15.7 qk=2.5 segpass= segfix= | best 44 ms = 11596.7 tok/s median of 5: 44.3 ms = 11550.3 tok/s 
+tiny T=2048 cuda 64x8 r2 state=278.3 prep=41.1 qk=3.8 segpass= segfix= | best 110 ms = 18657.2 tok/s median of 5: 124.7 ms = 16420.1 tok/s 
+tiny T=8192 cuda 64x8 r2 state=1331.6 prep=151.6 qk=17.9 segpass= segfix= | best 412 ms = 19871.6 tok/s median of 5: 416.6 ms = 19663.6 tok/s 

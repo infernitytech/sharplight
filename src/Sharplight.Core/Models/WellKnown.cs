@@ -214,6 +214,13 @@ public static class WellKnown
     /// candidate p of the previous row (after the pending token for the first mask row); drafts follow the best successor of the previous choice.
     /// </summary>
     public const string DraftLatticeCandidates = "draft_lattice_candidates";
+    /// <summary>
+    /// A block drafter with a DSpark Markov head (bool property; absent: none): its draft graph chains the drafts of a block in the graph and
+    /// outputs the draft of every row (one column, like greedy block drafters). Its hidden-state input rows end in five more columns (mask
+    /// embedding index, mask flag, previous logits row, previous row is the pending token, pending token), and its block rows carry the
+    /// target features of the last committed position.
+    /// </summary>
+    public const string DraftMarkovHead = "draft_markov_head";
     /// <summary>Symbol of the sequence count of a packed-sequence graph (rows of <see cref="InputRole.SequenceSpans"/>).</summary>
     public const string SequenceSymbol = "B";
 

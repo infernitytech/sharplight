@@ -6,8 +6,11 @@ namespace Sharplight.Import.Gguf;
 /// llama.cpp <c>dflash</c> drafters → canonical <c>dflash</c> (vocabulary on <c>DflashDraftHead</c>): block drafters that write the fused
 /// features of several target layers (<c>target_layers</c>, the inputs of those layers) into their own KV cache and denoise a block of mask
 /// tokens after the pending token in one bidirectional pass. Plain DFlash and DFlash2 (a short per-row convolution around attention and MLP,
-/// <c>conv_kernel_size</c> / <c>conv_group_size</c>, and a candidate-lattice selector, <c>selector_rank</c> / <c>selector_top_k</c>) are mapped;
-/// the LiLiCorr correction head and the DSpark Markov head (and the DSpark DeepSeek-V4 / Mistral backbones) are rejected by <see cref="Validate"/>.
+/// <c>conv_kernel_size</c> / <c>conv_group_size</c>, and a candidate-lattice selector, <c>selector_rank</c> / <c>selector_top_k</c>) are mapped,
+/// and DSpark drafters on the plain backbone (a Markov head over the block, <c>markov_w1</c> / <c>markov_w2</c>, optionally gated by
+/// <c>joint_proj</c> with the target-feature mix <c>markov_ctx_mix</c>; per-layer context K / V from <c>ctx_mix</c>; per-position mask embeddings
+/// <c>mask_embd</c>; Inkling 2's DSpark, #512) with <c>sample_from_anchor</c> false. The LiLiCorr correction head, DSpark's DeepSeek-V4 / Mistral
+/// backbones and anchor-sampling DSpark drafters are rejected by <see cref="Validate"/>.
 /// The mask token is the tokenizer's <c>tokenizer.ggml.mask_token_id</c>; drafters without an LM head or token embedding use the target's.
 /// </summary>
 internal sealed class DflashGgufMapping : IGgufArchitectureMapping
@@ -29,9 +32,27 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
             yield return "The LiLiCorr correction head of this DFlash drafter is not supported (only plain DFlash and DFlash2 drafters run).";
         }
 
-        if (g.Has("hyper_connection.count") || g.Has("attention.kv_lora_rank") || g.Tensor("markov_w1.weight") is not null)
+        if (g.Has("hyper_connection.count") || g.Has("attention.kv_lora_rank"))
         {
-            yield return "DSpark drafters (Markov head, DeepSeek-V4 or latent-attention stages) are not supported.";
+            yield return "DSpark drafters with DeepSeek-V4 or latent-attention stages are not supported.";
+        }
+
+        if (g.Tensor("markov_w1.weight") is not null)
+        {
+            // llama.cpp: a DSpark file without the key samples from the anchor.
+            if (g.Bool("sample_from_anchor", true))
+            {
+                yield return "DSpark drafters whose anchor row is a prediction slot (sample_from_anchor) are not supported.";
+            }
+
+            if (g.Tensor("d2t") is not null)
+            {
+                yield return "A DSpark Markov head over a reduced draft vocabulary (d2t) is not supported.";
+            }
+        }
+        else if (g.Tensor("blk.0.ctx_mix.weight") is not null)
+        {
+            yield return "DFlash drafters with per-layer context K / V (ctx_mix) but no DSpark Markov head are not supported.";
         }
 
         if (g.Raw("target_layers") is not Array)
@@ -152,6 +173,16 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
         ["selector_predecessor.weight"] = "selector.predecessor.weight",
         ["selector_successor.weight"] = "selector.successor.weight",
         ["selector_hidden.weight"] = "selector.hidden.weight",
+        ["markov_w1.weight"] = "markov.w1.weight",
+        ["markov_w2.weight"] = "markov.w2.weight",
+        ["markov_w2.bias"] = "markov.w2.bias",
+        ["joint_proj.weight"] = "markov.joint.weight",
+        ["joint_proj.bias"] = "markov.joint.bias",
+        ["markov_ctx_mix.weight"] = "markov.context_mix",
+        ["markov_ctx_norm.weight"] = "markov.context_norm.weight",
+        ["mask_embd.weight"] = "mask_embedding.weight",
+        ["conf_proj.weight"] = "confidence.weight",
+        ["conf_proj.bias"] = "confidence.bias",
     };
 
     private static readonly Dictionary<string, string> s_layer = new(StringComparer.Ordinal)
@@ -175,6 +206,11 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
         ["attn_conv_proj.weight"] = "attention.conv.proj.weight",
         ["ffn_conv_base"] = "mlp.conv.base",
         ["ffn_conv_proj.weight"] = "mlp.conv.proj.weight",
+        ["ctx_mix.weight"] = "context.mix",
+        ["ctx_norm.weight"] = "context.norm.weight",
+        ["attn_k_ctx.weight"] = "attention.context_k.weight",
+        ["attn_v_ctx.weight"] = "attention.context_v.weight",
+        ["attn_k_ctx_norm.weight"] = "attention.context_k_norm.weight",
     };
 
     /// <inheritdoc/>

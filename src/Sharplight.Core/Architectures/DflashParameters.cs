@@ -38,6 +38,35 @@ internal sealed class DflashParameters
             var other => throw new InvalidDataException($"dflash: MLP activation '{other}' is not supported."),
         };
 
+        if (drafter.Weight("markov.w1.weight") is { } w1)
+        {
+            MarkovRank = (int)w1.Shape[-1].Fixed;
+            MarkovVocab = (int)(drafter.Weight("markov.w2.weight") ?? throw new InvalidDataException("dflash: the Markov head has no markov.w2.weight.")).Shape[0].Fixed;
+            MarkovJoint = drafter.Weight("markov.joint.weight") is not null;
+            MarkovContext = drafter.Weight("markov.context_mix") is not null;
+            if (LatticeCandidates > 0)
+            {
+                throw new InvalidDataException("dflash: a Markov head and a selector lattice cannot be combined.");
+            }
+
+            if (MarkovContext && !MarkovJoint)
+            {
+                throw new InvalidDataException("dflash: the Markov head's target-feature mix needs its gated form (markov.joint.weight).");
+            }
+        }
+
+        if ((MarkovContext || drafter.Weight("layers.0.context.mix") is not null) && targetHidden != Hidden)
+        {
+            throw new InvalidDataException($"dflash: target-feature mixes need the target's hidden size {targetHidden}, the drafter has {Hidden}.");
+        }
+
+        MaskEmbeddings = drafter.Weight("mask_embedding.weight") is { } masks ? (int)masks.Shape[0].Fixed : 0;
+        LayerContext = drafter.Weight("layers.0.context.mix") is not null;
+        BlockSize = Math.Max(2, drafter.Arch("block_size", 16));
+        // llama.cpp's DSpark blocks (mask embeddings, sliding layers) share the mask row of their anchor: every block row sees the window of the
+        // anchor's position. The window here counts from the block's last row, so it is longer by the block's other rows (full blocks).
+        AttentionWindow = Window > 0 && MaskEmbeddings > 0 ? Window + BlockSize - 1 : Window;
+
         if (drafter.Weight("fc.weight") is { } fc && fc.Shape[-1] != Features)
         {
             throw new InvalidDataException($"dflash: the drafter fuses {fc.Shape[-1]} feature columns, the target's {DflashDraftHead.TargetLayers(drafter).Length} layers have {Features}.");
@@ -79,9 +108,28 @@ internal sealed class DflashParameters
     public float Softcap { get; }
     /// <summary>The soft cap applies to the selector's lattice scores (logit + correction), not to the logits (DFlash2 <c>after_correction</c>).</summary>
     public bool SoftcapAfterCorrection { get; }
+    /// <summary>Rank of the DSpark Markov head (<c>markov.w1.weight</c> [V, rank]); 0 without one.</summary>
+    public int MarkovRank { get; }
+    /// <summary>Vocabulary of the Markov head's bias (<c>markov.w2.weight</c> rows; the logits beyond it are padding of the LM head).</summary>
+    public int MarkovVocab { get; }
+    /// <summary>The Markov head carries a gated state along the block (<c>markov.joint.weight</c>, Inkling 2's recurrent head).</summary>
+    public bool MarkovJoint { get; }
+    /// <summary>The gated head also reads a mix of the target features of the last committed token (<c>markov.context_mix</c>).</summary>
+    public bool MarkovContext { get; }
+    /// <summary>Mask embeddings per block position (<c>mask_embedding.weight</c> rows; 0: the mask token's embedding).</summary>
+    public int MaskEmbeddings { get; }
+    /// <summary>Every layer mixes the target features itself and has context K / V projections of its own (<c>layers.N.context.mix</c>).</summary>
+    public bool LayerContext { get; }
+    /// <summary>Block length the drafter was trained on.</summary>
+    public int BlockSize { get; }
+    /// <summary>The sliding window of the attention op (see <see cref="Window"/>; DSpark blocks count it from their anchor).</summary>
+    public int AttentionWindow { get; }
     /// <summary>The unary op of the gated MLP.</summary>
     public string Activation { get; }
 
-    /// <summary>Width of the hidden-state input rows: features, context flag, two columns per convolution tap, two for the lattice link.</summary>
-    public int InputWidth => Features + 1 + (2 * ConvTaps) + (LatticeCandidates > 0 ? 2 : 0);
+    /// <summary>
+    /// Width of the hidden-state input rows: features, context flag, two columns per convolution tap, two for the lattice link, five for a Markov
+    /// head (<see cref="DflashDraftHead.MarkovColumns"/>).
+    /// </summary>
+    public int InputWidth => Features + 1 + (2 * ConvTaps) + (LatticeCandidates > 0 ? 2 : 0) + (MarkovRank > 0 ? DflashDraftHead.MarkovColumns : 0);
 }
