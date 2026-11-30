@@ -26992,3 +26992,75 @@ long row), `LongRowTies` (3 to 1000 value levels with NaNs and signed zeros, whi
 in either path fails them) and a 5000 × 6 middle axis. `TopKKernelCodeTests` compiles the kernel to SPIR-V and CUDA without a device
 (subgroups of 16, 32 and 64). On CUDA: TopKTests, TopKKernelCodeTests, NonMaxSuppressionTests and DataOpTests 108 / 108. Vulkan was not
 run (no working Vulkan ICD on this host): #475.
+
+## 233. VRAM of offloading placements: values that cross a device's segments share one memory, and `--gpu-mem` counts segment I/O, activations and streamed banks (Qwen3.8-Flash-Next at 2048 rows: 19.2 → 8.2 GiB on CUDA and 24.9 → 8.3 GiB on Vulkan for the same placement, logits bit-identical) (RTX PRO 6000 Blackwell, Ryzen 9 9950X) (2026-11-30)
+
+§230 left this open (#471): with the routed experts of most layers on the CPU, the rest of the graph is cut into about a hundred GPU
+segments. Each segment had its own input and output buffers at the pass's row bound, so a value produced by one segment and read by the
+next existed twice, and the boundaries of Flash-Next held about 10 GiB at 2048 rows. The planner counted almost none of it.
+
+### 233.1 What changed
+
+- `SegmentIoPlan` (one per device slot, built by `CompiledModel`): the values that pass between a slot's segments and other segments get a
+  range in one shared memory. Values whose live ranges (in segment order) are disjoint share bytes (`SegmentIoPacker`, largest first,
+  256-byte alignment). A value going from one GPU segment to a later one has the same address on both sides, so it isn't copied.
+  Graph inputs and outputs, strings, streamed and sparse twins and control-flow segments keep buffers of their own.
+  `SHARPLIGHT_SHARED_SEGMENT_IO=0` turns the sharing off. CUDA and Vulkan; Metal and remote devices are unchanged.
+- Vulkan also shares the host-visible upload and readback staging of these values (`IComputeDevice.SharedSegmentIoCopies` = 2).
+- Streamed expert banks are kept by size rank instead of by size. Expert layers of different sizes kept several generations of buffers
+  alive (about 0.9 GiB on Flash-Next).
+- `PlacementPlanner` charges a candidate placement its segment I/O, its activations, its streamed memory and its sparse banks
+  (`SegmentMemoryEstimator`). The estimate of the activation arena is live bytes x 2.5, fitted on these two models at 2048 rows, where
+  the plain live-byte sum was 2.5-2.8x too low. The first 256 MiB are covered by the reserve.
+
+### 233.2 Same placement, logits of the last token (`bench/results/s233/lg.sh`, 2048 rows, ctx 4096, 2628-token prompt, peak of nvidia-smi's process memory)
+
+| provider, model | placement | main | this change | logits |
+|---|---|---:|---:|---|
+| CUDA, Flash-Next UD-IQ1_S | 51 groups on the GPU | 19170 MiB | **8160 MiB** | bit-identical |
+| CUDA, Qwen3.6-35B-A3B UD-Q4_K_M | 43 groups | 8566 MiB | **5528 MiB** | bit-identical |
+| CUDA, Qwen3.6-35B-A3B UD-Q4_K_M | 58 groups | 14288 MiB | **12450 MiB** | bit-identical |
+| Vulkan, Flash-Next UD-IQ1_S | 50 groups | 24907 MiB | **8259 MiB** | bit-identical |
+| Vulkan, Qwen3.6-35B-A3B UD-Q4_K_M | 57 groups | 15169 MiB | **11985 MiB** | bit-identical |
+
+The same placement needs a different `--gpu-mem` on each build, because the new planner counts more per group and less is needed in
+total. Compare rows by the `slot 0` line, not by the flag.
+
+### 233.3 What `--gpu-mem` bounds now (CUDA, Flash-Next, same workload)
+
+| flag | main, peak | this change, peak | held by allocations |
+|---|---:|---:|---:|
+| `--gpu-mem 8` | 19170 MiB | 8700 MiB | 7597 MiB |
+| `--gpu-mem 16` | 24880 MiB | 16922 MiB | 15759 MiB |
+
+The allocations stay inside the flag. The driver's context and the kernel code come on top (about 0.8-1.1 GiB here), as the option's help
+now says. On Vulkan the first placement of Flash-Next runs out of memory and is planned again with 768 MiB reserved; main does that too.
+
+### 233.4 Decode and prefill at similar VRAM (§230's `flash.sh`, 1723-token prompt, 64 tokens, `bench/results/s233/flash.txt`)
+
+Each cell of a row is one run. Main ran at `--gpu-mem 8`, which costs it 19.3 GiB; this change ran at 17 and 17.6.
+
+| host memory | run | VRAM | prefill tok/s | decode tok/s |
+|---|---|---:|---:|---:|
+| 24 GB | main (two runs) | 19338 MiB | 185 / 186 | 18.0 / 18.2 |
+| 24 GB | this change, 17 | 17822 MiB | 203 | 24.1 |
+| 24 GB | this change, 17.6 | 18562 MiB | 214 | 24.5 |
+| 24 GB | llama.cpp b11177 (two runs) | 18676 MiB | 230 / 319 | 21.9 / 33.5 |
+| no cap | main (two runs) | 19342 MiB | 152 / 153 | 22.6 / 29.2 |
+| no cap | this change, 17 | 17826 MiB | 168 | 29.4 |
+| no cap | this change, 17.6 | 18566 MiB | 189 | 37.0 |
+| no cap | llama.cpp b11177 (two runs) | 18676 MiB | 619 / 606 | 34.9 / 34.3 |
+
+At 24 GB of host memory the change is 1.35x main's decode in 0.8-1.5 GiB less VRAM, because the freed VRAM holds more expert groups. Two
+things limit the table. The flag of 17.6 was chosen after the 17 run, to come closer to llama.cpp's VRAM, so the two rows of this
+change are two settings, not repeats. The uncapped decode repeats badly: main's two runs at one setting are 22.6 and 29.2, so
+the uncapped step from 29.4 to 37.0 is mostly not explained by the 0.6 GiB of VRAM between them, and neither it nor the 37.0
+against llama.cpp's 34-35 should be read as a lead. llama.cpp's first 24 GB run (21.9) is likely a cold page cache: its second run
+(33.5) agrees with §230's 31-33, so it leads decode at 24 GB by about 1.37x. llama.cpp leads prefill in every row (3.2-3.7x
+uncapped).
+
+### 233.5 Tests
+
+`SegmentIoPackerTests` (Cpu) and `SegmentIoTests` (Vulkan.Tests, both providers): a model of many small segments with sharing on and off
+gives equal outputs, and the transient memory is about 21 values' worth with it and more than 44 without. Metal was not touched and not
+tested.
