@@ -230,7 +230,8 @@ public sealed partial class GraphLowerer
         int oneRun = DeltaChunkFitColumns(plan, hv, dv, dk);
         foreach (int columns in s_deltaChunkFitColumns)
         {
-            if (oneRun > 0 && columns >= oneRun && (runs is not null || columns == oneRun) && dv % columns == 0)
+            if (oneRun > 0 && columns >= oneRun && (runs is not null || columns == oneRun) && dv % columns == 0
+                && DeltaChunkSharedBytes(dk, columns, plan.Parts) <= _opt.MaxSharedMemory)
             {
                 stateVariants.Add(StateVariant(columns, DeltaChunkFitThreads, b => when(b) && FitColumns(b) == columns));
             }

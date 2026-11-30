@@ -50,6 +50,8 @@ public sealed class ChunkedSsdTests
     [InlineData(48, 64, 128, 1, "f32")]
     [InlineData(4, 64, 128, 2, "bf16")]
     [InlineData(6, 32, 64, 3, "f16")]
+    [InlineData(4, 64, 256, 2, "f32")]
+    [InlineData(4, 64, 256, 2, "bf16")]
     public void ChunkedMultiSequenceMatchesCpu(int h, int p, int n, int groups, string stateType)
     {
         Gpu.Require();
