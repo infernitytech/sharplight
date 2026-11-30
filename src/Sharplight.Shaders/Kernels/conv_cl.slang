@@ -5,7 +5,7 @@
 //                  input pixel, one 16-byte load and one bounds check; w is dense [O][KTOT] of the same type, tap-major. A
 //                  workgroup of WARPS_M x WARPS_N subgroups computes (WARPS_M * FRAG_M * 16) o x (WARPS_N * FRAG_N * 16) pix,
 //                  the next K step's global loads are in registers during this step's products: TBK = 32 with two shared
-//                  buffers (one barrier per step), or TBK = 64 with one (CL_SINGLE, two barriers per step). y dense [N, O, HO, WO] f32 (+ bias, fused epilogue), stored along the pixels through
+//                  buffers (one barrier per step), or TBK = 64 with one (CL_SINGLE, two barriers per step). y [N, O, HO, WO] f32, dense per batch item (Y_GAP, conv_epilogue.slang) (+ bias, fused epilogue), stored along the pixels through
 //                  the A tiles; SPLITK > 1 writes partials [SPLITK][N][O][HO*WO] for conv_splitk_reduce (conv.slang).
 //                  Needs CG % 8 == 0 and XS_N, XS_H, XS_W multiples of 8 (16-byte aligned items). X_PARTS > 1: x is a channel
 //                  concatenation read from its parts in place (see ConvParams).
@@ -411,6 +411,9 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
         // so a load after a store would wait for it (a fused residual add ran 3.5 x slower with the loads between the stores).
         float v[FRAG_N * 8];
         uint64_t at[FRAG_N * 8];
+#if Y_GAP
+        uint64_t yGap[FRAG_N * 8];
+#endif
         bool inside[FRAG_N * 8];
         [ForceUnroll]
         for (uint e = 0; e < FRAG_N * 8; e++)
@@ -422,6 +425,9 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
             uint n = col / HW;
             uint o = g * OG + m;
             at[e] = outBase + uint64_t(n) * (O * HW) + uint64_t(o) * HW + (col - n * HW);
+#if Y_GAP
+            yGap[e] = uint64_t(n) * Y_GAP;
+#endif
             uint staged = slice + w;
             v[e] = asfloat(sA[staged / 4][staged % 4]);
 #if SPLITK == 1 && HAS_BIAS
@@ -438,7 +444,11 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
         {
             if (inside[e])
             {
+#if Y_GAP
+                p.y[at[e] + yGap[e]] = v[e];
+#else
                 p.y[at[e]] = v[e];
+#endif
             }
         }
         GroupMemoryBarrierWithGroupSync();

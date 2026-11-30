@@ -1,0 +1,8 @@
+ppocrv5-det b1 old rep1 "parityOk":true "gpuMinMs":9.497 "gpuMedMs":9.967
+ppocrv5-det b1 new rep1 "parityOk":true "gpuMinMs":9.501 "gpuMedMs":9.974
+ppocrv5-det b1 old rep2 "parityOk":true "gpuMinMs":9.512 "gpuMedMs":9.988
+ppocrv5-det b1 new rep2 "parityOk":true "gpuMinMs":9.509 "gpuMedMs":9.986
+ppocrv5-det b8 old rep1 "parityOk":true "gpuMinMs":70.959 "gpuMedMs":75.353
+ppocrv5-det b8 new rep1 "parityOk":true "gpuMinMs":69.151 "gpuMedMs":73.591
+ppocrv5-det b8 old rep2 "parityOk":true "gpuMinMs":71.083 "gpuMedMs":75.593
+ppocrv5-det b8 new rep2 "parityOk":true "gpuMinMs":69.297 "gpuMedMs":73.776

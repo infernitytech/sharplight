@@ -14,11 +14,21 @@ public sealed partial class GraphLowerer
     private static readonly HashSet<string> s_batchStridedWriters = ["Resize"];
 
     /// <summary>
+    /// Ops that read their input 0 through all four strides (<c>XS_N</c> .. <c>XS_W</c> macros), so a batch-strided slice may also feed
+    /// them besides the concatenation (a DenseNet / HGNet block's conv output feeds the next conv and the block's concatenation).
+    /// </summary>
+    private static readonly HashSet<string> s_stridedReaders = ["Conv", "Pool", "Resize"];
+
+    /// <summary>Largest gap between the batch items of a batch-strided conv output (<see cref="ConvOutputGap"/>), a 32-bit kernel macro.</summary>
+    private const long MaxConvOutputGap = int.MaxValue;
+
+    /// <summary>
     /// Plans concatenations whose inputs are computed in place, in their slices of the output, so the concatenation needs no
     /// launch for them (the copy of a feature-pyramid head, e.g. SegFormer's 4 x 256 channels, costs a full read and write of
     /// the output). A slice is either contiguous (every axis before the concatenation axis has extent 1, see
     /// <see cref="HasSlices"/>: any producer) or batch-strided (only the outermost axis before it is longer: producers in
-    /// <see cref="s_batchStridedWriters"/> whose value has no other consumer). An input qualifies when it is produced by a
+    /// <see cref="s_batchStridedWriters"/> and 2-D convolutions, alone or with their fused epilogue, whose value is read elsewhere only by
+    /// <see cref="s_stridedReaders"/>). An input qualifies when it is produced by a
     /// launch of this segment (not a view, another concatenation, a segment input or output), appears once, and its slice
     /// starts 256-byte aligned and spans a multiple of 16 bytes per outer index, the alignment kernels may assume for vector
     /// loads and stores. Off with <c>SHARPLIGHT_NO_CONCAT_IN_PLACE=1</c>. The slice values get the concatenation output as
@@ -33,13 +43,26 @@ public sealed partial class GraphLowerer
 
         var producers = new Dictionary<Value, Node>();
         var consumers = new Dictionary<Value, int>();
+        var readers = new Dictionary<Value, List<(Node Node, int Index)>>();
         var stridedWriters = new HashSet<Value>();
+        var batchStridedWriters = new HashSet<Value>();
         var halvesGroups = units.Where(u => u.Halves is not null).Select(u => u.Halves!.Value.Group).ToHashSet();
         foreach (var unit in units)
         {
             if (IsPlainElementwiseUnit(unit) && !halvesGroups.Contains(unit))
             {
                 stridedWriters.UnionWith(unit.FusedOutputs ?? []);
+            }
+
+            // 2-D convolutions (LowerConv2d, every path: conv_dw, conv_narrow, conv_cm, conv_cl, conv_gemm and the split-K reduce)
+            // store y through Y_GAP, alone or with their fused epilogue group.
+            if (unit.Node is { Op.Name: "Conv" } conv && conv.Output.Rank == 4)
+            {
+                batchStridedWriters.Add(conv.Output);
+            }
+            else if (unit.ConvHead is not null)
+            {
+                batchStridedWriters.Add(unit.FusedOutputs![0]);
             }
 
             foreach (var node in unit.Nodes)
@@ -49,9 +72,16 @@ public sealed partial class GraphLowerer
                     producers[output] = node;
                 }
 
-                foreach (var input in node.Inputs)
+                for (int i = 0; i < node.Inputs.Length; i++)
                 {
+                    var input = node.Inputs[i];
                     consumers[input] = consumers.GetValueOrDefault(input) + 1;
+                    if (!readers.TryGetValue(input, out var list))
+                    {
+                        readers[input] = list = [];
+                    }
+
+                    list.Add((node, i));
                 }
             }
         }
@@ -62,13 +92,14 @@ public sealed partial class GraphLowerer
             {
                 if (node.Op.Name == "Concat" && !_channelsLastConcats.ContainsKey(node.Output) && !_channelsLastParts.ContainsKey(node.Output))
                 {
-                    PlanConcatSlices(node, producers, consumers, stridedWriters);
+                    PlanConcatSlices(node, producers, consumers, readers, stridedWriters, batchStridedWriters);
                 }
             }
         }
     }
 
-    private void PlanConcatSlices(Node concat, Dictionary<Value, Node> producers, Dictionary<Value, int> consumers, HashSet<Value> stridedWriters)
+    private void PlanConcatSlices(Node concat, Dictionary<Value, Node> producers, Dictionary<Value, int> consumers,
+        Dictionary<Value, List<(Node Node, int Index)>> readers, HashSet<Value> stridedWriters, HashSet<Value> batchStridedWriters)
     {
         var y = concat.Output;
         int axis = concat.Attributes.Get<int>("axis");
@@ -104,9 +135,13 @@ public sealed partial class GraphLowerer
             // strided along every outer axis at any element offset (the concatenation is its value's only reader).
             bool stridedWrite = !contiguous && produced && stridedWriters.Contains(input) && consumers.GetValueOrDefault(input) == 1
                                 && !_channelsLastParts.ContainsKey(input) && StaticElements(input);
+            // Resize and 2-D convolutions store dense batch items through the output's batch stride (one contiguous run per item).
+            bool batchWriter = produced && !_channelsLastParts.ContainsKey(input)
+                               && (s_batchStridedWriters.Contains(producer!.Op.Name) || batchStridedWriters.Contains(input));
             bool fits = contiguous ? HasSlices(input, axis, batchStrided: false)
-                : stridedWrite || (produced && s_batchStridedWriters.Contains(producer!.Op.Name) && input.Rank == 4 && consumers.GetValueOrDefault(input) == 1
-                  && HasSlices(input, axis, batchStrided: true));
+                : stridedWrite || (batchWriter && input.Rank == 4
+                  && readers[input].All(r => r.Node == concat || (r.Index == 0 && s_stridedReaders.Contains(r.Node.Op.Name)))
+                  && HasSlices(input, axis, batchStrided: true) && (y.Shape.Dims[axis].Fixed - extent) * inner <= MaxConvOutputGap);
             bool aligned = stridedWrite ? bytes > 0 : offset % 256 == 0 && bytes % 16 == 0 && bytes > 0;
             if (!produced || !fits || !aligned || input.Type != y.Type || _segmentOutputs.Contains(input) || _concatSlices.ContainsKey(input)
                 || concat.Inputs.Count(i => i == input) != 1)
@@ -117,6 +152,28 @@ public sealed partial class GraphLowerer
             _concatSlices[input] = (y, offset);
             _concatSliceRoots.Add(y);
         }
+    }
+
+    /// <summary>
+    /// Elements between the end of one batch item of the conv output <paramref name="y"/> and the start of the next: 0 for a dense
+    /// output, the other channels of the concatenation for a batch-strided slice (<see cref="PlanConcatSlices(List{LoweringUnit})"/>).
+    /// </summary>
+    private static long ConvOutputGap(TensorRef y)
+    {
+        long item = y.Shape[1] * y.Shape[2] * y.Shape[3];
+        if (y.Shape[0] <= 1 || y.Strides[0] == item)
+        {
+            return 0;
+        }
+
+        if (y.Strides[0] < item || y.Strides[0] - item > MaxConvOutputGap
+            || (y.Shape[3] > 1 && y.Strides[3] != 1) || (y.Shape[2] > 1 && y.Strides[2] != y.Shape[3])
+            || (y.Shape[1] > 1 && y.Strides[1] != y.Shape[2] * y.Shape[3]))
+        {
+            throw new InvalidOperationException($"Conv output strides [{string.Join(", ", y.Strides)}] are not dense per batch item.");
+        }
+
+        return y.Strides[0] - item;
     }
 
     /// <summary>
