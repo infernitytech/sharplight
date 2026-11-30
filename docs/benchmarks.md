@@ -26704,3 +26704,120 @@ softmax / reduce did not (or the reverse). `BatchMatMulTests.LargeTiles` / `Larg
 tile multiples, an odd N for the scalar stores). On CUDA: SoftmaxWeightedSumTests, BatchMatMulTests and ReduceTests 42 / 42; RowOpTests,
 FusionTests, ElementwiseTests, GeneralNumericTests, FullAttentionTests, ConcatSliceConvTests, RowsSplitTests, ConvTests and MatMulTests
 511 / 511. Vulkan was not run (no working Vulkan ICD on this host): #466.
+
+## 230. MoE experts on disk, round 17: a bandwidth limit on the io_uring reader, host memory of the CPU's expert segments 23.4 → 6.6 GB (one shared transient arena), lookup tables out of the expert cache's budget (Qwen3.8-Flash-Next in 24 GB of host memory 9.3-9.7 → 16.4-16.8 tok/s), split decode loses here too (RTX PRO 6000, Ryzen 9 9950X) (2026-11-30)
+
+Issue #406, on top of round 16 (§203). Host: fedora-blackwell (RTX PRO 6000 Max-Q, 16 cores, 92 GB, NVMe 8-10 GB/s as the store measures
+it, Linux 7.1, io_uring). Logs are in [`bench/results/s230`](../bench/results/s230). The download of the Flash-Next files ran during 230.1
+(~0.1 GB/s written), nothing else heavy during the rest.
+
+### 230.1 The bandwidth limit on the ring
+
+`SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` with `SHARPLIGHT_EXPERT_READER=io_uring` paces the ring. A read gets its due time on one channel of that
+bandwidth when it enters the ring. The reaper holds a read that completed earlier until it is due, with its place in flight taken, and
+waits with a timeout (`IORING_ENTER_EXT_ARG`, Linux 5.11+). Alone, the limit still implies the thread reader. It can be combined with the
+latency.
+
+`limit.sh`, Qwen3.6-35B-A3B UD-Q4_K_M, the prompt and placement of §203 (1705 tokens, 16.4 GB read; r1 / r2):
+
+| drive | reads alone | 0.6 GiB ring | 0.6 GiB threads | 4 GiB ring | 4 GiB threads |
+|---|---:|---:|---:|---:|---:|
+| NVMe | - | 2.93 / 2.51 s | 2.89 / 2.86 | 2.36 / 2.36 | 2.38 / 2.35 |
+| 6000 MB/s | 2.74 s | 3.52 / 3.52 | 3.52 / 3.51 | 3.14 / 3.13 | 3.13 / 3.13 |
+| 3000 MB/s | 5.48 s | 6.14 / 6.14 | 6.13 / 6.13 | 5.77 / 5.77 | 5.77 / 5.76 |
+| 1500 MB/s | 10.95 s | 11.46 / 11.46 | 11.46 / 11.47 | 11.11 / 11.11 | 11.12 / 11.11 |
+
+- The two emulations agree within 10 ms, so the thread emulation is **not** slower than a paced ring. §203.1's explanation of the 0.45 s
+  between the emulated 6 GB/s and the real 6.6 GB/s drive (paced reads on top of the drive's own latency) does not hold here.
+- The time beyond the reads alone is 0.5-0.8 s at 0.6 GiB and 0.15-0.4 s at 4 GiB, and shrinks with slower drives. My reading is that it is
+  time the channel stands idle: the drive cannot be busy before the first layer's reads, nor while a small cache holds back the read-ahead.
+  Why the real drive hides it at 0.6 GiB is open.
+- The probe measures 6.0 GB/s on the limited ring and 5.8 on the threads.
+- The last-token logits under the 6000 MB/s ring are bit-identical to resident experts at both caches.
+
+### 230.2 Split decode on this host
+
+`decode.sh`, 64 tokens, three rounds:
+
+| cache | CPU alone | split |
+|---|---:|---:|
+| 0.6 GiB | 17.2-17.6 tok/s | 15.5-16.0 |
+| 4 GiB | 25.5-25.8 tok/s | 23.1-24.0 |
+| 8 GiB | 29.7-30.2 tok/s | 26.4-27.1 |
+
+Flash-Next: 14.1-14.5 against 13.3-13.5 (16 GB of host memory), 16.4-16.8 against 15.7 (24 GB). It loses on every host and model measured so
+far, also with 16 cores and a 96 GB GPU; the removal is #473.
+
+### 230.3 Qwen3.8-Flash-Next against llama.cpp
+
+unsloth UD-IQ1_S (66.4 GB: 31.1 GiB of routed experts, a 26.8 GiB n-gram table), llama.cpp b11177 (CUDA, mmap), `flash.sh`: the same raw
+1695-token prompt, 2048 rows per pass, 64 greedy tokens, both in a cgroup with a host memory limit (page cache included, no swap), the files'
+page cache dropped before every run. VRAM is matched by measured peak, not by flag: Sharplight `--gpu-mem 8` 19.2 GiB, llama.cpp
+`-ngl 99 -ncmoe 30` 18.1 GiB (18 of its 48 expert layers on the GPU, none of ours).
+
+Two faults showed up and are fixed:
+
+- **Lookup tables in the cache's budget.** The n-gram table (gathered by the CPU from the mapped file, a few rows per token) counted as
+  CPU memory, so the automatic cache was 1.0 GiB, its minimum, at 24 GB of host memory. `PlacementPlanner.DiskExpertGroups` leaves mapped
+  table groups out of the budget and adds the values the expert groups exchange with the rest of the graph.
+- **One activation arena per CPU segment.** The experts of 48 layers are 48 CPU segments, each with 390 MiB of activations at 2048 rows,
+  of which 40 MiB are inputs and outputs. Anonymous memory peaked at 23.4 GB with a 2 GiB cache, so the larger cache of the first fix was
+  killed at 24 GB. The CPU segments of one compiled graph now share their transient activations (`CpuSharedArena`), as the GPU providers do:
+  **23.4 → 6.6 GB** (same command, 2 GiB cache). The memory is taken at the first execution, at the size of the largest segment, from
+  `calloc` (clearing it at the first decode step had cost 4 % of a 64-token decode).
+
+Decode, tok/s (r1 / r2):
+
+| host memory | main | this | llama.cpp |
+|---|---:|---:|---:|
+| 16 GB | killed (out of memory) | **14.5 / 14.1** | 2.7 / 2.9 |
+| 24 GB | 9.7 / 9.3 | 16.4 / 16.8 | **31.3 / 33.2** |
+| 48 GB | 19.7 / 19.0 | 20.6 / 20.3 | **33.8 / 35.5** |
+| no limit | 23.9 / 23.9 | 29.8 / 28.5 | **34.1 / 31.3** |
+
+Prompt, s (r1 / r2):
+
+| host memory | main | this | llama.cpp |
+|---|---:|---:|---:|
+| 16 GB | killed | 9.5 / 9.7 | **6.9 / 8.8** |
+| 24 GB | 9.4 / 9.4 | 9.7 / 9.5 | **5.4 / 5.4** |
+| 48 GB | 8.4 / 8.8 | 12.4 / 12.6 | **2.8 / 2.8** |
+| no limit | 12.3 / 11.5 | 11.0 / 10.7 | **3.2 / 2.9** |
+
+- Sharplight wins only where llama.cpp's experts no longer fit the memory (16 GB: 5x). From 24 GB on llama.cpp's 18 GPU layers leave it
+  18 layers fewer to read, and everything on the CPU fits; it decodes 1.1-2x as fast, and its prompts are faster at every limit.
+- **A regression to know about:** at 48 GB the experts now count as fitting and stay resident, where main kept them on disk. The first prompt
+  is 3.8-4.0 s slower (12.4 against 8.4-8.8 s), decode 5-7 % faster. This is the cold start: resident experts are faulted in from the mapping
+  during the prompt, as on main without a limit. It is #472.
+- The gain without a limit (23.9 → 29 tok/s) has no disk path in it; only the shared arena changed there.
+- All Sharplight texts (main, this, split, every limit that ran) are identical.
+- Why llama.cpp is ahead: our 19.2 GiB of VRAM are mostly the GPU segments' own input / output buffers (about 220 MiB for each of 48 layers,
+  the hyper-connection residual; #471), no expert layer fits. The model's layers get no expert prediction (0 predicted reads), and a
+  cold prompt is slower than a warm one (~4.2 s with experts on disk): #472.
+
+Not affected (Qwen3.6-35B-A3B): resident experts offloaded, 256 tokens, four rounds (`ab_35b_offload.txt`): decode 56.1-56.6 tok/s against
+55.8-56.6 on main, prompt 1.92 against 1.89-1.91 s.
+
+Last-token logits, this build against main: Flash-Next resident and on disk, 35B resident offload and 35B on the CPU (512-row passes) are all
+bit-identical.
+
+### 230.4 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests (new `ExpertReaderTests.IoUringWithABandwidthLimitPacesTheReads`) | 1731 / 0 failed / 331 skipped |
+| Sharplight.Cpu.Tests (new `SharedArenaTests`, `DiskExpertTests.AMappedLookupTableDoesNotCountAgainstTheExperts`, which fails without the fix) | 2473 / 0 failed / 91 skipped |
+| Sharplight.Families.Tests | 1635 / 0 failed / 1526 skipped (most models are not on this host) |
+| Sharplight.Cuda.Tests `*DiskExpert*` | 1 / 0 failed |
+| Sharplight.Vulkan.Tests on CUDA `*StreamedExperts*`, `*DiskExpertStreaming*`, `*Offload*`, `*Split*` | 82 / 0 failed / 2 skipped |
+| Sharplight.Vulkan.Tests on Vulkan `*StreamedExperts*`, `*DiskExpertStreaming*` | 16 / 0 failed |
+
+### 230.5 Reproduce
+
+```bash
+bench/results/s230/limit.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+CACHES="0.6G 4G 8G" ROUNDS=3 bench/results/s230/decode.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+BASE=<main build's CLI> bench/results/s230/flash.sh <Qwen3.8-Flash-Next-UD-IQ1_S-00001-of-00003.gguf> bench/results/s144/prompt.txt ~/llama-ref/cuda12/llama-b11177
+```
+
+Not done: spare VRAM as a second tier, GPUDirect Storage (no nvidia-fs driver on this host), DeepSeek-V3.1 (405 GB, not on any machine): #474.

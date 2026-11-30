@@ -7,8 +7,8 @@ namespace Sharplight.Runtime.Experts;
 /// store widens the thread reader up to 64 where its probe finds a latency per read: <see cref="ExpertReadTuning"/>).
 /// <see cref="ReadLimitVariable"/> and <see cref="ReadLatencyVariable"/> (diagnostics) limit the thread reader's bandwidth and add a latency
 /// per read to emulate a slower drive (either implies the threads, except that <c>SHARPLIGHT_EXPERT_READER=io_uring</c> emulates both on the
-/// ring: completions paced to the bandwidth, a kernel timeout linked ahead of every read for the latency). The ring has room for 64 reads and caps the reads in flight in
-/// software, so the store widens it like the threads.
+/// ring: completions paced to the bandwidth, a kernel timeout linked ahead of every read for the latency). The ring has room for 64 reads and
+/// caps the reads in flight in software, so the store widens it like the threads.
 /// </summary>
 public static class ExpertReaders
 {
