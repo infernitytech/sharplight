@@ -26055,3 +26055,48 @@ Re-checked after merging main's chunk-kernel changes (§204 `WORD_FRAGS`, §205 
 32 / 8 gated delta 6.08 / 5.76 → 5.51 / 5.49 ms, 16 / 8 gated delta 3.25 / 3.21 → 3.06 / 3.05 ms, 16 / 4 delta 4 × 1024 3.00 / 3.01 → 2.77 /
 2.95 ms; 32 / 8 gated 5.89 / 5.41 → 5.46 / 5.45 ms. `ChunkedDeltaRule_MatchesCpu` 12 / 12 in both forms, Vulkan.Tests `*Chunk*` /
 `*DeltaRule*` / `*LinearAttention*` on CUDA 75 pass, 5 skipped.
+
+## 220. Re-quantized packages (`sharplight-convert quantize`, #44) on CUDA against the CPU: q8_0 … q4_0, f16 / bf16, q4_1 / q5_0 / q5_1 tied embedding tables and the q5_0 / q5_1 K-quant fallback rows all compile, run and agree (RTX PRO 4500 Blackwell, CUDA; EPYC 7663) (2026-11-30)
+
+#246. Packages: `convert ~/models/hf/Qwen3-0.6B` (bf16) and `convert SmolLM2-135M.Q8_0.gguf`, then `quantize <pkg> -t <type>
+--allow-upcast` for each type. Both models tie the output head to the token embedding, so the table is a Gather source and the vocab
+product in one. Qwen3-0.6B's rows (1024 / 3072) are multiples of 256, so every weight gets the target type. SmolLM2's 576-wide rows do not:
+for K-quant targets they take the fallback (`q4_k` → 181 × q5_0 + 30 × q4_k for `mlp.down`; `q5_k` → 181 × q5_1 + 30 × q5_k; `q6_k` → the
+q8_0 rows are kept, 30 × q6_k), and the token table goes to q5_0 / q5_1 / q4_1 / q4_0 as a Gather of those formats.
+PplBench `--seq 1024 --tokens 4096 --text docs.txt` (`cat docs/*.md` at 14e4cd2d). Build 14e4cd2d; `--chunk 1024` is the prompt path
+(GEMMs), `--chunk 1` / `6` the decode matvecs at 1 and 6 rows (CUDA), `--chunk 8` the CPU's int-dot rows. CPU f32 act =
+`SHARPLIGHT_CPU_INT_DOT_EXCLUDE=. SHARPLIGHT_CPU_INT_GEMM=0` (f32 activations in every product). Perplexity:
+
+| model, type | CPU c1024 | CPU c8 | CPU f32 act | CUDA c1024 | CUDA c1 | CUDA c6 |
+|---|---|---|---|---|---|---|
+| Qwen3-0.6B q8_0 | 18.2187 | 18.1882 | 18.2168 | 18.2152 | 18.2166 | 18.2168 |
+| q6_k | 18.3082 | 18.3234 | 18.3114 | 18.3197 | 18.3019 | 18.3078 |
+| q5_k | 18.7247 | 18.7090 | 18.7110 | 18.6894 | 18.7169 | 18.7097 |
+| q5_1 | 19.3111 | 19.3014 | 19.3038 | 19.3056 | 19.3038 | 19.3053 |
+| q5_0 | 18.5950 | 18.6019 | 18.5900 | 18.5887 | 18.6085 | 18.6058 |
+| q4_k | 21.3884 | 21.3640 | 21.3358 | 21.3704 | 21.3946 | 21.3352 |
+| q4_1 | 21.0208 | 21.0398 | 20.9927 | 20.9948 | 20.9927 | 20.9930 |
+| q4_0 | 20.5222 | 20.5361 | 20.5064 | 20.5069 | 20.4980 | 20.4897 |
+| f16 | 18.2158 | 18.2158 | | 18.2160 | 18.2157 | 18.2155 |
+| bf16 (source) | 18.2157 | 18.2157 | | 18.2150 | 18.2159 | 18.2157 |
+| SmolLM2-135M q8_0 (source) | 14.5749 | 14.5629 | 14.5003 | 14.5000 | 14.4999 | 14.5220 |
+| q6_k (q8_0 + q6_k) | 14.5979 | 14.6151 | 14.5809 | 14.5809 | 14.5765 | 14.5904 |
+| q5_k (q5_1 + q5_k) | 15.4726 | 15.4912 | 15.4357 | 15.4525 | 15.4450 | 15.4563 |
+| q5_1 | 15.5271 | 15.5407 | 15.4819 | 15.4837 | 15.4819 | 15.4839 |
+| q5_0 | 16.1710 | 16.1859 | 16.1122 | 16.1126 | 16.1791 | 16.1791 |
+| q4_k (q5_0 + q4_k) | 16.7467 | 16.7696 | 16.7248 | 16.7258 | 16.7819 | 16.7819 |
+| q4_1 | 19.0460 | 19.0224 | 18.9734 | 18.9742 | 18.9732 | 18.9737 |
+| q4_0 | 20.0230 | 20.0576 | 20.0062 | 20.0071 | 20.0453 | 20.0453 |
+| f16 | 14.4997 | 14.4997 | | 14.5002 | 14.4996 | 14.5003 |
+| bf16 | 14.4928 | 14.4928 | | 14.4928 | 14.4928 | 14.4930 |
+
+* No format failed on either provider. That covers Gather of q4_0 / q4_1 / q5_0 / q5_1 / q5_k / q6_k / q8_0 / f16 / bf16 tables, the
+  same tables as the tied vocab head, and the mixed-format K-quant packages.
+* The f16 / bf16 packages agree to ≤ 0.004 %. With f32 activations the CPU matches CUDA's prompt path to ≤ 0.11 % on every quantized
+  package (≤ 0.01 % except q5_k / q4_k). The default CPU's 8-bit activation rounding (int-dot rows and the int GEMM) adds up to 0.5 %
+  on the small SmolLM2 (q8_0 14.575 against 14.500), 0.2 % on Qwen3-0.6B. CUDA's decode matvecs (also 8-bit activations for the
+  quantized formats) move SmolLM2 q5_0 / q4_k / q4_0 by 0.4 % / 0.3 % / 0.2 % from its prompt path; the same rounding.
+* Not measured: NVIDIA Vulkan (the ICD does not initialize in this container; follow-up #452). Llama-3.2-1B is not on this machine, so
+  #44's CPU numbers were not repeated on it.
+
+Raw logs, quantize logs and the scripts: bench/results/s220.

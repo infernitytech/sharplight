@@ -177,7 +177,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         Code = new SpirvCodeGenerator((int)phys.SubgroupSize, phys.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs),
             options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups),
-            SpirvCodeGenerator.ComputeUnitsOf(info.Capabilities));
+            SpirvCodeGenerator.ComputeUnitsOf(info.Capabilities), SpirvCodeGenerator.CrossWorkgroupFencesOf(info.Capabilities));
         _kernelBinaries = phys.PipelineBinaries && !phys.PrefersInternalPipelineCache
             && !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries) && !options.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries);
 
@@ -241,7 +241,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             shaderInt8 = true,
             shaderFloat16 = Has(DeviceFeatures.Float16),
             vulkanMemoryModel = Phys.VulkanMemoryModel,
-            vulkanMemoryModelDeviceScope = Phys.VulkanMemoryModel,
+            vulkanMemoryModelDeviceScope = Phys.VulkanMemoryModelDeviceScope,
             scalarBlockLayout = true,
         };
         var f11 = new VkPhysicalDeviceVulkan11Features { pNext = &f12, storageBuffer16BitAccess = true, uniformAndStorageBuffer16BitAccess = Phys.UniformAndStorageBuffer16BitAccess };
