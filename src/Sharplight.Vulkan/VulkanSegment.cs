@@ -60,6 +60,10 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     private readonly Dictionary<string, (int Index, bool BarrierBefore)[]> _orders = [];
     /// <summary>Inputs copied from an earlier segment's device output instead of from staging (<see cref="TryForwardFrom"/>).</summary>
     private readonly Dictionary<BufferDecl, (Allocation Source, long SourceOffset)> _forwarded = [];
+    /// <summary>The input and output buffers that live in the memory of <see cref="CompileOptions.SegmentIo"/>, with their offsets there.</summary>
+    private readonly IReadOnlyDictionary<BufferDecl, (long Offset, bool HostInput)> _segmentIo;
+    /// <summary>The holds on the staging memory of <see cref="_segmentIo"/>, whose ranges have the offsets of the device memory's.</summary>
+    private readonly Dictionary<BufferDecl, SharedArenaBuffer<Allocation>> _sharedStaging = [];
     /// <summary>When each recording was last submitted (<see cref="_useClock"/>), for least-recently-used eviction.</summary>
     private readonly Dictionary<string, long> _lastUse = [];
     private long _useClock;
@@ -190,6 +194,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         _dev = dev;
         _program = program;
         _options = options;
+        _segmentIo = SegmentIoBuffers.Of(program, segment, options);
         Segment = segment;
 
         _pool = dev.CreateCommandPool();
@@ -253,6 +258,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 }
             }
 
+            IReadOnlyDictionary<BufferDecl, (int Rank, long Bytes)>? streamRanks = null;
             IReadOnlyDictionary<Models.WeightInfo, int>? banks = null;
             foreach (var b in program.Buffers)
             {
@@ -263,10 +269,11 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                     continue;
                 }
 
-                // Streamed weights: the streamed segments of one graph on this device share the memory, by weight ordinal.
+                // Streamed weights: the streamed segments of one graph on this device share the memory, by the weights' rank in size.
                 if (b.Kind == BufferKind.Weight && options.StreamWeights && _sparse is null && options.StateScope is { } streamScope)
                 {
-                    bytes += ShareArena(dev, streamScope, $"stream{options.StreamBuffer}:" + _streamedWeights.Count, b, size);
+                    streamRanks ??= StreamedWeightRanks.Of(program, options);
+                    bytes += ShareArena(dev, streamScope, $"stream{options.StreamBuffer}:{streamRanks[b].Rank}", b, (ulong)Math.Max(16, streamRanks[b].Bytes));
                     _streamedWeights.Add(b);
                     if (b.Weight is { } onDisk && b.Repack == WeightRepack.None && b.InitialData is null && options.DiskExperts?.Find(onDisk) is { } disk
                         && b.Bytes == onDisk.ByteSize && b.Bytes % disk.Experts == 0)
@@ -304,6 +311,14 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 if (b.Kind == BufferKind.Activations && options.StateScope is { } arenaScope)
                 {
                     bytes += ShareArena(dev, arenaScope, b.Name, b, size);
+                    continue;
+                }
+
+                // The values that cross the graph's segments on this device share memory by their live ranges (a value one segment leaves to
+                // a later one has one place for both); their staging memory is taken when a copy first needs it (Staging).
+                if (_segmentIo.TryGetValue(b, out var io))
+                {
+                    bytes += ShareSegmentIo(b, io.Offset);
                     continue;
                 }
 
@@ -713,7 +728,53 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         var sharedArena = arena.Acquire((long)size, n => dev.Memory.Allocate((ulong)n, MemoryUsage.Device, Purpose(b)), dev.Memory.Free, out bool allocated);
         _sharedArenas[b] = sharedArena;
         _alloc[b] = sharedArena.Buffer;
-        return allocated ? b.Bytes : 0;
+        return allocated ? (long)size : 0;
+    }
+
+    /// <summary>Places <paramref name="b"/> at <paramref name="offset"/> of the memory of <see cref="CompileOptions.SegmentIo"/>; returns the bytes newly allocated.</summary>
+    private long ShareSegmentIo(BufferDecl b, long offset)
+    {
+        var io = _options.SegmentIo!;
+        long added = ShareArena(_dev, _options.StateScope!, $"segment-io{io.DeviceSlot}", b, (ulong)io.Bytes);
+        _alloc[b] = View(_alloc[b], (ulong)offset, (ulong)Math.Max(16, b.Bytes));
+        return added;
+    }
+
+    private static Allocation View(Allocation whole, ulong offset, ulong size) => new()
+    {
+        Buffer = whole.Buffer,
+        Offset = whole.Offset + offset,
+        Size = size,
+        Address = whole.Address + offset,
+        Mapped = whole.Mapped == null ? null : whole.Mapped + offset,
+        Block = whole.Block,
+        Coherent = whole.Coherent,
+    };
+
+    /// <summary>
+    /// The staging memory of <paramref name="b"/>. A buffer in the shared memory of <see cref="CompileOptions.SegmentIo"/> takes its range of
+    /// an upload or readback memory of the same layout on first use (values that stay on the device need none).
+    /// </summary>
+    private Allocation Staging(BufferDecl b)
+    {
+        if (_staging.TryGetValue(b, out var staging))
+        {
+            return staging;
+        }
+
+        var io = _options.SegmentIo!;
+        bool upload = b.Kind == BufferKind.Input;
+        string key = $"segment-io{io.DeviceSlot}-{(upload ? "upload" : "readback")}";
+        var arenas = _dev.SharedArenas.GetOrCreateValue(_options.StateScope!);
+        if (!arenas.TryGetValue(key, out var arena))
+        {
+            arenas[key] = arena = new SharedArena<Allocation>();
+        }
+
+        var memory = arena.Acquire(io.Bytes, n => _dev.Memory.Allocate((ulong)n, upload ? MemoryUsage.Upload : MemoryUsage.Readback,
+            $"{(upload ? "upload" : "readback")} staging of segment inputs and outputs"), _dev.Memory.Free, out _);
+        _sharedStaging[b] = memory;
+        return _staging[b] = View(memory.Buffer, (ulong)_segmentIo[b].Offset, (ulong)Math.Max(16, b.Bytes));
     }
 
     /// <inheritdoc />
@@ -931,7 +992,13 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
             data = _sparseSelection!.Remap(data);
         }
 
-        var a = _staging[r.Buffer];
+        if (_segmentIo.ContainsKey(r.Buffer) && _dev.PendingShared is { } pending && pending != this)
+        {
+            // Its range of the shared staging memory may hold an input the other segment is still uploading.
+            pending.WaitForCompletion();
+        }
+
+        var a = Staging(r.Buffer);
         if ((ulong)data.Length > a.Size - (ulong)r.ByteOffset)
         {
             throw new ArgumentException($"Input {value.Name}: {data.Length} bytes exceeds the compiled maximum ({r.Buffer.Bytes}). Increase CompileOptions.MaxTokens.");
@@ -974,7 +1041,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         _dev.ThrowIfDisposed();
         WaitForCompletion();
         var r = _program.OutputRefs[value];
-        var a = _staging[r.Buffer];
+        var a = Staging(r.Buffer);
         byte* source = a.Mapped + r.ByteOffset + byteOffset;
         if (destination.Length < ParallelReadMinBytes)
         {
@@ -1707,8 +1774,9 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         Copy(cb, _staging[_program.RuntimeBuffer], _alloc[_program.RuntimeBuffer], 0, 256);
         if (_forwarded.Count > 0)
         {
-            // The producers' kernels wrote the forwarded values in earlier submissions.
-            Barrier(cb, VkPipelineStageFlags.ComputeShader, VkAccessFlags.ShaderWrite, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferRead);
+            // The producers' kernels wrote the forwarded values in earlier submissions; those in the shared memory are read where they are.
+            Barrier(cb, VkPipelineStageFlags.ComputeShader, VkAccessFlags.ShaderWrite, VkPipelineStageFlags.Transfer | VkPipelineStageFlags.ComputeShader,
+                VkAccessFlags.TransferRead | VkAccessFlags.ShaderRead);
         }
 
         foreach (var r in _program.InputRefs.Values)
@@ -1716,17 +1784,17 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
             if (_forwarded.TryGetValue(r.Buffer, out var f))
             {
                 ulong size = UsedBytes(r, b);
-                if (size > 0)
+                var dst = _alloc[r.Buffer];
+                var region = new VkBufferCopy { srcOffset = f.Source.Offset + (ulong)(r.ByteOffset + f.SourceOffset), dstOffset = dst.Offset + (ulong)r.ByteOffset, size = size };
+                if (size > 0 && (f.Source.Buffer != dst.Buffer || region.srcOffset != region.dstOffset))
                 {
-                    var dst = _alloc[r.Buffer];
-                    var region = new VkBufferCopy { srcOffset = f.Source.Offset + (ulong)(r.ByteOffset + f.SourceOffset), dstOffset = dst.Offset + (ulong)r.ByteOffset, size = size };
                     _dev.Api.vkCmdCopyBuffer(cb, f.Source.Buffer, dst.Buffer, 1, &region);
                 }
 
                 continue;
             }
 
-            Copy(cb, _staging[r.Buffer], _alloc[r.Buffer], (ulong)r.ByteOffset, UsedBytes(r, b));
+            Copy(cb, Staging(r.Buffer), _alloc[r.Buffer], (ulong)r.ByteOffset, UsedBytes(r, b));
         }
 
         Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite,
@@ -1775,7 +1843,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         {
             if (!skipDownloads.Contains(value))
             {
-                Copy(cb, _alloc[r.Buffer], _staging[r.Buffer], (ulong)r.ByteOffset, UsedBytes(r, b));
+                Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, UsedBytes(r, b));
             }
         }
 
@@ -1799,7 +1867,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 continue;
             }
 
-            Copy(cb, _alloc[r.Buffer], _staging[r.Buffer], (ulong)r.ByteOffset, UsedBytes(r, b));
+            Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, UsedBytes(r, b));
         }
 
         foreach (var slot in _program.ProducedSymbols.Values)
@@ -1940,9 +2008,16 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
 
         _leases.Clear();
         _alloc.Clear();
-        foreach (var a in _staging.Values)
+        foreach (var (b, a) in _staging)
         {
-            _dev.Memory.Free(a);
+            if (_sharedStaging.TryGetValue(b, out var shared))
+            {
+                shared.Release();
+            }
+            else
+            {
+                _dev.Memory.Free(a);
+            }
         }
 
         _staging.Clear();

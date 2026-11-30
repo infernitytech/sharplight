@@ -78,6 +78,13 @@ public interface IComputeDevice : IDisposable
     /// </summary>
     public long SegmentOverheadBytes => 0;
 
+    /// <summary>
+    /// Whether compilations on this device put the values that cross the segments of one graph into shared memory
+    /// (<see cref="CompileOptions.SegmentIo"/>), and how many copies of that memory they hold in device memory (a second one for uploads
+    /// through host-visible device memory, for example). 0 (the default): every segment has its own input and output buffers.
+    /// </summary>
+    public int SharedSegmentIoCopies => 0;
+
     /// <summary>Whether the device can execute the node; unsupported nodes go to the placement fallback.</summary>
     public OpSupport Supports(Node node);
     /// <summary>

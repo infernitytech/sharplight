@@ -39,6 +39,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     private readonly Dictionary<BufferDecl, SharedArenaBuffer<CudaBuffer>> _sharedArenas = [];
     /// <summary>With <see cref="CompileOptions.StreamWeights"/>: the weight buffers, copied in at every execution (see <see cref="StreamWeights"/>).</summary>
     private readonly List<BufferDecl> _streamedWeights = [];
+    private IReadOnlyDictionary<BufferDecl, (int Rank, long Bytes)>? _streamRanks;
     /// <summary>Streamed weights read from page-locked mapped memory: the buffer, its source and the registered (page-aligned) byte range.</summary>
     private readonly List<(BufferDecl Buffer, nint Source, long Offset, long Bytes)> _registeredWeights = [];
     /// <summary>
@@ -85,6 +86,8 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     private bool _streaming;
     /// <summary>Inputs copied from an earlier segment's output buffer instead of from <see cref="SetInput"/> (<see cref="TryForwardFrom"/>).</summary>
     private readonly Dictionary<BufferDecl, (CudaBuffer Source, long SourceOffset)> _forwarded = [];
+    /// <summary>The input and output buffers that live in the memory of <see cref="CompileOptions.SegmentIo"/>, with their offsets there.</summary>
+    private readonly IReadOnlyDictionary<BufferDecl, (long Offset, bool HostInput)> _segmentIo;
     private readonly Dictionary<string, CudaRecordedLaunch[]> _recorded = [];
     /// <summary>Executions of each recording so far, and its instantiated CUDA graph once it has repeated (see <see cref="RunStep"/>).</summary>
     private readonly Dictionary<string, (int Runs, nint Graph, nint Exec)> _graphs = [];
@@ -161,6 +164,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         _program = program;
         _options = options;
         _scopePending = dev.PendingOf(options.StateScope);
+        _segmentIo = SegmentIoBuffers.Of(program, segment, options);
         Segment = segment;
         try
         {
@@ -343,10 +347,10 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             return AllocateSparseWeight(b, sparse.Experts, sparse.Tables, sparseScope);
         }
 
-        // Streamed weights: the streamed segments of one graph on this device share the memory, by weight ordinal.
+        // Streamed weights: the streamed segments of one graph on this device share the memory, by the weights' rank in size.
         if (b.Kind == BufferKind.Weight && _options.StreamWeights && _options.StateScope is { } streamScope)
         {
-            string key = $"stream{_options.StreamBuffer}:" + _streamedWeights.Count;
+            var (rank, streamBytes) = (_streamRanks ??= StreamedWeightRanks.Of(_program, _options))[b];
             if (b.Weight is { } weight && b.Repack == WeightRepack.None && b.InitialData is null && _options.DiskExperts?.Find(weight) is { } disk
                 && b.Bytes == weight.ByteSize && b.Bytes % disk.Experts == 0)
             {
@@ -355,7 +359,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             }
 
             _streamedWeights.Add(b);
-            return ShareArena(streamScope, key, b);
+            return ShareArena(streamScope, $"stream{_options.StreamBuffer}:{rank}", b, streamBytes);
         }
 
         if (b.Kind == BufferKind.Weight && b.Weight is { } w && _options.SharedWeights is { } shared)
@@ -371,6 +375,15 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         if (b.Kind == BufferKind.Activations && _options.StateScope is { } arenaScope)
         {
             return ShareArena(arenaScope, b.Name, b);
+        }
+
+        // The values that cross the graph's segments on this device share memory by their live ranges (a value one segment leaves to a later
+        // one has one place for both).
+        if (_segmentIo.TryGetValue(b, out var io))
+        {
+            long added = ShareArena(_options.StateScope!, $"segment-io{_options.SegmentIo!.DeviceSlot}", b, _options.SegmentIo.Bytes);
+            _alloc[b] = new CudaBuffer(_alloc[b].Pointer + (ulong)io.Offset, b.Bytes, owned: false);
+            return added;
         }
 
         // The streamed and sparse compilations of a graph's CPU expert segments run one at a time, each from its inputs set by the host to
@@ -1091,7 +1104,10 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     }
 
     /// <inheritdoc />
-    /// <remarks>The producer's output buffer is copied into the input buffer on the device at the start of each execution.</remarks>
+    /// <remarks>
+    /// The producer's output buffer is copied into the input buffer on the device at the start of each execution, unless both are the same
+    /// memory (<see cref="CompileOptions.SegmentIo"/>).
+    /// </remarks>
     public bool TryForwardFrom(Value input, ICompiledSegment producer)
     {
         if (producer is not CudaSegment source || source._dev != _dev
@@ -1411,10 +1427,11 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             }
 
             long size = Math.Min(UsedBytes(r, bindings), _alloc[r.Buffer].Bytes - r.ByteOffset);
-            if (size > 0)
+            ulong source = f.Source.Pointer + (ulong)(r.ByteOffset + f.SourceOffset);
+            ulong target = _alloc[r.Buffer].Pointer + (ulong)r.ByteOffset;
+            if (size > 0 && source != target)
             {
-                ulong source = f.Source.Pointer + (ulong)(r.ByteOffset + f.SourceOffset);
-                CudaApi.Check(CudaApi.cuMemcpyDtoDAsync(_alloc[r.Buffer].Pointer + (ulong)r.ByteOffset, source, (nuint)size, _stream), "cuMemcpyDtoDAsync");
+                CudaApi.Check(CudaApi.cuMemcpyDtoDAsync(target, source, (nuint)size, _stream), "cuMemcpyDtoDAsync");
             }
         }
     }
