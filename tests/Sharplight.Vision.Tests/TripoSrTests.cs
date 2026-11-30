@@ -243,8 +243,9 @@ public class TripoSrTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = mattingDir, Devices = [Env.Vulkan() ?? Env.Cpu()] });
         using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISemanticSegmenter>(model);
         var result = await segmenter.SegmentAsync(photo, cancellationToken: TestContext.Current.CancellationToken);
-        var matte = Assert.IsType<float[]>(result.Alpha);
+        Assert.False(result.Alpha.IsEmpty, "the matting model gave no alpha matte");
         Assert.Equal((photo.Width, photo.Height), (result.Width, result.Height));
+        ReadOnlySpan<float> matte = result.Alpha.Span;
         var alpha = new byte[matte.Length];
         for (int i = 0; i < alpha.Length; i++)
         {

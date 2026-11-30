@@ -51,6 +51,18 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
     private const int PreviewSize = 320;
     private static readonly string[] s_diffusionKeys = ["steps", "guidance", "seed"];
+
+    // The page's defaults, for models that give none of their own (MeshGeneratorCapabilities.DefaultSteps …).
+    private const int DefaultSteps = 30;
+    private const double DefaultGuidance = 5;
+    private const int DefaultResolution = 256;
+    private const int MinSteps = 1;
+    private const int MaxSteps = 100;
+    private const double MinGuidance = 1;
+    private const double MaxGuidance = 15;
+
+    private static readonly ParameterChoice[] s_resolutionChoices =
+        [new("128", "Low (128)"), new("256", "Medium (256)"), new("384", "High (384)"), new("512", "Very high (512)")];
     private static readonly string[] s_meshKeys = ["resolution", "background", "foreground"];
     private static readonly string[] s_reconstructionKeys = ["confidence", "points", "fit"];
 
@@ -328,6 +340,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                     _ => "image",
                 };
                 ModelInfo = $"{input} to {(capabilities.Output == MeshOutputKind.PointCloud ? "point cloud" : "mesh")}";
+                ApplyModelDefaults(capabilities);
                 OnInputChanged();
             });
         }
@@ -335,6 +348,51 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         {
             Services.Dispatcher.Post(() => ModelInfo = "");
         }
+    }
+
+    /// <summary>
+    /// Takes the model's own steps, guidance and grid resolution (<see cref="MeshGeneratorCapabilities.DefaultSteps"/> …, the page's defaults where it gives none) as
+    /// the defaults of the parameters and fits the built-in presets to them. A value still at the old default follows; a value the user changed stays.
+    /// </summary>
+    private void ApplyModelDefaults(MeshGeneratorCapabilities capabilities)
+    {
+        var (steps, guidance, resolution) = ModelDefaults(capabilities);
+        var detail = Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(parameter => parameter.Key == "resolution");
+        string detailValue = resolution.ToString(CultureInfo.InvariantCulture);
+        // The fixed grids plus the model's own when it is not one of them; a grid an earlier model added stays while the user keeps it chosen.
+        detail.SetChoices(Grids(detail.Choices.Select(choice => choice.Value).Append(detailValue)));
+        Panel.SetDefault("steps", steps.ToString(CultureInfo.InvariantCulture));
+        Panel.SetDefault("guidance", guidance.ToString("R", CultureInfo.InvariantCulture));
+        Panel.SetDefault("resolution", detailValue);
+        detail.SetChoices(Grids([detailValue, detail.Value]));
+        Panel.SetBuiltInPresets(Presets(steps, guidance, resolution, detail.Choices));
+    }
+
+    /// <summary>The page's grids plus <paramref name="extra"/> ones (labelled as the model's), coarsest first.</summary>
+    private static ParameterChoice[] Grids(IEnumerable<string> extra)
+        => [.. s_resolutionChoices
+            .Concat(extra.Distinct().Where(value => s_resolutionChoices.All(choice => choice.Value != value)).Select(value => new ParameterChoice(value, $"Model ({value})")))
+            .OrderBy(choice => int.Parse(choice.Value, CultureInfo.InvariantCulture))];
+
+    /// <summary>The steps, guidance and grid resolution a model asks for, the page's defaults where it gives none (clamped to the ranges of the parameters).</summary>
+    internal static (int Steps, double Guidance, int Resolution) ModelDefaults(MeshGeneratorCapabilities capabilities)
+        => (Math.Clamp(capabilities.DefaultSteps ?? DefaultSteps, MinSteps, MaxSteps),
+            Math.Clamp(capabilities.DefaultGuidanceScale is { } g && float.IsFinite(g) ? Math.Round(g * 2) / 2 : DefaultGuidance, MinGuidance, MaxGuidance),
+            capabilities.DefaultResolution is > 0 and var r ? r : DefaultResolution);
+
+    /// <summary>Draft, Default and Fine around the model's defaults: half and 5/3 of its steps, the next coarser and finer grid.</summary>
+    private static ParameterPreset[] Presets(int steps, double guidance, int resolution, IReadOnlyList<ParameterChoice> resolutions)
+    {
+        int at = resolutions.Select(choice => choice.Value).ToList().IndexOf(resolution.ToString(CultureInfo.InvariantCulture));
+        string Grid(int index) => resolutions[Math.Clamp(index, 0, resolutions.Count - 1)].Value;
+        string g = guidance.ToString("R", CultureInfo.InvariantCulture);
+        string Steps(double factor) => Math.Clamp((int)Math.Round(steps * factor, MidpointRounding.AwayFromZero), MinSteps, MaxSteps).ToString(CultureInfo.InvariantCulture);
+        return
+        [
+            new("Draft", new() { ["resolution"] = Grid(at - 1), ["steps"] = Steps(0.5), ["guidance"] = g }, BuiltIn: true),
+            new("Default", new() { ["resolution"] = Grid(at), ["steps"] = Steps(1), ["guidance"] = g }, BuiltIn: true),
+            new("Fine", new() { ["resolution"] = Grid(at + 1), ["steps"] = Steps(5.0 / 3), ["guidance"] = g }, BuiltIn: true),
+        ];
     }
 
     /// <summary>Generates the object of the current input with the chosen model and the current parameters.</summary>
@@ -642,13 +700,14 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         ParameterViewModel[] parameters =
         [
             new ChoiceParameterViewModel("resolution", "Detail", "Cells per side of the grid the surface is extracted from. Finer grids give more triangles and take longer.",
-                [new("128", "Low (128)"), new("256", "Medium (256)"), new("384", "High (384)"), new("512", "Very high (512)")], "256"),
+                s_resolutionChoices, DefaultResolution.ToString(CultureInfo.InvariantCulture)),
             new BoolParameterViewModel("background", "Remove background",
                 "Cut the object out of the image first: with the background model chosen on the page (BiRefNet, RMBG-2.0) when one is loaded, else by removing the plain " +
                 "background around the object. Turn it off for an image that is already cut out on gray.", true),
             new NumberParameterViewModel("foreground", "Object size", "How much of the image the object fills after cropping (percent).", 50, 100, 5, 85),
-            new NumberParameterViewModel("steps", "Steps", "Denoising steps of diffusion models (Hunyuan3D, TRELLIS). More are slower and often finer.", 5, 100, 1, 30),
-            new NumberParameterViewModel("guidance", "Guidance", "How closely diffusion models follow the image or the prompt.", 1, 15, 0.5, 5),
+            new NumberParameterViewModel("steps", "Steps", "Denoising steps of diffusion models (Hunyuan3D, TRELLIS). More are slower and often finer; " +
+                "the default is the model's own (few for distilled turbo models).", MinSteps, MaxSteps, 1, DefaultSteps),
+            new NumberParameterViewModel("guidance", "Guidance", "How closely diffusion models follow the image or the prompt.", MinGuidance, MaxGuidance, 0.5, DefaultGuidance),
             new TextParameterViewModel("seed", "Seed", "Fixes the noise of diffusion models; empty is random.", "Random"),
             new NumberParameterViewModel("confidence", "Drop least confident", "Multi-view models: the share of the least confident pixels left out of the point cloud (percent).",
                 0, 95, 5, 50),
@@ -657,12 +716,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             new ChoiceParameterViewModel("fit", "Fit views", "Multi-view models: crop each view to the model's width (and at most a square), or pad it to a square with white so no pixel is lost.",
                 [new("crop", "Crop"), new("pad", "Pad")], "crop"),
         ];
-        ParameterPreset[] presets =
-        [
-            new("Draft", new() { ["resolution"] = "128", ["steps"] = "15" }, BuiltIn: true),
-            new("Default", new() { ["resolution"] = "256", ["steps"] = "30" }, BuiltIn: true),
-            new("Fine", new() { ["resolution"] = "384", ["steps"] = "50" }, BuiltIn: true),
-        ];
+        var presets = Presets(DefaultSteps, DefaultGuidance, DefaultResolution, s_resolutionChoices);
         return new ParameterPanelViewModel<MeshGenerationOptions>(services.Pages, "3d", parameters, panel =>
         {
             _ = SeedParser.TryRead(panel.GetText("seed"), out long? seed);

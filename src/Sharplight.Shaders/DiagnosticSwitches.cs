@@ -656,7 +656,7 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_FA");
 
     /// <summary>
-    /// True (default) when attention with DeBERTa's disentangled bias runs on <c>fa</c> where flash attention applies;
+    /// True (default) when attention with DeBERTa's disentangled bias runs on the flash kernels (<c>fe</c>, else <c>fa</c>) where flash attention applies;
     /// <c>SHARPLIGHT_ATTN_DIS_FLASH=0</c> keeps it on the per-(head, query) kernel (#275).
     /// </summary>
     public static bool AttentionDisentangledFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_DIS_FLASH");
@@ -674,8 +674,8 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlashKeySplit { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_KSPLIT");
 
     /// <summary>
-    /// True (default) when plain bidirectional attention (encoders: no spans, window, causal mask, score biases, softcap or
-    /// sinks) may use the encoder flash kernel <c>fe</c>; <c>SHARPLIGHT_ATTN_FE=0</c> uses the general flash kernel.
+    /// True (default) when plain bidirectional attention (encoders, also packed in spans: no window, causal mask, distance biases,
+    /// softcap or sinks) may use the encoder flash kernel <c>fe</c>; <c>SHARPLIGHT_ATTN_FE=0</c> uses the general flash kernel.
     /// </summary>
     public static bool AttentionEncoderFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_FE");
 

@@ -1,0 +1,84 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+  Discovering: Sharplight.Vulkan.Tests
+  Discovered:  Sharplight.Vulkan.Tests
+  Starting:    Sharplight.Vulkan.Tests
+[cuda] kernel attention.slang:main 9f0ab5b1774b block 128x1x1 (max 1024), 46 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 55.4 ms
+[cuda] kernel attention.slang:fe 795bb6b4b245 block 256x1x1 (max 384), 168 registers, static shared 18496 B, dynamic shared 0 B, 1 blocks per SM in 154.8 ms
+[cuda] recorded T=254: 1 launches
+[cuda] kernel attention.slang:main 815c25172019 block 128x1x1 (max 1024), 44 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 1.3 ms
+[cuda] kernel attention.slang:fe c0b276612c1d block 256x1x1 (max 384), 168 registers, static shared 18496 B, dynamic shared 0 B, 1 blocks per SM in 126.0 ms
+[cuda] recorded T=235: 1 launches
+[cuda] kernel attention.slang:main d2c4d2af76f1 block 128x1x1 (max 1024), 52 registers, static shared 1040 B, dynamic shared 0 B, 9 blocks per SM in 63.7 ms
+[cuda] kernel attention.slang:fe 910dc9463726 block 256x1x1 (max 256), 255 registers, static shared 34880 B, dynamic shared 0 B, 1 blocks per SM in 230.7 ms
+[cuda] recorded T=202: 1 launches
+[cuda] kernel attention.slang:fe 3ca1d2a35e41 block 128x1x1 (max 256), 237 registers, static shared 42544 B, dynamic shared 0 B, 2 blocks per SM in 4.3 ms
+[cuda] kernel attention.slang:main 49c5c326b342 block 128x1x1 (max 1024), 46 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 5.5 ms
+[cuda] recorded T=6: 1 launches
+[cuda] kernel attention.slang:fa b091593a9d2c block 128x1x1 (max 896), 72 registers, static shared 36240 B, dynamic shared 0 B, 2 blocks per SM in 7.5 ms
+[cuda] kernel attention.slang:main 0178b037b8e7 block 128x1x1 (max 1024), 46 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 8.4 ms
+[cuda] recorded T=6: 1 launches
+[cuda] kernel attention.slang:fe b8154a921a31 block 128x1x1 (max 256), 236 registers, static shared 42544 B, dynamic shared 0 B, 2 blocks per SM in 3.4 ms
+[cuda] recorded T=164: 1 launches
+[cuda] kernel attention.slang:main e45e22fb3129 block 128x1x1 (max 1024), 52 registers, static shared 1040 B, dynamic shared 0 B, 9 blocks per SM in 2.9 ms
+[cuda] kernel attention.slang:fa 5b50b29cc924 block 128x1x1 (max 512), 121 registers, static shared 0 B, dynamic shared 52624 B, 1 blocks per SM in 2.9 ms
+[cuda] recorded T=164|: 1 launches
+[cuda] kernel attention.slang:main 9664d27958cd block 128x1x1 (max 1024), 41 registers, static shared 656 B, dynamic shared 0 B, 10 blocks per SM in 2.8 ms
+[cuda] kernel attention.slang:fe 8c4583e3e0f0 block 128x1x1 (max 256), 205 registers, static shared 34352 B, dynamic shared 0 B, 2 blocks per SM in 5.0 ms
+[cuda] recorded T=153: 1 launches
+[cuda] kernel attention.slang:main 18cb284e1f3a block 128x1x1 (max 1024), 46 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 2.8 ms
+[cuda] kernel attention.slang:fa 2ee7b0c9359e block 128x1x1 (max 896), 72 registers, static shared 36240 B, dynamic shared 0 B, 2 blocks per SM in 4.0 ms
+[cuda] recorded T=152: 1 launches
+[cuda] kernel attention.slang:main 7256cc892f55 block 128x1x1 (max 1024), 40 registers, static shared 576 B, dynamic shared 0 B, 12 blocks per SM in 2.8 ms
+[cuda] recorded T=81: 1 launches
+[cuda] kernel gen.slang:main e1b7eb0211d1 block 256x1x1 (max 1024), 48 registers, static shared 0 B, dynamic shared 0 B, 5 blocks per SM in 2.7 ms
+[cuda] recorded R=5,T=41: 1 launches
+[cuda] kernel gen.slang:main 5b7151f092d9 block 256x1x1 (max 1024), 48 registers, static shared 0 B, dynamic shared 0 B, 5 blocks per SM in 2.2 ms
+[cuda] recorded R=5,T=41: 1 launches
+[cuda] kernel gen.slang:main 1f81ba402ace block 256x1x1 (max 1024), 48 registers, static shared 0 B, dynamic shared 0 B, 5 blocks per SM in 2.2 ms
+[cuda] recorded R=5,T=41: 1 launches
+[cuda] kernel gen.slang:main 205849ba6d1e block 256x1x1 (max 1024), 12 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 3.3 ms
+[cuda] recorded R=5,T=41: 1 launches
+[cuda] kernel gen.slang:main cf4e3f65cb82 block 256x1x1 (max 1024), 12 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 2.6 ms
+[cuda] recorded R=5,T=41: 1 launches
+[cuda] kernel attention.slang:main c369b3a24819 block 128x1x1 (max 1024), 42 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 2.8 ms
+[cuda] kernel attention.slang:fe e219628f29d9 block 256x1x1 (max 256), 172 registers, static shared 18496 B, dynamic shared 0 B, 1 blocks per SM in 198.7 ms
+[cuda] recorded T=254: 1 launches
+[cuda] kernel attention.slang:main 42fdeb7e6861 block 128x1x1 (max 1024), 43 registers, static shared 656 B, dynamic shared 0 B, 10 blocks per SM in 2.3 ms
+[cuda] kernel attention.slang:fe ed60f6740983 block 256x1x1 (max 384), 138 registers, static shared 10304 B, dynamic shared 0 B, 1 blocks per SM in 170.3 ms
+[cuda] recorded T=235: 1 launches
+[cuda] kernel attention.slang:main 1f5bb77979d2 block 128x1x1 (max 1024), 46 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 3.3 ms
+[cuda] kernel attention.slang:fa c47e0acda451 block 128x1x1 (max 896), 72 registers, static shared 36240 B, dynamic shared 0 B, 2 blocks per SM in 1.6 ms
+[cuda] recorded T=6: 1 launches
+[cuda] kernel attention.slang:main 53edc06cdaea block 128x1x1 (max 1024), 46 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 4.7 ms
+[cuda] kernel attention.slang:fa a25a5c3d2485 block 128x1x1 (max 896), 72 registers, static shared 36240 B, dynamic shared 0 B, 2 blocks per SM in 2.2 ms
+[cuda] recorded T=6: 1 launches
+[cuda] kernel attention.slang:main 40c320dadece block 128x1x1 (max 1024), 44 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 8.7 ms
+[cuda] kernel attention.slang:fa 248d17c57277 block 128x1x1 (max 896), 72 registers, static shared 36240 B, dynamic shared 0 B, 2 blocks per SM in 5.0 ms
+[cuda] recorded T=6: 1 launches
+[cuda] kernel attention.slang:main a8141e17676e block 128x1x1 (max 1024), 46 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 2.3 ms
+[cuda] kernel attention.slang:fa b266ea6e1537 block 128x1x1 (max 896), 72 registers, static shared 36240 B, dynamic shared 0 B, 2 blocks per SM in 1.6 ms
+[cuda] recorded T=164: 1 launches
+[cuda] kernel attention.slang:main c4709ad5f753 block 128x1x1 (max 1024), 46 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 2.2 ms
+[cuda] kernel attention.slang:fa 22833c192335 block 128x1x1 (max 896), 72 registers, static shared 36240 B, dynamic shared 0 B, 2 blocks per SM in 1.5 ms
+[cuda] recorded T=164: 1 launches
+[cuda] recorded T=164: 1 launches
+[cuda] kernel attention.slang:main a1ad17d9b689 block 128x1x1 (max 1024), 44 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 4.0 ms
+[cuda] kernel attention.slang:fa f1ffc8cf3b9d block 128x1x1 (max 896), 72 registers, static shared 36240 B, dynamic shared 0 B, 2 blocks per SM in 5.3 ms
+[cuda] recorded T=164: 1 launches
+[cuda] kernel attention.slang:main 4cbd7aa086f5 block 128x1x1 (max 1024), 44 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 3.1 ms
+[cuda] kernel attention.slang:fa 26ff9ea0cbdb block 128x1x1 (max 896), 72 registers, static shared 36240 B, dynamic shared 0 B, 2 blocks per SM in 4.1 ms
+[cuda] recorded T=152: 1 launches
+[cuda] kernel attention.slang:main 06e46300a88f block 128x1x1 (max 1024), 44 registers, static shared 784 B, dynamic shared 0 B, 10 blocks per SM in 3.1 ms
+[cuda] kernel attention.slang:fe 915524c32a38 block 128x1x1 (max 256), 242 registers, static shared 42544 B, dynamic shared 0 B, 2 blocks per SM in 4.4 ms
+[cuda] recorded T=6: 1 launches
+[cuda] kernel attention.slang:fe 352588dbfddf block 128x1x1 (max 256), 240 registers, static shared 42544 B, dynamic shared 0 B, 2 blocks per SM in 4.7 ms
+[cuda] recorded T=164: 1 launches
+[cuda] kernel attention.slang:fe faa40964ab80 block 128x1x1 (max 256), 204 registers, static shared 34352 B, dynamic shared 0 B, 2 blocks per SM in 2.9 ms
+[cuda] recorded T=152: 1 launches
+[cuda] kernel attention.slang:main 511f70b55cf0 block 128x1x1 (max 1024), 44 registers, static shared 656 B, dynamic shared 0 B, 10 blocks per SM in 2.9 ms
+[cuda] kernel attention.slang:fe fa34249bbb2d block 128x1x1 (max 256), 205 registers, static shared 34352 B, dynamic shared 0 B, 2 blocks per SM in 4.3 ms
+[cuda] recorded R=2,T=96: 1 launches
+[cuda] recorded R=40,T=96: 1 launches
+  Finished:    Sharplight.Vulkan.Tests (ID = '50b0c81efb4adcfe261174dce3c13f68854bef4a3465a345d42685ccc14bc521')
+=== TEST EXECUTION SUMMARY ===
+   Sharplight.Vulkan.Tests  Total: 30, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 8.260s

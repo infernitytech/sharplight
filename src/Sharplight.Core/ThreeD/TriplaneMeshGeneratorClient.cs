@@ -69,7 +69,8 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
 
     public TaskClientMetadata Metadata { get; }
 
-    public MeshGeneratorCapabilities Capabilities { get; } = new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: true, Denoises: false);
+    public MeshGeneratorCapabilities Capabilities => new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: true, Denoises: false,
+        DefaultResolution: _builtResolution);
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;

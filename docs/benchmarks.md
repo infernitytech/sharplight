@@ -26195,3 +26195,42 @@ SHARPLIGHT_ZIMAGE_F16=cuda SHARPLIGHT_TEST_CUDA=1 SHARPLIGHT_TEST_LOG=1 \
 (`~/models/zimage/gguf/z-image-turbo-F16.gguf` from unsloth/Z-Image-Turbo-GGUF and the `text_encoder` / `vae` folders of
 Tongyi-MAI/Z-Image-Turbo in `~/models/zimage/Z-Image-Turbo`; `SHARPLIGHT_ZIMAGE_F16=vulkan` for Vulkan, `_SIZE` for other sizes.) Raw
 logs: `bench/results/s222`.
+
+## 225. Packed encoders on the GPU encoder flash kernel `fe` (SPANS, then DeBERTa's DIS_BIAS there): BERT-like encoders 32 x 512 1.32-1.34x, deberta-v3-base 1.07x end to end (attention 1.29x) on CUDA (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+**Change** (#397, follow-up of §221). Every packed encoder graph (BERT-like embedding models, ColBERT, DeBERTa) has i32 row spans. `fe`
+didn't take `SPANS`, so these graphs all ran on `fa` (32-query blocks, scores and outputs staged through shared memory).
+- `attention.slang` `KERNEL_FE`: `SPANS` in the bidirectional self-attention form (no key splits, window, causal, batched or cross form).
+  The block's key range is the union of its rows' spans (one subgroup min / max reduction and one barrier at the start, from a whole
+  tile). Each row masks to its own span, in the staged softmax and in the register softmax (FE_REG: a `uint4` with the spans of the lane's
+  two rows passed to `fe_reg_softmax`). `DIS_BIAS` adds `dis_bias(dreb, disi, h, t, j)` to each visible score, where the mask is added,
+  in both softmaxes.
+- `GraphLowerer.Attention.cs`: `EncoderFlash` accepts spans (self-attention, not batched). `EmitDisentangledFlashAttention` runs
+  `FlashVariant` (that is `fe`) wherever `EncoderFlash` holds, and keeps `fa` otherwise. `SHARPLIGHT_ATTN_FE=0` gives the old paths
+  (`fa` for both). This also closes a gap: strided K / V (slices of a fused projection, kept only for `fe` / `main`) with a disentangled
+  bias over one sequence now go to `fe`, not to `fa`.
+
+**Measured** (`DebertaTests.Throughput`, explicit: 32 sequences of 512 tokens in one pass, best of 5 after a warm-up, `DEBERTA_BENCH_MODEL`
+for the BERT models; CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`; `SHARPLIGHT_ATTN_FE=1 / 0` alternated twice in one build; host shared
+with other jobs). Default strict precision, so the packed encoders run `fe`'s staged split-f16 softmax (FA_SPLIT, 64-query blocks):
+
+| model | `fa` (FE=0) | `fe` (FE=1) | |
+|---|---|---|---|
+| answerai-colbert-small-v1 (BERT, 12 x 32-dim heads) | 41.6 / 41.5 ms | 31.1 / 30.9 ms (530k tok/s) | 1.34x |
+| colbertv2.0 (BERT-base, 12 x 64) | 72.9 / 73.3 ms | 55.4 / 56.2 ms (293k tok/s) | 1.31x |
+| deberta-v3-base (DIS_BIAS) | 195.7 / 199.7 ms | 183.5 / 184.8 ms (89k tok/s) | 1.07x |
+
+deberta-v3-base attention alone (nsys, `cuda_gpu_kern_sum`, 12 layers of one pass): `fa` 4.39 ms per layer, `fe` 3.41 ms per layer
+(1.29x). The rest of the pass is the GEMMs and the bias preparation (`main_0`), unchanged. transformers fp16 is 133 ms (§221).
+
+Registers (`SHARPLIGHT_CUDA_TRACE=1`): staged FA_SPLIT `fe` with SPANS 236 (colbertv2, D 64), with DIS_BIAS 240 (deberta-v3-base); `fe`
+without spans in FullAttentionTests 228-242. The register softmax (FE_REG, 128-query blocks, only with f16 products) with SPANS: 168 for
+D 64, the same as without spans; with DIS_BIAS 172 (D 64) / 138 (D 32); D 128 255. `fa` has 72-92.
+
+Accuracy (`DebertaTests` on CUDA, max |row − reference| / max |reference|, `fa` → `fe`): deberta-v3-base 9.6e-4 → 8.0e-4, xsmall 7.2e-4 →
+8.6e-4, EdgeCoder-31M 2.3e-3 → 2.3e-3, mnli logits 7.2e-4 → 3.8e-4. The tiny models are unchanged (their passes are short, so they run
+`main`). New Vulkan.Tests cases `PackedSequenceTests.AttentionWithinSpansF16Products` / `AttentionWithinSpansDisentangledF16Products`
+(f16 products, so `fe`'s register softmax with spans over 128-query blocks that hold up to 7 sequences, an empty one included). On CUDA:
+PackedSequenceTests 30/30, FullAttentionTests / LookaheadAttentionTests / SimtEncoderFlashCodeTests 104/104 (with PackedSequenceTests),
+Embeddings.Tests 126 (0 failed, 72 skipped for missing models). Vulkan wasn't run: this host has no working Vulkan ICD. Raw data:
+`bench/results/s225` (CUDA trace of PackedSequenceTests, nsys kernel sums of deberta-v3-base for both kernels).

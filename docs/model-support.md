@@ -1999,7 +1999,7 @@ adapter, the model knowledge lives in the importers, and only the feature extrac
 | Distil-Whisper (distil-small.en, distil-large-v3.5) | Hugging Face (`whisper` model type; f16 `model.safetensors` beside an `fp32` variant) | **supported** (CPU and Vulkan; same graph, 2-layer decoders) | transformers (encoder output, token-exact greedy ids with and without timestamps, beam search) | hf/distil-small.en, hf/distil-large-v3.5 |
 | Moonshine tiny, base | Hugging Face `moonshine`; `.slm` | **supported** (CPU and Vulkan) | transformers (encoder output, token-exact greedy ids) | hf/moonshine-{tiny,base}, audio/jfk.wav, audio/librispeech-1272-128104-0004.wav |
 | Parakeet CTC (parakeet-ctc-0.6b; 1.1b maps the same way) and TDT (parakeet-tdt-0.6b-v3); RNN-T maps but is not verified | Hugging Face `parakeet_ctc`, `parakeet_tdt`, `parakeet_rnnt` (transformers format); `.slm` | **supported** (CPU and Vulkan) | transformers (NeMo log-mel features, encoder output, token-exact greedy CTC / TDT ids) | hf/parakeet-ctc-0.6b, hf/parakeet-tdt-0.6b-v3 |
-| GigaAM-v4 (RNN-T main revision, CTC `ctc` branch; e2e head) | Hugging Face `gigaam` (ai-sage's remote-code layout, read without the code); `.slm` | **supported** (CPU; GPUs: #278) | GigaAM's remote code in float32 (torchaudio log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text) | hf/GigaAM-v4, hf/GigaAM-v4-ctc |
+| GigaAM-v4 (RNN-T main revision, CTC `ctc` branch; e2e head) | Hugging Face `gigaam` (ai-sage's remote-code layout, read without the code); `.slm` | **supported** (CPU, Vulkan, CUDA) | GigaAM's remote code in float32 (torchaudio log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text) | hf/GigaAM-v4, hf/GigaAM-v4-ctc |
 | GigaAM-Multilingual-v2 (21 languages, language-conditioned; e2e head) | Hugging Face `gigaam`; `.slm` | **supported** (CPU, Vulkan on llvmpipe; NVIDIA GPUs with #278; section 40.1) | GigaAM's remote code in float32 with the request's language (encoder output, token-exact greedy RNN-T ids and text) | hf/GigaAM-Multilingual-v2, audio/librivox-rotkaeppchen-de.wav |
 | GigaAM-v3 (`e2e_rnnt` = main, `e2e_ctc`, `rnnt`, `ctc` branches) | Hugging Face `gigaam` (`pytorch_model.bin`, read without the code); `.slm` | **supported** (CPU; GPUs: #278) | GigaAM's remote code in float32 (log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text; section 41) | hf/GigaAM-v3-{e2e-rnnt,e2e-ctc,rnnt,ctc} |
 | Canary (canary-1b-v2) | Hugging Face `canary` (transformers format); `.slm` | **supported** (CPU and Vulkan; transcription and translation prompts, no timestamps) | transformers (encoder output, token-exact greedy ids of an English transcription with punctuation) | hf/canary-1b-v2 |
@@ -5119,8 +5119,20 @@ Parity on the CPU against the remote code in float32 (fixtures `tests/Sharplight
 | greedy e2e ids and text | identical on all three clips | identical on all three clips |
 | `.slm` package transcribes like its source | yes | yes |
 
-The GPU providers (a first Vulkan run of the CTC revision's encoder drifted to 1-2 % of the largest value on the longer clips) are
-checked in #278. Tests: `GigaAmParityTests`, `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog:
+GPUs (#271, RTX PRO 6000 Blackwell, Vulkan and CUDA): greedy e2e ids and text are identical on all three clips for both revisions. Encoder
+max abs error (values up to 4-6; the same three clips):
+
+| Encoder run | v4 (RNN-T) Vulkan / CUDA | v4-ctc Vulkan / CUDA |
+|---|---|---|
+| default (f16 weights → tensor-core GEMMs with f16 activations) | 1.1e-3 - 1.5e-3 / 1.2e-3 - 1.7e-3 | 1.0e-2 - 0.114 / 9.3e-3 - 0.147 |
+| `matrix_f16` disabled (f32 products) | 2.9e-6 - 4.8e-6 / 3.0e-6 - 4.3e-6 | 5.8e-5 - 7.0e-5 / 4.4e-5 - 1.1e-4 |
+
+The drift of the CTC revision (up to 3.1 % of the largest value, on the 29 s clip) comes from the f16 GEMM activations, which it amplifies far
+more than the RNN-T revision; the graph itself is as exact as the CPU's. The default keeps the f16 GEMMs: without them the 29 s window takes
+17.5 instead of 7.5 ms on Vulkan and 14.1 instead of 6.9 ms on CUDA, for the same text. (Marking the encoder's matmuls `f32_activations`
+makes Vulkan exact at 10.7 ms; CUDA's native f16 GEMM serves marked matmuls too, so it does not help there. See the follow-up #455.)
+`EncoderMatchesReference` therefore allows 5e-2 for the CTC revision on GPUs and `GpuEncoderMatchesReferenceWithF32Products` checks 1e-4 relative.
+Tests: `GigaAmParityTests`, `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog:
 `gigaam-v4`, `gigaam-v4-ctc` (pinned revisions).
 
 ### 40.1 GigaAM-Multilingual-v2 (2026-11-29, issue #270)
