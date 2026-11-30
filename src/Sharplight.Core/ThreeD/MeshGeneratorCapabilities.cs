@@ -7,4 +7,7 @@ namespace Sharplight.ThreeD;
 /// <param name="HasColors">The result carries vertex colours.</param>
 /// <param name="Denoises">The model denoises in steps (diffusion: Hunyuan3D, TRELLIS), so <see cref="MeshGenerationOptions.Steps"/>, <see cref="MeshGenerationOptions.GuidanceScale"/>
 /// and <see cref="MeshGenerationOptions.Seed"/> apply.</param>
-public sealed record MeshGeneratorCapabilities(bool AcceptsImage, bool AcceptsPrompt, MeshOutputKind Output, bool HasColors = true, bool Denoises = false);
+/// <param name="MaxImages">The most views one request may carry in <see cref="MeshGenerationRequest.Images"/> (1 for single-image models; multi-view
+/// reconstruction models such as VGGT take several and also implement <see cref="ISceneReconstructor"/>).</param>
+public sealed record MeshGeneratorCapabilities(bool AcceptsImage, bool AcceptsPrompt, MeshOutputKind Output, bool HasColors = true, bool Denoises = false,
+    int MaxImages = 1);

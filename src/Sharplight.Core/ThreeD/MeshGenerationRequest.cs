@@ -2,11 +2,21 @@ using Sharplight.Vision;
 
 namespace Sharplight.ThreeD;
 
-/// <summary>The input of <see cref="IMeshGenerator.GenerateAsync"/>: an image, a prompt, or both, depending on the model (<see cref="MeshGeneratorCapabilities"/>).</summary>
+/// <summary>
+/// The input of <see cref="IMeshGenerator.GenerateAsync"/>: an image, several views (<see cref="Images"/>), a prompt, or both, depending on the model
+/// (<see cref="MeshGeneratorCapabilities"/>).
+/// </summary>
 public sealed record MeshGenerationRequest
 {
     /// <summary>The object to build, ideally one object on a plain background; <see langword="null"/> for a text-only request.</summary>
     public ImageInput? Image { get; init; }
+
+    /// <summary>
+    /// Several views of one scene or object, for reconstruction models that take more than one (<see cref="MeshGeneratorCapabilities.MaxImages"/>; VGGT: photos
+    /// from different viewpoints, the first view sets the world frame). When set and not empty it replaces <see cref="Image"/>; a single-image model takes its
+    /// first entry. <see langword="null"/> or empty uses <see cref="Image"/> alone.
+    /// </summary>
+    public IReadOnlyList<ImageInput>? Images { get; init; }
 
     /// <summary>A description of the object; <see langword="null"/> or empty for an image-only request.</summary>
     public string? Prompt { get; init; }
@@ -19,4 +29,7 @@ public sealed record MeshGenerationRequest
     /// the model find the background itself.
     /// </summary>
     public byte[]? ForegroundAlpha { get; init; }
+
+    /// <summary>The views of this request: <see cref="Images"/> when it has any, else <see cref="Image"/> alone, else none.</summary>
+    public IReadOnlyList<ImageInput> Views => Images is { Count: > 0 } images ? images : Image is { } image ? [image] : [];
 }

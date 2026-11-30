@@ -100,7 +100,7 @@ chat model to answer from the passages with citations. Reads PDF, Word, PowerPoi
 classification, object detection, segmentation, depth estimation, OCR, upscaling, audio, embeddings, time series, 3D, bio,
 robotics) with the number of library and resident models of that kind. The engine runs text generation (the chat page), speech to
 text (Transcribe), text to speech (Speak), image generation (Image), the image models (classification, embedding, object detection,
-depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), 3D (image to mesh with TripoSR; *Images* →
+depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), 3D (image to mesh with TripoSR, multi-view reconstruction with VGGT; *Images* →
 *3D*) and embeddings today. The cards of the runnable kinds open their page; the other kinds say
 *Not yet supported* and their buttons lead to the library filtered to that kind and to Discover filtered to that model type. When
 the engine gains a kind, its card opens a page of its own, built from the shared pieces described under *Inference pages* below.
@@ -768,7 +768,7 @@ number of rows unless set, a longer horizon pads the future with unknown values 
 
 **3D** (`3d-generation`, `IMeshGenerator`; under *Images*). The page for image-to-3D and reconstruction models. The engine runs TripoSR
 (`stabilityai/TripoSR`: add the downloaded folder, or its `model.ckpt`, to the library; the library recognizes it by its checkpoint, it has no
-`config.json`); Hunyuan3D, TRELLIS and VGGT are planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
+`config.json`) and VGGT (`facebook/VGGT-1B`: the downloaded folder with `config.json` and `model.safetensors`); Hunyuan3D and TRELLIS are planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
 a prompt; a text-only model hides the image. The options are *Detail* (the marching-cubes grid: 128, 256, 384 or 512 cells per side), *Remove background* (see below),
 *Object size* (the share of the image the object fills after cropping) and, for models that denoise (`Denoises`: Hunyuan3D, TRELLIS), *Steps*, *Guidance*
 and *Seed*; presets *Draft*, *Default* and *Fine*. The result is shown in an orbit viewer (`Controls/MeshViewer`, drawn by the software rasterizer
@@ -787,6 +787,14 @@ transparency*) — is its own matte, as in TripoSR's `run.py`, which skips rembg
 3D model as `ForegroundAlpha` and no background model runs (the picker hides; the file's alpha wins over a resident matting model because the
 user cut the object out on purpose). The run keeps `cutout.png` and records `background: file alpha`. With *Remove background* off the alpha is
 dropped, as `run.py --no-remove-bg` converts to RGB. Turn *Remove background* off for an image that is already cut out on gray.
+Multi-view reconstruction models (VGGT; `MeshGeneratorCapabilities.MaxImages` > 1, the model line says *1 to 32 views to point cloud*) take further views
+of the same scene: under the image, *Add views…* picks several files at once (each further view is an input block of its own: drop a file on it, choose
+another, or *Remove* it to drop it from the list), *Remove views* clears them, and the line beside them counts the views against the model's limit (the
+hint under *Generate* says when there are too many). The first image is the first view and sets the world frame. For these models the mesh settings
+(*Detail*, *Remove background*, *Object size*) and the background model hide; instead *Drop least confident* (the share of the least confident pixels left
+out of the point cloud, default 50 %), *Points from* (*Depth + cameras*, VGGT's more accurate branch, or the *Point map*) and *Fit views* (*Crop* to the
+model's width, or *Pad* to a square with white) apply. The run sends `MeshGenerationRequest.Images`, records `views` and every file name as its input,
+and shows and keeps the coloured point cloud like a mesh (`mesh.ply` / `mesh.glb`).
 
 ![3D](images/studio/studio-3d.png)
 

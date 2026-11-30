@@ -58,6 +58,7 @@ public static class TaskServiceCollectionExtensions
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, ObjectDetectorFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, DepthEstimatorFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, TriplaneMeshGeneratorFactory>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, MultiViewReconstructionFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, SemanticSegmenterFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, AudioCodecFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, VoiceActivityDetectorFactory>());

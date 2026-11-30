@@ -42,6 +42,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddModelAdapter<DepthEstimationAdapter>()
                 .AddModelAdapter<Da3DepthAdapter>()
                 .AddModelAdapter<TripoSrAdapter>()
+                .AddModelAdapter<VggtAdapter>()
                 .AddModelAdapter<RfDetrAdapter>()
                 .AddModelAdapter<SegformerAdapter>()
                 .AddModelAdapter<BiRefNetAdapter>()

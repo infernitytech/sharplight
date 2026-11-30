@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:td="using:Sharplight.Studio.ViewModels.ThreeD"
              xmlns:iv="using:Sharplight.Studio.Views.Inference"
+             xmlns:inf="using:Sharplight.Studio.ViewModels.Inference"
              xmlns:vmi="using:Sharplight.Studio.ViewModels"
              xmlns:c="using:Sharplight.Studio.Controls"
              x:Class="Sharplight.Studio.Views.ThreeDPage"
@@ -21,6 +22,27 @@
             <Panel IsVisible="{Binding AcceptsImage}">
               <iv:ImageInputView DataContext="{Binding Source}" />
             </Panel>
+            <!-- Multi-view reconstruction models (VGGT): further views of the same scene after the first image. -->
+            <StackPanel Spacing="8" IsVisible="{Binding AcceptsViews}">
+              <ItemsControl ItemsSource="{Binding ExtraViews}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="8" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="inf:ImageInputViewModel">
+                    <iv:ImageInputView />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="6">
+                <Button Classes="small" Content="Add views…" Command="{Binding AddViewsCommand}"
+                        ToolTip.Tip="Add more photos of the same scene from other viewpoints (several files at once)" />
+                <Button Classes="small" Content="Remove views" Command="{Binding ClearViewsCommand}" />
+                <TextBlock Classes="caption" Text="{Binding ViewsSummary}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              </WrapPanel>
+            </StackPanel>
             <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding UsesFileAlpha}"
                        Text="The image is already cut out: with Remove background on, its transparency is the object's outline and no background model runs." />
             <StackPanel Spacing="4" IsVisible="{Binding CanUseBackgroundModel}">
