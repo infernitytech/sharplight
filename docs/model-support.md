@@ -4929,6 +4929,15 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   (`--trace`). The essay changes at "1440" vs "1440,". The speculative texts for k = 1, 2 and 3 equal one another, so on CUDA the
   speculative compile's single rows of this model are not bit-identical to the plain compile's (see CLAUDE.md on row invariance). The
   draft head itself cannot change verified tokens.
+  Follow-up #485: both cases already match on main. A bisect of the Russian prompt (CLI, k = 0 / 1) puts the fix at #438 (explicit fma taps
+  in the causal conv1d of the Gated DeltaNet layers, whose plain sums NVRTC contracted differently in the session, multi-sequence and
+  rollback compiles); SpecBench's essay (49 prompt tokens, `--dump`) is identical at k = 0-3 as well. `VerificationRowInvarianceTests` on the
+  cut Q4_K_M (layers 0-3 and 7, 16 experts) then found two more session vs speculative-decoder differences in the prompt's logits on CUDA,
+  both fixed: multi-sequence compiles split the keys of `fa_mqa` (latent attention) for steps up to 64 rows and the session only up to 4,
+  so prompt chunks of 33-64 rows (more than one 32-key tile) rounded differently (now both split up to 64 rows); and with 7 drafts (8 invariant rows) the q / gate /
+  kv_down projections of the latent layers shared one f16 activation copy (their first GEMM rows all became 9; 5 / 5 / 9 in the session),
+  which formed a multi-output K-quant GEMM with another K split. Prompts of 9-700 tokens with 1, 3 and 7 drafts are now bit-identical to the
+  session. Vulkan was not available on the RTX PRO 4500 machine: #555.
 - Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
 
 ## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)
