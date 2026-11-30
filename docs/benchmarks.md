@@ -26299,6 +26299,71 @@ mode; all four modes in the raw files), main 5e5f56ff against this branch in the
 Checks on CUDA: `*RowInvariance*` (Sharplight.Vulkan.Tests with `SHARPLIGHT_TEST_PROVIDER=cuda`, 181 tests), MatMulTests / FusionTests /
 MoeTests / MatMulEpilogueTests (437), Families `VerificationRowInvarianceTests` and `IntDotAccuracyTests` (Qwen3-0.6B Q8_0 / Q4_K_M; the large models skip): all pass.
 
+### 218.4 Ada (RTX 4090, #446): the matvec serves 5-8 rows, one weight row per workgroup for smaller matmuls
+
+One RTX 4090 (24 GB, 128 SMs, sm_89, driver 610.57.04), CUDA provider; the other GPU's jobs shared the host. `sweep.sh` as in §218.3
+(with 5 rows), raw data `bench/results/s218/ada`; `rows.sh` there measures the weight rows per workgroup (`rows_per_workgroup.txt`).
+Gemma 4 31B Q4_K_M fits 24 GB with `--slots 8 --ctx 512`. Cells: logits-mode wall ms min / GPU ms min. "main" is d69b18b1 (after
+#217), "before #217" 5e5f56ff; on both the default takes the skinny GEMM at 5-8 rows, `KQ_SKINNY=0` the matvec. The #446 rows ran
+later, with more load on the host, so compare their GPU times.
+
+| model, rows | 1 | 2 | 3 | 4 | 5 | 6 | 8 |
+|---|---|---|---|---|---|---|---|
+| Gemma 4 31B Q4_K_M, before #217 | 22.66 / 22.45 | 23.55 / 23.10 | 26.88 / 26.24 | 27.68 / 26.73 | 39.84 / 38.75 | 40.39 / 39.09 | 41.54 / 39.76 |
+| before #217, `KQ_SKINNY=0` | 22.67 / 22.46 | 23.61 / 23.16 | 27.01 / 26.37 | 27.81 / 26.83 | 47.53 / 46.44 | 48.49 / 47.21 | 50.08 / 48.40 |
+| main | 22.00 / 21.80 | 22.83 / 22.39 | 24.18 / 23.53 | 25.10 / 24.17 | 39.91 / 38.84 | 40.42 / 39.12 | 41.57 / 39.78 |
+| main, `KQ_SKINNY=0` | 21.98 / 21.78 | 22.83 / 22.39 | 24.14 / 23.50 | 25.06 / 24.18 | 30.33 / 29.22 | 31.34 / 30.04 | 32.89 / 31.18 |
+| #446 | (as main) | 22.83 / 22.39 | 24.04 / 23.42 | 25.00 / 24.11 | **29.51 / 28.33** | **30.86 / 29.22** | **32.72 / 30.52** |
+| Qwen3.8 27B Q4_K_M, before #217 | 19.06 / 18.86 | 20.33 / 19.92 | 23.63 / 22.99 | 24.39 / 23.59 | 35.71 / 34.67 | 36.27 / 35.04 | 37.56 / 35.99 |
+| before #217, `KQ_SKINNY=0` | 19.05 / 18.85 | 20.36 / 19.93 | 23.69 / 23.06 | 24.43 / 23.60 | 36.36 / 35.29 | 36.93 / 35.72 | 38.32 / 36.66 |
+| main | 18.87 / 18.66 | 19.74 / 19.33 | 21.36 / 20.76 | 22.14 / 21.35 | 35.70 / 34.63 | 36.32 / 35.05 | 37.58 / 36.01 |
+| main, `KQ_SKINNY=0` | 18.86 / 18.66 | 19.74 / 19.32 | 21.36 / 20.76 | 22.10 / 21.32 | 26.61 / 25.56 | 27.53 / 26.25 | 28.96 / 27.38 |
+| #446 | (as main) | 19.84 / 19.33 | 21.36 / 20.61 | 22.21 / 21.20 | **26.01 / 24.69** | **26.90 / 25.41** | **28.74 / 26.59** |
+| Qwen3-8B Q4_K_M, before #217 | 6.12 / 6.00 | 6.42 / 6.14 | 7.51 / 7.12 | 7.69 / 7.18 | 9.64 / 9.04 | 9.82 / 9.11 | 10.25 / 9.26 |
+| before #217, `KQ_SKINNY=0` | 6.12 / 5.99 | 6.43 / 6.15 | 7.52 / 7.13 | 7.70 / 7.20 | 11.38 / 10.76 | 11.53 / 10.81 | 12.11 / 11.12 |
+| main | 5.99 / 5.86 | 6.28 / 6.00 | 6.88 / 6.49 | 7.13 / 6.63 | 9.64 / 9.02 | 9.80 / 9.09 | 10.28 / 9.25 |
+| main, `KQ_SKINNY=0` | 5.99 / 5.85 | 6.27 / 5.99 | 6.89 / 6.50 | 7.13 / 6.64 | 8.78 / 8.17 | 9.08 / 8.36 | 9.66 / 8.65 |
+| #446 | (as main) | 6.34 / 5.99 | 6.87 / 6.42 | 7.16 / 6.57 | **8.72 / 7.97** | **9.06 / 8.19** | **9.77 / 8.51** |
+| Qwen3-8B Q5_K_M, #446, `KQ_SKINNY=1` | | | 7.73 / 7.29 | 7.95 / 7.42 | 9.91 / 9.24 | 10.17 / 9.31 | 10.54 / 9.46 |
+| #446 | | | 7.72 / 7.29 | 7.97 / 7.42 | **9.35 / 8.66** | **9.71 / 8.89** | **10.34 / 9.23** |
+
+* #217 takes 1-4-row steps down 1-10 % on Ada (Gemma 4 rows 27.7 → 25.1 ms): smaller than Blackwell's 27 %, because the one-row layout
+  of #4 was measured here.
+* At 5-8 rows the matvec beats the skinny GEMM clearly, so K-quants on Ada keep it up to 8 rows (`KQuantSkinnyFromFiveRows` is false where
+  `native_gemm_int8_preferred` is set, compute capability 8.9). Against main: Gemma GPU time -27 / -25 / -23 % at 5 / 6 / 8 rows,
+  27B -29 / -28 / -26 %, 8B -12 / -10 / -8 %, Q5_K_M 8B -6 / -5 / -2 %. The tie on Blackwell stays the skinny GEMM.
+  `SHARPLIGHT_CUDA_KQ_SKINNY=0|1` forces either on any card. Steps of 5-8 rows therefore quantize their activations on Ada, as 2-4-row
+  steps do.
+* Weight rows per workgroup, per-kernel minima (µs):
+
+| kernel | 4 rows: 1 row / 2 rows | 8 rows: 1 row / 2 rows |
+|---|---:|---:|
+| dual gate / up [5376→21504]x2 Q4_K | 150.5 / 160.4 | 178.5 / 209.6 |
+| down [21504→5376] Q6_K | 111.6 / 110.4 | 163.8 / 134.9 |
+| down [12288→4096] Q6_K (8B) | 54.2 / 59.0 | 83.6 / 75.4 |
+| head [5376→262144] Q4_K | 856.4 / 883.7 | 1260.5 / 1052.0 |
+| head [4096→151936] Q6_K | 553.0 / 559.5 | 732.0 / 576.4 |
+| [21504→5376] Q4_K | 75.8 / 74.8 | 101.2 / 91.1 |
+| [5376→16384] Q4_K | 59.4 / 61.4 | 89.1 / 77.0 |
+| [16384→5376] Q4_K | 57.3 / 58.4 | 71.3 / 73.1 |
+| [5120→12288] Q4_K (27B) | 43.6 / 45.0 | 58.3 / 59.4 |
+| [5376→8192] Q4_K | 31.6 / 34.4 | 44.0 / 47.1 |
+| [8192→5376] Q4_K | 30.7 / 33.8 | 42.0 / 44.9 |
+| [5120→6144] Q4_K (27B) | 27.4 / 26.5 | 36.9 / 43.4 |
+| [5376→4096] Q4_K | 19.5 / 19.5 | 28.4 / 31.1 |
+| [4096→4096] Q4_K (8B) | 14.3 / 16.4 | 22.5 / 24.6 |
+| [12288→4096] Q5_K / [4096→4096] Q5_K (8B) | 43.0 / 43.0, 17.4 / 19.3 | 49.2 / 53.2, 23.6 / 27.6 |
+
+  Two rows at 2 rows and four rows at 4-8 lose nearly everywhere (`rows_per_workgroup.txt`). So on Ada `IntDotLayout` takes one row at
+  4 rows for every single matmul (Blackwell's two for Q6_K and heads tie or lose up to 5 %), and at 8 rows one for Q4_K / Q5_K below 64 Mi
+  weights (K x N), two otherwise. Q8_0's matvec ends at 4 rows, where two rows lose or tie (Qwen3-8B Q8_0). 8-row steps gain 2-3 % of GPU
+  time over #217's rule.
+  The K split, and so every sum, is unchanged.
+
+Checks on CUDA (RTX 4090): `*RowInvariance*` (Sharplight.Vulkan.Tests, `SHARPLIGHT_TEST_PROVIDER=cuda`, 391 tests), MatMulTests / FusionTests /
+MoeTests / MatMulEpilogueTests / DualGemmTests (485), Families `VerificationRowInvarianceTests`, `SpeculativeRowInvarianceTests` and
+`IntDotAccuracyTests` (13 pass, 8 skip for absent or large models): all pass.
+
 ## 219. ONNX LinearAttention, grouped query heads: the key/value-head work once per key/value head (`KV_SHARED`; 32 query heads over 8 of 128, T = 4096: GPU time 2.08 → 1.80 ms gated delta, 1.48 → 1.31 ms gated; wall 6.28 → 6.02 / 5.67 → 5.50 ms; Vulkan GPU time −8 … −12 %); one state per key/value head not built (RTX PRO 4500 Blackwell, CUDA) (2026-11-29)
 
 Issue #277 (follow-up of §159). Since §159 grouped query heads (q_heads = r·kv_heads) run as r virtual heads per key/value head
