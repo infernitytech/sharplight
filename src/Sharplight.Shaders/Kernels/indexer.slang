@@ -24,6 +24,9 @@
 // lists the candidates in parallel.
 // KEY_NVFP4: the cache rows hold [NVFP4-rounded key | raw key] (2D values); positions are scored with the rounded half, GROUP_MEAN averages
 // the raw half and rounds the mean to NVFP4 per 16 channels (no POOL_NORM / POOL_ROPE).
+// POOL_MROPE (with POOL_ROPE): the pooled / mean key rotates at the M-RoPE positions of its group's first cache row, read from `ppos`
+// (f32 [ctx, 1, 4], the position cache: same rows as the keys), rotated pair i taking axis pool_axis(i) (sections PSEC0..PSEC3, PIMROPE:
+// interleaved, the Rope op's rules) instead of the group's first position.
 // KV_COMP > 1: the keys are a compressed cache (see seq_row_c): a row at position p sees its entries [0, (p + 1) / KV_COMP), CTX counts entries.
 // Macros: H, D (multiple of 8), BUDGET, GROUP, GROUP_POOLED, GROUP_MEAN / POOL_NORM / POOL_EPS / POOL_ROPE (even) / POOL_BASE / POOL_GPTJ / POOL_LAST,
 // LOCAL, TAIL, OWN_GROUP, PER_HEAD, WIDTH, CTX (positions per row: the per-sequence context),
@@ -40,6 +43,9 @@
 #endif
 #ifndef KEY_NVFP4
 #define KEY_NVFP4 0
+#endif
+#ifndef POOL_MROPE
+#define POOL_MROPE 0
 #endif
 
 #if PER_HEAD
@@ -83,6 +89,7 @@ struct IndexerParams
     float* gate;
     float* pnorm;   // GROUP_POOLED with POOL_NORM: the pooled key's norm weight [D]
     int* cand;   // CAND_GROUP: [T, CAND_M] candidate positions
+    float* ppos;   // POOL_MROPE: the position cache [ctx, 1, 4] (time, row, column, extra of each key cache row)
     float* scores;
     int* out;
     uint* rt;
@@ -134,6 +141,39 @@ uint64_t key_row(IndexerParams p, uint slot, uint j)
     return j;
 #endif
 }
+
+#if POOL_ROPE > 0
+#if POOL_MROPE
+// The position axis of rotated pair i (llama.cpp's M-RoPE sector rules, as rope.slang's axis_for_pair).
+uint pool_axis(uint i)
+{
+    const uint secDims = PSEC0 + PSEC1 + PSEC2 + PSEC3;
+    uint sector = i % secDims;
+#if PIMROPE
+    if (sector % 3 == 1 && sector < 3 * PSEC1) return 1;
+    if (sector % 3 == 2 && sector < 3 * PSEC2) return 2;
+    if (sector % 3 == 0 && sector < 3 * PSEC0) return 0;
+    return 3;
+#else
+    if (sector < PSEC0) return 0;
+    if (sector < PSEC0 + PSEC1) return 1;
+    if (sector < PSEC0 + PSEC1 + PSEC2) return 2;
+    return 3;
+#endif
+}
+#endif
+
+// The position rotated pair i of group g's pooled / mean key rotates at: the group's first position, or with POOL_MROPE the stored position
+// of its first cache row on the pair's axis.
+float pool_position(IndexerParams p, uint slot, uint g, uint i)
+{
+#if POOL_MROPE
+    return p.ppos[key_row(p, slot, g * GROUP) * 4 + pool_axis(i)];
+#else
+    return float(g * GROUP);
+#endif
+}
+#endif
 
 void load_key8(IndexerParams p, uint64_t row, uint chunk, out float v[8])
 {
@@ -333,12 +373,11 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
 #if POOL_ROPE > 0
     {
         uint first = POOL_LAST ? D - POOL_ROPE : 0;
-        float position = float(g * GROUP);
         for (uint i = 0; i < POOL_ROPE / 2; i++)
         {
             uint a = first + (POOL_GPTJ ? 2 * i : i);
             uint b = first + (POOL_GPTJ ? 2 * i + 1 : i + POOL_ROPE / 2);
-            float theta = position * pow(float(POOL_BASE), -2.0 * float(i) / float(POOL_ROPE));
+            float theta = pool_position(p, slot, g, i) * pow(float(POOL_BASE), -2.0 * float(i) / float(POOL_ROPE));
             float cs = cos(theta);
             float sn = sin(theta);
             float x0 = pk[a];
@@ -445,7 +484,6 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
         if (c * 8 < POOL_ROPE)
         {
             // Neox pairs (i, i + R/2): each rotated channel needs its partner, half a rotation away (possibly in another chunk).
-            float position = float(g * GROUP);
             float rotated[8];
             [ForceUnroll]
             for (uint e = 0; e < 8; e++)
@@ -460,7 +498,7 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
                     mean_chunk(p, slot, g, partner / 8, true, rinv, o);
                     float other = o[partner % 8];
                     uint i = ch % (POOL_ROPE / 2);
-                    float theta = position * pow(float(POOL_BASE), -2.0 * float(i) / float(POOL_ROPE));
+                    float theta = pool_position(p, slot, g, i) * pow(float(POOL_BASE), -2.0 * float(i) / float(POOL_ROPE));
                     float cs = cos(theta);
                     float sn = sin(theta);
                     rotated[e] = low ? m[e] * cs - other * sn : m[e] * cs + other * sn;

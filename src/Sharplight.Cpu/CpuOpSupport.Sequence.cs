@@ -101,6 +101,11 @@ internal static partial class CpuOpSupport
             return OpSupport.No("IndexerTopK q and weights must be f32");
         }
 
+        if (selection.PoolRopePositions && ins[selection.PositionInput].Type != DataType.F32)
+        {
+            return OpSupport.No("IndexerTopK position cache must be f32");
+        }
+
         return IsKvCacheType(ins[1].Type) ? OpSupport.Yes : OpSupport.No($"IndexerTopK key cache type {ins[1].Type} (f32 or f16)");
     }
 

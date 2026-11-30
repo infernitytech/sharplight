@@ -284,6 +284,11 @@ public static partial class StandardOps
     /// (Qwen QSA block selection). Attributes <c>pool_rope_style</c> ("neox" default, or "gptj": interleaved pairs) and <c>pool_rope_last</c>
     /// (bool: the last R channels instead of the first) place the rotated channels (pooled groups only on the GPU).</item>
     /// </list>
+    /// Attribute <c>pool_rope_sections</c> (int[4], with <c>pool_rope_dims</c>, pooled or mean groups): M-RoPE pooled keys (Hunyuan v4 Flash
+    /// after an image, llama.cpp's <c>pool_pos</c>): an extra input after the pool inputs (and the candidates), the position cache f32 [ctx, 1, 4]
+    /// (the positions [time, row, column, extra] each cache row was rotated at, written by a CacheWrite next to the key cache; same rows, slots
+    /// and blocks), and a group's key rotates at its first row's positions, rotated pair i taking the axis of the <c>Rope</c> op's sections
+    /// (attribute <c>pool_rope_interleaved</c> as its <c>interleaved</c>) instead of the group's first position on every pair.
     /// Attribute <c>own_group</c> (bool, with <c>tail</c>, pooled or mean groups): the row's own group is never a candidate, even when complete;
     /// the tail lists all its visible positions (G entries), so the output is [T, k + G] (Hunyuan v4 Flash: the best k / G earlier pools plus the
     /// query's own pool).
@@ -306,7 +311,7 @@ public static partial class StandardOps
     /// Multi-sequence and paged forms as <see cref="CachedAttention"/> (sequence rows [T, 4], runs [U, 4], optional block table; attributes
     /// <c>slots</c>, <c>block_size</c>): row t sees the positions [0, position] of its slot.
     /// </summary>
-    public static readonly OpSchema IndexerTopK = new("IndexerTopK", OpCategory.Composite, 2, 8, (i, a) =>
+    public static readonly OpSchema IndexerTopK = new("IndexerTopK", OpCategory.Composite, 2, 9, (i, a) =>
     {
         var selection = IndexerSelection.From(a);
         var rows = i[0].Shape[0];
