@@ -120,7 +120,14 @@ public class TinyQwenVlImageTests
         Assert.SkipUnless(File.Exists(refPath), $"{name} or its reference_image.json not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 256, ImageTokens = new ImageTokenLimits(null, 128) });
+        // The reference's greedy step 9 is a near tie (14.2145 vs 14.2117) that the default f16 KV cache flips on the CPU, Vulkan and CUDA; with an
+        // f32 cache all three reproduce its margin and the whole continuation (#173).
+        bool f32Kv = name == "tiny-random-paligemma2-vl";
+        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions
+        {
+            Devices = [slot!], ContextLength = 256, ImageTokens = new ImageTokenLimits(null, 128),
+            KvCacheType = f32Kv ? Sharplight.Tensors.DataType.F32 : null,
+        });
         CheckImagePrompt(model, refPath, name, gpu);
     }
 
@@ -259,7 +266,7 @@ public class TinyQwenVlImageTests
         }
 
         // A near tie of the reference (top-2 margin within twice the logit tolerance) may flip: the runner-up is accepted there and the
-        // continuations part, so the comparison stops at that step (tiny-random-paligemma2-vl's step 9 has a margin of 0.003, #158).
+        // continuations part, so the comparison stops at that step (#158).
         int compared = greedy.Length;
         if (r.TryGetProperty("greedy_margins", out var marginsJson) && r.TryGetProperty("greedy_runner_up", out var runnerUpJson))
         {
