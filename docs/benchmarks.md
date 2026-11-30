@@ -27165,19 +27165,23 @@ uncapped).
 besides weights stays under 24 values' worth (about 21 measured; 44 or more with `SHARPLIGHT_SHARED_SEGMENT_IO=0`, so the test fails there). Metal was not touched and not
 tested.
 
-## 234. Qwen3-8B-FP8, Llama-3.1-8B bf16 and gpt-oss-20b against vLLM 0.33 on the RTX PRO 6000, every run gated on the other processes' SM use: serving 0.93-1.03x of vLLM's throughput at 16 and 64 streams (§116.1's 1.23-1.28x at 16, taken under desktop load, does not hold), pp8192 0.95-0.99x, decode 1.08-1.28x (2026-11-30)
+## 234. Qwen3-8B-FP8, Llama-3.1-8B bf16 and gpt-oss-20b against vLLM 0.33 on the RTX PRO 6000, every run gated on the other processes' SM use: serving 0.95-1.03x of vLLM's throughput at 16 and 64 streams (§116.1's 1.23-1.28x at 16, taken under desktop load, does not hold), pp8192 0.95-0.99x, decode 1.08-1.28x (2026-11-30)
 
 Issue #61 (from §116 and §116.4). RTX PRO 6000 Blackwell Max-Q (188 SMs, 300 W cap, driver 610.57.04), CUDA provider at `main`
 `1c8fbc12`; vLLM 0.33.0 (torch 2.14) in `~/.venvs/vllm` with `VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0`. The Llama
 checkpoint is the `unsloth` mirror of §116. Raw output in [`bench/results/s234/`](../bench/results/s234). No engine code changed.
 
 **Gate.** The card also drives a desktop (compositor, a browser that animates), which uses 0-60 % of the SMs in bursts. `bench/s234_gate.sh`
-starts a run only when the other processes' `nvidia-smi pmon` SM use is <= 6 % over 10 s. It keeps a run only when that use, averaged over the
-seconds in which the engine works (`bench/s234_foreign.py`), is <= 6 %, and repeats it otherwise (up to 4 tries; one cell needed three such attempts). The limit was set before the
+starts a run only when the other processes' `nvidia-smi pmon` SM use is <= 6 % over 10 s (and, for the repeated Qwen3-8B-FP8 serving runs, the host's 1 min load average <= 4). It keeps a run only when that use, averaged over the
+seconds in which the engine works (`bench/s234_foreign.py`), is <= 6 %, and repeats it otherwise (up to 4 tries per invocation; Sharplight's second Llama gap run took three invocations, 10 tries in total). The limit was set before the
 first gated run and is the same for both engines. Rejected runs are in `*/disturbed*/`, the ungated first queue in `ungated/`.
-Kept runs: 0.8-6.0 % on average, single seconds up to 36 % (`*.foreign.txt`). Limits of the gate: the GPU is never fully quiet; a Sharplight
-gap run is busy for only 2-8 of pmon's seconds, so its average is coarse (Llama needed 4 + 10 tries, vLLM's 20-35 s runs 1 or 2); another
-agent's builds ran on the host (load average 1-6); the card was power-capped (285-300 W, 86-90 °C) in all serving runs.
+Kept runs: 0.0-6.0 % on average, single seconds up to 36 % (`*.foreign.txt`). Limits of the gate: the GPU is never fully quiet; a Sharplight
+gap run is busy for only 2-8 of pmon's seconds, so its average is coarse (Llama needed 4 + 10 tries, vLLM's 20-35 s runs 1 or 2); the
+card was at its power cap in all serving runs (median 300 W while busy, samples up to 306 W; peaks of 86-90 °C).
+Host load: another agent's builds ran now and then. The kept runs' 1 min load average at start / end (`*.load`) is 0.5-5.4 except for the
+`gap_r1` Llama runs (Sharplight 12.0 / 9.9, vLLM 8.9 / 4.6; the second runs, at 2-3, agree for Sharplight) and Sharplight's `gap_r2` Qwen
+run (5.7 / 6.9). The first Qwen3-8B-FP8 serving pair had 22.4 / 17.1 for Sharplight against 6.3 / 3.0 for vLLM; it is kept in
+`serve/disturbed_hostload/` and replaced by two passes at 1.2-3.8 (`serve_qwen_a`, `serve_qwen_b`, engine order reversed in the second).
 
 vLLM's gpt-oss-20b takes FlashInfer's attention (sliding windows; FLASH_ATTN is not offered), which is JIT-compiled: without nvcc it fails
 to start. It ran with `CUDA_HOME=~/.local/cuda-13.2 NVCC_CCBIN=g++-15`. The other two use FLASH_ATTN without a toolkit, as in §116 / §143.
@@ -27203,14 +27207,14 @@ Qwen3-8B-FP8 agrees with §143 (1.09 / 1.07 / 1.01x); the 2nd run's pp8192 and 8
 and vLLM's 1st pp2048 were hit by bursts inside the accepted average. Consistent deficits: Llama bf16 prefill at 2,048 and 8,192 rows
 (0.94 / 0.95x) and gpt-oss-20b at 8,192 (0.97x).
 
-### 234.2 Serving (`bench/s16_serve.sh`, one server per engine, 3 rounds each of ~250 + 128 tokens, ms are medians of the rounds)
+### 234.2 Serving (`bench/s16_serve.sh`, 3 rounds per server of ~250 + 128 tokens, ms are medians of the rounds; Qwen3-8B-FP8: two servers per engine, 6 rounds)
 
-| | streams | tok/s, 3 rounds | TTFT p50 / p95 | ITL mean | p50 | p95 | p99 | tok/s ratio |
+| | streams | tok/s, 3 rounds (Qwen: pass a; b) | TTFT p50 / p95 | ITL mean | p50 | p95 | p99 | tok/s ratio |
 |---|---:|---|---:|---:|---:|---:|---:|---:|
-| Qwen3-8B-FP8, Sharplight | 16 | 1500, 1619, 1556 | 65 / 171 | 9.63 | 8.7 | 10.5 | 35.0 | **0.93x** (0.89-1.03) |
-| vLLM | 16 | 1571, 1681, 1675 | 176 / 181 | 8.34 | 8.3 | 9.3 | 10.1 | |
-| Sharplight | 64 | 4068, 4070, 4023 | 175 / 602 | 13.78 | 10.7 | 19.0 | 87.1 | **1.03x** (1.02-1.04) |
-| vLLM | 64 | 3955, 3953, 3906 | 511 / 686 | 12.71 | 10.9 | 12.8 | 28.3 | |
+| Qwen3-8B-FP8, Sharplight | 16 | 1537, 1510, 1492; 1679, 1672, 1658 | 67 / 157 | 9.40 | 8.7 | 9.6 | 34.1 | **0.95x** (0.93-0.99) |
+| vLLM | 16 | 1583, 1570, 1551; 1786, 1779, 1771 | 169 / 174 | 8.39 | 8.3 | 8.9 | 9.5 | |
+| Sharplight | 64 | 3788, 3810, 3787; 4246, 4217, 4198 | 177 / 642 | 14.07 | 10.9 | 19.0 | 88.2 | **1.02x** (1.00-1.04) |
+| vLLM | 64 | 3731, 3685, 3671; 4217, 4196, 4157 | 546 / 684 | 12.78 | 11.0 | 12.2 | 55.5 | |
 | Llama-3.1-8B bf16, Sharplight | 16 | 1157, 1176, 1174 | 70 / 300 | 12.73 | 11.6 | 22.9 | 23.8 | **1.03x** (1.01-1.04) |
 | vLLM | 16 | 1146, 1136, 1129 | 182 / 266 | 12.61 | 12.1 | 13.3 | 14.2 | |
 | Sharplight | 64 | 2714, 2731, 2712 | 286 / 1016 | 20.37 | 15.1 | 19.2 | 142.5 | **0.97x** (0.96-0.98) |
@@ -27220,17 +27224,24 @@ and vLLM's 1st pp2048 were hit by bursts inside the accepted average. Consistent
 | Sharplight | 64 | 4784, 4814, 4662 | 147 / 515 | 11.71 | 9.1 | 12.7 | 73.1 | **0.96x** (0.92-0.99) |
 | vLLM | 64 | 5071, 4995, 4877 | 416 / 553 | 9.91 | 8.5 | 10.3 | 21.2 | |
 
-The ratio is of the medians; in brackets lowest over highest round and the reverse. No request errors; every text check clean.
+The ratio is of the medians; in brackets lowest over highest round and the reverse (Qwen: within one pass, widest of both). No request errors; every text check clean.
 
-- Throughput is level (0.93-1.03x). **§116.1's 1.23-1.28x at 16 streams does not hold**: Sharplight's 1,613-1,684 tok/s there are near
-  today's 1,500-1,619, while vLLM, measured under the desktop load, had 1,313-1,318 and now has 1,571-1,681.
-- The median first token takes 0.31-0.42x of vLLM's time at every point. The price is the token-latency tail: ITL p99 24-35 against 8-14 ms
-  at 16 streams, 73-143 against 21-34 ms at 64 (prompts ride the decode steps, §114.7).
+- Throughput is level (0.95-1.03x). **§116.1's 1.23-1.28x at 16 streams does not hold**: Sharplight's 1,613-1,684 tok/s there are near
+  today's 1,492-1,679, while vLLM, measured under the desktop load, had 1,313-1,318 and now has 1,551-1,786.
+- The median first token takes 0.31-0.42x of vLLM's time at every point. The price is the token-latency tail: ITL p99 24-34 against 8-14 ms
+  at 16 streams, 73-143 against 21-55 ms at 64 (prompts ride the decode steps, §114.7).
+- Qwen3-8B-FP8 at 16 streams is the one 16-stream deficit, 0.96x in pass a and 0.94x in pass b; at 64 it is 1.03 / 1.00x. The first pair
+  with the loaded host gave 0.93 / 1.03x, so the host load was not what caused the deficit. Pass b (other processes 0.0-0.3 % of the SMs)
+  is 11-14 % faster than pass a (3.7-4.3 %) for both engines: ratios compare within a pass, absolute tok/s between passes do not. vLLM's
+  pass-a run needed three tries (the rejected ones, 7.2-7.7 %, are in `serve_qwen_a/disturbed/`).
 - The load matters more than the gap: the ungated queue (`ungated/`) gave 0.87 / 0.91x for Qwen and 0.92 / 0.86x for Llama at 16 / 64
   streams. There the other processes used 10.1 / 11.4 % of the SMs during Sharplight's runs and 2.6 / 0.6 % during vLLM's.
 
 ### 234.3 Reproduce
 
 ```bash
+export MODELS=qwen3-8b-fp8   # the two Qwen passes
+ENGINES="sharplight vllm" bench/s234_gate.sh serve serve_qwen_a; ENGINES="vllm sharplight" bench/s234_gate.sh serve serve_qwen_b
+unset MODELS
 bench/s234_gate.sh gap gap_r1; bench/s234_gate.sh serve serve; bench/s234_gate.sh gap gap_r2   # re-run a cell: MODELS=... ENGINES=...
 ```

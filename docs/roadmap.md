@@ -180,9 +180,9 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   6K; per-device gate: #205); one 8,192-row pass takes 11-13 % off the attention but only 1.7 % off the wall time, so
   `AutomaticMaxBatchTokens` stays 2,048 (serving steps would hold the other streams 4x longer). `s42_gap.sh` needs
   `SL_ARGS="--provider cuda"` (the default provider is Vulkan).
-  Serving and the three gap tables on the RTX PRO 6000, runs gated on the desktop's SM use (§234, #61): tok/s at 16 / 64 streams 0.93 / 1.03x
+  Serving and the three gap tables on the RTX PRO 6000, runs gated on the desktop's SM use (§234, #61): tok/s at 16 / 64 streams 0.95 / 1.02x
   (Qwen3-8B-FP8), 1.03 / 0.97x (Llama-3.1-8B bf16), 1.03 / 0.96x (gpt-oss-20b) of vLLM 0.33 (§116.1's 1.23-1.28x, under desktop load, does not hold),
-  TTFT p50 0.31-0.42x, ITL p99 1.7-4.2x; pp512 / 2048 / 8192 1.09 / 1.15 / 0.99x, 1.10 / 0.94 / 0.95x, 1.23 / 1.09 / 0.97x, decode
+  TTFT p50 0.31-0.42x, ITL p99 1.6-4.2x; pp512 / 2048 / 8192 1.09 / 1.15 / 0.99x, 1.10 / 0.94 / 0.95x, 1.23 / 1.09 / 0.97x, decode
   1.08-1.28x. Open: Llama bf16 prefill from 2,048 rows, the ITL tail.
 - **Feed round 1 (§74)**: the verified feed's GGUF K-quant models fully on the GPU against llama.cpp b11177, CUDA and Vulkan (Gemma 4
   31B, Qwen3.8 27B, Qwen3-8B, all Q4_K_M). The largest gap was attention at head sizes above 128: Gemma 4's 512-wide global layers ran

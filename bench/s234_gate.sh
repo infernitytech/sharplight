@@ -1,21 +1,23 @@
 #!/bin/bash
 # Queue of docs/benchmarks.md section 234: bench/s42_gap.sh or bench/s16_serve.sh for three models and both engines, gated on the SM
-# use of other processes (nvidia-smi pmon): a run starts when it is <= LIMIT % over 10 s, and counts only when its mean over the seconds
-# in which the engine works (bench/s234_foreign.py) is <= LIMIT; otherwise it goes to disturbed/ and is repeated (4 tries).
+# use of other processes (nvidia-smi pmon): a run starts when it is <= LIMIT % over 10 s and the host's 1 min load average is <= MAX_LOAD,
+# and counts only when the SM mean over the seconds in which the engine works (bench/s234_foreign.py) is <= LIMIT; otherwise it goes to
+# disturbed/ and is repeated (4 tries). Only the Qwen3-8B-FP8 serving passes (serve_qwen_*) were taken with the load wait.
 # usage: s234_gate.sh <gap|serve> <outname>   env: MODELS, ENGINES, ROUNDS (3), CONCS ("16 64"), OUT_ROOT, MODEL_DIR, VLLM_VENV, LIMIT (6),
+#        MAX_LOAD (4),
 #        JIT_CUDA (toolkit with nvcc for FlashInfer, vLLM's attention for gpt-oss-20b)
 cd "$(dirname "$0")/.."
 export CUDA_VISIBLE_DEVICES=0 SHARPLIGHT_VK_DEVICES=0 VLLM_VENV=${VLLM_VENV:-$HOME/.venvs/vllm} VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0 QUIET_GPU=0
-R=${OUT_ROOT:-$PWD/bench/results/s234}; LIMIT=${LIMIT:-6}
+R=${OUT_ROOT:-$PWD/bench/results/s234}; LIMIT=${LIMIT:-6}; MAX_LOAD=${MAX_LOAD:-4}
 M=${MODEL_DIR:-$HOME/models/hfsnap}
 declare -A P=([qwen3-8b-fp8]=$M/Qwen3-8B-FP8 [llama-3.1-8b-bf16]=$M/Llama-3.1-8B-Instruct [gpt-oss-20b]=$M/gpt-oss-20b)
 MODELS=${MODELS:-"qwen3-8b-fp8 llama-3.1-8b-bf16 gpt-oss-20b"}
 KIND=$1; O=$R/$2; mkdir -p $O
 mon() { nvidia-smi pmon -s u -d 1 > $1.pmon.txt 2>&1 & MONP=$!; nvidia-smi --query-gpu=timestamp,clocks.sm,power.draw,temperature.gpu,utilization.gpu,clocks_event_reasons.active --format=csv -l 2 > $1.smi.txt 2>&1 & SMIP=$!; uptime > $1.load; }
 unmon() { kill $MONP $SMIP; wait $MONP $SMIP 2>/dev/null; uptime >> $1.load; }
-quiet() { # wait up to 20 min for foreign use <= LIMIT over 10 s
-  for i in $(seq 60); do nvidia-smi pmon -s u -d 1 -c 10 > $1; f=$(python3 bench/s234_foreign.py $1 | cut -d' ' -f1)
-    awk "BEGIN{exit !($f<=$LIMIT)}" && return; sleep 10; done; echo "never quiet ($f)"; }
+quiet() { # wait up to 20 min for foreign SM use <= LIMIT over 10 s and a 1 min load average of the host <= MAX_LOAD
+  for i in $(seq 60); do nvidia-smi pmon -s u -d 1 -c 10 > $1; f=$(python3 bench/s234_foreign.py $1 | cut -d' ' -f1); l=$(cut -d' ' -f1 /proc/loadavg)
+    awk "BEGIN{exit !($f<=$LIMIT && $l<=$MAX_LOAD)}" && return; sleep 10; done; echo "never quiet (foreign SM $f %, load $l)"; }
 run1() { # dir
   if [ $KIND = gap ]; then SL_ARGS="--provider cuda" bench/s42_gap.sh $1 $N $E ${P[$N]}; echo rc=$?
   else
