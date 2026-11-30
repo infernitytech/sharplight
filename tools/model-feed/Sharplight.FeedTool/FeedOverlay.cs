@@ -2,7 +2,7 @@ namespace Sharplight.FeedTool;
 
 /// <summary>
 /// Feed-only data that is not part of the verified catalog (<c>tools/model-feed/feed-overlay.json</c>): dependencies between packages,
-/// summaries, minimum server versions and listing state, by model (catalog entry id, shared by every variant package) and by package id.
+/// summaries, minimum server versions, ratings and listing state, by model (catalog entry id, shared by every variant package) and by package id.
 /// </summary>
 internal sealed record FeedOverlay
 {
@@ -15,8 +15,26 @@ internal sealed record FeedOverlay
     /// <summary>Defaults for every variant package of a model, by catalog entry id (a package entry overrides them field by field).</summary>
     public IReadOnlyDictionary<string, FeedOverlayPackage> Models { get; init; } = new Dictionary<string, FeedOverlayPackage>();
 
+    /// <summary>The first invalid rating of the overlay (<c>models.&lt;id&gt;</c> / <c>packages.&lt;id&gt;</c> and the problem), or <see langword="null"/>.</summary>
+    /// <returns>The error message, or <see langword="null"/>.</returns>
+    public string? Validate()
+    {
+        foreach (var (section, entries) in new[] { ("models", Models), ("packages", Packages) })
+        {
+            foreach (var (id, entry) in entries)
+            {
+                if (entry.Ratings?.Validate() is { } problem)
+                {
+                    return $"{section}.{id}: {problem}";
+                }
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
-    /// The overlay of one package: its own entry over its model's (summary, server and languages when the package sets them, dependencies of
+    /// The overlay of one package: its own entry over its model's (summary, server, languages and each rating field when the package sets them, dependencies of
     /// both, listed only when both are), or <see langword="null"/> when neither exists.
     /// </summary>
     /// <param name="entryId">Catalog entry id (the model group).</param>
@@ -37,6 +55,7 @@ internal sealed record FeedOverlay
             Server = package.Server ?? model.Server,
             Languages = package.Languages.Count > 0 ? package.Languages : model.Languages,
             Dependencies = [.. model.Dependencies.Where(dependency => package.Dependencies.All(own => own.Id != dependency.Id)), .. package.Dependencies],
+            Ratings = package.Ratings?.Over(model.Ratings) ?? model.Ratings,
             Listed = model.Listed && package.Listed,
         };
     }

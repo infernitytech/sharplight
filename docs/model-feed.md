@@ -56,6 +56,7 @@ manifest.sig           detached signature over the exact bytes of manifest.json
     "architecture": "qwen3", "parameters": 596049920, "quantization": "Q8_0", "contextLength": 40960,
     "languages": ["en", "zh"], "modalities": { "input": ["text"], "output": ["text"] }, "defaults": { "chatTemplate": "embedded" }
   },
+  "ratings": { "quality": 20, "speed": 5, "note": "..." },   // informal hints, see "Ratings"
   "requirements": {
     "server": ">=1.0.0",          // minimum host version (version range); optional
     "engine": ">=0.1.0",          // minimum Sharplight engine version
@@ -91,6 +92,7 @@ manifest.sig           detached signature over the exact bytes of manifest.json
 |---|---|
 | `requirements.server`, `.engine`, `.packageFormat` | checked before install and before load (`PackageCompatibility`); an incompatible package is listed but not installable, with the reason |
 | `group` | the model this package is a variant of; see "Model groups and variants" |
+| `ratings` | informal quality (open ended) and speed (1-5) hints for users; see "Ratings" |
 | `requirements.memory` | first-pass placement filter; the engine's own estimate on the device decides (details below) |
 | `requirements.kernels` | the package's weight types and the device features that accelerate them; see below |
 | `dependencies` | NuGet-style ranges. `required`: installed together, a missing one fails the install. `optional`: offered. Roles are auxiliary roles (`draft`, `voice-activity`, `lora`, ...) or `pairing`. Companions merged into the `.slm` are not dependencies. |
@@ -145,7 +147,7 @@ Digests (`sha256:<hex>` over the exact bytes) chain index → catalog index → 
 so one signature check on the index authenticates every listing, and the manifest signature authenticates each package on its own:
 mirrors and peers need no trust (the model listing hangs off the index the same way: `catalog.modelsDigest`). A page entry carries
 what a listing needs without further requests: id, latest version, all versions, display, group, publisher and country of origin,
-license, model (kind, tasks, capabilities, size data), requirements, verification (level, reference, summary, providers, date),
+license, model (kind, tasks, capabilities, size data), ratings, requirements, verification (level, reference, summary, providers, date),
 dependencies, size, state, manifest and package index digests.
 
 Caching: the channel documents (`<channel>/**`) and the key set short-lived (`no-cache`, ETag); everything under
@@ -200,11 +202,12 @@ are left out; yanked and deprecated ones stay, with their `state`).
       "id": "qwen3.5-122b-a10b", "name": "Qwen3.5 122B-A10B", "family": "Qwen3.5", "kind": "text-generation",
       "architecture": "qwen3_5_moe", "parameters": 122000000000, "contextLength": 262144,
       "publisher": { ... }, "license": { ... }, "tags": ["moe", "vision", "reasoning", "tools"],
+      "ratings": { "quality": 86, "speed": 2 },                 // the recommended variant's, see "Ratings"
       "recommended": "qwen3.5-122b-a10b.ud-q4-k-xl-gguf",       // package id, or absent
       "variants": [                                             // bitsPerWeight ascending, then size, then id
         { "package": "qwen3.5-122b-a10b.ud-iq2-xxs-gguf", "version": "1.0.0", "variant": "ud-iq2-xxs-gguf",
           "label": "UD-IQ2_XXS GGUF + mmproj", "format": "gguf", "quantization": "UD-IQ2_XXS", "bitsPerWeight": 2.4,
-          "recommended": false, "quality": "low", "qualityNote": "...", "reference": "BF16", "size": 37600000000,
+          "recommended": false, "quality": "low", "qualityNote": "...", "reference": "BF16", "ratings": { ... }, "size": 37600000000,
           "verification": "verified", "requirements": { ... the package's requirements ... }, "state": { "listed": true } }
       ]
     }
@@ -212,7 +215,7 @@ are left out; yanked and deprecated ones stay, with their `state`).
 }
 ```
 
-Model-level fields (name, family, kind, architecture, parameters, context, publisher, license, tags) come from the recommended
+Model-level fields (name, family, kind, architecture, parameters, context, publisher, license, tags, ratings) come from the recommended
 variant, else the first package by id. A feed published before model listings existed has no `resources.models`; then
 `FeedSnapshot.Models` (also available on every snapshot) groups the verified page summaries the same way.
 
@@ -254,6 +257,23 @@ fetch):
 - `deviceFeatures`: features a device must have to run the package at all (empty for every package today).
 - `disk`: bytes of the `.slm` (the download is written to `<file>.part` and renamed, so the size is needed once).
 - `engine`, `server`, `packageFormat`: versions, checked by `PackageCompatibility`.
+
+## Ratings
+
+`ratings` (manifest, copied into each catalog-page summary, each model-listing variant and the model entry; `PackageRatings`) is a
+purely informal hint for users browsing the feed: editorial guesses, not measurements. Hosts show them as hints and never gate,
+sort out or refuse anything on them. Every field is optional (additive to schema version 1).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `quality` | number ≥ 0, open ended | how capable the model is, higher is better and there is no maximum: newer models simply score higher. Anchor: 100 (`PackageRatings.QualityAnchor`) ≈ the best open-weight models of their kind at the end of 2026, so a small 0.6B chat model sits around 20 and a model of 2028 may well rate 140. Compare scores within one model kind (text generation, speech recognition, embeddings, ...) only. Rates the model at its reference precision; what a quantized variant loses is `group.quality` |
+| `speed` | integer 1-5, closed | how fast it feels on hardware the package fits comfortably (`PackageSpeedRatings`): 1 very slow (server-class hardware or patience), 2 slow (interactive on a high-end GPU only), 3 moderate (interactive on a mid-range GPU), 4 fast (quick on a mid-range GPU, usable on a CPU), 5 very fast (instant anywhere, CPUs included) |
+| `note` | string | one sentence explaining the ratings |
+
+Quality is open ended on purpose: a closed star scale would make today's 5-star model the ceiling. Speed is relative to the
+hardware a user picks for the package, so a closed scale is enough. `feedtool publish` rejects a negative or non-finite quality and a
+speed outside 1-5. In the official feed the values come from the overlay (`ratings` per model, overridable per package field by field);
+changing them is a manifest-only `PATCH` version.
 
 ## Signing and keys
 
@@ -323,7 +343,7 @@ feedtool mirror   --feed <url|folder> --channel stable [--root ...] --out bundle
 
 - `build` downloads exactly the pinned files of the variant and its companions (checksums verified), converts them with companions
   merged, opens the result, hashes and chunks it and writes `manifest.json` from the catalog entry (license, publisher, verification,
-  provenance) and the overlay `tools/model-feed/feed-overlay.json` (feed-only data: dependencies, summaries, languages, minimum host
+  provenance) and the overlay `tools/model-feed/feed-overlay.json` (feed-only data: dependencies, summaries, languages, ratings, minimum host
   version, listing state; `models` holds defaults for every variant of a catalog entry, `packages` per-package entries that override
   them field by field).
 - Versions are chosen by the tool against the stored versions of the feed (all channels): first build 1.0.0; another pinned revision `MAJOR`+1; the same pins rebuilt
