@@ -24,8 +24,8 @@ internal static class TestHost
     /// <summary>The execution providers (Vulkan, then CPU).</summary>
     public static ExecutionProviderCatalog Providers => Services.GetRequiredService<ExecutionProviderCatalog>();
 
-    /// <summary>Loads a model with the text-embedding load defaults (and <paramref name="maxBatchTokens"/> when positive) and creates its <typeparamref name="TClient"/>; the caller disposes both, the client first.</summary>
-    public static (TaskModel Model, TClient Client) Load<TClient>(string path, DeviceSlot device, int maxBatchTokens = 0)
+    /// <summary>Loads a model with the text-embedding load defaults (and <paramref name="maxBatchTokens"/> when positive; <paramref name="strictProducts"/>: F32 matrix products on GPUs too) and creates its <typeparamref name="TClient"/>; the caller disposes both, the client first.</summary>
+    public static (TaskModel Model, TClient Client) Load<TClient>(string path, DeviceSlot device, int maxBatchTokens = 0, bool strictProducts = false)
         where TClient : class, ITaskClient
     {
         var options = new TaskLoadOptions { ModelPath = path, Devices = [device] };
@@ -33,6 +33,13 @@ internal static class TestHost
         if (maxBatchTokens > 0)
         {
             options.MaxBatchTokens = maxBatchTokens;
+        }
+
+        if (strictProducts)
+        {
+            options.HalfPrecisionMatrices = false;
+            options.DisabledFeatures.Add(DeviceFeatures.MatrixF16);
+            options.DisabledFeatures.Add(DeviceFeatures.MatrixF16Small);
         }
 
         var model = TaskModel.Load(Loader, options);
