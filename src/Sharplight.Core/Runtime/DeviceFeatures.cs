@@ -140,7 +140,8 @@ public static class DeviceFeatures
 
     /// <summary>
     /// With <see cref="NativeGemmInt8"/>: the hand-written int8 GEMM is preferred over the f16 GEMMs for all four formats from 65
-    /// activation rows (GeForce Ada, where f16 products with f32 accumulation run at half rate). Without it (Blackwell 12.x, f16 at
+    /// activation rows (GeForce Ada, where f16 products with f32 accumulation run at half rate), and K-quant steps of 5-8 rows keep the
+    /// integer-dot matvec instead of the skinny f16 GEMM (benchmarks.md section 218.4). Without it (Blackwell 12.x, f16 at
     /// full rate and int8 at twice that) the int8 GEMM serves Q4_K and Q5_K from 256 rows and Q8_0 from 128 rows for the matmuls of
     /// at least 4096 x 4096; Q6_K and smaller batches keep the f16 GEMMs (RTX PRO 6000, benchmarks.md section 155).
     /// </summary>
