@@ -1,0 +1,3 @@
+  weights 0.0/0.5 GB
+Converted 197 bf16 -> q6_k; kept 113. Weights 1.11 GiB -> 466.5 MiB.
+Saved qwen-q6_k.slm: 487.1 MiB, 0 artifact set(s) [6.9 s]

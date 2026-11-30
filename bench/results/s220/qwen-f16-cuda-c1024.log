@@ -1,0 +1,7 @@
+device: cuda:0 NVIDIA RTX PRO 4500 Blackwell (DiscreteGpu, 32126 MiB)
+sequence 0: 1023 tokens, mean NLL 3.03774, PPL 20.8581
+sequence 1: 1023 tokens, mean NLL 2.99415, PPL 19.9684
+sequence 2: 1023 tokens, mean NLL 2.79528, PPL 16.3672
+sequence 3: 1023 tokens, mean NLL 2.78202, PPL 16.1516
+4 sequences of 1024 tokens (4096 tokens of text), steps of 1024 rows: 4092 predictions, mean NLL 2.90230, PPL 18.2160
+argmax hash a6abcbbe23efef85
