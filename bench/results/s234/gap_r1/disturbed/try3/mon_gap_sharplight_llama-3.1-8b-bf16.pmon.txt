@@ -1,0 +1,287 @@
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 2918 C+G - - - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+0 2918 C+G 0 0 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G 0 3 - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686181   C+G      -      -      -      -      -      -    sharplight     
+0 2918 C+G 0 0 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686181   C+G      -      -      -      -      -      -    sharplight     
+0 2918 C+G 19 2 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686181   C+G      0      0      -      -      -      -    sharplight     
+0 2918 C+G 48 2 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686181   C+G      -      -      -      -      -      -    sharplight     
+0 2918 C+G 36 1 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686181   C+G     17      9      -      -      -      -    sharplight     
+0 2918 C+G 6 0 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G 4 3 - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686181   C+G     54     43      -      -      -      -    sharplight     
+0 2918 C+G 0 0 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4828 G 4 3 - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686319   C+G     12     11      -      -      -      -    sharplight     
+0 2918 C+G 1 1 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686319   C+G      -      -      -      -      -      -    sharplight     
+0 2918 C+G 16 1 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686319   C+G      0      0      -      -      -      -    sharplight     
+0 2918 C+G 39 2 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G 5 0 - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686319   C+G      -      -      -      -      -      -    sharplight     
+0 2918 C+G 29 1 - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G 5 0 - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686319   C+G     13      3      -      -      -      -    sharplight     
+0 2918 C+G 10 0 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686319   C+G     67     26      -      -      -      -    sharplight     
+0 2918 C+G 15 12 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G 1 0 - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+0 2918 C+G 6 4 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G 0 0 - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 669768 C+G - - - - - - other
+    0     686443   C+G     10     10      -      -      -      -    sharplight     
+0 2918 C+G 0 0 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G 0 0 - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686443   C+G      -      -      -      -      -      -    sharplight     
+0 2918 C+G 29 2 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G 7 0 - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686443   C+G      -      -      -      -      -      -    sharplight     
+0 2918 C+G 43 1 - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686443   C+G     37     10      -      -      -      -    sharplight     
+0 2918 C+G - - - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686443   C+G     97     26      -      -      -      -    sharplight     
+0 2918 C+G - - - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686443   C+G     99     25      -      -      -      -    sharplight     
+0 2918 C+G - - - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686443   C+G     99     25      -      -      -      -    sharplight     
+0 2918 C+G - - - - - - other
+0 3013 G - - - - - - other
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G - - - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other
+    0     686443   C+G     98     28      -      -      -      -    sharplight     
+0 2918 C+G 3 1 - - - - other
+0 3013 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3021 G - - - - - - other
+0 3086 G - - - - - - other
+0 3193 G - - - - - - other
+0 4828 G 26 18 - - - - other
+0 95224 G - - - - - - other
+0 95247 G - - - - - - other
+0 95279 G - - - - - - other
+0 668213 G - - - - - - other
+0 669768 C+G - - - - - - other

@@ -40,12 +40,30 @@ internal sealed unsafe class WinogradConvOp : CpuOp
     private const int ChannelChunk = 64;
 
     /// <summary>
-    /// Upper bound of a task's transformed input and product scratch (bytes), a fifth of a 1 MB L2: the task's weight chunks
-    /// and input patches pass through the same L2, and small tasks balance better. Inside ResNet-50 at batch 16 / 32 tasks of
+    /// Upper bound of a task's transformed input and product scratch with AVX-512 (bytes), a fifth of a 1 MB L2: the task's weight
+    /// chunks and input patches pass through the same L2, and small tasks balance better. Inside ResNet-50 at batch 16 / 32 tasks of
     /// one 8-tile group ran the 3x3 convs 8-9 % faster than the 16-32-tile tasks of a 640 KiB bound on 16 threads over two
     /// CCDs, and no slower on one CCD (docs/benchmarks.md §177).
     /// </summary>
-    private const long ScratchBytes = 192 * 1024;
+    private const long ScratchBytes512 = 192 * 1024;
+
+    /// <summary>
+    /// The bound on the tiers without AVX-512 (6-tile groups, 16-wide panels) on at most <see cref="FewThreads"/> threads: on the
+    /// EPYC 7663 (Zen 3, 512 KB L2) the 24-36-tile tasks it gives took 5-13 % off ResNet-50's (b8 / b16) and Mask R-CNN's
+    /// Winograd convs against the 12-tile tasks of 192 KiB on 7 threads of one CCD and 14 over two (docs/benchmarks.md §235).
+    /// </summary>
+    private const long ScratchBytes256 = 448 * 1024;
+
+    /// <summary>
+    /// Threads up to which the tiers without AVX-512 take <see cref="ScratchBytes256"/>. On 48 threads over the EPYC's eight
+    /// CCDs the larger tasks lost 6-10 % (fewer tiles per thread; requiring two tasks per thread did not recover it), so more
+    /// threads keep <see cref="ScratchBytes512"/>.
+    /// </summary>
+    private const int FewThreads = 16;
+
+    /// <summary>Upper bound of a task's scratch on this tier and thread count (<c>SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB</c> overrides it).</summary>
+    private static long ScratchBytes => DiagnosticSwitches.WinogradScratchKb > 0 ? DiagnosticSwitches.WinogradScratchKb * 1024L
+        : !CpuIsa.Use512 && CpuParallel.Threads <= FewThreads ? ScratchBytes256 : ScratchBytes512;
 
     /// <summary>Planning estimate: f32 multiply-add rate of one thread (flop/s).</summary>
     private const double ThreadFlops = 1.3e11;
@@ -314,6 +332,7 @@ internal sealed unsafe class WinogradConvOp : CpuOp
         double inputBytes = (double)_n * _h * _w * _c * 4;
         double weightBytes = (double)Positions * _c * _panels * _nb * 4;
         int caches = Caches;
+        long scratchBound = ScratchBytes;
         double best = double.MaxValue;
         _tpt = _mr;
         _npt = 1;
@@ -329,7 +348,7 @@ internal sealed unsafe class WinogradConvOp : CpuOp
             {
                 int tpt = (int)(gpt * _mr);
                 long scratch = (long)Positions * tpt * (Math.Min(_c, ChannelChunk) + npt * _nb) * 4;
-                if (scratch > ScratchBytes && gpt > 1)
+                if (scratch > scratchBound && gpt > 1)
                 {
                     break;
                 }
