@@ -784,6 +784,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `GraphLowerer.ConvConcatInputs.cs`): conv_cm reads channels from `X2_C0` on from `p.x2`. `ConvMatrixReadsParts` must mirror the
   path choice of `LowerConv2d` / `TryLowerConvMatrix` (a conv that leaves conv_cm anyway copies the concatenation into its own scratch
   tensor); `SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1` off.
+  Contiguous slices also take a Reshape view's source (computed densely in the slice, `_denseConcatSlices`) and a single-reader inner
+  Concat (`IsNestableConcat`: its own slices then lie in the outer output; `RootOf` follows the chain), #527 §257: a bidirectional
+  ONNX RNN's `Y` (per-step direction concats of reshaped states, `ConcatMany`'s 64-input chunks) needs no copy.
   GEMM-fed concatenation slices (row stride / batch gap in the GEMM stores) were judged not worth building (#462, §244: no surveyed model
   has one that a strided store would fill); `bench/results/s462/matmul_concats.py <model.onnx>...` lists MatMul-fed concats of new models.
 - Softmax-weighted sums (#425, benchmarks §228): `FoldSoftmaxWeightedSums` turns Softmax → Mul → Reduce sum over the softmax axis

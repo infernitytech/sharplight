@@ -1,0 +1,16 @@
+openunmix-vocals                         main stage=ok parity=True rms=5.925690777409746e-07 gpuMin=3.422 min=3.578 concatLaunches=471
+openunmix-vocals                         new  stage=ok parity=True rms=5.925690777409746e-07 gpuMin=3.139 min=3.29 concatLaunches=3
+rtmpose-m                                new  stage=ok parity=True rms=3.304789129812513e-05 gpuMin=0.699 min=0.717 concatLaunches=0
+rtmpose-m                                main stage=ok parity=True rms=3.304789129812513e-05 gpuMin=0.711 min=0.728 concatLaunches=0
+openunmix-vocals                         main stage=ok parity=True rms=5.925690777409746e-07 gpuMin=3.425 min=3.57 concatLaunches=471
+openunmix-vocals                         new  stage=ok parity=True rms=5.925690777409746e-07 gpuMin=3.148 min=3.302 concatLaunches=3
+rtmpose-m                                new  stage=ok parity=True rms=3.304789129812513e-05 gpuMin=0.696 min=0.711 concatLaunches=0
+rtmpose-m                                main stage=ok parity=True rms=3.304789129812513e-05 gpuMin=0.698 min=0.717 concatLaunches=0
+openunmix-vocals                         main stage=ok parity=True rms=5.925690777409746e-07 gpuMin=3.429 min=3.641 concatLaunches=471
+openunmix-vocals                         new  stage=ok parity=True rms=5.925690777409746e-07 gpuMin=3.143 min=3.303 concatLaunches=3
+rtmpose-m                                new  stage=ok parity=True rms=3.304789129812513e-05 gpuMin=0.725 min=0.741 concatLaunches=0
+rtmpose-m                                main stage=ok parity=True rms=3.304789129812513e-05 gpuMin=0.733 min=0.749 concatLaunches=0
+openunmix-vocals                         main stage=ok parity=True rms=5.925690777409746e-07 gpuMin=3.426 min=3.57 concatLaunches=471
+openunmix-vocals                         new  stage=ok parity=True rms=5.925690777409746e-07 gpuMin=3.146 min=3.281 concatLaunches=3
+rtmpose-m                                new  stage=ok parity=True rms=3.304789129812513e-05 gpuMin=0.704 min=0.719 concatLaunches=0
+rtmpose-m                                main stage=ok parity=True rms=3.304789129812513e-05 gpuMin=0.696 min=0.711 concatLaunches=0
