@@ -24,8 +24,4 @@
     <!-- Header-only GGUF fixtures (metadata and tensor table, no data), shared with the importer tests. -->
     <Content Include="../Sharplight.Import.Gguf.Tests/Fixtures/*.gguf" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <ItemGroup>
-    <!-- At most 4 tests at once: every parallel test holds a model and its kernels in memory (#430). -->
-    <Content Include="../Shared/xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
 </Project>
