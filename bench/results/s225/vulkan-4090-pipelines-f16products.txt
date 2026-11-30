@@ -1,0 +1,14 @@
+REG=1
+[pipeline] attention.slang fe: Register Count=173, Binary Size=34304, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18496
+[pipeline] attention.slang fe: Register Count=128, Binary Size=28544, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=10304
+[pipeline] attention.slang fe: Register Count=177, Binary Size=22400, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18496
+[pipeline] attention.slang fe: Register Count=177, Binary Size=22016, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=18496
+[pipeline] attention.slang fe: Register Count=255, Binary Size=33408, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=34880
+   Sharplight.Vulkan.Tests  Total: 5, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 3.539s
+REG=0
+[pipeline] attention.slang fe: Register Count=168, Binary Size=29440, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=27680
+[pipeline] attention.slang fe: Register Count=128, Binary Size=23424, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=23584
+[pipeline] attention.slang fe: Register Count=168, Binary Size=24320, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=27680
+[pipeline] attention.slang fe: Register Count=168, Binary Size=23936, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=27680
+[pipeline] attention.slang fe: Register Count=255, Binary Size=37888, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=35872
+   Sharplight.Vulkan.Tests  Total: 5, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 2.829s

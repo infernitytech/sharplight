@@ -1,8 +1,10 @@
 using System.Text.Json;
 using Sharplight.Architectures;
+using Sharplight.Cuda;
 using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Tasks;
+using Sharplight.Vulkan;
 
 namespace Sharplight.Embeddings.Tests;
 
@@ -161,6 +163,31 @@ public class DebertaTests
         Env.Summary[$"deberta-throughput {Path.GetFileName(path)} {device}"] = line;
         TestContext.Current.SendDiagnosticMessage(line);
         Console.WriteLine(line);
+        PrintGpuProfile(runner, runs + 1);
+    }
+
+    /// <summary>
+    /// With per-launch GPU timing on (<c>SHARPLIGHT_VK_PROFILE=2</c> / <c>SHARPLIGHT_CUDA_PROFILE=1</c>): prints the GPU time of a pass per kernel
+    /// entry point (all launches, and the attention launches alone), averaged over <paramref name="passes"/> passes. Unlike the wall time it doesn't depend on the host's load.
+    /// </summary>
+    private static void PrintGpuProfile(PackedBatchRunner runner, int passes)
+    {
+        foreach (var segment in runner.Compiled.Segments)
+        {
+            Dictionary<string, (double Ms, int Count, double MinMs)> data = segment switch
+            {
+                VulkanSegment vulkan => vulkan.ProfileData,
+                CudaSegment cuda => cuda.ProfileData,
+                _ => [],
+            };
+            foreach (var group in data.GroupBy(e => (e.Key.StartsWith("attention", StringComparison.Ordinal) ? "attention " : "other ")
+                + e.Key.Split(' ').Last(w => !w.StartsWith("T=", StringComparison.Ordinal))).OrderByDescending(g => g.Sum(e => e.Value.Ms)))
+            {
+                int launches = group.Sum(e => e.Value.Count);
+                Console.WriteLine($"  gpu {group.Key}: {group.Sum(e => e.Value.Ms) / passes:F3} ms per pass, {launches / passes} launches, min {group.Min(e => e.Value.MinMs):F3} ms, "
+                    + $"sum of minima {group.Sum(e => e.Value.MinMs):F3} ms ({group.Count()} keys)");
+            }
+        }
     }
 
     /// <summary>The engine's DeBERTa-v2 log buckets equal transformers' make_log_bucket_position for every distance up to ±1024.</summary>

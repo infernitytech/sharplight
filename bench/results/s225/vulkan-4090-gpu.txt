@@ -1,0 +1,116 @@
+== deberta-v3-base FE=1
+32 x 512 tokens: best 195.2 ms, 83946 tokens/s
+  gpu other main: 32.823 ms per pass, 124 launches, min 0.001 ms, sum of minima 0.556 ms (6 keys)
+  gpu attention fe: 26.406 ms per pass, 12 launches, min 2.176 ms, sum of minima 26.205 ms (12 keys)
+  gpu other gemm_cm2: 18.146 ms per pass, 72 launches, min 0.129 ms, sum of minima 17.941 ms (72 keys)
+  gpu other moe_gemm: 14.358 ms per pass, 24 launches, min 0.580 ms, sum of minima 14.257 ms (24 keys)
+  gpu other to_f16_ranged: 5.741 ms per pass, 48 launches, min 0.043 ms, sum of minima 5.696 ms (48 keys)
+  gpu other layernorm_wg: 1.891 ms per pass, 25 launches, min 0.050 ms, sum of minima 1.839 ms (25 keys)
+  gpu other f16_range_unscale: 0.306 ms per pass, 72 launches, min 0.003 ms, sum of minima 0.251 ms (72 keys)
+  gpu other moe_route: 0.233 ms per pass, 1 launches, min 0.229 ms, sum of minima 0.229 ms (1 keys)
+  gpu other gather: 0.096 ms per pass, 1 launches, min 0.095 ms, sum of minima 0.095 ms (1 keys)
+== deberta-v3-base FE=0
+32 x 512 tokens: best 189.2 ms, 86610 tokens/s
+  gpu attention fa: 37.276 ms per pass, 12 launches, min 2.864 ms, sum of minima 34.457 ms (12 keys)
+  gpu other main: 34.471 ms per pass, 124 launches, min 0.001 ms, sum of minima 0.555 ms (6 keys)
+  gpu other gemm_cm2: 19.996 ms per pass, 72 launches, min 0.129 ms, sum of minima 17.973 ms (72 keys)
+  gpu other moe_gemm: 15.648 ms per pass, 24 launches, min 0.578 ms, sum of minima 14.242 ms (24 keys)
+  gpu other to_f16_ranged: 6.036 ms per pass, 48 launches, min 0.043 ms, sum of minima 5.700 ms (48 keys)
+  gpu other layernorm_wg: 1.980 ms per pass, 25 launches, min 0.050 ms, sum of minima 1.846 ms (25 keys)
+  gpu other f16_range_unscale: 0.330 ms per pass, 72 launches, min 0.003 ms, sum of minima 0.252 ms (72 keys)
+  gpu other moe_route: 0.258 ms per pass, 1 launches, min 0.230 ms, sum of minima 0.230 ms (1 keys)
+  gpu other gather: 0.099 ms per pass, 1 launches, min 0.094 ms, sum of minima 0.094 ms (1 keys)
+== deberta-v3-base FE=1
+32 x 512 tokens: best 169.2 ms, 96831 tokens/s
+  gpu other main: 34.468 ms per pass, 124 launches, min 0.001 ms, sum of minima 0.555 ms (6 keys)
+  gpu attention fe: 28.379 ms per pass, 12 launches, min 2.174 ms, sum of minima 26.237 ms (12 keys)
+  gpu other gemm_cm2: 20.332 ms per pass, 72 launches, min 0.129 ms, sum of minima 17.976 ms (72 keys)
+  gpu other moe_gemm: 15.864 ms per pass, 24 launches, min 0.579 ms, sum of minima 14.244 ms (24 keys)
+  gpu other to_f16_ranged: 6.033 ms per pass, 48 launches, min 0.043 ms, sum of minima 5.688 ms (48 keys)
+  gpu other layernorm_wg: 1.982 ms per pass, 25 launches, min 0.050 ms, sum of minima 1.846 ms (25 keys)
+  gpu other f16_range_unscale: 0.329 ms per pass, 72 launches, min 0.003 ms, sum of minima 0.248 ms (72 keys)
+  gpu other moe_route: 0.256 ms per pass, 1 launches, min 0.230 ms, sum of minima 0.230 ms (1 keys)
+  gpu other gather: 0.100 ms per pass, 1 launches, min 0.095 ms, sum of minima 0.095 ms (1 keys)
+== deberta-v3-base FE=0
+32 x 512 tokens: best 183.6 ms, 89221 tokens/s
+  gpu attention fa: 37.384 ms per pass, 12 launches, min 2.866 ms, sum of minima 34.472 ms (12 keys)
+  gpu other main: 34.295 ms per pass, 124 launches, min 0.001 ms, sum of minima 0.556 ms (6 keys)
+  gpu other gemm_cm2: 20.037 ms per pass, 72 launches, min 0.129 ms, sum of minima 17.982 ms (72 keys)
+  gpu other moe_gemm: 15.740 ms per pass, 24 launches, min 0.578 ms, sum of minima 14.249 ms (24 keys)
+  gpu other to_f16_ranged: 5.991 ms per pass, 48 launches, min 0.043 ms, sum of minima 5.696 ms (48 keys)
+  gpu other layernorm_wg: 1.967 ms per pass, 25 launches, min 0.051 ms, sum of minima 1.844 ms (25 keys)
+  gpu other f16_range_unscale: 0.326 ms per pass, 72 launches, min 0.003 ms, sum of minima 0.249 ms (72 keys)
+  gpu other moe_route: 0.256 ms per pass, 1 launches, min 0.230 ms, sum of minima 0.230 ms (1 keys)
+  gpu other gather: 0.100 ms per pass, 1 launches, min 0.095 ms, sum of minima 0.095 ms (1 keys)
+== colbertv2.0 FE=1
+32 x 512 tokens: best 55.1 ms, 297236 tokens/s
+  gpu other gemm_cm2: 18.716 ms per pass, 73 launches, min 0.032 ms, sum of minima 18.226 ms (73 keys)
+  gpu other main: 10.989 ms per pass, 73 launches, min 0.060 ms, sum of minima 0.610 ms (3 keys)
+  gpu attention fe: 8.499 ms per pass, 12 launches, min 0.689 ms, sum of minima 8.295 ms (12 keys)
+  gpu other to_f16_ranged: 5.853 ms per pass, 49 launches, min 0.044 ms, sum of minima 5.798 ms (49 keys)
+  gpu other layernorm_wg: 2.016 ms per pass, 25 launches, min 0.077 ms, sum of minima 1.967 ms (25 keys)
+  gpu other f16_range_unscale: 0.317 ms per pass, 73 launches, min 0.003 ms, sum of minima 0.267 ms (73 keys)
+  gpu other gather: 0.278 ms per pass, 3 launches, min 0.082 ms, sum of minima 0.268 ms (3 keys)
+== colbertv2.0 FE=0
+32 x 512 tokens: best 73.0 ms, 224567 tokens/s
+  gpu attention fa: 21.756 ms per pass, 12 launches, min 1.781 ms, sum of minima 21.412 ms (12 keys)
+  gpu other gemm_cm2: 18.553 ms per pass, 73 launches, min 0.033 ms, sum of minima 18.203 ms (73 keys)
+  gpu other main: 10.990 ms per pass, 73 launches, min 0.061 ms, sum of minima 0.612 ms (3 keys)
+  gpu other to_f16_ranged: 5.870 ms per pass, 49 launches, min 0.044 ms, sum of minima 5.819 ms (49 keys)
+  gpu other layernorm_wg: 2.013 ms per pass, 25 launches, min 0.078 ms, sum of minima 1.968 ms (25 keys)
+  gpu other f16_range_unscale: 0.315 ms per pass, 73 launches, min 0.003 ms, sum of minima 0.270 ms (73 keys)
+  gpu other gather: 0.275 ms per pass, 3 launches, min 0.081 ms, sum of minima 0.267 ms (3 keys)
+== colbertv2.0 FE=1
+32 x 512 tokens: best 65.0 ms, 251895 tokens/s
+  gpu other gemm_cm2: 18.595 ms per pass, 73 launches, min 0.032 ms, sum of minima 18.204 ms (73 keys)
+  gpu other main: 10.987 ms per pass, 73 launches, min 0.060 ms, sum of minima 0.611 ms (3 keys)
+  gpu attention fe: 8.437 ms per pass, 12 launches, min 0.690 ms, sum of minima 8.285 ms (12 keys)
+  gpu other to_f16_ranged: 5.850 ms per pass, 49 launches, min 0.044 ms, sum of minima 5.797 ms (49 keys)
+  gpu other layernorm_wg: 2.013 ms per pass, 25 launches, min 0.077 ms, sum of minima 1.962 ms (25 keys)
+  gpu other f16_range_unscale: 0.315 ms per pass, 73 launches, min 0.003 ms, sum of minima 0.264 ms (73 keys)
+  gpu other gather: 0.275 ms per pass, 3 launches, min 0.081 ms, sum of minima 0.266 ms (3 keys)
+== colbertv2.0 FE=0
+32 x 512 tokens: best 74.1 ms, 221088 tokens/s
+  gpu attention fa: 21.810 ms per pass, 12 launches, min 1.781 ms, sum of minima 21.409 ms (12 keys)
+  gpu other gemm_cm2: 18.607 ms per pass, 73 launches, min 0.032 ms, sum of minima 18.219 ms (73 keys)
+  gpu other main: 10.986 ms per pass, 73 launches, min 0.060 ms, sum of minima 0.611 ms (3 keys)
+  gpu other to_f16_ranged: 5.873 ms per pass, 49 launches, min 0.044 ms, sum of minima 5.822 ms (49 keys)
+  gpu other layernorm_wg: 2.013 ms per pass, 25 launches, min 0.078 ms, sum of minima 1.972 ms (25 keys)
+  gpu other f16_range_unscale: 0.315 ms per pass, 73 launches, min 0.003 ms, sum of minima 0.266 ms (73 keys)
+  gpu other gather: 0.276 ms per pass, 3 launches, min 0.082 ms, sum of minima 0.267 ms (3 keys)
+== answerai-colbert-small-v1 FE=1
+32 x 512 tokens: best 31.6 ms, 518494 tokens/s
+  gpu other gemm_cm2: 6.315 ms per pass, 73 launches, min 0.019 ms, sum of minima 6.005 ms (73 keys)
+  gpu attention fe: 4.931 ms per pass, 12 launches, min 0.397 ms, sum of minima 4.774 ms (12 keys)
+  gpu other main: 3.988 ms per pass, 73 launches, min 0.014 ms, sum of minima 0.248 ms (3 keys)
+  gpu other to_f16_ranged: 2.685 ms per pass, 49 launches, min 0.017 ms, sum of minima 2.623 ms (49 keys)
+  gpu other layernorm: 0.657 ms per pass, 25 launches, min 0.023 ms, sum of minima 0.620 ms (25 keys)
+  gpu other f16_range_unscale: 0.307 ms per pass, 73 launches, min 0.003 ms, sum of minima 0.242 ms (73 keys)
+  gpu other gather: 0.150 ms per pass, 3 launches, min 0.045 ms, sum of minima 0.141 ms (3 keys)
+== answerai-colbert-small-v1 FE=0
+32 x 512 tokens: best 44.2 ms, 370855 tokens/s
+  gpu attention fa: 18.096 ms per pass, 12 launches, min 1.210 ms, sum of minima 14.526 ms (12 keys)
+  gpu other gemm_cm2: 7.504 ms per pass, 73 launches, min 0.019 ms, sum of minima 6.019 ms (73 keys)
+  gpu other main: 5.145 ms per pass, 73 launches, min 0.014 ms, sum of minima 0.249 ms (3 keys)
+  gpu other to_f16_ranged: 3.393 ms per pass, 49 launches, min 0.017 ms, sum of minima 2.626 ms (49 keys)
+  gpu other layernorm: 0.825 ms per pass, 25 launches, min 0.023 ms, sum of minima 0.620 ms (25 keys)
+  gpu other f16_range_unscale: 0.369 ms per pass, 73 launches, min 0.003 ms, sum of minima 0.245 ms (73 keys)
+  gpu other gather: 0.160 ms per pass, 3 launches, min 0.044 ms, sum of minima 0.141 ms (3 keys)
+== answerai-colbert-small-v1 FE=1
+32 x 512 tokens: best 38.5 ms, 425710 tokens/s
+  gpu other gemm_cm2: 6.381 ms per pass, 73 launches, min 0.019 ms, sum of minima 6.007 ms (73 keys)
+  gpu attention fe: 4.975 ms per pass, 12 launches, min 0.396 ms, sum of minima 4.772 ms (12 keys)
+  gpu other main: 3.989 ms per pass, 73 launches, min 0.014 ms, sum of minima 0.249 ms (3 keys)
+  gpu other to_f16_ranged: 2.698 ms per pass, 49 launches, min 0.017 ms, sum of minima 2.627 ms (49 keys)
+  gpu other layernorm: 0.660 ms per pass, 25 launches, min 0.023 ms, sum of minima 0.626 ms (25 keys)
+  gpu other f16_range_unscale: 0.311 ms per pass, 73 launches, min 0.003 ms, sum of minima 0.252 ms (73 keys)
+  gpu other gather: 0.152 ms per pass, 3 launches, min 0.045 ms, sum of minima 0.143 ms (3 keys)
+== answerai-colbert-small-v1 FE=0
+32 x 512 tokens: best 43.0 ms, 381165 tokens/s
+  gpu attention fa: 14.790 ms per pass, 12 launches, min 1.207 ms, sum of minima 14.498 ms (12 keys)
+  gpu other gemm_cm2: 6.241 ms per pass, 73 launches, min 0.019 ms, sum of minima 5.997 ms (73 keys)
+  gpu other main: 3.983 ms per pass, 73 launches, min 0.014 ms, sum of minima 0.248 ms (3 keys)
+  gpu other to_f16_ranged: 2.685 ms per pass, 49 launches, min 0.017 ms, sum of minima 2.628 ms (49 keys)
+  gpu other layernorm: 0.653 ms per pass, 25 launches, min 0.024 ms, sum of minima 0.618 ms (25 keys)
+  gpu other f16_range_unscale: 0.302 ms per pass, 73 launches, min 0.003 ms, sum of minima 0.244 ms (73 keys)
+  gpu other gather: 0.149 ms per pass, 3 launches, min 0.045 ms, sum of minima 0.142 ms (3 keys)

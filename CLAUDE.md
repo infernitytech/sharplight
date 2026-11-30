@@ -327,8 +327,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   MiniCPM-o-2_6 code has the same processor and tower (but other token ids: compare placeholder text, not ids).
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
   rows plus the `disentangled_index` attribute, `DisentangledAttention`; checked on RTX 4090 Vulkan + CUDA, #273). It runs on the CPU's tiled attention, which
-  takes packed spans since #275 (`SHARPLIGHT_CPU_NO_TILED_SPANS=1` = the general path), and on GPU `fa` (`DIS_BIAS`, `SHARPLIGHT_ATTN_DIS_FLASH=0` = `main`); `fe` takes
-  no spans. Benchmarks §221, `DebertaTests.Throughput` (explicit). Token
+  takes packed spans since #275 (`SHARPLIGHT_CPU_NO_TILED_SPANS=1` = the general path), and on GPU `fe` (`DIS_BIAS`, spans since #397; `SHARPLIGHT_ATTN_FE=0` = `fa`,
+  `SHARPLIGHT_ATTN_DIS_FLASH=0` = `main`; CUDA and NVIDIA Vulkan, benchmarks §221, §225). `DebertaTests.Throughput` (explicit; GPU row alone: `-preEnumerateTheories
+  -displayName '*vulkan")'`; `SHARPLIGHT_VK_PROFILE=2` prints GPU times, use them on a loaded host). Token
   classifiers get the `classify_tokens` graph. References: `Fixtures/make_deberta_reference.py` (Embeddings.Tests; fedora-blackwell venv
   `~/venvs/llama4`, transformers 5.24), real models in `~/models/hf/{deberta-v3-base,deberta-v3-xsmall,DeBERTa-v3-base-mnli-fever-anli,EdgeCoder-31M}`,
   tiny ones in artifact `models/tiny-deberta-v2-issue-196.tar.gz` (into `~/models/hf`).

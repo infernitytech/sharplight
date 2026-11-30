@@ -1,0 +1,12 @@
+vulkan deberta-v3-base FE=1 best 130.0 ms, 126031 tokens/s Total: 1, Errors: 0, Failed: 0  load 24.92
+vulkan deberta-v3-base FE=0 best 142.7 ms, 114824 tokens/s Total: 1, Errors: 0, Failed: 0  load 23.94
+vulkan deberta-v3-base FE=1 best 135.3 ms, 121086 tokens/s Total: 1, Errors: 0, Failed: 0  load 23.58
+vulkan deberta-v3-base FE=0 best 142.9 ms, 114636 tokens/s Total: 1, Errors: 0, Failed: 0  load 24.20
+vulkan deberta-v3-base FE=1 best 143.8 ms, 113942 tokens/s Total: 1, Errors: 0, Failed: 0  load 23.48
+vulkan deberta-v3-base FE=0 best 125.5 ms, 130533 tokens/s Total: 1, Errors: 0, Failed: 0  load 23.91
+vulkan deberta-v3-base FE=1 best 146.1 ms, 112127 tokens/s Total: 1, Errors: 0, Failed: 0  load 26.16
+vulkan deberta-v3-base FE=0 best 173.6 ms, 94403 tokens/s Total: 1, Errors: 0, Failed: 0  load 25.83
+vulkan deberta-v3-base FE=1 best 136.2 ms, 120303 tokens/s Total: 1, Errors: 0, Failed: 0  load 27.63
+vulkan deberta-v3-base FE=0 best 150.5 ms, 108833 tokens/s Total: 1, Errors: 0, Failed: 0  load 25.60
+vulkan deberta-v3-base FE=1 best 152.5 ms, 107466 tokens/s Total: 1, Errors: 0, Failed: 0  load 26.03
+vulkan deberta-v3-base FE=0 best 158.3 ms, 103468 tokens/s Total: 1, Errors: 0, Failed: 0  load 25.22

@@ -26880,6 +26880,43 @@ PackedSequenceTests 30/30, FullAttentionTests / LookaheadAttentionTests / SimtEn
 Embeddings.Tests 126 (0 failed, 72 skipped for missing models). Vulkan wasn't run: this host has no working Vulkan ICD. Raw data:
 `bench/results/s225` (CUDA trace of PackedSequenceTests, nsys kernel sums of deberta-v3-base for both kernels).
 
+### 225.1 NVIDIA Vulkan (RTX 4090, driver 610.57.04; #460, 2026-11-30): attention 1.31x (deberta-v3-base) / 2.6x / 3.0x (BERT), no target gate
+
+Main 0671013f. `fe` with SPANS / DIS_BIAS is correct and faster than `fa` on Vulkan, so `EncoderFlash` stays the same on every target.
+
+GPU time (Vulkan timestamps, `SHARPLIGHT_VK_PROFILE=2`; `DebertaTests.Throughput` prints them per entry point). 32 x 512 tokens, 21 passes
+per process, `SHARPLIGHT_ATTN_FE=1 / 0` alternated twice. Attention = sum over the 12 layers of each layer's fastest launch (both processes
+of a setting agree within 0.2 %):
+
+| model | attention `fa` | attention `fe` | |
+|---|---:|---:|---:|
+| answerai-colbert-small-v1 | 14.53 / 14.50 ms | 4.77 / 4.77 ms | 3.0x |
+| colbertv2.0 | 21.41 / 21.41 ms | 8.30 / 8.29 ms | 2.6x |
+| deberta-v3-base (DIS_BIAS) | 34.46 / 34.47 ms | 26.21 / 26.24 ms | 1.31x |
+
+Wall time (`Throughput`, the issue's A/B; `bench/results/s225/ab-460.sh`, best of 40 runs per process, deberta best of 60 in a second set).
+The host's CPUs were loaded by other projects throughout (load average 23-37, 32 threads), and the same setting spread by up to 1.5x, so only the BERT
+rows resolve:
+
+| model | `fa` (FE=0) | `fe` (FE=1) | best against best |
+|---|---|---|---:|
+| answerai-colbert-small-v1 | 39.7 / 36.6 / 37.5 / 34.3 ms | 31.0 / 26.7 / 26.6 / 21.3 ms | 1.61x |
+| colbertv2.0 | 66.5 / 71.7 / 65.1 / 70.2 ms | 53.4 / 59.8 / 57.1 / 49.5 ms | 1.32x |
+| deberta-v3-base, 40 runs | 186.4 / 133.9 / 185.6 / 158.8 ms | 176.4 / 178.0 / 196.2 / 180.7 ms | 0.76x |
+| deberta-v3-base, 60 runs | 142.7 / 142.9 / 125.5 / 173.6 / 150.5 / 158.3 ms | 130.0 / 135.3 / 143.8 / 146.1 / 136.2 / 152.5 ms | 0.97x |
+
+deberta-v3-base's wall time is **not resolved**: the first set favours `fa` and the second favours `fe` by median (140 against 147 ms), and
+the host side (wall 125-196 ms against about 100 ms of GPU time) is larger than the 8 ms of attention saved. The GPU times above are
+what decides for `fe`; an end-to-end DeBERTa ratio needs an idle host.
+
+Accuracy (`DebertaTests` 18/18 with `fe` and with `fa`, max relative error, `fa` -> `fe`): deberta-v3-base 7.0e-4 -> 6.4e-4, xsmall 7.2e-4 -> 6.8e-4,
+EdgeCoder-31M 2.3e-3 -> 2.3e-3. mnli logits (absolute) 1.06e-3 -> 2.27e-3, the one that grew (bound 2e-2). The tiny models are unchanged.
+
+Tests on Vulkan: `PackedSequenceTests` 30/30 and, with `FullAttentionTests`, 71/71. Pipeline statistics show that the five `F16Products` cases
+run `fe` and take FE_REG there (shared memory and code size change with `SHARPLIGHT_ATTN_FE_REG=0`, where PackedSequenceTests also pass 30/30).
+Registers with FE_REG 128-177, D 128 255, no spills (local memory 2^36 = 0). No validation layer is installed on this host.
+Raw data: `bench/results/s225/vulkan-4090-*`.
+
 ## 226. Convolutions store into batch-strided concatenation slices (`Y_GAP`): ppocrv5-det b8 GPU time 71.0 → 69.2 ms (-2.5 %; concat copies 24 → 12 launches per pass); no other surveyed model has conv-fed concatenations at batch > 1 (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Issue #424 (split from #73). `PlanConcatSlices` (`GraphLowerer.ConcatSlices.cs`, #7 / §120) computed concatenation inputs in their
