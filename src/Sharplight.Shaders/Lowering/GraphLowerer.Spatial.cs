@@ -365,6 +365,8 @@ public sealed partial class GraphLowerer
         var xr = x;
         var biasPtr = bias ?? x;
         string name = $"conv {n.Output.Name} [{C}→{O} {KH}x{KW} s{st[0]} g{G}] {w.Type}{fusedLabel}";
+        // A batch-strided concatenation slice (PlanConcatSlices): the kernels that store y add the gap between its batch items.
+        (string, object)[] gap = ConvOutputGap(y) is var yGap and > 0 ? [("Y_GAP", yGap)] : [];
 
         // Depthwise (channel multiplier OG) on float weights.
         if (G == C && CG == 1 && !w.Type.IsQuantized)
@@ -372,7 +374,7 @@ public sealed partial class GraphLowerer
             // Wide kernels: several outputs of a row per thread share the input row segments and weights (3x fewer loads for
             // 7x7; convnext-tiny b8's 7x7 depthwise convs 2x faster). 3x3 kernels gain nothing and lose threads at batch 1.
             long dwV = DiagnosticSwitches.ConvDwSingle || KW < 5 ? 1 : WO % 4 == 0 ? 4 : WO % 2 == 0 ? 2 : 1;
-            var k = ConvKernel("conv.slang", "conv_dw", Macros([.. common, ("DW_V", dwV)]), epilogue);
+            var k = ConvKernel("conv.slang", "conv_dw", Macros([.. common, .. gap, ("DW_V", dwV)]), epilogue);
             Emit(name, nodes, [Always(k, b => new Grid(Grid.Div(Rows(b, xr) * O * HW / dwV, 256)))],
                 [Pointer(x), Pointer(w), Pointer(biasPtr), Pointer(y), .. resArgs, CountArg(x, O * HW / dwV)],
                 [.. bias is null ? [x, w] : new[] { x, w, bias }, .. resReads], [y]);
@@ -382,7 +384,7 @@ public sealed partial class GraphLowerer
         // Few output channels (flow, depth and mask heads): the GEMM tiles would mostly compute padding.
         if (G == 1 && O <= ConvNarrowMaxOutputs && !w.Type.IsQuantized && !DiagnosticSwitches.NoNarrowConv)
         {
-            var k = ConvKernel("conv.slang", "conv_narrow", Macros(common), epilogue);
+            var k = ConvKernel("conv.slang", "conv_narrow", Macros([.. common, .. gap]), epilogue);
             Emit(name + " narrow", nodes, [Always(k, b => new Grid(Grid.Div(Rows(b, xr) * HW, 32)))],
                 [Pointer(x), Pointer(w), Pointer(biasPtr), Pointer(y), .. resArgs, CountArg(x, HW)],
                 [.. bias is null ? [x, w] : new[] { x, w, bias }, .. resReads], [y]);
@@ -407,7 +409,7 @@ public sealed partial class GraphLowerer
         {
             var t = cfg.Tile;
             var k = ConvKernel("conv.slang", "conv_gemm", Macros([.. common.Where(c => c.Item1 != "HAS_BIAS"), ("HAS_BIAS", bias is not null && !useWs),
-                ("BM", t.BM), ("BN", t.BN), ("BK", ConvBK), ("TM", t.TM), ("TN", t.TN), ("NT", t.NT), ("A_VEC", aVec), ("SPLITK", cfg.Split), ("KPS", cfg.Kps)]),
+                ("BM", t.BM), ("BN", t.BN), ("BK", ConvBK), ("TM", t.TM), ("TN", t.TN), ("NT", t.NT), ("A_VEC", aVec), ("SPLITK", cfg.Split), ("KPS", cfg.Kps), .. useWs ? [] : gap]),
                 useWs ? null : epilogue);
             return (k, Nv => new Grid(Grid.Div(Nv * HW, t.BN), Grid.Div(OG, t.BM), (uint)(G * cfg.Split)));
         });
@@ -422,7 +424,7 @@ public sealed partial class GraphLowerer
 
         var redVariants = ChooseVariants(x.Symbol, bound, choose, cfg =>
         {
-            var k = ConvKernel("conv.slang", "conv_splitk_reduce", Macros(("SPLITK", cfg.Split), ("O", O), ("HW", HW), ("HAS_BIAS", bias is not null)), epilogue);
+            var k = ConvKernel("conv.slang", "conv_splitk_reduce", Macros([("SPLITK", cfg.Split), ("O", O), ("HW", HW), ("HAS_BIAS", bias is not null), .. gap]), epilogue);
             return (k, Nv => new Grid(Grid.Div(Nv * O * HW, 256)));
         });
         Emit(name + " reduce", nodes, redVariants,

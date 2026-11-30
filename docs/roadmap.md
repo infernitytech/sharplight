@@ -326,9 +326,10 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
     conv_cl: resnet50 b8 1.59 vs 2.13 ms; #434). yolov10n's single-row TopKs take ~7 % (#435);
   - phi-3.5 q4f16 decode at 1.04x of ORT CUDA on the RTX PRO 4500 (0.83-0.85x on an RTX 4090, §120): the f32-activation
     Q4_0 matvec reads about 520 GB/s; f16 MultiHeadAttention does not take the fused attention (f32 only);
-  - strided concatenation slices from Resize (batch-strided) and plain fused elementwise kernels (any outer strides, §120)
-    only: convs / GEMMs would need an output batch stride (#424);
-  - convnext b8 1.5x strict (low-K GEMMs, split-K reductions); raft 1.25x strict / 1.04x fast (SIMT bmm for the
+  - strided concatenation slices from Resize and 2-D convs (batch-strided, §226: also when convs / pools / resizes read the slice,
+    ppocrv5-det b8 -2.5 %) and plain fused elementwise kernels (any outer strides, §120); GEMM-fed concatenations still copy
+    (#462, no measured model has one at batch > 1);
+  - convnext b8 1.5x strict (low-K GEMMs, split-K reductions; it has no data concatenations, §226); raft 1.25x strict / 1.04x fast (SIMT bmm for the
     correlation volume, about 290 small concats; #425);
   - `fes` serves head sizes up to 256 and `ConcurrentWorkgroups` comes from the compute-unit query (§210, #73); not yet timed
     on an integrated GPU or Vulkan discrete GPUs (#427);
