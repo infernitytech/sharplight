@@ -28634,3 +28634,74 @@ batches. The fastest step has no such wait in either build (3.4 / 3.3 µs), so t
 
 Not measured here: Vulkan, where each dependency level is a barrier and the issue expected a larger gain (#544), and idea 2 of #476,
 an L2 prefetch of o_proj's weights during the attention chain (#545).
+
+## 256. Chunked scan plans of §229 checked on 82 SMs (#490): the compute-unit state plan, SsdSegmentsFor's choice and the SSD prep heads are the best measured option for every model and length, no constant changed (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #490, the Blackwell check of #422 (§229, measured only on the RTX 4090's 128 SMs). Host: 68a2a82ba96a, one RTX PRO 4500 Blackwell
+(82 SMs, 32 GB), CUDA. The other GPU of the host ran another agent's work. Vulkan and the RTX PRO 6000 (188 SMs) were not measured; see the end of this section.
+Each cell is the minimum of two alternated rounds of `Sharplight.Cli --bench T` with `SHARPLIGHT_CUDA_PROFILE=1` (`bench/results/s229/run.sh`).
+Raw data: [`bench/results/s256`](../bench/results/s256) (`sweep.txt` plans, `sweep64.txt` tiny's base plan, `sweep2.txt` segments and prep,
+`table.txt` the minima from `tab.py`).
+
+**State plan** (`sweep.sh`, `SHARPLIGHT_SSD_SEGMENTS=0`; `delta_chunk_state` µs; workgroups of 16 / 32 columns in parentheses; **bold** = the default):
+
+| model | T | 16 × 8 | 32 × 8 | 32 × 4 | 64 × 8 | default | default prefill tok/s |
+|---|---|---|---|---|---|---|---|
+| granite-4.0-h-350m (96 / 48) | 512 | 68.5 | **48.1** | 55.6 | - | 48.0 | 55.2k |
+| | 2048 | 261.3 | **180.2** | 211.7 | - | 179.9 | 94.5k |
+| | 8192 | 1314.1 | **921.6** | 1029.4 | - | 921.9 | 89.4k |
+| granite-4.0-h-tiny Q8_0 (192 / 96) | 512 | 104.6 | 95.7 | 73.2 | **70.3** | 70.4 | 11.6k |
+| | 2048 | 410.6 | 382.3 | 298.2 | **278.3** | 282.8 | 20.0k |
+| | 8192 | 2040.0 | 1797.2 | **1237.9** | 1327.3 | 1241.4 | 19.9k |
+| Qwen3.5-0.8B BF16 (128 / 64) | 512 | 73.9 | **58.8** | 77.8 | - | 58.7 | 46.3k |
+| | 2048 | 302.3 | **284.6** | 350.2 | - | 286.9 | 63.7k |
+| | 8192 | 1290.4 | **1224.5** | 1443.1 | - | 1226.9 | 59.6k |
+| Qwen3.6-35B-A3B UD-Q4_K_M (256 / 128) | 512 | 149.7 | 119.6 | **107.4** | - | 107.8 | 6.4k |
+| | 2048 | 676.8 | 585.4 | **432.0** | - | 432.3 | 9.6k |
+| | 8192 | 3259.4 | 2314.3 | **1749.2** | - | 1743.7 | 10.2k |
+
+The default equals the best plan everywhere (within 1.6 %). With 82 SMs the 350m's 48 workgroups of 32 columns fit and its 96 of 16 do not,
+so it takes 32 × 8, as #422 predicted (on 128 SMs it takes 16 × 8). Qwen3.5-0.8B moves the same way (64 of 32 columns fit). For tiny and
+Qwen3.6 neither plan fits, and the base plans stay: SSD 64 × 8 below 3072 rows, 32 × 4 above; the delta rule 32 × 4. 16 × 8 with more
+workgroups than SMs loses 39-86 % against the best plan. For Qwen3.5-0.8B it loses only 5-26 % (128 workgroups, 1.6 waves).
+
+**Segments** (`sweep2.sh`, CUDA default = segments on): state + segpass + segfix µs.
+
+| model | T | plan | S = 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|---|
+| granite-4.0-h-350m | 2048 | 32 × 4 | 211.9 | 163.4 | **129.0** | 157.6 |
+| | | 32 × 8 | 179.9 | 197.2 | 148.6 | 160.6 |
+| | | 16 × 8 | 261.8 | 226.2 | 207.4 | 201.2 |
+| | 8192 | 32 × 4 | 1031.5 | 683.8 | **536.3** | 708.9 |
+| | | 32 × 8 | 925.0 | 925.3 | 732.7 | 795.3 |
+| | | 16 × 8 | 1314.6 | 1059.8 | 999.3 | 938.2 |
+| granite-4.0-h-tiny Q8_0 | 2048 | 32 × 4 | 298.8 | 302.6 | **252.2** | 264.2 |
+| | | 32 × 8 | 382.7 | 323.2 | 291.0 | 288.6 |
+| | | 16 × 8 | 411.1 | 392.7 | 411.6 | 403.4 |
+| | 8192 | 32 × 4 | 1238.9 | 1283.1 | **1045.9** | 1148.4 |
+| | | 32 × 8 | 1797.5 | 1517.6 | 1454.7 | 1404.0 |
+| | | 16 × 8 | 2044.0 | 1838.6 | 1957.6 | 1789.3 |
+
+The default (3 segments of 32 × 4 for both models, as §224 / §229 expected for 82 SMs) measured 130.3 / 534.3 µs (350m) and 252.0 / 1042.2 µs
+(tiny). That is the best of the twelve combinations at both lengths. Against the unsegmented default it saves 28 % / 42 % (350m) and
+11 % (tiny T = 2048, against the default 64 × 8's 283) / 16 % (tiny T = 8192). Best prefill: 350m 94.5k → 99.0k at T = 2048 and 89.4k → 100.6k at 8192;
+tiny 20.0k → 20.1k. (In some S = 2 cells at T = 8192 `segpass` is missing from the table. Its 3-10 µs fell below the profile listing's
+cutoff.) `SsdSegmentsFor`'s wave model ranks the combinations correctly. On the 350m at T = 8192, relative to unsegmented 32 × 4, the model
+gives 32 × 8 0.85 (measured 0.90), 16 × 8 1.30 (1.27), 3 × 32 × 4 0.63 (0.52), 3 × 32 × 8 0.70 (0.71) and 2 × 32 × 4 0.85 (0.66). For tiny
+it underestimates the 256-thread plans with more than one wave (16 × 8 unsegmented: 1.95 modelled against 2.47 measured, in units of a
+lone 32 × 4 workgroup). That only widens their loss. So the wave costs 0.65 / 0.85 / 1.5 and the correction cost of 0.2 stay.
+
+**SSD prep** (`delta_chunk_prep` µs, segments off; 48 heads in one B / C group; `SsdPrepMinWorkgroups` = 61 here):
+
+| model | T | 6 | 12 | 24 | 48 | default |
+|---|---|---|---|---|---|---|
+| granite-4.0-h-350m | 1024 | 27.8 | **23.8** | 40.3 | 73.0 | 23.9 (12) |
+| | 2048 | 51.4 | 43.3 | **40.2** | 73.2 | 39.8 (24) |
+| granite-4.0-h-tiny Q8_0 | 1024 | 28.0 | **24.3** | 39.8 | 72.8 | 23.9 (12) |
+| | 2048 | 54.4 | 46.4 | **40.6** | 73.4 | 41.3 (24) |
+
+The 3/4 factor picks the best option at both lengths. At T = 1024 that is the quarter-of-the-group option #422 added (12 heads, 64 workgroups).
+48 heads (16 / 32 workgroups) cost 1.8-3x. So the factor stays.
+
+Not measured: Vulkan, and the RTX PRO 6000's 188 SMs. There §229's rule predicts 16 × 8 for the 350m and 32 × 8 for tiny, three segments of
+32 × 8 / 32 × 4, and a different prep threshold (141 workgroups). Follow-up #556.
