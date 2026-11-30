@@ -2,6 +2,7 @@
 // Checks against a naive f32 reference kernel (NOREF=1: timing only) and times the kernel (minimum of REPS launches, L2 flushed before each).
 // nvcc -O3 -arch=sm_120 -std=c++17 -DHQ=64 -DHKV=8 -DD=64 -DDV=64 -DTQ=2048 -DNPAST=0 -DWINDOW=0 -DHAS_SINKS=1 \
 //   -DKFILE='"../../src/Sharplight.Shaders/Kernels/attn_prefill_native.cu"' bench_attn.cu -o b && ./b
+// PAST=<n> in the environment overrides NPAST at run time (one build for a sweep of depths).
 // Tail split of the hand-written kernel: add -DFN_TAIL=1 -DFN_SLOTS=<SM count> (one block per SM at head size 128).
 #include <cstdio>
 #include <cstdlib>
@@ -70,7 +71,7 @@ __global__ void reference(const float* q, const __half* kc, const __half* vc, co
 
 int main()
 {
-    const unsigned T = TQ, nPast = NPAST, ctx = nPast + T;
+    const unsigned T = TQ, nPast = getenv("PAST") ? (unsigned)atoi(getenv("PAST")) : NPAST, ctx = nPast + T;
     std::vector<float> hq((size_t)T * HQ * D), hs(HQ);
     std::vector<__half> hk((size_t)ctx * HKV * D), hv((size_t)ctx * HKV * VRS);
     srand(1);
