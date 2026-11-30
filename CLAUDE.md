@@ -367,7 +367,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `IntDot.FusedNeonExt.cs`: 32-value formats through `ISdotBlock32`, mins from the activation group sums, IQ4 codebook by `IntDot.Lookup16` = `tbl`; generic over `IIntDotSdotOps`; on x86 run them with
   `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, and `IntDotSdotTests` calls the SSSE3 emulation directly; Q5_0's fifth bit comes from the register form `Q5SpreadCompare` on the `sdot`
   forms and the 2 KiB offset table `Q5SpreadTable` on `neon` (#326 / #342 §181.1: each the faster one there on the N2 and the M1);
-  Q5_1's from the table on every form (#396 §184.1: cmtst 0.90x on N2 `neondot`); `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one
+  Q5_1's from the table on every form (#396 §184.1: cmtst 0.90x on N2 `neondot`; 1.04x in #426's re-check, within run-to-run noise); `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one
   for both (one- and two-row dots alike)).
   `IntDot.FusedDot2` (two rows per activation pass, bit-identical to two `FusedDot`s; AVX2 Q4_K / Q6_K, every sdot format) drives
   `MatMulOp`'s decode rows in pairs on the sdot tiers only (#327 §183: off on AVX2, where the 8-thread decode is memory bound and the
@@ -410,6 +410,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   weight chunk into L2 (`SHARPLIGHT_CPU_NO_CONV_PREFETCH=1` off).
   A cross-step weight prefetch (#306: thread-pool claims prefetching later steps' packed conv weights) was measured and removed
   (§175, #317): no gain on Zen 3, 5-10 % slower on the Zen 5 9950X with AVX-512 (also with plain loads); don't re-add it without a new idea.
+- Segment workers (#57, benchmarks §214): `WorkerSession` runs each compiled segment's requests in order on a lane (thread) of its own,
+  compilations on lane 0; abort numbers are global, per-lane reply / scratch buffers. A CUDA segment waits for another's pending execution
+  only within its `StateScope` (`CudaDevice.PendingOf`): anything new that segments of *different* compiled models share on a device must
+  bring its own ordering. `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0` = one thread per connection.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. `IsSupported` also creates a probe queue pair: GitHub's hosted runners have
@@ -627,6 +631,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   loop or variant must use the same step, or rows stop being bit-identical across MV_COLS / members.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
+- Slang is called through `SlangKernelSession` (raw COM vtables; releases on the worker that owns the global session), not SlangShaderSharp's
+  wrappers: those release native objects only in finalizers, and its span `CreateCompositeComponentType` never releases its components'
+  references, so each compiled kernel leaked its session (4.2 MB+; #432). `SlangCompilerMemoryTests` checks it. Eight global sessions (~1.5 GB) are constant.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC
@@ -640,7 +647,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Projections sharing x (q / k / v) run one `matvec_sk_multi` launch at one row and in the row-invariant buckets (#156); each
   member keeps its own launch's K split, rows per workgroup and fma chain (`MultiMatvecVariant`), which is what keeps it bit-identical.
   q / k / v with a bias row (Qwen2.5, gpt-oss-20b): their single rows' fused-bias launches (`LowerMatMulBias`) are recorded in
-  `MultiGemmGroup.BiasMatvecParts` and replaced by the MULTI_BIAS form (`EmitBiasMultiMatvec`, #60, benchmarks §214); under
+  `MultiGemmGroup.BiasMatvecParts` and replaced by the MULTI_BIAS form (`EmitBiasMultiMatvec`, #60, benchmarks §215); under
   `RowInvariantRows` that fused-bias launch uses `MV_FMA_CHAIN` like the buckets (`RowInvarianceTests.SharedInputBiasMatMul`).
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
   int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6), f32 matvec on CUDA / Metal (faster there); true / false

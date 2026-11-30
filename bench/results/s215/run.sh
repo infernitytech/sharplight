@@ -1,8 +1,8 @@
 #!/bin/bash
-# #60 / benchmarks §214: multi-output q / k / v matvec with bias rows, A/B with SHARPLIGHT_MULTI_MATVEC=0 (CUDA).
-# usage: bench/results/s214/run.sh <out dir>; models under ~/models (Qwen2.5-7B-Instruct Q8_0 GGUF, Qwen2.5-1.5B-Instruct bf16).
+# #60 / benchmarks §215: multi-output q / k / v matvec with bias rows, A/B with SHARPLIGHT_MULTI_MATVEC=0 (CUDA).
+# usage: bench/results/s215/run.sh <out dir>; models under ~/models (Qwen2.5-7B-Instruct Q8_0 GGUF, Qwen2.5-1.5B-Instruct bf16).
 set -u
-out=${1:-bench/results/s214}
+out=${1:-bench/results/s215}
 cli="dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll"
 bb=bench/BatchBench/bin/Release/net11.0/BatchBench
 declare -A models=([q7]=$HOME/models/gguf/Qwen2.5-7B-Instruct/Qwen2.5-7B-Instruct-Q8_0.gguf [q15]=$HOME/models/hfsnap/Qwen2.5-1.5B-Instruct)

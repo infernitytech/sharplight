@@ -23701,6 +23701,24 @@ one- and two-row dots alike), and Q5_0 keeps its per-form default. With the tabl
 about 6.0 GB/s (1.4x decode + dot) in the next run. Tests in this run: Sharplight.Cpu.Tests 2401 passed / 0 failed (95 skipped) on the
 N2, the `neon`-tier run 357 / 0 (1 skipped), so `IntDotSdotTests` (including `Q5SpreadsMatch` on Q5_1) passed on both forms.
 
+**Re-check on main with #396 (#426).** The first macos.yml run on main that includes #396,
+[46328547718](https://github.com/infernitytech/sharplight/actions/runs/46328547718) (77165114; raw annotations and test counts in
+[`bench/results/arm64-426/`](../bench/results/arm64-426)), ran on a slower N2 runner (Q8_0 `neondot` fused 12.9 GB/s against 17.8,
+decode + dot 6.8 against 8.3):
+
+| N2, one thread, K = 1024 | `neondot` table | `neondot` cmtst | `neondot` fused (default) | `neon` table | `neon` cmtst | `neon` fused (default) |
+| --- | --- | --- | --- | --- | --- | --- |
+| q5_1 | 4.4 | 4.6 (0.96x the table's time) | 4.4 (table; 1.20x decode + dot 3.6) | 3.5 | 3.5 (1.02x) | 3.5 (table; 1.74x decode + dot 2.0) |
+| q5_0 | 6.3 | 6.1 (1.03x) | 5.9 (cmtst; 1.68x decode + dot 3.5) | 3.9 | 3.9 (1.00x) | 3.9 (table; 2.09x decode + dot 1.9) |
+
+(a) The fused Q5_1 `neondot` rate now follows the table figure of its spread line (4.4 = 4.4; in 46317118261 it had followed cmtst's
+5.4), so the default switch took effect, but the expected ~6 GB/s / 1.4x did not appear: Q5_1's table figure fell back to the 4.4 of
+46239182931 and the fused dot is 1.20x decode + dot, as there. (b) The spread line no longer puts the table ahead: cmtst is 4 % faster
+on `neondot` (0.96x), level on `neon`, and Q5_0's ratio flipped too (table 6.3 vs cmtst 6.1, against 4.6 / 6.3 in 46317118261). Across
+the three runs the two spreads swap places within ±11 % for both formats, so neither is clearly faster on the N2 and Q5_1 keeps
+`Q5SpreadTable` (the rule is to flip only when cmtst is clearly faster). Tests in this run: Sharplight.Cpu.Tests 2401 / 0 (95
+skipped) on the N2 and 357 / 0 (1 skipped) on `neon`, so `IntDotSdotTests` passed on both forms.
+
 Tests on the Arm64 runners in this run: Sharplight.Cpu.Tests 2382 passed / 0 failed (88 skipped) on the N2, its `neon`-tier run
 354 / 0 (1 skipped), so `IntDotSdotTests` passed on both forms there. The later run
 [46307700909](https://github.com/infernitytech/sharplight/actions/runs/46307700909) (4c2d463a, with #342) repeats the five rows
@@ -25700,14 +25718,49 @@ one long row (k = 300 of 8400 and of 24000) take ~30 µs each on a single workgr
 Apply the patch with `git apply bench/results/s213/conv-cm-db-xmax.patch`. In the patch, `CM_DB` is on by default on CUDA
 (`SHARPLIGHT_CONV_CM_DB=0` off, `=1` on Vulkan too, which was not measured), and `SHARPLIGHT_CONV_CM_XMAX=1` enables the tiles of 213.3.
 
-## 214. One launch for biased q / k / v at one row (MULTI_BIAS `matvec_sk_multi`; Qwen2.5-7B Q8_0 q + k + v 30.2 → 24.1 µs per layer, Qwen2.5-1.5B 15.2 → 10.5 µs; serialized steps -1.1 / -1.3 %, concurrent lanes unchanged; outputs bit-identical) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+## 214. Multi-node: a worker runs the segments of different micro-batches concurrently (two decoders over one CUDA worker, B = 8 as 2 × 4: 4.57 → 2.90 ms/step, in process 2.74) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #57, follow-up of §115.1. One RTX PRO 4500 (GPU 0 of 68a2a82ba96a), Qwen3-0.6B (`~/models/hf/Qwen3-0.6B`), worker and coordinator
+on loopback, `PipelineBench --remote-only --sizes 1,8 --groups 1,2 --reps 200` against the same model in process. Raw output in
+[`bench/results/s214/`](../bench/results/s214).
+
+Two changes, both needed:
+
+- **Lanes on the worker** (`WorkerSession`): requests that name a compiled segment (Execute, Prepare, ResetState, CopyStateRows,
+  AddForward, AddForwardedInput, Release) run in order on that handle's lane, a thread of its own; compilations on a lane of their own.
+  Request numbers stay global in arrival order, so an abort still fails everything received before it on every lane; each segment keeps
+  its own execution count, so the peer mailbox sequence numbers are unchanged. Each lane has its own reply and widening buffers.
+  `SegmentWorkerOptions.ConcurrentSegments` (`SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0`) restores one thread per connection.
+- **CUDA's one-pending-segment rule per compiled model**: a CUDA segment waited for *any* other segment's pending execution of the device
+  before it took an input, ran or read an output, because the segments of one model share activation arenas, states and streamed buffers.
+  All of those are keyed by the model's `StateScope`, so the wait is now per scope (`CudaDevice.PendingOf`). With lanes alone the worker
+  stayed at 4.57 ms (`remote-lanes-only.txt`): the second decoder's step waited 2.2 ms in `SetInput` for the first one's GPU work. In one
+  process the two decoders only overlapped because their `Execute` calls arrived within microseconds and both passed the check before
+  either set `Pending`.
+
+| decode, median ms/step (min) | in process | worker, one thread (`=0`) | worker, lanes |
+|---|---:|---:|---:|
+| B = 1 | 2.15 (2.05) | 2.34-2.35 (2.25-2.27) | 2.31-2.35 (2.19-2.25) |
+| B = 8 | 2.46 (2.38) | 2.61-2.62 (2.52-2.53) | 2.57-2.62 (2.49-2.52) |
+| B = 8 as two micro-batches of 4 | 2.74 (2.60) | 4.62-4.65 (4.39-4.49) | 2.85-2.90 (2.72-2.77) |
+
+Single-decoder steps and prefill (5.9 / 17.9 ms for 512 tokens in chunks of 512 / 128) are unchanged. `ConcurrentSegmentsTests` steps two
+decoders over one CPU worker from two threads and checks both against one device, lanes on and off.
+
+```
+sharplight segment-worker ~/models/hf/Qwen3-0.6B --provider cuda --listen 127.0.0.1:7181 &     # SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0 for one thread
+PipelineBench ~/models/hf/Qwen3-0.6B --workers 127.0.0.1:7181 --remote-only --sizes 1,8 --groups 1,2 --reps 200 --prefill 512 --chunks 512,128
+PipelineBench ~/models/hf/Qwen3-0.6B --provider cuda --sizes 1,8 --groups 1,2 --reps 200 --prefill 512 --chunks 512,128
+```
+
+## 215. One launch for biased q / k / v at one row (MULTI_BIAS `matvec_sk_multi`; Qwen2.5-7B Q8_0 q + k + v 30.2 → 24.1 µs per layer, Qwen2.5-1.5B 15.2 → 10.5 µs; serialized steps -1.1 / -1.3 %, concurrent lanes unchanged; outputs bit-identical) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Follow-up of §116.2 (#60). There, q / k / v with a bias row kept three fused-bias split-K matvecs at one row (`LowerMatMulBias`: the bias
 added in the store). These launches are now recorded per group (`MultiGemmGroup.BiasMatvecParts`) and replaced by one `matvec_sk_multi`
 launch compiled with `MULTI_BIAS`. Each member keeps the split, rows per workgroup and fma chain of its own launch and adds its bias row
 (`p.mb<i>`) after the partial sums, as `matvec_sk` with `BIAS` does, so every output is the member's own launch's bit for bit
-(`SHARPLIGHT_MULTI_MATVEC=0` keeps the three). The 2-8-row (row-invariant bucket) columns of the multi form came with #156, §215.
-The non-invariant 2-8-row steps run the skinny GEMM / plain matvec and are not covered (see 214.3).
+(`SHARPLIGHT_MULTI_MATVEC=0` keeps the three). The 2-8-row (row-invariant bucket) columns of the multi form came with #156.
+The non-invariant 2-8-row steps run the skinny GEMM / plain matvec and are not covered (see 215.3).
 
 Also fixed: under `RowInvariantRows` the fused-bias single-row matvec used the plain dot8 sum where it computes one row per workgroup
 (N < 1024: Qwen2.5's k / v). The 2-8-row buckets use the explicit fma chain, so the k / v rows of verification steps differed from
@@ -25715,16 +25768,16 @@ single-row steps in the last bit. On CUDA `RowInvarianceTests.SharedInputBiasMat
 bf16, Q8_0 and FP8, with and without the multi form. The fused-bias launch now takes `MV_FMA_CHAIN` in row-invariant compiles too.
 
 Machine: RTX PRO 4500 Blackwell (32 GB), driver 595.112.07, CUDA provider (this machine's Vulkan ICD does not initialize). Raw data and
-script: `bench/results/s214` (`run.sh`).
+script: `bench/results/s215` (`run.sh`).
 
-### 214.1 Per-kernel minima (one-stream profile, `SHARPLIGHT_CUDA_PROFILE=1 --bench 64`)
+### 215.1 Per-kernel minima (one-stream profile, `SHARPLIGHT_CUDA_PROFILE=1 --bench 64`)
 
 | model | q + k + v fused-bias (µs) | MULTI_BIAS multi (µs) | launches per step | decode profile GPU time, 64 steps |
 |---|---:|---:|---:|---:|
 | Qwen2.5-7B-Instruct Q8_0 (GGUF) | 19.2 + 5.5 + 5.5 = 30.2 | 24.1 | 313 → 257 | 681.2 → 663.4 ms (-2.6 %) |
 | Qwen2.5-1.5B-Instruct (bf16 checkpoint, f16 weights) | 8.6 + 3.3 + 3.3 = 15.2 | 10.5 | 313 → 257 | 324.5 → 312.5 ms (-3.7 %) |
 
-### 214.2 Whole steps
+### 215.2 Whole steps
 
 BatchBench, 2 slots, 1 row, depth 256, greedy, 300 reps, GPU ms min, three alternated pairs, multi → `SHARPLIGHT_MULTI_MATVEC=0`:
 
@@ -25744,7 +25797,7 @@ shapes, a width of 1,101). With the bias add broken on purpose it fails for ever
 Tests (CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`, `-maxThreads 4`): `Sharplight.Vulkan.Tests` classes RowInvarianceTests,
 MatMulEpilogueTests, FusionTests, MatMulTests, SkinnyGemmTests, DualGemmTests and MoeTests: 686, 0 failed.
 
-### 214.3 Not covered
+### 215.3 Not covered
 
 * Vulkan: not measured here (no working ICD on this machine). The kernel is the same Slang source as on CUDA (follow-up issue).
 * FP8 projections with bias rows: their single rows do not take the fused-bias f32 matvec, so the MULTI_BIAS form does not serve them.

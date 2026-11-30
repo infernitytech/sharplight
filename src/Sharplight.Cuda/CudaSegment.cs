@@ -13,7 +13,8 @@ namespace Sharplight.Cuda;
 /// stream run in order, so no barriers are needed; a captured step graph runs the launches of each hazard batch (the Vulkan recorder's
 /// barrier placement) side by side on side streams (<see cref="CudaConcurrentLanes"/>). Small inputs and outputs are copied asynchronously on the stream through page-locked staging (<see cref="CudaHostStaging"/>), larger ones synchronously. An execution returns once its work is
 /// submitted (the host can prepare the next step meanwhile); the segment waits for it before it reads an output, takes an input, copies
-/// state or runs again, and before another segment of the device runs (<see cref="CudaDevice.Pending"/>). Profiled executions wait at once.
+/// state or runs again, and before another segment of its compiled model on the device runs (<see cref="CudaDevice.PendingOf"/>; segments
+/// of other models share no buffers with it and run concurrently). Profiled executions wait at once.
 /// </summary>
 public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment
 {
@@ -150,6 +151,8 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// <summary>Outputs the last execution downloads into <see cref="_staging"/>, with their byte counts.</summary>
     private readonly Dictionary<Value, long> _stagedOutputs = [];
     private static readonly HashSet<Value> s_noSkips = [];
+    /// <summary>The pending segment of this segment's sharing scope (<see cref="CudaDevice.PendingOf"/>).</summary>
+    private readonly System.Runtime.CompilerServices.StrongBox<CudaSegment?> _scopePending;
     private int _disposed;
 
     internal CudaSegment(CudaDevice dev, GraphSegment segment, KernelProgram program, CompileOptions options)
@@ -157,6 +160,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         _dev = dev;
         _program = program;
         _options = options;
+        _scopePending = dev.PendingOf(options.StateScope);
         Segment = segment;
         try
         {
@@ -1061,7 +1065,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         _dev.Enter();
         // The input buffer may be memory another segment's pending execution uses (shared activations); the copies below are ordered on
         // this segment's stream only.
-        if (_dev.Pending is { } other && other != this)
+        if (_scopePending.Value is { } other && other != this)
         {
             other.WaitForCompletion();
         }
@@ -1122,7 +1126,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         _dev.Enter();
         // The output buffer may be memory another segment's pending execution writes (shared activations); the copy is ordered on this
         // segment's stream only (never on the legacy stream, see SetInput).
-        if (_dev.Pending is { } other && other != this)
+        if (_scopePending.Value is { } other && other != this)
         {
             other.WaitForCompletion();
         }
@@ -1149,7 +1153,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         }
 
         WaitForCompletion();
-        if (_dev.Pending is { } other && other != this)
+        if (_scopePending.Value is { } other && other != this)
         {
             other.WaitForCompletion();   // its outputs may be this segment's forwarded inputs or shared state
         }
@@ -1223,7 +1227,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         }
 
         _pendingTimings = new SegmentRunTimings(0, recordMs, Stopwatch.GetElapsedTime(started).TotalMilliseconds - recordMs, 0, recorded, _replayed);
-        _dev.Pending = this;
+        _scopePending.Value = this;
         if (_program.ProducedSymbols.Count > 0 || DiagnosticSwitches.SyncEachLaunch)
         {
             WaitForCompletion();   // the counts are read back now
@@ -1356,9 +1360,9 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
 
             _lastGpuMs = ms;
             _lastRunTimings = _pendingTimings with { GpuMs = ms, WaitMs = waitMs };
-            if (_dev.Pending == this)
+            if (_scopePending.Value == this)
             {
-                _dev.Pending = null;
+                _scopePending.Value = null;
             }
 
             Volatile.Write(ref _pending, null);
@@ -1640,7 +1644,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         }
 
         WaitForCompletion();
-        if (_dev.Pending is { } other && other != this)
+        if (_scopePending.Value is { } other && other != this)
         {
             other.WaitForCompletion();   // the state may be another segment's (borrowed)
         }
