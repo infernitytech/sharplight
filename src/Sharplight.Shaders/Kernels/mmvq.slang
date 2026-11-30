@@ -13,6 +13,13 @@
 #ifndef DUAL
 #define DUAL 0
 #endif
+#ifndef MQ_SELECT_SCALES
+#if SL_TARGET_CUDA
+#define MQ_SELECT_SCALES 1
+#else
+#define MQ_SELECT_SCALES 0
+#endif
+#endif
 #define QROW (K + K / 4)
 
 // ---------------------------------------------------------------------------------------------
@@ -58,7 +65,17 @@ void quantize_q8_1(uint3 dtid : SV_DispatchThreadID, uniform QuantParams p)
 //   XChunk load_xchunk(xrow, ch)             the matching activation quads and block scales
 //   float dot_chunk(WChunk, XChunk, ch)      their contribution to the row's dot product
 #if defined(KERNEL_MMVQ) || defined(KERNEL_MOE_MMVQ)
+#if SL_TARGET_CUDA
+// CUDA C++: __dp4a itself. Slang's CUDA form of dot4add_i8packed unpacks the four bytes in C++, and NVVM turns that back into a
+// dp4a only where it can bound an operand's range: the 8-row dual Q4_K kernel had 48 IDP against ~1600 IMAD and ~1000 SHF
+// (#217, benchmarks section 218). The same integers either way.
+int dot4(uint a, uint b, int acc)
+{
+    __target_switch { case cuda: __intrinsic_asm "__dp4a(int($0), int($1), $2)"; }
+}
+#else
 int dot4(uint a, uint b, int acc) { return dot4add_i8packed(a, b, acc); }
+#endif
 int dot16(uint4 a, uint4 b) { return dot4(a.w, b.w, dot4(a.z, b.z, dot4(a.y, b.y, dot4(a.x, b.x, 0)))); }
 
 // 16 bytes from a 2-byte aligned address.
@@ -89,6 +106,12 @@ XChunk load_xchunk(uint8_t* x, uint ch)
     return c;
 }
 float dot_chunk(WChunk w, XChunk x, uint ch) { return w.d * x.d * float(dot16(w.q, x.q)); }
+#define ADD_CHUNK_FMA
+float add_chunk_fma(float acc, WChunk w, XChunk x)
+{
+    precise float d = w.d * x.d;
+    return fma(d, float(dot16(w.q, x.q)), acc);
+}
 
 #elif WFMT == FMT_Q4_K || WFMT == FMT_Q5_K
 // Q4_K / Q5_K super-block of 256 values (144 / 176 bytes, 16-byte aligned): chunk i (0..7) holds the 16 quant bytes
@@ -111,8 +134,19 @@ uint byte_of(uint3 s, uint i)
 }
 
 // ggml get_scale_min_k4 on the 12 scale bytes held in registers.
+// MQ_SELECT_SCALES (CUDA C++ by default): both forms computed and selected instead of a branch on j, which differs between the
+// lanes of a subgroup, so the chunk stays one basic block (Gemma's dual gate / up Q4_K 4-8 % faster on CUDA, #217). The same
+// integers either way.
 void scale_min_regs(uint3 s, uint j, out float sc, out float mn)
 {
+#if MQ_SELECT_SCALES
+    uint bj = byte_of(s, j);
+    uint bj4 = byte_of(s, j + 4);
+    uint bjm4 = byte_of(s, (j + 4) & 7);
+    bool low = j < 4;
+    sc = float(low ? bj & 63 : (bj4 & 0xF) | ((bjm4 >> 6) << 4));
+    mn = float(low ? bj4 & 63 : (bj4 >> 4) | ((bj >> 6) << 4));
+#else
     if (j < 4)
     {
         sc = float(byte_of(s, j) & 63);
@@ -123,6 +157,7 @@ void scale_min_regs(uint3 s, uint j, out float sc, out float mn)
         sc = float((byte_of(s, j + 4) & 0xF) | ((byte_of(s, j - 4) >> 6) << 4));
         mn = float((byte_of(s, j + 4) >> 4) | ((byte_of(s, j) >> 6) << 4));
     }
+#endif
 }
 
 WChunk load_chunk(uint8_t* w, uint row, uint ch)
@@ -332,8 +367,21 @@ XChunk load_xchunk(uint8_t* x, uint ch)
 }
 #if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
 float dot_chunk(WChunk w, XChunk x, uint ch) { return x.d.x * (w.d * float(dot16(w.lo, x.lo)) + w.d2 * float(dot16(w.hi, x.hi))); }
+#define ADD_CHUNK_FMA
+float add_chunk_fma(float acc, WChunk w, XChunk x)
+{
+    precise float v = w.d * float(dot16(w.lo, x.lo));
+    v = fma(w.d2, float(dot16(w.hi, x.hi)), v);
+    return fma(x.d.x, v, acc);
+}
 #else
 float dot_chunk(WChunk w, XChunk x, uint ch) { return w.d * (x.d.x * float(dot16(w.lo, x.lo) + dot16(w.hi, x.hi)) - w.off * x.d.y); }
+#define ADD_CHUNK_FMA
+float add_chunk_fma(float acc, WChunk w, XChunk x)
+{
+    precise float m = w.off * x.d.y;
+    return fma(w.d, fma(x.d.x, float(dot16(w.lo, x.lo) + dot16(w.hi, x.hi)), -m), acc);
+}
 #endif
 #elif WFMT == FMT_Q8_0 || WFMT == FMT_Q4_0 || WFMT == FMT_Q5_0 || WFMT == FMT_IQ4_NL || WFMT == FMT_MXFP4 || WFMT == FMT_MXFP4R
 // One 32-value block per chunk: Q8_0 { f16 d; i8 qs[32] } (34 bytes), Q4_0 { f16 d; u8 qs[16] } (18), Q5_0 { f16 d; u32 qh;
@@ -441,6 +489,18 @@ XChunk load_xchunk(uint8_t* x, uint ch)
     return c;
 }
 float dot_chunk(WChunk w, XChunk x, uint ch) { return w.d * (x.d.x * float(dot16(w.lo, x.lo) + dot16(w.hi, x.hi)) - w.off * x.d.y); }
+#define ADD_CHUNK_FMA
+float add_chunk_fma(float acc, WChunk w, XChunk x)
+{
+    float i = float(dot16(w.lo, x.lo) + dot16(w.hi, x.hi));
+#if WFMT == FMT_Q4_0 || WFMT == FMT_Q5_0
+    precise float m = w.off * x.d.y;
+    precise float v = fma(x.d.x, i, -m);
+#else
+    precise float v = x.d.x * i;
+#endif
+    return fma(w.d, v, acc);
+}
 #elif WFMT == FMT_IQ2_XXS || WFMT == FMT_IQ2_XS || WFMT == FMT_IQ2_S || WFMT == FMT_IQ3_XXS || WFMT == FMT_IQ3_S
 // ggml's grid formats (quant_iq.slang), one 32-value sub-block per chunk: the grid entries hold the magnitudes as bytes (all
 // nonzero, below 64) and each value has a sign bit, so the weights unpack to signed int8 quads; the sub-block scale (IQ2_XS /
@@ -537,6 +597,18 @@ float dot_chunk(WChunk w, XChunk x, uint ch) { return x.d.x * (w.dlo * float(dot
 #else
 #error "mmvq: unsupported WFMT"
 #endif
+
+// acc + dot_chunk. MQ_FMA_CHAIN (every SPIR-V compile of a format whose single rows take this kernel, #102 / #440): as explicit
+// operations, so that no variant (more activation rows, K split over more subgroups, another driver) contracts the chunk's products
+// with each other or with the running sum otherwise. The K-quants fix theirs inside dot_chunk.
+float add_chunk(float acc, WChunk w, XChunk x, uint ch)
+{
+#if defined(MQ_FMA_CHAIN) && defined(ADD_CHUNK_FMA)
+    return add_chunk_fma(acc, w, x);
+#else
+    return acc + dot_chunk(w, x, ch);
+#endif
+}
 
 #define CHUNKS (K / CHUNK_VALUES)
 #ifndef MQ_COLS
@@ -654,9 +726,9 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
             [ForceUnroll]
             for (int r = 0; r < MQ_ROWS; r++)
             {
-                acc[r * MQ_COLS + c] += dot_chunk(wc[r], xc, ch);
+                acc[r * MQ_COLS + c] = add_chunk(acc[r * MQ_COLS + c], wc[r], xc, ch);
 #if DUAL
-                acc2[r * MQ_COLS + c] += dot_chunk(wc2[r], xc, ch);
+                acc2[r * MQ_COLS + c] = add_chunk(acc2[r * MQ_COLS + c], wc2[r], xc, ch);
 #endif
             }
         }

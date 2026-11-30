@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Sharplight.Bench;
 using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Graph;
@@ -53,7 +54,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
             return 2;
         }
 
-        var deviceInfo = provider.GetDevices()[arguments.Device];
+        var deviceInfo = BenchDevices.Select(provider, arguments.Device);
         using var device = provider.OpenDevice(deviceInfo);
         result["device"] = deviceInfo.ToString();
         // Ops without a GPU kernel (data-dependent ones) run on the CPU, as in the ONNX tests.

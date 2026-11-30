@@ -1,0 +1,3 @@
+prefill 2048 tok: best 64 ms = 31998.2 tok/s | decode: best 324.76, me
+prefill 2048 tok: best 64 ms = 32079.5 tok/s | decode: best 321.93, me
+prefill 2048 tok: best 64 ms = 32064.4 tok/s | decode: best 322.28, me

@@ -86,6 +86,19 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
         Assert.False(body.GetProperty("data")[0].TryGetProperty("tokens", out _));
     }
 
+    [Fact]
+    public async Task SparseInputTypeSelectsQueries()
+    {
+        var (s, _) = await Post("/v1/embeddings", """{"model":"fake-splade","input":"a","input_type":"search_query"}""");
+        Assert.Equal(HttpStatusCode.OK, s);
+        Assert.True(_sparse.Calls[^1].Query);
+        (s, _) = await Post("/v1/embeddings", """{"model":"fake-splade","input":"a"}""");
+        Assert.Equal(HttpStatusCode.OK, s);
+        Assert.False(_sparse.Calls[^1].Query);
+        (s, _) = await Post("/v1/embeddings", """{"model":"fake-splade","input":"a","input_type":"classification"}""");
+        Assert.Equal(HttpStatusCode.BadRequest, s);
+    }
+
     [Theory]
     [InlineData("""{"model":"fake-splade","input":"a","encoding_format":"float"}""", "encoding_format")]
     [InlineData("""{"model":"fake-splade","input":"a","dimensions":8}""", "dimensions")]

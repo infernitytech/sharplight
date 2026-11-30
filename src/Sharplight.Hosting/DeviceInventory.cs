@@ -27,7 +27,10 @@ public sealed class DeviceInventory : IDisposable
         _devices = new(Discover);
     }
 
-    /// <summary>Every device of every available provider, GPUs first; providers that fail to enumerate are skipped.</summary>
+    /// <summary>
+    /// Every device of every available provider, GPUs first and otherwise in the providers' order (which indices refer to, so an integrated
+    /// GPU may come before a discrete one); providers that fail to enumerate are skipped.
+    /// </summary>
     public IReadOnlyList<HostDevice> Devices => _devices.Value;
 
     /// <summary>The devices opened so far.</summary>
@@ -91,6 +94,12 @@ public sealed class DeviceInventory : IDisposable
             return Cpu ?? throw new InvalidOperationException("The CPU provider is not available.");
         }
 
+        if (part.Equals(DeviceSpecifications.Gpu, StringComparison.OrdinalIgnoreCase))
+        {
+            var first = Devices.FirstOrDefault(device => device.IsGpu) ?? throw new InvalidOperationException($"Device '{part}': no GPU is available (use 'cpu').");
+            return Preferred(first.Provider.Name);
+        }
+
         if (int.TryParse(part, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int index))
         {
             var gpus = Devices.Where(device => device.IsGpu).ToList();
@@ -104,8 +113,12 @@ public sealed class DeviceInventory : IDisposable
         }
 
         return Devices.FirstOrDefault(device => device.Id.Equals(part, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException($"Device '{part}' is neither 'auto', 'cpu', a GPU index nor an available device id ({string.Join(", ", Devices.Select(device => device.Id))}).");
+            ?? Preferred(part)
+            ?? throw new InvalidOperationException($"Device '{part}' is neither 'auto', 'gpu', 'cpu', a GPU index, an available provider nor an available device id ({string.Join(", ", Devices.Select(device => device.Id))}).");
     }
+
+    private HostDevice? Preferred(string provider)
+        => Devices.Where(device => device.Provider.Name.Equals(provider, StringComparison.OrdinalIgnoreCase)).MinBy(device => DevicePreference.Rank(device.Info.Kind));
 
     /// <summary>Closes every opened device.</summary>
     public void Dispose() => _pool.Dispose();

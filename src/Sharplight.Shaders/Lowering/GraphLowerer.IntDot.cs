@@ -17,7 +17,8 @@ public sealed partial class GraphLowerer
     /// (RTX PRO 6000, Qwen3.8-27B Q8_0 decode steps at 5-8 rows: Vulkan 25.9-26.9 → 23.4-25.0 ms, CUDA 26.2-27.9 → 22.6-23.9 ms;
     /// at 2-4 rows it loses 3-12 %, on the RTX 4090 CUDA 0.7-1.1 % at 3-4 rows; benchmarks sections 129, 129.7). That changes the rounding of batched 5-8-row steps (serving), not
     /// that of speculative verification rows: those keep the single-row arithmetic (<see cref="InvariantRows"/>), so greedy MTP
-    /// output still equals plain decoding. K-quants on CUDA C++ compiles likewise keep 1-4 rows (and the row-invariant ones) where the
+    /// output still equals plain decoding; where single rows take this matvec (<see cref="IntDotMinRows"/>), the row-invariant rows
+    /// above 4 stay on it too (#440). K-quants on CUDA C++ compiles likewise keep 1-4 rows (and the row-invariant ones) where the
     /// skinny GEMM takes 5-8 rows (<see cref="KQuantSkinnyFromFiveRows"/>).
     /// </summary>
     private long IntDotMaxRows(DataType type, long k, long n)
@@ -38,7 +39,7 @@ public sealed partial class GraphLowerer
         }
 
         return UseDirectSkinny(type, half: true, 1, k) && (DiagnosticSwitches.SkinnyGemmMaxRows ?? SkinnyRowsFor(n, type)) >= MatvecMaxRows
-            ? Q8DirectSkinnyIntDotMaxRows : 8;
+            ? Math.Max(Q8DirectSkinnyIntDotMaxRows, IntDotMinRows(type) == 1 ? InvariantRows : 0) : 8;
     }
 
     /// <summary>Largest row count of the Q8_0 int-dot matvec where the direct skinny GEMM takes the rows above it (<see cref="IntDotMaxRows"/>).</summary>
@@ -181,18 +182,27 @@ public sealed partial class GraphLowerer
             }
 
             // Buckets with row-invariant rows keep the single-row layout (same K split per row).
-            var layout = IntDotLayout(InvariantBucket(columns) ? 1 : columns, n, chunks);
+            var layout = IntDotLayout(InvariantBucket(columns) ? 1 : columns, n, chunks, w.Type, weights.Length > 1);
             var macros = Macros(("WFMT", format), ("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", w.Type.ByteSize(k) + "ull"),
                 ("MQ_COLS", columns), ("MQ_ROWS", layout.Rows), ("MQ_SG", layout.Subgroups), ("MQ_LPR", layout.LanesPerRow),
                 ("DUAL", weights.Length - 1), ("KERNEL_MMVQ", 1));
             // SPIR-V compiles of formats whose single rows take this kernel: explicit sums (mmvq.slang), which the Vulkan drivers
-            // otherwise contract differently in variants that split K over several subgroups (benchmarks §123). Plain compiles
+            // otherwise contract differently in variants that split K over several subgroups (benchmarks §123) or have more
+            // columns (Q4_0 / Q5_0 at 2 rows, #440). Plain compiles
             // take them too: what the driver makes of the implicit expression in a plain single-row kernel differs per driver
             // (Blackwell / RADV vs the RTX 4090's, #102), so only the same explicit form on both sides reproduces it everywhere.
             // NVRTC (PTX) contracts every variant alike and keeps the implicit form.
             if (IntDotMinRows(w.Type) == 1 && _opt.Target == ShaderTarget.SpirV)
             {
                 macros["MQ_FMA_CHAIN"] = "1";
+            }
+
+            if (columns > 1)
+            {
+                foreach (var (name, value) in DiagnosticSwitches.IntDotExtraMacros)
+                {
+                    macros[name] = value;
+                }
             }
 
             int bucket = columns;
@@ -303,6 +313,17 @@ public sealed partial class GraphLowerer
             return fp8Copy.Copy;
         }
 
+        if (code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 && shareable && NormSplitCopy(root, x, xStride, k, code) is { } splitCopy)
+        {
+            // The LayerNorm writes the split rows for some steps only; the others split into the same rows.
+            if (_quantizedActivations.TryAdd(cacheKey, splitCopy.Copy))
+            {
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, splitCopy.Copy, splitCopy.Written);
+            }
+
+            return splitCopy.Copy;
+        }
+
         long rowsMax = x.Shape[0] * rowsPerLead;
         long[] shape = [rowsMax, code switch { ActivationCode.Fp8 => k + k / 32, ActivationCode.Fp4 => Fp4ActivationRowBytes(k), ActivationCode.F16 => 2 * k, ActivationCode.SplitF16 => 4 * k + 16, ActivationCode.ScaledF16 => 2 * k + 16, _ => k + k / 4 }];
         if (code == ActivationCode.Fp8)
@@ -365,12 +386,14 @@ public sealed partial class GraphLowerer
             ActivationCode.Fp4 => QuantizeFp4Kernel(k, xStride),
             ActivationCode.F16 when ranged => Lib("data.slang", "to_f16_ranged", Macros(("K", k), ("X_STRIDE", xStride), ("Y_RS", _rangeScales[quantized] + "ull"))),
             ActivationCode.F16 => Lib("data.slang", "to_f16", Macros(("K", k), ("X_STRIDE", xStride))),
-            ActivationCode.SplitF16 => Lib("data.slang", "split_rows", Macros(("K", k), ("X_STRIDE", xStride))),
-            ActivationCode.ScaledF16 => Lib("data.slang", "split_rows", Macros(("K", k), ("X_STRIDE", xStride), ("SPLIT_PARTS", 1))),
+            ActivationCode.SplitF16 or ActivationCode.ScaledF16 => SplitRowsKernel(code, k, xStride),
             _ => Lib("mmvq.slang", "quantize_q8_1", Macros(("K", k), ("X_STRIDE", xStride), ("KERNEL_QUANTIZE_Q8_1", 1))),
         };
         long valuesPerThread = code == ActivationCode.F16 ? 8 : 4;
-        Func<Bindings, Grid> grid = code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.Fp4 || ranged
+        int splitLanes = code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 ? SplitRowsLanes(k) : 0;
+        Func<Bindings, Grid> grid = splitLanes > 0
+            ? b => new Grid(Grid.Div(rows(b), 256 / splitLanes))
+            : code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.Fp4 || ranged
             ? b => new Grid((uint)rows(b))
             : b => new Grid(Grid.Div(rows(b) * (k / valuesPerThread), 256));
         string what = code switch { ActivationCode.Fp8 => "fp8", ActivationCode.Fp4 => "fp4", ActivationCode.F16 => ranged ? "ranged f16" : "f16", ActivationCode.SplitF16 => "split f16", ActivationCode.ScaledF16 => "scaled f16", _ => "q8" };
@@ -378,6 +401,52 @@ public sealed partial class GraphLowerer
             [new KernelVariant(b => rows(b) >= minRows && rows(b) <= maxRows && !(written?.Invoke(rows(b)) ?? false), kernel, grid)],
             [Pointer(x), Pointer(quantized), TokenArg(x, rowsPerLead)],
             [x], [quantized]);
+    }
+
+    /// <summary>
+    /// Lanes per row of <c>split_rows_narrow</c> for rows of <paramref name="k"/> values (8 per lane and step, a power of two up to
+    /// the 32-lane subgroup), or 0 for <c>split_rows</c> (a 256-thread workgroup per row): rows up to <see cref="SplitRowsNarrowMaxK"/> values, where split_rows
+    /// leaves most of its threads idle (ConvNeXt-tiny's 96-value rows: 12 of 256; #69).
+    /// </summary>
+    private int SplitRowsLanes(long k)
+    {
+        if (!DiagnosticSwitches.SplitRowsNarrow || k > SplitRowsNarrowMaxK || _opt.SubgroupSize != 32 || !_opt.Has(DeviceFeatures.SubgroupOps))
+        {
+            return 0;
+        }
+
+        int lanes = 1;
+        while (lanes < 32 && lanes * 8 < k)
+        {
+            lanes *= 2;
+        }
+
+        return lanes;
+    }
+
+    /// <summary>
+    /// Longest rows <c>split_rows_narrow</c> takes: RTX PRO 4500 (CUDA), ConvNeXt-tiny b8, 25088 rows of 384 values 46.6 → 32.4 us,
+    /// but 768-value rows 13.7 → 15.6 us (three dependent steps per lane), so those keep split_rows.
+    /// </summary>
+    private const long SplitRowsNarrowMaxK = 512;
+
+    /// <summary>The split pass (<c>split_rows</c> or <c>split_rows_narrow</c>, see <see cref="SplitRowsLanes"/>) for <paramref name="code"/>.</summary>
+    private CompiledKernel SplitRowsKernel(ActivationCode code, long k, long xStride)
+    {
+        int lanes = SplitRowsLanes(k);
+        var macros = Macros(("K", k), ("X_STRIDE", xStride));
+        if (code == ActivationCode.ScaledF16)
+        {
+            macros["SPLIT_PARTS"] = "1";
+        }
+
+        if (lanes == 0)
+        {
+            return Lib("data.slang", "split_rows", macros);
+        }
+
+        macros["SPLIT_LANES"] = lanes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Lib("data.slang", "split_rows_narrow", macros);
     }
 
     /// <summary>Macros of <c>quantize_fp8</c> writing <paramref name="quantized"/> (with its dense scale copy when it has one).</summary>
@@ -473,7 +542,7 @@ public sealed partial class GraphLowerer
     /// Weight rows per workgroup and subgroups per workgroup of the int-dot matvec: enough threads along K to keep
     /// several chunks per thread in flight, and more rows per workgroup for more activation rows (amortizes x loads).
     /// </summary>
-    private (int Rows, int Subgroups, int LanesPerRow) IntDotLayout(int columns, long n, long chunks)
+    private (int Rows, int Subgroups, int LanesPerRow) IntDotLayout(int columns, long n, long chunks, DataType type, bool dual)
     {
         if (DiagnosticSwitches.IntDotLayout is { } forced)
         {
@@ -491,11 +560,17 @@ public sealed partial class GraphLowerer
 
         // CUDA C++ (NVRTC) compiles lose more than the shared activation loads gain: on the RTX 4090, one weight row per workgroup
         // takes Qwen3-8B / Qwen3.8 27B / Gemma 4 31B Q4_K_M decode steps at 4 rows from 11.1 / 36.5 / 44.8 to 7.3 / 23.9 / 27.2 ms, at
-        // 8 rows from 18.1 / 51.7 / 61.3 to 11.3 / 37.6 / 49.1 ms (benchmarks section 137). The subgroups stay those of the shared
-        // layout, so every output row keeps its K split and its sums, bit for bit.
+        // 8 rows from 18.1 / 51.7 / 61.3 to 11.3 / 37.6 / 49.1 ms (benchmarks section 137). Since the kernel's CUDA form uses __dp4a
+        // (#217, section 218), two rows sharing the activation loads win back where those dominate: single (not dual) matmuls at 8
+        // rows, and at 4 rows Q6_K (64-value chunks) and vocabulary-wide heads. The dual form keeps one row (its accumulators
+        // double). The subgroups stay those of the shared layout, so every output row keeps its K split and its sums, bit for bit.
         if (rowsPerGroup > 1 && DiagnosticSwitches.IntDotCudaSingleRow && _compiler.CompilesCuda(_opt.Target))
         {
-            rowsPerGroup = 1;
+            rowsPerGroup = !dual && n % 2 == 0 && (columns >= 8 || (columns >= 4 && (type == DataType.Q6_K || n >= 65536))) ? 2 : 1;
+            if (DiagnosticSwitches.IntDotCudaRows is { } table && table.TryGetValue((dual ? "d" : "") + columns, out int forcedRows) && n % forcedRows == 0)
+            {
+                rowsPerGroup = forcedRows;
+            }
         }
 
         return (rowsPerGroup, subgroups, _opt.SubgroupSize);

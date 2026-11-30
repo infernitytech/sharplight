@@ -26,27 +26,117 @@ internal static class HfSentenceTransformers
     /// <summary>Whether <paramref name="dir"/> is a sentence-transformers sparse encoder with a SPLADE pooling module (masked-LM logits, max-pooled).</summary>
     public static bool IsSplade(string dir) => SpladeConfig(dir) is not null;
 
-    /// <summary>The config file of the SpladePooling module listed in <c>modules.json</c>, or null.</summary>
+    /// <summary>The config file of the SpladePooling module listed in <c>modules.json</c> (or on a Router's document route), or null.</summary>
     private static string? SpladeConfig(string dir)
+        => Modules(dir).Where(m => m.Type.EndsWith(".SpladePooling", StringComparison.Ordinal)).Select(m => Path.Combine(dir, m.Path, "config.json")).FirstOrDefault();
+
+    /// <summary>
+    /// The modules a text passes through: <c>modules.json</c> in order, or, when that is a single sentence-transformers Router
+    /// (<c>router_config.json</c>), the modules of its document route (the default route of the asymmetric sparse encoders).
+    /// </summary>
+    private static List<(string Type, string Path)> Modules(string dir)
     {
+        var list = new List<(string Type, string Path)>();
         string modules = Path.Combine(dir, "modules.json");
         if (!File.Exists(modules))
         {
-            return null;
+            return list;
         }
 
         using var doc = JsonDocument.Parse(File.ReadAllBytes(modules));
         foreach (var module in doc.RootElement.EnumerateArray())
         {
             string type = module.TryGetProperty("type", out var typeElement) ? typeElement.GetString() ?? "" : "";
-            if (type.EndsWith(".SpladePooling", StringComparison.Ordinal))
+            string path = module.TryGetProperty("path", out var pathElement) ? pathElement.GetString() ?? "" : "";
+            if (type.EndsWith(".Router", StringComparison.Ordinal))
             {
-                string path = module.TryGetProperty("path", out var pathElement) ? pathElement.GetString() ?? "" : "";
-                return Path.Combine(dir, path, "config.json");
+                list.AddRange(Route(Path.Combine(dir, path), "document").Select(m => (m.Type, Path.Combine(path, m.Path))));
+            }
+            else
+            {
+                list.Add((type, path));
             }
         }
 
-        return null;
+        return list;
+    }
+
+    /// <summary>The modules of a Router's route <paramref name="route"/> (<c>router_config.json</c>: types by path, structure by route).</summary>
+    private static List<(string Type, string Path)> Route(string routerDir, string route)
+    {
+        var list = new List<(string Type, string Path)>();
+        string config = Path.Combine(routerDir, "router_config.json");
+        if (!File.Exists(config))
+        {
+            throw new NotSupportedException($"{routerDir}: sentence-transformers Router without router_config.json.");
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(config));
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("structure", out var structure) || !structure.TryGetProperty(route, out var paths))
+        {
+            return list;
+        }
+
+        var types = root.TryGetProperty("types", out var t) ? t : default;
+        foreach (var p in paths.EnumerateArray())
+        {
+            string path = p.GetString() ?? "";
+            string type = types.ValueKind == JsonValueKind.Object && types.TryGetProperty(path, out var typeElement) ? typeElement.GetString() ?? "" : "";
+            list.Add((type, path));
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// The inference-free query side of a sparse Router (OpenSearch's doc-only models): when the query route is a single
+    /// SparseStaticEmbedding, its weights [V] as <see cref="WellKnown.SparseQueryWeight"/>; the opened file is added to <paramref name="owned"/>.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The query route is something else.</exception>
+    public static IReadOnlyDictionary<string, WeightInfo> SparseQueryWeights(string dir, List<IDisposable> owned)
+    {
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        string modules = Path.Combine(dir, "modules.json");
+        if (!File.Exists(modules) || !IsSplade(dir))
+        {
+            return weights;
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(modules));
+        foreach (var module in doc.RootElement.EnumerateArray())
+        {
+            string type = module.TryGetProperty("type", out var typeElement) ? typeElement.GetString() ?? "" : "";
+            if (!type.EndsWith(".Router", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string routerDir = Path.Combine(dir, module.TryGetProperty("path", out var pathElement) ? pathElement.GetString() ?? "" : "");
+            var query = Route(routerDir, "query");
+            if (query.Count == 0)
+            {
+                continue;
+            }
+
+            if (query.Count != 1 || !query[0].Type.EndsWith(".SparseStaticEmbedding", StringComparison.Ordinal))
+            {
+                throw new NotSupportedException($"{routerDir}: sparse Router query route [{string.Join(", ", query.Select(m => m.Type))}] is not supported (only one SparseStaticEmbedding).");
+            }
+
+            string file = Path.Combine(routerDir, query[0].Path, "model.safetensors");
+            if (!File.Exists(file))
+            {
+                throw new NotSupportedException($"{Path.GetDirectoryName(file)}: SparseStaticEmbedding weights are only read from model.safetensors.");
+            }
+
+            var st = SafetensorsFile.Open(file);
+            owned.Add(st);
+            var weight = st.Tensors.TryGetValue("weight", out var w) ? w : throw new InvalidDataException($"{file}: no 'weight' tensor.");
+            weights[WellKnown.SparseQueryWeight] = HfTransforms.Plain(weight.ToWeightInfo(), WellKnown.SparseQueryWeight);
+        }
+
+        return weights;
     }
 
     /// <summary>
@@ -88,11 +178,8 @@ internal static class HfSentenceTransformers
             return;
         }
 
-        using var doc = JsonDocument.Parse(File.ReadAllBytes(modules));
-        foreach (var module in doc.RootElement.EnumerateArray())
+        foreach (var (type, path) in Modules(dir))
         {
-            string type = module.TryGetProperty("type", out var typeElement) ? typeElement.GetString() ?? "" : "";
-            string path = module.TryGetProperty("path", out var pathElement) ? pathElement.GetString() ?? "" : "";
             if (type.EndsWith(".Pooling", StringComparison.Ordinal) && Pooling(Path.Combine(dir, path, "config.json")) is { } pooling)
             {
                 md[CanonicalKeys.EmbeddingPooling] = pooling;

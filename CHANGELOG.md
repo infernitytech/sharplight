@@ -3,6 +3,23 @@
 Release notes per version are in [docs/release-notes](docs/release-notes). Prereleases (`-alpha`) are built from `main` and
 have no curated notes; their changes are the commit log.
 
+## 0.5
+
+Multi-view 3D reconstruction (#229, VGGT):
+
+- `MeshGenerationRequest.Images` (several views; `Views` gives the views a request carries), `MeshGeneratorCapabilities.MaxImages` (new last
+  constructor parameter, default 1: source compatible, binary breaking), `MeshGenerationOptions.ConfidencePercentile` / `PointSource` / `ViewFit`.
+- New `ISceneReconstructor : IMeshGenerator` (`ReconstructAsync` → `SceneReconstruction` with per-view `ReconstructedView` maps and `CameraParameters`),
+  `ReconstructionPointSource`, `ViewFit`, `ReconstructionGraphs`; architecture `vggt` (`VggtAdapter`, HF import of `facebook/VGGT-1B`).
+
+Default devices (#407):
+
+- Without an explicit choice discrete GPUs come before integrated ones (new `DevicePreference`): the CLI and samples without `--device`,
+  hosting's `auto` (an integrated GPU only when no discrete one could hold the model), Studio's default device. Explicit indices and ids
+  keep the provider's order. New device specifications `gpu` (`DeviceSpecifications.Gpu`) and a provider name (`vulkan`).
+- `DevicePool.Open(catalog, providerName, index)`: `index` is `int?`, null (the default) opens the provider's preferred device instead of the
+  first listed one (binary breaking).
+
 ## 0.4
 
 Metal and Arm64 CPU performance, CUDA int8 prompt GEMMs on Ada and Blackwell, many new model architectures and vision towers, time

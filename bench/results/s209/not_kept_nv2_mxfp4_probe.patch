@@ -1,0 +1,50 @@
+diff --git a/src/Sharplight.Shaders/Kernels/matmul.slang b/src/Sharplight.Shaders/Kernels/matmul.slang
+index 4bbd4b2a..724b4b53 100644
+--- a/src/Sharplight.Shaders/Kernels/matmul.slang
++++ b/src/Sharplight.Shaders/Kernels/matmul.slang
+@@ -2101,6 +2101,20 @@ half nv_decode(NvWBlock* b, uint32_t blockCoord[2], uint32_t c[2])
+     return bit_cast<half>(b.d) * half(b.q[c[1]]);
+ }
+ #define NV_BLOCK 32
++#elif WFMT == FMT_MXFP4 || WFMT == FMT_MXFP4R
++// 16 rows x 32 values: the rows' codes, then their scale bytes (the repacked MXFP4 block).
++struct NvWBlock { uint4 q[16]; uint4 s; };
++half nv_decode(NvWBlock* b, uint32_t blockCoord[2], uint32_t c[2])
++{
++    uint r = c[0] & 15, i = c[1] & 31;
++    uint code = (b.q[r][(i & 15) >> 2] >> (8 * (i & 3) + 4 * (i >> 4))) & 15;
++    uint m = code & 7, e = m >> 1;
++    uint h = e == 0 ? ((m & 1) != 0 ? 0x3800u : 0u) : ((e + 14) << 10) | ((m & 1) << 9);
++    uint sb = (b.s[r >> 2] >> (8 * (r & 3))) & 255;
++    return half(bit_cast<half>(uint16_t(h | ((code & 8) << 12))) * half(asfloat(sb << 23)));
++}
++#define NV_BLOCK 32
++#define NV_BLOCK_ROWS 16
+ #endif
+ 
+ [shader("compute")]
+@@ -2127,7 +2141,10 @@ void gemm_nv2(uint3 gid : SV_GroupID, uniform Params p)
+     var lw = TensorLayout<2, CoopMatClampMode.Constant>().Dimension(N, K).Stride(K, 1);
+ #else
+     // Strides count blocks: one block per row for q8_0r, K/32 per row for q8_0.
+-    var lw = TensorLayout<2, CoopMatClampMode.Constant>().Dimension(N, K).Stride(K / NV_BLOCK, 1).BlockSize(1, NV_BLOCK);
++#ifndef NV_BLOCK_ROWS
++#define NV_BLOCK_ROWS 1
++#endif
++    var lw = TensorLayout<2, CoopMatClampMode.Constant>().Dimension(N, K).Stride(K / NV_BLOCK, 1).BlockSize(NV_BLOCK_ROWS, NV_BLOCK);
+ #endif
+     var wT = TensorView<2, false, 1, 0>();   // W is [N, K]; the B operand is its transpose
+     NvC acc = NvC(0.0);
+diff --git a/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMul.cs b/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMul.cs
+index 412b7c3d..6503a5de 100644
+--- a/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMul.cs
++++ b/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMul.cs
+@@ -878,7 +878,7 @@ public sealed partial class GraphLowerer
+ 
+         // Workgroup-scope matrix GEMM (device-staged tiles, decode on load) for the formats it decodes.
+         bool workgroupMatrix = coop && !splitHalf && DiagnosticSwitches.Gemm2 && DiagnosticSwitches.GemmHalfActivations && PreferWorkgroupMatrixGemm
+-                               && _opt.Has(DeviceFeatures.MatrixWorkgroup) && K % NvTileK == 0 && format is 1 or 8 or 108;
++                               && _opt.Has(DeviceFeatures.MatrixWorkgroup) && K % NvTileK == 0 && format is 1 or 8 or 108 or 39;
+         // Devices with only 8x8 subgroup matrices (Apple GPUs): the gemm_sg tile for the rows beyond the matvecs, split over K
+         // when its grid would leave the GPU idle.
+         bool smallMatrix = !coop && SmallMatrixGemmUsable(n, w.Type, K);

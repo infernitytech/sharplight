@@ -2,7 +2,7 @@
 
 Status: survey written 2026-11-13 against llama.cpp `master` (src/llama-arch.cpp `LLM_ARCH_NAMES`, src/models/*.cpp graph builders, tools/mtmd/models) and the Sharplight tree as found in the working copy. Reference runtime for parity outputs: llama.cpp build b11177 (`llama-completion`).
 
-Contents: 1 summary, 2 what Sharplight supports today, 3 building blocks ranked by unlock value, 4 architecture matrix, 5 bring-up waves, 6 Qwen3.8-Next (qwen4exp) deep dive, 7 multimodal projectors, 8 test assets and llama.cpp reference outputs, 9 how the references were produced, 10 the real-checkpoint sweep (round 10), 11 bring-up round 11 (the sweep's open rows), 12 text to speech, 13 speech to text; later sections: the vision, audio, image and video task layers (14-18, 22), the popularity sweeps (17, 19-21, 23, 33), bring-up rounds 2-3 (24, 25), llama.cpp additions (26), time series (27-32), GigaChat4 (34), retrieval (35) and 3D (36).
+Contents: 1 summary, 2 what Sharplight supports today, 3 building blocks ranked by unlock value, 4 architecture matrix, 5 bring-up waves, 6 Qwen3.8-Next (qwen4exp) deep dive, 7 multimodal projectors, 8 test assets and llama.cpp reference outputs, 9 how the references were produced, 10 the real-checkpoint sweep (round 10), 11 bring-up round 11 (the sweep's open rows), 12 text to speech, 13 speech to text; later sections: the vision, audio, image and video task layers (14-18, 22), the popularity sweeps (17, 19-21, 23, 33), bring-up rounds 2-3 (24, 25), llama.cpp additions (26), time series (27-32), GigaChat4 (34), retrieval (35) and 3D (36, VGGT multi-view reconstruction 42).
 
 ## 1. Summary
 
@@ -81,7 +81,8 @@ Quantized Hugging Face checkpoints (`HfQuantizedWeights` in Sharplight.Import.Hu
 - VPTQ (`quant_method vptq`, Microsoft; per-module settings in `config_for_layers`): **dequantized at import** to the centroids' dtype (`HfVptqWeights`). Vector quantization along the output dimension with a main codebook, optional residual codebook, outlier columns with their own codebook, a column permutation and per-column `weight_scale` / `weight_bias`; packed (`is_indice_packed`: little-endian bit stream of index | residual index << index bits per [codebook, vector row]) or 16-bit indices. Every operation rounds to the module dtype like VPTQ's PyTorch `dequant`, so the result is bit-identical to it (`tools/vptq-reference-dense.py`, a transcription of `vptq.ops.quant_gemm.dequant` since the package's CUDA build is not available here), checked on Tiberiw/TinyLlama-1.1B VPTQ v8-k65536-256 (residual) and v8-k4096-0 (no residual), layers 0 and 21. End to end on Vulkan the v8-k65536-256 model is within 3 % of PyTorch's perplexity with the same weights (19.32 vs 16.53 for the original TinyLlama-1.1B-Chat; greedy "The capital of France is Paris. The capital of Germany is Berlin..."); the 1.5-bit v8-k4096-0 checkpoint is unusable in PyTorch too (perplexity 1062).
 - ExLlamaV2 / EXL2 (no `quantization_config`; recognized by `X.q_weight`, `X.q_groups`, `X.q_scale`, `X.q_scale_max`, `X.q_invperm`): **dequantized at import** to F16 (`HfExl2Weights`). K rows sorted into groups of 2, 3, 4, 5, 6 or 8 bits (`q_groups`: bits and first packed row), per column one little-endian bit stream of codes per group, 4-bit group scales `q` (eight per word) with scale = f16((q + 1)^2) * f16(`q_scale_max` / 256), value = f16((code - 2^(bits-1)) * scale), dense input j = stored row `q_invperm[j]`; this is exllamav2's `reconstruct`. Not kept quantized: exllamav2 permutes activations instead of weights, and the bit width varies along K. Bit-identical to exllamav2 0.3.2's `reconstruct` (built from source for sm_120; `tools/exl2-reference-dense.py`, which also checks an independent PyTorch decode against it and undoes exllamav2's load-time reordering of gate / up rows by down_proj's permutation) on turboderp/TinyLlama-1B-exl2 4.0 and 2.5 bpw (2 to 8-bit groups), layers 0 and 21 and lm_head; the 4.0 bpw model on Vulkan is within 3 % of PyTorch's perplexity with the same weights (18.66). Output features are taken from q_weight, so EXL2 tensors whose N was padded to a multiple of 32 are not trimmed.
 - SpQR (`quant_method spqr`, spqr_quant `QuantizedLinear` state: `X.dense_weights` I64, `X.row_offsets` I32, `X.col_vals` I32, `X.in_perm` I32; 3 bits with 16 x 16 tiles, the only form the library's kernels take): **dequantized at import** to F16 (`HfSpqrWeights`). Every tile row is one 64-bit word (3-bit first-order scale and zero codes, sixteen 3-bit weight codes, a 10-bit fragment of the tile's f16 second-order statistics, gathered from the tile's 16 words), value = f16(s * f16(q - z)) with s and z decoded the same way from the second-order statistics; the sparse f16 outliers (CSR, or PTCSR with one offset per 16-row tile row) are added in f32 and rounded to f16; stored column j is dense input `in_perm[j]` (two u16 per word, empty = identity). N and K must be multiples of 16. Not kept quantized: there is no SpQR kernel, and outliers plus an activation permutation have no block type. Bit-identical to spqr_quant 0.2.0's own `QuantizedLinear.dequantize()` (its JIT-built extension, sm_120; `tools/spqr-reference-dense.py`, which also checks the permutation convention against the library's CUDA matvec) on elvircrn/Llama-2-7b-SPQR-3Bit-16x16-red_pajama-hf layers 0 and 31 and on synthetic CSR / PTCSR / unpermuted checkpoints packed by the library (`tools/mk-tiny-spqr.py`); end to end on CUDA the 7B model scores perplexity 11.567 on the parity text against 11.564 in PyTorch with the same dense weights (`tools/dequantized-parity.py spqr-dense`), greedy "The capital of France is a city of many faces. (Photo: ..." in both.
-- Not supported: EXL3, HIGGS other than 4-bit p = 2, torchao int4 / intx, ExLlama-format AWQ and act-order Marlin (HfSupport reports them before download).
+- ExLlamaV3 / EXL3 (`quant_method exl3`; `X.trellis` I16 [K/16, N/16, 16 bits], `X.suh` / `X.svh` F16 or the packed sign bitfields `X.su` / `X.sv` of older files, codebook marker `X.mcg` / `X.mul1`): **dequantized at import** to F16 (`HfExl3Weights`, `HfExl3Decoder`). QTIP-style trellis: per 16 x 16 tile one cyclic MSB-first bit stream of 256 K-bit steps (K = 1..8, or 1.5 / 2.5 / 3.5 alternating KA / KA + 1 bits with mul1), each position's value the 16-bit window ending at its step through the procedural codebook (3INST, MCG or MUL1), placed by `tensor_core_perm`; the rotated weight goes back through the 128-point Sylvester Hadamard on both sides, `W = f16(f16(f16(H W') * suh) H) * svh` (exllamav3's `get_weight_tensor`), decoded in independent 128 x 128 tiles on all cores (#412; the FMA chains of 128 terms share their common prefixes): 8 s for kanana-1.5-8b 6.0bpw (16 GB of F16, 1.0-1.2 G values/s on a Ryzen 9 7950X), 146 s before. exllamav3 pads both features of a module, and its bias, to multiples of 128 without recording the real ones; the importer trims them (also of modules left unquantized) to the width the config declares that pads to the stored one, by the module's role (hidden, vocabulary, MLP, heads x head dim / MLA ranks; `HfExl3Padding`). A width nothing declared pads to stays, several candidates are rejected. Over the modules of 94 public EXL3 checkpoints (the shapes in their `quantization_config.json`) the rule trims only padded ones, and the trimmed weights are checked on cuts of DanyDA/Mellum-4b-base 6.0bpw (MLP 8256 stored as 8320; perplexity as PyTorch's) and gpt-oss-120b 2.00bpw (hidden 2880 stored as 2944, padded biases; its per-expert biases are not mapped yet, #419) (`Exl3PaddingTests`). Not kept quantized: no block type holds trellis codes and the activations would need the rotations. The rotated weights are bit-identical to exllamav3 1.6.7's `reconstruct` kernel and the dense ones to its `get_weight_tensor` on an RTX 4090 (float32 products as sequential FMA chains, as the GPU computes them; `Exl3ImportTests`; built from source for sm_89; `tools/exl3-reference-dense.py`, which also checks an independent PyTorch decode against it) on turboderp/Llama-3.2-1B-Instruct-exl3 4.0 and 2.0 bpw (3INST, 6-bit lm_head; layers 0 and 15) and on cuts of turboderp/MiniCPM5-1B-exl3 2.50bpw (MCG) and LFM2.5-8B-A1B-exl3 2.10bpw_mul1 (MUL1, experts) made with `tools/truncate-hf-remote.py`. End to end on CUDA and Vulkan (RTX 4090) the perplexity is within 0.02 % of PyTorch's with the same weights (`tools/dequantized-parity.py exl3-dense`: 25.32 at 4.0 bpw, 43.01 at 2.0 bpw) and the greedy text is the same. Tied-embedding models use the F16 embedding as their head, as transformers does, not the quantized `lm_head`. Not checked against a checkpoint: half-integer rates, 1, 5, 7 and 8 bits (only against a scalar decode of synthetic modules) and the packed `su` / `sv` signs (implemented from exllamav3's source).
+- Not supported: HIGGS other than 4-bit p = 2, torchao int4 / intx, ExLlama-format AWQ and act-order Marlin (HfSupport reports them before download).
 
 FP8 Hugging Face checkpoints (the vLLM formats; `HfFp8Weights` in Sharplight.Import.HuggingFace): an `F8_E4M3` `X.weight` with a separate scale is converted while it is read (nothing cached) into a block-scaled type, before the architecture mapping runs, so fused-projection splits, V-head row reorders and expert stacking work on whole rows unchanged (transposes and column permutations that cut blocks decode to BF16 first).
 - DeepSeek-V3 / Qwen FP8 (`quantization_config.quant_method = "fp8"`, `weight_block_size [128, 128]`): BF16/F32 `X.weight_scale_inv` [ceil(N/128), ceil(K/128)], a multiplier despite its name.
@@ -913,11 +914,14 @@ normalization. `crop_to_patches` is ignored and images are always tiled: the -hf
 top-level config leaves `tie_word_embeddings` at its default (transformers loads them untied), so a stored `lm_head` is always used. InternVL3's
 Qwen2.5 text config has `rope_scaling` `dynamic` (factor 2): transformers only rescales past `max_position_embeddings`, so the importer runs the
 plain rope (as llama.cpp does; contexts beyond 32K differ). Verified: tiny-random-internvl and -rms read from their safetensors
-(`Tiny_qwen_vl_image_prompt_matches_transformers`, CPU: embeddings 8e-7, logits, greedy and the processor's prompt; the GPU cases were not run on
-this machine), preprocessing (`SiglipVlPreprocessTests` `hf:tiny-random-internvl`), and OpenGVLab/InternVL3-1B-hf (bf16 safetensors) against
+(`Tiny_qwen_vl_image_prompt_matches_transformers`: embeddings 8e-7 on the CPU and on CUDA, logits, greedy and the processor's prompt),
+preprocessing (`SiglipVlPreprocessTests` `hf:tiny-random-internvl`), and OpenGVLab/InternVL3-1B-hf (bf16 safetensors) against
 transformers in float32 on the same checkpoint (`InternVl3_1b_hf_safetensors_match_transformers`: `internvl_reference.py` without `--gguf` /
 `--mmproj`, references and the moon PNGs in `hf/InternVL3-1B-hf`): embeddings 1.5e-5 relative rms, top logits within 0.01, 64 greedy tokens
-identical on 448×448 and 896×448 (CPU; GPU cases: #254).
+identical on 448×448 and 896×448 (CPU). GPU (#254, 2026-11-30, `SHARPLIGHT_TEST_PROVIDER=cuda` on an RTX PRO 4500 Blackwell, main 75d8f6c9):
+the bf16 tower runs on the GPU without changes — InternVL3-1B-hf embeddings 1.5e-3 / 1.5e-3 relative rms (448×448 / 896×448, under the
+test's 5e-3 GPU bound), top logits within 0.015, 64 greedy tokens identical on both images; tiny-random-internvl / -rms 4.4e-7 / 4.6e-7. Not run on
+Vulkan (no Vulkan ICD on that machine; the f16 GGUF route of the tower passes there, #100).
 
 **llama4 (#130, 2026-11-27).** Llama 4 Scout / Maverick (`clip.projector_type` `llama4`, the `llama4` text model, canonical `decoder`):
 the patch embedding without bias (`v.patch_embd`, transformers' unfold as a linear), the class row `v.class_embd` appended after the patches (its
@@ -4852,6 +4856,35 @@ One early run took the Vulkan rows on an RTX 4090 (F16 matrices): MaxSim within 
 0.999998. CUDA was not run. Not done yet (follow-up issues): ColPali / ColQwen (vision late interaction), the Studio Search page with
 ColBERT / SPLADE indexes, HTTP endpoints for multi-vector and sparse embeddings, and DistilBERT / ModernBERT SPLADE models (opensearch inference-free sparse, linkup-sparseup).
 
+### 35.1 More sparse models and a CUDA run (2026-11-30, issue #223)
+
+- DistilBERT (`distilbert`, `DistilBertForMaskedLM` / `DistilBertModel`) imports as `encoder` (`transformer.layer.N.attention.q_lin` ...,
+  `vocab_transform` / `vocab_layer_norm` / `vocab_projector` as the MLM head). RoBERTa / XLM-R `lm_head.*` (always GELU) and ModernBERT's
+  `head.*` + `decoder.*` (decoder family, `sparse_embed` from `DecoderGraphBuilder.BuildPackedSparse`) are kept as `mlm_head.*` for sparse
+  models; `SparseHead` builds the output for both. `sparse.head_activation` names the head's activation.
+- sentence-transformers `Router` (`router_config.json`): the document route's modules are read like `modules.json`; a query route that is one
+  `SparseStaticEmbedding` becomes `sparse_query.weight` [V] (read on the host). `SparseEmbeddingOptions.Query` (HTTP `input_type` `query`,
+  Studio's search queries) then tokenizes without special tokens and weights each distinct token by that table, without a model pass.
+  Queries and documents also get the model's `query` / `document` prompt (`embedding.prompts`).
+- Linkup SparseUp (`SpladeModel` remote code; read without running it): `sparse.logit_shift` / `sparse.logit_sigma`, `sparse.position_top_k`
+  (the graph emits each token's top-k logits and indices, the embedder activates, folds by `sparse_fold.index` = `vocab_fold_index` and
+  max-pools them), `sparse.pool_prompt` false (the `[Q]` / `[D]` row is attended but not pooled), `sparse.text_prefix_space`.
+- naver/splade-v3 is gated and was not tested; no XLM-R SPLADE checkpoint was found (granite-embedding-30m-sparse covers the RoBERTa head).
+
+CPU and CUDA (RTX PRO 4500, `SHARPLIGHT_TEST_PROVIDER=cuda`) against sentence-transformers 6.3 (raw lines: bench/results/s223):
+
+| Model | Kind | CPU max weight err | CUDA max weight err (min cos) | `.slm` |
+|---|---|---|---|---|
+| opensearch-neural-sparse-encoding-doc-v3-distill | DistilBERT, Router, double log1p | 1e-5 (queries 1e-5) | 0.0011 (0.999999) | identical |
+| opensearch-neural-sparse-encoding-doc-v2-mini | BERT, Router | 1e-5 (queries 1e-5) | - | - |
+| opensearch-neural-sparse-encoding-multilingual-v1 | BERT (105K vocab), Router | 1e-5 | 0.0024 (0.999998) | - |
+| ibm-granite/granite-embedding-30m-sparse | RoBERTa lm_head | 1e-5 | 0.0022 (0.999999) | - |
+| capemox/splade-ettin-encoder-17m-gooaq | ModernBERT MLM | 2e-5 | 0.0089 (0.999997) | identical |
+| Linkup-Platform/linkup-sparseup-embed-v2 | ModernBERT, shift / top-12 / fold, prompts | 3e-5 (queries 3e-5) | 0.0090 (0.999999) | identical |
+
+#26's models on CUDA (same run): colbertv2.0 MaxSim within 0.0028, answerai-colbert-small 0.0003, GTE-ModernColBERT 0.0002, the two SPLADE
+models' weights within 0.0020, min cosine ≥ 0.999999. NVIDIA Vulkan was not run here (68a2a82ba96a's NVIDIA ICD does not initialize).
+
 ## 36. 3D: TripoSR (2026-11-28, issue #27)
 
 The first `3d-generation` model (task contract and Studio page: #188). `stabilityai/TripoSR` (MIT) as downloaded: `config.yaml` and `model.ckpt`
@@ -4896,7 +4929,7 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   4.x (5.x renamed the ViT modules), omegaconf, einops, trimesh, scikit-image; torchmcubes and rembg are stubbed) writes
   `sharplight-reference/` next to the weights; `Sharplight.Vision.Tests` `TripoSrTests` reads it (`~/models/3d/TripoSR`). The chair reference is the
   artifact `models/triposr-reference-issue-27.tar.gz` (`multiclaude artifact get … ~/models/3d/TripoSR -x`).
-- **Open**: Hunyuan3D 2.x (#228), VGGT (#229), the catalog entry (#230), texture baking.
+- **Open**: Hunyuan3D 2.x (#228), the catalog entry (#230), texture baking. VGGT (#229) is section 42.
 
 ## 37. Kolibri 1.1 (2026-11-28, issue #192; GPUs 2026-11-29, #259)
 
@@ -5153,3 +5186,35 @@ example, jfk.wav and the 29 s LibriSpeech recording, one window each:
 The models are Russian: the English clips give phonetic guesses (Cyrillic for the raw revisions; the raw RNN-T emits nothing for the
 LibriSpeech recording), still token-exact. GPU providers: #278. Tests: `GigaAmV3ParityTests`. Catalog: `gigaam-v3`, `gigaam-v3-e2e-ctc`,
 `gigaam-v3-rnnt`, `gigaam-v3-ctc` (pinned revisions).
+
+## 42. 3D: VGGT multi-view reconstruction (2026-11-30, issue #229)
+
+The first multi-view `3d-generation` model. `facebook/VGGT-1B` (CC BY-NC 4.0; `facebook/VGGT-1B-Commercial` is gated behind Meta's licence form and has the same
+layout, so the mapping takes it too, untested here) as downloaded: `config.json` (the hub mixin's `img_size` / `patch_size` / `embed_dim`, no model type) and
+`model.safetensors` (f32, 5.0 GB).
+
+| Model | Import | Kind | Status | Parity |
+|---|---|---|---|---|
+| VGGT-1B (DINOv2 ViT-L/14 with 4 registers per view, its position table resampled to the view grid (bicubic, antialiased, exact size); 24 pairs of frame / global attention blocks (2-D RoPE base 100 with the special tokens at (0, 0), q / k LayerNorm, LayerScale) over camera + 4 register + patch tokens per view, the first view's own special tokens; camera head: 4 trunk blocks over the views' camera tokens, adaLN modulation from the embedded encoding, 4 refinement iterations; two DPT heads (features 256, layers 4 / 11 / 17 / 23 of the concatenated frame / global tokens, UV position embeddings with the image's aspect ratio) for depth and the world point map) | `VggtHfMapping` (`Sharplight.Import.HuggingFace`; the config is recognized by its three keys, `HfConfig.ModelType` → `vggt`; the tracking head is not read), canonical `vggt` (`VggtAdapter`) | 3d-generation | supported: `ISceneReconstructor.ReconstructAsync` (also an `IMeshGenerator`) with 1-32 views (`MeshGenerationRequest.Images`) → per view depth, depth confidence, world points, point confidence and the camera (`CameraParameters`: OpenCV [R \| t], focal lengths, pose encoding), plus a coloured point cloud (`Mesh3D` without triangles); options `ConfidencePercentile` (default 50), `PointSource` (depth + cameras, default, or the point map), `ViewFit` (crop, default, or pad); no track head | 2 / 4 kitchen views (518 x 350, crop) and 3 fern views (518 x 518, pad) against the authors' code in float32 (`tools/vggt-reference.py`): pose encodings within 1.5e-6, depth 2.4e-6 and world points 1.6e-5 relative rms, confidences ≤ 8.4e-6; CUDA (RTX PRO 4500) = CPU, also from an `.slm` and from the PNGs through the public API |
+
+- **Graph** (`ReconstructionGraphs.Reconstruct`): one graph over all views, built for the view count and image size (adapter dimensions `views`, `height`,
+  `width`; the stored graph is 2 x 518 x 518, others are rebuilt through `TaskModel.DefinitionFor`, the last one stays compiled). Frame attention is the
+  batched form of `Attention` (`sequence_rows` = tokens per view), global attention one pass over all views. The heads' activations (exp, inverse log,
+  1 + exp, the fields of view's ReLU) and the camera decoding (quaternion x, y, z, w → R; f = (side / 2) / tan(fov / 2), principal point at the centre)
+  run on the host. The residual units of VGGT's DPT fusion use an in-place ReLU, so their skip adds the rectified input (DA3's does not).
+- **Input preparation** (`MultiViewPreparation`) follows `load_and_preprocess_images`: Pillow bicubic resize (width 518, height to a multiple of 14 by
+  Python's rounding; with pad the longer side 518), centre crop to 518 (crop) or white padding to the square (pad), views of different sizes padded
+  with white to the largest. Against the reference's tensors at most 1 / 255 in 0.01 % of the values (Pillow's rounding).
+- **Point cloud**: every pixel of every view whose confidence reaches the percentile over all views (numpy's linear percentile, plus > 1e-5 as the demo
+  filters), unprojected from depth with its camera (VGGT's more accurate branch) or taken from the point map, coloured from the prepared view, turned from
+  OpenCV axes to +Y up ((x, y, z) → (x, −y, −z)); the per-view maps keep OpenCV axes with the first camera as the world frame.
+- **Speed** (RTX PRO 4500, compiled, 4 views of 518 x 350): 0.5 s on CUDA, 12.8 s on the CPU (112 cores). Memory grows with the square of the views in the
+  global attention; 32 views is the request limit.
+- **References**: `tools/vggt-reference.py SRC MODEL_DIR OUT_DIR MODE IMAGE...` (a checkout of github.com/facebookresearch/vggt on `sys.path`; torch,
+  torchvision, Pillow, safetensors; 68a2a82ba96a runs it in `~/venvs/triposr` with the checkout in `~/src/vggt`) writes the preprocessed views, patch
+  tokens, pose encodings, cameras, depth / point maps and confidences. `Sharplight.Vision.Tests` `VggtTests` reads `~/models/3d/VGGT-1B/sharplight-reference/`
+  (`kitchen2`, `kitchen4`, `fern3` and the input PNGs from the repository's examples in `images/`); the references are the artifact
+  `models/vggt-reference-issue-229.tar.gz` (`multiclaude artifact get … ~/models/3d/VGGT-1B -x`). `SHARPLIGHT_TEST_VGGT_CASES` picks cases,
+  `SHARPLIGHT_TEST_VGGT_CPU=0` skips the CPU.
+- **Open**: the tracking head (query-point tracks), bundle adjustment / COLMAP export, the catalog entry (#230), Vulkan numbers (this host's NVIDIA ICD does
+  not initialize).

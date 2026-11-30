@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Sharplight.Graph;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -66,6 +67,63 @@ public sealed class MatMulEpilogueTests
         Diff.Check($"MatMul({type}) q/k/v/router + bias", g, [Rows(1), Rows(5), Rows(16), Rows(40), Rows(64), Rows(300), Rows(448)], atol: tolerance,
             rtol: fp8 ? 5e-2 : tolerance,
             maxTokens: 448, what: $"{k}->{qWidth}+{kvWidth}+{kvWidth}");
+    }
+
+    /// <summary>
+    /// Single rows of q / k / v sharing x, with or without bias rows: the group's multi-output split-K matvec (<c>matvec_sk_multi</c>;
+    /// with bias rows its MULTI_BIAS form in place of the members' fused-bias launches, #60) stores, bit for bit, what each projection
+    /// compiled alone (its own <c>matvec_sk</c> launch) does. Shapes of gpt-oss-20b, Qwen2.5-7B / 1.5B and a width that is not a
+    /// multiple of the rows per workgroup.
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 2880, "4096,512,512", true)]
+    [InlineData("bf16", 3584, "3584,512,512", true)]
+    [InlineData("f32", 1536, "1536,256,256", true)]
+    [InlineData("q8_0", 3584, "3584,512,512", true)]
+    [InlineData("bf16", 2048, "2048,1101", true)]
+    [InlineData("bf16", 3584, "3584,512,512", false)]
+    [InlineData("f16", 2048, "2048,1101", false)]
+    public void SharedInputSingleRowMatchesSeparate(string type, int k, string widths, bool bias)
+    {
+        Gpu.Require();
+        var weightType = DataType.Get(type);
+        int[] n = [.. widths.Split(',').Select(int.Parse)];
+        var data = Rnd.F(k, 11);
+        // members: the projections in the graph (all of them: one multi-output group; one: that projection's own launches).
+        ComputeGraph Build(IEnumerable<int> members, out Value x)
+        {
+            var tg = new TG();
+            x = tg.InF("x", TG.T, k);
+            var h = tg.B.RmsNorm(x, tg.WF("norm", Rnd.F(k, 2, 1f), k), 1e-6f);
+            foreach (int i in members)
+            {
+                var product = tg.B.MatMul(h, tg.W($"w{i}", weightType, new Shape(n[i], k), Rnd.WeightBytes(weightType, (long)n[i] * k, 20 + i, 0.03f)));
+                tg.B.Output($"y{i}", bias ? tg.B.Add(product, tg.WF($"b{i}", Rnd.F(n[i], 3 + i, 0.5f), n[i])) : product);
+            }
+
+            return tg.B.Build();
+        }
+
+        var all = Build(Enumerable.Range(0, n.Length), out var xAll);
+        var together = Diff.RunVulkan(all, [new Step(1, 0, (xAll, data))], maxTokens: 16)[0];
+        int offset = 0;
+        for (int i = 0; i < n.Length; i++)
+        {
+            var alone = Build([i], out var xAlone);
+            var own = Diff.RunVulkan(alone, [new Step(1, 0, (xAlone, data))], maxTokens: 16)[0];
+            Assert.Equal(n[i], own.Length);
+            for (int c = 0; c < n[i]; c++)
+            {
+                if (BitConverter.SingleToInt32Bits(own[c]) != BitConverter.SingleToInt32Bits(together[offset + c]))
+                {
+                    Assert.Fail($"projection {i}, column {c}: {together[offset + c]:R} with the group vs {own[c]:R} alone");
+                }
+            }
+
+            offset += n[i];
+        }
+
+        Assert.Equal(offset, together.Length);
     }
 
     /// <summary>

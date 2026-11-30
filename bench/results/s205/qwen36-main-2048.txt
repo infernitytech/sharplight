@@ -1,0 +1,76 @@
+Graph optimization (sharplight-ir/1): decode 2074 -> 2074 nodes, decode_embeddings 2073 -> 2073 nodes [76 ms]
+Loaded Qwen3.6-35B-A3B (qwen3_5): 733 tensors, 22.12 GB, vocab 248320 [723 ms]
+Uploading weights 22.22 / 22.22 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 242 / 242, 138 cached (NVIDIA RTX PRO 4500 Blackwell)
+Compiled 'decode' in 18777 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 42 groups, 20.71 GiB weights+state
+1 segment(s): [0@0: 2075 nodes]
+Ready (decode)
+segment 0: 776 launches per step (cuda, one stream)
+--- prefill T=2048 profile, segment 0
+GPU time 203.78 ms
+    31.577 ms  15.5%     40x  min    726.3 us  matmul-id [256x2048→512] q4_kx2 fused gemm-cm2 gemm_cm2 T=2048,R=1|1,2,3
+    22.477 ms  11.0%     40x  min    431.8 us  matmul-id [256x2048→512] q4_kx2 fused gemm-cm2 half tiles gemm_cm2 T=2048,R=1|1,2,3
+    21.947 ms  10.8%     40x  min    527.9 us  matmul [2048→8192] q8_0r gemm_cm2 T=2048,R=1|1,2,3
+    19.530 ms   9.6%     37x  min    486.8 us  matmul-id [256x512→2048] q5_k gemm-cm2 +epilogue gemm_cm2 T=2048,R=1|1,2,3
+    14.243 ms   7.0%     30x  min    465.0 us  delta_chunk delta_chunk_state T=2048,R=1|1,2,3
+    11.851 ms   5.8%     40x  min    284.3 us  matmul [4096→2048] q8_0r split-k gemm_cm2 T=2048,R=1|1,2,3
+     9.192 ms   4.5%     37x  min    191.9 us  matmul-id [256x512→2048] q5_k gemm-cm2 +epilogue half tiles gemm_cm2 T=2048,R=1|1,2,3
+     9.174 ms   4.5%     30x  min    294.3 us  matmul [2048→4096] q8_0r gemm_cm2 T=2048,R=1|1,2,3
+     6.629 ms   3.3%     40x  min    160.3 us  ReduceSum rowreduce_narrow T=2048,R=1|1,2,3
+     6.441 ms   3.2%     80x  min     57.9 us  moe-gather x→ranged f16 moe_gather_x16 T=2048,R=1|1,2,3
+     5.003 ms   2.5%     30x  min    164.6 us  delta_chunk delta_chunk_prep T=2048,R=1|1,2,3
+     4.935 ms   2.4%     30x  min    162.1 us  conv1d conv1d_tokens T=2048,R=1|1,2,3
+     4.437 ms   2.2%    100x  min     41.2 us  matmul [2048→512] q8_0r split-k gemm_cm2 T=2048,R=1|1,2,3
+     4.346 ms   2.1%     30x  min    142.6 us  RmsNorm+fused[Silu,Mul] main T=2048,R=1|1,2,3
+     3.128 ms   1.5%    220x  min      4.6 us  matmul split-k reduce splitk_reduce T=2048,R=1|1,2,3
+     2.733 ms   1.3%     10x  min    260.2 us  attention attn_prefill_native T=2048,R=1|1,2,3
+     2.694 ms   1.3%     40x  min     63.3 us  matmul [2048→256] f32 split-k gemm_cm2 T=2048,R=1|1,2,3
+     2.416 ms   1.2%     40x  min     53.3 us  fused[Mul,Add,Add]+RmsNorm main T=2048,R=1|1,2,3
+     2.312 ms   1.1%     30x  min     75.6 us  delta_chunk delta_chunk_qk T=2048,R=1|1,2,3
+     2.174 ms   1.1%     60x  min     33.6 us  matmul [2048→32] f32 split-k gemm_cm2 T=2048,R=1|1,2,3
+     1.903 ms   0.9%     40x  min     44.7 us  fused[Add]+RmsNorm main T=2048,R=1|1,2,3
+     1.881 ms   0.9%     40x  min     44.6 us  matmul [512→2048] q8_0r split-k gemm_cm2 T=2048,R=1|1,2,3
+     1.860 ms   0.9%      3x  min    619.0 us  matmul-id [256x512→2048] q6_k gemm-cm2 +epilogue gemm_cm2 T=2048,R=1|1,2,3
+     1.594 ms   0.8%     80x  min     17.9 us  moe-route [256 experts] moe_route T=2048,R=1|1,2,3
+     1.425 ms   0.7%     40x  min     34.1 us  matmul [2048→1] f32 split-k gemm_cm2 T=2048,R=1|1,2,3
+     0.893 ms   0.4%     10x  min     87.5 us  fused[Sigmoid,Mul] main T=2048,R=1|1,2,3
+     0.866 ms   0.4%     40x  min     15.7 us  matmul [4096→2048] q8_0r x→ranged f16 to_f16_ranged T=2048,R=1|1,2,3
+     0.844 ms   0.4%     30x  min     26.2 us  matmul [2048→32] f32 x→split f16 split_rows T=2048,R=1|1,2,3
+     0.842 ms   0.4%     10x  min     81.9 us  rope+qkv+cache_write rope_qkv T=2048,R=1|1,2,3
+     0.734 ms   0.4%      3x  min    228.7 us  matmul-id [256x512→2048] q6_k gemm-cm2 +epilogue half tiles gemm_cm2 T=2048,R=1|1,2,3
+
+--- decode x64 profile, segment 0
+GPU time 423.44 ms
+    70.814 ms  16.7%   1920x  min     34.6 us  matmul [2048→8192+4096] q8_0r matvec_sk matvec_sk_multi T=1,R=1
+    42.098 ms   9.9%   2560x  min     14.2 us  matmul-id2 [256x2048→512]x2 q4_k fused[Silu,Mul] int-dot moe_mmvq T=1,R=1
+    39.457 ms   9.3%   2560x  min     13.2 us  matmul [4096→2048] q8_0r matvec_sk T=1,R=1
+    32.778 ms   7.7%     64x  min    510.9 us  matmul [2048→248320] q6_k int-dot mmvq T=1,R=1
+    31.885 ms   7.5%   2368x  min     11.7 us  matmul-id-sum [256x512→2048] q5_k fused[Mul]+slot-sum int-dot moe_mmvq T=1,R=1
+    18.319 ms   4.3%    640x  min     26.3 us  matmul [2048→8192+512+512] q8_0r matvec_sk matvec_sk_multi T=1,R=1
+    17.689 ms   4.2%   2560x  min      4.9 us  matmul2 [2048→512]x2 q8_0r fused[Silu,Mul] matvec_sk T=1,R=1
+    16.323 ms   3.9%   2560x  min      4.8 us  matmul [2048→256] f32 matvec_sk T=1,R=1
+    15.530 ms   3.7%   3840x  min      2.3 us  matmul [2048→32] f32 matvec_sk T=1,R=1
+    15.110 ms   3.6%   1920x  min      5.8 us  delta_rule delta_rule T=1,R=1
+    12.988 ms   3.1%   2560x  min      3.5 us  matmul [512→2048] q8_0r matvec T=1,R=1
+    11.708 ms   2.8%   4480x  min      1.5 us  fused[Sigmoid] main T=1,R=1
+    11.619 ms   2.7%   2560x  min      2.8 us  fused[Mul,Add,Add]+RmsNorm main T=1,R=1
+    10.590 ms   2.5%   2560x  min      2.7 us  fused[Add]+RmsNorm main T=1,R=1
+    10.081 ms   2.4%   2560x  min      2.1 us  matmul [2048→1] f32 matvec_sk T=1,R=1
+     8.832 ms   2.1%   1920x  min      2.8 us  RmsNorm+fused[Silu,Mul] main T=1,R=1
+     7.874 ms   1.9%   1920x  min      2.3 us  conv1d conv1d T=1,R=1
+     6.961 ms   1.6%   2368x  min      1.8 us  matmul-id-sum [256x512→2048] q5_k fused[Mul]+slot-sum x→q8 quantize_q8_1 T=1,R=1
+     6.820 ms   1.6%    640x  min      8.9 us  attention attn_decode_native T=1,R=1
+     5.773 ms   1.4%   1920x  min      1.8 us  fused[Add,Softplus,Mul] main T=1,R=1
+     4.037 ms   1.0%    640x  min      4.9 us  attention combine decode_combine T=1,R=1
+     3.991 ms   0.9%    640x  min      4.8 us  rope+qkv+cache_write rope_qkv T=1,R=1
+     2.756 ms   0.7%    192x  min     12.6 us  matmul-id-sum [256x512→2048] q6_k fused[Mul]+slot-sum int-dot moe_mmvq T=1,R=1
+     1.684 ms   0.4%    640x  min      1.7 us  fused[Sigmoid,Mul] main T=1,R=1
+     0.698 ms   0.2%    128x  min      2.6 us  gather gather T=1,R=1
+     0.554 ms   0.1%    192x  min      1.8 us  matmul-id-sum [256x512→2048] q6_k fused[Mul]+slot-sum x→q8 quantize_q8_1 T=1,R=1
+     0.403 ms   0.1%     64x  min      4.8 us  router layers.25.mlp.router_topk.1 topk_softmax T=1,R=1
+     0.402 ms   0.1%     64x  min      5.1 us  router layers.19.mlp.router_topk.1 topk_softmax T=1,R=1
+     0.401 ms   0.1%     64x  min      5.0 us  router layers.8.mlp.router_topk.1 topk_softmax T=1,R=1
+     0.400 ms   0.1%     64x  min      5.0 us  router layers.35.mlp.router_topk.1 topk_softmax T=1,R=1
+
+prefill 2048 tok: best 213 ms = 9607.9 tok/s | decode: best 97.56, median 95.55, mean 94.61 tok/s | GPU ms/step: best 6.49, median 6.63, wall best 10.25 | prefill median of 5: 217.5 ms = 9416.8 tok/s | per run: prefill 9473.1 ± 96.4 tok/s of 5, decode 94.61 ± 0.00 tok/s of 1 (94.61)

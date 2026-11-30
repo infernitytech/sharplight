@@ -11,19 +11,22 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>roberta.</c>) are dropped, RoBERTa's position table is cut to start at position 0 (its first padding_idx + 1 rows are never
 /// used), nomic-bert's and jina-embeddings-v3's fused qkv is split zero-copy. jina-embeddings-v3 (transformers' native form, saved under the
 /// original names <c>encoder.layers.N.mixer.*</c>) is XLM-RoBERTa with rope instead of absolute positions and post-norm GELU layers.
+/// <c>distilbert</c> is BERT without token types and with other module names (<c>transformer.layer.N.attention.q_lin</c>, <c>sa_layer_norm</c>,
+/// <c>ffn.lin1</c>, ...). Sparse (SPLADE) checkpoints keep their masked-LM head as <c>mlm_head.*</c>: BERT's <c>cls.predictions.*</c>,
+/// RoBERTa's <c>lm_head.*</c> (GELU) and DistilBERT's <c>vocab_transform</c> / <c>vocab_layer_norm</c> / <c>vocab_projector</c>.
 /// </summary>
 internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
 {
     private const int DefaultPaddingIndex = 1;
 
     /// <summary>Prefixes the base model is saved under in task-specific checkpoints; dropped so names are uniform.</summary>
-    private static readonly string[] s_modelPrefixes = ["bert.", "roberta.", "model."];
+    private static readonly string[] s_modelPrefixes = ["bert.", "roberta.", "distilbert.", "model."];
 
     /// <inheritdoc/>
     public string Architecture => "encoder";
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> ModelTypes { get; } = ["bert", "roberta", "xlm-roberta", "nomic_bert", "jina_embeddings_v3"];
+    public IReadOnlyList<string> ModelTypes { get; } = ["bert", "roberta", "xlm-roberta", "nomic_bert", "jina_embeddings_v3", "distilbert"];
 
     private static bool IsRoberta(HfConfig c) => c.ModelType is "roberta" or "xlm-roberta";
 
@@ -31,11 +34,28 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
 
     private static bool IsJinaV3(HfConfig c) => c.ModelType == "jina_embeddings_v3";
 
+    private static bool IsDistilBert(HfConfig c) => c.ModelType == "distilbert";
+
+    private static string Activation(HfConfig c, string? name) => (name ?? "gelu") switch
+    {
+        "gelu" => "gelu",
+        "gelu_new" or "gelu_pytorch_tanh" or "gelu_fast" => "gelu_tanh",
+        "relu" => "relu",
+        "silu" or "swish" => "silu",
+        var other => throw new NotSupportedException($"{c.ModelType}: activation '{other}' is not supported."),
+    };
+
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, object> MapHyperParameters(HfConfig c, HuggingFaceImportOptions options)
     {
         var md = MapEncoderHyperParameters(c);
         HfClassifierLabels.Add(md, c);
+        if (HfSentenceTransformers.IsSplade(c.Directory))
+        {
+            // BERT's transform uses hidden_act, RoBERTa's lm_head always GELU, DistilBERT's vocab_transform its activation.
+            md[CanonicalKeys.SparseHeadActivation] = IsRoberta(c) ? "gelu" : (string)md[Architecture + ".mlp.activation"];
+        }
+
         return md;
     }
 
@@ -49,6 +69,23 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
             return md;
         }
 
+        if (IsDistilBert(c))
+        {
+            if (c.GetBool("sinusoidal_pos_embds") == true)
+            {
+                throw new NotSupportedException("distilbert: sinusoidal position embeddings are not supported.");
+            }
+
+            md[a + "layer_count"] = c.Int("n_layers");
+            md[a + "hidden_size"] = c.Int("dim");
+            md[a + "ffn_hidden_size"] = c.Int("hidden_dim");
+            md[a + "attention.head_count"] = c.Int("n_heads");
+            md[a + "norm_eps"] = 1e-12f;   // fixed in DistilBERT's modules
+            md[a + "context_length"] = c.GetInt("max_position_embeddings") ?? 512;
+            md[a + "mlp.activation"] = Activation(c, c.GetString("activation"));
+            return md;
+        }
+
         md[a + "layer_count"] = c.Int("num_hidden_layers");
         md[a + "hidden_size"] = c.Int("hidden_size");
         md[a + "ffn_hidden_size"] = c.Int("intermediate_size");
@@ -56,14 +93,7 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         md[a + "norm_eps"] = (float)(c.GetDouble("layer_norm_eps") ?? 1e-12);
         int maxPositions = c.GetInt("max_position_embeddings") ?? 512;
         md[a + "context_length"] = IsRoberta(c) ? maxPositions - (c.GetInt("pad_token_id") ?? DefaultPaddingIndex) - 1 : maxPositions;
-        md[a + "mlp.activation"] = (c.GetString("hidden_act") ?? "gelu") switch
-        {
-            "gelu" => "gelu",
-            "gelu_new" or "gelu_pytorch_tanh" or "gelu_fast" => "gelu_tanh",
-            "relu" => "relu",
-            "silu" or "swish" => "silu",
-            var other => throw new NotSupportedException($"{c.ModelType}: activation '{other}' is not supported."),
-        };
+        md[a + "mlp.activation"] = Activation(c, c.GetString("hidden_act"));
         if (IsJinaV3(c))
         {
             // Rope over the whole head (rotate-half pairing), no position table.
@@ -109,7 +139,7 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         md[a + "rope.style"] = c.GetBool("rotary_emb_interleaved") == true ? "gptj" : "neox";
     }
 
-    [GeneratedRegex(@"^(?:encoder\.layers?)\.(\d+)\.(.+)$")]
+    [GeneratedRegex(@"^(?:encoder\.layers?|transformer\.layer)\.(\d+)\.(.+)$")]
     private static partial Regex LayerName();
 
     /// <summary>BERT / RoBERTa per-layer modules, HF module path to canonical module.</summary>
@@ -123,6 +153,19 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         ["intermediate.dense"] = "mlp.up",
         ["output.dense"] = "mlp.down",
         ["output.LayerNorm"] = "mlp_norm",
+    };
+
+    /// <summary>DistilBERT per-layer modules, HF module path to canonical module.</summary>
+    private static readonly Dictionary<string, string> s_distilLayer = new(StringComparer.Ordinal)
+    {
+        ["attention.q_lin"] = "attention.q",
+        ["attention.k_lin"] = "attention.k",
+        ["attention.v_lin"] = "attention.v",
+        ["attention.out_lin"] = "attention.o",
+        ["sa_layer_norm"] = "attention_norm",
+        ["ffn.lin1"] = "mlp.up",
+        ["ffn.lin2"] = "mlp.down",
+        ["output_layer_norm"] = "mlp_norm",
     };
 
     /// <summary>nomic-bert per-layer modules, HF module path to canonical module.</summary>
@@ -169,6 +212,18 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         ["cls.predictions.transform.LayerNorm.bias"] = "mlm_head.norm.bias",
         ["cls.predictions.decoder.weight"] = "mlm_head.decoder.weight",
         ["cls.predictions.decoder.bias"] = "mlm_head.decoder.bias",
+        ["lm_head.dense.weight"] = "mlm_head.dense.weight",
+        ["lm_head.dense.bias"] = "mlm_head.dense.bias",
+        ["lm_head.layer_norm.weight"] = "mlm_head.norm.weight",
+        ["lm_head.layer_norm.bias"] = "mlm_head.norm.bias",
+        ["lm_head.decoder.weight"] = "mlm_head.decoder.weight",
+        ["lm_head.decoder.bias"] = "mlm_head.decoder.bias",
+        ["vocab_transform.weight"] = "mlm_head.dense.weight",
+        ["vocab_transform.bias"] = "mlm_head.dense.bias",
+        ["vocab_layer_norm.weight"] = "mlm_head.norm.weight",
+        ["vocab_layer_norm.bias"] = "mlm_head.norm.bias",
+        ["vocab_projector.weight"] = "mlm_head.decoder.weight",
+        ["vocab_projector.bias"] = "mlm_head.decoder.bias",
     };
 
     /// <inheritdoc/>
@@ -176,7 +231,7 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
     {
         var collector = new HfWeightCollector();
         int positionOffset = IsRoberta(c) ? (c.GetInt("pad_token_id") ?? DefaultPaddingIndex) + 1 : 0;
-        int hidden = c.Int("n_embd", "hidden_size");
+        int hidden = c.Int("n_embd", "hidden_size", "dim");
         bool isSequenceClassifier = c.Architectures.Any(x => x.Contains("SequenceClassification"));
         bool isTokenClassifier = HfClassifierLabels.IsTokenClassifier(c);
         bool splade = HfSentenceTransformers.IsSplade(c.Directory);
@@ -186,10 +241,11 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
             string name = NormalizeName(rawName);
             var info = tensor.ToWeightInfo();
 
-            if (splade && name == "cls.predictions.bias")
+            if (splade && name is "cls.predictions.bias" or "lm_head.bias")
             {
-                // Tied to cls.predictions.decoder.bias when both are saved.
-                if (!tensors.ContainsKey(rawName.Replace("cls.predictions.bias", "cls.predictions.decoder.bias", StringComparison.Ordinal)))
+                // Tied to {cls.predictions,lm_head}.decoder.bias when both are saved.
+                string head = name[..name.LastIndexOf('.')];
+                if (!tensors.ContainsKey(rawName.Replace(name, head + ".decoder.bias", StringComparison.Ordinal)))
                 {
                     collector.Add(info.As("mlm_head.decoder.bias"));
                 }
@@ -272,6 +328,7 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
     private static bool IsIgnored(string name, bool isSequenceClassifier)
         => name.EndsWith("position_ids", StringComparison.Ordinal)
         || name.StartsWith("lm_head.", StringComparison.Ordinal)
+        || name.StartsWith("vocab_", StringComparison.Ordinal)
         || name.StartsWith("cls.", StringComparison.Ordinal)
         || name.StartsWith("pooler.", StringComparison.Ordinal) && !isSequenceClassifier;
 
@@ -298,7 +355,7 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         int dot = rest.LastIndexOf('.');
         string module = rest[..dot];
         string parameterName = rest[(dot + 1)..];
-        var table = IsNomic(c) || IsJinaV3(c) ? s_nomicLayer : s_bertLayer;
+        var table = IsNomic(c) || IsJinaV3(c) ? s_nomicLayer : IsDistilBert(c) ? s_distilLayer : s_bertLayer;
         if (!table.TryGetValue(module, out var canonicalModule))
         {
             throw new NotSupportedException($"{c.ModelType}: tensor '{rawName}' has no canonical mapping.");

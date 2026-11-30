@@ -46,6 +46,12 @@ public sealed partial class GraphLowerer
     /// <summary>Outputs of row gathers read in place by their fused consumer group (see <c>FoldRowGathers</c>).</summary>
     private readonly Dictionary<Value, Node> _foldedGathers = [];
 
+    /// <summary>
+    /// Routed expert sums (the [T, N] view of a MoE block's slot sum) whose one reader, a fused group with a row norm, sums the slots
+    /// itself where the sum would run as its own launch (<see cref="FindSlotSumReaders"/>), and the slot rows once lowered: null until then.
+    /// </summary>
+    private readonly Dictionary<Value, SlotSumSource?> _slotSums = [];
+
     /// <summary>Rope output → rope node computed inside its CacheWrite.</summary>
     private readonly Dictionary<Value, Node> _absorbedRope = [];
 
@@ -111,6 +117,8 @@ public sealed partial class GraphLowerer
             ScalarSlots = _scalarSlots,
             Symbols = CollectSymbols(),
             ProducedSymbols = _producedSymbols,
+            InputStatistics = _inputStatistics,
+            InputStatisticsCollector = _inputStatistics.Count > 0 ? _opt.MatMulInputStatistics : null,
         };
     }
 
@@ -154,7 +162,9 @@ public sealed partial class GraphLowerer
         {
             var unit = units[index];
             FreeDeadValues(deferred, unit.Level);
+            CollectInputStatistics(unit, after: false);
             LowerUnit(unit);
+            CollectInputStatistics(unit, after: true);
             if (unit.Node is { } lowered)
             {
                 NoteMatMulLowered(lowered);

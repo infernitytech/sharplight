@@ -1,0 +1,15 @@
+r1_nvme_0.6G_base prompt: 1705 tok in 2805 ms (607.9 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.40 s predicted 22180 reads, 21905 used 
+r1_nvme_0.6G_this prompt: 1705 tok in 2867 ms (594.7 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.28 s predicted 22180 reads, 21905 used 
+r1_nvme_4G_base prompt: 1705 tok in 2848 ms (598.6 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.20 s predicted 22197 reads, 21924 used 
+r1_nvme_4G_this prompt: 1705 tok in 2983 ms (571.6 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.23 s predicted 22197 reads, 21924 used 
+r2_nvme_0.6G_base prompt: 1705 tok in 2816 ms (605.4 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.38 s predicted 22180 reads, 21905 used 
+r2_nvme_0.6G_this prompt: 1705 tok in 2798 ms (609.4 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.37 s predicted 22180 reads, 21905 used 
+r2_nvme_4G_base prompt: 1705 tok in 2986 ms (571.0 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.20 s predicted 22197 reads, 21924 used 
+r2_nvme_4G_this prompt: 1705 tok in 2991 ms (570.1 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.21 s predicted 22197 reads, 21924 used 
+logits_nvme_0.6G.bin: identical to resident experts
+logits_nvme_4G.bin: identical to resident experts
+ 22:48:44 up 12 days, 23:00,  0 user,  load average: 8.62, 11.30, 14.16
+r1_mbps6000_0.6G_base prompt: 1705 tok in 3269 ms (521.5 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.87 s predicted 22180 reads, 21905 used 
+r1_mbps6000_0.6G_this prompt: 1705 tok in 3294 ms (517.7 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.83 s predicted 22180 reads, 21905 used 
+r2_mbps6000_0.6G_base prompt: 1705 tok in 3280 ms (519.9 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.84 s predicted 22180 reads, 21905 used 
+r2_mbps6000_0.6G_this prompt: 1705 tok in 3289 ms (518.4 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.69 s predicted 22180 reads, 21905 used 

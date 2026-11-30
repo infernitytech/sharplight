@@ -20,4 +20,13 @@ public enum MatrixPrecision
     /// strict kernels.
     /// </summary>
     Fast,
+
+    /// <summary>
+    /// Opt-in: <see cref="Strict"/>, and weight matmuls and expert products on f16 / bf16 weights keep f32-accurate activations too
+    /// (the other settings read them rounded to f16). On devices with f16 matrix units only the activations are split into two f16
+    /// parts, since the weight is exact in f16, and each product is formed from two tensor-core products; products that form does not
+    /// serve (small grids, expert products, other devices) run the f32 kernels. Quantized weights keep their kernels. See
+    /// docs/benchmarks.md section 208 for the accuracy and the prefill cost.
+    /// </summary>
+    Full,
 }

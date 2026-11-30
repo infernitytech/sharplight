@@ -551,7 +551,11 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
         }
     }
 
+    /// <summary>Whether <see cref="Dispose"/> was called.</summary>
+    public bool Disposed { get; private set; }
+
     public void Dispose()
     {
+        Disposed = true;
     }
 }

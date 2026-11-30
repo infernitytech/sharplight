@@ -81,7 +81,8 @@ public sealed partial class GraphLowerer
                     continue;
                 }
 
-                if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[1].Type == DataType.F32)
+                if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[1].Type == DataType.F32
+                    || FullPrecisionWeights(node.Inputs[1].Type))
                 {
                     return null;
                 }
@@ -429,7 +430,8 @@ public sealed partial class GraphLowerer
         bool half = _halfCopies.TryGetValue(root, out var h) && h.Half.ByteOffset == result.ByteOffset;
         bool fp8 = _fp8Copies.TryGetValue(root, out var f) && f.Copy.ByteOffset == result.ByteOffset;
         bool q8 = _producerQ8Copies.TryGetValue(root, out var q) && q.Copy.ByteOffset == result.ByteOffset;
-        if (result.Buffer != _arena || (!half && !fp8 && !q8))
+        bool split = _splitCopies.TryGetValue(root, out var sc) && sc.Copy.ByteOffset == result.ByteOffset;
+        if (result.Buffer != _arena || (!half && !fp8 && !q8 && !split))
         {
             return;
         }
@@ -449,7 +451,8 @@ public sealed partial class GraphLowerer
     /// </summary>
     private bool ReadersUseCopy(Value value, long fromRows, long toRows = long.MaxValue)
     {
-        if (_seg.Outputs.Any(o => RootOf(o) == value) || !_copyReaders.TryGetValue(value, out var readers))
+        // Collected input statistics read the f32 rows of every product input (launches without a node of their own).
+        if (_opt.MatMulInputStatistics is not null || _seg.Outputs.Any(o => RootOf(o) == value) || !_copyReaders.TryGetValue(value, out var readers))
         {
             return false;
         }
@@ -582,7 +585,8 @@ public sealed partial class GraphLowerer
             _halfMatMulRoots = [];
             foreach (var node in _seg.Nodes)
             {
-                if (node.Op.Name == "MatMul" && node.Inputs.Length > 1 && node.Inputs[1].Type != DataType.F32)
+                if (node.Op.Name == "MatMul" && node.Inputs.Length > 1 && node.Inputs[1].Type != DataType.F32
+                    && !FullPrecisionWeights(node.Inputs[1].Type))
                 {
                     _halfMatMulRoots.Add(RootOf(node.Inputs[0]));
                 }

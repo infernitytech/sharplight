@@ -309,7 +309,7 @@ void f16_range_unscale(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
 }
 #endif
 
-#ifdef KERNEL_SPLIT_ROWS
+#if defined(KERNEL_SPLIT_ROWS) || defined(KERNEL_SPLIT_ROWS_NARROW)
 // Rows of f32 (row stride X_STRIDE elements) -> the split f16 form of the split-f16 GEMM (common.slang): per row
 // 4K + 16 bytes holding K hi halves, K lo halves and 1 / split_scale of the row's largest magnitude (the row was multiplied
 // by split_scale before splitting). One workgroup per row, 8 values per thread and step.
@@ -362,4 +362,44 @@ void split_rows(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform S
     }
     if (tid == 0) *(float*)(yr + 2 * SPLIT_HALVES * uint64_t(K)) = 1.0 / s;
 }
+
+#ifdef KERNEL_SPLIT_ROWS_NARROW
+// split_rows for short rows (K up to 512, where most of split_rows' 256 threads would idle): SPLIT_LANES lanes of a subgroup
+// (a power of two up to 32) per row, 256 / SPLIT_LANES rows per workgroup. Same values and layout as split_rows.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void split_rows_narrow(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform SplitRowsParams p)
+{
+    uint lane = WaveGetLaneIndex();
+    uint l = ltid.x % SPLIT_LANES;
+    uint row = gid.x * (256 / SPLIT_LANES) + ltid.x / SPLIT_LANES;
+    bool live = row < p.T;
+    float* xr = p.x + uint64_t(live ? row : 0) * X_STRIDE;
+    float m = 0;
+    if (live)
+    {
+        for (uint c = l * 8; c < K; c += SPLIT_LANES * 8)
+        {
+            float4 a = ((float4*)(xr + c))[0], b = ((float4*)(xr + c))[1];
+            m = max(m, max(max(max(abs(a.x), abs(a.y)), max(abs(a.z), abs(a.w))), max(max(abs(b.x), abs(b.y)), max(abs(b.z), abs(b.w)))));
+        }
+    }
+    [ForceUnroll] for (uint d = 1; d < SPLIT_LANES; d <<= 1) m = max(m, WaveReadLaneAt(m, lane ^ d));
+    if (!live) return;
+    float s = split_scale(m);
+    uint64_t yr = uint64_t(p.y) + uint64_t(row) * (2 * SPLIT_HALVES * uint64_t(K) + 16);
+    for (uint c = l * 8; c < K; c += SPLIT_LANES * 8)
+    {
+        float4 a = ((float4*)(xr + c))[0], b = ((float4*)(xr + c))[1];
+        float v[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
+        uint4 lo;
+        uint4 hi = split8_scaled(v, s, lo);
+        *(uint4*)(yr + uint64_t(c) * 2) = hi;
+#if SPLIT_HALVES == 2
+        *(uint4*)(yr + (uint64_t(K) + c) * 2) = lo;
+#endif
+    }
+    if (l == 0) *(float*)(yr + 2 * SPLIT_HALVES * uint64_t(K)) = 1.0 / s;
+}
+#endif
 #endif

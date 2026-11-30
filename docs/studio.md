@@ -100,7 +100,7 @@ chat model to answer from the passages with citations. Reads PDF, Word, PowerPoi
 classification, object detection, segmentation, depth estimation, OCR, upscaling, audio, embeddings, time series, 3D, bio,
 robotics) with the number of library and resident models of that kind. The engine runs text generation (the chat page), speech to
 text (Transcribe), text to speech (Speak), image generation (Image), the image models (classification, embedding, object detection,
-depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), 3D (image to mesh with TripoSR; *Images* →
+depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), 3D (image to mesh with TripoSR, multi-view reconstruction with VGGT; *Images* →
 *3D*) and embeddings today. The cards of the runnable kinds open their page; the other kinds say
 *Not yet supported* and their buttons lead to the library filtered to that kind and to Discover filtered to that model type. When
 the engine gains a kind, its card opens a page of its own, built from the shared pieces described under *Inference pages* below.
@@ -369,9 +369,11 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   Models load with one parallel slot by default (a single-sequence session; raise *Parallel slots* for concurrent API clients, each slot
   holding its own cache). Example, Gemma 4 31B Q4_K_M with one slot: weights and state 20.7 GiB at 32K and 28.2 GiB at 128K (23.0 GiB
   with a q8_0 cache); the estimate adds the session's activation bound for the 512-row prompt batch, which counts one logits row (a session
-  reads only a pass's last row) — about 1.2 GiB from the graph's shapes, where the bound with 512 logits rows of the 262K vocabulary was
-  3.1 GiB — so the panel shows about 22 GiB at 32K and 29.4 GiB at 128K (24.2 GiB with q8_0): on a 32 GB card 128K fits with either cache
-  type, tightly with f16. (Derived from the shapes after #30; the earlier 23.8 / 31.6 / 26.2 GiB were measured with the 512-row bound.)
+  reads only a pass's last row) — 1.1 GiB, where the bound with 512 logits rows of the 262K vocabulary was 3.1 GiB — so the panel shows
+  21.8 GiB at 32K and 29.3 GiB at 128K (24.1 GiB with q8_0): on a 32 GB card 128K fits with either cache type, tightly with f16.
+  Measured on CUDA (RTX PRO 4500, #187, `SizingRealModelTests` with `SHARPLIGHT_STUDIO_GPU_SIZING=1 SHARPLIGHT_TEST_PROVIDER=cuda`): the
+  loaded model holds 21.0 / 28.5 / 23.3 GiB, below the estimate by 0.8 GiB each; the device's used memory (CUDA context included) is
+  21.9 / 29.4 / 24.2 GiB. (The earlier 23.8 / 31.6 / 26.2 GiB were estimated with the 512-row bound.)
 
   **Memory figures.** Every fit estimate (load panel, Discover's verified list, Hub search and feed) reads the devices' live figures
   through one shared watch (`DeviceMemoryWatch`): free memory with other applications' use taken off, the memory Studio could hold once
@@ -766,7 +768,7 @@ number of rows unless set, a longer horizon pads the future with unknown values 
 
 **3D** (`3d-generation`, `IMeshGenerator`; under *Images*). The page for image-to-3D and reconstruction models. The engine runs TripoSR
 (`stabilityai/TripoSR`: add the downloaded folder, or its `model.ckpt`, to the library; the library recognizes it by its checkpoint, it has no
-`config.json`); Hunyuan3D, TRELLIS and VGGT are planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
+`config.json`) and VGGT (`facebook/VGGT-1B`: the downloaded folder with `config.json` and `model.safetensors`); Hunyuan3D and TRELLIS are planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
 a prompt; a text-only model hides the image. The options are *Detail* (the marching-cubes grid: 128, 256, 384 or 512 cells per side), *Remove background* (see below),
 *Object size* (the share of the image the object fills after cropping) and, for models that denoise (`Denoises`: Hunyuan3D, TRELLIS), *Steps*, *Guidance*
 and *Seed*; presets *Draft*, *Default* and *Fine*. The result is shown in an orbit viewer (`Controls/MeshViewer`, drawn by the software rasterizer
@@ -785,6 +787,14 @@ transparency*) — is its own matte, as in TripoSR's `run.py`, which skips rembg
 3D model as `ForegroundAlpha` and no background model runs (the picker hides; the file's alpha wins over a resident matting model because the
 user cut the object out on purpose). The run keeps `cutout.png` and records `background: file alpha`. With *Remove background* off the alpha is
 dropped, as `run.py --no-remove-bg` converts to RGB. Turn *Remove background* off for an image that is already cut out on gray.
+Multi-view reconstruction models (VGGT; `MeshGeneratorCapabilities.MaxImages` > 1, the model line says *1 to 32 views to point cloud*) take further views
+of the same scene: under the image, *Add views…* picks several files at once (each further view is an input block of its own: drop a file on it, choose
+another, or *Remove* it to drop it from the list), *Remove views* clears them, and the line beside them counts the views against the model's limit (the
+hint under *Generate* says when there are too many). The first image is the first view and sets the world frame. For these models the mesh settings
+(*Detail*, *Remove background*, *Object size*) and the background model hide; instead *Drop least confident* (the share of the least confident pixels left
+out of the point cloud, default 50 %), *Points from* (*Depth + cameras*, VGGT's more accurate branch, or the *Point map*) and *Fit views* (*Crop* to the
+model's width, or *Pad* to a square with white) apply. The run sends `MeshGenerationRequest.Images`, records `views` and every file name as its input,
+and shows and keeps the coloured point cloud like a mesh (`mesh.ply` / `mesh.glb`).
 
 ![3D](images/studio/studio-3d.png)
 
@@ -953,7 +963,8 @@ them as one physical GPU with two providers:
 - The device lists (load options, Settings > Engine > Load defaults) show both, told apart by the provider: *NVIDIA RTX ... (Vulkan)* and
   *NVIDIA RTX ... (CUDA)*. A GPU with a single provider is listed as before.
 - **Vulkan is the default.** Providers register in the order Vulkan, CPU, CUDA, and the device list puts the entry of the chosen provider first, so the first
-  entry, the default device and every load that names no provider run on Vulkan.
+  entry, the default device and every load that names no provider run on Vulkan. Discrete GPUs come before integrated ones, so an integrated GPU
+  that the Vulkan loader lists first is not the default device (it can still be picked).
 - **Settings > Engine > Compute devices** has a picker per GPU: *Automatic* (Vulkan until per-device data says CUDA is faster: `IProviderPerformanceHints`
   is the hook, `NoProviderHints` the current implementation), *Vulkan* or *CUDA*. The choice is saved by GPU identity (`DeviceProviders` in the settings), moves
   the default device to that GPU's entry of the chosen provider, and applies at once to loads that do not pick a device entry themselves. The load options
@@ -1044,7 +1055,7 @@ versions kept them.
   the memory watch (a read on open, periodic reads while watched, only changes beyond 64 MiB reported, a read after a load) and the
   panel re-planning when the figures move; the feed's variant ladder with per-variant fits that follow the memory (`FeedCatalogTests`);
   `SizingRealModelTests` sizes Gemma 4 31B Q4_K_M and OLMoE from the files (no device), and with `SHARPLIGHT_STUDIO_GPU_SIZING=1`
-  loads Gemma on the GPU and checks that the load holds no more than the estimate;
+  loads Gemma on the first GPU (`SHARPLIGHT_TEST_PROVIDER=cuda`: on CUDA) at 32K f16, 128K f16 and 128K q8_0 and checks that the load holds no more than the estimate;
 - fit estimates: the planner (unloading, offload, system memory, split GPUs), the load panel's estimate and suggestions, and the
   download badges;
 - the title bar choice (own or system), and Discover's highlights (sections, filtering, the cache and its lifetime) and the
@@ -1145,7 +1156,7 @@ packages in both themes.
   per graph.
 - **Fit estimates.** The load panel's estimate is the engine's own, but free memory can change before the load (other
   applications; the figures are read again every 5 seconds while the panel is open). Its activation figure is the engine's upper bound
-  for the prompt batch (one logits row for a single-sequence session, about 1.2 GiB for Gemma 4 31B at 512 rows; a row per slot and draft
+  for the prompt batch (one logits row for a single-sequence session, 1.1 GiB for Gemma 4 31B at 512 rows, of which a CUDA load holds 0.3 GiB (#187); a row per slot and draft
   token with several slots). Download badges are approximate: they know the file sizes and, where readable, the attention dimensions, not
   the exact graph. The feed's memory figures are the single-sequence session's (window rings for sliding-window layers) in packages built
   after #30; older packages carry the plain graph's (a row per position in every cache), which overstates sliding-window models (Gemma 4,

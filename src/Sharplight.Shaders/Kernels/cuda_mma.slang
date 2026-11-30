@@ -58,6 +58,22 @@ __device__ __forceinline__ uint4 sl_ld16(P* arr, unsigned element, unsigned stri
         }
     }
     unsigned v[4];
+    // Elements of 4 bytes (the caller passes 16-bit values as words) are aligned by type: one 32-bit load per word, transposed in
+    // registers. Decided at compile time: a run-time check would put every fragment's loads into a basic block of their own.
+    if (es == 4)
+    {
+#pragma unroll
+        for (unsigned q = 0; q < 4; q++)
+        {
+            unsigned rb = RowsLow ? (q & 1) : (q >> 1), cb = RowsLow ? (q >> 1) : (q & 1);
+            unsigned w = *(const unsigned*)(base + (rb * 8 + (l >> 2)) * pitch + cb * 16 + (l & 3) * 4);
+            if (Trans)
+                asm("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;" : "=r"(v[q]) : "r"(w));
+            else
+                v[q] = w;
+        }
+        return make_uint4(v[0], v[1], v[2], v[3]);
+    }
 #pragma unroll
     for (unsigned q = 0; q < 4; q++)
     {

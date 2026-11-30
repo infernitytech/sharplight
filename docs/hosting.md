@@ -140,9 +140,11 @@ model's options: request callbacks, speculators, service defaults).
 
 | `device` | Placement |
 |---|---|
-| `auto` (default) | the GPU with the most free memory beyond the reserve, preferring one where a file-size estimate fits; the CPU when there is no GPU |
+| `auto` (default) | the GPU with the most free memory beyond the reserve, preferring one where a file-size estimate fits; discrete GPUs first: an integrated GPU (whose memory is system memory) is taken only when no discrete one could hold the model even with the host's other models unloaded, and never with CPU offload while there is a discrete GPU; the CPU when there is no GPU |
+| `gpu` | the preferred GPU (discrete first, then integrated) of the first available GPU provider |
+| `vulkan`, `cuda`, ... | the preferred device of that provider |
 | `cpu` | the CPU |
-| `0`, `1`, ... | the n-th device of the first available GPU provider |
+| `0`, `1`, ... | the n-th device of the first available GPU provider, in the provider's order (a Vulkan loader may list an integrated GPU first) |
 | `vulkan:1` | a device id (`provider:index`, as `DeviceInventory.Devices` lists them) |
 | `0,1` | the model is split over these devices in pipeline order, each weighted by its free memory beyond the reserve |
 
@@ -151,6 +153,8 @@ A model too large for this machine also takes **segment workers** on other machi
 run the later layers on their own copy of the model (`"workers": ["10.0.0.2:7070", "10.0.0.3:7070"]`; `sharplight serve --workers`). The
 workers' connections come from the `RemoteDevicePool` (`AddSharplightHosting()` registers it; `services.Configure<RemoteSegmentOptions>`
 sets TLS and timeouts); a worker failure fails the model's requests with `SegmentWorkerException` until the model is loaded again.
+Over workers, `"microBatches": 2` (or the defaults' `microBatches`, `sharplight serve --micro-batches 2`) splits a chat model's slots over two
+scheduler lanes whose steps overlap on the stages (decode micro-batches, multinode.md; benchmarks §217).
 
 The placement is decided each time a model loads, so `auto` follows the memory that is free at that moment. With `cpuOffload` a
 GPU placement gets the CPU as fallback for layers that do not fit. Chat models are sized exactly (`LlmModel.EstimateFootprint`);

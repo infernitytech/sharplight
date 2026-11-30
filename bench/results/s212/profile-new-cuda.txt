@@ -1,0 +1,18 @@
+GPU time 12.21 ms
+     3.757 ms  30.8%     96x  min     37.5 us  matmul2 [3072→8192]x2 q4_0 fused[Sigmoid,Mul,Mul] matvec_sk N=1,9*N=9
+     2.374 ms  19.4%     96x  min     22.8 us  matmul [3072→3072+3072+3072] q4_0 matvec_sk matvec_sk_multi N=1,9*N=9
+     2.168 ms  17.8%     96x  min     20.7 us  matmul [8192→3072] q4_0 matvec_sk N=1,9*N=9
+     1.033 ms   8.5%     96x  min      9.6 us  matmul [3072→3072] q4_0 matvec_sk N=1,9*N=9
+     0.845 ms   6.9%    192x  min      3.3 us  fused[Add]+RmsNorm main N=1,9*N=9
+     0.668 ms   5.5%    192x  min      1.9 us  concat main N=1,9*N=9
+     0.527 ms   4.3%    192x  min      1.6 us  fused[Mul,Mul,Sub,Mul,Mul,Add] main N=1,9*N=9
+     0.451 ms   3.7%     96x  min      3.7 us  attention main N=1,9*N=9
+     0.218 ms   1.8%      3x  min     72.0 us  matmul [3072→32064] q4_0 matvec_sk N=1,9*N=9
+     0.043 ms   0.4%      9x  min      2.7 us  gather_axis main N=1,9*N=9
+     0.043 ms   0.4%      6x  min      2.5 us  fused[Cast] main N=1,9*N=9
+     0.021 ms   0.2%      3x  min      3.6 us  fused[Add] main N=1,9*N=9
+     0.019 ms   0.2%      3x  min      4.1 us  RmsNorm main N=1,9*N=9
+     0.017 ms   0.1%      3x  min      3.6 us  fused[Add,Narrow,Sub,NotEqual,Where,Add] main N=1,9*N=9
+     0.013 ms   0.1%      3x  min      2.8 us  cast main N=1,9*N=9
+     0.011 ms   0.1%      3x  min      2.4 us  fill main N=1,9*N=9
+

@@ -6,7 +6,9 @@ namespace Sharplight.Llm.Embeddings;
 /// Learned sparse embeddings (kind <see cref="Models.ModelKinds.SparseEmbedding"/>): SPLADE-style models weight every vocabulary entry by the
 /// masked-LM logits of the text's tokens (log(1 + relu(x)), max over the tokens), so a text becomes a few hundred weighted terms — the
 /// expansion included — that an inverted index or <see cref="SparseVector.Dot"/> scores. sentence-transformers SparseEncoder folders
-/// (BertForMaskedLM + SpladePooling: naver/splade-cocondenser-*, prithivida/Splade_PP_en_v1) load from Hugging Face.
+/// (BERT / DistilBERT / RoBERTa / ModernBERT masked-LM + SpladePooling: naver/splade-cocondenser-*, prithivida/Splade_PP_en_v1, the
+/// OpenSearch doc-only Routers, granite-embedding-30m-sparse, Linkup SparseUp) load from Hugging Face. Asymmetric models encode queries
+/// differently: pass <see cref="SparseEmbeddingOptions.Query"/>.
 /// Follows the task-client pattern of every model kind (<see cref="ITaskClient"/>); requests are serialized.
 /// </summary>
 /// <example>

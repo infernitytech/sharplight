@@ -126,6 +126,9 @@ internal sealed class HybridGgufMapping : IGgufArchitectureMapping, IGgufSplitMa
         return md;
     }
 
+    /// <summary>The per-layer tensors shared by the hybrid architectures (GGUF suffix to canonical suffix), for the importance matrix's name inversion (<see cref="GgufLayerNames"/>).</summary>
+    internal static IReadOnlyDictionary<string, string> LayerTensors => s_layer;
+
     /// <summary>Per-layer tensors, GGUF suffix to canonical suffix.</summary>
     private static readonly Dictionary<string, string> s_layer = new(StringComparer.Ordinal)
     {
@@ -205,6 +208,9 @@ internal sealed class HybridGgufMapping : IGgufArchitectureMapping, IGgufSplitMa
         return s_layer.TryGetValue(suffix, out var c) ? $"layers.{m.Groups[1].Value}.{c}" : null;
     }
 
+    /// <summary>LFM3's per-layer tensors on top of the shared table (GGUF suffix to canonical suffix), for the importance matrix's name inversion (<see cref="GgufLayerNames"/>).</summary>
+    internal static IReadOnlyDictionary<string, string> Lfm3LayerTensors => s_lfm3Layer;
+
     /// <summary>LFM3 tensors on top of the shared table: the per-head output gate and the sandwich norms after the mixer and the feed-forward block.</summary>
     private static readonly Dictionary<string, string> s_lfm3Layer = new(StringComparer.Ordinal)
     {
@@ -212,6 +218,9 @@ internal sealed class HybridGgufMapping : IGgufArchitectureMapping, IGgufSplitMa
         ["post_attention_norm.weight"] = "post_mixer_norm.weight",
         ["post_ffw_norm.weight"] = "mlp.out_norm.weight",
     };
+
+    /// <summary>PLaMo-2's per-layer tensors that differ from the shared table (GGUF suffix to canonical suffix), for the importance matrix's name inversion (<see cref="GgufLayerNames"/>).</summary>
+    internal static IReadOnlyDictionary<string, string> Plamo2LayerTensors => s_plamo2Layer;
 
     /// <summary>PLaMo-2 tensors that differ from the shared table: the joint (B, C, dt) projection and the sandwich norms around the mixer and the feed-forward block.</summary>
     private static readonly Dictionary<string, string> s_plamo2Layer = new(StringComparer.Ordinal)

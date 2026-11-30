@@ -20,12 +20,12 @@ public class LoadProgressRealTests
     private static IComputeDevice? OpenGpu()
     {
         var vk = new VulkanProvider();
-        if (!vk.CheckAvailability().IsAvailable || vk.GetDevices() is not [var first, ..])
+        if (!vk.CheckAvailability().IsAvailable || TestHost.DefaultDevice(vk) is not { } info)
         {
             return null;
         }
 
-        return vk.OpenDevice(first);
+        return vk.OpenDevice(info);
     }
 
     private static void LoadAndCheck(IComputeDevice device, bool expectUpload)

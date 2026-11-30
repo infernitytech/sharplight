@@ -575,7 +575,7 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   (`StreamedAndCpuExpertsMatchTheCpu` rows 40 / buffers 1 and 2, rows 3 / buffers 1; `StreamedSelectedExpertsMatchTheGpu`;
   `StreamedIqExpertsMatchTheGpu`), remaining classes 495 / 0 / 60 (65 skips before; five more tests in the class set since). Still
   skipping in `StreamedExpertsTests`: `SplitExpertsMatchTheCpu` (no sparse compilation) and
-  `DiskExpertsStreamedForPrefillMatchTheResidentStreamedExperts` (Metal has no `IComputeDevice.StreamsFromExpertCache`, CUDA only, #269).
+  `DiskExpertsStreamedForPrefillMatchTheResidentStreamedExperts` (Metal has no `IComputeDevice.StreamsFromExpertCache`, CUDA and Vulkan only, #269, #405).
   No change to `MetalSegment` was needed.
 - Cpu suite: `MoeTests.GatedPairMatchesSeparateActivation(t: 9, intDot: True)` was off by one ulp: the MoE gated activation runs
   SiLU on column ranges whose widths follow the thread count, and the range's last values took the scalar `MathF.Exp` instead of

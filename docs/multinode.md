@@ -117,10 +117,18 @@ and detokenization, and the embedding lookup of the next step runs on the first 
   holds because every stage processes the chunks of a sequence in order (§88: over two workers, 256 tokens in chunks of 64 prefill
   18-24 % faster than in one pass of 256, while in one process the same chunks are 26-38 % slower than one pass).
 - **Several micro-batches in flight.** Several decoders (or engines) over the same remote devices step concurrently: each worker serves
-  the executions of all of them in arrival order, so one micro-batch runs on stage 2 while the next runs on stage 1. Each has its own
-  segments and KV cache on every worker; workers share the weights between them where the device shares weights
+  the requests of each compiled segment in order on a lane (thread) of its own, so one micro-batch runs on stage 2 while the next runs on
+  stage 1, and two micro-batches on the same stage run side by side (#57, benchmarks §214; `SegmentWorkerOptions.ConcurrentSegments`,
+  `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0` for one thread per connection). Each has its own segments and KV cache on every worker; workers share the weights between them where the device shares weights
   (`IComputeDevice.SharesWeights`). This raises throughput when a stage's time grows with its rows (prefill, large decode batches); a
   memory-bound decode step reads all weights once per micro-batch, so splitting a small batch gains little (§88).
+- **Micro-batches in one serving engine.** `InferenceEngine` over several decoders of one model (`new InferenceEngine(decoders, tokenizer)`,
+  `ChatModelOptions.MicroBatches`, hosted `"microBatches": 2`, `sharplight serve --workers … --micro-batches 2`) runs one scheduler lane per
+  decoder: each lane has its own slots (the model's slots split over the lanes), queue and prefix cache and steps as soon as its previous
+  step returned, so the stages work on several batches at once without a bubble. Requests go to the lane their prompt's first tokens hash
+  to while it has a free slot and is not clearly fuller than the others, else to the least loaded lane. Two CPU workers, Qwen3-0.6B, 8
+  chats: 150 → 202 tok/s with two lanes, ITL 50 → 36 ms (benchmarks §217). Use as many lanes as stages; in one process lanes only cost
+  memory and speed. Lanes do not speculate.
 
 ### Transport
 
@@ -256,15 +264,14 @@ split in one process, and the transport's round trip (`--echo` / `--pingpong`).
 
 ## Known gaps and next steps
 
-- **Decode micro-batches in the engine.** Several decoders over the same workers overlap their steps (§88), but one serving engine runs one
-  decoder; the next step is an engine that keeps two or more groups of sequences in flight, each stepping as soon as its previous step
-  returned (no bubble, unlike splitting one step), or several engines over one pipeline behind one model name.
+- **Decode micro-batches in the engine** (#56, §217): done on CPU workers (scheduler lanes, above); numbers with one GPU per stage are open,
+  and a lane's prefix cache is its own (a prompt cached on another lane is recomputed).
 - **Protocol overhead** (round 2, §115.1): on an idle machine a remote stage adds ~0.1 ms per decode step over loopback, about twice the
   transport floor; round 1's 0.15-0.35 ms came from a shared, contended pod. Spinning before blocking did not measurably help and was not
   kept. Replies are written in place and frames received into uninitialized buffers.
-- **Concurrent executions on a worker.** A worker runs the executions of one coordinator connection on one thread, so two micro-batches
-  over a single worker serialize (§115.1: 4.1 ms against 2.5 ms in process); executing independent segments concurrently would let
-  micro-batches overlap within a stage as they do in one process.
+- **Concurrent executions on a worker** (#57, §214): each compiled segment's requests run in order on a lane of their own, and a CUDA
+  device waits for another segment's pending execution only within one compiled model (`CudaDevice.PendingOf(StateScope)`), so two
+  micro-batches over one CUDA worker overlap as in one process (Qwen3-0.6B, B = 8 as 2 × 4: 4.57 → 2.90 ms against 2.74 in process).
 - **RDMA transport on hardware**: `RdmaSegmentTransport` (#58) is tested on an in-process fabric only; verify and measure it on
   InfiniBand / RoCE (or Soft-RoCE) and consider zero-copy receives (RDMA writes into the frame buffer) for large payloads.
   **Tensor and expert parallel across nodes** for RDMA networks and large MoE models (over TCP the per-layer all-reduces cost several

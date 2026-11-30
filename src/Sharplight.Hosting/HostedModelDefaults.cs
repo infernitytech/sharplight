@@ -7,7 +7,7 @@ namespace Sharplight.Hosting;
 public sealed class HostedModelDefaults
 {
     /// <summary>
-    /// Where models run when they name no device: <c>auto</c> (default: the GPU with the most free memory, else the CPU), <c>cpu</c>,
+    /// Where models run when they name no device: <c>auto</c> (default: the GPU with the most free memory, discrete before integrated, else the CPU), <c>gpu</c>, <c>cpu</c>,
     /// a GPU index (<c>0</c>), a device id (<c>vulkan:1</c>) or several of them separated by commas to split a model over them.
     /// </summary>
     public string Device { get; set; } = DeviceSpecifications.Auto;
@@ -20,6 +20,9 @@ public sealed class HostedModelDefaults
 
     /// <summary>Concurrent sequences of a chat model (batched per forward pass).</summary>
     public int Slots { get; set; } = 4;
+
+    /// <summary>Decode micro-batches of a chat model (scheduler lanes, <see cref="Llm.Serving.Hosting.ChatModelOptions.MicroBatches"/>); default 1.</summary>
+    public int MicroBatches { get; set; } = 1;
 
     /// <summary>Paged KV cache: one pool of this many tokens shared by the slots; null reserves the full context per slot.</summary>
     public long? KvCacheTokens { get; set; }

@@ -5,7 +5,7 @@ using Sharplight.Studio.Models;
 namespace Sharplight.Studio.Services.Runtime;
 
 /// <summary>
-/// Lists the devices of the available execution providers, GPUs first and otherwise in the catalog's preference order (on Apple silicon
+/// Lists the devices of the available execution providers, GPUs first (discrete before integrated ones) and otherwise in the catalog's preference order (on Apple silicon
 /// the Metal device ahead of the same GPU through Vulkan / MoltenVK, on NVIDIA GPUs Vulkan ahead of CUDA), so the first entry is the default
 /// device. A GPU that several providers list (the same UUID) gets one entry per provider, marked with the provider's title.
 /// </summary>
@@ -13,6 +13,8 @@ internal static class DeviceCatalog
 {
     /// <summary>The oldest CUDA driver that compiles the PTX of the shipped NVRTC (CUDA 13.0, the R580 branch).</summary>
     public const int MinimumCudaDriverMajor = 13;
+
+    private const string CpuProviderName = "cpu";
 
     /// <summary>Every device of every available provider; providers that fail to enumerate are skipped.</summary>
     /// <param name="providers">The execution providers.</param>
@@ -68,8 +70,14 @@ internal static class DeviceCatalog
             }
         }
 
-        // OrderBy is stable: within GPUs and CPUs the providers keep their registration (preference) order.
-        return new DeviceDiscovery([.. found.OrderBy(entry => entry.Option.IsGpu ? 0 : 1)], unavailable, unusable);
+        // OrderBy is stable: within a class the providers keep their registration (preference) order. Entries known not to work come after the
+        // other GPUs, and the CPU provider before software Vulkan devices (llvmpipe), which report the same class.
+        var ordered = found
+            .OrderBy(entry => entry.Option.IsGpu ? 0 : 1)
+            .ThenBy(entry => unusable.ContainsKey(entry.Option.Id) ? 1 : 0)
+            .ThenBy(entry => DevicePreference.Rank(entry.Info.Kind))
+            .ThenBy(entry => entry.Option.IsGpu || entry.Option.Provider == CpuProviderName ? 0 : 1);
+        return new DeviceDiscovery([.. ordered], unavailable, unusable);
     }
 
     /// <summary>
