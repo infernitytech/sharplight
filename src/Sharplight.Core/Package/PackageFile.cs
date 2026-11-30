@@ -53,6 +53,12 @@ internal sealed unsafe class PackageFile : IDisposable, ICompilationCacheStore
 
         var idx = sections.Single(s => s.Kind == PackageSectionKind.WeightIndex);
         var weights = ReadIndex(Reader(idx));
+        // First: the weights it adds may have layout facts and activation schemes.
+        foreach (var s in sections.Where(s => s.Kind == PackageSectionKind.WeightCodebooks))
+        {
+            WeightCodebookCodec.Apply(Reader(s), weights);
+        }
+
         foreach (var s in sections.Where(s => s.Kind == PackageSectionKind.WeightLayout))
         {
             WeightLayoutCodec.Apply(Reader(s), weights);

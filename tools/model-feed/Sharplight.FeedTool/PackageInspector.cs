@@ -24,7 +24,7 @@ internal static class PackageInspector
         var info = ModelPackageReader.Open(path);
         var definition = info.Definition;
         var properties = definition.Properties.Concat(definition.Metadata).ToList();
-        var parameters = info.Weights.Sum(weight => weight.Shape.Elements());
+        var parameters = info.ParameterCount;
         var template = properties.Any(property => property.Key.Contains("chat_template", StringComparison.OrdinalIgnoreCase));
         var contextLength = ContextLength(properties);
         var types = info.Weights.GroupBy(weight => weight.Type.Name, StringComparer.OrdinalIgnoreCase)

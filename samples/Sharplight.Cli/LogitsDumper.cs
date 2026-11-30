@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Sharplight.Cli;
 
@@ -20,7 +21,7 @@ internal static class LogitsDumper
             .Take(TopTokenCount);
         foreach (int id in best)
         {
-            output.WriteLine($"  {id} {logits[id]:F4} {tokenizer.Decode([id])}");
+            output.WriteLine($"  {id} {logits[id]:F4} {Encoding.UTF8.GetString(tokenizer.TokenBytes(id))}");
         }
     }
 }

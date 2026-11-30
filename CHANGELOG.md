@@ -5,6 +5,11 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+Per-token detokenization of ▁ vocabularies with a dummy space prefix (#524):
+
+- `--trace` streams its text through `StreamingDecoder`, and `--logits` and serving logprobs render a token's own text
+  (`TokenBytes`, " Paris") instead of `Decode([id])`, which dropped every token's space ("Paris.ThecapitalofGermany…").
+
 Act-order Marlin and AWQ exllama checkpoints (#184):
 
 - Hugging Face import of GPTQ-Marlin repacks with act-order (`desc_act`, `g_idx_sort_indices`), kept as `q4z_*` / `q8z_*` with the input

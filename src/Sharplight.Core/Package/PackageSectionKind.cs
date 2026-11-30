@@ -24,4 +24,9 @@ internal enum PackageSectionKind : uint
     /// weight has one.
     /// </summary>
     WeightActivations = 9,
+    /// <summary>
+    /// WCBK: per weight with a codebook form (<see cref="Models.WeightInfo.Codebook"/>), the names of its codes, codebooks and scales; absent
+    /// when no weight has one.
+    /// </summary>
+    WeightCodebooks = 10,
 }

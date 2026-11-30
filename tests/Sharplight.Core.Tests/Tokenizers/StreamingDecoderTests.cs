@@ -49,4 +49,55 @@ public class StreamingDecoderTests
         Assert.Equal("", dec.Push(t.TokenId("</s>")!.Value));
         Assert.Equal("hello", dec.Push(t.Encode("hello")));
     }
+
+    /// <summary>
+    /// A ▁-vocabulary with a dummy space prefix (TinyLlama's tokenizer.json: Prepend ▁, decoder Strip(' ', start 1)): streamed token by
+    /// token the text equals the decode at once apart from the very first space, which the continuation of a prompt keeps (#524).
+    /// </summary>
+    [Fact]
+    public void SpacePrefixVocabularyKeepsEveryTokensSpaceWhenStreamed()
+    {
+        var tokens = new List<string> { "<unk>", "<s>", "</s>", "▁Paris", ".", "▁The", "▁capital", "▁of", "▁Germany", "▁is", "▁Berlin", "▁" };
+        var types = Enumerable.Repeat(1, tokens.Count).ToList();
+        types[0] = 2;
+        types[1] = types[2] = 3;
+        int multiByte = tokens.Count;
+        for (int i = 0; i < 256; i++)
+        {
+            tokens.Add($"<0x{i:X2}>");
+            types.Add(6);
+        }
+
+        var t = TokenizerFactory.Create(new TokenizerData
+        {
+            Model = "spm",
+            Tokens = [.. tokens],
+            Scores = new float[tokens.Count],
+            TokenTypes = [.. types],
+            BosId = 1,
+            EosId = 2,
+            UnkId = 0,
+            AddBos = true,
+            AddSpacePrefix = true,
+        });
+
+        // " Paris. The capital of Germany is Berlin. é" with é (C3 A9) as two byte-fallback tokens.
+        int[] ids = [3, 4, 5, 6, 7, 8, 9, 10, 4, 11, multiByte + 0xC3, multiByte + 0xA9];
+        string whole = t.Decode(ids);
+        Assert.Equal("Paris. The capital of Germany is Berlin. é", whole);
+
+        var dec = new StreamingDecoder(t);
+        var sb = new StringBuilder();
+        foreach (int id in ids)
+        {
+            sb.Append(dec.Push(id));
+        }
+
+        sb.Append(dec.Flush());
+        Assert.Equal(" " + whole, sb.ToString());
+
+        // Decoding a token by itself strips its space as the text's dummy prefix: the #524 symptom of per-token Decode([id]) callers.
+        Assert.Equal("Paris.ThecapitalofGermanyisBerlin.", string.Concat(ids[..9].Select(id => t.Decode([id]))));
+        Assert.Equal(" The", Encoding.UTF8.GetString(t.TokenBytes(5)));
+    }
 }
