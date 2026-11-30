@@ -8,7 +8,7 @@ minimax_m3_vl (the published sparse_attention_config / moe_layer_freq / n_shared
 (the published linear_attn_config / mla_use_nope / first_k_dense_replace keys added). kimi_k3 (Kimi K3 / K3.1 in the published layout,
 mk_tiny_kimi_k3.py) is taken as it is, except that latent-attention layers without an indexer are allowed (indexer.types false).
 inkling (Inkling in the published layout, mk_tiny_inkling.py) is taken as it is, with the tokens past unpadded_vocab_size marked unused and
-the GPT-2 pre-tokenizer of the tiny tokenizer.
+the GPT-2 pre-tokenizer of the tiny tokenizer. hy_v4_flash VL checkpoints (mk_tiny_hy_v4_flash.py --vl) are converted as HYV4FlashForCausalLM.
 The converter is patched to take the GPT-2 style tokenizer.json of the tiny checkpoints.
 
     python convert_tiny_gguf.py <llama.cpp source> <checkpoint directory> <output .gguf>
@@ -208,6 +208,10 @@ with tempfile.TemporaryDirectory() as work:
             self.gguf_writer.add_tensor(self.format_tensor_name(tensor_key, bid), data)
             return names
         deepseek.DeepseekV4Model._write_mxfp4_expert_tensor = stack_experts
+    if config.get("architectures") == ["HYV4FlashForConditionalGeneration"]:
+        # Hy4-flash VL (#127): llama.cpp's text-model table lists only HYV4FlashForCausalLM (the class registers both names); the text
+        # converter drops the vit.* tensors either way and writes the M-RoPE sections from rope_parameters.
+        config["architectures"] = ["HYV4FlashForCausalLM"]
     if kind in ("kimi_linear", "bailing_hybrid", "minimax", "minimax_m3_vl"):
         # An unknown model type keeps the converter from loading the config through transformers, whose attribute maps drop the original keys.
         config["model_type"] = kind + "_original"
