@@ -711,7 +711,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `MultiGemmGroup.BiasMatvecParts` and replaced by the MULTI_BIAS form (`EmitBiasMultiMatvec`, #60, benchmarks §215); under
   `RowInvariantRows` that fused-bias launch uses `MV_FMA_CHAIN` like the buckets (`RowInvarianceTests.SharedInputBiasMatMul`).
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
-  int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6), f32 matvec on CUDA / Metal (faster there); true / false
+  int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6; RTX 4090: one row 2.5 % slower, 4 rows 12-13 % faster, §158.7), f32 matvec on CUDA / Metal (faster there); true / false
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.
   Every int-dot format whose single rows run `mmvq` needs its `add_chunk_fma` (explicit chunk sum, accumulation included) in mmvq.slang, and
   its row-invariant rows must stay within `IntDotMaxRows` (#440: Q4_0 / Q5_0 / zero-point formats lacked the former, Q8_0 at 5-8 rows on Vulkan
