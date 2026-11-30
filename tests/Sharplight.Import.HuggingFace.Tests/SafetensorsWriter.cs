@@ -7,6 +7,14 @@ namespace Sharplight.Import.HuggingFace.Tests;
 internal sealed class SafetensorsWriter
 {
     private readonly List<(string Name, string DType, long[] Shape, byte[] Data)> _tensors = [];
+    private readonly Dictionary<string, string> _metadata = [];
+
+    /// <summary>Adds a <c>__metadata__</c> entry.</summary>
+    public SafetensorsWriter Metadata(string name, string value)
+    {
+        _metadata[name] = value;
+        return this;
+    }
 
     /// <summary>Adds a tensor with the given safetensors dtype ("F8_E4M3", "BF16", "F32", ...) and raw little-endian bytes.</summary>
     public SafetensorsWriter Add(string name, string dtype, long[] shape, byte[] data)
@@ -32,6 +40,11 @@ internal sealed class SafetensorsWriter
         {
             header[name] = new Dictionary<string, object> { ["dtype"] = dtype, ["shape"] = shape, ["data_offsets"] = new[] { offset, offset + data.Length } };
             offset += data.Length;
+        }
+
+        if (_metadata.Count > 0)
+        {
+            header["__metadata__"] = _metadata;
         }
 
         var json = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(header));

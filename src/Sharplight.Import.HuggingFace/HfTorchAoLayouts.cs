@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
@@ -11,9 +13,16 @@ namespace Sharplight.Import.HuggingFace;
 /// block type, scales that are not f16 values decode to BF16.</item>
 /// <item><c>Float8WeightOnlyConfig</c> / <c>Float8DynamicActivationFloat8WeightConfig</c> (<c>Float8Tensor</c>): F8_E4M3 codes with f32 scales,
 /// renamed to <c>X.weight</c> / <c>X.weight_scale</c> for the FP8 path (<see cref="HfFp8Weights"/>).</item>
+/// <item><c>IntxWeightOnlyConfig</c> / <c>Int8DynamicActivationIntxWeightConfig</c> (<c>IntxUnpackedToInt8Tensor</c>): as int8, with codes of
+/// <c>target_dtype</c>'s 1 to 8 bits (up to 4 bits become <c>q4z_*</c>).</item>
+/// <item><c>Int4WeightOnlyConfig</c> / <c>Float8DynamicActivationInt4WeightConfig</c>, packing formats <c>plain</c> (<c>Int4Tensor</c>) and
+/// <c>tile_packed_to_4d</c> (<c>Int4TilePackedTo4dTensor</c>, <c>X._weight_scale_and_zero</c>): value = (code - 8) * scale + zero. Symmetric
+/// weights become <c>q4z_*</c>, the others <c>q4_1</c> (bias zero - 8 * scale) where the biases are exactly f16 values and BF16 where not.</item>
+/// <item><c>X._weight_act_pre_scale</c> (AWQ / SmoothQuant): folded into the weight, which decodes to BF16.</item>
 /// </list>
-/// The int4 / intx tensors (<c>Int4Tensor</c>, <c>IntxUnpackedToInt8Tensor</c>), the NF4 tensor and the pre-0.9 <c>AffineQuantizedTensor</c> layouts
-/// are not read.
+/// The tensor subclass, its bits and its shape come from the safetensors metadata torchao writes (<c>X.weight</c> -&gt; <c>{"_type", "_data"}</c>).
+/// The preshuffled int4, NF4 and opaque CPU tensors (which torchao cannot save as safetensors, except <c>Int4OpaqueTensor</c>),
+/// <c>Int4PlainInt32Tensor</c> (XPU / NPU) and the pre-0.9 <c>AffineQuantizedTensor</c> layouts are not read.
 /// </summary>
 internal static unsafe class HfTorchAoLayouts
 {
@@ -47,65 +56,374 @@ internal static unsafe class HfTorchAoLayouts
         return any ? result : tensors;
     }
 
-    /// <summary>The layouts of the int8 torchao modules among <paramref name="tensors"/>; their tensors are added to <paramref name="consumed"/>.</summary>
+    /// <summary>The layouts of the integer torchao modules among <paramref name="tensors"/>; their tensors are added to <paramref name="consumed"/>.</summary>
     /// <param name="tensors">The checkpoint tensors.</param>
     /// <param name="consumed">Receives the tensors the layouts replace.</param>
-    /// <exception cref="NotSupportedException">The scale layout does not fit the weight.</exception>
+    /// <exception cref="NotSupportedException">The tensor subclass is not read, or its scales do not fit the weight.</exception>
     public static List<HfIntegerLayout> Find(IReadOnlyDictionary<string, SafetensorsTensor> tensors, HashSet<string> consumed)
     {
         var layouts = new List<HfIntegerLayout>();
+        var descriptions = new Descriptions(tensors.Values.Select(tensor => tensor.File).Distinct());
         foreach (var (name, data) in tensors)
         {
-            if (!name.EndsWith(Codes, StringComparison.Ordinal) || data.DType != "I8" || data.Shape.Length != 2)
+            if (!name.EndsWith(Codes, StringComparison.Ordinal) || data.DType == "F8_E4M3")
             {
                 continue;
             }
 
             string stem = name[..^Codes.Length];
-            if (!tensors.TryGetValue(stem + "._weight_scale", out var scale))
-            {
-                continue;
-            }
-
+            tensors.TryGetValue(stem + "._weight_scale", out var scale);
             tensors.TryGetValue(stem + "._weight_zero_point", out var zero);
-            consumed.UnionWith([name, scale.Name, .. zero is null ? Array.Empty<string>() : [zero.Name]]);
-            long rows = data.Shape[0];
-            long columns = data.Shape[1];
-            long scaleCount = scale.Shape.Aggregate(1L, (a, d) => a * d);
-            long groups = scaleCount / rows;
-            if (scaleCount % rows != 0 || groups == 0 || columns % groups != 0 || (zero is not null && zero.Shape.Aggregate(1L, (a, d) => a * d) != scaleCount))
+            tensors.TryGetValue(stem + "._weight_scale_and_zero", out var scaleAndZero);
+            tensors.TryGetValue(stem + "._weight_act_pre_scale", out var preScale);
+            var parts = new Parts(stem, data, scale, zero, scaleAndZero, preScale, descriptions.For(stem + ".weight"));
+            var layout = parts.Type switch
             {
-                throw new NotSupportedException($"{stem}: torchao scales [{string.Join(", ", scale.Shape)}] do not fit the weight [{rows}, {columns}].");
-            }
-
-            nint codes = (nint)data.Pointer;
-            nint zeros = zero is null ? 0 : (nint)zero.Pointer;
-            layouts.Add(new HfIntegerLayout
-            {
-                Name = stem + ".weight",
-                Origin = data,
-                Bits = 8,
-                Rows = rows,
-                Columns = columns,
-                GroupSize = columns / groups,
-                ScalesFitHalf = HfPackedBits.FitsHalf(scale),
-                DecodeRow = (n, rowCodes, rowScales, rowZeros) =>
-                {
-                    byte* row = (byte*)codes + n * columns;
-                    for (long k = 0; k < columns; k++)
-                    {
-                        rowCodes[(int)k] = (byte)(row[k] ^ 0x80);   // the signed code plus 128
-                    }
-
-                    for (long g = 0; g < groups; g++)
-                    {
-                        rowScales[(int)g] = HfPackedBits.Float(scale, n * groups + g);
-                        rowZeros[(int)g] = 128 + (zeros == 0 ? 0 : *((sbyte*)zeros + n * groups + g));
-                    }
-                },
-            });
+                "Int8Tensor" => Unpacked(parts, 8),
+                "IntxUnpackedToInt8Tensor" => Unpacked(parts, parts.TargetBits),
+                "Int4Tensor" => Plain4(parts),
+                "Int4TilePackedTo4dTensor" => TilePacked4(parts),
+                _ => throw new NotSupportedException($"{stem}: torchao {parts.Type} weights ({data.DType} [{string.Join(", ", data.Shape)}]) are not read."),
+            };
+            consumed.UnionWith(new[] { data, scale, zero, scaleAndZero, preScale }.OfType<SafetensorsTensor>().Select(part => part.Name));
+            layouts.Add(layout);
         }
 
         return layouts;
+    }
+
+    /// <summary>
+    /// The descriptions (<c>{"_type", "_data"}</c>) of the tensor subclasses, which torchao writes into the safetensors metadata under the
+    /// parameter names. transformers may rename the tensors of a model while saving it and leave these names as they are (Gemma 3: tensor
+    /// <c>language_model.model.layers.0...</c>, metadata <c>model.language_model.layers.0...</c>): a name without an entry takes the one that
+    /// shares most trailing name components, then most components at all, unless two of those differ.
+    /// </summary>
+    private sealed class Descriptions
+    {
+        private readonly Dictionary<string, string> _byName = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<string[]>> _byModule = new(StringComparer.Ordinal);
+
+        public Descriptions(IEnumerable<SafetensorsFile> files)
+        {
+            foreach (var (name, text) in files.SelectMany(file => file.Metadata))
+            {
+                if (!name.EndsWith(".weight", StringComparison.Ordinal) || text.Contains("\"_type\": \"Tensor\"", StringComparison.Ordinal)
+                    || !_byName.TryAdd(name, text))
+                {
+                    continue;
+                }
+
+                string[] components = name.Split('.');
+                if (!_byModule.TryGetValue(components[^2], out var names))
+                {
+                    _byModule[components[^2]] = names = [];
+                }
+
+                names.Add(components);
+            }
+        }
+
+        public JsonElement For(string parameter)
+        {
+            if ((_byName.GetValueOrDefault(parameter) ?? Closest(parameter.Split('.'))) is not { } text)
+            {
+                return default;
+            }
+
+            try
+            {
+                using var document = JsonDocument.Parse(text);
+                return document.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                return default;
+            }
+        }
+
+        private string? Closest(string[] components)
+        {
+            if (components.Length < 2 || !_byModule.TryGetValue(components[^2], out var candidates))
+            {
+                return null;
+            }
+
+            (int Trailing, int Shared) Score(string[] candidate)
+            {
+                int trailing = 0;
+                while (trailing < Math.Min(candidate.Length, components.Length) && candidate[^(trailing + 1)] == components[^(trailing + 1)])
+                {
+                    trailing++;
+                }
+
+                return (trailing, candidate.Intersect(components, StringComparer.Ordinal).Count());
+            }
+
+            var best = candidates.GroupBy(Score).MaxBy(group => group.Key)!.Select(name => _byName[string.Join('.', name)]).Distinct(StringComparer.Ordinal).ToList();
+            return best.Count == 1 ? best[0] : null;
+        }
+    }
+
+    /// <summary>The stored parts of one quantized weight and torchao's description of it.</summary>
+    private sealed record Parts(string Stem, SafetensorsTensor Data, SafetensorsTensor? Scale, SafetensorsTensor? Zero, SafetensorsTensor? ScaleAndZero,
+        SafetensorsTensor? PreScale, JsonElement Description)
+    {
+        /// <summary>The tensor subclass: as described, else recognized by its parts.</summary>
+        public string Type => HfPackedBits.String(Description, "_type")
+            ?? (ScaleAndZero is not null ? Data.DType == "I32" && Data.Shape.Length == 4 ? "Int4TilePackedTo4dTensor" : "opaque int4"
+                : Data.DType != "I8" || Data.Shape.Length != 2 || Scale is null ? "unknown"
+                : Zero is { DType: "BF16" or "F16" or "F32", Shape.Length: 2 } && Zero.Shape[0] != Data.Shape[0] && Zero.Shape[1] == Data.Shape[0] ? "Int4Tensor"
+                : "Int8Tensor");
+
+        /// <summary>The bits of <c>target_dtype</c> (torch.int1 ... torch.int8); 8 when not described.</summary>
+        public int TargetBits => Attribute("target_dtype") is { ValueKind: JsonValueKind.Object } target
+            && HfPackedBits.String(target, "_data") is { } name && name.StartsWith("int", StringComparison.Ordinal)
+            && int.TryParse(name.AsSpan(3), out int bits) && bits is >= 1 and <= 8 ? bits : 8;
+
+        /// <summary>The [N, K] shape of the weight as described, or null.</summary>
+        public long[]? Shape => Longs("shape");
+
+        /// <summary>The block size [1, group size] as described, or null.</summary>
+        public long[]? BlockSize => Longs("block_size");
+
+        /// <summary>The factors per input column (<c>act_pre_scale</c>), or null.</summary>
+        /// <param name="columns">The weight's columns.</param>
+        public float[]? ColumnScales(long columns)
+        {
+            if (PreScale is null)
+            {
+                return null;
+            }
+
+            long count = Count(PreScale);
+            if (count != columns && count != 1)
+            {
+                throw Misfit(PreScale, $"{columns} columns");
+            }
+
+            var scales = new float[columns];
+            for (long k = 0; k < columns; k++)
+            {
+                scales[k] = HfPackedBits.Float(PreScale, count == 1 ? 0 : k);
+            }
+
+            return scales;
+        }
+
+        public NotSupportedException Misfit(SafetensorsTensor part, string what)
+            => new($"{Stem}: torchao {part.Name} [{string.Join(", ", part.Shape)}] does not fit the weight ({what}).");
+
+        private JsonElement? Attribute(string name) => Description.ValueKind == JsonValueKind.Object
+            && Description.TryGetProperty("_data", out var data) && data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var value) ? value : null;
+
+        private long[]? Longs(string name) => Attribute(name) is { ValueKind: JsonValueKind.Array } value
+            ? [.. value.EnumerateArray().Select(d => d.GetInt64())] : null;
+    }
+
+    private static long Count(SafetensorsTensor tensor) => tensor.Shape.Aggregate(1L, (a, d) => a * d);
+
+    /// <summary>Int8Tensor and IntxUnpackedToInt8Tensor: one byte per code, scales and zero points [N, K / group size].</summary>
+    private static HfIntegerLayout Unpacked(Parts parts, int bits)
+    {
+        var (stem, data) = (parts.Stem, parts.Data);
+        if (data.DType != "I8" || data.Shape.Length != 2 || parts.Scale is not { } scale)
+        {
+            throw new NotSupportedException($"{stem}: torchao {parts.Type} weights with {data.DType} [{string.Join(", ", data.Shape)}] codes are not read.");
+        }
+
+        var zero = parts.Zero;
+        long rows = data.Shape[0];
+        long columns = data.Shape[1];
+        long scaleCount = Count(scale);
+        long groups = scaleCount / rows;
+        if (scaleCount % rows != 0 || groups == 0 || columns % groups != 0)
+        {
+            throw parts.Misfit(scale, $"{rows} x {columns}");
+        }
+
+        if (zero is not null && Count(zero) != scaleCount)
+        {
+            throw parts.Misfit(zero, $"{rows} x {columns}");
+        }
+
+        bool floatZeros = zero is not null && zero.DType != "I8";
+        nint codes = (nint)data.Pointer;
+        nint zeros = zero is null || floatZeros ? 0 : (nint)zero.Pointer;
+        int middle = 1 << (bits - 1);
+        return new HfIntegerLayout
+        {
+            Name = stem + ".weight",
+            Origin = data,
+            Bits = bits,
+            Rows = rows,
+            Columns = columns,
+            GroupSize = columns / groups,
+            ScalesFitHalf = HfPackedBits.FitsHalf(scale) && (!floatZeros || AllFitHalf(scaleCount, i => HfPackedBits.Float(zero!, i) + (double)middle)),
+            ColumnScales = parts.ColumnScales(columns),
+            DecodeRow = (n, rowCodes, rowScales, rowZeros) =>
+            {
+                sbyte* row = (sbyte*)codes + n * columns;
+                for (long k = 0; k < columns; k++)
+                {
+                    int code = row[k] + middle;
+                    if ((uint)code >= (uint)(2 * middle))
+                    {
+                        throw new InvalidDataException($"{stem}: torchao code {row[k]} is outside the int{bits} range.");
+                    }
+
+                    rowCodes[(int)k] = (byte)code;
+                }
+
+                for (long g = 0; g < groups; g++)
+                {
+                    rowScales[(int)g] = HfPackedBits.Float(scale, n * groups + g);
+                    rowZeros[(int)g] = middle + (floatZeros ? HfPackedBits.Float(zero!, n * groups + g)
+                        : zeros == 0 ? 0 : *((sbyte*)zeros + n * groups + g));
+                }
+            },
+        };
+    }
+
+    /// <summary>Int4Tensor (packing format <c>plain</c>): signed nibbles [N, K / 2], the first in the low nibble, scales and zeros [K / group size, N].</summary>
+    private static HfIntegerLayout Plain4(Parts parts)
+    {
+        var (stem, data) = (parts.Stem, parts.Data);
+        if (data.DType is not ("I8" or "U8") || data.Shape.Length != 2 || parts.Scale is not { Shape.Length: 2 } scale)
+        {
+            throw new NotSupportedException($"{stem}: torchao Int4Tensor weights with {data.DType} [{string.Join(", ", data.Shape)}] codes are not read.");
+        }
+
+        long rows = data.Shape[0];
+        long columns = data.Shape[1] * 2;
+        long groups = scale.Shape[0];
+        if (scale.Shape[1] != rows || groups == 0 || columns % groups != 0)
+        {
+            throw parts.Misfit(scale, $"{rows} x {columns}");
+        }
+
+        if (parts.Zero is { } zero && Count(zero) != groups * rows)
+        {
+            throw parts.Misfit(zero, $"{rows} x {columns}");
+        }
+
+        nint packed = (nint)data.Pointer;
+        return Tinygemm(parts, rows, columns, columns / groups,
+            (n, g) => HfPackedBits.Float(scale, g * rows + n),
+            (n, g) => parts.Zero is { } z ? HfPackedBits.Float(z, g * rows + n) : 0f,
+            (n, rowCodes) =>
+            {
+                byte* row = (byte*)packed + n * (columns / 2);
+                for (int k = 0; k < rowCodes.Length; k++)
+                {
+                    rowCodes[k] = (byte)(((row[k >> 1] >> ((k & 1) * 4)) & 0xF) ^ 8);   // the signed code plus 8
+                }
+            });
+    }
+
+    /// <summary>
+    /// Int4TilePackedTo4dTensor (packing format <c>tile_packed_to_4d</c>, the CUDA tinygemm layout): I32 [N' / 8, K' / 128, 32, 4], unsigned
+    /// nibbles of tiles of 8 rows by 128 columns (N', K': N and K padded to multiples of 8 and 1024); <c>scale_and_zero</c> [K' / group size, N', 2].
+    /// Within a tile, word w of lane l holds in nibble i the code of row l / 4, column 32 w + 8 (i mod 4) + i / 4 + 2 (l mod 4).
+    /// </summary>
+    private static HfIntegerLayout TilePacked4(Parts parts)
+    {
+        const int Lanes = 32, Words = 4, TileRows = 8, TileColumns = 128;
+        var (stem, data) = (parts.Stem, parts.Data);
+        if (data.DType != "I32" || data.Shape is not [_, _, Lanes, Words] || parts.ScaleAndZero is not { } scaleAndZero)
+        {
+            throw new NotSupportedException($"{stem}: torchao Int4TilePackedTo4dTensor weights with {data.DType} [{string.Join(", ", data.Shape)}] codes are not read.");
+        }
+
+        long paddedRows = data.Shape[0] * TileRows;
+        long tiles = data.Shape[1];
+        long paddedColumns = tiles * TileColumns;
+        if (parts.Shape is not { Length: 2 } shape)
+        {
+            throw new NotSupportedException($"{stem}: torchao Int4TilePackedTo4dTensor weights are padded; the safetensors metadata must give their shape.");
+        }
+
+        long rows = shape[0];
+        long columns = shape[1];
+        long groups = scaleAndZero.Shape[0];
+        if (rows > paddedRows || columns > paddedColumns || scaleAndZero.Shape is not [_, _, 2] || scaleAndZero.Shape[1] != paddedRows || groups == 0
+            || paddedColumns % groups != 0 || columns % (paddedColumns / groups) != 0)
+        {
+            throw parts.Misfit(scaleAndZero, $"{rows} x {columns}");
+        }
+
+        nint packed = (nint)data.Pointer;
+        return Tinygemm(parts, rows, columns, paddedColumns / groups,
+            (n, g) => HfPackedBits.Float(scaleAndZero, (g * paddedRows + n) * 2),
+            (n, g) => HfPackedBits.Float(scaleAndZero, (g * paddedRows + n) * 2 + 1),
+            (n, rowCodes) =>
+            {
+                uint* tileRow = (uint*)packed + n / TileRows * tiles * Lanes * Words;
+                int firstLane = (int)(n % TileRows) * 4;
+                for (int k = 0; k < rowCodes.Length; k++)
+                {
+                    int column = k % TileColumns;
+                    int lane = firstLane + column % 8 / 2;
+                    int nibble = column % 32 / 8 + 4 * (column & 1);
+                    uint word = tileRow[k / TileColumns * (Lanes * Words) + lane * Words + column / 32];
+                    rowCodes[k] = (byte)((word >> (4 * nibble)) & 0xF);
+                }
+            });
+    }
+
+    private delegate float GroupValue(long row, long group);
+
+    private delegate void RowCodes(long row, Span<byte> codes);
+
+    /// <summary>
+    /// A 4-bit weight in tinygemm's form, value = (unsigned code - 8) * scale + zero: without zeros (symmetric) an integer layout with the zero
+    /// point 8, else an affine one, which keeps its codes where the scales and all zero - 8 * scale are exactly f16 values.
+    /// </summary>
+    private static HfIntegerLayout Tinygemm(Parts parts, long rows, long columns, long groupSize, GroupValue scale, GroupValue zero, RowCodes decode)
+    {
+        long groups = columns / groupSize;
+        if (parts.BlockSize is { } block && block[^1] != groupSize)
+        {
+            throw new NotSupportedException($"{parts.Stem}: torchao block size [{string.Join(", ", block)}] does not fit groups of {groupSize}.");
+        }
+
+        long count = rows * groups;
+        bool affine = !Enumerable.Range(0, checked((int)count)).All(i => zero(i / groups, i % groups) == 0);
+        return new HfIntegerLayout
+        {
+            Name = parts.Stem + ".weight",
+            Origin = parts.Data,
+            Bits = 4,
+            Rows = rows,
+            Columns = columns,
+            GroupSize = groupSize,
+            Affine = affine,
+            CodeOffset = affine ? 8 : 0,
+            ColumnScales = parts.ColumnScales(columns),
+            ScalesFitHalf = AllFitHalf(count, i => scale(i / groups, i % groups))
+                && (!affine || AllFitHalf(count, i => zero(i / groups, i % groups) - 8d * scale(i / groups, i % groups))),
+            DecodeRow = (n, rowCodes, rowScales, rowZeros) =>
+            {
+                decode(n, rowCodes);
+                for (int g = 0; g < groups; g++)
+                {
+                    rowScales[g] = scale(n, g);
+                    rowZeros[g] = affine ? zero(n, g) : 8;
+                }
+            },
+        };
+    }
+
+    private static bool AllFitHalf(long count, Func<long, double> value)
+    {
+        for (long i = 0; i < count; i++)
+        {
+            double v = value(i);
+            if ((double)(Half)v != v)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
