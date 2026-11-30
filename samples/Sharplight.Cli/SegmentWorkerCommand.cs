@@ -87,6 +87,9 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
                 Fallback = fallback,
                 ExpertsOnDisk = runtime.ExpertsOnDisk,
                 ExpertCacheBytes = runtime.ExpertCacheBytes,
+                ExpertReadDepth = runtime.ExpertReadDepth,
+                ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? 1,
+                ExpertPrefillOnDevices = runtime.ExpertPrefillOnDevices,
                 Log = line => Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] {line}"),
             });
             worker.Start();

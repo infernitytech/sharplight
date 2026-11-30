@@ -443,7 +443,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `bench/results/onnx-cpu-289/ab.sh` uses them). Winograd `auto` runs on AVX-512 from batch 16 (Mask R-CNN's mask head, ResNet-50 ≥ b16),
   on any topology since #318 (§177): on several L3s its tasks are split into one contiguous range per L3 (`CpuParallel.For(n, body, caches)`,
   `CpuThreadJob` starts each thread in the range of its CPU's cache, `CpuTopology.LastLevelCaches` / `CurrentLastLevelCache` from Linux sysfs;
-  `SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1` off). Under the swarm's load, compare CPU kernels by per-op minima (`SHARPLIGHT_CPU_PROFILE=min`,
+  `SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1` off). Task scratch bound: 192 KiB with AVX-512, 448 KiB on AVX2 / below at ≤ 16 threads (#333, §235;
+  `SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n` for sweeps). On 68a2a82ba96a (EPYC 7663) the runner's cgroup caps a process at ~48 CPUs (`/sys/fs/cgroup/cpu.max`):
+  the default thread count there is 48, not 112, and more threads get throttled. Under the swarm's load, compare CPU kernels by per-op minima (`SHARPLIGHT_CPU_PROFILE=min`,
   `bench/results/onnx-cpu-318/perop.sh`) with the direct convs of the same run as a noise control; model minima move by ±30 %. The channels-last conv prefetches its next
   weight chunk into L2 (`SHARPLIGHT_CPU_NO_CONV_PREFETCH=1` off).
   A cross-step weight prefetch (#306: thread-pool claims prefetching later steps' packed conv weights) was measured and removed

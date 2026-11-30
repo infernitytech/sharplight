@@ -1,0 +1,4 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 99 %, 19411 MiB, 299.91 W, 1822 MHz, 13365 MHz, 81, P1
+other, 147 MiB
+other, 140 MiB
+other, ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.C

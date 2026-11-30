@@ -106,15 +106,32 @@ public sealed unsafe class ExpertStore : IDisposable
             return null;
         }
 
-        ArgumentOutOfRangeException.ThrowIfLessThan(options.ExpertReadDepth ?? 1, 1, nameof(options.ExpertReadDepth));
-        ArgumentOutOfRangeException.ThrowIfNegative(options.ExpertPredictionLayers, nameof(options.ExpertPredictionLayers));
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.ExpertPredictionLayers, ExpertPrediction.MaxLayers, nameof(options.ExpertPredictionLayers));
-        return new ExpertStore(options.ExpertCacheBytes, ExpertReaders.CreateDefault(options.Log, options.ExpertReadDepth), ownsReader: true, tunesReader: true, options.Log)
+        return Create(options.ExpertCacheBytes, options.ExpertReadDepth, options.ExpertPredictionLayers, options.Log,
+            options.ExpertPrefillOnDevices, options.ExpertDecodeSplit);
+    }
+
+    /// <summary>
+    /// A store that owns and tunes its reader (<see cref="ExpertReaders.CreateDefault"/> at <paramref name="readDepth"/>), as loads
+    /// (<see cref="ForLoad"/>) and segment workers build it.
+    /// </summary>
+    /// <param name="cacheBytes">As in the public constructor.</param>
+    /// <param name="readDepth">The reads in flight (<see cref="ReadDepth"/>), or null for the reader's default.</param>
+    /// <param name="predictionLayers">Routed layers predicted ahead (<see cref="PredictionLayers"/>), 0 to <see cref="ExpertPrediction.MaxLayers"/>.</param>
+    /// <param name="log">As in the public constructor.</param>
+    /// <param name="prefillsOnDevices"><see cref="PrefillsOnDevices"/>.</param>
+    /// <param name="splitsDecode"><see cref="SplitsDecode"/>.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="readDepth"/> is below 1 or <paramref name="predictionLayers"/> out of range.</exception>
+    internal static ExpertStore Create(long? cacheBytes, int? readDepth, int predictionLayers, Action<string>? log, bool prefillsOnDevices = true, bool splitsDecode = false)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(readDepth ?? 1, 1, nameof(readDepth));
+        ArgumentOutOfRangeException.ThrowIfNegative(predictionLayers, nameof(predictionLayers));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(predictionLayers, ExpertPrediction.MaxLayers, nameof(predictionLayers));
+        return new ExpertStore(cacheBytes, ExpertReaders.CreateDefault(log, readDepth), ownsReader: true, tunesReader: true, log)
         {
-            ReadDepth = options.ExpertReadDepth,
-            PredictionLayers = options.ExpertPredictionLayers,
-            PrefillsOnDevices = options.ExpertPrefillOnDevices,
-            SplitsDecode = options.ExpertDecodeSplit,
+            ReadDepth = readDepth,
+            PredictionLayers = predictionLayers,
+            PrefillsOnDevices = prefillsOnDevices,
+            SplitsDecode = splitsDecode,
         };
     }
 
