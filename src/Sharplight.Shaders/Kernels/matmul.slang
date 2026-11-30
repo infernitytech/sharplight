@@ -277,10 +277,15 @@ void matvec(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
 // ---------------------------------------------------------------------------------------------
 // The step of the split-K matvecs (matvec_sk, matvec_sk_multi): the weights one thread loads per iteration. MV_STEP_GROUPS 8-weight
 // groups per step: 1, or for Q4_0 2 (MV_Q4_HALF): half a block, the 8 code bytes of groups 2j and 2j + 1 holding their low and high
-// nibbles, so one load of 8 bytes and one scale load serve 16 weights (benchmarks section 212). The step's groups are added in order,
+// nibbles, so one load of 8 bytes and one scale load serve 16 weights (benchmarks section 212). CUDA C++ only: on NVIDIA's Vulkan driver (RTX 4090) the
+// half-block matvecs are 30-45 % slower than the group steps (section 212.5); on CUDA they are 1 % faster (RTX PRO 4500) or equal (RTX 4090). The step's groups are added in order,
 // so a row's sum depends only on the step, which every variant of a format shares.
 #if defined(WFMT) && WFMT == FMT_Q4_0 && !defined(MV_Q4_HALF)
+#if SL_TARGET_CUDA
 #define MV_Q4_HALF 1
+#else
+#define MV_Q4_HALF 0
+#endif
 #endif
 #if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF
 #define MV_STEP_GROUPS 2

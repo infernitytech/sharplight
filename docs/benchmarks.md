@@ -25887,6 +25887,36 @@ the fused op and matches the elementary form at one and two sequences on CPU and
 SkinnyGemmTests 46, KQuantDecodeGemmTests 30 on CUDA, 0 failed; the new `MatvecStepKernelCodeTests` compiles `matvec_sk` (Q4_0 and Q8_0,
 several columns and rows per workgroup) and `matvec_sk_multi` to SPIR-V, CUDA C++ and Metal without a device.
 
+### 212.5 Vulkan (#436, RTX 4090): the fused attention helps, the half-block step does not
+
+Machine: fedora-ws, RTX 4090 (24 GB, GPU 1, otherwise idle), NVIDIA Vulkan. `bench/results/s212/ab_roots.sh` (ab.sh's line for any number
+of checkouts, alternated; 300 runs or 8 s each), raw output `ab-rtx4090-{vulkan,cuda}.log`, per-kernel profiles
+`profile-{base,halfstep,groupstep}-vulkan4090.txt`. base = e23f9d78 (before #71), #71 = adef330d, head = a1572f6a, group step = head with
+`MV_Q4_HALF` 0, new = head with this change. Parity passes everywhere (worst relative RMS 1.16e-4 to 1.22e-4).
+
+| GPU-timestamp minimum, ms (range over the rounds) | Vulkan | CUDA |
+|---|---:|---:|
+| base | 3.018-3.021 (8 rounds) | 2.915-2.917 (3) |
+| #71 | 3.825-3.834 (5; +27 %) | - |
+| head, half-block step | 3.825-3.835 (5; +27 %) | 2.683-2.692 (3; -7.9 %) |
+| head, group step | 2.869-2.871 (5; -4.9 %) | 2.678-2.682 (3; -8.1 %) |
+| new (`MV_Q4_HALF` by target) | 2.870-2.871 (3; -4.9 %) | (as the half-block step) |
+
+Wall minimum (Run + read-back) on Vulkan: base 3.94-4.01, half-block step 4.78-4.97, group step 3.82-4.00, new 3.84-3.86 ms.
+
+* The fused attention (1 launch per layer instead of 4) is worth -0.15 ms (-4.9 %) on Vulkan, like on CUDA.
+* The half-block step slows every Q4_0 matvec by 30-45 % on Vulkan (profile minima, group → half-block step: gate / up [3072→8192]x2
+  30.5 → 44.3 µs, q / k / v 18.4 → 26.6, down 17.1 → 22.3, o_proj 7.2 → 10.2, lm_head 59.4 → 83.9). The group step's minima equal
+  the base's. On CUDA the same card runs both within 0.5 %, so it is the Vulkan driver's code, not the memory. Tried on the half-block step,
+  one round each: the codes as one `uint16_t4` load 3.82 ms, as eight byte loads 4.01, `unroll(1)` / `unroll(2)` in the split-K matvec 3.83 /
+  3.83, the x pointers off one base 3.82, 32-bit block offsets 3.83. None gets near the group step.
+* So `MV_Q4_HALF` defaults to 1 on CUDA C++ only; SPIR-V and Metal return to 8-weight group steps (Metal and other Vulkan drivers were
+  not measured with the half-block step; this is the form they had before #71). Each target still has one step for all variants of a format.
+
+Tests (RTX 4090): `Sharplight.Vulkan.Tests` RowInvarianceTests + MatMulTests + MatvecStepKernelCodeTests (now both step forms on all three
+targets) 560 on Vulkan (1 CUDA-only skipped) and 560 on CUDA, 0 failed; `Sharplight.Import.Onnx.Tests` AttentionPatternTests 19 on both,
+0 failed.
+
 ## 213. Fast-precision convs against TensorRT on the RTX PRO 4500 (CUDA), re-measured: a double-buffered conv_cm and 128 × 64 tiles for its scaled form are both slower (kept as a patch); the measured headroom is channels-last activations (reduced precision's conv_cl: resnet50 b8 1.59 ms vs fast 2.13 ms, TensorRT 2.00) (2026-11-30)
 
 Issue #70 (follow-up of §37 / §98). The host is 68a2a82ba96a (RTX PRO 4500 Blackwell 32 GB, driver for CUDA ≤ 13.2), CUDA provider only,
