@@ -146,12 +146,13 @@ internal sealed partial class LibraryViewModel : ObservableObject
         }
     }
 
-    /// <summary>Marks the entries that came from the model feed and have a newer version listed there.</summary>
+    /// <summary>Marks the entries that came from the model feed and have a newer version listed there, and shows the listing's ratings of them.</summary>
     public void ApplyFeedUpdates()
     {
         foreach (var entry in Entries)
         {
             entry.FeedUpdateVersion = entry.Entry.Manifest is { } manifest ? Feed?.NewerVersionOf(manifest) : null;
+            entry.Ratings = entry.Entry.Manifest is { } stored && Feed is not null ? Feed.RatingsOf(stored) : RatingsViewModel.None;
         }
 
         NotifyUpdatesChanged();
