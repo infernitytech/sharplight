@@ -130,6 +130,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the `embed` graph with media inputs when `late_interaction.image_prompt` is set (no decode graphs). `VisualRetrievalTests`, references
   `make_visual_retrieval_reference.py` (fedora-blackwell venv `~/venvs/colpali`, models `~/models/hf/{colpali-v1.3-hf,colqwen2-v1.0-hf}`; a full ColPali
   reference run takes about a minute). transformers' ColQwen2 numbers image rows consecutively without `position_ids`; we use M-RoPE as trained.
+  Page images (#528): `{"image": ...}` items on both routes (`MultiVectorInputs`), Studio's Search page indexes image files
+  (`ISearchEncoder.EncodesImages`; a chunk is an image when its file name is one, so the `.slsx` format is unchanged). fedora-ws has colqwen2-v1.0-hf too.
+  *Ask* attaches page images to vision chat models (#533: `AnswerPrompt.Build`, `ILoadedModel.CountImageTokensAsync` loads the model and counts exactly).
   HTTP (#222): both on `/v1/embeddings` (sparse `{indices, values}`, ColBERT per-token arrays; `RetrievalApi`), ColBERT also on Jina's
   `/v1/multi-vector` and as a `reranker`; hosted `embedding` models without `task` auto-detect the kind. `RetrievalKindsApiTests` (fakes),
   `RetrievalKindsRealTests` (the two real models on the CPU; fedora-blackwell has colbertv2.0 and splade-cocondenser-ensembledistil too).
@@ -815,6 +818,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Every int-dot format whose single rows run `mmvq` needs its `add_chunk_fma` (explicit chunk sum, accumulation included) in mmvq.slang, and
   its row-invariant rows must stay within `IntDotMaxRows` (#440: Q4_0 / Q5_0 / zero-point formats lacked the former, Q8_0 at 5-8 rows on Vulkan
   the latter); add a new format to `RowInvarianceTests.IntDotCases`. Verification steps of 8 rows still differ (flash attention).
+  The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
+  differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;
+  `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). Only 2-8 row prompt chunks of a speculative decoder
+  differ from a session's by design (row-invariant kernels).
 
 ## Style and layout
 

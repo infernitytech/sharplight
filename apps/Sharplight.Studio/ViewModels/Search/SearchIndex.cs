@@ -1,3 +1,4 @@
+using System.Buffers;
 using Sharplight.Llm.Embeddings;
 using Sharplight.Studio.Services.Search;
 
@@ -83,13 +84,21 @@ internal sealed record SearchIndex(string Folder, string ModelId, int FileCount,
             return 0;
         }
 
-        var values = new float[tokens.Length];
-        for (int i = 0; i < values.Length; i++)
+        // A page image has about 130,000 values: pooled, as a search scores every passage.
+        float[] values = ArrayPool<float>.Shared.Rent(tokens.Length);
+        try
         {
-            values[i] = (float)tokens[i];
-        }
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                values[i] = (float)tokens[i];
+            }
 
-        return LateInteraction.MaxSim(query, new MultiVectorEmbedding(values, dimensions));
+            return LateInteraction.MaxSim(query, new MultiVectorEmbedding(values.AsMemory(0, tokens.Length), dimensions));
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(values);
+        }
     }
 
     /// <summary>Positions in <see cref="Chunks"/> of the passages that best match the words of <paramref name="query"/> (BM25), best first.</summary>

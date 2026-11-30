@@ -9,7 +9,7 @@ public sealed class RetrievalModels
     public Dictionary<string, ITextEmbedder> Embedders { get; } = new(StringComparer.Ordinal);
     /// <summary>Sparse (SPLADE) embedding models by name, served on <c>/v1/embeddings</c> with <c>{indices, values}</c> embeddings.</summary>
     public Dictionary<string, ISparseEmbedder> SparseEmbedders { get; } = new(StringComparer.Ordinal);
-    /// <summary>Multi-vector (ColBERT) embedding models by name, served on <c>/v1/embeddings</c> and <c>/v1/multi-vector</c> with one vector per token.</summary>
+    /// <summary>Multi-vector (ColBERT) embedding models by name, served on <c>/v1/embeddings</c> and <c>/v1/multi-vector</c> with one vector per token (visual models also take page images).</summary>
     public Dictionary<string, IMultiVectorEmbedder> MultiVectorEmbedders { get; } = new(StringComparer.Ordinal);
     /// <summary>Reranking models by name.</summary>
     public Dictionary<string, ITextReranker> Rerankers { get; } = new(StringComparer.Ordinal);
@@ -25,6 +25,10 @@ public sealed class RetrievalModels
     public bool TruncateByDefault { get; set; }
     /// <summary>Most inputs (texts or documents) in one request.</summary>
     public int MaxInputs { get; set; } = 2048;
+    /// <summary>Most page images in one request (visual multi-vector models).</summary>
+    public int MaxImageInputs { get; set; } = 256;
+    /// <summary>Most pixels (width times height) of one page image, checked before it is decoded; also what is held decoded at a time (a larger group is embedded in parts).</summary>
+    public long MaxImagePixels { get; set; } = 64L * 1024 * 1024;
     /// <summary>Largest accepted request body.</summary>
     public long MaxRequestBodyBytes { get; set; } = 32 * 1024 * 1024;
 }

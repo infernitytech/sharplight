@@ -90,7 +90,8 @@
               "text-classification",
               "zero-shot-classification",
               "token-classification",
-              "3d-generation"
+              "3d-generation",
+              "multi-vector-embedding"
             ]
           },
           "family": {

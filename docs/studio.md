@@ -699,6 +699,12 @@ model's kind:
   fine for a local folder). The score shown is MaxSim divided by the number of query vectors (the mean best cosine). A passage longer
   than the model's document length (180 tokens for colbertv2.0, 300 for answerai / GTE-ModernColBERT) is encoded in pieces whose vectors
   are joined, at most 1,024 vectors per passage, so the whole passage is searchable. The index summary says *(token vectors)*.
+- *Page images* (ColPali, ColQwen2: `IVisualDocumentEmbedder`, e.g. vidore/colqwen2-v1.0-hf). Such a model also indexes the folder's image
+  files (PNG, JPEG, WebP, BMP, GIF up to 64 MB: scans, screenshots, exported slides), one entry per file with all its vectors (about 1,000
+  of 128 dimensions, 260 KB per page); text documents are indexed as above. Results show a thumbnail; *Keyword* search matches the file
+  name, *Rerank results* orders the text passages and leaves page images in their places, and *Ask* attaches
+  the best page images (at most 8, each when its tokens fit the context) to the question when the chat model reads images, numbered like
+  the passages so answers cite them. A text-only chat model, and pages that do not fit, get only the page's name. PDF pages are not rendered to images.
 
 - *Formats.* Markdown (sections under `#` headings; fenced code is never a heading), HTML (text only: scripts, styles, comments and tags
   are dropped; sections under `<h1>`..`<h6>`), PDF (one section per page), DOCX (sections under Title and Heading paragraphs, tables as
@@ -725,7 +731,7 @@ model's kind:
   one embedding model and one passage setting: choosing another model (the hint says to index again) or changing *Passage length* or
   *Overlap* embeds everything again.
 - *Progress, cancel and resume.* Indexing is a run of the queue (never on the UI thread): progress per document, *Cancel*, and
-  history. The index is stored every 25 files and when a run is cancelled, so the next *Index* resumes after the files already done
+  history. The index is stored every 25 files (less often when writing it takes long) and when a run is cancelled, so the next *Index* resumes after the files already done
   (they are unchanged).
 - *Watch.* With *Keep the index up to date while this page is open* on, the folder is watched; two seconds after the last change an
   incremental update runs (when nothing else is running and an index of the chosen model exists; else it waits for the queue to be
@@ -947,7 +953,8 @@ catches up. Portable and other builds that cannot update disable the selector.
 
 **Updates.** Studio checks for a new version at startup and every six hours (*Settings > Updates > Check for updates automatically*).
 When one is found, a dialog shows the version and its release notes (Markdown), then *Download and install* (with progress; Velopack
-downloads a delta package when it can) and *Restart to update*, or *Later*. The Settings section shows the current version,
+downloads a delta package when it can) and *Restart to update*, or *Later*. *Check for updates now* opens the same dialog, and while an
+update is offered a button in Settings reopens it (*Download and install…*, *Show download…*, *Restart to update…*). The Settings section shows the current version,
 the installed and the selected channel, the automatic check switch, *Check for updates now* and the time of the last check. Builds that were not installed with
 Velopack (`dotnet run`, a plain build) show "updates unavailable for this build" and never check.
 

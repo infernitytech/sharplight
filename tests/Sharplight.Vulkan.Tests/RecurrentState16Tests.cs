@@ -114,7 +114,7 @@ public sealed class RecurrentState16Tests
     private const int WkvHeads = 2;
     private const int WkvSize = 64;
 
-    private static (ComputeGraph Graph, Value[] Inputs) Build(string op, DataType stateType)
+    internal static (ComputeGraph Graph, Value[] Inputs) Build(string op, DataType stateType)
     {
         var tg = new TG();
         var t = TG.T;
@@ -164,7 +164,7 @@ public sealed class RecurrentState16Tests
     /// Random inputs for <paramref name="rows"/> rows. RWKV: decays w in [0.8, 1), and for RWKV-7 the in-context learning-rate
     /// vectors a = -kk, b = kk·gate of a unit vector kk per head (as the models build them, which keeps the state bounded).
     /// </summary>
-    private static (Value V, Array Data)[] Inputs(string op, Value[] inputs, int rows, int seed)
+    internal static (Value V, Array Data)[] Inputs(string op, Value[] inputs, int rows, int seed)
     {
         float[] Decay(int s) => [.. Rnd.F((long)rows * WkvHeads * WkvSize, s).Select(x => 0.9f + 0.1f * x * 0.99f)];
         switch (op)

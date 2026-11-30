@@ -107,7 +107,7 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
         if (tentative) recOut[uint64_t(t - tBeg) * RW] = win[KS - 1];
 #endif
         float s = 0;
-        [ForceUnroll] for (int j = 0; j < KS; j++) s += win[j] * wk[j];
+        [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
 #if HAS_BIAS
         s += p.bias[c];
 #endif
@@ -191,7 +191,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 
         win[KS - 1] = p.x[uint64_t(t) * XS + c];
         float s = 0;
-        [ForceUnroll] for (int j = 0; j < KS; j++) s += win[j] * wk[j];
+        [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
         [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
 #if PAR_MIN
         if (run.z < PAR_MIN) continue;   // walked by conv1d
@@ -224,7 +224,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
         uint t = tBeg + i0 + i;
         win[KS - 1] = p.x[uint64_t(t) * XS + c];
         float s = 0;
-        [ForceUnroll] for (int j = 0; j < KS; j++) s += win[j] * wk[j];
+        [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
 #if HAS_BIAS
         s += bias;
 #endif

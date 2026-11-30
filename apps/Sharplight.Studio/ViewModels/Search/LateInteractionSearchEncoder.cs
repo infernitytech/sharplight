@@ -1,16 +1,17 @@
 using Sharplight.Llm.Embeddings;
+using Sharplight.Vision;
 
 namespace Sharplight.Studio.ViewModels.Search;
 
 /// <summary>
-/// A ColBERT model for an index: the token vectors of every passage. A passage longer than the model's document length is encoded in
+/// A ColBERT (or, for page images, ColPali) model for an index: the token vectors of every passage. A passage longer than the model's document length is encoded in
 /// pieces whose vectors are joined (MaxSim takes the best document vector per query vector, so the pieces act as one document), up to
-/// <see cref="MaxVectors"/> vectors.
+/// <see cref="MaxVectors"/> vectors. A page image keeps all its vectors (about 1,000; ColPali 1,030).
 /// </summary>
 /// <param name="embedder">The late-interaction model.</param>
 internal sealed class LateInteractionSearchEncoder(IMultiVectorEmbedder embedder) : ISearchEncoder
 {
-    /// <summary>The most token vectors one passage keeps (at 128 dimensions in 16-bit floats, 256 KB).</summary>
+    /// <summary>The most token vectors one text passage keeps (at 128 dimensions in 16-bit floats, 256 KB).</summary>
     public const int MaxVectors = 1024;
 
     /// <inheritdoc/>
@@ -33,6 +34,28 @@ internal sealed class LateInteractionSearchEncoder(IMultiVectorEmbedder embedder
         }
 
         return vectors;
+    }
+
+    /// <inheritdoc/>
+    public bool EncodesImages => embedder is IVisualDocumentEmbedder;
+
+    /// <inheritdoc/>
+    public async Task<SearchVector> EncodeImageAsync(ImageInput image, CancellationToken cancellationToken)
+    {
+        if (embedder is not IVisualDocumentEmbedder visual)
+        {
+            throw new NotSupportedException("The model takes no images.");
+        }
+
+        try
+        {
+            var result = await visual.EmbedImagesAsync([image], cancellationToken).ConfigureAwait(false);
+            return new SearchVector([], Tokens: result.Embeddings[0]);
+        }
+        catch (ArgumentException failure)
+        {
+            throw new InvalidDataException($"The model cannot take this image: {failure.Message}", failure);
+        }
     }
 
     /// <inheritdoc/>
