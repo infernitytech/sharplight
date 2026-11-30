@@ -495,6 +495,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
   `spatial.slang` was not enough on the RTX 4090). The integrated RADV / llvmpipe devices are handy for reproducing such driver-precision bugs
   (indices from `vulkaninfo --summary`; they can move: fedora-blackwell lists RADV 0, RTX PRO 6000 1, llvmpipe 2 as of #404).
+- `MatrixPrecision.Full` (`SHARPLIGHT_MATRIX_PRECISION=full`, #76, benchmarks §208): f16 / bf16 weights keep f32-accurate activations (split-f16
+  GEMM with whole weights, `SPLIT_W16`, or the f32 kernels). A new kernel that reads a plain f16 copy of x for a matmul on 16-bit weights
+  must gate on `CoopUsable` / `LibraryGemmUsable` / `MoeTensorCoreGemm` or `FullPrecisionWeights(type)` (`SplitHalfGemmTests.FullPrecision*`).
 - Don't bake large tables into kernels as `static const` arrays (macro initializer lists): NVIDIA's Vulkan compiler copies a
   dynamically indexed one into every thread's local memory, and at 16 KB per thread (T5-large's position-bias table) that
   corrupted other models' memory and lost the device (#88). Pass them as `const:` buffers (`NewBuffer(BufferKind.Weight, "const:…", init:)`).
@@ -513,8 +516,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`EmitMultiGemmDense`, `SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS=0` off); without biases it gained nothing in wall time: profiled launches don't
   overlap, real ones do, so A/B with `--bench`, not `SHARPLIGHT_VK_PROFILE`. A MoE block's slot sum is folded into the residual Add + RmsNorm
   that reads it (`FindSlotSumReaders`, both providers, bit-identical, `SHARPLIGHT_NO_SLOT_SUM_FOLD=1` off). MXFP4 on `gemm_nv2` is 2x slower.
-- Run the whole Sharplight.Vulkan.Tests suite with `-maxThreads 4` on 32-core hosts: at the default parallelism it took 77 GB and the OOM killer
-  hit the runner's service (#202). A cap protects the other agents: `systemd-run --user --scope -p MemoryMax=45G -p MemorySwapMax=0 dotnet <suite>.dll`.
+- Run the whole Sharplight.Vulkan.Tests suite with `-maxThreads 2` on 32-core hosts (4 reached a 45 GB cap in one of two runs, #202): at the default parallelism it took 77 GB and the OOM killer
+  hit the runner's service (#202). A cap protects the other agents: `systemd-run --user --scope -p MemoryMax=60G -p MemorySwapMax=0 dotnet <suite>.dll`.
 - Vulkan `fe` at head size 512 (Gemma 4's global layers; FE_REG + FE_DS = 2): q8_0 caches run it too (rows converted to the f16 tile,
   `SHARPLIGHT_ATTN_FE_Q8=0` for the old `fa` / per-(head, query) kernels; #198, benchmarks §146). Every 512-wide form sits at 255 registers
   on NVIDIA Vulkan (192 for the query fragments and output accumulators), so changes that add live state or branch around the
