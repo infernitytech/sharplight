@@ -21,7 +21,7 @@ public sealed class DiskExpertTests
     private const int Layers = 2;
 
     private static ComputeGraph BuildGraph(FileWeights file, int experts, bool quantized, out Value x, out Value ids, out Value slotWeights, out long denseBytes,
-        bool encoded = false)
+        bool encoded = false, int tableRows = 0)
     {
         var tg = new TestGraph();
         Value Weight(string name, int seed, params long[] dims)
@@ -48,6 +48,12 @@ public sealed class DiskExpertTests
         ids = tg.In("ids", DataType.I32, TestGraph.T, Slots);
         slotWeights = tg.InF("slot_weights", TestGraph.T, Slots);
         var h = x;
+        if (tableRows > 0)
+        {
+            using var _ = tg.B.Group("table");
+            h = tg.B.Add(h, tg.B.Gather(tg.WF("table", Kit.Rand(tableRows * Hidden, 5, 0.2f), tableRows, Hidden), tg.B.Reshape(tg.B.Slice(ids, 1, 1, 1), 0)));
+        }
+
         for (int layer = 0; layer < Layers; layer++)
         {
             using var _ = tg.B.Group($"layers.{layer}");
@@ -141,6 +147,29 @@ public sealed class DiskExpertTests
         Assert.Equal(expected, Run(disk));
         var second = store.Statistics;
         Assert.True(second.Hits + second.ReadAhead > first.Hits + first.ReadAhead);
+    }
+
+    /// <summary>
+    /// A lookup table the CPU reads from the mapped file takes no room from the experts (a token gathers a few rows of it): without counting
+    /// its 4 MiB the experts fit this host budget, 512 KiB above experts and reserve, and stay resident.
+    /// </summary>
+    [Fact]
+    public void AMappedLookupTableDoesNotCountAgainstTheExperts()
+    {
+        const int Experts = 8;
+        const int TableRows = 16384;
+        using var file = new FileWeights();
+        var graph = BuildGraph(file, Experts, false, out var _, out var _, out var _, out long denseBytes, tableRows: TableRows);
+        using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        using var store = new ExpertStore(null, ExpertReaders.CreateThreads(1));
+        long expertBytes = Layers * 3L * Experts * Hidden * Inner * sizeof(float);
+
+        var plan = PlacementPlanner.Plan(graph, Options(device, fallback, denseBytes, false, store, expertBytes + ExpertStore.HostReserve + (512 << 10)));
+
+        Assert.Equal(1, plan.GroupDevice["table" + PlacementPlanner.TableGroupSuffix]);
+        Assert.Empty(plan.DiskExpertGroups);
+        Assert.False(store.IsActive);
     }
 
     [Theory]

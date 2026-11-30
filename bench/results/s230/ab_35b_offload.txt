@@ -1,0 +1,8 @@
+branch resident offload prompt: 1705 tok in 1917 ms (889.2 tok/s) | generated: 256 tok, 56.61 tok/s
+w406 resident offload prompt: 1705 tok in 1906 ms (894.4 tok/s) | generated: 256 tok, 56.24 tok/s
+branch resident offload prompt: 1705 tok in 1915 ms (890.3 tok/s) | generated: 256 tok, 56.17 tok/s
+w406 resident offload prompt: 1705 tok in 1889 ms (902.5 tok/s) | generated: 256 tok, 55.78 tok/s
+branch resident offload prompt: 1705 tok in 1921 ms (887.5 tok/s) | generated: 256 tok, 56.12 tok/s
+w406 resident offload prompt: 1705 tok in 1900 ms (897.5 tok/s) | generated: 256 tok, 56.52 tok/s
+branch resident offload prompt: 1705 tok in 1917 ms (889.6 tok/s) | generated: 256 tok, 56.41 tok/s
+w406 resident offload prompt: 1705 tok in 1889 ms (902.4 tok/s) | generated: 256 tok, 56.60 tok/s
