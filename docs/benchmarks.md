@@ -26641,3 +26641,65 @@ softmax / reduce did not (or the reverse). `BatchMatMulTests.LargeTiles` / `Larg
 tile multiples, an odd N for the scalar stores). On CUDA: SoftmaxWeightedSumTests, BatchMatMulTests and ReduceTests 42 / 42; RowOpTests,
 FusionTests, ElementwiseTests, GeneralNumericTests, FullAttentionTests, ConcatSliceConvTests, RowsSplitTests, ConvTests and MatMulTests
 511 / 511. Vulkan was not run (no working Vulkan ICD on this host): #466.
+
+## 231. phi-3.5-mini q4f16 decode on CUDA after §212: the Q4_0 matvecs run at the kernel's own back-to-back speed, and neither wave-sized grids, dependent launches with an L2 prefetch, a Q4_0 repack nor the rotary key written into the present slice is faster (GPU time 3.07 ms either way; no code change) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #437 (follow-up of §212.3). Machine: 68a2a82ba96a, RTX PRO 4500 Blackwell (82 SMs), CUDA only (no Vulkan ICD on this host). Harness:
+`bench/results/s231/run.sh` (OnnxBench, survey refs of `phi35-mini-q4f16`, `--runs 300`), base = main 7a3f595c at 3.070-3.080 ms
+GPU-timestamp minimum, 3.70 ms wall. Raw data in `bench/results/s231/`: `ab-pro4500-cuda.log` (every run below), `timeline-pro4500-cuda.txt`
+(`nsys profile --cuda-graph-trace=node`, one layer of a real step, `timeline.py`), `q4_matvec.cu` + `q4_matvec-pro4500.txt` (standalone
+nvcc kernels), and the two measured code changes as patches (`matvec-wave-pdl.patch`, `permuted-concat-slices.patch`; not merged).
+
+### 231.1 Where the step goes (nsys, unprofiled step of 3.09 ms under nsys, per layer ~94 µs)
+
+| launch | µs | GB/s |
+|---|---:|---:|
+| q / k / v `matvec_sk_multi` [3072 → 9216] | 21.5 | 740 |
+| rotary q, rotary k, V concat (parallel lanes), K concat, attention | 2.0 + 3.1 | |
+| o_proj [3072 → 3072] | 7.8-8.2 | 650-680 |
+| Add + RmsNorm | 1.4 | |
+| gate / up dual [3072 → 8192] x 2 | 36.0 | 786 |
+| down [8192 → 3072] | 19.3-20.3 | 700-735 |
+| Add + RmsNorm | 1.5 | |
+
+Gaps between launches are 0.15-0.25 µs; the matvecs are 2.75 ms of the step. The `--profile` minima of §212.3 (o_proj 9.6 µs = 553 GB/s)
+include the timestamps' serialization; in a real step o_proj runs at ~660 GB/s.
+
+### 231.2 The kernel alone (`q4_matvec.cu`: the engine's half-block step, 128 threads, 2 rows per block, 16 weight copies back to back)
+
+| matrix | engine step (A) | aligned 8-byte codes (B, repacked [scales][codes]) | 16-byte codes, 64 / 128 threads (C) | weights in L2 (`-DCOPIES=1`, A) |
+|---|---:|---:|---:|---:|
+| o_proj [3072 → 3072], 5.3 MB | 8.42 µs, 631 GB/s | 8.38 | 9.99 / 9.46 | 6.34 |
+| q / k / v [3072 → 9216] | 21.3, 748 | 21.3 | 23.1 / 21.9 | 14.7 |
+| gate + up [3072 → 16384] | 36.4, 779 | 36.4 | 38.4 / 37.1 | 24.4 |
+| down [8192 → 3072] | 19.3, 734 | 19.2 | 22.5 / 20.3 | 12.9 |
+| lm_head [3072 → 32064] | 69.0, 803 | 69.0 | 76.8 / 75.6 | 46.4 |
+
+The engine's kernels in a step take what this kernel takes standalone, so there is no inefficiency specific to the engine; the gap to the
+826 GB/s read kernel is each launch's ramp and tail (about 2 µs per matvec). A Q4_0 repack like Q8_0R buys nothing: aligned 8-byte loads
+equal the 2-byte loads of the stored blocks (B = A bit for bit), whole-block 16-byte loads are slower (fewer loads in flight). Even with its
+weights entirely in L2, o_proj only drops to 6.3 µs, so prefetching the next matvec's weights into L2 during the latency-bound attention
+chain (~5 µs of idle DRAM per layer) could save at most ~2 µs per layer.
+
+### 231.3 Measured changes (not merged)
+
+* **Wave-sized split-K grids** (`MV_WAVE`: as many workgroups as the GPU holds, each looping over row items; then a one-wave grid, so CUDA
+  launches it as a programmatic dependent, with an L2 prefetch of its first rows before `griddepcontrol.wait`): the derived 984 workgroups
+  of the 128-thread forms do not fit (48 registers → 10 blocks per SM = 820), 3.37 ms; at 820 / 656 / 410 workgroups 3.106 / 3.182 /
+  3.263 ms. The hardware's block scheduler balances the tail better than a static row stride (profiled gate / up 37.4 → 38.4 µs at 820).
+* **Dependent launches of multi-wave matvecs** (normal grid, prefetch + wait in the kernel, CudaSegment allowing multi-wave dependents):
+  3.13 ms; the prologue alone with main's launch rules 3.21 ms (both against 3.08 for the same build without).
+* **Rotary key computed in the present slice** (`PlanConcatSlices` through the `Permute` of MultiHeadAttention's SplitHeads: the rotary's
+  half-concatenation gets the present output's strides permuted back, the K concatenation copies the 8 past rows only; outputs and parity
+  identical): scheduled as before 3.074 ms; with the copy scheduled by its own input all 32 past copies queue at the step start (3.071);
+  at the rotary's level and in one write group with it, the copy runs on a lane of its own next to the two rotaries and the V concatenation
+  (`timeline-pro4500-cuda.txt`), but the side lanes start ~0.5 µs later and attention still starts 2.2 µs after the q / k / v matvec: 3.076.
+  With `SHARPLIGHT_CUDA_CONCURRENT=0` 3.078 / 3.082 against 3.078 / 3.079. Taking the K copy off the critical path leaves the V
+  concatenation as the longest of four parallel small launches; what remains is their launch latency.
+
+### 231.4 What would still pay
+
+The ~2 µs ramp per matvec and the ~2 µs of small kernels before attention are latency, not bandwidth: a single launch for rotary q / k plus
+the K / V concatenations (one launch instead of four per layer, ~1 µs per layer) and an L2 prefetch of o_proj's weights during the attention
+chain (≤ 2 µs per layer) are the remaining levers, together ≤ 3 % of the step (#476). Copying the past rows at all could only be avoided by a
+shared past / present buffer (onnxruntime GenAI's `past_present_share_buffer`), which the ONNX import does not offer.

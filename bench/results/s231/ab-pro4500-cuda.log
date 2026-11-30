@@ -1,0 +1,21 @@
+# #437, 68a2a82ba96a, RTX PRO 4500 Blackwell (CUDA), phi35-mini-q4f16 (survey refs), run.sh = OnnxBench --runs 300 --budget-s 8.
+# base = main 7a3f595c. Columns: stage parityOk worstRms wall-min gpuMin (ms). Variants are the two patches in this folder.
+base                                              ok True 1.22e-04 min 3.697 gpuMin 3.070
+base                                              ok True 1.22e-04 min 3.725 gpuMin 3.072
+# matvec-wave-pdl.patch: wave-sized matvec_sk grids (MV_WAVE = workgroups looping over row items) + L2 prefetch of the first item before griddepcontrol.wait
+MV_WAVE default (984 for 128-thread forms)        ok True 1.22e-04 min 4.013 gpuMin 3.367   (more workgroups than resident: 10 blocks/SM at 48 registers -> two waves)
+MV_WAVE default, MV_PREFETCH=2                    ok True 1.22e-04 min 4.104 gpuMin 3.461
+MV_WAVE default, MV_PREFETCH=0                    ok True 1.22e-04 min 3.913 gpuMin 3.287
+SHARPLIGHT_MV_WAVE=820 (82 SMs x 10)              ok True 1.22e-04 min 3.750 gpuMin 3.106
+SHARPLIGHT_MV_WAVE=656 (82 x 8)                   ok True 1.22e-04 min 3.826 gpuMin 3.182
+SHARPLIGHT_MV_WAVE=410 (82 x 5)                   ok True 1.22e-04 min 3.903 gpuMin 3.263
+MV_PDL=1 (normal grid, prefetch + wait) + multi-wave dependents  ok True 1.22e-04 min 3.752 gpuMin 3.131 / 3.130
+MV_PDL=1, dependents as on main                   ok True 1.22e-04 min 3.833 gpuMin 3.211 / 3.215
+same build, both off                              ok True 1.22e-04 min 3.705 gpuMin 3.080 / 3.080
+# profiled minima (--profile, us) wave 820 vs base: gate/up 38.4 vs 37.4, down 21.9 vs 20.8, o_proj 9.7 vs 9.4
+# permuted-concat-slices.patch: rotary K computed in the present slice, the concatenation copies the past rows only
+in place, scheduled after the rotary (as before)  ok True 1.22e-04 min 3.701 gpuMin 3.074
++ copies scheduled by their own inputs (level 0)  ok True 1.22e-04 min 3.691 gpuMin 3.071   (32 past copies serialized at the step start)
++ copies at the rotary's level                    ok True 1.22e-04 min 3.702 / 3.698 gpuMin 3.072 / 3.076
++ write group (copy and rotary in one batch)      ok True 1.22e-04 min 3.702 / 3.716 gpuMin 3.076 / 3.077
+SHARPLIGHT_CUDA_CONCURRENT=0: base 3.078 / 3.079, patch 3.078 / 3.082 (gpuMin)
