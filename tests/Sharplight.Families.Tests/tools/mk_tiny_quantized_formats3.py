@@ -22,6 +22,7 @@ Cases (library; the Python environment each needs is noted):
                                      optimum-quanto 0.2.7 quantize + freeze, state dict saved like QuantizedModelForCausalLM  (formats-a3 venv)
   torchao-int8wo, torchao-int8wo-g128, torchao-float8wo   see torchao_case                     (formats-a3 venv, CPU)
   torchao-int4-*, torchao-intx-*     see torchao_int4_case     (torch 2.11.0+cu130, torchao 0.18.0, mslk 1.1.1+cu130, transformers 5.24.1; CUDA GPU)
+  torchao-int4-cpu-*                 see torchao_cpu_int4_case (torch 2.11.0, torchao 0.18.0, transformers 5.24.1; a CPU with AVX-512)
   quark-int4-g128, quark-int4-g64-sym, quark-int4-g128-f32scale, quark-int8-channel, quark-mxfp6-e3m2, quark-mxfp6-e2m3,
                                      quark-mx-fp6-e3m2 (in-stream)
                                      weights packed by quark.torch.utils.pack (Pack_4_bits / Pack_8_bits / Pack_mxfp6)  (formats-a3 venv)
@@ -392,6 +393,62 @@ def torchao_int4_case(base, out, config, pre_scale=False):
     AutoTokenizer.from_pretrained(base).save_pretrained(out)
 
 
+def torchao_cpu_int4_case(base, out, name, capability, group, algorithm="tinygemm", pre_scale=False):
+    """torchao Int4OpaqueTensor (PrototypeInt4WeightOnlyConfig, Int4WeightOnlyOpaqueTensorConfig before 0.18) in the nibble order of one CPU
+    capability, which ATEN_CPU_CAPABILITY selects when torch starts (so the case runs in its own process). The reference is torchao's own CPU
+    kernel, in the same process, on the identity matrix (BF16, as in torchao_int4_case). torchao 0.17 / 0.18 refuse to save the class as
+    safetensors; as AMD's checkpoints show, its serializer writes it like the others once the class is on its list (done here)."""
+    if torch.backends.cpu.get_cpu_capability().lower() != capability or torch.cuda.is_available():
+        import subprocess
+        env = dict(os.environ, ATEN_CPU_CAPABILITY=capability, CUDA_VISIBLE_DEVICES="")
+        if os.environ.get("ATEN_CPU_CAPABILITY") == capability and os.environ.get("CUDA_VISIBLE_DEVICES") == "":
+            raise RuntimeError(f"this CPU does not run torch as {capability}")
+        subprocess.run([sys.executable, os.path.abspath(__file__), sys.argv[1], name], env=env, check=True)
+        return
+    import torchao.prototype.quantization.int4 as int4
+    from torchao.prototype.safetensors import safetensors_utils
+    from torchao.quantization.quantize_.workflows import Int4ChooseQParamsAlgorithm
+    from transformers import AutoModelForCausalLM, AutoTokenizer, TorchAoConfig
+    safetensors_utils.ALLOWED_CLASSES["Int4OpaqueTensor"] = int4.Int4OpaqueTensor
+    safetensors_utils.ALLOWED_TENSORS_SUBCLASSES.append("Int4OpaqueTensor")
+    config_class = getattr(int4, "PrototypeInt4WeightOnlyConfig", None) or int4.Int4WeightOnlyOpaqueTensorConfig
+    config = config_class(group_size=group, int4_choose_qparams_algorithm=Int4ChooseQParamsAlgorithm(algorithm))
+    originals = {n: m.weight.detach().float() for n, m in AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16).named_modules()
+                 if isinstance(m, torch.nn.Linear)}
+    model = AutoModelForCausalLM.from_pretrained(base, quantization_config=TorchAoConfig(quant_type=config), device_map="cpu", dtype=torch.bfloat16)
+    reference = {}
+    for module_name, module in model.named_modules():
+        weight = getattr(module, "weight", None)
+        if type(weight).__name__ == "Int4OpaqueTensor":
+            with torch.no_grad():
+                product = module(torch.eye(weight.shape[1], dtype=torch.bfloat16)).T.contiguous()
+                error = (product.float() - originals[module_name]).abs().max() / weight.scale_and_zero[..., 0].float().max()
+                assert error <= (1.6 if algorithm == "hqq" else 0.6), (module_name, error)   # the order torch reads is the one it wrote
+                if pre_scale:
+                    weight.act_pre_scale = torch.tensor([0.5, 1, 2, 4], dtype=torch.bfloat16).repeat(weight.shape[1] // 4)
+                    product = module(torch.eye(weight.shape[1], dtype=torch.bfloat16)).T.contiguous()
+            reference[module_name] = product
+    assert len(reference) == 14, len(reference)
+    model.save_pretrained(out, safe_serialization=True)
+    torch.save(reference, os.path.join(out, "torchao-reference.pt"))
+    AutoTokenizer.from_pretrained(base).save_pretrained(out)
+
+
+def torchao_cpu_int4_cases(base):
+    def case(name, *args, **kwargs):
+        name = "torchao-int4-cpu-" + name
+        return name, lambda out: torchao_cpu_int4_case(base, out, name, *args, **kwargs)
+
+    return [
+        case("avx512-g128", "avx512", 128),
+        case("avx512-g32", "avx512", 32),
+        case("avx512-hqq-g64", "avx512", 64, algorithm="hqq"),
+        case("avx512-prescale", "avx512", 128, pre_scale=True),
+        case("avx2-g64", "avx2", 64),
+        case("default-g128", "default", 128),
+    ]
+
+
 def torchao_int4_cases(base):
     def build(**kwargs):
         import torchao.quantization as ao
@@ -446,6 +503,7 @@ def main():
     ]
     cases += extra_cases(base)
     cases += torchao_int4_cases(base)
+    cases += torchao_cpu_int4_cases(base)
     for name, build in cases:
         out = os.path.join(out_dir, "tiny-llama-" + name)
         if (wanted and name not in wanted) or os.path.exists(os.path.join(out, "config.json")):

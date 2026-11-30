@@ -61,6 +61,12 @@ public sealed class QuantizedFormatsImportTests(ITestOutputHelper output)
         { "tiny/tiny-llama-torchao-int4-tile-hqq-g64", "q4_1" },
         { "tiny/tiny-llama-torchao-int4-tile-prescale", "bf16" },
         { "tiny/tiny-llama-torchao-int4-f8dyn", "q4z_g128" },
+        { "tiny/tiny-llama-torchao-int4-cpu-avx512-g128", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-cpu-avx512-g32", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-cpu-avx512-hqq-g64", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-cpu-avx512-prescale", "bf16" },
+        { "tiny/tiny-llama-torchao-int4-cpu-avx2-g64", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-cpu-default-g128", "q4_1" },
         { "tiny/tiny-llama-torchao-intx-4bit-g32", "q4z_g32" },
         { "tiny/tiny-llama-torchao-intx-4bit-channel", "q4z_g128" },
         { "tiny/tiny-llama-torchao-intx-4bit-g128-hqq", "q4z_g128" },
@@ -92,7 +98,7 @@ public sealed class QuantizedFormatsImportTests(ITestOutputHelper output)
     private static double Tolerance(string checkpoint) => checkpoint switch
     {
         "tiny/tiny-llama-torchao-int4-g32" or "tiny/tiny-llama-torchao-int4-g64" or "tiny/tiny-llama-torchao-int4-g128"
-            or "tiny/tiny-llama-torchao-int4-tile-hqq-g64" => 1.0 / 8192,
+            or "tiny/tiny-llama-torchao-int4-tile-hqq-g64" or "tiny/tiny-llama-torchao-int4-cpu-avx512-hqq-g64" => 1.0 / 8192,
         _ => 0,
     };
 }
