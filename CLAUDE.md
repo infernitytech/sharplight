@@ -549,7 +549,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
   `spatial.slang` was not enough on the RTX 4090). The integrated RADV / llvmpipe devices are handy for reproducing such driver-precision bugs
   (indices from `vulkaninfo --summary`; they can move: fedora-blackwell lists RADV 0, RTX PRO 6000 1, llvmpipe 2 as of #404).
-- `MatrixPrecision.Full` (`SHARPLIGHT_MATRIX_PRECISION=full`, #76, benchmarks §208): f16 / bf16 weights keep f32-accurate activations (split-f16
+- `MatrixPrecision.Full` (`TaskLoadOptions` / `CompileOptions.MatrixPrecision`; toggle `SHARPLIGHT_MATRIX_PRECISION=full`, #76, benchmarks §208): f16 / bf16 weights keep f32-accurate activations (split-f16
   GEMM with whole weights, `SPLIT_W16`, or the f32 kernels). A new kernel that reads a plain f16 copy of x for a matmul on 16-bit weights
   must gate on `CoopUsable` / `LibraryGemmUsable` / `MoeTensorCoreGemm` or `FullPrecisionWeights(type)` (`SplitHalfGemmTests.FullPrecision*`).
   Matmuls marked `f32_activations` on 16-bit weights (#420, §222) take the same split form (`F32AccurateHalfWeights(n, type)`); CUDA's
@@ -637,21 +637,21 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Next-layer prediction (#181, §145): `ExpertPrediction` rewrites the graph after placement (re-plans) when ≥ 2 expert groups are on disk:
   the next layer's router chain (norm → top-k) copied onto this layer's MoE-norm input, ending in an `ExpertPrefetch` node; the planner
   puts those nodes on the CPU fallback in segments of their own (`PredictionNodes`), so layer segments and CUDA twins are unchanged.
-  Predicted slots are held (`Slot.Predicted`) until the predicted weight's next `Acquire`. `SHARPLIGHT_EXPERT_PREDICT=0|trace`,
-  `SHARPLIGHT_EXPERT_PREDICT_RANKS` (default 5 of 8); replay traced predictions with `expert_cache_sim.py --predict 3,5,8`.
+  Predicted slots are held (`Slot.Predicted`) until the predicted weight's next `Acquire`. `TaskLoadOptions.ExpertPredictionLayers`
+  (0 / 1 / 2; toggles `SHARPLIGHT_EXPERT_PREDICT=0|trace`, `_AHEAD`), `SHARPLIGHT_EXPERT_PREDICT_RANKS` (default 5 of 8); replay traced predictions with `expert_cache_sim.py --predict 3,5,8`.
   Round 9 (#204, §144): a slot the store takes must be unevictable (pinned, `Loading` or `Predicted`) from `Take` until its read is
   submitted, or a later `Take` in the same loop picks it again (the frequency policy prefers newcomers) and two reads fill one slot. With
   experts on disk on an offloading placement the automatic rows per pass are 2048 (each prompt pass reads nearly every expert). `P` trace
   lines carry normalized router scores; `SHARPLIGHT_EXPERT_PREDICT_MASS` / replay `m0.8`, `w0.1` admit by score, measured no better than
   a rank count. To check outputs, compare `--logits` files with a resident-experts run at the same `--batch` (texts of 64 tokens hid the race).
-  Round 10 (#213, §151): `SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` (opt-in, `_RANKS2`) also predicts the routed layer after the next; it does
+  Round 10 (#213, §151): `ExpertPredictionLayers = 2` / `SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` (opt-in, `_RANKS2`) also predicts the routed layer after the next; it does
   not pay off where reads are bandwidth-bound. Emulate slow drives with `SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` / `SHARPLIGHT_EXPERT_READ_LATENCY_US`
   (thread reader) and replay with time (`expert_cache_sim.py --read-time T --read-latency L`, admission `A+B`). The CUDA split stays
   non-reproducible text-wise with the race fixed (its share is timed).
   Round 11 (#235, §156): `ExpertReadTuning` — a store that owns its reader times single reads and batches at its first layout, doubles the
   reader's depth (up to 64; `IExpertReader.TryWiden`: threads start, io_uring's ring has room for 64 and caps in-flight reads in software, #257 §157) while throughput still scales, and sets
   `ExpertStore.PredictsAllRanks` when a read alone takes ≥ 8 reads' share of the bandwidth (`ExpertPrefetchOp` then reads every rank unless
-  `_RANKS` / `_MASS` are set). `SHARPLIGHT_EXPERT_READ_LATENCY_US` with `SHARPLIGHT_EXPERT_READER=io_uring` emulates the latency on the ring (a linked kernel timeout before each read, so latency + transfer are serial; the thread emulation overlaps them). `SHARPLIGHT_EXPERT_READ_AUTO=0` off; an explicit `SHARPLIGHT_EXPERT_READ_DEPTH` keeps the depth. Stores
+  `_RANKS` / `_MASS` are set). `SHARPLIGHT_EXPERT_READ_LATENCY_US` with `SHARPLIGHT_EXPERT_READER=io_uring` emulates the latency on the ring (a linked kernel timeout before each read, so latency + transfer are serial; the thread emulation overlaps them). `SHARPLIGHT_EXPERT_READ_AUTO=0` off; an explicit `TaskLoadOptions.ExpertReadDepth` (or `SHARPLIGHT_EXPERT_READ_DEPTH`) keeps the depth. Stores
   given a reader (tests) don't tune. On fedora-ws (62 GB, shared) big-model CPU runs need `--batch 64`: the automatic 2048 rows OOM.
   Round 13 (#264, §160): chunked prompt passes (more predicted experts than a quarter of a pool) predict their first chunk
   (`ExpertStore.Predict(firstChunk: true)`, trace lines `C`; `SHARPLIGHT_EXPERT_PREDICT_CHUNKS=0` off). Each weight reads at most its own
@@ -781,7 +781,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `TaskLoadOptions` / `ModelHostingOptions.FeatureToggles`
   (CI: `tools/check-feature-toggles.py`; its allow-list is for paths, credentials and endpoints only). Document a new switch on its project's
   `DiagnosticSwitches`. A choice callers should make per model (not an A/B or diagnostic knob) belongs on the options object as a typed
-  property, with the toggle at most as a measurement override. A/B runs: `--toggle NAME=VALUE` (CLI and every bench tool, `bench/Shared/BenchToggles.cs`).
+  property, with the toggle at most as a measurement override. Promoted so far (#493, list in docs/api-overview.md "Feature toggles"):
+  `DeviceOptions.Threads`, `TaskLoadOptions.MatrixPrecision` / `ExpertReadDepth` / `ExpertPredictionLayers` / `ReservePerSegment` /
+  `SegmentTiming` (resolved by `CompileMatrixPrecision()` / `PlacementReservePerSegment()`; `ExpertStore.ReadDepth` / `PredictionLayers`,
+  `ExpertPrediction.LayersFor(store)`). A new `CompileOptions` property must also be copied where `MultiSequenceDecoder.Create` rebuilds
+  the options and, if remote segments need it, in `CompileOptionsCodec`.
+  A/B runs: `--toggle NAME=VALUE` (CLI and every bench tool, `bench/Shared/BenchToggles.cs`).
   Coordinators send their toggles to segment workers (#494); list a switch that describes one machine (paths, devices, limits) in `FeatureTogglesCodec`.
 
 - This repository is mirrored PUBLICLY to github.com/infernitytech/sharplight — no secrets, tokens, personal data or

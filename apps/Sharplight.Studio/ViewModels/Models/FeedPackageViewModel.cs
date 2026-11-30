@@ -82,6 +82,54 @@ internal sealed partial class FeedPackageViewModel : ObservableObject
         Summary.Group?.Quality is { } quality ? $"{quality}{(Summary.Group.Reference is { } reference ? $" vs {reference}" : "")}{(Summary.Group.QualityNote is { } note ? $": {note}" : "")}" : null,
     }.Where(part => !string.IsNullOrEmpty(part)));
 
+    /// <summary>The feed's informal ratings (docs/model-feed.md "Ratings"), or null when the package is not rated. Hints only: nothing is gated on them.</summary>
+    public PackageRatings? Ratings => Summary.Ratings is { IsEmpty: false } ratings ? ratings : null;
+
+    /// <summary>The open-ended quality score (100 = the best open models of their kind at the end of 2026), or null.</summary>
+    public double? QualityScore => Ratings?.Quality;
+
+    /// <summary>The package has a quality score.</summary>
+    public bool HasQualityScore => QualityScore is not null;
+
+    /// <summary>The quality score as a plain number, e.g. <c>87</c> or <c>112.5</c> (no stars: the scale has no top), or empty.</summary>
+    public string QualityScoreText => QualityScore is { } quality ? quality.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : "";
+
+    /// <summary>The speed rating on the closed 1-5 scale (5 = fastest), or null.</summary>
+    public int? Speed => Ratings?.Speed is { } speed && PackageSpeedRatings.Label(speed) is not null ? speed : null;
+
+    /// <summary>The package has a speed rating.</summary>
+    public bool HasSpeed => Speed is not null;
+
+    /// <summary>The speed as a five-segment meter, e.g. <c>●●●●○</c>, or empty.</summary>
+    public string SpeedMeter => Speed is { } speed ? new string('●', speed) + new string('○', PackageSpeedRatings.Max - speed) : "";
+
+    /// <summary>The speed's label, e.g. <c>fast</c>, or empty.</summary>
+    public string SpeedText => Speed is { } speed ? PackageSpeedRatings.Label(speed)! : "";
+
+    /// <summary>A quality score or a speed rating is shown (the list's badge).</summary>
+    public bool HasScores => HasQualityScore || HasSpeed;
+
+    /// <summary>The feed rates the package (scores or only a note; the details' section).</summary>
+    public bool HasRatings => Ratings is not null;
+
+    /// <summary>The feed's note on the ratings, or empty.</summary>
+    public string RatingsNote => Ratings?.Note ?? "";
+
+    /// <summary>The ratings in one line, e.g. <c>Quality 87 · Speed 4/5 (fast)</c>, or empty.</summary>
+    public string RatingsText => string.Join(" · ", new[]
+    {
+        HasQualityScore ? $"Quality {QualityScoreText}" : null,
+        Speed is { } speed ? $"Speed {speed}/{PackageSpeedRatings.Max} ({SpeedText})" : null,
+    }.Where(part => part is not null));
+
+    /// <summary>The tooltip of the ratings: the feed's note, then what the numbers mean; empty without ratings.</summary>
+    public string RatingsToolTip => !HasRatings ? "" : string.Join("\n", new[]
+    {
+        Ratings?.Note,
+        HasQualityScore ? $"Quality is an informal, open-ended score: {PackageRatings.QualityAnchor:0} is the best open models of their kind at the end of 2026, newer models score higher. Compare it within one task only." : null,
+        HasSpeed ? $"Speed {Speed}/{PackageSpeedRatings.Max} is a rough hint of how fast it feels on hardware it fits comfortably." : null,
+    }.Where(part => !string.IsNullOrEmpty(part)));
+
     /// <summary>The model this package is a variant of (the feed's group id, else the package id): variants of one model are listed together.</summary>
     public string ModelId => Summary.Group?.Id ?? Summary.Id;
 

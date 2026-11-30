@@ -40,7 +40,13 @@ public sealed class DeviceOptions
     /// variables of the same names. Toggles are process-wide: a toggle already read with another value makes the open fail.
     /// </summary>
     public IDictionary<string, string> FeatureToggles { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    /// <summary>Free-form provider settings (e.g. CPU "threads").</summary>
+    /// <summary>
+    /// CPU devices: worker threads of the CPU kernels, or null for the <see cref="Settings"/> key <c>threads</c>, else the provider's
+    /// default (the feature toggle <c>SHARPLIGHT_CPU_THREADS</c>, else one per logical processor). The kernels' thread count is process-wide:
+    /// the CPU device opened last sets it. Other providers ignore it.
+    /// </summary>
+    public int? Threads { get; set; }
+    /// <summary>Free-form provider settings (e.g. CPU "threads"; prefer the typed properties such as <see cref="Threads"/>).</summary>
     public Dictionary<string, string> Settings { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>

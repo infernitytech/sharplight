@@ -17,7 +17,12 @@ internal sealed class CpuDevice : IComputeDevice
         Info = info;
         _options = options;
         EnabledFeatures = DeviceFeatures.Effective(info.Features, options?.DisabledFeatures);
-        if (options?.Settings.TryGetValue("threads", out var threads) == true && int.TryParse(threads, out var count) && count > 0)
+        if (options?.Threads is { } typed)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(typed, 1, nameof(options.Threads));
+            CpuParallel.Threads = typed;
+        }
+        else if (options?.Settings.TryGetValue("threads", out var threads) == true && int.TryParse(threads, out var count) && count > 0)
         {
             CpuParallel.Threads = count;
         }
