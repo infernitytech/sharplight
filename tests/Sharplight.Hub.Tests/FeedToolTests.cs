@@ -291,10 +291,21 @@ public sealed class FeedToolTests
     [InlineData("ms-marco-minilm-l6-v2", "rerank")]
     [InlineData("silero-vad-v5", "voice-activity")]
     [InlineData("triposr", "3d-generation")]
+    [InlineData("colqwen2-v1.0", "embedding")]
     public void Tasks_FollowKindAndTags(string entryId, string task)
     {
         var entry = Catalog().Entries.Single(candidate => candidate.Id == entryId);
         Assert.Contains(task, ManifestFactory.Describe(entry).Tasks);
+    }
+
+    [Theory]
+    [InlineData("colpali-v1.3")]
+    [InlineData("colqwen2-v1.0")]
+    public void VisualRetrieval_EmbedsTextAndImages(string entryId)
+    {
+        var modalities = ManifestFactory.Describe(Catalog().Entries.Single(candidate => candidate.Id == entryId)).Modalities;
+        Assert.Equal(["text", "image"], modalities.Input);
+        Assert.Equal(["embedding"], modalities.Output);
     }
 
     [Fact]

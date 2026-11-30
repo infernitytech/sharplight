@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -170,10 +171,7 @@ internal static class SearchIndexStore
             case IndexVectors.MultiVector:
                 var tokens = chunk.Tokens ?? [];
                 writer.Write(dimensions == 0 ? 0 : tokens.Length / dimensions);
-                foreach (var value in tokens.AsSpan(0, dimensions == 0 ? 0 : tokens.Length / dimensions * dimensions))
-                {
-                    writer.Write(value);
-                }
+                writer.Write(MemoryMarshal.AsBytes(tokens.AsSpan(0, dimensions == 0 ? 0 : tokens.Length / dimensions * dimensions)));
 
                 break;
             default:
@@ -208,10 +206,7 @@ internal static class SearchIndexStore
             {
                 int rows = reader.ReadInt32();
                 var tokens = new Half[checked(rows * dimensions)];
-                for (int i = 0; i < tokens.Length; i++)
-                {
-                    tokens[i] = reader.ReadHalf();
-                }
+                reader.ReadExactly(MemoryMarshal.AsBytes(tokens.AsSpan()));
 
                 return chunk with { Tokens = tokens };
             }

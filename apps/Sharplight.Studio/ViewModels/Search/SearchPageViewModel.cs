@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
+using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Services.Pages;
 using Sharplight.Studio.Services.Runtime;
 using Sharplight.Studio.Services.Search;
@@ -17,7 +18,7 @@ namespace Sharplight.Studio.ViewModels.Search;
 /// <summary>
 /// The Search page (kinds <c>embeddings</c>, <c>sparse-embedding</c> and <c>multi-vector-embedding</c>): a folder of documents is read
 /// (PDF, Office, HTML, Markdown, text and source), cut into passages along their structure and encoded by the chosen model: a dense text
-/// embedding (cosine similarity), SPLADE weights (an inverted index, dot product) or ColBERT token vectors (MaxSim over every passage). The index is stored for that model and updated
+/// embedding (cosine similarity), SPLADE weights (an inverted index, dot product) or ColBERT token vectors (MaxSim over every passage). A visual model (ColPali, ColQwen2) also indexes the image files of the folder. The index is stored for that model and updated
 /// incrementally (only changed, added and removed files are processed). A question is answered with the closest passages by embedding
 /// similarity, BM25 keywords or both (reciprocal rank fusion), optionally reranked, and with a resident chat model <c>Ask</c> writes an
 /// answer from the top passages with citations. Built from the shared inference blocks (picker, parameters, queue, history, outputs); both indexing and searching are runs
@@ -62,7 +63,7 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         UpdateRerankers();
     }
 
-    /// <summary>The kinds of the models that index a folder: dense, sparse (SPLADE) and late-interaction (ColBERT) embeddings.</summary>
+    /// <summary>The kinds of the models that index a folder: dense, sparse (SPLADE) and late-interaction (ColBERT, ColPali) embeddings.</summary>
     public static IReadOnlyList<string> SearchKinds { get; } = [ModelKindCatalog.Embeddings, Sharplight.Models.ModelKinds.SparseEmbedding, Sharplight.Models.ModelKinds.MultiVectorEmbedding];
 
     /// <summary>The kinds of the models that rerank: cross-encoders and decoder rerankers, and ColBERT models (MaxSim scores).</summary>
@@ -141,7 +142,7 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
     public bool IsWorking => Queue.IsBusy;
 
     /// <summary>What to do next, for the hint under the buttons.</summary>
-    public string RunHint => !HasModel ? "Load a text embedding model (dense, SPLADE or ColBERT) first."
+    public string RunHint => !HasModel ? "Load a text embedding model (dense, SPLADE or ColBERT; ColPali for page images) first."
         : FolderPath.Length == 0 ? "Choose a folder of documents to index."
         : !HasIndex ? "Index the folder, then ask a question."
         : _index!.ModelId != SelectedModel?.Id ? $"The index was made with {_index.ModelId}; index the folder again for this model."
@@ -623,10 +624,18 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         var hits = ranked.Select(hit => ToHit(index.Chunks[hit.Index], hit.Score)).ToList();
         if (reranker is not null && hits.Count > 0)
         {
-            context.Report(0.75, $"Reranking {hits.Count} passages");
-            using var rerankLease = await reranker.AcquireRerankerAsync(context.CancellationToken).ConfigureAwait(false);
-            var scored = await rerankLease.Reranker.RerankAsync(query, [.. hits.Select(hit => hit.Text)], cancellationToken: context.CancellationToken).ConfigureAwait(false);
-            hits = [.. hits.Select((hit, i) => hit with { Score = scored.Scores[i] }).OrderByDescending(hit => hit.Score).Take(top)];
+            // Rerankers read text: page images keep their places among the candidates, the text passages take the others in the reranker's order.
+            var texts = hits.Where(hit => !ImageFiles.IsImage(hit.File)).ToList();
+            if (texts.Count > 0)
+            {
+                context.Report(0.75, $"Reranking {texts.Count} passages");
+                using var rerankLease = await reranker.AcquireRerankerAsync(context.CancellationToken).ConfigureAwait(false);
+                var scored = await rerankLease.Reranker.RerankAsync(query, [.. texts.Select(hit => hit.Text)], cancellationToken: context.CancellationToken).ConfigureAwait(false);
+                var reordered = new Queue<SearchHitRecord>(texts.Select((hit, i) => hit with { Score = scored.Scores[i] }).OrderByDescending(hit => hit.Score));
+                hits = [.. hits.Select(hit => ImageFiles.IsImage(hit.File) ? hit : reordered.Dequeue())];
+            }
+
+            hits = [.. hits.Take(top)];
         }
 
         return hits;
@@ -654,7 +663,7 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
     private async Task<string> AnswerAsync(ILoadedModel asker, string query, List<SearchHitRecord> hits, RunContext context)
     {
         context.Report(0.85, $"Asking {asker.Id}");
-        var passages = hits.Select(hit => (Label: Path.GetFileName(hit.File) + (LocationLabel.For(hit.File, hit.Page, hit.Line, hit.Heading) is { Length: > 0 } place ? ", " + place : ""), hit.Text)).ToList();
+        var passages = hits.Select(hit => (Label: Path.GetFileName(hit.File) + (LocationLabel.For(hit.File, hit.Page, hit.Line, hit.Heading) is { Length: > 0 } place ? ", " + place : ""), Text: ImageFiles.IsImage(hit.File) ? "(a page image; its text is not available)" : hit.Text)).ToList();
         var (input, _) = AnswerPrompt.Build(query, passages, asker.ContextLength, asker.CountTokens);
         var text = new System.Text.StringBuilder();
         var clock = Stopwatch.StartNew();
@@ -700,7 +709,9 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         int number = 0;
         foreach (var hit in hits)
         {
-            Results.Add(new SearchResultViewModel(hit, folder, ++number, query));
+            var result = new SearchResultViewModel(hit, folder, ++number, query);
+            Results.Add(result);
+            _ = result.LoadThumbnailAsync(Services.Dispatcher.Post);
         }
 
         OnPropertyChanged(nameof(HasResults));
@@ -720,12 +731,12 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
     {
         ParameterViewModel[] parameters =
         [
-            new ChoiceParameterViewModel("mode", "Search mode", "Semantic ranks by the model: by meaning (dense embeddings), by learned term weights (SPLADE) or token by token (ColBERT, MaxSim). Keyword ranks by the words themselves (BM25), Hybrid combines both rankings by reciprocal rank fusion, which finds both paraphrases and exact names, numbers and codes.",
+            new ChoiceParameterViewModel("mode", "Search mode", "Semantic ranks by the model: by meaning (dense embeddings), by learned term weights (SPLADE) or token by token (ColBERT, MaxSim; ColPali also compares the question with page images). Keyword ranks by the words themselves (BM25), Hybrid combines both rankings by reciprocal rank fusion, which finds both paraphrases and exact names, numbers and codes.",
                 [new(SearchMode.Semantic, "Semantic"), new(SearchMode.Keyword, "Keyword (BM25)"), new(SearchMode.Hybrid, "Hybrid")]),
             new NumberParameterViewModel("topk", "Results", "How many passages a search lists.", 1, 50, 1, 5),
             new NumberParameterViewModel("chunk", "Passage length", "Documents are cut into passages of about this many characters, along headings, pages and slides first; shorter passages find details, longer ones keep context. Changing it indexes the folder again.", 200, 4000, 100, 1000),
             new NumberParameterViewModel("overlap", "Overlap", "Characters that consecutive passages share, so an answer on a boundary is not lost.", 0, 1000, 50, 150),
-            new BoolParameterViewModel("rerank", "Rerank results", "Score the closest passages again with the chosen reranking model (a cross-encoder reads the question and each passage together; a ColBERT model compares their token vectors) and list the best of them. Shown when a reranking or ColBERT model is loaded."),
+            new BoolParameterViewModel("rerank", "Rerank results", "Score the closest passages again with the chosen reranking model (a cross-encoder reads the question and each passage together; a ColBERT model compares their token vectors) and list the best of them; page images keep their places. Shown when a reranking or ColBERT model is loaded."),
         ];
         ParameterPreset[] presets =
         [
