@@ -71,11 +71,13 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
 
         _guidanceEmbedded = _denoise.Graph.Inputs.Any(v => v.Input!.Name == ShapeDiffusionGraphs.Guidance);
         Metadata = TaskClientMetadata.For(model.Definition);
+        Capabilities = new MeshGeneratorCapabilities(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: false, Denoises: true,
+            DefaultSteps: _defaultSteps, DefaultGuidanceScale: _defaultGuidance, DefaultResolution: _defaultResolution);
     }
 
     public TaskClientMetadata Metadata { get; }
 
-    public MeshGeneratorCapabilities Capabilities { get; } = new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: false, Denoises: true);
+    public MeshGeneratorCapabilities Capabilities { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;

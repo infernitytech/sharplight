@@ -83,6 +83,7 @@ public class Hunyuan3DTests
             var client = Assert.IsType<ShapeDiffusionMeshGeneratorClient>(generator);
             Assert.True(generator.Capabilities.Denoises);
             Assert.False(generator.Capabilities.HasColors);
+            Assert.Equal(name.EndsWith("-turbo", StringComparison.Ordinal) ? 5 : 50, generator.Capabilities.DefaultSteps);
 
             var (_, _, contextRms) = Env.Compare(client.Encode(prepared), context);
             Log($"{name} {backend}: context rel rms {contextRms:g4}");
