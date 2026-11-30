@@ -389,7 +389,7 @@ internal sealed partial class HubSearchViewModel : ObservableObject
     }
 
     private void SetCapacity(IReadOnlyList<DeviceMemory> memory)
-        => _capacity = DiscoverFilter.Capacity(memory.Where(entry => entry.IsGpu).Sum(entry => entry.UsableBytes),
+        => _capacity = DiscoverFilter.Capacity(_advisor.GpuBytes(memory),
             memory.Where(entry => !entry.IsGpu).Select(entry => entry.UsableBytes).DefaultIfEmpty(0).Max());
 
     /// <summary>

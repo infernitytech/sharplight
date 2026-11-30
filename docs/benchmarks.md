@@ -23651,7 +23651,7 @@ End to end: Qwen3-0.6B Q8_0 re-quantized with `sharplight-convert quantize -t q5
 ISA and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`; `IntDotSdotTests` covers the five formats (random rows, ggml fixture
 records, two rows vs one). The `int-dot neondot` / `int-dot neon` notices of the next macos.yml run carry the Arm64 numbers.
 
-### 184.1 Arm64 numbers from CI (#345): all five fused forms beat decode + dot on the N2 (1.2-2.8x); Q5_1 takes Q5_0's per-form spread
+### 184.1 Arm64 numbers from CI (#345): all five fused forms beat decode + dot on the N2 (1.2-2.8x); Q5_1 takes the table spread (#396)
 
 `macos.yml` run [46239182931](https://github.com/infernitytech/sharplight/actions/runs/46239182931) on main, commit 28f9b18c (the
 first with #328 and #327's row pairs, before #342's per-form Q5_0 spread), job `linux-arm64` (Neoverse N2, 4 vCPU); raw annotations
@@ -23680,8 +23680,26 @@ same run the table / register comparison for Q5_0 was 4.6 vs 5.9 GB/s on `neondo
 is what made #342 pick the spread per form. Q5_1's blocks spread the fifth bit exactly as Q5_0's do (`Q5_1SdotBlock<TSpread>`), so
 since #345 Q5_1 follows the same per-form default: `Q5SpreadCompare` on the `sdot` forms, `Q5SpreadTable` on `neon`, and
 `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces either (one- and two-row dots). The micro bench now prints a `q5_1 ... spread` line too,
-and `IntDotSdotTests.Q5SpreadsMatch` checks both spreads bit for bit on Q5_1. The Arm64 Q5_1 figures with the register spread come
-from the first macos.yml run on main with #345 (#396).
+and `IntDotSdotTests.Q5SpreadsMatch` checks both spreads bit for bit on Q5_1.
+
+**Q5_1 with the register spread (#396).** The first macos.yml run on main with #345,
+[46317118261](https://github.com/infernitytech/sharplight/actions/runs/46317118261) (9f5d78a7; raw annotations and test counts in
+[`bench/results/arm64-396/`](../bench/results/arm64-396)), times both spreads in the same interleaved loop as the fused rate (#354);
+the spread line's ratio is cmtst's time over the table's:
+
+| N2, one thread, K = 1024 | `neondot` table | `neondot` cmtst | `neondot` fused (default) | `neon` table | `neon` cmtst | `neon` fused (default) |
+| --- | --- | --- | --- | --- | --- | --- |
+| q5_1 | 6.0 | 5.4 (1.11x the table's time) | 5.4 (cmtst; 1.27x decode + dot 4.2) | 4.1 | 3.9 (1.07x) | 4.1 (table; 1.83x decode + dot 2.3) |
+| q5_0 | 4.6 | 6.3 (0.72x) | 6.4 (cmtst; 1.73x decode + dot 3.7) | 4.4 | 3.7 (1.19x) | 4.5 (table; 2.23x decode + dot 2.0) |
+
+So on `neondot` the register spread is 1.38x the table for Q5_0 but 0.90x for Q5_1: Q5_1's table rate (6.0) is well above Q5_0's
+(4.6) in the same run, while the cmtst rates are close (5.4 / 6.3). The table path's extra loads evidently hide behind Q5_1's
+min / group-sum work, which Q5_0 does not have. (Q5_0's own table figure moves between runs: 6.3 in 46307700909 against 4.6 here,
+so a single run is a weak basis; the issue's rule was to keep cmtst only if it is faster.) Since #396 Q5_1 therefore takes
+`Q5SpreadTable` on every form (`IntDot.UsesQ5_1SpreadCompare`; `SHARPLIGHT_CPU_Q5_SPREAD=cmtst` still forces the register form,
+one- and two-row dots alike), and Q5_0 keeps its per-form default. With the table, Q5_1's `neondot` fused dot should come out at
+about 6.0 GB/s (1.4x decode + dot) in the next run. Tests in this run: Sharplight.Cpu.Tests 2401 passed / 0 failed (95 skipped) on the
+N2, the `neon`-tier run 357 / 0 (1 skipped), so `IntDotSdotTests` (including `Q5SpreadsMatch` on Q5_1) passed on both forms.
 
 Tests on the Arm64 runners in this run: Sharplight.Cpu.Tests 2382 passed / 0 failed (88 skipped) on the N2, its `neon`-tier run
 354 / 0 (1 skipped), so `IntDotSdotTests` passed on both forms there. The later run
@@ -25049,3 +25067,168 @@ SERIAL=<build with the overlap off> bench/results/s203/decode.sh $M bench/result
 Not done in this round: Vulkan streaming from the cache (no Vulkan on this host; #405); spare VRAM as a second tier and GPUDirect
 Storage, DeepSeek-V3.1 read-bound (no host has the file), a bandwidth limit on the io_uring reader (needs io_uring), the split decode on
 fedora-blackwell, and Qwen3.8-Flash-Next against llama.cpp (#406).
+
+## 204. Chunked delta rule on CUDA: f16 fragments loaded as 32-bit words (`delta_chunk_state` 571 → 491 µs with two parts, 296 → 236 µs with one, Vulkan 468 / 223; prep 240 → 186 and 140 → 81 µs; logits bit-identical) (RTX 4090) (2026-11-30)
+
+#164: §134 measured `delta_chunk_state` 35 % slower on CUDA than on Vulkan (RTX PRO 6000, 27B FP8). That model does not fit the
+RTX 4090, so this section uses `BenchTests.ChunkedDeltaRule`: the three launches at the 27B's shapes (16 key heads, 48 value heads,
+128 / 128, f32 state) on both providers.
+
+The K, Q, Tb and P fragments are read from device memory, and `cuda_mma.slang` read each 32-bit word of a fragment as two 16-bit
+loads and a merge. `LOAD_FRAG` now passes the planes as `uint*` on
+CUDA. `sl_ld16` sees the 4-byte element type at compile time, does one load per word and transposes the column-major fragments in
+registers with `movmatrix`. Min of 3 interleaved runs of main / branch, µs:
+
+| T | parts | state CUDA main | state CUDA | state Vulkan | prep CUDA main | prep CUDA | prep Vulkan |
+|---|---|---|---|---|---|---|---|
+| 512 | 2 | 151 | 124 | 129 | 61 | 49 | 54 |
+| 2048 | 2 | 571 | 491 | 468 | 240 | 186 | 192 |
+| 8192 | 2 | 2234 | 1920 | 1868 | 941 | 734 | 763 |
+| 512 | 1 | 75 | 58 | 55 | 37 | 26 | 26 |
+| 2048 | 1 | 296 | 236 | 223 | 140 | 81 | 86 |
+| 8192 | 1 | 1113 | 921 | 893 | 556 | 318 | 355 |
+
+CUDA is 1.03-1.06x Vulkan's state time from T = 2048 (1.20-1.33x before). The CUDA runs fall into two clock states 7 % apart (main 571 or
+614 µs), so compare minima with minima. Vulkan is unchanged within 1 %, apart from outliers of one-part runs at idle clocks.
+
+Real models (`sharplight --bench 2048 --ctx 2304 --batch 2048 --provider cuda`, profile on, two rounds): Qwen3.5-0.8B state 457 → 385 µs
+and prep 83 → 66; granite-4.0-h-tiny Q8_0 (SSD form, 64 columns) state 459 → 433 and prep 42 → 40. Whole prefill moves too little to
+separate from the host's noise (Qwen's second branch run was disturbed by other load). `--logits` of a prompt over both models are byte-identical
+to main's.
+
+Measured and dropped:
+
+- A run-time alignment check in `sl_ld16` instead of the typed pointer: the branch gives every fragment's loads a basic block, and the
+  state pass gets *slower* (2 parts 614 → 680 µs, one part 316 → 463).
+- On top of the word loads: loading step 2's whole K loop first (2 parts 525 → 552), step 6b's K^T before the step 5 barrier (558),
+  `__launch_bounds__(128, 2)` (554), 256 threads (725), 16 columns (616); padded staging rows against bank conflicts 520 (within noise);
+  selects instead of the conditional loads in steps 3 and 5: no change.
+
+Not measured: the RTX PRO 6000 and the 27B FP8 of the issue (follow-up issue). Raw data: `bench/results/s204/`.
+
+Reproduce: `SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet run --project tests/Sharplight.Vulkan.Tests -c Release --no-build -- -method
+Sharplight.Vulkan.Tests.BenchTests.ChunkedDeltaRule` (Vulkan: `SHARPLIGHT_TEST_PROVIDER=vulkan SHARPLIGHT_VK_DEVICES=<gpu>`).
+
+## 205. Chunked scan state pass on CUDA: the state split into f16 planes in registers, two to four barriers fewer per chunk, SSD steps 3-5 merged, 32 columns × 4 subgroups for long SSD prompts (granite-4.0-h-tiny Q8_0 `delta_chunk_state` T = 2048 / 8192: 387 → 284 / 1721 → 1233 µs; granite-4.0-h-350m prefill T = 2048 80.8k → 90.8k tok/s; Qwen3.6-35B-A3B delta rule 465 → 430 µs; logits byte-identical) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #177, follow-up of §136 (part 2 of the issue, the latency of the sequential state pass; part 1, the Vulkan re-measure of #162, needs a
+machine with a working Vulkan driver and moved to a follow-up issue). After §136 the state pass was ~90 % of the scan, ~13 µs per 64-row chunk
+at 48 workgroups, far above its tensor-core work: each chunk passed seven to eight workgroup barriers in sequence.
+
+Kernel changes (`chunked.slang`, `delta_chunk_state`):
+
+* **State split in registers (CUDA, `REG_SPLIT`).** Step 1 wrote the f32 state accumulators to the staging tile, waited at a barrier and
+  split them into the f16 hi / lo planes in scalar code (Vulkan drivers may hand back an unrounded converted accumulator). CUDA's fragments
+  have a known element layout (`cuda_mma.slang`: lane 4 g + c holds element e at row g + 8 (e >> 2), column 2 c + (e & 1) + 8 ((e >> 1) & 1)),
+  so each lane now splits (and, with a 16-bit state, rounds) its own elements and stores both planes directly: no staging, no barrier, and the
+  16-bit state's reload of the rounded accumulators is gone. G and dt are double-buffered by chunk parity, so the barrier after step 7
+  goes too: the next chunk writes the other buffer and touches `fX` only after its own step 1 barrier.
+* **SSD / no-delta forms: steps 3-5 merged.** Without step 4 (U = Tb R), U = diag(dt) V goes straight into the fB / fA planes instead of a
+  round trip through `fX` and two barriers. Generic (Vulkan too).
+* **SSD details.** dt's chunk maximum (the power-of-two scale of U) comes from a subgroup reduction while dt is stored, instead of a 64-step
+  loop over shared memory in every thread; the D x skip of step 7 takes the chunk's V from registers instead of reloading it from device memory.
+
+Barriers per chunk on CUDA (two parts): SSD 8 → 4, delta rule 8 → 6. Variants measured and dropped (before the merge of #164;
+`bench/results/s205/ablation.txt`, `SHARPLIGHT_DELTA_CHUNK_MACROS` toggles them in an experiment build): Q fragments of the next chunk
+loaded after step 2 (T = 8192 1510 → 1598 µs), the Q S^T / P U column tiles split over the four subgroups that idle in steps 2 / 6a
+(1403 → 1457), step 6b's K^T loaded before the step 3 barrier (1403 → 1457, and 1457 → 1510 with the split; #164 saw the same for the delta
+rule). The idle subgroups cost less than the extra fragment loads and registers of sharing the work.
+
+**State plan.** On the new kernel the SSD pass prefers 64 columns × 8 subgroups for short prompts but 32 × 4 (two resident workgroups per
+multiprocessor) for long ones (granite-4.0-h-tiny, µs, two rounds):
+
+| T | 64 × 8 | 32 × 4 | 32 × 8 |
+|---|---|---|---|
+| 512 | 70.4 / 70.8 | 72.5 / 72.3 | 94.9 / 93.9 |
+| 1024 | 135.9 / 136.5 | 140.9 / 140.7 | 183.7 / 182.1 |
+| 2048 | 287.6 / 286.4 | 296.5 / 298.6 | 383.3 / 384.9 |
+| 4096 | 653.4 / 653.5 | 610.5 / 612.0 | 870.5 / 872.6 |
+| 8192 | 1328.7 / 1333.4 | 1225.6 / 1237.0 | 1794.2 / 1787.8 |
+
+Per chunk 64 × 8 slows from 8.8 to 10.4 µs as T grows while 32 × 4 stays at 9.0-9.6: the second workgroup hides the fragment loads once the
+planes no longer sit in L2. The lowering compiles both and picks one per batch (`DeltaChunkLongRows` = 3072 rows). The issue's question
+whether the delta rule wants 64 columns on CUDA too: on the pre-#164 kernel yes (Qwen3.6-35B-A3B T = 2048 553 → 477 µs), after #164's
+word-wise fragment loads no (32 × 4 428-431 µs, 64 × 8 455), so the delta rule keeps 32 × 4. The ONNX LinearAttention bench (one part and
+two, 8-64 heads, `onnx-linear-attention-plans.txt`) shows no consistent winner either way (±5 %, wall time of the whole op).
+
+Main (with #164) against this branch, `run.sh T` = `SHARPLIGHT_CUDA_PROFILE=1 sharplight <model> --provider cuda --bench T --ctx T+256 --batch T`,
+minimum per launch (µs) and prefill tok/s (best of 5 / median of 5); f32 activations (two-part operands):
+
+| model | T | state main → branch | prep | prefill best main → branch | median main → branch |
+|---|---|---|---|---|---|
+| granite-4.0-h-tiny Q8_0 (SSD, 48 heads of 64) | 512 | 99.9 → 71.1 | 14.9 / 14.8 | 11298 → 11536 | 11273 → 11415 |
+| | 2048 | 387.1 → 284.0 | 40.4 / 40.4 | 19299 → 19932 | 18901 → 19393 |
+| | 4096 | 850.1 → 610.1 | 75.3 / 74.5 | 19265 → 19896 | 19006 → 19510 |
+| | 8192 | 1721.2 → 1232.6 | 150.4 / 151.0 | 19257 → 19853 | 19092 → 19616 |
+| granite-4.0-h-350m bf16 (SSD, heads of 32) | 512 | 80.0 → 55.8 | 14.8 / 14.7 | 48979 → 54088 | 48605 → 53674 |
+| | 2048 | 306.0 → 211.1 | 38.7 / 39.1 | 80772 → 90783 | 80652 → 90318 |
+| | 4096 | 653.2 → 500.0 | 73.2 / 73.2 | 85143 → 93608 | 84953 → 93256 |
+| | 8192 | 1345.6 → 1026.0 | 149.1 / 150.7 | 79636 → 86928 | 79584 → 86721 |
+| Qwen3.6-35B-A3B UD-Q4_K_M (delta rule, 32 value heads) | 512 | 115.7 → 107.6 | 53.7 / 54.1 | 6230 → 6338 | 6157 → 6221 |
+| | 2048 | 465.0 → 429.5 | 164.6 / 164.6 | 9608 → 9639 | 9417 → 9451 |
+| | 8192 | 1854.0 → 1721.9 | 633.0 / 632.9 | 10147 → 10202 | 10047 → 10113 |
+
+The SSD state pass is 25-31 % faster (granite-4.0-h-350m, whose heads of 32 leave its plan at 32 columns, gains from the kernel alone),
+the delta rule's 7-9 %. The state pass is still most of the scan, now ~9-10 µs per chunk; splitting runs across workgroups (Mamba-2's
+chunk_state / state_passing) is the remaining lead when heads × column blocks < SMs.
+
+Accuracy: `--logits` of a ~1.2k- and a ~4.5k-token prompt (the long one on the 32 × 4 plan) are byte-identical to main's on all three
+models. `ChunkedSsdTests`, `ChunkedDeltaRuleTests`, `RecurrentState16Tests`, `SsmTests`, `StatefulTests` (CUDA; also with
+`SHARPLIGHT_DELTA_CHUNK_BV=32 SHARPLIGHT_DELTA_CHUNK_THREADS=128`) and `ChunkedScanModelTests` / `StepStateSnapshotTests`
+(`SHARPLIGHT_TEST_LARGE=1`, CUDA; the tiny-model cases skip on this host) pass. The new `ChunkedKernelCodeTests` compiles every form of the
+three kernels to SPIR-V and CUDA C++ without a device. Vulkan was not run (no working Vulkan driver on 68a2a82ba96a): its state pass gets
+only the generic steps 3-5 merge and the SSD details, and keeps its plan.
+
+Raw data: `bench/results/s205/` (`summary.txt`, per-run profiles `<model>-{main,new}-<T>.txt`, `ssd-plan-sweep.txt`, `ablation.txt`).
+
+## 207. Chunked RWKV-7 recurrence (`wkv7_chunked.slang`): Wkv7 per layer 1478 → 792 µs at T = 2048, 5834 → 3146 µs at 8192; rwkv7-g1h-1.5b Q4_K_M prefill 18.9k → 21.5k tok/s at 2048, 17.5k → 19.5k at 8192 (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #161, split out of #114 (§135). RWKV-7's `Wkv7` (S ← S diag(w) + (S a) bᵀ + v kᵀ, y = S r) ran token by token in prefill, and
+on rwkv7-g1h-1.5b it was 22 % (T = 512) to 32 % (T = 2048) of the prefill GPU time.
+
+**The chunked form** (32-row chunks, f32, no matrix units; design notes at the top of the file). With the chunk-local cumulative log
+decay G per channel, everything but two products with the chunk's start state S0 is independent of the state:
+U = W S0ᵀ + Uv, Y = Qe S0ᵀ + Yv, S_Lᵀ = Ac S0ᵀ + Hc, where W = (I − Ab)⁻¹ A~ and Uv = (I − Ab)⁻¹ Ak V carry the a bᵀ term through
+the triangular solve. Three launches:
+
+* `wkv7_chunk_prep` per (head, chunk), all chunks in parallel: the intra-chunk matrices Ab, Ak, Pb, Pk with exp(G_x − G_s) per element
+  (every exponent ≤ 0, so any decay is safe: the op tests include w down to 0.0025 per row, a chunk's decay reaching e^-190, where FLA's
+  factorized k ⊙ exp(G) would need 16-row sub-chunks), (I − Ab)⁻¹ by forward substitution in one warp while four others compute Ak V,
+  then W, Uv, Qe = R~ + Pb W, Yv = Pk V + Pb Uv and Ac, Hc on all 256 threads (4 × 2 register tiles). 48 KB shared memory.
+* `wkv7_chunk_scan` per (head, BV value channels), sequential over the chunks: S0ᵀ ← Ac S0ᵀ + Hc, the 16-bit state rounded after every
+  chunk; snapshots cut a chunk at their row. BV = 16 on CUDA (8 on Vulkan, not measured there).
+* `wkv7_chunk_out` per (head, chunk): y += Qe S0ᵀ.
+
+Runs of at least `SHARPLIGHT_DELTA_CHUNK_MIN` (64) rows take it; multi-sequence steps hand shorter runs to the token kernel
+(`SEQ_MAX_ROWS`), and the rollback form replays the committed rows with the token kernel first, as for the delta rule and SSD.
+`SHARPLIGHT_WKV_CHUNK=0` turns it off, `SHARPLIGHT_WKV_CHUNK_BV=8|16` forces the scan width.
+
+Minimum kernel time per layer (µs), `SHARPLIGHT_CUDA_PROFILE=1 sharplight <gguf> --provider cuda --bench T --ctx T+256 --batch T`,
+rwkv7-g1h-1.5b-20260710-ctx10240.i1-Q4_K_M (24 layers, 32 heads of 64), RTX PRO 4500 Blackwell; prefill median of 5 from the same
+command without the profiler (whose per-launch events penalize the two extra launches per layer):
+
+| T | token kernel | prep + scan + out | prefill tok/s |
+|---|---|---|---|
+| 64 | 34.3 | 24.9 + 9.5 + 8.3 = 42.7 | 13080 → 12819 (-2.0 %) |
+| 128 | 63.6 | 35.1 + 15.0 + 11.6 = 61.7 | 14141 → 14277 (+1.0 %) |
+| 256 | | | 20356 → 20894 (+2.6 %) |
+| 512 | 243.5 | 121.1 + 47.8 + 32.1 = 201.0 | 22824 → 24837 (+8.8 %) |
+| 2048 | 1477.9 | 467.2 + 197.9 + 127.2 = 792.3 | 18947 → 21476 (+13.3 %) |
+| 8192 | 5834.0 | 1846.3 + 794.5 + 505.7 = 3146.5 | 17513 → 19543 (+11.6 %) |
+
+The 64-row minimum stays (shared with the other chunked forms; 64-127 rows lose at most ~2 %).
+
+What the prep went through (T = 2048, µs): the first draft, one column per thread for the solves and Qe updated in global memory,
+702; all steps on all threads 544; register tiles 403 (steps 5-7 had been 222 µs, bound by two shared loads per product). Those tiles
+and a register-array inverse took Slang 21 s per compile (SPIR-V and CUDA alike); runtime outer block loops and an inverse that reads
+its own column back from shared memory bring that to 1.4-1.7 s (the draft: 1 s) at 464 µs. The remaining prep is the input loads and
+the four intra-chunk matrices (~134 µs, measured by dropping them) plus memory traffic: per chunk and head the Ac | Hc slot is 32 KB
+(67 MB at T = 2048), written by the prep, read and partly rewritten by the scan, read by the output pass. A 64-row chunk would halve
+that traffic and the scan's steps but needs ~96 KB of shared memory in this form (NVIDIA Vulkan allows 48 KB).
+
+Accuracy: `ChunkedWkv7Tests` (CPU oracle; steep / slow / RWKV-7 decay, amplitude 4, f32 / bf16 / f16 states, multi-sequence scripts
+with a slot that starts over, passes cut at chunk ends bit-identical to one pass), `ChunkedWkv7KernelCodeTests` (every form compiles to
+SPIR-V, CUDA C++ and Metal without a device) and `ChunkedScanModelTests` on rwkv7-g1h-1.5b (`SHARPLIGHT_TEST_LARGE=1`): prompt in one step
+vs 16-row steps, max |logit diff| 0.16 at logit scale 49, where both runs token by token differ by 0.32 (the Q4_K batching); greedy
+text of a 782-token prompt unchanged. All on CUDA; this host has no working Vulkan driver, so the Vulkan numbers and Vulkan test runs
+are a follow-up. Raw data: `bench/results/s207/`.
