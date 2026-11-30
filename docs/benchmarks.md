@@ -28552,10 +28552,31 @@ Tests: `VerificationRowInvarianceTests` with drafts 7 (Qwen3-0.6B Q8_0 / Q4_K_M,
 (with Qwen3.8-27B Q8_0 and FP8 at 7 drafts) pass on both providers. `RowInvarianceTests.CachedAttention` (single-sequence cache, 5 shapes) fails
 from 5 rows on with the old lowering and passes on both.
 
-## 252. Launch batches (#476): the generated elementwise / copy kernels of a dependency level run as one launch — phi-3.5-mini q4f16 decode's rotary q / k and present K / V copies take one launch per layer instead of four, GPU time 3.022 → 2.964 ms (-1.9 %), wall 3.65 → 3.58 ms, outputs bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+## 252. Single-row f32 matvecs of plain compiles on the fma chain (#284), checked on Blackwell (#451): narrow Q8_0 equals the row-invariant compile, decode time unchanged (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-11-30)
+
+#451 (found in #440): on CUDA, plain single rows of Q8_0 [256→64], [2048→48], [2048→256] and [12288→512] differed in the last bits
+from row-invariant ones. #284 fixed the lowering (every single-matrix single-row f32 matvec takes `MV_FMA_CHAIN` in plain compiles too) and
+made `RowInvarianceTests` compare every case with a plain compile, but was only run on an RTX 4090.
+
+`RowInvarianceTests`, 396 cases each: 0 failures on CUDA and on NVIDIA Vulkan. Control on CUDA (this tree with #284's `src/Sharplight.Shaders`
+changes reverted): fails, including exactly the four Q8_0 shapes above in `IntDotMatMul`, and f32 / f16 / bf16 / FP8 / IQ cases of `MatMul` and
+`SharedInput*`.
+
+Decode step, CUDA, `BatchBench --slots 1 --sizes 1 --modes greedy --reps 200 --warmup 30 --provider cuda`, that control (base) and the
+fixed tree alternating, 4 runs each; GPU ms minimum of each run:
+
+| model | base | fixed |
+|---|---|---|
+| Qwen3-0.6B Q8_0 | 1.14 / 1.13 / 1.13 / 1.14 | 1.12 / 1.13 / 1.14 / 1.13 |
+| Qwen3-0.6B bf16 | 1.45 / 1.46 / 1.45 / 1.45 | 1.45 / 1.46 / 1.45 / 1.45 |
+| InternVL3-1B f16 | 1.08 / 1.08 / 1.08 / 1.08 | 1.08 / 1.08 / 1.08 / 1.08 |
+| Domyn-Edge-Teacher bf16 | 5.75 / 5.74 / 5.74 / 5.75 | 5.75 / 5.75 / 5.74 / 5.75 |
+| Qwen3.8-27B FP8 | 20.56 / 20.71 / 20.72 / 20.75 | 20.58 / 20.74 / 20.72 / 20.72 |
+
+## 253. Launch batches (#476): the generated elementwise / copy kernels of a dependency level run as one launch — phi-3.5-mini q4f16 decode's rotary q / k and present K / V copies take one launch per layer instead of four, GPU time 3.022 → 2.964 ms (-1.9 %), wall 3.65 → 3.58 ms, outputs bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Issue #476, follow-up of §231. Host 68a2a82ba96a, CUDA only (no Vulkan ICD on this host; Vulkan: #544). Raw data and scripts in
-`bench/results/s252/`: `ab.sh` + `ab-pro4500-cuda.log` (main, this build and this build with `SHARPLIGHT_NO_LAUNCH_BATCH=1`, alternated,
+`bench/results/s253/`: `ab.sh` + `ab-pro4500-cuda.log` (main, this build and this build with `SHARPLIGHT_NO_LAUNCH_BATCH=1`, alternated,
 `../s231/run.sh`), `bitwise.sh` (dumps every output of both builds' parity runs through OnnxBench's new `ONNXBENCH_DUMP_OUTPUTS=<dir>` and
 compares them byte for byte), `timeline-pro4500-cuda.txt` (nsys, one layer, `../s231/timeline.py`).
 
@@ -28575,7 +28596,7 @@ Per layer, between the q / k / v `matvec_sk_multi` and attention there now is on
 `batch[rotary q | rotary k | V concat | K past copy]` (g216), instead of rotary q, rotary k, the V concatenation on side lanes and the K
 concatenation after rotary k. The step start's small kernels (casts, gathers, the mask, fills) went into three or four batches.
 
-### 252.1 phi-3.5-mini q4f16 decode (`ab.sh 4`, ms)
+### 253.1 phi-3.5-mini q4f16 decode (`ab.sh 4`, ms)
 
 | round | main wall | main GPU | #476 wall | #476 GPU | no-batch wall | no-batch GPU |
 |---|---:|---:|---:|---:|---:|---:|
@@ -28587,7 +28608,7 @@ concatenation after rotary k. The step start's small kernels (casts, gathers, th
 -58 µs of GPU time per step, ~1.8 µs per layer: more than the ~1 µs per layer estimated in §231.4, because the batch also replaces the
 side lanes' late starts (§231.3) and the step start's kernels.
 
-### 252.2 Where it gains (nsys, `timeline-pro4500-cuda.txt`)
+### 253.2 Where it gains (nsys, `timeline-pro4500-cuda.txt`)
 
 | per layer | main | #476 |
 |---|---:|---:|
@@ -28600,7 +28621,7 @@ The 1.78 µs per layer times 31 layer intervals is the step's 55 µs. In the cap
 between its first small kernels and the first q / k / v matvec (the side lanes' kernels at the step start), against ~4 µs with the
 batches. The fastest step has no such wait in either build (3.4 / 3.3 µs), so the minima above do not include it.
 
-### 252.3 Correctness
+### 253.3 Correctness
 
 * Bit-identical outputs (`bitwise.sh`, CUDA, strict precision) against main d93414fb on all 14 ONNX references here: phi35-mini-q4f16
   (65 outputs: logits and the 64 present K / V), mobilenetv2-12, resnet50-v1-12, segformer-b0, vit-base-patch16-224, yolov10n, yolov8n,
