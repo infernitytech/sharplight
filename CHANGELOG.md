@@ -5,6 +5,16 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+Act-order Marlin and AWQ exllama checkpoints (#184):
+
+- Hugging Face import of GPTQ-Marlin repacks with act-order (`desc_act`, `g_idx_sort_indices`), kept as `q4z_*` / `q8z_*` with the input
+  gathered in sorted order, and of AutoAWQ `version exllama` checkpoints (GEMM layout, or the ExLlama post-init repack).
+
+torchao int4 and intx checkpoints (#185):
+
+- Hugging Face import of `Int4WeightOnlyConfig` (`plain`, `tile_packed_to_4d`), `Float8DynamicActivationInt4WeightConfig` (`plain`),
+  `IntxWeightOnlyConfig` and `Int8DynamicActivationIntxWeightConfig` safetensors, per-module configs (`FqnToConfig`) and AWQ pre-scales.
+
 Feature toggles in the tools and over segment workers (#494):
 
 - `--toggle NAME=VALUE` (CLI, AgentHost, bench tools), Studio's engine toggles, `FeatureToggles.IsValidName` / `ParseAssignment`;

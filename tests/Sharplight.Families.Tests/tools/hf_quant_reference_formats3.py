@@ -120,10 +120,11 @@ def quanto(directory, state):
 
 
 def torchao(directory, state):
-    """torchao's dequantization (f32, from the tensors the library held when it saved the checkpoint)."""
+    """torchao's dequantization (from the tensors the library held when it saved the checkpoint, see mk_tiny_quantized_formats3.py)."""
     reference = torch.load(os.path.join(directory, "torchao-reference.pt"))
     for stem, weight in reference.items():
-        yield stem, weight, {stem + suffix for suffix in ("._weight_qdata", "._weight_scale", "._weight_zero_point")}
+        yield stem, weight, {stem + suffix for suffix in ("._weight_qdata", "._weight_scale", "._weight_zero_point", "._weight_scale_and_zero",
+                                                           "._weight_act_pre_scale")}
 
 
 previous = base.dequantized
