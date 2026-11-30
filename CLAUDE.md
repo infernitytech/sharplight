@@ -126,6 +126,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   answerai-colbert-small-v1,GTE-ModernColBERT-v1,splade-cocondenser-ensembledistil,Splade_PP_en_v1}`. Studio's Search page indexes with
   either (#220: `ISearchEncoder` per kind, `.slsx` version 2 stores sparse pairs / f16 token vectors; ColBERT also fills the *Rerank* picker). Vulkan sees every GPU of the machine
   even with `CUDA_VISIBLE_DEVICES` empty: in a session without a GPU pin it to llvmpipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`).
+  ColPali / ColQwen2 (#221, section 35.2): `VisualRetrievalHfMapping` (`vlm.*` through the PaliGemma / Qwen2-VL mappings), `IVisualDocumentEmbedder`,
+  the `embed` graph with media inputs when `late_interaction.image_prompt` is set (no decode graphs). `VisualRetrievalTests`, references
+  `make_visual_retrieval_reference.py` (fedora-blackwell venv `~/venvs/colpali`, models `~/models/hf/{colpali-v1.3-hf,colqwen2-v1.0-hf}`; a full ColPali
+  reference run takes about a minute). transformers' ColQwen2 numbers image rows consecutively without `position_ids`; we use M-RoPE as trained.
   HTTP (#222): both on `/v1/embeddings` (sparse `{indices, values}`, ColBERT per-token arrays; `RetrievalApi`), ColBERT also on Jina's
   `/v1/multi-vector` and as a `reranker`; hosted `embedding` models without `task` auto-detect the kind. `RetrievalKindsApiTests` (fakes),
   `RetrievalKindsRealTests` (the two real models on the CPU; fedora-blackwell has colbertv2.0 and splade-cocondenser-ensembledistil too).

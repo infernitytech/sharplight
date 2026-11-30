@@ -185,10 +185,19 @@ public sealed class DecoderAdapter : IModelAdapter
             {
                 graphs[WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(vision, visionSrc.Weight);
             }
-            graphs[WellKnown.DecodeMultimodalGraph] = graphBuilder.BuildMultimodal(vision.DeepstackLayers.Length,
-                mediaLookahead: vision.ImageAttention != VisionParameters.CausalImageAttention,
-                slidingLayersOnly: vision.ImageAttention == VisionParameters.SlidingBidirectionalImageAttention,
-                blockBeyondWindow: vision.ImageAttention == VisionParameters.PrefixImageAttention, scaleMedia: vision.TextScaled);
+            if (graphBuilder.IsVisualEmbedder && vision.DeepstackLayers.Length > 0)
+            {
+                throw new NotSupportedException("decoder: visual retrieval models with DeepStack towers are not supported.");
+            }
+
+            if (!graphBuilder.IsVisualEmbedder)
+            {
+                graphs[WellKnown.DecodeMultimodalGraph] = graphBuilder.BuildMultimodal(vision.DeepstackLayers.Length,
+                    mediaLookahead: vision.ImageAttention != VisionParameters.CausalImageAttention,
+                    slidingLayersOnly: vision.ImageAttention == VisionParameters.SlidingBidirectionalImageAttention,
+                    blockBeyondWindow: vision.ImageAttention == VisionParameters.PrefixImageAttention, scaleMedia: vision.TextScaled);
+            }
+
             if (graphs.ContainsKey(WellKnown.DraftGraph) && graphBuilder.BuildDraftMultimodal(vision.DeepstackLayers.Length) is { } draft)
             {
                 graphs[WellKnown.DraftMultimodalGraph] = draft;
