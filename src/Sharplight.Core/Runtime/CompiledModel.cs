@@ -149,7 +149,7 @@ public sealed class CompiledModel : IDisposable
         _streamed = streamed;
         _streamMinRows = streamMinRows;
         (_forwardedInputs, _deviceOnlyOutputs) = ForwardOnDevice(graph, segments);
-        _segmentTimes = FeatureToggles.Read("SHARPLIGHT_SEGMENT_TIMING") is "1" or "true" ? new (long, int, bool, SegmentRunTimings)[segments.Length] : null;
+        _segmentTimes = (FeatureToggles.Read("SHARPLIGHT_SEGMENT_TIMING") switch { "1" or "true" => true, "0" or "false" => false, _ => options.SegmentTiming }) ? new (long, int, bool, SegmentRunTimings)[segments.Length] : null;
         _splitTimes = _segmentTimes is null ? null : new (long, double, double, double, int)[segments.Length];
         _residentIn = new int[streamBuffers];
         _residentIn.AsSpan().Fill(-1);
@@ -432,7 +432,7 @@ public sealed class CompiledModel : IDisposable
         ct.ThrowIfCancellationRequested();
         var placing = new LoadProgressCounter(placement.Compile.Progress, LoadStage.Placing, 1, graph.Name);
         var plan = PlacementPlanner.Plan(graph, placement);
-        if (Experts.ExpertPrediction.Rewrite(graph, plan) is { } predicted)
+        if (Experts.ExpertPrediction.Rewrite(graph, plan, placement.Compile.DiskExperts) is { } predicted)
         {
             // Next-layer expert prediction between the layers whose experts stay on disk: place the graph with the prediction nodes.
             graph = predicted;
@@ -1125,7 +1125,7 @@ public sealed class CompiledModel : IDisposable
     }
 
     /// <summary>
-    /// With <c>SHARPLIGHT_SEGMENT_TIMING=1</c>, the host time per run of every segment since the last call (inputs, execution and the outputs
+    /// With <see cref="CompileOptions.SegmentTiming"/> (or <c>SHARPLIGHT_SEGMENT_TIMING=1</c>), the host time per run of every segment since the last call (inputs, execution and the outputs
     /// later segments read; an asynchronous segment's device time shows where it is waited for), one line per segment; else null. Clears the times.
     /// </summary>
     public string? TakeSegmentTimings()

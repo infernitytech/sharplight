@@ -8,7 +8,8 @@ namespace Sharplight.Runtime.Experts;
 /// read, 32 reads in flight and all 8 ranks give 2.9 → 5.3 tok/s; where the reads are bandwidth-bound every extra byte costs time).
 /// </summary>
 /// <remarks>
-/// <c>SHARPLIGHT_EXPERT_READ_AUTO=0</c> turns it off; an explicit <c>SHARPLIGHT_EXPERT_READ_DEPTH</c> keeps the depth, an explicit
+/// <c>SHARPLIGHT_EXPERT_READ_AUTO=0</c> turns it off; a depth asked for (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>, or
+/// <c>SHARPLIGHT_EXPERT_READ_DEPTH</c>) keeps the depth, an explicit
 /// <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> / <c>SHARPLIGHT_EXPERT_PREDICT_MASS</c> the ranks. Only a store that owns its reader tunes it.
 /// </remarks>
 public static class ExpertReadTuning
@@ -33,7 +34,11 @@ public static class ExpertReadTuning
     public static bool IsEnabled => FeatureToggles.Read(Variable) is not ("0" or "off" or "false");
 
     /// <summary>Whether the depth is the tuning's to choose (<c>SHARPLIGHT_EXPERT_READ_DEPTH</c> is unset).</summary>
-    public static bool ChoosesDepth => IsEnabled && !(int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_READ_DEPTH"), out int d) && d > 0);
+    public static bool ChoosesDepth => IsEnabled && ExpertReaders.DepthOverride is null;
+
+    /// <summary>Whether the depth is the tuning's to choose for a store that asked for <paramref name="requestedDepth"/> (null: none).</summary>
+    /// <param name="requestedDepth">The store's <see cref="ExpertStore.ReadDepth"/>.</param>
+    public static bool ChoosesDepthFor(int? requestedDepth) => ChoosesDepth && requestedDepth is null;
 
     /// <summary>Whether the ranks are the tuning's to choose (neither <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> nor <c>SHARPLIGHT_EXPERT_PREDICT_MASS</c> is set).</summary>
     public static bool ChoosesRanks

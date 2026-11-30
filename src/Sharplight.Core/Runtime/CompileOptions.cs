@@ -49,16 +49,31 @@ public sealed record CompileOptions
     public MatrixPrecision MatrixPrecision { get; init; } = MatrixPrecisionFromEnvironment();
 
     /// <summary>
-    /// The matrix precision selected by the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
+    /// The matrix precision selected by the feature toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
     /// <c>strict</c>, case-insensitive); <see cref="MatrixPrecision.Strict"/> when it is unset or holds another value.
     /// </summary>
-    public static MatrixPrecision MatrixPrecisionFromEnvironment()
+    public static MatrixPrecision MatrixPrecisionFromEnvironment() => MatrixPrecisionOverride() ?? MatrixPrecision.Strict;
+
+    /// <summary>
+    /// The matrix precision forced for the process by the feature toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
+    /// <c>strict</c>, case-insensitive), or null when it is unset or holds another value. Loads (<see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>)
+    /// take it as a measurement override of their setting.
+    /// </summary>
+    public static MatrixPrecision? MatrixPrecisionOverride()
         => FeatureToggles.Read("SHARPLIGHT_MATRIX_PRECISION")?.ToLowerInvariant() switch
         {
             "fast" => MatrixPrecision.Fast,
             "full" => MatrixPrecision.Full,
-            _ => MatrixPrecision.Strict,
+            "strict" => MatrixPrecision.Strict,
+            _ => null,
         };
+
+    /// <summary>
+    /// Whether the compiled model times every segment's runs (host time per run; device, submit and wait times where the provider reports them)
+    /// for <see cref="CompiledModel.TakeSegmentTimings"/>; a little host work per segment and run. Default false; the feature toggle
+    /// <c>SHARPLIGHT_SEGMENT_TIMING=1|0</c> overrides it for measurements.
+    /// </summary>
+    public bool SegmentTiming { get; init; }
 
     /// <summary>
     /// Steps of up to this many activation rows compute every row bit-identically to a step of that row alone (0: no such

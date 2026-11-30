@@ -111,26 +111,31 @@ public sealed class DiskExpertPredictionTests
     }
 
     [Fact]
+    public void NoPredictionLayersAddNoPredictionNodes()
+    {
+        // TaskLoadOptions.ExpertPredictionLayers = 0: the experts stay on disk, nothing is predicted.
+        using var file = new FileWeights();
+        var graph = BuildGraph(file, out _, out long denseBytes);
+        using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4)) { PredictionLayers = 0 };
+        using var disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
+
+        Assert.Equal(Layers, disk.Plan.DiskExpertGroups.Count);
+        Assert.DoesNotContain(disk.Graph.Nodes, n => n.Op == StandardOps.ExpertPrefetch);
+    }
+
+    [Fact]
     public void PredictionsTwoLayersAheadReadAheadWithoutChangingTheOutput()
     {
-        // Set for the compile only (the rewrite reads it); the tests of this class run one after another.
-        Environment.SetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_AHEAD", "2");
+        // TaskLoadOptions.ExpertPredictionLayers = 2 (SHARPLIGHT_EXPERT_PREDICT_AHEAD=2 as a toggle).
         using var file = new FileWeights();
         var graph = BuildGraph(file, out var x, out long denseBytes);
         using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
         using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
-        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4));
+        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4)) { PredictionLayers = 2 };
         using var resident = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, null));
-        CompiledModel disk;
-        try
-        {
-            disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_AHEAD", null);
-        }
-
+        var disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
         using (disk)
         {
             // Layer 0 predicts layers 1 and 2 (nearest first), layer 1 predicts layer 2.

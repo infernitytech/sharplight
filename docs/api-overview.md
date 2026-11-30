@@ -1177,6 +1177,13 @@ foreach (var set in store?.ArtifactSets ?? [])
   A value set from code wins over the environment variable of the same name, which remains the fallback. Most toggles are read once,
   so changing one that was already read to another value throws `InvalidOperationException` instead of being ignored.
   `FeatureToggles.InEffect` lists the toggles read with a value.
+  Choices made per model or deployment are typed properties instead (#493), with the toggle of the same meaning only as a process-wide
+  measurement override: `DeviceOptions.Threads` (CPU kernel threads; `SHARPLIGHT_CPU_THREADS` is the default for devices opened without it),
+  `TaskLoadOptions.MatrixPrecision` (`SHARPLIGHT_MATRIX_PRECISION`), `.ExpertReadDepth` (`SHARPLIGHT_EXPERT_READ_DEPTH`),
+  `.ExpertPredictionLayers` 0 / 1 / 2 (`SHARPLIGHT_EXPERT_PREDICT`, `_PREDICT_AHEAD`), `.ReservePerSegment` (`SHARPLIGHT_SEGMENT_RESERVE_MIB`),
+  `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`), next to the older `BlockScaledFp8`, `ReservePerDevice`,
+  `LlmLoadOptions.DeviceSampling` / `RecurrentStateType` and `EngineOptions.StepFloor` / `KvAdmission` / `TileAwarePrompts` /
+  `BatchTokensPerSequence`.
 - No provider assumes a memory topology or size: memory types, staging sizes and blocks adapt to the device, and
   `DeviceOptions.MemoryLimits` (or `SHARPLIGHT_LIMIT_*`) simulates smaller hardware; see [hardware.md](hardware.md) for each
   provider's requirements and fallbacks.

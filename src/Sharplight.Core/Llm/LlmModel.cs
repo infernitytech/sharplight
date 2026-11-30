@@ -119,6 +119,9 @@ public sealed class LlmModel : IDisposable
             DisabledFeatures = new HashSet<string>(load.DisabledFeatures, StringComparer.Ordinal),
             BlockScaledFp8 = load.BlockScaledFp8,
             AllowReducedPrecision = load.AllowReducedPrecision,
+            MatrixPrecision = load.MatrixPrecision,
+            SegmentTiming = load.SegmentTiming,
+            ReservePerSegment = load.ReservePerSegment,
             ExactSingleRowActivations = load.ExactSingleRowActivations,
             Log = load.Log,
             Progress = load.Progress,
@@ -127,6 +130,8 @@ public sealed class LlmModel : IDisposable
             ExpertCacheBytes = load.ExpertCacheBytes,
             ExpertPrefillOnDevices = load.ExpertPrefillOnDevices,
             ExpertDecodeSplit = load.ExpertDecodeSplit,
+            ExpertReadDepth = load.ExpertReadDepth,
+            ExpertPredictionLayers = load.ExpertPredictionLayers,
         };
         var tokenizer = model.CreateTokenizer();
         return new LlmModel(model.Definition, model.Source, tokenizer, options, ownsDefinition: false, model.SharedWeights, model.Architectures, model);
@@ -274,7 +279,7 @@ public sealed class LlmModel : IDisposable
         int maskToken = DiffusionMaskToken();
         int context = DiffusionContext(null);
         var runner = PackedBatchRunner.Compile(Definition, WellKnown.DenoiseGraph, WellKnown.LogitsOutput, [.. _options.Devices], _options.Fallback, context, 1,
-            _options.CompileDisabledFeatures(), CacheFor, _options.Log);
+            _options.CompileDisabledFeatures(), CacheFor, _options.Log, _options.CompileMatrixPrecision());
         ReportReady(WellKnown.DenoiseGraph);
         return new DiffusionGenerator(runner, Tokenizer, maskToken, Definition.Property(WellKnown.DiffusionShiftLogits, false));
     }
@@ -287,7 +292,7 @@ public sealed class LlmModel : IDisposable
     {
         int maskToken = DiffusionMaskToken();
         var runner = PackedBatchRunner.Compile(Definition, WellKnown.DenoiseGraph, WellKnown.LogitsOutput, [.. _options.Devices], _options.Fallback, context,
-            Math.Max(1, slots), _options.CompileDisabledFeatures(), CacheFor, _options.Log);
+            Math.Max(1, slots), _options.CompileDisabledFeatures(), CacheFor, _options.Log, _options.CompileMatrixPrecision());
         ReportReady(WellKnown.DenoiseGraph);
         return new Serving.DiffusionBatchDecoder(runner, Math.Max(1, slots), context, maskToken, Definition.Property(WellKnown.DiffusionShiftLogits, false));
     }
@@ -848,6 +853,7 @@ public sealed class LlmModel : IDisposable
         Devices = DevicesWithLimit(memoryLimit),
         Fallback = _options.Fallback,
         ReservePerDevice = _options.ReservePerDevice ?? (memoryLimit is null ? DefaultReserve : 0),
+        ReservePerSegment = _options.PlacementReservePerSegment(),
         Compile = new CompileOptions
         {
             MaxTokens = maxTokens ?? BatchTokens,
@@ -857,6 +863,8 @@ public sealed class LlmModel : IDisposable
                 : new Dictionary<string, long> { ["R"] = rowBound, [WellKnown.EncoderSymbol] = MaxSourceTokens(contextLength) },
             DisabledFeatures = _options.CompileDisabledFeatures(),
             AllowReducedPrecision = _options.AllowReducedPrecision,
+            MatrixPrecision = _options.CompileMatrixPrecision(),
+            SegmentTiming = _options.SegmentTiming,
             ExactSingleRowActivations = _options.ExactSingleRowActivations,
             CacheFor = CacheFor,
             Progress = _options.Progress,
@@ -1089,7 +1097,7 @@ public sealed class LlmModel : IDisposable
         var sw = Stopwatch.StartNew();
         Architectures.TryFindMultimodal(Definition.Architecture, out var multimodal);
         var enc = VisionEncoder.Create(Definition, [.. _options.Devices], _options.Fallback, _options.ImageTokens,
-            _options.CompileDisabledFeatures(), CacheFor, multimodal);
+            _options.CompileDisabledFeatures(), CacheFor, multimodal, _options.CompileMatrixPrecision());
         _options.Log?.Invoke($"Compiled '{WellKnown.VisionEncodeGraph}' (up to {enc.MaxPatches / enc.Parameters.MergeUnit} image tokens) in {sw.ElapsedMilliseconds} ms\n{enc.Compiled.Plan.Describe()}");
         return enc;
     }
