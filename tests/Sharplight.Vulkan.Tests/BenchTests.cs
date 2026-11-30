@@ -476,6 +476,55 @@ public sealed class BenchTests
         Console.WriteLine($"BENCH encoder attention H={heads} D={d} T={rows} {Gpu.Device!.Info.Name}: {ms,9:F3} ms\n{rep}");
     }
 
+    /// <summary>
+    /// Activation x activation products (bmm, #464): the f32 SIMT kernel (split-f16 GEMMs off) against the per-call split-f16 GEMM
+    /// (strict) and its single-product form (fast precision); A transposed as in RAFT's correlation volume. The split form only
+    /// runs where the lowering's size gate admits the shape (the launch names say which ran).
+    /// </summary>
+    [Theory]
+    [InlineData(7800, 256, 7800)]
+    [InlineData(4096, 256, 4096)]
+    [InlineData(4096, 64, 4096)]
+    [InlineData(2048, 256, 2048)]
+    [InlineData(2048, 64, 2048)]
+    [InlineData(1024, 256, 1024)]
+    [InlineData(1024, 64, 1024)]
+    [InlineData(512, 256, 512)]
+    [InlineData(512, 64, 512)]
+    [InlineData(256, 256, 256)]
+    [InlineData(256, 64, 256)]
+    [InlineData(197, 64, 197)]
+    [InlineData(4096, 64, 256)]
+    [InlineData(4096, 512, 64)]
+    public void Bmm(int rows, int k, int columns)
+    {
+        RequireBenchVulkanOrCuda();
+        foreach (var (name, precision, split) in new[] { ("simt", MatrixPrecision.Strict, false), ("strict", MatrixPrecision.Strict, true), ("fast", MatrixPrecision.Fast, true) })
+        {
+            var tg = new TG();
+            var a = tg.InF("a", 1, k, rows);
+            var b = tg.InF("b", 1, k, columns);
+            tg.B.Output("y", tg.B.Emit1("BatchMatMul", [a, b], Attributes.From(("trans_a", true), ("alpha", 0.0625f))));
+            using var m = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = Gpu.Device! }],
+                Compile = new CompileOptions { MaxTokens = 1, MatrixPrecision = precision, SplitHalfMatMul = split },
+                ReservePerDevice = 0,
+            });
+            Feed(m, a, (long)k * rows);
+            Feed(m, b, (long)k * columns);
+            var warm = System.Diagnostics.Stopwatch.StartNew();
+            while (warm.ElapsedMilliseconds < 500)
+            {
+                Profile(m, 1);
+            }
+
+            var (ms, rep) = Profile(m, 1, 50);
+            double tflop = 2.0 * rows * columns * k * 1e-12;
+            Console.WriteLine($"BENCH bmm {rows}x{k}x{columns} {name,-6} {ms * 1000,9:F1} us {tflop / (ms * 1e-3),7:F1} TFLOP/s\n{rep}");
+        }
+    }
+
     [Fact]
     public void ConvLayers()
     {

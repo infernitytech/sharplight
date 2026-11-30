@@ -183,6 +183,93 @@ public sealed class UpdatesViewModelTests
     }
 
     [Fact]
+    public async Task Settings_ReopensTheDialog_AfterLater_DuringTheDownload_AndWhenReady()
+    {
+        using var services = new TestServices();
+        services.Updates.Result = UpdateCheckResult.Found(s_offer);
+        services.Updates.HoldDownload = true;
+        using var updates = new UpdatesViewModel(services.Services);
+        Assert.False(updates.ShowOfferCommand.CanExecute(null));
+        await updates.CheckNowCommand.ExecuteAsync(null);
+        updates.LaterCommand.Execute(null);
+
+        Assert.Equal("Download and install…", updates.ShowOfferText);
+        updates.ShowOfferCommand.Execute(null);
+        Assert.True(updates.IsDialogOpen);
+
+        var download = updates.DownloadCommand.ExecuteAsync(null);
+        updates.LaterCommand.Execute(null);
+        Assert.Equal("Show download…", updates.ShowOfferText);
+        await updates.CheckAsync(manual: true);
+        Assert.True(updates.IsDialogOpen);
+
+        updates.LaterCommand.Execute(null);
+        services.Updates.FinishDownload();
+        await download;
+        Assert.Equal("Restart to update…", updates.ShowOfferText);
+        await updates.CheckNowCommand.ExecuteAsync(null);
+        Assert.True(updates.IsDialogOpen);
+        Assert.True(updates.IsReady);
+        Assert.Contains("restart", updates.StatusText);
+    }
+
+    [Fact]
+    public async Task ManualCheck_DuringAnAutomaticOne_TakesOverItsResult()
+    {
+        using var services = new TestServices();
+        services.Updates.Result = UpdateCheckResult.Found(s_offer);
+        using var updates = new UpdatesViewModel(services.Services);
+        await updates.CheckAsync(manual: false);
+        updates.LaterCommand.Execute(null);
+        services.Updates.CheckGate = new TaskCompletionSource();
+
+        var automatic = updates.CheckAsync(manual: false);
+        await updates.CheckAsync(manual: true);
+        services.Updates.CheckGate.SetResult();
+        await automatic;
+
+        Assert.True(updates.IsDialogOpen);
+    }
+
+    [Fact]
+    public async Task AcceptedDowngrade_OpensTheDialog_AndSurvivesAnotherCheck()
+    {
+        using var services = new TestServices();
+        var older = new UpdateOffer("0.1.0", null, 0, IsDowngrade: true);
+        services.Updates.Result = UpdateCheckResult.Found(older);
+        using var updates = new UpdatesViewModel(services.Services);
+        await updates.CheckNowCommand.ExecuteAsync(null);
+        Assert.False(updates.IsDialogOpen);
+
+        updates.ConfirmDowngradeCommand.Execute(null);
+
+        Assert.True(updates.IsDialogOpen);
+        Assert.Equal("Downgrade", updates.OfferHeading);
+        await updates.DownloadCommand.ExecuteAsync(null);
+        await updates.CheckNowCommand.ExecuteAsync(null);
+        Assert.False(updates.HasDowngradeOffer);
+        Assert.True(updates.IsReady);
+        updates.RestartCommand.Execute(null);
+        Assert.Equal(older, services.Updates.Applied);
+    }
+
+    [Fact]
+    public async Task WithdrawnOffer_ClosesTheDialog()
+    {
+        using var services = new TestServices();
+        services.Updates.Result = UpdateCheckResult.Found(s_offer);
+        using var updates = new UpdatesViewModel(services.Services);
+        await updates.CheckAsync(manual: false);
+        await updates.DownloadCommand.ExecuteAsync(null);
+        services.Updates.Result = UpdateCheckResult.UpToDate;
+
+        await updates.CheckAsync(manual: false);
+
+        Assert.False(updates.IsDialogOpen);
+        Assert.False(updates.IsReady);
+    }
+
+    [Fact]
     public void SettingsPage_ShowsVersionAndChannel()
     {
         using var services = new TestServices();
@@ -205,23 +292,34 @@ public sealed class UpdatesViewModelTests
         try
         {
             var dialog = window.FindControl<Panel>("UpdateDialog")!;
+            var view = window.FindControl<UpdateView>("UpdateView")!;
             Assert.False(dialog.IsVisible);
 
             await viewModel.Updates.CheckAsync(manual: true);
             await HeadlessApp.RenderAsync(window);
 
             Assert.True(dialog.IsVisible);
-            Assert.True(window.FindControl<Button>("UpdateDownloadButton")!.IsVisible);
-            Assert.False(window.FindControl<Button>("UpdateRestartButton")!.IsVisible);
+            Assert.True(view.FindControl<Button>("UpdateDownloadButton")!.IsVisible);
+            Assert.False(view.FindControl<Button>("UpdateRestartButton")!.IsVisible);
             Assert.NotEmpty(dialog.GetVisualDescendants().OfType<MarkdownView>());
 
             await viewModel.Updates.DownloadCommand.ExecuteAsync(null);
             await HeadlessApp.RenderAsync(window);
-            Assert.True(window.FindControl<Button>("UpdateRestartButton")!.IsVisible);
+            Assert.True(view.FindControl<Button>("UpdateRestartButton")!.IsVisible);
 
             viewModel.Updates.LaterCommand.Execute(null);
             await HeadlessApp.RenderAsync(window);
             Assert.False(dialog.IsVisible);
+
+            viewModel.Settings.ShowTab(SettingsTab.Updates);
+            await viewModel.OpenSettingsAsync();
+            await HeadlessApp.RenderAsync(window);
+            var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ShowUpdateButton");
+            Assert.True(button.IsEffectivelyVisible);
+            Assert.True(button.IsEffectivelyEnabled);
+            button.Command!.Execute(button.CommandParameter);
+            await HeadlessApp.RenderAsync(window);
+            Assert.True(dialog.IsVisible);
             Assert.Empty(sink.Messages);
         }
         finally

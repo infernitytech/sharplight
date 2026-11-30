@@ -6,7 +6,7 @@ using Sharplight.Studio.Services.Updates;
 namespace Sharplight.Studio.ViewModels.Updates;
 
 /// <summary>
-/// Update state shared by the "update available" dialog and the Settings section: the automatic and manual checks, the offer with its
+/// Update state shared by the update dialog and the Settings section: the automatic and manual checks, the offer with its
 /// release notes, the download and the restart that installs it.
 /// </summary>
 internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
@@ -19,6 +19,7 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private bool _initializing = true;
     private bool _started;
+    private bool _manualCheck;
     private string? _declinedDowngrade;
 
     public UpdatesViewModel(StudioServices services, TimeProvider? time = null, TimeSpan? interval = null)
@@ -111,17 +112,18 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
 
     /// <summary>The newer version found by the last check; null when none.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasOffer), nameof(OfferTitle), nameof(ReleaseNotes), nameof(HasReleaseNotes), nameof(CanDownload))]
-    [NotifyCanExecuteChangedFor(nameof(DownloadCommand))]
+    [NotifyPropertyChangedFor(nameof(HasOffer), nameof(OfferTitle), nameof(ReleaseNotes), nameof(HasReleaseNotes), nameof(CanDownload),
+        nameof(OfferHeading))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadCommand), nameof(ShowOfferCommand))]
     public partial UpdateOffer? Offer { get; set; }
 
-    /// <summary>The "update available" dialog is open.</summary>
+    /// <summary>The update dialog is open.</summary>
     [ObservableProperty]
     public partial bool IsDialogOpen { get; set; }
 
     /// <summary>The package is downloading.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanDownload), nameof(CanSwitchChannel))]
+    [NotifyPropertyChangedFor(nameof(CanDownload), nameof(CanSwitchChannel), nameof(ShowOfferText))]
     [NotifyCanExecuteChangedFor(nameof(DownloadCommand), nameof(CheckNowCommand))]
     public partial bool IsDownloading { get; set; }
 
@@ -131,7 +133,7 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
 
     /// <summary>The package is downloaded; restarting installs it.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanDownload))]
+    [NotifyPropertyChangedFor(nameof(CanDownload), nameof(ShowOfferText))]
     [NotifyCanExecuteChangedFor(nameof(RestartCommand), nameof(DownloadCommand))]
     public partial bool IsReady { get; set; }
 
@@ -144,6 +146,12 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
 
     /// <summary>The download button is offered.</summary>
     public bool CanDownload => HasOffer && !IsDownloading && !IsReady;
+
+    /// <summary>Text of the Settings button that opens the update dialog.</summary>
+    public string ShowOfferText => IsReady ? "Restart to update…" : IsDownloading ? "Show download…" : "Download and install…";
+
+    /// <summary>Dialog heading: "Update available", or "Downgrade" for an accepted older release.</summary>
+    public string OfferHeading => Offer is { IsDowngrade: true } ? "Downgrade" : "Update available";
 
     /// <summary>Dialog title text: "Sharplight Studio 0.2.7 is available".</summary>
     public string OfferTitle => Offer is { IsDowngrade: true } older ? $"Sharplight Studio {older.Version} (downgrade from {CurrentVersion})"
@@ -171,7 +179,10 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         return RunAsync(_lifetime.Token);
     }
 
-    /// <summary>Runs one check; <paramref name="manual"/> checks report "up to date" and open the dialog for an offer.</summary>
+    /// <summary>
+    /// Runs one check; <paramref name="manual"/> checks report "up to date" and open the dialog for an offer. A manual check during an
+    /// automatic one takes over its result, and one during a download shows the download.
+    /// </summary>
     public async Task CheckAsync(bool manual)
     {
         if (!IsSupported)
@@ -182,15 +193,18 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
 
         if (IsChecking || IsDownloading)
         {
+            _manualCheck |= manual && IsChecking;
+            IsDialogOpen |= manual && IsDownloading;
             return;
         }
 
         IsChecking = true;
+        _manualCheck = manual;
         Error = null;
         try
         {
             var result = await _services.Updates.CheckAsync(SelectedChannelName, _lifetime.Token);
-            Apply(result, manual);
+            Apply(result, _manualCheck);
         }
         catch (OperationCanceledException)
         {
@@ -207,6 +221,20 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
     {
         _lifetime.Cancel();
         _lifetime.Dispose();
+    }
+
+    partial void OnOfferChanged(UpdateOffer? oldValue, UpdateOffer? newValue)
+    {
+        if (oldValue?.Version != newValue?.Version)
+        {
+            IsReady = false;
+            Error = null;
+        }
+
+        if (newValue is null)
+        {
+            IsDialogOpen = false;
+        }
     }
 
     partial void OnAutoCheckChanged(bool value)
@@ -227,7 +255,6 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         _services.Settings.Update(settings => settings with { UpdateChannel = UpdateChannels.Key(value.Kind) });
         Offer = null;
         DowngradeOffer = null;
-        IsReady = false;
         HasNoRelease = false;
         _declinedDowngrade = null;
         if (IsSupported)
@@ -255,7 +282,8 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (result.Offer is { IsDowngrade: true } older)
+        // A downgrade the user already accepted is handled like any offer below.
+        if (result.Offer is { IsDowngrade: true } older && older.Version != Offer?.Version)
         {
             Offer = null;
             if (older.Version == _declinedDowngrade)
@@ -277,8 +305,7 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         {
             bool isNew = Offer?.Version != offer.Version;
             Offer = offer;
-            IsReady = IsReady && !isNew;
-            StatusText = $"Version {offer.Version} is available.";
+            StatusText = IsReady ? ReadyText(offer) : $"Version {offer.Version} is available.";
             if (manual || isNew)
             {
                 IsDialogOpen = true;
@@ -290,6 +317,8 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         Offer = null;
         StatusText = $"Studio {CurrentVersion} is up to date.";
     }
+
+    private static string ReadyText(UpdateOffer offer) => $"Version {offer.Version} is ready: restart Studio to install it.";
 
     private async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -333,7 +362,7 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
             await _services.Updates.DownloadAsync(offer, progress, _lifetime.Token);
             DownloadPercent = 100;
             IsReady = true;
-            StatusText = $"Version {offer.Version} is ready: restart Studio to install it.";
+            StatusText = ReadyText(offer);
         }
         catch (OperationCanceledException)
         {
@@ -342,6 +371,7 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         catch (Exception error)
         {
             Error = $"The download failed: {error.Message}";
+            StatusText = Error;
         }
         finally
         {
@@ -364,10 +394,11 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         catch (Exception error)
         {
             Error = $"The update could not be installed: {error.Message}";
+            StatusText = Error;
         }
     }
 
-    /// <summary>Accepts the downgrade: the older release becomes the offer, which is then downloaded and installed like any update.</summary>
+    /// <summary>Accepts the downgrade: the older release becomes the offer and is shown in the update dialog like any update.</summary>
     [RelayCommand]
     private void ConfirmDowngrade()
     {
@@ -379,7 +410,7 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         _declinedDowngrade = null;
         DowngradeOffer = null;
         Offer = older;
-        IsReady = false;
+        IsDialogOpen = true;
         StatusText = $"Version {older.Version} (a downgrade) is ready to download.";
     }
 
@@ -396,6 +427,10 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         DowngradeOffer = null;
         StatusText = $"Staying on {CurrentVersion} until the {SelectedChannel.Title} channel catches up (it is at {older.Version}).";
     }
+
+    /// <summary>Opens the update dialog for the current offer (Settings), with its notes, download progress and restart.</summary>
+    [RelayCommand(CanExecute = nameof(HasOffer))]
+    private void ShowOffer() => IsDialogOpen = HasOffer;
 
     /// <summary>Closes the dialog; the offer stays visible in Settings.</summary>
     [RelayCommand]

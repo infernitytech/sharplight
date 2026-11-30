@@ -336,8 +336,9 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
     ppocrv5-det b8 -2.5 %) and plain fused elementwise kernels (any outer strides, §120); GEMM-fed concatenations still copy
     (#462, no measured model has one at batch > 1);
   - convnext b8 1.5x strict (low-K GEMMs, split-K reductions; it has no data concatenations, §226); raft-large on CUDA
-    (§228): strict 0.86x / fast 0.61x of TensorRT after the softmax-weighted-sum fold and 128 x 128 bmm tiles; left: the correlation
-    bmm on SIMT in both precisions (1.28 ms, #464) and 73 of its 129 concatenations, 48 of them ConvGRU copies of a shared input (#465);
+    (§228): strict 0.86x / fast 0.61x of TensorRT after the softmax-weighted-sum fold and 128 x 128 bmm tiles; the correlation bmm
+    runs on the tensor cores with operands split per call (§246, #464: 1.33 -> 0.94 ms strict, 1.29 -> 0.36 ms fast; model -1 % / -4 %;
+    Vulkan unmeasured, #531); left: 73 of its 129 concatenations, 48 of them ConvGRU copies of a shared input (#465);
   - `fes` serves head sizes up to 256 and `ConcurrentWorkgroups` comes from the compute-unit query (§210, #73; Vulkan RTX 4090 §239);
     not yet timed on an integrated RADV GPU (#514);
   - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; CPU vit b8 1.03x of ORT CPU after the
@@ -498,7 +499,7 @@ is the opt-in TF32-class mode for f32 GEMMs, convs and encoder attention on Vulk
 of row-scaled 11-bit inputs per multiply-add instead of the strict three-product split. Its error against an f64
 reference is 5.6-6.8e-4 (ORT TF32: 5.5-7.9e-4). It is 1.1-2.2x faster than strict on encoders, and matches or beats ORT's
 TF32 default on vit, whisper, bert, convnext and resnet50. `AllowReducedPrecision` takes precedence when both are set.
-Devices without f16 matrix units keep strict. Open: the q4 decoders and the SIMT bmm (raft, #464) do not use it yet.
+Devices without f16 matrix units keep strict. Large single-batch bmms (raft) take it through per-call split operands (§246). Open: the q4 decoders do not use it yet.
 
 `MatrixPrecision.Full` (`SHARPLIGHT_MATRIX_PRECISION=full`, §208) is the opt-in in the other direction: strict, and matmuls on f16 / bf16
 weights keep f32-accurate activations on the GPU (split activations, two tensor-core products). It takes 1.1-2.4x the default's prefill
