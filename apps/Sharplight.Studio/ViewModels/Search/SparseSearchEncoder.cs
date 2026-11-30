@@ -34,7 +34,7 @@ internal sealed class SparseSearchEncoder(ISparseEmbedder embedder) : ISearchEnc
     /// <inheritdoc/>
     public async Task<SearchVector> EncodeQueryAsync(string query, CancellationToken cancellationToken)
     {
-        var result = await embedder.EmbedAsync([query], cancellationToken: cancellationToken).ConfigureAwait(false);
+        var result = await embedder.EmbedAsync([query], new SparseEmbeddingOptions { Query = true }, cancellationToken).ConfigureAwait(false);
         return new SearchVector([], result.Vectors[0]);
     }
 

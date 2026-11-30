@@ -7,4 +7,9 @@ public sealed record SparseEmbeddingOptions
     public bool Truncate { get; init; } = true;
     /// <summary>Keep only the this many largest weights per vector (index pruning); null = every non-zero weight.</summary>
     public int? MaxEntries { get; init; }
+    /// <summary>
+    /// Embed the texts as search queries (false: as documents, the default). Asymmetric models encode the two differently: the "query" /
+    /// "document" prompts, and the inference-free query side of OpenSearch's doc-only models (tokens weighted by a table, no model pass).
+    /// </summary>
+    public bool Query { get; init; }
 }
