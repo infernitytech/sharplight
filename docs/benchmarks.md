@@ -26234,3 +26234,48 @@ Accuracy (`DebertaTests` on CUDA, max |row − reference| / max |reference|, `fa
 PackedSequenceTests 30/30, FullAttentionTests / LookaheadAttentionTests / SimtEncoderFlashCodeTests 104/104 (with PackedSequenceTests),
 Embeddings.Tests 126 (0 failed, 72 skipped for missing models). Vulkan wasn't run: this host has no working Vulkan ICD. Raw data:
 `bench/results/s225` (CUDA trace of PackedSequenceTests, nsys kernel sums of deberta-v3-base for both kernels).
+
+## 226. Convolutions store into batch-strided concatenation slices (`Y_GAP`): ppocrv5-det b8 GPU time 71.0 → 69.2 ms (-2.5 %; concat copies 24 → 12 launches per pass); no other surveyed model has conv-fed concatenations at batch > 1 (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #424 (split from #73). `PlanConcatSlices` (`GraphLowerer.ConcatSlices.cs`, #7 / §120) computed concatenation inputs in their
+output slices only when the slice was contiguous (every axis before the concatenation axis of extent 1, i.e. batch 1) or when the
+producer was a plain fused elementwise kernel or a Resize. At batch > 1 every concatenation fed by a convolution still copied.
+
+Change:
+- Every 2-D convolution store (`conv_cm`, `conv_cl`, `conv_gemm`, `conv_splitk_reduce`, `conv_dw`, `conv_narrow`) adds
+  `n · Y_GAP` to its y index (`conv_epilogue.slang`). `Y_GAP` is the number of elements between the end of one batch item and the
+  start of the next. It defaults to 0, so default compiles are unchanged. The fused residual (`EPI_RES`) and the split-K workspace
+  stay dense, and kernels writing the workspace (SPLITK > 1, or every variant once one splits) get no gap; their reduce does.
+  `ConvOutputGap(y)` derives the gap from the slice's strides and throws if a batch item is not dense.
+- `PlanConcatSlices` accepts conv outputs, alone or with their fused epilogue group (`LoweringUnit.ConvHead`), as batch-strided
+  producers. Before, a batch-strided slice also needed the concatenation to be its only reader. Now Conv, Pool and Resize may read it
+  too (`s_stridedReaders`): they take input 0 through all four strides. That is what HGNet / DenseNet blocks need, where each conv
+  output feeds both the next conv and the block's concatenation. Any other reader (elementwise ops, residual adds) still makes the
+  slice a copy.
+
+Which models it applies to (`bench/results/s226/concats2.py` lists each concatenation's producers through Identity / BN / ReLU):
+convnext has no data concatenations. segformer-b0's head concatenation is fed by Resizes, already in place since §120. modnet's are
+BatchNorm / InstanceNorm halves. yolov8n / yolov10n / densenet-9 / u2netp have a fixed batch of 1, where slices were already
+contiguous. ppocrv5-det (PP-OCRv5 server detector, HGNetV2 backbone with dynamic batch) concatenates Conv-BN-ReLU outputs in every
+block. References written with ORT CPU at 640 x 640 / 512 x 512 (`bench/results/s226/refs.py`). GPU time = `gpuMinMs` of
+`OnnxBench <manifest> cuda --batch B`, main vs branch interleaved twice (`bench/results/s226/ab.sh`), all runs parity-ok:
+
+| model | batch | main | #424 | |
+|---|---:|---:|---:|---:|
+| ppocrv5-det | 1 | 9.50 / 9.51 ms | 9.50 / 9.51 ms | = |
+| ppocrv5-det | 8 | 70.96 / 71.08 ms | 69.15 / 69.30 ms | -2.5 % |
+| modnet | 8 | 22.00 / 22.02 ms | 21.97 / 22.05 ms | = (no conv-fed concatenations) |
+| segformer-b0 | 8 | 14.65 / 14.65 ms | 14.61 / 14.64 ms | = (Resize slices, §120) |
+
+Profile of ppocrv5-det b8 (`--profile`, 3 passes): concat copies 24 launches / 7.41 ms → 12 / 1.59 ms. A first version that kept the
+single-reader rule gained only 0.6 % (70.50 / 70.67 ms, `ab-first-single-reader.txt`), because every HGNet slice but the last also
+feeds the next conv. The remaining copies have Add, MaxPool or FPN-branch producers, or readers outside `s_stridedReaders`.
+
+Tests: `ConcatSliceConvTests` (Sharplight.Vulkan.Tests, new). Two feature levels over a symbolic batch, run at batch 3, batch 3 again
+with other inputs (arena reuse) and batch 1, against the CPU oracle, with the default kernels (`conv_cm` split-f16, direct and
+split-K), without matrix features (`conv_gemm` + reduce, `conv_dw`, `conv_narrow`) and in reduced precision (`conv_cl` direct and
+split-K). Chained slices are read by the next conv and by a max pool. Each case asserts from the profile that no concat launch ran;
+in the shared-input case one input is also read by a Mul, so that concatenation copies. Returning gap 0 from `ConvOutputGap`
+fails all four cases. On CUDA: ConvTests, ConvMatrixTests, ConvEpilogueTests, ConvChannelsLastTests, Conv1dTests, ResizeTests,
+ViewTests, PoolTests, FusionTests and ConcatSliceConvTests 300 / 300. Vulkan was not run: this host has no working Vulkan ICD. The
+GEMM stores (MatMul-fed concatenations) are #462: none of the measured models has one at batch > 1.
