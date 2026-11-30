@@ -25181,6 +25181,75 @@ only the generic steps 3-5 merge and the SSD details, and keeps its plan.
 
 Raw data: `bench/results/s205/` (`summary.txt`, per-run profiles `<model>-{main,new}-<T>.txt`, `ssd-plan-sweep.txt`, `ablation.txt`).
 
+## 206. MoE experts on disk on Vulkan: prompt passes stream from the expert cache's imported slots (prompt 7.4-8.5 → 4.0-4.4 s at 0.6 and 4 GiB caches, as on CUDA; logits bit-identical to resident experts) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX 4090, Ryzen 9 7950X) (2026-11-30)
+
+Issue #405, the Vulkan part of rounds 14-16 (§164, §202, §203). Host: fedora-ws (one RTX 4090 of two, btrfs on an NVMe drive, io_uring
+reader), shared with other agents' jobs (load average 5.6-7.7 at the start). Model, prompt and placement as in §203: 1705 tokens, 2048 rows per pass,
+`--cpu-offload --gpu-mem 6 --experts-on-disk`. Logs are in [`bench/results/s206`](../bench/results/s206).
+
+### 206.1 The change
+
+- `VulkanDevice` reports `StreamsFromExpertCache` and `CopiesFromExpertCache` where it imports host memory (`HostImports`,
+  VK_EXT_external_memory_host with a probe import that succeeds).
+- **Import of the slots.** `ExpertStore.PinFor` imports each slot pool (`HostMemoryImports.TryImport(committed: true)`, chunks of 1 GiB) in
+  host-coherent memory. The pools are committed already, so only an explicit `DeviceMemoryLimits.PinnedHostMemory` caps them, as on
+  CUDA. A refused import of a file mapping no longer stops imports of committed memory. Pools that are not imported are copied through staging.
+- **The fill loop is shared.** CUDA's copy loop moved to `StreamedDiskBanks.Fill` (Core); each provider gives the copy of one chunk. On
+  Vulkan that is `WeightUploader.UploadHost` and a wait for the copies. As on CUDA it runs on the thread that runs the model, so two
+  layers never take the cache's slots at once (each pool has room for two chunks of one layer plus the predictions).
+- **Split decode** (`--expert-decode split`, still off by default): `VulkanSegment` holds the selected experts, copies each from its slot
+  and releases them once the copies completed.
+- **Predictions.** `PlacementPlanner.PredictionNodes` needed no change: the `ExpertPrefetch` segments are on the CPU fallback and hold no
+  layer nodes (checked in `DiskExpertStreamingTests`), and the 39 layers get one streamed compilation each.
+
+### 206.2 Runs
+
+`prefill.sh`, this build against main before #405 on Vulkan (the disk layers' prompt passes on the CPU), and this build on CUDA:
+
+| cache | build | prompt (r1 / r2) | read | read waits | predicted reads / used |
+|---|---|---:|---:|---:|---:|
+| 0.6 GiB | Vulkan, main | 8.47 / 7.65 s | 16.33 GB | 0.88 / 0.86 s | 14,995 / 13,353 |
+| 0.6 GiB | **Vulkan, this** | **4.12 / 4.38 s** | 16.42 GB | 0.22 / 0.20 s | 22,186 / 21,876 |
+| 0.6 GiB | CUDA, this | 4.31 / 3.96 s | 16.41 GB | 0.17 / 0.22 s | 22,170 / 21,872 |
+| 4 GiB | Vulkan, main | 7.38 / 7.75 s | 15.62 GB | 0.34 / 0.36 s | 21,149 / 20,726 |
+| 4 GiB | **Vulkan, this** | **4.01 / 4.34 s** | 16.42 GB | 0.14 / 0.15 s | 22,195 / 21,895 |
+| 4 GiB | CUDA, this | 3.99 / 3.95 s | 16.40 GB | 0.17 / 0.17 s | 22,179 / 21,891 |
+| resident experts | Vulkan / CUDA | 3.21 / 3.12 s (r2) | | | |
+
+- The resident Vulkan run of round 1 took 10.4 s (CUDA 3.26 s); it was the first run that read the mapped file and was not repeated cold,
+  so the cause is not known. The table has round 2.
+- The last-token logits of both caches are bit-identical to resident experts on the same placement, on Vulkan (`8d4290da…`) and on CUDA
+  (`c1682756…`); the two providers differ from each other, as they do with resident experts.
+- With the import refused (`SHARPLIGHT_LIMIT_PINNED_HOST_MEMORY=1048576`, staged copies) a 4 GiB prompt pass takes 5.19 s, one run.
+- 64-token decode, one run each (`decode_*`, `split_*`). Single runs on a shared host, so differences at 0.6 GiB (a
+  drive-bound decode) were not followed up:
+
+| cache | Vulkan, main | Vulkan, this | CUDA, this | Vulkan, split | CUDA, split |
+|---|---:|---:|---:|---:|---:|
+| 0.6 GiB | 8.44 tok/s | 10.77 | 9.83 | 8.58 | 9.80 |
+| 4 GiB | 16.24 tok/s | 15.11 | 15.81 | 14.32 | 14.50 |
+
+- At 4 GiB decode is 7 % slower than main in this one run: the placement keeps the GPU memory for the streamed bank (as on CUDA), so more
+  experts are read from disk (24.83 against 23.20 GB). `--expert-prefill cpu` gives main's placement.
+- Splitting decode loses on Vulkan as on CUDA (§203).
+
+### 206.3 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Vulkan.Tests on Vulkan, all (new `DiskExpertStreamingTests`: prefill from the cache imported and staged, relaid-out pools, split, prediction segments) | 2115 / 0 failed / 32 skipped |
+| Sharplight.Vulkan.Tests `StreamedExpertsTests`, `DiskExpertStreamingTests` on CUDA | 16 / 0 failed / 2 skipped |
+| Sharplight.Cuda.Tests `DiskExpertRelayoutTests` | 1 / 0 failed |
+| Sharplight.Cpu.Tests `DiskExpert*` | 19 / 0 failed |
+| Sharplight.Core.Tests | 1715 / 0 failed / 1 skipped |
+
+### 206.4 Reproduce
+
+```bash
+M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+DEVICE=<vulkan index> bench/results/s206/prefill.sh <main build>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M bench/results/s144/prompt.txt bench/results/s206/run1
+```
+
 ## 207. Chunked RWKV-7 recurrence (`wkv7_chunked.slang`): Wkv7 per layer 1478 → 792 µs at T = 2048, 5834 → 3146 µs at 8192; rwkv7-g1h-1.5b Q4_K_M prefill 18.9k → 21.5k tok/s at 2048, 17.5k → 19.5k at 8192 (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Issue #161, split out of #114 (§135). RWKV-7's `Wkv7` (S ← S diag(w) + (S a) bᵀ + v kᵀ, y = S r) ran token by token in prefill, and
@@ -25382,3 +25451,122 @@ FP8 kernel's 196 TFLOPS, which makes it a weak candidate.
 Sharplight.Vulkan.Tests on the RTX PRO 6000: 2116 tests, 0 failed, 34 skipped, with the new `FusionTests.SiblingProjectionsPrompt`
 (`-maxThreads 4`: with the default 32 threads the suite reached 77 GB and the kernel killed it). `MoeTests` and `FusionTests` on CUDA
 (`SHARPLIGHT_TEST_PROVIDER=cuda`): 243 / 0 failed. `MoeTests.RoutedExpertSumIntoResidualNorm` covers the slot sum.
+
+## 210. `fes` for head sizes above 64; `DeviceInfo.ConcurrentWorkgroups` from the compute-unit query (vit-base b1 / b8 SIMT GEMMs -3.5 / -5.4 %, other ONNX models unchanged) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #73, ONNX leftovers of #7 (docs/roadmap.md open gaps). Items 1 and 2 of that issue (conv / GEMM stores with an output batch
+stride, raft-large) are #424 and #425.
+
+### 210.1 `fes` above head size 64
+
+The f32 encoder flash kernel for devices without matrix units (§31) held one query per thread, so head sizes above 64 kept the
+per-(head, query) kernel. It now runs `FS_DS` adjacent lanes per query: 1 up to 64 (the old kernel, unchanged), 2 up to 128, 4 up to 256.
+Each lane holds D / FS_DS of the scaled query and DV / FS_DS of the output accumulators (at most 16 float4s each); a key's partial
+products are summed across the lanes by xor shuffles (`WaveReadLaneAt(v, lane ^ s)`, the same tree on every lane), so the softmax
+state stays per lane without exchange. Above D + DV = 256 the K / V tiles hold 16 keys instead of 32 (32 KiB of shared memory). Several
+lanes per query need subgroup operations and a subgroup of at least `FS_DS` lanes (`SimtEncoderFlash`).
+
+Checked on CUDA (the same Slang kernel through NVRTC, matrix features disabled by the test): `FullAttentionTests.WithoutMatrixUnits`
+now covers D = 80, 96, 128, 160 and 256 (masks per key and per query, cross attention, batched, key ranges at 1500 rows) at
+5e-6 against the CPU oracle; the kernel dumps confirm `fes` with `FS_DS=2 / 4` serves them. `SimtEncoderFlashCodeTests` compiles the
+wide forms to SPIR-V, CUDA C++ and Metal without a device. This host has no working Vulkan driver, so the timing on an integrated
+GPU (the case `fes` exists for) is a follow-up (#427).
+
+### 210.2 `ConcurrentWorkgroups` from the compute units
+
+`DeviceInfo.ConcurrentWorkgroupsOf(units, threadsPerUnit)` = units x (resident threads per unit / 256). Vulkan takes both from
+VK_NV_shader_sm_builtins (`shaderSMCount`, `shaderWarpsPerSM` x 32) or VK_AMD_shader_core_properties (CUs, SIMDs x wave slots x
+wave size; RADV reports it for integrated GPUs too) and keeps the old per-type value (integrated / CPU 64, else 0) where the driver
+reports neither (MoltenVK, Intel, llvmpipe). CUDA takes `MULTIPROCESSOR_COUNT` x `MAX_THREADS_PER_MULTIPROCESSOR` (offline profiles:
+the compute capability's table, `CudaKnownGpus.ThreadsPerMultiprocessor`). RTX PRO 4500: 82 x 1536 / 256 = 492 (before: 0).
+
+The hint feeds the SIMT GEMM's split-K target (1024 when unknown), the conv / bmm tilings (min(480, hint), counted in 256-thread
+units) and `gemm_wide` from 128 rows on small devices. That last rule was "any known hint below 1024", which on the RTX PRO 4500
+sent vit-base's [768 → 768] at 197 rows to the 128 x 128 tile: 18.6 → 24.0 µs per launch, vit b1 strict +2.6 % (`ab2.txt`,
+profiles `prof_*.txt`). It is now limited to hints up to 128 (`SimtSmallDeviceWorkgroups`; integrated GPUs and small discrete ones).
+
+A/B with `SHARPLIGHT_CONCURRENT_WORKGROUPS=0` (the old discrete default) against the derived 492, `bench/onnx/OnnxBench ... cuda
+--runs 40`, GPU min ms (median in the raw files), same build, interleaved:
+
+| model | batch | strict | `--no-split-f16` (SIMT GEMM) | fast |
+|---|---|---|---|---|
+| resnet50 | 1 | 0.772 / 0.772 | 0.944 / 0.944 | 0.608 / 0.603 |
+| resnet50 | 8 | 3.192 / 3.191 | 4.553 / 4.537 | 2.122 / 2.126 |
+| mobilenetv2 | 1 | 0.342 / 0.342 | 0.334 / 0.334 | 0.315 / 0.315 |
+| mobilenetv2 | 8 | 0.770 / 0.773 | 0.804 / 0.802 | 0.602 / 0.603 |
+| vit-base | 1 | 2.226 / 2.223 | 2.973 / 2.869 (-3.5 %) | 1.031 / 1.032 |
+| vit-base | 8 | 9.352 / 9.355 | 13.589 / 12.852 (-5.4 %) | 4.298 / 4.294 |
+| yolov10n | 1 | 0.995 / 0.995 | 1.228 / 1.228 | 0.844 / 0.842 |
+
+(old / derived; the vit and mobilenetv2 b8 fast cells are from the rerun after the `gemm_wide` fix, `ab3.txt`, the others from `ab1.txt`
+whose only change from the fix is vit's strict cell; mobilenetv2 b8 fast moved ±3 % between runs on both settings. yolov10n has a fixed
+batch of 1; the "fast" cells fail parity against the strict references by design.) The tensor-core paths do not read the hint; the
+SIMT GEMM gains from the smaller split-K target. Vulkan discrete GPUs (RTX 4090: 128 x 1536 → 768; RTX PRO 6000: 188 x 1536 → 1128) and
+integrated RADV GPUs (whose hint moves off 64) are not measured here: follow-up #427. Raw data: `bench/results/s210/`.
+
+## 211. Split-f16 activations written by the producing LayerNorm, a narrow split pass for short rows (strict: convnext-tiny b8 4.20 → 4.05 ms, vit-base b8 9.29 → 9.22 ms, b1 2.24 → 2.22 ms; fast precision: convnext b8 2.67 → 2.51 ms; outputs unchanged) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #69 (roadmap "ONNX latency parity", open gap "strict Vulkan against ORT's TF32", §37 / §98). The split-f16 GEMM (strict default for
+f32 weights) reads its activations as row-scaled hi / lo f16 halves (`split_rows`, data.slang: per row 4K + 16 bytes, 1 / split_scale of
+the row's largest magnitude at the end). Until now every split GEMM launched `split_rows` over its f32 input.
+
+What changed:
+
+- **LayerNorm writes the split rows** (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT`). `ProducerSplitCopy` predicts from the
+  segment that a MatMul with constant f32 weights reads the LayerNorm's output on the split GEMM (the `PlanMatMul` conditions: not
+  `CoopUsable`, `SplitHalfGemmUsable`, fast precision or no `SmallCoopGrid`). The LayerNorm then also stores the split rows (`ScaledF16`, the hi
+  halves only, under fast precision) for the steps the GEMM runs (more than `MatvecMaxRows` rows; `layernorm_wg` up to 65535 rows).
+  `QuantizedActivations` hands them to the GEMM and keeps `split_rows` only for the other steps. Once the whole segment is lowered,
+  `ReadersUseCopy` decides whether the norm can also skip its f32 rows (`LN_SPLIT` 2). That holds for every LayerNorm in both models;
+  graph outputs and elementwise readers keep them (`LN_SPLIT` 1). The split values come from the same normalized f32 values as before,
+  so outputs are bit-identical (same parity RMS on and off).
+  - `layernorm_wg` (wide rows, vit's 768) adds a workgroup max after the normalization. `layernorm_cs` (ConvNeXt's channel-strided
+    view) needs each row's max before any split value is stored: rows up to 384 values keep their normalized values in registers
+    (`LNC_KEEP`), longer ones walk the 32-value blocks twice.
+  - Both store the split parts by lane pairs, one 32-bit word per lane (the even lane both hi halves, the odd lane both lo halves).
+    The first version stored 16-bit halves: `layernorm_cs` then took 16.5 µs instead of the plain 11.1 µs at b8 (now 12.4 µs).
+- **`split_rows_narrow`**: rows up to 512 values (`SplitRowsNarrowMaxK`) take 8-32 subgroup lanes per row and 8-32 rows per workgroup.
+  `split_rows` gives a row a 256-thread workgroup at 8 values per thread, so ConvNeXt's 96-value rows used 12 of 256 threads. This
+  serves the splits that no LayerNorm writes: GELU outputs, which come from GEMM epilogues and split-K reductions, where no workgroup
+  sees a whole row. Measured at b8: 384-value rows 46.6 → 33.6 µs. At 768
+  values it was slower (13.7 → 15.6 µs, three dependent steps per lane), so wider rows keep `split_rows`.
+- Switches: `SHARPLIGHT_NORM_SPLIT_COPY=0` and `SHARPLIGHT_SPLIT_ROWS_NARROW=0` restore the old launches.
+
+### 211.1 Models
+
+`bench/results/s211/ab.sh cuda 1 8` (OnnxBench, 60 runs / 8 s, min ms; "off" = both switches 0; same build, alternated; driver 595.112.07):
+
+| model | batch | strict off | strict on | fast off | fast on |
+|---|---|---|---|---|---|
+| vit-base-patch16-224 | 1 | 2.233 | 2.218 | 1.042 | 1.024 |
+| vit-base-patch16-224 | 8 | 9.293 | 9.216 | 4.285 | 4.224 |
+| convnext-tiny | 1 | 1.142 | 1.137 | 0.843 | 0.827 |
+| convnext-tiny | 8 | 4.196 | 4.048 | 2.674 | 2.512 |
+
+Parity RMS against the ORT references is identical on and off (vit 1.20e-6 / 1.17e-6, convnext 3.19e-6 / 3.27e-6 strict). Fast
+precision exceeds OnnxBench's strict tolerance, the same way with and without the change (5.3e-4 to 7.9e-4, TF32's class).
+resnet50 / mobilenetv2 / yolov10n keep their parity (no LayerNorm-fed or short-row splits).
+
+GPU profile (`--profile`, b8, per call):
+
+| launch | before | after |
+|---|---|---|
+| vit `layernorm_wg` (1576 rows, writes split, no f32) | 8.2 µs | 9.8-10.6 µs |
+| vit `split_rows` [768→2304] / [768→3072] (LayerNorm-fed) | 5.7 / 6.0 µs | — |
+| convnext `layernorm_cs` (54 calls) | 11.1 µs | 12.4 µs |
+| convnext `split_rows` LayerNorm-fed [96→384] / [192→768] / [384→1536] / [768→3072] | 38.4 / 11.8 / 5.5 / 3.7 µs | — |
+| convnext GELU-fed [384→96] (`split_rows_narrow`) | 46.6 µs | 33.6 µs |
+
+What remains of the strict gap is the split GEMM's three products. The GELU-fed splits are about 2 % of the time on both models:
+vit [3072→768] 13.6 µs × 12, convnext [384→96] / [1536→384] / [768→192] / [3072→768]. Writing them in the producing GEMM's store
+would need a per-K-block activation scale in gemm_cm2's split read instead of the per-row one (follow-up issue).
+
+### 211.2 Tests
+
+`NormSplitCopyTests` (the wide and channel-strided LayerNorm → f32-weight matmuls against the CPU, strict and fast: matvec rows,
+the split GEMM, an extra elementwise reader, a graph-output norm, rows kept in registers and walked twice; with the lo halves zeroed
+on purpose six of its cases fail). `NormSplitCopyKernelCodeTests` (every `LN_SPLIT` / part-count form and `split_rows_narrow`
+compile to SPIR-V and CUDA C++ without a device). `SplitHalfGemmTests` (K = 96 / 384 run `split_rows_narrow`), `RowOpTests`,
+`NormTests`, `FusionTests`, `MatMulTests` and the other GEMM / conv / norm-copy classes pass on CUDA
+(`SHARPLIGHT_TEST_PROVIDER=cuda`). This host has no working Vulkan driver: the Vulkan numbers and test runs are a follow-up issue.
+Raw data: `bench/results/s211/`.

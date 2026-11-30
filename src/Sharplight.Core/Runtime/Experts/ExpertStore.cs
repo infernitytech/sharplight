@@ -655,7 +655,7 @@ public sealed unsafe class ExpertStore : IDisposable
     /// Reads the pending next-layer predictions (<see cref="Predict"/>) ahead, every predicted expert of each weight in order (also of a
     /// first-chunk prediction: not only its first chunk), as far as each weight's pool keeps a chunk (<see cref="ChunkExperts"/>) of
     /// takeable slots for the predicted pass's own reads; a prediction stays pending until all its reads are submitted (the next call
-    /// retries; the predicted layer's own pass drops it). For a pass that holds the predictions back while it reads its chunks (the CUDA
+    /// retries; the predicted layer's own pass drops it). For a pass that holds the predictions back while it reads its chunks (the GPU
     /// prefill from the slots, <see cref="Acquire"/> with <c>chunked</c>): called once its reads are done, so the next layer's reads overlap
     /// this layer's compute and the next layer's attention, where the drive was idle (docs/benchmarks.md section 202).
     /// </summary>
@@ -721,7 +721,7 @@ public sealed unsafe class ExpertStore : IDisposable
     /// <paramref name="secondPointers"/>). With <paramref name="prefetchLayer"/> the same experts of the layer's other weights (its later
     /// products) are queued for reading behind these, so their reads overlap this pass's compute. They stay until <see cref="Release"/>.
     /// With <paramref name="chunked"/> the acquire is one chunk of a pass that takes its weights a chunk at a time and reads the next layer's
-    /// predictions itself (<see cref="EndChunkedPass"/>, <see cref="ReadAheadPredictions"/>; the CUDA prefill from the slots): the pending
+    /// predictions itself (<see cref="EndChunkedPass"/>, <see cref="ReadAheadPredictions"/>; the GPU prefill from the slots): the pending
     /// predictions are not submitted (they would queue ahead of the pass's later chunks), the arriving weights' pending predictions are
     /// dropped (the pass reads what it lacks itself), and the weights' predicted experts that this chunk does not take stay predicted (a
     /// later chunk of the pass takes them). With <paramref name="keepPredicted"/> (the GPU share of a split decode pass, whose CPU share
