@@ -26821,3 +26821,139 @@ BASE=<main build's CLI> bench/results/s230/flash.sh <Qwen3.8-Flash-Next-UD-IQ1_S
 ```
 
 Not done: spare VRAM as a second tier, GPUDirect Storage (no nvidia-fs driver on this host), DeepSeek-V3.1 (405 GB, not on any machine): #474.
+
+## 231. phi-3.5-mini q4f16 decode on CUDA after §212: the Q4_0 matvecs run at the kernel's own back-to-back speed, and neither wave-sized grids, dependent launches with an L2 prefetch, a Q4_0 repack nor the rotary key written into the present slice is faster (GPU time 3.07 ms either way; no code change) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #437 (follow-up of §212.3). Machine: 68a2a82ba96a, RTX PRO 4500 Blackwell (82 SMs), CUDA only (no Vulkan ICD on this host). Harness:
+`bench/results/s231/run.sh` (OnnxBench, survey refs of `phi35-mini-q4f16`, `--runs 300`), base = main 7a3f595c at 3.070-3.080 ms
+GPU-timestamp minimum, 3.70 ms wall. Raw data in `bench/results/s231/`: `ab-pro4500-cuda.log` (every run below), `timeline-pro4500-cuda.txt`
+(`nsys profile --cuda-graph-trace=node`, one layer of a real step, `timeline.py`), `q4_matvec.cu` + `q4_matvec-pro4500.txt` (standalone
+nvcc kernels), and the two measured code changes as patches (`matvec-wave-pdl.patch`, `permuted-concat-slices.patch`; not merged).
+
+### 231.1 Where the step goes (nsys, unprofiled step of 3.09 ms under nsys, per layer ~94 µs)
+
+| launch | µs | GB/s |
+|---|---:|---:|
+| q / k / v `matvec_sk_multi` [3072 → 9216] | 21.5 | 740 |
+| rotary q, rotary k, V concat (parallel lanes), K concat, attention | 2.0 + 3.1 | |
+| o_proj [3072 → 3072] | 7.8-8.2 | 650-680 |
+| Add + RmsNorm | 1.4 | |
+| gate / up dual [3072 → 8192] x 2 | 36.0 | 786 |
+| down [8192 → 3072] | 19.3-20.3 | 700-735 |
+| Add + RmsNorm | 1.5 | |
+
+Gaps between launches are 0.15-0.25 µs; the matvecs are 2.75 ms of the step. The `--profile` minima of §212.3 (o_proj 9.6 µs = 553 GB/s)
+include the timestamps' serialization; in a real step o_proj runs at ~660 GB/s.
+
+### 231.2 The kernel alone (`q4_matvec.cu`: the engine's half-block step, 128 threads, 2 rows per block, 16 weight copies back to back)
+
+| matrix | engine step (A) | aligned 8-byte codes (B, repacked [scales][codes]) | 16-byte codes, 64 / 128 threads (C) | weights in L2 (`-DCOPIES=1`, A) |
+|---|---:|---:|---:|---:|
+| o_proj [3072 → 3072], 5.3 MB | 8.42 µs, 631 GB/s | 8.38 | 9.99 / 9.46 | 6.34 |
+| q / k / v [3072 → 9216] | 21.3, 748 | 21.3 | 23.1 / 21.9 | 14.7 |
+| gate + up [3072 → 16384] | 36.4, 779 | 36.4 | 38.4 / 37.1 | 24.4 |
+| down [8192 → 3072] | 19.3, 734 | 19.2 | 22.5 / 20.3 | 12.9 |
+| lm_head [3072 → 32064] | 69.0, 803 | 69.0 | 76.8 / 75.6 | 46.4 |
+
+The engine's kernels in a step take what this kernel takes standalone, so there is no inefficiency specific to the engine; the gap to the
+826 GB/s read kernel is each launch's ramp and tail (about 2 µs per matvec). A Q4_0 repack like Q8_0R buys nothing: aligned 8-byte loads
+equal the 2-byte loads of the stored blocks (B = A bit for bit), whole-block 16-byte loads are slower (fewer loads in flight). Even with its
+weights entirely in L2, o_proj only drops to 6.3 µs, so prefetching the next matvec's weights into L2 during the latency-bound attention
+chain (~5 µs of idle DRAM per layer) could save at most ~2 µs per layer.
+
+### 231.3 Measured changes (not merged)
+
+* **Wave-sized split-K grids** (`MV_WAVE`: as many workgroups as the GPU holds, each looping over row items; then a one-wave grid, so CUDA
+  launches it as a programmatic dependent, with an L2 prefetch of its first rows before `griddepcontrol.wait`): the derived 984 workgroups
+  of the 128-thread forms do not fit (48 registers → 10 blocks per SM = 820), 3.37 ms; at 820 / 656 / 410 workgroups 3.106 / 3.182 /
+  3.263 ms. The hardware's block scheduler balances the tail better than a static row stride (profiled gate / up 37.4 → 38.4 µs at 820).
+* **Dependent launches of multi-wave matvecs** (normal grid, prefetch + wait in the kernel, CudaSegment allowing multi-wave dependents):
+  3.13 ms; the prologue alone with main's launch rules 3.21 ms (both against 3.08 for the same build without).
+* **Rotary key computed in the present slice** (`PlanConcatSlices` through the `Permute` of MultiHeadAttention's SplitHeads: the rotary's
+  half-concatenation gets the present output's strides permuted back, the K concatenation copies the 8 past rows only; outputs and parity
+  identical): scheduled as before 3.074 ms; with the copy scheduled by its own input all 32 past copies queue at the step start (3.071);
+  at the rotary's level and in one write group with it, the copy runs on a lane of its own next to the two rotaries and the V concatenation
+  (`timeline-pro4500-cuda.txt`), but the side lanes start ~0.5 µs later and attention still starts 2.2 µs after the q / k / v matvec: 3.076.
+  With `SHARPLIGHT_CUDA_CONCURRENT=0` 3.078 / 3.082 against 3.078 / 3.079. Taking the K copy off the critical path leaves the V
+  concatenation as the longest of four parallel small launches; what remains is their launch latency.
+
+### 231.4 What would still pay
+
+The ~2 µs ramp per matvec and the ~2 µs of small kernels before attention are latency, not bandwidth: a single launch for rotary q / k plus
+the K / V concatenations (one launch instead of four per layer, ~1 µs per layer) and an L2 prefetch of o_proj's weights during the attention
+chain (≤ 2 µs per layer) are the remaining levers, together ≤ 3 % of the step (#476). Copying the past rows at all could only be avoided by a
+shared past / present buffer (onnxruntime GenAI's `past_present_share_buffer`), which the ONNX import does not offer.
+
+## 232. TopK of single long rows on one workgroup (`topk_rows_sg`): yolov10n's two TopK launches 30.4 / 52.9 → 6.3 / 9.0 µs, wall min fast 0.852 → 0.786 ms (-7.8 %; TensorRT gap 1.17x → 1.08x), strict 1.005 → 0.937 ms (-6.8 %), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #435, found in §213. yolov10n's post-processing takes the top 300 of 8400 anchor maxima, then of 300 × 80 = 24000 scores: one row
+each (INNER = 1), so `topk_rows` ran on a single workgroup of 256 threads while the GPU idled. Raw data and scripts in
+`bench/results/s232/`: `ab.sh` / `ab.txt` (OnnxBench A/B, `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = the old kernel), `extract_rows.py` (the two
+rows of the reference input), `ptx_bench.cpp` (times a dumped kernel's PTX on a row and checks it), `proto.cu` (the CUDA prototype
+with per-phase clock64 stamps that the design came from).
+
+### 232.1 Where the time went
+
+`topk_rows` (radix select 8 bits per pass, ordered collection, bitonic sort) took 30.4 µs at 8400 and 52.9 µs at 24000. Without the
+bitonic sort the 8400 row took 20.7 µs: its 45 stages (one barrier each) cost ~9 µs, the radix passes' Hillis-Steele scans (16
+barriers per pass) and six passes over the row the rest. A multi-workgroup select as the issue suggested would parallelize the reads,
+but those are a small part: an empty 1024-thread launch is 1.8 µs (event timing), and the row is 33-96 KB from L2. What a single SM
+pays is barriers, dependent shared-memory chains and per-key instructions. So the new kernel stays on one workgroup and cuts those.
+Thread 0's cycles per step in the CUDA prototype (8400 / 24000; `proto.cu` is the final form):
+
+| step | first port (contiguous chunks, 11-bit pass, candidates' low passes, ordered collections, counting order) | final |
+|---|---:|---:|
+| load the row into registers | 2.7k / 6.8k-9.5k (23.6k with 33 KB of shared memory) | 2.3k / 4.6k |
+| 11-bit histogram and its bin | 1.9k / 3.0k | 1.4k / 2.4k |
+| collection | 5.5k / 5.9k (scan, then the candidates' 21 low bits: 5.8k / 4.9k) | 1.7k / 4.0k |
+| ordered collection | 1.7k / 1.7k | (none) |
+| order the k | counting, O(k²): 6.3k / 6.2k | ranks from subgroup-sorted lists: 4.7k / 5.2k |
+
+The contiguous per-thread chunks (needed for topk_rows' index-ordered tie handling) made the row load uncoalesced: each warp load
+touches 32 lines, reused only while they stay in L1. With 33 KB of shared memory the 96 KB row thrashed L1 (load 9.5k → 23.6k cycles),
+which is why a first Slang version with a 16 KB candidate buffer was slower than the one without (14.4 / 20.9 µs against 10.5 / 18.0).
+
+### 232.2 The kernel (topk.slang `topk_rows_sg`, K ≤ 1024 with subgroup operations)
+
+1. Thread t holds the keys of elements t, t + WG, ... (coalesced; in registers when LEN is static and a thread's share is at most 32
+   keys). One radix pass counts the top 11 key bits (2048 bins; suffix sums by `WavePrefixSum` and per-subgroup totals) and finds the bin
+   B of the k-th key.
+2. B is a quarter octave of the values. When B and the bins above it hold at most WG elements (yolov10n: 316 / 333), they are collected
+   unordered with a shared atomic counter. The top k of that set by (key descending, index ascending) is the result. Otherwise (few
+   distinct values) the low 21 bits are selected over the whole row (8, 8, 5 bits, 3 barriers each) and the k elements are collected as
+   in topk_rows: contiguous chunks re-read from x in index order, so ties at the threshold go to the lowest indices.
+3. Ranks: each subgroup sorts its items (one per thread) by a bitonic network over lanes (shuffles, no barriers). Every (item, other
+   subgroup's list) pair is then a binary search, spread over all warps, and its count is added to the item's rank. An item's rank is its
+   output position. That makes three barriers after the 11-bit pass.
+
+The workgroup has 256 threads, doubled while it is below 2k or below an eighth of the row, up to 1024 (`SHARPLIGHT_TOPK_SG_WG`). k
+above 1024, devices without subgroups, or more than 20.5 KB of shared memory needed take topk_rows. The dynamic-k form (symbolic
+`min(K, T)`) and middle axes use the new kernel too.
+
+Tried and dropped (prototype, 8400 / 24000):
+
+| variant | µs |
+|---|---:|
+| rank by counting (k² compares over 3 parts) | 9.9 / 14.7 |
+| bitonic sort of the collected set (shuffles below 32, double-buffered shared stages) | 8.1 / 9.9 |
+| per-thread binary searches over all lists (no spreading) | 6.5 / 9.1 |
+| ballot-aggregated collection | 8.0 / 10.2 (no gain) |
+| 512 threads (40+ keys per thread) | 7.2 / 9.9 |
+| **final (spread searches)** | **6.3 / 8.7** |
+
+### 232.3 Results (`ab.sh 2`, wall min / median ms, 100 runs)
+
+| precision | topk_rows | topk_rows_sg | TopK launches (profile min) |
+|---|---:|---:|---|
+| fast | 0.851-0.853 / 0.860-0.862 | 0.785-0.786 / 0.787-0.791 | 30.4 + 52.9 → 6.3 + 9.0 µs |
+| strict | 1.004-1.007 / 1.009-1.010 | 0.937 / 0.946 | 29.4 + 52.8 → 6.7 + 10.8 µs |
+
+The outputs are identical (rms against the ORT reference 4.51e-3 fast, 8.32e-6 strict, either kernel). TensorRT's yolov10n b1 (§213:
+0.73 ms) now leads fast precision by 1.08x instead of 1.17x. After merging main with #434's channels-last scaled convs (§227; `ab-merged.txt`, one round): fast 0.814 →
+0.750 ms, strict 1.005 → 0.936 ms, so TensorRT leads by 1.03x.
+
+Tests: `TopKTests` gained long rows (smallest, k = 1024, odd k, a 100000-element row whose keys are re-read, the old kernel on a
+long row), `LongRowTies` (3 to 1000 value levels with NaNs and signed zeros, which exercise both collection paths; a planted index error
+in either path fails them) and a 5000 × 6 middle axis. `TopKKernelCodeTests` compiles the kernel to SPIR-V and CUDA without a device
+(subgroups of 16, 32 and 64). On CUDA: TopKTests, TopKKernelCodeTests, NonMaxSuppressionTests and DataOpTests 108 / 108. Vulkan was not
+run (no working Vulkan ICD on this host): #475.

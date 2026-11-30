@@ -1,0 +1,4 @@
+r1 --fast-precision - min 0.75 med 0.754 gpu 0.736 rms 0.0042140208965731315
+r1 --fast-precision SHARPLIGHT_NO_TOPK_SG_ROWS=1 min 0.814 med 0.823 gpu 0.803 rms 0.0042140208965731315
+r1 strict - min 0.936 med 0.946 gpu 0.926 rms 8.324825689553094e-06
+r1 strict SHARPLIGHT_NO_TOPK_SG_ROWS=1 min 1.005 med 1.009 gpu 0.99 rms 8.324825689553094e-06

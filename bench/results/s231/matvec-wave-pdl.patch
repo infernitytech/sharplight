@@ -1,0 +1,239 @@
+diff --git a/src/Sharplight.Cuda/CudaSegment.cs b/src/Sharplight.Cuda/CudaSegment.cs
+index de8a6973..0767b97d 100644
+--- a/src/Sharplight.Cuda/CudaSegment.cs
++++ b/src/Sharplight.Cuda/CudaSegment.cs
+@@ -1877,7 +1877,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+             long blocks = (long)launch.GridX * launch.GridY * launch.GridZ;
+             bool oneWave = kernel.ResidentBlocks > 0 && blocks <= kernel.ResidentBlocks;
+             int sms = _dev.Properties.Multiprocessors;
+-            bool dependent = kernel.WaitsForPrevious && _dev.DependentLaunches && _previousOneWave && oneWave
++            bool dependent = kernel.WaitsForPrevious && _dev.DependentLaunches && ((_previousOneWave && oneWave) || (kernel.HasIndependentPrologue && Environment.GetEnvironmentVariable("SHARPLIGHT_CUDA_PDL_MULTIWAVE") == "1"))
+                              && (kernel.HasIndependentPrologue || _previousBlocks + blocks <= sms
+                                  || kernel.SharedPerBlock * ((blocks + sms - 1) / sms) <= Math.Max(_previousShared, DependentSharedFloor));
+             _previousOneWave = oneWave;
+diff --git a/src/Sharplight.Shaders/DiagnosticSwitches.cs b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+index 550aa214..07b4b931 100644
+--- a/src/Sharplight.Shaders/DiagnosticSwitches.cs
++++ b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+@@ -447,6 +447,15 @@ internal static class DiagnosticSwitches
+         ? v == "fixed" ? 192 : long.Parse(v, CultureInfo.InvariantCulture)
+         : null;
+ 
++    /// <summary>
++    /// Wave-sized grids of the split-K matvec on CUDA (matmul.slang <c>MV_WAVE</c>, #437): <c>SHARPLIGHT_MV_WAVE=0</c> launches one
++    /// workgroup per row item as before; <c>=n</c> forces n workgroups.
++    /// </summary>
++    public static long? SplitKMatvecWave { get; } = Read("SHARPLIGHT_MV_WAVE") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
++
++    /// <summary>Row items per workgroup the wave-sized split-K matvec prefetches into L2 before its wait (<c>SHARPLIGHT_MV_PREFETCH</c>, <c>MV_PREFETCH</c>).</summary>
++    public static int? SplitKMatvecPrefetch { get; } = Read("SHARPLIGHT_MV_PREFETCH") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
++
+     /// <summary>Forced output rows per workgroup of the single-row split-K matvec, or null for the default.</summary>
+     public static long? SplitKMatvecRows { get; } = Read("SHARPLIGHT_MV_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+ 
+diff --git a/src/Sharplight.Shaders/Kernels/common.slang b/src/Sharplight.Shaders/Kernels/common.slang
+index 1399adc0..42ad621d 100644
+--- a/src/Sharplight.Shaders/Kernels/common.slang
++++ b/src/Sharplight.Shaders/Kernels/common.slang
+@@ -42,6 +42,46 @@ half cu_fast_exp(half x) { return half(cu_fast_exp(float(x))); }
+ #define exp(x) cu_fast_exp(x)
+ #endif
+ 
++// Programmatic dependent launches (CUDA, compute capability >= 9.0): a kernel that calls pdl_wait() itself may run work before it that
++// reads nothing an earlier launch of the step writes (weights), and NvrtcTranslator then adds only the dependents' trigger at its entry
++// (CudaKernel.HasIndependentPrologue: such kernels are launched early, so that work overlaps the previous launch). Without a
++// programmatic dependency the wait is a no-op; on SPIR-V and Metal both helpers compile to nothing. Every read of a value another
++// launch writes, and every store, must come after pdl_wait().
++#define SL_PDL_PRELUDE R"(
++#ifndef SL_PDL_PRELUDE_DEFINED
++#define SL_PDL_PRELUDE_DEFINED
++__device__ __forceinline__ void sl_pdl_wait()
++{
++#if __CUDA_ARCH__ >= 900
++    asm volatile("griddepcontrol.wait;\n" ::: "memory");
++#endif
++}
++__device__ __forceinline__ void sl_prefetch_l2(const void* p)
++{
++    asm volatile("prefetch.global.L2 [%0];\n" :: "l"(p));
++}
++#endif
++)"
++
++void pdl_wait()
++{
++    __target_switch
++    {
++    case cuda: __requirePrelude(SL_PDL_PRELUDE); __intrinsic_asm "sl_pdl_wait()";
++    default: return;
++    }
++}
++
++// Asks L2 for the 128-byte line holding p (CUDA; nothing elsewhere).
++void prefetch_l2(uint8_t* p)
++{
++    __target_switch
++    {
++    case cuda: __requirePrelude(SL_PDL_PRELUDE); __intrinsic_asm "sl_prefetch_l2($0)";
++    default: return;
++    }
++}
++
+ // Runtime scalar slot of the KV offset (n_past) in the `rt` buffer (uint array).
+ #ifndef RT_N_PAST
+ #define RT_N_PAST 0
+diff --git a/src/Sharplight.Shaders/Kernels/matmul.slang b/src/Sharplight.Shaders/Kernels/matmul.slang
+index 52011c84..b6c274b7 100644
+--- a/src/Sharplight.Shaders/Kernels/matmul.slang
++++ b/src/Sharplight.Shaders/Kernels/matmul.slang
+@@ -339,6 +339,36 @@ groupshared float skPart[MV_SK_ROWS][MV_COLS][MV_SK_SG];
+ #if DUAL
+ groupshared float skPart2[MV_SK_ROWS][MV_COLS][MV_SK_SG];
+ #endif
++// MV_WAVE (> 0): the launch has MV_WAVE workgroups, about as many as the GPU holds at once, and workgroup g computes the row items
++// (MV_SK_ROWS rows each) g, g + MV_WAVE, ... The grid then fits one wave, so on CUDA it is launched as a programmatic dependent of
++// the previous kernel: before pdl_wait() each workgroup asks L2 for the weight rows of its first MV_PREFETCH items (no launch of
++// the step writes weights), and those reads overlap the previous kernel. Which workgroup computes a row does not change its sum.
++#ifndef MV_WAVE
++#define MV_WAVE 0
++#endif
++#ifndef MV_PREFETCH
++#define MV_PREFETCH 1
++#endif
++#ifndef MV_PDL
++#define MV_PDL 0
++#endif
++#define MV_ITEMS ((N + MV_SK_ROWS - 1) / MV_SK_ROWS)
++
++#if MV_WAVE || MV_PDL
++// L2 prefetch of rows [row0, row0 + MV_SK_ROWS) of w (clamped to N), 128-byte lines spread over the workgroup's threads.
++void mv_prefetch_rows(uint8_t* w, uint row0, uint tid)
++{
++    uint rows = min(uint(MV_SK_ROWS), uint(N) - row0);
++    uint64_t start = uint64_t(row0) * ROW_BYTES;
++    uint64_t bytes = uint64_t(rows) * ROW_BYTES;
++    // Lines from the one holding the first byte; the last line may start before start + bytes only partly.
++    uint64_t first = start & ~uint64_t(127);
++    for (uint64_t at = first + uint64_t(tid) * 128; at < start + bytes; at += uint64_t(SG * MV_SK_SG) * 128)
++    {
++        prefetch_l2(w + at);
++    }
++}
++#endif
+ 
+ [shader("compute")]
+ [numthreads(SG * MV_SK_SG, 1, 1)]
+@@ -346,7 +376,33 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
+ {
+     GRID_BIND(p);
+     uint tid = ltid.x, lane = tid % SG, sg = tid / SG;
++#if MV_WAVE
++    [ForceUnroll]
++    for (uint pi = 0; pi < MV_PREFETCH; pi++)
++    {
++        uint item = gid.x + pi * MV_WAVE;
++        if (item < MV_ITEMS)
++        {
++            mv_prefetch_rows(p.w, item * MV_SK_ROWS, tid);
++#if DUAL
++            mv_prefetch_rows(p.w2, item * MV_SK_ROWS, tid);
++#endif
++        }
++    }
++    pdl_wait();
++    for (uint item = gid.x; item < MV_ITEMS; item += MV_WAVE)
++    {
++    uint row0 = item * MV_SK_ROWS;
++#else
+     uint row0 = gid.x * MV_SK_ROWS;
++#if MV_PDL
++    mv_prefetch_rows(p.w, row0, tid);
++#if DUAL
++    mv_prefetch_rows(p.w2, row0, tid);
++#endif
++    pdl_wait();
++#endif
++#endif
+     float acc[MV_SK_ROWS][MV_COLS];
+     [ForceUnroll] for (int r = 0; r < MV_SK_ROWS; r++) [ForceUnroll] for (int c = 0; c < MV_COLS; c++) acc[r][c] = 0;
+ #if DUAL
+@@ -425,6 +481,11 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
+             p.y[uint64_t(c) * Y_STRIDE + row] = s;
+         }
+     }
++#if MV_WAVE
++    // skPart is written again by the next item.
++    GroupMemoryBarrierWithGroupSync();
++    }
++#endif
+ }
+ #endif
+ 
+diff --git a/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMul.cs b/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMul.cs
+index 4c0c5e94..cc3bcf76 100644
+--- a/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMul.cs
++++ b/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMul.cs
+@@ -77,9 +77,14 @@ public sealed partial class GraphLowerer
+             {
+                 macros["MV_FMA_CHAIN"] = "1";
+             }
+-            return K >= 1024
+-                ? new KernelVariant(when, lib("matvec_sk", macros), b => new Grid(Grid.Div(N, wgRows)))
+-                : new KernelVariant(when, lib("matvec", macros), b => new Grid(Grid.Div(N, 4)));
++
++            if (K >= 1024)
++            {
++                uint grid = SplitKMatvecGrid(macros, N, wgRows, skSg, m.ContainsKey("MOE"));
++                return new KernelVariant(when, lib("matvec_sk", macros), b => new Grid(grid));
++            }
++
++            return new KernelVariant(when, lib("matvec", macros), b => new Grid(Grid.Div(N, 4)));
+         }
+ 
+         List<KernelVariant> variants = [SingleRowKernel(b => rows(b) == 1, 1)];
+@@ -108,6 +113,35 @@ public sealed partial class GraphLowerer
+     /// </summary>
+     private bool SplitKMatvecChain(long rows) => rows > 1 || InvariantRows > 0 || _opt.Target == ShaderTarget.SpirV;
+ 
++    /// <summary>
++    /// Workgroups of a split-K matvec launch (<c>matvec_sk</c>) of <paramref name="n"/> rows, <paramref name="rowsPerWorkgroup"/> per row
++    /// item; adds <c>MV_WAVE</c> / <c>MV_PREFETCH</c> to <paramref name="macros"/> where the grid is wave-sized. On CUDA (PTX) with a known
++    /// device size, the launch has at most as many workgroups as the GPU holds at once, each looping over row items: the grid then
++    /// fits one wave, so it is launched as a programmatic dependent of the previous kernel (CudaSegment: both one wave, or an
++    /// independent prologue), and its first weight rows are read into L2 while the previous kernel runs (benchmarks section 230).
++    /// MoE forms (expert rows chosen by an earlier launch) and other targets keep one workgroup per row item.
++    /// </summary>
++    private uint SplitKMatvecGrid(Dictionary<string, string> macros, long n, long rowsPerWorkgroup, int subgroups, bool moe)
++    {
++        long items = Grid.Div(n, rowsPerWorkgroup);
++        long resident = _opt.ConcurrentWorkgroups > 0 ? (long)_opt.ConcurrentWorkgroups * 256 / (32L * subgroups) : 0;
++        long wave = DiagnosticSwitches.SplitKMatvecWave ?? resident;
++        if (!moe && _opt.Target == ShaderTarget.Ptx && Environment.GetEnvironmentVariable("SHARPLIGHT_MV_PDL") == "1")
++        {
++            macros["MV_PDL"] = "1";
++        }
++
++        if (moe || _opt.Target != ShaderTarget.Ptx || wave <= 0)
++        {
++            return (uint)items;
++        }
++
++        long grid = Math.Min(items, wave);
++        macros["MV_WAVE"] = grid.ToString(CultureInfo.InvariantCulture);
++        macros["MV_PREFETCH"] = (DiagnosticSwitches.SplitKMatvecPrefetch ?? 1).ToString(CultureInfo.InvariantCulture);
++        return (uint)grid;
++    }
++
+     /// <summary>Subgroups per output row of the single-row split-K matvec (<c>MV_SK_SG</c> in <c>matvec_sk</c>).</summary>
+     private static int SplitKMatvecSubgroups(long n, long k) => n <= 2048 || k >= 12288 ? 8 : 4;
+ 
+@@ -312,7 +346,8 @@ public sealed partial class GraphLowerer
+ 
+             var tx = x;
+             Func<Bindings, long> rows = b => Rows(b, tx) * rowsPerLead;
+-            KernelVariant[] variants = [new KernelVariant(b => rows(b) == 1, Lib("matmul.slang", "matvec_sk", macros), _ => new Grid(Grid.Div(N, skRows)))];
++            uint grid = SplitKMatvecGrid(macros, N, skRows, skSg, moe: false);
++            KernelVariant[] variants = [new KernelVariant(b => rows(b) == 1, Lib("matmul.slang", "matvec_sk", macros), _ => new Grid(grid))];
+             if (DiagnosticSwitches.MultiMatvec && rowsPerLead == 1 && _multiGemmOf.TryGetValue(matmul, out var group))
+             {
+                 // The q / k / v group's MULTI_BIAS multi-output matvec (EmitBiasMultiMatvec) serves these rows when every member records one.

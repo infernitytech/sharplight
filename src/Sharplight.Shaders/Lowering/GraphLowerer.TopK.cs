@@ -10,6 +10,12 @@ public sealed partial class GraphLowerer
     /// <summary>Threads per workgroup of the per-row top-k kernel.</summary>
     private const int TopKWorkgroup = 256;
 
+    /// <summary>Most threads per workgroup of <c>topk_rows_sg</c> (and so its largest k).</summary>
+    private const int TopKLongWorkgroup = 1024;
+
+    /// <summary>Most keys per thread that <c>topk_rows_sg</c> keeps in registers.</summary>
+    private const long TopKRowKeysMax = 32;
+
     /// <summary>Largest k handled by the subgroup kernel (each lane keeps k candidates in registers).</summary>
     private const long TopKSubgroupMaxK = 16;
 
@@ -164,11 +170,11 @@ public sealed partial class GraphLowerer
             rowsPerBatch *= k == axis ? 1 : x.Shape[k];
         }
 
-        var macros = Macros(("LEN", len), ("K", K), ("INNER", inner), ("LARGEST", n.Attributes.Get("largest", true)),
-            ("WG", TopKWorkgroup), ("P2", sortSlots));
-        var kernel = Lib("topk.slang", subgroup ? "topk_subgroup" : "topk_rows", macros);
+        bool largest = n.Attributes.Get("largest", true);
+        var kernel = subgroup ? Lib("topk.slang", "topk_subgroup", Macros(("LEN", len), ("K", K), ("INNER", inner), ("LARGEST", largest), ("WG", TopKWorkgroup), ("P2", sortSlots)))
+            : TopKRowsKernel(len, K, inner, largest, sortSlots, dynamic: false);
         var tx = x;
-        Emit($"topk {n.Outputs[0].Name}", [n],
+        Emit($"topk {n.Outputs[0].Name} [{K} of {len}]", [n],
             [Always(kernel, b => TopKGrid(TopKRows(b, tx, axis, rowsPerBatch)))],
             [Pointer(x), Pointer(vals), Pointer(idxs), TopKRowCount(x, axis, rowsPerBatch)], [x], [vals, idxs]);
     }
@@ -186,13 +192,53 @@ public sealed partial class GraphLowerer
         long sortSlots = TopKSortSlots(kBound);
         bool serial = sortSlots * 8 + 4 * 1024 > _opt.MaxSharedMemory;
         long inner = x.MaxElements / x.Shape[0];
-        var macros = Macros(("LEN", x.Shape[0]), ("K", kBound), ("INNER", inner), ("LARGEST", n.Attributes.Get("largest", true)),
-            ("WG", TopKWorkgroup), ("P2", sortSlots), ("DYNAMIC", 1));
-        var kernel = Lib("topk.slang", serial ? "topk_serial" : "topk_rows", macros);
+        bool largest = n.Attributes.Get("largest", true);
+        var kernel = serial
+            ? Lib("topk.slang", "topk_serial", Macros(("LEN", x.Shape[0]), ("K", kBound), ("INNER", inner), ("LARGEST", largest), ("WG", TopKWorkgroup), ("P2", sortSlots), ("DYNAMIC", 1)))
+            : TopKRowsKernel(x.Shape[0], kBound, inner, largest, sortSlots, dynamic: true);
         KernelArg length = x.Symbol is null ? new UIntArg((uint)x.Shape[0]) : new SymbolArg(x.Symbol, 1);
         var grid = serial ? new Grid(Grid.Div(inner, 64)) : TopKGrid(inner);
         Emit($"topk {n.Outputs[0].Name}", [n], [Always(kernel, _ => grid)],
             [Pointer(x), Pointer(vals), Pointer(idxs), new UIntArg((uint)inner), length, new SymbolArg(kSymbol, 1)], [x], [vals, idxs]);
+    }
+
+    /// <summary>
+    /// The workgroup-per-row top-k kernel. With subgroup operations and k up to <see cref="TopKLongWorkgroup"/>: <c>topk_rows_sg</c> (one
+    /// 11-bit radix pass, the k-th key's bin and the bins above it ranked through subgroup-sorted lists; the row in registers where
+    /// <paramref name="len"/> is static and a thread's share at most <see cref="TopKRowKeysMax"/> keys; #435: yolov10n's single rows of
+    /// 8400 / 24000, 30 / 53 µs → 6.3 / 9.0 µs on an RTX PRO 4500, benchmarks §232), else the portable <c>topk_rows</c>. Both give the same result.
+    /// With <paramref name="dynamic"/> the length and k are push constants and the macros their bounds.
+    /// </summary>
+    private CompiledKernel TopKRowsKernel(long len, long k, long inner, bool largest, long sortSlots, bool dynamic)
+    {
+        int wg = DiagnosticSwitches.TopKRowsWorkgroup ?? TopKRowsWorkgroupFor(len, k);
+        // Shared memory: 2048 bins, WG items (8 B) and their ranks (4 B), per-subgroup totals.
+        long sharedBytes = 2048 * 4 + wg * 12L + 1024;
+        if (DiagnosticSwitches.NoTopKSubgroupRows || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize > 256 || 256 % _opt.SubgroupSize != 0
+            || k > wg || sharedBytes > _opt.MaxSharedMemory)
+        {
+            return Lib("topk.slang", "topk_rows", Macros(("LEN", len), ("K", k), ("INNER", inner), ("LARGEST", largest), ("WG", TopKWorkgroup), ("P2", sortSlots),
+                ("DYNAMIC", dynamic)));
+        }
+
+        long rowKeys = dynamic || (len + wg - 1) / wg > TopKRowKeysMax ? 0 : (len + wg - 1) / wg;
+        return Lib("topk.slang", "topk_rows_sg", Macros(("LEN", len), ("K", k), ("INNER", inner), ("LARGEST", largest), ("WG", wg), ("P2", sortSlots),
+            ("DYNAMIC", dynamic), ("ROW_KEYS", rowKeys)));
+    }
+
+    /// <summary>
+    /// Threads of <c>topk_rows_sg</c>: at least 256, at least 2k (its usual path ranks the k-th key's bin and the bins above it, up to one
+    /// item per thread) and an eighth of the row (short register shares), at most <see cref="TopKLongWorkgroup"/>.
+    /// </summary>
+    private static int TopKRowsWorkgroupFor(long len, long k)
+    {
+        int wg = TopKWorkgroup;
+        while (wg < TopKLongWorkgroup && (wg < 2 * k || wg < len / 8))
+        {
+            wg <<= 1;
+        }
+
+        return wg;
     }
 
     /// <summary>Power-of-two slot count of the bitonic sort for <paramref name="k"/> results.</summary>
