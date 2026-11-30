@@ -234,8 +234,7 @@ public sealed partial class GraphLowerer
     /// above <paramref name="previous"/>): each member keeps the K split, rows per workgroup and fma chain of its own
     /// <see cref="MatvecVariants"/> launch at that column count (<see cref="InvariantSplitKMatvecRows"/> in the buckets), so every
     /// member's rows are bit-identical to its own launch and so to single-row steps. With <paramref name="bias"/>, the MULTI_BIAS form for
-    /// the members' fused-bias single-row launches (<see cref="LowerMatMulBias"/>): their fma chain is the two-row kernel's only
-    /// (<c>MV_FMA_CHAIN</c> with more than one row per workgroup), as in that launch.
+    /// the members' fused-bias single-row launches (<see cref="LowerMatMulBias"/>).
     /// </summary>
     private KernelVariant MultiMatvecVariant(List<MultiMatvecPart> parts, Dictionary<string, string> shared, long k, long[] widths, long columns,
         long previous, bool bias)
@@ -261,7 +260,7 @@ public sealed partial class GraphLowerer
             }
 
             maxRows = Math.Max(maxRows, rows);
-            bool chain = shared.ContainsKey("MV_FMA_CHAIN") || (InvariantRows > 0 && !bias) || rows > 1;
+            bool chain = shared.ContainsKey("MV_FMA_CHAIN") || InvariantRows > 0 || rows > 1;
             macros[$"MVM_SG{i}"] = sg.ToString(CultureInfo.InvariantCulture);
             macros[$"MVM_R{i}"] = rows.ToString(CultureInfo.InvariantCulture);
             macros[$"MVM_CH{i}"] = chain ? "1" : "0";

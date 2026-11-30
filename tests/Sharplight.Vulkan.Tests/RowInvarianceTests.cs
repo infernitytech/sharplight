@@ -83,6 +83,27 @@ public sealed class RowInvarianceTests
     }
 
     /// <summary>
+    /// <see cref="SharedInputMatMul"/> with a bias row per projection (Qwen2.5's, gpt-oss-20b's q / k / v): single rows run the fused-bias
+    /// split-K matvec (as one MULTI_BIAS <c>matvec_sk_multi</c> launch for the group, #60), the buckets the matvec plus the bias Add; each
+    /// projection's rows of 2-4-row steps still equal its single-row steps.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(SharedInputCases))]
+    public void SharedInputBiasMatMul(string fmt, int k, string widths)
+    {
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        int[] n = [.. widths.Split(',').Select(int.Parse)];
+        for (int i = 0; i < n.Length; i++)
+        {
+            var product = tg.B.MatMul(x, tg.RandW($"w{i}", DataType.Get(fmt), 0.1f, n[i], k));
+            tg.B.Output($"y{i}", tg.B.Add(product, tg.WF($"b{i}", Rnd.F(n[i], 3 + i, 0.5f), n[i])));
+        }
+
+        Check(tg, x, k, widths: n);
+    }
+
+    /// <summary>
     /// Expert-indexed matmuls (MoE, 10 of 32 experts per row chosen by a router on the row, so a 4-row step has 40 items, past the
     /// grouped-GEMM switch of the float formats), as the routed experts of a verification step run.
     /// </summary>
