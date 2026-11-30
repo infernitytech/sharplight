@@ -1093,8 +1093,15 @@ and -moe (`mk_tiny_minicpmv.py --v47 [--4x] [--moe]`; `--moe` writes the 35B-A3B
 (`Tiny_qwen_vl_image_prompt_matches_transformers`: embeddings 5e-7, prompt, positions, logits, greedy) and openbmb/MiniCPM-V-4.7-1B (bf16,
 `hf/MiniCPM-V-4.7-1B`; `MiniCpmV_safetensors_match_transformers`) against transformers in float32 on the same weights (`minicpmv_reference.py`
 without `--mmproj`): the canvas positions of the whole prompt and 64 greedy tokens identical for the moon image at 448×448, 896×448 and 700×448,
-16x and 4x (a config copy with `downsample_mode` 4x), embeddings 4e-5 relative rms unresized, 1-3e-3 for resized views; CPU only (the session had no
-GPU; the GPU cases are #296). The real 35B-A3B was not run.
+16x and 4x (a config copy with `downsample_mode` 4x), embeddings 4e-5 relative rms unresized, 1-3e-3 for resized views on the CPU. The real 35B-A3B was not run.
+On an RTX 4090 (#296, 2026-11-30) the tiny -, -4x and -moe safetensors match transformers on Vulkan as on the CPU, and the real checkpoint's six
+cases (448×448, 896×448, 700×448; 16x and 4x) give the prompt, positions and prompt logits of transformers and 64 identical greedy tokens on CUDA;
+on Vulkan five do, and 16x 448×448 takes the other token of one near tie (greedy step 36: 7731 over 3644 by 0.027 logits in transformers, 3644 by
+0.009 here; the other 63 tokens are the same when the reference token is fed there). The 1.27e-2 embeddings relative rms of that case (CUDA 1.3e-3,
+CPU 3e-5) is almost all in image token 59 and comes from the f16 activation copies of the tower's GEMMs (#260): with `matrix_f16` off the tower is
+at 2.8e-5 and the CPU and GPU text models keep the token, and with the Vulkan tower's embeddings all of them flip it. transformers with random
+half-ulp f16 errors on every Linear input of the tower (12 seeds) moves the embeddings by 1.4e-3 to 1.0e-2 (token 59 or 56 worst each time) and the
+gap to -0.001 ... 0.035, one seed flipping it. The F16 GGUF + mmproj shows the same tie (gap 0.005). `MiniCpmVVisionTests.GpuTie` allows that token there.
 
 **MiniCPM-V perceiver resampler (#141, 2026-11-27).** The older MiniCPM-V releases (llama.cpp's legacy converter
 `minicpmv-convert-image-encoder-to-gguf.py`, `clip.projector_type` `resampler`, `clip.minicpmv_version` 2 = MiniCPM-Llama3-V 2.5, 3 = 2.6, 4 =

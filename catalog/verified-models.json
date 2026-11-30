@@ -4892,7 +4892,7 @@
           "cells": {
             "repositories": "openbmb/MiniCPM-V-4.7-1B-gguf, openbmb/MiniCPM-V-4.7-1B",
             "formats": "GGUF F16 \u002B mmproj (BF16; 16x and 4x), safetensors (BF16)",
-            "verification": "64 greedy tokens and the canvas positions identical to transformers (three sizes, 16x and 4x mmproj, CPU and GPU) and, with the 16x mmproj, to llama-mtmd-cli; tiny MiniCPM-V 4.7 towers vs transformers; safetensors: 64 greedy tokens and the canvas positions identical to transformers on the same weights (three sizes, 16x and 4x, CPU)",
+            "verification": "64 greedy tokens and the canvas positions identical to transformers (three sizes, 16x and 4x mmproj, CPU and GPU) and, with the 16x mmproj, to llama-mtmd-cli; tiny MiniCPM-V 4.7 towers vs transformers; safetensors: 64 greedy tokens and the canvas positions identical to transformers on the same weights (three sizes, 16x and 4x; CPU, CUDA and Vulkan, where one 16x case takes the other token of a 0.03-logit near tie)",
             "notes": "llama.cpp places the image\u0027s separator tokens and the text after it differently from transformers (its 4x text diverges); MiniCPM-V 4.7 35B-A3B (Qwen3.5-MoE text) only checked on a tiny checkpoint of its layout"
           }
         }
