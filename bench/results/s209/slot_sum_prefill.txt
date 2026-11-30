@@ -1,0 +1,18 @@
+pp512 SHARPLIGHT_NO_SLOT_SUM_FOLD=1 rep1 | prefill 512 tok: best 27 ms = 18723.1 tok/s | per run: prefill 17774.6 ± 599.
+pp512 A=1 rep1 | prefill 512 tok: best 29 ms = 17502.7 tok/s | per run: prefill 17472.5 ± 59.7 tok/s of 5, decode 253.66
+pp512 SHARPLIGHT_NO_SLOT_SUM_FOLD=1 rep2 | prefill 512 tok: best 29 ms = 17816.8 tok/s | per run: prefill 17497.9 ± 178.
+pp512 A=1 rep2 | prefill 512 tok: best 27 ms = 18891.3 tok/s | per run: prefill 18154.9 ± 664.0 tok/s of 5, decode 282.9
+pp512 SHARPLIGHT_NO_SLOT_SUM_FOLD=1 rep3 | prefill 512 tok: best 29 ms = 17432.0 tok/s | per run: prefill 17393.1 ± 64.9
+pp512 A=1 rep3 | prefill 512 tok: best 29 ms = 17493.6 tok/s | per run: prefill 17449.4 ± 55.7 tok/s of 5, decode 281.22
+pp2048 SHARPLIGHT_NO_SLOT_SUM_FOLD=1 rep1 | prefill 2048 tok: best 87 ms = 23643.7 tok/s | per run: prefill 23203.0 ± 39
+pp2048 A=1 rep1 | prefill 2048 tok: best 85 ms = 24226.2 tok/s | per run: prefill 23355.3 ± 735.7 tok/s of 5, decode 278
+pp2048 SHARPLIGHT_NO_SLOT_SUM_FOLD=1 rep2 | prefill 2048 tok: best 86 ms = 23711.4 tok/s | per run: prefill 23193.4 ± 48
+pp2048 A=1 rep2 | prefill 2048 tok: best 86 ms = 23766.6 tok/s | per run: prefill 23201.5 ± 499.2 tok/s of 5, decode 274
+pp2048 SHARPLIGHT_NO_SLOT_SUM_FOLD=1 rep3 | prefill 2048 tok: best 87 ms = 23673.6 tok/s | per run: prefill 23117.0 ± 40
+pp2048 A=1 rep3 | prefill 2048 tok: best 85 ms = 24153.1 tok/s | per run: prefill 23254.1 ± 703.2 tok/s of 5, decode 280
+pp8192 SHARPLIGHT_NO_SLOT_SUM_FOLD=1 rep1 | prefill 8192 tok: best 366 ms = 22381.0 tok/s | per run: prefill 22138.0 ± 1
+pp8192 A=1 rep1 | prefill 8192 tok: best 364 ms = 22496.3 tok/s | per run: prefill 22275.9 ± 140.2 tok/s of 5, decode 27
+pp8192 SHARPLIGHT_NO_SLOT_SUM_FOLD=1 rep2 | prefill 8192 tok: best 367 ms = 22329.1 tok/s | per run: prefill 22068.8 ± 1
+pp8192 A=1 rep2 | prefill 8192 tok: best 364 ms = 22524.6 tok/s | per run: prefill 22238.3 ± 179.4 tok/s of 5, decode 27
+pp8192 SHARPLIGHT_NO_SLOT_SUM_FOLD=1 rep3 | prefill 8192 tok: best 368 ms = 22276.9 tok/s | per run: prefill 22036.5 ± 1
+pp8192 A=1 rep3 | prefill 8192 tok: best 365 ms = 22422.9 tok/s | per run: prefill 22196.5 ± 147.4 tok/s of 5, decode 27

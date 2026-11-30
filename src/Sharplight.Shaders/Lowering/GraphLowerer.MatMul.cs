@@ -667,6 +667,7 @@ public sealed partial class GraphLowerer
             // since a launch's variants share one argument list; the ones not applicable to a binding are skipped.
             var (halfActivations, halfMacros) = EmitHalfActivationMatMul(plan, half);
             activations = halfActivations;
+            NoteMultiGemmDensePart(plan, halfActivations, halfMacros, epilogue, multiBias);
             plan = new MatMulPlan
             {
                 Node = plan.Node,
@@ -1086,7 +1087,8 @@ public sealed partial class GraphLowerer
         }
         else
         {
-            gemmVariants = Gemm2Variants(p, halfMacros, b => p.RowCount(b) > MatvecMaxRows);
+            var notDense = OutsideMultiGemmDense(p.Node);
+            gemmVariants = Gemm2Variants(p, halfMacros, b => p.RowCount(b) > MatvecMaxRows && notDense(b));
         }
 
         Emit(MatMulLabel(p), [p.Node], gemmVariants,
@@ -1152,14 +1154,17 @@ public sealed partial class GraphLowerer
         var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
         var splitMacros = (int split) => new Dictionary<string, string>(WithoutSplit(p.Macros)) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
         // A member of a multi-output group (q / k / v) leaves the batches its group's GEMM serves to it.
-        Func<Bindings, bool> notMulti = _ => true;
+        var notDense = OutsideMultiGemmDense(p.Node);
+        Func<Bindings, bool> notMulti = notDense;
         if (MultiGemmCandidate(p))
         {
             var stored = epilogue ?? multiBias;
             var y0 = stored?.Output ?? p.Y;
             var condition0 = _launchCondition;
-            notMulti = NoteMultiGemmPart(p.Node, new MultiGemmPart(false, activations, p.W, y0, EpilogueBias(stored), p.Macros,
-                b => (condition0?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1, p.RowCount, rowsMax, TokenArg(p.X, rowsPerLead)));
+            var notSplitMulti = NoteMultiGemmPart(p.Node, new MultiGemmPart(false, activations, p.W, y0, EpilogueBias(stored), p.Macros,
+                b => (condition0?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1 && notDense(b), p.RowCount, rowsMax,
+                TokenArg(p.X, rowsPerLead)));
+            notMulti = b => notDense(b) && notSplitMulti(b);
             if (epilogue is not null && EpilogueBias(epilogue) is null && _multiGemmOf.TryGetValue(p.Node, out var group))
             {
                 group.Usable = false;

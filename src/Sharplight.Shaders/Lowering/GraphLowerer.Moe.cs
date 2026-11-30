@@ -514,7 +514,21 @@ public sealed partial class GraphLowerer
         LowerElementwise(group, [summed]);
         _launchCondition = beforeGroup;
         LowerNodeOp(permute);
-        LowerNodeOp(reduce);
+        var view = _slotSums.Keys.FirstOrDefault(v => v.Producer is { } reshape && reshape.Inputs[0] == reduce.Output);
+        if (view is not null && ys.IsDense && ys.Type == DataType.F32)
+        {
+            // The sum's one reader adds the slots itself; their rows must outlive this unit.
+            Produce(reduce.Output);
+            var condition = _launchCondition;
+            TensorRef Slot(long s) => ys with { ByteOffset = ys.ByteOffset + s * ys.Strides[1] * 4, Shape = [ys.Shape[0], ys.Shape[2]], Strides = [ys.Strides[0], ys.Strides[2]] };
+            _slotSums[view] = new SlotSumSource([.. Enumerable.Range(0, (int)ys.Shape[1]).Select(s => Slot(s))], b => condition?.Invoke(b) ?? true);
+            _lastUse[RootOf(summed)] = Math.Max(_lastUse[RootOf(summed)], _lastUse[RootOf(view)]);
+        }
+        else
+        {
+            LowerNodeOp(reduce);
+        }
+
         _launchCondition = outer;
     }
 
