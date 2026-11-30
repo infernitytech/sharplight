@@ -4,7 +4,7 @@ using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
-using Sharplight.Vulkan;
+using Sharplight.Tests;
 using Xunit;
 
 namespace Sharplight.Import.HuggingFace.Tests;
@@ -13,7 +13,8 @@ namespace Sharplight.Import.HuggingFace.Tests;
 /// Quantized Hugging Face checkpoints made by the quantization libraries themselves (tests/Sharplight.Families.Tests/tools/
 /// mk_tiny_quantized.py: llm-compressor, AutoAWQ, bitsandbytes, GPTQ packed following gptqmodel) and small real Hub checkpoints,
 /// each with the library's own dequantization of its weights (hf_quant_reference.py, <c>sharplight-reference/</c>): every converted
-/// weight is read back through a Gather graph on the CPU and on Vulkan, put back into the checkpoint's column order (act-order
+/// weight is read back through a Gather graph on the CPU and on the GPU under test (Vulkan, or the provider
+/// <c>SHARPLIGHT_TEST_PROVIDER</c> names, tests/Shared/TestGpu.cs), put back into the checkpoint's column order (act-order
 /// weights are stored sorted by group) and rounded to the dtype the library dequantizes to; it must equal the library's values bit
 /// for bit (for the formats documented to decode to BF16 at load, HQQ with axis 0: the library's values rounded to
 /// BF16), and it must have kept the expected quantized type. Skips when the
@@ -146,17 +147,18 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
         _ => value,
     };
 
+    /// <summary>The GPU under test (Vulkan unless <c>SHARPLIGHT_TEST_PROVIDER</c> names another), opened once per process.</summary>
+    private static readonly Lazy<IComputeDevice?> s_gpu = new(() => TestGpu.Open().Device);
+
     private static IComputeDevice? OpenDevice(bool vulkan)
     {
-        IExecutionProvider provider = vulkan ? new VulkanProvider() : new CpuProvider();
-        if (!provider.CheckAvailability().IsAvailable)
+        if (vulkan)
         {
-            return null;
+            return s_gpu.Value;
         }
 
-        var devices = provider.GetDevices();
-        var info = vulkan ? devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0] : devices[0];
-        return provider.OpenDevice(info);
+        IExecutionProvider provider = new CpuProvider();
+        return provider.CheckAvailability().IsAvailable ? provider.OpenDevice(provider.GetDevices()[0]) : null;
     }
 
     /// <summary>Every row of <paramref name="weight"/> in f32, gathered by the device's own weight decoder.</summary>

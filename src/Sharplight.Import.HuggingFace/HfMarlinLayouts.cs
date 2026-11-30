@@ -13,7 +13,13 @@ namespace Sharplight.Import.HuggingFace;
 /// every eight for 4-bit, [0, 2, 1, 3] of every four for 8-bit) and value i of each word of 32 bits goes to bits i * bits;</item>
 /// <item>scales: every 64 values (every 32 when there is one group per column) of the group row are shuffled by Marlin's scale permutation.</item>
 /// </list>
-/// Act-order (a non-trivial <c>g_idx</c>) is not read. The workspace tensor and the trivial <c>g_idx</c> are dropped.
+/// Act-order (<c>desc_act</c>; vLLM's <c>gptq_marlin_repack(qweight, perm = g_idx_sort_indices)</c>): the repack holds the K rows sorted by
+/// group, row k of the repack is input column <c>perm[k]</c> (<c>X.g_idx_sort_indices</c>, or <c>X.perm</c>), and its group is k / group, so
+/// the scales are those of a plain Marlin repack. The importer puts the codes back into the checkpoint's column order and hands the groups
+/// over as <see cref="HfIntegerLayout.GroupIndex"/>, which keeps <c>q4z_*</c> / <c>q8z_*</c> with the input gathered by
+/// <see cref="Sharplight.Models.WeightInfo.InputOrder"/> as for act-order GPTQ (groups are contiguous runs of the sorted columns, so no BF16
+/// fallback is needed). <c>g_idx</c> may be the checkpoint's (groups by input column) or the sorted one vLLM keeps after loading (k / group);
+/// a non-trivial <c>g_idx</c> without sort indices is rejected. The workspace tensor is dropped.
 /// </summary>
 internal static unsafe class HfMarlinLayouts
 {
@@ -35,7 +41,8 @@ internal static unsafe class HfMarlinLayouts
     private static readonly int[] s_scaleSingleInverse = BuildScaleInverse(32);
 
     /// <summary>The layouts of the Marlin modules among <paramref name="tensors"/>; their tensors are added to <paramref name="consumed"/>.</summary>
-    /// <exception cref="NotSupportedException">The bit width is not 4 or 8, or a module uses act-order.</exception>
+    /// <exception cref="NotSupportedException">The bit width is not 4 or 8.</exception>
+    /// <exception cref="InvalidDataException">Shapes, sort indices or groups do not match.</exception>
     public static List<HfIntegerLayout> Find(JsonElement settings, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HashSet<string> consumed)
     {
         int bits = HfPackedBits.Int(settings, "bits", HfPackedBits.Int(settings, "w_bit", 4));
@@ -71,24 +78,9 @@ internal static unsafe class HfMarlinLayouts
             }
 
             consumed.UnionWith([name, scales.Name]);
-            if (tensors.TryGetValue(stem + ".g_idx", out var gIdx))
+            if (tensors.TryGetValue(stem + ".workspace", out var workspace))
             {
-                int[] index = HfPackedBits.Int32s(gIdx);
-                long step = groupSize <= 0 ? columns : groupSize;
-                if (Enumerable.Range(0, index.Length).Any(k => index[k] != k / step))
-                {
-                    throw new NotSupportedException($"{stem}: Marlin checkpoints with act-order (g_idx) are not supported.");
-                }
-
-                consumed.Add(gIdx.Name);
-            }
-
-            foreach (string extra in (string[])[stem + ".workspace", stem + ".g_idx_sort_indices"])
-            {
-                if (tensors.ContainsKey(extra))
-                {
-                    consumed.Add(extra);
-                }
+                consumed.Add(workspace.Name);
             }
 
             long group = groupSize <= 0 || groupSize >= columns ? columns : groupSize;
@@ -99,6 +91,7 @@ internal static unsafe class HfMarlinLayouts
                 throw new InvalidDataException($"{stem}: Marlin scales have {scales.Shape[0]} groups, expected {groups}.");
             }
 
+            var (permutation, groupIndex) = ActOrder(stem, tensors, consumed, columns, group);
             nint words = (nint)qweight.Pointer;
             long rowWords = rows * Tile / pack;
             layouts.Add(new HfIntegerLayout
@@ -109,6 +102,7 @@ internal static unsafe class HfMarlinLayouts
                 Rows = rows,
                 Columns = columns,
                 GroupSize = group,
+                GroupIndex = groupIndex,
                 ScalesFitHalf = HfPackedBits.FitsHalf(scales),
                 DecodeRow = (n, rowCodes, rowScales, rowZeros) =>
                 {
@@ -118,7 +112,7 @@ internal static unsafe class HfMarlinLayouts
                         long position = tileColumn + k % Tile * Tile;
                         long stored = position / 1024 * 1024 + inverse[position % 1024];
                         uint word = *((uint*)words + k / Tile * rowWords + stored / pack);
-                        rowCodes[(int)k] = (byte)((word >> (int)(stored % pack * bits)) & ((1u << bits) - 1));
+                        rowCodes[permutation is null ? (int)k : permutation[k]] = (byte)((word >> (int)(stored % pack * bits)) & ((1u << bits) - 1));
                     }
 
                     int period = scaleInverse.Length;
@@ -133,6 +127,74 @@ internal static unsafe class HfMarlinLayouts
         }
 
         return layouts;
+    }
+
+    /// <summary>
+    /// The act-order data of a module: the input column of each repacked row (<c>X.g_idx_sort_indices</c> / <c>X.perm</c>) and the group of
+    /// each input column, or (null, null) when the rows are in column order. The tensors read are added to <paramref name="consumed"/>.
+    /// </summary>
+    private static (int[]? Permutation, int[]? GroupIndex) ActOrder(
+        string stem, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HashSet<string> consumed, long columns, long group)
+    {
+        int[]? permutation = null;
+        foreach (string suffix in (string[])[".g_idx_sort_indices", ".perm"])
+        {
+            if (tensors.TryGetValue(stem + suffix, out var sort))
+            {
+                consumed.Add(sort.Name);
+                permutation ??= HfPackedBits.Int32s(sort);
+            }
+        }
+
+        int[]? gIdx = null;
+        if (tensors.TryGetValue(stem + ".g_idx", out var gIdxTensor))
+        {
+            consumed.Add(gIdxTensor.Name);
+            gIdx = HfPackedBits.Int32s(gIdxTensor);
+        }
+
+        if (permutation is not null && Enumerable.Range(0, permutation.Length).All(k => permutation[k] == k))
+        {
+            permutation = null;
+        }
+
+        bool trivialGroups = gIdx is null || Enumerable.Range(0, gIdx.Length).All(k => gIdx[k] == k / group);
+        if (permutation is null)
+        {
+            if (!trivialGroups)
+            {
+                throw new InvalidDataException($"{stem}: Marlin act-order weight (g_idx) without g_idx_sort_indices / perm: the repacked row order is unknown.");
+            }
+
+            return (null, null);
+        }
+
+        if (permutation.Length != columns || (gIdx is not null && gIdx.Length != columns))
+        {
+            throw new InvalidDataException($"{stem}: Marlin act-order tensors do not have {columns} entries.");
+        }
+
+        var seen = new bool[columns];
+        var groupIndex = new int[columns];
+        for (int k = 0; k < columns; k++)
+        {
+            int column = permutation[k];
+            if ((uint)column >= (uint)columns || seen[column])
+            {
+                throw new InvalidDataException($"{stem}: Marlin g_idx_sort_indices is not a permutation of the {columns} input columns.");
+            }
+
+            seen[column] = true;
+            groupIndex[column] = (int)(k / group);
+        }
+
+        // g_idx is either the checkpoint's (by input column) or vLLM's sorted copy (k / group, already checked as trivial).
+        if (gIdx is not null && !trivialGroups && Enumerable.Range(0, (int)columns).Any(c => gIdx[c] != groupIndex[c]))
+        {
+            throw new InvalidDataException($"{stem}: Marlin g_idx does not put the sorted columns into contiguous groups of {group}.");
+        }
+
+        return (permutation, groupIndex);
     }
 
     /// <summary>Marlin's tensor-core permutation of 1024 values (vLLM <c>get_perms</c>) with the bit-width interleave, inverted.</summary>

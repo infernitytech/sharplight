@@ -58,6 +58,7 @@ current version). Sections:
 | ATCH (7) | attachment name | one attachment (tokenizer file, scheduler config, filter bank, voices, ...), 64 KiB aligned; optional |
 | WLAY (8) | | weight layout facts kernels may rely on: `i32 count`, then per weight its name and `i32` scale row block (`WeightInfo.ScaleRowBlock`: rows of each matrix sharing every block scale, e.g. 128 for checkpoints with 128 x 128 FP8 scale blocks); optional, skipped by readers that predate it |
 | WACT (9) | | activation schemes of quantized weights: `i32 count`, then per weight its name and `i32` scheme (`WeightInfo.Activations`: 1 weight-only, the products keep full-precision activations; 2 the format quantizes activations too), as the importer read them from the checkpoint's quantization config; weights without an entry are unspecified; optional, skipped by readers that predate it |
+| WCBK (10) | | additive codebook forms (AQLM, `WeightInfo.Codebook`): `i32 count`, then per weight its name and the WIDX names of its codes, codebooks and scales. A weight that is decoded from this form (`CodebookWeight.ToDense`) has no WIDX entry and no bytes: type and shape follow from the three tensors, and the reader rebuilds the dense weight from them on demand. A weight that also has a WIDX entry keeps its stored bytes and gets the form; optional. Applied before WLAY / WACT, whose entries may name the rebuilt weights |
 
 The DEFN section name selects its layout, so a file whose header `AddArtifacts` raised to version 3 keeps reading its older
 definition correctly:
@@ -291,7 +292,8 @@ says otherwise; either way the stored sets hold exactly the model's kernels).
 
 `ModelPackageReader.Open(path)` → `PackageInfo` (a snapshot; the file is closed again; no weight or artifact entry bytes are read):
 `Version`, `FileSize`, `ReclaimableBytes` (what `Compact` would remove), `Sections` (`PackageSectionInfo`: kind tag, name, offset,
-length), `Weights` (`PackageWeightInfo`: name, type, shape, offset, bytes), `ArtifactSets` (`ArtifactSetInfo`: id, descriptor,
+length), `Weights` (`PackageWeightInfo`: name, type, shape, offset, bytes), `CodebookWeights`
+(`PackageCodebookWeightInfo`: dense weights stored only as a codebook form), `ParameterCount` (those weights count with their dense shape), `ArtifactSets` (`ArtifactSetInfo`: id, descriptor,
 provider/tier/kind, legacy flag, entry count, total bytes, `ArtifactEntryInfo` key + size), and `Definition` (`DefinitionInfo`,
 decoded on first access: architecture, name, states, raw properties and metadata with `DefinitionInfo.FormatValue` for display,
 `GraphInfo` per graph with node count, op histogram, inputs/outputs as `GraphValueInfo` (type, shape, role), weight and state

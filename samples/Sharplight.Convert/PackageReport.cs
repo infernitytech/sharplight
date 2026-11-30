@@ -104,6 +104,11 @@ internal sealed class PackageReport(PackageInfo info, TextWriter output)
         output.WriteLine($"Weights: {info.Weights.Count}, {ByteSize.Format(info.WeightBytes)}");
         var byType = info.Weights.GroupBy(w => w.Type.Name).OrderByDescending(g => g.Sum(w => w.ByteSize));
         output.WriteLine("  " + string.Join(", ", byType.Select(g => $"{g.Key}: {g.Count()} ({ByteSize.Format(g.Sum(w => w.ByteSize))})")));
+        if (info.CodebookWeights.Count > 0)
+        {
+            output.WriteLine($"  {info.CodebookWeights.Count} weights stored only as their codebook form (dense weights decoded on demand)");
+        }
+
         if (!list)
         {
             return;

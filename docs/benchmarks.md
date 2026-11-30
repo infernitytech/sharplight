@@ -28042,3 +28042,34 @@ the dense GEMM), the CPU decode, and packages that store the dense fallback next
 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Families.Tests.dll -class Sharplight.Families.Tests.AqlmCodebookTests -showLiveOutput
 SHARPLIGHT_AQLM_DENSE=0|1 sharplight ~/models/hf/quant/aqlm/TinyLlama-1.1B-AQLM-2Bit-1x16 --provider cuda -p "..." -n 128 --temp 0
 ```
+
+## 244. GEMM stores into concatenation slices (#462): not worth building — no surveyed ONNX model concatenates GEMM outputs into slices that a row / batch stride would fill in place (survey of 71 graphs; RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #462 (follow-up of #424 / §226) asked whether GEMM stores should take an output row stride (feature-axis concatenations,
+[B·T, N_i] into [B·T, ΣN]) or a batch gap (row-axis concatenations per batch item), so that `PlanConcatSlices` could accept MatMul
+units as producers of non-contiguous slices. Its condition: first find a model whose GPU profile shows a concatenation copy fed by a MatMul.
+
+Survey: `bench/results/s462/matmul_concats.py` lists every Concat with an input that reaches a MatMul / Gemm / MatMulNBits /
+MatMulInteger through unary / elementwise ops and views (every non-constant operand, so `Add(bias, MatMul)` counts). Run on the 71
+graphs (files over 1 MB) of `bench/onnx/download_models.py`'s list (all but ssd-12-int8, mnist-1, bertsquad-12-int8 and
+efficientnet-lite4-int8, which did not download), the earlier survey models (resnet50, mobilenetv2, vit-base, yolov8n / yolov10n, raft-large,
+convnext-tiny, ppocrv5-det, phi-3.5 q4f16, ...) and SmolVLM's decoder / vision encoder (`scan.txt`). 63 graphs have none. The 7 models
+(8 graphs) with hits:
+
+| model | concatenation | why a strided GEMM store does not help |
+|---|---|---|
+| qwen2.5-0.5b (fp16 / q4 / int8) | 48 KV-cache concats `[past, new]` on axis -2, symbolic batch | the past half is a graph input and always copies; the new rows come through a Reshape / Transpose view (head-major [B, H, T, D] slice, neither shape of #462) and are T rows per step |
+| zipformer-encoder | 32 left-context caches `[cached, new]` on axis 0 | axis 0 = a contiguous slice already; the cached part is a graph input; the new 16 frames are ~3 KB per item |
+| grounding-dino-tiny | stacks of the decoder's per-layer boxes | fixed batch 1: contiguous slices, any producer qualifies already |
+| kokoro-82m | decoder `[MatMul, F0 conv, N conv]` on axis 1; text encoder `[MatMul, Expand]` on axis -1 | batch fixed at 1 in practice (duration-driven alignment); both outputs have a symbolic frame / token axis besides the batch, which `PlanConcatSlices` rejects for every producer |
+| modernbert-base | rotary `cat(freqs, freqs)` | the same value twice: one input must copy; tiny and batch-independent |
+| openunmix-vocals | `cat(tanh(bn(fc1)), lstm)` on axis -1, [100, 1, 1024] each | the fc1 value is also read by the LSTM; the copy is 4 of 604 concat launches per pass (~6 µs) |
+
+openunmix-vocals on CUDA (`OnnxBench ~/models/onnx/ref/survey/openunmix-vocals.json cuda --profile`, refs from `make_survey_refs.py`,
+parity ok): gpuMin 3.755 ms per pass, 3.756 ms with `SHARPLIGHT_NO_CONCAT_IN_PLACE=1`; 1812 `concat main` launches in 3 passes, 4.69 of
+36.1 ms profiled. Those launches are the bidirectional LSTM's `Y` (`OnnxTranslator.EmitRnnOutputs`: a concat of per-step direction
+concats, and a Concat-fed input always copies), not GEMM outputs: #527.
+
+Result: no GEMM store change. The issue's two forms (row stride through `Y_STRIDE` on every GEMM path, batch gap in the flat row
+index) stay unbuilt until a model with a GEMM-fed, single-reader, static-shape concatenation slice at batch > 1 turns up; rerun
+`matmul_concats.py` on new survey models to find one.
