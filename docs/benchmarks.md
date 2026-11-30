@@ -27518,3 +27518,83 @@ v128 1.02x / 1.03x and 1.02x / 1.03x; their T=1 rows read 1.00-1.02x (avx2) and 
 
 One and two groups are bit-identical per row (same FMA chain, same key blocks) unless the key split or the first visible key of the task
 differs (`StatefulOpTests.TiledAttentionLaneGroups`). Zen 4 was not re-measured with the op itself.
+
+## 238. Row-invariant verification rows on CUDA: the split-K matvec's subgroup sums as one transposed butterfly — 4-row steps 12 % (FP8) / 9 % (Q8_0) faster, FP8 verification now ahead of the skinny GEMM it gave up in §28.1, logits bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+#77, follow-up of §28.1. Speculative verification steps (1 + k rows of one sequence) run in row-invariant compiles, which keep FP8
+weights on the f32 split-K matvec (`matvec_sk`) at 2-8 columns instead of the skinny tensor-core GEMM; §28.1 measured that as 5-8 %
+of MTP k = 3 on the 27B FP8. The issue offered two ways back: single rows on the skinny GEMM's MMA arithmetic too (it changes plain
+greedy output), or a skinny form that reproduces the f32 matvec's per-row sums. Neither was needed on CUDA. Raw data:
+[`bench/results/s238/`](../bench/results/s238).
+
+Conditions: 68a2a82ba96a, RTX PRO 4500 Blackwell (CUDA, NVRTC), `BatchBench --slots 4 --ctx 2048 --modes greedy --reps 100
+--provider cuda`, wall ms median per step (min in `ab.txt`), the configurations of a round run back to back in the order listed, two rounds.
+Qwen3-8B-FP8 (block-scaled E4M3) and Qwen3-8B Q8_0 stand in for the 27B models, whose checkpoints are not on this host.
+`SHARPLIGHT_ROW_INVARIANT=4` is the k = 3 verification compile; its 4-row step is the verification step.
+
+### 238.1 Where the 4-row step went
+
+Before the change, on Qwen3-8B-FP8:
+
+* **Single rows on the skinny GEMM** (the issue's first option, tried with a temporary switch): one row 11.08 → 12.20 ms (+10 %). That
+  rules it out on CUDA, apart from the output change.
+* **The matvec's existing knobs** (`SHARPLIGHT_MV_INVARIANT_ROWS` 1 / 4 / 8 rows per workgroup, `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=4`):
+  none was faster than the default at 3-4 rows.
+* **Profile at 4 rows:** the matvec launches were only 4-6 % (gate / up, down) and ~10 % (q / o) above the skinny GEMM's. There are
+  just 2-6 loop iterations per thread at K = 4096-12288 (256 threads per row team). At 4 columns × 2 rows per workgroup, though, each
+  thread then reduced 8 (dual gate / up: 16) accumulators with one `WaveActiveSum` each. Slang's CUDA form of each sum checks the
+  active mask and runs a 5-step `shfl.sync.bfly` loop, with a broadcast fallback for partial masks compiled in.
+
+### 238.2 What changed
+
+`matmul.slang` `mv_wave_sums<XN>` (CUDA C++ only, macro `MV_XSUM`, set by `MatvecVariants` and `MultiMatvecVariant` for the Ptx target):
+all of a thread's accumulators are summed in one transposed xor butterfly. At offsets 16, 8, ... a lane keeps half of its values and
+sends the other half. Each value still gets exactly the pairwise sums of the full-subgroup `WaveActiveSum` (v + shfl_xor(v, o),
+o = 16 .. 1), because both partners add the same pair. The cost is XN − 1 + 5 − log2 XN shuffles instead of 5 XN (8 values: 9
+instead of 40). It applies to `matvec_sk` (single, dual, MoE) and to the `matvec_sk_multi` members, at every column count.
+`SHARPLIGHT_MV_XSUM=0` restores the per-value sums. SPIR-V keeps `WaveActiveSum`, whose order the driver chooses.
+
+### 238.3 Results
+
+Wall ms median per step, rounds 1 / 2:
+
+| model, compile | 1 row | 2 rows | 3 rows | 4 rows |
+|---|---|---|---|---|
+| FP8, invariant 4, before | 11.07 / 11.10 | 11.40 / 11.43 | 12.88 / 12.95 | 13.72 / 13.80 |
+| FP8, invariant 4, after | 11.04 / 11.03 | 11.22 / 11.22 | **11.57 / 11.60** | **12.09 / 12.14** |
+| FP8, plain (skinny GEMM from 2 rows), before | 11.10 / 11.10 | 12.34 / 12.35 | 12.49 / 12.49 | 12.64 / 12.64 |
+| FP8, plain, after | 11.03 / 11.03 | 12.30 / 12.35 | 12.46 / 12.50 | 12.61 / 12.66 |
+| Q8_0, invariant 4, before | 10.63 / 10.63 | 10.83 / 10.82 | 11.72 / 11.76 | 12.36 / 12.41 |
+| Q8_0, invariant 4, after | 10.58 / 10.60 | 10.73 / 10.73 | **10.91 / 10.92** | **11.28 / 11.29** |
+| Q8_0, plain (int-dot matvec from 2 rows), before | 10.62 / 10.63 | 10.74 / 10.75 | 11.03 / 11.05 | 11.16 / 11.18 |
+| Q8_0, plain, after | 10.62 / 10.60 | 10.77 / 10.75 | 11.04 / 11.03 | 11.17 / 11.16 |
+
+* **The verification step (4 rows):** FP8 12 % faster, now 4 % below the skinny GEMM's plain step (12.64 ms) instead of 9 % above it.
+  Q8_0 is 9 % faster, within 1 % of its int-dot step.
+* **Single rows:** 0.3-0.6 % faster, from the 2-row (and dual) workgroups' shorter tails.
+* **Plain compiles at 2-4 rows:** unchanged; they take other kernels.
+* **What this means for MTP k = 3 on the 27B FP8:** its verification step is the 4-row row here, so the 5-8 % of §28.1 should be more
+  than recovered on CUDA. SpecBench on the 27B was not run: the checkpoint is not on this host, and the 32 GB GPU could not hold it with
+  its KV cache. Follow-up #508; the SPIR-V form (Vulkan keeps `WaveActiveSum`): #510.
+* **Side finding (not changed here):** on CUDA the invariant matvec buckets are now faster than the skinny GEMM for FP8 at 2-4 rows in
+  plain compiles too (2 rows 11.22 vs 12.30 ms). Follow-up #509.
+
+### 238.4 Correctness
+
+| check | result |
+|---|---|
+| greedy CLI, 48 steps, all-vocabulary logits (`SHARPLIGHT_TRACE_LOGITS`), `SHARPLIGHT_MV_XSUM=0` against default, Qwen3-8B-FP8 and Qwen3-0.6B Q8_0 | byte-identical files |
+| `RowInvarianceTests`, `SharedInput*`, `DualGemm*` (Sharplight.Vulkan.Tests, `SHARPLIGHT_TEST_PROVIDER=cuda`) | 309 / 0 failed |
+| `VerificationRowInvarianceTests` (Families, CUDA) | 6 / 0 failed, the two 27B cases skipped (no checkpoints here) |
+
+Vulkan and Metal compile the same kernels as before (the macro is set for the Ptx target only), so they are unchanged.
+Vulkan was not run here: the NVIDIA ICD does not initialize in this container.
+
+### 238.5 Commands
+
+```bash
+dotnet build bench/BatchBench -c Release
+SIZES=1,2,3,4 bench/results/s238/sweep.sh <model> "inv4-old:SHARPLIGHT_ROW_INVARIANT=4 SHARPLIGHT_MV_XSUM=0" "inv4-new:SHARPLIGHT_ROW_INVARIANT=4" \
+  "plain-old:SHARPLIGHT_ROW_INVARIANT=0 SHARPLIGHT_MV_XSUM=0" "plain-new:SHARPLIGHT_ROW_INVARIANT=0"
+SHARPLIGHT_MV_XSUM=0|1 SHARPLIGHT_TRACE_LOGITS=out.bin sharplight <model> --provider cuda -p "..." -n 48 --trace out.json   # then cmp
+```
