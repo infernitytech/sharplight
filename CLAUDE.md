@@ -330,6 +330,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `tools/dequantized-parity.py <mode>-dense`; runs on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`). SpQR (#23): spqr_quant JIT-builds its CUDA
   extension on import (needs `nvcc` and the venv's `ninja` on PATH); synthetic checkpoints: artifact `models/spqr-synth-issue-23.tar.gz` (into `~/models/hf/quant/`).
   EXL3 (#183): exllamav3 builds from source on fedora-ws in `~/venvs/exl3` (torch 2.11 cu130, `CUDA_HOME` = the 13.3 toolkit in `~/.infernity/vendor/toolchain/cuda-13.3.1`, `CC/CXX=gcc-15/g++-15`, `CPATH` = the venv's `nvidia/cu13/include` for cusparse, `-Wno-template-body`); its checkpoints and cuts: artifacts `models/exl3-checkpoints-issue-183.tar.gz` and (modules padded to 128, #412) `models/exl3-padded-cuts-issue-412.tar.gz` (into `~/models/hf/quant/`).
+- Marlin / AWQ exllama references (#184): `mk_tiny_quantized_formats3.py` / `hf_quant_reference_marlin.py` / `hf_quant_reference_exllama.py`
+  need vLLM's CUDA ops; act-order Marlin only exists up to vLLM 0.11 (0.34 dropped `desc_act`). 68a2a82ba96a has `~/venvs/vllm-actorder`
+  (vllm 0.11.0 + autoawq 0.2.9 `--no-deps`, works on sm_120) and `~/venvs/vllm` (0.34). The tiny checkpoints with references: artifact
+  `models/tiny-marlin-exllama-issue-184.tar.gz` (into `~/models/hf/quant/`). `QuantizedImportTests` / `QuantizedFormatsImportTests` run their GPU
+  cases on `SHARPLIGHT_TEST_PROVIDER` (tests/Shared/TestGpu.cs), so `=cuda` checks them where Vulkan is unavailable.
 - Re-quantizing packages (#44, #245): `sharplight-convert quantize <slm> -t q4_k` (`PackageQuantizer`, rows by `CpuWeightRequantizer`) is
   byte-identical to `llama-quantize --pure --allow-requantize`; `-t Q4_K_M` (mix names, `--mix` for names that are also types such as
   q6_k / q2_k / iq4_xs) applies `llama_tensor_get_type`'s rules (`QuantizationMix` / `QuantizationMixRules` on canonical names) and

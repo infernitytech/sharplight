@@ -7,9 +7,17 @@ usage: mk_tiny_quantized_formats3.py <models/hf directory> [case ...]   (writes 
 Cases (library; the Python environment each needs is noted):
   awq-gemv-fast, awq-gemv-fast-g64   AutoAWQ 0.2.9 WQLinear_GEMVFast.from_linear                       (formats-a3 venv, CPU)
   awq-marlin                         AutoAWQ 0.2.9 WQLinear_Marlin.from_linear                         (formats-a3 venv, CPU)
+  awq-exllama                        AutoAWQ 0.2.9 WQLinear_GEMM.from_linear with version "exllama" (WQLinear_Exllama loads the GEMM
+                                     state dict as it is)                                               (any venv with autoawq --no-deps)
+  awq-exllama-repacked               the same weights after WQLinear_Exllama.post_init's unpack_reorder_pack (the layout the ExLlama
+                                     kernel reads, as a checkpoint saved after loading holds it)
   gptq-marlin-4bit-g128, gptq-marlin-8bit-channel, gptq-marlin-4bit-g64
                                      RTN symmetric GPTQ codes (mk_tiny_quantized.gptq_case), repacked by vLLM's gptq_marlin_repack and
                                      marlin_permute_scales (CUDA op; vllm venv with CUDA_VISIBLE_DEVICES set)
+  gptq-marlin-4bit-g128-actorder, gptq-marlin-8bit-g128-actorder
+                                     the same with act-order (random g_idx): vLLM's marlin_sort_g_idx and gptq_marlin_repack(perm=...), as
+                                     vLLM's gptq_marlin loads desc_act checkpoints; stores g_idx and g_idx_sort_indices. Needs a vLLM that
+                                     still has act-order Marlin (0.11; 0.34 dropped desc_act): `uv pip install vllm==0.11.0` (sm_120 works)
   quanto-int8, quanto-int4, quanto-float8
                                      optimum-quanto 0.2.7 quantize + freeze, state dict saved like QuantizedModelForCausalLM  (formats-a3 venv)
   torchao-int8wo, torchao-int8wo-g128, torchao-float8wo   see torchao_case                     (formats-a3 venv, CPU; int4 needs mslk, absent)
@@ -97,15 +105,21 @@ def awq_marlin_case(base, out, group):
                               "modules_to_not_convert": None})
 
 
-def gptq_marlin_case(base, out, bits, group):
-    """RTN symmetric GPTQ codes repacked as vLLM does for the Marlin kernel (gptq_marlin_repack + marlin_permute_scales)."""
+def gptq_marlin_case(base, out, bits, group, act_order=False):
+    """RTN symmetric GPTQ codes repacked as vLLM does for the Marlin kernel (gptq_marlin_repack + marlin_permute_scales). With act_order the
+    rows are sorted by group first (marlin_sort_g_idx, the perm argument of vLLM <= 0.11's gptq_marlin_repack) and g_idx /
+    g_idx_sort_indices are stored next to the repack."""
+    import inspect
     import tempfile
     from mk_tiny_quantized import gptq_case
     from vllm import _custom_ops as ops
     from vllm.model_executor.layers.quantization.utils.marlin_utils import marlin_permute_scales
-    source = os.path.join(os.environ.get("SCRATCH", tempfile.gettempdir()), f"gptq-sym-{bits}-{group}")
+    takes_perm = "perm" in inspect.signature(ops.gptq_marlin_repack).parameters
+    if act_order and not takes_perm:
+        raise SystemExit("this vLLM's gptq_marlin_repack has no perm argument (act-order Marlin was dropped): use vllm==0.11.0")
+    source = os.path.join(os.environ.get("SCRATCH", tempfile.gettempdir()), f"gptq-sym-{bits}-{group}{'-actorder' if act_order else ''}")
     shutil.rmtree(source, ignore_errors=True)
-    gptq_case(base, source, bits, group, True, False, "gptq")
+    gptq_case(base, source, bits, group, True, act_order, "gptq")
     state = load_file(os.path.join(source, "model.safetensors"))
     result = {}
     for name, tensor in state.items():
@@ -114,13 +128,54 @@ def gptq_marlin_case(base, out, bits, group):
         if name.endswith(".qweight"):
             stem = name[:-len(".qweight")]
             k, n = tensor.shape[0] * 32 // bits, tensor.shape[1]
-            result[name] = ops.gptq_marlin_repack(tensor.cuda(), k, n, bits).cpu()
+            if act_order:
+                from vllm.model_executor.layers.quantization.utils.marlin_utils import marlin_sort_g_idx
+                g_idx = state[stem + ".g_idx"]
+                _, sort_indices = marlin_sort_g_idx(g_idx.cuda())
+                result[name] = ops.gptq_marlin_repack(tensor.cuda(), sort_indices, k, n, bits).cpu()
+                result[stem + ".g_idx"] = g_idx
+                result[stem + ".g_idx_sort_indices"] = sort_indices.cpu()
+            elif takes_perm:
+                result[name] = ops.gptq_marlin_repack(tensor.cuda(), torch.empty(0, dtype=torch.int, device="cuda"), k, n, bits).cpu()
+            else:
+                result[name] = ops.gptq_marlin_repack(tensor.cuda(), k, n, bits).cpu()
             result[stem + ".scales"] = marlin_permute_scales(state[stem + ".scales"].cuda(), k, n, group).cpu()
         elif not name.endswith(".scales"):
             result[name] = tensor
-    write(base, out, result, {"quant_method": "gptq", "bits": bits, "group_size": group, "desc_act": False, "sym": True,
+    write(base, out, result, {"quant_method": "gptq", "bits": bits, "group_size": group, "desc_act": act_order, "sym": True,
                               "checkpoint_format": "marlin"})
     shutil.rmtree(source, ignore_errors=True)
+
+
+def awq_exllama_case(base, out, group, repacked):
+    """AutoAWQ's ExLlama version: WQLinear_Exllama registers WQLinear_GEMM's buffers, so the files hold the GEMM layout (WQLinear_GEMM.from_linear
+    with AutoAWQ's zero-point scales); repacked: the tensors after WQLinear_Exllama.post_init's unpack_reorder_pack (codes packed along K,
+    zero points minus one), which is what the ExLlama kernel reads."""
+    from awq_standalone import load, packing_utils
+    WQLinear_GEMM = load("gemm").WQLinear_GEMM
+    state = load_file(os.path.join(base, "model.safetensors"))
+    result = {}
+    for name, tensor in state.items():
+        if not is_linear(name):
+            result[name] = tensor
+            continue
+        stem = name[:-len(".weight")]
+        linear = torch.nn.Linear(tensor.shape[1], tensor.shape[0], bias=False)
+        linear.weight.data = tensor.half()
+        scales, zeros = awq_scales_zeros(linear.weight.data, group)
+        # AwqQuantizer._apply_quant replaces the weight by its pseudo-quantized values (codes clamped to 0..15) before packing, so from_linear's
+        # unclamped round() recovers the codes; then it hands WQLinear_GEMM the scales and zeros transposed ([groups, N]).
+        n, k = tensor.shape
+        grouped = linear.weight.data.reshape(n, k // group, group)
+        codes = torch.clamp(torch.round(grouped / scales[:, :, None]) + zeros[:, :, None], 0, 15)
+        linear.weight.data = ((codes - zeros[:, :, None]) * scales[:, :, None]).reshape(n, k).half()
+        module = WQLinear_GEMM.from_linear(linear, 4, group, scales=scales.t().contiguous(), zeros=zeros.t().contiguous())
+        qweight, qzeros = module.qweight, module.qzeros
+        if repacked:
+            qweight, qzeros = packing_utils().unpack_reorder_pack(qweight, qzeros, 4)
+        result[stem + ".qweight"], result[stem + ".qzeros"], result[stem + ".scales"] = qweight, qzeros, module.scales
+    write(base, out, result, {"quant_method": "awq", "bits": 4, "group_size": group, "version": "exllama", "zero_point": True,
+                              "modules_to_not_convert": None})
 
 
 def quark_config(weight, pack_method="reorder"):
@@ -313,6 +368,10 @@ def main():
         ("gptq-marlin-4bit-g128", lambda out: gptq_marlin_case(base, out, 4, 128)),
         ("gptq-marlin-4bit-g64", lambda out: gptq_marlin_case(base, out, 4, 64)),
         ("gptq-marlin-8bit-channel", lambda out: gptq_marlin_case(base, out, 8, -1)),
+        ("gptq-marlin-4bit-g128-actorder", lambda out: gptq_marlin_case(base, out, 4, 128, True)),
+        ("gptq-marlin-8bit-g128-actorder", lambda out: gptq_marlin_case(base, out, 8, 128, True)),
+        ("awq-exllama", lambda out: awq_exllama_case(base, out, 128, False)),
+        ("awq-exllama-repacked", lambda out: awq_exllama_case(base, out, 128, True)),
     ]
     cases += extra_cases(base)
     for name, build in cases:
