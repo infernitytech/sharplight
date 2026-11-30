@@ -25181,6 +25181,75 @@ only the generic steps 3-5 merge and the SSD details, and keeps its plan.
 
 Raw data: `bench/results/s205/` (`summary.txt`, per-run profiles `<model>-{main,new}-<T>.txt`, `ssd-plan-sweep.txt`, `ablation.txt`).
 
+## 206. MoE experts on disk on Vulkan: prompt passes stream from the expert cache's imported slots (prompt 7.4-8.5 → 4.0-4.4 s at 0.6 and 4 GiB caches, as on CUDA; logits bit-identical to resident experts) (Qwen3.6-35B-A3B UD-Q4_K_M; RTX 4090, Ryzen 9 7950X) (2026-11-30)
+
+Issue #405, the Vulkan part of rounds 14-16 (§164, §202, §203). Host: fedora-ws (one RTX 4090 of two, btrfs on an NVMe drive, io_uring
+reader), shared with other agents' jobs (load average 5.6-7.7 at the start). Model, prompt and placement as in §203: 1705 tokens, 2048 rows per pass,
+`--cpu-offload --gpu-mem 6 --experts-on-disk`. Logs are in [`bench/results/s206`](../bench/results/s206).
+
+### 206.1 The change
+
+- `VulkanDevice` reports `StreamsFromExpertCache` and `CopiesFromExpertCache` where it imports host memory (`HostImports`,
+  VK_EXT_external_memory_host with a probe import that succeeds).
+- **Import of the slots.** `ExpertStore.PinFor` imports each slot pool (`HostMemoryImports.TryImport(committed: true)`, chunks of 1 GiB) in
+  host-coherent memory. The pools are committed already, so only an explicit `DeviceMemoryLimits.PinnedHostMemory` caps them, as on
+  CUDA. A refused import of a file mapping no longer stops imports of committed memory. Pools that are not imported are copied through staging.
+- **The fill loop is shared.** CUDA's copy loop moved to `StreamedDiskBanks.Fill` (Core); each provider gives the copy of one chunk. On
+  Vulkan that is `WeightUploader.UploadHost` and a wait for the copies. As on CUDA it runs on the thread that runs the model, so two
+  layers never take the cache's slots at once (each pool has room for two chunks of one layer plus the predictions).
+- **Split decode** (`--expert-decode split`, still off by default): `VulkanSegment` holds the selected experts, copies each from its slot
+  and releases them once the copies completed.
+- **Predictions.** `PlacementPlanner.PredictionNodes` needed no change: the `ExpertPrefetch` segments are on the CPU fallback and hold no
+  layer nodes (checked in `DiskExpertStreamingTests`), and the 39 layers get one streamed compilation each.
+
+### 206.2 Runs
+
+`prefill.sh`, this build against main before #405 on Vulkan (the disk layers' prompt passes on the CPU), and this build on CUDA:
+
+| cache | build | prompt (r1 / r2) | read | read waits | predicted reads / used |
+|---|---|---:|---:|---:|---:|
+| 0.6 GiB | Vulkan, main | 8.47 / 7.65 s | 16.33 GB | 0.88 / 0.86 s | 14,995 / 13,353 |
+| 0.6 GiB | **Vulkan, this** | **4.12 / 4.38 s** | 16.42 GB | 0.22 / 0.20 s | 22,186 / 21,876 |
+| 0.6 GiB | CUDA, this | 4.31 / 3.96 s | 16.41 GB | 0.17 / 0.22 s | 22,170 / 21,872 |
+| 4 GiB | Vulkan, main | 7.38 / 7.75 s | 15.62 GB | 0.34 / 0.36 s | 21,149 / 20,726 |
+| 4 GiB | **Vulkan, this** | **4.01 / 4.34 s** | 16.42 GB | 0.14 / 0.15 s | 22,195 / 21,895 |
+| 4 GiB | CUDA, this | 3.99 / 3.95 s | 16.40 GB | 0.17 / 0.17 s | 22,179 / 21,891 |
+| resident experts | Vulkan / CUDA | 3.21 / 3.12 s (r2) | | | |
+
+- The resident Vulkan run of round 1 took 10.4 s (CUDA 3.26 s); it was the first run that read the mapped file and was not repeated cold,
+  so the cause is not known. The table has round 2.
+- The last-token logits of both caches are bit-identical to resident experts on the same placement, on Vulkan (`8d4290da…`) and on CUDA
+  (`c1682756…`); the two providers differ from each other, as they do with resident experts.
+- With the import refused (`SHARPLIGHT_LIMIT_PINNED_HOST_MEMORY=1048576`, staged copies) a 4 GiB prompt pass takes 5.19 s, one run.
+- 64-token decode, one run each (`decode_*`, `split_*`). Single runs on a shared host, so differences at 0.6 GiB (a
+  drive-bound decode) were not followed up:
+
+| cache | Vulkan, main | Vulkan, this | CUDA, this | Vulkan, split | CUDA, split |
+|---|---:|---:|---:|---:|---:|
+| 0.6 GiB | 8.44 tok/s | 10.77 | 9.83 | 8.58 | 9.80 |
+| 4 GiB | 16.24 tok/s | 15.11 | 15.81 | 14.32 | 14.50 |
+
+- At 4 GiB decode is 7 % slower than main in this one run: the placement keeps the GPU memory for the streamed bank (as on CUDA), so more
+  experts are read from disk (24.83 against 23.20 GB). `--expert-prefill cpu` gives main's placement.
+- Splitting decode loses on Vulkan as on CUDA (§203).
+
+### 206.3 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Vulkan.Tests on Vulkan, all (new `DiskExpertStreamingTests`: prefill from the cache imported and staged, relaid-out pools, split, prediction segments) | 2115 / 0 failed / 32 skipped |
+| Sharplight.Vulkan.Tests `StreamedExpertsTests`, `DiskExpertStreamingTests` on CUDA | 16 / 0 failed / 2 skipped |
+| Sharplight.Cuda.Tests `DiskExpertRelayoutTests` | 1 / 0 failed |
+| Sharplight.Cpu.Tests `DiskExpert*` | 19 / 0 failed |
+| Sharplight.Core.Tests | 1715 / 0 failed / 1 skipped |
+
+### 206.4 Reproduce
+
+```bash
+M=~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+DEVICE=<vulkan index> bench/results/s206/prefill.sh <main build>/samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M bench/results/s144/prompt.txt bench/results/s206/run1
+```
+
 ## 207. Chunked RWKV-7 recurrence (`wkv7_chunked.slang`): Wkv7 per layer 1478 → 792 µs at T = 2048, 5834 → 3146 µs at 8192; rwkv7-g1h-1.5b Q4_K_M prefill 18.9k → 21.5k tok/s at 2048, 17.5k → 19.5k at 8192 (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Issue #161, split out of #114 (§135). RWKV-7's `Wkv7` (S ← S diag(w) + (S a) bᵀ + v kᵀ, y = S r) ran token by token in prefill, and
