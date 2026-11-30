@@ -72,6 +72,7 @@ public sealed class ConvChannelsLastScaledTests
     [InlineData(64, 28, 128, 3, 1, 2, 1, 2, "none", 1f)]      // dilation 2
     [InlineData(256, 7, 128, 3, 1, 1, 1, 1, "none", 1f)]      // 49 pixels, less than one tile
     [InlineData(384, 40, 128, 3, 1, 0, 1, 1, "none", 1f)]     // no padding, long K
+    [InlineData(32, 20, 64, 1, 1, 0, 1, 1, "none", 1f)]       // K 32: 32-value steps (64 from 64-value reductions)
     [InlineData(64, 20, 96, 3, 1, 1, 1, 1, "none", 1e6f)]     // beyond f16's range
     [InlineData(64, 20, 96, 3, 1, 1, 1, 1, "none", 1e-6f)]    // below f16's normal range
     [InlineData(128, 24, 128, 3, 1, 1, 1, 1, "ramp", 1f)]     // the block scale moves along K

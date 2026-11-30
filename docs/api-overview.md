@@ -186,7 +186,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `music-generation` | `IMusicGenerator` | `GenerateAsync(MusicGenerationRequest)`, `GenerateCodesAsync` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (code frames, audio pieces) | `MusicGenerationOptions` (guidance, sampling, seed); `Defaults` → `MusicGenerationDefaults` | `AudioGenerationResult`, `CodecCodes` |
 | `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (prompt, dimensions, truncation) | `TextEmbeddingResult` |
 | `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation) | `TextRerankingResult` |
-| `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedQueriesAsync(queries)`, `EmbedDocumentsAsync(documents)` | - | `MultiVectorEmbeddingOptions` (truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
+| `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedQueriesAsync(queries)`, `EmbedDocumentsAsync(documents)`; visual models `IVisualDocumentEmbedder.EmbedImagesAsync(images)` | - | `MultiVectorEmbeddingOptions` (truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
 | `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
 | `3d-generation` | `IMeshGenerator`; multi-view reconstruction models also `ISceneReconstructor` | `GenerateAsync(MeshGenerationRequest)` (an `ImageInput`, several views in `Images` up to `Capabilities.MaxImages`, and/or a prompt, see `Capabilities`); `ISceneReconstructor.ReconstructAsync` → `SceneReconstruction` (per view `ReconstructedView`: depth, world points, both confidences, `CameraParameters` with the OpenCV [R \| t], focal lengths and the pose encoding; plus the point cloud) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; steps, guidance, seed for diffusion models; confidence percentile, point source and view fit for reconstruction models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF and reads PLY. TripoSR (`triposr`, image → coloured mesh; model-support section 36), VGGT (`vggt`, 1-32 views → cameras, depth, point maps, coloured point cloud; section 42), Hunyuan3D 2.0 / 2mini (`hunyuan3d`, image → uncoloured mesh by diffusion; section 43); TRELLIS is planned |
 | `time-series` | `ITimeSeriesForecaster` | `ForecastAsync(history)` (one univariate series, NaN = missing), `ForecastBatchAsync(histories)` | - | `TimeSeriesForecastOptions` (horizon, quantile levels; samples, temperature, top-k, seed for sampling models) | `TimeSeriesForecast` (per quantile level the forecast of every step, `Mean`) |
@@ -1019,11 +1019,12 @@ Late-interaction and sparse retrieval (#26) are two more kinds. `IMultiVectorEmb
 colbertv2.0 and answerai-colbert-small-v1, PyLate models such as GTE-ModernColBERT-v1) keeps one normalized vector per token; queries
 and documents get their marker token, expanded queries are padded with [MASK], punctuation vectors are dropped from documents, and
 `LateInteraction.MaxSim` scores a pair. The same client is an `ITextReranker` (MaxSim logits, scores divided by the query's vector count).
+ColPali and ColQwen2 (#221) embed page images: their client is also an `IVisualDocumentEmbedder` (`EmbedImagesAsync(images)`, RGB `ImageInput`s).
 `ISparseEmbedder` (SPLADE: sentence-transformers SparseEncoder folders, BertForMaskedLM + SpladePooling) returns `SparseVector`s over the
 vocabulary (log(1 + relu(logits)) max-pooled in the graph, `sparse_embed`); `TokenText` names the terms, `MaxEntries` prunes.
 
 ```csharp
-services.AddMultiVectorEmbedder(o => { o.ModelPath = "colbertv2.0"; o.Devices = [slot]; });
+services.AddMultiVectorEmbedder(o => { o.ModelPath = "colbertv2.0"; o.Devices = [slot]; });   // ColPali / ColQwen2: the client is an IVisualDocumentEmbedder too
 services.AddSparseEmbedder(o => { o.ModelPath = "splade-cocondenser-ensembledistil"; o.Devices = [slot]; });
 
 var colbert = provider.GetRequiredService<IMultiVectorEmbedder>();
@@ -1045,12 +1046,16 @@ client of what it is). The response keeps OpenAI's envelope (`object: list`, `da
 | dense (`ITextEmbedder`) | `[floats]` or a base64 string | `encoding_format` `float` / `base64`, `dimensions`, `prompt_name`, `input_type`, `truncate` |
 | sparse (SPLADE) | `{"indices": [ascending vocabulary ids], "values": [weights]}` | `encoding_format` `sparse` (the default; `float` / `base64` are 400), `max_entries` (keep the largest weights), `return_tokens` (adds `tokens`: the vocabulary text of each index), `truncate` |
 | multi-vector (ColBERT) | `[[floats] per token]`, or one base64 string per token | `input_type` `query` (also `search_query`, `retrieval.query`) or `document` (default; also `passage`, `search_document`), `encoding_format` / `embedding_type` `float` / `base64`, `truncate` (default **true**: ColBERT documents are short) |
+| visual multi-vector (ColPali, ColQwen2; `IVisualDocumentEmbedder`) | `[[floats] per row]` (about 1,000 per page) | as multi-vector, and page images as items: `{"image": "<data URL or base64>"}`, mixed with strings and `{"text": ...}` |
 
 `{indices, values}` is Qdrant's sparse vector as is; Milvus takes it as `dict(zip(indices, values))`, Vespa as the cells of a mapped
 tensor, Elasticsearch / OpenSearch `rank_features` with `return_tokens`. A dedicated route was not needed: the model decides the shape,
 and a sparse request to a dense model (`encoding_format: "sparse"`) or the reverse is a 400. `POST /v1/multi-vector` is Jina's
 multi-vector API (`embedding_type`, `input_type`; items `{"object": "embeddings", "embeddings": [[...]]}`) and serves multi-vector models
-only. Token-id inputs are refused for both kinds. A ColBERT model reranks on `/v1/rerank` (MaxSim) when it is registered with
+only. Image items (#528; Jina's shape) are documents (`input_type` `query` with an image is a 400), are never fetched from URLs, and are
+decoded by Sharplight.ImageCodecs (PNG, JPEG, WebP, TIFF, BMP, GIF...) within `RetrievalModels.MaxImageInputs` (256 per request) and
+`MaxImagePixels` (64 Mi per image; larger groups are embedded in parts); every other model answers them with a 400.
+Token-id inputs are refused for both kinds. A ColBERT model reranks on `/v1/rerank` (MaxSim) when it is registered with
 `AddSharplightReranker` (the client is an `ITextReranker`) or hosted as a `reranker` model.
 
 Text, zero-shot and token classification have routes of their own (Sharplight.AspNetCore `ClassificationApi`; there is no OpenAI convention, so

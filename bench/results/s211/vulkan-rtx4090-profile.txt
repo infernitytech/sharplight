@@ -1,0 +1,73 @@
+# OnnxBench --profile minima (us, calls) per switch state
+## convnext-tiny-1 {'off': (1.327, 1.364), 'on': (1.327, 1.359), 'nonarrow': (1.327, 1.364), 'nonorm': (1.326, 1.363)}
+layernorm channel-strided layernorm_cs T=1                   {'off': (4.1, 54), 'on': (4.1, 54), 'nonarrow': (4.1, 54), 'nonorm': (4.1, 54)}
+layernorm layernorm_wg T=1                                   {'off': (3.1, 3), 'on': (2.0, 3), 'nonarrow': (2.0, 3), 'nonorm': (2.0, 3)}
+## convnext-tiny-8 {'off': (4.207, 4.258), 'on': (4.051, 4.127), 'nonarrow': (4.026, 4.102), 'nonorm': (4.134, 4.203)}
+layernorm channel-strided layernorm_cs T=8                   {'off': (10.8, 54), 'on': (8.2, 54), 'nonarrow': (8.2, 54), 'nonorm': (10.2, 54)}
+layernorm layernorm_wg T=8                                   {'off': (2.0, 3), 'on': (2.0, 3), 'nonarrow': (3.1, 3), 'nonorm': (2.0, 3)}
+matmul [1536→384] f32 x→split f16 split_rows T=8             {'off': (11.3, 27), 'on': (10.2, 27), 'nonarrow': (10.2, 27), 'nonorm': (10.2, 27)}
+matmul [192→768] f32 x→split f16 split_rows T=8              {'off': (8.6, 9), 'on': None, 'nonarrow': None, 'nonorm': None}
+matmul [192→768] f32 x→split f16 split_rows_narrow T=8       {'off': None, 'on': None, 'nonarrow': None, 'nonorm': (5.1, 9)}
+matmul [3072→768] f32 x→split f16 split_rows T=8             {'off': (5.1, 9), 'on': (5.1, 9), 'nonarrow': (5.1, 9), 'nonorm': (5.1, 9)}
+matmul [384→1536] f32 x→split f16 split_rows T=8             {'off': (4.1, 27), 'on': None, 'nonarrow': None, 'nonorm': None}
+matmul [384→1536] f32 x→split f16 split_rows_narrow T=8      {'off': None, 'on': None, 'nonarrow': None, 'nonorm': (2.8, 27)}
+matmul [384→96] f32 x→split f16 split_rows T=8               {'off': (38.9, 9), 'on': None, 'nonarrow': (35.8, 9), 'nonorm': None}
+matmul [384→96] f32 x→split f16 split_rows_narrow T=8        {'off': None, 'on': (27.6, 9), 'nonarrow': None, 'nonorm': (27.6, 9)}
+matmul [768→192] f32 x→split f16 split_rows T=8              {'off': (18.4, 9), 'on': (16.4, 9), 'nonarrow': (16.4, 9), 'nonorm': (16.4, 9)}
+matmul [768→3072] f32 x→split f16 split_rows T=8             {'off': (3.1, 9), 'on': None, 'nonarrow': None, 'nonorm': (3.1, 9)}
+matmul [96→384] f32 x→split f16 split_rows T=8               {'off': (26.6, 9), 'on': None, 'nonarrow': None, 'nonorm': None}
+matmul [96→384] f32 x→split f16 split_rows_narrow T=8        {'off': None, 'on': None, 'nonarrow': None, 'nonorm': (8.2, 9)}
+## vit-base-patch16-224-1 {'off': (2.333, 2.383), 'on': (2.278, 2.33), 'nonarrow': (2.28, 2.33), 'nonorm': (2.329, 2.378)}
+layernorm layernorm_wg T=1,197                               {'off': (2.3, 75), 'on': (2.8, 75), 'nonarrow': (2.4, 75), 'nonorm': (3.1, 75)}
+matmul [3072→768] f32 x→split f16 split_rows T=1,197         {'off': (4.1, 36), 'on': (4.1, 36), 'nonarrow': (4.1, 36), 'nonorm': (4.1, 36)}
+matmul [768→2304] f32 x→split f16 split_rows T=1,197         {'off': (2.0, 36), 'on': None, 'nonarrow': None, 'nonorm': (2.0, 36)}
+matmul [768→3072] f32 x→split f16 split_rows T=1,197         {'off': (2.0, 36), 'on': None, 'nonarrow': None, 'nonorm': (2.0, 36)}
+## vit-base-patch16-224-8 {'off': (9.686, 9.771), 'on': (9.602, 9.681), 'nonarrow': (9.597, 9.68), 'nonorm': (9.687, 9.774)}
+layernorm layernorm_wg T=8,1576                              {'off': (4.6, 75), 'on': (5.3, 75), 'nonarrow': (5.1, 75), 'nonorm': (4.1, 75)}
+matmul [3072→768] f32 x→split f16 split_rows T=8,1576        {'off': (16.4, 36), 'on': (16.4, 36), 'nonarrow': (16.4, 36), 'nonorm': (15.7, 36)}
+matmul [768→2304] f32 x→split f16 split_rows T=8,1576        {'off': (5.1, 36), 'on': None, 'nonarrow': None, 'nonorm': (5.1, 36)}
+matmul [768→3072] f32 x→split f16 split_rows T=8,1576        {'off': (5.1, 36), 'on': None, 'nonarrow': None, 'nonorm': (5.1, 36)}
+matmul [768→768] f32 x→split f16 split_rows T=8,1576         {'off': (5.1, 36), 'on': (4.9, 36), 'nonarrow': (5.1, 36), 'nonorm': (5.1, 36)}
+
+# SplitRowsNarrowMaxK 4096 (experiment) vs SPLIT_ROWS_NARROW=0, NORM_SPLIT_COPY=0, b8: (min us, mean us) per launch
+convnext-tiny narrow 1 4.139 {'[1536→384] f32 ': (9.2, 9.8), '[192→768] f32 ': (4.1, 4.9), '[3072→768] f32 ': (8.2, 8.2), '[384→1536] f32 ': (3.1, 3.9), '[384→96] f32 ': (27.6, 28.6), '[768→192] f32 ': (17.4, 18.3), '[768→3072] f32 ': (3.1, 3.3), '[96→384] f32 ': (8.2, 8.9)}
+convnext-tiny narrow 2 4.142 {'[1536→384] f32 ': (9.2, 9.5), '[192→768] f32 ': (4.1, 5.0), '[3072→768] f32 ': (7.7, 8.3), '[384→1536] f32 ': (3.1, 3.7), '[384→96] f32 ': (27.6, 28.4), '[768→192] f32 ': (18.4, 18.6), '[768→3072] f32 ': (3.1, 3.3), '[96→384] f32 ': (8.2, 8.7)}
+convnext-tiny narrow 3 4.14 {'[1536→384] f32 ': (8.7, 9.7), '[192→768] f32 ': (4.1, 5.1), '[3072→768] f32 ': (8.2, 8.3), '[384→1536] f32 ': (3.1, 3.8), '[384→96] f32 ': (27.6, 28.8), '[768→192] f32 ': (17.4, 18.1), '[768→3072] f32 ': (3.1, 3.4), '[96→384] f32 ': (8.2, 8.8)}
+convnext-tiny wide 1 4.213 {'[1536→384] f32 ': (10.2, 11.0), '[192→768] f32 ': (8.2, 8.4), '[3072→768] f32 ': (5.1, 5.2), '[384→1536] f32 ': (4.1, 4.5), '[384→96] f32 ': (35.8, 37.3), '[768→192] f32 ': (16.4, 16.9), '[768→3072] f32 ': (2.0, 3.0), '[96→384] f32 ': (23.6, 24.4)}
+convnext-tiny wide 2 4.215 {'[1536→384] f32 ': (10.2, 10.9), '[192→768] f32 ': (8.2, 8.6), '[3072→768] f32 ': (5.1, 5.6), '[384→1536] f32 ': (4.1, 4.6), '[384→96] f32 ': (36.9, 37.1), '[768→192] f32 ': (16.4, 16.9), '[768→3072] f32 ': (2.0, 2.8), '[96→384] f32 ': (23.6, 24.2)}
+convnext-tiny wide 3 4.215 {'[1536→384] f32 ': (10.2, 11.0), '[192→768] f32 ': (8.2, 8.6), '[3072→768] f32 ': (5.1, 5.3), '[384→1536] f32 ': (4.1, 4.3), '[384→96] f32 ': (35.8, 36.9), '[768→192] f32 ': (16.1, 16.9), '[768→3072] f32 ': (2.0, 3.0), '[96→384] f32 ': (23.6, 24.4)}
+vit-base-patch16-224 narrow 1 9.687 {'[3072→768] f32 ': (16.4, 17.3), '[768→2304] f32 ': (5.1, 5.8), '[768→3072] f32 ': (5.1, 5.6), '[768→768] f32 ': (5.0, 5.9)}
+vit-base-patch16-224 narrow 2 9.686 {'[3072→768] f32 ': (16.4, 17.3), '[768→2304] f32 ': (5.1, 5.9), '[768→3072] f32 ': (5.1, 5.8), '[768→768] f32 ': (4.8, 5.8)}
+vit-base-patch16-224 narrow 3 9.689 {'[3072→768] f32 ': (16.4, 17.4), '[768→2304] f32 ': (5.1, 5.8), '[768→3072] f32 ': (4.8, 5.6), '[768→768] f32 ': (5.1, 5.7)}
+vit-base-patch16-224 wide 1 9.688 {'[3072→768] f32 ': (16.2, 16.8), '[768→2304] f32 ': (4.9, 6.0), '[768→3072] f32 ': (5.1, 5.9), '[768→768] f32 ': (5.1, 5.8)}
+vit-base-patch16-224 wide 2 9.693 {'[3072→768] f32 ': (15.8, 16.8), '[768→2304] f32 ': (5.1, 6.0), '[768→3072] f32 ': (5.1, 5.7), '[768→768] f32 ': (5.1, 5.9)}
+vit-base-patch16-224 wide 3 9.687 {'[3072→768] f32 ': (15.8, 16.7), '[768→2304] f32 ': (5.1, 6.1), '[768→3072] f32 ': (5.1, 5.8), '[768→768] f32 ': (5.1, 5.9)}
+
+# SHARPLIGHT_VK_PIPELINE_STATS=1, both models, default
+[pipeline] data.slang split_rows_narrow: Register Count=40, Binary Size=4992, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] data.slang split_rows_narrow: Register Count=40, Binary Size=5120, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] data.slang split_rows: Register Count=39, Binary Size=5504, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] data.slang split_rows: Register Count=40, Binary Size=5504, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=32
+[pipeline] rows.slang layernorm_cs: Register Count=27, Binary Size=3840, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=5504
+[pipeline] rows.slang layernorm_cs: Register Count=36, Binary Size=9856, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=5504
+[pipeline] rows.slang layernorm_cs: Register Count=40, Binary Size=10752, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=5504
+[pipeline] rows.slang layernorm_cs: Register Count=40, Binary Size=14080, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=5504
+[pipeline] rows.slang layernorm_cs: Register Count=40, Binary Size=15232, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=5504
+[pipeline] rows.slang layernorm_cs: Register Count=40, Binary Size=21504, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=5504
+[pipeline] rows.slang layernorm_cs: Register Count=48, Binary Size=23808, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=5504
+[pipeline] rows.slang layernorm_cs: Register Count=64, Binary Size=36352, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=5504
+[pipeline] rows.slang layernorm_cs: Register Count=64, Binary Size=41472, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=14720
+[pipeline] rows.slang layernorm: Register Count=16, Binary Size=4224, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] rows.slang layernorm: Register Count=16, Binary Size=4352, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=0
+[pipeline] rows.slang layernorm_wg: Register Count=23, Binary Size=2432, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=1024
+[pipeline] rows.slang layernorm_wg: Register Count=23, Binary Size=2560, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=1024
+[pipeline] rows.slang layernorm_wg: Register Count=23, Binary Size=4608, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=1024
+[pipeline] rows.slang layernorm_wg: Register Count=23, Binary Size=4736, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=1024
+[pipeline] rows.slang layernorm_wg: Register Count=26, Binary Size=4480, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=1024
+[pipeline] rows.slang layernorm_wg: Register Count=26, Binary Size=4608, Stack Size=0, Local Memory Size=68719476736, Shared Memory Size=1024
+# gemm_cm2 with local memory (the same set with both switches 0)
+[pipeline] matmul_epi.slang gemm_cm2: Register Count=255, Binary Size=40832, Stack Size=0, Local Memory Size=68719476896, Shared Memory Size=34048
+[pipeline] matmul_epi.slang gemm_cm2: Register Count=255, Binary Size=42624, Stack Size=0, Local Memory Size=68719476896, Shared Memory Size=34048
+[pipeline] matmul_epi.slang gemm_cm2: Register Count=255, Binary Size=42752, Stack Size=0, Local Memory Size=68719476896, Shared Memory Size=34048
+[pipeline] matmul_epi.slang gemm_cm2: Register Count=255, Binary Size=44544, Stack Size=0, Local Memory Size=68719476896, Shared Memory Size=34048
+[pipeline] matmul_epi.slang gemm_cm2: Register Count=255, Binary Size=83840, Stack Size=0, Local Memory Size=68719476896, Shared Memory Size=34048

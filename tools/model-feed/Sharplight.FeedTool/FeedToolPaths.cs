@@ -15,7 +15,13 @@ internal static class FeedToolPaths
     /// <summary>A file below the repository that contains the working directory.</summary>
     /// <param name="relative">Path relative to the repository root.</param>
     /// <exception cref="DirectoryNotFoundException">The working directory is not inside a Sharplight repository.</exception>
-    public static string InRepository(string relative)
+    public static string InRepository(string relative) =>
+        FindInRepository(relative) ?? throw new DirectoryNotFoundException($"No Sharplight repository above {Environment.CurrentDirectory}; pass the path explicitly.");
+
+    /// <summary>A file below the repository that contains the working directory, or <see langword="null"/> outside a repository.</summary>
+    /// <param name="relative">Path relative to the repository root.</param>
+    /// <returns>The path.</returns>
+    public static string? FindInRepository(string relative)
     {
         for (var directory = new DirectoryInfo(Environment.CurrentDirectory); directory is not null; directory = directory.Parent)
         {
@@ -25,6 +31,6 @@ internal static class FeedToolPaths
             }
         }
 
-        throw new DirectoryNotFoundException($"No Sharplight repository above {Environment.CurrentDirectory}; pass the path explicitly.");
+        return null;
     }
 }

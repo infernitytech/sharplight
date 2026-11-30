@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Architectures;
 using Sharplight.Cpu;
+using Sharplight.Cuda;
 using Sharplight.Graph;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
@@ -125,7 +126,7 @@ public partial class SpeculativeDecodingTests
     }
 
     private static async Task Matches_NonSpeculativeDecoding(string modelPath, bool vulkan, string speculator, bool deviceSampling, SamplingParams sampling,
-        Action<LlmModel>? check = null, IReadOnlyDictionary<string, string>? auxiliary = null, bool cpuFallback = false)
+        Action<LlmModel>? check = null, IReadOnlyDictionary<string, string>? auxiliary = null, bool cpuFallback = false, int slots = Slots)
     {
         Assert.SkipUnless(Path.Exists(modelPath), $"{modelPath} not present");
         using var device = OpenDevice(vulkan);
@@ -147,9 +148,11 @@ public partial class SpeculativeDecodingTests
         })];
         var ct = TestContext.Current.CancellationToken;
 
-        var expected = await Generate(model, model.CreateBatchDecoder(Slots), null, prompts, sampling, ct);
-        var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
-        ISpeculator spec = speculator == "mtp" ? model.CreateMtpSpeculator(Slots, Drafts) : new NgramSpeculator(Drafts, minNgram: 1);
+        // One slot: a multi-sequence decoder as the speculative one, not the session, whose CUDA prompt passes round differently (#438).
+        var plain = slots > 1 ? model.CreateBatchDecoder(slots) : model.CreateBatchDecoder(slots, null, null, null, null, 0, null, false, singleSlotSession: false);
+        var expected = await Generate(model, plain, null, prompts, sampling, ct);
+        var decoder = model.CreateBatchDecoder(slots, maxLogitsRows: slots * (Drafts + 1), draftTokens: Drafts);
+        ISpeculator spec = speculator == "mtp" ? model.CreateMtpSpeculator(slots, Drafts) : new NgramSpeculator(Drafts, minNgram: 1);
         var (actual, metrics) = await GenerateWithMetrics(model, decoder, spec, prompts, sampling, ct);
         for (int i = 0; i < prompts.Length; i++)
         {
@@ -252,11 +255,14 @@ public partial class SpeculativeDecodingTests
             return cpu.OpenDevice(cpu.GetDevices()[0]);
         }
 
-        var p = new VulkanProvider();
-        Assert.SkipUnless(p.CheckAvailability().IsAvailable, "Vulkan is not available");
+        // The GPU cases run on Vulkan, or on CUDA with SHARPLIGHT_TEST_PROVIDER=cuda (hosts without a working Vulkan ICD).
+        IExecutionProvider p = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
+            ? new CudaProvider()
+            : new VulkanProvider();
+        Assert.SkipUnless(p.CheckAvailability().IsAvailable, $"{p.Name} is not available");
         var devs = p.GetDevices();
         var dev = devs.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devs.FirstOrDefault();
-        Assert.SkipWhen(dev is null, "no Vulkan device");
+        Assert.SkipWhen(dev is null, $"no {p.Name} device");
         return p.OpenDevice(dev!);
     }
 }

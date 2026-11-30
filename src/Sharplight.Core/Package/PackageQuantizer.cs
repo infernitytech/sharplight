@@ -62,7 +62,7 @@ public static class PackageQuantizer
 
             ReportMissingImportance(decisions, options);
             CheckRequiredImportance(source, decisions, options);
-            long before = source.Weights.Values.Sum(w => w.ByteSize);
+            long before = WeightCodebookCodec.StoredBytes(source.Weights.Values);
             var weights = new Dictionary<string, WeightInfo>(source.Weights.Count, StringComparer.Ordinal);
             foreach (var d in decisions)
             {
@@ -72,7 +72,7 @@ public static class PackageQuantizer
                     : w;
             }
 
-            long after = weights.Values.Sum(w => w.ByteSize);
+            long after = WeightCodebookCodec.StoredBytes(weights.Values);
             if (options.DryRun)
             {
                 return new PackageQuantizeResult(path, decisions, before, after, file.ArtifactSets.Count, 0, stopwatch.Elapsed);

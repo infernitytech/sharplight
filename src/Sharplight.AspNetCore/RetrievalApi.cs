@@ -20,7 +20,7 @@ namespace Sharplight.AspNetCore;
 /// <para><c>/v1/embeddings</c> also serves sparse (SPLADE, <see cref="ISparseEmbedder"/>) models, whose embeddings are
 /// <c>{"indices": [...], "values": [...]}</c> objects (Qdrant's sparse vector shape; <c>encoding_format</c> <c>"sparse"</c>), and multi-vector
 /// (ColBERT, <see cref="IMultiVectorEmbedder"/>) models, whose embeddings are arrays of per-token vectors (<c>input_type</c> <c>query</c> /
-/// <c>document</c>). <c>POST /v1/multi-vector</c> is Jina's multi-vector API for the latter (<c>embeddings</c> per item).</para>
+/// <c>document</c>; page images for visual models, <see cref="IVisualDocumentEmbedder"/>). <c>POST /v1/multi-vector</c> is Jina's multi-vector API for the latter (<c>embeddings</c> per item).</para>
 /// </summary>
 /// <example>
 /// <code>
@@ -260,7 +260,7 @@ public static class RetrievalApi
         }
 
         bool returnTokens = b.Bool("return_tokens") ?? false;
-        var texts = TextInputs(b, models.MaxInputs, "sparse");
+        var texts = TextInputs(b, models.MaxInputs);
         var options = new SparseEmbeddingOptions { Truncate = b.Bool("truncate") ?? models.TruncateByDefault, MaxEntries = maxEntries, Query = IsQueryInput(b) };
         var result = await model.EmbedAsync(texts, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
@@ -297,7 +297,8 @@ public static class RetrievalApi
     /// A multi-vector (ColBERT) model's embeddings: per input an array of its token vectors (<c>"float"</c>) or of their base64 little-endian
     /// float32 encodings (<c>"base64"</c>; Jina's <c>embedding_type</c> is read too). <c>input_type</c> <c>query</c> (also <c>search_query</c>,
     /// <c>retrieval.query</c>) encodes queries (marker, [MASK] expansion), anything document-like or nothing encodes documents. Inputs are cut
-    /// to the model's lengths unless <c>truncate</c> is false. On <c>/v1/multi-vector</c> (Jina) the field is <c>embeddings</c>.
+    /// to the model's lengths unless <c>truncate</c> is false. Visual document models (ColPali, <see cref="IVisualDocumentEmbedder"/>) also take
+    /// page images as <c>{"image": "data URL or base64"}</c> items. On <c>/v1/multi-vector</c> (Jina) the field is <c>embeddings</c>.
     /// </summary>
     private static async Task<JsonObject> MultiVectorEmbeddings(HttpContext http, JsonElement b, IMultiVectorEmbedder model, RetrievalModels models, bool jina)
     {
@@ -313,11 +314,9 @@ public static class RetrievalApi
         }
 
         bool query = IsQueryInput(b);
-        var texts = TextInputs(b, models.MaxInputs, "multi-vector");
+        var inputs = MultiVectorInputs.Parse(b, model, models, query);
         var options = new MultiVectorEmbeddingOptions { Truncate = b.Bool("truncate") ?? true };
-        var result = query
-            ? await model.EmbedQueriesAsync(texts, options, http.RequestAborted)
-            : await model.EmbedDocumentsAsync(texts, options, http.RequestAborted);
+        var result = await inputs.EmbedAsync(model, models, options, query, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
         var data = new JsonArray();
         for (int i = 0; i < result.Embeddings.Count; i++)
@@ -346,11 +345,11 @@ public static class RetrievalApi
         ["usage"] = new JsonObject { ["prompt_tokens"] = tokens, ["total_tokens"] = tokens },
     };
 
-    /// <summary><c>input</c> as texts (a string or an array of strings); sparse and multi-vector models tokenize themselves, so token ids are refused.</summary>
-    private static List<string> TextInputs(JsonElement b, int maxInputs, string kind)
+    /// <summary><c>input</c> as texts (a string or an array of strings); sparse models tokenize themselves, so token ids are refused.</summary>
+    private static List<string> TextInputs(JsonElement b, int maxInputs)
     {
         var (texts, _) = ParseInput(b, maxInputs);
-        return texts ?? throw ApiException.BadRequest($"Token-id inputs are not supported by {kind} embedding models; send text.", "input");
+        return texts ?? throw ApiException.BadRequest("Token-id inputs are not supported by sparse embedding models; send text.", "input");
     }
 
     /// <summary>
@@ -405,6 +404,11 @@ public static class RetrievalApi
             return ([input.GetString()!], null);
         }
 
+        if (IsImage(input) || (input.ValueKind == JsonValueKind.Array && input.EnumerateArray().Any(IsImage)))
+        {
+            throw ApiException.BadRequest("The model takes no image inputs (only visual document models such as ColPali do); send text.", "input");
+        }
+
         if (input.ValueKind != JsonValueKind.Array)
         {
             throw ApiException.BadRequest(Shape, "input");
@@ -438,6 +442,8 @@ public static class RetrievalApi
         }
 
         throw ApiException.BadRequest(Shape, "input");
+
+        static bool IsImage(JsonElement e) => e.ValueKind == JsonValueKind.Object && e.Str("image") is not null;
 
         static IReadOnlyList<int> Ids(JsonElement a)
         {

@@ -1,0 +1,12 @@
+1 resnet50-v1-12 b1 nomatrix cw=derived 0.896 0.92 True
+1 resnet50-v1-12 b1 nomatrix cw=old 1.002 1.034 True
+1 resnet50-v1-12 b8 nomatrix cw=derived 3.842 3.913 True
+1 resnet50-v1-12 b8 nomatrix cw=old 4.331 4.384 True
+1 mobilenetv2-12 b1 nomatrix cw=derived 0.26 0.279 True
+1 mobilenetv2-12 b1 nomatrix cw=old 0.261 0.279 True
+1 mobilenetv2-12 b8 nomatrix cw=derived 0.794 0.823 True
+1 mobilenetv2-12 b8 nomatrix cw=old 0.794 0.823 True
+1 densenet-9 b1 nomatrix cw=derived 1.382 1.402 True
+1 densenet-9 b1 nomatrix cw=old 1.39 1.409 True
+1 densenet-9 b8 nomatrix cw=derived None None None
+1 densenet-9 b8 nomatrix cw=old None None None

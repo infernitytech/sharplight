@@ -1,0 +1,27 @@
+base ok True worstRms=1.18e-04 min=3.961 med=4.023 gpuMin=3.018 gpuMed=3.024 
+i71 ok True worstRms=1.19e-04 min=4.773 med=4.849 gpuMin=3.825 gpuMed=3.841 
+head ok True worstRms=1.19e-04 min=4.878 med=6.295 gpuMin=3.825 gpuMed=3.843 
+head-half0 ok True worstRms=1.22e-04 min=3.995 med=5.339 gpuMin=2.871 gpuMed=2.876 
+base ok True worstRms=1.18e-04 min=3.97 med=4.192 gpuMin=3.019 gpuMed=3.025 
+i71 ok True worstRms=1.19e-04 min=5.006 med=7.341 gpuMin=3.834 gpuMed=3.839 
+head ok True worstRms=1.19e-04 min=4.972 med=5.438 gpuMin=3.828 gpuMed=3.842 
+head-half0 ok True worstRms=1.22e-04 min=3.826 med=4.77 gpuMin=2.87 gpuMed=2.875 
+base ok True worstRms=1.18e-04 min=3.989 med=4.631 gpuMin=3.019 gpuMed=3.024 
+i71 ok True worstRms=1.19e-04 min=4.809 med=5.794 gpuMin=3.833 gpuMed=3.838 
+head ok True worstRms=1.19e-04 min=4.82 med=5.482 gpuMin=3.833 gpuMed=3.841 
+head-half0 ok True worstRms=1.22e-04 min=3.819 med=4.15 gpuMin=2.869 gpuMed=2.874 
+base ok True worstRms=1.18e-04 min=3.943 med=3.98 gpuMin=3.019 gpuMed=3.024 
+i71 ok True worstRms=1.19e-04 min=4.816 med=4.964 gpuMin=3.833 gpuMed=3.842 
+head ok True worstRms=1.19e-04 min=4.803 med=4.938 gpuMin=3.835 gpuMed=3.844 
+head-half0 ok True worstRms=1.22e-04 min=3.821 med=3.918 gpuMin=2.869 gpuMed=2.875 
+base ok True worstRms=1.18e-04 min=3.981 med=4.033 gpuMin=3.02 gpuMed=3.025 
+i71 ok True worstRms=1.19e-04 min=4.791 med=4.858 gpuMin=3.833 gpuMed=3.841 
+head ok True worstRms=1.19e-04 min=4.776 med=4.858 gpuMin=3.834 gpuMed=3.842 
+head-half0 ok True worstRms=1.22e-04 min=3.833 med=3.896 gpuMin=2.87 gpuMed=2.875 
+# after the gate (MV_Q4_HALF 1 on CUDA C++ only): new
+base ok True worstRms=1.18e-04 min=3.992 med=4.207 gpuMin=3.019 gpuMed=3.027 
+new ok True worstRms=1.22e-04 min=3.856 med=4.102 gpuMin=2.871 gpuMed=2.878 
+base ok True worstRms=1.18e-04 min=4.009 med=4.257 gpuMin=3.021 gpuMed=3.028 
+new ok True worstRms=1.22e-04 min=3.841 med=4.107 gpuMin=2.871 gpuMed=2.88 
+base ok True worstRms=1.18e-04 min=3.992 med=4.141 gpuMin=3.019 gpuMed=3.027 
+new ok True worstRms=1.22e-04 min=3.859 med=4.099 gpuMin=2.87 gpuMed=2.878 

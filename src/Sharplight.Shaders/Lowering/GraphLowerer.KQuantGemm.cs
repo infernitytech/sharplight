@@ -149,6 +149,11 @@ public sealed partial class GraphLowerer
     /// </remarks>
     private int NativeKQuantSplit(long tiles, long steps, int tileRows)
     {
+        if (!_opt.CrossWorkgroupFences)
+        {
+            return 1;   // the split's slices are summed by the last workgroup of a tile
+        }
+
         if (DiagnosticSwitches.NativeKQuantSplit is { } forced)
         {
             return forced;
@@ -333,6 +338,12 @@ public sealed partial class GraphLowerer
             {
                 macros["KQ_NT"] = CoopKQuantWeightTiles(multi).ToString(CultureInfo.InvariantCulture);
             }
+
+            if (coop && c.Split > 1)
+            {
+                AddCrossWorkgroupMacros(macros);
+            }
+
             if (bias)
             {
                 macros["H_BIAS"] = "1";

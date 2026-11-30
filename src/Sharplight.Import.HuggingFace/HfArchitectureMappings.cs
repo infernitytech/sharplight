@@ -44,8 +44,10 @@ internal static class HfArchitectureMappings
         Register(table, new LatentDecoderHfMapping());
         Register(table, new DeepseekV4HfMapping());
         Register(table, new Eagle3HfMapping());
+        Register(table, new DflashHfMapping());
         Register(table, new Gemma4AssistantHfMapping());
         Register(table, new PaliGemmaHfMapping());
+        Register(table, new VisualRetrievalHfMapping());
         Register(table, new LlavaPixtralHfMapping());
         Register(table, new LlavaOneVision2HfMapping());
         Register(table, new DecoderHfMapping());

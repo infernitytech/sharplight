@@ -95,6 +95,12 @@ internal interface ILoadedModel
     /// <summary>Tokens <paramref name="text"/> occupies (an estimate until the model loaded once).</summary>
     public int CountTokens(string text);
 
+    /// <summary>Prompt tokens an image occupies (with the template's markup around it), loading the model first when it sleeps.</summary>
+    /// <param name="image">The image.</param>
+    /// <param name="cancellationToken">Cancels waiting for the load.</param>
+    /// <returns>The tokens, or null when the model takes no images or refuses this one.</returns>
+    public Task<int?> CountImageTokensAsync(ImageContent image, CancellationToken cancellationToken) => Task.FromResult<int?>(null);
+
     /// <summary>The scheduler's counters while loaded, else null.</summary>
     public EngineMetricsSnapshot? GetMetrics();
 }

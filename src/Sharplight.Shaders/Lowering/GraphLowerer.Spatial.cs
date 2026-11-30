@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Sharplight.Graph;
 using Sharplight.Runtime;
@@ -195,6 +196,12 @@ public sealed partial class GraphLowerer
     /// </summary>
     private long TargetWorkgroups => _opt.ConcurrentWorkgroups > 0 ? Math.Min(ConvTargetWorkgroups, _opt.ConcurrentWorkgroups) : ConvTargetWorkgroups;
 
+    /// <summary>
+    /// Multiply-adds per target workgroup from which a convolution on a large device sizes its tile in 256-thread units: one K step
+    /// (<see cref="ConvBK"/>) of a 64 x 64 tile. Convolutions of up to about 25 M multiply-adds lose on the larger tiles, those of 100 M gain (RTX 4090, #427).
+    /// </summary>
+    private const double ConvWorkPerWorkgroup = 64.0 * 64 * ConvBK;
+
     private sealed record ConvCfg(ConvTile Tile, int Split, long Kps);
 
     /// <summary>Shared memory of a conv_gemm tile: <c>As[BK][BM + 1]</c> and <c>Bs[BK][BN + 1]</c> floats.</summary>
@@ -208,9 +215,13 @@ public sealed partial class GraphLowerer
         long NC = N * HW;
         ConvTile? best = null;
         long bestWgs = 0;
-        // Devices with a known capacity count workgroups in 256-thread units (the small tiles have 64 threads).
-        bool weighted = _opt.ConcurrentWorkgroups > 0;
-        long Units(long wgs, ConvTile t) => weighted ? Math.Max(1, wgs * t.NT / 256) : wgs;
+        // Devices with a known capacity count workgroups in 256-thread units (the small tiles have 64 threads). On a large device a
+        // small convolution picks its tile by the plain count: it cannot fill the device, and the units would trade its 64-thread
+        // tiles for larger, half-empty ones (RTX 4090, 160 -> 960 1x1 at 7x7: 8.2 -> 13.3 us). Its K split still counts units.
+        bool known = _opt.ConcurrentWorkgroups > 0;
+        bool weighted = known && (_opt.ConcurrentWorkgroups <= SimtSmallDeviceWorkgroups
+                                  || (double)NC * OG * G * K >= TargetWorkgroups * ConvWorkPerWorkgroup);
+        static long InUnits(long wgs, ConvTile t) => Math.Max(1, wgs * t.NT / 256);
         foreach (var t in s_convTiles)
         {
             // The 128x128 tile needs 33 KB of shared memory: more than the 32 KiB of Apple GPUs (MoltenVK fails to create the
@@ -231,10 +242,10 @@ public sealed partial class GraphLowerer
                 continue;
             }
 
-            long wgs = Units(((NC + t.BN - 1) / t.BN) * ((OG + t.BM - 1) / t.BM) * G, t);
-            if (wgs >= TargetWorkgroups)
+            long wgs = ((NC + t.BN - 1) / t.BN) * ((OG + t.BM - 1) / t.BM) * G;
+            if (weighted)
             {
-                return new ConvCfg(t, 1, K);
+                wgs = InUnits(wgs, t);
             }
 
             if (wgs > bestWgs)
@@ -242,9 +253,19 @@ public sealed partial class GraphLowerer
                 best = t;
                 bestWgs = wgs;
             }
+
+            if (wgs >= TargetWorkgroups)
+            {
+                break;
+            }
         }
         best ??= s_convTiles[^1];
-        bestWgs = Math.Max(1, bestWgs);
+        bestWgs = Math.Max(1, known && !weighted ? InUnits(bestWgs, best) : bestWgs);
+        if (bestWgs >= TargetWorkgroups)
+        {
+            return new ConvCfg(best, 1, K);
+        }
+
         long kTiles = (K + ConvBK - 1) / ConvBK;
         long split = Math.Min(Math.Min((TargetWorkgroups + bestWgs - 1) / bestWgs, kTiles / 4), 16);
         if (split < 2)
@@ -273,27 +294,59 @@ public sealed partial class GraphLowerer
             ["KERNEL_" + entry.ToUpperInvariant()] = "1",
             ["EPI"] = "1",
             ["EPI_RES"] = epilogue.Residual is null ? "0" : "1",
+            ["EPI_ARGS"] = epilogue.Args.Length.ToString(CultureInfo.InvariantCulture),
         };
+        for (int i = 0; i < epilogue.Kinds.Length; i++)
+        {
+            m["EPI_K" + i] = epilogue.Kinds[i].ToString(CultureInfo.InvariantCulture);
+        }
+
         return _compiler.Compile(file.Replace(".slang", "_epi.slang", StringComparison.Ordinal), epilogue.Source + $"#include \"{file}\"\n", entry, _opt.Target, m, _opt.Cache);
     }
 
-    /// <summary>Generated <c>conv_epi</c> source of a fused group and its residual input (dense f32 of y's shape), if any.</summary>
-    private sealed record ConvEpilogueCode(string Source, TensorRef? Residual);
+    /// <summary>
+    /// Generated <c>conv_epi</c> source of a fused group, its residual input (dense f32 of y's shape), if any, and its extra
+    /// operands (<see cref="Args"/>, read per <see cref="ConvEpilogueArgKind"/> as <see cref="Kinds"/>).
+    /// </summary>
+    private sealed record ConvEpilogueCode(string Source, TensorRef? Residual, TensorRef[] Args, int[] Kinds)
+    {
+        /// <summary>The kernel arguments after y, in the order of the params: res, e0, e1.</summary>
+        public KernelArg[] KernelArgs => [.. Residual is { } r ? [Pointer(r)] : Array.Empty<KernelArg>(), .. Args.Select(a => (KernelArg)Pointer(a))];
 
-    /// <summary>The <c>conv_epi(m0, r0)</c> function computing <paramref name="epilogue"/>'s group from the conv value m0.</summary>
+        /// <summary>The tensors the epilogue reads.</summary>
+        public TensorRef[] Reads => [.. Residual is { } r ? [r] : Array.Empty<TensorRef>(), .. Args];
+    }
+
+    /// <summary>
+    /// The <c>conv_epi(m0, r0, a0, a1)</c> function computing <paramref name="epilogue"/>'s group from the conv value m0, the
+    /// residual element r0 and the extra operands a0 / a1 (scalars and per-channel vectors).
+    /// </summary>
     private ConvEpilogueCode EpilogueCode(Node conv, ConvEpilogue epilogue)
     {
         var name = new Dictionary<Value, string> { [conv.Output] = "m0" };
         var inGroup = epilogue.Group.Select(n => n.Output).ToHashSet();
-        var residual = epilogue.Group.SelectMany(n => n.Inputs).FirstOrDefault(v => v != conv.Output && !inGroup.Contains(v));
-        if (residual is not null)
+        Value? residual = null;
+        var args = new List<TensorRef>();
+        var kinds = new List<int>();
+        foreach (var v in epilogue.Group.SelectMany(n => n.Inputs).Where(v => v != conv.Output && !inGroup.Contains(v)).Distinct())
         {
-            name[residual] = "r0";
+            int kind = ConvEpilogueArgKind(v, conv.Output.Shape);
+            if (kind == 2)
+            {
+                residual = v;
+                name[v] = "r0";
+            }
+            else
+            {
+                name[v] = "a" + args.Count;
+                kinds.Add(kind);
+                args.Add(AsDenseF32(Ref(v), "conv-epilogue"));
+            }
         }
 
         var src = new StringBuilder();
         src.AppendLine("#include \"math_ext.slang\"");
-        src.AppendLine("float conv_epi(float m0, float r0) {");
+        src.AppendLine("float conv_epi(float m0, float r0, float a0, float a1) {");
         foreach (var node in epilogue.Group)
         {
             var local = "v" + name.Count;
@@ -303,7 +356,7 @@ public sealed partial class GraphLowerer
 
         src.AppendLine($"  return {name[epilogue.Output]};");
         src.AppendLine("}");
-        return new ConvEpilogueCode(src.ToString(), residual is null ? null : AsDenseF32(Ref(residual), "conv-res"));
+        return new ConvEpilogueCode(src.ToString(), residual is null ? null : AsDenseF32(Ref(residual), "conv-res"), [.. args], [.. kinds]);
     }
 
     /// <summary>
@@ -315,14 +368,27 @@ public sealed partial class GraphLowerer
         var epilogue = fused is null ? null : EpilogueCode(n, fused);
         Node[] nodes = fused is null ? [n] : [n, .. fused.Group];
         string fusedLabel = fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]";
-        var resArgs = epilogue?.Residual is { } resRef ? new KernelArg[] { Pointer(resRef) } : [];
-        var resReads = epilogue?.Residual is { } resRead ? new[] { resRead } : [];
-        if (ChooseConvChannelsLast(n) is { } channelsLast && LowerConvChannelsLast(n, nodes, fused, epilogue, channelsLast, fusedLabel))
+        var resArgs = epilogue?.KernelArgs ?? [];
+        var resReads = epilogue?.Reads ?? [];
+        // A concatenation read from its parts (PlanConvConcatInputs): conv_cm reads them, any other path a copy made here.
+        ConvConcatParts? parts = null;
+        if (_convConcats.TryGetValue(n.Inputs[0], out var planned) && !_refs.ContainsKey(n.Inputs[0]))
+        {
+            if (!ConvMatrixReadsParts(n))
+            {
+                LowerConvOnMaterializedConcat(n, fused, planned);
+                return;
+            }
+
+            parts = planned;
+        }
+
+        if (parts is null && ChooseConvChannelsLast(n) is { } channelsLast && LowerConvChannelsLast(n, nodes, fused, epilogue, channelsLast, fusedLabel))
         {
             return;
         }
 
-        var x = AsF32(Ref(n.Inputs[0]), "conv-x");
+        var x = AsF32(Ref(parts?.First ?? n.Inputs[0]), "conv-x");
         var w = Ref(n.Inputs[1]);
         if (!w.IsDense)
         {
@@ -339,7 +405,7 @@ public sealed partial class GraphLowerer
         var pd = a.Get("pads", new long[] { 0, 0, 0, 0 });
         var dl = a.Get("dilations", new long[] { 1, 1 });
         long G = a.Get("groups", 1L);
-        long C = x.Shape[1];
+        long C = parts is null ? x.Shape[1] : n.Inputs[0].Shape[1].Fixed;
         long H = x.Shape[2];
         long W = x.Shape[3];
         long O = w.Shape[0];
@@ -390,8 +456,14 @@ public sealed partial class GraphLowerer
             return;
         }
 
-        if (TryLowerConvMatrix(n, nodes, epilogue, x, w, bias, y, common, name))
+        if (TryLowerConvMatrix(n, nodes, epilogue, x, w, bias, y, common, name, parts))
         {
+            return;
+        }
+
+        if (parts is not null)
+        {
+            LowerConvOnMaterializedConcat(n, fused, parts);
             return;
         }
 
@@ -556,6 +628,11 @@ public sealed partial class GraphLowerer
             bsa[d] = ia >= 0 && a.Shape[ia] != 1 ? a.Strides[ia] : 0;
             bsb[d] = ib >= 0 && b.Shape[ib] != 1 ? b.Strides[ib] : 0;
         }
+        if (TryLowerSplitHalfBmm(n, a, b, y, bsh, M, N, K, sam, sak, sbk, sbn, alpha))
+        {
+            return;
+        }
+
         bool mdyn = y.Symbol is not null && nb == 0;
         long batchesInner = 1;
         for (int d = 1; d < nb; d++)

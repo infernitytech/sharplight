@@ -1,0 +1,141 @@
+// Additive codebook (AQLM) matrix product, StandardOps.CodebookMatMul (#186): y[t, r] = scale[r / OG] * sum_k x[t, k] * W[r, k], with
+// W[r, g*IG + b] = sum_c books[c, codes[r / OG, g, c] & (S - 1), r % OG, b] decoded from the codes as the product runs (never stored).
+// One subgroup per output row and CB_TT activation rows per workgroup column: each lane decodes the weights of the input groups
+// g = lane, lane + SG, ... once and multiplies them with every activation row of the tile.
+// Macros: CB_N (rows), CB_K (columns), CB_C (codebooks), CB_S (codebook size, a power of two), CB_OG / CB_IG (out / in group size),
+// CB_CODE_BYTES (1, 2 or 4), CB_BF16 (codebooks are bf16, else f16), CB_SCALE (0 f32, 1 f16, 2 bf16), CB_TT (activation rows per
+// workgroup), CB_WARPS (subgroups per workgroup), CB_VEC (IG == 8 and 16-byte aligned codebooks: one 16-byte load per vector),
+// CB_XVEC (IG and K multiples of 4, 16-byte aligned activations: 16-byte activation loads).
+#include "common.slang"
+
+#define CB_GROUPS (CB_K / CB_IG)
+
+struct CodebookParams { uint8_t* codes; uint16_t* books; uint8_t* scales; float* x; float* y; uint T; };
+
+uint cb_code(uint8_t* codes, uint index)
+{
+#if CB_CODE_BYTES == 1
+    return uint(codes[index]);
+#elif CB_CODE_BYTES == 2
+    return uint(((uint16_t*)codes)[index]);
+#else
+    return ((uint*)codes)[index];
+#endif
+}
+
+float cb_book(uint16_t h)
+{
+#if CB_BF16
+    return bf2f(h);
+#else
+    return h2f(h);
+#endif
+}
+
+/// The scale of output group o, rounded to the codebook type (as the reference dequantization reads it).
+float cb_scale(uint8_t* scales, uint o)
+{
+#if CB_SCALE == 0
+    float s = ((float*)scales)[o];
+#elif CB_SCALE == 1
+    float s = h2f(((uint16_t*)scales)[o]);
+#else
+    float s = bf2f(((uint16_t*)scales)[o]);
+#endif
+#if CB_BF16
+    uint bits = asuint(s);
+    return asfloat((bits + 0x7FFFu + ((bits >> 16) & 1u)) & 0xFFFF0000u);
+#else
+    return f16tof32(f32tof16(s));
+#endif
+}
+
+[shader("compute")]
+[numthreads(SG * CB_WARPS, 1, 1)]
+void codebook_matmul(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uniform CodebookParams p)
+{
+    uint warp = tid.x / SG;
+    uint lane = tid.x % SG;
+    uint row = gid.x * CB_WARPS + warp;
+    uint t0 = gid.y * CB_TT;
+    if (row >= CB_N)
+    {
+        return;
+    }
+
+    uint outGroup = row / CB_OG;
+    uint within = row % CB_OG;
+    float acc[CB_TT];
+    [ForceUnroll]
+    for (int t = 0; t < CB_TT; t++)
+    {
+        acc[t] = 0;
+    }
+
+    for (uint g = lane; g < CB_GROUPS; g += SG)
+    {
+        float w[CB_IG];
+        [ForceUnroll]
+        for (int b = 0; b < CB_IG; b++)
+        {
+            w[b] = 0;
+        }
+
+        [ForceUnroll]
+        for (int c = 0; c < CB_C; c++)
+        {
+            uint code = cb_code(p.codes, (outGroup * CB_GROUPS + g) * CB_C + c) & uint(CB_S - 1);
+            uint64_t base = (uint64_t(uint(c) * CB_S + code) * CB_OG + within) * CB_IG;
+#if CB_VEC
+            uint4 u = LOAD16A(p.books + base);
+            w[0] += cb_book(uint16_t(u.x & 0xFFFF)); w[1] += cb_book(uint16_t(u.x >> 16));
+            w[2] += cb_book(uint16_t(u.y & 0xFFFF)); w[3] += cb_book(uint16_t(u.y >> 16));
+            w[4] += cb_book(uint16_t(u.z & 0xFFFF)); w[5] += cb_book(uint16_t(u.z >> 16));
+            w[6] += cb_book(uint16_t(u.w & 0xFFFF)); w[7] += cb_book(uint16_t(u.w >> 16));
+#else
+            [ForceUnroll]
+            for (int b = 0; b < CB_IG; b++)
+            {
+                w[b] += cb_book(p.books[base + b]);
+            }
+#endif
+        }
+
+        [ForceUnroll]
+        for (int t = 0; t < CB_TT; t++)
+        {
+            if (t0 + t < p.T)
+            {
+                float* xr = p.x + uint64_t(t0 + t) * CB_K + g * CB_IG;
+                float s = 0;
+#if CB_XVEC
+                [ForceUnroll]
+                for (int b = 0; b < CB_IG; b += 4)
+                {
+                    float4 v = LOAD16AF(xr + b);
+                    s += v.x * w[b] + v.y * w[b + 1] + v.z * w[b + 2] + v.w * w[b + 3];
+                }
+#else
+                [ForceUnroll]
+                for (int b = 0; b < CB_IG; b++)
+                {
+                    s += xr[b] * w[b];
+                }
+#endif
+
+                acc[t] += s;
+            }
+        }
+    }
+
+    float scale = cb_scale(p.scales, outGroup);
+    [ForceUnroll]
+    for (int t = 0; t < CB_TT; t++)
+    {
+        float v = WaveActiveSum(acc[t]);
+        if (lane == 0 && t0 + t < p.T)
+        {
+            p.y[uint64_t(t0 + t) * CB_N + row] = v * scale;
+        }
+    }
+}

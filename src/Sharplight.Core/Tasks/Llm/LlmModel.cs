@@ -194,7 +194,7 @@ public sealed class LlmModel : IDisposable
         }
 
         var tok = TokenizerFactory.Create(TokenizerData.FromMetadata(def.SourceMetadata));
-        options.Log?.Invoke($"Loaded {def.Name} ({def.Architecture}): {def.Weights.Count} tensors, {def.Weights.Values.Sum(w => w.ByteSize) / 1e9:F2} GB, vocab {tok.VocabSize} [{sw.ElapsedMilliseconds} ms]");
+        options.Log?.Invoke($"Loaded {def.Name} ({def.Architecture}): {def.Weights.Count} tensors, {def.WeightBytes / 1e9:F2} GB, vocab {tok.VocabSize} [{sw.ElapsedMilliseconds} ms]");
         return new LlmModel(def, source, tok, options, ownsDefinition: true, sharedWeights: null, loader.Architectures);
     }
 

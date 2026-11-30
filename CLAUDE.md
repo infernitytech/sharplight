@@ -105,7 +105,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   model-support section 36): `TripoSrImporter` (Import.PyTorch, `config.yaml` + `model.ckpt` in `~/models/3d/TripoSR`), `TripoSrAdapter` (graphs `triplane`,
   `triplane_density` per grid resolution via the adapter dimension `resolution`, `triplane_points`), `TriplaneMeshGeneratorClient` (host lattice sampling,
   `MarchingCubes`); references `tools/triposr-reference.py` (needs transformers 4.x: 5.x renamed the ViT modules; the 68a2a82ba96a and fedora-ws venvs are `~/venvs/triposr`; fedora-ws has the authors' checkout in `~/src/TripoSR`).
-  The photo case (#288: BiRefNet matte → `ForegroundAlpha`) reads `~/models/3d/TripoSR/sharplight-photo/` (artifact `models/triposr-photo-reference-issue-288.tar.gz`) and `~/models/vision/BiRefNet`.
+  The photo case (#288: BiRefNet matte → `ForegroundAlpha`) reads `~/models/3d/TripoSR/sharplight-photo/` (artifact `models/triposr-photo-reference-issue-288.tar.gz`) and `~/models/vision/BiRefNet`
+  (`ZhengPeng7/BiRefNet`: config.json, model.safetensors and birefnet.py, which the importer reads the settings from; on fedora-ws and fedora-blackwell).
   Background removal (#231): callers pass a matte as `MeshGenerationRequest.ForegroundAlpha` (bytes); Studio's 3D page runs a resident
   `image-segmentation-semantic` matting model (BiRefNet / RMBG-2.0) first; the border-colour heuristic is only the fallback.
   RGBA input files (#287): `PngCodec.Decode(png, out alpha)` / `ImageFiles.Read(path, out alpha)` return the transparency (null when all-opaque;
@@ -118,7 +119,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   VGGT (#229, model-support section 42): multi-view reconstruction through `ISceneReconstructor` (an `IMeshGenerator` too; `MeshGenerationRequest.Images`,
   `MeshGeneratorCapabilities.MaxImages`), `VggtHfMapping` (config.json without model type: `img_size` / `patch_size` / `embed_dim`) → `VggtAdapter`
   (graph `reconstruct` rebuilt per view count / height / width via adapter dimensions), `MultiViewReconstructionClient` (host activations, cameras,
-  point cloud). Weights in `~/models/3d/VGGT-1B` on 68a2a82ba96a, references `tools/vggt-reference.py` (venv `~/venvs/triposr`, authors' checkout
+  point cloud). Weights in `~/models/3d/VGGT-1B` on 68a2a82ba96a and fedora-blackwell, references `tools/vggt-reference.py` (venv `~/venvs/triposr`, authors' checkout
   `~/src/vggt`), artifact `models/vggt-reference-issue-229.tar.gz` (into `~/models/3d/VGGT-1B`); Studio's 3D page adds *Add views…* for such models.
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
@@ -126,6 +127,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   answerai-colbert-small-v1,GTE-ModernColBERT-v1,splade-cocondenser-ensembledistil,Splade_PP_en_v1}`. Studio's Search page indexes with
   either (#220: `ISearchEncoder` per kind, `.slsx` version 2 stores sparse pairs / f16 token vectors; ColBERT also fills the *Rerank* picker). Vulkan sees every GPU of the machine
   even with `CUDA_VISIBLE_DEVICES` empty: in a session without a GPU pin it to llvmpipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`).
+  ColPali / ColQwen2 (#221, section 35.2): `VisualRetrievalHfMapping` (`vlm.*` through the PaliGemma / Qwen2-VL mappings), `IVisualDocumentEmbedder`,
+  the `embed` graph with media inputs when `late_interaction.image_prompt` is set (no decode graphs). `VisualRetrievalTests`, references
+  `make_visual_retrieval_reference.py` (fedora-blackwell venv `~/venvs/colpali`, models `~/models/hf/{colpali-v1.3-hf,colqwen2-v1.0-hf}`; a full ColPali
+  reference run takes about a minute). transformers' ColQwen2 numbers image rows consecutively without `position_ids`; we use M-RoPE as trained.
+  Page images (#528): `{"image": ...}` items on both routes (`MultiVectorInputs`), Studio's Search page indexes image files
+  (`ISearchEncoder.EncodesImages`; a chunk is an image when its file name is one, so the `.slsx` format is unchanged). fedora-ws has colqwen2-v1.0-hf too.
+  *Ask* attaches page images to vision chat models (#533: `AnswerPrompt.Build`, `ILoadedModel.CountImageTokensAsync` loads the model and counts exactly).
   HTTP (#222): both on `/v1/embeddings` (sparse `{indices, values}`, ColBERT per-token arrays; `RetrievalApi`), ColBERT also on Jina's
   `/v1/multi-vector` and as a `reranker`; hosted `embedding` models without `task` auto-detect the kind. `RetrievalKindsApiTests` (fakes),
   `RetrievalKindsRealTests` (the two real models on the CPU; fedora-blackwell has colbertv2.0 and splade-cocondenser-ensembledistil too).
@@ -166,6 +174,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   float32 on exactly the file's weights (`tools/inkling2-gguf-to-hf.py` writes them as a checkpoint) rather than with the safetensors
   reference or llama.cpp's own (8-bit activation) numbers. `llamacpp_greedy.c` takes `f32` as 5th argument for an f32 KV cache.
   Community GGUFs can carry a fork converter's key names (unsloth Inkling 2: `qk_clip_threshold`, `d_rel`, ...): read them as fallbacks.
+  DFlash drafters on real targets (#193): `SpeculativeDecodingTests.DflashDrafter_RealCheckpoint_*` with `SHARPLIGHT_TEST_DFLASH_TARGET` /
+  `_DRAFTER` (GGUF file or HF folder), `SHARPLIGHT_TEST_PROVIDER=cuda` on 68a2a82ba96a, `-diagnostics` prints the acceptance. There:
+  `~/models/gguf/Inkling-2-Mini-ggml/Inkling-2-Mini-IQ4_NL.gguf`, `~/models/hf/Inkling-2-Mini-DFlash2`, the DSpark GGUFs in
+  `~/models/gguf/Inkling-2-Mini-dspark/`. llama.cpp HEAD (`~/scratch/llama.cpp-head`: `src/models/dflash*.cpp`, `dspark.cpp`,
+  `conversion/qwen.py` DFlashModel / DSparkModel) is the reference for both drafter forms.
   Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
   68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
   attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are
@@ -183,6 +196,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   The GPU variants of `HubSweepFamilyServingTests` and `RecurrentRollbackTests` run on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda` (#200).
   The NextN draft head (#201): `mk_tiny_gigachat4_mtp.py <tiny-random-gigachat4> <out>` adds the MTP layer and its reference drafts (the
   remote code builds none); the tiny assets are artifact `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+  Its GPU speculative case runs one slot (#284): steps of several sequences round differently on tensor-core GEMMs and flip near-ties of the
+  sparse indexer (repeated prompt tokens give nearly equal scores), even between plain runs with other slot counts. Such a flip shows as a
+  token with a healthy margin either way; find the tie in transformers' top-k margins before bisecting kernels.
 - A tiny random checkpoint that passes on the CPU but misses its GPU logit check by a lot on both NVIDIA providers may just be fragile:
   router / indexer top-k near-ties that f16 GEMM inputs flip. First run `tests/Sharplight.Families.Tests/tools/f16_robustness.py <dir> <n>`
   (transformers with f16-rounded Linear weights and inputs). If its `rel` is large, pick another `TINY_SEED` / `TINY_WEIGHT_STD`. Vulkan on
@@ -232,6 +248,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   llama.cpp counts M-RoPE time positions. So libmtmd is the reference for the image embeddings only (`TinyHyV4FlashVisionTests`;
   tools/mtmd_image_embeddings.c), greedy ids come from tools/hy_v4_flash_vl_hf_reference.py `--hash-image-ids` (#477; 68a2a82ba96a has its venv
   `~/venvs/hyv4flash`: torch CPU + transformers at eb1d5db4).
+  Pooled indexer keys rotate at their first token's M-RoPE positions (#478): sparse layers of M-RoPE models keep `layers.N.indexer_position_cache`
+  (f32 [ctx, 1, 4]) next to the indexer keys, read by `IndexerTopK` with `pool_rope_sections`; the reference script's `--index-topk 8 --suffix TEXT`
+  gives the sparse regime (`Sparse_indexer_pools_rotate_at_their_M_RoPE_positions`).
   On 68a2a82ba96a a CPU build of llama.cpp HEAD bf062c6 is in `~/scratch/llama.cpp-head/build-cpu`.
   InternVL (`internvl`, #100): tiled towers with a class token run the trunk on S = patches + one class row per view (`trunk_order` /
   `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first); set for the PIL-referenced towers (internvl, minicpmv, gemma3, idefics3, #139), not LFM2-VL. Gemma 3 vs llama-mtmd-cli (#253, `SiglipVlVisionTests`): llama.cpp letterboxes into the 896 square, transformers and the engine stretch, so compare on a pre-letterboxed image (identical text) — the stretched image diverges after 23 tokens by design. For
@@ -315,11 +334,22 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `Fixtures/make_classification_reference.py` (Embeddings.Tests, `~/venvs/llama4`), which also writes the tiny
   `tiny-random-{bert,roberta,modernbert}-ner` models (tokenizers from `~/models/hf/{wikineural-multilingual-ner,roberta-base-go_emotions}`
   and `~/scratch/tok/modernbert`); assets in artifact `models/classification-issue-274.tar.gz`. Checked on RTX PRO 6000 Vulkan + CUDA (#281). HTTP `/v1/classify{,/zero-shot,/tokens}`.
+- AQLM stays codebook-quantized (#186, benchmarks §243): `WeightInfo.Codebook` (codes / codebooks / scales) next to the dense fallback bytes;
+  `GraphBuilder.MatMul` emits `CodebookMatMul` for such weights (CPU `CodebookMatMulOp`, GPU `codebook.slang`). Views that change the shape,
+  row slices, stacks and concatenations drop the form (dense products); a new `new WeightInfo { ... }` copy of an importer weight must carry
+  `Codebook` like `InputOrder`. The dense bytes come from `CodebookWeight.ToDense` (`CodebookWeightSource`); packages store such weights only as the
+  codebook form (`WCBK` section, #521), so use `ModelDefinition.WeightBytes` / `PackageInfo.ParameterCount` instead of summing `Weights`. `SHARPLIGHT_AQLM_DENSE=1` = dense only. CPU (#520, §245): `CodebookKernels` decodes in registers up to 4 rows (row by row: verification steps must equal single rows), scratch above; f16 vectors load as value x 2^-112 and the activations carry 2^112. Tests: `AqlmCodebookTests` (Families; synthetic checkpoints from
+  `tools/mk-tiny-aqlm.py`, 68a2a82ba96a venv `~/venvs/aqlm`).
 - Quantized HF formats decoded at import (AQLM, HIGGS, VPTQ, EXL2, EXL3, FP-Quant, SpQR) are checked bit for bit against `tools/*-reference-dense.py`
   (written to `<model>/sharplight-reference/dense.safetensors`) and end to end by `DequantizedCheckpointParityTests` (perplexity within 3 % of
   `tools/dequantized-parity.py <mode>-dense`; runs on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`). SpQR (#23): spqr_quant JIT-builds its CUDA
   extension on import (needs `nvcc` and the venv's `ninja` on PATH); synthetic checkpoints: artifact `models/spqr-synth-issue-23.tar.gz` (into `~/models/hf/quant/`).
   EXL3 (#183): exllamav3 builds from source on fedora-ws in `~/venvs/exl3` (torch 2.11 cu130, `CUDA_HOME` = the 13.3 toolkit in `~/.infernity/vendor/toolchain/cuda-13.3.1`, `CC/CXX=gcc-15/g++-15`, `CPATH` = the venv's `nvidia/cu13/include` for cusparse, `-Wno-template-body`); its checkpoints and cuts: artifacts `models/exl3-checkpoints-issue-183.tar.gz` and (modules padded to 128, #412) `models/exl3-padded-cuts-issue-412.tar.gz` (into `~/models/hf/quant/`).
+- Marlin / AWQ exllama references (#184): `mk_tiny_quantized_formats3.py` / `hf_quant_reference_marlin.py` / `hf_quant_reference_exllama.py`
+  need vLLM's CUDA ops; act-order Marlin only exists up to vLLM 0.11 (0.34 dropped `desc_act`). 68a2a82ba96a has `~/venvs/vllm-actorder`
+  (vllm 0.11.0 + autoawq 0.2.9 `--no-deps`, works on sm_120) and `~/venvs/vllm` (0.34). The tiny checkpoints with references: artifact
+  `models/tiny-marlin-exllama-issue-184.tar.gz` (into `~/models/hf/quant/`). `QuantizedImportTests` / `QuantizedFormatsImportTests` run their GPU
+  cases on `SHARPLIGHT_TEST_PROVIDER` (tests/Shared/TestGpu.cs), so `=cuda` checks them where Vulkan is unavailable.
 - Re-quantizing packages (#44, #245): `sharplight-convert quantize <slm> -t q4_k` (`PackageQuantizer`, rows by `CpuWeightRequantizer`) is
   byte-identical to `llama-quantize --pure --allow-requantize`; `-t Q4_K_M` (mix names, `--mix` for names that are also types such as
   q6_k / q2_k / iq4_xs) applies `llama_tensor_get_type`'s rules (`QuantizationMix` / `QuantizationMixRules` on canonical names) and
@@ -550,6 +580,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`DeviceInfo.ConcurrentWorkgroupsOf`; Vulkan NV / AMD core properties, CUDA SM attributes), 64 / 0 by device type only where the
   driver reports neither; discrete GPUs now have a nonzero hint (RTX PRO 4500: 492). Lowering rules meant for small devices must test a
   small bound (`SimtSmallDeviceWorkgroups` = 128), not "hint > 0"; A/B with `SHARPLIGHT_CONCURRENT_WORKGROUPS=0` (old discrete default).
+  Conv tiles on large devices: §239 (#427). A/B at b1: warm both arms up and swap their order (a cold compile leaves the GPU in P5: up to 4x slower).
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
@@ -566,16 +597,22 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SHARPLIGHT_VK_PIPELINE_STATS=1` shows each pipeline's "Local Memory Size" (the NVIDIA driver reports it plus 2^36).
 - Data one workgroup writes and another workgroup of the same launch reads (fused combines / reductions): on SPIR-V `DeviceMemoryBarrier`
   and an atomic counter are not enough, plain accesses may read stale L1 lines when the pieces share a cache line (#433: wrong rows in a
-  third of `CachedAttentionFewLongRows` runs on an RTX 4090). Use `storeCoherent` / `loadCoherent<4, MemoryScope.Device>` and compile the
+  third of `CachedAttentionFewLongRows` runs on an RTX 4090). Use coherent accesses (`storeCoherent` / `loadCoherent<4, MemoryScope.Device>`) and compile the
   kernel with the macro `SL_VULKAN_MEMORY_MODEL=1` (`SlangCompiler.VulkanMemoryModelMacro`, SPIR-V only; a `[require(vk_mem_model)]` does
   not switch Slang's memory model), gated on `LoweringOptions.CrossWorkgroupFences`. Cost in `decode`, Qwen3-0.6B f16 on an RTX 4090, GPU
   ms per step at depth 300 / 3000: 1 row 1.83 -> 1.84 / 2.04 -> 2.09, 4 rows 2.16 / 3.46 -> 3.52, 16 rows unchanged (separate combine: 1.94 / 2.10).
+  In kernels use common.slang's `XWG_LOAD` / `XWG_STORE` / `XWG_STORE_MATRIX` (plain without the macro) and `AddCrossWorkgroupMacros` in the
+  lowering (#445, benchmarks §250: gemm_kq's K split and the fused split-K GEMMs; +0-2.5 % per Q4_K step of 9-64 rows, the split itself saves 10-16 % on Qwen3-0.6B).
 - Vector loads through pointers: Slang emits `*(uint4*)p` to SPIR-V with the element alignment (`Aligned 4`), and NVIDIA's Vulkan
   compiler then splits it into 4-byte loads (CUDA C++ assumes 16). In GEMM fetch paths use `LOAD16A(p)` (common.slang,
   `loadAligned<16>`) or `LOAD_U4_ALIGNED` for addresses that are 16-byte aligned (#160, benchmarks §139: Q4_K gemm_cm2 up to
   -14 % on Vulkan). The effect varies by kernel and format (gemm_cm2's `GEMM_X_ALIGN` / `GEMM_W_ALIGN`), so measure. Tools:
   `SHARPLIGHT_DUMP_KERNELS=dir` also writes each kernel's `.spv` (`spirv-dis`); `SHARPLIGHT_CUDA_TRACE=1` prints CUDA register
   counts; `BenchTests.MatMulPrefill` runs on both providers (`bench/results/s139/mb.sh`).
+  Outside the GEMM fetch paths (#189) the matvecs (`MV`), gemm_kq (`KQ`), the skinny GEMM (`SK`), mmvq (`MQ`) and attention K / V loads
+  (`ATT`) have opt-in aligned forms (`MV_U4` / `MQ_F4` / ... in common.slang, macro `SL_A16_<family>`), off by default and unmeasured on
+  Vulkan: A/B with `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only; a macro the lowering sets itself wins), check with
+  `AlignedLoadKernelCodeTests` (no device). New such loads must be addresses CUDA also reads as one vector (so 16-byte aligned).
 - Grouped MoE gemm_cm2 (Vulkan, #66, benchmarks §142): the dual gate / up launch stores the down projection's expert-sorted f16 rows
   itself (`MOE_Y16`, as CUDA's `NM_Y16`; `MoeSortedStore.Producer` covers gemm_cm2 and the native GEMM, `SHARPLIGHT_MOE_SORTED_STORE_CM2=0`
   for the old f32 store + gather). Its 128-row tile is at 255 registers: check `SHARPLIGHT_VK_PIPELINE_STATS=1` (local memory = spill)
@@ -596,7 +633,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   4.0x (q8_0) slower than `fe` on driver 610.57: even without its softmax, the driver's workgroup-scope loads and products cost 2.5x `fe`.
   Re-measure on new NVIDIA drivers before building on workgroup-scope matrices.
 - CUDA prefill attention (`attn_prefill_native.cu`): single-sequence passes of 16-64 query tiles split the last wave's tiles into key
-  ranges (`FN_TAIL`, #59, benchmarks §141; `SHARPLIGHT_ATTN_TAIL=0` off). The plan depends on the SM count, T and n_past, so split rows
+  ranges (`FN_TAIL`, #59, benchmarks §141; `SHARPLIGHT_ATTN_TAIL=0` off, `=1` forced) where `TailSplitModel` (host replay of the block
+  schedule, per SM count / heads / tiles; keep it in step with the kernel's candidates) gains ≥ 5 %, 4 % above head size 128 (#205, §242). The plan depends on the SM count, T and n_past, so split rows
   round differently from the plain grid (deterministic per GPU and shape). `bench/s58_attn/bench_attn.cu` times the kernel alone
   (`-DFN_TAIL=1 -DFN_SLOTS=<SMs>`), and `bench/s141_tail_sim.py` models the block scheduler.
 - 16-bit recurrent states (`AdapterOptions.RecurrentStateType`, `--reduced-precision` → bf16): `GatedDeltaRule`, `SelectiveScan` and
@@ -617,7 +655,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0` off). The state pass is latency-bound (time follows the serial products per chunk, not the
   workgroup count), so one state per key/value head with a loop over its query heads would be slower: don't build it without a new idea.
   CUDA loads the chunk kernels' device-memory f16 fragments through a `uint*` (`WORD_FRAGS`; `sl_ld16`'s 4-byte element path: one load per
-  word + `movmatrix`; #164, §204). Keep such choices compile-time: a run-time alignment branch per fragment made the kernel slower. Time it
+  word + `movmatrix`; #164, §204; faster for every form and plan on Blackwell too, §240). Keep such choices compile-time: a run-time alignment branch per fragment made the kernel slower. Time it
   with `BenchTests.ChunkedDeltaRule` (both providers).
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
   prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants; at least 3/4 of the compute units in workgroups). State plan (#422, §229): 16 columns
@@ -716,19 +754,31 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   split by `split_rows_narrow` (`SHARPLIGHT_SPLIT_ROWS_NARROW=0` off). Split values must stay bit-identical to `split_rows` of the f32 rows.
 - ONNX decode attention (#71, benchmarks §212): the fused Attention takes additive masks with a head extent of 1; GenAI exports
   `Tile` the bias over heads, which `HeadInvariantSource` (OnnxTranslator.AttentionPattern.cs) looks through. Split-K matvecs
-  (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0: half blocks of 16 weights); a new member
+  (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0 on CUDA C++: half blocks of 16 weights, `MV_Q4_HALF`;
+  SPIR-V / Metal keep 8-weight groups, since the half-block step is 30-45 % slower on NVIDIA's Vulkan driver, §212.5); a new member
   loop or variant must use the same step, or rows stop being bit-identical across MV_COLS / members.
   #437 (§231, patches in `bench/results/s231/`): on the RTX PRO 4500 these Q4_0 matvecs already run as fast as the same kernel standalone
   (`q4_matvec.cu`); wave-sized persistent grids, multi-wave dependent launches with an L2 prefetch, a Q4_0 repack (aligned 8 / 16-byte code
   loads) and the rotary key written into the present slice were all measured no faster. Don't redo them without a new idea.
 - GPU concatenation slices (#424, benchmarks §226): 2-D conv outputs may be batch-strided slices of a channel concatenation, so every
   conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new
-  conv kernel or path in `LowerConv2d` must do the same (`ConvOutputGap(y)`). Such slices may also be read by the ops in
+  conv kernel or path in `LowerConv2d` must do the same (`ConvOutputGap(y)`). Conv epilogues also read up to two scalar / per-channel operands (#467, §248: params `e0` / `e1`
+  after `res`): a new conv store must apply them through `CONV_EPI_AT(v, r, o)` / `CONV_EPI(v, idx, o)` with its output channel o. Such slices may also be read by the ops in
   `s_stridedReaders` (Conv / Pool / Resize, input 0 through all four strides): adding an op there requires it to honour x's strides.
+  Channel concatenations of two parts read only by convs on conv_cm get no launch and no memory (#465, §247,
+  `GraphLowerer.ConvConcatInputs.cs`): conv_cm reads channels from `X2_C0` on from `p.x2`. `ConvMatrixReadsParts` must mirror the
+  path choice of `LowerConv2d` / `TryLowerConvMatrix` (a conv that leaves conv_cm anyway copies the concatenation into its own scratch
+  tensor); `SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1` off.
+  GEMM-fed concatenation slices (row stride / batch gap in the GEMM stores) were judged not worth building (#462, §244: no surveyed model
+  has one that a strided store would fill); `bench/results/s462/matmul_concats.py <model.onnx>...` lists MatMul-fed concats of new models.
 - Softmax-weighted sums (#425, benchmarks §228): `FoldSoftmaxWeightedSums` turns Softmax → Mul → Reduce sum over the softmax axis
   (each value read only by the next node; a non-last axis through the translator's Permute pair) into one `softmax_wsum` launch that
   reads the logits through the softmax input's view (`SHARPLIGHT_NO_SOFTMAX_WSUM=1` off); RAFT's mask upsampling 6.4 → 0.24 ms per pass.
   Large bmm grids (≥ 2 x `TargetWorkgroups` 128 x 128 tiles) take 8 x 8 outputs per thread (`SHARPLIGHT_NO_BMM_LARGE_TILES=1` off).
+  Single-batch bmms of fixed shape with M·N·K ≥ 2^27 (K % 32 == 0, K ≥ 64; #464, §246) run on the split-f16 GEMM instead: `split_strided`
+  (data.slang) splits both operands per call into split_rows' / the host split's row layouts (alpha folded into a's row scales), then
+  gemm_cm2 with GEMM_SPLIT (fast precision: SPLIT_PARTS 1). `GraphLowerer.SplitBmm.cs`; `SHARPLIGHT_BMM_SPLIT_F16=0` = the SIMT bmm;
+  `BenchTests.Bmm` times both per shape. Batched (per-head) bmms stay SIMT.
   `ONNXBENCH_PROFILE_TOP=n` makes `OnnxBench --profile` print n kernel rows (default 40).
 - GPU TopK (#435, benchmarks §232): k > 16 on a subgroup device with k ≤ 1024 runs `topk_rows_sg` (one 11-bit radix pass; the k-th key's
   bin and those above it, when they fit one item per thread, ranked by (key desc, index asc) through subgroup-sorted lists; else the
@@ -739,7 +789,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SCALED` form (channels-last f16 items scaled per item by a power of two, exponent bytes in item planes [N][C/8][H][W], per-block rescale
   in the kernel; block within one subgroup by the B item mapping, so tiles need FragN / WarpsM in 1-4). Default on CUDA only
   (`SHARPLIGHT_CONV_CL_SCALED=1` on Vulkan too, unmeasured there: #468; `=0` = conv_cm's scaled form). Scaled convs always stage their own
-  input: concatenation planning skips them. `SHARPLIGHT_CONV_CL_MACROS` passes experiment macros to conv_cl.
+  input: concatenation planning skips them. The scaled form steps 64 K (`CL_SINGLE`) from 64-value reductions and splits K down to
+  128 per part only for outputs of ≤ 3 · 2^16 values (#469, §249; `SHARPLIGHT_CONV_CL_SCALED_TBK=32|64` forces the step). `SHARPLIGHT_CONV_CL_MACROS` passes experiment macros to conv_cl.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Slang is called through `SlangKernelSession` (raw COM vtables; releases on the worker that owns the global session), not SlangShaderSharp's
@@ -766,14 +817,21 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   CUDA C++ split-K matvecs (`matvec_sk`, `matvec_sk_multi` members) sum all of a thread's accumulators in one transposed xor butterfly
   (`mv_wave_sums`, `MV_XSUM`, #77, benchmarks §238): bit-identical to Slang's CUDA `WaveActiveSum` per value, 4-row verification steps
   9-12 % faster; `SHARPLIGHT_MV_XSUM=0` off. A new reduction there must keep each value's pairwise tree (offsets 16 .. 1).
-  Single-row split-K matvecs on SPIR-V always take the chain (`SplitKMatvecChain`, #443): Blackwell's Vulkan compiler contracts the plain
-  sum differently in `matvec_sk` and `matvec_sk_multi`, the RTX 4090's does not, so `SharedInputSingleRowMatchesSeparate` must also pass on Blackwell Vulkan.
+  Single-row f32 matvecs of a single matrix (`matvec`, `matvec_sk`, `matvec_sk_multi` members) take the chain on every target, in plain compiles
+  too (#443, #284): Blackwell's Vulkan compiler contracts the plain sum differently in `matvec_sk` and `matvec_sk_multi`, and the RTX 4090's Vulkan
+  compiler (K < 1024) and NVRTC (also one output row per workgroup) contract it into another sum than the chain of row-invariant compiles.
+  `RowInvarianceTests` therefore compares every case with a plain compile (`againstPlain`); keep K < 512 shapes in its cases.
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
   int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6; RTX 4090: one row 2.5 % slower, 4 rows 12-13 % faster, §158.7), f32 matvec on CUDA / Metal (faster there); true / false
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.
   Every int-dot format whose single rows run `mmvq` needs its `add_chunk_fma` (explicit chunk sum, accumulation included) in mmvq.slang, and
   its row-invariant rows must stay within `IntDotMaxRows` (#440: Q4_0 / Q5_0 / zero-point formats lacked the former, Q8_0 at 5-8 rows on Vulkan
-  the latter); add a new format to `RowInvarianceTests.IntDotCases`. Verification steps of 8 rows still differ (flash attention).
+  the latter); add a new format to `RowInvarianceTests.IntDotCases`. Causal attention keeps up to `InvariantRows`
+  rows on the single-row kernel (`SplitRows` / `FlashWhen`, #450, benchmarks §251); flash attention rounds differently.
+  The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
+  differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;
+  `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). Only 2-8 row prompt chunks of a speculative decoder
+  differ from a session's by design (row-invariant kernels).
 
 ## Style and layout
 

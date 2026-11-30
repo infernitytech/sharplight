@@ -31,6 +31,8 @@
 //                  them (PPI = 32 / KG pixels per item), k group l % KG as before; a block is KG / 2 items of every lane (needs
 //                  B_ITEMS >= KG / 2), and each block's exponent is one subgroup minimum (WaveActiveMin: one REDUX on NVIDIA;
 //                  shuffle trees and blocks of 16 * KG / B_ITEMS adjacent lanes measured slower on CUDA, #434). No X_PARTS.
+//                  The lowering gives it TBK = 64 (CL_SINGLE) from 64-value reductions on every target: half the block
+//                  rescales per K (#469, benchmarks §249).
 #include "common.slang"
 #include "conv_epilogue.slang"
 using namespace linalg;
@@ -222,6 +224,12 @@ struct ConvParams
 #endif
 #if EPI_RES
     float* res;
+#endif
+#if EPI_ARGS > 0
+    float* e0;
+#endif
+#if EPI_ARGS > 1
+    float* e1;
 #endif
     uint N;
 };
@@ -636,9 +644,9 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
             v[e] += inside[e] ? p.bias[o] : 0.0;
 #endif
 #if SPLITK == 1 && EPI && EPI_RES
-            v[e] = conv_epi(v[e], inside[e] ? p.res[at[e]] : 0.0);
+            v[e] = CONV_EPI_AT(v[e], inside[e] ? p.res[at[e]] : 0.0, inside[e] ? o : 0);
 #elif SPLITK == 1 && EPI
-            v[e] = conv_epi(v[e], 0.0);
+            v[e] = CONV_EPI_AT(v[e], 0.0, inside[e] ? o : 0);
 #endif
         }
         [ForceUnroll]

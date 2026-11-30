@@ -41,7 +41,7 @@ void quantize_q8_1(uint3 dtid : SV_DispatchThreadID, uniform QuantParams p)
     uint k4 = i % (K / 4);
     bool live = t < p.T;
     float4 v = 0;
-    if (live) v = *(float4*)(p.x + uint64_t(t) * X_STRIDE + k4 * 4);
+    if (live) v = MQ_F4(p.x + uint64_t(t) * X_STRIDE + k4 * 4);
     float amax = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w)));
     uint lane = WaveGetLaneIndex();
     [ForceUnroll]
@@ -95,13 +95,13 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
     uint8_t* r = rowStart(w, ROW_BYTES, row);
     WChunk c;
     c.d = h2f(*(uint16_t*)(r + (ch >> 1) * 2));
-    c.q = *(uint4*)(r + ROW_BYTES / 17 + uint64_t(ch) * 16);
+    c.q = MQ_U4A(r + ROW_BYTES / 17 + uint64_t(ch) * 16, Q8R_ALIGN);
     return c;
 }
 XChunk load_xchunk(uint8_t* x, uint ch)
 {
     XChunk c;
-    c.q = *(uint4*)(x + ch * 16);
+    c.q = MQ_U4(x + ch * 16);
     c.d = *(float*)(x + K + (ch >> 1) * 8);
     return c;
 }
@@ -165,8 +165,8 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
     uint8_t* blk = rowStart(w, ROW_BYTES, row) + uint64_t(ch >> 3) * KQ_BYTES;
     uint i = ch & 7;
     uint j = i >> 1;
-    uint4 head = *(uint4*)blk;
-    uint4 qs = *(uint4*)(blk + KQ_QS + 16 * i);
+    uint4 head = MQ_U4(blk);
+    uint4 qs = MQ_U4(blk + KQ_QS + 16 * i);
     float d = f16tof32(head.x & 0xFFFF);
     float dmin = f16tof32(head.x >> 16);
     float sc0, mn0, sc1, mn1;
@@ -177,7 +177,7 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
     c.hi = (qs >> 4) & 0x0F0F0F0Fu;
 #if WFMT == FMT_Q5_K
     // Fifth bits: bit 2j (low nibbles) and 2j+1 (high nibbles) of qh[l], l = position inside the 32-value sub-block.
-    uint4 qh = *(uint4*)(blk + 16 + 16 * (i & 1));
+    uint4 qh = MQ_U4(blk + 16 + 16 * (i & 1));
     c.lo |= ((qh >> (2 * j)) & 0x01010101u) << 4;
     c.hi |= ((qh >> (2 * j + 1)) & 0x01010101u) << 4;
 #endif
@@ -195,9 +195,9 @@ XChunk load_xchunk(uint8_t* x, uint ch)
     uint base = (ch >> 3) * 256 + (i >> 1) * 64 + (i & 1) * 16;
     uint sb = (ch >> 3) * 8 + (i >> 1) * 2;
     XChunk c;
-    c.lo = *(uint4*)(x + base);
-    c.hi = *(uint4*)(x + base + 32);
-    float4 ds = *(float4*)(x + K + sb * 8);
+    c.lo = MQ_U4(x + base);
+    c.hi = MQ_U4(x + base + 32);
+    float4 ds = MQ_F4(x + K + sb * 8);
     c.dlo = ds.xy;
     c.dhi = ds.zw;
     return c;
@@ -252,12 +252,12 @@ XChunk load_xchunk(uint8_t* x, uint ch)
     uint base = (ch >> 2) * 256 + ((ch >> 1) & 1) * 128;
     uint l0 = (ch & 1) * 16;
     XChunk c;
-    c.q0 = *(uint4*)(x + base + l0);
-    c.q1 = *(uint4*)(x + base + 32 + l0);
-    c.q2 = *(uint4*)(x + base + 64 + l0);
-    c.q3 = *(uint4*)(x + base + 96 + l0);
-    float4 a = *(float4*)(x + K + (base >> 5) * 8);
-    float4 b = *(float4*)(x + K + (base >> 5) * 8 + 16);
+    c.q0 = MQ_U4(x + base + l0);
+    c.q1 = MQ_U4(x + base + 32 + l0);
+    c.q2 = MQ_U4(x + base + 64 + l0);
+    c.q3 = MQ_U4(x + base + 96 + l0);
+    float4 a = MQ_F4(x + K + (base >> 5) * 8);
+    float4 b = MQ_F4(x + K + (base >> 5) * 8 + 16);
     c.d = float4(a.x, a.z, b.x, b.z);
     return c;
 }
@@ -360,8 +360,8 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
 XChunk load_xchunk(uint8_t* x, uint ch)
 {
     XChunk c;
-    c.lo = *(uint4*)(x + ch * 32);
-    c.hi = *(uint4*)(x + ch * 32 + 16);
+    c.lo = MQ_U4(x + ch * 32);
+    c.hi = MQ_U4(x + ch * 32 + 16);
     c.d = *(float2*)(x + K + ch * 8);
     return c;
 }
@@ -429,7 +429,7 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
     WChunk c;
     c.off = 0.0;
     c.d = e8m0_half(mxfp4r_scale(w, ROW_BYTES, row, ch));
-    uint4 qs = *(uint4*)(mxfp4r_codes(w, ROW_BYTES, row) + uint64_t(ch) * 16);
+    uint4 qs = MQ_U4(mxfp4r_codes(w, ROW_BYTES, row) + uint64_t(ch) * 16);
     uint4 h = qs >> 4;
     c.lo = uint4(fp4_bytes(qs.x), fp4_bytes(qs.y), fp4_bytes(qs.z), fp4_bytes(qs.w));
     c.hi = uint4(fp4_bytes(h.x), fp4_bytes(h.y), fp4_bytes(h.z), fp4_bytes(h.w));
@@ -483,8 +483,8 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
 XChunk load_xchunk(uint8_t* x, uint ch)
 {
     XChunk c;
-    c.lo = *(uint4*)(x + ch * 32);
-    c.hi = *(uint4*)(x + ch * 32 + 16);
+    c.lo = MQ_U4(x + ch * 32);
+    c.hi = MQ_U4(x + ch * 32 + 16);
     c.d = *(float2*)(x + K + ch * 8);
     return c;
 }
@@ -588,8 +588,8 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
 XChunk load_xchunk(uint8_t* x, uint ch)
 {
     XChunk c;
-    c.lo = *(uint4*)(x + ch * 32);
-    c.hi = *(uint4*)(x + ch * 32 + 16);
+    c.lo = MQ_U4(x + ch * 32);
+    c.hi = MQ_U4(x + ch * 32 + 16);
     c.d = *(float2*)(x + K + ch * 8);
     return c;
 }

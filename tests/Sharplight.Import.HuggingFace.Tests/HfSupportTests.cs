@@ -31,6 +31,8 @@ public sealed class HfSupportTests : IDisposable
     [InlineData("mimo_v2", SupportLevel.Supported)]
     [InlineData("llava_onevision2", SupportLevel.Supported)]
     [InlineData("paligemma", SupportLevel.Supported)]
+    [InlineData("colpali", SupportLevel.Supported)]
+    [InlineData("colqwen2", SupportLevel.Supported)]
     [InlineData("inkling_mm_model", SupportLevel.Supported)]
     [InlineData("inkling2", SupportLevel.Supported)]
     [InlineData("inkling2_loop", SupportLevel.Supported)]
@@ -67,6 +69,9 @@ public sealed class HfSupportTests : IDisposable
         // Wrappers of a text decoder name the text model type they cannot map; MiMo-V2 rejects sliding layers shaped unlike the global ones.
         Assert.Contains("'toy_text'", Assert.Single(HfSupport.Validate("""{"model_type": "llava_onevision2", "text_config": {"model_type": "toy_text"}}""")),
             StringComparison.Ordinal);
+        Assert.Empty(HfSupport.Validate("""{"model_type": "colpali", "vlm_config": {"model_type": "paligemma", "text_config": {"hidden_size": 2048, "intermediate_size": 16384, "num_attention_heads": 8, "num_hidden_layers": 18, "num_key_value_heads": 1, "vocab_size": 257216}}}"""));
+        Assert.Contains("'llava'", Assert.Single(HfSupport.Validate("""{"model_type": "colqwen2", "vlm_config": {"model_type": "llava"}}""")), StringComparison.Ordinal);
+        Assert.Contains("vlm_config", Assert.Single(HfSupport.Validate("""{"model_type": "colpali"}""")), StringComparison.Ordinal);
         Assert.Contains("'gemma3'", Assert.Single(HfSupport.Validate("""{"model_type": "paligemma", "text_config": {"model_type": "gemma3"}}""")),
             StringComparison.Ordinal);
         Assert.Contains("swa_head_dim", Assert.Single(HfSupport.Validate("""{"model_type": "mimo_v2", "head_dim": 192, "swa_head_dim": 128}""")),
@@ -112,18 +117,32 @@ public sealed class HfSupportTests : IDisposable
     [InlineData("""{"model_type": "qwen3", "quantization_config": {"quant_method": "fp8", "weight_block_size": [128, 128]}}""", "fp8", SupportLevel.Supported)]
     [InlineData("""{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "gptq"}}""", "gptq (4-bit)", SupportLevel.Supported)]
     [InlineData("""{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "gptq", "checkpoint_format": "marlin"}}""", "gptq (marlin, 4-bit)", SupportLevel.Supported)]
-    [InlineData("""{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "gptq", "checkpoint_format": "marlin", "desc_act": true}}""", "gptq (marlin, 4-bit)", SupportLevel.Unsupported)]
+    [InlineData("""{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "gptq", "checkpoint_format": "marlin", "desc_act": true}}""", "gptq (marlin, 4-bit)", SupportLevel.Supported)]
     [InlineData("""{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "awq"}}""", "awq (gemm)", SupportLevel.Supported)]
     [InlineData("""{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "awq", "version": "gemv_fast"}}""", "awq (gemv_fast)", SupportLevel.Supported)]
     [InlineData("""{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "awq", "version": "marlin"}}""", "awq (marlin)", SupportLevel.Supported)]
-    [InlineData("""{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "awq", "version": "exllama"}}""", "awq (exllama)", SupportLevel.Unsupported)]
+    [InlineData("""{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "awq", "version": "exllama"}}""", "awq (exllama)", SupportLevel.Supported)]
     [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "bitsandbytes", "load_in_4bit": true}}""", "bitsandbytes", SupportLevel.Supported)]
     [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "quanto", "weights": "int4", "activations": null}}""", "quanto (int4)", SupportLevel.Supported)]
     [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "quanto", "weights": "float8"}}""", "quanto (float8)", SupportLevel.Supported)]
     [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "quanto", "weights": "int3"}}""", "quanto (int3)", SupportLevel.Unsupported)]
     [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Int8WeightOnlyConfig", "_data": {}, "_version": 2}}}}""", "torchao (Int8WeightOnlyConfig)", SupportLevel.Supported)]
     [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Float8WeightOnlyConfig", "_data": {}, "_version": 2}}}}""", "torchao (Float8WeightOnlyConfig)", SupportLevel.Supported)]
-    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Int4WeightOnlyConfig", "_data": {}, "_version": 2}}}}""", "torchao (Int4WeightOnlyConfig)", SupportLevel.Unsupported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Int4WeightOnlyConfig", "_data": {}, "_version": 2}}}}""", "torchao (Int4WeightOnlyConfig)", SupportLevel.Supported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Int4WeightOnlyConfig", "_data": {"int4_packing_format": "tile_packed_to_4d"}, "_version": 2}}}}""", "torchao (Int4WeightOnlyConfig)", SupportLevel.Supported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Int4WeightOnlyConfig", "_data": {"int4_packing_format": {"_data": "PLAIN", "_type": "Int4PackingFormat"}}, "_version": 2}}}}""", "torchao (Int4WeightOnlyConfig)", SupportLevel.Supported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Int4WeightOnlyConfig", "_data": {"int4_packing_format": "preshuffled"}, "_version": 2}}}}""", "torchao (Int4WeightOnlyConfig preshuffled)", SupportLevel.Unsupported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Int4WeightOnlyConfig", "_data": {"int4_packing_format": "plain_int32"}, "_version": 2}}}}""", "torchao (Int4WeightOnlyConfig plain_int32)", SupportLevel.Unsupported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Int4WeightOnlyConfig", "_data": {"group_size": 128}, "_version": 1}}}}""", "torchao (Int4WeightOnlyConfig)", SupportLevel.Unsupported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Float8DynamicActivationInt4WeightConfig", "_data": {"int4_packing_format": "plain"}, "_version": 1}}}}""", "torchao (Float8DynamicActivationInt4WeightConfig)", SupportLevel.Supported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Float8DynamicActivationInt4WeightConfig", "_data": {}, "_version": 1}}}}""", "torchao (Float8DynamicActivationInt4WeightConfig)", SupportLevel.Unsupported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "IntxWeightOnlyConfig", "_data": {"intx_packing_format": {"_data": "UNPACKED_TO_INT8", "_type": "IntxPackingFormat"}}, "_version": 2}}}}""", "torchao (IntxWeightOnlyConfig)", SupportLevel.Supported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "NF4WeightOnlyConfig", "_data": {}, "_version": 1}}}}""", "torchao (NF4WeightOnlyConfig)", SupportLevel.Unsupported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Int4WeightOnlyOpaqueTensorConfig", "_data": {}, "_version": 1}}}}""", "torchao (Int4WeightOnlyOpaqueTensorConfig)", SupportLevel.Supported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "PrototypeInt4WeightOnlyConfig", "_data": {}, "_version": 1}}}}""", "torchao (PrototypeInt4WeightOnlyConfig)", SupportLevel.Supported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Int8DynamicActivationInt4WeightConfig", "_data": {}, "_version": 1}}}}""", "torchao (Int8DynamicActivationInt4WeightConfig)", SupportLevel.Unsupported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "FqnToConfig", "_data": {"fqn_to_config": {"_default": {"_type": "Int8DynamicActivationIntxWeightConfig", "_data": {"intx_packing_format": "unpacked_to_int8"}, "_version": 2}, "lm_head": null, "model.embed_tokens": {"_type": "IntxWeightOnlyConfig", "_data": {}, "_version": 2}}}, "_version": 1}}}}""", "torchao (Int8DynamicActivationIntxWeightConfig, IntxWeightOnlyConfig)", SupportLevel.Supported)]
+    [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "AWQConfig", "_data": {"base_config": {"_type": "Int4WeightOnlyConfig", "_data": {}, "_version": 2}, "step": "prepare_for_loading"}, "_version": 1}}}}""", "torchao (Int4WeightOnlyConfig)", SupportLevel.Supported)]
     [InlineData("""{"model_type": "llama", "quantization_config": {"quant_method": "torchao", "quant_type": "int8_weight_only"}}""", "torchao (int8_weight_only)", SupportLevel.Unsupported)]
     [InlineData("""{"model_type": "qwen3_5", "quantization_config": {"group_size": 64, "bits": 8}}""", "mlx (8-bit)", SupportLevel.Supported)]
     [InlineData("""{"model_type": "qwen3", "quantization": {"group_size": 64, "bits": 4}}""", "mlx (4-bit)", SupportLevel.Supported)]

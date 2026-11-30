@@ -19,7 +19,8 @@ namespace Sharplight.Vision.Tests;
 /// <c>--hash-image-ids</c> on libmtmd's image embeddings): the Engram n-grams after an image hash the image placeholder id there, as in vLLM and
 /// SGLang (#483), where libmtmd hashes the pad id. With the pad id the script gives libmtmd's ids (tools/mtmd_greedy.c) at window 64. The
 /// safetensors checkpoint itself (#480, <c>vit.*</c> tensors, tower in the primary source) must give the same embeddings (bit for bit with the
-/// GGUF + mmproj on the CPU) and ids. The window-8 cases (#477) patch the GGUF's sliding window. Skipped without the files (artifact <c>models/tiny-random-hy-v4-flash-vl-issue-127.tar.gz</c>,
+/// GGUF + mmproj on the CPU) and ids. The window-8 cases (#477) patch the GGUF's sliding window. The sparse-regime cases (#478) patch the
+/// indexer budget to 8 tokens (GGUF and config.json) with a long text after the image. Skipped without the files (artifact <c>models/tiny-random-hy-v4-flash-vl-issue-127.tar.gz</c>,
 /// extract into ~/models).
 /// </summary>
 public class TinyHyV4FlashVisionTests
@@ -89,16 +90,120 @@ public class TinyHyV4FlashVisionTests
         }
     }
 
-    // Replaces the value of the u32 metadata key "hy_v4_flash.attention.sliding_window" (GGUF: key bytes, u32 type 4, value).
-    private static byte[] WithSlidingWindow(byte[] file, uint from, uint to)
+    // The sparse regime (#478): index_topk 8 (each query attends its own pool of 4 and the best earlier one) and a text after the image, so most
+    // rows see more than the budget. A pool rotates at its first token's M-RoPE positions (t, y, x), as in transformers, SGLang and llama.cpp.
+    private const string SparseSuffix = " a smooth wave drawn across a light background, with gentle curves that rise and fall in a regular rhythm from"
+        + " the left edge to the right edge of the frame, and the colours change slowly from one side to the other as the line moves on";
+
+    // hy_v4_flash_vl_hf_reference.py 256 --hash-image-ids --index-topk 8 --suffix SparseSuffix (98 prompt tokens). Smallest top-2 gaps: sine 0.181
+    // (step 12); cos has a near tie at step 5 (0.015), so its first 4 ids. Without --hash-image-ids the script gives libmtmd's ids
+    // (tools/mtmd_greedy.c, llama.cpp HEAD bf062c6, GGUF patched to top_k 8 / window 256) for all 16 steps of both images: sine
+    // [556, 809, 443, 417, 427, 940, 149, 486, 704, 954, 587, 958, 556, 869, 139, 632], cos [409, 895, 119, 1, 162, 171, 576, 741, 471, 267, 44,
+    // 954, 474, 366, 207, 998]. Rotating the pools at their first cache row instead (Sharplight before #478) gives sine [998, 822, 731, ...] and
+    // cos [392, 250, 598, ...].
+    private static readonly Dictionary<string, int[]> s_sparseIds = new()
     {
-        var key = "hy_v4_flash.attention.sliding_window"u8;
+        ["sine-128x96"] = [556, 788, 441, 535, 983, 958, 841, 571, 881, 266, 122, 86, 61, 547, 586, 954],
+        ["cos-150x70"] = [392, 6, 837, 488],
+    };
+
+    [Theory]
+    [InlineData("sine-128x96", 256, false, false)]
+    [InlineData("sine-128x96", 256, true, false)]
+    [InlineData("sine-128x96", 7, false, false)]
+    [InlineData("sine-128x96", 7, true, false)]
+    [InlineData("cos-150x70", 256, false, false)]
+    [InlineData("cos-150x70", 256, true, false)]
+    [InlineData("sine-128x96", 256, false, true)]
+    [InlineData("sine-128x96", 256, true, true)]
+    [InlineData("cos-150x70", 7, true, true)]
+    public void Sparse_indexer_pools_rotate_at_their_M_RoPE_positions(string image, int maxBatchTokens, bool gpu, bool huggingFace)
+    {
+        string png = Path.Combine(Dir, image + ".png");
+        bool checkpoint = huggingFace ? File.Exists(Path.Combine(Dir, "model.safetensors")) : File.Exists(Gguf) && File.Exists(Mmproj);
+        Assert.SkipUnless(checkpoint && File.Exists(png), "tiny hy_v4_flash VL files not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no GPU device");
+        string copy = Path.Combine(Path.GetTempPath(), "sl-hyv4-sparse-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string source;
+            if (huggingFace)
+            {
+                // The checkpoint's files with index_topk 8 and a window over the whole sequence in config.json.
+                Directory.CreateDirectory(copy);
+                foreach (string file in Directory.GetFiles(Dir).Where(f => Path.GetFileName(f) != "config.json"))
+                {
+                    File.CreateSymbolicLink(Path.Combine(copy, Path.GetFileName(file)), file);
+                }
+
+                var config = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(Dir, "config.json")))!.AsObject();
+                config["index_topk"] = 8;
+                config["sliding_window"] = 256;
+                config["window_size"] = new System.Text.Json.Nodes.JsonArray(255, 0);
+                File.WriteAllText(Path.Combine(copy, "config.json"), config.ToJsonString());
+                source = copy;
+            }
+            else
+            {
+                source = copy + ".gguf";
+                var bytes = WithU32(File.ReadAllBytes(Gguf), "hy_v4_flash.attention.indexer.top_k", 64, 8);
+                File.WriteAllBytes(source, WithU32(bytes, "hy_v4_flash.attention.sliding_window", 64, 256));
+            }
+
+            var load = new LlmLoadOptions { Devices = [slot!], ContextLength = 256, MaxBatchTokens = maxBatchTokens, KvCacheType = Sharplight.Tensors.DataType.F32 };
+            if (!huggingFace)
+            {
+                load.Auxiliary[AuxiliaryRoles.Mmproj] = Mmproj;
+            }
+
+            using var model = LlmModel.Load(TestHost.Loader, source, load);
+            using var vision = model.CreateVisionEncoder();
+            int[] expected = s_sparseIds[image];
+            using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+            var options = new TextGenerationOptions { MaxNewTokens = expected.Length, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+            var ids = new Generator(session, model.Tokenizer, vision).Generate(Prompt + SparseSuffix, [PngCodec.Read(png)], options).Select(t => t.Id).ToArray();
+            Console.Error.WriteLine($"hy_v4_flash sparse {image} ({(huggingFace ? "HF" : "GGUF")}, {(gpu ? "GPU" : "CPU")}, {maxBatchTokens} rows per pass) greedy: {string.Join(' ', ids)}");
+            Assert.Equal(expected, ids);
+        }
+        finally
+        {
+            if (Directory.Exists(copy))
+            {
+                Directory.Delete(copy, recursive: true);
+            }
+
+            File.Delete(copy + ".gguf");
+        }
+    }
+
+    private static readonly Lazy<string> s_sparseGguf = new(() =>
+    {
+        // One copy per process (written next to a unique name, then moved into place).
+        string path = Path.Combine(Path.GetTempPath(), $"sl-hyv4-flash-vl-top8-{Environment.ProcessId}.gguf");
+        string partial = path + "." + Guid.NewGuid().ToString("N");
+        File.WriteAllBytes(partial, WithU32(File.ReadAllBytes(Gguf), "hy_v4_flash.attention.indexer.top_k", 64, 8));
+        File.Move(partial, path, overwrite: true);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => File.Delete(path);
+        return path;
+    });
+
+    /// <summary>The tiny VL GGUF with an indexer budget of 8 tokens (a temporary copy), or its usual path (missing) when it is not available.</summary>
+    internal static string SparseGguf() => File.Exists(Gguf) ? s_sparseGguf.Value : Gguf;
+
+    // Replaces the value of the u32 metadata key "hy_v4_flash.attention.sliding_window" (GGUF: key bytes, u32 type 4, value).
+    private static byte[] WithSlidingWindow(byte[] file, uint from, uint to) => WithU32(file, "hy_v4_flash.attention.sliding_window", from, to);
+
+    // Replaces the value of a u32 metadata key (GGUF: key bytes, u32 type 4, value).
+    private static byte[] WithU32(byte[] file, string name, uint from, uint to)
+    {
+        var key = System.Text.Encoding.UTF8.GetBytes(name);
         Span<byte> entry = stackalloc byte[key.Length + 8];
         key.CopyTo(entry);
         BinaryPrimitives.WriteUInt32LittleEndian(entry[key.Length..], 4);
         BinaryPrimitives.WriteUInt32LittleEndian(entry[(key.Length + 4)..], from);
         int at = file.AsSpan().IndexOf(entry);
-        Assert.True(at >= 0, "no sliding_window entry");
+        Assert.True(at >= 0, $"no {name} entry");
         BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(at + key.Length + 4), to);
         return file;
     }

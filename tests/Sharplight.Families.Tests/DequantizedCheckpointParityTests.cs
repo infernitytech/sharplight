@@ -22,6 +22,8 @@ namespace Sharplight.Families.Tests;
 /// </summary>
 public class DequantizedCheckpointParityTests(ITestOutputHelper output)
 {
+    internal const string ParityText = Text;
+
     private const string Text =
         "The history of astronomy is the story of how people learned to read the sky. Early farmers watched the rising of certain "
         + "stars to know when to plant, and sailors steered by the pole star long before anyone understood why it stood still. "

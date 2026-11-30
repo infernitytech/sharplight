@@ -92,8 +92,11 @@ public sealed partial class GraphLowerer
         return form is { } f && columns * Math.Max(1, batchBound) >= ConvMatrixMinColumns && ConvMatrixSharedBytes(1, f) <= _opt.MaxSharedMemory ? f : null;
     }
 
-    /// <summary>K split for conv_cm: aims for <see cref="ConvTargetWorkgroups"/>, at least 4 K steps per split.</summary>
-    private static (int Split, long Kps) ChooseConvMatrixSplit(long N, long OG, long G, long HW, long K, long tileRows, long tileColumns, long tileK)
+    /// <summary>
+    /// K split for conv_cm (and conv_cl): aims for <see cref="ConvTargetWorkgroups"/>, at least 4 K steps per split, or 2 for outputs of
+    /// at most <paramref name="smallOutputs"/> values (whose split-K reduction is cheap).
+    /// </summary>
+    private static (int Split, long Kps) ChooseConvMatrixSplit(long N, long OG, long G, long HW, long K, long tileRows, long tileColumns, long tileK, long smallOutputs = 0)
     {
         long tiles = (N * HW + tileColumns - 1) / tileColumns * ((OG + tileRows - 1) / tileRows) * G;
         if (tiles == 0)
@@ -103,7 +106,7 @@ public sealed partial class GraphLowerer
         }
 
         long kTiles = (K + tileK - 1) / tileK;
-        long split = Math.Min(Math.Min((ConvTargetWorkgroups + tiles - 1) / tiles, kTiles / 4), 16);
+        long split = Math.Min(Math.Min((ConvTargetWorkgroups + tiles - 1) / tiles, kTiles / (N * HW * OG * G <= smallOutputs ? 2 : 4)), 16);
         if (split < 2)
         {
             return (1, K);
@@ -115,7 +118,7 @@ public sealed partial class GraphLowerer
 
     /// <summary>Lowers a (non-depthwise) conv through conv_cm when <see cref="ChooseConvMatrixForm"/> allows; false otherwise.</summary>
     private bool TryLowerConvMatrix(Node n, Node[] nodes, ConvEpilogueCode? epilogue, TensorRef x, TensorRef w, TensorRef? bias, TensorRef y,
-        (string, object)[] common, string name)
+        (string, object)[] common, string name, ConvConcatParts? parts = null)
     {
         long G = n.Attributes.Get("groups", 1L);
         long OG = w.Shape[0] / G;
@@ -140,6 +143,13 @@ public sealed partial class GraphLowerer
         var weightArgs = form.Parts == 4 ? splitWeights!.Value.Parts : w;
         KernelArg[] scaleArgs = form.Parts == 4 ? [Pointer(splitWeights!.Value.Scales)] : [];
         TensorRef[] scaleReads = form.Parts == 4 ? [splitWeights!.Value.Scales] : [];
+        // A concatenation input read from its parts (GraphLowerer.ConvConcatInputs.cs): x is the first, p.x2 the second.
+        var second = parts is null ? null : AsF32(Ref(parts.Second), "conv-x2");
+        if (second is not null)
+        {
+            scaleArgs = [.. scaleArgs, Pointer(second)];
+            scaleReads = [.. scaleReads, second];
+        }
 
         int warpsM = ConvMatrixWarpsM(OG, form);
         long tileRows = warpsM * ConvMatrixWarpRows;
@@ -154,7 +164,12 @@ public sealed partial class GraphLowerer
         macros.Add(("WARPS_M", warpsM));
         macros.Add(("A_VEC", K % 8 == 0));
         macros.Add(("TAP_MAJOR", form.Parts == 4 && tapMajor));
-        string label = $"{name} {form.Parts switch { 4 => hiOnly ? "scaled-f16" : "split-f16", 3 => "bf16x6", 2 => "bf16x3", _ => "f16" }} cm";
+        if (second is not null)
+        {
+            macros.AddRange([("X2_C0", parts!.FirstChannels), ("X2S_N", second.Strides[0]), ("X2S_C", second.Strides[1]), ("X2S_H", second.Strides[2]),
+                ("X2S_W", second.Strides[3])]);
+        }
+        string label = $"{name} {form.Parts switch { 4 => hiOnly ? "scaled-f16" : "split-f16", 3 => "bf16x6", 2 => "bf16x3", _ => "f16" }} cm{(second is null ? "" : " parts")}";
         EmitConvMatrix(label, nodes, "conv_cm.slang", "conv_cm", macros, epilogue, x, weightArgs, scaleArgs, scaleReads, bias, y, G, OG, HW, K, bound,
             tileRows, form.TileColumns, form.TileK);
         return true;
@@ -166,14 +181,15 @@ public sealed partial class GraphLowerer
     /// fill the device (<see cref="ChooseConvMatrixSplit"/>; partials through a workspace and conv_splitk_reduce, which then adds the
     /// bias and applies the epilogue). The kernel takes (x, w, bias, y, <paramref name="extraArgs"/>, [residual], N). With
     /// <paramref name="linearTiles"/> the grid's x runs over the pixel tiles times the channel tiles (the kernel splits it, channel tile
-    /// fastest), else x over the pixel tiles and y over the channel tiles.
+    /// fastest), else x over the pixel tiles and y over the channel tiles. Outputs of at most <paramref name="smallSplitOutputs"/> values
+    /// split down to 2 K steps per part.
     /// </summary>
     private void EmitConvMatrix(string label, Node[] nodes, string file, string entry, List<(string, object)> macros, ConvEpilogueCode? epilogue,
         TensorRef x, TensorRef w, KernelArg[] extraArgs, TensorRef[] extraReads, TensorRef? bias, TensorRef y, long G, long OG, long HW, long K, long bound,
-        long tileRows, long tileColumns, long tileK = ConvMatrixTileK, bool linearTiles = false)
+        long tileRows, long tileColumns, long tileK = ConvMatrixTileK, bool linearTiles = false, long smallSplitOutputs = 0)
     {
         long O = G * OG;
-        Func<long, (int Split, long Kps)> choose = batch => ChooseConvMatrixSplit(batch, OG, G, HW, K, tileRows, tileColumns, tileK);
+        Func<long, (int Split, long Kps)> choose = batch => ChooseConvMatrixSplit(batch, OG, G, HW, K, tileRows, tileColumns, tileK, smallSplitOutputs);
         long workspace = SplitKWorkspaceElements(x.Symbol, bound, v => choose(v).Split, O * HW);
         bool useWorkspace = workspace > 0;
         TensorRef? ws = useWorkspace ? Temp(DataType.F32, [workspace], null) : null;
@@ -189,8 +205,8 @@ public sealed partial class GraphLowerer
                 : new Grid(Grid.Div(batch * HW, tileColumns), Grid.Div(OG, tileRows), (uint)(G * cfg.Split)));
         });
         var dst = ws ?? y;
-        var resArgs = epilogue?.Residual is { } resRef ? new KernelArg[] { Pointer(resRef) } : [];
-        var resReads = epilogue?.Residual is { } resRead ? new[] { resRead } : [];
+        var resArgs = epilogue?.KernelArgs ?? [];
+        var resReads = epilogue?.Reads ?? [];
         Emit(useWorkspace ? label + " gemm" : label, nodes, variants,
             [Pointer(x), Pointer(w), Pointer(biasPointer), Pointer(dst), .. extraArgs, .. useWorkspace ? [] : resArgs, TokenArg(x)],
             [.. bias is null || useWorkspace ? [x, w] : new[] { x, w, bias }, .. extraReads, .. useWorkspace ? [] : resReads], [dst]);

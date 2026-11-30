@@ -61,7 +61,7 @@ internal sealed class FeedCommands
         root.Subcommands.Add(Command("build", "Builds packages from catalog variants into staging folders (download, convert with companions, hash, manifest).", BuildAsync, _entries, _variant, _buildOut, _workDir, _store, _keepStore, _buildFeed, _feedUrl));
         root.Subcommands.Add(Command("publish", "Adds staged packages to the feed folder (stored once for all channels), lists them in --channel, signs manifests and the channel's new index (sequence + 1).", PublishAsync, _folders, _feedFolder, _key, _channel, _name, _validityDays, _move));
         root.Subcommands.Add(Command("promote", "Lists published versions in another channel (default: unstable to stable) without copying files, and re-signs that channel's index.", PromoteAsync, _promoted, _feedFolder, _key, _to, _from, _name, _validityDays));
-        root.Subcommands.Add(Command("reindex", "Re-signs a channel's index with the next sequence (refreshes the expiry).", ReindexAsync, _feedFolder, _key, _channel, _name, _validityDays));
+        root.Subcommands.Add(Command("reindex", "Rewrites a channel's listing (with the overlay's current ratings) and re-signs its index with the next sequence (refreshes the expiry).", ReindexAsync, _feedFolder, _key, _channel, _name, _validityDays));
         root.Subcommands.Add(StateCommand("yank", "Withdraws a version (not installable; installed copies are flagged).", true, false, false));
         root.Subcommands.Add(StateCommand("deprecate", "Deprecates a version (still installable, flagged).", false, true, false));
         root.Subcommands.Add(StateCommand("unlist", "Hides a version from listings.", false, false, true));
@@ -313,6 +313,7 @@ internal sealed class FeedCommands
         Channel = channel,
         MovePackageFiles = result.GetValue(_move),
         Name = result.GetValue(_name)!,
+        Ratings = LoadOverlay(result).RatingsOf,
         Validity = TimeSpan.FromDays(result.GetValue(_validityDays)),
     };
 
@@ -321,8 +322,15 @@ internal sealed class FeedCommands
 
     private FeedOverlay LoadOverlay(ParseResult result)
     {
-        var path = result.GetValue(_overlay) ?? FeedToolPaths.InRepository(FeedToolPaths.Overlay);
-        if (!File.Exists(path))
+        // Publishing and state changes work outside a repository too; they then list the manifests' own ratings.
+        var explicitPath = result.GetValue(_overlay);
+        var path = explicitPath ?? FeedToolPaths.FindInRepository(FeedToolPaths.Overlay);
+        if (explicitPath is not null && !File.Exists(explicitPath))
+        {
+            throw new FileNotFoundException($"The feed overlay {explicitPath} does not exist.");
+        }
+
+        if (path is null || !File.Exists(path))
         {
             return new FeedOverlay();
         }

@@ -60,6 +60,9 @@ public sealed partial class GraphLowerer
             case "MatMulId":
                 LowerMatMulId(n);
                 break;
+            case "CodebookMatMul":
+                LowerCodebookMatMul(n);
+                break;
             case "RmsNorm":
                 LowerNorm(n, mode: 0);
                 break;

@@ -7,12 +7,22 @@ usage: mk_tiny_quantized_formats3.py <models/hf directory> [case ...]   (writes 
 Cases (library; the Python environment each needs is noted):
   awq-gemv-fast, awq-gemv-fast-g64   AutoAWQ 0.2.9 WQLinear_GEMVFast.from_linear                       (formats-a3 venv, CPU)
   awq-marlin                         AutoAWQ 0.2.9 WQLinear_Marlin.from_linear                         (formats-a3 venv, CPU)
+  awq-exllama                        AutoAWQ 0.2.9 WQLinear_GEMM.from_linear with version "exllama" (WQLinear_Exllama loads the GEMM
+                                     state dict as it is)                                               (any venv with autoawq --no-deps)
+  awq-exllama-repacked               the same weights after WQLinear_Exllama.post_init's unpack_reorder_pack (the layout the ExLlama
+                                     kernel reads, as a checkpoint saved after loading holds it)
   gptq-marlin-4bit-g128, gptq-marlin-8bit-channel, gptq-marlin-4bit-g64
                                      RTN symmetric GPTQ codes (mk_tiny_quantized.gptq_case), repacked by vLLM's gptq_marlin_repack and
                                      marlin_permute_scales (CUDA op; vllm venv with CUDA_VISIBLE_DEVICES set)
+  gptq-marlin-4bit-g128-actorder, gptq-marlin-8bit-g128-actorder
+                                     the same with act-order (random g_idx): vLLM's marlin_sort_g_idx and gptq_marlin_repack(perm=...), as
+                                     vLLM's gptq_marlin loads desc_act checkpoints; stores g_idx and g_idx_sort_indices. Needs a vLLM that
+                                     still has act-order Marlin (0.11; 0.34 dropped desc_act): `uv pip install vllm==0.11.0` (sm_120 works)
   quanto-int8, quanto-int4, quanto-float8
                                      optimum-quanto 0.2.7 quantize + freeze, state dict saved like QuantizedModelForCausalLM  (formats-a3 venv)
-  torchao-int8wo, torchao-int8wo-g128, torchao-float8wo   see torchao_case                     (formats-a3 venv, CPU; int4 needs mslk, absent)
+  torchao-int8wo, torchao-int8wo-g128, torchao-float8wo   see torchao_case                     (formats-a3 venv, CPU)
+  torchao-int4-*, torchao-intx-*     see torchao_int4_case     (torch 2.11.0+cu130, torchao 0.18.0, mslk 1.1.1+cu130, transformers 5.24.1; CUDA GPU)
+  torchao-int4-cpu-*                 see torchao_cpu_int4_case (torch 2.11.0, torchao 0.18.0, transformers 5.24.1; a CPU with AVX-512)
   quark-int4-g128, quark-int4-g64-sym, quark-int4-g128-f32scale, quark-int8-channel, quark-mxfp6-e3m2, quark-mxfp6-e2m3,
                                      quark-mx-fp6-e3m2 (in-stream)
                                      weights packed by quark.torch.utils.pack (Pack_4_bits / Pack_8_bits / Pack_mxfp6)  (formats-a3 venv)
@@ -97,15 +107,21 @@ def awq_marlin_case(base, out, group):
                               "modules_to_not_convert": None})
 
 
-def gptq_marlin_case(base, out, bits, group):
-    """RTN symmetric GPTQ codes repacked as vLLM does for the Marlin kernel (gptq_marlin_repack + marlin_permute_scales)."""
+def gptq_marlin_case(base, out, bits, group, act_order=False):
+    """RTN symmetric GPTQ codes repacked as vLLM does for the Marlin kernel (gptq_marlin_repack + marlin_permute_scales). With act_order the
+    rows are sorted by group first (marlin_sort_g_idx, the perm argument of vLLM <= 0.11's gptq_marlin_repack) and g_idx /
+    g_idx_sort_indices are stored next to the repack."""
+    import inspect
     import tempfile
     from mk_tiny_quantized import gptq_case
     from vllm import _custom_ops as ops
     from vllm.model_executor.layers.quantization.utils.marlin_utils import marlin_permute_scales
-    source = os.path.join(os.environ.get("SCRATCH", tempfile.gettempdir()), f"gptq-sym-{bits}-{group}")
+    takes_perm = "perm" in inspect.signature(ops.gptq_marlin_repack).parameters
+    if act_order and not takes_perm:
+        raise SystemExit("this vLLM's gptq_marlin_repack has no perm argument (act-order Marlin was dropped): use vllm==0.11.0")
+    source = os.path.join(os.environ.get("SCRATCH", tempfile.gettempdir()), f"gptq-sym-{bits}-{group}{'-actorder' if act_order else ''}")
     shutil.rmtree(source, ignore_errors=True)
-    gptq_case(base, source, bits, group, True, False, "gptq")
+    gptq_case(base, source, bits, group, True, act_order, "gptq")
     state = load_file(os.path.join(source, "model.safetensors"))
     result = {}
     for name, tensor in state.items():
@@ -114,13 +130,54 @@ def gptq_marlin_case(base, out, bits, group):
         if name.endswith(".qweight"):
             stem = name[:-len(".qweight")]
             k, n = tensor.shape[0] * 32 // bits, tensor.shape[1]
-            result[name] = ops.gptq_marlin_repack(tensor.cuda(), k, n, bits).cpu()
+            if act_order:
+                from vllm.model_executor.layers.quantization.utils.marlin_utils import marlin_sort_g_idx
+                g_idx = state[stem + ".g_idx"]
+                _, sort_indices = marlin_sort_g_idx(g_idx.cuda())
+                result[name] = ops.gptq_marlin_repack(tensor.cuda(), sort_indices, k, n, bits).cpu()
+                result[stem + ".g_idx"] = g_idx
+                result[stem + ".g_idx_sort_indices"] = sort_indices.cpu()
+            elif takes_perm:
+                result[name] = ops.gptq_marlin_repack(tensor.cuda(), torch.empty(0, dtype=torch.int, device="cuda"), k, n, bits).cpu()
+            else:
+                result[name] = ops.gptq_marlin_repack(tensor.cuda(), k, n, bits).cpu()
             result[stem + ".scales"] = marlin_permute_scales(state[stem + ".scales"].cuda(), k, n, group).cpu()
         elif not name.endswith(".scales"):
             result[name] = tensor
-    write(base, out, result, {"quant_method": "gptq", "bits": bits, "group_size": group, "desc_act": False, "sym": True,
+    write(base, out, result, {"quant_method": "gptq", "bits": bits, "group_size": group, "desc_act": act_order, "sym": True,
                               "checkpoint_format": "marlin"})
     shutil.rmtree(source, ignore_errors=True)
+
+
+def awq_exllama_case(base, out, group, repacked):
+    """AutoAWQ's ExLlama version: WQLinear_Exllama registers WQLinear_GEMM's buffers, so the files hold the GEMM layout (WQLinear_GEMM.from_linear
+    with AutoAWQ's zero-point scales); repacked: the tensors after WQLinear_Exllama.post_init's unpack_reorder_pack (codes packed along K,
+    zero points minus one), which is what the ExLlama kernel reads."""
+    from awq_standalone import load, packing_utils
+    WQLinear_GEMM = load("gemm").WQLinear_GEMM
+    state = load_file(os.path.join(base, "model.safetensors"))
+    result = {}
+    for name, tensor in state.items():
+        if not is_linear(name):
+            result[name] = tensor
+            continue
+        stem = name[:-len(".weight")]
+        linear = torch.nn.Linear(tensor.shape[1], tensor.shape[0], bias=False)
+        linear.weight.data = tensor.half()
+        scales, zeros = awq_scales_zeros(linear.weight.data, group)
+        # AwqQuantizer._apply_quant replaces the weight by its pseudo-quantized values (codes clamped to 0..15) before packing, so from_linear's
+        # unclamped round() recovers the codes; then it hands WQLinear_GEMM the scales and zeros transposed ([groups, N]).
+        n, k = tensor.shape
+        grouped = linear.weight.data.reshape(n, k // group, group)
+        codes = torch.clamp(torch.round(grouped / scales[:, :, None]) + zeros[:, :, None], 0, 15)
+        linear.weight.data = ((codes - zeros[:, :, None]) * scales[:, :, None]).reshape(n, k).half()
+        module = WQLinear_GEMM.from_linear(linear, 4, group, scales=scales.t().contiguous(), zeros=zeros.t().contiguous())
+        qweight, qzeros = module.qweight, module.qzeros
+        if repacked:
+            qweight, qzeros = packing_utils().unpack_reorder_pack(qweight, qzeros, 4)
+        result[stem + ".qweight"], result[stem + ".qzeros"], result[stem + ".scales"] = qweight, qzeros, module.scales
+    write(base, out, result, {"quant_method": "awq", "bits": 4, "group_size": group, "version": "exllama", "zero_point": True,
+                              "modules_to_not_convert": None})
 
 
 def quark_config(weight, pack_method="reorder"):
@@ -300,6 +357,132 @@ def torchao_case(base, out, kind, group_size=None):
     AutoTokenizer.from_pretrained(base).save_pretrained(out)
 
 
+def torchao_int4_case(base, out, config, pre_scale=False):
+    """torchao 0.18 int4 / intx through transformers on a CUDA GPU (the int4 formats need mslk or the tinygemm kernels). The reference is
+    IntxUnpackedToInt8Tensor.dequantize() (BF16); for Int4TilePackedTo4dTensor, which has no dequantize, its own linear kernel on the identity
+    matrix (BF16: tinygemm builds its 16 values per group in that type); for Int4Tensor (no dequantize, and mslk's CUTLASS kernels do not
+    initialize on sm_120) codes * scale + zero_point in f32, the inverse of mslk.quantize.shuffle.int4_row_quantize_zp, which must be within
+    the rounding of the codes of the original weight. pre_scale adds an AWQ-style act_pre_scale of powers of two per column.
+    NF4WeightOnlyConfig and the preshuffled packing cannot be saved as safetensors (flatten_tensor_state_dict refuses their tensors)."""
+    from transformers import AutoModelForCausalLM, AutoTokenizer, TorchAoConfig
+    originals = {n: m.weight.detach().float() for n, m in AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16).named_modules()
+                 if isinstance(m, torch.nn.Linear)}
+    model = AutoModelForCausalLM.from_pretrained(base, quantization_config=TorchAoConfig(quant_type=config), device_map="cuda", dtype=torch.bfloat16)
+    reference = {}
+    for name, module in model.named_modules():
+        weight = getattr(module, "weight", None)
+        kind = type(weight).__name__
+        if kind == "IntxUnpackedToInt8Tensor":
+            reference[name] = weight.dequantize().cpu()
+        elif kind == "Int4TilePackedTo4dTensor":
+            if pre_scale:
+                weight.act_pre_scale = torch.tensor([0.5, 1, 2, 4], dtype=torch.bfloat16, device="cuda").repeat(weight.shape[1] // 4)
+            with torch.no_grad():
+                reference[name] = module(torch.eye(weight.shape[1], dtype=torch.bfloat16, device="cuda")).T.contiguous().cpu()
+        elif kind == "Int4Tensor":
+            q = weight.qdata.cpu().to(torch.int32) & 255
+            codes = torch.stack([(q & 15 ^ 8) - 8, (q >> 4 ^ 8) - 8], -1).flatten(1).float()
+            group = weight.block_size[1]
+            scale, zero = (t.cpu().float().T.repeat_interleave(group, 1) for t in (weight.scale, weight.zero_point))
+            reference[name] = codes * scale + zero
+            error = ((reference[name] - originals[name]) / scale).abs().max().item()
+            assert error <= (1.001 if (zero == 0).all() else 0.6), (name, error)   # symmetric codes clamp the positive extreme
+    assert len(reference) == 14, len(reference)
+    model.save_pretrained(out, safe_serialization=True)
+    torch.save(reference, os.path.join(out, "torchao-reference.pt"))
+    AutoTokenizer.from_pretrained(base).save_pretrained(out)
+
+
+def torchao_cpu_int4_case(base, out, name, capability, group, algorithm="tinygemm", pre_scale=False):
+    """torchao Int4OpaqueTensor (PrototypeInt4WeightOnlyConfig, Int4WeightOnlyOpaqueTensorConfig before 0.18) in the nibble order of one CPU
+    capability, which ATEN_CPU_CAPABILITY selects when torch starts (so the case runs in its own process). The reference is torchao's own CPU
+    kernel, in the same process, on the identity matrix (BF16, as in torchao_int4_case). torchao 0.17 / 0.18 refuse to save the class as
+    safetensors; as AMD's checkpoints show, its serializer writes it like the others once the class is on its list (done here)."""
+    if torch.backends.cpu.get_cpu_capability().lower() != capability or torch.cuda.is_available():
+        import subprocess
+        env = dict(os.environ, ATEN_CPU_CAPABILITY=capability, CUDA_VISIBLE_DEVICES="")
+        if os.environ.get("ATEN_CPU_CAPABILITY") == capability and os.environ.get("CUDA_VISIBLE_DEVICES") == "":
+            raise RuntimeError(f"this CPU does not run torch as {capability}")
+        subprocess.run([sys.executable, os.path.abspath(__file__), sys.argv[1], name], env=env, check=True)
+        return
+    import torchao.prototype.quantization.int4 as int4
+    from torchao.prototype.safetensors import safetensors_utils
+    from torchao.quantization.quantize_.workflows import Int4ChooseQParamsAlgorithm
+    from transformers import AutoModelForCausalLM, AutoTokenizer, TorchAoConfig
+    safetensors_utils.ALLOWED_CLASSES["Int4OpaqueTensor"] = int4.Int4OpaqueTensor
+    safetensors_utils.ALLOWED_TENSORS_SUBCLASSES.append("Int4OpaqueTensor")
+    config_class = getattr(int4, "PrototypeInt4WeightOnlyConfig", None) or int4.Int4WeightOnlyOpaqueTensorConfig
+    config = config_class(group_size=group, int4_choose_qparams_algorithm=Int4ChooseQParamsAlgorithm(algorithm))
+    originals = {n: m.weight.detach().float() for n, m in AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16).named_modules()
+                 if isinstance(m, torch.nn.Linear)}
+    model = AutoModelForCausalLM.from_pretrained(base, quantization_config=TorchAoConfig(quant_type=config), device_map="cpu", dtype=torch.bfloat16)
+    reference = {}
+    for module_name, module in model.named_modules():
+        weight = getattr(module, "weight", None)
+        if type(weight).__name__ == "Int4OpaqueTensor":
+            with torch.no_grad():
+                product = module(torch.eye(weight.shape[1], dtype=torch.bfloat16)).T.contiguous()
+                error = (product.float() - originals[module_name]).abs().max() / weight.scale_and_zero[..., 0].float().max()
+                assert error <= (1.6 if algorithm == "hqq" else 0.6), (module_name, error)   # the order torch reads is the one it wrote
+                if pre_scale:
+                    weight.act_pre_scale = torch.tensor([0.5, 1, 2, 4], dtype=torch.bfloat16).repeat(weight.shape[1] // 4)
+                    product = module(torch.eye(weight.shape[1], dtype=torch.bfloat16)).T.contiguous()
+            reference[module_name] = product
+    assert len(reference) == 14, len(reference)
+    model.save_pretrained(out, safe_serialization=True)
+    torch.save(reference, os.path.join(out, "torchao-reference.pt"))
+    AutoTokenizer.from_pretrained(base).save_pretrained(out)
+
+
+def torchao_cpu_int4_cases(base):
+    def case(name, *args, **kwargs):
+        name = "torchao-int4-cpu-" + name
+        return name, lambda out: torchao_cpu_int4_case(base, out, name, *args, **kwargs)
+
+    return [
+        case("avx512-g128", "avx512", 128),
+        case("avx512-g32", "avx512", 32),
+        case("avx512-hqq-g64", "avx512", 64, algorithm="hqq"),
+        case("avx512-prescale", "avx512", 128, pre_scale=True),
+        case("avx2-g64", "avx2", 64),
+        case("default-g128", "default", 128),
+    ]
+
+
+def torchao_int4_cases(base):
+    def build(**kwargs):
+        import torchao.quantization as ao
+        kind = kwargs.pop("kind")
+        if "bits" in kwargs:
+            kwargs["weight_dtype"] = getattr(torch, f"int{kwargs.pop('bits')}")
+            group = kwargs.pop("group")
+            kwargs["weight_granularity" if kind.startswith("Int8Dynamic") else "granularity"] = ao.PerGroup(group) if group else ao.PerAxis(0)
+            if kwargs.pop("asymmetric", False):
+                kwargs["mapping_type"] = ao.MappingType.ASYMMETRIC
+        return getattr(ao, kind)(**kwargs)
+
+    def case(name, pre_scale=False, **kwargs):
+        return "torchao-" + name, lambda out: torchao_int4_case(base, out, build(**kwargs), pre_scale)
+
+    int4, intx = "Int4WeightOnlyConfig", "IntxWeightOnlyConfig"
+    return [
+        *(case(f"int4-g{g}", kind=int4, group_size=g) for g in (32, 64, 128)),
+        *(case(f"int4-tile-g{g}", kind=int4, group_size=g, int4_packing_format="tile_packed_to_4d") for g in (32, 64, 128)),
+        case("int4-tile-hqq-g64", kind=int4, group_size=64, int4_packing_format="tile_packed_to_4d", int4_choose_qparams_algorithm="hqq"),
+        case("int4-tile-prescale", pre_scale=True, kind=int4, group_size=128, int4_packing_format="tile_packed_to_4d"),
+        case("int4-f8dyn", kind="Float8DynamicActivationInt4WeightConfig", int4_packing_format="plain"),
+        case("intx-4bit-g32", kind=intx, bits=4, group=32),
+        case("intx-4bit-channel", kind=intx, bits=4, group=None),
+        case("intx-4bit-g128-hqq", kind=intx, bits=4, group=128, intx_choose_qparams_algorithm="hqq_scale_only"),
+        case("intx-4bit-g16", kind=intx, bits=4, group=16),
+        case("intx-3bit-g64-asym", kind=intx, bits=3, group=64, asymmetric=True),
+        case("intx-1bit-g32-asym", kind=intx, bits=1, group=32, asymmetric=True),
+        case("intx-6bit-g32-asym", kind=intx, bits=6, group=32, asymmetric=True),
+        case("intx-8bit-g128", kind=intx, bits=8, group=128),
+        case("intx-dyn8-4bit-g32", kind="Int8DynamicActivationIntxWeightConfig", bits=4, group=32),
+    ]
+
+
 def main():
     root = os.path.expanduser(sys.argv[1])
     tokenizer_dir, out_dir = os.path.join(root, "tiny-random-GPTNeoXForCausalLM"), os.path.join(root, "quant", "tiny")
@@ -313,8 +496,14 @@ def main():
         ("gptq-marlin-4bit-g128", lambda out: gptq_marlin_case(base, out, 4, 128)),
         ("gptq-marlin-4bit-g64", lambda out: gptq_marlin_case(base, out, 4, 64)),
         ("gptq-marlin-8bit-channel", lambda out: gptq_marlin_case(base, out, 8, -1)),
+        ("gptq-marlin-4bit-g128-actorder", lambda out: gptq_marlin_case(base, out, 4, 128, True)),
+        ("gptq-marlin-8bit-g128-actorder", lambda out: gptq_marlin_case(base, out, 8, 128, True)),
+        ("awq-exllama", lambda out: awq_exllama_case(base, out, 128, False)),
+        ("awq-exllama-repacked", lambda out: awq_exllama_case(base, out, 128, True)),
     ]
     cases += extra_cases(base)
+    cases += torchao_int4_cases(base)
+    cases += torchao_cpu_int4_cases(base)
     for name, build in cases:
         out = os.path.join(out_dir, "tiny-llama-" + name)
         if (wanted and name not in wanted) or os.path.exists(os.path.join(out, "config.json")):

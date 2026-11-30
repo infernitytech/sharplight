@@ -1,0 +1,19 @@
+--- rendered prompt ---
+<|im_start|>system
+You are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>
+<|im_start|>user
+Explain how a steam engine works, step by step.<|im_end|>
+<|im_start|>assistant
+
+-----------------------
+A steam engine is a type of heat engine that converts heat energy into mechanical energy. Here's a step-by-step explanation of how a steam engine works:
+
+1. **Water Heating**: The first step is to heat water in a boiler to a high temperature. This is typically done using a fire or a steam generator.
+
+2. **Steam Production**: As the water heats up, it turns into steam. The steam is then directed into a cylinder through a pipe.
+
+3. **Expansion**: The steam enters the cylinder and pushes against a piston, causing it to move. This movement is called expansion.
+
+4. **Piston Movement**: The piston moves back and forth, which is the primary motion of the steam engine. This movement is used to turn a crankshaft, which is connected to the piston.
+
+5. **Crankshaft Rotation**: The crankshaft is connected to a flywheel, which helps to store and transfer the energy from the steam engine. The crankshaft rotates, which is the

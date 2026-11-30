@@ -228,17 +228,11 @@ internal sealed class HfActivationSchemes
     /// <summary>torchao: the scheme all <c>quant_type</c> configs agree on (weight-only or dynamic activation), else unspecified.</summary>
     private static ActivationScheme TorchAo(JsonElement settings)
     {
-        if (!settings.TryGetProperty("quant_type", out var quantType) || quantType.ValueKind != JsonValueKind.Object)
-        {
-            return ActivationScheme.Unspecified;
-        }
-
         var found = new HashSet<ActivationScheme>();
-        foreach (var entry in quantType.EnumerateObject())
+        foreach (var config in HfTorchAoConfig.All(settings))
         {
-            string type = (entry.Value.ValueKind == JsonValueKind.Object ? HfPackedBits.String(entry.Value, "_type") : null) ?? "";
-            found.Add(type.Contains("WeightOnly", StringComparison.Ordinal) ? ActivationScheme.Unquantized
-                : type.Contains("DynamicActivation", StringComparison.Ordinal) ? ActivationScheme.Quantized : ActivationScheme.Unspecified);
+            found.Add(config.Type.Contains("WeightOnly", StringComparison.Ordinal) ? ActivationScheme.Unquantized
+                : config.Type.Contains("DynamicActivation", StringComparison.Ordinal) ? ActivationScheme.Quantized : ActivationScheme.Unspecified);
         }
 
         return found.Count == 1 ? found.First() : ActivationScheme.Unspecified;

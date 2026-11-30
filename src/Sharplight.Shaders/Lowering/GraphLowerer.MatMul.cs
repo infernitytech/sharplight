@@ -49,8 +49,12 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Matrix-vector variants for up to 8 rows of x (memory bound: decode, small batches). Rows up to <see cref="InvariantRows"/>
-    /// run the single-row kernel and K split with more columns, and every variant sums each 8-weight group as one explicit
-    /// fma chain (<c>MV_FMA_CHAIN</c>), so each row's sum is computed exactly as for one row.
+    /// run the single-row kernel and K split with more columns, and all of these variants, single rows of compiles without row
+    /// invariance included, sum each 8-weight group as one explicit fma chain (<c>MV_FMA_CHAIN</c>; dual pairs keep the plain sum),
+    /// so each row's sum is computed exactly as for one row. Left to the compilers, the plain sum of a one-row workgroup came out
+    /// differently from the chain, and differently per kernel: NVIDIA Vulkan and NVRTC below K = 1024 (<c>matvec</c>), NVRTC
+    /// also in <c>matvec_sk</c> with one output row per workgroup (#284), the Blackwell Vulkan driver between <c>matvec_sk</c> and
+    /// <c>matvec_sk_multi</c> (#443).
     /// </summary>
     private List<KernelVariant> MatvecVariants(Func<string, Dictionary<string, string>, CompiledKernel> lib, Dictionary<string, string> m,
         long N, long K, Func<Bindings, long> rows)
@@ -79,10 +83,11 @@ public sealed partial class GraphLowerer
                 ["MV_COLS"] = columns.ToString(CultureInfo.InvariantCulture), ["MV_SK_SG"] = skSg.ToString(CultureInfo.InvariantCulture),
                 ["MV_SK_ROWS"] = wgRows.ToString(CultureInfo.InvariantCulture),
             };
-            if (wgRows > 1 || (!dual && K >= 1024 && SplitKMatvecChain(wgRows)))
+            if (wgRows > 1 || !dual)
             {
                 macros["MV_FMA_CHAIN"] = "1";
             }
+
             return K >= 1024
                 ? new KernelVariant(when, lib("matvec_sk", macros), b => new Grid(Grid.Div(N, wgRows)))
                 : new KernelVariant(when, lib("matvec", macros), b => new Grid(Grid.Div(N, 4)));
@@ -104,15 +109,6 @@ public sealed partial class GraphLowerer
             : new KernelVariant(b => rows(b) <= MatvecMaxRows, lib("matvec", m), b => new Grid(Grid.Div(N, 4))));
         return variants;
     }
-
-    /// <summary>
-    /// Whether a split-K matvec of one output matrix (its own launch or a member of <c>matvec_sk_multi</c>) with
-    /// <paramref name="rows"/> output rows per workgroup writes its sums as the explicit fma chain (<c>MV_FMA_CHAIN</c> /
-    /// <c>MVM_CH</c>): with several rows, in row-invariant compiles, and always on SPIR-V, whose drivers contract the plain sum of a
-    /// one-row workgroup differently in <c>matvec_sk</c> and in <c>matvec_sk_multi</c> (RTX PRO 6000, #443; the RTX 4090's
-    /// compiler contracts both alike, though not into this chain). NVRTC contracts both alike.
-    /// </summary>
-    private bool SplitKMatvecChain(long rows) => rows > 1 || InvariantRows > 0 || _opt.Target == ShaderTarget.SpirV;
 
     /// <summary>Subgroups per output row of the single-row split-K matvec (<c>MV_SK_SG</c> in <c>matvec_sk</c>).</summary>
     private static int SplitKMatvecSubgroups(long n, long k) => n <= 2048 || k >= 12288 ? 8 : 4;
@@ -308,13 +304,10 @@ public sealed partial class GraphLowerer
             int skSg = SplitKMatvecSubgroups(N, K);
             long skRows = SplitKMatvecRows(N, dual: false);
             var macros = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"),
-                ("MV_COLS", 1), ("MV_SK_SG", skSg), ("MV_SK_ROWS", skRows), ("BIAS", 1));
-            // The explicit fma chain of MatvecVariants' launches, so a projection's single rows equal its rows of 2-8-row steps and
-            // its rows in the group's multi-output matvec.
-            if (SplitKMatvecChain(skRows))
-            {
-                macros["MV_FMA_CHAIN"] = "1";
-            }
+                ("MV_COLS", 1), ("MV_SK_SG", skSg), ("MV_SK_ROWS", skRows), ("BIAS", 1),
+                // The explicit fma chain of MatvecVariants' launches, so a projection's single rows equal its rows of 2-8-row steps and
+                // its rows in the group's multi-output matvec.
+                ("MV_FMA_CHAIN", 1));
 
             var tx = x;
             Func<Bindings, long> rows = b => Rows(b, tx) * rowsPerLead;
@@ -323,11 +316,6 @@ public sealed partial class GraphLowerer
             {
                 // The q / k / v group's MULTI_BIAS multi-output matvec (EmitBiasMultiMatvec) serves these rows when every member records one.
                 var shared = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"));
-                if (InvariantRows > 0)
-                {
-                    shared["MV_FMA_CHAIN"] = "1";
-                }
-
                 if (group.BiasMatvecParts.TryAdd(matmul, new MultiMatvecPart(x, w, y, shared, outer, rows, TokenArg(x, rowsPerLead), bias, add)))
                 {
                     variants = Unless(variants, b => !(group.BiasMatvecServes?.Invoke(b) ?? false));
@@ -427,8 +415,11 @@ public sealed partial class GraphLowerer
         return layout[1] * layout[3] * 16;
     }
 
-    /// <summary>Macros of gemm_cm2 for a tile of <paramref name="tileRows"/> tokens (layouts: <see cref="Gemm2Layout"/>).</summary>
-    private static Dictionary<string, string> Gemm2Macros(Dictionary<string, string> m, int tileRows)
+    /// <summary>
+    /// Macros of gemm_cm2 for a tile of <paramref name="tileRows"/> tokens (layouts: <see cref="Gemm2Layout"/>) launched with
+    /// <paramref name="kSplit"/> K slices (the caller adds SPLITK).
+    /// </summary>
+    private Dictionary<string, string> Gemm2Macros(Dictionary<string, string> m, int tileRows, int kSplit = 1)
     {
         bool split = m.TryGetValue("GEMM_SPLIT", out var splitMacro) && splitMacro == "1";
         // The single-product form (SPLIT_PARTS 1, fast matrix precision) stages 64-value K blocks like the f16 GEMM (vit-base b1
@@ -459,6 +450,11 @@ public sealed partial class GraphLowerer
             ["GBK"] = blockK.ToString(CultureInfo.InvariantCulture),
         };
         AddTileGroup(result);
+        if (FetchAlways(m, blockK, kSplit))
+        {
+            result["GEMM_FETCH_ALWAYS"] = "1";
+        }
+
         foreach (var (name, value) in DiagnosticSwitches.GemmExtraMacros)
         {
             result[name] = value;
@@ -466,6 +462,27 @@ public sealed partial class GraphLowerer
 
         return result;
     }
+
+    /// <summary>
+    /// True when gemm_cm2's default K loop issues its prefetch unconditionally (<c>GEMM_FETCH_ALWAYS</c>, matmul.slang): on CUDA for
+    /// MXFP4 and Q4_K weights (no experts, no dual GEMM) without a K split or with K slices of at most
+    /// <see cref="FetchAlwaysMaxSliceSteps"/> steps of <paramref name="blockK"/> (benchmarks.md section 241). The conditional prefetch
+    /// shares its predicate with the staging, so ptxas puts the loads and the weight decode in one block before the MMAs, and every
+    /// warp waits there for its loads; unconditional loads are interleaved with the MMAs and the decode follows them. At 512 rows the
+    /// unsplit launches and slices of 16-40 steps gained on every shape measured (RTX PRO 4500: MXFP4 −0 to −8 %, Q4_K −0 to −13 %;
+    /// RTX PRO 6000: −1 to −18 %); slices of 56+ steps lost 2-9 % on both GPUs, and Q6_K lost up to 14 % unsplit with the same code
+    /// motion. On Vulkan the sign depends on format and shape without a rule (section 139.4), so SPIR-V keeps the conditional prefetch.
+    /// </summary>
+    private bool FetchAlways(Dictionary<string, string> m, int blockK, int kSplit)
+        => _opt.Target == ShaderTarget.Ptx && !m.ContainsKey("MOE") && !m.ContainsKey("DUAL")
+           && m.TryGetValue("WFMT", out var format) && FetchAlwaysFormats.Any(t => format == WeightFormat(t)!.Value.ToString(CultureInfo.InvariantCulture))
+           && (kSplit == 1 || long.Parse(m["K"], CultureInfo.InvariantCulture) / blockK / kSplit <= FetchAlwaysMaxSliceSteps);
+
+    /// <summary>Weight formats that take the unconditional prefetch on CUDA (<see cref="FetchAlways"/>).</summary>
+    private static readonly DataType[] FetchAlwaysFormats = [DataType.MXFP4, DataType.Q4_K];
+
+    /// <summary>Longest split-K slice (K steps) that takes the unconditional prefetch (<see cref="FetchAlways"/>).</summary>
+    private const long FetchAlwaysMaxSliceSteps = 48;
 
     /// <summary>Smallest weight matrix (bytes) whose GEMM launches use the grouped tile order.</summary>
     private const long TileGroupMinWeightBytes = 48L << 20;
@@ -1243,7 +1260,7 @@ public sealed partial class GraphLowerer
                 b => new Grid(Grid.Div(N, NvTileColumns), Grid.Div(p.RowCount(b), NvTileTokens), (uint)ts.Split))
             : new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p.RowCount(b), SplitHalfColumns(p)) == ts.TileRows
                                      && notMulti(b),
-                Lib("matmul.slang", "gemm_cm2", new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows))
+                Lib("matmul.slang", "gemm_cm2", new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split))
                 {
                     ["SPLITK"] = ts.Split.ToString(CultureInfo.InvariantCulture),
                 }),
@@ -1312,7 +1329,7 @@ public sealed partial class GraphLowerer
     /// True when the split-K launches of <paramref name="p"/> reduce in the GEMM's last workgroup per tile (splitk.slang,
     /// SPLITK_FUSED) instead of a <c>splitk_reduce</c> launch: gemm_cm2 on f16 activations, not the split-f16 or expert forms.
     /// </summary>
-    private static bool FusedSplitKUsable(MatMulPlan p) => DiagnosticSwitches.SplitKFused && MultiGemmCandidate(p);
+    private bool FusedSplitKUsable(MatMulPlan p) => DiagnosticSwitches.SplitKFused && _opt.CrossWorkgroupFences && MultiGemmCandidate(p);
 
     /// <summary>True for the split-K GEMMs whose kernel has the fused and multi-output forms: gemm_cm2 on f16 activations, not split-f16 or expert forms.</summary>
     private static bool MultiGemmCandidate(MatMulPlan p)
@@ -1331,11 +1348,12 @@ public sealed partial class GraphLowerer
         var y = epilogue?.Output ?? p.Y;
         var variants = tiledSplits.Select(ts =>
         {
-            var macros = new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows))
+            var macros = new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split))
             {
                 ["SPLITK"] = ts.Split.ToString(CultureInfo.InvariantCulture),
                 ["SPLITK_FUSED"] = "1",
             };
+            AddCrossWorkgroupMacros(macros);
             return new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p.RowCount(b), SplitHalfColumns(p)) == ts.TileRows
                                           && notMulti(b),
                 epilogue is null ? Lib("matmul.slang", "gemm_cm2", macros) : MatMulEpilogueKernel(epilogue, "gemm_cm2", macros),
@@ -1344,6 +1362,18 @@ public sealed partial class GraphLowerer
         Emit($"{MatMulLabel(p)} split-k{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []], [.. variants],
             [Pointer(activations), Pointer(p.W), new PointerArg(scratch, 0), .. MatMulEpilogueArgs(epilogue), Pointer(y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
             [activations, p.W, .. epilogue?.Args ?? []], [partial, y, arrivals]);
+    }
+
+    /// <summary>
+    /// Adds the macros of a kernel whose workgroups hand results to other workgroups of the launch (<see cref="LoweringOptions.CrossWorkgroupFences"/>):
+    /// on SPIR-V the Vulkan memory model, which its coherent accesses (common.slang, <c>XWG_LOAD</c> / <c>XWG_STORE</c>) need.
+    /// </summary>
+    private void AddCrossWorkgroupMacros(Dictionary<string, string> macros)
+    {
+        if (_opt.Target == ShaderTarget.SpirV)
+        {
+            macros[SlangCompiler.VulkanMemoryModelMacro] = "1";
+        }
     }
 
     /// <summary>

@@ -380,7 +380,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   21.8 GiB at 32K and 29.3 GiB at 128K (24.1 GiB with q8_0): on a 32 GB card 128K fits with either cache type, tightly with f16.
   Measured on CUDA (RTX PRO 4500, #187, `SizingRealModelTests` with `SHARPLIGHT_STUDIO_GPU_SIZING=1 SHARPLIGHT_TEST_PROVIDER=cuda`): the
   loaded model holds 21.0 / 28.5 / 23.3 GiB, below the estimate by 0.8 GiB each; the device's used memory (CUDA context included) is
-  21.9 / 29.4 / 24.2 GiB. (The earlier 23.8 / 31.6 / 26.2 GiB were estimated with the 512-row bound.)
+  21.9 / 29.4 / 24.2 GiB. On Vulkan (RTX PRO 6000, #441, `SHARPLIGHT_STUDIO_GPU_SIZING=1 SHARPLIGHT_TEST_PROVIDER=vulkan`, with
+  `SHARPLIGHT_VK_DEVICES` naming the discrete GPU when an integrated one is listed first): 21.1 / 28.6 / 23.3 GiB, 0.7 GiB below the
+  estimate each; the process's device heap usage (`VK_EXT_memory_budget`) is 21.5 / 29.0 / 23.8 GiB, and nvidia-smi counts
+  21.8 / 29.3 / 24.1 GiB for the process (driver context included; 0.01 and 0.06 GiB above the estimate at 128K f16 and q8_0). (The earlier 23.8 / 31.6 / 26.2 GiB were estimated with the 512-row bound.)
 
   **Memory figures.** Every fit estimate (load panel, Discover's verified list, Hub search and feed) reads the devices' live figures
   through one shared watch (`DeviceMemoryWatch`): free memory with other applications' use taken off, the memory Studio could hold once
@@ -699,6 +702,12 @@ model's kind:
   fine for a local folder). The score shown is MaxSim divided by the number of query vectors (the mean best cosine). A passage longer
   than the model's document length (180 tokens for colbertv2.0, 300 for answerai / GTE-ModernColBERT) is encoded in pieces whose vectors
   are joined, at most 1,024 vectors per passage, so the whole passage is searchable. The index summary says *(token vectors)*.
+- *Page images* (ColPali, ColQwen2: `IVisualDocumentEmbedder`, e.g. vidore/colqwen2-v1.0-hf). Such a model also indexes the folder's image
+  files (PNG, JPEG, WebP, BMP, GIF up to 64 MB: scans, screenshots, exported slides), one entry per file with all its vectors (about 1,000
+  of 128 dimensions, 260 KB per page); text documents are indexed as above. Results show a thumbnail; *Keyword* search matches the file
+  name, *Rerank results* orders the text passages and leaves page images in their places, and *Ask* attaches
+  the best page images (at most 8, each when its tokens fit the context) to the question when the chat model reads images, numbered like
+  the passages so answers cite them. A text-only chat model, and pages that do not fit, get only the page's name. PDF pages are not rendered to images.
 
 - *Formats.* Markdown (sections under `#` headings; fenced code is never a heading), HTML (text only: scripts, styles, comments and tags
   are dropped; sections under `<h1>`..`<h6>`), PDF (one section per page), DOCX (sections under Title and Heading paragraphs, tables as
@@ -725,7 +734,7 @@ model's kind:
   one embedding model and one passage setting: choosing another model (the hint says to index again) or changing *Passage length* or
   *Overlap* embeds everything again.
 - *Progress, cancel and resume.* Indexing is a run of the queue (never on the UI thread): progress per document, *Cancel*, and
-  history. The index is stored every 25 files and when a run is cancelled, so the next *Index* resumes after the files already done
+  history. The index is stored every 25 files (less often when writing it takes long) and when a run is cancelled, so the next *Index* resumes after the files already done
   (they are unchanged).
 - *Watch.* With *Keep the index up to date while this page is open* on, the folder is watched; two seconds after the last change an
   incremental update runs (when nothing else is running and an index of the chosen model exists; else it waits for the queue to be
@@ -947,7 +956,8 @@ catches up. Portable and other builds that cannot update disable the selector.
 
 **Updates.** Studio checks for a new version at startup and every six hours (*Settings > Updates > Check for updates automatically*).
 When one is found, a dialog shows the version and its release notes (Markdown), then *Download and install* (with progress; Velopack
-downloads a delta package when it can) and *Restart to update*, or *Later*. The Settings section shows the current version,
+downloads a delta package when it can) and *Restart to update*, or *Later*. *Check for updates now* opens the same dialog, and while an
+update is offered a button in Settings reopens it (*Download and install…*, *Show download…*, *Restart to update…*). The Settings section shows the current version,
 the installed and the selected channel, the automatic check switch, *Check for updates now* and the time of the last check. Builds that were not installed with
 Velopack (`dotnet run`, a plain build) show "updates unavailable for this build" and never check.
 
@@ -1183,7 +1193,7 @@ packages in both themes.
   per graph.
 - **Fit estimates.** The load panel's estimate is the engine's own, but free memory can change before the load (other
   applications; the figures are read again every 5 seconds while the panel is open). Its activation figure is the engine's upper bound
-  for the prompt batch (one logits row for a single-sequence session, 1.1 GiB for Gemma 4 31B at 512 rows, of which a CUDA load holds 0.3 GiB (#187); a row per slot and draft
+  for the prompt batch (one logits row for a single-sequence session, 1.1 GiB for Gemma 4 31B at 512 rows, of which a load holds 0.3 GiB on CUDA (#187) and 0.4 GiB on Vulkan (#441); a row per slot and draft
   token with several slots). Download badges are approximate: they know the file sizes and, where readable, the attention dimensions, not
   the exact graph. The feed's memory figures are the single-sequence session's (window rings for sliding-window layers) in packages built
   after #30; older packages carry the plain graph's (a row per position in every cache), which overstates sliding-window models (Gemma 4,

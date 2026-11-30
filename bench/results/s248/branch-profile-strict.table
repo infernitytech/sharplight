@@ -1,0 +1,63 @@
+GPU time 108.90 ms
+    10.747 ms   9.9%     72x  min    144.9 us  conv [128→256 3x3 s1 g1] f32 fused[Relu] split-f16 cm conv_cm |
+     9.445 ms   8.7%     72x  min    127.2 us  conv [384→128 1x5 s1 g1] f32 split-f16 cm parts gemm conv_cm |
+     9.199 ms   8.4%     72x  min    125.3 us  conv [384→128 5x1 s1 g1] f32 split-f16 cm parts gemm conv_cm |
+     7.721 ms   7.1%     36x  min    210.5 us  conv [256→192 3x3 s1 g1] f32 fused[Relu] split-f16 cm gemm conv_cm |
+     6.720 ms   6.2%     12x  min    554.8 us  conv [64→64 3x3 s1 g1] f32 split-f16 cm conv_cm |
+     5.304 ms   4.9%     36x  min    144.8 us  conv [256→126 3x3 s1 g1] f32 fused[Relu] split-f16 cm parts gemm conv_cm |
+     4.669 ms   4.3%     36x  min    127.3 us  conv [384→128 1x5 s1 g1] f32 fused[Sigmoid,Mul] split-f16 cm parts gemm conv_cm |
+     4.634 ms   4.3%     36x  min    126.9 us  conv [384→128 5x1 s1 g1] f32 fused[Sigmoid,Mul] split-f16 cm parts gemm conv_cm |
+     3.507 ms   3.2%      9x  min    386.6 us  conv [96→96 3x3 s1 g1] f32 split-f16 cm conv_cm |
+     3.274 ms   3.0%     36x  min     87.4 us  conv [256→576 1x1 s1 g1] f32 fused[Mul] split-f16 cm conv_cm |
+     3.050 ms   2.8%     36x  min     82.1 us  conv [324→256 1x1 s1 g1] f32 fused[Relu] split-f16 cm conv_cm |
+     2.770 ms   2.5%      3x  min    917.9 us  bmm [7800x256x7800] split-f16 gemm_cm2 |
+     2.575 ms   2.4%     30x  min     18.9 us  groupnorm groupnorm_apply |
+     2.438 ms   2.2%      6x  min    398.7 us  conv [64→64 3x3 s1 g1] f32 fused[Relu,Add,Relu] split-f16 cm conv_cm |
+     2.217 ms   2.0%    102x  min      1.7 us  fused[Div] main |
+     1.775 ms   1.6%     18x  min     10.6 us  fused[Relu,Add,Relu] main |
+     1.709 ms   1.6%     36x  min     45.0 us  conv [128→64 3x3 s1 g1] f32 fused[Relu] split-f16 cm gemm conv_cm |
+     1.687 ms   1.5%      6x  min    278.5 us  conv [64→64 3x3 s1 g1] f32 fused[Relu] split-f16 cm conv_cm |
+     1.658 ms   1.5%    144x  min      7.5 us  grid_sample grid_sample |
+     1.647 ms   1.5%     24x  min      6.6 us  fused[Relu] main |
+     1.500 ms   1.4%     30x  min     13.8 us  groupnorm stats groupnorm_stats |
+     1.437 ms   1.3%      6x  min    235.8 us  conv [96→96 3x3 s1 g1] f32 fused[Relu,Add,Relu] split-f16 cm conv_cm |
+     1.413 ms   1.3%      9x  min      7.6 us  pool pool |
+     1.308 ms   1.2%      9x  min    143.9 us  conv [128→128 3x3 s1 g1] f32 split-f16 cm conv_cm |
+     1.170 ms   1.1%     75x  min      4.1 us  concat main |
+     1.109 ms   1.0%    132x  min      6.7 us  fused[Add] main |
+     1.107 ms   1.0%    132x  min      6.6 us  fused[Mul,Div,Sub,Mul,Div,Sub] main |
+     1.036 ms   1.0%      3x  min    344.2 us  conv [64→96 3x3 s2 g1] f32 split-f16 cm conv_cm |
+     0.896 ms   0.8%     36x  min     22.9 us  conv [256→2 3x3 s1 g1] f32 narrow conv_narrow |
+     0.839 ms   0.8%      3x  min    278.7 us  conv [3→64 7x7 s2 g1] f32 split-f16 cm conv_cm |
+     0.775 ms   0.7%     36x  min     20.0 us  conv [2→128 7x7 s1 g1] f32 fused[Relu] split-f16 cm conv_cm |
+     0.744 ms   0.7%     36x  min     17.2 us  softmax-wsum softmax_wsum |
+     0.661 ms   0.6%      3x  min    219.2 us  conv [96→96 3x3 s1 g1] f32 fused[Relu] split-f16 cm conv_cm |
+     0.616 ms   0.6%     72x  min      7.6 us  fused[Tanh,Sigmoid,Sub,Mul,Mul,Add] main |
+     0.601 ms   0.6%     72x  min      7.7 us  conv [384→128 1x5 s1 g1] f32 split-f16 cm parts reduce conv_splitk_reduce |
+     0.595 ms   0.5%     72x  min      5.8 us  conv [384→128 5x1 s1 g1] f32 split-f16 cm parts reduce conv_splitk_reduce |
+     0.572 ms   0.5%      3x  min    188.6 us  conv [64→96 3x3 s2 g1] f32 fused[Relu] split-f16 cm conv_cm |
+     0.501 ms   0.5%      6x  min     80.0 us  conv [128→128 3x3 s1 g1] f32 fused[Relu,Add,Relu] split-f16 cm gemm conv_cm |
+     0.441 ms   0.4%     36x  min      9.9 us  conv [256→192 3x3 s1 g1] f32 fused[Relu] split-f16 cm reduce conv_splitk_reduce |
+     0.433 ms   0.4%      3x  min    140.8 us  conv [3→64 7x7 s2 g1] f32 fused[Relu] split-f16 cm conv_cm |
+     0.424 ms   0.4%     72x  min      2.0 us  reshape-copy main |
+     0.412 ms   0.4%      6x  min     49.3 us  conv [64→96 1x1 s2 g1] f32 split-f16 cm conv_cm |
+     0.390 ms   0.4%      3x  min    128.6 us  conv [96→128 3x3 s2 g1] f32 split-f16 cm conv_cm |
+     0.344 ms   0.3%     36x  min      7.6 us  conv [384→128 5x1 s1 g1] f32 fused[Sigmoid,Mul] split-f16 cm parts reduce conv_splitk_reduce |
+     0.311 ms   0.3%     36x  min      7.6 us  conv [256→126 3x3 s1 g1] f32 fused[Relu] split-f16 cm parts reduce conv_splitk_reduce |
+     0.307 ms   0.3%     72x  min      2.7 us  gather_axis main |
+     0.307 ms   0.3%     36x  min      7.6 us  conv [384→128 1x5 s1 g1] f32 fused[Sigmoid,Mul] split-f16 cm parts reduce conv_splitk_reduce |
+     0.258 ms   0.2%     36x  min      5.6 us  conv [128→64 3x3 s1 g1] f32 fused[Relu] split-f16 cm reduce conv_splitk_reduce |
+     0.257 ms   0.2%      3x  min     84.1 us  conv [128→128 3x3 s1 g1] f32 fused[Relu] split-f16 cm gemm conv_cm |
+     0.255 ms   0.2%      6x  min     32.7 us  conv [128→256 1x1 s1 g1] f32 split-f16 cm conv_cm |
+     0.243 ms   0.2%      3x  min     80.2 us  conv [96→128 3x3 s2 g1] f32 fused[Relu] split-f16 cm gemm conv_cm |
+     0.210 ms   0.2%     15x  min     12.6 us  groupnorm groupnorm |
+     0.169 ms   0.2%      6x  min     22.6 us  conv [96→128 1x1 s2 g1] f32 split-f16 cm conv_cm |
+     0.146 ms   0.1%     36x  min      2.8 us  fused[Add,Sub,Mul] main |
+     0.115 ms   0.1%     36x  min      2.3 us  pad pad |
+     0.078 ms   0.1%      6x  min     10.1 us  conv [128→128 3x3 s1 g1] f32 fused[Relu,Add,Relu] split-f16 cm reduce conv_splitk_reduce |
+     0.048 ms   0.0%      3x  min     15.4 us  conv [96→128 3x3 s2 g1] f32 fused[Relu] split-f16 cm reduce conv_splitk_reduce |
+     0.037 ms   0.0%      3x  min     11.8 us  bmm [7800x256x7800] split-f16 a→split-f16 split_strided |
+     0.035 ms   0.0%      3x  min     10.6 us  fused[Tanh] main |
+     0.033 ms   0.0%      3x  min     10.6 us  bmm [7800x256x7800] split-f16 b→split-f16 split_strided |
+     0.030 ms   0.0%      3x  min      9.8 us  conv [128→128 3x3 s1 g1] f32 fused[Relu] split-f16 cm reduce conv_splitk_reduce |
+

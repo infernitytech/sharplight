@@ -78,6 +78,21 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
             throw new InvalidDataException("block_residual_decoder: the loop must be a range [first, end) of layers starting at a block boundary after layer 0.");
         }
 
+        // A DFlash drafter (the draft auxiliary source): the token graphs export the inputs of the layer visits it fuses (the loop core counts once
+        // per pass, as llama.cpp's inkling2_loop graph numbers them), the visit count standing for the final-norm output.
+        var drafter = sources.Auxiliary.GetValueOrDefault(AuxiliaryRoles.Draft);
+        if (drafter is not null && !DflashDraftHead.IsDrafter(drafter))
+        {
+            throw new NotSupportedException($"The draft source '{drafter.Path}' is a '{drafter.Architecture}' model; block_residual_decoder targets take DFlash drafters only.");
+        }
+
+        int visits = layerCount + (passes > 1 ? (passes - 1) * (loopEnd - loopFirst) : 0);
+        int[]? taps = drafter is null ? null : DflashDraftHead.TargetLayers(drafter);
+        if (taps is not null && taps.Any(t => t < 0 || t > visits))
+        {
+            throw new InvalidDataException($"block_residual_decoder: the drafter's target layers [{string.Join(", ", taps)}] lie outside the {visits} layer visits (and the final norm, {visits}).");
+        }
+
         var attention = new GatedSinkAttention(src);
         var activation = MlpActivations.Create(src.Arch("mlp.activation", "silu"), src);
         var moe = MoeOptions.Read(src, normalizeDefault: true);
@@ -134,6 +149,20 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
             allWeights = merged;
         }
 
+        IReadOnlyDictionary<string, object>? draftProperties = null;
+        Func<string, WeightInfo?> weightLookup = src.Weight;
+        if (drafter is not null)
+        {
+            var merged = new Dictionary<string, WeightInfo>(allWeights, StringComparer.Ordinal);
+            foreach (var (name, w) in DflashDraftHead.PrefixedWeights(drafter))
+            {
+                merged[name] = w;
+            }
+
+            allWeights = merged;
+            weightLookup = n => merged.GetValueOrDefault(n);
+        }
+
         var graphs = new Dictionary<string, ComputeGraph> { [WellKnown.DecodeGraph] = BuildTrunk(WellKnown.DecodeGraph, false) };
         if (options.IncludeAuxiliaryGraphs)
         {
@@ -146,11 +175,22 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
             graphs[WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(vision, n => allWeights.TryGetValue(n, out var w) ? w : null);
         }
 
-        return RecurrentModelDefinition.Create(src, layerCount, hidden, graphs, states, allWeights, vision, visionSrc);
+        if (drafter is not null)
+        {
+            var draftStates = DflashDraftHead.States(drafter, options);
+            states.AddRange(draftStates);
+            graphs[WellKnown.DraftGraph] = DflashDraftHead.Build(drafter, weightLookup, hidden, 1, draftStates, "embedding_norm.weight");
+            draftProperties = DflashDraftHead.Properties(drafter);
+        }
+
+        return RecurrentModelDefinition.Create(src, layerCount, hidden, graphs, states, allWeights, vision, visionSrc, drafter, draftProperties);
 
         ComputeGraph BuildTrunk(string name, bool embeddingsInput, bool mixed = false)
         {
-            var b = new GraphBuilder(name, src.Weight);
+            var b = new GraphBuilder(name, weightLookup);
+            // The inputs of the layer visits in order (and the final-norm output), for the drafter's taps; not for the embeddings-only graph.
+            var tapValues = taps is not null && !(embeddingsInput && !mixed) ? new Value[visits + 1] : null;
+            int visit = 0;
             var constants = new ConstantCache(b);
             var residuals = new AttentionResiduals(blockSize, eps, normalizedValues, scoreScale);
             var T = Dim.Sym(WellKnown.TokenSymbol);
@@ -181,7 +221,7 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
             int coreEnd = passes > 1 ? loopEnd : layerCount;
             for (int il = 0; il < coreFirst; il++)
             {
-                x = LayerGroup(b, x, positions, il, 0, null, residuals, constants);
+                x = Visit(b, x, positions, il, 0, null, residuals, constants);
             }
 
             if (passes > 1)
@@ -190,7 +230,7 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
                 var coreBank = residuals.Save();
                 for (int il = coreFirst; il < coreEnd; il++)
                 {
-                    x = LayerGroup(b, x, positions, il, 0, null, residuals, constants);
+                    x = Visit(b, x, positions, il, 0, null, residuals, constants);
                 }
 
                 for (int pass = 1; pass < passes; pass++)
@@ -208,13 +248,13 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
                             messages = Messages(b, previous, previousOutput, il - coreFirst, $"layers.{il}.pass{pass}");
                         }
 
-                        x = LayerGroup(b, x, positions, il, pass, messages, residuals, constants);
+                        x = Visit(b, x, positions, il, pass, messages, residuals, constants);
                     }
                 }
 
                 for (int il = coreEnd; il < layerCount; il++)
                 {
-                    x = LayerGroup(b, x, positions, il, 0, null, residuals, constants);
+                    x = Visit(b, x, positions, il, 0, null, residuals, constants);
                 }
             }
 
@@ -232,9 +272,26 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
 
                 b.Output("logits", SuppressedLogits.Apply(b, logits, checked((int)head.Shape[0].Fixed), suppressedRanges));
                 b.Output("hidden", hiddenStates);
+                if (tapValues is not null)
+                {
+                    tapValues[visits] = hiddenStates;
+                    b.Output(DflashDraftHead.TapsOutput, b.Concat(1, [.. taps!.Select(t => tapValues[t])]));
+                }
             }
 
             return b.Build();
+
+            // A layer visit, its input recorded as a tap.
+            Value Visit(GraphBuilder b, Value x, Value positions, int il, int pass, Value[]? messages, AttentionResiduals residuals, ConstantCache constants)
+            {
+                if (tapValues is not null)
+                {
+                    tapValues[visit] = x;
+                }
+
+                visit++;
+                return LayerGroup(b, x, positions, il, pass, messages, residuals, constants);
+            }
         }
 
         // Token embeddings, RMS-normalized with embedding_norm.weight when the model has it.

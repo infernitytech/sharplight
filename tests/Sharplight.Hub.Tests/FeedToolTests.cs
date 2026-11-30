@@ -81,6 +81,30 @@ public sealed class FeedToolTests
     }
 
     [Fact]
+    public void Overlay_RatesPublishedPackages_ByGroupAndId()
+    {
+        var overlay = Overlay();
+        PackageManifest Published(string entry, string variant) => new()
+        {
+            Id = $"{entry}.{variant}",
+            Version = "1.0.0",
+            Provenance = new PackageProvenance { CatalogEntry = entry, CatalogVariant = variant },
+        };
+
+        var rated = Published("gpt-oss-120b", "mxfp4-gguf");
+        Assert.Equal(80, overlay.RatingsOf(rated)?.Quality);
+        Assert.Equal(PackageSpeedRatings.VeryFast, overlay.RatingsOf(Published("whisper-tiny", "q5-1-whispercpp"))?.Speed);
+        Assert.Null(overlay.RatingsOf(Published("not-in-the-overlay", "q4")));
+
+        // Ratings alone are no reason for a new version: listings take them from the overlay.
+        Assert.True(VersionPlanner.SameMetadata(rated, rated with { Ratings = overlay.RatingsOf(rated) }));
+
+        // Every model of the overlay is a catalog entry (a typo would leave it unrated).
+        var entries = Catalog().Entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
+        Assert.All(overlay.Models.Keys, id => Assert.Contains(id, entries));
+    }
+
+    [Fact]
     public void Manifest_ComesFromCatalogEntryAndOverlay()
     {
         var entry = Catalog().Entries.Single(candidate => candidate.Id == "whisper-tiny");
@@ -267,10 +291,21 @@ public sealed class FeedToolTests
     [InlineData("ms-marco-minilm-l6-v2", "rerank")]
     [InlineData("silero-vad-v5", "voice-activity")]
     [InlineData("triposr", "3d-generation")]
+    [InlineData("colqwen2-v1.0", "embedding")]
     public void Tasks_FollowKindAndTags(string entryId, string task)
     {
         var entry = Catalog().Entries.Single(candidate => candidate.Id == entryId);
         Assert.Contains(task, ManifestFactory.Describe(entry).Tasks);
+    }
+
+    [Theory]
+    [InlineData("colpali-v1.3")]
+    [InlineData("colqwen2-v1.0")]
+    public void VisualRetrieval_EmbedsTextAndImages(string entryId)
+    {
+        var modalities = ManifestFactory.Describe(Catalog().Entries.Single(candidate => candidate.Id == entryId)).Modalities;
+        Assert.Equal(["text", "image"], modalities.Input);
+        Assert.Equal(["embedding"], modalities.Output);
     }
 
     [Fact]

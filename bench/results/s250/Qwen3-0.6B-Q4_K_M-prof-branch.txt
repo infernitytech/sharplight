@@ -1,0 +1,79 @@
+device: vulkan:1 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 4096 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 100 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 9 | 7.4 | 398 / 285 | 1.92 / 2.02, 1.86; mean 2.02 ± 0.05 |
+| 16 | 4.6 | 398 / 285 | 2.03 / 2.13, 1.98; mean 2.13 ± 0.06 |
+--- profile batch 16 (logits)
+GPU time 61.21 ms
+    15.825 ms  25.9%    560x  min     26.5 us  attention decode T=16,16,16
+     6.312 ms  10.3%    560x  min      9.8 us  matmul2 [1024→3072]x2 q4_k fused[Silu,Mul] native kquant decode gemm_kq T=16,16,16
+     6.280 ms  10.3%    840x  min      6.8 us  matmul [1024→1024] q4_k native kquant decode gemm_kq T=16,16,16
+     4.457 ms   7.3%    560x  min      7.4 us  matmul [2048→1024] q4_k native kquant decode gemm_kq T=16,16,16
+     4.274 ms   7.0%    560x  min      6.9 us  matmul [1024→2048] q4_k native kquant decode gemm_kq T=16,16,16
+     4.270 ms   7.0%   1120x  min      2.8 us  fused[Add]+RmsNorm main T=16,16,16
+     2.978 ms   4.9%    280x  min      9.5 us  matmul [3072→1024] q6_k native kquant decode gemm_kq T=16,16,16
+     2.665 ms   4.4%    280x  min      9.5 us  matmul [3072→1024] q4_k native kquant decode gemm_kq T=16,16,16
+     2.292 ms   3.7%    560x  min      3.1 us  rope+norm+cache_write rope_row T=16,16,16
+     2.289 ms   3.7%    560x  min      2.6 us  matmul [2048→1024] q4_k x→ranged f16 to_f16_ranged T=16,16,16
+     2.083 ms   3.4%    560x  min      2.6 us  rope+norm rope_row T=16,16,16
+     2.078 ms   3.4%    280x  min      7.3 us  matmul [1024→1024] q6_k native kquant decode gemm_kq T=16,16,16
+     1.794 ms   2.9%     20x  min     89.3 us  matmul [1024→151936] q6_k native kquant decode gemm_kq T=16,16,16
+     1.150 ms   1.9%    560x  min      2.0 us  cache_write cache_write T=16,16,16
+     1.032 ms   1.7%    280x  min      3.6 us  matmul [3072→1024] q4_k x→ranged f16 to_f16_ranged T=16,16,16
+     1.031 ms   1.7%    280x  min      2.9 us  matmul [3072→1024] q6_k x→ranged f16 to_f16_ranged T=16,16,16
+     0.162 ms   0.3%     40x  min      2.5 us  gather gather T=16,16,16
+     0.082 ms   0.1%     20x  min      4.1 us  RmsNorm main T=16,16,16
+     0.081 ms   0.1%     20x  min      3.6 us  matmul [1024→151936] q6_k x→ranged f16 to_f16_ranged T=16,16,16
+     0.076 ms   0.1%     20x  min      3.8 us  sample sample T=16,16,16
+
+| 32 | 4.4 | 398 / 285 | 2.76 / 2.89, 2.70; mean 2.89 ± 0.09 |
+--- profile batch 32 (logits)
+GPU time 80.22 ms
+    24.901 ms  31.0%    560x  min     42.8 us  attention decode T=32,32,32
+     8.603 ms  10.7%    560x  min     13.9 us  matmul2 [1024→3072]x2 q4_k fused[Silu,Mul] native kquant decode gemm_kq T=32,32,32
+     8.002 ms  10.0%    840x  min      8.5 us  matmul [1024→1024] q4_k native kquant decode gemm_kq T=32,32,32
+     6.464 ms   8.1%    560x  min      9.5 us  matmul [2048→1024] q4_k native kquant decode gemm_kq T=32,32,32
+     5.422 ms   6.8%    560x  min      8.7 us  matmul [1024→2048] q4_k native kquant decode gemm_kq T=32,32,32
+     4.260 ms   5.3%   1120x  min      3.1 us  fused[Add]+RmsNorm main T=32,32,32
+     3.698 ms   4.6%    280x  min     11.5 us  matmul [3072→1024] q6_k native kquant decode gemm_kq T=32,32,32
+     3.244 ms   4.0%    280x  min     11.5 us  matmul [3072→1024] q4_k native kquant decode gemm_kq T=32,32,32
+     2.657 ms   3.3%     20x  min    130.3 us  matmul [1024→151936] q6_k native kquant decode gemm_kq T=32,32,32
+     2.628 ms   3.3%    280x  min      9.3 us  matmul [1024→1024] q6_k native kquant decode gemm_kq T=32,32,32
+     2.298 ms   2.9%    560x  min      3.1 us  matmul [2048→1024] q4_k x→ranged f16 to_f16_ranged T=32,32,32
+     2.290 ms   2.9%    560x  min      3.1 us  rope+norm+cache_write rope_row T=32,32,32
+     2.080 ms   2.6%    560x  min      2.6 us  rope+norm rope_row T=32,32,32
+     1.210 ms   1.5%    560x  min      2.0 us  cache_write cache_write T=32,32,32
+     1.032 ms   1.3%    280x  min      3.6 us  matmul [3072→1024] q6_k x→ranged f16 to_f16_ranged T=32,32,32
+     1.029 ms   1.3%    280x  min      2.7 us  matmul [3072→1024] q4_k x→ranged f16 to_f16_ranged T=32,32,32
+     0.166 ms   0.2%     40x  min      3.6 us  gather gather T=32,32,32
+     0.082 ms   0.1%     20x  min      4.1 us  RmsNorm main T=32,32,32
+     0.081 ms   0.1%     20x  min      3.4 us  matmul [1024→151936] q6_k x→ranged f16 to_f16_ranged T=32,32,32
+     0.074 ms   0.1%     20x  min      2.4 us  sample sample T=32,32,32
+
+| 48 | 5.4 | 398 / 285 | 3.76 / 3.95, 3.69; mean 3.95 ± 0.10 |
+| 64 | 6.8 | 398 / 285 | 4.85 / 5.13, 4.77; mean 5.14 ± 0.18 |
+--- profile batch 64 (logits)
+GPU time 131.89 ms
+    59.659 ms  45.2%    560x  min    103.3 us  attention decode T=64,64,64
+    12.212 ms   9.3%    560x  min     20.0 us  matmul2 [1024→3072]x2 q4_k fused[Silu,Mul] native kquant decode gemm_kq T=64,64,64
+    11.436 ms   8.7%    840x  min     12.2 us  matmul [1024→1024] q4_k native kquant decode gemm_kq T=64,64,64
+     8.646 ms   6.6%    560x  min     13.6 us  matmul [2048→1024] q4_k native kquant decode gemm_kq T=64,64,64
+     7.705 ms   5.8%    560x  min     12.7 us  matmul [1024→2048] q4_k native kquant decode gemm_kq T=64,64,64
+     4.957 ms   3.8%    280x  min     17.7 us  matmul [3072→1024] q4_k native kquant decode gemm_kq T=64,64,64
+     4.957 ms   3.8%    280x  min     17.7 us  matmul [3072→1024] q6_k native kquant decode gemm_kq T=64,64,64
+     4.264 ms   3.2%   1120x  min      2.8 us  fused[Add]+RmsNorm main T=64,64,64
+     3.932 ms   3.0%     20x  min    195.8 us  matmul [1024→151936] q6_k native kquant decode gemm_kq T=64,64,64
+     3.772 ms   2.9%    280x  min     13.4 us  matmul [1024→1024] q6_k native kquant decode gemm_kq T=64,64,64
+     2.292 ms   1.7%    560x  min      3.1 us  matmul [2048→1024] q4_k x→ranged f16 to_f16_ranged T=64,64,64
+     2.291 ms   1.7%    560x  min      3.1 us  rope+norm+cache_write rope_row T=64,64,64
+     2.091 ms   1.6%    560x  min      2.7 us  rope+norm rope_row T=64,64,64
+     1.170 ms   0.9%    560x  min      2.0 us  cache_write cache_write T=64,64,64
+     1.051 ms   0.8%    280x  min      3.5 us  matmul [3072→1024] q4_k x→ranged f16 to_f16_ranged T=64,64,64
+     1.047 ms   0.8%    280x  min      3.6 us  matmul [3072→1024] q6_k x→ranged f16 to_f16_ranged T=64,64,64
+     0.163 ms   0.1%     40x  min      3.6 us  gather gather T=64,64,64
+     0.082 ms   0.1%     20x  min      4.1 us  RmsNorm main T=64,64,64
+     0.082 ms   0.1%     20x  min      4.1 us  matmul [1024→151936] q6_k x→ranged f16 to_f16_ranged T=64,64,64
+     0.076 ms   0.1%     20x  min      3.7 us  sample sample T=64,64,64
+

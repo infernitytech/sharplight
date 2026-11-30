@@ -3,7 +3,8 @@ using Sharplight.Shaders;
 namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
-/// The split-K matvecs over Q4_0 half-block steps (#71: matmul.slang <c>load_step</c> / <c>step_x</c>, <c>MV_STEP_GROUPS</c> 2) and the
+/// The split-K matvecs over Q4_0 half-block steps (#71, CUDA C++ only since #436, forced on here for SPIR-V and Metal too:
+/// matmul.slang <c>load_step</c> / <c>step_x</c>, <c>MV_STEP_GROUPS</c> 2) and the
 /// per-group step of the other formats compile to SPIR-V, CUDA C++ and Metal without a device (several columns and rows per
 /// workgroup, the multi-output q / k / v form; the dual form needs a generated epilogue and is covered by DualGemmTests), so a host without a working Vulkan driver still checks the SPIR-V side.
 /// </summary>
@@ -18,11 +19,13 @@ public sealed class MatvecStepKernelCodeTests
         var compiler = new SlangCompiler();
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource, ShaderTarget.Metal })
         {
-            foreach (int format in new[] { Q4_0, Q8_0 })
+            // Q4_0: both step forms on every target (MV_Q4_HALF's default depends on the target).
+            foreach (var (format, half) in new[] { (Q4_0, "0"), (Q4_0, "1"), (Q8_0, "0") })
             {
                 foreach (var (cols, rows) in new[] { (1, 1), (1, 2), (4, 2), (8, 1) })
                 {
                     var m = Macros(format);
+                    m["MV_Q4_HALF"] = half;
                     m["MV_COLS"] = $"{cols}";
                     m["MV_SK_ROWS"] = $"{rows}";
                     m["MV_FMA_CHAIN"] = rows > 1 ? "1" : "0";
@@ -33,6 +36,7 @@ public sealed class MatvecStepKernelCodeTests
                 foreach (var (cols, bias) in new[] { (1, false), (1, true), (4, false) })
                 {
                     var multi = Macros(format);
+                    multi["MV_Q4_HALF"] = half;
                     multi["MV_COLS"] = $"{cols}";
                     multi["MULTI"] = "3";
                     multi["MVM_WG1"] = "768";
@@ -47,7 +51,6 @@ public sealed class MatvecStepKernelCodeTests
                     {
                         multi[$"MVM_SG{i}"] = "4";
                         multi[$"MVM_R{i}"] = "2";
-                        multi[$"MVM_CH{i}"] = "1";
                         multi[$"MVM_N{i}"] = "3072";
                         multi[$"MVM_YS{i}"] = "3072";
                     }

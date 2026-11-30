@@ -21,7 +21,7 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
 
     /// <summary>
     /// Model, whether it is large, the prompt length and the drafts per step (5 and 6: verification rows past the 4 rows
-    /// Q8_0's plain int-dot matvec stops at, #440): Q8_0 runs few-row batches on the integer-dot matvec, Q4_K_M (Q4_K and Q6_K; unsloth/Qwen3-0.6B-GGUF) single rows too, FP8 few-row batches on the skinny GEMM, and the 27B has recurrent (gated
+    /// Q8_0's plain int-dot matvec stops at, #440; 7: 8 rows, where flash attention starts in plain compiles, #450): Q8_0 runs few-row batches on the integer-dot matvec, Q4_K_M (Q4_K and Q6_K; unsloth/Qwen3-0.6B-GGUF) single rows too, FP8 few-row batches on the skinny GEMM, and the 27B has recurrent (gated
     /// delta rule) layers; the 700-token prompts are prefilled in two chunks.
     /// </summary>
     public static TheoryData<string, bool, int, int> Models() => new()
@@ -29,11 +29,16 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", false, 40, 3 },
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", false, 40, 5 },
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", false, 40, 6 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", false, 40, 7 },
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 40, 3 },
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 40, 6 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 40, 7 },
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 700, 3 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 700, 7 },
         { "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8_0.gguf", true, 700, 3 },
+        { "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8_0.gguf", true, 700, 7 },
         { "hf-vllm/Qwen3.8-27B-FP8", true, 700, 3 },
+        { "hf-vllm/Qwen3.8-27B-FP8", true, 700, 7 },
     };
 
     [Theory]
@@ -41,6 +46,11 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
     public void VerificationRows_MatchSingleRowSteps(string file, bool large, int promptLength, int drafts)
     {
         string path = Path.Combine(Home, "models", file);
+        if (!Directory.Exists(path) && file.StartsWith("hf-vllm/", StringComparison.Ordinal))
+        {
+            path = Path.Combine(Home, "models", "hf", Path.GetFileName(file));
+        }
+
         if (!File.Exists(path) && !Directory.Exists(path))
         {
             Assert.Skip($"{path} not present");

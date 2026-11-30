@@ -12,6 +12,25 @@ internal static partial class CpuOpSupport
         return CheckQuantizedMatMul(node, "MatMul", kDimension: 1, indexInput: null);
     }
 
+    /// <summary>Codebook product: f32 activations, static int codes, f16 / bf16 codebooks, float scales.</summary>
+    private static OpSupport CheckCodebookMatMul(Node node)
+    {
+        var ins = node.Inputs;
+        if (ins[0].Type != DataType.F32)
+        {
+            return OpSupport.No($"CodebookMatMul activations must be f32, got {ins[0].Type}");
+        }
+
+        if (!IsStatic(ins[1]) || !IsStatic(ins[2]) || !IsStatic(ins[3]))
+        {
+            return OpSupport.No("CodebookMatMul needs static codes, codebooks and scales");
+        }
+
+        return ins[1].Type is { Kind: DataTypeKind.Int, BlockBytes: 1 or 2 or 4 } && (ins[2].Type == DataType.F16 || ins[2].Type == DataType.BF16)
+            && (ins[3].Type == DataType.F16 || ins[3].Type == DataType.BF16 || ins[3].Type == DataType.F32)
+            ? OpSupport.Yes : OpSupport.No($"CodebookMatMul codes {ins[1].Type}, codebooks {ins[2].Type}, scales {ins[3].Type}");
+    }
+
     private static OpSupport CheckMatMulId(Node node)
     {
         return CheckQuantizedMatMul(node, "MatMulId", kDimension: 2, indexInput: node.Inputs[2]);

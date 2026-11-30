@@ -54,6 +54,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1</c>: weight rows per workgroup of the CUDA integer-dot matvec by bucket
 /// (<c>d</c> = dual gate / up), replacing the default rule for the listed buckets.</item>
 /// <item><c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>: extra macros for the integer-dot matvec's 2-8-row buckets (kernel experiments).</item>
+/// <item><c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT</c>: kernel families whose 16-byte vector loads declare 16-byte alignment on
+/// SPIR-V / Metal (matvecs, gemm_kq, the skinny GEMM, the integer-dot matvec, attention K / V; #189, common.slang <c>SL_A16_*</c>).</item>
 /// <item><c>SHARPLIGHT_MMQ=0|all|fmt,fmt</c>: weight formats whose prefill matmuls use the int8 tensor-core GEMM (q8_1
 /// activations, <c>mmq.slang</c>) instead of the f16 one: none, every supported format (q8_0, q4_k, q5_k, q6_k, iq4_nl, iq4_xs),
 /// or a list (default: iq4_nl, iq4_xs, and q8_0 for matmuls with N and K of at least 4096; an explicit list drops that size
@@ -171,6 +173,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NoSoftmaxWeightedSum { get; } = IsSet("SHARPLIGHT_NO_SOFTMAX_WSUM");
 
+    /// <summary>
+    /// Keeps large activation x activation products (bmm) on the f32 SIMT kernel instead of the split-f16 / single-product tensor-core
+    /// GEMM on operands split per call (<c>SHARPLIGHT_BMM_SPLIT_F16=0</c>, #464).
+    /// </summary>
+    public static bool BmmSplitHalf { get; } = IsNotZero("SHARPLIGHT_BMM_SPLIT_F16");
+
     /// <summary>Keeps large bmm grids on 64 x 64 tiles instead of 128 x 128 ones (<c>SHARPLIGHT_NO_BMM_LARGE_TILES=1</c>, #425).</summary>
     public static bool NoBmmLargeTiles { get; } = IsSet("SHARPLIGHT_NO_BMM_LARGE_TILES");
 
@@ -246,6 +254,12 @@ internal static class DiagnosticSwitches
     /// (off with <c>SHARPLIGHT_NO_CONCAT_IN_PLACE=1</c>).
     /// </summary>
     public static bool ConcatInPlace { get; } = !IsSet("SHARPLIGHT_NO_CONCAT_IN_PLACE");
+
+    /// <summary>
+    /// A channel concatenation of two parts read only by convolutions on conv_cm is not materialized: those convs read their
+    /// input channels from the two parts (RAFT's ConvGRU <c>cat([h, x])</c>; off with <c>SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1</c>).
+    /// </summary>
+    public static bool ConvConcatInputs { get; } = !IsSet("SHARPLIGHT_NO_CONV_CONCAT_INPUTS");
 
     /// <summary>Densifies channel-strided LayerNorm inputs for the row kernel instead of reading them in place (layernorm_cs).</summary>
     public static bool NoStridedLayerNorm { get; } = IsSet("SHARPLIGHT_NO_STRIDED_LAYERNORM");
@@ -620,6 +634,13 @@ internal static class DiagnosticSwitches
     public static IReadOnlyDictionary<string, int>? IntDotCudaRows { get; } = Read("SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE") is { } t
         ? t.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split(':')).ToDictionary(kv => kv[0], kv => int.Parse(kv[1], CultureInfo.InvariantCulture))
         : null;
+
+    /// <summary>
+    /// Kernel families whose 16-byte vector loads declare their 16-byte alignment on SPIR-V / Metal (<c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT</c>,
+    /// #189): NVIDIA's Vulkan compiler splits a load that declares only the element alignment into 4-byte loads. Empty by default.
+    /// </summary>
+    public static IReadOnlyList<string> AlignedLoads { get; } = (Read("SHARPLIGHT_ALIGNED_LOADS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(f => f.ToUpperInvariant()).ToArray();
 
     /// <summary>Extra macros for the integer-dot matvec at 2-8 rows (<c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> IntDotExtraMacros { get; } = (Read("SHARPLIGHT_MMVQ_MACROS") ?? "")
@@ -1169,9 +1190,10 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_ATTN_TAIL=0</c>: single-sequence prompt passes of the hand-written prefill attention keep the plain grid instead of
-    /// splitting the key ranges of the last wave's query tiles (<c>FN_TAIL</c>).
+    /// splitting the key ranges of the last wave's query tiles (<c>FN_TAIL</c>); <c>=1</c>: they split whatever gain the model of the
+    /// block scheduler predicts for the GPU (A/B runs); unset, the lowering's rule.
     /// </summary>
-    public static bool NativeAttentionTail { get; } = IsNotZero("SHARPLIGHT_ATTN_TAIL");
+    public static bool? NativeAttentionTail { get; } = Read("SHARPLIGHT_ATTN_TAIL") switch { "1" => true, "0" => false, _ => null };
 
     /// <summary><c>SHARPLIGHT_NORM_THREADS=n</c>: threads per workgroup of the fused row norms (experiments), or null for the default.</summary>
     public static int? RowNormThreads { get; } = Read("SHARPLIGHT_NORM_THREADS") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
@@ -1218,6 +1240,12 @@ internal static class DiagnosticSwitches
     /// 16-pixel fragments per subgroup, K per step: 32 double-buffered or 64 single-buffered); unset, the lowering chooses.
     /// </summary>
     public static int[]? ConvChannelsLastTile { get; } = Read("SHARPLIGHT_CONV_CL_TILE")?.Split(',').Select(v => int.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>
+    /// K per step of conv_cl's scaled form: <c>SHARPLIGHT_CONV_CL_SCALED_TBK=32|64</c> (32 double-buffered or 64 single-buffered); unset,
+    /// the lowering chooses (64 from 64-value reductions).
+    /// </summary>
+    public static int? ConvChannelsLastScaledTileK { get; } = Read("SHARPLIGHT_CONV_CL_SCALED_TBK") is { Length: > 0 } tbk ? int.Parse(tbk, CultureInfo.InvariantCulture) : null;
 
     /// <summary>Keeps conv_cm's channel-major reduction order for the split-f16 forms (no tap-major weights).</summary>
     public static bool ConvNoTapMajor { get; } = IsSet("SHARPLIGHT_CONV_NO_TAP_MAJOR");

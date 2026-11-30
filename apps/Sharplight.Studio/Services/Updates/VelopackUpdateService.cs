@@ -90,7 +90,7 @@ internal sealed class VelopackUpdateService : IUpdateService
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            _pending = null;
+            // The update found before stays offered, so it must stay downloadable.
             _logger.LogWarning(error, "Update check on channel {Channel} failed", channel ?? Channel);
             return IsMissingFeed(error) ? UpdateCheckResult.NoReleaseYet : UpdateCheckResult.Failed(error.Message);
         }

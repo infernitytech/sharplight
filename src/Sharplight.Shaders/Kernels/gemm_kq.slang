@@ -23,7 +23,9 @@
 // The two K halves' accumulators are summed through shared memory at the end. KQ_SPLIT > 1 splits the superblocks between the
 // workgroups of grid z: each writes its partial sums to slice z of part ([KQ_SPLIT][T][KQ_PN]), publishes them and counts its arrival in
 // arrivals[tile]; the last workgroup of a tile sums the slices in slice order (z = 0 first, from zero), stores the outputs and resets
-// the counter (every launch leaves the counters zero). Workgroups never wait for each other.
+// the counter (every launch leaves the counters zero). Workgroups never wait for each other. The slices are read and written coherently
+// (XWG_LOAD, SL_VULKAN_MEMORY_MODEL): tiles share cache lines where a tile's slice does not start on a line (N or T odd, N not a multiple
+// of the tile, the next slice's first row), and the sums of one tile may be in the L1 of an SM that reduces its neighbour.
 //
 // MULTI (2 or 3): the multi-output form over the concatenated rows of two or three matrices of one format and K (q / k / v), each with
 // its own output (dense rows of its width) and, with H_BIAS, its own bias: rows [0, MULTI_O1) are w's into y, [MULTI_O1, MULTI_O2)
@@ -274,7 +276,7 @@ uint4 kq_load16(uint64_t a, uint64_t end)
 {
     if (a + 16 <= end)
     {
-        return *(uint4*)a;
+        return KQ_U4(a);
     }
 
     uint4 v = uint4(0, 0, 0, 0);
@@ -579,7 +581,7 @@ void gemm_kq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     // The loads of half `half` of superblock sb's activations (both halves unless KQ_XHALF) and, with withW, of its weight windows.
     #define KQ_FETCH(set, sb, half, withW)                                                              \
     {                                                                                                   \
-        if (!KQ_X_NOXCOPY || (sb) == sb0) { [ForceUnroll] for (uint it = 0; it < KQ_XPT; it++) xr[set][it] = *(uint4*)(xRow[it] + uint64_t(sb) * 512 + (half) * 256); } \
+        if (!KQ_X_NOXCOPY || (sb) == sb0) { [ForceUnroll] for (uint it = 0; it < KQ_XPT; it++) xr[set][it] = KQ_U4(xRow[it] + uint64_t(sb) * 512 + (half) * 256); } \
         [ForceUnroll]                                                                                   \
         for (uint it = 0; it < KQ_WPT; it++)                                                            \
         {                                                                                               \
@@ -589,7 +591,7 @@ void gemm_kq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
                 if (KQ_ALIGNED)                                                                         \
                 {                                                                                       \
                     wr[set][it] = uint4(0, 0, 0, 0);                                                    \
-                    if ((KQ_BN * KQ_WCH) % KQ_THREADS == 0 || wRow[it] != 0) wr[set][it] = *(uint4*)src; \
+                    if ((KQ_BN * KQ_WCH) % KQ_THREADS == 0 || wRow[it] != 0) wr[set][it] = KQ_U4(src); \
                 }                                                                                       \
                 else                                                                                    \
                 {                                                                                       \
@@ -604,7 +606,7 @@ void gemm_kq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     #define KQ_FETCH_TAIL(set, it, src)                                                                 \
     {                                                                                                   \
         wr[set][it] = uint4(0, 0, 0, 0);                                                                \
-        if (wRow[it] != 0 && src + 16 <= wEnd[it]) wr[set][it] = *(uint4*)src;                          \
+        if (wRow[it] != 0 && src + 16 <= wEnd[it]) wr[set][it] = KQ_U4(src);                          \
         else if (wRow[it] != 0 && src < wEnd[it]) wr[set][it] = kq_load16(src, wEnd[it]);               \
     }
 #endif
@@ -776,11 +778,11 @@ void gemm_kq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
                     float* pr = p.part + (uint64_t(gid.z) * p.T + t) * KQ_PN;
                     if (col + 1 < KQ_PN)
                     {
-                        *(float2*)(pr + col) = float2(v[i][e], v[i][e + 1]);
+                        XWG_STORE((float2*)(pr + col), float2(v[i][e], v[i][e + 1]));
                     }
                     else if (col < KQ_PN)
                     {
-                        pr[col] = v[i][e];
+                        XWG_STORE(pr + col, v[i][e]);
                     }
                 }
             }
@@ -832,8 +834,8 @@ void gemm_kq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
             for (uint z = 0; z < KQ_SPLIT; z++)
             {
                 float* pr = p.part + (uint64_t(z) * p.T + t) * KQ_PN;
-                v0 += pr[min(col, uint(KQ_PN) - 1)];
-                v1 += pr[min(col + 1, uint(KQ_PN) - 1)];
+                v0 += XWG_LOAD(pr + min(col, uint(KQ_PN) - 1));
+                v1 += XWG_LOAD(pr + min(col + 1, uint(KQ_PN) - 1));
             }
 #else
             float v0 = v[i][e], v1 = v[i][e + 1];

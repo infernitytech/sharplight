@@ -1,9 +1,8 @@
 // One member of matvec_sk_multi (matmul.slang), included once per member inside its workgroup-uniform branch with
-// MVM_SGN (subgroups per team: the member's own MV_SK_SG), MVM_RN (rows per team: its MV_SK_ROWS), MVM_CHAIN (1: the explicit fma
-// chain of dot8, its MV_FMA_CHAIN), MVM_NM (its output rows), MVM_YS (its output row stride, Y_STRIDE), MVM_W (its weight rows), MVM_Y (its output) and MVM_WGI (the
+// MVM_SGN (subgroups per team: the member's own MV_SK_SG), MVM_RN (rows per team: its MV_SK_ROWS), MVM_NM (its output rows), MVM_YS (its output row stride, Y_STRIDE), MVM_W (its weight rows), MVM_Y (its output) and MVM_WGI (the
 // workgroup's index within the member) defined. A workgroup of 8 subgroups runs 8 / MVM_SGN teams; each team computes MVM_RN rows
 // exactly as one workgroup of the member's own matvec_sk launch: thread t of the team adds the steps t, t + 32 * MVM_SGN, ... in
-// order, then the subgroup sums and the team's partials are added in the same order, so every output equals that launch's.
+// order (by the explicit fma chain, as MV_FMA_CHAIN), then the subgroup sums and the team's partials are added in the same order, so every output equals that launch's.
 // MULTI_BIAS: MVM_B (its bias row) is added to each sum, as in the member's fused-bias matvec_sk launch.
 // MV_COLS > 1 (row-invariant buckets): each loaded weight step is applied to every row of x in turn, as in matvec_sk.
 {
@@ -31,15 +30,11 @@
                 for (int i = 0; i < MV_STEP_GROUPS; i++)
                 {
                     float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + step_x(u, i));
-                    float4 a = xp[0], b = xp[1];
+                    float4 a = MV_F4(xp), b = MV_F4(xp + 1);
                     [ForceUnroll]
                     for (int r = 0; r < MVM_RN; r++)
                     {
-#if MVM_CHAIN
                         acc[r][c] += dot8_chain(w[r][i], a, b);
-#else
-                        acc[r][c] += dot8_plain(w[r][i], a, b);
-#endif
                     }
                 }
             }
@@ -83,7 +78,6 @@
 }
 #undef MVM_SGN
 #undef MVM_RN
-#undef MVM_CHAIN
 #undef MVM_NM
 #undef MVM_YS
 #undef MVM_B

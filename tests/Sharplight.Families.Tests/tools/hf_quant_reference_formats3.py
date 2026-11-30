@@ -10,7 +10,8 @@ which this script extends with the formats of the third quantization round):
   Quark int4 / int8 / MXFP6  quark.torch.utils.pack unpackers (amd-quark 0.13), (q - zero point) * scale / element * 2^e in f32
   optimum-quanto       the library's dequantize() of each frozen weight with scale / shift as f32 (optimum-quanto 0.2.7)
   torchao              the tensors torchao held (qdata, scale, zero point) dequantized in f32 (torchao 0.18)
-  Marlin (GPTQ / AWQ)  hf_quant_reference_marlin.py (vLLM Marlin GEMM on an identity matrix); run it first
+  Marlin (GPTQ / AWQ)  hf_quant_reference_marlin.py (vLLM Marlin GEMM on an identity matrix, act-order too); run it first
+  AWQ exllama          hf_quant_reference_exllama.py (AutoAWQ's ExLlama post_init + the ExLlama kernel on an identity matrix); run it first
 """
 import os
 import sys
@@ -62,7 +63,16 @@ def marlin(directory, state):
         raise SystemExit(f"{path} missing: run hf_quant_reference_marlin.py first (vllm environment, GPU)")
     with safe_open(path, "pt") as f:
         for stem in sorted(f.keys()):
-            yield stem, f.get_tensor(stem), {stem + ".qweight", stem + ".scales", stem + ".g_idx", stem + ".workspace"}
+            yield stem, f.get_tensor(stem), {stem + ".qweight", stem + ".scales", stem + ".g_idx", stem + ".g_idx_sort_indices", stem + ".workspace"}
+
+
+def exllama(directory, state):
+    path = os.path.join(directory, "sharplight-reference", "exllama_weights.safetensors")
+    if not os.path.exists(path):
+        raise SystemExit(f"{path} missing: run hf_quant_reference_exllama.py first (vllm environment, GPU)")
+    with safe_open(path, "pt") as f:
+        for stem in sorted(f.keys()):
+            yield stem, f.get_tensor(stem), {stem + ".qweight", stem + ".scales", stem + ".qzeros"}
 
 
 def quark(state, quant):
@@ -110,10 +120,11 @@ def quanto(directory, state):
 
 
 def torchao(directory, state):
-    """torchao's dequantization (f32, from the tensors the library held when it saved the checkpoint)."""
+    """torchao's dequantization (from the tensors the library held when it saved the checkpoint, see mk_tiny_quantized_formats3.py)."""
     reference = torch.load(os.path.join(directory, "torchao-reference.pt"))
     for stem, weight in reference.items():
-        yield stem, weight, {stem + suffix for suffix in ("._weight_qdata", "._weight_scale", "._weight_zero_point")}
+        yield stem, weight, {stem + suffix for suffix in ("._weight_qdata", "._weight_scale", "._weight_zero_point", "._weight_scale_and_zero",
+                                                           "._weight_act_pre_scale")}
 
 
 previous = base.dequantized
@@ -127,6 +138,8 @@ def dequantized(directory, config):
         modules = awq_gemv_fast(state, quant)
     elif (quant.get("quant_method") == "awq" and quant.get("version") == "marlin") or quant.get("checkpoint_format") == "marlin":
         modules = marlin(directory, state)
+    elif quant.get("quant_method") == "awq" and quant.get("version") == "exllama":
+        modules = exllama(directory, state)
     elif quant.get("quant_method") == "torchao":
         modules = torchao(directory, state)
     elif quant.get("quant_method") == "quanto":

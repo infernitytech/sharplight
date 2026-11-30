@@ -567,11 +567,74 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
     return uint(*(uint8_t*)(uint64_t(table) + uint64_t(row >> 4) * 16 * rowBytes + 256 * (rowBytes / 17) + uint64_t(block) * 16 + (row & 15)));
 }
 
+// Accesses to data one workgroup of a launch writes and another one of the same launch reads (fused reductions: decode, gemm_kq, splitk).
+// On SPIR-V, fences alone do not make plain accesses visible across workgroups: an SM whose L1 holds the data's cache line (a neighbour in
+// the line was accessed there earlier) may read the old bytes (#433, RTX 4090). Kernels compiled with SL_VULKAN_MEMORY_MODEL
+// (SlangCompiler.VulkanMemoryModelMacro) make every store available and every load visible at device scope. On CUDA the fence makes plain
+// accesses visible; launches that read the data behind a barrier need neither.
+#ifndef SL_VULKAN_MEMORY_MODEL
+#define SL_VULKAN_MEMORY_MODEL 0
+#endif
+#if SL_VULKAN_MEMORY_MODEL
+#define XWG_LOAD(ptr) loadCoherent<4, MemoryScope.Device>(ptr)
+#define XWG_STORE(ptr, value) storeCoherent<4, MemoryScope.Device>(ptr, value)
+#define XWG_STORE_MATRIX(m, ptr, stride) (m).StoreCoherent<CoopMatMatrixLayout.RowMajor>(ptr, 0u, stride, MemoryScope.Device)
+#else
+#define XWG_LOAD(ptr) (*(ptr))
+#define XWG_STORE(ptr, value) *(ptr) = (value)
+#define XWG_STORE_MATRIX(m, ptr, stride) (m).Store<CoopMatMatrixLayout.RowMajor>(ptr, 0u, stride)
+#endif
+
 // 16 bytes from an address that is a multiple of 16 (an address CUDA C++ may read as one uint4). A plain `*(uint4*)p` goes to
 // SPIR-V as a load with the element alignment (`Aligned 4`), which NVIDIA's Vulkan compiler splits into four 4-byte loads: the
 // Q4_K gemm_cm2 tile [4096 → 14336] at 512 rows took 337 instead of 317 µs (RTX PRO 6000, #160, benchmarks.md section 139).
 // Other targets: a plain load.
 #define LOAD16A(p) loadAligned<16>((uint4*)(p))
+#define LOAD16AF(p) loadAligned<16>((float4*)(p))
+
+// Opt-in 16-byte-aligned loads outside the GEMM fetch paths (#189), one switch per kernel family so each can be measured on its
+// own: SL_A16_MV (matmul.slang matvecs), SL_A16_KQ (gemm_kq), SL_A16_SK (matmul_skinny), SL_A16_MQ (mmvq int-dot matvecs),
+// SL_A16_ATT (attention K / V loads). Set through SHARPLIGHT_ALIGNED_LOADS=MV,KQ,... (SPIR-V and Metal compiles only; CUDA C++
+// reads `*(uint4*)p` as one 16-byte load already). Off, each such load (MV_U4, KQ_U4, ...) is the plain `*(T*)p` of before. Only expressions that
+// the CUDA provider reads as a vector of the same size take them (CUDA faults on a misaligned vector load, so they are aligned);
+// the *_U4A forms take a compile-time alignment (Q8R_ALIGN) and declare 16 only where it holds (LOAD_U4_ALIGNED).
+#if defined(SL_A16_MV) && SL_A16_MV
+#define MV_U4(p) LOAD16A(p)
+#define MV_U4A(p, align) LOAD_U4_ALIGNED(p, align)
+#define MV_F4(p) LOAD16AF(p)
+#else
+#define MV_U4(p) (*(uint4*)(p))
+#define MV_U4A(p, align) (*(uint4*)(p))
+#define MV_F4(p) (*(float4*)(p))
+#endif
+#if defined(SL_A16_KQ) && SL_A16_KQ
+#define KQ_U4(p) LOAD16A(p)
+#else
+#define KQ_U4(p) (*(uint4*)(p))
+#endif
+#if defined(SL_A16_SK) && SL_A16_SK
+#define SK_U4(p) LOAD16A(p)
+#define SK_F4(p) LOAD16AF(p)
+#else
+#define SK_U4(p) (*(uint4*)(p))
+#define SK_F4(p) (*(float4*)(p))
+#endif
+#if defined(SL_A16_MQ) && SL_A16_MQ
+#define MQ_U4(p) LOAD16A(p)
+#define MQ_U4A(p, align) LOAD_U4_ALIGNED(p, align)
+#define MQ_F4(p) LOAD16AF(p)
+#else
+#define MQ_U4(p) (*(uint4*)(p))
+#define MQ_U4A(p, align) (*(uint4*)(p))
+#define MQ_F4(p) (*(float4*)(p))
+#endif
+#if defined(SL_A16_ATT) && SL_A16_ATT
+#define ATT_U4(p) LOAD16A(p)
+#define ATT_F4(p) LOAD16AF(p)
+#else
+#define ATT_U4(p) (*(uint4*)(p))
+#define ATT_F4(p) (*(float4*)(p))
+#endif
 
 // Start of row `row`. The address is computed on integers: NVIDIA's driver truncates a 64-bit OpPtrAccessChain index on a byte
 // pointer to 32 bits, which breaks rows that start 4 GiB or more into a table.

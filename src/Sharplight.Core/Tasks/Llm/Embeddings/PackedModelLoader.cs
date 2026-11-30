@@ -21,7 +21,7 @@ internal static class PackedModelLoader
         bool halve = HalfPrecisionMatrices.Enabled(o.HalfPrecisionMatrices, o.Devices);
         var (def, source) = loader.Load(path, [], adapter, progress: null, o.Log, CancellationToken.None, halve ? HalfPrecisionMatrices.Transform : null);
         var tok = TokenizerFactory.Create(TokenizerData.FromMetadata(def.SourceMetadata));
-        o.Log?.Invoke($"Loaded {def.Name} ({def.Architecture}): {def.Weights.Count} tensors, {def.Weights.Values.Sum(w => w.ByteSize) / 1e9:F2} GB, vocab {tok.VocabSize} [{sw.ElapsedMilliseconds} ms]");
+        o.Log?.Invoke($"Loaded {def.Name} ({def.Architecture}): {def.Weights.Count} tensors, {def.WeightBytes / 1e9:F2} GB, vocab {tok.VocabSize} [{sw.ElapsedMilliseconds} ms]");
         return (def, source, tok);
     }
 }
