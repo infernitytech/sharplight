@@ -57,13 +57,13 @@ internal sealed class VisualRetrievalHfMapping : IHfArchitectureMapping
         using var vlm = Vlm(config)!;
         bool paligemma = Mapping(vlm.ModelType) == s_paligemma;
         string pad = Pad(directory, paligemma ? "<pad>" : "<|endoftext|>");
-        metadata[CanonicalKeys.LateInteractionImagePrompt] = ProcessorSetting(directory, "visual_prompt_prefix") is { } prompt
+        metadata[CanonicalKeys.LateInteractionImagePrompt] = HfProcessorSettings.Text(directory, "visual_prompt_prefix") is { } prompt
             ? paligemma ? $"<image><bos>{prompt}\n" : prompt
             : paligemma ? "<image><bos>Describe the image.\n"
             : "<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>Describe the image.<|im_end|><|endoftext|>";
         metadata[CanonicalKeys.LateInteractionQueryStart] = paligemma ? "<bos>" : "";
         // ColPaliProcessor's own default; released checkpoints say "Query: " (sentence_bert_config.json).
-        metadata[CanonicalKeys.LateInteractionQueryPrefix] = ProcessorSetting(directory, "query_prefix") ?? (paligemma ? "Question: " : "Query: ");
+        metadata[CanonicalKeys.LateInteractionQueryPrefix] = HfProcessorSettings.Text(directory, "query_prefix") ?? (paligemma ? "Question: " : "Query: ");
         metadata[CanonicalKeys.LateInteractionQuerySuffix] = string.Concat(Enumerable.Repeat(pad, AugmentationTokens)) + "\n";
         metadata[CanonicalKeys.EmbeddingPooling] = "none";
         metadata[CanonicalKeys.EmbeddingNormalize] = true;
@@ -125,25 +125,6 @@ internal sealed class VisualRetrievalHfMapping : IHfArchitectureMapping
 
     private static HfConfig? Vlm(HfConfig config)
         => config.Root.TryGetProperty("vlm_config", out var vlm) && vlm.ValueKind == JsonValueKind.Object ? HfConfig.Parse(vlm.GetRawText(), config.Directory) : null;
-
-    /// <summary>A processor argument: <c>processor_config.json</c>'s, else the sentence-transformers module's <c>processor_kwargs</c> (<c>sentence_bert_config.json</c>); null = the class default.</summary>
-    private static string? ProcessorSetting(string directory, string key)
-    {
-        return Read(Path.Combine(directory, "processor_config.json"), root => root)
-            ?? Read(Path.Combine(directory, "sentence_bert_config.json"), root => root.TryGetProperty("processor_kwargs", out var kwargs) ? kwargs : default);
-
-        string? Read(string path, Func<JsonElement, JsonElement> select)
-        {
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-
-            using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
-            var settings = doc.RootElement.ValueKind == JsonValueKind.Object ? select(doc.RootElement) : default;
-            return settings.ValueKind == JsonValueKind.Object && settings.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        }
-    }
 
     // The tokenizer's padding token (the augmentation token of the processors), or the family's.
     private static string Pad(string directory, string fallback)

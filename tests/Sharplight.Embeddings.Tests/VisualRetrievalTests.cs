@@ -5,7 +5,7 @@ using Sharplight.Vision;
 namespace Sharplight.Embeddings.Tests;
 
 /// <summary>
-/// Visual late interaction (ColPali, ColQwen2, ColQwen2.5) against transformers (Fixtures/visual-*.json from
+/// Visual late interaction (ColPali, ColQwen2, ColQwen2.5, ColModernVBERT) against transformers (Fixtures/visual-*.json from
 /// Fixtures/make_visual_retrieval_reference.py, CPU f32): identical token ids of queries and pages, per-vector cosine, MaxSim scores of every
 /// query against every page. Skipped when a model is missing.
 /// </summary>
@@ -21,6 +21,9 @@ public class VisualRetrievalTests
     private const string ColPali = "colpali-v1.3-hf";
     private const string ColQwen2 = "colqwen2-v1.0-hf";
     private const string ColQwen25 = "colqwen2.5-v0.2-hf";
+    private const string ColModernVBert = "colmodernvbert-hf";
+    // The release (sentence-transformers layout); colmodernvbert-hf is the same weights in transformers' layout and has the references.
+    private const string ColModernVBertMerged = "colmodernvbert-merged";
 
     // Compared page rows that may fall below 0.99 with F32 products: the rows that hinge on the resampler (see the remarks).
     private static int ResamplerRows(string model) => model == ColQwen25 ? 1 : 0;
@@ -30,6 +33,8 @@ public class VisualRetrievalTests
         { ColPali, "hf", "cpu" }, { ColPali, "hf", "vulkan" }, { ColPali, "hf", "vulkan-f32" }, { ColPali, "slm", "vulkan" },
         { ColQwen2, "hf", "cpu" }, { ColQwen2, "hf", "vulkan" }, { ColQwen2, "hf", "vulkan-f32" }, { ColQwen2, "slm", "vulkan" },
         { ColQwen25, "hf", "cpu" }, { ColQwen25, "hf", "vulkan" }, { ColQwen25, "hf", "vulkan-f32" }, { ColQwen25, "slm", "vulkan" },
+        { ColModernVBert, "hf", "cpu" }, { ColModernVBertMerged, "hf", "cpu" }, { ColModernVBertMerged, "slm", "cpu" },
+        { ColModernVBertMerged, "hf", "vulkan" }, { ColModernVBertMerged, "hf", "vulkan-f32" }, { ColModernVBertMerged, "slm", "vulkan" },
     };
 
     private static ImageInput Page(int index)
@@ -45,7 +50,7 @@ public class VisualRetrievalTests
         string path = Env.Hf(model);
         Env.RequireModel(path);
         var slot = Env.Device(device == "cpu" ? "cpu" : "vulkan");
-        var reference = Env.Reference("visual-" + model);
+        var reference = Env.Reference("visual-" + (model == ColModernVBertMerged ? ColModernVBert : model));
         var ct = TestContext.Current.CancellationToken;
         string? package = null;
         try
@@ -69,6 +74,14 @@ public class VisualRetrievalTests
             var (queryCos, _, _, _) = Compare(q.Embeddings, reference.GetProperty("query_tokens"), reference.GetProperty("query_vectors"), 1, "query");
             var (pageCos, meanCos, pageMins, pageRows) = Compare(p.Embeddings, reference.GetProperty("page_tokens"), reference.GetProperty("page_vectors"),
                 reference.GetProperty("row_step").GetInt32(), "page");
+            if (reference.TryGetProperty("document_tokens", out var documentTokens))
+            {
+                // Text documents that are not encoded like queries.
+                var d = await m.EmbedDocumentsAsync(queries, cancellationToken: ct);
+                var (documentCos, _, _, _) = Compare(d.Embeddings, documentTokens, reference.GetProperty("document_vectors"), 1, "document");
+                Assert.True(documentCos > 0.999, $"text document min cosine {documentCos:F6}");
+            }
+
             var scores = reference.GetProperty("scores").EnumerateArray().Select(Env.Floats).ToList();
             double maxScoreError = 0;
             for (int i = 0; i < queries.Count; i++)
@@ -84,7 +97,7 @@ public class VisualRetrievalTests
 
             double unresizedCos = pageMins[^1];
             var outliers = pageRows.Where(c => c < 0.99).ToList();
-            double restMean = pageRows.Where(c => c >= 0.99).Average();
+            double restMean = pageRows.Where(c => c >= 0.99).DefaultIfEmpty(0).Average();
             string summary = $"minCos query={queryCos:F6} page={pageCos:F6} ({string.Join(" ", pageMins.Select(c => c.ToString("F4")))}) unresized={unresizedCos:F6} meanCos page={meanCos:F6} (without rows < 0.99: {restMean:F6}, {outliers.Count} rows) alone={aloneCos:F6} maxScoreErr={maxScoreError:F5}";
             Env.Summary[$"visual {model} {format} {device}"] = summary;
             TestContext.Current.TestOutputHelper?.WriteLine(summary);

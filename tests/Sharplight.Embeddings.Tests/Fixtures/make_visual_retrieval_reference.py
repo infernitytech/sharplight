@@ -1,13 +1,16 @@
-"""Reference outputs of visual late-interaction retrievers (ColPali, ColQwen2, ColQwen2.5) for Sharplight.Embeddings.Tests (VisualRetrievalTests).
+"""Reference outputs of visual late-interaction retrievers (ColPali, ColQwen2, ColQwen2.5, ColModernVBERT) for Sharplight.Embeddings.Tests (VisualRetrievalTests).
 
 Run with a Python environment that has torch, torchvision, transformers 5 and pillow (CPU, f32; ColPali needs ~12 GB):
 ColQwen2.5: colqwen2.5-v0.2-hf is vidore/colqwen2.5-v0.2 merged into vidore/colqwen2.5-base (merge_colqwen_adapter.py; or Sahil-Kabir/colqwen2.5-v0.2-hf).
+ColModernVBERT: colmodernvbert-hf is ModernVBERT/colmodernvbert-merged renamed to transformers' layout (convert_colmodernvbert.py).
     python make_visual_retrieval_reference.py [MODELS_DIR] [OUT_DIR] [model ...]
 MODELS_DIR defaults to ~/models/hf, OUT_DIR to the directory of this script.
 
 Draws the page images (visual-page-*.png; existing files are kept) and writes, per model, the token ids, the normalized vectors of the queries,
 every ROW_STEP-th vector of the pages (5 decimals; a page has about 1000 rows) and the MaxSim score of every query against every page (all rows).
-Query texts are encoded with the checkpoint's query prefix ("Query: ", which ColPali's sentence_bert_config.json sets).
+Query texts are encoded with the checkpoint's query prefix ("Query: ", which ColPali's sentence_bert_config.json sets; none for ColModernVBERT).
+ColModernVBERT resizes with Pillow's Lanczos filter (Idefics3ImageProcessorPil; torchvision has no Lanczos for tensors), so it needs no torchvision.
+Its text documents (the queries again) go without augmentation tokens, as its sentence-transformers chat template writes them.
 
 Positions of ColQwen2 (and ColQwen2.5): transformers' ColQwen2ForRetrieval passes only inputs_embeds to the language model, which then numbers image rows
 consecutively; colpali-engine, which trained the checkpoint, computes the M-RoPE positions (get_rope_index). The reference uses the latter,
@@ -87,20 +90,27 @@ def maxsim(q, d):
     return float((q @ d.T).max(dim=1).values.sum())
 
 
+def modernvbert_processor(path):
+    from transformers import AutoTokenizer, ColModernVBertProcessor, Idefics3ImageProcessorPil
+    return ColModernVBertProcessor(image_processor=Idefics3ImageProcessorPil.from_pretrained(path), tokenizer=AutoTokenizer.from_pretrained(path))
+
+
 def reference(name):
     path = os.path.join(MODELS, name)
     if not os.path.isdir(path):
         print("skip", name)
         return
-    from transformers import AutoProcessor, ColPaliForRetrieval, ColQwen2ForRetrieval
-    paligemma = json.load(open(os.path.join(path, "config.json")))["model_type"] == "colpali"
-    processor = AutoProcessor.from_pretrained(path, query_prefix="Query: ")
-    cls = ColPaliForRetrieval if paligemma else ColQwen2ForRetrieval
+    from transformers import AutoProcessor, ColModernVBertForRetrieval, ColPaliForRetrieval, ColQwen2ForRetrieval
+    model_type = json.load(open(os.path.join(path, "config.json")))["model_type"]
+    qwen = model_type == "colqwen2"
+    modernvbert = model_type == "colmodernvbert"
+    processor = modernvbert_processor(path) if modernvbert else AutoProcessor.from_pretrained(path, query_prefix="Query: ")
+    cls = {"colpali": ColPaliForRetrieval, "colqwen2": ColQwen2ForRetrieval, "colmodernvbert": ColModernVBertForRetrieval}[model_type]
     m = cls.from_pretrained(path, dtype=torch.float32).eval()
 
     def embed(inputs, consecutive=False):
         inputs = {k: v for k, v in inputs.items() if k not in ("labels",)}
-        if not paligemma and not consecutive and "pixel_values" in inputs:
+        if qwen and not consecutive and "pixel_values" in inputs:
             types = (inputs["input_ids"] == m.config.vlm_config.image_token_id).int()
             inputs["position_ids"], _ = m.vlm.get_rope_index(inputs["input_ids"], mm_token_type_ids=types,
                                                              image_grid_thw=inputs["image_grid_thw"], attention_mask=inputs["attention_mask"])
@@ -113,7 +123,7 @@ def reference(name):
     p = [embed(i) for i in p_inputs]
     scores = [[maxsim(a, b) for b in p] for a in q]
     print(name, "scores", scores)
-    if not paligemma:
+    if qwen:
         consecutive = [embed(i, consecutive=True) for i in p_inputs]
         print("  consecutive image positions", [[maxsim(a, b) for b in consecutive] for a in q])
     result = {
@@ -125,11 +135,15 @@ def reference(name):
         "page_vectors": [[r(v) for v in e[::ROW_STEP]] for e in p],
         "scores": [[round(s, 5) for s in row] for row in scores],
     }
+    if modernvbert:
+        d_inputs = [processor.tokenizer(t, return_tensors="pt") for t in QUERIES]
+        result["document_tokens"] = [i["input_ids"][0].tolist() for i in d_inputs]
+        result["document_vectors"] = [[r(v) for v in embed({k: v for k, v in i.items() if k != "token_type_ids"})] for i in d_inputs]
     with open(os.path.join(OUT, f"visual-{name}.json"), "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
     print("wrote", name, [len(t) for t in result["page_tokens"]])
 
 
-for n in ["colpali-v1.3-hf", "colqwen2-v1.0-hf", "colqwen2.5-v0.2-hf"]:
+for n in ["colpali-v1.3-hf", "colqwen2-v1.0-hf", "colqwen2.5-v0.2-hf", "colmodernvbert-hf"]:
     if not ONLY or n in ONLY:
         reference(n)

@@ -69,7 +69,7 @@ namespace Sharplight.Architectures;
 /// unweighted q/k norm to the flagged layers. Chunked attention <c>attention.chunk_size</c> with <c>attention.chunk_layers</c> (Llama 4)
 /// limits each query to the keys of its own chunk. <c>rope.local_freq_factors</c> (bool): sliding layers use <c>rope.freq_factors</c> too (gpt-oss).</item>
 /// <item><c>embedding_scale</c> (token embeddings are multiplied by it, default 1; Gemma sqrt(hidden_size)),
-/// <c>embedding_norm</c> (bool: a weight-less RMS norm is applied to the (scaled) token embeddings),
+/// <c>embedding_norm</c> (bool: a weight-less RMS norm is applied to the (scaled) token embeddings), <c>embedding_norm.media</c> (bool: <c>embedding_norm.weight</c> normalizes media rows too, ModernVBERT),
 /// <c>logit_scale</c> (logits are multiplied by it, default 1, before the soft cap),
 /// <c>final_logit_softcap</c> (logits = cap·tanh(logits/cap), 0 = off).</item>
 /// <item>Per-layer variations (all optional int[] with <c>layer_count</c> entries, defaults from the scalar keys):

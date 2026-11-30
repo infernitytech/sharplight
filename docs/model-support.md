@@ -5016,7 +5016,7 @@ are read on the host (1e-5). Max error (MaxSim for ColBERT, weights for sparse; 
 | answerai-colbert-small-v1 | 0.0004 (1.000000) | 0.0003 (1.000000) |
 | GTE-ModernColBERT-v1 | 0.0003 (1.000000) | 0.0003 (1.000000) |
 
-### 35.2 Visual late interaction: ColPali, ColQwen2 and ColQwen2.5 (2026-11-30, issues #221, #529)
+### 35.2 Visual late interaction: ColPali, ColQwen2, ColQwen2.5 and ColModernVBERT (2026-11-30, issues #221, #529, #560)
 
 Document pages as images: `IVisualDocumentEmbedder : IMultiVectorEmbedder` adds `EmbedImagesAsync(images)`; queries and scoring as for ColBERT.
 
@@ -5069,7 +5069,30 @@ row is ≥ 0.99 here too. `VisualRetrievalTests` allows that one row on ColQwen2
 milder than ColQwen2's (other pages ≥ 0.9997, MaxSim error 0.012 vs 0.038). The base model is Qwen2.5-VL-3B-Instruct (Qwen Research licence,
 non-commercial), so no catalog entry was added.
 
-Not done (follow-up issues): ColModernVBERT (#560), Qwen3-VL based retrievers with DeepStack towers (#561), ColQwen2.5 on Vulkan (#562).
+ColModernVBERT (#560, MIT, 250M parameters): `ColModernVBertHfMapping` (the `ModernBertHfMapping` text model, bidirectional; the SigLIP tower on
+Idefics3 tiles with pixel shuffle and a linear projection, `ModernVBertVisionHfMapping`, the first HF import of such a tower) reads two layouts:
+the release ModernVBERT/colmodernvbert-merged (sentence-transformers: a `modernvbert` config, the projection in `1_Dense` and again as
+`custom_text_proj.*`) and transformers' `colmodernvbert` (`vlm.*`, `embedding_proj_layer.*`; `Fixtures/convert_colmodernvbert.py` renames the release
+into it, transformers loads the result strictly). Other `modernvbert` folders (the base model, the single-vector retrievers) are refused.
+
+- Prompts (ColModernVBertProcessor): pages `[CLS]<|begin_of_text|>User:` the tiled image `Describe the image.<end_of_utterance>\nAssistant:[SEP]`
+  (`<|begin_of_text|>` is no token here and stays text), queries `[CLS]` text, ten `<end_of_utterance>`, `[SEP]`, without a prefix. Text
+  documents have no augmentation tokens (the release's sentence-transformers chat template): key `late_interaction.document_suffix`.
+- Every page is resized to a longest side of 2048 (Pillow's Lanczos), so even small pages take up to 17 views of 64 rows (1149 rows for a square
+  page). The reference uses `Idefics3ImageProcessorPil`; torchvision has no Lanczos for tensors.
+- ModernBERT normalizes its input rows after the image rows replaced the placeholders, so the media rows take `embedding_norm` too
+  (`decoder.embedding_norm.media`). Without it text is exact and page rows are at cosine 0.2.
+
+| Model | Run | Query min cos | Page min cos | Max MaxSim error |
+|---|---|---|---|---|
+| colmodernvbert-merged | CPU | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-merged | CPU, `.slm` | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-hf | CPU | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-merged | GPU lowering, Vulkan on llvmpipe (F32 products) | 1.000000 | 1.000000 | 0.0001 |
+
+Token ids of queries, text documents and pages are identical. The GPUs were not run (no GPU in that session; follow-up #564, with the catalog entry).
+
+Not done (follow-up issues): Qwen3-VL based retrievers with DeepStack towers (#561), ColQwen2.5 on Vulkan (#562).
 
 ## 36. 3D: TripoSR (2026-11-28, issue #27)
 

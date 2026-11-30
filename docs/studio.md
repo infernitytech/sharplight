@@ -702,7 +702,7 @@ model's kind:
   fine for a local folder). The score shown is MaxSim divided by the number of query vectors (the mean best cosine). A passage longer
   than the model's document length (180 tokens for colbertv2.0, 300 for answerai / GTE-ModernColBERT) is encoded in pieces whose vectors
   are joined, at most 1,024 vectors per passage, so the whole passage is searchable. The index summary says *(token vectors)*.
-- *Page images* (ColPali, ColQwen2: `IVisualDocumentEmbedder`, e.g. vidore/colqwen2-v1.0-hf). Such a model also indexes the folder's image
+- *Page images* (ColPali, ColQwen2, ColModernVBERT: `IVisualDocumentEmbedder`, e.g. vidore/colqwen2-v1.0-hf). Such a model also indexes the folder's image
   files (PNG, JPEG, WebP, BMP, GIF up to 64 MB: scans, screenshots, exported slides), one entry per file with all its vectors (about 1,000
   of 128 dimensions, 260 KB per page); text documents are indexed as above. Results show a thumbnail; *Keyword* search matches the file
   name, *Rerank results* orders the text passages and leaves page images in their places, and *Ask* attaches

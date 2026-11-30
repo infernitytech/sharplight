@@ -436,13 +436,13 @@ internal static class ModelInspector
 
     /// <summary>
     /// The kind of a ColBERT or SPLADE checkpoint folder, or null: Stanford ColBERT checkpoints declare the <c>HF_ColBERT</c> architecture
-    /// (ColPali / ColQwen2 theirs),
-    /// PyLate models score by <c>MaxSim</c> in <c>config_sentence_transformers.json</c> (both <see cref="ModelKinds.MultiVectorEmbedding"/>), and
+    /// (ColPali / ColQwen2 / ColModernVBERT theirs),
+    /// PyLate models score by <c>MaxSim</c> in <c>config_sentence_transformers.json</c>, sentence-transformers 6 says <c>MultiVectorEncoder</c> there (all <see cref="ModelKinds.MultiVectorEmbedding"/>), and
     /// sentence-transformers SparseEncoder folders pool with <c>SpladePooling</c> in <c>modules.json</c> (<see cref="ModelKinds.SparseEmbedding"/>).
     /// </summary>
     internal static string? RetrievalKindOfFolder(string directory, IReadOnlyList<string> architectures)
     {
-        if (architectures.Any(name => name is "HF_ColBERT" or "ColPaliForRetrieval" or "ColQwen2ForRetrieval")
+        if (architectures.Any(name => name is "HF_ColBERT" or "ColPaliForRetrieval" or "ColQwen2ForRetrieval" or "ColModernVBertForRetrieval")
             || File.Exists(System.IO.Path.Combine(directory, "artifact.metadata")) && architectures.Any(name => name.Contains("ColBERT", StringComparison.OrdinalIgnoreCase)))
         {
             return ModelKinds.MultiVectorEmbedding;
@@ -454,9 +454,7 @@ internal static class ModelInspector
             if (File.Exists(sentenceTransformers))
             {
                 using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(sentenceTransformers));
-                if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
-                    && document.RootElement.TryGetProperty("similarity_fn_name", out var similarity) && similarity.ValueKind == System.Text.Json.JsonValueKind.String
-                    && string.Equals(similarity.GetString(), "MaxSim", StringComparison.OrdinalIgnoreCase))
+                if (Declares(document.RootElement, "similarity_fn_name", "MaxSim") || Declares(document.RootElement, "model_type", "MultiVectorEncoder"))
                 {
                     return ModelKinds.MultiVectorEmbedding;
                 }
@@ -475,6 +473,10 @@ internal static class ModelInspector
 
         return null;
     }
+
+    private static bool Declares(System.Text.Json.JsonElement root, string key, string value)
+        => root.ValueKind == System.Text.Json.JsonValueKind.Object && root.TryGetProperty(key, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
+           && string.Equals(v.GetString(), value, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The Hugging Face <c>model_type</c> values of the bidirectional encoders Sharplight imports as embedding models and cross-encoder rerankers.</summary>
     // The original checkpoint of Dia (the dia package's layout): a data section with the delay pattern and a model section with the decoder, and no model_type.
