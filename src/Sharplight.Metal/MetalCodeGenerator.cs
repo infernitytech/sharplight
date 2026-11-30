@@ -81,6 +81,7 @@ internal sealed class MetalCodeGenerator
             ComputeUnits = ComputeUnits,
             CrossWorkgroupFences = false,
             Cache = cache,
+            MatMulInputStatistics = (device as MetalDevice)?.Options.MatMulInputStatistics,
         });
         kernels = [.. program.Launches.Concat(program.ResetLaunches).SelectMany(l => l.Variants).Select(v => v.Kernel).DistinctBy(k => k.CacheKey)];
         if (DiagnosticSwitches.LoadTiming)

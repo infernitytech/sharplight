@@ -99,11 +99,46 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             }
 
             RunLaunches(program.ResetLaunches);
+            if (program.InputStatistics.Count > 0)
+            {
+                ZeroInputStatistics([.. program.InputStatistics.Select(st => st.Buffer)]);
+                _inputStatistics = InputStatisticsReadback.Register(program, FlushInputStatistics);
+            }
         }
         catch
         {
             Dispose();
             throw;
+        }
+    }
+
+    /// <summary>The registration of the segment's input statistics with their collector (<see cref="KernelProgram.InputStatistics"/>), or null.</summary>
+    private IDisposable? _inputStatistics;
+
+    /// <summary>
+    /// Adds the device sums of the input statistics to their entries and zeroes them (<see cref="Runtime.MatMulInputStatistics.Flush"/>).
+    /// Executions wait for their command buffers and the buffers are in shared storage, so the sums are read in place.
+    /// </summary>
+    private void FlushInputStatistics()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        FlushInputStatisticsNow();
+    }
+
+    private void FlushInputStatisticsNow()
+    {
+        InputStatisticsReadback.AddTo(_program, (b, bytes) => new ReadOnlySpan<byte>(_alloc[b].Contents, bytes.Length).CopyTo(bytes), ZeroInputStatistics);
+    }
+
+    private void ZeroInputStatistics(IReadOnlyList<BufferDecl> buffers)
+    {
+        foreach (var b in buffers)
+        {
+            new Span<byte>(_alloc[b].Contents, checked((int)b.Bytes)).Clear();
         }
     }
 
@@ -771,6 +806,13 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
 
         _streaming = null;
         // Every execution waits for its command buffers, so no work of this segment is in flight.
+        if (_inputStatistics is not null)
+        {
+            FlushInputStatisticsNow();
+            _inputStatistics.Dispose();
+            _inputStatistics = null;
+        }
+
         _recorded.Clear();
         foreach (var (b, a) in _alloc)
         {
