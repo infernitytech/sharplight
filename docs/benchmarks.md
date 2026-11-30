@@ -28337,3 +28337,54 @@ SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplig
 bench/results/s248/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl
 ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --profile
 ```
+
+## 249. Coherent K-split slices in gemm_kq and the fused split-K GEMMs on Vulkan (#445): Q4_K_M decode steps of 9-64 rows cost 0-2.5 % more GPU time, the split itself saves 10-16 % (Qwen3-0.6B, RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+
+Follow-up of #433. `gemm_kq` with `KQ_SPLIT` > 1 and the fused split-K reduction (`splitk.slang`) have the same hand-over as the fused decode
+combine: workgroups write partial slices, the last one to arrive sums them. No wrong output was observed here; the change is preventive.
+
+* Exposure: Vulkan splits by default (`NativeKQuantSplit`): on 188 SMs the projections of Qwen3-0.6B and the smaller grids of
+  Qwen3-8B. Tiles share cache lines where a slice row does not start on a line (N or T·N not a multiple of the line, the 2 N columns of a
+  dual launch, a scratch offset) and an SM that reduced a neighbouring tile may hold the line. No alignment argument covers all shapes.
+* Change: `XWG_LOAD` / `XWG_STORE` / `XWG_STORE_MATRIX` (common.slang): `loadCoherent` / `storeCoherent` / `CoopMat.StoreCoherent` at device
+  scope when the kernel is compiled for the Vulkan memory model, plain otherwise (CUDA, Metal). Attention's `decode` uses them too.
+  Without `LoweringOptions.CrossWorkgroupFences` the K-quant GEMM does not split and the fused reductions are off.
+
+### 249.1 Decode steps
+
+BatchBench, 64 slots, depth 256, greedy, 100 steps, GPU ms (minimum of a run), main vs branch, three pairs (the second in reverse order),
+NVIDIA Vulkan, driver 610.57, desktop on the same GPU (`bench/results/s249/ab.sh`):
+
+| model | rows | main | branch |
+|---|---|---|---|
+| Qwen3-0.6B Q4_K_M | 9 | 1.83 / 1.83 / 1.83 | 1.86 / 1.86 / 1.86 |
+| | 16 | 1.95 / 1.94 / 1.95 | 1.98 / 1.98 / 1.97 |
+| | 32 | 2.64 / 2.65 / 2.65 | 2.70 / 2.71 / 2.70 |
+| | 48 | 3.54 / 3.55 / 3.54 | 3.61 / 3.61 / 3.61 |
+| | 64 | 4.57 / 4.59 / 4.56 | 4.66 / 4.67 / 4.67 |
+| Qwen3-8B Q4_K_M | 9 | 6.59 / 6.68 / 6.71 | 6.66 / 6.68 / 6.71 |
+| | 16 | 7.20 / 7.36 / 7.35 | 6.94 / 7.34 / 7.33 |
+| | 32 | 10.39 / 10.59 / 10.61 | 10.40 / 10.63 / 10.77 |
+| | 48 | 13.42 / 13.68 / 13.74 | 13.69 / 13.79 / 13.97 |
+| | 64 | 16.80 / 17.05 / 17.13 | 17.11 / 17.24 / 17.33 |
+
+The 8B drifts upwards over the runs, so the pairs differ by about as much as the two builds do; the 0.6B is stable.
+
+### 249.2 Forms (`pair_loads.txt`, GPU ms min of three rounds, Qwen3-0.6B, other run and clocks than 249.1)
+
+| form | 16 | 32 | 48 | 64 |
+|---|---|---|---|---|
+| main (plain accesses) | 1.90 | 2.56 | 3.38 | 4.37 |
+| coherent (this change) | 1.93 | 2.61 | 3.44 | 4.46 |
+| coherent, slices read in column pairs | 1.93 | 2.61 | 3.44 | 4.46 |
+| no split (`SHARPLIGHT_NATIVE_KQ_SPLIT=1`) | 2.28 | 2.98 | 3.82 | 4.96 |
+
+Reading column pairs gains nothing and was dropped. Not splitting costs 11-18 % against the coherent form, so the split stays (Qwen3-8B, first
+round: 8.50 vs 6.91 at 16 rows, 18.97 vs 16.86 at 64; its later rounds are noisy).
+
+The note of §61 that the fused `gemm_fp8` returned a few wrong elements on NVIDIA Vulkan fits the same cause; it stays CUDA-only
+(not re-tested here). The RTX 4090, where #433 failed, was not measured.
+
+Tests: `CrossWorkgroupAccessCodeTests` (SPIR-V of both kernels has coherent loads and stores; no K split without
+`CrossWorkgroupFences`; no device), `KQuantDecodeGemmTests` / `FusionTests` / the MatMul suites on Vulkan, also with
+`SHARPLIGHT_NATIVE_KQ_SPLIT=2` and with `SHARPLIGHT_SPLITK_FUSED=1 SHARPLIGHT_MULTI_FUSED=1`.
