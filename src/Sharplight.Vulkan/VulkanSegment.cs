@@ -478,7 +478,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     private void ImportExpertCache()
     {
         var imports = _dev.HostImports;
-        _options.DiskExperts!.PinFor(_dev, (start, bytes) => imports is not null && imports.TryImport((byte*)start, bytes, committed: true),
+        _options.DiskExperts!.PinFor(_dev, (start, bytes) => imports is not null && !_dev.IsDisposed && imports.TryImport((byte*)start, bytes, committed: true),
             start => imports!.Release((byte*)start));
     }
 
