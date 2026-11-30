@@ -13971,16 +13971,18 @@
       "companions": [],
       "verification": {
         "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
-        "summary": "e2e head (punctuated, cased): greedy RNN-T token ids and text identical to the remote code on jfk, a 29 s LibriSpeech recording and GigaAM\u0027s Russian example; encoder within 1e-5",
+        "summary": "e2e head (punctuated, cased): greedy RNN-T token ids and text identical to the remote code on jfk, a 29 s LibriSpeech recording and GigaAM\u0027s Russian example; encoder within 1e-5 on the CPU and 2e-3 on the GPUs",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-11-29",
+        "date": "2026-11-30",
         "tests": [
           "Sharplight.Speech.Tests.GigaAmParityTests"
         ]
       },
-      "notes": "Zapformer encoder, full-context windows of up to 30 s; the raw (normalized-text) head is not imported; GPU providers are checked in #278",
+      "notes": "Zapformer encoder, full-context windows of up to 30 s; the raw (normalized-text) head is not imported",
       "doc": [
         {
           "section": "2",
@@ -14039,16 +14041,18 @@
       "companions": [],
       "verification": {
         "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
-        "summary": "e2e head (punctuated, cased characters): greedy CTC token ids and text identical to the remote code on jfk, a 29 s LibriSpeech recording and GigaAM\u0027s Russian example; encoder within 2e-4",
+        "summary": "e2e head (punctuated, cased characters): greedy CTC token ids and text identical to the remote code on jfk, a 29 s LibriSpeech recording and GigaAM\u0027s Russian example; encoder within 2e-4 on the CPU and 2e-4 on the GPUs with f32 products (3 % of the largest value at the default f16 GEMMs, text unchanged)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-11-29",
+        "date": "2026-11-30",
         "tests": [
           "Sharplight.Speech.Tests.GigaAmParityTests"
         ]
       },
-      "notes": "the repository\u0027s \u0060ctc\u0060 branch; Zapformer encoder, full-context windows of up to 30 s; the raw head is not imported; GPU providers are checked in #278",
+      "notes": "the repository\u0027s \u0060ctc\u0060 branch; Zapformer encoder, full-context windows of up to 30 s; the raw head is not imported",
       "doc": [
         {
           "section": "2",
