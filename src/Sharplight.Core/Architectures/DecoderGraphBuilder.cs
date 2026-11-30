@@ -217,6 +217,14 @@ internal sealed partial class DecoderGraphBuilder
             return packed;
         }
 
+        if (IsVisualEmbedder)
+        {
+            // A causal visual retrieval model (ColQwen2): only its per-token embeddings mean anything, the language model head is not trained.
+            _draft = null;
+            States.Clear();
+            return new Dictionary<string, ComputeGraph> { [WellKnown.EmbedGraph] = BuildPacked(WellKnown.EmbedGraph, classify: false) };
+        }
+
         var graphs = new Dictionary<string, ComputeGraph> { [WellKnown.DecodeGraph] = BuildTrunk(WellKnown.DecodeGraph, embeddingsInput: false) };
         if (_draft is not null)
         {
@@ -258,6 +266,12 @@ internal sealed partial class DecoderGraphBuilder
 
         return graphs;
     }
+
+    /// <summary>
+    /// Whether the model embeds page images by late interaction (<see cref="CanonicalKeys.LateInteractionImagePrompt"/>): its embed graph takes media
+    /// rows (as the <see cref="WellKnown.DecodeMultimodalGraph"/>) and the model's position axes, and there are no decode graphs.
+    /// </summary>
+    public bool IsVisualEmbedder => _src.Has(CanonicalKeys.LateInteractionImagePrompt);
 
     /// <summary>The NextN draft head's graph (<see cref="WellKnown.DraftGraph"/>, or with media rows of width <paramref name="mediaWidth"/> the <see cref="WellKnown.DraftMultimodalGraph"/>).</summary>
     private ComputeGraph BuildDraft(int mediaWidth) => MtpDraftHead.Build(_draft!, _hp.NEmbd, _hp.PositionAxes, _hp.Eps, layers: 1, (b, x, j, positions) =>
@@ -342,19 +356,7 @@ internal sealed partial class DecoderGraphBuilder
 
             if (deepstackLayers >= 0)
             {
-                // Media rows: x = tok·(1 − mask) + emb·mask.
-                var emb = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(T, (long)_hp.NEmbd * (1 + deepstackLayers)));
-                var mask = b.Input("embedding_mask", InputRole.EmbeddingMask, DataType.F32, new Shape(T, 1));
-                var media = deepstackLayers == 0 ? emb : b.Slice(emb, 1, 0, _hp.NEmbd);
-                if (_scaleMedia && _hp.EmbeddingScale != 1f)
-                {
-                    // llama.cpp's MiniCPM-V surgery divides the projector by the text model's embedding scale, as llama.cpp scales image rows too.
-                    media = b.Scale(media, _hp.EmbeddingScale);
-                }
-
-                // audio.additive (Voxtral Realtime): the rows are added to the token embeddings instead of replacing them.
-                x = _src.Arch("audio.additive", false) ? b.Add(x, b.Mul(media, mask), "inp_mixed") : b.Add(b.Mul(x, b.Scale(mask, -1f, 1f)), b.Mul(media, mask), "inp_mixed");
-                deepstack = deepstackLayers == 0 ? null : b.Slice(emb, 1, _hp.NEmbd, (long)_hp.NEmbd * deepstackLayers);
+                (x, deepstack) = MixMedia(b, x, T, deepstackLayers);
                 if (TokenWeightSets.Present(b, _hp.NLayer, "attention.q", "attention.k", "attention.v", "attention.o", "mlp.up", "mlp.gate", "mlp.down"))
                 {
                     _mediaMask = TokenWeightSets.DeclareMask(b, T);
@@ -405,6 +407,23 @@ internal sealed partial class DecoderGraphBuilder
         return b.Build();
     }
 
+    // Media rows: x = tok·(1 − mask) + emb·mask, with the DeepStack blocks of the embeddings input (null without).
+    private (Value X, Value? Deepstack) MixMedia(GraphBuilder b, Value x, Dim tokens, int deepstackLayers)
+    {
+        var emb = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(tokens, (long)_hp.NEmbd * (1 + deepstackLayers)));
+        var mask = b.Input("embedding_mask", InputRole.EmbeddingMask, DataType.F32, new Shape(tokens, 1));
+        var media = deepstackLayers == 0 ? emb : b.Slice(emb, 1, 0, _hp.NEmbd);
+        if (_scaleMedia && _hp.EmbeddingScale != 1f)
+        {
+            // llama.cpp's MiniCPM-V surgery divides the projector by the text model's embedding scale, as llama.cpp scales image rows too.
+            media = b.Scale(media, _hp.EmbeddingScale);
+        }
+
+        // audio.additive (Voxtral Realtime): the rows are added to the token embeddings instead of replacing them.
+        x = _src.Arch("audio.additive", false) ? b.Add(x, b.Mul(media, mask), "inp_mixed") : b.Add(b.Mul(x, b.Scale(mask, -1f, 1f)), b.Mul(media, mask), "inp_mixed");
+        return (x, deepstackLayers == 0 ? null : b.Slice(emb, 1, _hp.NEmbd, (long)_hp.NEmbd * deepstackLayers));
+    }
+
     /// <summary>Whether the model is a masked-diffusion language model (bidirectional, <c>diffusion.shift_logits</c> declared).</summary>
     public bool IsDiffusion => !_hp.Causal && _src.Has($"{_src.Architecture}.diffusion.shift_logits");
 
@@ -443,7 +462,13 @@ internal sealed partial class DecoderGraphBuilder
         Value? perLayer = null;
         using (b.Group("input"))
         {
-            x = AddPositionEmbeddings(b, TokenEmbeddings(b, RouteAdapters(b, inp.Tokens, inp.RowSpans)), inp.Positions);
+            x = TokenEmbeddings(b, RouteAdapters(b, inp.Tokens, inp.RowSpans));
+            if (IsVisualEmbedder)
+            {
+                (x, _) = MixMedia(b, x, Dim.Sym(WellKnown.TokenSymbol), deepstackLayers: 0);
+            }
+
+            x = AddPositionEmbeddings(b, x, inp.Positions);
             if (_hp.PerLayerSize > 0)
             {
                 perLayer = PerLayerInputs(b, x, inp.Tokens);
@@ -507,7 +532,7 @@ internal sealed partial class DecoderGraphBuilder
     private ComputeGraph BuildPacked(string name, bool classify)
     {
         var b = new GraphBuilder(name, _src.Weight);
-        var inp = PackedSequences.Declare(b, tokenTypes: false);
+        var inp = PackedSequences.Declare(b, tokenTypes: false, IsVisualEmbedder ? _hp.PositionAxes : 1);
         var x = PackedLayers(b, inp);
         using (b.Group("output"))
         {

@@ -1019,11 +1019,12 @@ Late-interaction and sparse retrieval (#26) are two more kinds. `IMultiVectorEmb
 colbertv2.0 and answerai-colbert-small-v1, PyLate models such as GTE-ModernColBERT-v1) keeps one normalized vector per token; queries
 and documents get their marker token, expanded queries are padded with [MASK], punctuation vectors are dropped from documents, and
 `LateInteraction.MaxSim` scores a pair. The same client is an `ITextReranker` (MaxSim logits, scores divided by the query's vector count).
+ColPali and ColQwen2 (#221) embed page images: their client is also an `IVisualDocumentEmbedder` (`EmbedImagesAsync(images)`, RGB `ImageInput`s).
 `ISparseEmbedder` (SPLADE: sentence-transformers SparseEncoder folders, BertForMaskedLM + SpladePooling) returns `SparseVector`s over the
 vocabulary (log(1 + relu(logits)) max-pooled in the graph, `sparse_embed`); `TokenText` names the terms, `MaxEntries` prunes.
 
 ```csharp
-services.AddMultiVectorEmbedder(o => { o.ModelPath = "colbertv2.0"; o.Devices = [slot]; });
+services.AddMultiVectorEmbedder(o => { o.ModelPath = "colbertv2.0"; o.Devices = [slot]; });   // ColPali / ColQwen2: the client is an IVisualDocumentEmbedder too
 services.AddSparseEmbedder(o => { o.ModelPath = "splade-cocondenser-ensembledistil"; o.Devices = [slot]; });
 
 var colbert = provider.GetRequiredService<IMultiVectorEmbedder>();

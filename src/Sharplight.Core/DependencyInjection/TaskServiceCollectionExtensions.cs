@@ -93,6 +93,7 @@ public static class TaskServiceCollectionExtensions
                 foreach (var kind in new[] { ModelKinds.TextGeneration, ModelKinds.MultiVectorEmbedding })
                 {
                     services.AddSingleton<ITaskClientFactory>(new MultiVectorEmbedderFactory(kind, typeof(IMultiVectorEmbedder)));
+                    services.AddSingleton<ITaskClientFactory>(new MultiVectorEmbedderFactory(kind, typeof(IVisualDocumentEmbedder)));
                     services.AddSingleton<ITaskClientFactory>(new MultiVectorEmbedderFactory(kind, typeof(ITextReranker)));
                 }
 

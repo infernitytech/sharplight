@@ -29,7 +29,7 @@ internal sealed class PaliGemmaHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig config)
     {
-        if (TextModelType(config) is not ("gemma" or "gemma2"))
+        if (TextModelType(config) is not (null or "gemma" or "gemma2"))
         {
             yield return $"paligemma: text model type '{TextModelType(config)}' is not supported (gemma, gemma2)";
         }

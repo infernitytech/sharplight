@@ -151,7 +151,7 @@ struct Params
 
 #include "mm_epi.slang"
 
-// MV_FMA_CHAIN (row-invariant compiles, two-row workgroups, every single-row split-K matvec on SPIR-V): the products of one 8-weight group in a fixed order of fused multiply-adds, so
+// MV_FMA_CHAIN (every matvec of a single matrix but the plain compiles' 2-8-column variants; #284): the products of one 8-weight group in a fixed order of fused multiply-adds, so
 // that every compiled variant (any MV_COLS) rounds a row's sum the same way. Otherwise the plain sum, which the driver
 // contracts per variant (on the NVIDIA driver mostly, but not always, into this same chain). The dual matvecs keep the
 // plain sum, which the driver contracts alike in all of their variants.
@@ -518,7 +518,7 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
 // Multi-output split-K matvec (MULTI 2 or 3; MV_COLS 1, or 2-8 in the row-invariant buckets): the q / k / v projections of a decode step that share x, one
 // launch instead of one per matrix (k and v alone are a few hundred workgroups each, latency bound). Workgroups [0, MVM_WG1) compute
 // rows of p.w into p.y, [MVM_WG1, MVM_WG2) rows of p.mw1 into p.yout1 and (MULTI 3) [MVM_WG2, ...) rows of p.mw2 into p.yout2; each
-// member keeps its own split (MVM_SG<i> subgroups per row team, MVM_R<i> rows per team, MVM_CH<i> the fma chain) and so stores
+// member keeps its own split (MVM_SG<i> subgroups per row team, MVM_R<i> rows per team) and so stores
 // exactly the outputs of its own matvec_sk launch (matvec_sk_multi_member.slang); MULTI_BIAS (one row: q / k / v with a bias row) adds
 // each member's bias row p.mb<i> as its fused-bias launch does. MVM_N<i>: the members' rows. p.yout is unused.
 #ifdef KERNEL_MATVEC_SK_MULTI
@@ -538,7 +538,6 @@ void matvec_sk_multi(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
     {
 #define MVM_SGN MVM_SG0
 #define MVM_RN MVM_R0
-#define MVM_CHAIN MVM_CH0
 #define MVM_NM MVM_N0
 #define MVM_YS MVM_YS0
 #define MVM_W p.w
@@ -555,7 +554,6 @@ void matvec_sk_multi(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
     {
 #define MVM_SGN MVM_SG1
 #define MVM_RN MVM_R1
-#define MVM_CHAIN MVM_CH1
 #define MVM_NM MVM_N1
 #define MVM_YS MVM_YS1
 #define MVM_W p.mw1
@@ -569,7 +567,6 @@ void matvec_sk_multi(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
     {
 #define MVM_SGN MVM_SG2
 #define MVM_RN MVM_R2
-#define MVM_CHAIN MVM_CH2
 #define MVM_NM MVM_N2
 #define MVM_YS MVM_YS2
 #define MVM_W p.mw2
