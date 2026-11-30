@@ -25570,3 +25570,78 @@ compile to SPIR-V and CUDA C++ without a device). `SplitHalfGemmTests` (K = 96 /
 `NormTests`, `FusionTests`, `MatMulTests` and the other GEMM / conv / norm-copy classes pass on CUDA
 (`SHARPLIGHT_TEST_PROVIDER=cuda`). This host has no working Vulkan driver: the Vulkan numbers and test runs are a follow-up issue.
 Raw data: `bench/results/s211/`.
+
+## 213. Fast-precision convs against TensorRT on the RTX PRO 4500 (CUDA), re-measured: a double-buffered conv_cm and 128 × 64 tiles for its scaled form are both slower (kept as a patch); the measured headroom is channels-last activations (reduced precision's conv_cl: resnet50 b8 1.59 ms vs fast 2.13 ms, TensorRT 2.00) (2026-11-30)
+
+Issue #70 (follow-up of §37 / §98). The host is 68a2a82ba96a (RTX PRO 4500 Blackwell 32 GB, driver for CUDA ≤ 13.2), CUDA provider only,
+because its Vulkan ICD does not initialize. onnxruntime-gpu 1.32 with TensorRT 10.16 (`tensorrt-cu13-libs<11`) is in `~/venvs/ort`. Models
+are the four parity models present on this host. mobilesam, ssd-10 and efficientnet were not downloaded, so their §37 gaps are not
+re-measured here. Raw data and scripts are in `bench/results/s213/`: `cuda-fast-trt.jsonl` (`trt.sh`, `parity_bench.py`, 2 interleaved rounds)
+and `ab.sh` (OnnxBench A/B of two environments). Every row below is main's lowering. No code change of this section is merged.
+
+### 213.1 Where fast precision stands (wall min / median ms, `parity_bench.py table`)
+
+| model | batch | SL CUDA fast | ORT CUDA (TF32) | ORT TensorRT | fast / TRT |
+|---|---:|---:|---:|---:|---:|
+| resnet50 | 1 | 0.61 / 0.63 | 1.42 / 1.45 | 1.54 / 1.54 | 0.40x |
+| resnet50 | 8 | 2.14 / 2.15 | 3.12 / 3.13 | 2.00 / 2.01 | 1.07x |
+| convnext-tiny | 1 | 0.83 / 0.86 | 1.72 / 1.78 | 0.75 / 1.02 | 1.11x |
+| convnext-tiny | 8 | 2.54 / 2.54 | 3.62 / 3.63 | 2.19 / 2.22 | 1.16x |
+| mobilenetv2 | 1 | 0.33 / 0.34 | 0.85 / 0.88 | 0.29 / 0.31 | 1.14x |
+| mobilenetv2 | 8 | 0.62 / 0.66 | 1.06 / 1.07 | 0.56 / 0.57 | 1.11x |
+| yolov10n | 1 | 0.86 / 0.86 | 2.09 / 2.15 | 0.73 / 0.75 | 1.17x |
+
+convnext's gap shrank from §37's 1.38x to 1.11-1.16x (#69's LayerNorm-written split rows, §211, and the ORT / TensorRT versions). TensorRT's
+convnext b1 moves between 0.75 and 1.02 ms by tactic choice between rounds, as in §37.
+
+### 213.2 Tried: two shared buffers in conv_cm's fast form (`CM_DB`)
+
+The fast form (PARTS 4, HI_ONLY) stages one buffer per K step and has two barriers per step. `CM_DB` adds a second operand buffer:
+step k + 1 is scaled (`split_b`) and staged into the other buffer right after step k's products, with one barrier per step. To fit 48 KB,
+the epilogue stages its results in the free A tiles instead of `sC`. Outputs are bit-identical. `ab.sh SHARPLIGHT_CONV_CM_DB=0 -`, 2 rounds,
+wall min ms:
+
+| model | batch | one buffer (main) | `CM_DB` |
+|---|---:|---:|---:|
+| resnet50 | 8 | 2.131-2.141 | 2.329-2.340 |
+| resnet50 | 1 | 0.616-0.626 | 0.642-0.643 |
+| mobilenetv2 | 8 | 0.616 | 0.640-0.641 |
+| yolov10n | 1 | 0.852-0.853 | 0.885-0.888 |
+| convnext-tiny | 8 | 2.529-2.537 | 2.538-2.540 |
+
+Most of these convs run 64 × 64 or 64 × 128 tiles of 128 threads. Shared memory per block grows from 14.4 KB to 20.5 KB, so a block fewer
+fits on an SM (`SHARPLIGHT_CUDA_TRACE=1`: 5 → 4 blocks; 96 registers, so registers allow 5). That costs more than the saved barrier.
+Limited to 256-thread tiles (128 channels), or to 128-pixel tiles, `CM_DB` ties main (resnet50 b8 2.141 / 2.142 against 2.142,
+mobilenetv2 b8 0.616 against 0.628, others within ±1 %). §110 found the same for conv_cl's cp.async rings on CUDA.
+
+### 213.3 Tried: 128-channel × 64-pixel tiles for the scaled form (`SHARPLIGHT_CONV_CM_XMAX=1` in the patch)
+
+Reduced precision (plain f16 conv_cm, PARTS 1) takes 2 × 4 subgroups (128 channels) on 64-pixel tiles. With the same convs forced to one
+subgroup row it is 11 % slower on resnet50 b8 (1.82 → 2.05 ms; b1 0.51 → 0.54; yolov10n unchanged). The scaled form can't take that tile:
+a 16-pixel block's values then span 64 lanes (256 threads, one k group each), two subgroups. The patch combines the two subgroups'
+maxima through shared memory, published after the products and read after the end-of-step barrier. It is slower everywhere (resnet50 b8
+2.13 → 2.41 ms, mobilenetv2 b8 0.617 → 0.666, yolov10n +1.3 %), because the publish waits for the next step's global loads before the
+barrier, so they no longer overlap the other subgroups' work.
+
+### 213.4 The headroom: channels-last activations
+
+The same models under `--reduced-precision` (plain f16 activations; the NHWC conv_cl of §110, and with `SHARPLIGHT_CONV_CHANNELS_LAST=0`
+the plain f16 conv_cm), wall min ms. The rms against the ORT reference is ~8e-4 in all three columns on resnet50:
+
+| model | batch | fast (conv_cm scaled) | reduced, conv_cm f16 | reduced, conv_cl NHWC f16 |
+|---|---:|---:|---:|---:|
+| resnet50 | 8 | 2.13 | 1.82 | 1.59 |
+| resnet50 | 1 | 0.616 | 0.51 | 0.405 |
+| mobilenetv2 | 8 | 0.616 | 0.488 | 0.498 |
+| yolov10n | 1 | 0.852 | 0.761 | 0.750 |
+| convnext-tiny | 8 | 2.53 | 2.94 | 2.95 |
+
+conv_cl can't serve fast precision as it is: it converts f32 to f16 without a scale, so it has f16's range, not TF32's. #434 holds the design
+for a scaled channels-last stage: one exponent per 8-channel item, block exponents per K step within one subgroup (not through shared memory,
+see 213.3). It would put resnet50 b8 ~25 % below TensorRT.
+
+yolov10n and mobilenetv2 are launch / latency bound (yolov10n: ~130 launches, most convs 9-12 µs). There, two `topk_rows` launches over
+one long row (k = 300 of 8400 and of 24000) take ~30 µs each on a single workgroup, ~7 % of the model (#435).
+
+Apply the patch with `git apply bench/results/s213/conv-cm-db-xmax.patch`. In the patch, `CM_DB` is on by default on CUDA
+(`SHARPLIGHT_CONV_CM_DB=0` off, `=1` on Vulkan too, which was not measured), and `SHARPLIGHT_CONV_CM_XMAX=1` enables the tiles of 213.3.
