@@ -74,7 +74,7 @@ internal static class DiagnosticSwitches
     /// for task-size sweeps (#333); 0 = built-in.
     /// </summary>
     public static readonly int WinogradScratchKb =
-        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB"), out var kb) && kb > 0 ? kb : 0;
+        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB"), out var kb) && kb > 0 ? kb : 0;
 
     /// <summary>
     /// The by-lane multiply-add micro-kernels of the tiled attention on the 128-bit tier (#303): <c>SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0</c>
