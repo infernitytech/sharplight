@@ -25233,6 +25233,72 @@ vs 16-row steps, max |logit diff| 0.16 at logit scale 49, where both runs token 
 text of a 782-token prompt unchanged. All on CUDA; this host has no working Vulkan driver, so the Vulkan numbers and Vulkan test runs
 are a follow-up. Raw data: `bench/results/s207/`.
 
+## 208. f32-accurate activations for f16 / bf16 weights: `MatrixPrecision.Full` (GEMMs 1.0-3.6x, model prefill 1.1-2.4x the default's time; logits 37-127x closer to the f32 CPU path) (RTX 4090) (2026-11-30)
+
+#76 (follow-up of §122): GPU matmuls on 16-bit weights read an f16 copy of the activations. `CompileOptions.MatrixPrecision =
+MatrixPrecision.Full` (`SHARPLIGHT_MATRIX_PRECISION=full`) is the opt-in without that rounding. The split-f16 GEMM of §30 splits only
+the activations (`SPLIT_W16` in matmul.slang): the weight is exact in f16, so a product is hi·w + lo·w, two tensor-core products
+instead of three, and W is read in its stored form. There are no second weight copies and no row scales. The activation rows keep their
+power-of-two scale, so values outside f16's range need no range guard. Grids under 96 workgroups, K off the 32-value blocks and
+devices without f16 matrices run the f32 SIMT GEMM; `MatMulId` experts run the f32 grouped GEMM. Up to 8 rows run the f32
+matvecs as before, so decode is unchanged. Skinny, dual gate / up, q / k / v multi, library and native f16 GEMMs all read f16 copies and
+are off for these weights. `AllowReducedPrecision` takes precedence. The default is unchanged because the cost is not negligible.
+
+**208.1 Error.** `SplitHalfGemmTests.FullPrecision*` against f64, f16 weights: at most the f32 SIMT GEMM's error or the 3e-7 floor (the default
+2e-4), on shapes on and off the tile grid, 1 to 1576 rows, activations at 1e6, 1e-6 and spread over 2^±20; bf16 likewise. A gated FFN
+and biased q / k / v projections give the same output as the graph on f32 copies of the weights (below 1e-6; the default differs by 2e-4).
+
+Last-token logits of a ~1000-token prompt (f32 KV cache) against the CPU's f32 GEMM, relative RMS:
+
+| model | Vulkan default | Vulkan full | CUDA default | CUDA full |
+|---|---|---|---|---|
+| InternVL3-1B f16 (text) | 3.6e-4 | 9.7e-6 | 4.8e-4 | 3.9e-6 |
+| Llama-3.2-1B-Instruct bf16 | 3.1e-4 | 5.8e-6 | 3.9e-4 | 3.1e-6 |
+
+ONNX qwen2.5-0.5b fp16: this host's reference is the old fp16 ORT run, which is 5.6e-3 from every backend (worst output). The distances to it are
+5.5869e-3 on the CPU, 5.5865e-3 / 5.5855e-3 on Vulkan / CUDA with `full`, and 6.03e-3 / 5.69e-3 by default. Its 4 new tokens take the f32
+matvecs with `full`, the skinny GEMM by default.
+
+**208.2 GEMM time** (`MatMulPrefill`, f16 weights, µs per launch; `simt`: full without the split form; up to 128 rows min of 4 runs):
+
+| rows | [K → N] | Vulkan default | full | simt | CUDA default | full | simt |
+|---|---|---|---|---|---|---|---|
+| 32 | 4096 → 14336 | 144 | 144 | 380 | 147 | 150 | 331 |
+| 32 | 4096 → 4096 | 25 | 29 | 113 | 17 | 36 | 99 |
+| 32 | 896 → 4864 | 10 | 34 | 34 | 9 | 32 | 32 |
+| 64 | 4096 → 14336 | 153 | 161 | 316 | 142 | 169 | 313 |
+| 128 | 4096 → 14336 | 168 | 257 | 583 | 155 | 280 | 474 |
+| 128 | 4096 → 4096 | 56 | 77 | 169 | 39 | 87 | 136 |
+| 512 | 4096 → 14336 | 498 | 1051 | 2290 | 428 | 1111 | 1560 |
+| 512 | 14336 → 4096 | 512 | 956 | 2865 | 414 | 968 | 1360 |
+| 512 | 896 → 4864 | 62 | 118 | 222 | 49 | 116 | 148 |
+| 2048 | 4096 → 14336 | 1502 | 3702 | 8198 | 1616 | 3554 | 6837 |
+| 2048 | 4096 → 4096 | 450 | 1113 | 2188 | 478 | 1111 | 1678 |
+| 2048 | 896 → 4864 | 153 | 318 | 612 | 147 | 319 | 409 |
+
+896 → 4864 at 32 and 64 rows is a small grid, so `full` is the SIMT GEMM there (with a 512-row bound it takes the split form).
+
+Tiles of up to 64 tokens stage 64-value K blocks (Vulkan, 64 rows, f16: [4096 → 14336] 266 → 161 µs, [14336 → 4096] 264 → 159), still adding each 32 values' sum
+to the f32 accumulators (one sum per 64 values: 197 x 768 f16 2.7e-7 instead of 1.6e-7 and 2 % less time; the tables' small-batch rows were measured before this, with one sum per 64 values). The
+128-token tile would need 55 KB of shared memory; Vulkan's limit is 48 KB. On the 128-token tile the 4-warp layout is 3-29 % slower
+than the 8-warp one; two register sets (`GPF=2`) and 4x2 warps of 32x64 change it by at most 2 %.
+
+**208.3 Prefill** (`sharplight --bench n --ctx 2304 --batch 2048`, best tok/s of two runs; decode is the same within 1 %):
+
+| model | tokens | Vulkan default | full | CUDA default | full |
+|---|---|---|---|---|---|
+| InternVL3-1B f16 (text) | 64 | 26784 | 18514 | 29008 | 18883 |
+| | 512 | 83666 | 47167 | 93997 | 51763 |
+| | 2048 | 130987 | 57683 | 135855 | 61631 |
+| Llama-3.2-1B-Instruct bf16 | 64 | 15831 | 14615 | 18265 | 14780 |
+| | 512 | 54527 | 24697 | 61108 | 27474 |
+| | 2048 | 63090 | 25830 | 66571 | 28107 |
+
+Not measured: Blackwell; `MatMulId` models (their experts take the f32 grouped GEMM with no split form). Raw data: `bench/results/s208/`
+(`micro.txt`'s few 2-3 ms Vulkan outliers at small row counts are idle-clock launches; `micro-small.txt` repeats those).
+
+Reproduce: `bench/results/s208/micro.sh vulkan|cuda f16`, `bench/results/s208/model.sh <model> <name>` (`PY` = a python with numpy).
+
 ## 210. `fes` for head sizes above 64; `DeviceInfo.ConcurrentWorkgroups` from the compute-unit query (vit-base b1 / b8 SIMT GEMMs -3.5 / -5.4 %, other ONNX models unchanged) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Issue #73, ONNX leftovers of #7 (docs/roadmap.md open gaps). Items 1 and 2 of that issue (conv / GEMM stores with an output batch

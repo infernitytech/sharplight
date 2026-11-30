@@ -81,7 +81,8 @@ public sealed partial class GraphLowerer
                     continue;
                 }
 
-                if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[1].Type == DataType.F32)
+                if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[1].Type == DataType.F32
+                    || FullPrecisionWeights(node.Inputs[1].Type))
                 {
                     return null;
                 }
@@ -583,7 +584,8 @@ public sealed partial class GraphLowerer
             _halfMatMulRoots = [];
             foreach (var node in _seg.Nodes)
             {
-                if (node.Op.Name == "MatMul" && node.Inputs.Length > 1 && node.Inputs[1].Type != DataType.F32)
+                if (node.Op.Name == "MatMul" && node.Inputs.Length > 1 && node.Inputs[1].Type != DataType.F32
+                    && !FullPrecisionWeights(node.Inputs[1].Type))
                 {
                     _halfMatMulRoots.Add(RootOf(node.Inputs[0]));
                 }
