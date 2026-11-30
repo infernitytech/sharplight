@@ -36,6 +36,9 @@ public sealed record FeedModelVariant
     /// <summary>Reference precision.</summary>
     public string? Reference { get; init; }
 
+    /// <summary>Informal quality and speed hints of the variant.</summary>
+    public PackageRatings? Ratings { get; init; }
+
     /// <summary>Package file bytes (download size).</summary>
     public long Size { get; init; }
 
@@ -68,6 +71,7 @@ public sealed record FeedModelVariant
             Quality = group?.Quality,
             QualityNote = group?.QualityNote,
             Reference = group?.Reference,
+            Ratings = summary.Ratings,
             Size = summary.Size,
             Verification = summary.Verification?.Level,
             Requirements = summary.Requirements,

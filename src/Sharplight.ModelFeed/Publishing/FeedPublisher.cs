@@ -58,6 +58,7 @@ public sealed class FeedPublisher
             var manifest = FeedJson.ReadManifest(manifestBytes);
             var label = $"{manifest.Id}@{manifest.Version}";
             RequireValidGroup(manifest, label);
+            RequireValidRatings(manifest, label);
             var packageIndex = ReadPackageIndex(feedFolder, options.Channel, manifest.Id) ?? new FeedPackageIndex { Id = manifest.Id };
             var version = SemanticVersion.Parse(manifest.Version);
             var digest = FeedDigest.Of(manifestBytes);
@@ -270,6 +271,7 @@ public sealed class FeedPublisher
                 Publisher = manifest.Publisher,
                 License = manifest.License,
                 Model = manifest.Model,
+                Ratings = manifest.Ratings,
                 Requirements = manifest.Requirements,
                 Verification = manifest.Verification is { } verification ? verification with { PackageCheck = null } : null,
                 Dependencies = manifest.Dependencies,
@@ -384,6 +386,14 @@ public sealed class FeedPublisher
         if (group.BitsPerWeight is { } bits && (bits <= 0 || bits > 64))
         {
             throw new FeedFormatException($"{label}: bits per weight {bits} is out of range.");
+        }
+    }
+
+    private static void RequireValidRatings(PackageManifest manifest, string label)
+    {
+        if (manifest.Ratings?.Validate() is { } problem)
+        {
+            throw new FeedFormatException($"{label}: {problem}.");
         }
     }
 

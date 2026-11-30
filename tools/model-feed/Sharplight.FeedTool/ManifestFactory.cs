@@ -86,6 +86,7 @@ internal static class ManifestFactory
                 Modalities = modalities,
                 Defaults = inspection.HasChatTemplate ? new PackageDefaults { ChatTemplate = "embedded" } : null,
             },
+            Ratings = overlay?.Ratings is { IsEmpty: false } ratings ? ratings : null,
             Requirements = new PackageRequirements
             {
                 Server = overlay?.Server,
