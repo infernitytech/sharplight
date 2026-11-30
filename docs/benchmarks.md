@@ -23680,7 +23680,8 @@ same run the table / register comparison for Q5_0 was 4.6 vs 5.9 GB/s on `neondo
 is what made #342 pick the spread per form. Q5_1's blocks spread the fifth bit exactly as Q5_0's do (`Q5_1SdotBlock<TSpread>`), so
 since #345 Q5_1 follows the same per-form default: `Q5SpreadCompare` on the `sdot` forms, `Q5SpreadTable` on `neon`, and
 `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces either (one- and two-row dots). The micro bench now prints a `q5_1 ... spread` line too,
-and `IntDotSdotTests.Q5SpreadsMatch` checks both spreads bit for bit on Q5_1. 
+and `IntDotSdotTests.Q5SpreadsMatch` checks both spreads bit for bit on Q5_1.
+
 **Q5_1 with the register spread (#396).** The first macos.yml run on main with #345,
 [46317118261](https://github.com/infernitytech/sharplight/actions/runs/46317118261) (9f5d78a7; raw annotations and test counts in
 [`bench/results/arm64-396/`](../bench/results/arm64-396)), times both spreads in the same interleaved loop as the fused rate (#354);
