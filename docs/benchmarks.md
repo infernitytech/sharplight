@@ -23651,7 +23651,7 @@ End to end: Qwen3-0.6B Q8_0 re-quantized with `sharplight-convert quantize -t q5
 ISA and at `v128` + `SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`; `IntDotSdotTests` covers the five formats (random rows, ggml fixture
 records, two rows vs one). The `int-dot neondot` / `int-dot neon` notices of the next macos.yml run carry the Arm64 numbers.
 
-### 184.1 Arm64 numbers from CI (#345): all five fused forms beat decode + dot on the N2 (1.2-2.8x); Q5_1 takes Q5_0's per-form spread
+### 184.1 Arm64 numbers from CI (#345): all five fused forms beat decode + dot on the N2 (1.2-2.8x); Q5_1 takes the table spread (#396)
 
 `macos.yml` run [46239182931](https://github.com/infernitytech/sharplight/actions/runs/46239182931) on main, commit 28f9b18c (the
 first with #328 and #327's row pairs, before #342's per-form Q5_0 spread), job `linux-arm64` (Neoverse N2, 4 vCPU); raw annotations
@@ -23680,8 +23680,26 @@ same run the table / register comparison for Q5_0 was 4.6 vs 5.9 GB/s on `neondo
 is what made #342 pick the spread per form. Q5_1's blocks spread the fifth bit exactly as Q5_0's do (`Q5_1SdotBlock<TSpread>`), so
 since #345 Q5_1 follows the same per-form default: `Q5SpreadCompare` on the `sdot` forms, `Q5SpreadTable` on `neon`, and
 `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces either (one- and two-row dots). The micro bench now prints a `q5_1 ... spread` line too,
-and `IntDotSdotTests.Q5SpreadsMatch` checks both spreads bit for bit on Q5_1. The Arm64 Q5_1 figures with the register spread come
-from the first macos.yml run on main with #345 (#396).
+and `IntDotSdotTests.Q5SpreadsMatch` checks both spreads bit for bit on Q5_1.
+
+**Q5_1 with the register spread (#396).** The first macos.yml run on main with #345,
+[46317118261](https://github.com/infernitytech/sharplight/actions/runs/46317118261) (9f5d78a7; raw annotations and test counts in
+[`bench/results/arm64-396/`](../bench/results/arm64-396)), times both spreads in the same interleaved loop as the fused rate (#354);
+the spread line's ratio is cmtst's time over the table's:
+
+| N2, one thread, K = 1024 | `neondot` table | `neondot` cmtst | `neondot` fused (default) | `neon` table | `neon` cmtst | `neon` fused (default) |
+| --- | --- | --- | --- | --- | --- | --- |
+| q5_1 | 6.0 | 5.4 (1.11x the table's time) | 5.4 (cmtst; 1.27x decode + dot 4.2) | 4.1 | 3.9 (1.07x) | 4.1 (table; 1.83x decode + dot 2.3) |
+| q5_0 | 4.6 | 6.3 (0.72x) | 6.4 (cmtst; 1.73x decode + dot 3.7) | 4.4 | 3.7 (1.19x) | 4.5 (table; 2.23x decode + dot 2.0) |
+
+So on `neondot` the register spread is 1.38x the table for Q5_0 but 0.90x for Q5_1: Q5_1's table rate (6.0) is well above Q5_0's
+(4.6) in the same run, while the cmtst rates are close (5.4 / 6.3). The table path's extra loads evidently hide behind Q5_1's
+min / group-sum work, which Q5_0 does not have. (Q5_0's own table figure moves between runs: 6.3 in 46307700909 against 4.6 here,
+so a single run is a weak basis; the issue's rule was to keep cmtst only if it is faster.) Since #396 Q5_1 therefore takes
+`Q5SpreadTable` on every form (`IntDot.UsesQ5_1SpreadCompare`; `SHARPLIGHT_CPU_Q5_SPREAD=cmtst` still forces the register form,
+one- and two-row dots alike), and Q5_0 keeps its per-form default. With the table, Q5_1's `neondot` fused dot should come out at
+about 6.0 GB/s (1.4x decode + dot) in the next run. Tests in this run: Sharplight.Cpu.Tests 2401 passed / 0 failed (95 skipped) on the
+N2, the `neon`-tier run 357 / 0 (1 skipped), so `IntDotSdotTests` (including `Q5SpreadsMatch` on Q5_1) passed on both forms.
 
 Tests on the Arm64 runners in this run: Sharplight.Cpu.Tests 2382 passed / 0 failed (88 skipped) on the N2, its `neon`-tier run
 354 / 0 (1 skipped), so `IntDotSdotTests` passed on both forms there. The later run
