@@ -9,7 +9,7 @@ namespace Sharplight.Import.HuggingFace;
 /// Packed integer weights whose groups carry an affine pair (value = scale * code + bias; <see cref="HfIntegerLayout.Affine"/>):
 /// codes of up to 4 bits become <see cref="DataType.Q4_1"/> and 5-bit codes <see cref="DataType.Q5_1"/> (d = scale, m = bias in each
 /// 32-value block of the group), bit for bit. Group sizes that are not a multiple of 32, scales that are not exactly f16 values and
-/// wider codes decode to BF16. The codes are converted while they are read (<see cref="HfRowConvertedSource"/>); nothing is cached.
+/// wider codes decode to BF16 (as do biases that are not exactly f16 values after the layout's code offset is folded in). The codes are converted while they are read (<see cref="HfRowConvertedSource"/>); nothing is cached.
 /// </summary>
 internal static class HfAffineWeights
 {
@@ -19,7 +19,7 @@ internal static class HfAffineWeights
     {
         long columns = layout.Columns;
         int groups = checked((int)layout.Groups);
-        bool block32 = layout.Bits <= 5 && layout.GroupSize % 32 == 0 && columns % 32 == 0 && layout.ScalesFitHalf;
+        bool block32 = layout.ColumnScales is null && layout.Bits <= 5 && layout.GroupSize % 32 == 0 && columns % 32 == 0 && layout.ScalesFitHalf;
         var type = !block32 ? DataType.BF16 : layout.Bits == 5 ? DataType.Q5_1 : DataType.Q4_1;
         int blockBytes = type.BlockBytes;
         long rowBytes = type.ByteSize(columns);
@@ -37,7 +37,8 @@ internal static class HfAffineWeights
                     for (int k = 0; k < columns; k++)
                     {
                         int g = (int)(k / layout.GroupSize);
-                        BinaryPrimitives.WriteUInt16LittleEndian(destination[(k * 2)..], HfFp8Codec.ToBFloat16(scales[g] * codes[k] + biases[g]));
+                        BinaryPrimitives.WriteUInt16LittleEndian(destination[(k * 2)..], HfFp8Codec.ToBFloat16(
+                            (scales[g] * (codes[k] - layout.CodeOffset) + biases[g]) * (layout.ColumnScales?[k] ?? 1f)));
                     }
 
                     return;
@@ -48,7 +49,7 @@ internal static class HfAffineWeights
                     var block = destination.Slice((int)(b * blockBytes), blockBytes);
                     int g = (int)(b * 32 / layout.GroupSize);
                     BinaryPrimitives.WriteHalfLittleEndian(block, (Half)scales[g]);
-                    BinaryPrimitives.WriteHalfLittleEndian(block[2..], (Half)biases[g]);
+                    BinaryPrimitives.WriteHalfLittleEndian(block[2..], (Half)(biases[g] - layout.CodeOffset * (double)scales[g]));
                     uint high = 0;
                     int qsAt = layout.Bits == 5 ? 8 : 4;
                     for (int j = 0; j < 16; j++)
