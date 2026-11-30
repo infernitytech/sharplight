@@ -26770,7 +26770,8 @@ Tried and dropped (prototype, 8400 / 24000):
 | strict | 1.004-1.007 / 1.009-1.010 | 0.937 / 0.946 | 29.4 + 52.8 → 6.7 + 10.8 µs |
 
 The outputs are identical (rms against the ORT reference 4.51e-3 fast, 8.32e-6 strict, either kernel). TensorRT's yolov10n b1 (§213:
-0.73 ms) now leads fast precision by 1.08x instead of 1.17x.
+0.73 ms) now leads fast precision by 1.08x instead of 1.17x. After merging main with #434's channels-last scaled convs (§227; `ab-merged.txt`, one round): fast 0.814 →
+0.750 ms, strict 1.005 → 0.936 ms, so TensorRT leads by 1.03x.
 
 Tests: `TopKTests` gained long rows (smallest, k = 1024, odd k, a 100000-element row whose keys are re-read, the old kernel on a
 long row), `LongRowTies` (3 to 1000 value levels with NaNs and signed zeros, which exercise both collection paths; a planted index error
