@@ -22,7 +22,11 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
     /// <summary>
     /// Model, whether it is large, the prompt length and the drafts per step (5 and 6: verification rows past the 4 rows
     /// Q8_0's plain int-dot matvec stops at, #440; 7: 8 rows, where flash attention starts in plain compiles, #450): Q8_0 runs few-row batches on the integer-dot matvec, Q4_K_M (Q4_K and Q6_K; unsloth/Qwen3-0.6B-GGUF) single rows too, FP8 few-row batches on the skinny GEMM, and the 27B has recurrent (gated
-    /// delta rule) layers; the 700-token prompts are prefilled in two chunks.
+    /// delta rule) layers; the 700-token prompts are prefilled in two chunks. GigaChat4 (latent attention on <c>fa_mqa</c>, Gated DeltaNet,
+    /// Q4_K / Q6_K experts; the 37B-A4B Q4_K_M cut to layers 0-3 and 7 with 16 experts, artifact
+    /// <c>models/gigachat4-q4km-cut-issue-191.tar.gz</c> in <c>~/models/gguf/GigaChat4-37B-A4B/cut</c>): until #485 its prompt chunks
+    /// of 33-64 rows split their keys in multi-sequence compiles, and with 8 verification rows its q / gate / kv_down projections ran
+    /// one multi-output GEMM there, so the prompt's logits differed from the session's.
     /// </summary>
     public static TheoryData<string, bool, int, int> Models() => new()
     {
@@ -35,6 +39,11 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 40, 7 },
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 700, 3 },
         { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 700, 7 },
+        { "gguf/tiny-random-gigachat4-f32.gguf", false, 40, 3 },
+        { "gguf/GigaChat4-37B-A4B/cut/GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.gguf", false, 40, 3 },
+        { "gguf/GigaChat4-37B-A4B/cut/GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.gguf", false, 40, 7 },
+        { "gguf/GigaChat4-37B-A4B/cut/GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.gguf", false, 64, 7 },
+        { "gguf/GigaChat4-37B-A4B/cut/GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16.gguf", false, 700, 3 },
         { "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8_0.gguf", true, 700, 3 },
         { "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8_0.gguf", true, 700, 7 },
         { "hf-vllm/Qwen3.8-27B-FP8", true, 700, 3 },
