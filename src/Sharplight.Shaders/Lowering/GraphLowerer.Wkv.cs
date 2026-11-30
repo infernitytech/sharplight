@@ -53,17 +53,109 @@ public sealed partial class GraphLowerer
             rowsPerBlock /= 2;
         }
 
+        // Chunked form (wkv7_chunked.slang) for long runs; in the rollback form after the token-by-token kernel (which replays the
+        // committed rows), for runs longer than any tentative one.
+        bool chunked = entry == "wkv7" && WkvChunkable(N);
+        int chunkMin = Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows);
+        if (records is not null)
+        {
+            chunkMin = Math.Max(chunkMin, (int)records.Shape[2] + 1);
+        }
+
+        if (chunked && records is null)
+        {
+            EmitChunkedWkv7(n, tokenInputs, state, y, runs, snaps, snapshot, chunkMin);
+        }
+
         long timeBlock = Math.Clamp(1024 / N, 1, 16);
         var k = Lib("wkv.slang", entry, Macros([("H", H), ("N", N), ("LPR", lanesPerRow), ("RB", rowsPerBlock), ("TB", timeBlock), ("MULTI_SEQ", runs is not null),
-            ("STATE_FMT", RecurrentStateFormat(state.Type)), .. rollback, .. snapshot]));
+            ("STATE_FMT", RecurrentStateFormat(state.Type)), ("SEQ_MAX_ROWS", chunked && runs is not null ? chunkMin - 1 : 0), .. rollback, .. snapshot]));
 
         // Wkv7: r, w, k, v, a, b; Wkv6: r, k, v, w and u. The kernel binds (r, w, k, v, a-or-u, b-or-unused).
         TensorRef[] bound = entry == "wkv7"
             ? tokenInputs
             : [tokenInputs[0], tokenInputs[3], tokenInputs[1], tokenInputs[2], tokenInputs[4], tokenInputs[4]];
+        Func<Bindings, bool> when = !chunked || runs is not null ? _ => true : bd => Rows(bd, tokenInputs[0]) < chunkMin;
         Emit($"{entry} {n.Output.Name}", [n],
-            [Always(k, b => new Grid((uint)H, (uint)(N / rowsPerBlock), runs is null ? 1u : (uint)Rows(b, runs)))],
+            [new KernelVariant(when, k, b => new Grid((uint)H, (uint)(N / rowsPerBlock), runs is null ? 1u : (uint)Rows(b, runs)))],
             [.. bound.Select(r => Pointer(r)), Pointer(state), Pointer(y), .. SeqArgs(runs, commits, records, snaps), TokenArg(tokenInputs[0])],
             [.. tokenInputs, state, .. SequenceTables(runs, commits, records, snaps)], [y, state, .. records is null ? [] : (TensorRef[])[records]]);
+        if (chunked && records is not null)
+        {
+            EmitChunkedWkv7(n, tokenInputs, state, y, runs, snaps, snapshot, chunkMin);
+        }
+    }
+
+    /// <summary>
+    /// Value channels per workgroup of the chunked Wkv7 scan: 16 on CUDA (rwkv7-g1h-1.5b, RTX PRO 4500, T = 2048 / 8192: scan 198 / 800 us
+    /// instead of 209 / 852 with 8, benchmarks §207), 8 on Vulkan (not measured); <c>SHARPLIGHT_WKV_CHUNK_BV</c> forces one.
+    /// </summary>
+    private int WkvChunkColumns => DiagnosticSwitches.WkvChunkColumns > 0 ? DiagnosticSwitches.WkvChunkColumns : _opt.Target == ShaderTarget.Ptx ? 16 : 8;
+
+    /// <summary>Rows per chunk of the chunked Wkv7 form (fixed by <c>wkv7_chunked.slang</c>).</summary>
+    private const int WkvChunkRows = 32;
+
+    /// <summary>Scratch shared by every chunked Wkv7 launch (the layers run one after another).</summary>
+    private BufferDecl? _wkvChunkScratch;
+
+    /// <summary>
+    /// Whether the chunked Wkv7 form applies: head size 64 (every RWKV-7 release), switches on, 32-wide subgroups (lane shuffles of
+    /// the prep kernel) and the f32 tiles of its kernels in shared memory. Plain f32 arithmetic otherwise (no matrix units).
+    /// </summary>
+    private bool WkvChunkable(long n)
+    {
+        return DiagnosticSwitches.DeltaChunked && DiagnosticSwitches.WkvChunked && n == 64 && WkvChunkColumns is 8 or 16
+               && _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32 && Wkv7ChunkSharedBytes <= _opt.MaxSharedMemory;
+    }
+
+    /// <summary>
+    /// Shared memory of <c>wkv7_chunk_prep</c> (N = 64, the largest of the three kernels): four f32 [32][32] matrices and four [32][64]
+    /// tiles, which also hold the five [32][64] input tiles of its first steps (48 KB, so it fits NVIDIA Vulkan's limit).
+    /// </summary>
+    private const long Wkv7ChunkSharedBytes = (4L * WkvChunkRows * WkvChunkRows + 4 * WkvChunkRows * 64) * 4;
+
+    /// <summary>
+    /// The three launches of the chunked Wkv7 form: the chunk-parallel prep (intra-chunk matrices, solve, Qe / Yv / Ac / Hc), the
+    /// sequential scan over each run's chunks (state only) and the chunk-parallel outputs from each chunk's start state. They run when a sequence can have at least <paramref name="chunkMin"/> rows;
+    /// multi-sequence batches serve the shorter runs with the token-by-token kernel in the same step.
+    /// </summary>
+    private void EmitChunkedWkv7(Node n, TensorRef[] t, TensorRef state, TensorRef y, TensorRef? runs, TensorRef? snaps, (string, object)[] snapshot, int chunkMin)
+    {
+        var r = t[0];
+        long H = r.Shape[1];
+        long N = r.Shape[2];
+        long bv = WkvChunkColumns;
+        long maxRows = r.Shape[0];
+        long scratchRows = maxRows + WkvChunkRows;
+        long chunks = (maxRows + WkvChunkRows - 1) / WkvChunkRows;
+        // Every chunked run has at least chunkMin rows and may add a partial first (snapshot) and last chunk.
+        long slots = runs is null ? chunks + 1 : chunks + 2 * ((maxRows + chunkMin - 1) / chunkMin) + 1;
+        long qeBytes = Align256(scratchRows * H * N * 4);
+        long acBytes = Align256(slots * H * (2 * N * N + N) * 4);
+        _wkvChunkScratch ??= NewBuffer(BufferKind.Activations, "wkv-chunk", 0);
+        _wkvChunkScratch.Bytes = Math.Max(_wkvChunkScratch.Bytes, qeBytes + acBytes);
+        var qe = new TensorRef(_wkvChunkScratch, 0, DataType.F32, [qeBytes / 4], [1], null);
+        var ac = new TensorRef(_wkvChunkScratch, qeBytes, DataType.F32, [acBytes / 4], [1], null);
+
+        var macros = Macros([("H", H), ("N", N), ("BV", bv), ("SROWS", scratchRows), ("MULTI_SEQ", runs is not null), ("CHUNK_MIN", runs is null ? 0 : chunkMin),
+            ("STATE_FMT", RecurrentStateFormat(state.Type)), .. snapshot]);
+        Func<Bindings, bool> when = runs is null ? b => Rows(b, r) >= chunkMin : b => Rows(b, r) - Rows(b, runs) + 1 >= chunkMin;
+        uint Runs(Bindings b) => runs is null ? 1u : (uint)Rows(b, runs);
+        long extraRows = snaps is null ? 0 : WkvChunkRows - 1;
+        KernelArg[] args = [.. t.Select(x => Pointer(x)), Pointer(state), Pointer(y), Pointer(qe), Pointer(ac), .. SeqArgs(runs, snaps), TokenArg(r)];
+        TensorRef[] tables = SequenceTables(runs, null, null, snaps);
+
+        var prep = Lib("wkv7_chunked.slang", "wkv7_chunk_prep", macros);
+        Emit($"wkv7_chunk {n.Output.Name}", [n],
+            [new KernelVariant(when, prep, b => new Grid((uint)H, Grid.Div(Rows(b, r) + extraRows, WkvChunkRows), Runs(b)))],
+            args, [.. t, .. tables], [qe, ac, y]);
+        var scan = Lib("wkv7_chunked.slang", "wkv7_chunk_scan", macros);
+        Emit($"wkv7_chunk {n.Output.Name}", [n],
+            [new KernelVariant(when, scan, b => new Grid((uint)H, (uint)(N / bv), Runs(b)))],
+            args, [ac, state, .. tables], [ac, state]);
+        var output = Lib("wkv7_chunked.slang", "wkv7_chunk_out", macros);
+        Emit($"wkv7_chunk {n.Output.Name}", [n],
+            [new KernelVariant(when, output, b => new Grid((uint)H, Grid.Div(Rows(b, r) + extraRows, WkvChunkRows), Runs(b)))],
+            args, [qe, ac, y, .. tables], [y]);
     }
 }

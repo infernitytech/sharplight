@@ -21,7 +21,8 @@ of three prompts. Modes:
                 bit-identical to exllamav2's reconstruct)
   exl3-dense    the EXL3 checkpoint's own config (without its quantization_config) and unquantized tensors with the dense weights
                 (tools/exl3-reference-dense.py's PyTorch decode, bit-identical to exllamav3's get_weight_tensor); a quantized
-                lm_head is skipped when the config ties the embeddings (transformers and the importer both use the embedding then)
+                lm_head is skipped when the config ties the embeddings (transformers and the importer both use the embedding then);
+                modules padded to multiples of 128 are cut to the model's shapes
   spqr-dense    the SpQR checkpoint's own config (without its quantization_config) and unquantized tensors, every projection replaced
                 by spqr_quant's own dequantize() with the input permutation applied (tools/spqr-reference-dense.py), in F16
 --layer0 saves the output of decoder layer 0 for the parity text (float32 [tokens, hidden]) to compare modes with each other.
@@ -161,6 +162,10 @@ elif mode == "exl3-dense":
                     state[module + ".weight"] = decode(f, module)
                 elif suffix not in ("trellis", "suh", "svh", "su", "sv", "mcg", "mul1"):
                     state[key] = f.get_tensor(key)
+    # exllamav3 pads modules (and their biases) to multiples of 128.
+    for key, parameter in model.state_dict().items():
+        if key in state:
+            state[key] = state[key][tuple(slice(0, size) for size in parameter.shape)]
     missing, unexpected = model.load_state_dict(state, strict=False)
     assert not unexpected and all("rotary" in k or k == "lm_head.weight" for k in missing), (missing, unexpected)
     if tied:

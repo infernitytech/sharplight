@@ -7,9 +7,9 @@ using Sharplight.Vulkan;
 namespace Sharplight.Families.Tests;
 
 /// <summary>
-/// The chunked SSD form of the Mamba-2 selective scan (#114) at model level: a prompt prefilled in one step (its Mamba-2 layers take
-/// the chunked kernels, runs of at least 64 rows) against the same prompt fed in 16-row steps (the token-by-token scan), on a Mamba-2
-/// hybrid; next to it a short run of another slot in the same step (the multi-sequence form serving both kernels at once), and the
+/// The chunked SSD form of the Mamba-2 selective scan (#114) and the chunked RWKV-7 recurrence (#161) at model level: a prompt
+/// prefilled in one step (its Mamba-2 / Wkv7 layers take the chunked kernels, runs of at least 64 rows) against the same prompt fed in
+/// 16-row steps (the token-by-token kernels), on a Mamba-2 hybrid or an RWKV-7; next to it a short run of another slot in the same step (the multi-sequence form serving both kernels at once), and the
 /// next decode step of both. GPU cases run on Vulkan, or on CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>. Large: with
 /// <c>SHARPLIGHT_TEST_LARGE=1</c> when the file is present.
 /// </summary>
@@ -29,6 +29,11 @@ public class ChunkedScanModelTests(ITestOutputHelper output)
     [InlineData("hf/tiny-random-falcon-h1", false, 2e-3f)]
     [InlineData("hf/granite-4.0-h-350m", false, 2e-3f)]
     [InlineData("gguf/granite-4.0-h-tiny/granite-4.0-h-tiny-Q8_0.gguf", true, 0f)]
+    // RWKV-7 (#161): the chunked Wkv7 form (wkv7_chunked.slang, head size 64) against the token-by-token wkv7 kernel. On the Q4_K_M
+    // release the batching alone moves the logits by 0.32 at scale 49 (both runs token by token, SHARPLIGHT_WKV_CHUNK=0, CUDA); with
+    // the chunked form the difference is 0.16, so the tolerance is the batching's.
+    [InlineData("gguf/tiny-random-arwkv7-f32.gguf", false, 2e-3f)]
+    [InlineData("gguf/rwkv7-g1h-1.5b/rwkv7-g1h-1.5b-20260710-ctx10240.i1-Q4_K_M.gguf", true, 1e-2f)]
     public void PrefillMatchesTokenByTokenScan(string relativePath, bool large, float tolerance)
     {
         string path = Path.Combine(Home, "models", relativePath);

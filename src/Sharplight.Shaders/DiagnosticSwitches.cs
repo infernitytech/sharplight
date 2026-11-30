@@ -115,6 +115,9 @@ namespace Sharplight.Shaders;
 /// 64). <c>SHARPLIGHT_DELTA_CHUNK_BV=16|32|64</c>: state columns per workgroup of its sequential pass,
 /// <c>SHARPLIGHT_DELTA_CHUNK_THREADS=128|256</c> its threads per workgroup.
 /// <c>SHARPLIGHT_DELTA_CHUNK_PARTS=1|2</c>: force one f16 product (reduced precision) or the two-part f16 split (near f32).</item>
+/// <item><c>SHARPLIGHT_WKV_CHUNK=0</c>: run the RWKV-7 recurrence token by token for every batch (no chunked f32 form,
+/// <c>wkv7_chunked.slang</c>; runs from <c>SHARPLIGHT_DELTA_CHUNK_MIN</c> rows take it). <c>SHARPLIGHT_WKV_CHUNK_BV=8|16</c>: value
+/// channels per workgroup of its sequential pass (default 16 on CUDA, 8 on Vulkan).</item>
 /// <item><c>SHARPLIGHT_CONV1D_PARALLEL=0</c>: run the causal conv1d of prefill batches token by token per channel (no
 /// token-parallel <c>conv1d_tokens</c> + <c>conv1d_state</c>). <c>SHARPLIGHT_CONV1D_TOKENS=n</c>: tokens per thread of the
 /// token-parallel form (default 8).</item>
@@ -741,6 +744,15 @@ internal static class DiagnosticSwitches
     /// runs (<c>SHARPLIGHT_SSM_CHUNK=0</c> keeps the token-by-token scan; <c>SHARPLIGHT_DELTA_CHUNK=0</c> disables both).
     /// </summary>
     public static bool SsmChunked { get; } = IsNotZero("SHARPLIGHT_SSM_CHUNK");
+
+    /// <summary>
+    /// True when the RWKV-7 recurrence (Wkv7) may use its chunked form (<c>wkv7_chunked.slang</c>) for long runs
+    /// (<c>SHARPLIGHT_WKV_CHUNK=0</c> keeps the token-by-token kernel; <c>SHARPLIGHT_DELTA_CHUNK=0</c> disables it too).
+    /// </summary>
+    public static bool WkvChunked { get; } = IsNotZero("SHARPLIGHT_WKV_CHUNK");
+
+    /// <summary>Value channels per workgroup of the chunked Wkv7 scan (8 or 16; 0 = the lowering's default: 16 on CUDA, 8 otherwise).</summary>
+    public static int WkvChunkColumns { get; } = int.Parse(Read("SHARPLIGHT_WKV_CHUNK_BV") ?? "0", CultureInfo.InvariantCulture);
 
     /// <summary>Rows of one sequence from which the chunked delta rule serves it.</summary>
     public static int DeltaChunkMinRows { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_MIN") ?? "64", CultureInfo.CurrentCulture);
