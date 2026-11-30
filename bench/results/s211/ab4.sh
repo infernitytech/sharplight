@@ -3,9 +3,10 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 BENCH=$HERE/../../onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll
-P=${1:-vulkan} ROUNDS=${2:-3}; shift 2 || true
+P=${1:-vulkan} ROUNDS=${2:-3}; shift; shift
+[ $# -gt 0 ] || set -- 1 8
 for m in ref/vit-base-patch16-224.json ref/zoo/convnext-tiny.json; do
-  for b in "${@:-1 8}"; do
+  for b in "$@"; do
     for round in $(seq "$ROUNDS"); do
       for mode in on off nonarrow nonorm; do
         unset SHARPLIGHT_NORM_SPLIT_COPY SHARPLIGHT_SPLIT_ROWS_NARROW

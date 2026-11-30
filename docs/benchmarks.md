@@ -25803,7 +25803,8 @@ one at 4.60). Fast-precision convnext b8 "on" is 2.36 in two and 2.58 in two of 
 convnext b1 "on" processes measured 2.69 ms and is ignored (the others 0.996-0.997). In every row the fast state of "on" is at least
 as fast as that of "off": strict b8 -4.8 % (convnext) and -0.9 % (vit), fast -2 to -10 %. On this device `layernorm_cs` gets faster with the split
 rows (table below), where CUDA's got slower. Strict convnext b1 is level. Parity RMS is identical on and off in every run (vit 1.09e-6 / 1.09e-6,
-convnext 3.26e-6 / 3.27e-6 strict).
+convnext 3.26e-6 / 3.27e-6 strict). Fast precision is also identical on and off (vit 4.9e-4 / 4.8e-4,
+convnext 8.0e-4 / 7.7e-4); OnnxBench reports `parityOk` false there except for vit b8, with and without the switches.
 
 Per-kernel minima at b8 (µs, default vs both off):
 
