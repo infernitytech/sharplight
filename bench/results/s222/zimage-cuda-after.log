@@ -1,0 +1,22 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+  Discovering: Sharplight.ImageGeneration.Tests (method display = ClassAndMethod, method display options = None)
+  Discovered:  Sharplight.ImageGeneration.Tests (1 test case to be run)
+  Starting:    Sharplight.ImageGeneration.Tests (parallel mode = collections [48 threads], stop on fail = off, explicit = off, seed = 1559385152)
+04:54:31 Graph optimization (sharplight-ir/1): text_encode 793 -> 771 nodes, denoise 1461 -> 1460 nodes, vae_decode 136 -> 136 nodes, vae_encode 106 -> 106 nodes [114 ms]
+04:54:31 Loaded z-image-turbo-F16 (zimage, image-generation, components text-encoder, tokenizer, denoiser, vae, scheduler): 1095 tensors, 20.53 GB [786 ms]
+04:54:31 Graph optimization (sharplight-ir/1): text_encode 793 -> 771 nodes, denoise 1461 -> 1460 nodes, vae_decode 136 -> 136 nodes, vae_encode 106 -> 106 nodes [30 ms]
+04:54:31 Rebuilt z-image-turbo-F16 for height=512, width=512 [34 ms]
+04:54:34 Compiled 'denoise' in 2260 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 38 groups, 11.47 GiB weights+state
+1 segment(s): [0@0: 1460 nodes]
+04:54:36 Graph optimization (sharplight-ir/1): text_encode 793 -> 771 nodes, denoise 1461 -> 1460 nodes, vae_decode 136 -> 136 nodes, vae_encode 106 -> 106 nodes [73 ms]
+04:54:36 Loaded z-image-turbo-F16 (zimage, image-generation, components text-encoder, tokenizer, denoiser, vae, scheduler): 1095 tensors, 20.53 GB [333 ms]
+04:54:36 Graph optimization (sharplight-ir/1): text_encode 793 -> 771 nodes, denoise 1461 -> 1460 nodes, vae_decode 136 -> 136 nodes, vae_encode 106 -> 106 nodes [33 ms]
+04:54:36 Rebuilt z-image-turbo-F16 for height=512, width=512 [36 ms]
+04:54:36 Compiled 'denoise' in 222 ms
+slot 0 AMD EPYC 7663 56-Core Processor: 38 groups, 11.47 GiB weights+state
+1 segment(s): [0@0: 1460 nodes]
+    [Sharplight.ImageGeneration.Tests] Z-Image-Turbo F16 512x512 cuda: relative RMS 8.66E-004 (max 3.96E-002) from the CPU; GPU ms per pass 185.6 177.2 177.8 177.9
+  Finished:    Sharplight.ImageGeneration.Tests (ID = '47fc69079f746842c1ec7dcb1c885250e10ae50c19596b5e15356e7daf64719a')
+=== TEST EXECUTION SUMMARY ===
+   Sharplight.ImageGeneration.Tests  Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 15.300s

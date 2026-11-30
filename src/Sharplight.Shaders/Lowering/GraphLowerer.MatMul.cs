@@ -220,6 +220,7 @@ public sealed partial class GraphLowerer
         long fusedBelow = fusedMaxRows;
         // 16-bit weights with the vendor GEMM library: from LibraryGemmMinRows rows the two matmuls run on the library (LowerMatMul
         // below) and the group as its own launch, instead of the dual gemm_cm2.
+        // Also for pairs marked F32ActivationsAttribute (see UseLibraryGemm).
         bool library = LibraryGemmUsable(weightA.Type, N, K, rowsPerLead, x.Shape[0]) && weightB.Type == weightA.Type;
         _launchCondition = b => (outer?.Invoke(b) ?? true) && rows(b) > fusedBelow;
         bool dualFp8 = EmitDualFp8Gemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group], a.Inputs[0], x,
@@ -791,6 +792,16 @@ public sealed partial class GraphLowerer
         => (type == DataType.F16 || type == DataType.BF16) && _opt.Compile.MatrixPrecision == MatrixPrecision.Full && !HalfActivations;
 
     /// <summary>
+    /// True when matmul <paramref name="n"/> on weights of <paramref name="type"/> (f16 / bf16) keeps f32-accurate activations: under
+    /// <see cref="MatrixPrecision.Full"/> (<see cref="FullPrecisionWeights"/>), or because the node is marked
+    /// <see cref="StandardOps.F32ActivationsAttribute"/> and reduced precision is not allowed (<see cref="QuantizedActivationsAllowed"/>).
+    /// Such products run the split-f16 GEMM on whole weights (SPLIT_W16) or the f32 kernels; only marked ones also take CUDA's library /
+    /// native f16 GEMM from its row threshold, on a row-ranged f16 copy of x (by intent, see <see cref="UseLibraryGemm"/>).
+    /// </summary>
+    private bool F32AccurateHalfWeights(Node n, DataType type)
+        => FullPrecisionWeights(type) || ((type == DataType.F16 || type == DataType.BF16) && !QuantizedActivationsAllowed(n));
+
+    /// <summary>
     /// True when reduced precision lets f32 activations enter products as f16 (<see cref="CompileOptions.AllowReducedPrecision"/> with
     /// <see cref="ActivationPrecision.Half"/>). Under <see cref="ActivationPrecision.BFloat16"/> only the kernels with a bf16 form
     /// (conv_cl, conv_cm) compute in 16 bits; every other kernel keeps its strict form, which holds f32's range.
@@ -900,7 +911,7 @@ public sealed partial class GraphLowerer
         // bert-base b8 2.39 -> 2.27 ms of GPU time).
         if (!coop && SplitHalfGemmUsable(n, w.Type, K) && (FastMatrixProducts || !SmallCoopGrid(N, K, rowsBound, splitHalf: true)))
         {
-            splitActivations = FullPrecisionWeights(w.Type);
+            splitActivations = F32AccurateHalfWeights(n, w.Type);
             splitWeights = splitActivations ? null : SplitWeights(n.Inputs[1], w);
         }
 
@@ -970,14 +981,15 @@ public sealed partial class GraphLowerer
            && (type != DataType.F32 || HalfActivations) && !FullPrecisionWeights(type) && QuantizedActivationsAllowed(n);
 
     /// <summary>
-    /// True when matmul <paramref name="n"/> with f32 weights (or f16 / bf16 weights under <see cref="MatrixPrecision.Full"/>, which are
-    /// not split) may run on the split-f16 tensor-core GEMM (gemm_cm2 with GEMM_SPLIT):
+    /// True when matmul <paramref name="n"/> with f32 weights (or f16 / bf16 weights that keep f32-accurate activations,
+    /// <see cref="F32AccurateHalfWeights"/>: <see cref="MatrixPrecision.Full"/> or a node marked
+    /// <see cref="StandardOps.F32ActivationsAttribute"/>; they are not split) may run on the split-f16 tensor-core GEMM (gemm_cm2 with GEMM_SPLIT):
     /// allowed by <see cref="CompileOptions.SplitHalfMatMul"/> (the default), not needed because reduced precision is allowed, on
     /// devices with f16 matrix products and 32-wide subgroups, K in 32-value blocks; <c>SHARPLIGHT_GEMM_SPLIT_F16=0</c> disables
     /// it. f32 weights must also be graph constants (<see cref="SplitWeights"/>).
     /// </summary>
     private bool SplitHalfGemmUsable(Node n, DataType type, long k)
-        => (type == DataType.F32 || FullPrecisionWeights(type)) && _opt.Compile.SplitHalfMatMul && !HalfActivations && DiagnosticSwitches.GemmSplitHalf
+        => (type == DataType.F32 || F32AccurateHalfWeights(n, type)) && _opt.Compile.SplitHalfMatMul && !HalfActivations && DiagnosticSwitches.GemmSplitHalf
            && DiagnosticSwitches.Gemm2 && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16) && _opt.SubgroupSize == 32
            && k % 32 == 0 && n.Op.Name == "MatMul";
 

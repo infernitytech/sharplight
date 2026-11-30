@@ -26149,3 +26149,49 @@ threads). Same benchmark, switch off / on alternated twice in one build (`SHARPL
 | CPU | 10614 / 10450 ms | 7795 / 7841 ms (2.1k tok/s) | 1.35x |
 
 `DebertaTests` and Vulkan.Tests `PackedSequenceTests` pass on Vulkan and on CUDA there.
+
+## 222. f16 / bf16 matmuls marked `f32_activations` on the split-f16 GEMM (SPLIT_W16) instead of the f32 SIMT GEMM; CUDA's hand-written f16 GEMM keeps serving them at prompt sizes by intent (Z-Image-Turbo F16 512², CUDA: 177 ms per pass either way, gating it off 236 ms for 8.66e-4 → 8.18e-4 RMS) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+#420. Matmuls marked `StandardOps.F32ActivationsAttribute` (Z-Image / Qwen-Image / Krea 2 / FLUX-family feed-forward down
+projections, T5 and the time-series graphs, ONNX `MatMulNBits` below accuracy level 4) fail `CoopUsable(n, …)`. With f16 / bf16 weights
+they therefore ran the f32 SIMT GEMM on every provider at default precision. Exception: CUDA's library / hand-written f16 GEMM
+(`UseLibraryGemm`, `UseNativeBiasGemm`, the dual native form in `LowerDualMatMul`) checked only the weight type. From 65 rows with
+K % 64 == 0 it served them on the row-ranged f16 copy of x.
+
+Change: `F32AccurateHalfWeights(n, type)` (= `FullPrecisionWeights(type)` or a marked node with 16-bit weights without reduced
+precision) lets `SplitHalfGemmUsable` / `PlanMatMul` give marked nodes the split-f16 GEMM on whole weights (`SPLIT_W16`, two products,
+f32-accurate; §208's form). The library paths now accept such plans (`SplitActivationsOnly`) from their row threshold on. So CUDA's
+prompt-sized marked products stay where they were, and the split GEMM serves the rows below that threshold, K % 64 ≠ 0 and every
+Vulkan / Metal product. That is the precision of before on those paths, only faster. `MatrixPrecision.Full` still refuses the library.
+
+Why CUDA keeps the native GEMM: the mark exists for range and for the int8 activation blocks (their f16 sums overflow on Z-Image's
+10⁵ down-projection inputs and on T5's 10⁴ outliers). The library's f16 copy is row-ranged (`to_f16_ranged`), so range is kept. Its
+mantissa loss is what every unmarked product of the model has already. Z-Image-Turbo's transformer from unsloth's F16 GGUF, 512 × 512,
+synthetic seeded inputs, CUDA against the CPU (f32 activations for marked matmuls), `ZImageMarkedPrecisionTests`, GPU wall ms per
+pass (passes 2-5):
+
+| build | relative RMS from the CPU | ms per pass |
+|---|---|---|
+| main | 8.66e-4 | 177.2 / 177.7 / 177.9 |
+| marked matmuls off the native f16 GEMM (split-f16 for all of them; not kept) | 8.18e-4 | 235.4 / 235.9 / 236.1 |
+| this change | 8.66e-4 (bit-identical to main) | 177.2 / 177.8 / 177.9 |
+
+Gating the native GEMM off costs a third more time per denoising pass for 5 % less error, which the unmarked products dominate, so
+it stays (documented on `UseLibraryGemm`).
+
+Kernel check (`SplitHalfGemmTests.MarkedHalfWeights`, gated FFN + biased projection, against the same graph on f32 weights; CUDA):
+marked f16 / bf16 at 40 rows 2.1e-4 → 0 / 5e-8; at 700 rows with K = 992 (no native GEMM) 0 / 5e-8, unmarked 2.1e-4. At 700 rows with
+K = 1024, marked products stay on the native GEMM (2.1e-4 = unmarked) by intent; with reduced precision the mark is ignored. Before the
+change the 40-row case was already 1.8e-7 on CUDA (SIMT); on Vulkan the split form replaces the SIMT GEMM (2-4x faster for these shapes in
+§208.2's micro bench). Vulkan was not measured: the NVIDIA Vulkan ICD does not initialize in this host's container (follow-up issue).
+CUDA `Sharplight.Vulkan.Tests` classes ActivationPrecision, DualGemm, MatMulEpilogue, MatMul, NormHalfCopy, NormSplitCopy, SimtGemm,
+SkinnyGemm, SplitHalfGemm, RowsSplit: 360 / 360 pass.
+
+```
+SHARPLIGHT_ZIMAGE_F16=cuda SHARPLIGHT_TEST_CUDA=1 SHARPLIGHT_TEST_LOG=1 \
+  dotnet run --project tests/Sharplight.ImageGeneration.Tests -c Release --no-build -- -method "*ZImageMarkedPrecisionTests*" -diagnostics
+```
+
+(`~/models/zimage/gguf/z-image-turbo-F16.gguf` from unsloth/Z-Image-Turbo-GGUF and the `text_encoder` / `vae` folders of
+Tongyi-MAI/Z-Image-Turbo in `~/models/zimage/Z-Image-Turbo`; `SHARPLIGHT_ZIMAGE_F16=vulkan` for Vulkan, `_SIZE` for other sizes.) Raw
+logs: `bench/results/s222`.
