@@ -263,6 +263,7 @@ public class BenchTests
     /// </summary>
     [Theory]
     [InlineData(1, 512, 16, 8, 128), InlineData(1, 4096, 16, 8, 128), InlineData(512, 0, 16, 8, 128), InlineData(512, 0, 14, 2, 64)]
+    [InlineData(24, 0, 16, 8, 128), InlineData(32, 0, 16, 8, 128), InlineData(64, 0, 16, 8, 128), InlineData(128, 0, 16, 8, 128), InlineData(64, 0, 14, 2, 64), InlineData(128, 0, 14, 2, 64)]
     public void AttentionThroughput(int tokens, int past, int hq, int hkv, int d)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
@@ -281,7 +282,7 @@ public class BenchTests
             m.Run(p);
         }
 
-        int iters = tokens == 1 ? 2000 : 20;
+        int iters = tokens == 1 ? 2000 : tokens < 512 ? 200 : 20;
         var times = new double[iters];
         for (int i = 0; i < iters; i++)
         {
@@ -378,6 +379,49 @@ public class BenchTests
         double sec = times[Iters / 10];
         double gflops = 4.0 * rows * rows * heads * d / sec / 1e9;
         Report($"EncoderAttention rows={rows,-5} heads={heads,-3} {sec * 1e6,9:F1} us  {gflops,8:F1} GFLOP/s  (p10 of {Iters} runs, threads {CpuParallel.Threads}, {CpuIsa.Name(CpuIsa.Level)})");
+    }
+
+    /// <summary>Encoder attention over equal packed sequences (i32 spans), as embedding models batch texts: <paramref name="sequences"/> of <paramref name="length"/> rows.</summary>
+    [Theory]
+    [InlineData(64, 16), InlineData(32, 32), InlineData(16, 64), InlineData(8, 128), InlineData(4, 256), InlineData(14, 75), InlineData(9, 113), InlineData(5, 203)]
+    public void PackedAttentionThroughput(int sequences, int length)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        const int Heads = 12;
+        const int D = 64;
+        int rows = sequences * length;
+        var tg = new TestGraph();
+        var qi = tg.InF("q", TestGraph.T, Heads, D);
+        var ki = tg.InF("k", TestGraph.T, Heads, D);
+        var vi = tg.InF("v", TestGraph.T, Heads, D);
+        var si = tg.In("spans", DataType.I32, TestGraph.T, 2);
+        tg.B.Output("o", tg.B.Emit1("Attention", [qi, ki, vi, si], Attributes.From(("scale", 1f / MathF.Sqrt(D)))));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: rows);
+        Kit.Set(m, qi, Kit.Rand(rows * Heads * D, 1));
+        Kit.Set(m, ki, Kit.Rand(rows * Heads * D, 2));
+        Kit.Set(m, vi, Kit.Rand(rows * Heads * D, 3));
+        var spans = new int[2 * rows];
+        for (int i = 0; i < rows; i++)
+        {
+            spans[2 * i] = i / length * length;
+            spans[2 * i + 1] = length;
+        }
+
+        Kit.Set(m, si, spans);
+        var p = Kit.P(rows);
+        const int Iters = 100;
+        var times = new double[Iters];
+        for (int i = 0; i < Iters; i++)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            m.Run(p);
+            times[i] = Stopwatch.GetElapsedTime(t0).TotalSeconds;
+        }
+
+        Array.Sort(times);
+        double sec = times[Iters / 10];
+        double gflops = 4.0 * rows * length * Heads * D / sec / 1e9;
+        Report($"PackedAttention rows={rows} sequences={sequences}x{length} {sec * 1e6,9:F1} us  {gflops,8:F1} GFLOP/s  (p10 of {Iters} runs, threads {CpuParallel.Threads}, {CpuIsa.Name(CpuIsa.Level)})");
     }
 
     /// <summary>

@@ -27409,3 +27409,48 @@ same build #318 wins in both; the pre-#318 build's remaining 2 % on one CCD appe
 
 320 KiB beats 448 KiB on ≤ 16 threads in every row here (by 2-9 %), while on the EPYC 448 is 1-7 % ahead in five of six
 (§235.2), and no bound wins everywhere. A CPU with AVX-512 does not run this tier by default, so the rule keeps the EPYC's value.
+
+## 237. CPU tiled attention on Zen 5: tasks of two lane groups with AVX-512, the block max from the score kernels' registers (single thread: whisper-tiny encoder attention 18.5 → 14.2 ms, ViT-B 745 → 618 µs, T=512 prefill 1.17-1.20x; 8 threads 1.08-1.20x) (Ryzen 9 9950X) (2026-11-30)
+
+#331, follow-up of §176. CPUs 6-15 / 22-31 were nearly idle before and after the kept runs (≤ 15 %;
+another job was on CPUs 0-5 / 16-21 at the end of the 8-thread run); earlier runs under full host load were discarded.
+
+1. **Two lane groups.** `bench/results/s176/lanegroups` (core 15, raw `Vector512` kernels, `s237/lanegroups.txt`): one group 215-231 GFLOP/s
+   against two 253-275 at K / V stride 384 x 1504 rows, 233-263 against 272-284 at 768 x 192. Zen 5 issues two zmm FMAs per cycle, and
+   the one-group form needs a load per FMA plus the query loads; §176's Zen 4 (one FMA per cycle) saw no difference. `TiledTask` now takes
+   up to 32 query rows at 512 bits (`ScoresTwoGroups` 2x8 keys, `AccumulateValuesTwoGroups` 2x8 value columns, softmax state per group);
+   a task with at most 16 used rows runs the one-group kernels. AVX2 / 128-bit keep one group.
+2. **When** (`TwoLaneGroups`): while the halved task count is at least 2 per thread (else the keys would have to be split more), and, where
+   rows see different ranges, from 128 visible keys (last row of causal passes, mean span of packed sequences): a task streams the union
+   of its rows' ranges, so 64 packed sequences of 16 rows were 0.93x with two groups. `SHARPLIGHT_CPU_ATTENTION_LANE_GROUPS=1|2` forces a form.
+3. **Block max** (#305's idea 3). The score kernels fold the maximum of their accumulators, so blocks inside every lane's range, without
+   mask or disentangled bias, make one softmax pass over `sc`. The other blocks' max loop and the running max use `MaxNative`.
+
+`bench/results/s237/ab.sh <base checkout>` (main 5e2c9f46, this build with one group, two groups, default choice; interleaved, best of 4
+rounds of the p10; `ab-1thread.txt`, `ab-8threads.txt`; µs):
+
+| case | 1 thread: main | one group | two | default | 8 threads (one CCD): main | default |
+|---|---:|---:|---:|---:|---:|---:|
+| EncoderAttention 1500 rows x 6 x 64 | 18511 | 17296 | 14195 | 14191 (1.30x) | 2395 | 2004 (1.20x) |
+| EncoderAttention 197 x 12 x 64 | 745 | 688 | 610 | 618 (1.21x) | 92.3 | 82.2 (1.12x) |
+| packed 64 x 16 rows, 12 x 64 | 1163 | 1142 | 1244 | 1174 (0.99x) | 149.9 | 151.1 (0.99x) |
+| packed 32 x 32 | 1232 | 1292 | 1165 | 1296 (0.95x) | 163.7 | 166.0 (0.99x) |
+| packed 14 x 75 | 2371 | 2363 | 2365 | 2423 (0.98x) | 301.4 | 309.4 (0.97x) |
+| packed 8 x 128 | 2588 | 2504 | 2300 | 2282 (1.13x) | 346.9 | 300.7 (1.15x) |
+| packed 5 x 203 | 4091 | 3945 | 3676 | 3652 (1.12x) | 527.0 | 491.4 (1.07x) |
+| packed 4 x 256 | 4380 | 4211 | 3828 | 3745 (1.17x) | 578.7 | 501.2 (1.15x) |
+| Attention T=512, f16 cache, 16 / 8 x 128 | 5468 | 5136 | 4771 | 4661 (1.17x) | 661.1 | 612.4 (1.08x) |
+| Attention T=512, 14 / 2 x 64 | 2843 | 2629 | 2401 | 2367 (1.20x) | 378.6 | 335.5 (1.13x) |
+| Attention T=128, 16 / 8 x 128 and 14 / 2 x 64 | 516 / 262 | 497 / 248 | 498 / 224 | 477 / 230 (1.08x / 1.14x) | 65.2 / 35.5 | 62.2 / 33.9 |
+| Attention T=64, 16 / 8 x 128 and 14 / 2 x 64 | 187 / 91.9 | 183 / 91.0 | 192 / 87.4 | 180 / 89.8 | 24.8 / 14.2 | 25.4 / 15.1 |
+| Attention T=24, 16 / 8 x 128 | 53.3 | 52.2 | 56.1 | 52.0 | 8.4 | 8.3 |
+| Attention T=1, past 512 / 4096 (row kernel) | 84.4 / 684 | 84.4 / 681 | 83.8 / 679 | 83.8 / 680 | 14.6 / 96.1 | 14.3 / 94.8 |
+
+The short cases move by up to ±6 % between processes that run the same one-group code (T=24: 52-58 µs, up to 61 in one build), consistently
+within a process form and regardless of where the scratch buffers sit, so probably where the JIT places the kernels; "one group" against
+"main" and the small cases are therefore within noise of each other (1.06-1.08x in the long single-thread encoder and T=512 cases, 0.91-1.04x on 8 threads).
+Other tiers, main → this build, single thread (`ab-1thread-{avx2,v128}.txt`, best of 2): avx2 encoder 1.05x / 1.04x, T=512 1.02x / 1.03x,
+v128 1.02x / 1.03x and 1.02x / 1.03x; their T=1 rows read 1.00-1.02x (avx2) and 0.97-0.98x (v128) although `RowTask` is untouched (noise).
+
+One and two groups are bit-identical per row (same FMA chain, same key blocks) unless the key split or the first visible key of the task
+differs (`StatefulOpTests.TiledAttentionLaneGroups`). Zen 4 was not re-measured with the op itself.
