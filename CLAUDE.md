@@ -610,6 +610,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT` 1 = also f32, 2 = split only once `ReadersUseCopy` holds; `SHARPLIGHT_NORM_SPLIT_COPY=0`
   off). `SplitReaderCode` mirrors `PlanMatMul`'s split-GEMM conditions: keep them in step when that plan changes. Rows of up to 512 values
   split by `split_rows_narrow` (`SHARPLIGHT_SPLIT_ROWS_NARROW=0` off). Split values must stay bit-identical to `split_rows` of the f32 rows.
+- ONNX decode attention (#71, benchmarks §212): the fused Attention takes additive masks with a head extent of 1; GenAI exports
+  `Tile` the bias over heads, which `HeadInvariantSource` (OnnxTranslator.AttentionPattern.cs) looks through. Split-K matvecs
+  (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0: half blocks of 16 weights); a new member
+  loop or variant must use the same step, or rows stop being bit-identical across MV_COLS / members.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).

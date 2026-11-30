@@ -25434,3 +25434,57 @@ compile to SPIR-V and CUDA C++ without a device). `SplitHalfGemmTests` (K = 96 /
 `NormTests`, `FusionTests`, `MatMulTests` and the other GEMM / conv / norm-copy classes pass on CUDA
 (`SHARPLIGHT_TEST_PROVIDER=cuda`). This host has no working Vulkan driver: the Vulkan numbers and test runs are a follow-up issue.
 Raw data: `bench/results/s211/`.
+
+## 212. ONNX decode step: MultiHeadAttention's head-tiled attention bias on the fused attention, Q4_0 split-K matvecs over half blocks (phi-3.5-mini q4f16 CUDA GPU time 3.27 → 3.07 ms, -5.9 %) (2026-11-30)
+
+Issue #71 (follow-up of #7 / §120). Machine: 68a2a82ba96a, RTX PRO 4500 Blackwell (32 GB), CUDA only (the container's NVIDIA
+Vulkan ICD does not initialize, so the Vulkan numbers are left to a follow-up). Harness: `bench/onnx/OnnxBench` against
+`bench/onnx/make_survey_refs.py phi35-mini-q4f16` (onnxruntime 1.32 CPU EP, f32 copy of the graph), base = `origin/main` e23f9d78,
+new = this branch, alternated, three rounds of up to 300 runs each (`bench/results/s212/ab.sh`, raw output `ab-pro4500-cuda.log`,
+per-kernel profiles `profile-{base,new}-cuda.txt`).
+
+### 212.1 What changed
+
+* **Head-tiled attention bias.** The issue's diagnosis ("f16 MultiHeadAttention does not take the fused attention") was not the
+  cause: the importer carries every float value as f32 (OnnxTranslator.Types.cs), so q / k / v already were f32. The fused op was
+  refused because of the mask: onnxruntime GenAI exports build the additive attention bias [B, 1, S, T] once and `Tile` it over the
+  heads to [B, H, S, T] (`/model/attn_mask_reformat/Tile`, repeats [1, 32, 1, 1]), and `AttentionMaskOperand` only takes masks with
+  a head extent of 1. It now looks through a Tile that repeats only axis 1 of a value with one head (`HeadInvariantSource`), so the
+  decode step's mask is the fused op's per-key bias [B·T]. Per layer bmm [1x96x9] + softmax + bmm [1x9x96] + the bias Add (4
+  launches, 12.9 µs of per-kernel minima) become one `attention` launch (3.6 µs). The K / V concatenations of past and new rows stay
+  (they are the present outputs).
+* **Q4_0 split-K matvec step over half blocks.** `matvec_sk` and the members of `matvec_sk_multi` load one *step* per thread and
+  iteration (`load_step` / `step_x` in matmul.slang). For Q4_0 a step is half a block (`MV_STEP_GROUPS` 2): the 8 code bytes whose low
+  and high nibbles are groups 2j and 2j + 1, one 8-byte load and one scale load for 16 weights instead of two of each. Every other
+  format keeps one 8-weight group. All variants of a format share the step, so rows stay bit-identical across MV_COLS, MV_SK_ROWS and
+  the multi-output members (RowInvarianceTests pass).
+
+### 212.2 Whole runs (ms, three alternated rounds; parity identical, worst relative RMS 1.17e-4 → 1.22e-4)
+
+| | base | new |
+|---|---:|---:|
+| GPU-timestamp minimum | 3.266 / 3.263 / 3.266 | 3.073 / 3.078 / 3.072 (-5.9 %) |
+| wall minimum (Run + read-back) | 3.901 / 3.895 / 3.899 | 3.698 / 3.711 / 3.708 (-4.9 %) |
+
+Of the 0.19 ms, the attention accounts for about 0.16 ms (importer change alone: 3.266 → 3.098), the half-block step for about
+0.03 ms (3.099 → 3.070, same build with `MV_Q4_HALF` 0 / 1).
+
+### 212.3 Findings that did not change code
+
+* The matvecs are close to what this card's DRAM delivers. A plain 16-byte-load read kernel (`bench/results/s212/read_bandwidth.cu`)
+  reads 1 GB at 826 GB/s (256 MB: 904 GB/s, partly from L2). Per-kernel minima: gate / up [3072→8192]x2 37.5 µs = 755 GB/s, q / k / v
+  22.8 µs = 698 GB/s, down [8192→3072] 20.7 µs = 686 GB/s, o_proj [3072→3072] 9.6 µs = 553 GB/s, lm_head 71.9 µs = 770 GB/s. The
+  matvecs' minima sum to 2.95 ms of the 3.07 ms step; at 826 GB/s the 2.09 GB of weights take 2.53 ms. The gap is mostly in the
+  smaller matrices (ramp-up and tail of 1536 workgroups on 82 SMs).
+* Neither the loop unroll (`MV_UNROLL` 2), 2 or 8 subgroups per row (`MV_SK_SG`) nor 1 or 4 rows per workgroup (`SHARPLIGHT_MV_ROWS`)
+  is faster: unroll and subgroup count within ±1 %, one row per workgroup +3.8 %, four +3.1 % on the GPU minimum.
+* `--reduced-precision` (q8_1 activations, int-dot `mmvq`) is no faster here (3.12 ms) and fails the parity bar (rms 6.2e-2).
+
+### 212.4 Tests
+
+RTX PRO 4500, CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`): `Sharplight.Import.Onnx.Tests` 227 (46 skipped: Vulkan-only and model files
+not on this machine) 0 failed, including the new `AttentionPatternTests.MultiHeadAttention_HeadTiledBias_*` (the decode step takes
+the fused op and matches the elementary form at one and two sequences on CPU and GPU; fails without the change);
+`Sharplight.Vulkan.Tests` classes MatMulTests 168, RowInvarianceTests 141, DualGemmTests 22, MoeTests 131, FusionTests 107,
+SkinnyGemmTests 46, KQuantDecodeGemmTests 30 on CUDA, 0 failed; the new `MatvecStepKernelCodeTests` compiles `matvec_sk` (Q4_0 and Q8_0,
+several columns and rows per workgroup) and `matvec_sk_multi` to SPIR-V, CUDA C++ and Metal without a device.
