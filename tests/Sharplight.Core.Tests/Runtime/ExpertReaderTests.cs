@@ -84,6 +84,29 @@ public sealed unsafe class ExpertReaderTests
         Assert.True(seconds >= 0.95 * 7 * Latency, $"{seconds:0.000} s");
     }
 
+    /// <summary>
+    /// The emulated bandwidth on the ring reads the same bytes no faster than one channel of that bandwidth delivers them, and a batch's
+    /// pacing does not depend on the queue depth.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(16)]
+    public void IoUringWithABandwidthLimitPacesTheReads(int depth)
+    {
+        const double BytesPerSecond = 10e6;
+        var reader = ExpertReaders.TryCreateIoUring(depth, out string? reason, bytesPerSecond: BytesPerSecond);
+        if (reader is null)
+        {
+            Assert.Skip($"io_uring is unavailable here: {reason}");
+        }
+
+        Assert.Contains("limited to 10 MB/s", reader.Name, StringComparison.Ordinal);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        long bytes = AssertReadsMatch(reader);
+        double seconds = watch.Elapsed.TotalSeconds;
+        Assert.True(seconds >= 0.95 * bytes / BytesPerSecond, $"{seconds:0.000} s for {bytes} bytes");
+    }
+
     /// <summary>The default reader is io_uring where it works and the threads otherwise, and says why it fell back.</summary>
     [Fact]
     public void TheDefaultReaderFallsBackToThreads()

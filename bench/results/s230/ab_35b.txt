@@ -1,0 +1,12 @@
+branch --provider cuda prompt: 1705 tok in 1931 ms (882.9 tok/s) | generated: 64 tok, 50.46 tok/s
+branch --cpu --batch 512 prompt: 1705 tok in 3792 ms (449.6 tok/s) | generated: 64 tok, 16.25 tok/s
+w406 --provider cuda prompt: 1705 tok in 1902 ms (896.3 tok/s) | generated: 64 tok, 52.87 tok/s
+w406 --cpu --batch 512 prompt: 1705 tok in 3803 ms (448.3 tok/s) | generated: 64 tok, 15.64 tok/s
+branch --provider cuda prompt: 1705 tok in 1923 ms (886.8 tok/s) | generated: 64 tok, 50.02 tok/s
+branch --cpu --batch 512 prompt: 1705 tok in 3851 ms (442.7 tok/s) | generated: 64 tok, 15.69 tok/s
+w406 --provider cuda prompt: 1705 tok in 1906 ms (894.7 tok/s) | generated: 64 tok, 53.12 tok/s
+w406 --cpu --batch 512 prompt: 1705 tok in 3798 ms (448.9 tok/s) | generated: 64 tok, 15.73 tok/s
+branch --provider cuda prompt: 1705 tok in 1920 ms (888.1 tok/s) | generated: 64 tok, 51.06 tok/s
+branch --cpu --batch 512 prompt: 1705 tok in 3834 ms (444.7 tok/s) | generated: 64 tok, 15.71 tok/s
+w406 --provider cuda prompt: 1705 tok in 1906 ms (894.7 tok/s) | generated: 64 tok, 52.98 tok/s
+w406 --cpu --batch 512 prompt: 1705 tok in 3812 ms (447.3 tok/s) | generated: 64 tok, 15.77 tok/s

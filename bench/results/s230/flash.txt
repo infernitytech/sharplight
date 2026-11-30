@@ -1,0 +1,34 @@
+r1_16G_sharplight_cpu rc 0 vram 19198 MiB | prompt: 1695 tok in 9514 ms (178.2 tok/s) | generated: 64 tok, 14.48 tok/s read 32.92 GB waited 2.60 s 
+r1_16G_sharplight_split rc 0 vram 19332 MiB | prompt: 1695 tok in 9630 ms (176.0 tok/s) | generated: 64 tok, 13.32 tok/s read 32.83 GB waited 2.86 s 
+bench/results/s227/flash.sh: line 19: 548458 Killed                     systemd-run --user --scope -q -p MemoryMax="$cap" -p MemorySwapMax=0 timeout 280 "$@" > "$R/$name.log" 2>&1
+r1_16G_base rc 137 vram 15462 MiB |  
+r1_16G_llama rc 0 vram 18536 MiB |  prompt eval time =    6898.01 ms /  1695 tokens ( 245.72 tokens per second eval time =   23235.69 ms /    63 runs 2.71 tokens per second 
+r1_24G_sharplight_cpu rc 0 vram 19198 MiB | prompt: 1695 tok in 9658 ms (175.5 tok/s) | generated: 64 tok, 16.36 tok/s read 27.97 GB waited 1.97 s 
+r1_24G_sharplight_split rc 0 vram 19332 MiB | prompt: 1695 tok in 9497 ms (178.5 tok/s) | generated: 64 tok, 15.68 tok/s read 27.97 GB waited 2.05 s 
+r1_24G_base rc 0 vram 19198 MiB | prompt: 1695 tok in 9420 ms (179.9 tok/s) | generated: 64 tok, 9.71 tok/s read 53.54 GB waited 4.41 s 
+r1_24G_llama rc 0 vram 18536 MiB |  prompt eval time =    5416.65 ms /  1695 tokens ( 312.92 tokens per second eval time =    2012.32 ms /    63 runs 31.31 tokens per second 
+r1_48G_sharplight_cpu rc 0 vram 19202 MiB | prompt: 1695 tok in 12401 ms (136.7 tok/s) | generated: 64 tok, 20.62 tok/s 
+r1_48G_sharplight_split rc 0 vram 19202 MiB | prompt: 1695 tok in 12065 ms (140.5 tok/s) | generated: 64 tok, 20.40 tok/s 
+r1_48G_base rc 0 vram 19198 MiB | prompt: 1695 tok in 8385 ms (202.2 tok/s) | generated: 64 tok, 19.66 tok/s read 28.49 GB waited 2.06 s 
+r1_48G_llama rc 0 vram 18536 MiB |  prompt eval time =    2836.66 ms /  1695 tokens ( 597.53 tokens per second eval time =    1864.60 ms /    63 runs 33.79 tokens per second 
+r1_infinity_sharplight_cpu rc 0 vram 19202 MiB | prompt: 1695 tok in 10958 ms (154.7 tok/s) | generated: 64 tok, 29.82 tok/s 
+r1_infinity_sharplight_split rc 0 vram 19202 MiB | prompt: 1695 tok in 10874 ms (155.9 tok/s) | generated: 64 tok, 28.96 tok/s 
+r1_infinity_base rc 0 vram 19202 MiB | prompt: 1695 tok in 12314 ms (137.6 tok/s) | generated: 64 tok, 23.94 tok/s 
+r1_infinity_llama rc 0 vram 18536 MiB |  prompt eval time =    3156.89 ms /  1695 tokens ( 536.92 tokens per second eval time =    1847.24 ms /    63 runs 34.10 tokens per second 
+r2_16G_sharplight_cpu rc 0 vram 19198 MiB | prompt: 1695 tok in 9654 ms (175.6 tok/s) | generated: 64 tok, 14.09 tok/s read 32.92 GB waited 2.63 s 
+r2_16G_sharplight_split rc 0 vram 19332 MiB | prompt: 1695 tok in 9698 ms (174.8 tok/s) | generated: 64 tok, 13.53 tok/s read 32.88 GB waited 2.87 s 
+bench/results/s227/flash.sh: line 19: 557842 Killed                     systemd-run --user --scope -q -p MemoryMax="$cap" -p MemorySwapMax=0 timeout 280 "$@" > "$R/$name.log" 2>&1
+r2_16G_base rc 137 vram 15160 MiB |  
+r2_16G_llama rc 0 vram 18536 MiB |  prompt eval time =    8816.94 ms /  1695 tokens ( 192.24 tokens per second eval time =   21690.23 ms /    63 runs 2.90 tokens per second 
+r2_24G_sharplight_cpu rc 0 vram 19198 MiB | prompt: 1695 tok in 9542 ms (177.6 tok/s) | generated: 64 tok, 16.78 tok/s read 27.97 GB waited 1.97 s 
+r2_24G_sharplight_split rc 0 vram 19332 MiB | prompt: 1695 tok in 9517 ms (178.1 tok/s) | generated: 64 tok, 15.67 tok/s read 27.97 GB waited 2.07 s 
+r2_24G_base rc 0 vram 19198 MiB | prompt: 1695 tok in 9438 ms (179.6 tok/s) | generated: 64 tok, 9.28 tok/s read 53.54 GB waited 4.67 s 
+r2_24G_llama rc 0 vram 18536 MiB |  prompt eval time =    5412.01 ms /  1695 tokens ( 313.19 tokens per second eval time =    1899.73 ms /    63 runs 33.16 tokens per second 
+r2_48G_sharplight_cpu rc 0 vram 19202 MiB | prompt: 1695 tok in 12560 ms (135.0 tok/s) | generated: 64 tok, 20.33 tok/s 
+r2_48G_sharplight_split rc 0 vram 19202 MiB | prompt: 1695 tok in 12374 ms (137.0 tok/s) | generated: 64 tok, 19.54 tok/s 
+r2_48G_base rc 0 vram 19198 MiB | prompt: 1695 tok in 8829 ms (192.0 tok/s) | generated: 64 tok, 18.95 tok/s read 28.49 GB waited 2.53 s 
+r2_48G_llama rc 0 vram 18536 MiB |  prompt eval time =    2822.54 ms /  1695 tokens ( 600.52 tokens per second eval time =    1772.75 ms /    63 runs 35.54 tokens per second 
+r2_infinity_sharplight_cpu rc 0 vram 19202 MiB | prompt: 1695 tok in 10651 ms (159.1 tok/s) | generated: 64 tok, 28.47 tok/s 
+r2_infinity_sharplight_split rc 0 vram 19202 MiB | prompt: 1695 tok in 10635 ms (159.4 tok/s) | generated: 64 tok, 28.52 tok/s 
+r2_infinity_base rc 0 vram 19202 MiB | prompt: 1695 tok in 11475 ms (147.7 tok/s) | generated: 64 tok, 23.85 tok/s 
+r2_infinity_llama rc 0 vram 18536 MiB |  prompt eval time =    2864.03 ms /  1695 tokens ( 591.82 tokens per second eval time =    2010.01 ms /    63 runs 31.34 tokens per second 

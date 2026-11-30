@@ -1,12 +1,15 @@
 using System.Runtime.CompilerServices;
 namespace Sharplight.Cpu;
 
-// Liveness-based packing of all activation buffers into one arena allocation.
+// Liveness-based packing of the activation buffers: those that live beyond a run (inputs, outputs) in the segment's own memory, the others in
+// an arena the segments of one compiled graph share.
 internal sealed unsafe partial class CpuCompiledSegment
 {
     /// <summary>
     /// Assigns every arena buffer an offset: buffers are placed in order of first use, reusing (best fit) the
-    /// space of buffers whose last use has passed; pinned buffers (inputs, outputs) live for the whole run.
+    /// space of buffers whose last use has passed; pinned buffers (inputs, outputs) live from run to run. With a
+    /// <see cref="Runtime.CompileOptions.StateScope"/> the pinned buffers get memory of their own and the others share the scope's
+    /// <see cref="CpuSharedArena"/>, taken at the first execution (<see cref="BindSharedArena"/>); without one everything is in one allocation.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void AllocateArena()
@@ -27,7 +30,18 @@ internal sealed unsafe partial class CpuCompiledSegment
             }
         }
 
-        var order = _bufs.OrderBy(b => b.First).ToList();
+        _transient = _options.StateScope is { } scope ? _device.SharedArenas.GetOrCreateValue(scope) : null;
+        long pinnedBytes = 0;
+        if (_transient is not null)
+        {
+            foreach (var b in _bufs.Where(b => b.Pinned))
+            {
+                b.ArenaOffset = pinnedBytes;
+                pinnedBytes += b.Bytes;
+            }
+        }
+
+        var order = _bufs.Where(b => _transient is null || !b.Pinned).OrderBy(b => b.First).ToList();
         var free = new List<(long Off, long Size)>();
         var active = new List<Buf>();
         long top = 0;
@@ -58,10 +72,40 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         _arenaBytes = top;
-        _arena = Mem.Alloc(Math.Max(top, 64), true);
-        foreach (var b in _bufs)
+        _transientBytes = top;
+        if (_transient is not null)
+        {
+            _arenaBytes = pinnedBytes + _transient.Announce(top);
+        }
+
+        _arena = Mem.Alloc(Math.Max(_transient is null ? top : pinnedBytes, 64), true);
+        foreach (var b in _bufs.Where(b => _transient is null || b.Pinned))
         {
             b.Ptr = _arena + b.ArenaOffset;
+        }
+
+        foreach (var r in _allRefs.Where(r => r.Buf.Ptr != null))
+        {
+            r.P = r.Buf.Ptr + r.Offset * r.ElemSize;
+        }
+    }
+
+    /// <summary>Takes the shared memory of the transient buffers at the first execution and places them in it.</summary>
+    private void BindSharedArena()
+    {
+        if (_transient is null || _transientMemory is not null)
+        {
+            return;
+        }
+
+        _transientMemory = _transient.Acquire(_transientBytes);
+        byte* memory = _transientMemory.Buffer.Ptr;
+        foreach (var b in _bufs)
+        {
+            if (!b.Pinned)
+            {
+                b.Ptr = memory + b.ArenaOffset;
+            }
         }
 
         foreach (var r in _allRefs)

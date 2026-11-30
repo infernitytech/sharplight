@@ -38,6 +38,9 @@ internal sealed class CpuDevice : IComputeDevice
     /// </summary>
     internal System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<Models.StateDefinition, Buf>> SharedStates { get; } = new();
 
+    /// <summary>The transient activations' memory per compiled graph (<see cref="CompileOptions.StateScope"/>), shared by its segments.</summary>
+    internal System.Runtime.CompilerServices.ConditionalWeakTable<object, CpuSharedArena> SharedArenas { get; } = new();
+
     public IReadOnlySet<string> EnabledFeatures { get; }
 
     /// <summary>Weights from mapped files are used in place anyway; copies (non-mapped sources, f32 conversions) are shared.</summary>
