@@ -1,0 +1,6 @@
+m350 1200 range 36.0 off-on max 0.0157 rms 0.0030 argmax True 
+   cpu-off max 0.0240 rms 0.0041 argmax True cpu-on max 0.0281 rms 0.0042 argmax True
+m350 4000 range 37.5 off-on max 0.0455 rms 0.0293 argmax True 
+   cpu-off max 0.0345 rms 0.0212 argmax True cpu-on max 0.0260 rms 0.0089 argmax True
+tiny 1200 range 28.7 off-on max 0.0000 rms 0.0000 argmax True IDENT
+tiny 4000 range 32.7 off-on max 0.0000 rms 0.0000 argmax True IDENT

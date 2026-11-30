@@ -1,0 +1,33 @@
+diff --git a/samples/Sharplight.Cli/BenchmarkRunner.cs b/samples/Sharplight.Cli/BenchmarkRunner.cs
+index 7e601b592..92bd4c45c 100644
+--- a/samples/Sharplight.Cli/BenchmarkRunner.cs
++++ b/samples/Sharplight.Cli/BenchmarkRunner.cs
+@@ -16,7 +16,7 @@ namespace Sharplight.Cli;
+ internal sealed class BenchmarkRunner
+ {
+     private const int DecodeSteps = 64;
+-    private const int DefaultPrefillRepeats = 4;
++    private const int DefaultPrefillRepeats = 100;
+     private const string PrefillRepeatsVariable = "SHARPLIGHT_BENCH_PREFILL_REPEATS";
+     private const int DefaultDecodeRuns = 1;
+     private const string DecodeRunsVariable = "SHARPLIGHT_BENCH_DECODE_RUNS";
+@@ -115,6 +115,8 @@ internal sealed class BenchmarkRunner
+         return stopwatch.Elapsed.TotalSeconds;
+     }
+ 
++    private readonly List<double> _g = [];
++
+     private void WarmUp()
+     {
+         _session.Process(_promptTokens);
+@@ -131,7 +133,10 @@ internal sealed class BenchmarkRunner
+             cancellationToken.ThrowIfCancellationRequested();
+             _session.Reset();
+             seconds.Add(TimeSeconds(() => _session.Process(_promptTokens)));
++            _g.Add(VulkanSegments.Sum(x => x.LastGpuMs));
+         }
++        _g.Sort();
++        _log.WriteLine($"prefill GPU ms: best {_g[0]:F3} q25 {_g[_g.Count / 4]:F3} median {Median(_g):F3}");
+ 
+         seconds.Sort();
+         return seconds;

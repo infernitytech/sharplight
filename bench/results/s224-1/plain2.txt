@@ -1,0 +1,12 @@
+default m350 T=1536 off r1 prefill GPU ms: best 15.313 q25 15.358 median 15.365 best 16 ms median of 101: 16.9 ms = 91091.3 tok/s 
+default m350 T=1536 on r1 prefill GPU ms: best 15.392 q25 15.417 median 15.424 best 16 ms median of 101: 17.4 ms = 88455.8 tok/s 
+default m350 T=1536 on r2 prefill GPU ms: best 15.414 q25 15.436 median 15.442 best 16 ms median of 101: 17.3 ms = 88869.9 tok/s 
+default m350 T=1536 off r2 prefill GPU ms: best 15.317 q25 15.342 median 15.348 best 16 ms median of 101: 17.1 ms = 89888.2 tok/s 
+32x4xS4 m350 T=1024 on r1 prefill GPU ms: best 9.382 q25 9.399 median 9.406 best 10 ms median of 101: 10.8 ms = 94813.9 tok/s 
+32x4xS4 m350 T=2048 on r1 prefill GPU ms: best 17.744 q25 17.759 median 17.769 best 19 ms median of 101: 19.8 ms = 103451.6 tok/s 
+32x4xS4 m350 T=4096 on r1 prefill GPU ms: best 31.597 q25 31.683 median 31.755 best 34 ms median of 101: 34.6 ms = 118355.2 tok/s 
+32x4xS4 m350 T=8192 on r1 prefill GPU ms: best 68.067 q25 68.283 median 68.349 best 71 ms median of 101: 72.6 ms = 112811.8 tok/s 
+32x4xS3 m350 T=1024 on r1 prefill GPU ms: best 9.622 q25 9.638 median 9.646 best 11 ms median of 101: 11.3 ms = 90470.6 tok/s 
+32x4xS3 m350 T=2048 on r1 prefill GPU ms: best 18.163 q25 18.209 median 18.218 best 19 ms median of 101: 20.0 ms = 102465.1 tok/s 
+32x4xS3 m350 T=4096 on r1 prefill GPU ms: best 32.653 q25 32.802 median 32.865 best 34 ms median of 101: 35.8 ms = 114542.0 tok/s 
+32x4xS3 m350 T=8192 on r1 prefill GPU ms: best 69.997 q25 70.278 median 70.343 best 74 ms median of 101: 74.9 ms = 109411.4 tok/s 

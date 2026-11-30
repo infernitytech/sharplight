@@ -177,7 +177,7 @@ public sealed class ChunkedSsdTests
             what: $"H={h} P={p} N={n} G={groups} aScale={aScale} state={stateType}");
     }
 
-    /// <summary>The segmented state pass in the multi-sequence form: a single long run segments, two runs in one step do not.</summary>
+    /// <summary>The segmented state pass in the multi-sequence form: a single long run (from 2048 rows on Vulkan) segments, two runs in one step do not.</summary>
     [Fact]
     public void SegmentedMultiSequenceMatchesCpu()
     {
@@ -188,9 +188,9 @@ public sealed class ChunkedSsdTests
         Value In(string name) => g.Inputs.Single(v => v.Name == name);
         var script = new List<(int Slot, int Tokens)[]>
         {
-            new[] { (0, 1300) },
+            new[] { (0, 2100) },
             new[] { (0, 1), (1, 1100) },
-            new[] { (1, 1200) },
+            new[] { (1, 2050) },
             new[] { (0, 1), (1, 1) },
         };
         var length = new int[Slots];
@@ -227,7 +227,7 @@ public sealed class ChunkedSsdTests
         }
 
         var (atol, rtol) = Tolerance("f32");
-        Diff.Check("SelectiveScan.segmented.multi", g, steps, atol: atol, rtol: rtol, maxTokens: 1300, what: $"H={H} P={P} N={N}");
+        Diff.Check("SelectiveScan.segmented.multi", g, steps, atol: atol, rtol: rtol, maxTokens: 2100, what: $"H={H} P={P} N={N}");
     }
 
     /// <summary>The token-by-token scan (chunked form switched off by the missing f16 matrices) on the same long batches.</summary>

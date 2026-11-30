@@ -677,12 +677,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   double-buffers G / dt, so it has no barrier after step 7: anything new that step 1 or the chunk start writes to shared memory must not
   be read by step 7. `ChunkedKernelCodeTests` compiles every chunked form to SPIR-V without a device; `SHARPLIGHT_DELTA_CHUNK_MACROS=NAME=v,...`
   passes experiment macros to the three kernels.
-  Segmented SSD pass (#423, benchmarks §224; CUDA by default, f32 states, single runs of ≥ 1024 rows, no snapshots): when heads × column
+  Segmented SSD pass (#423, benchmarks §224; f32 states, single runs of ≥ 1024 rows, 2048 on Vulkan (#463, §224.1), no snapshots): when heads × column
   blocks leave resident slots idle, `delta_chunk_state` (`SEGS`) runs the run's chunks as 2-4 segments in parallel from zero states,
   `delta_chunk_segpass` folds their end states (S_{s+1} = exp(D_s) S_s + E_s; final state, f16 B planes) and `delta_chunk_segfix` adds
   exp(pre_t) Q_t S_s^T to the later segments' outputs (128 columns of several heads per workgroup sharing the staged C planes; bound
   by the outputs' read-modify-write). Segment count from the wave model in `SsdSegmentsFor`; `SHARPLIGHT_SSD_SEGMENTS=0` off, `=n`
-  forced (also on Vulkan, not measured there). Not exact against the sequential pass (logits of granite-4.0-h-tiny move by ~0.16 RMS
+  forced. Not exact against the sequential pass (logits of granite-4.0-h-tiny move by ~0.16 RMS
   on a 4.5k prompt at equal CPU-oracle error), which is why 16-bit states and snapshot rows keep the sequential pass. The delta
   rule cannot segment this way: its state transition is a DK x DK matrix per chunk, not a scalar decay.
 - MoE experts on disk (`ExpertStore`, `--experts-on-disk`): the slot cache evicts by frequency (#5, benchmarks §138;

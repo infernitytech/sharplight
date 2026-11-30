@@ -263,7 +263,7 @@ public sealed partial class GraphLowerer
                 segMacros[key] = value;
             }
 
-            long segMinRows = DiagnosticSwitches.SsdSegmentMinRows > 0 ? DiagnosticSwitches.SsdSegmentMinRows : SsdSegmentMinRows;
+            long segMinRows = SsdSegmentMinRows;
             bool Segmented(Bindings b) => when(b) && Runs(b) == 1 && QRows(b) >= segMinRows;
             stateVariants = [.. stateVariants.Select(x => x with { When = b => x.When(b) && !Segmented(b) }),
                 new KernelVariant(Segmented, Lib("chunked.slang", "delta_chunk_state", segMacros), _ => new Grid((uint)hv, (uint)(dv / segColumns), (uint)segments))];
@@ -314,8 +314,13 @@ public sealed partial class GraphLowerer
     /// <summary>Chunks one <c>delta_chunk_segfix</c> workgroup corrects (it loads the incoming state's fragments once for them).</summary>
     private static int SsdFixChunks => DiagnosticSwitches.SsdFixChunks > 0 ? DiagnosticSwitches.SsdFixChunks : 4;
 
-    /// <summary>Rows of a single run from which the SSD state pass runs segmented (SsdSegmentsFor; benchmarks §224).</summary>
-    private const long SsdSegmentMinRows = 1024;
+    /// <summary>
+    /// Rows of a single run from which the SSD state pass runs segmented (SsdSegmentsFor; benchmarks §224). Vulkan: the RTX 4090's
+    /// granite-4.0-h-350m prefills, GPU time against the sequential pass, +4 % at 1024 rows, +0.5 % at 1536, -1.5 % at 2048,
+    /// -6 % at 4096 and 8192 (§224.1). A forced segment count applies from the lower bound.
+    /// </summary>
+    private long SsdSegmentMinRows => DiagnosticSwitches.SsdSegmentMinRows > 0 ? DiagnosticSwitches.SsdSegmentMinRows
+        : _opt.Target == ShaderTarget.Ptx || DiagnosticSwitches.SsdSegments > 0 ? 1024 : 2048;
 
     /// <summary>
     /// Segments the SSD state pass cuts a long single run into (Mamba-2 chunk_state / state_passing; <c>SEGS</c> in
@@ -339,8 +344,8 @@ public sealed partial class GraphLowerer
             return (Math.Min(DiagnosticSwitches.SsdSegments, 8), columns, threads);
         }
 
-        // CUDA only by default: Vulkan has not been measured (#423).
-        if (!DiagnosticSwitches.SsdSegmented || _opt.ComputeUnits <= 0 || _opt.Target != ShaderTarget.Ptx)
+        // Measured on NVIDIA devices only: CUDA (benchmarks §224) and Vulkan (§224.1).
+        if (!DiagnosticSwitches.SsdSegmented || _opt.ComputeUnits <= 0 || !_opt.Has(DeviceFeatures.MatrixMmaLayout))
         {
             return (1, columns, threads);
         }
@@ -350,7 +355,7 @@ public sealed partial class GraphLowerer
         // 1.5 for two resident 32 x 4 workgroups per unit. The correction adds about a fifth of the unsegmented pass for the segments
         // after the first (the outputs' read-modify-write). Unsegmented passes take the fitting plan (DeltaChunkFitColumns).
         // RTX PRO 4500 (82 units, benchmarks §224): granite-4.0-h-350m (48 x 1 workgroups) and -tiny (48 x 2) 3 segments of 32 x 4;
-        // RTX 4090 (128 units, §229): 350m two segments of 32 x 8, tiny unsegmented 32 x 8. RTX PRO 4500 measured in §256: the
+        // RTX 4090 (128 units, §229; Vulkan the same, §224.1): 350m two segments of 32 x 8, tiny unsegmented 32 x 8. RTX PRO 4500 measured in §256: the
         // 3 x 32 x 4 choice is the best of S = 1..4 x (32 x 4, 32 x 8, 16 x 8) for both models at T = 2048 and 8192.
         long units = _opt.ComputeUnits;
         double Pass(int cols, int thr, int segs)
