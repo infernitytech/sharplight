@@ -687,7 +687,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `MultiGemmGroup.BiasMatvecParts` and replaced by the MULTI_BIAS form (`EmitBiasMultiMatvec`, #60, benchmarks §215); under
   `RowInvariantRows` that fused-bias launch uses `MV_FMA_CHAIN` like the buckets (`RowInvarianceTests.SharedInputBiasMatMul`).
   Single-row split-K matvecs on SPIR-V always take the chain (`SplitKMatvecChain`, #443): Blackwell's Vulkan compiler contracts the plain
-  sum differently in `matvec_sk_multi`, the RTX 4090's does not, so `SharedInputSingleRowMatchesSeparate` must also pass on Blackwell Vulkan.
+  sum differently in `matvec_sk` and `matvec_sk_multi`, the RTX 4090's does not, so `SharedInputSingleRowMatchesSeparate` must also pass on Blackwell Vulkan.
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
   int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6), f32 matvec on CUDA / Metal (faster there); true / false
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.

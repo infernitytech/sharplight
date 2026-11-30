@@ -103,8 +103,8 @@ public sealed partial class GraphLowerer
     /// Whether a split-K matvec of one output matrix (its own launch or a member of <c>matvec_sk_multi</c>) with
     /// <paramref name="rows"/> output rows per workgroup writes its sums as the explicit fma chain (<c>MV_FMA_CHAIN</c> /
     /// <c>MVM_CH</c>): with several rows, in row-invariant compiles, and always on SPIR-V, whose drivers contract the plain sum of a
-    /// one-row workgroup differently in <c>matvec_sk</c> and in <c>matvec_sk_multi</c> (RTX PRO 6000, #443; the RTX 4090's compiler
-    /// makes the chain of both). NVRTC contracts both alike.
+    /// one-row workgroup differently in <c>matvec_sk</c> and in <c>matvec_sk_multi</c> (RTX PRO 6000, #443; the RTX 4090's
+    /// compiler contracts both alike, though not into this chain). NVRTC contracts both alike.
     /// </summary>
     private bool SplitKMatvecChain(long rows) => rows > 1 || InvariantRows > 0 || _opt.Target == ShaderTarget.SpirV;
 
