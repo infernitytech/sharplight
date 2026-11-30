@@ -432,6 +432,50 @@ public sealed class BenchTests
         }
     }
 
+    /// <summary>
+    /// Bidirectional f32 attention without matrix units (the <c>fes</c> kernel; <c>SHARPLIGHT_ATTN_FES=0</c> returns to the
+    /// per-(head, query) kernel): the head sizes of the one, two and four lane forms at encoder lengths.
+    /// </summary>
+    [Theory]
+    [InlineData(12, 64, 197)]
+    [InlineData(8, 128, 197)]
+    [InlineData(8, 128, 512)]
+    [InlineData(8, 128, 1500)]
+    [InlineData(8, 96, 512)]
+    [InlineData(4, 256, 197)]
+    [InlineData(4, 256, 1500)]
+    public void EncoderAttentionWithoutMatrixUnits(int heads, int d, int rows)
+    {
+        RequireBenchVulkanOrCuda();
+        var tg = new TG();
+        var q = tg.InF("q", TG.T, heads, d);
+        var k = tg.InF("k", TG.T, heads, d);
+        var v = tg.InF("v", TG.T, heads, d);
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v], Attributes.From(("scale", 1f / MathF.Sqrt(d)))));
+        using var m = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = Gpu.Device! }],
+            Compile = new CompileOptions
+            {
+                MaxTokens = rows,
+                DisabledFeatures = new HashSet<string> { DeviceFeatures.MatrixF16, DeviceFeatures.MatrixWorkgroup },
+            },
+            ReservePerDevice = 0,
+        });
+        Feed(m, q, (long)rows * heads * d);
+        Feed(m, k, (long)rows * heads * d);
+        Feed(m, v, (long)rows * heads * d);
+        // The GPU idles during the compile: an untimed half second brings the clocks up before the minima are taken.
+        var warm = System.Diagnostics.Stopwatch.StartNew();
+        while (warm.ElapsedMilliseconds < 500)
+        {
+            Profile(m, rows);
+        }
+
+        var (ms, rep) = Profile(m, rows, 200);
+        Console.WriteLine($"BENCH encoder attention H={heads} D={d} T={rows} {Gpu.Device!.Info.Name}: {ms,9:F3} ms\n{rep}");
+    }
+
     [Fact]
     public void ConvLayers()
     {
