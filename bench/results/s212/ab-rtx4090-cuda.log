@@ -1,0 +1,9 @@
+base ok True worstRms=1.16e-04 min=3.856 med=3.886 gpuMin=2.917 gpuMed=2.922 
+head ok True worstRms=1.22e-04 min=3.63 med=3.657 gpuMin=2.683 gpuMed=2.687 
+head-half0 ok True worstRms=1.18e-04 min=3.643 med=4.235 gpuMin=2.678 gpuMed=2.686 
+base ok True worstRms=1.16e-04 min=3.907 med=4.069 gpuMin=2.915 gpuMed=2.921 
+head ok True worstRms=1.22e-04 min=3.647 med=3.754 gpuMin=2.686 gpuMed=2.693 
+head-half0 ok True worstRms=1.18e-04 min=4.597 med=5.9 gpuMin=2.682 gpuMed=2.704 
+base ok True worstRms=1.16e-04 min=3.876 med=3.938 gpuMin=2.915 gpuMed=2.922 
+head ok True worstRms=1.22e-04 min=4.244 med=4.948 gpuMin=2.692 gpuMed=2.706 
+head-half0 ok True worstRms=1.18e-04 min=3.655 med=3.703 gpuMin=2.678 gpuMed=2.683 
