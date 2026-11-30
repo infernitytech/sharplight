@@ -1,6 +1,6 @@
 #!/bin/bash
 # usage: sweep.sh <checkout> <model> <out> ; env sets in ENVS separated by ;  (benchmarks section 218, #217)
-export PATH=~/.dotnet:$PATH DOTNET_ROOT=~/.dotnet
+export DOTNET_ROOT=${DOTNET_ROOT:-$HOME/.dotnet}; export PATH=$DOTNET_ROOT:$PATH
 D=$1; M=$2; OUT=$(realpath -m $3); SIZES=${SIZES:-1,2,3,4,6,8}
 IFS=';' read -ra ES <<< "$ENVS"
 for e in "${ES[@]}"; do

@@ -365,7 +365,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   holds the ggml encoders (reference + `_impl` with importance; `Quant.QuantizeRow` is llama-quantize's call: iq4_nl without weights
   searches scales, unlike `quantize_row_iq4_nl_ref`), checked by `GgmlQuantizeTests` / `GgmlQuantizeExtTests` (fixtures from
   `tests/Sharplight.Cpu.Tests/Fixtures/make_quantize_reference.c [--ext]`, built against ~/scratch/llama.cpp's ggml-quants.c).
-  `PplBench --provider cpu` measures perplexity without a GPU. CUDA agrees with it on every target type (#246, benchmarks §220); to
+  `PplBench --provider cpu` measures perplexity without a GPU. CUDA and Vulkan prompt steps agree with it on every target type (#246 / #452, benchmarks §220 / §255; int-dot decode steps move it by up to 0.44 %); to
   compare quantized packages across providers, run the CPU with `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=. SHARPLIGHT_CPU_INT_GEMM=0`, because its
   default 8-bit activations move small models' perplexity by up to 0.5 %.
   `sharplight-convert imatrix <slm> -f text.txt` (#319, `ImportanceCalibration`) is llama-imatrix on the engine: `DeviceOptions.MatMulInputStatistics`
@@ -529,7 +529,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   don't rank an iGPU against a discrete GPU by memory.
 - Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup, two for single (not
   dual) matmuls at 8 rows and at 4 rows for Q6_K / vocabulary-wide heads (SPIR-V keeps up to four sharing the activation loads; #4,
-  benchmarks §137, #217 §218; `SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1` overrides per bucket). Re-measure both providers after
+  benchmarks §137, #217 §218; Ada, #446 §218.4: one at 4 rows, and at 8 rows for Q4_K / Q5_K below 64 Mi weights;
+  `SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1` overrides per bucket). Re-measure both providers after
   touching `IntDotLayout`. On CUDA `dot4` is `__dp4a` itself: Slang's `dot4add_i8packed` unpacks bytes in C++, and NVVM rebuilt
   a dp4a for only ~6 % of them where quads come from nibbles / bit planes (#217: Gemma 4 31B Q4_K_M steps at 3-4 rows -27 %; Q8_0 had them already). Check new int8 kernels' SASS for `IDP`
   (`SHARPLIGHT_DUMP_KERNELS`, then `ptxas -arch=sm_120` + `cuobjdump -sass` on the `.cu.txt` PTX). `SHARPLIGHT_MMVQ_MACROS=NAME=v,...`
@@ -563,7 +564,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`SHARPLIGHT_NATIVE_MMQ_MULTI=0`; `=own`: the members' own splits, as before #353). It gains little end to end: sibling launches
   already overlap on the concurrent lanes (`SHARPLIGHT_CUDA_CONCURRENT=0` shows the gap).
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
-  `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off; since #217 the matvec ties it there on Blackwell, §218.3). `gemm_kq_native` only serves 9-64 rows:
+  `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0|1` forces; since #217 the matvec ties it there on Blackwell, §218.3),
+  except on Ada (`native_gemm_int8_preferred`), where the matvec keeps all 8 rows (GPU time -23 to -29 % on 27-31B, #446, §218.4). `gemm_kq_native` only serves 9-64 rows:
   `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect. Its dual gate / up form takes the K split of one member's own launch (not of
   its 2 n-row grid), so it stays bit-identical to the separate launches (#387, `DualGemmTests`).
 - Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
@@ -838,7 +840,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
   differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;
   `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). Only 2-8 row prompt chunks of a speculative decoder
-  differ from a session's by design (row-invariant kernels).
+  differ from a session's by design (row-invariant kernels). Choices a multi-sequence or row-invariant compile makes for larger steps must
+  match the session's (#485): `fa_mqa` splits keys up to `DecodeMaxSequenceRows` rows in single- and multi-sequence compiles alike, and shared f16 activation copies are keyed by the plain compile's first row too (`QuantizedActivations(plainMinRows)`, `Plain(...)`),
+  since a shared copy forms multi-output GEMMs, which round differently from separate launches.
 
 ## Style and layout
 

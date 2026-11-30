@@ -26334,6 +26334,71 @@ mode; all four modes in the raw files), main 5e5f56ff against this branch in the
 Checks on CUDA: `*RowInvariance*` (Sharplight.Vulkan.Tests with `SHARPLIGHT_TEST_PROVIDER=cuda`, 181 tests), MatMulTests / FusionTests /
 MoeTests / MatMulEpilogueTests (437), Families `VerificationRowInvarianceTests` and `IntDotAccuracyTests` (Qwen3-0.6B Q8_0 / Q4_K_M; the large models skip): all pass.
 
+### 218.4 Ada (RTX 4090, #446): the matvec serves 5-8 rows, one weight row per workgroup for smaller matmuls
+
+One RTX 4090 (24 GB, 128 SMs, sm_89, driver 610.57.04), CUDA provider; the other GPU's jobs shared the host. `sweep.sh` as in §218.3
+(with 5 rows), raw data `bench/results/s218/ada`; `rows.sh` there measures the weight rows per workgroup (`rows_per_workgroup.txt`).
+Gemma 4 31B Q4_K_M fits 24 GB with `--slots 8 --ctx 512`. Cells: logits-mode wall ms min / GPU ms min. "main" is d69b18b1 (after
+#217), "before #217" 5e5f56ff; on both the default takes the skinny GEMM at 5-8 rows, `KQ_SKINNY=0` the matvec. The #446 rows ran
+later, with more load on the host, so compare their GPU times.
+
+| model, rows | 1 | 2 | 3 | 4 | 5 | 6 | 8 |
+|---|---|---|---|---|---|---|---|
+| Gemma 4 31B Q4_K_M, before #217 | 22.66 / 22.45 | 23.55 / 23.10 | 26.88 / 26.24 | 27.68 / 26.73 | 39.84 / 38.75 | 40.39 / 39.09 | 41.54 / 39.76 |
+| before #217, `KQ_SKINNY=0` | 22.67 / 22.46 | 23.61 / 23.16 | 27.01 / 26.37 | 27.81 / 26.83 | 47.53 / 46.44 | 48.49 / 47.21 | 50.08 / 48.40 |
+| main | 22.00 / 21.80 | 22.83 / 22.39 | 24.18 / 23.53 | 25.10 / 24.17 | 39.91 / 38.84 | 40.42 / 39.12 | 41.57 / 39.78 |
+| main, `KQ_SKINNY=0` | 21.98 / 21.78 | 22.83 / 22.39 | 24.14 / 23.50 | 25.06 / 24.18 | 30.33 / 29.22 | 31.34 / 30.04 | 32.89 / 31.18 |
+| #446 | (as main) | 22.83 / 22.39 | 24.04 / 23.42 | 25.00 / 24.11 | **29.51 / 28.33** | **30.86 / 29.22** | **32.72 / 30.52** |
+| Qwen3.8 27B Q4_K_M, before #217 | 19.06 / 18.86 | 20.33 / 19.92 | 23.63 / 22.99 | 24.39 / 23.59 | 35.71 / 34.67 | 36.27 / 35.04 | 37.56 / 35.99 |
+| before #217, `KQ_SKINNY=0` | 19.05 / 18.85 | 20.36 / 19.93 | 23.69 / 23.06 | 24.43 / 23.60 | 36.36 / 35.29 | 36.93 / 35.72 | 38.32 / 36.66 |
+| main | 18.87 / 18.66 | 19.74 / 19.33 | 21.36 / 20.76 | 22.14 / 21.35 | 35.70 / 34.63 | 36.32 / 35.05 | 37.58 / 36.01 |
+| main, `KQ_SKINNY=0` | 18.86 / 18.66 | 19.74 / 19.32 | 21.36 / 20.76 | 22.10 / 21.32 | 26.61 / 25.56 | 27.53 / 26.25 | 28.96 / 27.38 |
+| #446 | (as main) | 19.84 / 19.33 | 21.36 / 20.61 | 22.21 / 21.20 | **26.01 / 24.69** | **26.90 / 25.41** | **28.74 / 26.59** |
+| Qwen3-8B Q4_K_M, before #217 | 6.12 / 6.00 | 6.42 / 6.14 | 7.51 / 7.12 | 7.69 / 7.18 | 9.64 / 9.04 | 9.82 / 9.11 | 10.25 / 9.26 |
+| before #217, `KQ_SKINNY=0` | 6.12 / 5.99 | 6.43 / 6.15 | 7.52 / 7.13 | 7.70 / 7.20 | 11.38 / 10.76 | 11.53 / 10.81 | 12.11 / 11.12 |
+| main | 5.99 / 5.86 | 6.28 / 6.00 | 6.88 / 6.49 | 7.13 / 6.63 | 9.64 / 9.02 | 9.80 / 9.09 | 10.28 / 9.25 |
+| main, `KQ_SKINNY=0` | 5.99 / 5.85 | 6.27 / 5.99 | 6.89 / 6.50 | 7.13 / 6.64 | 8.78 / 8.17 | 9.08 / 8.36 | 9.66 / 8.65 |
+| #446 | (as main) | 6.34 / 5.99 | 6.87 / 6.42 | 7.16 / 6.57 | **8.72 / 7.97** | **9.06 / 8.19** | **9.77 / 8.51** |
+| Qwen3-8B Q5_K_M, #446, `KQ_SKINNY=1` | | | 7.73 / 7.29 | 7.95 / 7.42 | 9.91 / 9.24 | 10.17 / 9.31 | 10.54 / 9.46 |
+| #446 | | | 7.72 / 7.29 | 7.97 / 7.42 | **9.35 / 8.66** | **9.71 / 8.89** | **10.34 / 9.23** |
+
+* #217 takes 1-4-row steps down 1-10 % on Ada (Gemma 4 rows 27.7 → 25.1 ms): smaller than Blackwell's 27 %, because the one-row layout
+  of #4 was measured here.
+* At 5-8 rows the matvec beats the skinny GEMM clearly, so K-quants on Ada keep it up to 8 rows (`KQuantSkinnyFromFiveRows` is false where
+  `native_gemm_int8_preferred` is set, compute capability 8.9). Against main: Gemma GPU time -27 / -25 / -23 % at 5 / 6 / 8 rows,
+  27B -29 / -28 / -26 %, 8B -12 / -10 / -8 %, Q5_K_M 8B -6 / -5 / -2 %. The tie on Blackwell stays the skinny GEMM.
+  `SHARPLIGHT_CUDA_KQ_SKINNY=0|1` forces either on any card. Steps of 5-8 rows therefore quantize their activations on Ada, as 2-4-row
+  steps do.
+* Weight rows per workgroup, per-kernel minima (µs):
+
+| kernel | 4 rows: 1 row / 2 rows | 8 rows: 1 row / 2 rows |
+|---|---:|---:|
+| dual gate / up [5376→21504]x2 Q4_K | 150.5 / 160.4 | 178.5 / 209.6 |
+| down [21504→5376] Q6_K | 111.6 / 110.4 | 163.8 / 134.9 |
+| down [12288→4096] Q6_K (8B) | 54.2 / 59.0 | 83.6 / 75.4 |
+| head [5376→262144] Q4_K | 856.4 / 883.7 | 1260.5 / 1052.0 |
+| head [4096→151936] Q6_K | 553.0 / 559.5 | 732.0 / 576.4 |
+| [21504→5376] Q4_K | 75.8 / 74.8 | 101.2 / 91.1 |
+| [5376→16384] Q4_K | 59.4 / 61.4 | 89.1 / 77.0 |
+| [16384→5376] Q4_K | 57.3 / 58.4 | 71.3 / 73.1 |
+| [5120→12288] Q4_K (27B) | 43.6 / 45.0 | 58.3 / 59.4 |
+| [5376→8192] Q4_K | 31.6 / 34.4 | 44.0 / 47.1 |
+| [8192→5376] Q4_K | 30.7 / 33.8 | 42.0 / 44.9 |
+| [5120→6144] Q4_K (27B) | 27.4 / 26.5 | 36.9 / 43.4 |
+| [5376→4096] Q4_K | 19.5 / 19.5 | 28.4 / 31.1 |
+| [4096→4096] Q4_K (8B) | 14.3 / 16.4 | 22.5 / 24.6 |
+| [12288→4096] Q5_K / [4096→4096] Q5_K (8B) | 43.0 / 43.0, 17.4 / 19.3 | 49.2 / 53.2, 23.6 / 27.6 |
+
+  Two rows at 2 rows and four rows at 4-8 lose nearly everywhere (`rows_per_workgroup.txt`). So on Ada `IntDotLayout` takes one row at
+  4 rows for every single matmul (Blackwell's two for Q6_K and heads tie or lose up to 5 %), and at 8 rows one for Q4_K / Q5_K below 64 Mi
+  weights (K x N), two otherwise. Q8_0's matvec ends at 4 rows, where two rows lose or tie (Qwen3-8B Q8_0). 8-row steps gain 2-3 % of GPU
+  time over #217's rule.
+  The K split, and so every sum, is unchanged.
+
+Checks on CUDA (RTX 4090): `*RowInvariance*` (Sharplight.Vulkan.Tests, `SHARPLIGHT_TEST_PROVIDER=cuda`, 391 tests), MatMulTests / FusionTests /
+MoeTests / MatMulEpilogueTests / DualGemmTests (485), Families `VerificationRowInvarianceTests`, `SpeculativeRowInvarianceTests` and
+`IntDotAccuracyTests` (with `SHARPLIGHT_TEST_LARGE=1`; the 27B Q8_0 / FP8 and tiny-random-qwen3.5 are not on this machine): all pass.
+
 ## 219. ONNX LinearAttention, grouped query heads: the key/value-head work once per key/value head (`KV_SHARED`; 32 query heads over 8 of 128, T = 4096: GPU time 2.08 → 1.80 ms gated delta, 1.48 → 1.31 ms gated; wall 6.28 → 6.02 / 5.67 → 5.50 ms; Vulkan GPU time −8 … −12 %); one state per key/value head not built (RTX PRO 4500 Blackwell, CUDA) (2026-11-29)
 
 Issue #277 (follow-up of §159). Since §159 grouped query heads (q_heads = r·kv_heads) run as r virtual heads per key/value head
@@ -26469,7 +26534,7 @@ PplBench `--seq 1024 --tokens 4096 --text docs.txt` (`cat docs/*.md` at 14e4cd2d
   package (≤ 0.01 % except q5_k / q4_k). The default CPU's 8-bit activation rounding (int-dot rows and the int GEMM) adds up to 0.5 %
   on the small SmolLM2 (q8_0 14.575 against 14.500), 0.2 % on Qwen3-0.6B. CUDA's decode matvecs (also 8-bit activations for the
   quantized formats) move SmolLM2 q5_0 / q4_k / q4_0 by 0.4 % / 0.3 % / 0.2 % from its prompt path; the same rounding.
-* Not measured: NVIDIA Vulkan (the ICD does not initialize in this container; follow-up #452). Llama-3.2-1B is not on this machine, so
+* Not measured: NVIDIA Vulkan (the ICD does not initialize in this container; measured in §255, #452). Llama-3.2-1B is not on this machine, so
   #44's CPU numbers were not repeated on it.
 
 Raw logs, quantize logs and the scripts: bench/results/s220.
@@ -28634,6 +28699,69 @@ batches. The fastest step has no such wait in either build (3.4 / 3.3 µs), so t
 
 Not measured here: Vulkan, where each dependency level is a barrier and the issue expected a larger gain (#544), and idea 2 of #476,
 an L2 prefetch of o_proj's weights during the attention chain (#545).
+
+## 254. Driver pipeline cache saved in batches (#552): warm MMQ suite with a 247 MB blob 32.0 -> 2.7 s (Vulkan, RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+
+`VulkanDevice.Compile` saved the whole `VkPipelineCache` blob after each compile that created a pipeline, also when every pipeline
+came out of the blob and nothing was new. `PipelineCacheSaver` now saves in the background: at once after the first such compile, then at
+least 10 s and 20 times the last save's duration apart, and at dispose; only when the blob's size changed, not again past the 256 MB cap.
+
+`Sharplight.Vulkan.Tests -class '*Mmq*'` (93 tests), `SHARPLIGHT_COMPILATION_CACHE` at a scratch directory, driver 610.57.04. "Empty": an
+empty store. "Large": a copy of a used per-user store with a 182 MB blob, 247 MB after the first run. One run per cell. The large
+cold run was repeated without the timing code on unchanged main: 89.9 s.
+
+| store | run | before: suite | of it saving (saves, bytes written) | after: suite |
+|---|---|---|---|---|
+| empty | cold kernels | 67.9 s | 4.0 s (91, 3.2 GB) | 64.7 s |
+| empty | warm | 9.7 s | 7.2 s (91, 6.3 GB; 69 MB blob) | 2.5 s |
+| large | cold kernels | 89.8 s | 26.9 s (91, 19.5 GB) | 65.3 s |
+| large | warm | 32.0 s | 28.8 s (91, 22.5 GB; 247 MB blob) | 2.7 s |
+
+A save of the 247 MB blob takes about 315 ms, 51 ms of it in `vkGetPipelineCacheData` and the rest hashing, copying and writing.
+A cold run killed (SIGKILL) after 33 s left a valid 32 MB blob written about a second before. Not measured: MoltenVK.
+
+## 255. Re-quantized packages (§220) on NVIDIA Vulkan: every type compiles, runs and agrees with the CPU and CUDA, prompt path within 0.03 % (RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+
+#452, the Vulkan half of §220. Same packages, text (`cat docs/*.md` at 14e4cd2d) and PplBench settings (`--seq 1024 --tokens 4096`) on fedora-blackwell
+(driver 610.57.04, Ryzen 9 9950X), engine code of main 7ccbf78a. All columns are from this machine. `c1024` / `c32` are prompt steps (GEMMs), `c1` /
+`c6` / `c8` the decode matvecs. CPU f32 = `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=. SHARPLIGHT_CPU_INT_GEMM=0`. Perplexity:
+
+| model, type | CPU c1024 | CPU f32 c1024 | Vulkan c1024 | Vulkan c32 | Vulkan c1 | Vulkan c6 | Vulkan c8 | CUDA c1024 | CUDA c1 | CUDA c6 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-0.6B q8_0 | 18.1779 | 18.2169 | 18.2166 | 18.2161 | 18.1696 | 18.2171 | 18.2172 | 18.2168 | 18.2166 | 18.2168 |
+| q6_k | 18.2931 | 18.3115 | 18.3084 | 18.3079 | 18.2955 | 18.2865 | 18.3277 | 18.3215 | 18.3019 | 18.3078 |
+| q5_k | 18.7187 | 18.7111 | 18.7108 | 18.7097 | 18.6902 | 18.6964 | 18.7315 | 18.7131 | 18.7169 | 18.7097 |
+| q5_1 | 19.2991 | 19.3039 | 19.3040 | 19.3042 | 19.3036 | 19.3055 | 19.3049 | 19.3045 | 19.3038 | 19.3053 |
+| q5_0 | 18.6111 | 18.5895 | 18.5896 | 18.5895 | 18.6034 | 18.6033 | 18.5960 | 18.5896 | 18.6085 | 18.6058 |
+| q4_k | 21.3544 | 21.3362 | 21.3355 | 21.3353 | 21.3724 | 21.3792 | 21.3506 | 21.3700 | 21.3946 | 21.3352 |
+| q4_1 | 21.0454 | 20.9926 | 20.9942 | 20.9934 | 20.9930 | 20.9939 | 20.9937 | 20.9944 | 20.9927 | 20.9930 |
+| q4_0 | 20.5234 | 20.5069 | 20.5064 | 20.5071 | 20.4758 | 20.4935 | 20.4701 | 20.5066 | 20.4980 | 20.4897 |
+| f16 | 18.2157 | 18.2157 | 18.2162 | 18.2164 | 18.2159 | 18.2154 | 18.2160 | 18.2157 | 18.2157 | 18.2155 |
+| bf16 | 18.2158 | 18.2158 | 18.2164 | 18.2156 | 18.2158 | 18.2162 | 18.2160 | 18.2159 | 18.2159 | 18.2157 |
+| SmolLM2-135M q8_0 | 14.5541 | 14.5000 | 14.4997 | 14.4997 | 14.5633 | 14.5237 | 14.5333 | 14.5000 | 14.5002 | 14.5220 |
+| q6_k | 14.6064 | 14.5808 | 14.5805 | 14.5805 | 14.6229 | 14.5838 | 14.5855 | 14.5809 | 14.5758 | 14.5904 |
+| q5_k | 15.4502 | 15.4357 | 15.4379 | 15.4372 | 15.4562 | 15.4525 | 15.4469 | 15.4481 | 15.4497 | 15.4563 |
+| q5_1 | 15.5044 | 15.4821 | 15.4836 | 15.4836 | 15.4823 | 15.4832 | 15.4832 | 15.4837 | 15.4819 | 15.4839 |
+| q5_0 | 16.1714 | 16.1121 | 16.1134 | 16.1134 | 16.1694 | 16.1603 | 16.1769 | 16.1126 | 16.1791 | 16.1791 |
+| q4_k | 16.7707 | 16.7247 | 16.7204 | 16.7217 | 16.7843 | 16.7789 | 16.7799 | 16.7310 | 16.7819 | 16.7819 |
+| q4_1 | 19.0436 | 18.9730 | 18.9741 | 18.9741 | 18.9734 | 18.9733 | 18.9749 | 18.9742 | 18.9733 | 18.9737 |
+| q4_0 | 20.0004 | 20.0065 | 20.0062 | 20.0062 | 20.0868 | 20.0694 | 20.0289 | 20.0071 | 20.0453 | 20.0453 |
+| f16 | 14.4998 | 14.4998 | 14.5004 | 14.5004 | 14.5000 | 14.5007 | 14.5003 | 14.5008 | 14.4997 | 14.5003 |
+| bf16 | 14.4928 | 14.4928 | 14.4934 | 14.4934 | 14.4930 | 14.4935 | 14.4931 | 14.4924 | 14.4926 | 14.4930 |
+
+* No format failed: Gather of every table type, the same tables as tied vocab head, and the mixed K-quant packages (181 × q5_0 + 30 × q4_k,
+  181 × q5_1 + 30 × q5_k, 30 × q6_k) ran at 1, 6, 8, 32 and 1024 rows.
+* Vulkan's prompt path (c1024 and c32) is within 0.03 % of the CPU with f32 activations on every quantized package (largest: SmolLM2
+  q4_k 0.026 %), and f16 / bf16 within 0.01 % at every row count.
+* Vulkan's decode steps differ from the f32 CPU by up to 0.44 % on SmolLM2 (q8_0 c1) and 0.26 % on Qwen3-0.6B (q8_0 c1), above #452's 1e-3
+  expectation; CUDA's decode steps (up to 0.42 %) and the default CPU (up to 0.37 %) differ by as much. The cause is the int-dot matvecs' 8-bit
+  activations: with them off (`SHARPLIGHT_MMVQ_MAX_ROWS=0`) SmolLM2 q8_0 / q6_k / q5_k / q5_0 / q4_k / q4_0 and Qwen3 q6_k / q4_k / q4_0 are within
+  0.03 % at c1 and c6. `PplBench --exact-q8 1` (new; q8_0 single rows on the f32 matvec, CUDA's default) gives 18.2165 / 14.5001 at c1.
+  q5_1 and q4_1 decode is within 0.01 % as it is.
+* SmolLM2-135M.Q8_0.gguf: §220's numbers belong to the mradermacher / QuantFactory uploads (identical tensor data, 14.5000 on CUDA). The file
+  of the same name from prithivMLmods holds other weights (210 of 272 tensors differ) and reads 17.99 on every provider.
+
+Raw logs and scripts: bench/results/s255.
 
 ## 256. Chunked scan plans of §229 checked on 82 SMs (#490): the compute-unit state plan, SsdSegmentsFor's choice and the SSD prep heads are the best measured option for every model and length, no constant changed (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 

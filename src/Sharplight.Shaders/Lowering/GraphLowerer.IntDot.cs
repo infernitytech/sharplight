@@ -18,7 +18,7 @@ public sealed partial class GraphLowerer
     /// at 2-4 rows it loses 3-12 %, on the RTX 4090 CUDA 0.7-1.1 % at 3-4 rows; benchmarks sections 129, 129.7). That changes the rounding of batched 5-8-row steps (serving), not
     /// that of speculative verification rows: those keep the single-row arithmetic (<see cref="InvariantRows"/>), so greedy MTP
     /// output still equals plain decoding; where single rows take this matvec (<see cref="IntDotMinRows"/>), the row-invariant rows
-    /// above 4 stay on it too (#440). K-quants on CUDA C++ compiles likewise keep 1-4 rows (and the row-invariant ones) where the
+    /// above 4 stay on it too (#440). K-quants on CUDA C++ compiles (not Ada) likewise keep 1-4 rows (and the row-invariant ones) where the
     /// skinny GEMM takes 5-8 rows (<see cref="KQuantSkinnyFromFiveRows"/>).
     /// </summary>
     private long IntDotMaxRows(DataType type, long k, long n)
@@ -51,14 +51,16 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// True when the int-dot matvec of K-quant weights (Q4_K / Q5_K / Q6_K) of depth <paramref name="k"/> and <paramref name="n"/> outputs
     /// stops at <see cref="CudaKQuantIntDotMaxRows"/> rows and leaves 5-8 rows to the skinny GEMM (<c>gemm_sk</c> on the shared f16 copy of x):
-    /// CUDA C++ (NVRTC) compiles, where the matvec at 5-8 rows is the slower kernel, when the skinny GEMM serves 8 rows at this width
-    /// (<see cref="SkinnyRowsFor"/>: from 1024 outputs). Decode steps at 8 rows (benchmarks §148): Gemma 4 31B Q4_K_M 69.2 → 41.3 ms on the RTX
-    /// PRO 4500, 49.3 → 40.3 ms on the RTX 4090 (§137.3). Vulkan keeps the matvec up to 8 rows: its SPIR-V compile is faster there (Gemma at
-    /// 8 rows 34 ms on the RTX 4090). Row-invariant (verification) rows above 4 stay on the matvec's single-row layout.
+    /// CUDA C++ (NVRTC) compiles except on Ada, when the skinny GEMM serves 8 rows at this width (<see cref="SkinnyRowsFor"/>: from 1024
+    /// outputs). On Blackwell the two tie since the matvec takes <c>__dp4a</c> (#217, benchmarks §218.3). On Ada
+    /// (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>: f16 tensor-core products with f32 accumulation at half rate) the matvec wins
+    /// decode steps of 5-8 rows by 2-29 % (RTX 4090 at 8 rows: Gemma 4 31B Q4_K_M 41.6 → 32.7 ms, §218.4). Vulkan keeps the matvec up to
+    /// 8 rows: its SPIR-V compile is faster there (Gemma at 8 rows 34 ms on the RTX 4090). Row-invariant (verification) rows above 4 stay on the matvec's single-row layout.
     /// </summary>
     private bool KQuantSkinnyFromFiveRows(DataType type, long k, long n)
         => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K) && _compiler.CompilesCuda(_opt.Target)
-           && DiagnosticSwitches.CudaKQuantSkinny && DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)
+           && (DiagnosticSwitches.CudaKQuantSkinny ?? !_opt.Has(DeviceFeatures.NativeGemmInt8Preferred))
+           && DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)
            && (DiagnosticSwitches.SkinnyGemmMaxRows ?? SkinnyRowsFor(n, type)) >= MatvecMaxRows;
 
     /// <summary>
@@ -80,10 +82,11 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// q8 copies of activations, shared by every int-dot matvec that reads the same rows (e.g. the Q, K and V projections),
-    /// keyed by the activations' root value and layout, the row range the quantization runs for and the launch condition
-    /// it was emitted under.
+    /// keyed by the activations' root value and layout, the row range the quantization runs for, the launch condition
+    /// it was emitted under and the first row a compile without row-invariant rows gives the copy (<c>PlainMinRows</c>, see
+    /// <see cref="QuantizedActivations"/>).
     /// </summary>
-    private readonly Dictionary<(Value Root, long ByteOffset, long XStride, long K, long MinRows, long MaxRows, ActivationCode Code, object? Condition), TensorRef> _quantizedActivations = [];
+    private readonly Dictionary<(Value Root, long ByteOffset, long XStride, long K, long MinRows, long MaxRows, ActivationCode Code, object? Condition, long PlainMinRows), TensorRef> _quantizedActivations = [];
 
     /// <summary>Arena allocations that live as long as a root value (released by <see cref="ReleaseRootScratch"/>).</summary>
     private readonly Dictionary<Value, List<object>> _rootScratch = [];
@@ -221,30 +224,33 @@ public sealed partial class GraphLowerer
     /// The quantized copy of <paramref name="x"/> (q8_1 for the int8 kernels, E4M3 for the fp8 GEMM, f16 rows for the f16
     /// tensor-core GEMMs), made by a quantization launch that runs while x has <paramref name="minRows"/> to <paramref name="maxRows"/> rows; reused when
     /// an earlier matmul over the same rows (same root value, layout, row range, encoding and launch condition) already made one.
+    /// <paramref name="plainMinRows"/> is the first row the reader would give the copy in a compile without row-invariant rows (default
+    /// <paramref name="minRows"/>): readers share a copy only when they agree on it too, so a row-invariant compile shares copies (and
+    /// with them forms multi-output GEMMs, which round differently from separate launches) exactly where the plain compile does (#485).
     /// </summary>
     private TensorRef QuantizedActivations(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, long k, long minRows,
-        long maxRows, ActivationCode code = ActivationCode.Q8_1)
+        long maxRows, ActivationCode code = ActivationCode.Q8_1, long? plainMinRows = null)
     {
-        var result = QuantizedActivationsCore(label, nodes, source, x, xStride, rowsPerLead, k, minRows, maxRows, code);
+        var result = QuantizedActivationsCore(label, nodes, source, x, xStride, rowsPerLead, k, minRows, maxRows, code, plainMinRows ?? minRows);
         NoteCopyReader(RootOf(source), result, nodes, minRows, maxRows, x.Shape[0] * rowsPerLead);
         return result;
     }
 
     private TensorRef QuantizedActivationsCore(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, long k, long minRows,
-        long maxRows, ActivationCode code)
+        long maxRows, ActivationCode code, long plainMinRows)
     {
         var root = RootOf(source);
         // Shared only while x is the root's own arena memory (not a concatenation computed in slices: its slices and views
         // share one root): copies made for this matmul are temporaries.
         bool shareable = x.Buffer == _arena && ReferenceEquals(x, Ref(source)) && !_concatSliceRoots.Contains(root)
                          && _refs.TryGetValue(root, out var rootRef) && rootRef.Buffer == _arena;
-        var cacheKey = (root, x.ByteOffset, xStride, k, minRows, maxRows, code, (object?)_launchCondition);
+        var cacheKey = (root, x.ByteOffset, xStride, k, minRows, maxRows, code, (object?)_launchCondition, plainMinRows);
         if (shareable && _quantizedActivations.TryGetValue(cacheKey, out var cached))
         {
             return cached;
         }
 
-        if (code == ActivationCode.F16 && shareable && NormHalfCopy(root, x, xStride, k, minRows) is { } normCopy)
+        if (code == ActivationCode.F16 && shareable && NormHalfCopy(root, x, xStride, k, Math.Min(minRows, plainMinRows)) is { } normCopy)
         {
             if (normCopy.RangeScales is { } scales)
             {
@@ -254,7 +260,7 @@ public sealed partial class GraphLowerer
             // The producer writes the copy for some steps only; the others convert into the same buffer.
             if (normCopy.Written is { } written)
             {
-                var conversionKey = (root, x.ByteOffset, xStride, k, minRows, maxRows, code, (object?)_launchCondition);
+                var conversionKey = (root, x.ByteOffset, xStride, k, minRows, maxRows, code, (object?)_launchCondition, plainMinRows);
                 if (_quantizedActivations.TryAdd(conversionKey, normCopy.Copy))
                 {
                     EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, normCopy.Copy, written);
@@ -263,7 +269,7 @@ public sealed partial class GraphLowerer
             else if (maxRows > normCopy.MaxRows)
             {
                 long from = Math.Max(minRows, normCopy.MaxRows + 1);
-                var extensionKey = (root, x.ByteOffset, xStride, k, from, maxRows, code, (object?)_launchCondition);
+                var extensionKey = (root, x.ByteOffset, xStride, k, from, maxRows, code, (object?)_launchCondition, plainMinRows);
                 if (_quantizedActivations.TryAdd(extensionKey, normCopy.Copy))
                 {
                     EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, from, maxRows, code, normCopy.Copy);
@@ -290,7 +296,7 @@ public sealed partial class GraphLowerer
             if (_quantizedActivations.TryAdd(cacheKey, q8Copy.Copy) && maxRows > q8Copy.MaxRows)
             {
                 long from = Math.Max(minRows, q8Copy.MaxRows + 1);
-                var extensionKey = (root, x.ByteOffset, xStride, k, from, maxRows, code, (object?)_launchCondition);
+                var extensionKey = (root, x.ByteOffset, xStride, k, from, maxRows, code, (object?)_launchCondition, plainMinRows);
                 // A range starting above the norm's rows (the int8 GEMM's, from MmqMinRows) has the extension as its own key, just
                 // added: it still needs the conversion (#78: Qwen3.8-27B Q8_0 prefills of 171+ tokens read unwritten q8_1 rows).
                 if (from == minRows || _quantizedActivations.TryAdd(extensionKey, q8Copy.Copy))
@@ -539,6 +545,9 @@ public sealed partial class GraphLowerer
     /// <summary>Values per thread work item of the int-dot matvec for a weight format (see <c>CHUNK_VALUES</c>).</summary>
     private static long IntDotChunkValues(DataType type) => type == ShaderTypes.Q8_0R ? 16 : type == DataType.Q6_K ? 64 : 32;
 
+    /// <summary>Weights (K x N) from which a single Q4_K / Q5_K int-dot matvec at 8 rows takes two weight rows per workgroup on Ada (benchmarks §218.4).</summary>
+    private const long IntDotAdaSharedWeights = 64L << 20;
+
     /// <summary>
     /// Weight rows per workgroup and subgroups per workgroup of the int-dot matvec: enough threads along K to keep
     /// several chunks per thread in flight, and more rows per workgroup for more activation rows (amortizes x loads).
@@ -565,9 +574,13 @@ public sealed partial class GraphLowerer
         // (#217, section 218), two rows sharing the activation loads win back where those dominate: single (not dual) matmuls at 8
         // rows, and at 4 rows Q6_K (64-value chunks) and vocabulary-wide heads. The dual form keeps one row (its accumulators
         // double). The subgroups stay those of the shared layout, so every output row keeps its K split and its sums, bit for bit.
+        // On Ada (section 218.4) one row wins everywhere at 4 rows, and at 8 rows for Q4_K / Q5_K below 64 Mi weights.
         if (rowsPerGroup > 1 && DiagnosticSwitches.IntDotCudaSingleRow && _compiler.CompilesCuda(_opt.Target))
         {
-            rowsPerGroup = !dual && n % 2 == 0 && (columns >= 8 || (columns >= 4 && (type == DataType.Q6_K || n >= 65536))) ? 2 : 1;
+            bool shared = _opt.Has(DeviceFeatures.NativeGemmInt8Preferred)
+                ? columns >= 8 && ((type != DataType.Q4_K && type != DataType.Q5_K) || chunks * IntDotChunkValues(type) * n >= IntDotAdaSharedWeights)
+                : columns >= 8 || (columns >= 4 && (type == DataType.Q6_K || n >= 65536));
+            rowsPerGroup = !dual && n % 2 == 0 && shared ? 2 : 1;
             if (DiagnosticSwitches.IntDotCudaRows is { } table && table.TryGetValue((dual ? "d" : "") + columns, out int forcedRows) && n % forcedRows == 0)
             {
                 rowsPerGroup = forcedRows;

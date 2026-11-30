@@ -51,7 +51,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_MMVQ_MAX_ROWS=n</c>: largest activation row count served by the integer-dot matvec (default 8; for
 /// Q8_0 16 on devices without the f16 tensor-core path and 4 where the direct skinny GEMM takes 5-8 rows; K-quants on CUDA 4 where the
 /// skinny GEMM takes 5-8 rows).</item>
-/// <item><c>SHARPLIGHT_CUDA_KQ_SKINNY=0</c>: CUDA K-quant matmuls keep the integer-dot matvec up to 8 rows (default: the skinny GEMM from 5).</item>
+/// <item><c>SHARPLIGHT_CUDA_KQ_SKINNY=0|1</c>: CUDA K-quant matmuls keep the integer-dot matvec up to 8 rows (0) or take the skinny GEMM from 5
+/// rows (1); default 0 on Ada (compute capability 8.9), 1 elsewhere.</item>
 /// <item><c>SHARPLIGHT_MMVQ_LAYOUT=rows,subgroups</c>: force the integer-dot matvec's weight rows and subgroups per workgroup.</item>
 /// <item><c>SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1</c>: weight rows per workgroup of the CUDA integer-dot matvec by bucket
 /// (<c>d</c> = dual gate / up), replacing the default rule for the listed buckets.</item>
@@ -319,9 +320,10 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_CUDA_KQ_SKINNY=0</c> keeps CUDA C++ compiles of K-quant (Q4_K / Q5_K / Q6_K) matmuls on the integer-dot matvec up to 8
-    /// activation rows (default: up to 4, the skinny GEMM from 5 where it serves 8 rows at the matmul's width; benchmarks section 148).
+    /// activation rows; <c>=1</c> keeps it up to 4 and takes the skinny GEMM from 5 where it serves 8 rows at the matmul's width
+    /// (benchmarks section 148). Null: the device's default (0 on Ada, section 218.4; 1 elsewhere).
     /// </summary>
-    public static bool CudaKQuantSkinny { get; } = IsNotZero("SHARPLIGHT_CUDA_KQ_SKINNY");
+    public static bool? CudaKQuantSkinny { get; } = Read("SHARPLIGHT_CUDA_KQ_SKINNY") is { } v ? v != "0" : null;
 
     /// <summary>Forced integer-dot matvec layout (weight rows per workgroup, subgroups per workgroup), or null.</summary>
     public static int[]? IntDotLayout { get; } = Read("SHARPLIGHT_MMVQ_LAYOUT")?.Split(',').Select(int.Parse).ToArray();

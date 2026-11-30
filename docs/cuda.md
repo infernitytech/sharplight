@@ -79,7 +79,7 @@ graph segment ──GraphLowerer──▶ KernelProgram (launches, buffers, args
   is fixed at 32) on every listed GPU; from compute capability 8.0 the tensor-core features `matrix_f16`, `matrix_bf16`, `matrix_int8`,
   `matrix_mma_layout`, the `bf16` type, `native_gemm_f16` and `native_gemm_kquant`; from 8.9 (Ada, Hopper, Blackwell) `matrix_fp8`, `fp8` and
   `native_gemm_fp8` ([kernels written in CUDA C++](#kernels-written-in-cuda-c)); on 8.9 (Ada) `native_gemm_int8` and `native_gemm_int8_preferred` (the int8 MMA prompt
-  GEMM for every format it takes), on 12.x `native_gemm_int8` alone (the int8 MMA prompt GEMM for Q4_K / Q5_K from 256 rows and large Q8_0
+  GEMM for every format it takes, and the int-dot matvec for K-quant steps of 5-8 rows), on 12.x `native_gemm_int8` alone (the int8 MMA prompt GEMM for Q4_K / Q5_K from 256 rows and large Q8_0
   products from 128; [benchmarks.md §155](benchmarks.md)); from 9.0 `tensor_copies`; on 12.x with a CUDA 12.9
   driver or later `block_scaled_fp8` (the block-scaled E4M3 MMA, used only in the opt-in block-scaled FP8 mode), `block_scaled_fp4` (the
   block-scaled E2M1 MMA: the FP4 GEMM of NVFP4 weights) and `register_reallocation`
