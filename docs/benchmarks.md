@@ -23669,7 +23669,7 @@ The real `sdot` gains more from sharing the activation loads than the x86 emulat
 Q4_0): Q8_0 1.57x and Q4_0 1.41x on `neondot`. The widening `neon` form is bound by its `smull` / `saddlp` work, so pairs only help
 Q8_0 and Q4_1 there. Q5_1 is slower in pairs on both tiers (probably register pressure: its fifth bits and mins add live state the pair loop keeps for two rows; not profiled),
 and so is Q5_0 on `neon`. So `MatMulOp` and `MatMulIdOp` now take pairs only for `IntDot.PrefersFusedDot2` formats: every
-`HasFusedDot2` format except Q5_1 (all sdot forms; on `neondot` with its register spread paired again since #350, §184.3) and Q5_0 on the `neon` form. The others at 1.00-1.05x stay paired: the results are
+`HasFusedDot2` format except Q5_1 (all sdot forms; on `neondot` with its register spread paired again since #350, §184.3 / §184.4) and Q5_0 on the `neon` form. The others at 1.00-1.05x stay paired: the results are
 bit-identical either way. `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1` still forces pairs for every `HasFusedDot2` format, and `=0` turns them off.
 
 Decode against llama.cpp CPU (tok/s, mean ± sd of 3 runs of 64 steps after the 128-token prompt; llama.cpp tg128, 3 runs; ratio in
@@ -23917,11 +23917,40 @@ forms whenever its dots take `Q5SpreadCompare` (`Q5_1PairsPay`: not on `neon`, n
 `neon` they stay single (0.84-0.87x on the N2, 0.96x on the fast runner of 46317118261; 1.10-1.14x on the M1, which runs `neondot` anyway), as does `neon`-tier Q5_0 (0.97x
 here). The paired and single results are bit-identical (`IntDotSdotTests.TwoRowsMatchOneRow`, `Q5SpreadsMatch`), and decode
 tok/s barely depends on pairs (§183.2), so the risk is a few percent on one matvec format. The M1 has only one cmtst run (1.21x).
-Confirming it on the M1 is #550, after the CI fix (#549).
+Confirmed on the M1 by two more runs (1.16-1.17x): §184.4 (#550).
 
 Tests: Sharplight.Cpu.Tests at `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` (2503, 0 failed; the emulated form
 pairs Q5_1 now), `IntDotSdotTests` / `IntDotTests` with `SHARPLIGHT_CPU_Q5_SPREAD` unset, `table` and `cmtst`. The run's Arm64 suites
 are green (N2 `cpu-tests` 2425 passed / 0 failed, `cpu-neon-tests` 357 / 0).
+
+### 184.4 Q5_1 row pairs and cmtst on the M1 (#550): confirmed in two runs, defaults unchanged (macos.yml runs of 2026-11-30)
+
+Two runs have the M1 and the N2 `int-dot` notices: [46478640295](https://github.com/infernitytech/sharplight/actions/runs/46478640295)
+(d94df97c, the first with #350 and #549) and [46445244697](https://github.com/infernitytech/sharplight/actions/runs/46445244697)
+(6fdc16aa, with #348 but not #350; its `macos-arm64` job was cancelled at the timeout but kept its notices this time). #350 only
+changes which formats `MatMulOp` pairs, not the dots the micro benchmark calls, so both count. Collected through the jobs and
+annotations APIs by #551 (raw int-dot and other CPU notices in [`bench/results/arm64-550/`](../bench/results/arm64-550)).
+`IntDotSdotTests.MatvecMicroBench`, one thread, K = 1024, GB/s; cmtst's speed over the table's = 1 / the printed ratio:
+
+| Q5_1 | spread table / cmtst | fused | row pairs | x of fused |
+| --- | --- | --- | --- | --- |
+| M1 `neondot` 46478640295 | 5.6 / 6.0 (1.06x) | 6.2 | 7.2 | **1.17x** |
+| M1 `neondot` 46445244697 | 5.8 / 6.2 (1.08x) | 6.3 | 7.3 | **1.16x** |
+| N2 `neondot` 46478640295 | 4.4 / 4.6 (1.04x) | 4.5 | 4.8 | 1.06x |
+| N2 `neondot` 46445244697 | 4.3 / 4.4 (1.03x) | 4.4 | 4.5 | 1.02x |
+| M1 `neon` 46478640295 | 5.3 / 5.5 (1.02x) | 5.3 | 6.1 | 1.15x |
+| M1 `neon` 46445244697 | 5.2 / 5.5 (1.05x) | 5.3 | 5.9 | 1.12x |
+| N2 `neon` 46478640295 | 3.5 / 3.4 (0.99x) | 3.5 | 3.0 | 0.88x |
+| N2 `neon` 46445244697 | 3.5 / 3.4 (0.98x) | 3.4 | 2.8 | 0.81x |
+
+* Pairs: with the register spread Q5_1's `neondot` pairs are now 1.16-1.21x of fused on the M1 (three runs) and 1.02-1.06x on the N2
+  (four), far from the 0.98x that would have taken them out again. `Q5_1PairsPay` stays.
+* Spread: cmtst is 1.06-1.08x of the table on the M1 in all five runs with both numbers (§184.2 and these two) and 1.03-1.05x on the N2 in all but
+  the fast runner's (0.90x, §184.2). `UsesQ5SpreadCompare` stays.
+* `neon` keeps the table and single rows for Q5_1 because of the N2 (pairs 0.81-0.88x, 0.96x on the fast runner). The M1 would gain from pairs
+  there (1.10-1.15x), but it runs `neondot`.
+
+No behaviour changed (a comment and CLAUDE.md's numbers only).
 
 ## 185. ONNX CPU: yolov10n PSA's `/model.10/Concat` with no copy left (the Split source `cv1` writes into the concat too, the ffn residual over its dead Split half; Concat 5 → 4 ops, 0.291-0.311 → 0.261-0.287 ms; whole-model minima within the host's noise) (AMD EPYC 7663, 8 threads, loaded shared host) (2026-11-29)
 
