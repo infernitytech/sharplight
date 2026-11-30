@@ -4869,8 +4869,26 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   it as `blk.8.nextn.*`) and drafts with `GigaChat4DecoderLayer` and `GigaChat4GatedNorm` on the trunk's final-norm hidden states. The engine
   proposes those drafts (3 prompts × 3 chained drafts, smallest top-2 gap 0.096) and speculative greedy output equals plain greedy output,
   HF and GGUF, on CPU and Vulkan (llvmpipe) (`SpeculativeDecodingTests.GigaChat4MtpHead_*`). Dropping the head's gates fails every reference
-  case. The random head is accepted 0 of 444 times. Real-weight acceptance is not measured yet. Assets: artifact
-  `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+  case. The random head is accepted 0 of 444 times. Assets: artifact `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+  Real weights (#280; ai-sage/GigaChat4-37B-A4B-GGUF Q4_K_M, which carries `blk.32.nextn.*`; RTX PRO 4500 Blackwell, CUDA; raw data in
+  `bench/results/gigachat4_mtp_280`): the head as wired (final-norm hidden state into `hnorm`, eh_proj input embedding | hidden, dense
+  draft attention) is accepted well, so the wiring needed no change.
+  SpecBench (`--provider cuda`, essay prompt, 128 new tokens, median of 5; tok/s, acceptance):
+
+  | k | depth 49 | depth 4096 |
+  |---|---|---|
+  | 0 | 153.4 | 118.9 |
+  | 1 | 213.6 (+39 %), 77 % | 165.9 (+40 %), 77 % |
+  | 2 | 263.0 (+71 %), 83 % | 136.6 (+15 %), 67 % |
+  | 3 | 226.4 (+48 %), 64 % | 162.7 (+37 %), 52 % |
+
+  The speculative runs spread widely (k = 3 at depth 49: 197-303 tok/s); the plain ones do not (153-157). CLI `--chat -n 256`, three prompts
+  (binary search, Python palindrome function, a Russian history question): plain 150-151 tok/s; k = 1 227 / 227 / 207 tok/s with 93 / 93 / 75 %
+  accepted; k = 3 259 / 276 / 196 tok/s with 72 / 79 / 44 %. Greedy text: the first two prompts give identical text at k = 0 / 1 / 3. The
+  Russian prompt and SpecBench's essay change at a near-tie: plain decoding's step 43 picks " импер" over " империя" by a logit gap of 0.32
+  (`--trace`). The essay changes at "1440" vs "1440,". The speculative texts for k = 1, 2 and 3 equal one another, so on CUDA the
+  speculative compile's single rows of this model are not bit-identical to the plain compile's (see CLAUDE.md on row invariance). The
+  draft head itself cannot change verified tokens.
 - Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
 
 ## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)
