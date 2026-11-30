@@ -487,6 +487,10 @@ reference is 5.6-6.8e-4 (ORT TF32: 5.5-7.9e-4). It is 1.1-2.2x faster than stric
 TF32 default on vit, whisper, bert, convnext and resnet50. `AllowReducedPrecision` takes precedence when both are set.
 Devices without f16 matrix units keep strict. Open: the q4 decoders and the SIMT bmm (raft) do not use it yet.
 
+`MatrixPrecision.Full` (`SHARPLIGHT_MATRIX_PRECISION=full`, §208) is the opt-in in the other direction: strict, and matmuls on f16 / bf16
+weights keep f32-accurate activations on the GPU (split activations, two tensor-core products). It takes 1.1-2.4x the default's prefill
+time; decode of a single sequence is unchanged. Open: expert products run the f32 grouped GEMM there.
+
 ## Multi-node inference
 
 - **Pipeline parallel across a cluster**: done in round 1 ([multinode.md](multinode.md), benchmarks §88): `Sharplight.Distributed`'s
