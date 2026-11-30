@@ -100,12 +100,36 @@ public sealed unsafe class ExpertStore : IDisposable
     /// stay memory-mapped).
     /// </summary>
     internal static ExpertStore? ForLoad(Tasks.TaskLoadOptions options)
-        => options.ExpertsOnDisk && options.Fallback is { Device.Info.Kind: DeviceKind.Cpu }
-            ? new ExpertStore(options.ExpertCacheBytes, log: options.Log) {
-                PrefillsOnDevices = options.ExpertPrefillOnDevices,
-                SplitsDecode = options.ExpertDecodeSplit,
-            }
-            : null;
+    {
+        if (!options.ExpertsOnDisk || options.Fallback is not { Device.Info.Kind: DeviceKind.Cpu })
+        {
+            return null;
+        }
+
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.ExpertReadDepth ?? 1, 1, nameof(options.ExpertReadDepth));
+        ArgumentOutOfRangeException.ThrowIfNegative(options.ExpertPredictionLayers, nameof(options.ExpertPredictionLayers));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.ExpertPredictionLayers, ExpertPrediction.MaxLayers, nameof(options.ExpertPredictionLayers));
+        return new ExpertStore(options.ExpertCacheBytes, ExpertReaders.CreateDefault(options.Log, options.ExpertReadDepth), ownsReader: true, tunesReader: true, options.Log)
+        {
+            ReadDepth = options.ExpertReadDepth,
+            PredictionLayers = options.ExpertPredictionLayers,
+            PrefillsOnDevices = options.ExpertPrefillOnDevices,
+            SplitsDecode = options.ExpertDecodeSplit,
+        };
+    }
+
+    /// <summary>
+    /// The reads in flight asked for (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>), or null: the reader's default, which the store's
+    /// probe widens where the drive has a latency per read (<see cref="ExpertReadTuning"/>). A depth asked for is kept.
+    /// </summary>
+    public int? ReadDepth { get; init; }
+
+    /// <summary>
+    /// How many routed layers ahead the graphs of the experts on disk predict and read the experts (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>):
+    /// 0 none, 1 (default) the next layer, 2 also the layer after it. <c>SHARPLIGHT_EXPERT_PREDICT</c> / <c>SHARPLIGHT_EXPERT_PREDICT_AHEAD</c>
+    /// override it (<see cref="ExpertPrediction"/>).
+    /// </summary>
+    public int PredictionLayers { get; init; } = 1;
 
     /// <summary>
     /// Whether GPUs that copy from the cache's slots (<see cref="IComputeDevice.StreamsFromExpertCache"/>) run large passes (prefill) of the
@@ -286,12 +310,12 @@ public sealed unsafe class ExpertStore : IDisposable
     /// frequency-aware default.
     /// </summary>
     internal static ExpertCachePolicy Policy
-        => string.Equals(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_CACHE_POLICY"), "slru", StringComparison.OrdinalIgnoreCase)
+        => string.Equals(FeatureToggles.Read("SHARPLIGHT_EXPERT_CACHE_POLICY"), "slru", StringComparison.OrdinalIgnoreCase)
             ? ExpertCachePolicy.SegmentedLru
             : ExpertCachePolicy.Frequency;
 
     /// <summary>Host memory kept free beside the cache (<see cref="HostReserveVariable"/>).</summary>
-    internal static long HostReserve => long.TryParse(Environment.GetEnvironmentVariable(HostReserveVariable), out long mib) && mib >= 0 ? mib << 20 : 4L << 30;
+    internal static long HostReserve => long.TryParse(FeatureToggles.Read(HostReserveVariable), out long mib) && mib >= 0 ? mib << 20 : 4L << 30;
 
     /// <summary>
     /// Leaves the expert weight <paramref name="weight"/> ([experts, N, K], one contiguous range of a file) on disk; false when it is not such a
@@ -1110,7 +1134,7 @@ public sealed unsafe class ExpertStore : IDisposable
         if (tune && PresetTuning is { } p)
         {
             int was = _reader.Depth;
-            if (ExpertReadTuning.ChoosesDepth && p.Depth > was)
+            if (ExpertReadTuning.ChoosesDepthFor(ReadDepth) && p.Depth > was)
             {
                 _reader.TryWiden(Math.Min(p.Depth, ExpertReadTuning.MaxDepth));
             }
@@ -1158,7 +1182,7 @@ public sealed unsafe class ExpertStore : IDisposable
         {
             int startDepth = depth;
             double previous = 0;
-            if (ExpertReadTuning.ChoosesDepth)
+            if (ExpertReadTuning.ChoosesDepthFor(ReadDepth))
             {
                 while (ExpertReadTuning.ShouldWiden(depth, bandwidth, previous, readSeconds, readBytes) && _reader.TryWiden(2 * depth)
                     && ProbeReads(tensors, random, 4 * depth) is { } wider)
@@ -1246,7 +1270,7 @@ public sealed unsafe class ExpertStore : IDisposable
     /// experts), for replaying cache policies offline (<c>bench/expert_cache_sim.py</c>).
     /// </summary>
     private static StreamWriter? OpenTrace()
-        => Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_TRACE") is { Length: > 0 } path ? new StreamWriter(path, append: false) { AutoFlush = false } : null;
+        => FeatureToggles.Read("SHARPLIGHT_EXPERT_TRACE") is { Length: > 0 } path ? new StreamWriter(path, append: false) { AutoFlush = false } : null;
 
     private static string Gib(long bytes) => $"{bytes / (double)(1L << 30):F1} GiB";
 

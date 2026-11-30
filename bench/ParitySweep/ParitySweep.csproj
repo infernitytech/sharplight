@@ -16,6 +16,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/BenchDevices.cs" Link="BenchDevices.cs" />
+    <Compile Include="../Shared/BenchToggles.cs" Link="BenchToggles.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../samples/Sharplight.Samples.Common/Sharplight.Samples.Common.csproj" />

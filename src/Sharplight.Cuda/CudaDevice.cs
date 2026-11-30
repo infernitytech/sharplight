@@ -132,6 +132,9 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     public bool StreamsWeights => true;
 
     /// <inheritdoc />
+    public int SharedSegmentIoCopies => 1;
+
+    /// <inheritdoc />
     public bool StreamsSelectedExperts => true;
 
     /// <inheritdoc/>

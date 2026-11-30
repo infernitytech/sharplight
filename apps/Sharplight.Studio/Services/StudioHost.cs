@@ -57,6 +57,7 @@ internal sealed class StudioHost : IDisposable
         StorageMigration.CompletePending(layout);
         var paths = StudioPaths.From(layout, environment.GetVariable(StudioPaths.HomeVariable));
         var settings = new JsonSettingsService(paths.SettingsFile, modelsDirectory, layout);
+        EngineToggles.Apply(settings.Current, Program.Logs.CreateLogger("Sharplight.Studio"));
         var storage = new StorageLocationService(environment, layout, settings);
         var container = new ServiceCollection().AddSingleton<ISettingsService>(settings).AddSingleton<IStorageLocationService>(storage)
             .AddSingleton(Program.Logs).AddSingleton(typeof(ILogger<>), typeof(Logger<>)).AddSingleton(paths).AddSharplightStorage(layout).AddStudioUpdates().AddStudioFeed().AddSharplight().AddStudioProviders().BuildServiceProvider();

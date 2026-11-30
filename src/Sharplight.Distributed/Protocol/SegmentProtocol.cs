@@ -6,8 +6,8 @@ internal static class SegmentProtocol
     /// <summary>"SLSW" in the first word of every <see cref="Transport.FrameKind.Hello"/>.</summary>
     public const uint Magic = 0x57534C53;
 
-    /// <summary>Protocol version; both ends must speak the same one (3: compile options carry <see cref="Runtime.MatMulKernelOptions"/>).</summary>
-    public const int Version = 3;
+    /// <summary>Protocol version; both ends must speak the same one (4: coordinators send their feature toggles).</summary>
+    public const int Version = 4;
 
     /// <summary><see cref="Transport.FrameKind.Hello"/> role: a coordinator that compiles and runs segments.</summary>
     public const byte CoordinatorRole = 1;

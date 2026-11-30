@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Sharplight.Runtime;
 namespace Sharplight.Cpu;
 
 /// <summary>
@@ -85,11 +86,11 @@ internal static class CpuParallel
     }
 
     private static int InitialThreads() =>
-        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_THREADS"), out var t) && t > 0 ? t : Math.Max(1, Environment.ProcessorCount);
+        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_THREADS"), out var t) && t > 0 ? t : Math.Max(1, Environment.ProcessorCount);
 
     private static CpuThreadPool CreatePool()
     {
-        int spin = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_SPIN_US"), out var s) && s >= 0 ? s : DefaultSpinMicroseconds;
+        int spin = int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_SPIN_US"), out var s) && s >= 0 ? s : DefaultSpinMicroseconds;
         return new CpuThreadPool(Math.Max(Environment.ProcessorCount, s_threads) - 1, spin);
     }
 }

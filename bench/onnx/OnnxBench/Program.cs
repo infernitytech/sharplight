@@ -2,7 +2,9 @@
 // onnxruntime reference and times it. Prints exactly one line starting with "RESULT " followed by a JSON object.
 using System.Text.Json;
 using OnnxBench;
+using Sharplight.Bench;
 
+args = BenchToggles.Take(args);
 var arguments = BenchArguments.Parse(args);
 if (arguments is null)
 {

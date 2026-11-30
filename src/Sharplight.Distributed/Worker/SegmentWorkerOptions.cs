@@ -53,7 +53,14 @@ public sealed class SegmentWorkerOptions
     /// segment's requests in order on a thread of its own. False runs every request of a connection in order on one thread. Default true,
     /// unless <c>SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0</c>.
     /// </summary>
-    public bool ConcurrentSegments { get; set; } = Environment.GetEnvironmentVariable("SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS") != "0";
+    public bool ConcurrentSegments { get; set; } = FeatureToggles.Read("SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS") != "0";
+
+    /// <summary>
+    /// Whether the feature toggles coordinators set from code (<see cref="FeatureToggles"/>) apply to this process too. They are process-wide
+    /// and stay set after the coordinator disconnects; a coordinator whose value differs from one already read here is refused. False
+    /// ignores them. Default true.
+    /// </summary>
+    public bool AcceptFeatureToggles { get; set; } = true;
 
     /// <summary>Receives log lines (connections, compilations, failures), or null.</summary>
     public Action<string>? Log { get; set; }

@@ -33,6 +33,9 @@ public sealed record FeedModel
     /// <summary>Tags.</summary>
     public IReadOnlyList<string> Tags { get; init; } = [];
 
+    /// <summary>Informal quality and speed hints of the model (those of the recommended variant, else the first package by id).</summary>
+    public PackageRatings? Ratings { get; init; }
+
     /// <summary>Package id of the recommended variant, or <see langword="null"/> when none is marked.</summary>
     public string? Recommended { get; init; }
 

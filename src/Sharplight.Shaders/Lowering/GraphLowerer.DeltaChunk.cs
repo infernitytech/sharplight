@@ -17,7 +17,44 @@ public sealed partial class GraphLowerer
     /// of the chunked delta rule; <paramref name="LongColumns"/> / <paramref name="LongThreads"/>, when positive, the pass's plan for
     /// batches of at least <see cref="DeltaChunkLongRows"/> rows (CUDA SSD).
     /// </summary>
-    private readonly record struct DeltaChunkPlan(int Parts, int Columns, int StateThreads, int LongColumns = 0, int LongThreads = 0);
+    private readonly record struct DeltaChunkPlan(int Parts, int Columns, int StateThreads, int LongColumns = 0, int LongThreads = 0)
+    {
+        /// <summary>The plan's columns and threads were forced by diagnostic switches: no fitting or segment-plan choice.</summary>
+        public bool Forced { get; init; }
+    }
+
+    /// <summary>
+    /// Columns a state pass takes, with eight subgroups, while its workgroups (heads x column blocks x runs) fit the
+    /// device's compute units, narrowest first. A workgroup with a unit to itself runs its serial chunks faster the fewer columns it
+    /// has and the more subgroups share them; once workgroups outnumber the units, the base plan (whose four-subgroup workgroups
+    /// share units better) wins. RTX 4090, T = 2048, CUDA state pass µs at 16 x 8 / 32 x 8 / 32 x 4: 140 / 212 / 256 (granite-4.0-h-350m,
+    /// 96 / 48 workgroups), 220 / 199 / 245 (granite-4.0-h-tiny, 192 / 96), 203 / 272 / 331 (Qwen3.5-0.8B; benchmarks §229; one part 16 x 8 over 32 x 8 -20 ... -38 %).
+    /// </summary>
+    private static readonly int[] s_deltaChunkFitColumns = [16, 32];
+
+    /// <summary>Threads of the fitting state plans (<see cref="s_deltaChunkFitColumns"/>).</summary>
+    private const int DeltaChunkFitThreads = 256;
+
+    /// <summary>The fitting state plan's columns (<see cref="s_deltaChunkFitColumns"/>) for <paramref name="heads"/> workgroup rows
+    /// (heads x runs) of <paramref name="dv"/> columns, 0 when the workgroups outnumber the compute units or the rule does not apply.</summary>
+    private int DeltaChunkFitColumns(DeltaChunkPlan plan, long heads, long dv, long dk)
+    {
+        // Measured on NVIDIA devices only.
+        if (plan.Forced || _opt.ComputeUnits <= 0 || !_opt.Has(DeviceFeatures.MatrixMmaLayout))
+        {
+            return 0;
+        }
+
+        foreach (int columns in s_deltaChunkFitColumns)
+        {
+            if (dv % columns == 0 && heads * (dv / columns) <= _opt.ComputeUnits && DeltaChunkSharedBytes(dk, columns, plan.Parts) <= _opt.MaxSharedMemory)
+            {
+                return columns;
+            }
+        }
+
+        return 0;
+    }
 
     /// <summary>
     /// Rows from which CUDA's SSD state pass takes 32 columns with four subgroups instead of 64 with eight (granite-4.0-h-tiny,
@@ -42,9 +79,10 @@ public sealed partial class GraphLowerer
         }
 
         int parts = DiagnosticSwitches.DeltaChunkParts is 1 or 2 ? DiagnosticSwitches.DeltaChunkParts : HalfActivations ? 1 : 2;
-        // SSD on CUDA: 64 columns with eight subgroups below DeltaChunkLongRows rows (the SSD pass has no step 4; benchmarks §136 /
-        // §205), 32 x 4 from there. The delta rule keeps 32 columns on CUDA too: with #164's word loads 32 x 4 beats 64 x 8 there
-        // (Qwen3.6-35B-A3B, T = 2048: 428 vs 455 us). Vulkan keeps 32 (not re-measured, #177).
+        // The base plan; launches whose workgroups fit the compute units take DeltaChunkFitColumns. SSD on CUDA: 64 columns with eight
+        // subgroups below DeltaChunkLongRows rows (the SSD pass has no step 4; benchmarks §136 / §205), 32 x 4 from there. The delta
+        // rule keeps 32 columns on CUDA too: with #164's word loads 32 x 4 beats 64 x 8 there (Qwen3.6-35B-A3B, T = 2048: 428 vs
+        // 455 us). Vulkan's 48 KB of shared memory do not hold 64 columns of two parts (#422).
         bool wide = ssd && _opt.Target == ShaderTarget.Ptx;
         int[] candidates = DiagnosticSwitches.DeltaChunkColumns > 0 ? [DiagnosticSwitches.DeltaChunkColumns] : wide ? [64, 32, 16] : [32, 16];
         foreach (int columns in candidates)
@@ -59,7 +97,8 @@ public sealed partial class GraphLowerer
                     : parts == 2 && columns >= 32 && !(wide && columns == 64) ? 128 : 256;
                 bool longPlan = wide && columns == 64 && DiagnosticSwitches.DeltaChunkColumns == 0 && DiagnosticSwitches.DeltaChunkThreads == 0
                                 && dv % 32 == 0 && DeltaChunkSharedBytes(dk, 32, parts) <= _opt.MaxSharedMemory;
-                return longPlan ? new DeltaChunkPlan(parts, columns, threads, 32, parts == 2 ? 128 : 256) : new DeltaChunkPlan(parts, columns, threads);
+                bool forced = DiagnosticSwitches.DeltaChunkColumns != 0 || DiagnosticSwitches.DeltaChunkThreads != 0;
+                return (longPlan ? new DeltaChunkPlan(parts, columns, threads, 32, parts == 2 ? 128 : 256) : new DeltaChunkPlan(parts, columns, threads)) with { Forced = forced };
             }
         }
 
@@ -68,7 +107,7 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Shared memory of <c>delta_chunk_state</c>: f16 state / U' planes, R / U planes, f32 staging, and G and dt (double-buffered
-    /// on CUDA) with the per-chunk dt maxima.
+    /// by the register split) with the per-chunk dt maxima.
     /// </summary>
     private static long DeltaChunkSharedBytes(long dk, int columns, int parts)
     {
@@ -107,7 +146,8 @@ public sealed partial class GraphLowerer
         long qkBytes = Align256(plan.Parts * 2L * scratchRows * hk * dk * 2);
         long tpBytes = Align256(plan.Parts * 2L * scratchRows * hv * DeltaChunkRows * 2);
         long gBytes = Align256((ssd is null ? 1 : 2) * scratchRows * hv * 4);
-        int segments = ssd is not null && st.Type == DataType.F32 && snapshots is null && valueHeads == 0 ? SsdSegmentsFor(plan, hv, dv, dk) : 1;
+        var (segments, segColumns, segThreads) = ssd is not null && st.Type == DataType.F32 && snapshots is null && valueHeads == 0
+            ? SsdSegmentsFor(plan, hv, dv, dk) : (1, 0, 0);
         // Segmented state pass (chunked.slang SEG_PLANES): end states and log decays (f32), then the incoming states as f16 planes.
         long segBytes = segments > 1 ? Align256((segments * hv * (dv * dk + 1) + 63) / 64 * 64 * 4 + (segments - 1) * plan.Parts * dk * hv * dv * 2) : 0;
         _deltaChunkScratch ??= NewBuffer(BufferKind.Activations, "delta-chunk", 0);
@@ -164,36 +204,60 @@ public sealed partial class GraphLowerer
         Emit($"delta_chunk {name}", nodes, prepVariants,
             args, [qkPlanes, g, beta, .. ssdA, .. runTable], [tpPlanes, cumDecay]);
 
-        var stateKernel = Lib("chunked.slang", "delta_chunk_state", macros);
-        KernelVariant[] stateVariants;
-        if (plan.LongColumns > 0)
+        // The state pass: the narrowest fitting plan per batch (DeltaChunkFitColumns), else the base plan.
+        Dictionary<string, string> StateMacros(int columns, int threads)
         {
-            // Short batches on the plan's columns, long ones on LongColumns / LongThreads (DeltaChunkLongRows).
-            var longMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal);
-            foreach (var (key, value) in Macros(("BV", plan.LongColumns), ("STATE_THREADS", plan.LongThreads)))
+            var m = new Dictionary<string, string>(macros, StringComparer.Ordinal);
+            foreach (var (key, value) in Macros(("BV", columns), ("STATE_THREADS", threads)))
             {
-                longMacros[key] = value;
+                m[key] = value;
             }
 
-            var longKernel = Lib("chunked.slang", "delta_chunk_state", longMacros);
-            stateVariants =
-            [
-                new KernelVariant(b => when(b) && QRows(b) < DeltaChunkLongRows, stateKernel, b => new Grid((uint)hv, (uint)(dv / plan.Columns), Runs(b))),
-                new KernelVariant(b => when(b) && QRows(b) >= DeltaChunkLongRows, longKernel, b => new Grid((uint)hv, (uint)(dv / plan.LongColumns), Runs(b))),
-            ];
+            if (VulkanStateRegisterSplit(plan.Parts, columns))
+            {
+                m.TryAdd("REG_SPLIT", "1");
+            }
+
+            return m;
+        }
+
+        KernelVariant StateVariant(int columns, int threads, Func<Bindings, bool> selected)
+            => new(selected, Lib("chunked.slang", "delta_chunk_state", StateMacros(columns, threads)), b => new Grid((uint)hv, (uint)(dv / columns), Runs(b)));
+
+        int FitColumns(Bindings b) => DeltaChunkFitColumns(plan, hv * Runs(b), dv, dk);
+        var stateVariants = new List<KernelVariant>();
+        // Columns some run count of this graph can fit, narrowest first; a graph without a run table has one run.
+        int oneRun = DeltaChunkFitColumns(plan, hv, dv, dk);
+        foreach (int columns in s_deltaChunkFitColumns)
+        {
+            if (oneRun > 0 && columns >= oneRun && (runs is not null || columns == oneRun) && dv % columns == 0
+                && DeltaChunkSharedBytes(dk, columns, plan.Parts) <= _opt.MaxSharedMemory)
+            {
+                stateVariants.Add(StateVariant(columns, DeltaChunkFitThreads, b => when(b) && FitColumns(b) == columns));
+            }
+        }
+
+        bool Base(Bindings b) => when(b) && FitColumns(b) == 0;
+        if (oneRun > 0 && runs is null)
+        {
+            // Every batch fits.
+        }
+        else if (plan.LongColumns > 0)
+        {
+            // Short batches on the plan's columns, long ones on LongColumns / LongThreads (DeltaChunkLongRows).
+            stateVariants.Add(StateVariant(plan.Columns, plan.StateThreads, b => Base(b) && QRows(b) < DeltaChunkLongRows));
+            stateVariants.Add(StateVariant(plan.LongColumns, plan.LongThreads, b => Base(b) && QRows(b) >= DeltaChunkLongRows));
         }
         else
         {
-            stateVariants = [new KernelVariant(when, stateKernel, b => new Grid((uint)hv, (uint)(dv / plan.Columns), Runs(b)))];
+            stateVariants.Add(StateVariant(plan.Columns, plan.StateThreads, Base));
         }
 
         if (segments > 1)
         {
             // Long single runs: the segmented pass (SEGS) and its correction launch; other batches keep the plain variants.
-            int segColumns = plan.LongColumns > 0 ? plan.LongColumns : plan.Columns;
-            int segThreads = plan.LongColumns > 0 ? plan.LongThreads : plan.StateThreads;
-            var segMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal);
-            foreach (var (key, value) in Macros(("BV", segColumns), ("STATE_THREADS", segThreads), ("SEGS", segments), ("FIX_CHUNKS", SsdFixChunks)))
+            var segMacros = StateMacros(segColumns, segThreads);
+            foreach (var (key, value) in Macros(("SEGS", segments), ("FIX_CHUNKS", SsdFixChunks)))
             {
                 segMacros[key] = value;
             }
@@ -202,7 +266,7 @@ public sealed partial class GraphLowerer
             bool Segmented(Bindings b) => when(b) && Runs(b) == 1 && QRows(b) >= segMinRows;
             stateVariants = [.. stateVariants.Select(x => x with { When = b => x.When(b) && !Segmented(b) }),
                 new KernelVariant(Segmented, Lib("chunked.slang", "delta_chunk_state", segMacros), _ => new Grid((uint)hv, (uint)(dv / segColumns), (uint)segments))];
-            Emit($"delta_chunk {name}", nodes, stateVariants, args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st, segScratch]);
+            Emit($"delta_chunk {name}", nodes, [.. stateVariants], args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st, segScratch]);
 
             // state_passing: the incoming states of the segments after the first and the run's final state.
             Emit($"delta_chunk {name}", nodes, [new KernelVariant(Segmented, Lib("chunked.slang", "delta_chunk_segpass", segMacros),
@@ -235,8 +299,16 @@ public sealed partial class GraphLowerer
             return;
         }
 
-        Emit($"delta_chunk {name}", nodes, stateVariants, args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st]);
+        Emit($"delta_chunk {name}", nodes, [.. stateVariants], args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st]);
     }
+
+    /// <summary>
+    /// Whether the state pass splits its accumulators in registers (<c>REG_SPLIT</c>) on this target besides CUDA, which always does:
+    /// Vulkan devices whose fragments have the MMA layout (verified by the kernel), for two parts from 32 columns (state pass -7 ... -15 %; with 16
+    /// columns the SSD pass is 5-35 % slower than with the staged form, one part is equal or slower, benchmarks §229).
+    /// </summary>
+    private bool VulkanStateRegisterSplit(int parts, int columns)
+        => _opt.Target == ShaderTarget.SpirV && _opt.Has(DeviceFeatures.MatrixMmaLayout) && parts == 2 && columns >= 32;
 
     /// <summary>Chunks one <c>delta_chunk_segfix</c> workgroup corrects (it loads the incoming state's fragments once for them).</summary>
     private static int SsdFixChunks => DiagnosticSwitches.SsdFixChunks > 0 ? DiagnosticSwitches.SsdFixChunks : 4;
@@ -251,54 +323,75 @@ public sealed partial class GraphLowerer
     /// adds the incoming state's part to the outputs of the later segments (f32 states only: a 16-bit state is rounded after every
     /// chunk, which the decomposition would not reproduce).
     /// </summary>
-    private int SsdSegmentsFor(DeltaChunkPlan plan, long hv, long dv, long dk)
+    private (int Segments, int Columns, int Threads) SsdSegmentsFor(DeltaChunkPlan plan, long hv, long dv, long dk)
     {
+        int columns = plan.LongColumns > 0 ? plan.LongColumns : plan.Columns;
+        int threads = plan.LongColumns > 0 ? plan.LongThreads : plan.StateThreads;
         // The planes of delta_chunk_segpass / delta_chunk_segfix: 32 x 32 tiles of the state, 16-column tiles of the output row.
         if (dk % 32 != 0 || hv * dv % 32 != 0)
         {
-            return 1;
+            return (1, columns, threads);
         }
 
         if (DiagnosticSwitches.SsdSegments > 0)
         {
-            return Math.Min(DiagnosticSwitches.SsdSegments, 8);
+            return (Math.Min(DiagnosticSwitches.SsdSegments, 8), columns, threads);
         }
 
         // CUDA only by default: Vulkan has not been measured (#423).
         if (!DiagnosticSwitches.SsdSegmented || _opt.ComputeUnits <= 0 || _opt.Target != ShaderTarget.Ptx)
         {
-            return 1;
+            return (1, columns, threads);
         }
 
         // The pass takes the time of its waves of workgroups: S segments run ceil(S w / slots) waves of 1 / S of the chunks (w =
-        // workgroups of one segment; slots = resident workgroups, 2 per multiprocessor with four subgroups, else 1). The
-        // correction adds about a fifth of the unsegmented pass for the segments after the first (the outputs' read-modify-write).
-        // granite-4.0-h-350m (48 x 1 workgroups, RTX PRO 4500, 164 slots): 3 segments; granite-4.0-h-tiny (48 x 2): 3 (benchmarks §224).
-        int columns = plan.LongColumns > 0 ? plan.LongColumns : plan.Columns;
-        int threads = plan.LongColumns > 0 ? plan.LongThreads : plan.StateThreads;
-        long workgroups = hv * (dv / columns), slots = (long)_opt.ComputeUnits * (threads <= 128 ? 2 : 1);
-        double Cost(int segs) => (double)((segs * workgroups + slots - 1) / slots) / segs + SsdSegmentCorrectionCost * (segs - 1) / segs;
-        int best = 1;
+        // workgroups of one segment), each wave's time relative to a lone 32 x 4 workgroup per unit: 32 x 8 0.85, 16 x 8 0.65, and
+        // 1.5 for two resident 32 x 4 workgroups per unit. The correction adds about a fifth of the unsegmented pass for the segments
+        // after the first (the outputs' read-modify-write). Unsegmented passes take the fitting plan (DeltaChunkFitColumns).
+        // RTX PRO 4500 (82 units, benchmarks §224): granite-4.0-h-350m (48 x 1 workgroups) and -tiny (48 x 2) 3 segments of 32 x 4;
+        // RTX 4090 (128 units, §229): 350m two segments of 32 x 8, tiny unsegmented 32 x 8.
+        long units = _opt.ComputeUnits;
+        double Pass(int cols, int thr, int segs)
+        {
+            long w = hv * (dv / cols) * segs;
+            double wave = thr > 128 ? (cols <= 16 ? 0.65 : 0.85) : w <= units ? 1.0 : 1.5;
+            long slots = units * (thr > 128 ? 1 : 2);
+            return wave * ((w + slots - 1) / slots) / segs + SsdSegmentCorrectionCost * (segs - 1) / segs;
+        }
+
+        bool choose = plan.Parts == 2 && !plan.Forced && columns == 32;
+        int fit = DeltaChunkFitColumns(plan, hv, dv, dk);
+        double best = fit > 0 ? Pass(fit, DeltaChunkFitThreads, 1) : Pass(columns, threads, 1);
+        var result = (Segments: 1, Columns: columns, Threads: threads);
         for (int segs = 2; segs <= 4; segs++)
         {
-            if (Cost(segs) < Cost(best) - 0.05)
+            foreach (int thr in choose ? [DeltaChunkFitThreads, threads] : (int[])[threads])
             {
-                best = segs;
+                // The first segment count needs a clear gain over the sequential pass.
+                double cost = Pass(columns, thr, segs);
+                if (cost < best - (result.Segments == 1 ? 0.1 : 0.05))
+                {
+                    best = cost;
+                    result = (segs, columns, thr);
+                }
             }
         }
 
-        return best;
+        return result;
     }
 
     /// <summary>Time of the segmented pass's correction over all rows, relative to the unsegmented state pass (benchmarks §224: 0.15-0.21).</summary>
     private const double SsdSegmentCorrectionCost = 0.2;
 
-    /// <summary>Workgroups of the SSD form's <c>delta_chunk_prep</c> below which it takes fewer heads per workgroup.</summary>
-    private const long SsdPrepMinWorkgroups = 64;
+    /// <summary>
+    /// Workgroups of the SSD form's <c>delta_chunk_prep</c> below which it takes fewer heads per workgroup: about the compute units
+    /// (three quarters: 64 workgroups beat 128 on the 82 units of the RTX PRO 4500 and lose on the RTX 4090's 128, benchmarks §229).
+    /// </summary>
+    private long SsdPrepMinWorkgroups => _opt.ComputeUnits > 0 ? _opt.ComputeUnits * 3L / 4 : 64;
 
     /// <summary>
     /// Heads per workgroup the SSD form's <c>delta_chunk_prep</c> is compiled for (divisors of the heads per B / C group, ascending):
-    /// about an eighth, half and all of a group's heads, or only <c>SHARPLIGHT_SSD_PREP_HEADS</c>.
+    /// about an eighth, a quarter, half and all of a group's heads, or only <c>SHARPLIGHT_SSD_PREP_HEADS</c>.
     /// </summary>
     private static int[] SsdPrepHeadOptions(long headsPerGroup)
     {
@@ -318,16 +411,16 @@ public sealed partial class GraphLowerer
             return [Divisor(headsPerGroup, DiagnosticSwitches.SsdPrepHeads)];
         }
 
-        return new[] { Divisor(headsPerGroup, headsPerGroup / 8), Divisor(headsPerGroup, headsPerGroup / 2), (int)headsPerGroup }
+        return new[] { Divisor(headsPerGroup, headsPerGroup / 8), Divisor(headsPerGroup, headsPerGroup / 4), Divisor(headsPerGroup, headsPerGroup / 2), (int)headsPerGroup }
             .Distinct().Order().ToArray();
     }
 
     /// <summary>
     /// Heads per <c>delta_chunk_prep</c> workgroup for a batch of <paramref name="chunks"/> chunks: the most heads that still leave
     /// <see cref="SsdPrepMinWorkgroups"/> workgroups. The redundant C Bᵀ per workgroup is the fixed cost, the per-head P writes the
-    /// rest (granite-4.0-h-tiny, 48 heads, RTX PRO 4500: 6 heads at T = 512, 24 at 2048, 48 at 8192; benchmarks §136).
+    /// rest (granite-4.0-h-tiny, 48 heads, RTX PRO 4500: 6 heads at T = 512, 24 at 2048, 48 at 8192, benchmarks §136; RTX 4090: 6 / 12 / 48, §229).
     /// </summary>
-    private static int SsdPrepHeads(int[] options, long heads, long chunks)
+    private int SsdPrepHeads(int[] options, long heads, long chunks)
     {
         for (int i = options.Length - 1; i > 0; i--)
         {

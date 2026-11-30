@@ -1,5 +1,6 @@
 using System.Globalization;
 using Sharplight.Hosting;
+using Sharplight.Runtime;
 using Sharplight.Samples;
 using Sharplight.Samples.Hub;
 
@@ -30,6 +31,17 @@ internal static class HostingOptionsBuilder
         foreach (var feature in settings.Runtime.DisabledFeatures.Where(feature => !options.DisabledFeatures.Contains(feature)))
         {
             options.DisabledFeatures.Add(feature);
+        }
+
+        foreach (var (name, value) in settings.Runtime.FeatureToggles ?? new Dictionary<string, string>())
+        {
+            // The file may spell the same toggle without its prefix.
+            foreach (var other in options.FeatureToggles.Keys.Where(key => FeatureToggles.Normalize(key) == name).ToList())
+            {
+                options.FeatureToggles.Remove(other);
+            }
+
+            options.FeatureToggles[name] = value;
         }
 
         var models = new List<HostedModelOptions>();

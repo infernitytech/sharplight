@@ -5,6 +5,13 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+Feature toggles in the tools and over segment workers (#494):
+
+- `--toggle NAME=VALUE` (CLI, AgentHost, bench tools), Studio's engine toggles, `FeatureToggles.IsValidName` / `ParseAssignment`;
+  `FeatureToggles.Apply` sets all toggles or none.
+- Multi-node: coordinators send the toggles they set from code to their segment workers (`SegmentWorkerOptions.AcceptFeatureToggles`, default
+  true). The segment protocol is version 4; coordinator and segment workers must run the same release.
+
 3D model defaults (#458):
 
 - `MeshGeneratorCapabilities.DefaultSteps` / `DefaultGuidanceScale` / `DefaultResolution` (new last constructor parameters, default null: source

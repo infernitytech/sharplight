@@ -26740,6 +26740,105 @@ tile multiples, an odd N for the scalar stores). On CUDA: SoftmaxWeightedSumTest
 FusionTests, ElementwiseTests, GeneralNumericTests, FullAttentionTests, ConcatSliceConvTests, RowsSplitTests, ConvTests and MatMulTests
 511 / 511. Vulkan was not run (no working Vulkan ICD on this host): #466.
 
+## 229. Chunked scan on Vulkan and on 128 SMs: state plan by compute units (16 or 32 columns × 8 subgroups while the workgroups fit), register state split on Vulkan, SSD prep head blocks by compute units (`delta_chunk_state` Vulkan T = 2048 / 8192: granite-4.0-h-350m 274 → 159 / 1191 → 646 µs, granite-4.0-h-tiny Q8_0 263 → 189 / 1152 → 798, Qwen3.5-0.8B 367 → 201 / 1378 → 857, Qwen3.6-35B-A3B 367 → 271 / 1451 → 1056; CUDA Qwen3.5-0.8B 333 → 203; Vulkan logits byte-identical) (RTX 4090) (2026-11-30)
+
+Issue #422, the Vulkan part of #162 (§136) and #177 (§205), and their CUDA plans on a GPU with 128 SMs instead of 82.
+
+**Correctness of what #177 sent to Vulkan unmeasured** (SSD steps 3-5 merged, dt maximum by `WaveActiveMax`, D skip from registers):
+`--logits` (one prompt pass of ~1k and ~4k words) of granite-4.0-h-350m, granite-4.0-h-tiny Q8_0 and Qwen3.5-0.8B on Vulkan is byte-identical between
+the commit before #177, main and this branch, each on its own default plans (`bench/results/s229/logits.txt`). On CUDA Qwen3.5-0.8B is identical too,
+and granite-4.0-h-tiny is now identical to the commit before #177 again, as it is no longer segmented here; granite-4.0-h-350m
+differs by summation order (max 0.025 at a logit range of 39-41; main's three or four segments against two, §224).
+
+**State plan.** State pass minima in µs, two runs, segments off; w16 / w32 = workgroups with 16 / 32 columns (heads × column blocks):
+
+| model (w16 / w32) | provider | T | 16 × 8 | 32 × 8 | 32 × 4 (was the Vulkan plan) | 64 × 8 |
+|---|---|---|---|---|---|---|
+| granite-4.0-h-350m (96 / 48) | CUDA | 2048 | **140** | 212 | 256 | - |
+| | | 8192 | **632** | 921 | 1011 | - |
+| | Vulkan, staged | 2048 | **159** | 230 | 274 | - |
+| | Vulkan, register split | 2048 | 167 | 198 | 250 | - |
+| granite-4.0-h-tiny (192 / 96) | CUDA | 512 | 61 | **55** | 65 | 85 |
+| | | 2048 | 220 | **199** | 244 | 330 |
+| | | 8192 | 892 | **874** | 1047 | 1434 |
+| | Vulkan, staged | 2048 | 217 | 216 | 264 | - |
+| | Vulkan, register split | 2048 | 295 | **195** | 256 | - |
+| Qwen3.5-0.8B (≤ 128) | CUDA | 2048 | **203** | 272 | 331 | 507 |
+| | Vulkan, staged | 2048 | **200** | 305 | 367 | - |
+| | Vulkan, register split | 2048 | 211 | 282 | 330 | - |
+| Qwen3.6-35B-A3B (256 / 128) | CUDA | 2048 | 315 | **317** | 376 | - |
+| | Vulkan, staged | 2048 | 358 | 298 | 368 | - |
+| | Vulkan, register split | 2048 | 358 | **272** | 335 | - |
+| 48 value heads of 128 (`BenchTests.ChunkedDeltaRule`, 27B shape; 384 / 192) | CUDA | 2048 | 628 | 666 | **516** | - |
+| | Vulkan | 2048 | 600 | 581 | **444** | - |
+
+The plans rank by whether their workgroups fit the 128 SMs: a workgroup with an SM to itself runs its serial chunks faster the fewer columns it has
+and the more subgroups share them; once the workgroups outnumber the SMs, 32 × 4 (two resident workgroups) wins, as on the RTX PRO 4500
+(82 SMs: tiny's 96 workgroups and Qwen3.6's 128 both exceed it, hence §205's results). The lowering now takes 16 × 8 while w16 × runs ≤
+`ComputeUnits`, else 32 × 8 while w32 × runs fits, else the earlier plans (`DeltaChunkFitColumns`, per-batch variants because of the run
+count; devices with `MatrixMmaLayout` only). One part (reduced precision) follows the same rule (T = 8192, 16 × 8 against 32 × 8: 350m 370 / 478
+on Vulkan, 422 / 521 on CUDA; Qwen3.5-0.8B 471 / 584 and 524 / 796).
+
+Issue questions: **64 columns do not exist on Vulkan** (two parts need ~89 KB of shared memory; NVIDIA's Vulkan limit is 48 KB), so the Ptx
+condition stays. **The 3072-row threshold** only matters where the workgroups exceed the SMs; on 128 SMs 64 × 8 loses to 32 × 8 and 32 × 4 at
+every length (85 / 55 / 65 at T = 512), and tiny takes 32 × 8 throughout. **The delta rule's 32 × 4** holds for the 27B's 48 heads and
+not for models whose 32-column workgroups fit. The triangular tile skip of #162 shows no Vulkan regression (bench above 444 µs against §204's 468).
+
+**Register split on Vulkan.** `REG_SPLIT` runs unchanged on SPIR-V (cooperative-matrix element access; integer `split2`). The kernel verifies the
+accumulator layout once per workgroup and stores NaN states on a mismatch, like `sk_direct_layout`. With two parts it gains 7-15 %
+from 32 columns, but at 16 columns the SSD pass loses 5-35 % (tiny 217 → 295; the delta rule is ±6 %), and one part is equal or up to 10 % slower
+(only one barrier to remove). So Vulkan takes it for two parts from 32 columns (`VulkanStateRegisterSplit`).
+
+**Segments (CUDA, §224).** The segment choice now compares plans too: state + segpass + segfix on this GPU, T = 2048 / 8192:
+tiny 32 × 8 unsegmented 199 / 874, 32 × 4 in two segments (main) 213 / 858, 32 × 8 in four 221 / 850; 350m 16 × 8 unsegmented 141 / 632-677,
+32 × 8 in two 131 / 509, 32 × 4 in four (main) 125 / 527. Chosen: tiny unsegmented, 350m two segments of 32 × 8; the model's choices for the RTX PRO
+4500 (three segments of 32 × 4 for both models) are unchanged.
+
+**SSD prep.** Heads per prep workgroup, prep µs (CUDA / Vulkan, granite-4.0-h-tiny):
+
+| T | 6 | 12 | 24 | 48 |
+|---|---|---|---|---|
+| 512 | **14** / 12 | 23 / 26 | 38 / 42 | 71 / 47 |
+| 2048 | 32 / 33 | **27 / 29** | 39 / 32 (main) | 72 / 44 |
+| 4096 | 63 / 63 | 56 / 54 | **55 / 52** | 75 / 57 (main) |
+| 8192 | 121 / 118 | 104 / 106 | **102 / 100** | 106 / 101 (main) |
+
+(Vulkan T = 512 with 12-48 heads ran at idle clocks, 6 heads from the state sweep.) The best choice needs about one workgroup per SM, not 64: `SsdPrepMinWorkgroups` is now three
+quarters of the compute units (61 on the RTX PRO 4500, so its 64-workgroup choices of §136 at T = 512 / 2048 / 8192 stay) and a quarter of
+a group's heads (12 of 48) is compiled as well.
+
+**Main against this branch** (`ab.sh`, two alternated rounds; state / prep minima in µs, segpass + segfix in parentheses, best prefill tok/s):
+
+| model | T | Vulkan state | Vulkan prefill | CUDA state (+ correction) | CUDA prep | CUDA prefill |
+|---|---|---|---|---|---|---|
+| granite-4.0-h-350m | 512 | 72 → 46 | 35.7k → 39.2k | 68 → 45 | 16 → 16 | 43.8k → 46.1k |
+| | 2048 | 274 → 159 | 75.8k → 83.4k | 100 (+38) → 108 (+36) | 43 → 28 | 96.9k → 102.1k |
+| | 4096 | 585 → 329 | 85.5k → 101.2k | 203 (+68) → 227 (+39) | 81 → 57 | 116.5k → 118.0k |
+| | 8192 | 1191 → 646 | 90.4k → 105.3k | 421 (+106) → 443 (+68) | 108 → 106 | 111.8k → 110.6k |
+| granite-4.0-h-tiny Q8_0 | 512 | 68 → 55 | 12.7k → 12.5k | 86 → 55 | 14 → 15 | 14.3k → 14.7k |
+| | 2048 | 263 → 189 | 22.7k → 23.2k | 178 (+35) → 200 | 39 → 26 | 26.8k → 27.1k |
+| | 4096 | 567 → 403 | 24.4k → 25.1k | 370 (+62) → 425 | 75 → 55 | 27.2k → 27.4k |
+| | 8192 | 1152 → 798 | 24.9k → 25.9k | 738 (+113) → 873 | 104 → 104 | 26.8k → 26.8k |
+| Qwen3.5-0.8B | 512 | 91 → 61 | 33.5k → 34.3k | 89 → 59 | 20 → 19 | 41.7k → 43.9k |
+| | 2048 | 367 → 201 | 50.7k → 52.7k | 333 → 203 | 64 → 64 | 64.9k → 70.6k |
+| | 4096 | 757 → 466 | 63.6k → 68.9k | 712 → 440 | 138 → 136 | 66.4k → 72.1k |
+| | 8192 | 1378 → 857 | 62.3k → 66.7k | 1402 → 869 | 267 → 268 | 63.2k → 68.3k |
+| Qwen3.6-35B-A3B UD-Q4_K_M | 512 | 87 → 69 | 7.6k → 7.9k | 87 → 73 | 34 → 33 | 8.4k → 8.5k |
+| | 2048 | 367 → 271 | 11.8k → 12.1k | 377 → 317 | 126 → 125 | 12.9k → 13.1k |
+| | 8192 | 1451 → 1056 | 13.2k → 13.5k | (out of memory with the 24 GB) | | |
+
+Prefill gains: 350m +10-18 % on Vulkan, Qwen3.5-0.8B +4-8 % on Vulkan and +5-9 % on CUDA, the MoE models 0-4 %. The tiny T = 512 Vulkan
+-1.6 % and the 350m T = 8192 CUDA -1.0 % are within the run-to-run spread (short benches sometimes run at idle clocks; CUDA has two clock
+states 7-10 % apart, §204). ONNX LinearAttention's bench (one round, wall ms) has no case slower by more than 4 %; the largest gains: N = 1, 16 heads of 128 on CUDA
+7.45 → 6.09, N = 1, 8 heads on CUDA 3.29 → 2.88, N = 4 with 16 query heads on Vulkan 8.89 → 7.98.
+
+Tests (RTX 4090): `ChunkedSsdTests`, `ChunkedDeltaRuleTests`, `RecurrentState16Tests`, `SsmTests`, `StatefulTests`, `ChunkedKernelCodeTests` (now with the
+register split) on Vulkan and CUDA, the first two also with `SHARPLIGHT_DELTA_CHUNK_BV=32 SHARPLIGHT_DELTA_CHUNK_THREADS=128 / 256`;
+`ChunkedScanModelTests` / `StepStateSnapshotTests` (`SHARPLIGHT_TEST_LARGE=1`) on both. The new plans for the RTX PRO 4500 / 6000 (350m unsegmented
+32 × 8 / 16 × 8, prep with 12 heads at T = 1024) follow the rule and are not measured.
+
+Raw data: `bench/results/s229/` (`sweep.txt` plans, `sweep2.txt` segments / Qwen3.6 / prep, `onepart.txt`, `bench27b.txt`, `ab.txt`, `logits.txt`).
+
 ## 230. MoE experts on disk, round 17: a bandwidth limit on the io_uring reader, host memory of the CPU's expert segments 23.4 → 6.6 GB (one shared transient arena), lookup tables out of the expert cache's budget (Qwen3.8-Flash-Next in 24 GB of host memory 9.3-9.7 → 16.4-16.8 tok/s), split decode loses here too (RTX PRO 6000, Ryzen 9 9950X) (2026-11-30)
 
 Issue #406, on top of round 16 (§203). Host: fedora-blackwell (RTX PRO 6000 Max-Q, 16 cores, 92 GB, NVMe 8-10 GB/s as the store measures
@@ -26992,3 +27091,76 @@ long row), `LongRowTies` (3 to 1000 value levels with NaNs and signed zeros, whi
 in either path fails them) and a 5000 × 6 middle axis. `TopKKernelCodeTests` compiles the kernel to SPIR-V and CUDA without a device
 (subgroups of 16, 32 and 64). On CUDA: TopKTests, TopKKernelCodeTests, NonMaxSuppressionTests and DataOpTests 108 / 108. Vulkan was not
 run (no working Vulkan ICD on this host): #475.
+
+## 233. VRAM of offloading placements: values that cross a device's segments share one memory, and `--gpu-mem` counts segment I/O, activations and streamed banks (Qwen3.8-Flash-Next at 2048 rows: 19.2 → 8.2 GiB on CUDA and 24.9 → 8.3 GiB on Vulkan for the same placement, logits bit-identical) (RTX PRO 6000 Blackwell, Ryzen 9 9950X) (2026-11-30)
+
+§230 left this open (#471): with the routed experts of most layers on the CPU, the rest of the graph is cut into about a hundred GPU
+segments. Each segment had its own input and output buffers at the pass's row bound, so a value produced by one segment and read by the
+next existed twice, and the boundaries of Flash-Next held about 10 GiB at 2048 rows. The planner counted almost none of it.
+
+### 233.1 What changed
+
+- `SegmentIoPlan` (one per device slot, built by `CompiledModel`): the values that pass between a slot's segments and other segments get a
+  range in one shared memory. Values whose live ranges (in segment order) are disjoint share bytes (`SegmentIoPacker`, largest first,
+  256-byte alignment). A value going from one GPU segment to a later one has the same address on both sides, so it isn't copied.
+  Graph inputs and outputs, strings, streamed and sparse twins and control-flow segments keep buffers of their own.
+  `SHARPLIGHT_SHARED_SEGMENT_IO=0` turns the sharing off. CUDA and Vulkan; Metal and remote devices are unchanged.
+- Vulkan also shares the host-visible upload and readback staging of these values (`IComputeDevice.SharedSegmentIoCopies` = 2).
+- Streamed expert banks are kept by size rank instead of by size. Expert layers of different sizes kept several generations of buffers
+  alive (about 0.9 GiB on Flash-Next).
+- `PlacementPlanner` charges a candidate placement its segment I/O, its activations, its streamed memory and its sparse banks
+  (`SegmentMemoryEstimator`). The estimate of the activation arena is live bytes x 2.5, fitted on these two models at 2048 rows, where
+  the plain live-byte sum was 2.5-2.8x too low. The first 256 MiB are covered by the reserve.
+
+### 233.2 Same placement, logits of the last token (`bench/results/s233/lg.sh`, 2048 rows, ctx 4096, 2628-token prompt, peak of nvidia-smi's process memory)
+
+| provider, model | placement | main | this change | logits |
+|---|---|---:|---:|---|
+| CUDA, Flash-Next UD-IQ1_S | 51 groups on the GPU | 19170 MiB | **8160 MiB** | bit-identical |
+| CUDA, Qwen3.6-35B-A3B UD-Q4_K_M | 43 groups | 8566 MiB | **5528 MiB** | bit-identical |
+| CUDA, Qwen3.6-35B-A3B UD-Q4_K_M | 58 groups | 14288 MiB | **12450 MiB** | bit-identical |
+| Vulkan, Flash-Next UD-IQ1_S | 50 groups | 24907 MiB | **8259 MiB** | bit-identical |
+| Vulkan, Qwen3.6-35B-A3B UD-Q4_K_M | 57 groups | 15169 MiB | **11985 MiB** | bit-identical |
+
+The same placement needs a different `--gpu-mem` on each build, because the new planner counts more per group and less is needed in
+total. Compare rows by the `slot 0` line, not by the flag.
+
+### 233.3 What `--gpu-mem` bounds now (CUDA, Flash-Next, same workload)
+
+| flag | main, peak | this change, peak | held by allocations |
+|---|---:|---:|---:|
+| `--gpu-mem 8` | 19170 MiB | 8700 MiB | 7597 MiB |
+| `--gpu-mem 16` | 24880 MiB | 16922 MiB | 15759 MiB |
+
+The allocations stay inside the flag. The driver's context and the kernel code come on top (about 0.8-1.1 GiB here), as the option's help
+now says. On Vulkan the first placement of Flash-Next runs out of memory and is planned again with 768 MiB reserved; main does that too.
+
+### 233.4 Decode and prefill at similar VRAM (§230's `flash.sh`, 1723-token prompt, 64 tokens, `bench/results/s233/flash.txt`)
+
+Each cell of a row is one run. Main ran at `--gpu-mem 8`, which costs it 19.3 GiB; this change ran at 17 and 17.6.
+
+| host memory | run | VRAM | prefill tok/s | decode tok/s |
+|---|---|---:|---:|---:|
+| 24 GB | main (two runs) | 19338 MiB | 185 / 186 | 18.0 / 18.2 |
+| 24 GB | this change, 17 | 17822 MiB | 203 | 24.1 |
+| 24 GB | this change, 17.6 | 18562 MiB | 214 | 24.5 |
+| 24 GB | llama.cpp b11177 (two runs) | 18676 MiB | 230 / 319 | 21.9 / 33.5 |
+| no cap | main (two runs) | 19342 MiB | 152 / 153 | 22.6 / 29.2 |
+| no cap | this change, 17 | 17826 MiB | 168 | 29.4 |
+| no cap | this change, 17.6 | 18566 MiB | 189 | 37.0 |
+| no cap | llama.cpp b11177 (two runs) | 18676 MiB | 619 / 606 | 34.9 / 34.3 |
+
+At 24 GB of host memory the change is 1.35x main's decode in 0.8-1.5 GiB less VRAM, because the freed VRAM holds more expert groups. Two
+things limit the table. The flag of 17.6 was chosen after the 17 run, to come closer to llama.cpp's VRAM, so the two rows of this
+change are two settings, not repeats. The uncapped decode repeats badly: main's two runs at one setting are 22.6 and 29.2, so
+the uncapped step from 29.4 to 37.0 is mostly not explained by the 0.6 GiB of VRAM between them, and neither it nor the 37.0
+against llama.cpp's 34-35 should be read as a lead. llama.cpp's first 24 GB run (21.9) is likely a cold page cache: its second run
+(33.5) agrees with §230's 31-33, so it leads decode at 24 GB by about 1.37x. llama.cpp leads prefill in every row (3.2-3.7x
+uncapped).
+
+### 233.5 Tests
+
+`SegmentIoPackerTests` (Cpu) and `SegmentIoTests` (Vulkan.Tests, both providers): a model of many small segments matches the CPU within
+2e-4 of the largest value at changing row counts, with and without streamed experts, a repeated pass gives equal outputs, and the memory
+besides weights stays under 24 values' worth (about 21 measured; 44 or more with `SHARPLIGHT_SHARED_SEGMENT_IO=0`, so the test fails there). Metal was not touched and not
+tested.

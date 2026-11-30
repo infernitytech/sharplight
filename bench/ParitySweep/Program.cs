@@ -16,6 +16,7 @@ using Sharplight.Runtime;
 using Sharplight.Samples;
 using Sharplight.Templating;
 
+args = BenchToggles.Take(args);
 if (args.Length < 3)
 {
     Console.Error.WriteLine("usage: ParitySweep <model> <spec.json> <out.json> [--cpu] [--gen N] [--no-gen]");

@@ -57,12 +57,40 @@ public sealed class GigaAmV3ParityTests
         Assert.True(error < 5e-3, $"log-mel max abs error {error:G3} (scale {scale:G3})");
     }
 
-    /// <summary>The encoder output matches the reference encoder (relative to its largest value).</summary>
+    /// <summary>The GPU cases of <see cref="Cases"/>.</summary>
+    public static TheoryData<string, string> GpuCases()
+    {
+        var cases = new TheoryData<string, string>();
+        foreach (var (name, clip, device) in Cases().Select(row => row.Data))
+        {
+            if (device == "vulkan")
+            {
+                cases.Add(name, clip);
+            }
+        }
+
+        return cases;
+    }
+
+    /// <summary>
+    /// The encoder output matches the reference encoder (relative to its largest value) at the default precision. On GPUs with tensor cores
+    /// the f16 GEMM activations move the CTC revisions by up to 2.0e-3 relative (CUDA, RTX PRO 4500, #278; tokens and text exact), so the GPU
+    /// bound is 5e-3; <see cref="GpuEncoderMatchesReferenceWithF32Products"/> checks the graph itself tightly.
+    /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
     public void EncoderMatchesReference(string name, string clip, string device)
+        => CheckEncoder(name, clip, device, device == "cpu" ? 1e-3 : 5e-3);
+
+    /// <summary>Without the f16 tensor-core GEMMs, the GPU encoder matches the reference as closely as the CPU's.</summary>
+    [Theory]
+    [MemberData(nameof(GpuCases))]
+    public void GpuEncoderMatchesReferenceWithF32Products(string name, string clip)
+        => CheckEncoder(name, clip, "vulkan", 1e-4, DeviceFeatures.MatrixF16);
+
+    private static void CheckEncoder(string name, string clip, string device, double tolerance, params string[] disabledFeatures)
     {
-        using var model = Load(name, clip, device);
+        using var model = Load(name, clip, device, disabledFeatures);
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("encoder");
         float[] samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
@@ -78,8 +106,8 @@ public sealed class GigaAmV3ParityTests
         float[] hidden = new float[expected.GetProperty("count").GetInt32()];
         encoder.GetOutput("hidden", hidden);
         double error = SpeechEnvironment.MaxError(hidden, expected, out double scale);
-        TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device}: encoder max abs error {error:G3} of max abs {scale:G3}");
-        Assert.True(error < 1e-3 * scale, $"encoder max abs error {error:G3} of max |value| {scale:G3} on {device}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device}{(disabledFeatures.Length > 0 ? " without " + string.Join(", ", disabledFeatures) : "")}: encoder max abs error {error:G3} of max abs {scale:G3}");
+        Assert.True(error < tolerance * scale, $"encoder max abs error {error:G3} of max |value| {scale:G3} on {device}");
     }
 
     /// <summary>Greedy RNN-T / CTC decoding through the task client gives the reference's e2e tokens and text, the first word at its first token's row.</summary>
@@ -169,11 +197,16 @@ public sealed class GigaAmV3ParityTests
         return values;
     }
 
-    private static TaskModel Load(string name, string clip, string device)
+    private static TaskModel Load(string name, string clip, string device, params string[] disabledFeatures)
     {
         string path = SpeechEnvironment.HuggingFace(name);
         Skip(path, clip, device);
-        return TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
+        return TaskModel.Load(TestHost.Loader, new TaskLoadOptions
+        {
+            ModelPath = path,
+            Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }],
+            DisabledFeatures = disabledFeatures.ToHashSet(StringComparer.Ordinal),
+        });
     }
 
     private static void Skip(string path, string clip, string device)

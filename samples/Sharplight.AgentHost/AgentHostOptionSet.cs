@@ -27,9 +27,11 @@ internal sealed class AgentHostOptionSet
         command.Options.Add(_runtime.Cpu);
         command.Options.Add(_runtime.Device);
         command.Options.Add(_runtime.Context);
+        command.Options.Add(_runtime.Toggles);
         command.Options.Add(_urls);
         command.SetAction(CommandRunner.Guard((parseResult, cancellationToken) =>
         {
+            _runtime.ApplyToggles(parseResult);
             var settings = new AgentHostSettings(
                 parseResult.GetValue(_model)!,
                 parseResult.GetValue(_runtime.Cpu),

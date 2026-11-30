@@ -1169,6 +1169,23 @@ foreach (var set in store?.ArtifactSets ?? [])
 - Failures that a caller can act on are typed exceptions: `EngineException` and its subclasses for admission, `ModelHostException`
   and its subclasses for hosting, `DeviceOutOfMemoryException` (an `OutOfMemoryException`) when a device has no memory left after
   every fallback.
+- Feature toggles (#491): the engine's diagnostic, tuning and A/B switches (`SHARPLIGHT_NO_DUAL`, `SHARPLIGHT_CPU_INT_GEMM`, ...,
+  documented on each project's `DiagnosticSwitches`) are process-wide and read through `Sharplight.Runtime.FeatureToggles`. Hosts set
+  them on their options objects — `DeviceOptions.FeatureToggles` (applied when a provider opens the device),
+  `TaskLoadOptions.FeatureToggles` (when a model loads) or `ModelHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }`
+  in the hosting JSON / configuration section) — or call `FeatureToggles.Set` at startup; names may leave out the `SHARPLIGHT_` prefix.
+  A value set from code wins over the environment variable of the same name, which remains the fallback. Most toggles are read once,
+  so changing one that was already read to another value throws `InvalidOperationException` instead of being ignored.
+  `FeatureToggles.InEffect` lists the toggles read with a value.
+  Choices made per model or deployment are typed properties instead (#493), with the toggle of the same meaning only as a process-wide
+  measurement override: `DeviceOptions.Threads` (CPU kernel threads; `SHARPLIGHT_CPU_THREADS` is the default for devices opened without it),
+  `TaskLoadOptions.MatrixPrecision` (`SHARPLIGHT_MATRIX_PRECISION`), `.ExpertReadDepth` (`SHARPLIGHT_EXPERT_READ_DEPTH`),
+  `.ExpertPredictionLayers` 0 / 1 / 2 (`SHARPLIGHT_EXPERT_PREDICT`, `_PREDICT_AHEAD`), `.ReservePerSegment` (`SHARPLIGHT_SEGMENT_RESERVE_MIB`),
+  `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`), next to the older `BlockScaledFp8`, `ReservePerDevice`,
+  `LlmLoadOptions.DeviceSampling` / `RecurrentStateType` and `EngineOptions.StepFloor` / `KvAdmission` / `TileAwarePrompts` /
+  `BatchTokensPerSequence`.
+  Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
+  Engine toggles*; segment workers get the coordinator's toggles ([multinode.md](multinode.md#feature-toggles)).
 - No provider assumes a memory topology or size: memory types, staging sizes and blocks adapt to the device, and
   `DeviceOptions.MemoryLimits` (or `SHARPLIGHT_LIMIT_*`) simulates smaller hardware; see [hardware.md](hardware.md) for each
   provider's requirements and fallbacks.

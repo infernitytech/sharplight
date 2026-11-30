@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
+using Sharplight.Runtime;
 
 namespace Sharplight.Cpu;
 
@@ -11,7 +12,7 @@ namespace Sharplight.Cpu;
 internal static unsafe partial class IntGemm
 {
     /// <summary><c>SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0</c> keeps the generic decode + interleave for every format (A/B).</summary>
-    private static readonly bool s_directPack = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK") != "0"
+    private static readonly bool s_directPack = FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK") != "0"
         && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported);
 
     /// <summary>

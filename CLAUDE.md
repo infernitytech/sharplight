@@ -73,6 +73,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `encoder.subsampling.type` "conv1d" and `encoder.attention.position` "rotary" (`GigaAmHfMapping.Conformer.cs`); their stored window and
   filter bank are bf16-rounded, so the mapping rounds them too (`feature-extractor/window` attachment). Checkpoints `~/models/hf/GigaAM-v3-{e2e-rnnt,e2e-ctc,rnnt,ctc}`
   on 68a2a82ba96a, references `tools/make_gigaam_v3_fixtures.py` (venv `~/venvs/gigaam` there; the remote code's import check needs a `pyannote` stub package).
+  GPU checks (#278, CUDA): every GigaAM checkpoint is token-exact; the default-precision GPU encoder bound is 5e-3 relative (5e-2 for v4-ctc),
+  `GpuEncoderMatchesReferenceWithF32Products` (both classes) checks 1e-4 with `matrix_f16` disabled. `hf download --include config.json a b`
+  skipped config.json there — fetch it with a separate `hf download <repo> config.json`.
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the
@@ -546,7 +549,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
   `spatial.slang` was not enough on the RTX 4090). The integrated RADV / llvmpipe devices are handy for reproducing such driver-precision bugs
   (indices from `vulkaninfo --summary`; they can move: fedora-blackwell lists RADV 0, RTX PRO 6000 1, llvmpipe 2 as of #404).
-- `MatrixPrecision.Full` (`SHARPLIGHT_MATRIX_PRECISION=full`, #76, benchmarks §208): f16 / bf16 weights keep f32-accurate activations (split-f16
+- `MatrixPrecision.Full` (`TaskLoadOptions` / `CompileOptions.MatrixPrecision`; toggle `SHARPLIGHT_MATRIX_PRECISION=full`, #76, benchmarks §208): f16 / bf16 weights keep f32-accurate activations (split-f16
   GEMM with whole weights, `SPLIT_W16`, or the f32 kernels). A new kernel that reads a plain f16 copy of x for a matmul on 16-bit weights
   must gate on `CoopUsable` / `LibraryGemmUsable` / `MoeTensorCoreGemm` or `FullPrecisionWeights(type)` (`SplitHalfGemmTests.FullPrecision*`).
   Matmuls marked `f32_activations` on 16-bit weights (#420, §222) take the same split form (`F32AccurateHalfWeights(n, type)`); CUDA's
@@ -611,9 +614,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   word + `movmatrix`; #164, §204). Keep such choices compile-time: a run-time alignment branch per fragment made the kernel slower. Time it
   with `BenchTests.ChunkedDeltaRule` (both providers).
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
-  prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants) and CUDA's SSD state pass takes 64 columns × 8 subgroups below 3072 rows,
-  32 × 4 from there (`DeltaChunkLongRows`, per-batch variants; #162 §136, #177 §205; Vulkan not re-measured). On CUDA the state pass splits
-  the state into f16 planes from the accumulators' registers (`REG_SPLIT`, needs the mma element layout of `cuda_mma.slang`) and
+  prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants; at least 3/4 of the compute units in workgroups). State plan (#422, §229): 16 columns
+  × 8 subgroups while heads × blocks × runs ≤ `ComputeUnits`, else 32 × 8 (`DeltaChunkFitColumns`, per-batch variants); beyond that 32 × 4, and on
+  CUDA SSD 64 × 8 below 3072 rows (`DeltaChunkLongRows`, §205; 64 columns exceed Vulkan's 48 KB of shared memory). CUDA splits the state
+  into f16 planes from the accumulators' registers (`REG_SPLIT`, mma element layout of `cuda_mma.slang`; Vulkan with `MatrixMmaLayout`, verified by
+  the kernel, for two parts from 32 columns: at 16 it is slower) and
   double-buffers G / dt, so it has no barrier after step 7: anything new that step 1 or the chunk start writes to shared memory must not
   be read by step 7. `ChunkedKernelCodeTests` compiles every chunked form to SPIR-V without a device; `SHARPLIGHT_DELTA_CHUNK_MACROS=NAME=v,...`
   passes experiment macros to the three kernels.
@@ -632,21 +637,21 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Next-layer prediction (#181, §145): `ExpertPrediction` rewrites the graph after placement (re-plans) when ≥ 2 expert groups are on disk:
   the next layer's router chain (norm → top-k) copied onto this layer's MoE-norm input, ending in an `ExpertPrefetch` node; the planner
   puts those nodes on the CPU fallback in segments of their own (`PredictionNodes`), so layer segments and CUDA twins are unchanged.
-  Predicted slots are held (`Slot.Predicted`) until the predicted weight's next `Acquire`. `SHARPLIGHT_EXPERT_PREDICT=0|trace`,
-  `SHARPLIGHT_EXPERT_PREDICT_RANKS` (default 5 of 8); replay traced predictions with `expert_cache_sim.py --predict 3,5,8`.
+  Predicted slots are held (`Slot.Predicted`) until the predicted weight's next `Acquire`. `TaskLoadOptions.ExpertPredictionLayers`
+  (0 / 1 / 2; toggles `SHARPLIGHT_EXPERT_PREDICT=0|trace`, `_AHEAD`), `SHARPLIGHT_EXPERT_PREDICT_RANKS` (default 5 of 8); replay traced predictions with `expert_cache_sim.py --predict 3,5,8`.
   Round 9 (#204, §144): a slot the store takes must be unevictable (pinned, `Loading` or `Predicted`) from `Take` until its read is
   submitted, or a later `Take` in the same loop picks it again (the frequency policy prefers newcomers) and two reads fill one slot. With
   experts on disk on an offloading placement the automatic rows per pass are 2048 (each prompt pass reads nearly every expert). `P` trace
   lines carry normalized router scores; `SHARPLIGHT_EXPERT_PREDICT_MASS` / replay `m0.8`, `w0.1` admit by score, measured no better than
   a rank count. To check outputs, compare `--logits` files with a resident-experts run at the same `--batch` (texts of 64 tokens hid the race).
-  Round 10 (#213, §151): `SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` (opt-in, `_RANKS2`) also predicts the routed layer after the next; it does
+  Round 10 (#213, §151): `ExpertPredictionLayers = 2` / `SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` (opt-in, `_RANKS2`) also predicts the routed layer after the next; it does
   not pay off where reads are bandwidth-bound. Emulate slow drives with `SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` / `SHARPLIGHT_EXPERT_READ_LATENCY_US`
   (thread reader) and replay with time (`expert_cache_sim.py --read-time T --read-latency L`, admission `A+B`). The CUDA split stays
   non-reproducible text-wise with the race fixed (its share is timed).
   Round 11 (#235, §156): `ExpertReadTuning` — a store that owns its reader times single reads and batches at its first layout, doubles the
   reader's depth (up to 64; `IExpertReader.TryWiden`: threads start, io_uring's ring has room for 64 and caps in-flight reads in software, #257 §157) while throughput still scales, and sets
   `ExpertStore.PredictsAllRanks` when a read alone takes ≥ 8 reads' share of the bandwidth (`ExpertPrefetchOp` then reads every rank unless
-  `_RANKS` / `_MASS` are set). `SHARPLIGHT_EXPERT_READ_LATENCY_US` with `SHARPLIGHT_EXPERT_READER=io_uring` emulates the latency on the ring (a linked kernel timeout before each read, so latency + transfer are serial; the thread emulation overlaps them). `SHARPLIGHT_EXPERT_READ_AUTO=0` off; an explicit `SHARPLIGHT_EXPERT_READ_DEPTH` keeps the depth. Stores
+  `_RANKS` / `_MASS` are set). `SHARPLIGHT_EXPERT_READ_LATENCY_US` with `SHARPLIGHT_EXPERT_READER=io_uring` emulates the latency on the ring (a linked kernel timeout before each read, so latency + transfer are serial; the thread emulation overlaps them). `SHARPLIGHT_EXPERT_READ_AUTO=0` off; an explicit `TaskLoadOptions.ExpertReadDepth` (or `SHARPLIGHT_EXPERT_READ_DEPTH`) keeps the depth. Stores
   given a reader (tests) don't tune. On fedora-ws (62 GB, shared) big-model CPU runs need `--batch 64`: the automatic 2048 rows OOM.
   Round 13 (#264, §160): chunked prompt passes (more predicted experts than a quarter of a pool) predict their first chunk
   (`ExpertStore.Predict(firstChunk: true)`, trace lines `C`; `SHARPLIGHT_EXPERT_PREDICT_CHUNKS=0` off). Each weight reads at most its own
@@ -672,7 +677,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   segments of one compiled graph share their transient activations (`CpuSharedArena`, per `StateScope`): only pinned buffers (inputs, outputs)
   persist between runs, transient `TRef.P` is null until the first `Execute`. Mapped lookup tables don't count in the expert cache's budget.
   The disk split decode loses on every host (removal: #473). fedora-blackwell has Flash-Next UD-IQ1_S in
-  `~/models/gguf/Qwen3.8-Flash-Next-UD-IQ1_S/`. `--gpu-mem` does not bound activations and segment I/O (#471): compare VRAM by nvidia-smi.
+  `~/models/gguf/Qwen3.8-Flash-Next-UD-IQ1_S/`. Compare VRAM by nvidia-smi.
+- Segment I/O memory (#471, §233): values crossing a slot's segments live in one shared memory by live range (`SegmentIoPlan`, CUDA and Vulkan;
+  `SHARPLIGHT_SHARED_SEGMENT_IO=0` = own buffers). An input buffer may be the producer's output or share bytes with a later value: kernels must
+  never write a segment input. `IComputeDevice.SharedSegmentIoCopies` = copies of the plan a device keeps (0 = none, Vulkan 2 with staging).
+  `PlacementPlanner` counts I/O, activations (`SegmentMemoryEstimator`, live bytes x 2.5) and streamed banks against `--gpu-mem`; the driver's
+  context and kernel code (0.8-1.1 GiB on CUDA) come on top.
 - ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,
@@ -766,6 +776,18 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).
 
 ## Rules
+
+- Feature toggles (#491): read every `SHARPLIGHT_*` switch through `FeatureToggles.Read(name)` (`Sharplight.Runtime`), never
+  `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `TaskLoadOptions` / `ModelHostingOptions.FeatureToggles`
+  (CI: `tools/check-feature-toggles.py`; its allow-list is for paths, credentials and endpoints only). Document a new switch on its project's
+  `DiagnosticSwitches`. A choice callers should make per model (not an A/B or diagnostic knob) belongs on the options object as a typed
+  property, with the toggle at most as a measurement override. Promoted so far (#493, list in docs/api-overview.md "Feature toggles"):
+  `DeviceOptions.Threads`, `TaskLoadOptions.MatrixPrecision` / `ExpertReadDepth` / `ExpertPredictionLayers` / `ReservePerSegment` /
+  `SegmentTiming` (resolved by `CompileMatrixPrecision()` / `PlacementReservePerSegment()`; `ExpertStore.ReadDepth` / `PredictionLayers`,
+  `ExpertPrediction.LayersFor(store)`). A new `CompileOptions` property must also be copied where `MultiSequenceDecoder.Create` rebuilds
+  the options and, if remote segments need it, in `CompileOptionsCodec`.
+  A/B runs: `--toggle NAME=VALUE` (CLI and every bench tool, `bench/Shared/BenchToggles.cs`).
+  Coordinators send their toggles to segment workers (#494); list a switch that describes one machine (paths, devices, limits) in `FeatureTogglesCodec`.
 
 - This repository is mirrored PUBLICLY to github.com/infernitytech/sharplight — no secrets, tokens, personal data or
   internal hostnames in commits.

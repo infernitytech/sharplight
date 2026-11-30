@@ -134,7 +134,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   the default context, overhead) like the load panel: on the default device with the resident models and the reserve counted, or split
   over the GPUs, else with CPU offload (*Fits*, *Fits after unloading*, *CPU offload ~40 %*, *Too large*; its tooltip has the figures). The
   details of a package that is one variant of a model (the feed's model groups, built from the verified catalog's variant ladders) list
-  *Variants of this model*, smallest first, with size, quality tier, *Recommended* and each variant's fit; a click shows that variant. The list is filtered by text, task and *Fits this machine*. A package whose requirements
+  *Variants of this model*, smallest first, with size, quality tier, *Recommended*, ratings and each variant's fit; a click shows that variant. The list is filtered by text, task and *Fits this machine*.
+  The feed's informal ratings (docs/model-feed.md "Ratings"; #495) show where set, as hints only: a list badge *Quality 87.5 ●●●○○* and a *Ratings (informal)* section in
+  the details (quality as a plain number, no stars since the scale is open ended; speed as a 1-5 meter with its label; the note, also as tooltip with what the numbers mean).
+  Nothing is shown for unrated packages, and nothing is filtered or gated on them; the optional *Sort by quality* lists the highest scores first (unrated last, feed order otherwise). A package whose requirements
   this Studio or engine does not meet, or that the publisher withdrew, is listed but cannot be installed and says why; a deprecated one
   carries the publisher's note.
   - *Download and install* resolves the package and its required dependencies (semantic versions, e.g. a voice-activity model), reads
@@ -492,6 +495,9 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
 - **Compute devices** (on a machine with a GPU): one row per physical GPU with its memory, the provider in use and, on an NVIDIA GPU that Vulkan
   and CUDA both drive, a picker: *Automatic*, *Vulkan* or *CUDA*. See [CUDA and the provider per GPU](#cuda-and-the-provider-per-gpu).
 - The engine's device features, each of which can be switched off to fall back to a portable path.
+- **Engine toggles (advanced)**: name / value rows of engine feature toggles (`FeatureToggles` in the settings file; the `SHARPLIGHT_*` switches,
+  prefix optional), set when Studio starts, before any device opens; they win over environment variables. An entry that is not a valid name is
+  not saved, or logged and skipped at startup.
 - **Reduced precision** (off by default) opts in to faster f16 kernel paths where the default keeps near-f32 accuracy. Outputs may
   differ slightly.
 

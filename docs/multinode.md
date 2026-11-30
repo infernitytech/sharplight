@@ -170,6 +170,16 @@ The protocol: `Hello`/`HelloAck` (magic, version, role, the worker's devices, me
 `MemoryRequest`, `SupportsRequest`, `Compile`, `Execute`/`ExecuteReply`, `Prepare`, `ResetState`, `CopyStateRows`, `Release`,
 `AddForward`/`AddForwardedInput`, `PeerValue`, `Abort`, `Error` (with a kind: general, out of memory, model mismatch).
 
+### Feature toggles
+
+The feature toggles a coordinator set from code (`FeatureToggles.Configured`: `DeviceOptions` / `TaskLoadOptions` / `ModelHostingOptions.FeatureToggles`,
+`--toggle`; not its environment variables) go to every worker when `RemoteProvider.OpenDevice` opens it, and again before a support question or
+compilation when more were set since, so the stages of one model run with the same switches. Toggles that describe one machine stay local: files
+and folders, devices and transports, CPU threads and instruction set, memory limits, `SHARPLIGHT_REMOTE_*` / `_WORKER_*` (`FeatureTogglesCodec`; workers ignore
+them as well). On the worker they are process-wide: they win over its environment, apply to every coordinator and stay set until it restarts. A
+toggle the worker already read with another value (many are read when its devices open) refuses the coordinator with a `SegmentWorkerException`
+that names it; start the worker with the same `--toggle`. `SegmentWorkerOptions.AcceptFeatureToggles = false` ignores coordinators' toggles.
+
 ### Failure semantics: fail fast, rebuild
 
 - The coordinator pings every connection that has been idle for half the `HeartbeatInterval` (1 s); a worker silent for

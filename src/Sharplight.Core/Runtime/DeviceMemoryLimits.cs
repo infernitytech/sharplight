@@ -148,7 +148,7 @@ public sealed class DeviceMemoryLimits
 
     private static long? ReadVariable(string name)
     {
-        string? text = Environment.GetEnvironmentVariable(name);
+        string? text = FeatureToggles.Read(name);
         if (string.IsNullOrWhiteSpace(text))
         {
             return null;

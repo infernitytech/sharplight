@@ -49,16 +49,31 @@ public sealed record CompileOptions
     public MatrixPrecision MatrixPrecision { get; init; } = MatrixPrecisionFromEnvironment();
 
     /// <summary>
-    /// The matrix precision selected by the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
+    /// The matrix precision selected by the feature toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
     /// <c>strict</c>, case-insensitive); <see cref="MatrixPrecision.Strict"/> when it is unset or holds another value.
     /// </summary>
-    public static MatrixPrecision MatrixPrecisionFromEnvironment()
-        => Environment.GetEnvironmentVariable("SHARPLIGHT_MATRIX_PRECISION")?.ToLowerInvariant() switch
+    public static MatrixPrecision MatrixPrecisionFromEnvironment() => MatrixPrecisionOverride() ?? MatrixPrecision.Strict;
+
+    /// <summary>
+    /// The matrix precision forced for the process by the feature toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
+    /// <c>strict</c>, case-insensitive), or null when it is unset or holds another value. Loads (<see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>)
+    /// take it as a measurement override of their setting.
+    /// </summary>
+    public static MatrixPrecision? MatrixPrecisionOverride()
+        => FeatureToggles.Read("SHARPLIGHT_MATRIX_PRECISION")?.ToLowerInvariant() switch
         {
             "fast" => MatrixPrecision.Fast,
             "full" => MatrixPrecision.Full,
-            _ => MatrixPrecision.Strict,
+            "strict" => MatrixPrecision.Strict,
+            _ => null,
         };
+
+    /// <summary>
+    /// Whether the compiled model times every segment's runs (host time per run; device, submit and wait times where the provider reports them)
+    /// for <see cref="CompiledModel.TakeSegmentTimings"/>; a little host work per segment and run. Default false; the feature toggle
+    /// <c>SHARPLIGHT_SEGMENT_TIMING=1|0</c> overrides it for measurements.
+    /// </summary>
+    public bool SegmentTiming { get; init; }
 
     /// <summary>
     /// Steps of up to this many activation rows compute every row bit-identically to a step of that row alone (0: no such
@@ -119,6 +134,12 @@ public sealed record CompileOptions
     public object? StateScope { get; init; }
 
     /// <summary>
+    /// The memory the graph's segments on this device share for the values that cross them (set by <see cref="CompiledModel.Compile"/> for
+    /// devices with <see cref="IComputeDevice.SharedSegmentIoCopies"/> &gt; 0), or null: every segment has its own input and output buffers.
+    /// </summary>
+    public SegmentIoPlan? SegmentIo { get; init; }
+
+    /// <summary>
     /// Whether the segment streams its weights instead of keeping them on the device: providers that support it
     /// (<see cref="IComputeDevice.StreamsWeights"/>) give the weight buffers of the streamed segments of one graph (<see cref="StateScope"/>)
     /// on a device the same memory and copy the weights in at every execution. <see cref="CompiledModel"/> compiles routed experts that the
@@ -131,6 +152,13 @@ public sealed record CompileOptions
     /// <see cref="PlacementOptions.StreamBuffers"/>); segments with different buffers can copy at the same time.
     /// </summary>
     public int StreamBuffer { get; init; }
+
+    /// <summary>
+    /// With <see cref="StreamWeights"/>: the sizes of the weights, largest first, that the streamed segments of the graph need at most (the
+    /// n-th entry covers every segment's n-th largest weight). Providers allocate the streamed-weight memories with them, so that banks of
+    /// different sizes share one set of buffers whatever the order the segments compile in. Empty: the segment's own sizes.
+    /// </summary>
+    public IReadOnlyList<long> StreamedWeightSizes { get; init; } = [];
 
     /// <summary>
     /// With <see cref="StreamWeights"/>, greater than 0: the segment holds only this many experts of each expert-indexed weight bank (the routed

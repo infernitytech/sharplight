@@ -51,6 +51,7 @@ public sealed class CpuProvider : IExecutionProvider
     /// <exception cref="ArgumentException"><paramref name="device"/> was not produced by this provider.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
+        FeatureToggles.Apply(options?.FeatureToggles);
         if (device.Provider != Name)
         {
             throw new ArgumentException($"Device {device} does not belong to the cpu provider.");

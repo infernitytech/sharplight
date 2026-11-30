@@ -631,9 +631,10 @@ uint seg_chunks(uint n)
 groupshared half fA[PARTS * ROWS_A * FS];   // S^T [DK][BV] planes, later U' = diag(exp(G_last - G)) U [64][BV]
 groupshared half fB[PARTS * CH * FS];       // R [64][BV], later U
 groupshared float fX[X_ROWS * XS];          // [K; Q] S^T, then U, then P U (two parts: first the f32 state)
-// REG_SPLIT (CUDA): the accumulators' element layout is known (cuda_mma.slang), so step 1 splits the state into f16 planes in
-// registers (no f32 staging, no barrier) and fG / fDt are double-buffered by chunk parity, which drops the barrier after step 7
-// (#177). Other targets keep the staged form.
+// REG_SPLIT (CUDA; SPIR-V on DeviceFeatures.MatrixMmaLayout devices, #422): the accumulators' element layout is known
+// (cuda_mma.slang; SPIR-V verifies it once per workgroup, REG_PROBE), so step 1 splits the state into f16 planes in registers (no
+// f32 staging, no barrier) and fG / fDt are double-buffered by chunk parity, which drops the barrier after step 7 (#177). Other
+// targets keep the staged form.
 #ifndef REG_SPLIT
 #if SL_TARGET_CUDA
 #define REG_SPLIT 1
@@ -641,6 +642,7 @@ groupshared float fX[X_ROWS * XS];          // [K; Q] S^T, then U, then P U (two
 #define REG_SPLIT 0
 #endif
 #endif
+#define REG_PROBE (REG_SPLIT && !SL_TARGET_CUDA && (PARTS > 1 || STATE_FMT))
 #if REG_SPLIT
 #define G_BUFS 2
 #else
@@ -733,6 +735,24 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
     STATE_T* st = p.state + ((uint64_t(run.x) * HV + h) * DV + j0) * DK;   // S^T(i, j) at st[j * DK + i]
 
     MC S[S_ROWS][CB];
+#if REG_PROBE
+    // The accumulator layout step 1 relies on, verified once (as in matmul_skinny's sk_direct_layout): a wrong detection gives NaN
+    // outputs instead of silently wrong ones.
+    bool layoutOk = true;
+    {
+        for (uint e = tid; e < 256; e += NTC) fX[e] = float(e);
+        GroupMemoryBarrierWithGroupSync();
+        MC probe = MC.Load<CoopMatMatrixLayout.RowMajor>(fX, 0, 16);
+        uint lane = tid % 32;
+        [ForceUnroll]
+        for (uint e = 0; e < 8; e++)
+        {
+            layoutOk = layoutOk && uint(probe[e]) == (lane / 4 + 8 * (e >> 2)) * 16 + 2 * (lane % 4) + (e & 1) + 8 * ((e >> 1) & 1);
+        }
+        layoutOk = WaveActiveAllTrue(layoutOk);
+        GroupMemoryBarrierWithGroupSync();
+    }
+#endif
 #if STATE_FMT
     // 16-bit state: widened into the f32 staging tile as S^T [DK][BV] (fX is free until step 1).
     if (!fresh)
@@ -761,6 +781,17 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
     }
 #if STATE_FMT
     GroupMemoryBarrierWithGroupSync();   // fX is rewritten by step 1
+#endif
+#if REG_PROBE
+    if (!layoutOk)
+    {
+        [ForceUnroll]
+        for (uint m = 0; m < S_ROWS; m++)
+        {
+            [ForceUnroll]
+            for (uint ci = 0; ci < CB; ci++) S[m][ci] = MC(asfloat(0x7FC00000u));
+        }
+    }
 #endif
 
     const uint64_t qkStride = uint64_t(HK) * DK;

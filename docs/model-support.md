@@ -4997,9 +4997,21 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   (reference 45729 / 91454) at a chamfer distance of 3e-7, mean colour 0.5 above trimesh's truncated one. Assets: artifact
   `models/triposr-photo-reference-issue-288.tar.gz` (`sharplight-photo/` with the photo, `matte.u8`, `cutout.png` and the reference; extract into
   `~/models/3d/TripoSR`); `SHARPLIGHT_TRIPOSR_WRITE_CUTOUT=1` rewrites the matte / cut-out, `SHARPLIGHT_TRIPOSR_MATTING=RMBG-2.0` takes another
-  folder under `~/models/vision`. Checked on the CPU only so far (fedora-ws without a free GPU); on a GPU the matte may move a few levels (the test
-  allows 3) and the mesh is then generated from that matte.
-- **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s.
+  folder under `~/models/vision`. On a GPU the test computes the matte there (3 levels of difference from the stored CPU matte allowed) and
+  generates the mesh from that matte. Measured on an RTX 4090 (#300, 2026-11-30; two runs per provider with identical numbers apart from the times;
+  no bound changed):
+
+  | Provider | Matte vs `matte.u8` (786432 pixels) | Image prepared from it (1461612 bytes) | Triplanes (reference's prepared image) | 256³ mesh, vertices / triangles (reference 45729 / 91454) | Chamfer | Matte, 1st / 2nd call | Photo + matte to mesh, 1st / 2nd call |
+  |---|---|---|---|---|---|---|---|
+  | Vulkan | 2 pixels, 1 level | 1 byte, 1 level | 1.2e-6 | 45720 / 91436 | 1.05e-5 | 0.54-0.62 / 0.43-0.47 s | 0.51-0.53 / 0.50-0.52 s |
+  | CUDA | identical | identical | 1.2e-6 | 45728 / 91452 | 1.9e-7 | 0.38-0.39 / 0.50-0.51 s | 0.56-0.58 / 0.55 s |
+
+  Vulkan's larger chamfer comes from the matte, not from the generation: the CPU provider fed the Vulkan matte gives the same 45720 / 91436 at
+  1.05e-5. The crop box is the same, so a single byte of the prepared image moved by one level is what moves the surface. The mean
+  colour is 0.5 above trimesh's on both, as on the CPU. The times exclude loading the models (the first calls include graph compilation that is not
+  cached); other jobs were using the CPU (load 18-23 on 32 threads), which the host's share (preprocessing, sampling, marching cubes) sees.
+- **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s. RTX 4090 (chair, #300, with
+  other jobs on the CPU): Vulkan 0.50-0.53 s, CUDA 0.65-0.79 s; CPU (Ryzen 7950X, same load): 14.8-21.8 s.
 - **References**: `tools/triposr-reference.py SRC MODEL_DIR IMAGE` (a checkout of github.com/VAST-AI-Research/TripoSR; torch, transformers
   4.x (5.x renamed the ViT modules), omegaconf, einops, trimesh, scikit-image; torchmcubes and rembg are stubbed) writes
   `sharplight-reference/` next to the weights; `Sharplight.Vision.Tests` `TripoSrTests` reads it (`~/models/3d/TripoSR`). The chair reference is the
@@ -5206,8 +5218,11 @@ The drift of the CTC revision (up to 3.1 % of the largest value, on the 29 s cli
 more than the RNN-T revision; the graph itself is as exact as the CPU's. The default keeps the f16 GEMMs: without them the 29 s window takes
 17.5 instead of 7.5 ms on Vulkan and 14.1 instead of 6.9 ms on CUDA, for the same text. (Marking the encoder's matmuls `f32_activations`
 makes Vulkan exact at 10.7 ms; CUDA's native f16 GEMM serves marked matmuls too, so it does not help there. See the follow-up #455.)
-`EncoderMatchesReference` therefore allows 5e-2 for the CTC revision on GPUs and `GpuEncoderMatchesReferenceWithF32Products` checks 1e-4 relative.
-Tests: `GigaAmParityTests`, `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog:
+`EncoderMatchesReference` therefore allows 5e-2 for the CTC revision on GPUs (5e-3 for the other GigaAM checkpoints, #278) and
+`GpuEncoderMatchesReferenceWithF32Products` checks 1e-4 relative. #278 repeated it on CUDA on an RTX PRO 4500 Blackwell: ids and text identical
+on all clips, encoder 1.1e-3 - 1.3e-3 (v4) and 9.3e-3 - 4.4e-2 (v4-ctc) at the default precision, 3.0e-6 - 5.2e-6 and 3.9e-5 - 1.4e-4 with f32
+products; the `.slm` packages of v4, v4-ctc and Multilingual-v2 transcribe jfk like their sources on CUDA too.
+Tests: `GigaAmParityTests`, `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources` (CPU and GPU rows). Catalog:
 `gigaam-v4`, `gigaam-v4-ctc` (pinned revisions).
 
 ### 40.1 GigaAM-Multilingual-v2 (2026-11-29, issue #270)
@@ -5241,7 +5256,12 @@ Parity against the remote code in float32 (`make_gigaam_fixtures.py ... <wav>@<l
 The German clip is 12 s from 0:25 of LibriVox's *Ausgewählte Märchen der Brüder Grimm*, *Rotkäppchen* (public domain,
 archive.org `maerchen_grimm_1406_librivox`, `grimm_10_rotkaeppchen_64kb.mp3`, `ffmpeg -ss 25 -t 12 -ac 1 -ar 16000`) in
 `~/models/audio/librivox-rotkaeppchen-de.wav` (artifact `audio/librivox-rotkaeppchen-de-issue-270.wav`). Vulkan ran on llvmpipe
-(`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, f32 GEMMs); NVIDIA GPUs are not checked yet (with v4's, #278). Tests: `GigaAmParityTests` (also `UnknownLanguageIsRejected`: "ja" throws,
+(`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, f32 GEMMs).
+
+CUDA (#278, RTX PRO 4500 Blackwell): greedy e2e ids and text identical on all five cases. Encoder max abs error at the default precision
+(f16 GEMM activations) 2.3e-3 - 2.5e-3, jfk @ ru-en 4.4e-3 (1.2e-3 of the largest value; an RTX 4090 on Vulkan gave up to 2.1e-3 relative in
+the #270 review), with `matrix_f16` disabled 6.5e-6 - 1.7e-5; the GPU bound of `EncoderMatchesReference` is 5e-3 relative. Vulkan on a real
+NVIDIA GPU: #489. Tests: `GigaAmParityTests` (also `UnknownLanguageIsRejected`: "ja" throws,
 "kz" decodes like "kk"), `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog: `gigaam-multilingual-v2`.
 
 ## 41. GigaAM-v3 (2026-11-29, issue #279)
@@ -5279,7 +5299,17 @@ example, jfk.wav and the 29 s LibriSpeech recording, one window each:
 | `.slm` package (window attachment kept), Russian example | identical | - | - | identical |
 
 The models are Russian: the English clips give phonetic guesses (Cyrillic for the raw revisions; the raw RNN-T emits nothing for the
-LibriSpeech recording), still token-exact. GPU providers: #278. Tests: `GigaAmV3ParityTests`. Catalog: `gigaam-v3`, `gigaam-v3-e2e-ctc`,
+LibriSpeech recording), still token-exact.
+
+CUDA (#278, RTX PRO 4500 Blackwell): greedy ids and text identical on all three clips for all four revisions. Encoder max abs error:
+
+| Encoder run on CUDA | e2e_rnnt | e2e_ctc | rnnt | ctc |
+|---|---|---|---|---|
+| default (f16 GEMM activations) | 7.6e-4 - 1.1e-3 | 9.2e-4 - 4.8e-3 | 5.8e-4 - 8.7e-4 | 1.2e-3 - 2.3e-3 |
+| `matrix_f16` disabled (f32 products) | 2.3e-6 - 4.0e-6 | 4.2e-6 - 1.6e-5 | 1.9e-6 - 3.6e-6 | 3.2e-6 - 2.0e-5 |
+
+As with v4-ctc, the CTC revisions amplify the f16 activations most (up to 2.0e-3 of the largest value): `EncoderMatchesReference` allows
+5e-3 relative on GPUs, `GpuEncoderMatchesReferenceWithF32Products` 1e-4. Vulkan on a real NVIDIA GPU: #489. Tests: `GigaAmV3ParityTests`. Catalog: `gigaam-v3`, `gigaam-v3-e2e-ctc`,
 `gigaam-v3-rnnt`, `gigaam-v3-ctc` (pinned revisions).
 
 ## 42. 3D: VGGT multi-view reconstruction (2026-11-30, issue #229)

@@ -48,8 +48,31 @@ public class TaskLoadOptions
     /// </summary>
     public bool ExpertDecodeSplit { get; set; }
 
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most (the reader's queue depth), or null (default) for the reader's own
+    /// (32 with io_uring, 8 threads), which the store widens up to 64 where its probe finds a latency per read (a network volume;
+    /// <see cref="Runtime.Experts.ExpertReadTuning"/>). A depth set here is kept. The feature toggle <c>SHARPLIGHT_EXPERT_READ_DEPTH</c> overrides it.
+    /// </summary>
+    public int? ExpertReadDepth { get; set; }
+
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: how many routed layers ahead each layer with experts on disk predicts the experts the next layers select
+    /// and reads them ahead (<see cref="Runtime.Experts.ExpertStore.PredictionLayers"/>): 0 none, 1 (default) the next layer, 2 also the layer
+    /// after it (for a slow drive: its reads get two layers of compute to finish, docs/benchmarks.md section 151). Predictions only decide what
+    /// is read ahead; results do not change. The feature toggles <c>SHARPLIGHT_EXPERT_PREDICT</c> and <c>SHARPLIGHT_EXPERT_PREDICT_AHEAD</c>
+    /// override it.
+    /// </summary>
+    public int ExpertPredictionLayers { get; set; } = 1;
+
     /// <summary>Bytes kept free on each device for activations and scratch when placing a graph (null: 1 GiB).</summary>
     public long? ReservePerDevice { get; set; }
+
+    /// <summary>
+    /// Bytes kept free on a device for every extra device segment that offloading to the <see cref="Fallback"/> creates
+    /// (<see cref="PlacementOptions.ReservePerSegment"/>), or null (default) for the devices' own estimate. The feature toggle
+    /// <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c> overrides it.
+    /// </summary>
+    public long? ReservePerSegment { get; set; }
 
     /// <summary>
     /// Upper bound of the context symbol (cached positions) of graphs with persistent state, e.g. the KV cache of a decoder; 0 uses the
@@ -76,6 +99,13 @@ public class TaskLoadOptions
     public ISet<string> DisabledFeatures { get; set; } = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>
+    /// Feature toggles (switch name, with or without the <c>SHARPLIGHT_</c> prefix, and value, e.g. <c>CPU_INT_GEMM</c> = <c>0</c>) set for the
+    /// process before the model loads (<see cref="Runtime.FeatureToggles.Apply"/>); they take precedence over the environment variables of
+    /// the same names. Toggles are process-wide and mostly read once: a toggle already read with another value makes the load fail.
+    /// </summary>
+    public IDictionary<string, string> FeatureToggles { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The block-scaled FP8 mode (default on): where the device multiplies E4M3 operands with a power-of-two scale per 32 values in the
     /// tensor cores (<see cref="DeviceFeatures.BlockScaledFp8"/>, CUDA on compute capability 12.x), matrices of block-scaled E4M3 weights
     /// (128-value scale groups) are requantized to power-of-two scales at load, activations get power-of-two scales, and prompt-sized
@@ -88,6 +118,26 @@ public class TaskLoadOptions
 
     /// <summary>Opt-in: let kernels trade precision for speed (see <see cref="CompileOptions.AllowReducedPrecision"/>).</summary>
     public bool AllowReducedPrecision { get; set; }
+
+    /// <summary>
+    /// Precision of the products of f32-weight matmuls, convolutions and attention (<see cref="CompileOptions.MatrixPrecision"/>): the default
+    /// <see cref="Runtime.MatrixPrecision.Strict"/> (as accurate as f32), the opt-in <see cref="Runtime.MatrixPrecision.Fast"/> (TF32-class
+    /// accuracy for speed) or <see cref="Runtime.MatrixPrecision.Full"/> (f32-accurate activations for f16 / bf16 weights too). The feature
+    /// toggle <c>SHARPLIGHT_MATRIX_PRECISION=strict|fast|full</c> overrides it.
+    /// </summary>
+    public MatrixPrecision MatrixPrecision { get; set; }
+
+    /// <summary>
+    /// Time every segment's runs of the compiled graphs (<see cref="CompileOptions.SegmentTiming"/>, read with
+    /// <see cref="CompiledModel.TakeSegmentTimings"/>). Default false; the feature toggle <c>SHARPLIGHT_SEGMENT_TIMING=1|0</c> overrides it.
+    /// </summary>
+    public bool SegmentTiming { get; set; }
+
+    /// <summary>The matrix precision compilations of this load use: <see cref="MatrixPrecision"/> unless <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.</summary>
+    internal MatrixPrecision CompileMatrixPrecision() => CompileOptions.MatrixPrecisionOverride() ?? MatrixPrecision;
+
+    /// <summary>The reserve per extra device segment of this load's placements: <see cref="ReservePerSegment"/> unless <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c> overrides it.</summary>
+    internal long? PlacementReservePerSegment() => PlacementOptions.ReservePerSegmentOverride() ?? ReservePerSegment;
 
     /// <summary>
     /// Whether single-row products on Q8_0 weights keep f32 activations (true) or take the integer-dot matvec on 8-bit activations

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Sharplight.Runtime;
 
 namespace Sharplight.Distributed.Transport;
 
@@ -29,7 +30,7 @@ public sealed class RdmaSegmentTransport : ISegmentTransport
         Validate(_options);
         _bootstrap = new TcpSegmentTransport(_options.Bootstrap);
         _provider = provider is null
-            ? new Lazy<IRdmaProvider>(() => VerbsRdmaProvider.Open(_options.Device ?? NullIfEmpty(Environment.GetEnvironmentVariable("SHARPLIGHT_RDMA_DEVICE")),
+            ? new Lazy<IRdmaProvider>(() => VerbsRdmaProvider.Open(_options.Device ?? NullIfEmpty(FeatureToggles.Read("SHARPLIGHT_RDMA_DEVICE")),
                 _options.Port, _options.GidIndex), LazyThreadSafetyMode.ExecutionAndPublication)
             : new Lazy<IRdmaProvider>(provider);
     }

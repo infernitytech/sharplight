@@ -61,6 +61,7 @@ internal static class SmokeCommand
         StorageMigration.CompletePending(layout);
         var paths = StudioPaths.From(layout, environment.GetVariable(StudioPaths.HomeVariable));
         var settings = new JsonSettingsService(paths.SettingsFile, null, layout);
+        EngineToggles.Apply(settings.Current, log);
         using var container = new ServiceCollection().AddSingleton<ISettingsService>(settings).AddSingleton(logs)
             .AddSingleton(typeof(ILogger<>), typeof(Logger<>)).AddSingleton(paths).AddSharplightStorage(layout).AddStudioUpdates().AddStudioFeed()
             .AddSharplight().AddStudioProviders().BuildServiceProvider();

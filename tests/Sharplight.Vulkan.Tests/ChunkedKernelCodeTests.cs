@@ -4,7 +4,7 @@ namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
 /// The chunked delta-rule / Mamba-2 SSD kernels (chunked.slang) of every form compile to SPIR-V and CUDA C++ without a device: the
-/// state pass has target-specific forms (#177: CUDA splits the state in registers and double-buffers G / dt), so a host without a
+/// state pass has target-specific forms (#177 / #422: CUDA and NVIDIA Vulkan split the state in registers and double-buffer G / dt), so a host without a
 /// working Vulkan driver still checks that the SPIR-V side compiles.
 /// </summary>
 public sealed class ChunkedKernelCodeTests
@@ -21,6 +21,13 @@ public sealed class ChunkedKernelCodeTests
         yield return ("ssd, one part, f16 state", Macros(parts: 1, bv: 64, threads: 256, ssd: true, stateFmt: 1));
         yield return ("linear attention (no delta, kv rep)", Macros(parts: 2, bv: 32, threads: 128, noDelta: true, kvRep: 2));
         yield return ("ssd, 32 x 4, 3 segments", Macros(parts: 2, bv: 32, threads: 128, ssd: true, multiSeq: true, segs: 3));
+        // The register split of Vulkan devices with the MMA fragment layout (#422; CUDA takes it in every form).
+        yield return ("delta rule, 32 x 8, register split", WithRegSplit(Macros(parts: 2, bv: 32, threads: 256)));
+        yield return ("ssd, 32 x 8, register split", WithRegSplit(Macros(parts: 2, bv: 32, threads: 256, ssd: true, multiSeq: true)));
+        yield return ("ssd, 32 x 4, bf16 state, snapshots, register split",
+            WithRegSplit(Macros(parts: 2, bv: 32, threads: 128, ssd: true, stateFmt: 2, multiSeq: true, snapshot: true)));
+        yield return ("ssd, one part, f32 state, register split", WithRegSplit(Macros(parts: 1, bv: 32, threads: 256, ssd: true)));
+        yield return ("ssd, 16 x 8", Macros(parts: 2, bv: 16, threads: 256, ssd: true, multiSeq: true));
         yield return ("ssd, one part, 64 x 8, 2 segments", Macros(parts: 1, bv: 64, threads: 256, ssd: true, segs: 2));
     }
 
@@ -41,6 +48,12 @@ public sealed class ChunkedKernelCodeTests
                 }
             }
         }
+    }
+
+    private static Dictionary<string, string> WithRegSplit(Dictionary<string, string> macros)
+    {
+        macros["REG_SPLIT"] = "1";
+        return macros;
     }
 
     private static Dictionary<string, string> Macros(int parts, int bv, int threads, bool ssd = false, int stateFmt = 0, bool multiSeq = false,

@@ -103,6 +103,7 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
     /// <exception cref="ArgumentException"><paramref name="device"/> was listed by another provider.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
+        FeatureToggles.Apply(options?.FeatureToggles);
         if (device.Provider != Name)
         {
             throw new ArgumentException($"Device belongs to provider '{device.Provider}'.");

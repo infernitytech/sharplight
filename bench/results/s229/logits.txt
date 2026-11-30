@@ -1,0 +1,12 @@
+m350 1 vulkan range 38.8 nan False base-main: max 0 rms 0 IDENT argmax True | main-new: max 0 rms 0 IDENT argmax True
+m350 1 cuda range 38.8 nan False base-main: max 0.0187 rms 0.00953 argmax True | main-new: max 0.0229 rms 0.0116 argmax True
+m350 4 vulkan range 40.6 nan False base-main: max 0 rms 0 IDENT argmax True | main-new: max 0 rms 0 IDENT argmax True
+m350 4 cuda range 40.6 nan False base-main: max 0.0243 rms 0.00785 argmax True | main-new: max 0.0247 rms 0.00729 argmax True
+tiny 1 vulkan range 32.9 nan False base-main: max 0 rms 0 IDENT argmax True | main-new: max 0 rms 0 IDENT argmax True
+tiny 1 cuda range 32.6 nan False base-main: max 0.491 rms 0.0998 argmax True | main-new: max 0.491 rms 0.0998 argmax True
+tiny 4 vulkan range 27.2 nan False base-main: max 0 rms 0 IDENT argmax True | main-new: max 0 rms 0 IDENT argmax True
+tiny 4 cuda range 26.7 nan False base-main: max 0.785 rms 0.18 argmax True | main-new: max 0.785 rms 0.18 argmax True
+q08 1 vulkan range 29.9 nan False base-main: max 0 rms 0 IDENT argmax True | main-new: max 0 rms 0 IDENT argmax True
+q08 1 cuda range 29.9 nan False base-main: max 0 rms 0 IDENT argmax True | main-new: max 0 rms 0 IDENT argmax True
+q08 4 vulkan range 29.4 nan False base-main: max 0 rms 0 IDENT argmax True | main-new: max 0 rms 0 IDENT argmax True
+q08 4 cuda range 29.4 nan False base-main: max 0 rms 0 IDENT argmax True | main-new: max 0 rms 0 IDENT argmax True

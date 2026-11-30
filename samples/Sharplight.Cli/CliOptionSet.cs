@@ -41,7 +41,7 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
     private readonly Option<double?> _gpuMemory = new("--gpu-mem")
     {
         HelpName = "GiB",
-        Description = "Hard memory cap per device slot in GiB (default: what the device reports as available).",
+        Description = "Memory cap per device slot in GiB: weights, state, activations and segment buffers (default: what the device reports as available; a GPU driver's context and kernel code come on top).",
     };
 
     private readonly Option<string?> _mmproj = new("--mmproj")

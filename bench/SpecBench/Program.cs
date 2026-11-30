@@ -24,6 +24,7 @@ using Sharplight.Samples;
 const string Text = "Write a detailed essay about the history of the printing press and its influence on science, religion and politics in Europe. "
     + "Explain the technical inventions involved, name the most important people and give concrete examples of books that changed the world.\n\n";
 
+args = BenchToggles.Take(args);
 var argv = args.ToList();
 string? Opt(string n, string? d = null)
 {

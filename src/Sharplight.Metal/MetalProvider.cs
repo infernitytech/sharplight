@@ -88,6 +88,7 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
     /// <exception cref="ArgumentException"><paramref name="device"/> was listed by another provider.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
+        FeatureToggles.Apply(options?.FeatureToggles);
         ArgumentNullException.ThrowIfNull(device);
         if (device.Provider != Name)
         {

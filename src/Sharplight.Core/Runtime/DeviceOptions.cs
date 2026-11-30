@@ -34,7 +34,19 @@ public sealed class DeviceOptions
     /// <see cref="Runtime.MatMulInputStatistics.Flush"/> before reading the entries.
     /// </summary>
     public MatMulInputStatistics? MatMulInputStatistics { get; set; }
-    /// <summary>Free-form provider settings (e.g. CPU "threads").</summary>
+    /// <summary>
+    /// Feature toggles (switch name, with or without the <c>SHARPLIGHT_</c> prefix, and value, e.g. <c>NO_DUAL</c> = <c>1</c>) set for the
+    /// process when a provider opens the device (<see cref="Runtime.FeatureToggles.Apply"/>); they take precedence over the environment
+    /// variables of the same names. Toggles are process-wide: a toggle already read with another value makes the open fail.
+    /// </summary>
+    public IDictionary<string, string> FeatureToggles { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// CPU devices: worker threads of the CPU kernels, or null for the <see cref="Settings"/> key <c>threads</c>, else the provider's
+    /// default (the feature toggle <c>SHARPLIGHT_CPU_THREADS</c>, else one per logical processor). The kernels' thread count is process-wide:
+    /// the CPU device opened last sets it. Other providers ignore it.
+    /// </summary>
+    public int? Threads { get; set; }
+    /// <summary>Free-form provider settings (e.g. CPU "threads"; prefer the typed properties such as <see cref="Threads"/>).</summary>
     public Dictionary<string, string> Settings { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -61,5 +73,5 @@ public sealed class DeviceOptions
 
     private string? Setting(string key, string environmentVariable)
         => Settings.TryGetValue(key, out var setting) ? setting
-            : Environment.GetEnvironmentVariable(environmentVariable) is { Length: > 0 } value ? value : null;
+            : global::Sharplight.Runtime.FeatureToggles.Read(environmentVariable) is { Length: > 0 } value ? value : null;
 }

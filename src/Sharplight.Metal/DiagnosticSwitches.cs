@@ -1,7 +1,9 @@
+using Sharplight.Runtime;
+
 namespace Sharplight.Metal;
 
 /// <summary>
-/// Environment switches of the Metal provider (diagnostics and comparisons), read once at startup unless noted:
+/// Feature toggles (<see cref="Sharplight.Runtime.FeatureToggles"/>: options objects or environment variables) of the Metal provider (diagnostics and comparisons), read once at startup unless noted:
 /// <list type="bullet">
 /// <item><c>SHARPLIGHT_MTL_SERIAL=1</c>: encode with a serial dispatch type (every dispatch waits for the previous one) instead of
 /// concurrent dispatches with the barriers of the hazard tracker; isolates missing barriers.</item>
@@ -36,7 +38,7 @@ internal static class DiagnosticSwitches
 
     public static bool LoadTiming { get; } = IsSet("SHARPLIGHT_LOAD_TIMING");
 
-    private static string? Read(string name) => Environment.GetEnvironmentVariable(name);
+    private static string? Read(string name) => FeatureToggles.Read(name);
 
     private static bool IsSet(string name) => Read(name) == "1";
 }
