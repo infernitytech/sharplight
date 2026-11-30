@@ -26049,3 +26049,9 @@ NVIDIA Vulkan ICD does not initialize in this host's container (follow-up issue)
 SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda [SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0] \
   dotnet run --project tests/Sharplight.Import.Onnx.Tests -c Release --no-build -- -method "*LinearAttentionBenchTests*"
 ```
+
+Re-checked after merging main's chunk-kernel changes (§204 `WORD_FRAGS`, §205 `REG_SPLIT`), wall time, two alternated runs each
+(`bench/results/s219/wall-ab-after-merge.txt`; shared host, the non-grouped rows vary by up to ±0.9 ms between runs in both forms):
+32 / 8 gated delta 6.08 / 5.76 → 5.51 / 5.49 ms, 16 / 8 gated delta 3.25 / 3.21 → 3.06 / 3.05 ms, 16 / 4 delta 4 × 1024 3.00 / 3.01 → 2.77 /
+2.95 ms; 32 / 8 gated 5.89 / 5.41 → 5.46 / 5.45 ms. `ChunkedDeltaRule_MatchesCpu` 12 / 12 in both forms, Vulkan.Tests `*Chunk*` /
+`*DeltaRule*` / `*LinearAttention*` on CUDA 75 pass, 5 skipped.
