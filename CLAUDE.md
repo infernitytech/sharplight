@@ -516,8 +516,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`EmitMultiGemmDense`, `SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS=0` off); without biases it gained nothing in wall time: profiled launches don't
   overlap, real ones do, so A/B with `--bench`, not `SHARPLIGHT_VK_PROFILE`. A MoE block's slot sum is folded into the residual Add + RmsNorm
   that reads it (`FindSlotSumReaders`, both providers, bit-identical, `SHARPLIGHT_NO_SLOT_SUM_FOLD=1` off). MXFP4 on `gemm_nv2` is 2x slower.
-- Run the whole Sharplight.Vulkan.Tests suite with `-maxThreads 2` on 32-core hosts (4 reached a 45 GB cap in one of two runs, #202): at the default parallelism it took 77 GB and the OOM killer
-  hit the runner's service (#202). A cap protects the other agents: `systemd-run --user --scope -p MemoryMax=60G -p MemorySwapMax=0 dotnet <suite>.dll`.
+- Sharplight.Vulkan.Tests in one process grows past 45-77 GB (#202, #430; `-maxThreads 4` hit a 45 GB cap, `-maxThreads 2` was at 65 GB after 10
+  minutes): run it in batches of classes (`-list classes`, then `-class A -class B ...`; ten batches stay under 45 GB), each under a cap that
+  protects the other agents: `systemd-run --user --scope -p MemoryMax=45G -p MemorySwapMax=0 dotnet <suite>.dll ...`.
 - Vulkan `fe` at head size 512 (Gemma 4's global layers; FE_REG + FE_DS = 2): q8_0 caches run it too (rows converted to the f16 tile,
   `SHARPLIGHT_ATTN_FE_Q8=0` for the old `fa` / per-(head, query) kernels; #198, benchmarks §146). Every 512-wide form sits at 255 registers
   on NVIDIA Vulkan (192 for the query fragments and output accumulators), so changes that add live state or branch around the
