@@ -54,6 +54,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1</c>: weight rows per workgroup of the CUDA integer-dot matvec by bucket
 /// (<c>d</c> = dual gate / up), replacing the default rule for the listed buckets.</item>
 /// <item><c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>: extra macros for the integer-dot matvec's 2-8-row buckets (kernel experiments).</item>
+/// <item><c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT</c>: kernel families whose 16-byte vector loads declare 16-byte alignment on
+/// SPIR-V / Metal (matvecs, gemm_kq, the skinny GEMM, the integer-dot matvec, attention K / V; #189, common.slang <c>SL_A16_*</c>).</item>
 /// <item><c>SHARPLIGHT_MMQ=0|all|fmt,fmt</c>: weight formats whose prefill matmuls use the int8 tensor-core GEMM (q8_1
 /// activations, <c>mmq.slang</c>) instead of the f16 one: none, every supported format (q8_0, q4_k, q5_k, q6_k, iq4_nl, iq4_xs),
 /// or a list (default: iq4_nl, iq4_xs, and q8_0 for matmuls with N and K of at least 4096; an explicit list drops that size
@@ -621,6 +623,13 @@ internal static class DiagnosticSwitches
         ? t.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split(':')).ToDictionary(kv => kv[0], kv => int.Parse(kv[1], CultureInfo.InvariantCulture))
         : null;
 
+    /// <summary>
+    /// Kernel families whose 16-byte vector loads declare their 16-byte alignment on SPIR-V / Metal (<c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT</c>,
+    /// #189): NVIDIA's Vulkan compiler splits a load that declares only the element alignment into 4-byte loads. Empty by default.
+    /// </summary>
+    public static IReadOnlyList<string> AlignedLoads { get; } = (Read("SHARPLIGHT_ALIGNED_LOADS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(f => f.ToUpperInvariant()).ToArray();
+
     /// <summary>Extra macros for the integer-dot matvec at 2-8 rows (<c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> IntDotExtraMacros { get; } = (Read("SHARPLIGHT_MMVQ_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
@@ -1169,9 +1178,10 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_ATTN_TAIL=0</c>: single-sequence prompt passes of the hand-written prefill attention keep the plain grid instead of
-    /// splitting the key ranges of the last wave's query tiles (<c>FN_TAIL</c>).
+    /// splitting the key ranges of the last wave's query tiles (<c>FN_TAIL</c>); <c>=1</c>: they split whatever gain the model of the
+    /// block scheduler predicts for the GPU (A/B runs); unset, the lowering's rule.
     /// </summary>
-    public static bool NativeAttentionTail { get; } = IsNotZero("SHARPLIGHT_ATTN_TAIL");
+    public static bool? NativeAttentionTail { get; } = Read("SHARPLIGHT_ATTN_TAIL") switch { "1" => true, "0" => false, _ => null };
 
     /// <summary><c>SHARPLIGHT_NORM_THREADS=n</c>: threads per workgroup of the fused row norms (experiments), or null for the default.</summary>
     public static int? RowNormThreads { get; } = Read("SHARPLIGHT_NORM_THREADS") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;

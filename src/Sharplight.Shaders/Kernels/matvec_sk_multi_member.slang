@@ -30,7 +30,7 @@
                 for (int i = 0; i < MV_STEP_GROUPS; i++)
                 {
                     float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + step_x(u, i));
-                    float4 a = xp[0], b = xp[1];
+                    float4 a = MV_F4(xp), b = MV_F4(xp + 1);
                     [ForceUnroll]
                     for (int r = 0; r < MVM_RN; r++)
                     {

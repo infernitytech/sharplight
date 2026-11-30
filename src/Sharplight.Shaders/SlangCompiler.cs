@@ -201,6 +201,7 @@ public sealed class SlangCompiler : IDisposable
         Runtime.ICompilationCache? cache)
     {
         var translator = _translator is { } t && t.Target == target ? t : null;
+        macros = WithAlignedLoads(macros, target);
         var key = CacheKey(sourceDigest, entryPoint, target, macros, translator?.Id);
         string ckey = KernelKeyPrefix + key;
         if (DiagnosticSwitches.DumpKernelsDirectory is { } dumpDirectory)
@@ -261,6 +262,26 @@ public sealed class SlangCompiler : IDisposable
                 _memCache.TryRemove(new KeyValuePair<string, CompiledKernel>(kernel.CacheKey, kernel));
                 kernel.Fail(error);
             });
+    }
+
+    /// <summary>
+    /// Adds the <c>SL_A16_&lt;family&gt;</c> macros of <see cref="DiagnosticSwitches.AlignedLoads"/> (common.slang, #189) to SPIR-V and Metal
+    /// compiles; CUDA C++ already reads <c>*(uint4*)p</c> as one 16-byte load. A family macro the caller set itself is kept.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> WithAlignedLoads(IReadOnlyDictionary<string, string> macros, ShaderTarget target)
+    {
+        if (DiagnosticSwitches.AlignedLoads.Count == 0 || target is not (ShaderTarget.SpirV or ShaderTarget.Metal))
+        {
+            return macros;
+        }
+
+        var m = new Dictionary<string, string>(macros);
+        foreach (var family in DiagnosticSwitches.AlignedLoads)
+        {
+            m.TryAdd("SL_A16_" + family, "1");
+        }
+
+        return m;
     }
 
     /// <summary>

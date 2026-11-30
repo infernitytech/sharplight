@@ -274,7 +274,7 @@ uint4 kq_load16(uint64_t a, uint64_t end)
 {
     if (a + 16 <= end)
     {
-        return *(uint4*)a;
+        return KQ_U4(a);
     }
 
     uint4 v = uint4(0, 0, 0, 0);
@@ -579,7 +579,7 @@ void gemm_kq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     // The loads of half `half` of superblock sb's activations (both halves unless KQ_XHALF) and, with withW, of its weight windows.
     #define KQ_FETCH(set, sb, half, withW)                                                              \
     {                                                                                                   \
-        if (!KQ_X_NOXCOPY || (sb) == sb0) { [ForceUnroll] for (uint it = 0; it < KQ_XPT; it++) xr[set][it] = *(uint4*)(xRow[it] + uint64_t(sb) * 512 + (half) * 256); } \
+        if (!KQ_X_NOXCOPY || (sb) == sb0) { [ForceUnroll] for (uint it = 0; it < KQ_XPT; it++) xr[set][it] = KQ_U4(xRow[it] + uint64_t(sb) * 512 + (half) * 256); } \
         [ForceUnroll]                                                                                   \
         for (uint it = 0; it < KQ_WPT; it++)                                                            \
         {                                                                                               \
@@ -589,7 +589,7 @@ void gemm_kq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
                 if (KQ_ALIGNED)                                                                         \
                 {                                                                                       \
                     wr[set][it] = uint4(0, 0, 0, 0);                                                    \
-                    if ((KQ_BN * KQ_WCH) % KQ_THREADS == 0 || wRow[it] != 0) wr[set][it] = *(uint4*)src; \
+                    if ((KQ_BN * KQ_WCH) % KQ_THREADS == 0 || wRow[it] != 0) wr[set][it] = KQ_U4(src); \
                 }                                                                                       \
                 else                                                                                    \
                 {                                                                                       \
@@ -604,7 +604,7 @@ void gemm_kq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     #define KQ_FETCH_TAIL(set, it, src)                                                                 \
     {                                                                                                   \
         wr[set][it] = uint4(0, 0, 0, 0);                                                                \
-        if (wRow[it] != 0 && src + 16 <= wEnd[it]) wr[set][it] = *(uint4*)src;                          \
+        if (wRow[it] != 0 && src + 16 <= wEnd[it]) wr[set][it] = KQ_U4(src);                          \
         else if (wRow[it] != 0 && src < wEnd[it]) wr[set][it] = kq_load16(src, wEnd[it]);               \
     }
 #endif

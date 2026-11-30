@@ -415,8 +415,11 @@ public sealed partial class GraphLowerer
         return layout[1] * layout[3] * 16;
     }
 
-    /// <summary>Macros of gemm_cm2 for a tile of <paramref name="tileRows"/> tokens (layouts: <see cref="Gemm2Layout"/>).</summary>
-    private static Dictionary<string, string> Gemm2Macros(Dictionary<string, string> m, int tileRows)
+    /// <summary>
+    /// Macros of gemm_cm2 for a tile of <paramref name="tileRows"/> tokens (layouts: <see cref="Gemm2Layout"/>) launched with
+    /// <paramref name="kSplit"/> K slices (the caller adds SPLITK).
+    /// </summary>
+    private Dictionary<string, string> Gemm2Macros(Dictionary<string, string> m, int tileRows, int kSplit = 1)
     {
         bool split = m.TryGetValue("GEMM_SPLIT", out var splitMacro) && splitMacro == "1";
         // The single-product form (SPLIT_PARTS 1, fast matrix precision) stages 64-value K blocks like the f16 GEMM (vit-base b1
@@ -447,6 +450,11 @@ public sealed partial class GraphLowerer
             ["GBK"] = blockK.ToString(CultureInfo.InvariantCulture),
         };
         AddTileGroup(result);
+        if (FetchAlways(m, blockK, kSplit))
+        {
+            result["GEMM_FETCH_ALWAYS"] = "1";
+        }
+
         foreach (var (name, value) in DiagnosticSwitches.GemmExtraMacros)
         {
             result[name] = value;
@@ -454,6 +462,27 @@ public sealed partial class GraphLowerer
 
         return result;
     }
+
+    /// <summary>
+    /// True when gemm_cm2's default K loop issues its prefetch unconditionally (<c>GEMM_FETCH_ALWAYS</c>, matmul.slang): on CUDA for
+    /// MXFP4 and Q4_K weights (no experts, no dual GEMM) without a K split or with K slices of at most
+    /// <see cref="FetchAlwaysMaxSliceSteps"/> steps of <paramref name="blockK"/> (benchmarks.md section 241). The conditional prefetch
+    /// shares its predicate with the staging, so ptxas puts the loads and the weight decode in one block before the MMAs, and every
+    /// warp waits there for its loads; unconditional loads are interleaved with the MMAs and the decode follows them. At 512 rows the
+    /// unsplit launches and slices of 16-40 steps gained on every shape measured (RTX PRO 4500: MXFP4 −0 to −8 %, Q4_K −0 to −13 %;
+    /// RTX PRO 6000: −1 to −18 %); slices of 56+ steps lost 2-9 % on both GPUs, and Q6_K lost up to 14 % unsplit with the same code
+    /// motion. On Vulkan the sign depends on format and shape without a rule (section 139.4), so SPIR-V keeps the conditional prefetch.
+    /// </summary>
+    private bool FetchAlways(Dictionary<string, string> m, int blockK, int kSplit)
+        => _opt.Target == ShaderTarget.Ptx && !m.ContainsKey("MOE") && !m.ContainsKey("DUAL")
+           && m.TryGetValue("WFMT", out var format) && FetchAlwaysFormats.Any(t => format == WeightFormat(t)!.Value.ToString(CultureInfo.InvariantCulture))
+           && (kSplit == 1 || long.Parse(m["K"], CultureInfo.InvariantCulture) / blockK / kSplit <= FetchAlwaysMaxSliceSteps);
+
+    /// <summary>Weight formats that take the unconditional prefetch on CUDA (<see cref="FetchAlways"/>).</summary>
+    private static readonly DataType[] FetchAlwaysFormats = [DataType.MXFP4, DataType.Q4_K];
+
+    /// <summary>Longest split-K slice (K steps) that takes the unconditional prefetch (<see cref="FetchAlways"/>).</summary>
+    private const long FetchAlwaysMaxSliceSteps = 48;
 
     /// <summary>Smallest weight matrix (bytes) whose GEMM launches use the grouped tile order.</summary>
     private const long TileGroupMinWeightBytes = 48L << 20;
@@ -1231,7 +1260,7 @@ public sealed partial class GraphLowerer
                 b => new Grid(Grid.Div(N, NvTileColumns), Grid.Div(p.RowCount(b), NvTileTokens), (uint)ts.Split))
             : new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p.RowCount(b), SplitHalfColumns(p)) == ts.TileRows
                                      && notMulti(b),
-                Lib("matmul.slang", "gemm_cm2", new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows))
+                Lib("matmul.slang", "gemm_cm2", new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split))
                 {
                     ["SPLITK"] = ts.Split.ToString(CultureInfo.InvariantCulture),
                 }),
@@ -1319,7 +1348,7 @@ public sealed partial class GraphLowerer
         var y = epilogue?.Output ?? p.Y;
         var variants = tiledSplits.Select(ts =>
         {
-            var macros = new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows))
+            var macros = new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split))
             {
                 ["SPLITK"] = ts.Split.ToString(CultureInfo.InvariantCulture),
                 ["SPLITK_FUSED"] = "1",

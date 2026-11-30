@@ -219,14 +219,14 @@ void matvec(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     for (uint h = lane; h < K / 16; h += SG)
     {
         float d = h2f(*(uint16_t*)(wr + (h >> 1) * 2));
-        uint4 q = *(uint4*)(qbase + uint64_t(h) * 16);
+        uint4 q = MV_U4A(qbase + uint64_t(h) * 16, Q8R_ALIGN);
         [ForceUnroll]
         for (int c = 0; c < MV_COLS; c++)
         {
             if (c < p.T)
             {
                 float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + h * 16);
-                float4 x0 = xp[0], x1 = xp[1], x2 = xp[2], x3 = xp[3];
+                float4 x0 = MV_F4(xp), x1 = MV_F4(xp + 1), x2 = MV_F4(xp + 2), x3 = MV_F4(xp + 3);
                 float s = x0.x * float(int(q.x << 24) >> 24) + x0.y * float(int(q.x << 16) >> 24) + x0.z * float(int(q.x << 8) >> 24) + x0.w * float(int(q.x) >> 24)
                         + x1.x * float(int(q.y << 24) >> 24) + x1.y * float(int(q.y << 16) >> 24) + x1.z * float(int(q.y << 8) >> 24) + x1.w * float(int(q.y) >> 24)
                         + x2.x * float(int(q.z << 24) >> 24) + x2.y * float(int(q.z << 16) >> 24) + x2.z * float(int(q.z << 8) >> 24) + x2.w * float(int(q.z) >> 24)
@@ -251,7 +251,7 @@ void matvec(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
             if (c < p.T)
             {
                 float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + g * 8);
-                float4 a = xp[0], b = xp[1];
+                float4 a = MV_F4(xp), b = MV_F4(xp + 1);
                 acc[c] += dot8(w, a, b);
 #if DUAL
                 acc2[c] += dot8(w2, a, b);
@@ -433,7 +433,7 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
                 for (int i = 0; i < MV_STEP_GROUPS; i++)
                 {
                     float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + step_x(u, i));
-                    float4 a = xp[0], b = xp[1];
+                    float4 a = MV_F4(xp), b = MV_F4(xp + 1);
                     [ForceUnroll]
                     for (int r = 0; r < MV_SK_ROWS; r++)
                     {
@@ -1822,6 +1822,13 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     }
 #endif
 
+    // GEMM_FETCH_ALWAYS (macro, 0 or 1; the default K loop below): issue the prefetch of every step unconditionally, the last step
+    // re-reading its own K block (STAGE stays conditional, so the results are the same). Without it the prefetch and the staging share
+    // one predicate, and ptxas places the loads and the weight decode in one block before the MMAs. The lowering sets it where that
+    // measured faster (GraphLowerer.FetchAlways, benchmarks.md section 241).
+#ifndef GEMM_FETCH_ALWAYS
+#define GEMM_FETCH_ALWAYS 0
+#endif
     // GEMM_EXP (diagnostic, wrong results): 1 no loads after the first step, 2 no MMAs, 3 no weight loads, 4 no activation loads.
 #ifndef GEMM_EXP
 #define GEMM_EXP 0
@@ -1926,7 +1933,11 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     for (uint k0 = kBeg; k0 < kEnd; k0 += GBK)
     {
         bool more = k0 + GBK < kEnd && GEMM_EXP != 1;
+#if GEMM_FETCH_ALWAYS
+        FETCH(0, more ? k0 + GBK : k0)
+#else
         if (more) { FETCH(0, k0 + GBK) }
+#endif
 #if GEMM_EXP != 2
         COMPUTE(cur)
 #endif

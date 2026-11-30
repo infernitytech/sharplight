@@ -766,26 +766,31 @@ public sealed class CudaCodeTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void NativeAttentionTailSplitMatchesTheGeneratedKernel(bool sinks)
+    [InlineData(false, 32, 2048)]
+    [InlineData(true, 32, 2048)]
+    [InlineData(false, 40, 2048)]
+    [InlineData(true, 40, 2048)]
+    [InlineData(false, 16, 2560)]
+    public void NativeAttentionTailSplitMatchesTheGeneratedKernel(bool sinks, int heads, int rows)
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeAttention), "The GPU has no hand-written flash attention (compute capability below 8.0).");
 
-        // Two 2,048-row passes of 32 query heads (head size 128): 16 query tiles of 32 heads, a short grid whose last wave the tail split
-        // of attn_prefill_native.cu divides (the second pass, after 2,048 keys, splits on GPUs of fewer than ~190 SMs); the generated flash
-        // kernel serves the same attention with the feature disabled.
-        int[] chunks = [2048, 2048];
-        var actual = RunCachedAttention(provider.OpenDevice(info), 128, 0, sinks, 32, 8, chunks);
+        // Two passes (head size 128) of a short grid whose last wave the tail split of attn_prefill_native.cu divides in the second pass.
+        // The lowering takes it where the last wave leaves enough SMs idle (TailSplitModel): 32 heads x 2,048 rows on 82 SMs, 40 x 2,048 on
+        // 188, 16 x 2,560 on 128 and 82. The generated flash kernel serves the same attention with the feature disabled.
+        int[] chunks = [rows, rows];
+        var actual = RunCachedAttention(provider.OpenDevice(info), 128, 0, sinks, heads, 8, chunks);
         var generated = new DeviceOptions();
         generated.DisabledFeatures.Add(DeviceFeatures.NativeAttention);
-        var reference = RunCachedAttention(provider.OpenDevice(info, generated), 128, 0, sinks, 32, 8, chunks);
+        var reference = RunCachedAttention(provider.OpenDevice(info, generated), 128, 0, sinks, heads, 8, chunks);
         for (int i = 0; i < reference.Length; i++)
         {
-            Assert.True(Math.Abs(reference[i] - actual[i]) <= 5e-3 + 5e-3 * Math.Abs(reference[i]), $"o[{i}]: {actual[i]} vs the generated kernel's {reference[i]}");
+            // The second pass, the one that splits, averages over so many keys that its outputs are a few 1e-4 (and agree to 2.6e-5).
+            double tolerance = i < reference.Length / 2 ? 5e-3 + 5e-3 * Math.Abs(reference[i]) : 6e-5;
+            Assert.True(Math.Abs(reference[i] - actual[i]) <= tolerance, $"o[{i}]: {actual[i]} vs the generated kernel's {reference[i]}");
         }
     }
 

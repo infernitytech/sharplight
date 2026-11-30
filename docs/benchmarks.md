@@ -20138,7 +20138,8 @@ Vulkan is now 0.95x of llama.cpp CUDA's 12160 (section 133.1) and 1.12x of llama
     (`fetch_always_sweep.txt`).
 
   Peeling the last step instead (a branch-free body without the redundant fetch) was slower on Vulkan (q4_k 4096→14336
-  343 µs). Neither was kept; a shape rule for the first is follow-up work.
+  343 µs). Neither was kept; a shape rule for the first is follow-up work. Section 241: on CUDA it is now the default for
+  MXFP4 / Q4_K weights without a K split or with short K slices (`GEMM_FETCH_ALWAYS`).
 
 ### 139.5 Commands
 
@@ -27741,3 +27742,250 @@ No form loses; D = 256 at 197 rows is level. llvmpipe timings (`fes_llvmpipe.txt
 Tests: the `*Conv*` classes fail the same 14 (default) and 29 (nomatrix) cases on main and on this branch: the scaled
 channels-last conv assertions of #468 by default, the same kind of launch assertion (no tensor-core conv launch to find) without matrix units.
 Raw data: `bench/results/s239/`.
+
+## 240. Chunked delta rule on CUDA: word-loaded f16 fragments on Blackwell — kept for every form (27B FP8 `delta_chunk_state` T = 2048: 709 → 563 µs from #164, 517 µs on main, Vulkan 459; one part 465 → 279, Vulkan 242; prefill +2-5 % over word loads off, logits bit-identical); 256 threads lose (RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+
+Issue #415, the Blackwell half of #164 (§204): the 27B FP8 on the GPU that §134's numbers come from. Four builds: **parent** = `49efba63` (before #164),
+**#164** = its merge `9c04ada0`, **main** = `c9466831`, and main with `SHARPLIGHT_DELTA_CHUNK_MACROS=WORD_FRAGS=0` (CUDA only), which switches
+off nothing but the word loads. Main also carries #177's register split of the state (§205) and, on Vulkan, #422's (§229). Host: fedora-blackwell, driver
+610.57.04, 188 SMs, desktop running; each run starts once other processes use at most 5 % of the SMs. No code change.
+
+**27B FP8 prefill profile.** Minima per launch (µs) over the 48 layers and two rounds, `--bench T --ctx T+256 --batch T` with the profilers on. Main's plans:
+32 columns × 4 subgroups for two parts, 32 × 8 for one.
+
+| T | parts | state CUDA parent | #164 | main, word loads off | main | Vulkan parent | Vulkan main |
+|---|---|---|---|---|---|---|---|
+| 512 | 2 | 181 | 135 | 168 | **126** | 129 | 113 |
+| 2048 | 2 | 709 | 563 | 668 | **517** | 508 | 459 |
+| 8192 | 2 | 2918 | 2290 | 2651 | **2093** | 2053 | 1889 |
+| 512 | 1 | 112 | 69 | 113 | **68** | 64 | 64 |
+| 2048 | 1 | 465 | 291 | 455 | **279** | 240 | 242 |
+| 8192 | 1 | 2070 | 1236 | 2064 | **1136** | 980 | 978 |
+
+| T | parts | prep CUDA parent | #164 | main, word loads off | main | Vulkan main |
+|---|---|---|---|---|---|---|
+| 512 | 2 | 66 | 48 | 66 | 48 | 59 |
+| 2048 | 2 | 193 | 156 | 195 | 144 | 172 |
+| 8192 | 2 | 715 | 551 | 699 | 540 | 633 |
+| 512 | 1 | 41 | 27 | 42 | 26 | 41 |
+| 2048 | 1 | 129 | 78 | 121 | 74 | 123 |
+| 8192 | 1 | 438 | 274 | 441 | 267 | 438 |
+
+* #164 takes 20-25 % off the two-part state pass and 37-40 % off the one-part pass; on main the word loads alone are worth 21-25 % and 39-45 %, and
+  23-26 % / 37-40 % in prep. Against §134's 696 µs the parent reproduces (709); its one-part 348 µs does not (465 here). That difference
+  between §134's main (`2702e5f2`) and the parent is not explained.
+* What remains to Vulkan on main: state 1.11-1.13x (two parts), 1.07-1.16x (one part). Prep is faster on CUDA (0.81-0.85x, 0.60-0.64x).
+
+**Bench.** `BenchTests.ChunkedDeltaRule`, minimum of three rounds, state µs:
+
+| T | parts | CUDA parent | #164 | main, word loads off | main | Vulkan parent | Vulkan main |
+|---|---|---|---|---|---|---|---|
+| 512 | 2 | 178 | 133 | 167 | 121 | 127 | 113 |
+| 2048 | 2 | 702 | 535 | 624 | 497 | 512 | 453 |
+| 8192 | 2 | 2876 | 2162 | 2566 | 2028 | 1993 | 1834 |
+| 512 | 1 | 110 | 67 | 109 | 67 | 61 | 61 |
+| 2048 | 1 | 448 | 274 | 445 | 269 | 240 | 240 |
+| 8192 | 1 | 2027 | 1133 | 2010 | 1108 | 959 | 963 |
+
+Vulkan does not use `WORD_FRAGS`: parent and #164 agree within 2 %, and the two-part gain of 8-12 % on main is #422's register split.
+
+**Plans** (`SHARPLIGHT_DELTA_CHUNK_BV` × `_THREADS`; CUDA word loads on / off, Vulkan main), state µs on the 27B, two rounds:
+
+| T | parts | 32 × 4 | 32 × 8 (`THREADS=256`) | 16 × 8 | 64 × 8 | Vulkan 32 × 4 | Vulkan 32 × 8 | Vulkan 16 × 8 |
+|---|---|---|---|---|---|---|---|---|
+| 512 | 2 | 127 / 170 | 141 / 181 | 152 / 213 | 119 / 131 | 113 | 133 | 153 |
+| 2048 | 2 | 516 / 669 | 629 / 782 | 690 / 922 | 504 / 540 | 461 | 551 | 645 |
+| 8192 | 2 | 2110 / 2626 | 2729 / 3437 | 3140 / 4076 | 2090 / 2223 | 1890 | 2331 | 2774 |
+| 512 | 1 | 84 / 106 | 69 / 112 | 89 / 115 | 76 / 84 | 72 | 64 | 74 |
+| 2048 | 1 | 353 / 418 | 290 / 459 | 402 / 502 | 314 / 332 | 280 | 241 | 305 |
+| 8192 | 1 | 1547 / 1804 | 1190 / 2071 | 1948 / 2450 | 1404 / 1560 | 1111 | 976 | 1328 |
+
+The word loads win in all 24 cells, by 6-10 % (64 columns) to 43 % (32 × 8, one part), so `WORD_FRAGS` needs no gate. 256 threads lose 11-29 % with two parts on CUDA and
+18-23 % on Vulkan, although the 192 workgroups exceed the 188 SMs by only four; one part keeps its 256 threads. 64 × 8 is 1-6 % ahead of 32 × 4 for
+two parts, but not in the step's GPU time beyond T = 512 (T = 512 75.1 → 72.5 ms, 2048 equal, 8192 1298 → 1315), and it loses for one part: the
+plan stays.
+
+**Whole prefill**, profiler off, default precision (two parts), best of three runs (each the best of the CLI's repetitions), tok/s:
+
+| T | CUDA parent | main, word loads off | main | Vulkan parent | Vulkan main |
+|---|---|---|---|---|---|
+| 512 | 6345 | 6295 | **6637** | 4458 | 4489 |
+| 2048 | 6497 | 6503 | **6708** | 4524 | 4571 |
+| 8192 | 6110 | 6109 | **6253** | 4200 | 4206 |
+
+Main is 5.4 / 3.2 / 2.4 % ahead of word loads off at the best run. Single runs spread wider than that (main at T = 2048: 6611, 6708, 6019). Profiled GPU
+time per step with two parts: word loads off → on 76.1 → 73.2, 309.8 → 301.5, 1345 → 1309 ms (-2.7 ... -3.8 %).
+
+Accuracy: `--logits` of one 6.3k-token prompt on CUDA (`--batch 8192`) is byte-identical between parent, #164, main and main with word loads off, for
+two parts and for one. `ChunkedDeltaRuleTests` (18), `ChunkedKernelCodeTests` (1) and `RecurrentState16Tests` (15) pass on CUDA and Vulkan.
+
+Raw data and script: `bench/results/s240/` (`run.sh micro|model|prefill|plans`; `logits.txt` holds the checksums, suffix = parts).
+
+## 241. gemm_cm2's unconditional K-loop prefetch on CUDA (#190): ptxas places the weight decode before the MMAs when prefetch and staging share a predicate — a rule for MXFP4 / Q4_K without a K split or with slices of ≤ 48 steps (512 rows, RTX PRO 4500: MXFP4 [4096 → 14336] 508 → 472 µs, [4096 → 4096] 161 → 149 µs); Q6_K and long split-K slices stay conditional (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #190, follow-up of §139.4. 68a2a82ba96a, GPU 1 (RTX PRO 4500 Blackwell 32 GB, 82 SMs, driver 595.112.07), CUDA 13.2 toolkit for `ptxas` /
+`cuobjdump`; the NVIDIA Vulkan ICD does not initialize in this container, so Vulkan was not re-measured. `GEMM_FETCH_ALWAYS=1`
+(matmul.slang) replaces `if (more) FETCH(0, k0 + GBK)` in gemm_cm2's default K loop with `FETCH(0, more ? k0 + GBK : k0)`, as in
+§139.4; STAGE stays conditional, so every output is unchanged. Raw output in [`bench/results/s190/`](../bench/results/s190).
+
+### 241.1 What the SASS shows
+
+PTX of the 128-token tile at [5120 → 17408] (`SHARPLIGHT_CUDA_DUMP_SOURCE`, `SHARPLIGHT_COMPILATION_CACHE` pointed at an empty
+directory), `ptxas -arch=sm_120 -v`, K loop of `cuobjdump -sass` as a run-length sequence (`sass_loop.py`,
+`sass_kloop_5120x17408.txt`). Neither form spills (244-255 registers, 2 blocks per SM).
+
+* Conditional prefetch (all three formats): `@P BRA; LD×16 (q4_k) / ×56 (q6_k) / ×32 (mxfp4); decode×100-150; HMMA×128; BAR; STS×16; BAR`.
+  The loads of step s + 1 and the decode of the staging (the K-quant / MXFP4 dequantization to halves) sit in one block under
+  `more`, before the MMAs: the decode consumes the loads at once, so every warp waits a full global-load latency before its first
+  HMMA of the step. The source order (fetch, MMAs, barrier, stage) does not survive, because both blocks share the predicate.
+* Unconditional prefetch: the loads are interleaved with the HMMAs (`HMMA41 LD1 HMMA4 LD1 …`) and the decode follows the last
+  HMMAs, so a warp's own MMAs cover part of the latency; only the STS stay behind `@P BRA` after the barrier.
+
+The same code motion happens for Q6_K, which nonetheless gets slower: its 56-64 loads per thread and step are spread through the
+HMMAs and the last ones are issued right before the decode that needs them. So the sign is a property of the format's load / decode
+mix, not of the loop shape, and it cannot be read from the SASS alone; the rule below is empirical.
+
+### 241.2 Unsplit launches, 512 rows
+
+`sweep.sh cuda 3 "<types>"` (minimum µs per launch, 4 weight copies, median of three processes; identical kernels varied ±0.5 %
+between processes on this GPU). Q6_K / MXFP4 are the formats whose prefill matmuls run gemm_cm2 on CUDA by default; Q4_K is measured
+with `SHARPLIGHT_NATIVE_MMQ=0 SHARPLIGHT_MMQ=0` (it runs the native int8 GEMM by default, 556 µs at [5120 → 17408]).
+[5120 → 6144] is split in two (40 steps per slice) on this GPU, the others are not.
+
+| format | shape | conditional | unconditional | |
+|---|---|---:|---:|---:|
+| mxfp4 | 5120→17408 | 710.7 | 692.6 | −2.5 % |
+| mxfp4 | 17408→5120 | 643.3 | 643.3 | 0.0 % |
+| mxfp4 | 5120→6144 (split 2) | 262.4 | 257.4 | −1.9 % |
+| mxfp4 | 4096→14336 | 508.2 | 471.8 | −7.2 % |
+| mxfp4 | 14336→4096 | 512.3 | 498.6 | −2.7 % |
+| mxfp4 | 4096→4096 | 161.3 | 149.1 | −7.6 % |
+| q4_k | 5120→17408 | 814.4 | 708.1 | −13.1 % |
+| q4_k | 17408→5120 | 685.1 | 671.0 | −2.1 % |
+| q4_k | 5120→6144 (split 2) | 259.9 | 259.9 | 0.0 % |
+| q4_k | 4096→14336 | 483.1 | 464.2 | −3.9 % |
+| q4_k | 14336→4096 | 537.6 | 511.5 | −4.9 % |
+| q4_k | 4096→4096 | 150.5 | 148.4 | −1.4 % |
+| q6_k | 5120→17408 | 898.5 | 1019.8 | +13.5 % |
+| q6_k | 17408→5120 | 877.9 | 964.4 | +9.9 % |
+| q6_k | 5120→6144 (split 2) | 315.0 | 329.3 | +4.5 % |
+| q6_k | 4096→14336 | 534.8 | 543.3 | +1.6 % |
+| q6_k | 14336→4096 | 582.7 | 594.4 | +2.0 % |
+| q6_k | 4096→4096 | 166.1 | 171.5 | +3.3 % |
+
+### 241.3 Split-K slices
+
+`cuda_splitk.txt`, `cuda_mxfp4_forms.txt` (single runs; the `+` launches are the bench's three copies merged into one multi-output GEMM):
+
+| format | shape | split, steps per slice | single | multi-output |
+|---|---|---|---:|---:|
+| mxfp4 | 2048→8192 | 2, 16 | −4 % | |
+| mxfp4 | 4096→1024 | 4, 16 | −2 % | −6 % |
+| mxfp4 | 14336→1024 | 4, 56 | +3 % | −4 % |
+| mxfp4 | 8192→2048 | 2, 64 | +2 % | 0 % |
+| mxfp4 | 17408→2048 | 2, 136 | +7 % | +7 % |
+| q4_k | 14336→1024 | 4, 56 | +6 % | −6 % |
+| q4_k | 8192→2048 | 2, 64 | −2 % | +9 % |
+| q4_k | 17408→2048 | 2, 136 | +5 % | −4 % |
+| q6_k | 14336→1024 / 17408→2048 / 8192→2048 | 4, 56 / 2, 136 / 2, 64 | −5 / −3 / −2 % | −7 / −4 / +2 % |
+
+This also explains §139.4's CUDA losses on the RTX PRO 6000 (188 SMs): there [17408 → 5120] and [14336 → 4096] at 512 rows are
+split in two (160 / 128 tiles under a 188-tile wave; 136 / 112 steps per slice) and lost 8-9 % for Q4_K and MXFP4, while its
+unsplit [5120 → 17408] / [4096 → 14336] gained 3-18 % and its short slices ([5120 → 6144], [4096 → 4096]: 40 / 32 steps) 1-4 %.
+
+### 241.4 The rule
+
+`GraphLowerer.FetchAlways` sets `GEMM_FETCH_ALWAYS=1` in `Gemm2Macros` on the PTX target for MXFP4 and Q4_K weights, outside the
+expert-grouped and dual GEMMs (not measured), when the launch has no K split or its slices have at most 48 K steps. It fits every
+measured MXFP4 / Q4_K point of both GPUs except Q4_K [8192 → 2048] split (−2 %, 64 steps) and the multi-output launches of 56-136
+step slices (mixed signs). Q6_K (and the K-quants, FP8 and Q8_0 forms not measured) keep the conditional prefetch; so does
+Vulkan, where §139.4 found losses for MXFP4 and Q6_K at the same shapes that gained on CUDA. With the rule (`cuda_after.txt`, one
+run): MXFP4 [5120 → 17408] 688 µs, [4096 → 14336] 470 µs, [4096 → 4096] 149 µs, [14336 → 1024] (56 steps) 133 µs as before; Q6_K
+unchanged. CUDA MatMul / QuantFormat / F16Range / MultiGemm / DualGemm / Fusion / MatMulEpilogue tests pass (also with the native
+int8 GEMM off, so Q4_K runs gemm_cm2).
+
+Not done here: Ada (RTX 4090) and the Vulkan rule (#190's other parts; follow-up issue), and gpt-oss's MXFP4 expert GEMMs (`MoePrefill`
+runs on Vulkan only).
+
+## 242. CUDA prefill attention: the tail split is taken where the replayed block schedule gains ≥ 5 % (4 % above head size 128) — on the RTX PRO 6000 (188 SMs) no longer for 2,048 rows x 32 heads at head size 128 (the +1 to +5 % loss is gone), still for the shapes where it takes 5-12 % off (2026-11-30)
+
+Issue #205 (follow-up of §143.2 and §141.3). RTX PRO 6000 Blackwell Max-Q (188 SMs, 300 W, driver 610.57.04), nvcc 13.2, `bench/s58_attn`
+harness (now `PAST=<n>` at run time), minimum of three processes of 100 launches each in alternating order; plain grid against tail split of
+the same kernel source. Raw data and scripts: [`bench/results/s242/`](../bench/results/s242).
+
+### 242.1 What the split is worth on 188 SMs
+
+§143.2 measured one shape (32 heads x 16 tiles = 2.72 waves) and read it as a property of the card. It is a property of that shape: what
+the split can win is what the plain grid's last wave leaves idle. Change of the pass with the split, %, head size 128 / 256 after 2,048,
+6,144 and 14,336 keys; *gate* is the model's mean gain over these three depths (64 / 32 keys per tile):
+
+| heads x rows | waves | gate % | 2,048 | 6,144 | 14,336 | now |
+|---|---:|---:|---:|---:|---:|---|
+| 24 x 2,048 | 2.04 | 10.1 / 10.5 | +0.5 / -0.8 | -9.5 / -11.3 | -11.1 / -12.3 | split |
+| 32 x 2,048 | 2.72 | 3.7 / 4.4 | +5.3 / +1.6 | +1.1 / -2.0 | -0.3 / -2.2 | plain / split |
+| 24 x 2,560 | 2.55 | 0.7 / 1.3 | +3.9 / +1.9 | +3.6 / +2.4 | +4.2 / +3.1 | plain |
+| 40 x 2,048 | 3.40 | 8.6 / 9.1 | -1.8 / -1.6 | -4.6 / -5.8 | -6.3 / -6.5 | split |
+| 32 x 3,072 | 4.09 | 10.5 / 11.1 | -1.6 / -4.7 | -6.7 / -9.6 | -8.6 / -10.7 | split |
+| 48 x 2,048 | 4.09 | 11.7 / 12.2 | -4.5 / -5.7 | -7.9 / -9.4 | -9.6 / -10.6 | split |
+| 32 x 3,584 | 4.77 | 1.1 / 1.5 | +3.6 / +0.4 | +2.6 / -0.7 | +1.9 / -0.4 | plain |
+| 64 x 2,048 | 5.45 | 4.0 / 4.4 | +1.3 / -1.6 | -0.8 / -3.5 | -1.0 / -3.8 | plain / split |
+| 32 x 4,096 | 5.45 | 4.4 / 4.8 | +1.6 / -2.0 | -0.9 / -3.7 | -1.8 / -4.1 | plain / split |
+| 16 x 8,192 | 5.45 | 3.6 / 3.9 | +1.3 / -1.6 | -1.1 / -3.2 | -1.6 / -3.7 | plain |
+| 40 x 3,584 | 5.96 | -1.5 / -1.1 | +2.8 / +2.0 | +2.0 / +0.9 | +1.6 / +0.7 | plain |
+| 48 x 3,584 | 7.15 | 6.3 / 6.6 | -1.3 / -2.2 | -3.6 / -5.2 | -4.9 / -6.1 | split |
+| 32 x 2,048, 82 SMs (§141.3, not re-run) | 6.24 | 7.0 / 7.4 | -1.9 / -5.3 | -4.3 / -7.7 | -5.4 / -8.5 | split |
+
+Two things make up the difference between model and measurement:
+
+* The tail kernel itself: forced to split nothing it is 1-2 % slower at head size 128 (other code around the key loop: it scales with
+  the keys, so it is not the plan) and 0-1.5 % faster at 256. A device-side cost term cannot recover that, so the decision has to choose the kernel.
+* The rest. The model's exact replay of the scheduler follows the measured change with a nearly constant offset: at head size 128 3-5 points on 188
+  and 82 SMs, at 256 0-4. The *fluid* estimate the blocks use to choose among the candidates does not (32 x 2,048 on 188 SMs after 14K keys: -9.1 %
+  predicted, -5.3 % replayed, -0.2 % measured; 48 x 2,048: -7.3 / -13.9 / -9.4 %). So a threshold on the device-side prediction
+  separates nothing: it would remove the 82-SM gains (-2.3 to -4.3 % predicted) before the losses here.
+
+Not kept: dropping the two-piece candidates, which are the picks behind the losses at 2K-4K keys (32 x 2,048, forced plans at 2K keys:
+no split +1.9 %, two pieces +3.8 / +4.2 %, three +2.1 / +0.9 %): over 1,200 shapes on eight SM counts the replayed mean gain falls by
+0.4-0.9 points where the two-piece plans occur.
+
+### 242.2 The rule
+
+`TailSplitModel` (Sharplight.Shaders) is a host copy of the device plan (candidates, fluid choice) plus the exact replay of the chosen plan, as
+`bench/s141_tail_sim.py` has it. `NativeTailPays` takes the split for a pass of n query tiles when the mean gain after 2,048, 6,144 and
+14,336 keys (n_past is not known when the launch is chosen) is at least 5 % at head sizes up to 128 and 4 % above. It is decided per tile
+count, so one model's 2,048-row and shorter passes can differ; where no count pays, neither the variant nor its scratch exists. The waves bound (8)
+stays. The kernel is unchanged, so passes that split run exactly what they ran before. `SHARPLIGHT_ATTN_TAIL=1` forces the split (as before this
+change), `=0` turns it off. The five shapes 24 x 2,048, 24 x 2,560, 32 / 40 / 48 x 3,584 were measured after the thresholds were set and fall on
+the right side. Known cost of the thresholds: 1-2 % at depth given up at head size 128 and 5.45 waves, for +1.3 to +1.6 % not lost at 2K keys; and head size 256 with 32 x 2,048 keeps
++1.6 % at 2K keys for -2 % from 6K. 16 x 8,192 at head size 256 (3.9 %) misses the gate by 0.1 point and gives up 2-4 %.
+
+On 82 SMs the rule keeps 2,048 rows x 32 heads (7.0 / 7.4 %), the shape of §141.3. It is not re-measured on that card. 128 SMs (RTX 4090), 32 heads: exactly 4
+waves, gate -3.0 %, so the split is off there by the model only.
+
+### 242.3 Whole model
+
+Qwen3-8B-FP8, `--bench 8192 --ctx 8448`, `SHARPLIGHT_CUDA_PROFILE=1`, three rotated runs, `attn_prefill_native` over 36 layers:
+
+| | passes 1-3 | pass 4 | total, three runs |
+|---|---:|---:|---|
+| `SHARPLIGHT_ATTN_TAIL=0` | 52.8 / 53.4 / 53.9 | 39.2 / 39.6 / 40.0 | 91.9 / 93.0 / 93.8 |
+| `SHARPLIGHT_ATTN_TAIL=1` (the old default) | 54.3 / 55.3 / 55.8 | 39.0 / 39.6 / 39.8 | 93.3 / 94.9 / 95.6 |
+| default | 53.2 / 53.8 / 54.0 | 39.4 / 39.8 / 40.0 | 92.6 / 93.6 / 94.1 |
+
+The default is the plain kernel here. It takes 0.7-1.5 ms (0.8-1.6 %) off the old default's attention in each round, 0.3 % of the prefill; the prefill times
+(390-401 ms) drift by more than that.
+
+### 242.4 Tests
+
+`NativeAttentionTailSplitMatchesTheGeneratedKernel` also runs 40 heads x 2,048 rows (split on 188 SMs) and 16 x 2,560 (split by the model on 128 and 82 SMs), and compares the
+second pass, the one that splits, at 6e-5 instead of 5e-3: its outputs are a few 1e-4, so a merge with a 1.5x wrong normalization
+passed before and fails now. With that merge the 40-head cases fail by default and the 32- and 40-head cases with
+`SHARPLIGHT_ATTN_TAIL=1`, so the gate selects what it says. `TailSplitModelTests` (no GPU) pins the decisions above. Sharplight.Cuda.Tests `*Attention*` 17 / 0
+failed (default, `=0`, `=1`); Sharplight.Vulkan.Tests `*Attention*` and `TailSplitModelTests` on CUDA 130 / 0.
+
+### 242.5 Reproduce
+
+```bash
+NVCC=~/.local/cuda-13.2/bin/nvcc bench/results/s242/kernel.sh 188
+python3 bench/s141_tail_sim.py --slots 82,188 [--keys 32]
+```

@@ -3,10 +3,11 @@
 
 The blocks of a launch start in grid order (longest query tiles first), each on the SM slot that frees first. This script replays that
 greedily (exact) and with the kernel's fluid estimate, for the kernel's eight candidate plans, and prints the makespan of the plain grid
-against the plan the kernel would pick (relative to the ideal total / slots). Costs are in key tiles (64 keys) per block, plus C0 per
-block and EX per split piece (the merge), as in the kernel.
+against the plan the kernel would pick (relative to the ideal total / slots). Costs are in key tiles (--keys) per block, plus C0 per
+block and EX per split piece (the merge), as in the kernel. "gate" is the mean gain after 2,048 / 6,144 / 14,336 keys that decides whether the
+lowering takes the split (TailSplitModel.Gain: at least 5 % at head sizes up to 128 / 64 keys per tile, 4 % above / 32; section 242).
 
-usage: s141_tail_sim.py [--slots 82,188] [--heads 32] [--rows 2048] [--past 0,2048,6144,14336]
+usage: s141_tail_sim.py [--slots 82,188] [--heads 32] [--rows 2048] [--past 0,2048,6144,14336] [--keys 64]
 """
 import argparse
 import heapq
@@ -60,25 +61,41 @@ def fluid(kts, heads, ks, slots):
     return span
 
 
+def replay(kts, heads, slots):
+    """Plain makespan, the makespan of the plan the fluid estimate picks, and that plan."""
+    cap = (len(kts) + 1) // 2
+    plain = [1] * len(kts)
+    plans = [p for p in (plan(kts, heads, slots, k, m, cap) for k, m in CANDIDATES) if p is not None]
+    pick = min(plans, key=lambda p: fluid(kts, heads, p, slots))
+    return exact(costs(kts, heads, plain), slots), exact(costs(kts, heads, pick), slots), pick
+
+
+def gate(slots, heads, rows, bc):
+    gains = []
+    for past in (2048, 6144, 14336):
+        a, b, _ = replay(tiles((rows + 127) // 128 * 128, past, bc=bc), heads, slots)
+        gains.append(1 - b / a)
+    return sum(gains) / len(gains)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--slots", default="82,188")
     ap.add_argument("--heads", default="32")
     ap.add_argument("--rows", default="2048")
     ap.add_argument("--past", default="0,2048,6144,14336")
+    ap.add_argument("--keys", type=int, default=64)
     a = ap.parse_args()
     for slots in map(int, a.slots.split(",")):
         for heads in map(int, a.heads.split(",")):
             for rows in map(int, a.rows.split(",")):
+                g = gate(slots, heads, rows, a.keys)
+                print(f"slots {slots} heads {heads} rows {rows}: gate {100 * g:.1f} % -> {'split' if g >= (0.05 if a.keys >= 64 else 0.04) else 'plain'}")
                 for past in map(int, a.past.split(",")):
-                    kts = tiles(rows, past)
-                    cap = (len(kts) + 1) // 2
-                    plain = [1] * len(kts)
-                    ideal = sum(costs(kts, heads, plain)) / slots
-                    plans = [p for p in (plan(kts, heads, slots, k, m, cap) for k, m in CANDIDATES) if p is not None]
-                    pick = min(plans, key=lambda p: fluid(kts, heads, p, slots))
-                    print(f"slots {slots} heads {heads} rows {rows} past {past}: plain {exact(costs(kts, heads, plain), slots) / ideal:.3f}"
-                          f" -> tail {exact(costs(kts, heads, pick), slots) / ideal:.3f} (pieces {pick})")
+                    kts = tiles(rows, past, bc=a.keys)
+                    ideal = sum(costs(kts, heads, [1] * len(kts))) / slots
+                    plain, tail, pick = replay(kts, heads, slots)
+                    print(f"slots {slots} heads {heads} rows {rows} past {past}: plain {plain / ideal:.3f} -> tail {tail / ideal:.3f} (pieces {pick})")
 
 
 if __name__ == "__main__":

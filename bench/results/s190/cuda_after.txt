@@ -1,0 +1,20 @@
+after [5120→17408] mxfp4 gemm_cm2 688.4
+after [17408→5120] mxfp4 gemm_cm2 639.3
+after [4096→14336] mxfp4 gemm_cm2 469.9
+after [14336→4096] mxfp4 gemm_cm2 495.7
+after [4096→4096] mxfp4 gemm_cm2 148.6
+after [5120→6144] mxfp4 split-k gemm_cm2 256.2
+after [14336→1024+1024+1024] mxfp4 split-k gemm_cm2 444.5
+after [14336→1024] mxfp4 split-k gemm_cm2 132.7
+after [4096→1024+1024+1024] mxfp4 split-k gemm_cm2 121.7
+after [4096→1024] mxfp4 split-k gemm_cm2 41.1
+after [5120→17408] q6_k gemm_cm2 896.0
+after [17408→5120] q6_k gemm_cm2 872.7
+after [4096→14336] q6_k gemm_cm2 533.8
+after [14336→4096] q6_k gemm_cm2 580.9
+after [4096→4096] q6_k gemm_cm2 165.6
+after [5120→6144] q6_k split-k gemm_cm2 315.1
+after [14336→1024+1024+1024] q6_k split-k gemm_cm2 540.1
+after [14336→1024] q6_k split-k gemm_cm2 153.3
+after [4096→1024+1024+1024] q6_k split-k gemm_cm2 143.7
+after [4096→1024] q6_k split-k gemm_cm2 40.7
