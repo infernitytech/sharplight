@@ -28074,7 +28074,7 @@ Result: no GEMM store change. The issue's two forms (row stride through `Y_STRID
 index) stay unbuilt until a model with a GEMM-fed, single-reader, static-shape concatenation slice at batch > 1 turns up; rerun
 `matmul_concats.py` on new survey models to find one.
 
-## 245. AQLM products on the CPU (#520): codebook vectors decoded in registers — one row 5.5x (1x16) to 30x (4x8) faster per core, TinyLlama AQLM 1x16 decodes 1.4x faster than before and 2.3x the dense path; no table-lookup form (Ryzen 9 7950X) (2026-11-30)
+## 245. AQLM products on the CPU (#520): codebook vectors decoded in registers — one row 5.4x (1x16) to 30x (4x8) faster per core, TinyLlama AQLM 1x16 decodes 1.4x faster than before and 2.3x the dense path; no table-lookup form (Ryzen 9 7950X) (2026-11-30)
 
 `CodebookMatMulOp` decoded four weight rows into f32 scratch (90 KB for 5632 columns, beyond L1) and ran `Simd.Dot4`. Up to two
 activation rows now go through `CodebookKernels.Dot4x512 / x256 / x128`: the vectors of four rows are loaded by code, widened and
@@ -28087,16 +28087,17 @@ multiplied in registers, nothing is written. What made the difference:
 - More rows than two decode into scratch in chunks of 1024 columns (L1) with the same loads, then `Simd.Dot4x2`. On the x86 v128 tier, whose
   f32 dots are scalar, every row count uses the register form.
 
-`SHARPLIGHT_BENCH=1` `CodebookMatMulTests.OneRowTime`, [2048 x 5632], one thread, µs (minimum of 50; before → now; the machine was shared):
+`SHARPLIGHT_BENCH=1` `CodebookMatMulTests.OneRowTime`, [2048 x 5632], one thread, µs (minimum of 50, best of several runs; before → now; the machine was shared):
 
 | codebooks | AVX-512, 1 row | AVX2, 1 row | v128, 1 row | AVX-512, 2 rows | AVX-512, 13 rows |
 |---|---|---|---|---|---|
-| 1x65536 | 4196 → 768 | 4626 → 817 | 9063 → 1640 | 4602 → 1451 | 8405 → 4844 |
-| 1x4096 | 3962 → 577 | 4487 → 594 | 9842 → 703 | 4506 → 1171 | 8339 → 3764 |
-| 1x256 | 3474 → 350 | 4006 → 346 | 8857 → 505 | 3840 → 729 | 8041 → 3570 |
-| 2x256 | 19573 → 738 | 23570 → 749 | 26393 → 1019 | 19978 → 1451 | 24292 → 4142 |
-| 4x256 | 43556 → 1478 | 54033 → 1395 | 48521 → 2077 | 43446 → 2999 | 48545 → 5500 |
-| 2x65536 | 26497 → 1637 | 30723 → 1759 | 29798 → 3431 | 27392 → 3472 | 31863 → 6927 |
+| 1x65536 | 4196 → 773 | 4626 → 803 | 9063 → 1601 | 4602 → 1464 | 8405 → 5424 |
+| 1x4096 | 3962 → 594 | 4487 → 585 | 9842 → 689 | 4506 → 1200 | 8339 → 4482 |
+| 1x256 | 3474 → 373 | 4006 → 363 | 8857 → 521 | 3840 → 755 | 8041 → 4267 |
+| 2x256 | 19573 → 739 | 23570 → 750 | 26393 → 1117 | 19978 → 1471 | 24292 → 4968 |
+| 4x256 | 43556 → 1462 | 54033 → 1460 | 48521 → 2078 | 43446 → 2941 | 48545 → 6362 |
+| 2x4096 | 20609 → 1133 | 24010 → 1146 | 25083 → 2188 | 21294 → 2287 | 25595 → 6649 |
+| 2x65536 | 26497 → 1669 | 30723 → 1802 | 29798 → 3679 | 27392 → 3177 | 31863 → 7606 |
 
 TinyLlama-1.1B AQLM 1x16, `AqlmCodebookTests.TinyLlamaKeepsTheDensePerplexity` with `SHARPLIGHT_CPU_PROFILE=min`: sum of the 308 codebook
 products 756 → 243 ms (1 thread; the dense products ~440), 104 → 55 ms (12), 100 → 55 ms (16). CLI, 642-token prompt, 33 tokens,
