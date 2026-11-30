@@ -4986,9 +4986,21 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   (reference 45729 / 91454) at a chamfer distance of 3e-7, mean colour 0.5 above trimesh's truncated one. Assets: artifact
   `models/triposr-photo-reference-issue-288.tar.gz` (`sharplight-photo/` with the photo, `matte.u8`, `cutout.png` and the reference; extract into
   `~/models/3d/TripoSR`); `SHARPLIGHT_TRIPOSR_WRITE_CUTOUT=1` rewrites the matte / cut-out, `SHARPLIGHT_TRIPOSR_MATTING=RMBG-2.0` takes another
-  folder under `~/models/vision`. Checked on the CPU only so far (fedora-ws without a free GPU); on a GPU the matte may move a few levels (the test
-  allows 3) and the mesh is then generated from that matte.
-- **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s.
+  folder under `~/models/vision`. On a GPU the test computes the matte there (3 levels of difference from the stored CPU matte allowed) and
+  generates the mesh from that matte. Measured on an RTX 4090 (#300, 2026-11-30; two runs per provider with identical numbers apart from the times;
+  no bound changed):
+
+  | Provider | Matte vs `matte.u8` (786432 pixels) | Image prepared from it (1461612 bytes) | Triplanes (reference's prepared image) | 256³ mesh, vertices / triangles (reference 45729 / 91454) | Chamfer | Matte, 1st / 2nd call | Photo + matte to mesh, 1st / 2nd call |
+  |---|---|---|---|---|---|---|---|
+  | Vulkan | 2 pixels, 1 level | 1 byte, 1 level | 1.2e-6 | 45720 / 91436 | 1.05e-5 | 0.54-0.62 / 0.43-0.47 s | 0.51-0.53 / 0.50-0.52 s |
+  | CUDA | identical | identical | 1.2e-6 | 45728 / 91452 | 1.9e-7 | 0.38-0.39 / 0.50-0.51 s | 0.56-0.58 / 0.55 s |
+
+  Vulkan's larger chamfer comes from the matte, not from the generation: the CPU provider fed the Vulkan matte gives the same 45720 / 91436 at
+  1.05e-5. The crop box is the same, so a single byte of the prepared image moved by one level is what moves the surface. The mean
+  colour is 0.5 above trimesh's on both, as on the CPU. The times exclude loading the models (the first calls include graph compilation that is not
+  cached); other jobs were using the CPU (load 18-23 on 32 threads), which the host's share (preprocessing, sampling, marching cubes) sees.
+- **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s. RTX 4090 (chair, #300, with
+  other jobs on the CPU): Vulkan 0.50-0.53 s, CUDA 0.65-0.79 s; CPU (Ryzen 7950X, same load): 14.8-21.8 s.
 - **References**: `tools/triposr-reference.py SRC MODEL_DIR IMAGE` (a checkout of github.com/VAST-AI-Research/TripoSR; torch, transformers
   4.x (5.x renamed the ViT modules), omegaconf, einops, trimesh, scikit-image; torchmcubes and rembg are stubbed) writes
   `sharplight-reference/` next to the weights; `Sharplight.Vision.Tests` `TripoSrTests` reads it (`~/models/3d/TripoSR`). The chair reference is the
