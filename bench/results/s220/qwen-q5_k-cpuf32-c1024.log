@@ -1,0 +1,7 @@
+device: cpu:0 AMD EPYC 7663 56-Core Processor (Cpu, 119209 MiB)
+sequence 0: 1023 tokens, mean NLL 3.08196, PPL 21.8010
+sequence 1: 1023 tokens, mean NLL 3.02411, PPL 20.5758
+sequence 2: 1023 tokens, mean NLL 2.81039, PPL 16.6164
+sequence 3: 1023 tokens, mean NLL 2.79999, PPL 16.4444
+4 sequences of 1024 tokens (4096 tokens of text), steps of 1024 rows: 4092 predictions, mean NLL 2.92911, PPL 18.7110
+argmax hash ccba00f05f34196a
