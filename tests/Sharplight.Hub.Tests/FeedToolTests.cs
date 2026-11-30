@@ -58,6 +58,29 @@ public sealed class FeedToolTests
     }
 
     [Fact]
+    public void Overlay_RatingsMergeFieldByField_AndAreValidated()
+    {
+        var overlay = new FeedOverlay
+        {
+            Models = new Dictionary<string, FeedOverlayPackage> { ["m"] = new() { Ratings = new PackageRatings { Quality = 70, Speed = 3 } } },
+            Packages = new Dictionary<string, FeedOverlayPackage>
+            {
+                ["m.iq2"] = new() { Ratings = new PackageRatings { Speed = 4 } },
+                ["m.q8"] = new() { Summary = "Q8." },
+            },
+        };
+
+        Assert.Null(overlay.Validate());
+        Assert.Equal(new PackageRatings { Quality = 70, Speed = 4 }, overlay.For("m", "m.iq2")!.Ratings);
+        Assert.Equal(new PackageRatings { Quality = 70, Speed = 3 }, overlay.For("m", "m.q8")!.Ratings);
+        Assert.Contains("models.bad", new FeedOverlay { Models = new Dictionary<string, FeedOverlayPackage> { ["bad"] = new() { Ratings = new PackageRatings { Speed = 6 } } } }.Validate(), StringComparison.Ordinal);
+        Assert.Contains("packages.bad", new FeedOverlay { Packages = new Dictionary<string, FeedOverlayPackage> { ["bad"] = new() { Ratings = new PackageRatings { Quality = -1 } } } }.Validate(), StringComparison.Ordinal);
+
+        // The repository's overlay is valid, and its ratings reach the manifest.
+        Assert.Null(Overlay().Validate());
+    }
+
+    [Fact]
     public void Manifest_ComesFromCatalogEntryAndOverlay()
     {
         var entry = Catalog().Entries.Single(candidate => candidate.Id == "whisper-tiny");
@@ -80,10 +103,13 @@ public sealed class FeedToolTests
         Assert.Equal("silero-vad-v5.onnx", dependency.Id);
         Assert.True(dependency.IsRequired);
         Assert.Equal("verified", manifest.Verification!.Level);
+        Assert.Equal(PackageSpeedRatings.VeryFast, manifest.Ratings?.Speed);
+        Assert.NotNull(manifest.Ratings?.Quality);
 
         // The manifest round-trips through the feed reader.
         var parsed = FeedJson.ReadManifest(FeedJson.Write(manifest, FeedJsonContext.Default.PackageManifest));
         Assert.Equal(manifest.Id, parsed.Id);
+        Assert.Equal(manifest.Ratings, parsed.Ratings);
     }
 
     [Fact]

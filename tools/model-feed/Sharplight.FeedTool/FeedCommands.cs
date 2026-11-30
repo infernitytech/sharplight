@@ -327,13 +327,21 @@ internal sealed class FeedCommands
             return new FeedOverlay();
         }
 
+        FeedOverlay overlay;
         try
         {
-            return JsonSerializer.Deserialize(File.ReadAllBytes(path), FeedToolJsonContext.Default.FeedOverlay) ?? new FeedOverlay();
+            overlay = JsonSerializer.Deserialize(File.ReadAllBytes(path), FeedToolJsonContext.Default.FeedOverlay) ?? new FeedOverlay();
         }
         catch (JsonException exception)
         {
             throw new InvalidDataException($"{path} is not a valid feed overlay: {exception.Message}", exception);
         }
+
+        if (overlay.Validate() is { } problem)
+        {
+            throw new InvalidDataException($"{path} is not a valid feed overlay: {problem}.");
+        }
+
+        return overlay;
     }
 }
