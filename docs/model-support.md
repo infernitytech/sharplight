@@ -5312,11 +5312,33 @@ max abs error (values up to 4-6; the same three clips):
 | `matrix_f16` disabled (f32 products) | 2.9e-6 - 4.8e-6 / 3.0e-6 - 4.3e-6 | 5.8e-5 - 7.0e-5 / 4.4e-5 - 1.1e-4 |
 
 The drift of the CTC revision (up to 3.1 % of the largest value, on the 29 s clip) comes from the f16 GEMM activations, which it amplifies far
-more than the RNN-T revision; the graph itself is as exact as the CPU's. The default keeps the f16 GEMMs: without them the 29 s window takes
-17.5 instead of 7.5 ms on Vulkan and 14.1 instead of 6.9 ms on CUDA, for the same text. (Marking the encoder's matmuls `f32_activations`
-makes Vulkan exact at 10.7 ms; CUDA's native f16 GEMM serves marked matmuls too, so it does not help there. See the follow-up #455.)
-`EncoderMatchesReference` therefore allows 5e-2 for the CTC revision on GPUs (5e-3 for the other GigaAM checkpoints, #278) and
-`GpuEncoderMatchesReferenceWithF32Products` checks 1e-4 relative. #278 repeated it on CUDA on an RTX PRO 4500 Blackwell: ids and text identical
+more than the RNN-T revision; the graph itself is as exact as the CPU's. **Decision (#455):** the
+Zapformer's matmuls are not marked `f32_activations`. Callers who want f32-accurate encoder values use the existing `MatrixPrecision.Full`
+(`TaskLoadOptions`, hosting `matrixPrecision`, CLI `--matrix-precision`), which runs the 16-bit weights on the split-f16 GEMM on both providers; CUDA's
+native f16 GEMM stands back there, so it needs no rule of its own. The measurements (RTX PRO 6000, CTC revision; encoder pass ms is the mean of 50):
+
+| | Vulkan error | Vulkan 11 s (jfk) / 29 s pass | CUDA error | CUDA 11 s (jfk) / 29 s pass |
+|---|---|---|---|---|
+| default | 1.0e-2 - 0.114 | 4.9 / 9.0 ms | 9.3e-3 - 0.147 | 7.9 / 8.2 ms |
+| all matmuls marked, native f16 GEMM still serving them (as #420) | 4.9e-5 - 8.6e-5 | 5.8 / 12.2 ms | 5.9e-3 - 4.7e-2 | 7.9 / 9.0 ms |
+| all matmuls marked, native f16 GEMM refusing them | same | same | 3.9e-5 - 7.1e-5 | 6.9 / 11.9 ms |
+| `MatrixPrecision.Full` | 4.9e-5 - 8.6e-5 | 5.7 / 12.5 ms | 3.9e-5 - 7.1e-5 | 6.8 / 11.9 ms |
+
+- Text: 100 variants of each of jfk, LibriSpeech, the Russian example and the German clip (the clean clip, then white noise at 5 - 27.5 dB SNR,
+  random gain; 400 per revision and provider). Against `Full` the default changes 3 of 400 CTC texts per provider (one character each) and
+  1 (Vulkan) / 3 (CUDA) of 400 RNN-T texts; the character error rate against the clean clip's text is the same (CTC 4.243 % vs 4.244 %,
+  RNN-T 6.309 / 6.317 % vs 6.308 %). `Full` gives identical texts on Vulkan and CUDA for all 800.
+- Cost end to end (features, encoder, decoding; median): CTC 29 s window 13.7 → 17.4 ms (Vulkan) and 13.3 → 16.3 ms (CUDA), 11 s window
+  6.9 → 7.8 and 10.0 → 8.8 ms; RNN-T 29 s 74.1 → 74.5 and 45.9 → 49.8 ms. A mark would also take int8 activations away from q8 packages.
+- A partial mark does not help: the drift comes from everywhere. On the 29 s clip (0.114 unmarked), marking only one group of projections
+  leaves 0.028 (attention `o`) to 0.14 (both feed-forwards), whichever group it is.
+- The native f16 GEMM also serves marked products whose plan is the f32 SIMT GEMM (grids too small for the split form, here attention `o`
+  and the convolution module's `out`), so gating it by `SplitActivationsOnly` alone is not enough; on CUDA's 11 s window it is slower than
+  the GEMMs it replaces (default precision 7.9 → 6.2 ms without it, from 600 rows it wins), a threshold question of its own (#559).
+
+`EncoderMatchesReference` therefore keeps 5e-2 for the CTC revision on GPUs (5e-3 for the other GigaAM checkpoints, #278);
+`GpuEncoderMatchesReferenceAtFullPrecision` and
+`GpuEncoderMatchesReferenceWithF32Products` check 1e-4 relative. #278 repeated it on CUDA on an RTX PRO 4500 Blackwell: ids and text identical
 on all clips, encoder 1.1e-3 - 1.3e-3 (v4) and 9.3e-3 - 4.4e-2 (v4-ctc) at the default precision, 3.0e-6 - 5.2e-6 and 3.9e-5 - 1.4e-4 with f32
 products; the `.slm` packages of v4, v4-ctc and Multilingual-v2 transcribe jfk like their sources on CUDA too.
 Tests: `GigaAmParityTests`, `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources` (CPU and GPU rows). Catalog:
