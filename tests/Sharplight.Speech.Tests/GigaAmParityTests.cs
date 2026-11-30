@@ -89,13 +89,14 @@ public sealed class GigaAmParityTests
     /// <summary>
     /// The encoder output matches the reference encoder (relative to its largest value) at the default precision. On GPUs with tensor cores
     /// the f16 weights take GEMMs with f16 activations, which the CTC revision amplifies (up to 3.1 % of the largest value on an RTX PRO 6000,
-    /// #271; its tokens and text are still exact): only that checkpoint has a wider GPU bound, and
-    /// <see cref="GpuEncoderMatchesReferenceWithF32Products"/> checks the graph itself tightly.
+    /// #271) and which move Multilingual-v2 by up to 2.1e-3 relative (RTX 4090 Vulkan; 1.2e-3 on CUDA, #278); tokens and text stay exact.
+    /// The GPU bound is 5e-2 for the CTC revision and 5e-3 otherwise; <see cref="GpuEncoderMatchesReferenceWithF32Products"/> checks the
+    /// graph itself tightly.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
     public void EncoderMatchesReference(string name, string clip, string device)
-        => CheckEncoder(name, clip, device, device != "cpu" && name == "GigaAM-v4-ctc" ? 5e-2 : 1e-3);
+        => CheckEncoder(name, clip, device, device == "cpu" ? 1e-3 : name == "GigaAM-v4-ctc" ? 5e-2 : 5e-3);
 
     /// <summary>Without the f16 tensor-core GEMMs, the GPU encoder matches the reference as closely as the CPU's.</summary>
     [Theory]
