@@ -18792,6 +18792,10 @@ plain compiles too, would close that gap; both are left open.
 
 Update (#102, #79): plain SPIR-V compiles now take the explicit `MQ_FMA_CHAIN` form too, so plain and row-invariant
 single-row kernels are the same `precise` code on every driver, and the plain-compile comparison runs on every vendor.
+Verified on fedora-blackwell (#225, main 9adcf7fd8): all 287 `RowInvarianceTests` cases pass, none skipped, on Mesa RADV
+(26.1.6, the Ryzen 9 9950X's integrated GPU, `SHARPLIGHT_VK_DEVICES=0`), NVIDIA Vulkan (RTX PRO 6000, driver 610.57.04,
+`SHARPLIGHT_VK_DEVICES=1`) and CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`). So the RADV limit above is gone for these kernels. The
+end-to-end `VerificationRowInvarianceTests` was not run on RADV.
 
 CUDA (same lowering, Slang → CUDA C++ → NVRTC) needed no change: on main, all K-quant cases already pass there, including
 the comparison with the plain compile. With the explicit form, its rows still agreed with each other but no longer with
