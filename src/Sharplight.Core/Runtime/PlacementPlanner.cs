@@ -58,7 +58,7 @@ public static class PlacementPlanner
         var sparseBytes = stream && CompiledModel.SparseExpertRows > 0 && options.Devices.Any(d => d.Device.StreamsSelectedExperts)
             ? SparseExpertBytes(graph, groupOf, CompiledModel.SparseExpertRows) : [];
         var groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, stream, sparseBytes, options, slots.Count, fallbackSlot, out long[] used);
-        var diskGroups = DiskExpertGroups(groupDevice, groupBytes, options, fallbackSlot, splitExperts, used);
+        var diskGroups = DiskExpertGroups(groupDevice, groupBytes, mappedBytes, transfers, options, fallbackSlot, splitExperts, used);
         bool diskSparse = false;
         // GPUs that stream from the expert cache's slots run the disk layers' large passes too: the placement made for streaming stands.
         bool diskStream = diskGroups.Count > 0 && stream && options.Compile.DiskExperts is { PrefillsOnDevices: true }
@@ -113,9 +113,12 @@ public static class PlacementPlanner
     /// <summary>
     /// The routed-expert groups on a CPU fallback that stay on disk (<see cref="CompileOptions.DiskExperts"/>): all of them when the store
     /// decides that they do not fit host memory beside the CPU's other weights and state (or the cache asked for is smaller), else none.
+    /// Lookup tables the CPU reads from the mapped file do not count: a token gathers a few rows of them, and the pages it touched are
+    /// reclaimable (a 27 GiB n-gram table left a 1 GiB cache; docs/benchmarks.md section 230).
+    /// The values the CPU's expert groups exchange with the rest of the graph do (each layer keeps its own).
     /// </summary>
-    private static HashSet<string> DiskExpertGroups(Dictionary<string, int> groupDevice, Dictionary<string, long> groupBytes, PlacementOptions options, int fallbackSlot,
-        bool splitExperts, long[] used)
+    private static HashSet<string> DiskExpertGroups(Dictionary<string, int> groupDevice, Dictionary<string, long> groupBytes, Dictionary<string, long> mappedBytes,
+        Dictionary<string, long> transfers, PlacementOptions options, int fallbackSlot, bool splitExperts, long[] used)
     {
         if (options.Compile.DiskExperts is not { } store || !splitExperts || options.Fallback is not { } fallback || fallback.Device.Info.Kind != DeviceKind.Cpu)
         {
@@ -124,7 +127,9 @@ public static class PlacementPlanner
 
         var groups = groupDevice.Where(kv => kv.Value == fallbackSlot && IsExpertGroup(kv.Key)).Select(kv => kv.Key).ToHashSet();
         long expertBytes = groups.Sum(g => groupBytes[g]);
-        long otherBytes = Math.Max(0, used[fallbackSlot] - expertBytes);
+        long tableBytes = fallback.Device.UsesMappedWeightsInPlace
+            ? groupDevice.Where(kv => kv.Value == fallbackSlot && IsTableGroup(kv.Key)).Sum(kv => mappedBytes.GetValueOrDefault(kv.Key)) : 0;
+        long otherBytes = Math.Max(0, used[fallbackSlot] - expertBytes - tableBytes) + groups.Sum(g => transfers.GetValueOrDefault(g));
         long available = fallback.MemoryLimit ?? fallback.Device.AvailableMemory;
         return store.Decide(expertBytes, otherBytes, available) ? groups : [];
     }

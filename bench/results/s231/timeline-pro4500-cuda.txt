@@ -1,0 +1,55 @@
+== main (7a3f595c), one layer from qkv
+steps 51 min span us 3094.2 median 3128.8 kernels/step 363
+    0.00   21.47 matvec_sk_multi      s20 g2304 b256
+   21.66    0.67 main_0               s20 g6 b256
+   21.70    0.70 main_0               s24 g6 b256
+   21.82    0.86 main_0               s22 g108 b256
+   22.88    0.93 main_0               s20 g108 b256
+   23.46    3.10 main_0               s20 g32 b128
+   26.78    7.81 matvec_sk            s20 g1536 b128
+   34.78    1.38 main_0               s20 g1 b256
+   36.35   36.00 matvec_sk            s20 g8192 b128
+   72.51   20.32 matvec_sk            s20 g1536 b128
+   93.02    1.47 main_0               s20 g1 b256
+   94.69   21.50 matvec_sk_multi      s20 g2304 b256
+first kernels
+    0.00    0.74 main_0               s18 g1 b256
+    1.47    0.77 main_0               s19 g1 b256
+    3.36    1.12 main_0               s20 g12 b256
+   37.09    0.51 main_0               s21 g1 b256
+   39.17    0.90 main_0               s18 g1 b256
+   39.20    0.99 main_0               s19 g1 b256
+   39.33    1.50 main_0               s20 g1 b256
+   41.15   21.82 matvec_sk_multi      s20 g2304 b256
+   59.84    1.86 main_0               s22 g1 b256
+   59.94    1.31 main_0               s23 g1 b256
+   59.97    1.31 main_0               s21 g1 b256
+   63.30    0.83 main_0               s20 g6 b256
+
+== permuted-concat-slices.patch (rotary K in the present slice, past copy at the rotary's level, write group)
+steps 51 min span us 3092.7 median 3137.8 kernels/step 363
+    0.00   21.44 matvec_sk_multi      s20 g2304 b256
+   21.66    0.61 main_0               s20 g6 b256
+   22.08    0.61 main_0               s24 g6 b256
+   22.18    1.18 main_0               s25 g108 b256
+   22.21    1.15 main_0               s22 g96 b256
+   23.68    2.98 main_0               s20 g32 b128
+   26.85    8.22 matvec_sk            s20 g1536 b128
+   35.23    1.41 main_0               s20 g1 b256
+   36.83   36.00 matvec_sk            s20 g8192 b128
+   73.02   19.68 matvec_sk            s20 g1536 b128
+   92.90    1.41 main_0               s20 g1 b256
+   94.53   21.50 matvec_sk_multi      s20 g2304 b256
+first kernels
+    0.00    0.77 main_0               s18 g1 b256
+    1.41    0.80 main_0               s19 g1 b256
+    2.46    0.83 main_0               s19 g96 b256
+    3.14    1.12 main_0               s20 g12 b256
+    4.45    0.80 main_0               s20 g96 b256
+   40.64    0.48 main_0               s21 g1 b256
+   41.47    0.96 main_0               s21 g96 b256
+   43.68    0.77 main_0               s18 g1 b256
+   43.71    0.86 main_0               s19 g1 b256
+   43.84    1.50 main_0               s20 g1 b256
+   45.66   21.63 matvec_sk_multi      s20 g2304 b256
+   64.29    1.82 main_0               s22 g1 b256

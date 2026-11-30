@@ -162,11 +162,33 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NoExpertSum { get; } = IsSet("SHARPLIGHT_NO_EXPERT_SUM");
 
+    /// <summary>
+    /// Keeps a Softmax, the Mul of its probabilities and the ReduceSum over the softmax axis (a convex combination, RAFT's mask
+    /// upsampling) in separate launches instead of one <c>softmax_wsum</c> (<c>SHARPLIGHT_NO_SOFTMAX_WSUM=1</c>, #425).
+    /// </summary>
+    public static bool NoSoftmaxWeightedSum { get; } = IsSet("SHARPLIGHT_NO_SOFTMAX_WSUM");
+
+    /// <summary>Keeps large bmm grids on 64 x 64 tiles instead of 128 x 128 ones (<c>SHARPLIGHT_NO_BMM_LARGE_TILES=1</c>, #425).</summary>
+    public static bool NoBmmLargeTiles { get; } = IsSet("SHARPLIGHT_NO_BMM_LARGE_TILES");
+
     /// <summary>Keeps the router's softmax, top-k and weight normalization in separate launches (<c>SHARPLIGHT_NO_ROUTER_FUSION=1</c>).</summary>
     public static bool NoRouterFusion { get; } = IsSet("SHARPLIGHT_NO_ROUTER_FUSION");
 
     /// <summary>The router top-k keeps per-lane sorted lists instead of its row in registers (<c>SHARPLIGHT_NO_TOPK_REGISTER_ROW=1</c>).</summary>
     public static bool NoTopKRegisterRow { get; } = IsSet("SHARPLIGHT_NO_TOPK_REGISTER_ROW");
+
+    /// <summary>
+    /// Lowers top-k rows of more than 16 results to the portable <c>topk_rows</c> kernel (Hillis-Steele scans, bitonic sort) instead of
+    /// <c>topk_rows_sg</c> (one 11-bit radix pass, ranks through subgroup-sorted lists; #435), <c>SHARPLIGHT_NO_TOPK_SG_ROWS=1</c>.
+    /// Same results either way.
+    /// </summary>
+    public static bool NoTopKSubgroupRows { get; } = IsSet("SHARPLIGHT_NO_TOPK_SG_ROWS");
+
+    /// <summary>
+    /// Workgroup size of <c>topk_rows_sg</c> (256, 512 or 1024, <c>SHARPLIGHT_TOPK_SG_WG</c>) instead of the one chosen from the row length
+    /// and k (#435 A/B); k above it lowers to <c>topk_rows</c>.
+    /// </summary>
+    public static int? TopKRowsWorkgroup { get; } = Read("SHARPLIGHT_TOPK_SG_WG") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
 
     /// <summary>
     /// Leaves the biases of int-dot q / k / v projections to their own launch after the multi-output GEMM instead of its store
@@ -592,6 +614,10 @@ internal static class DiagnosticSwitches
 
     /// <summary>Extra macros for the integer-dot matvec at 2-8 rows (<c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> IntDotExtraMacros { get; } = (Read("SHARPLIGHT_MMVQ_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
+    /// <summary>Extra macros for conv_cl, the convolution only (<c>SHARPLIGHT_CONV_CL_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
+    public static IReadOnlyDictionary<string, string> ConvChannelsLastExtraMacros { get; } = (Read("SHARPLIGHT_CONV_CL_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
     /// <summary>Extra macros for the cooperative-matrix K-quant decode GEMM (<c>SHARPLIGHT_COOP_KQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
@@ -1170,6 +1196,13 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_CONV_CHANNELS_LAST=0</c> keeps them on conv_cm with f32 activations.
     /// </summary>
     public static bool ConvChannelsLast { get; } = IsNotZero("SHARPLIGHT_CONV_CHANNELS_LAST");
+
+    /// <summary>
+    /// Whether fast-precision convolutions (<c>MatrixPrecision.Fast</c>) run conv_cl's scaled form over channels-last f16 activations
+    /// with per-item exponents where it applies: unset, on CUDA C++ targets only (not yet measured on Vulkan); <c>SHARPLIGHT_CONV_CL_SCALED=1</c>
+    /// on every target, <c>=0</c> nowhere (conv_cm's scaled form with f32 activations).
+    /// </summary>
+    public static bool? ConvChannelsLastScaled { get; } = Environment.GetEnvironmentVariable("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;
 
     /// <summary>
     /// Tuning override of conv_cl's tile: <c>SHARPLIGHT_CONV_CL_TILE=warpsM,warpsN,fragN[,tileK]</c> (subgroup rows and columns,

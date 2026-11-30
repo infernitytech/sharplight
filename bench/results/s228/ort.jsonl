@@ -1,0 +1,6 @@
+{"round":1,"ep":"cuda","r":{"manifest": "raft-large.json", "provider": "ort-cuda", "batch": 1, "ort": "1.32.0", "stage": "ok", "minMs": 62.03, "medMs": 62.47, "runs": 30}}
+{"round":1,"ep":"cuda-strict","r":{"manifest": "raft-large.json", "provider": "ort-cuda-strict", "batch": 1, "ort": "1.32.0", "stage": "ok", "minMs": 123.459, "medMs": 124.489, "runs": 30}}
+{"round":2,"ep":"cuda","r":{"manifest": "raft-large.json", "provider": "ort-cuda", "batch": 1, "ort": "1.32.0", "stage": "ok", "minMs": 62.39, "medMs": 62.841, "runs": 30}}
+{"round":2,"ep":"cuda-strict","r":{"manifest": "raft-large.json", "provider": "ort-cuda-strict", "batch": 1, "ort": "1.32.0", "stage": "ok", "minMs": 123.804, "medMs": 124.53, "runs": 30}}
+{"round":1,"ep":"trt","r":{"manifest": "raft-large.json", "provider": "ort-trt", "batch": 1, "ort": "1.32.0", "stage": "ok", "minMs": 44.408, "medMs": 44.805, "runs": 30}}
+{"round":2,"ep":"trt","r":{"manifest": "raft-large.json", "provider": "ort-trt", "batch": 1, "ort": "1.32.0", "stage": "ok", "minMs": 44.595, "medMs": 44.794, "runs": 30}}

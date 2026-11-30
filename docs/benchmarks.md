@@ -21719,7 +21719,7 @@ under 5 % with f32 single rows. The test's logit bound now starts at the second 
 | Sharplight.Distributed.Tests | 69 / 0 failed |
 
 Vulkan's row-invariance suites (Q8_0 now has explicit FMA chains on SPIR-V) and `VerificationRowInvarianceTests` with the 27B Q8_0
-ran on the RTX PRO 6000 (158.6, #267); the RTX 4090 is #403.
+ran on the RTX PRO 6000 (158.6, #267); the RTX 4090 in 158.7 (#403).
 
 ### 158.5 Reproduce
 
@@ -21789,9 +21789,72 @@ Tests on the RTX PRO 6000 (first four rows at `69748e52`, the others at `c7a077c
 | `CudaParityTests` (`SHARPLIGHT_TEST_CUDA=1`) | Qwen3-0.6B Q8_0 and hf pass, gemma-3-1b skips (absent), **Llama-3.2-1B Q8_0 fails** |
 
 The `CudaParityTests` failure (position 6) is not from this setting: the test switches int-dot off, and null, true and false give the same two
-sequences. It had skipped here for want of the model; #414. The RTX 4090 is not measured yet (#403).
+sequences. It had skipped here for want of the model; #414. The RTX 4090 is in 158.7 (#403).
 
 Reproduce: `bench/results/s267/run.sh <27B Q8_0 gguf> <out dir> 3` (the `.slm` of this model has no MTP head).
+
+### 158.7 Vulkan (RTX 4090) (#403, 2026-11-30)
+
+Qwen3-8B and Qwen3-14B Q8_0 (the 27B does not fit 24 GB; the 14B has its MLP shapes), RTX 4090 without a display, driver 610.57.04,
+`main` at `e99ee7a4`. `int-dot` = the Vulkan default, `f32` = `--exact-q8 1`. Four rounds, the order of the two forms alternating. Raw results:
+[`bench/results/s403/`](../bench/results/s403).
+
+BatchBench greedy, 100 steps, `SHARPLIGHT_ROW_INVARIANT=4`, wall ms: range over the rounds of each round's minimum (GPU ms: minimum of all rounds):
+
+| model | rows | f32 wall (GPU) | int-dot wall (GPU) | int-dot vs f32, mean of minima | dispatches / barriers f32 → int-dot |
+|---|---:|---:|---:|---:|---|
+| 8B | 1 | 9.39-9.44 (9.32) | 9.65-9.69 (9.57) | **+2.7 %** | 401 / 328 → 546 / 401 |
+| 8B | 2 | 10.18-10.19 (10.11) | 9.71-9.76 (9.67) | −4.4 % | 401 / 328 → 546 / 401 |
+| 8B | 3 | 11.01-11.04 (10.95) | 9.90-9.91 (9.82) | −10.1 % | 473 / 328 → 546 / 401 |
+| 8B | 4 | 11.36-11.40 (11.32) | 9.96-9.99 (9.90) | −12.4 % | 473 / 328 → 546 / 401 |
+| 14B | 1 | 16.60-16.63 (16.51) | 17.00-17.04 (16.93) | **+2.4 %** | 445 / 364 → 606 / 445 |
+| 14B | 2 | 17.66-17.72 (17.61) | 17.10-17.18 (17.06) | −3.1 % | 445 / 364 → 606 / 445 |
+| 14B | 3 | 19.21-19.27 (19.12) | 17.24-17.29 (17.18) | −10.3 % | 525 / 364 → 606 / 445 |
+| 14B | 4 | 19.95-20.02 (19.87) | 17.36-17.43 (17.29) | −13.1 % | 525 / 364 → 606 / 445 |
+
+Not row-invariant (`SHARPLIGHT_ROW_INVARIANT=0`), one row: 8B 9.40-9.43 → 9.63-9.69 ms, 14B 16.60-16.63 → 17.01-17.04 ms, the same difference.
+
+Minimum µs per launch, 8B / 14B (timestamps tick at about 1 µs; `…_prof_ri4_q{0,1}.txt`):
+
+| launch | 1 row f32 | 1 row int-dot | 4 rows f32 | 4 rows int-dot |
+|---|---:|---:|---:|---:|
+| gate / up | 111.6 / 195.6 | 112.2 / 197.5 | 132.1 / 219.1 | 113.7 / 199.9 |
+| down | 56.3 / 99.3 | 57.3 / 102.2 | 68.6 / 119.8 | 58.4 / 102.4 |
+| q / o (o alone at 1 row f32) | 20.5 / 30.5 | 20.0 / 30.2 | 26.6 / 44.0 | 20.1 / 30.7 |
+| k, v each (1 row f32: q + k + v in one `matvec_sk_multi`, 28.7 / 42.0) | | 6.1 / 7.2 | 11.3 / 13.3 | 7.2 / 8.2 |
+| x → q8_1 (down, o_proj input) | | 1.0 + 1.0 / 1.0 + 0.8 | | 1.0 + 1.0 / 1.0 + 1.0 |
+| lm_head | 678.9 / 848.9 | 680.9 / 849.9 | 727.0 / 905.2 | 691.2 / 862.2 |
+
+At one row the matvecs read the weights at memory bandwidth in both forms, so the int-dot arithmetic buys nothing, and the extra launches
+cost: the profiled 8B step is 0.37 ms longer (10.12 against 9.75 ms, mean of 20 steps), from q / k / v as three launches instead of one
+(+4.9 µs per layer), the two quantize launches (+3.7 µs), down (+1.1 µs) and gate / up (+0.6 µs); unprofiled the difference is 0.25 ms. On the RTX PRO 6000
+(158.6) the same trade left int-dot ahead.
+
+SpecBench with Raon-1-nano Q8_0 MTP (the only MTP model here that fits), `--drafts 0,1,3 --depths 47`, tg median tok/s, rounds 1 / 2 / 3 / 4:
+
+| build | k = 0 | k = 1 | k = 3 |
+|---|---|---|---|
+| f32 | 286.9 / 286.7 / 286.3 / 287.6 | 327.1 / 326.1 / 322.9 / 326.0 | 266.3 / 258.9 / 266.2 / 265.3 |
+| int-dot | 284.3 / 282.4 / 281.8 / 282.1 | 371.7 / 364.6 / 368.1 / 369.9 | 296.5 / 294.1 / 293.7 / 299.7 |
+| int-dot vs f32 (mean) | −1.5 % | +13.2 % | +12.0 % |
+| acceptance f32 → int-dot | | 0.64 → 0.68 | 0.34 → 0.33 |
+
+The two forms generate different text; at k = 1 the higher acceptance is part of the gain.
+
+Tests on the RTX 4090 (Vulkan, `SHARPLIGHT_VK_DEVICES=1`, logs in `tests/`):
+
+| suite | result |
+|---|---|
+| Sharplight.Vulkan.Tests `*RowInvariance*` | 287 / 0 failed, 0 skipped |
+| `VerificationRowInvarianceTests` | Qwen3-0.6B Q8_0 40 and Q4_K_M 40 / 700 pass; the two 27B cases skip (absent) |
+| `SpeculativeRowInvarianceTests` | 6 pass, 2 skip (tiny-random-qwen3.5 absent) |
+| `IntDotAccuracyTests` (with `SHARPLIGHT_TEST_LARGE=1`) | Qwen3-0.6B Q8_0: top-1 88 / 89, max logit difference 2.28 % of the spread; Mistral-7B Q4_K_M 96 / 96, 1.46 %; 3 skip (models absent) |
+
+The default stays int-dot on Vulkan here: on the 4090 plain Q8_0 decode gives up about 2.5 % for verification rows that are 12-13 % faster
+at four rows. Whether that is the right default for Ada is for the product owner; `--exact-q8 1` restores the f32 rows. #470 (an int-dot q / k / v launch) could
+remove most of the loss without a choice.
+
+Reproduce: `SHARPLIGHT_VK_DEVICES=<i> bench/results/s403/run.sh ~/models/gguf <out dir> 4`.
 
 ## 159. ONNX LinearAttention: the linear / gated rules and grouped query heads on the chunked kernels (N = 1, T = 4096, 8 heads of 128, gated: 53.1 → 3.8 ms on Vulkan, 60.3 → 3.0 ms on CUDA; 32 query heads over 8: 106 → 16.4 ms / 125 → 13.4 ms; RTX 4090) (2026-11-29)
 
@@ -26520,3 +26583,412 @@ in the shared-input case one input is also read by a Mul, so that concatenation 
 fails all four cases. On CUDA: ConvTests, ConvMatrixTests, ConvEpilogueTests, ConvChannelsLastTests, Conv1dTests, ResizeTests,
 ViewTests, PoolTests, FusionTests and ConcatSliceConvTests 300 / 300. Vulkan was not run: this host has no working Vulkan ICD. The
 GEMM stores (MatMul-fed concatenations) are #462: none of the measured models has one at batch > 1.
+
+## 227. Fast-precision convs over channels-last f16 activations with per-item exponents (conv_cl `SCALED`): resnet50 b8 2.13 → 1.73 ms (TensorRT 2.00), b1 0.62 → 0.47 ms, mobilenetv2 b1 0.32 → 0.26 ms; rms against ORT at the fast form's level (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #434, the design of §213.4. Host 68a2a82ba96a, CUDA provider only (its Vulkan ICD does not initialize). Raw data and scripts in
+`bench/results/s434/`: `ab.txt` (`ab.sh SHARPLIGHT_CONV_CL_SCALED=0 -`, OnnxBench `--fast-precision`, 2 rounds) and `cuda-fast-trt.jsonl`
+(`trt.sh`, `parity_bench.py`, 2 interleaved rounds, the TensorRT column).
+
+**What it is.** Under `MatrixPrecision.Fast` (not reduced precision) a conv that conv_cm's scaled form (PARTS 4, HI_ONLY) would take,
+with channel groups of whole 8-value items, now runs conv_cl's scaled form:
+
+- `conv_cl_stage` (SCALED) stores each 8-channel item of a pixel as f16 scaled by its own power of two (`split_scale` of the item's
+  largest magnitude: into [2^14, 2^15)) and the exponent byte in a side tensor of item planes [N][C / 8][H][W] (1/16 of the f16 bytes;
+  planar so that the stage's byte stores and the conv's byte loads coalesce along the pixels).
+- `conv_cl` (SCALED): per K step and 16-pixel block, the block's exponent is the smallest item exponent (one `WaveActiveMin` per
+  block, a single REDUX). The block keeps its scale across steps while the step's values fit it (as conv_cm's `split_b`); each item is
+  multiplied by 2^(cur − s) in half arithmetic (exact apart from underflow). A block whose scale moved converts its accumulators by
+  the factor before the step's products. The epilogue undoes the block scale in the accumulators and the weights' row scales per
+  value (from shared memory). Weights are the hi halves of `SplitWeights(..., taps)`.
+- B items are mapped so that a block's 16 pixels lie in one subgroup: subgroup sg stages B_ITEMS · 32 / KG consecutive pixels, item it
+  of lane l is pixel it · 32 / KG + l / KG, k group l % KG (as before). Tiles need FragN / WarpsM in 1-4 (every tile the lowering picks).
+- Concatenations stay materialized under Fast (no in-place parts); every scaled conv stages its own input.
+
+Default on CUDA C++ targets only; `SHARPLIGHT_CONV_CL_SCALED=1` enables it on Vulkan too (not measured, #468), `=0` disables it.
+`SHARPLIGHT_CONV_CL_MACROS=NAME=v,...` passes experiment macros to the conv kernel.
+
+### 227.1 Wall time (min ms; `ab.sh`, both rounds; TensorRT from `trt.sh`)
+
+| model | batch | conv_cm scaled (`=0`) | conv_cl scaled | TensorRT | rms `=0` | rms scaled |
+|---|---:|---:|---:|---:|---:|---:|
+| resnet50 | 8 | 2.132-2.134 | 1.725-1.727 | 1.995-2.003 | 7.8e-4 | 9.2e-4 |
+| resnet50 | 1 | 0.614-0.626 | 0.471-0.478 | 1.533-1.534 | 8.3e-4 | 8.5e-4 |
+| mobilenetv2 | 8 | 0.616 | 0.585 | 0.555 | 1.75e-3 | 1.72e-3 |
+| mobilenetv2 | 1 | 0.322-0.324 | 0.256-0.257 | 0.303-0.307 | 1.75e-3 | 1.72e-3 |
+| yolov10n | 1 | 0.847-0.850 | 0.810-0.814 | 0.733-0.736 | 4.5e-3 | 4.2e-3 |
+| convnext-tiny | 8 | 2.514-2.527 | 2.490-2.505 | 2.168-2.171 | 7.9e-4 | 7.5e-4 |
+| convnext-tiny | 1 | 0.849-0.854 | 0.840-0.848 | 1.014-1.015 | 7.2e-4 | 7.5e-4 |
+
+rms is `worstRms` against the ORT reference. resnet50 b8 is now 0.86x TensorRT (was 1.07x); reduced precision's plain f16 conv_cl
+(§213.4) is 1.59 ms.
+
+### 227.2 Steps (resnet50 b8, wall min ms)
+
+| variant | ms |
+|---|---:|
+| conv_cm scaled (main) | 2.13 |
+| first form: B_TPP adjacent threads per pixel (conv_cm's mapping), exponent byte per item interleaved like the items | 2.03 |
+| exponents in item planes (pixels adjacent) | 1.86 |
+| block within a subgroup by the item mapping above (the k group per lane as in plain conv_cl) | 1.82 |
+| block scale applied to the accumulators, weight scales from shared memory (were per-value global loads) | 1.78 |
+| one `WaveActiveMin` per block instead of a 5-step shuffle tree over the packed block bytes | 1.73 |
+
+With the per-item exponents and rescaling stripped (`XP` macros of the experiment, results wrong) the kernels time as reduced
+precision's: the remaining 0.14 ms is the rescale itself (the 64 → 64 3×3 convs: 33 vs 23 µs per launch, four blocks and eight
+items per thread per step), with the same occupancy and registers. The f32 → f16 conversion form of the half power of two and
+the select form time the same. Follow-up ideas are in #469.
+
+Tests: `ConvChannelsLastScaledTests` (new: partial tiles, groups, stride, dilation, no padding, split-K, symbolic batch, ±1e6 and
+1e-6 magnitudes, channels whose magnitudes rise and fall along K, all-zero items and leading zero steps, values over 24 binades,
+fused residual + ReLU; TF32-class tolerances 2e-3 of the term magnitude; each case asserts the scaled launch) fails with the
+rescale, the accumulator factors or the epilogue scales removed. `ConvChannelsLastCodeTests` (new) compiles both kernels' forms to
+SPIR-V and CUDA C++ without a device. On CUDA: ActivationPrecisionTests, ConcatSliceConvTests, Conv1dTests, ConvChannelsLast{Code,Scaled,}Tests,
+ConvEpilogueTests, ConvMatrixTests, ConvTests, NormSplitCopyTests, SplitHalfGemmTests 176 / 176; Sharplight.Cuda.Tests
+ConvChannelsLastCudaTests 4 / 4. Vulkan was not run (no working ICD on this host).
+
+## 228. raft-large: RAFT's convex upsampling as one softmax-weighted-sum launch, 128 x 128 SIMT bmm tiles for the correlation volume (GPU time strict 41.26 → 34.81 ms, -15.6 %; fast 30.30 → 23.82 ms, -21.4 %; outputs as before); its 129 concatenations counted (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #425 (split from #73). raft-large (`nev/raft-large-onnx`, 520 x 960, 12 refinement steps, `bench/onnx/fetch_parity_models.py
+raft-large`) on CUDA, `bench/onnx/OnnxBench ~/models/onnx/ref/zoo/raft-large.json cuda --profile` (`ONNXBENCH_PROFILE_TOP=200`, new,
+prints the whole kernel table). Raw data: `bench/results/s228/`.
+
+### 228.1 Where the time went (main, strict, per pass)
+
+44.7 ms of profiled GPU time per pass: convolutions (split-f16 `conv_cm`, mostly the update block's 3x3 / 1x5 / 5x1 convs) are about
+70 %. The correlation bmm [7800 x 256 x 7800] took 1.89 ms (4.3 %). More than that went to the convex upsampling that RAFT runs after
+every step, `sum(softmax(mask, axis 2) · unfold(8 · flow), axis 2)` on [1, 1, 9, 8, 8, 65, 120] x [1, 2, 9, 1, 1, 65, 120]:
+
+| launch (12 per pass each) | per launch | per pass |
+|---|---:|---:|
+| densify:softmax (the translator's Permute moves axis 2 last) | 64 µs | 0.79 ms |
+| softmax over 9 values | 122 µs | 1.51 ms |
+| broadcast Mul (nine products per output, 36 MB written) | ~140 µs | 1.64 ms |
+| reduce-sum over 9 values (one subgroup per output) | 204 µs | 2.47 ms |
+| total | | 6.4 ms (14 %) |
+
+### 228.2 Changes
+
+- **Softmax-weighted sums** (`FoldSoftmaxWeightedSums`, `GraphLowerer.SoftmaxWeightedSum.cs`): a `Reduce` sum over one axis of a Mul whose one
+  factor is a Softmax over that axis (through the Permute that moves a non-last softmax axis back), each value read only by the next node,
+  becomes one `softmax_wsum` launch (`spatial.slang`): one thread per output reads its up to 32 logits through the softmax input's strides
+  (the translator's Permute view, so no densify), forms the probabilities as the softmax kernel does and sums the products in k order,
+  with the other factor read through its broadcast strides. RAFT: 6.4 ms → 0.24 ms per pass (20 µs per launch). `SHARPLIGHT_NO_SOFTMAX_WSUM=1` off.
+- **128 x 128 bmm tiles**: grids of at least two waves of 128 x 128 tiles (2 x `TargetWorkgroups`) take 8 x 8 outputs per thread (BK 32
+  where `MaxSharedMemory` holds 33 KB, else 16). A thread's columns are runs of 4 spread over the tile (`BMM_COL`), so shared-memory reads of
+  B are 2-way instead of 4-way bank conflicts and the stores stay 16-byte; 64 x 64 and smaller tiles (TN 4 / 2) compute the same columns as
+  before. RAFT's correlation bmm 1.89 → 1.28 ms (24 TFLOPS f32). `SHARPLIGHT_NO_BMM_LARGE_TILES=1` off. Tile sweep (per launch, CUDA):
+
+| BM x BN, TM x TN, BK | before `BMM_COL` | with `BMM_COL` |
+|---|---:|---:|
+| 64 x 64, 4 x 4, 16 (main) | 1866 µs | 1865 µs |
+| 64 x 64, 4 x 4, 32 | 1748 µs | |
+| 128 x 64, 8 x 4, 16 | 1531 µs | 1535 µs |
+| 64 x 128, 4 x 8, 16 | 1981 µs | |
+| 128 x 128, 8 x 8, 8 | 2016 µs | |
+| 128 x 128, 8 x 8, 16 | 1370 µs | 1327 µs |
+| 128 x 128, 8 x 8, 32 | | 1281 µs |
+
+### 228.3 Latency
+
+`bench/results/s228/ab.sh` (main and branch OnnxBench builds interleaved per case, 2 rounds, 30 runs each; GPU min / wall min ms, `table.py`):
+
+| model | batch | precision | main | #425 | GPU |
+|---|---:|---|---:|---:|---:|
+| raft-large | 1 | strict | 41.26 / 44.74 | 34.81 / 37.99 | -15.6 % |
+| raft-large | 1 | fast | 30.30 / 33.46 | 23.82 / 27.02 | -21.4 % |
+| segformer-b0 | 1 | strict | 2.01 / 2.65 | 2.01 / 2.62 | = |
+| segformer-b0 | 8 | strict | 14.59 / 19.47 | 14.63 / 19.52 | = |
+| segformer-b0 | 8 | fast | 12.04 / 16.90 | 12.04 / 16.90 | = |
+| vit-base | 1 | strict | 2.21 / 2.23 | 2.21 / 2.23 | = |
+| vit-base | 8 | strict | 9.29 / 9.31 | 9.30 / 9.33 | = |
+| vit-base | 8 | fast | 4.24 / 4.26 | 4.23 / 4.26 | = |
+| maskrcnn-12 | 1 | strict | 10.05 / 11.35 | 10.05 / 11.84 | = |
+
+(segformer b1 / vit b1 / maskrcnn fast are equal too, see `ab.jsonl`.) Every strict run passes parity; raft's worst output RMS is
+2.1e-2 before and after (the 12th flow estimate, as in §35), the other models' RMS values are identical between the builds. raft's fast
+runs miss the strict reference by design (RMS 0.24, TF32 class, also on main). onnxruntime 1.32 on the same GPU (`ort.jsonl`, wall min,
+2 rounds): CUDA EP TF32 62.0 ms, TF32 off 123.5 ms, TensorRT 44.4 ms. Sharplight strict is at 0.31x of ORT strict and 0.61x of TF32,
+fast at 0.44x of TF32 and 0.61x of TensorRT (main: 1.01x / 0.75x of TensorRT).
+
+Profile after (strict, per pass, `branch-profile-strict.table`): 37.3 ms, bmm 1.28 ms, `softmax_wsum` 0.24 ms, the mask head's
+`Mul 0.25` 0.27 ms (convs take no scalar epilogue operand: #467), concatenation copies 0.88 ms. Fast precision does not use tensor
+cores for the bmm (#464).
+
+### 228.4 Concatenations
+
+raft-large has 129 concatenations per pass (294 inputs, `concat-trace.txt`, per-input slice decisions of `PlanConcatSlices`). 56 are
+computed entirely in place by §120's slices of plain elementwise producers (inputs from Sub 88, ReLU 48, Mul 24, Add 23, Tanh 1; batch 1,
+so the slices are contiguous). The 73 that still launch (0.88 ms per pass) do so because of one input each:
+
+| concatenations | input that copies |
+|---:|---|
+| 48 | another concatenation: ConvGRU's `cat([h, x])` / `cat([r·h, x])` (four per step) all read the 256-channel `x` (#465) |
+| 12 | Reshape views of the grid_sample correlation lookups (four [1, 65, 120, 81] levels along the last axis) |
+| 11 | the 2-channel flow at a channel offset that is not 256-byte aligned |
+| 2 | graph inputs |
+
+None is a conv or GEMM producer, so #424's batch-strided conv stores (§226) do not apply to raft at batch 1.
+
+### 228.5 Tests
+
+`SoftmaxWeightedSumTests` (Sharplight.Vulkan.Tests, new): RAFT's form (softmax over a middle axis through the Permute pair, a broadcast
+factor) over a symbolic batch at batches 3, 3 and 1, a last-axis softmax with a scale and the factors swapped (keepdims), and probabilities
+that are also a graph output (no fold), against the CPU oracle; each case asserts from the profile that `softmax_wsum` ran and the separate
+softmax / reduce did not (or the reverse). `BatchMatMulTests.LargeTiles` / `LargeTilesOddN` (transposed A as in RAFT, edges that are not
+tile multiples, an odd N for the scalar stores). On CUDA: SoftmaxWeightedSumTests, BatchMatMulTests and ReduceTests 42 / 42; RowOpTests,
+FusionTests, ElementwiseTests, GeneralNumericTests, FullAttentionTests, ConcatSliceConvTests, RowsSplitTests, ConvTests and MatMulTests
+511 / 511. Vulkan was not run (no working Vulkan ICD on this host): #466.
+
+## 230. MoE experts on disk, round 17: a bandwidth limit on the io_uring reader, host memory of the CPU's expert segments 23.4 → 6.6 GB (one shared transient arena), lookup tables out of the expert cache's budget (Qwen3.8-Flash-Next in 24 GB of host memory 9.3-9.7 → 16.4-16.8 tok/s), split decode loses here too (RTX PRO 6000, Ryzen 9 9950X) (2026-11-30)
+
+Issue #406, on top of round 16 (§203). Host: fedora-blackwell (RTX PRO 6000 Max-Q, 16 cores, 92 GB, NVMe 8-10 GB/s as the store measures
+it, Linux 7.1, io_uring). Logs are in [`bench/results/s230`](../bench/results/s230). The download of the Flash-Next files ran during 230.1
+(~0.1 GB/s written), nothing else heavy during the rest.
+
+### 230.1 The bandwidth limit on the ring
+
+`SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` with `SHARPLIGHT_EXPERT_READER=io_uring` paces the ring. A read gets its due time on one channel of that
+bandwidth when it enters the ring. The reaper holds a read that completed earlier until it is due, with its place in flight taken, and
+waits with a timeout (`IORING_ENTER_EXT_ARG`, Linux 5.11+). Alone, the limit still implies the thread reader. It can be combined with the
+latency.
+
+`limit.sh`, Qwen3.6-35B-A3B UD-Q4_K_M, the prompt and placement of §203 (1705 tokens, 16.4 GB read; r1 / r2):
+
+| drive | reads alone | 0.6 GiB ring | 0.6 GiB threads | 4 GiB ring | 4 GiB threads |
+|---|---:|---:|---:|---:|---:|
+| NVMe | - | 2.93 / 2.51 s | 2.89 / 2.86 | 2.36 / 2.36 | 2.38 / 2.35 |
+| 6000 MB/s | 2.74 s | 3.52 / 3.52 | 3.52 / 3.51 | 3.14 / 3.13 | 3.13 / 3.13 |
+| 3000 MB/s | 5.48 s | 6.14 / 6.14 | 6.13 / 6.13 | 5.77 / 5.77 | 5.77 / 5.76 |
+| 1500 MB/s | 10.95 s | 11.46 / 11.46 | 11.46 / 11.47 | 11.11 / 11.11 | 11.12 / 11.11 |
+
+- The two emulations agree within 10 ms, so the thread emulation is **not** slower than a paced ring. §203.1's explanation of the 0.45 s
+  between the emulated 6 GB/s and the real 6.6 GB/s drive (paced reads on top of the drive's own latency) does not hold here.
+- The time beyond the reads alone is 0.5-0.8 s at 0.6 GiB and 0.15-0.4 s at 4 GiB, and shrinks with slower drives. My reading is that it is
+  time the channel stands idle: the drive cannot be busy before the first layer's reads, nor while a small cache holds back the read-ahead.
+  Why the real drive hides it at 0.6 GiB is open.
+- The probe measures 6.0 GB/s on the limited ring and 5.8 on the threads.
+- The last-token logits under the 6000 MB/s ring are bit-identical to resident experts at both caches.
+
+### 230.2 Split decode on this host
+
+`decode.sh`, 64 tokens, three rounds:
+
+| cache | CPU alone | split |
+|---|---:|---:|
+| 0.6 GiB | 17.2-17.6 tok/s | 15.5-16.0 |
+| 4 GiB | 25.5-25.8 tok/s | 23.1-24.0 |
+| 8 GiB | 29.7-30.2 tok/s | 26.4-27.1 |
+
+Flash-Next: 14.1-14.5 against 13.3-13.5 (16 GB of host memory), 16.4-16.8 against 15.7 (24 GB). It loses on every host and model measured so
+far, also with 16 cores and a 96 GB GPU; the removal is #473.
+
+### 230.3 Qwen3.8-Flash-Next against llama.cpp
+
+unsloth UD-IQ1_S (66.4 GB: 31.1 GiB of routed experts, a 26.8 GiB n-gram table), llama.cpp b11177 (CUDA, mmap), `flash.sh`: the same raw
+1695-token prompt, 2048 rows per pass, 64 greedy tokens, both in a cgroup with a host memory limit (page cache included, no swap), the files'
+page cache dropped before every run. VRAM is matched by measured peak, not by flag: Sharplight `--gpu-mem 8` 19.2 GiB, llama.cpp
+`-ngl 99 -ncmoe 30` 18.1 GiB (18 of its 48 expert layers on the GPU, none of ours).
+
+Two faults showed up and are fixed:
+
+- **Lookup tables in the cache's budget.** The n-gram table (gathered by the CPU from the mapped file, a few rows per token) counted as
+  CPU memory, so the automatic cache was 1.0 GiB, its minimum, at 24 GB of host memory. `PlacementPlanner.DiskExpertGroups` leaves mapped
+  table groups out of the budget and adds the values the expert groups exchange with the rest of the graph.
+- **One activation arena per CPU segment.** The experts of 48 layers are 48 CPU segments, each with 390 MiB of activations at 2048 rows,
+  of which 40 MiB are inputs and outputs. Anonymous memory peaked at 23.4 GB with a 2 GiB cache, so the larger cache of the first fix was
+  killed at 24 GB. The CPU segments of one compiled graph now share their transient activations (`CpuSharedArena`), as the GPU providers do:
+  **23.4 → 6.6 GB** (same command, 2 GiB cache). The memory is taken at the first execution, at the size of the largest segment, from
+  `calloc` (clearing it at the first decode step had cost 4 % of a 64-token decode).
+
+Decode, tok/s (r1 / r2):
+
+| host memory | main | this | llama.cpp |
+|---|---:|---:|---:|
+| 16 GB | killed (out of memory) | **14.5 / 14.1** | 2.7 / 2.9 |
+| 24 GB | 9.7 / 9.3 | 16.4 / 16.8 | **31.3 / 33.2** |
+| 48 GB | 19.7 / 19.0 | 20.6 / 20.3 | **33.8 / 35.5** |
+| no limit | 23.9 / 23.9 | 29.8 / 28.5 | **34.1 / 31.3** |
+
+Prompt, s (r1 / r2):
+
+| host memory | main | this | llama.cpp |
+|---|---:|---:|---:|
+| 16 GB | killed | 9.5 / 9.7 | **6.9 / 8.8** |
+| 24 GB | 9.4 / 9.4 | 9.7 / 9.5 | **5.4 / 5.4** |
+| 48 GB | 8.4 / 8.8 | 12.4 / 12.6 | **2.8 / 2.8** |
+| no limit | 12.3 / 11.5 | 11.0 / 10.7 | **3.2 / 2.9** |
+
+- Sharplight wins only where llama.cpp's experts no longer fit the memory (16 GB: 5x). From 24 GB on llama.cpp's 18 GPU layers leave it
+  18 layers fewer to read, and everything on the CPU fits; it decodes 1.1-2x as fast, and its prompts are faster at every limit.
+- **A regression to know about:** at 48 GB the experts now count as fitting and stay resident, where main kept them on disk. The first prompt
+  is 3.8-4.0 s slower (12.4 against 8.4-8.8 s), decode 5-7 % faster. This is the cold start: resident experts are faulted in from the mapping
+  during the prompt, as on main without a limit. It is #472.
+- The gain without a limit (23.9 → 29 tok/s) has no disk path in it; only the shared arena changed there.
+- All Sharplight texts (main, this, split, every limit that ran) are identical.
+- Why llama.cpp is ahead: our 19.2 GiB of VRAM are mostly the GPU segments' own input / output buffers (about 220 MiB for each of 48 layers,
+  the hyper-connection residual; #471), no expert layer fits. The model's layers get no expert prediction (0 predicted reads), and a
+  cold prompt is slower than a warm one (~4.2 s with experts on disk): #472.
+
+Not affected (Qwen3.6-35B-A3B): resident experts offloaded, 256 tokens, four rounds (`ab_35b_offload.txt`): decode 56.1-56.6 tok/s against
+55.8-56.6 on main, prompt 1.92 against 1.89-1.91 s.
+
+Last-token logits, this build against main: Flash-Next resident and on disk, 35B resident offload and 35B on the CPU (512-row passes) are all
+bit-identical.
+
+### 230.4 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests (new `ExpertReaderTests.IoUringWithABandwidthLimitPacesTheReads`) | 1731 / 0 failed / 331 skipped |
+| Sharplight.Cpu.Tests (new `SharedArenaTests`, `DiskExpertTests.AMappedLookupTableDoesNotCountAgainstTheExperts`, which fails without the fix) | 2473 / 0 failed / 91 skipped |
+| Sharplight.Families.Tests | 1635 / 0 failed / 1526 skipped (most models are not on this host) |
+| Sharplight.Cuda.Tests `*DiskExpert*` | 1 / 0 failed |
+| Sharplight.Vulkan.Tests on CUDA `*StreamedExperts*`, `*DiskExpertStreaming*`, `*Offload*`, `*Split*` | 82 / 0 failed / 2 skipped |
+| Sharplight.Vulkan.Tests on Vulkan `*StreamedExperts*`, `*DiskExpertStreaming*` | 16 / 0 failed |
+
+### 230.5 Reproduce
+
+```bash
+bench/results/s230/limit.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+CACHES="0.6G 4G 8G" ROUNDS=3 bench/results/s230/decode.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+BASE=<main build's CLI> bench/results/s230/flash.sh <Qwen3.8-Flash-Next-UD-IQ1_S-00001-of-00003.gguf> bench/results/s144/prompt.txt ~/llama-ref/cuda12/llama-b11177
+```
+
+Not done: spare VRAM as a second tier, GPUDirect Storage (no nvidia-fs driver on this host), DeepSeek-V3.1 (405 GB, not on any machine): #474.
+
+## 231. phi-3.5-mini q4f16 decode on CUDA after §212: the Q4_0 matvecs run at the kernel's own back-to-back speed, and neither wave-sized grids, dependent launches with an L2 prefetch, a Q4_0 repack nor the rotary key written into the present slice is faster (GPU time 3.07 ms either way; no code change) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #437 (follow-up of §212.3). Machine: 68a2a82ba96a, RTX PRO 4500 Blackwell (82 SMs), CUDA only (no Vulkan ICD on this host). Harness:
+`bench/results/s231/run.sh` (OnnxBench, survey refs of `phi35-mini-q4f16`, `--runs 300`), base = main 7a3f595c at 3.070-3.080 ms
+GPU-timestamp minimum, 3.70 ms wall. Raw data in `bench/results/s231/`: `ab-pro4500-cuda.log` (every run below), `timeline-pro4500-cuda.txt`
+(`nsys profile --cuda-graph-trace=node`, one layer of a real step, `timeline.py`), `q4_matvec.cu` + `q4_matvec-pro4500.txt` (standalone
+nvcc kernels), and the two measured code changes as patches (`matvec-wave-pdl.patch`, `permuted-concat-slices.patch`; not merged).
+
+### 231.1 Where the step goes (nsys, unprofiled step of 3.09 ms under nsys, per layer ~94 µs)
+
+| launch | µs | GB/s |
+|---|---:|---:|
+| q / k / v `matvec_sk_multi` [3072 → 9216] | 21.5 | 740 |
+| rotary q, rotary k, V concat (parallel lanes), K concat, attention | 2.0 + 3.1 | |
+| o_proj [3072 → 3072] | 7.8-8.2 | 650-680 |
+| Add + RmsNorm | 1.4 | |
+| gate / up dual [3072 → 8192] x 2 | 36.0 | 786 |
+| down [8192 → 3072] | 19.3-20.3 | 700-735 |
+| Add + RmsNorm | 1.5 | |
+
+Gaps between launches are 0.15-0.25 µs; the matvecs are 2.75 ms of the step. The `--profile` minima of §212.3 (o_proj 9.6 µs = 553 GB/s)
+include the timestamps' serialization; in a real step o_proj runs at ~660 GB/s.
+
+### 231.2 The kernel alone (`q4_matvec.cu`: the engine's half-block step, 128 threads, 2 rows per block, 16 weight copies back to back)
+
+| matrix | engine step (A) | aligned 8-byte codes (B, repacked [scales][codes]) | 16-byte codes, 64 / 128 threads (C) | weights in L2 (`-DCOPIES=1`, A) |
+|---|---:|---:|---:|---:|
+| o_proj [3072 → 3072], 5.3 MB | 8.42 µs, 631 GB/s | 8.38 | 9.99 / 9.46 | 6.34 |
+| q / k / v [3072 → 9216] | 21.3, 748 | 21.3 | 23.1 / 21.9 | 14.7 |
+| gate + up [3072 → 16384] | 36.4, 779 | 36.4 | 38.4 / 37.1 | 24.4 |
+| down [8192 → 3072] | 19.3, 734 | 19.2 | 22.5 / 20.3 | 12.9 |
+| lm_head [3072 → 32064] | 69.0, 803 | 69.0 | 76.8 / 75.6 | 46.4 |
+
+The engine's kernels in a step take what this kernel takes standalone, so there is no inefficiency specific to the engine; the gap to the
+826 GB/s read kernel is each launch's ramp and tail (about 2 µs per matvec). A Q4_0 repack like Q8_0R buys nothing: aligned 8-byte loads
+equal the 2-byte loads of the stored blocks (B = A bit for bit), whole-block 16-byte loads are slower (fewer loads in flight). Even with its
+weights entirely in L2, o_proj only drops to 6.3 µs, so prefetching the next matvec's weights into L2 during the latency-bound attention
+chain (~5 µs of idle DRAM per layer) could save at most ~2 µs per layer.
+
+### 231.3 Measured changes (not merged)
+
+* **Wave-sized split-K grids** (`MV_WAVE`: as many workgroups as the GPU holds, each looping over row items; then a one-wave grid, so CUDA
+  launches it as a programmatic dependent, with an L2 prefetch of its first rows before `griddepcontrol.wait`): the derived 984 workgroups
+  of the 128-thread forms do not fit (48 registers → 10 blocks per SM = 820), 3.37 ms; at 820 / 656 / 410 workgroups 3.106 / 3.182 /
+  3.263 ms. The hardware's block scheduler balances the tail better than a static row stride (profiled gate / up 37.4 → 38.4 µs at 820).
+* **Dependent launches of multi-wave matvecs** (normal grid, prefetch + wait in the kernel, CudaSegment allowing multi-wave dependents):
+  3.13 ms; the prologue alone with main's launch rules 3.21 ms (both against 3.08 for the same build without).
+* **Rotary key computed in the present slice** (`PlanConcatSlices` through the `Permute` of MultiHeadAttention's SplitHeads: the rotary's
+  half-concatenation gets the present output's strides permuted back, the K concatenation copies the 8 past rows only; outputs and parity
+  identical): scheduled as before 3.074 ms; with the copy scheduled by its own input all 32 past copies queue at the step start (3.071);
+  at the rotary's level and in one write group with it, the copy runs on a lane of its own next to the two rotaries and the V concatenation
+  (`timeline-pro4500-cuda.txt`), but the side lanes start ~0.5 µs later and attention still starts 2.2 µs after the q / k / v matvec: 3.076.
+  With `SHARPLIGHT_CUDA_CONCURRENT=0` 3.078 / 3.082 against 3.078 / 3.079. Taking the K copy off the critical path leaves the V
+  concatenation as the longest of four parallel small launches; what remains is their launch latency.
+
+### 231.4 What would still pay
+
+The ~2 µs ramp per matvec and the ~2 µs of small kernels before attention are latency, not bandwidth: a single launch for rotary q / k plus
+the K / V concatenations (one launch instead of four per layer, ~1 µs per layer) and an L2 prefetch of o_proj's weights during the attention
+chain (≤ 2 µs per layer) are the remaining levers, together ≤ 3 % of the step (#476). Copying the past rows at all could only be avoided by a
+shared past / present buffer (onnxruntime GenAI's `past_present_share_buffer`), which the ONNX import does not offer.
+
+## 232. TopK of single long rows on one workgroup (`topk_rows_sg`): yolov10n's two TopK launches 30.4 / 52.9 → 6.3 / 9.0 µs, wall min fast 0.852 → 0.786 ms (-7.8 %; TensorRT gap 1.17x → 1.08x), strict 1.005 → 0.937 ms (-6.8 %), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #435, found in §213. yolov10n's post-processing takes the top 300 of 8400 anchor maxima, then of 300 × 80 = 24000 scores: one row
+each (INNER = 1), so `topk_rows` ran on a single workgroup of 256 threads while the GPU idled. Raw data and scripts in
+`bench/results/s232/`: `ab.sh` / `ab.txt` (OnnxBench A/B, `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = the old kernel), `extract_rows.py` (the two
+rows of the reference input), `ptx_bench.cpp` (times a dumped kernel's PTX on a row and checks it), `proto.cu` (the CUDA prototype
+with per-phase clock64 stamps that the design came from).
+
+### 232.1 Where the time went
+
+`topk_rows` (radix select 8 bits per pass, ordered collection, bitonic sort) took 30.4 µs at 8400 and 52.9 µs at 24000. Without the
+bitonic sort the 8400 row took 20.7 µs: its 45 stages (one barrier each) cost ~9 µs, the radix passes' Hillis-Steele scans (16
+barriers per pass) and six passes over the row the rest. A multi-workgroup select as the issue suggested would parallelize the reads,
+but those are a small part: an empty 1024-thread launch is 1.8 µs (event timing), and the row is 33-96 KB from L2. What a single SM
+pays is barriers, dependent shared-memory chains and per-key instructions. So the new kernel stays on one workgroup and cuts those.
+Thread 0's cycles per step in the CUDA prototype (8400 / 24000; `proto.cu` is the final form):
+
+| step | first port (contiguous chunks, 11-bit pass, candidates' low passes, ordered collections, counting order) | final |
+|---|---:|---:|
+| load the row into registers | 2.7k / 6.8k-9.5k (23.6k with 33 KB of shared memory) | 2.3k / 4.6k |
+| 11-bit histogram and its bin | 1.9k / 3.0k | 1.4k / 2.4k |
+| collection | 5.5k / 5.9k (scan, then the candidates' 21 low bits: 5.8k / 4.9k) | 1.7k / 4.0k |
+| ordered collection | 1.7k / 1.7k | (none) |
+| order the k | counting, O(k²): 6.3k / 6.2k | ranks from subgroup-sorted lists: 4.7k / 5.2k |
+
+The contiguous per-thread chunks (needed for topk_rows' index-ordered tie handling) made the row load uncoalesced: each warp load
+touches 32 lines, reused only while they stay in L1. With 33 KB of shared memory the 96 KB row thrashed L1 (load 9.5k → 23.6k cycles),
+which is why a first Slang version with a 16 KB candidate buffer was slower than the one without (14.4 / 20.9 µs against 10.5 / 18.0).
+
+### 232.2 The kernel (topk.slang `topk_rows_sg`, K ≤ 1024 with subgroup operations)
+
+1. Thread t holds the keys of elements t, t + WG, ... (coalesced; in registers when LEN is static and a thread's share is at most 32
+   keys). One radix pass counts the top 11 key bits (2048 bins; suffix sums by `WavePrefixSum` and per-subgroup totals) and finds the bin
+   B of the k-th key.
+2. B is a quarter octave of the values. When B and the bins above it hold at most WG elements (yolov10n: 316 / 333), they are collected
+   unordered with a shared atomic counter. The top k of that set by (key descending, index ascending) is the result. Otherwise (few
+   distinct values) the low 21 bits are selected over the whole row (8, 8, 5 bits, 3 barriers each) and the k elements are collected as
+   in topk_rows: contiguous chunks re-read from x in index order, so ties at the threshold go to the lowest indices.
+3. Ranks: each subgroup sorts its items (one per thread) by a bitonic network over lanes (shuffles, no barriers). Every (item, other
+   subgroup's list) pair is then a binary search, spread over all warps, and its count is added to the item's rank. An item's rank is its
+   output position. That makes three barriers after the 11-bit pass.
+
+The workgroup has 256 threads, doubled while it is below 2k or below an eighth of the row, up to 1024 (`SHARPLIGHT_TOPK_SG_WG`). k
+above 1024, devices without subgroups, or more than 20.5 KB of shared memory needed take topk_rows. The dynamic-k form (symbolic
+`min(K, T)`) and middle axes use the new kernel too.
+
+Tried and dropped (prototype, 8400 / 24000):
+
+| variant | µs |
+|---|---:|
+| rank by counting (k² compares over 3 parts) | 9.9 / 14.7 |
+| bitonic sort of the collected set (shuffles below 32, double-buffered shared stages) | 8.1 / 9.9 |
+| per-thread binary searches over all lists (no spreading) | 6.5 / 9.1 |
+| ballot-aggregated collection | 8.0 / 10.2 (no gain) |
+| 512 threads (40+ keys per thread) | 7.2 / 9.9 |
+| **final (spread searches)** | **6.3 / 8.7** |
+
+### 232.3 Results (`ab.sh 2`, wall min / median ms, 100 runs)
+
+| precision | topk_rows | topk_rows_sg | TopK launches (profile min) |
+|---|---:|---:|---|
+| fast | 0.851-0.853 / 0.860-0.862 | 0.785-0.786 / 0.787-0.791 | 30.4 + 52.9 → 6.3 + 9.0 µs |
+| strict | 1.004-1.007 / 1.009-1.010 | 0.937 / 0.946 | 29.4 + 52.8 → 6.7 + 10.8 µs |
+
+The outputs are identical (rms against the ORT reference 4.51e-3 fast, 8.32e-6 strict, either kernel). TensorRT's yolov10n b1 (§213:
+0.73 ms) now leads fast precision by 1.08x instead of 1.17x. After merging main with #434's channels-last scaled convs (§227; `ab-merged.txt`, one round): fast 0.814 →
+0.750 ms, strict 1.005 → 0.936 ms, so TensorRT leads by 1.03x.
+
+Tests: `TopKTests` gained long rows (smallest, k = 1024, odd k, a 100000-element row whose keys are re-read, the old kernel on a
+long row), `LongRowTies` (3 to 1000 value levels with NaNs and signed zeros, which exercise both collection paths; a planted index error
+in either path fails them) and a 5000 × 6 middle axis. `TopKKernelCodeTests` compiles the kernel to SPIR-V and CUDA without a device
+(subgroups of 16, 32 and 64). On CUDA: TopKTests, TopKKernelCodeTests, NonMaxSuppressionTests and DataOpTests 108 / 108. Vulkan was not
+run (no working Vulkan ICD on this host): #475.

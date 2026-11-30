@@ -1,4 +1,4 @@
-// Convolutions over channels-last 16-bit activations (reduced precision).
+// Convolutions over channels-last 16-bit activations (reduced precision; fast matrix precision with SCALED).
 //  conv_cl       : implicit GEMM on cooperative matrices (16x16x16, f32 accumulate): C[o, pix] = sum_k W[g*OG + o, k] *
 //                  im2col(x)[k, pix] per group g, pix over N*HO*WO, the reduction tap-major (k = (kh * KW + kw) * CG + c).
 //                  x is channels-last 16-bit (XS_C = 1, f16 or with XBF16 bf16): a staged item of 8 k is 8 channels of one
@@ -14,12 +14,35 @@
 //                  input, or one part of a channel concatenation that only convolutions read. Each thread converts V (8 or 16)
 //                  channels of one pixel (lanes along the pixels, so the reads coalesce) and stores them as one or two 16-byte
 //                  words.
+// SCALED = 1 (fast matrix precision, MatrixPrecision.Fast): TF32-like range and precision from f16 operands. conv_cl_stage stores
+//                  each 8-channel item scaled by its own power of two 2^(s - 127), s = split_scale's exponent of the item's
+//                  largest magnitude (into [2^14, 2^15)), and the byte s per item in a side tensor xe of item planes
+//                  [N][C / 8][H][W] (pixels adjacent, so the stage's stores and the conv's loads coalesce; 0xFF never
+//                  occurs, 253 marks an all-zero item). The stage is only given whole tensors (C_OFF 0). conv_cl then
+//                  scales each 16-pixel block per K step like conv_cm's HI_ONLY form (split_b): the block's step exponent is
+//                  the smallest s of its items (the largest magnitude); the block keeps its scale exponent across steps while the step's
+//                  values fit it (no overflow, the largest above 2^3), and each item is multiplied by 2^(cur - s) in half
+//                  arithmetic (exact apart from underflow; items more than 2^-24 below the block's scale are dropped). The
+//                  accumulators of a block whose scale moved are multiplied by the factor first (sScB), and the epilogue
+//                  undoes the block scale in the accumulators (sInvB) and the weights' row scales ws per value (sInvWs; w = the
+//                  hi halves of SplitWeights, tap-major).
+//                  The B items are mapped so that a block sits within one subgroup: subgroup sg stages pixels
+//                  [sg * B_ITEMS * PPI, (sg + 1) * B_ITEMS * PPI) of the tile, item it of lane l pixel it * PPI + l / KG of
+//                  them (PPI = 32 / KG pixels per item), k group l % KG as before; a block is KG / 2 items of every lane (needs
+//                  B_ITEMS >= KG / 2), and each block's exponent is one subgroup minimum (WaveActiveMin: one REDUX on NVIDIA;
+//                  shuffle trees and blocks of 16 * KG / B_ITEMS adjacent lanes measured slower on CUDA, #434). No X_PARTS.
 #include "common.slang"
 #include "conv_epilogue.slang"
 using namespace linalg;
 
 #ifndef XBF16
 #define XBF16 0
+#endif
+#ifndef SCALED
+#define SCALED 0
+#endif
+#if SCALED && XBF16
+#error "conv_cl: the scaled form is f16"
 #endif
 
 // Packs 8 floats into 16-bit operand words (round to nearest even).
@@ -44,6 +67,9 @@ struct StageParams
 {
     uint8_t* x;
     uint4* xs;
+#if SCALED
+    uint8_t* xe;
+#endif
     uint pixels;   // N * H * W
     uint total;    // pixels * C / V
 };
@@ -86,6 +112,21 @@ void conv_cl_stage(uint3 dtid : SV_DispatchThreadID, uniform StageParams p)
         {
             v[j] = stage_load(p.x, src + uint64_t(part * 8 + j) * XS_C);
         }
+#if SCALED
+        float m = 0;
+        [ForceUnroll]
+        for (uint j = 0; j < 8; j++)
+        {
+            m = max(m, abs(v[j]));
+        }
+        float s = split_scale(m);
+        [ForceUnroll]
+        for (uint j = 0; j < 8; j++)
+        {
+            v[j] *= s;
+        }
+        *(uint8_t*)(uint64_t(p.xe) + uint64_t(n) * (C / 8 * H * W) + uint64_t(c0 / 8 + part) * (H * W) + r) = uint8_t((asuint(s) >> 23) & 0xFFu);
+#endif
         p.xs[dst + part] = pack16(v);
     }
 }
@@ -107,6 +148,15 @@ void conv_cl_stage(uint3 dtid : SV_DispatchThreadID, uniform StageParams p)
 #define A_ITEMS (TBM * KG / NT)
 #define B_ITEMS (TBN * KG / NT)
 #define M_TILES ((OG + TBM - 1) / TBM)
+#if SCALED
+// Pixels per B item and subgroup, items per 16-pixel block, blocks per subgroup.
+#define PPI (32 / KG)
+#define IPB (KG / 2)
+#define BPS (B_ITEMS / IPB)
+#if B_ITEMS < IPB || B_ITEMS % IPB != 0
+#error "conv_cl: the scaled form needs every 16-pixel block within one subgroup (B_ITEMS a multiple of KG / 2)"
+#endif
+#endif
 // CL_SINGLE (TBK = 64 within 48 KB of shared memory): one buffer, the next step's loads still in registers during the products,
 // two barriers per step. Otherwise two buffers, one barrier per step.
 #ifndef CL_SINGLE
@@ -147,6 +197,9 @@ typealias Acc = CoopMat<float, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.Ma
 #if X_PARTS > 1 && G != 1
 #error "conv_cl: a concatenated input takes one group"
 #endif
+#if X_PARTS > 1 && SCALED
+#error "conv_cl: the scaled form takes no concatenated input"
+#endif
 
 struct ConvParams
 {
@@ -154,6 +207,10 @@ struct ConvParams
     uint4* w;
     float* bias;
     float* y;
+#if SCALED
+    float* ws;     // per output channel: the power-of-two scale of the weights' hi halves
+    uint8_t* xe;   // per 8-channel item of x: its scale exponent (see conv_cl_stage)
+#endif
 #if X_PARTS > 1
     uint4* x1;
 #endif
@@ -176,6 +233,11 @@ struct ConvParams
 #endif
 groupshared uint4 sA[NBUF * TBM * SAS / 8];
 groupshared uint4 sB[NBUF * TBN * SAS / 8];
+#if SCALED
+groupshared float sScB[NBUF * TBN / 16];   // per buffer and 16-pixel block: the factor converting the block's accumulators
+groupshared float sInvB[TBN / 16];         // per block: the inverse of its final scale
+groupshared float sInvWs[TBM];             // per tile row: the inverse of its weight scale
+#endif
 
 Acc mma(MatA a, MatB b, Acc c) { return coopMatMulAdd<float, false>(a, b, c); }
 
@@ -186,6 +248,9 @@ struct Pixels
     uint64_t base[B_ITEMS];
     int ih0[B_ITEMS];
     int iw0[B_ITEMS];
+#if SCALED
+    int ebase[B_ITEMS];   // index of the pixel's top-left tap in xe's item plane 0 (xe has fewer than 2^31 bytes)
+#endif
 };
 
 // The K step at k0 for the thread's k group q = tid % KG: the address of the input tensor (part) it reads, the element offset of
@@ -197,12 +262,12 @@ struct KStep
     int dh;
     int dw;
     bool inside;
+    uint c8;   // the item index of the channel within a pixel ((g * CG + c) / 8)
 };
 
-KStep k_step(ConvParams p, uint g, uint k0, uint kEnd, uint tid)
+KStep k_step(ConvParams p, uint g, uint kq, uint kEnd)
 {
     KStep s;
-    uint kq = k0 + (tid % KG) * 8;
     uint tap = kq / CG;
     uint c = kq - tap * CG;
     uint kh = tap / KW;
@@ -224,6 +289,7 @@ KStep k_step(ConvParams p, uint g, uint k0, uint kEnd, uint tid)
 #endif
     s.offset = uint64_t(int64_t(s.dh) * XS_H + int64_t(s.dw) * XS_W) + g * CG + c;
     s.inside = kq < kEnd;
+    s.c8 = (g * CG + c) / 8;
     return s;
 }
 
@@ -251,12 +317,23 @@ bool b_inside(Pixels px, uint it, KStep s)
 
 // Shared index (in uint4s) of item it of buffer buf: A row / B pixel (tid + it * NT) / KG, k group tid % KG.
 uint a_slot(uint buf, uint tid, uint it) { return (buf * TBM + (tid + it * NT) / KG) * (SAS / 8) + tid % KG; }
-uint b_slot(uint buf, uint tid, uint it) { return (buf * TBN + (tid + it * NT) / KG) * (SAS / 8) + tid % KG; }
+// The tile pixel of B item it.
+uint b_pixel(uint tid, uint it)
+{
+#if SCALED
+    return (tid / 32) * (B_ITEMS * PPI) + it * PPI + (tid % 32) / KG;
+#else
+    return (tid + it * NT) / KG;
+#endif
+}
+uint b_slot(uint buf, uint tid, uint it) { return (buf * TBN + b_pixel(tid, it)) * (SAS / 8) + tid % KG; }
 
 // Global loads of the K step at k0 into registers; zero outside the tensors and at or past kEnd.
-void fetch(ConvParams p, uint g, uint mBase, uint k0, uint kEnd, uint tid, Pixels px, out uint4 a[A_ITEMS], out uint4 b[B_ITEMS])
+// SCALED: also the items' scale exponents be (0xFF outside, neutral for the block minimum).
+void fetch(ConvParams p, uint g, uint mBase, uint k0, uint kEnd, uint tid, Pixels px, out uint4 a[A_ITEMS], out uint4 b[B_ITEMS],
+    out uint be[B_ITEMS])
 {
-    KStep s = k_step(p, g, k0, kEnd, tid);
+    KStep s = k_step(p, g, k0 + (tid % KG) * 8, kEnd);
     [ForceUnroll]
     for (uint it = 0; it < A_ITEMS; it++)
     {
@@ -270,15 +347,86 @@ void fetch(ConvParams p, uint g, uint mBase, uint k0, uint kEnd, uint tid, Pixel
     for (uint it = 0; it < B_ITEMS; it++)
     {
         b[it] = 0;
+        be[it] = 0xFFu;
         if (b_inside(px, it, s))
         {
             b[it] = *(uint4*)(s.x + (px.base[it] + s.offset) * 2);
+#if SCALED
+            be[it] = uint(*(uint8_t*)(uint64_t(p.xe) + uint(px.ebase[it] + (s.dh * W + s.dw) + int(s.c8) * (H * W))));
+#endif
         }
     }
 }
 
-void stage(uint buf, uint tid, uint4 a[A_ITEMS], uint4 b[B_ITEMS])
+#if SCALED
+// The half power of two 2^d (d <= 0) in both halves of a word; 0 below f16's subnormals (d < -24).
+uint half_pow2(int d)
 {
+    uint h = d >= -14 ? uint(d + 15) << 10 : d >= -24 ? 1u << uint(d + 24) : 0u;
+    return h | (h << 16);
+}
+
+// Scales the thread's B items of a step into their blocks' scales (see the SCALED remarks): each block's step exponent from the
+// thread's items and all lanes of the subgroup (one subgroup minimum per block), the block's scale exponent cur
+// (0 before the first nonzero step) moved to it when the step's values would overflow cur or fall below 2^3. Returns the factors
+// that convert the blocks' accumulators (2^(new - old); 1 when unchanged). Every lane computes every block of its subgroup.
+void scale_b(inout uint4 b[B_ITEMS], uint be[B_ITEMS], uint tid, inout uint cur[BPS], out float factor[BPS])
+{
+    uint e[BPS];
+    [ForceUnroll]
+    for (uint lb = 0; lb < BPS; lb++)
+    {
+        uint m = 0xFFu;
+        [ForceUnroll]
+        for (uint i = 0; i < IPB; i++)
+        {
+            m = min(m, be[lb * IPB + i]);
+        }
+        e[lb] = WaveActiveMin(m);
+    }
+    [ForceUnroll]
+    for (uint lb = 0; lb < BPS; lb++)
+    {
+        uint m = e[lb];
+        factor[lb] = 1.0;
+        // 253 and above: every value of the step is zero (or below f32's normal range).
+        if (m < 253 && (cur[lb] == 0 || cur[lb] > m || cur[lb] + 11 < m))
+        {
+            factor[lb] = cur[lb] == 0 ? 1.0 : asfloat(uint(clamp(127 + int(m) - int(cur[lb]), 1, 254)) << 23);
+            cur[lb] = m;
+        }
+    }
+    [ForceUnroll]
+    for (uint it = 0; it < B_ITEMS; it++)
+    {
+        uint c = cur[it / IPB];
+        half2 f = bit_cast<half2>(c == 0 ? 0u : half_pow2(int(c) - int(be[it])));
+        b[it] = uint4(bit_cast<uint>(bit_cast<half2>(b[it].x) * f), bit_cast<uint>(bit_cast<half2>(b[it].y) * f),
+                      bit_cast<uint>(bit_cast<half2>(b[it].z) * f), bit_cast<uint>(bit_cast<half2>(b[it].w) * f));
+    }
+}
+#endif
+
+#if !SCALED
+#define BPS 1
+#endif
+void stage(uint buf, uint tid, uint4 a[A_ITEMS], uint4 b[B_ITEMS], uint be[B_ITEMS], inout uint cur[BPS])
+{
+#if SCALED
+    float factor[BPS];
+    scale_b(b, be, tid, cur, factor);
+    if (tid % 32 < BPS)
+    {
+        [ForceUnroll]
+        for (uint lb = 0; lb < BPS; lb++)
+        {
+            if (tid % 32 == lb)
+            {
+                sScB[buf * (TBN / 16) + (tid / 32) * BPS + lb] = factor[lb];
+            }
+        }
+    }
+#endif
     [ForceUnroll]
     for (uint it = 0; it < A_ITEMS; it++)
     {
@@ -294,6 +442,22 @@ void stage(uint buf, uint tid, uint4 a[A_ITEMS], uint4 b[B_ITEMS])
 // The products of the K step in buffer buf.
 void products(uint buf, uint wm, uint wn, inout Acc acc[FRAG_M][FRAG_N])
 {
+#if SCALED
+    // Blocks whose scale moved with this step convert their accumulators first (uniform per subgroup).
+    [ForceUnroll]
+    for (int j = 0; j < FRAG_N; j++)
+    {
+        float f = sScB[buf * (TBN / 16) + (wn + j * 16) / 16];
+        if (f != 1.0)
+        {
+            [ForceUnroll]
+            for (int i = 0; i < FRAG_M; i++)
+            {
+                acc[i][j] = acc[i][j] * f;
+            }
+        }
+    }
+#endif
     [ForceUnroll]
     for (uint kk = 0; kk < TBK; kk += 16)
     {
@@ -338,7 +502,7 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
     [ForceUnroll]
     for (uint it = 0; it < B_ITEMS; it++)
     {
-        uint bj = colBase + (tid + it * NT) / KG;
+        uint bj = colBase + b_pixel(tid, it);
         uint bn = bj / HW;
         uint bpix = bj - bn * HW;
         uint boh = bpix / WO;
@@ -347,6 +511,9 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
         px.ih0[it] = valid ? int(boh) * SH - PH : 0x40000000;
         px.iw0[it] = int(bow) * SW - PW;
         px.base[it] = valid ? uint64_t(bn) * XS_N + uint64_t(int64_t(px.ih0[it]) * XS_H + int64_t(px.iw0[it]) * XS_W) : 0;
+#if SCALED
+        px.ebase[it] = valid ? int(bn) * (C / 8 * H * W) + px.ih0[it] * W + px.iw0[it] : 0;
+#endif
     }
 
     Acc acc[FRAG_M][FRAG_N];
@@ -362,8 +529,22 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
 
     uint4 a[A_ITEMS];
     uint4 b[B_ITEMS];
-    fetch(p, g, mBase, kBeg, kEnd, tid, px, a, b);
-    stage(0, tid, a, b);
+    uint be[B_ITEMS];
+    uint cur[BPS];   // SCALED: the scale exponents of the subgroup's 16-pixel blocks (see scale_b)
+    [ForceUnroll]
+    for (uint lb = 0; lb < BPS; lb++)
+    {
+        cur[lb] = 0;
+    }
+#if SCALED
+    // The inverses of the tile rows' weight scales, for the epilogue (published by the first step's barrier).
+    for (uint r = tid; r < TBM; r += NT)
+    {
+        sInvWs[r] = mBase + r < OG ? asfloat(0x7F000000u - asuint(p.ws[g * OG + mBase + r])) : 1.0;
+    }
+#endif
+    fetch(p, g, mBase, kBeg, kEnd, tid, px, a, b, be);
+    stage(0, tid, a, b, be, cur);
     GroupMemoryBarrierWithGroupSync();
     uint buf = 0;
     for (uint k0 = kBeg; k0 < kEnd; k0 += TBK)
@@ -371,7 +552,7 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
         bool more = k0 + TBK < kEnd;
         if (more)
         {
-            fetch(p, g, mBase, k0 + TBK, kEnd, tid, px, a, b);
+            fetch(p, g, mBase, k0 + TBK, kEnd, tid, px, a, b, be);
         }
 
         products(buf, wm, wn, acc);
@@ -379,13 +560,13 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
         GroupMemoryBarrierWithGroupSync();
         if (more)
         {
-            stage(0, tid, a, b);
+            stage(0, tid, a, b, be, cur);
         }
         GroupMemoryBarrierWithGroupSync();
 #else
         if (more)
         {
-            stage(buf ^ 1, tid, a, b);
+            stage(buf ^ 1, tid, a, b, be, cur);
         }
         GroupMemoryBarrierWithGroupSync();
         buf ^= 1;
@@ -394,6 +575,16 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
 
     // ---- epilogue: per row of fragments, each subgroup stages its 16 x (FRAG_N * 16) results in the (now free) A tiles and
     // stores them along the pixels, 32 consecutive outputs per store (+ bias, fused epilogue) ----
+#if SCALED
+    [ForceUnroll]
+    for (uint lb = 0; lb < BPS; lb++)
+    {
+        if (tid % 32 == lb)
+        {
+            sInvB[(tid / 32) * BPS + lb] = cur[lb] == 0 ? 1.0 : asfloat((254u - cur[lb]) << 23);
+        }
+    }
+#endif
     GroupMemoryBarrierWithGroupSync();
     uint64_t outBase = uint64_t(split) * uint64_t(p.N) * (O * HW);
     const uint lane = tid % 32;
@@ -404,6 +595,13 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
         [ForceUnroll]
         for (int j = 0; j < FRAG_N; j++)
         {
+#if SCALED
+            float invB = sInvB[(wn + j * 16) / 16];
+            if (invB != 1.0)
+            {
+                acc[i][j] = acc[i][j] * invB;
+            }
+#endif
             acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(sA, (slice + j * 16) / 4, FRAG_N * 4);
         }
         GroupMemoryBarrierWithGroupSync();
@@ -430,6 +628,10 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
 #endif
             uint staged = slice + w;
             v[e] = asfloat(sA[staged / 4][staged % 4]);
+#if SCALED
+            // The weight row's scale (the block's was undone in the accumulators; powers of two: exact).
+            v[e] = v[e] * sInvWs[wm + i * 16 + w / (FRAG_N * 16)];
+#endif
 #if SPLITK == 1 && HAS_BIAS
             v[e] += inside[e] ? p.bias[o] : 0.0;
 #endif
