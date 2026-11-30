@@ -10,7 +10,8 @@ namespace Sharplight.Families.Tests;
 
 /// <summary>
 /// DFlash block drafters (llama.cpp <c>dflash</c> GGUF, loaded as the <see cref="AuxiliaryRoles.Draft"/> source of the tiny Llama target of the
-/// EAGLE-3 tests; <c>tools/mk_tiny_dflash.py</c>): a plain drafter and a DFlash2 drafter (convolution, selector lattice, sinks, post norms).
+/// EAGLE-3 tests; <c>tools/mk_tiny_dflash.py</c>): a plain drafter and a DFlash2 drafter (convolution, selector lattice, sinks, post norms); a DSpark
+/// drafter (Inkling 2's form: per-layer context K / V, mask embeddings, gated Markov head; <c>tools/mk_tiny_dspark.py</c>, with its own tiny Qwen3 target).
 /// </summary>
 public partial class SpeculativeDecodingTests
 {
@@ -20,6 +21,8 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-dflash-f32.gguf", true)]
     [InlineData("tiny-random-dflash2-f32.gguf", false)]
     [InlineData("tiny-random-dflash2-f32.gguf", true)]
+    [InlineData("tiny-random-dspark-f32.gguf", false)]
+    [InlineData("tiny-random-dspark-f32.gguf", true)]
     public async Task DflashDrafter_GreedyOutput_Matches_NonSpeculativeDecoding(string drafterFile, bool vulkan)
     {
         var (target, drafter) = DflashPaths(drafterFile);
@@ -41,6 +44,8 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-dflash-f32.gguf", true)]
     [InlineData("tiny-random-dflash2-f32.gguf", false)]
     [InlineData("tiny-random-dflash2-f32.gguf", true)]
+    [InlineData("tiny-random-dspark-f32.gguf", false)]
+    [InlineData("tiny-random-dspark-f32.gguf", true)]
     public async Task DflashDrafter_Proposes_ReferenceDrafts(string drafterFile, bool vulkan)
     {
         var (target, drafter) = DflashPaths(drafterFile);
@@ -130,6 +135,7 @@ public partial class SpeculativeDecodingTests
     private static (string Target, string Drafter) DflashPaths(string drafterFile)
     {
         string gguf = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(ModelPath))!, "gguf");
-        return (Path.Combine(gguf, "tiny-random-llama-eagle3-target-f32.gguf"), Path.Combine(gguf, drafterFile));
+        string target = drafterFile.Contains("dspark", StringComparison.Ordinal) ? "tiny-random-qwen3-dspark-target-f32.gguf" : "tiny-random-llama-eagle3-target-f32.gguf";
+        return (Path.Combine(gguf, target), Path.Combine(gguf, drafterFile));
     }
 }

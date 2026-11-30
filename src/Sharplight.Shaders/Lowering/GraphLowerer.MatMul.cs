@@ -690,16 +690,21 @@ public sealed partial class GraphLowerer
         }
 
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
-        long minRows = intDot ? (UseSkinnyGemm(p) ? IntDotSkinnyMinRows(p.W, p.K, p.N) : Math.Max(MatvecMaxRows, IntDotMaxRows(p.W.Type, p.K, p.N)) + 1)
+        long FirstRow() => intDot ? (UseSkinnyGemm(p) ? IntDotSkinnyMinRows(p.W, p.K, p.N) : Math.Max(MatvecMaxRows, IntDotMaxRows(p.W.Type, p.K, p.N)) + 1)
             : skinny ? Math.Min(Math.Max(SkinnyMinRows, SkinnyHalfMinRows), Math.Max(MatvecMaxRows, SkinnyMaxRowsFor(p.N, p.W)) + 1)
             : MatvecMaxRows + 1;
+        long minRows = FirstRow();
         long maxRows = quantizedGemmMinRows is { } gemmMin ? Math.Min(rowsMax, gemmMin - 1) : rowsMax;
         if (minRows > maxRows)
         {
             return null;
         }
 
-        return QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, minRows, maxRows, ActivationCode.F16);
+        // Shared with the readers that share it in a compile without row-invariant rows: row-invariant rows raise the first row of the
+        // wide K-quant projections to that of narrow ones (GigaChat4's q / gate / kv_down at 9 rows instead of 5 and 9), whose shared
+        // copy then formed a multi-output GEMM, so a speculative decoder's prompt chunks rounded differently from the session's (#485).
+        return QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, minRows, maxRows, ActivationCode.F16,
+            Plain(FirstRow));
     }
 
     /// <summary>

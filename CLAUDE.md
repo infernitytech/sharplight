@@ -68,6 +68,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   sees every GPU regardless of `CUDA_VISIBLE_DEVICES`: without an assigned GPU, run with `VK_DRIVER_FILES=/nonexistent.json` so its cases skip;
   under memory pressure run the suites with `-parallel none` (otherwise CPU placement fails with "group 'input' has no room").
   On NVIDIA GPUs (#271) the f16 GEMMs' activations move the ctc revision's encoder by up to 3 % (ids / text exact, f32 products ≤ 1.1e-4).
+  Kept by decision (#455): marking costs up to 45 % of the encoder pass and changes no CER; `MatrixPrecision.Full` gives ≤ 1e-4 on both providers.
   GigaAM-Multilingual-v2 (#270, section 40.1, `~/models/hf/GigaAM-Multilingual-v2`): the language is the encoder's `prompt` input (slot
   vector, `SpeechRecognitionOptions.Language`, mixes "ru-en"); fixture keys are `clip@language` (`make_gigaam_fixtures.py ... jfk.wav@en`).
   GigaAM-v3 (#279, section 41): the conformer checkpoints (`pytorch_model.bin`, `cfg.model.cfg`) map to `ConformerEncoder` with
@@ -179,6 +180,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/models/gguf/Inkling-2-Mini-ggml/Inkling-2-Mini-IQ4_NL.gguf`, `~/models/hf/Inkling-2-Mini-DFlash2`, the DSpark GGUFs in
   `~/models/gguf/Inkling-2-Mini-dspark/`. llama.cpp HEAD (`~/scratch/llama.cpp-head`: `src/models/dflash*.cpp`, `dspark.cpp`,
   `conversion/qwen.py` DFlashModel / DSparkModel) is the reference for both drafter forms.
+  DSpark (#512): `DflashDraftHead` with a Markov head (`WellKnown.DraftMarkovHead`; five more input columns, block rows carry the last
+  observed position's taps); tiny drafter + Qwen3 target + numpy reference from `tools/mk_tiny_dspark.py` (needs `~/models/hf/Qwen3-0.6B`
+  for the tokenizer and the llama.cpp checkout's converter), artifact `models/tiny-dspark-issue-512.tar.gz` (into `~/models`).
   Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
   68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
   attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are
@@ -365,7 +369,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   holds the ggml encoders (reference + `_impl` with importance; `Quant.QuantizeRow` is llama-quantize's call: iq4_nl without weights
   searches scales, unlike `quantize_row_iq4_nl_ref`), checked by `GgmlQuantizeTests` / `GgmlQuantizeExtTests` (fixtures from
   `tests/Sharplight.Cpu.Tests/Fixtures/make_quantize_reference.c [--ext]`, built against ~/scratch/llama.cpp's ggml-quants.c).
-  `PplBench --provider cpu` measures perplexity without a GPU. CUDA agrees with it on every target type (#246, benchmarks §220); to
+  `PplBench --provider cpu` measures perplexity without a GPU. CUDA and Vulkan prompt steps agree with it on every target type (#246 / #452, benchmarks §220 / §255; int-dot decode steps move it by up to 0.44 %); to
   compare quantized packages across providers, run the CPU with `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=. SHARPLIGHT_CPU_INT_GEMM=0`, because its
   default 8-bit activations move small models' perplexity by up to 0.5 %.
   `sharplight-convert imatrix <slm> -f text.txt` (#319, `ImportanceCalibration`) is llama-imatrix on the engine: `DeviceOptions.MatMulInputStatistics`
@@ -840,7 +844,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
   differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;
   `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). Only 2-8 row prompt chunks of a speculative decoder
-  differ from a session's by design (row-invariant kernels).
+  differ from a session's by design (row-invariant kernels). Choices a multi-sequence or row-invariant compile makes for larger steps must
+  match the session's (#485): `fa_mqa` splits keys up to `DecodeMaxSequenceRows` rows in single- and multi-sequence compiles alike, and shared f16 activation copies are keyed by the plain compile's first row too (`QuantizedActivations(plainMinRows)`, `Plain(...)`),
+  since a shared copy forms multi-output GEMMs, which round differently from separate launches.
 
 ## Style and layout
 

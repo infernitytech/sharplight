@@ -44,10 +44,12 @@ public sealed partial class GraphLowerer
     /// <see cref="LibraryHalfWeight"/>) in their plain [N, K] layout, one activation row per output row, no epilogue to fuse, and
     /// batches that large are possible.
     /// Matmuls marked <see cref="StandardOps.F32ActivationsAttribute"/> take it too (by intent, #420): their planned GEMM is the split-f16
-    /// one on whole weights (<see cref="MatMulPlan.SplitActivationsOnly"/>, rows below the library's), but from
+    /// one on whole weights (<see cref="MatMulPlan.SplitActivationsOnly"/>, rows below the library's) or, for grids too small for it, the f32
+    /// SIMT GEMM (not <see cref="MatMulPlan.SplitHalf"/> at all), but from
     /// <see cref="LibraryGemmMinRows"/> rows they read the f16 copy of x like unmarked ones. The copy is row-ranged, so values beyond f16's
     /// range (the mark's reason: Z-Image's down projections see 10⁵) stay finite; only the activations' mantissa is f16's. Gating them off
-    /// cost Z-Image-Turbo F16 a third more time per pass on CUDA for no visible accuracy (benchmarks §222). Under
+    /// cost Z-Image-Turbo F16 a third more time per pass on CUDA for no visible accuracy (benchmarks §222); a model that needs f32-accurate
+    /// values asks for <see cref="MatrixPrecision.Full"/> (GigaAM, #455). Under
     /// <see cref="MatrixPrecision.Full"/> <see cref="LibraryGemmUsable"/> refuses 16-bit weights.
     /// </summary>
     private bool UseLibraryGemm(MatMulPlan p, bool epilogue)

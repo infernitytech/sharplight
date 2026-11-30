@@ -38,7 +38,9 @@ public sealed partial class GraphLowerer
 
         int[] cfg = DiagnosticSwitches.AttentionDecodeConfig;
         long groups = plan.HKV * ((group + 15) / 16);
-        long splitRows = plan.Seq is null ? SplitRows : DecodeMaxSequenceRows;
+        // Single- and multi-sequence compiles split the keys of the same row counts: fa_mqa serves prompt chunks too, and a session that
+        // ran 33-64-row chunks on one key range rounded their logits differently from a speculative decoder's split ones (#485).
+        long splitRows = Math.Max(SplitRows, DecodeMaxSequenceRows);
         var macros = new Dictionary<string, string>(plan.Macros);
         (string Name, long Value)[] decodeMacros =
         [

@@ -10,7 +10,9 @@ namespace Sharplight.Llm.Serving.Speculative;
 /// <see cref="Propose"/> feeds the new rows of every drafting sequence together with its block, the pending token followed by
 /// <see cref="MaxDraftTokens"/> mask tokens at the next positions, all sequences batched, and reads one draft per mask row: the drafter's
 /// greedy token, or the best path through its candidate lattice (<see cref="Models.WellKnown.DraftLatticeCandidates"/>). The block rows are
-/// cut from the drafter's cache afterwards. Drafts are greedy, which the engine's verification keeps distribution-exact for any sampling
+/// cut from the drafter's cache afterwards. A drafter with a DSpark Markov head (<see cref="Models.WellKnown.DraftMarkovHead"/>) chains its
+/// drafts in the graph; its block rows carry the mask embedding index and the target features of the last observed position, and its logits
+/// rows link to the previous block row. Drafts are greedy, which the engine's verification keeps distribution-exact for any sampling
 /// (see <see cref="ISpeculator"/>).
 /// </remarks>
 public sealed class BlockDraftSpeculator : ISpeculator
@@ -20,6 +22,9 @@ public sealed class BlockDraftSpeculator : ISpeculator
     private readonly int _width;      // width of the drafter's hidden-state input rows
     private readonly int _convTaps;
     private readonly int _lattice;    // candidates per lattice row, 0 = greedy tokens
+    private readonly bool _markov;    // DSpark Markov head: five more columns, block rows with the last observed features
+    private readonly float[][] _lastFeatures;
+    private readonly bool[] _hasLast;
     private readonly int _mask;
     private readonly int[]? _tokenMap;
     private readonly MtpRowBuffer[] _buffers;
@@ -31,13 +36,14 @@ public sealed class BlockDraftSpeculator : ISpeculator
     private int[] _tokens;
 
     internal BlockDraftSpeculator(MultiSequenceDecoder draft, int draftTokens, int blockSize, int maskToken, int convTaps, int latticeCandidates,
-        int[]? tokenMap = null)
+        int[]? tokenMap = null, bool markovHead = false)
     {
         _draft = draft;
         _width = draft.HiddenInputSize;
         _convTaps = convTaps;
         _lattice = latticeCandidates;
-        _features = _width - 1 - (2 * convTaps) - (latticeCandidates > 0 ? 2 : 0);
+        _markov = markovHead;
+        _features = _width - 1 - (2 * convTaps) - (latticeCandidates > 0 ? 2 : 0) - (markovHead ? Architectures.DflashDraftHead.MarkovColumns : 0);
         if (_features <= 0)
         {
             throw new ArgumentException("The draft decoder's hidden-states input is narrower than its block columns.", nameof(draft));
@@ -58,6 +64,8 @@ public sealed class BlockDraftSpeculator : ISpeculator
 
         _buffers = [.. Enumerable.Range(0, draft.SlotCount).Select(_ => new MtpRowBuffer(_features))];
         _lastSuccessor = new int[draft.SlotCount];
+        _lastFeatures = _markov ? [.. Enumerable.Range(0, draft.SlotCount).Select(_ => new float[_features])] : [];
+        _hasLast = new bool[draft.SlotCount];
         _hidden = new float[_width * Math.Max(draft.SlotCount * BlockRows, 64)];
         _tokens = new int[Math.Max(draft.SlotCount * BlockRows, 64)];
     }
@@ -91,6 +99,12 @@ public sealed class BlockDraftSpeculator : ISpeculator
         var buf = _buffers[slot];
         buf.Append(position, successors, hidden);
         _lastSuccessor[slot] = successors[^1];
+        if (_markov)
+        {
+            hidden.Slice((successors.Length - 1) * _features, _features).CopyTo(_lastFeatures[slot]);
+            _hasLast[slot] = true;
+        }
+
         // Long prompts: write the features now, in bounded chunks.
         if (buf.Count > _draft.MaxBatchTokens / 2)
         {
@@ -126,7 +140,8 @@ public sealed class BlockDraftSpeculator : ISpeculator
             // The observed rows must end exactly before the pending token, the last row's successor; the drafter's cache holds the rest.
             int ctx = r.Context.Count;
             if (r.MaxTokens <= 0 || buf.End != ctx - 1 || _lastSuccessor[r.Slot] != r.Context[ctx - 1]
-                || (buf.Count == 0 && _draft.Length(r.Slot) != buf.End) || buf.End + BlockRows > _draft.ContextLength)
+                || (buf.Count == 0 && _draft.Length(r.Slot) != buf.End) || buf.End + BlockRows > _draft.ContextLength
+                || (_markov && !_hasLast[r.Slot]))
             {
                 continue;
             }
@@ -191,6 +206,19 @@ public sealed class BlockDraftSpeculator : ISpeculator
                     // The previous logits row (the pending token's own row for the first mask row).
                     row[_features + 1 + (2 * _convTaps)] = logitsRow + Math.Max(0, i - 1);
                     row[_features + 2 + (2 * _convTaps)] = i <= 1 ? 1f : 0f;
+                }
+
+                if (_markov)
+                {
+                    // [mask embedding, mask flag, previous logits row, previous row is the pending token, pending token]; the features of
+                    // the last observed position feed the Markov head's target-feature mix.
+                    _lastFeatures[r.Slot].CopyTo(row);
+                    var m = row[^Architectures.DflashDraftHead.MarkovColumns..];
+                    m[0] = Math.Max(0, i - 1);
+                    m[1] = i > 0 ? 1f : 0f;
+                    m[2] = logitsRow + Math.Max(0, i - 1);
+                    m[3] = i <= 1 ? 1f : 0f;
+                    m[4] = r.Context[^1];
                 }
             }
 
@@ -266,6 +294,7 @@ public sealed class BlockDraftSpeculator : ISpeculator
     public void Release(int slot)
     {
         _buffers[slot].Clear();
+        _hasLast[slot] = false;
         _draft.Reset(slot);
     }
 

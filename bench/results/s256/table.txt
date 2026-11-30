@@ -1,0 +1,123 @@
+m350 T=512 cuda default                  state    48.0 prep   14.7 segpass   0.0 segfix    0.0 sum    48.0 | 55.2k
+m350 T=512 cuda 16x8                     state    68.5 prep   14.9 segpass   0.0 segfix    0.0 sum    68.5 | 52.0k
+m350 T=512 cuda 32x8                     state    48.1 prep   15.0 segpass   0.0 segfix    0.0 sum    48.1 | 54.9k
+m350 T=512 cuda 32x4                     state    55.6 prep   14.9 segpass   0.0 segfix    0.0 sum    55.6 | 53.8k
+m350 T=2048 cuda default                 state   179.9 prep   39.4 segpass   0.0 segfix    0.0 sum   179.9 | 94.5k
+m350 T=2048 cuda 16x8                    state   261.3 prep   38.9 segpass   0.0 segfix    0.0 sum   261.3 | 85.3k
+m350 T=2048 cuda 32x8                    state   180.2 prep   39.7 segpass   0.0 segfix    0.0 sum   180.2 | 94.4k
+m350 T=2048 cuda 32x4                    state   211.7 prep   39.7 segpass   0.0 segfix    0.0 sum   211.7 | 90.5k
+m350 T=8192 cuda default                 state   921.9 prep  149.9 segpass   0.0 segfix    0.0 sum   921.9 | 89.4k
+m350 T=8192 cuda 16x8                    state  1314.1 prep  150.2 segpass   0.0 segfix    0.0 sum  1314.1 | 80.2k
+m350 T=8192 cuda 32x8                    state   921.6 prep  149.1 segpass   0.0 segfix    0.0 sum   921.6 | 89.3k
+m350 T=8192 cuda 32x4                    state  1029.4 prep  151.2 segpass   0.0 segfix    0.0 sum  1029.4 | 86.6k
+tiny T=512 cuda default                  state    70.4 prep   14.7 segpass   0.0 segfix    0.0 sum    70.4 | 11.6k
+tiny T=512 cuda 16x8                     state   104.6 prep   15.2 segpass   0.0 segfix    0.0 sum   104.6 | 11.2k
+tiny T=512 cuda 32x8                     state    95.7 prep   15.6 segpass   0.0 segfix    0.0 sum    95.7 | 11.4k
+tiny T=512 cuda 32x4                     state    73.2 prep   15.2 segpass   0.0 segfix    0.0 sum    73.2 | 11.6k
+tiny T=2048 cuda default                 state   282.8 prep   40.6 segpass   0.0 segfix    0.0 sum   282.8 | 20.0k
+tiny T=2048 cuda 16x8                    state   410.6 prep   41.2 segpass   0.0 segfix    0.0 sum   410.6 | 19.1k
+tiny T=2048 cuda 32x8                    state   382.3 prep   41.2 segpass   0.0 segfix    0.0 sum   382.3 | 19.3k
+tiny T=2048 cuda 32x4                    state   298.2 prep   40.3 segpass   0.0 segfix    0.0 sum   298.2 | 19.8k
+tiny T=8192 cuda default                 state  1241.4 prep  151.7 segpass   0.0 segfix    0.0 sum  1241.4 | 19.9k
+tiny T=8192 cuda 16x8                    state  2040.0 prep  150.3 segpass   0.0 segfix    0.0 sum  2040.0 | 18.7k
+tiny T=8192 cuda 32x8                    state  1797.2 prep  150.2 segpass   0.0 segfix    0.0 sum  1797.2 | 19.1k
+tiny T=8192 cuda 32x4                    state  1237.9 prep  151.0 segpass   0.0 segfix    0.0 sum  1237.9 | 19.8k
+q08 T=512 cuda default                   state    58.7 prep   27.8 segpass   0.0 segfix    0.0 sum    58.7 | 46.3k
+q08 T=512 cuda 16x8                      state    73.9 prep   27.7 segpass   0.0 segfix    0.0 sum    73.9 | 45.3k
+q08 T=512 cuda 32x8                      state    58.8 prep   27.8 segpass   0.0 segfix    0.0 sum    58.8 | 46.3k
+q08 T=512 cuda 32x4                      state    77.8 prep   28.0 segpass   0.0 segfix    0.0 sum    77.8 | 44.9k
+q08 T=2048 cuda default                  state   286.9 prep   89.7 segpass   0.0 segfix    0.0 sum   286.9 | 63.7k
+q08 T=2048 cuda 16x8                     state   302.3 prep   89.9 segpass   0.0 segfix    0.0 sum   302.3 | 63.0k
+q08 T=2048 cuda 32x8                     state   284.6 prep   90.2 segpass   0.0 segfix    0.0 sum   284.6 | 63.8k
+q08 T=2048 cuda 32x4                     state   350.2 prep   90.2 segpass   0.0 segfix    0.0 sum   350.2 | 61.6k
+q08 T=8192 cuda default                  state  1226.9 prep  340.1 segpass   0.0 segfix    0.0 sum  1226.9 | 59.6k
+q08 T=8192 cuda 16x8                     state  1290.4 prep  341.7 segpass   0.0 segfix    0.0 sum  1290.4 | 58.9k
+q08 T=8192 cuda 32x8                     state  1224.5 prep  339.8 segpass   0.0 segfix    0.0 sum  1224.5 | 59.5k
+q08 T=8192 cuda 32x4                     state  1443.1 prep  341.5 segpass   0.0 segfix    0.0 sum  1443.1 | 58.1k
+q36 T=512 cuda default                   state   107.8 prep   54.4 segpass   0.0 segfix    0.0 sum   107.8 | 6.4k
+q36 T=512 cuda 16x8                      state   149.7 prep   54.1 segpass   0.0 segfix    0.0 sum   149.7 | 6.3k
+q36 T=512 cuda 32x8                      state   119.6 prep   54.5 segpass   0.0 segfix    0.0 sum   119.6 | 6.3k
+q36 T=512 cuda 32x4                      state   107.4 prep   54.5 segpass   0.0 segfix    0.0 sum   107.4 | 6.4k
+q36 T=2048 cuda default                  state   432.3 prep  165.2 segpass   0.0 segfix    0.0 sum   432.3 | 9.6k
+q36 T=2048 cuda 16x8                     state   676.8 prep  165.4 segpass   0.0 segfix    0.0 sum   676.8 | 9.3k
+q36 T=2048 cuda 32x8                     state   585.4 prep  164.6 segpass   0.0 segfix    0.0 sum   585.4 | 9.4k
+q36 T=2048 cuda 32x4                     state   432.0 prep  165.5 segpass   0.0 segfix    0.0 sum   432.0 | 9.6k
+q36 T=8192 cuda default                  state  1743.7 prep  635.1 segpass   0.0 segfix    0.0 sum  1743.7 | 10.2k
+q36 T=8192 cuda 16x8                     state  3259.4 prep  634.3 segpass   0.0 segfix    0.0 sum  3259.4 | 9.6k
+q36 T=8192 cuda 32x8                     state  2314.3 prep  636.7 segpass   0.0 segfix    0.0 sum  2314.3 | 9.9k
+q36 T=8192 cuda 32x4                     state  1749.2 prep  637.3 segpass   0.0 segfix    0.0 sum  1749.2 | 10.1k
+tiny T=512 cuda 64x8                     state    70.3 prep   15.2 segpass   0.0 segfix    0.0 sum    70.3 | 11.6k
+tiny T=2048 cuda 64x8                    state   278.3 prep   40.4 segpass   0.0 segfix    0.0 sum   278.3 | 20.0k
+tiny T=8192 cuda 64x8                    state  1327.3 prep  151.1 segpass   0.0 segfix    0.0 sum  1327.3 | 19.9k
+seg m350 T=2048 cuda default             state   102.4 prep   39.7 segpass   3.8 segfix   24.1 sum   130.3 | 99.0k
+seg m350 T=2048 cuda 32x4 S=1            state   211.9 prep   38.7 segpass   0.0 segfix    0.0 sum   211.9 | 90.3k
+seg m350 T=2048 cuda 32x4 S=2            state   137.3 prep   39.7 segpass   3.2 segfix   22.9 sum   163.4 | 94.3k
+seg m350 T=2048 cuda 32x4 S=3            state   101.2 prep   39.3 segpass   3.8 segfix   24.0 sum   129.0 | 99.4k
+seg m350 T=2048 cuda 32x4 S=4            state   128.3 prep   40.2 segpass   4.9 segfix   24.4 sum   157.6 | 95.6k
+seg m350 T=2048 cuda 32x8 S=1            state   179.9 prep   39.4 segpass   0.0 segfix    0.0 sum   179.9 | 94.9k
+seg m350 T=2048 cuda 32x8 S=2            state   171.2 prep   39.6 segpass   2.9 segfix   23.1 sum   197.2 | 90.8k
+seg m350 T=2048 cuda 32x8 S=3            state   120.4 prep   39.7 segpass   3.6 segfix   24.6 sum   148.6 | 97.0k
+seg m350 T=2048 cuda 32x8 S=4            state   132.4 prep   39.6 segpass   4.8 segfix   23.4 sum   160.6 | 95.3k
+seg m350 T=2048 cuda 16x8 S=1            state   261.8 prep   39.4 segpass   0.0 segfix    0.0 sum   261.8 | 85.3k
+seg m350 T=2048 cuda 16x8 S=2            state   200.3 prep   39.7 segpass   2.9 segfix   23.0 sum   226.2 | 87.5k
+seg m350 T=2048 cuda 16x8 S=3            state   180.0 prep   39.5 segpass   3.7 segfix   23.7 sum   207.4 | 89.7k
+seg m350 T=2048 cuda 16x8 S=4            state   171.9 prep   39.7 segpass   5.4 segfix   23.9 sum   201.2 | 90.5k
+seg m350 T=8192 cuda default             state   432.8 prep  149.5 segpass   3.7 segfix   97.8 sum   534.3 | 100.6k
+seg m350 T=8192 cuda 32x4 S=1            state  1031.5 prep  150.2 segpass   0.0 segfix    0.0 sum  1031.5 | 86.6k
+seg m350 T=8192 cuda 32x4 S=2            state   602.4 prep  149.9 segpass   2.9 segfix   78.5 sum   683.8 | 95.7k
+seg m350 T=8192 cuda 32x4 S=3            state   432.4 prep  150.4 segpass   4.1 segfix   99.8 sum   536.3 | 100.4k
+seg m350 T=8192 cuda 32x4 S=4            state   594.8 prep  150.9 segpass   5.0 segfix  109.1 sum   708.9 | 94.7k
+seg m350 T=8192 cuda 32x8 S=1            state   925.0 prep  150.6 segpass   0.0 segfix    0.0 sum   925.0 | 89.3k
+seg m350 T=8192 cuda 32x8 S=2            state   851.7 prep  150.4 segpass   3.3 segfix   70.3 sum   925.3 | 88.1k
+seg m350 T=8192 cuda 32x8 S=3            state   633.0 prep  150.8 segpass   5.9 segfix   93.8 sum   732.7 | 93.8k
+seg m350 T=8192 cuda 32x8 S=4            state   681.2 prep  150.5 segpass   6.2 segfix  107.9 sum   795.3 | 92.0k
+seg m350 T=8192 cuda 16x8 S=1            state  1314.6 prep  150.4 segpass   0.0 segfix    0.0 sum  1314.6 | 80.0k
+seg m350 T=8192 cuda 16x8 S=2            state   984.8 prep  150.5 segpass   3.8 segfix   71.2 sum  1059.8 | 84.9k
+seg m350 T=8192 cuda 16x8 S=3            state   894.8 prep  151.0 segpass   5.7 segfix   98.8 sum   999.3 | 86.3k
+seg m350 T=8192 cuda 16x8 S=4            state   824.6 prep  150.5 segpass   6.8 segfix  106.8 sum   938.2 | 88.0k
+seg tiny T=2048 cuda default             state   209.0 prep   41.3 segpass   5.0 segfix   38.0 sum   252.0 | 19.9k
+seg tiny T=2048 cuda 32x4 S=1            state   298.8 prep   42.1 segpass   0.0 segfix    0.0 sum   298.8 | 19.7k
+seg tiny T=2048 cuda 32x4 S=2            state   261.7 prep   40.4 segpass   3.6 segfix   37.3 sum   302.6 | 19.6k
+seg tiny T=2048 cuda 32x4 S=3            state   208.5 prep   41.7 segpass   5.3 segfix   38.4 sum   252.2 | 20.0k
+seg tiny T=2048 cuda 32x4 S=4            state   219.1 prep   40.4 segpass   5.7 segfix   39.4 sum   264.2 | 19.6k
+seg tiny T=2048 cuda 32x8 S=1            state   382.7 prep   40.4 segpass   0.0 segfix    0.0 sum   382.7 | 19.2k
+seg tiny T=2048 cuda 32x8 S=2            state   280.5 prep   41.0 segpass   4.8 segfix   37.9 sum   323.2 | 19.3k
+seg tiny T=2048 cuda 32x8 S=3            state   248.7 prep   41.7 segpass   4.8 segfix   37.5 sum   291.0 | 19.6k
+seg tiny T=2048 cuda 32x8 S=4            state   243.4 prep   41.6 segpass   6.8 segfix   38.4 sum   288.6 | 19.7k
+seg tiny T=2048 cuda 16x8 S=1            state   411.1 prep   41.9 segpass   0.0 segfix    0.0 sum   411.1 | 18.9k
+seg tiny T=2048 cuda 16x8 S=2            state   351.7 prep   41.7 segpass   4.1 segfix   36.9 sum   392.7 | 19.0k
+seg tiny T=2048 cuda 16x8 S=3            state   368.1 prep   41.8 segpass   5.4 segfix   38.1 sum   411.6 | 18.9k
+seg tiny T=2048 cuda 16x8 S=4            state   357.6 prep   41.1 segpass   6.9 segfix   38.9 sum   403.4 | 18.9k
+seg tiny T=8192 cuda default             state   859.8 prep  151.2 segpass   7.7 segfix  174.7 sum  1042.2 | 20.1k
+seg tiny T=8192 cuda 32x4 S=1            state  1238.9 prep  150.5 segpass   0.0 segfix    0.0 sum  1238.9 | 19.8k
+seg tiny T=8192 cuda 32x4 S=2            state  1160.0 prep  151.3 segpass   0.0 segfix  123.1 sum  1283.1 | 19.7k
+seg tiny T=8192 cuda 32x4 S=3            state   863.9 prep  151.4 segpass   7.4 segfix  174.6 sum  1045.9 | 20.0k
+seg tiny T=8192 cuda 32x4 S=4            state   944.3 prep  151.3 segpass   8.9 segfix  195.2 sum  1148.4 | 19.9k
+seg tiny T=8192 cuda 32x8 S=1            state  1797.5 prep  150.5 segpass   0.0 segfix    0.0 sum  1797.5 | 19.1k
+seg tiny T=8192 cuda 32x8 S=2            state  1394.9 prep  151.7 segpass   0.0 segfix  122.7 sum  1517.6 | 19.3k
+seg tiny T=8192 cuda 32x8 S=3            state  1273.3 prep  151.9 segpass   7.8 segfix  173.6 sum  1454.7 | 19.3k
+seg tiny T=8192 cuda 32x8 S=4            state  1199.6 prep  151.1 segpass   9.6 segfix  194.8 sum  1404.0 | 19.3k
+seg tiny T=8192 cuda 16x8 S=1            state  2044.0 prep  151.7 segpass   0.0 segfix    0.0 sum  2044.0 | 18.5k
+seg tiny T=8192 cuda 16x8 S=2            state  1710.2 prep  151.7 segpass   0.0 segfix  128.4 sum  1838.6 | 18.7k
+seg tiny T=8192 cuda 16x8 S=3            state  1779.1 prep  151.9 segpass   8.9 segfix  169.6 sum  1957.6 | 18.5k
+seg tiny T=8192 cuda 16x8 S=4            state  1584.5 prep  152.1 segpass   9.8 segfix  195.0 sum  1789.3 | 18.7k
+prep m350 T=1024 cuda default            state    92.9 prep   23.9 segpass   0.0 segfix    0.0 sum    92.9 | 78.8k
+prep m350 T=1024 cuda heads=6            state    92.9 prep   27.8 segpass   0.0 segfix    0.0 sum    92.9 | 77.2k
+prep m350 T=1024 cuda heads=12           state    92.9 prep   23.8 segpass   0.0 segfix    0.0 sum    92.9 | 78.5k
+prep m350 T=1024 cuda heads=24           state    92.9 prep   40.3 segpass   0.0 segfix    0.0 sum    92.9 | 76.0k
+prep m350 T=1024 cuda heads=48           state    93.0 prep   73.0 segpass   0.0 segfix    0.0 sum    93.0 | 70.6k
+prep m350 T=2048 cuda default            state   181.5 prep   39.8 segpass   0.0 segfix    0.0 sum   181.5 | 94.2k
+prep m350 T=2048 cuda heads=6            state   181.1 prep   51.4 segpass   0.0 segfix    0.0 sum   181.1 | 92.9k
+prep m350 T=2048 cuda heads=12           state   181.1 prep   43.3 segpass   0.0 segfix    0.0 sum   181.1 | 93.5k
+prep m350 T=2048 cuda heads=24           state   181.0 prep   40.2 segpass   0.0 segfix    0.0 sum   181.0 | 94.0k
+prep m350 T=2048 cuda heads=48           state   179.8 prep   73.2 segpass   0.0 segfix    0.0 sum   179.8 | 90.1k
+prep tiny T=1024 cuda default            state   137.5 prep   23.9 segpass   0.0 segfix    0.0 sum   137.5 | 16.2k
+prep tiny T=1024 cuda heads=6            state   136.9 prep   28.0 segpass   0.0 segfix    0.0 sum   136.9 | 16.1k
+prep tiny T=1024 cuda heads=12           state   136.7 prep   24.3 segpass   0.0 segfix    0.0 sum   136.7 | 16.0k
+prep tiny T=1024 cuda heads=24           state   137.3 prep   39.8 segpass   0.0 segfix    0.0 sum   137.3 | 16.0k
+prep tiny T=1024 cuda heads=48           state   137.3 prep   72.8 segpass   0.0 segfix    0.0 sum   137.3 | 15.6k
+prep tiny T=2048 cuda default            state   281.9 prep   41.3 segpass   0.0 segfix    0.0 sum   281.9 | 19.9k
+prep tiny T=2048 cuda heads=6            state   282.0 prep   54.4 segpass   0.0 segfix    0.0 sum   282.0 | 19.8k
+prep tiny T=2048 cuda heads=12           state   288.7 prep   46.4 segpass   0.0 segfix    0.0 sum   288.7 | 19.8k
+prep tiny T=2048 cuda heads=24           state   284.3 prep   40.6 segpass   0.0 segfix    0.0 sum   284.3 | 19.8k
+prep tiny T=2048 cuda heads=48           state   280.7 prep   73.4 segpass   0.0 segfix    0.0 sum   280.7 | 19.6k
