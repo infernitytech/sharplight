@@ -88,6 +88,9 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     /// <summary>Device features with their switches.</summary>
     public ObservableCollection<FeatureToggleViewModel> Features { get; } = [];
 
+    /// <summary>The engine feature toggles set at startup.</summary>
+    public ObservableCollection<EngineToggleViewModel> EngineToggles { get; } = [];
+
     /// <summary>The devices found.</summary>
     public IReadOnlyList<ComputeDeviceOption> Devices => _services.Runtime.Devices;
 
@@ -437,9 +440,37 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
             DefaultSystemPrompt = defaults.DefaultSystemPrompt,
             EnableThinking = defaults.EnableThinking,
             DisabledFeatures = [],
+            FeatureToggles = defaults.FeatureToggles,
         });
         Load();
         Message = "Defaults restored.";
+    }
+
+    [RelayCommand]
+    private void AddEngineToggle() => EngineToggles.Add(new EngineToggleViewModel("", "", Save, RemoveEngineToggle));
+
+    private void RemoveEngineToggle(EngineToggleViewModel row)
+    {
+        EngineToggles.Remove(row);
+        Save();
+    }
+
+    /// <summary>The valid rows by the name as typed; of rows naming the same toggle the last one counts.</summary>
+    private Dictionary<string, string> ReadEngineToggles()
+    {
+        var toggles = new Dictionary<string, string>();
+        foreach (var row in EngineToggles.Where(row => FeatureToggles.IsValidName(row.Name)))
+        {
+            string name = row.Name.Trim();
+            foreach (var other in toggles.Keys.Where(key => FeatureToggles.Normalize(key) == FeatureToggles.Normalize(name)).ToList())
+            {
+                toggles.Remove(other);
+            }
+
+            toggles[name] = (row.Value ?? "").Trim();
+        }
+
+        return toggles;
     }
 
     [RelayCommand]
@@ -498,6 +529,12 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         foreach (var feature in DeviceFeatures.All)
         {
             Features.Add(new FeatureToggleViewModel(feature, s_featureDescriptions.GetValueOrDefault(feature, feature), !disabled.Contains(feature), Save));
+        }
+
+        EngineToggles.Clear();
+        foreach (var (name, value) in settings.FeatureToggles ?? new Dictionary<string, string>())
+        {
+            EngineToggles.Add(new EngineToggleViewModel(name, value ?? "", Save, RemoveEngineToggle));
         }
 
         GpuProviders.Clear();
@@ -610,6 +647,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
                 LoadOnDemand = LoadOnDemand,
             },
             DisabledFeatures = [.. Features.Where(feature => !feature.IsEnabled).Select(feature => feature.Name)],
+            FeatureToggles = ReadEngineToggles(),
             PrecompileAfterDownload = PrecompileAfterDownload,
             UseCompilationCache = UseCompilationCache,
             KeepSourceFiles = KeepSourceFiles,

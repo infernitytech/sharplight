@@ -51,6 +51,7 @@ dotnet run -c Release --project samples/Sharplight.Cli -- $M --save qwen3-0.6b.s
 | `--experts-on-disk` | With `--cpu-offload`: routed experts that fit neither the GPU nor host memory stay in the model file and are read on demand (MoE models larger than RAM + VRAM; see docs/hardware.md). With `--cpu`, `--gpu-mem` caps the CPU's own share and the rest of the experts go to disk. |
 | `--expert-cache <size>` | With `--experts-on-disk`: host memory for the cache of experts read from disk (default: from the free host memory). |
 | `--disable-features a,b` | Never use these device features (e.g. `matrix_f16`); for fallback testing. |
+| `--toggle NAME=VALUE` | Sets an engine feature toggle (a `SHARPLIGHT_*` switch, prefix optional); repeatable, wins over the environment variable and a `--config` file. Also on `run`, `serve`, `segment-worker` and `pull`. |
 | `--fp8-block-scaled on\|off` | Block-scaled FP8 (default `on`): models with block-scaled E4M3 weights run their prompt-sized products on the block-scaled MMA with power-of-two scales where the device has it (CUDA, compute capability 12.x; about 2 % more serving throughput, perplexity +0.3 to +0.8 %, vLLM's default form). `off` keeps the checkpoints' f32 scales ([docs/cuda.md](../../docs/cuda.md)). |
 | `-p`, `-n`, `--temp`, `--chat`, `--think` | Prompt, token limit, temperature (0 = greedy), chat template, thinking mode. |
 | `--image`, `--mmproj`, `--image-min-tokens`, `--image-max-tokens` | Image input. |

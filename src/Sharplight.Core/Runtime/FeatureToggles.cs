@@ -44,6 +44,30 @@ public static class FeatureToggles
     }
 
     /// <summary>
+    /// Whether <paramref name="name"/> can name a toggle: ASCII letters, digits and underscores, with or without the prefix. The registry
+    /// does not know which names the engine reads, so a misspelled one is valid and has no effect.
+    /// </summary>
+    /// <param name="name">A toggle name, or null.</param>
+    public static bool IsValidName(string? name)
+        => !string.IsNullOrWhiteSpace(name) && name.Trim().All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+
+    /// <summary>Parses <c>NAME=VALUE</c>, the syntax of the command-line tools' <c>--toggle</c>; the value may be empty (the switch reads as unset).</summary>
+    /// <param name="assignment">The text, e.g. <c>NO_DUAL=1</c>.</param>
+    /// <returns>The canonical name (<see cref="Normalize"/>) and the value.</returns>
+    /// <exception cref="FormatException">There is no <c>=</c>, or the name is not valid.</exception>
+    public static KeyValuePair<string, string> ParseAssignment(string assignment)
+    {
+        ArgumentNullException.ThrowIfNull(assignment);
+        int separator = assignment.IndexOf('=', StringComparison.Ordinal);
+        if (separator < 0 || !IsValidName(assignment[..separator]))
+        {
+            throw new FormatException($"'{assignment}' is not a feature toggle: expected NAME=VALUE, e.g. NO_DUAL=1.");
+        }
+
+        return new KeyValuePair<string, string>(Normalize(assignment[..separator]), assignment[(separator + 1)..].Trim());
+    }
+
+    /// <summary>
     /// The value of a toggle: the one set from code, else the environment variable of that name; null when neither is set. The value
     /// is recorded as read, so a later <see cref="Set"/> to another value fails.
     /// </summary>
@@ -72,14 +96,7 @@ public static class FeatureToggles
         string key = Normalize(name);
         lock (s_lock)
         {
-            string? effective = value ?? Environment.GetEnvironmentVariable(key);
-            if (s_read.TryGetValue(key, out string? seen) && !string.Equals(seen ?? "", effective ?? "", StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    $"Feature toggle {key} was already read as '{seen}' in this process and cannot change to '{effective}': " +
-                    "toggles are process-wide and mostly read once, so set them before the first device opens or model loads.");
-            }
-
+            ThrowIfRead(key, value);
             if (value is null)
             {
                 s_overrides.TryRemove(key, out _);
@@ -91,7 +108,10 @@ public static class FeatureToggles
         }
     }
 
-    /// <summary>Sets every toggle of <paramref name="toggles"/> (see <see cref="Set"/>); null or empty does nothing.</summary>
+    /// <summary>
+    /// Sets every toggle of <paramref name="toggles"/> (see <see cref="Set"/>), or none of them when one cannot change any more; null or
+    /// empty does nothing.
+    /// </summary>
     /// <param name="toggles">Toggle names and values, e.g. an options object's <c>FeatureToggles</c>.</param>
     /// <exception cref="InvalidOperationException">A toggle was already read with another value.</exception>
     public static void Apply(IEnumerable<KeyValuePair<string, string>>? toggles)
@@ -101,9 +121,18 @@ public static class FeatureToggles
             return;
         }
 
-        foreach (var (name, value) in toggles)
+        var normalized = toggles.Select(t => (Key: Normalize(t.Key), t.Value)).ToList();
+        lock (s_lock)
         {
-            Set(name, value);
+            foreach (var (key, value) in normalized)
+            {
+                ThrowIfRead(key, value);
+            }
+
+            foreach (var (key, value) in normalized)
+            {
+                Set(key, value);
+            }
         }
     }
 
@@ -114,6 +143,17 @@ public static class FeatureToggles
     /// <summary>The toggles read so far with a value (canonical names), i.e. the switches in effect, for logs and diagnostics.</summary>
     public static IReadOnlyDictionary<string, string> InEffect
         => s_read.Where(e => !string.IsNullOrEmpty(e.Value)).ToDictionary(e => e.Key, e => e.Value!, StringComparer.Ordinal);
+
+    private static void ThrowIfRead(string key, string? value)
+    {
+        string? effective = value ?? Environment.GetEnvironmentVariable(key);
+        if (s_read.TryGetValue(key, out string? seen) && !string.Equals(seen ?? "", effective ?? "", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Feature toggle {key} was already read as '{seen}' in this process and cannot change to '{effective}': " +
+                "toggles are process-wide and mostly read once, so set them before the first device opens or model loads.");
+        }
+    }
 
     private static string? Effective(string key)
         => s_overrides.TryGetValue(key, out string? value) ? (value.Length == 0 ? null : value) : Environment.GetEnvironmentVariable(key);

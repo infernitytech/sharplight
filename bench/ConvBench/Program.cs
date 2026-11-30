@@ -33,6 +33,7 @@ int runs = 5;
 bool check = false;
 string activations = "auto";
 int probeSize = 256;
+args = BenchToggles.Take(args);
 for (int i = 0; i < args.Length; i++)
 {
     switch (args[i])

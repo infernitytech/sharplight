@@ -79,10 +79,12 @@ public sealed class RemoteProvider : IExecutionProvider
 
     /// <summary>
     /// Opens a worker as a device (the connection made while listing, or a new one). The device owns the connection; disposing it makes the
-    /// worker release what was compiled on it.
+    /// worker release what was compiled on it. <see cref="DeviceOptions.FeatureToggles"/> apply to this process and, like every toggle set
+    /// from code, to the worker (docs/multinode.md "Feature toggles").
     /// </summary>
     /// <exception cref="ArgumentException">The device is not one of this provider's.</exception>
-    /// <exception cref="SegmentWorkerException">The worker cannot be reached.</exception>
+    /// <exception cref="SegmentWorkerException">The worker cannot be reached, or already read a feature toggle with another value.</exception>
+    /// <exception cref="InvalidOperationException">This process already read a feature toggle of the options with another value.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(device);
@@ -91,6 +93,7 @@ public sealed class RemoteProvider : IExecutionProvider
             throw new ArgumentException($"Device {device} is not a device of the remote provider.", nameof(device));
         }
 
+        FeatureToggles.Apply(options?.FeatureToggles);
         WorkerConnection? connection;
         lock (_lock)
         {
@@ -103,6 +106,16 @@ public sealed class RemoteProvider : IExecutionProvider
         }
 
         connection ??= WorkerConnection.OpenAsync(_transport, _workers[device.Index], _options, CancellationToken.None).GetAwaiter().GetResult();
+        try
+        {
+            connection.SendFeatureToggles();
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+
         return new RemoteComputeDevice(connection, Describe(device.Index, connection), _options, _pipelines);
     }
 

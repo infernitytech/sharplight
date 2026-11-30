@@ -22,6 +22,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
 
+args = BenchToggles.Take(args);
 var argv = args.ToList();
 if (argv.Count > 1 && argv[0] == "--echo")
 {

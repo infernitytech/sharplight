@@ -127,6 +127,7 @@ public sealed class RemoteComputeDevice : IComputeDevice
         Frame reply;
         try
         {
+            _connection.SendFeatureToggles(options.CancellationToken);
             reply = _connection.Call(FrameKind.Compile, w.WrittenSpan, Options.CompileTimeout, options.CancellationToken);
         }
         catch (SegmentWorkerException e) when (!e.WorkerAlive)
@@ -211,6 +212,7 @@ public sealed class RemoteComputeDevice : IComputeDevice
             }
         }
 
+        _connection.SendFeatureToggles();
         var reply = _connection.Call(FrameKind.SupportsRequest, blob.GetBuffer().AsSpan(0, (int)blob.Length), Options.ExecuteTimeout);
         var r = new PayloadReader(reply.Payload);
         return r.Bool() ? OpSupport.Yes : OpSupport.No(r.String());

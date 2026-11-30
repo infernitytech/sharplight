@@ -16,6 +16,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
+using Sharplight.Bench;
 using Sharplight.Cpu;
 using Sharplight.Hub;
 using Sharplight;
@@ -26,6 +27,7 @@ using Sharplight.Models;
 using Sharplight.Templating;
 using ModelSweep;
 
+args = BenchToggles.Take(args);
 using var services = SharplightDefaults.CreateServiceProvider();
 Sweep.Loader = services.GetRequiredService<ModelLoader>();
 

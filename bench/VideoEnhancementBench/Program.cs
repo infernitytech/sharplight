@@ -19,6 +19,7 @@ using Sharplight.Video;
 using Sharplight.VideoEnhancement;
 using Sharplight.Vision;
 
+args = BenchToggles.Take(args);
 var options = Options.Parse(args);
 using var services = SharplightDefaults.CreateServiceProvider(s => s.AddCudaProvider());
 var providers = services.GetRequiredService<ExecutionProviderCatalog>();

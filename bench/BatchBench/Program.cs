@@ -45,6 +45,7 @@ using Sharplight.Runtime;
 using Sharplight.Cuda;
 using Sharplight.Vulkan;
 
+args = BenchToggles.Take(args);
 var argv = args.ToList();
 string? Opt(string n, string? d = null)
 {

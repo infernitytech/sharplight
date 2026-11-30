@@ -49,4 +49,6 @@ public enum FrameKind : byte
     PeerValue,
     /// <summary>Fails the executions in progress and the following ones of the connection's segments.</summary>
     Abort,
+    /// <summary>The coordinator's feature toggles, sent before anything that depends on them; answered with <see cref="Ack"/>.</summary>
+    FeatureToggles,
 }

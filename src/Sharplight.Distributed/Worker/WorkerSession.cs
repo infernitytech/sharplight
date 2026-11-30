@@ -66,6 +66,9 @@ internal sealed class WorkerSession : IDisposable
                     case FrameKind.SupportsRequest:
                         Answer(frame, Supports);
                         break;
+                    case FrameKind.FeatureToggles:
+                        Answer(frame, ApplyFeatureToggles);
+                        break;
                     default:
                         Enqueue(frame);
                         break;
@@ -250,6 +253,29 @@ internal sealed class WorkerSession : IDisposable
         var w = new PayloadWriter().Bool(unsupported.Reason is null || fallback);
         w.String(unsupported.Reason ?? "");
         return (FrameKind.SupportsReply, w);
+    }
+
+    private (FrameKind, PayloadWriter?) ApplyFeatureToggles(PayloadReader r)
+    {
+        var toggles = FeatureTogglesCodec.Read(r);
+        string list = string.Join(", ", toggles.Select(t => $"{t.Key}={t.Value}"));
+        if (!_worker.Options.AcceptFeatureToggles)
+        {
+            _worker.Log($"ignoring the feature toggles of {_connection.RemoteName}: {list}");
+            return (FrameKind.Ack, null);
+        }
+
+        try
+        {
+            FeatureToggles.Apply(toggles);
+        }
+        catch (InvalidOperationException e)
+        {
+            throw new InvalidOperationException($"{e.Message} Start the worker with the coordinator's feature toggles ({list}).", e);
+        }
+
+        _worker.Log($"feature toggles of {_connection.RemoteName}: {list}");
+        return (FrameKind.Ack, null);
     }
 
     private (FrameKind, PayloadWriter?) Compile(PayloadReader r)

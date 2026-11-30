@@ -24,12 +24,14 @@ public sealed class PullCommand(StoreOptionSet store, SampleRuntime runtime)
         command.Options.Add(_runtime.Cpu);
         command.Options.Add(_runtime.Context);
         command.Options.Add(_runtime.Batch);
+        command.Options.Add(_runtime.Toggles);
         command.SetAction(HubGuard.Guard(RunAsync));
         return command;
     }
 
     private async Task<int> RunAsync(ParseResult parseResult, CancellationToken cancellationToken)
     {
+        _runtime.ApplyToggles(parseResult);
         var references = parseResult.GetValue(_models)!.Select(Parse).ToList();
         bool cpu = parseResult.GetValue(_runtime.Cpu);
         int context = parseResult.GetValue(_runtime.Context);

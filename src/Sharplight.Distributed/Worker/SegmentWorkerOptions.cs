@@ -55,6 +55,13 @@ public sealed class SegmentWorkerOptions
     /// </summary>
     public bool ConcurrentSegments { get; set; } = FeatureToggles.Read("SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS") != "0";
 
+    /// <summary>
+    /// Whether the feature toggles coordinators set from code (<see cref="FeatureToggles"/>) apply to this process too. They are process-wide
+    /// and stay set after the coordinator disconnects; a coordinator whose value differs from one already read here is refused. False
+    /// ignores them. Default true.
+    /// </summary>
+    public bool AcceptFeatureToggles { get; set; } = true;
+
     /// <summary>Receives log lines (connections, compilations, failures), or null.</summary>
     public Action<string>? Log { get; set; }
 }

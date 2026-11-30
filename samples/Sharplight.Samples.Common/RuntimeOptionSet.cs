@@ -7,7 +7,7 @@ namespace Sharplight.Samples;
 /// <summary>
 /// The device and sizing options shared by the LLM samples: <c>--cpu</c>, <c>--device</c>, <c>--ctx</c>, <c>--batch</c>,
 /// <c>--kv-type</c>, <c>--disable-features</c>, <c>--cpu-offload</c>, <c>--experts-on-disk</c>, <c>--expert-cache</c>, <c>--reduced-precision</c>,
-/// <c>--fp8-block-scaled</c>, <c>--provider</c>.
+/// <c>--fp8-block-scaled</c>, <c>--provider</c>, <c>--toggle</c>.
 /// </summary>
 public sealed class RuntimeOptionSet
 {
@@ -89,6 +89,9 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--fp8-block-scaled</c>.</summary>
     public Option<string> BlockScaledFp8 { get; } = CreateBlockScaledFp8();
 
+    /// <summary><c>--toggle</c>.</summary>
+    public Option<string[]> Toggles { get; } = CreateToggles();
+
     /// <summary>Adds all options to <paramref name="command"/>.</summary>
     public void AddTo(Command command)
     {
@@ -107,11 +110,40 @@ public sealed class RuntimeOptionSet
         command.Options.Add(ReducedPrecision);
         command.Options.Add(ExactQ8);
         command.Options.Add(BlockScaledFp8);
+        command.Options.Add(Toggles);
     }
 
-    /// <summary>Reads the parsed values.</summary>
+    /// <summary>
+    /// Sets the feature toggles of <c>--toggle</c> for the process (the last value of a repeated name wins); returns them by canonical name.
+    /// Commands that take single options instead of <see cref="AddTo"/> call it before a device opens.
+    /// </summary>
+    /// <exception cref="SampleException">A toggle was already read with another value.</exception>
+    public IReadOnlyDictionary<string, string> ApplyToggles(ParseResult parseResult)
+    {
+        var toggles = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var assignment in parseResult.GetValue(Toggles) ?? [])
+        {
+            var (name, value) = FeatureToggles.ParseAssignment(assignment);
+            toggles[name] = value;
+        }
+
+        try
+        {
+            FeatureToggles.Apply(toggles);
+        }
+        catch (InvalidOperationException error)
+        {
+            throw new SampleException($"--toggle: {error.Message}", error);
+        }
+
+        return toggles;
+    }
+
+    /// <summary>Reads the parsed values and applies <c>--toggle</c> (<see cref="ApplyToggles"/>).</summary>
+    /// <exception cref="SampleException">A feature toggle was already read with another value.</exception>
     public RuntimeSettings Read(ParseResult parseResult)
     {
+        var toggles = ApplyToggles(parseResult);
         return new RuntimeSettings(
             parseResult.GetValue(Cpu),
             parseResult.GetValue(Device),
@@ -126,7 +158,8 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(ExpertCache),
             parseResult.GetValue(ExactQ8),
             parseResult.GetValue(ExpertPrefill) != "cpu",
-            parseResult.GetValue(ExpertDecode) == "split");
+            parseResult.GetValue(ExpertDecode) == "split",
+            toggles);
     }
 
     private IReadOnlyList<string> DisabledFeatures(ParseResult parseResult)
@@ -135,6 +168,32 @@ public sealed class RuntimeOptionSet
         return parseResult.GetValue(BlockScaledFp8) == "off" && !features.Contains(DeviceFeatures.BlockScaledFp8, StringComparer.OrdinalIgnoreCase)
             ? [.. features, DeviceFeatures.BlockScaledFp8]
             : features;
+    }
+
+    private static Option<string[]> CreateToggles()
+    {
+        var option = new Option<string[]>("--toggle")
+        {
+            Description = "Sets an engine feature toggle (a SHARPLIGHT_* switch; the prefix may be left out), e.g. --toggle NO_DUAL=1; repeatable. "
+                + "Wins over the environment variable; segment workers get the toggles too. Diagnostics and A/B runs: a misspelled name has no effect.",
+            HelpName = "name=value",
+            DefaultValueFactory = _ => [],
+        };
+        option.Validators.Add(result =>
+        {
+            foreach (var token in result.Tokens)
+            {
+                try
+                {
+                    FeatureToggles.ParseAssignment(token.Value);
+                }
+                catch (FormatException error)
+                {
+                    result.AddError($"--toggle: {error.Message}");
+                }
+            }
+        });
+        return option;
     }
 
     private static Option<string> CreateExpertDecode()

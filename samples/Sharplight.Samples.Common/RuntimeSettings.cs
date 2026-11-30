@@ -20,6 +20,7 @@ namespace Sharplight.Samples;
 /// prompt passes (<c>TaskLoadOptions.ExpertPrefillOnDevices</c>).</param>
 /// <param name="ExpertDecodeSplit">With <paramref name="ExpertsOnDisk"/>: the disk layers' decode passes run split between the CPU and a GPU
 /// (<c>TaskLoadOptions.ExpertDecodeSplit</c>).</param>
+/// <param name="FeatureToggles">The feature toggles of <c>--toggle</c> by canonical name, already set for the process; null = none.</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int? DeviceIndex,
@@ -34,4 +35,5 @@ public sealed record RuntimeSettings(
     long? ExpertCacheBytes = null,
     bool? ExactQ8 = null,
     bool ExpertPrefillOnDevices = true,
-    bool ExpertDecodeSplit = false);
+    bool ExpertDecodeSplit = false,
+    IReadOnlyDictionary<string, string>? FeatureToggles = null);

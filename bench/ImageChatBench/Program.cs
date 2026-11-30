@@ -22,6 +22,7 @@ using Sharplight.Runtime;
 using Sharplight.Templating;
 using Sharplight.Vision;
 
+args = BenchToggles.Take(args);
 var argv = args.ToList();
 string? Opt(string n, string? d = null)
 {

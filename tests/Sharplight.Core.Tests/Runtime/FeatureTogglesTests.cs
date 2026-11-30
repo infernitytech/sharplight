@@ -6,6 +6,25 @@ namespace Sharplight.Core.Tests.Runtime;
 /// <summary>The process-wide feature toggles (#491): options objects set them, the environment is the fallback.</summary>
 public sealed class FeatureTogglesTests
 {
+    [Fact]
+    public void ParseAssignmentSplitsAtTheFirstEquals()
+    {
+        Assert.Equal(new("SHARPLIGHT_NO_DUAL", "1"), FeatureToggles.ParseAssignment("no_dual=1"));
+        Assert.Equal(new("SHARPLIGHT_GEMM_MACROS", "A=1,B=2"), FeatureToggles.ParseAssignment("SHARPLIGHT_GEMM_MACROS=A=1,B=2"));
+        Assert.Equal(new("SHARPLIGHT_X", ""), FeatureToggles.ParseAssignment("X="));
+        Assert.All(["", "NO_DUAL", "=1", "NO DUAL=1", "A-B=1"], text => Assert.Throws<FormatException>(() => FeatureToggles.ParseAssignment(text)));
+    }
+
+    [Fact]
+    public void ApplySetsAllTogglesOrNone()
+    {
+        string read = "SHARPLIGHT_TEST_" + Guid.NewGuid().ToString("N").ToUpperInvariant();
+        string other = read + "_OTHER";
+        Assert.Null(FeatureToggles.Read(read));
+        Assert.Throws<InvalidOperationException>(() => FeatureToggles.Apply([new(other, "1"), new(read, "1")]));
+        Assert.Null(FeatureToggles.Peek(other));
+    }
+
     // Every test uses toggle names of its own: the registry is process-wide.
     private static string UniqueName() => $"SHARPLIGHT_TEST_TOGGLE_{Guid.NewGuid():N}".ToUpperInvariant();
 
