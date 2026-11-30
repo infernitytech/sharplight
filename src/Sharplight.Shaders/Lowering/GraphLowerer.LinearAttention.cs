@@ -95,6 +95,9 @@ public sealed partial class GraphLowerer
     /// are transposed into a [N, H, Dv, Dk] scratch state before and back after. Grouped query heads (H = q_heads = r·kv_heads)
     /// run as H virtual heads (<c>KV_REP</c> r) that read the k / v / g / beta of their key/value head h / r: each key/value head's
     /// state is carried r times (identically; the past state is copied into every copy and the first copy is written back).
+    /// What depends only on the key/value head is computed once per key/value head (<c>KV_SHARED</c>, #277): its k planes, G, the
+    /// solve and Tb, with one prep workgroup per key/value head writing the P planes of its r query heads; the state pass stays per
+    /// virtual head, which keeps r times the workgroups of the latency-bound sequential pass.
     /// Without a decay g is one zero for every row and head (G_TS = G_HS = 0); beta [N, T, 1] has head stride 0.
     /// </summary>
     private void EmitChunkedLinearAttention(Node n, DeltaChunkPlan plan, List<TensorRef> ins, bool hasState, bool gated, bool delta,
@@ -154,13 +157,14 @@ public sealed partial class GraphLowerer
                 $"  float s = p.in0[idx];\n  for (uint c = 0; c < {rep}u; c++) {{ p.out0[{ScratchIndex("c")}] = s; }}");
         }
 
-        var common = Macros([("HK", heads), ("HV", heads), ("KV_REP", rep), ("NO_DELTA", !delta), ("DK", dk), ("DV", dv),
+        bool shared = rep > 1 && DiagnosticSwitches.DeltaChunkKvShared;
+        var common = Macros([("HK", heads), ("HV", heads), ("KV_REP", rep), ("KV_SHARED", shared), ("NO_DELTA", !delta), ("DK", dk), ("DV", dv),
             ("QS0", q3.Strides[0]), ("QS1", q3.Strides[1]), ("KS0", k3.Strides[0]), ("KS1", k3.Strides[1]), ("VS0", v3.Strides[0]), ("VS1", v3.Strides[1]),
             ("SCALE", a.Get("scale", 1f)), ("NORM_Q", false), ("EPS_Q", 0f), ("NORM_K", false), ("EPS_K", 0f),
             ("GROUPED_HEADS", false), ("MULTI_SEQ", true), ("CHANNEL_DECAY", false), ("ADDITIVE", false),
             ("G_TS", gated ? kvHeads : 0), ("G_HS", gated ? 1 : 0), ("B_TS", delta ? betaWidth : 0), ("B_HS", delta && betaWidth != 1 ? 1 : 0), ("STATE_FMT", 0)]);
         EmitChunkedDeltaRule([n], plan, common, (int)Math.Min(tokens, int.MaxValue), q3, k3, v3, g, beta, st, o3, runs, null, tokens, tokens,
-            valueHeads: heads);
+            valueHeads: heads, prepGroup: shared ? rep : 1);
         EmitGen("linear_attention_state_out", [n], stateShape, symbol, [st], [stateOut], $"  p.out0[idx] = p.in0[{ScratchIndex("0u")}];");
     }
 }

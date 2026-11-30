@@ -26,6 +26,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
   (`dotnet build bench/BatchBench -c Release`) or they run stale engine DLLs.
 - Tests are xunit v3 executables: `dotnet run --project tests/<Suite> -c Release --no-build` (or `dotnet test`).
+  Memory (#430): run big suites in a scope, `systemd-run --user --scope -p MemoryMax=24G -p MemorySwapMax=0 dotnet <Suite>.dll`; a log without
+  a summary line was killed (`journalctl -k`), and a pipe to `tail` hides the exit code. `Sharplight.Vulkan.Tests` runs serially
+  (CollectionPerAssembly) whatever `-maxThreads` says. `tests/Shared/xunit.runner.json` (4 tests at once) is linked by the Vulkan, Cuda, Metal,
+  Families and Vision suites; Families at 4 threads instead of 32: 32.4 -> 20.6 GB peak RSS, same time. Test weights: `tests/Shared/MemSource.cs`
+  (pinned object heap; never pin with a GCHandle nobody frees).
 - Many suites need model assets under `~/models` (tiny-* test models, audio, whisper.cpp, sd, onnx) and skip without
   them; the layout table is in docs/handoff/README.md, tiny models are regenerable with `tools/make-tiny-*.py` /
   `tools/mk_tiny_*.py` / `tools/model-assets`. fedora-ws is provisioned (2026-11-26, issue #15): tiny hf/gguf models
@@ -101,6 +106,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   RGBA input files (#287): `PngCodec.Decode(png, out alpha)` / `ImageFiles.Read(path, out alpha)` return the transparency (null when all-opaque;
   the platform decoders re-encode to PNG and keep it), `ImageInputViewModel.Alpha` holds it, and the 3D page passes it as `ForegroundAlpha`
   instead of running the background model.
+  VGGT (#229, model-support section 42): multi-view reconstruction through `ISceneReconstructor` (an `IMeshGenerator` too; `MeshGenerationRequest.Images`,
+  `MeshGeneratorCapabilities.MaxImages`), `VggtHfMapping` (config.json without model type: `img_size` / `patch_size` / `embed_dim`) → `VggtAdapter`
+  (graph `reconstruct` rebuilt per view count / height / width via adapter dimensions), `MultiViewReconstructionClient` (host activations, cameras,
+  point cloud). Weights in `~/models/3d/VGGT-1B` on 68a2a82ba96a, references `tools/vggt-reference.py` (venv `~/venvs/triposr`, authors' checkout
+  `~/src/vggt`), artifact `models/vggt-reference-issue-229.tar.gz` (into `~/models/3d/VGGT-1B`); Studio's 3D page adds *Add views…* for such models.
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,
@@ -563,7 +573,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   FLA's split form of the chunked delta rule (stored per-chunk states, chunk-parallel outputs) was measured slower than the
   fused sequential pass on both providers (#115, benchmarks §134; patch in `bench/results/s134/`) — don't redo it without a new idea.
   ONNX `LinearAttention` takes the chunked kernels for every rule (`NO_DELTA` for linear / gated) and grouped query heads (`KV_REP`: one virtual
-  head per query head, state carried per query head; #159, §159); only per-key-dim decay stays per-column.
+  head per query head, state carried per query head; #159, §159); only per-key-dim decay stays per-column. `KV_SHARED` (#277, §219) computes
+  the k planes, G, the solve and Tb once per key/value head (one prep workgroup per key/value head writes its query heads' P planes;
+  `SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0` off). The state pass is latency-bound (time follows the serial products per chunk, not the
+  workgroup count), so one state per key/value head with a loop over its query heads would be slower: don't build it without a new idea.
   CUDA loads the chunk kernels' device-memory f16 fragments through a `uint*` (`WORD_FRAGS`; `sl_ld16`'s 4-byte element path: one load per
   word + `movmatrix`; #164, §204). Keep such choices compile-time: a run-time alignment branch per fragment made the kernel slower. Time it
   with `BenchTests.ChunkedDeltaRule` (both providers).

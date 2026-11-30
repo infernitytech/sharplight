@@ -90,10 +90,11 @@ public sealed partial class GraphLowerer
     /// <paramref name="ssd"/>: the Mamba-2 selective scan (macro <c>SSD</c>, see <c>chunked.slang</c>): q = C, k = B, v = x, g = the raw
     /// dt, beta = the dt bias, plus A and D per head; G and dt then take two planes of the decay scratch. <paramref name="valueHeads"/>,
     /// when positive, is the value-head count HV of the launches instead of v's head count (LinearAttention's virtual heads, <c>KV_REP</c>).
+    /// <paramref name="prepGroup"/>: virtual heads per <c>delta_chunk_prep</c> workgroup (<c>KV_SHARED</c>: one workgroup per key/value head).
     /// </summary>
     private void EmitChunkedDeltaRule(Node[] nodes, DeltaChunkPlan plan, Dictionary<string, string> common, int chunkMin,
         TensorRef q, TensorRef k, TensorRef v, TensorRef g, TensorRef beta, TensorRef st, TensorRef o, TensorRef? runs, TensorRef? snapshots = null,
-        long rowsPerSymbol = 1, long maxRunRows = 0, (TensorRef A, TensorRef D)? ssd = null, long valueHeads = 0)
+        long rowsPerSymbol = 1, long maxRunRows = 0, (TensorRef A, TensorRef D)? ssd = null, long valueHeads = 0, long prepGroup = 1)
     {
         // A static view already counts every row.
         long perSymbol = q.Symbol is null ? 1 : rowsPerSymbol;
@@ -154,7 +155,7 @@ public sealed partial class GraphLowerer
 
             var kernel = Lib("chunked.slang", "delta_chunk_prep", prepMacros);
             Func<Bindings, bool> selected = headOptions.Length == 1 ? when : b => when(b) && PrepHeads(b) == heads;
-            return new KernelVariant(selected, kernel, b => new Grid((uint)(hv / heads), PrepChunks(b), Runs(b)));
+            return new KernelVariant(selected, kernel, b => new Grid((uint)(hv / heads / prepGroup), PrepChunks(b), Runs(b)));
         }).ToArray();
         Emit($"delta_chunk {name}", nodes, prepVariants,
             args, [qkPlanes, g, beta, .. ssdA, .. runTable], [tpPlanes, cumDecay]);

@@ -137,7 +137,7 @@ internal sealed partial class HfConfig : IDisposable
     /// The model type: the root <c>model_type</c> (e.g. "qwen3_5"), falling back to text_config's, then to the model type of a
     /// remote-code <c>architectures</c> class whose configs omit it (e.g. <c>BailingMoeV2ForCausalLM</c>). EAGLE-3 drafters, whose configs say
     /// <c>llama</c>, are <c>eagle3</c>; remote-code classes whose configs name another family (<c>GroveMoeForCausalLM</c>, configs say
-    /// <c>qwen3_moe</c>) get their own type, as do the Chronos forecasters (T5 configs with a <c>chronos_config</c>) the timesfm package's TimesFM 2.5 (its config says <c>timesfm</c>) and uni2ts' Moirai (module kwargs without a model type).
+    /// <c>qwen3_moe</c>) get their own type, as do the Chronos forecasters (T5 configs with a <c>chronos_config</c>) the timesfm package's TimesFM 2.5 (its config says <c>timesfm</c>) uni2ts' Moirai (module kwargs without a model type) and VGGT (a hub-mixin config of img_size / patch_size / embed_dim).
     /// </summary>
     public string? ModelType
         => _modelType ?? (Eagle3HfMapping.IsDrafter(this) ? "eagle3"
@@ -148,6 +148,7 @@ internal sealed partial class HfConfig : IDisposable
             : Root.TryGetProperty("model_type", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()
             : GetString("model_type") ?? Architectures.Select(a => s_remoteCodeModelTypes.GetValueOrDefault(a)).FirstOrDefault(t => t is not null)
                 ?? (Root.TryGetProperty("sources", out _) && Root.TryGetProperty("t_layers", out _) ? "htdemucs"
+                    : VggtHfMapping.IsConfig(this) ? VggtHfMapping.ModelType
                     : Root.TryGetProperty("model_name", out _) && Root.TryGetProperty("config", out var inner) && inner.ValueKind == JsonValueKind.Object && inner.TryGetProperty("cam_enc", out _) ? Da3HfMapping.ModelType : DiaHfMapping.IsOriginal(this) ? DiaHfMapping.ModelType : TimmModelType()));
 
     /// <summary>The model type of timm ResNet checkpoints (<c>timm/resnet50.a1_in1k</c>: an <c>architecture</c> name and a <c>pretrained_cfg</c> instead of a <c>model_type</c>).</summary>

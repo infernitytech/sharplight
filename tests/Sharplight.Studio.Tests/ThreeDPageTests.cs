@@ -121,6 +121,53 @@ public sealed class ThreeDPageTests
     }
 
     [Fact]
+    public async Task MultiViewModel_TakesFurtherViews_AndItsPointCloudSettings()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client, new MeshGeneratorCapabilities(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.PointCloud, MaxImages: 3));
+        Remover(services);
+        var page = await OpenAsync(services);
+        Assert.True(page.AcceptsViews);
+        Assert.Equal("1 to 3 views to point cloud", page.ModelInfo);
+        // Reconstruction keeps the whole scene: no background model, and the mesh settings give way to the point cloud's.
+        Assert.False(page.CanUseBackgroundModel);
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "resolution").IsVisibleNow);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "confidence").IsVisibleNow);
+        for (int i = 0; i < 3; i++)
+        {
+            string path = services.Directory + $"/view{i}.png";
+            PngCodec.Write(path, FakeImageGenerator.Gradient(40 + i, 30, i));
+            Assert.True(await page.AddViewAsync(path));
+        }
+
+        Assert.StartsWith("Views: 4 of up to 3.", page.ViewsSummary, StringComparison.Ordinal);
+        Assert.Equal("The model takes at most 3 views.", page.RunHint);
+        page.ExtraViews[^1].Clear();   // removing a view's image drops it from the list
+        Assert.Equal(2, page.ExtraViews.Count);
+        Assert.Equal("", page.RunHint);
+        Set(page, "confidence", "30");
+        Set(page, "points", "pointmap");
+        Set(page, "fit", "pad");
+        await RunAsync(page);
+
+        var request = Assert.Single(client.Requests);
+        Assert.Equal([64, 40, 41], request.Views.Select(v => v.Width));
+        Assert.Null(request.ForegroundAlpha);
+        var options = Assert.Single(client.Options)!;
+        Assert.Equal(30f, options.ConfidencePercentile);
+        Assert.Equal(ReconstructionPointSource.PointMap, options.PointSource);
+        Assert.Equal(ViewFit.Pad, options.ViewFit);
+        Assert.Equal(MeshOutputKind.PointCloud, page.Mesh!.Kind);
+        var record = page.History.Items.Single().Record;
+        Assert.Equal("3", record.Input["views"]);
+        Assert.Equal("chair.png, view0.png, view1.png", record.Input["image"]);
+        Assert.StartsWith("1,152 points", page.ResultSummary, StringComparison.Ordinal);
+
+        page.ClearViewsCommand.Execute(null);
+        Assert.Empty(page.ExtraViews);
+    }
+
+    [Fact]
     public async Task Run_WithABackgroundModel_HandsItsMatteToTheGenerator_AndKeepsTheCutout()
     {
         using var services = new TestServices();

@@ -78,7 +78,7 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var image = request.Image ?? throw new ArgumentException("TripoSR reconstructs an object from an image; the request has none.", nameof(request));
+        var image = request.Views.Count > 0 ? request.Views[0] : throw new ArgumentException("TripoSR reconstructs an object from an image; the request has none.", nameof(request));
         image.Validate();
         int resolution = options?.Resolution ?? _builtResolution;
         if (resolution < MinResolution || resolution > MaxResolution)
