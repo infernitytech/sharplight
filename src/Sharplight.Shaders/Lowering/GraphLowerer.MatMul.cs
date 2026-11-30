@@ -300,8 +300,23 @@ public sealed partial class GraphLowerer
 
             var tx = x;
             Func<Bindings, long> rows = b => Rows(b, tx) * rowsPerLead;
+            KernelVariant[] variants = [new KernelVariant(b => rows(b) == 1, Lib("matmul.slang", "matvec_sk", macros), _ => new Grid(Grid.Div(N, skRows)))];
+            if (DiagnosticSwitches.MultiMatvec && rowsPerLead == 1 && _multiGemmOf.TryGetValue(matmul, out var group))
+            {
+                // The q / k / v group's MULTI_BIAS multi-output matvec (EmitBiasMultiMatvec) serves these rows when every member records one.
+                var shared = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"));
+                if (group.BiasMatvecParts.TryAdd(matmul, new MultiMatvecPart(x, w, y, shared, outer, rows, TokenArg(x, rowsPerLead), bias, add)))
+                {
+                    variants = Unless(variants, b => !(group.BiasMatvecServes?.Invoke(b) ?? false));
+                }
+                else
+                {
+                    group.BiasMatvecUsable = false;
+                }
+            }
+
             Emit($"matmul {matmul.Output.Name} [{K}→{N}] {w.Type} +bias", [matmul, add],
-                [new KernelVariant(b => rows(b) == 1, Lib("matmul.slang", "matvec_sk", macros), _ => new Grid(Grid.Div(N, skRows)))],
+                variants,
                 [Pointer(x), Pointer(w), Pointer(y), Pointer(bias), TokenArg(x, rowsPerLead)],
                 [x, w, bias], [y]);
             _launchCondition = b => (outer?.Invoke(b) ?? true) && rows(b) != 1;

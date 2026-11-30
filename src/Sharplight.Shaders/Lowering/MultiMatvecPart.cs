@@ -1,3 +1,5 @@
+using Sharplight.Graph;
+
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>
@@ -11,5 +13,7 @@ namespace Sharplight.Shaders.Lowering;
 /// <param name="Condition">Its launch condition (null: always).</param>
 /// <param name="RowCount">The rows of x a binding gives it (the multi-output matvec serves one row and the row-invariant buckets).</param>
 /// <param name="Tokens">The member's row-count argument.</param>
+/// <param name="Bias">The bias row its launch adds in the store (the fused-bias single-row matvec of <c>LowerMatMulBias</c>), else null.</param>
+/// <param name="Add">The bias Add that launch absorbs, else null.</param>
 internal sealed record MultiMatvecPart(TensorRef Activations, TensorRef Weight, TensorRef Output, Dictionary<string, string> Macros,
-    Func<Bindings, bool>? Condition, Func<Bindings, long> RowCount, KernelArg Tokens);
+    Func<Bindings, bool>? Condition, Func<Bindings, long> RowCount, KernelArg Tokens, TensorRef? Bias = null, Node? Add = null);
