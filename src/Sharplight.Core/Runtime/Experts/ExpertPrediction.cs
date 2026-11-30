@@ -12,8 +12,10 @@ namespace Sharplight.Runtime.Experts;
 /// the reads the layer waits for. A prediction only decides what is read ahead: results do not change.
 /// </summary>
 /// <remarks>
-/// <c>SHARPLIGHT_EXPERT_PREDICT</c>: <c>0</c> / <c>off</c> adds no nodes, <c>trace</c> adds them but only writes the predictions to the
-/// access trace (<c>SHARPLIGHT_EXPERT_TRACE</c>, lines <c>P</c>), anything else (and unset) reads ahead.
+/// The store's <see cref="ExpertStore.PredictionLayers"/> (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>) decides how many layers
+/// ahead are predicted (0: none). Measurement overrides: <c>SHARPLIGHT_EXPERT_PREDICT</c> <c>0</c> / <c>off</c> adds no nodes, <c>trace</c>
+/// adds them but only writes the predictions to the access trace (<c>SHARPLIGHT_EXPERT_TRACE</c>, lines <c>P</c>), any other value predicts
+/// at least the next layer; <c>SHARPLIGHT_EXPERT_PREDICT_AHEAD=1|2</c> sets the layers ahead.
 /// </remarks>
 internal static class ExpertPrediction
 {
@@ -23,15 +25,32 @@ internal static class ExpertPrediction
     /// <summary>Nodes of a copied router at most (norm, product, bias, score function, selection bias, group limits, top-k).</summary>
     private const int MaxRouterNodes = 48;
 
-    /// <summary>
-    /// How many routed layers ahead each disk layer predicts: <c>SHARPLIGHT_EXPERT_PREDICT_AHEAD</c>, 1 (default, the next layer) or 2 (also
-    /// the layer after it, from the same hidden state: its reads get two layers of compute to finish, for a slow drive; docs/benchmarks.md
-    /// section 151).
-    /// </summary>
-    public static int Ahead => int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_AHEAD"), out int a) ? Math.Clamp(a, 1, 2) : 1;
+    /// <summary>The most routed layers ahead a disk layer predicts.</summary>
+    public const int MaxLayers = 2;
 
-    /// <summary>Whether the graphs get prediction nodes.</summary>
-    public static bool IsEnabled => FeatureToggles.Read(Variable) is not ("0" or "off" or "false");
+    /// <summary>
+    /// How many routed layers ahead each disk layer predicts with <paramref name="store"/>: its <see cref="ExpertStore.PredictionLayers"/> (1
+    /// without a store), 0 (no prediction), 1 (the next layer) or 2 (also the layer after it, from the same hidden state: its reads get two
+    /// layers of compute to finish, for a slow drive; docs/benchmarks.md section 151). <c>SHARPLIGHT_EXPERT_PREDICT_AHEAD=1|2</c> overrides the
+    /// count and <see cref="Variable"/> <c>0</c> / <c>off</c> turns the prediction off (another value of it turns it on).
+    /// </summary>
+    /// <param name="store">The store of the experts on disk, or null.</param>
+    public static int LayersFor(ExpertStore? store)
+    {
+        string? toggle = FeatureToggles.Read(Variable);
+        if (toggle is "0" or "off" or "false")
+        {
+            return 0;
+        }
+
+        if (int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_AHEAD"), out int ahead))
+        {
+            return Math.Clamp(ahead, 1, MaxLayers);
+        }
+
+        int layers = Math.Clamp(store?.PredictionLayers ?? 1, 0, MaxLayers);
+        return string.IsNullOrEmpty(toggle) ? layers : Math.Max(1, layers);
+    }
 
     /// <summary>
     /// The admission of read-ahead predictions: <c>SHARPLIGHT_EXPERT_PREDICT_MASS</c> (a share in (0, 1]) admits per row the best ranks whose
@@ -63,12 +82,16 @@ internal static class ExpertPrediction
 
     /// <summary>
     /// The graph with prediction nodes for every pair of consecutive routed layers whose experts <paramref name="plan"/> leaves on disk (with
-    /// <see cref="Ahead"/> 2 also for every such layer and the routed layer after the next), or null when there is no such pair (or the
+    /// <see cref="LayersFor"/> 2 also for every such layer and the routed layer after the next), or null when there is no such pair (or the
     /// prediction is off).
     /// </summary>
-    public static ComputeGraph? Rewrite(ComputeGraph graph, PlacementPlan plan)
+    /// <param name="graph">The graph.</param>
+    /// <param name="plan">Its placement.</param>
+    /// <param name="store">The store of the experts on disk (<see cref="CompileOptions.DiskExperts"/>), or null.</param>
+    public static ComputeGraph? Rewrite(ComputeGraph graph, PlacementPlan plan, ExpertStore? store)
     {
-        if (!IsEnabled || plan.DiskExpertGroups.Count < 2 || graph.Nodes.Any(n => n.Op == StandardOps.ExpertPrefetch))
+        int ahead = plan.DiskExpertGroups.Count < 2 ? 0 : LayersFor(store);
+        if (ahead == 0 || plan.DiskExpertGroups.Count < 2 || graph.Nodes.Any(n => n.Op == StandardOps.ExpertPrefetch))
         {
             return null;
         }
@@ -94,7 +117,6 @@ internal static class ExpertPrediction
 
         var rewriter = new GraphRewriter(graph);
         int predicted = 0;
-        int ahead = Ahead;
         for (int i = 0; i + 1 < layers.Count; i++)
         {
             var (group, products) = layers[i];

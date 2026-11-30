@@ -6,7 +6,7 @@ namespace Sharplight.Cpu;
 /// Every <c>SHARPLIGHT_CPU_*</c> feature toggle (<see cref="Sharplight.Runtime.FeatureToggles"/>: options objects or environment variables) read by the CPU provider, read once per process. The defaults are the shipped
 /// behavior. <c>SHARPLIGHT_CPU_ISA</c> is documented on <see cref="CpuIsa"/>.
 /// <list type="bullet">
-/// <item><c>SHARPLIGHT_CPU_THREADS=n</c>: degree of parallelism (default: processor count).</item>
+/// <item><c>SHARPLIGHT_CPU_THREADS=n</c>: degree of parallelism (default: processor count) of CPU devices opened without <see cref="Runtime.DeviceOptions.Threads"/>.</item>
 /// <item><c>SHARPLIGHT_CPU_SPIN_US=n</c>: microseconds a pool thread spins before sleeping.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_FUSION=1</c>: disable elementwise fusion into producing ops.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PREPACK=1</c>: do not keep a packed copy of static f32 matmul weights.</item>

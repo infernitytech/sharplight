@@ -38,7 +38,7 @@ internal static class ImportanceCalibration
         var options = new DeviceOptions { MatMulInputStatistics = statistics };
         if (threads > 0)
         {
-            options.Settings["threads"] = threads.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            options.Threads = threads;
         }
 
         using var device = new DeviceOpener(runtime.Providers).Open(deviceSpec, options);

@@ -60,6 +60,8 @@ internal sealed class SpanScoringRunner : IDisposable
                     [WellKnown.SequenceSymbol] = 1, [WellKnown.QuestionSymbol] = o.MaxQuestions, [WellKnown.OptionSymbol] = o.MaxOptions,
                 },
                 DisabledFeatures = o.CompileDisabledFeatures(),
+                MatrixPrecision = o.CompileMatrixPrecision(),
+                SegmentTiming = o.SegmentTiming,
                 CacheFor = cacheFor,
             },
         });

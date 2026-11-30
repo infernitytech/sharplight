@@ -366,6 +366,7 @@ public sealed class TaskModel : IDisposable
             Devices = [.. Options.Devices],
             Fallback = Options.Fallback,
             ReservePerDevice = Options.ReservePerDevice ?? DefaultReserve,
+            ReservePerSegment = Options.PlacementReservePerSegment(),
             Compile = new CompileOptions
             {
                 MaxTokens = maxTokens ?? Options.MaxBatchTokens,
@@ -373,6 +374,8 @@ public sealed class TaskModel : IDisposable
                 SymbolBounds = symbolBounds ?? new Dictionary<string, long>(),
                 DisabledFeatures = Options.CompileDisabledFeatures(),
                 AllowReducedPrecision = allowReducedPrecision,
+                MatrixPrecision = Options.CompileMatrixPrecision(),
+                SegmentTiming = Options.SegmentTiming,
                 ExactSingleRowActivations = Options.ExactSingleRowActivations,
                 ActivationPrecision = ActivationPrecisionOf(graph.Name),
                 CacheFor = Artifacts.For,
