@@ -1,0 +1,9 @@
+## The Printing Press: A Revolution in Ink and Influence
+
+The invention of the printing press by Johannes Gutenberg in Mainz, Germany, around 1440 stands as one of the most transformative events in human history. While movable type existed earlier in East Asia (China, Korea), Gutenberg's genius lay in creating a *system* – combining metal type casting, an oil-based ink suitable for metal, and a modified wine press adapted for printing – that was efficient, durable, and economically viable for mass production in Europe. This essay will explore the technical innovations, key figures, and the profound, multifaceted impact of the printing press on the development of science, religion, and politics in Europe, highlighting concrete examples of world-changing books.
+
+**Technical Inventions and Key Figures:**
+
+Gutenberg's breakthrough wasn't a single invention but an integrated system:
+
+1.  **Metal Movable Type:** Gutenberg developed a method for

@@ -48,7 +48,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `hf/` + `gguf/` of minimax-m3, glm5-next, deepseek-v32, glm-moe-dsa (dense and `-sparse`), hy-v4(-sparse), kimi-k3(-f32), kimi-k31(-shared)-f32,
   cogvlm (+ mmproj). Regeneration commands and the recovered indexer seeds are in docs/model-support.md section 8.3.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
-  initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`; Vulkan suites skip).
+  initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`, `SpecBench --provider cuda`; Vulkan suites skip).
   `LLAMA_ROOT=~/llama` holds the b11177 CUDA 12.8 release build with its cudart in `runtime.llama-b11177-cuda12` (#178; use
   `LLAMA_CUDA_BUILD=cuda12`; the CUDA 13.4 build needs a newer driver); Gemma 4 31B Q4_K_M is in `~/models/gguf/gemma-4-31B/`. ONNX GPU baselines (#70): `~/venvs/ort` has onnxruntime-gpu 1.32 + TensorRT 10.16 (`tensorrt-cu13-libs<11`); `source bench/onnx/env.sh` with `TRT_LIB=~/venvs/ort/lib/python3.12/site-packages/tensorrt_libs` for `ort-trt` (`bench/results/s213/trt.sh`). For the #24 sweep an upstream llama.cpp HEAD CUDA build was made with `cmake -B build -DGGML_CUDA=ON
   -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc` (`tools/parity/llama_reference.py` takes a
@@ -221,11 +221,14 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `Mistral3VisionHfMapping` / `HfConfig`). Real-checkpoint references: `pixtral_hf_reference.py` (f32 activations on bf16 weights), `PixtralHfVisionTests`. GGUFs without `tokenizer.ggml.add_bos_token` take
   their BOS default from the pre-tokenizer preset (`PreTokenizerPreset.DefaultAddBos`), which must match llama-vocab.cpp's per-pre `add_bos`
   (ggml-org's pixtral-12b lost its BOS before #132 and flipped a token).
-  Hy4-flash (`hy_v4_flash` mmproj, #127, model-support section 7): the `latent_decoder` takes towers with hyper-connections / Engram and runs
+  Hy4-flash (`hy_v4_flash` mmproj, #127, or HF `vit.*`: `HyV4FlashVisionHfMapping`, #480; model-support section 7): the `latent_decoder` takes towers with hyper-connections / Engram and runs
   M-RoPE (`rope.sections` + `rope.sections_interleaved` + `rope.sections_extra_time`: positions [T, 4], the 4th axis rotates by time as in
-  llama.cpp's graph); image rows skip Engram and hash as "no token". libmtmd is the reference (`TinyHyV4FlashVisionTests`; tools/mtmd_greedy.c,
-  mtmd_image_embeddings.c). llama.cpp's sliding-window mask counts M-RoPE time positions, Sharplight's cache rows, so tiny VL models keep the
-  window over the whole test sequence (#477). On 68a2a82ba96a a CPU build of llama.cpp HEAD bf062c6 is in `~/scratch/llama.cpp-head/build-cpu`.
+  llama.cpp's graph); image rows skip Engram and enter the later rows' n-grams as the image placeholder id (`engram.media_token`, #483: as
+  transformers PR 50903, vLLM and SGLang; llama.cpp hashes the pad id). The sliding window counts cache rows, as in transformers, vLLM and SGLang;
+  llama.cpp counts M-RoPE time positions. So libmtmd is the reference for the image embeddings only (`TinyHyV4FlashVisionTests`;
+  tools/mtmd_image_embeddings.c), greedy ids come from tools/hy_v4_flash_vl_hf_reference.py `--hash-image-ids` (#477; 68a2a82ba96a has its venv
+  `~/venvs/hyv4flash`: torch CPU + transformers at eb1d5db4).
+  On 68a2a82ba96a a CPU build of llama.cpp HEAD bf062c6 is in `~/scratch/llama.cpp-head/build-cpu`.
   InternVL (`internvl`, #100): tiled towers with a class token run the trunk on S = patches + one class row per view (`trunk_order` /
   `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first); set for the PIL-referenced towers (internvl, minicpmv, gemma3, idefics3, #139), not LFM2-VL. Gemma 3 vs llama-mtmd-cli (#253, `SiglipVlVisionTests`): llama.cpp letterboxes into the 896 square, transformers and the engine stretch, so compare on a pre-letterboxed image (identical text) — the stretched image diverges after 23 tokens by design. For
   real-model references use the GGUF files' own weights (`internvl_reference.py --gguf --mmproj`): ggml-org's files differ from the -hf release by

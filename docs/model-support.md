@@ -495,7 +495,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 |---|---|---|---|---|---|---|
 | `domynedge` | Domyn Edge 4B (Base, SFT, Teacher-IF / Code / Math / STEM / Agentic) | sandwich norms, unweighted q norm + weighted k norm, rope and a 1025-token window only on the 64-wide-head layers, 256-wide NoPE full layers, 1/sqrt(head size) per layer | **supported** (HF and GGUF, `attention.layer_scales`) | - | domynedge (remote code) | hf/tiny-random-domynedge, gguf/tiny-random-domynedge-hf-f32.gguf, hf/Domyn-Edge-Teacher-IF |
 | `zaya1` | Zyphra ZAYA1-8B | CCA attention (grouped q/k conv with state, delayed value head), MLP router with EDA state and skip expert, residual scales | **missing** (#82) | CCA mixer, router | zaya1 | - |
-| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real release as AtomicChat's 85 GB IQ2 GGUF vs llama.cpp HEAD on CPU, Vulkan and CUDA, section 26; images through the `hy_v4_flash` mmproj with M-RoPE, tiny VL checkpoint vs libmtmd, #127) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf, gguf/tiny-random-hy-v4-flash-vl-f32.gguf (+mmproj) |
+| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real release as AtomicChat's 85 GB IQ2 GGUF vs llama.cpp HEAD on CPU, Vulkan and CUDA, section 26; images through the `hy_v4_flash` mmproj or the safetensors' `vit.*` tower with M-RoPE, tiny VL checkpoint vs libmtmd, #127, #480) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf, gguf/tiny-random-hy-v4-flash-vl-f32.gguf (+mmproj) |
 | `raon1` | KRAFTON Raon-1-mini, Raon-1-nano (KRAFTON's fork arch `raon1nano`) | RDA, gated NoPE MLA, manifold hyper-connections, PLE, MTP | **supported** for Raon-1-mini and Raon-1-nano (HF and GGUF; nano #123, with its MTP block) | — | raon1_mini, raon1_nano (remote code) | hf/tiny-random-raon1-mini(-steer), hf/tiny-random-raon1-nano, gguf/tiny-random-raon1-{mini,nano}-f32.gguf, gguf/Raon-1-mini(-preview), hf/Raon-1-nano, gguf/Raon-1-nano |
 | `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26; vision tower `inkling2v` #129) | - | inkling2 | hf/tiny-random-inkling2-small, hf/tiny-random-inkling2-small-vl |
 | `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85; the same vision tower, #129, verified on the Small checkpoints) | - | inkling2_loop | hf/tiny-random-inkling2 |
@@ -586,18 +586,38 @@ hyper-connections and Engram and has M-RoPE: the VL files' `rope.dimension_secti
 halves for its IMROPE kernel and feeds the time position to the fourth axis, so stored pair i takes IMROPE's axis of i and the leftover pairs
 rotate by time); the decode graphs take positions [T, 4] (the attention and indexer-query rope read all four, everything else the time
 axis). Image rows sit on the Qwen M-RoPE grid with the newline as column nx (the text continues at p + max(nx + 1, ny), as libmtmd's
-`MTMD_POS_TYPE_MROPE`), skip the Engram modules (llama.cpp runs none for embedding batches) and enter the n-gram window as "no token", so the
-tokens after them hash them as the pad id (llama.cpp's null-token cells). Verified with a tiny VL checkpoint (`mk_tiny_hy_v4_flash.py --vl`:
+`MTMD_POS_TYPE_MROPE`), skip the Engram modules (llama.cpp runs none for embedding batches) and enter the n-gram window as the image placeholder id
+(`engram.media_token`, #483; see below). Verified with a tiny VL checkpoint (`mk_tiny_hy_v4_flash.py --vl`:
 rope 16 with sections [4, 2, 2] so a leftover pair exists, 2-layer 32-wide tower on an 8×8 grid) against libmtmd at HEAD bf062c6 on CPU and
 CUDA (`TinyHyV4FlashVisionTests`): image embeddings within 4e-4 relative rms on an aligned 128×96 image (libmtmd's CPU GELU reads an f16 table)
-and 9e-4 on a 150×70 one resized to 160×64 (Pillow-style vs torch-style bicubic), and the 16 greedy ids after `The picture <image> shows`
-identical for both; dropping either Engram mask or the time axis of the leftover pairs changes them. The batching engine gives the
-single-session ids (`BatchedMultimodalTests`). Known differences from llama.cpp, outside the tiny test's range: llama.cpp's sliding-window mask
-counts M-RoPE time positions (an image's rows share one, so text after an image sees every image row plus a window of positions), Sharplight's
-counts cache rows (the tiny VL model's window, 64, covers the whole test sequence; #477); the pooled indexer keys are rotated at their first cache row,
-llama.cpp's at their first cell's (t, y, x) positions, which only matters in the sparse regime (context beyond `index_topk`, 2048 in the
-release) after an image (the tiny model's budget covers its prompts; #478). The Hugging Face import of the `vit.*` tower is not done (the
-release's safetensors load as text only; #480); the real release's tower was not run (#481).
+and 9e-4 on a 150×70 one resized to 160×64 (Pillow-style vs torch-style bicubic), and (before #483, with the pad id) the 16 greedy ids after
+`The picture <image> shows` identical for both; dropping either Engram mask or the time axis of the leftover pairs changes them. The batching engine gives the
+single-session ids (`BatchedMultimodalTests`). The sliding window counts rows (cache
+indices: the last 512 rows with the row itself), also over an image (#477). That is what the other implementations do: the transformers pull request
+50903 (`create_sliding_window_causal_mask` with the text row index, `kv_idx > q_idx - window`; Tencent's ms-swift finetune patch imports a transformers class of that name),
+vLLM (`hy_v4_flash/nvidia/swa.py`, 612b02ef: `position = seq_len - (end - start) + row - start`, not the M-RoPE position) and SGLang
+(`hunyuan_v4_flash.py`, 7f43eb06: `seq_len - 1`), and it fits the config's flash-attn `window_size` [511, 0]. llama.cpp deviates: its mask counts
+M-RoPE time positions (an image's rows share one, so text after an image sees every image row plus a window of positions). With the window at 8
+(`Sliding_window_counts_rows_of_the_image` patches the tiny GGUF) the CPU and llvmpipe Vulkan ids equal the transformers port's
+(`hy_v4_flash_vl_hf_reference.py`; 16 ids of the aligned image, 5 of the resized one before a 0.004 tie), prefilled in one pass and in 5-row passes;
+with window 64, which covers the whole test sequence, that script reproduces libmtmd's 16 ids of both images, so the window is the only
+difference. Engram n-grams after an image (#483): image rows own no n-gram anywhere, but the text rows after one hash n-grams that reach back
+into it. The transformers port (`build_ngram_tokens(input_ids)`, only the row itself masked), vLLM (`requires_raw_input_tokens`, 612b02ef
+`engram_ops.py` `_ngram_hash_kernel`: the history maps the raw ids, `skip_ids` = pad, image and video ids only for the row's own buckets) and SGLang
+(`_restore_visual_ids` puts `image_token_id` back into the history) hash the image placeholder id `image_token_id` (120120 in the release) there,
+and every image row carries it, the newline columns too (transformers' `HYV4FlashProcessor` repeats `image_token` rows × (columns + 1) times, vLLM's
+`get_replacement` likewise; `image_newline_token_id` 120121 is never used). The release's `lookup_table` (all four modules alike) maps 120120 to
+91922 and the pad 1 to 1, so it differs from llama.cpp, whose embedding batches are null-token cells hashed as the pad id. Sharplight follows the
+reference: the canonical key `engram.media_token` (HF: `image_token_id`; GGUF: the vocabulary's `<｜hy_image▁pad:opensource｜>`, which the converter
+does not store as an id) makes the multimodal graph's image rows enter the n-gram window as that token's compressed id; packages without the key
+keep the pad id. With it the tiny VL model's ids equal the transformers port with `--hash-image-ids` on the CPU for both images at window 64
+(16 ids; libmtmd differs from the 3rd / 4th) and at window 8 (16 / 15 ids before a 0.016 tie). Other known differences: the pooled indexer keys are rotated at their first cache row,
+llama.cpp's at their first cell's (t, y, x) positions (likewise transformers, SGLang), which only matters in the sparse regime (context beyond `index_topk`, 2048 in the
+release) after an image (the tiny model's budget covers its prompts; #478). The Hugging Face import reads the `vit.*` tower
+too (`HyV4FlashVisionHfMapping`, #480: the same keys as the mmproj entry, pixel bounds and statistics from `processor_config.json`'s
+`image_processor`; a `projector_type` other than `rmsnorm_mlp_adapter` loads as text): the tiny checkpoint's safetensors give the GGUF's
+embeddings bit for bit on CPU and the same ids, with the text keys flat or below `text_config` as in the release
+(`HyV4FlashVisionImportTests`). The real release's tower was not run (#481).
 
 **gemma3 and idefics3 (#86, 2026-11-27).** `gemma3` (Gemma 3 4B/12B/27B): the SigLIP tower on the fixed `clip.vision.image_size` square (Pillow
 bilinear resize), trunk post-norm `v.post_ln`, 4×4 average pooling (`merger.pool.scale` `mean`), the soft-embedding RMS norm `mm.soft_emb_norm`
@@ -3886,7 +3906,7 @@ NariQ, harness-hub adapters.
 
 | # | Model | Released | dl30 / likes / trend | Format | Status |
 |---|---|---|---|---|---|
-| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 and verified on AtomicChat's IQ2 GGUF (#126, section 26); its vision tower runs from llama.cpp's `hy_v4_flash` mmproj since #127 (HF `vit.*` import and `hy_v4_vl` not mapped) |
+| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 and verified on AtomicChat's IQ2 GGUF (#126, section 26); its vision tower runs from llama.cpp's `hy_v4_flash` mmproj since #127 and from the safetensors (`vit.*`) since #480 (`hy_v4_vl` not mapped) |
 | 2 | RadixArk/DaisyRose-27B | 2026-11-18 | 3.2k / 388 / 101 | `qwen3_5` BF16 | imports (text); tokenizer identical, template renders. Not run (27B BF16) |
 | 3 | sensenova/SenseNova-Loop-9B (+ GGUF 118k) | 2026-11-17 | 3.3k / 741 / 88 | `sensenova_loop` | rejected (compatible-models section 9: layer loops) |
 | 4 | llamaindex/OCRia-1, Cloudflare/clairic, clairic-flash | 2026-11-13 / 10-16 / 11-12 | 419-1.2k / 85-350 | `qwen3_5` | import (text); tokenizer identical, templates render. Not run |
@@ -4220,7 +4240,7 @@ halves). The released files carry M-RoPE sections (llama.cpp's IMROPE after a pa
 that is the plain interleaved rope; image rows run on M-RoPE since #127 (section 7). Mappings: the HyV4Flash parts of `LatentDecoderGgufMapping` and `LatentDecoderHfMapping`; the HF import keeps each Engram module's
 table (no 127 GB concatenation) and turns the `lookup_table` tensor and the hash multipliers into the weights `engram.token_ids` /
 `engram.hash_multipliers` (the multipliers come from numpy's PCG64 seeded with `engram_seed` + 10007 · layer id: `NumpyRandom`, checked
-against numpy). The MTP block and the dfly draft layers are not imported (llama.cpp skips them too); the vision tower comes from an mmproj file (`hy_v4_flash` projector, #127, section 7).
+against numpy). The MTP block and the dfly draft layers are not imported (llama.cpp skips them too); the vision tower comes from an mmproj file (`hy_v4_flash` projector, #127, section 7) or the safetensors' `vit.*` tensors (#480).
 
 - Tiny checkpoint (`tools/mk_tiny_hy_v4_flash.py`: 5 layers, 2 sparse (index_topk 8, pools of 4, 8 indexer heads) and 3 sliding (window 8,
   twice the heads), 2 Engram modules, latent 24 < hidden 64, 3 streams), converted by llama.cpp HEAD a07831a's `convert_hf_to_gguf.py`
@@ -4849,8 +4869,26 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   it as `blk.8.nextn.*`) and drafts with `GigaChat4DecoderLayer` and `GigaChat4GatedNorm` on the trunk's final-norm hidden states. The engine
   proposes those drafts (3 prompts × 3 chained drafts, smallest top-2 gap 0.096) and speculative greedy output equals plain greedy output,
   HF and GGUF, on CPU and Vulkan (llvmpipe) (`SpeculativeDecodingTests.GigaChat4MtpHead_*`). Dropping the head's gates fails every reference
-  case. The random head is accepted 0 of 444 times. Real-weight acceptance is not measured yet. Assets: artifact
-  `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+  case. The random head is accepted 0 of 444 times. Assets: artifact `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+  Real weights (#280; ai-sage/GigaChat4-37B-A4B-GGUF Q4_K_M, which carries `blk.32.nextn.*`; RTX PRO 4500 Blackwell, CUDA; raw data in
+  `bench/results/gigachat4_mtp_280`): the head as wired (final-norm hidden state into `hnorm`, eh_proj input embedding | hidden, dense
+  draft attention) is accepted well, so the wiring needed no change.
+  SpecBench (`--provider cuda`, essay prompt, 128 new tokens, median of 5; tok/s, acceptance):
+
+  | k | depth 49 | depth 4096 |
+  |---|---|---|
+  | 0 | 153.4 | 118.9 |
+  | 1 | 213.6 (+39 %), 77 % | 165.9 (+40 %), 77 % |
+  | 2 | 263.0 (+71 %), 83 % | 136.6 (+15 %), 67 % |
+  | 3 | 226.4 (+48 %), 64 % | 162.7 (+37 %), 52 % |
+
+  The speculative runs spread widely (k = 3 at depth 49: 197-303 tok/s); the plain ones do not (153-157). CLI `--chat -n 256`, three prompts
+  (binary search, Python palindrome function, a Russian history question): plain 150-151 tok/s; k = 1 227 / 227 / 207 tok/s with 93 / 93 / 75 %
+  accepted; k = 3 259 / 276 / 196 tok/s with 72 / 79 / 44 %. Greedy text: the first two prompts give identical text at k = 0 / 1 / 3. The
+  Russian prompt and SpecBench's essay change at a near-tie: plain decoding's step 43 picks " импер" over " империя" by a logit gap of 0.32
+  (`--trace`). The essay changes at "1440" vs "1440,". The speculative texts for k = 1, 2 and 3 equal one another, so on CUDA the
+  speculative compile's single rows of this model are not bit-identical to the plain compile's (see CLAUDE.md on row invariance). The
+  draft head itself cannot change verified tokens.
 - Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
 
 ## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)

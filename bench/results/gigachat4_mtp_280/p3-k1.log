@@ -1,0 +1,25 @@
+Graph optimization (sharplight-ir/1): decode 3270 -> 3269 nodes, mtp_draft 111 -> 110 nodes, decode_embeddings 3269 -> 3268 nodes [148 ms]
+Loaded GigaChat4-37B-A4B (latent_decoder): 1031 tensors, 22.87 GB, vocab 128256 [638 ms]
+--- rendered prompt ---
+<s>system<|role_sep|>
+<|message_sep|>
+
+user<|role_sep|>
+Расскажи кратко об истории Москвы.<|message_sep|>
+
+assistant<|role_sep|>
+<think>
+-----------------------
+Rows per forward pass: 2048 (automatic, 30839 MiB available).
+Compiled 'decode' for 1 sequences x 4096 tokens, contiguous KV cache in 4291 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 35 groups, 21.33 GiB weights+state
+1 segment(s): [0@0: 3270 nodes]
+Ready (decode)
+Compiled 'mtp_draft' for 1 sequences, 1 drafts, in 295 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 3 groups, 0.07 GiB weights+state
+1 segment(s): [0@0: 111 nodes]
+Ready (mtp_draft)
+Надо дать краткий ответ об истории Москвы. Пользователь просит "кратко", значит, нужно выделить ключевые вехи, без деталей. Можно структурировать по периодам: основание, удельный период, централизация, империя, советский период, современность. Ответ должен быть сжатым, но содержательным. Использую нейтральный, информативный тон.</think>
+
+Москва основана в 1147 году, первое упоминание в летописи. В XIII–XIV веках была центром удельного княжества и постепенно собирала русские земли вокруг себя, став столицей Северо-Восточной Руси. С конца XIV века — центр Московского княжества, затем Русского государства. В 1918 году стала столицей РСФСР (и СССР до 1991 года). В советский период сильно перестроена (генплан 1935 года, высотные здания, метро). Современная Москва — столица России, крупнейший мегаполис и политический, экономический, культурный центр страны.
+prompt: 20 tok in 175 ms (114.1 tok/s) | generated: 196 tok, 207.46 tok/s | mtp drafts: 84/112 accepted (75 %)
