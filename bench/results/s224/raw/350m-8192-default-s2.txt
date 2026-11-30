@@ -1,0 +1,62 @@
+Graph optimization (sharplight-ir/1): decode 962 -> 962 nodes, decode_embeddings 960 -> 960 nodes [38 ms]
+Loaded granite-4.0-h-350m (hybrid): 402 tensors, 0.68 GB, vocab 100352 [522 ms]
+Uploading weights 0.68 / 0.68 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiling 173 / 173, 170 cached (NVIDIA RTX PRO 4500 Blackwell)
+Compiled 'decode' in 2726 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 34 groups, 0.69 GiB weights+state
+1 segment(s): [0@0: 963 nodes]
+Ready (decode)
+segment 0: 358 launches per step (cuda, one stream)
+--- prefill T=8192 profile, segment 0
+GPU time 82.43 ms
+    16.993 ms  20.6%     28x  min    599.8 us  delta_chunk delta_chunk_state T=8192,R=1|1,2,3
+    11.187 ms  13.6%     32x  min    346.9 us  matmul2 [768→2048]x2 f16 fused[Silu,Mul] native gemm_f16_native T=8192,R=1|1,2,3
+     9.081 ms  11.0%     28x  min    318.9 us  matmul [768→3376] f16 native gemm_f16_native T=8192,R=1|1,2,3
+     5.952 ms   7.2%     32x  min    183.6 us  matmul [2048→768] f16 native gemm_f16_native T=8192,R=1|1,2,3
+     4.978 ms   6.0%     28x  min    175.7 us  fused[Silu,Mul] main T=8192,R=1|1,2,3
+     4.428 ms   5.4%     64x  min     57.5 us  fused[Scale,Add]+RmsNorm main T=8192,R=1|1,2,3
+     4.243 ms   5.1%     28x  min    149.2 us  delta_chunk delta_chunk_prep T=8192,R=1|1,2,3
+     4.012 ms   4.9%     28x  min    140.7 us  conv1d conv1d_tokens T=8192,R=1|1,2,3
+     3.933 ms   4.8%     28x  min    138.5 us  matmul [1536→768] f16 native gemm_f16_native T=8192,R=1|1,2,3
+     3.400 ms   4.1%     28x  min    120.0 us  fused[Mul] main T=8192,R=1|1,2,3
+     2.924 ms   3.5%     28x  min    100.2 us  RmsNorm main T=8192,R=1|1,2,3
+     2.783 ms   3.4%     32x  min     84.0 us  matmul [2048→768] f16 x→ranged f16 to_f16_ranged T=8192,R=1|1,2,3
+     2.532 ms   3.1%      4x  min    624.8 us  attention attn_prefill_native T=8192,R=1|1,2,3
+     2.230 ms   2.7%     28x  min     78.2 us  delta_chunk delta_chunk_segfix T=8192,R=1|1,2,3
+     1.579 ms   1.9%     28x  min     54.5 us  matmul [1536→768] f16 x→ranged f16 to_f16_ranged T=8192,R=1|1,2,3
+     0.458 ms   0.6%      4x  min    113.4 us  matmul [768→768+256+256] f16 native gemm_f16_native T=8192,R=1|1,2,3
+     0.410 ms   0.5%     28x  min     13.3 us  delta_chunk delta_chunk_qk T=8192,R=1|1,2,3
+     0.352 ms   0.4%     28x  min     10.4 us  delta_chunk delta_chunk_segpass T=8192,R=1|1,2,3
+     0.336 ms   0.4%      4x  min     84.1 us  matmul [768→768] f16 native gemm_f16_native T=8192,R=1|1,2,3
+     0.206 ms   0.3%      1x  min    206.2 us  matmul [768→100352] bf16 matvec T=8192,R=1|1,2,3
+     0.153 ms   0.2%      8x  min     18.1 us  cache_write cache_write T=8192,R=1|1,2,3
+     0.084 ms   0.1%     28x  min      1.8 us  conv1d conv1d_state T=8192,R=1|1,2,3
+     0.072 ms   0.1%      4x  min     17.4 us  matmul [768→768] f16 x→ranged f16 to_f16_ranged T=8192,R=1|1,2,3
+     0.057 ms   0.1%      2x  min      4.6 us  gather gather T=8192,R=1|1,2,3
+     0.037 ms   0.0%      1x  min     36.6 us  fused[Scale]+RmsNorm main T=8192,R=1|1,2,3
+     0.006 ms   0.0%      1x  min      5.7 us  sample sample T=8192,R=1|1,2,3
+     0.005 ms   0.0%      1x  min      5.5 us  fused[Scale] main T=8192,R=1|1,2,3
+
+--- decode x64 profile, segment 0
+GPU time 141.36 ms
+    24.496 ms  17.3%   2048x  min      9.8 us  matmul2 [768→2048]x2 f16 fused[Silu,Mul] matvec T=1,R=1
+    18.345 ms  13.0%   1792x  min      8.0 us  matmul [768→3376] f16 matvec T=1,R=1
+    15.670 ms  11.1%   2048x  min      5.6 us  matmul [2048→768] f16 matvec_sk T=1,R=1
+    12.929 ms   9.1%   4096x  min      1.8 us  fused[Scale,Add]+RmsNorm main T=1,R=1
+    12.442 ms   8.8%     64x  min    192.7 us  matmul [768→100352] bf16 matvec T=1,R=1
+    11.583 ms   8.2%   1792x  min      4.8 us  matmul [1536→768] f16 matvec_sk T=1,R=1
+     9.958 ms   7.0%   1792x  min      3.6 us  ssm_scan ssm_scan T=1,R=1
+     7.788 ms   5.5%   1792x  min      2.7 us  conv1d conv1d T=1,R=1
+     5.499 ms   3.9%   1792x  min      1.8 us  RmsNorm main T=1,R=1
+     5.184 ms   3.7%    256x  min     18.0 us  attention decode T=1,R=1
+     5.099 ms   3.6%   1792x  min      1.7 us  fused[Mul] main T=1,R=1
+     4.741 ms   3.4%   1792x  min      1.5 us  fused[Silu,Mul] main T=1,R=1
+     2.726 ms   1.9%    512x  min      3.7 us  matmul [768→768] f16 matvec T=1,R=1
+     2.123 ms   1.5%    512x  min      2.4 us  matmul [768→256] f16 matvec T=1,R=1
+     1.363 ms   1.0%    512x  min      1.5 us  cache_write cache_write T=1,R=1
+     0.640 ms   0.5%    128x  min      2.0 us  gather gather T=1,R=1
+     0.272 ms   0.2%     64x  min      2.7 us  fused[Scale]+RmsNorm main T=1,R=1
+     0.268 ms   0.2%     64x  min      2.9 us  sample sample T=1,R=1
+     0.236 ms   0.2%     64x  min      2.3 us  fused[Scale] main T=1,R=1
+
+prefill 8192 tok: best 86 ms = 95668.0 tok/s | decode: best 254.76, median 248.10, mean 248.25 tok/s | GPU ms/step: best 2.14, median 2.21, wall best 3.93 | prefill median of 5: 87.1 ms = 94002.6 tok/s | per run: prefill 94339.8 ± 1092.4 tok/s of 5, decode 248.25 ± 0.00 tok/s of 1 (248.25)

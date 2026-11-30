@@ -4929,7 +4929,7 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   4.x (5.x renamed the ViT modules), omegaconf, einops, trimesh, scikit-image; torchmcubes and rembg are stubbed) writes
   `sharplight-reference/` next to the weights; `Sharplight.Vision.Tests` `TripoSrTests` reads it (`~/models/3d/TripoSR`). The chair reference is the
   artifact `models/triposr-reference-issue-27.tar.gz` (`multiclaude artifact get … ~/models/3d/TripoSR -x`).
-- **Open**: Hunyuan3D 2.x (#228), the catalog entry (#230), texture baking. VGGT (#229) is section 42.
+- **Open**: the catalog entry (#230), texture baking. VGGT (#229) is section 42, Hunyuan3D (#228) section 43.
 
 ## 37. Kolibri 1.1 (2026-11-28, issue #192; GPUs 2026-11-29, #259)
 
@@ -5238,3 +5238,57 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
   `SHARPLIGHT_TEST_VGGT_CPU=0` skips the CPU.
 - **Open**: the tracking head (query-point tracks), bundle adjustment / COLMAP export, the catalog entry (#230), Vulkan numbers (this host's NVIDIA ICD does
   not initialize).
+
+## 43. 3D: Hunyuan3D 2.0 / 2mini shape generation (2026-11-30, issue #228)
+
+`tencent/Hunyuan3D-2` and `tencent/Hunyuan3D-2mini` (image to uncoloured mesh; texture painting is out of scope) as released: a `hunyuan3d-dit-*`
+folder with `config.yaml` and one checkpoint holding the DiT, the ShapeVAE and the DINOv2 conditioner (`model.fp16.safetensors` or the pickle
+`model.fp16.ckpt`). **License**: the Tencent Hunyuan 3D 2.0 Community License does not apply in the European Union, the United Kingdom and South
+Korea; there is no catalog entry, and neither weights nor the authors' code are in this repository or the artifact store.
+
+| Model | Importer / adapter | Kind | Status | Verified |
+|---|---|---|---|---|
+| Hunyuan3D 2mini (0.6B), 2mini-turbo, 2.0 (1.1B) (DINOv2 ViT-g/14 with SwiGLU at 518 px, turbo at 1022 px → image tokens; a FLUX-style flow-matching DiT without positions over 512 / 3072 latent tokens (8 or 16 double, 16 or 32 single blocks); the ShapeVAE's 16-layer decoder; a cross-attention block that evaluates the occupancy logit at Fourier-embedded points) | `Hunyuan3DImporter` (Import.HuggingFace: the folder, its checkpoint, or a repository folder with one such folder), canonical `hunyuan3d` (`Hunyuan3DAdapter`) | 3d-generation | supported: `IMeshGenerator` (`ShapeDiffusionMeshGeneratorClient`, `Denoises = true`); options `Steps` (default 50, consistency-distilled models 5), `GuidanceScale` (5), `Seed`, `Resolution` (256, 8-768), `RemoveBackground`, `ForegroundRatio` (0.85); `.slm` round trip | per step, field and mesh against the authors' code (below); CUDA, Vulkan and CPU |
+
+- **Graphs.** `shape_condition` (patches → tokens), `shape_denoise` (velocity; run twice per step for classifier-free guidance, the unconditional run
+  with a zero context; guidance-distilled models take `guidance` instead), `shape_decode` (latents → the point cross-attention's keys and values) and
+  `shape_query` (32768 points per pass).
+- **A quirk the weights depend on**: the authors call `timestep_embedding(t, 256, self.time_factor)`, whose third parameter is `max_period`, so the
+  time and guidance frequencies run over a period of 1000 (not 10000), on t · 1000.
+- **Schedules.** σ runs from 0 (noise) to 1 (data). `FlowMatchEulerDiscreteScheduler` takes linspace(0, 1, steps), so its last step has length 0
+  (skipped here); `ConsistencyFlowMatchEulerDiscreteScheduler` (turbo) takes every (`pcm_timesteps` / steps)-th distilled timestep.
+- **Turbo configuration**: `image_size` occurs twice (518 in the nested DINOv2 configuration, 1022 for the encoder; the outer one counts); the 37²
+  position table is resampled to 73² as transformers does (bicubic, exact size, no antialiasing).
+- **Grid.** `ShapeVolume` evaluates coarse to fine as the authors' `HierarchicalVolumeDecoding` (the whole coarsest grid, then only points near the
+  surface; unevaluated points keep the coarse value). On every case below the mesh equals the one of the dense grid.
+- **Output.** Vertices sit at the grid's true positions (index · 2.02 / R − 1.01); the authors divide by R + 1, which shrinks their mesh by 1 / (R + 1).
+  +Y is up and the front faces +Z; triangles wind counter-clockwise from outside. Their mesh post-processing (floaters, face reduction) is not applied.
+- **Input preparation** (`ShapeImagePreparation`, the authors' `ImageProcessorV2`): crop to the alpha's box (numpy slicing), OpenCV `INTER_AREA` to the
+  foreground ratio of a square, white background, OpenCV `INTER_CUBIC` to 512 (1022) px. The framed image is byte-identical, the resized one differs by
+  at most 1 level in 1 % of the bytes. Without an alpha the border-colour heuristic of section 36 applies.
+- **Parity** (`Hunyuan3DTests`; `assets/demo.png`, the authors' code in f32 on the CPU, same noise, guidance 5). *Step* is the worst relative rms of the guided
+  velocity evaluated on the reference's own latents; *free* the latents after all steps from the same noise; the *f32* rows disable f16 matrix products:
+
+  | Model, steps | Backend | Tokens | Step | Free (reference with 1e-5 noise) | Field 65³ | Mesh of the reference's latents |
+  |---|---|---|---|---|---|---|
+  | 2mini, 10 | CPU | 8.6e-5 | 7.1e-5 | 0.0071 (0.027) | 9.7e-7 | |
+  | 2mini, 10 | CUDA f32 | 4.4e-5 | 1.7e-5 | 0.0068 (0.027) | 4.9e-7 | 38638 / 77272, identical counts |
+  | 2mini, 10 | CUDA | 1.5e-3 | 9.1e-3 | 0.108 (0.027) | 5.4e-5 | 38640 / 77276 |
+  | 2mini-turbo, 5 | CPU | 1.2e-5 | 1.6e-5 | 2.1e-4 (3.3e-4) | 6.9e-7 | |
+  | 2mini-turbo, 5 | CUDA f32 | 1.1e-5 | 3.3e-5 | 6.5e-4 (3.3e-4) | 4.3e-7 | 38910 / 77828 (reference 38913 / 77838) |
+  | 2mini-turbo, 5 | CUDA | 4.7e-4 | 1.4e-3 | 0.0053 (3.3e-4) | 3.8e-5 | 38910 / 77828 |
+  | 2.0, 5 | CPU | 8.6e-5 | 1.4e-4 | 0.037 (0.075) | 2.1e-6 | |
+  | 2.0, 5 | CUDA f32 | 4.4e-5 | 1.7e-4 | 0.045 (0.075) | 2.3e-6 | 11574 / 23196 (reference 11591 / 23282) |
+  | 2.0, 5 | CUDA | 1.5e-3 | 3.7e-2 | 0.253 (0.075) | 2.9e-4 | 11574 / 23196 |
+
+  The sampler amplifies rounding by three to four orders of magnitude over a few guided steps (the authors' own f32 code drifts by the bracketed amount
+  when the noise changes in the sixth digit), so free-running latents agree loosely with the default f16 kernels; the object is the same (2mini end to end:
+  38498 vertices against 38638, chamfer 0.0017 at a cell of 0.016). Vertex counts differ in the last per mille where Lewiner's tables (scikit-image) and
+  the classic ones resolve ambiguous cells differently.
+- **Timing** (RTX 4090, CUDA, 2mini, image to 256-cell mesh at 50 steps after loading): 3.5 s (Vulkan 3.6 s).
+- **References**: `tools/hunyuan3d-reference.py SRC MODEL_DIR IMAGE [OUT] [STEPS] [GUIDANCE] [RES]` (a checkout of github.com/Tencent-Hunyuan/Hunyuan3D-2; torch,
+  transformers 4.46, diffusers, einops, opencv, scikit-image, trimesh) writes `sharplight-reference/` into the model folder; tests read
+  `~/models/3d/Hunyuan3D-2mini/hunyuan3d-dit-v2-mini[-turbo|-fast]` and `~/models/3d/Hunyuan3D-2/hunyuan3d-dit-v2-0`. `SHARPLIGHT_TEST_HUNYUAN3D_CPU=0` skips the CPU,
+  `=1` runs it for every model.
+- **Open**: Hunyuan3D-2mv and 2.1 (#457), the 2mini-fast / 2.0-turbo / 2.0-fast folders (same code, not run), the stand-alone turbo VAEs and FlashVDM's
+  top-k decoding, texture painting.
