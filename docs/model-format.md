@@ -415,3 +415,16 @@ visible): 166 Slang compilations, 167 PTX entries (10.5 MiB) plus 167 `cubin-arc
 
 `KnownGpuProfileTests` (incl. the GPU-gated `KnownProfileOfTheLiveGpuEqualsItsExportedProfile` and
 `PtxForTheKnownProfileServesTheLiveDevice`) pass on that GPU, and `profile --device cuda:0` reports the table's name and SM count.
+
+The same for `cuda:rtx-4090` (#453, 2026-11-30): `precompile --profile cuda:rtx-4090 --slots 1` without a visible device made 168
+Slang compilations, 172 PTX entries (13.7 MiB) plus 172 `cubin-arch` sm_89 cubins (7.0 MiB) in 63 s (28 s with `--tier code`;
+empty compilation cache, Ryzen 9 7950X with other load). The profile was built for the default driver 13.0 and loaded on a live
+RTX 4090 with driver API 13.3, with a fresh `SHARPLIGHT_COMPILATION_CACHE` and a fresh `CUDA_CACHE_PATH`, 3 runs each:
+
+| Variant | Package size | Wall (s) | Compiled 'decode' (ms) | Slang / NVRTC compilations |
+|---|---:|---:|---:|---|
+| `.slm`, no artifacts | 148.5 MiB | 16.7-17.1 | 15320-15710 | 116 / 120 |
+| `.slm` + code tier (PTX) | 162.2 MiB | 2.8-3.2 | 1600-1730 | 0 / 0 (120 linked by the driver) |
+| `.slm` + both (PTX + cubin-arch) | 169.2 MiB | 2.0 | 750-910 | 0 / 0 (0 linked) |
+
+All 17 `KnownGpuProfileTests` cases pass there without a skip, and `profile --device cuda:0` reports the table's name and 128 SMs.
