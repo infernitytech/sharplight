@@ -27356,9 +27356,12 @@ references passed on every row.
 
 No configuration loses to the direct conv, so the 9950X needs no topology condition. The gains match the 7950X's
 (§177.4: -21 / -18 % at b16, -27 / -19 % at b32, -35 / -37 % for the mask head, against a build that ran the direct conv there). §165.2's
-result on this machine (16 threads: Winograd equal to direct at b16) came from the 640 KiB tasks and a loaded host.
+result on this machine (16 threads: Winograd about equal to direct at b16) does not repeat even with 640 KiB tasks and no split
+(10.27 ms); that run was on a loaded host and an older build, the cause was not isolated.
 
-Most of the gain comes from the smaller tasks. The split on its own is worth 2-6 % unpinned (256 ch 14x14: 5.38 → 4.95 ms at b16,
+Where the gain comes from (`sweep.jsonl`, best of 4, against `direct` above; ms, direct → 640 KiB without split → 192 KiB without split):
+on 16 threads mostly Winograd itself (b16 12.20 → 10.27 → 9.98, b32 24.24 → 19.90 → 17.87, mask head 7.45 → 6.32 → 5.83), unpinned in
+ResNet-50 mostly the smaller tasks (b16 12.43 → 12.24 → 10.16, b32 24.11 → 23.06 → 18.42; mask head 7.41 → 6.35 → 5.67). The split on its own is worth 2-6 % unpinned (256 ch 14x14: 5.38 → 4.95 ms at b16,
 9.47 → 8.74 at b32) and is neutral on 16 pinned threads: medians 10.13 against 10.33 at b16, 18.58 against 18.29 at b32, with the
 64-channel convs 9-11 % slower and the 256-channel ones faster (b16) or equal (b32). It stays. On one CCD there is one cache, so `sl` and
 `nosplit` run the same schedule; their differences there (0-2 %) are the noise floor.
