@@ -1,11 +1,13 @@
 using Sharplight.Graph;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
 
 public sealed class BatchMatMulTests
 {
-    private static void Run(string label, int[] aShape, int[] bShape, bool ta, bool tb, float alpha = 1f, int sym = 0, int[]? tvals = null)
+    private static void Run(string label, int[] aShape, int[] bShape, bool ta, bool tb, float alpha = 1f, int sym = 0, int[]? tvals = null,
+        MatrixPrecision precision = MatrixPrecision.Strict, double tol = 2e-4, float scale = 1f, string? expectLaunch = null, double? atol = null)
     {
         Gpu.Require();
         var tg = new TG();
@@ -25,9 +27,21 @@ public sealed class BatchMatMulTests
         {
             long na = aShape.Select((d, i) => i == 0 && sym == 1 ? t : d).Aggregate(1L, (p, q) => p * q);
             long nb = bShape.Select((d, i) => i == 0 && sym == 2 ? t : d).Aggregate(1L, (p, q) => p * q);
-            steps.Add(new Step(t, 0, (a, Rnd.F(na, 1 + (int)t)), (b, Rnd.F(nb, 2 + (int)t))));
+            steps.Add(new Step(t, 0, (a, Rnd.F(na, 1 + (int)t, scale)), (b, Rnd.F(nb, 2 + (int)t, scale))));
         }
-        Diff.Check("BatchMatMul", g, steps, atol: 2e-4, rtol: 2e-4, maxTokens: 32, what: label);
+
+        ICompiledSegment? segment = null;
+        Diff.Check("BatchMatMul", g, steps, atol: atol ?? tol, rtol: tol, maxTokens: 32, what: label, precision: precision, inspect: m =>
+        {
+            segment = m.Segments[0];
+            ConvChannelsLastTests.SetProfile(segment);
+        });
+        var features = Gpu.Device!.Info.Features;
+        if (expectLaunch is not null && features.Contains(DeviceFeatures.MatrixF16) && features.Contains(DeviceFeatures.Float16)
+            && segment is not null && ConvChannelsLastTests.LaunchNames(segment) is { } names)
+        {
+            Assert.True(names.Any(n => n.Contains(expectLaunch, StringComparison.Ordinal)), $"no '{expectLaunch}' launch among: {string.Join("; ", names)}");
+        }
     }
 
     [Fact] public void Plain3D() => Run("3d", [4, 17, 33], [4, 33, 21], false, false);
@@ -56,4 +70,16 @@ public sealed class BatchMatMulTests
     [Fact] public void SplitK() => Run("split-k", [2, 70, 1100], [2, 1100, 40], false, false, alpha: 0.5f);
     [Fact] public void SplitKSymbolicBatch() => Run("split-k sym", [1, 30, 600], [1, 20, 600], false, true, sym: 1, tvals: [1, 3]);
     [Fact] public void SplitKSymbolicRows() => Run("split-k sym M", [1, 700], [700, 9], false, false, sym: 1, tvals: [1, 5, 30]);
+
+    // Products of two activations large enough for the tensor cores (#464): both operands split per call (split_strided), then the
+    // split-f16 GEMM. RAFT's layout (A transposed: rows contiguous), rows of K values (A plain, B transposed), edges that are no tile
+    // multiples, values beyond f16's range, and the single-product form of fast precision (11 significant bits per input).
+    [Fact] public void SplitHalfTransposedA() => Run("split-f16 raft", [1, 64, 4100], [1, 64, 4100], true, false, alpha: 0.0625f, expectLaunch: "split-f16");
+    [Fact] public void SplitHalfRowsOfK() => Run("split-f16 rows", [4001, 96], [3999, 96], false, true, expectLaunch: "split-f16");
+    [Fact] public void SplitHalfPlain() => Run("split-f16 plain", [1, 4001, 64], [1, 64, 3999], false, false, alpha: 0.3f, expectLaunch: "split-f16");
+    // Terms of ~1e11 cancel to sums of ~1e7 here, so the bound is absolute in the terms' size (f32 itself is ~6e4 off).
+    [Fact] public void SplitHalfBeyondHalfRange() => Run("split-f16 range", [1, 64, 4100], [1, 64, 4100], true, false, scale: 3e5f, atol: 3e-6 * 3e5 * 3e5,
+        expectLaunch: "split-f16");
+    [Fact] public void SplitHalfFast() => Run("scaled-f16 raft", [1, 64, 4100], [1, 64, 4100], true, false, alpha: 0.0625f, precision: MatrixPrecision.Fast,
+        tol: 5e-3, expectLaunch: "scaled-f16");
 }

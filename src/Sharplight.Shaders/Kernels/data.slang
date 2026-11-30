@@ -403,3 +403,102 @@ void split_rows_narrow(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
 }
 #endif
 #endif
+
+#ifdef KERNEL_SPLIT_STRIDED
+// A strided f32 matrix of R rows x K values (value (r, k) at x + r * SR + k * SKS) -> split f16 rows, the operands of the split-f16
+// GEMM for products of two activations (bmm, #464): with SPLIT_X the activation layout of split_rows (per row 2 * SPLIT_HALVES * K
+// bytes, then 1 / split_scale times ALPHA as f32 at the row's end, 16 bytes reserved), else the weight layout of the host's split
+// (SplitScaleTable: per row K hi halves, then K lo halves; split_scale of the row in s[r]). Values and scales equal split_rows'
+// for the same row. 32 rows per workgroup; reads go along whichever of rows / values is contiguous (ROWS_FAST: SR == 1), and each
+// 64-value chunk is transposed through shared memory so the f16 rows are written in 16-byte runs. Needs K % 8 == 0.
+#ifndef SPLIT_PARTS
+#define SPLIT_PARTS 3
+#endif
+#if SPLIT_PARTS == 1
+#define SPLIT_HALVES 1
+#else
+#define SPLIT_HALVES 2
+#endif
+#ifndef SPLIT_X
+#define SPLIT_X 0
+#endif
+#ifndef ALPHA
+#define ALPHA 1.0
+#endif
+struct SplitStridedParams
+{
+    float* x;
+    uint8_t* y;
+    float* s;
+};
+
+#define SS_ROWS 32
+#define SS_CHUNK 64
+#if SPLIT_X
+#define SS_ROW_BYTES (2 * SPLIT_HALVES * uint64_t(K) + 16)
+#else
+#define SS_ROW_BYTES (2 * SPLIT_HALVES * uint64_t(K))
+#endif
+groupshared float gSsTile[SS_ROWS][SS_CHUNK + 1];
+groupshared float gSsMax[SS_ROWS][8];
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void split_strided(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform SplitStridedParams p)
+{
+    uint tid = ltid.x;
+    uint r0 = gid.x * SS_ROWS;
+#if ROWS_FAST
+    uint rr = tid % SS_ROWS, kl = tid / SS_ROWS;
+#else
+    uint rr = tid / 8, kl = tid % 8;
+#endif
+    bool live = r0 + rr < R;
+    float* xr = p.x + uint64_t(live ? r0 + rr : 0) * SR;
+    float m = 0;
+    if (live)
+    {
+        for (uint k = kl; k < K; k += 8) m = max(m, abs(xr[uint64_t(k) * SKS]));
+    }
+    gSsMax[rr][kl] = m;
+    GroupMemoryBarrierWithGroupSync();
+    // The writer of a chunk: row wr's values g * 8 .. g * 8 + 7.
+    uint wr = tid / 8, g = tid % 8;
+    float s = 0;
+    [ForceUnroll] for (uint j = 0; j < 8; j++) s = max(s, gSsMax[wr][j]);
+    s = split_scale(s);
+    bool wlive = r0 + wr < R;
+    uint64_t yr = uint64_t(p.y) + uint64_t(wlive ? r0 + wr : 0) * SS_ROW_BYTES;
+    for (uint k0 = 0; k0 < K; k0 += SS_CHUNK)
+    {
+        GroupMemoryBarrierWithGroupSync();
+        [ForceUnroll]
+        for (uint j = 0; j < SS_CHUNK / 8; j++)
+        {
+            uint k = k0 + kl + j * 8;
+            gSsTile[rr][kl + j * 8] = live && k < K ? xr[uint64_t(k) * SKS] : 0.0;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        uint k = k0 + g * 8;
+        if (wlive && k < K)
+        {
+            float v[8];
+            [ForceUnroll] for (uint e = 0; e < 8; e++) v[e] = gSsTile[wr][g * 8 + e];
+            uint4 lo;
+            uint4 hi = split8_scaled(v, s, lo);
+            *(uint4*)(yr + uint64_t(k) * 2) = hi;
+#if SPLIT_HALVES == 2
+            *(uint4*)(yr + (uint64_t(K) + k) * 2) = lo;
+#endif
+        }
+    }
+    if (wlive && g == 0)
+    {
+#if SPLIT_X
+        *(float*)(yr + 2 * SPLIT_HALVES * uint64_t(K)) = (1.0 / s) * ALPHA;
+#else
+        p.s[r0 + wr] = s;
+#endif
+    }
+}
+#endif
