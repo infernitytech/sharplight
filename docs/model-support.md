@@ -5107,6 +5107,9 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   RTX PRO 6000 Blackwell (#449, 2026-11-30): the matte and the image prepared from it are identical to the stored ones on both providers; Vulkan
   triplanes 1.0e-6, 45728 / 91452, chamfer 1.6e-7, matte 0.40 / 0.53 s, mesh 0.78 / 0.50 s; CUDA 9.9e-7, 45728 / 91452, 1.6e-7, 0.43 / 0.56 s, 2.70 / 0.58 s
   (one run each with Vulkan pinned to this GPU, CPU of a Ryzen 9950X).
+  RTX 4090 again after the `Alpha` change of #364 / #456 (#459, 2026-11-30, main at 5745ab1a, two runs per provider): the GPU rows of the table
+  above reproduce (matte, prepared image, triplanes, mesh counts, chamfer), no bound changed; the CPU provider's triplanes are at
+  1.7e-6 (reference's prepared image). Times were up to about twice the table's, at a CPU load of 32-38.
 - **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s. RTX 4090 (chair, #300, with
   other jobs on the CPU): Vulkan 0.50-0.53 s, CUDA 0.65-0.79 s; CPU (Ryzen 7950X, same load): 14.8-21.8 s.
 - **References**: `tools/triposr-reference.py SRC MODEL_DIR IMAGE` (a checkout of github.com/VAST-AI-Research/TripoSR; torch, transformers
