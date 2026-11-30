@@ -13,6 +13,9 @@ public sealed partial class GraphLowerer
     /// <summary>Queries up to which decode attention splits the keys over several workgroups (flash decoding).</summary>
     private const long SplitMaxRows = 4;
 
+    /// <summary><see cref="SplitMaxRows"/>, at least <see cref="InvariantRows"/>: row-invariant steps stay on the kernel of single rows.</summary>
+    private long SplitRows => Math.Max(SplitMaxRows, InvariantRows);
+
     /// <summary>Workgroups that key-split flash attention aims for (a few per compute unit on large GPUs).</summary>
     private const long FlashTargetWorkgroups = 768;
 
@@ -328,7 +331,7 @@ public sealed partial class GraphLowerer
 
             if (slice == 0 && split)
             {
-                variants.Add(new KernelVariant(b => Rows(b, q) <= SplitMaxRows, Lib("attention.slang", "main", splitMacros),
+                variants.Add(new KernelVariant(b => Rows(b, q) <= SplitRows, Lib("attention.slang", "main", splitMacros),
                     b => new Grid((uint)plan.HQ, (uint)Rows(b, q), (uint)splits)));
             }
 
@@ -623,7 +626,7 @@ public sealed partial class GraphLowerer
     private TensorRef SplitScratch(AttentionPlan plan, int splits)
     {
         long rowsMax = plan.Q.Shape[0];
-        long bytes = splits * Math.Min(rowsMax, SplitMaxRows) * plan.HQ * (plan.DV + 2) * 4;
+        long bytes = splits * Math.Min(rowsMax, SplitRows) * plan.HQ * (plan.DV + 2) * 4;
         return AttentionScratch(bytes);
     }
 
@@ -1023,17 +1026,22 @@ public sealed partial class GraphLowerer
             [part], [o]);
     }
 
-    /// <summary>Bindings for which the flash variant is chosen (when the device supports it).</summary>
-    private static Func<Bindings, bool> FlashWhen(AttentionPlan plan)
+    /// <summary>
+    /// Bindings for which the flash variant is chosen (when the device supports it). Causal attention keeps rows up to
+    /// <see cref="InvariantRows"/> on the kernel of single rows: flash attention rounds differently, so a verification step of
+    /// 8 rows (one run) would not reproduce the single-row logits (#450).
+    /// </summary>
+    private Func<Bindings, bool> FlashWhen(AttentionPlan plan)
     {
         var q = plan.Q;
         var runs = plan.Runs;
+        long fewRows = plan.Full ? SplitMaxRows : SplitRows;
         if (runs is null)
         {
-            return b => Rows(b, q) > SplitMaxRows;
+            return b => Rows(b, q) > fewRows;
         }
 
-        return b => DiagnosticSwitches.AttentionSequenceFlash && Rows(b, q) > SplitMaxRows && Rows(b, q) >= 8 * Rows(b, runs);
+        return b => DiagnosticSwitches.AttentionSequenceFlash && Rows(b, q) > fewRows && Rows(b, q) >= 8 * Rows(b, runs);
     }
 
     /// <summary>
@@ -1130,7 +1138,7 @@ public sealed partial class GraphLowerer
         long minKeys = Math.Max(batch, (minKeysTarget + batch - 1) / batch * batch);
 
         var q = plan.Q;
-        long maxRows = plan.Seq is null ? SplitMaxRows : Math.Min(DecodeMaxSequenceRows, sliceRows);
+        long maxRows = plan.Seq is null ? SplitRows : Math.Min(DecodeMaxSequenceRows, sliceRows);
         // Sliding-window layers whose window fits one key range never split (decode_split_keys: a range has DEC_MIN_KEYS keys at least).
         long window = long.Parse(plan.Macros.GetValueOrDefault("WINDOW", "0"), CultureInfo.InvariantCulture);
         var flashWhen = flash ? FlashWhen(plan) : null;
@@ -1301,7 +1309,7 @@ public sealed partial class GraphLowerer
         var o = plan.Output;
         var sinks = plan.Sinks;
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
-            [new KernelVariant(b => Rows(b, q) <= SplitMaxRows, Lib("attention.slang", "combine", splitMacros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
+            [new KernelVariant(b => Rows(b, q) <= SplitRows, Lib("attention.slang", "combine", splitMacros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
             [Pointer(part), Pointer(o), Pointer(sinks ?? o), TokenArg(q)],
             sinks is null ? [part] : [part, sinks], [o]);
     }

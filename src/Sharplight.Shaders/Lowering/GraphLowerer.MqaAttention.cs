@@ -38,7 +38,7 @@ public sealed partial class GraphLowerer
 
         int[] cfg = DiagnosticSwitches.AttentionDecodeConfig;
         long groups = plan.HKV * ((group + 15) / 16);
-        long splitRows = plan.Seq is null ? SplitMaxRows : DecodeMaxSequenceRows;
+        long splitRows = plan.Seq is null ? SplitRows : DecodeMaxSequenceRows;
         var macros = new Dictionary<string, string>(plan.Macros);
         (string Name, long Value)[] decodeMacros =
         [
