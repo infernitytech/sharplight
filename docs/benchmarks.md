@@ -25779,8 +25779,53 @@ the split GEMM, an extra elementwise reader, a graph-output norm, rows kept in r
 on purpose six of its cases fail). `NormSplitCopyKernelCodeTests` (every `LN_SPLIT` / part-count form and `split_rows_narrow`
 compile to SPIR-V and CUDA C++ without a device). `SplitHalfGemmTests` (K = 96 / 384 run `split_rows_narrow`), `RowOpTests`,
 `NormTests`, `FusionTests`, `MatMulTests` and the other GEMM / conv / norm-copy classes pass on CUDA
-(`SHARPLIGHT_TEST_PROVIDER=cuda`). This host has no working Vulkan driver: the Vulkan numbers and test runs are a follow-up issue.
+(`SHARPLIGHT_TEST_PROVIDER=cuda`). This host has no working Vulkan driver: Vulkan is in §211.3.
 Raw data: `bench/results/s211/`.
+
+### 211.3 Vulkan (RTX 4090) (#428)
+
+fedora-ws, RTX 4090 (GPU 1, driver 610.57.04), Vulkan. `NormSplitCopyTests`, `NormSplitCopyKernelCodeTests`, `SplitHalfGemmTests`,
+`RowOpTests`, `NormHalfCopyTests` and `NormTests`: 122 tests, 0 failed. No code change was needed.
+
+Alternated A/B of the default, both switches off and each switch off alone (`bench/results/s211/ab4.sh`, GPU-timestamp minima in ms,
+median over the processes: 6 strict, 4 fast). Processes fall into two states, about 2-10 % apart, in every setting (cause unknown),
+so b1 and some b8 rows are ranges:
+
+| model | batch | strict off | strict on | no narrow | no norm copy | fast off | fast on |
+|---|---|---|---|---|---|---|---|
+| vit-base-patch16-224 | 1 | 2.13-2.33 | 2.08-2.28 | 2.08-2.28 | 2.13-2.33 | 1.288 | 1.243 |
+| vit-base-patch16-224 | 8 | 9.698 | 9.607 | 9.610 | 9.700 | 4.554 | 4.458 |
+| convnext-tiny | 1 | 1.22-1.33 | 1.21-1.33 | 1.22-1.33 | 1.22-1.33 | 1.102 | 0.997 |
+| convnext-tiny | 8 | 4.214 | 4.013 | 4.039 | 4.137 | 2.558 | 2.36-2.58 |
+
+The strict convnext b8 "on" median takes its four fast-state processes (two of the six ran in the slow state at 4.38, where "off" has
+one at 4.60). Fast-precision convnext b8 "on" is 2.36 in two and 2.58 in two of four processes ("off": 2.556-2.598). One of four fast
+convnext b1 "on" processes measured 2.69 ms and is ignored (the others 0.996-0.997). In every row the fast state of "on" is at least
+as fast as that of "off": strict b8 -4.8 % (convnext) and -0.9 % (vit), fast -2 to -10 %. On this device `layernorm_cs` gets faster with the split
+rows (table below), where CUDA's got slower. Strict convnext b1 is level. Parity RMS is identical on and off in every run (vit 1.09e-6 / 1.09e-6,
+convnext 3.26e-6 / 3.27e-6 strict).
+
+Per-kernel minima at b8 (µs, default vs both off):
+
+| launch | off | on |
+|---|---|---|
+| vit `layernorm_wg` (writes split, no f32) | 4.6 | 5.3 |
+| vit `split_rows` [768→2304] / [768→3072] (LayerNorm-fed) | 5.1 / 5.1 | — |
+| convnext `layernorm_cs` (54 calls) | 10.8 | 8.2 |
+| convnext `split_rows` LayerNorm-fed [96→384] / [192→768] / [384→1536] / [768→3072] | 26.6 / 8.6 / 4.1 / 3.1 | — |
+| convnext GELU-fed [384→96] (`split_rows_narrow`) | 38.9 | 27.6 |
+
+**Local memory**: none of the pipelines in `rows.slang` or `split_rows*` uses any (`SHARPLIGHT_VK_PIPELINE_STATS=1`, the
+"2^36" the NVIDIA driver adds and nothing on top). `layernorm_cs` takes 64 registers at most with
+`LN_SPLIT`, against 27 for the plain form, so `LNC_KEEP` stays 384. Both models have five to nine `gemm_cm2` pipelines of
+`matmul_epi.slang` at 255 registers with 160 B of local memory. The set is the same with both switches 0, so they are not from this change.
+
+**`SplitRowsNarrowMaxK`**: with the limit temporarily at 4096 (LayerNorm copies off, b8, three alternated rounds), `split_rows_narrow`
+against `split_rows` (minima, µs): K = 96 8.2 vs 23.6, 192 4.1 vs 8.2, 384 3.1 vs 4.1 ([384→1536]) and 27.6 vs 35.8 ([384→96]),
+768 17.4 vs 16.4 ([768→192]) and 3.1 vs 2.0 ([768→3072]), 3072 8.2 vs 5.1 (convnext) and 16.4 vs 15.8 (vit). K = 1536 gains 10 %
+(9.2 vs 10.2) but on both sides of it 768 and 3072 lose, so the limit of 512 stays on Vulkan too.
+
+Raw data: `bench/results/s211/vulkan-rtx4090-{ab,ab4,profile}.txt`.
 
 ## 212. ONNX decode step: MultiHeadAttention's head-tiled attention bias on the fused attention, Q4_0 split-K matvecs over half blocks (phi-3.5-mini q4f16 CUDA GPU time 3.27 → 3.07 ms, -5.9 %) (2026-11-30)
 

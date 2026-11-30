@@ -427,6 +427,7 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Longest rows <c>split_rows_narrow</c> takes: RTX PRO 4500 (CUDA), ConvNeXt-tiny b8, 25088 rows of 384 values 46.6 → 32.4 us,
     /// but 768-value rows 13.7 → 15.6 us (three dependent steps per lane), so those keep split_rows.
+    /// RTX 4090 (Vulkan) crosses over at the same place (benchmarks §211.3).
     /// </summary>
     private const long SplitRowsNarrowMaxK = 512;
 

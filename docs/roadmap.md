@@ -325,7 +325,7 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   - strict Vulkan against ORT's TF32 on the RTX PRO 4500 (§37): vit 1.7-1.8x, convnext b8 1.19x, whisper 1.03x,
     resnet50 b8 1.04x (fast precision closes all of them). The split GEMM's three products cost about 1.5x by
     construction. LayerNorms write the split activations themselves and short rows take a narrow split pass (§211: convnext b8
-    -3.5 %, vit -1 % on CUDA); GELU outputs (GEMM epilogues) still split in a pre-pass, about 2 % of the time;
+    -3.5 %, vit -1 % on CUDA; -4.8 % / -0.9 % on an RTX 4090's Vulkan); GELU outputs (GEMM epilogues) still split in a pre-pass, about 2 % of the time;
   - TensorRT against fast precision (§37, re-measured on CUDA in §213): convnext 1.11-1.16x, yolov10n 1.17x, mobilenetv2 1.11-1.14x,
     resnet50 b8 1.07x (mobilesam 1.31x, ssd-10 1.20x in §37). A double-buffered conv_cm and 128 x 64 tiles for its scaled form
     measured slower (§213, patch kept). The headroom is channels-last activations with per-item exponents (reduced precision's
