@@ -597,7 +597,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   GEMM with whole weights, `SPLIT_W16`, or the f32 kernels). A new kernel that reads a plain f16 copy of x for a matmul on 16-bit weights
   must gate on `CoopUsable` / `LibraryGemmUsable` / `MoeTensorCoreGemm` or `FullPrecisionWeights(type)` (`SplitHalfGemmTests.FullPrecision*`).
   Matmuls marked `f32_activations` on 16-bit weights (#420, §222) take the same split form (`F32AccurateHalfWeights(n, type)`); CUDA's
-  library / native f16 GEMM still serves them from its row threshold by intent (row-ranged f16 copy), `SplitHalfGemmTests.MarkedHalfWeights`; Vulkan runs the split form at every row count (Z-Image F16 passes -28..-34 %, §222.1).
+  library / native f16 GEMM still serves them from its row threshold by intent (row-ranged f16 copy), `SplitHalfGemmTests.MarkedHalfWeights`;
+  Vulkan has no such fallback: the split form at prompt-sized rows, f32 kernels for matvec rows / `SmallCoopGrid` / K not in 32-blocks (Z-Image F16 passes -28..-34 %, §222.1).
 - Don't bake large tables into kernels as `static const` arrays (macro initializer lists): NVIDIA's Vulkan compiler copies a
   dynamically indexed one into every thread's local memory, and at 16 KB per thread (T5-large's position-bias table) that
   corrupted other models' memory and lost the device (#88). Pass them as `const:` buffers (`NewBuffer(BufferKind.Weight, "const:…", init:)`).

@@ -26649,8 +26649,8 @@ RTX 4090, Vulkan (driver 610.57.04), Ryzen 9 7950X. `before` = fc5c36bc9 (the pa
 | 1024² | main | 7.08e-4 | 2.11e-2 | 666.8-667.6 / 666.4-667.9 |
 
 The pass is 34 % / 28 % faster than with the marked products on the SIMT GEMM. The error moves by at most 1 %, up or down, as
-expected with f32-accurate marked products on either side. Vulkan has no native f16 GEMM to fall back on, so every marked prompt-sized product
-runs the split form here, and the CUDA trade of §222 (split-f16 slower than the hand-written f16 GEMM) does not apply. `main` is
+expected with f32-accurate marked products on either side. Vulkan has no native f16 GEMM to fall back on, so the marked prompt-sized products
+run the split form here (f32 kernels only for grids under `SmallCoopGrid` or K not in 32-value blocks), and the CUDA trade of §222 (split-f16 slower than the hand-written f16 GEMM) does not apply. `main` is
 0.7 % slower than `after` at 512² and equal at 1024² (not investigated).
 
 `SplitHalfGemmTests.MarkedHalfWeights` on Vulkan, relative RMS of the marked graph from the f32-weight graph:
