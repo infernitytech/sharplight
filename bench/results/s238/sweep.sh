@@ -1,8 +1,8 @@
 #!/bin/bash
-# benchmarks §237 (#77): BatchBench greedy steps of one model on CUDA for several environment configurations, one line each
+# benchmarks §238 (#77): BatchBench greedy steps of one model on CUDA for several environment configurations, one line each
 # (per batch size: wall ms min / median, GPU ms min). Run from the repository root after building bench/BatchBench.
-# usage: SIZES=1,2,3,4 REPS=100 bench/results/s237/sweep.sh <model> "<label>:<VAR=value ...>" ...
-# e.g.   bench/results/s237/sweep.sh ~/models/hfsnap/Qwen3-8B-FP8 "old:SHARPLIGHT_ROW_INVARIANT=4 SHARPLIGHT_MV_XSUM=0" "new:SHARPLIGHT_ROW_INVARIANT=4"
+# usage: SIZES=1,2,3,4 REPS=100 bench/results/s238/sweep.sh <model> "<label>:<VAR=value ...>" ...
+# e.g.   bench/results/s238/sweep.sh ~/models/hfsnap/Qwen3-8B-FP8 "old:SHARPLIGHT_ROW_INVARIANT=4 SHARPLIGHT_MV_XSUM=0" "new:SHARPLIGHT_ROW_INVARIANT=4"
 B=${B:-bench/BatchBench/bin/Release/net11.0/BatchBench}
 M=$1; shift
 for cfg in "$@"; do

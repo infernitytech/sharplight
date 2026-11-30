@@ -27474,20 +27474,65 @@ same build #318 wins in both; the pre-#318 build's remaining 2 % on one CCD appe
 320 KiB beats 448 KiB on ≤ 16 threads in every row here (by 2-9 %), while on the EPYC 448 is 1-7 % ahead in five of six
 (§235.2), and no bound wins everywhere. A CPU with AVX-512 does not run this tier by default, so the rule keeps the EPYC's value.
 
-## 237. Row-invariant verification rows on CUDA: the split-K matvec's subgroup sums as one transposed butterfly — 4-row steps 12 % (FP8) / 9 % (Q8_0) faster, FP8 verification now ahead of the skinny GEMM it gave up in §28.1, logits bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+## 237. CPU tiled attention on Zen 5: tasks of two lane groups with AVX-512, the block max from the score kernels' registers (single thread: whisper-tiny encoder attention 18.5 → 14.2 ms, ViT-B 745 → 618 µs, T=512 prefill 1.17-1.20x; 8 threads 1.08-1.20x) (Ryzen 9 9950X) (2026-11-30)
+
+#331, follow-up of §176. CPUs 6-15 / 22-31 were nearly idle before and after the kept runs (≤ 15 %;
+another job was on CPUs 0-5 / 16-21 at the end of the 8-thread run); earlier runs under full host load were discarded.
+
+1. **Two lane groups.** `bench/results/s176/lanegroups` (core 15, raw `Vector512` kernels, `s237/lanegroups.txt`): one group 215-231 GFLOP/s
+   against two 253-275 at K / V stride 384 x 1504 rows, 233-263 against 272-284 at 768 x 192. Zen 5 issues two zmm FMAs per cycle, and
+   the one-group form needs a load per FMA plus the query loads; §176's Zen 4 (one FMA per cycle) saw no difference. `TiledTask` now takes
+   up to 32 query rows at 512 bits (`ScoresTwoGroups` 2x8 keys, `AccumulateValuesTwoGroups` 2x8 value columns, softmax state per group);
+   a task with at most 16 used rows runs the one-group kernels. AVX2 / 128-bit keep one group.
+2. **When** (`TwoLaneGroups`): while the halved task count is at least 2 per thread (else the keys would have to be split more), and, where
+   rows see different ranges, from 128 visible keys (last row of causal passes, mean span of packed sequences): a task streams the union
+   of its rows' ranges, so 64 packed sequences of 16 rows were 0.93x with two groups. `SHARPLIGHT_CPU_ATTENTION_LANE_GROUPS=1|2` forces a form.
+3. **Block max** (#305's idea 3). The score kernels fold the maximum of their accumulators, so blocks inside every lane's range, without
+   mask or disentangled bias, make one softmax pass over `sc`. The other blocks' max loop and the running max use `MaxNative`.
+
+`bench/results/s237/ab.sh <base checkout>` (main 5e2c9f46, this build with one group, two groups, default choice; interleaved, best of 4
+rounds of the p10; `ab-1thread.txt`, `ab-8threads.txt`; µs):
+
+| case | 1 thread: main | one group | two | default | 8 threads (one CCD): main | default |
+|---|---:|---:|---:|---:|---:|---:|
+| EncoderAttention 1500 rows x 6 x 64 | 18511 | 17296 | 14195 | 14191 (1.30x) | 2395 | 2004 (1.20x) |
+| EncoderAttention 197 x 12 x 64 | 745 | 688 | 610 | 618 (1.21x) | 92.3 | 82.2 (1.12x) |
+| packed 64 x 16 rows, 12 x 64 | 1163 | 1142 | 1244 | 1174 (0.99x) | 149.9 | 151.1 (0.99x) |
+| packed 32 x 32 | 1232 | 1292 | 1165 | 1296 (0.95x) | 163.7 | 166.0 (0.99x) |
+| packed 14 x 75 | 2371 | 2363 | 2365 | 2423 (0.98x) | 301.4 | 309.4 (0.97x) |
+| packed 8 x 128 | 2588 | 2504 | 2300 | 2282 (1.13x) | 346.9 | 300.7 (1.15x) |
+| packed 5 x 203 | 4091 | 3945 | 3676 | 3652 (1.12x) | 527.0 | 491.4 (1.07x) |
+| packed 4 x 256 | 4380 | 4211 | 3828 | 3745 (1.17x) | 578.7 | 501.2 (1.15x) |
+| Attention T=512, f16 cache, 16 / 8 x 128 | 5468 | 5136 | 4771 | 4661 (1.17x) | 661.1 | 612.4 (1.08x) |
+| Attention T=512, 14 / 2 x 64 | 2843 | 2629 | 2401 | 2367 (1.20x) | 378.6 | 335.5 (1.13x) |
+| Attention T=128, 16 / 8 x 128 and 14 / 2 x 64 | 516 / 262 | 497 / 248 | 498 / 224 | 477 / 230 (1.08x / 1.14x) | 65.2 / 35.5 | 62.2 / 33.9 |
+| Attention T=64, 16 / 8 x 128 and 14 / 2 x 64 | 187 / 91.9 | 183 / 91.0 | 192 / 87.4 | 180 / 89.8 | 24.8 / 14.2 | 25.4 / 15.1 |
+| Attention T=24, 16 / 8 x 128 | 53.3 | 52.2 | 56.1 | 52.0 | 8.4 | 8.3 |
+| Attention T=1, past 512 / 4096 (row kernel) | 84.4 / 684 | 84.4 / 681 | 83.8 / 679 | 83.8 / 680 | 14.6 / 96.1 | 14.3 / 94.8 |
+
+The short cases move by up to ±6 % between processes that run the same one-group code (T=24: 52-58 µs, up to 61 in one build), consistently
+within a process form and regardless of where the scratch buffers sit, so probably where the JIT places the kernels; "one group" against
+"main" and the small cases are therefore within noise of each other (1.06-1.08x in the long single-thread encoder and T=512 cases, 0.91-1.04x on 8 threads).
+Other tiers, main → this build, single thread (`ab-1thread-{avx2,v128}.txt`, best of 2): avx2 encoder 1.05x / 1.04x, T=512 1.02x / 1.03x,
+v128 1.02x / 1.03x and 1.02x / 1.03x; their T=1 rows read 1.00-1.02x (avx2) and 0.97-0.98x (v128) although `RowTask` is untouched (noise).
+
+One and two groups are bit-identical per row (same FMA chain, same key blocks) unless the key split or the first visible key of the task
+differs (`StatefulOpTests.TiledAttentionLaneGroups`). Zen 4 was not re-measured with the op itself.
+
+## 238. Row-invariant verification rows on CUDA: the split-K matvec's subgroup sums as one transposed butterfly — 4-row steps 12 % (FP8) / 9 % (Q8_0) faster, FP8 verification now ahead of the skinny GEMM it gave up in §28.1, logits bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 #77, follow-up of §28.1. Speculative verification steps (1 + k rows of one sequence) run in row-invariant compiles, which keep FP8
 weights on the f32 split-K matvec (`matvec_sk`) at 2-8 columns instead of the skinny tensor-core GEMM; §28.1 measured that as 5-8 %
 of MTP k = 3 on the 27B FP8. The issue offered two ways back: single rows on the skinny GEMM's MMA arithmetic too (it changes plain
 greedy output), or a skinny form that reproduces the f32 matvec's per-row sums. Neither was needed on CUDA. Raw data:
-[`bench/results/s237/`](../bench/results/s237).
+[`bench/results/s238/`](../bench/results/s238).
 
 Conditions: 68a2a82ba96a, RTX PRO 4500 Blackwell (CUDA, NVRTC), `BatchBench --slots 4 --ctx 2048 --modes greedy --reps 100
 --provider cuda`, wall ms median per step (min in `ab.txt`), the configurations of a round run back to back in the order listed, two rounds.
 Qwen3-8B-FP8 (block-scaled E4M3) and Qwen3-8B Q8_0 stand in for the 27B models, whose checkpoints are not on this host.
 `SHARPLIGHT_ROW_INVARIANT=4` is the k = 3 verification compile; its 4-row step is the verification step.
 
-### 237.1 Where the 4-row step went
+### 238.1 Where the 4-row step went
 
 Before the change, on Qwen3-8B-FP8:
 
@@ -27500,7 +27545,7 @@ Before the change, on Qwen3-8B-FP8:
   thread then reduced 8 (dual gate / up: 16) accumulators with one `WaveActiveSum` each. Slang's CUDA form of each sum checks the
   active mask and runs a 5-step `shfl.sync.bfly` loop, with a broadcast fallback for partial masks compiled in.
 
-### 237.2 What changed
+### 238.2 What changed
 
 `matmul.slang` `mv_wave_sums<XN>` (CUDA C++ only, macro `MV_XSUM`, set by `MatvecVariants` and `MultiMatvecVariant` for the Ptx target):
 all of a thread's accumulators are summed in one transposed xor butterfly. At offsets 16, 8, ... a lane keeps half of its values and
@@ -27509,7 +27554,7 @@ o = 16 .. 1), because both partners add the same pair. The cost is XN − 1 + 5 
 instead of 40). It applies to `matvec_sk` (single, dual, MoE) and to the `matvec_sk_multi` members, at every column count.
 `SHARPLIGHT_MV_XSUM=0` restores the per-value sums. SPIR-V keeps `WaveActiveSum`, whose order the driver chooses.
 
-### 237.3 Results
+### 238.3 Results
 
 Wall ms median per step, rounds 1 / 2:
 
@@ -27534,7 +27579,7 @@ Wall ms median per step, rounds 1 / 2:
 * **Side finding (not changed here):** on CUDA the invariant matvec buckets are now faster than the skinny GEMM for FP8 at 2-4 rows in
   plain compiles too (2 rows 11.22 vs 12.30 ms). Follow-up #509.
 
-### 237.4 Correctness
+### 238.4 Correctness
 
 | check | result |
 |---|---|
@@ -27545,11 +27590,11 @@ Wall ms median per step, rounds 1 / 2:
 Vulkan and Metal compile the same kernels as before (the macro is set for the Ptx target only), so they are unchanged.
 Vulkan was not run here: the NVIDIA ICD does not initialize in this container.
 
-### 237.5 Commands
+### 238.5 Commands
 
 ```bash
 dotnet build bench/BatchBench -c Release
-SIZES=1,2,3,4 bench/results/s237/sweep.sh <model> "inv4-old:SHARPLIGHT_ROW_INVARIANT=4 SHARPLIGHT_MV_XSUM=0" "inv4-new:SHARPLIGHT_ROW_INVARIANT=4" \
+SIZES=1,2,3,4 bench/results/s238/sweep.sh <model> "inv4-old:SHARPLIGHT_ROW_INVARIANT=4 SHARPLIGHT_MV_XSUM=0" "inv4-new:SHARPLIGHT_ROW_INVARIANT=4" \
   "plain-old:SHARPLIGHT_ROW_INVARIANT=0 SHARPLIGHT_MV_XSUM=0" "plain-new:SHARPLIGHT_ROW_INVARIANT=0"
 SHARPLIGHT_MV_XSUM=0|1 SHARPLIGHT_TRACE_LOGITS=out.bin sharplight <model> --provider cuda -p "..." -n 48 --trace out.json   # then cmp
 ```

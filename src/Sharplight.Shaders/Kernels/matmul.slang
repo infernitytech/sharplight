@@ -331,7 +331,7 @@ float mv_shfl_xor(float v, uint o)
 // over a full subgroup is v + shfl_xor(v, o) for o = 16, 8, 4, 2, 1. Here, at each of the first log2(XN) offsets, a lane keeps half of its
 // values and sends the other half, so each value still gets exactly the same pairwise sums (both partners add the same pair, and IEEE
 // addition is commutative): bit-identical to one WaveActiveSum per value, with XN - 1 + 5 - log2(XN) shuffles instead of 5 XN (the
-// row-invariant buckets' matvecs at 4 columns spent their tails there; #77, benchmarks §237). Afterwards xs[0] of a lane holds the sum
+// row-invariant buckets' matvecs at 4 columns spent their tails there; #77, benchmarks §238). Afterwards xs[0] of a lane holds the sum
 // of value idx (returned); the lanes whose low 5 - log2(XN) bits are zero hold each value once.
 uint mv_wave_sums<let XN : int>(inout float xs[XN], uint lane)
 {

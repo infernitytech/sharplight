@@ -90,6 +90,17 @@ internal static class DiagnosticSwitches
     public static readonly bool NoAttentionConvert = FeatureToggles.Read("SHARPLIGHT_CPU_NO_ATTENTION_CONVERT") == "1";
 
     /// <summary>
+    /// Lane groups per task of the tiled attention at 512 bits (<c>SHARPLIGHT_CPU_ATTENTION_LANE_GROUPS=1|2</c>: sixteen / up to thirty-two
+    /// query rows; #331) instead of the choice by shape and thread count; 0 = that choice.
+    /// </summary>
+    public static readonly int AttentionLaneGroups = FeatureToggles.Read("SHARPLIGHT_CPU_ATTENTION_LANE_GROUPS") switch
+    {
+        "1" => 1,
+        "2" => 2,
+        _ => 0,
+    };
+
+    /// <summary>
     /// True when attention over packed sequences (i32 spans) and with DeBERTa's disentangled bias keeps the general per-(query, head)
     /// path (<c>SHARPLIGHT_CPU_NO_TILED_SPANS=1</c>), as before #275, instead of the tiled kernel.
     /// </summary>
