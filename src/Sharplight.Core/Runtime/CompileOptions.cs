@@ -53,7 +53,7 @@ public sealed record CompileOptions
     /// <c>strict</c>, case-insensitive); <see cref="MatrixPrecision.Strict"/> when it is unset or holds another value.
     /// </summary>
     public static MatrixPrecision MatrixPrecisionFromEnvironment()
-        => Environment.GetEnvironmentVariable("SHARPLIGHT_MATRIX_PRECISION")?.ToLowerInvariant() switch
+        => FeatureToggles.Read("SHARPLIGHT_MATRIX_PRECISION")?.ToLowerInvariant() switch
         {
             "fast" => MatrixPrecision.Fast,
             "full" => MatrixPrecision.Full,

@@ -1,9 +1,10 @@
 using System.Globalization;
+using Sharplight.Runtime;
 
 namespace Sharplight.Shaders;
 
 /// <summary>
-/// Every <c>SHARPLIGHT_*</c> environment switch read by the Shaders project, read once per process.
+/// Every <c>SHARPLIGHT_*</c> feature toggle (<see cref="Sharplight.Runtime.FeatureToggles"/>: options objects or environment variables) read by the Shaders project, read once per process.
 /// The switches are diagnostics and tuning knobs: the defaults are the shipped behavior, and each "disable" switch
 /// selects a kernel that is also the portable fallback on devices lacking the feature.
 /// <list type="bullet">
@@ -278,7 +279,7 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_FP8_GROUPED</c>: 1 stores block-scaled E4M3 matrices in the 128-row groups (<c>WeightRepack.Fp8B128Grouped</c>) on
     /// every target, 0 on none; unset: where the hand-written FP8 GEMM reads them (CUDA).
     /// </summary>
-    public static bool? Fp8Grouped { get; } = Environment.GetEnvironmentVariable("SHARPLIGHT_FP8_GROUPED") is { } v ? v != "0" : null;
+    public static bool? Fp8Grouped { get; } = FeatureToggles.Read("SHARPLIGHT_FP8_GROUPED") is { } v ? v != "0" : null;
 
     /// <summary>Forced row-invariance bound (<c>SHARPLIGHT_ROW_INVARIANT</c>), or null for the compile option.</summary>
     public static long? RowInvariantRows { get; } = Read("SHARPLIGHT_ROW_INVARIANT") is { } r ? long.Parse(r, CultureInfo.InvariantCulture) : null;
@@ -1202,7 +1203,7 @@ internal static class DiagnosticSwitches
     /// with per-item exponents where it applies: unset, on CUDA C++ targets only (not yet measured on Vulkan); <c>SHARPLIGHT_CONV_CL_SCALED=1</c>
     /// on every target, <c>=0</c> nowhere (conv_cm's scaled form with f32 activations).
     /// </summary>
-    public static bool? ConvChannelsLastScaled { get; } = Environment.GetEnvironmentVariable("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;
+    public static bool? ConvChannelsLastScaled { get; } = FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;
 
     /// <summary>
     /// Tuning override of conv_cl's tile: <c>SHARPLIGHT_CONV_CL_TILE=warpsM,warpsN,fragN[,tileK]</c> (subgroup rows and columns,
@@ -1216,7 +1217,7 @@ internal static class DiagnosticSwitches
     /// <summary>One output per thread in the depthwise conv (conv_dw) instead of up to 4 of a row.</summary>
     public static bool ConvDwSingle { get; } = IsSet("SHARPLIGHT_CONV_DW_SINGLE");
 
-    private static string? Read(string name) => Environment.GetEnvironmentVariable(name);
+    private static string? Read(string name) => FeatureToggles.Read(name);
 
     private static bool IsSet(string name) => Read(name) == "1";
 

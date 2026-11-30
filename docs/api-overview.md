@@ -1169,6 +1169,14 @@ foreach (var set in store?.ArtifactSets ?? [])
 - Failures that a caller can act on are typed exceptions: `EngineException` and its subclasses for admission, `ModelHostException`
   and its subclasses for hosting, `DeviceOutOfMemoryException` (an `OutOfMemoryException`) when a device has no memory left after
   every fallback.
+- Feature toggles (#491): the engine's diagnostic, tuning and A/B switches (`SHARPLIGHT_NO_DUAL`, `SHARPLIGHT_CPU_INT_GEMM`, ...,
+  documented on each project's `DiagnosticSwitches`) are process-wide and read through `Sharplight.Runtime.FeatureToggles`. Hosts set
+  them on their options objects — `DeviceOptions.FeatureToggles` (applied when a provider opens the device),
+  `TaskLoadOptions.FeatureToggles` (when a model loads) or `ModelHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }`
+  in the hosting JSON / configuration section) — or call `FeatureToggles.Set` at startup; names may leave out the `SHARPLIGHT_` prefix.
+  A value set from code wins over the environment variable of the same name, which remains the fallback. Most toggles are read once,
+  so changing one that was already read to another value throws `InvalidOperationException` instead of being ignored.
+  `FeatureToggles.InEffect` lists the toggles read with a value.
 - No provider assumes a memory topology or size: memory types, staging sizes and blocks adapt to the device, and
   `DeviceOptions.MemoryLimits` (or `SHARPLIGHT_LIMIT_*`) simulates smaller hardware; see [hardware.md](hardware.md) for each
   provider's requirements and fallbacks.

@@ -35,7 +35,7 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// <see cref="DeviceFeatures.IntDot"/> (diagnostics: bisecting which products the 8-bit activations move, #125).
     /// </summary>
     private static readonly Regex? s_intDotExclude =
-        Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_DOT_EXCLUDE") is { Length: > 0 } pattern ? new Regex(pattern, RegexOptions.CultureInvariant) : null;
+        FeatureToggles.Read("SHARPLIGHT_CPU_INT_DOT_EXCLUDE") is { Length: > 0 } pattern ? new Regex(pattern, RegexOptions.CultureInvariant) : null;
 
     /// <summary>Whether the matmul (or the expert pair it leads) quantizes its activations to 8 bits for integer dots.</summary>
     private bool UsesIntDot(Node n) => _features.Contains(DeviceFeatures.IntDot)

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Sharplight.Models;
+using Sharplight.Runtime;
 
 namespace Sharplight.Graph.Optimization;
 
@@ -59,7 +60,7 @@ public sealed class GraphOptimizer
         [new IdentityElimination(), new ViewChainSimplification(), new ConstantFolding(), new CommonSubexpressionElimination(), new DeadNodeElimination()];
 
     /// <summary>Whether <see cref="DisableEnvironmentVariable"/> is set to <c>1</c> (or <c>true</c>).</summary>
-    public static bool DisabledByEnvironment => Environment.GetEnvironmentVariable(DisableEnvironmentVariable) is "1" or "true";
+    public static bool DisabledByEnvironment => FeatureToggles.Read(DisableEnvironmentVariable) is "1" or "true";
 
     /// <summary>Whether the definition was optimized by the pipeline with the given id.</summary>
     public static bool IsOptimized(ModelDefinition definition, string id = PipelineId)

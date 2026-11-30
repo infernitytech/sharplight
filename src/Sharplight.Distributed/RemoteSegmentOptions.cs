@@ -1,4 +1,5 @@
 using Sharplight.Distributed.Transport;
+using Sharplight.Runtime;
 
 namespace Sharplight.Distributed;
 
@@ -33,14 +34,14 @@ public sealed class RemoteSegmentOptions
     /// Whether a boundary value between two remote segments goes straight from one worker to the next (default) instead of through the
     /// coordinator. <c>SHARPLIGHT_REMOTE_FORWARDING=0</c> also turns it off.
     /// </summary>
-    public bool PeerForwarding { get; set; } = Environment.GetEnvironmentVariable("SHARPLIGHT_REMOTE_FORWARDING") is not ("0" or "false");
+    public bool PeerForwarding { get; set; } = FeatureToggles.Read("SHARPLIGHT_REMOTE_FORWARDING") is not ("0" or "false");
 
     /// <summary>
     /// How f32 activations between stages on different machines travel: <see cref="BoundaryPrecision.Float32"/> (default, the results equal
     /// a run in one process) or narrowed to 16 bits, which halves the bytes per hop. <c>SHARPLIGHT_REMOTE_BOUNDARY=f16|bf16</c> sets it too.
     /// Graph inputs and outputs (logits, sampled tokens) are never narrowed.
     /// </summary>
-    public BoundaryPrecision BoundaryPrecision { get; set; } = ParseBoundaryPrecision(Environment.GetEnvironmentVariable("SHARPLIGHT_REMOTE_BOUNDARY"));
+    public BoundaryPrecision BoundaryPrecision { get; set; } = ParseBoundaryPrecision(FeatureToggles.Read("SHARPLIGHT_REMOTE_BOUNDARY"));
 
     /// <summary>The transport to use: <see cref="Transport"/>, or the environment's (TCP without TLS by default).</summary>
     internal ISegmentTransport ResolvedTransport => Transport ?? SegmentTransports.FromEnvironment();

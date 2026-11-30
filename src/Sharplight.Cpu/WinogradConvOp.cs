@@ -89,7 +89,7 @@ internal sealed unsafe class WinogradConvOp : CpuOp
     /// convs at batch 16 / 32 and 40 % off Mask R-CNN's mask head (32 RoIs), on 16 threads over two CCDs (tasks split by
     /// last-level cache, §177) about 20 %. With AVX2 Winograd wins about 10 % of ResNet-50 at batch 8 and loses at batch 1.
     /// </summary>
-    internal static string Policy { get; set; } = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_WINOGRAD") is { Length: > 0 } v ? v.Trim() : "auto";
+    internal static string Policy { get; set; } = FeatureToggles.Read("SHARPLIGHT_CPU_WINOGRAD") is { Length: > 0 } v ? v.Trim() : "auto";
 
     /// <summary>The smallest batch that runs on Winograd under <see cref="Policy"/>, or <see cref="int.MaxValue"/> for none.</summary>
     internal static int MinBatch => int.TryParse(Policy, out int n)

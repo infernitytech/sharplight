@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
+using Sharplight.Runtime;
 
 namespace Sharplight.Cpu;
 
@@ -28,7 +29,7 @@ internal static class CpuIsa
     static CpuIsa()
     {
         Detected = Highest(CpuIsaLevel.Avx512Vnni);
-        Level = Highest(Parse(Environment.GetEnvironmentVariable(EnvironmentVariable)) ?? CpuIsaLevel.Avx512Vnni);
+        Level = Highest(Parse(FeatureToggles.Read(EnvironmentVariable)) ?? CpuIsaLevel.Avx512Vnni);
         s_v128 = Level >= CpuIsaLevel.Vector128;
         s_v256 = Level >= CpuIsaLevel.Avx2;
         s_v512 = Level >= CpuIsaLevel.Avx512;

@@ -25,11 +25,11 @@ public static class ExpertReaders
     /// <param name="log">Receives why io_uring is not used, or null.</param>
     public static IExpertReader CreateDefault(Action<string>? log = null)
     {
-        string? choice = Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_READER");
-        int? depth = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_READ_DEPTH"), out int d) && d > 0 ? d : null;
-        double limit = double.TryParse(Environment.GetEnvironmentVariable(ReadLimitVariable), System.Globalization.NumberStyles.Float,
+        string? choice = FeatureToggles.Read("SHARPLIGHT_EXPERT_READER");
+        int? depth = int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_READ_DEPTH"), out int d) && d > 0 ? d : null;
+        double limit = double.TryParse(FeatureToggles.Read(ReadLimitVariable), System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out double mbps) && mbps > 0 ? mbps * 1e6 : 0;
-        double latency = double.TryParse(Environment.GetEnvironmentVariable(ReadLatencyVariable), System.Globalization.NumberStyles.Float,
+        double latency = double.TryParse(FeatureToggles.Read(ReadLatencyVariable), System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out double us) && us > 0 ? us * 1e-6 : 0;
         bool emulates = limit > 0 || latency > 0;
         if (choice is not "threads" && (!emulates || choice is "io_uring") && OperatingSystem.IsLinux())

@@ -76,6 +76,13 @@ public class TaskLoadOptions
     public ISet<string> DisabledFeatures { get; set; } = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>
+    /// Feature toggles (switch name, with or without the <c>SHARPLIGHT_</c> prefix, and value, e.g. <c>CPU_INT_GEMM</c> = <c>0</c>) set for the
+    /// process before the model loads (<see cref="Runtime.FeatureToggles.Apply"/>); they take precedence over the environment variables of
+    /// the same names. Toggles are process-wide and mostly read once: a toggle already read with another value makes the load fail.
+    /// </summary>
+    public IDictionary<string, string> FeatureToggles { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The block-scaled FP8 mode (default on): where the device multiplies E4M3 operands with a power-of-two scale per 32 values in the
     /// tensor cores (<see cref="DeviceFeatures.BlockScaledFp8"/>, CUDA on compute capability 12.x), matrices of block-scaled E4M3 weights
     /// (128-value scale groups) are requantized to power-of-two scales at load, activations get power-of-two scales, and prompt-sized

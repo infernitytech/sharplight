@@ -174,6 +174,7 @@ public sealed class LlmModel : IDisposable
         ArgumentNullException.ThrowIfNull(loader);
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(options);
+        FeatureToggles.Apply(options.FeatureToggles);
         var sw = Stopwatch.StartNew();
         var ct = options.CancellationToken;
         ct.ThrowIfCancellationRequested();

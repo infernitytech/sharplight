@@ -286,12 +286,12 @@ public sealed unsafe class ExpertStore : IDisposable
     /// frequency-aware default.
     /// </summary>
     internal static ExpertCachePolicy Policy
-        => string.Equals(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_CACHE_POLICY"), "slru", StringComparison.OrdinalIgnoreCase)
+        => string.Equals(FeatureToggles.Read("SHARPLIGHT_EXPERT_CACHE_POLICY"), "slru", StringComparison.OrdinalIgnoreCase)
             ? ExpertCachePolicy.SegmentedLru
             : ExpertCachePolicy.Frequency;
 
     /// <summary>Host memory kept free beside the cache (<see cref="HostReserveVariable"/>).</summary>
-    internal static long HostReserve => long.TryParse(Environment.GetEnvironmentVariable(HostReserveVariable), out long mib) && mib >= 0 ? mib << 20 : 4L << 30;
+    internal static long HostReserve => long.TryParse(FeatureToggles.Read(HostReserveVariable), out long mib) && mib >= 0 ? mib << 20 : 4L << 30;
 
     /// <summary>
     /// Leaves the expert weight <paramref name="weight"/> ([experts, N, K], one contiguous range of a file) on disk; false when it is not such a
@@ -1246,7 +1246,7 @@ public sealed unsafe class ExpertStore : IDisposable
     /// experts), for replaying cache policies offline (<c>bench/expert_cache_sim.py</c>).
     /// </summary>
     private static StreamWriter? OpenTrace()
-        => Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_TRACE") is { Length: > 0 } path ? new StreamWriter(path, append: false) { AutoFlush = false } : null;
+        => FeatureToggles.Read("SHARPLIGHT_EXPERT_TRACE") is { Length: > 0 } path ? new StreamWriter(path, append: false) { AutoFlush = false } : null;
 
     private static string Gib(long bytes) => $"{bytes / (double)(1L << 30):F1} GiB";
 
