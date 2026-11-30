@@ -38,7 +38,8 @@ namespace Sharplight.Vision;
 /// <c>spatial_merge_size</c> (m: m×m neighbouring patches are merged into one output token);</item>
 /// <item><c>position_embedding_count</c> (learned absolute position grid of g×g entries, g² = count, resampled to the image grid; 0 = none),
 /// <c>position_embedding.interpolation</c> (<c>bilinear</c>, the default: align_corners, 4 taps | <c>bilinear_half_pixel</c>: PyTorch's bilinear
-/// resize with align_corners off, the patch centres sampled, 4 taps | <c>bicubic</c>: PyTorch grid_sample of the patch centres, 16 taps),
+/// resize with align_corners off, the patch centres sampled, 4 taps; with <c>position_embedding.scale_offset</c> o the scale factor is
+/// (count + o) / side instead of count / side, llama.cpp's Hunyuan v4 Flash resample with o = 0.1 | <c>bicubic</c>: PyTorch grid_sample of the patch centres, 16 taps),
 /// <c>rope.base</c> (axial 2-D rotary position embedding over (row, col), 0 = none);</item>
 /// <item><c>out_hidden_size</c> (width of the produced embeddings = hidden size of the language model),
 /// <c>merger.activation</c> (<c>gelu</c> | <c>gelu_tanh</c> | <c>silu</c>), <c>merger.norm_eps</c> (epsilon of the merger norms; default
@@ -373,6 +374,11 @@ public sealed record VisionParameters
     /// row of patches, MiniCPM-Llama3-V 2.5).
     /// </summary>
     public string PositionInterpolation { get; init; } = "bilinear";
+    /// <summary>
+    /// With "bilinear_half_pixel": an offset added to the image grid's side in the scale factor, (count + offset) / side (llama.cpp's Hunyuan v4 Flash
+    /// resample, PyTorch's interpolate with scale_factor (count + 0.1) / side); 0, the default, is the plain resize to the patch grid.
+    /// </summary>
+    public float PositionScaleOffset { get; init; }
     /// <summary>Base of the axial 2-D rotary position embedding, or 0 for none.</summary>
     public float RopeBase { get; init; }
     /// <summary>
@@ -639,6 +645,7 @@ public sealed record VisionParameters
             SpatialMergeSize = Get("spatial_merge_size", 1),
             PositionEmbeddingCount = Get("position_embedding_count", 0),
             PositionInterpolation = Get("position_embedding.interpolation", "bilinear"),
+            PositionScaleOffset = Get("position_embedding.scale_offset", 0f),
             RopeBase = Get("rope.base", 0f),
             RopeLayout = Get("rope.layout", PairedRopeLayout),
             AxialPositionEmbedding = Get("position_embedding.axial", false),
@@ -751,6 +758,11 @@ public sealed record VisionParameters
         if (PositionInterpolation != "bilinear")
         {
             Set("position_embedding.interpolation", PositionInterpolation);
+        }
+
+        if (PositionScaleOffset != 0f)
+        {
+            Set("position_embedding.scale_offset", PositionScaleOffset);
         }
         Set("rope.base", RopeBase);
         if (RopeLayout != PairedRopeLayout)
