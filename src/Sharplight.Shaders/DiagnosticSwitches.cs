@@ -259,6 +259,12 @@ internal static class DiagnosticSwitches
     public static bool ConcatInPlace { get; } = !IsSet("SHARPLIGHT_NO_CONCAT_IN_PLACE");
 
     /// <summary>
+    /// Concatenations that repeat another one's in-place input at the same slice, with disjoint live ranges, reuse that concatenation's
+    /// buffer, so the shared input is written once (RAFT's update block, #565; off with <c>SHARPLIGHT_NO_SHARED_CONCAT_BUFFERS=1</c>).
+    /// </summary>
+    public static bool SharedConcatBuffers { get; } = !IsSet("SHARPLIGHT_NO_SHARED_CONCAT_BUFFERS");
+
+    /// <summary>
     /// A channel concatenation of two parts read only by convolutions on conv_cm is not materialized: those convs read their
     /// input channels from the two parts (RAFT's ConvGRU <c>cat([h, x])</c>; off with <c>SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1</c>).
     /// </summary>

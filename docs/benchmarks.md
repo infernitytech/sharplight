@@ -29093,7 +29093,7 @@ Follow-up of §247. raft-large (strict precision) still launched 25 concatenatio
   not 256-byte aligned, so it was refused. Slices that plain fused elementwise kernels write (scalar stores) now need only 16-byte
   alignment, the alignment readers check before vector loads. These launches remain, though, because the same concatenations also copy
   the 128-channel context `inp` (`/Relu_output_0`). All 12 steps' concatenations read it, and a value has only one slice, so only step 1
-  gets it in place. The launches now copy `inp` alone (follow-up #565).
+  gets it in place. The launches now copy `inp` alone (follow-up #565, §262: the concatenations now share one buffer).
 - 2 for the graph inputs (unchanged).
 
 ### 259.1 raft-large profile (`ONNXBENCH_PROFILE_TOP=200 ... cuda --profile`, 3 passes, `bench/results/s538/{main,branch}-profile-strict.table`)
@@ -29282,3 +29282,65 @@ paid three times as much. As with §231.3's prologue prefetch (also slower), don
 path that prefetches without holding a launch open.
 
 Reproduce: `bench/results/s261/run.sh` (about 3 minutes).
+
+## 262. RAFT's update-block concatenations share one buffer (#565): the context `inp` is written once — raft-large concat launches 13 → 2 per pass (0.50 → 0.10 ms profiled), GPU time -0.2 % (strict) / -0.4 % (fast, reduced), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Follow-up of §259. Each of raft-large's 12 refinement steps concatenates the 128-channel context `inp` (`/Relu_output_0`,
+[1, 128, 65, 120], 3.99 MB) with its motion features and flow (`/update_block_N/Concat_output_0`). `PlanConcatSlices` gives a value one
+slice, so `inp` was computed in step 1's concatenation and copied into the other 11 (one launch each per pass).
+
+Now `PlanSharedConcatBuffers` (`GraphLowerer.SharedConcatBuffers.cs`) lets a concatenation reuse the buffer of the concatenation whose
+slice holds one of its inputs. The two outputs need the same type, axis and bound shape, and the input must sit at the same slice in both.
+Neither output may be a segment output, nested, channels-last or read as conv parts, and neither may have a permuted input. The members
+must follow each other in the schedule: the first unit writing member k+1 (its slice producers or its own copies) must come after the
+last unit reading member k. Reads of member k are those of any value rooted in it, plus the conv readers of concatenations that read it
+as a part. Direct reads of the shared input don't count, because no member writes its bytes. The hazard tracker then orders each overwrite
+after the earlier member's reads (write after read), as it does for reused arena memory. Every member stays a root of its own, because
+half copies, staged conv inputs and quantized activations are cached per root and must not be served across members. Only the first
+member allocates; its last use is the last member's. The concatenation lowering finds the shared input already in its slice
+(`IsConcatSlice`) and copies nothing for it. It throws if the input is not there. Off with `SHARPLIGHT_NO_SHARED_CONCAT_BUFFERS=1`.
+
+In raft-large all 11 later update-block concatenations join step 1's buffer. Step i+1's motion encoder depends on step i's flow head,
+which runs after step i's last ConvGRU read, so the ordering rule holds. The remaining 2 launches per pass copy the graph inputs.
+
+### 262.1 raft-large profile (`ONNXBENCH_PROFILE_TOP=200 ... cuda --profile`, 3 passes, `bench/results/s565/{main,branch}-profile-strict.table`)
+
+| rows | main | branch |
+|---|---|---|
+| concat launches | 39, 0.499 ms | 6, 0.098 ms |
+| GPU time (sum) | 107.38 ms | 106.90 ms |
+
+### 262.2 Models (`bench/results/s565/ab.sh`, `ab.jsonl`, `summary.py`: main vs branch interleaved, 2 rounds, 30 runs, b1, GPU ms min per round)
+
+| model | main | branch | worst rms |
+|---|---|---|---|
+| raft-large (strict) | 33.490 / 33.575 | 33.430 / 33.506 (0.998x) | 0.02268 both |
+| raft-large (fast) | 23.816 / 23.851 | 23.727 / 23.775 (0.996x) | 0.2402 both |
+| raft-large (reduced) | 19.786 / 19.796 | 19.697 / 19.756 (0.996x) | 0.2111 both |
+| yolov8n | 0.932 / 0.934 | 0.932 / 0.931 | 3.07e-07 both |
+| convnext-tiny | 1.129 / 1.132 | 1.130 / 1.130 | 3.20e-06 both |
+| yolov10n | 0.924 / 0.923 | 0.924 / 0.920 | 8.32e-06 both |
+| segformer-b0 | 2.005 / 2.007 | 2.009 / 2.010 | 2.78e-07 both |
+| mobilenetv2-12 | 0.341 / 0.341 | 0.340 / 0.341 | 2.39e-06 both |
+| resnet50-v1-12 | 0.774 / 0.776 | 0.773 / 0.773 | 1.67e-06 both |
+| openunmix-vocals | 3.146 / 3.152 | 3.151 / 3.147 | 5.93e-07 both |
+| maskrcnn-12 (photo) | 14.378 / 14.393 | 14.389 / 14.405 | 1.79e-06 both |
+
+The error statistics of every output are identical between the builds on all eleven cases. Only raft-large changes: about 0.1 ms per
+pass, as the issue estimated. The other models have no concatenations that qualify, and their differences are noise.
+
+### 262.3 Tests
+
+`SharedConcatBufferTests` (Import.Onnx.Tests) builds four steps of `cat([inp, sigmoid(h), flow])` → 1x1 conv → tanh, where each step's
+flow derives from the previous step's state. It checks two runs against the CPU and asserts no concat launch. With
+`SHARPLIGHT_NO_SHARED_CONCAT_BUFFERS=1` it asserts there are some, and it passes in both modes. Passing on CUDA: the whole
+Import.Onnx.Tests suite (235 tests, 30 skipped for missing assets), plus ConcatSliceConvTests, ConvConcatInputTests and
+GeneralNumericTests (Vulkan.Tests on the CUDA provider). Vulkan was not run: this host has no Vulkan driver.
+
+### 262.4 Reproduce
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Import.Onnx.Tests.dll -class Sharplight.Import.Onnx.Tests.SharedConcatBufferTests
+bench/results/s565/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl && python3 bench/results/s565/summary.py out.jsonl
+ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --profile
+```

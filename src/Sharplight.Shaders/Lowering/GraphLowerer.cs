@@ -106,6 +106,7 @@ public sealed partial class GraphLowerer
         ComputeLiveness(units);
         ExtendChannelsLastSources();
         ExtendConvConcatParts();
+        PlanSharedConcatBuffers(units);
         LowerUnits(units);
         CopyNonMaterializedOutputs();
         foreach (var check in _deferredCopyChecks)
@@ -500,7 +501,12 @@ public sealed partial class GraphLowerer
         }
 
         TensorRef r;
-        if (_concatSlices.TryGetValue(v, out var slice))
+        if (_sharedConcatBuffers.TryGetValue(v, out var shared))
+        {
+            // A later member of a shared concatenation buffer (PlanSharedConcatBuffers): the owner allocates.
+            r = Produce(shared.Owner) with { Symbol = v.Shape.Symbol };
+        }
+        else if (_concatSlices.TryGetValue(v, out var slice))
         {
             r = ConcatSlice(v, slice);
         }

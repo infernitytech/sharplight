@@ -800,6 +800,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Strided slices take a Reshape view's source when its producer stores through all output strides (plain elementwise, or
   `s_stridedOutputWriters`: GridSample's `YS_*`; #538 §259, RAFT's lookups); a new op there must honour y's strides. Plain elementwise slices
   need only 16-byte alignment (others 256).
+  Concatenations that repeat another one's in-place input at the same slice reuse its buffer when their live ranges follow each other
+  (`PlanSharedConcatBuffers`, #565 §262: RAFT's 12 update-block concats write `inp` once). Members stay roots of their own (root-keyed
+  caches must not cross them); only the first allocates; `SHARPLIGHT_NO_SHARED_CONCAT_BUFFERS=1` off.
   GEMM-fed concatenation slices (row stride / batch gap in the GEMM stores) were judged not worth building (#462, §244: no surveyed model
   has one that a strided store would fill); `bench/results/s462/matmul_concats.py <model.onnx>...` lists MatMul-fed concats of new models.
 - Softmax-weighted sums (#425, benchmarks §228): `FoldSoftmaxWeightedSums` turns Softmax → Mul → Reduce sum over the softmax axis

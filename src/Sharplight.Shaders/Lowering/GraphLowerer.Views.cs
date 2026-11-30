@@ -304,6 +304,11 @@ public sealed partial class GraphLowerer
                 offset += sources[i].Shape[axis];
             }
 
+            if (_sharedConcatBuffers.TryGetValue(n.Output, out var shared) && n.Inputs.Select((v, i) => v == shared.Shared && !computed[i]).Any(c => c))
+            {
+                throw new InvalidOperationException($"Concatenation {n.Output.Name}: {shared.Shared.Name} is not in its slice of the shared buffer of {shared.Owner.Name}.");
+            }
+
             int remaining = computed.Count(c => !c);
             if (remaining > 1 && fusable)
             {
