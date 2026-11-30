@@ -457,9 +457,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   hosting's `gpu` / provider names / `auto` (`AutoPlacement`) and Studio's `DeviceCatalog` use it. Explicit indices, `provider:index` ids and
   `SHARPLIGHT_VK_DEVICES` keep the provider's order. RADV reports an iGPU's shared memory as device-local (here 32 of 96 GB, all "available"):
   don't rank an iGPU against a discrete GPU by memory.
-- Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup (SPIR-V keeps several sharing
-  the activation loads; #4, benchmarks §137: on the RTX 4090 the shared layout is 1.5-1.6x slower on CUDA). Re-measure both providers after
-  touching `IntDotLayout`.
+- Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup, two for single (not
+  dual) matmuls at 8 rows and at 4 rows for Q6_K / vocabulary-wide heads (SPIR-V keeps up to four sharing the activation loads; #4,
+  benchmarks §137, #217 §218; `SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1` overrides per bucket). Re-measure both providers after
+  touching `IntDotLayout`. On CUDA `dot4` is `__dp4a` itself: Slang's `dot4add_i8packed` unpacks bytes in C++, and NVVM rebuilt
+  a dp4a for only ~6 % of them where quads come from nibbles / bit planes (#217: Gemma 4 31B Q4_K_M steps at 3-4 rows -27 %; Q8_0 had them already). Check new int8 kernels' SASS for `IDP`
+  (`SHARPLIGHT_DUMP_KERNELS`, then `ptxas -arch=sm_120` + `cuobjdump -sass` on the `.cu.txt` PTX). `SHARPLIGHT_MMVQ_MACROS=NAME=v,...`
+  adds experiment macros to the 2-8-row buckets.
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
   int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198), Q8_0
@@ -489,7 +493,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`SHARPLIGHT_NATIVE_MMQ_MULTI=0`; `=own`: the members' own splits, as before #353). It gains little end to end: sibling launches
   already overlap on the concurrent lanes (`SHARPLIGHT_CUDA_CONCURRENT=0` shows the gap).
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
-  `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off). `gemm_kq_native` only serves 9-64 rows:
+  `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off; since #217 the matvec ties it there on Blackwell, §218.3). `gemm_kq_native` only serves 9-64 rows:
   `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect. Its dual gate / up form takes the K split of one member's own launch (not of
   its 2 n-row grid), so it stays bit-identical to the separate launches (#387, `DualGemmTests`).
 - Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
