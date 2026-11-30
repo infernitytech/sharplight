@@ -1,0 +1,23 @@
+GPU time 8.37 ms
+     1.844 ms  22.0%     36x  min     48.8 us  matmul [3072→768] f32 split-k gemm_cm2 N=1,197*N=197
+     1.776 ms  21.2%     36x  min     47.5 us  matmul [768→3072] f32 split-k gemm_cm2 N=1,197*N=197
+     1.275 ms  15.2%     36x  min     33.6 us  matmul [768→2304] f32 split-k gemm_cm2 N=1,197*N=197
+     0.698 ms   8.3%     36x  min     18.6 us  matmul [768→768] f32 split-k gemm N=1,197*N=197
+     0.615 ms   7.4%     36x  min     15.9 us  attention fe N=1,197*N=197
+     0.370 ms   4.4%     75x  min      4.0 us  layernorm layernorm_wg N=1,197*N=197
+     0.235 ms   2.8%     36x  min      5.4 us  matmul split-k reduce fused[Add,Gelu] splitk_reduce N=1,197*N=197
+     0.199 ms   2.4%     36x  min      4.4 us  matmul [3072→768] f32 x→split f16 split_rows N=1,197*N=197
+     0.193 ms   2.3%     36x  min      4.0 us  attention combine combine N=1,197*N=197
+     0.190 ms   2.3%     36x  min      4.4 us  matmul split-k reduce fused[Add] splitk_reduce N=1,197*N=197
+     0.172 ms   2.1%     36x  min      3.8 us  matmul split-k reduce fused[Add,Add] splitk_reduce N=1,197*N=197
+     0.163 ms   1.9%     36x  min      3.0 us  matmul split-k reduce splitk_reduce N=1,197*N=197
+     0.143 ms   1.7%     36x  min      2.8 us  matmul [768→2304] f32 x→split f16 split_rows N=1,197*N=197
+     0.140 ms   1.7%     36x  min      2.8 us  fused[Add,Add] main N=1,197*N=197
+     0.134 ms   1.6%     36x  min      2.7 us  matmul [768→3072] f32 x→split f16 split_rows N=1,197*N=197
+     0.099 ms   1.2%      3x  min     29.1 us  conv [3→768 16x16 s16 g1] f32 split-f16 cm gemm conv_cm N=1,197*N=197
+     0.040 ms   0.5%      9x  min      2.5 us  fused[Add] main N=1,197*N=197
+     0.026 ms   0.3%      3x  min      8.6 us  matmul [768→1000] f32 matvec N=1,197*N=197
+     0.023 ms   0.3%      3x  min      6.6 us  concat main N=1,197*N=197
+     0.022 ms   0.3%      3x  min      4.5 us  conv [3→768 16x16 s16 g1] f32 split-f16 cm reduce conv_splitk_reduce N=1,197*N=197
+     0.009 ms   0.1%      3x  min      2.7 us  fill main N=1,197*N=197
+

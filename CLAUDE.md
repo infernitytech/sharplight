@@ -490,6 +490,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `BatchBench --engine N` runs N greedy chats through `InferenceEngine` on the bench's decoder (`--gen`, `--serial`, `--engine-out` ids);
   `bench/results/s375/engine.sh` + `compare.py` check token parity. Batched GPU output differs from serial at near ties (other GEMM shapes),
   so compare runs under the same batching (#375, §195).
+- `DeviceInfo.ConcurrentWorkgroups` (#73, benchmarks §210) is derived from compute units x resident threads / 256
+  (`DeviceInfo.ConcurrentWorkgroupsOf`; Vulkan NV / AMD core properties, CUDA SM attributes), 64 / 0 by device type only where the
+  driver reports neither; discrete GPUs now have a nonzero hint (RTX PRO 4500: 492). Lowering rules meant for small devices must test a
+  small bound (`SimtSmallDeviceWorkgroups` = 128), not "hint > 0"; A/B with `SHARPLIGHT_CONCURRENT_WORKGROUPS=0` (old discrete default).
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
@@ -606,6 +610,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   waits for every awaited continuation): blocking bodies go on `LoadThreads.ForEachAsync` / dedicated threads, short parallel loops of a
   load take `LoadThreads.Options` (bounded dedicated scheduler), timed reads use `TimedReceive`, never `Task.Run(blocking).WaitAsync`.
   Check with a thread-pool probe in the hosting process (docs/api-overview.md "Threading contract").
+- Split-f16 activations (#69, benchmarks §211): a LayerNorm whose output feeds a split-f16 GEMM writes the split rows itself
+  (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT` 1 = also f32, 2 = split only once `ReadersUseCopy` holds; `SHARPLIGHT_NORM_SPLIT_COPY=0`
+  off). `SplitReaderCode` mirrors `PlanMatMul`'s split-GEMM conditions: keep them in step when that plan changes. Rows of up to 512 values
+  split by `split_rows_narrow` (`SHARPLIGHT_SPLIT_ROWS_NARROW=0` off). Split values must stay bit-identical to `split_rows` of the f32 rows.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Slang is called through `SlangKernelSession` (raw COM vtables; releases on the worker that owns the global session), not SlangShaderSharp's

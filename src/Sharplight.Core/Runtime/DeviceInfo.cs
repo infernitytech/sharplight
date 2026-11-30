@@ -39,9 +39,21 @@ public sealed record DeviceInfo
 
     /// <summary>
     /// Workgroups (of about 256 threads) the device runs at the same time: a sizing hint for kernels that split work to fill the
-    /// device (split-K GEMMs); 0 = unknown, sized for a large discrete GPU.
+    /// device (split-K GEMMs); 0 = unknown, sized for a large discrete GPU. Providers derive it from the compute units and the
+    /// threads each keeps resident (<see cref="ConcurrentWorkgroupsOf"/>) where the driver reports both.
     /// </summary>
     public int ConcurrentWorkgroups { get; init; }
+
+    /// <summary>
+    /// <see cref="ConcurrentWorkgroups"/> of a device with <paramref name="computeUnits"/> compute units (SMs, CUs) that keep
+    /// <paramref name="threadsPerComputeUnit"/> threads resident each: 256-thread workgroups per unit times units; 0 when either is unknown.
+    /// </summary>
+    /// <param name="computeUnits">Compute units of the device; 0 = unknown.</param>
+    /// <param name="threadsPerComputeUnit">Threads one unit keeps resident at most; 0 = unknown.</param>
+    public static int ConcurrentWorkgroupsOf(long computeUnits, long threadsPerComputeUnit)
+        => computeUnits > 0 && threadsPerComputeUnit > 0
+            ? (int)Math.Min(int.MaxValue, computeUnits * Math.Max(1, threadsPerComputeUnit / 256))
+            : 0;
     /// <summary>Provider-specific informational details (API version, raw extension info, limits, ...).</summary>
     public IReadOnlyDictionary<string, string> Capabilities { get; init; } = new Dictionary<string, string>();
 
