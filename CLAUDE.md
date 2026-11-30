@@ -582,6 +582,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   -14 % on Vulkan). The effect varies by kernel and format (gemm_cm2's `GEMM_X_ALIGN` / `GEMM_W_ALIGN`), so measure. Tools:
   `SHARPLIGHT_DUMP_KERNELS=dir` also writes each kernel's `.spv` (`spirv-dis`); `SHARPLIGHT_CUDA_TRACE=1` prints CUDA register
   counts; `BenchTests.MatMulPrefill` runs on both providers (`bench/results/s139/mb.sh`).
+  Outside the GEMM fetch paths (#189) the matvecs (`MV`), gemm_kq (`KQ`), the skinny GEMM (`SK`), mmvq (`MQ`) and attention K / V loads
+  (`ATT`) have opt-in aligned forms (`MV_U4` / `MQ_F4` / ... in common.slang, macro `SL_A16_<family>`), off by default and unmeasured on
+  Vulkan: A/B with `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only; a macro the lowering sets itself wins), check with
+  `AlignedLoadKernelCodeTests` (no device). New such loads must be addresses CUDA also reads as one vector (so 16-byte aligned).
 - Grouped MoE gemm_cm2 (Vulkan, #66, benchmarks §142): the dual gate / up launch stores the down projection's expert-sorted f16 rows
   itself (`MOE_Y16`, as CUDA's `NM_Y16`; `MoeSortedStore.Producer` covers gemm_cm2 and the native GEMM, `SHARPLIGHT_MOE_SORTED_STORE_CM2=0`
   for the old f32 store + gather). Its 128-row tile is at 255 registers: check `SHARPLIGHT_VK_PIPELINE_STATS=1` (local memory = spill)

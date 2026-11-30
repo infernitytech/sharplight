@@ -128,10 +128,10 @@ uint4 sk_load_x(float* x, uint t, uint k, uint T)
         return uint4(0, 0, 0, 0);
     }
 #if X_F16
-    return ((uint4*)((uint16_t*)x + uint64_t(t) * X_STRIDE + k))[0];
+    return SK_U4((uint16_t*)x + uint64_t(t) * X_STRIDE + k);
 #else
     float4* xp = (float4*)(x + uint64_t(t) * X_STRIDE + k);
-    float4 a = xp[0] * skRowScale[t], b = xp[1] * skRowScale[t];
+    float4 a = SK_F4(xp) * skRowScale[t], b = SK_F4(xp + 1) * skRowScale[t];
     return uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
                  f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16));
 #endif
@@ -146,13 +146,13 @@ void sk_fetch_row(uint8_t* w, uint row, uint g16, out uint4 r0, out uint4 r1)
     float s;
     uint* q = (uint*)fp8_group(w, ROW_BYTES, row, g16 * 2, FP8_BLOCK, WFMT == FMT_F8E5M2, s);
 #if FP8_SPLIT || FP8_BLOCK == 0
-    r0 = *(uint4*)q;   // 16-byte aligned codes
+    r0 = SK_U4(q);   // 16-byte aligned codes
 #else
     r0 = uint4(q[0], q[1], q[2], q[3]);
 #endif
     r1 = uint4(asuint(s), 0, 0, 0);
 #elif WFMT == FMT_MXFP4R
-    r0 = *(uint4*)(mxfp4r_codes(w, ROW_BYTES, row) + uint64_t(g16 >> 1) * 16);
+    r0 = SK_U4(mxfp4r_codes(w, ROW_BYTES, row) + uint64_t(g16 >> 1) * 16);
     r1 = uint4(mxfp4r_scale(w, ROW_BYTES, row, g16 >> 1), g16 & 1, 0, 0);
 #else
     load16h(w, row, g16, r0, r1);
@@ -346,7 +346,7 @@ void sk_direct(uint n0, uint kp, uint lane, Params p, float* xb, uint T, uint8_t
                 if (16 * i + g + 8 * h < T && (SK_EXP_X || (kb) == kp))                                 \
                 {                                                                                       \
                     uint4* px = (uint4*)((uint16_t*)xb + uint64_t(16 * i + g + 8 * h) * X_STRIDE + k_); \
-                    xr[i][h][0] = px[0]; xr[i][h][1] = px[1];                                           \
+                    xr[i][h][0] = SK_U4(px); xr[i][h][1] = SK_U4(px + 1);                               \
                 }                                                                                       \
             }                                                                                           \
             [ForceUnroll]                                                                               \
@@ -481,7 +481,7 @@ void gemm_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         {
             for (uint c = lane * 4; c < K; c += 128)
             {
-                float4 v = abs(*(float4*)(p.x + uint64_t(r) * X_STRIDE + c));
+                float4 v = abs(SK_F4(p.x + uint64_t(r) * X_STRIDE + c));
                 m = max(m, max(max(v.x, v.y), max(v.z, v.w)));
             }
         }

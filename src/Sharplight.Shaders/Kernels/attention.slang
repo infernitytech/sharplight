@@ -214,11 +214,11 @@ Kv8 load_kv8(uint8_t* cache, uint64_t elem)
 {
     Kv8 r;
 #if KV_FMT == FMT_F16
-    r.u = *(uint4*)byteAt(cache, elem * 2);
+    r.u = ATT_U4(byteAt(cache, elem * 2));
 #elif KV_FMT == FMT_F32
     float4* f = (float4*)byteAt(cache, elem * 4);
-    r.a = f[0];
-    r.b = f[1];
+    r.a = ATT_F4(f);
+    r.b = ATT_F4(f + 1);
 #else
     uint8_t* blk = kv_block(cache, elem);
     uint within = uint(elem & 31);
