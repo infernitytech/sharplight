@@ -117,6 +117,39 @@ public sealed class PrefixCacheTests
         Assert.True(promptRows < 2 * 130, $"prompt rows {promptRows}: the prefix was computed more than once");
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(6)]
+    public async Task ConcurrentPrompts_AdmittedAStepApart_StillComputeTheSharedPrefixOnce(int first)
+    {
+        // #535: the same eight prompts, of which the first few are admitted one step before the others (as when they arrive while the
+        // engine thread runs). Computing the shared rows takes the co-admitted prompts as many passes as waiting for the first one's
+        // blocks, so they wait too, also when only 2-4 requests run when they decide.
+        var d = new FakeBatchDecoder(8, kvBlockSize: 4, kvBlocks: 256, maxBatchTokens: 64) { StepDelay = TimeSpan.FromMilliseconds(10) };
+        d.Script("0123");
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefillChunk = 16, StepCost = CostlyRows() });
+        string prefix = new('s', 128);
+        e.PauseAdmission();
+        var hs = Enumerable.Range(0, first).Select(i => e.Submit(Req(prefix + (char)('a' + i)))).ToList();
+        e.ResumeAdmission();
+        while (d.Steps.Count == 0)
+        {
+            await Task.Delay(1);
+        }
+
+        e.PauseAdmission();
+        hs.AddRange(Enumerable.Range(first, 8 - first).Select(i => e.Submit(Req(prefix + (char)('a' + i)))));
+        e.ResumeAdmission();
+        var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
+        Assert.All(rs, r => Assert.Equal("0123", r.Text));
+        Assert.Equal(7, rs.Count(r => r.Usage.CachedTokens >= 128));
+        int promptRows = d.Steps.Sum(s => s.Where(x => x.Rows > 1 || !x.Logits).Sum(x => x.Rows));
+        Assert.True(promptRows < 2 * 130, $"prompt rows {promptRows}: the prefix was computed more than once");
+    }
+
     [Fact]
     public async Task ConcurrentPrompts_RecomputeASharedPrefix_WhenThatCostsLessThanWaitingAPass()
     {
