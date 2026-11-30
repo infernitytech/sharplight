@@ -17,7 +17,7 @@ namespace Sharplight.Package;
 /// <code>
 /// header   (64 B)  magic "SHARPLM\0", u32 version, u32 header size, u64 section-table offset, u32 section count
 /// sections         DEFN (Sharplight IR), DESC (model description JSON, optional), WIDX (weight index), WDAT (weight bytes),
-///                  ATCH (one per attachment, optional), ARTS (one per artifact set; KSET in version 1)
+///                  WLAY / WACT / WCBK (facts and codebook forms of weights, optional), ATCH (one per attachment, optional), ARTS (one per artifact set; KSET in version 1)
 /// table            per section: u32 kind, u32 name length, u64 offset, u64 length, UTF-8 name
 /// </code>
 /// <para>An artifact set is a descriptor (string → string: provider, tier, kind and provider-defined keys, see
@@ -93,8 +93,21 @@ public static class ModelPackage
                     }
                 }
             }
+            var codebooks = WeightCodebookCodec.Entries(byName.Values);
+            foreach (var tensor in codebooks.SelectMany(w => w.Codebook!.Tensors))
+            {
+                if (byName.TryGetValue(tensor.Name, out var known) && !SameWeight(known, tensor))
+                {
+                    throw new InvalidDataException($"Two different weights are named '{tensor.Name}'.");
+                }
+
+                byName.TryAdd(tensor.Name, tensor);
+            }
+
+            // Weights decoded from their codebook form are stored as that form only.
             // Weight index needs the data offsets: lay the data out first, after the (sized) index.
-            var weights = byName.Values.OrderBy(w => w.Name, StringComparer.Ordinal).ToList();
+            var weights = byName.Values.Where(w => !WeightCodebookCodec.IsDecoded(w)).OrderBy(w => w.Name, StringComparer.Ordinal).ToList();
+            var described = byName.Values.OrderBy(w => w.Name, StringComparer.Ordinal).ToList();
             var index = new MemoryStream();
             long dataStart = 0;
             var offsets = new long[weights.Count];
@@ -143,14 +156,19 @@ public static class ModelPackage
             long dataEnd = fs.Position;
             long dataOffset = weights.Count == 0 ? dataEnd : dataStart;
             sections.Add(new PackageSection(PackageSectionKind.WeightData, "", dataOffset, dataEnd - dataOffset));
-            if (WeightLayoutCodec.Applies(weights))
+            if (codebooks.Count > 0)
             {
-                sections.Add(PackageWriter.WriteSection(fs, PackageSectionKind.WeightLayout, "", w => WeightLayoutCodec.Write(w, weights)));
+                sections.Add(PackageWriter.WriteSection(fs, PackageSectionKind.WeightCodebooks, "", w => WeightCodebookCodec.Write(w, codebooks)));
             }
 
-            if (WeightActivationCodec.Applies(weights))
+            if (WeightLayoutCodec.Applies(described))
             {
-                sections.Add(PackageWriter.WriteSection(fs, PackageSectionKind.WeightActivations, "", w => WeightActivationCodec.Write(w, weights)));
+                sections.Add(PackageWriter.WriteSection(fs, PackageSectionKind.WeightLayout, "", w => WeightLayoutCodec.Write(w, described)));
+            }
+
+            if (WeightActivationCodec.Applies(described))
+            {
+                sections.Add(PackageWriter.WriteSection(fs, PackageSectionKind.WeightActivations, "", w => WeightActivationCodec.Write(w, described)));
             }
 
             sections.AddRange(WriteAttachments(fs, definition.Attachments));

@@ -16,6 +16,10 @@ public sealed class ModelDefinition
     /// All weights by name, as referenced by the graphs. The bytes stay in their source until a backend reads them.
     /// </summary>
     public required IReadOnlyDictionary<string, WeightInfo> Weights { get; init; }
+    /// <summary>
+    /// Bytes of <see cref="Weights"/>; a weight that is decoded from its <see cref="WeightInfo.Codebook"/> counts with the codebook form's bytes.
+    /// </summary>
+    public long WeightBytes => Package.WeightCodebookCodec.StoredBytes(Weights.Values);
     /// <summary>The compute graphs by name (see <see cref="WellKnown"/> for the standard names).</summary>
     public required IReadOnlyDictionary<string, ComputeGraph> Graphs { get; init; }
     /// <summary>Persistent states (KV caches, recurrent states) shared by the graphs.</summary>
