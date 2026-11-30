@@ -43,6 +43,14 @@ namespace Sharplight.Architectures;
 /// target's where the target names one, Inkling 2),
 /// <c>rope.freq_factors</c>, <c>draft_to_target</c>, <c>selector.*.weight</c>.
 /// </para>
+/// <para>
+/// DSpark drafters (#512, Inkling 2's: llama.cpp <c>src/models/dspark.cpp</c>, greedy, anchor not sampled) add a Markov head over the block
+/// (<c>markov.w1.weight</c> [V, rank], <c>markov.w2.{weight,bias}</c>, optionally the gated head <c>markov.joint.{weight,bias}</c> with
+/// <c>markov.context_mix</c> / <c>markov.context_norm.weight</c>; see <see cref="Markov"/>), may replace <c>fc</c> with a per-layer context
+/// (<c>layers.N.context.mix</c> [taps], <c>context.norm.weight</c>, <c>attention.context_{k,v}.weight</c>, <c>attention.context_k_norm.weight</c>:
+/// context rows write those keys and values, block rows the ones of their noise) and the mask token with per-position mask embeddings
+/// (<c>mask_embedding.weight</c> [block − 1, H]; then the sliding window counts from the block's anchor, as llama.cpp's block-uniform mask).
+/// </para>
 /// </remarks>
 public static class DflashDraftHead
 {
@@ -51,6 +59,16 @@ public static class DflashDraftHead
 
     /// <summary>The decode-graph output the drafter reads: the concatenated layer inputs of the target.</summary>
     public const string TapsOutput = Eagle3DraftHead.TapsOutput;
+
+    /// <summary>
+    /// Hidden-state input columns of a drafter with a DSpark Markov head (the last ones of a row): mask embedding index, mask flag (block rows
+    /// after the pending token), and on logits rows the logits row of the previous block row, whether that row is the pending token, and the
+    /// pending token (f32). Block rows carry the target features of the last committed token in their feature columns.
+    /// </summary>
+    public const int MarkovColumns = 5;
+
+    /// <summary>Whether <paramref name="drafter"/> has a DSpark Markov head (<see cref="WellKnown.DraftMarkovHead"/>).</summary>
+    public static bool HasMarkovHead(ModelSource drafter) => drafter.Weight("markov.w1.weight") is not null;
 
     /// <summary>Prefix of the drafter's weights in the target's definition.</summary>
     public const string WeightPrefix = "draft.";
@@ -86,6 +104,11 @@ public static class DflashDraftHead
             [WellKnown.DraftConvTaps] = ConvTaps(drafter),
             [WellKnown.DraftLatticeCandidates] = LatticeCandidates(drafter),
         };
+        if (HasMarkovHead(drafter))
+        {
+            props[WellKnown.DraftMarkovHead] = true;
+        }
+
         if (Eagle3DraftHead.TokenMap(drafter) is { } map)
         {
             props[WellKnown.DraftTokenMap] = map;
@@ -141,13 +164,15 @@ public static class DflashDraftHead
         var positions = b.Input("positions", InputRole.Positions, DataType.I32, new Shape(T, positionAxes));
         var outRows = b.Input("output_rows", InputRole.OutputRows, DataType.I32, new Shape(Dim.Sym("R")));
         var pos = positionAxes == 1 ? positions : b.Slice(positions, 1, 0, 1);
-        Value x, g, contextFlag;
+        Value x, features, contextFlag;
+        Value? g;
         Value[] tapRows = new Value[p.ConvTaps];
         Value[] tapValid = new Value[p.ConvTaps];
         using (b.Group("input"))
         {
-            var features = b.Slice(hiddenIn, 1, 0, p.Features);
-            g = b.RmsNorm(b.Linear(features, D("fc.weight"), name: "dflash_fc"), b.Weight(D("context_norm.weight")), p.Eps, "dflash_context");
+            features = b.Slice(hiddenIn, 1, 0, p.Features);
+            g = p.LayerContext ? null
+                : b.RmsNorm(b.Linear(features, D("fc.weight"), name: "dflash_fc"), b.Weight(D("context_norm.weight")), p.Eps, "dflash_context");
             contextFlag = b.Slice(hiddenIn, 1, p.Features, 1);
             for (int j = 0; j < p.ConvTaps; j++)
             {
@@ -160,6 +185,14 @@ public static class DflashDraftHead
             if ((b.TryWeight(D("embedding_norm.weight")) ?? (targetEmbeddingNorm is null ? null : b.TryWeight(targetEmbeddingNorm))) is { } embeddingNorm)
             {
                 x = b.RmsNorm(x, embeddingNorm, p.Eps, "dflash_embd_norm");
+            }
+
+            if (p.MaskEmbeddings > 0)
+            {
+                // DSpark: block row i > 0 reads mask embedding i − 1 (unnormalized) instead of the mask token's embedding.
+                int mc = MarkovColumn(p);
+                var masks = b.Gather(b.Weight(D("mask_embedding.weight")), Index(b, b.Slice(hiddenIn, 1, mc, 1)), "dspark_mask_embd");
+                x = b.Add(x, b.Mul(b.Slice(hiddenIn, 1, mc + 1, 1), b.Binary("Sub", masks, x)), "dspark_block_embd");
             }
 
             if (p.EmbeddingScale != 0f)
@@ -189,13 +222,35 @@ public static class DflashDraftHead
                 n = Convolve(b, p, n, attnCoefficients, D(l + "attention.conv.base"), 0, tapRows, tapValid);
             }
 
-            // Context rows: the fused target features; block rows: the normalized (convolved) noise.
-            var a = b.Add(n, b.Mul(contextFlag, b.Binary("Sub", g, n)), $"dflash_attn_input_{il}");
-            var q = Rotate(b.RmsNorm(b.Reshape(b.Linear(a, D(l + "attention.q.weight"), name: $"dflash_q_{il}"), 0, p.Heads, p.HeadDim),
-                b.Weight(D(l + "attention.q_norm.weight")), p.Eps));
-            var k = Rotate(b.RmsNorm(b.Reshape(b.Linear(a, D(l + "attention.k.weight"), name: $"dflash_k_{il}"), 0, p.KvHeads, p.HeadDim),
-                b.Weight(D(l + "attention.k_norm.weight")), p.Eps));
-            var v = b.Reshape(b.Linear(a, D(l + "attention.v.weight"), name: $"dflash_v_{il}"), 0, p.KvHeads, p.HeadDim);
+            Value q, k, v;
+            if (g is not null)
+            {
+                // Context rows: the fused target features; block rows: the normalized (convolved) noise.
+                var a = b.Add(n, b.Mul(contextFlag, b.Binary("Sub", g, n)), $"dflash_attn_input_{il}");
+                q = Rotate(b.RmsNorm(b.Reshape(b.Linear(a, D(l + "attention.q.weight"), name: $"dflash_q_{il}"), 0, p.Heads, p.HeadDim),
+                    b.Weight(D(l + "attention.q_norm.weight")), p.Eps));
+                k = Rotate(b.RmsNorm(b.Reshape(b.Linear(a, D(l + "attention.k.weight"), name: $"dflash_k_{il}"), 0, p.KvHeads, p.HeadDim),
+                    b.Weight(D(l + "attention.k_norm.weight")), p.Eps));
+                v = b.Reshape(b.Linear(a, D(l + "attention.v.weight"), name: $"dflash_v_{il}"), 0, p.KvHeads, p.HeadDim);
+            }
+            else
+            {
+                // Per-layer context (DSpark, Inkling 2): context rows store keys and values of this layer's own mix of the target features through
+                // projections of their own, block rows those of the normalized noise.
+                var c = b.RmsNorm(Mix(b, p, features, D(l + "context.mix")), b.Weight(D(l + "context.norm.weight")), p.Eps, $"dspark_context_{il}");
+                var kc = b.RmsNorm(b.Reshape(b.Linear(c, D(l + "attention.context_k.weight"), name: $"dspark_k_ctx_{il}"), 0, p.KvHeads, p.HeadDim),
+                    b.Weight(D(l + "attention.context_k_norm.weight")), p.Eps);
+                var vc = b.Reshape(b.Linear(c, D(l + "attention.context_v.weight"), name: $"dspark_v_ctx_{il}"), 0, p.KvHeads, p.HeadDim);
+                var kn = b.RmsNorm(b.Reshape(b.Linear(n, D(l + "attention.k.weight"), name: $"dflash_k_{il}"), 0, p.KvHeads, p.HeadDim),
+                    b.Weight(D(l + "attention.k_norm.weight")), p.Eps);
+                var vn = b.Reshape(b.Linear(n, D(l + "attention.v.weight"), name: $"dflash_v_{il}"), 0, p.KvHeads, p.HeadDim);
+                var flag = b.Reshape(contextFlag, 0, 1, 1);
+                k = Rotate(b.Add(kn, b.Mul(flag, b.Binary("Sub", kc, kn))));
+                v = b.Add(vn, b.Mul(flag, b.Binary("Sub", vc, vn)), $"dspark_v_{il}");
+                q = Rotate(b.RmsNorm(b.Reshape(b.Linear(n, D(l + "attention.q.weight"), name: $"dflash_q_{il}"), 0, p.Heads, p.HeadDim),
+                    b.Weight(D(l + "attention.q_norm.weight")), p.Eps));
+            }
+
             var kState = b.State(states[2 * il]);
             var vState = b.State(states[(2 * il) + 1]);
             b.CacheWrite(kState, k);
@@ -203,7 +258,7 @@ public static class DflashDraftHead
             var attrs = Attributes.From(("scale", p.AttentionScale), ("offset", WellKnown.PastScalar), ("causal", p.Causal));
             if (p.Window > 0 && p.SlidingLayers[il])
             {
-                attrs = attrs.With("window", p.Window);
+                attrs = attrs.With("window", p.AttentionWindow);
             }
 
             Value[] attnIn = [q, kState, vState];
@@ -269,6 +324,17 @@ public static class DflashDraftHead
             {
                 b.Output(WellKnown.LogitsOutput, Lattice(b, p, logits, rows, tokens, hiddenIn, outRows));
             }
+            else if (p.MarkovRank > 0)
+            {
+                long vocab = head.Weight?.Shape[0].Fixed ?? p.MarkovVocab;
+                if (vocab > p.MarkovVocab)
+                {
+                    // An LM head padded past the vocabulary (the target's): the Markov head's rows are the vocabulary.
+                    logits = b.Slice(logits, 1, 0, p.MarkovVocab);
+                }
+
+                b.Output(WellKnown.LogitsOutput, Markov(b, p, logits, rows, features, hiddenIn, outRows));
+            }
             else
             {
                 b.Output(WellKnown.LogitsOutput, b.Emit1("Cast", [b.Emit1("ArgMax", [logits])], Attributes.From(("type", "f32")), "dflash_greedy"));
@@ -279,6 +345,100 @@ public static class DflashDraftHead
     }
 
     private static string D(string name) => WeightPrefix + name;
+
+    /// <summary>First of the Markov head's hidden-state input columns (<see cref="MarkovColumns"/>).</summary>
+    private static int MarkovColumn(DflashParameters p) => p.InputWidth - MarkovColumns;
+
+    /// <summary>
+    /// A learned mix of the target layers' features [T, n·H] → [T, H], Σᵢ mix[i] · featuresᵢ (llama.cpp's <c>ctx_mix</c> / <c>markov_ctx_mix</c>
+    /// matmul over the taps).
+    /// </summary>
+    private static Value Mix(GraphBuilder b, DflashParameters p, Value features, string mixWeight)
+    {
+        var mix = b.Weight(mixWeight);
+        int taps = p.Features / p.Hidden;
+        Value? sum = null;
+        for (int i = 0; i < taps; i++)
+        {
+            var term = b.Mul(b.Slice(features, 1, (long)i * p.Hidden, p.Hidden), b.Slice(mix, 0, i, 1));
+            sum = sum is null ? term : b.Add(sum, term);
+        }
+
+        return sum!;
+    }
+
+    /// <summary>
+    /// The DSpark Markov head over the block rows' logits (llama.cpp <c>build_dspark_markov_head</c>, greedy): block position i ≥ 1 adds
+    /// bias = <c>markov.w2</c> · m + b to its logits, m = <c>markov.w1</c>[previous token], or with the gated head
+    /// [gate | candidate | out] = <c>markov.joint</c> · [state, w1[previous], hidden_i, f] + b, state = candidate + gate · (state − candidate),
+    /// m = tanh(out) (f: the mixed target features of the last committed token, the block rows' feature columns), and drafts the argmax
+    /// (soft-capped with the target-feature mix). The previous token of position 1 is the pending token, of later positions the draft before.
+    /// </summary>
+    /// <remarks>
+    /// The chain runs over the logits rows of all blocks at once: each of the block length − 1 steps computes every row from the carried state
+    /// and draft of its previous row (host-provided, <see cref="MarkovColumns"/>), so after step s the rows up to block position s are final.
+    /// Output: the draft of every row as one f32 column.
+    /// </remarks>
+    private static Value Markov(GraphBuilder b, DflashParameters p, Value logits, Value rows, Value features, Value hiddenIn, Value outRows)
+    {
+        int rank = p.MarkovRank;
+        var link = b.Slice(b.Gather(b.Slice(hiddenIn, 1, p.InputWidth - 8, 8), outRows), 1, 8 - 3, 3);   // [R, 3]
+        var previous = Index(b, b.Slice(link, 1, 0, 1));
+        var first = b.Slice(link, 1, 1, 1);
+        var w1 = b.Weight(D("markov.w1.weight"));
+        var anchorW1 = b.Gather(w1, Index(b, b.Slice(link, 1, 2, 1)), "dspark_anchor_w1");
+        Value? context = null;
+        if (p.MarkovContext)
+        {
+            context = b.RmsNorm(Mix(b, p, b.Gather(features, outRows), D("markov.context_mix")), b.Weight(D("markov.context_norm.weight")), p.Eps,
+                "dspark_markov_context");
+        }
+
+        Value? carry = null;
+        Value draft = null!;
+        for (int step = 1; step < p.BlockSize; step++)
+        {
+            Value state, prevW1;
+            if (carry is null)
+            {
+                state = b.Scale(anchorW1, 0f);
+                prevW1 = anchorW1;
+            }
+            else
+            {
+                var carried = b.Gather(carry, previous);
+                var s = b.Slice(carried, 1, 0, rank);
+                var w = b.Slice(carried, 1, rank, rank);
+                state = b.Mul(s, b.Scale(first, -1f, 1f));
+                prevW1 = b.Add(w, b.Mul(first, b.Binary("Sub", anchorW1, w)));
+            }
+
+            Value markov = prevW1;
+            if (p.MarkovJoint)
+            {
+                Value[] parts = context is null ? [state, prevW1, rows] : [state, prevW1, rows, context];
+                var joint = b.Linear(b.Concat(1, parts), D("markov.joint.weight"), D("markov.joint.bias"), $"dspark_joint_{step}");
+                var gate = b.Sigmoid(b.Slice(joint, 1, 0, rank));
+                var candidate = b.Unary("Tanh", b.Slice(joint, 1, rank, rank));
+                state = b.Add(candidate, b.Mul(gate, b.Binary("Sub", state, candidate)));
+                markov = b.Unary("Tanh", b.Slice(joint, 1, 2 * rank, rank));
+            }
+
+            var column = b.Add(logits, b.Linear(markov, D("markov.w2.weight"), D("markov.w2.bias"), $"dspark_markov_bias_{step}"));
+            if (context is not null && p.Softcap > 0f)
+            {
+                column = b.Scale(b.Unary("Tanh", b.Scale(column, 1f / p.Softcap)), p.Softcap);
+            }
+
+            draft = b.Emit1("ArgMax", [column]);   // [R, 1] i32
+            if (step + 1 < p.BlockSize)
+            {
+                carry = b.Concat(1, state, b.Gather(w1, b.Reshape(draft, 0)));
+            }
+        }
+
+        return b.Emit1("Cast", [draft], Attributes.From(("type", "f32")), "dspark_greedy");
+    }
 
     /// <summary>An i32 row index [T] from an f32 column [T, 1].</summary>
     private static Value Index(GraphBuilder b, Value column)

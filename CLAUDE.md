@@ -179,6 +179,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/models/gguf/Inkling-2-Mini-ggml/Inkling-2-Mini-IQ4_NL.gguf`, `~/models/hf/Inkling-2-Mini-DFlash2`, the DSpark GGUFs in
   `~/models/gguf/Inkling-2-Mini-dspark/`. llama.cpp HEAD (`~/scratch/llama.cpp-head`: `src/models/dflash*.cpp`, `dspark.cpp`,
   `conversion/qwen.py` DFlashModel / DSparkModel) is the reference for both drafter forms.
+  DSpark (#512): `DflashDraftHead` with a Markov head (`WellKnown.DraftMarkovHead`; five more input columns, block rows carry the last
+  observed position's taps); tiny drafter + Qwen3 target + numpy reference from `tools/mk_tiny_dspark.py` (needs `~/models/hf/Qwen3-0.6B`
+  for the tokenizer and the llama.cpp checkout's converter), artifact `models/tiny-dspark-issue-512.tar.gz` (into `~/models`).
   Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
   68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
   attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are
