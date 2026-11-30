@@ -339,10 +339,11 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   KV type) with a GPU / CPU (expert) offload / does-not-fit verdict, the longest context that fits on the GPU and with offload, and what
   the other KV cache type saves; the device memory figures are read again when a picker opens, after loads and unloads and every 5 s
   while one is visible; the feed's variant ladders show a per-variant fit. Gemma 4 31B Q4_K_M: weights and state 20.7 GiB at 32K and
-  28.2 GiB at 128K (23.0 GiB with q8_0), the total adds an activation bound of ~3.1 GiB at the 512-row prompt batch. Done in #30: feed
+  28.2 GiB at 128K (23.0 GiB with q8_0), the total adds the activation bound of the 512-row prompt batch. Done in #30: feed
   packages record the session footprint (`LlmModel.EstimateSessionFootprint`: window rings, so sliding-window models are no longer
-  overstated), and the single-sequence activation bound counts one logits row as the session compiles it (Gemma 4 31B: ~1.2 GiB from the
-  shapes instead of 3.1 GiB; to be confirmed on the GPU with `SizingRealModelTests`, `SHARPLIGHT_STUDIO_GPU_SIZING=1`).
+  overstated), and the single-sequence activation bound counts one logits row as the session compiles it (Gemma 4 31B: 1.1 GiB instead
+  of 3.1 GiB, totals 21.8 / 29.3 / 24.1 GiB). Confirmed on CUDA in #187 (RTX PRO 4500, `SizingRealModelTests`): the loads hold
+  21.0 / 28.5 / 23.3 GiB, 0.8 GiB under the estimate; Vulkan still to be measured.
 
 ## Performance ideas
 
