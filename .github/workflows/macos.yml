@@ -253,7 +253,7 @@ jobs:
           done
 
   macos-arm64:
-    name: macOS arm64 (Cpu + Vulkan via MoltenVK)
+    name: macOS arm64 (Cpu + Vulkan core via MoltenVK)
     runs-on: macos-15
     # macos/metal-* branches iterate on the Metal provider: only the metal jobs (and the Linux arm64 CPU job) run there (macOS minutes are limited).
     if: ${{ !startsWith(github.ref_name, 'macos/metal-') }}
@@ -277,6 +277,7 @@ jobs:
           system_profiler SPDisplaysDataType | grep -E 'Chipset|Metal|Cores|Vendor' || true
 
       - name: Build
+        timeout-minutes: 20
         run: |
           dotnet build tests/Sharplight.Cpu.Tests -c Release
           dotnet build tests/Sharplight.Vulkan.Tests -c Release
@@ -294,6 +295,7 @@ jobs:
 
       - name: vulkaninfo through the bundled MoltenVK
         continue-on-error: true
+        timeout-minutes: 10
         run: |
           brew install --quiet vulkan-tools
           lib="$PWD/tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/libMoltenVK.dylib"
@@ -310,11 +312,14 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.kernel-cache
-          key: macos-kernels-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}
-          restore-keys: macos-kernels-
+          key: macos-kernels-core-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}
+          restore-keys: |
+            macos-kernels-core-
+            macos-kernels-
 
       - name: Cpu suite
         if: success() || failure()
+        timeout-minutes: 20
         run: python3 tools/xunit-run.py cpu-tests dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 2 -result-xml "$RUNNER_TEMP/cpu-tests.xml"
 
       - name: Smoke model
@@ -327,6 +332,7 @@ jobs:
 
       - name: LLM smoke test (CPU)
         if: (success() || failure()) && steps.model.outcome == 'success'
+        timeout-minutes: 10
         run: |
           dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --cpu -p "$SMOKE_PROMPT" -n 32 | tee "$RUNNER_TEMP/smoke-cpu.txt"
           grep -q Paris "$RUNNER_TEMP/smoke-cpu.txt"
@@ -338,8 +344,169 @@ jobs:
           dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" -p "$SMOKE_PROMPT" -n 32 | tee "$RUNNER_TEMP/smoke-vulkan.txt"
           grep -q Paris "$RUNNER_TEMP/smoke-vulkan.txt"
 
+      # The paravirtual runner GPU compiles pipelines slowly (MSL translation and Metal compilation, about 0.6 s each) and Slang
+      # compiles on 3 cores, so the suite runs in time-boxed parts: the core kernels (elementwise, norms, matmuls, attention)
+      # here, the MMQ GEMMs, the quantized formats and data kernels and everything else in macos-vulkan. -longRunning reports tests that run longer
+      # than 5 minutes (hangs). Run 46233111362 (#336) took 2.5-4x the usual times (core over 60 minutes with all 814 tests
+      # reported), so core got 90, and 120 since #549.
+      # tools/xunit-run.py repeats a suite's exit code and the console's last and suspicious lines as an ::error ("xunit-exit <name>")
+      # when the process fails: run 46283596035 exited 1 here with 0 failed tests and no readable reason (#392).
+      - name: Vulkan suite, core (MoltenVK)
+        if: success() || failure()
+        timeout-minutes: 120
+        run: python3 tools/xunit-run.py vulkan-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
+
+      # Size of the kernel cache and of its largest entries (the driver pipeline cache blob, which every compile writes whole): #549.
+      - name: Kernel cache size
+        if: always()
+        continue-on-error: true
+        run: |
+          [ -d .kernel-cache ] || exit 0
+          note="$(du -sk .kernel-cache | cut -f1) KB in $(find .kernel-cache -type f | wc -l | tr -d ' ') files; largest:$(find .kernel-cache -type f -exec du -k {} + | sort -rn | head -3 | awk '{ printf " %s KB", $1 }')"
+          echo "::notice title=kernel-cache core::$note"
+
+      # always(): a cancelled run saves what it compiled too (#549: the runs that hit the job timeout skipped this step, so every later
+      # run started from the same stale cache and timed out again).
+      - name: Save the kernel cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-core-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+
+      - name: Failed tests
+        if: success() || failure()
+        run: >
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/cpu-tests.xml "$RUNNER_TEMP"/vulkan-core-tests.xml
+
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: macos-arm64-test-results
+          path: ${{ runner.temp }}/*.xml
+          if-no-files-found: ignore
+
+  # The other parts of the MoltenVK suite, in their own job: with core they added up to more than the 240-minute job timeout, and a
+  # job that times out loses every annotation of its steps (#549). The step boxes of both jobs add up to less than the job timeout.
+  macos-vulkan:
+    name: macOS arm64 (Vulkan via MoltenVK, other suites)
+    runs-on: macos-15
+    if: ${{ !startsWith(github.ref_name, 'macos/metal-') }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Build
+        timeout-minutes: 20
+        run: dotnet build tests/Sharplight.Vulkan.Tests -c Release
+
+      - name: Restore the kernel cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-rest-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}
+          restore-keys: |
+            macos-kernels-rest-
+            macos-kernels-
+
+      - name: Vulkan suite, MMQ GEMMs (MoltenVK)
+        if: success() || failure()
+        timeout-minutes: 60
+        run: python3 tools/xunit-run.py vulkan-mmq-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-mmq-tests.xml" ${{ env.VULKAN_MMQ }}
+
+      - name: Vulkan suite, quantized formats and data kernels (MoltenVK)
+        if: success() || failure()
+        timeout-minutes: 60
+        run: python3 tools/xunit-run.py vulkan-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-quant-tests.xml" ${{ env.VULKAN_QUANT }}
+
+      - name: Vulkan suite, remaining classes (MoltenVK)
+        if: success() || failure()
+        timeout-minutes: 75
+        run: python3 tools/xunit-run.py vulkan-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }}" | sed 's/-class /-class- /g')
+
+      # Size of the kernel cache and of its largest entries (the driver pipeline cache blob, which every compile writes whole): #549.
+      - name: Kernel cache size
+        if: always()
+        continue-on-error: true
+        run: |
+          [ -d .kernel-cache ] || exit 0
+          note="$(du -sk .kernel-cache | cut -f1) KB in $(find .kernel-cache -type f | wc -l | tr -d ' ') files; largest:$(find .kernel-cache -type f -exec du -k {} + | sort -rn | head -3 | awk '{ printf " %s KB", $1 }')"
+          echo "::notice title=kernel-cache rest::$note"
+
+      # always(): a cancelled run saves what it compiled too (#549: the runs that hit the job timeout skipped this step, so every later
+      # run started from the same stale cache and timed out again).
+      - name: Save the kernel cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-rest-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+
+      - name: Failed tests
+        if: success() || failure()
+        run: >
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/vulkan-mmq-tests.xml "$RUNNER_TEMP"/vulkan-quant-tests.xml "$RUNNER_TEMP"/vulkan-other-tests.xml
+
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: macos-arm64-vulkan-test-results
+          path: ${{ runner.temp }}/*.xml
+          if-no-files-found: ignore
+
+  # The MoltenVK LLM benchmark in its own job (in parallel with the suites, its log is readable as soon as it ends): the
+  # defaults, then each perf default of main switched off, with the per-kernel GPU profile of the prefill for the defaults.
+  macos-bench:
+    name: macOS arm64 LLM benchmark (MoltenVK, CPU against llama.cpp, CPU micro benchmarks)
+    runs-on: macos-15
+    # macos/metal-* branches iterate on the Metal provider: only the metal jobs (and the Linux arm64 CPU job) run there (macOS minutes are limited).
+    if: ${{ !startsWith(github.ref_name, 'macos/metal-') }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Build
+        timeout-minutes: 20
+        run: |
+          dotnet build samples/Sharplight.Cli -c Release
+          dotnet build tests/Sharplight.Cpu.Tests -c Release
+
+      - name: Devices and features (MoltenVK)
+        run: dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll --devices
+
+      - name: Restore the kernel cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-core-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}
+          restore-keys: |
+            macos-kernels-core-
+            macos-kernels-
+
+      - name: Smoke model
+        id: model
+        run: |
+          mkdir -p "$RUNNER_TEMP/models"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/models/smoke.gguf" "$SMOKE_MODEL_URL"
+          echo "path=$RUNNER_TEMP/models/smoke.gguf" >> "$GITHUB_OUTPUT"
+
+      # The CPU micro benchmarks (kernel tiers, integer GEMM sweep and tile, SiLU, panel pack, fused integer dots, tiled attention): here
+      # and not in macos-arm64, whose Vulkan suites can cost the job its annotations (#549). They run first, on an otherwise idle VM.
       - name: CPU kernel tiers (decode and prefill)
         if: (success() || failure()) && steps.model.outcome == 'success'
+        timeout-minutes: 15
         run: |
           for isa in scalar v128 neon neondot; do
             echo "=== SHARPLIGHT_CPU_ISA=$isa"
@@ -352,6 +519,7 @@ jobs:
       # neondot prefill by row count: sdot tile 4x8 / 4x4 / f32 GEMM / int-dot matvec around IntGemmMinRows (#307), as ::notice annotations.
       - name: Integer GEMM sweep (neondot prefill by rows)
         if: (success() || failure()) && steps.model.outcome == 'success'
+        timeout-minutes: 10
         continue-on-error: true
         run: bench/arm64/int_gemm_sweep.sh samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" "${{ runner.os }} ${{ runner.arch }}"
 
@@ -359,6 +527,7 @@ jobs:
       # chunk layouts), as ::notice annotations: one per tile width, a line per case (at most 10 notices per step).
       - name: Integer GEMM tile (micro kernel)
         if: success() || failure()
+        timeout-minutes: 10
         continue-on-error: true
         env:
           SHARPLIGHT_BENCH: '1'
@@ -374,6 +543,7 @@ jobs:
       # Single-thread SiLU (#376): the GEMM epilogue's SiluRows on 4-row tiles and the contiguous op, as one ::notice annotation.
       - name: SiLU (micro benchmark)
         if: success() || failure()
+        timeout-minutes: 5
         continue-on-error: true
         env:
           SHARPLIGHT_BENCH: '1'
@@ -389,6 +559,7 @@ jobs:
       # Interleave4 (AdvSimd zip1/zip2 4x4 transposes, SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0), as ::notice annotations.
       - name: Integer GEMM panel pack (micro benchmark)
         if: success() || failure()
+        timeout-minutes: 10
         continue-on-error: true
         env:
           SHARPLIGHT_BENCH: '1'
@@ -402,6 +573,7 @@ jobs:
       # Single-thread matvec throughput of the fused integer dots against Decode + Dot (#302), on both Arm64 tiers, as ::notice annotations.
       - name: Fused integer dot (micro benchmark)
         if: success() || failure()
+        timeout-minutes: 10
         continue-on-error: true
         env:
           SHARPLIGHT_BENCH: '1'
@@ -423,6 +595,7 @@ jobs:
       # also time AttentionThroughputLayers (28 layers' caches, which leave the caches as in a model).
       - name: Tiled attention (micro benchmark)
         if: success() || failure()
+        timeout-minutes: 15
         continue-on-error: true
         env:
           SHARPLIGHT_BENCH: '1'
@@ -448,93 +621,10 @@ jobs:
             echo "::notice title=attention $mode ${{ runner.os }} ${{ runner.arch }}::${note:-no result line}"
           done
 
-      # The paravirtual runner GPU compiles pipelines slowly (MSL translation and Metal compilation, about 0.6 s each) and Slang
-      # compiles on 3 cores, so the suite runs in time-boxed parts: the core kernels (elementwise, norms, matmuls, attention),
-      # the MMQ GEMMs, the quantized formats and data kernels, then everything else. -longRunning reports tests that run longer
-      # than 5 minutes (hangs). Run 46233111362 (#336) took 2.5-4x the usual times (core over 60 minutes with all 814 tests
-      # reported), so core gets 90.
-      # tools/xunit-run.py repeats a suite's exit code and the console's last and suspicious lines as an ::error ("xunit-exit <name>")
-      # when the process fails: run 46283596035 exited 1 here with 0 failed tests and no readable reason (#392).
-      - name: Vulkan suite, core (MoltenVK)
-        if: success() || failure()
-        timeout-minutes: 90
-        run: python3 tools/xunit-run.py vulkan-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
-
-      - name: Vulkan suite, MMQ GEMMs (MoltenVK)
-        if: success() || failure()
-        timeout-minutes: 45
-        run: python3 tools/xunit-run.py vulkan-mmq-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-mmq-tests.xml" ${{ env.VULKAN_MMQ }}
-
-      - name: Vulkan suite, quantized formats and data kernels (MoltenVK)
-        if: success() || failure()
-        timeout-minutes: 60
-        run: python3 tools/xunit-run.py vulkan-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-quant-tests.xml" ${{ env.VULKAN_QUANT }}
-
-      - name: Vulkan suite, remaining classes (MoltenVK)
-        if: success() || failure()
-        timeout-minutes: 60
-        run: python3 tools/xunit-run.py vulkan-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }}" | sed 's/-class /-class- /g')
-
-      - name: Save the kernel cache
-        if: success() || failure()
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ github.workspace }}/.kernel-cache
-          key: macos-kernels-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
-
-      - name: Failed tests
-        if: success() || failure()
-        run: >
-          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/cpu-tests.xml "$RUNNER_TEMP"/vulkan-core-tests.xml
-          "$RUNNER_TEMP"/vulkan-mmq-tests.xml "$RUNNER_TEMP"/vulkan-quant-tests.xml "$RUNNER_TEMP"/vulkan-other-tests.xml
-
-      - uses: actions/upload-artifact@v4
-        if: success() || failure()
-        with:
-          name: macos-arm64-test-results
-          path: ${{ runner.temp }}/*.xml
-          if-no-files-found: ignore
-
-  # The MoltenVK LLM benchmark in its own job (in parallel with the suites, its log is readable as soon as it ends): the
-  # defaults, then each perf default of main switched off, with the per-kernel GPU profile of the prefill for the defaults.
-  macos-bench:
-    name: macOS arm64 LLM benchmark (MoltenVK, CPU against llama.cpp)
-    runs-on: macos-15
-    # macos/metal-* branches iterate on the Metal provider: only the metal jobs (and the Linux arm64 CPU job) run there (macOS minutes are limited).
-    if: ${{ !startsWith(github.ref_name, 'macos/metal-') }}
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '11.0.x'
-
-      - name: Build
-        run: dotnet build samples/Sharplight.Cli -c Release
-
-      - name: Devices and features (MoltenVK)
-        run: dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll --devices
-
-      - name: Restore the kernel cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ github.workspace }}/.kernel-cache
-          key: macos-kernels-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}
-          restore-keys: macos-kernels-
-
-      - name: Smoke model
-        id: model
-        run: |
-          mkdir -p "$RUNNER_TEMP/models"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/models/smoke.gguf" "$SMOKE_MODEL_URL"
-          echo "path=$RUNNER_TEMP/models/smoke.gguf" >> "$GITHUB_OUTPUT"
-
       - name: Vulkan benchmark (MoltenVK), defaults and switches
+        if: (success() || failure()) && steps.model.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 90
+        timeout-minutes: 25
         run: |
           cli=samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll
           model="${{ steps.model.outputs.path }}"
@@ -565,7 +655,7 @@ jobs:
       - name: Build llama.cpp (CPU)
         if: success() || failure()
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 15
         run: |
           git clone --depth 1 --branch "$LLAMA_CPP_TAG" https://github.com/ggml-org/llama.cpp "$RUNNER_TEMP/llama.cpp"
           cmake -S "$RUNNER_TEMP/llama.cpp" -B "$RUNNER_TEMP/llama.cpp/build" -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF \
@@ -575,7 +665,7 @@ jobs:
       - name: CPU against llama.cpp
         if: success() || failure()
         continue-on-error: true
-        timeout-minutes: 60
+        timeout-minutes: 30
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" "$CPU_BENCH_MODEL2_URL" || true
           models="${{ steps.model.outputs.path }}"
