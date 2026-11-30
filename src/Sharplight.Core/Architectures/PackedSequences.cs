@@ -24,13 +24,13 @@ internal static class PackedSequences
     /// <summary>Name of the sequence-span input [B, 2]: first row and length of each sequence.</summary>
     public const string SequenceSpansInput = "sequence_spans";
 
-    /// <summary>Declares the packed-sequence inputs: tokens [T], positions [T, 1], row spans [T, 2], sequence spans [B, 2], optional token types [T].</summary>
-    public static PackedSequenceInputs Declare(GraphBuilder b, bool tokenTypes)
+    /// <summary>Declares the packed-sequence inputs: tokens [T], positions [T, <paramref name="positionAxes"/>] (1 for text), row spans [T, 2], sequence spans [B, 2], optional token types [T].</summary>
+    public static PackedSequenceInputs Declare(GraphBuilder b, bool tokenTypes, int positionAxes = 1)
     {
         var T = Dim.Sym(WellKnown.TokenSymbol);
         var B = Dim.Sym(WellKnown.SequenceSymbol);
         var tokens = b.Input(TokensInput, InputRole.TokenIds, DataType.I32, new Shape(T));
-        var positions = b.Input(PositionsInput, InputRole.Positions, DataType.I32, new Shape(T, 1));
+        var positions = b.Input(PositionsInput, InputRole.Positions, DataType.I32, new Shape(T, positionAxes));
         var types = tokenTypes ? b.Input(TokenTypesInput, InputRole.TokenTypes, DataType.I32, new Shape(T)) : null;
         var rows = b.Input(RowSpansInput, InputRole.RowSpans, DataType.I32, new Shape(T, 2));
         var seqs = b.Input(SequenceSpansInput, InputRole.SequenceSpans, DataType.I32, new Shape(B, 2));

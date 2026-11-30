@@ -33,7 +33,7 @@ internal static class ModelInspector
             }
 
             string kind = KindOf(definition.Description.Kind, graphs, definition.Name, definition.Metadata.TryGetValue(CanonicalKeys.Name, out var general) ? general as string : null,
-                definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionQueryMarker), ClassifierLabelsOf(definition));
+                definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionQueryMarker) || definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionImagePrompt), ClassifierLabelsOf(definition));
             if (kind is ModelKindCatalog.Embeddings or ModelKinds.MultiVectorEmbedding or ModelKinds.SparseEmbedding)
             {
                 capabilities = (capabilities & ~ModelCapabilities.Chat) | ModelCapabilities.Embedding;
@@ -435,13 +435,14 @@ internal static class ModelInspector
     }
 
     /// <summary>
-    /// The kind of a ColBERT or SPLADE checkpoint folder, or null: Stanford ColBERT checkpoints declare the <c>HF_ColBERT</c> architecture,
+    /// The kind of a ColBERT or SPLADE checkpoint folder, or null: Stanford ColBERT checkpoints declare the <c>HF_ColBERT</c> architecture
+    /// (ColPali / ColQwen2 theirs),
     /// PyLate models score by <c>MaxSim</c> in <c>config_sentence_transformers.json</c> (both <see cref="ModelKinds.MultiVectorEmbedding"/>), and
     /// sentence-transformers SparseEncoder folders pool with <c>SpladePooling</c> in <c>modules.json</c> (<see cref="ModelKinds.SparseEmbedding"/>).
     /// </summary>
     internal static string? RetrievalKindOfFolder(string directory, IReadOnlyList<string> architectures)
     {
-        if (architectures.Any(name => name.Equals("HF_ColBERT", StringComparison.Ordinal))
+        if (architectures.Any(name => name is "HF_ColBERT" or "ColPaliForRetrieval" or "ColQwen2ForRetrieval")
             || File.Exists(System.IO.Path.Combine(directory, "artifact.metadata")) && architectures.Any(name => name.Contains("ColBERT", StringComparison.OrdinalIgnoreCase)))
         {
             return ModelKinds.MultiVectorEmbedding;
