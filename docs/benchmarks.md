@@ -27061,6 +27061,7 @@ uncapped).
 
 ### 233.5 Tests
 
-`SegmentIoPackerTests` (Cpu) and `SegmentIoTests` (Vulkan.Tests, both providers): a model of many small segments with sharing on and off
-gives equal outputs, and the transient memory is about 21 values' worth with it and more than 44 without. Metal was not touched and not
+`SegmentIoPackerTests` (Cpu) and `SegmentIoTests` (Vulkan.Tests, both providers): a model of many small segments matches the CPU within
+2e-4 of the largest value at changing row counts, with and without streamed experts, a repeated pass gives equal outputs, and the memory
+besides weights stays under 24 values' worth (about 21 measured; 44 or more with `SHARPLIGHT_SHARED_SEGMENT_IO=0`, so the test fails there). Metal was not touched and not
 tested.
