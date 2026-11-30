@@ -71,7 +71,7 @@ public static class HfSupport
     /// with 8-bit float weights, ModelOpt <c>FP8</c>), NVFP4 (ModelOpt, compressed-tensors), MXFP4 (compressed-tensors; <c>mxfp4</c>
     /// for gpt-oss, AMD Quark), GPTQ (2, 3, 4 and 8 bits), AWQ (<c>gemm</c> / <c>gemv</c> / <c>gemv_fast</c> / <c>marlin</c>), GPTQ Marlin, compressed-tensors integer weights,
     /// bitsandbytes (NF4, FP4, LLM.int8), HQQ, EETQ, optimum-quanto, torchao int8 / float8 / int4 / intx, MLX quantization (affine and the <c>mxfp4</c> / <c>nvfp4</c> / <c>mxfp8</c> modes), AutoRound (GPTQ / AWQ packings)
-    /// and AQLM, HIGGS, VPTQ, EXL2, EXL3, SpQR, FP-Quant (dequantized while read). Not read: torchao NF4 and opaque int4, act-order Marlin and other framework-specific layouts.
+    /// and AQLM, HIGGS, VPTQ, EXL2, EXL3, SpQR, FP-Quant (dequantized while read). Not read: torchao NF4, act-order Marlin and other framework-specific layouts.
     /// </summary>
     /// <param name="configJson">The text of <c>config.json</c> (its <c>quantization_config</c>).</param>
     /// <param name="quantizationConfigJson">The text of <c>hf_quant_config.json</c> when the checkpoint has one (ModelOpt), else null.</param>
@@ -204,8 +204,8 @@ public static class HfSupport
 
     /// <summary>
     /// torchao: the int8, float8, intx and int4 configs whose tensors <see cref="HfTorchAoLayouts"/> reads (int4 in the <c>plain</c> and
-    /// <c>tile_packed_to_4d</c> packing formats, intx in <c>unpacked_to_int8</c>; version 2 configs), alone or combined by module name. The NF4,
-    /// preshuffled and opaque tensors and the string quant types of older torchao releases are not read.
+    /// <c>tile_packed_to_4d</c> packing formats, intx in <c>unpacked_to_int8</c>; version 2 configs; int4 packed for CPUs), alone or combined by module name. The NF4
+    /// and preshuffled tensors, CPU tensors for dynamic activations and the string quant types of older torchao releases are not read.
     /// </summary>
     private static HfQuantizationSupport TorchAo(JsonElement settings)
     {

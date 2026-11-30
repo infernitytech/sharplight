@@ -5,10 +5,11 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
-torchao int4 and intx checkpoints (#185):
+torchao int4 and intx checkpoints (#185, #523):
 
 - Hugging Face import of `Int4WeightOnlyConfig` (`plain`, `tile_packed_to_4d`), `Float8DynamicActivationInt4WeightConfig` (`plain`),
   `IntxWeightOnlyConfig` and `Int8DynamicActivationIntxWeightConfig` safetensors, per-module configs (`FqnToConfig`) and AWQ pre-scales.
+- CPU-packed int4 (`Int4WeightOnlyOpaqueTensorConfig`, AMD's `*-w4a16-asym-torchao-*`); the packing CPU's nibble order is found from the codes.
 
 Feature toggles in the tools and over segment workers (#494):
 

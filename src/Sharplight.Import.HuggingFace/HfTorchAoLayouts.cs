@@ -18,11 +18,13 @@ namespace Sharplight.Import.HuggingFace;
 /// <item><c>Int4WeightOnlyConfig</c> / <c>Float8DynamicActivationInt4WeightConfig</c>, packing formats <c>plain</c> (<c>Int4Tensor</c>) and
 /// <c>tile_packed_to_4d</c> (<c>Int4TilePackedTo4dTensor</c>, <c>X._weight_scale_and_zero</c>): value = (code - 8) * scale + zero. Symmetric
 /// weights become <c>q4z_*</c>, the others <c>q4_1</c> (bias zero - 8 * scale) where the biases are exactly f16 values and BF16 where not.</item>
+/// <item><c>Int4WeightOnlyOpaqueTensorConfig</c> (<c>Int4OpaqueTensor</c>, packed for CPUs; <c>PrototypeInt4WeightOnlyConfig</c> since torchao
+/// 0.18): the same values, in the nibble order of the CPU the checkpoint was built on, which <see cref="HfTorchAoCpuOrder"/> finds.</item>
 /// <item><c>X._weight_act_pre_scale</c> (AWQ / SmoothQuant): folded into the weight, which decodes to BF16.</item>
 /// </list>
 /// The tensor subclass, its bits and its shape come from the safetensors metadata torchao writes (<c>X.weight</c> -&gt; <c>{"_type", "_data"}</c>).
-/// The preshuffled int4, NF4 and opaque CPU tensors (which torchao cannot save as safetensors, except <c>Int4OpaqueTensor</c>),
-/// <c>Int4PlainInt32Tensor</c> (XPU / NPU) and the pre-0.9 <c>AffineQuantizedTensor</c> layouts are not read.
+/// The preshuffled int4, NF4 and other opaque CPU tensors (which torchao cannot save as safetensors), <c>Int4OpaqueTensor</c> for dynamic int8
+/// activations (da8w4), <c>Int4PlainInt32Tensor</c> (XPU / NPU) and the pre-0.9 <c>AffineQuantizedTensor</c> layouts are not read.
 /// </summary>
 internal static unsafe class HfTorchAoLayouts
 {
@@ -63,6 +65,7 @@ internal static unsafe class HfTorchAoLayouts
     public static List<HfIntegerLayout> Find(IReadOnlyDictionary<string, SafetensorsTensor> tensors, HashSet<string> consumed)
     {
         var layouts = new List<HfIntegerLayout>();
+        var opaque = new List<Parts>();
         var descriptions = new Descriptions(tensors.Values.Select(tensor => tensor.File).Distinct());
         foreach (var (name, data) in tensors)
         {
@@ -79,6 +82,7 @@ internal static unsafe class HfTorchAoLayouts
             var parts = new Parts(stem, data, scale, zero, scaleAndZero, preScale, descriptions.For(stem + ".weight"));
             var layout = parts.Type switch
             {
+                "Int4OpaqueTensor" => null,   // below, all together
                 "Int8Tensor" => Unpacked(parts, 8),
                 "IntxUnpackedToInt8Tensor" => Unpacked(parts, parts.TargetBits),
                 "Int4Tensor" => Plain4(parts),
@@ -86,9 +90,17 @@ internal static unsafe class HfTorchAoLayouts
                 _ => throw new NotSupportedException($"{stem}: torchao {parts.Type} weights ({data.DType} [{string.Join(", ", data.Shape)}]) are not read."),
             };
             consumed.UnionWith(new[] { data, scale, zero, scaleAndZero, preScale }.OfType<SafetensorsTensor>().Select(part => part.Name));
-            layouts.Add(layout);
+            if (layout is null)
+            {
+                opaque.Add(parts);
+            }
+            else
+            {
+                layouts.Add(layout);
+            }
         }
 
+        layouts.AddRange(Opaque4(opaque));
         return layouts;
     }
 
@@ -170,7 +182,8 @@ internal static unsafe class HfTorchAoLayouts
     {
         /// <summary>The tensor subclass: as described, else recognized by its parts.</summary>
         public string Type => HfPackedBits.String(Description, "_type")
-            ?? (ScaleAndZero is not null ? Data.DType == "I32" && Data.Shape.Length == 4 ? "Int4TilePackedTo4dTensor" : "opaque int4"
+            ?? (ScaleAndZero is not null ? Data.DType == "I32" && Data.Shape.Length == 4 ? "Int4TilePackedTo4dTensor"
+                : Data is { DType: "U8", Shape.Length: 2 } ? "Int4OpaqueTensor" : "opaque int4"
                 : Data.DType != "I8" || Data.Shape.Length != 2 || Scale is null ? "unknown"
                 : Zero is { DType: "BF16" or "F16" or "F32", Shape.Length: 2 } && Zero.Shape[0] != Data.Shape[0] && Zero.Shape[1] == Data.Shape[0] ? "Int4Tensor"
                 : "Int8Tensor");
@@ -185,6 +198,9 @@ internal static unsafe class HfTorchAoLayouts
 
         /// <summary>The block size [1, group size] as described, or null.</summary>
         public long[]? BlockSize => Longs("block_size");
+
+        /// <summary>How the activations are quantized (<c>act_mapping_type</c> of an <c>Int4OpaqueTensor</c>), or null.</summary>
+        public string? ActivationMapping => Attribute("act_mapping_type") is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
 
         /// <summary>The factors per input column (<c>act_pre_scale</c>), or null.</summary>
         /// <param name="columns">The weight's columns.</param>
@@ -368,6 +384,56 @@ internal static unsafe class HfTorchAoLayouts
                     rowCodes[k] = (byte)((word >> (4 * nibble)) & 0xF);
                 }
             });
+    }
+
+    /// <summary>
+    /// Int4OpaqueTensor (<c>_convert_weight_to_int4pack_for_cpu</c>): U8 [N, K / 2] unsigned nibbles in a CPU's order
+    /// (<see cref="HfTorchAoCpuOrder"/>), <c>scale_and_zero</c> [K / group size, N, 2].
+    /// </summary>
+    private static IEnumerable<HfIntegerLayout> Opaque4(List<Parts> weights)
+    {
+        if (weights.Count == 0)
+        {
+            return [];
+        }
+
+        var packed = weights.ConvertAll(OpaqueWeight);
+        if (HfTorchAoCpuOrder.Detect(packed) is not { } order)
+        {
+            throw new NotSupportedException($"{weights[0].Stem}: torchao Int4OpaqueTensor weights are packed in the order of the CPU they were built on, "
+                + "and the codes of this checkpoint do not fit their scales in any known order clearly better than in the others.");
+        }
+
+        return weights.Zip(packed, (parts, weight) => Tinygemm(parts, weight.Rows, weight.Columns, weight.GroupSize,
+            (n, g) => weight.ScaleAndZero(n, g).Scale,
+            (n, g) => weight.ScaleAndZero(n, g).Zero,
+            (n, rowCodes) => order.Read((byte*)weight.Packed, weight.Rows, weight.Columns, n, 0, rowCodes)));
+    }
+
+    private static HfTorchAoCpuOrder.Weight OpaqueWeight(Parts parts)
+    {
+        var (stem, data) = (parts.Stem, parts.Data);
+        if (parts.ActivationMapping is { } activations)
+        {
+            throw new NotSupportedException($"{stem}: torchao Int4OpaqueTensor weights for dynamic int8 activations ({activations}) are not read.");
+        }
+
+        if (data.DType != "U8" || data.Shape.Length != 2 || parts.ScaleAndZero is not { } scaleAndZero)
+        {
+            throw new NotSupportedException($"{stem}: torchao Int4OpaqueTensor weights with {data.DType} [{string.Join(", ", data.Shape)}] codes are not read.");
+        }
+
+        long rows = data.Shape[0];
+        long columns = data.Shape[1] * 2;
+        long groups = scaleAndZero.Shape[0];
+        if (scaleAndZero.Shape is not [_, _, 2] || scaleAndZero.Shape[1] != rows || groups == 0 || columns % groups != 0 || rows % 2 != 0
+            || (parts.Shape is { } shape && !shape.SequenceEqual([rows, columns])))
+        {
+            throw parts.Misfit(scaleAndZero, $"{rows} x {columns}");
+        }
+
+        return new HfTorchAoCpuOrder.Weight((nint)data.Pointer, rows, columns, columns / groups,
+            (n, g) => (HfPackedBits.Float(scaleAndZero, (g * rows + n) * 2), HfPackedBits.Float(scaleAndZero, (g * rows + n) * 2 + 1)));
     }
 
     private delegate float GroupValue(long row, long group);

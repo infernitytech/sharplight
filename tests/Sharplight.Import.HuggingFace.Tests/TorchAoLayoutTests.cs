@@ -104,13 +104,106 @@ public sealed class TorchAoLayoutTests : IDisposable
         Assert.Throws<InvalidDataException>(() => Row(layout, 0));
     }
 
+    /// <summary>
+    /// 112 x 2 codes (7 n + 3 (n / 16) + 5 k) mod 16 as torch 2.11's _convert_weight_to_int4pack_for_cpu packs them with ATEN_CPU_CAPABILITY
+    /// avx512, avx2 and default: full and partial blocks.
+    /// </summary>
+    [Theory]
+    [InlineData(0, "60d74eb52c930a71e85fc63da41b82f9930a71e85fc63da41b82f960d74eb52cb52c930a71e85fc63da41b82f960d74ee85fc63da41b82f960d74eb52c930a713c1af8d6b492705e6f4d2b09e7c5a38192705e3c1af8d6b4816f4d2b09e7c5a3b492705e3c1af8d6e7c5a3816f4d2b09")]
+    [InlineData(1, "30a71e85fc63da41b82f960d74eb52c985fc63da41b82f960d74eb52c930a71e960d74eb52c930a71e85fc63da41b82feb52c930a71e85fc63da41b82f960d74fc63da41b82f960d74eb52c930a71e8541b82f960d74eb52c930a71e85fc63da92705e3c1af8d6b4e7c5a3816f4d2b09")]
+    [InlineData(2, "705e3c1af8d6b492a3816f4d2b09e7c5c5a3816f4d2b09e7f8d6b492705e3c1ad6b492705e3c1af809e7c5a3816f4d2b2b09e7c5a3816f4d5e3c1af8d6b492703c1af8d6b492705e6f4d2b09e7c5a381816f4d2b09e7c5a3b492705e3c1af8d692705e3c1af8d6b4e7c5a3816f4d2b09")]
+    public unsafe void CpuPackedNibbleOrders(int order, string packedHex)
+    {
+        const int Rows = 112;
+        byte[] packed = Convert.FromHexString(packedHex);
+        byte[] codes = new byte[2];
+        fixed (byte* p = packed)
+        {
+            for (int n = 0; n < Rows; n++)
+            {
+                HfTorchAoCpuOrder.All[order].Read(p, Rows, 2, n, 0, codes);
+                Assert.Equal([(byte)((7 * n + 3 * (n / 16)) % 16), (byte)((7 * n + 3 * (n / 16) + 5) % 16)], codes);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(3, true)]
+    [InlineData(4, true)]
+    public void CpuPackedOrderFollowsTheScales(int order, bool described)
+    {
+        var (writer, expected) = CpuWeight(order, 112, described);
+        var layout = Assert.Single(Find(writer));
+        Assert.Equal((112L, 128L, 32L, true, 8), (layout.Rows, layout.Columns, layout.GroupSize, layout.Affine, layout.CodeOffset));
+        for (int n = 0; n < 112; n++)
+        {
+            Assert.Equal(expected[(n * 128)..((n + 1) * 128)], Row(layout, n));
+        }
+    }
+
     [Fact]
-    public void OpaqueInt4IsRefused()
+    public void CpuPackedOrdersThatAgreeAreOne()
+    {
+        // 16 rows: every order packs adjacent rows of one block of 16.
+        var (writer, expected) = CpuWeight(0, 16, described: true);
+        Assert.Equal(expected[128..256], Row(Assert.Single(Find(writer)), 1));
+    }
+
+    [Fact]
+    public void CpuPackedCodesWithoutAnOrderAreRefused()
+    {
+        // All codes 8 and one scale and zero: every order fits alike.
+        var writer = new SafetensorsWriter()
+            .Add("layer._weight_qdata", "U8", [64, 64], [.. Enumerable.Repeat((byte)0x88, 64 * 64)])
+            .AddBF16("layer._weight_scale_and_zero", [4, 64, 2], [.. Enumerable.Range(0, 256).SelectMany(_ => new[] { 0.25f, 0.5f })]);
+        Assert.Contains("order of the CPU", Assert.Throws<NotSupportedException>(() => Find(writer)).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CpuPackedWeightsForDynamicActivationsAreRefused()
     {
         var writer = new SafetensorsWriter()
-            .Add("layer._weight_qdata", "U8", [32, 64], new byte[32 * 64])
-            .AddBF16("layer._weight_scale_and_zero", [1, 32, 2], new float[64]);
-        Assert.Contains("opaque int4", Assert.Throws<NotSupportedException>(() => Find(writer)).Message, StringComparison.Ordinal);
+            .Add("layer._weight_qdata", "U8", [1, 1, 64, 1024], new byte[64 * 1024])
+            .AddBF16("layer._weight_scale_and_zero", [1, 1, 32], new float[32])
+            .Metadata("layer.weight", """{"_type": "Int4OpaqueTensor", "_data": {"block_size": [1, 32], "shape": [32, 64], "act_mapping_type": "asymmetric"}}""");
+        Assert.Contains("asymmetric", Assert.Throws<NotSupportedException>(() => Find(writer)).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A CPU-packed weight of 128 columns in groups of 32, whose codes scatter around the code of 0 of their group, and its codes.</summary>
+    private static (SafetensorsWriter Writer, byte[] Codes) CpuWeight(int order, int rows, bool described)
+    {
+        var random = new Random(523);
+        byte[] codes = new byte[rows * 128];
+        float[] scaleAndZero = new float[4 * rows * 2];
+        byte[] packed = new byte[rows * 64];
+        for (int n = 0; n < rows; n++)
+        {
+            for (int g = 0; g < 4; g++)
+            {
+                int middle = random.Next(6, 10);
+                scaleAndZero[(g * rows + n) * 2] = 0.25f;
+                scaleAndZero[(g * rows + n) * 2 + 1] = (8 - middle) * 0.25f;
+                for (int k = g * 32; k < (g + 1) * 32; k++)
+                {
+                    codes[n * 128 + k] = (byte)(middle + random.Next(-5, 6));
+                }
+            }
+
+            var (start, stride, offset, shift) = HfTorchAoCpuOrder.All[order].Locate(n, rows);
+            for (int k = 0; k < 128; k++)
+            {
+                packed[start * 64 + k * stride + offset] |= (byte)(codes[n * 128 + k] << shift);
+            }
+        }
+
+        var writer = new SafetensorsWriter()
+            .Add("layer._weight_qdata", "U8", [rows, 64], packed)
+            .AddBF16("layer._weight_scale_and_zero", [4, rows, 2], scaleAndZero);
+        return (described ? writer.Metadata("layer.weight",
+            $$$"""{"_type": "Int4OpaqueTensor", "_data": {"block_size": [1, 32], "shape": [{{{rows}}}, 128], "act_mapping_type": null}}""") : writer, codes);
     }
 
     /// <summary>A tile-packed weight of 5 x 256 (padded to 8 x 256 here; the reader takes the padding from the parts), scale 0.25.</summary>
