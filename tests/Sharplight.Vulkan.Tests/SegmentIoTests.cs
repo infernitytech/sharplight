@@ -104,6 +104,12 @@ public sealed class SegmentIoTests
         // Nothing of other passes is left in the shared memory.
         Assert.Equal(first, Run(model, MaxRows, 3));
 
+        // Devices without shared segment I/O memory (Metal until #487) give every segment buffers of its own: only the results apply there.
+        if (Gpu.Device!.SharedSegmentIoCopies == 0)
+        {
+            return;
+        }
+
         // 21 values' worth (the arena, the graph inputs of each segment, the shared values); 44 or more with buffers of their own per segment.
         long transient = model.Segments.Where(s => s.Segment.DeviceSlot == 0).Sum(s => s.DeviceMemoryBytes) - model.Plan.BytesPerSlot[0];
         Assert.True(transient < 24 * RowBytes, $"{deviceSegments} device segments hold {transient} bytes besides weights, {RowBytes} per value");

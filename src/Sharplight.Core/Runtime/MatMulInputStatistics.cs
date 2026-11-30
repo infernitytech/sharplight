@@ -6,8 +6,8 @@ namespace Sharplight.Runtime;
 /// Collects llama-imatrix's statistics of the activations entering matrix products: per product weight (<c>MatMul</c> input 1,
 /// <c>MatMulId</c> input 1) and input column the sum of the squared activations, their sum, and the number of activation rows, per
 /// expert for expert banks (<c>MatMulId</c>, an item per (token, slot) routed to the expert). Set it on <see cref="DeviceOptions.MatMulInputStatistics"/>
-/// of a CPU, Vulkan or CUDA device before compiling a model on it: every compiled product whose weight <see cref="Filter"/> accepts then adds
-/// the f32 rows it multiplies before the product runs. Metal devices ignore it; compilations without it run no extra work.
+/// of a CPU, Vulkan, CUDA or Metal device before compiling a model on it: every compiled product whose weight <see cref="Filter"/> accepts then adds
+/// the f32 rows it multiplies before the product runs; compilations without it run no extra work.
 /// </summary>
 /// <remarks>
 /// The sums are accumulated in f32 in row order (for <c>MatMulId</c> slot by slot, each slot's tokens in order), as llama-imatrix does.

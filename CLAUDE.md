@@ -387,7 +387,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `input_stats.slang`: one thread per column, rows in order, so only the activations differ) adds a launch before every collected product
   into per-weight `BufferKind.State` buffers (`KernelProgram.InputStatistics`, no `StateDefinition`, untouched by state resets), which
   `MatMulInputStatistics.Flush()` (also segment dispose) downloads, adds and zeroes — call it before reading `Entries`. With collection on,
-  `ReadersUseCopy` is false and the MoE sorted f16 store is off, so producers keep writing the f32 rows the stats read. Metal ignores it.
+  `ReadersUseCopy` is false and the MoE sorted f16 store is off, so producers keep writing the f32 rows the stats read. Metal collects too (#569; sums read in place from shared storage).
   Device buffers cost 8 E K + 4 E bytes per weight (large for big MoE banks; the placement does not count them). Checked on CUDA
   (RTX PRO 4500, Qwen3-0.6B Q8_0 and granite-4.0-h-tiny Q8_0, 8 chunks): counts equal the CPU's and llama-imatrix's (MoE: routing near-ties
   move ~0.3 % of expert items, as CPU vs llama-imatrix), with f32 GEMMs on both engines values agree to a median 2e-5, by default ~2e-3
@@ -811,7 +811,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - GPU TopK (#435, benchmarks §232): k > 16 on a subgroup device with k ≤ 1024 runs `topk_rows_sg` (one 11-bit radix pass; the k-th key's
   bin and those above it, when they fit one item per thread, ranked by (key desc, index asc) through subgroup-sorted lists; else the
   low radix passes and topk_rows' index-ordered collection). Rows are read strided (coalesced): contiguous per-thread chunks thrashed
-  L1 once shared memory grew. `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = portable `topk_rows`, `SHARPLIGHT_TOPK_SG_WG` = workgroup A/B;
+  L1 once shared memory grew. `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = portable `topk_rows`, `SHARPLIGHT_TOPK_SG_WG` = workgroup A/B; on Metal at most 256 threads (#569: a pipeline's thread limit falls with its registers, 448-576 on the M1);
   `bench/results/s232/ptx_bench.cpp` times a dumped kernel's PTX alone. TopK profile rows show `[k of len]`.
 - Fast-precision convs on CUDA (#434, benchmarks §227): `MatrixPrecision.Fast` convs with f32 constant weights and CG % 8 == 0 run conv_cl's
   `SCALED` form (channels-last f16 items scaled per item by a power of two, exponent bytes in item planes [N][C/8][H][W], per-block rescale

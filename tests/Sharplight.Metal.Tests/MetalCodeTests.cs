@@ -77,6 +77,59 @@ public sealed class MetalCodeTests
         Assert.Contains("simdgroup_barrier", conv);
     }
 
+    /// <summary>
+    /// Long rows on Metal (#569): <c>topk_rows_sg</c> keeps its threadgroups at 256 threads, below the pipeline limits the M1 reported for its
+    /// 1024-thread form (576, 448 at k = 513); k beyond that takes the portable <c>topk_rows</c>.
+    /// </summary>
+    [Theory]
+    [InlineData(24000, 300)]
+    [InlineData(30000, 513)]
+    [InlineData(24000, 100)]
+    [InlineData(8400, 200)]
+    public async Task LongRowTopKStaysWithin256Threads(int n, int k)
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, n);
+            var outs = tg.B.Emit("TopK", [x], Attributes.From(("k", (long)k), ("axis", -1L), ("largest", true)));
+            tg.B.Output("v", outs[0]);
+            tg.B.Output("i", outs[1]);
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 4, ContextLength = 16, CacheFor = artifacts.For },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        var topk = Assert.Single(sources, source => source.Contains("topk_rows", StringComparison.Ordinal));
+        Assert.Equal(k <= 256, topk.Contains("topk_rows_sg", StringComparison.Ordinal));
+        var threads = topk[SlangCompiler.MetalThreadsHeader.Length..topk.IndexOf('\n')].Split(' ').Select(int.Parse).Aggregate(1, (a, b) => a * b);
+        Assert.True(threads <= 256, $"{threads} threads");
+    }
+
+    /// <summary>The product input statistics kernel (<c>input_stats.slang</c>, #569: Metal collects them too) compiles to MSL.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(8)]
+    public void InputStatisticsKernelCompilesToMsl(int experts)
+    {
+        var compiler = new SlangCompiler();
+        var macros = new Dictionary<string, string>
+        {
+            ["K"] = "256", ["X_STRIDE"] = "256", ["MIN_ROWS"] = "16", ["EXPERTS"] = $"{experts}", ["SLOTS"] = "2", ["X_PER_SLOT"] = "1", ["IDS_STRIDE"] = "2",
+        };
+        var kernel = compiler.CompileLibrary("input_stats.slang", "input_stats", ShaderTarget.Metal, macros);
+
+        var source = MetalKernelSource.Parse(kernel);
+
+        Assert.Equal(64u, source.Threads);
+        Assert.Contains("[[kernel]]", source.Source);
+    }
+
     [Fact]
     public async Task SimdgroupMatrixGemmsReadRowRangedHalfCopies()
     {

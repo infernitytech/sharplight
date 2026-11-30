@@ -13,6 +13,13 @@ public sealed partial class GraphLowerer
     /// <summary>Most threads per workgroup of <c>topk_rows_sg</c> (and so its largest k).</summary>
     private const int TopKLongWorkgroup = 1024;
 
+    /// <summary>
+    /// Most threads per workgroup of <c>topk_rows_sg</c> on Metal (#569): a pipeline's <c>maxTotalThreadsPerThreadgroup</c> falls with the
+    /// kernel's registers (the keys it keeps in registers), to 576 at 1024 threads with 24 keys and 448 at k = 513 on the M1, below the
+    /// device's 1024. At 256 threads larger k take the portable <c>topk_rows</c>.
+    /// </summary>
+    private const int TopKLongWorkgroupMetal = 256;
+
     /// <summary>Most keys per thread that <c>topk_rows_sg</c> keeps in registers.</summary>
     private const long TopKRowKeysMax = 32;
 
@@ -211,7 +218,7 @@ public sealed partial class GraphLowerer
     /// </summary>
     private CompiledKernel TopKRowsKernel(long len, long k, long inner, bool largest, long sortSlots, bool dynamic)
     {
-        int wg = DiagnosticSwitches.TopKRowsWorkgroup ?? TopKRowsWorkgroupFor(len, k);
+        int wg = DiagnosticSwitches.TopKRowsWorkgroup ?? TopKRowsWorkgroupFor(len, k, _opt.Target == ShaderTarget.Metal ? TopKLongWorkgroupMetal : TopKLongWorkgroup);
         // Shared memory: 2048 bins, WG items (8 B) and their ranks (4 B), per-subgroup totals.
         long sharedBytes = 2048 * 4 + wg * 12L + 1024;
         if (DiagnosticSwitches.NoTopKSubgroupRows || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize > 256 || 256 % _opt.SubgroupSize != 0
@@ -228,12 +235,13 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Threads of <c>topk_rows_sg</c>: at least 256, at least 2k (its usual path ranks the k-th key's bin and the bins above it, up to one
-    /// item per thread) and an eighth of the row (short register shares), at most <see cref="TopKLongWorkgroup"/>.
+    /// item per thread) and an eighth of the row (short register shares), at most <paramref name="maxWorkgroup"/>
+    /// (<see cref="TopKLongWorkgroup"/>, on Metal <see cref="TopKLongWorkgroupMetal"/>).
     /// </summary>
-    private static int TopKRowsWorkgroupFor(long len, long k)
+    private static int TopKRowsWorkgroupFor(long len, long k, int maxWorkgroup)
     {
         int wg = TopKWorkgroup;
-        while (wg < TopKLongWorkgroup && (wg < 2 * k || wg < len / 8))
+        while (wg < maxWorkgroup && (wg < 2 * k || wg < len / 8))
         {
             wg <<= 1;
         }
