@@ -185,9 +185,10 @@ public sealed class DecoderAdapter : IModelAdapter
             {
                 graphs[WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(vision, visionSrc.Weight);
             }
-            if (graphBuilder.IsVisualEmbedder && vision.DeepstackLayers.Length > 0)
+            if (graphBuilder.IsVisualEmbedder && vision.DeepstackLayers.Length != graphBuilder.VisualDeepstackLayers)
             {
-                throw new NotSupportedException("decoder: visual retrieval models with DeepStack towers are not supported.");
+                // The embed graph's media rows are as wide as the tower's output only when the tower's hyper-parameters are in the primary source.
+                throw new NotSupportedException("decoder: a visual retrieval model's DeepStack tower must be described in the model's own source, not an mmproj.");
             }
 
             if (!graphBuilder.IsVisualEmbedder)

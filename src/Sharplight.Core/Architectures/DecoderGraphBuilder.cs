@@ -1,6 +1,7 @@
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -273,6 +274,12 @@ internal sealed partial class DecoderGraphBuilder
     /// </summary>
     public bool IsVisualEmbedder => _src.Has(CanonicalKeys.LateInteractionImagePrompt);
 
+    /// <summary>
+    /// DeepStack blocks of a visual embedder's media rows (<see cref="IsVisualEmbedder"/>): one per DeepStack layer of the vision tower described in the
+    /// primary source (Qwen3-VL retrievers), 0 without one.
+    /// </summary>
+    public int VisualDeepstackLayers => VisionParameters.FromMetadata(_src.Metadata, _src.Architecture + ".vision.")?.DeepstackLayers.Length ?? 0;
+
     /// <summary>The NextN draft head's graph (<see cref="WellKnown.DraftGraph"/>, or with media rows of width <paramref name="mediaWidth"/> the <see cref="WellKnown.DraftMultimodalGraph"/>).</summary>
     private ComputeGraph BuildDraft(int mediaWidth) => MtpDraftHead.Build(_draft!, _hp.NEmbd, _hp.PositionAxes, _hp.Eps, layers: 1, (b, x, j, positions) =>
     {
@@ -466,12 +473,14 @@ internal sealed partial class DecoderGraphBuilder
     {
         Value x;
         Value? perLayer = null;
+        Value? deepstack = null;
         using (b.Group("input"))
         {
             x = TokenEmbeddings(b, RouteAdapters(b, inp.Tokens, inp.RowSpans));
             if (IsVisualEmbedder)
             {
-                (x, _) = MixMedia(b, x, Dim.Sym(WellKnown.TokenSymbol), deepstackLayers: 0);
+                // DeepStack towers (Qwen3-VL retrievers): the media rows carry one more block per DeepStack layer, added after the first layers.
+                (x, deepstack) = MixMedia(b, x, Dim.Sym(WellKnown.TokenSymbol), VisualDeepstackLayers);
             }
 
             x = AddPositionEmbeddings(b, x, inp.Positions);
@@ -481,7 +490,7 @@ internal sealed partial class DecoderGraphBuilder
             }
         }
 
-        var output = Layers(b, x, inp.Positions, FrequencyFactors(b), perLayer, inp.RowSpans);
+        var output = Layers(b, x, inp.Positions, FrequencyFactors(b), perLayer, inp.RowSpans, deepstack);
         _adapterSlots = null;
         return output;
     }

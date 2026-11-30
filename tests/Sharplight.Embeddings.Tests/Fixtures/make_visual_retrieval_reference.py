@@ -1,4 +1,4 @@
-"""Reference outputs of visual late-interaction retrievers (ColPali, ColQwen2, ColQwen2.5, ColModernVBERT) for Sharplight.Embeddings.Tests (VisualRetrievalTests).
+"""Reference outputs of visual late-interaction retrievers (ColPali, ColQwen2, ColQwen2.5, ColModernVBERT, ColQwen3) for Sharplight.Embeddings.Tests (VisualRetrievalTests).
 
 Run with a Python environment that has torch, torchvision, transformers 5 and pillow (CPU, f32; ColPali needs ~12 GB):
 ColQwen2.5: colqwen2.5-v0.2-hf is vidore/colqwen2.5-v0.2 merged into vidore/colqwen2.5-base (merge_colqwen_adapter.py; or Sahil-Kabir/colqwen2.5-v0.2-hf).
@@ -11,6 +11,12 @@ every ROW_STEP-th vector of the pages (5 decimals; a page has about 1000 rows) a
 Query texts are encoded with the checkpoint's query prefix ("Query: ", which ColPali's sentence_bert_config.json sets; none for ColModernVBERT).
 ColModernVBERT resizes with Pillow's Lanczos filter (Idefics3ImageProcessorPil; torchvision has no Lanczos for tensors), so it needs no torchvision.
 Its text documents (the queries again) go without augmentation tokens, as its sentence-transformers chat template writes them.
+
+ColQwen3 (TomoroAI/tomoro-colqwen3-embed-4b, `colqwen3` with remote code): transformers has no such model, so the reference rebuilds what
+modeling_colqwen3.py / processing_colqwen3.py do without running them: transformers' Qwen3VLModel on the checkpoint's `vlm.model.*` tensors,
+`embedding_proj_layer`, L2 norm; image prompt visual_prompt_prefix + visual_prompt_suffix through Qwen3VLProcessor (Qwen2VLImageProcessorFast with
+the checkpoint's pixel bounds), queries `query_prefix + text + <|endoftext|> x 10`. Qwen3-VL computes the M-RoPE positions itself from
+mm_token_type_ids, as the remote code asks it to (its processor returns them).
 
 Positions of ColQwen2 (and ColQwen2.5): transformers' ColQwen2ForRetrieval passes only inputs_embeds to the language model, which then numbers image rows
 consecutively; colpali-engine, which trained the checkpoint, computes the M-RoPE positions (get_rope_index). The reference uses the latter,
@@ -95,10 +101,70 @@ def modernvbert_processor(path):
     return ColModernVBertProcessor(image_processor=Idefics3ImageProcessorPil.from_pretrained(path), tokenizer=AutoTokenizer.from_pretrained(path))
 
 
+class ColQwen3Reference:
+    """modeling_colqwen3.ColQwen3 and processing_colqwen3.ColQwen3Processor rebuilt on transformers' Qwen3-VL (the remote code is not run)."""
+
+    def __init__(self, path):
+        from safetensors.torch import load_file
+        from transformers import AutoTokenizer, Qwen2VLImageProcessorFast, Qwen3VLConfig, Qwen3VLModel
+        cfg = json.load(open(os.path.join(path, "config.json")))
+        vlm = Qwen3VLConfig(text_config=cfg["text_config"], vision_config=cfg["vision_config"], image_token_id=cfg.get("image_token_id", 151655),
+                            video_token_id=cfg.get("video_token_id", 151656), vision_start_token_id=cfg.get("vision_start_token_id", 151652),
+                            vision_end_token_id=cfg.get("vision_end_token_id", 151653),
+                            tie_word_embeddings=cfg["text_config"].get("tie_word_embeddings", False))
+        self.model = Qwen3VLModel(vlm).float().eval()
+        state = {}
+        for f in sorted(os.listdir(path)):
+            if f.endswith(".safetensors"):
+                state.update(load_file(os.path.join(path, f)))
+        inner = {k[len("vlm.model."):]: v.float() for k, v in state.items() if k.startswith("vlm.model.")}
+        missing, unexpected = self.model.load_state_dict(inner, strict=False)
+        assert not unexpected and not missing, (missing, unexpected)
+        self.proj = torch.nn.Linear(cfg["text_config"]["hidden_size"], cfg["embed_dim"])
+        self.proj.load_state_dict({"weight": state["embedding_proj_layer.weight"].float(), "bias": state["embedding_proj_layer.bias"].float()})
+        tokenizer = AutoTokenizer.from_pretrained(path, trust_remote_code=False)
+        images = Qwen2VLImageProcessorFast.from_pretrained(path)
+        # processing_colqwen3.ColQwen3Processor.from_pretrained: max_num_visual_tokens (1280) x (patch x merge)^2 pixels at most.
+        tile = images.patch_size * images.merge_size
+        images.max_pixels = cfg.get("max_num_visual_tokens", 1280) * tile * tile
+        images.size["longest_edge"] = images.max_pixels
+        self.tokenizer, self.images = tokenizer, images
+        settings = json.load(open(os.path.join(path, "processor_config.json")))
+        self.image_prompt = settings["visual_prompt_prefix"] + settings["visual_prompt_suffix"]
+        self.query_prefix = settings.get("query_prefix", "")
+        self.pad = tokenizer.pad_token
+        self.image_token_id = vlm.image_token_id
+
+    def process_queries(self, text):
+        return self.tokenizer([self.query_prefix + t.strip() + self.pad * 10 for t in text], return_tensors="pt")
+
+    def process_images(self, images):
+        # Qwen3VLProcessor: the image placeholder repeated once per merged patch.
+        pixels = self.images(images=images, return_tensors="pt")
+        rows = int(pixels["image_grid_thw"][0].prod()) // self.images.merge_size ** 2
+        text = self.image_prompt.replace("<|image_pad|>", "<|image_pad|>" * rows)
+        return {**self.tokenizer([text], return_tensors="pt"), **pixels}
+
+    def __call__(self, **inputs):
+        inputs = dict(inputs)
+        inputs["mm_token_type_ids"] = (inputs["input_ids"] == self.image_token_id).int()
+        hidden = self.model(**inputs).last_hidden_state
+        e = self.proj(hidden)
+        e = e / e.norm(dim=-1, keepdim=True).clamp_min(torch.finfo(e.dtype).eps)
+
+        class Out:
+            embeddings = e * inputs["attention_mask"].unsqueeze(-1)
+        return Out()
+
+
 def reference(name):
     path = os.path.join(MODELS, name)
     if not os.path.isdir(path):
         print("skip", name)
+        return
+    if json.load(open(os.path.join(path, "config.json")))["model_type"] == "colqwen3":
+        m = ColQwen3Reference(path)
+        write(name, m.process_queries, m.process_images, lambda i: m(**i).embeddings[0].float())
         return
     from transformers import AutoProcessor, ColModernVBertForRetrieval, ColPaliForRetrieval, ColQwen2ForRetrieval
     model_type = json.load(open(os.path.join(path, "config.json")))["model_type"]
@@ -116,16 +182,30 @@ def reference(name):
                                                              image_grid_thw=inputs["image_grid_thw"], attention_mask=inputs["attention_mask"])
         return m(**inputs).embeddings[0].float()
 
+    def documents(result):
+        if modernvbert:
+            d_inputs = [processor.tokenizer(t, return_tensors="pt") for t in QUERIES]
+            result["document_tokens"] = [i["input_ids"][0].tolist() for i in d_inputs]
+            result["document_vectors"] = [[r(v) for v in embed({k: v for k, v in i.items() if k != "token_type_ids"})] for i in d_inputs]
+
+    def consecutive(q, p_inputs):
+        if qwen:
+            c = [embed(i, consecutive=True) for i in p_inputs]
+            print("  consecutive image positions", [[maxsim(a, b) for b in c] for a in q])
+
+    write(name, lambda text: processor.process_queries(text=text), lambda images: processor.process_images(images=images), embed, documents, consecutive)
+
+
+def write(name, process_queries, process_images, embed, documents=None, compare=None):
     # One input at a time: no padding.
-    q_inputs = [processor.process_queries(text=[t]) for t in QUERIES]
-    p_inputs = [processor.process_images(images=[im]) for im in pages()]
+    q_inputs = [process_queries([t]) for t in QUERIES]
+    p_inputs = [process_images([im]) for im in pages()]
     q = [embed(i) for i in q_inputs]
     p = [embed(i) for i in p_inputs]
     scores = [[maxsim(a, b) for b in p] for a in q]
     print(name, "scores", scores)
-    if qwen:
-        consecutive = [embed(i, consecutive=True) for i in p_inputs]
-        print("  consecutive image positions", [[maxsim(a, b) for b in consecutive] for a in q])
+    if compare:
+        compare(q, p_inputs)
     result = {
         "queries": QUERIES,
         "query_tokens": [i["input_ids"][0].tolist() for i in q_inputs],
@@ -135,15 +215,13 @@ def reference(name):
         "page_vectors": [[r(v) for v in e[::ROW_STEP]] for e in p],
         "scores": [[round(s, 5) for s in row] for row in scores],
     }
-    if modernvbert:
-        d_inputs = [processor.tokenizer(t, return_tensors="pt") for t in QUERIES]
-        result["document_tokens"] = [i["input_ids"][0].tolist() for i in d_inputs]
-        result["document_vectors"] = [[r(v) for v in embed({k: v for k, v in i.items() if k != "token_type_ids"})] for i in d_inputs]
+    if documents:
+        documents(result)
     with open(os.path.join(OUT, f"visual-{name}.json"), "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
     print("wrote", name, [len(t) for t in result["page_tokens"]])
 
 
-for n in ["colpali-v1.3-hf", "colqwen2-v1.0-hf", "colqwen2.5-v0.2-hf", "colmodernvbert-hf"]:
+for n in ["colpali-v1.3-hf", "colqwen2-v1.0-hf", "colqwen2.5-v0.2-hf", "colmodernvbert-hf", "tomoro-colqwen3-embed-4b"]:
     if not ONLY or n in ONLY:
         reference(n)

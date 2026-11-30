@@ -5016,7 +5016,7 @@ are read on the host (1e-5). Max error (MaxSim for ColBERT, weights for sparse; 
 | answerai-colbert-small-v1 | 0.0004 (1.000000) | 0.0003 (1.000000) |
 | GTE-ModernColBERT-v1 | 0.0003 (1.000000) | 0.0003 (1.000000) |
 
-### 35.2 Visual late interaction: ColPali, ColQwen2, ColQwen2.5 and ColModernVBERT (2026-11-30, issues #221, #529, #560)
+### 35.2 Visual late interaction: ColPali, ColQwen2, ColQwen2.5, ColModernVBERT and ColQwen3 (2026-11-30, issues #221, #529, #560, #561)
 
 Document pages as images: `IVisualDocumentEmbedder : IMultiVectorEmbedder` adds `EmbedImagesAsync(images)`; queries and scoring as for ColBERT.
 
@@ -5092,7 +5092,29 @@ into it, transformers loads the result strictly). Other `modernvbert` folders (t
 
 Token ids of queries, text documents and pages are identical. The GPUs were not run (no GPU in that session; follow-up #564, with the catalog entry).
 
-Not done (follow-up issues): Qwen3-VL based retrievers with DeepStack towers (#561), ColQwen2.5 on Vulkan (#562).
+ColQwen3 (#561): TomoroAI/tomoro-colqwen3-embed-4b (Apache-2.0, base Qwen3-VL-4B-Instruct; the 8b has the same layout) is `colqwen3` with
+remote code (`modeling_colqwen3.py`, `processing_colqwen3.py`), read without running it. `VisualRetrievalHfMapping` builds the `qwen3_vl` config
+the remote code builds from the top-level `text_config` / `vision_config` and maps `vlm.model.*` through `Qwen3VlHfMapping`.
+
+- Prompts: pages `visual_prompt_prefix` + `visual_prompt_suffix` (the ColQwen2 page prompt), queries `query_prefix` ("") + text + ten
+  `<|endoftext|>`, without a newline. Pages are resized to at most `max_num_visual_tokens` (1280) merged patches.
+- DeepStack: the tower's three DeepStack blocks travel in the media rows of the packed `embed` graph ([T, H·4]) and are added to the hidden state
+  after decoder layers 0-2 at the image rows, as in the chat graph (`DecoderGraphBuilder.VisualDeepstackLayers`). The tower's hyper-parameters must
+  be in the model's own source (an mmproj tower is refused for visual retrievers).
+- Positions: M-RoPE from `get_rope_index`, as the remote code gets them (it passes `mm_token_type_ids` to Qwen3-VL).
+- Reference: transformers 5.24 has no `colqwen3`, so `make_visual_retrieval_reference.py` rebuilds the remote code's forward on transformers'
+  `Qwen3VLModel` (the checkpoint's tensors, `embedding_proj_layer`, L2 norm) and its processor (Qwen2VLImageProcessorFast, the prompt above).
+
+| Model | Run | Query min cos | Page min / mean cos | Min cos, page without resize | Max MaxSim error |
+|---|---|---|---|---|---|
+| tomoro-colqwen3-embed-4b | CPU | 1.000000 | 0.999988 / 1.000000 | 1.000000 | 0.0005 |
+| tomoro-colqwen3-embed-4b | CUDA, F32 products | 1.000000 | 0.999987 / 1.000000 | 1.000000 | 0.0005 |
+| tomoro-colqwen3-embed-4b | CUDA, default (HF folder and `.slm`) | 0.999996 | 0.999445 / 0.999981 | 0.999995 | 0.0026 |
+
+RTX PRO 4500 (68a2a82ba96a, CUDA; Vulkan not run there). Token ids are identical and every query ranks its own page first (MaxSim 11.8-13.9 against
+3.5-5.6). Unlike ColQwen2, the default F16 products move no page row noticeably.
+
+Not done (follow-up issues): the `qwen3_vl`-typed retrievers (SauerkrautLM-ColQwen3, ColQwen3-VL-Embedding, colqwen3-v0.2; #571), ColQwen2.5 on Vulkan (#562).
 
 ## 36. 3D: TripoSR (2026-11-28, issue #27)
 

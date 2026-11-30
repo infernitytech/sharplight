@@ -5,7 +5,7 @@ using Sharplight.Vision;
 namespace Sharplight.Embeddings.Tests;
 
 /// <summary>
-/// Visual late interaction (ColPali, ColQwen2, ColQwen2.5, ColModernVBERT) against transformers (Fixtures/visual-*.json from
+/// Visual late interaction (ColPali, ColQwen2, ColQwen2.5, ColModernVBERT, ColQwen3 with its DeepStack tower) against transformers (Fixtures/visual-*.json from
 /// Fixtures/make_visual_retrieval_reference.py, CPU f32): identical token ids of queries and pages, per-vector cosine, MaxSim scores of every
 /// query against every page. Skipped when a model is missing.
 /// </summary>
@@ -22,6 +22,8 @@ public class VisualRetrievalTests
     private const string ColQwen2 = "colqwen2-v1.0-hf";
     private const string ColQwen25 = "colqwen2.5-v0.2-hf";
     private const string ColModernVBert = "colmodernvbert-hf";
+    // TomoroAI's remote-code colqwen3 (Qwen3-VL-4B: DeepStack blocks added after the first three decoder layers).
+    private const string ColQwen3 = "tomoro-colqwen3-embed-4b";
     // The release (sentence-transformers layout); colmodernvbert-hf is the same weights in transformers' layout and has the references.
     private const string ColModernVBertMerged = "colmodernvbert-merged";
 
@@ -35,6 +37,7 @@ public class VisualRetrievalTests
         { ColQwen25, "hf", "cpu" }, { ColQwen25, "hf", "vulkan" }, { ColQwen25, "hf", "vulkan-f32" }, { ColQwen25, "slm", "vulkan" },
         { ColModernVBert, "hf", "cpu" }, { ColModernVBertMerged, "hf", "cpu" }, { ColModernVBertMerged, "slm", "cpu" },
         { ColModernVBertMerged, "hf", "vulkan" }, { ColModernVBertMerged, "hf", "vulkan-f32" }, { ColModernVBertMerged, "slm", "vulkan" },
+        { ColQwen3, "hf", "cpu" }, { ColQwen3, "hf", "vulkan" }, { ColQwen3, "hf", "vulkan-f32" }, { ColQwen3, "slm", "vulkan" },
     };
 
     private static ImageInput Page(int index)
