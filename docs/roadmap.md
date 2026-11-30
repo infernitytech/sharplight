@@ -544,4 +544,6 @@ llama.cpp's ARM CPU and Adreno OpenCL backends. Not started.
   profiles of known NVIDIA GPU models built without the device (`IKnownDeviceCatalog`, `precompile --profile cuda:rtx-4090`, #34).
   Open: driver-independent cubins compiled offline for a known model's real architecture, known Apple GPU families for Metal,
   choosing a known device in Studio's precompile dialog (follow-up issues of #34).
-- Known flake: an occasional `vkCreateDevice` failure when tests create devices in parallel.
+- Known flake: an occasional `vkCreateDevice` failure when tests create devices in parallel. Mitigated (#35): device creation and
+  teardown are serialized process-wide and transient `vkCreateDevice` failures are retried (`VulkanDevice.CreateDeviceSerialized`,
+  `DeviceLifetimeTests.OpenAndDisposeDevicesInParallel`); open until the stress run confirms it on NVIDIA and RADV (follow-up of #35).
