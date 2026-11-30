@@ -32,6 +32,19 @@ public static class ModelPackageReader
         fs.Seek(index.Offset, SeekOrigin.Begin);
         var weights = WeightIndexCodec.Read(reader, length);
 
+        // The same weights without bytes, with those the file stores as a codebook form only.
+        var detached = weights.ToDictionary(
+            w => w.Name,
+            w => new WeightInfo { Name = w.Name, Type = w.Type, Shape = w.Shape, Source = new DetachedWeightSource(w.ByteSize) },
+            StringComparer.Ordinal);
+        var codebookWeights = new List<PackageCodebookWeightInfo>();
+        foreach (var s in sections.Where(s => s.Kind == PackageSectionKind.WeightCodebooks))
+        {
+            fs.Seek(s.Offset, SeekOrigin.Begin);
+            codebookWeights.AddRange(WeightCodebookCodec.Apply(reader, detached).Select(w => new PackageCodebookWeightInfo(
+                w.Name, w.Type, w.Shape, w.Codebook!.Codes.Name, w.Codebook.Codebooks.Name, w.Codebook.Scales.Name)));
+        }
+
         var definitionSection = sections.Single(s => s.Kind == PackageSectionKind.Definition);
         fs.Seek(definitionSection.Offset, SeekOrigin.Begin);
         var definitionBytes = reader.ReadBytes(checked((int)definitionSection.Length));
@@ -65,17 +78,18 @@ public static class ModelPackageReader
             version,
             [.. sections.Select(s => new PackageSectionInfo(s.Tag, s.Name, s.Offset, s.Length))],
             weights,
+            codebookWeights,
             attachments,
             artifactSets,
             CompactedSize(sections),
             tableOffset,
             tableLength,
-            () => DecodeDefinition(definitionBytes, weights, definitionSection.Name, description, attachments));
+            () => DecodeDefinition(definitionBytes, detached, definitionSection.Name, description, attachments));
     }
 
     /// <summary>
     /// The kind tags of every section kind the format defines, in kind-number order: <c>DEFN</c>, <c>WIDX</c>, <c>WDAT</c>,
-    /// <c>KSET</c> (version 1), <c>ARTS</c>, <c>DESC</c>, <c>ATCH</c>, <c>WLAY</c> and <c>WACT</c>. A <see cref="PackageSectionInfo.Kind"/> that is not in this list is a section of a
+    /// <c>KSET</c> (version 1), <c>ARTS</c>, <c>DESC</c>, <c>ATCH</c>, <c>WLAY</c>, <c>WACT</c> and <c>WCBK</c>. A <see cref="PackageSectionInfo.Kind"/> that is not in this list is a section of a
     /// newer format version (its number), which readers skip.
     /// </summary>
     public static IReadOnlyList<string> SectionKinds { get; } =
@@ -84,13 +98,9 @@ public static class ModelPackageReader
     /// <summary>Bytes of one section table entry without its name: kind, name length, offset and length.</summary>
     private const int SectionTableEntryBytes = 24;
 
-    private static DefinitionInfo DecodeDefinition(byte[] bytes, IReadOnlyList<PackageWeightInfo> weights, string sectionName,
+    private static DefinitionInfo DecodeDefinition(byte[] bytes, IReadOnlyDictionary<string, WeightInfo> detached, string sectionName,
         ModelDescription? description, IReadOnlyList<PackageAttachmentInfo> attachments)
     {
-        var detached = weights.ToDictionary(
-            w => w.Name,
-            w => new WeightInfo { Name = w.Name, Type = w.Type, Shape = w.Shape, Source = new DetachedWeightSource(w.ByteSize) },
-            StringComparer.Ordinal);
         using var reader = new BinaryReader(new MemoryStream(bytes, writable: false), Encoding.UTF8);
         var detachedAttachments = attachments.ToDictionary(a => a.Name, a => (IWeightSource)new DetachedWeightSource(a.Length), StringComparer.Ordinal);
         return new DefinitionInfo(DefinitionCodec.Read(reader, detached, [], sectionName, description, detachedAttachments));

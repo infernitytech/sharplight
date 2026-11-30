@@ -49,6 +49,19 @@ internal sealed class HfIntegerLayout
     /// </summary>
     public bool Affine { get; init; }
 
+    /// <summary>
+    /// For <see cref="Affine"/> layouts: what is subtracted from the unsigned code, value = scale * (code - offset) + bias (torchao's tinygemm
+    /// format, 8). The folded bias - offset * scale is rounded to f16 (<see cref="HfAffineWeights"/>); the layout's <see cref="ScalesFitHalf"/>
+    /// decides whether that is acceptable (torchao: every folded bias finite in f16).
+    /// </summary>
+    public int CodeOffset { get; init; }
+
+    /// <summary>
+    /// A factor per column that the library applies to the product's input (torchao <c>act_pre_scale</c>), or null. It is folded into the
+    /// weight, which is then decoded to BF16.
+    /// </summary>
+    public float[]? ColumnScales { get; init; }
+
     /// <summary>Groups per row.</summary>
     public long Groups => (Columns + GroupSize - 1) / GroupSize;
 }

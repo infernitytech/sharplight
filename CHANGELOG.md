@@ -5,6 +5,22 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+Per-token detokenization of ▁ vocabularies with a dummy space prefix (#524):
+
+- `--trace` streams its text through `StreamingDecoder`, and `--logits` and serving logprobs render a token's own text
+  (`TokenBytes`, " Paris") instead of `Decode([id])`, which dropped every token's space ("Paris.ThecapitalofGermany…").
+
+Act-order Marlin and AWQ exllama checkpoints (#184):
+
+- Hugging Face import of GPTQ-Marlin repacks with act-order (`desc_act`, `g_idx_sort_indices`), kept as `q4z_*` / `q8z_*` with the input
+  gathered in sorted order, and of AutoAWQ `version exllama` checkpoints (GEMM layout, or the ExLlama post-init repack).
+
+torchao int4 and intx checkpoints (#185, #523):
+
+- Hugging Face import of `Int4WeightOnlyConfig` (`plain`, `tile_packed_to_4d`), `Float8DynamicActivationInt4WeightConfig` (`plain`),
+  `IntxWeightOnlyConfig` and `Int8DynamicActivationIntxWeightConfig` safetensors, per-module configs (`FqnToConfig`) and AWQ pre-scales.
+- CPU-packed int4 (`Int4WeightOnlyOpaqueTensorConfig`, AMD's `*-w4a16-asym-torchao-*`); the packing CPU's nibble order is found from the codes.
+
 Feature toggles in the tools and over segment workers (#494):
 
 - `--toggle NAME=VALUE` (CLI, AgentHost, bench tools), Studio's engine toggles, `FeatureToggles.IsValidName` / `ParseAssignment`;

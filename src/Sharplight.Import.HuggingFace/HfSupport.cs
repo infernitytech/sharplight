@@ -69,9 +69,9 @@ public static class HfSupport
     /// <summary>
     /// The checkpoint's quantization method and whether the importer reads it. Read: FP8 (<c>fp8</c> block scales, <c>mxfp8</c> E8M0 scales per 32 values, compressed-tensors
     /// with 8-bit float weights, ModelOpt <c>FP8</c>), NVFP4 (ModelOpt, compressed-tensors), MXFP4 (compressed-tensors; <c>mxfp4</c>
-    /// for gpt-oss, AMD Quark), GPTQ (2, 3, 4 and 8 bits), AWQ (<c>gemm</c> / <c>gemv</c> / <c>gemv_fast</c> / <c>marlin</c>), GPTQ Marlin, compressed-tensors integer weights,
-    /// bitsandbytes (NF4, FP4, LLM.int8), HQQ, EETQ, optimum-quanto, torchao int8 / float8, MLX quantization (affine and the <c>mxfp4</c> / <c>nvfp4</c> / <c>mxfp8</c> modes), AutoRound (GPTQ / AWQ packings)
-    /// and AQLM, HIGGS, VPTQ, EXL2, EXL3, SpQR, FP-Quant (dequantized while read). Not read: torchao int4 / intx, act-order Marlin and other framework-specific layouts.
+    /// for gpt-oss, AMD Quark), GPTQ (2, 3, 4 and 8 bits), AWQ (<c>gemm</c> / <c>gemv</c> / <c>gemv_fast</c> / <c>marlin</c> / <c>exllama</c>), GPTQ Marlin (also act-order), compressed-tensors integer weights,
+    /// bitsandbytes (NF4, FP4, LLM.int8), HQQ, EETQ, optimum-quanto, torchao int8 / float8 / int4 / intx, MLX quantization (affine and the <c>mxfp4</c> / <c>nvfp4</c> / <c>mxfp8</c> modes), AutoRound (GPTQ / AWQ packings)
+    /// and AQLM, HIGGS, VPTQ, EXL2, EXL3, SpQR, FP-Quant (dequantized while read). Not read: torchao NF4 and other framework-specific layouts.
     /// </summary>
     /// <param name="configJson">The text of <c>config.json</c> (its <c>quantization_config</c>).</param>
     /// <param name="quantizationConfigJson">The text of <c>hf_quant_config.json</c> when the checkpoint has one (ModelOpt), else null.</param>
@@ -203,43 +203,34 @@ public static class HfSupport
     }
 
     /// <summary>
-    /// torchao: the <c>Int8WeightOnlyConfig</c> / <c>Int8DynamicActivationInt8WeightConfig</c> and <c>Float8WeightOnlyConfig</c> /
-    /// <c>Float8DynamicActivationFloat8WeightConfig</c> tensors (<see cref="HfTorchAoLayouts"/>); int4 / intx / NF4 and the string quant types of
-    /// older torchao releases are not read.
+    /// torchao: the int8, float8, intx and int4 configs whose tensors <see cref="HfTorchAoLayouts"/> reads (int4 in the <c>plain</c> and
+    /// <c>tile_packed_to_4d</c> packing formats, intx in <c>unpacked_to_int8</c>; version 2 configs; int4 packed for CPUs), alone or combined by module name. The NF4
+    /// and preshuffled tensors, CPU tensors for dynamic activations and the string quant types of older torchao releases are not read.
     /// </summary>
     private static HfQuantizationSupport TorchAo(JsonElement settings)
     {
-        var types = new SortedSet<string>(StringComparer.Ordinal);
-        bool read = settings.TryGetProperty("quant_type", out var quantType) && quantType.ValueKind == JsonValueKind.Object;
-        if (read)
+        if (!settings.TryGetProperty("quant_type", out var quantType) || quantType.ValueKind != JsonValueKind.Object)
         {
-            foreach (var entry in quantType.EnumerateObject())
-            {
-                string? type = entry.Value.ValueKind == JsonValueKind.Object ? String(entry.Value, "_type") : null;
-                types.Add(type ?? entry.Value.ToString());
-                read &= type is "Int8WeightOnlyConfig" or "Int8DynamicActivationInt8WeightConfig" or "Float8WeightOnlyConfig"
-                    or "Float8DynamicActivationFloat8WeightConfig";
-            }
-        }
-        else
-        {
-            types.Add(settings.TryGetProperty("quant_type", out var legacy) ? legacy.ToString() : "unknown");
+            string legacy = quantType.ValueKind == JsonValueKind.Undefined ? "unknown" : quantType.ToString();
+            return new HfQuantizationSupport($"torchao ({legacy})", SupportLevel.Unsupported);
         }
 
-        return new HfQuantizationSupport($"torchao ({string.Join(", ", types)})", read ? SupportLevel.Supported : SupportLevel.Unsupported);
+        var configs = HfTorchAoConfig.All(settings);
+        var types = new SortedSet<string>(configs.Select(c => c.Name), StringComparer.Ordinal);
+        return new HfQuantizationSupport($"torchao ({string.Join(", ", types)})",
+            configs.Count > 0 && configs.All(c => c.IsRead) ? SupportLevel.Supported : SupportLevel.Unsupported);
     }
 
     /// <summary>
     /// GPTQ: 2, 3, 4 and 8-bit codes in the <c>gptq</c> / <c>gptq_v2</c> layouts (<see cref="HfGptqLayouts"/>), and 4 / 8-bit Marlin repacks
-    /// without act-order (<see cref="HfMarlinLayouts"/>).
+    /// with or without act-order (<see cref="HfMarlinLayouts"/>).
     /// </summary>
     private static HfQuantizationSupport Gptq(string method, JsonElement settings)
     {
         int bits = HfPackedBits.Int(settings, "bits", 4);
         string format = String(settings, "checkpoint_format") ?? "gptq";
         bool marlin = HfMarlinLayouts.IsMarlin(settings);
-        bool actOrder = settings.TryGetProperty("desc_act", out var desc) && desc.ValueKind == JsonValueKind.True;
-        bool read = marlin ? bits is 4 or 8 && !actOrder : bits is 2 or 3 or 4 or 8 && format is "gptq" or "gptq_v2";
+        bool read = marlin ? bits is 4 or 8 : bits is 2 or 3 or 4 or 8 && format is "gptq" or "gptq_v2";
         return new HfQuantizationSupport(string.Create(CultureInfo.InvariantCulture, $"{method} ({(marlin ? "marlin, " : "")}{bits}-bit)"),
             read ? SupportLevel.Supported : SupportLevel.Unsupported);
     }
@@ -261,13 +252,14 @@ public static class HfSupport
 
     /// <summary>
     /// AWQ: 4-bit codes in the <c>gemm</c>, <c>gemv</c> (<see cref="HfAwqLayouts"/>), <c>gemv_fast</c> (<see cref="HfAwqGemvFastLayouts"/>) and
-    /// <c>marlin</c> (<see cref="HfMarlinLayouts"/>) layouts.
+    /// <c>marlin</c> (<see cref="HfMarlinLayouts"/>) layouts, and <c>exllama</c> (AutoAWQ's ExLlama version: GEMM-layout files, or the
+    /// layout its ExLlama post-init repacks them into; <see cref="HfAwqLayouts"/>).
     /// </summary>
     private static HfQuantizationSupport Awq(string method, JsonElement settings)
     {
         int bits = HfPackedBits.Int(settings, "bits", HfPackedBits.Int(settings, "w_bit", 4));
         string version = (String(settings, "version") ?? "gemm").ToLowerInvariant();
-        bool read = bits == 4 && version is "gemm" or "gemv" or "gemv_fast" or "marlin";
+        bool read = bits == 4 && version is "gemm" or "gemv" or "gemv_fast" or "marlin" or "exllama";
         return new HfQuantizationSupport($"{method} ({version})", read ? SupportLevel.Supported : SupportLevel.Unsupported);
     }
 

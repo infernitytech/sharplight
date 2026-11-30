@@ -109,7 +109,7 @@ public sealed class TaskModel : IDisposable
         var model = new TaskModel(definition, source, options, loader.Architectures);
         options.Log?.Invoke($"Loaded {definition.Name} ({definition.Architecture}, {model.Description.Kind}, components "
             + $"{string.Join(", ", model.Description.Components.Select(c => c.Role))}): {definition.Weights.Count} tensors, "
-            + $"{definition.Weights.Values.Sum(w => w.ByteSize) / 1e9:F2} GB [{stopwatch.ElapsedMilliseconds} ms]");
+            + $"{definition.WeightBytes / 1e9:F2} GB [{stopwatch.ElapsedMilliseconds} ms]");
         return model;
     }
 

@@ -18,6 +18,7 @@ internal sealed unsafe class SafetensorsFile : IDisposable
     private byte* _base;
     private TorchCheckpointFile? _torch;
     private readonly Dictionary<string, SafetensorsTensor> _tensors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _metadata = new(StringComparer.Ordinal);
 
     /// <summary>The path the file was opened from.</summary>
     public string Path { get; }
@@ -27,6 +28,9 @@ internal sealed unsafe class SafetensorsFile : IDisposable
 
     /// <summary>The tensors of this file by name.</summary>
     public IReadOnlyDictionary<string, SafetensorsTensor> Tensors => _tensors;
+
+    /// <summary>The <c>__metadata__</c> entries of the header (empty when there are none, and for PyTorch checkpoints).</summary>
+    public IReadOnlyDictionary<string, string> Metadata => _metadata;
 
     /// <summary>The start of the mapping; throws <see cref="ObjectDisposedException"/> after disposal.</summary>
     internal byte* BasePointer
@@ -75,6 +79,13 @@ internal sealed unsafe class SafetensorsFile : IDisposable
                 if (property.Name != "__metadata__")
                 {
                     _tensors[property.Name] = ParseTensor(property, dataLength);
+                }
+                else if (property.Value.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var entry in property.Value.EnumerateObject().Where(e => e.Value.ValueKind == JsonValueKind.String))
+                    {
+                        _metadata[entry.Name] = entry.Value.GetString()!;
+                    }
                 }
             }
         }
