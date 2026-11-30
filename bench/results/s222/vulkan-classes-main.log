@@ -1,0 +1,9 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+  Discovering: Sharplight.Vulkan.Tests
+  Discovered:  Sharplight.Vulkan.Tests
+  Starting:    Sharplight.Vulkan.Tests
+    Sharplight.Vulkan.Tests.MatMulTests.StreamKMatchesTileWalkBitwise [SKIP]
+      Tests CUDA kernels; the provider under test is vulkan
+  Finished:    Sharplight.Vulkan.Tests (ID = '5c83c914bc0629d54c9a7a3d3db4b2297203010d6597abbf09e2ba5b74937ec0')
+=== TEST EXECUTION SUMMARY ===
+   Sharplight.Vulkan.Tests  Total: 261, Errors: 0, Failed: 0, Skipped: 1, Not Run: 0, Time: 340.730s

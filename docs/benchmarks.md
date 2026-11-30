@@ -26621,7 +26621,7 @@ Kernel check (`SplitHalfGemmTests.MarkedHalfWeights`, gated FFN + biased project
 marked f16 / bf16 at 40 rows 2.1e-4 → 0 / 5e-8; at 700 rows with K = 992 (no native GEMM) 0 / 5e-8, unmarked 2.1e-4. At 700 rows with
 K = 1024, marked products stay on the native GEMM (2.1e-4 = unmarked) by intent; with reduced precision the mark is ignored. Before the
 change the 40-row case was already 1.8e-7 on CUDA (SIMT); on Vulkan the split form replaces the SIMT GEMM (2-4x faster for these shapes in
-§208.2's micro bench). Vulkan was not measured: the NVIDIA Vulkan ICD does not initialize in this host's container (follow-up issue).
+§208.2's micro bench). Vulkan was not measured there (the NVIDIA Vulkan ICD does not initialize in that host's container): §222.1.
 CUDA `Sharplight.Vulkan.Tests` classes ActivationPrecision, DualGemm, MatMulEpilogue, MatMul, NormHalfCopy, NormSplitCopy, SimtGemm,
 SkinnyGemm, SplitHalfGemm, RowsSplit: 360 / 360 pass.
 
@@ -26633,6 +26633,39 @@ SHARPLIGHT_ZIMAGE_F16=cuda SHARPLIGHT_TEST_CUDA=1 SHARPLIGHT_TEST_LOG=1 \
 (`~/models/zimage/gguf/z-image-turbo-F16.gguf` from unsloth/Z-Image-Turbo-GGUF and the `text_encoder` / `vae` folders of
 Tongyi-MAI/Z-Image-Turbo in `~/models/zimage/Z-Image-Turbo`; `SHARPLIGHT_ZIMAGE_F16=vulkan` for Vulkan, `_SIZE` for other sizes.) Raw
 logs: `bench/results/s222`.
+
+### 222.1 NVIDIA Vulkan (RTX 4090): Z-Image-Turbo F16 passes -34 % at 512², -28 % at 1024², same error (#454)
+
+RTX 4090, Vulkan (driver 610.57.04), Ryzen 9 7950X. `before` = fc5c36bc9 (the parent of #420, plus #420's two test files), `after` =
+92b720037 (#420 itself), `main` = e9f74c984. Two rounds, build order swapped in round 2; all four measured passes of both rounds:
+
+| image | build | relative RMS from the CPU | max | GPU ms per pass (round 1 / round 2) |
+|---|---|---|---|---|
+| 512² | before | 8.16e-4 | 3.74e-2 | 301.5-302.0 / 302.7-303.5 |
+| 512² | after | 8.21e-4 | 3.76e-2 | 200.1-200.4 / 200.2-200.4 |
+| 512² | main | 8.24e-4 | 3.88e-2 | 201.6-202.0 / 201.6-201.9 |
+| 1024² | before | 7.11e-4 | 2.05e-2 | 920.5-921.0 / 924.6-925.0 |
+| 1024² | after | 7.14e-4 | 2.11e-2 | 666.1-667.3 / 665.5-667.4 |
+| 1024² | main | 7.08e-4 | 2.11e-2 | 666.8-667.6 / 666.4-667.9 |
+
+The pass is 34 % / 28 % faster than with the marked products on the SIMT GEMM. The error moves by at most 1 %, up or down, as
+expected with f32-accurate marked products on either side. Vulkan has no native f16 GEMM to fall back on, so every marked prompt-sized product
+runs the split form here, and the CUDA trade of §222 (split-f16 slower than the hand-written f16 GEMM) does not apply. `main` is
+0.7 % slower than `after` at 512² and equal at 1024² (not investigated).
+
+`SplitHalfGemmTests.MarkedHalfWeights` on Vulkan, relative RMS of the marked graph from the f32-weight graph:
+
+| case | before | after = main |
+|---|---|---|
+| f16, 1 row, K 1024 | 0 | 0 |
+| f16 / bf16, 40 rows, K 1024 | 1.9e-7 / 1.8e-7 | 7.7e-8 / 7.7e-8 |
+| f16 / bf16, 700 rows, K 992 | 4.8e-7 / 4.8e-7 | 0 / 4.9e-8 |
+| f16, 700 rows, K 1024 | 4.9e-7 | 0 |
+| f16, 700 rows, K 1024, reduced precision (mark ignored) | 2.1e-4 | 2.1e-4 |
+
+Unmarked is 2.1e-4 wherever it has more than one row. On `main`, SplitHalfGemm, MatMul, DualGemm and MatMulEpilogue:
+261 tests, 260 pass, 1 skipped (CUDA only). Raw logs: `bench/results/s222/*vulkan*`, script `run_vulkan.sh` (first argument: the main
+checkout, second: the output folder; `SHARPLIGHT_VK_DEVICES=1` was the assigned GPU).
 
 ## 223. Blackwell's Q4_K / Q5_K int8 MMA GEMM threshold on the 188-SM RTX PRO 6000: 65 rows loses 3-18 % of prefill at 66-80 tokens, wins 9-11 % from 112; now 96 rows above 128 SMs (2026-11-30)
 
