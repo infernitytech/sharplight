@@ -133,6 +133,21 @@ public sealed partial class GraphLowerer
         // From storeMin rows the pair stores the E4M3 rows of its readers instead (its own launch below).
         long storeMin = rowsMax >= nativeMin && NativeFp8TensorCopies && UseNativeFp8Gemm(weightA.Type, n, k)
             ? Fp8StoreMinRows(output, y, n, cudaEpilogue) : long.MaxValue;
+        // The store runs on the 128-row tiles of gemm_fp8_tma.cu, the f32 form on the tile height of the separate GEMMs (#144), whose
+        // 64-row tiles (gemm_fp8_native.cu) round differently: the store serves only the batches from storeMin that take 128-row tiles,
+        // so that its codes stay those quantize_fp8 writes from the f32 outputs (#547: 1,024 rows of [1024 -> 512] took 64-row tiles on
+        // the 82 SMs of an RTX PRO 4500, the store 128-row ones). The readers take the stored rows from one row count on, so the store
+        // starts after the last batch with 64-row tiles. The choice depends on the 64- and 128-row tile counts only, so it is the same
+        // within each 64-row band (64 m, 64 m + 64].
+        for (long r = rowsMax; r >= storeMin && storeMin != long.MaxValue; r = (r - 1) / 64 * 64)
+        {
+            if (NativeFp8TileRows(r, n, k, dual: true) != NativeFp8Tile)
+            {
+                storeMin = r + 1;
+                break;
+            }
+        }
+
         if (storeMin > rowsMax)
         {
             storeMin = long.MaxValue;

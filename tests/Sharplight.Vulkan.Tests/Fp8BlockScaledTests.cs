@@ -234,13 +234,16 @@ public sealed class Fp8BlockScaledTests
             var modes = Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.RegisterReallocation) ? new[] { "0", "1" } : new[] { "1" };
             foreach (var mode in modes)
             {
-                // The copy warpgroup is opt-in (SHARPLIGHT_FP8_WG=1, benchmarks.md section 92).
-                RunChild([nameof(MlpOutput)], new() { ["SL_TEST_FP8_OUT"] = Path.Combine(dir, "store" + mode), [Switch] = mode, ["SHARPLIGHT_FP8_WG"] = "1" }, 2);
-                RunChild([nameof(MlpOutput)], new() { ["SL_TEST_FP8_OUT"] = Path.Combine(dir, "separate" + mode), [Switch] = mode, ["SHARPLIGHT_FP8_QSTORE_MIN_ROWS"] = "0", ["SHARPLIGHT_FP8_WG"] = "1" }, 2);
+                // The copy warpgroup is opt-in (SHARPLIGHT_FP8_WG=1, benchmarks.md section 92). The store serves only batches on 128-row
+                // tiles, which the tile estimate may not choose for this small MLP on every SM count (1,024 rows of [1024 -> 512] take 64-row
+                // tiles on the 82 SMs of an RTX PRO 4500, #547): a low tall-tile cost makes every run take them, so the store runs.
+                const string Tall = "SHARPLIGHT_FP8_TALL_COST";
+                RunChild([nameof(MlpOutput)], new() { ["SL_TEST_FP8_OUT"] = Path.Combine(dir, "store" + mode), [Switch] = mode, ["SHARPLIGHT_FP8_WG"] = "1", [Tall] = "0.01" }, 2);
+                RunChild([nameof(MlpOutput)], new() { ["SL_TEST_FP8_OUT"] = Path.Combine(dir, "separate" + mode), [Switch] = mode, ["SHARPLIGHT_FP8_QSTORE_MIN_ROWS"] = "0", ["SHARPLIGHT_FP8_WG"] = "1", [Tall] = "0.01" }, 2);
                 if (mode == "0")
                 {
                     // The 9-warp form (no store): the copy warpgroup's products are the same bit for bit.
-                    RunChild([nameof(MlpOutput)], new() { ["SL_TEST_FP8_OUT"] = Path.Combine(dir, "nine0"), [Switch] = mode, ["SHARPLIGHT_FP8_WG"] = "0" }, 2);
+                    RunChild([nameof(MlpOutput)], new() { ["SL_TEST_FP8_OUT"] = Path.Combine(dir, "nine0"), [Switch] = mode, ["SHARPLIGHT_FP8_WG"] = "0", [Tall] = "0.01" }, 2);
                 }
 
                 foreach (int t in new[] { 300, 1024 })
