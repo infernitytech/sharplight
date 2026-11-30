@@ -318,9 +318,10 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
     resnet50 b8 1.04x (fast precision closes all of them). The split GEMM's three products cost about 1.5x by
     construction. LayerNorms write the split activations themselves and short rows take a narrow split pass (§211: convnext b8
     -3.5 %, vit -1 % on CUDA); GELU outputs (GEMM epilogues) still split in a pre-pass, about 2 % of the time;
-  - TensorRT against fast precision (§37): convnext 1.38x (LayerNorm, the split pre-pass, a residual add through a
-    transpose), mobilesam 1.31x, ssd-10 1.20x, yolov10n 1.13x, mobilenetv2 b8 1.09x. The fast 3x3 conv reaches 45-55
-    TFLOPS against the GEMM's 96: next are a double-buffered conv pipeline and NHWC activations;
+  - TensorRT against fast precision (§37, re-measured on CUDA in §213): convnext 1.11-1.16x, yolov10n 1.17x, mobilenetv2 1.11-1.14x,
+    resnet50 b8 1.07x (mobilesam 1.31x, ssd-10 1.20x in §37). A double-buffered conv_cm and 128 x 64 tiles for its scaled form
+    measured slower (§213, patch kept). The headroom is channels-last activations with per-item exponents (reduced precision's
+    conv_cl: resnet50 b8 1.59 vs 2.13 ms; #434). yolov10n's single-row TopKs take ~7 % (#435);
   - phi-3.5 q4f16 decode at 1.04x of ORT CUDA on the RTX PRO 4500 (0.83-0.85x on an RTX 4090, §120): the f32-activation
     Q4_0 matvec reads about 520 GB/s; f16 MultiHeadAttention does not take the fused attention (f32 only);
   - strided concatenation slices from Resize (batch-strided) and plain fused elementwise kernels (any outer strides, §120)
