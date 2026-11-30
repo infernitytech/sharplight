@@ -17,27 +17,28 @@ namespace Sharplight.Families.Tests;
 /// </summary>
 public class VerificationRowInvarianceTests(ITestOutputHelper output)
 {
-    private const int Drafts = 3;
-
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     /// <summary>
-    /// Model, whether it is large, and the prompt length: Q8_0 runs few-row batches on the integer-dot matvec, Q4_K_M (Q4_K and
-    /// Q6_K; unsloth/Qwen3-0.6B-GGUF) single rows too, FP8 few-row batches on the skinny GEMM, and the 27B has recurrent (gated
+    /// Model, whether it is large, the prompt length and the drafts per step (5 and 6: verification rows past the 4 rows
+    /// Q8_0's plain int-dot matvec stops at, #440): Q8_0 runs few-row batches on the integer-dot matvec, Q4_K_M (Q4_K and Q6_K; unsloth/Qwen3-0.6B-GGUF) single rows too, FP8 few-row batches on the skinny GEMM, and the 27B has recurrent (gated
     /// delta rule) layers; the 700-token prompts are prefilled in two chunks.
     /// </summary>
-    public static TheoryData<string, bool, int> Models() => new()
+    public static TheoryData<string, bool, int, int> Models() => new()
     {
-        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", false, 40 },
-        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 40 },
-        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 700 },
-        { "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8_0.gguf", true, 700 },
-        { "hf-vllm/Qwen3.8-27B-FP8", true, 700 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", false, 40, 3 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", false, 40, 5 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", false, 40, 6 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 40, 3 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 40, 6 },
+        { "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", false, 700, 3 },
+        { "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8_0.gguf", true, 700, 3 },
+        { "hf-vllm/Qwen3.8-27B-FP8", true, 700, 3 },
     };
 
     [Theory]
     [MemberData(nameof(Models))]
-    public void VerificationRows_MatchSingleRowSteps(string file, bool large, int promptLength)
+    public void VerificationRows_MatchSingleRowSteps(string file, bool large, int promptLength, int drafts)
     {
         string path = Path.Combine(Home, "models", file);
         if (!File.Exists(path) && !Directory.Exists(path))
@@ -64,7 +65,7 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
             Devices = [new DeviceSlot { Device = device }], ContextLength = promptLength + 64, MaxBatchTokens = 512, DeviceSampling = false,
         });
         var rng = new Random(3);
-        int[] tokens = [.. Enumerable.Range(0, promptLength + Warm + Steps * (Drafts + 1)).Select(_ => rng.Next(100, 20000))];
+        int[] tokens = [.. Enumerable.Range(0, promptLength + Warm + Steps * (drafts + 1)).Select(_ => rng.Next(100, 20000))];
 
         // Non-speculative generation: the session, prompt in chunks of the batch size, then one row per step.
         var session = new List<float[]>();
@@ -77,10 +78,10 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
             }
         }
 
-        // The speculative decoder: same prompt, then single rows, and then 1 + Drafts rows per step (all drafts kept).
+        // The speculative decoder: same prompt, then single rows, and then 1 + drafts rows per step (all drafts kept).
         var single = new List<float[]>();
         var verify = new List<float[]>();
-        using (var decoder = model.CreateBatchDecoder(1, maxLogitsRows: Drafts + 1, draftTokens: Drafts))
+        using (var decoder = model.CreateBatchDecoder(1, maxLogitsRows: drafts + 1, draftTokens: drafts))
         {
             single.Add(Prefill(decoder, tokens, promptLength));
             for (int i = promptLength; i < tokens.Length; i++)
@@ -95,13 +96,13 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
                 verify.Add(decoder.Step([new SequenceInput(0, tokens.AsMemory(i, 1))])[0].ToArray());
             }
 
-            for (int i = promptLength + Warm; i < tokens.Length; i += Drafts + 1)
+            for (int i = promptLength + Warm; i < tokens.Length; i += drafts + 1)
             {
-                var rows = decoder.Step([new SequenceInput(0, tokens.AsMemory(i, Drafts + 1), LogitsRows: Drafts + 1, Speculative: true)]);
+                var rows = decoder.Step([new SequenceInput(0, tokens.AsMemory(i, drafts + 1), LogitsRows: drafts + 1, Speculative: true)]);
                 // One input: its rows' logits back to back.
                 var all = rows[0].ToArray();
-                int vocab = all.Length / (Drafts + 1);
-                for (int r = 0; r <= Drafts; r++)
+                int vocab = all.Length / (drafts + 1);
+                for (int r = 0; r <= drafts; r++)
                 {
                     verify.Add(all[(r * vocab)..((r + 1) * vocab)]);
                 }

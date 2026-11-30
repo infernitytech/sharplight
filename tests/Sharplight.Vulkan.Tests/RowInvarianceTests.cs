@@ -8,9 +8,9 @@ namespace Sharplight.Vulkan.Tests;
 /// bit-identically to a step of that row alone, as speculative verification needs (its rows must reproduce plain decoding).
 /// Matmuls over every weight format family (f32 matvec formats, the IQ codebook formats, the integer-dot formats whose single rows take the f32 matvec
 /// or the integer-dot matvec, block FP8) and widths that put few-row batches on the int-dot matvec or the skinny GEMM,
-/// single, as fused gate / up pairs and as projections sharing x (q / k / v), and expert-indexed (MoE) matmuls; rows 2-4 against single-row steps over the same rows.
+/// single, as fused gate / up pairs and as projections sharing x (q / k / v), and expert-indexed (MoE) matmuls; steps of 2-4 or 2-8 rows against single-row steps over the same rows.
 /// The f32 matvec writes its sums as an explicit chain of fused multiply-adds, so its variants agree by construction. So does
-/// the integer-dot matvec of the formats whose single rows take it (K-quants, <c>MQ_FMA_CHAIN</c> in <c>mmvq.slang</c>); left
+/// the integer-dot matvec of the formats whose single rows take it (<c>MQ_FMA_CHAIN</c> in <c>mmvq.slang</c>); left
 /// to the driver, its variants that split K over several subgroups contracted differently (q4_k / q5_k [2048→48], q6_k
 /// [5120→1024]); and the RTX 4090's Vulkan driver contracted even the plain single-row expression differently from the explicit
 /// form, so SPIR-V plain compiles take <c>MQ_FMA_CHAIN</c> too (#102).
@@ -19,7 +19,7 @@ public sealed class RowInvarianceTests
 {
     public static IEnumerable<object[]> Cases()
     {
-        foreach (var fmt in new[] { "f32", "f16", "bf16", "q8_0", "q4_k", "q5_k", "q6_k", "f8e4m3_b128", "iq1_s", "iq2_xxs", "iq3_xxs", "iq4_nl", "iq4_xs" })
+        foreach (var fmt in new[] { "f32", "f16", "bf16", "q8_0", "q4_k", "q5_k", "q6_k", "f8e4m3_b128", "iq1_s", "iq2_xxs", "iq3_xxs", "iq4_nl", "iq4_xs", "q4_0", "q5_0", "mxfp4" })
         {
             foreach (var (k, n) in new[] { (1024, 4096), (512, 1024), (2048, 48), (5120, 1101) })
             {
@@ -35,7 +35,7 @@ public sealed class RowInvarianceTests
         var tg = new TG();
         var x = tg.InF("x", TG.T, k);
         tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 0.1f, n, k)));
-        Check(tg, x, k);
+        Check(tg, x, k, rows: 8);
     }
 
     [Theory]
@@ -47,13 +47,13 @@ public sealed class RowInvarianceTests
         var g = tg.B.MatMul(x, tg.RandW("wg", DataType.Get(fmt), 0.1f, n, k));
         var u = tg.B.MatMul(x, tg.RandW("wu", DataType.Get(fmt), 0.1f, n, k));
         tg.B.Output("y", tg.B.Mul(tg.B.Silu(g), u));
-        Check(tg, x, k);
+        Check(tg, x, k, rows: 8);
     }
 
     /// <summary>Shapes for <see cref="SharedInputMatMul"/>: K and the widths of two or three projections of one x.</summary>
     public static IEnumerable<object[]> SharedInputCases()
     {
-        foreach (var fmt in new[] { "f32", "f16", "bf16", "q8_0", "f8e4m3_b128" })
+        foreach (var fmt in new[] { "f32", "f16", "bf16", "q4_0", "q8_0", "f8e4m3_b128" })
         {
             foreach (var (k, widths) in new[] { (5120, "4096,1024,1024"), (2048, "2048,1101"), (1024, "1024,512,256"), (5120, "10240,6144") })
             {
@@ -64,7 +64,7 @@ public sealed class RowInvarianceTests
 
     /// <summary>
     /// Projections sharing x (q / k / v), which single rows and the row-invariant buckets run as one multi-output split-K matvec
-    /// (<c>matvec_sk_multi</c>, #156): each member's rows of 2-8-row (q8_0: 2-4) steps equal its single-row steps, with members at 8 and at
+    /// (<c>matvec_sk_multi</c>, #156): each member's rows of 2-8-row steps equal its single-row steps, with members at 8 and at
     /// 1-2 rows per workgroup and a last member whose width is not a multiple of the rows per workgroup. The default merges up to 2 rows; run it
     /// with <c>SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=8</c> too to cover the 4- and 8-column kernels.
     /// </summary>
@@ -80,7 +80,7 @@ public sealed class RowInvarianceTests
             tg.B.Output($"y{i}", tg.B.MatMul(x, tg.RandW($"w{i}", DataType.Get(fmt), 0.1f, n[i], k)));
         }
 
-        Check(tg, x, k, rows: fmt == "q8_0" ? 4 : 8, widths: n);
+        Check(tg, x, k, rows: 8, widths: n);
     }
 
     /// <summary>
@@ -129,10 +129,13 @@ public sealed class RowInvarianceTests
         Check(tg, x, K);
     }
 
-    /// <summary>Shapes for <see cref="KQuantMatMul"/>: the formats whose single rows take the integer-dot matvec, at widths of every int-dot layout.</summary>
-    public static IEnumerable<object[]> KQuantCases()
+    /// <summary>Shapes for <see cref="IntDotMatMul"/>: the formats whose single rows take the integer-dot matvec, at widths of every int-dot layout.</summary>
+    public static IEnumerable<object[]> IntDotCases()
     {
-        foreach (var fmt in new[] { "q4_k", "q5_k", "q6_k" })
+        foreach (var fmt in new[]
+                 {
+                     "q4_k", "q5_k", "q6_k", "q4_0", "q5_0", "iq4_nl", "mxfp4", "q8_0", "nvfp4", "q4z_g32", "q4z_g128", "q8z_g32", "q8z_g128",
+                 })
         {
             foreach (var (k, n) in new[] { (256, 64), (2048, 48), (2048, 256), (1024, 1536), (4096, 4096), (5120, 1024), (3072, 8192), (12288, 512) })
             {
@@ -142,46 +145,23 @@ public sealed class RowInvarianceTests
     }
 
     /// <summary>
-    /// K-quant weights (integer-dot matvec at every row count, K split over one to four subgroups): rows of 2-4-row steps equal
-    /// single-row steps, and on NVIDIA (Vulkan and CUDA) both equal the single-row steps of a plain compile (what decoding
-    /// without speculation computes), bit for bit. The explicit Vulkan sum is the one the NVIDIA driver makes of the plain
-    /// expression (CUDA keeps the plain sums, which NVRTC contracts alike in every variant); Mesa RADV contracts the plain kernel
-    /// otherwise, so there speculative output on K-quant weights can still leave plain decoding at a near tie.
+    /// Weights whose single rows take the integer-dot matvec (the K-quants, the 32-value block formats, Q8_0 on SPIR-V, the group-scaled
+    /// formats; K split over one to eight subgroups): rows of 2-8-row steps equal single-row steps, and on NVIDIA (Vulkan and CUDA) both
+    /// equal the single-row steps of a plain compile (what decoding without speculation computes), bit for bit. 5-8 rows are where plain
+    /// compiles leave the matvec (Q8_0 on both providers #440, K-quants on CUDA #209); row-invariant ones keep them on its single-row layout.
+    /// Only the explicit sums of <c>MQ_FMA_CHAIN</c> make the Vulkan variants agree (Q4_0, Q5_0 and the zero-point formats differed from
+    /// 2 rows on without it, #440). CUDA keeps the plain sums, which NVRTC contracts alike in every variant; its Q8_0 single rows run the
+    /// f32 matvec, whose plain compile is not compared. Mesa RADV contracts the plain K-quant kernel otherwise, so there speculative
+    /// output on K-quant weights can still leave plain decoding at a near tie.
     /// </summary>
     [Theory]
-    [MemberData(nameof(KQuantCases))]
-    public void KQuantMatMul(string fmt, int k, int n)
+    [MemberData(nameof(IntDotCases))]
+    public void IntDotMatMul(string fmt, int k, int n)
     {
         var tg = new TG();
         var x = tg.InF("x", TG.T, k);
         tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 0.1f, n, k)));
-        Check(tg, x, k, againstPlain: true);
-    }
-
-    /// <summary>Shapes for <see cref="KQuantMatMulEightRows"/>: K-quant widths where CUDA's skinny GEMM takes plain 5-8-row steps.</summary>
-    public static IEnumerable<object[]> KQuantEightRowCases()
-    {
-        foreach (var fmt in new[] { "q4_k", "q6_k" })
-        {
-            foreach (var (k, n) in new[] { (4096, 4096), (5120, 1024), (3072, 8192) })
-            {
-                yield return [fmt, k, n];
-            }
-        }
-    }
-
-    /// <summary>
-    /// K-quant weights with 8 row-invariant rows: plain CUDA compiles give 5-8-row steps to the skinny GEMM (#209), row-invariant ones must
-    /// keep those rows on the integer-dot matvec's single-row layout, so rows of 2-8-row steps still equal single-row steps.
-    /// </summary>
-    [Theory]
-    [MemberData(nameof(KQuantEightRowCases))]
-    public void KQuantMatMulEightRows(string fmt, int k, int n)
-    {
-        var tg = new TG();
-        var x = tg.InF("x", TG.T, k);
-        tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 0.1f, n, k)));
-        Check(tg, x, k, againstPlain: true, rows: 8);
+        Check(tg, x, k, againstPlain: fmt != "q8_0" || TestSwitches.Provider == "vulkan", rows: 8);
     }
 
     /// <summary>

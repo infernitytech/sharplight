@@ -89,6 +89,12 @@ XChunk load_xchunk(uint8_t* x, uint ch)
     return c;
 }
 float dot_chunk(WChunk w, XChunk x, uint ch) { return w.d * x.d * float(dot16(w.q, x.q)); }
+#define ADD_CHUNK_FMA
+float add_chunk_fma(float acc, WChunk w, XChunk x)
+{
+    precise float d = w.d * x.d;
+    return fma(d, float(dot16(w.q, x.q)), acc);
+}
 
 #elif WFMT == FMT_Q4_K || WFMT == FMT_Q5_K
 // Q4_K / Q5_K super-block of 256 values (144 / 176 bytes, 16-byte aligned): chunk i (0..7) holds the 16 quant bytes
@@ -332,8 +338,21 @@ XChunk load_xchunk(uint8_t* x, uint ch)
 }
 #if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
 float dot_chunk(WChunk w, XChunk x, uint ch) { return x.d.x * (w.d * float(dot16(w.lo, x.lo)) + w.d2 * float(dot16(w.hi, x.hi))); }
+#define ADD_CHUNK_FMA
+float add_chunk_fma(float acc, WChunk w, XChunk x)
+{
+    precise float v = w.d * float(dot16(w.lo, x.lo));
+    v = fma(w.d2, float(dot16(w.hi, x.hi)), v);
+    return fma(x.d.x, v, acc);
+}
 #else
 float dot_chunk(WChunk w, XChunk x, uint ch) { return w.d * (x.d.x * float(dot16(w.lo, x.lo) + dot16(w.hi, x.hi)) - w.off * x.d.y); }
+#define ADD_CHUNK_FMA
+float add_chunk_fma(float acc, WChunk w, XChunk x)
+{
+    precise float m = w.off * x.d.y;
+    return fma(w.d, fma(x.d.x, float(dot16(w.lo, x.lo) + dot16(w.hi, x.hi)), -m), acc);
+}
 #endif
 #elif WFMT == FMT_Q8_0 || WFMT == FMT_Q4_0 || WFMT == FMT_Q5_0 || WFMT == FMT_IQ4_NL || WFMT == FMT_MXFP4 || WFMT == FMT_MXFP4R
 // One 32-value block per chunk: Q8_0 { f16 d; i8 qs[32] } (34 bytes), Q4_0 { f16 d; u8 qs[16] } (18), Q5_0 { f16 d; u32 qh;
@@ -441,6 +460,18 @@ XChunk load_xchunk(uint8_t* x, uint ch)
     return c;
 }
 float dot_chunk(WChunk w, XChunk x, uint ch) { return w.d * (x.d.x * float(dot16(w.lo, x.lo) + dot16(w.hi, x.hi)) - w.off * x.d.y); }
+#define ADD_CHUNK_FMA
+float add_chunk_fma(float acc, WChunk w, XChunk x)
+{
+    float i = float(dot16(w.lo, x.lo) + dot16(w.hi, x.hi));
+#if WFMT == FMT_Q4_0 || WFMT == FMT_Q5_0
+    precise float m = w.off * x.d.y;
+    precise float v = fma(x.d.x, i, -m);
+#else
+    precise float v = x.d.x * i;
+#endif
+    return fma(w.d, v, acc);
+}
 #elif WFMT == FMT_IQ2_XXS || WFMT == FMT_IQ2_XS || WFMT == FMT_IQ2_S || WFMT == FMT_IQ3_XXS || WFMT == FMT_IQ3_S
 // ggml's grid formats (quant_iq.slang), one 32-value sub-block per chunk: the grid entries hold the magnitudes as bytes (all
 // nonzero, below 64) and each value has a sign bit, so the weights unpack to signed int8 quads; the sub-block scale (IQ2_XS /
@@ -537,6 +568,18 @@ float dot_chunk(WChunk w, XChunk x, uint ch) { return x.d.x * (w.dlo * float(dot
 #else
 #error "mmvq: unsupported WFMT"
 #endif
+
+// acc + dot_chunk. MQ_FMA_CHAIN (every SPIR-V compile of a format whose single rows take this kernel, #102 / #440): as explicit
+// operations, so that no variant (more activation rows, K split over more subgroups, another driver) contracts the chunk's products
+// with each other or with the running sum otherwise. The K-quants fix theirs inside dot_chunk.
+float add_chunk(float acc, WChunk w, XChunk x, uint ch)
+{
+#if defined(MQ_FMA_CHAIN) && defined(ADD_CHUNK_FMA)
+    return add_chunk_fma(acc, w, x);
+#else
+    return acc + dot_chunk(w, x, ch);
+#endif
+}
 
 #define CHUNKS (K / CHUNK_VALUES)
 #ifndef MQ_COLS
@@ -654,9 +697,9 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
             [ForceUnroll]
             for (int r = 0; r < MQ_ROWS; r++)
             {
-                acc[r * MQ_COLS + c] += dot_chunk(wc[r], xc, ch);
+                acc[r * MQ_COLS + c] = add_chunk(acc[r * MQ_COLS + c], wc[r], xc, ch);
 #if DUAL
-                acc2[r * MQ_COLS + c] += dot_chunk(wc2[r], xc, ch);
+                acc2[r * MQ_COLS + c] = add_chunk(acc2[r * MQ_COLS + c], wc2[r], xc, ch);
 #endif
             }
         }
