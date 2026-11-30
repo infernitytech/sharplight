@@ -40,7 +40,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <summary>Records compilations that come without a model-level cache (graphs built in code) into the artifact store.</summary>
     private readonly CompilationArtifacts _ownArtifacts = new();
     private VkPipelineCache _pipelineCache;
-    private int _pipelinesAtLastSave;
+    /// <summary>When the driver pipeline cache goes to the artifact store (created with it; under <see cref="_pipelineCacheLock"/>).</summary>
+    private PipelineCacheSaver? _pipelineCacheSaver;
     /// <summary>Model-level cache key of the driver pipeline cache blob (device code without kernel binaries).</summary>
     internal const string PipelineCacheKey = "vulkan/pipeline_cache";
     /// <summary>Prefix of the model-level cache keys of kernel binaries (<c>vulkan/pipeline_binary/&lt;kernel key&gt;</c>).</summary>
@@ -615,7 +616,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             throw;
         }
 
-        SavePipelineCache();
+        _pipelineCacheSaver?.Request();
         if (DiagnosticSwitches.LoadTiming)
         {
             Console.Error.WriteLine($"[load] kernels and pipelines segment {segment.Index}: waited {swWait.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; {PipelinesCreated} pipelines, {(double)PipelineTicks / Stopwatch.Frequency * 1000:F0} ms summed ({PipelinesFromBinaries} from kernel binaries, {RejectedDeviceCode} stored device code rejected)");
@@ -671,7 +672,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
 
             if (TryCreatePipelineCache(data.Span, out var pc))
             {
-                _pipelineCache = pc;
+                UsePipelineCache(pc, seededFromStore: fromStore);
                 return;
             }
 
@@ -687,8 +688,27 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
                 throw new VkException(VkResult.ErrorInitializationFailed, "vkCreatePipelineCache failed without initial data");
             }
 
-            _pipelineCache = pc;
+            UsePipelineCache(pc, seededFromStore: false);
         }
+    }
+
+    private void UsePipelineCache(VkPipelineCache pipelineCache, bool seededFromStore)
+    {
+        _pipelineCache = pipelineCache;
+        if (StoredPipelineCache is not { } store)
+        {
+            return;
+        }
+
+        // The size of what the store already holds, so a process that only finds its pipelines there writes nothing.
+        long stored = seededFromStore && TryGetPipelineCacheSize(pipelineCache, out var size) ? (long)size : -1;
+        _pipelineCacheSaver = new PipelineCacheSaver(
+            () => TryGetPipelineCacheSize(pipelineCache, out var bytes) ? (long)bytes : -1,
+            () => TryGetPipelineCacheData(pipelineCache, out var data) ? data : null,
+            data => store.Put(PipelineCacheKey, data),
+            () => store.Remove(PipelineCacheKey),
+            MaxPipelineCacheBytes,
+            stored);
     }
 
     /// <summary>The pipeline cache blob in <paramref name="cache"/> when its header names this device and driver build, else empty.</summary>
@@ -830,16 +850,49 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     }
 
     private byte[] GetPipelineCacheData(VkPipelineCache pipelineCache)
+        => TryGetPipelineCacheData(pipelineCache, out var data)
+            ? data
+            : throw new VkException(VkResult.ErrorUnknown, "vkGetPipelineCacheData failed");
+
+    private bool TryGetPipelineCacheSize(VkPipelineCache pipelineCache, out nuint size)
     {
-        nuint size = 0;
-        Api.vkGetPipelineCacheData(pipelineCache, &size, null).CheckResult();
-        var data = new byte[size];
-        fixed (byte* p = data)
+        nuint bytes = 0;
+        var result = Api.vkGetPipelineCacheData(pipelineCache, &bytes, null);
+        size = bytes;
+        return result == VkResult.Success;
+    }
+
+    private bool TryGetPipelineCacheData(VkPipelineCache pipelineCache, out byte[] data)
+    {
+        // Incomplete: another thread's pipeline made the cache grow between the two calls.
+        for (int attempt = 0; attempt < 3; attempt++)
         {
-            Api.vkGetPipelineCacheData(pipelineCache, &size, p).CheckResult();
+            if (!TryGetPipelineCacheSize(pipelineCache, out var size))
+            {
+                break;
+            }
+
+            data = new byte[size];
+            VkResult result;
+            fixed (byte* p = data)
+            {
+                result = Api.vkGetPipelineCacheData(pipelineCache, &size, p);
+            }
+
+            if (result == VkResult.Success)
+            {
+                data = (int)size == data.Length ? data : data[..(int)size];
+                return true;
+            }
+
+            if (result != VkResult.Incomplete)
+            {
+                break;
+            }
         }
 
-        return data.AsSpan(0, (int)size).ToArray();
+        data = [];
+        return false;
     }
 
     /// <summary>
@@ -861,33 +914,6 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// models, all specializations); past this size it is reset so it is rebuilt from the pipelines in actual use.
     /// </summary>
     private const long MaxPipelineCacheBytes = 256L * 1024 * 1024;
-
-    /// <summary>
-    /// Stores the driver pipeline cache in the artifact store when pipelines were created since it was last saved, so that the next
-    /// process skips the driver's SPIR-V compilation. Failing to write it is not an error.
-    /// </summary>
-    private void SavePipelineCache()
-    {
-        lock (_pipelineCacheLock)
-        {
-            int created = Volatile.Read(ref PipelinesCreated);
-            if (_pipelineCache == VkPipelineCache.Null || created == _pipelinesAtLastSave || StoredPipelineCache is not { } store)
-            {
-                return;
-            }
-
-            _pipelinesAtLastSave = created;
-            var data = GetPipelineCacheData(_pipelineCache);
-            if (data.Length > MaxPipelineCacheBytes)
-            {
-                // Too large to keep: reset, so the next process rebuilds the cache from the pipelines it uses.
-                store.Remove(PipelineCacheKey);
-                return;
-            }
-
-            store.Put(PipelineCacheKey, data);
-        }
-    }
 
     /// <summary>The compute pipeline of <paramref name="kernel"/>, created on first use; safe to call from several threads.</summary>
     /// <param name="kernel">The kernel.</param>
@@ -930,6 +956,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             try
             {
                 pipeline = Pipelines.Create(module, _pipelineCache);
+                _pipelineCacheSaver?.PipelineAdded();
             }
             catch (VkException e)
             {
@@ -1161,6 +1188,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             Api.vkDestroyShaderModule(m, null);
         }
 
+        // Saves what is still pending, and waits for a save that is running.
+        _pipelineCacheSaver?.Dispose();
         if (_pipelineCache != VkPipelineCache.Null)
         {
             Api.vkDestroyPipelineCache(_pipelineCache, null);
