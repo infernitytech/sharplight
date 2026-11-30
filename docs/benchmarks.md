@@ -23701,6 +23701,24 @@ one- and two-row dots alike), and Q5_0 keeps its per-form default. With the tabl
 about 6.0 GB/s (1.4x decode + dot) in the next run. Tests in this run: Sharplight.Cpu.Tests 2401 passed / 0 failed (95 skipped) on the
 N2, the `neon`-tier run 357 / 0 (1 skipped), so `IntDotSdotTests` (including `Q5SpreadsMatch` on Q5_1) passed on both forms.
 
+**Re-check on main with #396 (#426).** The first macos.yml run on main that includes #396,
+[46328547718](https://github.com/infernitytech/sharplight/actions/runs/46328547718) (77165114; raw annotations and test counts in
+[`bench/results/arm64-426/`](../bench/results/arm64-426)), ran on a slower N2 runner (Q8_0 `neondot` fused 12.9 GB/s against 17.8,
+decode + dot 6.8 against 8.3):
+
+| N2, one thread, K = 1024 | `neondot` table | `neondot` cmtst | `neondot` fused (default) | `neon` table | `neon` cmtst | `neon` fused (default) |
+| --- | --- | --- | --- | --- | --- | --- |
+| q5_1 | 4.4 | 4.6 (0.96x the table's time) | 4.4 (table; 1.20x decode + dot 3.6) | 3.5 | 3.5 (1.02x) | 3.5 (table; 1.74x decode + dot 2.0) |
+| q5_0 | 6.3 | 6.1 (1.03x) | 5.9 (cmtst; 1.68x decode + dot 3.5) | 3.9 | 3.9 (1.00x) | 3.9 (table; 2.09x decode + dot 1.9) |
+
+(a) The fused Q5_1 `neondot` rate now follows the table figure of its spread line (4.4 = 4.4; in 46317118261 it had followed cmtst's
+5.4), so the default switch took effect, but the expected ~6 GB/s / 1.4x did not appear: Q5_1's table figure fell back to the 4.4 of
+46239182931 and the fused dot is 1.20x decode + dot, as there. (b) The spread line no longer puts the table ahead: cmtst is 4 % faster
+on `neondot` (0.96x), level on `neon`, and Q5_0's ratio flipped too (table 6.3 vs cmtst 6.1, against 4.6 / 6.3 in 46317118261). Across
+the three runs the two spreads swap places within ±11 % for both formats, so neither is clearly faster on the N2 and Q5_1 keeps
+`Q5SpreadTable` (the rule is to flip only when cmtst is clearly faster). Tests in this run: Sharplight.Cpu.Tests 2401 / 0 (95
+skipped) on the N2 and 357 / 0 (1 skipped) on `neon`, so `IntDotSdotTests` passed on both forms.
+
 Tests on the Arm64 runners in this run: Sharplight.Cpu.Tests 2382 passed / 0 failed (88 skipped) on the N2, its `neon`-tier run
 354 / 0 (1 skipped), so `IntDotSdotTests` passed on both forms there. The later run
 [46307700909](https://github.com/infernitytech/sharplight/actions/runs/46307700909) (4c2d463a, with #342) repeats the five rows
