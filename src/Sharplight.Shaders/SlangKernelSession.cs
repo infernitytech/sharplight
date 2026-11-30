@@ -36,8 +36,10 @@ internal sealed unsafe class SlangKernelSession : IDisposable
     /// <param name="profile">Profile name (e.g. <c>spirv_1_6</c>).</param>
     /// <param name="searchPath">Folder <c>#include</c>s are resolved in.</param>
     /// <param name="macros">Preprocessor macros.</param>
+    /// <param name="capability">A capability of the target beyond the profile's (e.g. <c>vk_mem_model</c>), or <see langword="null"/>.</param>
     /// <exception cref="KernelCompilationException">Slang does not open the session.</exception>
-    public SlangKernelSession(IGlobalSession globalSession, SlangCompileTarget format, string profile, string searchPath, IReadOnlyCollection<KeyValuePair<string, string>> macros)
+    public SlangKernelSession(IGlobalSession globalSession, SlangCompileTarget format, string profile, string searchPath, IReadOnlyCollection<KeyValuePair<string, string>> macros,
+        string? capability = null)
     {
         var strings = new List<nint>();
         try
@@ -50,12 +52,24 @@ internal sealed unsafe class SlangKernelSession : IDisposable
                 macroDescs[count++] = new MacroDescription { Name = Utf8(name, strings), Value = Utf8(value, strings) };
             }
 
+            var option = new OptionEntry();
+            if (capability is not null)
+            {
+                option = new OptionEntry
+                {
+                    Name = CompilerOptionName.Capability,
+                    Value = new OptionValue { Kind = CompilerOptionValueKind.String, StringValue0 = Utf8(capability, strings) },
+                };
+            }
+
             var target = new TargetDescription
             {
                 StructureSize = (nuint)sizeof(TargetDescription),
                 Format = format,
                 Profile = globalSession.FindProfile(profile),
                 Flags = SlangTargetFlags.GenerateSpirvDirectly,
+                CompilerOptions = capability is null ? null : &option,
+                CompilerOptionCount = capability is null ? 0u : 1u,
             };
             var description = new SessionDescription
             {
@@ -224,6 +238,23 @@ internal sealed unsafe class SlangKernelSession : IDisposable
     {
         public byte* Name;
         public byte* Value;
+    }
+
+    /// <summary>slang::CompilerOptionEntry.</summary>
+    private struct OptionEntry
+    {
+        public CompilerOptionName Name;
+        public OptionValue Value;
+    }
+
+    /// <summary>slang::CompilerOptionValue.</summary>
+    private struct OptionValue
+    {
+        public CompilerOptionValueKind Kind;
+        public int IntValue0;
+        public int IntValue1;
+        public byte* StringValue0;
+        public byte* StringValue1;
     }
 
     /// <summary>slang::TargetDesc.</summary>
