@@ -42,7 +42,7 @@ internal sealed class OverviewViewModel
         else
         {
             Title = definition.Name.Length > 0 ? definition.Name : Path.GetFileName(info.Path);
-            long parameters = info.Weights.Where(w => w.Shape.IsStatic).Sum(w => w.Shape.Elements());
+            long parameters = info.ParameterCount;
             Model = Facts(
                 ("Name", definition.Name),
                 ("Kind", definition.HasDescription ? definition.Description.Kind : $"{definition.Description.Kind} (no description stored)"),
