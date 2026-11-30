@@ -272,9 +272,9 @@ DeBERTa-v2 / v3 and ModernBERT encoders, compared with the transformers pipeline
 <!-- verified-catalog:table 1.6 (generated from catalog/verified-models.json; edit the catalog, then run tools/catalog docs) -->
 | Model | Hub repository | Task | Providers | Verification | Verified |
 |---|---|---|---|---|---|
-| DeBERTa-v3-base-mnli-fever-anli | MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | zero-shot (NLI), text pairs | CPU, Vulkan | 3 texts x 3-4 candidate labels: zero-shot-classification pipeline scores within 6e-6 (single- and multi-label); 6 NLI pairs: tokens identical, logits within 5e-6 (CPU) of transformers | 2026-11-29 |
-| WikiNEuRal multilingual NER | Babelscape/wikineural-multilingual-ner | token classification (NER: PER, ORG, LOC, MISC) | CPU, Vulkan | 6 texts in 3 languages: tokens and character offsets identical, per-token logits within 2e-5, entities of every aggregation strategy (none, simple, first, average, max) identical to the token-classification pipeline (scores within 1e-4) | 2026-11-29 |
-| roberta-base go_emotions | SamLowe/roberta-base-go_emotions | text classification (28 emotions, multi-label) | CPU, Vulkan | 4 texts: the text-classification pipeline's 28 sigmoid scores (multi-label) within 2e-6 | 2026-11-29 |
+| DeBERTa-v3-base-mnli-fever-anli | MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | zero-shot (NLI), text pairs | CPU, Vulkan, CUDA | 3 texts x 3-4 candidate labels: zero-shot-classification pipeline scores within 6e-6 on the CPU and 2.7e-4 on the GPUs (single- and multi-label); 6 NLI pairs: tokens identical, logits within 5e-6 on the CPU and 2.4e-3 on the GPUs | 2026-11-30 |
+| WikiNEuRal multilingual NER | Babelscape/wikineural-multilingual-ner | token classification (NER: PER, ORG, LOC, MISC) | CPU, Vulkan, CUDA | 6 texts in 3 languages: tokens and character offsets identical, per-token logits within 2e-5 on the CPU and 2.5e-3 on the GPUs, entities of every aggregation strategy (none, simple, first, average, max; simple and first on the GPUs) identical to the token-classification pipeline (scores within 1e-6, GPUs 4e-5) | 2026-11-30 |
+| roberta-base go_emotions | SamLowe/roberta-base-go_emotions | text classification (28 emotions, multi-label) | CPU, Vulkan, CUDA | 4 texts: the text-classification pipeline's 28 sigmoid scores (multi-label) within 2e-6 on the CPU and 5e-4 on the GPUs | 2026-11-30 |
 <!-- verified-catalog:end -->
 
 ---

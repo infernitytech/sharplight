@@ -296,7 +296,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   are found by matching decoded tokens in the text (`TokenOffsets`; the tokenizers have no offset mapping). References:
   `Fixtures/make_classification_reference.py` (Embeddings.Tests, `~/venvs/llama4`), which also writes the tiny
   `tiny-random-{bert,roberta,modernbert}-ner` models (tokenizers from `~/models/hf/{wikineural-multilingual-ner,roberta-base-go_emotions}`
-  and `~/scratch/tok/modernbert`); assets in artifact `models/classification-issue-274.tar.gz`. HTTP `/v1/classify{,/zero-shot,/tokens}`.
+  and `~/scratch/tok/modernbert`); assets in artifact `models/classification-issue-274.tar.gz`. Checked on RTX PRO 6000 Vulkan + CUDA (#281). HTTP `/v1/classify{,/zero-shot,/tokens}`.
 - Quantized HF formats decoded at import (AQLM, HIGGS, VPTQ, EXL2, EXL3, FP-Quant, SpQR) are checked bit for bit against `tools/*-reference-dense.py`
   (written to `<model>/sharplight-reference/dense.safetensors`) and end to end by `DequantizedCheckpointParityTests` (perplexity within 3 % of
   `tools/dequantized-parity.py <mode>-dense`; runs on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`). SpQR (#23): spqr_quant JIT-builds its CUDA

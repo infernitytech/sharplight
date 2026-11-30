@@ -5067,14 +5067,22 @@ Task clients over the encoders' classifier heads (`Sharplight.Llm.Classification
   (longest-first for pairs).
 
 Verification (`ClassificationTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_classification_reference.py`,
-transformers 5.24.1; Vulkan on llvmpipe):
+transformers 5.24.1). The GPU columns are llvmpipe Vulkan (#274), then an RTX PRO 6000 Blackwell (driver 610.57.04) with NVIDIA Vulkan
+(`SHARPLIGHT_VK_DEVICES=<index>`) and CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`; the test's `vulkan` rows are the GPU under test), #281:
 
-| Model | Check | CPU | Vulkan |
-|---|---|---|---|
-| tiny random BERT / RoBERTa / ModernBERT token classifiers (HF; BERT and ModernBERT also `.slm`) | 6 texts: tokens and offsets identical; per-token logits, max abs. error | ≤ 4.5e-6 | ≤ 3.7e-6 |
-| Babelscape/wikineural-multilingual-ner | as above; entities of none / simple / first / average / max equal to the pipeline | 1.1e-5 (scores 1e-4) | 8.6e-6 |
-| SamLowe/roberta-base-go_emotions (28 labels, multi-label) | text-classification pipeline scores, max abs. error | 1.2e-6 | 7.2e-7 |
-| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | zero-shot pipeline scores (single- and multi-label) | 5.6e-6 | 2.2e-6 |
+| Model | Check | CPU | llvmpipe | RTX PRO 6000 Vulkan | RTX PRO 6000 CUDA |
+|---|---|---|---|---|---|
+| tiny random BERT token classifier (HF; CPU also `.slm`) | 6 texts: tokens and offsets identical; per-token logits, max abs. error | ≤ 4.5e-6 | ≤ 3.7e-6 | 2.3e-3 | 2.3e-3 |
+| tiny random RoBERTa token classifier (HF) | as above | ≤ 4.5e-6 | ≤ 3.7e-6 | 2.6e-3 | 2.6e-3 |
+| tiny random ModernBERT token classifier (HF; CPU also `.slm`) | as above | ≤ 4.5e-6 | ≤ 3.7e-6 | 7.4e-3 | 7.4e-3 |
+| Babelscape/wikineural-multilingual-ner | as above (logits up to 11.8) | 1.1e-5 | 8.6e-6 | 2.2e-3 | 2.5e-3 |
+| | entities equal to the pipeline (CPU: none / simple / first / average / max; GPU: simple / first); scores, max abs. error | 1.8e-7 | < 2e-3 (limit) | 3.8e-5 | 3.7e-5 |
+| SamLowe/roberta-base-go_emotions (28 labels, multi-label) | text-classification pipeline scores, max abs. error | 1.2e-6 | 7.2e-7 | 2.0e-4 | 4.8e-4 |
+| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | zero-shot pipeline scores (single- and multi-label), max abs. error | 5.6e-6 | 2.2e-6 | 2.3e-4 | 2.7e-4 |
+
+All 22 tests pass on both NVIDIA providers, no test skipped, limits unchanged (GPU: logits 2e-2 relative to the largest, entity scores 2e-3,
+class scores 5e-3). DeBERTa runs on the `fa` flash kernel (#275); the per-(head, query) kernel (`SHARPLIGHT_ATTN_DIS_FLASH=0`)
+passes too, with 6.5e-4 (Vulkan) / 4.8e-4 (CUDA). `DebertaTests` pair logits of the same model: 8.8e-4 / 2.3e-3.
 
 HTTP: `/v1/classify`, `/v1/classify/zero-shot`, `/v1/classify/tokens` (`ClassificationApi`); Studio: *Text* → *Classify*.
 

@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-11-29",
+  "updated": "2026-11-30",
   "docSections": [
     {
       "id": "1.1",
@@ -38412,12 +38412,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "3 texts x 3-4 candidate labels: zero-shot-classification pipeline scores within 6e-6 (single- and multi-label); 6 NLI pairs: tokens identical, logits within 5e-6 (CPU) of transformers",
+        "summary": "3 texts x 3-4 candidate labels: zero-shot-classification pipeline scores within 6e-6 on the CPU and 2.7e-4 on the GPUs (single- and multi-label); 6 NLI pairs: tokens identical, logits within 5e-6 on the CPU and 2.4e-3 on the GPUs",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-11-29",
+        "date": "2026-11-30",
         "tests": [
           "ClassificationTests.Zero_shot_scores_match_the_zero_shot_pipeline",
           "DebertaTests.Pair_logits_match_transformers"
@@ -38501,12 +38502,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "6 texts in 3 languages: tokens and character offsets identical, per-token logits within 2e-5, entities of every aggregation strategy (none, simple, first, average, max) identical to the token-classification pipeline (scores within 1e-4)",
+        "summary": "6 texts in 3 languages: tokens and character offsets identical, per-token logits within 2e-5 on the CPU and 2.5e-3 on the GPUs, entities of every aggregation strategy (none, simple, first, average, max; simple and first on the GPUs) identical to the token-classification pipeline (scores within 1e-6, GPUs 4e-5)",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-11-29",
+        "date": "2026-11-30",
         "tests": [
           "ClassificationTests.Token_logits_and_offsets_match_transformers",
           "ClassificationTests.Entities_match_the_token_classification_pipeline"
@@ -38591,12 +38593,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "4 texts: the text-classification pipeline\u0027s 28 sigmoid scores (multi-label) within 2e-6",
+        "summary": "4 texts: the text-classification pipeline\u0027s 28 sigmoid scores (multi-label) within 2e-6 on the CPU and 5e-4 on the GPUs",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-11-29",
+        "date": "2026-11-30",
         "tests": [
           "ClassificationTests.Multi_label_scores_match_the_text_classification_pipeline"
         ]

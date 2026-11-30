@@ -121,6 +121,7 @@ public class ClassificationTests
         var aggregation = Enum.Parse<TokenAggregation>(strategy, ignoreCase: true);
         var results = await client.ClassifyAsync(texts, new TokenClassificationOptions { Aggregation = aggregation }, TestContext.Current.CancellationToken);
         var expected = reference.GetProperty("pipeline").GetProperty(strategy).EnumerateArray().ToList();
+        double maxErr = 0;
         for (int s = 0; s < texts.Count; s++)
         {
             var want = expected[s].EnumerateArray().ToList();
@@ -133,9 +134,13 @@ public class ClassificationTests
                 Assert.True(want[i].GetProperty("label").GetString() == got[i].Label && want[i].GetProperty("start").GetInt32() == got[i].Start
                     && want[i].GetProperty("end").GetInt32() == got[i].End, Describe());
                 Assert.Equal(texts[s][got[i].Start..got[i].End], got[i].Text);
-                Assert.True(Math.Abs(want[i].GetProperty("score").GetSingle() - got[i].Score) < (device == "cpu" ? 1e-4 : 2e-3), Describe());
+                double err = Math.Abs(want[i].GetProperty("score").GetSingle() - got[i].Score);
+                maxErr = Math.Max(maxErr, err);
+                Assert.True(err < (device == "cpu" ? 1e-4 : 2e-3), Describe());
             }
         }
+
+        Env.Summary[$"classification {model} entities {strategy} {device}"] = $"max score err {maxErr:E2}";
     }
 
     [Theory, MemberData(nameof(Devices))]
