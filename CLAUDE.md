@@ -365,7 +365,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   holds the ggml encoders (reference + `_impl` with importance; `Quant.QuantizeRow` is llama-quantize's call: iq4_nl without weights
   searches scales, unlike `quantize_row_iq4_nl_ref`), checked by `GgmlQuantizeTests` / `GgmlQuantizeExtTests` (fixtures from
   `tests/Sharplight.Cpu.Tests/Fixtures/make_quantize_reference.c [--ext]`, built against ~/scratch/llama.cpp's ggml-quants.c).
-  `PplBench --provider cpu` measures perplexity without a GPU. CUDA and Vulkan agree with it on every target type (#246 / #452, benchmarks §220 / §255); to
+  `PplBench --provider cpu` measures perplexity without a GPU. CUDA and Vulkan prompt steps agree with it on every target type (#246 / #452, benchmarks §220 / §255; int-dot decode steps move it by up to 0.44 %); to
   compare quantized packages across providers, run the CPU with `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=. SHARPLIGHT_CPU_INT_GEMM=0`, because its
   default 8-bit activations move small models' perplexity by up to 0.5 %.
   `sharplight-convert imatrix <slm> -f text.txt` (#319, `ImportanceCalibration`) is llama-imatrix on the engine: `DeviceOptions.MatMulInputStatistics`
