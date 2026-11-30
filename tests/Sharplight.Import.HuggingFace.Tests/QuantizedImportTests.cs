@@ -61,7 +61,14 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
     public void DequantizesLikeTheLibraryOnVulkan(string checkpoint, string type) => Check(output, checkpoint, type, vulkan: true);
 
     /// <summary>Converts the weights of one checkpoint and compares them with the library's dequantization (see the class summary).</summary>
-    internal static void Check(ITestOutputHelper output, string checkpoint, string type, bool vulkan)
+    /// <param name="output">The test output.</param>
+    /// <param name="checkpoint">Checkpoint directory under ~/models/hf/quant.</param>
+    /// <param name="type">The type the linear weights must convert to.</param>
+    /// <param name="vulkan">Decode on Vulkan instead of the CPU.</param>
+    /// <param name="tolerance">0: bit for bit. Else the largest absolute difference allowed (torchao int4 with f16-rounded biases, #522),
+    /// plus one BF16 ulp of the value against a BF16 reference; against an F32 reference the mean difference must also stay below that of
+    /// decoding the formula to BF16.</param>
+    internal static void Check(ITestOutputHelper output, string checkpoint, string type, bool vulkan, double tolerance = 0)
     {
         string directory = Path.Combine(Home, "models", "hf", "quant", checkpoint);
         string referenceDirectory = Path.Combine(directory, "sharplight-reference");
@@ -90,6 +97,7 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
             long columns = weight.Shape[-1].Fixed;
             int mismatches = 0;
             string first = "";
+            double maxError = 0, sumError = 0, sumBf16Error = 0;
             for (long i = 0; i < actual.LongLength; i++)
             {
                 long row = i / columns;
@@ -97,7 +105,14 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
                 float value = Round(actual[i], expected.DType);
                 // Formats decoded to BF16 at load (HQQ with axis 0) are the library's values rounded to BF16.
                 float want = weight.Type == DataType.BF16 ? Round(library[column], "BF16") : library[column];
-                if (BitConverter.SingleToInt32Bits(value) != BitConverter.SingleToInt32Bits(want) && !(value == 0 && want == 0))
+                double error = Math.Abs((double)value - want);
+                maxError = Math.Max(maxError, error);
+                sumError += error;
+                sumBf16Error += Math.Abs((double)Round(library[column], "BF16") - library[column]);
+                // Against a BF16 reference our value is rounded to BF16 too: a value near a rounding midpoint may land one BF16 ulp away.
+                double allowed = tolerance + (expected.DType == "BF16" && want != 0 ? Math.ScaleB(1, Math.ILogB(want) - 7) : 0);
+                if (tolerance > 0 ? error > allowed
+                    : BitConverter.SingleToInt32Bits(value) != BitConverter.SingleToInt32Bits(want) && !(value == 0 && want == 0))
                 {
                     if (mismatches++ == 0)
                     {
@@ -107,10 +122,19 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
             }
 
             Assert.True(mismatches == 0, $"{checkpoint} {weightName} ({weight.Type}): {mismatches} values differ from the library's {expected.DType} dequantization, first {first}");
+            if (tolerance > 0)
+            {
+                output.WriteLine($"{weightName}: max error {maxError:E2}, mean {sumError / actual.Length:E2} (BF16 decoding {sumBf16Error / actual.Length:E2})");
+                if (expected.DType == "F32")
+                {
+                    Assert.True(sumError < sumBf16Error, $"{checkpoint} {weightName}: mean error {sumError / actual.Length:E2} is not below BF16 decoding's {sumBf16Error / actual.Length:E2}");
+                }
+            }
+
             checkedWeights++;
         }
 
-        output.WriteLine($"{checkpoint}: {checkedWeights} weights bit-exact ({type})");
+        output.WriteLine($"{checkpoint}: {checkedWeights} weights {(tolerance > 0 ? $"within {tolerance:E1}" : "bit-exact")} ({type})");
         Assert.True(checkedWeights > 0, "the reference holds no dequantized weights");
     }
 

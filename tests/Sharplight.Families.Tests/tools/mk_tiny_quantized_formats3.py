@@ -12,7 +12,8 @@ Cases (library; the Python environment each needs is noted):
                                      marlin_permute_scales (CUDA op; vllm venv with CUDA_VISIBLE_DEVICES set)
   quanto-int8, quanto-int4, quanto-float8
                                      optimum-quanto 0.2.7 quantize + freeze, state dict saved like QuantizedModelForCausalLM  (formats-a3 venv)
-  torchao-int8wo, torchao-int8wo-g128, torchao-float8wo   see torchao_case                     (formats-a3 venv, CPU; int4 needs mslk, absent)
+  torchao-int8wo, torchao-int8wo-g128, torchao-float8wo   see torchao_case                     (formats-a3 venv, CPU)
+  torchao-int4-*, torchao-intx-*     see torchao_int4_case     (torch 2.11.0+cu130, torchao 0.18.0, mslk 1.1.1+cu130, transformers 5.24.1; CUDA GPU)
   quark-int4-g128, quark-int4-g64-sym, quark-int4-g128-f32scale, quark-int8-channel, quark-mxfp6-e3m2, quark-mxfp6-e2m3,
                                      quark-mx-fp6-e3m2 (in-stream)
                                      weights packed by quark.torch.utils.pack (Pack_4_bits / Pack_8_bits / Pack_mxfp6)  (formats-a3 venv)
@@ -300,6 +301,76 @@ def torchao_case(base, out, kind, group_size=None):
     AutoTokenizer.from_pretrained(base).save_pretrained(out)
 
 
+def torchao_int4_case(base, out, config, pre_scale=False):
+    """torchao 0.18 int4 / intx through transformers on a CUDA GPU (the int4 formats need mslk or the tinygemm kernels). The reference is
+    IntxUnpackedToInt8Tensor.dequantize() (BF16); for Int4TilePackedTo4dTensor, which has no dequantize, its own linear kernel on the identity
+    matrix (BF16: tinygemm builds its 16 values per group in that type); for Int4Tensor (no dequantize, and mslk's CUTLASS kernels do not
+    initialize on sm_120) codes * scale + zero_point in f32, the inverse of mslk.quantize.shuffle.int4_row_quantize_zp, which must be within
+    the rounding of the codes of the original weight. pre_scale adds an AWQ-style act_pre_scale of powers of two per column.
+    NF4WeightOnlyConfig and the preshuffled packing cannot be saved as safetensors (flatten_tensor_state_dict refuses their tensors)."""
+    from transformers import AutoModelForCausalLM, AutoTokenizer, TorchAoConfig
+    originals = {n: m.weight.detach().float() for n, m in AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16).named_modules()
+                 if isinstance(m, torch.nn.Linear)}
+    model = AutoModelForCausalLM.from_pretrained(base, quantization_config=TorchAoConfig(quant_type=config), device_map="cuda", dtype=torch.bfloat16)
+    reference = {}
+    for name, module in model.named_modules():
+        weight = getattr(module, "weight", None)
+        kind = type(weight).__name__
+        if kind == "IntxUnpackedToInt8Tensor":
+            reference[name] = weight.dequantize().cpu()
+        elif kind == "Int4TilePackedTo4dTensor":
+            if pre_scale:
+                weight.act_pre_scale = torch.tensor([0.5, 1, 2, 4], dtype=torch.bfloat16, device="cuda").repeat(weight.shape[1] // 4)
+            with torch.no_grad():
+                reference[name] = module(torch.eye(weight.shape[1], dtype=torch.bfloat16, device="cuda")).T.contiguous().cpu()
+        elif kind == "Int4Tensor":
+            q = weight.qdata.cpu().to(torch.int32) & 255
+            codes = torch.stack([(q & 15 ^ 8) - 8, (q >> 4 ^ 8) - 8], -1).flatten(1).float()
+            group = weight.block_size[1]
+            scale, zero = (t.cpu().float().T.repeat_interleave(group, 1) for t in (weight.scale, weight.zero_point))
+            reference[name] = codes * scale + zero
+            error = ((reference[name] - originals[name]) / scale).abs().max().item()
+            assert error <= (1.001 if (zero == 0).all() else 0.6), (name, error)   # symmetric codes clamp the positive extreme
+    assert len(reference) == 14, len(reference)
+    model.save_pretrained(out, safe_serialization=True)
+    torch.save(reference, os.path.join(out, "torchao-reference.pt"))
+    AutoTokenizer.from_pretrained(base).save_pretrained(out)
+
+
+def torchao_int4_cases(base):
+    def build(**kwargs):
+        import torchao.quantization as ao
+        kind = kwargs.pop("kind")
+        if "bits" in kwargs:
+            kwargs["weight_dtype"] = getattr(torch, f"int{kwargs.pop('bits')}")
+            group = kwargs.pop("group")
+            kwargs["weight_granularity" if kind.startswith("Int8Dynamic") else "granularity"] = ao.PerGroup(group) if group else ao.PerAxis(0)
+            if kwargs.pop("asymmetric", False):
+                kwargs["mapping_type"] = ao.MappingType.ASYMMETRIC
+        return getattr(ao, kind)(**kwargs)
+
+    def case(name, pre_scale=False, **kwargs):
+        return "torchao-" + name, lambda out: torchao_int4_case(base, out, build(**kwargs), pre_scale)
+
+    int4, intx = "Int4WeightOnlyConfig", "IntxWeightOnlyConfig"
+    return [
+        *(case(f"int4-g{g}", kind=int4, group_size=g) for g in (32, 64, 128)),
+        *(case(f"int4-tile-g{g}", kind=int4, group_size=g, int4_packing_format="tile_packed_to_4d") for g in (32, 64, 128)),
+        case("int4-tile-hqq-g64", kind=int4, group_size=64, int4_packing_format="tile_packed_to_4d", int4_choose_qparams_algorithm="hqq"),
+        case("int4-tile-prescale", pre_scale=True, kind=int4, group_size=128, int4_packing_format="tile_packed_to_4d"),
+        case("int4-f8dyn", kind="Float8DynamicActivationInt4WeightConfig", int4_packing_format="plain"),
+        case("intx-4bit-g32", kind=intx, bits=4, group=32),
+        case("intx-4bit-channel", kind=intx, bits=4, group=None),
+        case("intx-4bit-g128-hqq", kind=intx, bits=4, group=128, intx_choose_qparams_algorithm="hqq_scale_only"),
+        case("intx-4bit-g16", kind=intx, bits=4, group=16),
+        case("intx-3bit-g64-asym", kind=intx, bits=3, group=64, asymmetric=True),
+        case("intx-1bit-g32-asym", kind=intx, bits=1, group=32, asymmetric=True),
+        case("intx-6bit-g32-asym", kind=intx, bits=6, group=32, asymmetric=True),
+        case("intx-8bit-g128", kind=intx, bits=8, group=128),
+        case("intx-dyn8-4bit-g32", kind="Int8DynamicActivationIntxWeightConfig", bits=4, group=32),
+    ]
+
+
 def main():
     root = os.path.expanduser(sys.argv[1])
     tokenizer_dir, out_dir = os.path.join(root, "tiny-random-GPTNeoXForCausalLM"), os.path.join(root, "quant", "tiny")
@@ -315,6 +386,7 @@ def main():
         ("gptq-marlin-8bit-channel", lambda out: gptq_marlin_case(base, out, 8, -1)),
     ]
     cases += extra_cases(base)
+    cases += torchao_int4_cases(base)
     for name, build in cases:
         out = os.path.join(out_dir, "tiny-llama-" + name)
         if (wanted and name not in wanted) or os.path.exists(os.path.join(out, "config.json")):
