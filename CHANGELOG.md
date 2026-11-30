@@ -5,6 +5,11 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+torchao int4 and intx checkpoints (#185):
+
+- Hugging Face import of `Int4WeightOnlyConfig` (`plain`, `tile_packed_to_4d`), `Float8DynamicActivationInt4WeightConfig` (`plain`),
+  `IntxWeightOnlyConfig` and `Int8DynamicActivationIntxWeightConfig` safetensors, per-module configs (`FqnToConfig`) and AWQ pre-scales.
+
 Feature toggles in the tools and over segment workers (#494):
 
 - `--toggle NAME=VALUE` (CLI, AgentHost, bench tools), Studio's engine toggles, `FeatureToggles.IsValidName` / `ParseAssignment`;

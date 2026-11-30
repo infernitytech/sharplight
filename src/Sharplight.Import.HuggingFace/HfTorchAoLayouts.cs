@@ -63,6 +63,7 @@ internal static unsafe class HfTorchAoLayouts
     public static List<HfIntegerLayout> Find(IReadOnlyDictionary<string, SafetensorsTensor> tensors, HashSet<string> consumed)
     {
         var layouts = new List<HfIntegerLayout>();
+        var descriptions = new Descriptions(tensors.Values.Select(tensor => tensor.File).Distinct());
         foreach (var (name, data) in tensors)
         {
             if (!name.EndsWith(Codes, StringComparison.Ordinal) || data.DType == "F8_E4M3")
@@ -75,7 +76,7 @@ internal static unsafe class HfTorchAoLayouts
             tensors.TryGetValue(stem + "._weight_zero_point", out var zero);
             tensors.TryGetValue(stem + "._weight_scale_and_zero", out var scaleAndZero);
             tensors.TryGetValue(stem + "._weight_act_pre_scale", out var preScale);
-            var parts = new Parts(stem, data, scale, zero, scaleAndZero, preScale, Description(tensors, data, stem + ".weight"));
+            var parts = new Parts(stem, data, scale, zero, scaleAndZero, preScale, descriptions.For(stem + ".weight"));
             var layout = parts.Type switch
             {
                 "Int8Tensor" => Unpacked(parts, 8),
@@ -92,32 +93,74 @@ internal static unsafe class HfTorchAoLayouts
     }
 
     /// <summary>
-    /// The description of a tensor subclass (<c>{"_type", "_data"}</c>) torchao writes into the safetensors metadata of the shard (under the
-    /// parameter name), or an undefined element.
+    /// The descriptions (<c>{"_type", "_data"}</c>) of the tensor subclasses, which torchao writes into the safetensors metadata under the
+    /// parameter names. transformers may rename the tensors of a model while saving it and leave these names as they are (Gemma 3: tensor
+    /// <c>language_model.model.layers.0...</c>, metadata <c>model.language_model.layers.0...</c>): a name without an entry takes the one that
+    /// shares most trailing name components, then most components at all, unless two of those differ.
     /// </summary>
-    private static JsonElement Description(IReadOnlyDictionary<string, SafetensorsTensor> tensors, SafetensorsTensor data, string parameter)
+    private sealed class Descriptions
     {
-        if (!data.File.Metadata.TryGetValue(parameter, out string? text))
+        private readonly Dictionary<string, string> _byName = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<string[]>> _byModule = new(StringComparer.Ordinal);
+
+        public Descriptions(IEnumerable<SafetensorsFile> files)
         {
-            // Parts of one weight can be split over shards; the description is then where another part is.
-            string prefix = data.Name[..^"qdata".Length];
-            text = tensors.Values.Where(t => t.Name.StartsWith(prefix, StringComparison.Ordinal))
-                .Select(t => t.File.Metadata.GetValueOrDefault(parameter)).FirstOrDefault(t => t is not null);
+            foreach (var (name, text) in files.SelectMany(file => file.Metadata))
+            {
+                if (!name.EndsWith(".weight", StringComparison.Ordinal) || text.Contains("\"_type\": \"Tensor\"", StringComparison.Ordinal)
+                    || !_byName.TryAdd(name, text))
+                {
+                    continue;
+                }
+
+                string[] components = name.Split('.');
+                if (!_byModule.TryGetValue(components[^2], out var names))
+                {
+                    _byModule[components[^2]] = names = [];
+                }
+
+                names.Add(components);
+            }
         }
 
-        if (text is null)
+        public JsonElement For(string parameter)
         {
-            return default;
+            if ((_byName.GetValueOrDefault(parameter) ?? Closest(parameter.Split('.'))) is not { } text)
+            {
+                return default;
+            }
+
+            try
+            {
+                using var document = JsonDocument.Parse(text);
+                return document.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                return default;
+            }
         }
 
-        try
+        private string? Closest(string[] components)
         {
-            using var document = JsonDocument.Parse(text);
-            return document.RootElement.Clone();
-        }
-        catch (JsonException)
-        {
-            return default;
+            if (components.Length < 2 || !_byModule.TryGetValue(components[^2], out var candidates))
+            {
+                return null;
+            }
+
+            (int Trailing, int Shared) Score(string[] candidate)
+            {
+                int trailing = 0;
+                while (trailing < Math.Min(candidate.Length, components.Length) && candidate[^(trailing + 1)] == components[^(trailing + 1)])
+                {
+                    trailing++;
+                }
+
+                return (trailing, candidate.Intersect(components, StringComparer.Ordinal).Count());
+            }
+
+            var best = candidates.GroupBy(Score).MaxBy(group => group.Key)!.Select(name => _byName[string.Join('.', name)]).Distinct(StringComparer.Ordinal).ToList();
+            return best.Count == 1 ? best[0] : null;
         }
     }
 
