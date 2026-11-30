@@ -636,6 +636,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   loop or variant must use the same step, or rows stop being bit-identical across MV_COLS / members.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
+- Slang is called through `SlangKernelSession` (raw COM vtables; releases on the worker that owns the global session), not SlangShaderSharp's
+  wrappers: those release native objects only in finalizers, and its span `CreateCompositeComponentType` never releases its components'
+  references, so each compiled kernel leaked its session (4.2 MB+; #432). `SlangCompilerMemoryTests` checks it. Eight global sessions (~1.5 GB) are constant.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC
@@ -646,6 +649,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Verification speed: Q8_0 / FP8 verification rows run the f32 split-K matvec at 2-8 columns; on NVIDIA Vulkan that is slow
   unless a workgroup computes several output rows (`InvariantSplitKMatvecRows`, #153, benchmarks §131; check SpecBench k = 1 / 3
   after touching matvec lowering or after driver updates: a slowdown there once went unnoticed for two weeks).
+  Projections sharing x (q / k / v) run one `matvec_sk_multi` launch at one row and in the row-invariant buckets (#156); each
+  member keeps its own launch's K split, rows per workgroup and fma chain (`MultiMatvecVariant`), which is what keeps it bit-identical.
+  q / k / v with a bias row (Qwen2.5, gpt-oss-20b): their single rows' fused-bias launches (`LowerMatMulBias`) are recorded in
+  `MultiGemmGroup.BiasMatvecParts` and replaced by the MULTI_BIAS form (`EmitBiasMultiMatvec`, #60, benchmarks §215); under
+  `RowInvariantRows` that fused-bias launch uses `MV_FMA_CHAIN` like the buckets (`RowInvarianceTests.SharedInputBiasMatMul`).
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
   int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6), f32 matvec on CUDA / Metal (faster there); true / false
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.

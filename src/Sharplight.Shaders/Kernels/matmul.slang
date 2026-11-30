@@ -429,13 +429,18 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
 #endif
 
 // ---------------------------------------------------------------------------------------------
-// Multi-output single-row split-K matvec (MULTI 2 or 3, MV_COLS 1): the q / k / v projections of a decode step that share x, one
+// Multi-output split-K matvec (MULTI 2 or 3; MV_COLS 1, or 2-8 in the row-invariant buckets): the q / k / v projections of a decode step that share x, one
 // launch instead of one per matrix (k and v alone are a few hundred workgroups each, latency bound). Workgroups [0, MVM_WG1) compute
 // rows of p.w into p.y, [MVM_WG1, MVM_WG2) rows of p.mw1 into p.yout1 and (MULTI 3) [MVM_WG2, ...) rows of p.mw2 into p.yout2; each
 // member keeps its own split (MVM_SG<i> subgroups per row team, MVM_R<i> rows per team, MVM_CH<i> the fma chain) and so stores
-// exactly the outputs of its own matvec_sk launch (matvec_sk_multi_member.slang). MVM_N<i>: the members' rows. p.yout is unused.
+// exactly the outputs of its own matvec_sk launch (matvec_sk_multi_member.slang); MULTI_BIAS (one row: q / k / v with a bias row) adds
+// each member's bias row p.mb<i> as its fused-bias launch does. MVM_N<i>: the members' rows. p.yout is unused.
 #ifdef KERNEL_MATVEC_SK_MULTI
-groupshared float skPartM[16];
+// MVM_PART: 8 subgroups x the members' most rows per team x MV_COLS partial sums.
+#ifndef MVM_PART
+#define MVM_PART 16
+#endif
+groupshared float skPartM[MVM_PART];
 
 [shader("compute")]
 [numthreads(SG * 8, 1, 1)]
@@ -449,8 +454,10 @@ void matvec_sk_multi(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
 #define MVM_RN MVM_R0
 #define MVM_CHAIN MVM_CH0
 #define MVM_NM MVM_N0
+#define MVM_YS MVM_YS0
 #define MVM_W p.w
 #define MVM_Y p.y
+#define MVM_B p.mb0
 #define MVM_WGI gid.x
 #include "matvec_sk_multi_member.slang"
     }
@@ -464,8 +471,10 @@ void matvec_sk_multi(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
 #define MVM_RN MVM_R1
 #define MVM_CHAIN MVM_CH1
 #define MVM_NM MVM_N1
+#define MVM_YS MVM_YS1
 #define MVM_W p.mw1
 #define MVM_Y p.yout1
+#define MVM_B p.mb1
 #define MVM_WGI (gid.x - MVM_WG1)
 #include "matvec_sk_multi_member.slang"
     }
@@ -476,8 +485,10 @@ void matvec_sk_multi(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
 #define MVM_RN MVM_R2
 #define MVM_CHAIN MVM_CH2
 #define MVM_NM MVM_N2
+#define MVM_YS MVM_YS2
 #define MVM_W p.mw2
 #define MVM_Y p.yout2
+#define MVM_B p.mb2
 #define MVM_WGI (gid.x - MVM_WG2)
 #include "matvec_sk_multi_member.slang"
     }

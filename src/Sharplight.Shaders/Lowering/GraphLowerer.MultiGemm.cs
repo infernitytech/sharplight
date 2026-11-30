@@ -109,10 +109,7 @@ public sealed partial class GraphLowerer
             return [.. variants];
         }
 
-        var condition = _launchCondition;
-        var rows = p.RowCount;
-        if (!group.MatvecParts.TryAdd(p.Node, new MultiMatvecPart(p.X, p.W, p.Y, macros, b => (condition?.Invoke(b) ?? true) && rows(b) == 1,
-                TokenArg(p.X, 1))))
+        if (!group.MatvecParts.TryAdd(p.Node, new MultiMatvecPart(p.X, p.W, p.Y, macros, _launchCondition, p.RowCount, TokenArg(p.X, 1))))
         {
             group.MatvecUsable = false;
             return [.. variants];
@@ -122,7 +119,8 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The multi-output single-row matvec of a group (matmul.slang <c>matvec_sk_multi</c>) for the decode steps of one row: one launch
+    /// The multi-output matvec of a group (matmul.slang <c>matvec_sk_multi</c>) for the decode steps of one row and the row-invariant
+    /// buckets (<see cref="InvariantBucket"/>: verification rows, 2-8 columns; #156): one launch
     /// over the members' weights instead of one per member (Qwen3-8B-FP8 on an RTX PRO 6000: k and v alone at 6.9 µs each, ~0.6 TB/s).
     /// Each member keeps its own K split, rows per workgroup and fma chain, so every output equals its own launch's (and the batched
     /// rows of <see cref="InvariantRows"/> stay identical to single ones). Emitted when every member records a matvec of one format,
@@ -130,12 +128,93 @@ public sealed partial class GraphLowerer
     /// </summary>
     private void EmitMultiMatvec(MultiGemmGroup group)
     {
-        if (!group.MatvecUsable || group.Members.Count > 3 || !group.Members.All(group.MatvecParts.ContainsKey))
+        EmitBiasMultiMatvec(group);
+        if (!group.MatvecUsable || MultiMatvecShared(group, group.MatvecParts) is not var (parts, shared))
         {
             return;
         }
 
-        var parts = group.Members.Select(m => group.MatvecParts[m]).ToList();
+        var first = parts[0];
+        long k = first.Weight.Shape[1];
+        long[] widths = [.. parts.Select(pt => pt.Weight.Shape[0])];
+        var variants = new List<KernelVariant>();
+        long previous = 0;
+        for (long columns = 1; columns <= MatvecMaxRows; columns *= 2)
+        {
+            if (columns > 1 && !InvariantBucket(columns))
+            {
+                continue;
+            }
+
+            // Biased members' single rows run the fused-bias launch (EmitBiasMultiMatvec); their matmul launch never sees one row.
+            if (columns > 1 || group.BiasMatvecServes is null)
+            {
+                variants.Add(MultiMatvecVariant(parts, shared, k, widths, columns, previous, bias: false));
+            }
+
+            previous = columns;
+        }
+
+        if (variants.Count == 0)
+        {
+            return;
+        }
+
+        Func<Bindings, bool> serves = b => variants.Any(v => v.When(b));
+        KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
+        KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
+        var outer = _launchCondition;
+        _launchCondition = null;
+        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} matvec_sk", group.Members, [.. variants],
+            [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), Pointer(first.Output), .. weights, .. outputs, first.Tokens],
+            [first.Activations, .. parts.Select(pt => pt.Weight)], [.. parts.Select(pt => pt.Output)]);
+        _launchCondition = outer;
+        group.MatvecServes = serves;
+    }
+
+    /// <summary>
+    /// The MULTI_BIAS form of the multi-output matvec for q / k / v with a bias row (Qwen2.5, gpt-oss-20b): their single rows run the
+    /// fused-bias split-K matvec of <see cref="LowerMatMulBias"/>, recorded in <see cref="MultiGemmGroup.BiasMatvecParts"/>; one launch
+    /// computes all three with each member's split and fma chain and adds each member's bias after its partial sums, as its own launch
+    /// does, so every output equals that launch's.
+    /// </summary>
+    private void EmitBiasMultiMatvec(MultiGemmGroup group)
+    {
+        if (!group.BiasMatvecUsable || MultiMatvecShared(group, group.BiasMatvecParts) is not var (parts, shared))
+        {
+            return;
+        }
+
+        var first = parts[0];
+        long k = first.Weight.Shape[1];
+        long[] widths = [.. parts.Select(pt => pt.Weight.Shape[0])];
+        var variant = MultiMatvecVariant(parts, shared, k, widths, columns: 1, previous: 0, bias: true);
+        KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
+        KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
+        KernelArg[] biases = [.. parts.Select(pt => Pointer(pt.Bias!))];
+        var outer = _launchCondition;
+        _launchCondition = null;
+        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} +bias matvec_sk", [.. group.Members, .. parts.Select(pt => pt.Add!)],
+            [variant],
+            [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), Pointer(first.Output), .. weights, .. outputs, .. biases, first.Tokens],
+            [first.Activations, .. parts.Select(pt => pt.Weight), .. parts.Select(pt => pt.Bias!)], [.. parts.Select(pt => pt.Output)]);
+        _launchCondition = outer;
+        group.BiasMatvecServes = variant.When;
+    }
+
+    /// <summary>
+    /// The members' recorded matvec launches in member order and the macros they share (all but N and Y_STRIDE), or null when a member
+    /// recorded none or they do not fit one multi-output launch (other activations, format or K, the dual form, other macros).
+    /// </summary>
+    private static (List<MultiMatvecPart> Parts, Dictionary<string, string> Shared)? MultiMatvecShared(MultiGemmGroup group,
+        Dictionary<Node, MultiMatvecPart> recorded)
+    {
+        if (group.Members.Count > 3 || !group.Members.All(recorded.ContainsKey))
+        {
+            return null;
+        }
+
+        var parts = group.Members.Select(m => recorded[m]).ToList();
         var first = parts[0];
         static Dictionary<string, string> Shared(Dictionary<string, string> m)
             => m.Where(kv => kv.Key is not ("N" or "Y_STRIDE")).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
@@ -144,11 +223,22 @@ public sealed partial class GraphLowerer
                             || pt.Weight.Type != first.Weight.Type || pt.Weight.Shape[1] != first.Weight.Shape[1] || shared.ContainsKey("DUAL")
                             || !Shared(pt.Macros).OrderBy(kv => kv.Key, StringComparer.Ordinal).SequenceEqual(shared.OrderBy(kv => kv.Key, StringComparer.Ordinal))))
         {
-            return;
+            return null;
         }
 
-        long k = first.Weight.Shape[1];
-        long[] widths = [.. parts.Select(pt => pt.Weight.Shape[0])];
+        return (parts, shared);
+    }
+
+    /// <summary>
+    /// The variant of <c>matvec_sk_multi</c> for <paramref name="columns"/> rows of x (1, or a row-invariant bucket serving rows
+    /// above <paramref name="previous"/>): each member keeps the K split, rows per workgroup and fma chain of its own
+    /// <see cref="MatvecVariants"/> launch at that column count (<see cref="InvariantSplitKMatvecRows"/> in the buckets), so every
+    /// member's rows are bit-identical to its own launch and so to single-row steps. With <paramref name="bias"/>, the MULTI_BIAS form for
+    /// the members' fused-bias single-row launches (<see cref="LowerMatMulBias"/>).
+    /// </summary>
+    private KernelVariant MultiMatvecVariant(List<MultiMatvecPart> parts, Dictionary<string, string> shared, long k, long[] widths, long columns,
+        long previous, bool bias)
+    {
         var macros = new Dictionary<string, string>(shared, StringComparer.Ordinal)
         {
             ["N"] = widths.Sum().ToString(CultureInfo.InvariantCulture),
@@ -156,17 +246,26 @@ public sealed partial class GraphLowerer
             ["MULTI"] = parts.Count.ToString(CultureInfo.InvariantCulture),
             ["MULTI_O1"] = widths[0].ToString(CultureInfo.InvariantCulture),
             ["MULTI_O2"] = (parts.Count > 2 ? widths[0] + widths[1] : widths.Sum()).ToString(CultureInfo.InvariantCulture),
+            ["MV_COLS"] = columns.ToString(CultureInfo.InvariantCulture),
         };
         long workgroups = 0;
+        long maxRows = 1;
         for (int i = 0; i < parts.Count; i++)
         {
             int sg = SplitKMatvecSubgroups(widths[i], k);
             long rows = SplitKMatvecRows(widths[i], dual: false);
+            if (columns > 1)
+            {
+                rows = InvariantSplitKMatvecRows(widths[i], dual: false, rows);
+            }
+
+            maxRows = Math.Max(maxRows, rows);
             bool chain = shared.ContainsKey("MV_FMA_CHAIN") || InvariantRows > 0 || rows > 1;
             macros[$"MVM_SG{i}"] = sg.ToString(CultureInfo.InvariantCulture);
             macros[$"MVM_R{i}"] = rows.ToString(CultureInfo.InvariantCulture);
             macros[$"MVM_CH{i}"] = chain ? "1" : "0";
             macros[$"MVM_N{i}"] = widths[i].ToString(CultureInfo.InvariantCulture);
+            macros[$"MVM_YS{i}"] = parts[i].Macros.TryGetValue("Y_STRIDE", out var ys) ? ys : widths[i].ToString(CultureInfo.InvariantCulture);
             if (i > 0)
             {
                 macros[$"MVM_WG{i}"] = workgroups.ToString(CultureInfo.InvariantCulture);
@@ -180,18 +279,15 @@ public sealed partial class GraphLowerer
             macros["MVM_WG2"] = workgroups.ToString(CultureInfo.InvariantCulture);
         }
 
-        Func<Bindings, bool> serves = b => parts.All(pt => pt.Serves(b));
+        if (bias)
+        {
+            macros["MULTI_BIAS"] = "1";
+        }
+
+        macros["MVM_PART"] = Math.Max(16, 8 * maxRows * columns).ToString(CultureInfo.InvariantCulture);
+        Func<Bindings, bool> serves = b => parts.All(pt => (pt.Condition?.Invoke(b) ?? true) && pt.RowCount(b) is var r && r > previous && r <= columns);
         uint grid = (uint)workgroups;
-        KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
-        KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
-        var outer = _launchCondition;
-        _launchCondition = null;
-        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} matvec_sk", group.Members,
-            [new KernelVariant(serves, Lib("matmul.slang", "matvec_sk_multi", macros), _ => new Grid(grid))],
-            [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), Pointer(first.Output), .. weights, .. outputs, first.Tokens],
-            [first.Activations, .. parts.Select(pt => pt.Weight)], [.. parts.Select(pt => pt.Output)]);
-        _launchCondition = outer;
-        group.MatvecServes = serves;
+        return new KernelVariant(serves, Lib("matmul.slang", "matvec_sk_multi", macros), _ => new Grid(grid));
     }
 
     /// <summary>The bias row of a split-K reduction epilogue that is a lone Add of a row vector, else null.</summary>
