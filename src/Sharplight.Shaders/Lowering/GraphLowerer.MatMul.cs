@@ -1175,8 +1175,8 @@ public sealed partial class GraphLowerer
         long scratchBytes = 0;
         var splits = new SortedSet<int>();
         var tiledSplits = new SortedSet<(int TileRows, int Split)>();
-        // The split depends on rows only through the token tile size and count; the largest row count per tile count
-        // bounds scratch.
+        // The split depends on rows only through the token tile size and count: NextSplitProbe visits every one at its largest row
+        // count, which bounds scratch.
         for (long rows = Math.Min(rowsMax, MatvecMaxRows + 1); rows <= rowsMax; rows = NextSplitProbe(rows, rowsMax))
         {
             int split = p.SplitRows(rows);
@@ -1371,20 +1371,16 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Next row count to probe when searching the split factors: the largest row count of each token tile size (32, 48, 64,
-    /// 128) first, then 128-row steps, finishing at <paramref name="rowsMax"/>.
+    /// Next row count to probe when searching the split factors: the largest row count of each small token tile (32, 48), then
+    /// every multiple of 64 (the tile heights are 64, up to <see cref="SplitHalfTile64MaxRows"/> rows for the split-f16 form, and 128,
+    /// so this visits the largest row count of every tile count of both), finishing at <paramref name="rowsMax"/>. A (tile, split) pair
+    /// no probe finds gets no partial launch, and the reduction then sums stale scratch (#479: 128-row steps missed the 64-token tiles'
+    /// 129-192 rows).
     /// </summary>
     private static long NextSplitProbe(long rows, long rowsMax)
     {
-        foreach (long tileEnd in new long[] { 32, 48, 64, 128 })
-        {
-            if (rows < tileEnd && rowsMax > tileEnd)
-            {
-                return tileEnd;
-            }
-        }
-
-        return rows == rowsMax ? rowsMax + 1 : Math.Min(rowsMax, rows + 128);
+        long next = rows < 32 ? 32 : rows < 48 ? 48 : (rows / 64 + 1) * 64;
+        return rows == rowsMax ? rowsMax + 1 : Math.Min(rowsMax, next);
     }
 
     /// <summary>
