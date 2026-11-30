@@ -1,6 +1,7 @@
 """Greedy reference of the tiny Hunyuan v4 Flash VL checkpoint from the transformers port (issue #477).
 
 Usage: python hy_v4_flash_vl_hf_reference.py <tiny-random-hy-v4-flash-vl dir> <scratch dir> <sliding window> [--hash-image-ids]
+       [--index-topk N] [--suffix TEXT]
 
 Needs transformers with hy_v4_flash (huggingface/transformers pull request 50903, run at eb1d5db4; not in a release as of 2026-11-30). Runs its text
 model (CPU, f32, eager, the whole sequence per step) on the prompt of TinyHyV4FlashVisionTests with libmtmd's image embeddings
@@ -8,6 +9,8 @@ model (CPU, f32, eager, the whole sequence per step) on the prompt of TinyHyV4Fl
 window by row index (kv_idx > q_idx - window). --hash-image-ids hashes the image placeholder id for image rows in the Engram n-grams, which is
 the port's own behaviour (and vLLM's, SGLang's and Sharplight's since #483); without it they enter as the pad id, as in llama.cpp. With window 64
 and without the flag the ids equal libmtmd's.
+--index-topk overrides the indexer budget (sparse regime, #478: the pooled keys rotate at their first token's M-RoPE positions), --suffix appends
+text after the prompt (a long text after the image puts the later rows beyond the budget).
 The tiny tower does not load into the port's (other projector width) and is not used.
 """
 import json
@@ -21,10 +24,21 @@ import torch
 from transformers import PreTrainedTokenizerFast
 from transformers.models.hy_v4_flash.modeling_hy_v4_flash import HYV4FlashForConditionalGeneration
 
-hash_image_ids = "--hash-image-ids" in sys.argv
-src, out, window = [a for a in sys.argv[1:] if a != "--hash-image-ids"]
+args = sys.argv[1:]
+hash_image_ids = "--hash-image-ids" in args
+args = [a for a in args if a != "--hash-image-ids"]
+index_topk = suffix = None
+if "--index-topk" in args:
+    at = args.index("--index-topk")
+    index_topk = int(args[at + 1])
+    del args[at:at + 2]
+if "--suffix" in args:
+    at = args.index("--suffix")
+    suffix = args[at + 1]
+    del args[at:at + 2]
+src, out, window = args
 window = int(window)
-PROMPT = "The picture <｜hy_image▁start:opensource｜><｜hy_image▁pad:opensource｜><｜hy_image▁end:opensource｜> shows"
+PROMPT = "The picture <｜hy_image▁start:opensource｜><｜hy_image▁pad:opensource｜><｜hy_image▁end:opensource｜> shows" + (suffix or "")
 PAD = 1   # engram_pad_id
 
 text = json.load(open(os.path.join(src, "config.json")))
@@ -32,6 +46,8 @@ vision = text.pop("vision_config")
 tokens = {k: text.pop(k) for k in list(text) if k.endswith("_token_id") and k.startswith(("image", "vision"))}
 text.update(model_type="hy_v4_flash_text", sliding_window=window, window_size=[window - 1, 0], engram_fp8_embedding=False,
             engram_lookup_table_size=text["vocab_size"], pad_token_id=PAD, bos_token_id=0, eos_token_id=0)
+if index_topk is not None:
+    text.update(index_topk=index_topk)
 os.makedirs(out, exist_ok=True)
 with open(os.path.join(out, "config.json"), "w") as f:
     json.dump(dict(architectures=["HYV4FlashForConditionalGeneration"], model_type="hy_v4_flash", text_config=text, vision_config=vision,
@@ -73,4 +89,4 @@ for image, rows, columns in (("sine-128x96", 3, 4), ("cos-150x70", 2, 5)):
         ids.append(greedy[-1])
         positions.append((following,) * 3)
         following += 1
-    print(f"{image} window {window}: {greedy}\n  top-2 gaps {gaps}")
+    print(f"{image} window {window}{'' if index_topk is None else f' index_topk {index_topk}'} ({len(prompt)} prompt tokens): {greedy}\n  top-2 gaps {gaps}")

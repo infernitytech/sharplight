@@ -612,9 +612,20 @@ and every image row carries it, the newline columns too (transformers' `HYV4Flas
 reference: the canonical key `engram.media_token` (HF: `image_token_id`; GGUF: the vocabulary's `<｜hy_image▁pad:opensource｜>`, which the converter
 does not store as an id) makes the multimodal graph's image rows enter the n-gram window as that token's compressed id; packages without the key
 keep the pad id. With it the tiny VL model's ids equal the transformers port with `--hash-image-ids` on the CPU for both images at window 64
-(16 ids; libmtmd differs from the 3rd / 4th) and at window 8 (16 / 15 ids before a 0.016 tie). Other known differences: the pooled indexer keys are rotated at their first cache row,
-llama.cpp's at their first cell's (t, y, x) positions (likewise transformers, SGLang), which only matters in the sparse regime (context beyond `index_topk`, 2048 in the
-release) after an image (the tiny model's budget covers its prompts; #478). The Hugging Face import reads the `vit.*` tower
+(16 ids; libmtmd differs from the 3rd / 4th) and at window 8 (16 / 15 ids before a 0.016 tie). Pooled indexer keys after an image (#478):
+a pool rotates at the M-RoPE positions of its first token (llama.cpp's `pool_pos` from the cell's pos / `ext.y` / `ext.x`, transformers'
+`indexer_position_ids`, SGLang's `rope_store`), not at its first cache row; cache rows and time positions part after an image (the text
+continues at p + max(nx + 1, ny)) and image pools rotate their row / column pairs by their own axes. Each sparse layer of an M-RoPE model keeps
+a position cache next to its indexer key cache (`layers.N.indexer_position_cache`, f32 [ctx, 1, 4]: the positions the `Rope` op saw, written
+by a CacheWrite, so slots and paged blocks follow the keys), and `IndexerTopK` with `pool_rope_sections` / `pool_rope_interleaved` reads a
+group's first row from it (CPU, Vulkan, CUDA; `SparseAttentionTests.IndexerTopKMRopePooledKeys` single / multi-sequence / paged). This only
+matters in the sparse regime (context beyond `index_topk`, 2048 in the release). Checked on the tiny VL model with index_topk 8, window 256
+(over the whole sequence, so the #477 difference does not enter) and an 87-token text after the image
+(`Sparse_indexer_pools_rotate_at_their_M_RoPE_positions`, GGUF and HF, CPU and CUDA, one pass and 7-row passes): the ids equal the transformers
+port's (`hy_v4_flash_vl_hf_reference.py 256 --hash-image-ids --index-topk 8 --suffix ...`; 16 of the aligned image, 4 of the resized one before a
+0.015 tie); without `--hash-image-ids` the port gives libmtmd's 16 ids for both images (`mtmd_greedy`, GGUF patched to top_k 8 / window 256), and
+rotating the pools at their cache rows instead changes every id from the first. `BatchedMultimodalTests` runs the budget-8 GGUF through the
+batching engine (paged slots, prefix-cache hits) against single sessions. The Hugging Face import reads the `vit.*` tower
 too (`HyV4FlashVisionHfMapping`, #480: the same keys as the mmproj entry, pixel bounds and statistics from `processor_config.json`'s
 `image_processor`; a `projector_type` other than `rmsnorm_mlp_adapter` loads as text): the tiny checkpoint's safetensors give the GGUF's
 embeddings bit for bit on CPU and the same ids, with the text keys flat or below `text_config` as in the release

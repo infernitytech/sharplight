@@ -27,6 +27,7 @@ public class BatchedMultimodalTests
         { "glm-ocr", false }, { "glm-ocr", true },
         { "gemma3-vl-tiny", false }, { "gemma3-vl-tiny", true },
         { "hy-v4-flash-vl-tiny", false }, { "hy-v4-flash-vl-tiny", true },
+        { "hy-v4-flash-vl-sparse-tiny", false }, { "hy-v4-flash-vl-sparse-tiny", true },
     };
 
     /// <summary>The checkpoint (and mmproj) of a case, and the most image tokens it is loaded with.</summary>
@@ -45,6 +46,9 @@ public class BatchedMultimodalTests
         // M-RoPE image rows on the latent decoder with hyper-connections and Engram (issue #127; image rows in the n-gram window as the image id, #483).
         "hy-v4-flash-vl-tiny" => (Path.Combine(Home, "models/gguf/tiny-random-hy-v4-flash-vl-f32.gguf"),
             Path.Combine(Home, "models/gguf/mmproj-tiny-random-hy-v4-flash-vl-f32.gguf"), 128),
+        // The same with an indexer budget of 8 tokens (issue #478): pooled keys rotate at their first row's M-RoPE positions from the position
+        // caches, which the engine's paged slots and prefix-cache blocks carry like the keys.
+        "hy-v4-flash-vl-sparse-tiny" => (TinyHyV4FlashVisionTests.SparseGguf(), Path.Combine(Home, "models/gguf/mmproj-tiny-random-hy-v4-flash-vl-f32.gguf"), 128),
         _ => throw new ArgumentException(name),
     };
 
