@@ -28,7 +28,7 @@ internal sealed class RealStudioSession : IDisposable
         {
             Runtime = Runtime,
             Recorder = new EngineAudioRecorder(_fakes.AudioDevices, new WavAudioEncoder(), _fakes.Settings),
-            Player = new EngineAudioPlayer(decoder, _fakes.AudioDevices, _fakes.Settings),
+            Player = new EngineAudioPlayer(_fakes.AudioDevices, _fakes.Settings, new AudioPlaybackHub()),
         };
     }
 

@@ -892,6 +892,16 @@ Without an audio backend or device (servers, containers) recording is disabled (
 and opened with the system player instead of played in the app. Playback and recording are tested through fakes and, on Linux, with the
 library's null backend; the real backends were not exercised on this machine (it has no audio device).
 
+**Audio player.** Every place that plays a clip shows the same player (`AudioPlayerView` over `AudioPlayerViewModel`, #506): the Speak
+result, the Transcribe input, the Music & tools input, result and each separated stem. It has play / pause, stop, 10-second skips, a
+waveform timeline (`WaveformTimeline`: click or drag to seek; with focus, Left / Right step 5 s, Home / End jump), elapsed and total time,
+repeat and the volume. The volume and mute switch are shared by all of Studio (`AudioPlaybackHub`, saved as `PlaybackVolume` /
+`PlaybackMuted` in the settings; the slider maps to a cubic gain): they also apply to *Play while generating*, answers read aloud in the
+chat (volume in the chat's voice options) and the sound track of the Video pages (volume next to the video controls). Starting one player
+pauses the one that played before (`AudioPlaybackHub.Claim`); streamed speech and the video stop or pause the same way.
+`EngineAudioPlayer` writes about 120 ms ahead of the device and applies the gain as it writes, so pause, seek and volume changes are
+heard within that lead; pause stops the device stream with its queued sound kept.
+
 ## Installing and updating
 
 Studio is published for Windows x64 and ARM64, Linux x64 and ARM64, and macOS ARM64 (Apple Silicon), self-contained (no .NET

@@ -1,0 +1,15 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="using:Sharplight.Studio.Converters"
+             xmlns:audio="using:Sharplight.Studio.Services.Audio"
+             x:Class="Sharplight.Studio.Views.AudioVolumeView"
+             x:DataType="audio:AudioPlaybackHub">
+  <!-- The volume every player in Studio shares: mute button and slider (DataContext: StudioServices.Player.Hub). -->
+  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+    <Button Classes="small" Width="34" Command="{Binding ToggleMuteCommand}" ToolTip.Tip="{Binding VolumeTip}">
+      <Path Classes="icon" Data="{Binding VolumeIcon, Converter={x:Static conv:IconConverter.Instance}}" />
+    </Button>
+    <Slider Width="90" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.2" Value="{Binding Volume}" VerticalAlignment="Center"
+            ToolTip.Tip="{Binding VolumeText, StringFormat='Volume {0}'}" />
+  </StackPanel>
+</UserControl>
