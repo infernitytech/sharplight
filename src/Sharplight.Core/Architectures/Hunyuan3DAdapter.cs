@@ -31,6 +31,8 @@ public sealed class Hunyuan3DAdapter : IModelAdapter
     /// <summary>Points per pass of the point graph.</summary>
     public const int PointRows = 32768;
 
+    // The authors call timestep_embedding(t, 256, time_factor), whose third parameter is the period: the time and guidance frequencies run over 1000, not 10000.
+    private const double FrequencyPeriod = 1000;
     private const int FrequencyChannels = 256;
     private const float Eps = 1e-6f;
     private const float F16ProductBound = 50f;
@@ -337,7 +339,7 @@ public sealed class Hunyuan3DAdapter : IModelAdapter
         var frequencies = new float[Half];
         for (int i = 0; i < Half; i++)
         {
-            frequencies[i] = (float)Math.Exp(-Math.Log(10000) * i / Half);
+            frequencies[i] = (float)Math.Exp(-Math.Log(FrequencyPeriod) * i / Half);
         }
 
         var table = b.Constant(name + "_frequencies", DataType.F32, new Shape(1, Half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());

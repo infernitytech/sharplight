@@ -149,36 +149,16 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     {
         var sigmas = _schedule.Sigmas(steps);
         var latents = noise.ToArray();
-        var conditional = new float[latents.Length];
-        var unconditional = new float[latents.Length];
-
-        // A guidance-distilled model takes the scale as an input; guidance 1 is the conditional prediction itself.
-        bool guided = !_guidanceEmbedded && guidance != 1f;
-        var empty = guided ? new float[context.Length] : [];
-        if (_guidanceEmbedded)
-        {
-            _denoise.SetInput<float>(Input(_denoise, ShapeDiffusionGraphs.Guidance), [guidance * ModelTimeScale]);
-        }
-
         for (int step = 0; step < steps; step++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             float delta = sigmas[step + 1] - sigmas[step];
             if (delta != 0f)
             {
-                Predict(latents, sigmas[step], context, conditional);
-                if (guided)
-                {
-                    Predict(latents, sigmas[step], empty, unconditional);
-                    for (int i = 0; i < latents.Length; i++)
-                    {
-                        conditional[i] = unconditional[i] + (guidance * (conditional[i] - unconditional[i]));
-                    }
-                }
-
+                var velocity = Velocity(context, latents, sigmas[step], guidance);
                 for (int i = 0; i < latents.Length; i++)
                 {
-                    latents[i] += delta * conditional[i];
+                    latents[i] += delta * velocity[i];
                 }
             }
 
@@ -186,6 +166,32 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
         }
 
         return latents;
+    }
+
+    /// <summary>
+    /// The guided velocity at <paramref name="sigma"/>: classifier-free guidance against a zero context, or the guidance input of distilled models; guidance 1
+    /// is the conditional prediction itself.
+    /// </summary>
+    internal float[] Velocity(float[] context, float[] latents, float sigma, float guidance)
+    {
+        var velocity = new float[latents.Length];
+        if (_guidanceEmbedded)
+        {
+            _denoise.SetInput<float>(Input(_denoise, ShapeDiffusionGraphs.Guidance), [guidance * ModelTimeScale]);
+        }
+
+        Predict(latents, sigma, context, velocity);
+        if (!_guidanceEmbedded && guidance != 1f)
+        {
+            var unconditional = new float[latents.Length];
+            Predict(latents, sigma, new float[context.Length], unconditional);
+            for (int i = 0; i < velocity.Length; i++)
+            {
+                velocity[i] = unconditional[i] + (guidance * (velocity[i] - unconditional[i]));
+            }
+        }
+
+        return velocity;
     }
 
     /// <summary>The field on the (resolution + 1)³ points of the model's cube, x-major (tests compare it with the reference).</summary>
@@ -229,7 +235,8 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
         return new Mesh3D(positions, indices).WithNormals();
     }
 
-    private void Predict(float[] latents, float sigma, float[] context, float[] velocity)
+    /// <summary>One evaluation of the denoiser (the conditional velocity when <paramref name="context"/> is the image's).</summary>
+    internal void Predict(float[] latents, float sigma, float[] context, float[] velocity)
     {
         _denoise.SetInput<float>(Input(_denoise, ShapeDiffusionGraphs.Latent), latents);
         _denoise.SetInput<float>(Input(_denoise, ShapeDiffusionGraphs.Timestep), [sigma * ModelTimeScale]);

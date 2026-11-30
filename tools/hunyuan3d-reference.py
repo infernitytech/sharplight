@@ -13,6 +13,7 @@ MODEL_DIR is a hunyuan3d-dit-* folder (config.yaml + model.fp16.safetensors). IM
   context.f32      DINOv2 tokens [1370, D]
   noise.f32        initial latents [N, 64]
   latents.f32      latents after STEPS steps at guidance GUIDANCE (scheduler space, before 1 / scale_factor)
+  trajectory.f32   the latents before each step and at the end [STEPS + 1, N, 64]
   velocity.f32     the first step's conditional velocity
   field64.f32      logits on the 65^3 grid over [-1.01, 1.01]^3 of the reference latents (x-major)
   mesh.ply         skimage's Lewiner marching cubes of the RES grid, vertices at the grid's true positions (index / RES; the authors divide by RES + 1)
@@ -23,6 +24,7 @@ Usage: hunyuan3d-reference.py SRC MODEL_DIR IMAGE [OUT_DIR] [STEPS=10] [GUIDANCE
 import json
 import os
 import sys
+from unittest.mock import MagicMock
 
 import numpy as np
 import torch
@@ -37,8 +39,8 @@ def main() -> None:
     res = int(sys.argv[7]) if len(sys.argv) > 7 else 128
     os.makedirs(out, exist_ok=True)
     sys.path.insert(0, src)
-    sys.modules.setdefault("pymeshlab", type(sys)("pymeshlab"))
-    from hy3dgen.shapegen.pipelines import Hunyuan3DDiTFlowMatchingPipeline, retrieve_timesteps
+    sys.modules.setdefault("pymeshlab", MagicMock())   # the mesh postprocessors only
+    from hy3dgen.shapegen.pipelines import Hunyuan3DDiTFlowMatchingPipeline
 
     device = "cuda" if os.environ.get("HUNYUAN3D_CUDA") == "1" else "cpu"
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -65,21 +67,33 @@ def main() -> None:
         save("context.f32", cond["main"][0])
         noise = torch.from_numpy(np.random.default_rng(0).standard_normal((1, *pipe.vae.latent_shape)).astype(np.float32)).to(device)
         save("noise.f32", noise[0])
-        timesteps, _ = retrieve_timesteps(pipe.scheduler, steps, device, sigmas=np.linspace(0, 1, steps))
         g = torch.tensor([guidance], device=device) if embedded else None
-        latents = noise.clone()
-        sigmas = []
-        for i, t in enumerate(timesteps):
-            x = latents if embedded else torch.cat([latents] * 2)
-            time = t.expand(x.shape[0]).to(latents.dtype) / pipe.scheduler.config.num_train_timesteps
-            sigmas.append(float(time[0]))
-            v = pipe.model(x, time, cond, guidance=g)
-            if i == 0:
-                save("velocity.f32", v[0])
-            if not embedded:
-                c, u = v.chunk(2)
-                v = u + guidance * (c - u)
-            latents = pipe.scheduler.step(v, t, latents).prev_sample
+
+        def sample(start, record):
+            pipe.scheduler.set_timesteps(sigmas=np.linspace(0, 1, steps), device=device)
+            latents = start.clone()
+            states, sigmas = [latents], []
+            for i, t in enumerate(pipe.scheduler.timesteps):
+                x = latents if embedded else torch.cat([latents] * 2)
+                time = t.expand(x.shape[0]).to(latents.dtype) / pipe.scheduler.config.num_train_timesteps
+                sigmas.append(float(time[0]))
+                v = pipe.model(x, time, cond, guidance=g)
+                if record and i == 0:
+                    save("velocity.f32", v[0])
+                if not embedded:
+                    c, u = v.chunk(2)
+                    v = u + guidance * (c - u)
+                latents = pipe.scheduler.step(v, t, latents).prev_sample
+                states.append(latents)
+            return torch.cat(states), sigmas
+
+        states, sigmas = sample(noise, True)
+        latents = states[-1:]
+        save("trajectory.f32", states)
+        # How far the authors' own sampler drifts when the noise changes in the sixth digit: the scale to read free-running differences on.
+        rel = lambda a, b: float(((a - b).pow(2).mean() / b.pow(2).mean()).sqrt())
+        perturbed, _ = sample(noise * (1 + 1e-5 * torch.from_numpy(np.random.default_rng(1).standard_normal(noise.shape).astype(np.float32)).to(device)), False)
+        drift = rel(perturbed[-1], states[-1])
         save("latents.f32", latents[0])
         decoded = pipe.vae(latents / pipe.vae.scale_factor)
         grid = lambda r: pipe.vae.volume_decoder(decoded, pipe.vae.geo_decoder, bounds=1.01, num_chunks=20000, octree_resolution=r, enable_pbar=False)[0].cpu().numpy()
@@ -95,7 +109,7 @@ def main() -> None:
     mesh.export(os.path.join(out, "mesh.ply"))
     meta = {
         "image": os.path.basename(image_path), "device": device, "steps": steps, "guidance": guidance, "resolution": res, "sigmas": sigmas,
-        "guidance_embed": embedded, "latents_rms": float(latents.pow(2).mean().sqrt()), "field64_min": float(f64.min()), "field64_max": float(f64.max()),
+        "guidance_embed": embedded, "perturbed_drift": drift, "latents_rms": float(latents.pow(2).mean().sqrt()), "field64_min": float(f64.min()), "field64_max": float(f64.max()),
         "field64_inside": int((f64 > 0).sum()), "vertices": int(len(verts)), "faces": int(len(faces)), "volume": float(mesh.volume),
         "bounds": [verts.min(0).tolist(), verts.max(0).tolist()],
     }

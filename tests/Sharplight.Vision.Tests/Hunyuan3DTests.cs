@@ -61,6 +61,8 @@ public class Hunyuan3DTests
         var prepared = PngCodec.Read(Path.Combine(directory, "prepared.png"));
         var context = Env.ReadFloats(Path.Combine(directory, "context.f32"));
         var noise = Env.ReadFloats(Path.Combine(directory, "noise.f32"));
+        var trajectory = Env.ReadFloats(Path.Combine(directory, "trajectory.f32"));
+        float[] sigmas = [.. reference.GetProperty("sigmas").EnumerateArray().Select(s => s.GetSingle())];
         var expectedLatents = Env.ReadFloats(Path.Combine(directory, "latents.f32"));
         var expectedField = Env.ReadFloats(Path.Combine(directory, "field64.f32"));
         var expectedMesh = MeshFiles.ReadPly(File.ReadAllBytes(Path.Combine(directory, "mesh.ply")));
@@ -77,11 +79,49 @@ public class Hunyuan3DTests
             Log($"{name} {backend}: context rel rms {contextRms:g4}");
             Assert.True(contextRms < 5e-3, $"{backend}: context rel rms {contextRms}");
 
+            // One network evaluation, before the steps and the guidance amplify differences.
+            var velocity = new float[noise.Length];
+            var expectedVelocity = Env.ReadFloats(Path.Combine(directory, "velocity.f32"));
+            client.Predict(noise, 0f, context, velocity);
+            var (_, _, velocityRms) = Env.Compare(velocity, expectedVelocity);
+            Log($"{name} {backend}: velocity rel rms {velocityRms:g4}");
+            Assert.True(velocityRms < 1e-2, $"{backend}: velocity rel rms {velocityRms}");
+
+            // Every step from the reference's own latents: the sampler amplifies rounding by 10⁴ over ten guided steps (the authors' code too, see
+            // perturbed_drift), so free-running latents only show agreement loosely.
+            var stepInputs = new float[noise.Length];
+            double worst = 0;
+            for (int step = 0; step < steps; step++)
+            {
+                float delta = (step + 1 < steps ? sigmas[step + 1] : 1f) - sigmas[step];
+                if (delta == 0f)
+                {
+                    continue;
+                }
+
+                Array.Copy(trajectory, step * noise.Length, stepInputs, 0, noise.Length);
+                var guided = client.Velocity(context, stepInputs, sigmas[step], guidance);
+                double error = 0;
+                double scale = 0;
+                for (int i = 0; i < noise.Length; i++)
+                {
+                    double v = (trajectory[((step + 1) * noise.Length) + i] - trajectory[(step * noise.Length) + i]) / delta;
+                    error += (guided[i] - v) * (guided[i] - v);
+                    scale += v * v;
+                }
+
+                worst = Math.Max(worst, Math.Sqrt(error / scale));
+            }
+
+            Log($"{name} {backend}: worst guided step rel rms {worst:g4}");
+            Assert.True(worst < 3e-2, $"{backend}: guided step rel rms {worst}");
+
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             var latents = client.Denoise(context, noise, steps, guidance);
             var (_, _, latentRms) = Env.Compare(latents, expectedLatents);
-            Log($"{name} {backend}: latents after {steps} steps rel rms {latentRms:g4} ({stopwatch.ElapsedMilliseconds} ms)");
-            Assert.True(latentRms < 2e-2, $"{backend}: latents rel rms {latentRms}");
+            Log($"{name} {backend}: latents after {steps} steps rel rms {latentRms:g4} (reference under 1e-5 noise: {reference.GetProperty("perturbed_drift").GetDouble():g4}; "
+                + $"{stopwatch.ElapsedMilliseconds} ms)");
+            Assert.True(latentRms < 0.2, $"{backend}: latents rel rms {latentRms}");
 
             // The field on the reference's own latents, so the decoder is checked by itself.
             var field = client.Field(expectedLatents, 64, dense: true);
@@ -186,6 +226,14 @@ public class Hunyuan3DTests
             Assert.True(MeshMetrics.Chamfer(first, again) < 1e-3, "the same seed gives another object");
             var other = await generator.GenerateAsync(request, options with { Seed = 8 }, null, token);
             Assert.NotEqual(first.VertexCount, other.VertexCount);
+            if (Env.Vulkan() is not null)
+            {
+                var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+                var full = await generator.GenerateAsync(request, new MeshGenerationOptions { Seed = 7 }, null, token);
+                Log($"Hunyuan3D default settings (50 steps, 256 cells): {full.VertexCount} / {full.TriangleCount} in {stopwatch.ElapsedMilliseconds} ms");
+                Assert.True(MeshMetrics.SignedVolume(full) > 0, "the triangles face inward");
+            }
+
             await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateAsync(new MeshGenerationRequest { Prompt = "a chair" }, null, null, token));
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => generator.GenerateAsync(request, options with { Steps = 0 }, null, token));
         }
