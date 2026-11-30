@@ -122,6 +122,13 @@ and detokenization, and the embedding lookup of the next step runs on the first 
   `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0` for one thread per connection). Each has its own segments and KV cache on every worker; workers share the weights between them where the device shares weights
   (`IComputeDevice.SharesWeights`). This raises throughput when a stage's time grows with its rows (prefill, large decode batches); a
   memory-bound decode step reads all weights once per micro-batch, so splitting a small batch gains little (§88).
+- **Micro-batches in one serving engine.** `InferenceEngine` over several decoders of one model (`new InferenceEngine(decoders, tokenizer)`,
+  `ChatModelOptions.MicroBatches`, hosted `"microBatches": 2`, `sharplight serve --workers … --micro-batches 2`) runs one scheduler lane per
+  decoder: each lane has its own slots (the model's slots split over the lanes), queue and prefix cache and steps as soon as its previous
+  step returned, so the stages work on several batches at once without a bubble. Requests go to the lane their prompt's first tokens hash
+  to while it has a free slot and is not clearly fuller than the others, else to the least loaded lane. Two CPU workers, Qwen3-0.6B, 8
+  chats: 150 → 202 tok/s with two lanes, ITL 50 → 36 ms (benchmarks §217). Use as many lanes as stages; in one process lanes only cost
+  memory and speed. Lanes do not speculate.
 
 ### Transport
 
@@ -257,9 +264,8 @@ split in one process, and the transport's round trip (`--echo` / `--pingpong`).
 
 ## Known gaps and next steps
 
-- **Decode micro-batches in the engine.** Several decoders over the same workers overlap their steps (§88), but one serving engine runs one
-  decoder; the next step is an engine that keeps two or more groups of sequences in flight, each stepping as soon as its previous step
-  returned (no bubble, unlike splitting one step), or several engines over one pipeline behind one model name.
+- **Decode micro-batches in the engine** (#56, §217): done on CPU workers (scheduler lanes, above); numbers with one GPU per stage are open,
+  and a lane's prefix cache is its own (a prompt cached on another lane is recomputed).
 - **Protocol overhead** (round 2, §115.1): on an idle machine a remote stage adds ~0.1 ms per decode step over loopback, about twice the
   transport floor; round 1's 0.15-0.35 ms came from a shared, contended pod. Spinning before blocking did not measurably help and was not
   kept. Replies are written in place and frames received into uninitialized buffers.

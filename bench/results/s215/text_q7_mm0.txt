@@ -1,0 +1,16 @@
+--- rendered prompt ---
+<|im_start|>system
+You are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>
+<|im_start|>user
+Explain how a heat pump works.<|im_end|>
+<|im_start|>assistant
+
+-----------------------
+A heat pump is a device that transfers heat from one place to another using a refrigerant and a compressor. It can be used for both heating and cooling purposes, making it a versatile system for climate control. Here’s a step-by-step explanation of how a heat pump works:
+
+### 1. **Refrigerant Cycle**
+   - **Evaporator Coil**: The heat pump cycle begins in the evaporator coil, which is typically located outside in the case of an air-source heat pump. The refrigerant enters the evaporator as a low-pressure, low-temperature liquid. As it absorbs heat from the outside air (or ground in the case of a geothermal heat pump), it turns into a gas.
+   - **Compressor**: The refrigerant gas is then compressed by a compressor, which increases its pressure and temperature. This compressed, high-temperature refrigerant is then sent to the condenser coil.
+
+### 2. **Condenser Coil**
+   - **Condenser

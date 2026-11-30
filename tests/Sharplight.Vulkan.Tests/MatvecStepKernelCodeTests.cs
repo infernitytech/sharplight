@@ -29,20 +29,32 @@ public sealed class MatvecStepKernelCodeTests
                     Assert.True(compiler.CompileLibrary("matmul.slang", "matvec_sk", target, m).Code.Length > 0, $"matvec_sk {format} {cols} {rows} {target}");
                 }
 
-                var multi = Macros(format);
-                multi["MV_COLS"] = "1";
-                multi["MULTI"] = "3";
-                multi["MVM_WG1"] = "768";
-                multi["MVM_WG2"] = "1024";
-                for (int i = 0; i < 3; i++)
+                // One row, one row with the members' bias rows (MULTI_BIAS, #60) and a row-invariant bucket of 4 columns (#156).
+                foreach (var (cols, bias) in new[] { (1, false), (1, true), (4, false) })
                 {
-                    multi[$"MVM_SG{i}"] = "4";
-                    multi[$"MVM_R{i}"] = "2";
-                    multi[$"MVM_CH{i}"] = "1";
-                    multi[$"MVM_N{i}"] = "3072";
-                }
+                    var multi = Macros(format);
+                    multi["MV_COLS"] = $"{cols}";
+                    multi["MULTI"] = "3";
+                    multi["MVM_WG1"] = "768";
+                    multi["MVM_WG2"] = "1024";
+                    multi["MVM_PART"] = $"{Math.Max(16, 8 * 2 * cols)}";
+                    if (bias)
+                    {
+                        multi["MULTI_BIAS"] = "1";
+                    }
 
-                Assert.True(compiler.CompileLibrary("matmul.slang", "matvec_sk_multi", target, multi).Code.Length > 0, $"matvec_sk_multi {format} {target}");
+                    for (int i = 0; i < 3; i++)
+                    {
+                        multi[$"MVM_SG{i}"] = "4";
+                        multi[$"MVM_R{i}"] = "2";
+                        multi[$"MVM_CH{i}"] = "1";
+                        multi[$"MVM_N{i}"] = "3072";
+                        multi[$"MVM_YS{i}"] = "3072";
+                    }
+
+                    Assert.True(compiler.CompileLibrary("matmul.slang", "matvec_sk_multi", target, multi).Code.Length > 0,
+                        $"matvec_sk_multi {format} {cols} columns{(bias ? " +bias" : "")} {target}");
+                }
             }
         }
     }

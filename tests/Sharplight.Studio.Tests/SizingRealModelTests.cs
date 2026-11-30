@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Runtime;
 
@@ -7,7 +8,7 @@ namespace Sharplight.Studio.Tests;
 /// The load panel's footprints from the engine on real models, read without a device (no GPU context). Gemma 4 31B Q4_K_M
 /// (<c>gguf/gemma-4-31B-it-Q4_K_M.gguf</c> under the test models) with one slot takes the session path with window-sized caches: weights
 /// and state are about 21 GiB at 32K and 28 GiB at 128K (benchmarks.md section 77), a q8_0 cache less; the total adds the activation bound
-/// of a 512-row prompt batch with one logits row (about 1.2 GiB).
+/// of a 512-row prompt batch with one logits row (1.1 GiB; loaded on CUDA the model holds 0.8 GiB less than the estimate, #187).
 /// </summary>
 public sealed class SizingRealModelTests
 {
@@ -44,14 +45,18 @@ public sealed class SizingRealModelTests
     /// </summary>
     [Theory]
     [InlineData(32768, "f16")]
+    [InlineData(131072, "f16")]
     [InlineData(131072, "q8_0")]
     public async Task Gemma4_31B_LoadedOnTheGpu_HoldsNoMoreThanTheEstimate(int context, string kv)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_STUDIO_GPU_SIZING") == "1", "SHARPLIGHT_STUDIO_GPU_SIZING=1 loads the model on the GPU");
         string path = RealStudioSession.Require("gguf/gemma-4-31B-it-Q4_K_M.gguf");
-        using var session = new RealStudioSession();
-        var device = session.Runtime.Devices[0];
-        Assert.SkipUnless(device.IsGpu, "no GPU");
+        // SHARPLIGHT_TEST_PROVIDER=cuda measures the CUDA device (the test host registers Vulkan and the CPU only); otherwise the first GPU.
+        string? provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER");
+        using var container = new ServiceCollection().AddSharplight().AddStudioProviders().BuildServiceProvider();
+        using var session = new RealStudioSession(container);
+        var device = session.Runtime.Devices.FirstOrDefault(entry => entry.IsGpu && (string.IsNullOrEmpty(provider) || entry.Provider == provider));
+        Assert.SkipWhen(device is null, $"no GPU{(string.IsNullOrEmpty(provider) ? "" : $" on {provider}")}");
         var ct = TestContext.Current.CancellationToken;
         var request = new ModelLoadRequest("gemma", path, new LoadSettings { DeviceId = device.Id, ContextLength = context, KvCacheType = kv }, []);
         var estimate = await session.Runtime.EstimateFootprintAsync(request, ct);
@@ -61,7 +66,7 @@ public sealed class SizingRealModelTests
         var model = await session.Runtime.LoadAsync(request, null, ct);
         var usage = session.Runtime.GetDeviceUsage().First(entry => entry.Id == device.Id);
         TestContext.Current.TestOutputHelper?.WriteLine(
-            $"{context} {kv}: estimate {estimate.Total / GiB:F2} GiB (weights + state {(estimate.WeightBytes + estimate.StateBytes) / GiB:F2}), verdict {report.Verdict} "
+            $"{device.Id} {context} {kv}: estimate {estimate.Total / GiB:F2} GiB (weights + state {(estimate.WeightBytes + estimate.StateBytes) / GiB:F2}), verdict {report.Verdict} "
             + $"against {memory.First(entry => entry.Id == device.Id).FreeBytes / GiB:F2} GiB free; loaded {model.ResidentBytes / GiB:F2} GiB, device in use {usage.UsedBytes / GiB:F2} GiB");
         Assert.True(model.ResidentBytes <= estimate.Total, $"{model.ResidentBytes} > {estimate.Total}");
         await session.Runtime.UnloadAsync("gemma");

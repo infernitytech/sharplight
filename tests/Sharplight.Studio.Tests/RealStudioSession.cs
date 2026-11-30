@@ -17,10 +17,11 @@ internal sealed class RealStudioSession : IDisposable
 {
     private readonly TestServices _fakes = new();
 
-    public RealStudioSession()
+    /// <summary>Opens the session on <paramref name="services"/>, or on the test host's container (Vulkan, then CPU) when null.</summary>
+    public RealStudioSession(IServiceProvider? services = null)
     {
         Audio = new FakeAudioDevicesAccess(_fakes);
-        Runtime = new EngineModelRuntime(EngineServices.From(TestHost.Services), () => new ResidencySettings());
+        Runtime = new EngineModelRuntime(EngineServices.From(services ?? TestHost.Services), () => new ResidencySettings());
         Assert.SkipWhen(Runtime.Devices.Count == 0, "no compute device");
         var decoder = new WavAudioDecoder();
         Services = _fakes.Services with

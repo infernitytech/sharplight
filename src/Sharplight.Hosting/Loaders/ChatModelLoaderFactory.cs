@@ -61,6 +61,7 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         var chat = new ChatModelOptions
         {
             Slots = settings.Slots,
+            MicroBatches = settings.MicroBatches,
             KvCacheTokens = settings.KvCacheTokens,
             KvStateSnapshots = settings.KvStateSnapshots,
             KvWindowSlots = settings.KvWindowSlots,
