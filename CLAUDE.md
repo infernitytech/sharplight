@@ -336,6 +336,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (RTX PRO 4500, Qwen3-0.6B Q8_0 and granite-4.0-h-tiny Q8_0, 8 chunks): counts equal the CPU's and llama-imatrix's (MoE: routing near-ties
   move ~0.3 % of expert items, as CPU vs llama-imatrix), with f32 GEMMs on both engines values agree to a median 2e-5, by default ~2e-3
   (the providers' activation rounding); IQ2_M from the GPU file differs from the CPU file's in 0.34 % of bytes, as CPU int-dot vs f32 does.
+  Vulkan (#400, RTX PRO 6000, same two packages): the same result (counts equal, median 2e-3; granite 0.34 % of expert items moved, totals equal;
+  f32 paths on both engines: Qwen3 1.7e-5, granite 1.4e-4 with 0.013 % moved; tests also pass on RADV and under sync validation).
   Recurrent / hybrid names (#401): `GgufLayerNames` inverts the recurrent mappings' per-layer tables by
   `general.source_architecture` (`ssm_in` / `ssm_out`, LFM2 `shortconv.*`, RWKV `time_mix_*`, delta-net `ssm_*` / `attn_qkv`; `linear_attention.out`
   is `ssm_out` in Qwen3.5 / GigaChat4, `attn_output` in Kimi-Linear-style hybrids); `quantize --imatrix` maps entries through the package's own weight
