@@ -97,6 +97,30 @@ public sealed partial class GraphLowerer
     private int ConvChannelsLastTileK => _compiler.CompilesCuda(_opt.Target) ? 32 : 64;
 
     /// <summary>
+    /// Outputs (values per launch) up to which the scaled form's 64-value steps split K down to 128 per part, as the 32-value form
+    /// does, instead of 256: their reduction is cheap, and the small maps need the parallelism (mobilenetv2 / yolov10n / resnet50 at
+    /// batch 1); larger outputs (resnet50's at batch 8) lose more to the reduction than they gain (benchmarks §249, RTX PRO 4500).
+    /// </summary>
+    private const long ConvChannelsLastScaledSmallSplitOutputs = 3L << 16;
+
+    /// <summary>
+    /// K per step of the scaled form: 64 with one buffer (<c>CL_SINGLE</c>; half the per-step block exponents and factors per K,
+    /// benchmarks §249) for reductions of at least 64 values where its tile fits, else the plain form's.
+    /// <c>SHARPLIGHT_CONV_CL_SCALED_TBK=32|64</c> forces one.
+    /// </summary>
+    private int ConvChannelsLastScaledTileK(ConvChannelsLastForm form, long k)
+    {
+        if (DiagnosticSwitches.ConvChannelsLastScaledTileK is int forced)
+        {
+            return forced;
+        }
+
+        var wide = form with { TileK = 64 };
+        return k >= 64 && ConvChannelsLastSharedBytes(wide) <= _opt.MaxSharedMemory && ConvChannelsLastEpilogueFits(wide) && ConvChannelsLastScaledFits(wide)
+            ? 64 : form.TileK;
+    }
+
+    /// <summary>
     /// The conv_cl form of convolution <paramref name="n"/>, or null when it does not apply: reduced precision (or fast matrix
     /// precision with f32 constant weights and f16 matrices: the scaled form, whose tile keeps FragN / WarpsM whole), 16-bit matrices
     /// with 32-lane subgroups, a constant float weight, channel groups of whole 8-value items, at least
@@ -148,6 +172,11 @@ public sealed partial class GraphLowerer
         // 128-pixel tiles, or 64 when those would not fill the device (small maps at batch 1).
         long wideTiles = (columns + 127) / 128 * ((outputsPerGroup + warpsM * ConvMatrixWarpRows - 1) / (warpsM * ConvMatrixWarpRows)) * groups;
         var form = new ConvChannelsLastForm(type, warpsM, 2, wideTiles < TargetWorkgroups ? 2 : 4, ConvChannelsLastTileK, scaled);
+        if (scaled)
+        {
+            form = form with { TileK = ConvChannelsLastScaledTileK(form, channelsPerGroup * w.Shape[2].Fixed * w.Shape[3].Fixed) };
+        }
+
         if (DiagnosticSwitches.ConvChannelsLastTile is [int tileWarpsM, int tileWarpsN, int tileFragN, ..] tile)
         {
             form = form with { WarpsM = tileWarpsM, WarpsN = tileWarpsN, FragN = tileFragN, TileK = tile.Length > 3 ? tile[3] : form.TileK };
@@ -626,7 +655,8 @@ public sealed partial class GraphLowerer
         string name = $"conv {n.Output.Name} [{channelsTotal}→{O} {KH}x{KW} s{st[0]} g{G}]{fusedLabel} {type} channels-last{(parts.Count > 0 ? $" {parts.Count} parts" : "")}";
         TensorRef[] extra = split is { } scales && exponents is { } e ? [scales.Scales, e] : [.. parts.Skip(1)];
         EmitConvMatrix(name, nodes, "conv_cl.slang", "conv_cl", macros, epilogue, x, w, [.. extra.Select(p => (KernelArg)Pointer(p))], extra, bias, y, G, OG, HW, K, bound,
-            form.TileRows, form.TileColumns, form.TileK, linearTiles: true);
+            form.TileRows, form.TileColumns, form.TileK, linearTiles: true,
+            smallSplitOutputs: form.Scaled && form.TileK == 64 ? ConvChannelsLastScaledSmallSplitOutputs : 0);
         return true;
     }
 }

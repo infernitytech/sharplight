@@ -1,5 +1,5 @@
 #!/bin/bash
-# #445 / benchmarks §249: coherent K-split slices of gemm_kq on Vulkan, main vs branch. usage: ab.sh <main BatchBench> <branch BatchBench> <out dir>
+# #445 / benchmarks §250: coherent K-split slices of gemm_kq on Vulkan, main vs branch. usage: ab.sh <main BatchBench> <branch BatchBench> <out dir>
 set -u
 main=$1; branch=$2; out=$3
 for m in Qwen3-8B/Qwen3-8B-Q4_K_M Qwen3-0.6B/Qwen3-0.6B-Q4_K_M; do

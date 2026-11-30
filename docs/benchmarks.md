@@ -28338,7 +28338,71 @@ bench/results/s248/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl
 ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --profile
 ```
 
-## 249. Coherent K-split slices in gemm_kq and the fused split-K GEMMs on Vulkan (#445): Q4_K_M decode steps of 9-64 rows cost 0-2.5 % more GPU time, the split itself saves 10-16 % (Qwen3-0.6B, RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+## 249. conv_cl's scaled form takes 64-value K steps (#469): resnet50 b8 fast 1.724 → 1.497 ms (-13 %, now below reduced precision's 1.59 and 0.75x TensorRT), b1 -6 %, mobilenetv2 -3 to -4 %, yolov10n -1.6 % (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #469, follow-up of §227. Host 68a2a82ba96a, CUDA, OnnxBench `--fast-precision`. Raw data and scripts in `bench/results/s469/`:
+`ab.txt` (`multi.sh SHARPLIGHT_CONV_CL_SCALED_TBK=32 - -- ...`, 2 rounds; `=32` is main's form exactly), `profile-*.txt`
+(`--profile`, `ONNXBENCH_PROFILE_TOP=200`; `profile_cmp.py a.txt b.txt` lines up the kernels).
+
+**Change.** The scaled form (`SCALED`) paid its rescale per K step: one `WaveActiveMin` per 16-pixel block, the factor update and the
+half-power multiplies per B item (§227: the 64 → 64 3×3 convs 33 vs 23 µs). On CUDA it used main's conv_cl step of 32 K with two
+buffers. It now takes 64 K per step with one buffer (`CL_SINGLE`, as conv_cl on Vulkan) wherever the reduction has at least 64
+values: half the steps per K, so half the block minima and factor updates, the same items per K. Its K split keeps 4 steps per part
+(256 K, was 4 × 32) except for outputs of at most 3 · 2^16 values, which split down to 2 steps (128 K, as before): their split-K
+reduction is cheap and the small maps need the parallelism. Only the scaled form changes (reduced precision's conv_cl and conv_cm keep
+their steps and splits). `SHARPLIGHT_CONV_CL_SCALED_TBK=32|64` forces one step size.
+
+### 249.1 Wall time (min ms, both rounds)
+
+| model | batch | main (`TBK=32`) | #469 | rms main | rms #469 |
+|---|---:|---:|---:|---:|---:|
+| resnet50 | 8 | 1.724 | 1.493-1.501 | 9.2e-4 | 8.5e-4 |
+| resnet50 | 1 | 0.474-0.478 | 0.442-0.447 | 8.5e-4 | 8.6e-4 |
+| mobilenetv2 | 8 | 0.586-0.591 | 0.569-0.570 | 1.72e-3 | 1.77e-3 |
+| mobilenetv2 | 1 | 0.256-0.257 | 0.245-0.246 | 1.72e-3 | 1.77e-3 |
+| yolov10n | 1 | 0.748 | 0.736 | 4.2e-3 | 4.5e-3 |
+| convnext-tiny | 8 | 2.502-2.503 | 2.486 | 7.5e-4 | 8.0e-4 |
+| convnext-tiny | 1 | 0.851-0.852 | 0.849-0.850 | 7.5e-4 | 7.5e-4 |
+
+rms is `worstRms` against the ORT reference (the fast form's TF32 class, as in §227; it moves with the K order of the splits).
+
+### 249.2 Split rule (wall min ms, one round each)
+
+64-value steps everywhere with the old split (≥ 4 steps per part, i.e. 256 K) won resnet50 b8 (1.49) but lost on the small maps
+(mobilenetv2 b1 0.273, yolov10n b1 0.810), whose 1x1 convs of K 384-960 stopped splitting or split half as much. Two steps per
+part everywhere won those (0.246 / 0.711) but cost resnet50 b8 0.17 ms: its K = 256 convs at 14 x 14 x 8 split in two again, and
+their reductions (e.g. 256 → 1024: 15.0 µs unsplit vs 12.6 + 7.6 µs split) cost more than the split gains. Bounds tried:
+
+| two steps per part when | resnet50 b8 | resnet50 b1 | mobilenetv2 b1 | mobilenetv2 b8 | yolov10n b1 |
+|---|---:|---:|---:|---:|---:|
+| never | 1.492 | 0.457 | 0.273 | 0.591 | 0.810 |
+| always | 1.661 | 0.446 | 0.246 | 0.572 | 0.711 |
+| tiles < 41 (half the SMs) | 1.538 | 0.433 | 0.246 | 0.579 | 0.724 |
+| tiles < 41 and the 4-step rule would not split | 1.526 | 0.454 | 0.257 | 0.582 | 0.748 |
+| outputs ≤ 2^17 | 1.502 | 0.442 | 0.245 | 0.579 | 0.736 |
+| **outputs ≤ 3 · 2^16** | 1.497 | 0.441 | 0.246 | 0.571 | 0.736 |
+| outputs ≤ 2^18 | 1.543 | 0.436 | 0.246 | 0.573 | 0.711 |
+| outputs ≤ 2^19 | 1.591 | 0.444 | 0.245 | 0.571 | 0.709 |
+
+(Making the 64-step form wherever its split equals the 32-step form's, the first rule tried, left resnet50 b8 at 1.69.) The bound
+is measured on this GPU only (82 SMs); 2^18 would give yolov10n another 3 % but costs resnet50 b8 3 % (its last stage's 512-channel
+outputs at 7 x 7 x 8 are 200704 values).
+
+### 249.3 Where it gains (resnet50 b8, per launch min µs, `--profile`)
+
+The 64 → 64 3×3 convs 33.0 → 28.8, 128 → 128 3×3 26.0 → 24.9, 1024 → 256 1x1 16.7 → 13.7, 2048 → 512 1x1 18.6 → 14.4,
+512 → 2048 1x1 18.0 → 14.3; convs that stopped splitting drop their reduction (256 → 1024: 16.5 + 8.4 → 15.0). The staging kernel
+`conv_cl_stage` is now the largest item: 1.12 of 5.42 ms profiled GPU time at resnet50 b8 (102 launches at mobilenetv2 b1, 28 %),
+because every scaled conv stages its own input (#469's remaining ideas: shared stagings for convs reading one tensor, in-place
+concatenation parts under Fast; follow-up issue). Not tried: skipping the item multiplies of uniform blocks, rescaling B after the
+shared load.
+
+Tests (CUDA): ActivationPrecisionTests, ConcatSliceConvTests, Conv1dTests, ConvChannelsLast{Code,Scaled,}Tests, ConvEpilogueTests,
+ConvMatrixTests, ConvTests, SplitHalfGemmTests 176 / 176 (new scaled case with K 32, the 32-value form), also 175 / 175 with
+`SHARPLIGHT_CONV_CL_SCALED_TBK=32`; Sharplight.Cuda.Tests ConvChannelsLastCudaTests 4 / 4. On Vulkan the scaled form already ran
+64-value steps; it now also takes the small-output split rule there (opt-in, unmeasured: #468).
+
+## 250. Coherent K-split slices in gemm_kq and the fused split-K GEMMs on Vulkan (#445): Q4_K_M decode steps of 9-64 rows cost 0-2.5 % more GPU time, the split itself saves 10-16 % (Qwen3-0.6B, RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
 
 Follow-up of #433. `gemm_kq` with `KQ_SPLIT` > 1 and the fused split-K reduction (`splitk.slang`) have the same hand-over as the fused decode
 combine: workgroups write partial slices, the last one to arrive sums them. No wrong output was observed here; the change is preventive.
@@ -28350,10 +28414,10 @@ combine: workgroups write partial slices, the last one to arrive sums them. No w
   scope when the kernel is compiled for the Vulkan memory model, plain otherwise (CUDA, Metal). Attention's `decode` uses them too.
   Without `LoweringOptions.CrossWorkgroupFences` the K-quant GEMM does not split and the fused reductions are off.
 
-### 249.1 Decode steps
+### 250.1 Decode steps
 
 BatchBench, 64 slots, depth 256, greedy, 100 steps, GPU ms (minimum of a run), main vs branch, three pairs (the second in reverse order),
-NVIDIA Vulkan, driver 610.57, desktop on the same GPU (`bench/results/s249/ab.sh`):
+NVIDIA Vulkan, driver 610.57, desktop on the same GPU (`bench/results/s250/ab.sh`):
 
 | model | rows | main | branch |
 |---|---|---|---|
@@ -28370,7 +28434,7 @@ NVIDIA Vulkan, driver 610.57, desktop on the same GPU (`bench/results/s249/ab.sh
 
 The 8B drifts upwards over the runs, so the pairs differ by about as much as the two builds do; the 0.6B is stable.
 
-### 249.2 Forms (`pair_loads.txt`, GPU ms min of three rounds, Qwen3-0.6B, other run and clocks than 249.1)
+### 250.2 Forms (`pair_loads.txt`, GPU ms min of three rounds, Qwen3-0.6B, other run and clocks than 250.1)
 
 | form | 16 | 32 | 48 | 64 |
 |---|---|---|---|---|

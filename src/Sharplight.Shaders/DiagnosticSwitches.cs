@@ -1241,6 +1241,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int[]? ConvChannelsLastTile { get; } = Read("SHARPLIGHT_CONV_CL_TILE")?.Split(',').Select(v => int.Parse(v, CultureInfo.InvariantCulture)).ToArray();
 
+    /// <summary>
+    /// K per step of conv_cl's scaled form: <c>SHARPLIGHT_CONV_CL_SCALED_TBK=32|64</c> (32 double-buffered or 64 single-buffered); unset,
+    /// the lowering chooses (64 from 64-value reductions).
+    /// </summary>
+    public static int? ConvChannelsLastScaledTileK { get; } = Read("SHARPLIGHT_CONV_CL_SCALED_TBK") is { Length: > 0 } tbk ? int.Parse(tbk, CultureInfo.InvariantCulture) : null;
+
     /// <summary>Keeps conv_cm's channel-major reduction order for the split-f16 forms (no tap-major weights).</summary>
     public static bool ConvNoTapMajor { get; } = IsSet("SHARPLIGHT_CONV_NO_TAP_MAJOR");
 
