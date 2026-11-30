@@ -150,13 +150,12 @@ public sealed class RowInvarianceTests
 
     /// <summary>
     /// Weights whose single rows take the integer-dot matvec (the K-quants, the 32-value block formats, Q8_0 on SPIR-V, the group-scaled
-    /// formats; K split over one to eight subgroups): rows of 2-8-row steps equal single-row steps, and on NVIDIA (Vulkan and CUDA) both
+    /// formats; K split over one to eight subgroups): rows of 2-8-row steps equal single-row steps, and on every vendor both
     /// equal the single-row steps of a plain compile (what decoding without speculation computes), bit for bit. 5-8 rows are where plain
     /// compiles leave the matvec (Q8_0 on both providers #440, K-quants on CUDA #209); row-invariant ones keep them on its single-row layout.
     /// Only the explicit sums of <c>MQ_FMA_CHAIN</c> make the Vulkan variants agree (Q4_0, Q5_0 and the zero-point formats differed from
     /// 2 rows on without it, #440). CUDA keeps the plain sums, which NVRTC contracts alike in every variant; its Q8_0 single rows run the
-    /// f32 matvec. Mesa RADV contracts the plain K-quant kernel otherwise, so there speculative
-    /// output on K-quant weights can still leave plain decoding at a near tie.
+    /// f32 matvec. Mesa RADV passes too, plain compiles included (#225).
     /// </summary>
     [Theory]
     [MemberData(nameof(IntDotCases))]

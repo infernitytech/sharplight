@@ -70,8 +70,8 @@ public static class HfSupport
     /// The checkpoint's quantization method and whether the importer reads it. Read: FP8 (<c>fp8</c> block scales, <c>mxfp8</c> E8M0 scales per 32 values, compressed-tensors
     /// with 8-bit float weights, ModelOpt <c>FP8</c>), NVFP4 (ModelOpt, compressed-tensors), MXFP4 (compressed-tensors; <c>mxfp4</c>
     /// for gpt-oss, AMD Quark), GPTQ (2, 3, 4 and 8 bits), AWQ (<c>gemm</c> / <c>gemv</c> / <c>gemv_fast</c> / <c>marlin</c>), GPTQ Marlin, compressed-tensors integer weights,
-    /// bitsandbytes (NF4, FP4, LLM.int8), HQQ, EETQ, optimum-quanto, torchao int8 / float8, MLX quantization (affine and the <c>mxfp4</c> / <c>nvfp4</c> / <c>mxfp8</c> modes), AutoRound (GPTQ / AWQ packings)
-    /// and AQLM, HIGGS, VPTQ, EXL2, EXL3, SpQR, FP-Quant (dequantized while read). Not read: torchao int4 / intx, act-order Marlin and other framework-specific layouts.
+    /// bitsandbytes (NF4, FP4, LLM.int8), HQQ, EETQ, optimum-quanto, torchao int8 / float8 / int4 / intx, MLX quantization (affine and the <c>mxfp4</c> / <c>nvfp4</c> / <c>mxfp8</c> modes), AutoRound (GPTQ / AWQ packings)
+    /// and AQLM, HIGGS, VPTQ, EXL2, EXL3, SpQR, FP-Quant (dequantized while read). Not read: torchao NF4 and opaque int4, act-order Marlin and other framework-specific layouts.
     /// </summary>
     /// <param name="configJson">The text of <c>config.json</c> (its <c>quantization_config</c>).</param>
     /// <param name="quantizationConfigJson">The text of <c>hf_quant_config.json</c> when the checkpoint has one (ModelOpt), else null.</param>
@@ -203,30 +203,22 @@ public static class HfSupport
     }
 
     /// <summary>
-    /// torchao: the <c>Int8WeightOnlyConfig</c> / <c>Int8DynamicActivationInt8WeightConfig</c> and <c>Float8WeightOnlyConfig</c> /
-    /// <c>Float8DynamicActivationFloat8WeightConfig</c> tensors (<see cref="HfTorchAoLayouts"/>); int4 / intx / NF4 and the string quant types of
-    /// older torchao releases are not read.
+    /// torchao: the int8, float8, intx and int4 configs whose tensors <see cref="HfTorchAoLayouts"/> reads (int4 in the <c>plain</c> and
+    /// <c>tile_packed_to_4d</c> packing formats, intx in <c>unpacked_to_int8</c>; version 2 configs), alone or combined by module name. The NF4,
+    /// preshuffled and opaque tensors and the string quant types of older torchao releases are not read.
     /// </summary>
     private static HfQuantizationSupport TorchAo(JsonElement settings)
     {
-        var types = new SortedSet<string>(StringComparer.Ordinal);
-        bool read = settings.TryGetProperty("quant_type", out var quantType) && quantType.ValueKind == JsonValueKind.Object;
-        if (read)
+        if (!settings.TryGetProperty("quant_type", out var quantType) || quantType.ValueKind != JsonValueKind.Object)
         {
-            foreach (var entry in quantType.EnumerateObject())
-            {
-                string? type = entry.Value.ValueKind == JsonValueKind.Object ? String(entry.Value, "_type") : null;
-                types.Add(type ?? entry.Value.ToString());
-                read &= type is "Int8WeightOnlyConfig" or "Int8DynamicActivationInt8WeightConfig" or "Float8WeightOnlyConfig"
-                    or "Float8DynamicActivationFloat8WeightConfig";
-            }
-        }
-        else
-        {
-            types.Add(settings.TryGetProperty("quant_type", out var legacy) ? legacy.ToString() : "unknown");
+            string legacy = quantType.ValueKind == JsonValueKind.Undefined ? "unknown" : quantType.ToString();
+            return new HfQuantizationSupport($"torchao ({legacy})", SupportLevel.Unsupported);
         }
 
-        return new HfQuantizationSupport($"torchao ({string.Join(", ", types)})", read ? SupportLevel.Supported : SupportLevel.Unsupported);
+        var configs = HfTorchAoConfig.All(settings);
+        var types = new SortedSet<string>(configs.Select(c => c.Name), StringComparer.Ordinal);
+        return new HfQuantizationSupport($"torchao ({string.Join(", ", types)})",
+            configs.Count > 0 && configs.All(c => c.IsRead) ? SupportLevel.Supported : SupportLevel.Unsupported);
     }
 
     /// <summary>

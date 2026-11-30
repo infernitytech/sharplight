@@ -33,6 +33,12 @@ public sealed class WeightInfo
     /// quantization config; kept by every view, stored in packages.
     /// </summary>
     public ActivationScheme Activations { get; init; }
+    /// <summary>
+    /// The additive codebook form of a matrix weight (AQLM), or null: its products run as <see cref="Graph.StandardOps.CodebookMatMul"/> on
+    /// these tensors, and <see cref="Source"/> holds the dequantized fallback. Kept by renames and <see cref="WithFacts"/> of the same
+    /// shape; reshapes, slices, stacks and concatenations drop it (they read the dense bytes).
+    /// </summary>
+    public CodebookWeight? Codebook { get; init; }
     /// <summary>Size of the tensor in bytes, from <see cref="Type"/> and <see cref="Shape"/>.</summary>
     public long ByteSize => Type.ByteSize(Shape.Elements());
     /// <inheritdoc/>
@@ -70,12 +76,16 @@ public sealed class WeightInfo
         return new()
         {
             Name = name, Type = Type, Shape = s, Source = Source, InputOrder = InputOrder, ScaleRowBlock = ViewScaleRowBlock(s), Activations = Activations,
+            Codebook = s.Equals(Shape) ? Codebook : null,
         };
     }
 
     /// <summary>This weight (same name, type, shape, bytes and input order) with the given <see cref="ScaleRowBlock"/> and <see cref="Activations"/>.</summary>
     internal WeightInfo WithFacts(int scaleRowBlock, ActivationScheme activations)
-        => new() { Name = Name, Type = Type, Shape = Shape, Source = Source, InputOrder = InputOrder, ScaleRowBlock = scaleRowBlock, Activations = activations };
+        => new()
+        {
+            Name = Name, Type = Type, Shape = Shape, Source = Source, InputOrder = InputOrder, ScaleRowBlock = scaleRowBlock, Activations = activations, Codebook = Codebook,
+        };
 
     /// <summary><see cref="ScaleRowBlock"/> of a view of this tensor as <paramref name="shape"/> (the same elements, row-major).</summary>
     private int ViewScaleRowBlock(Shape shape)

@@ -91,7 +91,7 @@ internal static class HfIntegerWeights
     /// <summary>The block type of a layout, or BF16 when its groups or scales fit none.</summary>
     internal static DataType TargetType(HfIntegerLayout layout)
     {
-        if (!layout.ScalesFitHalf)
+        if (!layout.ScalesFitHalf || layout.ColumnScales is not null)
         {
             return DataType.BF16;
         }
@@ -166,7 +166,7 @@ internal static class HfIntegerWeights
                     {
                         int g = groupIndex is null ? (int)(k / layout.GroupSize) : groupIndex[k];
                         float scale = layout.ScalesFitHalf ? (float)(Half)scales[g] : scales[g];
-                        BinaryPrimitives.WriteUInt16LittleEndian(destination[(k * 2)..], HfFp8Codec.ToBFloat16((codes[k] - zeros[g]) * scale));
+                        BinaryPrimitives.WriteUInt16LittleEndian(destination[(k * 2)..], HfFp8Codec.ToBFloat16((codes[k] - zeros[g]) * scale * (layout.ColumnScales?[k] ?? 1f)));
                     }
 
                     return;

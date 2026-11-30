@@ -56,6 +56,19 @@ internal sealed unsafe partial class CpuCompiledSegment
         _refs[n.Output] = y;
     }
 
+    /// <summary>Additive codebook (AQLM) product: decoded from the codes row by row (<see cref="CodebookMatMulOp"/>).</summary>
+    private void LowerCodebookMatMul(Node n)
+    {
+        var ins = n.Inputs;
+        var x = RowContig(RefF32(ins[0]));
+        var codes = Ref(ins[1]);
+        var books = Ref(ins[2]);
+        var scales = Ref(ins[3]);
+        var y = NewDense(n.Output);
+        AddStep(new CodebookMatMulOp(x, codes, books, scales, y), x, codes, books, scales, y);
+        _refs[n.Output] = y;
+    }
+
     /// <summary>Mixture-of-experts matmul: the weight is [experts, N, K] and a per-row index selects the expert.</summary>
     private void LowerMatMulId(Node n)
     {

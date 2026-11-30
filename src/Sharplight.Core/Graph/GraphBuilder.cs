@@ -257,10 +257,30 @@ public sealed class GraphBuilder
     /// <summary>
     /// Matrix product of <paramref name="x"/> [..., K] with a weight laid out [N, K], giving [..., N]. A weight with an
     /// <see cref="WeightInfo.InputOrder"/> multiplies <paramref name="x"/> gathered along its last axis in that order (one gather per
-    /// input and order, shared by the products that use both).
+    /// input and order, shared by the products that use both). A weight with a <see cref="WeightInfo.Codebook"/> (and no input order)
+    /// gives a <see cref="StandardOps.CodebookMatMul"/> on its codebook tensors instead.
     /// </summary>
     public Value MatMul(Value x, Value w, string? name = null)
-        => Emit1("MatMul", [w.Weight?.InputOrder is { } order ? InOrder(x, order) : x, w], null, name);
+    {
+        if (w.Weight is { Codebook: { } codebook, InputOrder: null })
+        {
+            return Emit1("CodebookMatMul", [x, WeightValue(codebook.Codes), WeightValue(codebook.Codebooks), WeightValue(codebook.Scales)], null, name);
+        }
+
+        return Emit1("MatMul", [w.Weight?.InputOrder is { } order ? InOrder(x, order) : x, w], null, name);
+    }
+
+    /// <summary>The value of a weight that is not in the weight lookup (a companion tensor), one per name.</summary>
+    private Value WeightValue(WeightInfo info)
+    {
+        if (!_weightValues.TryGetValue(info.Name, out var v))
+        {
+            v = new Value(_nextValueId++, info.Name, info.Type, info.Shape, ValueKind.Weight) { Weight = info };
+            _weightValues[info.Name] = v;
+        }
+
+        return v;
+    }
 
     /// <summary><paramref name="x"/> gathered along its last axis by <paramref name="order"/>, built once per input and order.</summary>
     private Value InOrder(Value x, int[] order)

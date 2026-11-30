@@ -56,7 +56,7 @@ public sealed class AqlmImportTests
     }
 
     [Fact]
-    public void ImportedAqlmModelHasDenseLinearWeights()
+    public void ImportedAqlmModelKeepsTheCodebookForm()
     {
         string dir = Path.Combine(Quant, "aqlm/TinyLlama-1.1B-AQLM-2Bit-1x16");
         if (!Directory.Exists(dir))
@@ -68,7 +68,14 @@ public sealed class AqlmImportTests
         try
         {
             Assert.All(source.Weights.Where(w => w.Key.Contains(".attention.", StringComparison.Ordinal) && w.Key.EndsWith(".weight", StringComparison.Ordinal)),
-                w => Assert.Equal(DataType.F16, w.Value.Type));
+                w =>
+                {
+                    // The dense weight is the fallback; products run on the codebook form (#186).
+                    Assert.Equal(DataType.F16, w.Value.Type);
+                    Assert.NotNull(w.Value.Codebook);
+                    Assert.Equal(DataType.I16, w.Value.Codebook.Codes.Type);
+                    Assert.Equal([1L, 65536, 1, 8], w.Value.Codebook.Codebooks.Shape.Dims.Select(d => d.Fixed));
+                });
         }
         finally
         {

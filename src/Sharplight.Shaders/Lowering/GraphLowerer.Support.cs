@@ -10,7 +10,7 @@ public sealed partial class GraphLowerer
 
     private static readonly HashSet<string> s_supported =
         [.. s_elementwise, "Reshape", "Slice", "Permute", "After", "Contiguous", "Concat", "Gather", "MatMul", "RmsNorm", "L2Norm",
-         "Rope", "CacheWrite", "CachedAttention", "IndexerTopK", "Attention", "CausalConv1d", "GatedDeltaRule", "SelectiveScan", "Wkv7", "Wkv6", "MatMulId", "SequencePool", "Sample", "NGramHash", "WindowPool", .. SpatialOpNames, .. GeneralOpNames, .. DetectionOpNames, .. ExtendedOpNames];
+         "Rope", "CacheWrite", "CachedAttention", "IndexerTopK", "Attention", "CausalConv1d", "GatedDeltaRule", "SelectiveScan", "Wkv7", "Wkv6", "MatMulId", "CodebookMatMul", "SequencePool", "Sample", "NGramHash", "WindowPool", .. SpatialOpNames, .. GeneralOpNames, .. DetectionOpNames, .. ExtendedOpNames];
 
     /// <summary>Kernel weight-format ids (the <c>WFMT</c> macro of the kernel library) per tensor type.</summary>
     private static readonly Dictionary<DataType, int> s_weightFormats = new()
@@ -130,6 +130,7 @@ public sealed partial class GraphLowerer
             "SequencePool" => SupportsSequencePool(node),
             "Gather" => node.Inputs[0].Shape[-1] is { IsSymbolic: false } d && (d.Fixed % 8 == 0 || !node.Inputs[0].Type.IsQuantized) ? OpSupport.Yes : OpSupport.No("Gather: quantized rows must be a multiple of 8 values"),
             "MatMul" => SupportsMatMul(node),
+            "CodebookMatMul" => SupportsCodebookMatMul(node),
             "Rope" => SupportsRope(node),
             _ when s_elementwise.Contains(op) => SupportsElementwise(node),
             _ => OpSupport.Yes,
