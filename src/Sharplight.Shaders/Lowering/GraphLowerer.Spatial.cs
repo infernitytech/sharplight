@@ -576,6 +576,11 @@ public sealed partial class GraphLowerer
             bsa[d] = ia >= 0 && a.Shape[ia] != 1 ? a.Strides[ia] : 0;
             bsb[d] = ib >= 0 && b.Shape[ib] != 1 ? b.Strides[ib] : 0;
         }
+        if (TryLowerSplitHalfBmm(n, a, b, y, bsh, M, N, K, sam, sak, sbk, sbn, alpha))
+        {
+            return;
+        }
+
         bool mdyn = y.Symbol is not null && nb == 0;
         long batchesInner = 1;
         for (int d = 1; d < nb; d++)
