@@ -919,6 +919,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool MultiMatvec { get; } = Read("SHARPLIGHT_MULTI_MATVEC") != "0";
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=n</c>: the largest row-invariant bucket (rows of x) the multi-output split-K matvec serves
+    /// (1: single rows only), or null for the default (GraphLowerer.MultiMatvecMaxRows).
+    /// </summary>
+    public static long? MultiMatvecMaxRows { get; } = Read("SHARPLIGHT_MULTI_MATVEC_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
     /// <summary><c>SHARPLIGHT_MULTI_GEMM_MAX_ROWS=n</c>: the largest batch the split-K multi-output GEMM serves, or null for the default.</summary>
     public static long? MultiGemmMaxRows { get; } = Read("SHARPLIGHT_MULTI_GEMM_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 

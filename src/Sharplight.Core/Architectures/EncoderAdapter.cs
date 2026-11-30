@@ -36,8 +36,9 @@ namespace Sharplight.Architectures;
 /// (<see cref="DisentangledPositions"/>: keys <c>attention.relative.*</c>, scores scaled by 1 / √(head size · (1 + terms))).</para>
 /// <para>Sparse (SPLADE) models — <see cref="CanonicalKeys.SparseActivation"/> set and a masked-LM head <c>mlm_head.dense.{weight,bias}</c>,
 /// <c>mlm_head.norm.{weight,bias}</c>, optional <c>mlm_head.decoder.weight</c> [V, H] (else the tied <c>token_embedding.weight</c>) and
-/// <c>mlm_head.decoder.bias</c> — also get <see cref="WellKnown.SparseEmbedGraph"/>: dense, <c>mlp.activation</c>, LayerNorm, the vocabulary
-/// projection, max over each sequence's rows, then the activation (relu and log1p are monotonic, so pooling first is exact).</para>
+/// <c>mlm_head.decoder.bias</c> — also get <see cref="WellKnown.SparseEmbedGraph"/> (<see cref="SparseHead"/>: dense,
+/// <see cref="CanonicalKeys.SparseHeadActivation"/> (default <c>mlp.activation</c>), LayerNorm, the vocabulary projection, max over each
+/// sequence's rows, then the activation; relu and log1p are monotonic, so pooling first is exact).</para>
 /// </remarks>
 public sealed class EncoderAdapter : IModelAdapter
 {
@@ -85,10 +86,6 @@ public sealed class EncoderAdapter : IModelAdapter
             weights = extended;
         }
         string? sparse = src.Get<string?>(CanonicalKeys.SparseActivation, null);
-        if (sparse is not null && src.Weight("mlm_head.dense.weight") is null)
-        {
-            throw new InvalidDataException($"encoder: {CanonicalKeys.SparseActivation} is set but the model has no masked-LM head (mlm_head.*).");
-        }
         string headActivation = src.Get(CanonicalKeys.ClassifierHeadActivation, "tanh");
         int labels = hasClassifier ? (int)src.Weight("classifier.out.weight")!.Shape[0].Fixed : 0;
 
@@ -204,7 +201,7 @@ public sealed class EncoderAdapter : IModelAdapter
             {
                 if (name == WellKnown.SparseEmbedGraph)
                 {
-                    SparseOutput(b, x, inp.SequenceSpans);
+                    SparseHead.Output(b, src, x, inp.SequenceSpans, act, (v, n) => LayerNorm(b, v, n));
                 }
                 else if (name == WellKnown.TokenClassifyGraph)
                 {
@@ -227,26 +224,6 @@ public sealed class EncoderAdapter : IModelAdapter
                 }
             }
             return b.Build();
-        }
-
-        void SparseOutput(GraphBuilder b, Value hidden, Value spans)
-        {
-            var h = LayerNorm(b, Act(b, b.Linear(hidden, "mlm_head.dense.weight", "mlm_head.dense.bias")), "mlm_head.norm");
-            string decoder = b.HasWeight("mlm_head.decoder.weight") ? "mlm_head.decoder.weight" : "token_embedding.weight";
-            var logits = b.Linear(h, decoder, "mlm_head.decoder.bias", "mlm_logits");
-            var pooled = b.Unary("Relu", b.Emit1("SequencePool", [logits, spans], Attributes.From(("mode", "max")), "mlm_max"));
-            int logs = sparse switch
-            {
-                "log1p_relu" => 1,
-                "log1p_log1p_relu" => 2,
-                _ => throw new NotSupportedException($"encoder: unknown {CanonicalKeys.SparseActivation} '{sparse}' (log1p_relu, log1p_log1p_relu)."),
-            };
-            for (int i = 0; i < logs; i++)
-            {
-                pooled = b.Unary("Log", b.Emit1("Scale", [pooled], Attributes.From(("scale", 1f), ("bias", 1f))));
-            }
-
-            b.Output(WellKnown.SparseEmbeddingsOutput, pooled);
         }
 
         Value LayerNorm(GraphBuilder b, Value v, string name)

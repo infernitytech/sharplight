@@ -110,6 +110,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   HTTP (#222): both on `/v1/embeddings` (sparse `{indices, values}`, ColBERT per-token arrays; `RetrievalApi`), ColBERT also on Jina's
   `/v1/multi-vector` and as a `reranker`; hosted `embedding` models without `task` auto-detect the kind. `RetrievalKindsApiTests` (fakes),
   `RetrievalKindsRealTests` (the two real models on the CPU; fedora-blackwell has colbertv2.0 and splade-cocondenser-ensembledistil too).
+  More sparse models (#223, section 35.1): DistilBERT, RoBERTa `lm_head`, ModernBERT MLM heads (`SparseHead`), sentence-transformers Routers
+  with inference-free queries (`sparse_query.weight`, `SparseEmbeddingOptions.Query`) and Linkup SparseUp (per-token top-k pooled on the
+  host). `make_retrieval_reference.py MODELS OUT name...` runs only the named models (no pylate needed for SPLADE); 68a2a82ba96a has the
+  venv `~/venvs/retrieval` (sentence-transformers 6.3, no pylate) and all the test models in `~/models/hf`.
 - LLM architecture bring-up: tiny remote-code checkpoints come from `tests/Sharplight.Families.Tests/tools/mk_tiny_remote_code.py`
   (references: `hf_greedy_reference.py`); architectures llama.cpp added after the 8ca5a80 pin go in `LlamaCppAdditionsFamilyCases.cs`
   and docs/model-support.md section 26. A CPU-only build of llama.cpp HEAD (`cmake -B build -DGGML_CUDA=OFF`, target
@@ -655,8 +659,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Verification speed: Q8_0 / FP8 verification rows run the f32 split-K matvec at 2-8 columns; on NVIDIA Vulkan that is slow
   unless a workgroup computes several output rows (`InvariantSplitKMatvecRows`, #153, benchmarks §131; check SpecBench k = 1 / 3
   after touching matvec lowering or after driver updates: a slowdown there once went unnoticed for two weeks).
-  Projections sharing x (q / k / v) run one `matvec_sk_multi` launch at one row and in the row-invariant buckets (#156); each
-  member keeps its own launch's K split, rows per workgroup and fma chain (`MultiMatvecVariant`), which is what keeps it bit-identical.
+  Projections sharing x (q / k / v) run one `matvec_sk_multi` launch at one row and in the row-invariant 2-row bucket (#156, benchmarks
+  §216; `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS`, run `SharedInputMatMul` with it at 8 too); each member keeps its own launch's K split, rows per
+  workgroup and fma chain (`MultiMatvecVariant`), which keeps it bit-identical. Judge launch merging by unprofiled steps: timestamps keep
+  separate launches from overlapping, so `--profile` sums overstate the gain. `bench/*` projects are not in Sharplight.slnx: build them
+  explicitly before an A/B, or it measures stale binaries. On fedora-blackwell the NVIDIA GPU is Vulkan index 1 (`SHARPLIGHT_VK_DEVICES=1`; 0 is RADV).
   q / k / v with a bias row (Qwen2.5, gpt-oss-20b): their single rows' fused-bias launches (`LowerMatMulBias`) are recorded in
   `MultiGemmGroup.BiasMatvecParts` and replaced by the MULTI_BIAS form (`EmitBiasMultiMatvec`, #60, benchmarks §215); under
   `RowInvariantRows` that fused-bias launch uses `MV_FMA_CHAIN` like the buckets (`RowInvarianceTests.SharedInputBiasMatMul`).

@@ -171,6 +171,12 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
                 weights = weights.Concat(dense).ToDictionary(StringComparer.Ordinal);
             }
 
+            var sparseQuery = HfSentenceTransformers.SparseQueryWeights(dir, owned);
+            if (sparseQuery.Count > 0)
+            {
+                weights = weights.Concat(sparseQuery).ToDictionary(StringComparer.Ordinal);
+            }
+
             return new ModelSource
             {
                 Format = "hf",
