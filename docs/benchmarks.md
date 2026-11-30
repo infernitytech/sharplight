@@ -23914,7 +23914,7 @@ pairs across all the runs since §183.1, by the spread the fused dot took:
 Q5_1 pairs were never slower than one row with the register spread, and never faster with the table (why the table's pair loop
 loses is not profiled). So since #350, `IntDot.PrefersFusedDot2` takes Q5_1 in pairs on the sdot
 forms whenever its dots take `Q5SpreadCompare` (`Q5_1PairsPay`: not on `neon`, not with `SHARPLIGHT_CPU_Q5_SPREAD=table`). On
-`neon` they stay single (0.84-0.87x on the N2; 1.10-1.14x on the M1, which runs `neondot` anyway), as does `neon`-tier Q5_0 (0.97x
+`neon` they stay single (0.84-0.87x on the N2, 0.96x on the fast runner of 46317118261; 1.10-1.14x on the M1, which runs `neondot` anyway), as does `neon`-tier Q5_0 (0.97x
 here). The paired and single results are bit-identical (`IntDotSdotTests.TwoRowsMatchOneRow`, `Q5SpreadsMatch`), and decode
 tok/s barely depends on pairs (§183.2), so the risk is a few percent on one matvec format. The M1 has only one cmtst run (1.21x).
 Confirming it on the M1 is #550, after the CI fix (#549).
