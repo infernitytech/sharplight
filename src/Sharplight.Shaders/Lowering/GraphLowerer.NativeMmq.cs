@@ -52,7 +52,7 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// True when the hand-written int8 MMA GEMM is preferred over the f16 GEMMs for all its formats from 65 rows
     /// (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>, GeForce Ada; or forced with <c>SHARPLIGHT_NATIVE_MMQ=1</c>). Elsewhere
-    /// (Blackwell) it serves Q4_K / Q5_K from 65 rows, Q8_0 from 128 for the matmuls Q8_0 takes the int8 GEMMs for anyway
+    /// (Blackwell) it serves Q4_K / Q5_K from 65 rows (96 above 128 SMs), Q8_0 from 128 for the matmuls Q8_0 takes the int8 GEMMs for anyway
     /// (<see cref="MmqLargeOnlyFormats"/>) and Q6_K from 1024 (see <see cref="NativeMmqMinRowsFor"/>) for weights of at least 4096 rows
     /// (<see cref="NativeMmqMinColumnsFor"/>).
     /// </summary>
@@ -98,12 +98,28 @@ public sealed partial class GraphLowerer
     /// K-quant decode GEMM: Q4_K [4096 → 12288] 94 / 72 / 63 vs 62 / 52 / 66, Q6_K [12288 → 4096] 107 / 108 / 109 vs 70 / 66 / 74; at 128
     /// rows 86 vs 156 (gemm_cm2) and 140 vs 166). Where it is not preferred (Blackwell) Q4_K / Q5_K too, since the raw ring (benchmarks
     /// §198, RTX PRO 4500: MatMulPrefill 0.56-0.87x of the f16 GEMMs at 80-192 rows, Qwen3-8B Q4_K_M prefill +22-26 % at 96 / 128 / 192
-    /// tokens; the staged form's 256, RTX PRO 6000 §155, is gone), but Q8_0 from 128 (Qwen3.8-27B Q8_0 0.93 / 1.17 / 1.23x at 96 / 128 / 256)
+    /// tokens; the staged form's 256, RTX PRO 6000 §155, is gone) — from <see cref="NativeMmqWideMinRows"/> above <see cref="NativeMmqWideUnits"/> SMs
+    /// (§223) —, but Q8_0 from 128 (Qwen3.8-27B Q8_0 0.93 / 1.17 / 1.23x at 96 / 128 / 256)
     /// and Q6_K from 1024 (§198: Qwen3-8B Q4_K_M prefill with Q6_K on it from 65 rows −1..−2 % up to 512 tokens, +0.4..+1.1 % from 1024;
     /// §199: from 1024 rows, with the smaller batches lowered as with Q6_K off, ±0.2 % up to 512 and +0.9..+1.2 % at 1024-8192).
     /// </summary>
     private long NativeMmqMinRowsFor(DataType type)
-        => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? 65 : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024 : 65);
+        => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? 65 : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024
+            : _opt.ComputeUnits > NativeMmqWideUnits ? NativeMmqWideMinRows : 65);
+
+    /// <summary>
+    /// SMs above which Blackwell's Q4_K / Q5_K batches take the hand-written int8 MMA GEMM from <see cref="NativeMmqWideMinRows"/> rows
+    /// only. Likely cause (not profiled): its 128-row tiles make few blocks at common widths (4096 columns: 32, at most 128 with the K split), so
+    /// extra SMs stay idle and a half-empty tile costs a full one. Only 82 SMs (§198: 65 wins from 96 tokens,
+    /// shorter prompts not measured) and 188 SMs (§223: 65 loses below about 96 tokens) are measured.
+    /// </summary>
+    private const int NativeMmqWideUnits = 128;
+
+    /// <summary>
+    /// First Q4_K / Q5_K rows above <see cref="NativeMmqWideUnits"/> SMs (benchmarks §223, RTX PRO 6000, prefill from 65 rows against the
+    /// f16 GEMMs, Qwen3-8B / Mistral-7B Q4_K_M: 66 tokens −11 / −18 %, 80 −3 / −8 %, 88 +1 / −2 %, 96 +3 / −1 %, 112 +9 / +9 %, 128 +9 / +11 %).
+    /// </summary>
+    private const int NativeMmqWideMinRows = 96;
 
     /// <summary>
     /// Output columns (weight rows N) from which the int8 GEMMs serve a matmul with weights of <paramref name="type"/> because the
