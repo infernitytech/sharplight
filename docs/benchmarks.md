@@ -25717,3 +25717,38 @@ one long row (k = 300 of 8400 and of 24000) take ~30 µs each on a single workgr
 
 Apply the patch with `git apply bench/results/s213/conv-cm-db-xmax.patch`. In the patch, `CM_DB` is on by default on CUDA
 (`SHARPLIGHT_CONV_CM_DB=0` off, `=1` on Vulkan too, which was not measured), and `SHARPLIGHT_CONV_CM_XMAX=1` enables the tiles of 213.3.
+
+## 214. Multi-node: a worker runs the segments of different micro-batches concurrently (two decoders over one CUDA worker, B = 8 as 2 × 4: 4.57 → 2.90 ms/step, in process 2.74) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #57, follow-up of §115.1. One RTX PRO 4500 (GPU 0 of 68a2a82ba96a), Qwen3-0.6B (`~/models/hf/Qwen3-0.6B`), worker and coordinator
+on loopback, `PipelineBench --remote-only --sizes 1,8 --groups 1,2 --reps 200` against the same model in process. Raw output in
+[`bench/results/s214/`](../bench/results/s214).
+
+Two changes, both needed:
+
+- **Lanes on the worker** (`WorkerSession`): requests that name a compiled segment (Execute, Prepare, ResetState, CopyStateRows,
+  AddForward, AddForwardedInput, Release) run in order on that handle's lane, a thread of its own; compilations on a lane of their own.
+  Request numbers stay global in arrival order, so an abort still fails everything received before it on every lane; each segment keeps
+  its own execution count, so the peer mailbox sequence numbers are unchanged. Each lane has its own reply and widening buffers.
+  `SegmentWorkerOptions.ConcurrentSegments` (`SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0`) restores one thread per connection.
+- **CUDA's one-pending-segment rule per compiled model**: a CUDA segment waited for *any* other segment's pending execution of the device
+  before it took an input, ran or read an output, because the segments of one model share activation arenas, states and streamed buffers.
+  All of those are keyed by the model's `StateScope`, so the wait is now per scope (`CudaDevice.PendingOf`). With lanes alone the worker
+  stayed at 4.57 ms (`remote-lanes-only.txt`): the second decoder's step waited 2.2 ms in `SetInput` for the first one's GPU work. In one
+  process the two decoders only overlapped because their `Execute` calls arrived within microseconds and both passed the check before
+  either set `Pending`.
+
+| decode, median ms/step (min) | in process | worker, one thread (`=0`) | worker, lanes |
+|---|---:|---:|---:|
+| B = 1 | 2.15 (2.05) | 2.34-2.35 (2.25-2.27) | 2.31-2.35 (2.19-2.25) |
+| B = 8 | 2.46 (2.38) | 2.61-2.62 (2.52-2.53) | 2.57-2.62 (2.49-2.52) |
+| B = 8 as two micro-batches of 4 | 2.74 (2.60) | 4.62-4.65 (4.39-4.49) | 2.85-2.90 (2.72-2.77) |
+
+Single-decoder steps and prefill (5.9 / 17.9 ms for 512 tokens in chunks of 512 / 128) are unchanged. `ConcurrentSegmentsTests` steps two
+decoders over one CPU worker from two threads and checks both against one device, lanes on and off.
+
+```
+sharplight segment-worker ~/models/hf/Qwen3-0.6B --provider cuda --listen 127.0.0.1:7181 &     # SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0 for one thread
+PipelineBench ~/models/hf/Qwen3-0.6B --workers 127.0.0.1:7181 --remote-only --sizes 1,8 --groups 1,2 --reps 200 --prefill 512 --chunks 512,128
+PipelineBench ~/models/hf/Qwen3-0.6B --provider cuda --sizes 1,8 --groups 1,2 --reps 200 --prefill 512 --chunks 512,128
+```

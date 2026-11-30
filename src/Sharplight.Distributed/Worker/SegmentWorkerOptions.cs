@@ -48,6 +48,13 @@ public sealed class SegmentWorkerOptions
     /// <summary>Longest a connection handshake (and a neighbour's connect) may take. Default 10 s.</summary>
     public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// Whether the requests of different compiled segments of one coordinator (e.g. two decoders' micro-batches) run concurrently, each
+    /// segment's requests in order on a thread of its own. False runs every request of a connection in order on one thread. Default true,
+    /// unless <c>SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0</c>.
+    /// </summary>
+    public bool ConcurrentSegments { get; set; } = Environment.GetEnvironmentVariable("SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS") != "0";
+
     /// <summary>Receives log lines (connections, compilations, failures), or null.</summary>
     public Action<string>? Log { get; set; }
 }
