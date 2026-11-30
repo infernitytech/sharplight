@@ -166,6 +166,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   float32 on exactly the file's weights (`tools/inkling2-gguf-to-hf.py` writes them as a checkpoint) rather than with the safetensors
   reference or llama.cpp's own (8-bit activation) numbers. `llamacpp_greedy.c` takes `f32` as 5th argument for an f32 KV cache.
   Community GGUFs can carry a fork converter's key names (unsloth Inkling 2: `qk_clip_threshold`, `d_rel`, ...): read them as fallbacks.
+  DFlash drafters on real targets (#193): `SpeculativeDecodingTests.DflashDrafter_RealCheckpoint_*` with `SHARPLIGHT_TEST_DFLASH_TARGET` /
+  `_DRAFTER` (GGUF file or HF folder), `SHARPLIGHT_TEST_PROVIDER=cuda` on 68a2a82ba96a, `-diagnostics` prints the acceptance. There:
+  `~/models/gguf/Inkling-2-Mini-ggml/Inkling-2-Mini-IQ4_NL.gguf`, `~/models/hf/Inkling-2-Mini-DFlash2`, the DSpark GGUFs in
+  `~/models/gguf/Inkling-2-Mini-dspark/`. llama.cpp HEAD (`~/scratch/llama.cpp-head`: `src/models/dflash*.cpp`, `dspark.cpp`,
+  `conversion/qwen.py` DFlashModel / DSparkModel) is the reference for both drafter forms.
   Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
   68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
   attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are

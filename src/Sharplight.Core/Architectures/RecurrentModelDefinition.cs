@@ -8,10 +8,12 @@ internal static class RecurrentModelDefinition
 {
     /// <summary>
     /// Creates the definition; every such model uses one position axis, the source's end-of-sequence ids and the shared metadata. A vision tower
-    /// (<paramref name="vision"/>) adds its weights (from <paramref name="visionSource"/> when that is an auxiliary source) and properties.
+    /// (<paramref name="vision"/>) adds its weights (from <paramref name="visionSource"/> when that is an auxiliary source) and properties; a
+    /// drafter (<paramref name="drafter"/>, its weights already in <paramref name="weights"/>) its draft properties and resources.
     /// </summary>
     public static ModelDefinition Create(ModelSource src, int layerCount, int hiddenSize, IReadOnlyDictionary<string, ComputeGraph> graphs, IReadOnlyList<StateDefinition> states,
-        IReadOnlyDictionary<string, WeightInfo>? weights = null, Vision.VisionParameters? vision = null, ModelSource? visionSource = null)
+        IReadOnlyDictionary<string, WeightInfo>? weights = null, Vision.VisionParameters? vision = null, ModelSource? visionSource = null,
+        ModelSource? drafter = null, IReadOnlyDictionary<string, object>? draftProperties = null)
     {
         var eos = new List<int>();
         if (src.Has(CanonicalKeys.TokenizerEosId))
@@ -35,10 +37,20 @@ internal static class RecurrentModelDefinition
             ["n_layer"] = layerCount,
         };
         vision?.WriteProperties(props);
+        foreach (var (key, value) in draftProperties ?? new Dictionary<string, object>())
+        {
+            props[key] = value;
+        }
+
         var owned = new List<IDisposable>(src.OwnedResources);
         if (visionSource is not null && !ReferenceEquals(visionSource, src))
         {
             owned.AddRange(visionSource.OwnedResources);
+        }
+
+        if (drafter is not null)
+        {
+            owned.AddRange(drafter.OwnedResources);
         }
 
         return new ModelDefinition
