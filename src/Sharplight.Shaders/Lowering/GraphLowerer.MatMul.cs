@@ -49,8 +49,12 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Matrix-vector variants for up to 8 rows of x (memory bound: decode, small batches). Rows up to <see cref="InvariantRows"/>
-    /// run the single-row kernel and K split with more columns, and every variant sums each 8-weight group as one explicit
-    /// fma chain (<c>MV_FMA_CHAIN</c>), so each row's sum is computed exactly as for one row.
+    /// run the single-row kernel and K split with more columns, and all of these variants, single rows of compiles without row
+    /// invariance included, sum each 8-weight group as one explicit fma chain (<c>MV_FMA_CHAIN</c>; dual pairs keep the plain sum),
+    /// so each row's sum is computed exactly as for one row. Left to the compilers, the plain sum of a one-row workgroup came out
+    /// differently from the chain, and differently per kernel: NVIDIA Vulkan and NVRTC below K = 1024 (<c>matvec</c>), NVRTC
+    /// also in <c>matvec_sk</c> with one output row per workgroup (#284), the Blackwell Vulkan driver between <c>matvec_sk</c> and
+    /// <c>matvec_sk_multi</c> (#443).
     /// </summary>
     private List<KernelVariant> MatvecVariants(Func<string, Dictionary<string, string>, CompiledKernel> lib, Dictionary<string, string> m,
         long N, long K, Func<Bindings, long> rows)
@@ -79,10 +83,11 @@ public sealed partial class GraphLowerer
                 ["MV_COLS"] = columns.ToString(CultureInfo.InvariantCulture), ["MV_SK_SG"] = skSg.ToString(CultureInfo.InvariantCulture),
                 ["MV_SK_ROWS"] = wgRows.ToString(CultureInfo.InvariantCulture),
             };
-            if (wgRows > 1 || (!dual && K >= 1024 && SplitKMatvecChain(wgRows)))
+            if (wgRows > 1 || !dual)
             {
                 macros["MV_FMA_CHAIN"] = "1";
             }
+
             return K >= 1024
                 ? new KernelVariant(when, lib("matvec_sk", macros), b => new Grid(Grid.Div(N, wgRows)))
                 : new KernelVariant(when, lib("matvec", macros), b => new Grid(Grid.Div(N, 4)));
@@ -104,15 +109,6 @@ public sealed partial class GraphLowerer
             : new KernelVariant(b => rows(b) <= MatvecMaxRows, lib("matvec", m), b => new Grid(Grid.Div(N, 4))));
         return variants;
     }
-
-    /// <summary>
-    /// Whether a split-K matvec of one output matrix (its own launch or a member of <c>matvec_sk_multi</c>) with
-    /// <paramref name="rows"/> output rows per workgroup writes its sums as the explicit fma chain (<c>MV_FMA_CHAIN</c> /
-    /// <c>MVM_CH</c>): with several rows, in row-invariant compiles, and always on SPIR-V, whose drivers contract the plain sum of a
-    /// one-row workgroup differently in <c>matvec_sk</c> and in <c>matvec_sk_multi</c> (RTX PRO 6000, #443; the RTX 4090's
-    /// compiler contracts both alike, though not into this chain). NVRTC contracts both alike.
-    /// </summary>
-    private bool SplitKMatvecChain(long rows) => rows > 1 || InvariantRows > 0 || _opt.Target == ShaderTarget.SpirV;
 
     /// <summary>Subgroups per output row of the single-row split-K matvec (<c>MV_SK_SG</c> in <c>matvec_sk</c>).</summary>
     private static int SplitKMatvecSubgroups(long n, long k) => n <= 2048 || k >= 12288 ? 8 : 4;
@@ -308,13 +304,10 @@ public sealed partial class GraphLowerer
             int skSg = SplitKMatvecSubgroups(N, K);
             long skRows = SplitKMatvecRows(N, dual: false);
             var macros = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"),
-                ("MV_COLS", 1), ("MV_SK_SG", skSg), ("MV_SK_ROWS", skRows), ("BIAS", 1));
-            // The explicit fma chain of MatvecVariants' launches, so a projection's single rows equal its rows of 2-8-row steps and
-            // its rows in the group's multi-output matvec.
-            if (SplitKMatvecChain(skRows))
-            {
-                macros["MV_FMA_CHAIN"] = "1";
-            }
+                ("MV_COLS", 1), ("MV_SK_SG", skSg), ("MV_SK_ROWS", skRows), ("BIAS", 1),
+                // The explicit fma chain of MatvecVariants' launches, so a projection's single rows equal its rows of 2-8-row steps and
+                // its rows in the group's multi-output matvec.
+                ("MV_FMA_CHAIN", 1));
 
             var tx = x;
             Func<Bindings, long> rows = b => Rows(b, tx) * rowsPerLead;
@@ -323,11 +316,6 @@ public sealed partial class GraphLowerer
             {
                 // The q / k / v group's MULTI_BIAS multi-output matvec (EmitBiasMultiMatvec) serves these rows when every member records one.
                 var shared = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"));
-                if (InvariantRows > 0)
-                {
-                    shared["MV_FMA_CHAIN"] = "1";
-                }
-
                 if (group.BiasMatvecParts.TryAdd(matmul, new MultiMatvecPart(x, w, y, shared, outer, rows, TokenArg(x, rowsPerLead), bias, add)))
                 {
                     variants = Unless(variants, b => !(group.BiasMatvecServes?.Invoke(b) ?? false));

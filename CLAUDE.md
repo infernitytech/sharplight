@@ -188,6 +188,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   The GPU variants of `HubSweepFamilyServingTests` and `RecurrentRollbackTests` run on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda` (#200).
   The NextN draft head (#201): `mk_tiny_gigachat4_mtp.py <tiny-random-gigachat4> <out>` adds the MTP layer and its reference drafts (the
   remote code builds none); the tiny assets are artifact `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+  Its GPU speculative case runs one slot (#284): steps of several sequences round differently on tensor-core GEMMs and flip near-ties of the
+  sparse indexer (repeated prompt tokens give nearly equal scores), even between plain runs with other slot counts. Such a flip shows as a
+  token with a healthy margin either way; find the tie in transformers' top-k margins before bisecting kernels.
 - A tiny random checkpoint that passes on the CPU but misses its GPU logit check by a lot on both NVIDIA providers may just be fragile:
   router / indexer top-k near-ties that f16 GEMM inputs flip. First run `tests/Sharplight.Families.Tests/tools/f16_robustness.py <dir> <n>`
   (transformers with f16-rounded Linear weights and inputs). If its `rel` is large, pick another `TINY_SEED` / `TINY_WEIGHT_STD`. Vulkan on
@@ -772,8 +775,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   CUDA C++ split-K matvecs (`matvec_sk`, `matvec_sk_multi` members) sum all of a thread's accumulators in one transposed xor butterfly
   (`mv_wave_sums`, `MV_XSUM`, #77, benchmarks §238): bit-identical to Slang's CUDA `WaveActiveSum` per value, 4-row verification steps
   9-12 % faster; `SHARPLIGHT_MV_XSUM=0` off. A new reduction there must keep each value's pairwise tree (offsets 16 .. 1).
-  Single-row split-K matvecs on SPIR-V always take the chain (`SplitKMatvecChain`, #443): Blackwell's Vulkan compiler contracts the plain
-  sum differently in `matvec_sk` and `matvec_sk_multi`, the RTX 4090's does not, so `SharedInputSingleRowMatchesSeparate` must also pass on Blackwell Vulkan.
+  Single-row f32 matvecs of a single matrix (`matvec`, `matvec_sk`, `matvec_sk_multi` members) take the chain on every target, in plain compiles
+  too (#443, #284): Blackwell's Vulkan compiler contracts the plain sum differently in `matvec_sk` and `matvec_sk_multi`, and the RTX 4090's Vulkan
+  compiler (K < 1024) and NVRTC (also one output row per workgroup) contract it into another sum than the chain of row-invariant compiles.
+  `RowInvarianceTests` therefore compares every case with a plain compile (`againstPlain`); keep K < 512 shapes in its cases.
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
   int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6; RTX 4090: one row 2.5 % slower, 4 rows 12-13 % faster, §158.7), f32 matvec on CUDA / Metal (faster there); true / false
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.

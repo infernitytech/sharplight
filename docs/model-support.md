@@ -4893,7 +4893,10 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   a random NextN layer in the release's layout to tiny-random-gigachat4 (→ `tiny-random-gigachat4-mtp`; `mk_tiny_gigachat4_gguf.py` writes
   it as `blk.8.nextn.*`) and drafts with `GigaChat4DecoderLayer` and `GigaChat4GatedNorm` on the trunk's final-norm hidden states. The engine
   proposes those drafts (3 prompts × 3 chained drafts, smallest top-2 gap 0.096) and speculative greedy output equals plain greedy output,
-  HF and GGUF, on CPU and Vulkan (llvmpipe) (`SpeculativeDecodingTests.GigaChat4MtpHead_*`). Dropping the head's gates fails every reference
+  HF and GGUF, on CPU and Vulkan (llvmpipe) (`SpeculativeDecodingTests.GigaChat4MtpHead_*`). On an RTX 4090
+  (#284, Vulkan and CUDA) the same cases pass with one slot; with three, the first prompt's second token moved between 79708 (transformers) and
+  43125 with the step composition, with and without drafts: layer 3's indexer scores its fourth and fifth pick 0.03040 and 0.03017, and
+  swapping them in transformers gives exactly 43125. The trunk's verification rows equal plain single rows bit for bit. Dropping the head's gates fails every reference
   case. The random head is accepted 0 of 444 times. Assets: artifact `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
   Real weights (#280; ai-sage/GigaChat4-37B-A4B-GGUF Q4_K_M, which carries `blk.32.nextn.*`; RTX PRO 4500 Blackwell, CUDA; raw data in
   `bench/results/gigachat4_mtp_280`): the head as wired (final-norm hidden state into `hnorm`, eh_proj input embedding | hidden, dense

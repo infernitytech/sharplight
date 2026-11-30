@@ -21,7 +21,10 @@ public partial class SpeculativeDecodingTests
     /// <summary>
     /// GigaChat4's NextN layer (#201: latent attention with a dense clamped-SwiGLU MLP after the Gated DeltaNet / latent-attention trunk, every
     /// norm gated, the head's enorm / hnorm / shared_head.norm included) drafts through the latent decoder's head: one draft layer, and greedy
-    /// output with it is token-identical to plain decoding.
+    /// output with it is token-identical to plain decoding. GPUs decode one sequence at a time (#284): then verification
+    /// rows are row-invariant, so both runs compute the same bits. Steps of several sequences round differently on tensor-core GEMMs, and the
+    /// prompts' repeated tokens give the sparse indexer near-ties that this rounding flips (layer 3, first row after the first prompt: the
+    /// fourth and fifth scores are 0.03040 and 0.03017 in transformers' f32, and taking the fifth turns the next token from 79708 into 43125).
     /// </summary>
     [Theory]
     [InlineData("hf", false)]
@@ -30,7 +33,7 @@ public partial class SpeculativeDecodingTests
     [InlineData("gguf", true)]
     public async Task GigaChat4MtpHead_GreedyOutput_Matches_NonSpeculativeDecoding(string variant, bool vulkan)
         => await Matches_NonSpeculativeDecoding(GigaChat4MtpVariant(variant), vulkan, "mtp", vulkan, SamplingParams.GreedyDefault,
-            m => Assert.Equal(1, m.Definition.Properties[WellKnown.DraftLayers]));
+            m => Assert.Equal(1, m.Definition.Properties[WellKnown.DraftLayers]), slots: vulkan ? 1 : Slots);
 
     /// <summary>
     /// The GigaChat4 head proposes the reference drafts: the remote code's trunk (final-norm hidden states) and its own GigaChat4DecoderLayer and
