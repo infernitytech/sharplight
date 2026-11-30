@@ -56,6 +56,24 @@ public sealed class PackedSequenceTests
     [InlineData(12, 12, 64, new[] { 7, 40, 1, 33, 64, 19 })]
     [InlineData(8, 2, 32, new[] { 29, 31, 2, 90 })]
     public void AttentionWithinSpansDisentangled(int Hq, int Hkv, int D, int[] lengths)
+        => CheckDisentangled(Hq, Hkv, D, lengths, f16Products: false);
+
+    // f16 products (#397): bidirectional spans and the disentangled bias on fe's register softmax (FE_REG, 128-query blocks over many
+    // sequences) where the device has the MMA fragment layout, else on its staged softmax with single f16 products.
+    [Theory]
+    [InlineData(8, 4, 64, new[] { 7, 40, 1, 33, 64, 19, 90 })]
+    [InlineData(12, 12, 64, new[] { 130, 3, 60, 2, 40 })]
+    [InlineData(4, 2, 128, new[] { 29, 31, 2, 90, 0, 50 })]
+    public void AttentionWithinSpansF16Products(int Hq, int Hkv, int D, int[] lengths)
+        => CheckSpans(false, Hq, Hkv, D, D, lengths, window: 0, alibiSlopes: null, f16Products: true);
+
+    [Theory]
+    [InlineData(12, 12, 64, new[] { 7, 40, 1, 33, 64, 19, 90 })]
+    [InlineData(8, 2, 32, new[] { 130, 3, 60, 2, 40 })]
+    public void AttentionWithinSpansDisentangledF16Products(int Hq, int Hkv, int D, int[] lengths)
+        => CheckDisentangled(Hq, Hkv, D, lengths, f16Products: true);
+
+    private static void CheckDisentangled(int Hq, int Hkv, int D, int[] lengths, bool f16Products)
     {
         int T = lengths.Sum();
         int W = 24;
@@ -67,15 +85,16 @@ public sealed class PackedSequenceTests
         var v = tg.InF("v", Tm, Hkv, D);
         var s = tg.In("spans", DataType.I32, Tm, 2);
         var bias = tg.InF("bias", Tm, Hq, 2 * W);
-        var attrs = Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("causal", false), (DisentangledAttention.IndexAttribute, index));
+        var attrs = Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("causal", false), (DisentangledAttention.IndexAttribute, index),
+            (StandardOps.F16ProductsAttribute, f16Products));
         tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v, s, bias], attrs));
         var step = new Step(T, 0, (q, Rnd.F(T * Hq * D, 1)), (k, Rnd.F(T * Hkv * D, 2)), (v, Rnd.F(T * Hkv * D, 3)), (s, RowSpans(lengths)),
             (bias, Rnd.F(T * Hq * 2 * W, 4)));
-        Diff.Check("Attention.spans.disentangled", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: 256,
-            what: $"Hq={Hq} Hkv={Hkv} D={D} [{string.Join(",", lengths)}]");
+        Diff.Check("Attention.spans.disentangled", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: 512,
+            what: $"Hq={Hq} Hkv={Hkv} D={D} f16={f16Products} [{string.Join(",", lengths)}]");
     }
 
-    private static void CheckSpans(bool causal, int Hq, int Hkv, int D, int Dv, int[] lengths, int window, float[]? alibiSlopes)
+    private static void CheckSpans(bool causal, int Hq, int Hkv, int D, int Dv, int[] lengths, int window, float[]? alibiSlopes, bool f16Products = false)
     {
         int T = lengths.Sum();
         var tg = new TG();
@@ -84,7 +103,7 @@ public sealed class PackedSequenceTests
         var k = tg.InF("k", Tm, Hkv, D);
         var v = tg.InF("v", Tm, Hkv, Dv);
         var s = tg.In("spans", DataType.I32, Tm, 2);
-        var attrs = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(D)), ("causal", causal) };
+        var attrs = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(D)), ("causal", causal), (StandardOps.F16ProductsAttribute, f16Products) };
         if (window > 0)
         {
             attrs.Add(("window", window));
@@ -98,8 +117,8 @@ public sealed class PackedSequenceTests
         tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v, s], Attributes.From([.. attrs])));
         var step = new Step(T, 0, (q, Rnd.F(T * Hq * D, 1)), (k, Rnd.F(T * Hkv * D, 2)), (v, Rnd.F(T * Hkv * Dv, 3)), (s, RowSpans(lengths)));
         // The flash kernel runs Q/K/P in f16.
-        Diff.Check("Attention.spans", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: 256,
-            what: $"causal={causal} Hq={Hq} Hkv={Hkv} D={D} window={window} alibi={alibiSlopes is not null} [{string.Join(",", lengths)}]");
+        Diff.Check("Attention.spans", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: 512,
+            what: $"causal={causal} f16={f16Products} Hq={Hq} Hkv={Hkv} D={D} window={window} alibi={alibiSlopes is not null} [{string.Join(",", lengths)}]");
     }
 
     [Theory]

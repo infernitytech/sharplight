@@ -6,7 +6,7 @@ namespace Sharplight.Studio.ViewModels.Inference.Parameters;
 /// <summary>A numeric parameter chosen with a slider.</summary>
 internal sealed partial class NumberParameterViewModel : ParameterViewModel
 {
-    private readonly double _default;
+    private double _default;
 
     /// <param name="key">The stable name presets store the value under.</param>
     /// <param name="label">Shown next to the slider.</param>
@@ -58,4 +58,20 @@ internal sealed partial class NumberParameterViewModel : ParameterViewModel
 
     /// <inheritdoc/>
     public override void Reset() => Value = _default;
+
+    /// <summary>The value <see cref="Reset"/> sets.</summary>
+    public double DefaultValue => _default;
+
+    /// <summary>Replaces the default (a page takes it from the chosen model); the value follows when it still is the old default, so a value the user chose stays.</summary>
+    /// <param name="value">The new default, clamped to the range.</param>
+    public void SetDefault(double value)
+    {
+        value = Math.Clamp(value, Minimum, Maximum);
+        bool follows = Value == _default;
+        _default = value;
+        if (follows)
+        {
+            Value = value;
+        }
+    }
 }
