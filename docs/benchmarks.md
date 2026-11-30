@@ -28634,3 +28634,23 @@ batches. The fastest step has no such wait in either build (3.4 / 3.3 µs), so t
 
 Not measured here: Vulkan, where each dependency level is a barrier and the issue expected a larger gain (#544), and idea 2 of #476,
 an L2 prefetch of o_proj's weights during the attention chain (#545).
+
+## 254. Driver pipeline cache saved in batches (#552): warm MMQ suite with a 247 MB blob 32.0 -> 2.7 s (Vulkan, RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+
+`VulkanDevice.Compile` saved the whole `VkPipelineCache` blob after each compile that created a pipeline, also when every pipeline
+came out of the blob and nothing was new. `PipelineCacheSaver` now saves in the background: at once after the first such compile, then at
+least 10 s and 20 times the last save's duration apart, and at dispose; only when the blob's size changed, not again past the 256 MB cap.
+
+`Sharplight.Vulkan.Tests -class '*Mmq*'` (93 tests), `SHARPLIGHT_COMPILATION_CACHE` at a scratch directory, driver 610.57.04. "Empty": an
+empty store. "Large": a copy of a used per-user store with a 182 MB blob, 247 MB after the first run. One run per cell. The large
+cold run was repeated without the timing code on unchanged main: 89.9 s.
+
+| store | run | before: suite | of it saving (saves, bytes written) | after: suite |
+|---|---|---|---|---|
+| empty | cold kernels | 67.9 s | 4.0 s (91, 3.2 GB) | 64.7 s |
+| empty | warm | 9.7 s | 7.2 s (91, 6.3 GB; 69 MB blob) | 2.5 s |
+| large | cold kernels | 89.8 s | 26.9 s (91, 19.5 GB) | 65.3 s |
+| large | warm | 32.0 s | 28.8 s (91, 22.5 GB; 247 MB blob) | 2.7 s |
+
+A save of the 247 MB blob takes about 315 ms, 51 ms of it in `vkGetPipelineCacheData` and the rest hashing, copying and writing.
+A cold run killed (SIGKILL) after 33 s left a valid 32 MB blob written about a second before. Not measured: MoltenVK.
