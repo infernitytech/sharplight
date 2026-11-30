@@ -1,0 +1,12 @@
+T=64 chunk=0: prefill median of 5: 4.9 ms = 13079.6 tok/s
+T=64 chunk=1: prefill median of 5: 5.0 ms = 12819.2 tok/s
+T=128 chunk=0: prefill median of 5: 9.1 ms = 14140.7 tok/s
+T=128 chunk=1: prefill median of 5: 9.0 ms = 14277.3 tok/s
+T=256 chunk=0: prefill median of 5: 12.6 ms = 20355.9 tok/s
+T=256 chunk=1: prefill median of 5: 12.3 ms = 20894.2 tok/s
+T=512 chunk=0: prefill median of 5: 22.4 ms = 22823.9 tok/s
+T=512 chunk=1: prefill median of 5: 20.6 ms = 24837.4 tok/s
+T=2048 chunk=0: prefill median of 5: 108.1 ms = 18946.8 tok/s
+T=2048 chunk=1: prefill median of 5: 95.4 ms = 21476.1 tok/s
+T=8192 chunk=0: prefill median of 5: 467.8 ms = 17512.5 tok/s
+T=8192 chunk=1: prefill median of 5: 419.2 ms = 19542.6 tok/s

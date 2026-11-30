@@ -25090,3 +25090,55 @@ Not measured: the RTX PRO 6000 and the 27B FP8 of the issue (follow-up issue). R
 
 Reproduce: `SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet run --project tests/Sharplight.Vulkan.Tests -c Release --no-build -- -method
 Sharplight.Vulkan.Tests.BenchTests.ChunkedDeltaRule` (Vulkan: `SHARPLIGHT_TEST_PROVIDER=vulkan SHARPLIGHT_VK_DEVICES=<gpu>`).
+
+## 207. Chunked RWKV-7 recurrence (`wkv7_chunked.slang`): Wkv7 per layer 1478 → 792 µs at T = 2048, 5834 → 3146 µs at 8192; rwkv7-g1h-1.5b Q4_K_M prefill 18.9k → 21.5k tok/s at 2048, 17.5k → 19.5k at 8192 (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #161, split out of #114 (§135). RWKV-7's `Wkv7` (S ← S diag(w) + (S a) bᵀ + v kᵀ, y = S r) ran token by token in prefill, and
+on rwkv7-g1h-1.5b it was 22 % (T = 512) to 32 % (T = 2048) of the prefill GPU time.
+
+**The chunked form** (32-row chunks, f32, no matrix units; design notes at the top of the file). With the chunk-local cumulative log
+decay G per channel, everything but two products with the chunk's start state S0 is independent of the state:
+U = W S0ᵀ + Uv, Y = Qe S0ᵀ + Yv, S_Lᵀ = Ac S0ᵀ + Hc, where W = (I − Ab)⁻¹ A~ and Uv = (I − Ab)⁻¹ Ak V carry the a bᵀ term through
+the triangular solve. Three launches:
+
+* `wkv7_chunk_prep` per (head, chunk), all chunks in parallel: the intra-chunk matrices Ab, Ak, Pb, Pk with exp(G_x − G_s) per element
+  (every exponent ≤ 0, so any decay is safe: the op tests include w down to 0.0025 per row, a chunk's decay reaching e^-190, where FLA's
+  factorized k ⊙ exp(G) would need 16-row sub-chunks), (I − Ab)⁻¹ by forward substitution in one warp while four others compute Ak V,
+  then W, Uv, Qe = R~ + Pb W, Yv = Pk V + Pb Uv and Ac, Hc on all 256 threads (4 × 2 register tiles). 48 KB shared memory.
+* `wkv7_chunk_scan` per (head, BV value channels), sequential over the chunks: S0ᵀ ← Ac S0ᵀ + Hc, the 16-bit state rounded after every
+  chunk; snapshots cut a chunk at their row. BV = 16 on CUDA (8 on Vulkan, not measured there).
+* `wkv7_chunk_out` per (head, chunk): y += Qe S0ᵀ.
+
+Runs of at least `SHARPLIGHT_DELTA_CHUNK_MIN` (64) rows take it; multi-sequence steps hand shorter runs to the token kernel
+(`SEQ_MAX_ROWS`), and the rollback form replays the committed rows with the token kernel first, as for the delta rule and SSD.
+`SHARPLIGHT_WKV_CHUNK=0` turns it off, `SHARPLIGHT_WKV_CHUNK_BV=8|16` forces the scan width.
+
+Minimum kernel time per layer (µs), `SHARPLIGHT_CUDA_PROFILE=1 sharplight <gguf> --provider cuda --bench T --ctx T+256 --batch T`,
+rwkv7-g1h-1.5b-20260710-ctx10240.i1-Q4_K_M (24 layers, 32 heads of 64), RTX PRO 4500 Blackwell; prefill median of 5 from the same
+command without the profiler (whose per-launch events penalize the two extra launches per layer):
+
+| T | token kernel | prep + scan + out | prefill tok/s |
+|---|---|---|---|
+| 64 | 34.3 | 24.9 + 9.5 + 8.3 = 42.7 | 13080 → 12819 (-2.0 %) |
+| 128 | 63.6 | 35.1 + 15.0 + 11.6 = 61.7 | 14141 → 14277 (+1.0 %) |
+| 256 | | | 20356 → 20894 (+2.6 %) |
+| 512 | 243.5 | 121.1 + 47.8 + 32.1 = 201.0 | 22824 → 24837 (+8.8 %) |
+| 2048 | 1477.9 | 467.2 + 197.9 + 127.2 = 792.3 | 18947 → 21476 (+13.3 %) |
+| 8192 | 5834.0 | 1846.3 + 794.5 + 505.7 = 3146.5 | 17513 → 19543 (+11.6 %) |
+
+The 64-row minimum stays (shared with the other chunked forms; 64-127 rows lose at most ~2 %).
+
+What the prep went through (T = 2048, µs): the first draft, one column per thread for the solves and Qe updated in global memory,
+702; all steps on all threads 544; register tiles 403 (steps 5-7 had been 222 µs, bound by two shared loads per product). Those tiles
+and a register-array inverse took Slang 21 s per compile (SPIR-V and CUDA alike); runtime outer block loops and an inverse that reads
+its own column back from shared memory bring that to 1.4-1.7 s (the draft: 1 s) at 464 µs. The remaining prep is the input loads and
+the four intra-chunk matrices (~134 µs, measured by dropping them) plus memory traffic: per chunk and head the Ac | Hc slot is 32 KB
+(67 MB at T = 2048), written by the prep, read and partly rewritten by the scan, read by the output pass. A 64-row chunk would halve
+that traffic and the scan's steps but needs ~96 KB of shared memory in this form (NVIDIA Vulkan allows 48 KB).
+
+Accuracy: `ChunkedWkv7Tests` (CPU oracle; steep / slow / RWKV-7 decay, amplitude 4, f32 / bf16 / f16 states, multi-sequence scripts
+with a slot that starts over, passes cut at chunk ends bit-identical to one pass), `ChunkedWkv7KernelCodeTests` (every form compiles to
+SPIR-V, CUDA C++ and Metal without a device) and `ChunkedScanModelTests` on rwkv7-g1h-1.5b (`SHARPLIGHT_TEST_LARGE=1`): prompt in one step
+vs 16-row steps, max |logit diff| 0.16 at logit scale 49, where both runs token by token differ by 0.32 (the Q4_K batching); greedy
+text of a 782-token prompt unchanged. All on CUDA; this host has no working Vulkan driver, so the Vulkan numbers and Vulkan test runs
+are a follow-up. Raw data: `bench/results/s207/`.
