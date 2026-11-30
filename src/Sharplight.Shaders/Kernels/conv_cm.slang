@@ -34,6 +34,20 @@ using namespace linalg;
 #ifndef TAP_MAJOR
 #define TAP_MAJOR 0
 #endif
+// X2_C0 > 0: x is a channel concatenation read from its two parts (GraphLowerer.ConvConcatInputs.cs): channels below X2_C0 come
+// from p.x (strides XS_*), the others from p.x2 (strides X2S_*) at channel c - X2_C0. G == 1, X2_C0 % 8 == 0 (an item's 8
+// tap-major channels lie in one part).
+#ifndef X2_C0
+#define X2_C0 0
+#endif
+#if X2_C0 % 8 != 0
+#error "X2_C0 must be a multiple of 8"
+#endif
+#if X2_C0
+#define XLOAD(c, ih, iw) ((c) < X2_C0 ? xb[uint64_t(c) * XS_C + (ih) * XS_H + (iw) * XS_W] : xb2[uint64_t((c) - X2_C0) * X2S_C + (ih) * X2S_H + (iw) * X2S_W])
+#else
+#define XLOAD(c, ih, iw) xb[uint64_t(c) * XS_C + (ih) * XS_H + (iw) * XS_W]
+#endif
 // Lo parts staged and multiplied (bf16 forms and the strict split-f16 form).
 #if PARTS > 1 && !HI_ONLY
 #define HAS_LO 1
@@ -103,6 +117,9 @@ struct ConvParams
     float* y;
 #if PARTS == 4
     float* ws;   // per output channel: the power-of-two scale the split weights carry
+#endif
+#if X2_C0
+    float* x2;   // channels X2_C0.. of x
 #endif
 #if EPI_RES
     float* res;
@@ -219,7 +236,7 @@ void pack8(float v[8], out uint4 hi, out uint4 mid, out uint4 lo)
 // Global loads of the K step at k0 into packed registers; zero outside the tensors and at or past kEnd.
 // A item it: row idx / KG, k group idx % KG (idx = tid + it * NT). B item it: the thread's pixel, k group bq0 + it * B_STRIDE.
 void fetch(ConvParams p, uint g, uint mBase, uint k0, uint kEnd, uint tid, uint bq0, bool bvalid, int ih0, int iw0,
-    float* xb, out uint4 ah[A_ITEMS], out uint4 am[A_ITEMS], out uint4 al[A_ITEMS], out uint4 bh[B_ITEMS], out uint4 bm[B_ITEMS],
+    float* xb, float* xb2, out uint4 ah[A_ITEMS], out uint4 am[A_ITEMS], out uint4 al[A_ITEMS], out uint4 bh[B_ITEMS], out uint4 bm[B_ITEMS],
     out uint4 bl[B_ITEMS], inout float bv[B_ITEMS][8])
 {
     [ForceUnroll]
@@ -300,11 +317,19 @@ void fetch(ConvParams p, uint g, uint mBase, uint k0, uint kEnd, uint tid, uint 
             }
             if (inside)
             {
+#if X2_C0
+                bool first = c0 < X2_C0;
+                float* src = first ? xb + uint64_t(c0) * XS_C + ih * XS_H + iw * XS_W
+                                   : xb2 + uint64_t(c0 - X2_C0) * X2S_C + ih * X2S_H + iw * X2S_W;
+                uint64_t cs = first ? uint64_t(XS_C) : uint64_t(X2S_C);
+#else
                 float* src = xb + uint64_t(c0) * XS_C + ih * XS_H + iw * XS_W;
+                uint64_t cs = XS_C;
+#endif
                 [ForceUnroll]
                 for (uint j = 0; j < 8; j++)
                 {
-                    v[j] = src[uint64_t(j) * XS_C];
+                    v[j] = src[uint64_t(j) * cs];
                 }
             }
         }
@@ -327,7 +352,7 @@ void fetch(ConvParams p, uint g, uint mBase, uint k0, uint kEnd, uint tid, uint 
                 if (bvalid && kq + j < kEnd && uint(ih) < uint(H) && uint(iw) < uint(W))
 #endif
                 {
-                    v[j] = xb[uint64_t(c) * XS_C + ih * XS_H + iw * XS_W];
+                    v[j] = XLOAD(c, ih, iw);
                 }
                 c++;
                 if (c == CG)
@@ -363,11 +388,11 @@ void fetch(ConvParams p, uint g, uint mBase, uint k0, uint kEnd, uint tid, uint 
                 int iw = iw0 + int(kw) * DW;
 #endif
 #if NOPAD
-                v[j] = xb[uint64_t(c) * XS_C + ih * XS_H + iw * XS_W];
+                v[j] = XLOAD(c, ih, iw);
 #else
                 if (uint(ih) < uint(H) && uint(iw) < uint(W))
                 {
-                    v[j] = xb[uint64_t(c) * XS_C + ih * XS_H + iw * XS_W];
+                    v[j] = XLOAD(c, ih, iw);
                 }
 #endif
             }
@@ -476,6 +501,11 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
     const int ih0 = int(boh) * SH - PH;
     const int iw0 = int(bow) * SW - PW;
     float* xb = p.x + uint64_t(bn) * XS_N + uint64_t(g * CG) * XS_C;
+#if X2_C0
+    float* xb2 = p.x2 + uint64_t(bn) * X2S_N;
+#else
+    float* xb2 = xb;
+#endif
 
 #if CONV_FRAG8 && PARTS == 4
     // SIMT accumulators: value e of 16x16 tile (i, j) is row (lane + 32 e) / 16, column (lane + 32 e) % 16 of the tile.
@@ -521,7 +551,7 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
     uint4 bl[B_ITEMS];
     float bv[B_ITEMS][8];
     float bcur = 0;   // HI_ONLY: the current scale of the thread's 16-pixel block (see split_b)
-    fetch(p, g, mBase, kBeg, kEnd, tid, bq0, bvalid, ih0, iw0, xb, ah, am, al, bh, bm, bl, bv);
+    fetch(p, g, mBase, kBeg, kEnd, tid, bq0, bvalid, ih0, iw0, xb, xb2, ah, am, al, bh, bm, bl, bv);
     for (uint k0 = kBeg; k0 < kEnd; k0 += TBK)
     {
 #if PARTS == 4
@@ -573,7 +603,7 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
         GroupMemoryBarrierWithGroupSync();
         if (k0 + TBK < kEnd)
         {
-            fetch(p, g, mBase, k0 + TBK, kEnd, tid, bq0, bvalid, ih0, iw0, xb, ah, am, al, bh, bm, bl, bv);
+            fetch(p, g, mBase, k0 + TBK, kEnd, tid, bq0, bvalid, ih0, iw0, xb, xb2, ah, am, al, bh, bm, bl, bv);
         }
 
 #if CONV_FRAG8 && PARTS == 4

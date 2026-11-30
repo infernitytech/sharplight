@@ -255,6 +255,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool ConcatInPlace { get; } = !IsSet("SHARPLIGHT_NO_CONCAT_IN_PLACE");
 
+    /// <summary>
+    /// A channel concatenation of two parts read only by convolutions on conv_cm is not materialized: those convs read their
+    /// input channels from the two parts (RAFT's ConvGRU <c>cat([h, x])</c>; off with <c>SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1</c>).
+    /// </summary>
+    public static bool ConvConcatInputs { get; } = !IsSet("SHARPLIGHT_NO_CONV_CONCAT_INPUTS");
+
     /// <summary>Densifies channel-strided LayerNorm inputs for the row kernel instead of reading them in place (layernorm_cs).</summary>
     public static bool NoStridedLayerNorm { get; } = IsSet("SHARPLIGHT_NO_STRIDED_LAYERNORM");
 

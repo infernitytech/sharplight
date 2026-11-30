@@ -338,7 +338,8 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   - convnext b8 1.5x strict (low-K GEMMs, split-K reductions; it has no data concatenations, §226); raft-large on CUDA
     (§228): strict 0.86x / fast 0.61x of TensorRT after the softmax-weighted-sum fold and 128 x 128 bmm tiles; the correlation bmm
     runs on the tensor cores with operands split per call (§246, #464: 1.33 -> 0.94 ms strict, 1.29 -> 0.36 ms fast; model -1 % / -4 %;
-    Vulkan unmeasured, #531); left: 73 of its 129 concatenations, 48 of them ConvGRU copies of a shared input (#465);
+    Vulkan unmeasured, #531); convs read the ConvGRU concatenations from their parts (§247, #465: 73 -> 25 concat launches per pass,
+    -1.2 %; fast precision's conv_cl not yet, #537); left: 25 concatenations (grid_sample lookups, an unaligned flow slice, #538);
   - `fes` serves head sizes up to 256 and `ConcurrentWorkgroups` comes from the compute-unit query (§210, #73; Vulkan RTX 4090 §239);
     not yet timed on an integrated RADV GPU (#514);
   - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; CPU vit b8 1.03x of ORT CPU after the
