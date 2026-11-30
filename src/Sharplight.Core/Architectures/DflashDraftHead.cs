@@ -32,13 +32,15 @@ namespace Sharplight.Architectures;
 /// Hyper-parameters (<c>dflash.*</c>): <c>hidden_size</c>, <c>layer_count</c>, <c>head_count</c>, <c>kv_head_count</c>, <c>head_dim</c>,
 /// <c>ffn_hidden_size</c>, <c>norm_eps</c>, <c>rope.base</c>, <c>rope.dims</c>, optional <c>rope.attention_scale</c>, <c>target_layers</c>,
 /// <c>block_size</c>, <c>mask_token_id</c>, <c>causal</c>, optional <c>sliding_window</c> with <c>sliding_layers</c> (int[] 0/1),
-/// <c>conv.kernel_size</c> / <c>conv.group_size</c>, <c>selector.top_k</c> / <c>selector.rank</c>, <c>embedding_scale</c>,
+/// <c>conv.kernel_size</c> / <c>conv.group_size</c>, <c>selector.top_k</c> / <c>selector.rank</c>, optional
+/// <c>selector.softcap_after_correction</c> (the soft cap applies to the lattice scores instead of the logits), <c>embedding_scale</c>,
 /// <c>attention.scale</c>, <c>attention.value_scale</c>, <c>logit_scale</c>, <c>final_logit_softcap</c>, <c>mlp.activation</c> ("silu",
 /// "gelu_tanh"). Weights: <c>fc.weight</c> [H, n·H_target], <c>context_norm.weight</c>, per layer <c>input_norm.weight</c>,
 /// <c>attention.{q,k,v,o}.weight</c>, <c>attention.{q_norm,k_norm}.weight</c>, optional <c>attention.sinks</c>,
 /// <c>attention.post_norm.weight</c>, <c>post_attention_norm.weight</c>, <c>mlp.{gate,up,down}.weight</c>, optional
 /// <c>mlp.post_norm.weight</c>, <c>output_scale</c>, <c>{attention,mlp}.conv.base</c> [2, K, H] and <c>{attention,mlp}.conv.proj.weight</c>
-/// [2·K·H/group, H]; <c>output_norm.weight</c>, optional <c>lm_head.weight</c>, <c>token_embedding.weight</c> (default the target's),
+/// [2·K·H/group, H]; <c>output_norm.weight</c>, optional <c>lm_head.weight</c>, <c>token_embedding.weight</c> (default the target's), <c>embedding_norm.weight</c> (an RMS norm of the token embeddings; default the
+/// target's where the target names one, Inkling 2),
 /// <c>rope.freq_factors</c>, <c>draft_to_target</c>, <c>selector.*.weight</c>.
 /// </para>
 /// </remarks>
@@ -123,9 +125,13 @@ public static class DflashDraftHead
     /// <param name="targetHidden">The target's hidden size.</param>
     /// <param name="positionAxes">Position axes of the target's decode graph (only the first is used).</param>
     /// <param name="states">The drafter's states (<see cref="States"/>).</param>
+    /// <param name="targetEmbeddingNorm">
+    /// The target's token-embedding norm weight that also normalizes the drafter's embeddings when the drafter has none of its own
+    /// (<c>embedding_norm.weight</c>; Inkling 2, whose drafters borrow its raw embeddings); null: none.
+    /// </param>
     /// <exception cref="InvalidDataException">The drafter's hyper-parameters do not fit the target.</exception>
     public static ComputeGraph Build(ModelSource drafter, Func<string, WeightInfo?> weights, int targetHidden, int positionAxes,
-        IReadOnlyList<StateDefinition> states)
+        IReadOnlyList<StateDefinition> states, string? targetEmbeddingNorm = null)
     {
         var p = new DflashParameters(drafter, targetHidden);
         var b = new GraphBuilder(WellKnown.DraftGraph, weights);
@@ -151,6 +157,11 @@ public static class DflashDraftHead
 
             var table = b.TryWeight(D("token_embedding.weight")) ?? b.Weight("token_embedding.weight");
             x = b.Gather(table, tokens, "dflash_embd");
+            if ((b.TryWeight(D("embedding_norm.weight")) ?? (targetEmbeddingNorm is null ? null : b.TryWeight(targetEmbeddingNorm))) is { } embeddingNorm)
+            {
+                x = b.RmsNorm(x, embeddingNorm, p.Eps, "dflash_embd_norm");
+            }
+
             if (p.EmbeddingScale != 0f)
             {
                 x = b.Scale(x, p.EmbeddingScale);
@@ -309,7 +320,7 @@ public static class DflashDraftHead
             logits = b.Scale(logits, p.LogitScale);
         }
 
-        if (p.Softcap > 0f)
+        if (p.Softcap > 0f && !p.SoftcapAfterCorrection)
         {
             logits = b.Scale(b.Unary("Tanh", b.Scale(logits, 1f / p.Softcap)), p.Softcap);
         }
@@ -343,6 +354,11 @@ public static class DflashDraftHead
         var predecessor = b.Add(fromCandidates, b.Mul(fromToken, b.Binary("Sub", anchor, fromCandidates)));    // [R, k, rank]
         var scores = b.Emit1("BatchMatMul", [predecessor, successor], Attributes.From(("trans_b", true)), "dflash_lattice_scores");   // [R, k(p), k(c)]
         scores = b.Add(scores, b.Reshape(unary, 0, 1, k));
+        if (p.Softcap > 0f && p.SoftcapAfterCorrection)
+        {
+            scores = b.Scale(b.Unary("Tanh", b.Scale(scores, 1f / p.Softcap)), p.Softcap);
+        }
+
         return b.Concat(1, b.Emit1("Cast", [candidates], Attributes.From(("type", "f32"))), b.Reshape(scores, 0, (long)k * k));
     }
 }

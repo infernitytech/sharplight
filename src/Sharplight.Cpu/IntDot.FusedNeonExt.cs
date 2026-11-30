@@ -155,22 +155,14 @@ internal static unsafe partial class IntDot
     }
 
     /// <summary>
-    /// Q5_1 on the sdot form <typeparamref name="TOps"/>: the fifth-bit spread <see cref="UsesQ5_1SpreadCompare"/> picks (the table on
-    /// every form unless <c>SHARPLIGHT_CPU_Q5_SPREAD=cmtst</c>; #396, benchmarks §184.1).
+    /// Q5_1 on the sdot form <typeparamref name="TOps"/>: Q5_0's per-form fifth-bit spread (<see cref="UsesQ5SpreadCompare{TOps}"/>; on
+    /// <c>neondot</c> the register form is 1.06-1.08x the table on the M1 in every run and 0.90-1.04x on the N2; #348, benchmarks §184.2).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float DotQ5_1Sdot<TOps>(byte* p, Q8Row x, int k)
-        where TOps : struct, IIntDotSdotOps => UsesQ5_1SpreadCompare()
+        where TOps : struct, IIntDotSdotOps => UsesQ5SpreadCompare<TOps>()
             ? DotQ5_1Sdot<TOps, Q5SpreadCompare>(p, x, k)
             : DotQ5_1Sdot<TOps, Q5SpreadTable>(p, x, k);
-
-    /// <summary>
-    /// Whether the Q5_1 dots take <see cref="Q5SpreadCompare"/> (else <see cref="Q5SpreadTable"/>): only when <c>SHARPLIGHT_CPU_Q5_SPREAD=cmtst</c>.
-    /// Unlike Q5_0 (<see cref="UsesQ5SpreadCompare{TOps}"/>), Q5_1 ran faster on the table on the N2's <c>neondot</c> form too (6.0 vs 5.4 GB/s,
-    /// <c>neon</c> 4.1 vs 3.9; macos.yml run 46317118261, #396, benchmarks §184.1).
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool UsesQ5_1SpreadCompare() => s_q5Spread ?? false;
 
     /// <summary><see cref="DotQ5_1Sdot{TOps}"/> with the fifth-bit spread <typeparamref name="TSpread"/> (every spread gives the same bits).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -182,7 +174,7 @@ internal static unsafe partial class IntDot
     private static void DotQ5_1Sdotx2<TOps>(byte* p0, byte* p1, Q8Row x, int k, out float r0, out float r1)
         where TOps : struct, IIntDotSdotOps
     {
-        if (UsesQ5_1SpreadCompare())
+        if (UsesQ5SpreadCompare<TOps>())
         {
             DotBlocks32Sdotx2<TOps, Q5_1SdotBlock<Q5SpreadCompare>>(p0, p1, x, k, out r0, out r1);
         }

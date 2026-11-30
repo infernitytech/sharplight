@@ -77,6 +77,10 @@ internal sealed partial class LibraryEntryViewModel : ObservableObject
     /// <summary>The installed feed version, e.g. <c>Feed 1.0.0</c>.</summary>
     public string FeedText => Entry.Manifest?.FeedVersion is { } version ? $"Feed {version}" : "";
 
+    /// <summary>The feed's informal ratings of the installed package (from the listing, once it was read); empty when there are none.</summary>
+    [ObservableProperty]
+    public partial RatingsViewModel Ratings { get; set; } = RatingsViewModel.None;
+
     /// <summary>A newer version than the installed one is in the feed; null when none is known.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasFeedUpdate), nameof(FeedUpdateText), nameof(CanUpdateFromFeed))]

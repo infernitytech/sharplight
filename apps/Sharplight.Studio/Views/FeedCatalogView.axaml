@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mvm="using:Sharplight.Studio.ViewModels.Models"
+             xmlns:views="using:Sharplight.Studio.Views"
              xmlns:conv="using:Sharplight.Studio.Converters"
              x:Class="Sharplight.Studio.Views.FeedCatalogView"
              x:DataType="mvm:FeedCatalogViewModel">
@@ -107,12 +108,7 @@
                     <Border Classes="badge accent">
                       <TextBlock Text="{Binding Version}" />
                     </Border>
-                    <Border Classes="badge" x:Name="FeedPackageRatings" IsVisible="{Binding HasScores}" ToolTip.Tip="{Binding RatingsToolTip}">
-                      <StackPanel Orientation="Horizontal" Spacing="6">
-                        <TextBlock Text="{Binding QualityScoreText, StringFormat='Quality {0}'}" IsVisible="{Binding HasQualityScore}" />
-                        <TextBlock Text="{Binding SpeedMeter}" IsVisible="{Binding HasSpeed}" />
-                      </StackPanel>
-                    </Border>
+                    <views:RatingsBadgeView x:Name="FeedPackageRatings" DataContext="{Binding Ratings}" IsVisible="{Binding HasScores}" />
                     <Border Classes="badge" Classes.ok="{Binding IsGood}" Classes.warn="{Binding IsWarning}" Classes.bad="{Binding IsBad}" IsVisible="{Binding HasFit}">
                       <TextBlock Text="{Binding FitText}" />
                     </Border>
@@ -172,20 +168,20 @@
                   <TextBlock Text="{Binding FitText}" />
                 </Border>
               </WrapPanel>
-              <StackPanel x:Name="FeedRatings" Spacing="3" IsVisible="{Binding HasRatings}" Margin="0,4,0,0" Background="Transparent"
-                          ToolTip.Tip="{Binding RatingsToolTip}">
+              <StackPanel x:Name="FeedRatings" Spacing="3" IsVisible="{Binding Ratings.HasRatings}" Margin="0,4,0,0" Background="Transparent"
+                          ToolTip.Tip="{Binding Ratings.ToolTip}">
                 <TextBlock Classes="section" Text="RATINGS (INFORMAL)" />
-                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasQualityScore}">
+                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding Ratings.HasQualityScore}">
                   <TextBlock Classes="caption" Text="Quality" Width="60" VerticalAlignment="Center" />
-                  <TextBlock x:Name="FeedQualityScore" Text="{Binding QualityScoreText}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  <TextBlock x:Name="FeedQualityScore" Text="{Binding Ratings.QualityScoreText}" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasSpeed}">
+                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding Ratings.HasSpeed}">
                   <TextBlock Classes="caption" Text="Speed" Width="60" VerticalAlignment="Center" />
-                  <TextBlock x:Name="FeedSpeedMeter" Text="{Binding SpeedMeter}" VerticalAlignment="Center" />
-                  <TextBlock Classes="caption" Text="{Binding SpeedText}" VerticalAlignment="Center" />
+                  <TextBlock x:Name="FeedSpeedMeter" Text="{Binding Ratings.SpeedMeter}" VerticalAlignment="Center" />
+                  <TextBlock Classes="caption" Text="{Binding Ratings.SpeedText}" VerticalAlignment="Center" />
                 </StackPanel>
-                <TextBlock Classes="caption" Text="{Binding RatingsNote}" TextWrapping="Wrap" FontSize="11"
-                           IsVisible="{Binding RatingsNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <TextBlock Classes="caption" Text="{Binding Ratings.Note}" TextWrapping="Wrap" FontSize="11"
+                           IsVisible="{Binding Ratings.Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               </StackPanel>
               <StackPanel x:Name="FeedVariants" Spacing="3" IsVisible="{Binding HasVariants}" Margin="0,4,0,0">
                 <TextBlock Classes="section" Text="VARIANTS OF THIS MODEL" />
@@ -211,7 +207,7 @@
                                 <TextBlock Text="Recommended" />
                               </Border>
                             </StackPanel>
-                            <TextBlock Classes="caption" Text="{Binding RatingsText}" FontSize="11" IsVisible="{Binding HasScores}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Classes="caption" Text="{Binding Ratings.Text}" FontSize="11" IsVisible="{Binding Ratings.HasScores}" TextTrimming="CharacterEllipsis" />
                           </StackPanel>
                         </DockPanel>
                       </Button>

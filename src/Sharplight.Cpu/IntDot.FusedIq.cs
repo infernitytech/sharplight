@@ -20,7 +20,7 @@ internal static unsafe partial class IntDot
     /// Whether the decode loops should take rows of <paramref name="f"/> in pairs (<see cref="FusedDot2"/>) on this tier: every
     /// <see cref="HasFusedDot2"/> format but those whose pair pass was slower than one row at a time in macos.yml's
     /// <c>IntDotSdotTests.MatvecMicroBench</c> (#344, benchmarks §183.1, Neoverse N2): Q5_1 on every sdot form (0.86x on <c>neon</c>,
-    /// 0.97x on <c>neondot</c>) and Q5_0 on the <c>neon</c> widening form (0.96x; 1.20x on <c>neondot</c>).
+    /// 0.97x on <c>neondot</c>) and Q5_0 on the <c>neon</c> widening form (0.96x; 1.20x on <c>neondot</c>). The M1 has no format slower in pairs (§183.2).
     /// </summary>
     public static bool PrefersFusedDot2(WeightFormat f) => HasFusedDot2(f)
         && !(UsesSdotFusedDot && (f == WeightFormat.Q5_1 || (f == WeightFormat.Q5_0 && s_sdotKind == SdotNeonWiden)));

@@ -713,6 +713,11 @@ a near tie (top-2 logits 0.0009 apart, the providers' logits differ by up to 0.0
 cooperative matrices round and order the products differently. The tensor-core kernels are checked against the CPU on CUDA by the
 kernel suite and the reference generations.
 
+That step is a tie with the SIMT kernels too (#414, RTX PRO 6000, driver 610.57): tokens 1102 / 578 are < 0.0001 apart on Vulkan and 0.0004
+the other way on CUDA, the providers' logits differ by up to 0.0032 there and by at most 0.0065 at any of the 32 steps of Qwen3-0.6B
+(Q8_0, safetensors), Llama-3.2-1B and gemma-3-1b. So the test feeds Vulkan's tokens on both providers, requires logits within 0.02 at
+every step, and accepts another token than the top one only within 0.01 of it.
+
 A kernel fault leaves a CUDA context unusable ("sticky" errors such as `misaligned address`), so every later test of the same process
 fails at its first driver call; running the suite one class per process isolates a fault to its class. Faults found: the int-dot
 alignment (phase 1), and the Q8_0R, FP8 and int8 GEMM row alignments of phase 2 ([tensor cores](#tensor-cores)).

@@ -168,6 +168,11 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
         }
     }
 
+    /// <summary>The listing's informal ratings of the package a stored model came from (empty when it is not from the feed or not rated).</summary>
+    /// <param name="manifest">The store record.</param>
+    public RatingsViewModel RatingsOf(ModelManifest manifest)
+        => manifest.FeedPackage is { } id && _all.FirstOrDefault(candidate => candidate.Id == id) is { } package ? package.Ratings : RatingsViewModel.None;
+
     /// <summary>The newer version of the feed package a stored model came from, or null when it is not from the feed or is current.</summary>
     /// <param name="manifest">The store record.</param>
     public string? NewerVersionOf(ModelManifest manifest)
@@ -397,7 +402,7 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
         var words = Query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Entries.Clear();
         // OrderByDescending is stable: equal (and unrated) scores keep the feed's model / variant order.
-        var ordered = SortByQuality ? _all.OrderByDescending(package => package.QualityScore ?? -1) : (IEnumerable<FeedPackageViewModel>)_all;
+        var ordered = SortByQuality ? _all.OrderByDescending(package => package.Ratings.QualityScore ?? -1) : (IEnumerable<FeedPackageViewModel>)_all;
         foreach (var package in ordered)
         {
             bool matches = (kind is null || package.Kind == kind)

@@ -273,8 +273,10 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   gemm_cm2 tiles compile 14-23 % slower on NVIDIA Vulkan than through NVRTC, #160). Other K
   splits in the single-row matvecs gain at most 0.5 % of the 27B step and were not made.
 - **Row-invariant MTP verification** (§28.1, §123): verification rows now reproduce plain decoding bit for bit, on K-quant
-  weights too (§123: the int-dot matvec's explicit sums; on Mesa RADV they only agree within the speculative compile). Next: a
-  row-invariant skinny GEMM so k = 3 on FP8 regains its 5-8 %.
+  weights too (§123: the int-dot matvec's explicit sums; on Mesa RADV they only agree within the speculative compile). The 5-8 % that
+  FP8 k = 3 lost to the skinny GEMM (§28.1): on CUDA the f32 matvec's subgroup sums as one transposed butterfly make the 4-row
+  verification step 12 % faster (FP8) and faster than the skinny GEMM (§238, bit-identical; a skinny GEMM for single rows cost
+  10 % at k = 0). Left: SpecBench on the 27B (#508), the SPIR-V form (#510), FP8 2-4-row plain steps on the matvec (#509).
 - **MTP follow-ups**: the shared embedding / LM head, device-side verification (greedy and sampled), the footprint of the
   records and the head, the DeepSeek-V3 / GLM-4.5 NextN heads and the chunked delta rule in rollback-form graphs are done
   (§17.4). Left: acceptance of the NextN heads on real DeepSeek-V3 / GLM-4.5 checkpoints (only tiny models were run).
@@ -542,4 +544,6 @@ llama.cpp's ARM CPU and Adreno OpenCL backends. Not started.
   profiles of known NVIDIA GPU models built without the device (`IKnownDeviceCatalog`, `precompile --profile cuda:rtx-4090`, #34).
   Open: driver-independent cubins compiled offline for a known model's real architecture, known Apple GPU families for Metal,
   choosing a known device in Studio's precompile dialog (follow-up issues of #34).
-- Known flake: an occasional `vkCreateDevice` failure when tests create devices in parallel.
+- Known flake: an occasional `vkCreateDevice` failure when tests create devices in parallel. Mitigated (#35): device creation and
+  teardown are serialized process-wide and transient `vkCreateDevice` failures are retried (`VulkanDevice.CreateDeviceSerialized`,
+  `DeviceLifetimeTests.OpenAndDisposeDevicesInParallel`); open until the stress run confirms it on NVIDIA and RADV (follow-up of #35).

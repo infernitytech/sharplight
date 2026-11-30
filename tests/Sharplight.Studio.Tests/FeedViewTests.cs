@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Logging;
 using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
 using Sharplight.ModelFeed;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Platform;
@@ -193,6 +194,10 @@ public sealed class FeedViewTests
             Assert.True(entry.IsFromFeed);
             Assert.Equal("Feed 1.0.0", entry.FeedText);
             Assert.Equal("Update 1.1.0", entry.FeedUpdateText);
+            // The feed's ratings badge of the installed package, next to its other badges.
+            entry.Ratings = new RatingsViewModel(new PackageRatings { Quality = 87.5, Speed = 3, Note = "Close to the anchor." });
+            await HeadlessApp.RenderAsync(window);
+            Assert.Same(entry.Ratings, Assert.Single(window.GetVisualDescendants().OfType<RatingsBadgeView>(), badge => badge.IsEffectivelyVisible).DataContext);
             await AssertLayoutAsync(window, "library update", "library-feed-update");
 
             models.Library.UpdateFromFeedCommand.Execute(entry);

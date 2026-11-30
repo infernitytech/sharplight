@@ -15,6 +15,12 @@ internal sealed unsafe partial class AttentionOp
     private const int ValueColumns = 8;
     private const int MinKeysPerSplit = 4 * KeyBlock;
 
+    /// <summary>
+    /// Keys the rows of a pass must see (the last row of a causal pass; on average in packed sequences) for tasks of two lane groups when their
+    /// ranges differ: the union a task streams grows by a lane group's rows.
+    /// </summary>
+    private const long MinTwoGroupKeys = 128;
+
     /// <summary>Up to this many query tokens use the dot-product row kernel instead of the lane-tiled one.</summary>
     private const int RowPathMaxTokens = 2;
 
@@ -24,7 +30,11 @@ internal sealed unsafe partial class AttentionOp
     /// <summary>Largest f32 copy of an f16 cache's visible rows that a prompt pass converts up front (beyond it, every task converts its blocks).</summary>
     private const long MaxConvertedBytes = 64L << 20;
 
+    /// <summary><see cref="DiagnosticSwitches.AttentionLaneGroups"/>; tests set it to compare both task forms.</summary>
+    internal static int LaneGroups = DiagnosticSwitches.AttentionLaneGroups;
+
     private int _tiledLanes;
+    private int _taskLanes;
     private bool _laneFma;
     private Action<int>? _tiled256;
     private Action<int>? _tiled512;
@@ -99,7 +109,14 @@ internal sealed unsafe partial class AttentionOp
     {
         int group = _hq / _hkv;
         bool rowPath = _t <= RowPathMaxTokens;
+        int threads = CpuParallel.Threads;
         int lanes = rowPath ? group : _tiledLanes;
+        if (!rowPath && _tiledLanes == FloatLanes512.Count && TwoLaneGroups(group, threads))
+        {
+            lanes = 2 * FloatLanes512.Count;
+        }
+
+        _taskLanes = lanes;
         _headsPerTask = rowPath ? group : Math.Min(group, lanes);
         long sequenceRows = _sequenceRows > 0 ? _sequenceRows : _t;   // token blocks never straddle sequences
         _tokensPerTask = rowPath ? 1 : Math.Max(1, lanes / _headsPerTask);
@@ -114,7 +131,6 @@ internal sealed unsafe partial class AttentionOp
         }
 
         _splits = 1;
-        int threads = CpuParallel.Threads;
         _byPosition = rowPath && _sequenceRows <= 0 && _spans is null && _disentangled is null && _hkv > 1 && !DiagnosticSwitches.AttentionByHead
             && _k.Strides[1] == _d && _k.Strides[0] == _hkv * _k.Strides[1] && _v.Strides[1] == _dv && _v.Strides[0] == _hkv * _v.Strides[1];
         if (_byPosition)
@@ -179,6 +195,44 @@ internal sealed unsafe partial class AttentionOp
         {
             MergeSplits(baseTasks, lanes);
         }
+    }
+
+    /// <summary>
+    /// Whether the tasks of a 512-bit pass hold two lane groups (32 query rows; #331): each K / V broadcast then feeds two multiply-adds, which
+    /// a core with two 512-bit FMAs per cycle needs. A task streams the union of its rows' key ranges, so rows with ranges of their own must
+    /// see enough keys for the wider union not to cost more, and the halved task count must still feed every thread without splitting the keys.
+    /// </summary>
+    private bool TwoLaneGroups(int group, int threads)
+    {
+        if (LaneGroups != 0)
+        {
+            return LaneGroups == 2;
+        }
+
+        int lanes = 2 * FloatLanes512.Count;
+        long sequenceRows = _sequenceRows > 0 ? _sequenceRows : _t;
+        int heads = Math.Min(group, lanes);
+        int tokens = Math.Max(1, lanes / heads);
+        long tasks = (long)_hkv * ((group + heads - 1) / heads) * (_t / sequenceRows * ((sequenceRows + tokens - 1) / tokens));
+        if (tasks < 2L * threads)
+        {
+            return false;
+        }
+
+        if (_spans is not null)
+        {
+            int* spans = (int*)_spans.P;
+            long keys = 0;
+            for (long t = 0; t < _t; t++)
+            {
+                keys += spans[t * 2 + 1];
+            }
+
+            return keys >= MinTwoGroupKeys * _t;
+        }
+
+        VisibleKeys(_t - 1, out long first, out long end);
+        return (!_causal && _window == 0) || end - first >= MinTwoGroupKeys;
     }
 
     /// <summary>
@@ -316,7 +370,6 @@ internal sealed unsafe partial class AttentionOp
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void TiledTask<TL>(int task) where TL : struct, IFloatLanes<TL>
     {
-        int lanes = TL.Count;
         int split = task % _splits;
         int rest = task / _splits;
         int tokenBlock = rest % _tokenBlocks;
@@ -332,9 +385,10 @@ internal sealed unsafe partial class AttentionOp
         int tokens = (int)Math.Min(_tokensPerTask, sequenceRows - withinSequence);
         int d = _d;
         int dv = _dv;
+        int lanes = (tokens - 1) * _headsPerTask + heads > TL.Count ? 2 * TL.Count : TL.Count;
 
         bool laneFma = typeof(TL) == typeof(FloatLanes128x2) && _laneFma;
-        long floats = (long)d * lanes + (long)KeyBlock * d + (long)KeyBlock * dv + (long)KeyBlock * lanes + (long)dv * lanes + 5L * lanes;
+        long floats = (long)d * lanes + (long)KeyBlock * d + (long)KeyBlock * dv + (long)KeyBlock * lanes + (long)dv * lanes + 6L * lanes;
         float* qt = (float*)ThreadScratch.Get(ThreadScratch.Worker, floats * sizeof(float));
         float* kb = qt + (long)d * lanes;
         float* vb = kb + (long)KeyBlock * d;
@@ -344,6 +398,7 @@ internal sealed unsafe partial class AttentionOp
         int* first = (int*)(state + 2L * lanes);
         int* end = first + lanes;
         float* alphas = (float*)(end + lanes);
+        float* maxes = alphas + lanes;
 
         long splitBegin = split * _splitKeys;
         long splitEnd = splitBegin + _splitKeys;
@@ -386,8 +441,7 @@ internal sealed unsafe partial class AttentionOp
 
         LoadQueries(qt, lanes, t0, tokens, h0, heads);
         new Span<float>(ot, dv * lanes).Clear();
-        var m = TL.Load(state);
-        var l = TL.Load(state + lanes);
+        bool kernelMax = !laneFma && _mask is null && _disentangled is null;
         long ks0 = _k.Strides[0];
         long kOffset = hk * _k.Strides[1];
         long vs0 = _v.Strides[0];
@@ -426,9 +480,16 @@ internal sealed unsafe partial class AttentionOp
             {
                 ScoresLane8(qt, keys, kStride, sc, d, nkPad);
             }
+            else if (lanes == TL.Count)
+            {
+                TL.Store(TL.Broadcast(float.NegativeInfinity), maxes);
+                Scores<TL>(qt, keys, kStride, sc, maxes, d, lanes, nkPad);
+            }
             else
             {
-                Scores<TL>(qt, keys, kStride, sc, d, lanes, nkPad);
+                TL.Store(TL.Broadcast(float.NegativeInfinity), maxes);
+                TL.Store(TL.Broadcast(float.NegativeInfinity), maxes + TL.Count);
+                ScoresTwoGroups<TL>(qt, keys, kStride, sc, maxes, d, nkPad);
             }
 
             if (_mask is not null)
@@ -443,58 +504,55 @@ internal sealed unsafe partial class AttentionOp
 
             // Blocks whose keys every used lane sees (most of a causal pass) skip the range masks; unused lanes (zero queries,
             // never written out) then just get scores of their own.
-            var blockMax = TL.Broadcast(float.NegativeInfinity);
-            if (jb >= maxFirst && jb + nkPad <= minEnd)
+            bool inRange = jb >= maxFirst && jb + nkPad <= minEnd;
+            for (int g = 0; g < lanes; g += TL.Count)
             {
-                for (int j = 0; j < nkPad; j++)
+                TL blockMax;
+                if (inRange && kernelMax)
                 {
-                    blockMax = TL.Max(blockMax, TL.Load(sc + j * lanes));
+                    blockMax = TL.Load(maxes + g);
                 }
-            }
-            else
-            {
-                for (int j = 0; j < nkPad; j++)
+                else
                 {
-                    var s = TL.KeepInRange(TL.Load(sc + j * lanes), (int)(jb + j), first, end);
-                    TL.Store(s, sc + j * lanes);
-                    blockMax = TL.Max(blockMax, s);
+                    blockMax = TL.Broadcast(float.NegativeInfinity);
+                    float* s = sc + g;
+                    for (int j = 0; j < nkPad; j++, s += lanes)
+                    {
+                        var score = TL.Load(s);
+                        if (!inRange)
+                        {
+                            score = TL.KeepInRange(score, (int)(jb + j), first + g, end + g);
+                            TL.Store(score, s);
+                        }
+
+                        blockMax = TL.MaxNative(blockMax, score);
+                    }
                 }
+
+                SoftmaxBlock<TL>(sc + g, lanes, nkPad, blockMax, state + g, state + lanes + g, alphas + g);
             }
 
-            var mNew = TL.Max(m, blockMax);
-            var mSafe = TL.ZeroIfNegativeInfinity(mNew);
-            // Both arguments are <= 0 (or -inf for keys outside a lane's range / lanes without keys yet), so the cheaper exp serves.
-            var alpha = TL.ExpNonPositive(TL.Subtract(m, mSafe));
-            var sum = TL.Zero;
-            for (int j = 0; j < nkPad; j++)
-            {
-                var pv = TL.ExpNonPositive(TL.Subtract(TL.Load(sc + j * lanes), mSafe));
-                TL.Store(pv, sc + j * lanes);
-                sum = TL.Add(sum, pv);
-            }
-
-            l = TL.Fma(l, alpha, sum);
-            m = mNew;
             if (laneFma)
             {
-                TL.Store(alpha, alphas);
                 AccumulateValuesLane8(sc, values, vStride, ot, alphas, dv, nkPad);
+            }
+            else if (lanes == TL.Count)
+            {
+                AccumulateValues<TL>(sc, values, vStride, ot, TL.Load(alphas), dv, lanes, nkPad);
             }
             else
             {
-                AccumulateValues<TL>(sc, values, vStride, ot, alpha, dv, lanes, nkPad);
+                AccumulateValuesTwoGroups<TL>(sc, values, vStride, ot, alphas, dv, nkPad);
             }
         }
 
-        TL.Store(m, state);
-        TL.Store(l, state + lanes);
         if (_splits == 1)
         {
             WriteRows(ot, state, lanes, t0, tokens, h0, heads);
         }
         else
         {
-            float* part = _partials + (long)task * lanes * (dv + 2);
+            float* part = _partials + (long)task * _taskLanes * (dv + 2);
             for (int r = 0; r < lanes; r++)
             {
                 float* pr = part + (long)r * (dv + 2);
@@ -684,17 +742,18 @@ internal sealed unsafe partial class AttentionOp
     /// <summary>
     /// sc[j][lanes] = sum_i qt[i][lanes] * kb[j][i] for the first <paramref name="keys"/> keys of the block (a multiple of
     /// <see cref="ScoreKeys"/>; key rows <paramref name="kStride"/> apart): sixteen keys at a time with 512-bit lanes (32
-    /// registers: sixteen independent multiply-add chains hide the FMA latency), else eight.
+    /// registers: sixteen independent multiply-add chains hide the FMA latency), else eight. Every lane's largest score goes into
+    /// <paramref name="maxes"/> from the registers, so blocks without a bias or range masks need no pass of their own for it.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void Scores<TL>(float* qt, float* kb, long kStride, float* sc, int d, int lanes, int keys) where TL : struct, IFloatLanes<TL>
+    private static void Scores<TL>(float* qt, float* kb, long kStride, float* sc, float* maxes, int d, int lanes, int keys) where TL : struct, IFloatLanes<TL>
     {
         int j = 0;
         if (TL.Count >= 16)
         {
             for (; j + 2 * ScoreKeys <= keys; j += 2 * ScoreKeys)
             {
-                Scores16<TL>(qt, kb + j * kStride, kStride, sc + (long)j * lanes, d, lanes);
+                Scores16<TL>(qt, kb + j * kStride, kStride, sc + (long)j * lanes, maxes, d, lanes);
             }
         }
 
@@ -739,12 +798,13 @@ internal sealed unsafe partial class AttentionOp
             TL.Store(a5, s + 5 * lanes);
             TL.Store(a6, s + 6 * lanes);
             TL.Store(a7, s + 7 * lanes);
+            TL.Store(TL.MaxNative(TL.Load(maxes), Max8(a0, a1, a2, a3, a4, a5, a6, a7)), maxes);
         }
     }
 
     /// <summary>The scores of sixteen keys (rows <paramref name="kStride"/> apart) into sc[0..16][lanes].</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void Scores16<TL>(float* qt, float* k0, long kStride, float* sc, int d, int lanes) where TL : struct, IFloatLanes<TL>
+    private static void Scores16<TL>(float* qt, float* k0, long kStride, float* sc, float* maxes, int d, int lanes) where TL : struct, IFloatLanes<TL>
     {
         // Key rows are addressed from two bumped pointers with loop-invariant offsets (base + index * 4): indexing k0[n * kStride + i]
         // made the JIT recompute every row address per multiply-add, three integer instructions per FMA.
@@ -812,6 +872,129 @@ internal sealed unsafe partial class AttentionOp
         TL.Store(a13, sc + 13 * lanes);
         TL.Store(a14, sc + 14 * lanes);
         TL.Store(a15, sc + 15 * lanes);
+        var max = TL.MaxNative(Max8(a0, a1, a2, a3, a4, a5, a6, a7), Max8(a8, a9, a10, a11, a12, a13, a14, a15));
+        TL.Store(TL.MaxNative(TL.Load(maxes), max), maxes);
+    }
+
+    /// <summary>
+    /// <see cref="Scores{TL}"/> for two lane groups (sc[j][2 * lanes], qt[i][2 * lanes]): eight keys at a time, each key value broadcast once
+    /// for both groups' multiply-adds.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void ScoresTwoGroups<TL>(float* qt, float* kb, long kStride, float* sc, float* maxes, int d, int keys) where TL : struct, IFloatLanes<TL>
+    {
+        int lanes = 2 * TL.Count;
+        nint s1 = (nint)kStride;
+        nint s2 = 2 * s1;
+        nint s3 = 3 * s1;
+        nint s4 = 4 * s1;
+        nint s5 = 5 * s1;
+        nint s6 = 6 * s1;
+        nint s7 = 7 * s1;
+        float* qEnd = qt + (nint)d * lanes;
+        for (int j = 0; j < keys; j += ScoreKeys)
+        {
+            float* p = kb + j * kStride;
+            var a0 = TL.Zero;
+            var a1 = TL.Zero;
+            var a2 = TL.Zero;
+            var a3 = TL.Zero;
+            var a4 = TL.Zero;
+            var a5 = TL.Zero;
+            var a6 = TL.Zero;
+            var a7 = TL.Zero;
+            var b0 = TL.Zero;
+            var b1 = TL.Zero;
+            var b2 = TL.Zero;
+            var b3 = TL.Zero;
+            var b4 = TL.Zero;
+            var b5 = TL.Zero;
+            var b6 = TL.Zero;
+            var b7 = TL.Zero;
+            for (float* q = qt; q < qEnd; q += lanes, p++)
+            {
+                var qa = TL.Load(q);
+                var qb = TL.Load(q + TL.Count);
+                var k0 = TL.Broadcast(*p);
+                a0 = TL.Fma(qa, k0, a0);
+                b0 = TL.Fma(qb, k0, b0);
+                var k1 = TL.Broadcast(*(p + s1));
+                a1 = TL.Fma(qa, k1, a1);
+                b1 = TL.Fma(qb, k1, b1);
+                var k2 = TL.Broadcast(*(p + s2));
+                a2 = TL.Fma(qa, k2, a2);
+                b2 = TL.Fma(qb, k2, b2);
+                var k3 = TL.Broadcast(*(p + s3));
+                a3 = TL.Fma(qa, k3, a3);
+                b3 = TL.Fma(qb, k3, b3);
+                var k4 = TL.Broadcast(*(p + s4));
+                a4 = TL.Fma(qa, k4, a4);
+                b4 = TL.Fma(qb, k4, b4);
+                var k5 = TL.Broadcast(*(p + s5));
+                a5 = TL.Fma(qa, k5, a5);
+                b5 = TL.Fma(qb, k5, b5);
+                var k6 = TL.Broadcast(*(p + s6));
+                a6 = TL.Fma(qa, k6, a6);
+                b6 = TL.Fma(qb, k6, b6);
+                var k7 = TL.Broadcast(*(p + s7));
+                a7 = TL.Fma(qa, k7, a7);
+                b7 = TL.Fma(qb, k7, b7);
+            }
+
+            float* s = sc + (long)j * lanes;
+            TL.Store(a0, s);
+            TL.Store(b0, s + TL.Count);
+            TL.Store(a1, s + 1 * lanes);
+            TL.Store(b1, s + 1 * lanes + TL.Count);
+            TL.Store(a2, s + 2 * lanes);
+            TL.Store(b2, s + 2 * lanes + TL.Count);
+            TL.Store(a3, s + 3 * lanes);
+            TL.Store(b3, s + 3 * lanes + TL.Count);
+            TL.Store(a4, s + 4 * lanes);
+            TL.Store(b4, s + 4 * lanes + TL.Count);
+            TL.Store(a5, s + 5 * lanes);
+            TL.Store(b5, s + 5 * lanes + TL.Count);
+            TL.Store(a6, s + 6 * lanes);
+            TL.Store(b6, s + 6 * lanes + TL.Count);
+            TL.Store(a7, s + 7 * lanes);
+            TL.Store(b7, s + 7 * lanes + TL.Count);
+            TL.Store(TL.MaxNative(TL.Load(maxes), Max8(a0, a1, a2, a3, a4, a5, a6, a7)), maxes);
+            TL.Store(TL.MaxNative(TL.Load(maxes + TL.Count), Max8(b0, b1, b2, b3, b4, b5, b6, b7)), maxes + TL.Count);
+        }
+    }
+
+    /// <summary>The lane-wise maximum of eight vectors.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static TL Max8<TL>(TL a0, TL a1, TL a2, TL a3, TL a4, TL a5, TL a6, TL a7) where TL : struct, IFloatLanes<TL> =>
+        TL.MaxNative(
+            TL.MaxNative(TL.MaxNative(a0, a1), TL.MaxNative(a2, a3)),
+            TL.MaxNative(TL.MaxNative(a4, a5), TL.MaxNative(a6, a7)));
+
+    /// <summary>
+    /// Turns the scores sc[j * <paramref name="stride"/>] of one lane group's block into probabilities relative to the group's running maximum
+    /// (<paramref name="m"/>, updated with <paramref name="blockMax"/>) and adds them to its running sum (<paramref name="l"/>, rescaled by
+    /// the <paramref name="alpha"/> written for the output accumulators).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void SoftmaxBlock<TL>(float* sc, int stride, int keys, TL blockMax, float* m, float* l, float* alpha) where TL : struct, IFloatLanes<TL>
+    {
+        var mOld = TL.Load(m);
+        var mNew = TL.MaxNative(mOld, blockMax);
+        var mSafe = TL.ZeroIfNegativeInfinity(mNew);
+
+        // Both arguments are <= 0 (or -inf for keys outside a lane's range / lanes without keys yet), so the cheaper exp serves.
+        var scale = TL.ExpNonPositive(TL.Subtract(mOld, mSafe));
+        var sum = TL.Zero;
+        for (int j = 0; j < keys; j++, sc += stride)
+        {
+            var pv = TL.ExpNonPositive(TL.Subtract(TL.Load(sc), mSafe));
+            TL.Store(pv, sc);
+            sum = TL.Add(sum, pv);
+        }
+
+        TL.Store(TL.Fma(TL.Load(l), scale, sum), l);
+        TL.Store(mNew, m);
+        TL.Store(scale, alpha);
     }
 
     /// <summary>
@@ -925,6 +1108,83 @@ internal sealed unsafe partial class AttentionOp
         TL.Store(o13, o + 13 * lanes);
         TL.Store(o14, o + 14 * lanes);
         TL.Store(o15, o + 15 * lanes);
+    }
+
+    /// <summary><see cref="AccumulateValues{TL}"/> for two lane groups: eight value columns at a time, each value broadcast once for both groups.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void AccumulateValuesTwoGroups<TL>(float* p, float* vb, long vStride, float* ot, float* alphas, int dv, int keys) where TL : struct, IFloatLanes<TL>
+    {
+        int lanes = 2 * TL.Count;
+        var alphaA = TL.Load(alphas);
+        var alphaB = TL.Load(alphas + TL.Count);
+        for (int c = 0; c < dv; c += ValueColumns)
+        {
+            float* o = ot + (long)c * lanes;
+            var a0 = TL.Multiply(TL.Load(o), alphaA);
+            var b0 = TL.Multiply(TL.Load(o + TL.Count), alphaB);
+            var a1 = TL.Multiply(TL.Load(o + 1 * lanes), alphaA);
+            var b1 = TL.Multiply(TL.Load(o + 1 * lanes + TL.Count), alphaB);
+            var a2 = TL.Multiply(TL.Load(o + 2 * lanes), alphaA);
+            var b2 = TL.Multiply(TL.Load(o + 2 * lanes + TL.Count), alphaB);
+            var a3 = TL.Multiply(TL.Load(o + 3 * lanes), alphaA);
+            var b3 = TL.Multiply(TL.Load(o + 3 * lanes + TL.Count), alphaB);
+            var a4 = TL.Multiply(TL.Load(o + 4 * lanes), alphaA);
+            var b4 = TL.Multiply(TL.Load(o + 4 * lanes + TL.Count), alphaB);
+            var a5 = TL.Multiply(TL.Load(o + 5 * lanes), alphaA);
+            var b5 = TL.Multiply(TL.Load(o + 5 * lanes + TL.Count), alphaB);
+            var a6 = TL.Multiply(TL.Load(o + 6 * lanes), alphaA);
+            var b6 = TL.Multiply(TL.Load(o + 6 * lanes + TL.Count), alphaB);
+            var a7 = TL.Multiply(TL.Load(o + 7 * lanes), alphaA);
+            var b7 = TL.Multiply(TL.Load(o + 7 * lanes + TL.Count), alphaB);
+            float* v = vb + c;
+            float* pj = p;
+            for (int j = 0; j < keys; j++, v += vStride, pj += lanes)
+            {
+                var pa = TL.Load(pj);
+                var pb = TL.Load(pj + TL.Count);
+                var v0 = TL.Broadcast(v[0]);
+                a0 = TL.Fma(pa, v0, a0);
+                b0 = TL.Fma(pb, v0, b0);
+                var v1 = TL.Broadcast(v[1]);
+                a1 = TL.Fma(pa, v1, a1);
+                b1 = TL.Fma(pb, v1, b1);
+                var v2 = TL.Broadcast(v[2]);
+                a2 = TL.Fma(pa, v2, a2);
+                b2 = TL.Fma(pb, v2, b2);
+                var v3 = TL.Broadcast(v[3]);
+                a3 = TL.Fma(pa, v3, a3);
+                b3 = TL.Fma(pb, v3, b3);
+                var v4 = TL.Broadcast(v[4]);
+                a4 = TL.Fma(pa, v4, a4);
+                b4 = TL.Fma(pb, v4, b4);
+                var v5 = TL.Broadcast(v[5]);
+                a5 = TL.Fma(pa, v5, a5);
+                b5 = TL.Fma(pb, v5, b5);
+                var v6 = TL.Broadcast(v[6]);
+                a6 = TL.Fma(pa, v6, a6);
+                b6 = TL.Fma(pb, v6, b6);
+                var v7 = TL.Broadcast(v[7]);
+                a7 = TL.Fma(pa, v7, a7);
+                b7 = TL.Fma(pb, v7, b7);
+            }
+
+            TL.Store(a0, o);
+            TL.Store(b0, o + TL.Count);
+            TL.Store(a1, o + 1 * lanes);
+            TL.Store(b1, o + 1 * lanes + TL.Count);
+            TL.Store(a2, o + 2 * lanes);
+            TL.Store(b2, o + 2 * lanes + TL.Count);
+            TL.Store(a3, o + 3 * lanes);
+            TL.Store(b3, o + 3 * lanes + TL.Count);
+            TL.Store(a4, o + 4 * lanes);
+            TL.Store(b4, o + 4 * lanes + TL.Count);
+            TL.Store(a5, o + 5 * lanes);
+            TL.Store(b5, o + 5 * lanes + TL.Count);
+            TL.Store(a6, o + 6 * lanes);
+            TL.Store(b6, o + 6 * lanes + TL.Count);
+            TL.Store(a7, o + 7 * lanes);
+            TL.Store(b7, o + 7 * lanes + TL.Count);
+        }
     }
 
     /// <summary>Normalizes the lanes' accumulators and writes them to their output rows.</summary>

@@ -135,9 +135,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   over the GPUs, else with CPU offload (*Fits*, *Fits after unloading*, *CPU offload ~40 %*, *Too large*; its tooltip has the figures). The
   details of a package that is one variant of a model (the feed's model groups, built from the verified catalog's variant ladders) list
   *Variants of this model*, smallest first, with size, quality tier, *Recommended*, ratings and each variant's fit; a click shows that variant. The list is filtered by text, task and *Fits this machine*.
-  The feed's informal ratings (docs/model-feed.md "Ratings"; #495) show where set, as hints only: a list badge *Quality 87.5 ●●●○○* and a *Ratings (informal)* section in
+  The feed's informal ratings (docs/model-feed.md "Ratings"; #495) show where set, as hints only: a list badge *Quality 87.5 Speed ●●●○○* and a *Ratings (informal)* section in
   the details (quality as a plain number, no stars since the scale is open ended; speed as a 1-5 meter with its label; the note, also as tooltip with what the numbers mean).
-  Nothing is shown for unrated packages, and nothing is filtered or gated on them; the optional *Sort by quality* lists the highest scores first (unrated last, feed order otherwise). A package whose requirements
+  Nothing is shown for unrated packages, and nothing is filtered or gated on them; the optional *Sort by quality* lists the highest scores first (unrated last, feed order otherwise). The same badge is on the cards of installed feed packages in the *Library* (the ratings of the feed listing,
+  which is read when the Models page opens) and the scores are on the recommended models of the welcome page (#502). A package whose requirements
   this Studio or engine does not meet, or that the publisher withdrew, is listed but cannot be installed and says why; a deprecated one
   carries the publisher's note.
   - *Download and install* resolves the package and its required dependencies (semantic versions, e.g. a voice-activity model), reads
@@ -890,6 +891,16 @@ device and the microphone (default: the system's); a device that is gone falls b
 Without an audio backend or device (servers, containers) recording is disabled (audio files still work) and the speech result is saved
 and opened with the system player instead of played in the app. Playback and recording are tested through fakes and, on Linux, with the
 library's null backend; the real backends were not exercised on this machine (it has no audio device).
+
+**Audio player.** Every place that plays a clip shows the same player (`AudioPlayerView` over `AudioPlayerViewModel`, #506): the Speak
+result, the Transcribe input, the Music & tools input, result and each separated stem. It has play / pause, stop, 10-second skips, a
+waveform timeline (`WaveformTimeline`: click or drag to seek; with focus, Left / Right step 5 s, Home / End jump), elapsed and total time,
+repeat and the volume. The volume and mute switch are shared by all of Studio (`AudioPlaybackHub`, saved as `PlaybackVolume` /
+`PlaybackMuted` in the settings; the slider maps to a cubic gain): they also apply to *Play while generating*, answers read aloud in the
+chat (volume in the chat's voice options) and the sound track of the Video pages (volume next to the video controls). Starting one player
+pauses the one that played before (`AudioPlaybackHub.Claim`); streamed speech and the video stop or pause the same way.
+`EngineAudioPlayer` writes about 120 ms ahead of the device and applies the gain as it writes, so pause, seek and volume changes are
+heard within that lead; pause stops the device stream with its queued sound kept.
 
 ## Installing and updating
 

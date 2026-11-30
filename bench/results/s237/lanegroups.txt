@@ -1,0 +1,8 @@
+scores + values, KS=384 ROWS=1504: one group 230.5 GFLOP/s, two groups 274.5 GFLOP/s
+scores + values, KS=384 ROWS=1504: one group 230.1 GFLOP/s, two groups 274.3 GFLOP/s
+scores + values, KS=384 ROWS=1504: one group 230.1 GFLOP/s, two groups 272.1 GFLOP/s
+scores + values, KS=384 ROWS=1504: one group 214.9 GFLOP/s, two groups 253.4 GFLOP/s
+scores + values, KS=768 ROWS=192: one group 232.8 GFLOP/s, two groups 281.2 GFLOP/s
+scores + values, KS=768 ROWS=192: one group 263.0 GFLOP/s, two groups 275.9 GFLOP/s
+scores + values, KS=768 ROWS=192: one group 261.8 GFLOP/s, two groups 271.5 GFLOP/s
+scores + values, KS=768 ROWS=192: one group 256.7 GFLOP/s, two groups 283.9 GFLOP/s

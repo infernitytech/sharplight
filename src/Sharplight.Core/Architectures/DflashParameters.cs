@@ -30,6 +30,7 @@ internal sealed class DflashParameters
         ValueScale = drafter.Arch("attention.value_scale", 0f);
         LogitScale = drafter.Arch("logit_scale", 0f);
         Softcap = drafter.Arch("final_logit_softcap", 0f);
+        SoftcapAfterCorrection = drafter.Arch("selector.softcap_after_correction", false);
         Activation = drafter.Arch("mlp.activation", "silu") switch
         {
             "silu" => "Silu",
@@ -76,6 +77,8 @@ internal sealed class DflashParameters
     public float ValueScale { get; }
     public float LogitScale { get; }
     public float Softcap { get; }
+    /// <summary>The soft cap applies to the selector's lattice scores (logit + correction), not to the logits (DFlash2 <c>after_correction</c>).</summary>
+    public bool SoftcapAfterCorrection { get; }
     /// <summary>The unary op of the gated MLP.</summary>
     public string Activation { get; }
 
