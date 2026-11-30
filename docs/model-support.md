@@ -1329,7 +1329,7 @@ llama.cpp 8ca5a80. All of these (the dense bases, the sparse variants, the three
 `tiny-random-cogvlm` and their GGUFs + the CogVLM mmproj) are in the artifact `models/tiny-sparse-indexer-cases.tar.gz` (extract into
 `~/models`). Still not reproducible: `mk_tiny_qwen4exp_sparse.py`'s variants (arguments not recorded).
 
-GPU results for these models (#299; RTX 4090, main ae2d6cb7): every case passes. `FamilyGenerationTests`: 30 cases each on the CPU, Vulkan and
+GPU results for these models (#299; RTX 4090, main ae2d6cb7): every case passes. `FamilyGenerationTests`: 27 cases each on the CPU, Vulkan and
 CUDA, without a CPU fallback (the Vulkan launch list shows the `indexer scores` / `indexer select` kernels). On Vulkan also
 `ExtendedFamilyServingTests`, `SparseAttentionServingTests`, and on Vulkan and CUDA `RecurrentRollbackTests` (`kimi-k3-f32`, `kimi-k31-f32`,
 `kimi-k31-shared-f32`) and `TinyQwenVlImageTests` (cogvlm safetensors and GGUF, image embeddings within 7.2e-6 of the reference).
