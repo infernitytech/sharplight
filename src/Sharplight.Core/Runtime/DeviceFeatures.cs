@@ -239,7 +239,7 @@ public static class DeviceFeatures
 
     private static HashSet<string> ParseEnv()
     {
-        var v = Environment.GetEnvironmentVariable("SHARPLIGHT_DISABLE_FEATURES");
+        var v = FeatureToggles.Read("SHARPLIGHT_DISABLE_FEATURES");
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (string.IsNullOrWhiteSpace(v))
         {

@@ -777,6 +777,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 
 ## Rules
 
+- Feature toggles (#491): read every `SHARPLIGHT_*` switch through `FeatureToggles.Read(name)` (`Sharplight.Runtime`), never
+  `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `TaskLoadOptions` / `ModelHostingOptions.FeatureToggles`
+  (CI: `tools/check-feature-toggles.py`; its allow-list is for paths, credentials and endpoints only). Document a new switch on its project's
+  `DiagnosticSwitches`. A choice callers should make per model (not an A/B or diagnostic knob) belongs on the options object as a typed
+  property, with the toggle at most as a measurement override.
+
 - This repository is mirrored PUBLICLY to github.com/infernitytech/sharplight — no secrets, tokens, personal data or
   internal hostnames in commits.
 - The enterprise server lives in the private sibling repository `sharplight-server` (same workspace); it consumes the

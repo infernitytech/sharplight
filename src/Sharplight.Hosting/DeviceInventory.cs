@@ -59,6 +59,12 @@ public sealed class DeviceInventory : IDisposable
             options.DisabledFeatures.Add(feature);
         }
 
+        foreach (var (name, value) in _options.FeatureToggles)
+        {
+            options.FeatureToggles[name] = value;
+        }
+
+        FeatureToggles.Apply(_options.FeatureToggles);
         return _pool.Open(device.Provider, device.Info, options);
     }
 

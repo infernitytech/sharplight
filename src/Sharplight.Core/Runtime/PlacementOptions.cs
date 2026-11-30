@@ -16,7 +16,7 @@ public sealed record PlacementOptions
     /// <see cref="IComputeDevice.SegmentOverheadBytes"/> of the devices, or <see cref="DefaultReservePerSegment"/> when none estimates it;
     /// <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c> overrides it.
     /// </summary>
-    public long? ReservePerSegment { get; init; } = long.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_SEGMENT_RESERVE_MIB"), out long mib) && mib >= 0 ? mib << 20 : null;
+    public long? ReservePerSegment { get; init; } = long.TryParse(FeatureToggles.Read("SHARPLIGHT_SEGMENT_RESERVE_MIB"), out long mib) && mib >= 0 ? mib << 20 : null;
 
     /// <summary>The reserve per device segment when <see cref="ReservePerSegment"/> is not set and no device estimates its overhead: 8 MiB.</summary>
     public const long DefaultReservePerSegment = 8L << 20;

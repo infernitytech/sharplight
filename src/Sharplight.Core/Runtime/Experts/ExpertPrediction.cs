@@ -28,10 +28,10 @@ internal static class ExpertPrediction
     /// the layer after it, from the same hidden state: its reads get two layers of compute to finish, for a slow drive; docs/benchmarks.md
     /// section 151).
     /// </summary>
-    public static int Ahead => int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_AHEAD"), out int a) ? Math.Clamp(a, 1, 2) : 1;
+    public static int Ahead => int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_AHEAD"), out int a) ? Math.Clamp(a, 1, 2) : 1;
 
     /// <summary>Whether the graphs get prediction nodes.</summary>
-    public static bool IsEnabled => Environment.GetEnvironmentVariable(Variable) is not ("0" or "off" or "false");
+    public static bool IsEnabled => FeatureToggles.Read(Variable) is not ("0" or "off" or "false");
 
     /// <summary>
     /// The admission of read-ahead predictions: <c>SHARPLIGHT_EXPERT_PREDICT_MASS</c> (a share in (0, 1]) admits per row the best ranks whose
@@ -47,9 +47,9 @@ internal static class ExpertPrediction
     /// </summary>
     public static ExpertAdmission AdmissionAt(int ahead)
     {
-        bool ranksSet = (ahead >= 2 && int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_RANKS2"), out int r) && r > 0)
-            || (int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_RANKS"), out r) && r > 0);
-        if (float.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_MASS"), System.Globalization.NumberStyles.Float,
+        bool ranksSet = (ahead >= 2 && int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_RANKS2"), out int r) && r > 0)
+            || (int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_RANKS"), out r) && r > 0);
+        if (float.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_MASS"), System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out float mass) && mass > 0)
         {
             return new ExpertAdmission(ranksSet ? r : int.MaxValue, Math.Min(mass, 1f));
@@ -59,7 +59,7 @@ internal static class ExpertPrediction
     }
 
     /// <summary>Whether a prediction reads ahead (else it is only traced).</summary>
-    public static bool ReadsAhead => Environment.GetEnvironmentVariable(Variable) is not "trace";
+    public static bool ReadsAhead => FeatureToggles.Read(Variable) is not "trace";
 
     /// <summary>
     /// The graph with prediction nodes for every pair of consecutive routed layers whose experts <paramref name="plan"/> leaves on disk (with

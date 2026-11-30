@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
+using Sharplight.Runtime;
 
 namespace Sharplight.Cpu;
 
@@ -134,7 +135,7 @@ internal static unsafe partial class IntDot
         }
 
         // The emulation runs on the v128 tier only (slow; for checking the Arm64 kernels' logic end to end on x86).
-        if (Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT") == "1" && Ssse3.IsSupported
+        if (FeatureToggles.Read("SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT") == "1" && Ssse3.IsSupported
             && Vector128.IsHardwareAccelerated && CpuIsa.Level == CpuIsaLevel.Vector128)
         {
             return SdotEmulated;
@@ -335,7 +336,7 @@ internal static unsafe partial class IntDot
     /// <c>SHARPLIGHT_CPU_Q5_SPREAD</c>: <c>cmtst</c> = true (<see cref="Q5SpreadCompare"/> on every form), <c>table</c> = false
     /// (<see cref="Q5SpreadTable"/> on every form), unset = null (per form, see <see cref="DotQ5_0Sdot{TOps}"/>; A/B, #326 / #342).
     /// </summary>
-    private static readonly bool? s_q5Spread = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_Q5_SPREAD") switch
+    private static readonly bool? s_q5Spread = FeatureToggles.Read("SHARPLIGHT_CPU_Q5_SPREAD") switch
     {
         "cmtst" => true,
         "table" => false,

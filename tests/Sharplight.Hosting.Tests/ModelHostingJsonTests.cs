@@ -15,6 +15,7 @@ public sealed class ModelHostingJsonTests
           "maxLoadedModels": 3,
           "idleTimeoutSeconds": 600,
           "lazy": true,
+          "featureToggles": { "NO_DUAL": "1", "SHARPLIGHT_CPU_INT_GEMM": "0" },
           "defaults": { "device": "vulkan:1", "contextLength": 8192, "slots": 8, "cpuOffload": true },
           "models": [
             { "name": "qwen", "path": "/models/qwen.slm", "device": 0, "pinned": true, "lazy": false },
@@ -34,6 +35,8 @@ public sealed class ModelHostingJsonTests
         Assert.Equal(3, options.MaxLoadedModels);
         Assert.Equal(TimeSpan.FromMinutes(10), options.IdleTimeout);
         Assert.True(options.Lazy);
+        Assert.Equal("1", options.FeatureToggles["NO_DUAL"]);
+        Assert.Equal("0", options.FeatureToggles["SHARPLIGHT_CPU_INT_GEMM"]);
         Assert.Equal(8192, options.Defaults.ContextLength);
         Assert.Equal(["qwen", "bge", "rerank", "whisper"], options.Models.Select(model => model.Name));
         Assert.Equal("0", options.Models[0].Device);

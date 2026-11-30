@@ -1,3 +1,5 @@
+using Sharplight.Runtime;
+
 namespace Sharplight.Distributed.Transport;
 
 /// <summary>Segment transports by name (<c>tcp</c>, <c>rdma</c>, <c>rdma-or-tcp</c>), for command lines and the environment.</summary>
@@ -21,5 +23,5 @@ public static class SegmentTransports
     };
 
     /// <summary>The transport <see cref="EnvironmentVariable"/> names (TCP when unset).</summary>
-    public static ISegmentTransport FromEnvironment() => Create(Environment.GetEnvironmentVariable(EnvironmentVariable));
+    public static ISegmentTransport FromEnvironment() => Create(FeatureToggles.Read(EnvironmentVariable));
 }
