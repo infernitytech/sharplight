@@ -67,6 +67,13 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
     [ObservableProperty]
     public partial bool OnlyFitting { get; set; }
 
+    /// <summary>
+    /// List the packages by the feed's informal quality score, highest first (unrated last, otherwise the feed's order). Off by default: the
+    /// ratings are hints, and scores only compare within one task.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool SortByQuality { get; set; }
+
     /// <summary>The packages that match the task, the text and the fit filter.</summary>
     public ObservableCollection<FeedPackageViewModel> Entries { get; } = [];
 
@@ -161,6 +168,11 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
         }
     }
 
+    /// <summary>The listing's informal ratings of the package a stored model came from (empty when it is not from the feed or not rated).</summary>
+    /// <param name="manifest">The store record.</param>
+    public RatingsViewModel RatingsOf(ModelManifest manifest)
+        => manifest.FeedPackage is { } id && _all.FirstOrDefault(candidate => candidate.Id == id) is { } package ? package.Ratings : RatingsViewModel.None;
+
     /// <summary>The newer version of the feed package a stored model came from, or null when it is not from the feed or is current.</summary>
     /// <param name="manifest">The store record.</param>
     public string? NewerVersionOf(ModelManifest manifest)
@@ -247,6 +259,8 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
     partial void OnQueryChanged(string value) => ApplyFilter();
 
     partial void OnOnlyFittingChanged(bool value) => ApplyFilter();
+
+    partial void OnSortByQualityChanged(bool value) => ApplyFilter();
 
     private void OnInstalled(FeedInstallViewModel install, FeedInstallResult result)
     {
@@ -387,7 +401,9 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
         var kind = SelectedKind?.Value;
         var words = Query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Entries.Clear();
-        foreach (var package in _all)
+        // OrderByDescending is stable: equal (and unrated) scores keep the feed's model / variant order.
+        var ordered = SortByQuality ? _all.OrderByDescending(package => package.Ratings.QualityScore ?? -1) : (IEnumerable<FeedPackageViewModel>)_all;
+        foreach (var package in ordered)
         {
             bool matches = (kind is null || package.Kind == kind)
                 && words.All(word => package.SearchText.Contains(word, StringComparison.OrdinalIgnoreCase))

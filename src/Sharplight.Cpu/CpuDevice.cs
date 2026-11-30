@@ -12,14 +12,23 @@ internal sealed class CpuDevice : IComputeDevice
 {
     private readonly DeviceOptions? _options;
 
-    internal CpuDevice(DeviceInfo info, DeviceOptions? options)
+    internal CpuDevice(DeviceInfo info, DeviceOptions? options, int? defaultThreads = null)
     {
         Info = info;
         _options = options;
         EnabledFeatures = DeviceFeatures.Effective(info.Features, options?.DisabledFeatures);
-        if (options?.Settings.TryGetValue("threads", out var threads) == true && int.TryParse(threads, out var count) && count > 0)
+        if (options?.Threads is { } typed)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(typed, 1, nameof(options.Threads));
+            CpuParallel.Threads = typed;
+        }
+        else if (options?.Settings.TryGetValue("threads", out var threads) == true && int.TryParse(threads, out var count) && count > 0)
         {
             CpuParallel.Threads = count;
+        }
+        else if (defaultThreads is > 0)
+        {
+            CpuParallel.Threads = defaultThreads.Value;
         }
     }
 
@@ -33,6 +42,9 @@ internal sealed class CpuDevice : IComputeDevice
     /// (and owns) its buffer, the later ones reuse it.
     /// </summary>
     internal System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<Models.StateDefinition, Buf>> SharedStates { get; } = new();
+
+    /// <summary>The transient activations' memory per compiled graph (<see cref="CompileOptions.StateScope"/>), shared by its segments.</summary>
+    internal System.Runtime.CompilerServices.ConditionalWeakTable<object, CpuSharedArena> SharedArenas { get; } = new();
 
     public IReadOnlySet<string> EnabledFeatures { get; }
 
@@ -78,7 +90,7 @@ internal sealed class CpuDevice : IComputeDevice
         long total = HostCpuInfo.TotalMemory() ?? GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
         return new DeviceInfo
         {
-            Provider = CpuExecutionProvider.ProviderName,
+            Provider = CpuProvider.ProviderName,
             Index = 0,
             Name = HostCpuInfo.ModelName(),
             Kind = DeviceKind.Cpu,

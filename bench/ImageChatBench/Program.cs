@@ -13,6 +13,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
+using Sharplight.Bench;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
@@ -21,6 +22,7 @@ using Sharplight.Runtime;
 using Sharplight.Templating;
 using Sharplight.Vision;
 
+args = BenchToggles.Take(args);
 var argv = args.ToList();
 string? Opt(string n, string? d = null)
 {
@@ -44,7 +46,7 @@ var loader = services.GetRequiredService<ModelLoader>();
 string? providerName = Opt("--provider");
 var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover()
     .First(x => x.Availability.IsAvailable && (providerName is null ? x.Provider.Name != "cpu" : x.Provider.Name == providerName)).Provider;
-using var device = provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions());
+using var device = provider.OpenDevice(BenchDevices.Select(provider), new DeviceOptions());
 var load = new LlmLoadOptions
 {
     Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = 2048, ImageTokens = new ImageTokenLimits(null, imageTokens),
@@ -116,7 +118,7 @@ void RunSingle()
 {
     using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
     var generator = new Generator(session, model.Tokenizer, vision);
-    var options = new GenerationOptions { MaxNewTokens = tokens, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+    var options = new TextGenerationOptions { MaxNewTokens = tokens, Sampling = SamplingOptions.Greedy, StopAtEog = false };
     var ttft = new List<double>();
     var itl = new List<double>();
     int generated = 0;

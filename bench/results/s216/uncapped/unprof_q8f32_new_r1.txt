@@ -1,0 +1,10 @@
+device: vulkan:1 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 248320, device sampling: True, KV paged 1024 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 100 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 32.0 | 821 / 596 | 20.90 / 21.08, 20.76; mean 21.12 ± 0.15 |
+| 2 | 30.2 | 821 / 596 | 23.78 / 23.94, 23.66; mean 23.98 ± 0.13 |
+| 3 | 33.5 | 821 / 596 | 28.35 / 28.50, 28.27; mean 28.53 ± 0.14 |
+| 4 | 36.0 | 821 / 596 | 31.19 / 31.47, 31.12; mean 31.51 ± 0.19 |
+| 8 | 58.7 | 821 / 596 | 53.83 / 54.00, 53.74; mean 54.06 ± 0.20 |

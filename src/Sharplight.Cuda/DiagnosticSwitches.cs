@@ -1,7 +1,9 @@
+using Sharplight.Runtime;
+
 namespace Sharplight.Cuda;
 
 /// <summary>
-/// Environment switches of the CUDA provider (diagnostics and comparisons), read once at startup:
+/// Feature toggles (<see cref="Sharplight.Runtime.FeatureToggles"/>: options objects or environment variables) of the CUDA provider (diagnostics and comparisons), read once at startup:
 /// <list type="bullet">
 /// <item><c>SHARPLIGHT_CUDA_RUNTIME_DIR=dir</c>: directory with NVRTC, its builtins library and the floating-point headers, searched
 /// before the application directory (e.g. an unpacked <c>Sharplight.Cuda.Runtime</c> package).</item>
@@ -52,7 +54,7 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static string? NvrtcSass { get; } = Read("SHARPLIGHT_CUDA_NVRTC_SASS");
 
-    private static string? Read(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : null;
+    private static string? Read(string name) => FeatureToggles.Read(name) is { Length: > 0 } value ? value : null;
 
     private static bool IsSet(string name) => Read(name) == "1";
 }

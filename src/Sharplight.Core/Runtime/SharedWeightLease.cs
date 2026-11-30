@@ -41,13 +41,13 @@ public sealed class SharedWeightLease<T> : IDisposable where T : class
     /// <exception cref="InvalidOperationException">The filling holder failed before the data was in place.</exception>
     public void WaitFilled() => WaitFilled(CancellationToken.None);
 
-    /// <summary>Blocks until the buffer's data is in place, or until <paramref name="ct"/> is cancelled.</summary>
-    /// <param name="ct">Stops waiting (the waiting compilation is being cancelled).</param>
+    /// <summary>Blocks until the buffer's data is in place, or until <paramref name="cancellationToken"/> is cancelled.</summary>
+    /// <param name="cancellationToken">Stops waiting (the waiting compilation is being cancelled).</param>
     /// <exception cref="InvalidOperationException">The filling holder failed (or was cancelled) before the data was in place.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled first.</exception>
-    public void WaitFilled(CancellationToken ct)
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled first.</exception>
+    public void WaitFilled(CancellationToken cancellationToken = default)
     {
-        _entry.Ready.Wait(ct);
+        _entry.Ready.Wait(cancellationToken);
         if (_entry.Failed)
         {
             throw new InvalidOperationException("The compilation that uploads this shared weight failed.");

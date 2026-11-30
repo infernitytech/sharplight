@@ -56,6 +56,42 @@ internal sealed class MultiGemmGroup
     /// </summary>
     public Func<Bindings, bool>? MatvecServes { get; set; }
 
+    /// <summary>
+    /// The members' fused-bias single-row matvec launches (q / k / v with a bias row, <c>LowerMatMulBias</c>), captured while they are
+    /// lowered; the multi-output matvec's MULTI_BIAS form replaces them.
+    /// </summary>
+    public Dictionary<Node, MultiMatvecPart> BiasMatvecParts { get; } = [];
+
+    /// <summary>False once a member's fused-bias matvec launch turned out not to fit the multi-output matvec.</summary>
+    public bool BiasMatvecUsable { get; set; } = true;
+
+    /// <summary>
+    /// The bindings the multi-output matvec's MULTI_BIAS form serves (null until it is emitted, or when it is not); the members'
+    /// fused-bias launches skip them.
+    /// </summary>
+    public Func<Bindings, bool>? BiasMatvecServes { get; set; }
+
+    /// <summary>The members' launches on the hand-written int8 MMA GEMM (<c>gemm_mmq_native.cu</c>), captured while they are lowered.</summary>
+    public Dictionary<Node, MultiGemmTallPart> MmqParts { get; } = [];
+
+    /// <summary>The members' gemm_cm2 launches as the unsplit multi-output GEMM needs them, captured while they are lowered.</summary>
+    public Dictionary<Node, MultiGemmPart> DenseParts { get; } = [];
+
+    /// <summary>False once a member's launches turned out not to fit the unsplit multi-output GEMM.</summary>
+    public bool DenseUsable { get; set; } = true;
+
+    /// <summary>
+    /// The bindings the unsplit multi-output gemm_cm2 serves, its store adding the bias rows (null until it is emitted, or when it is
+    /// not); the members' own launches skip them.
+    /// </summary>
+    public Func<Bindings, bool>? DenseServes { get; set; }
+
+    /// <summary>
+    /// The bindings the int8 MMA GEMM's multi-output form serves (null until it is emitted, or when it is not); the members' int8 MMA
+    /// launches skip them.
+    /// </summary>
+    public Func<Bindings, bool>? MmqServes { get; set; }
+
     /// <summary>The members' launches on the FP4 GEMM (NVFP4 weights, FP4 activation rows), captured while they are lowered.</summary>
     public Dictionary<Node, MultiGemmTallPart> Fp4Parts { get; } = [];
 

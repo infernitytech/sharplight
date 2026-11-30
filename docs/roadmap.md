@@ -180,6 +180,10 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   6K; per-device gate: #205); one 8,192-row pass takes 11-13 % off the attention but only 1.7 % off the wall time, so
   `AutomaticMaxBatchTokens` stays 2,048 (serving steps would hold the other streams 4x longer). `s42_gap.sh` needs
   `SL_ARGS="--provider cuda"` (the default provider is Vulkan).
+  Serving and the three gap tables on the RTX PRO 6000, runs gated on the desktop's SM use (§234, #61): tok/s at 16 / 64 streams 0.95 / 1.02x
+  (Qwen3-8B-FP8), 1.03 / 0.97x (Llama-3.1-8B bf16), 1.03 / 0.96x (gpt-oss-20b) of vLLM 0.33 (§116.1's 1.23-1.28x, under desktop load, does not hold),
+  TTFT p50 0.31-0.42x, ITL p99 1.6-4.2x; pp512 / 2048 / 8192 1.09 / 1.15 / 0.99x, 1.10 / 0.94 / 0.95x, 1.23 / 1.09 / 0.97x, decode
+  1.08-1.28x. Open: Llama bf16 prefill from 2,048 rows, the ITL tail.
 - **Feed round 1 (§74)**: the verified feed's GGUF K-quant models fully on the GPU against llama.cpp b11177, CUDA and Vulkan (Gemma 4
   31B, Qwen3.8 27B, Qwen3-8B, all Q4_K_M). The largest gap was attention at head sizes above 128: Gemma 4's 512-wide global layers ran
   the per-(head, query) kernel (Gemma prefill 0.32-0.79x of llama.cpp, 36 % of pp2048), and the 256-wide layers of both large models
@@ -240,7 +244,7 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   - Q8_0 at 5–8 rows now takes the direct GEMM (27B steps -10 to -12 % on Vulkan, -15 to -16 % on CUDA) with greedy MTP
     output still equal to plain decoding (§129; on the RTX 4090 14B Q8_0 steps -3 % on Vulkan, -19 % on CUDA, §129.6); 27B Q8_0 MTP k = 3 on Vulkan went from 55 back to
     82 tok/s (§131: more output rows per split-K matvec workgroup in the row-invariant buckets), still below §23.4's 104.6 on
-    the int-dot matvec;
+    the int-dot matvec; merging the q / k / v launches there gained nothing from 3 rows (§216, capped at 2);
   - serving against vLLM (§28.6): 0.81x / 0.82x / 0.69x / 0.77x at 1 / 4 / 16 / 64 streams (bf16 state opt-in: 0.83x /
     0.85x / 0.71x / 0.80x); mixed decode + prompt steps are 70 % fp8 GEMM at 100-500 rows and 20 % delta rule (§28.4).
   - sustained serving steps on the 300 W Max-Q card run at the power cap (SM clock 1.6-1.8 GHz, §29.2): narrow fp8
@@ -311,23 +315,29 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
     match, two near-tied boxes swap).
   - decode steps (§120): fused elementwise kernels store into strided concatenation slices and sibling elementwise
     groups that share an input run as one launch, so ONNX RotaryEmbedding is one launch per q / k, written in place
-    (phi-3.5 q4f16 GPU time -1.6 % Vulkan, -2.7 % CUDA).
+    (phi-3.5 q4f16 GPU time -1.6 % Vulkan, -2.7 % CUDA). §212: MultiHeadAttention's head-tiled attention bias (onnxruntime GenAI
+    exports) is read once per key, so the step takes the fused attention instead of bmm + softmax + bmm; Q4_0 split-K matvecs
+    step over half blocks (phi-3.5 q4f16 on CUDA, RTX PRO 4500: GPU time 3.27 → 3.07 ms, -5.9 %).
 
   Open gaps:
   - strict Vulkan against ORT's TF32 on the RTX PRO 4500 (§37): vit 1.7-1.8x, convnext b8 1.19x, whisper 1.03x,
     resnet50 b8 1.04x (fast precision closes all of them). The split GEMM's three products cost about 1.5x by
-    construction; the activation split is a pre-pass that the producing LayerNorm / GELU could write (needs a row max);
-  - TensorRT against fast precision (§37): convnext 1.38x (LayerNorm, the split pre-pass, a residual add through a
-    transpose), mobilesam 1.31x, ssd-10 1.20x, yolov10n 1.13x, mobilenetv2 b8 1.09x. The fast 3x3 conv reaches 45-55
-    TFLOPS against the GEMM's 96: next are a double-buffered conv pipeline and NHWC activations;
+    construction. LayerNorms write the split activations themselves and short rows take a narrow split pass (§211: convnext b8
+    -3.5 %, vit -1 % on CUDA); GELU outputs (GEMM epilogues) still split in a pre-pass, about 2 % of the time;
+  - TensorRT against fast precision (§37, re-measured on CUDA in §213): convnext 1.11-1.16x, yolov10n 1.17x, mobilenetv2 1.11-1.14x,
+    resnet50 b8 1.07x (mobilesam 1.31x, ssd-10 1.20x in §37). A double-buffered conv_cm and 128 x 64 tiles for its scaled form
+    measured slower (§213, patch kept). The headroom is channels-last activations with per-item exponents (reduced precision's
+    conv_cl: resnet50 b8 1.59 vs 2.13 ms; #434). yolov10n's single-row TopKs take ~7 % (#435);
   - phi-3.5 q4f16 decode at 1.04x of ORT CUDA on the RTX PRO 4500 (0.83-0.85x on an RTX 4090, §120): the f32-activation
     Q4_0 matvec reads about 520 GB/s; f16 MultiHeadAttention does not take the fused attention (f32 only);
-  - strided concatenation slices from Resize (batch-strided) and plain fused elementwise kernels (any outer strides, §120)
-    only: convs / GEMMs would need an output batch stride;
-  - convnext b8 1.5x strict (low-K GEMMs, split-K reductions); raft 1.25x strict / 1.04x fast (SIMT bmm for the
-    correlation volume, about 290 small concats);
-  - `fes` for head sizes above 64; a compute-unit query (VK_NV_shader_sm_builtins / VK_AMD_shader_core_properties)
-    instead of the per-device-type `ConcurrentWorkgroups`;
+  - strided concatenation slices from Resize and 2-D convs (batch-strided, §226: also when convs / pools / resizes read the slice,
+    ppocrv5-det b8 -2.5 %) and plain fused elementwise kernels (any outer strides, §120); GEMM-fed concatenations still copy
+    (#462, no measured model has one at batch > 1);
+  - convnext b8 1.5x strict (low-K GEMMs, split-K reductions; it has no data concatenations, §226); raft-large on CUDA
+    (§228): strict 0.86x / fast 0.61x of TensorRT after the softmax-weighted-sum fold and 128 x 128 bmm tiles; left: the correlation
+    bmm on SIMT in both precisions (1.28 ms, #464) and 73 of its 129 concatenations, 48 of them ConvGRU copies of a shared input (#465);
+  - `fes` serves head sizes up to 256 and `ConcurrentWorkgroups` comes from the compute-unit query (§210, #73); not yet timed
+    on an integrated GPU or Vulkan discrete GPUs (#427);
   - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; CPU vit b8 1.03x of ORT CPU after the
     L2-blocked GEMM on prepacked weights (§152; Faster / Mask R-CNN on the CPU now 0.86 / 0.98x, vit b1 1.00x, resnet50 b8 0.95x).
 - **Sharplight Studio**: desktop app (Avalonia) for model search, download, conversion, chat and serving.
@@ -335,10 +345,11 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   KV type) with a GPU / CPU (expert) offload / does-not-fit verdict, the longest context that fits on the GPU and with offload, and what
   the other KV cache type saves; the device memory figures are read again when a picker opens, after loads and unloads and every 5 s
   while one is visible; the feed's variant ladders show a per-variant fit. Gemma 4 31B Q4_K_M: weights and state 20.7 GiB at 32K and
-  28.2 GiB at 128K (23.0 GiB with q8_0), the total adds an activation bound of ~3.1 GiB at the 512-row prompt batch. Done in #30: feed
+  28.2 GiB at 128K (23.0 GiB with q8_0), the total adds the activation bound of the 512-row prompt batch. Done in #30: feed
   packages record the session footprint (`LlmModel.EstimateSessionFootprint`: window rings, so sliding-window models are no longer
-  overstated), and the single-sequence activation bound counts one logits row as the session compiles it (Gemma 4 31B: ~1.2 GiB from the
-  shapes instead of 3.1 GiB; to be confirmed on the GPU with `SizingRealModelTests`, `SHARPLIGHT_STUDIO_GPU_SIZING=1`).
+  overstated), and the single-sequence activation bound counts one logits row as the session compiles it (Gemma 4 31B: 1.1 GiB instead
+  of 3.1 GiB, totals 21.8 / 29.3 / 24.1 GiB). Confirmed on CUDA in #187 (RTX PRO 4500, `SizingRealModelTests`): the loads hold
+  21.0 / 28.5 / 23.3 GiB, 0.8 GiB under the estimate; Vulkan still to be measured.
 
 ## Performance ideas
 
@@ -447,7 +458,8 @@ GPU (Vulkan):
   term (FLA `chunk_dplr`, #161).
 - **ONNX `LinearAttention`**: all four rules with a per-head decay (or none), grouped query heads included, run on the
   chunked delta-rule kernels (benchmarks §132, §159); only per-key-dim decay takes the per-column kernel. Grouped heads
-  carry each key/value head's state once per query head (#159 follow-up: one state per key/value head).
+  compute the key/value-head work (k planes, solve, Tb) once per key/value head and carry the state once per query head:
+  the state pass is latency-bound, so one state per key/value head would be slower (#277, §219).
 
 CPU:
 
@@ -484,7 +496,11 @@ is the opt-in TF32-class mode for f32 GEMMs, convs and encoder attention on Vulk
 of row-scaled 11-bit inputs per multiply-add instead of the strict three-product split. Its error against an f64
 reference is 5.6-6.8e-4 (ORT TF32: 5.5-7.9e-4). It is 1.1-2.2x faster than strict on encoders, and matches or beats ORT's
 TF32 default on vit, whisper, bert, convnext and resnet50. `AllowReducedPrecision` takes precedence when both are set.
-Devices without f16 matrix units keep strict. Open: the q4 decoders and the SIMT bmm (raft) do not use it yet.
+Devices without f16 matrix units keep strict. Open: the q4 decoders and the SIMT bmm (raft, #464) do not use it yet.
+
+`MatrixPrecision.Full` (`SHARPLIGHT_MATRIX_PRECISION=full`, §208) is the opt-in in the other direction: strict, and matmuls on f16 / bf16
+weights keep f32-accurate activations on the GPU (split activations, two tensor-core products). It takes 1.1-2.4x the default's prefill
+time; decode of a single sequence is unchanged. Open: expert products run the f32 grouped GEMM there.
 
 ## Multi-node inference
 

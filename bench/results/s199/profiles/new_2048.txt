@@ -1,0 +1,21 @@
+--- prefill T=2048 profile, segment 0
+GPU time 229.75 ms
+    96.157 ms  41.9%     36x  min   2571.3 us  matmul2 [4096→12288]x2 q4_k fused[Silu,Mul] native mmq gemm_mmq_native T=2048,R=1|1,2,3
+    38.730 ms  16.9%     18x  min   2078.2 us  matmul [12288→4096] q6_k native mmq gemm_mmq_native T=2048,R=1|1,2,3
+    24.866 ms  10.8%     18x  min   1321.4 us  matmul [12288→4096] q4_k native mmq gemm_mmq_native T=2048,R=1|1,2,3
+    17.050 ms   7.4%     36x  min    453.2 us  matmul [4096→4096] q4_k native mmq gemm_mmq_native T=2048,R=1|1,2,3
+    11.964 ms   5.2%     18x  min    643.6 us  matmul [4096→4096+1024+1024] q4_k native mmq gemm_mmq_native T=2048,R=1|1,2,3
+     9.825 ms   4.3%     72x  min     95.2 us  fused[Add]+RmsNorm main T=2048,R=1|1,2,3
+     9.748 ms   4.2%     36x  min    257.8 us  attention attn_prefill_native T=2048,R=1|1,2,3
+     9.603 ms   4.2%     18x  min    519.3 us  matmul [4096→4096+1024] q4_k native mmq gemm_mmq_native T=2048,R=1|1,2,3
+     3.786 ms   1.6%     18x  min    202.3 us  matmul [4096→1024] q6_k native mmq gemm_mmq_native T=2048,R=1|1,2,3
+     3.235 ms   1.4%     36x  min     81.7 us  rope+qkv+cache_write rope_qkv T=2048,R=1|1,2,3
+     1.894 ms   0.8%     72x  min     16.7 us  matmul [4096→4096] q4_k x→q8 quantize_q8_1 T=2048,R=1|1,2,3
+     1.264 ms   0.6%     36x  min     31.7 us  matmul2 [4096→12288]x2 q4_k fused[Silu,Mul] x→q8 quantize_q8_1 T=2048,R=1|1,2,3
+     0.819 ms   0.4%     18x  min     44.4 us  matmul [4096→1024] q6_k x→q8 quantize_q8_1 T=2048,R=1|1,2,3
+     0.675 ms   0.3%      1x  min    674.8 us  matmul [4096→151936] q6_k int-dot mmvq T=2048,R=1|1,2,3
+     0.100 ms   0.0%      2x  min      4.9 us  gather gather T=2048,R=1|1,2,3
+     0.029 ms   0.0%      1x  min     28.8 us  RmsNorm main T=2048,R=1|1,2,3
+     0.005 ms   0.0%      1x  min      4.6 us  sample sample T=2048,R=1|1,2,3
+     0.004 ms   0.0%      1x  min      4.1 us  matmul [4096→151936] q6_k x→q8 quantize_q8_1 T=2048,R=1|1,2,3
+

@@ -52,6 +52,12 @@ internal sealed record AppSettings
     /// <summary>Device features never to use (provider-neutral names such as <c>matrix_f16</c>).</summary>
     public IReadOnlyList<string> DisabledFeatures { get; init; } = [];
 
+    /// <summary>Threads of the CPU kernels (CPU loads and CPU offload); 0 = the engine's default, one per logical processor. Applies from the next start.</summary>
+    public int CpuThreads { get; init; }
+
+    /// <summary>Engine feature toggles (<c>Sharplight.Runtime.FeatureToggles</c>, names without the <c>SHARPLIGHT_</c> prefix or with it), set when Studio starts.</summary>
+    public IReadOnlyDictionary<string, string> FeatureToggles { get; init; } = new Dictionary<string, string>();
+
     /// <summary>
     /// Frame the main window with the system's title bar instead of Studio's own one (which is used only where the window manager
     /// moves and resizes windows on request).

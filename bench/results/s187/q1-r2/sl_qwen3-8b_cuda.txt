@@ -1,0 +1,8 @@
+[N=512] prefill 512 tok: best 38 ms = 13329.7 tok/s | decode: best 163.86, median 163.58, mean 162.39 tok/s | GPU ms/step: best 6.01, median 6.02, wall best 6.10 | prefill median of 5: 39.1 ms = 13092.8 tok/s | per run: prefill 12962.7 ± 518.7 tok/s of 5, decode 162.39 ± 0.00 tok/s of 1 (162.39)
+[N=2048] prefill 2048 tok: best 153 ms = 13422.6 tok/s | decode: best 157.67, median 157.36, mean 156.32 tok/s | GPU ms/step: best 6.25, median 6.26, wall best 6.34 | prefill median of 5: 153.5 ms = 13338.9 tok/s | per run: prefill 13306.2 ± 135.7 tok/s of 5, decode 156.32 ± 0.00 tok/s of 1 (156.32)
+[N=8192] prefill 8192 tok: best 717 ms = 11420.8 tok/s | decode: best 130.99, median 121.40, mean 118.90 tok/s | GPU ms/step: best 7.29, median 7.31, wall best 7.63 | prefill median of 5: 718.4 ms = 11402.4 tok/s | per run: prefill 11397.1 ± 21.2 tok/s of 5, decode 118.90 ± 0.00 tok/s of 1 (118.90)
+[decode depth 32768] | 1 | 18.0 | 474 / 0 | 11.26 / 11.28, 11.23; mean 11.29 ± 0.06 |
+[batched depth 256]
+| 1 | 33.9 | 474 / 0 | 6.19 / 6.38, 6.04; mean 6.43 ± 0.19 |
+| 16 | 29.1 | 420 / 0 | 7.67 / 8.05, 7.41; mean 8.09 ± 0.25 |
+| 64 | 38.6 | 456 / 0 | 13.06 / 13.54, 12.63; mean 13.52 ± 0.30 |

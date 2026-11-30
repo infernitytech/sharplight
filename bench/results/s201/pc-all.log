@@ -1,0 +1,25 @@
+Compiling $WORK/all.slm for cuda:-1 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24576 MiB)
+Loaded Qwen3 8B Awq Compatible Instruct (decoder): 399 tensors, 5.02 GB, vocab 151936 [142 ms]
+Rows per forward pass: 2048 (automatic, 23552 MiB available).
+Compiled 'decode' in 36379 ms
+slot 0 NVIDIA GeForce RTX 4090: 38 groups, 5.24 GiB weights+state
+1 segment(s): [0@0: 869 nodes]
+Compiled 'decode' for 4 sequences x 4096 tokens, paged KV cache of 16384 tokens in 1678 ms
+slot 0 NVIDIA GeForce RTX 4090: 38 groups, 6.93 GiB weights+state
+1 segment(s): [0@0: 869 nodes]
+Loaded Qwen3 8B Awq Compatible Instruct (decoder, text-generation, components decoder): 399 tensors, 5.02 GB [37 ms]
+Compiled 'embed' in 8589 ms
+slot 0 NVIDIA GeForce RTX 4090: 38 groups, 4.20 GiB weights+state
+1 segment(s): [0@0: 796 nodes]
+Compiled 'classify' in 2748 ms
+slot 0 NVIDIA GeForce RTX 4090: 38 groups, 4.68 GiB weights+state
+1 segment(s): [0@0: 796 nodes]
+Compiled in 49700 ms
+Stored provider=cuda tier=code kind=ptx compiler=slang-2026.22.0+b2790c09df90fbd3bc5a5299b40d6e29ae126a0a+nvrtc|compute_89|9 features=bf16,fp16,fp8,int_dot,matrix_bf16,matrix_f16,matrix_fp8,matrix_int8,matrix_mma_layout,native_attention,native_gemm_f16,native_gemm_fp8,native_gemm_int8,native_gemm_int8_preferred,native_gemm_kquant,native_gemm_moe,subgroup_ops,subgroup_size_control shared=101376 subgroup=32 target=ptx_89 (373 entries, 38436379 bytes)
+Stored provider=cuda tier=binary kind=cubin-arch abi=1 compiler=nvrtc-13.0 target=sm_89 (373 entries, 18231904 bytes)
+cuda NVIDIA GeForce RTX 4090:
+  portable: ptx, 373 entries, 36.7 MiB (0 already stored; 49802 ms)
+  device:   cubin-arch, 373 entries, 17.4 MiB (0 already stored; 49802 ms)
+slang CompileStatistics { Compiled = 279, CompileTime = 00:01:03.3461912 }
+$WORK/all.slm: 4.74 GiB (54.0 MiB of artifacts added) in 50.0 s
+all 50.43 s

@@ -123,7 +123,34 @@ internal static partial class QwenVisionHfMapping
         }
 
         using var doc = JsonDocument.Parse(File.ReadAllBytes(path), new JsonDocumentOptions { AllowTrailingCommas = true });
-        var r = doc.RootElement;
+        AddImageProcessor(doc.RootElement, md, a);
+    }
+
+    /// <summary>
+    /// Like <see cref="AddPreprocessorConfig"/>, from the image processor nested in <c>processor_config.json</c> (transformers 5), else from
+    /// <c>preprocessor_config.json</c>.
+    /// </summary>
+    /// <param name="c">The checkpoint's config.</param>
+    /// <param name="md">Receives the entries.</param>
+    /// <param name="a">The key prefix (<c>{architecture}.vision.</c>).</param>
+    public static void AddProcessorConfig(HfConfig c, IDictionary<string, object> md, string a)
+    {
+        string path = Path.Combine(c.Directory, "processor_config.json");
+        if (File.Exists(path))
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(path), new JsonDocumentOptions { AllowTrailingCommas = true });
+            if (doc.RootElement.TryGetProperty("image_processor", out var nested) && nested.ValueKind == JsonValueKind.Object)
+            {
+                AddImageProcessor(nested, md, a);
+                return;
+            }
+        }
+
+        AddPreprocessorConfig(c, md, a);
+    }
+
+    private static void AddImageProcessor(JsonElement r, IDictionary<string, object> md, string a)
+    {
         float[]? Floats(string k) => r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray() : null;
         if (Floats("image_mean") is { } mean)
         {

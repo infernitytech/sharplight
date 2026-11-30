@@ -39,7 +39,7 @@ internal static unsafe partial class IntDot
     /// times the block scale (two blocks per iteration on their own accumulators), the mins term min * sum(x) in float per block.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    internal static float DotBlocks32Sdot<TOps, TBlock>(byte* p, Q8Row x, int k)
+    private static float DotBlocks32Sdot<TOps, TBlock>(byte* p, Q8Row x, int k)
         where TOps : struct, IIntDotSdotOps
         where TBlock : struct, ISdotBlock32
     {
@@ -152,6 +152,36 @@ internal static unsafe partial class IntDot
     {
         float* gs = x.GroupSums + 2 * blk;
         return MathF.FusedMultiplyAdd(TBlock.Min(p), gs[0] + gs[1], mins);
+    }
+
+    /// <summary>
+    /// Q5_1 on the sdot form <typeparamref name="TOps"/>: Q5_0's per-form fifth-bit spread (<see cref="UsesQ5SpreadCompare{TOps}"/>; on
+    /// <c>neondot</c> the register form is 1.06-1.08x the table on the M1 in every run and 0.90-1.04x on the N2; #348, benchmarks §184.2).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float DotQ5_1Sdot<TOps>(byte* p, Q8Row x, int k)
+        where TOps : struct, IIntDotSdotOps => UsesQ5SpreadCompare<TOps>()
+            ? DotQ5_1Sdot<TOps, Q5SpreadCompare>(p, x, k)
+            : DotQ5_1Sdot<TOps, Q5SpreadTable>(p, x, k);
+
+    /// <summary><see cref="DotQ5_1Sdot{TOps}"/> with the fifth-bit spread <typeparamref name="TSpread"/> (every spread gives the same bits).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static float DotQ5_1Sdot<TOps, TSpread>(byte* p, Q8Row x, int k)
+        where TOps : struct, IIntDotSdotOps
+        where TSpread : struct, IQ5Spread => DotBlocks32Sdot<TOps, Q5_1SdotBlock<TSpread>>(p, x, k);
+
+    /// <summary>Two rows of <see cref="DotQ5_1Sdot{TOps}"/> in one pass (the same spread as one row).</summary>
+    private static void DotQ5_1Sdotx2<TOps>(byte* p0, byte* p1, Q8Row x, int k, out float r0, out float r1)
+        where TOps : struct, IIntDotSdotOps
+    {
+        if (UsesQ5SpreadCompare<TOps>())
+        {
+            DotBlocks32Sdotx2<TOps, Q5_1SdotBlock<Q5SpreadCompare>>(p0, p1, x, k, out r0, out r1);
+        }
+        else
+        {
+            DotBlocks32Sdotx2<TOps, Q5_1SdotBlock<Q5SpreadTable>>(p0, p1, x, k, out r0, out r1);
+        }
     }
 
     /// <summary>

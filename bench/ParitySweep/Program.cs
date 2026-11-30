@@ -9,12 +9,14 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Bench;
 using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Runtime;
 using Sharplight.Samples;
 using Sharplight.Templating;
 
+args = BenchToggles.Take(args);
 if (args.Length < 3)
 {
     Console.Error.WriteLine("usage: ParitySweep <model> <spec.json> <out.json> [--cpu] [--gen N] [--no-gen]");
@@ -71,9 +73,9 @@ using var runtime = new SampleRuntime(cuda ? services => services.AddCudaProvide
 var provider = cuda && !cpu
     ? (runtime.Providers.TryFind("cuda", out var cudaProvider) ? cudaProvider : throw new InvalidOperationException("The CUDA provider is not available."))
     : runtime.SelectProvider(cpu);
-// --devices N: the model is placed over the first N devices of the provider (equal weights); --cpu-offload adds the CPU for what does not fit.
-var slots = Enumerable.Range(0, deviceCount)
-    .Select(index => new DeviceSlot { Device = provider.OpenDevice(SampleRuntime.GetDevice(provider, index), new DeviceOptions()), Weight = 1, MemoryLimit = memoryLimit })
+// --devices N: the model is placed over the first N devices of the provider, discrete GPUs first (equal weights); --cpu-offload adds the CPU for what does not fit.
+var slots = BenchDevices.SelectMany(provider, deviceCount)
+    .Select(info => new DeviceSlot { Device = provider.OpenDevice(info, new DeviceOptions()), Weight = 1, MemoryLimit = memoryLimit })
     .ToList();
 DeviceSlot? fallback = null;
 if (cpuOffload)
@@ -177,7 +179,7 @@ if (!noGen)
     var greedy = new JsonArray();
     using var session = model.CreateSession();
     var generator = new Generator(session, tok, null);
-    var options = new GenerationOptions { MaxNewTokens = gen, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+    var options = new TextGenerationOptions { MaxNewTokens = gen, Sampling = SamplingOptions.Greedy, StopAtEog = false };
     var prompts = new List<(string Name, int[] Ids)>();
     foreach (var node in spec["prompts"]?.AsArray() ?? [])
     {

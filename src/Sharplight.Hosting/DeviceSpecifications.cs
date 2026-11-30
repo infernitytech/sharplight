@@ -1,14 +1,20 @@
 namespace Sharplight.Hosting;
 
 /// <summary>
-/// The device names of the hosting options: <c>auto</c>, <c>cpu</c>, a GPU index (<c>0</c>: the first available GPU provider's device),
-/// a device id (<c>provider:index</c>, e.g. <c>vulkan:1</c>), or several of them separated by commas (the model is split over them in
+/// The device names of the hosting options: <c>auto</c>, <c>gpu</c>, <c>cpu</c>, a GPU index (<c>0</c>: the first available GPU provider's device,
+/// in the order the provider lists them), a provider name (<c>vulkan</c>: its preferred device, discrete GPUs first), a device id (<c>provider:index</c>, e.g. <c>vulkan:1</c>), or several of them separated by commas (the model is split over them in
 /// pipeline order).
 /// </summary>
 public static class DeviceSpecifications
 {
-    /// <summary>The GPU with the most free memory (the CPU when there is no GPU).</summary>
+    /// <summary>
+    /// The GPU with the most free memory, of the best class that can hold the model (discrete before integrated GPUs); the CPU when there
+    /// is no GPU.
+    /// </summary>
     public const string Auto = "auto";
+
+    /// <summary>The preferred GPU (discrete before integrated, else the first listed) of the first available GPU provider.</summary>
+    public const string Gpu = "gpu";
 
     /// <summary>The CPU.</summary>
     public const string Cpu = "cpu";

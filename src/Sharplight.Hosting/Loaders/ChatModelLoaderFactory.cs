@@ -42,6 +42,9 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             Fallback = placement.Fallback,
             ExpertsOnDisk = settings.ExpertsOnDisk,
             ExpertCacheBytes = settings.ExpertCacheBytes,
+            ExpertReadDepth = settings.ExpertReadDepth,
+            ExpertPredictionLayers = settings.ExpertPredictionLayers,
+            MatrixPrecision = settings.MatrixPrecision,
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             Sequences = Math.Max(1, settings.Slots),
@@ -61,8 +64,10 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         var chat = new ChatModelOptions
         {
             Slots = settings.Slots,
+            MicroBatches = settings.MicroBatches,
             KvCacheTokens = settings.KvCacheTokens,
             KvStateSnapshots = settings.KvStateSnapshots,
+            KvWindowSlots = settings.KvWindowSlots,
             Engine = new EngineOptions
             {
                 MaxQueue = settings.MaxQueue,

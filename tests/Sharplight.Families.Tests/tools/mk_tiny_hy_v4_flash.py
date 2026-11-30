@@ -1,6 +1,6 @@
 """Writes a tiny random Hunyuan v4 Flash (HF hy_v4_flash, tencent/Hy4-flash) checkpoint for the family tests.
 
-Usage: python mk_tiny_hy_v4_flash.py <tokenizer_dir> <out_dir>
+Usage: python mk_tiny_hy_v4_flash.py [--vl] <tokenizer_dir> <out_dir>
 
 There is no transformers class and the Hub repository ships no modeling code, so the checkpoint is written directly: config.json and
 model.safetensors with the released tensor names (model.layers.{i}.self_attn.compressed_indexer.*, engram_layer.*, ...). The reference is
@@ -10,6 +10,12 @@ The model: 5 layers, sparse (pooled indexer: pools of 4, index_topk 8, so one pi
 sliding-window (window 8, twice the heads) MLA layers over one latent geometry, gated MLA with sinks, sandwich norms, one dense layer then
 latent MoE layers (sigmoid routing with a selection bias, latent 24 < hidden 64, clamped SwiGLU experts, a shared expert), hyper-connections
 with 3 streams and two Engram modules (3-grams, 2 heads per order) at a sliding and a sparse layer.
+
+--vl (issue #127, HYV4FlashForConditionalGeneration): the same text model with 16 rope dimensions and interleaved M-RoPE sections
+[4, 2, 2] (the last pair rotates by the time axis), index_topk 64 and 32-wide indexer heads (every pool of the test prompts is picked, so the pooled keys' rope does not
+matter), a sliding window of 64 (over the whole test sequence: llama.cpp's window counts M-RoPE time positions, not rows), the four image tokens added to the tokenizer (start, end, pad, newline) and the Hy4-flash vision tower vit.*: 2 layers, 32 wide,
+2 heads, patch 16, an 8x8 learned position grid plus the unused class row, and the rmsnorm_mlp_adapter projector (RMS norm, 2x2
+convolution, GELU, 1x1 convolution to the text width, newline column); processor_config.json as the release's (mean / std 0.5).
 """
 import json
 import os
@@ -19,15 +25,26 @@ import sys
 import torch
 from safetensors.torch import save_file
 
-tokenizer_dir, out = sys.argv[1], sys.argv[2]
+vl = "--vl" in sys.argv
+args = [a for a in sys.argv[1:] if a != "--vl"]
+tokenizer_dir, out = args[0], args[1]
 TOKENIZER_FILES = ["tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "vocab.json", "merges.txt"]
-vocab = len(json.load(open(os.path.join(tokenizer_dir, "tokenizer.json")))["model"]["vocab"])
+tokenizer = json.load(open(os.path.join(tokenizer_dir, "tokenizer.json")))
+vocab = len(tokenizer["model"]["vocab"])
+IMAGE_TOKENS = ["<\uff5chy_image\u2581start:opensource\uff5c>", "<\uff5chy_image\u2581end:opensource\uff5c>",
+                "<\uff5chy_image\u2581pad:opensource\uff5c>", "<\uff5chy_image\u2581newline:opensource\uff5c>"]
+if vl:
+    first_image_token = vocab + sum(1 for t in tokenizer["added_tokens"] if t["id"] >= vocab)
+    for i, content in enumerate(IMAGE_TOKENS):
+        tokenizer["added_tokens"].append(dict(id=first_image_token + i, content=content, single_word=False, lstrip=False, rstrip=False,
+                                              normalized=False, special=True))
+    vocab = first_image_token + len(IMAGE_TOKENS)
 
 hidden, layers, heads, swa_heads = 64, 5, 4, 8
-q_rank, kv_rank, nope, rope, v_dim = 48, 32, 16, 8, 16
+q_rank, kv_rank, nope, rope, v_dim = 48, 32, 16, (16 if vl else 8), 16
 experts, used, moe_inter, latent, inter = 8, 2, 32, 24, 96
 hc = 3
-idx_heads, idx_dim, kpool = 8, 16, 4
+idx_heads, idx_dim, kpool = 8, (32 if vl else 16), 4   # the indexer head must be wider than the rope dimensions
 layer_types = ["deepseek_sparse_attention", "sliding_attention", "sliding_attention", "deepseek_sparse_attention", "sliding_attention"]
 engram_ids = [2, 4]   # 1-based: layers 1 (sliding) and 3 (sparse)
 ngram, engram_heads_per_ngram, engram_embed = 3, 2, 16
@@ -142,11 +159,62 @@ for il, kind in enumerate(layer_types):
         mapping = torch.cat([torch.arange(compressed), torch.randint(0, compressed, (vocab - compressed,), generator=torch.Generator().manual_seed(7))])
         t[e + "lookup_table"] = mapping[torch.randperm(vocab, generator=torch.Generator().manual_seed(8))].to(torch.int64)
 
+if vl:
+    sections = [4, 2, 2]
+    for kind in config["rope_parameters"].values():
+        kind.update(mrope_section=sections, mrope_interleaved=True)
+    config["index_topk"] = 64
+    # llama.cpp's window counts M-RoPE time positions (an image's rows share one), Sharplight's, transformers', vLLM's and SGLang's counts rows
+    # (#477); a window over the whole test sequence is the same in both, so libmtmd is a reference.
+    config["sliding_window"], config["window_size"] = 64, [63, 0]
+    config["architectures"] = ["HYV4FlashForConditionalGeneration"]
+    config.update(image_start_token_id=first_image_token, image_end_token_id=first_image_token + 1, image_token_id=first_image_token + 2,
+                  image_newline_token_id=first_image_token + 3, vision_start_token_id=first_image_token)
+    v_hidden, v_inter, v_layers, v_heads, patch, grid = 32, 48, 2, 2, 16, 8
+    config["vision_config"] = dict(
+        model_type="hy_v4_flash", hidden_size=v_hidden, intermediate_size=v_inter, num_hidden_layers=v_layers, num_attention_heads=v_heads,
+        num_key_value_heads=v_heads, num_channels=3, patch_size=patch, max_image_size=grid * patch, rms_norm_eps=1e-5, spatial_merge_size=2,
+        projector_type="rmsnorm_mlp_adapter", hidden_act="gelu", interpolate_mode="bilinear", out_hidden_size=hidden, text_hidden_size=hidden,
+        perceive_pre_norm=True, perceive_post_norm=False, cat_extra_token=0, temporal_patch_size=1, spatial_patch_size=1)
+
+    def bias(n, std=0.1):
+        return randn(n, std=std)
+
+    t["vit.embeddings.patch_embedding.weight"] = randn(v_hidden, 3, patch, patch, std=1.5 / (3 * patch * patch) ** 0.5)
+    t["vit.embeddings.patch_embedding.bias"] = bias(v_hidden)
+    t["vit.embeddings.position_embedding.weight"] = randn(grid * grid + 1, v_hidden)   # row 0: the unused class slot
+    for il in range(v_layers):
+        p = f"vit.layers.{il}."
+        for n in ("input_layernorm", "post_attention_layernorm"):
+            t[p + n + ".weight"] = norm(v_hidden)
+            t[p + n + ".bias"] = bias(v_hidden)
+        for n in ("q_proj", "k_proj", "v_proj", "o_proj"):
+            t[p + f"self_attn.{n}.weight"] = linear(v_hidden, v_hidden)
+            t[p + f"self_attn.{n}.bias"] = bias(v_hidden)
+        t[p + "mlp.dense_h_to_4h.weight"] = linear(v_inter, v_hidden)
+        t[p + "mlp.dense_h_to_4h.bias"] = bias(v_inter)
+        t[p + "mlp.dense_4h_to_h.weight"] = linear(v_hidden, v_inter)
+        t[p + "mlp.dense_4h_to_h.bias"] = bias(v_hidden)
+    t["vit.perceive.norm.weight"] = norm(v_hidden)
+    t["vit.perceive.proj.0.weight"] = randn(2 * v_hidden, v_hidden, 2, 2, std=1.5 / (4 * v_hidden) ** 0.5)
+    t["vit.perceive.proj.0.bias"] = bias(2 * v_hidden)
+    t["vit.perceive.proj.2.weight"] = randn(hidden, 2 * v_hidden, 1, 1, std=1.5 / (2 * v_hidden) ** 0.5)
+    t["vit.perceive.proj.2.bias"] = bias(hidden)
+    t["vit.perceive.image_newline"] = randn(hidden)
+
 os.makedirs(out, exist_ok=True)
 save_file({k: v.contiguous() for k, v in t.items()}, os.path.join(out, "model.safetensors"), metadata={"format": "pt"})
 with open(os.path.join(out, "config.json"), "w") as f:
     json.dump(config, f, indent=2)
 for name in TOKENIZER_FILES:
-    if os.path.exists(os.path.join(tokenizer_dir, name)):
+    if os.path.exists(os.path.join(tokenizer_dir, name)) and os.path.abspath(tokenizer_dir) != os.path.abspath(out):
         shutil.copy(os.path.join(tokenizer_dir, name), out)
+if vl:
+    with open(os.path.join(out, "tokenizer.json"), "w") as f:
+        json.dump(tokenizer, f, ensure_ascii=False)
+    image_processor = dict(image_processor_type="HYV4VLImageProcessor", image_mean=[0.5, 0.5, 0.5], image_std=[0.5, 0.5, 0.5],
+                           min_pixels=4096, max_pixels=4194304, merge_size=2, patch_size=16, resample=1, rescale_factor=1 / 255,
+                           do_convert_rgb=True, do_normalize=True, do_rescale=True, do_resize=True, temporal_patch_size=1, spatial_patch_size=1)
+    with open(os.path.join(out, "processor_config.json"), "w") as f:
+        json.dump(dict(image_processor=image_processor, processor_class="HYV4FlashProcessor"), f, indent=2)
 print("wrote", out)

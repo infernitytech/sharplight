@@ -145,14 +145,27 @@ public unsafe class IntGemmTests
         }
     }
 
-    /// <summary>The scalar PackB of #80 / #293: decode a row, then a strided interleave (and a sign split or u - 128 flip) per row.</summary>
+    /// <summary>
+    /// The scalar PackB of #80 / #293: decode a row, then a strided interleave (and a sign split or u - 128 flip) per row; on sdot
+    /// symmetric small-code formats store u - their zero point (#343) and Q6_K its integer sub-block scales.
+    /// </summary>
     private static void ReferencePackB(WeightFormat fmt, byte* w, long rowBytes, int cols, long kb, int kc, int group, bool signs, byte* dst)
     {
         int nr = IntGemm.NR;
         int steps = kc / 4;
         int groups = kc / group;
         int* q = (int*)dst;
-        bool flip = signs && IntGemm.UsesSdot;
+        var layout = IntGemm.LayoutOf(fmt, group, signs);
+        bool subScales = layout == IntGemmChunkLayout.SubScales;
+        int center = !IntGemm.UsesSdot ? 0 : signs ? 128 : fmt switch
+        {
+            WeightFormat.Q4_0 => 8,
+            WeightFormat.Q5_0 or WeightFormat.MXFP4 => 16,
+            WeightFormat.Q6_K => 32,
+            WeightFormat.IQ2_XXS or WeightFormat.IQ2_XS or WeightFormat.IQ2_S or WeightFormat.IQ3_XXS or WeightFormat.IQ3_S => 64,
+            _ => 0,
+        };
+        bool flip = center != 0;
         signs &= !IntGemm.UsesSdot;
         int* sg = signs ? q + (long)steps * nr : null;
         float* pa = (float*)(dst + (long)kc * nr * (signs ? 2 : 1));
@@ -161,7 +174,7 @@ public unsafe class IntGemmTests
         var a = new float[kc / IntDot.GroupSize];
         var b = new float[kc / IntDot.GroupSize];
         int stride = group / IntDot.GroupSize;
-        float shift = signs || flip ? 128f : 0f;
+        float shift = signs ? 128f : center;
         for (int j = 0; j < nr; j++)
         {
             if (j >= cols)
@@ -197,7 +210,7 @@ public unsafe class IntGemmTests
                 for (int i = 0; i < 4; i++)
                 {
                     int code = u[s * 4 + i];
-                    int v = signs ? Math.Abs(code - 128) & 0xFF : flip ? code ^ 0x80 : code;
+                    int v = signs ? Math.Abs(code - 128) & 0xFF : flip ? (code - center) & 0xFF : code;
                     mag |= v << (8 * i);
                     sgn |= (code < 128 ? 0xFF : 0x01) << (8 * i);
                 }
@@ -209,11 +222,25 @@ public unsafe class IntGemmTests
                 }
             }
 
+            if (subScales)
+            {
+                // Q6_K blocks: 128 code bytes, 64 high-bit bytes, 16 int8 scales, f16 d.
+                byte* blocks = w + j * rowBytes + kb / 256 * 210;
+                for (int g = 0; g < groups; g++)
+                {
+                    ((int*)pb)[g * nr + j] = ((sbyte*)blocks)[g / 16 * 210 + 192 + g % 16];
+                    pa[g * nr + j] = g < groups / 2 ? Quant.H(blocks + g / 8 * 210 + 208) : 0f;
+                }
+
+                continue;
+            }
+
             for (int g = 0; g < groups; g++)
             {
                 float m = a[g * stride];
                 pa[g * nr + j] = m;
                 pb[g * nr + j] = b[g * stride] + shift * m;
+                Assert.True(layout != IntGemmChunkLayout.NoOffsets || pb[g * nr + j] == 0f, $"{fmt}: offset {pb[g * nr + j]} in a NoOffsets chunk");
             }
         }
     }
@@ -275,7 +302,19 @@ public unsafe class IntGemmTests
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
         Assert.SkipUnless(IntGemm.Enabled, "no integer GEMM tile on this tier");
         int kc = IntGemm.KC;
-        foreach (var (group, signs) in new[] { (32, false), (32, true), (16, false) })
+        var cases = new List<(int Group, bool Signs, IntGemmChunkLayout Layout)>
+        {
+            (32, false, IntGemmChunkLayout.Offsets), (32, true, IntGemmChunkLayout.Offsets), (16, false, IntGemmChunkLayout.Offsets),
+        };
+        if (IntGemm.UsesSdot)
+        {
+            // #343: symmetric formats without the offset term (Q8_0, Q4_0, ...), Q6_K with int32 sub-block scales.
+            cases.Add((32, true, IntGemmChunkLayout.NoOffsets));
+            cases.Add((16, false, IntGemmChunkLayout.NoOffsets));
+            cases.Add((16, false, IntGemmChunkLayout.SubScales));
+        }
+
+        foreach (var (group, signs, layout) in cases)
         {
             long aBytes = IntGemm.ATileBytes(kc, group);
             long bBytes = IntGemm.BChunkBytes(kc, group, signs);
@@ -293,7 +332,7 @@ public unsafe class IntGemmTests
                 b[i] = (byte)rng.Next(64);
             }
 
-            var p = new IntGemm.Panels(a, kc, 0, b, kc, group, signs);
+            var p = new IntGemm.Panels(a, kc, 0, b, kc, group, signs, layout);
             for (int i = 0; i < p.Groups * IntGemm.MR; i++)
             {
                 p.Adx[i] = 0.01f;
@@ -304,6 +343,10 @@ public unsafe class IntGemmTests
             {
                 p.Ba[i] = 0.02f;
                 p.Bb[i] = -0.1f;
+                if (layout == IntGemmChunkLayout.SubScales)
+                {
+                    ((int*)p.Bb)[i] = i % 64 - 32;
+                }
             }
 
             int reps = 20000;
@@ -320,7 +363,7 @@ public unsafe class IntGemmTests
             }
 
             double ops = 2.0 * IntGemm.MR * IntGemm.NR * kc * reps;
-            Console.Error.WriteLine($"int tile {IntGemm.MR}x{IntGemm.NR} kc={kc} group={group} signs={signs}: {ops / best / 1e9:F1} GOP/s single thread");
+            Console.Error.WriteLine($"int tile {IntGemm.MR}x{IntGemm.NR} kc={kc} group={group} signs={signs} {layout}: {ops / best / 1e9:F1} GOP/s single thread");
             NativeMemory.AlignedFree(a);
             NativeMemory.AlignedFree(b);
             NativeMemory.AlignedFree(c);

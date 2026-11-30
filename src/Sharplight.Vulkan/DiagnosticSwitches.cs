@@ -1,9 +1,10 @@
 using System.Globalization;
+using Sharplight.Runtime;
 
 namespace Sharplight.Vulkan;
 
 /// <summary>
-/// Every <c>SHARPLIGHT_*</c> environment switch read by the Vulkan project. All of them are diagnostics; the defaults
+/// Every <c>SHARPLIGHT_*</c> feature toggle (<see cref="Sharplight.Runtime.FeatureToggles"/>: options objects or environment variables) read by the Vulkan project. All of them are diagnostics; the defaults
 /// are the shipped behavior.
 /// <list type="bullet">
 /// <item><c>SHARPLIGHT_VK_VALIDATION=1</c>: enable the Khronos validation layer (GPU-assisted validation is configured
@@ -94,7 +95,7 @@ internal static class DiagnosticSwitches
         return set;
     }
 
-    private static string? Read(string name) => Environment.GetEnvironmentVariable(name);
+    private static string? Read(string name) => FeatureToggles.Read(name);
 
     private static bool IsSet(string name) => Read(name) == "1";
 }

@@ -4,11 +4,11 @@ using System.Runtime.Intrinsics;
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// Q5_1 { f16 d; f16 m; u32 qh; u8 qs[16] } for the Arm64 fused dot: the codes minus 16 as Q5_0 has them (nibble minus the
-/// fifth-bit spread <typeparamref name="TSpread"/>'s offset), so the value d * q + m is d * (q - 16) + (m + 16 d). Every spread gives the
-/// same bits; <c>IntDot</c> picks the one of Q5_0 per sdot form (#348).
+/// Q5_1 { f16 d; f16 m; u32 qh; u8 qs[16] } for the Arm64 fused dot: the codes minus 16 as Q5_0 has them (nibble minus the fifth-bit
+/// spread <typeparamref name="TSpread"/>'s offset), so the value d * q + m is d * (q - 16) + (m + 16 d). The spread is the table on every form
+/// unless forced (#396, <see cref="IntDot.DotQ5_1Sdot{TOps, TSpread}"/>).
 /// </summary>
-/// <typeparam name="TSpread">The fifth-bit spread (<see cref="Q5SpreadTable"/> or <see cref="Q5SpreadCompare"/>).</typeparam>
+/// <typeparam name="TSpread">The fifth-bit spread (every spread gives the same bits).</typeparam>
 internal readonly unsafe struct Q5_1SdotBlock<TSpread> : ISdotBlock32
     where TSpread : struct, IQ5Spread
 {

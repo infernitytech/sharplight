@@ -43,19 +43,25 @@ public sealed partial class GraphLowerer
     /// <see cref="LibraryGemmMinRows"/> rows and more: f16 weights (bf16 weights are stored as f16 for it, see
     /// <see cref="LibraryHalfWeight"/>) in their plain [N, K] layout, one activation row per output row, no epilogue to fuse, and
     /// batches that large are possible.
+    /// Matmuls marked <see cref="StandardOps.F32ActivationsAttribute"/> take it too (by intent, #420): their planned GEMM is the split-f16
+    /// one on whole weights (<see cref="MatMulPlan.SplitActivationsOnly"/>, rows below the library's), but from
+    /// <see cref="LibraryGemmMinRows"/> rows they read the f16 copy of x like unmarked ones. The copy is row-ranged, so values beyond f16's
+    /// range (the mark's reason: Z-Image's down projections see 10⁵) stay finite; only the activations' mantissa is f16's. Gating them off
+    /// cost Z-Image-Turbo F16 a third more time per pass on CUDA for no visible accuracy (benchmarks §222). Under
+    /// <see cref="MatrixPrecision.Full"/> <see cref="LibraryGemmUsable"/> refuses 16-bit weights.
     /// </summary>
     private bool UseLibraryGemm(MatMulPlan p, bool epilogue)
-        => !epilogue && !p.SplitHalf && LibraryGemmUsable(p.W.Type, p.N, p.K, p.RowsPerLead, p.X.Shape[0]);
+        => !epilogue && (!p.SplitHalf || p.SplitActivationsOnly) && LibraryGemmUsable(p.W.Type, p.N, p.K, p.RowsPerLead, p.X.Shape[0]);
 
     /// <summary>
     /// True when matmul <paramref name="p"/> with the epilogue <paramref name="epilogue"/> runs on the hand-written f16 GEMM with the
     /// epilogue in its store from <see cref="NativeBiasGemmMinRows"/> rows: the epilogue adds a constant f32 bias row of the output's width
     /// (the q / k / v / o biases of gpt-oss or Qwen2), and the matmul suits the library path. <c>SHARPLIGHT_NATIVE_GEMM_BIAS=0</c> keeps
-    /// such matmuls on the generated GEMMs.
+    /// such matmuls on the generated GEMMs. Marked matmuls (<see cref="StandardOps.F32ActivationsAttribute"/>) as in <see cref="UseLibraryGemm"/>.
     /// </summary>
     private bool UseNativeBiasGemm(MatMulPlan p, MatMulEpilogue? epilogue)
         => epilogue is { Group: [{ Op.Name: "Add" } add] } && add.Output == epilogue.Output && DiagnosticSwitches.NativeGemmBias && NativeGemmF16
-           && !p.SplitHalf && LibraryGemmUsable(p.W.Type, p.N, p.K, p.RowsPerLead, p.X.Shape[0]) && p.X.Shape[0] * p.RowsPerLead >= NativeBiasGemmMinRows
+           && (!p.SplitHalf || p.SplitActivationsOnly) && LibraryGemmUsable(p.W.Type, p.N, p.K, p.RowsPerLead, p.X.Shape[0]) && p.X.Shape[0] * p.RowsPerLead >= NativeBiasGemmMinRows
            && add.Inputs[add.Inputs[0] == p.Node.Output ? 1 : 0] is { Kind: ValueKind.Weight, Shape.Rank: 1 } row && row.Type == DataType.F32
            && row.Shape[0].Equals(p.Node.Inputs[1].Shape[0]) && (add.Inputs[0] == p.Node.Output || add.Inputs[1] == p.Node.Output);
 
@@ -64,7 +70,7 @@ public sealed partial class GraphLowerer
     /// <paramref name="maxRows"/> activation rows can run on the vendor GEMM library (see <see cref="UseLibraryGemm"/>).
     /// </summary>
     private bool LibraryGemmUsable(DataType type, long n, long k, long rowsPerLead, long maxRows)
-        => LibraryGemmAvailable && _opt.Has(DeviceFeatures.MatrixF16) && type == DataType.F16 && rowsPerLead == 1 && n >= LibraryGemmMinColumns
+        => LibraryGemmAvailable && _opt.Has(DeviceFeatures.MatrixF16) && type == DataType.F16 && !FullPrecisionWeights(type) && rowsPerLead == 1 && n >= LibraryGemmMinColumns
            && k % 8 == 0 && n % 8 == 0 && (!NativeGemmF16 || k % 64 == 0) && maxRows >= LibraryGemmMinRows && DiagnosticSwitches.Gemm2 && DiagnosticSwitches.GemmHalfActivations;
 
     /// <summary>
@@ -75,7 +81,7 @@ public sealed partial class GraphLowerer
     /// </summary>
     private bool LibraryHalfWeight(Value weight)
     {
-        if (!LibraryGemmAvailable || weight.Type != DataType.BF16 || weight.Shape.Rank != 2 || weight.Shape.Dims.Any(d => d.IsSymbolic)
+        if (!LibraryGemmAvailable || weight.Type != DataType.BF16 || FullPrecisionWeights(weight.Type) || weight.Shape.Rank != 2 || weight.Shape.Dims.Any(d => d.IsSymbolic)
             || weight.Shape[0].Fixed % 8 != 0 || weight.Shape[1].Fixed % 8 != 0)
         {
             return false;

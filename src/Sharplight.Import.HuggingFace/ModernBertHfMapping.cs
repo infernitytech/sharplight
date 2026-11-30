@@ -9,7 +9,9 @@ namespace Sharplight.Import.HuggingFace;
 /// included) while the others attend within a symmetric local window. It maps onto the canonical decoder with <c>attention.causal</c> = false:
 /// the window of <c>local_attention</c> keys becomes the exclusive bound <c>local_attention / 2 + 1</c>, local layers use
 /// <c>local_rope_theta</c>, the fused <c>Wqkv</c> and <c>Wi</c> (activated half first) projections are split, and the first layer has no norm in
-/// front of its attention. The masked-LM head is not used. A sequence classifier (<c>ModernBertForSequenceClassification</c>, cross-encoders such
+/// front of its attention. The masked-LM head (<c>head.*</c>, <c>decoder.*</c>) is kept as <c>mlm_head.*</c> for sparse models only: a
+/// sentence-transformers SpladePooling, or Linkup SparseUp's remote-code <c>SpladeModel</c> (logit shift / scale, per-position top-k, prompt
+/// rows left out of the pooling, <c>vocab_fold_index</c>). A sequence classifier (<c>ModernBertForSequenceClassification</c>, cross-encoders such
 /// as hs-rerank-1) keeps its head: <c>head.dense</c>, <c>head.norm</c> and <c>classifier</c> become <c>classifier.pre</c>, <c>classifier.pre_norm</c> and
 /// <c>classifier.out</c>, read after <c>classifier_pooling</c> (cls or mean) with <c>classifier_activation</c>; a token classifier
 /// (<c>ModernBertForTokenClassification</c>) maps the same modules onto <c>token_classifier.pre</c>, <c>token_classifier.pre_norm</c> and
@@ -90,14 +92,51 @@ internal sealed partial class ModernBertHfMapping : HfDecoderFamilyMapping
     /// <inheritdoc/>
     protected override float RopeBase(HfConfig c) => (float)(c.LayerTypeRopeDouble("full_attention", "rope_theta") ?? c.GetDouble("global_rope_theta") ?? DefaultGlobalRopeBase);
 
-    /// <inheritdoc/>
-    protected override bool IsIgnored(string name)
-        => base.IsIgnored(name) || name.StartsWith("decoder.", StringComparison.Ordinal) || name.StartsWith("model.decoder.", StringComparison.Ordinal);
+    /// <summary>The masked-LM head of ModernBertForMaskedLM, kept for sparse (SPLADE) models.</summary>
+    private static readonly Dictionary<string, string> s_mlmHead = new(StringComparer.Ordinal)
+    {
+        ["head.dense.weight"] = "mlm_head.dense.weight",
+        ["head.dense.bias"] = "mlm_head.dense.bias",
+        ["head.norm.weight"] = "mlm_head.norm.weight",
+        ["head.norm.bias"] = "mlm_head.norm.bias",
+        ["decoder.weight"] = "mlm_head.decoder.weight",
+        ["decoder.bias"] = "mlm_head.decoder.bias",
+    };
+
+    /// <summary>
+    /// Linkup SparseUp (<c>SpladeModel</c>, remote code over ModernBertForMaskedLM): log1p(relu(logits − logit_shift) / logit_sigma), each
+    /// position's <c>position_top_k</c> largest weights, max over the tokens without the query / document prefix, then the vocabulary folding.
+    /// </summary>
+    private static bool IsSparseUp(HfConfig c) => c.Architectures.Contains("SpladeModel") && c.Get("logit_shift") is not null;
+
+    private static bool IsSparse(HfConfig c) => IsSparseUp(c) || HfSentenceTransformers.IsSplade(c.Directory);
 
     /// <inheritdoc/>
     protected override bool TryMapSpecialGlobalTensor(HfConfig c, string name, WeightInfo w, HfWeightCollector collector)
     {
-        string bare = name.StartsWith("model.head.", StringComparison.Ordinal) || name.StartsWith("model.classifier.", StringComparison.Ordinal) ? name["model.".Length..] : name;
+        string bare = name.StartsWith("model.head.", StringComparison.Ordinal) || name.StartsWith("model.classifier.", StringComparison.Ordinal)
+            || name.StartsWith("model.decoder.", StringComparison.Ordinal) ? name["model.".Length..] : name;
+        if (name == "vocab_fold_index")
+        {
+            if (IsSparseUp(c) && c.GetString("vocab_fold") is not null)
+            {
+                collector.Add(HfTransforms.Plain(w, WellKnown.SparseFoldIndexWeight));
+            }
+
+            return true;
+        }
+
+        if (IsSparse(c) && s_mlmHead.TryGetValue(bare, out var mlm))
+        {
+            collector.Add(HfTransforms.Plain(w, mlm));
+            return true;
+        }
+
+        if (bare.StartsWith("decoder.", StringComparison.Ordinal))
+        {
+            return true;   // the masked-LM head's vocabulary projection, used by sparse models only
+        }
+
         if (!bare.StartsWith("head.", StringComparison.Ordinal) && !bare.StartsWith("classifier.", StringComparison.Ordinal))
         {
             return false;
@@ -148,6 +187,26 @@ internal sealed partial class ModernBertHfMapping : HfDecoderFamilyMapping
         {
             md[CanonicalKeys.ClassifierPooling] = c.GetString("classifier_pooling") ?? "cls";
             md[CanonicalKeys.ClassifierHeadActivation] = HeadActivation(c);
+        }
+
+        if (IsSparse(c))
+        {
+            md[CanonicalKeys.SparseHeadActivation] = HeadActivation(c);
+        }
+
+        if (IsSparseUp(c))
+        {
+            md[CanonicalKeys.SparseActivation] = "log1p_relu";
+            md[CanonicalKeys.SparseLogitShift] = (float)(c.GetDouble("logit_shift") ?? 0);
+            md[CanonicalKeys.SparseLogitScale] = (float)(c.GetDouble("logit_sigma") ?? 1);
+            if (c.GetInt("position_top_k") is > 0 and int topK)
+            {
+                md[CanonicalKeys.SparsePositionTopK] = topK;
+            }
+
+            md[CanonicalKeys.SparsePoolPrompt] = false;
+            md[CanonicalKeys.SparseTextPrefixSpace] = c.GetBool("add_prefix_space") ?? false;
+            md[CanonicalKeys.EmbeddingPrompts] = new[] { $"query={c.GetString("query_prefix") ?? ""}", $"document={c.GetString("document_prefix") ?? ""}" };
         }
 
         md["decoder.rope.local_base"] = (float)(c.LayerTypeRopeDouble("sliding_attention", "rope_theta") ?? c.GetDouble("local_rope_theta") ?? DefaultLocalRopeBase);

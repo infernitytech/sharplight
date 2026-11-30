@@ -41,9 +41,16 @@ internal sealed class MatMulPlan
     /// <summary>
     /// True when the tensor-core GEMM serves f32 weights and activations in the split-f16 form (GEMM_SPLIT: row-scaled hi and lo
     /// f16 parts, three products, f32 accuracy); such matmuls read x in the split form of <c>split_rows</c> (no shared f16
-    /// copy, no skinny GEMM) and the weight row scales <see cref="WeightScales"/>.
+    /// copy, no skinny GEMM) and the weight row scales <see cref="WeightScales"/>. With f16 / bf16 weights
+    /// (<see cref="SplitActivationsOnly"/>) the weights stay whole.
     /// </summary>
-    public bool SplitHalf => WeightScales is not null;
+    public bool SplitHalf => WeightScales is not null || SplitActivationsOnly;
+
+    /// <summary>
+    /// True when the split-f16 GEMM reads <see cref="W"/> itself, plain f16 / bf16 rows (SPLIT_W16: two products per multiply-add,
+    /// <see cref="Runtime.MatrixPrecision.Full"/>), instead of <see cref="WeightParts"/>.
+    /// </summary>
+    public bool SplitActivationsOnly { get; init; }
 
     /// <summary>The split-f16 hi / lo parts of the row-scaled <see cref="W"/> (f16 [N, 2K]: per row K hi, then K lo), else null.</summary>
     public TensorRef? WeightParts { get; init; }

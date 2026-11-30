@@ -153,6 +153,74 @@ public sealed class AttentionPatternTests
         }
     }
 
+    private const int Past = 8;
+
+    /// <summary>
+    /// A decode step of com.microsoft MultiHeadAttention as onnxruntime GenAI exports it (phi-3.5 q4f16): one query row over past
+    /// key / value [B, H, P, D] plus the new row, and an additive attention bias [B, 1, 1, P + 1] tiled over the heads to [B, H, 1, P + 1].
+    /// </summary>
+    private static TestModel DecodeStep()
+    {
+        const int t = Past + 1;
+        return new TestModel().Opset(17).Input("q", "N", 1, W).Input("k", "N", 1, W).Input("v", "N", 1, W).Input("m", "N", 1, 1, t)
+            .Input("pk", "N", H, Past, D).Input("pv", "N", H, Past, D)
+            .Output("y", "N", 1, W).Output("presentK", "N", H, t, D).Output("presentV", "N", H, t, D)
+            .InitI64("reps", [4], 1, H, 1, 1)
+            .Node("Tile", ["m", "reps"], ["bias"])
+            .ContribNode("MultiHeadAttention", ["q", "k", "v", "", "", "bias", "pk", "pv"], ["y", "presentK", "presentV"],
+                TestModel.Attr("num_heads", H), TestModel.AttrF("scale", 0.3f));
+    }
+
+    /// <summary>The head-tiled bias of a MultiHeadAttention decode step is read once per key row: the step takes the fused op.</summary>
+    [Fact]
+    public void MultiHeadAttention_HeadTiledBias_IsFused()
+    {
+        var ops = Ops(DecodeStep().Build()).ToList();
+        Assert.Contains("Attention", ops);
+        Assert.DoesNotContain("Softmax", ops);
+        Assert.DoesNotContain("BatchMatMul", ops);
+    }
+
+    /// <summary>The fused decode step computes what the elementary form computes, at one and two sequences, masked keys included.</summary>
+    [Theory]
+    [InlineData("cpu", 1)]
+    [InlineData("cpu", 2)]
+    [InlineData("gpu", 1)]
+    [InlineData("gpu", 2)]
+    public void MultiHeadAttention_HeadTiledBias_MatchesElementary(string provider, int batch)
+    {
+        var device = Providers.Get(provider);
+        const int t = Past + 1;
+        List<float[]> inputs =
+        [
+            Rnd(batch * W, 21), Rnd(batch * W, 22), Rnd(batch * W, 23),
+            [.. Enumerable.Range(0, batch * t).Select(i => i % t == (i / t) + 1 ? -65504f : 0f)],
+            Rnd(batch * H * Past * D, 24), Rnd(batch * H * Past * D, 25),
+        ];
+        string path = Path.Combine(Path.GetTempPath(), $"sl-attn-mha-{Guid.NewGuid():N}.onnx");
+        File.WriteAllBytes(path, DecodeStep().ToBytes());
+        try
+        {
+            var fused = OnnxExec.Run(path, new OnnxImportOptions(), device, batch, inputs);
+            var plain = OnnxExec.Run(path, new OnnxImportOptions { FuseAttention = false }, device, batch, inputs);
+            Assert.Equal(plain.Outputs.Length, fused.Outputs.Length);
+            for (int o = 0; o < fused.Outputs.Length; o++)
+            {
+                var a = fused.Outputs[o];
+                var b = plain.Outputs[o];
+                Assert.Equal(b.Length, a.Length);
+                for (int i = 0; i < a.Length; i++)
+                {
+                    Assert.True(Math.Abs(a[i] - b[i]) <= 1e-5 + 1e-5 * Math.Abs(b[i]), $"output {o} [{i}] fused {a[i]} vs elementary {b[i]}");
+                }
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static float[] Rnd(int n, int seed)
     {
         var r = new Random(seed);

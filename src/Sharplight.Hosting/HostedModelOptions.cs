@@ -80,6 +80,24 @@ public sealed class HostedModelOptions
     /// <summary>With <see cref="ExpertsOnDisk"/>: GiB of host memory for the cache of experts read from disk; null = sized from the free host memory.</summary>
     public double? ExpertCacheGiB { get; set; }
 
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>); null =
+    /// <see cref="HostedModelDefaults.ExpertReadDepth"/>.
+    /// </summary>
+    public int? ExpertReadDepth { get; set; }
+
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: routed layers ahead whose experts are predicted and read ahead, 0, 1 or 2
+    /// (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>); null = <see cref="HostedModelDefaults.ExpertPredictionLayers"/>.
+    /// </summary>
+    public int? ExpertPredictionLayers { get; set; }
+
+    /// <summary>
+    /// Precision of the products of f32-weight matmuls, convolutions and attention (<c>strict</c>, <c>fast</c>, <c>full</c>;
+    /// <see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>); null = <see cref="HostedModelDefaults.MatrixPrecision"/>.
+    /// </summary>
+    public Runtime.MatrixPrecision? MatrixPrecision { get; set; }
+
     /// <summary>Unload after this many idle seconds (zero or less: never); null = the host's timeout.</summary>
     public double? IdleTimeoutSeconds { get; set; }
 
@@ -89,6 +107,13 @@ public sealed class HostedModelOptions
     /// worker serves its own copy of the same model. Null or empty: the model runs on this machine only.
     /// </summary>
     public IList<string>? Workers { get; set; }
+
+    /// <summary>
+    /// Chat models: decode micro-batches, scheduler lanes that each step their share of the slots as soon as their previous step returned, so
+    /// over <see cref="Workers"/> the pipeline stages work on several batches at once (<see cref="Llm.Serving.Hosting.ChatModelOptions.MicroBatches"/>).
+    /// Null: <see cref="HostedModelDefaults.MicroBatches"/>.
+    /// </summary>
+    public int? MicroBatches { get; set; }
 
     /// <summary>Free text shown in listings (default: the path).</summary>
     public string? Description { get; set; }

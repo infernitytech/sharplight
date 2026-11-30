@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Logging;
 using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
+using Sharplight.ModelFeed;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Platform;
 using Sharplight.Studio.Services.Library;
@@ -88,6 +90,50 @@ public sealed class FeedViewTests
     });
 
     [Fact]
+    public Task FeedList_Ratings_RenderInTheListAndTheDetails() => HeadlessApp.RunAsync(async () =>
+    {
+        var sink = new BindingErrorSink();
+        Logger.Sink = sink;
+        using var rig = new FeedCatalogTests.Rig();
+        static Func<PackageManifest, PackageManifest> Rated(string variant, PackageRatings? ratings) => manifest => manifest with
+        {
+            Group = new PackageGroup { Id = "rated", Variant = variant, Size = manifest.PrimaryFile!.Size, Recommended = variant == "q4" },
+            Ratings = ratings,
+        };
+        string[] staged =
+        [
+            await rig.Feed.StageAsync("rated.q8", "1.0.0", customize: Rated("q8", new PackageRatings { Quality = 87.5, Speed = 3, Note = "Close to the anchor." })),
+            await rig.Feed.StageAsync("rated.q4", "1.0.0", customize: Rated("q4", new PackageRatings { Quality = 84, Speed = 4 })),
+            await rig.Feed.StageAsync("plain", "1.0.0"),
+        ];
+        await rig.Feed.Publisher.PublishAsync(rig.Feed.Folder, staged, rig.Feed.FeedKey, new() { Channel = FeedChannels.Stable }, TestContext.Current.CancellationToken);
+        new ThemeService(Application.Current!).Apply(AppTheme.Dark, "Violet");
+        var viewModel = new MainWindowViewModel(rig.All);
+        var window = new MainWindow { DataContext = viewModel, Width = 1440, Height = 900 };
+        window.Show();
+        try
+        {
+            await viewModel.NavigateAsync(viewModel.Models);
+            viewModel.Models.SelectedTab = ModelsPageViewModel.DiscoverTab;
+            var feed = viewModel.Models.Discover.Feed;
+            viewModel.Models.Discover.ShowFeedCommand.Execute(null);
+            await feed.LoadAsync();
+            await HeadlessApp.WaitForAsync(window, () => feed.Entries.Count == 3);
+            feed.Selected = feed.Entries.Single(package => package.Id == "rated.q8");
+            await AssertLayoutAsync(window, "feed ratings", "discover-feed-ratings");
+            feed.SortByQuality = true;
+            Assert.Equal(["rated.q8", "rated.q4", "plain"], feed.Entries.Select(package => package.Id));
+            feed.Selected = feed.Entries.Single(package => package.Id == "plain");
+            await AssertLayoutAsync(window, "feed without ratings");
+            Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages));
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
     public Task FeedList_OfflineBanner_RendersInsideThePage() => HeadlessApp.RunAsync(async () =>
     {
         var sink = new BindingErrorSink();
@@ -148,6 +194,10 @@ public sealed class FeedViewTests
             Assert.True(entry.IsFromFeed);
             Assert.Equal("Feed 1.0.0", entry.FeedText);
             Assert.Equal("Update 1.1.0", entry.FeedUpdateText);
+            // The feed's ratings badge of the installed package, next to its other badges.
+            entry.Ratings = new RatingsViewModel(new PackageRatings { Quality = 87.5, Speed = 3, Note = "Close to the anchor." });
+            await HeadlessApp.RenderAsync(window);
+            Assert.Same(entry.Ratings, Assert.Single(window.GetVisualDescendants().OfType<RatingsBadgeView>(), badge => badge.IsEffectivelyVisible).DataContext);
             await AssertLayoutAsync(window, "library update", "library-feed-update");
 
             models.Library.UpdateFromFeedCommand.Execute(entry);

@@ -347,3 +347,51 @@ void reduce(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Reduc
     }
 }
 #endif
+
+#ifdef KERNEL_SOFTMAX_WSUM
+// ---------------------------------------------------------------------------------------------
+// Softmax-weighted sum (#425): y[o] = sum_k softmax_k(x[o, k] * SCALE) * v[o, k], the Softmax, the Mul and the ReduceSum over
+// the softmax axis of a convex combination (RAFT's mask upsampling) in one pass. One thread per output; dims of extent 1 are
+// dropped, the outermost may be symbolic (the quotient). The probabilities and the products are formed as softmax and Mul do,
+// the sum runs in k order.
+// Macros: WN (output dims), WSH (output shape), WXS / WVS (x / v strides per output dim, 0 = broadcast), WK (softmax length),
+//   WXK / WVK (x / v strides along it), SCALE
+struct SoftmaxWsumParams { float* x; float* v; float* y; uint nOut; };
+static const int W_SH[WN] = { WSH };
+static const int W_XS[WN] = { WXS };
+static const int W_VS[WN] = { WVS };
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void softmax_wsum(uint3 dtid : SV_DispatchThreadID, uniform SoftmaxWsumParams p)
+{
+    uint o = dtid.x;
+    if (o >= p.nOut) return;
+    uint rem = o;
+    uint64_t xo = 0, vo = 0;
+    [ForceUnroll]
+    for (int d = WN - 1; d >= 0; d--)
+    {
+        uint c;
+        if (d > 0) { c = rem % uint(W_SH[d]); rem /= uint(W_SH[d]); } else c = rem;
+        xo += uint64_t(c) * uint64_t(W_XS[d]);
+        vo += uint64_t(c) * uint64_t(W_VS[d]);
+    }
+    float xs[WK];
+    float m = -3.4028235e38;
+    [ForceUnroll]
+    for (int k = 0; k < WK; k++)
+    {
+        xs[k] = p.x[xo + uint64_t(k) * uint64_t(WXK)] * SCALE;
+        m = max(m, xs[k]);
+    }
+    float s = 0;
+    [ForceUnroll]
+    for (int k = 0; k < WK; k++) s += exp(xs[k] - m);
+    float inv = 1.0 / s;
+    float acc = 0;
+    [ForceUnroll]
+    for (int k = 0; k < WK; k++) acc += (exp(xs[k] - m) * inv) * p.v[vo + uint64_t(k) * uint64_t(WVK)];
+    p.y[o] = acc;
+}
+#endif

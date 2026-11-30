@@ -238,6 +238,12 @@ public sealed partial class GraphLowerer
 
     private void LowerAttentionPlan(AttentionPlan plan)
     {
+        if (DisentangledFlash(plan))
+        {
+            EmitDisentangledFlashAttention(plan);
+            return;
+        }
+
         if (plan.Selection is not null || plan.Compressed is not null || plan.RelativeBias is not null || plan.Disentangled is not null || plan.Sinks is { Rank: 2 })
         {
             // The relative biases and per-row sinks are read by the per-(head, query) kernel only.
@@ -310,6 +316,11 @@ public sealed partial class GraphLowerer
             if (slice == 0 && decode is not null)
             {
                 var decodeMacros = arrivals is null ? decode.Macros : new Dictionary<string, string>(decode.Macros) { ["DEC_FUSED_COMBINE"] = "1" };
+                if (arrivals is not null && _opt.Target == ShaderTarget.SpirV)
+                {
+                    decodeMacros[SlangCompiler.VulkanMemoryModelMacro] = "1";   // the partials cross workgroups: coherent accesses
+                }
+
                 Func<Bindings, Grid> decodeGrid = b => new Grid((uint)decode.Groups, (uint)Rows(b, q), (uint)decode.MaxSplits(Rows(b, q)));
                 var decodeKernel = DecodeKernel(plan, decode, decodeMacros, arrivals is not null);
                 variants.Add(new KernelVariant(decode.When, decodeKernel, decodeGrid));
@@ -767,12 +778,13 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Whether flash attention runs the encoder kernel <c>fe</c> (64 queries per workgroup, each subgroup keeping its query
     /// fragments and output accumulators in registers): plain bidirectional attention over f32 or f16 K/V (an optional
-    /// additive mask, batched or cross form) with padded head sizes up to 128, unless <c>SHARPLIGHT_ATTN_FE=0</c>.
+    /// additive mask, batched or cross form, packed sequences in spans, DeBERTa's disentangled bias) with padded head sizes up to 128,
+    /// unless <c>SHARPLIGHT_ATTN_FE=0</c>.
     /// </summary>
     private bool EncoderFlash(AttentionPlan plan)
     {
         var a = plan.Node.Attributes;
-        bool plain = plan.Full && plan.Spans is null && plan.Sinks is null && plan.Runs is null && plan.Selection is null
+        bool plain = plan.Full && (plan.Spans is null || (!plan.Cross && plan.SequenceRows == 0)) && plan.Sinks is null && plan.Runs is null && plan.Selection is null
                      && a.Get("window", 0) == 0 && !a.Get("causal", false) && a.Get("softcap", 0f) <= 0
                      && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null;
         return DiagnosticSwitches.AttentionEncoderFlash && plain && FlashTileFits(plan) && !SmallFragments;
@@ -907,8 +919,9 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Whether bidirectional attention on a device without the tensor-core flash kernels runs the f32 encoder flash kernel
-    /// <c>fes</c> (64 queries per workgroup, one per thread, K/V tiles shared): the forms <c>fe</c> serves (see
-    /// <see cref="EncoderFlash"/>) with head sizes that are multiples of 8 up to 64, unless <c>SHARPLIGHT_ATTN_FES=0</c>.
+    /// <c>fes</c> (64 queries per workgroup, <see cref="SimtFlashLanes"/> lanes per query, K/V tiles shared): the forms <c>fe</c> serves
+    /// (see <see cref="EncoderFlash"/>) with head sizes that are multiples of 8 up to 64, multiples of 8 up to 128 (two lanes per query)
+    /// and of 16 up to 256 (four lanes) where the device has subgroup operations, unless <c>SHARPLIGHT_ATTN_FES=0</c>.
     /// The per-query kernel re-reads every key for each query (vit-base on an integrated GPU: 16.5 ms per layer).
     /// </summary>
     private bool SimtEncoderFlash(AttentionPlan plan)
@@ -918,16 +931,38 @@ public sealed partial class GraphLowerer
                      && a.Get("window", 0) == 0 && !a.Get("causal", false) && a.Get("softcap", 0f) <= 0
                      && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null;
         bool kv = (plan.K.Type == DataType.F32 || plan.K.Type == DataType.F16) && plan.V.Type == plan.K.Type;
-        long sharedBytes = 32 * (plan.D + plan.DV) * 4;
-        return DiagnosticSwitches.AttentionSimtFlash && plain && kv && plan.HQ % plan.HKV == 0 && plan.D % 8 == 0 && plan.DV % 8 == 0
-               && plan.D <= 64 && plan.DV <= 64 && sharedBytes <= _opt.MaxSharedMemory;
+        int lanes = SimtFlashLanes(plan);
+        // Several lanes per query sum their partial scores by subgroup shuffles: the subgroup must hold a query's lanes.
+        bool lanesFit = lanes == 1 || (_opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize >= lanes);
+        long sharedBytes = SimtFlashKeys(plan) * (plan.D + plan.DV) * 4;
+        return DiagnosticSwitches.AttentionSimtFlash && plain && kv && plan.HQ % plan.HKV == 0 && plan.D % (4 * lanes) == 0
+               && plan.D % 8 == 0 && plan.DV % (4 * lanes) == 0 && plan.DV % 8 == 0 && plan.D <= 256 && plan.DV <= 256 && lanesFit
+               && sharedBytes <= _opt.MaxSharedMemory;
     }
+
+    /// <summary>
+    /// Lanes per query of <c>fes</c> (<c>FS_DS</c>): 1 for head sizes up to 64, 2 up to 128, 4 up to 256, so every lane keeps at most
+    /// 16 float4s of the query and of the output accumulators in registers.
+    /// </summary>
+    private static int SimtFlashLanes(AttentionPlan plan)
+    {
+        long d = Math.Max(plan.D, plan.DV);
+        return d <= 64 ? 1 : d <= 128 ? 2 : 4;
+    }
+
+    /// <summary>Keys per K/V tile of <c>fes</c> (<c>FS_BC</c>): 32, 16 above D + DV = 256 (the tiles stay within 32 KiB).</summary>
+    private static long SimtFlashKeys(AttentionPlan plan) => plan.D + plan.DV > 256 ? 16 : 32;
 
     /// <summary>The <c>fes</c> variant (see <see cref="SimtEncoderFlash"/>): grid (heads, 64-query blocks, sequences x key ranges).</summary>
     private KernelVariant SimtFlashVariant(AttentionPlan plan, int keySplits)
     {
         var q = plan.Q;
-        var macros = new Dictionary<string, string>(plan.Macros) { ["FA_KSPLIT"] = keySplits.ToString(CultureInfo.InvariantCulture) };
+        var macros = new Dictionary<string, string>(plan.Macros)
+        {
+            ["FA_KSPLIT"] = keySplits.ToString(CultureInfo.InvariantCulture),
+            ["FS_DS"] = SimtFlashLanes(plan).ToString(CultureInfo.InvariantCulture),
+            ["FS_BC"] = SimtFlashKeys(plan).ToString(CultureInfo.InvariantCulture),
+        };
         var kernel = Lib("attention.slang", "fes", macros);
         if (plan.SequenceRows > 0)
         {
@@ -1157,6 +1192,41 @@ public sealed partial class GraphLowerer
 
         long bytes = partials * plan.HQ * (plan.DV + 4) * 4;   // DEC_PS floats per partial
         return AttentionScratch(bytes);
+    }
+
+    /// <summary>
+    /// Whether attention with a disentangled bias (DeBERTa, see <see cref="DisentangledAttention"/>) runs on <c>fe</c> where
+    /// <see cref="EncoderFlash"/> applies, else on <c>fa</c> (DIS_BIAS: the
+    /// bias added to each visible score of the softmax pass): bidirectional self-attention over one sequence or packed spans, where
+    /// flash attention applies, unless <c>SHARPLIGHT_ATTN_DIS_FLASH=0</c>.
+    /// </summary>
+    private bool DisentangledFlash(AttentionPlan plan)
+        => plan.Disentangled is not null && DiagnosticSwitches.AttentionDisentangledFlash && plan.Full && !plan.Cross && plan.SequenceRows == 0
+           && plan.Runs is null && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null && plan.Sinks is null
+           && plan.Node.Attributes.Get("softcap", 0f) <= 0 && CanUseFlashAttention(plan);
+
+    /// <summary>
+    /// Disentangled attention on <c>fe</c> or <c>fa</c> (see <see cref="DisentangledFlash"/>): one launch over all rows, without key splits;
+    /// passes of few rows take the per-(head, query) kernel.
+    /// </summary>
+    private void EmitDisentangledFlashAttention(AttentionPlan plan)
+    {
+        var q = plan.Q;
+        var scalar = Always(Lib("attention.slang", "main", plan.Macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)));
+        if (EncoderFlash(plan))
+        {
+            EmitAttentionLaunch(plan, [FlashVariant(plan, keySplits: 1), scalar], plan.Output, 0, split: false);
+            return;
+        }
+
+        var macros = new Dictionary<string, string>(plan.Macros) { ["FA_SPLIT"] = SplitFlash(plan) ? "1" : "0", ["FA_KSPLIT"] = "1" };
+        if (SmallFragments)
+        {
+            macros["FA_FRAG8"] = "1";
+        }
+
+        var flash = new KernelVariant(FlashWhen(plan), Lib("attention.slang", "fa", macros), b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), 32), 1));
+        EmitAttentionLaunch(plan, [flash, scalar], plan.Output, 0, split: false);
     }
 
     /// <summary>

@@ -37,7 +37,7 @@ internal static class Env
     /// <summary>CPU provider device slot (always available).</summary>
     public static DeviceSlot Cpu()
     {
-        var p = new CpuExecutionProvider();
+        var p = new CpuProvider();
         return new DeviceSlot { Device = p.OpenDevice(p.GetDevices()[0]) };
     }
 

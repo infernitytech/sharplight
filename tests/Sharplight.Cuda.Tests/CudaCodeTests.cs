@@ -4,6 +4,7 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
 using Sharplight.Tensors;
+using Sharplight.Tests;
 using Sharplight.Vulkan.Tests;
 
 namespace Sharplight.Cuda.Tests;
@@ -234,7 +235,7 @@ public sealed class CudaCodeTests
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
-        var cpuProvider = new Cpu.CpuExecutionProvider();
+        var cpuProvider = new Cpu.CpuProvider();
 
         var expected = RunBlock(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]));
         var actual = RunBlock(provider.OpenDevice(provider.GetDevices()[0]));
@@ -253,7 +254,7 @@ public sealed class CudaCodeTests
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.LibraryGemm), "cuBLASLt is not installed (Sharplight.Cuda.Blas or SHARPLIGHT_CUDA_BLAS_DIR).");
-        var cpuProvider = new Cpu.CpuExecutionProvider();
+        var cpuProvider = new Cpu.CpuProvider();
 
         // 300 rows (library from 256) of a bf16 projection (stored as f16 for the library); x is rounded to f16 as for the generated GEMMs.
         // The hand-written f16 GEMM is preferred over the library where both exist: switch it off to reach the library.
@@ -285,7 +286,7 @@ public sealed class CudaCodeTests
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmF16), "The GPU has no hand-written f16 GEMM (compute capability below 8.0).");
-        var cpuProvider = new Cpu.CpuExecutionProvider();
+        var cpuProvider = new Cpu.CpuProvider();
 
         // Rows from 256 run the hand-written GEMM (single, or dual with the SiLU·mul epilogue) on the f16 copies of x and W.
         var expected = RunProjection(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), rows, swiglu);
@@ -317,7 +318,7 @@ public sealed class CudaCodeTests
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmFp8), "The GPU has no hand-written FP8 GEMM (compute capability below 8.9).");
-        var cpuProvider = new Cpu.CpuExecutionProvider();
+        var cpuProvider = new Cpu.CpuProvider();
 
         // From 32 rows the hand-written GEMM serves (its decode form, 64-row weight tiles, at 40 and 64 rows; 64-row tiles at 100 rows, 128-row tiles at 700 dual and 1500 for these shapes on
         // 82 SMs; the 128-row tiles take the tensor-copy form where the GPU has it, and a dual pair there takes its single GEMMs' 64-row
@@ -363,7 +364,7 @@ public sealed class CudaCodeTests
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmMoe), "The GPU has no hand-written grouped MXFP4 GEMM (compute capability below 8.0).");
-        var cpuProvider = new Cpu.CpuExecutionProvider();
+        var cpuProvider = new Cpu.CpuProvider();
 
         // A gpt-oss-style expert block on MXFP4 experts: 8 routed rows per expert on average (the 32-row decode tiles, 128-row dual
         // tiles at four stages), 20 (the short 64-row tiles, two blocks per
@@ -517,7 +518,7 @@ public sealed class CudaCodeTests
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmFp8), "The GPU has no hand-written FP8 GEMM (compute capability below 8.9).");
-        var cpuProvider = new Cpu.CpuExecutionProvider();
+        var cpuProvider = new Cpu.CpuProvider();
 
         // Three FP8 projections of the same activations (q / k / v: 512 + 128 + 128 outputs) at decode sizes run as one multi-output
         // launch of the hand-written GEMM's decode form (32-row token tiles up to 32 rows), each 64-row weight tile in one member's
@@ -560,7 +561,7 @@ public sealed class CudaCodeTests
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmF16), "The GPU has no hand-written f16 GEMM (compute capability below 8.0).");
-        var cpuProvider = new Cpu.CpuExecutionProvider();
+        var cpuProvider = new Cpu.CpuProvider();
 
         // bf16 projections with bias rows at decode sizes (one projection, or q / k / v: 2048 + 256 + 256 outputs) run on the decode form
         // of the hand-written f16 GEMM (no K split; the multi-output form's weight tiles each in one member's matrix), the bias in the store.
@@ -598,7 +599,7 @@ public sealed class CudaCodeTests
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmKQuant), "The GPU has no hand-written K-quant GEMM (compute capability below 8.0).");
-        var cpuProvider = new Cpu.CpuExecutionProvider();
+        var cpuProvider = new Cpu.CpuProvider();
 
         // K-quant projections with bias rows at decode sizes (9-64 rows: one or two token tiles, with a K split) on the hand-written
         // K-quant decode GEMM: K = 1280 (five superblocks; Q6_K rows of 1050 bytes, so its blocks start at any even byte) and 336
@@ -625,6 +626,107 @@ public sealed class CudaCodeTests
         }
     }
 
+    /// <summary>
+    /// q / k / v projections of one K-quant format on the hand-written int8 MMA GEMM (<c>gemm_mmq_native.cu</c>, 65+ rows on Ada) run as
+    /// one multi-output launch (MQN_MULTI), each member with the K split its own launch takes in the group. The widest member keeps its
+    /// own split, so its product is bit-identical to the same projection compiled alone. The others are bit-identical where the group's
+    /// split equals their own (K = 512: never split), and otherwise within the split's rounding. Every product is close to the
+    /// CPU's. Biases (as for Qwen2) run after the multi-output launch.
+    /// </summary>
+    [Theory]
+    [InlineData("q4_k", 100, 512, false)]
+    [InlineData("q4_k", 300, 512, true)]
+    [InlineData("q6_k", 200, 512, false)]
+    [InlineData("q8_0", 160, 512, false)]
+    [InlineData("q5_k", 512, 4096, false)]
+    [InlineData("q4_k", 512, 4096, true)]
+    [InlineData("q4_k", 130, 4096, false)]
+    public void NativeMmqMultiGemmMatchesItsMembers(string format, int rows, int k, bool bias)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred), "The GPU does not prefer the int8 MMA GEMM (GeForce Ada).");
+        var type = DataType.Get(format);
+        // q / k / v widths of a 4:1 grouped attention; the last member's width is not a multiple of the 128-row column tiles.
+        int[] widths = k == 512 ? [1024, 256, 208] : [4096, 1024, 1024];
+        var together = RunMmqProjections(provider.OpenDevice(info), rows, k, type, widths, bias, [0, 1, 2]);
+        var cpuProvider = new Cpu.CpuProvider();
+        var cpu = RunMmqProjections(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), rows, k, type, widths, bias, [0, 1, 2]);
+        for (int o = 0; o < widths.Length; o++)
+        {
+            var alone = RunMmqProjections(provider.OpenDevice(info), rows, k, type, widths, bias, [o])[0];
+            bool sameSplit = k == 512 || o == 0;
+            double scale = cpu[o].Max(MathF.Abs);
+            for (int i = 0; i < alone.Length; i++)
+            {
+                if (sameSplit)
+                {
+                    Assert.True(BitConverter.SingleToInt32Bits(alone[i]) == BitConverter.SingleToInt32Bits(together[o][i]),
+                        $"y{o}[{i}]: {together[o][i]} vs {alone[i]} alone");
+                }
+                else
+                {
+                    Assert.True(Math.Abs(alone[i] - together[o][i]) <= 1e-5 * scale, $"y{o}[{i}]: {together[o][i]} vs {alone[i]} alone");
+                }
+
+                // 8-bit activations on the GPU against the CPU's products.
+                Assert.True(Math.Abs(cpu[o][i] - together[o][i]) <= 2e-2 * scale, $"y{o}[{i}]: {together[o][i]} vs the CPU's {cpu[o][i]}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The projections <paramref name="members"/> of <see cref="NativeMmqMultiGemmMatchesItsMembers"/> on one device (the same weights,
+    /// bias rows and activations whichever members a graph holds).
+    /// </summary>
+    private static float[][] RunMmqProjections(IComputeDevice device, int rows, int k, DataType type, int[] widths, bool bias, int[] members)
+    {
+        using (device)
+        {
+            var tg = new TG("cuda-mmq-multi-gemm");
+            // The projections read a norm's output (arena rows, so they share one q8_1 copy), as in an attention layer.
+            var x = tg.B.RmsNorm(tg.InF("x", TG.T, k), tg.W("norm", DataType.F32, new Shape(k), Rnd.WeightBytes(DataType.F32, k, 60, 1f)), 1e-6f);
+            foreach (int o in members)
+            {
+                var w = tg.W("w" + o, type, new Shape(widths[o], k), Rnd.WeightBytes(type, (long)widths[o] * k, 70 + o, 0.05f));
+                var y = tg.B.MatMul(x, w);
+                if (bias)
+                {
+                    y = tg.B.Add(y, tg.W("b" + o, DataType.F32, new Shape(widths[o]), Rnd.WeightBytes(DataType.F32, widths[o], 80 + o, 0.5f)));
+                }
+
+                tg.B.Output("y" + o, y);
+            }
+
+            var graph = tg.B.Build();
+            using var model = CompiledModel.Compile(graph, new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 512, ContextLength = 512 },
+                ReservePerDevice = 0,
+            });
+            var input = new float[rows * k];
+            for (int i = 0; i < input.Length; i++)
+            {
+                input[i] = MathF.Sin(i * 0.37f) + 0.3f * MathF.Cos(i * 0.011f);
+            }
+
+            model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
+            var parameters = new RunParameters();
+            parameters.Symbols["T"] = rows;
+            model.Run(parameters);
+            var outputs = new float[members.Length][];
+            for (int i = 0; i < members.Length; i++)
+            {
+                outputs[i] = new float[rows * widths[members[i]]];
+                model.GetOutput<float>("y" + members[i], outputs[i]);
+            }
+
+            return outputs;
+        }
+    }
+
     [Theory]
     [InlineData(64, 0, true)]
     [InlineData(64, 100, true)]
@@ -645,7 +747,7 @@ public sealed class CudaCodeTests
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeAttention), "The GPU has no hand-written flash attention (compute capability below 8.0).");
-        var cpuProvider = new Cpu.CpuExecutionProvider();
+        var cpuProvider = new Cpu.CpuProvider();
 
         // Prompt chunks of 150, 70 and 5 queries against the f16 cache of the earlier ones (8 query heads on 2 KV heads): partial query
         // and key tiles, the diagonal and, with a window, the tiles before it; the generated flash kernel serves the same attention
@@ -831,7 +933,7 @@ public sealed class CudaCodeTests
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmMoe), "The GPU has no hand-written grouped MXFP4 GEMM (compute capability below 8.0).");
-        var cpuProvider = new Cpu.CpuExecutionProvider();
+        var cpuProvider = new Cpu.CpuProvider();
 
         var expected = RunExpertBlocks(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), tokens);
         var actual = RunExpertBlocks(provider.OpenDevice(info), tokens);
@@ -1012,7 +1114,7 @@ public sealed class CudaCodeTests
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
-        var cpuProvider = new Cpu.CpuExecutionProvider();
+        var cpuProvider = new Cpu.CpuProvider();
 
         // silu(x · Wgᵀ) · (x · Wuᵀ) (or gelu_tanh) with K-quant weights [n, 512] past the matvec: the skinny GEMM's dual form leaves these
         // batches to the K-quant decode GEMM's dual form (the product in its store); 1000 outputs end in a partial 32-output tile.

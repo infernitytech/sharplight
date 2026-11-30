@@ -82,6 +82,9 @@ internal sealed partial class FeedPackageViewModel : ObservableObject
         Summary.Group?.Quality is { } quality ? $"{quality}{(Summary.Group.Reference is { } reference ? $" vs {reference}" : "")}{(Summary.Group.QualityNote is { } note ? $": {note}" : "")}" : null,
     }.Where(part => !string.IsNullOrEmpty(part)));
 
+    /// <summary>The feed's informal ratings (docs/model-feed.md "Ratings"); empty when the package is not rated. Hints only: nothing is gated on them.</summary>
+    public RatingsViewModel Ratings => field ??= new RatingsViewModel(Summary.Ratings);
+
     /// <summary>The model this package is a variant of (the feed's group id, else the package id): variants of one model are listed together.</summary>
     public string ModelId => Summary.Group?.Id ?? Summary.Id;
 

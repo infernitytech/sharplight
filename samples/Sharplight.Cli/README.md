@@ -44,13 +44,18 @@ dotnet run -c Release --project samples/Sharplight.Cli -- $M --save qwen3-0.6b.s
 
 | Option | Meaning |
 | --- | --- |
-| `--cpu`, `--device N` | Provider and device index (default: first GPU). |
+| `--cpu`, `--device N` | Provider and device index, as `--devices` lists them (default: the first discrete GPU, else the first GPU). |
 | `--ctx`, `--batch` | Context length (4096) and rows per forward pass (512). |
 | `--split a,b`, `--gpu-mem GiB` | Open the device once per weight and cap each slot's memory (multi-device pipeline testing). |
 | `--cpu-offload` | Run layers that do not fit, and unsupported ops, on the CPU. |
 | `--experts-on-disk` | With `--cpu-offload`: routed experts that fit neither the GPU nor host memory stay in the model file and are read on demand (MoE models larger than RAM + VRAM; see docs/hardware.md). With `--cpu`, `--gpu-mem` caps the CPU's own share and the rest of the experts go to disk. |
 | `--expert-cache <size>` | With `--experts-on-disk`: host memory for the cache of experts read from disk (default: from the free host memory). |
+| `--expert-read-depth N`, `--expert-predict 0\|1\|2` | With `--experts-on-disk`: reads of experts in flight at most (default: the reader's own, widened up to 64 on high-latency storage); routed layers whose experts are predicted and read ahead (0 none, 1 default, 2 for slow drives). The `SHARPLIGHT_EXPERT_READ_DEPTH` / `SHARPLIGHT_EXPERT_PREDICT(_AHEAD)` toggles override them. |
+| `--matrix-precision strict\|fast\|full` | Precision of f32-weight matmul, conv and attention products: `strict` (default, f32-accurate), `fast` (TF32-class, opt-in), `full` (f32-accurate activations on f16 / bf16 weights too). `SHARPLIGHT_MATRIX_PRECISION` overrides it. |
+| `--threads N` | Threads of the CPU kernels (`--cpu`, `--cpu-offload`; default one per logical processor). |
+| `--segment-timing` | Time every segment's runs; `--bench` prints them per step (as `SHARPLIGHT_SEGMENT_TIMING=1`). |
 | `--disable-features a,b` | Never use these device features (e.g. `matrix_f16`); for fallback testing. |
+| `--toggle NAME=VALUE` | Sets an engine feature toggle (a `SHARPLIGHT_*` switch, prefix optional); repeatable, wins over the environment variable and a `--config` file. Also on `run`, `serve`, `segment-worker` and `pull`. |
 | `--fp8-block-scaled on\|off` | Block-scaled FP8 (default `on`): models with block-scaled E4M3 weights run their prompt-sized products on the block-scaled MMA with power-of-two scales where the device has it (CUDA, compute capability 12.x; about 2 % more serving throughput, perplexity +0.3 to +0.8 %, vLLM's default form). `off` keeps the checkpoints' f32 scales ([docs/cuda.md](../../docs/cuda.md)). |
 | `-p`, `-n`, `--temp`, `--chat`, `--think` | Prompt, token limit, temperature (0 = greedy), chat template, thinking mode. |
 | `--image`, `--mmproj`, `--image-min-tokens`, `--image-max-tokens` | Image input. |
@@ -112,10 +117,10 @@ Python: `openai.OpenAI(base_url="http://localhost:8080/v1", api_key="x")` or `an
 | Option | Meaning |
 | --- | --- |
 | `<model>...`, `--model-name` | Models to serve: file paths, stored names or Hugging Face names (pulled if missing); `--model-name` sets the id the API reports for a single model (default: file name, or the name as given). |
-| `--model NAME=PATH[,key=value...]` | Another model; keys: `ctx`, `slots`, `batch`, `device` (`auto`, `cpu`, an index, a device id such as `vulkan:1`, several joined with `+` to split), `mmproj`, `template`, `lazy`, `pin`, `idle` (seconds), `offload`, `kind` (`chat`, `embedding`, `reranker`), `task` (a task kind, e.g. `time-series`: served on `/v1/timeseries/forecast`). Repeatable. |
+| `--model NAME=PATH[,key=value...]` | Another model; keys: `ctx`, `slots`, `batch`, `device` (`auto`, `cpu`, an index, a device id such as `vulkan:1`, several joined with `+` to split), `mmproj`, `template`, `lazy`, `pin`, `idle` (seconds), `offload`, `precision` (`strict`, `fast`, `full`), `expert-read-depth`, `expert-predict` (`0`, `1`, `2`), `kind` (`chat`, `embedding`, `reranker`), `task` (a task kind, e.g. `time-series`: served on `/v1/timeseries/forecast`). Repeatable. |
 | `--config FILE` | Hosting JSON ([docs/hosting.md](../../docs/hosting.md)). Command-line options win over file values. |
 | `--listen URL` (`--urls`), `--api openai\|anthropic\|both`, `--api-key K`, `--cors ORIGIN` | HTTP surface; keys also protect `/admin`. |
-| `--cpu`, `--device N`, `--ctx`, `--batch`, `--cpu-offload`, `--disable-features`, `--fp8-block-scaled` | Defaults for models without their own setting. |
+| `--cpu`, `--device N`, `--ctx`, `--batch`, `--cpu-offload`, `--experts-on-disk`, `--expert-read-depth`, `--expert-predict`, `--matrix-precision`, `--disable-features`, `--fp8-block-scaled` | Defaults for models without their own setting (`--threads` sets the host's `cpuThreads`). |
 | `--step-tokens N`, `--min-step-tokens N`, `--step-floor waves\|always\|full`, `--step-rows-per-sequence N` | Token budget of an engine step (default: the model's batch size); the floor of the load-adaptive budget while few sequences run (768; 0: always the whole budget); when the floor applies: `waves` (default) only while no sequence decodes, so the first prompts of a wave decode through shorter steps (lower TTFT and ITL tail at light load), `always` every step (the earlier default), `full` the whole budget while some sequence decodes; prompt rows per sequence holding a slot while some sequence decodes (48; larger: fewer, longer prompt steps, lower ITL p95, higher TTFT). |
 | `--slots N`, `--max-queue N`, `--prefill-chunk N` | Concurrent sequences per model (4), waiting requests before HTTP 429 (64), prompt rows per step (512). |
 | `--kv-tokens N`, `--kv-type T` | Paged KV cache: one pool of N tokens (K/M suffixes) shared by all slots, each growing to `--ctx` as needed, so many short chats fit in the memory of a few long ones; requests are admitted by free cache blocks, the newest running sequences are preempted and recomputed when the pool runs out, and common prompt prefixes are shared between requests. Default: each slot reserves `--ctx` tokens. KV element type f16 (default), f32, q8_0 or q4_0. See [docs/kv-cache.md](../../docs/kv-cache.md). |

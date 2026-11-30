@@ -1,0 +1,8 @@
+== -DK=12288 -DN=4096 -DTT=2048
+noepi    regs 230     535.1 us     352238 cycles/block
+noxepi   regs 202     454.7 us     310973 cycles/block
+nox      regs 250     711.6 us     472207 cycles/block
+raw      regs 254     796.7 us     491629 cycles/block
+staged   regs 234     885.8 us     557186 cycles/block
+unroll1  regs 218     822.3 us     496963 cycles/block
+unroll4  regs 255     790.5 us     513201 cycles/block

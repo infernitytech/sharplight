@@ -71,7 +71,9 @@ public static class ModelHostingJson
         target.Lazy = source.Lazy;
         target.LoadStartupModels = source.LoadStartupModels;
         target.OnDemand = source.OnDemand;
+        target.CpuThreads = source.CpuThreads;
         target.DisabledFeatures = [.. source.DisabledFeatures];
+        target.FeatureToggles = new(source.FeatureToggles, StringComparer.OrdinalIgnoreCase);
         target.Defaults = source.Defaults;
         target.Models = [.. source.Models];
     }

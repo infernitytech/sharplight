@@ -19,7 +19,7 @@
 //            significant bits per input, like TF32); the weights hold KTOT hi halves per output channel. A block keeps its
 //            scale across steps while the values fit it (split_b), so the products accumulate on the tensor cores like TF32's.
 // Same layout and macros as conv_gemm (conv.slang): x [N, C, H, W] strided (XS_*), w [O, CG, KH, KW] dense (WFMT
-// f32/f16/bf16), y dense [N, O, HO, WO]. SPLITK > 1 writes partials [SPLITK][N][O][HO*WO] for conv_splitk_reduce.
+// f32/f16/bf16), y [N, O, HO, WO] dense per batch item (Y_GAP, conv_epilogue.slang). SPLITK > 1 writes partials [SPLITK][N][O][HO*WO] for conv_splitk_reduce.
 // TAP_MAJOR = 1 (PARTS 4): the reduction runs tap-major, k = (kh * KW + kw) * CG + c (the host reorders the split weights); with
 // CG % 8 == 0 a staged item of 8 k is 8 channels of one input pixel, otherwise its position is stepped per value.
 // Extra macros: PARTS (1-3) FRAG_N (1 or 2 pixel fragments per subgroup) WARPS_M (1 or 2) A_VEC (K % 8 == 0: weights loaded in groups of 8) SPLITK KPS (K per split,
@@ -805,6 +805,9 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
             // a store would wait for it.
             float vs[8];
             uint64_t at[8];
+#if Y_GAP
+            uint64_t yGap[8];
+#endif
             bool inside[8];
             [ForceUnroll]
             for (uint e = 0; e < 8; e++)
@@ -827,6 +830,9 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
                 v /= p.ws[o];
 #endif
                 at[e] = outBase + uint64_t(n) * (O * HW) + uint64_t(o) * HW + pix;
+#if Y_GAP
+                yGap[e] = uint64_t(n) * Y_GAP;
+#endif
 #if SPLITK == 1
 #if HAS_BIAS
                 v += p.bias[o];
@@ -844,7 +850,11 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
             {
                 if (inside[e])
                 {
+#if Y_GAP
+                    p.y[at[e] + yGap[e]] = vs[e];
+#else
                     p.y[at[e]] = vs[e];
+#endif
                 }
             }
             GroupMemoryBarrierWithGroupSync();

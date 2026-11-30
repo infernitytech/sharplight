@@ -48,7 +48,7 @@ internal sealed unsafe class MatMulIdOp : CpuOp
     /// row-invariant dots (<c>SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS</c> overrides, for measurements).
     /// </summary>
     private static readonly int IntGemmMinItems =
-        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS"), out var v) && v > FusedRowsMax ? v : IntGemmMinItemsDefault;
+        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS"), out var v) && v > FusedRowsMax ? v : IntGemmMinItemsDefault;
 
     /// <summary>
     /// The expert GEMM threshold on every tile (#290, benchmarks §169.4: 6-8 items beat 16 by 3-8 % on granite-4.0-h-tiny prefill 64 / 128
@@ -108,6 +108,7 @@ internal sealed unsafe class MatMulIdOp : CpuOp
     private readonly bool _intGemm;
     private readonly bool _signs;
     private readonly int _group;
+    private readonly IntGemmChunkLayout _layout;
     private readonly Action<int> _body;
     private readonly Action<int> _packABody;
     private readonly Action<int> _intGemmBody;
@@ -212,6 +213,7 @@ internal sealed unsafe class MatMulIdOp : CpuOp
         _intGemm = _intDot && IntGemm.Enabled;
         _signs = IntGemm.NeedsSigns(_smallCodes);
         _group = IntGemm.GroupOf(fmt);
+        _layout = IntGemm.LayoutOf(fmt, _group, _signs);
         long maxItems = Math.Max(1, ids.MaxElements);
         _cnt = (int*)Mem.Alloc(_experts * sizeof(int), false);
         _start = (int*)Mem.Alloc(_experts * sizeof(int), false);
@@ -1075,7 +1077,7 @@ internal sealed unsafe class MatMulIdOp : CpuOp
             bool accumulate = kb > 0;
             for (int t = t0; t < t1; t++)
             {
-                var p = new IntGemm.Panels(aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, _signs);
+                var p = new IntGemm.Panels(aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, _signs, _layout);
                 IntGemm.Tile(p, stage + (long)(t - t0) * mr * nr, nr, accumulate);
             }
         }

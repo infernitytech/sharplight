@@ -317,9 +317,8 @@ public sealed partial class GraphLowerer
         string fusedLabel = fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]";
         var resArgs = epilogue?.Residual is { } resRef ? new KernelArg[] { Pointer(resRef) } : [];
         var resReads = epilogue?.Residual is { } resRead ? new[] { resRead } : [];
-        if (ChooseConvChannelsLast(n) is { } channelsLast)
+        if (ChooseConvChannelsLast(n) is { } channelsLast && LowerConvChannelsLast(n, nodes, fused, epilogue, channelsLast, fusedLabel))
         {
-            LowerConvChannelsLast(n, nodes, fused, epilogue, channelsLast, fusedLabel);
             return;
         }
 
@@ -365,6 +364,8 @@ public sealed partial class GraphLowerer
         var xr = x;
         var biasPtr = bias ?? x;
         string name = $"conv {n.Output.Name} [{C}→{O} {KH}x{KW} s{st[0]} g{G}] {w.Type}{fusedLabel}";
+        // A batch-strided concatenation slice (PlanConcatSlices): the kernels that store y add the gap between its batch items.
+        (string, object)[] gap = ConvOutputGap(y) is var yGap and > 0 ? [("Y_GAP", yGap)] : [];
 
         // Depthwise (channel multiplier OG) on float weights.
         if (G == C && CG == 1 && !w.Type.IsQuantized)
@@ -372,7 +373,7 @@ public sealed partial class GraphLowerer
             // Wide kernels: several outputs of a row per thread share the input row segments and weights (3x fewer loads for
             // 7x7; convnext-tiny b8's 7x7 depthwise convs 2x faster). 3x3 kernels gain nothing and lose threads at batch 1.
             long dwV = DiagnosticSwitches.ConvDwSingle || KW < 5 ? 1 : WO % 4 == 0 ? 4 : WO % 2 == 0 ? 2 : 1;
-            var k = ConvKernel("conv.slang", "conv_dw", Macros([.. common, ("DW_V", dwV)]), epilogue);
+            var k = ConvKernel("conv.slang", "conv_dw", Macros([.. common, .. gap, ("DW_V", dwV)]), epilogue);
             Emit(name, nodes, [Always(k, b => new Grid(Grid.Div(Rows(b, xr) * O * HW / dwV, 256)))],
                 [Pointer(x), Pointer(w), Pointer(biasPtr), Pointer(y), .. resArgs, CountArg(x, O * HW / dwV)],
                 [.. bias is null ? [x, w] : new[] { x, w, bias }, .. resReads], [y]);
@@ -382,7 +383,7 @@ public sealed partial class GraphLowerer
         // Few output channels (flow, depth and mask heads): the GEMM tiles would mostly compute padding.
         if (G == 1 && O <= ConvNarrowMaxOutputs && !w.Type.IsQuantized && !DiagnosticSwitches.NoNarrowConv)
         {
-            var k = ConvKernel("conv.slang", "conv_narrow", Macros(common), epilogue);
+            var k = ConvKernel("conv.slang", "conv_narrow", Macros([.. common, .. gap]), epilogue);
             Emit(name + " narrow", nodes, [Always(k, b => new Grid(Grid.Div(Rows(b, xr) * HW, 32)))],
                 [Pointer(x), Pointer(w), Pointer(biasPtr), Pointer(y), .. resArgs, CountArg(x, HW)],
                 [.. bias is null ? [x, w] : new[] { x, w, bias }, .. resReads], [y]);
@@ -407,7 +408,7 @@ public sealed partial class GraphLowerer
         {
             var t = cfg.Tile;
             var k = ConvKernel("conv.slang", "conv_gemm", Macros([.. common.Where(c => c.Item1 != "HAS_BIAS"), ("HAS_BIAS", bias is not null && !useWs),
-                ("BM", t.BM), ("BN", t.BN), ("BK", ConvBK), ("TM", t.TM), ("TN", t.TN), ("NT", t.NT), ("A_VEC", aVec), ("SPLITK", cfg.Split), ("KPS", cfg.Kps)]),
+                ("BM", t.BM), ("BN", t.BN), ("BK", ConvBK), ("TM", t.TM), ("TN", t.TN), ("NT", t.NT), ("A_VEC", aVec), ("SPLITK", cfg.Split), ("KPS", cfg.Kps), .. useWs ? [] : gap]),
                 useWs ? null : epilogue);
             return (k, Nv => new Grid(Grid.Div(Nv * HW, t.BN), Grid.Div(OG, t.BM), (uint)(G * cfg.Split)));
         });
@@ -422,7 +423,7 @@ public sealed partial class GraphLowerer
 
         var redVariants = ChooseVariants(x.Symbol, bound, choose, cfg =>
         {
-            var k = ConvKernel("conv.slang", "conv_splitk_reduce", Macros(("SPLITK", cfg.Split), ("O", O), ("HW", HW), ("HAS_BIAS", bias is not null)), epilogue);
+            var k = ConvKernel("conv.slang", "conv_splitk_reduce", Macros([("SPLITK", cfg.Split), ("O", O), ("HW", HW), ("HAS_BIAS", bias is not null), .. gap]), epilogue);
             return (k, Nv => new Grid(Grid.Div(Nv * O * HW, 256)));
         });
         Emit(name + " reduce", nodes, redVariants,
@@ -456,6 +457,12 @@ public sealed partial class GraphLowerer
     // ---- Reduce ------------------------------------------------------------------------------
     private void LowerReduce(Node n)
     {
+        if (_softmaxWeightedSums.TryGetValue(n, out var weighted))
+        {
+            LowerSoftmaxWeightedSum(n, weighted);
+            return;
+        }
+
         var x = AsF32(Ref(n.Inputs[0]), "reduce");
         var a = n.Attributes;
         var axes = a.Get<long[]>("axes").Select(ax => (int)(ax < 0 ? ax + x.Rank : ax)).ToHashSet();
@@ -511,6 +518,9 @@ public sealed partial class GraphLowerer
     /// <summary>Smallest K worth splitting across workgroups in bmm (each split keeps at least <see cref="BmmMinKPerSplit"/>).</summary>
     private const long BmmSplitMinK = 512;
 
+    /// <summary>Shared memory of a bmm tile (bmm.slang: As[BK][BM + 1], Bs[BK][BN + 1] floats).</summary>
+    private static long BmmSharedBytes(int bm, int bn, int bk) => 4L * bk * (bm + 1 + bn + 1);
+
     /// <summary>K values per bmm split at least.</summary>
     private const long BmmMinKPerSplit = 256;
 
@@ -562,7 +572,14 @@ public sealed partial class GraphLowerer
             long wgs32 = batches * ((mm + 31) / 32) * ((N + 31) / 32);
             // Small grids (attention P·V at batch 1: 12 heads x 7 x 2 tiles) are latency-bound with 64-thread groups;
             // 2x2 outputs per thread give each group 256 threads for the same tile.
-            var tile = wgs64 >= 120 ? new BmmTile(64, 64, 4, 4, 16) : wgs32 >= 512 ? new BmmTile(32, 32, 4, 4, 16) : new BmmTile(32, 32, 2, 2, 16);
+            long wgs128 = batches * ((mm + 127) / 128) * ((N + 127) / 128);
+            // Small grids (attention P·V at batch 1: 12 heads x 7 x 2 tiles) are latency-bound with 64-thread groups;
+            // 2x2 outputs per thread give each group 256 threads for the same tile. Grids of at least two waves of 128 x 128 tiles
+            // (RAFT's 7800 x 256 x 7800 correlation volume) take 8 x 8 outputs per thread: half the shared-memory traffic per
+            // product, 1.87 -> 1.33 ms there on the RTX PRO 4500 (BK 32 where the shared memory holds it: 1.28 ms; #425).
+            var tile = wgs128 >= 2 * TargetWorkgroups && !DiagnosticSwitches.NoBmmLargeTiles && _opt.MaxSharedMemory >= BmmSharedBytes(128, 128, 16)
+                ? new BmmTile(128, 128, 8, 8, _opt.MaxSharedMemory >= BmmSharedBytes(128, 128, 32) ? 32 : 16)
+                : wgs64 >= 120 ? new BmmTile(64, 64, 4, 4, 16) : wgs32 >= 512 ? new BmmTile(32, 32, 4, 4, 16) : new BmmTile(32, 32, 2, 2, 16);
             // Few tiles over a long K (P·V of long sequences: whisper's 1500 keys, 6 heads x 24 tiles) leave most of the
             // device idle: split K towards TargetWorkgroups, the partials summed by bmm_reduce.
             long tiles = batches * ((mm + tile.BM - 1) / tile.BM) * ((N + tile.BN - 1) / tile.BN);
@@ -717,7 +734,6 @@ public sealed partial class GraphLowerer
         var y = Produce(n.Output);
         var macros = Macros(("D", x.Shape[^1]), ("R1", r1), ("S0", s0), ("S1", s1), ("EPS", n.Attributes.Get<float>("eps")),
             ("HAS_W", w is not null), ("HAS_B", bi is not null));
-        var k = Lib("rows.slang", "layernorm", macros);
         var tx = x;
         var wp = w ?? x;
         var bp = bi ?? x;
@@ -725,16 +741,23 @@ public sealed partial class GraphLowerer
         // Wide rows: a workgroup per row with the row in registers instead of a subgroup walking it three times, which is
         // latency bound (vit-base's 768-wide rows: 12 us -> 4 us at 197 rows, 12 -> 6 us at 1576), up to the portable
         // workgroup count limit.
-        if (x.Shape[^1] >= LayerNormWorkgroupMinWidth && x.Shape[^1] <= LayerNormWorkgroupMaxWidth)
+        bool workgroups = x.Shape[^1] >= LayerNormWorkgroupMinWidth && x.Shape[^1] <= LayerNormWorkgroupMaxWidth;
+        // The workgroup form also writes the split-f16 GEMMs' activation rows (#69) for the steps their GEMM runs.
+        Func<Bindings, bool> splitRows = b => Rows(b, tx) * r1 > MatvecMaxRows && Rows(b, tx) * r1 <= ushort.MaxValue;
+        var split = workgroups ? ProducerSplitCopy(n.Output, y, rows => rows > MatvecMaxRows && rows <= ushort.MaxValue) : null;
+        if (workgroups)
         {
-            variants.Add(new KernelVariant(b => Rows(b, tx) * r1 <= ushort.MaxValue, Lib("rows.slang", "layernorm_wg", macros),
-                b => new Grid((uint)Math.Max(1, Rows(b, tx) * r1))));
+            variants.AddRange(LayerNormSplitVariants(n.Output, split, macros, m => Lib("rows.slang", "layernorm_wg", m),
+                b => Rows(b, tx) * r1 <= ushort.MaxValue, b => new Grid((uint)Math.Max(1, Rows(b, tx) * r1)), splitRows,
+                MatvecMaxRows + 1, ushort.MaxValue));
         }
 
-        variants.Add(Always(k, b => new Grid(Grid.Div(Rows(b, tx) * r1, 4))));
+        var plainMacros = split is null ? macros : new Dictionary<string, string>(macros) { ["LN_YS"] = "1" };
+        variants.Add(Always(Lib("rows.slang", "layernorm", plainMacros), b => new Grid(Grid.Div(Rows(b, tx) * r1, 4))));
+        KernelArg[] splitArg = split is { } sc ? [Pointer(sc.Copy)] : [];
         Emit($"layernorm {n.Output.Name}", [n], variants,
-            [Pointer(x), Pointer(wp), Pointer(bp), Pointer(y), TokenArg(x)],
-            [.. new[] { x, w, bi }.Where(t => t is not null).Select(t => t!)], [y]);
+            [Pointer(x), Pointer(wp), Pointer(bp), Pointer(y), .. splitArg, TokenArg(x)],
+            [.. new[] { x, w, bi }.Where(t => t is not null).Select(t => t!)], [y, .. split is { } sw ? new[] { sw.Copy } : []]);
     }
 
     /// <summary>
@@ -765,12 +788,17 @@ public sealed partial class GraphLowerer
         var w = n.Inputs.Length > 1 ? AsDenseF32(Ref(n.Inputs[1]), "ln-w") : null;
         var bi = n.Inputs.Length > 2 ? AsDenseF32(Ref(n.Inputs[2]), "ln-b") : null;
         var y = Produce(n.Output);
-        var k = Lib("rows.slang", "layernorm_cs", Macros(("D", x.Shape[^1]), ("R1", r1), ("S0", s0), ("S1", r1 == 1 ? 1 : s1),
-            ("SI", valueStride), ("EPS", n.Attributes.Get<float>("eps")), ("HAS_W", w is not null), ("HAS_B", bi is not null)));
+        var macros = Macros(("D", x.Shape[^1]), ("R1", r1), ("S0", s0), ("S1", r1 == 1 ? 1 : s1),
+            ("SI", valueStride), ("EPS", n.Attributes.Get<float>("eps")), ("HAS_W", w is not null), ("HAS_B", bi is not null));
         var tx = x;
-        Emit($"layernorm {n.Output.Name} channel-strided", [n], [Always(k, b => new Grid(Grid.Div(Rows(b, tx) * r1, 32)))],
-            [Pointer(x), Pointer(w ?? x), Pointer(bi ?? x), Pointer(y), TokenArg(x)],
-            [.. new[] { x, w, bi }.Where(t => t is not null).Select(t => t!)], [y]);
+        // The split-f16 GEMMs' activation rows (#69), written for the steps their GEMM runs (ConvNeXt's pointwise convs).
+        var split = ProducerSplitCopy(n.Output, y, rows => rows > MatvecMaxRows);
+        var variants = LayerNormSplitVariants(n.Output, split, macros, m => Lib("rows.slang", "layernorm_cs", m), _ => true,
+            b => new Grid(Grid.Div(Rows(b, tx) * r1, 32)), b => Rows(b, tx) * r1 > MatvecMaxRows, MatvecMaxRows + 1, long.MaxValue);
+        KernelArg[] splitArg = split is { } sc ? [Pointer(sc.Copy)] : [];
+        Emit($"layernorm {n.Output.Name} channel-strided", [n], variants,
+            [Pointer(x), Pointer(w ?? x), Pointer(bi ?? x), Pointer(y), .. splitArg, TokenArg(x)],
+            [.. new[] { x, w, bi }.Where(t => t is not null).Select(t => t!)], [y, .. split is { } sw ? new[] { sw.Copy } : []]);
         return true;
     }
 

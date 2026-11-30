@@ -1,0 +1,26 @@
+r1_0.6G_vulkan_base prompt: 1705 tok in 8468 ms (201.4 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.33 GB waited 0.88 s predicted 14995 reads, 13353 used 
+r1_0.6G_vulkan_this prompt: 1705 tok in 4123 ms (413.5 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.42 GB waited 0.22 s predicted 22186 reads, 21876 used 
+r1_0.6G_cuda_this prompt: 1705 tok in 4311 ms (395.5 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.41 GB waited 0.17 s predicted 22170 reads, 21872 used 
+r1_4G_vulkan_base prompt: 1705 tok in 7379 ms (231.1 tok/s) | generated: 1 tok, 0.00 tok/s | read 15.62 GB waited 0.34 s predicted 21149 reads, 20726 used 
+r1_4G_vulkan_this prompt: 1705 tok in 4010 ms (425.1 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.42 GB waited 0.14 s predicted 22195 reads, 21895 used 
+r1_4G_cuda_this prompt: 1705 tok in 3985 ms (427.9 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.40 GB waited 0.17 s predicted 22179 reads, 21891 used 
+r1_resident_vulkan prompt: 1705 tok in 10441 ms (163.3 tok/s) | generated: 1 tok, 0.00 tok/s | 
+r1_resident_cuda prompt: 1705 tok in 3263 ms (522.5 tok/s) | generated: 1 tok, 0.00 tok/s | 
+r2_0.6G_vulkan_base prompt: 1705 tok in 7645 ms (223.0 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.33 GB waited 0.86 s predicted 14995 reads, 13353 used 
+r2_0.6G_vulkan_this prompt: 1705 tok in 4381 ms (389.2 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.42 GB waited 0.20 s predicted 22186 reads, 21876 used 
+r2_0.6G_cuda_this prompt: 1705 tok in 3957 ms (430.9 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.41 GB waited 0.22 s predicted 22170 reads, 21872 used 
+r2_4G_vulkan_base prompt: 1705 tok in 7754 ms (219.9 tok/s) | generated: 1 tok, 0.00 tok/s | read 15.62 GB waited 0.36 s predicted 21149 reads, 20726 used 
+r2_4G_vulkan_this prompt: 1705 tok in 4335 ms (393.3 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.42 GB waited 0.15 s predicted 22195 reads, 21895 used 
+r2_4G_cuda_this prompt: 1705 tok in 3947 ms (431.9 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.40 GB waited 0.17 s predicted 22179 reads, 21891 used 
+r2_resident_vulkan prompt: 1705 tok in 3214 ms (530.5 tok/s) | generated: 1 tok, 0.00 tok/s | 
+r2_resident_cuda prompt: 1705 tok in 3116 ms (547.1 tok/s) | generated: 1 tok, 0.00 tok/s | 
+decode_0.6G_vulkan_base prompt: 1705 tok in 7843 ms (217.4 tok/s) | generated: 64 tok, 8.44 tok/s | read 40.14 GB waited 2.94 s predicted 34706 reads, 31296 used 
+decode_0.6G_vulkan_this prompt: 1705 tok in 4218 ms (404.2 tok/s) | generated: 64 tok, 10.77 tok/s | read 42.25 GB waited 2.74 s predicted 43738 reads, 41532 used 
+decode_0.6G_cuda_this prompt: 1705 tok in 4074 ms (418.5 tok/s) | generated: 64 tok, 9.83 tok/s | read 42.24 GB waited 3.06 s predicted 43697 reads, 41478 used 
+decode_4G_vulkan_base prompt: 1705 tok in 7531 ms (226.4 tok/s) | generated: 64 tok, 16.24 tok/s | read 23.20 GB waited 1.38 s predicted 26776 reads, 25536 used 
+decode_4G_vulkan_this prompt: 1705 tok in 3825 ms (445.8 tok/s) | generated: 64 tok, 15.11 tok/s | read 24.83 GB waited 1.32 s predicted 28404 reads, 27204 used 
+decode_4G_cuda_this prompt: 1705 tok in 3848 ms (443.0 tok/s) | generated: 64 tok, 15.81 tok/s | read 24.85 GB waited 1.33 s predicted 28378 reads, 27207 used 
+vulkan 0.6G: identical to resident experts
+vulkan 4G: identical to resident experts
+cuda 0.6G: identical to resident experts
+cuda 4G: identical to resident experts

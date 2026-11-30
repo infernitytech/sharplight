@@ -12,12 +12,14 @@
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
+using Sharplight.Bench;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Cuda;
 
+args = BenchToggles.Take(args);
 var argv = args.ToList();
 string? Opt(string n, string? d = null)
 {
@@ -39,7 +41,7 @@ var loader = services.GetRequiredService<ModelLoader>();
 string? providerName = Opt("--provider");
 var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover()
     .First(x => x.Availability.IsAvailable && (providerName is null ? x.Provider.Name != "cpu" : x.Provider.Name == providerName)).Provider;
-using var device = provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions());
+using var device = provider.OpenDevice(BenchDevices.Select(provider), new DeviceOptions());
 using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
 {
     Devices = [new DeviceSlot { Device = device }], ContextLength = seq, MaxBatchTokens = chunk,

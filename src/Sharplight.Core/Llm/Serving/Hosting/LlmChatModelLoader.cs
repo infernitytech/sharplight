@@ -19,12 +19,12 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     public string Path => path;
 
     /// <inheritdoc/>
-    public IPreparedModel Prepare(CancellationToken ct)
+    public IPreparedModel Prepare(CancellationToken cancellationToken = default)
     {
         var model = LlmModel.Load(loader, path, load);
         try
         {
-            ct.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
             // Speculation with the model's MTP head: rollback records, verification logits rows and the head itself. (A custom
             // speculator's draft count is known only once it is created at load; its records are not reserved here.)
             bool mtp = _chat.MtpDraftTokens > 0 && model.HasDraftHead;
@@ -32,14 +32,19 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             int? rows = drafts > 0 ? _chat.Slots + Math.Min(_chat.Slots, _chat.Engine.SpeculationMaxBatch) * drafts : null;
             // Image input: the multimodal decode graph and the vision encoder, loaded with the model and counted in its footprint.
             bool media = _chat.ImageInput && model.SupportsImages && model.SupportsMediaInput && model.Architectures.TryFindMultimodal(model.Definition.Architecture, out _);
-            var fp = model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, mtp, rows, _chat.KvStateSnapshots, media);
-            long headBytes = mtp ? fp.Total - model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, false, rows, _chat.KvStateSnapshots, media).Total : 0;
+            var fp = model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, mtp, rows, _chat.KvStateSnapshots, media, _chat.KvWindowSlots);
+            // Micro-batches: the lanes' decoders share the weights and split the slots and the cache; each has its own activations.
+            int lanes = Lanes(mtp);
+            fp = fp with { ActivationBytes = fp.ActivationBytes * lanes };
+            long headBytes = mtp
+                ? fp.Total - model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, false, rows, _chat.KvStateSnapshots, media, _chat.KvWindowSlots).Total
+                : 0;
             long visionBytes = media ? model.EstimateVisionFootprint().Total : 0;
             // The model is split over the pipeline devices in proportion to their weights (equal when unset).
             var devs = load.Devices;
             double sum = devs.Sum(d => d.Weight ?? 1);
             var reqs = devs.Select(d => new MemoryRequirement(new DeviceMemoryDomain(d.Device), (long)(fp.Total * ((d.Weight ?? 1) / sum)))).ToList();
-            return new Prepared(this, model, fp, headBytes, visionBytes, media, reqs);
+            return new Prepared(this, model, fp, headBytes, visionBytes, media, reqs, lanes);
         }
         catch
         {
@@ -48,8 +53,21 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         }
     }
 
+    /// <summary>Scheduler lanes of the engine: <see cref="ChatModelOptions.MicroBatches"/> (at most one per slot), one when speculating.</summary>
+    private int Lanes(bool mtp)
+    {
+        int lanes = Math.Clamp(_chat.MicroBatches, 1, Math.Max(1, _chat.Slots));
+        if (lanes > 1 && (mtp || _chat.Speculator is not null || _chat.Engine.Speculator is not null))
+        {
+            load.Log?.Invoke($"Decode micro-batches ({lanes}) are not combined with speculative decoding; serving one lane.");
+            return 1;
+        }
+
+        return lanes;
+    }
+
     private sealed class Prepared(LlmChatModelLoader owner, LlmModel model, ModelFootprint fp, long headBytes, long visionBytes, bool media,
-        IReadOnlyList<MemoryRequirement> reqs) : IPreparedModel
+        IReadOnlyList<MemoryRequirement> reqs, int lanes) : IPreparedModel
     {
         private bool _consumed;
         public IReadOnlyList<MemoryRequirement> Requirements => reqs;
@@ -100,19 +118,33 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             var speculator = chat.MtpDraftTokens > 0 && model.HasDraftHead
                 ? model.CreateMtpSpeculator(chat.Slots, chat.MtpDraftTokens, owner.Load.ContextLength, kvTokens, media)
                 : chat.Speculator?.Invoke(model);
-            var options = owner._chat.Engine with { Speculator = speculator ?? owner._chat.Engine.Speculator };
+            var options = owner._chat.Engine.Copy();
+            options.Speculator = speculator ?? owner._chat.Engine.Speculator;
             int? logitsRows = options.Speculator is { } spec
                 ? owner._chat.Slots + Math.Min(owner._chat.Slots, options.SpeculationMaxBatch) * spec.MaxDraftTokens
                 : null;
-            IBatchDecoder decoder;
+            var decoders = new List<IBatchDecoder>(lanes);
             ImagePrompts? images = null;
             try
             {
-                decoder = model.CreateBatchDecoder(owner._chat.Slots, owner.Load.ContextLength, limit, logitsRows, kvTokens,
-                    options.Speculator?.MaxDraftTokens ?? 0, chat.KvStateSnapshots, media);
+                // Lane i takes its share of the slots (the first ones one more where they do not divide evenly), of the cache and of the
+                // window pool.
+                for (int i = 0; i < lanes; i++)
+                {
+                    int slots = chat.Slots / lanes + (i < chat.Slots % lanes ? 1 : 0);
+                    long? laneKv = lanes == 1 || kvTokens is not > 0 ? kvTokens : Math.Max(1, kvTokens.Value * slots / chat.Slots);
+                    int? windowSlots = lanes == 1 || chat.KvWindowSlots is not { } w ? chat.KvWindowSlots : Math.Max(1, (w * slots + chat.Slots - 1) / chat.Slots);
+                    decoders.Add(model.CreateBatchDecoder(slots, owner.Load.ContextLength, limit, logitsRows, laneKv,
+                        options.Speculator?.MaxDraftTokens ?? 0, chat.KvStateSnapshots, media, windowSlots));
+                }
             }
             catch
             {
+                foreach (var d in decoders)
+                {
+                    d.Dispose();
+                }
+
                 speculator?.Dispose();
                 throw;
             }
@@ -121,19 +153,25 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             try
             {
                 // The vision encoder before the engine starts its scheduler thread (which prepares the decode steps on the device).
-                images = media && decoder.EmbeddingWidth > 0 ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
-                engine = new InferenceEngine(decoder, model.Tokenizer, options);
-                var service = new ModelService(engine, model.ChatTemplate, owner._chat.Service with { ModelName = owner.ModelName }, images);
+                images = media && decoders[0].EmbeddingWidth > 0 ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
+                engine = new InferenceEngine(decoders, model.Tokenizer, options);
+                var serviceOptions = owner._chat.Service.Copy();
+                serviceOptions.ModelName = owner.ModelName;
+                var service = new ModelService(engine, model.ChatTemplate, serviceOptions, images);
                 _consumed = true;   // the instance owns the model now
                 long head = speculator?.DeviceMemoryBytes ?? 0;
-                return new ChatModelInstance(model, engine, service, decoder.DeviceMemoryBytes + head + (images?.DeviceMemoryBytes ?? 0), images: images);
+                return new ChatModelInstance(model, engine, service, decoders.Sum(d => d.DeviceMemoryBytes) + head + (images?.DeviceMemoryBytes ?? 0), images: images);
             }
             catch
             {
                 images?.Dispose();
                 if (engine is null)
                 {
-                    decoder.Dispose();
+                    foreach (var d in decoders)
+                    {
+                        d.Dispose();
+                    }
+
                     speculator?.Dispose();
                 }
                 else

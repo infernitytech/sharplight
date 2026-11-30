@@ -35,6 +35,9 @@ internal sealed class Rwkv6GgufMapping : IGgufArchitectureMapping, IGgufSplitMap
         return md;
     }
 
+    /// <summary>The per-layer tensors (GGUF suffix to canonical suffix), for the importance matrix's name inversion (<see cref="GgufLayerNames"/>).</summary>
+    internal static IReadOnlyDictionary<string, string> LayerTensors => s_layer;
+
     /// <summary>Per-layer tensors, GGUF suffix to canonical suffix.</summary>
     private static readonly Dictionary<string, string> s_layer = new(StringComparer.Ordinal)
     {

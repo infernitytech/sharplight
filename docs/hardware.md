@@ -109,7 +109,7 @@ limit that took a segment from 2.4 MiB beyond its buffers to 0.9 MiB (`ManySegme
 `cuStreamCreate: out of memory` at the first capture before). Vulkan takes the driver's memory budget (VK_EXT_memory_budget) as the limit where it
 exists, else 92 % of the device-local heap. Switches: `SHARPLIGHT_SPLIT_EXPERTS=0` (whole layers to the CPU, as before),
 `PlacementOptions.StreamExpertsMinRows = 0` (no streaming), `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (no split),
-`SHARPLIGHT_DEVICE_RESERVE_MIB` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` (reserves).
+`TaskLoadOptions.ReservePerDevice` / `ReservePerSegment` (reserves; `SHARPLIGHT_DEVICE_RESERVE_MIB` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` override them).
 
 **Routed experts on disk** (opt-in: `TaskLoadOptions.ExpertsOnDisk`, CLI `--cpu-offload --experts-on-disk [--expert-cache 24G]`, hosting
 `ExpertsOnDisk` / `ExpertCacheGiB` per model or `HostedModelDefaults.ExpertsOnDisk`, Studio's load toggle "Read experts from disk"): for
@@ -118,10 +118,12 @@ host memory beside the CPU's other weights and state (`DeviceSlot.MemoryLimit` o
 cgroup-aware, minus 4 GiB, `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB`), or the cache asked for is smaller than they are, they stay in the model
 file: the placement neither counts them as resident nor page-locks or imports them, and makes no streamed or split GPU compilations of them
 (placed again without the GPU memory streaming keeps free, so more expert layers stay on the GPU), except that small passes still split
-with a GPU that copies from the expert cache (`IComputeDevice.CopiesFromExpertCache`, CUDA): the store page-locks its slot pools for that
-device (`cuMemHostRegister`, within `DeviceMemoryLimits.PinnedHostMemory`, `ExpertStore.PinFor`), the sparse compilation holds the experts
+with a GPU that copies from the expert cache (`IComputeDevice.CopiesFromExpertCache`: CUDA, and Vulkan where it imports host memory, VK_EXT_external_memory_host):
+the store page-locks or imports its slot pools for that device (`cuMemHostRegister` / `HostMemoryImports`, within
+`DeviceMemoryLimits.PinnedHostMemory`, `ExpertStore.PinFor`), the sparse compilation holds the experts
 its share of the slots selects in the cache and copies each one asynchronously straight from its slot, the same memory the disk read filled
-with `O_DIRECT`: no CPU copy between the disk and the GPU. Vulkan and Metal run the disk-backed layers on the CPU alone for now. The CPU's expert products read the experts each
+with `O_DIRECT`: no CPU copy between the disk and the GPU. The same devices run
+prompt passes of the disk layers, filling a whole bank from the slots (`IComputeDevice.StreamsFromExpertCache`). Metal runs the disk-backed layers on the CPU alone for now. The CPU's expert products read the experts each
 pass selects into an `ExpertStore` (one per loaded model, shared by its graphs): fixed-size slots of one expert of one weight (gate, up or
 down of one layer), one pool per slot size with the budget split by bytes, least recently used evicted first among the slots that no pass
 holds and no read fills; `ExpertStore.Statistics` has hits, misses, prefetches, evictions, bytes read and the time passes waited
@@ -143,7 +145,7 @@ Reads go through `IExpertReader`: a batch of (file, offset, length, destination)
 buffered) and read in pieces of up to 8 MiB. On Linux the reader is io_uring (raw `io_uring_setup` / `io_uring_enter`, no native dependency,
 32 reads in flight) where the kernel allows it; container seccomp profiles (Docker's default since 25.0) and `kernel.io_uring_disabled` refuse
 it with EPERM, old kernels with ENOSYS, and the store then reads with positional reads on 8 threads (logged; `SHARPLIGHT_EXPERT_READER=threads`
-forces them, `SHARPLIGHT_EXPERT_READ_DEPTH` sets the depth). Windows and macOS use the threads. A destination may also name a device buffer
+forces them, `TaskLoadOptions.ExpertReadDepth` sets the depth, `SHARPLIGHT_EXPERT_READ_DEPTH` overrides it). Windows and macOS use the threads. A destination may also name a device buffer
 (`ExpertReadDestination.DeviceBuffer`): the extension point for a reader that reads straight into GPU memory (DirectStorage on Windows), which
 reports `SupportsDeviceDestinations` and plugs in without changes to the cache or the placement; the same holds for NVIDIA GPUDirect Storage
 (cuFile, which needs the `nvidia-fs` kernel module; not on the development pod), both to be enabled as a detected device feature. The hop

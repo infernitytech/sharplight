@@ -79,7 +79,7 @@ public sealed class TaskModel : IDisposable
 
     /// <summary>
     /// Loads <see cref="TaskLoadOptions.ModelPath"/> through the loader's importers and architectures (the same load path as
-    /// <c>LlmModel</c>). Nothing is compiled until a client or <see cref="Compile"/> asks for a graph.
+    /// <c>LlmModel</c>). Nothing is compiled until a client or <see cref="Compile(ComputeGraph, IReadOnlyDictionary{string, long}?, long?, long?)"/> asks for a graph.
     /// </summary>
     /// <param name="loader">The model loader (from the service container: <c>services.AddSharplight()</c>).</param>
     /// <param name="options">Model path, devices and compile settings; kept for every later compilation.</param>
@@ -101,6 +101,7 @@ public sealed class TaskModel : IDisposable
             throw new ArgumentException("TaskLoadOptions.Devices is empty: give at least one device.", nameof(options));
         }
 
+        FeatureToggles.Apply(options.FeatureToggles);
         var stopwatch = Stopwatch.StartNew();
         var adapter = options.ContextLength > 0 && options.Adapter.ContextLength == 0 ? options.Adapter.WithContext(options.ContextLength) : options.Adapter;
         var (definition, source) = loader.Load(options.ModelPath, options.Auxiliary, adapter, options.Progress, options.Log, cancellationToken,
@@ -365,6 +366,7 @@ public sealed class TaskModel : IDisposable
             Devices = [.. Options.Devices],
             Fallback = Options.Fallback,
             ReservePerDevice = Options.ReservePerDevice ?? DefaultReserve,
+            ReservePerSegment = Options.PlacementReservePerSegment(),
             Compile = new CompileOptions
             {
                 MaxTokens = maxTokens ?? Options.MaxBatchTokens,
@@ -372,6 +374,8 @@ public sealed class TaskModel : IDisposable
                 SymbolBounds = symbolBounds ?? new Dictionary<string, long>(),
                 DisabledFeatures = Options.CompileDisabledFeatures(),
                 AllowReducedPrecision = allowReducedPrecision,
+                MatrixPrecision = Options.CompileMatrixPrecision(),
+                SegmentTiming = Options.SegmentTiming,
                 ExactSingleRowActivations = Options.ExactSingleRowActivations,
                 ActivationPrecision = ActivationPrecisionOf(graph.Name),
                 CacheFor = Artifacts.For,

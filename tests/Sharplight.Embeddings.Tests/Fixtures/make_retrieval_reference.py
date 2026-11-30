@@ -7,7 +7,10 @@ MODELS_DIR defaults to ~/models/hf, OUT_DIR to the directory of this script.
 ColBERT: PyLate's encode (queries and documents) is the reference; for Stanford checkpoints (HF_ColBERT) the script also recomputes the
 vectors the way colbert-ai does (". " prefix replaced by the marker, [MASK] padding, punctuation skiplist) with plain transformers and checks
 they agree. Writes the kept token ids, the normalized vectors (5 decimals) and the MaxSim scores of every query against every document.
-SPLADE: sentence-transformers' SparseEncoder; writes token ids and the non-zero (index, weight) entries of every vector.
+SPLADE: sentence-transformers' SparseEncoder; writes token ids and the non-zero (index, weight) entries of every vector (encode_document).
+Models whose queries are encoded differently (a Router with an inference-free SparseStaticEmbedding query side, query / document prompts,
+Linkup's remote-code SpladeModel) also get query_tokens / query_vectors (encode_query).
+Model names given after OUT_DIR restrict the run to them (e.g. without pylate installed: the SPLADE models only).
 """
 import json
 import os
@@ -119,28 +122,52 @@ def colbert(name):
     })
 
 
+def sparse_rows(e):
+    vectors = []
+    for row in e.to_dense():
+        nz = torch.nonzero(row).flatten()
+        vectors.append({"indices": nz.tolist(), "values": r(row[nz])})
+    return vectors
+
+
+def splade_tokens(m, texts, task):
+    """The token ids the model runs on (the Router's route for the task; Linkup's preprocess adds its prompt)."""
+    first = m[0]
+    if type(first).__name__ == "SpladeSTModule":
+        f = first.preprocess(texts, prompt=m.prompts.get(task))
+        return [ids[mask.bool()].tolist() for ids, mask in zip(f["input_ids"], f["attention_mask"])]
+    prompt = m.prompts.get(task) or ""
+    f = m.tokenize([prompt + t for t in texts], task=task) if type(first).__name__ == "Router" else m.tokenize([prompt + t for t in texts])
+    return [ids[mask.bool()].tolist() for ids, mask in zip(f["input_ids"], f["attention_mask"])]
+
+
 def splade(name):
     from sentence_transformers import SparseEncoder
     path = os.path.join(MODELS, name)
     if not os.path.isdir(path):
         print("skip", name)
         return
-    m = SparseEncoder(path, device="cpu", model_kwargs={"dtype": torch.float32})
+    remote = os.path.exists(os.path.join(path, "custom_st.py"))
+    m = SparseEncoder(path, device="cpu", trust_remote_code=remote, model_kwargs={"dtype": torch.float32})
     texts = QUERIES + DOCUMENTS
-    tok = m.tokenizer
-    e = m.encode(texts, convert_to_tensor=True).to_dense()
-    vectors = []
-    for row in e:
-        nz = torch.nonzero(row).flatten()
-        vectors.append({"indices": nz.tolist(), "values": r(row[nz])})
-    save(name, {
+    out = {
         "texts": texts,
-        "tokens": [tok(t, truncation=True, max_length=m.max_seq_length)["input_ids"] for t in texts],
-        "vectors": vectors,
-    })
+        "tokens": splade_tokens(m, texts, "document"),
+        "vectors": sparse_rows(m.encode_document(texts, convert_to_tensor=True)),
+    }
+    asymmetric = remote or type(m[0]).__name__ == "Router" or any(m.prompts.get(k) for k in ("query", "document"))
+    if asymmetric:
+        out["query_tokens"] = splade_tokens(m, texts, "query")
+        out["query_vectors"] = sparse_rows(m.encode_query(texts, convert_to_tensor=True))
+    save(name, out)
 
 
+ONLY = set(sys.argv[3:])
 for n in ["colbertv2.0", "answerai-colbert-small-v1", "GTE-ModernColBERT-v1"]:
-    colbert(n)
-for n in ["splade-cocondenser-ensembledistil", "Splade_PP_en_v1"]:
-    splade(n)
+    if not ONLY or n in ONLY:
+        colbert(n)
+for n in ["splade-cocondenser-ensembledistil", "Splade_PP_en_v1", "opensearch-neural-sparse-encoding-doc-v3-distill",
+          "opensearch-neural-sparse-encoding-doc-v2-mini", "opensearch-neural-sparse-encoding-multilingual-v1", "granite-embedding-30m-sparse",
+          "splade-ettin-encoder-17m-gooaq", "linkup-sparseup-embed-v2"]:
+    if not ONLY or n in ONLY:
+        splade(n)

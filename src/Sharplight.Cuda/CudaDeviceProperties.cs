@@ -33,6 +33,8 @@ internal sealed class CudaDeviceProperties
     public int ComputeCapability { get; private init; }
 
     public int Multiprocessors { get; private init; }
+    /// <summary>Threads one multiprocessor keeps resident at most (<c>MAX_THREADS_PER_MULTIPROCESSOR</c>).</summary>
+    public int MaxThreadsPerMultiprocessor { get; private init; }
 
     public int WarpSize { get; private init; }
 
@@ -108,6 +110,7 @@ internal sealed class CudaDeviceProperties
             TotalMemory = (long)total,
             ComputeCapability = Attribute(CuDeviceAttribute.ComputeCapabilityMajor) * 10 + Attribute(CuDeviceAttribute.ComputeCapabilityMinor),
             Multiprocessors = Attribute(CuDeviceAttribute.MultiprocessorCount),
+            MaxThreadsPerMultiprocessor = Attribute(CuDeviceAttribute.MaxThreadsPerMultiprocessor),
             WarpSize = Attribute(CuDeviceAttribute.WarpSize),
             MaxSharedMemoryPerBlock = Attribute(CuDeviceAttribute.MaxSharedMemoryPerBlock),
             MaxSharedMemoryOptin = Attribute(CuDeviceAttribute.MaxSharedMemoryPerBlockOptin),
@@ -136,6 +139,7 @@ internal sealed class CudaDeviceProperties
         TotalMemory = (long)gpu.MemoryGiB << 30,
         ComputeCapability = gpu.ComputeCapability,
         Multiprocessors = gpu.Multiprocessors,
+        MaxThreadsPerMultiprocessor = CudaKnownGpus.ThreadsPerMultiprocessor(gpu.ComputeCapability),
         WarpSize = 32,
         MaxSharedMemoryPerBlock = 48 * 1024,
         MaxSharedMemoryOptin = CudaKnownGpus.SharedMemoryOptin(gpu.ComputeCapability),
@@ -216,9 +220,9 @@ internal sealed class CudaDeviceProperties
         else if (computeCapability is >= 120 and < 130)
         {
             // Blackwell workstation / desktop: f16 MMAs with f32 accumulation at full rate, int8 at twice that. Q4_K / Q5_K prompt GEMMs
-            // from 256 rows and large Q8_0 ones from 128 still win on the int8 MMA GEMM, Q6_K loses (no NativeGemmInt8Preferred; RTX PRO
-            // 6000, benchmarks.md section 155). The kernel's two stages of 128-token tiles need 96 KB of dynamic shared memory; 12.0
-            // allows 99 KB per block.
+            // from 65 rows (raw ring, benchmarks.md section 198) and large Q8_0 ones from 128 still win on the int8 MMA GEMM, Q6_K only
+            // from 1024 (no NativeGemmInt8Preferred; RTX PRO 6000 section 155, RTX PRO 4500 sections 198 / 199). The kernel's two stages of
+            // 128-token tiles need 96 KB of dynamic shared memory; 12.0 allows 99 KB per block.
             features.Add(DeviceFeatures.NativeGemmInt8);
         }
 
@@ -243,11 +247,12 @@ internal sealed class CudaDeviceProperties
         Uuid = Uuid.ToString(),
         Features = Features(),
         SubmissionBudgetMs = Integrated ? 250 : 0,
-        ConcurrentWorkgroups = 0,
+        ConcurrentWorkgroups = DeviceInfo.ConcurrentWorkgroupsOf(Multiprocessors, MaxThreadsPerMultiprocessor),
         Capabilities = new Dictionary<string, string>
         {
             ["compute_capability"] = $"{ComputeCapability / 10}.{ComputeCapability % 10}",
             ["compute_units"] = Multiprocessors.ToString(CultureInfo.InvariantCulture),
+            ["threads_per_compute_unit"] = MaxThreadsPerMultiprocessor.ToString(CultureInfo.InvariantCulture),
             ["subgroup_size"] = WarpSize.ToString(CultureInfo.InvariantCulture),
             ["max_shared_memory"] = KernelSharedMemory.ToString(CultureInfo.InvariantCulture),
             ["max_shared_memory_optin"] = MaxSharedMemoryOptin.ToString(CultureInfo.InvariantCulture),

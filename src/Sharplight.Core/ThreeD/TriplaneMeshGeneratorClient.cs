@@ -69,7 +69,8 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
 
     public TaskClientMetadata Metadata { get; }
 
-    public MeshGeneratorCapabilities Capabilities { get; } = new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: true, Denoises: false);
+    public MeshGeneratorCapabilities Capabilities => new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: true, Denoises: false,
+        DefaultResolution: _builtResolution);
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
@@ -78,7 +79,7 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var image = request.Image ?? throw new ArgumentException("TripoSR reconstructs an object from an image; the request has none.", nameof(request));
+        var image = request.Views.Count > 0 ? request.Views[0] : throw new ArgumentException("TripoSR reconstructs an object from an image; the request has none.", nameof(request));
         image.Validate();
         int resolution = options?.Resolution ?? _builtResolution;
         if (resolution < MinResolution || resolution > MaxResolution)

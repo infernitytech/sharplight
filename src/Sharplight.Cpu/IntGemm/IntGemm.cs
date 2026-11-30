@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
+using Sharplight.Runtime;
 
 namespace Sharplight.Cpu;
 
@@ -23,7 +24,9 @@ namespace Sharplight.Cpu;
 /// 4x16 (560), AVX-VNNI 4x16 (475 vs 167), AVX2 4x8 (290; 240 with sign handling), x86 v128 with SSSE3 4x4 (145 / 125 vs 83).
 /// Arm64 with dot products (<c>neondot</c>, #293): 4x8 <c>sdot</c> tile (<see cref="KernelSdot4x2{TOps}"/>) on signed codes u - 128
 /// (or u where every code is below 128), one 16-byte activation load per step feeding <c>sdot</c> by element; codes are packed
-/// as signed bytes, no sign bytes. <c>SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1</c> with <c>SHARPLIGHT_CPU_ISA=v128</c> runs that kind on x86 with an
+/// as signed bytes, no sign bytes. Symmetric formats store their codes centered there (u - 128, Q4_0 u - 8, Q5_0 / MXFP4 u - 16, Q6_K
+/// u - 32, IQ grids u - 64; #343), so their chunks have no offsets (<see cref="IntGemmChunkLayout.NoOffsets"/>) and Q6_K sums its
+/// int8 sub-block scales in int32 per 32 values (<see cref="IntGemmChunkLayout.SubScales"/>). <c>SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1</c> with <c>SHARPLIGHT_CPU_ISA=v128</c> runs that kind on x86 with an
 /// SSSE3 emulation of <c>sdot</c> (packing and kernel checked by <c>IntGemmTests</c> without an Arm64 host).
 /// <c>SHARPLIGHT_CPU_INT_GEMM_VECTORS=1|2</c> overrides the column vectors per tile. NEON without dot products and scalar have no
 /// tile and keep the f32 GEMM.
@@ -47,7 +50,10 @@ internal static unsafe partial class IntGemm
 
     private static readonly int s_kind = SelectKind();
 
-    private static readonly bool s_wide = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_VECTORS") is { } v ? v == "2"
+    /// <summary><c>SHARPLIGHT_CPU_INT_GEMM_SUB_SCALES=0</c> keeps Q6_K's float epilogue per 16 values on <c>sdot</c> (A/B, #343).</summary>
+    private static readonly bool s_subScales = FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM_SUB_SCALES") != "0";
+
+    private static readonly bool s_wide = FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM_VECTORS") is { } v ? v == "2"
         : s_kind is Kind512Vnni or Kind256Vnni or KindNeonDot or KindSdotEmulated;
 
     /// <summary>Weight columns per tile.</summary>
@@ -62,7 +68,7 @@ internal static unsafe partial class IntGemm
     /// Whether the host tier has an integer tile and <c>SHARPLIGHT_CPU_INT_GEMM</c> is not <c>0</c> (that switch keeps prompt-sized
     /// quantized matmuls on the f32 GEMM, for comparisons).
     /// </summary>
-    public static bool Enabled { get; } = s_kind != KindNone && Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM") != "0";
+    public static bool Enabled { get; } = s_kind != KindNone && FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM") != "0";
 
     /// <summary>
     /// Whether the tier shifts the codes of formats whose codes reach 128 by -128 (the 128 · a · sum(q) goes into the offsets):
@@ -86,6 +92,44 @@ internal static unsafe partial class IntGemm
     /// </summary>
     public static int GroupOf(WeightFormat f) =>
         f is WeightFormat.Q6_K or WeightFormat.IQ2_XS or WeightFormat.IQ2_S ? IntDot.GroupSize : IntDot.BlockSize;
+
+    /// <summary>
+    /// The zero point c of a symmetric format (value = m · (u - c) exactly: the decoder's offset is -c · m) whose codes are all
+    /// below 128; 0 for formats with a min (Q4_1, Q5_1, Q4_K, Q5_K) and for those whose codes reach 128 (they are centered by the
+    /// u - 128 flip of signed chunks).
+    /// </summary>
+    private static int SmallCodeCenter(WeightFormat f) => f switch
+    {
+        WeightFormat.Q4_0 => 8,
+        WeightFormat.Q5_0 or WeightFormat.MXFP4 => 16,
+        WeightFormat.Q6_K => 32,
+        WeightFormat.IQ2_XXS or WeightFormat.IQ2_XS or WeightFormat.IQ2_S or WeightFormat.IQ3_XXS or WeightFormat.IQ3_S => 64,
+        _ => 0,
+    };
+
+    /// <summary>
+    /// The value subtracted from every code of a chunk (<c>sdot</c>: 128 for signed chunks, the zero point of symmetric small-code
+    /// formats, #343; x86: none, its signed chunks split |u - 128| and signs); the offsets carry <c>center · m</c> back.
+    /// </summary>
+    private static int CodeCenter(WeightFormat f, bool signs) =>
+        !SignedCodes ? 0 : signs ? 128 : IntDot.HasSmallCodes(f) ? SmallCodeCenter(f) : 0;
+
+    /// <summary>
+    /// The chunk layout <see cref="PackB"/> writes for <paramref name="f"/> (<see cref="IntGemmChunkLayout"/>); pass it to
+    /// <see cref="Panels"/>. Only the <c>sdot</c> tile has layouts other than <see cref="IntGemmChunkLayout.Offsets"/>: where the
+    /// center is the format's zero point the offsets are all zero (#343).
+    /// </summary>
+    public static IntGemmChunkLayout LayoutOf(WeightFormat f, int group, bool signs)
+    {
+        int center = CodeCenter(f, signs);
+        bool symmetric = center != 0 && center == (IntDot.HasSmallCodes(f) ? SmallCodeCenter(f) : 128);
+        if (!symmetric)
+        {
+            return IntGemmChunkLayout.Offsets;
+        }
+
+        return f == WeightFormat.Q6_K && group == IntDot.GroupSize && s_subScales ? IntGemmChunkLayout.SubScales : IntGemmChunkLayout.NoOffsets;
+    }
 
     /// <summary>Bytes of one packed activation tile of <paramref name="k"/> values.</summary>
     public static long ATileBytes(long k, int group) => k * MR + 2 * (k / group) * MR * sizeof(float);
@@ -177,7 +221,7 @@ internal static unsafe partial class IntGemm
     /// <remarks>
     /// Rows are decoded four at a time and interleaved with 4 x 4 int32 transposes (#290; the scalar strided interleave cost as much as
     /// half of the tiles of a MoE expert's panel). The sign split (x86 without VNNI) and the u - 128 flip (<c>sdot</c>) are per byte, so
-    /// they run over the interleaved codes in place. The transposes use SSE2; elsewhere (Arm64) the interleave is scalar.
+    /// they run over the interleaved codes in place (on <c>sdot</c> also the zero-point centering of symmetric formats, #343). The transposes use SSE2; elsewhere (Arm64) the interleave is scalar.
     /// Full Q8_0 / Q4_K panels skip the decode scratch and pack straight from the blocks (<see cref="TryPackDirect"/>, #321).
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -190,15 +234,18 @@ internal static unsafe partial class IntGemm
         // Tiers without shifted codes (VNNI) have no signed chunks: their codes stay u, so no 128 shift in the offsets either (#316).
         signs &= SignBytes || SignedCodes;
         bool signBytes = signs && SignBytes;
-        bool flipCodes = signs && SignedCodes;
+        // sdot: codes are stored as u - center (signed chunks: u - 128; symmetric small-code formats: u - their zero point, #343).
+        int center = CodeCenter(fmt, signs);
+        bool flipCodes = center != 0;
+        bool subScales = LayoutOf(fmt, group, signs) == IntGemmChunkLayout.SubScales;
         float* pa = (float*)(dst + (long)kc * nr * (signBytes ? 2 : 1));
         float* pb = pa + groups * nr;
         long decoded = DecodedSlotBytes(kc);
         int bs = Quant.BlockSize(fmt);
         int bb = Quant.BlockBytes(fmt);
         int stride = group / IntDot.GroupSize;
-        float shift = signs ? 128f : 0f;
-        if (TryPackDirect(fmt, w, rowBytes, cols, kb, kc, group, flipCodes, shift, q, pa, pb))
+        float shift = signs ? 128f : center;
+        if (center is 0 or 128 && TryPackDirect(fmt, w, rowBytes, cols, kb, kc, group, center == 128, shift, q, pa, pb))
         {
             // Full panels only (no missing columns to clear); the flip is already in the codes.
             if (signBytes)
@@ -230,6 +277,12 @@ internal static unsafe partial class IntGemm
                 }
 
                 IntDot.Decode(fmt, w + j * rowBytes + kb / bs * bb, kc, u, a, b);
+                if (subScales)
+                {
+                    SubScalesQ6_K(w + j * rowBytes + kb / bs * bb, kc, pa + j, (int*)pb + j, nr);
+                    continue;
+                }
+
                 for (int g = 0; g < groups; g++)
                 {
                     float m = a[g * stride];
@@ -254,7 +307,7 @@ internal static unsafe partial class IntGemm
         }
         else
         {
-            FlipCodes((byte*)q, codes);
+            CenterCodes((byte*)q, codes, (byte)center);
         }
 
         if (cols < nr)
@@ -365,7 +418,18 @@ internal static unsafe partial class IntGemm
     private static void RunSdot<TOps>(in Panels p, float* c, long ldc, bool acc)
         where TOps : struct, IIntGemmSdotOps
     {
-        if (s_wide)
+        if (p.Layout == IntGemmChunkLayout.SubScales)
+        {
+            if (s_wide)
+            {
+                KernelSdotSubScales4x2<TOps>(p, c, ldc, acc);
+            }
+            else
+            {
+                KernelSdotSubScales4x1<TOps>(p, c, ldc, acc);
+            }
+        }
+        else if (s_wide)
         {
             KernelSdot4x2<TOps>(p, c, ldc, acc);
         }
@@ -442,20 +506,39 @@ internal static unsafe partial class IntGemm
         Vector128.Abs(w).Store((sbyte*)mag);
     }
 
-    /// <summary>Stores <paramref name="count"/> codes u (a multiple of 16) as the signed bytes u - 128 (<c>u ^ 0x80</c>), in place.</summary>
-    private static void FlipCodes(byte* u, long count)
+    /// <summary>
+    /// Stores <paramref name="count"/> codes u (a multiple of 16) as the signed bytes u - <paramref name="center"/>, in place
+    /// (128: <c>u ^ 0x80</c>).
+    /// </summary>
+    private static void CenterCodes(byte* u, long count, byte center)
     {
-        var flip = Vector128.Create((byte)0x80);
+        var c = Vector128.Create(center);
         for (long i = 0; i < count; i += 16)
         {
-            (Vector128.Load(u + i) ^ flip).Store(u + i);
+            (Vector128.Load(u + i) - c).Store(u + i);
+        }
+    }
+
+    /// <summary>
+    /// The <see cref="IntGemmChunkLayout.SubScales"/> scales of one Q6_K row's <paramref name="kc"/> values from its blocks at
+    /// <paramref name="p"/>: <c>d[g32]</c> at <c>pa[g32 · nr]</c> (the rest of the kc / 16 multiplier slots zero) and the int8
+    /// sub-block scales as int32 at <c>sc[g16 · nr]</c>.
+    /// </summary>
+    private static void SubScalesQ6_K(byte* p, int kc, float* pa, int* sc, int nr)
+    {
+        int halves = kc / IntDot.GroupSize;
+        for (int g = 0; g < halves; g++)
+        {
+            byte* blk = p + g / 16 * 210;
+            sc[g * nr] = ((sbyte*)(blk + 192))[g % 16];
+            pa[g * nr] = g < halves / 2 ? Quant.H(p + g / 8 * 210 + 208) : 0f;
         }
     }
 
     private static int SelectKind()
     {
         // The emulation runs on the v128 tier only: the epilogues' vectors are then 4 lanes wide, as on NEON.
-        if (Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT") == "1" && Ssse3.IsSupported
+        if (FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT") == "1" && Ssse3.IsSupported
             && Vector128.IsHardwareAccelerated && CpuIsa.Level == CpuIsaLevel.Vector128)
         {
             return KindSdotEmulated;
@@ -524,6 +607,9 @@ internal static unsafe partial class IntGemm
         /// <summary>Values per group (16 or 32).</summary>
         public readonly int Group;
 
+        /// <summary>What the chunk holds after its codes (<see cref="LayoutOf"/>).</summary>
+        public readonly IntGemmChunkLayout Layout;
+
         /// <param name="aTile">Packed activation tile (<see cref="PackA"/>) of <paramref name="k"/> values.</param>
         /// <param name="k">Values per activation row.</param>
         /// <param name="kb">First value of the chunk.</param>
@@ -531,8 +617,10 @@ internal static unsafe partial class IntGemm
         /// <param name="kc">Values in the chunk.</param>
         /// <param name="group">Values per group.</param>
         /// <param name="signs">Whether the chunk carries sign bytes.</param>
-        public Panels(byte* aTile, long k, long kb, byte* bChunk, int kc, int group, bool signs)
+        /// <param name="layout">The chunk's layout (<see cref="LayoutOf"/> of its format; tiers other than <c>sdot</c> read offsets always).</param>
+        public Panels(byte* aTile, long k, long kb, byte* bChunk, int kc, int group, bool signs, IntGemmChunkLayout layout = IntGemmChunkLayout.Offsets)
         {
+            Layout = layout;
             long groupsK = k / group;
             Aq = (int*)aTile + kb / 4 * MR;
             Adx = (float*)(aTile + k * MR) + kb / group * MR;

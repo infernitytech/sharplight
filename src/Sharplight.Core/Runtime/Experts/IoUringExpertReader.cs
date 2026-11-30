@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Sharplight.Runtime.Experts;
@@ -13,12 +14,19 @@ namespace Sharplight.Runtime.Experts;
 /// latency, docs/benchmarks.md section 157). A diagnostic latency per read (<see cref="ExpertReaders.ReadLatencyVariable"/> with
 /// <c>SHARPLIGHT_EXPERT_READER=io_uring</c>) puts a kernel timeout linked ahead of every read (<c>IORING_OP_TIMEOUT</c> with
 /// <c>IORING_TIMEOUT_ETIME_SUCCESS</c>, Linux 5.16+): the read holds its place in flight for the latency, like a read from a network volume.
+/// A diagnostic bandwidth limit (<see cref="ExpertReaders.ReadLimitVariable"/> with <c>SHARPLIGHT_EXPERT_READER=io_uring</c>) paces the
+/// completions: a read gets its due time on one channel of that bandwidth when it enters the ring, and the reaper holds a read that
+/// completed earlier until then, its place in flight taken. The transfers overlap the pacing, so a drive faster than the limit delivers it
+/// (docs/benchmarks.md section 230). The reaper's timed wait needs <c>IORING_FEAT_EXT_ARG</c> (Linux 5.11+).
 /// </remarks>
 internal sealed unsafe class IoUringExpertReader : IExpertReader
 {
     private const long SetupSyscall = 425;
     private const long EnterSyscall = 426;
     private const uint EnterGetEvents = 1;
+    private const uint EnterExtArg = 1 << 3;
+    private const uint FeatExtArg = 1 << 8;
+    private const int TimerExpired = 62;
     private const byte OpNop = 0;
     private const byte OpRead = 22;
     private const byte OpTimeout = 11;
@@ -51,6 +59,11 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     private readonly byte* _cqes;
     private readonly int _capacity;
     private readonly long* _latency;
+    private readonly double _ticksPerByte;
+    private readonly long _latencyTicks;
+    private readonly PriorityQueue<(Pending Read, int Result), long> _held = new();
+    /// <summary>When the emulated channel has delivered every read in the ring (Stopwatch ticks).</summary>
+    private long _channelFree;
     private int _depth;
     private readonly Lock _lock = new();
     private readonly Pending?[] _inFlight;
@@ -65,13 +78,17 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
         public ExpertRead Read { get; } = read;
         public ExpertReadBatch Batch { get; } = batch;
         public long Done { get; set; }
+        public int Tag { get; set; }
+        public long Due { get; set; }
     }
 
-    private IoUringExpertReader(int ring, in Parameters p, int depth, int capacity, long latencyNanoseconds)
+    private IoUringExpertReader(int ring, in Parameters p, int depth, int capacity, long latencyNanoseconds, double bytesPerSecond)
     {
         _ring = ring;
         _capacity = capacity;
         _depth = Math.Clamp(depth, 1, capacity);
+        _ticksPerByte = bytesPerSecond > 0 ? Stopwatch.Frequency / bytesPerSecond : 0;
+        _latencyTicks = (long)(latencyNanoseconds * 1e-9 * Stopwatch.Frequency);
         if (latencyNanoseconds > 0)
         {
             // struct __kernel_timespec; the kernel copies it when it prepares a timeout, the ring keeps it for its lifetime anyway.
@@ -106,7 +123,9 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     }
 
     /// <inheritdoc/>
-    public string Name => $"io_uring qd{Depth}" + (_latency != null ? $", {(_latency[0] * 1_000_000_000 + _latency[1]) / 1000} us latency" : "");
+    public string Name => $"io_uring qd{Depth}"
+        + (_ticksPerByte > 0 ? $", limited to {Stopwatch.Frequency / _ticksPerByte / 1e6:0} MB/s" : "")
+        + (_latency != null ? $", {(_latency[0] * 1_000_000_000 + _latency[1]) / 1000} us latency" : "");
 
     /// <inheritdoc/>
     public int Depth => Volatile.Read(ref _depth);
@@ -146,7 +165,9 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     /// <param name="reader">The reader, or null.</param>
     /// <param name="reason">Why it failed, or null.</param>
     /// <param name="latencySeconds">An emulated latency per read (a diagnostic), or 0 for none.</param>
-    public static bool TryCreate(int depth, out IoUringExpertReader? reader, out string? reason, double latencySeconds = 0)
+    /// <param name="bytesPerSecond">An emulated bandwidth (a diagnostic), or 0 for none.</param>
+    public static bool TryCreate(int depth, out IoUringExpertReader? reader, out string? reason, double latencySeconds = 0,
+        double bytesPerSecond = 0)
     {
         reader = null;
         reason = null;
@@ -175,10 +196,17 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
             return false;
         }
 
+        if (bytesPerSecond > 0 && (p.Features & FeatExtArg) == 0)
+        {
+            LinuxFileNative.Close((int)fd);
+            reason = "the bandwidth limit needs Linux 5.11+ (IORING_FEAT_EXT_ARG)";
+            return false;
+        }
+
         try
         {
             capacity = (int)Math.Min(p.SqEntries / (latency > 0 ? 2u : 1u), (uint)capacity);
-            reader = new IoUringExpertReader((int)fd, p, depth, capacity, latency);
+            reader = new IoUringExpertReader((int)fd, p, depth, capacity, latency, bytesPerSecond);
             return true;
         }
         catch (Exception e)
@@ -226,6 +254,13 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
             var pending = _waiting.Dequeue();
             int tag = _freeTags.Pop();
             _inFlight[tag] = pending;
+            pending.Tag = tag;
+            if (_ticksPerByte > 0 && pending.Done == 0)
+            {
+                _channelFree = Math.Max(_channelFree, Stopwatch.GetTimestamp()) + (long)(pending.Read.Length * _ticksPerByte);
+                pending.Due = _channelFree + _latencyTicks;
+            }
+
             var file = (ExpertFileHandle)pending.Read.File;
             if (_latency != null)
             {
@@ -290,7 +325,7 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
         {
             try
             {
-                Enter(0, 1, EnterGetEvents);
+                WaitForCompletions();
             }
             catch (IOException) when (_disposed)
             {
@@ -311,20 +346,35 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
                     continue;
                 }
 
+                Pending pending;
                 lock (_lock)
                 {
-                    var pending = _inFlight[(int)userData]!;
-                    _inFlight[(int)userData] = null;
-                    _freeTags.Push((int)userData);
+                    pending = _inFlight[(int)userData]!;
+                }
+
+                if (_ticksPerByte > 0)
+                {
+                    _held.Enqueue((pending, result), pending.Due);
+                }
+                else
+                {
                     finished.Add((pending, result));
                 }
             }
 
             Volatile.Write(ref *_cqHead, head);
+            while (_held.TryPeek(out var read, out long due) && due <= Stopwatch.GetTimestamp())
+            {
+                _held.Dequeue();
+                finished.Add(read);
+            }
+
             lock (_lock)
             {
                 foreach (var (pending, result) in finished)
                 {
+                    _inFlight[pending.Tag] = null;
+                    _freeTags.Push(pending.Tag);
                     Finish(pending, result);
                 }
 
@@ -333,6 +383,37 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
                     SubmitWaiting();
                 }
             }
+        }
+    }
+
+    /// <summary>Waits for a completion, or until the first read the emulated bandwidth holds back is due.</summary>
+    private void WaitForCompletions()
+    {
+        if (!_held.TryPeek(out _, out long due))
+        {
+            Enter(0, 1, EnterGetEvents);
+            return;
+        }
+
+        long ticks = due - Stopwatch.GetTimestamp();
+        if (ticks <= 0)
+        {
+            return;
+        }
+
+        long ns = (long)(ticks * (1e9 / Stopwatch.Frequency));
+        long* timeout = stackalloc long[2];
+        timeout[0] = ns / 1_000_000_000;
+        timeout[1] = ns % 1_000_000_000;
+        // struct io_uring_getevents_arg: sigmask, its size, padding, the timeout.
+        long* argument = stackalloc long[3];
+        argument[0] = 0;
+        argument[1] = 0;
+        argument[2] = (long)timeout;
+        long r = LinuxFileNative.Syscall(EnterSyscall, _ring, 0, 1, EnterGetEvents | EnterExtArg, (long)argument, 3 * sizeof(long));
+        if (r < 0 && Marshal.GetLastPInvokeError() is var errno and not TimerExpired and not Interrupted)
+        {
+            throw new IOException($"io_uring_enter failed: errno {errno}.");
         }
     }
 

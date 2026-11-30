@@ -15,7 +15,7 @@ internal static class SpeechEnvironment
     private static readonly string s_models = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models");
     private static readonly Lazy<IComputeDevice> s_cpu = new(() =>
     {
-        var provider = new CpuExecutionProvider();
+        var provider = new CpuProvider();
         return provider.OpenDevice(provider.GetDevices()[0]);
     });
 

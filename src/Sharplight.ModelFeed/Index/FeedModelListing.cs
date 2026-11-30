@@ -54,6 +54,7 @@ public sealed record FeedModelListing
             Publisher = first.Publisher,
             License = first.License,
             Tags = first.Display?.Tags ?? [],
+            Ratings = first.Ratings,
             Recommended = packages.FirstOrDefault(package => package.Group?.Recommended == true)?.Id,
             Variants = variants,
         };

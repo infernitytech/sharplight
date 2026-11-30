@@ -24,7 +24,7 @@ public sealed class FakeLoaderFactory(FakePool pool) : IHostedModelLoaderFactory
 
         public bool CanOffload => false;
 
-        public IPreparedModel Prepare(CancellationToken ct) => this;
+        public IPreparedModel Prepare(CancellationToken cancellationToken) => this;
 
         public LoadedModel Load(long? primaryLimit)
         {

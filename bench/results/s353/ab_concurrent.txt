@@ -1,0 +1,16 @@
+r1 concurrent=1 multi N=128 best 16 ms = 7973.3 tok/s | median 16.7 ms = 7675.4 tok/s
+r1 concurrent=1 multi N=512 best 39 ms = 13129.1 tok/s | median 39.1 ms = 13105.8 tok/s
+r1 concurrent=1 own N=128 best 16 ms = 7796.6 tok/s | median 16.5 ms = 7749.6 tok/s
+r1 concurrent=1 own N=512 best 38 ms = 13313.6 tok/s | median 39.4 ms = 13003.4 tok/s
+r1 concurrent=0 multi N=128 best 16 ms = 7931.9 tok/s | median 16.5 ms = 7742.2 tok/s
+r1 concurrent=0 multi N=512 best 38 ms = 13412.4 tok/s | median 38.7 ms = 13244.2 tok/s
+r1 concurrent=0 own N=128 best 18 ms = 7263.2 tok/s | median 17.7 ms = 7238.0 tok/s
+r1 concurrent=0 own N=512 best 38 ms = 13319.1 tok/s | median 39.2 ms = 13074.3 tok/s
+r2 concurrent=1 multi N=128 best 16 ms = 8067.5 tok/s | median 15.9 ms = 8057.0 tok/s
+r2 concurrent=1 multi N=512 best 38 ms = 13300.3 tok/s | median 38.9 ms = 13178.4 tok/s
+r2 concurrent=1 own N=128 best 17 ms = 7702.8 tok/s | median 16.7 ms = 7658.4 tok/s
+r2 concurrent=1 own N=512 best 39 ms = 12980.6 tok/s | median 39.6 ms = 12931.0 tok/s
+r2 concurrent=0 multi N=128 best 16 ms = 8072.8 tok/s | median 15.9 ms = 8056.5 tok/s
+r2 concurrent=0 multi N=512 best 39 ms = 13218.8 tok/s | median 39.2 ms = 13070.6 tok/s
+r2 concurrent=0 own N=128 best 18 ms = 7234.2 tok/s | median 17.7 ms = 7212.4 tok/s
+r2 concurrent=0 own N=512 best 39 ms = 13120.3 tok/s | median 39.3 ms = 13031.5 tok/s

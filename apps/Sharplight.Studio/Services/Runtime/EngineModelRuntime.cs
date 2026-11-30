@@ -35,6 +35,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
     private readonly Dictionary<string, (IExecutionProvider Provider, DeviceInfo Info)> _devices;
     private readonly Func<ResidencySettings> _residency;
     private readonly Func<bool> _useCompilationCache;
+    private readonly Func<int?> _cpuThreads;
     private readonly Func<string, ModelLoadRequest?>? _resolve;
     private readonly IReadOnlyList<ComputeDeviceOption> _physical;
     private readonly DeviceProviderSelector _selector;
@@ -50,13 +51,17 @@ internal sealed class EngineModelRuntime : IModelRuntime
     /// <param name="logger">Receives the device list and load events (never prompts or other content), or null.</param>
     /// <param name="providerChoices">The per-GPU provider choices of the settings (read when a device list or a load is resolved); null: all automatic.</param>
     /// <param name="hints">Per-device knowledge that <see cref="ProviderChoice.Automatic"/> consults; null: none, so Vulkan.</param>
+    /// <param name="cpuThreads">Threads of the CPU kernels (<see cref="DeviceOptions.Threads"/>, read when the CPU device is opened); null or a
+    /// null result: the engine's default.</param>
     public EngineModelRuntime(EngineServices engine, Func<ResidencySettings> residency, Func<string, ModelLoadRequest?>? resolve = null, Func<bool>? useCompilationCache = null,
-        ILogger? logger = null, Func<IReadOnlyDictionary<string, ProviderChoice>>? providerChoices = null, IProviderPerformanceHints? hints = null)
+        ILogger? logger = null, Func<IReadOnlyDictionary<string, ProviderChoice>>? providerChoices = null, IProviderPerformanceHints? hints = null,
+        Func<int?>? cpuThreads = null)
     {
         _logger = logger ?? NullLogger.Instance;
         _engine = engine;
         _estimator = new FootprintEstimator(engine.Loader);
         _useCompilationCache = useCompilationCache ?? (() => true);
+        _cpuThreads = cpuThreads ?? (() => null);
         var discovery = DeviceCatalog.Discover(engine.Providers);
         _physical = discovery.Options;
         _selector = new DeviceProviderSelector(discovery, providerChoices, hints, _logger);
@@ -414,10 +419,13 @@ internal sealed class EngineModelRuntime : IModelRuntime
         return _selector.Usable(chosen);
     }
 
-    /// <summary>The GPUs a model can be split over: one entry per GPU, all of the first GPU's provider.</summary>
+    /// <summary>
+    /// The GPUs a model can be split over: one entry per GPU, all of the first one's provider; integrated GPUs only when there is no
+    /// discrete one (<see cref="ComputeDeviceOption.SplitCandidates"/>).
+    /// </summary>
     private List<ComputeDeviceOption> SplittableGpus()
     {
-        var gpus = _selector.Gpus.Select(gpu => gpu.Effective).ToList();
+        var gpus = ComputeDeviceOption.SplitCandidates(_selector.Gpus.Select(gpu => gpu.Effective));
         return gpus.Count == 0 ? [] : [.. gpus.Where(device => device.Provider == gpus[0].Provider)];
     }
 
@@ -437,6 +445,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         options.Devices = [.. slots];
         options.DisabledFeatures = disabled;
         options.AllowReducedPrecision = request.Settings.AllowReducedPrecision;
+        options.MatrixPrecision = request.Settings.MatrixPrecision;
         options.Log = model.OnLoadMessage;
         options.Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress);
         return new TaskModelLoader(taskKind, options,
@@ -456,6 +465,9 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Devices = [.. slots],
             Fallback = offload ? new DeviceSlot { Device = Open(cpu!, disabled) } : null,
             ExpertsOnDisk = offload && settings.ExpertsOnDisk,
+            ExpertReadDepth = settings.ExpertReadDepth,
+            ExpertPredictionLayers = settings.ExpertPredictionLayers,
+            MatrixPrecision = settings.MatrixPrecision,
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             Auxiliary = (request.Auxiliary ?? []).ToDictionary(entry => entry.Role, entry => entry.Path, StringComparer.Ordinal),
@@ -480,6 +492,9 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Devices = [.. slots],
             Fallback = offload ? new DeviceSlot { Device = Open(cpu!, disabled) } : null,
             ExpertsOnDisk = offload && settings.ExpertsOnDisk,
+            ExpertReadDepth = settings.ExpertReadDepth,
+            ExpertPredictionLayers = settings.ExpertPredictionLayers,
+            MatrixPrecision = settings.MatrixPrecision,
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             KvCacheType = DataType.Get(settings.KvCacheType),
@@ -543,7 +558,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
     private IComputeDevice Open(ComputeDeviceOption option, IReadOnlySet<string> disabled)
     {
         var (provider, info) = _devices[option.Id];
-        var options = new DeviceOptions { UseCompilationCache = _useCompilationCache() };
+        var options = new DeviceOptions { UseCompilationCache = _useCompilationCache(), Threads = option.IsGpu ? null : _cpuThreads() };
         foreach (var feature in disabled)
         {
             options.DisabledFeatures.Add(feature);

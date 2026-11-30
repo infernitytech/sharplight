@@ -51,7 +51,7 @@ public class DiffusionGenerationTests
         var r = json.RootElement;
         int[] prompt = r.GetProperty("prompt").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         int[] expected = r.GetProperty("ids").EnumerateArray().Select(e => e.GetInt32()).ToArray();
-        var options = new GenerationOptions
+        var options = new TextGenerationOptions
         {
             MaxNewTokens = r.GetProperty("span").GetInt32(),
             StopAtEog = false,
@@ -83,7 +83,7 @@ public class DiffusionGenerationTests
         }
         else
         {
-            var p = new CpuExecutionProvider();
+            var p = new CpuProvider();
             slot = new DeviceSlot { Device = p.OpenDevice(p.GetDevices()[0]) };
         }
 

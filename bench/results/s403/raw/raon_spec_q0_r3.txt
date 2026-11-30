@@ -1,0 +1,4 @@
+device: vulkan:1 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+mtp k=0 depth=47: tg median 281.8 min 278.1 max 285.4 tok/s, prompt + 1 token 9 ms (min 9)
+mtp k=1 depth=47: tg median 368.1 min 329.9 max 393.1 tok/s, prompt + 1 token 9 ms (min 8) acceptance 0.68 (258/381)
+mtp k=3 depth=47: tg median 293.7 min 265.9 max 370.0 tok/s, prompt + 1 token 9 ms (min 9) acceptance 0.33 (319/954)

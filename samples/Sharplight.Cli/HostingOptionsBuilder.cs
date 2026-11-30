@@ -1,5 +1,6 @@
 using System.Globalization;
 using Sharplight.Hosting;
+using Sharplight.Runtime;
 using Sharplight.Samples;
 using Sharplight.Samples.Hub;
 
@@ -27,9 +28,21 @@ internal static class HostingOptionsBuilder
         options.Lazy |= settings.Lazy;
         options.IdleTimeoutSeconds = settings.IdleTimeoutSeconds ?? options.IdleTimeoutSeconds;
         options.OnDemand |= settings.OnDemand;
+        options.CpuThreads = settings.Runtime.Threads ?? options.CpuThreads;
         foreach (var feature in settings.Runtime.DisabledFeatures.Where(feature => !options.DisabledFeatures.Contains(feature)))
         {
             options.DisabledFeatures.Add(feature);
+        }
+
+        foreach (var (name, value) in settings.Runtime.FeatureToggles ?? new Dictionary<string, string>())
+        {
+            // The file may spell the same toggle without its prefix.
+            foreach (var other in options.FeatureToggles.Keys.Where(key => FeatureToggles.Normalize(key) == name).ToList())
+            {
+                options.FeatureToggles.Remove(other);
+            }
+
+            options.FeatureToggles[name] = value;
         }
 
         var models = new List<HostedModelOptions>();
@@ -50,6 +63,23 @@ internal static class HostingOptionsBuilder
         return options;
     }
 
+    /// <summary>
+    /// The hosting device (<see cref="DeviceSpecifications"/>) the command line names: <c>--provider</c> with <c>--device</c> is a device id
+    /// (e.g. <c>cuda:0</c>), an index alone a GPU of the default provider; without an index the provider's preferred GPU is used.
+    /// </summary>
+    public static string DeviceSpecification(RuntimeSettings runtime)
+    {
+        if (runtime.UseCpu)
+        {
+            return DeviceSpecifications.Cpu;
+        }
+
+        var index = runtime.DeviceIndex?.ToString(CultureInfo.InvariantCulture);
+        return runtime.ProviderName is { } provider
+            ? index is null ? provider : $"{provider}:{index}"
+            : index ?? DeviceSpecifications.Gpu;
+    }
+
     private static ModelHostingOptions Load(string path)
     {
         try
@@ -65,13 +95,10 @@ internal static class HostingOptionsBuilder
     private static void ApplyDefaults(HostedModelDefaults defaults, ServeSettings settings, bool fromFile)
     {
         var runtime = settings.Runtime;
-        // --provider names the device by its id (e.g. cuda:0); without it the index is a GPU of the default provider.
-        string index = runtime.DeviceIndex.ToString(CultureInfo.InvariantCulture);
-        var device = runtime.UseCpu ? DeviceSpecifications.Cpu : runtime.ProviderName is { } provider ? $"{provider}:{index}" : index;
-        bool explicitDevice = runtime.UseCpu || runtime.DeviceIndex != 0 || runtime.ProviderName is not null;
+        bool explicitDevice = runtime.UseCpu || runtime.DeviceIndex is not null || runtime.ProviderName is not null;
         if (!fromFile || explicitDevice)
         {
-            defaults.Device = device;
+            defaults.Device = DeviceSpecification(runtime);
         }
 
         defaults.ContextLength = Pick(fromFile, runtime.ContextLength, RuntimeOptionSet.DefaultContextLength, defaults.ContextLength);
@@ -84,7 +111,11 @@ internal static class HostingOptionsBuilder
         defaults.SpeculationMaxBatch = Pick(fromFile, settings.SpeculationMaxBatch, ServeOptionSet.DefaultSpeculationMaxBatch, defaults.SpeculationMaxBatch);
         defaults.KvCacheType = Pick(fromFile, runtime.KvCacheType.Name, RuntimeOptionSet.DefaultKvCacheType, defaults.KvCacheType ?? RuntimeOptionSet.DefaultKvCacheType);
         defaults.CpuOffload |= runtime.CpuOffload;
+        defaults.ExpertsOnDisk |= runtime.ExpertsOnDisk;
         defaults.ReducedPrecision |= runtime.ReducedPrecision;
+        defaults.MatrixPrecision = runtime.MatrixPrecision ?? defaults.MatrixPrecision;
+        defaults.ExpertReadDepth = runtime.ExpertReadDepth ?? defaults.ExpertReadDepth;
+        defaults.ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers;
         defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
         defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;
         defaults.StepFloor = settings.StepFloor ?? defaults.StepFloor;
@@ -93,6 +124,7 @@ internal static class HostingOptionsBuilder
         defaults.KvCacheTokens = settings.KvCacheTokens ?? defaults.KvCacheTokens;
         defaults.PrefixCache &= !settings.NoPrefixCache;
         defaults.KvStateSnapshots = settings.KvStateSnapshots ?? defaults.KvStateSnapshots;
+        defaults.MicroBatches = settings.MicroBatches ?? defaults.MicroBatches;
         defaults.Projector = settings.MmprojPath ?? defaults.Projector;
         defaults.ChatTemplate = settings.ChatTemplatePath ?? defaults.ChatTemplate;
     }

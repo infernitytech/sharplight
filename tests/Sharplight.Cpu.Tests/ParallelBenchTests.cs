@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace Sharplight.Cpu.Tests;
 
-/// <summary>Dispatch overhead of <see cref="CpuParallel.For"/> on the dedicated pool; run with SHARPLIGHT_BENCH=1.</summary>
+/// <summary>Dispatch overhead of <see cref="CpuParallel.For(int, Action{int})"/> on the dedicated pool; run with SHARPLIGHT_BENCH=1.</summary>
 public class ParallelBenchTests
 {
     [Fact]

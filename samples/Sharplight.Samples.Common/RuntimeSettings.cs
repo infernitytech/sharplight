@@ -1,10 +1,11 @@
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Samples;
 
 /// <summary>Device and sizing choices shared by the LLM samples, as read from <see cref="RuntimeOptionSet"/>.</summary>
 /// <param name="UseCpu">Run on the CPU provider instead of a GPU.</param>
-/// <param name="DeviceIndex">Index of the device within the selected provider.</param>
+/// <param name="DeviceIndex">Index of the device within the selected provider, or null for the preferred one (discrete GPUs first).</param>
 /// <param name="ContextLength">Context length in tokens (per sequence).</param>
 /// <param name="BatchTokens">Maximum rows per forward pass.</param>
 /// <param name="KvCacheType">Element type of the attention KV caches (f16, f32, q8_0, q4_0).</param>
@@ -18,9 +19,18 @@ namespace Sharplight.Samples;
 /// backend's choice (<c>TaskLoadOptions.ExactSingleRowActivations</c>).</param>
 /// <param name="ExpertPrefillOnDevices">With <paramref name="ExpertsOnDisk"/>: GPUs that stream from the expert cache run the disk layers'
 /// prompt passes (<c>TaskLoadOptions.ExpertPrefillOnDevices</c>).</param>
+/// <param name="ExpertDecodeSplit">With <paramref name="ExpertsOnDisk"/>: the disk layers' decode passes run split between the CPU and a GPU
+/// (<c>TaskLoadOptions.ExpertDecodeSplit</c>).</param>
+/// <param name="FeatureToggles">The feature toggles of <c>--toggle</c> by canonical name, already set for the process; null = none.</param>
+/// <param name="Threads">Threads of the CPU kernels (<c>DeviceOptions.Threads</c>), or null for the engine's default.</param>
+/// <param name="MatrixPrecision">Precision of the products of f32-weight matmuls (<c>TaskLoadOptions.MatrixPrecision</c>), or null for the default.</param>
+/// <param name="ExpertReadDepth">With <paramref name="ExpertsOnDisk"/>: reads in flight at most (<c>TaskLoadOptions.ExpertReadDepth</c>), or null for the reader's own.</param>
+/// <param name="ExpertPredictionLayers">With <paramref name="ExpertsOnDisk"/>: routed layers predicted ahead, 0-2
+/// (<c>TaskLoadOptions.ExpertPredictionLayers</c>), or null for the default (1).</param>
+/// <param name="SegmentTiming">Time every segment's runs (<c>TaskLoadOptions.SegmentTiming</c>; printed by <c>--bench</c>).</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
-    int DeviceIndex,
+    int? DeviceIndex,
     int ContextLength,
     int BatchTokens,
     DataType KvCacheType,
@@ -31,4 +41,11 @@ public sealed record RuntimeSettings(
     bool ExpertsOnDisk = false,
     long? ExpertCacheBytes = null,
     bool? ExactQ8 = null,
-    bool ExpertPrefillOnDevices = true);
+    bool ExpertPrefillOnDevices = true,
+    bool ExpertDecodeSplit = false,
+    IReadOnlyDictionary<string, string>? FeatureToggles = null,
+    int? Threads = null,
+    MatrixPrecision? MatrixPrecision = null,
+    int? ExpertReadDepth = null,
+    int? ExpertPredictionLayers = null,
+    bool SegmentTiming = false);

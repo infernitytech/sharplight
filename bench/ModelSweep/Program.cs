@@ -16,6 +16,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
+using Sharplight.Bench;
 using Sharplight.Cpu;
 using Sharplight.Hub;
 using Sharplight;
@@ -26,6 +27,7 @@ using Sharplight.Models;
 using Sharplight.Templating;
 using ModelSweep;
 
+args = BenchToggles.Take(args);
 using var services = SharplightDefaults.CreateServiceProvider();
 Sweep.Loader = services.GetRequiredService<ModelLoader>();
 
@@ -286,7 +288,7 @@ namespace ModelSweep
                     return $"unsupported type id {id}";
                 }
 
-                if (!CpuExecutionProvider.SupportsWeightType(type))
+                if (!CpuProvider.SupportsWeightType(type))
                 {
                     return $"unsupported type {type.Name}";
                 }
@@ -420,7 +422,7 @@ namespace ModelSweep
             try
             {
                 using var model = LlmModel.Load(Loader, path, new LlmLoadOptions { Devices = [], ContextLength = 4096 });
-                var kernels = model.Definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !CpuExecutionProvider.SupportsWeightType(type)).ToList();
+                var kernels = model.Definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !CpuProvider.SupportsWeightType(type)).ToList();
                 string kind = ModelDescription.Resolve(model.Definition).Kind;
                 import = kernels.Count == 0 ? $"ok {model.Definition.Architecture}{(kind == "text-generation" ? "" : $" ({kind})")}"
                     : $"NO KERNEL {string.Join(",", kernels.Select(k => k.Name))}";
@@ -476,7 +478,7 @@ namespace ModelSweep
                     return null;
                 }
 
-                var kernels = definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !CpuExecutionProvider.SupportsWeightType(type)).ToList();
+                var kernels = definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !CpuProvider.SupportsWeightType(type)).ToList();
                 return kernels.Count == 0 ? $"ok {definition.Architecture} ({description.Kind})" : $"NO KERNEL {string.Join(",", kernels.Select(k => k.Name))}";
             }
             catch (Exception error) when (llmError.Message.StartsWith("No adapter for architecture", StringComparison.Ordinal)

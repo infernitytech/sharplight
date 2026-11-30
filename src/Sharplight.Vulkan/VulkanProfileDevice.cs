@@ -41,7 +41,7 @@ internal sealed class VulkanProfileDevice : IComputeDevice
         _code = new SpirvCodeGenerator(profile.SubgroupSize, profile.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(profile.SubmissionBudgetMs),
             options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups),
-            SpirvCodeGenerator.ComputeUnitsOf(profile.Properties));
+            SpirvCodeGenerator.ComputeUnitsOf(profile.Properties), SpirvCodeGenerator.CrossWorkgroupFencesOf(profile.Properties));
         ArtifactStore = ArtifactStore.For(options);
         ArtifactTargets = [_code.CreateCodeTarget(Info.Provider)];
     }
@@ -53,6 +53,12 @@ internal sealed class VulkanProfileDevice : IComputeDevice
     public DeviceProfile Profile { get; }
 
     public DeviceInfo Info { get; }
+
+    /// <summary>
+    /// Always true: segments run as device submissions, so counts are read back with the outputs, also on CPU implementations such
+    /// as Mesa's llvmpipe, which report <see cref="DeviceKind.Cpu"/> (#373).
+    /// </summary>
+    public bool PublishesCountsAtSegmentEnd => true;
 
     public IReadOnlySet<string> EnabledFeatures { get; }
 

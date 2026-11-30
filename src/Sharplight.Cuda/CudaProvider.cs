@@ -100,6 +100,7 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
     /// <exception cref="ArgumentException"><paramref name="device"/> was listed by another provider.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
+        FeatureToggles.Apply(options?.FeatureToggles);
         ArgumentNullException.ThrowIfNull(device);
         if (device.Provider != Name)
         {
@@ -139,13 +140,13 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
             throw new NotSupportedException($"The CUDA provider generates PTX for a compute capability (code target ptx_XY); cannot compile for {profile}.");
         }
 
-        return Task.Run(() =>
+        return Task.Factory.StartNew(() =>
         {
             using var device = new CudaProfileDevice(profile, request.DeviceOptions ?? new DeviceOptions());
             var artifacts = new CompilationArtifacts(request.Stored);
             request.Workload(device, artifacts, cancellationToken);
             return artifacts.PortableCodeFor(device);
-        }, cancellationToken);
+        }, cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
 
     /// <inheritdoc />
@@ -176,7 +177,7 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
 
         var deviceOptions = request.DeviceOptions ?? new DeviceOptions();
         bool binaries = !deviceOptions.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries);
-        return Task.Run(() =>
+        return Task.Factory.StartNew(() =>
         {
             using var device = new CudaProfileDevice(profile, deviceOptions, archCubins: binaries);
             var artifacts = new CompilationArtifacts(request.Stored);
@@ -187,7 +188,7 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
                 ? DeviceCodeSet.Empty(Name, profile.Name)
                 : new DeviceCodeSet(Name, profile.Name, cubins.Descriptor, cubins.Entries, cubins.FallbackHits);
             return new OfflineCodeSets(portable, deviceCode);
-        }, cancellationToken);
+        }, cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
 
     /// <inheritdoc />
@@ -204,7 +205,7 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
             throw new ArgumentException($"Device {device.Info} is not an opened CUDA device.", nameof(device));
         }
 
-        return Task.Run(() => cuda.CompileDeviceCode(portable, cancellationToken), cancellationToken);
+        return Task.Factory.StartNew(() => cuda.CompileDeviceCode(portable, cancellationToken), cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
 
     /// <inheritdoc />

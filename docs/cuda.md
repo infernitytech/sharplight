@@ -184,6 +184,24 @@ cubins next to 1.9 MiB of PTX.
 JIT and reports the load time against the PTX JIT. `DeviceFeatures.KernelBinaries` disabled (`--disable-features kernel_binaries`)
 produces no cubins.
 
+Measured on a live RTX 4090 (driver 13.3, the profile's default driver 13.0; #265, [benchmarks.md §201](benchmarks.md)). The test passes:
+87 kernels, 0 linked from PTX, 0 cubins rejected. Kernel load time summed over the loading threads, with the driver's JIT cache off
+(`CUDA_CACHE_DISABLE=1`): 6.3-7.0 s from PTX against 0.83-0.94 s from the sm_89 cubins. With the driver's cache warm (`~/.nv/ComputeCache`)
+the PTX loads take 1.0-1.1 s. Qwen3-8B Q4_K_M, cold loads (empty per-user store, JIT cache off), 4 interleaved rounds:
+
+| | code tier only (driver JIT) | code + arch cubins |
+|---|---|---|
+| `precompile --profile cuda:rtx-4090` | 30 s, +36.7 MiB | 50 s, +54.0 MiB (17.4 MiB of cubins) |
+| kernels of the decode graph | 274 linked, 72-99 s summed | 0 linked, 4.2-4.7 s summed |
+| `Compiled 'decode'` | 3.7-4.7 s | 1.73-1.88 s |
+| process wall to the first token (`-p Hello -n 1`) | 4.97-5.09 s | 2.89-3.01 s |
+| decode tok/s, `--bench 512` / `2048` (median of rounds) | 163.8 / 157.3 | 164.8 (+0.6 %) / 158.6 (+0.8 %) |
+| prefill tok/s at 512 / 2048 | 14 683 / 14 752 | 14 654 / 14 707 (−0.2 / −0.3 %, noise) |
+
+The NVRTC cubins are no slower at run time. Decode is slightly faster, and prefill is within the noise. So loads keep the order:
+the driver's cubins, then the architecture's cubins, then the PTX. The architecture's cubins halve the time to the first token, and run
+as fast as the driver's code. A load served by them stores nothing in `cubin/`, so the device keeps using them.
+
 ### Shared memory
 
 The Slang kernels declare their shared arrays statically, and CUDA limits static shared memory to 48 KB per block, the same limit
@@ -325,14 +343,16 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   MMAs start from the bits of 1.5 · 2^23, so the sum reads as a float without a conversion, and `fma(F, d_w, -1.5 · 2^23 · d_w)` is
   the exactly rounded `d_w · C` (three FFMAs per accumulator and block). 128 weight rows x 64 / 128 tokens per block of 8 warps, 128-value
   K steps (activations by `cp.async`, weights through registers during the previous step's MMAs) in two stages; a dual gate / up form
-  (`MQN_DUAL`, interleaved rows, the activation product in the store; `SHARPLIGHT_NATIVE_MMQ_DUAL=0`) and a K split for grids under
+  (`MQN_DUAL`, interleaved rows, the activation product in the store; `SHARPLIGHT_NATIVE_MMQ_DUAL=0`), which also stores the product's
+  q8_1 rows for a following int8 GEMM (`MQN_Y8`, the down projection: no `quantize_q8_1` launch, and no f32 rows when that GEMM is
+  the only reader; bit-identical to the separate quantization; `SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0` off, [benchmarks.md §187](benchmarks.md)), and a K split for grids under
   half the SMs, reduced in the last block per tile. With the feature the K-quant formats take the int8 GEMMs by default (rows 33-64
   stay on the K-quant decode GEMM); `SHARPLIGHT_NATIVE_MMQ=0` keeps gemm_cm2 (or the generated `mmq.slang` for its formats), `=1`
   enables it on other devices from 8.0 for measurements. Qwen3-8B Q4_K_M pp512 6919 → 12419 tok/s on the RTX 4090 (mean of the runs, 1.02x of
   llama.cpp CUDA; [benchmarks.md §147](benchmarks.md)). Prompt passes then carry 8-bit activations, as llama.cpp's do. On Blackwell
-  12.x (f16 at full rate, int8 at twice that; no `native_gemm_int8_preferred`) it serves Q4_K / Q5_K from 256 rows and Q8_0 from 128 rows
-  for the matmuls Q8_0 takes the int8 GEMMs for anyway (N and K of at least 4096); Q6_K (its 6-bit unpack makes the kernel 15-30 % slower
-  than gemm_cm2 there) and smaller batches keep the f16 GEMMs ([benchmarks.md §155](benchmarks.md)). `SHARPLIGHT_NATIVE_MMQ=1` applies the
+  12.x (f16 at full rate, int8 at twice that; no `native_gemm_int8_preferred`) it serves Q4_K / Q5_K from 65 rows (96 above
+  128 SMs; [benchmarks.md §198 / §223](benchmarks.md)), Q8_0 from 128 rows for the matmuls Q8_0 takes the int8 GEMMs for anyway (N and K of at
+  least 4096) and Q6_K from 1024 for N of at least 4096 (§199 / §200); smaller batches keep the f16 GEMMs. `SHARPLIGHT_NATIVE_MMQ=1` applies the
   Ada rules anywhere, `SHARPLIGHT_NATIVE_MMQ_FORMATS` / `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS` override the formats / rows.
 
 - **`gemm_kq_native.cu`** (`native_gemm_kquant`, compute capability 8.0+): K-quant (Q4_K, Q5_K, Q6_K, the GGUF block layout) projections

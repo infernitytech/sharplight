@@ -88,6 +88,9 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     /// <summary>Device features with their switches.</summary>
     public ObservableCollection<FeatureToggleViewModel> Features { get; } = [];
 
+    /// <summary>The engine feature toggles set at startup.</summary>
+    public ObservableCollection<EngineToggleViewModel> EngineToggles { get; } = [];
+
     /// <summary>The devices found.</summary>
     public IReadOnlyList<ComputeDeviceOption> Devices => _services.Runtime.Devices;
 
@@ -238,6 +241,10 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     [ObservableProperty]
     public partial bool PrecompileAfterDownload { get; set; }
 
+    /// <summary>Threads of the CPU kernels; 0 = one per logical processor.</summary>
+    [ObservableProperty]
+    public partial double CpuThreads { get; set; }
+
     /// <summary>Keep compiled kernels in the compilation cache of the storage location.</summary>
     [ObservableProperty]
     public partial bool UseCompilationCache { get; set; }
@@ -369,6 +376,8 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
 
     partial void OnUseCompilationCacheChanged(bool value) => Save();
 
+    partial void OnCpuThreadsChanged(double value) => Save();
+
     partial void OnKeepSourceFilesChanged(bool value) => Save();
 
     partial void OnUseSystemTitleBarChanged(bool value) => Save();
@@ -437,9 +446,37 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
             DefaultSystemPrompt = defaults.DefaultSystemPrompt,
             EnableThinking = defaults.EnableThinking,
             DisabledFeatures = [],
+            FeatureToggles = defaults.FeatureToggles,
         });
         Load();
         Message = "Defaults restored.";
+    }
+
+    [RelayCommand]
+    private void AddEngineToggle() => EngineToggles.Add(new EngineToggleViewModel("", "", Save, RemoveEngineToggle));
+
+    private void RemoveEngineToggle(EngineToggleViewModel row)
+    {
+        EngineToggles.Remove(row);
+        Save();
+    }
+
+    /// <summary>The valid rows by the name as typed; of rows naming the same toggle the last one counts.</summary>
+    private Dictionary<string, string> ReadEngineToggles()
+    {
+        var toggles = new Dictionary<string, string>();
+        foreach (var row in EngineToggles.Where(row => FeatureToggles.IsValidName(row.Name)))
+        {
+            string name = row.Name.Trim();
+            foreach (var other in toggles.Keys.Where(key => FeatureToggles.Normalize(key) == FeatureToggles.Normalize(name)).ToList())
+            {
+                toggles.Remove(other);
+            }
+
+            toggles[name] = (row.Value ?? "").Trim();
+        }
+
+        return toggles;
     }
 
     [RelayCommand]
@@ -487,6 +524,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         LoadOnDemand = residency.LoadOnDemand;
         PrecompileAfterDownload = settings.PrecompileAfterDownload;
         UseCompilationCache = settings.UseCompilationCache;
+        CpuThreads = settings.CpuThreads;
         KeepSourceFiles = settings.KeepSourceFiles;
         UseSystemTitleBar = settings.UseSystemTitleBar;
         OutputDevices = AudioDeviceChoice.List(_services.AudioDevices, AudioDeviceKind.Playback);
@@ -498,6 +536,12 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         foreach (var feature in DeviceFeatures.All)
         {
             Features.Add(new FeatureToggleViewModel(feature, s_featureDescriptions.GetValueOrDefault(feature, feature), !disabled.Contains(feature), Save));
+        }
+
+        EngineToggles.Clear();
+        foreach (var (name, value) in settings.FeatureToggles ?? new Dictionary<string, string>())
+        {
+            EngineToggles.Add(new EngineToggleViewModel(name, value ?? "", Save, RemoveEngineToggle));
         }
 
         GpuProviders.Clear();
@@ -610,8 +654,10 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
                 LoadOnDemand = LoadOnDemand,
             },
             DisabledFeatures = [.. Features.Where(feature => !feature.IsEnabled).Select(feature => feature.Name)],
+            FeatureToggles = ReadEngineToggles(),
             PrecompileAfterDownload = PrecompileAfterDownload,
             UseCompilationCache = UseCompilationCache,
+            CpuThreads = Math.Max(0, (int)CpuThreads),
             KeepSourceFiles = KeepSourceFiles,
             UseSystemTitleBar = UseSystemTitleBar,
             AudioOutputDevice = SelectedOutputDevice.Name,

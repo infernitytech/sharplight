@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Sharplight.Graph;
 using Sharplight.Runtime;
+using Sharplight.Runtime.Experts;
 using Sharplight.Shaders.Lowering;
 using Vortice.Vulkan;
 
@@ -31,6 +32,17 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     /// copies only the experts a pass selects of them.
     /// </summary>
     private readonly Dictionary<BufferDecl, int> _streamedBanks = [];
+    /// <summary>
+    /// The whole expert banks of a streamed compilation whose experts are on disk (<see cref="IComputeDevice.StreamsFromExpertCache"/>):
+    /// <see cref="BeginStreaming()"/> fills them from the expert cache's slots.
+    /// </summary>
+    private readonly List<StreamedDiskBank<BufferDecl>> _streamedDisk = [];
+    /// <summary>Per sparse bank whose experts stay on disk (<see cref="CompileOptions.DiskExperts"/>): the weight in the expert cache.</summary>
+    private readonly Dictionary<BufferDecl, DiskExpertTensor> _diskBanks = [];
+    /// <summary>Per sparse bank on disk, the address of each expert's cache slot while this segment holds it.</summary>
+    private readonly Dictionary<BufferDecl, nint[]> _diskSlots = [];
+    /// <summary>The experts of sparse banks on disk this segment holds until the copies from their slots completed (locked by itself).</summary>
+    private readonly List<(DiskExpertTensor Tensor, int[] Experts)> _diskHeld = [];
     /// <summary>With <see cref="CompileOptions.SparseExpertSlots"/>: the expert ids input, the experts of the banks and the gathered tables.</summary>
     private readonly SparseExpertLayout? _sparse;
     /// <summary>The experts the last <see cref="SetInput"/> of the ids selected, in slot order (copied in at the next execution).</summary>
@@ -48,6 +60,10 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     private readonly Dictionary<string, (int Index, bool BarrierBefore)[]> _orders = [];
     /// <summary>Inputs copied from an earlier segment's device output instead of from staging (<see cref="TryForwardFrom"/>).</summary>
     private readonly Dictionary<BufferDecl, (Allocation Source, long SourceOffset)> _forwarded = [];
+    /// <summary>The input and output buffers that live in the memory of <see cref="CompileOptions.SegmentIo"/>, with their offsets there.</summary>
+    private readonly IReadOnlyDictionary<BufferDecl, (long Offset, bool HostInput)> _segmentIo;
+    /// <summary>The holds on the staging memory of <see cref="_segmentIo"/>, whose ranges have the offsets of the device memory's.</summary>
+    private readonly Dictionary<BufferDecl, SharedArenaBuffer<Allocation>> _sharedStaging = [];
     /// <summary>When each recording was last submitted (<see cref="_useClock"/>), for least-recently-used eviction.</summary>
     private readonly Dictionary<string, long> _lastUse = [];
     private long _useClock;
@@ -116,6 +132,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     /// <summary>Waits for the submitted execution, if any, and reads its timestamps. Thread-safe.</summary>
     internal void WaitForCompletion()
     {
+        ReleaseDiskExperts();
         if (!_pending)
         {
             return;
@@ -177,6 +194,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         _dev = dev;
         _program = program;
         _options = options;
+        _segmentIo = SegmentIoBuffers.Of(program, segment, options);
         Segment = segment;
 
         _pool = dev.CreateCommandPool();
@@ -219,6 +237,20 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 // compilation that would copy through staging is not used.
                 foreach (var b in program.Buffers.Where(b => b.Kind == BufferKind.Weight && b.Weight is not null && !_sparse.Tables.Contains(b.Weight)))
                 {
+                    if (b.Repack == WeightRepack.None && b.InitialData is null && options.DiskExperts?.Find(b.Weight!) is { } disk)
+                    {
+                        // Copied from the expert cache's slots, never from the file's mapping.
+                        ImportExpertCache();
+                        if (!options.DiskExperts.IsPinnedFor(dev, disk))
+                        {
+                            throw new NotSupportedException($"Sparse expert streaming: the device does not import the expert cache's slots of {b.Name}.");
+                        }
+
+                        _diskBanks[b] = disk;
+                        _diskSlots[b] = new nint[disk.Experts];
+                        continue;
+                    }
+
                     if (!TryImportSource(b))
                     {
                         throw new NotSupportedException($"Sparse expert streaming: the device does not import the mapped source of {b.Name}.");
@@ -226,6 +258,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 }
             }
 
+            IReadOnlyDictionary<BufferDecl, (int Rank, long Bytes)>? streamRanks = null;
             IReadOnlyDictionary<Models.WeightInfo, int>? banks = null;
             foreach (var b in program.Buffers)
             {
@@ -236,11 +269,21 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                     continue;
                 }
 
-                // Streamed weights: the streamed segments of one graph on this device share the memory, by weight ordinal.
+                // Streamed weights: the streamed segments of one graph on this device share the memory, by the weights' rank in size.
                 if (b.Kind == BufferKind.Weight && options.StreamWeights && _sparse is null && options.StateScope is { } streamScope)
                 {
-                    bytes += ShareArena(dev, streamScope, $"stream{options.StreamBuffer}:" + _streamedWeights.Count, b, size);
+                    streamRanks ??= StreamedWeightRanks.Of(program, options);
+                    bytes += ShareArena(dev, streamScope, $"stream{options.StreamBuffer}:{streamRanks[b].Rank}", b, (ulong)Math.Max(16, streamRanks[b].Bytes));
                     _streamedWeights.Add(b);
+                    if (b.Weight is { } onDisk && b.Repack == WeightRepack.None && b.InitialData is null && options.DiskExperts?.Find(onDisk) is { } disk
+                        && b.Bytes == onDisk.ByteSize && b.Bytes % disk.Experts == 0)
+                    {
+                        // Filled from the expert cache's slots, never from the file's mapping.
+                        ImportExpertCache();
+                        _streamedDisk.Add(new StreamedDiskBank<BufferDecl>(b, disk));
+                        continue;
+                    }
+
                     TryImportSource(b);
                     banks ??= StreamedExpertBanks.Of(segment);
                     // Constants baked into the graph (InitialData, e.g. Engram's token map) have no WeightInfo.
@@ -268,6 +311,14 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 if (b.Kind == BufferKind.Activations && options.StateScope is { } arenaScope)
                 {
                     bytes += ShareArena(dev, arenaScope, b.Name, b, size);
+                    continue;
+                }
+
+                // The values that cross the graph's segments on this device share memory by their live ranges (a value one segment leaves to
+                // a later one has one place for both); their staging memory is taken when a copy first needs it (Staging).
+                if (_segmentIo.TryGetValue(b, out var io))
+                {
+                    bytes += ShareSegmentIo(b, io.Offset);
                     continue;
                 }
 
@@ -318,12 +369,73 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
             }
 
             RunLaunches(program.ResetLaunches);
+            if (program.InputStatistics.Count > 0)
+            {
+                ZeroInputStatistics([.. program.InputStatistics.Select(st => st.Buffer)]);
+                _inputStatistics = InputStatisticsReadback.Register(program, FlushInputStatistics);
+            }
         }
         catch
         {
             Dispose();
             throw;
         }
+    }
+
+    /// <summary>The registration of the segment's input statistics with their collector (<see cref="KernelProgram.InputStatistics"/>), or null.</summary>
+    private IDisposable? _inputStatistics;
+
+    /// <summary>Adds the device sums of the input statistics to their entries and zeroes them (<see cref="Runtime.MatMulInputStatistics.Flush"/>).</summary>
+    private void FlushInputStatistics()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        FlushInputStatisticsNow();
+    }
+
+    private void FlushInputStatisticsNow()
+    {
+        _dev.ThrowIfDisposed();
+        WaitForCompletion();
+        InputStatisticsReadback.AddTo(_program, (b, bytes) =>
+        {
+            var source = _alloc[b];
+            ulong length = (ulong)bytes.Length;
+            var staging = _dev.Memory.Allocate(length, MemoryUsage.Readback, "readback of " + b.Name);
+            try
+            {
+                _dev.Immediate(cb =>
+                {
+                    Barrier(cb, VkPipelineStageFlags.AllCommands, VkAccessFlags.MemoryWrite, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferRead);
+                    var region = new VkBufferCopy { srcOffset = source.Offset, dstOffset = staging.Offset, size = length };
+                    _dev.Api.vkCmdCopyBuffer(cb, source.Buffer, staging.Buffer, 1, &region);
+                    Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite, VkPipelineStageFlags.Host, VkAccessFlags.HostRead);
+                });
+                new ReadOnlySpan<byte>(staging.Mapped, bytes.Length).CopyTo(bytes);
+            }
+            finally
+            {
+                _dev.Memory.Free(staging);
+            }
+        }, ZeroInputStatistics);
+    }
+
+    private void ZeroInputStatistics(IReadOnlyList<BufferDecl> buffers)
+    {
+        _dev.Immediate(cb =>
+        {
+            Barrier(cb, VkPipelineStageFlags.AllCommands, VkAccessFlags.MemoryRead | VkAccessFlags.MemoryWrite, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite);
+            foreach (var b in buffers)
+            {
+                var a = _alloc[b];
+                _dev.Api.vkCmdFillBuffer(cb, a.Buffer, a.Offset, (ulong)b.Bytes, 0);
+            }
+
+            Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite, VkPipelineStageFlags.AllCommands, VkAccessFlags.MemoryRead | VkAccessFlags.MemoryWrite);
+        });
     }
 
     /// <summary>
@@ -337,7 +449,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     private long AllocateSparseWeight(BufferDecl b, SparseExpertLayout sparse, object scope)
     {
         nint source = b.Repack == WeightRepack.None && b.InitialData is null ? b.Weight!.Source.TryGetPointer() : 0;
-        if (source == 0 || b.Bytes % sparse.Experts != 0 || b.Bytes != b.Weight!.ByteSize)
+        if ((source == 0 && !_diskBanks.ContainsKey(b)) || b.Bytes % sparse.Experts != 0 || b.Bytes != b.Weight!.ByteSize)
         {
             throw new NotSupportedException($"Sparse expert streaming: {b.Name} is repacked or not memory-mapped.");
         }
@@ -375,17 +487,115 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     }
 
     /// <summary>
+    /// Imports the slots of the expert cache (<see cref="CompileOptions.DiskExperts"/>), now and whenever the store lays them out again, so that
+    /// the copies read them directly; slots the pinned-memory limit or the driver refuses are copied through staging.
+    /// </summary>
+    private void ImportExpertCache()
+    {
+        var imports = _dev.HostImports;
+        _options.DiskExperts!.PinFor(_dev, (start, bytes) => imports is not null && !_dev.IsDisposed && imports.TryImport((byte*)start, bytes, committed: true),
+            start => imports!.Release((byte*)start));
+    }
+
+    /// <summary>
+    /// Holds the selected experts of the sparse banks on disk in the expert cache (reading those it lacks; the layer's banks together) until
+    /// <see cref="ReleaseDiskExperts"/>, and records their slots' addresses. Runs before the stream lock is taken: it may wait for the disk.
+    /// </summary>
+    private void AcquireDiskExperts()
+    {
+        if (_diskBanks.Count == 0)
+        {
+            return;
+        }
+
+        ReleaseDiskExperts();
+        int[] experts = [.. _sparseSelection!.Selected];
+        if (experts.Length == 0)
+        {
+            return;
+        }
+
+        var store = _options.DiskExperts!;
+        // Every bank's missing experts queued first: the banks' reads overlap instead of one bank's waiting for the one before.
+        foreach (var tensor in _diskBanks.Values)
+        {
+            store.Prefetch(tensor, null, experts);
+        }
+
+        lock (_diskHeld)
+        {
+            foreach (var (b, tensor) in _diskBanks)
+            {
+                fixed (nint* slots = _diskSlots[b])
+                {
+                    // The CPU share of the split pass acquires the weight's other experts: their predicted slots stay held for it.
+                    store.Acquire(tensor, null, experts, (byte**)slots, null, prefetchLayer: false, keepPredicted: true);
+                }
+
+                _diskHeld.Add((tensor, experts));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Lets the expert cache evict the experts <see cref="AcquireDiskExperts"/> held, once the copies from their slots completed. Thread-safe.
+    /// </summary>
+    private void ReleaseDiskExperts()
+    {
+        if (_diskBanks.Count == 0)
+        {
+            return;
+        }
+
+        lock (_diskHeld)
+        {
+            if (_diskHeld.Count == 0)
+            {
+                return;
+            }
+
+            if (!_dev.IsDisposed)
+            {
+                lock (_dev.StreamLock)
+                {
+                    _dev.StreamUploader(1).Complete();
+                }
+            }
+
+            foreach (var (tensor, experts) in _diskHeld)
+            {
+                _options.DiskExperts!.Release(tensor, null, experts);
+            }
+
+            _diskHeld.Clear();
+        }
+    }
+
+    /// <summary>
     /// Queues the copies of the selected experts (<see cref="SparseExpertSelection.Selected"/>) of every bank into their slots, from the
-    /// imported pages, on the device queue (the execution submitted next runs after them).
+    /// imported pages, on the device queue (the execution submitted next runs after them). Banks on disk are copied from the expert
+    /// cache's imported slots, held until the copies completed.
     /// </summary>
     private void CopySelectedExperts()
     {
+        AcquireDiskExperts();
         var selected = _sparseSelection!.Selected;
         lock (_dev.StreamLock)
         {
             var uploader = _dev.StreamUploader(1);
             foreach (var (b, expertBytes) in _sparseWeights)
             {
+                if (_diskSlots.TryGetValue(b, out var slots))
+                {
+                    // One copy per expert: the cache's slots have no order.
+                    for (int slot = 0; slot < selected.Count; slot++)
+                    {
+                        uploader.UploadHost((byte*)slots[selected[slot]], expertBytes, _alloc[b], (ulong)(slot * expertBytes));
+                    }
+
+                    continue;
+                }
+
                 for (int slot = 0; slot < selected.Count; slot++)
                 {
                     // Runs of consecutive experts go in one copy.
@@ -518,25 +728,81 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         var sharedArena = arena.Acquire((long)size, n => dev.Memory.Allocate((ulong)n, MemoryUsage.Device, Purpose(b)), dev.Memory.Free, out bool allocated);
         _sharedArenas[b] = sharedArena;
         _alloc[b] = sharedArena.Buffer;
-        return allocated ? b.Bytes : 0;
+        return allocated ? (long)size : 0;
+    }
+
+    /// <summary>Places <paramref name="b"/> at <paramref name="offset"/> of the memory of <see cref="CompileOptions.SegmentIo"/>; returns the bytes newly allocated.</summary>
+    private long ShareSegmentIo(BufferDecl b, long offset)
+    {
+        var io = _options.SegmentIo!;
+        long added = ShareArena(_dev, _options.StateScope!, $"segment-io{io.DeviceSlot}", b, (ulong)io.Bytes);
+        _alloc[b] = View(_alloc[b], (ulong)offset, (ulong)Math.Max(16, b.Bytes));
+        return added;
+    }
+
+    private static Allocation View(Allocation whole, ulong offset, ulong size) => new()
+    {
+        Buffer = whole.Buffer,
+        Offset = whole.Offset + offset,
+        Size = size,
+        Address = whole.Address + offset,
+        Mapped = whole.Mapped == null ? null : whole.Mapped + offset,
+        Block = whole.Block,
+        Coherent = whole.Coherent,
+    };
+
+    /// <summary>
+    /// The staging memory of <paramref name="b"/>. A buffer in the shared memory of <see cref="CompileOptions.SegmentIo"/> takes its range of
+    /// an upload or readback memory of the same layout on first use (values that stay on the device need none).
+    /// </summary>
+    private Allocation Staging(BufferDecl b)
+    {
+        if (_staging.TryGetValue(b, out var staging))
+        {
+            return staging;
+        }
+
+        var io = _options.SegmentIo!;
+        bool upload = b.Kind == BufferKind.Input;
+        string key = $"segment-io{io.DeviceSlot}-{(upload ? "upload" : "readback")}";
+        var arenas = _dev.SharedArenas.GetOrCreateValue(_options.StateScope!);
+        if (!arenas.TryGetValue(key, out var arena))
+        {
+            arenas[key] = arena = new SharedArena<Allocation>();
+        }
+
+        var memory = arena.Acquire(io.Bytes, n => _dev.Memory.Allocate((ulong)n, upload ? MemoryUsage.Upload : MemoryUsage.Readback,
+            $"{(upload ? "upload" : "readback")} staging of segment inputs and outputs"), _dev.Memory.Free, out _);
+        _sharedStaging[b] = memory;
+        return _staging[b] = View(memory.Buffer, (ulong)_segmentIo[b].Offset, (ulong)Math.Max(16, b.Bytes));
     }
 
     /// <inheritdoc />
-    /// <remarks>The copy runs through the device's staging buffers on a worker thread, while the caller runs the segment before this one.</remarks>
+    /// <remarks>
+    /// The copy runs through the device's staging buffers on a worker thread, while the caller runs the segment before this one. Experts on
+    /// disk are copied on the calling thread, which waits for their reads (no two layers take the expert cache's slots at once).
+    /// </remarks>
     public void BeginStreaming()
     {
         if (_streamedWeights.Count > 0 && _streaming is null && !WeightsResident)
         {
-            _streaming = Task.Run(CopyStreamedWeights);
+            CopyDiskExperts([], selected: false);
+            _streaming = OnlyDiskBanks ? Task.CompletedTask : Task.Run(CopyStreamedWeights);
         }
     }
 
-    /// <inheritdoc />
-    /// <remarks>True when an expert bank of the streamed weights is stored as is in mapped memory (its experts are copied apart).</remarks>
-    public bool StreamsSelectedExperts => _streamedBanks.Count > 0;
+    /// <summary>Whether every streamed weight is an expert bank on disk.</summary>
+    private bool OnlyDiskBanks => _streamedWeights.Count == _streamedDisk.Count;
 
     /// <inheritdoc />
-    /// <remarks>The selection is taken on the calling thread; the copy runs on a worker thread, as <see cref="BeginStreaming()"/>'s.</remarks>
+    /// <remarks>True when an expert bank of the streamed weights is stored as is in mapped memory or on disk (its experts are copied apart).</remarks>
+    public bool StreamsSelectedExperts => _sparse is null && (_streamedBanks.Count > 0 || _streamedDisk.Count > 0);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The selection is taken (and experts on disk are copied) on the calling thread; the copy runs on a worker thread, as
+    /// <see cref="BeginStreaming()"/>'s.
+    /// </remarks>
     public void BeginStreaming(ReadOnlySpan<int> expertIds)
     {
         if (!StreamsSelectedExperts || _streaming is not null || WeightsResident)
@@ -545,7 +811,14 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
             return;
         }
 
-        var used = new bool[_streamedBanks.Values.Max()];
+        CopyDiskExperts(expertIds, selected: true);
+        if (OnlyDiskBanks)
+        {
+            _streaming = Task.CompletedTask;
+            return;
+        }
+
+        var used = new bool[_streamedBanks.Values.DefaultIfEmpty(0).Max()];
         foreach (int id in expertIds)
         {
             if ((uint)id < (uint)used.Length)
@@ -555,6 +828,50 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         }
 
         _streaming = Task.Run(() => CopyStreamedWeights(used));
+    }
+
+    /// <summary>
+    /// Fills the banks on disk (<see cref="_streamedDisk"/>) with the experts a pass selects from the expert cache's slots
+    /// (<see cref="StreamedDiskBanks.Fill"/>), waiting for each chunk's copies.
+    /// </summary>
+    private void CopyDiskExperts(ReadOnlySpan<int> expertIds, bool selected)
+    {
+        if (_streamedDisk.Count == 0)
+        {
+            return;
+        }
+
+        if (_dev.PendingShared is { } previous && previous._streamedWeights.Count > 0 && previous._options.StreamBuffer == _options.StreamBuffer)
+        {
+            // The last streamed segment of the memory may still read it (its outputs forwarded on the device).
+            previous.WaitForCompletion();
+        }
+
+        var timer = Stopwatch.StartNew();
+        long bytes = 0;
+        var (_, mostExperts) = StreamedDiskBanks.Fill(_options.DiskExperts!, _streamedDisk, expertIds, selected, (bank, experts) =>
+        {
+            long expertBytes = bank.Buffer.Bytes / bank.Tensor.Experts;
+            lock (_dev.StreamLock)
+            {
+                var uploader = _dev.StreamUploader(1);
+                foreach (int e in experts)
+                {
+                    uploader.UploadHost((byte*)bank.Slots[e], expertBytes, _alloc[bank.Buffer], (ulong)(e * expertBytes));
+                }
+
+                uploader.Complete();
+            }
+
+            bytes += experts.Length * expertBytes;
+        });
+
+        if (DiagnosticSwitches.LoadTiming)
+        {
+            bool imported = _streamedDisk.TrueForAll(b => _options.DiskExperts!.IsPinnedFor(_dev, b.Tensor));
+            Console.Error.WriteLine($"[stream] segment {Segment.Index}: {bytes / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms, "
+                + $"{mostExperts} experts of {_streamedDisk.Max(b => b.Tensor.Experts)}, {_streamedDisk.Count} banks from the expert cache{(imported ? "" : " (staged)")}");
+        }
     }
 
     /// <inheritdoc />
@@ -592,6 +909,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
 
         if (streaming is null)
         {
+            CopyDiskExperts([], selected: false);
             CopyStreamedWeights();
         }
         else
@@ -600,11 +918,11 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         }
     }
 
-    /// <summary>Copies the streamed weights into their shared buffers (<see cref="CompileOptions.StreamWeights"/>) and waits for the copies.</summary>
+    /// <summary>Copies the streamed weights that are not on disk into their shared buffers (<see cref="CompileOptions.StreamWeights"/>) and waits for the copies.</summary>
     private void CopyStreamedWeights() => CopyStreamedWeights(null);
 
     /// <summary>
-    /// Copies the streamed weights into their shared buffers and waits for the copies: with <paramref name="usedExperts"/>, of the expert banks
+    /// Copies the streamed weights that are not on disk into their shared buffers and waits for the copies: with <paramref name="usedExperts"/>, of the expert banks
     /// (<see cref="_streamedBanks"/>) only the experts it marks, in runs of consecutive experts at their places in the bank.
     /// </summary>
     private void CopyStreamedWeights(bool[]? usedExperts)
@@ -617,6 +935,11 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
             var uploader = _dev.StreamUploader(largestRow);
             foreach (var buffer in _streamedWeights)
             {
+                if (_streamedDisk.Exists(d => d.Buffer == buffer))
+                {
+                    continue;
+                }
+
                 if (usedExperts is null || !_streamedBanks.TryGetValue(buffer, out int experts))
                 {
                     uploader.Upload(buffer, _alloc[buffer]);
@@ -669,7 +992,13 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
             data = _sparseSelection!.Remap(data);
         }
 
-        var a = _staging[r.Buffer];
+        if (_segmentIo.ContainsKey(r.Buffer) && _dev.PendingShared is { } pending && pending != this)
+        {
+            // Its range of the shared staging memory may hold an input the other segment is still uploading.
+            pending.WaitForCompletion();
+        }
+
+        var a = Staging(r.Buffer);
         if ((ulong)data.Length > a.Size - (ulong)r.ByteOffset)
         {
             throw new ArgumentException($"Input {value.Name}: {data.Length} bytes exceeds the compiled maximum ({r.Buffer.Bytes}). Increase CompileOptions.MaxTokens.");
@@ -712,7 +1041,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         _dev.ThrowIfDisposed();
         WaitForCompletion();
         var r = _program.OutputRefs[value];
-        var a = _staging[r.Buffer];
+        var a = Staging(r.Buffer);
         byte* source = a.Mapped + r.ByteOffset + byteOffset;
         if (destination.Length < ParallelReadMinBytes)
         {
@@ -1445,8 +1774,9 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         Copy(cb, _staging[_program.RuntimeBuffer], _alloc[_program.RuntimeBuffer], 0, 256);
         if (_forwarded.Count > 0)
         {
-            // The producers' kernels wrote the forwarded values in earlier submissions.
-            Barrier(cb, VkPipelineStageFlags.ComputeShader, VkAccessFlags.ShaderWrite, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferRead);
+            // The producers' kernels wrote the forwarded values in earlier submissions; those in the shared memory are read where they are.
+            Barrier(cb, VkPipelineStageFlags.ComputeShader, VkAccessFlags.ShaderWrite, VkPipelineStageFlags.Transfer | VkPipelineStageFlags.ComputeShader,
+                VkAccessFlags.TransferRead | VkAccessFlags.ShaderRead);
         }
 
         foreach (var r in _program.InputRefs.Values)
@@ -1454,17 +1784,17 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
             if (_forwarded.TryGetValue(r.Buffer, out var f))
             {
                 ulong size = UsedBytes(r, b);
-                if (size > 0)
+                var dst = _alloc[r.Buffer];
+                var region = new VkBufferCopy { srcOffset = f.Source.Offset + (ulong)(r.ByteOffset + f.SourceOffset), dstOffset = dst.Offset + (ulong)r.ByteOffset, size = size };
+                if (size > 0 && (f.Source.Buffer != dst.Buffer || region.srcOffset != region.dstOffset))
                 {
-                    var dst = _alloc[r.Buffer];
-                    var region = new VkBufferCopy { srcOffset = f.Source.Offset + (ulong)(r.ByteOffset + f.SourceOffset), dstOffset = dst.Offset + (ulong)r.ByteOffset, size = size };
                     _dev.Api.vkCmdCopyBuffer(cb, f.Source.Buffer, dst.Buffer, 1, &region);
                 }
 
                 continue;
             }
 
-            Copy(cb, _staging[r.Buffer], _alloc[r.Buffer], (ulong)r.ByteOffset, UsedBytes(r, b));
+            Copy(cb, Staging(r.Buffer), _alloc[r.Buffer], (ulong)r.ByteOffset, UsedBytes(r, b));
         }
 
         Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite,
@@ -1513,7 +1843,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         {
             if (!skipDownloads.Contains(value))
             {
-                Copy(cb, _alloc[r.Buffer], _staging[r.Buffer], (ulong)r.ByteOffset, UsedBytes(r, b));
+                Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, UsedBytes(r, b));
             }
         }
 
@@ -1537,7 +1867,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 continue;
             }
 
-            Copy(cb, _alloc[r.Buffer], _staging[r.Buffer], (ulong)r.ByteOffset, UsedBytes(r, b));
+            Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, UsedBytes(r, b));
         }
 
         foreach (var slot in _program.ProducedSymbols.Values)
@@ -1580,6 +1910,29 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         if (!_dev.IsDisposed)
         {
             WaitForCompletion();
+        }
+        else
+        {
+            ReleaseDiskExperts();
+        }
+
+        if (_inputStatistics is not null)
+        {
+            try
+            {
+                if (!_dev.IsDisposed)
+                {
+                    FlushInputStatisticsNow();
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // The sums since the last flush are lost with the failed execution.
+            }
+            finally
+            {
+                _inputStatistics.Dispose();
+            }
         }
 
         try
@@ -1655,9 +2008,16 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
 
         _leases.Clear();
         _alloc.Clear();
-        foreach (var a in _staging.Values)
+        foreach (var (b, a) in _staging)
         {
-            _dev.Memory.Free(a);
+            if (_sharedStaging.TryGetValue(b, out var shared))
+            {
+                shared.Release();
+            }
+            else
+            {
+                _dev.Memory.Free(a);
+            }
         }
 
         _staging.Clear();

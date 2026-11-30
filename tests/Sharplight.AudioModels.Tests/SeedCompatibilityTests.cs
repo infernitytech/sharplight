@@ -24,7 +24,7 @@ public class SeedCompatibilityTests
         var result = await generator.GenerateAsync(request, new AudioGenerationOptions { Steps = 3, Seed = seed }, TestContext.Current.CancellationToken);
         Assert.Equal(seed, result.Seed);
         Assert.Equal(408, result.Audio.Samples.Length);
-        Assert.Equal(expected, Hash(result.Audio.Samples));
+        Assert.Equal(expected, Hash(result.Audio.Samples.ToArray()));
     }
 
     private static ulong Hash(float[] samples)

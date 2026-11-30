@@ -63,8 +63,20 @@ public sealed record HostedModelSettings
     /// <summary>Segment workers (<c>host:port</c>) that run the later pipeline stages on other machines; empty for none.</summary>
     public IReadOnlyList<string> Workers { get; init; } = [];
 
+    /// <summary>Decode micro-batches (scheduler lanes) of a chat model; 1 for one.</summary>
+    public int MicroBatches { get; init; } = 1;
+
     /// <summary>With <see cref="ExpertsOnDisk"/>: bytes of the expert cache, or null to size it from the free host memory.</summary>
     public long? ExpertCacheBytes { get; init; }
+
+    /// <summary>With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most, or null for the reader's own depth.</summary>
+    public int? ExpertReadDepth { get; init; }
+
+    /// <summary>With <see cref="ExpertsOnDisk"/>: routed layers ahead whose experts are predicted and read ahead (0, 1 or 2).</summary>
+    public int ExpertPredictionLayers { get; init; } = 1;
+
+    /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention.</summary>
+    public Runtime.MatrixPrecision MatrixPrecision { get; init; }
 
     /// <summary>Reduced-precision kernels allowed.</summary>
     public bool ReducedPrecision { get; init; }
@@ -86,6 +98,9 @@ public sealed record HostedModelSettings
 
     /// <summary>Recurrent-state snapshots for prefix caching, or null for the default.</summary>
     public int? KvStateSnapshots { get; init; }
+
+    /// <summary>Slots the window-sized KV pool is sized for, or null for all.</summary>
+    public int? KvWindowSlots { get; init; }
 
     /// <summary>Token budget of one engine step, or null.</summary>
     public int? StepTokens { get; init; }
@@ -119,7 +134,7 @@ public sealed record HostedModelSettings
     /// <param name="defaults">The host's defaults.</param>
     /// <param name="lazyByDefault">Whether models without their own setting load lazily.</param>
     /// <returns>The effective settings.</returns>
-    /// <exception cref="ArgumentException">The model has no name or no path.</exception>
+    /// <exception cref="ArgumentException">The model has no name or no path, or an expert read depth or prediction depth out of range.</exception>
     public static HostedModelSettings Resolve(HostedModelOptions model, HostedModelDefaults defaults, bool lazyByDefault)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -127,6 +142,16 @@ public sealed record HostedModelSettings
         if (string.IsNullOrWhiteSpace(model.Name) || string.IsNullOrWhiteSpace(model.Path))
         {
             throw new ArgumentException($"Every hosted model needs a name and a path (got name '{model.Name}', path '{model.Path}').", nameof(model));
+        }
+
+        if ((model.ExpertReadDepth ?? defaults.ExpertReadDepth) is < 1)
+        {
+            throw new ArgumentException($"Model '{model.Name}': expertReadDepth must be at least 1.", nameof(model));
+        }
+
+        if ((model.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers) is < 0 or > 2)
+        {
+            throw new ArgumentException($"Model '{model.Name}': expertPredictionLayers must be 0, 1 or 2.", nameof(model));
         }
 
         return new HostedModelSettings
@@ -149,7 +174,11 @@ public sealed record HostedModelSettings
             CpuOffload = model.CpuOffload ?? defaults.CpuOffload,
             ExpertsOnDisk = model.ExpertsOnDisk ?? defaults.ExpertsOnDisk,
             Workers = model.Workers is { } workers ? [.. workers.Where(w => !string.IsNullOrWhiteSpace(w))] : [],
+            MicroBatches = Math.Max(1, model.MicroBatches ?? defaults.MicroBatches),
             ExpertCacheBytes = model.ExpertCacheGiB is > 0 ? (long)(model.ExpertCacheGiB.Value * (1L << 30)) : null,
+            ExpertReadDepth = model.ExpertReadDepth ?? defaults.ExpertReadDepth,
+            ExpertPredictionLayers = model.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers,
+            MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision,
             ReducedPrecision = defaults.ReducedPrecision,
             BlockScaledFp8 = model.BlockScaledFp8 ?? defaults.BlockScaledFp8,
             IdleTimeout = model.IdleTimeoutSeconds is > 0 ? TimeSpan.FromSeconds(model.IdleTimeoutSeconds.Value) : null,
@@ -157,6 +186,7 @@ public sealed record HostedModelSettings
             PrefillChunk = defaults.PrefillChunk,
             PrefixCache = defaults.PrefixCache,
             KvStateSnapshots = defaults.KvStateSnapshots,
+            KvWindowSlots = defaults.KvWindowSlots,
             StepTokens = defaults.StepTokens,
             MinStepTokens = defaults.MinStepTokens,
             StepFloor = defaults.StepFloor,

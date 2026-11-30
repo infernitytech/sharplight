@@ -1,7 +1,7 @@
 namespace Sharplight.ModelFeed;
 
 /// <summary>A feed document or package is malformed (bad JSON, invalid id or version, missing field).</summary>
-public class FeedFormatException : Exception
+public sealed class FeedFormatException : Exception
 {
     /// <summary>Creates the exception.</summary>
     public FeedFormatException()

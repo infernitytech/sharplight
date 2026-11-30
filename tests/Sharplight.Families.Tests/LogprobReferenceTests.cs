@@ -161,7 +161,7 @@ public class LogprobReferenceTests
         {
             Device.Vulkan => new VulkanProvider(),
             Device.Cuda => new CudaProvider(),
-            _ => new CpuExecutionProvider(),
+            _ => new CpuProvider(),
         };
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "provider not available");
         var devices = provider.GetDevices();

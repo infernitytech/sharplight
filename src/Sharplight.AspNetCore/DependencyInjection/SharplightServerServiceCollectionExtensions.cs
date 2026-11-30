@@ -1,12 +1,15 @@
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Sharplight.AspNetCore;
+using Sharplight.ImageGeneration;
 using Sharplight.Llm.Classification;
 using Sharplight.Llm.Embeddings;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Speech;
+using Sharplight.TimeSeries;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -168,17 +171,20 @@ public static class SharplightServerServiceCollectionExtensions
             return services;
         }
 
-        /// <summary>Serves <paramref name="recognizer"/> on the audio endpoints under <paramref name="name"/>.</summary>
+        /// <summary>Serves <paramref name="recognizer"/> on the audio endpoints under <paramref name="name"/> (default: its own name).</summary>
         /// <param name="recognizer">The recognizer; the caller keeps ownership.</param>
-        /// <param name="name">The model name clients pass.</param>
+        /// <param name="name">The model name clients pass, or <see langword="null"/> for the recognizer's name.</param>
+        /// <param name="configure">Adjusts the <see cref="AudioModels"/> (default models, limits) when they are built, or <see langword="null"/>.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddSharplightSpeechRecognizer(ISpeechRecognizer recognizer, string name)
+        public IServiceCollection AddSharplightSpeechRecognizer(ISpeechRecognizer recognizer, string? name = null, Action<AudioModels>? configure = null)
         {
             ArgumentNullException.ThrowIfNull(recognizer);
+            name ??= recognizer.Metadata.ModelName;
             ArgumentException.ThrowIfNullOrWhiteSpace(name);
             var models = services.AudioModels();
             models.Recognizers[name] = recognizer;
             models.DefaultRecognizer ??= name;
+            models.Configure(configure);
             return services;
         }
 
@@ -188,8 +194,9 @@ public static class SharplightServerServiceCollectionExtensions
         /// </summary>
         /// <param name="name">The model name clients pass.</param>
         /// <param name="serviceKey">The recognizer's service key, or <see langword="null"/> for the unkeyed one.</param>
+        /// <param name="configure">Adjusts the <see cref="AudioModels"/> (default models, limits) when they are built, or <see langword="null"/>.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddSharplightSpeechRecognizer(string name, object? serviceKey = null)
+        public IServiceCollection AddSharplightSpeechRecognizer(string name, object? serviceKey = null, Action<AudioModels>? configure = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(name);
             var models = services.AudioModels();
@@ -197,20 +204,79 @@ public static class SharplightServerServiceCollectionExtensions
                 ? provider.GetRequiredService<ISpeechRecognizer>()
                 : provider.GetRequiredKeyedService<ISpeechRecognizer>(serviceKey);
             models.DefaultRecognizer ??= name;
+            models.Configure(configure);
             return services;
         }
 
-        /// <summary>Serves <paramref name="synthesizer"/> on <c>/v1/audio/speech</c> under <paramref name="name"/>.</summary>
+        /// <summary>Serves <paramref name="synthesizer"/> on <c>/v1/audio/speech</c> under <paramref name="name"/> (default: its own name).</summary>
         /// <param name="synthesizer">The synthesizer; the caller keeps ownership.</param>
-        /// <param name="name">The model name clients pass.</param>
+        /// <param name="name">The model name clients pass, or <see langword="null"/> for the synthesizer's name.</param>
+        /// <param name="configure">Adjusts the <see cref="AudioModels"/> (default models, limits) when they are built, or <see langword="null"/>.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddSharplightSpeechSynthesizer(ISpeechSynthesizer synthesizer, string name)
+        public IServiceCollection AddSharplightSpeechSynthesizer(ISpeechSynthesizer synthesizer, string? name = null, Action<AudioModels>? configure = null)
         {
             ArgumentNullException.ThrowIfNull(synthesizer);
+            name ??= synthesizer.Metadata.ModelName;
             ArgumentException.ThrowIfNullOrWhiteSpace(name);
             var models = services.AudioModels();
             models.Synthesizers[name] = synthesizer;
             models.DefaultSynthesizer ??= name;
+            models.Configure(configure);
+            return services;
+        }
+
+        /// <summary>
+        /// Serves an image generator on <c>/v1/images/generations</c> under <paramref name="name"/>: <paramref name="generator"/>, or the
+        /// container's <see cref="IImageGenerator"/> when it is <see langword="null"/> (resolved when the endpoint is mapped).
+        /// </summary>
+        /// <param name="generator">The generator (the caller keeps ownership), or <see langword="null"/> for the container's.</param>
+        /// <param name="name">The model name clients pass.</param>
+        /// <param name="configure">Adjusts the registered <see cref="ImageModels"/> (default model, limits), or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightImageGeneration(IImageGenerator? generator = null, string name = "default", Action<ImageModels>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            var models = services.SingletonInstance<ImageModels>();
+            if (generator is not null)
+            {
+                models.Generators[name] = generator;
+            }
+            else
+            {
+                services.AddSingleton(new PendingImageGenerator(name));
+            }
+
+            models.DefaultGenerator ??= name;
+            configure?.Invoke(models);
+            return services;
+        }
+
+        /// <summary>
+        /// Serves a forecaster on <c>/v1/timeseries/forecast</c> under <paramref name="name"/>: <paramref name="forecaster"/>, or the container's
+        /// <see cref="ITimeSeriesForecaster"/> when it is <see langword="null"/> (resolved when the endpoint is mapped).
+        /// </summary>
+        /// <param name="forecaster">The forecaster (the caller keeps ownership), or <see langword="null"/> for the container's.</param>
+        /// <param name="name">The model name clients pass.</param>
+        /// <param name="configure">Adjusts the registered <see cref="TimeSeriesModels"/> (default model, limits), or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightTimeSeriesForecaster(ITimeSeriesForecaster? forecaster = null, string name = "default",
+            Action<TimeSeriesModels>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            var models = services.SingletonInstance<TimeSeriesModels>();
+            if (forecaster is not null)
+            {
+                models.Forecasters[name] = forecaster;
+            }
+            else
+            {
+                services.AddSingleton(new PendingTimeSeriesForecaster(name));
+            }
+
+            models.DefaultForecaster ??= name;
+            configure?.Invoke(models);
             return services;
         }
 
@@ -226,28 +292,21 @@ public static class SharplightServerServiceCollectionExtensions
             services.AddSingleton(provider => models.Resolve(provider));
             return models;
         }
-    
 
-        private ClassificationModels ClassificationModels()
+        private ClassificationModels ClassificationModels() => services.SingletonInstance<ClassificationModels>();
+
+        private RetrievalModels RetrievalModels() => services.SingletonInstance<RetrievalModels>();
+
+        /// <summary>The registered singleton instance of <typeparamref name="T"/>, registered first when there is none.</summary>
+        private T SingletonInstance<T>()
+            where T : class, new()
         {
-            if (services.FirstOrDefault(d => d.ServiceType == typeof(ClassificationModels))?.ImplementationInstance is ClassificationModels existing)
+            if (services.FirstOrDefault(d => d.ServiceType == typeof(T))?.ImplementationInstance is T existing)
             {
                 return existing;
             }
 
-            var models = new ClassificationModels();
-            services.AddSingleton(models);
-            return models;
-        }
-
-        private RetrievalModels RetrievalModels()
-        {
-            if (services.FirstOrDefault(d => d.ServiceType == typeof(RetrievalModels))?.ImplementationInstance is RetrievalModels existing)
-            {
-                return existing;
-            }
-
-            var models = new RetrievalModels();
+            var models = new T();
             services.AddSingleton(models);
             return models;
         }
@@ -261,9 +320,11 @@ public static class SharplightServerServiceCollectionExtensions
                 options.Configure(configure);
             }
 
-            services.AddSingleton(provider => create(provider, provider.GetRequiredService<IOptions<SharplightServerOptions>>().Value));
+            // Idempotent: the first call's model (or host) is served; later calls only add their configure.
+            services.TryAddSingleton(provider => create(provider, provider.GetRequiredService<IOptions<SharplightServerOptions>>().Value));
             services.TryAddSingleton(provider => new SharplightServerMetrics(provider.GetService<IMeterFactory>()));
-            services.AddHostedService(provider => new EngineLifetime(provider.GetRequiredService<SharplightServerContext>()));
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, EngineLifetime>(
+                provider => new EngineLifetime(provider.GetRequiredService<SharplightServerContext>())));
             return services;
         }
     }

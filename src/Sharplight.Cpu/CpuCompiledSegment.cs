@@ -8,7 +8,7 @@ namespace Sharplight.Cpu;
 
 /// <summary>
 /// A graph segment compiled for the CPU: every value is a (buffer, offset, dims, strides) view, activation
-/// buffers are packed into one arena by liveness, weights are used in place (zero-copy when memory mapped).
+/// buffers are packed by liveness (the transient ones in an arena shared by the graph's segments), weights are used in place (zero-copy when memory mapped).
 /// </summary>
 /// <remarks>
 /// The class is split by concern: <c>Values</c> (buffers and value references), <c>Views</c> (zero-copy view
@@ -38,6 +38,10 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
     private readonly Dictionary<string, long> _symbolBounds = new(StringComparer.Ordinal);
     private byte* _arena;
     private long _arenaBytes;
+    /// <summary>The transient activations' arena, shared by the segments of the graph (null: they are in <see cref="_arena"/>).</summary>
+    private CpuSharedArena? _transient;
+    private SharedArenaBuffer<CpuSharedArena.Memory>? _transientMemory;
+    private long _transientBytes;
     private long _ownedBytes;
     private long _weightBytes;
     private RunParameters? _last;
@@ -97,7 +101,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
     /// <summary>The ops of the compiled steps, in order (tests).</summary>
     internal IReadOnlyList<CpuOp> Ops => _steps.Select(s => s.Op).ToList();
 
-    /// <summary>Bytes of the shared activation arena.</summary>
+    /// <summary>Bytes of the activation memory (of the arena shared with the graph's other segments, what this segment added).</summary>
     public long ArenaBytes => _arenaBytes;
 
     /// <inheritdoc />
@@ -128,6 +132,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             }
         }
 
+        BindSharedArena();
         _last = parameters;
         if (CpuProfiler.Enabled)
         {
@@ -312,6 +317,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
 
         Mem.Free(_arena);
         _arena = null;
+        _transientMemory?.Release();
         foreach (var p in _owned)
         {
             Mem.Free((byte*)p);

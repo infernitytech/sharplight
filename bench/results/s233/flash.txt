@@ -1,0 +1,12 @@
+round1 gpu-mem 17 r1_24G_sharplight_cpu rc 0 vram 17822 MiB | prompt: 1723 tok in 8484 ms (203.1 tok/s) | generated: 64 tok, 24.14 tok/s read 16.75 GB waited 1.19 s 
+round1 gpu-mem 17 r1_24G_llama rc 0 vram 18676 MiB |  prompt eval time =    7494.77 ms /  1723 tokens ( 229.89 tokens per second eval time =    2880.25 ms /    63 runs 21.87 tokens per second 
+round1 gpu-mem 17 r1_infinity_sharplight_cpu rc 0 vram 17826 MiB | prompt: 1723 tok in 10254 ms (168.0 tok/s) | generated: 64 tok, 29.44 tok/s 
+round1 gpu-mem 17 r1_infinity_llama rc 0 vram 18676 MiB |  prompt eval time =    2782.41 ms /  1723 tokens ( 619.25 tokens per second eval time =    1806.57 ms /    63 runs 34.87 tokens per second 
+base round1 gpu-mem 8 r1_24G_base rc 0 vram 19338 MiB | prompt: 1723 tok in 9296 ms (185.3 tok/s) | generated: 64 tok, 17.96 tok/s read 25.55 GB waited 1.65 s 
+base round1 gpu-mem 8 r1_infinity_base rc 0 vram 19342 MiB | prompt: 1723 tok in 11352 ms (151.8 tok/s) | generated: 64 tok, 22.56 tok/s 
+round2 gpu-mem 17.6 r1_24G_sharplight_cpu rc 0 vram 18562 MiB | prompt: 1723 tok in 8060 ms (213.8 tok/s) | generated: 64 tok, 24.46 tok/s read 16.29 GB waited 0.82 s 
+round2 gpu-mem 17.6 r1_24G_llama rc 0 vram 18676 MiB |  prompt eval time =    5398.31 ms /  1723 tokens ( 319.17 tokens per second eval time =    1878.73 ms /    63 runs 33.53 tokens per second 
+round2 gpu-mem 17.6 r1_infinity_sharplight_cpu rc 0 vram 18566 MiB | prompt: 1723 tok in 9097 ms (189.4 tok/s) | generated: 64 tok, 36.98 tok/s 
+round2 gpu-mem 17.6 r1_infinity_llama rc 0 vram 18676 MiB |  prompt eval time =    2843.40 ms /  1723 tokens ( 605.97 tokens per second eval time =    1835.77 ms /    63 runs 34.32 tokens per second 
+base round2 gpu-mem 8 r1_24G_base rc 0 vram 19338 MiB | prompt: 1723 tok in 9259 ms (186.1 tok/s) | generated: 64 tok, 18.15 tok/s read 25.55 GB waited 1.67 s 
+base round2 gpu-mem 8 r1_infinity_base rc 0 vram 19342 MiB | prompt: 1723 tok in 11254 ms (153.1 tok/s) | generated: 64 tok, 29.17 tok/s 

@@ -89,7 +89,7 @@ internal sealed class AudioSeparatorClient : IAudioSeparator
             channelsOf[c] = new float[length];
             for (int i = 0; i < length; i++)
             {
-                channelsOf[c][i] = mixture.Samples[(i * Channels) + c];
+                channelsOf[c][i] = mixture.Samples.Span[(i * Channels) + c];
             }
         }
 

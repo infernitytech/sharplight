@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Sharplight.Bench;
 using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Graph;
@@ -41,7 +42,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
 
         IExecutionProvider provider = arguments.Provider switch
         {
-            "cpu" => new CpuExecutionProvider(),
+            "cpu" => new CpuProvider(),
             CudaProvider.ProviderName => new CudaProvider(),
             _ => new VulkanProvider(),
         };
@@ -53,11 +54,11 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
             return 2;
         }
 
-        var deviceInfo = provider.GetDevices()[arguments.Device];
+        var deviceInfo = BenchDevices.Select(provider, arguments.Device);
         using var device = provider.OpenDevice(deviceInfo);
         result["device"] = deviceInfo.ToString();
         // Ops without a GPU kernel (data-dependent ones) run on the CPU, as in the ONNX tests.
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         using var fallback = arguments.Provider == "cpu" ? null : cpu.OpenDevice(cpu.GetDevices()[0]);
 
         var (definition, graph, compiled) = Compile(device, fallback, batch);
@@ -311,7 +312,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
             compiled.Run(run);
         }
 
-        result["profile"] = string.Join("\n", vulkanSegments.Select(s => s.ProfileReport(40)).Concat(cudaSegments.Select(s => s.ProfileReport(40))));
+        result["profile"] = string.Join("\n", vulkanSegments.Select(s => s.ProfileReport(ProfileTop)).Concat(cudaSegments.Select(s => s.ProfileReport(ProfileTop))));
     }
 
     /// <summary>Ops of the nodes placed on the fallback device (views excluded), with their count and the main device's refusal.</summary>
@@ -319,6 +320,9 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
         => plan.Segments.Where(s => s.DeviceSlot != 0).SelectMany(s => s.Nodes).Where(n => n.Op.Category != OpCategory.View)
             .GroupBy(n => n.Op.Name)
             .ToDictionary(g => g.Key, g => $"{g.Count()}x: {Truncate(device.Supports(g.First()).Reason, 160)}");
+
+    /// <summary>Rows of the per-kernel profile (env ONNXBENCH_PROFILE_TOP, default 40).</summary>
+    private static int ProfileTop => int.TryParse(Environment.GetEnvironmentVariable("ONNXBENCH_PROFILE_TOP"), out var n) && n > 0 ? n : 40;
 
     private static string Truncate(string? s, int n = 600) => s is null ? "" : s.Length > n ? s[..n] + "..." : s;
 }

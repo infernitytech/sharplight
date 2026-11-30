@@ -426,4 +426,74 @@ public sealed class FeedCatalogTests
         Assert.True(search.IsHubMode);
         Assert.False(search.IsFeedMode);
     }
+
+    [Fact]
+    public async Task Ratings_ShowAsHints_AndSortByQualityIsOptional()
+    {
+        using var rig = new Rig();
+        static Func<PackageManifest, PackageManifest> Rated(PackageRatings? ratings) => manifest => manifest with { Ratings = ratings };
+        string[] staged =
+        [
+            await rig.Feed.StageAsync("a.small", "1.0.0", customize: Rated(new PackageRatings { Quality = 42, Speed = 5 })),
+            await rig.Feed.StageAsync("b.big", "1.0.0", customize: Rated(new PackageRatings { Quality = 112.5, Speed = 2, Note = "Strong but slow." })),
+            await rig.Feed.StageAsync("c.plain", "1.0.0"),
+            await rig.Feed.StageAsync("d.note", "1.0.0", customize: Rated(new PackageRatings { Note = "Only a note." })),
+        ];
+        await rig.Feed.Publisher.PublishAsync(rig.Feed.Folder, staged, rig.Feed.FeedKey, s_stable, TestContext.Current.CancellationToken);
+
+        await rig.Catalog.LoadAsync();
+
+        // The feed's order by default: ratings never sort or gate anything unless asked.
+        Assert.Equal(["a.small", "b.big", "c.plain", "d.note"], rig.Catalog.Entries.Select(package => package.Id));
+        var big = rig.Catalog.Entries.Single(package => package.Id == "b.big");
+        Assert.True(big.Ratings.HasScores && big.Ratings.HasRatings && big.Ratings.HasQualityScore && big.Ratings.HasSpeed);
+        Assert.Equal("112.5", big.Ratings.QualityScoreText);
+        Assert.Equal("●●○○○", big.Ratings.SpeedMeter);
+        Assert.Equal("slow", big.Ratings.SpeedText);
+        Assert.Equal("Quality 112.5 · Speed 2/5 (slow)", big.Ratings.Text);
+        Assert.StartsWith("Strong but slow.", big.Ratings.ToolTip, StringComparison.Ordinal);
+        Assert.Equal("●●●●●", rig.Catalog.Entries[0].Ratings.SpeedMeter);
+        Assert.Equal("42", rig.Catalog.Entries[0].Ratings.QualityScoreText);
+
+        var plain = rig.Catalog.Entries.Single(package => package.Id == "c.plain");
+        Assert.False(plain.Ratings.HasRatings || plain.Ratings.HasScores || plain.Ratings.HasQualityScore || plain.Ratings.HasSpeed);
+        Assert.Equal("", plain.Ratings.QualityScoreText + plain.Ratings.SpeedMeter + plain.Ratings.SpeedText + plain.Ratings.Text + plain.Ratings.ToolTip + plain.Ratings.Note);
+
+        var note = rig.Catalog.Entries.Single(package => package.Id == "d.note");
+        Assert.True(note.Ratings.HasRatings);
+        Assert.False(note.Ratings.HasScores);
+        Assert.Equal("Only a note.", note.Ratings.Note);
+        Assert.Equal("Only a note.", note.Ratings.ToolTip);
+
+        rig.Catalog.SortByQuality = true;
+        Assert.Equal(["b.big", "a.small", "c.plain", "d.note"], rig.Catalog.Entries.Select(package => package.Id));
+        rig.Catalog.SortByQuality = false;
+        Assert.Equal(["a.small", "b.big", "c.plain", "d.note"], rig.Catalog.Entries.Select(package => package.Id));
+    }
+
+    [Fact]
+    public async Task Library_ShowsTheListingsRatingsOfInstalledPackages()
+    {
+        using var rig = new Rig();
+        await PublishAlphaAsync(rig);
+        await rig.Catalog.LoadAsync();
+        await rig.Catalog.Install(rig.Catalog.Entries.Single(package => package.Id == "alpha.q8")).Completion;
+        var services = rig.All with { Library = new Studio.Services.Library.ModelLibrary(rig.Services.Settings, null!) };
+        var library = new LibraryViewModel(services, new FakeNavigator()) { Feed = rig.Catalog };
+        await library.RefreshAsync();
+        Assert.Equal(2, library.Entries.Count);
+        Assert.All(library.Entries, entry => Assert.False(entry.Ratings.HasRatings));
+
+        // Rated in the feed after it was installed: the library shows the listing's ratings without installing again.
+        var rated = await rig.Feed.StageAsync("alpha.q8", "1.0.1", 20_000, [new PackageDependency { Id = "beta.f16", Range = "[1.0.0,2.0.0)" }],
+            customize: manifest => manifest with { Ratings = new PackageRatings { Quality = 42, Speed = 5 } });
+        await rig.Feed.Publisher.PublishAsync(rig.Feed.Folder, [rated], rig.Feed.FeedKey, s_stable, TestContext.Current.CancellationToken);
+        await rig.Catalog.RefreshAsync();
+        library.ApplyFeedUpdates();
+
+        var alpha = library.Entries.Single(entry => entry.Entry.Manifest?.FeedPackage == "alpha.q8");
+        Assert.Equal("1.0.0", alpha.Entry.Manifest!.FeedVersion);
+        Assert.Equal("Quality 42 · Speed 5/5 (very fast)", alpha.Ratings.Text);
+        Assert.False(library.Entries.Single(entry => entry != alpha).Ratings.HasRatings);
+    }
 }

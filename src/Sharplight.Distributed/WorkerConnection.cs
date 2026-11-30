@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using Sharplight.Distributed.Protocol;
 using Sharplight.Distributed.Transport;
+using Sharplight.Runtime;
 
 namespace Sharplight.Distributed;
 
@@ -22,6 +23,8 @@ internal sealed class WorkerConnection : IDisposable
     private uint _nextRequest;
     private SegmentWorkerException? _fault;
     private int _disposed;
+    private readonly Lock _togglesLock = new();
+    private readonly Dictionary<string, string> _sentToggles = new(StringComparer.Ordinal);
     private long _bytesSent;
     private long _bytesReceived;
 
@@ -77,7 +80,7 @@ internal sealed class WorkerConnection : IDisposable
         {
             var hello = new PayloadWriter().UInt32(SegmentProtocol.Magic).Int32(SegmentProtocol.Version).Byte(SegmentProtocol.CoordinatorRole).String(Environment.MachineName);
             connection.Send(FrameKind.Hello, 0, hello.WrittenSpan);
-            var reply = await Task.Run(connection.Receive, cancellationToken).WaitAsync(options.HeartbeatTimeout + TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+            var reply = await TimedReceive.ReceiveAsync(connection, options.HeartbeatTimeout + TimeSpan.FromSeconds(5)).WaitAsync(cancellationToken).ConfigureAwait(false);
             var info = ReadHelloAck(reply, endpoint);
             return new WorkerConnection(connection, endpoint, info, options);
         }
@@ -170,6 +173,39 @@ internal sealed class WorkerConnection : IDisposable
         }
 
         return reply.Result;
+    }
+
+    /// <summary>
+    /// Sends the feature toggles this process set from code (<see cref="FeatureToggles.Configured"/>, machine-local ones excepted) that the
+    /// worker was not sent yet, and waits until they apply there. Called before every request whose answer may depend on a toggle.
+    /// </summary>
+    /// <exception cref="SegmentWorkerException">The worker already read a toggle with another value, or the connection failed.</exception>
+    public void SendFeatureToggles(CancellationToken cancellationToken = default)
+    {
+        lock (_togglesLock)
+        {
+            var changed = FeatureTogglesCodec.Shared(FeatureToggles.Configured);
+            foreach (var (name, value) in _sentToggles)
+            {
+                if (changed.GetValueOrDefault(name) == value)
+                {
+                    changed.Remove(name);
+                }
+            }
+
+            if (changed.Count == 0)
+            {
+                return;
+            }
+
+            var w = new PayloadWriter();
+            FeatureTogglesCodec.Write(w, changed);
+            Call(FrameKind.FeatureToggles, w.WrittenSpan, _options.ExecuteTimeout, cancellationToken);
+            foreach (var (name, value) in changed)
+            {
+                _sentToggles[name] = value;
+            }
+        }
     }
 
     /// <summary>Sends a frame that has no reply (best effort: nothing happens when the connection already failed).</summary>

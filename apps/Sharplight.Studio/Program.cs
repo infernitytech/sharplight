@@ -20,8 +20,25 @@ internal static class Program
     /// <summary>The logger factory writing to the log folder of the storage layout (a no-op factory until <see cref="Main"/> created it, as in tests).</summary>
     public static ILoggerFactory Logs { get; private set; } = NullLoggerFactory.Instance;
 
-    /// <summary>The version of this build (the assembly's informational version without build metadata), as the update service reports it.</summary>
-    public static string Version { get; } = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "dev";
+    /// <summary>
+    /// The version of this build as the update feed lists it: the package version (<c>PackageVersion</c> assembly metadata, written by the
+    /// project from Nerdbank.GitVersioning's NuGetPackageVersion), else the informational version without build metadata.
+    /// </summary>
+    public static string Version { get; } = ReadVersion(typeof(Program).Assembly);
+
+    /// <summary>The package version of <paramref name="assembly"/> (see <see cref="Version"/>).</summary>
+    internal static string ReadVersion(Assembly assembly)
+    {
+        foreach (var metadata in assembly.GetCustomAttributes<AssemblyMetadataAttribute>())
+        {
+            if (metadata.Key == "PackageVersion" && !string.IsNullOrEmpty(metadata.Value))
+            {
+                return metadata.Value;
+            }
+        }
+
+        return assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "dev";
+    }
 
     [STAThread]
     public static int Main(string[] args)

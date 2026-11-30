@@ -60,7 +60,7 @@ public sealed partial class GraphLowerer
     /// <see cref="ActivationCode.Fp8"/> (the fp8 GEMM); else null. A prediction: whether a reader actually takes the copy is
     /// checked after lowering (<see cref="ReadersUseCopy"/>) before the norm skips its f32 rows. MaxRows bounds the steps the form
     /// serves: a reader that takes the int8 GEMMs only from a row count above <see cref="NormCopyPrefillMinRows"/> (the hand-written
-    /// int8 MMA GEMM's <see cref="MmqMinRowsFor"/>, e.g. 256 rows for Q4_K on Blackwell) reads the f16 copy below it.
+    /// int8 MMA GEMM's <see cref="MmqMinRowsFor"/>, e.g. 128 rows for Q8_0 on Blackwell) reads the f16 copy below it.
     /// </summary>
     private (ActivationCode Code, long MaxRows)? PrefillCopyCode(Value value, long k)
     {
@@ -81,7 +81,8 @@ public sealed partial class GraphLowerer
                     continue;
                 }
 
-                if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[1].Type == DataType.F32)
+                if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[1].Type == DataType.F32
+                    || FullPrecisionWeights(node.Inputs[1].Type))
                 {
                     return null;
                 }
@@ -92,10 +93,10 @@ public sealed partial class GraphLowerer
                 long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
                 ActivationCode reader = UseFp8Gemm(w.Weight, type, k) && !UseMmq(type, n, k) ? ActivationCode.Fp8
                     : UseMmq(type, n, k) ? ActivationCode.Q8_1 : ActivationCode.F16;
-                if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, k) - 1 >= NormCopyPrefillMinRows)
+                if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, k) - 1 >= NormCopyPrefillMinRows)
                 {
                     reader = ActivationCode.F16;
-                    maxRows = Math.Min(maxRows, MmqMinRowsFor(type, k) - 1);
+                    maxRows = Math.Min(maxRows, MmqMinRowsFor(type, n, k) - 1);
                 }
 
                 if (reader == ActivationCode.Q8_1 || (code is { } c && c != reader))
@@ -337,6 +338,77 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// q8_1 rows of root values written by the launch that produced them (the int8 MMA GEMM's dual gate / up store, see
+    /// <see cref="ProducerQ8Copy"/>): the copy ([rows, K + K / 4] bytes), the row length K and the step row counts it is written for.
+    /// </summary>
+    private readonly Dictionary<Value, (TensorRef Copy, long K, Func<long, bool> Written)> _producerQ8Copies = [];
+
+    /// <summary>
+    /// The q8_1 rows of <paramref name="value"/> (the output <paramref name="y"/> of a launch about to be emitted) for that launch to
+    /// write for the step row counts where <paramref name="written"/> holds (other steps quantize into them); null unless a matmul
+    /// on the int8 GEMMs reads the value as x.
+    /// </summary>
+    private TensorRef? ProducerQ8Copy(Value value, TensorRef y, Func<long, bool> written)
+    {
+        long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
+        if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || k % 32 != 0 || k == 0
+            || RootOf(value) != value || _producerQ8Copies.ContainsKey(value) || _q8Copies.ContainsKey(value) || Int8GemmMinRows(value, k) is null)
+        {
+            return null;
+        }
+
+        long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / k;
+        long rowBytes = k + k / 4;
+        var allocation = new object();
+        long offset = _alloc.Allocate(allocation, rows * rowBytes);
+        if (!_rootScratch.TryGetValue(value, out var list))
+        {
+            _rootScratch[value] = list = [];
+        }
+
+        list.Add(allocation);
+        long[] shape = [rows, rowBytes];
+        var copy = new TensorRef(_arena, offset, DataType.U8, shape, TensorRef.DenseStrides(shape), y.Symbol);
+        _producerQ8Copies[value] = (copy, k, written);
+        return copy;
+    }
+
+    /// <summary>
+    /// The first step row count from which a matmul of the segment reads <paramref name="value"/> as x (rows of <paramref name="k"/>
+    /// values) on the int8 GEMMs (the smallest <see cref="MmqMinRowsFor"/> of those readers), or null when none does.
+    /// </summary>
+    private long? Int8GemmMinRows(Value value, long k)
+    {
+        long? first = null;
+        foreach (var node in _seg.Nodes)
+        {
+            if (node.Op.Name != "MatMul" || node.Inputs.Length < 2 || RootOf(node.Inputs[0]) != value || node.Inputs[1].Shape.Rank != 2
+                || node.Inputs[0].Shape[-1].IsSymbolic || node.Inputs[0].Shape[-1].Fixed != k)
+            {
+                continue;
+            }
+
+            var w = node.Inputs[1];
+            var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
+            if (type != DataType.F32 && UseMmq(type, w.Shape.Dims[0].Fixed, k))
+            {
+                long from = MmqMinRowsFor(type, w.Shape.Dims[0].Fixed, k);
+                first = first is { } f ? Math.Min(f, from) : from;
+            }
+        }
+
+        return first;
+    }
+
+    /// <summary>
+    /// The producer-written q8_1 rows of <paramref name="root"/> and the step row counts they are written for, when they serve x (the
+    /// root's own dense rows of <paramref name="k"/> values, one activation row per row of x); else null.
+    /// </summary>
+    private (TensorRef Copy, Func<long, bool> Written)? ProducerQ8CopyOf(Value root, TensorRef x, long xStride, long k, long rowsPerLead)
+        => _producerQ8Copies.TryGetValue(root, out var copy) && rowsPerLead == 1 && xStride == k && copy.K == k && x.ByteOffset == Ref(root).ByteOffset
+            ? (copy.Copy, copy.Written) : null;
+
+    /// <summary>
     /// The norm-written q8_1 rows of <paramref name="root"/> and the largest step they are written for, when they serve x (the root's
     /// own dense rows of <paramref name="k"/> values, one activation row per row of x); else null.
     /// </summary>
@@ -357,7 +429,9 @@ public sealed partial class GraphLowerer
     {
         bool half = _halfCopies.TryGetValue(root, out var h) && h.Half.ByteOffset == result.ByteOffset;
         bool fp8 = _fp8Copies.TryGetValue(root, out var f) && f.Copy.ByteOffset == result.ByteOffset;
-        if (result.Buffer != _arena || (!half && !fp8))
+        bool q8 = _producerQ8Copies.TryGetValue(root, out var q) && q.Copy.ByteOffset == result.ByteOffset;
+        bool split = _splitCopies.TryGetValue(root, out var sc) && sc.Copy.ByteOffset == result.ByteOffset;
+        if (result.Buffer != _arena || (!half && !fp8 && !q8 && !split))
         {
             return;
         }
@@ -377,7 +451,8 @@ public sealed partial class GraphLowerer
     /// </summary>
     private bool ReadersUseCopy(Value value, long fromRows, long toRows = long.MaxValue)
     {
-        if (_seg.Outputs.Any(o => RootOf(o) == value) || !_copyReaders.TryGetValue(value, out var readers))
+        // Collected input statistics read the f32 rows of every product input (launches without a node of their own).
+        if (_opt.MatMulInputStatistics is not null || _seg.Outputs.Any(o => RootOf(o) == value) || !_copyReaders.TryGetValue(value, out var readers))
         {
             return false;
         }
@@ -510,7 +585,8 @@ public sealed partial class GraphLowerer
             _halfMatMulRoots = [];
             foreach (var node in _seg.Nodes)
             {
-                if (node.Op.Name == "MatMul" && node.Inputs.Length > 1 && node.Inputs[1].Type != DataType.F32)
+                if (node.Op.Name == "MatMul" && node.Inputs.Length > 1 && node.Inputs[1].Type != DataType.F32
+                    && !FullPrecisionWeights(node.Inputs[1].Type))
                 {
                     _halfMatMulRoots.Add(RootOf(node.Inputs[0]));
                 }

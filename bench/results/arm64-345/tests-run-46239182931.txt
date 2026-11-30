@@ -1,0 +1,7 @@
+run 46239182931 (2026-11-29T07:41:58Z, 28f9b18c, https://github.com/infernitytech/sharplight/actions/runs/46239182931)
+
+## xunit-counts (job 'Linux arm64 (Cpu)')
+
+cpu-tests: total 2470, passed 2382, failed 0, skipped 88
+cpu-neon-tests: total 355, passed 354, failed 0, skipped 1
+

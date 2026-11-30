@@ -30,6 +30,9 @@ public sealed record PackageManifest
     /// <summary>What the model is and does.</summary>
     public PackageModel? Model { get; init; }
 
+    /// <summary>Informal quality and speed hints for users (open-ended quality score, 1-5 speed), or <see langword="null"/>.</summary>
+    public PackageRatings? Ratings { get; init; }
+
     /// <summary>Minimum versions, memory and disk.</summary>
     public PackageRequirements? Requirements { get; init; }
 

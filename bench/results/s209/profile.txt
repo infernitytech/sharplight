@@ -1,0 +1,52 @@
+== old
+33.993 ms  matmul-id mlp.experts_gate_up [32x2880→5760] mxfp4rx2 fused gemm-cm2 sorted f16 gemm_cm2
+18.006 ms  matmul-id mlp.experts_down [32x2880→2880] mxfp4r gemm-cm2 +epilogue gemm_cm2
+6.146 ms  matmul matmul_# [2880→4096] bf16 gemm_cm2
+6.091 ms  matmul-id mlp.experts_gate_up [32x2880→5760] mxfp4rx2 fused gemm-cm2 half tiles sorted f16 gemm_cm2
+4.981 ms  matmul attn_out [4096→2880] bf16 gemm_cm2
+2.936 ms  matmul-id mlp.experts_down [32x2880→2880] mxfp4r gemm-cm2 +epilogue half tiles gemm_cm2
+2.757 ms  attention attn fe
+2.409 ms  ReduceSum reducesum_# rowreduce_narrow
+2.076 ms  matmul matmul_# [2880→512] bf16 split-k gemm_cm2
+1.588 ms  fused[Add,Add]+RmsNorm main
+1.434 ms  matmul logits [2880→201088] bf16 matvec_sk
+1.316 ms  fused[Add]+RmsNorm main
+1.114 ms  rope rope_# main
+0.779 ms  moe-gather post_attn_norm x→ranged f16 moe_gather_x16
+0.533 ms  fused[Add] main
+0.473 ms  matmul matmul_# split-k reduce fused[Add] splitk_reduce
+0.437 ms  matmul matmul_# [2880→32] bf16 split-k gemm_cm2
+0.378 ms  moe-route mlp.router_topk [32 experts] moe_route
+0.326 ms  matmul attn_out [4096→2880] bf16 x→ranged f16 to_f16_ranged
+0.291 ms  rope+cache_write rope_# rope_row
+0.242 ms  matmul matmul_# [2880→32] bf16 x→f16 to_f16
+0.192 ms  matmul attn_out [4096→2880] bf16 f16 range f16_range_unscale
+0.176 ms  cache_write v_cache cache_write
+0.138 ms  router topk mlp.router_topk topk_softmax
+0.096 ms  moe-range-fixup mul_# moe_range_fixup
+== new
+34.076 ms  matmul-id mlp.experts_gate_up [32x2880→5760] mxfp4rx2 fused gemm-cm2 sorted f16 gemm_cm2
+18.111 ms  matmul-id mlp.experts_down [32x2880→2880] mxfp4r gemm-cm2 +epilogue gemm_cm2
+7.291 ms  matmul multi [2880→4096+512+512] bf16 fused[Add] gemm_cm2
+5.652 ms  matmul-id mlp.experts_gate_up [32x2880→5760] mxfp4rx2 fused gemm-cm2 half tiles sorted f16 gemm_cm2
+5.051 ms  matmul attn_out [4096→2880] bf16 gemm_cm2
+3.115 ms  fused[Add]+RmsNorm main
+2.946 ms  matmul-id mlp.experts_down [32x2880→2880] mxfp4r gemm-cm2 +epilogue half tiles gemm_cm2
+2.814 ms  attention attn fe
+1.574 ms  fused[Add,Add]+RmsNorm main
+1.432 ms  matmul logits [2880→201088] bf16 matvec_sk
+0.986 ms  rope rope_# main
+0.774 ms  moe-gather post_attn_norm x→ranged f16 moe_gather_x16
+0.436 ms  matmul matmul_# [2880→32] bf16 split-k gemm_cm2
+0.377 ms  moe-route mlp.router_topk [32 experts] moe_route
+0.330 ms  matmul attn_out [4096→2880] bf16 x→ranged f16 to_f16_ranged
+0.288 ms  rope+cache_write rope_# rope_row
+0.240 ms  matmul matmul_# [2880→32] bf16 x→f16 to_f16
+0.192 ms  matmul attn_out [4096→2880] bf16 f16 range f16_range_unscale
+0.176 ms  cache_write v_cache cache_write
+0.142 ms  router topk mlp.router_topk topk_softmax
+0.100 ms  matmul matmul_# split-k reduce fused[Add] splitk_reduce
+0.096 ms  moe-range-fixup mul_# moe_range_fixup
+0.049 ms  gather inp_embd gather
+0.014 ms  RmsNorm attn_norm main
+0.004 ms  sample sampled_tokens sample

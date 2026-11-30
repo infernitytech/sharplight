@@ -528,6 +528,55 @@ internal static unsafe partial class Simd
         }
     }
 
+    /// <summary>
+    /// acc[i] += p[0] * v0[i] + p[1] * v1[i] + p[2] * v2[i] + p[3] * v3[i], as four fused steps in that order: bit-identical to four
+    /// <see cref="Axpy"/> calls, with one load and store of <paramref name="acc"/> instead of four.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void Axpy4(float* acc, float* v0, float* v1, float* v2, float* v3, float* p, long n)
+    {
+        long i = 0;
+        if (CpuIsa.Use512)
+        {
+            var p0 = Vector512.Create(p[0]);
+            var p1 = Vector512.Create(p[1]);
+            var p2 = Vector512.Create(p[2]);
+            var p3 = Vector512.Create(p[3]);
+            for (; i + 16 <= n; i += 16)
+            {
+                var a = Vector512.FusedMultiplyAdd(Vector512.Load(v0 + i), p0, Vector512.Load(acc + i));
+                a = Vector512.FusedMultiplyAdd(Vector512.Load(v1 + i), p1, a);
+                a = Vector512.FusedMultiplyAdd(Vector512.Load(v2 + i), p2, a);
+                Vector512.FusedMultiplyAdd(Vector512.Load(v3 + i), p3, a).Store(acc + i);
+            }
+        }
+        else if (CpuIsa.Use256)
+        {
+            var p0 = Vector256.Create(p[0]);
+            var p1 = Vector256.Create(p[1]);
+            var p2 = Vector256.Create(p[2]);
+            var p3 = Vector256.Create(p[3]);
+            for (; i + 8 <= n; i += 8)
+            {
+                var a = Vector256.FusedMultiplyAdd(Vector256.Load(v0 + i), p0, Vector256.Load(acc + i));
+                a = Vector256.FusedMultiplyAdd(Vector256.Load(v1 + i), p1, a);
+                a = Vector256.FusedMultiplyAdd(Vector256.Load(v2 + i), p2, a);
+                Vector256.FusedMultiplyAdd(Vector256.Load(v3 + i), p3, a).Store(acc + i);
+            }
+        }
+        else if (CpuIsa.UseNeon)
+        {
+            Axpy4Neon(acc, v0, v1, v2, v3, p, n, ref i);
+        }
+        for (; i < n; i++)
+        {
+            float a = acc[i] + p[0] * v0[i];
+            a += p[1] * v1[i];
+            a += p[2] * v2[i];
+            acc[i] = a + p[3] * v3[i];
+        }
+    }
+
     // ---- half / bfloat conversion -------------------------------------------------------------
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float HalfToFloat(ushort h) => (float)Unsafe.As<ushort, Half>(ref h);

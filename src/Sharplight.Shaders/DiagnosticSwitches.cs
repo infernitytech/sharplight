@@ -1,9 +1,10 @@
 using System.Globalization;
+using Sharplight.Runtime;
 
 namespace Sharplight.Shaders;
 
 /// <summary>
-/// Every <c>SHARPLIGHT_*</c> environment switch read by the Shaders project, read once per process.
+/// Every <c>SHARPLIGHT_*</c> feature toggle (<see cref="Sharplight.Runtime.FeatureToggles"/>: options objects or environment variables) read by the Shaders project, read once per process.
 /// The switches are diagnostics and tuning knobs: the defaults are the shipped behavior, and each "disable" switch
 /// selects a kernel that is also the portable fallback on devices lacking the feature.
 /// <list type="bullet">
@@ -50,6 +51,9 @@ namespace Sharplight.Shaders;
 /// skinny GEMM takes 5-8 rows).</item>
 /// <item><c>SHARPLIGHT_CUDA_KQ_SKINNY=0</c>: CUDA K-quant matmuls keep the integer-dot matvec up to 8 rows (default: the skinny GEMM from 5).</item>
 /// <item><c>SHARPLIGHT_MMVQ_LAYOUT=rows,subgroups</c>: force the integer-dot matvec's weight rows and subgroups per workgroup.</item>
+/// <item><c>SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1</c>: weight rows per workgroup of the CUDA integer-dot matvec by bucket
+/// (<c>d</c> = dual gate / up), replacing the default rule for the listed buckets.</item>
+/// <item><c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>: extra macros for the integer-dot matvec's 2-8-row buckets (kernel experiments).</item>
 /// <item><c>SHARPLIGHT_MMQ=0|all|fmt,fmt</c>: weight formats whose prefill matmuls use the int8 tensor-core GEMM (q8_1
 /// activations, <c>mmq.slang</c>) instead of the f16 one: none, every supported format (q8_0, q4_k, q5_k, q6_k, iq4_nl, iq4_xs),
 /// or a list (default: iq4_nl, iq4_xs, and q8_0 for matmuls with N and K of at least 4096; an explicit list drops that size
@@ -98,7 +102,7 @@ namespace Sharplight.Shaders;
 /// 65504 become infinities, as before the guard (for A/B measurements).</item>
 /// <item><c>SHARPLIGHT_GEMM_BK=32|64</c>: preferred K block of gemm_cm2 (64 when K allows it).</item>
 /// <item><c>SHARPLIGHT_GEMM_X16=0</c>: tensor-core GEMMs read f32 activations instead of an f16 copy.</item>
-/// <item><c>SHARPLIGHT_GEMM_NV2=1</c>: default of <see cref="Lowering.GraphLowerer.PreferWorkgroupMatrixGemm"/>.</item>
+/// <item><c>SHARPLIGHT_GEMM_NV2=1</c>: default of <see cref="Runtime.MatMulKernelOptions.PreferWorkgroupMatrixGemm"/>.</item>
 /// <item><c>SHARPLIGHT_GEMM_NV2_TILE=bt,bn,bk</c>: tile of the workgroup-matrix GEMM (default 128,128,32).</item>
 /// <item><c>SHARPLIGHT_ATTN_FA=0</c>, <c>SHARPLIGHT_ATTN_SPLIT=0</c>, <c>SHARPLIGHT_ATTN_SEQ_FA=0</c>: disable tensor-core
 /// flash attention, split-key decode attention, and flash attention for multi-sequence batches.</item>
@@ -115,6 +119,11 @@ namespace Sharplight.Shaders;
 /// 64). <c>SHARPLIGHT_DELTA_CHUNK_BV=16|32|64</c>: state columns per workgroup of its sequential pass,
 /// <c>SHARPLIGHT_DELTA_CHUNK_THREADS=128|256</c> its threads per workgroup.
 /// <c>SHARPLIGHT_DELTA_CHUNK_PARTS=1|2</c>: force one f16 product (reduced precision) or the two-part f16 split (near f32).</item>
+/// <item><c>SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0</c>: LinearAttention with grouped query heads on the chunked kernels computes the k planes,
+/// the decay sums and the solve per query head (as before #277) instead of once per key/value head.</item>
+/// <item><c>SHARPLIGHT_WKV_CHUNK=0</c>: run the RWKV-7 recurrence token by token for every batch (no chunked f32 form,
+/// <c>wkv7_chunked.slang</c>; runs from <c>SHARPLIGHT_DELTA_CHUNK_MIN</c> rows take it; on SPIR-V from 128 rows unless <c>=1</c>). <c>SHARPLIGHT_WKV_CHUNK_BV=8|16</c>: value
+/// channels per workgroup of its sequential pass (default 16 on CUDA, 8 on Vulkan).</item>
 /// <item><c>SHARPLIGHT_CONV1D_PARALLEL=0</c>: run the causal conv1d of prefill batches token by token per channel (no
 /// token-parallel <c>conv1d_tokens</c> + <c>conv1d_state</c>). <c>SHARPLIGHT_CONV1D_TOKENS=n</c>: tokens per thread of the
 /// token-parallel form (default 8).</item>
@@ -154,11 +163,33 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NoExpertSum { get; } = IsSet("SHARPLIGHT_NO_EXPERT_SUM");
 
+    /// <summary>
+    /// Keeps a Softmax, the Mul of its probabilities and the ReduceSum over the softmax axis (a convex combination, RAFT's mask
+    /// upsampling) in separate launches instead of one <c>softmax_wsum</c> (<c>SHARPLIGHT_NO_SOFTMAX_WSUM=1</c>, #425).
+    /// </summary>
+    public static bool NoSoftmaxWeightedSum { get; } = IsSet("SHARPLIGHT_NO_SOFTMAX_WSUM");
+
+    /// <summary>Keeps large bmm grids on 64 x 64 tiles instead of 128 x 128 ones (<c>SHARPLIGHT_NO_BMM_LARGE_TILES=1</c>, #425).</summary>
+    public static bool NoBmmLargeTiles { get; } = IsSet("SHARPLIGHT_NO_BMM_LARGE_TILES");
+
     /// <summary>Keeps the router's softmax, top-k and weight normalization in separate launches (<c>SHARPLIGHT_NO_ROUTER_FUSION=1</c>).</summary>
     public static bool NoRouterFusion { get; } = IsSet("SHARPLIGHT_NO_ROUTER_FUSION");
 
     /// <summary>The router top-k keeps per-lane sorted lists instead of its row in registers (<c>SHARPLIGHT_NO_TOPK_REGISTER_ROW=1</c>).</summary>
     public static bool NoTopKRegisterRow { get; } = IsSet("SHARPLIGHT_NO_TOPK_REGISTER_ROW");
+
+    /// <summary>
+    /// Lowers top-k rows of more than 16 results to the portable <c>topk_rows</c> kernel (Hillis-Steele scans, bitonic sort) instead of
+    /// <c>topk_rows_sg</c> (one 11-bit radix pass, ranks through subgroup-sorted lists; #435), <c>SHARPLIGHT_NO_TOPK_SG_ROWS=1</c>.
+    /// Same results either way.
+    /// </summary>
+    public static bool NoTopKSubgroupRows { get; } = IsSet("SHARPLIGHT_NO_TOPK_SG_ROWS");
+
+    /// <summary>
+    /// Workgroup size of <c>topk_rows_sg</c> (256, 512 or 1024, <c>SHARPLIGHT_TOPK_SG_WG</c>) instead of the one chosen from the row length
+    /// and k (#435 A/B); k above it lowers to <c>topk_rows</c>.
+    /// </summary>
+    public static int? TopKRowsWorkgroup { get; } = Read("SHARPLIGHT_TOPK_SG_WG") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
 
     /// <summary>
     /// Leaves the biases of int-dot q / k / v projections to their own launch after the multi-output GEMM instead of its store
@@ -248,7 +279,7 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_FP8_GROUPED</c>: 1 stores block-scaled E4M3 matrices in the 128-row groups (<c>WeightRepack.Fp8B128Grouped</c>) on
     /// every target, 0 on none; unset: where the hand-written FP8 GEMM reads them (CUDA).
     /// </summary>
-    public static bool? Fp8Grouped { get; } = Environment.GetEnvironmentVariable("SHARPLIGHT_FP8_GROUPED") is { } v ? v != "0" : null;
+    public static bool? Fp8Grouped { get; } = FeatureToggles.Read("SHARPLIGHT_FP8_GROUPED") is { } v ? v != "0" : null;
 
     /// <summary>Forced row-invariance bound (<c>SHARPLIGHT_ROW_INVARIANT</c>), or null for the compile option.</summary>
     public static long? RowInvariantRows { get; } = Read("SHARPLIGHT_ROW_INVARIANT") is { } r ? long.Parse(r, CultureInfo.InvariantCulture) : null;
@@ -295,6 +326,12 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=n</c>: activation rows from which the hand-written int8 MMA GEMM serves a matmul.</summary>
     public static long? NativeMmqMinRows { get; } = Read("SHARPLIGHT_NATIVE_MMQ_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N=n</c>: output columns from which Q6_K matmuls take the hand-written int8 MMA GEMM where it is
+    /// not preferred (Blackwell; default 4096, 0 = every width).
+    /// </summary>
+    public static long? NativeMmqQ6KMinColumns { get; } = Read("SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
     /// <summary><c>SHARPLIGHT_NATIVE_MMQ_BM=64|128</c>: token rows of the hand-written int8 MMA GEMM's tile, or null (chosen per batch).</summary>
     public static int? NativeMmqTileRows { get; } = Read("SHARPLIGHT_NATIVE_MMQ_BM") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
 
@@ -303,6 +340,18 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_NATIVE_MMQ_DUAL=0</c>: gate / up pairs on the int8 MMA GEMM run two launches and the elementwise launch.</summary>
     public static bool NativeMmqDual { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_MULTI=0</c>: q / k / v groups on the int8 MMA GEMM run one launch per member (with the group's K splits, so
+    /// the products are bit-identical to the multi-output form); <c>=own</c>: one launch per member with its own K split (before #353).
+    /// </summary>
+    public static string? NativeMmqMulti { get; } = Read("SHARPLIGHT_NATIVE_MMQ_MULTI");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0</c>: the int8 MMA GEMM's dual gate / up form stores only the f32 products, and the next matmul
+    /// quantizes them to q8_1 itself (instead of reading the q8_1 rows the dual store writes).
+    /// </summary>
+    public static bool NativeMmqDualQ8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL_Q8");
 
     /// <summary>Activation rows from which the vendor GEMM library serves a matmul, or null for the default.</summary>
     public static long? LibraryGemmMinRows { get; } = Read("SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS") is { } lv ? long.Parse(lv, CultureInfo.InvariantCulture) : null;
@@ -447,6 +496,18 @@ internal static class DiagnosticSwitches
     /// <summary>Let row norms and dual GEMMs feeding tensor-core matmuls write the f16 activation copy too (no separate conversion launch).</summary>
     public static bool NormHalfCopy { get; } = IsNotZero("SHARPLIGHT_NORM_HALF_COPY");
 
+    /// <summary>
+    /// Let LayerNorms feeding split-f16 GEMMs write the split activation rows themselves (no <c>split_rows</c> launch; #69);
+    /// <c>SHARPLIGHT_NORM_SPLIT_COPY=0</c> disables it.
+    /// </summary>
+    public static bool NormSplitCopy { get; } = IsNotZero("SHARPLIGHT_NORM_SPLIT_COPY");
+
+    /// <summary>
+    /// Let the split pass of short rows (up to 1024 values) take a subgroup's lanes per row (<c>split_rows_narrow</c>) instead of a
+    /// workgroup per row (#69); <c>SHARPLIGHT_SPLIT_ROWS_NARROW=0</c> keeps <c>split_rows</c>.
+    /// </summary>
+    public static bool SplitRowsNarrow { get; } = IsNotZero("SHARPLIGHT_SPLIT_ROWS_NARROW");
+
     /// <summary>False (<c>SHARPLIGHT_F16_RANGE=0</c>) when f16 activation copies are plain f16 rows even for values no norm bounds.</summary>
     public static bool F16RangeGuard { get; } = IsNotZero("SHARPLIGHT_F16_RANGE");
 
@@ -489,11 +550,18 @@ internal static class DiagnosticSwitches
     public static IReadOnlyDictionary<string, string> GemmExtraMacros { get; } = (Read("SHARPLIGHT_GEMM_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
-    /// <summary>Default of <see cref="Lowering.GraphLowerer.PreferWorkgroupMatrixGemm"/>.</summary>
+    /// <summary>Default of <see cref="Runtime.MatMulKernelOptions.PreferWorkgroupMatrixGemm"/>.</summary>
     public static bool WorkgroupMatrixGemm { get; } = IsSet("SHARPLIGHT_GEMM_NV2");
 
     /// <summary>Workgroup-matrix GEMM tile: token tile, column tile, K tile.</summary>
     public static int[] WorkgroupMatrixTile { get; } = (Read("SHARPLIGHT_GEMM_NV2_TILE") ?? "128,128,32").Split(',').Select(int.Parse).ToArray();
+
+    /// <summary>
+    /// Extra macros for the chunked delta-rule / SSD kernels (<c>SHARPLIGHT_DELTA_CHUNK_MACROS=NAME=value,...</c>, e.g. <c>PREFETCH_K=0</c>),
+    /// for kernel experiments.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> DeltaChunkExtraMacros { get; } = (Read("SHARPLIGHT_DELTA_CHUNK_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
     /// <summary>Extra macros for the <c>fe</c> attention kernel (<c>SHARPLIGHT_FE_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> AttentionExtraMacros { get; } = (Read("SHARPLIGHT_FE_MACROS") ?? "")
@@ -534,6 +602,23 @@ internal static class DiagnosticSwitches
 
     /// <summary>Extra macros for the hand-written int8 MMA GEMM (<c>SHARPLIGHT_NATIVE_MMQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> NativeMmqExtraMacros { get; } = (Read("SHARPLIGHT_NATIVE_MMQ_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1</c>: weight rows per workgroup of CUDA C++ compiles of the integer-dot matvec
+    /// by activation-row bucket (<c>d</c>: the dual gate / up form), replacing the default rule for the listed buckets; buckets
+    /// with row-invariant rows always keep one row. For re-tuning on other GPUs.
+    /// </summary>
+    public static IReadOnlyDictionary<string, int>? IntDotCudaRows { get; } = Read("SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE") is { } t
+        ? t.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split(':')).ToDictionary(kv => kv[0], kv => int.Parse(kv[1], CultureInfo.InvariantCulture))
+        : null;
+
+    /// <summary>Extra macros for the integer-dot matvec at 2-8 rows (<c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
+    public static IReadOnlyDictionary<string, string> IntDotExtraMacros { get; } = (Read("SHARPLIGHT_MMVQ_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
+    /// <summary>Extra macros for conv_cl, the convolution only (<c>SHARPLIGHT_CONV_CL_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
+    public static IReadOnlyDictionary<string, string> ConvChannelsLastExtraMacros { get; } = (Read("SHARPLIGHT_CONV_CL_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
     /// <summary>Extra macros for the cooperative-matrix K-quant decode GEMM (<c>SHARPLIGHT_COOP_KQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
@@ -598,6 +683,12 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_FA");
 
     /// <summary>
+    /// True (default) when attention with DeBERTa's disentangled bias runs on the flash kernels (<c>fe</c>, else <c>fa</c>) where flash attention applies;
+    /// <c>SHARPLIGHT_ATTN_DIS_FLASH=0</c> keeps it on the per-(head, query) kernel (#275).
+    /// </summary>
+    public static bool AttentionDisentangledFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_DIS_FLASH");
+
+    /// <summary>
     /// True (default) when flash attention over f32 K/V may run in the split-f16 form under strict precision (two f16 parts per
     /// value, three tensor-core products); <c>SHARPLIGHT_ATTN_SPLIT_F16=0</c> leaves those to the f32 scalar kernel.
     /// </summary>
@@ -610,8 +701,8 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlashKeySplit { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_KSPLIT");
 
     /// <summary>
-    /// True (default) when plain bidirectional attention (encoders: no spans, window, causal mask, score biases, softcap or
-    /// sinks) may use the encoder flash kernel <c>fe</c>; <c>SHARPLIGHT_ATTN_FE=0</c> uses the general flash kernel.
+    /// True (default) when plain bidirectional attention (encoders, also packed in spans: no window, causal mask, distance biases,
+    /// softcap or sinks) may use the encoder flash kernel <c>fe</c>; <c>SHARPLIGHT_ATTN_FE=0</c> uses the general flash kernel.
     /// </summary>
     public static bool AttentionEncoderFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_FE");
 
@@ -717,6 +808,21 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool SsmChunked { get; } = IsNotZero("SHARPLIGHT_SSM_CHUNK");
 
+    /// <summary>
+    /// True when the RWKV-7 recurrence (Wkv7) may use its chunked form (<c>wkv7_chunked.slang</c>) for long runs
+    /// (<c>SHARPLIGHT_WKV_CHUNK=0</c> keeps the token-by-token kernel; <c>SHARPLIGHT_DELTA_CHUNK=0</c> disables it too).
+    /// </summary>
+    public static bool WkvChunked { get; } = IsNotZero("SHARPLIGHT_WKV_CHUNK");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_WKV_CHUNK=1</c>: the chunked Wkv7 form serves runs from <see cref="DeltaChunkMinRows"/> rows on (by default SPIR-V
+    /// takes it from 128 rows on).
+    /// </summary>
+    public static bool WkvChunkForced { get; } = Read("SHARPLIGHT_WKV_CHUNK") == "1";
+
+    /// <summary>Value channels per workgroup of the chunked Wkv7 scan (8 or 16; 0 = the lowering's default: 16 on CUDA, 8 otherwise).</summary>
+    public static int WkvChunkColumns { get; } = int.Parse(Read("SHARPLIGHT_WKV_CHUNK_BV") ?? "0", CultureInfo.InvariantCulture);
+
     /// <summary>Rows of one sequence from which the chunked delta rule serves it.</summary>
     public static int DeltaChunkMinRows { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_MIN") ?? "64", CultureInfo.CurrentCulture);
 
@@ -726,6 +832,12 @@ internal static class DiagnosticSwitches
     /// <summary>Forced operand parts of the chunked delta rule (1 or 2; 0 = from the precision policy).</summary>
     public static int DeltaChunkParts { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_PARTS") ?? "0", CultureInfo.CurrentCulture);
 
+    /// <summary>
+    /// True when chunked LinearAttention with grouped query heads computes what depends only on the key/value head once per
+    /// key/value head (<c>SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0</c>: once per query head).
+    /// </summary>
+    public static bool DeltaChunkKvShared { get; } = IsNotZero("SHARPLIGHT_DELTA_CHUNK_KV_SHARED");
+
     /// <summary>Threads per workgroup (128 or 256) of the sequential pass of the chunked delta rule (0 = by column block).</summary>
     public static int DeltaChunkThreads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_THREADS") ?? "0", CultureInfo.CurrentCulture);
 
@@ -734,6 +846,24 @@ internal static class DiagnosticSwitches
     /// lowering per batch; rounded down to a divisor of the heads per B / C group).
     /// </summary>
     public static int SsdPrepHeads { get; } = int.Parse(Read("SHARPLIGHT_SSD_PREP_HEADS") ?? "0", CultureInfo.CurrentCulture);
+
+    /// <summary>
+    /// True (default) when the chunked SSD state pass may cut long single runs into segments that run in parallel
+    /// (<c>SHARPLIGHT_SSD_SEGMENTS=0</c> off; see GraphLowerer.SsdSegmentsFor).
+    /// </summary>
+    public static bool SsdSegmented { get; } = Read("SHARPLIGHT_SSD_SEGMENTS") != "0";
+
+    /// <summary>Forced segment count of the chunked SSD state pass (<c>SHARPLIGHT_SSD_SEGMENTS=n</c>, 1 = off; 0 = chosen by the lowering).</summary>
+    public static int SsdSegments { get; } = int.Parse(Read("SHARPLIGHT_SSD_SEGMENTS") ?? "0", CultureInfo.InvariantCulture);
+
+    /// <summary>Chunks per workgroup of the segmented SSD pass's correction launch (<c>SHARPLIGHT_SSD_FIX_CHUNKS</c>, 0 = the lowering's default).</summary>
+    public static int SsdFixChunks { get; } = int.Parse(Read("SHARPLIGHT_SSD_FIX_CHUNKS") ?? "0", CultureInfo.InvariantCulture);
+
+    /// <summary>Subgroups (1, 2, 4 or 8; 16 output columns each) per workgroup of the segmented SSD pass's correction launch (<c>SHARPLIGHT_SSD_FIX_SG</c>, 0 = 8).</summary>
+    public static int SsdFixSubgroups { get; } = int.Parse(Read("SHARPLIGHT_SSD_FIX_SG") ?? "0", CultureInfo.InvariantCulture);
+
+    /// <summary>Rows of a single run from which the chunked SSD state pass runs segmented (0 = the lowering's default).</summary>
+    public static int SsdSegmentMinRows { get; } = int.Parse(Read("SHARPLIGHT_SSD_SEGMENT_MIN_ROWS") ?? "0", CultureInfo.InvariantCulture);
 
     /// <summary>Whether prefill batches run the causal conv1d token-parallel (<c>SHARPLIGHT_CONV1D_PARALLEL=0</c> disables).</summary>
     public static bool Conv1dParallel { get; } = IsNotZero("SHARPLIGHT_CONV1D_PARALLEL");
@@ -870,6 +1000,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool MultiMatvec { get; } = Read("SHARPLIGHT_MULTI_MATVEC") != "0";
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=n</c>: the largest row-invariant bucket (rows of x) the multi-output split-K matvec serves
+    /// (1: single rows only), or null for the default (GraphLowerer.MultiMatvecMaxRows).
+    /// </summary>
+    public static long? MultiMatvecMaxRows { get; } = Read("SHARPLIGHT_MULTI_MATVEC_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
     /// <summary><c>SHARPLIGHT_MULTI_GEMM_MAX_ROWS=n</c>: the largest batch the split-K multi-output GEMM serves, or null for the default.</summary>
     public static long? MultiGemmMaxRows { get; } = Read("SHARPLIGHT_MULTI_GEMM_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
@@ -879,6 +1015,18 @@ internal static class DiagnosticSwitches
     /// its outputs round differently.
     /// </summary>
     public static long? MultiGemmVulkanMinRows { get; } = Read("SHARPLIGHT_MULTI_GEMM_VK_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS=n</c>: the fewest rows the unsplit multi-output gemm_cm2 of q / k / v groups serves on
+    /// targets without CUDA C++ (Vulkan; also bounded by the grid that fills a wave of tiles); 0 turns it off.
+    /// </summary>
+    public static long MultiGemmDenseMinRows { get; } = long.Parse(Read("SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS") ?? "65", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// True (<c>SHARPLIGHT_NO_SLOT_SUM_FOLD=1</c>) keeps the routed expert sum of a MoE block a launch of its own instead of summing the
+    /// slots in the residual Add + row norm that reads it.
+    /// </summary>
+    public static bool NoSlotSumFold { get; } = IsSet("SHARPLIGHT_NO_SLOT_SUM_FOLD");
 
     /// <summary><c>SHARPLIGHT_MULTI_DEBUG=1</c>: report on stderr why a multi-output group got no GEMM.</summary>
     public static bool MultiGemmDebug { get; } = Read("SHARPLIGHT_MULTI_DEBUG") == "1";
@@ -1051,6 +1199,13 @@ internal static class DiagnosticSwitches
     public static bool ConvChannelsLast { get; } = IsNotZero("SHARPLIGHT_CONV_CHANNELS_LAST");
 
     /// <summary>
+    /// Whether fast-precision convolutions (<c>MatrixPrecision.Fast</c>) run conv_cl's scaled form over channels-last f16 activations
+    /// with per-item exponents where it applies: unset, on CUDA C++ targets only (not yet measured on Vulkan); <c>SHARPLIGHT_CONV_CL_SCALED=1</c>
+    /// on every target, <c>=0</c> nowhere (conv_cm's scaled form with f32 activations).
+    /// </summary>
+    public static bool? ConvChannelsLastScaled { get; } = FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;
+
+    /// <summary>
     /// Tuning override of conv_cl's tile: <c>SHARPLIGHT_CONV_CL_TILE=warpsM,warpsN,fragN[,tileK]</c> (subgroup rows and columns,
     /// 16-pixel fragments per subgroup, K per step: 32 double-buffered or 64 single-buffered); unset, the lowering chooses.
     /// </summary>
@@ -1062,7 +1217,7 @@ internal static class DiagnosticSwitches
     /// <summary>One output per thread in the depthwise conv (conv_dw) instead of up to 4 of a row.</summary>
     public static bool ConvDwSingle { get; } = IsSet("SHARPLIGHT_CONV_DW_SINGLE");
 
-    private static string? Read(string name) => Environment.GetEnvironmentVariable(name);
+    private static string? Read(string name) => FeatureToggles.Read(name);
 
     private static bool IsSet(string name) => Read(name) == "1";
 

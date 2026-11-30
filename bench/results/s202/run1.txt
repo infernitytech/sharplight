@@ -1,0 +1,24 @@
+r1_nvme_0.6G_base prompt: 1705 tok in 2800 ms (609.0 tok/s) | generated: 1 tok, 0.00 tok/s | read 17.15 GB waited 0.77 s predicted 15664 reads, 13948 used 
+r1_nvme_0.6G_this prompt: 1705 tok in 2414 ms (706.3 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.43 GB waited 0.21 s predicted 22187 reads, 21889 used 
+r1_nvme_4G_base prompt: 1705 tok in 3290 ms (518.2 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.46 GB waited 1.16 s predicted 22200 reads, 21652 used 
+r1_nvme_4G_this prompt: 1705 tok in 2327 ms (732.7 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.42 GB waited 0.11 s predicted 22196 reads, 21908 used 
+r1_mbps6000_0.6G_base prompt: 1705 tok in 3845 ms (443.5 tok/s) | generated: 1 tok, 0.00 tok/s | read 17.15 GB waited 1.84 s predicted 15664 reads, 13948 used 
+r1_mbps6000_0.6G_this prompt: 1705 tok in 3515 ms (485.1 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.43 GB waited 1.40 s predicted 22188 reads, 21889 used 
+r1_mbps6000_4G_base prompt: 1705 tok in 4322 ms (394.5 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.46 GB waited 2.28 s predicted 22209 reads, 21660 used 
+r1_mbps6000_4G_this prompt: 1705 tok in 3133 ms (544.3 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.43 GB waited 0.94 s predicted 22205 reads, 21908 used 
+r2_nvme_0.6G_base prompt: 1705 tok in 2742 ms (621.9 tok/s) | generated: 1 tok, 0.00 tok/s | read 17.15 GB waited 0.76 s predicted 15664 reads, 13948 used 
+r2_nvme_0.6G_this prompt: 1705 tok in 2418 ms (705.1 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.43 GB waited 0.22 s predicted 22187 reads, 21889 used 
+r2_nvme_4G_base prompt: 1705 tok in 3159 ms (539.7 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.46 GB waited 1.16 s predicted 22200 reads, 21652 used 
+r2_nvme_4G_this prompt: 1705 tok in 2286 ms (746.0 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.42 GB waited 0.10 s predicted 22196 reads, 21908 used 
+r2_mbps6000_0.6G_base prompt: 1705 tok in 3831 ms (445.0 tok/s) | generated: 1 tok, 0.00 tok/s | read 17.15 GB waited 1.85 s predicted 15664 reads, 13948 used 
+r2_mbps6000_0.6G_this prompt: 1705 tok in 3515 ms (485.0 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.43 GB waited 1.45 s predicted 22188 reads, 21889 used 
+r2_mbps6000_4G_base prompt: 1705 tok in 4297 ms (396.8 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.46 GB waited 2.28 s predicted 22209 reads, 21660 used 
+r2_mbps6000_4G_this prompt: 1705 tok in 3123 ms (546.0 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.43 GB waited 0.96 s predicted 22205 reads, 21908 used 
+decode_nvme_0.6G_base prompt: 1705 tok in 2719 ms (627.2 tok/s) | generated: 64 tok, 18.23 tok/s | read 42.96 GB waited 2.77 s predicted 37104 reads, 33486 used 
+decode_nvme_0.6G_this prompt: 1705 tok in 2422 ms (704.0 tok/s) | generated: 64 tok, 18.10 tok/s | read 42.22 GB waited 2.33 s predicted 43653 reads, 41450 used 
+decode_nvme_4G_base prompt: 1705 tok in 3141 ms (542.9 tok/s) | generated: 64 tok, 26.21 tok/s | read 24.91 GB waited 2.13 s predicted 28402 reads, 26957 used 
+decode_nvme_4G_this prompt: 1705 tok in 2299 ms (741.7 tok/s) | generated: 64 tok, 26.23 tok/s | read 24.86 GB waited 1.07 s predicted 28391 reads, 27210 used 
+logits_mbps6000_0.6G.bin: identical to resident experts
+logits_mbps6000_4G.bin: identical to resident experts
+logits_nvme_0.6G.bin: identical to resident experts
+logits_nvme_4G.bin: identical to resident experts

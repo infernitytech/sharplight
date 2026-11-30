@@ -81,9 +81,9 @@ public class VoiceProfileTests
             library.Save(voice);
             var reloaded = library.Load("test");
             Assert.Equal(cloner.VoiceArchitecture, reloaded.Architecture);
-            var expected = (await synthesizer.SynthesizeAsync(Text, viaRecording, TestContext.Current.CancellationToken)).Audio.Samples;
+            var expected = (await synthesizer.SynthesizeAsync(Text, viaRecording, TestContext.Current.CancellationToken)).Audio.Samples.ToArray();
             var actual = (await synthesizer.SynthesizeAsync(Text, new SpeechSynthesisOptions { VoiceProfile = reloaded, Sampling = sampling }, TestContext.Current.CancellationToken))
-                .Audio.Samples;
+                .Audio.Samples.ToArray();
             double bytes = reloaded.Tensors.Sum(t => (double)t.Value.Data.Length);
             ParityReport.Write($"Saved voice {model} {(gpu ? "vulkan" : "cpu")}: {bytes / 1024:F0} KiB of conditioning, {expected.Length} samples via the recording and {actual.Length} via the saved voice, "
                 + $"identical {expected.AsSpan().SequenceEqual(actual)}");

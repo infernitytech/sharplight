@@ -28,12 +28,25 @@ public sealed class DeviceOptions
     /// </summary>
     public DeviceMemoryLimits MemoryLimits { get; } = new();
     /// <summary>
-    /// CPU devices only: collect the statistics of the activations entering the products of every model compiled on the device
-    /// (<see cref="Runtime.MatMulInputStatistics"/>, llama-imatrix's importance matrix). Null (default): no collection, no extra work.
-    /// Other providers ignore it.
+    /// Collect the statistics of the activations entering the products of every model compiled on the device
+    /// (<see cref="Runtime.MatMulInputStatistics"/>, llama-imatrix's importance matrix): CPU, Vulkan and CUDA devices; Metal ignores it.
+    /// Null (default): no collection, no extra work. GPU devices accumulate on the device; call
+    /// <see cref="Runtime.MatMulInputStatistics.Flush"/> before reading the entries.
     /// </summary>
     public MatMulInputStatistics? MatMulInputStatistics { get; set; }
-    /// <summary>Free-form provider settings (e.g. CPU "threads").</summary>
+    /// <summary>
+    /// Feature toggles (switch name, with or without the <c>SHARPLIGHT_</c> prefix, and value, e.g. <c>NO_DUAL</c> = <c>1</c>) set for the
+    /// process when a provider opens the device (<see cref="Runtime.FeatureToggles.Apply"/>); they take precedence over the environment
+    /// variables of the same names. Toggles are process-wide: a toggle already read with another value makes the open fail.
+    /// </summary>
+    public IDictionary<string, string> FeatureToggles { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// CPU devices: worker threads of the CPU kernels, or null for the <see cref="Settings"/> key <c>threads</c>, else the provider's
+    /// default (the feature toggle <c>SHARPLIGHT_CPU_THREADS</c>, else one per logical processor). The kernels' thread count is process-wide:
+    /// the CPU device opened last sets it. Other providers ignore it.
+    /// </summary>
+    public int? Threads { get; set; }
+    /// <summary>Free-form provider settings (e.g. CPU "threads"; prefer the typed properties such as <see cref="Threads"/>).</summary>
     public Dictionary<string, string> Settings { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -60,5 +73,5 @@ public sealed class DeviceOptions
 
     private string? Setting(string key, string environmentVariable)
         => Settings.TryGetValue(key, out var setting) ? setting
-            : Environment.GetEnvironmentVariable(environmentVariable) is { Length: > 0 } value ? value : null;
+            : global::Sharplight.Runtime.FeatureToggles.Read(environmentVariable) is { Length: > 0 } value ? value : null;
 }

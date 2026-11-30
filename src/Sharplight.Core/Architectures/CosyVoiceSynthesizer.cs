@@ -181,13 +181,13 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
         var encoders = _encoders ??= new S3SpeechEncoders(_model);
         var mono = recording.ToMono().Samples;
-        var ref16 = AudioResampler.Resample(mono, 1, recording.SampleRate, 16000);
+        var ref16 = AudioResampler.Resample(mono.Span, 1, recording.SampleRate, 16000);
         if (ref16.Length > CosyVoiceAdapter.MaxCloneSeconds * 16000)
         {
             throw new ArgumentException($"The reference recording is longer than {CosyVoiceAdapter.MaxCloneSeconds} s.", nameof(recording));
         }
 
-        var ref24 = AudioResampler.Resample(mono, 1, recording.SampleRate, SampleRate);
+        var ref24 = AudioResampler.Resample(mono.Span, 1, recording.SampleRate, SampleRate);
         cancellationToken.ThrowIfCancellationRequested();
         var mel = encoders.PromptMel(ref24, out int frames);
         cancellationToken.ThrowIfCancellationRequested();
@@ -591,7 +591,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             parts.AddRange(SynthesizeUtterance(utterance, options, cancellationToken));
         }
 
-        return new AudioBuffer([.. parts], SampleRate);
+        return new AudioBuffer(parts.ToArray(), SampleRate);
     }
 
     private float[] SynthesizeUtterance(string utterance, SpeechSynthesisOptions? options, CancellationToken cancellationToken)

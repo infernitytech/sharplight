@@ -36,7 +36,7 @@ internal sealed class ServeOptionSet
     private readonly Option<string[]> _models = new("--model")
     {
         HelpName = "NAME=MODEL[,key=value...]",
-        Description = "Serve another model (file, stored or Hub model) under NAME; repeatable. Per-model keys: ctx, slots, batch, device (auto, cpu, an index, a device id such as vulkan:1, or several joined with +), mmproj, template, lazy, pin, idle (seconds), offload, kind (chat, embedding, reranker), task (a task kind such as speech-recognition or time-series).",
+        Description = "Serve another model (file, stored or Hub model) under NAME; repeatable. Per-model keys: ctx, slots, batch, device (auto, cpu, an index, a device id such as vulkan:1, or several joined with +), mmproj, template, lazy, pin, idle (seconds), offload, precision (strict, fast, full), expert-read-depth, expert-predict (0, 1, 2), kind (chat, embedding, reranker), task (a task kind such as speech-recognition or time-series).",
         DefaultValueFactory = _ => [],
     };
 
@@ -178,6 +178,10 @@ internal sealed class ServeOptionSet
         "Segment workers (sharplight segment-worker) that run the later pipeline stages of the positional models on other machines, in order.",
         "host:port,...");
 
+    private readonly Option<int?> _microBatches = OptionFactory.OptionalInteger("--micro-batches",
+        "Decode micro-batches of chat models: scheduler lanes that each step their share of the slots as soon as their previous step returned, "
+        + "so pipeline stages on --workers work on several batches at once. Default 1.", minimum: 1, helpName: "count");
+
     /// <summary>Adds the serve arguments and options to <paramref name="command"/>; <paramref name="action"/> receives the validated settings.</summary>
     public void Configure(Command command, Func<ServeSettings, CancellationToken, Task<int>> action)
     {
@@ -215,6 +219,7 @@ internal sealed class ServeOptionSet
         command.Options.Add(_idleTimeout);
         command.Options.Add(_onDemand);
         command.Options.Add(_workers);
+        command.Options.Add(_microBatches);
         _pull.AddTo(command);
         command.Validators.Add(ValidateModelSource);
         command.SetAction(HubGuard.Guard((parseResult, cancellationToken) => action(Read(parseResult), cancellationToken)));
@@ -279,7 +284,8 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_allowCacheSalt),
             parseResult.GetValue(_noPrefixCache),
             parseResult.GetValue(_kvSnapshots),
-            parseResult.GetValue(_workers) ?? []);
+            parseResult.GetValue(_workers) ?? [],
+            parseResult.GetValue(_microBatches));
     }
 
     private static StepFloorPolicy? ParseStepFloor(string? value)

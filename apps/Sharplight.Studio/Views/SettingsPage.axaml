@@ -445,6 +445,39 @@
               <TextBlock Classes="caption" Text="{Binding EnvironmentDisabled}" IsVisible="{Binding EnvironmentDisabled, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             </StackPanel>
           </Border>
+          <!-- CPU threads -->
+          <Border Classes="card">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="h3" Text="CPU threads" />
+              <NumericUpDown x:Name="CpuThreadsInput" Value="{Binding CpuThreads}" Minimum="0" Maximum="1024" Increment="1" FormatString="0" HorizontalAlignment="Left" MinWidth="160"
+                             AutomationProperties.Name="CPU threads" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="Threads of the engine's CPU kernels, for models on the CPU and layers offloaded to it. 0 = one per logical processor. Restart Studio to apply a change." />
+            </StackPanel>
+          </Border>
+          <!-- Engine toggles -->
+          <Border Classes="card">
+            <StackPanel Spacing="10">
+              <TextBlock Classes="h3" Text="Engine toggles (advanced)" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="Diagnostic switches of the engine (SHARPLIGHT_* names, the prefix may be left out). They win over environment variables and are read once: restart Studio to apply a change. A misspelled name has no effect." />
+              <ItemsControl x:Name="EngineTogglesList" ItemsSource="{Binding EngineToggles}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="setvm:EngineToggleViewModel">
+                    <StackPanel Margin="0,4" Spacing="4">
+                      <Grid ColumnDefinitions="2*,8,*,8,Auto">
+                        <TextBox Classes="mono" Text="{Binding Name}" PlaceholderText="Name, e.g. NO_DUAL" />
+                        <TextBox Grid.Column="2" Classes="mono" Text="{Binding Value}" PlaceholderText="Value, e.g. 1" />
+                        <Button Grid.Column="4" Classes="ghost icon" Command="{Binding RemoveCommand}" ToolTip.Tip="Remove this toggle">
+                          <Path Classes="icon" Data="{StaticResource IconClose}" />
+                        </Button>
+                      </Grid>
+                      <TextBlock Classes="caption" Text="Not saved: a name has only letters, digits and underscores." IsVisible="{Binding IsInvalid}" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Button Classes="small" Content="Add toggle" Command="{Binding AddEngineToggleCommand}" HorizontalAlignment="Left" />
+            </StackPanel>
+          </Border>
           </StackPanel>
           </Grid>
         </ScrollViewer>

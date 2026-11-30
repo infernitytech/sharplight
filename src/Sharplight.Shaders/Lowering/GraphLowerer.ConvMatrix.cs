@@ -178,7 +178,9 @@ public sealed partial class GraphLowerer
         bool useWorkspace = workspace > 0;
         TensorRef? ws = useWorkspace ? Temp(DataType.F32, [workspace], null) : null;
         var biasPointer = bias ?? x;
-        var kernelMacros = macros.Append(("HAS_BIAS", bias is not null && !useWorkspace)).ToList();
+        // A batch-strided concatenation slice (PlanConcatSlices): only the kernel that stores y adds the gap (the workspace is dense).
+        (string, object)[] gap = ConvOutputGap(y) is var yGap and > 0 ? [("Y_GAP", yGap)] : [];
+        var kernelMacros = macros.Append(("HAS_BIAS", bias is not null && !useWorkspace)).Concat(useWorkspace ? [] : gap).ToList();
         var variants = ChooseVariants(x.Symbol, bound, choose, cfg =>
         {
             var kernel = ConvKernel(file, entry, Macros([.. kernelMacros, ("SPLITK", cfg.Split), ("KPS", cfg.Kps)]), useWorkspace ? null : epilogue);
@@ -199,7 +201,7 @@ public sealed partial class GraphLowerer
 
         var reduceVariants = ChooseVariants(x.Symbol, bound, choose, cfg =>
         {
-            var kernel = ConvKernel("conv.slang", "conv_splitk_reduce", Macros(("SPLITK", cfg.Split), ("O", O), ("HW", HW), ("HAS_BIAS", bias is not null)), epilogue);
+            var kernel = ConvKernel("conv.slang", "conv_splitk_reduce", Macros([("SPLITK", cfg.Split), ("O", O), ("HW", HW), ("HAS_BIAS", bias is not null), .. gap]), epilogue);
             return (kernel, batch => new Grid(Grid.Div(batch * O * HW, 256)));
         });
         Emit(label + " reduce", nodes, reduceVariants,

@@ -208,7 +208,7 @@ tiers sit between the portable 128-bit tier and the x86 tiers (a host supports o
 | Tier | Requires | Used by |
 | --- | --- | --- |
 | `neon` | `AdvSimd.Arm64` | f32 dot / dot4 / dot4x2, sums, max, exp, scale, axpy; f16 and bf16 → f32 conversion, f16 dot and axpy; 8-bit dequantization (`StoreU8x16` / `StoreI8x16`); the 6 x 16 GEMM micro-kernel with by-lane FMLA (also the gathered form used by the shifted convolution); the activation quantizer of the integer-dot matvec; the fused int-dot matvec of Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302) and Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328) with `sdot` emulated by `smull` + `saddlp` + `addp` (#302); tiled flash attention (8 lanes as two 128-bit vectors) and the decode attention's softmax |
-| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature; fused decode + `sdot` matvecs (`IntDot.FusedDot`, #302) for Q8_0, Q4_0, Q5_0, Q4_K and Q6_K (Q4_1, Q5_1, Q5_K, IQ4_NL and IQ4_XS since #328: mins from the activation group sums, the IQ4 codebook by `tbl`), which decode weights in registers instead of into scratch (benchmarks.md section 170); the integer GEMM tile of prompt-sized quantized matmuls (`IntGemm/`, #293: 4x8 `sdot` by element on signed codes, from `IntGemmMinRows` = 16 rows, see below) |
+| `neondot` | plus `Dp` (FEAT_DotProd, `sdot`) | the integer-dot matvec for every `IntDot` format (Q4_0 ... Q6_K, IQ4, MXFP4): codes enter as `u - 128`, products are summed exactly in int32 lanes and the shift returns through the offsets; reports the `int_dot` device feature; fused decode + `sdot` matvecs (`IntDot.FusedDot`, #302) for Q8_0, Q4_0, Q5_0, Q4_K and Q6_K (Q4_1, Q5_1, Q5_K, IQ4_NL and IQ4_XS since #328: mins from the activation group sums, the IQ4 codebook by `tbl`), which decode weights in registers instead of into scratch (benchmarks.md section 170); the integer GEMM tile of prompt-sized quantized matmuls (`IntGemm/`, #293: 4x8 `sdot` by element on signed codes, from `IntGemmMinRows` rows: 16 at first, 8 since #343, 5 since #351; see below) |
 
 The tiers keep the structure of the x86 ones (same tile shapes, same task splits), and the integer part of the dot is exact
 on every tier, so the reference tests (`IntDotTests` runs every supported tier against the scalar one) cover them. On x64
@@ -240,6 +240,31 @@ on the M1 VM 2.42x / 3.45x (Q4_K_M) and 0.56x / 0.80x (Q8_0, the one prefill sti
 tiles there). The f32 GEMM is slower at prompt sizes everywhere measured, so the defaults stay (4x8, from `IntGemmMinRows` = 16
 rows). The `Integer GEMM sweep` step (`bench/arm64/int_gemm_sweep.sh`, `int-gemm-sweep` notices) times the tile against the 4x4
 tile and the f32 GEMM at 128 rows and against the int-dot matvec at 8 / 16 / 32 rows for the next round.
+
+Sweep and tuning (#343, run 46239182931 on main, commit 28f9b18c; [benchmarks.md section 186](benchmarks.md)). On the Neoverse N2,
+prefill tok/s of the smoke model: 4x8 426.8, 4x4 366.6 and f32 GEMM 210.4 at 128 rows; tile against int-dot rows 293.1 / 78.4 at
+32 rows, 232.9 / 74.7 at 16 and 152.9 / 72.4 at 8. On the M1 VM: 4x8 368.9 against 4x4 440.3 at 128 rows (one noisy median), and
+tile against int-dot 339.5 / 55.2 at 32 rows, 224.2 / 54.8 at 16 and 172.8 / 55.2 at 8. The int-dot rows do not scale with the rows
+above 4. So `MatMulOp.IntGemmMinRows` is now 8 on the `sdot` tile and stays 16 on x86. 4x8 stays the default; the next run repeats
+the 128-row pair and times both widths in the micro kernel. The sweep now also times 5 and 6 rows, in one
+multi-line notice. The M1 VM's Qwen3-0.6B Q8_0 prefill was at 0.93x / 1.04x of llama.cpp (pp128 / pp512) in this run, against
+0.56x / 0.80x in run 46226283204. Sharplight's numbers stayed within the VM's noise, while llama.cpp's fell from 597 to 305 tok/s
+at pp128. `cpu_vs_llama.py` now profiles every model, not only the first. Tile epilogue: `sdot` chunks of symmetric formats store
+centered codes (Q4_0 u - 8, Q5_0 / MXFP4 u - 16, Q6_K u - 32, IQ grids u - 64; Q8_0 / IQ4 were already u - 128), so the tile
+skips the offset FMA. Q6_K sums its int8 sub-block scales in int32 and converts once per 32 values (`IntGemmChunkLayout`,
+`SHARPLIGHT_CPU_INT_GEMM_SUB_SCALES=0` for the per-16 float epilogue). Only the x86 emulation has checked this so far; the next run's
+`int-tile` notices measure it.
+
+First numbers of that change (#351, run 46252973191 on main, commit 2b138def; [benchmarks.md section 188](benchmarks.md)). The tile
+on one core: centered codes at group 32 are 1.11-1.12x the old Offsets layout (N2 4x8 136.1 GOP/s, M1 258.0). Q6_K's int32
+sub-scales reach 1.28x / 1.22x the group-16 Offsets row (106.1 / 204.6 GOP/s), so `SubScales` stays the default. 4x8 against 4x4:
+micro kernel 1.05x on the N2, 1.34x on the M1. The repeated 128-row pair split on the M1 VM again (441 vs 461, then 615 vs 412),
+while the N2 kept 4x8 ahead (465 / 450 vs 409 / 406). So 4x8 stays on every `sdot` core. At few rows the N2 tile takes 46-48 ms
+for 5, 6 and 8 rows (two 4-row tiles each), against 61-93 ms for the int-dot rows (1.31x at 5 rows, 1.52x at 6). So
+`MatMulOp.IntGemmMinRows` is now 5 on `neondot` (the minimum above `FusedRowsMax` = 4). Qwen3-0.6B Q8_0 prefill (`--bench 512` profile)
+is 79 % MatMul.Q8_0 on the M1 VM (82 % on the N2) and 16 % (14 %) tiled attention; norms, RoPE and the rest are under 5 %. The gate
+projection with its fused SiLU takes 1.41x the up projection on both hosts. M1 VM prefill against llama.cpp: 1.00x pp128,
+1.37x pp512. Sharplight.Cpu.Tests pass on both Arm64 jobs (2382 passed, 0 failed).
 
 Tier table of that run (Qwen2.5-0.5B-Instruct Q4_K_M, `--cpu --bench 128`, best prefill / best decode tok/s; the M1 VM is noisy, its medians
 are up to 36 % lower: `neon` 60.6, `v128` 106.4 prefill):
@@ -284,6 +309,10 @@ without Metal and BLAS (kernels against kernels; Accelerate would hand llama.cpp
   before), against llama.cpp's tg128 from an empty cache);
 - one `SHARPLIGHT_CPU_PROFILE=1 --bench 512` run of the first model (the top 12 ops of decode `T=1` and prefill `T>1`, then that
   run's decode wall time per step against its ops' time per step: per-step cost outside the ops shows as wall > ops, #311).
+- `--ab-env NAME=VALUE` (repeatable, #344): one more "tg128, NAME=VALUE" row per setting. With it the tg128 decode runs are
+  interleaved (#385): 3 rounds of one `--bench 128` process per variant with one decode run each (default, then the settings,
+  the order rotated per round), aggregated per variant, so the M1 VM's 20-40 % drift between runs hits every variant; the A/B
+  processes skip the prefill repeats, pp128 is pooled over the default's 3 processes.
 
 The table and the profile excerpt go to the job summary, to the `cpu-bench/` folder of the job's artifact (`results.md`,
 `results.json`, raw logs) and to two `::notice` annotations. Job logs, summaries and artifacts of the public mirror need a
@@ -534,6 +563,20 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   `gemm_sg`'s separate x→f16 launch against its halved x reads is not measured yet.
 - Metal, streamed experts: `StreamedExpertsTests` (three tests, five cases) failed with "0 streamed segments" because the Metal
   device does not stream weights (`IComputeDevice.StreamsWeights`); they now skip there (streaming on Metal: #313).
+  #313: `MetalDevice.StreamsWeights` is true and `MetalSegment` is an `IStreamedSegment`: with `CompileOptions.StreamWeights` its
+  weight buffers come from `MetalDevice.SharedArenas` (per graph scope, `stream<StreamBuffer>:<weight ordinal>`, as on Vulkan), and
+  before an execution the CPU copies the weights into them (shared storage, no staging; `BeginStreaming` runs the copy on a worker
+  thread while the previous segment executes), expert banks stored as is only the experts a pass selects. Inputs / outputs and
+  activations are not shared between the streamed twins (the CPU writes them in place, without staging), and there is no sparse
+  (`SparseExpertSlots`) compilation, so `SplitExpertsMatchTheCpu` still skips. On unified memory this only helps a model above the
+  working-set budget (`recommendedMaxWorkingSetSize`); `StreamedAndCpuExpertsMatchTheCpu`, `StreamedSelectedExpertsMatchTheGpu`
+  and `StreamedIqExpertsMatchTheGpu` now run on the Metal job instead of skipping.
+  #370 (run 46279319224, the first completed main run with #313, commit 62fe109c): all five cases of those three tests run and pass
+  (`StreamedAndCpuExpertsMatchTheCpu` rows 40 / buffers 1 and 2, rows 3 / buffers 1; `StreamedSelectedExpertsMatchTheGpu`;
+  `StreamedIqExpertsMatchTheGpu`), remaining classes 495 / 0 / 60 (65 skips before; five more tests in the class set since). Still
+  skipping in `StreamedExpertsTests`: `SplitExpertsMatchTheCpu` (no sparse compilation) and
+  `DiskExpertsStreamedForPrefillMatchTheResidentStreamedExperts` (Metal has no `IComputeDevice.StreamsFromExpertCache`, CUDA and Vulkan only, #269, #405).
+  No change to `MetalSegment` was needed.
 - Cpu suite: `MoeTests.GatedPairMatchesSeparateActivation(t: 9, intDot: True)` was off by one ulp: the MoE gated activation runs
   SiLU on column ranges whose widths follow the thread count, and the range's last values took the scalar `MathF.Exp` instead of
   the vector lanes' `VectorExp` (they differ by an ulp for some inputs, on x64 too). SiLU's tail now goes through the vector

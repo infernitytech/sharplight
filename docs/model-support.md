@@ -2,7 +2,7 @@
 
 Status: survey written 2026-11-13 against llama.cpp `master` (src/llama-arch.cpp `LLM_ARCH_NAMES`, src/models/*.cpp graph builders, tools/mtmd/models) and the Sharplight tree as found in the working copy. Reference runtime for parity outputs: llama.cpp build b11177 (`llama-completion`).
 
-Contents: 1 summary, 2 what Sharplight supports today, 3 building blocks ranked by unlock value, 4 architecture matrix, 5 bring-up waves, 6 Qwen3.8-Next (qwen4exp) deep dive, 7 multimodal projectors, 8 test assets and llama.cpp reference outputs, 9 how the references were produced, 10 the real-checkpoint sweep (round 10), 11 bring-up round 11 (the sweep's open rows), 12 text to speech, 13 speech to text; later sections: the vision, audio, image and video task layers (14-18, 22), the popularity sweeps (17, 19-21, 23, 33), bring-up rounds 2-3 (24, 25), llama.cpp additions (26), time series (27-32), GigaChat4 (34), retrieval (35) and 3D (36).
+Contents: 1 summary, 2 what Sharplight supports today, 3 building blocks ranked by unlock value, 4 architecture matrix, 5 bring-up waves, 6 Qwen3.8-Next (qwen4exp) deep dive, 7 multimodal projectors, 8 test assets and llama.cpp reference outputs, 9 how the references were produced, 10 the real-checkpoint sweep (round 10), 11 bring-up round 11 (the sweep's open rows), 12 text to speech, 13 speech to text; later sections: the vision, audio, image and video task layers (14-18, 22), the popularity sweeps (17, 19-21, 23, 33), bring-up rounds 2-3 (24, 25), llama.cpp additions (26), time series (27-32), GigaChat4 (34), retrieval (35) and 3D (36, VGGT multi-view reconstruction 42).
 
 ## 1. Summary
 
@@ -81,7 +81,8 @@ Quantized Hugging Face checkpoints (`HfQuantizedWeights` in Sharplight.Import.Hu
 - VPTQ (`quant_method vptq`, Microsoft; per-module settings in `config_for_layers`): **dequantized at import** to the centroids' dtype (`HfVptqWeights`). Vector quantization along the output dimension with a main codebook, optional residual codebook, outlier columns with their own codebook, a column permutation and per-column `weight_scale` / `weight_bias`; packed (`is_indice_packed`: little-endian bit stream of index | residual index << index bits per [codebook, vector row]) or 16-bit indices. Every operation rounds to the module dtype like VPTQ's PyTorch `dequant`, so the result is bit-identical to it (`tools/vptq-reference-dense.py`, a transcription of `vptq.ops.quant_gemm.dequant` since the package's CUDA build is not available here), checked on Tiberiw/TinyLlama-1.1B VPTQ v8-k65536-256 (residual) and v8-k4096-0 (no residual), layers 0 and 21. End to end on Vulkan the v8-k65536-256 model is within 3 % of PyTorch's perplexity with the same weights (19.32 vs 16.53 for the original TinyLlama-1.1B-Chat; greedy "The capital of France is Paris. The capital of Germany is Berlin..."); the 1.5-bit v8-k4096-0 checkpoint is unusable in PyTorch too (perplexity 1062).
 - ExLlamaV2 / EXL2 (no `quantization_config`; recognized by `X.q_weight`, `X.q_groups`, `X.q_scale`, `X.q_scale_max`, `X.q_invperm`): **dequantized at import** to F16 (`HfExl2Weights`). K rows sorted into groups of 2, 3, 4, 5, 6 or 8 bits (`q_groups`: bits and first packed row), per column one little-endian bit stream of codes per group, 4-bit group scales `q` (eight per word) with scale = f16((q + 1)^2) * f16(`q_scale_max` / 256), value = f16((code - 2^(bits-1)) * scale), dense input j = stored row `q_invperm[j]`; this is exllamav2's `reconstruct`. Not kept quantized: exllamav2 permutes activations instead of weights, and the bit width varies along K. Bit-identical to exllamav2 0.3.2's `reconstruct` (built from source for sm_120; `tools/exl2-reference-dense.py`, which also checks an independent PyTorch decode against it and undoes exllamav2's load-time reordering of gate / up rows by down_proj's permutation) on turboderp/TinyLlama-1B-exl2 4.0 and 2.5 bpw (2 to 8-bit groups), layers 0 and 21 and lm_head; the 4.0 bpw model on Vulkan is within 3 % of PyTorch's perplexity with the same weights (18.66). Output features are taken from q_weight, so EXL2 tensors whose N was padded to a multiple of 32 are not trimmed.
 - SpQR (`quant_method spqr`, spqr_quant `QuantizedLinear` state: `X.dense_weights` I64, `X.row_offsets` I32, `X.col_vals` I32, `X.in_perm` I32; 3 bits with 16 x 16 tiles, the only form the library's kernels take): **dequantized at import** to F16 (`HfSpqrWeights`). Every tile row is one 64-bit word (3-bit first-order scale and zero codes, sixteen 3-bit weight codes, a 10-bit fragment of the tile's f16 second-order statistics, gathered from the tile's 16 words), value = f16(s * f16(q - z)) with s and z decoded the same way from the second-order statistics; the sparse f16 outliers (CSR, or PTCSR with one offset per 16-row tile row) are added in f32 and rounded to f16; stored column j is dense input `in_perm[j]` (two u16 per word, empty = identity). N and K must be multiples of 16. Not kept quantized: there is no SpQR kernel, and outliers plus an activation permutation have no block type. Bit-identical to spqr_quant 0.2.0's own `QuantizedLinear.dequantize()` (its JIT-built extension, sm_120; `tools/spqr-reference-dense.py`, which also checks the permutation convention against the library's CUDA matvec) on elvircrn/Llama-2-7b-SPQR-3Bit-16x16-red_pajama-hf layers 0 and 31 and on synthetic CSR / PTCSR / unpermuted checkpoints packed by the library (`tools/mk-tiny-spqr.py`); end to end on CUDA the 7B model scores perplexity 11.567 on the parity text against 11.564 in PyTorch with the same dense weights (`tools/dequantized-parity.py spqr-dense`), greedy "The capital of France is a city of many faces. (Photo: ..." in both.
-- Not supported: EXL3, HIGGS other than 4-bit p = 2, torchao int4 / intx, ExLlama-format AWQ and act-order Marlin (HfSupport reports them before download).
+- ExLlamaV3 / EXL3 (`quant_method exl3`; `X.trellis` I16 [K/16, N/16, 16 bits], `X.suh` / `X.svh` F16 or the packed sign bitfields `X.su` / `X.sv` of older files, codebook marker `X.mcg` / `X.mul1`): **dequantized at import** to F16 (`HfExl3Weights`, `HfExl3Decoder`). QTIP-style trellis: per 16 x 16 tile one cyclic MSB-first bit stream of 256 K-bit steps (K = 1..8, or 1.5 / 2.5 / 3.5 alternating KA / KA + 1 bits with mul1), each position's value the 16-bit window ending at its step through the procedural codebook (3INST, MCG or MUL1), placed by `tensor_core_perm`; the rotated weight goes back through the 128-point Sylvester Hadamard on both sides, `W = f16(f16(f16(H W') * suh) H) * svh` (exllamav3's `get_weight_tensor`), decoded in independent 128 x 128 tiles on all cores (#412; the FMA chains of 128 terms share their common prefixes): 8 s for kanana-1.5-8b 6.0bpw (16 GB of F16, 1.0-1.2 G values/s on a Ryzen 9 7950X), 146 s before. exllamav3 pads both features of a module, and its bias, to multiples of 128 without recording the real ones; the importer trims them (also of modules left unquantized) to the width the config declares that pads to the stored one, by the module's role (hidden, vocabulary, MLP, heads x head dim / MLA ranks; `HfExl3Padding`). A width nothing declared pads to stays, several candidates are rejected. Over the modules of 94 public EXL3 checkpoints (the shapes in their `quantization_config.json`) the rule trims only padded ones, and the trimmed weights are checked on cuts of DanyDA/Mellum-4b-base 6.0bpw (MLP 8256 stored as 8320; perplexity as PyTorch's) and gpt-oss-120b 2.00bpw (hidden 2880 stored as 2944, padded biases; its per-expert biases are not mapped yet, #419) (`Exl3PaddingTests`). Not kept quantized: no block type holds trellis codes and the activations would need the rotations. The rotated weights are bit-identical to exllamav3 1.6.7's `reconstruct` kernel and the dense ones to its `get_weight_tensor` on an RTX 4090 (float32 products as sequential FMA chains, as the GPU computes them; `Exl3ImportTests`; built from source for sm_89; `tools/exl3-reference-dense.py`, which also checks an independent PyTorch decode against it) on turboderp/Llama-3.2-1B-Instruct-exl3 4.0 and 2.0 bpw (3INST, 6-bit lm_head; layers 0 and 15) and on cuts of turboderp/MiniCPM5-1B-exl3 2.50bpw (MCG) and LFM2.5-8B-A1B-exl3 2.10bpw_mul1 (MUL1, experts) made with `tools/truncate-hf-remote.py`. End to end on CUDA and Vulkan (RTX 4090) the perplexity is within 0.02 % of PyTorch's with the same weights (`tools/dequantized-parity.py exl3-dense`: 25.32 at 4.0 bpw, 43.01 at 2.0 bpw) and the greedy text is the same. Tied-embedding models use the F16 embedding as their head, as transformers does, not the quantized `lm_head`. Not checked against a checkpoint: half-integer rates, 1, 5, 7 and 8 bits (only against a scalar decode of synthetic modules) and the packed `su` / `sv` signs (implemented from exllamav3's source).
+- Not supported: HIGGS other than 4-bit p = 2, torchao int4 / intx, ExLlama-format AWQ and act-order Marlin (HfSupport reports them before download).
 
 FP8 Hugging Face checkpoints (the vLLM formats; `HfFp8Weights` in Sharplight.Import.HuggingFace): an `F8_E4M3` `X.weight` with a separate scale is converted while it is read (nothing cached) into a block-scaled type, before the architecture mapping runs, so fused-projection splits, V-head row reorders and expert stacking work on whole rows unchanged (transposes and column permutations that cut blocks decode to BF16 first).
 - DeepSeek-V3 / Qwen FP8 (`quantization_config.quant_method = "fp8"`, `weight_block_size [128, 128]`): BF16/F32 `X.weight_scale_inv` [ceil(N/128), ceil(K/128)], a multiplier despite its name.
@@ -494,7 +495,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 |---|---|---|---|---|---|---|
 | `domynedge` | Domyn Edge 4B (Base, SFT, Teacher-IF / Code / Math / STEM / Agentic) | sandwich norms, unweighted q norm + weighted k norm, rope and a 1025-token window only on the 64-wide-head layers, 256-wide NoPE full layers, 1/sqrt(head size) per layer | **supported** (HF and GGUF, `attention.layer_scales`) | - | domynedge (remote code) | hf/tiny-random-domynedge, gguf/tiny-random-domynedge-hf-f32.gguf, hf/Domyn-Edge-Teacher-IF |
 | `zaya1` | Zyphra ZAYA1-8B | CCA attention (grouped q/k conv with state, delayed value head), MLP router with EDA state and skip expert, residual scales | **missing** (#82) | CCA mixer, router | zaya1 | - |
-| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real release as AtomicChat's 85 GB IQ2 GGUF vs llama.cpp HEAD on CPU, Vulkan and CUDA, section 26) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf |
+| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real release as AtomicChat's 85 GB IQ2 GGUF vs llama.cpp HEAD on CPU, Vulkan and CUDA, section 26; images through the `hy_v4_flash` mmproj or the safetensors' `vit.*` tower with M-RoPE, tiny VL checkpoint vs libmtmd, #127, #480) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf, gguf/tiny-random-hy-v4-flash-vl-f32.gguf (+mmproj) |
 | `raon1` | KRAFTON Raon-1-mini, Raon-1-nano (KRAFTON's fork arch `raon1nano`) | RDA, gated NoPE MLA, manifold hyper-connections, PLE, MTP | **supported** for Raon-1-mini and Raon-1-nano (HF and GGUF; nano #123, with its MTP block) | — | raon1_mini, raon1_nano (remote code) | hf/tiny-random-raon1-mini(-steer), hf/tiny-random-raon1-nano, gguf/tiny-random-raon1-{mini,nano}-f32.gguf, gguf/Raon-1-mini(-preview), hf/Raon-1-nano, gguf/Raon-1-nano |
 | `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26; vision tower `inkling2v` #129) | - | inkling2 | hf/tiny-random-inkling2-small, hf/tiny-random-inkling2-small-vl |
 | `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85; the same vision tower, #129, verified on the Small checkpoints) | - | inkling2_loop | hf/tiny-random-inkling2 |
@@ -560,7 +561,7 @@ Recommended order: Wave 1a first (it is also what Qwen3.6-35B-A3B needs), then `
 
 ## 7. Multimodal projectors (mmproj)
 
-llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 23: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `minicpmv4_7` (#140, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below). The remaining SigLIP / LLaVA-like tower is #109 (lfm3vl); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
+llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 24: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `minicpmv4_7` (#140, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below) and `hy_v4_flash` (#127, see below). The remaining SigLIP / LLaVA-like tower is #109 (lfm3vl); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127, done; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
 
 | Family | llama.cpp projector files | Used by | Status |
 |---|---|---|---|
@@ -572,6 +573,51 @@ llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file na
 | Audio encoders | whisper-enc, conformer, voxtral-rt, qwen3a, granite-speech, parakeet, nemotron-transcribe, mimo-audio, lfm3a, gemma4a/ua, muse-spark-audio, nemotron-omni | Ultravox/Voxtral, Qwen3-Omni, Granite-Speech, Gemma 4 audio, ASR | missing (whisper/parakeet ONNX paths exist for ASR separately) |
 | TTS / generation | chatterbox, pockettts, qwen3tts, soprano, drama3, sensenova-u1, yasa2 | speech/image generation | out of scope |
 | Model-native | muse-glimmer, minimax-m3, deepseek4v | Meta Muse, MiniMax-M3, DeepSeek-V4 | missing |
+
+**hy_v4_flash (#127, 2026-11-30).** Hy4-flash's vision tower as llama.cpp HEAD's converter writes it (`HYV4FlashVisionModel`, `vit.*` of
+tencent/Hy4-flash): HunyuanVL's SigLIP-shaped trunk (LayerNorm with `rms_norm_eps`, tanh GELU as llama.cpp's `FFN_GELU`) on the learned
+position grid of `max_image_size / patch_size` (class row dropped by the converter), resampled as llama.cpp does: half-pixel bilinear with the
+scale factor (n + 0.1) / grid (`position_embedding.scale_offset` 0.1); the `rmsnorm_mlp_adapter` projector `mm.pre_norm` (RMS) → 2×2
+convolution `mm.0` → exact GELU → 1×1 convolution `mm.2` to the text width → the newline column `v.image_newline` after every row (no output
+projection, no boundary rows). The chat template writes `<｜hy_image▁start:opensource｜><｜hy_image▁pad:opensource｜><｜hy_image▁end:opensource｜>`;
+the pad expands to the rows. It belongs to the `latent_decoder` (the `hy_v4_flash` text GGUF), which now takes a tower with
+hyper-connections and Engram and has M-RoPE: the VL files' `rope.dimension_sections` ([12, 10, 10, 0] in the release) become
+`rope.sections` with `rope.sections_interleaved` and `rope.sections_extra_time` (llama.cpp reorders the stored interleaved pairs to NeoX
+halves for its IMROPE kernel and feeds the time position to the fourth axis, so stored pair i takes IMROPE's axis of i and the leftover pairs
+rotate by time); the decode graphs take positions [T, 4] (the attention and indexer-query rope read all four, everything else the time
+axis). Image rows sit on the Qwen M-RoPE grid with the newline as column nx (the text continues at p + max(nx + 1, ny), as libmtmd's
+`MTMD_POS_TYPE_MROPE`), skip the Engram modules (llama.cpp runs none for embedding batches) and enter the n-gram window as the image placeholder id
+(`engram.media_token`, #483; see below). Verified with a tiny VL checkpoint (`mk_tiny_hy_v4_flash.py --vl`:
+rope 16 with sections [4, 2, 2] so a leftover pair exists, 2-layer 32-wide tower on an 8×8 grid) against libmtmd at HEAD bf062c6 on CPU and
+CUDA (`TinyHyV4FlashVisionTests`): image embeddings within 4e-4 relative rms on an aligned 128×96 image (libmtmd's CPU GELU reads an f16 table)
+and 9e-4 on a 150×70 one resized to 160×64 (Pillow-style vs torch-style bicubic), and (before #483, with the pad id) the 16 greedy ids after
+`The picture <image> shows` identical for both; dropping either Engram mask or the time axis of the leftover pairs changes them. The batching engine gives the
+single-session ids (`BatchedMultimodalTests`). The sliding window counts rows (cache
+indices: the last 512 rows with the row itself), also over an image (#477). That is what the other implementations do: the transformers pull request
+50903 (`create_sliding_window_causal_mask` with the text row index, `kv_idx > q_idx - window`; Tencent's ms-swift finetune patch imports a transformers class of that name),
+vLLM (`hy_v4_flash/nvidia/swa.py`, 612b02ef: `position = seq_len - (end - start) + row - start`, not the M-RoPE position) and SGLang
+(`hunyuan_v4_flash.py`, 7f43eb06: `seq_len - 1`), and it fits the config's flash-attn `window_size` [511, 0]. llama.cpp deviates: its mask counts
+M-RoPE time positions (an image's rows share one, so text after an image sees every image row plus a window of positions). With the window at 8
+(`Sliding_window_counts_rows_of_the_image` patches the tiny GGUF) the CPU and llvmpipe Vulkan ids equal the transformers port's
+(`hy_v4_flash_vl_hf_reference.py`; 16 ids of the aligned image, 5 of the resized one before a 0.004 tie), prefilled in one pass and in 5-row passes;
+with window 64, which covers the whole test sequence, that script reproduces libmtmd's 16 ids of both images, so the window is the only
+difference. Engram n-grams after an image (#483): image rows own no n-gram anywhere, but the text rows after one hash n-grams that reach back
+into it. The transformers port (`build_ngram_tokens(input_ids)`, only the row itself masked), vLLM (`requires_raw_input_tokens`, 612b02ef
+`engram_ops.py` `_ngram_hash_kernel`: the history maps the raw ids, `skip_ids` = pad, image and video ids only for the row's own buckets) and SGLang
+(`_restore_visual_ids` puts `image_token_id` back into the history) hash the image placeholder id `image_token_id` (120120 in the release) there,
+and every image row carries it, the newline columns too (transformers' `HYV4FlashProcessor` repeats `image_token` rows × (columns + 1) times, vLLM's
+`get_replacement` likewise; `image_newline_token_id` 120121 is never used). The release's `lookup_table` (all four modules alike) maps 120120 to
+91922 and the pad 1 to 1, so it differs from llama.cpp, whose embedding batches are null-token cells hashed as the pad id. Sharplight follows the
+reference: the canonical key `engram.media_token` (HF: `image_token_id`; GGUF: the vocabulary's `<｜hy_image▁pad:opensource｜>`, which the converter
+does not store as an id) makes the multimodal graph's image rows enter the n-gram window as that token's compressed id; packages without the key
+keep the pad id. With it the tiny VL model's ids equal the transformers port with `--hash-image-ids` on the CPU for both images at window 64
+(16 ids; libmtmd differs from the 3rd / 4th) and at window 8 (16 / 15 ids before a 0.016 tie). Other known differences: the pooled indexer keys are rotated at their first cache row,
+llama.cpp's at their first cell's (t, y, x) positions (likewise transformers, SGLang), which only matters in the sparse regime (context beyond `index_topk`, 2048 in the
+release) after an image (the tiny model's budget covers its prompts; #478). The Hugging Face import reads the `vit.*` tower
+too (`HyV4FlashVisionHfMapping`, #480: the same keys as the mmproj entry, pixel bounds and statistics from `processor_config.json`'s
+`image_processor`; a `projector_type` other than `rmsnorm_mlp_adapter` loads as text): the tiny checkpoint's safetensors give the GGUF's
+embeddings bit for bit on CPU and the same ids, with the text keys flat or below `text_config` as in the release
+(`HyV4FlashVisionImportTests`). The real release's tower was not run (#481).
 
 **gemma3 and idefics3 (#86, 2026-11-27).** `gemma3` (Gemma 3 4B/12B/27B): the SigLIP tower on the fixed `clip.vision.image_size` square (Pillow
 bilinear resize), trunk post-norm `v.post_ln`, 4×4 average pooling (`merger.pool.scale` `mean`), the soft-embedding RMS norm `mm.soft_emb_norm`
@@ -597,7 +643,8 @@ stretched 640×488 image the engine shares llama.cpp's first 23 tokens ("… The
 llama.cpp takes " clipping" (teacher-forced on llama.cpp's tokens, 5 of 64 steps differ, by 2.3 logits at step 23; image embeddings 0.88
 relative rms apart). Given llama.cpp's own letterboxed image (Pillow bilinear to 896×684, pasted at y = 106 on black: llama.cpp's embeddings
 for it are bit-identical to those of the original) the embeddings agree within 5e-3 relative rms and the 64 tokens are identical to
-llama-mtmd-cli's; with llama.cpp's embeddings fed into the engine's text model the teacher-forced steps all agree. **Gemma 4 (#104).** The `gemma4v` mapping sets `image_attention` = `bidirectional_sliding` unless the projection width is
+llama-mtmd-cli's; with llama.cpp's embeddings fed into the engine's text model the teacher-forced steps all agree. The GPU cases (#295, RTX 4090,
+Vulkan and CUDA with the default int8 prompt GEMMs) give the CPU's 64 tokens on both the letterboxed and the stretched image. **Gemma 4 (#104).** The `gemma4v` mapping sets `image_attention` = `bidirectional_sliding` unless the projection width is
 E2B's (1536) or E4B's (2560): the rows of one image attend to each other in the sliding-window layers only, the full-attention layers stay causal
 (transformers' `create_masks_for_vision_model` for `use_bidirectional_attention` "vision", which the 12B, 26B-A4B and 31B configs set and E2B / E4B
 do not; llama.cpp's `mtmd_decode_use_non_causal` with `LLAMA_NON_CAUSAL_TYPE_SWA_ONLY`). The decoder graph gives the lookahead input to the
@@ -618,7 +665,7 @@ preprocessing vs transformers' PIL processors (`SiglipVlPreprocessTests`: same t
 resize pass order, `resize.pass_order` `pillow`, which runs some resizes vertical pass first), and SmolVLM-256M-Instruct (f16 text GGUF and mmproj converted at llama.cpp
 HEAD) whose 60-token greedy description of the test image is identical to llama-mtmd-cli's on the CPU and the GPU; still identical after
 #139's pass order (#253, `SiglipVlVisionTests`: mmproj converted at 98cc730cc with `preproc_image_size` 2048, 4×4 tiles + overview = 1088
-image rows, llama-mtmd-cli b11177 CPU; checked on the CPU, the GPU case is follow-up #295; assets: artifact `models/siglip-vl-issue-253.tar.gz`, the gemma GGUFs from ggml-org/gemma-3-4b-it-GGUF). The ggml-org SmolVLM mmproj
+image rows, llama-mtmd-cli b11177 CPU; checked on the CPU and, with #295, on an RTX 4090 with Vulkan and CUDA; assets: artifact `models/siglip-vl-issue-253.tar.gz`, the gemma GGUFs from ggml-org/gemma-3-4b-it-GGUF). The ggml-org SmolVLM mmproj
 predates `preproc_image_size`; llama.cpp then slices it differently from transformers, Sharplight keeps transformers' longest edge.
 
 **PaliGemma (#105, 2026-11-27).** The Hugging Face `paligemma` import reads the SigLIP tower (`vision_tower.vision_model.*`, or `model.vision_tower.*`
@@ -776,7 +823,18 @@ at 512×384 (791 rows: embeddings 4.5e-6 relative RMS, all 64 greedy tokens equa
 exploration" where both say "in space exploration", quantization) and Ministral-3-3B-Instruct-2512-BF16 (`mistral3`, the first real Mistral 3
 safetensors tower) on llama.cpp's test-1.jpeg resized to 644×476 (23 × 17 merged tokens + 16 breaks: embeddings 1.3e-5 relative RMS, 48 greedy
 tokens equal). Assets (references, images, the tiny checkpoint): artifact `models/pixtral-hf-refs-issue-206.tar.gz` (into `~/models/hf`; the
-checkpoints themselves come from the Hub).
+checkpoints themselves come from the Hub; the Hub now redirects `mistral-community/pixtral-12b` to `mistral-experimental/pixtral-12b`).
+On an RTX 4090 (#286, `SHARPLIGHT_TEST_PROVIDER=vulkan|cuda`), relative RMS of the embeddings and greedy tokens equal to transformers:
+
+| Checkpoint | Vulkan | CUDA |
+|---|---|---|
+| tiny-random-llava-pixtral | 3.9e-7, 16 of 16 | 3.9e-7, 16 of 16 |
+| Ministral-3-3B-Instruct-2512-BF16 | 4.9e-3, 48 of 48 | 2.7e-3, 48 of 48 |
+| pixtral-12b BF16 | 4.0e-3, 64 of 64 | 2.5e-3, 64 of 64 |
+
+pixtral-12b's text model (23.1 GiB of weights and state) does not fit a 24 GB card next to the tower, so 38 of its 43 placement groups ran on
+the GPU and the last 5 on the CPU (the tower entirely on the GPU); the test does this only after the placement without a fallback has failed. The
+test's GPU limits are 1e-2 and a near tie below 0.1 at step 16 or later. Not measured: pixtral-12b entirely on one GPU.
 
 **kimivl / kimik25 / kimik31 (#131, 2026-11-27).** MoonViT, the tower of Kimi-VL-A3B (`kimivl`, text `deepseek2`), Kimi K2.5 (`kimik25`, text
 `deepseek2`) and Kimi K3.1 (`kimik31`, text `kimi-k31`), all on the canonical `latent_decoder`, which now takes a vision tower (primary or `mmproj`
@@ -811,6 +869,8 @@ converter does), so they import as `alternating` without a permutation; transfor
 `mm_projector_type` `patchmergerv2`). Tests: `Tiny_qwen_vl_image_prompt_matches_transformers` (tiny Kimi-VL, K2.5 and the native-name K2.5 copy:
 embeddings 7e-7 relative rms on the CPU, prompt logits and greedy ids), `KimiVisionTests` (the PNG cases through safetensors, K3.1's tower paired
 with the K2.5 text model against libmtmd) and `KimiK31VisionImportTests` (the `kimi_k31` routing; needs `hf/tiny-random-kimi-k31-f32`).
+GPU rows verified on CUDA (RTX PRO 4500 Blackwell, #256) with the existing tolerances: the safetensors towers 6e-7 relative rms against
+transformers (2e-6 max |diff|, as on the CPU), the PNG cases 2e-4 against libmtmd, `KimiK31VisionImportTests` passes with its fixture.
 llama.cpp (HEAD ed2153e) runs `kimivl` differently from the reference: q / k unpermuted under its split rope, the position grid resampled with
 antialiased bilinear instead of bicubic and the projector GELU as tanh (on the tiny tower: 9 % relative rms at the native grid size, 29 % on a
 resampled grid; with q / k permuted 4e-4 on the native grid). Its K2.5 / K3.1 graphs agree with the reference to 2-4e-4 (libmtmd's own error on
@@ -911,11 +971,14 @@ normalization. `crop_to_patches` is ignored and images are always tiled: the -hf
 top-level config leaves `tie_word_embeddings` at its default (transformers loads them untied), so a stored `lm_head` is always used. InternVL3's
 Qwen2.5 text config has `rope_scaling` `dynamic` (factor 2): transformers only rescales past `max_position_embeddings`, so the importer runs the
 plain rope (as llama.cpp does; contexts beyond 32K differ). Verified: tiny-random-internvl and -rms read from their safetensors
-(`Tiny_qwen_vl_image_prompt_matches_transformers`, CPU: embeddings 8e-7, logits, greedy and the processor's prompt; the GPU cases were not run on
-this machine), preprocessing (`SiglipVlPreprocessTests` `hf:tiny-random-internvl`), and OpenGVLab/InternVL3-1B-hf (bf16 safetensors) against
+(`Tiny_qwen_vl_image_prompt_matches_transformers`: embeddings 8e-7 on the CPU and on CUDA, logits, greedy and the processor's prompt),
+preprocessing (`SiglipVlPreprocessTests` `hf:tiny-random-internvl`), and OpenGVLab/InternVL3-1B-hf (bf16 safetensors) against
 transformers in float32 on the same checkpoint (`InternVl3_1b_hf_safetensors_match_transformers`: `internvl_reference.py` without `--gguf` /
 `--mmproj`, references and the moon PNGs in `hf/InternVL3-1B-hf`): embeddings 1.5e-5 relative rms, top logits within 0.01, 64 greedy tokens
-identical on 448×448 and 896×448 (CPU; GPU cases: #254).
+identical on 448×448 and 896×448 (CPU). GPU (#254, 2026-11-30, `SHARPLIGHT_TEST_PROVIDER=cuda` on an RTX PRO 4500 Blackwell, main 75d8f6c9):
+the bf16 tower runs on the GPU without changes — InternVL3-1B-hf embeddings 1.5e-3 / 1.5e-3 relative rms (448×448 / 896×448, under the
+test's 5e-3 GPU bound), top logits within 0.015, 64 greedy tokens identical on both images; tiny-random-internvl / -rms 4.4e-7 / 4.6e-7. Not run on
+Vulkan (no Vulkan ICD on that machine; the f16 GGUF route of the tower passes there, #100).
 
 **llama4 (#130, 2026-11-27).** Llama 4 Scout / Maverick (`clip.projector_type` `llama4`, the `llama4` text model, canonical `decoder`):
 the patch embedding without bias (`v.patch_embd`, transformers' unfold as a linear), the class row `v.class_embd` appended after the patches (its
@@ -987,6 +1050,17 @@ against transformers in float32 on the same weights (`minicpmv_reference.py` wit
 on Vulkan (llvmpipe; this session had no GPU); embeddings 1-2e-5 relative rms for the unresized overview, ~1.5e-3 for resized views (the Pillow
 rounding ties above), prompt logits within 0.01. One llvmpipe run of 4x 896×448 failed once and passed on two reruns (not reproduced).
 
+**MiniCPM-V 4.6 on a real GPU (#260, 2026-11-29).** On an RTX 4090 (Vulkan) the 16x 896×448 case gives 1.9e-2 embeddings relative rms against
+transformers (f16 mmproj 8.6e-3; llvmpipe and CPU 1.7e-3). Per-stage comparison with the CPU (graph cut after each layer): the trunk and the ViT
+merger stay at ~3e-4 up to layer 16, then the error about doubles per layer in layers 16-23, on rows of the first slice. It comes from the f16 copies of
+the activations the tensor-core GEMMs read for 16-bit weights (as llama.cpp's GPU backends do), not from one kernel: `matrix_f16` off, or f32
+activations for every matmul of the tower (`f32_activations` on the MatMuls, the f32 SIMT GEMM), match the CPU to 1.4e-4 at 1.75x the encode time
+(43 → 75 ms for the 3,104 patches); f32 activations for the attention projections alone give 2e-3 here but 5.7e-3 at 700×448 (from 4.1e-3), and
+attention, `F16_RANGE` and the GEMM kernel variant change little. transformers shows the same sensitivity on this image
+(`tests/Sharplight.Families.Tests/tools/minicpmv_f16_sensitivity.py`: every Linear input rounded to f16 moves the embeddings by 1.0e-2, only the
+attention projections' by 1.85e-2, bf16 inputs by 6.9e-2; 2.5e-3 / 4.4e-3 with all f16 at 448×448 / 700×448). So the GPU keeps its f16 GEMMs and
+the test allows 3e-2 at 896×448 (16x); the prompt logits stay within 0.04 and the 64 greedy tokens are identical.
+
 **minicpmv4_7 (#140, 2026-11-27).** MiniCPM-V 4.7 (openbmb/MiniCPM-V-4.7-1B-gguf; `clip.projector_type` `minicpmv4_7`, the QWEN35 text model, canonical
 `qwen3_5`) has the 4.6 tower, slicing and prompt; only the language-model positions differ (`image_positions` `canvas`,
 `MiniCpmVCanvasPositions`, transformers' `MiniCPMV4_7Model.get_rope_index`): each image has the origin o = the position its `<image>` would take
@@ -1019,8 +1093,15 @@ and -moe (`mk_tiny_minicpmv.py --v47 [--4x] [--moe]`; `--moe` writes the 35B-A3B
 (`Tiny_qwen_vl_image_prompt_matches_transformers`: embeddings 5e-7, prompt, positions, logits, greedy) and openbmb/MiniCPM-V-4.7-1B (bf16,
 `hf/MiniCPM-V-4.7-1B`; `MiniCpmV_safetensors_match_transformers`) against transformers in float32 on the same weights (`minicpmv_reference.py`
 without `--mmproj`): the canvas positions of the whole prompt and 64 greedy tokens identical for the moon image at 448×448, 896×448 and 700×448,
-16x and 4x (a config copy with `downsample_mode` 4x), embeddings 4e-5 relative rms unresized, 1-3e-3 for resized views; CPU only (the session had no
-GPU; the GPU cases are #296). The real 35B-A3B was not run.
+16x and 4x (a config copy with `downsample_mode` 4x), embeddings 4e-5 relative rms unresized, 1-3e-3 for resized views on the CPU. The real 35B-A3B was not run.
+On an RTX 4090 (#296, 2026-11-30) the tiny -, -4x and -moe safetensors match transformers on Vulkan as on the CPU, and the real checkpoint's six
+cases (448×448, 896×448, 700×448; 16x and 4x) give the prompt, positions and prompt logits of transformers and 64 identical greedy tokens on CUDA;
+on Vulkan five do, and 16x 448×448 takes the other token of one near tie (greedy step 36: 7731 over 3644 by 0.027 logits in transformers, 3644 by
+0.009 here; the other 63 tokens are the same when the reference token is fed there). The 1.27e-2 embeddings relative rms of that case (CUDA 1.3e-3,
+CPU 3e-5) is almost all in image token 59 and comes from the f16 activation copies of the tower's GEMMs (#260): with `matrix_f16` off the tower is
+at 2.8e-5 and the CPU and GPU text models keep the token, and with the Vulkan tower's embeddings all of them flip it. transformers with random
+half-ulp f16 errors on every Linear input of the tower (12 seeds) moves the embeddings by 1.4e-3 to 1.0e-2 (token 59 or 56 worst each time) and the
+gap to -0.001 ... 0.035, one seed flipping it. The F16 GGUF + mmproj shows the same tie (gap 0.005). `MiniCpmVVisionTests.GpuTie` allows that token there.
 
 **MiniCPM-V perceiver resampler (#141, 2026-11-27).** The older MiniCPM-V releases (llama.cpp's legacy converter
 `minicpmv-convert-image-encoder-to-gguf.py`, `clip.projector_type` `resampler`, `clip.minicpmv_version` 2 = MiniCPM-Llama3-V 2.5, 3 = 2.6, 4 =
@@ -1238,6 +1319,7 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | tiny Kimi vision-language (`hf/tiny-random-kimi-vl`, `hf/tiny-random-kimi-k25-vl`, `hf/tiny-random-kimi-k31-vl` (tower only), their `gguf/` + `gguf/mmproj-*` files, #131; `hf/tiny-random-kimi-k25-vl-native` and `hf/tiny-random-kimi-k31-vl-k25text`, #168) | `mk_tiny_kimi_vl.py ~/models/hf` (then `… --native` for the two #168 directories) (transformers 5.24 with the native `kimi_k25`; tokenizer of `hf/tiny-random-GPTNeoXForCausalLM` plus the media tokens), `kimi_vl_reference.py <dir>` sandboxed with `TINY_SOURCE_DIR` = `stage_remote.py`'s stage holding `moonshotai/Kimi-VL-A3B-Instruct`'s code as `kimivl/` (Kimi-VL runs its remote MoonViT code, transformers 5 needs no more than the `is_torch_fx_available` shim the script sets), `kimi_vision_reference.py hf/tiny-random-kimi-k25-vl` and `… 64` (PNGs and `hf-kimi-*.bin`), `mtmd_image_embeddings` with the K2.5 text GGUF for the `reference-kimi-*.bin` of both towers; HEAD's `convert_tiny_gguf.py` for the text GGUFs and `convert_tiny_mmproj.py` for the mmproj files (all f32); artifact `models/tiny-kimi-vl-assets-issue-131.tar.gz` (extract into `~/models`) |
 | Kimi-VL-A3B-Thinking-2506 (`gguf/Kimi-VL-A3B-Thinking-2506/`, #131) | ggml-org/Kimi-VL-A3B-Thinking-2506-GGUF's `Kimi-VL-A3B-Thinking-2506-Q4_K_M.gguf` and `mmproj-Kimi-VL-A3B-Thinking-2506-f16.gguf`, `moon-{896x896,640x480}.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic) and `hf-moon-{size}-f16.bin` from `kimi_vl_gguf_vision_reference.py <llama.cpp> <mmproj> <png> <out>` (sandboxed, `TINY_SOURCE_DIR` as for `kimi_vl_reference.py`) |
 | Kimi K2.5 / K2.6 / K3.1 real towers (`gguf/Kimi-K2.5/` with `kimi-k25-stub-text-f32.gguf`, `gguf/Kimi-K2.6/`, `gguf/Kimi-K3.1-Pro/`: mmproj, `moon-{896x896,640x480}.png`, `hf-moon-*.bin` (K3.1: `torch-moon-*.bin`), `reference-moon-*.bin`, #169) | mmproj files: bartowski/moonshotai_Kimi-K2.5-GGUF `mmproj-moonshotai_Kimi-K2.5-f16.gguf`, unsloth/Kimi-K2.6-GGUF `mmproj-F16.gguf` saved as `mmproj-Kimi-K2.6-F16.gguf`, K3.1: `fetch_hf_vision_tensors.py moonshotai/Kimi-K3.1-Pro <dir>/model.safetensors <index>` plus the repo's config.json / preprocessor_config.json, then llama.cpp HEAD `convert_hf_to_gguf.py <dir> --mmproj --outtype f16`; stub `mk_kimi_stub_text_gguf.py <llama.cpp> gguf/tiny-random-kimi-k25-vl-f32.gguf <out>`; PNGs: llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic; references `kimi_k25_gguf_vision_reference.py <llama.cpp> <mmproj> hf- moon-*.png`, `kimi_k31_gguf_vision_reference.py <llama.cpp> <mmproj> torch- moon-*.png`, `mtmd_image_embeddings <stub> <mmproj> <png> reference-moon-<size>.bin`; everything but the K2.5 / K2.6 mmproj files is artifact `models/kimi-real-towers-issue-169.tar.gz` (extract into `~/models/gguf`) |
+| tiny Hunyuan v4 Flash vision-language (`hf/tiny-random-hy-v4-flash-vl` with `sine-128x96.png`, `cos-150x70.png` and `reference-*.bin`, `gguf/tiny-random-hy-v4-flash-vl-f32.gguf` + `gguf/mmproj-tiny-random-hy-v4-flash-vl-f32.gguf`, #127; artifact `models/tiny-random-hy-v4-flash-vl-issue-127.tar.gz`) | `mk_tiny_hy_v4_flash.py --vl hf/tiny-random-hy-v4-flash <out>` (the #83 tokenizer plus the four image tokens), llama.cpp HEAD bf062c6 `convert_tiny_gguf.py` (converts the text as `HYV4FlashForCausalLM`: HEAD's text table lacks the `ForConditionalGeneration` name) and `convert_tiny_mmproj.py`; references `mtmd_image_embeddings <text gguf> <mmproj> <png> reference-<image>.bin` and `mtmd_greedy <text gguf> <mmproj> <png> prompt.txt 16` with the prompt `The picture <__media__> shows` (ids in `TinyHyV4FlashVisionTests`) |
 | Inkling-2-Small vision (`gguf/Inkling-2-Small-GGUF/mmproj-{F16,BF16}.gguf`, `moon-{640x480,630x470}.png`, `hf-moon-*.bin`, `reference-moon-*.bin`, #129) | unsloth/Inkling-2-Small-GGUF's mmproj files next to the #85 cut; the PNGs are llama.cpp's `tools/mtmd/test-1.jpeg` resized bicubically with Pillow; `inkling2_vision_reference.py <llama.cpp> <mmproj> <png> hf-moon-<size>-<prec>.bin` (needs torchvision) and `mtmd_image_embeddings <cut gguf> <mmproj> <png> reference-moon-<size>-<prec>.bin` (build line in the file) |
 | Inkling-2-Small cuts (`hf/Inkling-2-Small-L12-E16`, `gguf/Inkling-2-Small-GGUF/Inkling-2-Small-Q8_0-L12-E16.gguf`, #85) | `tools/truncate-hf-remote.py` / `tools/truncate-gguf-remote.py` with the arguments in the `LogprobReferenceTests` comments (about 11 and 8 GB); references `tools/inkling2-reference.py` (safetensors) and `tools/inkling2-gguf-to-hf.py` + `tools/hf-logprob-reference.py` (GGUF) |
 | GGUF references | `tools/model-assets/llamacpp_ids.py <runtime dir> <gguf> <prompt> <n>` (llama-server, CPU, greedy, `return_tokens`) |
@@ -1265,6 +1347,12 @@ that). CogVLM's remote code needs torchvision and einops in the venv. The GGUFs 
 llama.cpp 8ca5a80. All of these (the dense bases, the sparse variants, the three Kimi `-f32` checkpoints, the Hub's `tiny-random-kimi-k3`,
 `tiny-random-cogvlm` and their GGUFs + the CogVLM mmproj) are in the artifact `models/tiny-sparse-indexer-cases.tar.gz` (extract into
 `~/models`). Still not reproducible: `mk_tiny_qwen4exp_sparse.py`'s variants (arguments not recorded).
+
+GPU results for these models (#299; RTX 4090, main ae2d6cb7): every case passes. `FamilyGenerationTests`: 27 cases each on the CPU, Vulkan and
+CUDA, without a CPU fallback (the Vulkan launch list shows the `indexer scores` / `indexer select` kernels). On Vulkan also
+`ExtendedFamilyServingTests`, `SparseAttentionServingTests`, and on Vulkan and CUDA `RecurrentRollbackTests` (`kimi-k3-f32`, `kimi-k31-f32`,
+`kimi-k31-shared-f32`) and `TinyQwenVlImageTests` (cogvlm safetensors and GGUF, image embeddings within 7.2e-6 of the reference).
+The GPU serving suites open Vulkan only.
 
 Converter notes. A GGUF made from a checkpoint with a real tokenizer (lfm3-hf, clef, vllm-decision2, glm4v, hunyuan-vl, deepseek-ocr) needs `TINY_PRE=auto`: with the default
 GPT-2 pre-tokenizer llama.cpp splits the prompt differently from transformers (clef: `\n\n` as two tokens) and every id differs; `convert_all.py` sets it per
@@ -1982,7 +2070,7 @@ adapter, the model knowledge lives in the importers, and only the feature extrac
 | Distil-Whisper (distil-small.en, distil-large-v3.5) | Hugging Face (`whisper` model type; f16 `model.safetensors` beside an `fp32` variant) | **supported** (CPU and Vulkan; same graph, 2-layer decoders) | transformers (encoder output, token-exact greedy ids with and without timestamps, beam search) | hf/distil-small.en, hf/distil-large-v3.5 |
 | Moonshine tiny, base | Hugging Face `moonshine`; `.slm` | **supported** (CPU and Vulkan) | transformers (encoder output, token-exact greedy ids) | hf/moonshine-{tiny,base}, audio/jfk.wav, audio/librispeech-1272-128104-0004.wav |
 | Parakeet CTC (parakeet-ctc-0.6b; 1.1b maps the same way) and TDT (parakeet-tdt-0.6b-v3); RNN-T maps but is not verified | Hugging Face `parakeet_ctc`, `parakeet_tdt`, `parakeet_rnnt` (transformers format); `.slm` | **supported** (CPU and Vulkan) | transformers (NeMo log-mel features, encoder output, token-exact greedy CTC / TDT ids) | hf/parakeet-ctc-0.6b, hf/parakeet-tdt-0.6b-v3 |
-| GigaAM-v4 (RNN-T main revision, CTC `ctc` branch; e2e head) | Hugging Face `gigaam` (ai-sage's remote-code layout, read without the code); `.slm` | **supported** (CPU; GPUs: #278) | GigaAM's remote code in float32 (torchaudio log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text) | hf/GigaAM-v4, hf/GigaAM-v4-ctc |
+| GigaAM-v4 (RNN-T main revision, CTC `ctc` branch; e2e head) | Hugging Face `gigaam` (ai-sage's remote-code layout, read without the code); `.slm` | **supported** (CPU, Vulkan, CUDA) | GigaAM's remote code in float32 (torchaudio log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text) | hf/GigaAM-v4, hf/GigaAM-v4-ctc |
 | GigaAM-Multilingual-v2 (21 languages, language-conditioned; e2e head) | Hugging Face `gigaam`; `.slm` | **supported** (CPU, Vulkan on llvmpipe; NVIDIA GPUs with #278; section 40.1) | GigaAM's remote code in float32 with the request's language (encoder output, token-exact greedy RNN-T ids and text) | hf/GigaAM-Multilingual-v2, audio/librivox-rotkaeppchen-de.wav |
 | GigaAM-v3 (`e2e_rnnt` = main, `e2e_ctc`, `rnnt`, `ctc` branches) | Hugging Face `gigaam` (`pytorch_model.bin`, read without the code); `.slm` | **supported** (CPU; GPUs: #278) | GigaAM's remote code in float32 (log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text; section 41) | hf/GigaAM-v3-{e2e-rnnt,e2e-ctc,rnnt,ctc} |
 | Canary (canary-1b-v2) | Hugging Face `canary` (transformers format); `.slm` | **supported** (CPU and Vulkan; transcription and translation prompts, no timestamps) | transformers (encoder output, token-exact greedy ids of an English transcription with punctuation) | hf/canary-1b-v2 |
@@ -3843,7 +3931,7 @@ NariQ, harness-hub adapters.
 
 | # | Model | Released | dl30 / likes / trend | Format | Status |
 |---|---|---|---|---|---|
-| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 and verified on AtomicChat's IQ2 GGUF (#126, section 26); the vision wrappers (`vit.`, `hy_v4_vl`) are not mapped |
+| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 and verified on AtomicChat's IQ2 GGUF (#126, section 26); its vision tower runs from llama.cpp's `hy_v4_flash` mmproj since #127 and from the safetensors (`vit.*`) since #480 (`hy_v4_vl` not mapped) |
 | 2 | RadixArk/DaisyRose-27B | 2026-11-18 | 3.2k / 388 / 101 | `qwen3_5` BF16 | imports (text); tokenizer identical, template renders. Not run (27B BF16) |
 | 3 | sensenova/SenseNova-Loop-9B (+ GGUF 118k) | 2026-11-17 | 3.3k / 741 / 88 | `sensenova_loop` | rejected (compatible-models section 9: layer loops) |
 | 4 | llamaindex/OCRia-1, Cloudflare/clairic, clairic-flash | 2026-11-13 / 10-16 / 11-12 | 419-1.2k / 85-350 | `qwen3_5` | import (text); tokenizer identical, templates render. Not run |
@@ -4174,10 +4262,10 @@ RMS-normed and rotated at its first token's position (`IndexerTopK` with `group_
 `pool_rope_style` gptj and `pool_rope_last`); a query attends the best `top_k / 4 − 1` earlier pools plus its own pool, complete or not
 (attribute `own_group`). Rotary pairs are interleaved (llama.cpp reads the rope rows as stored; Hy4-preview's transformers port rotates
 halves). The released files carry M-RoPE sections (llama.cpp's IMROPE after a pair reorder); for text rows all position planes are equal and
-that is the plain interleaved rope, which Sharplight runs (image rows are #127). Mappings: the HyV4Flash parts of `LatentDecoderGgufMapping` and `LatentDecoderHfMapping`; the HF import keeps each Engram module's
+that is the plain interleaved rope; image rows run on M-RoPE since #127 (section 7). Mappings: the HyV4Flash parts of `LatentDecoderGgufMapping` and `LatentDecoderHfMapping`; the HF import keeps each Engram module's
 table (no 127 GB concatenation) and turns the `lookup_table` tensor and the hash multipliers into the weights `engram.token_ids` /
 `engram.hash_multipliers` (the multipliers come from numpy's PCG64 seeded with `engram_seed` + 10007 · layer id: `NumpyRandom`, checked
-against numpy). The MTP block, the dfly draft layers and the vision tower are not imported (llama.cpp skips them too).
+against numpy). The MTP block and the dfly draft layers are not imported (llama.cpp skips them too); the vision tower comes from an mmproj file (`hy_v4_flash` projector, #127, section 7) or the safetensors' `vit.*` tensors (#480).
 
 - Tiny checkpoint (`tools/mk_tiny_hy_v4_flash.py`: 5 layers, 2 sparse (index_topk 8, pools of 4, 8 indexer heads) and 3 sliding (window 8,
   twice the heads), 2 Engram modules, latent 24 < hidden 64, 3 streams), converted by llama.cpp HEAD a07831a's `convert_hf_to_gguf.py`
@@ -4806,8 +4894,26 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   it as `blk.8.nextn.*`) and drafts with `GigaChat4DecoderLayer` and `GigaChat4GatedNorm` on the trunk's final-norm hidden states. The engine
   proposes those drafts (3 prompts × 3 chained drafts, smallest top-2 gap 0.096) and speculative greedy output equals plain greedy output,
   HF and GGUF, on CPU and Vulkan (llvmpipe) (`SpeculativeDecodingTests.GigaChat4MtpHead_*`). Dropping the head's gates fails every reference
-  case. The random head is accepted 0 of 444 times. Real-weight acceptance is not measured yet. Assets: artifact
-  `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+  case. The random head is accepted 0 of 444 times. Assets: artifact `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+  Real weights (#280; ai-sage/GigaChat4-37B-A4B-GGUF Q4_K_M, which carries `blk.32.nextn.*`; RTX PRO 4500 Blackwell, CUDA; raw data in
+  `bench/results/gigachat4_mtp_280`): the head as wired (final-norm hidden state into `hnorm`, eh_proj input embedding | hidden, dense
+  draft attention) is accepted well, so the wiring needed no change.
+  SpecBench (`--provider cuda`, essay prompt, 128 new tokens, median of 5; tok/s, acceptance):
+
+  | k | depth 49 | depth 4096 |
+  |---|---|---|
+  | 0 | 153.4 | 118.9 |
+  | 1 | 213.6 (+39 %), 77 % | 165.9 (+40 %), 77 % |
+  | 2 | 263.0 (+71 %), 83 % | 136.6 (+15 %), 67 % |
+  | 3 | 226.4 (+48 %), 64 % | 162.7 (+37 %), 52 % |
+
+  The speculative runs spread widely (k = 3 at depth 49: 197-303 tok/s); the plain ones do not (153-157). CLI `--chat -n 256`, three prompts
+  (binary search, Python palindrome function, a Russian history question): plain 150-151 tok/s; k = 1 227 / 227 / 207 tok/s with 93 / 93 / 75 %
+  accepted; k = 3 259 / 276 / 196 tok/s with 72 / 79 / 44 %. Greedy text: the first two prompts give identical text at k = 0 / 1 / 3. The
+  Russian prompt and SpecBench's essay change at a near-tie: plain decoding's step 43 picks " импер" over " империя" by a logit gap of 0.32
+  (`--trace`). The essay changes at "1440" vs "1440,". The speculative texts for k = 1, 2 and 3 equal one another, so on CUDA the
+  speculative compile's single rows of this model are not bit-identical to the plain compile's (see CLAUDE.md on row invariance). The
+  draft head itself cannot change verified tokens.
 - Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
 
 ## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)
@@ -4838,6 +4944,35 @@ Two task kinds next to text embeddings and rerankers (docs/api-overview.md secti
 One early run took the Vulkan rows on an RTX 4090 (F16 matrices): MaxSim within 0.003, sparse weights within 0.0023, min cosine
 0.999998. CUDA was not run. Not done yet (follow-up issues): ColPali / ColQwen (vision late interaction), the Studio Search page with
 ColBERT / SPLADE indexes, HTTP endpoints for multi-vector and sparse embeddings, and DistilBERT / ModernBERT SPLADE models (opensearch inference-free sparse, linkup-sparseup).
+
+### 35.1 More sparse models and a CUDA run (2026-11-30, issue #223)
+
+- DistilBERT (`distilbert`, `DistilBertForMaskedLM` / `DistilBertModel`) imports as `encoder` (`transformer.layer.N.attention.q_lin` ...,
+  `vocab_transform` / `vocab_layer_norm` / `vocab_projector` as the MLM head). RoBERTa / XLM-R `lm_head.*` (always GELU) and ModernBERT's
+  `head.*` + `decoder.*` (decoder family, `sparse_embed` from `DecoderGraphBuilder.BuildPackedSparse`) are kept as `mlm_head.*` for sparse
+  models; `SparseHead` builds the output for both. `sparse.head_activation` names the head's activation.
+- sentence-transformers `Router` (`router_config.json`): the document route's modules are read like `modules.json`; a query route that is one
+  `SparseStaticEmbedding` becomes `sparse_query.weight` [V] (read on the host). `SparseEmbeddingOptions.Query` (HTTP `input_type` `query`,
+  Studio's search queries) then tokenizes without special tokens and weights each distinct token by that table, without a model pass.
+  Queries and documents also get the model's `query` / `document` prompt (`embedding.prompts`).
+- Linkup SparseUp (`SpladeModel` remote code; read without running it): `sparse.logit_shift` / `sparse.logit_sigma`, `sparse.position_top_k`
+  (the graph emits each token's top-k logits and indices, the embedder activates, folds by `sparse_fold.index` = `vocab_fold_index` and
+  max-pools them), `sparse.pool_prompt` false (the `[Q]` / `[D]` row is attended but not pooled), `sparse.text_prefix_space`.
+- naver/splade-v3 is gated and was not tested; no XLM-R SPLADE checkpoint was found (granite-embedding-30m-sparse covers the RoBERTa head).
+
+CPU and CUDA (RTX PRO 4500, `SHARPLIGHT_TEST_PROVIDER=cuda`) against sentence-transformers 6.3 (raw lines: bench/results/s223):
+
+| Model | Kind | CPU max weight err | CUDA max weight err (min cos) | `.slm` |
+|---|---|---|---|---|
+| opensearch-neural-sparse-encoding-doc-v3-distill | DistilBERT, Router, double log1p | 1e-5 (queries 1e-5) | 0.0011 (0.999999) | identical |
+| opensearch-neural-sparse-encoding-doc-v2-mini | BERT, Router | 1e-5 (queries 1e-5) | - | - |
+| opensearch-neural-sparse-encoding-multilingual-v1 | BERT (105K vocab), Router | 1e-5 | 0.0024 (0.999998) | - |
+| ibm-granite/granite-embedding-30m-sparse | RoBERTa lm_head | 1e-5 | 0.0022 (0.999999) | - |
+| capemox/splade-ettin-encoder-17m-gooaq | ModernBERT MLM | 2e-5 | 0.0089 (0.999997) | identical |
+| Linkup-Platform/linkup-sparseup-embed-v2 | ModernBERT, shift / top-12 / fold, prompts | 3e-5 (queries 3e-5) | 0.0090 (0.999999) | identical |
+
+#26's models on CUDA (same run): colbertv2.0 MaxSim within 0.0028, answerai-colbert-small 0.0003, GTE-ModernColBERT 0.0002, the two SPLADE
+models' weights within 0.0020, min cosine ≥ 0.999999. NVIDIA Vulkan was not run here (68a2a82ba96a's NVIDIA ICD does not initialize).
 
 ## 36. 3D: TripoSR (2026-11-28, issue #27)
 
@@ -4876,14 +5011,26 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   (reference 45729 / 91454) at a chamfer distance of 3e-7, mean colour 0.5 above trimesh's truncated one. Assets: artifact
   `models/triposr-photo-reference-issue-288.tar.gz` (`sharplight-photo/` with the photo, `matte.u8`, `cutout.png` and the reference; extract into
   `~/models/3d/TripoSR`); `SHARPLIGHT_TRIPOSR_WRITE_CUTOUT=1` rewrites the matte / cut-out, `SHARPLIGHT_TRIPOSR_MATTING=RMBG-2.0` takes another
-  folder under `~/models/vision`. Checked on the CPU only so far (fedora-ws without a free GPU); on a GPU the matte may move a few levels (the test
-  allows 3) and the mesh is then generated from that matte.
-- **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s.
+  folder under `~/models/vision`. On a GPU the test computes the matte there (3 levels of difference from the stored CPU matte allowed) and
+  generates the mesh from that matte. Measured on an RTX 4090 (#300, 2026-11-30; two runs per provider with identical numbers apart from the times;
+  no bound changed):
+
+  | Provider | Matte vs `matte.u8` (786432 pixels) | Image prepared from it (1461612 bytes) | Triplanes (reference's prepared image) | 256³ mesh, vertices / triangles (reference 45729 / 91454) | Chamfer | Matte, 1st / 2nd call | Photo + matte to mesh, 1st / 2nd call |
+  |---|---|---|---|---|---|---|---|
+  | Vulkan | 2 pixels, 1 level | 1 byte, 1 level | 1.2e-6 | 45720 / 91436 | 1.05e-5 | 0.54-0.62 / 0.43-0.47 s | 0.51-0.53 / 0.50-0.52 s |
+  | CUDA | identical | identical | 1.2e-6 | 45728 / 91452 | 1.9e-7 | 0.38-0.39 / 0.50-0.51 s | 0.56-0.58 / 0.55 s |
+
+  Vulkan's larger chamfer comes from the matte, not from the generation: the CPU provider fed the Vulkan matte gives the same 45720 / 91436 at
+  1.05e-5. The crop box is the same, so a single byte of the prepared image moved by one level is what moves the surface. The mean
+  colour is 0.5 above trimesh's on both, as on the CPU. The times exclude loading the models (the first calls include graph compilation that is not
+  cached); other jobs were using the CPU (load 18-23 on 32 threads), which the host's share (preprocessing, sampling, marching cubes) sees.
+- **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s. RTX 4090 (chair, #300, with
+  other jobs on the CPU): Vulkan 0.50-0.53 s, CUDA 0.65-0.79 s; CPU (Ryzen 7950X, same load): 14.8-21.8 s.
 - **References**: `tools/triposr-reference.py SRC MODEL_DIR IMAGE` (a checkout of github.com/VAST-AI-Research/TripoSR; torch, transformers
   4.x (5.x renamed the ViT modules), omegaconf, einops, trimesh, scikit-image; torchmcubes and rembg are stubbed) writes
   `sharplight-reference/` next to the weights; `Sharplight.Vision.Tests` `TripoSrTests` reads it (`~/models/3d/TripoSR`). The chair reference is the
   artifact `models/triposr-reference-issue-27.tar.gz` (`multiclaude artifact get … ~/models/3d/TripoSR -x`).
-- **Open**: Hunyuan3D 2.x (#228), VGGT (#229), the catalog entry (#230), texture baking.
+- **Open**: the catalog entry (#230), texture baking. VGGT (#229) is section 42, Hunyuan3D (#228) section 43.
 
 ## 37. Kolibri 1.1 (2026-11-28, issue #192; GPUs 2026-11-29, #259)
 
@@ -5021,14 +5168,22 @@ Task clients over the encoders' classifier heads (`Sharplight.Llm.Classification
   (longest-first for pairs).
 
 Verification (`ClassificationTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_classification_reference.py`,
-transformers 5.24.1; Vulkan on llvmpipe):
+transformers 5.24.1). The GPU columns are llvmpipe Vulkan (#274), then an RTX PRO 6000 Blackwell (driver 610.57.04) with NVIDIA Vulkan
+(`SHARPLIGHT_VK_DEVICES=<index>`) and CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`; the test's `vulkan` rows are the GPU under test), #281:
 
-| Model | Check | CPU | Vulkan |
-|---|---|---|---|
-| tiny random BERT / RoBERTa / ModernBERT token classifiers (HF; BERT and ModernBERT also `.slm`) | 6 texts: tokens and offsets identical; per-token logits, max abs. error | ≤ 4.5e-6 | ≤ 3.7e-6 |
-| Babelscape/wikineural-multilingual-ner | as above; entities of none / simple / first / average / max equal to the pipeline | 1.1e-5 (scores 1e-4) | 8.6e-6 |
-| SamLowe/roberta-base-go_emotions (28 labels, multi-label) | text-classification pipeline scores, max abs. error | 1.2e-6 | 7.2e-7 |
-| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | zero-shot pipeline scores (single- and multi-label) | 5.6e-6 | 2.2e-6 |
+| Model | Check | CPU | llvmpipe | RTX PRO 6000 Vulkan | RTX PRO 6000 CUDA |
+|---|---|---|---|---|---|
+| tiny random BERT token classifier (HF; CPU also `.slm`) | 6 texts: tokens and offsets identical; per-token logits, max abs. error | ≤ 4.5e-6 | ≤ 3.7e-6 | 2.3e-3 | 2.3e-3 |
+| tiny random RoBERTa token classifier (HF) | as above | ≤ 4.5e-6 | ≤ 3.7e-6 | 2.6e-3 | 2.6e-3 |
+| tiny random ModernBERT token classifier (HF; CPU also `.slm`) | as above | ≤ 4.5e-6 | ≤ 3.7e-6 | 7.4e-3 | 7.4e-3 |
+| Babelscape/wikineural-multilingual-ner | as above (logits up to 11.8) | 1.1e-5 | 8.6e-6 | 2.2e-3 | 2.5e-3 |
+| | entities equal to the pipeline (CPU: none / simple / first / average / max; GPU: simple / first); scores, max abs. error | 1.8e-7 | < 2e-3 (limit) | 3.8e-5 | 3.7e-5 |
+| SamLowe/roberta-base-go_emotions (28 labels, multi-label) | text-classification pipeline scores, max abs. error | 1.2e-6 | 7.2e-7 | 2.0e-4 | 4.8e-4 |
+| MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | zero-shot pipeline scores (single- and multi-label), max abs. error | 5.6e-6 | 2.2e-6 | 2.3e-4 | 2.7e-4 |
+
+All 22 tests pass on both NVIDIA providers, no test skipped, limits unchanged (GPU: logits 2e-2 relative to the largest, entity scores 2e-3,
+class scores 5e-3). DeBERTa runs on the `fa` flash kernel (#275); the per-(head, query) kernel (`SHARPLIGHT_ATTN_DIS_FLASH=0`)
+passes too, with 6.5e-4 (Vulkan) / 4.8e-4 (CUDA). `DebertaTests` pair logits of the same model: 8.8e-4 / 2.3e-3.
 
 HTTP: `/v1/classify`, `/v1/classify/zero-shot`, `/v1/classify/tokens` (`ClassificationApi`); Studio: *Text* → *Classify*.
 
@@ -5065,8 +5220,23 @@ Parity on the CPU against the remote code in float32 (fixtures `tests/Sharplight
 | greedy e2e ids and text | identical on all three clips | identical on all three clips |
 | `.slm` package transcribes like its source | yes | yes |
 
-The GPU providers (a first Vulkan run of the CTC revision's encoder drifted to 1-2 % of the largest value on the longer clips) are
-checked in #278. Tests: `GigaAmParityTests`, `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog:
+GPUs (#271, RTX PRO 6000 Blackwell, Vulkan and CUDA): greedy e2e ids and text are identical on all three clips for both revisions. Encoder
+max abs error (values up to 4-6; the same three clips):
+
+| Encoder run | v4 (RNN-T) Vulkan / CUDA | v4-ctc Vulkan / CUDA |
+|---|---|---|
+| default (f16 weights → tensor-core GEMMs with f16 activations) | 1.1e-3 - 1.5e-3 / 1.2e-3 - 1.7e-3 | 1.0e-2 - 0.114 / 9.3e-3 - 0.147 |
+| `matrix_f16` disabled (f32 products) | 2.9e-6 - 4.8e-6 / 3.0e-6 - 4.3e-6 | 5.8e-5 - 7.0e-5 / 4.4e-5 - 1.1e-4 |
+
+The drift of the CTC revision (up to 3.1 % of the largest value, on the 29 s clip) comes from the f16 GEMM activations, which it amplifies far
+more than the RNN-T revision; the graph itself is as exact as the CPU's. The default keeps the f16 GEMMs: without them the 29 s window takes
+17.5 instead of 7.5 ms on Vulkan and 14.1 instead of 6.9 ms on CUDA, for the same text. (Marking the encoder's matmuls `f32_activations`
+makes Vulkan exact at 10.7 ms; CUDA's native f16 GEMM serves marked matmuls too, so it does not help there. See the follow-up #455.)
+`EncoderMatchesReference` therefore allows 5e-2 for the CTC revision on GPUs (5e-3 for the other GigaAM checkpoints, #278) and
+`GpuEncoderMatchesReferenceWithF32Products` checks 1e-4 relative. #278 repeated it on CUDA on an RTX PRO 4500 Blackwell: ids and text identical
+on all clips, encoder 1.1e-3 - 1.3e-3 (v4) and 9.3e-3 - 4.4e-2 (v4-ctc) at the default precision, 3.0e-6 - 5.2e-6 and 3.9e-5 - 1.4e-4 with f32
+products; the `.slm` packages of v4, v4-ctc and Multilingual-v2 transcribe jfk like their sources on CUDA too.
+Tests: `GigaAmParityTests`, `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources` (CPU and GPU rows). Catalog:
 `gigaam-v4`, `gigaam-v4-ctc` (pinned revisions).
 
 ### 40.1 GigaAM-Multilingual-v2 (2026-11-29, issue #270)
@@ -5100,7 +5270,12 @@ Parity against the remote code in float32 (`make_gigaam_fixtures.py ... <wav>@<l
 The German clip is 12 s from 0:25 of LibriVox's *Ausgewählte Märchen der Brüder Grimm*, *Rotkäppchen* (public domain,
 archive.org `maerchen_grimm_1406_librivox`, `grimm_10_rotkaeppchen_64kb.mp3`, `ffmpeg -ss 25 -t 12 -ac 1 -ar 16000`) in
 `~/models/audio/librivox-rotkaeppchen-de.wav` (artifact `audio/librivox-rotkaeppchen-de-issue-270.wav`). Vulkan ran on llvmpipe
-(`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, f32 GEMMs); NVIDIA GPUs are not checked yet (with v4's, #278). Tests: `GigaAmParityTests` (also `UnknownLanguageIsRejected`: "ja" throws,
+(`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, f32 GEMMs).
+
+CUDA (#278, RTX PRO 4500 Blackwell): greedy e2e ids and text identical on all five cases. Encoder max abs error at the default precision
+(f16 GEMM activations) 2.3e-3 - 2.5e-3, jfk @ ru-en 4.4e-3 (1.2e-3 of the largest value; an RTX 4090 on Vulkan gave up to 2.1e-3 relative in
+the #270 review), with `matrix_f16` disabled 6.5e-6 - 1.7e-5; the GPU bound of `EncoderMatchesReference` is 5e-3 relative. Vulkan on a real
+NVIDIA GPU: #489. Tests: `GigaAmParityTests` (also `UnknownLanguageIsRejected`: "ja" throws,
 "kz" decodes like "kk"), `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog: `gigaam-multilingual-v2`.
 
 ## 41. GigaAM-v3 (2026-11-29, issue #279)
@@ -5138,5 +5313,101 @@ example, jfk.wav and the 29 s LibriSpeech recording, one window each:
 | `.slm` package (window attachment kept), Russian example | identical | - | - | identical |
 
 The models are Russian: the English clips give phonetic guesses (Cyrillic for the raw revisions; the raw RNN-T emits nothing for the
-LibriSpeech recording), still token-exact. GPU providers: #278. Tests: `GigaAmV3ParityTests`. Catalog: `gigaam-v3`, `gigaam-v3-e2e-ctc`,
+LibriSpeech recording), still token-exact.
+
+CUDA (#278, RTX PRO 4500 Blackwell): greedy ids and text identical on all three clips for all four revisions. Encoder max abs error:
+
+| Encoder run on CUDA | e2e_rnnt | e2e_ctc | rnnt | ctc |
+|---|---|---|---|---|
+| default (f16 GEMM activations) | 7.6e-4 - 1.1e-3 | 9.2e-4 - 4.8e-3 | 5.8e-4 - 8.7e-4 | 1.2e-3 - 2.3e-3 |
+| `matrix_f16` disabled (f32 products) | 2.3e-6 - 4.0e-6 | 4.2e-6 - 1.6e-5 | 1.9e-6 - 3.6e-6 | 3.2e-6 - 2.0e-5 |
+
+As with v4-ctc, the CTC revisions amplify the f16 activations most (up to 2.0e-3 of the largest value): `EncoderMatchesReference` allows
+5e-3 relative on GPUs, `GpuEncoderMatchesReferenceWithF32Products` 1e-4. Vulkan on a real NVIDIA GPU: #489. Tests: `GigaAmV3ParityTests`. Catalog: `gigaam-v3`, `gigaam-v3-e2e-ctc`,
 `gigaam-v3-rnnt`, `gigaam-v3-ctc` (pinned revisions).
+
+## 42. 3D: VGGT multi-view reconstruction (2026-11-30, issue #229)
+
+The first multi-view `3d-generation` model. `facebook/VGGT-1B` (CC BY-NC 4.0; `facebook/VGGT-1B-Commercial` is gated behind Meta's licence form and has the same
+layout, so the mapping takes it too, untested here) as downloaded: `config.json` (the hub mixin's `img_size` / `patch_size` / `embed_dim`, no model type) and
+`model.safetensors` (f32, 5.0 GB).
+
+| Model | Import | Kind | Status | Parity |
+|---|---|---|---|---|
+| VGGT-1B (DINOv2 ViT-L/14 with 4 registers per view, its position table resampled to the view grid (bicubic, antialiased, exact size); 24 pairs of frame / global attention blocks (2-D RoPE base 100 with the special tokens at (0, 0), q / k LayerNorm, LayerScale) over camera + 4 register + patch tokens per view, the first view's own special tokens; camera head: 4 trunk blocks over the views' camera tokens, adaLN modulation from the embedded encoding, 4 refinement iterations; two DPT heads (features 256, layers 4 / 11 / 17 / 23 of the concatenated frame / global tokens, UV position embeddings with the image's aspect ratio) for depth and the world point map) | `VggtHfMapping` (`Sharplight.Import.HuggingFace`; the config is recognized by its three keys, `HfConfig.ModelType` → `vggt`; the tracking head is not read), canonical `vggt` (`VggtAdapter`) | 3d-generation | supported: `ISceneReconstructor.ReconstructAsync` (also an `IMeshGenerator`) with 1-32 views (`MeshGenerationRequest.Images`) → per view depth, depth confidence, world points, point confidence and the camera (`CameraParameters`: OpenCV [R \| t], focal lengths, pose encoding), plus a coloured point cloud (`Mesh3D` without triangles); options `ConfidencePercentile` (default 50), `PointSource` (depth + cameras, default, or the point map), `ViewFit` (crop, default, or pad); no track head | 2 / 4 kitchen views (518 x 350, crop) and 3 fern views (518 x 518, pad) against the authors' code in float32 (`tools/vggt-reference.py`): pose encodings within 1.5e-6, depth 2.4e-6 and world points 1.6e-5 relative rms, confidences ≤ 8.4e-6; CUDA (RTX PRO 4500) = CPU, also from an `.slm` and from the PNGs through the public API |
+
+- **Graph** (`ReconstructionGraphs.Reconstruct`): one graph over all views, built for the view count and image size (adapter dimensions `views`, `height`,
+  `width`; the stored graph is 2 x 518 x 518, others are rebuilt through `TaskModel.DefinitionFor`, the last one stays compiled). Frame attention is the
+  batched form of `Attention` (`sequence_rows` = tokens per view), global attention one pass over all views. The heads' activations (exp, inverse log,
+  1 + exp, the fields of view's ReLU) and the camera decoding (quaternion x, y, z, w → R; f = (side / 2) / tan(fov / 2), principal point at the centre)
+  run on the host. The residual units of VGGT's DPT fusion use an in-place ReLU, so their skip adds the rectified input (DA3's does not).
+- **Input preparation** (`MultiViewPreparation`) follows `load_and_preprocess_images`: Pillow bicubic resize (width 518, height to a multiple of 14 by
+  Python's rounding; with pad the longer side 518), centre crop to 518 (crop) or white padding to the square (pad), views of different sizes padded
+  with white to the largest. Against the reference's tensors at most 1 / 255 in 0.01 % of the values (Pillow's rounding).
+- **Point cloud**: every pixel of every view whose confidence reaches the percentile over all views (numpy's linear percentile, plus > 1e-5 as the demo
+  filters), unprojected from depth with its camera (VGGT's more accurate branch) or taken from the point map, coloured from the prepared view, turned from
+  OpenCV axes to +Y up ((x, y, z) → (x, −y, −z)); the per-view maps keep OpenCV axes with the first camera as the world frame.
+- **Speed** (RTX PRO 4500, compiled, 4 views of 518 x 350): 0.5 s on CUDA, 12.8 s on the CPU (112 cores). Memory grows with the square of the views in the
+  global attention; 32 views is the request limit.
+- **References**: `tools/vggt-reference.py SRC MODEL_DIR OUT_DIR MODE IMAGE...` (a checkout of github.com/facebookresearch/vggt on `sys.path`; torch,
+  torchvision, Pillow, safetensors; 68a2a82ba96a runs it in `~/venvs/triposr` with the checkout in `~/src/vggt`) writes the preprocessed views, patch
+  tokens, pose encodings, cameras, depth / point maps and confidences. `Sharplight.Vision.Tests` `VggtTests` reads `~/models/3d/VGGT-1B/sharplight-reference/`
+  (`kitchen2`, `kitchen4`, `fern3` and the input PNGs from the repository's examples in `images/`); the references are the artifact
+  `models/vggt-reference-issue-229.tar.gz` (`multiclaude artifact get … ~/models/3d/VGGT-1B -x`). `SHARPLIGHT_TEST_VGGT_CASES` picks cases,
+  `SHARPLIGHT_TEST_VGGT_CPU=0` skips the CPU.
+- **Open**: the tracking head (query-point tracks), bundle adjustment / COLMAP export, the catalog entry (#230), Vulkan numbers (this host's NVIDIA ICD does
+  not initialize).
+
+## 43. 3D: Hunyuan3D 2.0 / 2mini shape generation (2026-11-30, issue #228)
+
+`tencent/Hunyuan3D-2` and `tencent/Hunyuan3D-2mini` (image to uncoloured mesh; texture painting is out of scope) as released: a `hunyuan3d-dit-*`
+folder with `config.yaml` and one checkpoint holding the DiT, the ShapeVAE and the DINOv2 conditioner (`model.fp16.safetensors` or the pickle
+`model.fp16.ckpt`). **License**: the Tencent Hunyuan 3D 2.0 Community License does not apply in the European Union, the United Kingdom and South
+Korea; there is no catalog entry, and neither weights nor the authors' code are in this repository or the artifact store.
+
+| Model | Importer / adapter | Kind | Status | Verified |
+|---|---|---|---|---|
+| Hunyuan3D 2mini (0.6B), 2mini-turbo, 2.0 (1.1B) (DINOv2 ViT-g/14 with SwiGLU at 518 px, turbo at 1022 px → image tokens; a FLUX-style flow-matching DiT without positions over 512 / 3072 latent tokens (8 or 16 double, 16 or 32 single blocks); the ShapeVAE's 16-layer decoder; a cross-attention block that evaluates the occupancy logit at Fourier-embedded points) | `Hunyuan3DImporter` (Import.HuggingFace: the folder, its checkpoint, or a repository folder with one such folder), canonical `hunyuan3d` (`Hunyuan3DAdapter`) | 3d-generation | supported: `IMeshGenerator` (`ShapeDiffusionMeshGeneratorClient`, `Denoises = true`); options `Steps` (default 50, consistency-distilled models 5), `GuidanceScale` (5), `Seed`, `Resolution` (256, 8-768), `RemoveBackground`, `ForegroundRatio` (0.85); `.slm` round trip | per step, field and mesh against the authors' code (below); CUDA, Vulkan and CPU |
+
+- **Graphs.** `shape_condition` (patches → tokens), `shape_denoise` (velocity; run twice per step for classifier-free guidance, the unconditional run
+  with a zero context; guidance-distilled models take `guidance` instead), `shape_decode` (latents → the point cross-attention's keys and values) and
+  `shape_query` (32768 points per pass).
+- **A quirk the weights depend on**: the authors call `timestep_embedding(t, 256, self.time_factor)`, whose third parameter is `max_period`, so the
+  time and guidance frequencies run over a period of 1000 (not 10000), on t · 1000.
+- **Schedules.** σ runs from 0 (noise) to 1 (data). `FlowMatchEulerDiscreteScheduler` takes linspace(0, 1, steps), so its last step has length 0
+  (skipped here); `ConsistencyFlowMatchEulerDiscreteScheduler` (turbo) takes every (`pcm_timesteps` / steps)-th distilled timestep.
+- **Turbo configuration**: `image_size` occurs twice (518 in the nested DINOv2 configuration, 1022 for the encoder; the outer one counts); the 37²
+  position table is resampled to 73² as transformers does (bicubic, exact size, no antialiasing).
+- **Grid.** `ShapeVolume` evaluates coarse to fine as the authors' `HierarchicalVolumeDecoding` (the whole coarsest grid, then only points near the
+  surface; unevaluated points keep the coarse value). On every case below the mesh equals the one of the dense grid.
+- **Output.** Vertices sit at the grid's true positions (index · 2.02 / R − 1.01); the authors divide by R + 1, which shrinks their mesh by 1 / (R + 1).
+  +Y is up and the front faces +Z; triangles wind counter-clockwise from outside. Their mesh post-processing (floaters, face reduction) is not applied.
+- **Input preparation** (`ShapeImagePreparation`, the authors' `ImageProcessorV2`): crop to the alpha's box (numpy slicing), OpenCV `INTER_AREA` to the
+  foreground ratio of a square, white background, OpenCV `INTER_CUBIC` to 512 (1022) px. The framed image is byte-identical, the resized one differs by
+  at most 1 level in 1 % of the bytes. Without an alpha the border-colour heuristic of section 36 applies.
+- **Parity** (`Hunyuan3DTests`; `assets/demo.png`, the authors' code in f32 on the CPU, same noise, guidance 5). *Step* is the worst relative rms of the guided
+  velocity evaluated on the reference's own latents; *free* the latents after all steps from the same noise; the *f32* rows disable f16 matrix products:
+
+  | Model, steps | Backend | Tokens | Step | Free (reference with 1e-5 noise) | Field 65³ | Mesh of the reference's latents |
+  |---|---|---|---|---|---|---|
+  | 2mini, 10 | CPU | 8.6e-5 | 7.1e-5 | 0.0071 (0.027) | 9.7e-7 | |
+  | 2mini, 10 | CUDA f32 | 4.4e-5 | 1.7e-5 | 0.0068 (0.027) | 4.9e-7 | 38638 / 77272, identical counts |
+  | 2mini, 10 | CUDA | 1.5e-3 | 9.1e-3 | 0.108 (0.027) | 5.4e-5 | 38640 / 77276 |
+  | 2mini-turbo, 5 | CPU | 1.2e-5 | 1.6e-5 | 2.1e-4 (3.3e-4) | 6.9e-7 | |
+  | 2mini-turbo, 5 | CUDA f32 | 1.1e-5 | 3.3e-5 | 6.5e-4 (3.3e-4) | 4.3e-7 | 38910 / 77828 (reference 38913 / 77838) |
+  | 2mini-turbo, 5 | CUDA | 4.7e-4 | 1.4e-3 | 0.0053 (3.3e-4) | 3.8e-5 | 38910 / 77828 |
+  | 2.0, 5 | CPU | 8.6e-5 | 1.4e-4 | 0.037 (0.075) | 2.1e-6 | |
+  | 2.0, 5 | CUDA f32 | 4.4e-5 | 1.7e-4 | 0.045 (0.075) | 2.3e-6 | 11574 / 23196 (reference 11591 / 23282) |
+  | 2.0, 5 | CUDA | 1.5e-3 | 3.7e-2 | 0.253 (0.075) | 2.9e-4 | 11574 / 23196 |
+
+  The sampler amplifies rounding by three to four orders of magnitude over a few guided steps (the authors' own f32 code drifts by the bracketed amount
+  when the noise changes in the sixth digit), so free-running latents agree loosely with the default f16 kernels; the object is the same (2mini end to end:
+  38498 vertices against 38638, chamfer 0.0017 at a cell of 0.016). Vertex counts differ in the last per mille where Lewiner's tables (scikit-image) and
+  the classic ones resolve ambiguous cells differently.
+- **Timing** (RTX 4090, CUDA, 2mini, image to 256-cell mesh at 50 steps after loading): 3.5 s (Vulkan 3.6 s).
+- **References**: `tools/hunyuan3d-reference.py SRC MODEL_DIR IMAGE [OUT] [STEPS] [GUIDANCE] [RES]` (a checkout of github.com/Tencent-Hunyuan/Hunyuan3D-2; torch,
+  transformers 4.46, diffusers, einops, opencv, scikit-image, trimesh) writes `sharplight-reference/` into the model folder; tests read
+  `~/models/3d/Hunyuan3D-2mini/hunyuan3d-dit-v2-mini[-turbo|-fast]` and `~/models/3d/Hunyuan3D-2/hunyuan3d-dit-v2-0`. `SHARPLIGHT_TEST_HUNYUAN3D_CPU=0` skips the CPU,
+  `=1` runs it for every model.
+- **Open**: Hunyuan3D-2mv and 2.1 (#457), the 2mini-fast / 2.0-turbo / 2.0-fast folders (same code, not run), the stand-alone turbo VAEs and FlashVDM's
+  top-k decoding, texture painting.

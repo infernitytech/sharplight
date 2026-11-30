@@ -16,7 +16,7 @@ internal static class CliModelLoader
         var provider = sampleRuntime.SelectProvider(runtime);
         var deviceInfo = SampleRuntime.GetDevice(provider, runtime.DeviceIndex);
 
-        var deviceOptions = new DeviceOptions();
+        var deviceOptions = new DeviceOptions { Threads = runtime.Threads };
         foreach (var feature in runtime.DisabledFeatures)
         {
             deviceOptions.DisabledFeatures.Add(feature);
@@ -34,7 +34,7 @@ internal static class CliModelLoader
                     MemoryLimit = settings.GpuMemoryLimitBytes,
                 })
                 .ToList();
-        var fallback = runtime.CpuOffload ? OpenCpuFallback() : null;
+        var fallback = runtime.CpuOffload ? OpenCpuFallback(runtime.Threads) : null;
         var progress = new ConsoleLoadProgress();
 
         var loadOptions = new LlmLoadOptions
@@ -46,6 +46,11 @@ internal static class CliModelLoader
             ExpertsOnDisk = runtime.ExpertsOnDisk,
             ExpertCacheBytes = runtime.ExpertCacheBytes,
             ExpertPrefillOnDevices = runtime.ExpertPrefillOnDevices,
+            ExpertDecodeSplit = runtime.ExpertDecodeSplit,
+            ExpertReadDepth = runtime.ExpertReadDepth,
+            ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? 1,
+            MatrixPrecision = runtime.MatrixPrecision ?? default,
+            SegmentTiming = runtime.SegmentTiming,
             ContextLength = runtime.ContextLength,
             MaxBatchTokens = runtime.BatchTokens,
             KvCacheType = runtime.KvCacheType,
@@ -62,15 +67,15 @@ internal static class CliModelLoader
     }
 
     /// <summary>
-    /// One slot per physical GPU from <paramref name="first"/> on; the layer shares are the <c>--split</c> weights when there is one per GPU,
+    /// One slot per physical GPU from <paramref name="first"/> on (the preferred ones without it); the layer shares are the <c>--split</c> weights when there is one per GPU,
     /// else every GPU's available memory.
     /// </summary>
-    private static List<DeviceSlot> OpenGpus(IExecutionProvider provider, int first, CliSettings settings, DeviceOptions deviceOptions)
+    private static List<DeviceSlot> OpenGpus(IExecutionProvider provider, int? first, CliSettings settings, DeviceOptions deviceOptions)
     {
         bool weighted = settings.SplitWeights.Count == settings.GpuCount;
-        return [.. Enumerable.Range(0, settings.GpuCount).Select(i => new DeviceSlot
+        return [.. SampleRuntime.GetDevices(provider, first, settings.GpuCount).Select((device, i) => new DeviceSlot
         {
-            Device = provider.OpenDevice(SampleRuntime.GetDevice(provider, first + i), deviceOptions),
+            Device = provider.OpenDevice(device, deviceOptions),
             Weight = weighted ? settings.SplitWeights[i] : null,
             MemoryLimit = settings.GpuMemoryLimitBytes,
         })];
@@ -92,9 +97,9 @@ internal static class CliModelLoader
         return auxiliary;
     }
 
-    private static DeviceSlot OpenCpuFallback()
+    private static DeviceSlot OpenCpuFallback(int? threads)
     {
-        var cpu = new CpuExecutionProvider();
-        return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
+        var cpu = new CpuProvider();
+        return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0], new DeviceOptions { Threads = threads }) };
     }
 }

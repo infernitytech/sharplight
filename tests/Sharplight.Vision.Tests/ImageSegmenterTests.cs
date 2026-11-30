@@ -56,7 +56,7 @@ public class ImageSegmenterTests
                 }
 
                 Assert.True(result.ObjectScore > 0);
-                var single = await segmenter.SegmentAsync(encoded, prompt, new SegmentationOptions { MultipleMasks = false }, TestContext.Current.CancellationToken);
+                var single = await segmenter.SegmentAsync(encoded, prompt, new ImageSegmentationOptions { MultipleMasks = false }, TestContext.Current.CancellationToken);
                 Assert.Single(single.Masks);
             }
         }

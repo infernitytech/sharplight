@@ -24,7 +24,7 @@ public class EncodecTests
         var codes = await codec.EncodeAsync(input, new AudioCodecOptions { Codebooks = codebooks });
         var expected = AudioModels.Ints($"encodec_codes_{bandwidth}.i32");
         Assert.Equal(expected.Length, codes.Values.Length);
-        int wrong = expected.Where((v, i) => v != codes.Values[i]).Count();
+        int wrong = expected.Where((v, i) => v != codes.Values.Span[i]).Count();
 
         // Deep residual stages choose between entries whose distances differ by less than the float rounding of the matrix product: allow 0.1 % of the codes there.
         int allowed = codebooks > 8 ? expected.Length / 1000 : 0;
@@ -34,7 +34,7 @@ public class EncodecTests
         var reference = AudioModels.Floats($"encodec_dec_{bandwidth}.f32");
         var fromReference = await codec.DecodeAsync(new CodecCodes(codebooks, expected.Length / codebooks, expected));
         Assert.Equal(reference.Length, fromReference.Samples.Length);
-        double error = AudioModels.RelativeRms(fromReference.Samples, reference);
+        double error = AudioModels.RelativeRms(fromReference.Samples.Span, reference);
         Assert.True(error < 1e-3, $"relative RMS {error}");
     }
 
@@ -47,7 +47,7 @@ public class EncodecTests
         var codes = await codec.EncodeAsync(new AudioBuffer(AudioModels.Floats("encodec_in.f32"), 24000), new AudioCodecOptions { Codebooks = 32 });
         var truncated = new CodecCodes(8, codes.Frames, codes.Values[..(8 * codes.Frames)]);
         var decoded = await codec.DecodeAsync(truncated);
-        double error = AudioModels.RelativeRms(decoded.Samples, AudioModels.Floats("encodec_dec_6.f32"));
+        double error = AudioModels.RelativeRms(decoded.Samples.Span, AudioModels.Floats("encodec_dec_6.f32"));
         Assert.True(error < 1e-3, $"relative RMS {error}");
     }
 }

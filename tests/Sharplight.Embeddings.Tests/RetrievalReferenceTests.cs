@@ -21,6 +21,17 @@ public class RetrievalReferenceTests
         { "splade-cocondenser-ensembledistil", "hf", "cpu" }, { "splade-cocondenser-ensembledistil", "hf", "vulkan" },
         { "splade-cocondenser-ensembledistil", "slm", "cpu" },
         { "Splade_PP_en_v1", "hf", "cpu" }, { "Splade_PP_en_v1", "hf", "vulkan" },
+        // DistilBERT + Router (inference-free SparseStaticEmbedding queries, double log1p).
+        { "opensearch-neural-sparse-encoding-doc-v3-distill", "hf", "cpu" }, { "opensearch-neural-sparse-encoding-doc-v3-distill", "hf", "vulkan" },
+        { "opensearch-neural-sparse-encoding-doc-v3-distill", "slm", "cpu" },
+        { "opensearch-neural-sparse-encoding-doc-v2-mini", "hf", "cpu" },
+        { "opensearch-neural-sparse-encoding-multilingual-v1", "hf", "cpu" }, { "opensearch-neural-sparse-encoding-multilingual-v1", "hf", "vulkan" },
+        // RoBERTa lm_head.
+        { "granite-embedding-30m-sparse", "hf", "cpu" }, { "granite-embedding-30m-sparse", "hf", "vulkan" },
+        // ModernBERT MLM head (decoder family).
+        { "splade-ettin-encoder-17m-gooaq", "hf", "cpu" }, { "splade-ettin-encoder-17m-gooaq", "hf", "vulkan" }, { "splade-ettin-encoder-17m-gooaq", "slm", "cpu" },
+        // Linkup SparseUp: logit shift, per-position top-k, prompts left out of the pooling, vocabulary folding.
+        { "linkup-sparseup-embed-v2", "hf", "cpu" }, { "linkup-sparseup-embed-v2", "hf", "vulkan" }, { "linkup-sparseup-embed-v2", "slm", "cpu" },
     };
 
     /// <summary>The loaded clients (once per model, format and device).</summary>
@@ -118,17 +129,42 @@ public class RetrievalReferenceTests
         var reference = Env.Reference(model);
         var m = Load<ISparseEmbedder>(model, format, device);
         var texts = reference.GetProperty("texts").EnumerateArray().Select(t => t.GetString()!).ToList();
-        var refTokens = reference.GetProperty("tokens").EnumerateArray().Select(Env.Ints).ToList();
-        for (int i = 0; i < texts.Count; i++)
+        var (minCos, maxError, nnz) = await CompareSparse(m, texts, reference.GetProperty("tokens"), reference.GetProperty("vectors"), query: false);
+        string summary = $"minCos={minCos:F6} maxErr={maxError:F5} nnz0={nnz}";
+        if (reference.TryGetProperty("query_vectors", out var queryVectors))
         {
-            Assert.True(m.Tokenize(texts[i]).SequenceEqual(refTokens[i]), $"text {i} tokenizes differently");
+            var (qCos, qError, qNnz) = await CompareSparse(m, texts, reference.GetProperty("query_tokens"), queryVectors, query: true);
+            summary += $" query minCos={qCos:F6} maxErr={qError:F5} nnz0={qNnz}";
+            minCos = Math.Min(minCos, qCos);
+            maxError = Math.Max(maxError, qError);
         }
 
-        var r = await m.EmbedAsync(texts, cancellationToken: TestContext.Current.CancellationToken);
+        Env.Summary[$"splade {model} {format} {device}"] = summary;
+        Assert.True(minCos > 0.999, $"min cosine similarity {minCos:F6}");
+        Assert.True(maxError < 0.02, $"max weight error {maxError:F5}");
+
+        // Pruning keeps the largest weights.
+        var pruned = await m.EmbedAsync([texts[0]], new SparseEmbeddingOptions { MaxEntries = 5 }, TestContext.Current.CancellationToken);
+        var full = await m.EmbedAsync([texts[0]], cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(full.Vectors[0].Top(5).Select(t => t.Index).Order(), pruned.Vectors[0].Indices);
+    }
+
+    private static async Task<(double MinCos, double MaxError, int Nnz0)> CompareSparse(ISparseEmbedder m, List<string> texts, System.Text.Json.JsonElement tokens,
+        System.Text.Json.JsonElement vectors, bool query)
+    {
+        var options = new SparseEmbeddingOptions { Query = query };
+        var refTokens = tokens.EnumerateArray().Select(Env.Ints).ToList();
+        for (int i = 0; i < texts.Count; i++)
+        {
+            var actualTokens = m.Tokenize(texts[i], options);
+            Assert.True(actualTokens.SequenceEqual(refTokens[i]), $"{(query ? "query" : "document")} {i} tokenizes differently: [{string.Join(",", actualTokens)}] vs [{string.Join(",", refTokens[i])}]");
+        }
+
+        var r = await m.EmbedAsync(texts, options, TestContext.Current.CancellationToken);
         double maxError = 0;
         double minCos = 1;
         int i0 = 0;
-        foreach (var e in reference.GetProperty("vectors").EnumerateArray())
+        foreach (var e in vectors.EnumerateArray())
         {
             var expected = new SparseVector(Env.Ints(e.GetProperty("indices")), Env.Floats(e.GetProperty("values")));
             var actual = r.Vectors[i0++];
@@ -140,12 +176,6 @@ public class RetrievalReferenceTests
             minCos = Math.Min(minCos, actual.Dot(expected) / Math.Sqrt(actual.Dot(actual) * expected.Dot(expected)));
         }
 
-        Env.Summary[$"splade {model} {format} {device}"] = $"minCos={minCos:F6} maxErr={maxError:F5} nnz0={r.Vectors[0].Count}";
-        Assert.True(minCos > 0.999, $"min cosine similarity {minCos:F6}");
-        Assert.True(maxError < 0.02, $"max weight error {maxError:F5}");
-
-        // Pruning keeps the largest weights.
-        var pruned = await m.EmbedAsync([texts[0]], new SparseEmbeddingOptions { MaxEntries = 5 }, TestContext.Current.CancellationToken);
-        Assert.Equal(r.Vectors[0].Top(5).Select(t => t.Index).Order(), pruned.Vectors[0].Indices);
+        return (minCos, maxError, r.Vectors[0].Count);
     }
 }

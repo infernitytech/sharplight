@@ -109,12 +109,21 @@ trailing commas allowed, sizes as bytes or `"2G"`):
 | `lazy` | models without their own `lazy` load on the first request instead of at startup |
 | `onDemand` | also serve the models of the registered `IHostedModelResolver` |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
-| `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type, CPU offload, reduced precision, block-scaled FP8 (`blockScaledFp8`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template |
+| `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
+| `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type, CPU offload, experts on disk (`expertsOnDisk`, `expertReadDepth`, `expertPredictionLayers`, below), matrix precision (`matrixPrecision`, below), reduced precision, block-scaled FP8 (`blockScaledFp8`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template |
 
 Per model: `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` with `task` = the task kind; optional for `embedding` /
 `reranker`, see above), `device`,
 `contextLength`, `batchTokens`, `slots`, `kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `auxiliary` (files by role),
-`lazy`, `pinned`, `cpuOffload`, `blockScaledFp8`, `idleTimeoutSeconds`, `workers` (segment workers for the later pipeline stages), `description`. `HostedModelSettings.Resolve` merges a model with the defaults.
+`lazy`, `pinned`, `cpuOffload`, `expertsOnDisk`, `expertCacheGiB`, `expertReadDepth`, `expertPredictionLayers`, `matrixPrecision`, `blockScaledFp8`, `idleTimeoutSeconds`, `workers` (segment workers for the later pipeline stages), `description`. `HostedModelSettings.Resolve` merges a model with the defaults.
+
+Typed load options (#497; `TaskLoadOptions` properties of the same names, the toggles named stay process-wide overrides):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `matrixPrecision` (defaults or per model) | `strict` | products of f32-weight matmuls, convolutions and attention: `strict` as accurate as f32, `fast` TF32-class accuracy for speed (opt-in), `full` f32-accurate activations on f16 / bf16 weights too. `SHARPLIGHT_MATRIX_PRECISION` overrides it |
+| `expertReadDepth` (defaults or per model) | reader's own | with `expertsOnDisk`: reads of experts in flight at most (32 with io_uring, 8 threads; the store widens it up to 64 on high-latency storage, a depth set here is kept). `SHARPLIGHT_EXPERT_READ_DEPTH` overrides it |
+| `expertPredictionLayers` (defaults or per model) | `1` | with `expertsOnDisk`: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 the next layer, 2 also the one after it (slow drives). `SHARPLIGHT_EXPERT_PREDICT` / `_AHEAD` override it |
 
 Engine defaults that changed on 2026-11-23 (all can be set back):
 
@@ -140,9 +149,11 @@ model's options: request callbacks, speculators, service defaults).
 
 | `device` | Placement |
 |---|---|
-| `auto` (default) | the GPU with the most free memory beyond the reserve, preferring one where a file-size estimate fits; the CPU when there is no GPU |
+| `auto` (default) | the GPU with the most free memory beyond the reserve, preferring one where a file-size estimate fits; discrete GPUs first: an integrated GPU (whose memory is system memory) is taken only when no discrete one could hold the model even with the host's other models unloaded, and never with CPU offload while there is a discrete GPU; the CPU when there is no GPU |
+| `gpu` | the preferred GPU (discrete first, then integrated) of the first available GPU provider |
+| `vulkan`, `cuda`, ... | the preferred device of that provider |
 | `cpu` | the CPU |
-| `0`, `1`, ... | the n-th device of the first available GPU provider |
+| `0`, `1`, ... | the n-th device of the first available GPU provider, in the provider's order (a Vulkan loader may list an integrated GPU first) |
 | `vulkan:1` | a device id (`provider:index`, as `DeviceInventory.Devices` lists them) |
 | `0,1` | the model is split over these devices in pipeline order, each weighted by its free memory beyond the reserve |
 
@@ -151,6 +162,8 @@ A model too large for this machine also takes **segment workers** on other machi
 run the later layers on their own copy of the model (`"workers": ["10.0.0.2:7070", "10.0.0.3:7070"]`; `sharplight serve --workers`). The
 workers' connections come from the `RemoteDevicePool` (`AddSharplightHosting()` registers it; `services.Configure<RemoteSegmentOptions>`
 sets TLS and timeouts); a worker failure fails the model's requests with `SegmentWorkerException` until the model is loaded again.
+Over workers, `"microBatches": 2` (or the defaults' `microBatches`, `sharplight serve --micro-batches 2`) splits a chat model's slots over two
+scheduler lanes whose steps overlap on the stages (decode micro-batches, multinode.md; benchmarks §217).
 
 The placement is decided each time a model loads, so `auto` follows the memory that is free at that moment. With `cpuOffload` a
 GPU placement gets the CPU as fallback for layers that do not fit. Chat models are sized exactly (`LlmModel.EstimateFootprint`);

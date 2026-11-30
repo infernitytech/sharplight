@@ -104,7 +104,7 @@ internal sealed class PeerLinks(ISegmentTransport transport, TimeSpan connectTim
         {
             var hello = new PayloadWriter().UInt32(SegmentProtocol.Magic).Int32(SegmentProtocol.Version).Byte(SegmentProtocol.PeerRole).String(name);
             link.Send(FrameKind.Hello, 0, hello.WrittenSpan);
-            var reply = Task.Run(link.Receive).WaitAsync(connectTimeout).GetAwaiter().GetResult();
+            var reply = TimedReceive.Receive(link, connectTimeout);
             try
             {
                 WorkerConnection.ReadHelloAck(reply, endpoint);

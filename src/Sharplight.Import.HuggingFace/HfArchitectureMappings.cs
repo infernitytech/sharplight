@@ -1,104 +1,113 @@
-using System.Collections.Concurrent;
+using System.Collections.Frozen;
 
 namespace Sharplight.Import.HuggingFace;
 
-/// <summary>Registry of <see cref="IHfArchitectureMapping"/>s keyed by HF <c>model_type</c> (case-insensitive).</summary>
+/// <summary>
+/// The built-in <see cref="IHfArchitectureMapping"/>s keyed by HF <c>model_type</c> (case-insensitive): an immutable table built once, not a
+/// registry. Mappings are part of the importer (internal); new model formats plug in as <c>IModelImporter</c>s through DI
+/// (<c>services.AddModelImporter&lt;T&gt;()</c>).
+/// </summary>
 internal static class HfArchitectureMappings
 {
-    private static readonly ConcurrentDictionary<string, IHfArchitectureMapping> s_byModelType = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly FrozenDictionary<string, IHfArchitectureMapping> s_byModelType = Build();
 
-    static HfArchitectureMappings()
+    /// <summary>The built-in mappings keyed by each of their <see cref="IHfArchitectureMapping.ModelTypes"/>; later entries win.</summary>
+    private static FrozenDictionary<string, IHfArchitectureMapping> Build()
     {
-        Register(new Qwen35HfMapping());
-        Register(new Qwen3VlHfMapping());
-        Register(new Qwen2VlHfMapping());
-        Register(new PaddleOcrVlHfMapping());
-        Register(new DeepseekOcrHfMapping());
-        Register(new Glm4vHfMapping());
-        Register(new Da3HfMapping());
-        Register(new RfDetrHfMapping());
-        Register(new HunyuanVlHfMapping());
-        Register(new CogVlmHfMapping());
-        Register(new NemotronHHfMapping());
-        Register(new GraniteHybridHfMapping());
-        Register(new ZayaHfMapping());
-        Register(new FalconH1HfMapping());
-        Register(new InklingHfMapping());
-        Register(new Inkling2HfMapping());
-        Register(new Mamba2HfMapping());
-        Register(new Lfm2HfMapping());
-        Register(new Lfm2VlHfMapping());
-        Register(new MiniCpmV46HfMapping());
-        Register(new Lfm3VlHfMapping());
-        Register(new InternVlHfMapping());
-        Register(new KimiVlHfMapping());
-        Register(new MiniMaxHfMapping());
-        Register(new MambaHfMapping());
-        Register(new LatentDecoderHfMapping());
-        Register(new DeepseekV4HfMapping());
-        Register(new Eagle3HfMapping());
-        Register(new Gemma4AssistantHfMapping());
-        Register(new PaliGemmaHfMapping());
-        Register(new LlavaPixtralHfMapping());
-        Register(new LlavaOneVision2HfMapping());
-        Register(new DecoderHfMapping());
-        Register(new EncoderHfMapping());
-        Register(new DebertaV2HfMapping());
-        Register(new VitHfMapping());
-        Register(new ClipHfMapping());
-        Register(new TimmResNetHfMapping());
-        Register(new ResNetHfMapping());
-        Register(new ConvNextHfMapping());
-        Register(new MbConvHfMapping());
-        Register(new DetrHfMapping());
-        Register(new RtDetrHfMapping());
-        Register(new PpDocLayoutHfMapping());
-        Register(new YolosHfMapping());
-        Register(new DepthAnythingHfMapping());
-        Register(new SegformerHfMapping());
-        Register(new BiRefNetHfMapping());
-        Register(new EncodecHfMapping());
-        Register(new ClapHfMapping());
-        Register(new MusicGenHfMapping());
-        Register(new DemucsHfMapping());
-        Register(new ChronosBoltHfMapping());
-        Register(new Chronos2HfMapping());
-        Register(new ChronosHfMapping());
-        Register(new TimesFmHfMapping());
-        Register(new TimesFm25HfMapping());
-        Register(new MoiraiHfMapping());
-        Register(new Moirai2HfMapping());
-        Register(new MoiraiMoeHfMapping());
-        Register(new DacHfMapping());
-        Register(new MimiHfMapping());
-        Register(new Qwen3TtsTokenizerHfMapping());
-        Register(new HiggsAudioTokenizerHfMapping());
-        Register(new OmniVoiceHfMapping());
-        Register(new Qwen3TtsHfMapping());
-        Register(new CsmHfMapping());
-        Register(new DiaHfMapping());
-        Register(new VibeVoiceHfMapping());
-        Register(new VibeVoiceAsrHfMapping());
-        Register(new Sam2HfMapping());
-        Register(new TrOcrHfMapping());
-        Register(new Florence2HfMapping());
-        Register(new T5HfMapping());
-        Register(new BartHfMapping());
-        Register(new WhisperHfMapping());
-        Register(new MoonshineHfMapping());
-        Register(new ParakeetHfMapping());
-        Register(new GigaAmHfMapping());
-        Register(new Wav2Vec2HfMapping());
-        Register(new CanaryHfMapping());
-        Register(new CohereAsrHfMapping());
-        Register(new Qwen3AsrHfMapping());
-        Register(new VoxtralHfMapping());
-        Register(new VoxtralRealtimeHfMapping());
-        Register(new NemotronAsrHfMapping());
+        var table = new Dictionary<string, IHfArchitectureMapping>(StringComparer.OrdinalIgnoreCase);
+        Register(table, new Qwen35HfMapping());
+        Register(table, new Qwen3VlHfMapping());
+        Register(table, new Qwen2VlHfMapping());
+        Register(table, new PaddleOcrVlHfMapping());
+        Register(table, new DeepseekOcrHfMapping());
+        Register(table, new Glm4vHfMapping());
+        Register(table, new Da3HfMapping());
+        Register(table, new VggtHfMapping());
+        Register(table, new RfDetrHfMapping());
+        Register(table, new HunyuanVlHfMapping());
+        Register(table, new CogVlmHfMapping());
+        Register(table, new NemotronHHfMapping());
+        Register(table, new GraniteHybridHfMapping());
+        Register(table, new ZayaHfMapping());
+        Register(table, new FalconH1HfMapping());
+        Register(table, new InklingHfMapping());
+        Register(table, new Inkling2HfMapping());
+        Register(table, new Mamba2HfMapping());
+        Register(table, new Lfm2HfMapping());
+        Register(table, new Lfm2VlHfMapping());
+        Register(table, new MiniCpmV46HfMapping());
+        Register(table, new Lfm3VlHfMapping());
+        Register(table, new InternVlHfMapping());
+        Register(table, new KimiVlHfMapping());
+        Register(table, new MiniMaxHfMapping());
+        Register(table, new MambaHfMapping());
+        Register(table, new LatentDecoderHfMapping());
+        Register(table, new DeepseekV4HfMapping());
+        Register(table, new Eagle3HfMapping());
+        Register(table, new Gemma4AssistantHfMapping());
+        Register(table, new PaliGemmaHfMapping());
+        Register(table, new LlavaPixtralHfMapping());
+        Register(table, new LlavaOneVision2HfMapping());
+        Register(table, new DecoderHfMapping());
+        Register(table, new EncoderHfMapping());
+        Register(table, new DebertaV2HfMapping());
+        Register(table, new VitHfMapping());
+        Register(table, new ClipHfMapping());
+        Register(table, new TimmResNetHfMapping());
+        Register(table, new ResNetHfMapping());
+        Register(table, new ConvNextHfMapping());
+        Register(table, new MbConvHfMapping());
+        Register(table, new DetrHfMapping());
+        Register(table, new RtDetrHfMapping());
+        Register(table, new PpDocLayoutHfMapping());
+        Register(table, new YolosHfMapping());
+        Register(table, new DepthAnythingHfMapping());
+        Register(table, new SegformerHfMapping());
+        Register(table, new BiRefNetHfMapping());
+        Register(table, new EncodecHfMapping());
+        Register(table, new ClapHfMapping());
+        Register(table, new MusicGenHfMapping());
+        Register(table, new DemucsHfMapping());
+        Register(table, new ChronosBoltHfMapping());
+        Register(table, new Chronos2HfMapping());
+        Register(table, new ChronosHfMapping());
+        Register(table, new TimesFmHfMapping());
+        Register(table, new TimesFm25HfMapping());
+        Register(table, new MoiraiHfMapping());
+        Register(table, new Moirai2HfMapping());
+        Register(table, new MoiraiMoeHfMapping());
+        Register(table, new DacHfMapping());
+        Register(table, new MimiHfMapping());
+        Register(table, new Qwen3TtsTokenizerHfMapping());
+        Register(table, new HiggsAudioTokenizerHfMapping());
+        Register(table, new OmniVoiceHfMapping());
+        Register(table, new Qwen3TtsHfMapping());
+        Register(table, new CsmHfMapping());
+        Register(table, new DiaHfMapping());
+        Register(table, new VibeVoiceHfMapping());
+        Register(table, new VibeVoiceAsrHfMapping());
+        Register(table, new Sam2HfMapping());
+        Register(table, new TrOcrHfMapping());
+        Register(table, new Florence2HfMapping());
+        Register(table, new T5HfMapping());
+        Register(table, new BartHfMapping());
+        Register(table, new WhisperHfMapping());
+        Register(table, new MoonshineHfMapping());
+        Register(table, new ParakeetHfMapping());
+        Register(table, new GigaAmHfMapping());
+        Register(table, new Wav2Vec2HfMapping());
+        Register(table, new CanaryHfMapping());
+        Register(table, new CohereAsrHfMapping());
+        Register(table, new Qwen3AsrHfMapping());
+        Register(table, new VoxtralHfMapping());
+        Register(table, new VoxtralRealtimeHfMapping());
+        Register(table, new NemotronAsrHfMapping());
         foreach (var family in DecoderFamilies())
         {
-            Register(family);
+            Register(table, family);
         }
+
+        return table.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>The decoder-only families that map onto the canonical decoder through <see cref="HfDecoderFamilyMapping"/>.</summary>
@@ -173,16 +182,15 @@ internal static class HfArchitectureMappings
         yield return new AionInstructHfMapping();
     }
 
-    /// <summary>Registers <paramref name="mapping"/> for each of its model types; later registrations win.</summary>
-    public static void Register(IHfArchitectureMapping mapping)
+    private static void Register(Dictionary<string, IHfArchitectureMapping> table, IHfArchitectureMapping mapping)
     {
         foreach (var modelType in mapping.ModelTypes)
         {
-            s_byModelType[modelType] = mapping;
+            table[modelType] = mapping;
         }
     }
 
-    /// <summary>Every registered mapping once.</summary>
+    /// <summary>Every built-in mapping once.</summary>
     public static IEnumerable<IHfArchitectureMapping> All => s_byModelType.Values.Distinct();
 
     /// <summary>The mapping for a <c>model_type</c>, or null.</summary>

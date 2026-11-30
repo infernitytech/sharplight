@@ -17,6 +17,9 @@ internal sealed record FeedOverlayPackage
     /// <summary>Languages (ISO 639-1).</summary>
     public IReadOnlyList<string> Languages { get; init; } = [];
 
+    /// <summary>Informal quality and speed hints (a package entry overrides its model's field by field), or <see langword="null"/>.</summary>
+    public PackageRatings? Ratings { get; init; }
+
     /// <summary>Whether listings show the package.</summary>
     public bool Listed { get; init; } = true;
 }

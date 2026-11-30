@@ -64,6 +64,9 @@ internal sealed unsafe partial class AttentionOp : CpuOp
 
     public override string Name => (_offsetScalar is null ? "Attention" : "CachedAttention") + (_tiledLanes > 0 ? ".tiled" : "");
 
+    /// <summary>Cache types, rows and strides, and the last run's key range and split count (per-instance profile, #369).</summary>
+    public override string Detail => $"T={_t} past={_past} k {_k.Type} {_k.Dims[0]}x{_k.Dims[1]}x{_k.Dims[2]} s{_k.Strides[0]}/{_k.Strides[1]} splits {_splits}";
+
     public AttentionOp(TRef q, TRef k, TRef v, TRef? mask, TRef y, float scale, string? offsetScalar, bool causal, int window = 0, float softcap = 0f,
         TRef? rows = null, int slots = 1, TRef? sinks = null, TRef? spans = null, int valueDims = 0, int chunk = 0, float[]? alibiSlopes = null,
         KvPages? pages = null, float[]? positionBias = null, int positionBiasRange = 0, TRef? selection = null, CompressedKv? compressed = null, long sequenceRows = 0, long sequenceKeys = 0,

@@ -27,6 +27,7 @@ internal static unsafe partial class IntGemm
         }
 
         int steps = p.Group / 4;
+        bool offsets = p.Layout == IntGemmChunkLayout.Offsets;
         sbyte* aq = (sbyte*)p.Aq;
         sbyte* bq = (sbyte*)p.Bq;
         for (int g = 0; g < p.Groups; g++)
@@ -50,11 +51,18 @@ internal static unsafe partial class IntGemm
             float* dx = p.Adx + g * MR;
             float* gs = p.Ags + g * MR;
             var wa = Vector128.Load(p.Ba + g * nr);
-            var wb = Vector128.Load(p.Bb + g * nr);
-            f0 = SdotGroup(i0, wa, wb, dx[0], gs[0], f0);
-            f1 = SdotGroup(i1, wa, wb, dx[1], gs[1], f1);
-            f2 = SdotGroup(i2, wa, wb, dx[2], gs[2], f2);
-            f3 = SdotGroup(i3, wa, wb, dx[3], gs[3], f3);
+            f0 = SdotScale(i0, wa, dx[0], f0);
+            f1 = SdotScale(i1, wa, dx[1], f1);
+            f2 = SdotScale(i2, wa, dx[2], f2);
+            f3 = SdotScale(i3, wa, dx[3], f3);
+            if (offsets)
+            {
+                var wb = Vector128.Load(p.Bb + g * nr);
+                f0 = Vec128.MultiplyAdd(wb, Vector128.Create(gs[0]), f0);
+                f1 = Vec128.MultiplyAdd(wb, Vector128.Create(gs[1]), f1);
+                f2 = Vec128.MultiplyAdd(wb, Vector128.Create(gs[2]), f2);
+                f3 = Vec128.MultiplyAdd(wb, Vector128.Create(gs[3]), f3);
+            }
         }
 
         f0.Store(c);
@@ -86,6 +94,7 @@ internal static unsafe partial class IntGemm
         }
 
         int steps = p.Group / 4;
+        bool offsets = p.Layout == IntGemmChunkLayout.Offsets;
         sbyte* aq = (sbyte*)p.Aq;
         sbyte* bq = (sbyte*)p.Bq;
         for (int g = 0; g < p.Groups; g++)
@@ -119,16 +128,31 @@ internal static unsafe partial class IntGemm
             float* gs = p.Ags + g * MR;
             var a0 = Vector128.Load(p.Ba + g * nr);
             var a1 = Vector128.Load(p.Ba + g * nr + 4);
-            var w0 = Vector128.Load(p.Bb + g * nr);
-            var w1 = Vector128.Load(p.Bb + g * nr + 4);
-            f00 = SdotGroup(i00, a0, w0, dx[0], gs[0], f00);
-            f01 = SdotGroup(i01, a1, w1, dx[0], gs[0], f01);
-            f10 = SdotGroup(i10, a0, w0, dx[1], gs[1], f10);
-            f11 = SdotGroup(i11, a1, w1, dx[1], gs[1], f11);
-            f20 = SdotGroup(i20, a0, w0, dx[2], gs[2], f20);
-            f21 = SdotGroup(i21, a1, w1, dx[2], gs[2], f21);
-            f30 = SdotGroup(i30, a0, w0, dx[3], gs[3], f30);
-            f31 = SdotGroup(i31, a1, w1, dx[3], gs[3], f31);
+            f00 = SdotScale(i00, a0, dx[0], f00);
+            f01 = SdotScale(i01, a1, dx[0], f01);
+            f10 = SdotScale(i10, a0, dx[1], f10);
+            f11 = SdotScale(i11, a1, dx[1], f11);
+            f20 = SdotScale(i20, a0, dx[2], f20);
+            f21 = SdotScale(i21, a1, dx[2], f21);
+            f30 = SdotScale(i30, a0, dx[3], f30);
+            f31 = SdotScale(i31, a1, dx[3], f31);
+            if (offsets)
+            {
+                var w0 = Vector128.Load(p.Bb + g * nr);
+                var w1 = Vector128.Load(p.Bb + g * nr + 4);
+                var s0 = Vector128.Create(gs[0]);
+                var s1 = Vector128.Create(gs[1]);
+                var s2 = Vector128.Create(gs[2]);
+                var s3 = Vector128.Create(gs[3]);
+                f00 = Vec128.MultiplyAdd(w0, s0, f00);
+                f01 = Vec128.MultiplyAdd(w1, s0, f01);
+                f10 = Vec128.MultiplyAdd(w0, s1, f10);
+                f11 = Vec128.MultiplyAdd(w1, s1, f11);
+                f20 = Vec128.MultiplyAdd(w0, s2, f20);
+                f21 = Vec128.MultiplyAdd(w1, s2, f21);
+                f30 = Vec128.MultiplyAdd(w0, s3, f30);
+                f31 = Vec128.MultiplyAdd(w1, s3, f31);
+            }
         }
 
         f00.Store(c);
@@ -141,11 +165,13 @@ internal static unsafe partial class IntGemm
         f31.Store(c + 3 * ldc + 4);
     }
 
-    /// <summary>One group of one row: <c>acc + float(sums) · a · dx + b · groupSum</c>, in the x86 tiles' order.</summary>
+    /// <summary>
+    /// One group of one row: <c>acc + float(sums) · a · dx</c> (the offset term <c>b · groupSum</c> follows where the chunk has
+    /// offsets), in the x86 tiles' order.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<float> SdotGroup(Vector128<int> sums, Vector128<float> a, Vector128<float> b, float dx, float groupSum, Vector128<float> acc)
+    private static Vector128<float> SdotScale(Vector128<int> sums, Vector128<float> a, float dx, Vector128<float> acc)
     {
-        acc = Vec128.MultiplyAdd(Vector128.ConvertToSingle(sums), a * Vector128.Create(dx), acc);
-        return Vec128.MultiplyAdd(b, Vector128.Create(groupSum), acc);
+        return Vec128.MultiplyAdd(Vector128.ConvertToSingle(sums), a * Vector128.Create(dx), acc);
     }
 }

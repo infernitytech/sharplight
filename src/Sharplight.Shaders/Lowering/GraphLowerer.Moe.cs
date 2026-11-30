@@ -234,7 +234,7 @@ public sealed partial class GraphLowerer
     /// <summary>Whether the expert products of <paramref name="w"/> (inner size <paramref name="k"/>) run the tensor-core grouped GEMM.</summary>
     private bool MoeTensorCoreGemm(TensorRef w, long k)
         => !DiagnosticSwitches.MoeNoCoop && (_opt.Has(DeviceFeatures.MatrixF16) || SmallFragments) && _opt.Has(DeviceFeatures.Float16) && _opt.SubgroupSize == 32
-           && k % 32 == 0 && (w.Type != DataType.F32 || HalfActivations);
+           && k % 32 == 0 && (w.Type != DataType.F32 || HalfActivations) && !FullPrecisionWeights(w.Type);
 
     /// <summary>
     /// Two expert products of the same activations and routing (gate / up) whose outputs only feed one elementwise group, which
@@ -514,7 +514,21 @@ public sealed partial class GraphLowerer
         LowerElementwise(group, [summed]);
         _launchCondition = beforeGroup;
         LowerNodeOp(permute);
-        LowerNodeOp(reduce);
+        var view = _slotSums.Keys.FirstOrDefault(v => v.Producer is { } reshape && reshape.Inputs[0] == reduce.Output);
+        if (view is not null && ys.IsDense && ys.Type == DataType.F32)
+        {
+            // The sum's one reader adds the slots itself; their rows must outlive this unit.
+            Produce(reduce.Output);
+            var condition = _launchCondition;
+            TensorRef Slot(long s) => ys with { ByteOffset = ys.ByteOffset + s * ys.Strides[1] * 4, Shape = [ys.Shape[0], ys.Shape[2]], Strides = [ys.Strides[0], ys.Strides[2]] };
+            _slotSums[view] = new SlotSumSource([.. Enumerable.Range(0, (int)ys.Shape[1]).Select(s => Slot(s))], b => condition?.Invoke(b) ?? true);
+            _lastUse[RootOf(summed)] = Math.Max(_lastUse[RootOf(summed)], _lastUse[RootOf(view)]);
+        }
+        else
+        {
+            LowerNodeOp(reduce);
+        }
+
         _launchCondition = outer;
     }
 
@@ -878,7 +892,8 @@ public sealed partial class GraphLowerer
                 // The dual product's sorted f16 store for the down projection (switched on by it, see MoeSortedStore), on gemm_cm2 and
                 // on the hand-written grouped GEMM.
                 MoeSortedStore? store = null;
-                if (isDual && DiagnosticSwitches.MoeSortedStore && DiagnosticSwitches.MoeSortedHalfActivations && d.Y.IsDense
+                // Not with collected input statistics: the down projection's statistics read the f32 rows.
+                if (isDual && DiagnosticSwitches.MoeSortedStore && DiagnosticSwitches.MoeSortedHalfActivations && d.Y.IsDense && _opt.MatMulInputStatistics is null
                     && dualN % 2 == 0 && d.Nodes.Length > 0 && d.Nodes[^1].Output is { } storedOutput && _refs.TryGetValue(storedOutput, out var spill)
                     && spill.Buffer == d.Y.Buffer && spill.ByteOffset == d.Y.ByteOffset)
                 {

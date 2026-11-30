@@ -22,6 +22,14 @@ internal static class TestHost
     /// <summary>The execution providers (Vulkan, then CPU).</summary>
     public static ExecutionProviderCatalog Providers => Services.GetRequiredService<ExecutionProviderCatalog>();
 
+    /// <summary>The device the GPU tests open: the first discrete GPU of <paramref name="provider"/>, else its first device, or null.</summary>
+    /// <param name="provider">The provider (<c>SHARPLIGHT_VK_DEVICES</c> / <c>CUDA_VISIBLE_DEVICES</c> restrict what it lists).</param>
+    public static DeviceInfo? DefaultDevice(IExecutionProvider provider)
+    {
+        var devices = provider.GetDevices();
+        return devices.FirstOrDefault(device => device.Kind == DeviceKind.DiscreteGpu) ?? devices.FirstOrDefault();
+    }
+
     /// <summary>Converts models to packages.</summary>
     public static ModelConverter Converter => Services.GetRequiredService<ModelConverter>();
 }

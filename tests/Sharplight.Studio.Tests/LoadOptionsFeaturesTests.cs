@@ -195,6 +195,25 @@ public sealed class LoadOptionsFeaturesTests
     }
 
     [Fact]
+    public async Task MatrixPrecisionAndExpertReads_ReachTheRequest()
+    {
+        using var services = new TestServices();
+        var panel = await OpenAsync(services);
+        var settings = panel.ToRequest().Settings;
+        Assert.Equal(Sharplight.Runtime.MatrixPrecision.Strict, settings.MatrixPrecision);
+        Assert.Null(settings.ExpertReadDepth);
+        Assert.Equal(1, settings.ExpertPredictionLayers);
+
+        panel.MatrixPrecision = panel.MatrixPrecisionChoices.Single(choice => choice.Value == Sharplight.Runtime.MatrixPrecision.Fast);
+        panel.ExpertReadDepth = 24;
+        panel.ExpertPredictionLayers = 2;
+        settings = panel.ToRequest().Settings;
+        Assert.Equal(Sharplight.Runtime.MatrixPrecision.Fast, settings.MatrixPrecision);
+        Assert.Equal(24, settings.ExpertReadDepth);
+        Assert.Equal(2, settings.ExpertPredictionLayers);
+    }
+
+    [Fact]
     public async Task TaskModels_DoNotProbeWeights_OrShowTheLanguageModelOptions()
     {
         using var services = new TestServices();

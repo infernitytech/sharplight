@@ -27,21 +27,24 @@ public sealed class DeviceInventory : IDisposable
         _devices = new(Discover);
     }
 
-    /// <summary>Every device of every available provider, GPUs first; providers that fail to enumerate are skipped.</summary>
+    /// <summary>
+    /// Every device of every available provider, GPUs first and otherwise in the providers' order (which indices refer to, so an integrated
+    /// GPU may come before a discrete one); providers that fail to enumerate are skipped.
+    /// </summary>
     public IReadOnlyList<HostDevice> Devices => _devices.Value;
 
     /// <summary>The devices opened so far.</summary>
     public IReadOnlyList<IComputeDevice> OpenedDevices => _pool.Devices;
 
     /// <summary>
-    /// The CPU device: the device of the <c>cpu</c> provider (<c>CpuExecutionProvider.ProviderName</c>), else the first non-GPU device;
+    /// The CPU device: the device of the <c>cpu</c> provider (<c>CpuProvider.ProviderName</c>), else the first non-GPU device;
     /// null when there is none. Software Vulkan devices (Mesa's llvmpipe) report <see cref="DeviceKind.Cpu"/> and are listed before
     /// the CPU provider, so the first non-GPU device alone would pick them over the much faster native CPU path.
     /// </summary>
     public HostDevice? Cpu => Devices.FirstOrDefault(device => device.Provider.Name == CpuProviderName)
         ?? Devices.FirstOrDefault(device => !device.IsGpu);
 
-    /// <summary>The name of the native CPU provider (<c>CpuExecutionProvider.ProviderName</c>; Hosting does not reference it).</summary>
+    /// <summary>The name of the native CPU provider (<c>CpuProvider.ProviderName</c>; Hosting does not reference it).</summary>
     internal const string CpuProviderName = "cpu";
 
     /// <summary>Opens <paramref name="device"/> (once; later calls return the same instance).</summary>
@@ -50,12 +53,18 @@ public sealed class DeviceInventory : IDisposable
     public IComputeDevice Open(HostDevice device)
     {
         ArgumentNullException.ThrowIfNull(device);
-        var options = new DeviceOptions { MemoryBudget = device.IsGpu ? _options.Budget : null };
+        var options = new DeviceOptions { MemoryBudget = device.IsGpu ? _options.Budget : null, Threads = device.IsGpu ? null : _options.CpuThreads };
         foreach (var feature in _options.DisabledFeatures)
         {
             options.DisabledFeatures.Add(feature);
         }
 
+        foreach (var (name, value) in _options.FeatureToggles)
+        {
+            options.FeatureToggles[name] = value;
+        }
+
+        FeatureToggles.Apply(_options.FeatureToggles);
         return _pool.Open(device.Provider, device.Info, options);
     }
 
@@ -91,6 +100,12 @@ public sealed class DeviceInventory : IDisposable
             return Cpu ?? throw new InvalidOperationException("The CPU provider is not available.");
         }
 
+        if (part.Equals(DeviceSpecifications.Gpu, StringComparison.OrdinalIgnoreCase))
+        {
+            var first = Devices.FirstOrDefault(device => device.IsGpu) ?? throw new InvalidOperationException($"Device '{part}': no GPU is available (use 'cpu').");
+            return Preferred(first.Provider.Name);
+        }
+
         if (int.TryParse(part, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int index))
         {
             var gpus = Devices.Where(device => device.IsGpu).ToList();
@@ -104,8 +119,12 @@ public sealed class DeviceInventory : IDisposable
         }
 
         return Devices.FirstOrDefault(device => device.Id.Equals(part, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException($"Device '{part}' is neither 'auto', 'cpu', a GPU index nor an available device id ({string.Join(", ", Devices.Select(device => device.Id))}).");
+            ?? Preferred(part)
+            ?? throw new InvalidOperationException($"Device '{part}' is neither 'auto', 'gpu', 'cpu', a GPU index, an available provider nor an available device id ({string.Join(", ", Devices.Select(device => device.Id))}).");
     }
+
+    private HostDevice? Preferred(string provider)
+        => Devices.Where(device => device.Provider.Name.Equals(provider, StringComparison.OrdinalIgnoreCase)).MinBy(device => DevicePreference.Rank(device.Info.Kind));
 
     /// <summary>Closes every opened device.</summary>
     public void Dispose() => _pool.Dispose();

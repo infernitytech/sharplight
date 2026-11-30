@@ -137,7 +137,7 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
                 samples.AddRange(patch.Audio);
             }
 
-            return new AudioBuffer([.. samples], SampleRate);
+            return new AudioBuffer(samples.ToArray(), SampleRate);
         }, cancellationToken).ConfigureAwait(false);
         return new SpeechSynthesisResult(audio, options?.Voice ?? "");
     }
@@ -160,14 +160,14 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
                 pending.AddRange(generation.Current.Audio);
                 if (++patches % StreamPatches == 0)
                 {
-                    yield return new AudioBuffer([.. pending], SampleRate);
+                    yield return new AudioBuffer(pending.ToArray(), SampleRate);
                     pending.Clear();
                 }
             }
 
             if (pending.Count > 0)
             {
-                yield return new AudioBuffer([.. pending], SampleRate);
+                yield return new AudioBuffer(pending.ToArray(), SampleRate);
             }
         }
         finally

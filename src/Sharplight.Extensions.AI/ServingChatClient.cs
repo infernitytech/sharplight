@@ -32,11 +32,21 @@ public sealed class ServingChatClient : IChatClient
     /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the prefix-cache partition of one call (a string).</summary>
     public const string CachePartitionProperty = "sharplight.cache_partition";
 
-    /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the prefix-cache salt of one call (a string, see <see cref="GenerationRequest.CacheSalt"/>).</summary>
+    /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the prefix-cache salt of one call (a string, see <see cref="Sharplight.Llm.Serving.GenerationRequest.CacheSalt"/>).</summary>
     public const string CacheSaltProperty = "sharplight.cache_salt";
 
     /// <summary><see cref="ChatOptions.AdditionalProperties"/> key overriding the priority of one call (an int).</summary>
     public const string PriorityProperty = "sharplight.priority";
+
+    /// <summary>
+    /// <see cref="ChatOptions.AdditionalProperties"/> key (a bool): <see langword="true"/> turns thinking on at the model's own default
+    /// effort (e.g. Raon-1: high) instead of naming an effort. It applies while <see cref="ChatOptions.Reasoning"/> is unset or carries
+    /// <see cref="ReasoningEffort.Medium"/> (the placeholder for clients that only understand an effort); any other effort wins.
+    /// </summary>
+    public const string ReasoningModelDefaultProperty = "sharplight.reasoning_model_default";
+
+    // Tool results go into the prompt: compact, unlike AIJsonUtilities.DefaultOptions (indented).
+    private static readonly JsonSerializerOptions CompactJson = new(AIJsonUtilities.DefaultOptions) { WriteIndented = false };
 
     private readonly ModelService _service;
     private readonly ServingChatClientOptions _options;
@@ -89,40 +99,9 @@ public sealed class ServingChatClient : IChatClient
         var run = _service.StartChat(request, cancellationToken);
         await foreach (var chat in run.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
-            if (chat.Content is { } text)
+            if (ToUpdate(chat, Update) is { } update)
             {
-                yield return Update([new TextContent(text)]);
-            }
-            else if (chat.Reasoning is { } reasoning)
-            {
-                yield return Update([new TextReasoningContent(reasoning)]);
-            }
-            else if (chat.ToolCall is { } call)
-            {
-                yield return Update([ChatOutputContents.From(call)]);
-            }
-            else if (chat.Finish is { } finish)
-            {
-                if (finish is ServingFinishReason.Error or ServingFinishReason.Timeout)
-                {
-                    throw new InvalidOperationException(chat.Error ?? $"Generation ended with {finish}.");
-                }
-
-                var usage = chat.Usage ?? default;
-                var final = Update([new UsageContent(new UsageDetails
-                {
-                    InputTokenCount = usage.PromptTokens,
-                    OutputTokenCount = usage.CompletionTokens,
-                    TotalTokenCount = usage.TotalTokens,
-                    CachedInputTokenCount = usage.CachedTokens,
-                })]);
-                final.FinishReason = finish switch
-                {
-                    ServingFinishReason.Length => MeaiFinishReason.Length,
-                    ServingFinishReason.ToolCalls => MeaiFinishReason.ToolCalls,
-                    _ => MeaiFinishReason.Stop,
-                };
-                yield return final;
+                yield return update;
             }
         }
     }
@@ -158,10 +137,95 @@ public sealed class ServingChatClient : IChatClient
         // The service and its engine belong to the caller.
     }
 
+    /// <summary>
+    /// The update of one engine event, with every part the event carries (reasoning, text, tool call, usage, finish reason) so none is
+    /// lost; null for events without any (e.g. logprobs only). Internal for tests.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The event reports an error or a timeout.</exception>
+    internal static ChatResponseUpdate? ToUpdate(ChatEvent chat, Func<IList<AIContent>, ChatResponseUpdate> create)
+    {
+        if (chat.Error is not null || chat.Finish is ServingFinishReason.Error or ServingFinishReason.Timeout)
+        {
+            throw new InvalidOperationException(chat.Error ?? $"Generation ended with {chat.Finish}.");
+        }
+
+        var contents = new List<AIContent>();
+        if (!string.IsNullOrEmpty(chat.Reasoning))
+        {
+            contents.Add(new TextReasoningContent(chat.Reasoning));
+        }
+
+        if (!string.IsNullOrEmpty(chat.Content))
+        {
+            contents.Add(new TextContent(chat.Content));
+        }
+
+        if (chat.ToolCall is { } call)
+        {
+            contents.Add(ChatOutputContents.From(call));
+        }
+
+        if (chat.Usage is not null || chat.Finish is not null)
+        {
+            var usage = chat.Usage ?? default;
+            contents.Add(new UsageContent(new UsageDetails
+            {
+                InputTokenCount = usage.PromptTokens,
+                OutputTokenCount = usage.CompletionTokens,
+                TotalTokenCount = usage.TotalTokens,
+                CachedInputTokenCount = usage.CachedTokens,
+            }));
+        }
+
+        if (contents.Count == 0)
+        {
+            return null;
+        }
+
+        var update = create(contents);
+        update.FinishReason = chat.Finish switch
+        {
+            null => null,
+            ServingFinishReason.Length => MeaiFinishReason.Length,
+            ServingFinishReason.ToolCalls => MeaiFinishReason.ToolCalls,
+            _ => MeaiFinishReason.Stop,
+        };
+        return update;
+    }
+
+    /// <summary>
+    /// The engine's thinking switch and effort name of a call: models that steer by effort (Raon-1) take its name, others only see the
+    /// switch; <see cref="ReasoningModelDefaultProperty"/> turns thinking on and leaves the effort to the model. Internal for tests.
+    /// </summary>
+    internal static (bool? EnableThinking, string? ReasoningEffort) Reasoning(ChatOptions? options)
+    {
+        var effort = options?.Reasoning?.Effort;
+        if (effort is null or ReasoningEffort.Medium
+            && options?.AdditionalProperties?.TryGetValue(ReasoningModelDefaultProperty, out var flag) == true && flag is true)
+        {
+            return (true, null);
+        }
+
+        return (effort switch
+        {
+            null => null,
+            ReasoningEffort.None => false,
+            _ => true,
+        }, effort switch
+        {
+            ReasoningEffort.None => "none",
+            ReasoningEffort.Low => "low",
+            ReasoningEffort.Medium => "medium",
+            ReasoningEffort.High => "high",
+            ReasoningEffort.ExtraHigh => "xhigh",
+            _ => null,
+        });
+    }
+
     /// <summary>The serving request of one call (internal for tests).</summary>
     internal ChatRequest CreateRequest(IEnumerable<ChatMessage> messages, ChatOptions? options)
     {
-        var turns = messages.Select(ToTurn).ToList();
+        var turns = messages.SelectMany(ToTurns).ToList();
         if (_options.DefaultSystemPrompt is { } system && !turns.Any(turn => turn.Role == "system"))
         {
             turns.Insert(0, new ChatTurn("system", system));
@@ -185,6 +249,7 @@ public sealed class ServingChatClient : IChatClient
             RequiredChatToolMode => (ToolChoiceMode.Required, null),
             _ => (ToolChoiceMode.Auto, null),
         };
+        var (thinking, effort) = Reasoning(options);
         return new ChatRequest
         {
             Messages = turns,
@@ -205,22 +270,8 @@ public sealed class ServingChatClient : IChatClient
             CacheSalt = Property<string>(options, CacheSaltProperty) ?? _options.CacheSalt,
             Priority = options?.AdditionalProperties?.TryGetValue(PriorityProperty, out var priority) == true && priority is int value ? value : _options.Priority,
             Timeout = _options.Timeout,
-            EnableThinking = options?.Reasoning?.Effort switch
-            {
-                null => null,
-                ReasoningEffort.None => false,
-                _ => true,
-            },
-            // Models that steer by effort (Raon-1) take its name; others only see the thinking switch.
-            ReasoningEffort = options?.Reasoning?.Effort switch
-            {
-                ReasoningEffort.None => "none",
-                ReasoningEffort.Low => "low",
-                ReasoningEffort.Medium => "medium",
-                ReasoningEffort.High => "high",
-                ReasoningEffort.ExtraHigh => "xhigh",
-                _ => null,
-            },
+            EnableThinking = thinking,
+            ReasoningEffort = effort,
         };
     }
 
@@ -228,13 +279,27 @@ public sealed class ServingChatClient : IChatClient
         where T : class
         => options?.AdditionalProperties?.TryGetValue(key, out var value) == true ? value as T : null;
 
+    // A tool message can carry several results (parallel tool calls): each becomes its own "tool" turn, in order.
+    private static IEnumerable<ChatTurn> ToTurns(ChatMessage message)
+    {
+        if (message.Role == ChatRole.Tool)
+        {
+            var results = message.Contents.OfType<FunctionResultContent>().ToList();
+            if (results.Count > 0)
+            {
+                return results.Select(result => new ChatTurn("tool", ResultText(result.Result), ToolCallId: result.CallId));
+            }
+        }
+
+        return [ToTurn(message)];
+    }
+
     private static ChatTurn ToTurn(ChatMessage message)
     {
         string text = string.Concat(message.Contents.OfType<TextContent>().Select(content => content.Text));
         if (message.Role == ChatRole.Tool)
         {
-            var result = message.Contents.OfType<FunctionResultContent>().FirstOrDefault();
-            return new ChatTurn("tool", result is null ? text : ResultText(result.Result), ToolCallId: result?.CallId);
+            return new ChatTurn("tool", text);
         }
 
         if (message.Role == ChatRole.Assistant)
@@ -271,6 +336,20 @@ public sealed class ServingChatClient : IChatClient
         null => "",
         string text => text,
         JsonElement element => element.ValueKind == JsonValueKind.String ? element.GetString()! : element.GetRawText(),
-        _ => result.ToString() ?? "",
+        _ => SerializedResult(result),
     };
+
+    // Other results as JSON (as FunctionInvokingChatClient and the OpenAI wire format carry them); types the JSON options cannot
+    // describe (trimmed or AOT apps without metadata for them) fall back to their text.
+    private static string SerializedResult(object result)
+    {
+        try
+        {
+            return JsonSerializer.Serialize(result, CompactJson.GetTypeInfo(result.GetType()));
+        }
+        catch (NotSupportedException)
+        {
+            return result.ToString() ?? "";
+        }
+    }
 }

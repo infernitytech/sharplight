@@ -43,9 +43,9 @@ public sealed partial class GraphLowerer
     /// Use the workgroup-scope matrix GEMM (<see cref="DeviceFeatures.MatrixWorkgroup"/>) for prefill matmuls when the
     /// device has it. Off by default: on the drivers measured so far (NVIDIA Blackwell, 2026) the kernel-staged
     /// gemm_cm2 is as fast for f16 weights and ~1.5x faster for q8_0, whose decode-on-load is per element.
-    /// Defaults to true only when <c>SHARPLIGHT_GEMM_NV2=1</c> is set. Process-wide; set before lowering.
+    /// <see cref="MatMulKernelOptions.PreferWorkgroupMatrixGemm"/> of the compilation turns it on; without it, <c>SHARPLIGHT_GEMM_NV2=1</c>.
     /// </summary>
-    public static bool PreferWorkgroupMatrixGemm { get; set; } = DiagnosticSwitches.WorkgroupMatrixGemm;
+    private bool PreferWorkgroupMatrixGemm => _opt.Compile.MatMulKernels?.PreferWorkgroupMatrixGemm ?? DiagnosticSwitches.WorkgroupMatrixGemm;
 
     /// <summary>
     /// Matrix-vector variants for up to 8 rows of x (memory bound: decode, small batches). Rows up to <see cref="InvariantRows"/>
@@ -73,7 +73,7 @@ public sealed partial class GraphLowerer
                 ["MV_COLS"] = columns.ToString(CultureInfo.InvariantCulture), ["MV_SK_SG"] = skSg.ToString(CultureInfo.InvariantCulture),
                 ["MV_SK_ROWS"] = wgRows.ToString(CultureInfo.InvariantCulture),
             };
-            if (wgRows > 1)
+            if (wgRows > 1 || (!dual && K >= 1024 && SplitKMatvecChain(wgRows)))
             {
                 macros["MV_FMA_CHAIN"] = "1";
             }
@@ -98,6 +98,15 @@ public sealed partial class GraphLowerer
             : new KernelVariant(b => rows(b) <= MatvecMaxRows, lib("matvec", m), b => new Grid(Grid.Div(N, 4))));
         return variants;
     }
+
+    /// <summary>
+    /// Whether a split-K matvec of one output matrix (its own launch or a member of <c>matvec_sk_multi</c>) with
+    /// <paramref name="rows"/> output rows per workgroup writes its sums as the explicit fma chain (<c>MV_FMA_CHAIN</c> /
+    /// <c>MVM_CH</c>): with several rows, in row-invariant compiles, and always on SPIR-V, whose drivers contract the plain sum of a
+    /// one-row workgroup differently in <c>matvec_sk</c> and in <c>matvec_sk_multi</c> (RTX PRO 6000, #443; the RTX 4090's
+    /// compiler contracts both alike, though not into this chain). NVRTC contracts both alike.
+    /// </summary>
+    private bool SplitKMatvecChain(long rows) => rows > 1 || InvariantRows > 0 || _opt.Target == ShaderTarget.SpirV;
 
     /// <summary>Subgroups per output row of the single-row split-K matvec (<c>MV_SK_SG</c> in <c>matvec_sk</c>).</summary>
     private static int SplitKMatvecSubgroups(long n, long k) => n <= 2048 || k >= 12288 ? 8 : 4;
@@ -220,6 +229,7 @@ public sealed partial class GraphLowerer
         long fusedBelow = fusedMaxRows;
         // 16-bit weights with the vendor GEMM library: from LibraryGemmMinRows rows the two matmuls run on the library (LowerMatMul
         // below) and the group as its own launch, instead of the dual gemm_cm2.
+        // Also for pairs marked F32ActivationsAttribute (see UseLibraryGemm).
         bool library = LibraryGemmUsable(weightA.Type, N, K, rowsPerLead, x.Shape[0]) && weightB.Type == weightA.Type;
         _launchCondition = b => (outer?.Invoke(b) ?? true) && rows(b) > fusedBelow;
         bool dualFp8 = EmitDualFp8Gemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group], a.Inputs[0], x,
@@ -255,7 +265,7 @@ public sealed partial class GraphLowerer
         // form, the group in its store.
         var mmqDual = dualFp8 ? null : EmitNativeMmqDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
             a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output),
-            kquantDual is null ? fusedBelow : Math.Max(fusedBelow, NativeKQuantMaxRows));
+            kquantDual is null ? fusedBelow : Math.Max(fusedBelow, NativeKQuantMaxRows), output);
         var dualCondition = _launchCondition;
         _launchCondition = b => (dualCondition?.Invoke(b) ?? true) && !fp4Dual(rows(b));
         var dualGemm2 = dualFp8 ? null : EmitDualGemm2($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
@@ -293,15 +303,37 @@ public sealed partial class GraphLowerer
             long skRows = SplitKMatvecRows(N, dual: false);
             var macros = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"),
                 ("MV_COLS", 1), ("MV_SK_SG", skSg), ("MV_SK_ROWS", skRows), ("BIAS", 1));
-            if (skRows > 1)
+            // The explicit fma chain of MatvecVariants' launches, so a projection's single rows equal its rows of 2-8-row steps and
+            // its rows in the group's multi-output matvec.
+            if (SplitKMatvecChain(skRows))
             {
                 macros["MV_FMA_CHAIN"] = "1";
             }
 
             var tx = x;
             Func<Bindings, long> rows = b => Rows(b, tx) * rowsPerLead;
+            KernelVariant[] variants = [new KernelVariant(b => rows(b) == 1, Lib("matmul.slang", "matvec_sk", macros), _ => new Grid(Grid.Div(N, skRows)))];
+            if (DiagnosticSwitches.MultiMatvec && rowsPerLead == 1 && _multiGemmOf.TryGetValue(matmul, out var group))
+            {
+                // The q / k / v group's MULTI_BIAS multi-output matvec (EmitBiasMultiMatvec) serves these rows when every member records one.
+                var shared = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"));
+                if (InvariantRows > 0)
+                {
+                    shared["MV_FMA_CHAIN"] = "1";
+                }
+
+                if (group.BiasMatvecParts.TryAdd(matmul, new MultiMatvecPart(x, w, y, shared, outer, rows, TokenArg(x, rowsPerLead), bias, add)))
+                {
+                    variants = Unless(variants, b => !(group.BiasMatvecServes?.Invoke(b) ?? false));
+                }
+                else
+                {
+                    group.BiasMatvecUsable = false;
+                }
+            }
+
             Emit($"matmul {matmul.Output.Name} [{K}→{N}] {w.Type} +bias", [matmul, add],
-                [new KernelVariant(b => rows(b) == 1, Lib("matmul.slang", "matvec_sk", macros), _ => new Grid(Grid.Div(N, skRows)))],
+                variants,
                 [Pointer(x), Pointer(w), Pointer(y), Pointer(bias), TokenArg(x, rowsPerLead)],
                 [x, w, bias], [y]);
             _launchCondition = b => (outer?.Invoke(b) ?? true) && rows(b) != 1;
@@ -396,7 +428,9 @@ public sealed partial class GraphLowerer
         // The single-product form (SPLIT_PARTS 1, fast matrix precision) stages 64-value K blocks like the f16 GEMM (vit-base b1
         // 1.38 -> 1.24 ms, whisper-tiny 1.13 -> 1.00 ms of GPU time against 32-value blocks).
         bool splitLo = split && !(m.TryGetValue("SPLIT_PARTS", out var parts) && parts == "1");
-        bool wideK = !splitLo && DiagnosticSwitches.GemmBlockK == 64 && long.Parse(m["K"], CultureInfo.InvariantCulture) % 64 == 0;
+        // With whole 16-bit weights (SPLIT_W16) the tiles of up to 64 tokens have room for 64-value blocks within Vulkan's 48 KB (RTX 4090,
+        // 64 rows, f16 [4096 → 14336] 266 -> 166 us, section 208); the 128-token tile does not (55 KB).
+        bool wideK = (!splitLo || (m.ContainsKey("SPLIT_W16") && tileRows < Gemm2TileRows)) && DiagnosticSwitches.GemmBlockK == 64 && long.Parse(m["K"], CultureInfo.InvariantCulture) % 64 == 0;
         // The split form keeps two accumulator sets live (the step's products, then the f32 sums): the 8-warp layout's
         // 64x32 subgroup tiles leave registers for them, the 4-warp layout's 64x64 tiles spill (vit [768 → 3072]: 151 against 196 us).
         // The single-product form is also faster on the 8-warp layout (whisper-tiny 1.00 -> 0.93 ms).
@@ -516,7 +550,7 @@ public sealed partial class GraphLowerer
         bool skinnyHere = skinny && SkinnyMaxRowsFor(plan.N, plan.W) >= skinnyMin;
         // One f16 copy of x for every f16 tensor-core launch of this matmul (skinny GEMM, gemm_cm2), emitted under the outer
         // condition so that the matmuls reading the same rows (Q/K/V, gate/up, ...) share it.
-        var half = SharedHalfActivations(plan, intDot, skinny && !intDot, mmq ? MmqMinRowsFor(plan.W.Type, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
+        var half = SharedHalfActivations(plan, intDot, skinny && !intDot, mmq ? MmqMinRowsFor(plan.W.Type, plan.N, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
         if (intDot)
         {
             var outsideIntDot = OutsideIntDotRange(plan.X, plan.RowsPerLead, plan.W.Type, plan.K, plan.N);
@@ -543,7 +577,7 @@ public sealed partial class GraphLowerer
             var beforeMmq = _launchCondition;
             _launchCondition = outer;
             EmitMmq(plan);
-            long mmqMin = MmqMinRowsFor(plan.W.Type, plan.K);
+            long mmqMin = MmqMinRowsFor(plan.W.Type, plan.N, plan.K);
             _launchCondition = b => (beforeMmq?.Invoke(b) ?? true) && plan.RowCount(b) < mmqMin;
         }
         else if (fp8Gemm)
@@ -665,6 +699,7 @@ public sealed partial class GraphLowerer
             // since a launch's variants share one argument list; the ones not applicable to a binding are skipped.
             var (halfActivations, halfMacros) = EmitHalfActivationMatMul(plan, half);
             activations = halfActivations;
+            NoteMultiGemmDensePart(plan, halfActivations, halfMacros, epilogue, multiBias);
             plan = new MatMulPlan
             {
                 Node = plan.Node,
@@ -705,8 +740,9 @@ public sealed partial class GraphLowerer
     {
         if (MinRows(p.X) * p.RowsPerLead <= MatvecMaxRows)
         {
+            var matvecs = MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), WithoutSplit(p.Macros), p.N, p.K, p.RowCount);
             Emit(MatMulLabel(p), [p.Node],
-                MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), WithoutSplit(p.Macros), p.N, p.K, p.RowCount),
+                p.SplitActivationsOnly ? MemberMatvecVariants(p, WithoutSplit(p.Macros), matvecs) : [.. matvecs],
                 [Pointer(p.X), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
                 [p.X, p.W], [p.Y]);
             if (epilogue is not null)
@@ -722,11 +758,14 @@ public sealed partial class GraphLowerer
         var split = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, MatvecMaxRows + 1,
             p.X.Shape[0] * p.RowsPerLead, p.Macros.ContainsKey("SPLIT_PARTS") ? ActivationCode.ScaledF16 : ActivationCode.SplitF16);
         var y = epilogue?.Output ?? p.Y;
+        var weights = p.WeightParts ?? p.W;
+        KernelArg[] scaleArgs = p.WeightScales is { } weightScales ? [Pointer(weightScales)] : [];
+        TensorRef[] scaleReads = p.WeightScales is { } scaleRead ? [scaleRead] : [];
         Emit(MatMulLabel(p) + (epilogue?.Label ?? ""), [p.Node, .. epilogue?.Group ?? []],
             Gemm2Variants(p, p.Macros, b => p.RowCount(b) > MatvecMaxRows,
                 epilogue is null ? null : macros => MatMulEpilogueKernel(epilogue, "gemm_cm2", macros)),
-            [Pointer(split), Pointer(p.WeightParts!), Pointer(y), Pointer(p.WeightScales!), .. MatMulEpilogueArgs(epilogue), TokenArg(p.X, p.RowsPerLead)],
-            [split, p.WeightParts!, p.WeightScales!, .. epilogue?.Args ?? []], [y]);
+            [Pointer(split), Pointer(weights), Pointer(y), .. scaleArgs, .. MatMulEpilogueArgs(epilogue), TokenArg(p.X, p.RowsPerLead)],
+            [split, weights, .. scaleReads, .. epilogue?.Args ?? []], [y]);
         return split;
     }
 
@@ -743,6 +782,7 @@ public sealed partial class GraphLowerer
         var copy = new Dictionary<string, string>(m);
         copy.Remove("GEMM_SPLIT");
         copy.Remove("SPLIT_PARTS");
+        copy.Remove("SPLIT_W16");
         return copy;
     }
 
@@ -751,6 +791,24 @@ public sealed partial class GraphLowerer
     /// split form's three; reduced precision, where allowed, takes precedence with its own kernels.
     /// </summary>
     private bool FastMatrixProducts => _opt.Compile.MatrixPrecision == MatrixPrecision.Fast && !HalfActivations;
+
+    /// <summary>
+    /// True when products on weights of <paramref name="type"/> (f16 / bf16) keep f32-accurate activations
+    /// (<see cref="MatrixPrecision.Full"/>): they run the split-f16 GEMM on split activations or the f32 kernels, never a kernel reading a
+    /// plain f16 copy of x. Reduced precision, where allowed, takes precedence.
+    /// </summary>
+    private bool FullPrecisionWeights(DataType type)
+        => (type == DataType.F16 || type == DataType.BF16) && _opt.Compile.MatrixPrecision == MatrixPrecision.Full && !HalfActivations;
+
+    /// <summary>
+    /// True when matmul <paramref name="n"/> on weights of <paramref name="type"/> (f16 / bf16) keeps f32-accurate activations: under
+    /// <see cref="MatrixPrecision.Full"/> (<see cref="FullPrecisionWeights"/>), or because the node is marked
+    /// <see cref="StandardOps.F32ActivationsAttribute"/> and reduced precision is not allowed (<see cref="QuantizedActivationsAllowed"/>).
+    /// Such products run the split-f16 GEMM on whole weights (SPLIT_W16) or the f32 kernels; only marked ones also take CUDA's library /
+    /// native f16 GEMM from its row threshold, on a row-ranged f16 copy of x (by intent, see <see cref="UseLibraryGemm"/>).
+    /// </summary>
+    private bool F32AccurateHalfWeights(Node n, DataType type)
+        => FullPrecisionWeights(type) || ((type == DataType.F16 || type == DataType.BF16) && !QuantizedActivationsAllowed(n));
 
     /// <summary>
     /// True when reduced precision lets f32 activations enter products as f16 (<see cref="CompileOptions.AllowReducedPrecision"/> with
@@ -857,18 +915,25 @@ public sealed partial class GraphLowerer
         // grids large enough for tensor cores to beat the f32 SIMT GEMM.
         long rowsBound = (x.Symbol is null ? x.Shape[0] : _opt.Compile.Bound(x.Symbol)) * rowsPerLead;
         (TensorRef Parts, TensorRef Scales)? splitWeights = null;
+        bool splitActivations = false;
         // The single-product form of fast matrix precision beats the SIMT GEMM on small grids too (convnext-tiny b1 1.17 -> 0.97 ms,
         // bert-base b8 2.39 -> 2.27 ms of GPU time).
         if (!coop && SplitHalfGemmUsable(n, w.Type, K) && (FastMatrixProducts || !SmallCoopGrid(N, K, rowsBound, splitHalf: true)))
         {
-            splitWeights = SplitWeights(n.Inputs[1], w);
+            splitActivations = F32AccurateHalfWeights(n, w.Type);
+            splitWeights = splitActivations ? null : SplitWeights(n.Inputs[1], w);
         }
 
-        bool splitHalf = splitWeights is not null;
+        bool splitHalf = splitActivations || splitWeights is not null;
         if (splitHalf)
         {
             coop = true;
             macros["GEMM_SPLIT"] = "1";
+            if (splitActivations)
+            {
+                macros["SPLIT_W16"] = "1";
+            }
+
             if (FastMatrixProducts)
             {
                 macros["SPLIT_PARTS"] = "1";
@@ -884,9 +949,14 @@ public sealed partial class GraphLowerer
         Func<long, int> splitRows = smallMatrix ? rows => ChooseSmallMatrixSplit(N, K, rows) : workgroupMatrix
             ? rows => ChooseSplit(N, K, rows, NvTileTokens, NvTileColumns, NvTileK, GemmWaveTiles)
             : coop
-                ? rows => NativeKQuantPlanSplit(w.Type, N, K, rows, splitHalf, ChooseSplit(N, K, rows, Gemm2TileRowsFor(rows, splitHalf ? N : 0),
-                    Gemm2Columns(Gemm2TileRowsFor(rows, splitHalf ? N : 0)), (!splitHalf || FastMatrixProducts) && DiagnosticSwitches.GemmBlockK == 64 && K % 64 == 0 ? 64 : 32,
-                    GemmWaveTiles))
+                ? rows =>
+                {
+                    int tileRows = Gemm2TileRowsFor(rows, splitHalf ? N : 0);
+                    bool wideK = (!splitHalf || FastMatrixProducts || (splitActivations && tileRows < Gemm2TileRows))
+                                 && DiagnosticSwitches.GemmBlockK == 64 && K % 64 == 0;
+                    return NativeKQuantPlanSplit(w.Type, N, K, rows, splitHalf,
+                        ChooseSplit(N, K, rows, tileRows, Gemm2Columns(tileRows), wideK ? 64 : 32, GemmWaveTiles));
+                }
                 : rows => ChooseSimtSplit(N, K, rows);
 
         return new MatMulPlan
@@ -903,6 +973,7 @@ public sealed partial class GraphLowerer
             Coop = coop,
             WeightParts = splitWeights?.Parts,
             WeightScales = splitWeights?.Scales,
+            SplitActivationsOnly = splitActivations,
             WorkgroupMatrix = workgroupMatrix,
             SmallMatrix = smallMatrix,
             SplitRows = splitRows,
@@ -916,16 +987,18 @@ public sealed partial class GraphLowerer
     /// </summary>
     private bool SmallMatrixGemmUsable(Node n, DataType type, long k)
         => DiagnosticSwitches.SmallMatrixGemm && _opt.Has(DeviceFeatures.MatrixF16Small) && _opt.Has(DeviceFeatures.Float16) && k % 32 == 0
-           && (type != DataType.F32 || HalfActivations) && QuantizedActivationsAllowed(n);
+           && (type != DataType.F32 || HalfActivations) && !FullPrecisionWeights(type) && QuantizedActivationsAllowed(n);
 
     /// <summary>
-    /// True when matmul <paramref name="n"/> with f32 weights may run on the split-f16 tensor-core GEMM (gemm_cm2 with GEMM_SPLIT):
+    /// True when matmul <paramref name="n"/> with f32 weights (or f16 / bf16 weights that keep f32-accurate activations,
+    /// <see cref="F32AccurateHalfWeights"/>: <see cref="MatrixPrecision.Full"/> or a node marked
+    /// <see cref="StandardOps.F32ActivationsAttribute"/>; they are not split) may run on the split-f16 tensor-core GEMM (gemm_cm2 with GEMM_SPLIT):
     /// allowed by <see cref="CompileOptions.SplitHalfMatMul"/> (the default), not needed because reduced precision is allowed, on
     /// devices with f16 matrix products and 32-wide subgroups, K in 32-value blocks; <c>SHARPLIGHT_GEMM_SPLIT_F16=0</c> disables
-    /// it. The weights must also be graph constants (<see cref="SplitWeights"/>).
+    /// it. f32 weights must also be graph constants (<see cref="SplitWeights"/>).
     /// </summary>
     private bool SplitHalfGemmUsable(Node n, DataType type, long k)
-        => type == DataType.F32 && _opt.Compile.SplitHalfMatMul && !HalfActivations && DiagnosticSwitches.GemmSplitHalf
+        => (type == DataType.F32 || F32AccurateHalfWeights(n, type)) && _opt.Compile.SplitHalfMatMul && !HalfActivations && DiagnosticSwitches.GemmSplitHalf
            && DiagnosticSwitches.Gemm2 && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16) && _opt.SubgroupSize == 32
            && k % 32 == 0 && n.Op.Name == "MatMul";
 
@@ -955,7 +1028,7 @@ public sealed partial class GraphLowerer
     /// </summary>
     private bool CoopUsable(DataType type, long k)
         => _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16) && _opt.SubgroupSize == 32 && k % 32 == 0
-           && (type != DataType.F32 || HalfActivations);
+           && (type != DataType.F32 || HalfActivations) && !FullPrecisionWeights(type);
 
     private static string MatMulLabel(MatMulPlan p) => $"matmul {p.Node.Output.Name} [{p.K}→{p.N}] {p.W.Type}";
 
@@ -1057,7 +1130,8 @@ public sealed partial class GraphLowerer
         }
         else
         {
-            gemmVariants = Gemm2Variants(p, halfMacros, b => p.RowCount(b) > MatvecMaxRows);
+            var notDense = OutsideMultiGemmDense(p.Node);
+            gemmVariants = Gemm2Variants(p, halfMacros, b => p.RowCount(b) > MatvecMaxRows && notDense(b));
         }
 
         Emit(MatMulLabel(p), [p.Node], gemmVariants,
@@ -1101,8 +1175,8 @@ public sealed partial class GraphLowerer
         long scratchBytes = 0;
         var splits = new SortedSet<int>();
         var tiledSplits = new SortedSet<(int TileRows, int Split)>();
-        // The split depends on rows only through the token tile size and count; the largest row count per tile count
-        // bounds scratch.
+        // The split depends on rows only through the token tile size and count: NextSplitProbe visits every one at its largest row
+        // count, which bounds scratch.
         for (long rows = Math.Min(rowsMax, MatvecMaxRows + 1); rows <= rowsMax; rows = NextSplitProbe(rows, rowsMax))
         {
             int split = p.SplitRows(rows);
@@ -1123,14 +1197,17 @@ public sealed partial class GraphLowerer
         var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
         var splitMacros = (int split) => new Dictionary<string, string>(WithoutSplit(p.Macros)) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
         // A member of a multi-output group (q / k / v) leaves the batches its group's GEMM serves to it.
-        Func<Bindings, bool> notMulti = _ => true;
+        var notDense = OutsideMultiGemmDense(p.Node);
+        Func<Bindings, bool> notMulti = notDense;
         if (MultiGemmCandidate(p))
         {
             var stored = epilogue ?? multiBias;
             var y0 = stored?.Output ?? p.Y;
             var condition0 = _launchCondition;
-            notMulti = NoteMultiGemmPart(p.Node, new MultiGemmPart(false, activations, p.W, y0, EpilogueBias(stored), p.Macros,
-                b => (condition0?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1, p.RowCount, rowsMax, TokenArg(p.X, rowsPerLead)));
+            var notSplitMulti = NoteMultiGemmPart(p.Node, new MultiGemmPart(false, activations, p.W, y0, EpilogueBias(stored), p.Macros,
+                b => (condition0?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1 && notDense(b), p.RowCount, rowsMax,
+                TokenArg(p.X, rowsPerLead)));
+            notMulti = b => notDense(b) && notSplitMulti(b);
             if (epilogue is not null && EpilogueBias(epilogue) is null && _multiGemmOf.TryGetValue(p.Node, out var group))
             {
                 group.Usable = false;
@@ -1294,20 +1371,16 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Next row count to probe when searching the split factors: the largest row count of each token tile size (32, 48, 64,
-    /// 128) first, then 128-row steps, finishing at <paramref name="rowsMax"/>.
+    /// Next row count to probe when searching the split factors: the largest row count of each small token tile (32, 48), then
+    /// every multiple of 64 (the tile heights are 64, up to <see cref="SplitHalfTile64MaxRows"/> rows for the split-f16 form, and 128,
+    /// so this visits the largest row count of every tile count of both), finishing at <paramref name="rowsMax"/>. A (tile, split) pair
+    /// no probe finds gets no partial launch, and the reduction then sums stale scratch (#479: 128-row steps missed the 64-token tiles'
+    /// 129-192 rows).
     /// </summary>
     private static long NextSplitProbe(long rows, long rowsMax)
     {
-        foreach (long tileEnd in new long[] { 32, 48, 64, 128 })
-        {
-            if (rows < tileEnd && rowsMax > tileEnd)
-            {
-                return tileEnd;
-            }
-        }
-
-        return rows == rowsMax ? rowsMax + 1 : Math.Min(rowsMax, rows + 128);
+        long next = rows < 32 ? 32 : rows < 48 ? 48 : (rows / 64 + 1) * 64;
+        return rows == rowsMax ? rowsMax + 1 : Math.Min(rowsMax, next);
     }
 
     /// <summary>

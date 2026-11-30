@@ -63,11 +63,27 @@ public interface IComputeDevice : IDisposable
     public bool StreamsFromExpertCache => false;
 
     /// <summary>
+    /// Whether a data-dependent count (<see cref="Graph.ComputeGraph.DynamicSymbols"/>) a node on this device publishes is known only once
+    /// its segment has finished (read back with the outputs), so <see cref="PlacementPlanner"/> ends the segment after it. The default
+    /// is true for every device that is not a CPU; a CPU device publishes the count as soon as the node has run. Providers whose CPU
+    /// implementations still run segments as device submissions (Vulkan on Mesa's llvmpipe reports <see cref="DeviceKind.Cpu"/>)
+    /// return true.
+    /// </summary>
+    public bool PublishesCountsAtSegmentEnd => Info.Kind != DeviceKind.Cpu;
+
+    /// <summary>
     /// Device memory one compiled segment of this device takes beyond the buffers it allocates: driver objects such as its streams and events
     /// and the instantiated graphs of its recorded steps, estimated by the provider. A placement keeps this much free for every device segment
     /// it adds by moving groups to the fallback device (<see cref="PlacementOptions.ReservePerSegment"/> when that is not set). Default 0.
     /// </summary>
     public long SegmentOverheadBytes => 0;
+
+    /// <summary>
+    /// Whether compilations on this device put the values that cross the segments of one graph into shared memory
+    /// (<see cref="CompileOptions.SegmentIo"/>), and how many copies of that memory they hold in device memory (a second one for uploads
+    /// through host-visible device memory, for example). 0 (the default): every segment has its own input and output buffers.
+    /// </summary>
+    public int SharedSegmentIoCopies => 0;
 
     /// <summary>Whether the device can execute the node; unsupported nodes go to the placement fallback.</summary>
     public OpSupport Supports(Node node);

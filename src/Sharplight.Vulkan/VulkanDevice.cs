@@ -109,8 +109,18 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <inheritdoc />
     public bool SharesWeights => true;
 
+    /// <summary>
+    /// Always true: segments run as device submissions, so counts are read back with the outputs, also on CPU implementations such
+    /// as Mesa's llvmpipe, which report <see cref="DeviceKind.Cpu"/> (#373).
+    /// </summary>
+    public bool PublishesCountsAtSegmentEnd => true;
+
     /// <inheritdoc />
     public bool StreamsWeights => true;
+
+    /// <inheritdoc />
+    /// <remarks>Two: uploads go through host-visible device memory where there is any (<see cref="MemoryUsage.Upload"/>).</remarks>
+    public int SharedSegmentIoCopies => 2;
 
     /// <summary>
     /// Live memory figures of the largest device-local heap: VK_EXT_memory_budget when the driver has it (accounts for other
@@ -146,6 +156,14 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <remarks>Where the device imports host memory: the selected experts are copied from the imported pages of the mapped file.</remarks>
     public bool StreamsSelectedExperts => HostImports is not null;
 
+    /// <inheritdoc />
+    /// <remarks>Where the device imports host memory: the experts are copied from the imported slots.</remarks>
+    public bool CopiesFromExpertCache => HostImports is not null;
+
+    /// <inheritdoc />
+    /// <remarks>Where the device imports host memory; slots an import is refused for (budget) are copied through staging.</remarks>
+    public bool StreamsFromExpertCache => HostImports is not null;
+
     /// <summary>VK_EXT_memory_budget is enabled: <see cref="MemoryAllocator.ReadHeapBudgets"/> reports live per-heap figures.</summary>
     internal bool MemoryBudgetEnabled => _budgetExt;
 
@@ -163,7 +181,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         Code = new SpirvCodeGenerator((int)phys.SubgroupSize, phys.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs),
             options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups),
-            SpirvCodeGenerator.ComputeUnitsOf(info.Capabilities));
+            SpirvCodeGenerator.ComputeUnitsOf(info.Capabilities), SpirvCodeGenerator.CrossWorkgroupFencesOf(info.Capabilities));
         _kernelBinaries = phys.PipelineBinaries && !phys.PrefersInternalPipelineCache
             && !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries) && !options.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries);
 
@@ -227,7 +245,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             shaderInt8 = true,
             shaderFloat16 = Has(DeviceFeatures.Float16),
             vulkanMemoryModel = Phys.VulkanMemoryModel,
-            vulkanMemoryModelDeviceScope = Phys.VulkanMemoryModel,
+            vulkanMemoryModelDeviceScope = Phys.VulkanMemoryModelDeviceScope,
             scalarBlockLayout = true,
         };
         var f11 = new VkPhysicalDeviceVulkan11Features { pNext = &f12, storageBuffer16BitAccess = true, uniformAndStorageBuffer16BitAccess = Phys.UniformAndStorageBuffer16BitAccess };
@@ -529,7 +547,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
 
         // Slang keeps compiling in the background while the weights upload; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var pipelines = Task.Run(() => CreatePipelines(kernels, cache, compiling, options.CancellationToken));
+        var pipelines = CreatePipelines(kernels, cache, compiling, options.CancellationToken);
         VulkanSegment compiled;
         try
         {
@@ -561,23 +579,16 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         return compiled;
     }
 
-    /// <summary>Creates the pipelines of <paramref name="kernels"/> in parallel, waiting for kernels that are still compiling.</summary>
+    /// <summary>Creates the pipelines of <paramref name="kernels"/> in parallel on dedicated threads, waiting for kernels that are still compiling.</summary>
     /// <exception cref="KernelCompilationException">Slang rejected one of the kernels.</exception>
-    private void CreatePipelines(IEnumerable<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
-    {
-        try
+    // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
+    // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
+    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
+        => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
-            Parallel.ForEach(kernels, new ParallelOptions { CancellationToken = ct }, kernel =>
-            {
-                Pipeline(kernel, cache);
-                progress.Add();
-            });
-        }
-        catch (AggregateException e)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
-        }
-    }
+            Pipeline(kernel, cache);
+            progress.Add();
+        }, ct);
 
     private static void WaitQuietly(Task task)
     {
@@ -764,7 +775,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         try
         {
-            Parallel.ForEach(items, new ParallelOptions { CancellationToken = cancellationToken }, body);
+            // The load scheduler, not the host's thread pool: pipeline creation blocks in the driver's compiler for a long time (#386).
+            Parallel.ForEach(items, new ParallelOptions { CancellationToken = cancellationToken, TaskScheduler = LoadThreads.Scheduler, MaxDegreeOfParallelism = Environment.ProcessorCount }, body);
         }
         catch (AggregateException e)
         {

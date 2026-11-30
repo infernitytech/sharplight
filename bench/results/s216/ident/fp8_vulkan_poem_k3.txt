@@ -1,0 +1,17 @@
+Write a short poem about the sea.
+
+<think>
+The user wants a short poem about the sea. Let me think about what angle to take. There are countless ways to write about the sea - its power, its calm, its mystery, its colors, its sound, its vastness. Let me aim for something that captures a specific, evocative moment rather than being generic. I'll focus on the sea's duality - its quiet persistence and its power. I'll keep it short, maybe 8-12 lines, with some imagery that feels fresh rather than cliché. Let me go for a contemplative tone, focusing on the sea as something ancient and patient, with a sense of rhythm that mirrors waves.
+</think>
+
+**Salt Memory**
+
+The sea keeps its own calendar—
+no months, no names,
+just the slow arithmetic of tides
+pulling the shore back,
+pulling it back,
+pulling it back.
+
+It has been rehearsing this
+longer than

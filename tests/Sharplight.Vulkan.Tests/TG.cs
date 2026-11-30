@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Tests;
 
 namespace Sharplight.Vulkan.Tests;
 

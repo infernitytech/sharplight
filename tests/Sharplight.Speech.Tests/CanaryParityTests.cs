@@ -40,7 +40,7 @@ public sealed class CanaryParityTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
         using var fixture = SpeechEnvironment.Fixture($"{Model}.json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("encoder");
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples;
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         using var encoder = new SpeechEncoder(model, WellKnown.EncoderOutput);
         var window = new float[features.Channels * features.Frames];

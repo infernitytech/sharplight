@@ -7,7 +7,7 @@ namespace Sharplight.Hosting;
 public sealed class HostedModelDefaults
 {
     /// <summary>
-    /// Where models run when they name no device: <c>auto</c> (default: the GPU with the most free memory, else the CPU), <c>cpu</c>,
+    /// Where models run when they name no device: <c>auto</c> (default: the GPU with the most free memory, discrete before integrated, else the CPU), <c>gpu</c>, <c>cpu</c>,
     /// a GPU index (<c>0</c>), a device id (<c>vulkan:1</c>) or several of them separated by commas to split a model over them.
     /// </summary>
     public string Device { get; set; } = DeviceSpecifications.Auto;
@@ -20,6 +20,9 @@ public sealed class HostedModelDefaults
 
     /// <summary>Concurrent sequences of a chat model (batched per forward pass).</summary>
     public int Slots { get; set; } = 4;
+
+    /// <summary>Decode micro-batches of a chat model (scheduler lanes, <see cref="Llm.Serving.Hosting.ChatModelOptions.MicroBatches"/>); default 1.</summary>
+    public int MicroBatches { get; set; } = 1;
 
     /// <summary>Paged KV cache: one pool of this many tokens shared by the slots; null reserves the full context per slot.</summary>
     public long? KvCacheTokens { get; set; }
@@ -35,6 +38,26 @@ public sealed class HostedModelDefaults
     /// (see <c>TaskLoadOptions.ExpertsOnDisk</c>).
     /// </summary>
     public bool ExpertsOnDisk { get; set; }
+
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most, or null (default) for the reader's own depth, which the expert
+    /// store widens on high-latency storage (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>; <c>SHARPLIGHT_EXPERT_READ_DEPTH</c> overrides it).
+    /// </summary>
+    public int? ExpertReadDepth { get; set; }
+
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 (default) the next layer, 2 also
+    /// the one after it, for slow drives (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>; the toggles <c>SHARPLIGHT_EXPERT_PREDICT</c> /
+    /// <c>_AHEAD</c> override it).
+    /// </summary>
+    public int ExpertPredictionLayers { get; set; } = 1;
+
+    /// <summary>
+    /// Precision of the products of f32-weight matmuls, convolutions and attention: <c>strict</c> (default, as accurate as f32), <c>fast</c>
+    /// (TF32-class, opt-in) or <c>full</c> (f32-accurate activations for f16 / bf16 weights too); see
+    /// <see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>. The toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.
+    /// </summary>
+    public Runtime.MatrixPrecision MatrixPrecision { get; set; }
 
     /// <summary>Allow faster kernels with reduced (f16) precision where the default keeps near-f32 accuracy.</summary>
     public bool ReducedPrecision { get; set; }
@@ -56,6 +79,9 @@ public sealed class HostedModelDefaults
 
     /// <summary>Recurrent-state snapshots for prefix caching of models with recurrent state (null: the default; 0: none).</summary>
     public int? KvStateSnapshots { get; set; }
+
+    /// <summary>Slots whose full windows the window-sized KV pool of a sliding-window model holds at once (null: all slots; <see cref="Llm.Serving.Hosting.ChatModelOptions.KvWindowSlots"/>).</summary>
+    public int? KvWindowSlots { get; set; }
 
     /// <summary>Token budget of one engine step; null = the model's batch size.</summary>
     public int? StepTokens { get; set; }

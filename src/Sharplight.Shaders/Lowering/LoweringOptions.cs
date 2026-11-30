@@ -3,7 +3,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Target and device capabilities that <see cref="GraphLowerer"/> specializes kernels for.</summary>
-public sealed class LoweringOptions
+public sealed record LoweringOptions
 {
     /// <summary>Code generation target.</summary>
     public ShaderTarget Target { get; init; } = ShaderTarget.SpirV;
@@ -30,7 +30,8 @@ public sealed class LoweringOptions
     /// <summary>
     /// True (default) when workgroups of one dispatch can hand results to each other through device-scope fences and atomics (a
     /// workgroup publishes partial results, the last one to arrive acquires and merges them). False on Metal, whose memory model
-    /// only has relaxed atomics and threadgroup-scope barriers within a dispatch: kernels then merge in a separate launch.
+    /// only has relaxed atomics and threadgroup-scope barriers within a dispatch, and on Vulkan devices without device scope in the
+    /// Vulkan memory model: kernels then merge in a separate launch.
     /// </summary>
     public bool CrossWorkgroupFences { get; init; } = true;
     /// <summary>
@@ -43,4 +44,10 @@ public sealed class LoweringOptions
     public required CompileOptions Compile { get; init; }
     /// <summary>Model-level compilation cache for this device (see <see cref="CompileOptions.CacheFor"/>).</summary>
     public Runtime.ICompilationCache? Cache { get; init; }
+    /// <summary>
+    /// Collects the input statistics of every product (<see cref="DeviceOptions.MatMulInputStatistics"/>): a launch before each MatMul /
+    /// MatMulId whose weight the collector accepts sums its f32 activation rows into device buffers (<see cref="KernelProgram.InputStatistics"/>),
+    /// and fusions that would leave the f32 rows unwritten (q8_1 / sorted f16 copies read in their place) keep them. Null: none.
+    /// </summary>
+    public MatMulInputStatistics? MatMulInputStatistics { get; init; }
 }

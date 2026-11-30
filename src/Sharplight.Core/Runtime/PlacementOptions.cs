@@ -1,7 +1,7 @@
 namespace Sharplight.Runtime;
 
 /// <summary>How a graph is distributed over devices and compiled.</summary>
-public sealed class PlacementOptions
+public sealed record PlacementOptions
 {
     /// <summary>Devices in pipeline order (first device runs the first layers).</summary>
     public required IReadOnlyList<DeviceSlot> Devices { get; init; }
@@ -13,10 +13,15 @@ public sealed class PlacementOptions
     /// Bytes reserved on a device for every extra device segment that moving groups to the <see cref="Fallback"/> creates (routed experts with
     /// <see cref="SplitExperts"/>, their streamed or sparse compilations, whole layers): a compiled segment's streams, launch recordings and
     /// graphs, and library workspace (its input and output buffers are counted apart). Null (the default): the largest
-    /// <see cref="IComputeDevice.SegmentOverheadBytes"/> of the devices, or <see cref="DefaultReservePerSegment"/> when none estimates it;
-    /// <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c> overrides it.
+    /// <see cref="IComputeDevice.SegmentOverheadBytes"/> of the devices, or <see cref="DefaultReservePerSegment"/> when none estimates it.
+    /// The default is <see cref="ReservePerSegmentOverride"/> (<c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c>); loads take
+    /// <see cref="Tasks.TaskLoadOptions.ReservePerSegment"/>, which the toggle overrides.
     /// </summary>
-    public long? ReservePerSegment { get; init; } = long.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_SEGMENT_RESERVE_MIB"), out long mib) && mib >= 0 ? mib << 20 : null;
+    public long? ReservePerSegment { get; init; } = ReservePerSegmentOverride();
+
+    /// <summary>The reserve per device segment forced for the process (feature toggle <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c>, in MiB), or null.</summary>
+    public static long? ReservePerSegmentOverride()
+        => long.TryParse(FeatureToggles.Read("SHARPLIGHT_SEGMENT_RESERVE_MIB"), out long mib) && mib >= 0 ? mib << 20 : null;
 
     /// <summary>The reserve per device segment when <see cref="ReservePerSegment"/> is not set and no device estimates its overhead: 8 MiB.</summary>
     public const long DefaultReservePerSegment = 8L << 20;
@@ -53,21 +58,8 @@ public sealed class PlacementOptions
     public int StreamBuffers { get; init; } = 1;
 
     /// <summary>A copy with the compile options <paramref name="compile"/> and every other setting kept.</summary>
-    internal PlacementOptions WithCompile(CompileOptions compile) => With(compile, ReservePerDevice);
+    internal PlacementOptions WithCompile(CompileOptions compile) => this with { Compile = compile };
 
     /// <summary>A copy that reserves <paramref name="reservePerDevice"/> bytes on every device, every other setting kept.</summary>
-    internal PlacementOptions WithReserve(long reservePerDevice) => With(Compile, reservePerDevice);
-
-    private PlacementOptions With(CompileOptions compile, long reservePerDevice) => new()
-    {
-        Devices = Devices,
-        Fallback = Fallback,
-        ReservePerDevice = reservePerDevice,
-        ReservePerSegment = ReservePerSegment,
-        Compile = compile,
-        GroupDataDependentCounts = GroupDataDependentCounts,
-        SplitExperts = SplitExperts,
-        StreamExpertsMinRows = StreamExpertsMinRows,
-        StreamBuffers = StreamBuffers,
-    };
+    internal PlacementOptions WithReserve(long reservePerDevice) => this with { ReservePerDevice = reservePerDevice };
 }

@@ -263,43 +263,34 @@ public sealed class SlangCompiler : IDisposable
             });
     }
 
+    /// <summary>
+    /// Kernel macro that compiles a SPIR-V kernel for the Vulkan memory model: required by <c>loadCoherent</c> / <c>storeCoherent</c>, the
+    /// accesses to data one workgroup of a launch writes and another one reads.
+    /// </summary>
+    internal const string VulkanMemoryModelMacro = "SL_VULKAN_MEMORY_MODEL";
+
     private byte[] CompileUncached(IGlobalSession gs, string name, string source, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros)
     {
-        var desc = new SessionDesc
+        try
         {
-            Targets = [new TargetDesc { Format = Format(target), Profile = gs.FindProfile(Profile(target)) }],
-            SearchPaths = [_libraryDir],
-            PreprocessorMacros = [.. macros.Select(kv => new PreprocessorMacroDesc(kv.Key, kv.Value)), .. TargetMacros(target)],
-        };
-        Check(gs.CreateSession(in desc, out var session), "create session", null);
-        var module = session.LoadModuleFromSourceString(Path.GetFileNameWithoutExtension(name) + "_" + entryPoint, Path.Combine(_libraryDir, name), source, out var diag);
-        if (module is null)
-        {
-            throw new KernelCompilationException($"Slang failed to compile {name}:{entryPoint}:\n{diag?.AsString}\nmacros: {FormatMacros(macros)}");
-        }
-
-        Check(module.FindEntryPointByName(entryPoint, out var ep), $"find entry point {entryPoint} in {name}", null);
-        Check(session.CreateCompositeComponentType([module, ep], out var composite, out diag), "compose", diag);
-        Check(composite.Link(out var linked, out diag), "link", diag);
-        Check(linked.GetEntryPointCode(0, 0, out var code, out diag), $"codegen {name}:{entryPoint}", diag);
-        if (target is not ShaderTarget.Metal and not ShaderTarget.CudaSource)
-        {
-            return code.Buffer.ToArray();
-        }
-
-        // MSL and CUDA C++ have no threadgroup-size attribute: the dispatch passes it, so the code carries the entry point's [numthreads]
-        // in a header line.
-        Span<nuint> threads = stackalloc nuint[3];
-        linked.GetLayout(0, out diag).GetEntryPointByIndex(0).GetComputeThreadGroupSize(threads);
-        var header = Encoding.UTF8.GetBytes($"{MetalThreadsHeader}{threads[0]} {threads[1]} {threads[2]}\n");
-        return [.. header, .. code.Buffer];
-
-        void Check(SlangResult r, string what, ISlangBlob? d)
-        {
-            if (r.Failed)
+            using var session = new SlangKernelSession(gs, Format(target), Profile(target), _libraryDir, [.. macros, .. TargetMacros(target)],
+                target == ShaderTarget.SpirV && macros.ContainsKey(VulkanMemoryModelMacro) ? "vk_mem_model" : null);
+            session.Link(Path.GetFileNameWithoutExtension(name) + "_" + entryPoint, Path.Combine(_libraryDir, name), source, entryPoint);
+            var code = session.GenerateCode();
+            if (target is not ShaderTarget.Metal and not ShaderTarget.CudaSource)
             {
-                throw new KernelCompilationException($"Slang {what} failed ({r}): {d?.AsString}\nmacros: {FormatMacros(macros)}");
+                return code;
             }
+
+            // MSL and CUDA C++ have no threadgroup-size attribute: the dispatch passes it, so the code carries the entry point's [numthreads]
+            // in a header line.
+            var threads = session.ThreadGroupSize();
+            var header = Encoding.UTF8.GetBytes($"{MetalThreadsHeader}{threads.X} {threads.Y} {threads.Z}\n");
+            return [.. header, .. code];
+        }
+        catch (KernelCompilationException e)
+        {
+            throw new KernelCompilationException($"{name}:{entryPoint}: {e.Message}\nmacros: {FormatMacros(macros)}");
         }
     }
 
@@ -307,8 +298,8 @@ public sealed class SlangCompiler : IDisposable
     /// Macros naming the code generation target, for the kernels with target-specific forms: <c>SL_TARGET_CUDA</c> for CUDA C++ (the
     /// cooperative-matrix fragments of <c>cuda_mma.slang</c>). The target is part of every cache key, so they are not.
     /// </summary>
-    private static IEnumerable<PreprocessorMacroDesc> TargetMacros(ShaderTarget target)
-        => target == ShaderTarget.CudaSource ? [new PreprocessorMacroDesc("SL_TARGET_CUDA", "1")] : [];
+    private static IEnumerable<KeyValuePair<string, string>> TargetMacros(ShaderTarget target)
+        => target == ShaderTarget.CudaSource ? [new KeyValuePair<string, string>("SL_TARGET_CUDA", "1")] : [];
 
     private static string FormatMacros(IReadOnlyDictionary<string, string> m) => string.Join(" ", m.Select(kv => $"{kv.Key}={kv.Value}"));
 

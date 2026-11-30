@@ -1,7 +1,7 @@
 namespace Sharplight.Runtime;
 
 /// <summary>Bounds for compilation: buffers are sized for the maximum and kernels specialized.</summary>
-public sealed class CompileOptions
+public sealed record CompileOptions
 {
     /// <summary>Maximum tokens per execution (bound for the symbolic token dimension <c>T</c>).</summary>
     public long MaxTokens { get; init; } = 512;
@@ -18,7 +18,7 @@ public sealed class CompileOptions
     /// <summary>
     /// Allow kernels to compute f32-weight ops at reduced precision (e.g. f16 tensor-core matmuls with
     /// f32 accumulation). Ops on f16/bf16/quantized weights may always use such paths, since their
-    /// error is below the weights' own precision.
+    /// error is below the weights' own precision (f16 / bf16 weights: unless <see cref="MatrixPrecision"/> is <see cref="Runtime.MatrixPrecision.Full"/>).
     /// </summary>
     public bool AllowReducedPrecision { get; init; }
 
@@ -41,19 +41,39 @@ public sealed class CompileOptions
 
     /// <summary>
     /// Precision of the products in f32-weight matmuls, convolutions and attention (default: <see cref="MatrixPrecision.Strict"/>,
-    /// or the value of the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> = <c>strict</c> | <c>fast</c>, see
+    /// or the value of the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> = <c>strict</c> | <c>fast</c> | <c>full</c>, see
     /// <see cref="MatrixPrecisionFromEnvironment"/>). <see cref="MatrixPrecision.Fast"/> is an opt-in that trades accuracy for
-    /// speed like TF32. <see cref="AllowReducedPrecision"/>, where set, takes precedence for the kernels it covers.
+    /// speed like TF32; <see cref="MatrixPrecision.Full"/> keeps f32-accurate activations for f16 / bf16 weights too.
+    /// <see cref="AllowReducedPrecision"/>, where set, takes precedence for the kernels it covers.
     /// </summary>
     public MatrixPrecision MatrixPrecision { get; init; } = MatrixPrecisionFromEnvironment();
 
     /// <summary>
-    /// The matrix precision selected by the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c> or
+    /// The matrix precision selected by the feature toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
     /// <c>strict</c>, case-insensitive); <see cref="MatrixPrecision.Strict"/> when it is unset or holds another value.
     /// </summary>
-    public static MatrixPrecision MatrixPrecisionFromEnvironment()
-        => string.Equals(Environment.GetEnvironmentVariable("SHARPLIGHT_MATRIX_PRECISION"), "fast", StringComparison.OrdinalIgnoreCase)
-            ? MatrixPrecision.Fast : MatrixPrecision.Strict;
+    public static MatrixPrecision MatrixPrecisionFromEnvironment() => MatrixPrecisionOverride() ?? MatrixPrecision.Strict;
+
+    /// <summary>
+    /// The matrix precision forced for the process by the feature toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
+    /// <c>strict</c>, case-insensitive), or null when it is unset or holds another value. Loads (<see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>)
+    /// take it as a measurement override of their setting.
+    /// </summary>
+    public static MatrixPrecision? MatrixPrecisionOverride()
+        => FeatureToggles.Read("SHARPLIGHT_MATRIX_PRECISION")?.ToLowerInvariant() switch
+        {
+            "fast" => MatrixPrecision.Fast,
+            "full" => MatrixPrecision.Full,
+            "strict" => MatrixPrecision.Strict,
+            _ => null,
+        };
+
+    /// <summary>
+    /// Whether the compiled model times every segment's runs (host time per run; device, submit and wait times where the provider reports them)
+    /// for <see cref="CompiledModel.TakeSegmentTimings"/>; a little host work per segment and run. Default false; the feature toggle
+    /// <c>SHARPLIGHT_SEGMENT_TIMING=1|0</c> overrides it for measurements.
+    /// </summary>
+    public bool SegmentTiming { get; init; }
 
     /// <summary>
     /// Steps of up to this many activation rows compute every row bit-identically to a step of that row alone (0: no such
@@ -73,6 +93,12 @@ public sealed class CompileOptions
     /// faster for single rows there. The 8-bit activations move logits by about 0.1-0.2, so the two forms give different greedy output.
     /// </summary>
     public bool? ExactSingleRowActivations { get; init; }
+
+    /// <summary>
+    /// Overrides of the backends' choice of prefill matmul kernels (int8 GEMM formats, workgroup-matrix GEMM), for A/B measurements and tests.
+    /// Null (default): the backends' tuned defaults.
+    /// </summary>
+    public MatMulKernelOptions? MatMulKernels { get; init; }
 
     /// <summary>
     /// Compilation cache to use on a device (kernel binaries, pipeline caches): consulted before compiling and
@@ -108,6 +134,12 @@ public sealed class CompileOptions
     public object? StateScope { get; init; }
 
     /// <summary>
+    /// The memory the graph's segments on this device share for the values that cross them (set by <see cref="CompiledModel.Compile"/> for
+    /// devices with <see cref="IComputeDevice.SharedSegmentIoCopies"/> &gt; 0), or null: every segment has its own input and output buffers.
+    /// </summary>
+    public SegmentIoPlan? SegmentIo { get; init; }
+
+    /// <summary>
     /// Whether the segment streams its weights instead of keeping them on the device: providers that support it
     /// (<see cref="IComputeDevice.StreamsWeights"/>) give the weight buffers of the streamed segments of one graph (<see cref="StateScope"/>)
     /// on a device the same memory and copy the weights in at every execution. <see cref="CompiledModel"/> compiles routed experts that the
@@ -120,6 +152,13 @@ public sealed class CompileOptions
     /// <see cref="PlacementOptions.StreamBuffers"/>); segments with different buffers can copy at the same time.
     /// </summary>
     public int StreamBuffer { get; init; }
+
+    /// <summary>
+    /// With <see cref="StreamWeights"/>: the sizes of the weights, largest first, that the streamed segments of the graph need at most (the
+    /// n-th entry covers every segment's n-th largest weight). Providers allocate the streamed-weight memories with them, so that banks of
+    /// different sizes share one set of buffers whatever the order the segments compile in. Empty: the segment's own sizes.
+    /// </summary>
+    public IReadOnlyList<long> StreamedWeightSizes { get; init; } = [];
 
     /// <summary>
     /// With <see cref="StreamWeights"/>, greater than 0: the segment holds only this many experts of each expert-indexed weight bank (the routed
@@ -169,7 +208,7 @@ public sealed class CompileOptions
             merged[k] = v;
         }
 
-        return Copy(merged, Progress);
+        return this with { SymbolBounds = merged };
     }
 
     /// <summary>
@@ -181,70 +220,22 @@ public sealed class CompileOptions
     public CompileOptions WithDisabledFeatures(IEnumerable<string> features)
     {
         ArgumentNullException.ThrowIfNull(features);
-        return Copy(SymbolBounds, Progress, disabledFeatures: new HashSet<string>(DisabledFeatures.Concat(features)));
+        return this with { DisabledFeatures = new HashSet<string>(DisabledFeatures.Concat(features)) };
     }
 
     /// <summary>A copy reporting to <paramref name="progress"/>.</summary>
-    internal CompileOptions WithProgress(IProgress<LoadProgress>? progress) => Copy(SymbolBounds, progress);
+    internal CompileOptions WithProgress(IProgress<LoadProgress>? progress) => this with { Progress = progress };
 
     /// <summary>A copy with the state scope <paramref name="scope"/>.</summary>
-    internal CompileOptions WithStateScope(object scope) => Copy(SymbolBounds, Progress, scope);
+    internal CompileOptions WithStateScope(object scope) => this with { StateScope = scope };
 
     /// <summary>A copy that streams its weights (<see cref="StreamWeights"/>) through the streamed-weight memory <paramref name="buffer"/>.</summary>
-    internal CompileOptions WithStreamedWeights(int buffer) => Copy(SymbolBounds, Progress, streamWeights: true, streamBuffer: buffer);
+    internal CompileOptions WithStreamedWeights(int buffer) => this with { StreamWeights = true, StreamBuffer = buffer };
 
     /// <summary>
     /// A copy for passes of up to <paramref name="maxTokens"/> rows that streams the selected experts only (<see cref="SparseExpertSlots"/> =
     /// <paramref name="slots"/>).
     /// </summary>
     internal CompileOptions WithSparseExperts(long maxTokens, int slots)
-    {
-        var copy = Copy(SymbolBounds, Progress, streamWeights: true, streamBuffer: 0);
-        return new CompileOptions
-        {
-            MaxTokens = maxTokens,
-            ContextLength = copy.ContextLength,
-            SymbolBounds = copy.SymbolBounds,
-            DisabledFeatures = copy.DisabledFeatures,
-            AllowReducedPrecision = copy.AllowReducedPrecision,
-            ActivationPrecision = copy.ActivationPrecision,
-            SplitHalfMatMul = copy.SplitHalfMatMul,
-            MatrixPrecision = copy.MatrixPrecision,
-            RowInvariantRows = copy.RowInvariantRows,
-            ExactSingleRowActivations = copy.ExactSingleRowActivations,
-            CacheFor = copy.CacheFor,
-            Progress = copy.Progress,
-            CancellationToken = copy.CancellationToken,
-            SharedWeights = copy.SharedWeights,
-            StateScope = copy.StateScope,
-            StreamWeights = true,
-            StreamBuffer = 0,
-            SparseExpertSlots = slots,
-            DiskExperts = copy.DiskExperts,
-        };
-    }
-
-    private CompileOptions Copy(IReadOnlyDictionary<string, long> symbolBounds, IProgress<LoadProgress>? progress, object? stateScope = null,
-        IReadOnlySet<string>? disabledFeatures = null, bool? streamWeights = null, int? streamBuffer = null) => new()
-    {
-        MaxTokens = MaxTokens,
-        ContextLength = ContextLength,
-        SymbolBounds = symbolBounds,
-        DisabledFeatures = disabledFeatures ?? DisabledFeatures,
-        AllowReducedPrecision = AllowReducedPrecision,
-        ActivationPrecision = ActivationPrecision,
-        SplitHalfMatMul = SplitHalfMatMul,
-        MatrixPrecision = MatrixPrecision,
-        RowInvariantRows = RowInvariantRows,
-        ExactSingleRowActivations = ExactSingleRowActivations,
-        CacheFor = CacheFor,
-        Progress = progress,
-        CancellationToken = CancellationToken,
-        SharedWeights = SharedWeights,
-        StateScope = stateScope ?? StateScope,
-        StreamWeights = streamWeights ?? StreamWeights,
-        StreamBuffer = streamBuffer ?? StreamBuffer,
-        SparseExpertSlots = SparseExpertSlots,
-        DiskExperts = DiskExperts,
-    };
+        => this with { MaxTokens = maxTokens, StreamWeights = true, StreamBuffer = 0, SparseExpertSlots = slots };
 }

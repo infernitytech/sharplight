@@ -44,12 +44,12 @@ internal sealed class TextGenerator : ITextGenerator
         return serviceType.IsInstanceOfType(_model) ? _model : serviceType.IsInstanceOfType(this) ? this : null;
     }
 
-    public async Task<TextGenerationResult> GenerateAsync(string prompt, GenerationOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<TextGenerationResult> GenerateAsync(string prompt, TextGenerationOptions? options = null, CancellationToken cancellationToken = default)
     {
         var tokens = new List<GeneratedToken>();
         var text = new StringBuilder();
         GenerationStats? stats = null;
-        var stream = BackgroundCompute.StreamAsync(token => Stream(prompt, options ?? new GenerationOptions(), s => stats = s, token), cancellationToken);
+        var stream = BackgroundCompute.StreamAsync(token => Stream(prompt, options ?? new TextGenerationOptions(), s => stats = s, token), cancellationToken);
         await foreach (var token in stream.ConfigureAwait(false))
         {
             tokens.Add(token);
@@ -59,11 +59,11 @@ internal sealed class TextGenerator : ITextGenerator
         return new TextGenerationResult(text.ToString(), tokens, stats);
     }
 
-    public IAsyncEnumerable<GeneratedToken> GenerateStreamingAsync(string prompt, GenerationOptions? options = null, CancellationToken cancellationToken = default)
-        => BackgroundCompute.StreamAsync(token => Stream(prompt, options ?? new GenerationOptions(), _ => { }, token), cancellationToken);
+    public IAsyncEnumerable<GeneratedToken> GenerateStreamingAsync(string prompt, TextGenerationOptions? options = null, CancellationToken cancellationToken = default)
+        => BackgroundCompute.StreamAsync(token => Stream(prompt, options ?? new TextGenerationOptions(), _ => { }, token), cancellationToken);
 
     /// <summary>One request at a time: the session (or diffusion generator) is shared by the requests of the client.</summary>
-    private async IAsyncEnumerable<GeneratedToken> Stream(string prompt, GenerationOptions options, Action<GenerationStats?> reportStats,
+    private async IAsyncEnumerable<GeneratedToken> Stream(string prompt, TextGenerationOptions options, Action<GenerationStats?> reportStats,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(prompt);
@@ -82,7 +82,7 @@ internal sealed class TextGenerator : ITextGenerator
         }
     }
 
-    private async IAsyncEnumerable<GeneratedToken> StreamCore(string prompt, GenerationOptions options, Action<GenerationStats?> reportStats,
+    private async IAsyncEnumerable<GeneratedToken> StreamCore(string prompt, TextGenerationOptions options, Action<GenerationStats?> reportStats,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         if (_model.IsDiffusion)

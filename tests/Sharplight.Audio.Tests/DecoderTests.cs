@@ -51,7 +51,7 @@ public sealed class DecoderTests
 
         // Opus is decoded at 48 kHz; compare against the signal sampled at that rate, others at 16 kHz.
         float[] reference = TestSignals.Fixture(rate, decoded.FrameCount);
-        double snr = TestSignals.BestSnrDb(reference, decoded.Samples, 2, codec is "wav" or "flac" ? 0 : 2500, out int lag);
+        double snr = TestSignals.BestSnrDb(reference, decoded.Samples.ToArray(), 2, codec is "wav" or "flac" ? 0 : 2500, out int lag);
         Assert.True(snr >= minimumSnr, $"{file}: SNR {snr:F1} dB at lag {lag} is below {minimumSnr} dB");
         if (codec is "wav" or "flac")
         {
@@ -82,7 +82,7 @@ public sealed class DecoderTests
         Assert.Equal(10, reader.Read(after));
         if (codec is "wav" or "flac" or "opus")
         {
-            Assert.Equal(whole.Samples.AsSpan(1000, 20).ToArray(), after, new FloatComparer(1e-4f));
+            Assert.Equal(whole.Samples.Span.Slice(1000, 20).ToArray(), after, new FloatComparer(1e-4f));
         }
     }
 
@@ -109,7 +109,7 @@ public sealed class DecoderTests
             }
 
             AudioBuffer decoded = _decoder.Decode(Path(file));
-            double snr = TestSignals.BestSnrDb(reference, decoded.Samples, 2, 2500, out int lag);
+            double snr = TestSignals.BestSnrDb(reference, decoded.Samples.ToArray(), 2, 2500, out int lag);
             bool lossless = file.EndsWith(".wav") || file.EndsWith(".flac");
             Assert.True(snr > (lossless ? 90 : 25), $"{file}: SNR against ffmpeg {snr:F1} dB at lag {lag}");
         }

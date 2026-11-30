@@ -1,0 +1,5 @@
+EstimateFootprint(slots 8, ctx 8192, kv default, window slots 1): weights 17459 MiB, state 6357 MiB, activations 1122 MiB
+The 8-sequence decoder needs 23981 MiB of 22646 MiB available: paged KV cache shrunk to 48432 tokens.
+Compiled 'decode' for 8 sequences x 8192 tokens, paged KV cache of 48432 tokens, window-sized caches for the 1024-key window layers (99 blocks, 1 full windows) in 4771 ms
+decoder: MultiSequenceDecoder, slots 8, vocab 262144, device sampling: True, KV paged 3027 x 16, window pool 99 blocks (67 per slot)
+engine: 8 chats x (1536 prompt + 256 generated), concurrent: 52.4 s, 39.1 completion tok/s, 274 tok/s with prompts, 0 errors, preemptions 0, steps 2064, cached prompt tokens 0

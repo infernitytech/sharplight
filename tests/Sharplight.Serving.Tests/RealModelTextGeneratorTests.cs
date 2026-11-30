@@ -16,7 +16,7 @@ public class RealModelTextGeneratorTests
 {
     private const string Prompt = "The capital of France is";
     private static readonly string ModelPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf");
-    private static readonly GenerationOptions Greedy = new() { MaxNewTokens = 12, Sampling = SamplingOptions.Greedy };
+    private static readonly TextGenerationOptions Greedy = new() { MaxNewTokens = 12, Sampling = SamplingOptions.Greedy };
 
     [Fact]
     public async Task TextGeneratorMatchesTheGeneratorThroughEveryEntryPoint()
@@ -25,7 +25,7 @@ public class RealModelTextGeneratorTests
         var cancellation = TestContext.Current.CancellationToken;
         var available = TestHost.Providers.Discover().Where(x => x.Availability.IsAvailable).ToList();
         var provider = available.Where(x => x.Provider.Name != "cpu").Concat(available).First().Provider;
-        using var device = provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions());
+        using var device = provider.OpenDevice(TestHost.DefaultDevice(provider)!, new DeviceOptions());
         var slot = new DeviceSlot { Device = device };
 
         string expected;

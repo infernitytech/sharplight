@@ -61,12 +61,13 @@ internal static class SmokeCommand
         StorageMigration.CompletePending(layout);
         var paths = StudioPaths.From(layout, environment.GetVariable(StudioPaths.HomeVariable));
         var settings = new JsonSettingsService(paths.SettingsFile, null, layout);
+        EngineToggles.Apply(settings.Current, log);
         using var container = new ServiceCollection().AddSingleton<ISettingsService>(settings).AddSingleton(logs)
             .AddSingleton(typeof(ILogger<>), typeof(Logger<>)).AddSingleton(paths).AddSharplightStorage(layout).AddStudioUpdates().AddStudioFeed()
             .AddSharplight().AddStudioProviders().BuildServiceProvider();
         var engine = EngineServices.From(container);
         using var runtime = new EngineModelRuntime(engine, () => settings.Current.Residency, null, () => settings.Current.UseCompilationCache,
-            logs.CreateLogger<EngineModelRuntime>());
+            logs.CreateLogger<EngineModelRuntime>(), cpuThreads: () => settings.Current.CpuThreads > 0 ? settings.Current.CpuThreads : null);
         var runner = new SmokeRunner(container.GetRequiredService<IFeedService>(), runtime, container.GetRequiredService<IAudioDecoder>(),
             Path.Combine(paths.DataDirectory, "smoke"), log, provider);
         using var cancel = new CancellationTokenSource(Timeout);

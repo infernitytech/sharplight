@@ -3,7 +3,7 @@ using Sharplight.Llm.Serving.Speculative;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>Scheduler settings of an <see cref="InferenceEngine"/>.</summary>
-public sealed record EngineOptions
+public sealed class EngineOptions
 {
     /// <summary>Maximum number of requests waiting for a slot; further submissions throw <see cref="QueueFullException"/>.</summary>
     public int MaxQueue { get; set; } = 256;
@@ -141,7 +141,11 @@ public sealed record EngineOptions
     public int SpeculationMaxDraftRows { get; set; } = 16;
     /// <summary>
     /// Called once per finished request (any reason) with its usage and timings, for statistics and request logs. Runs on the
-    /// scheduler thread after the final chunk was written: keep it short and non-blocking; exceptions are ignored.
+    /// scheduler thread after the final chunk was written (an engine with several lanes calls it from each lane's thread, possibly at the same
+    /// time): keep it short, non-blocking and thread-safe; exceptions are ignored.
     /// </summary>
     public Action<FinishedRequest>? RequestFinished { get; set; }
+
+    /// <summary>A shallow copy (the options are a bindable class, so callers adjust the copy instead of the shared instance).</summary>
+    internal EngineOptions Copy() => (EngineOptions)MemberwiseClone();
 }

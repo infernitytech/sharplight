@@ -7,7 +7,8 @@ namespace Sharplight.Samples;
 /// <summary>
 /// The device and sizing options shared by the LLM samples: <c>--cpu</c>, <c>--device</c>, <c>--ctx</c>, <c>--batch</c>,
 /// <c>--kv-type</c>, <c>--disable-features</c>, <c>--cpu-offload</c>, <c>--experts-on-disk</c>, <c>--expert-cache</c>, <c>--reduced-precision</c>,
-/// <c>--fp8-block-scaled</c>, <c>--provider</c>.
+/// <c>--fp8-block-scaled</c>, <c>--provider</c>, <c>--threads</c>, <c>--matrix-precision</c>, <c>--expert-read-depth</c>, <c>--expert-predict</c>,
+/// <c>--segment-timing</c>, <c>--toggle</c>.
 /// </summary>
 public sealed class RuntimeOptionSet
 {
@@ -31,7 +32,7 @@ public sealed class RuntimeOptionSet
     };
 
     /// <summary><c>--device</c>.</summary>
-    public Option<int> Device { get; } = OptionFactory.Integer("--device", "Index of the device to use (see the CLI's --devices).", 0, minimum: 0, helpName: "index");
+    public Option<int?> Device { get; } = OptionFactory.OptionalInteger("--device", "Index of the device to use (see the CLI's --devices); default: a discrete GPU when there is one.", minimum: 0, helpName: "index");
 
     /// <summary><c>--ctx</c>.</summary>
     public Option<int> Context { get; } = OptionFactory.Integer("--ctx", "Context length in tokens (per sequence).", DefaultContextLength, helpName: "tokens");
@@ -69,6 +70,9 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--expert-prefill</c>.</summary>
     public Option<string> ExpertPrefill { get; } = CreateExpertPrefill();
 
+    /// <summary><c>--expert-decode</c>.</summary>
+    public Option<string> ExpertDecode { get; } = CreateExpertDecode();
+
     /// <summary><c>--reduced-precision</c>.</summary>
     public Option<bool> ReducedPrecision { get; } = new("--reduced-precision")
     {
@@ -86,6 +90,30 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--fp8-block-scaled</c>.</summary>
     public Option<string> BlockScaledFp8 { get; } = CreateBlockScaledFp8();
 
+    /// <summary><c>--threads</c>.</summary>
+    public Option<int?> Threads { get; } = OptionFactory.OptionalInteger("--threads",
+        "Threads of the CPU kernels (--cpu, --cpu-offload); default: one per logical processor (or the SHARPLIGHT_CPU_THREADS toggle).", helpName: "count");
+
+    /// <summary><c>--matrix-precision</c>.</summary>
+    public Option<string> MatrixPrecision { get; } = CreateMatrixPrecision();
+
+    /// <summary><c>--expert-read-depth</c>.</summary>
+    public Option<int?> ExpertReadDepth { get; } = OptionFactory.OptionalInteger("--expert-read-depth",
+        "With --experts-on-disk: reads of experts in flight at most (default: the reader's own, 32 with io_uring or 8 threads, widened up to 64 "
+        + "on high-latency storage; a depth given here is kept). The SHARPLIGHT_EXPERT_READ_DEPTH toggle overrides it.", helpName: "reads");
+
+    /// <summary><c>--expert-predict</c>.</summary>
+    public Option<int?> ExpertPredict { get; } = CreateExpertPredict();
+
+    /// <summary><c>--segment-timing</c>.</summary>
+    public Option<bool> SegmentTiming { get; } = new("--segment-timing")
+    {
+        Description = "Time every segment's runs of the compiled graphs (--bench prints them per step). The SHARPLIGHT_SEGMENT_TIMING toggle overrides it.",
+    };
+
+    /// <summary><c>--toggle</c>.</summary>
+    public Option<string[]> Toggles { get; } = CreateToggles();
+
     /// <summary>Adds all options to <paramref name="command"/>.</summary>
     public void AddTo(Command command)
     {
@@ -100,14 +128,49 @@ public sealed class RuntimeOptionSet
         command.Options.Add(ExpertsOnDisk);
         command.Options.Add(ExpertCache);
         command.Options.Add(ExpertPrefill);
+        command.Options.Add(ExpertDecode);
         command.Options.Add(ReducedPrecision);
         command.Options.Add(ExactQ8);
         command.Options.Add(BlockScaledFp8);
+        command.Options.Add(Threads);
+        command.Options.Add(MatrixPrecision);
+        command.Options.Add(ExpertReadDepth);
+        command.Options.Add(ExpertPredict);
+        command.Options.Add(SegmentTiming);
+        command.Options.Add(Toggles);
     }
 
-    /// <summary>Reads the parsed values.</summary>
+    /// <summary>
+    /// Sets the feature toggles of <c>--toggle</c> for the process (the last value of a repeated name wins); returns them by canonical name.
+    /// Commands that take single options instead of <see cref="AddTo"/> call it before a device opens.
+    /// </summary>
+    /// <exception cref="SampleException">A toggle was already read with another value.</exception>
+    public IReadOnlyDictionary<string, string> ApplyToggles(ParseResult parseResult)
+    {
+        var toggles = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var assignment in parseResult.GetValue(Toggles) ?? [])
+        {
+            var (name, value) = FeatureToggles.ParseAssignment(assignment);
+            toggles[name] = value;
+        }
+
+        try
+        {
+            FeatureToggles.Apply(toggles);
+        }
+        catch (InvalidOperationException error)
+        {
+            throw new SampleException($"--toggle: {error.Message}", error);
+        }
+
+        return toggles;
+    }
+
+    /// <summary>Reads the parsed values and applies <c>--toggle</c> (<see cref="ApplyToggles"/>).</summary>
+    /// <exception cref="SampleException">A feature toggle was already read with another value.</exception>
     public RuntimeSettings Read(ParseResult parseResult)
     {
+        var toggles = ApplyToggles(parseResult);
         return new RuntimeSettings(
             parseResult.GetValue(Cpu),
             parseResult.GetValue(Device),
@@ -121,7 +184,14 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(ExpertsOnDisk),
             parseResult.GetValue(ExpertCache),
             parseResult.GetValue(ExactQ8),
-            parseResult.GetValue(ExpertPrefill) != "cpu");
+            parseResult.GetValue(ExpertPrefill) != "cpu",
+            parseResult.GetValue(ExpertDecode) == "split",
+            toggles,
+            parseResult.GetValue(Threads),
+            parseResult.GetValue(MatrixPrecision) is { } precision ? Enum.Parse<MatrixPrecision>(precision, ignoreCase: true) : null,
+            parseResult.GetValue(ExpertReadDepth),
+            parseResult.GetValue(ExpertPredict),
+            parseResult.GetValue(SegmentTiming));
     }
 
     private IReadOnlyList<string> DisabledFeatures(ParseResult parseResult)
@@ -130,6 +200,75 @@ public sealed class RuntimeOptionSet
         return parseResult.GetValue(BlockScaledFp8) == "off" && !features.Contains(DeviceFeatures.BlockScaledFp8, StringComparer.OrdinalIgnoreCase)
             ? [.. features, DeviceFeatures.BlockScaledFp8]
             : features;
+    }
+
+    private static Option<string[]> CreateToggles()
+    {
+        var option = new Option<string[]>("--toggle")
+        {
+            Description = "Sets an engine feature toggle (a SHARPLIGHT_* switch; the prefix may be left out), e.g. --toggle NO_DUAL=1; repeatable. "
+                + "Wins over the environment variable; segment workers get the toggles too. Diagnostics and A/B runs: a misspelled name has no effect.",
+            HelpName = "name=value",
+            DefaultValueFactory = _ => [],
+        };
+        option.Validators.Add(result =>
+        {
+            foreach (var token in result.Tokens)
+            {
+                try
+                {
+                    FeatureToggles.ParseAssignment(token.Value);
+                }
+                catch (FormatException error)
+                {
+                    result.AddError($"--toggle: {error.Message}");
+                }
+            }
+        });
+        return option;
+    }
+
+    private static Option<string> CreateMatrixPrecision()
+    {
+        var option = new Option<string>("--matrix-precision")
+        {
+            Description = "Precision of the products of f32-weight matmuls, convolutions and attention: strict (default, as accurate as f32), fast "
+                + "(opt-in, TF32-class accuracy for speed on f16 matrix units) or full (f32-accurate activations for f16 / bf16 weights too). "
+                + "The SHARPLIGHT_MATRIX_PRECISION toggle overrides it.",
+            HelpName = "strict|fast|full",
+        };
+        option.AcceptOnlyFromAmong("strict", "fast", "full");
+        return option;
+    }
+
+    private static Option<int?> CreateExpertPredict()
+    {
+        var option = new Option<int?>("--expert-predict")
+        {
+            Description = "With --experts-on-disk: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 (default) the next "
+                + "layer, 2 also the one after it (slow drives). Results do not change. The SHARPLIGHT_EXPERT_PREDICT / _AHEAD toggles override it.",
+            HelpName = "0|1|2",
+        };
+        option.Validators.Add(result =>
+        {
+            if (result.GetValueOrDefault<int?>() is < 0 or > 2)
+            {
+                result.AddError("--expert-predict must be 0, 1 or 2.");
+            }
+        });
+        return option;
+    }
+
+    private static Option<string> CreateExpertDecode()
+    {
+        var option = new Option<string>("--expert-decode")
+        {
+            Description = "With --experts-on-disk: cpu (default) runs the decode passes of the layers whose experts are on disk on the CPU; split "
+                + "shares each pass's experts between the CPU and a GPU that copies its share from the expert cache (CUDA).",
+            DefaultValueFactory = _ => "cpu",
+        };
+        option.AcceptOnlyFromAmong("cpu", "split");
+        return option;
     }
 
     private static Option<string> CreateExpertPrefill()

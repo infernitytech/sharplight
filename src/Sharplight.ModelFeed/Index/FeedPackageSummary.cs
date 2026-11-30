@@ -27,6 +27,9 @@ public sealed record FeedPackageSummary
     /// <summary>Kind, tasks, capabilities, size data.</summary>
     public PackageModel? Model { get; init; }
 
+    /// <summary>Informal quality and speed hints.</summary>
+    public PackageRatings? Ratings { get; init; }
+
     /// <summary>Requirements.</summary>
     public PackageRequirements? Requirements { get; init; }
 

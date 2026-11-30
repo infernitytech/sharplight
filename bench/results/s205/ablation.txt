@@ -1,0 +1,13 @@
+# #177, before the merge of #164 (main b4f4c7cc kernel otherwise), granite-4.0-h-tiny Q8_0, CUDA RTX PRO 4500, delta_chunk_state
+# minimum per launch (us), SHARPLIGHT_CUDA_PROFILE=1, run.sh T; variants through SHARPLIGHT_DELTA_CHUNK_MACROS (the variants marked
+# "removed" were taken out of the kernel after this sweep).
+main (b4f4c7cc)                                    T=2048 424.2  T=8192 1719.2
+all on (+Q prefetch, +column split, +K^T early)    T=2048 367.3  T=8192 1597.6
+PREFETCH_Q=0                                       T=2048 354.3  T=8192 1510.4 / 1512.4
+PREFETCH_Q=0,QS_SPLIT=1                                          T=8192 1457.2 / 1456.2
+PREFETCH_Q=0,QS_SPLIT=1,PREFETCH_K=0 (= kept form)               T=8192 1405.1 / 1402.8
+PREFETCH_Q=0,PREFETCH_K=0                                        T=8192 1561.8 / 1560.4
+REG_SPLIT=0 (with the removed variants on)         T=2048 407.1  T=8192 1781.6
+kept form, plan sweep T=8192: 64x256 1398.1, 64x128 1949.9, 32x256 2046.1, 32x128 1492.7
+Qwen3.6-35B-A3B delta rule (before #164): main 651.2 / 2602.4; kept form 553.1 / 2201.2; kept form 64x256 477.2 / 1916.9 (T=2048 / 8192)
+after merging #164: kept form 32x128 427.9-431.3 / 1719.9-1729.2, 64x256 455.4-455.5 / 1781.1-1781.2 -> delta rule keeps 32x128

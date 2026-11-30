@@ -19,7 +19,7 @@ namespace Sharplight.Cpu;
 internal sealed unsafe class MatMulOp : CpuOp
 {
     private static readonly int s_gemmMinRowsOverride =
-        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_GEMM_MIN_ROWS"), out var v) && v > 0 ? v : 0;
+        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_GEMM_MIN_ROWS"), out var v) && v > 0 ? v : 0;
 
     /// <summary>Rows from which the GEMM path is used when the float row path is the alternative.</summary>
     public static readonly int GemmMinRows = s_gemmMinRowsOverride > 0 ? s_gemmMinRowsOverride : 8;
@@ -32,11 +32,15 @@ internal sealed unsafe class MatMulOp : CpuOp
 
     /// <summary>
     /// Rows from which integer dots give way to the integer GEMM (<see cref="IntGemm"/>) when it is enabled: it wins from about 16
-    /// rows on every x86 tier (#80, benchmarks §150; <c>SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS</c> overrides, at least 5 so verification steps
-    /// of up to <see cref="FusedRowsMax"/> rows stay on the row-invariant dots).
+    /// rows on every x86 tier (#80, benchmarks §150) and from the smallest allowed count on the Arm64 <c>sdot</c> tile (#343 §186,
+    /// #351 §188: Neoverse N2 prefill of 5 rows 108.3 tok/s on the tile vs 82.4 on the int-dot rows, 6 rows 127.1 vs 83.6; two
+    /// 4-row tiles cost the same from 5 to 8 rows while the int-dot rows scale with them), so 16 on x86 and 5 on <c>neondot</c>
+    /// (<c>SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS</c> overrides; always above <see cref="FusedRowsMax"/>, so verification steps of up to
+    /// 4 rows stay on the row-invariant dots).
     /// </summary>
     public static readonly int IntGemmMinRows =
-        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS"), out var g) && g > FusedRowsMax ? g : 16;
+        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS"), out var g) && g > FusedRowsMax ? g
+        : IntGemm.UsesSdot ? FusedRowsMax + 1 : 16;
 
     /// <summary>Largest static f32 weight (bytes) kept a second time in the GEMM's packed B layout.</summary>
     public const long PrepackMaxBytes = 64L << 20;
@@ -95,7 +99,7 @@ internal sealed unsafe class MatMulOp : CpuOp
     /// memory bound and the Q6_K lm_head of Qwen3-0.6B took ~7 % longer in pairs (§183). <c>SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0</c> turns
     /// pairs off, <c>=1</c> on for every <see cref="IntDot.HasFusedDot2"/> format.
     /// </summary>
-    private static readonly bool? s_rowPairs = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS") switch
+    private static readonly bool? s_rowPairs = FeatureToggles.Read("SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS") switch
     {
         "0" => false,
         "1" => true,
@@ -108,6 +112,7 @@ internal sealed unsafe class MatMulOp : CpuOp
     private readonly bool _intGemm;
     private readonly bool _signs;
     private readonly int _group;
+    private readonly IntGemmChunkLayout _layout;
     private readonly Action<int> _packABody;
     private readonly Action<int> _intGemmBody;
     private byte* _aTiles;
@@ -180,6 +185,7 @@ internal sealed unsafe class MatMulOp : CpuOp
         _intGemm = _intDot && IntGemm.Enabled;
         _signs = IntGemm.NeedsSigns(_smallCodes);
         _group = IntGemm.GroupOf(fmt);
+        _layout = IntGemm.LayoutOf(fmt, _group, _signs);
         _packABody = PackABody;
         _intGemmBody = IntGemmBody;
         _xrows = (float**)Mem.Alloc(maxRows * sizeof(float*), false);
@@ -405,7 +411,7 @@ internal sealed unsafe class MatMulOp : CpuOp
             bool accumulate = kb > 0;
             for (int t = t0; t < t1; t++)
             {
-                var p = new IntGemm.Panels(_aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, _signs);
+                var p = new IntGemm.Panels(_aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, _signs, _layout);
                 float* c = y + (long)t * mr * _n + n0;
                 int rows = (int)Math.Min(mr, _m - (long)t * mr);
                 if (rows == mr && cols == nr)
@@ -419,11 +425,7 @@ internal sealed unsafe class MatMulOp : CpuOp
 
                 if (_epilogue is not null && kb + kc >= _k)
                 {
-                    long r0 = (long)t * mr;
-                    for (int i = 0; i < rows; i++)
-                    {
-                        _epilogue.Apply(c + (long)i * _n, (r0 + i) * _n + n0, cols);
-                    }
+                    _epilogue.ApplyTile(c, _n, (long)t * mr * _n + n0, rows, cols);
                 }
             }
         }
@@ -666,11 +668,7 @@ internal sealed unsafe class MatMulOp : CpuOp
 
                 if (_epilogue is not null && kb + kc >= _k)
                 {
-                    long r0 = (long)t * mr;
-                    for (int i = 0; i < rows; i++)
-                    {
-                        _epilogue.Apply(c + (long)i * _n, (r0 + i) * _n + n0, cols);
-                    }
+                    _epilogue.ApplyTile(c, _n, (long)t * mr * _n + n0, rows, cols);
                 }
             }
         }
@@ -720,11 +718,7 @@ internal sealed unsafe class MatMulOp : CpuOp
 
                     if (_epilogue is not null && last)
                     {
-                        long r0 = (long)t * mr;
-                        for (int i = 0; i < rows; i++)
-                        {
-                            _epilogue.Apply(c + (long)i * _n, (r0 + i) * _n + n0, cols);
-                        }
+                        _epilogue.ApplyTile(c, _n, (long)t * mr * _n + n0, rows, cols);
                     }
                 }
             }

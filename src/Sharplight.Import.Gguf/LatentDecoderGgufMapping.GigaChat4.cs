@@ -77,6 +77,9 @@ internal sealed partial class LatentDecoderGgufMapping
     private static float[] TrunkValues(Array values, int layers)
         => [.. Enumerable.Range(0, layers).Select(il => il < values.Length ? Convert.ToSingle(values.GetValue(il), System.Globalization.CultureInfo.InvariantCulture) : 0f)];
 
+    /// <summary>GigaChat4's Gated DeltaNet tensors (GGUF suffix to canonical suffix), for the importance matrix's name inversion (<see cref="GgufLayerNames"/>).</summary>
+    internal static IReadOnlyDictionary<string, string> GigaChat4DeltaTensors => s_gigaChat4Delta;
+
     /// <summary>Gated DeltaNet tensors, GGUF suffix to canonical suffix.</summary>
     private static readonly Dictionary<string, string> s_gigaChat4Delta = new(StringComparer.Ordinal)
     {

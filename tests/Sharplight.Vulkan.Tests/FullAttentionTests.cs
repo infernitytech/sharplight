@@ -105,7 +105,7 @@ public sealed class FullAttentionTests
 
     /// <summary>
     /// Without matrix units the f32 encoder flash kernel (fes) serves these forms: plain, batched, cross, both mask kinds and
-    /// key ranges (1500 rows).
+    /// key ranges (1500 rows); head sizes above 64 take two (up to 128) or four (up to 256) lanes per query.
     /// </summary>
     [Theory]
     [InlineData(1, 197, 197, 12, 64, 0)]
@@ -115,6 +115,13 @@ public sealed class FullAttentionTests
     [InlineData(3, 70, 33, 4, 64, 0)]
     [InlineData(1, 1500, 1500, 6, 64, 0)]
     [InlineData(2, 77, 77, 4, 80, 0)]
+    [InlineData(1, 197, 197, 4, 128, 0)]
+    [InlineData(3, 50, 50, 4, 96, 1)]
+    [InlineData(1, 100, 100, 4, 128, 2)]
+    [InlineData(3, 70, 33, 4, 128, 0)]
+    [InlineData(1, 1500, 1500, 2, 128, 0)]
+    [InlineData(2, 77, 77, 2, 256, 0)]
+    [InlineData(1, 300, 300, 2, 160, 1)]
     public void WithoutMatrixUnits(int batch, int rows, int keys, int heads, int d, int mask)
     {
         var (g, step) = Graph(batch, rows, keys, heads, d, mask, seed: 11, magnitude: 2f);

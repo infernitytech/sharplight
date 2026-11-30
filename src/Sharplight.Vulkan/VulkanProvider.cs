@@ -103,6 +103,7 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
     /// <exception cref="ArgumentException"><paramref name="device"/> was listed by another provider.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
+        FeatureToggles.Apply(options?.FeatureToggles);
         if (device.Provider != Name)
         {
             throw new ArgumentException($"Device belongs to provider '{device.Provider}'.");
@@ -144,13 +145,13 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
             throw new NotSupportedException($"The Vulkan provider generates {SpirvCodeGenerator.CodeTarget} code; cannot compile for {profile}.");
         }
 
-        return Task.Run(() =>
+        return Task.Factory.StartNew(() =>
         {
             using var device = new VulkanProfileDevice(profile, request.DeviceOptions ?? new DeviceOptions());
             var artifacts = new CompilationArtifacts(request.Stored);
             request.Workload(device, artifacts, cancellationToken);
             return artifacts.PortableCodeFor(device);
-        }, cancellationToken);
+        }, cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
 
     /// <inheritdoc />
@@ -169,7 +170,7 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
             throw new ArgumentException($"Device {device.Info} is not an opened Vulkan device.", nameof(device));
         }
 
-        return Task.Run(() => vulkan.CompileDeviceCode(portable, cancellationToken), cancellationToken);
+        return Task.Factory.StartNew(() => vulkan.CompileDeviceCode(portable, cancellationToken), cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
 
     /// <inheritdoc />

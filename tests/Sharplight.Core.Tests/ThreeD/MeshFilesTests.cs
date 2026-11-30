@@ -12,9 +12,9 @@ public sealed class MeshFilesTests
 {
     /// <summary>A unit square in the XY plane as two counter-clockwise triangles, red to blue.</summary>
     private static Mesh3D Square() => new(
-        [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0],
-        [0, 1, 2, 0, 2, 3],
-        [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]);
+        new float[] { 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0 },
+        new int[] { 0, 1, 2, 0, 2, 3 },
+        new byte[] { 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255 });
 
     [Fact]
     public void Kind_IsTheStudioKindId()
@@ -23,11 +23,11 @@ public sealed class MeshFilesTests
     [Fact]
     public void Mesh_RejectsInconsistentArrays()
     {
-        Assert.Throws<ArgumentException>(() => new Mesh3D([0, 0], []));
-        Assert.Throws<ArgumentException>(() => new Mesh3D([0, 0, 0], [0, 0]));
-        Assert.Throws<ArgumentException>(() => new Mesh3D([0, 0, 0], [0, 0, 1]));
-        Assert.Throws<ArgumentException>(() => new Mesh3D([0, 0, 0], [], [1, 2]));
-        Assert.Throws<ArgumentException>(() => new Mesh3D([0, 0, 0], [], null, [0, 0]));
+        Assert.Throws<ArgumentException>(() => new Mesh3D(new float[] { 0, 0 }, ReadOnlyMemory<int>.Empty));
+        Assert.Throws<ArgumentException>(() => new Mesh3D(new float[] { 0, 0, 0 }, new int[] { 0, 0 }));
+        Assert.Throws<ArgumentException>(() => new Mesh3D(new float[] { 0, 0, 0 }, new int[] { 0, 0, 1 }));
+        Assert.Throws<ArgumentException>(() => new Mesh3D(new float[] { 0, 0, 0 }, ReadOnlyMemory<int>.Empty, new byte[] { 1, 2 }));
+        Assert.Throws<ArgumentException>(() => new Mesh3D(new float[] { 0, 0, 0 }, ReadOnlyMemory<int>.Empty, default, new float[] { 0, 0 }));
     }
 
     [Fact]
@@ -40,13 +40,13 @@ public sealed class MeshFilesTests
         var (min, max) = square.GetBounds();
         Assert.Equal(new System.Numerics.Vector3(0, 0, 0), min);
         Assert.Equal(new System.Numerics.Vector3(1, 1, 0), max);
-        var normals = square.WithNormals().Normals!;
+        var normals = square.WithNormals().Normals.ToArray();
         for (int i = 0; i < 4; i++)
         {
             Assert.Equal([0f, 0f, 1f], normals[(3 * i)..((3 * i) + 3)]);
         }
 
-        var cloud = new Mesh3D([1, 2, 3, 4, 5, 6], []);
+        var cloud = new Mesh3D(new float[] { 1, 2, 3, 4, 5, 6 }, ReadOnlyMemory<int>.Empty);
         Assert.Equal(MeshOutputKind.PointCloud, cloud.Kind);
         Assert.Same(cloud, cloud.WithNormals());
     }
@@ -56,15 +56,15 @@ public sealed class MeshFilesTests
     {
         var square = Square().WithNormals();
         var back = MeshFiles.ReadPly(MeshFiles.ToPly(square));
-        Assert.Equal(square.Positions, back.Positions);
-        Assert.Equal(square.Normals, back.Normals);
-        Assert.Equal(square.Colors, back.Colors);
-        Assert.Equal(square.Indices, back.Indices);
+        Assert.Equal(square.Positions.ToArray(), back.Positions.ToArray());
+        Assert.Equal(square.Normals.ToArray(), back.Normals.ToArray());
+        Assert.Equal(square.Colors.ToArray(), back.Colors.ToArray());
+        Assert.Equal(square.Indices.ToArray(), back.Indices.ToArray());
 
-        var cloud = MeshFiles.ReadPly(MeshFiles.ToPly(new Mesh3D([1, 2, 3], [])));
-        Assert.Equal([1f, 2f, 3f], cloud.Positions);
-        Assert.Empty(cloud.Indices);
-        Assert.Null(cloud.Colors);
+        var cloud = MeshFiles.ReadPly(MeshFiles.ToPly(new Mesh3D(new float[] { 1, 2, 3 }, ReadOnlyMemory<int>.Empty)));
+        Assert.Equal([1f, 2f, 3f], cloud.Positions.ToArray());
+        Assert.True(cloud.Indices.IsEmpty);
+        Assert.True(cloud.Colors.IsEmpty);
     }
 
     [Fact]
@@ -93,8 +93,8 @@ public sealed class MeshFilesTests
             """;
         var mesh = MeshFiles.ReadPly(Encoding.ASCII.GetBytes(text.Replace("\r", "", StringComparison.Ordinal) + "\n"));
         Assert.Equal(4, mesh.VertexCount);
-        Assert.Equal([0, 1, 2, 0, 2, 3], mesh.Indices);
-        Assert.Equal((byte)20, mesh.Colors![1]);
+        Assert.Equal([0, 1, 2, 0, 2, 3], mesh.Indices.ToArray());
+        Assert.Equal((byte)20, mesh.Colors.Span[1]);
 
         Assert.Throws<InvalidDataException>(() => MeshFiles.ReadPly(Encoding.ASCII.GetBytes("obj\n")));
         Assert.Throws<InvalidDataException>(() => MeshFiles.ReadPly(Encoding.ASCII.GetBytes("ply\nformat binary_big_endian 1.0\nend_header\n")));
@@ -109,7 +109,7 @@ public sealed class MeshFilesTests
         Assert.Equal(4, lines.Count(line => line.StartsWith("vn ", StringComparison.Ordinal)));
         Assert.Equal("f 1//1 2//2 3//3", lines[^2]);
         Assert.Equal("f 1//1 3//3 4//4", lines[^1]);
-        Assert.EndsWith("p 1 2\n", MeshFiles.ToObj(new Mesh3D([0, 0, 0, 1, 1, 1], [])), StringComparison.Ordinal);
+        Assert.EndsWith("p 1 2\n", MeshFiles.ToObj(new Mesh3D(new float[] { 0, 0, 0, 1, 1, 1 }, ReadOnlyMemory<int>.Empty)), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public sealed class MeshFilesTests
             Assert.Equal(0, view.GetProperty("byteOffset").GetInt32() % 4);
         }
 
-        using var points = JsonDocument.Parse(PointsJson(MeshFiles.ToGlb(new Mesh3D([0, 0, 0, 1, 1, 1], []))));
+        using var points = JsonDocument.Parse(PointsJson(MeshFiles.ToGlb(new Mesh3D(new float[] { 0, 0, 0, 1, 1, 1 }, ReadOnlyMemory<int>.Empty))));
         var pointPrimitive = points.RootElement.GetProperty("meshes")[0].GetProperty("primitives")[0];
         Assert.Equal(0, pointPrimitive.GetProperty("mode").GetInt32());
         Assert.False(pointPrimitive.TryGetProperty("indices", out _));

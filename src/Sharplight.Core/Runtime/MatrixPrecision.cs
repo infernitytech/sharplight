@@ -1,9 +1,13 @@
+using System.Text.Json.Serialization;
+
 namespace Sharplight.Runtime;
 
 /// <summary>
 /// Precision of the products in f32 matrix multiplications, convolutions and attention (<see cref="CompileOptions.MatrixPrecision"/>).
 /// Sums are always accumulated in f32; the setting only decides how many significant bits of each input enter a product.
+/// In JSON (hosting files) the names, case-insensitive: <c>strict</c>, <c>fast</c>, <c>full</c>.
 /// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter<MatrixPrecision>))]
 public enum MatrixPrecision
 {
     /// <summary>
@@ -20,4 +24,13 @@ public enum MatrixPrecision
     /// strict kernels.
     /// </summary>
     Fast,
+
+    /// <summary>
+    /// Opt-in: <see cref="Strict"/>, and weight matmuls and expert products on f16 / bf16 weights keep f32-accurate activations too
+    /// (the other settings read them rounded to f16). On devices with f16 matrix units only the activations are split into two f16
+    /// parts, since the weight is exact in f16, and each product is formed from two tensor-core products; products that form does not
+    /// serve (small grids, expert products, other devices) run the f32 kernels. Quantized weights keep their kernels. See
+    /// docs/benchmarks.md section 208 for the accuracy and the prefill cost.
+    /// </summary>
+    Full,
 }

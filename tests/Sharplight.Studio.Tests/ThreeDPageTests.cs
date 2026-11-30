@@ -5,6 +5,7 @@ using Sharplight.Studio.Models;
 using Sharplight.Studio.Tests.Fakes;
 using Sharplight.Studio.ViewModels;
 using Sharplight.Studio.ViewModels.Inference;
+using Sharplight.Studio.ViewModels.Inference.Parameters;
 using Sharplight.Studio.ViewModels.ThreeD;
 using Sharplight.ThreeD;
 using Sharplight.Vision;
@@ -14,10 +15,10 @@ namespace Sharplight.Studio.Tests;
 /// <summary>The 3D page over a fake generator: the input checks, the run and its options, the stored files, the history, failures, prompt models and the rasterizer.</summary>
 public sealed class ThreeDPageTests
 {
-    private static FakeModel Generator(TestServices services, out FakeMeshGenerator client, MeshGeneratorCapabilities? capabilities = null)
+    private static FakeModel Generator(TestServices services, out FakeMeshGenerator client, MeshGeneratorCapabilities? capabilities = null, string id = "triposr")
     {
         client = capabilities is null ? new FakeMeshGenerator() : new FakeMeshGenerator { Capabilities = capabilities };
-        var model = new FakeModel("triposr") { Kind = ModelKinds.ThreeDGeneration };
+        var model = new FakeModel(id) { Kind = ModelKinds.ThreeDGeneration };
         model.Clients[typeof(IMeshGenerator)] = client;
         services.Runtime.Add(model);
         return model;
@@ -107,7 +108,7 @@ public sealed class ThreeDPageTests
 
         Assert.True(page.HasResult);
         Assert.Equal(48 * 24, page.Mesh!.VertexCount);
-        Assert.NotNull(page.Mesh.Normals);
+        Assert.False(page.Mesh.Normals.IsEmpty);
         Assert.Equal("chair", page.ResultName);
         Assert.StartsWith("1,152 vertices · 2,304 triangles · 2 × 0.7 × 2", page.ResultSummary, StringComparison.Ordinal);
         Assert.Contains("vertex colours", page.ResultSummary, StringComparison.Ordinal);
@@ -118,6 +119,53 @@ public sealed class ThreeDPageTests
         var stored = MeshFiles.ReadPly(File.ReadAllBytes(item.Files.Single(file => file.Name == ThreeDPageViewModel.PlyName).Path));
         Assert.Equal(page.Mesh.TriangleCount, stored.TriangleCount);
         Assert.Equal("1,152", page.History.Items.Single().Record.Metadata["vertices"]);
+    }
+
+    [Fact]
+    public async Task MultiViewModel_TakesFurtherViews_AndItsPointCloudSettings()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client, new MeshGeneratorCapabilities(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.PointCloud, MaxImages: 3));
+        Remover(services);
+        var page = await OpenAsync(services);
+        Assert.True(page.AcceptsViews);
+        Assert.Equal("1 to 3 views to point cloud", page.ModelInfo);
+        // Reconstruction keeps the whole scene: no background model, and the mesh settings give way to the point cloud's.
+        Assert.False(page.CanUseBackgroundModel);
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "resolution").IsVisibleNow);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "confidence").IsVisibleNow);
+        for (int i = 0; i < 3; i++)
+        {
+            string path = services.Directory + $"/view{i}.png";
+            PngCodec.Write(path, FakeImageGenerator.Gradient(40 + i, 30, i));
+            Assert.True(await page.AddViewAsync(path));
+        }
+
+        Assert.StartsWith("Views: 4 of up to 3.", page.ViewsSummary, StringComparison.Ordinal);
+        Assert.Equal("The model takes at most 3 views.", page.RunHint);
+        page.ExtraViews[^1].Clear();   // removing a view's image drops it from the list
+        Assert.Equal(2, page.ExtraViews.Count);
+        Assert.Equal("", page.RunHint);
+        Set(page, "confidence", "30");
+        Set(page, "points", "pointmap");
+        Set(page, "fit", "pad");
+        await RunAsync(page);
+
+        var request = Assert.Single(client.Requests);
+        Assert.Equal([64, 40, 41], request.Views.Select(v => v.Width));
+        Assert.Null(request.ForegroundAlpha);
+        var options = Assert.Single(client.Options)!;
+        Assert.Equal(30f, options.ConfidencePercentile);
+        Assert.Equal(ReconstructionPointSource.PointMap, options.PointSource);
+        Assert.Equal(ViewFit.Pad, options.ViewFit);
+        Assert.Equal(MeshOutputKind.PointCloud, page.Mesh!.Kind);
+        var record = page.History.Items.Single().Record;
+        Assert.Equal("3", record.Input["views"]);
+        Assert.Equal("chair.png, view0.png, view1.png", record.Input["image"]);
+        Assert.StartsWith("1,152 points", page.ResultSummary, StringComparison.Ordinal);
+
+        page.ClearViewsCommand.Execute(null);
+        Assert.Empty(page.ExtraViews);
     }
 
     [Fact]
@@ -284,6 +332,76 @@ public sealed class ThreeDPageTests
         Assert.Equal("a small wooden chair", page.History.Items.Single().Record.Input["prompt"]);
     }
 
+    private static string Value(ThreeDPageViewModel page, string key) => page.Panel.Parameters.Single(parameter => parameter.Key == key).Serialize();
+
+    private static Dictionary<string, string> Preset(ThreeDPageViewModel page, string name) => page.Panel.Presets.Single(preset => preset.Name == name).Values;
+
+    private static MeshGeneratorCapabilities Turbo(int? resolution = 384)
+        => new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: false, Denoises: true, DefaultSteps: 5, DefaultGuidanceScale: 4.5f,
+            DefaultResolution: resolution);
+
+    [Fact]
+    public async Task ModelDefaults_SetTheParametersAndPresets_AndRunsSendThem()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client, Turbo(), "hunyuan3d-turbo");
+        var page = await OpenAsync(services);
+
+        Assert.Equal("5", Value(page, "steps"));
+        Assert.Equal("4.5", Value(page, "guidance"));
+        Assert.Equal("384", Value(page, "resolution"));
+        Assert.False(page.Panel.IsModified);
+        Assert.Equal(new Dictionary<string, string> { ["resolution"] = "256", ["steps"] = "3", ["guidance"] = "4.5" }, Preset(page, "Draft"));
+        Assert.Equal(new Dictionary<string, string> { ["resolution"] = "384", ["steps"] = "5", ["guidance"] = "4.5" }, Preset(page, "Default"));
+        Assert.Equal(new Dictionary<string, string> { ["resolution"] = "512", ["steps"] = "8", ["guidance"] = "4.5" }, Preset(page, "Fine"));
+
+        await RunAsync(page);
+        var options = Assert.Single(client.Options)!;
+        Assert.Equal(5, options.Steps);
+        Assert.Equal(4.5f, options.GuidanceScale);
+        Assert.Equal(384, options.Resolution);
+    }
+
+    [Fact]
+    public async Task ModelDefaults_KeepValuesTheUserChanged_AndFallBackToThePagesOwn()
+    {
+        using var services = new TestServices();
+        Generator(services, out _);
+        Generator(services, out _, Turbo(resolution: 192), "hunyuan3d-turbo");
+        var page = await OpenAsync(services, withImage: false);
+        page.Picker.SelectedModel = page.Picker.Models.Single(option => option.Id == "triposr");
+        await page.ModelProbe;
+        // A model without defaults of its own gets the page's.
+        Assert.Equal("30", Value(page, "steps"));
+        Assert.Equal("256", Value(page, "resolution"));
+        Assert.Equal("15", Preset(page, "Draft")["steps"]);
+        Assert.Equal("50", Preset(page, "Fine")["steps"]);
+
+        Set(page, "guidance", "7");
+        page.Picker.SelectedModel = page.Picker.Models.Single(option => option.Id == "hunyuan3d-turbo");
+        await page.ModelProbe;
+        Assert.Equal("5", Value(page, "steps"));
+        Assert.Equal("7", Value(page, "guidance"));   // the user's
+        // A grid that is not one of the page's is offered as the model's.
+        var detail = page.Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(parameter => parameter.Key == "resolution");
+        Assert.Equal("192", detail.Value);
+        Assert.Equal(["128", "192", "256", "384", "512"], detail.Choices.Select(choice => choice.Value));
+        Assert.Equal("Model (192)", detail.Selected.Label);
+        Assert.Equal("128", Preset(page, "Draft")["resolution"]);
+        Assert.Equal("256", Preset(page, "Fine")["resolution"]);
+
+        page.Panel.ResetToDefaultsCommand.Execute(null);
+        Assert.Equal("4.5", Value(page, "guidance"));
+
+        // Back to the model without defaults: the values follow, its grid goes.
+        page.Picker.SelectedModel = page.Picker.Models.Single(option => option.Id == "triposr");
+        await page.ModelProbe;
+        Assert.Equal("30", Value(page, "steps"));
+        Assert.Equal("5", Value(page, "guidance"));
+        Assert.Equal("256", detail.Value);
+        Assert.Equal(["128", "256", "384", "512"], detail.Choices.Select(choice => choice.Value));
+    }
+
     [Fact]
     public void Rasterizer_DrawsTheObjectInTheMiddle_AndKeepsTheBackgroundAround()
     {
@@ -298,7 +416,7 @@ public sealed class ThreeDPageTests
 
         var cloud = FakeMeshGenerator.Torus(24, 12);
         var points = new uint[64 * 64];
-        new MeshRasterizer(new Mesh3D(cloud.Positions, [], cloud.Colors)).Render(points, 64, 64, 0, 0.6f, 1, background);
+        new MeshRasterizer(new Mesh3D(cloud.Positions, ReadOnlyMemory<int>.Empty, cloud.Colors)).Render(points, 64, 64, 0, 0.6f, 1, background);
         Assert.InRange(points.Count(pixel => pixel != background), 50, 600);
     }
 }

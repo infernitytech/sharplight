@@ -7,7 +7,7 @@ namespace Sharplight.Architectures;
 /// Decoder-only transformer with multi-head latent attention (canonical arch <c>latent_decoder</c>): DeepSeek-V2/V2-Lite/V3/R1,
 /// Kimi-K2, GLM-4.7-Flash, Mistral 4, MiniCPM3, PLM, Hunyuan v4, Raon-1 mini / nano and GigaChat4 are this graph with different hyper-parameters. Attention is the
 /// <see cref="LatentAttention"/> block (latent KV cache, absorbed queries); the feed-forward part is a gated MLP or a routed
-/// mixture of experts with optional shared experts. Optional vision tower (Kimi-VL, K2.5, K3.1): hyper-parameters <c>latent_decoder.vision.*</c> and
+/// mixture of experts with optional shared experts. Optional vision tower (Kimi-VL, K2.5, K3.1, Hunyuan v4 Flash): hyper-parameters <c>latent_decoder.vision.*</c> and
 /// weights <c>vision.*</c> as documented on <see cref="Vision.VisionParameters"/>, in the primary source or an auxiliary <see cref="AuxiliaryRoles.Mmproj"/>
 /// source; the definition then has the <see cref="WellKnown.VisionEncodeGraph"/> and <see cref="WellKnown.DecodeMultimodalGraph"/> graphs (token or
 /// image rows per prompt row) and prompts are assembled by <see cref="Qwen35Multimodal"/> on one position axis.
@@ -24,7 +24,11 @@ namespace Sharplight.Architectures;
 /// <item>Rotary embedding of the rope parts: <c>rope.base</c>, <c>rope.style</c> ("gptj" interleaved pairs, the default, as DeepSeek; "neox"
 /// rotate-half), <c>rope.attention_scale</c> (factor on the rotated parts, yarn cos/sin magnitude, default 1); frequency scaling arrives as
 /// the weight <c>rope.freq_factors</c> (f32 [rope_dim/2], θ is divided by it), longrope additionally as <c>rope.freq_factors_long</c> with
-/// <c>rope.original_context_length</c> (the long factors apply when the configured context exceeds it).</item>
+/// <c>rope.original_context_length</c> (the long factors apply when the configured context exceeds it). M-RoPE (Hunyuan v4 Flash's image rows):
+/// <c>rope.sections</c> (int[4], summing to rope_dim / 2: the rotary pairs split over the position axes time, row, column, extra, llama.cpp's
+/// sector rules) with <c>rope.sections_interleaved</c> (the axes cycle pair by pair, IMROPE) and <c>rope.sections_extra_time</c> (the pairs of
+/// the extra axis rotate by the time position); the decode graphs then take positions [T, 4] (the rotary embeddings of the attention and the
+/// indexer query read all four, everything else the time axis). The pooled indexer keys stay rotated at their first cache row.</item>
 /// <item>MLP: <c>mlp.activation</c> ("silu" default, "relu2", "gelu", "situ" with <c>mlp.situ_beta</c> / <c>mlp.situ_linear_beta</c>, see
 /// <see cref="SituActivation"/>), <c>mlp.gated</c> (default true: act(gate)·up).</item>
 /// <item>Block attention residuals (Kimi K3): <c>attention_residuals.block_size</c> (layers per block, 0 = plain residual sum) with the score weights
@@ -125,11 +129,10 @@ public sealed class LatentDecoderAdapter : IModelAdapter
             throw new NotSupportedException($"The vision tower source '{visionSrc.Path}' belongs to architecture '{visionSrc.Architecture}', not '{src.Architecture}'.");
         }
 
-        if (vision is not null && (vision.DeepstackLayers.Length > 0 || vision.EmbeddingWidth != hp.HiddenSize || vision.Sam is not null || hp.PerLayerSize > 0
-            || hp.HyperConnections is not null))
+        if (vision is not null && (vision.DeepstackLayers.Length > 0 || vision.EmbeddingWidth != hp.HiddenSize || vision.Sam is not null || hp.PerLayerSize > 0))
         {
             throw new NotSupportedException(
-                $"latent_decoder: the vision tower must produce {hp.HiddenSize}-wide rows without DeepStack blocks or SAM stages, for a model without per-layer inputs or hyper-connections.");
+                $"latent_decoder: the vision tower must produce {hp.HiddenSize}-wide rows without DeepStack blocks or SAM stages, for a model without per-layer inputs.");
         }
 
         var weights = src.Weights;
@@ -169,7 +172,7 @@ public sealed class LatentDecoderAdapter : IModelAdapter
             [WellKnown.VocabSize] = hp.Vocab,
             [WellKnown.ContextLength] = hp.ContextLength,
             [WellKnown.EmbeddingLength] = hp.HiddenSize,
-            [WellKnown.PositionAxes] = 1,
+            [WellKnown.PositionAxes] = hp.PositionAxes,
             [WellKnown.EosTokenIds] = eos.ToArray(),
             ["n_layer"] = hp.LayerCount,
             [WellKnown.CausalAttention] = true,

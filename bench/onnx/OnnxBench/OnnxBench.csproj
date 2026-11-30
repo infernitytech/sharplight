@@ -5,6 +5,10 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Shared/BenchDevices.cs" Link="BenchDevices.cs" />
+    <Compile Include="../../Shared/BenchToggles.cs" Link="BenchToggles.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../../src/Sharplight.Import.Onnx/Sharplight.Import.Onnx.csproj" />
     <ProjectReference Include="../../../src/Sharplight.Cpu/Sharplight.Cpu.csproj" />
     <ProjectReference Include="../../../src/Sharplight.Vulkan/Sharplight.Vulkan.csproj" />

@@ -47,8 +47,10 @@ public sealed class VisionEncoder : IDisposable
     /// <see cref="DefaultMaxTokens"/>.
     /// </summary>
     internal static VisionEncoder Create(ModelDefinition def, IReadOnlyList<DeviceSlot> devices, DeviceSlot? fallback = null, ImageTokenLimits? limits = null,
-        IReadOnlySet<string>? disabledFeatures = null, Func<IComputeDevice, ICompilationCache?>? cacheFor = null, IMultimodalArchitecture? multimodal = null)
+        IReadOnlySet<string>? disabledFeatures = null, Func<IComputeDevice, ICompilationCache?>? cacheFor = null, IMultimodalArchitecture? multimodal = null,
+        MatrixPrecision? matrixPrecision = null)
     {
+        var precision = matrixPrecision ?? CompileOptions.MatrixPrecisionFromEnvironment();
         var p = VisionParameters.Of(def) ?? throw new NotSupportedException("This model has no vision tower (for GGUF models pass the projector file as the \"mmproj\" auxiliary file).");
         if (p.Sam is not null)
         {
@@ -57,7 +59,7 @@ public sealed class VisionEncoder : IDisposable
             {
                 Devices = devices,
                 Fallback = fallback,
-                Compile = new CompileOptions { MaxTokens = 1, ContextLength = 1, DisabledFeatures = disabledFeatures ?? new HashSet<string>(), CacheFor = cacheFor },
+                Compile = new CompileOptions { MaxTokens = 1, ContextLength = 1, DisabledFeatures = disabledFeatures ?? new HashSet<string>(), MatrixPrecision = precision, CacheFor = cacheFor },
             });
             var global = CompileView(WellKnown.VisionEncodeGraph);
             var tile = def.Graphs.ContainsKey(SamParameters.TileGraph) ? CompileView(SamParameters.TileGraph) : null;
@@ -90,6 +92,7 @@ public sealed class VisionEncoder : IDisposable
                     [VisionParameters.VitMergedSymbol] = maxPatches / 4,
                 },
                 DisabledFeatures = disabledFeatures ?? new HashSet<string>(),
+                MatrixPrecision = precision,
                 CacheFor = cacheFor,
             },
         });

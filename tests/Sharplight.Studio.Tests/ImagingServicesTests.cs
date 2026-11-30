@@ -71,7 +71,7 @@ public sealed class ImagingServicesTests
     [Fact]
     public void DepthColormap_ScalesFromNearestToFarthest()
     {
-        var map = new DepthMap(4, 1, [2f, 4f, 6f, 10f]);
+        var map = new DepthMap(4, 1, new float[] { 2f, 4f, 6f, 10f });
         var gray = DepthColormap.Render(map, DepthColormap.Gray);
         Assert.Equal(0, gray.Rgb[0]);
         Assert.Equal(255, gray.Rgb[9]);

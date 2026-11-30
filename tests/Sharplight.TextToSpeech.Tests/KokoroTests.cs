@@ -97,7 +97,7 @@ public class KokoroTests
         Assert.Equal(2, buffers.Count);
         Assert.All(buffers, buffer => Assert.Equal(24000, buffer.SampleRate));
         Assert.InRange(buffers.Sum(b => b.Samples.Length) / 24000.0, 1.5, 6.0);
-        Assert.Contains(buffers[0].Samples, sample => MathF.Abs(sample) > 0.05f);
+        Assert.Contains(buffers[0].Samples.ToArray(), sample => MathF.Abs(sample) > 0.05f);
         var faster = await synthesizer.SynthesizeAsync("Hello world.", options with { Speed = 1.5f }, TestContext.Current.CancellationToken);
         var normal = await synthesizer.SynthesizeAsync("Hello world.", options, TestContext.Current.CancellationToken);
         Assert.True(faster.Audio.Samples.Length < normal.Audio.Samples.Length * 0.8, "speed 1.5 should shorten the audio");

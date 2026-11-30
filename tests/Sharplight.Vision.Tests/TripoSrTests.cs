@@ -89,7 +89,7 @@ public class TripoSrTests
             TestContext.Current.SendDiagnosticMessage($"TripoSR {backend}: image to 256³ mesh in {stopwatch.ElapsedMilliseconds} ms");
             var expected = Turn(referenceMesh);
             double vertexRatio = (double)mesh.VertexCount / expected.VertexCount;
-            double chamfer = Chamfer(mesh, expected);
+            double chamfer = MeshMetrics.Chamfer(mesh, expected);
             var meanColor = MeanColor(mesh);
             var expectedColor = MeanColor(expected);
             TestContext.Current.SendDiagnosticMessage(
@@ -98,9 +98,9 @@ public class TripoSrTests
             Assert.InRange(vertexRatio, 0.98, 1.02);
             Assert.True(chamfer < 2e-3, $"{backend}: chamfer distance {chamfer}");
             Assert.True(Vector3.Distance(meanColor, expectedColor) < 2f, $"{backend}: mean colour {meanColor} vs {expectedColor}");
-            Assert.NotNull(mesh.Normals);
-            double volume = SignedVolume(mesh);
-            TestContext.Current.SendDiagnosticMessage($"TripoSR {backend}: volume {volume:g4} (reference {SignedVolume(expected):g4})");
+            Assert.False(mesh.Normals.IsEmpty);
+            double volume = MeshMetrics.SignedVolume(mesh);
+            TestContext.Current.SendDiagnosticMessage($"TripoSR {backend}: volume {volume:g4} (reference {MeshMetrics.SignedVolume(expected):g4})");
             Assert.True(volume > 0, $"{backend}: the triangles face inward (volume {volume})");
         }
     }
@@ -134,7 +134,7 @@ public class TripoSrTests
                 null, TestContext.Current.CancellationToken);
             Assert.True(coarse.VertexCount > 1000);
             Assert.True(fine.VertexCount > 2 * coarse.VertexCount);
-            Assert.True(Chamfer(coarse, fine) < 0.01, "the resolutions disagree on the surface");
+            Assert.True(MeshMetrics.Chamfer(coarse, fine) < 0.01, "the resolutions disagree on the surface");
             // A background removed from the prepared image's flat gray keeps the object.
             var removed = await generator.GenerateAsync(new MeshGenerationRequest { Image = prepared }, new MeshGenerationOptions { Resolution = 96 },
                 null, TestContext.Current.CancellationToken);
@@ -208,6 +208,21 @@ public class TripoSrTests
         Assert.Equal((expectedPrepared.Width, expectedPrepared.Height), (prepared.Width, prepared.Height));
         Assert.True(expectedPrepared.Rgb.AsSpan().SequenceEqual(prepared.Rgb), "the prepared image differs from run.py's");
 
+        // What this run's matte changes in the network's input (reported only): the crop box is the pixels with nonzero alpha.
+        var own = TriplaneImagePreparation.Prepare(photo, alpha, true, 0.85f);
+        int preparedOff = 0;
+        int preparedMax = 0;
+        for (int i = 0; i < own.Rgb.Length; i++)
+        {
+            int d = Math.Abs(own.Rgb[i] - prepared.Rgb[i]);
+            preparedOff += d > 0 ? 1 : 0;
+            preparedMax = Math.Max(preparedMax, d);
+        }
+
+        TestContext.Current.SendDiagnosticMessage(
+            $"TripoSR photo: nonzero-alpha box {Box(alpha, photo.Width)} (cut-out {Box(cutoutAlpha, photo.Width)}); the image prepared from this run's matte " +
+            $"differs in {preparedOff} of {own.Rgb.Length} bytes, max {preparedMax} levels");
+
         var expectedPlanes = Env.ReadFloats(Path.Combine(photoDir, "scene_codes.f32"));
         var expected = Turn(MeshFiles.ReadPly(File.ReadAllBytes(Path.Combine(photoDir, "mesh.ply"))));
         Assert.Equal(reference.GetProperty("vertices").GetInt32(), expected.VertexCount);
@@ -220,11 +235,22 @@ public class TripoSrTests
             TestContext.Current.SendDiagnosticMessage($"TripoSR photo {backend}: triplanes rel rms {rms:g4}");
             Assert.True(rms < 2e-3, $"{backend}: triplanes rel rms {rms}");
 
-            // End to end from the photo and this run's matte, as Studio chains them.
-            var mesh = await generator.GenerateAsync(new MeshGenerationRequest { Image = photo, ForegroundAlpha = alpha }, null, null,
-                TestContext.Current.CancellationToken);
+            // End to end from the photo and this run's matte, as Studio chains them (on the GPU once more, timed without the graph compilation).
+            var request = new MeshGenerationRequest { Image = photo, ForegroundAlpha = alpha };
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            var mesh = await generator.GenerateAsync(request, null, null, TestContext.Current.CancellationToken);
+            long first = stopwatch.ElapsedMilliseconds;
+            string again = "";
+            if (backend == "gpu")
+            {
+                stopwatch.Restart();
+                mesh = await generator.GenerateAsync(request, null, null, TestContext.Current.CancellationToken);
+                again = $", again {stopwatch.ElapsedMilliseconds} ms";
+            }
+
+            TestContext.Current.SendDiagnosticMessage($"TripoSR photo {backend}: photo and matte to 256³ mesh in {first} ms{again}");
             double vertexRatio = (double)mesh.VertexCount / expected.VertexCount;
-            double chamfer = Chamfer(mesh, expected);
+            double chamfer = MeshMetrics.Chamfer(mesh, expected);
             var meanColor = MeanColor(mesh);
             var expectedColor = MeanColor(expected);
             TestContext.Current.SendDiagnosticMessage(
@@ -233,7 +259,7 @@ public class TripoSrTests
             Assert.InRange(vertexRatio, 0.98, 1.02);
             Assert.True(chamfer < 2e-3, $"{backend}: chamfer distance {chamfer}");
             Assert.True(Vector3.Distance(meanColor, expectedColor) < 2f, $"{backend}: mean colour {meanColor} vs {expectedColor}");
-            Assert.True(SignedVolume(mesh) > 0, $"{backend}: the triangles face inward");
+            Assert.True(MeshMetrics.SignedVolume(mesh) > 0, $"{backend}: the triangles face inward");
         }
     }
 
@@ -242,9 +268,21 @@ public class TripoSrTests
     {
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = mattingDir, Devices = [Env.Vulkan() ?? Env.Cpu()] });
         using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISemanticSegmenter>(model);
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         var result = await segmenter.SegmentAsync(photo, cancellationToken: TestContext.Current.CancellationToken);
-        var matte = Assert.IsType<float[]>(result.Alpha);
+        long first = stopwatch.ElapsedMilliseconds;
+        string again = "";
+        if (Env.Vulkan() is not null)
+        {
+            stopwatch.Restart();
+            result = await segmenter.SegmentAsync(photo, cancellationToken: TestContext.Current.CancellationToken);
+            again = $", again {stopwatch.ElapsedMilliseconds} ms";
+        }
+
+        TestContext.Current.SendDiagnosticMessage($"TripoSR photo: matte in {first} ms{again}");
+        Assert.False(result.Alpha.IsEmpty, "the matting model gave no alpha matte");
         Assert.Equal((photo.Width, photo.Height), (result.Width, result.Height));
+        ReadOnlySpan<float> matte = result.Alpha.Span;
         var alpha = new byte[matte.Length];
         for (int i = 0; i < alpha.Length; i++)
         {
@@ -254,15 +292,33 @@ public class TripoSrTests
         return alpha;
     }
 
+    // The bounding box of the pixels with nonzero alpha, inclusive.
+    private static (int X0, int Y0, int X1, int Y1) Box(byte[] alpha, int width)
+    {
+        var box = (X0: int.MaxValue, Y0: int.MaxValue, X1: -1, Y1: -1);
+        for (int i = 0; i < alpha.Length; i++)
+        {
+            if (alpha[i] != 0)
+            {
+                int x = i % width;
+                int y = i / width;
+                box = (Math.Min(box.X0, x), Math.Min(box.Y0, y), Math.Max(box.X1, x), Math.Max(box.Y1, y));
+            }
+        }
+
+        return box;
+    }
+
     // The engine's output orientation: (x, y, z) → (−y, z, −x).
     private static Mesh3D Turn(Mesh3D mesh)
     {
         var p = new float[mesh.Positions.Length];
+        ReadOnlySpan<float> q = mesh.Positions.Span;
         for (int v = 0; v < mesh.VertexCount; v++)
         {
-            p[3 * v] = -mesh.Positions[(3 * v) + 1];
-            p[(3 * v) + 1] = mesh.Positions[(3 * v) + 2];
-            p[(3 * v) + 2] = -mesh.Positions[3 * v];
+            p[3 * v] = -q[(3 * v) + 1];
+            p[(3 * v) + 1] = q[(3 * v) + 2];
+            p[(3 * v) + 2] = -q[3 * v];
         }
 
         return new Mesh3D(p, mesh.Indices, mesh.Colors);
@@ -271,73 +327,12 @@ public class TripoSrTests
     private static Vector3 MeanColor(Mesh3D mesh)
     {
         var sum = Vector3.Zero;
+        ReadOnlySpan<byte> colors = mesh.Colors.Span;
         for (int v = 0; v < mesh.VertexCount; v++)
         {
-            sum += new Vector3(mesh.Colors![3 * v], mesh.Colors[(3 * v) + 1], mesh.Colors[(3 * v) + 2]);
+            sum += new Vector3(colors[3 * v], colors[(3 * v) + 1], colors[(3 * v) + 2]);
         }
 
         return sum / mesh.VertexCount;
-    }
-
-    // The enclosed volume by the divergence theorem: positive when the triangles wind counter-clockwise seen from outside.
-    private static double SignedVolume(Mesh3D mesh)
-    {
-        double volume = 0;
-        for (int t = 0; t < mesh.Indices.Length; t += 3)
-        {
-            var a = mesh.Position(mesh.Indices[t]);
-            volume += Vector3.Dot(a, Vector3.Cross(mesh.Position(mesh.Indices[t + 1]), mesh.Position(mesh.Indices[t + 2]))) / 6.0;
-        }
-
-        return volume;
-    }
-
-    // Symmetric mean nearest-vertex distance, with a hash grid.
-    private static double Chamfer(Mesh3D a, Mesh3D b) => (OneWay(a, b) + OneWay(b, a)) / 2;
-
-    private static double OneWay(Mesh3D from, Mesh3D to)
-    {
-        const float Cell = 0.02f;
-        var buckets = new Dictionary<(int, int, int), List<Vector3>>();
-        (int, int, int) Key(Vector3 p) => ((int)MathF.Floor(p.X / Cell), (int)MathF.Floor(p.Y / Cell), (int)MathF.Floor(p.Z / Cell));
-        for (int v = 0; v < to.VertexCount; v++)
-        {
-            var p = to.Position(v);
-            var key = Key(p);
-            if (!buckets.TryGetValue(key, out var list))
-            {
-                buckets[key] = list = [];
-            }
-
-            list.Add(p);
-        }
-
-        double sum = 0;
-        for (int v = 0; v < from.VertexCount; v++)
-        {
-            var p = from.Position(v);
-            var (x, y, z) = Key(p);
-            float best = Cell * 2;
-            for (int dx = -1; dx <= 1; dx++)
-            {
-                for (int dy = -1; dy <= 1; dy++)
-                {
-                    for (int dz = -1; dz <= 1; dz++)
-                    {
-                        if (buckets.TryGetValue((x + dx, y + dy, z + dz), out var list))
-                        {
-                            foreach (var q in list)
-                            {
-                                best = MathF.Min(best, Vector3.Distance(p, q));
-                            }
-                        }
-                    }
-                }
-            }
-
-            sum += best;
-        }
-
-        return sum / from.VertexCount;
     }
 }

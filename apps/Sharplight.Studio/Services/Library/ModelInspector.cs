@@ -122,7 +122,7 @@ internal static class ModelInspector
     /// The kind a model file that is not a package probably has: whisper.cpp model files (by their ggml magic number, whatever their
     /// extension: some repositories ship them as <c>.gguf</c>), GGUF files of the <c>whisper</c> architecture and checkpoint folders of
     /// the speech-recognition families (<see cref="s_speechRecognitionModelTypes"/>) recognize speech, a GGUF named like OuteTTS speaks,
-    /// Kokoro and Orpheus folders speak (see <see cref="KindOfConfig"/>), Stable Diffusion checkpoints and the vision checkpoints are recognized by <see cref="ImageModelProbe"/>, TripoSR folders are 3D models, other GGUF files and
+    /// Kokoro and Orpheus folders speak (see <see cref="KindOfConfig"/>), Stable Diffusion checkpoints and the vision checkpoints are recognized by <see cref="ImageModelProbe"/>, TripoSR and Hunyuan3D folders are 3D models, other GGUF files and
     /// checkpoint folders are language models.
     /// </summary>
     private static string InferKind(string path)
@@ -131,6 +131,12 @@ internal static class ModelInspector
         if (new Sharplight.Import.SeedVr.SeedVrImporter().CanOpen(path))
         {
             return ModelKinds.VideoEnhancement;
+        }
+
+        // Hunyuan3D: the hunyuan3d-dit-* folder (or its checkpoint), described by config.yaml.
+        if (new Sharplight.Import.HuggingFace.Hunyuan3DImporter().CanOpen(path))
+        {
+            return ModelKinds.ThreeDGeneration;
         }
 
         if (ImageModelProbe.KindOf(path) is { } imageKind)

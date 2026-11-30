@@ -1,0 +1,6 @@
+base ok True worstRms=1.17e-04 min=3.901 med=3.924 gpuMin=3.266 gpuMed=3.294 
+new ok True worstRms=1.22e-04 min=3.698 med=3.725 gpuMin=3.073 gpuMed=3.096 
+base ok True worstRms=1.17e-04 min=3.895 med=3.929 gpuMin=3.263 gpuMed=3.293 
+new ok True worstRms=1.22e-04 min=3.711 med=3.733 gpuMin=3.078 gpuMed=3.099 
+base ok True worstRms=1.17e-04 min=3.899 med=3.938 gpuMin=3.266 gpuMed=3.295 
+new ok True worstRms=1.22e-04 min=3.708 med=3.737 gpuMin=3.072 gpuMed=3.095 

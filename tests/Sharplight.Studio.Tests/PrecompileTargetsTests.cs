@@ -148,7 +148,10 @@ public sealed class PrecompileTargetsTests
 
         var profiles = new List<DeviceProfile> { llvmpipe.WithoutFeatures([], llvmpipe.Name + PrecompileTargetsViewModel.OfflineSuffix), unsupported };
         // Studio builds with the CUDA provider on linux-x64 / win-x64: a known model's PTX needs NVRTC only, not the GPU or its driver.
-        var rtx4090 = precompiler.KnownDevices().FirstOrDefault(d => d.QualifiedId == "cuda:rtx-4090");
+        // NVRTC comes from Sharplight.Cuda.Runtime's redistributables or a CUDA install; CI's Build step has neither (#384).
+        bool nvrtc = NvrtcInstalled();
+        var rtx4090 = nvrtc ? precompiler.KnownDevices().FirstOrDefault(d => d.QualifiedId == "cuda:rtx-4090") : null;
+        TestContext.Current.SendDiagnosticMessage(rtx4090 is not null ? "CUDA profile cuda:rtx-4090 included" : $"no CUDA profile (NVRTC {(nvrtc ? "found, no CUDA provider" : "not installed")})");
         if (rtx4090 is not null)
         {
             profiles.Add(precompiler.CreateKnownProfile(rtx4090, new KnownDeviceOptions { Driver = "13.0" }));
@@ -200,6 +203,10 @@ public sealed class PrecompileTargetsTests
         SubgroupSize = 64,
         MaxSharedMemory = 65536,
     };
+
+    /// <summary>Whether the CUDA provider is built into Studio and finds NVRTC (its <c>NvrtcTranslator.NvrtcVersion</c>, internal to Sharplight.Cuda).</summary>
+    private static bool NvrtcInstalled()
+        => Type.GetType("Sharplight.Cuda.NvrtcTranslator, Sharplight.Cuda")?.GetProperty("NvrtcVersion")?.GetValue(null) is not null;
 
     private static string RepositoryFile(params string[] parts)
     {

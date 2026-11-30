@@ -435,4 +435,56 @@ public sealed unsafe class ExpertStoreTests
         Assert.Equal(16, stats.PredictedUsed);
         Assert.Equal(1, stats.ChunkPredictions);
     }
+
+    [Fact]
+    public void AChunkedPassHoldsThePredictionBack_ThenReadsItAheadWhole_AndItsChunksKeepTheRestPredicted()
+    {
+        var (file, gate, _, gateData, _) = Weights();
+        using var _ = file;
+        var nextData = Enumerable.Range(0, Experts * ExpertFloats).Select(i => 0.5f * i).ToArray();
+        var next = file.AddF32("blk.1.ffn_gate_exps.weight", nextData, Experts, 30, 100);
+        using var store = Store();
+        store.TryRegister(gate, "blk.0#experts", 2);
+        store.TryRegister(next, "blk.1#experts", 2);
+        var gate0 = store.Find(gate)!;
+        var gate1 = store.Find(next)!;
+        var pointers = new nint[Experts];
+        int[] Range(int start, int count) => [.. Enumerable.Range(start, count)];
+        fixed (nint* p = pointers)
+        {
+            // One pool of 64 slots, chunks of 16. The chunked pass of layer 0 does not submit layer 1's first-chunk prediction.
+            Assert.Equal(16, store.ChunkExperts(gate0));
+            store.Predict([gate1], "blk.1#experts", Range(0, 40), [], readAhead: true, firstChunk: true);
+            store.Acquire(gate0, null, Range(0, 16), (byte**)p, null, false, chunked: true);
+            Assert.Equal(0, store.Statistics.PredictedReads);
+            store.Release(gate0, null, Range(0, 16));
+            store.EndChunkedPass(gate0);
+
+            // Once its reads are done, every predicted expert is read ahead (not only the first chunk), keeping a chunk of the pool takeable.
+            // (The store's probe of the drive may have cached a few of them already.)
+            store.ReadAheadPredictions();
+            Assert.True(store.HoldsOrReads(gate1, Range(0, 40)));
+            Assert.InRange(store.Statistics.PredictedReads, 32, 40);
+
+            // Layer 1's first chunk: the other 24 predicted experts stay predicted, so reads that fill the takeable slots do not evict them.
+            long misses = store.Statistics.Misses;
+            store.Acquire(gate1, null, Range(0, 16), (byte**)p, null, false, chunked: true);
+            store.Prefetch(gate0, null, Range(100, 40));
+            store.Release(gate1, null, Range(0, 16));
+            store.Acquire(gate1, null, Range(16, 24), (byte**)p, null, false, chunked: true);
+            foreach (int e in Range(16, 24))
+            {
+                AssertExpert((byte*)pointers[e], nextData, e);
+            }
+
+            store.Release(gate1, null, Range(16, 24));
+            store.EndChunkedPass(gate1);
+            Assert.Equal(misses, store.Statistics.Misses);
+            store.Acquire(gate0, null, [100], (byte**)p, null, false);
+            AssertExpert((byte*)pointers[100], gateData, 100);
+            store.Release(gate0, null, [100]);
+        }
+
+        Assert.True(store.Statistics.PredictedUsed >= store.Statistics.PredictedReads);   // every predicted read was used
+    }
 }

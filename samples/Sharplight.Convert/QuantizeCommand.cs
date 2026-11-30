@@ -51,6 +51,7 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
     private readonly Option<int> _chunks = CalibrationOptions.Chunks();
     private readonly Option<bool> _processOutput = CalibrationOptions.ProcessOutput();
     private readonly Option<int> _threads = CalibrationOptions.Threads(shortAlias: false);
+    private readonly Option<string> _device = CalibrationOptions.Device();
 
     private readonly Option<string?> _outputType = new("--output-tensor-type")
     {
@@ -134,6 +135,7 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
         command.Options.Add(_chunks);
         command.Options.Add(_processOutput);
         command.Options.Add(_threads);
+        command.Options.Add(_device);
         command.Options.Add(_outputType);
         command.Options.Add(_embeddingType);
         command.Options.Add(_tensorType);
@@ -199,12 +201,12 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
                 throw new SampleException("--imatrix and --calibrate exclude each other.", ExitCodes.UsageError);
             }
 
-            options.Importance = LoadImportance(imatrix, output);
+            options.Importance = LoadImportance(imatrix, path, parseResult.GetValue(_sourceArch), output);
         }
         else if (parseResult.GetValue(_calibrate) is { } text)
         {
             var (statistics, _) = ImportanceCalibration.Collect(runtime, path, text, parseResult.GetValue(_chunk), parseResult.GetValue(_chunks),
-                parseResult.GetValue(_processOutput), parseResult.GetValue(_threads), output);
+                parseResult.GetValue(_processOutput), parseResult.GetValue(_threads), CalibrationOptions.DeviceOf(parseResult, _device), output);
             options.Importance = statistics.Entries.Values.Where(e => e.Counts.Any(c => c > 0)).ToDictionary(e => e.Weight, e => e.Importance(), StringComparer.Ordinal);
             output.WriteLine($"Importance matrix: {options.Importance.Count} entries from the calibration pass.");
         }
@@ -229,7 +231,7 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
     }
 
     /// <summary>The imatrix file's entries under the package's weight names.</summary>
-    private static IReadOnlyDictionary<string, float[]> LoadImportance(string imatrix, TextWriter output)
+    private static IReadOnlyDictionary<string, float[]> LoadImportance(string imatrix, string package, string? sourceArchitecture, TextWriter output)
     {
         if (!File.Exists(imatrix))
         {
@@ -246,7 +248,9 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
             throw new SampleException($"Cannot read the importance matrix '{imatrix}': {error.Message}", ExitCodes.UsageError);
         }
 
-        var mapped = ImportanceMatrixFile.ToCanonical(values, out var unmapped);
+        var info = ModelPackageReader.Open(package);
+        var mapped = ImportanceMatrixFile.ToCanonical(values, info.Weights.Select(w => w.Name), sourceArchitecture ?? PackageArgument.SourceArchitecture(info),
+            PackageArgument.SourceFusedTensors(info), out var unmapped);
         output.WriteLine($"Importance matrix: {values.Count} entries.");
         if (unmapped.Count > 0)
         {

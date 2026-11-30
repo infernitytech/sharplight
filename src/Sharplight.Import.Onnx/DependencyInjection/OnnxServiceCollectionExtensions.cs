@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using Sharplight.Import.Onnx;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -9,9 +10,22 @@ public static class OnnxServiceCollectionExtensions
     {
         /// <summary>
         /// Adds the ONNX importer (<see cref="OnnxImporter"/>) and the generic graph adapter that translates ONNX graphs into Sharplight
-        /// graphs (<see cref="OnnxGraphAdapter"/>). Idempotent.
+        /// graphs (<see cref="OnnxGraphAdapter"/>). The importer opens every model with the <see cref="OnnxImportOptions"/> of the options
+        /// system (configure them here or bind them from configuration). Idempotent: a second call only adds its <paramref name="configure"/>.
         /// </summary>
+        /// <param name="configure">Adjusts the <see cref="OnnxImportOptions"/>, or <see langword="null"/>.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddOnnxImporter() => services.AddModelImporter<OnnxImporter>().AddModelAdapter<OnnxGraphAdapter>();
+        public IServiceCollection AddOnnxImporter(Action<OnnxImportOptions>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+            var options = services.AddOptions<OnnxImportOptions>();
+            if (configure is not null)
+            {
+                options.Configure(configure);
+            }
+
+            return services.AddModelImporter(provider => new OnnxImporter(provider.GetRequiredService<IOptions<OnnxImportOptions>>().Value))
+                .AddModelAdapter<OnnxGraphAdapter>();
+        }
     }
 }

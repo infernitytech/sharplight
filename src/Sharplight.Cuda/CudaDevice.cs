@@ -132,6 +132,9 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     public bool StreamsWeights => true;
 
     /// <inheritdoc />
+    public int SharedSegmentIoCopies => 1;
+
+    /// <inheritdoc />
     public bool StreamsSelectedExperts => true;
 
     /// <inheritdoc/>
@@ -298,7 +301,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
         // Slang and NVRTC keep compiling in the background while the weights are uploaded; kernels are loaded as they complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var loading = Task.Run(() => LoadKernels(kernels, cache, compiling, options.CancellationToken));
+        var loading = LoadKernels(kernels, cache, compiling, options.CancellationToken);
         CudaSegment compiled;
         try
         {
@@ -330,23 +333,16 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         return compiled;
     }
 
-    /// <summary>Loads the modules of <paramref name="kernels"/> in parallel, waiting for kernels that are still compiling.</summary>
+    /// <summary>Loads the modules of <paramref name="kernels"/> in parallel on dedicated threads, waiting for kernels that are still compiling.</summary>
     /// <exception cref="KernelCompilationException">Slang, NVRTC or the driver rejected one of the kernels.</exception>
-    private void LoadKernels(IEnumerable<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
-    {
-        try
+    // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
+    // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
+    private Task LoadKernels(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
+        => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
-            Parallel.ForEach(kernels, new ParallelOptions { CancellationToken = ct }, kernel =>
-            {
-                Kernel(kernel, cache);
-                progress.Add();
-            });
-        }
-        catch (AggregateException e)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
-        }
-    }
+            Kernel(kernel, cache);
+            progress.Add();
+        }, ct);
 
     private static void WaitQuietly(Task task)
     {
@@ -773,8 +769,19 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         Interlocked.Add(ref _used, -buffer.Bytes);
     }
 
-    /// <summary>The segment whose submitted execution has not been waited for yet (one at a time per device), or null.</summary>
-    internal CudaSegment? Pending { get; set; }
+    /// <summary>
+    /// The segment of each sharing scope (<see cref="CompileOptions.StateScope"/>: one compiled model) whose submitted execution has not been
+    /// waited for yet, or null. The segments of one scope share activation arenas, states and streamed buffers, so they run one at a time;
+    /// segments of different scopes (two decoders, the segments a worker hosts) share none of them and run side by side on their streams.
+    /// </summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, System.Runtime.CompilerServices.StrongBox<CudaSegment?>> _pending = new();
+
+    /// <summary>The pending segment of the segments compiled without a scope.</summary>
+    private readonly System.Runtime.CompilerServices.StrongBox<CudaSegment?> _unscopedPending = new();
+
+    /// <summary>Where the pending segment of <paramref name="scope"/>'s segments is kept (see <see cref="_pending"/>).</summary>
+    internal System.Runtime.CompilerServices.StrongBox<CudaSegment?> PendingOf(object? scope)
+        => scope is null ? _unscopedPending : _pending.GetValue(scope, static _ => new());
 
     /// <summary>Waits for the uploads and initializations queued on <see cref="Stream"/>.</summary>
     internal void Synchronize()
