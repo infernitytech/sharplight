@@ -1825,6 +1825,13 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     }
 #endif
 
+    // GEMM_FETCH_ALWAYS (macro, 0 or 1; the default K loop below): issue the prefetch of every step unconditionally, the last step
+    // re-reading its own K block (STAGE stays conditional, so the results are the same). Without it the prefetch and the staging share
+    // one predicate, and ptxas places the loads and the weight decode in one block before the MMAs. The lowering sets it where that
+    // measured faster (GraphLowerer.FetchAlways, benchmarks.md section 239).
+#ifndef GEMM_FETCH_ALWAYS
+#define GEMM_FETCH_ALWAYS 0
+#endif
     // GEMM_EXP (diagnostic, wrong results): 1 no loads after the first step, 2 no MMAs, 3 no weight loads, 4 no activation loads.
 #ifndef GEMM_EXP
 #define GEMM_EXP 0
@@ -1929,7 +1936,11 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     for (uint k0 = kBeg; k0 < kEnd; k0 += GBK)
     {
         bool more = k0 + GBK < kEnd && GEMM_EXP != 1;
+#if GEMM_FETCH_ALWAYS
+        FETCH(0, more ? k0 + GBK : k0)
+#else
         if (more) { FETCH(0, k0 + GBK) }
+#endif
 #if GEMM_EXP != 2
         COMPUTE(cur)
 #endif

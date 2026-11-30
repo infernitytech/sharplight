@@ -20138,7 +20138,8 @@ Vulkan is now 0.95x of llama.cpp CUDA's 12160 (section 133.1) and 1.12x of llama
     (`fetch_always_sweep.txt`).
 
   Peeling the last step instead (a branch-free body without the redundant fetch) was slower on Vulkan (q4_k 4096→14336
-  343 µs). Neither was kept; a shape rule for the first is follow-up work.
+  343 µs). Neither was kept; a shape rule for the first is follow-up work. Section 239: on CUDA it is now the default for
+  MXFP4 / Q4_K weights without a K split or with short K slices (`GEMM_FETCH_ALWAYS`).
 
 ### 139.5 Commands
 
@@ -27629,3 +27630,89 @@ SIZES=1,2,3,4 bench/results/s238/sweep.sh <model> "inv4-old:SHARPLIGHT_ROW_INVAR
   "plain-old:SHARPLIGHT_ROW_INVARIANT=0 SHARPLIGHT_MV_XSUM=0" "plain-new:SHARPLIGHT_ROW_INVARIANT=0"
 SHARPLIGHT_MV_XSUM=0|1 SHARPLIGHT_TRACE_LOGITS=out.bin sharplight <model> --provider cuda -p "..." -n 48 --trace out.json   # then cmp
 ```
+
+## 239. gemm_cm2's unconditional K-loop prefetch on CUDA (#190): ptxas places the weight decode before the MMAs when prefetch and staging share a predicate — a rule for MXFP4 / Q4_K without a K split or with slices of ≤ 48 steps (512 rows, RTX PRO 4500: MXFP4 [4096 → 14336] 508 → 472 µs, [4096 → 4096] 161 → 149 µs); Q6_K and long split-K slices stay conditional (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #190, follow-up of §139.4. 68a2a82ba96a, GPU 1 (RTX PRO 4500 Blackwell 32 GB, 82 SMs, driver 595.112.07), CUDA 13.2 toolkit for `ptxas` /
+`cuobjdump`; the NVIDIA Vulkan ICD does not initialize in this container, so Vulkan was not re-measured. `GEMM_FETCH_ALWAYS=1`
+(matmul.slang) replaces `if (more) FETCH(0, k0 + GBK)` in gemm_cm2's default K loop with `FETCH(0, more ? k0 + GBK : k0)`, as in
+§139.4; STAGE stays conditional, so every output is unchanged. Raw output in [`bench/results/s190/`](../bench/results/s190).
+
+### 239.1 What the SASS shows
+
+PTX of the 128-token tile at [5120 → 17408] (`SHARPLIGHT_CUDA_DUMP_SOURCE`, `SHARPLIGHT_COMPILATION_CACHE` pointed at an empty
+directory), `ptxas -arch=sm_120 -v`, K loop of `cuobjdump -sass` as a run-length sequence (`sass_loop.py`,
+`sass_kloop_5120x17408.txt`). Neither form spills (244-255 registers, 2 blocks per SM).
+
+* Conditional prefetch (all three formats): `@P BRA; LD×16 (q4_k) / ×56 (q6_k) / ×32 (mxfp4); decode×100-150; HMMA×128; BAR; STS×16; BAR`.
+  The loads of step s + 1 and the decode of the staging (the K-quant / MXFP4 dequantization to halves) sit in one block under
+  `more`, before the MMAs: the decode consumes the loads at once, so every warp waits a full global-load latency before its first
+  HMMA of the step. The source order (fetch, MMAs, barrier, stage) does not survive, because both blocks share the predicate.
+* Unconditional prefetch: the loads are interleaved with the HMMAs (`HMMA41 LD1 HMMA4 LD1 …`) and the decode follows the last
+  HMMAs, so a warp's own MMAs cover part of the latency; only the STS stay behind `@P BRA` after the barrier.
+
+The same code motion happens for Q6_K, which nonetheless gets slower: its 56-64 loads per thread and step are spread through the
+HMMAs and the last ones are issued right before the decode that needs them. So the sign is a property of the format's load / decode
+mix, not of the loop shape, and it cannot be read from the SASS alone; the rule below is empirical.
+
+### 239.2 Unsplit launches, 512 rows
+
+`sweep.sh cuda 3 "<types>"` (minimum µs per launch, 4 weight copies, median of three processes; identical kernels varied ±0.5 %
+between processes on this GPU). Q6_K / MXFP4 are the formats whose prefill matmuls run gemm_cm2 on CUDA by default; Q4_K is measured
+with `SHARPLIGHT_NATIVE_MMQ=0 SHARPLIGHT_MMQ=0` (it runs the native int8 GEMM by default, 556 µs at [5120 → 17408]).
+[5120 → 6144] is split in two (40 steps per slice) on this GPU, the others are not.
+
+| format | shape | conditional | unconditional | |
+|---|---|---:|---:|---:|
+| mxfp4 | 5120→17408 | 710.7 | 692.6 | −2.5 % |
+| mxfp4 | 17408→5120 | 643.3 | 643.3 | 0.0 % |
+| mxfp4 | 5120→6144 (split 2) | 262.4 | 257.4 | −1.9 % |
+| mxfp4 | 4096→14336 | 508.2 | 471.8 | −7.2 % |
+| mxfp4 | 14336→4096 | 512.3 | 498.6 | −2.7 % |
+| mxfp4 | 4096→4096 | 161.3 | 149.1 | −7.6 % |
+| q4_k | 5120→17408 | 814.4 | 708.1 | −13.1 % |
+| q4_k | 17408→5120 | 685.1 | 671.0 | −2.1 % |
+| q4_k | 5120→6144 (split 2) | 259.9 | 259.9 | 0.0 % |
+| q4_k | 4096→14336 | 483.1 | 464.2 | −3.9 % |
+| q4_k | 14336→4096 | 537.6 | 511.5 | −4.9 % |
+| q4_k | 4096→4096 | 150.5 | 148.4 | −1.4 % |
+| q6_k | 5120→17408 | 898.5 | 1019.8 | +13.5 % |
+| q6_k | 17408→5120 | 877.9 | 964.4 | +9.9 % |
+| q6_k | 5120→6144 (split 2) | 315.0 | 329.3 | +4.5 % |
+| q6_k | 4096→14336 | 534.8 | 543.3 | +1.6 % |
+| q6_k | 14336→4096 | 582.7 | 594.4 | +2.0 % |
+| q6_k | 4096→4096 | 166.1 | 171.5 | +3.3 % |
+
+### 239.3 Split-K slices
+
+`cuda_splitk.txt`, `cuda_mxfp4_forms.txt` (single runs; the `+` launches are the bench's three copies merged into one multi-output GEMM):
+
+| format | shape | split, steps per slice | single | multi-output |
+|---|---|---|---:|---:|
+| mxfp4 | 2048→8192 | 2, 16 | −4 % | |
+| mxfp4 | 4096→1024 | 4, 16 | −2 % | −6 % |
+| mxfp4 | 14336→1024 | 4, 56 | +3 % | −4 % |
+| mxfp4 | 8192→2048 | 2, 64 | +2 % | 0 % |
+| mxfp4 | 17408→2048 | 2, 136 | +7 % | +7 % |
+| q4_k | 14336→1024 | 4, 56 | +6 % | −6 % |
+| q4_k | 8192→2048 | 2, 64 | −2 % | +9 % |
+| q4_k | 17408→2048 | 2, 136 | +5 % | −4 % |
+| q6_k | 14336→1024 / 17408→2048 / 8192→2048 | 4, 56 / 2, 136 / 2, 64 | −5 / −3 / −2 % | −7 / −4 / +2 % |
+
+This also explains §139.4's CUDA losses on the RTX PRO 6000 (188 SMs): there [17408 → 5120] and [14336 → 4096] at 512 rows are
+split in two (160 / 128 tiles under a 188-tile wave; 136 / 112 steps per slice) and lost 8-9 % for Q4_K and MXFP4, while its
+unsplit [5120 → 17408] / [4096 → 14336] gained 3-18 % and its short slices ([5120 → 6144], [4096 → 4096]: 40 / 32 steps) 1-4 %.
+
+### 239.4 The rule
+
+`GraphLowerer.FetchAlways` sets `GEMM_FETCH_ALWAYS=1` in `Gemm2Macros` on the PTX target for MXFP4 and Q4_K weights, outside the
+expert-grouped and dual GEMMs (not measured), when the launch has no K split or its slices have at most 48 K steps. It fits every
+measured MXFP4 / Q4_K point of both GPUs except Q4_K [8192 → 2048] split (−2 %, 64 steps) and the multi-output launches of 56-136
+step slices (mixed signs). Q6_K (and the K-quants, FP8 and Q8_0 forms not measured) keep the conditional prefetch; so does
+Vulkan, where §139.4 found losses for MXFP4 and Q6_K at the same shapes that gained on CUDA. With the rule (`cuda_after.txt`, one
+run): MXFP4 [5120 → 17408] 688 µs, [4096 → 14336] 470 µs, [4096 → 4096] 149 µs, [14336 → 1024] (56 steps) 133 µs as before; Q6_K
+unchanged. CUDA MatMul / QuantFormat / F16Range / MultiGemm / DualGemm / Fusion / MatMulEpilogue tests pass (also with the native
+int8 GEMM off, so Q4_K runs gemm_cm2).
+
+Not done here: Ada (RTX 4090) and the Vulkan rule (#190's other parts; follow-up issue), and gpt-oss's MXFP4 expert GEMMs (`MoePrefill`
+runs on Vulkan only).

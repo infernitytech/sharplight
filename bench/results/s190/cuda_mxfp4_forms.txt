@@ -1,0 +1,48 @@
+r1 dual0 base [5120→17408] mxfp4 gemm_cm2 709.8
+r1 dual0 base [4096→14336] mxfp4 gemm_cm2 507.1
+r1 dual0 base [4096→4096] mxfp4 gemm_cm2 161.3
+r1 dual0 base [5120→6144] mxfp4 split-k gemm_cm2 262.3
+r1 dual0 base [2048→8192] mxfp4 split-k gemm_cm2 153.8
+r1 dual0 base [17408→5120] mxfp4 gemm_cm2 643.4
+r1 dual0 FA [5120→17408] mxfp4 gemm_cm2 690.5
+r1 dual0 FA [4096→14336] mxfp4 gemm_cm2 469.8
+r1 dual0 FA [4096→4096] mxfp4 gemm_cm2 149.5
+r1 dual0 FA [5120→6144] mxfp4 split-k gemm_cm2 256.1
+r1 dual0 FA [2048→8192] mxfp4 split-k gemm_cm2 147.1
+r1 dual0 FA [17408→5120] mxfp4 gemm_cm2 641.3
+r1 dual1 base [5120→17408] mxfp4 gemm_cm2 711.5
+r1 dual1 base [4096→14336] mxfp4 gemm_cm2 503.1
+r1 dual1 base [4096→4096] mxfp4 gemm_cm2 159.7
+r1 dual1 base [5120→6144] mxfp4 split-k gemm_cm2 262.9
+r1 dual1 base [2048→8192] mxfp4 split-k gemm_cm2 150.8
+r1 dual1 base [17408→5120] mxfp4 gemm_cm2 644.6
+r1 dual1 FA [5120→17408] mxfp4 gemm_cm2 697.7
+r1 dual1 FA [4096→14336] mxfp4 gemm_cm2 466.2
+r1 dual1 FA [4096→4096] mxfp4 gemm_cm2 148.4
+r1 dual1 FA [5120→6144] mxfp4 split-k gemm_cm2 253.3
+r1 dual1 FA [2048→8192] mxfp4 split-k gemm_cm2 145.9
+r1 dual1 FA [17408→5120] mxfp4 gemm_cm2 643.5
+r2 dual0 base [5120→17408] mxfp4 gemm_cm2 710.9
+r2 dual0 base [4096→14336] mxfp4 gemm_cm2 508.2
+r2 dual0 base [4096→4096] mxfp4 gemm_cm2 161.9
+r2 dual0 base [5120→6144] mxfp4 split-k gemm_cm2 262.4
+r2 dual0 base [2048→8192] mxfp4 split-k gemm_cm2 153.8
+r2 dual0 base [17408→5120] mxfp4 gemm_cm2 643.4
+r2 dual0 FA [5120→17408] mxfp4 gemm_cm2 691.6
+r2 dual0 FA [4096→14336] mxfp4 gemm_cm2 471.7
+r2 dual0 FA [4096→4096] mxfp4 gemm_cm2 150.8
+r2 dual0 FA [5120→6144] mxfp4 split-k gemm_cm2 256.2
+r2 dual0 FA [2048→8192] mxfp4 split-k gemm_cm2 148.3
+r2 dual0 FA [17408→5120] mxfp4 gemm_cm2 641.2
+r2 dual1 base [5120→17408] mxfp4 gemm_cm2 710.7
+r2 dual1 base [4096→14336] mxfp4 gemm_cm2 502.2
+r2 dual1 base [4096→4096] mxfp4 gemm_cm2 160.4
+r2 dual1 base [5120→6144] mxfp4 split-k gemm_cm2 259.3
+r2 dual1 base [2048→8192] mxfp4 split-k gemm_cm2 153.8
+r2 dual1 base [17408→5120] mxfp4 gemm_cm2 643.6
+r2 dual1 FA [5120→17408] mxfp4 gemm_cm2 700.0
+r2 dual1 FA [4096→14336] mxfp4 gemm_cm2 467.2
+r2 dual1 FA [4096→4096] mxfp4 gemm_cm2 149.1
+r2 dual1 FA [5120→6144] mxfp4 split-k gemm_cm2 253.4
+r2 dual1 FA [2048→8192] mxfp4 split-k gemm_cm2 146.0
+r2 dual1 FA [17408→5120] mxfp4 gemm_cm2 645.0
