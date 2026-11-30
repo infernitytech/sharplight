@@ -23669,7 +23669,7 @@ The real `sdot` gains more from sharing the activation loads than the x86 emulat
 Q4_0): Q8_0 1.57x and Q4_0 1.41x on `neondot`. The widening `neon` form is bound by its `smull` / `saddlp` work, so pairs only help
 Q8_0 and Q4_1 there. Q5_1 is slower in pairs on both tiers (probably register pressure: its fifth bits and mins add live state the pair loop keeps for two rows; not profiled),
 and so is Q5_0 on `neon`. So `MatMulOp` and `MatMulIdOp` now take pairs only for `IntDot.PrefersFusedDot2` formats: every
-`HasFusedDot2` format except Q5_1 (all sdot forms; on `neondot` with its register spread paired again since #350, §184.3) and Q5_0 on the `neon` form. The others at 1.00-1.05x stay paired: the results are
+`HasFusedDot2` format except Q5_1 (all sdot forms; on `neondot` with its register spread paired again since #350, §184.3 / §184.4) and Q5_0 on the `neon` form. The others at 1.00-1.05x stay paired: the results are
 bit-identical either way. `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1` still forces pairs for every `HasFusedDot2` format, and `=0` turns them off.
 
 Decode against llama.cpp CPU (tok/s, mean ± sd of 3 runs of 64 steps after the 128-token prompt; llama.cpp tg128, 3 runs; ratio in
@@ -23917,11 +23917,40 @@ forms whenever its dots take `Q5SpreadCompare` (`Q5_1PairsPay`: not on `neon`, n
 `neon` they stay single (0.84-0.87x on the N2, 0.96x on the fast runner of 46317118261; 1.10-1.14x on the M1, which runs `neondot` anyway), as does `neon`-tier Q5_0 (0.97x
 here). The paired and single results are bit-identical (`IntDotSdotTests.TwoRowsMatchOneRow`, `Q5SpreadsMatch`), and decode
 tok/s barely depends on pairs (§183.2), so the risk is a few percent on one matvec format. The M1 has only one cmtst run (1.21x).
-Confirming it on the M1 is #550, after the CI fix (#549).
+Confirmed on the M1 by two more runs (1.16-1.17x): §184.4 (#550).
 
 Tests: Sharplight.Cpu.Tests at `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` (2503, 0 failed; the emulated form
 pairs Q5_1 now), `IntDotSdotTests` / `IntDotTests` with `SHARPLIGHT_CPU_Q5_SPREAD` unset, `table` and `cmtst`. The run's Arm64 suites
 are green (N2 `cpu-tests` 2425 passed / 0 failed, `cpu-neon-tests` 357 / 0).
+
+### 184.4 Q5_1 row pairs and cmtst on the M1 (#550): confirmed in two runs, defaults unchanged (macos.yml runs of 2026-11-30)
+
+Two runs have the M1 and the N2 `int-dot` notices: [46478640295](https://github.com/infernitytech/sharplight/actions/runs/46478640295)
+(d94df97c, the first with #350 and #549) and [46445244697](https://github.com/infernitytech/sharplight/actions/runs/46445244697)
+(6fdc16aa, with #348 but not #350; its `macos-arm64` job was cancelled at the timeout but kept its notices this time). #350 only
+changes which formats `MatMulOp` pairs, not the dots the micro benchmark calls, so both count. Collected through the jobs and
+annotations APIs by #551 (raw int-dot and other CPU notices in [`bench/results/arm64-550/`](../bench/results/arm64-550)).
+`IntDotSdotTests.MatvecMicroBench`, one thread, K = 1024, GB/s; cmtst's speed over the table's = 1 / the printed ratio:
+
+| Q5_1 | spread table / cmtst | fused | row pairs | x of fused |
+| --- | --- | --- | --- | --- |
+| M1 `neondot` 46478640295 | 5.6 / 6.0 (1.06x) | 6.2 | 7.2 | **1.17x** |
+| M1 `neondot` 46445244697 | 5.8 / 6.2 (1.08x) | 6.3 | 7.3 | **1.16x** |
+| N2 `neondot` 46478640295 | 4.4 / 4.6 (1.04x) | 4.5 | 4.8 | 1.06x |
+| N2 `neondot` 46445244697 | 4.3 / 4.4 (1.03x) | 4.4 | 4.5 | 1.02x |
+| M1 `neon` 46478640295 | 5.3 / 5.5 (1.02x) | 5.3 | 6.1 | 1.15x |
+| M1 `neon` 46445244697 | 5.2 / 5.5 (1.05x) | 5.3 | 5.9 | 1.12x |
+| N2 `neon` 46478640295 | 3.5 / 3.4 (0.99x) | 3.5 | 3.0 | 0.88x |
+| N2 `neon` 46445244697 | 3.5 / 3.4 (0.98x) | 3.4 | 2.8 | 0.81x |
+
+* Pairs: with the register spread Q5_1's `neondot` pairs are now 1.16-1.21x of fused on the M1 (three runs) and 1.02-1.06x on the N2
+  (four), far from the 0.98x that would have taken them out again. `Q5_1PairsPay` stays.
+* Spread: cmtst is 1.06-1.08x of the table on the M1 in all five runs with both numbers (§184.2 and these two) and 1.03-1.05x on the N2 in all but
+  the fast runner's (0.90x, §184.2). `UsesQ5SpreadCompare` stays.
+* `neon` keeps the table and single rows for Q5_1 because of the N2 (pairs 0.81-0.88x, 0.96x on the fast runner). The M1 would gain from pairs
+  there (1.10-1.15x), but it runs `neondot`.
+
+No behaviour changed (a comment and CLAUDE.md's numbers only).
 
 ## 185. ONNX CPU: yolov10n PSA's `/model.10/Concat` with no copy left (the Split source `cv1` writes into the concat too, the ffn residual over its dead Split half; Concat 5 → 4 ops, 0.291-0.311 → 0.261-0.287 ms; whole-model minima within the host's noise) (AMD EPYC 7663, 8 threads, loaded shared host) (2026-11-29)
 
@@ -26837,9 +26866,57 @@ Tests (CUDA): Vulkan.Tests `ChunkedSsdTests` (with the new `SegmentedLongRunsMat
 `ChunkedDeltaRuleTests`, `ChunkedKernelCodeTests` (now also the two new kernels, SPIR-V and CUDA C++), `RecurrentState16Tests`,
 `SsmTests`, `StatefulTests`: 164 pass. Breaking the correction on purpose fails every f32 segmented case. `StepStateSnapshotTests` /
 `ChunkedScanModelTests` skip on this host (no tiny models). Vulkan is not run (no working Vulkan driver on 68a2a82ba96a), so the form is
-CUDA-only by default.
+CUDA-only by default (NVIDIA Vulkan: §224.1).
 
 Raw data: `bench/results/s224/`.
+
+### 224.1 Segments on NVIDIA Vulkan (#463): on by default from 2048 rows, granite-4.0-h-350m state pass T = 8192 642 → 485 µs, prefill GPU time -1.5 / -6 / -6 % at T = 2048 / 4096 / 8192 (RTX 4090, driver 610.57) (2026-11-30)
+
+**Correctness.** The generic correction (`FIX_REG=0`) and the register-split SEGS state pass had not run on a Vulkan device. `ChunkedSsdTests` pass with
+`SHARPLIGHT_SSD_SEGMENTS` = 2 / 3 / 4, `_FIX_CHUNKS=1` and 32 × 8 plans; the new default passes on Vulkan and CUDA with
+`ChunkedKernelCodeTests`, `RecurrentState16Tests`, `SsmTests`, `StatefulTests` and `ChunkedDeltaRuleTests` (167 each). `--logits` against segments off (two
+prompts of 3266 tokens in one pass / 9424 in two, `logits.txt`): granite-4.0-h-350m max 0.016 / 0.046, RMS 0.003 / 0.029 at a logit range of 36-38, same argmax (against
+the CPU: RMS 0.004 off and on / 0.021 off, 0.009 on); granite-4.0-h-tiny byte-identical (not segmented).
+
+**Kernels** (`sweep.sh`, `tab.py`, two rounds, profiled; state + segpass + segfix minima in µs, total; S = 1 is the unsegmented plan):
+
+| model | T | plan | S = 1 | S = 2 | S = 3 | S = 4 |
+|---|---|---|---|---|---|---|
+| granite-4.0-h-350m | 8192 | 32 × 4 | 1026 | 606 | 546 | **476** (364 + 3 + 108) |
+| | | 32 × 8 | 808 | **485** (425 + 2 + 58) | 618 | 534 |
+| | | 16 × 8 | 642 | 524 | 685 | 564 |
+| granite-4.0-h-tiny Q8_0 | 2048 | 32 × 4 | 236 | 201 | 244 | 220 |
+| | | 32 × 8 | **189** | 250 | 240 | 212 |
+| | | 16 × 8 | 218 | 271 | 257 | 249 |
+| | 8192 | 32 × 4 | 1071 | 809 | 943 | 827 |
+| | | 32 × 8 | **797** | 957 | 997 | 858 |
+| | | 16 × 8 | 881 | 1011 | 1024 | 896 |
+
+(Most 350m T = 2048 cells ran at idle clocks, see `sweep.txt`; the usable ones are 16 × 8 unsegmented 159, 32 × 8 in two 148 (first trial run), 32 × 4 in four 132.)
+This is the CUDA picture of §229, and the wave model fits. A 32 × 4 plan whose workgroups exceed the 128 SMs but not the 256 slots takes 1.26-1.43
+of a lone wave (350m S = 3 / 4: 1.36 / 1.42, tiny S = 2: 1.26) against the model's 1.5 and the 2.0 of two separate waves, so two 32 × 4 workgroups are resident per
+SM on Vulkan too. `SsdSegmentsFor` picks two segments of 32 × 8 for the 350m and leaves tiny unsegmented, as on CUDA.
+
+**Unprofiled** (`plain.sh`, 100 prefills per process with `prefill-gpu-ms.patch` on the CLI, three rounds in rotated order, median GPU ms of the pass / wall ms;
+on = the default choice, from 1024 rows as on CUDA):
+
+| T | GPU ms off → on | | wall ms off → on (median, three rounds) |
+|---|---|---|---|
+| 1024 | 9.24 → 9.59 | +3.9 % | 10.6 → 11.1 |
+| 1536 | 15.36 → 15.43 | +0.5 % (two rounds) | 17.0 → 17.4 |
+| 2048 | 18.48 → 18.19 | -1.5 % | 20.2 → 19.9 |
+| 4096 | 34.25 → 32.27 | -5.8 % | 36.8 → 35.0 |
+| 8192 | 72.93 → 68.77 | -5.7 % | 77.1 → 72.7 |
+
+The two extra launches and barriers per layer eat the gain of short runs, so on Vulkan the form starts at 2048 rows (`SsdSegmentMinRows`). CUDA keeps
+1024: §224 measured kernel minima there, not unprofiled passes, at that length on the RTX 4090 (follow-up #563). tiny T = 8192 is unchanged (307.8-308.1 ms; 32 × 4 in two forced: 308.6).
+Four segments of 32 × 4 are 0.6-2.3 % faster than the chosen 2 × 32 × 8 (350m, forced, one round: 17.77 / 31.76 / 68.35 ms at T = 2048 / 4096 / 8192).
+The model rates the two equal (0.525), so no constant was fitted to one GPU and one model.
+
+**`FIX_REG` on Vulkan** (the register-layout correction, forced by `SHARPLIGHT_DELTA_CHUNK_MACROS=FIX_REG=1`; `fixreg.txt`, T = 8192): 350m two segments 58 → 68 µs
+(slower), tiny four segments 211 → 196 (faster, a form that is not chosen). It stays CUDA-only, so `delta_chunk_segfix` needs no layout probe.
+
+Raw data: `bench/results/s224-1/` (`ab.txt`: profiled A/B, its wall times are host noise and the short passes ran at idle clocks).
 
 ## 225. Packed encoders on the GPU encoder flash kernel `fe` (SPANS, then DeBERTa's DIS_BIAS there): BERT-like encoders 32 x 512 1.32-1.34x, deberta-v3-base 1.07x end to end (attention 1.29x) on CUDA (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
@@ -28939,3 +29016,127 @@ Not covered: kokoro-82m's LSTMs. Its graph fails to import in OnnxBench on main 
 Tests: `RecurrentConcatSliceTests` (Import.Onnx.Tests): a bidirectional LSTM (70 steps: two `ConcatMany` chunks) and GRU (20 steps) on the
 GPU, two runs with different inputs against the CPU. Profile assertion: at most the Y_h / Y_c stacking launches remain; with
 `SHARPLIGHT_NO_CONCAT_IN_PLACE=1` the copies come back.
+
+## 258. conv_cl reads channel concatenations from their parts (#537): raft-large's ConvGRU copies are gone under fast and reduced precision too, GPU time -1.8 % (fast) / -2.1 % (reduced), outputs unchanged (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Follow-up of §247. Under `MatrixPrecision.Fast` on CUDA (and reduced precision everywhere) raft-large's ConvGRU convs run channels-last
+conv_cl, which §247's plan excluded, so `cat([h, x])` (read by convz and convr) and `cat([r*h, x])` (read by convq) were still copied:
+219 concat launches per 3 passes under fast precision, as before #465.
+
+Now `PlanConvConcatInputs` also accepts readers that lower on conv_cl (`ChooseConvChannelsLast`; single-reader concatenations of the
+unscaled form stay with `PlanChannelsLastConcats`, which plans them first). conv_cl stages its input anyway (`conv_cl_stage`), so the
+staging pass writes each part into its channel range (`C_OFF`) of the staged tensor instead of staging the materialized concatenation.
+The scaled form's exponent bytes go to the item planes of the whole tensor: `CT` is the total channel count (the planes' batch stride),
+the item index takes `C_OFF`. The staged tensor (and exponents) is kept per concatenation until its last reader
+(`_convConcatStaged`, released with the concatenation's root), so convz and convr share one staging, which had been one each before.
+Staged values are the same items as before, so outputs are bit-identical (same worst RMS on every model).
+
+### 258.1 raft-large profile (`ONNXBENCH_PROFILE_TOP=200 ... --profile`, 3 passes, `bench/results/s537/*-profile-{fast,reduced}.table`)
+
+| rows | fast main | fast branch | reduced main | reduced branch |
+|---|---|---|---|---|
+| concat launches | 219, 2.73 ms | 75, 1.18 ms | 147, 1.96 ms | 75, 1.15 ms |
+| conv input stagings (incl. parts) | 522, 8.83 ms | 270 + 360 parts, 8.85 ms | 414, 7.52 ms | 270 + 144 parts, 6.92 ms |
+| channels-last concat stagings | - | - | 216, 1.68 ms | 216, 1.57 ms |
+| GPU time (sum) | 81.81 ms | 80.68 ms | 68.16 ms | 66.14 ms |
+
+Without sharing (each conv staging the parts itself) the fast stagings grew to 10.0 ms and the net gain was 0.1 %. The 75 concat
+launches left are §247's (correlation lookups, unaligned flow slices, graph inputs). x (256 of the 384 channels) is still staged twice
+per ConvGRU step, once into each concatenation's staged tensor.
+
+### 258.2 Models (`bench/results/s537/ab.sh`, `ab.jsonl`: main vs branch interleaved, 2 rounds, 30 runs, b1, `--fast-precision`, GPU ms min)
+
+| model | main | branch | worst rms |
+|---|---|---|---|
+| raft-large | 25.057 / 25.069 | 24.574 / 24.646 (0.982x) | 0.2402 both |
+| yolov8n | 0.628 / 0.630 | 0.629 / 0.633 | 0.0003 both |
+| convnext-tiny | 0.824 / 0.839 | 0.829 / 0.837 | 0.0007 both |
+| yolov10n | 0.717 / 0.720 | 0.719 / 0.722 | 0.0045 both |
+| segformer-b0 | 1.623 / 1.622 | 1.623 / 1.625 | 0.0001 both |
+| mobilenetv2-12 | 0.234 / 0.235 | 0.234 / 0.235 | 0.0018 both |
+| resnet50-v1-12 | 0.430 / 0.436 | 0.429 / 0.428 | 0.0009 both |
+| openunmix-vocals | 3.285 / 3.286 | 3.290 / 3.284 | 0.0004 both |
+| maskrcnn-12 (photo) | 10.595 / 10.597 | 10.603 / 10.593 | 0.2614 both |
+
+raft-large wall time 28.24 / 28.57 -> 27.85 / 27.89 ms. Under `--reduced-precision` (2 interleaved rounds, 30 runs): GPU 20.32 / 20.32 ->
+19.90 / 19.91 ms (0.979x), wall 23.45 / 23.53 -> 23.11 / 23.08 ms, worst rms 0.2111 both. (Fast precision's parity flag is off on main
+too: its thresholds are strict precision's.)
+
+### 258.3 Tests
+
+`ConvConcatInputTests` (Vulkan.Tests, `SHARPLIGHT_TEST_PROVIDER=cuda`) runs §247's ConvGRU graph also under fast precision (asserting
+`stage channels-last scaled part` launches on CUDA) and reduced precision (`stage channels-last part`), with at most the shared x
+concatenation launching. `ConvConcatInputCodeTests.StagesAPartToSpirVAndCuda` compiles `conv_cl_stage` with `C_OFF` / `CT` (f16, scaled,
+bf16) to SPIR-V and CUDA C++ without a device. The conv / concat / activation-precision classes (133 tests) pass on CUDA. Vulkan was
+not run: this host has no NVIDIA Vulkan ICD; the scaled form is CUDA-only by default (#468).
+
+### 258.4 Reproduce
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.ConvConcatInputTests -class Sharplight.Vulkan.Tests.ConvConcatInputCodeTests
+bench/results/s537/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl   # extra arguments go to OnnxBench
+ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --fast-precision --profile
+```
+
+## 259. RAFT's correlation lookups and flow slices computed in place (#538): grid_sample stores through the slice's strides, elementwise slices need only 16-byte alignment — raft-large concat launches 25 → 13 per pass (0.39 → 0.16 ms profiled), GPU time -0.2 %, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Follow-up of §247. raft-large (strict precision) still launched 25 concatenation copies per pass:
+
+- 12 for the correlation lookups: `Concat` along axis 3 of four grid_sample outputs [7800, 1, 9, 9], each reshaped to [1, 65, 120, 81].
+  Their slices of the [1, 65, 120, 324] output are strided (81 of every 324 values), and `PlanConcatSlices` took reshaped inputs only
+  into contiguous slices. Now `TryPlanStridedReshapeSlice` also takes them into strided slices. The reshape's source P is computed in
+  the slice through the strides the reshape maps it to (`ViewReshape` of the slice onto P's shape, checked to map back). P's producer
+  must store every element through its output's strides: a plain fused elementwise kernel, or an op in `s_stridedOutputWriters`
+  (GridSample, rank 4, f32: `grid_sample` takes `YS_N` .. `YS_W` for a non-dense y). P and the view need one reader each and fully
+  static shapes.
+- 11 for the update block's `cat([inp, motion features, flow])`: the 2-channel flow (`/Sub_N`) starts at byte 7924800, which is 64- but
+  not 256-byte aligned, so it was refused. Slices that plain fused elementwise kernels write (scalar stores) now need only 16-byte
+  alignment, the alignment readers check before vector loads. These launches remain, though, because the same concatenations also copy
+  the 128-channel context `inp` (`/Relu_output_0`). All 12 steps' concatenations read it, and a value has only one slice, so only step 1
+  gets it in place. The launches now copy `inp` alone (follow-up #565).
+- 2 for the graph inputs (unchanged).
+
+### 259.1 raft-large profile (`ONNXBENCH_PROFILE_TOP=200 ... cuda --profile`, 3 passes, `bench/results/s538/{main,branch}-profile-strict.table`)
+
+| rows | main | branch |
+|---|---|---|
+| concat launches | 75, 1.183 ms | 39, 0.492 ms |
+| grid_sample | 144, 1.672 ms (min 7.8 µs) | 144, 1.686 ms (min 8.2 µs) |
+| GPU time (sum) | 107.88 ms | 107.71 ms |
+
+Strided stores (runs of 9 values) cost grid_sample about 1 %. Unprofiled, the gain is smaller than the concat rows suggest:
+the copies overlapped with other kernels.
+
+### 259.2 Models (`bench/results/s538/ab.sh`, `ab.jsonl`, `summary.py`: main vs branch interleaved, 2 rounds, 30 runs, b1, strict, GPU ms min)
+
+| model | main | branch | worst rms |
+|---|---|---|---|
+| raft-large | 33.499 / 33.621 | 33.439 / 33.547 (0.998x) | 0.02268 both |
+| yolov8n | 0.932 / 0.931 | 0.930 / 0.930 | 3.07e-07 both |
+| convnext-tiny | 1.126 / 1.130 | 1.126 / 1.130 | 3.20e-06 both |
+| yolov10n | 0.919 / 0.925 | 0.919 / 0.921 | 8.33e-06 both |
+| segformer-b0 | 2.005 / 2.011 | 1.999 / 2.007 | 2.78e-07 both |
+| mobilenetv2-12 | 0.340 / 0.342 | 0.340 / 0.341 | 2.39e-06 both |
+| resnet50-v1-12 | 0.772 / 0.774 | 0.770 / 0.772 | 1.67e-06 both |
+| openunmix-vocals | 3.144 / 3.145 | 3.139 / 3.151 | 5.93e-07 both |
+| maskrcnn-12 (photo) | 14.366 / 14.377 | 14.389 / 14.385 | 1.79e-06 both |
+
+The error statistics of every output (max abs, max rel, rms per output) are identical between the builds on all nine models.
+
+### 259.3 Tests
+
+`LookupConcatSliceTests` (Import.Onnx.Tests) builds four GridSample lookups reshaped and concatenated along the last axis, and a
+62 + 2 channel concatenation whose 2-channel elementwise part starts 16-byte aligned and is read by another node too. It checks two
+runs against the CPU and asserts no concat launch (with `SHARPLIGHT_NO_CONCAT_IN_PLACE=1`: some). `GridSampleKernelCodeTests`
+(Vulkan.Tests) compiles `grid_sample` dense and strided (all modes) to SPIR-V and CUDA C++ without a device. Passing on CUDA:
+StridedConcatSliceTests, RecurrentConcatSliceTests, DeviceLinalgOpsTests, GeneralNumericTests, ConcatSliceConvTests and
+ConvConcatInputTests. Vulkan was not run: this host has no Vulkan driver.
+
+### 259.4 Reproduce
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Import.Onnx.Tests.dll -class Sharplight.Import.Onnx.Tests.LookupConcatSliceTests
+dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.GridSampleKernelCodeTests
+bench/results/s538/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl && python3 bench/results/s538/summary.py out.jsonl
+ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --profile
+```

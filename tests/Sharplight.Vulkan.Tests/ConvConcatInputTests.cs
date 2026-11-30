@@ -56,11 +56,13 @@ public sealed class ConvConcatInputTests
         return (tg.B.Build(), steps);
     }
 
-    private static void Check(string what, bool elided, IReadOnlySet<string>? disabled = null)
+    private static void Check(string what, bool elided, IReadOnlySet<string>? disabled = null, MatrixPrecision precision = MatrixPrecision.Strict,
+        bool reduced = false, double tolerance = 1e-4, string partsMarker = " cm parts")
     {
         var (g, steps) = Build();
         ICompiledSegment? segment = null;
-        Diff.Check("Concat.conv-inputs", g, steps, atol: 1e-4, rtol: 1e-4, maxTokens: 3, what: what, disabledFeatures: disabled, inspect: m =>
+        Diff.Check("Concat.conv-inputs", g, steps, atol: tolerance, rtol: tolerance, maxTokens: 3, what: what, disabledFeatures: disabled, precision: precision,
+            allowReducedPrecision: reduced, inspect: m =>
         {
             segment = m.Segments[0];
             switch (segment)
@@ -84,10 +86,11 @@ public sealed class ConvConcatInputTests
             return;
         }
 
-        // Conv launches reading the parts carry "cm parts"; the only concatenation that may still launch in the default form is x
-        // (a part itself, materialized: its inputs are computed in place where they can be).
-        var concats = launches.Where(l => l.StartsWith("concat", StringComparison.Ordinal) && l.EndsWith("T=3", StringComparison.Ordinal)).ToList();
-        bool parts = launches.Any(l => l.Contains(" cm parts", StringComparison.Ordinal));
+        // Conv launches reading the parts carry "cm parts" (conv_cm) or their staging launches "channels-last ... part" (conv_cl); the
+        // only concatenation that may still launch is x (a part itself, materialized: its inputs are computed in place where they can be).
+        var concats = launches.Where(l => l.StartsWith("concat", StringComparison.Ordinal) && l.EndsWith("T=3", StringComparison.Ordinal)
+                                          && !l.Contains("channels-last", StringComparison.Ordinal)).ToList();
+        bool parts = launches.Any(l => l.Contains(partsMarker, StringComparison.Ordinal));
         Assert.True(elided ? parts && concats.Count <= 1 : !parts,
             $"{what}: concats [{string.Join("; ", concats)}] among [{string.Join("; ", launches)}]");
     }
@@ -102,6 +105,30 @@ public sealed class ConvConcatInputTests
         Gpu.Require();
         bool matrix = Gpu.Device!.Info.Features.Contains(DeviceFeatures.MatrixF16) || Gpu.Device!.Info.Features.Contains(DeviceFeatures.MatrixBF16);
         Check("default", elided: matrix);
+    }
+
+    /// <summary>
+    /// Fast matrix precision (#537): on CUDA the convs take conv_cl's scaled form, whose staging pass stages each part into its
+    /// channel range (with the items' exponent bytes), so the concatenations still have no launch of their own.
+    /// </summary>
+    [Fact]
+    public void FastPrecisionConvsStageConcatParts()
+    {
+        Gpu.Require();
+        bool scaled = Gpu.Device!.Info.Provider == CudaProvider.ProviderName && Gpu.Device.Info.Features.Contains(DeviceFeatures.MatrixF16);
+        Check("fast", elided: scaled, precision: MatrixPrecision.Fast, tolerance: 2e-3, partsMarker: "stage channels-last scaled part");
+    }
+
+    /// <summary>
+    /// Reduced precision (#537): the conv_cl convs reading <c>cat([h, x])</c> (two readers, which the channels-last concatenation
+    /// planning leaves alone) stage its parts; the single-reader concatenations stay with that planning.
+    /// </summary>
+    [Fact]
+    public void ReducedPrecisionConvsStageConcatParts()
+    {
+        Gpu.Require();
+        bool matrix = Gpu.Device!.Info.Features.Contains(DeviceFeatures.MatrixF16) || Gpu.Device!.Info.Features.Contains(DeviceFeatures.MatrixBF16);
+        Check("reduced", elided: matrix, reduced: true, tolerance: 2e-2, partsMarker: "stage channels-last part");
     }
 
     /// <summary>Without matrix features (SIMT conv_gemm) the concatenations are materialized as before.</summary>

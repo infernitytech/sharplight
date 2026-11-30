@@ -176,6 +176,12 @@ void grid_sample(uint3 dtid : SV_DispatchThreadID, uniform GsParams p)
     uint c = nc % C, n = nc / C;
     float* xp = p.x + uint64_t(n) * XS_N + uint64_t(c) * XS_C;
     float* gp = p.grid + (uint64_t(n) * HO * WO + uint64_t(oy) * WO + ox) * 2;
+#ifdef YS_N
+    // Output through its strides (a slice of a concatenation, GraphLowerer.ConcatSlices.cs TryPlanStridedReshapeSlice).
+    uint64_t yi = uint64_t(n) * YS_N + uint64_t(c) * YS_C + uint64_t(oy) * YS_H + uint64_t(ox) * YS_W;
+#else
+    uint yi = idx;
+#endif
     float fx = gs_denorm(gp[0], W), fy = gs_denorm(gp[1], H);
 #if MODE == 1
     fx = gs_pad(fx, W); fy = gs_pad(fy, H);
@@ -184,7 +190,7 @@ void grid_sample(uint3 dtid : SV_DispatchThreadID, uniform GsParams p)
     float rx = floor(fx + 0.5), ry = floor(fy + 0.5);
     if (rx - fx == 0.5 && fmod(rx, 2.0) != 0.0) rx -= 1.0;
     if (ry - fy == 0.5 && fmod(ry, 2.0) != 0.0) ry -= 1.0;
-    p.y[idx] = gs_tap(xp, int(ry), int(rx));
+    p.y[yi] = gs_tap(xp, int(ry), int(rx));
 #elif MODE == 2
     float x0f = floor(fx), y0f = floor(fy);
     float tx = fx - x0f, ty = fy - y0f;
@@ -201,7 +207,7 @@ void grid_sample(uint3 dtid : SV_DispatchThreadID, uniform GsParams p)
         }
         acc += cubic_coeff(ty, j) * row;
     }
-    p.y[idx] = acc;
+    p.y[yi] = acc;
 #else
     fx = gs_pad(fx, W); fy = gs_pad(fy, H);
     float x0f = floor(fx), y0f = floor(fy);
@@ -209,7 +215,7 @@ void grid_sample(uint3 dtid : SV_DispatchThreadID, uniform GsParams p)
     float dx = fx - x0f, dy = fy - y0f;
     float v00 = gs_tap(xp, y0, x0), v01 = gs_tap(xp, y0, x0 + 1);
     float v10 = gs_tap(xp, y0 + 1, x0), v11 = gs_tap(xp, y0 + 1, x0 + 1);
-    p.y[idx] = (v00 * (1.0 - dx) + v01 * dx) * (1.0 - dy) + (v10 * (1.0 - dx) + v11 * dx) * dy;
+    p.y[yi] = (v00 * (1.0 - dx) + v01 * dx) * (1.0 - dy) + (v10 * (1.0 - dx) + v11 * dx) * dy;
 #endif
 }
 #endif

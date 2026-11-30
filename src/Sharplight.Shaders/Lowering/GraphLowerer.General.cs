@@ -667,8 +667,18 @@ public sealed partial class GraphLowerer
         long WO = y.Shape[3];
         int mode = a.Get("mode", "linear") switch { "linear" => 0, "nearest" => 1, _ => 2 };
         int pad = a.Get("padding", "zeros") switch { "zeros" => 0, "border" => 1, _ => 2 };
-        var k = Lib("general.slang", "grid_sample", Macros(("C", C), ("H", x.Shape[2]), ("W", x.Shape[3]), ("HO", HO), ("WO", WO),
-            ("XS_N", x.Strides[0]), ("XS_C", x.Strides[1]), ("XS_H", x.Strides[2]), ("XS_W", x.Strides[3]), ("MODE", mode), ("PAD", pad), ("ALIGN", a.Get("align_corners", false))));
+        var macros = Macros(("C", C), ("H", x.Shape[2]), ("W", x.Shape[3]), ("HO", HO), ("WO", WO),
+            ("XS_N", x.Strides[0]), ("XS_C", x.Strides[1]), ("XS_H", x.Strides[2]), ("XS_W", x.Strides[3]), ("MODE", mode), ("PAD", pad), ("ALIGN", a.Get("align_corners", false)));
+        if (!y.IsDense)
+        {
+            // A strided slice of a concatenation (TryPlanStridedReshapeSlice): stored through y's strides.
+            macros["YS_N"] = y.Strides[0].ToString(CultureInfo.InvariantCulture);
+            macros["YS_C"] = y.Strides[1].ToString(CultureInfo.InvariantCulture);
+            macros["YS_H"] = y.Strides[2].ToString(CultureInfo.InvariantCulture);
+            macros["YS_W"] = y.Strides[3].ToString(CultureInfo.InvariantCulture);
+        }
+
+        var k = Lib("general.slang", "grid_sample", macros);
         var tx = x;
         Emit($"grid_sample {n.Output.Name}", [n], [Always(k, b => new Grid(Grid.Div(Rows(b, tx) * C * HO * WO, 256)))],
             [Pointer(x), Pointer(g), Pointer(y), CountArg(x, C * HO * WO)], [x, g], [y]);
