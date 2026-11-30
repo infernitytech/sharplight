@@ -1,0 +1,13 @@
+stages: 127.0.0.1:7181 (NVIDIA RTX PRO 4500 Blackwell)
+sampling: on the last stage (token ids return)
+greedy: 12095,13,576,6722,315,15344,374,21718,13,576,6722,315,17689,374,24081,13 " Paris. The capital of Italy is Rome. The capital of Spain is Madrid."
+decode G=1 B=1: median 2.31 ms/step, min 2.19 ms, 433.8 tok/s
+  [decode G=1 B=1] 127.0.0.1:7181: 210 exec, round trip 3.112 ms, worker 2.230 ms, wait 0.777 ms, overhead 0.104 ms, 0.3 KiB out, 0.1 KiB in per exec
+decode G=1 B=8: median 2.57 ms/step, min 2.49 ms, 3112.7 tok/s
+  [decode G=1 B=8] 127.0.0.1:7181: 202 exec, round trip 2.569 ms, worker 2.458 ms, wait 0.031 ms, overhead 0.080 ms, 0.9 KiB out, 0.1 KiB in per exec
+decode G=2 B=8: median 4.57 ms/step, min 2.78 ms, 1749.8 tok/s
+  [decode G=2 B=8] 127.0.0.1:7181: 412 exec, round trip 3.710 ms, worker 2.591 ms, wait 0.987 ms, overhead 0.132 ms, 0.5 KiB out, 0.1 KiB in per exec
+prefill 512 tok in chunks of 512: median 5.9 ms, 86385.8 tok/s
+  [prefill chunk 512] 127.0.0.1:7181: 4 exec, round trip 7.596 ms, worker 6.819 ms, wait 0.313 ms, overhead 0.463 ms, 12.5 KiB out, 593.6 KiB in per exec
+prefill 512 tok in chunks of 128: median 17.7 ms, 28848.2 tok/s
+  [prefill chunk 128] 127.0.0.1:7181: 16 exec, round trip 11.503 ms, worker 4.580 ms, wait 6.771 ms, overhead 0.152 ms, 3.4 KiB out, 148.4 KiB in per exec
