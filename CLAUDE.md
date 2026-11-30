@@ -105,7 +105,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   model-support section 36): `TripoSrImporter` (Import.PyTorch, `config.yaml` + `model.ckpt` in `~/models/3d/TripoSR`), `TripoSrAdapter` (graphs `triplane`,
   `triplane_density` per grid resolution via the adapter dimension `resolution`, `triplane_points`), `TriplaneMeshGeneratorClient` (host lattice sampling,
   `MarchingCubes`); references `tools/triposr-reference.py` (needs transformers 4.x: 5.x renamed the ViT modules; the 68a2a82ba96a and fedora-ws venvs are `~/venvs/triposr`; fedora-ws has the authors' checkout in `~/src/TripoSR`).
-  The photo case (#288: BiRefNet matte → `ForegroundAlpha`) reads `~/models/3d/TripoSR/sharplight-photo/` (artifact `models/triposr-photo-reference-issue-288.tar.gz`) and `~/models/vision/BiRefNet`.
+  The photo case (#288: BiRefNet matte → `ForegroundAlpha`) reads `~/models/3d/TripoSR/sharplight-photo/` (artifact `models/triposr-photo-reference-issue-288.tar.gz`) and `~/models/vision/BiRefNet`
+  (`ZhengPeng7/BiRefNet`: config.json, model.safetensors and birefnet.py, which the importer reads the settings from; on fedora-ws and fedora-blackwell).
   Background removal (#231): callers pass a matte as `MeshGenerationRequest.ForegroundAlpha` (bytes); Studio's 3D page runs a resident
   `image-segmentation-semantic` matting model (BiRefNet / RMBG-2.0) first; the border-colour heuristic is only the fallback.
   RGBA input files (#287): `PngCodec.Decode(png, out alpha)` / `ImageFiles.Read(path, out alpha)` return the transparency (null when all-opaque;
@@ -118,7 +119,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   VGGT (#229, model-support section 42): multi-view reconstruction through `ISceneReconstructor` (an `IMeshGenerator` too; `MeshGenerationRequest.Images`,
   `MeshGeneratorCapabilities.MaxImages`), `VggtHfMapping` (config.json without model type: `img_size` / `patch_size` / `embed_dim`) → `VggtAdapter`
   (graph `reconstruct` rebuilt per view count / height / width via adapter dimensions), `MultiViewReconstructionClient` (host activations, cameras,
-  point cloud). Weights in `~/models/3d/VGGT-1B` on 68a2a82ba96a, references `tools/vggt-reference.py` (venv `~/venvs/triposr`, authors' checkout
+  point cloud). Weights in `~/models/3d/VGGT-1B` on 68a2a82ba96a and fedora-blackwell, references `tools/vggt-reference.py` (venv `~/venvs/triposr`, authors' checkout
   `~/src/vggt`), artifact `models/vggt-reference-issue-229.tar.gz` (into `~/models/3d/VGGT-1B`); Studio's 3D page adds *Add views…* for such models.
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
@@ -595,10 +596,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SHARPLIGHT_VK_PIPELINE_STATS=1` shows each pipeline's "Local Memory Size" (the NVIDIA driver reports it plus 2^36).
 - Data one workgroup writes and another workgroup of the same launch reads (fused combines / reductions): on SPIR-V `DeviceMemoryBarrier`
   and an atomic counter are not enough, plain accesses may read stale L1 lines when the pieces share a cache line (#433: wrong rows in a
-  third of `CachedAttentionFewLongRows` runs on an RTX 4090). Use `storeCoherent` / `loadCoherent<4, MemoryScope.Device>` and compile the
+  third of `CachedAttentionFewLongRows` runs on an RTX 4090). Use coherent accesses (`storeCoherent` / `loadCoherent<4, MemoryScope.Device>`) and compile the
   kernel with the macro `SL_VULKAN_MEMORY_MODEL=1` (`SlangCompiler.VulkanMemoryModelMacro`, SPIR-V only; a `[require(vk_mem_model)]` does
   not switch Slang's memory model), gated on `LoweringOptions.CrossWorkgroupFences`. Cost in `decode`, Qwen3-0.6B f16 on an RTX 4090, GPU
   ms per step at depth 300 / 3000: 1 row 1.83 -> 1.84 / 2.04 -> 2.09, 4 rows 2.16 / 3.46 -> 3.52, 16 rows unchanged (separate combine: 1.94 / 2.10).
+  In kernels use common.slang's `XWG_LOAD` / `XWG_STORE` / `XWG_STORE_MATRIX` (plain without the macro) and `AddCrossWorkgroupMacros` in the
+  lowering (#445, benchmarks §250: gemm_kq's K split and the fused split-K GEMMs; +0-2.5 % per Q4_K step of 9-64 rows, the split itself saves 10-16 % on Qwen3-0.6B).
 - Vector loads through pointers: Slang emits `*(uint4*)p` to SPIR-V with the element alignment (`Aligned 4`), and NVIDIA's Vulkan
   compiler then splits it into 4-byte loads (CUDA C++ assumes 16). In GEMM fetch paths use `LOAD16A(p)` (common.slang,
   `loadAligned<16>`) or `LOAD_U4_ALIGNED` for addresses that are 16-byte aligned (#160, benchmarks §139: Q4_K gemm_cm2 up to
@@ -822,7 +825,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.
   Every int-dot format whose single rows run `mmvq` needs its `add_chunk_fma` (explicit chunk sum, accumulation included) in mmvq.slang, and
   its row-invariant rows must stay within `IntDotMaxRows` (#440: Q4_0 / Q5_0 / zero-point formats lacked the former, Q8_0 at 5-8 rows on Vulkan
-  the latter); add a new format to `RowInvarianceTests.IntDotCases`. Verification steps of 8 rows still differ (flash attention).
+  the latter); add a new format to `RowInvarianceTests.IntDotCases`. Causal attention keeps up to `InvariantRows`
+  rows on the single-row kernel (`SplitRows` / `FlashWhen`, #450, benchmarks §251); flash attention rounds differently.
   The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
   differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;
   `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). Only 2-8 row prompt chunks of a speculative decoder

@@ -1329,7 +1329,7 @@ public sealed partial class GraphLowerer
     /// True when the split-K launches of <paramref name="p"/> reduce in the GEMM's last workgroup per tile (splitk.slang,
     /// SPLITK_FUSED) instead of a <c>splitk_reduce</c> launch: gemm_cm2 on f16 activations, not the split-f16 or expert forms.
     /// </summary>
-    private static bool FusedSplitKUsable(MatMulPlan p) => DiagnosticSwitches.SplitKFused && MultiGemmCandidate(p);
+    private bool FusedSplitKUsable(MatMulPlan p) => DiagnosticSwitches.SplitKFused && _opt.CrossWorkgroupFences && MultiGemmCandidate(p);
 
     /// <summary>True for the split-K GEMMs whose kernel has the fused and multi-output forms: gemm_cm2 on f16 activations, not split-f16 or expert forms.</summary>
     private static bool MultiGemmCandidate(MatMulPlan p)
@@ -1353,6 +1353,7 @@ public sealed partial class GraphLowerer
                 ["SPLITK"] = ts.Split.ToString(CultureInfo.InvariantCulture),
                 ["SPLITK_FUSED"] = "1",
             };
+            AddCrossWorkgroupMacros(macros);
             return new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p.RowCount(b), SplitHalfColumns(p)) == ts.TileRows
                                           && notMulti(b),
                 epilogue is null ? Lib("matmul.slang", "gemm_cm2", macros) : MatMulEpilogueKernel(epilogue, "gemm_cm2", macros),
@@ -1361,6 +1362,18 @@ public sealed partial class GraphLowerer
         Emit($"{MatMulLabel(p)} split-k{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []], [.. variants],
             [Pointer(activations), Pointer(p.W), new PointerArg(scratch, 0), .. MatMulEpilogueArgs(epilogue), Pointer(y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
             [activations, p.W, .. epilogue?.Args ?? []], [partial, y, arrivals]);
+    }
+
+    /// <summary>
+    /// Adds the macros of a kernel whose workgroups hand results to other workgroups of the launch (<see cref="LoweringOptions.CrossWorkgroupFences"/>):
+    /// on SPIR-V the Vulkan memory model, which its coherent accesses (common.slang, <c>XWG_LOAD</c> / <c>XWG_STORE</c>) need.
+    /// </summary>
+    private void AddCrossWorkgroupMacros(Dictionary<string, string> macros)
+    {
+        if (_opt.Target == ShaderTarget.SpirV)
+        {
+            macros[SlangCompiler.VulkanMemoryModelMacro] = "1";
+        }
     }
 
     /// <summary>

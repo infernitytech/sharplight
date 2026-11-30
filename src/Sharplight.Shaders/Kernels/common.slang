@@ -567,6 +567,24 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
     return uint(*(uint8_t*)(uint64_t(table) + uint64_t(row >> 4) * 16 * rowBytes + 256 * (rowBytes / 17) + uint64_t(block) * 16 + (row & 15)));
 }
 
+// Accesses to data one workgroup of a launch writes and another one of the same launch reads (fused reductions: decode, gemm_kq, splitk).
+// On SPIR-V, fences alone do not make plain accesses visible across workgroups: an SM whose L1 holds the data's cache line (a neighbour in
+// the line was accessed there earlier) may read the old bytes (#433, RTX 4090). Kernels compiled with SL_VULKAN_MEMORY_MODEL
+// (SlangCompiler.VulkanMemoryModelMacro) make every store available and every load visible at device scope. On CUDA the fence makes plain
+// accesses visible; launches that read the data behind a barrier need neither.
+#ifndef SL_VULKAN_MEMORY_MODEL
+#define SL_VULKAN_MEMORY_MODEL 0
+#endif
+#if SL_VULKAN_MEMORY_MODEL
+#define XWG_LOAD(ptr) loadCoherent<4, MemoryScope.Device>(ptr)
+#define XWG_STORE(ptr, value) storeCoherent<4, MemoryScope.Device>(ptr, value)
+#define XWG_STORE_MATRIX(m, ptr, stride) (m).StoreCoherent<CoopMatMatrixLayout.RowMajor>(ptr, 0u, stride, MemoryScope.Device)
+#else
+#define XWG_LOAD(ptr) (*(ptr))
+#define XWG_STORE(ptr, value) *(ptr) = (value)
+#define XWG_STORE_MATRIX(m, ptr, stride) (m).Store<CoopMatMatrixLayout.RowMajor>(ptr, 0u, stride)
+#endif
+
 // 16 bytes from an address that is a multiple of 16 (an address CUDA C++ may read as one uint4). A plain `*(uint4*)p` goes to
 // SPIR-V as a load with the element alignment (`Aligned 4`), which NVIDIA's Vulkan compiler splits into four 4-byte loads: the
 // Q4_K gemm_cm2 tile [4096 → 14336] at 512 rows took 337 instead of 317 µs (RTX PRO 6000, #160, benchmarks.md section 139).

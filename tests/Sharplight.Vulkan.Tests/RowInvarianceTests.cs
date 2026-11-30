@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Sharplight.Graph;
+using Sharplight.Models;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -165,6 +167,49 @@ public sealed class RowInvarianceTests
         var x = tg.InF("x", TG.T, k);
         tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 0.1f, n, k)));
         Check(tg, x, k, againstPlain: true, rows: 8);
+    }
+
+    /// <summary>
+    /// Causal attention over a single sequence's cache: steps of 2-8 rows after a 300-row prompt stay on the kernel of single rows
+    /// (#450: flash attention took steps of more than 4 rows here, of 8 rows in multi-sequence steps, and rounds differently).
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 64, 4, 2)]
+    [InlineData("f16", 128, 16, 8)]
+    [InlineData("f16", 256, 8, 2)]
+    [InlineData("f32", 64, 4, 2)]
+    [InlineData("f16", 64, 16, 1)]
+    public void CachedAttention(string cacheType, int d, int hq, int hkv)
+    {
+        Gpu.Require();
+        const int Prompt = 300;
+        const int MaxRows = 8;
+        var tg = new TG();
+        var q = tg.InF("q", TG.T, hq, d);
+        var ki = tg.InF("k", TG.T, hkv, d);
+        var vi = tg.InF("v", TG.T, hkv, d);
+        var kc = tg.State("kc", DataType.Get(cacheType), StateKind.KeyCache, Dim.Sym("ctx"), hkv, d);
+        var vc = tg.State("vc", DataType.Get(cacheType), StateKind.ValueCache, Dim.Sym("ctx"), hkv, d);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.Output("o", tg.B.CachedAttention(q, kc, vc, 1f / MathF.Sqrt(d)));
+        float[] qs = Rnd.F((Prompt + MaxRows) * hq * d, 1), ks = Rnd.F((Prompt + MaxRows) * hkv * d, 2), vs = Rnd.F((Prompt + MaxRows) * hkv * d, 3);
+        Step At(int rows, int past) => new(rows, past,
+            (q, qs[(past * hq * d)..((past + rows) * hq * d)]),
+            (ki, ks[(past * hkv * d)..((past + rows) * hkv * d)]),
+            (vi, vs[(past * hkv * d)..((past + rows) * hkv * d)]));
+        List<Step> steps = [At(Prompt, 0), .. Enumerable.Range(0, MaxRows).Select(r => At(1, Prompt + r))];
+        steps.AddRange(Enumerable.Range(2, MaxRows - 1).Select(t => At(t, Prompt)));
+        var outputs = Diff.RunVulkan(tg.B.Build(), steps, maxTokens: 512, ctx: 512, rowInvariantRows: MaxRows);
+        int width = hq * d;
+        for (int t = 2; t <= MaxRows; t++)
+        {
+            for (int r = 0; r < t; r++)
+            {
+                var row = outputs[MaxRows + t - 1].AsSpan(r * width, width);
+                Assert.True(MemoryMarshal.AsBytes(row).SequenceEqual(MemoryMarshal.AsBytes(outputs[1 + r].AsSpan())), $"{t}-row step, row {r}");
+            }
+        }
     }
 
     /// <summary>

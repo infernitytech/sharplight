@@ -370,9 +370,6 @@ uint64_t kv_row(uint64_t base, uint j)
 // (rows per lane group and batch), DEC_BC (keys per batch = DEC_R * DEC_WG / KLANES), DEC_MAX_SPLITS, DEC_MIN_KEYS
 // (multiple of DEC_BC), DEC_TARGET_WG (workgroups the split count aims for), DEC_INVARIANT_ROWS (optional: launches of up to
 // this many rows split like single-row launches, so every row's result equals that of a launch of its own).
-#ifndef SL_VULKAN_MEMORY_MODEL
-#define SL_VULKAN_MEMORY_MODEL 0   // SlangCompiler.VulkanMemoryModelMacro
-#endif
 #ifndef DEC_FUSED_COMBINE
 #define DEC_FUSED_COMBINE 0   // decode: merge the split partials in the last workgroup of a row (see the end of decode)
 #endif
@@ -449,13 +446,11 @@ void decode_range(uint t, uint* rt, int* seq, out uint jLo, out uint L, out uint
 }
 #endif
 
-// Accesses to the partials. With the fused combine, one workgroup of the launch reads what others wrote. On SPIR-V, fences alone do not
-// make plain accesses visible across workgroups: an SM whose L1 holds a partial's cache line (its neighbour in the line was merged there
-// earlier) may read the old bytes (#433, RTX 4090). Those kernels compile for the Vulkan memory model and make every store available and
-// every load visible at device scope. The separate combine launch runs behind a barrier; on CUDA the fence makes plain accesses visible.
-#if DEC_FUSED_COMBINE && SL_VULKAN_MEMORY_MODEL
-#define DEC_PART_LOAD(ptr) loadCoherent<4, MemoryScope.Device>(ptr)
-#define DEC_PART_STORE(ptr, value) storeCoherent<4, MemoryScope.Device>(ptr, value)
+// Accesses to the partials. With the fused combine, one workgroup of the launch reads what others wrote (XWG_LOAD); the separate combine
+// launch runs behind a barrier.
+#if DEC_FUSED_COMBINE
+#define DEC_PART_LOAD(ptr) XWG_LOAD(ptr)
+#define DEC_PART_STORE(ptr, value) XWG_STORE(ptr, value)
 #else
 #define DEC_PART_LOAD(ptr) (*(ptr))
 #define DEC_PART_STORE(ptr, value) *(ptr) = (value)

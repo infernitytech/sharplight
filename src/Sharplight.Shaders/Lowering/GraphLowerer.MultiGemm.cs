@@ -595,7 +595,7 @@ public sealed partial class GraphLowerer
 
         var scratch = SplitScratch(scratchBytes);
         var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
-        bool fused = DiagnosticSwitches.MultiGemmFused && (!fp8 || _compiler.CompilesCuda(_opt.Target));
+        bool fused = DiagnosticSwitches.MultiGemmFused && _opt.CrossWorkgroupFences && (!fp8 || _compiler.CompilesCuda(_opt.Target));
         var arrivals = fused ? SplitArrivals(tiles) : null;
         var serves = group.Serves[family];
         var native = fp8 ? EmitNativeFp8MultiGemm(group, parts, widths, k, serves)
@@ -613,6 +613,7 @@ public sealed partial class GraphLowerer
             if (fused)
             {
                 macros["SPLITK_FUSED"] = "1";
+                AddCrossWorkgroupMacros(macros);
             }
 
             macros["MULTI"] = parts.Count.ToString(CultureInfo.InvariantCulture);
