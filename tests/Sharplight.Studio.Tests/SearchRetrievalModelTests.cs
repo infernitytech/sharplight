@@ -1,3 +1,4 @@
+using Sharplight.Imaging;
 using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
@@ -5,6 +6,7 @@ using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Services.Search;
 using Sharplight.Studio.Tests.Fakes;
 using Sharplight.Studio.ViewModels.Search;
+using Sharplight.Vision;
 
 namespace Sharplight.Studio.Tests;
 
@@ -102,6 +104,148 @@ public sealed class SearchRetrievalModelTests
         reopened.Query = "volcano";
         await RunAsync(reopened, reopened.SearchCommand);
         Assert.Equal("long.txt", reopened.Results[0].FileName);
+    }
+
+    [Fact]
+    public async Task AVisualModel_IndexesImageFilesToo_AndOtherModelsDoNot()
+    {
+        using var services = new TestServices();
+        var colpali = new FakeVisualDocumentEmbedder();
+        services.Runtime.Add(new FakeModel("fake-colpali") { Kind = ModelKinds.MultiVectorEmbedding, Clients = { [typeof(IMultiVectorEmbedder)] = colpali } });
+        string folder = Documents(services);
+        string scan = Path.Combine(folder, "sub", "scan.png");
+        Page(scan, topic: 5);   // a page about volcanoes
+        Page(Path.Combine(folder, "wide.png"), topic: 0, width: 300);   // the model refuses it
+        File.WriteAllText(Path.Combine(folder, "broken.png"), "no image");
+        var page = new SearchPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        page.SetFolder(folder);
+        await RunAsync(page, page.IndexCommand);
+        Assert.Equal("4 documents, 4 passages, fake-colpali (token vectors)", page.IndexSummary);
+        Assert.Equal("2", page.History.Items[0].Record.Metadata["unreadable"]);
+        Assert.Equal(1, colpali.Images);
+
+        page.Query = "volcano";
+        await RunAsync(page, page.SearchCommand);
+        var hit = page.Results[0];
+        Assert.Equal(Path.Combine("sub", "scan.png"), hit.FileName);
+        Assert.Equal("scan.png", hit.Text);
+        Assert.True(hit.IsImage);
+        Assert.False(page.Results[1].IsImage);
+        await hit.LoadThumbnailAsync(action => action());
+        Assert.Equal(File.ReadAllBytes(scan), hit.Thumbnail);
+
+        // Every vector of the page is kept (more than a text passage may have), and the stored index brings them back.
+        var stored = SearchIndexStore.Load(SearchIndexStore.PathFor(services.Services.Pages.DirectoryFor("search"), folder))!;
+        var chunk = stored.Chunks.Single(candidate => candidate.IsImage);
+        Assert.Equal(FakeVisualDocumentEmbedder.Rows * colpali.Dimensions, chunk.Tokens!.Length);
+        Assert.True(FakeVisualDocumentEmbedder.Rows > LateInteractionSearchEncoder.MaxVectors);
+        Assert.Equal((Half)1, chunk.Tokens[5]);
+
+        // An update keeps the unchanged page and encodes the changed one; the file name is found by keyword.
+        await RunAsync(page, page.IndexCommand);
+        Assert.Equal(1, colpali.Images);
+        Page(scan, topic: 4, width: 9);
+        await RunAsync(page, page.IndexCommand);
+        Assert.Equal(2, colpali.Images);
+        page.Panel.Apply(new Dictionary<string, string> { ["mode"] = SearchMode.Keyword });
+        page.Query = "scan";
+        await RunAsync(page, page.SearchCommand);
+        Assert.True(Assert.Single(page.Results).IsImage);
+
+        // A text reranker orders the text passages; the page keeps its place.
+        services.Runtime.Add(new FakeModel("fake-rerank") { Kind = ModelKindCatalog.Reranker, Reranker = new FakeTextReranker() });
+        page.Rerankers.SelectedModel = page.Rerankers.Models.Single(model => model.Id == "fake-rerank");
+        page.Panel.Apply(new Dictionary<string, string> { ["mode"] = SearchMode.Semantic, ["rerank"] = "true" });
+        page.Query = "tax cat";
+        await RunAsync(page, page.SearchCommand);
+        Assert.Equal(4, page.Results.Count);
+        Assert.Contains(page.Results, result => result.IsImage);
+        var texts = page.Results.Where(result => !result.IsImage).Select(result => result.Hit.Score).ToList();
+        Assert.Equal(texts.OrderDescending(), texts);
+
+        // A text-only model leaves images alone.
+        using var plain = new TestServices();
+        plain.Runtime.Add(new FakeModel("fake-colbert") { Kind = ModelKinds.MultiVectorEmbedding, Clients = { [typeof(IMultiVectorEmbedder)] = new FakeMultiVectorEmbedder() } });
+        var other = new SearchPageViewModel(plain.Services, new FakeNavigator());
+        await other.ActivateAsync();
+        other.SetFolder(folder);
+        await RunAsync(other, other.IndexCommand);
+        Assert.Equal("3 documents, 3 passages, fake-colbert (token vectors)", other.IndexSummary);
+
+        static void Page(string path, byte topic, int width = 8)
+            => File.WriteAllBytes(path, PngCodec.Encode(new ImageInput(width, 2, [.. Enumerable.Repeat(topic, width * 2 * 3)])));
+    }
+
+    [Fact]
+    public async Task Ask_AttachesPageImages_ForVisionChatModels_AndNamesThemToOthers()
+    {
+        using var services = new TestServices();
+        services.Runtime.Add(new FakeModel("fake-colpali") { Kind = ModelKinds.MultiVectorEmbedding, Clients = { [typeof(IMultiVectorEmbedder)] = new FakeVisualDocumentEmbedder() } });
+        string folder = Documents(services);
+        string scan = Path.Combine(folder, "scan.png");
+        byte[] png = PngCodec.Encode(new ImageInput(8, 2, [.. Enumerable.Repeat((byte)5, 8 * 2 * 3)]));
+        File.WriteAllBytes(scan, png);
+        var page = new SearchPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        page.SetFolder(folder);
+        await RunAsync(page, page.IndexCommand);
+        page.Query = "volcano";
+
+        var text = await AskAsync("fake-text", ModelCapabilities.Chat);
+        Assert.False(text.HasImages);
+        Assert.Contains("[1] scan.png\n" + AnswerPrompt.ImagePlaceholder, text.Messages[^1].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("attached", text.Messages[0].Text, StringComparison.Ordinal);
+        Assert.False(page.History.Items[0].Record.Metadata.ContainsKey("page images read"));
+
+        var vision = await AskAsync("fake-vision", ModelCapabilities.Chat | ModelCapabilities.Vision);
+        Assert.Empty(vision.Messages[0].Images);
+        var image = Assert.Single(vision.Messages[^1].Images);
+        Assert.Equal("image/png", image.MediaType);
+        Assert.Equal(PngCodec.Decode(png).Rgb, PngCodec.Decode(image.Data).Rgb);
+        Assert.Contains("[1] scan.png\n(a page image: attached image 1)\n\n[2] ", vision.Messages[^1].Text, StringComparison.Ordinal);
+        Assert.Contains("attached", vision.Messages[0].Text, StringComparison.Ordinal);
+        Assert.Equal("1", page.History.Items[0].Record.Metadata["page images read"]);
+        Assert.Equal("scan.png", Assert.Single(page.AnswerCitations).FileName);
+
+        // More tokens than the context, an image the model refuses, and a page that is gone: the placeholder.
+        Assert.False((await AskAsync("fake-large", ModelCapabilities.Chat | ModelCapabilities.Vision, 1 << 24)).HasImages);
+        Assert.False((await AskAsync("fake-refusing", ModelCapabilities.Chat | ModelCapabilities.Vision, null)).HasImages);
+        File.Delete(scan);
+        var gone = await AskAsync("fake-gone", ModelCapabilities.Chat | ModelCapabilities.Vision);
+        Assert.False(gone.HasImages);
+        Assert.Contains(AnswerPrompt.ImagePlaceholder, gone.Messages[^1].Text, StringComparison.Ordinal);
+
+        async Task<Services.Runtime.ChatInput> AskAsync(string id, ModelCapabilities capabilities, int? imageTokens = 100)
+        {
+            var chat = new FakeModel(id, capabilities) { ImageTokens = imageTokens };
+            chat.Script.Clear();
+            chat.Script.Add(Services.Runtime.ChatStreamUpdate.Content("It erupts [1]."));
+            chat.Script.Add(Services.Runtime.ChatStreamUpdate.Finished(new MessageStats()));
+            services.Runtime.Add(chat);
+            page.ChatModels.SelectedModel = page.ChatModels.Models.Single(model => model.Id == id);
+            await RunAsync(page, page.AskCommand);
+            return Assert.Single(chat.Inputs);
+        }
+    }
+
+    [Fact]
+    public void AnswerPrompt_NumbersImagesLikePassages_WithinTheBudgetAndTheImageLimit()
+    {
+        static Services.Runtime.ImageContent Image(byte id) => new([id], "image/png");
+        static int Count(string text) => text.Length / 4;
+        var (input, used) = AnswerPrompt.Build("q", [new("a.png", AnswerPrompt.ImagePlaceholder, Image(1), 5000), new("b.txt", "words"), new("c.png", AnswerPrompt.ImagePlaceholder, Image(2), 1000), new("d.png", AnswerPrompt.ImagePlaceholder, Image(3), 1000)], 4096, Count);
+        Assert.Equal(4, used);
+        Assert.Equal([2, 3], input.Messages[^1].Images.Select(image => image.Data[0]));
+        string text = input.Messages[^1].Text;
+        Assert.Contains("[1] a.png\n" + AnswerPrompt.ImagePlaceholder, text, StringComparison.Ordinal);
+        Assert.Contains("[2] b.txt\nwords", text, StringComparison.Ordinal);
+        Assert.Contains("[3] c.png\n(a page image: attached image 1)", text, StringComparison.Ordinal);
+        Assert.Contains("[4] d.png\n(a page image: attached image 2)", text, StringComparison.Ordinal);
+
+        (input, used) = AnswerPrompt.Build("q", [.. Enumerable.Range(0, AnswerPrompt.MaxImages + 2).Select(i => new AnswerPassage($"{i}.png", AnswerPrompt.ImagePlaceholder, Image((byte)i), 10))], 4096, Count);
+        Assert.Equal(AnswerPrompt.MaxImages + 2, used);
+        Assert.Equal(AnswerPrompt.MaxImages, input.Messages[^1].Images.Count);
     }
 
     [Fact]
@@ -213,6 +357,8 @@ public sealed class SearchRetrievalModelTests
 
     [Theory]
     [InlineData("""{"model_type":"bert","architectures":["HF_ColBERT"]}""", null, null, ModelKinds.MultiVectorEmbedding)]
+    [InlineData("""{"model_type":"colpali","architectures":["ColPaliForRetrieval"]}""", null, null, ModelKinds.MultiVectorEmbedding)]
+    [InlineData("""{"model_type":"colqwen2","architectures":["ColQwen2ForRetrieval"]}""", null, null, ModelKinds.MultiVectorEmbedding)]
     [InlineData("""{"model_type":"modernbert","architectures":["ModernBertModel"]}""", """[{"idx":0,"type":"sentence_transformers.models.Transformer"},{"idx":1,"type":"pylate.models.Dense.Dense"}]""", """{"similarity_fn_name":"MaxSim"}""", ModelKinds.MultiVectorEmbedding)]
     [InlineData("""{"model_type":"bert","architectures":["BertForMaskedLM"]}""", """[{"idx":0,"type":"sentence_transformers.sparse_encoder.models.MLMTransformer"},{"idx":1,"type":"sentence_transformers.sparse_encoder.models.SpladePooling"}]""", """{"similarity_fn_name":"dot"}""", ModelKinds.SparseEmbedding)]
     [InlineData("""{"model_type":"bert","architectures":["BertModel"]}""", """[{"idx":0,"type":"sentence_transformers.models.Transformer"},{"idx":1,"type":"sentence_transformers.models.Pooling"}]""", """{"similarity_fn_name":"cosine"}""", ModelKindCatalog.Embeddings)]

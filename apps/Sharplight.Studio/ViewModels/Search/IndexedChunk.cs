@@ -1,9 +1,10 @@
 using Sharplight.Llm.Embeddings;
+using Sharplight.Studio.Services.Imaging;
 
 namespace Sharplight.Studio.ViewModels.Search;
 
 /// <summary>
-/// A passage of an indexed document with its encoding: a dense embedding (normalized to length 1, so a dot product is the cosine
+/// A passage of an indexed document, or an image file as a whole (<see cref="IsImage"/>: the text is its file name), with its encoding: a dense embedding (normalized to length 1, so a dot product is the cosine
 /// similarity), or for the indexes of sparse and late-interaction models its <see cref="Sparse"/> weights or <see cref="Tokens"/> vectors.
 /// </summary>
 /// <param name="File">The document's path.</param>
@@ -15,6 +16,9 @@ namespace Sharplight.Studio.ViewModels.Search;
 /// <param name="Heading">The heading it stands under, or empty.</param>
 internal sealed record IndexedChunk(string File, int Start, string Text, float[] Vector, int Page = 0, int Line = 0, string Heading = "")
 {
+    /// <summary>The passage is an image file indexed by a visual model.</summary>
+    public bool IsImage => ImageFiles.IsImage(File);
+
     /// <summary>The passage's vocabulary weights (<see cref="IndexVectors.Sparse"/>), or null.</summary>
     public SparseVector? Sparse { get; init; }
 

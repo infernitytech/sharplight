@@ -101,6 +101,11 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
                 Optional(WellKnown.EmbedGraph, () => new TextEmbedderClient(model));
             }
 
+            if (VisualDocumentEmbedderClient.IsVisual(definition))
+            {
+                Optional(WellKnown.VisionEncodeGraph, () => VisualDocumentEmbedderClient.CompileVision(model));
+            }
+
             if (definition.Graphs.ContainsKey(WellKnown.ClassifyGraph))
             {
                 Optional(WellKnown.ClassifyGraph, () => new TextRerankerClient(model));

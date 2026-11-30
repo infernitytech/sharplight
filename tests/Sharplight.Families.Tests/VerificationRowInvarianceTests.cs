@@ -41,6 +41,11 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
     public void VerificationRows_MatchSingleRowSteps(string file, bool large, int promptLength, int drafts)
     {
         string path = Path.Combine(Home, "models", file);
+        if (!Directory.Exists(path) && file.StartsWith("hf-vllm/", StringComparison.Ordinal))
+        {
+            path = Path.Combine(Home, "models", "hf", Path.GetFileName(file));
+        }
+
         if (!File.Exists(path) && !Directory.Exists(path))
         {
             Assert.Skip($"{path} not present");

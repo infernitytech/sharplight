@@ -1653,9 +1653,15 @@ public sealed class InferenceEngine : IDisposable
             return false;
         }
 
+        // Waiting delays the prompt only by the passes it would not spend anyway: computing the rows itself also takes a pass per chunk
+        // (#535: prompts admitted a step apart from the rest priced the owner's whole run against 2-4 requests' rows, and computed the
+        // first shared chunk twice). Waiting: the owner's passes to `until`, then the rest; computing: the prompt's own chunks.
         int step = Math.Max(_decoder.KvBlockSize, _prefillChunk);
-        int passes = Math.Max(1, (until - owner.PromptPos + step - 1) / step);
-        return RecomputeMs(rows) > passes * PassMs(waiter, Math.Min(step, waiter.Prompt.Length - until));
+        int rest = waiter.Prompt.Length - until;
+        int waitPasses = Math.Max(1, (until - owner.PromptPos + step - 1) / step) + Math.Max(1, (rest + step - 1) / step);
+        int ownPasses = (waiter.Prompt.Length - waiter.PromptPos + step - 1) / step;
+        int passes = Math.Max(0, waitPasses - ownPasses);
+        return RecomputeMs(rows) > passes * PassMs(waiter, Math.Min(step, rest));
     }
 
     /// <summary>

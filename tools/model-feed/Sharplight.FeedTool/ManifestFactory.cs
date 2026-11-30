@@ -213,6 +213,10 @@ internal static class ManifestFactory
                 return ([PackageTasks.TokenClassification], capabilities, new PackageModalities { Input = ["text"], Output = ["entities"] });
             case "embeddings":
                 return ([PackageTasks.Embedding], capabilities, new PackageModalities { Input = ["text"], Output = ["embedding"] });
+            case "multi-vector-embedding":
+                // Late interaction is served on the embedding routes; visual models (ColPali) embed page images.
+                var sources = capabilities.Contains(PackageCapabilities.Vision) ? new[] { "text", "image" } : ["text"];
+                return ([PackageTasks.Embedding], capabilities, new PackageModalities { Input = sources, Output = ["embedding"] });
             case "speech-recognition":
                 return ([PackageTasks.Transcription], capabilities, new PackageModalities { Input = ["audio"], Output = ["text"] });
             case "speech-synthesis":

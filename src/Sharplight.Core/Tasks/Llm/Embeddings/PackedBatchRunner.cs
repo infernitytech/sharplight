@@ -14,7 +14,8 @@ internal sealed class PackedBatchRunner : IDisposable
 {
     private readonly CompiledModel _compiled;
     private readonly Value _tokens, _positions, _rowSpans, _seqSpans;
-    private readonly Value? _types;
+    private readonly Value? _types, _media, _mediaMask;
+    private readonly int _axes;
     private readonly string _output;
     private readonly bool _perToken;
     private readonly RunParameters _run = new();
@@ -68,6 +69,9 @@ internal sealed class PackedBatchRunner : IDisposable
         _rowSpans = g.Input(InputRole.RowSpans);
         _seqSpans = g.Input(InputRole.SequenceSpans);
         _types = g.TryInput(InputRole.TokenTypes);
+        _media = g.TryInput(InputRole.Embeddings);
+        _mediaMask = g.TryInput(InputRole.EmbeddingMask);
+        _axes = (int)_positions.Shape[-1].Fixed;
         _output = output;
         var o = g.Outputs[output];
         _perToken = o.Shape[0].Symbol == WellKnown.TokenSymbol;
@@ -75,7 +79,7 @@ internal sealed class PackedBatchRunner : IDisposable
         MaxBatchTokens = maxTokens;
         MaxBatchSequences = maxSequences;
         _tokBuf = new int[maxTokens];
-        _posBuf = new int[maxTokens];
+        _posBuf = new int[maxTokens * _axes];
         _typeBuf = new int[maxTokens];
         _rowBuf = new int[maxTokens * 2];
         _seqBuf = new int[maxSequences * 2];
@@ -122,6 +126,17 @@ internal sealed class PackedBatchRunner : IDisposable
     private void RunBatch(IReadOnlyList<PackedSequence> seqs, int first, int count, int rows, float[][] results)
     {
         int r = 0;
+        float[]? media = null;
+        float[]? mask = null;
+        int width = 0;
+        if (_media is not null)
+        {
+            // Text rows keep mask 0 and zero media rows.
+            width = (int)_media.Shape[-1].Fixed;
+            media = new float[(long)rows * width];
+            mask = new float[rows];
+        }
+
         for (int s = 0; s < count; s++)
         {
             var seq = seqs[first + s];
@@ -132,18 +147,52 @@ internal sealed class PackedBatchRunner : IDisposable
             for (int t = 0; t < len; t++)
             {
                 _tokBuf[r + t] = seq.Tokens[t];
-                _posBuf[r + t] = t;
+                if (seq.Positions is { } positions)
+                {
+                    positions.AsSpan(t * _axes, _axes).CopyTo(_posBuf.AsSpan((r + t) * _axes, _axes));
+                }
+                else
+                {
+                    // Text: the same position on every M-RoPE text axis, zero on the fourth.
+                    _posBuf.AsSpan((r + t) * _axes, _axes).Clear();
+                    _posBuf.AsSpan((r + t) * _axes, Math.Min(_axes, 3)).Fill(t);
+                }
+
                 _typeBuf[r + t] = seq.TokenTypes is { } tt ? tt[t] : 0;
                 _rowBuf[(r + t) * 2] = r;
                 _rowBuf[(r + t) * 2 + 1] = attend;
             }
+
+            if (seq.Media is { } image)
+            {
+                if (media is null)
+                {
+                    throw new NotSupportedException("The graph takes no media rows.");
+                }
+
+                for (int t = 0; t < len; t++)
+                {
+                    if (image.Rows[t] is >= 0 and var row)
+                    {
+                        mask![r + t] = 1;
+                        image.Embeddings.AsSpan(row * width, width).CopyTo(media.AsSpan((r + t) * width, width));
+                    }
+                }
+            }
+
             r += len;
         }
         _compiled.SetInput<int>(_tokens, _tokBuf.AsSpan(0, rows));
-        _compiled.SetInput<int>(_positions, _posBuf.AsSpan(0, rows));
+        _compiled.SetInput<int>(_positions, _posBuf.AsSpan(0, rows * _axes));
         if (_types is not null)
         {
             _compiled.SetInput<int>(_types, _typeBuf.AsSpan(0, rows));
+        }
+
+        if (_media is not null)
+        {
+            _compiled.SetInput<float>(_media, media);
+            _compiled.SetInput<float>(_mediaMask!, mask);
         }
 
         _compiled.SetInput<int>(_rowSpans, _rowBuf.AsSpan(0, rows * 2));

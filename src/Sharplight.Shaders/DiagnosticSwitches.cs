@@ -173,6 +173,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NoSoftmaxWeightedSum { get; } = IsSet("SHARPLIGHT_NO_SOFTMAX_WSUM");
 
+    /// <summary>
+    /// Keeps large activation x activation products (bmm) on the f32 SIMT kernel instead of the split-f16 / single-product tensor-core
+    /// GEMM on operands split per call (<c>SHARPLIGHT_BMM_SPLIT_F16=0</c>, #464).
+    /// </summary>
+    public static bool BmmSplitHalf { get; } = IsNotZero("SHARPLIGHT_BMM_SPLIT_F16");
+
     /// <summary>Keeps large bmm grids on 64 x 64 tiles instead of 128 x 128 ones (<c>SHARPLIGHT_NO_BMM_LARGE_TILES=1</c>, #425).</summary>
     public static bool NoBmmLargeTiles { get; } = IsSet("SHARPLIGHT_NO_BMM_LARGE_TILES");
 

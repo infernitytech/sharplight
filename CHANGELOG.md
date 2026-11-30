@@ -5,6 +5,18 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+Page images for visual retrieval (#528, ColPali / ColQwen2):
+
+- `/v1/embeddings` and `/v1/multi-vector` take `{"image": "<data URL or base64>"}` items (and `{"text": ...}`) for `IVisualDocumentEmbedder` models
+  (`RetrievalModels.MaxImageInputs`, `MaxImagePixels`); other models answer 400. Sharplight.AspNetCore now references Sharplight.ImageCodecs.
+- Studio's Search page indexes the image files of a folder with such a model.
+- Catalog kind `multi-vector-embedding`; entries `colpali-v1.3` and `colqwen2-v1.0`.
+
+Visual late interaction (#221, ColPali / ColQwen2):
+
+- Hugging Face import of `colpali` and `colqwen2`; new `IVisualDocumentEmbedder : IMultiVectorEmbedder` (`EmbedImagesAsync(images)`), created for
+  such models wherever an `IMultiVectorEmbedder` is.
+
 Per-token detokenization of ▁ vocabularies with a dummy space prefix (#524):
 
 - `--trace` streams its text through `StreamingDecoder`, and `--logits` and serving logprobs render a token's own text

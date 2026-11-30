@@ -3,6 +3,7 @@
              xmlns:se="using:Sharplight.Studio.ViewModels.Search"
              xmlns:iv="using:Sharplight.Studio.Views.Inference"
              xmlns:vmi="using:Sharplight.Studio.ViewModels"
+             xmlns:conv="using:Sharplight.Studio.Converters"
              xmlns:v="using:Sharplight.Studio.Views"
              x:Class="Sharplight.Studio.Views.SearchPage"
              x:DataType="se:SearchPageViewModel">
@@ -20,7 +21,7 @@
                   <Button Classes="accent small" Content="Index" Command="{Binding IndexCommand}" />
                   <Button Classes="small" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsWorking}" />
                 </StackPanel>
-                <TextBox Text="{Binding FolderPath}" PlaceholderText="Folder with PDF, Word, PowerPoint, Excel, Markdown, HTML, text and source files" />
+                <TextBox Text="{Binding FolderPath}" PlaceholderText="Folder with PDF, Word, PowerPoint, Excel, Markdown, HTML, text and source files (page images with a visual model)" />
               </DockPanel>
               <CheckBox IsChecked="{Binding WatchFolder}" Content="Keep the index up to date while this page is open"
                         ToolTip.Tip="Watches the folder and re-embeds only the files that changed, were added or removed." />
@@ -116,6 +117,8 @@
                               </StackPanel>
                             </DockPanel>
                             <ProgressBar Classes="thin" Minimum="0" Maximum="1" Value="{Binding ScoreFraction}" />
+                            <Image Source="{Binding Thumbnail, Converter={x:Static conv:BytesToBitmapConverter.Instance}, ConverterParameter=320}"
+                                   IsVisible="{Binding IsImage}" MaxHeight="220" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" />
                             <v:HighlightedTextBlock Segments="{Binding Segments}" TextWrapping="Wrap" FontSize="13" />
                           </StackPanel>
                         </Border>

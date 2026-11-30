@@ -114,6 +114,29 @@ internal sealed class EngineLoadedModel : IEngineModel
     public int CountTokens(string text) => _countTokens?.Invoke(text) ?? (text.Length + CharactersPerToken - 1) / CharactersPerToken;
 
     /// <inheritdoc/>
+    public async Task<int?> CountImageTokensAsync(ImageContent image, CancellationToken cancellationToken)
+    {
+        using var lease = await _host.AcquireAsync(Id, ModelKind.Chat, cancellationToken).ConfigureAwait(false);
+        var service = lease.As<ChatModelInstance>().Service;
+        if (!service.SupportsImages)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await Task.Run(() => Count([image]) - Count([]), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception refused) when (refused is EngineException or NotSupportedException)
+        {
+            return null;
+        }
+
+        int Count(IReadOnlyList<ImageContent> images)
+            => service.CountTokens(ChatRequestMapper.ToChatRequest(new ChatInput([new ChatInputMessage(ChatRole.User, "Image", images)], new SamplingSettings(), EnableThinking: false), _reasoningTemplate));
+    }
+
+    /// <inheritdoc/>
     public EngineMetricsSnapshot? GetMetrics()
     {
         foreach (var (name, instance) in _host.LoadedInstances())
