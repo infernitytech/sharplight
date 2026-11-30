@@ -27245,3 +27245,84 @@ ENGINES="sharplight vllm" bench/s234_gate.sh serve serve_qwen_a; ENGINES="vllm s
 unset MODELS
 bench/s234_gate.sh gap gap_r1; bench/s234_gate.sh serve serve; bench/s234_gate.sh gap gap_r2   # re-run a cell: MODELS=... ENGINES=...
 ```
+
+## 235. ONNX CPU: #318's Winograd cache split and 8-tile tasks on the 8-CCD EPYC 7663 (AVX2) — the split stays, the AVX2 tier's task bound goes back up to 448 KiB on ≤ 16 threads (Winograd convs, 7 threads of one CCD: ResNet-50 b16 44.9 → 41.4 ms, b8 23.0 → 21.7 ms, Mask R-CNN mask head 30.4 → 26.3 ms; 14 threads over two CCDs -6 … -9 %; 48 threads unchanged) (AMD EPYC 7663, shared host) (2026-11-30)
+
+Issue #333 (follow-up of §177 / #318). Machine: 68a2a82ba96a, AMD EPYC 7663 (Zen 3, 56 cores in 8 CCDs of 7, 512 KB L2 per core,
+32 MB L3 per CCD; CPUs 0-6 + 56-62 share one L3), AVX2 tier, so `auto` runs Winograd from batch 4 and, since #318, splits its tasks into
+eight ranges when unpinned. The host was shared with other projects' jobs (load average 15-60 of 112). The runner's cgroup caps
+this process at 47.6 CPUs (`cpu.max` 4760000/100000), so .NET's `ProcessorCount` and the default thread count are 48, not 112.
+The 56-thread rows ran above that quota and were throttled, so they are only indicative. Per-op minima as in §177
+(`SHARPLIGHT_CPU_PROFILE=min`, `bench/results/onnx-cpu-318/perop.sh`); the sums below are the Winograd convs only (ResNet-50:
+64 ch 56², 128 ch 28², 256 ch 14²; Mask R-CNN photo: the mask head's four 32x256x14x14 convs), best of 4-6 interleaved rounds, in ms,
+with the direct 7x7x512 convs of the same runs as a noise control. Mask R-CNN uses `survey/maskrcnn-12-photo.json`
+(`make_photo_refs.py` on bus.jpg, 32 detections) generated on this host. Raw data:
+[`bench/results/onnx-cpu-333/`](../bench/results/onnx-cpu-333) (`ab.sh`, `summarize.py`; `ab.jsonl` #318 against
+`SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1` and the pre-#318 build 80a7fd90, `sweep.jsonl` task bounds, `final.jsonl`, `shared.jsonl`,
+`rule.jsonl` the attempts below). Parity against the ORT references passed on every row.
+
+### 235.1 #318 on this host
+
+| model | threads | pre-#318 (640 KiB, per participant) | #318, no split | #318 (192 KiB, split) |
+|---|---|---:|---:|---:|
+| ResNet-50 b8 | 7, one CCD | 23.1 | 22.9 | 22.8 |
+| ResNet-50 b8 | 14, two CCDs | 14.2 | 13.3 | 13.8 |
+| ResNet-50 b8 | 48 (8 CCDs) | 9.8 | 8.7 | 8.4 |
+| ResNet-50 b16 | 7, one CCD | **38.6** | 44.3 | 44.6 |
+| ResNet-50 b16 | 14, two CCDs | 23.9 | 24.1 | 25.5 |
+| ResNet-50 b16 | 48 | 14.7 | 14.9 | 14.9 |
+| Mask R-CNN mask head | 7, one CCD | **24.8** | 30.0 | 30.0 |
+| Mask R-CNN mask head | 14, two CCDs | 15.6 | 16.1 | 17.2 |
+| Mask R-CNN mask head | 48 | 9.9 | 9.6 | **8.8** |
+
+The eight-range split helps or is neutral at 48 / 56 threads (the 256-channel convs and the mask head 5-10 %). On two CCDs it is
+within noise (rounds disagree on its sign), so it stays. The smaller tasks lose with AVX2 on few threads. With 6-tile groups and
+16-wide panels, the 192 KiB bound gives 12-tile tasks: 8 x 22 tasks for 256 ch at b16, against 4 x 9 tasks of 30 tiles at 640 KiB.
+
+### 235.2 Task bound sweep (`SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB`, new; split on; `sweep.jsonl`, best of 4)
+
+| model | threads | 192 KiB | 320 | 448 | 640 | 1024 |
+|---|---|---:|---:|---:|---:|---:|
+| ResNet-50 b8 | 7 | 22.9 | 21.1 | 21.8 | 23.2 | 27.6 |
+| ResNet-50 b8 | 14 | 14.1 | 13.5 | 13.2 | 13.6 | 16.0 |
+| ResNet-50 b8 | 48 | **8.5** | 9.2 | 9.0 | 9.8 | 13.2 |
+| ResNet-50 b16 | 7 | 44.7 | 42.3 | 41.4 | 39.0 | 41.6 |
+| ResNet-50 b16 | 14 | 25.6 | 23.9 | 23.7 | 24.7 | 26.1 |
+| ResNet-50 b16 | 48 | 14.8 | 15.0 | 13.7 | 15.5 | 20.1 |
+| Mask R-CNN mask head | 7 | 29.9 | 28.2 | 26.3 | 25.0 | 30.6 |
+| Mask R-CNN mask head | 14 | 17.7 | 16.2 | 15.6 | 15.6 | 16.5 |
+| Mask R-CNN mask head | 48 | 9.1 | 8.8 | 8.6 | 8.5 | 10.4 |
+
+448 KiB (24-36-tile tasks) is the best single bound on 7 and 14 threads. 640 KiB is better only on one CCD at b16 and for the mask
+head. On 48 threads the larger tasks did not win at b8 here, and in the later rounds (`final.jsonl`, `rule.jsonl`) they lost at
+b8 (8.4-8.9 → 9.0-10.3) and b16 (13.7-14.9 → 14.1-14.6).
+
+Two planner changes were tried to keep 448 KiB on many threads; neither is kept:
+- The shared-cache bandwidth multiplied by the cache ranges: each CCD's L3 serves its own range, and 1.2e11 B/s is one CCD's
+  figure. At 48 threads this gave -9 % at b8 and +2-6 % at b16 (`shared.jsonl`). It would also change the two-CCD AVX-512 plans
+  of §177, which this host cannot measure.
+- Tasks above 192 KiB only while there are at least two tasks per thread. This did not recover b8 or b16 at 48 threads
+  (`rule.jsonl` `sl` against `nr` and `k192`).
+
+### 235.3 The change and the result
+
+`WinogradConvOp.ScratchBytes` is now per tier and thread count: 192 KiB with AVX-512 (unchanged, §177). On the tiers without AVX-512
+it is 448 KiB up to 16 threads (`FewThreads`) and 192 KiB above that. `SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n` overrides the bound for
+sweeps. Winograd convs, best of 4 (`rule.jsonl`: `k192` = main, `nr` = 448 KiB, the plan this change gives on ≤ 16 threads; 48 threads
+keep main's plan):
+
+| model | threads | main | this change |
+|---|---|---:|---:|
+| ResNet-50 b8 | 7, one CCD | 23.0 | 21.8 (-5 %) |
+| ResNet-50 b8 | 14, two CCDs | 14.0 | 13.0 (-7 %) |
+| ResNet-50 b16 | 7, one CCD | 44.9 | 41.5 (-8 %) |
+| ResNet-50 b16 | 14, two CCDs | 25.8 | 23.8 (-8 %) |
+| Mask R-CNN mask head | 7, one CCD | 30.4 | 26.3 (-13 %) |
+| Mask R-CNN mask head | 14, two CCDs | 17.3 | 15.7 (-9 %) |
+
+Model minima change by 0-3 %, which this host's noise cannot resolve. The pre-#318 build is still 6-7 % faster on one CCD at b16 and
+for the mask head (640 KiB, 30-tile tasks). A thread-count bound fitted to one host is a coarse rule. The Zen 4 / Zen 5 AVX2 tier
+(`SHARPLIGHT_CPU_ISA=avx2` on the Ryzens) was not re-measured; #332 covers the 9950X's AVX-512 case.
+
+Tests: Sharplight.Cpu.Tests 2480 pass (avx2 here); the Winograd / concat-in-place classes also pass at `v128`, on 8 threads,
+and with `SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=64`.
