@@ -14,7 +14,7 @@ public sealed partial class GraphLowerer
 {
     /// <summary>
     /// Least work (M x N x K multiply-adds) a bmm needs for the split-f16 GEMM: the two split passes cost 3-5 us each, so smaller
-    /// products stay on the f32 SIMT kernel (RTX PRO 4500, CUDA, benchmarks §245: 4096x512x64 59 -> 48 us and 1024x256x1024
+    /// products stay on the f32 SIMT kernel (RTX PRO 4500, CUDA, benchmarks §246: 4096x512x64 59 -> 48 us and 1024x256x1024
     /// 44 -> 31 us strict, while 1024x64x1024 12.9 -> 15.5 us and 512x64x512 9.2 -> 14.3 us would lose; §21.5 had a split-bf16 GEMM
     /// lose at vit's attention sizes).
     /// </summary>

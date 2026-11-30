@@ -28074,7 +28074,55 @@ Result: no GEMM store change. The issue's two forms (row stride through `Y_STRID
 index) stay unbuilt until a model with a GEMM-fed, single-reader, static-shape concatenation slice at batch > 1 turns up; rerun
 `matmul_concats.py` on new survey models to find one.
 
-## 245. Activation x activation bmms on the tensor cores (#464): raft-large's correlation volume 1.33 -> 0.94 ms strict, 1.29 -> 0.36 ms fast; raft-large strict -1 %, fast -4 % GPU time (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+## 245. AQLM products on the CPU (#520): codebook vectors decoded in registers — one row 5.4x (1x16) to 30x (4x8) faster per core, TinyLlama AQLM 1x16 decodes 1.4x faster than before and 2.3x the dense path; no table-lookup form (Ryzen 9 7950X) (2026-11-30)
+
+`CodebookMatMulOp` decoded four weight rows into f32 scratch (90 KB for 5632 columns, beyond L1) and ran `Simd.Dot4`. Up to four
+activation rows (one by one, so 2-4-row verification steps equal single rows bit for bit) now go through `CodebookKernels.Dot4x512 / x256 / x128`: the vectors of four rows are loaded by code, widened and
+multiplied in registers, nothing is written. What made the difference:
+
+- f16 without the exponent rebias: sign extension, shift and mask give the value times 2^-112 exactly; the activations are scaled by 2^112
+  once per product (less when they would overflow, undone exactly after the dot), so a vector costs 3 operations instead of 8.
+- Codebooks of at most 32768 values (2x8, 4x8, 1x12, ...) are widened to f32 once (128 KiB per module at most): the vector is the memory
+  operand of the multiply-add.
+- More rows than four decode into scratch in chunks of 1024 columns (L1) with the same loads, then `Simd.Dot4x2`. On the x86 v128 tier, whose
+  f32 dots are scalar, every row count uses the register form.
+
+`SHARPLIGHT_BENCH=1` `CodebookMatMulTests.OneRowTime`, [2048 x 5632], one thread, µs (minimum of 50, best of several runs; before → now; the machine was shared):
+
+| codebooks | AVX-512, 1 row | AVX2, 1 row | v128, 1 row | AVX-512, 2 rows | AVX-512, 13 rows |
+|---|---|---|---|---|---|
+| 1x65536 | 4196 → 773 | 4626 → 803 | 9063 → 1601 | 4602 → 1464 | 8405 → 5424 |
+| 1x4096 | 3962 → 594 | 4487 → 585 | 9842 → 689 | 4506 → 1200 | 8339 → 4482 |
+| 1x256 | 3474 → 373 | 4006 → 363 | 8857 → 521 | 3840 → 755 | 8041 → 4267 |
+| 2x256 | 19573 → 739 | 23570 → 750 | 26393 → 1117 | 19978 → 1471 | 24292 → 4968 |
+| 4x256 | 43556 → 1462 | 54033 → 1460 | 48521 → 2078 | 43446 → 2941 | 48545 → 6362 |
+| 2x4096 | 20609 → 1133 | 24010 → 1146 | 25083 → 2188 | 21294 → 2287 | 25595 → 6649 |
+| 2x65536 | 26497 → 1669 | 30723 → 1802 | 29798 → 3679 | 27392 → 3177 | 31863 → 7606 |
+
+TinyLlama-1.1B AQLM 1x16, `AqlmCodebookTests.TinyLlamaKeepsTheDensePerplexity` with `SHARPLIGHT_CPU_PROFILE=min`: sum of the 308 codebook
+products 756 → 243 ms (1 thread; the dense products ~440), 104 → 55 ms (12), 100 → 55 ms (16). CLI, 642-token prompt, 33 tokens,
+best of three (the runs vary under the swarm's load):
+
+| | before | now | dense (`SHARPLIGHT_AQLM_DENSE=1`) |
+|---|---|---|---|
+| decode, 8 / 16 threads, tok/s | 13.6 / 18.9 | 23.2 / 26.3 | 10.1 / 11.4 |
+| prompt, 8 / 16 threads, tok/s | 168 / 249 | 241 / 335 | 350 / 563 |
+
+Perplexity 26.126 (AVX-512, AVX2), 26.127 (v128); `CodebookProductsMatchDenseProducts` keeps its bounds (worst 3.0e-3, bf16) on
+avx512vnni, avx2, v128 and scalar.
+
+Measured and not kept:
+
+- The table-lookup form for 2x8 (per input group and codebook the 256 dot products, blocked by groups; one thread): best 729 µs of which 89
+  building (16 groups per block), 1290 µs at 176 groups, against 738 for the register form. Both do one code load and one data load per
+  code, so a scalar lookup cannot win against an 8-wide multiply-add from a 16 KiB codebook; the tables would also be built per thread.
+- A cooperative sequential prefetch of the codebook into each CCD's L3 before a product (`CpuTopology.CurrentLastLevelCache`): 55.3-58.2
+  ms against 55.4-64.3 (12 threads), 54.4-55.5 against 55.9-57.5 (16), 53.7-53.9 against 52.5-54.3 (32). In cache, 16 threads need 70 µs for
+  [2048 x 5632] and the model's products 270-285 µs: from 12 threads on this machine waits for memory (codes plus one copy of every module's
+  codebook per CCD), as the dense path does.
+- The EPYC 7663 of §243 and Arm64 (the 128-bit form) are not measured.
+
+## 246. Activation x activation bmms on the tensor cores (#464): raft-large's correlation volume 1.33 -> 0.94 ms strict, 1.29 -> 0.36 ms fast; raft-large strict -1 %, fast -4 % GPU time (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Follow-up of §228. raft-large's correlation volume is a `BatchMatMul` [7800 x 256] x [256 x 7800] (fmap1ᵀ · fmap2 / 16). It ran on
 the f32 SIMT bmm in both precisions, because the split-f16 GEMM needed constant weights, split on the host.
@@ -28086,7 +28134,7 @@ precision, the hi parts only (`SPLIT_PARTS` 1) under `MatrixPrecision.Fast`. Eac
 contiguous axis and transposes 64-value chunks through shared memory, so the rows are written in 16-byte runs. `SHARPLIGHT_BMM_SPLIT_F16=0`
 keeps the SIMT bmm.
 
-### 245.1 Kernel (`BenchTests.Bmm`, A transposed, alpha 1/16; per-launch minima, µs)
+### 246.1 Kernel (`BenchTests.Bmm`, A transposed, alpha 1/16; per-launch minima, µs)
 
 | M x K x N | SIMT | strict (split passes + GEMM) | fast |
 |---|---|---|---|
@@ -28110,7 +28158,7 @@ at 1024 x 64 x 1024. Batched products (attention heads: vit 12 x 197 x 64 x 197,
 §21.5, where a split GEMM lost at those sizes. At 7800² the strict GEMM is compute-bound at 3 x 15.6 G multiply-adds in 0.97 ms. Fast
 is bound by the 243 MB f32 output at 0.41 ms.
 
-### 245.2 Models (`bench/results/s245/ab.sh`, `ab.jsonl`: main vs branch interleaved, 2 rounds, 30 runs, ms min)
+### 246.2 Models (`bench/results/s246/ab.sh`, `ab.jsonl`: main vs branch interleaved, 2 rounds, 30 runs, ms min)
 
 | model | precision | GPU main → branch | wall main → branch | parity |
 |---|---|---|---|---|
@@ -28126,17 +28174,17 @@ precision misses parity on main too: its 12 refinement iterations amplify the TF
 admitted bmm, so they lower as before (segformer's 16384 x 32 x 256 attention has K = 32, and its P·V has N = 32). whisper / bert
 ONNX models are not on this machine; their bmms are batched over heads and cannot take the new path.
 
-### 245.3 Tests and not yet
+### 246.3 Tests and not yet
 
 `BatchMatMulTests.SplitHalf*` (CUDA): RAFT's transposed layout, rows of K, non-tile edges, values of 3e5 (beyond f16's range: row
 scales), the fast form. Each asserts the launch ran. `SplitStridedKernelCodeTests` compiles every `split_strided` form to SPIR-V and CUDA
 C++ without a device. Vulkan was not run: this host has no NVIDIA Vulkan ICD (#531).
 
-### 245.4 Reproduce
+### 246.4 Reproduce
 
 ```bash
 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.BatchMatMulTests
 SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -method Sharplight.Vulkan.Tests.BenchTests.Bmm -showLiveOutput
-bench/results/s245/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl
+bench/results/s246/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl
 ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda [--fast-precision] --profile
 ```
