@@ -1,0 +1,13 @@
+BENCH matmul q4_k T=256 5120->17408    0.194 ms     235.7 TFLOP/s
+BENCH matmul q4_k T=256 17408->5120    0.200 ms     228.0 TFLOP/s
+BENCH matmul q4_k T=256 5120->6144    0.072 ms     224.0 TFLOP/s
+BENCH matmul q4_k T=256 4096->14336    0.130 ms     232.1 TFLOP/s
+BENCH matmul q4_k T=256 14336->4096    0.148 ms     202.6 TFLOP/s
+BENCH matmul q4_k T=256 4096->4096    0.048 ms     180.3 TFLOP/s
+BENCH matmul q5_k T=256 5120->17408    0.217 ms     209.9 TFLOP/s
+BENCH matmul q5_k T=256 17408->5120    0.218 ms     209.7 TFLOP/s
+BENCH matmul q5_k T=256 5120->6144    0.081 ms     197.9 TFLOP/s
+BENCH matmul q5_k T=256 4096->14336    0.150 ms     200.9 TFLOP/s
+BENCH matmul q5_k T=256 14336->4096    0.161 ms     186.3 TFLOP/s
+BENCH matmul q5_k T=256 4096->4096    0.050 ms     170.1 TFLOP/s
+[0m[37m   Sharplight.Vulkan.Tests  Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 6.678s

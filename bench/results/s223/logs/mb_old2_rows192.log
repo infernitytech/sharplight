@@ -1,0 +1,92 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+[37m  Discovering: Sharplight.Vulkan.Tests
+[0m[37m  Discovered:  Sharplight.Vulkan.Tests
+[0m[37m  Starting:    Sharplight.Vulkan.Tests
+[0mGPU time 52.58 ms
+    48.002 ms  91.3%    200x  min    233.1 us  matmul [5120→17408] q4_k split-k gemm_cm2 T=192|
+     3.693 ms   7.0%    200x  min     17.9 us  matmul split-k reduce splitk_reduce T=192|
+     0.881 ms   1.7%    200x  min      3.7 us  matmul [5120→17408] q4_k x→ranged f16 to_f16_ranged T=192|
+
+BENCH matmul q4_k T=192 5120->17408    0.255 ms     134.4 TFLOP/s
+GPU time 52.25 ms
+    38.060 ms  72.8%     50x  min    754.0 us  matmul [17408→5120+5120+5120] q4_k split-k gemm_cm2 T=192|
+    10.930 ms  20.9%     50x  min    215.0 us  matmul [17408→5120] q4_k split-k gemm_cm2 T=192|
+     2.051 ms   3.9%    200x  min      7.7 us  matmul [17408→5120] q4_k x→ranged f16 to_f16_ranged T=192|
+     0.789 ms   1.5%     50x  min     14.6 us  matmul [17408→5120+5120+5120] split-k reduce splitk_reduce T=192|
+     0.415 ms   0.8%     50x  min      7.2 us  matmul split-k reduce splitk_reduce T=192|
+
+BENCH matmul q4_k T=192 17408->5120    0.255 ms     134.0 TFLOP/s
+GPU time 22.97 ms
+    20.484 ms  89.2%    200x  min     99.7 us  matmul [5120→6144] q4_k split-k gemm_cm2 T=192|
+     1.641 ms   7.1%    200x  min      7.3 us  matmul split-k reduce splitk_reduce T=192|
+     0.846 ms   3.7%    200x  min      3.5 us  matmul [5120→6144] q4_k x→ranged f16 to_f16_ranged T=192|
+
+BENCH matmul q4_k T=192 5120->6144    0.110 ms     109.4 TFLOP/s
+GPU time 37.51 ms
+    33.683 ms  89.8%    200x  min    163.6 us  matmul [4096→14336] q4_k split-k gemm_cm2 T=192|
+     2.997 ms   8.0%    200x  min     14.0 us  matmul split-k reduce splitk_reduce T=192|
+     0.835 ms   2.2%    200x  min      3.6 us  matmul [4096→14336] q4_k x→ranged f16 to_f16_ranged T=192|
+
+BENCH matmul q4_k T=192 4096->14336    0.181 ms     124.5 TFLOP/s
+GPU time 40.09 ms
+    28.876 ms  72.0%     50x  min    573.4 us  matmul [14336→4096+4096+4096] q4_k split-k gemm_cm2 T=192|
+     8.507 ms  21.2%     50x  min    165.5 us  matmul [14336→4096] q4_k split-k gemm_cm2 T=192|
+     1.758 ms   4.4%    200x  min      6.8 us  matmul [14336→4096] q4_k x→ranged f16 to_f16_ranged T=192|
+     0.641 ms   1.6%     50x  min     11.9 us  matmul [14336→4096+4096+4096] split-k reduce splitk_reduce T=192|
+     0.313 ms   0.8%     50x  min      5.7 us  matmul split-k reduce splitk_reduce T=192|
+
+BENCH matmul q4_k T=192 14336->4096    0.196 ms     115.1 TFLOP/s
+GPU time 12.22 ms
+     7.886 ms  64.6%     50x  min    155.6 us  matmul [4096→4096+4096+4096] q4_k split-k gemm_cm2 T=192|
+     2.485 ms  20.3%     50x  min     47.2 us  matmul [4096→4096] q4_k split-k gemm_cm2 T=192|
+     0.899 ms   7.4%    200x  min      3.3 us  matmul [4096→4096] q4_k x→ranged f16 to_f16_ranged T=192|
+     0.636 ms   5.2%     50x  min     11.9 us  matmul [4096→4096+4096+4096] split-k reduce splitk_reduce T=192|
+     0.310 ms   2.5%     50x  min      5.5 us  matmul split-k reduce splitk_reduce T=192|
+
+BENCH matmul q4_k T=192 4096->4096    0.058 ms     110.5 TFLOP/s
+GPU time 58.43 ms
+    53.870 ms  92.2%    200x  min    262.4 us  matmul [5120→17408] q5_k split-k gemm_cm2 T=192|
+     3.691 ms   6.3%    200x  min     17.5 us  matmul split-k reduce splitk_reduce T=192|
+     0.866 ms   1.5%    200x  min      3.7 us  matmul [5120→17408] q5_k x→ranged f16 to_f16_ranged T=192|
+
+BENCH matmul q5_k T=192 5120->17408    0.284 ms     120.7 TFLOP/s
+GPU time 59.37 ms
+    44.223 ms  74.5%     50x  min    877.2 us  matmul [17408→5120+5120+5120] q5_k split-k gemm_cm2 T=192|
+    11.864 ms  20.0%     50x  min    233.4 us  matmul [17408→5120] q5_k split-k gemm_cm2 T=192|
+     2.059 ms   3.5%    200x  min      7.6 us  matmul [17408→5120] q5_k x→ranged f16 to_f16_ranged T=192|
+     0.806 ms   1.4%     50x  min     14.5 us  matmul [17408→5120+5120+5120] split-k reduce splitk_reduce T=192|
+     0.418 ms   0.7%     50x  min      7.7 us  matmul split-k reduce splitk_reduce T=192|
+
+BENCH matmul q5_k T=192 17408->5120    0.291 ms     117.7 TFLOP/s
+GPU time 25.46 ms
+    22.961 ms  90.2%    200x  min    112.4 us  matmul [5120→6144] q5_k split-k gemm_cm2 T=192|
+     1.651 ms   6.5%    200x  min      7.4 us  matmul split-k reduce splitk_reduce T=192|
+     0.847 ms   3.3%    200x  min      3.5 us  matmul [5120→6144] q5_k x→ranged f16 to_f16_ranged T=192|
+
+BENCH matmul q5_k T=192 5120->6144    0.123 ms      98.0 TFLOP/s
+GPU time 41.03 ms
+    37.088 ms  90.4%    200x  min    180.5 us  matmul [4096→14336] q5_k split-k gemm_cm2 T=192|
+     3.102 ms   7.6%    200x  min     14.1 us  matmul split-k reduce splitk_reduce T=192|
+     0.838 ms   2.0%    200x  min      3.5 us  matmul [4096→14336] q5_k x→ranged f16 to_f16_ranged T=192|
+
+BENCH matmul q5_k T=192 4096->14336    0.198 ms     113.8 TFLOP/s
+GPU time 43.87 ms
+    31.959 ms  72.8%     50x  min    635.5 us  matmul [14336→4096+4096+4096] q5_k split-k gemm_cm2 T=192|
+     9.076 ms  20.7%     50x  min    178.2 us  matmul [14336→4096] q5_k split-k gemm_cm2 T=192|
+     1.852 ms   4.2%    200x  min      6.5 us  matmul [14336→4096] q5_k x→ranged f16 to_f16_ranged T=192|
+     0.664 ms   1.5%     50x  min     11.8 us  matmul [14336→4096+4096+4096] split-k reduce splitk_reduce T=192|
+     0.321 ms   0.7%     50x  min      5.8 us  matmul split-k reduce splitk_reduce T=192|
+
+BENCH matmul q5_k T=192 14336->4096    0.214 ms     105.2 TFLOP/s
+GPU time 12.26 ms
+     8.060 ms  65.7%     50x  min    159.0 us  matmul [4096→4096+4096+4096] q5_k split-k gemm_cm2 T=192|
+     2.401 ms  19.6%     50x  min     45.3 us  matmul [4096→4096] q5_k split-k gemm_cm2 T=192|
+     0.854 ms   7.0%    200x  min      3.6 us  matmul [4096→4096] q5_k x→ranged f16 to_f16_ranged T=192|
+     0.624 ms   5.1%     50x  min     11.9 us  matmul [4096→4096+4096+4096] split-k reduce splitk_reduce T=192|
+     0.320 ms   2.6%     50x  min      5.5 us  matmul split-k reduce splitk_reduce T=192|
+
+BENCH matmul q5_k T=192 4096->4096    0.059 ms     109.2 TFLOP/s
+[37m  Finished:    Sharplight.Vulkan.Tests (ID = '5c83c914bc0629d54c9a7a3d3db4b2297203010d6597abbf09e2ba5b74937ec0')
+[0m[37m=== TEST EXECUTION SUMMARY ===
+[0m[37m   Sharplight.Vulkan.Tests  Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 6.790s
+[0m[0m
