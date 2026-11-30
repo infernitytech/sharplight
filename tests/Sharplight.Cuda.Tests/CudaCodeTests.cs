@@ -4,6 +4,7 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
 using Sharplight.Tensors;
+using Sharplight.Tests;
 using Sharplight.Vulkan.Tests;
 
 namespace Sharplight.Cuda.Tests;

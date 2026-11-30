@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Tests;
 
 namespace Sharplight.Vision.Tests;
 
