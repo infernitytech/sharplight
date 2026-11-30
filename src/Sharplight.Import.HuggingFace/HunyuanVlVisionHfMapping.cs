@@ -28,6 +28,7 @@ internal static partial class HunyuanVlVisionHfMapping
     {
         ["vit.embeddings.patch_embedding.bias"] = "vision.patch_embed.bias",
         ["vit.perceive.before_rms.weight"] = "vision.merger.norm.weight",
+        ["vit.perceive.norm.weight"] = "vision.merger.norm.weight",   // Hy4-flash (HyV4FlashVisionHfMapping)
         ["vit.perceive.proj.0.bias"] = "vision.merger.up.bias",
         ["vit.perceive.proj.2.bias"] = "vision.merger.down.bias",
         ["vit.perceive.image_newline"] = "vision.merger.row_separator",
