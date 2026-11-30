@@ -1,0 +1,85 @@
+~/models/onnx/arcface-w600k-r50/model.onnx 0
+~/models/onnx/arcfaceresnet100-8/arcfaceresnet100-8.onnx 0
+~/models/onnx/bert-base-uncased/model.onnx 0
+~/models/onnx/bert-base-uncased/model_fp16.onnx 0
+~/models/onnx/bert-base-uncased/model_q4.onnx 0
+~/models/onnx/bert-base-uncased/model_quantized.onnx 0
+~/models/onnx/bertsquad-12/bertsquad-12.onnx 0
+~/models/onnx/bidaf-9/bidaf-9.onnx 0
+~/models/onnx/candy-9/candy-9.onnx 0
+~/models/onnx/convnext-tiny/model.onnx 0
+~/models/onnx/deberta-v3-small/model.onnx 0
+~/models/onnx/densenet-9/densenet-9.onnx 0
+~/models/onnx/depth-anything-v2-base/model.onnx 0
+~/models/onnx/detr-panoptic/model.onnx 0
+~/models/onnx/distilbart-cnn/decoder_model_merged.onnx 0
+~/models/onnx/distilbart-cnn/encoder_model.onnx 0
+~/models/onnx/dpt-hybrid-midas/model.onnx 0
+~/models/onnx/emotion-ferplus-8/emotion-ferplus-8.onnx 0
+~/models/onnx/fasterrcnn-12/FasterRCNN-12.onnx 0
+~/models/onnx/florence2-base/decoder_model_merged.onnx 0
+~/models/onnx/florence2-base/embed_tokens.onnx 0
+~/models/onnx/florence2-base/encoder_model.onnx 0
+~/models/onnx/florence2-base/vision_encoder.onnx 0
+~/models/onnx/gliner-small/model.onnx 0
+~/models/onnx/gpt2-lm-head-10/gpt2-lm-head-10.onnx 0
+~/models/onnx/grounding-dino-tiny/model.onnx 2
+   1 x axis 1, leading dim 1: ('Log|MatMul', 'Log|MatMul', 'Log|MatMul', 'Log|MatMul', 'Log|MatMul', 'Log|MatMul')
+   1 x axis 0, leading dim 6: ('Log|MatMul', 'Log|MatMul', 'Log|MatMul', 'Log|MatMul', 'Log|MatMul', 'Log|MatMul')
+~/models/onnx/kokoro-82m/model.onnx 2
+   1 x axis -1, leading dim unk__316: ('MatMul', 'Expand')
+   1 x axis 1, leading dim 1: ('MatMul', 'Conv', 'Conv')
+~/models/onnx/maskrcnn-12/MaskRCNN-12.onnx 0
+~/models/onnx/mobilenetv2-12.onnx 0
+~/models/onnx/mobilevitv2/model.onnx 0
+~/models/onnx/modernbert-base/model.onnx 2
+   2 x axis -1, leading dim 1: ('MatMul', 'MatMul')
+~/models/onnx/modnet/model.onnx 0
+~/models/onnx/openunmix-vocals/umxl_vocals.onnx 1
+   1 x axis -1, leading dim 100: ('MatMul', 'LSTM')
+~/models/onnx/phi35-mini-q4f16/model_q4f16.onnx 0
+~/models/onnx/ppocrv5-det/PP-OCRv5_server_det_infer.onnx 0
+~/models/onnx/qwen2.5-0.5b/model_fp16.onnx 48
+   24 x axis -2, leading dim batch_size: ('input', 'MatMul')
+   24 x axis -2, leading dim batch_size: ('input', 'Concat|Gather|MatMul')
+~/models/onnx/qwen2.5-0.5b/model_q4.onnx 48
+   24 x axis -2, leading dim batch_size: ('input', 'MatMulNBits')
+   24 x axis -2, leading dim batch_size: ('input', 'Concat|Gather|MatMulNBits')
+~/models/onnx/qwen2.5-0.5b/model_quantized.onnx 48
+   24 x axis -2, leading dim batch_size: ('input', 'DynamicQuantizeLinear|MatMulInteger')
+   24 x axis -2, leading dim batch_size: ('input', 'Concat|DynamicQuantizeLinear|Gather|MatMulInteger')
+~/models/onnx/raft-large/raft_large.onnx 0
+~/models/onnx/resnet101-duc-12/ResNet101-DUC-12.onnx 0
+~/models/onnx/resnet18-v1-7/resnet18-v1-7.onnx 0
+~/models/onnx/resnet50-v1-12.onnx 0
+~/models/onnx/retinanet-9/retinanet-9.onnx 0
+~/models/onnx/roberta-base/model.onnx 0
+~/models/onnx/roberta-seqcls-9/roberta-sequence-classification-9.onnx 0
+~/models/onnx/rtmpose-m/rtmpose_m_256x192.onnx 0
+~/models/onnx/scrfd-10g/model.onnx 0
+~/models/onnx/segformer-b0.onnx 0
+~/models/onnx/shufflenet-v2-12/shufflenet-v2-12.onnx 0
+~/models/onnx/ssd-10/ssd-10.onnx 0
+~/models/onnx/t5-small/decoder_model_merged.onnx 0
+~/models/onnx/t5-small/encoder_model.onnx 0
+~/models/onnx/tinyyolov2-8/tinyyolov2-8.onnx 0
+~/models/onnx/trocr-small-printed/decoder_model_merged.onnx 0
+~/models/onnx/trocr-small-printed/encoder_model.onnx 0
+~/models/onnx/u2netp/model.onnx 0
+~/models/onnx/uvdoc/UVDoc_infer.onnx 0
+~/models/onnx/version-rfb-320/version-RFB-320.onnx 0
+~/models/onnx/vit-base-patch16-224.onnx 0
+~/models/onnx/vit-gpt2-caption/decoder_model_merged.onnx 0
+~/models/onnx/vit-gpt2-caption/encoder_model.onnx 0
+~/models/onnx/vitpose-base/model.onnx 0
+~/models/onnx/yolo11n-face/model.onnx 0
+~/models/onnx/yolo26n/model.onnx 0
+~/models/onnx/yolov10n.onnx 0
+~/models/onnx/yolov3-12/yolov3-12.onnx 0
+~/models/onnx/yolov8n-seg/yolov8n-seg.onnx 0
+~/models/onnx/yolov8n/yolov8n.onnx 0
+~/models/onnx/zipformer-encoder/encoder-epoch-99-avg-1-chunk-16-left-64.onnx 33
+   32 x axis 0, leading dim ?: ('input', 'MatMul')
+   1 x axis -1, leading dim ?: ('Add|Exp|MatMul|Mul|Pow|Slice', 'ConstantOfShape')
+~/models/hf/SmolVLM-256M-Instruct/onnx/decoder_model_merged.onnx 0
+~/models/hf/SmolVLM-256M-Instruct/onnx/vision_encoder.onnx 0
