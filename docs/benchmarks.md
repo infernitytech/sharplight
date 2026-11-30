@@ -20927,7 +20927,7 @@ rows 248 µs (524 GB/s); at 8 rows 422 µs (308 GB/s). The traffic is the same, 
 registers. The largest ones fit 12 blocks = 12 warps per SM (25 % occupancy), which keeps few weight loads in flight. The single
 kernels at the large buckets take 106 registers (16 blocks of one warp). On SPIR-V the NVIDIA Vulkan compiler keeps the same
 kernels at 189 µs at 8 rows on the RTX 4090. Follow-up: #217 (cap registers with `__launch_bounds__` / min blocks per SM, or split the
-activation columns across warps for the dual form).
+activation columns across warps for the dual form). Section 218 found the cause elsewhere: NVVM had unpacked most dp4a products.
 
 ## 149. Vulkan flash attention on workgroup-scope cooperative matrices (`fc2`, VK_NV_cooperative_matrix2) at head size 512: 3.3x (f16) / 4.0x (q8_0) slower than `fe`, kept as an opt-in (2026-11-28)
 
@@ -25923,3 +25923,72 @@ sharplight segment-worker Qwen3-0.6B-Q8_0.gguf --listen 127.0.0.1:7191 --cpu &  
 PipelineBench Qwen3-0.6B-Q8_0.gguf --workers 127.0.0.1:7191,127.0.0.1:7192 --remote-only --split 3,2 --provider cpu --slots 8 --sizes 0 \
   --groups 1,2,4,1,2,4 --engine 8 --gen 128 --reps 15                                  # taskset -c 60-63
 ```
+
+## 218. CUDA int-dot matvec at 2-8 rows: `__dp4a` instead of NVVM's unpacked `dot4add_i8packed`, branch-free K-quant scales, two weight rows per workgroup at 8 rows (Gemma 4 31B Q4_K_M steps at 3 / 4 rows 39.7 / 41.1 → 28.9 / 29.9 ms, Qwen3-8B Q4_K_M 10.15 / 10.37 → 7.83 / 8.05 ms; sums bit-identical) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #217, follow-up of §148.3. RTX PRO 4500 Blackwell (32 GB, 82 SMs), driver 595.112.07, CUDA provider. Raw data and script:
+`bench/results/s218` (`sweep.sh`; `profile_*` the per-kernel profiles, `mmvq_cuda_registers.txt` the `SHARPLIGHT_CUDA_TRACE=1` lines).
+
+### 218.1 Cause
+
+§148.3 read the 3-8-row slowdown as register-bound occupancy (89-161 registers in one-warp blocks). Capping registers
+(`SHARPLIGHT_CUDA_MIN_BLOCKS=mmvq:mmvq:16|20|24`) moved the dual gate / up at 8 rows from 433 to 359 / 412 / 715 µs and made Q6_K slower:
+not the lever. The SASS of the 8-row dual Q4_K kernel (`SHARPLIGHT_DUMP_KERNELS`, `ptxas -arch=sm_120`, `cuobjdump -sass`) had 48
+`IDP` (dp4a) for 768 int8 quad products, next to ~1600 `IMAD` and ~1000 `SHF`: Slang's CUDA form of `dot4add_i8packed` unpacks the
+four bytes in C++, and NVVM rebuilds a `dp4a` only where it can bound an operand's range. So the kernel was instruction-latency
+bound, about 5x the integer work per weight byte, which shows only once several activation rows multiply each weight.
+
+Changes (mmvq.slang, `GraphLowerer.IntDot.cs`):
+
+* CUDA compiles take `__dp4a` directly (`dot4`, `SL_TARGET_CUDA`): 768 `IDP` in that kernel. The integers are the same, so every sum
+  is unchanged, bit for bit; it also covers single rows and the expert (MoE) matvec.
+* Q4_K / Q5_K scale decode without the per-lane branch on the sub-block (`MQ_SELECT_SCALES`, CUDA by default): the chunk stays one
+  basic block (dual 8 rows 250 → 240 µs, 4 rows 172 → 170). Integer selects, same values.
+* `IntDotLayout` on CUDA: two weight rows per workgroup (sharing the activation loads) for single, not dual, matmuls at 8 rows, and at
+  4 rows for Q6_K and vocabulary-wide heads (N ≥ 65536). One row elsewhere: with two, the dual form went to 143-148 registers and
+  192 µs at 4 rows (170 with one), and small Q4_K matmuls at 4 rows were 2-4 µs slower. The subgroups (K split) stay those of the
+  shared layout, and row-invariant buckets keep the single-row layout, so outputs are bit-identical to before.
+  `SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1` overrides per bucket.
+
+Tried and dropped: a register double buffer of the next chunk's weights (no change), and splitting the activation rows across two or
+four warps of a workgroup (8-row dual 404 / 459 µs: the re-read weights cost more than the smaller per-warp state saves).
+`SHARPLIGHT_MMVQ_MACROS=NAME=v,...` passes such experiment macros to the 2-8-row buckets.
+
+### 218.2 Per-kernel minima (Gemma 4 31B Q4_K_M, `SHARPLIGHT_CUDA_KQ_SKINNY=0`, BatchBench `--profile`, µs)
+
+| kernel | 2 rows main → #217 | 4 rows | 8 rows |
+|---|---:|---:|---:|
+| dual gate / up [5376→21504]x2 Q4_K (130 MB) | 174.8 → 162.6 | 252.8 → 170.7 | 432.7 → 235.1 |
+| down [21504→5376] Q6_K | 125.2 → 123.8 | 155.1 → 133.3 | 258.2 → 190.9 |
+| down [21504→5376] Q4_K | 86.5 → 82.7 | 126.0 → 93.4 | 236.4 → 125.8 |
+| [5376→4096] Q4_K | 19.5 → 17.4 | 29.2 → 23.4 | 63.1 → 39.5 |
+| head [5376→262144] Q4_K | 1066 → 967 | 1635 → 997 | 3031 → 1523 |
+
+The dual kernel at 8 rows now reads its 130 MB at 553 GB/s (308 before). The NVIDIA Vulkan compile on the RTX 4090 takes 189 µs (§148.3).
+Registers (`mmvq_cuda_registers.txt`): the dual kernels take 54 / 82 / 116 at 2 / 4 / 8 rows (89 / 147 / 161 before).
+
+### 218.3 Whole steps
+
+BatchBench `--provider cuda --slots 8 --ctx 512 --sizes 1,2,3,4,6,8 --refill --warmup 64 --reps 64`, wall ms min / median (logits
+mode; all four modes in the raw files), main 5e5f56ff against this branch in the same hour:
+
+| model, rows | 1 | 2 | 3 | 4 | 6 | 8 |
+|---|---|---|---|---|---|---|
+| Gemma 4 31B Q4_K_M, main | 25.72 / 25.81 | 27.70 / 28.09 | 39.66 / 40.52 | 41.10 / 41.83 | 39.91 / 41.05 | 43.11 / 43.37 |
+| #217 | 25.06 / 25.09 | 26.02 / 26.14 | **28.93 / 29.26** | **29.91 / 30.20** | 41.21 / 41.46 | 42.75 / 43.05 |
+| main, `SHARPLIGHT_CUDA_KQ_SKINNY=0` | 25.87 / 25.93 | 28.13 / 28.46 | 40.45 / 41.19 | 41.51 / 42.14 | 68.83 / 69.69 | 70.97 / 71.87 |
+| #217, `SHARPLIGHT_CUDA_KQ_SKINNY=0` | 25.07 / 25.11 | 26.07 / 26.29 | 29.13 / 29.46 | 29.84 / 30.17 | 41.30 / 41.78 | 43.53 / 43.93 |
+| Qwen3-8B Q4_K_M, main | 6.94 / 6.96 | 7.48 / 7.49 | 10.15 / 10.18 | 10.37 / 10.42 | 10.40 / 10.45 | 10.90 / 11.01 |
+| #217 | 6.83 / 6.84 | 7.09 / 7.11 | **7.83 / 7.87** | **8.05 / 8.10** | 10.45 / 10.50 | 10.96 / 11.04 |
+| Qwen3-8B Q8_0, main | 10.67 / 10.68 | 10.90 / 10.92 | 11.20 / 11.23 | 11.40 / 11.42 | 12.23 / 12.30 | 12.65 / 12.72 |
+| #217 | 10.68 / 10.69 | 10.91 / 10.92 | 11.19 / 11.23 | 11.37 / 11.40 | 12.24 / 12.29 | 12.63 / 12.74 |
+
+* K-quants at 3-4 rows (the int-dot matvec's rows since #209) are 22-27 % faster per step, at 1-2 rows 1-6 %.
+* 5-8 rows: with the matvec (`SHARPLIGHT_CUDA_KQ_SKINNY=0`) Gemma's steps are now within 0.2-1.8 % of the skinny GEMM, no longer 1.7x
+  slower. The skinny GEMM stays the default at 5-8 rows on CUDA. Ada was not re-measured here; the switch is the follow-up's A/B.
+* Qwen3-8B Q8_0 does not move: its repacked Q8_0 kernels multiply plain int8 words, which NVVM already turned into `IDP` on main
+  (128 `IDP` for 128 quad products in the 4-row dual kernel). The unpacking cost the formats whose quads are built from nibbles / bit
+  planes (measured on K-quants; Q4_0 / Q5_0 / IQ4 / grid quads are built the same way, not timed here).
+
+Checks on CUDA: `*RowInvariance*` (Sharplight.Vulkan.Tests with `SHARPLIGHT_TEST_PROVIDER=cuda`, 181 tests), MatMulTests / FusionTests /
+MoeTests / MatMulEpilogueTests (437), Families `VerificationRowInvarianceTests` and `IntDotAccuracyTests` (Qwen3-0.6B Q8_0 / Q4_K_M; the large models skip): all pass.
