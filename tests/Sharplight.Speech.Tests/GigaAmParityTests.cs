@@ -90,7 +90,7 @@ public sealed class GigaAmParityTests
     /// The encoder output matches the reference encoder (relative to its largest value) at the default precision. On GPUs with tensor cores
     /// the f16 weights take GEMMs with f16 activations, which the CTC revision amplifies (up to 3.1 % of the largest value on an RTX PRO 6000,
     /// #271) and which move Multilingual-v2 by up to 2.1e-3 relative (RTX 4090 Vulkan; 1.2e-3 on CUDA, #278); tokens and text stay exact.
-    /// The GPU bound is 5e-2 for the CTC revision and 5e-3 otherwise (kept by #455: the text does not depend on it);
+    /// The GPU bound is 5e-2 for the CTC revision and 5e-3 otherwise (kept by #455: the character error rate does not depend on it);
     /// <see cref="GpuEncoderMatchesReferenceAtFullPrecision"/> and <see cref="GpuEncoderMatchesReferenceWithF32Products"/> check the graph itself tightly.
     /// </summary>
     [Theory]
