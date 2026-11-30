@@ -223,10 +223,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (ggml-org's pixtral-12b lost its BOS before #132 and flipped a token).
   Hy4-flash (`hy_v4_flash` mmproj, #127, or HF `vit.*`: `HyV4FlashVisionHfMapping`, #480; model-support section 7): the `latent_decoder` takes towers with hyper-connections / Engram and runs
   M-RoPE (`rope.sections` + `rope.sections_interleaved` + `rope.sections_extra_time`: positions [T, 4], the 4th axis rotates by time as in
-  llama.cpp's graph); image rows skip Engram and hash as "no token". libmtmd is the reference (`TinyHyV4FlashVisionTests`; tools/mtmd_greedy.c,
-  mtmd_image_embeddings.c). The sliding window counts cache rows, as in transformers (PR 50903),
-  vLLM and SGLang; llama.cpp counts M-RoPE time positions, so libmtmd is only a reference while the window covers the test sequence (64 in the
-  tiny VL model); for smaller windows use tools/hy_v4_flash_vl_hf_reference.py (#477).
+  llama.cpp's graph); image rows skip Engram and enter the later rows' n-grams as the image placeholder id (`engram.media_token`, #483: as
+  transformers PR 50903, vLLM and SGLang; llama.cpp hashes the pad id). The sliding window counts cache rows, as in transformers, vLLM and SGLang;
+  llama.cpp counts M-RoPE time positions. So libmtmd is the reference for the image embeddings only (`TinyHyV4FlashVisionTests`;
+  tools/mtmd_image_embeddings.c), greedy ids come from tools/hy_v4_flash_vl_hf_reference.py `--hash-image-ids` (#477; 68a2a82ba96a has its venv
+  `~/venvs/hyv4flash`: torch CPU + transformers at eb1d5db4).
   On 68a2a82ba96a a CPU build of llama.cpp HEAD bf062c6 is in `~/scratch/llama.cpp-head/build-cpu`.
   InternVL (`internvl`, #100): tiled towers with a class token run the trunk on S = patches + one class row per view (`trunk_order` /
   `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first); set for the PIL-referenced towers (internvl, minicpmv, gemma3, idefics3, #139), not LFM2-VL. Gemma 3 vs llama-mtmd-cli (#253, `SiglipVlVisionTests`): llama.cpp letterboxes into the 896 square, transformers and the engine stretch, so compare on a pre-letterboxed image (identical text) — the stretched image diverges after 23 tokens by design. For

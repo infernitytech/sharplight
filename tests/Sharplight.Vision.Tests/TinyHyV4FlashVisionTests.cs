@@ -11,14 +11,16 @@ namespace Sharplight.Vision.Tests;
 /// Hunyuan v4 Flash with images (#127): the tiny VL checkpoint of tests/Sharplight.Families.Tests/tools/mk_tiny_hy_v4_flash.py --vl (the
 /// <c>hy_v4_flash</c> text model with interleaved M-RoPE sections [4, 2, 2], and the Hy4-flash vision tower: HunyuanVL's trunk on an 8×8 learned
 /// position grid, the rmsnorm_mlp_adapter projector with a newline column), converted by llama.cpp HEAD bf062c6 (convert_tiny_gguf.py,
-/// convert_tiny_mmproj.py) into <c>gguf/tiny-random-hy-v4-flash-vl-f32.gguf</c> and its mmproj. There is no transformers class, so libmtmd is the
-/// reference: the image embeddings of tools/mtmd_image_embeddings.c (<c>reference-{image}.bin</c> next to the checkpoint) and the greedy ids of
-/// tools/mtmd_greedy.c for the raw prompt <c>The picture &lt;__media__&gt; shows</c> (libmtmd frames the image with the start / end tokens the chat
-/// template writes around the placeholder). sine-128x96.png needs no resize (whole 32-pixel merge units); cos-150x70.png is resized to 160×64,
-/// where Sharplight's bicubic filter and libmtmd's torch-style one differ slightly. The safetensors checkpoint itself (#480, <c>vit.*</c> tensors, tower
-/// in the primary source) must give the same. The window-8 cases
-/// (#477) patch the GGUF's sliding window and compare with the transformers port instead (see <see cref="s_window8Ids"/>). Skipped without the files (artifact
-/// <c>models/tiny-random-hy-v4-flash-vl-issue-127.tar.gz</c>, extract into ~/models).
+/// convert_tiny_mmproj.py) into <c>gguf/tiny-random-hy-v4-flash-vl-f32.gguf</c> and its mmproj. The image embeddings are compared with libmtmd's
+/// (tools/mtmd_image_embeddings.c, <c>reference-{image}.bin</c> next to the checkpoint) for the raw prompt <c>The picture &lt;__media__&gt; shows</c>
+/// (libmtmd frames the image with the start / end tokens the chat template writes around the placeholder). sine-128x96.png needs no resize
+/// (whole 32-pixel merge units); cos-150x70.png is resized to 160×64, where Sharplight's bicubic filter and libmtmd's torch-style one differ
+/// slightly. The greedy ids come from the transformers port (tests/Sharplight.Families.Tests/tools/hy_v4_flash_vl_hf_reference.py
+/// <c>--hash-image-ids</c> on libmtmd's image embeddings): the Engram n-grams after an image hash the image placeholder id there, as in vLLM and
+/// SGLang (#483), where libmtmd hashes the pad id. With the pad id the script gives libmtmd's ids (tools/mtmd_greedy.c) at window 64. The
+/// safetensors checkpoint itself (#480, <c>vit.*</c> tensors, tower in the primary source) must give the same embeddings (bit for bit with the
+/// GGUF + mmproj on the CPU) and ids. The window-8 cases (#477) patch the GGUF's sliding window. Skipped without the files (artifact <c>models/tiny-random-hy-v4-flash-vl-issue-127.tar.gz</c>,
+/// extract into ~/models).
 /// </summary>
 public class TinyHyV4FlashVisionTests
 {
@@ -29,21 +31,23 @@ public class TinyHyV4FlashVisionTests
 
     private const string Prompt = "The picture <｜hy_image▁start:opensource｜><｜hy_image▁pad:opensource｜><｜hy_image▁end:opensource｜> shows";
 
-    // libmtmd (llama.cpp HEAD bf062c6, CPU): 16 greedy ids after the prompt.
+    // transformers PR 50903 (eb1d5db4, CPU, f32; hy_v4_flash_vl_hf_reference.py 64 --hash-image-ids): 16 greedy ids after the prompt with the
+    // config's window, which covers the test sequence. Smallest top-2 gaps 0.047 (sine, step 11) and 0.016 (cos, step 4). libmtmd (llama.cpp HEAD
+    // bf062c6, which hashes the pad id after the image) gives sine [443, 131, 616, 75, 946, 988, 110, 827, 185, 777, 909, 615, 516, 530, 594, 39]
+    // and cos [185, 612, 67, 950, 773, 140, 352, 516, 320, 67, 616, 5, 31, 944, 350, 261]; they share the first 2 / 3 ids (#483).
     private static readonly Dictionary<string, int[]> s_ids = new()
     {
-        ["sine-128x96"] = [443, 131, 616, 75, 946, 988, 110, 827, 185, 777, 909, 615, 516, 530, 594, 39],
-        ["cos-150x70"] = [185, 612, 67, 950, 773, 140, 352, 516, 320, 67, 616, 5, 31, 944, 350, 261],
+        ["sine-128x96"] = [443, 131, 352, 364, 882, 988, 182, 235, 131, 610, 998, 676, 724, 44, 167, 993],
+        ["cos-150x70"] = [185, 612, 67, 132, 103, 774, 210, 993, 417, 264, 681, 152, 596, 153, 475, 427],
     };
 
-    // transformers PR 50903 (eb1d5db4, CPU, f32; tests/Sharplight.Families.Tests/tools/hy_v4_flash_vl_hf_reference.py with window 8, on libmtmd's image
-    // embeddings): the sliding window counts rows (cache indices), as in vLLM and SGLang. With window 64 that script gives s_ids. libmtmd's window
-    // counts M-RoPE time positions, which one image's rows share, so it gives other ids here (#477). The first 5 ids of cos-150x70: its sixth is a
-    // near tie (67 over 958 by 0.004), which the 9e-4 of its resized image's embeddings flip.
+    // The same script with window 8 (--hash-image-ids): the sliding window counts rows (cache indices), as in vLLM and SGLang. libmtmd's window
+    // counts M-RoPE time positions, which one image's rows share, so it gives other ids here (#477). The first 15 ids of cos-150x70: its 16th is a
+    // near tie (350 over the runner-up by 0.016).
     private static readonly Dictionary<string, int[]> s_window8Ids = new()
     {
-        ["sine-128x96"] = [37, 162, 764, 740, 615, 559, 555, 576, 1, 174, 451, 451, 293, 305, 352, 729],
-        ["cos-150x70"] = [926, 998, 62, 73, 524],
+        ["sine-128x96"] = [37, 162, 764, 122, 963, 729, 84, 742, 401, 162, 989, 302, 995, 889, 624, 676],
+        ["cos-150x70"] = [926, 998, 401, 856, 71, 44, 65, 94, 358, 358, 941, 245, 417, 258, 441],
     };
 
     // Prefilled in one pass (256 rows), and in 5-row passes whose boundaries fall inside the image.
@@ -108,7 +112,7 @@ public class TinyHyV4FlashVisionTests
     [InlineData("sine-128x96", 3, 4, true, true)]
     [InlineData("cos-150x70", 2, 5, false, true)]
     [InlineData("cos-150x70", 2, 5, true, true)]
-    public void Tiny_hy_v4_flash_image_matches_llama_cpp(string image, int rows, int columns, bool gpu, bool huggingFace)
+    public void Tiny_hy_v4_flash_image_matches_references(string image, int rows, int columns, bool gpu, bool huggingFace)
     {
         string png = Path.Combine(Dir, image + ".png");
         string reference = Path.Combine(Dir, $"reference-{image}.bin");

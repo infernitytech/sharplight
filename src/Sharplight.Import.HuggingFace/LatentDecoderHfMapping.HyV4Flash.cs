@@ -146,6 +146,11 @@ internal sealed partial class LatentDecoderHfMapping
             md[a + "engram.head_sizes"] = sizes.ToArray();
             md[a + "engram.head_offsets"] = offsets.ToArray();
             md[a + "engram.pad_token"] = (long)c.Int("engram_pad_id");
+            if (c.GetInt("image_token_id") is int imageToken)
+            {
+                md[a + "engram.media_token"] = (long)imageToken;   // image rows are the placeholder id in the reference's n-grams (#483)
+            }
+
             md[a + "engram.norm_eps"] = HyV4FlashEngramEps;
         }
     }
