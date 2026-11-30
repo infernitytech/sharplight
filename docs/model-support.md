@@ -586,12 +586,12 @@ hyper-connections and Engram and has M-RoPE: the VL files' `rope.dimension_secti
 halves for its IMROPE kernel and feeds the time position to the fourth axis, so stored pair i takes IMROPE's axis of i and the leftover pairs
 rotate by time); the decode graphs take positions [T, 4] (the attention and indexer-query rope read all four, everything else the time
 axis). Image rows sit on the Qwen M-RoPE grid with the newline as column nx (the text continues at p + max(nx + 1, ny), as libmtmd's
-`MTMD_POS_TYPE_MROPE`), skip the Engram modules (llama.cpp runs none for embedding batches) and enter the n-gram window as "no token", so the
-tokens after them hash them as the pad id (llama.cpp's null-token cells). Verified with a tiny VL checkpoint (`mk_tiny_hy_v4_flash.py --vl`:
+`MTMD_POS_TYPE_MROPE`), skip the Engram modules (llama.cpp runs none for embedding batches) and enter the n-gram window as the image placeholder id
+(`engram.media_token`, #483; see below). Verified with a tiny VL checkpoint (`mk_tiny_hy_v4_flash.py --vl`:
 rope 16 with sections [4, 2, 2] so a leftover pair exists, 2-layer 32-wide tower on an 8×8 grid) against libmtmd at HEAD bf062c6 on CPU and
 CUDA (`TinyHyV4FlashVisionTests`): image embeddings within 4e-4 relative rms on an aligned 128×96 image (libmtmd's CPU GELU reads an f16 table)
-and 9e-4 on a 150×70 one resized to 160×64 (Pillow-style vs torch-style bicubic), and the 16 greedy ids after `The picture <image> shows`
-identical for both; dropping either Engram mask or the time axis of the leftover pairs changes them. The batching engine gives the
+and 9e-4 on a 150×70 one resized to 160×64 (Pillow-style vs torch-style bicubic), and (before #483, with the pad id) the 16 greedy ids after
+`The picture <image> shows` identical for both; dropping either Engram mask or the time axis of the leftover pairs changes them. The batching engine gives the
 single-session ids (`BatchedMultimodalTests`). The sliding window counts rows (cache
 indices: the last 512 rows with the row itself), also over an image (#477). That is what the other implementations do: the transformers pull request
 50903 (`create_sliding_window_causal_mask` with the text row index, `kv_idx > q_idx - window`; Tencent's ms-swift finetune patch imports a transformers class of that name),
@@ -601,8 +601,17 @@ M-RoPE time positions (an image's rows share one, so text after an image sees ev
 (`Sliding_window_counts_rows_of_the_image` patches the tiny GGUF) the CPU and llvmpipe Vulkan ids equal the transformers port's
 (`hy_v4_flash_vl_hf_reference.py`; 16 ids of the aligned image, 5 of the resized one before a 0.004 tie), prefilled in one pass and in 5-row passes;
 with window 64, which covers the whole test sequence, that script reproduces libmtmd's 16 ids of both images, so the window is the only
-difference. Other known differences: the n-gram rows after an image hash it as the pad id as llama.cpp does, while the transformers port, vLLM
-and SGLang hash the image placeholder id there (#483); the pooled indexer keys are rotated at their first cache row,
+difference. Engram n-grams after an image (#483): image rows own no n-gram anywhere, but the text rows after one hash n-grams that reach back
+into it. The transformers port (`build_ngram_tokens(input_ids)`, only the row itself masked), vLLM (`requires_raw_input_tokens`, 612b02ef
+`engram_ops.py` `_ngram_hash_kernel`: the history maps the raw ids, `skip_ids` = pad, image and video ids only for the row's own buckets) and SGLang
+(`_restore_visual_ids` puts `image_token_id` back into the history) hash the image placeholder id `image_token_id` (120120 in the release) there,
+and every image row carries it, the newline columns too (transformers' `HYV4FlashProcessor` repeats `image_token` rows × (columns + 1) times, vLLM's
+`get_replacement` likewise; `image_newline_token_id` 120121 is never used). The release's `lookup_table` (all four modules alike) maps 120120 to
+91922 and the pad 1 to 1, so it differs from llama.cpp, whose embedding batches are null-token cells hashed as the pad id. Sharplight follows the
+reference: the canonical key `engram.media_token` (HF: `image_token_id`; GGUF: the vocabulary's `<｜hy_image▁pad:opensource｜>`, which the converter
+does not store as an id) makes the multimodal graph's image rows enter the n-gram window as that token's compressed id; packages without the key
+keep the pad id. With it the tiny VL model's ids equal the transformers port with `--hash-image-ids` on the CPU for both images at window 64
+(16 ids; libmtmd differs from the 3rd / 4th) and at window 8 (16 / 15 ids before a 0.016 tie). Other known differences: the pooled indexer keys are rotated at their first cache row,
 llama.cpp's at their first cell's (t, y, x) positions (likewise transformers, SGLang), which only matters in the sparse regime (context beyond `index_topk`, 2048 in the
 release) after an image (the tiny model's budget covers its prompts; #478). The Hugging Face import of the `vit.*` tower is not done (the
 release's safetensors load as text only; #480); the real release's tower was not run (#481).

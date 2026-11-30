@@ -36,7 +36,9 @@ internal static class EngramMemory
 
     /// <summary>
     /// The window [T, N] of hashed ids + 1 (column j: the token j positions back; 0 = none) of every row. Rows where <paramref name="mediaMask"/>
-    /// [T, 1] is 1 (image rows of the multimodal graph) have no token: they enter the window as none, so the tokens after them hash them as the pad id.
+    /// [T, 1] is 1 (image rows of the multimodal graph) carry no token: they enter the window as <see cref="EngramOptions.Media"/> (the image
+    /// placeholder id, as transformers / vLLM / SGLang hash the prompt's input ids) or, without one, as none, so the tokens after them hash them as
+    /// the pad id (llama.cpp's embedding batches). Their own n-grams are skipped by <see cref="Build"/> either way.
     /// </summary>
     public static Value Window(GraphBuilder b, Value tokens, EngramOptions options, Value state, Value? mediaMask = null)
     {
@@ -58,7 +60,9 @@ internal static class EngramMemory
         var current = b.Slice(b.Gather(map, tokens), 1, 0, 1, "engram_ids");                                         // [T, 1]
         if (mediaMask is not null)
         {
-            current = b.Mul(current, b.Scale(mediaMask, -1f, 1f), "engram_text_ids");
+            current = options.Media is { } media
+                ? b.Add(b.Mul(current, b.Scale(mediaMask, -1f, 1f)), b.Scale(mediaMask, media + 1f), "engram_text_ids")
+                : b.Mul(current, b.Scale(mediaMask, -1f, 1f), "engram_text_ids");
         }
 
         var tiled = b.Emit1("Tile", [current], Attributes.From(("repeats", new long[] { 1, order })));

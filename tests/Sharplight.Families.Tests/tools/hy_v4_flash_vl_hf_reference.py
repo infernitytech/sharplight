@@ -5,8 +5,9 @@ Usage: python hy_v4_flash_vl_hf_reference.py <tiny-random-hy-v4-flash-vl dir> <s
 Needs transformers with hy_v4_flash (huggingface/transformers pull request 50903, run at eb1d5db4; not in a release as of 2026-11-30). Runs its text
 model (CPU, f32, eager, the whole sequence per step) on the prompt of TinyHyV4FlashVisionTests with libmtmd's image embeddings
 (reference-<image>.bin) at the M-RoPE positions (p, p + row, p + column), overriding the sliding window of config.json. The port masks the
-window by row index (kv_idx > q_idx - window). Image rows enter the Engram n-grams as the pad id, as in llama.cpp and Sharplight;
---hash-image-ids hashes the image placeholder id there, which is the port's own behaviour. With window 64 the ids equal libmtmd's.
+window by row index (kv_idx > q_idx - window). --hash-image-ids hashes the image placeholder id for image rows in the Engram n-grams, which is
+the port's own behaviour (and vLLM's, SGLang's and Sharplight's since #483); without it they enter as the pad id, as in llama.cpp. With window 64
+and without the flag the ids equal libmtmd's.
 The tiny tower does not load into the port's (other projector width) and is not used.
 """
 import json

@@ -19,6 +19,9 @@ internal sealed partial class LatentDecoderGgufMapping
     // The reference leaves the Engram norms' epsilon unset: the fp32 machine epsilon.
     private const float HyV4FlashEngramEps = 1.1920929e-07f;
 
+    // The image placeholder token of Hy4-flash's tokenizer (tokenizer_config.json image_token).
+    private const string HyV4FlashImageTokenText = "<｜hy_image▁pad:opensource｜>";
+
     private static bool IsHyV4Flash(GgufMetadataView g) => g.GgufArchitecture == "hy_v4_flash";
 
     private static void AddHyV4FlashHyperParameters(Dictionary<string, object> md, string a, GgufMetadataView g)
@@ -75,8 +78,33 @@ internal sealed partial class LatentDecoderGgufMapping
             md[a + "engram.head_offsets"] = MetadataLongs(g, "ple.head_offsets");
             md[a + "engram.token_map"] = MetadataInts(g, "engram.token_map");
             md[a + "engram.pad_token"] = (long)g.Int("engram.pad_token_id");
+            if (HyV4FlashImageToken(g) is int imageToken)
+            {
+                md[a + "engram.media_token"] = (long)imageToken;
+            }
+
             md[a + "engram.norm_eps"] = HyV4FlashEngramEps;
         }
+    }
+
+    // The image placeholder (config.json's image_token_id), which the reference hashes for image rows in the Engram n-grams (#483; llama.cpp
+    // hashes the pad id there). The converter does not store the id, so it is looked up in the vocabulary.
+    private static int? HyV4FlashImageToken(GgufMetadataView g)
+    {
+        if (!g.All.TryGetValue("tokenizer.ggml.tokens", out var tokens) || tokens is not Array list)
+        {
+            return null;
+        }
+
+        for (int i = 0; i < list.Length; i++)
+        {
+            if (list.GetValue(i) is string text && text == HyV4FlashImageTokenText)
+            {
+                return i;
+            }
+        }
+
+        return null;
     }
 
     private static int[] MetadataInts(GgufMetadataView g, string key) =>
