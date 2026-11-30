@@ -1,4 +1,6 @@
+using Sharplight.Studio.Converters;
 using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Services.Search;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -18,6 +20,9 @@ internal sealed partial class SearchResultViewModel : ObservableObject
         FileName = folder.Length > 0 && hit.File.StartsWith(folder, StringComparison.Ordinal) ? Path.GetRelativePath(folder, hit.File) : hit.File;
         Segments = QueryHighlighter.Split(hit.Text, query);
     }
+
+    /// <summary>The width the list shows thumbnails at (the view's converter parameter).</summary>
+    public const int ThumbnailWidth = 320;
 
     /// <summary>The hit.</summary>
     public SearchHitRecord Hit { get; }
@@ -48,6 +53,40 @@ internal sealed partial class SearchResultViewModel : ObservableObject
 
     /// <summary>The similarity as a fraction for the bar (0 to 1).</summary>
     public double ScoreFraction => Math.Clamp(Hit.Score, 0, 1);
+
+    /// <summary>The hit is an image file (a page image found by a visual model).</summary>
+    public bool IsImage => ImageFiles.IsImage(Hit.File);
+
+    /// <summary>The image file's bytes for the thumbnail, or null until loaded (<see cref="LoadThumbnailAsync"/>) and for text passages.</summary>
+    [ObservableProperty]
+    public partial byte[]? Thumbnail { get; private set; }
+
+    /// <summary>Reads the thumbnail of an image hit; does nothing for text passages and files that are gone.</summary>
+    /// <param name="post">Runs an action on the UI thread.</param>
+    public async Task LoadThumbnailAsync(Action<Action> post)
+    {
+        if (!IsImage)
+        {
+            return;
+        }
+
+        try
+        {
+            var file = new FileInfo(Hit.File);
+            if (!file.Exists || file.Length > SearchIndexer.MaxImageBytes)
+            {
+                return;
+            }
+
+            byte[] bytes = await File.ReadAllBytesAsync(Hit.File).ConfigureAwait(false);
+            DecodedBitmaps.Prepare(bytes, ThumbnailWidth);
+            post(() => Thumbnail = bytes);
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            // The result stays without a picture.
+        }
+    }
 
     /// <summary>The result an answer's citation pointed to last.</summary>
     [ObservableProperty]

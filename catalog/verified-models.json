@@ -29776,6 +29776,254 @@
       ]
     },
     {
+      "id": "colpali-v1.3",
+      "name": "ColPali v1.3",
+      "kind": "multi-vector-embedding",
+      "family": "ColPali",
+      "architecture": "colpali",
+      "level": "verified",
+      "license": "gemma",
+      "gated": false,
+      "publisher": {
+        "name": "Illuin Technology",
+        "countryOfOrigin": "FR",
+        "url": "https://www.illuin.tech"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 7129361533,
+          "companions": [],
+          "repository": "vidore/colpali-v1.3-hf",
+          "revision": "133a9eb02947310513f52f8f0d39d622e0eab8dc",
+          "include": [
+            "config.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model-*.safetensors",
+            "model.safetensors.index.json",
+            "config_sentence_transformers.json",
+            "modules.json",
+            "sentence_bert_config.json",
+            "1_MultiVectorMask/config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1364,
+              "gitOid": "30cf38eac511c7963106c15c3b08f56a31eaa301"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 423,
+              "gitOid": "39f81707e37c8a24e781c44d880d265a40fa389e"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 733,
+              "gitOid": "f48cea75e45286da1529fb88a24e851bc1a3c882"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 34600975,
+              "sha256": "1ff84f53c290d0348c4e206da6094ef781cf8c0e482fec8b268a996b32257cfd"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 242674,
+              "gitOid": "b1243feab75b8d511463bea3cb25d22ff7144594"
+            },
+            {
+              "path": "model-00001-of-00002.safetensors",
+              "size": 4986816144,
+              "sha256": "4706678a55bb40df34f0e65939d7ee4cb6f41df1fac29a1fb9402d35a1d96a64"
+            },
+            {
+              "path": "model-00002-of-00002.safetensors",
+              "size": 862495464,
+              "sha256": "0d97e225d93f2bf10c89ea87495d6df1e1dd7004c07ad43d7b713aeeb36c982d"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 65103,
+              "gitOid": "b7f44753586e6874a3865a62cf099319231c1fa3"
+            },
+            {
+              "path": "config_sentence_transformers.json",
+              "size": 219,
+              "gitOid": "b6a74ab499686ba4b13f14cbb880a4c113fc1a4e"
+            },
+            {
+              "path": "modules.json",
+              "size": 304,
+              "gitOid": "6bc0ee45e1f8ceb099c776f950488716ae8cc44d"
+            },
+            {
+              "path": "sentence_bert_config.json",
+              "size": 403,
+              "gitOid": "eda5b30d6e1dcf9f125d4ed7c23d2f9184ecdb4e"
+            },
+            {
+              "path": "1_MultiVectorMask/config.json",
+              "size": 62,
+              "gitOid": "aafd76ab139c4f6b08159a73bfa1aed639c07d9b"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "4 pages x 4 queries: token ids identical to transformers (f32), query vectors cosine above 0.99999, page vectors mean cosine above 0.9998, MaxSim within 0.009, each query ranks its own page first (CPU, Vulkan, CUDA, .slm)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-30",
+        "tests": [
+          "Sharplight.Embeddings.Tests.VisualRetrievalTests"
+        ]
+      },
+      "notes": "Late interaction over page images (1,030 vectors of 128 floats per page) on the PaliGemma 3B 448 backbone; text queries. Studio\u0027s Search page and /v1/embeddings, /v1/multi-vector.",
+      "licenseNotice": "Gemma Terms of Use: use is allowed under Google\u0027s terms and its Prohibited Use Policy, which also bind work you build from the model. Read them before you use the model commercially.",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "ColPali v1.3 (page images)",
+            "repositories": "vidore/colpali-v1.3-hf",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
+      "id": "colqwen2-v1.0",
+      "name": "ColQwen2 v1.0",
+      "kind": "multi-vector-embedding",
+      "family": "ColPali",
+      "architecture": "colqwen2",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Illuin Technology",
+        "countryOfOrigin": "FR",
+        "url": "https://www.illuin.tech"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 5483876240,
+          "companions": [],
+          "repository": "vidore/colqwen2-v1.0-hf",
+          "revision": "ddc07d2317c80f75fc742b7362ee9ad1912908f9",
+          "include": [
+            "config.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model.safetensors",
+            "chat_template.json",
+            "generation_config.json",
+            "vocab.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 6081,
+              "gitOid": "6e1b130a90f9427831610ca5e83e5ae36f1702b3"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 618,
+              "gitOid": "177c0e2d1c0b2decdf8d286ec48656914c45605d"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 613,
+              "gitOid": "ac23c0aaa2434523c494330aeb79c58395378103"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 11420371,
+              "sha256": "091aa7594dc2fcfbfa06b9e3c22a5f0562ac14f30375c13af7309407a0e67b8a"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 4298,
+              "gitOid": "86a7d577fb007cc51a22b9c5109e45dfadbb58cb"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 4418454832,
+              "sha256": "2f6dbf32fc2db5b045d74ae73b148425d6e03cc1106a047cdcc7e72b6dc53aba"
+            },
+            {
+              "path": "chat_template.json",
+              "size": 1049,
+              "gitOid": "13303be6f396b038cf397b34a8096819d403836b"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 215,
+              "gitOid": "54f8aa635c83a7baa7f16769cb331d0605eb32c8"
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833,
+              "gitOid": "4783fe10ac3adce15ac8f358ef5462739852c569"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "4 pages x 4 queries: token ids identical to transformers (f32, M-RoPE position ids), query vectors cosine 1.000000, page vectors mean cosine 1.000000 (CPU, F32 products) / 0.991 (GPU default), MaxSim within 0.044, each query ranks its own page first (CPU, Vulkan, CUDA, .slm)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-11-30",
+        "tests": [
+          "Sharplight.Embeddings.Tests.VisualRetrievalTests"
+        ]
+      },
+      "notes": "Late interaction over page images (up to about 780 vectors of 128 floats per page) on Qwen2-VL 2B, positions as trained (M-RoPE; transformers numbers the image rows consecutively without position_ids). Studio\u0027s Search page and /v1/embeddings, /v1/multi-vector.",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "ColQwen2 v1.0 (page images)",
+            "repositories": "vidore/colqwen2-v1.0-hf",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
       "id": "embeddinggemma-2",
       "name": "EmbeddingGemma 2",
       "kind": "embeddings",

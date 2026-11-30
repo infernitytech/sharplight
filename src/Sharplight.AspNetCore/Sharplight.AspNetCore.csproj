@@ -8,6 +8,7 @@
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Sharplight.ImageCodecs/Sharplight.ImageCodecs.csproj" />
     <ProjectReference Include="../Sharplight.Hosting/Sharplight.Hosting.csproj" />
   </ItemGroup>
 </Project>

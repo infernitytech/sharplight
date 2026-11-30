@@ -92,6 +92,39 @@ public sealed class SearchRealModelTests
     }
 
     [Theory]
+    [InlineData("colqwen2-v1.0-hf")]
+    [InlineData("colpali-v1.3-hf")]
+    public async Task VisualModels_FindThePageImageThatAnswersTheQuestion(string name)
+    {
+        string path = RealStudioSession.Require("hf/" + name);
+        using var session = new RealStudioSession();
+        await session.LoadAsync("visual", path, Sharplight.Models.ModelKinds.MultiVectorEmbedding, TestContext.Current.CancellationToken);
+        string folder = Path.Combine(session.Directory, "docs");
+        Directory.CreateDirectory(folder);
+        for (int i = 0; i < 4; i++)
+        {
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", $"visual-page-{i}.png"), Path.Combine(folder, $"page-{i}.png"));
+        }
+
+        var page = new SearchPageViewModel(session.Services, new Fakes.FakeNavigator());
+        await page.ActivateAsync();
+        page.SetFolder(folder);
+        page.IndexCommand.Execute(null);
+        await RealStudioSession.FinishAsync(page, minutes: 30);
+        Assert.Equal("4 documents, 4 passages, visual (token vectors)", page.IndexSummary);
+
+        // The questions of the reference (make_visual_retrieval_reference.py): page i answers question i.
+        string[] questions = ["Which company sent the invoice and what is the total amount?", "How much did it rain in Bergen?", "growth of solar power capacity", "When does the library open on Saturday?"];
+        for (int i = 0; i < questions.Length; i++)
+        {
+            page.Query = questions[i];
+            page.SearchCommand.Execute(null);
+            await RealStudioSession.FinishAsync(page, minutes: 5);
+            Assert.Equal($"page-{i}.png", page.Results[0].FileName);
+        }
+    }
+
+    [Theory]
     [InlineData("answerai-colbert-small-v1", Sharplight.Models.ModelKinds.MultiVectorEmbedding, " (token vectors)")]
     [InlineData("GTE-ModernColBERT-v1", Sharplight.Models.ModelKinds.MultiVectorEmbedding, " (token vectors)")]
     [InlineData("splade-cocondenser-ensembledistil", Sharplight.Models.ModelKinds.SparseEmbedding, " (sparse)")]

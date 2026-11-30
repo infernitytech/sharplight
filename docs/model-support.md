@@ -5012,7 +5012,9 @@ Token ids are identical everywhere, every query ranks its own page first, and th
 Single page rows are sensitive: torch itself in bf16 against f32 has min cosine −0.06 and 120 of 649 rows below 0.99 on ColQwen2's first page (mean 0.959), so
 the F16 products of the GPUs are the milder case; `DisabledFeatures` `matrix_f16` (with `HalfPrecisionMatrices` false) gives the F32 rows. ColPali's
 0.995 on resized pages is the bicubic resize (with pages resized beforehand: 0.999999 on the CPU). The GPU tests therefore bound the mean cosine and the MaxSim error, the F32 and CPU runs the minimum.
-Not done (follow-up issues): page images in Studio's Search page and on the HTTP endpoints, catalog entries, other retrievers of the family.
+Page images over HTTP (`/v1/embeddings`, `/v1/multi-vector`: `{"image": ...}` items) and in Studio's Search page: #528, with the catalog entries
+`colpali-v1.3` (Gemma licence, inherited from PaliGemma) and `colqwen2-v1.0` (Apache-2.0), kind `multi-vector-embedding`.
+Not done: other retrievers of the family.
 
 ## 36. 3D: TripoSR (2026-11-28, issue #27)
 
