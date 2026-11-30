@@ -127,13 +127,21 @@ float alibi_bias(uint h, uint j, uint qp)
 #ifndef HAS_POS_BIAS
 #define HAS_POS_BIAS 0
 #endif
-// DIS_BIAS = W > 0 (FULL_ATTN self-attention, `main` only): DeBERTa's disentangled relative position bias. The score of query row t and
-// key row j of head h gains dreb[t][h][c] + dreb[j][h][W + c] with c = disi[clamp(t - j, -DIS_RANGE, DIS_RANGE) + DIS_RANGE].
+// DIS_BIAS = W > 0 (FULL_ATTN self-attention, `main` and `fa`): DeBERTa's disentangled relative position bias. The score of query row t
+// and key row j of head h gains dreb[t][h][c] + dreb[j][h][W + c] with c = disi[clamp(t - j, -DIS_RANGE, DIS_RANGE) + DIS_RANGE].
 #ifndef DIS_BIAS
 #define DIS_BIAS 0
 #endif
 #ifndef DIS_RANGE
 #define DIS_RANGE 0
+#endif
+#if DIS_BIAS
+// The disentangled bias (see DIS_BIAS) of head h for query row t and key row j.
+float dis_bias(float* dreb, int* disi, uint h, uint t, uint j)
+{
+    uint c = uint(disi[clamp(int(t) - int(j), -DIS_RANGE, DIS_RANGE) + DIS_RANGE]);
+    return dreb[(uint64_t(t) * HQ + h) * (2 * DIS_BIAS) + c] + dreb[(uint64_t(j) * HQ + h) * (2 * DIS_BIAS) + DIS_BIAS + c];
+}
 #endif
 #define HAS_SCORE_BIAS (HAS_ALIBI || HAS_POS_BIAS)
 #if HAS_SCORE_BIAS
@@ -898,11 +906,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         if (valid && j <= qPos && qPos - j < REL_BIAS) s += p.relb[(uint64_t(t) * HQ + h) * REL_BIAS + (qPos - j)];
 #endif
 #if DIS_BIAS
-        if (valid)
-        {
-            uint c = uint(p.disi[clamp(int(qPos) - int(j), -DIS_RANGE, DIS_RANGE) + DIS_RANGE]);
-            s += p.dreb[(uint64_t(t) * HQ + h) * (2 * DIS_BIAS) + c] + p.dreb[(uint64_t(j) * HQ + h) * (2 * DIS_BIAS) + DIS_BIAS + c];
-        }
+        if (valid) s += dis_bias(p.dreb, p.disi, h, qPos, j);
 #endif
 #if HAS_MASK
         if (valid) s += maskRow[j];
@@ -1028,7 +1032,7 @@ void fa_split(float x, out half hi, out half lo)
 // registers, so rescaling rows is plain arithmetic — then P·V with cooperative matrices, staged through shared memory
 // in FA_DC-wide chunks and accumulated into the registers. Causal: query t sees keys [0, n_past + t]; FULL_ATTN:
 // every key of the launch (bidirectional); WINDOW: only the last WINDOW keys (FULL_ATTN: the symmetric window); HAS_SOFTCAP: capped
-// scores; HAS_ALIBI / HAS_POS_BIAS: distance biases.
+// scores; HAS_ALIBI / HAS_POS_BIAS: distance biases; DIS_BIAS: the disentangled bias (one sequence or SPANS, as `main`).
 // Head sizes are zero-padded in shared memory (D to 16, DV to 64), so D % 8 == DV % 8 == 0 suffices.
 // K/V: any KV_FMT (converted to f16 in shared memory). Requires padded D, DV <= 256 and 32-wide subgroups with quad operations.
 using namespace linalg;
@@ -1375,6 +1379,9 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             sc += SCORE_BIAS(h, j, faQueryPos);
 #endif
             bool visible = rowValid && j < rowEnd && j >= rowBeg && j < jStop;
+#if DIS_BIAS
+            if (visible) sc += dis_bias(p.dreb, p.disi, h, qRow0 + tq, keyBase + j);
+#endif
 #if HAS_MASK
             if (visible) sc += maskRow[j];
 #endif

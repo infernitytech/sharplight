@@ -114,6 +114,83 @@ public class PackedSequenceTests
         Kit.AssertClose([.. exp], got, 2e-5, 2e-4);
     }
 
+    /// <summary>
+    /// DeBERTa's disentangled bias (see <see cref="DisentangledAttention"/>) within packed sequences, long enough for several key blocks and
+    /// token blocks straddling sequences on the tiled path (#275), against a naive softmax.
+    /// </summary>
+    [Theory]
+    [InlineData(4, 4), InlineData(4, 2), InlineData(3, 1)]
+    public void AttentionWithinSpansDisentangled(int Hq, int Hkv)
+    {
+        int D = 16;
+        int Dv = 8;
+        int W = 6;
+        float scale = 0.25f;
+        long[] index = [5, 4, 3, 2, 1, 0, 1, 2, 3];   // distances -4..4
+        int R = (index.Length - 1) / 2;
+        int[] lengths = [5, 1, 40, 3, 70];
+        var (spans, T) = RowSpans(lengths);
+        var q = Kit.Rand(T * Hq * D, 1);
+        var k = Kit.Rand(T * Hkv * D, 2);
+        var v = Kit.Rand(T * Hkv * Dv, 3);
+        var bias = Kit.Rand(T * Hq * 2 * W, 4);
+        var tg = new TestGraph();
+        var Tm = TestGraph.T;
+        var qi = tg.InF("q", Tm, Hq, D);
+        var ki = tg.InF("k", Tm, Hkv, D);
+        var vi = tg.InF("v", Tm, Hkv, Dv);
+        var si = tg.In("spans", DataType.I32, Tm, 2);
+        var bi = tg.InF("bias", Tm, Hq, 2 * W);
+        tg.B.Output("o", tg.B.Emit1("Attention", [qi, ki, vi, si, bi], Attributes.From(("scale", scale), ("causal", false), (DisentangledAttention.IndexAttribute, index))));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: T, ctx: T);
+        Kit.Set(m, qi, q);
+        Kit.Set(m, ki, k);
+        Kit.Set(m, vi, v);
+        Kit.Set(m, si, spans);
+        Kit.Set(m, bi, bias);
+        var p = Kit.P(T);
+        m.Run(p);
+        var got = Kit.Out(m, "o", p);
+        var exp = new float[T * Hq * Dv];
+        for (int t = 0; t < T; t++)
+        {
+            int first = spans[t * 2];
+            int count = spans[t * 2 + 1];
+            for (int h = 0; h < Hq; h++)
+            {
+                int hk = h / (Hq / Hkv);
+                var scores = new double[count];
+                for (int j = 0; j < count; j++)
+                {
+                    int key = first + j;
+                    double dot = 0;
+                    for (int i = 0; i < D; i++)
+                    {
+                        dot += q[(t * Hq + h) * D + i] * k[(key * Hkv + hk) * D + i];
+                    }
+
+                    long column = index[Math.Clamp(t - key, -R, R) + R];
+                    scores[j] = dot * scale + bias[(t * Hq + h) * 2 * W + column] + bias[(key * Hq + h) * 2 * W + W + column];
+                }
+
+                double max = scores.Max();
+                double sum = scores.Sum(x => Math.Exp(x - max));
+                for (int c = 0; c < Dv; c++)
+                {
+                    double o = 0;
+                    for (int j = 0; j < count; j++)
+                    {
+                        o += Math.Exp(scores[j] - max) / sum * v[((first + j) * Hkv + hk) * Dv + c];
+                    }
+
+                    exp[(t * Hq + h) * Dv + c] = (float)o;
+                }
+            }
+        }
+
+        Kit.AssertClose(exp, got, 2e-5, 2e-4);
+    }
+
     [Fact]
     public void AttentionEmptySpanGivesZeros()
     {

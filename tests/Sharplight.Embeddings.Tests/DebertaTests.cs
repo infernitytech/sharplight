@@ -123,6 +123,46 @@ public class DebertaTests
         Assert.True(maxErr < 2e-2, $"max |logit - reference| = {maxErr:E2}");
     }
 
+    /// <summary>
+    /// Encoder throughput of deberta-v3-base (#275): <c>DEBERTA_BENCH_BATCH</c> sequences (32) of <c>DEBERTA_BENCH_TOKENS</c> tokens (512) in one
+    /// pass, best of <c>DEBERTA_BENCH_RUNS</c> (5) after a warm-up. A/B the attention paths with <c>SHARPLIGHT_CPU_NO_TILED_SPANS=1</c> /
+    /// <c>SHARPLIGHT_ATTN_DIS_FLASH=0</c>; the result is printed and written to accuracy-summary.txt.
+    /// </summary>
+    [Theory(Explicit = true)]
+    [InlineData("cpu")]
+    [InlineData("vulkan")]
+    public void Throughput(string device)
+    {
+        string path = Env.Hf(Environment.GetEnvironmentVariable("DEBERTA_BENCH_MODEL") ?? "deberta-v3-base");
+        Env.RequireModel(path);
+        static int Setting(string name, int fallback) => int.TryParse(Environment.GetEnvironmentVariable(name), out int v) ? v : fallback;
+        int batch = Setting("DEBERTA_BENCH_BATCH", 32);
+        int length = Setting("DEBERTA_BENCH_TOKENS", 512);
+        int runs = Setting("DEBERTA_BENCH_RUNS", 5);
+        var options = new TaskLoadOptions { ModelPath = path, Devices = [Env.Device(device)] };
+        TextEmbeddingLoadDefaults.Apply(options);
+        options.MaxBatchTokens = batch * length;
+        options.Adapter.EmbeddingPooling = "none";
+        options.Adapter.EmbeddingNormalize = false;
+        using var m = TaskModel.Load(TestHost.Loader, options);
+        using var runner = TextEmbedderClient.Compile(m, WellKnown.EmbedGraph, WellKnown.EmbeddingsOutput);
+        var sequences = Enumerable.Range(0, batch)
+            .Select(s => new PackedSequence([.. Enumerable.Range(0, length).Select(i => 1000 + (i * 7 + s * 13) % 30000)])).ToArray();
+        runner.Run(sequences);
+        double best = double.MaxValue;
+        for (int r = 0; r < runs; r++)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            runner.Run(sequences);
+            best = Math.Min(best, watch.Elapsed.TotalMilliseconds);
+        }
+
+        string line = $"{batch} x {length} tokens: best {best:F1} ms, {batch * length / best * 1000:F0} tokens/s";
+        Env.Summary[$"deberta-throughput {Path.GetFileName(path)} {device}"] = line;
+        TestContext.Current.SendDiagnosticMessage(line);
+        Console.WriteLine(line);
+    }
+
     /// <summary>The engine's DeBERTa-v2 log buckets equal transformers' make_log_bucket_position for every distance up to ±1024.</summary>
     [Theory]
     [InlineData("tiny-random-deberta-v2-v3")]

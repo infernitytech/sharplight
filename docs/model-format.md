@@ -396,3 +396,18 @@ Qwen3-0.6B Q8_0, RTX PRO 6000 (shared GPU, noisy), `sharplight <model> -p hi -n 
 
 Warm (user kernel cache and driver cache populated): GGUF 1.1-1.7 s (compile 560-1000 ms), `.slm` without artifacts 1.1-1.3 s,
 `.slm` with both tiers 0.87-1.02 s (compile 260-320 ms).
+
+Known CUDA profiles without the GPU (#249, 2026-11-30): SmolLM2-135M Q8_0 converted with `convert`, then
+`CUDA_VISIBLE_DEVICES= sharplight-convert precompile smol.slm --profile cuda:rtx-pro-4500-blackwell --slots 1` (no device
+visible): 166 Slang compilations, 167 PTX entries (10.5 MiB) plus 167 `cubin-arch` sm_120 cubins (9.0 MiB) in 161 s (32 s with
+`--tier code` on a less loaded host). Loaded on a live RTX PRO 4500 Blackwell (shared host, noisy) with
+`SHARPLIGHT_LOAD_TIMING=1 sharplight smol.slm --provider cuda -p hi -n 1` and a fresh `SHARPLIGHT_COMPILATION_CACHE=$(mktemp -d)`:
+
+| Variant | Package size | Wall (s) | Compiled 'decode' (ms) | Slang / NVRTC compilations |
+|---|---:|---:|---:|---|
+| `.slm`, no artifacts | 148.5 MiB | 19.7 | 18500-51000 | 114 / 115 |
+| `.slm` + code tier (PTX) | 159.0 MiB | 2.0-2.2 | 980-1110 | 0 / 0 (115 linked by the driver) |
+| `.slm` + both (PTX + cubin-arch) | 168.1 MiB | 2.0 | 900-2400 | 0 / 0 (0 linked) |
+
+`KnownGpuProfileTests` (incl. the GPU-gated `KnownProfileOfTheLiveGpuEqualsItsExportedProfile` and
+`PtxForTheKnownProfileServesTheLiveDevice`) pass on that GPU, and `profile --device cuda:0` reports the table's name and SM count.

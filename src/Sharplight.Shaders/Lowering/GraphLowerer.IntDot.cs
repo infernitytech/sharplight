@@ -17,7 +17,8 @@ public sealed partial class GraphLowerer
     /// (RTX PRO 6000, Qwen3.8-27B Q8_0 decode steps at 5-8 rows: Vulkan 25.9-26.9 → 23.4-25.0 ms, CUDA 26.2-27.9 → 22.6-23.9 ms;
     /// at 2-4 rows it loses 3-12 %, on the RTX 4090 CUDA 0.7-1.1 % at 3-4 rows; benchmarks sections 129, 129.7). That changes the rounding of batched 5-8-row steps (serving), not
     /// that of speculative verification rows: those keep the single-row arithmetic (<see cref="InvariantRows"/>), so greedy MTP
-    /// output still equals plain decoding. K-quants on CUDA C++ compiles likewise keep 1-4 rows (and the row-invariant ones) where the
+    /// output still equals plain decoding; where single rows take this matvec (<see cref="IntDotMinRows"/>), the row-invariant rows
+    /// above 4 stay on it too (#440). K-quants on CUDA C++ compiles likewise keep 1-4 rows (and the row-invariant ones) where the
     /// skinny GEMM takes 5-8 rows (<see cref="KQuantSkinnyFromFiveRows"/>).
     /// </summary>
     private long IntDotMaxRows(DataType type, long k, long n)
@@ -38,7 +39,7 @@ public sealed partial class GraphLowerer
         }
 
         return UseDirectSkinny(type, half: true, 1, k) && (DiagnosticSwitches.SkinnyGemmMaxRows ?? SkinnyRowsFor(n, type)) >= MatvecMaxRows
-            ? Q8DirectSkinnyIntDotMaxRows : 8;
+            ? Math.Max(Q8DirectSkinnyIntDotMaxRows, IntDotMinRows(type) == 1 ? InvariantRows : 0) : 8;
     }
 
     /// <summary>Largest row count of the Q8_0 int-dot matvec where the direct skinny GEMM takes the rows above it (<see cref="IntDotMaxRows"/>).</summary>
@@ -186,7 +187,8 @@ public sealed partial class GraphLowerer
                 ("MQ_COLS", columns), ("MQ_ROWS", layout.Rows), ("MQ_SG", layout.Subgroups), ("MQ_LPR", layout.LanesPerRow),
                 ("DUAL", weights.Length - 1), ("KERNEL_MMVQ", 1));
             // SPIR-V compiles of formats whose single rows take this kernel: explicit sums (mmvq.slang), which the Vulkan drivers
-            // otherwise contract differently in variants that split K over several subgroups (benchmarks §123). Plain compiles
+            // otherwise contract differently in variants that split K over several subgroups (benchmarks §123) or have more
+            // columns (Q4_0 / Q5_0 at 2 rows, #440). Plain compiles
             // take them too: what the driver makes of the implicit expression in a plain single-row kernel differs per driver
             // (Blackwell / RADV vs the RTX 4090's, #102), so only the same explicit form on both sides reproduces it everywhere.
             // NVRTC (PTX) contracts every variant alike and keeps the implicit form.
