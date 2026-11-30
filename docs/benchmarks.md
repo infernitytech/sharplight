@@ -28482,3 +28482,37 @@ The note of §61 that the fused `gemm_fp8` returned a few wrong elements on NVID
 Tests: `CrossWorkgroupAccessCodeTests` (SPIR-V of both kernels has coherent loads and stores; no K split without
 `CrossWorkgroupFences`; no device), `KQuantDecodeGemmTests` / `FusionTests` / the MatMul suites on Vulkan, also with
 `SHARPLIGHT_NATIVE_KQ_SPLIT=2` and with `SHARPLIGHT_SPLITK_FUSED=1 SHARPLIGHT_MULTI_FUSED=1`.
+
+## 251. Verification steps of 8 rows stay on the decode attention kernel (#450): bit-identical to single rows; 4096 keys -54 % on Vulkan, -26 % on CUDA, CUDA at 256 keys +5 to 8 % (Qwen3-0.6B, RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+
+One sequence's step of 8 rows (7 drafts) met flash attention's condition (8 rows per run) while single rows ran split-K decoding, so its
+logits differed at every position. Causal attention now keeps rows up to `RowInvariantRows` on the single-row kernel (`SplitRows`,
+`FlashWhen`); compiles without row invariance are unchanged.
+
+`bench/VerifyStep` (wall ms of one decoder step of 1 + drafts rows including logits readback, 150 steps, median; random tokens; two rounds
+main / branch), drafts 6 as the control (decode kernel in both builds):
+
+| provider, model | drafts | keys | main | branch |
+|---|---|---|---|---|
+| Vulkan Q8_0 | 6 | 256 | 2.51 / 2.50 | 2.51 / 2.53 |
+| | 6 | 4096 | 3.47 / 3.53 | 3.48 / 3.58 |
+| | 7 | 256 | 2.98 / 3.00 | 2.57 / 2.58 |
+| | 7 | 4096 | 7.83 / 8.11 | 3.59 / 3.72 |
+| Vulkan Q4_K_M | 6 | 256 | 3.17 / 3.26 | 3.33 / 3.23 |
+| | 6 | 4096 | 4.02 / 4.08 | 4.09 / 4.11 |
+| | 7 | 256 | 3.55 / 3.60 | 3.30 / 3.31 |
+| | 7 | 4096 | 8.24 / 8.69 | 4.21 / 4.25 |
+| CUDA Q8_0 | 6 | 256 | 2.24 / 2.27 | 2.23 / 2.26 |
+| | 6 | 4096 | 3.33 / 3.35 | 3.32 / 3.39 |
+| | 7 | 256 | 2.17 / 2.21 | 2.35 / 2.34 |
+| | 7 | 4096 | 4.73 / 4.84 | 3.51 / 3.57 |
+| CUDA Q4_K_M | 6 | 256 | 2.34 / 2.38 | 2.36 / 2.35 |
+| | 6 | 4096 | 3.39 / 3.42 | 3.41 / 3.43 |
+| | 7 | 256 | 2.29 / 2.33 | 2.46 / 2.42 |
+| | 7 | 4096 | 4.81 / 4.91 | 3.54 / 3.54 |
+
+Plain compiles still take flash attention from 8 rows per run; whether they should is #546.
+
+Tests: `VerificationRowInvarianceTests` with drafts 7 (Qwen3-0.6B Q8_0 / Q4_K_M, 40- and 700-token prompts): 3 of 3 fail on main, all 13 cases
+(with Qwen3.8-27B Q8_0 and FP8 at 7 drafts) pass on both providers. `RowInvarianceTests.CachedAttention` (single-sequence cache, 5 shapes) fails
+from 5 rows on with the old lowering and passes on both.
