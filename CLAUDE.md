@@ -840,7 +840,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
   differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;
   `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). Only 2-8 row prompt chunks of a speculative decoder
-  differ from a session's by design (row-invariant kernels).
+  differ from a session's by design (row-invariant kernels). Choices a multi-sequence or row-invariant compile makes for larger steps must
+  match the session's (#485): `fa_mqa` splits keys up to `DecodeMaxSequenceRows` rows in single- and multi-sequence compiles alike, and shared f16 activation copies are keyed by the plain compile's first row too (`QuantizedActivations(plainMinRows)`, `Plain(...)`),
+  since a shared copy forms multi-output GEMMs, which round differently from separate launches.
 
 ## Style and layout
 

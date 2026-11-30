@@ -12,7 +12,25 @@ public sealed partial class GraphLowerer
     /// kernels they replace (integer-dot matvec on q8 activations, skinny tensor-core GEMM on f16 activations, fewer key
     /// splits) round differently, so speculative verification rows would not reproduce the tokens of plain decoding.
     /// </summary>
-    private long InvariantRows => Math.Clamp(DiagnosticSwitches.RowInvariantRows ?? _opt.Compile.RowInvariantRows, 0, MatvecMaxRows);
+    private long InvariantRows => _plainRows ? 0 : Math.Clamp(DiagnosticSwitches.RowInvariantRows ?? _opt.Compile.RowInvariantRows, 0, MatvecMaxRows);
+
+    /// <summary>While set, <see cref="InvariantRows"/> is 0: rules evaluated as a compile without row-invariant rows makes them (<see cref="Plain{T}"/>).</summary>
+    private bool _plainRows;
+
+    /// <summary><paramref name="rule"/> as a compile without row-invariant rows evaluates it.</summary>
+    private T Plain<T>(Func<T> rule)
+    {
+        bool saved = _plainRows;
+        _plainRows = true;
+        try
+        {
+            return rule();
+        }
+        finally
+        {
+            _plainRows = saved;
+        }
+    }
 
     /// <summary>
     /// First row count the integer-dot matvec serves for weights of <paramref name="type"/>: 1 where single rows use it too,
