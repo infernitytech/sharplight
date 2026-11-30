@@ -47,7 +47,6 @@ public sealed class MatvecStepKernelCodeTests
                     {
                         multi[$"MVM_SG{i}"] = "4";
                         multi[$"MVM_R{i}"] = "2";
-                        multi[$"MVM_CH{i}"] = "1";
                         multi[$"MVM_N{i}"] = "3072";
                         multi[$"MVM_YS{i}"] = "3072";
                     }

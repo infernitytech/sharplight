@@ -213,6 +213,8 @@ public sealed class SearchRetrievalModelTests
 
     [Theory]
     [InlineData("""{"model_type":"bert","architectures":["HF_ColBERT"]}""", null, null, ModelKinds.MultiVectorEmbedding)]
+    [InlineData("""{"model_type":"colpali","architectures":["ColPaliForRetrieval"]}""", null, null, ModelKinds.MultiVectorEmbedding)]
+    [InlineData("""{"model_type":"colqwen2","architectures":["ColQwen2ForRetrieval"]}""", null, null, ModelKinds.MultiVectorEmbedding)]
     [InlineData("""{"model_type":"modernbert","architectures":["ModernBertModel"]}""", """[{"idx":0,"type":"sentence_transformers.models.Transformer"},{"idx":1,"type":"pylate.models.Dense.Dense"}]""", """{"similarity_fn_name":"MaxSim"}""", ModelKinds.MultiVectorEmbedding)]
     [InlineData("""{"model_type":"bert","architectures":["BertForMaskedLM"]}""", """[{"idx":0,"type":"sentence_transformers.sparse_encoder.models.MLMTransformer"},{"idx":1,"type":"sentence_transformers.sparse_encoder.models.SpladePooling"}]""", """{"similarity_fn_name":"dot"}""", ModelKinds.SparseEmbedding)]
     [InlineData("""{"model_type":"bert","architectures":["BertModel"]}""", """[{"idx":0,"type":"sentence_transformers.models.Transformer"},{"idx":1,"type":"sentence_transformers.models.Pooling"}]""", """{"similarity_fn_name":"cosine"}""", ModelKindCatalog.Embeddings)]

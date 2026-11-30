@@ -208,10 +208,10 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Items up to which the expert matvec (one item per token and slot, each computed alone) serves a step: at least the items of the
-    /// row-invariant rows (<see cref="InvariantRows"/> tokens of <paramref name="slots"/> experts each), so a speculative verification
-    /// step computes its rows exactly as single-row steps do instead of switching to the grouped GEMM.
+    /// row-invariant rows (<see cref="InvariantRows"/> tokens, at least one, of <paramref name="slots"/> experts each), so a speculative
+    /// verification step computes its rows exactly as single-row steps (of plain compiles too) instead of switching to the grouped GEMM.
     /// </summary>
-    private long InvariantMatvecItems(long items, long slots) => Math.Max(items, InvariantRows * slots);
+    private long InvariantMatvecItems(long items, long slots) => Math.Max(items, Math.Max(1, InvariantRows) * slots);
 
     /// <summary>
     /// Items up to which the per-item int-dot expert matvec serves a step of <paramref name="w"/>:

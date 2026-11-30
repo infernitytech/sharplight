@@ -239,8 +239,8 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// The variant of <c>matvec_sk_multi</c> for <paramref name="columns"/> rows of x (1, or a row-invariant bucket serving rows
-    /// above <paramref name="previous"/>): each member keeps the K split, rows per workgroup and fma chain of its own
-    /// <see cref="MatvecVariants"/> launch at that column count (<see cref="InvariantSplitKMatvecRows"/> in the buckets), so every
+    /// above <paramref name="previous"/>): each member keeps the K split and rows per workgroup of its own
+    /// <see cref="MatvecVariants"/> launch (and sums by the same fma chain) at that column count (<see cref="InvariantSplitKMatvecRows"/> in the buckets), so every
     /// member's rows are bit-identical to its own launch and so to single-row steps. With <paramref name="bias"/>, the MULTI_BIAS form for
     /// the members' fused-bias single-row launches (<see cref="LowerMatMulBias"/>).
     /// </summary>
@@ -268,10 +268,8 @@ public sealed partial class GraphLowerer
             }
 
             maxRows = Math.Max(maxRows, rows);
-            bool chain = shared.ContainsKey("MV_FMA_CHAIN") || SplitKMatvecChain(rows);
             macros[$"MVM_SG{i}"] = sg.ToString(CultureInfo.InvariantCulture);
             macros[$"MVM_R{i}"] = rows.ToString(CultureInfo.InvariantCulture);
-            macros[$"MVM_CH{i}"] = chain ? "1" : "0";
             macros[$"MVM_N{i}"] = widths[i].ToString(CultureInfo.InvariantCulture);
             macros[$"MVM_YS{i}"] = parts[i].Macros.TryGetValue("Y_STRIDE", out var ys) ? ys : widths[i].ToString(CultureInfo.InvariantCulture);
             if (i > 0)

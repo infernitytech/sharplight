@@ -155,6 +155,18 @@ public static class CanonicalKeys
     /// <summary>Words whose tokens are dropped from document vectors (string[]; ColBERT's punctuation skiplist).</summary>
     public const string LateInteractionSkiplist = "late_interaction.skiplist";
     /// <summary>
+    /// Visual late interaction (ColPali, ColQwen2): the prompt of a page image (string, special tokens parsed; holds the vision tower's image
+    /// placeholder), e.g. "&lt;image&gt;&lt;bos&gt;Describe the image.\n". Its presence marks a multi-vector model over images
+    /// (<c>IVisualDocumentEmbedder</c>): the decoder then builds only its embed graph, which takes the image rows.
+    /// </summary>
+    public const string LateInteractionImagePrompt = "late_interaction.image_prompt";
+    /// <summary>Visual late interaction: the special tokens in front of a query (string, special tokens parsed; default none), e.g. "&lt;bos&gt;".</summary>
+    public const string LateInteractionQueryStart = "late_interaction.query_start";
+    /// <summary>Visual late interaction: plain text tokenized together with the query it precedes (string; default none), e.g. "Query: ".</summary>
+    public const string LateInteractionQueryPrefix = "late_interaction.query_prefix";
+    /// <summary>Visual late interaction: what follows a query (string, special tokens parsed; default none): the augmentation tokens and a newline.</summary>
+    public const string LateInteractionQuerySuffix = "late_interaction.query_suffix";
+    /// <summary>
     /// Sparse (SPLADE) activation of the masked-LM logits before max pooling over the tokens (string): "log1p_relu" = log(1 + relu(x))
     /// (sentence-transformers' "relu"), "log1p_log1p_relu" = log(1 + log(1 + relu(x))). Its presence marks a sparse model (<c>ISparseEmbedder</c>).
     /// </summary>
