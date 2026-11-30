@@ -370,10 +370,21 @@ public sealed partial class GraphLowerer
         string fusedLabel = fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]";
         var resArgs = epilogue?.KernelArgs ?? [];
         var resReads = epilogue?.Reads ?? [];
-        // A concatenation read from its parts (PlanConvConcatInputs): conv_cm reads them, any other path a copy made here.
+        // A concatenation read from its parts (PlanConvConcatInputs): conv_cl stages them, conv_cm reads them, any other path a copy
+        // made here.
         ConvConcatParts? parts = null;
         if (_convConcats.TryGetValue(n.Inputs[0], out var planned) && !_refs.ContainsKey(n.Inputs[0]))
         {
+            if (ChooseConvChannelsLast(n) is { } partsForm)
+            {
+                if (!LowerConvChannelsLast(n, nodes, fused, epilogue, partsForm, fusedLabel, planned))
+                {
+                    LowerConvOnMaterializedConcat(n, fused, planned);
+                }
+
+                return;
+            }
+
             if (!ConvMatrixReadsParts(n))
             {
                 LowerConvOnMaterializedConcat(n, fused, planned);

@@ -18,7 +18,8 @@
 //                  each 8-channel item scaled by its own power of two 2^(s - 127), s = split_scale's exponent of the item's
 //                  largest magnitude (into [2^14, 2^15)), and the byte s per item in a side tensor xe of item planes
 //                  [N][C / 8][H][W] (pixels adjacent, so the stage's stores and the conv's loads coalesce; 0xFF never
-//                  occurs, 253 marks an all-zero item). The stage is only given whole tensors (C_OFF 0). conv_cl then
+//                  occurs, 253 marks an all-zero item). Staging one part of a concatenation (C_OFF > 0, #537), CT is the
+//                  whole tensor's channel count (the item planes' batch stride). conv_cl then
 //                  scales each 16-pixel block per K step like conv_cm's HI_ONLY form (split_b): the block's step exponent is
 //                  the smallest s of its items (the largest magnitude); the block keeps its scale exponent across steps while the step's
 //                  values fit it (no overflow, the largest above 2^3), and each item is multiplied by 2^(cur - s) in half
@@ -65,6 +66,9 @@ uint4 pack16(float v[8])
 }
 
 #ifdef KERNEL_CONV_CL_STAGE
+#ifndef CT
+#define CT C
+#endif
 struct StageParams
 {
     uint8_t* x;
@@ -127,7 +131,7 @@ void conv_cl_stage(uint3 dtid : SV_DispatchThreadID, uniform StageParams p)
         {
             v[j] *= s;
         }
-        *(uint8_t*)(uint64_t(p.xe) + uint64_t(n) * (C / 8 * H * W) + uint64_t(c0 / 8 + part) * (H * W) + r) = uint8_t((asuint(s) >> 23) & 0xFFu);
+        *(uint8_t*)(uint64_t(p.xe) + uint64_t(n) * (CT / 8 * H * W) + uint64_t((C_OFF + c0) / 8 + part) * (H * W) + r) = uint8_t((asuint(s) >> 23) & 0xFFu);
 #endif
         p.xs[dst + part] = pack16(v);
     }

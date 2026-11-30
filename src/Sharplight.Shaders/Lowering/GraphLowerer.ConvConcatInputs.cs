@@ -6,7 +6,8 @@ namespace Sharplight.Shaders.Lowering;
 
 /// <summary>
 /// Channel concatenations read only by convolutions, which read their input channels from the concatenation's parts instead
-/// (conv_cm <c>X2_C0</c>), so the concatenation is never materialized. RAFT's ConvGRU <c>cat([h, x])</c> / <c>cat([r * h, x])</c>
+/// (conv_cm <c>X2_C0</c>; conv_cl stages each part into its channel range of the staged input, #537), so the concatenation is
+/// never materialized. RAFT's ConvGRU <c>cat([h, x])</c> / <c>cat([r * h, x])</c>
 /// share x between four concatenations per refinement step; computing the parts in place (<see cref="PlanConcatSlices(List{LoweringUnit})"/>)
 /// can serve only one of them, the others copied x (8 MB) each.
 /// </summary>
@@ -21,7 +22,10 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Plans the concatenations read from their parts: rank 4 along the channel axis, two f32 parts of static channel / map extents
     /// (the first a multiple of 8 channels), not a segment output, and every reader a convolution taking it as input 0 that lowers
-    /// on conv_cm (<see cref="ConvMatrixReadsParts"/>). Off with <c>SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1</c>.
+    /// on conv_cm (<see cref="ConvMatrixReadsParts"/>) or on conv_cl (<see cref="ChooseConvChannelsLast"/>: fast matrix precision's
+    /// scaled form, reduced precision; its staging pass stages each part into its channel range, #537). A concatenation with a
+    /// single conv_cl reader of the unscaled form is planned by <see cref="PlanChannelsLastConcats"/> first. Off with
+    /// <c>SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1</c>.
     /// </summary>
     private void PlanConvConcatInputs(List<LoweringUnit> units)
     {
@@ -66,7 +70,7 @@ public sealed partial class GraphLowerer
                 || _channelsLastConcats.ContainsKey(y) || _channelsLastParts.ContainsKey(y) || y.Type != DataType.F32
                 || concat.Inputs.Any(i => i.Type != DataType.F32 || i.Rank != 4 || i.Shape.Dims.Skip(1).Any(d => d.IsSymbolic))
                 || concat.Inputs[0].Shape[1].Fixed % 8 != 0 || !readers.TryGetValue(y, out var uses) || uses.Count == 0
-                || !uses.All(u => u.Index == 0 && u.Node.Op.Name == "Conv" && u.Node.Inputs[1] != y && ConvMatrixReadsParts(u.Node)))
+                || !uses.All(u => u.Index == 0 && u.Node.Op.Name == "Conv" && u.Node.Inputs[1] != y && (ChooseConvChannelsLast(u.Node) is not null || ConvMatrixReadsParts(u.Node))))
             {
                 continue;
             }

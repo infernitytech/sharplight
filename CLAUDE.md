@@ -132,6 +132,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the `embed` graph with media inputs when `late_interaction.image_prompt` is set (no decode graphs). `VisualRetrievalTests`, references
   `make_visual_retrieval_reference.py` (fedora-blackwell venv `~/venvs/colpali`, models `~/models/hf/{colpali-v1.3-hf,colqwen2-v1.0-hf}`; a full ColPali
   reference run takes about a minute). transformers' ColQwen2 numbers image rows consecutively without `position_ids`; we use M-RoPE as trained.
+  ColQwen2.5 (#529): `colqwen2.5-v0.2-hf` = Sahil-Kabir/colqwen2.5-v0.2-hf, bit-identical to `Fixtures/merge_colqwen_adapter.py` on vidore's base + LoRA
+  (68a2a82ba96a: `~/venvs/colpali`, models in `~/models/hf`); one row of its page 0 hinges on the resampler (transformers itself: 0.49), so the test allows it.
   Page images (#528): `{"image": ...}` items on both routes (`MultiVectorInputs`), Studio's Search page indexes image files
   (`ISearchEncoder.EncodesImages`; a chunk is an image when its file name is one, so the `.slsx` format is unchanged). fedora-ws has colqwen2-v1.0-hf too.
   *Ask* attaches page images to vision chat models (#533: `AnswerPrompt.Build`, `ILoadedModel.CountImageTokensAsync` loads the model and counts exactly).
@@ -783,7 +785,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Channel concatenations of two parts read only by convs on conv_cm get no launch and no memory (#465, §247,
   `GraphLowerer.ConvConcatInputs.cs`): conv_cm reads channels from `X2_C0` on from `p.x2`. `ConvMatrixReadsParts` must mirror the
   path choice of `LowerConv2d` / `TryLowerConvMatrix` (a conv that leaves conv_cm anyway copies the concatenation into its own scratch
-  tensor); `SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1` off.
+  tensor); `SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1` off. Readers on conv_cl (fast precision's scaled form, reduced precision; #537, §258) stage
+  each part into its channel range (`C_OFF`, scaled exponent planes by `CT`), once per concatenation (`_convConcatStaged`, kept until its last reader).
+  Contiguous slices also take a Reshape view's source (computed densely in the slice, `_denseConcatSlices`) and a single-reader inner
+  Concat (`IsNestableConcat`: its own slices then lie in the outer output; `RootOf` follows the chain), #527 §257: a bidirectional
+  ONNX RNN's `Y` (per-step direction concats of reshaped states, `ConcatMany`'s 64-input chunks) needs no copy.
   GEMM-fed concatenation slices (row stride / batch gap in the GEMM stores) were judged not worth building (#462, §244: no surveyed model
   has one that a strided store would fill); `bench/results/s462/matmul_concats.py <model.onnx>...` lists MatMul-fed concats of new models.
 - Softmax-weighted sums (#425, benchmarks §228): `FoldSoftmaxWeightedSums` turns Softmax → Mul → Reduce sum over the softmax axis

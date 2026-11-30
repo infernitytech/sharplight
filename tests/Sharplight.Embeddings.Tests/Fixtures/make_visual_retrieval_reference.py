@@ -1,6 +1,7 @@
-"""Reference outputs of visual late-interaction retrievers (ColPali, ColQwen2) for Sharplight.Embeddings.Tests (VisualRetrievalTests).
+"""Reference outputs of visual late-interaction retrievers (ColPali, ColQwen2, ColQwen2.5) for Sharplight.Embeddings.Tests (VisualRetrievalTests).
 
 Run with a Python environment that has torch, torchvision, transformers 5 and pillow (CPU, f32; ColPali needs ~12 GB):
+ColQwen2.5: colqwen2.5-v0.2-hf is vidore/colqwen2.5-v0.2 merged into vidore/colqwen2.5-base (merge_colqwen_adapter.py; or Sahil-Kabir/colqwen2.5-v0.2-hf).
     python make_visual_retrieval_reference.py [MODELS_DIR] [OUT_DIR] [model ...]
 MODELS_DIR defaults to ~/models/hf, OUT_DIR to the directory of this script.
 
@@ -8,7 +9,7 @@ Draws the page images (visual-page-*.png; existing files are kept) and writes, p
 every ROW_STEP-th vector of the pages (5 decimals; a page has about 1000 rows) and the MaxSim score of every query against every page (all rows).
 Query texts are encoded with the checkpoint's query prefix ("Query: ", which ColPali's sentence_bert_config.json sets).
 
-Positions of ColQwen2: transformers' ColQwen2ForRetrieval passes only inputs_embeds to the language model, which then numbers image rows
+Positions of ColQwen2 (and ColQwen2.5): transformers' ColQwen2ForRetrieval passes only inputs_embeds to the language model, which then numbers image rows
 consecutively; colpali-engine, which trained the checkpoint, computes the M-RoPE positions (get_rope_index). The reference uses the latter,
 passed as position_ids; the scores of the former are printed for comparison.
 """
@@ -129,6 +130,6 @@ def reference(name):
     print("wrote", name, [len(t) for t in result["page_tokens"]])
 
 
-for n in ["colpali-v1.3-hf", "colqwen2-v1.0-hf"]:
+for n in ["colpali-v1.3-hf", "colqwen2-v1.0-hf", "colqwen2.5-v0.2-hf"]:
     if not ONLY or n in ONLY:
         reference(n)
