@@ -12,6 +12,9 @@ Page images for visual retrieval (#528, ColPali / ColQwen2):
 - Studio's Search page indexes the image files of a folder with such a model.
 - Catalog kind `multi-vector-embedding`; entries `colpali-v1.3` and `colqwen2-v1.0`.
 
+ColQwen2.5 (#529): `colqwen2` checkpoints with a Qwen2.5-VL `vlm_config` are verified (vidore/colqwen2.5-v0.2 merged into a transformers folder,
+  e.g. Sahil-Kabir/colqwen2.5-v0.2-hf; `Fixtures/merge_colqwen_adapter.py` merges colpali-engine LoRA releases).
+
 Visual late interaction (#221, ColPali / ColQwen2):
 
 - Hugging Face import of `colpali` and `colqwen2`; new `IVisualDocumentEmbedder : IMultiVectorEmbedder` (`EmbedImagesAsync(images)`), created for

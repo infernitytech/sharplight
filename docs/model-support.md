@@ -5016,12 +5016,12 @@ are read on the host (1e-5). Max error (MaxSim for ColBERT, weights for sparse; 
 | answerai-colbert-small-v1 | 0.0004 (1.000000) | 0.0003 (1.000000) |
 | GTE-ModernColBERT-v1 | 0.0003 (1.000000) | 0.0003 (1.000000) |
 
-### 35.2 Visual late interaction: ColPali and ColQwen2 (2026-11-30, issue #221)
+### 35.2 Visual late interaction: ColPali, ColQwen2 and ColQwen2.5 (2026-11-30, issues #221, #529)
 
 Document pages as images: `IVisualDocumentEmbedder : IMultiVectorEmbedder` adds `EmbedImagesAsync(images)`; queries and scoring as for ColBERT.
 
 - Import: HF `colpali` and `colqwen2` (`VisualRetrievalHfMapping`: the vision-language model in `vlm_config` / `vlm.*` through the PaliGemma or
-  Qwen2-VL / Qwen2.5-VL mapping, `embedding_proj_layer` as `embedding_projection.0`; a Qwen2.5-VL `vlm_config` maps but no such checkpoint was run).
+  Qwen2-VL / Qwen2.5-VL mapping, `embedding_proj_layer` as `embedding_projection.0`).
   The processors' prompts are the keys `late_interaction.image_prompt`, `query_start`, `query_prefix` and `query_suffix` (ten padding tokens and a
   newline). The query prefix is `processor_config.json`'s, else `sentence_bert_config.json`'s `processor_kwargs` ("Query: " for colpali-v1.3-hf),
   else the class default ("Question: " for ColPali, "Query: " for ColQwen2). A text's own special-token spellings stay text.
@@ -5033,7 +5033,7 @@ Document pages as images: `IVisualDocumentEmbedder : IMultiVectorEmbedder` adds 
   on one pair), so an index built by transformers with its default positions should not be mixed with Sharplight's.
 - Text documents have no prompt in these processors; `EmbedDocumentsAsync` encodes them like queries. The MaxSim `ITextReranker` works on texts the same way.
 
-Against transformers 5.24 (CPU f32, `Fixtures/make_visual_retrieval_reference.py`; four drawn pages, four queries, every 16th page row, `VisualRetrievalTests`; RTX PRO 6000):
+Against transformers 5.24 (CPU f32, `Fixtures/make_visual_retrieval_reference.py`; four drawn pages, four queries, every 16th page row, `VisualRetrievalTests`; RTX PRO 6000, colqwen2.5 on the RTX PRO 4500; "rest": the mean without the rows below 0.99):
 
 | Model | Run | Query min cos | Page min / mean cos | Min cos, page without resize | Max MaxSim error |
 |---|---|---|---|---|---|
@@ -5045,6 +5045,9 @@ Against transformers 5.24 (CPU f32, `Fixtures/make_visual_retrieval_reference.py
 | colqwen2-v1.0-hf | Vulkan / CUDA, F32 products | 1.000000 | 0.999994 / 1.000000 | 1.000000 | 0.0010 |
 | colqwen2-v1.0-hf | Vulkan, default (F16 products) | 1.000000 | 0.250085 / 0.991427 | 0.987869 | 0.0431 |
 | colqwen2-v1.0-hf | CUDA, default | 1.000000 | 0.252996 / 0.991397 | 0.986314 | 0.0376 |
+| colqwen2.5-v0.2-hf | CPU | 1.000000 | 0.491565 / 0.996140 (rest 0.999934) | 1.000000 | 0.0030 |
+| colqwen2.5-v0.2-hf | CUDA, F32 products | 1.000000 | 0.489204 / 0.996115 (rest 0.999926) | 1.000000 | 0.0029 |
+| colqwen2.5-v0.2-hf | CUDA, default | 0.999983 | 0.433968 / 0.994738 (rest 0.999949) | 0.999753 | 0.0116 |
 
 Token ids are identical everywhere, every query ranks its own page first, and the `.slm` packages give the numbers of the HF folder (Vulkan, CUDA).
 Single page rows are sensitive: torch itself in bf16 against f32 has min cosine −0.06 and 120 of 649 rows below 0.99 on ColQwen2's first page (mean 0.959), so
@@ -5052,7 +5055,21 @@ the F16 products of the GPUs are the milder case; `DisabledFeatures` `matrix_f16
 0.995 on resized pages is the bicubic resize (with pages resized beforehand: 0.999999 on the CPU). The GPU tests therefore bound the mean cosine and the MaxSim error, the F32 and CPU runs the minimum.
 Page images over HTTP (`/v1/embeddings`, `/v1/multi-vector`: `{"image": ...}` items) and in Studio's Search page: #528, with the catalog entries
 `colpali-v1.3` (Gemma licence, inherited from PaliGemma) and `colqwen2-v1.0` (Apache-2.0), kind `multi-vector-embedding`.
-Not done: other retrievers of the family.
+
+ColQwen2.5 (#529): vidore/colqwen2.5-v0.2 is released as a LoRA adapter (r 32, alpha 32, language model and projection) on vidore/colqwen2.5-base
+(colpali-engine names, a `vision_config` without the tower's defaults). `Fixtures/merge_colqwen_adapter.py BASE ADAPTER OUT [COMPARE]` merges it
+into a transformers `colqwen2` folder (W + B·A in f32, stored as bf16, transformers' names, the resolved `vision_config`, the adapter's tokenizer
+files); the result is bit-identical to the third-party merge Sahil-Kabir/colqwen2.5-v0.2-hf (rev 6a3a696d), which also imports as downloaded
+(no `tokenizer_config.json`: the padding token falls back to `<|endoftext|>`, the release's) and gives the same numbers. Measured on the RTX PRO
+4500 (68a2a82ba96a, CUDA; its Vulkan ICD does not initialize, so the Vulkan rows of this model were not run): pages 2 and 3 (no resize, and
+700 px = 25 merged units, not a multiple of the 4-unit attention window) match at 1.000000 on the CPU and with F32 products, so the windowed
+Qwen2.5 tower is exact on partial windows. One sampled row of page 0 hinges on the resampler: transformers itself, given the page pre-resized by
+PIL's bicubic filter instead of resizing it with torchvision, moves that row to cosine 0.492 (Sharplight: 0.4916); with pre-resized pages every
+row is ≥ 0.99 here too. `VisualRetrievalTests` allows that one row on ColQwen2.5 and bounds the mean of the rest. Its default (F16) products are
+milder than ColQwen2's (other pages ≥ 0.9997, MaxSim error 0.012 vs 0.038). The base model is Qwen2.5-VL-3B-Instruct (Qwen Research licence,
+non-commercial), so no catalog entry was added.
+
+Not done (follow-up issues): ColModernVBERT (#560), Qwen3-VL based retrievers with DeepStack towers (#561), ColQwen2.5 on Vulkan (#562).
 
 ## 36. 3D: TripoSR (2026-11-28, issue #27)
 
