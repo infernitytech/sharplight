@@ -7,7 +7,7 @@ namespace Sharplight.Hosting;
 public sealed class HostedModelDefaults
 {
     /// <summary>
-    /// Where models run when they name no device: <c>auto</c> (default: the GPU with the most free memory, else the CPU), <c>cpu</c>,
+    /// Where models run when they name no device: <c>auto</c> (default: the GPU with the most free memory, discrete before integrated, else the CPU), <c>gpu</c>, <c>cpu</c>,
     /// a GPU index (<c>0</c>), a device id (<c>vulkan:1</c>) or several of them separated by commas to split a model over them.
     /// </summary>
     public string Device { get; set; } = DeviceSpecifications.Auto;

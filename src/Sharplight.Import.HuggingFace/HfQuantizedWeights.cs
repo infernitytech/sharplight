@@ -39,6 +39,7 @@ internal static class HfQuantizedWeights
         resolved = HfHiggsWeights.Resolve(config, resolved);
         resolved = HfVptqWeights.Resolve(config, resolved);
         resolved = HfExl2Weights.Resolve(resolved);
+        resolved = HfExl3Weights.Resolve(config, resolved);
         resolved = HfSpqrWeights.Resolve(config, resolved);
         if (ReferenceEquals(resolved, tensors) && !config.TryGetQuantization("quantization_config", out _))
         {

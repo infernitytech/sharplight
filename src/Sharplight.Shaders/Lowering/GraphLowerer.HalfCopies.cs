@@ -449,7 +449,8 @@ public sealed partial class GraphLowerer
     /// </summary>
     private bool ReadersUseCopy(Value value, long fromRows, long toRows = long.MaxValue)
     {
-        if (_seg.Outputs.Any(o => RootOf(o) == value) || !_copyReaders.TryGetValue(value, out var readers))
+        // Collected input statistics read the f32 rows of every product input (launches without a node of their own).
+        if (_opt.MatMulInputStatistics is not null || _seg.Outputs.Any(o => RootOf(o) == value) || !_copyReaders.TryGetValue(value, out var readers))
         {
             return false;
         }

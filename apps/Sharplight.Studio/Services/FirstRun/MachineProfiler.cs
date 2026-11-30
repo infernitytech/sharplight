@@ -28,7 +28,7 @@ internal sealed class MachineProfiler
         DeviceMemory? Live(ComputeDeviceOption device) => memory?.FirstOrDefault(entry => entry.Id == device.Id);
         long Usable(ComputeDeviceOption device) => Live(device) is { } live ? live.UsableBytes : device.TotalMemory;
         long Free(ComputeDeviceOption device) => Live(device) is { } live ? Math.Min(live.UsableBytes, live.FreeBytes) : device.TotalMemory;
-        var best = gpus.OrderByDescending(Free).ThenByDescending(Usable).ThenByDescending(device => device.TotalMemory).FirstOrDefault();
+        var best = gpus.OrderBy(device => device.IsUnified ? 1 : 0).ThenByDescending(Free).ThenByDescending(Usable).ThenByDescending(device => device.TotalMemory).FirstOrDefault();
         long system = devices.Where(device => !device.IsGpu).Select(device => device.TotalMemory).DefaultIfEmpty(0).Max();
 
         // The container's limit (cgroup) is what the process can really get, whatever the host has.

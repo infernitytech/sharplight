@@ -1,0 +1,15 @@
+r1_nvme_0.6G_base prompt: 1705 tok in 4439 ms (384.1 tok/s) | generated: 1 tok, 0.00 tok/s | read 17.12 GB waited 1.80 s predicted 15664 reads, 13970 used 
+r1_nvme_0.6G_this prompt: 1705 tok in 2813 ms (606.2 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.38 s predicted 22180 reads, 21905 used 
+r1_nvme_4G_base prompt: 1705 tok in 4394 ms (388.0 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.42 GB waited 2.01 s predicted 22197 reads, 21676 used 
+r1_nvme_4G_this prompt: 1705 tok in 2842 ms (599.9 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.23 s predicted 22197 reads, 21924 used 
+r2_nvme_0.6G_base prompt: 1705 tok in 4548 ms (374.9 tok/s) | generated: 1 tok, 0.00 tok/s | read 17.12 GB waited 1.79 s predicted 15664 reads, 13970 used 
+r2_nvme_0.6G_this prompt: 1705 tok in 2797 ms (609.5 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.40 s predicted 22180 reads, 21905 used 
+r2_nvme_4G_base prompt: 1705 tok in 4364 ms (390.7 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.42 GB waited 2.00 s predicted 22197 reads, 21676 used 
+r2_nvme_4G_this prompt: 1705 tok in 2849 ms (598.4 tok/s) | generated: 1 tok, 0.00 tok/s | read 16.39 GB waited 0.22 s predicted 22197 reads, 21924 used 
+decode_nvme_0.6G_base prompt: 1705 tok in 4554 ms (374.4 tok/s) | generated: 64 tok, 15.22 tok/s | read 42.94 GB waited 4.00 s predicted 37113 reads, 33503 used 
+decode_nvme_0.6G_this prompt: 1705 tok in 2799 ms (609.2 tok/s) | generated: 64 tok, 15.42 tok/s | read 42.19 GB waited 2.58 s predicted 43634 reads, 41436 used 
+decode_nvme_4G_base prompt: 1705 tok in 4345 ms (392.4 tok/s) | generated: 64 tok, 26.57 tok/s | read 24.85 GB waited 2.92 s predicted 28378 reads, 26972 used 
+decode_nvme_4G_this prompt: 1705 tok in 2829 ms (602.7 tok/s) | generated: 64 tok, 26.79 tok/s | read 24.81 GB waited 1.15 s predicted 28370 reads, 27214 used 
+logits_nvme_0.6G.bin: identical to resident experts
+logits_nvme_4G.bin: identical to resident experts
+ 22:32:06 up 12 days, 22:43,  0 user,  load average: 4.88, 11.01, 15.63

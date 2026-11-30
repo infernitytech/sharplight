@@ -67,6 +67,9 @@ internal abstract class GgufDecoderFamilyMapping : IGgufArchitectureMapping, IGg
     /// <summary>Per-layer tensors this family names differently from the shared table, GGUF suffix to canonical suffix.</summary>
     protected virtual IReadOnlyDictionary<string, string>? LayerTensorOverrides => null;
 
+    /// <summary>The family's <see cref="LayerTensorOverrides"/> (read before the shared table), for <see cref="GgufLayerNames"/>.</summary>
+    internal IReadOnlyDictionary<string, string>? LayerOverrides => LayerTensorOverrides;
+
     /// <summary>Canonical weights the metadata determines on top of the rope factors (e.g. activation parameters).</summary>
     protected virtual IEnumerable<WeightInfo> FamilySyntheticWeights(GgufMetadataView g, IReadOnlyDictionary<string, WeightInfo> weights) => [];
 

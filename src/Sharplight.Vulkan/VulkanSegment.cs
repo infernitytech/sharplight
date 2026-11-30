@@ -318,12 +318,73 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
             }
 
             RunLaunches(program.ResetLaunches);
+            if (program.InputStatistics.Count > 0)
+            {
+                ZeroInputStatistics([.. program.InputStatistics.Select(st => st.Buffer)]);
+                _inputStatistics = InputStatisticsReadback.Register(program, FlushInputStatistics);
+            }
         }
         catch
         {
             Dispose();
             throw;
         }
+    }
+
+    /// <summary>The registration of the segment's input statistics with their collector (<see cref="KernelProgram.InputStatistics"/>), or null.</summary>
+    private IDisposable? _inputStatistics;
+
+    /// <summary>Adds the device sums of the input statistics to their entries and zeroes them (<see cref="Runtime.MatMulInputStatistics.Flush"/>).</summary>
+    private void FlushInputStatistics()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        FlushInputStatisticsNow();
+    }
+
+    private void FlushInputStatisticsNow()
+    {
+        _dev.ThrowIfDisposed();
+        WaitForCompletion();
+        InputStatisticsReadback.AddTo(_program, (b, bytes) =>
+        {
+            var source = _alloc[b];
+            ulong length = (ulong)bytes.Length;
+            var staging = _dev.Memory.Allocate(length, MemoryUsage.Readback, "readback of " + b.Name);
+            try
+            {
+                _dev.Immediate(cb =>
+                {
+                    Barrier(cb, VkPipelineStageFlags.AllCommands, VkAccessFlags.MemoryWrite, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferRead);
+                    var region = new VkBufferCopy { srcOffset = source.Offset, dstOffset = staging.Offset, size = length };
+                    _dev.Api.vkCmdCopyBuffer(cb, source.Buffer, staging.Buffer, 1, &region);
+                    Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite, VkPipelineStageFlags.Host, VkAccessFlags.HostRead);
+                });
+                new ReadOnlySpan<byte>(staging.Mapped, bytes.Length).CopyTo(bytes);
+            }
+            finally
+            {
+                _dev.Memory.Free(staging);
+            }
+        }, ZeroInputStatistics);
+    }
+
+    private void ZeroInputStatistics(IReadOnlyList<BufferDecl> buffers)
+    {
+        _dev.Immediate(cb =>
+        {
+            Barrier(cb, VkPipelineStageFlags.AllCommands, VkAccessFlags.MemoryRead | VkAccessFlags.MemoryWrite, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite);
+            foreach (var b in buffers)
+            {
+                var a = _alloc[b];
+                _dev.Api.vkCmdFillBuffer(cb, a.Buffer, a.Offset, (ulong)b.Bytes, 0);
+            }
+
+            Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite, VkPipelineStageFlags.AllCommands, VkAccessFlags.MemoryRead | VkAccessFlags.MemoryWrite);
+        });
     }
 
     /// <summary>
@@ -1580,6 +1641,25 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         if (!_dev.IsDisposed)
         {
             WaitForCompletion();
+        }
+
+        if (_inputStatistics is not null)
+        {
+            try
+            {
+                if (!_dev.IsDisposed)
+                {
+                    FlushInputStatisticsNow();
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // The sums since the last flush are lost with the failed execution.
+            }
+            finally
+            {
+                _inputStatistics.Dispose();
+            }
         }
 
         try
