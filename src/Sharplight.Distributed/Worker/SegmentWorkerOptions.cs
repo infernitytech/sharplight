@@ -50,6 +50,13 @@ public sealed class SegmentWorkerOptions
     public int ExpertPredictionLayers { get; set; } = 1;
 
     /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: whether a GPU of this worker that streams from the expert cache (CUDA) runs the large passes (prefill)
+    /// of the layers whose experts are on disk (<see cref="Tasks.TaskLoadOptions.ExpertPrefillOnDevices"/>, CLI <c>--expert-prefill</c>).
+    /// Default true; false keeps those passes on the worker's CPU.
+    /// </summary>
+    public bool ExpertPrefillOnDevices { get; set; } = true;
+
+    /// <summary>
     /// How the worker accepts connections and reaches its neighbours. Default: the transport <c>SHARPLIGHT_SEGMENT_TRANSPORT</c> names
     /// (<see cref="SegmentTransports"/>), else <see cref="TcpSegmentTransport"/> without TLS.
     /// </summary>
