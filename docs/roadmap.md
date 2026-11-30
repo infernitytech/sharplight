@@ -339,7 +339,8 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   - convnext b8 1.5x strict (low-K GEMMs, split-K reductions; it has no data concatenations, §226); raft-large on CUDA
     (§228): strict 0.86x / fast 0.61x of TensorRT after the softmax-weighted-sum fold and 128 x 128 bmm tiles; the correlation bmm
     runs on the tensor cores with operands split per call (§246, #464: 1.33 -> 0.94 ms strict, 1.29 -> 0.36 ms fast; model -1 % / -4 %;
-    Vulkan unmeasured, #531); left: 73 of its 129 concatenations, 48 of them ConvGRU copies of a shared input (#465);
+    Vulkan unmeasured, #531); convs read the ConvGRU concatenations from their parts (§247, #465: 73 -> 25 concat launches per pass,
+    -1.2 %; fast precision's conv_cl not yet, #537); left: 25 concatenations (grid_sample lookups, an unaligned flow slice, #538);
   - `fes` serves head sizes up to 256 and `ConcurrentWorkgroups` comes from the compute-unit query (§210, #73; Vulkan RTX 4090 §239);
     not yet timed on an integrated RADV GPU (#514);
   - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; CPU vit b8 1.03x of ORT CPU after the
@@ -353,7 +354,7 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   packages record the session footprint (`LlmModel.EstimateSessionFootprint`: window rings, so sliding-window models are no longer
   overstated), and the single-sequence activation bound counts one logits row as the session compiles it (Gemma 4 31B: 1.1 GiB instead
   of 3.1 GiB, totals 21.8 / 29.3 / 24.1 GiB). Confirmed on CUDA in #187 (RTX PRO 4500, `SizingRealModelTests`): the loads hold
-  21.0 / 28.5 / 23.3 GiB, 0.8 GiB under the estimate; Vulkan still to be measured.
+  21.0 / 28.5 / 23.3 GiB, 0.8 GiB under the estimate; on Vulkan in #441 (RTX PRO 6000): 21.1 / 28.6 / 23.3 GiB, 0.7 GiB under it.
 
 ## Performance ideas
 

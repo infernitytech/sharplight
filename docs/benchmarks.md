@@ -26073,10 +26073,42 @@ MatMulEpilogueTests, FusionTests, MatMulTests, SkinnyGemmTests, DualGemmTests an
 
 ### 215.3 Not covered
 
-* Vulkan: not measured here (no working ICD on this machine). The kernel is the same Slang source as on CUDA (follow-up issue).
+* Vulkan: not measured on this machine (no working ICD); see 215.4.
 * FP8 projections with bias rows: their single rows do not take the fused-bias f32 matvec, so the MULTI_BIAS form does not serve them.
 * Non-row-invariant 2-8-row steps: the members run the skinny GEMM, or the `matvec` / `matvec_sk` fallback of `MatvecVariants` with
   per-member kernels (`matvec` above 2048 rows), so the multi form does not serve them either.
+
+### 215.4 Vulkan (#439): outputs bit-identical, per-kernel sums shorter, whole steps unchanged (RTX PRO 6000)
+
+Machine: RTX PRO 6000 Blackwell Max-Q, driver 610.57.04, NVIDIA Vulkan, desktop on the same GPU. Raw data and script:
+`bench/results/s215/vulkan` (`run.sh`, `checks.txt`). On SPIR-V, Q8_0 single rows default to the int-dot matvec (#157), which the
+MULTI_BIAS form does not serve (`prof_q7_intdot.txt`: three int-dot launches), so the 7B runs with `--exact-q8 true`. The 1.5B keeps its
+bf16 weights here (f16 on the RTX PRO 4500 run above).
+
+Per-kernel minima (`SHARPLIGHT_VK_PROFILE=1 --bench 64`, one profile each; the sums are of isolated launches, timestamps prevent overlap):
+
+| model | q + k + v fused-bias (µs) | MULTI_BIAS multi (µs) | dispatches per step | decode profile GPU time, 64 steps |
+|---|---:|---:|---:|---:|
+| Qwen2.5-7B-Instruct Q8_0, f32 activations | 12.3 + 4.2 + 4.2 = 20.7 | 14.1 | 369 → 313 | 422.5 → 407.8 ms |
+| Qwen2.5-1.5B-Instruct bf16 | 5.5 + 3.0 + 3.0 = 11.5 | 6.5 | 369 → 313 | 215.8 → 204.5 ms |
+
+The profile totals are single runs on a GPU shared with the desktop: kernels that do not differ move by several percent between them (the
+FFN matvecs of the 7B 179.2 → 162.0 ms at the same 87.6 µs minimum), so only the minima compare.
+
+Whole steps, GPU ms, three pairs (the second in reverse order), multi vs `SHARPLIGHT_MULTI_MATVEC=0`:
+
+| model | BatchBench, 2 slots, 1 row, depth 256, greedy, 300 reps: min | CLI `--bench 64`: best |
+|---|---|---|
+| Qwen2.5-7B Q8_0, f32 activations | 5.82 / 5.80 / 5.82 vs 5.83 / 5.80 / 5.81 | 5.84 / 5.78 / 5.78 vs 5.78 / 5.76 / 5.78 |
+| Qwen2.5-1.5B bf16 | 2.59 / 2.59 / 2.59 vs 2.59 / 2.59 / 2.59 | 2.56 / 2.57 / 2.57 vs 2.57 / 2.57 / 2.57 |
+
+Saving 56 dispatches per step does not shorten it. The barrier count stays at 256, so the three launches already ran without barriers
+between them; that they overlap, as on the CUDA concurrent lanes and as assumed in §216, is the likely reason and was not measured
+separately. The form stays on: no measured step got slower beyond the noise.
+
+Checks, both models: the logits of the one-token prompt "Hi" (id 13048) are bitwise identical with and without the multi form, and so is the
+greedy text of 200 tokens (`text_*.txt`). Tests on the NVIDIA Vulkan device: `MatMulEpilogueTests` 23 and `RowInvarianceTests` 391, 0 failed or skipped;
+among them `SharedInputSingleRowMatchesSeparate` (7), `ProjectionBiases` (7), `SharedInputBiasMatMul` (24) and `SharedInputMatMul` (24).
 
 ## 216. Merged projections (`matvec_sk_multi`) in the row-invariant buckets: no end-to-end gain from 3 rows, capped at 2 (27B FP8 / Q8_0 f32, RTX PRO 6000) (2026-11-30)
 
@@ -28217,4 +28249,66 @@ SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplig
 SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -method Sharplight.Vulkan.Tests.BenchTests.Bmm -showLiveOutput
 bench/results/s246/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl
 ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda [--fast-precision] --profile
+```
+
+## 247. Convolutions read channel concatenations from their parts (#465): raft-large's 48 ConvGRU copies per pass are gone, 73 -> 25 concat launches, strict GPU time -1.2 % (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Follow-up of §228. raft-large's ConvGRU builds `cat([h, x])` (read by convz and convr) and `cat([r*h, x])` (read by convq) twice per
+refinement step (convgru1, 1x5 taps; convgru2, 5x1 taps). x is `/update_block/Concat_output_0` (256 channels x 65 x 120, 8 MB), itself a
+concatenation, and all four read it. §226's slices computed every `h` half in place, but x can be a slice of at most one of them, so the
+other parts were copied: 4 copies per step, 48 per pass.
+
+Now (`GraphLowerer.ConvConcatInputs.cs`): `PlanConvConcatInputs` finds channel concatenations of two f32 parts that only convolutions read,
+as input 0. The first part must have a multiple of 8 channels, and every reader must lower on conv_cm (`ConvMatrixReadsParts`: one group,
+not channels-last, depthwise or narrow, a matrix form for the shape). Such concatenations get no launch and no memory. Their parts live
+until the last conv reader. conv_cm reads channels below `X2_C0` from `p.x` and the rest from `p.x2` (strides `X2S_*`). A tap-major
+8-channel item picks its part once; the other forms pick per value (`XLOAD`). A conv whose lowering leaves conv_cm anyway copies the
+concatenation into a scratch tensor of its own (`LowerConvOnMaterializedConcat`). Profile rows of such convs read `cm parts`.
+`SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1` restores the copies. The products are unchanged: same values, same order, so outputs are
+bit-identical (same worst RMS on every model below).
+
+### 247.1 raft-large profile (`ONNXBENCH_PROFILE_TOP=200 ... --profile`, 3 passes, `bench/results/s247/*-profile-strict.table`)
+
+| rows | main | branch |
+|---|---|---|
+| concat launches (3 passes) | 219, 2.70 ms | 75, 1.17 ms |
+| the 384 -> 128 ConvGRU convs (gemm + reduce) | 30.8 ms | 30.0 ms |
+| GPU time (sum) | 112.55 ms | 110.54 ms |
+
+Per pass the concatenations cost 0.90 -> 0.39 ms. The convs got 2-3 % faster too: x is now read from the buffer its producers just
+wrote, where it was read from a fresh copy before. The 25 launches left per pass are 12 correlation lookups along axis 3, 11 unaligned
+2-channel flow slices and 2 graph inputs (#538).
+
+### 247.2 Models (`bench/results/s247/ab.sh`, `ab.jsonl`: main vs branch interleaved, 2 rounds, 30 runs, b1, strict, GPU ms min)
+
+| model | main | branch | parity |
+|---|---|---|---|
+| raft-large | 34.46 / 34.52 | 34.03 / 34.11 (0.988x) | ok, worst rms 0.0227 both |
+| yolov8n | 0.936 / 0.936 | 0.937 / 0.936 | ok |
+| convnext-tiny | 1.130 / 1.130 | 1.132 / 1.132 | ok |
+| yolov10n | 0.929 / 0.928 | 0.927 / 0.929 | ok |
+| segformer-b0 | 2.013 / 2.013 | 2.009 / 2.010 | ok |
+| mobilenetv2-12 | 0.343 / 0.342 | 0.342 / 0.342 | ok |
+| resnet50-v1-12 | 0.776 / 0.776 | 0.776 / 0.774 | ok |
+| openunmix-vocals | 3.759 / 3.762 | 3.756 / 3.756 | ok |
+| maskrcnn-12 (photo) | 14.92 / 14.93 | 14.96 / 14.94 | ok |
+
+raft-large wall time 37.63 / 38.31 -> 37.29 / 37.36 ms. Under fast precision on CUDA raft's convs run channels-last conv_cl, which
+does not take parts yet, so nothing changes there (22.25 -> 22.25 ms, #537).
+
+### 247.3 Tests
+
+`ConvConcatInputTests` (Vulkan.Tests; checked with `SHARPLIGHT_TEST_PROVIDER=cuda`) runs a ConvGRU step shaped like RAFT's on batches
+3, 3 and 1 of a symbolic batch against the CPU oracle. It also covers a second part that is a strided channel slice of a wider tensor,
+and 32 + 98 channels, where the per-value tap-major path runs. It asserts that `cm parts` launches run. On a device without matrix
+features the concatenations stay. A kernel mutation (wrong channel offset in the second part) makes it fail. `ConvConcatInputCodeTests`
+compiles conv_cm with `X2_C0` to SPIR-V and CUDA C++ without a device: split f16 with 8-channel items, split f16 stepped per value, and
+bf16 x 6. Vulkan was not run: this host has no NVIDIA Vulkan ICD (#531).
+
+### 247.4 Reproduce
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.ConvConcatInputTests -class Sharplight.Vulkan.Tests.ConvConcatInputCodeTests
+bench/results/s247/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl
+ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --profile
 ```

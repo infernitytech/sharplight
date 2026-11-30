@@ -4949,7 +4949,7 @@ One early run took the Vulkan rows on an RTX 4090 (F16 matrices): MaxSim within 
 0.999998. CUDA was not run. ColPali / ColQwen2: section 35.2. Not done yet (follow-up issues): the Studio Search page with
 ColBERT / SPLADE indexes, HTTP endpoints for multi-vector and sparse embeddings, and DistilBERT / ModernBERT SPLADE models (opensearch inference-free sparse, linkup-sparseup).
 
-### 35.1 More sparse models and a CUDA run (2026-11-30, issue #223)
+### 35.1 More sparse models, CUDA and NVIDIA Vulkan runs (2026-11-30, issues #223, #444)
 
 - DistilBERT (`distilbert`, `DistilBertForMaskedLM` / `DistilBertModel`) imports as `encoder` (`transformer.layer.N.attention.q_lin` ...,
   `vocab_transform` / `vocab_layer_norm` / `vocab_projector` as the MLM head). RoBERTa / XLM-R `lm_head.*` (always GELU) and ModernBERT's
@@ -4976,7 +4976,25 @@ CPU and CUDA (RTX PRO 4500, `SHARPLIGHT_TEST_PROVIDER=cuda`) against sentence-tr
 | Linkup-Platform/linkup-sparseup-embed-v2 | ModernBERT, shift / top-12 / fold, prompts | 3e-5 (queries 3e-5) | 0.0090 (0.999999) | identical |
 
 #26's models on CUDA (same run): colbertv2.0 MaxSim within 0.0028, answerai-colbert-small 0.0003, GTE-ModernColBERT 0.0002, the two SPLADE
-models' weights within 0.0020, min cosine ≥ 0.999999. NVIDIA Vulkan was not run here (68a2a82ba96a's NVIDIA ICD does not initialize).
+models' weights within 0.0020, min cosine ≥ 0.999999. NVIDIA Vulkan was not run there (68a2a82ba96a's NVIDIA ICD does not initialize).
+
+NVIDIA Vulkan (#444, RTX PRO 6000, driver 610.57.04, `SHARPLIGHT_VK_DEVICES=1`; two runs with identical summaries) and CUDA on the same GPU:
+28 of 28 cases pass on both, so the per-position `TopK` over the 50K vocabulary works on Vulkan. Queries through a Router's static table
+are read on the host (1e-5). Max error (MaxSim for ColBERT, weights for sparse; larger of documents / queries), min cos in parentheses:
+
+| Model | Vulkan | CUDA |
+|---|---|---|
+| opensearch-neural-sparse-encoding-doc-v3-distill | 0.0009 (0.999999) | 0.0010 (0.999999) |
+| opensearch-neural-sparse-encoding-doc-v2-mini | 0.0010 (0.999999) | 0.0011 (0.999999) |
+| opensearch-neural-sparse-encoding-multilingual-v1 | 0.0020 (0.999998) | 0.0026 (0.999999) |
+| granite-embedding-30m-sparse | 0.0019 (0.999999) | 0.0022 (0.999999) |
+| splade-ettin-encoder-17m-gooaq | 0.0105 (0.999997) | 0.0089 (0.999997) |
+| linkup-sparseup-embed-v2 | 0.0088 (0.999999) | 0.0088 (0.999999) |
+| splade-cocondenser-ensembledistil | 0.0023 (0.999997) | 0.0018 (0.999999) |
+| Splade_PP_en_v1 | 0.0026 (1.000000) | 0.0034 (1.000000) |
+| colbertv2.0 | 0.0020 (0.999998) | 0.0019 (0.999998) |
+| answerai-colbert-small-v1 | 0.0004 (1.000000) | 0.0003 (1.000000) |
+| GTE-ModernColBERT-v1 | 0.0003 (1.000000) | 0.0003 (1.000000) |
 
 ### 35.2 Visual late interaction: ColPali and ColQwen2 (2026-11-30, issue #221)
 

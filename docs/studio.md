@@ -380,7 +380,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   21.8 GiB at 32K and 29.3 GiB at 128K (24.1 GiB with q8_0): on a 32 GB card 128K fits with either cache type, tightly with f16.
   Measured on CUDA (RTX PRO 4500, #187, `SizingRealModelTests` with `SHARPLIGHT_STUDIO_GPU_SIZING=1 SHARPLIGHT_TEST_PROVIDER=cuda`): the
   loaded model holds 21.0 / 28.5 / 23.3 GiB, below the estimate by 0.8 GiB each; the device's used memory (CUDA context included) is
-  21.9 / 29.4 / 24.2 GiB. (The earlier 23.8 / 31.6 / 26.2 GiB were estimated with the 512-row bound.)
+  21.9 / 29.4 / 24.2 GiB. On Vulkan (RTX PRO 6000, #441, `SHARPLIGHT_STUDIO_GPU_SIZING=1 SHARPLIGHT_TEST_PROVIDER=vulkan`, with
+  `SHARPLIGHT_VK_DEVICES` naming the discrete GPU when an integrated one is listed first): 21.1 / 28.6 / 23.3 GiB, 0.7 GiB below the
+  estimate each; the process's device heap usage (`VK_EXT_memory_budget`) is 21.5 / 29.0 / 23.8 GiB, and nvidia-smi counts
+  21.8 / 29.3 / 24.1 GiB for the process (driver context included; 0.01 and 0.06 GiB above the estimate at 128K f16 and q8_0). (The earlier 23.8 / 31.6 / 26.2 GiB were estimated with the 512-row bound.)
 
   **Memory figures.** Every fit estimate (load panel, Discover's verified list, Hub search and feed) reads the devices' live figures
   through one shared watch (`DeviceMemoryWatch`): free memory with other applications' use taken off, the memory Studio could hold once
@@ -1190,7 +1193,7 @@ packages in both themes.
   per graph.
 - **Fit estimates.** The load panel's estimate is the engine's own, but free memory can change before the load (other
   applications; the figures are read again every 5 seconds while the panel is open). Its activation figure is the engine's upper bound
-  for the prompt batch (one logits row for a single-sequence session, 1.1 GiB for Gemma 4 31B at 512 rows, of which a CUDA load holds 0.3 GiB (#187); a row per slot and draft
+  for the prompt batch (one logits row for a single-sequence session, 1.1 GiB for Gemma 4 31B at 512 rows, of which a load holds 0.3 GiB on CUDA (#187) and 0.4 GiB on Vulkan (#441); a row per slot and draft
   token with several slots). Download badges are approximate: they know the file sizes and, where readable, the attention dimensions, not
   the exact graph. The feed's memory figures are the single-sequence session's (window rings for sliding-window layers) in packages built
   after #30; older packages carry the plain graph's (a row per position in every cache), which overstates sliding-window models (Gemma 4,

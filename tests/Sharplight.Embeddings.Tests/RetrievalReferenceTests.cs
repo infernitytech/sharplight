@@ -24,7 +24,7 @@ public class RetrievalReferenceTests
         // DistilBERT + Router (inference-free SparseStaticEmbedding queries, double log1p).
         { "opensearch-neural-sparse-encoding-doc-v3-distill", "hf", "cpu" }, { "opensearch-neural-sparse-encoding-doc-v3-distill", "hf", "vulkan" },
         { "opensearch-neural-sparse-encoding-doc-v3-distill", "slm", "cpu" },
-        { "opensearch-neural-sparse-encoding-doc-v2-mini", "hf", "cpu" },
+        { "opensearch-neural-sparse-encoding-doc-v2-mini", "hf", "cpu" }, { "opensearch-neural-sparse-encoding-doc-v2-mini", "hf", "vulkan" },
         { "opensearch-neural-sparse-encoding-multilingual-v1", "hf", "cpu" }, { "opensearch-neural-sparse-encoding-multilingual-v1", "hf", "vulkan" },
         // RoBERTa lm_head.
         { "granite-embedding-30m-sparse", "hf", "cpu" }, { "granite-embedding-30m-sparse", "hf", "vulkan" },
