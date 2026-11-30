@@ -1,3 +1,5 @@
+using Sharplight.ModelFeed;
+
 namespace Sharplight.FeedTool;
 
 /// <summary>
@@ -32,6 +34,11 @@ internal sealed record FeedOverlay
 
         return null;
     }
+
+    /// <summary>The overlay's ratings of a published package, or <see langword="null"/>.</summary>
+    /// <param name="manifest">The package's manifest.</param>
+    /// <returns>The ratings.</returns>
+    public PackageRatings? RatingsOf(PackageManifest manifest) => For(manifest.EffectiveGroup?.Id ?? manifest.Id, manifest.Id)?.Ratings;
 
     /// <summary>
     /// The overlay of one package: its own entry over its model's (summary, server, languages and each rating field when the package sets them, dependencies of

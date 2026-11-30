@@ -81,6 +81,30 @@ public sealed class FeedToolTests
     }
 
     [Fact]
+    public void Overlay_RatesPublishedPackages_ByGroupAndId()
+    {
+        var overlay = Overlay();
+        PackageManifest Published(string entry, string variant) => new()
+        {
+            Id = $"{entry}.{variant}",
+            Version = "1.0.0",
+            Provenance = new PackageProvenance { CatalogEntry = entry, CatalogVariant = variant },
+        };
+
+        var rated = Published("gpt-oss-120b", "mxfp4-gguf");
+        Assert.Equal(80, overlay.RatingsOf(rated)?.Quality);
+        Assert.Equal(PackageSpeedRatings.VeryFast, overlay.RatingsOf(Published("whisper-tiny", "q5-1-whispercpp"))?.Speed);
+        Assert.Null(overlay.RatingsOf(Published("not-in-the-overlay", "q4")));
+
+        // Ratings alone are no reason for a new version: listings take them from the overlay.
+        Assert.True(VersionPlanner.SameMetadata(rated, rated with { Ratings = overlay.RatingsOf(rated) }));
+
+        // Every model of the overlay is a catalog entry (a typo would leave it unrated).
+        var entries = Catalog().Entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
+        Assert.All(overlay.Models.Keys, id => Assert.Contains(id, entries));
+    }
+
+    [Fact]
     public void Manifest_ComesFromCatalogEntryAndOverlay()
     {
         var entry = Catalog().Entries.Single(candidate => candidate.Id == "whisper-tiny");

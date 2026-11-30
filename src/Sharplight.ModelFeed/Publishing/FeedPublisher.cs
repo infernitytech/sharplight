@@ -271,7 +271,7 @@ public sealed class FeedPublisher
                 Publisher = manifest.Publisher,
                 License = manifest.License,
                 Model = manifest.Model,
-                Ratings = manifest.Ratings,
+                Ratings = ListedRatings(manifest, options),
                 Requirements = manifest.Requirements,
                 Verification = manifest.Verification is { } verification ? verification with { PackageCheck = null } : null,
                 Dependencies = manifest.Dependencies,
@@ -387,6 +387,23 @@ public sealed class FeedPublisher
         {
             throw new FeedFormatException($"{label}: bits per weight {bits} is out of range.");
         }
+    }
+
+    // The options' ratings over the manifest's, or null when neither rates the package.
+    private static PackageRatings? ListedRatings(PackageManifest manifest, FeedPublishOptions options)
+    {
+        if (options.Ratings?.Invoke(manifest) is not { } current)
+        {
+            return manifest.Ratings;
+        }
+
+        if (current.Validate() is { } problem)
+        {
+            throw new FeedFormatException($"{manifest.Id}: {problem}.");
+        }
+
+        var ratings = current.Over(manifest.Ratings);
+        return ratings.IsEmpty ? null : ratings;
     }
 
     private static void RequireValidRatings(PackageManifest manifest, string label)

@@ -20,4 +20,10 @@ public sealed record FeedPublishOptions
     /// package exists once on disk. The staging folder keeps its manifest; a failed publish leaves the file where it was.
     /// </summary>
     public bool MovePackageFiles { get; init; }
+
+    /// <summary>
+    /// Current ratings of a package (by its manifest) for the listing: each field set here wins over the manifest's own, so ratings can be
+    /// added or changed by indexing again, without new package versions. <see langword="null"/> lists the manifests' ratings.
+    /// </summary>
+    public Func<PackageManifest, PackageRatings?>? Ratings { get; init; }
 }
