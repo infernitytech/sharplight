@@ -25645,3 +25645,54 @@ one long row (k = 300 of 8400 and of 24000) take ~30 µs each on a single workgr
 
 Apply the patch with `git apply bench/results/s213/conv-cm-db-xmax.patch`. In the patch, `CM_DB` is on by default on CUDA
 (`SHARPLIGHT_CONV_CM_DB=0` off, `=1` on Vulkan too, which was not measured), and `SHARPLIGHT_CONV_CM_XMAX=1` enables the tiles of 213.3.
+
+## 214. One launch for biased q / k / v at one row (MULTI_BIAS `matvec_sk_multi`; Qwen2.5-7B Q8_0 q + k + v 30.2 → 24.1 µs per layer, Qwen2.5-1.5B 15.2 → 10.5 µs; serialized steps -1.1 / -1.3 %, concurrent lanes unchanged; outputs bit-identical) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Follow-up of §116.2 (#60). There, q / k / v with a bias row kept three fused-bias split-K matvecs at one row (`LowerMatMulBias`: the bias
+added in the store). These launches are now recorded per group (`MultiGemmGroup.BiasMatvecParts`) and replaced by one `matvec_sk_multi`
+launch compiled with `MULTI_BIAS`. Each member keeps the split, rows per workgroup and fma chain of its own launch and adds its bias row
+(`p.mb<i>`) after the partial sums, as `matvec_sk` with `BIAS` does, so every output is the member's own launch's bit for bit
+(`SHARPLIGHT_MULTI_MATVEC=0` keeps the three). The 2-8-row (row-invariant bucket) columns of the multi form came with #156, §215.
+The non-invariant 2-8-row steps run the skinny GEMM / plain matvec and are not covered (see 214.3).
+
+Also fixed: under `RowInvariantRows` the fused-bias single-row matvec used the plain dot8 sum where it computes one row per workgroup
+(N < 1024: Qwen2.5's k / v). The 2-8-row buckets use the explicit fma chain, so the k / v rows of verification steps differed from
+single-row steps in the last bit. On CUDA `RowInvarianceTests.SharedInputBiasMatMul` failed at the 512 / 256-wide members for f32, f16,
+bf16, Q8_0 and FP8, with and without the multi form. The fused-bias launch now takes `MV_FMA_CHAIN` in row-invariant compiles too.
+
+Machine: RTX PRO 4500 Blackwell (32 GB), driver 595.112.07, CUDA provider (this machine's Vulkan ICD does not initialize). Raw data and
+script: `bench/results/s214` (`run.sh`).
+
+### 214.1 Per-kernel minima (one-stream profile, `SHARPLIGHT_CUDA_PROFILE=1 --bench 64`)
+
+| model | q + k + v fused-bias (µs) | MULTI_BIAS multi (µs) | launches per step | decode profile GPU time, 64 steps |
+|---|---:|---:|---:|---:|
+| Qwen2.5-7B-Instruct Q8_0 (GGUF) | 19.2 + 5.5 + 5.5 = 30.2 | 24.1 | 313 → 257 | 681.2 → 663.4 ms (-2.6 %) |
+| Qwen2.5-1.5B-Instruct (bf16 checkpoint, f16 weights) | 8.6 + 3.3 + 3.3 = 15.2 | 10.5 | 313 → 257 | 324.5 → 312.5 ms (-3.7 %) |
+
+### 214.2 Whole steps
+
+BatchBench, 2 slots, 1 row, depth 256, greedy, 300 reps, GPU ms min, three alternated pairs, multi → `SHARPLIGHT_MULTI_MATVEC=0`:
+
+| model | concurrent lanes (default) | `SHARPLIGHT_CUDA_CONCURRENT=0` | CLI `--bench 64` GPU ms/step best |
+|---|---|---|---|
+| Qwen2.5-7B Q8_0 | 9.71 / 9.72 / 9.71 vs 9.73 / 9.74 / 9.73 (-0.2 %) | 9.71 / 9.74 / 9.73 vs 9.83 / 9.85 / 9.84 (-1.1 %) | 9.69 / 9.67 / 9.70 vs 9.69 / 9.69 / 9.69 |
+| Qwen2.5-1.5B | 4.19 / 4.19 / 4.18 vs 4.18 / 4.18 / 4.18 | 4.19 / 4.18 / 4.19 vs 4.24 / 4.24 / 4.24 (-1.3 %) | 4.14 vs 4.14 (all six) |
+
+As in §116.2, the concurrent lanes already run k and v beside q, so the default batched path gains little. Serialized steps gain about
+the launches saved.
+
+Checks (both models, CUDA): the logits of a one-token prompt (a one-row pass) are bitwise identical with and without the multi form, and so
+is the greedy text of 200 tokens (`text_*.txt`). `MatMulEpilogueTests.SharedInputSingleRowMatchesSeparate` compares q / k / v with and
+without bias rows in one graph against each projection compiled alone, bit for bit (f16 / bf16 / f32 / Q8_0, gpt-oss-20b and Qwen2.5
+shapes, a width of 1,101). With the bias add broken on purpose it fails for every biased case, so the launch is exercised.
+
+Tests (CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`, `-maxThreads 4`): `Sharplight.Vulkan.Tests` classes RowInvarianceTests,
+MatMulEpilogueTests, FusionTests, MatMulTests, SkinnyGemmTests, DualGemmTests and MoeTests: 686, 0 failed.
+
+### 214.3 Not covered
+
+* Vulkan: not measured here (no working ICD on this machine). The kernel is the same Slang source as on CUDA (follow-up issue).
+* FP8 projections with bias rows: their single rows do not take the fused-bias f32 matvec, so the MULTI_BIAS form does not serve them.
+* Non-row-invariant 2-8-row steps: the members run the skinny GEMM, or the `matvec` / `matvec_sk` fallback of `MatvecVariants` with
+  per-member kernels (`matvec` above 2048 rows), so the multi form does not serve them either.

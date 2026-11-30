@@ -1,0 +1,11 @@
+--- rendered prompt ---
+<|im_start|>system
+You are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>
+<|im_start|>user
+Explain how a heat pump works.<|im_end|>
+<|im_start|>assistant
+
+-----------------------
+A heat pump is a device that transfers heat from a low-temperature source to a high-temperature sink. It works by using a refrigerant that absorbs heat from the low-temperature source and then releases it to the high-temperature sink. The refrigerant is circulated through a series of coils and pipes, which are connected to the low-temperature source and the high-temperature sink.
+The heat pump works by using a refrigerant that absorbs heat from the low-temperature source and then releases it to the high-temperature sink. The refrigerant is circulated through a series of coils and pipes, which are connected to the low-temperature source and the high-temperature sink. The refrigerant absorbs heat from the low-temperature source and then releases it to the high-temperature sink, which is typically a warm air or water source.
+The heat pump works by using a refrigerant that absorbs heat from the low-temperature source and then releases it to the high-temperature sink. The refrigerant
