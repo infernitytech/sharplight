@@ -323,11 +323,11 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   - phi-3.5 q4f16 decode at 1.04x of ORT CUDA on the RTX PRO 4500 (0.83-0.85x on an RTX 4090, §120): the f32-activation
     Q4_0 matvec reads about 520 GB/s; f16 MultiHeadAttention does not take the fused attention (f32 only);
   - strided concatenation slices from Resize (batch-strided) and plain fused elementwise kernels (any outer strides, §120)
-    only: convs / GEMMs would need an output batch stride;
+    only: convs / GEMMs would need an output batch stride (#424);
   - convnext b8 1.5x strict (low-K GEMMs, split-K reductions); raft 1.25x strict / 1.04x fast (SIMT bmm for the
-    correlation volume, about 290 small concats);
-  - `fes` for head sizes above 64; a compute-unit query (VK_NV_shader_sm_builtins / VK_AMD_shader_core_properties)
-    instead of the per-device-type `ConcurrentWorkgroups`;
+    correlation volume, about 290 small concats; #425);
+  - `fes` serves head sizes up to 256 and `ConcurrentWorkgroups` comes from the compute-unit query (§210, #73); not yet timed
+    on an integrated GPU or Vulkan discrete GPUs (#427);
   - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; CPU vit b8 1.03x of ORT CPU after the
     L2-blocked GEMM on prepacked weights (§152; Faster / Mask R-CNN on the CPU now 0.86 / 0.98x, vit b1 1.00x, resnet50 b8 0.95x).
 - **Sharplight Studio**: desktop app (Avalonia) for model search, download, conversion, chat and serving.

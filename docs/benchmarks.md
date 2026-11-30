@@ -25142,3 +25142,55 @@ SPIR-V, CUDA C++ and Metal without a device) and `ChunkedScanModelTests` on rwkv
 vs 16-row steps, max |logit diff| 0.16 at logit scale 49, where both runs token by token differ by 0.32 (the Q4_K batching); greedy
 text of a 782-token prompt unchanged. All on CUDA; this host has no working Vulkan driver, so the Vulkan numbers and Vulkan test runs
 are a follow-up. Raw data: `bench/results/s207/`.
+
+## 210. `fes` for head sizes above 64; `DeviceInfo.ConcurrentWorkgroups` from the compute-unit query (vit-base b1 / b8 SIMT GEMMs -3.5 / -5.4 %, other ONNX models unchanged) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #73, ONNX leftovers of #7 (docs/roadmap.md open gaps). Items 1 and 2 of that issue (conv / GEMM stores with an output batch
+stride, raft-large) are #424 and #425.
+
+### 210.1 `fes` above head size 64
+
+The f32 encoder flash kernel for devices without matrix units (§31) held one query per thread, so head sizes above 64 kept the
+per-(head, query) kernel. It now runs `FS_DS` adjacent lanes per query: 1 up to 64 (the old kernel, unchanged), 2 up to 128, 4 up to 256.
+Each lane holds D / FS_DS of the scaled query and DV / FS_DS of the output accumulators (at most 16 float4s each); a key's partial
+products are summed across the lanes by xor shuffles (`WaveReadLaneAt(v, lane ^ s)`, the same tree on every lane), so the softmax
+state stays per lane without exchange. Above D + DV = 256 the K / V tiles hold 16 keys instead of 32 (32 KiB of shared memory). Several
+lanes per query need subgroup operations and a subgroup of at least `FS_DS` lanes (`SimtEncoderFlash`).
+
+Checked on CUDA (the same Slang kernel through NVRTC, matrix features disabled by the test): `FullAttentionTests.WithoutMatrixUnits`
+now covers D = 80, 96, 128, 160 and 256 (masks per key and per query, cross attention, batched, key ranges at 1500 rows) at
+5e-6 against the CPU oracle; the kernel dumps confirm `fes` with `FS_DS=2 / 4` serves them. `SimtEncoderFlashCodeTests` compiles the
+wide forms to SPIR-V, CUDA C++ and Metal without a device. This host has no working Vulkan driver, so the timing on an integrated
+GPU (the case `fes` exists for) is a follow-up (#427).
+
+### 210.2 `ConcurrentWorkgroups` from the compute units
+
+`DeviceInfo.ConcurrentWorkgroupsOf(units, threadsPerUnit)` = units x (resident threads per unit / 256). Vulkan takes both from
+VK_NV_shader_sm_builtins (`shaderSMCount`, `shaderWarpsPerSM` x 32) or VK_AMD_shader_core_properties (CUs, SIMDs x wave slots x
+wave size; RADV reports it for integrated GPUs too) and keeps the old per-type value (integrated / CPU 64, else 0) where the driver
+reports neither (MoltenVK, Intel, llvmpipe). CUDA takes `MULTIPROCESSOR_COUNT` x `MAX_THREADS_PER_MULTIPROCESSOR` (offline profiles:
+the compute capability's table, `CudaKnownGpus.ThreadsPerMultiprocessor`). RTX PRO 4500: 82 x 1536 / 256 = 492 (before: 0).
+
+The hint feeds the SIMT GEMM's split-K target (1024 when unknown), the conv / bmm tilings (min(480, hint), counted in 256-thread
+units) and `gemm_wide` from 128 rows on small devices. That last rule was "any known hint below 1024", which on the RTX PRO 4500
+sent vit-base's [768 → 768] at 197 rows to the 128 x 128 tile: 18.6 → 24.0 µs per launch, vit b1 strict +2.6 % (`ab2.txt`,
+profiles `prof_*.txt`). It is now limited to hints up to 128 (`SimtSmallDeviceWorkgroups`; integrated GPUs and small discrete ones).
+
+A/B with `SHARPLIGHT_CONCURRENT_WORKGROUPS=0` (the old discrete default) against the derived 492, `bench/onnx/OnnxBench ... cuda
+--runs 40`, GPU min ms (median in the raw files), same build, interleaved:
+
+| model | batch | strict | `--no-split-f16` (SIMT GEMM) | fast |
+|---|---|---|---|---|
+| resnet50 | 1 | 0.772 / 0.772 | 0.944 / 0.944 | 0.608 / 0.603 |
+| resnet50 | 8 | 3.192 / 3.191 | 4.553 / 4.537 | 2.122 / 2.126 |
+| mobilenetv2 | 1 | 0.342 / 0.342 | 0.334 / 0.334 | 0.315 / 0.315 |
+| mobilenetv2 | 8 | 0.770 / 0.773 | 0.804 / 0.802 | 0.602 / 0.603 |
+| vit-base | 1 | 2.226 / 2.223 | 2.973 / 2.869 (-3.5 %) | 1.031 / 1.032 |
+| vit-base | 8 | 9.352 / 9.355 | 13.589 / 12.852 (-5.4 %) | 4.298 / 4.294 |
+| yolov10n | 1 | 0.995 / 0.995 | 1.228 / 1.228 | 0.844 / 0.842 |
+
+(old / derived; the vit and mobilenetv2 b8 fast cells are from the rerun after the `gemm_wide` fix, `ab3.txt`, the others from `ab1.txt`
+whose only change from the fix is vit's strict cell; mobilenetv2 b8 fast moved ±3 % between runs on both settings. yolov10n has a fixed
+batch of 1; the "fast" cells fail parity against the strict references by design.) The tensor-core paths do not read the hint; the
+SIMT GEMM gains from the smaller split-K target. Vulkan discrete GPUs (RTX 4090: 128 x 1536 → 768; RTX PRO 6000: 188 x 1536 → 1128) and
+integrated RADV GPUs (whose hint moves off 64) are not measured here: follow-up #427. Raw data: `bench/results/s210/`.
