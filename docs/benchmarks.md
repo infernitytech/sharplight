@@ -25396,7 +25396,7 @@ within 2 % of the spread (193 same top-1). Minimum kernel time per layer (µs), 
 | 2048 | 570 | 271 + 104 + 76 = 452 | 114 |
 | 8192 | 2232 | 1028 + 440 + 374 = 1842 | 438 |
 
-BV 8 stays the Vulkan default: its scan is faster up to 2048 rows and equal at 8192 (both providers' clocks step between two
+BV 8 stays the Vulkan default: its scan is faster up to 2048 rows and equal at 8192 (the GPU's clocks step between two
 states on this desktop, so kernel times come in two clusters ~5 % apart; the table takes the faster one). BV 16 wins only on CUDA.
 
 The profiler (timestamps around every launch) overstates the chunked form's cost, and by a different amount per model: on
