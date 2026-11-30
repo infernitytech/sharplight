@@ -26534,7 +26534,7 @@ PplBench `--seq 1024 --tokens 4096 --text docs.txt` (`cat docs/*.md` at 14e4cd2d
   package (≤ 0.01 % except q5_k / q4_k). The default CPU's 8-bit activation rounding (int-dot rows and the int GEMM) adds up to 0.5 %
   on the small SmolLM2 (q8_0 14.575 against 14.500), 0.2 % on Qwen3-0.6B. CUDA's decode matvecs (also 8-bit activations for the
   quantized formats) move SmolLM2 q5_0 / q4_k / q4_0 by 0.4 % / 0.3 % / 0.2 % from its prompt path; the same rounding.
-* Not measured: NVIDIA Vulkan (the ICD does not initialize in this container; follow-up #452). Llama-3.2-1B is not on this machine, so
+* Not measured: NVIDIA Vulkan (the ICD does not initialize in this container; measured in §255, #452). Llama-3.2-1B is not on this machine, so
   #44's CPU numbers were not repeated on it.
 
 Raw logs, quantize logs and the scripts: bench/results/s220.
@@ -28719,3 +28719,46 @@ cold run was repeated without the timing code on unchanged main: 89.9 s.
 
 A save of the 247 MB blob takes about 315 ms, 51 ms of it in `vkGetPipelineCacheData` and the rest hashing, copying and writing.
 A cold run killed (SIGKILL) after 33 s left a valid 32 MB blob written about a second before. Not measured: MoltenVK.
+
+## 255. Re-quantized packages (§220) on NVIDIA Vulkan: every type compiles, runs and agrees with the CPU and CUDA, prompt path within 0.03 % (RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+
+#452, the Vulkan half of §220. Same packages, text (`cat docs/*.md` at 14e4cd2d) and PplBench settings (`--seq 1024 --tokens 4096`) on fedora-blackwell
+(driver 610.57.04, Ryzen 9 9950X), engine code of main 7ccbf78a. All columns are from this machine. `c1024` / `c32` are prompt steps (GEMMs), `c1` /
+`c6` / `c8` the decode matvecs. CPU f32 = `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=. SHARPLIGHT_CPU_INT_GEMM=0`. Perplexity:
+
+| model, type | CPU c1024 | CPU f32 c1024 | Vulkan c1024 | Vulkan c32 | Vulkan c1 | Vulkan c6 | Vulkan c8 | CUDA c1024 | CUDA c1 | CUDA c6 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-0.6B q8_0 | 18.1779 | 18.2169 | 18.2166 | 18.2161 | 18.1696 | 18.2171 | 18.2172 | 18.2168 | 18.2166 | 18.2168 |
+| q6_k | 18.2931 | 18.3115 | 18.3084 | 18.3079 | 18.2955 | 18.2865 | 18.3277 | 18.3215 | 18.3019 | 18.3078 |
+| q5_k | 18.7187 | 18.7111 | 18.7108 | 18.7097 | 18.6902 | 18.6964 | 18.7315 | 18.7131 | 18.7169 | 18.7097 |
+| q5_1 | 19.2991 | 19.3039 | 19.3040 | 19.3042 | 19.3036 | 19.3055 | 19.3049 | 19.3045 | 19.3038 | 19.3053 |
+| q5_0 | 18.6111 | 18.5895 | 18.5896 | 18.5895 | 18.6034 | 18.6033 | 18.5960 | 18.5896 | 18.6085 | 18.6058 |
+| q4_k | 21.3544 | 21.3362 | 21.3355 | 21.3353 | 21.3724 | 21.3792 | 21.3506 | 21.3700 | 21.3946 | 21.3352 |
+| q4_1 | 21.0454 | 20.9926 | 20.9942 | 20.9934 | 20.9930 | 20.9939 | 20.9937 | 20.9944 | 20.9927 | 20.9930 |
+| q4_0 | 20.5234 | 20.5069 | 20.5064 | 20.5071 | 20.4758 | 20.4935 | 20.4701 | 20.5066 | 20.4980 | 20.4897 |
+| f16 | 18.2157 | 18.2157 | 18.2162 | 18.2164 | 18.2159 | 18.2154 | 18.2160 | 18.2157 | 18.2157 | 18.2155 |
+| bf16 | 18.2158 | 18.2158 | 18.2164 | 18.2156 | 18.2158 | 18.2162 | 18.2160 | 18.2159 | 18.2159 | 18.2157 |
+| SmolLM2-135M q8_0 | 14.5541 | 14.5000 | 14.4997 | 14.4997 | 14.5633 | 14.5237 | 14.5333 | 14.5000 | 14.5002 | 14.5220 |
+| q6_k | 14.6064 | 14.5808 | 14.5805 | 14.5805 | 14.6229 | 14.5838 | 14.5855 | 14.5809 | 14.5758 | 14.5904 |
+| q5_k | 15.4502 | 15.4357 | 15.4379 | 15.4372 | 15.4562 | 15.4525 | 15.4469 | 15.4481 | 15.4497 | 15.4563 |
+| q5_1 | 15.5044 | 15.4821 | 15.4836 | 15.4836 | 15.4823 | 15.4832 | 15.4832 | 15.4837 | 15.4819 | 15.4839 |
+| q5_0 | 16.1714 | 16.1121 | 16.1134 | 16.1134 | 16.1694 | 16.1603 | 16.1769 | 16.1126 | 16.1791 | 16.1791 |
+| q4_k | 16.7707 | 16.7247 | 16.7204 | 16.7217 | 16.7843 | 16.7789 | 16.7799 | 16.7310 | 16.7819 | 16.7819 |
+| q4_1 | 19.0436 | 18.9730 | 18.9741 | 18.9741 | 18.9734 | 18.9733 | 18.9749 | 18.9742 | 18.9733 | 18.9737 |
+| q4_0 | 20.0004 | 20.0065 | 20.0062 | 20.0062 | 20.0868 | 20.0694 | 20.0289 | 20.0071 | 20.0453 | 20.0453 |
+| f16 | 14.4998 | 14.4998 | 14.5004 | 14.5004 | 14.5000 | 14.5007 | 14.5003 | 14.5008 | 14.4997 | 14.5003 |
+| bf16 | 14.4928 | 14.4928 | 14.4934 | 14.4934 | 14.4930 | 14.4935 | 14.4931 | 14.4924 | 14.4926 | 14.4930 |
+
+* No format failed: Gather of every table type, the same tables as tied vocab head, and the mixed K-quant packages (181 × q5_0 + 30 × q4_k,
+  181 × q5_1 + 30 × q5_k, 30 × q6_k) ran at 1, 6, 8, 32 and 1024 rows.
+* Vulkan's prompt path (c1024 and c32) is within 0.03 % of the CPU with f32 activations on every quantized package (largest: SmolLM2
+  q4_k 0.026 %), and f16 / bf16 within 0.01 % at every row count.
+* Vulkan's decode steps differ from the f32 CPU by up to 0.44 % on SmolLM2 (q8_0 c1) and 0.26 % on Qwen3-0.6B (q8_0 c1), above #452's 1e-3
+  expectation; CUDA's decode steps (up to 0.42 %) and the default CPU (up to 0.37 %) differ by as much. The cause is the int-dot matvecs' 8-bit
+  activations: with them off (`SHARPLIGHT_MMVQ_MAX_ROWS=0`) SmolLM2 q8_0 / q6_k / q5_k / q5_0 / q4_k / q4_0 and Qwen3 q6_k / q4_k / q4_0 are within
+  0.03 % at c1 and c6. `PplBench --exact-q8 1` (new; q8_0 single rows on the f32 matvec, CUDA's default) gives 18.2165 / 14.5001 at c1.
+  q5_1 and q4_1 decode is within 0.01 % as it is.
+* SmolLM2-135M.Q8_0.gguf: §220's numbers belong to the mradermacher / QuantFactory uploads (identical tensor data, 14.5000 on CUDA). The file
+  of the same name from prithivMLmods holds other weights (210 of 272 tensors differ) and reads 17.99 on every provider.
+
+Raw logs and scripts: bench/results/s255.
