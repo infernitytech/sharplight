@@ -695,6 +695,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   reads the logits through the softmax input's view (`SHARPLIGHT_NO_SOFTMAX_WSUM=1` off); RAFT's mask upsampling 6.4 → 0.24 ms per pass.
   Large bmm grids (≥ 2 x `TargetWorkgroups` 128 x 128 tiles) take 8 x 8 outputs per thread (`SHARPLIGHT_NO_BMM_LARGE_TILES=1` off).
   `ONNXBENCH_PROFILE_TOP=n` makes `OnnxBench --profile` print n kernel rows (default 40).
+- GPU TopK (#435, benchmarks §232): k > 16 on a subgroup device with k ≤ 1024 runs `topk_rows_sg` (one 11-bit radix pass; the k-th key's
+  bin and those above it, when they fit one item per thread, ranked by (key desc, index asc) through subgroup-sorted lists; else the
+  low radix passes and topk_rows' index-ordered collection). Rows are read strided (coalesced): contiguous per-thread chunks thrashed
+  L1 once shared memory grew. `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = portable `topk_rows`, `SHARPLIGHT_TOPK_SG_WG` = workgroup A/B;
+  `bench/results/s232/ptx_bench.cpp` times a dumped kernel's PTX alone. TopK profile rows show `[k of len]`.
 - Fast-precision convs on CUDA (#434, benchmarks §227): `MatrixPrecision.Fast` convs with f32 constant weights and CG % 8 == 0 run conv_cl's
   `SCALED` form (channels-last f16 items scaled per item by a power of two, exponent bytes in item planes [N][C/8][H][W], per-block rescale
   in the kernel; block within one subgroup by the B item mapping, so tiles need FragN / WarpsM in 1-4). Default on CUDA only
@@ -726,7 +731,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Single-row split-K matvecs on SPIR-V always take the chain (`SplitKMatvecChain`, #443): Blackwell's Vulkan compiler contracts the plain
   sum differently in `matvec_sk` and `matvec_sk_multi`, the RTX 4090's does not, so `SharedInputSingleRowMatchesSeparate` must also pass on Blackwell Vulkan.
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
-  int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6), f32 matvec on CUDA / Metal (faster there); true / false
+  int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6; RTX 4090: one row 2.5 % slower, 4 rows 12-13 % faster, §158.7), f32 matvec on CUDA / Metal (faster there); true / false
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.
   Every int-dot format whose single rows run `mmvq` needs its `add_chunk_fma` (explicit chunk sum, accumulation included) in mmvq.slang, and
   its row-invariant rows must stay within `IntDotMaxRows` (#440: Q4_0 / Q5_0 / zero-point formats lacked the former, Q8_0 at 5-8 rows on Vulkan

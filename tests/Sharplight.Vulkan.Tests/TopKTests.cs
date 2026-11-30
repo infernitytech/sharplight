@@ -21,6 +21,11 @@ public sealed class TopKTests
     [InlineData(128, 8, true, 1, true)]        // ... on the workgroup kernel
     [InlineData(300, 16, false, 1, true)]
     [InlineData(4100, 3000, true, 1, false)]   // k beyond the shared-memory sort: serial fallback
+    [InlineData(24000, 300, false, 2, false)]  // topk_rows_sg (#435): smallest
+    [InlineData(8400, 1024, true, 3, false)]   // k = its largest workgroup
+    [InlineData(5000, 77, true, 4, false)]     // odd k
+    [InlineData(100000, 300, true, 5, false)]  // shares beyond the registers: keys re-read from x
+    [InlineData(24000, 300, true, 6, true)]    // topk_rows on a long row
     public void Rows(int n, int k, bool largest, int seed, bool disableSubgroups)
     {
         var tg = new TG();
@@ -119,20 +124,54 @@ public sealed class TopKTests
             what: $"n={n} k={k} largest={largest} noSubgroups={disableSubgroups}", disabledFeatures: disableSubgroups ? s_noSubgroups : null);
     }
 
+    /// <summary>
+    /// Long rows on <c>topk_rows_sg</c> (#435) with few value levels, so the k-th key's 11-bit bin holds more elements than a workgroup
+    /// (its whole-row radix passes and ordered collection) or, with many levels, fewer (the collected bin ranked by key and index), plus
+    /// NaNs (largest) and signed zeros (equal): ties must resolve to the lower index, values must be bit-exact.
+    /// </summary>
+    [Theory]
+    [InlineData(24000, 300, true, 3f)]
+    [InlineData(24000, 300, false, 3f)]
+    [InlineData(8400, 300, true, 1000f)]
+    [InlineData(8400, 1000, false, 1000f)]
+    [InlineData(30000, 513, true, 64f)]
+    public void LongRowTies(int n, int k, bool largest, float levels)
+    {
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, n);
+        var outs = tg.B.Emit("TopK", [x], Attributes.From(("k", (long)k), ("axis", -1L), ("largest", largest)));
+        tg.B.Output("v", outs[0]);
+        tg.B.Output("i", outs[1]);
+        var data = Rnd.F(2L * n, 19).Select(v => MathF.Round(v * levels) / levels).ToArray();
+        for (int i = 0; i < data.Length; i += 37)
+        {
+            data[i] = i % 74 == 0 ? -0f : 0f;
+        }
+
+        for (int i = 5; i < data.Length; i += 997)
+        {
+            data[i] = float.NaN;
+        }
+
+        Diff.Check("TopK.longTies", tg.B.Build(), new Step(2, 0, (x, data)), atol: 0, rtol: 0, what: $"n={n} k={k} largest={largest} levels={levels}");
+    }
+
     /// <summary>Top-k along a middle axis (strided rows).</summary>
     [Theory]
     [InlineData(4, false)]
     [InlineData(40, false)]
     [InlineData(40, true)]
+    [InlineData(300, false)]
     public void MiddleAxis(int k, bool disableSubgroups)
     {
+        int len = k > 100 ? 5000 : 300;
         var tg = new TG();
-        var x = tg.InF("x", TG.T, 300, 6);
+        var x = tg.InF("x", TG.T, len, 6);
         var outs = tg.B.Emit("TopK", [x], Attributes.From(("k", (long)k), ("axis", 1L), ("largest", true)));
         tg.B.Output("v", outs[0]);
         tg.B.Output("i", outs[1]);
-        Diff.Check("TopK.axis", tg.B.Build(), new Step(2, 0, (x, Rnd.F(2 * 300 * 6, 11))), atol: 0, rtol: 0,
-            what: $"k={k} noSubgroups={disableSubgroups}", disabledFeatures: disableSubgroups ? s_noSubgroups : null);
+        Diff.Check("TopK.axis", tg.B.Build(), new Step(2, 0, (x, Rnd.F(2L * len * 6, 11))), atol: 0, rtol: 0,
+            what: $"len={len} k={k} noSubgroups={disableSubgroups}", disabledFeatures: disableSubgroups ? s_noSubgroups : null);
     }
 
     /// <summary>
