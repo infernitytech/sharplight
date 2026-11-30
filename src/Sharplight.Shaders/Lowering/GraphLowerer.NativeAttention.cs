@@ -191,6 +191,21 @@ public sealed partial class GraphLowerer
     private const int NativeTailMaxWaves = 8;
 
     /// <summary>
+    /// Least gain <see cref="TailSplitModel"/> must predict for a pass to take the tail split: the model leaves out 3-5 points at head
+    /// sizes up to 128 (the tail kernel alone, splitting nothing, is 1-2 % slower there) and 0-4 above. Calibrated on 188 and 82 SMs
+    /// (benchmarks §242).
+    /// </summary>
+    private static double NativeTailMinGain(long headSize) => headSize <= 128 ? 0.05 : 0.04;
+
+    /// <summary>True when passes of <paramref name="tiles"/> query tiles take the tail split on this GPU (see <see cref="NativeTailMinGain"/>).</summary>
+    private bool NativeTailPays(AttentionPlan plan, long tiles)
+    {
+        long headSize = Math.Max(plan.D, plan.DV);
+        return DiagnosticSwitches.NativeAttentionTail
+               ?? TailSplitModel.Gain((int)_opt.ComputeUnits, (int)plan.HQ, (int)tiles, NativeAttentionKeys(headSize)) >= NativeTailMinGain(headSize);
+    }
+
+    /// <summary>
     /// Longest grid (query tiles) for which <paramref name="plan"/>'s single-sequence prompt passes take the tail split of
     /// <c>attn_prefill_native.cu</c> (<c>FN_TAIL</c>), or 0 where they never do. The blocks of a pass start in grid order, longest query
     /// tiles first; with few waves (RTX PRO 6000: a 2,048-row pass of 32 heads is 512 blocks on 188 SMs, 2.7 waves) the last wave
@@ -198,13 +213,15 @@ public sealed partial class GraphLowerer
     /// on the device from n_past by a model of the block scheduler. It needs one block per SM (8 warps: head sizes above 64 up to
     /// 256), f16 caches (not the raw f8e4m3_b32 / q8_0 rows), no window or chunk (the short uniform blocks of a window lose more to the plan than to the tail), the plain grid
     /// (no head groups) and the SM count; it serves passes of <see cref="NativeTailMinTiles"/> tiles up to the smaller of
-    /// <see cref="NativeTailMaxTiles"/> and <see cref="NativeTailMaxWaves"/> waves. RTX PRO 4500 (82 SMs), Qwen3-8B shapes, 2,048 rows:
+    /// <see cref="NativeTailMaxTiles"/> and <see cref="NativeTailMaxWaves"/> waves where <see cref="NativeTailPays"/>: the gain follows how
+    /// much of the last wave the plain grid leaves idle, so it depends on heads, tiles and SMs (RTX PRO 6000, 2,048 rows: 40 heads, 3.4
+    /// waves, -4 to -6 % from 6K keys; 32 heads, 2.7 waves, +1 to +4 %). RTX PRO 4500 (82 SMs), Qwen3-8B shapes, 2,048 rows:
     /// n_past 0 0.260 → 0.264 ms, 2,048 0.721 → 0.705, 6,144 1.634 → 1.563, 14,336 3.509 → 3.324; head size 256 at 6,144: 3.381 → 3.123.
     /// </summary>
     private long NativeTailTiles(AttentionPlan plan, bool headGroups)
     {
         long headSize = Math.Max(plan.D, plan.DV);
-        if (!DiagnosticSwitches.NativeAttentionTail || plan.Runs is not null || plan.Seq is not null || headGroups || _opt.ComputeUnits <= 0
+        if (DiagnosticSwitches.NativeAttentionTail == false || plan.Runs is not null || plan.Seq is not null || headGroups || _opt.ComputeUnits <= 0
             || NativeAttentionRawBlockBytes(plan) > 0 || headSize <= 64 || headSize > 256 || NativeAttentionWarps(headSize) != 8 || NativeAttentionFragments(headSize) != 1
             || plan.Macros["WINDOW"] != "0" || plan.Macros["CHUNK"] != "0" || plan.Macros.ContainsKey("LOOKAHEAD"))
         {
@@ -213,6 +230,11 @@ public sealed partial class GraphLowerer
 
         long rows = plan.Q.Symbol is null ? plan.Q.Shape[0] : Bound(Dim.Sym(plan.Q.Symbol));
         long tiles = Math.Min(Math.Min((rows + 127) / 128, NativeTailMaxTiles), NativeTailMaxWaves * (long)_opt.ComputeUnits / plan.HQ);
+        while (tiles >= NativeTailMinTiles && !NativeTailPays(plan, tiles))
+        {
+            tiles--;
+        }
+
         return tiles >= NativeTailMinTiles ? tiles : 0;
     }
 
@@ -230,13 +252,20 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// The tail-split variant of <c>attn_prefill_native.cu</c> (see <see cref="NativeTailTiles"/>) for bindings <paramref name="when"/>
-    /// selects whose pass has <see cref="NativeTailMinTiles"/> to <paramref name="tiles"/> query tiles; grid y = tiles + extra rows.
+    /// selects whose pass has <see cref="NativeTailMinTiles"/> to <paramref name="tiles"/> query tiles and gains from the split
+    /// (<see cref="NativeTailPays"/>); grid y = tiles + extra rows.
     /// </summary>
     private KernelVariant NativeTailVariant(AttentionPlan plan, Func<Bindings, bool> when, long tiles)
     {
         var q = plan.Q;
         var plain = NativeFlashVariant(plan, when, tail: true);
-        return new KernelVariant(b => when(b) && Grid.Div(Rows(b, q), 128) >= NativeTailMinTiles && Grid.Div(Rows(b, q), 128) <= tiles, plain.Kernel,
+        var pays = new bool[tiles + 1];
+        for (int n = NativeTailMinTiles; n <= tiles; n++)
+        {
+            pays[n] = NativeTailPays(plan, n);
+        }
+
+        return new KernelVariant(b => when(b) && Grid.Div(Rows(b, q), 128) <= tiles && pays[Grid.Div(Rows(b, q), 128)], plain.Kernel,
             b =>
             {
                 long n = Grid.Div(Rows(b, q), 128);

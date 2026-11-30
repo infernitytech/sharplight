@@ -177,7 +177,7 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   8,192-row passes (+1 %). Next: the MMA issue-bound core (§141.5).
   Re-measured on the RTX PRO 6000 (§143, #199): Qwen3-8B-FP8 pp512 / 2048 / 8192 / 32768 1.09 / 1.07 / 1.01 / 1.05-1.09x of vLLM 0.33
   (the GPU time is §116.1's; the host side caught up). The tail split is neutral on 188 SMs (kernel +7 % at 2K keys, -2 % at d 256 from
-  6K; per-device gate: #205); one 8,192-row pass takes 11-13 % off the attention but only 1.7 % off the wall time, so
+  6K; since #205 a host-side gate takes it only where it pays, §242); one 8,192-row pass takes 11-13 % off the attention but only 1.7 % off the wall time, so
   `AutomaticMaxBatchTokens` stays 2,048 (serving steps would hold the other streams 4x longer). `s42_gap.sh` needs
   `SL_ARGS="--provider cuda"` (the default provider is Vulkan).
   Serving and the three gap tables on the RTX PRO 6000, runs gated on the desktop's SM use (§234, #61): tok/s at 16 / 64 streams 0.95 / 1.02x
