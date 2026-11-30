@@ -12,7 +12,10 @@ namespace Sharplight.Shaders.Lowering;
 /// of converting and addressing every value (conv_cm); the constant weights are converted and reordered tap-major on the host.
 /// A channel concatenation read only by such a convolution (the stacked frame windows of a causal 3-D convolution, the skip
 /// connections of a UNet) is not materialized: each part is staged straight into its channel range of the convolution's input
-/// (<see cref="PlanChannelsLastConcats"/>). Strict precision keeps conv_cm's f32-equivalent forms.
+/// (<see cref="PlanChannelsLastConcats"/>). Strict precision keeps conv_cm's f32-equivalent forms. Fast matrix precision
+/// (<see cref="MatrixPrecision.Fast"/>) runs the scaled form (<c>SCALED</c>): f16 items scaled by a power of two each, with one
+/// exponent byte per item in a side tensor, rescaled per K step and 16-pixel block in the kernel, so the products keep TF32's range
+/// (the f32 weights are the hi halves of <see cref="SplitWeights"/>); its inputs are always staged by the convolution itself.
 /// </summary>
 public sealed partial class GraphLowerer
 {
@@ -20,7 +23,7 @@ public sealed partial class GraphLowerer
     /// The conv_cl configuration: the 16-bit type of the operands and the tile (subgroup rows and columns of 64 output channels x
     /// <see cref="FragN"/> 16-pixel fragments each).
     /// </summary>
-    private readonly record struct ConvChannelsLastForm(DataType Type, int WarpsM, int WarpsN, int FragN, int TileK)
+    private readonly record struct ConvChannelsLastForm(DataType Type, int WarpsM, int WarpsN, int FragN, int TileK, bool Scaled = false)
     {
         /// <summary>Shared operand buffers: two for 32-value K steps, one for 64 (<c>CL_SINGLE</c>).</summary>
         public int Buffers => TileK == 64 ? 1 : 2;
@@ -73,7 +76,14 @@ public sealed partial class GraphLowerer
     private readonly Dictionary<(Value Weight, DataType Type), TensorRef> _channelsLastWeights = [];
 
     /// <summary>Shared memory of conv_cl: the buffers of both operand tiles (the epilogue reuses the A tiles).</summary>
-    private static long ConvChannelsLastSharedBytes(ConvChannelsLastForm form) => form.Buffers * (form.TileRows + form.TileColumns) * (form.TileK + 8) * 2;
+    private static long ConvChannelsLastSharedBytes(ConvChannelsLastForm form)
+        => form.Buffers * (form.TileRows + form.TileColumns) * (form.TileK + 8) * 2 + (form.Scaled ? ((form.Buffers + 1) * form.TileColumns / 16 + form.TileRows) * 4 : 0);
+
+    /// <summary>
+    /// True when the scaled form's 16-pixel blocks lie within one subgroup, at most four per subgroup (B_ITEMS = TBN·KG / NT a
+    /// multiple of KG / 2 up to 2·KG, i.e. FragN / WarpsM a whole number from 1 to 4).
+    /// </summary>
+    private static bool ConvChannelsLastScaledFits(ConvChannelsLastForm form) => form.FragN % form.WarpsM == 0 && form.FragN / form.WarpsM is >= 1 and <= 4;
 
     /// <summary>True when the A tiles hold the epilogue's row of f32 results of every subgroup (16 x FragN * 16 values each).</summary>
     private static bool ConvChannelsLastEpilogueFits(ConvChannelsLastForm form)
@@ -87,7 +97,8 @@ public sealed partial class GraphLowerer
     private int ConvChannelsLastTileK => _compiler.CompilesCuda(_opt.Target) ? 32 : 64;
 
     /// <summary>
-    /// The conv_cl form of convolution <paramref name="n"/>, or null when it does not apply: reduced precision, 16-bit matrices
+    /// The conv_cl form of convolution <paramref name="n"/>, or null when it does not apply: reduced precision (or fast matrix
+    /// precision with f32 constant weights and f16 matrices: the scaled form, whose tile keeps FragN / WarpsM whole), 16-bit matrices
     /// with 32-lane subgroups, a constant float weight, channel groups of whole 8-value items, at least
     /// <see cref="ConvMatrixMinChannels"/> outputs per group and <see cref="ConvMatrixMinColumns"/> output pixels; not depthwise
     /// and not narrow (those have their own kernels). Decided on the graph alone, so the concatenation planning and the
@@ -95,13 +106,19 @@ public sealed partial class GraphLowerer
     /// </summary>
     private ConvChannelsLastForm? ChooseConvChannelsLast(Node n)
     {
-        if (!_opt.Compile.AllowReducedPrecision || !DiagnosticSwitches.ConvChannelsLast || DiagnosticSwitches.ConvNoMatrix || _opt.SubgroupSize != 32
+        // Fast matrix precision: the scaled f16 form, for the convs conv_cm's scaled form (PARTS 4, HI_ONLY) would take (by default on
+        // CUDA only: benchmarks §227).
+        bool scaled = !_opt.Compile.AllowReducedPrecision && FastMatrixProducts && (DiagnosticSwitches.ConvChannelsLastScaled ?? _compiler.CompilesCuda(_opt.Target))
+                      && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16) && _opt.Compile.SplitHalfMatMul
+                      && DiagnosticSwitches.ConvSplitHalf && !DiagnosticSwitches.ConvNoTapMajor && n.Inputs.Length > 1 && n.Inputs[1].Type == DataType.F32;
+        if ((!_opt.Compile.AllowReducedPrecision && !scaled) || !DiagnosticSwitches.ConvChannelsLast || DiagnosticSwitches.ConvNoMatrix || _opt.SubgroupSize != 32
             || SmallFragments || n.Inputs[0].Rank != 4 || n.Inputs[1].Rank != 4)
         {
             return null;
         }
 
-        DataType? type = HalfActivations && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16) ? DataType.F16
+        DataType? type = scaled ? DataType.F16
+            : HalfActivations && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16) ? DataType.F16
             : _opt.Has(DeviceFeatures.MatrixBF16) && _opt.Has(DeviceFeatures.BFloat16) ? DataType.BF16 : null;
         var x = n.Inputs[0];
         var w = n.Inputs[1];
@@ -120,7 +137,9 @@ public sealed partial class GraphLowerer
         bool depthwise = groups == channels && channelsPerGroup == 1;
         bool narrow = groups == 1 && outputs <= ConvNarrowMaxOutputs && !DiagnosticSwitches.NoNarrowConv;
         long columns = Bound(x.Shape[0]) * n.Output.Shape[2].Fixed * n.Output.Shape[3].Fixed;
-        if (depthwise || narrow || channelsPerGroup % 8 != 0 || outputsPerGroup < ConvMatrixMinChannels || columns < ConvMatrixMinColumns)
+        // The scaled form indexes its exponent bytes (one per 8 input values) with 32-bit integers.
+        bool exponentsFit = !scaled || Bound(x.Shape[0]) * channels * x.Shape[2].Fixed * x.Shape[3].Fixed / 8 < int.MaxValue;
+        if (depthwise || narrow || channelsPerGroup % 8 != 0 || outputsPerGroup < ConvMatrixMinChannels || columns < ConvMatrixMinColumns || !exponentsFit)
         {
             return null;
         }
@@ -128,13 +147,14 @@ public sealed partial class GraphLowerer
         int warpsM = outputsPerGroup >= 2 * ConvMatrixWarpRows ? 2 : 1;
         // 128-pixel tiles, or 64 when those would not fill the device (small maps at batch 1).
         long wideTiles = (columns + 127) / 128 * ((outputsPerGroup + warpsM * ConvMatrixWarpRows - 1) / (warpsM * ConvMatrixWarpRows)) * groups;
-        var form = new ConvChannelsLastForm(type, warpsM, 2, wideTiles < TargetWorkgroups ? 2 : 4, ConvChannelsLastTileK);
+        var form = new ConvChannelsLastForm(type, warpsM, 2, wideTiles < TargetWorkgroups ? 2 : 4, ConvChannelsLastTileK, scaled);
         if (DiagnosticSwitches.ConvChannelsLastTile is [int tileWarpsM, int tileWarpsN, int tileFragN, ..] tile)
         {
             form = form with { WarpsM = tileWarpsM, WarpsN = tileWarpsN, FragN = tileFragN, TileK = tile.Length > 3 ? tile[3] : form.TileK };
         }
 
-        return ConvChannelsLastSharedBytes(form) <= _opt.MaxSharedMemory && ConvChannelsLastEpilogueFits(form) ? form : null;
+        return ConvChannelsLastSharedBytes(form) <= _opt.MaxSharedMemory && ConvChannelsLastEpilogueFits(form) && (!scaled || ConvChannelsLastScaledFits(form))
+            ? form : null;
     }
 
     /// <summary>
@@ -200,7 +220,7 @@ public sealed partial class GraphLowerer
             var y = concat.Output;
             int axis = concat.Attributes.Get<int>("axis");
             if (y.Rank != 4 || (axis != 1 && axis != -3) || _segmentOutputs.Contains(y) || !readers.TryGetValue(y, out var uses) || uses.Count != 1
-                || uses[0] is not ({ Op.Name: "Conv" }, 0) || ChooseConvChannelsLast(uses[0].Node) is not { } form
+                || uses[0] is not ({ Op.Name: "Conv" }, 0) || ChooseConvChannelsLast(uses[0].Node) is not { Scaled: false } form
                 || concat.Inputs.Any(i => i.Rank != 4 || i.Shape[1].IsSymbolic || i.Shape[1].Fixed % 8 != 0 || i.Type.IsQuantized))
             {
                 continue;
@@ -472,8 +492,12 @@ public sealed partial class GraphLowerer
         => x.Type == type && x.Rank == 4 && x.Strides[1] == 1 && x.Strides[0] % 8 == 0 && x.Strides[2] % 8 == 0 && x.Strides[3] % 8 == 0
            && x.ByteOffset % 16 == 0;
 
-    /// <summary>Emits conv_cl_stage: <paramref name="x"/> [N, C, H, W] (any strides, f32 / f16 / bf16) into channels [offset, offset + C) of <paramref name="y"/>.</summary>
-    private void StageChannelsLast(TensorRef x, TensorRef y, long channelOffset, Node[] nodes, string name)
+    /// <summary>
+    /// Emits conv_cl_stage: <paramref name="x"/> [N, C, H, W] (any strides, f32 / f16 / bf16) into channels [offset, offset + C) of
+    /// <paramref name="y"/>. With <paramref name="exponents"/> (u8, one per 8-channel item of <paramref name="y"/>) the scaled form:
+    /// each item scaled by its own power of two, whose exponent byte goes there.
+    /// </summary>
+    private void StageChannelsLast(TensorRef x, TensorRef y, long channelOffset, Node[] nodes, string name, TensorRef? exponents = null)
     {
         long c = x.Shape[1];
         long pixels = x.Shape[2] * x.Shape[3];
@@ -482,12 +506,13 @@ public sealed partial class GraphLowerer
         var kernel = Lib("conv_cl.slang", "conv_cl_stage", Macros(("C", c), ("H", x.Shape[2]), ("W", x.Shape[3]),
             ("XS_N", x.Strides[0]), ("XS_C", x.Strides[1]), ("XS_H", x.Strides[2]), ("XS_W", x.Strides[3]), ("XFMT", format),
             ("OS_N", y.Strides[0]), ("OS_H", y.Strides[2]), ("OS_W", y.Strides[3]), ("C_OFF", channelOffset), ("V", perThread),
-            ("XBF16", y.Type == DataType.BF16)));
+            ("XBF16", y.Type == DataType.BF16), ("SCALED", exponents is not null)));
         long items = pixels * (c / perThread);
         var source = x;
         y = y with { Shape = [x.Shape[0], y.Shape[1], y.Shape[2], y.Shape[3]], Symbol = x.Symbol };
+        KernelArg[] exponentArgs = exponents is { } e ? [Pointer(e)] : [];
         Emit(name, nodes, [Always(kernel, b => new Grid(Grid.Div(Rows(b, source) * items, 256)))],
-            [Pointer(x), Pointer(y), CountArg(x, pixels), CountArg(x, items)], [x], [y]);
+            [Pointer(x), Pointer(y), .. exponentArgs, CountArg(x, pixels), CountArg(x, items)], [x], exponents is { } written ? [y, written] : [y]);
     }
 
     /// <summary>
@@ -532,12 +557,31 @@ public sealed partial class GraphLowerer
         return r;
     }
 
-    /// <summary>Lowers convolution <paramref name="n"/> (with <paramref name="epilogue"/>'s group in its store) through conv_cl.</summary>
-    private void LowerConvChannelsLast(Node n, Node[] nodes, ConvEpilogue? fused, ConvEpilogueCode? epilogue, ConvChannelsLastForm form, string fusedLabel)
+    /// <summary>
+    /// Lowers convolution <paramref name="n"/> (with <paramref name="epilogue"/>'s group in its store) through conv_cl; false (nothing
+    /// emitted) when the scaled form's weights cannot be split.
+    /// </summary>
+    private bool LowerConvChannelsLast(Node n, Node[] nodes, ConvEpilogue? fused, ConvEpilogueCode? epilogue, ConvChannelsLastForm form, string fusedLabel)
     {
+        long taps = n.Inputs[1].Shape[2].Fixed * n.Inputs[1].Shape[3].Fixed;
+        var split = form.Scaled ? SplitWeights(n.Inputs[1], Ref(n.Inputs[1]), taps) : null;
+        if (form.Scaled && split is null)
+        {
+            return false;
+        }
+
         TensorRef x;
+        TensorRef? exponents = null;
         var parts = _channelsLastInputs.GetValueOrDefault(n.Inputs[0]) ?? [];
-        if (parts.Count > 0)
+        if (form.Scaled)
+        {
+            // The scaled items and their exponents, staged from the input (no other producer writes them).
+            var input = Ref(n.Inputs[0]);
+            x = Temp(form.Type, input.Shape, input.Symbol) with { Strides = ChannelsLastStrides(input.Shape) };
+            exponents = Temp(DataType.U8, [input.Shape[0], input.Shape[1] * input.Shape[2] * input.Shape[3] / 8], input.Symbol);
+            StageChannelsLast(input, x, 0, [n], $"conv {n.Output.Name} stage channels-last scaled", exponents);
+        }
+        else if (parts.Count > 0)
         {
             x = parts[0];
         }
@@ -552,7 +596,7 @@ public sealed partial class GraphLowerer
             }
         }
 
-        var w = ChannelsLastWeights(n.Inputs[1], form.Type);
+        var w = split is { } s ? s.Parts : ChannelsLastWeights(n.Inputs[1], form.Type);
         TensorRef? bias = n.Inputs.Length > 2 ? AsDenseF32(Ref(n.Inputs[2]), "conv-bias") : null;
         var a = n.Attributes;
         var st = a.Get("strides", new long[] { 1, 1 });
@@ -575,11 +619,14 @@ public sealed partial class GraphLowerer
             ("KH", KH), ("KW", KW), ("SH", st[0]), ("SW", st[1]), ("PH", pd[0]), ("PW", pd[1]), ("DH", dl[0]), ("DW", dl[1]),
             ("XS_N", x.Strides[0]), ("XS_H", x.Strides[2]), ("XS_W", x.Strides[3]), ("NOPAD", pd.All(p => p == 0)), ("XBF16", form.Type == DataType.BF16),
             ("WARPS_M", form.WarpsM), ("WARPS_N", form.WarpsN), ("FRAG_M", 4), ("FRAG_N", form.FragN), ("CL_SINGLE", form.Buffers == 1),
-            ("X_PARTS", Math.Max(1, parts.Count)), ("PART_C", x.Shape[1]), ("TBK", form.TileK),
+            ("X_PARTS", Math.Max(1, parts.Count)), ("PART_C", x.Shape[1]), ("TBK", form.TileK), ("SCALED", form.Scaled),
         };
-        string name = $"conv {n.Output.Name} [{channelsTotal}→{O} {KH}x{KW} s{st[0]} g{G}]{fusedLabel} {form.Type.Name} channels-last{(parts.Count > 0 ? $" {parts.Count} parts" : "")}";
-        var extra = parts.Skip(1).ToArray();
+        macros.AddRange(DiagnosticSwitches.ConvChannelsLastExtraMacros.Select(m => (m.Key, (object)m.Value)));
+        string type = form.Scaled ? "scaled-f16" : form.Type.Name;
+        string name = $"conv {n.Output.Name} [{channelsTotal}→{O} {KH}x{KW} s{st[0]} g{G}]{fusedLabel} {type} channels-last{(parts.Count > 0 ? $" {parts.Count} parts" : "")}";
+        TensorRef[] extra = split is { } scales && exponents is { } e ? [scales.Scales, e] : [.. parts.Skip(1)];
         EmitConvMatrix(name, nodes, "conv_cl.slang", "conv_cl", macros, epilogue, x, w, [.. extra.Select(p => (KernelArg)Pointer(p))], extra, bias, y, G, OG, HW, K, bound,
             form.TileRows, form.TileColumns, form.TileK, linearTiles: true);
+        return true;
     }
 }

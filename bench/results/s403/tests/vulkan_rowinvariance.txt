@@ -1,0 +1,7 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+  Discovering: Sharplight.Vulkan.Tests
+  Discovered:  Sharplight.Vulkan.Tests
+  Starting:    Sharplight.Vulkan.Tests
+  Finished:    Sharplight.Vulkan.Tests (ID = '5c83c914bc0629d54c9a7a3d3db4b2297203010d6597abbf09e2ba5b74937ec0')
+=== TEST EXECUTION SUMMARY ===
+   Sharplight.Vulkan.Tests  Total: 287, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 402.534s

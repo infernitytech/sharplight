@@ -47,7 +47,7 @@ public sealed class ConvChannelsLastTests
         }
     }
 
-    private static void SetProfile(ICompiledSegment segment)
+    internal static void SetProfile(ICompiledSegment segment)
     {
         switch (segment)
         {
@@ -60,7 +60,7 @@ public sealed class ConvChannelsLastTests
         }
     }
 
-    private static IReadOnlyCollection<string>? LaunchNames(ICompiledSegment segment) => segment switch
+    internal static IReadOnlyCollection<string>? LaunchNames(ICompiledSegment segment) => segment switch
     {
         VulkanSegment vulkan => vulkan.ProfileData.Keys,
         CudaSegment cuda => cuda.ProfileData.Keys,
