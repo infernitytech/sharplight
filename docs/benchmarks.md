@@ -26362,7 +26362,7 @@ later, with more load on the host, so compare their GPU times.
 
 Checks on CUDA (RTX 4090): `*RowInvariance*` (Sharplight.Vulkan.Tests, `SHARPLIGHT_TEST_PROVIDER=cuda`, 391 tests), MatMulTests / FusionTests /
 MoeTests / MatMulEpilogueTests / DualGemmTests (485), Families `VerificationRowInvarianceTests`, `SpeculativeRowInvarianceTests` and
-`IntDotAccuracyTests` (13 pass, 8 skip for absent or large models): all pass.
+`IntDotAccuracyTests` (with `SHARPLIGHT_TEST_LARGE=1`; the 27B Q8_0 / FP8 and tiny-random-qwen3.5 are not on this machine): all pass.
 
 ## 219. ONNX LinearAttention, grouped query heads: the key/value-head work once per key/value head (`KV_SHARED`; 32 query heads over 8 of 128, T = 4096: GPU time 2.08 → 1.80 ms gated delta, 1.48 → 1.31 ms gated; wall 6.28 → 6.02 / 5.67 → 5.50 ms; Vulkan GPU time −8 … −12 %); one state per key/value head not built (RTX PRO 4500 Blackwell, CUDA) (2026-11-29)
 
