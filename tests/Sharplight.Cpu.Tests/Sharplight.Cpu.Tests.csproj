@@ -14,6 +14,7 @@
     <Content Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../Shared/MemSource.cs" Link="Shared/MemSource.cs" />
     <Compile Include="../Shared/FileWeights.cs" Link="Shared/FileWeights.cs" />
     <Compile Include="../Shared/FileRangeSource.cs" Link="Shared/FileRangeSource.cs" />
     <Compile Include="../Shared/EncodedFileRangeSource.cs" Link="Shared/EncodedFileRangeSource.cs" />
