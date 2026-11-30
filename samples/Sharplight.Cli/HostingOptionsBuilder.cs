@@ -28,6 +28,7 @@ internal static class HostingOptionsBuilder
         options.Lazy |= settings.Lazy;
         options.IdleTimeoutSeconds = settings.IdleTimeoutSeconds ?? options.IdleTimeoutSeconds;
         options.OnDemand |= settings.OnDemand;
+        options.CpuThreads = settings.Runtime.Threads ?? options.CpuThreads;
         foreach (var feature in settings.Runtime.DisabledFeatures.Where(feature => !options.DisabledFeatures.Contains(feature)))
         {
             options.DisabledFeatures.Add(feature);
@@ -110,7 +111,11 @@ internal static class HostingOptionsBuilder
         defaults.SpeculationMaxBatch = Pick(fromFile, settings.SpeculationMaxBatch, ServeOptionSet.DefaultSpeculationMaxBatch, defaults.SpeculationMaxBatch);
         defaults.KvCacheType = Pick(fromFile, runtime.KvCacheType.Name, RuntimeOptionSet.DefaultKvCacheType, defaults.KvCacheType ?? RuntimeOptionSet.DefaultKvCacheType);
         defaults.CpuOffload |= runtime.CpuOffload;
+        defaults.ExpertsOnDisk |= runtime.ExpertsOnDisk;
         defaults.ReducedPrecision |= runtime.ReducedPrecision;
+        defaults.MatrixPrecision = runtime.MatrixPrecision ?? defaults.MatrixPrecision;
+        defaults.ExpertReadDepth = runtime.ExpertReadDepth ?? defaults.ExpertReadDepth;
+        defaults.ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers;
         defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
         defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;
         defaults.StepFloor = settings.StepFloor ?? defaults.StepFloor;

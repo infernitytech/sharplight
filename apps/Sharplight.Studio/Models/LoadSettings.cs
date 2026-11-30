@@ -1,4 +1,5 @@
 using Sharplight.Llm.Serving;
+using Sharplight.Runtime;
 
 namespace Sharplight.Studio.Models;
 
@@ -34,6 +35,21 @@ internal sealed record LoadSettings
     /// read on demand (models larger than RAM + VRAM, slow: about 1 token/s on a fast NVMe drive).
     /// </summary>
     public bool ExpertsOnDisk { get; init; }
+
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most, or null for the reader's own depth (widened on high-latency
+    /// storage; <c>TaskLoadOptions.ExpertReadDepth</c>).
+    /// </summary>
+    public int? ExpertReadDepth { get; init; }
+
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 (default) the next layer,
+    /// 2 also the one after it (slow drives; <c>TaskLoadOptions.ExpertPredictionLayers</c>).
+    /// </summary>
+    public int ExpertPredictionLayers { get; init; } = 1;
+
+    /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention (<c>TaskLoadOptions.MatrixPrecision</c>).</summary>
+    public MatrixPrecision MatrixPrecision { get; init; }
 
     /// <summary>Draft length of prompt-lookup (n-gram) speculative decoding; 0 disables it.</summary>
     public int NgramDraftTokens { get; init; }

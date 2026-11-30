@@ -7,7 +7,8 @@ namespace Sharplight.Samples;
 /// <summary>
 /// The device and sizing options shared by the LLM samples: <c>--cpu</c>, <c>--device</c>, <c>--ctx</c>, <c>--batch</c>,
 /// <c>--kv-type</c>, <c>--disable-features</c>, <c>--cpu-offload</c>, <c>--experts-on-disk</c>, <c>--expert-cache</c>, <c>--reduced-precision</c>,
-/// <c>--fp8-block-scaled</c>, <c>--provider</c>, <c>--toggle</c>.
+/// <c>--fp8-block-scaled</c>, <c>--provider</c>, <c>--threads</c>, <c>--matrix-precision</c>, <c>--expert-read-depth</c>, <c>--expert-predict</c>,
+/// <c>--segment-timing</c>, <c>--toggle</c>.
 /// </summary>
 public sealed class RuntimeOptionSet
 {
@@ -89,6 +90,27 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--fp8-block-scaled</c>.</summary>
     public Option<string> BlockScaledFp8 { get; } = CreateBlockScaledFp8();
 
+    /// <summary><c>--threads</c>.</summary>
+    public Option<int?> Threads { get; } = OptionFactory.OptionalInteger("--threads",
+        "Threads of the CPU kernels (--cpu, --cpu-offload); default: one per logical processor (or the SHARPLIGHT_CPU_THREADS toggle).", helpName: "count");
+
+    /// <summary><c>--matrix-precision</c>.</summary>
+    public Option<string> MatrixPrecision { get; } = CreateMatrixPrecision();
+
+    /// <summary><c>--expert-read-depth</c>.</summary>
+    public Option<int?> ExpertReadDepth { get; } = OptionFactory.OptionalInteger("--expert-read-depth",
+        "With --experts-on-disk: reads of experts in flight at most (default: the reader's own, 32 with io_uring or 8 threads, widened up to 64 "
+        + "on high-latency storage; a depth given here is kept). The SHARPLIGHT_EXPERT_READ_DEPTH toggle overrides it.", helpName: "reads");
+
+    /// <summary><c>--expert-predict</c>.</summary>
+    public Option<int?> ExpertPredict { get; } = CreateExpertPredict();
+
+    /// <summary><c>--segment-timing</c>.</summary>
+    public Option<bool> SegmentTiming { get; } = new("--segment-timing")
+    {
+        Description = "Time every segment's runs of the compiled graphs (--bench prints them per step). The SHARPLIGHT_SEGMENT_TIMING toggle overrides it.",
+    };
+
     /// <summary><c>--toggle</c>.</summary>
     public Option<string[]> Toggles { get; } = CreateToggles();
 
@@ -110,6 +132,11 @@ public sealed class RuntimeOptionSet
         command.Options.Add(ReducedPrecision);
         command.Options.Add(ExactQ8);
         command.Options.Add(BlockScaledFp8);
+        command.Options.Add(Threads);
+        command.Options.Add(MatrixPrecision);
+        command.Options.Add(ExpertReadDepth);
+        command.Options.Add(ExpertPredict);
+        command.Options.Add(SegmentTiming);
         command.Options.Add(Toggles);
     }
 
@@ -159,7 +186,12 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(ExactQ8),
             parseResult.GetValue(ExpertPrefill) != "cpu",
             parseResult.GetValue(ExpertDecode) == "split",
-            toggles);
+            toggles,
+            parseResult.GetValue(Threads),
+            parseResult.GetValue(MatrixPrecision) is { } precision ? Enum.Parse<MatrixPrecision>(precision, ignoreCase: true) : null,
+            parseResult.GetValue(ExpertReadDepth),
+            parseResult.GetValue(ExpertPredict),
+            parseResult.GetValue(SegmentTiming));
     }
 
     private IReadOnlyList<string> DisabledFeatures(ParseResult parseResult)
@@ -191,6 +223,37 @@ public sealed class RuntimeOptionSet
                 {
                     result.AddError($"--toggle: {error.Message}");
                 }
+            }
+        });
+        return option;
+    }
+
+    private static Option<string> CreateMatrixPrecision()
+    {
+        var option = new Option<string>("--matrix-precision")
+        {
+            Description = "Precision of the products of f32-weight matmuls, convolutions and attention: strict (default, as accurate as f32), fast "
+                + "(opt-in, TF32-class accuracy for speed on f16 matrix units) or full (f32-accurate activations for f16 / bf16 weights too). "
+                + "The SHARPLIGHT_MATRIX_PRECISION toggle overrides it.",
+            HelpName = "strict|fast|full",
+        };
+        option.AcceptOnlyFromAmong("strict", "fast", "full");
+        return option;
+    }
+
+    private static Option<int?> CreateExpertPredict()
+    {
+        var option = new Option<int?>("--expert-predict")
+        {
+            Description = "With --experts-on-disk: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 (default) the next "
+                + "layer, 2 also the one after it (slow drives). Results do not change. The SHARPLIGHT_EXPERT_PREDICT / _AHEAD toggles override it.",
+            HelpName = "0|1|2",
+        };
+        option.Validators.Add(result =>
+        {
+            if (result.GetValueOrDefault<int?>() is < 0 or > 2)
+            {
+                result.AddError("--expert-predict must be 0, 1 or 2.");
             }
         });
         return option;

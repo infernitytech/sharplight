@@ -74,7 +74,7 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
     private async Task<int> RunAsync(string path, RuntimeSettings runtime, ParseResult parseResult, CancellationToken cancellationToken)
     {
         var devices = OpenDevices(runtime, parseResult.GetValue(_gpus), parseResult.GetValue(_memory));
-        var fallback = runtime.CpuOffload ? OpenCpu() : null;
+        var fallback = runtime.CpuOffload ? OpenCpu(runtime.Threads) : null;
         try
         {
             var model = sampleRuntime.Loader.Build(path);
@@ -116,7 +116,7 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
     private List<DeviceSlot> OpenDevices(RuntimeSettings runtime, int gpus, long? memory)
     {
         var provider = sampleRuntime.SelectProvider(runtime);
-        var options = new DeviceOptions();
+        var options = new DeviceOptions { Threads = runtime.Threads };
         foreach (var feature in runtime.DisabledFeatures)
         {
             options.DisabledFeatures.Add(feature);
@@ -130,9 +130,9 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
         })];
     }
 
-    private static DeviceSlot OpenCpu()
+    private static DeviceSlot OpenCpu(int? threads)
     {
         var cpu = new CpuProvider();
-        return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
+        return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0], new DeviceOptions { Threads = threads }) };
     }
 }

@@ -53,7 +53,7 @@ public sealed class DeviceInventory : IDisposable
     public IComputeDevice Open(HostDevice device)
     {
         ArgumentNullException.ThrowIfNull(device);
-        var options = new DeviceOptions { MemoryBudget = device.IsGpu ? _options.Budget : null };
+        var options = new DeviceOptions { MemoryBudget = device.IsGpu ? _options.Budget : null, Threads = device.IsGpu ? null : _options.CpuThreads };
         foreach (var feature in _options.DisabledFeatures)
         {
             options.DisabledFeatures.Add(feature);

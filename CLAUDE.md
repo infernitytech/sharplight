@@ -786,6 +786,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SegmentTiming` (resolved by `CompileMatrixPrecision()` / `PlacementReservePerSegment()`; `ExpertStore.ReadDepth` / `PredictionLayers`,
   `ExpertPrediction.LayersFor(store)`). A new `CompileOptions` property must also be copied where `MultiSequenceDecoder.Create` rebuilds
   the options and, if remote segments need it, in `CompileOptionsCodec`.
+  Exposed where loads are configured (#497): hosting JSON `matrixPrecision` / `expertReadDepth` / `expertPredictionLayers` (defaults and
+  per model) and host `cpuThreads`, CLI `--matrix-precision` / `--expert-read-depth` / `--expert-predict` / `--threads` / `--segment-timing`
+  (`RuntimeOptionSet`), Studio's load panel and *Settings > Engine > CPU threads*; a new typed load option belongs in all three.
   A/B runs: `--toggle NAME=VALUE` (CLI and every bench tool, `bench/Shared/BenchToggles.cs`).
   Coordinators send their toggles to segment workers (#494); list a switch that describes one machine (paths, devices, limits) in `FeatureTogglesCodec`.
 

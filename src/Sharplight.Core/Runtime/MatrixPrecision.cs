@@ -1,9 +1,13 @@
+using System.Text.Json.Serialization;
+
 namespace Sharplight.Runtime;
 
 /// <summary>
 /// Precision of the products in f32 matrix multiplications, convolutions and attention (<see cref="CompileOptions.MatrixPrecision"/>).
 /// Sums are always accumulated in f32; the setting only decides how many significant bits of each input enter a product.
+/// In JSON (hosting files) the names, case-insensitive: <c>strict</c>, <c>fast</c>, <c>full</c>.
 /// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter<MatrixPrecision>))]
 public enum MatrixPrecision
 {
     /// <summary>

@@ -170,6 +170,18 @@
           <ToggleSwitch Content="Read experts from disk when they do not fit memory (slow)" IsChecked="{Binding ExpertsOnDisk}" IsEnabled="{Binding CpuOffload}"
                         ToolTip.ShowOnDisabled="True"
                         ToolTip.Tip="Mixture-of-experts models larger than system memory and GPU memory together: their routed experts stay in the model file and are read on demand from a fast SSD (about 1 token/s on huge models). Needs 'Offload to the CPU' turned on." />
+          <Grid x:Name="ExpertReads" ColumnDefinitions="*,10,*" IsVisible="{Binding ExpertsOnDisk}">
+            <StackPanel>
+              <TextBlock Classes="label" Text="Expert reads in flight" />
+              <NumericUpDown Value="{Binding ExpertReadDepth}" Minimum="0" Maximum="256" Increment="8" FormatString="0"
+                             ToolTip.Tip="Reads of experts from disk at once (0 = automatic: 32 with io_uring, 8 threads, widened up to 64 on network or other high-latency storage)." />
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+              <TextBlock Classes="label" Text="Layers read ahead" />
+              <NumericUpDown Value="{Binding ExpertPredictionLayers}" Minimum="0" Maximum="2" Increment="1" FormatString="0"
+                             ToolTip.Tip="Layers ahead whose experts are predicted and read while this one computes: 0 none, 1 (default) the next layer, 2 also the one after it (slow drives). Answers do not change." />
+            </StackPanel>
+          </Grid>
           <StackPanel x:Name="LowPrecision" Spacing="2">
             <ToggleSwitch x:Name="BlockScaledFp8Toggle" Content="FP8 block-scaled tensor cores" IsChecked="{Binding BlockScaledFp8}" IsEnabled="{Binding CanUseBlockScaledFp8}"
                           ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding BlockScaledFp8Hint}" />
@@ -242,6 +254,15 @@
           <ToggleSwitch Content="Reduced precision (opt-in)" IsChecked="{Binding AllowReducedPrecision}" />
           <TextBlock Classes="caption" TextWrapping="Wrap"
                      Text="Faster, lower-precision math in some models. Answers may differ slightly." />
+          <TextBlock Classes="label" Text="Matrix precision" Margin="0,6,0,0" />
+          <ComboBox x:Name="MatrixPrecisionPicker" ItemsSource="{Binding MatrixPrecisionChoices}" SelectedItem="{Binding MatrixPrecision}" HorizontalAlignment="Stretch"
+                    ToolTip.Tip="Precision of the products of f32 weights in matmuls, convolutions and attention">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="mvm:MatrixPrecisionChoice">
+                <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
         </StackPanel>
       </StackPanel>
     </ScrollViewer>

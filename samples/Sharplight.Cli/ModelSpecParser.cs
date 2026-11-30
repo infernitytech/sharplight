@@ -68,6 +68,15 @@ internal static class ModelSpecParser
                 case "offload":
                     model.CpuOffload = bool.Parse(value);
                     break;
+                case "precision":
+                    model.MatrixPrecision = Enum.Parse<Runtime.MatrixPrecision>(value, ignoreCase: true);
+                    break;
+                case "expert-read-depth":
+                    model.ExpertReadDepth = int.Parse(value, CultureInfo.InvariantCulture);
+                    break;
+                case "expert-predict":
+                    model.ExpertPredictionLayers = int.Parse(value, CultureInfo.InvariantCulture);
+                    break;
                 case "idle":
                     model.IdleTimeoutSeconds = double.Parse(value, CultureInfo.InvariantCulture);
                     break;

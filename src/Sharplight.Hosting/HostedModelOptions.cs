@@ -80,6 +80,24 @@ public sealed class HostedModelOptions
     /// <summary>With <see cref="ExpertsOnDisk"/>: GiB of host memory for the cache of experts read from disk; null = sized from the free host memory.</summary>
     public double? ExpertCacheGiB { get; set; }
 
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>); null =
+    /// <see cref="HostedModelDefaults.ExpertReadDepth"/>.
+    /// </summary>
+    public int? ExpertReadDepth { get; set; }
+
+    /// <summary>
+    /// With <see cref="ExpertsOnDisk"/>: routed layers ahead whose experts are predicted and read ahead, 0, 1 or 2
+    /// (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>); null = <see cref="HostedModelDefaults.ExpertPredictionLayers"/>.
+    /// </summary>
+    public int? ExpertPredictionLayers { get; set; }
+
+    /// <summary>
+    /// Precision of the products of f32-weight matmuls, convolutions and attention (<c>strict</c>, <c>fast</c>, <c>full</c>;
+    /// <see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>); null = <see cref="HostedModelDefaults.MatrixPrecision"/>.
+    /// </summary>
+    public Runtime.MatrixPrecision? MatrixPrecision { get; set; }
+
     /// <summary>Unload after this many idle seconds (zero or less: never); null = the host's timeout.</summary>
     public double? IdleTimeoutSeconds { get; set; }
 

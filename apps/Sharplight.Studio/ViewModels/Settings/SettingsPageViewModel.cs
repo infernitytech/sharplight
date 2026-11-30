@@ -241,6 +241,10 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     [ObservableProperty]
     public partial bool PrecompileAfterDownload { get; set; }
 
+    /// <summary>Threads of the CPU kernels; 0 = one per logical processor.</summary>
+    [ObservableProperty]
+    public partial double CpuThreads { get; set; }
+
     /// <summary>Keep compiled kernels in the compilation cache of the storage location.</summary>
     [ObservableProperty]
     public partial bool UseCompilationCache { get; set; }
@@ -371,6 +375,8 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     partial void OnPrecompileAfterDownloadChanged(bool value) => Save();
 
     partial void OnUseCompilationCacheChanged(bool value) => Save();
+
+    partial void OnCpuThreadsChanged(double value) => Save();
 
     partial void OnKeepSourceFilesChanged(bool value) => Save();
 
@@ -518,6 +524,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         LoadOnDemand = residency.LoadOnDemand;
         PrecompileAfterDownload = settings.PrecompileAfterDownload;
         UseCompilationCache = settings.UseCompilationCache;
+        CpuThreads = settings.CpuThreads;
         KeepSourceFiles = settings.KeepSourceFiles;
         UseSystemTitleBar = settings.UseSystemTitleBar;
         OutputDevices = AudioDeviceChoice.List(_services.AudioDevices, AudioDeviceKind.Playback);
@@ -650,6 +657,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
             FeatureToggles = ReadEngineToggles(),
             PrecompileAfterDownload = PrecompileAfterDownload,
             UseCompilationCache = UseCompilationCache,
+            CpuThreads = Math.Max(0, (int)CpuThreads),
             KeepSourceFiles = KeepSourceFiles,
             UseSystemTitleBar = UseSystemTitleBar,
             AudioOutputDevice = SelectedOutputDevice.Name,

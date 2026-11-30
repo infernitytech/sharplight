@@ -68,7 +68,8 @@ internal sealed class StudioHost : IDisposable
         var precompiler = new PrecompileService(settings, engine);
         var runtime = new EngineModelRuntime(engine, () => settings.Current.Residency, name => ResolveOnDemand(settings, name, precompiler.IsBusy),
             () => settings.Current.UseCompilationCache,
-            Program.Logs.CreateLogger<EngineModelRuntime>(), () => settings.Current.DeviceProviders);
+            Program.Logs.CreateLogger<EngineModelRuntime>(), () => settings.Current.DeviceProviders,
+            cpuThreads: () => settings.Current.CpuThreads > 0 ? settings.Current.CpuThreads : null);
         var hub = new HubService(settings, engine, paths.HighlightsFile, paths.CatalogFile);
         var database = new StudioDatabase(paths.DatabaseFile);
         var stats = new SqliteStatsStore(database);
