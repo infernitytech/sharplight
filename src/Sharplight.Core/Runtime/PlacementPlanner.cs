@@ -596,16 +596,13 @@ public static class PlacementPlanner
         return paged;
     }
 
-    /// <summary>Key of <see cref="MeasureExpertTransfers"/>'s entry for the graph outputs.</summary>
-    private const string OutputsKey = "";
-
     /// <summary>
     /// Bytes at the compile bounds of the values each routed-expert group exchanges with the rest of the graph (they need device buffers on
-    /// the other side when the group runs on the fallback), and under <see cref="OutputsKey"/> the bytes of the graph outputs.
+    /// the other side when the group runs on the fallback).
     /// </summary>
     private static Dictionary<string, long> MeasureExpertTransfers(ComputeGraph graph, CompileOptions compile, Func<Node, string> groupOf)
     {
-        var transfers = new Dictionary<string, long> { [OutputsKey] = graph.Outputs.Values.Distinct().Sum(v => ValueBytes(v, compile)) };
+        var transfers = new Dictionary<string, long>();
         var groupOfValue = new Dictionary<Value, string>();
         foreach (var n in graph.Nodes)
         {
