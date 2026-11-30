@@ -20,6 +20,8 @@ public sealed class ChunkedKernelCodeTests
         yield return ("ssd, 32 x 4, bf16 state, snapshots", Macros(parts: 2, bv: 32, threads: 128, ssd: true, stateFmt: 2, multiSeq: true, snapshot: true));
         yield return ("ssd, one part, f16 state", Macros(parts: 1, bv: 64, threads: 256, ssd: true, stateFmt: 1));
         yield return ("linear attention (no delta, kv rep)", Macros(parts: 2, bv: 32, threads: 128, noDelta: true, kvRep: 2));
+        yield return ("ssd, 32 x 4, 3 segments", Macros(parts: 2, bv: 32, threads: 128, ssd: true, multiSeq: true, segs: 3));
+        yield return ("ssd, one part, 64 x 8, 2 segments", Macros(parts: 1, bv: 64, threads: 256, ssd: true, segs: 2));
     }
 
     [Fact]
@@ -30,7 +32,9 @@ public sealed class ChunkedKernelCodeTests
         {
             foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
             {
-                foreach (string entry in new[] { "delta_chunk_qk", "delta_chunk_prep", "delta_chunk_state" })
+                string[] entries = macros["SEGS"] != "1" ? ["delta_chunk_qk", "delta_chunk_prep", "delta_chunk_state", "delta_chunk_segpass", "delta_chunk_segfix"]
+                    : ["delta_chunk_qk", "delta_chunk_prep", "delta_chunk_state"];
+                foreach (string entry in entries)
                 {
                     var kernel = compiler.CompileLibrary("chunked.slang", entry, target, macros);
                     Assert.True(kernel.Code.Length > 0, $"{name} {entry} {target}");
@@ -40,7 +44,7 @@ public sealed class ChunkedKernelCodeTests
     }
 
     private static Dictionary<string, string> Macros(int parts, int bv, int threads, bool ssd = false, int stateFmt = 0, bool multiSeq = false,
-        bool snapshot = false, bool noDelta = false, int kvRep = 1)
+        bool snapshot = false, bool noDelta = false, int kvRep = 1, int segs = 1)
     {
         int hk = ssd ? 1 : 4, hv = ssd ? 8 : 4, dk = 128, dv = ssd ? 64 : 128;
         return new Dictionary<string, string>
@@ -52,7 +56,7 @@ public sealed class ChunkedKernelCodeTests
             ["G_TS"] = ssd ? $"{hv}" : $"{hv}", ["G_HS"] = "1", ["B_TS"] = $"{hv}", ["STATE_FMT"] = $"{stateFmt}", ["SNAPSHOT"] = snapshot ? "1" : "0",
             ["NO_DELTA"] = noDelta ? "1" : "0", ["KV_REP"] = $"{kvRep}",
             ["PARTS"] = $"{parts}", ["BV"] = $"{bv}", ["STATE_THREADS"] = $"{threads}", ["SROWS"] = "320", ["CHUNK_MIN"] = multiSeq ? "64" : "0",
-            ["SSD_HPW"] = "4",
+            ["SSD_HPW"] = "4", ["SEGS"] = $"{segs}",
         };
     }
 }

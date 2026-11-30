@@ -268,7 +268,7 @@ public sealed partial class GraphLowerer
             }
 
             maxRows = Math.Max(maxRows, rows);
-            bool chain = shared.ContainsKey("MV_FMA_CHAIN") || InvariantRows > 0 || rows > 1;
+            bool chain = shared.ContainsKey("MV_FMA_CHAIN") || SplitKMatvecChain(rows);
             macros[$"MVM_SG{i}"] = sg.ToString(CultureInfo.InvariantCulture);
             macros[$"MVM_R{i}"] = rows.ToString(CultureInfo.InvariantCulture);
             macros[$"MVM_CH{i}"] = chain ? "1" : "0";

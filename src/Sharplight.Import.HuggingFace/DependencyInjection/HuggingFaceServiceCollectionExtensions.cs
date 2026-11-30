@@ -11,7 +11,7 @@ public static class HuggingFaceServiceCollectionExtensions
     {
         /// <summary>
         /// Adds the Hugging Face importer (<see cref="HuggingFaceImporter"/>), so the model loader opens checkpoint directories (safetensors or PyTorch <c>pytorch_model*.bin</c> shards, read with the <see cref="TorchCheckpointOptions"/> of <c>services.AddPyTorchImporter()</c>), with
-        /// <see cref="HuggingFaceImportOptions"/> from Microsoft.Extensions.Options. Idempotent; each call adds <paramref name="configure"/>.
+        /// <see cref="HuggingFaceImportOptions"/> from Microsoft.Extensions.Options, and the Hunyuan3D importer (<see cref="Hunyuan3DImporter"/>). Idempotent; each call adds <paramref name="configure"/>.
         /// </summary>
         /// <param name="configure">Configures the import options, or <see langword="null"/> for the defaults.</param>
         /// <returns>The service collection.</returns>
@@ -27,6 +27,7 @@ public static class HuggingFaceServiceCollectionExtensions
                 options.Configure(configure);
             }
 
+            services.AddModelImporter<Hunyuan3DImporter>();
             return services.AddModelImporter(provider => new HuggingFaceImporter(provider.GetRequiredService<IOptions<HuggingFaceImportOptions>>().Value));
         }
     }

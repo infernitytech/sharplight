@@ -312,7 +312,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
             compiled.Run(run);
         }
 
-        result["profile"] = string.Join("\n", vulkanSegments.Select(s => s.ProfileReport(40)).Concat(cudaSegments.Select(s => s.ProfileReport(40))));
+        result["profile"] = string.Join("\n", vulkanSegments.Select(s => s.ProfileReport(ProfileTop)).Concat(cudaSegments.Select(s => s.ProfileReport(ProfileTop))));
     }
 
     /// <summary>Ops of the nodes placed on the fallback device (views excluded), with their count and the main device's refusal.</summary>
@@ -320,6 +320,9 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
         => plan.Segments.Where(s => s.DeviceSlot != 0).SelectMany(s => s.Nodes).Where(n => n.Op.Category != OpCategory.View)
             .GroupBy(n => n.Op.Name)
             .ToDictionary(g => g.Key, g => $"{g.Count()}x: {Truncate(device.Supports(g.First()).Reason, 160)}");
+
+    /// <summary>Rows of the per-kernel profile (env ONNXBENCH_PROFILE_TOP, default 40).</summary>
+    private static int ProfileTop => int.TryParse(Environment.GetEnvironmentVariable("ONNXBENCH_PROFILE_TOP"), out var n) && n > 0 ? n : 40;
 
     private static string Truncate(string? s, int n = 600) => s is null ? "" : s.Length > n ? s[..n] + "..." : s;
 }

@@ -47,6 +47,11 @@ public sealed class BatchMatMulTests
     [Fact] public void SymbolicRowsRank2() => Run("sym M", [1, 24], [24, 17], false, false, sym: 1, tvals: [1, 9, 31]);
     [Fact] public void SymbolicBBroadcastA() => Run("sym b", [4, 6], [1, 6, 5], false, false, sym: 2, tvals: [3]);
 
+    // Grids of at least two waves of 128 x 128 tiles (RAFT's correlation volume, #425): 8 x 8 outputs per thread in runs of 4
+    // columns; a transposed A as in RAFT, edges that are not tile multiples, and an odd N (scalar stores).
+    [Fact] public void LargeTiles() => Run("large tiles", [2, 40, 2900], [2, 40, 2900], true, false, alpha: 0.0625f);
+    [Fact] public void LargeTilesOddN() => Run("large tiles odd n", [2, 2900, 24], [2, 24, 2899], false, false);
+
     // Long K over few output tiles: K split across workgroups (partials summed by bmm_reduce, alpha applied there).
     [Fact] public void SplitK() => Run("split-k", [2, 70, 1100], [2, 1100, 40], false, false, alpha: 0.5f);
     [Fact] public void SplitKSymbolicBatch() => Run("split-k sym", [1, 30, 600], [1, 20, 600], false, true, sym: 1, tvals: [1, 3]);

@@ -162,6 +162,15 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NoExpertSum { get; } = IsSet("SHARPLIGHT_NO_EXPERT_SUM");
 
+    /// <summary>
+    /// Keeps a Softmax, the Mul of its probabilities and the ReduceSum over the softmax axis (a convex combination, RAFT's mask
+    /// upsampling) in separate launches instead of one <c>softmax_wsum</c> (<c>SHARPLIGHT_NO_SOFTMAX_WSUM=1</c>, #425).
+    /// </summary>
+    public static bool NoSoftmaxWeightedSum { get; } = IsSet("SHARPLIGHT_NO_SOFTMAX_WSUM");
+
+    /// <summary>Keeps large bmm grids on 64 x 64 tiles instead of 128 x 128 ones (<c>SHARPLIGHT_NO_BMM_LARGE_TILES=1</c>, #425).</summary>
+    public static bool NoBmmLargeTiles { get; } = IsSet("SHARPLIGHT_NO_BMM_LARGE_TILES");
+
     /// <summary>Keeps the router's softmax, top-k and weight normalization in separate launches (<c>SHARPLIGHT_NO_ROUTER_FUSION=1</c>).</summary>
     public static bool NoRouterFusion { get; } = IsSet("SHARPLIGHT_NO_ROUTER_FUSION");
 
@@ -594,6 +603,10 @@ internal static class DiagnosticSwitches
     public static IReadOnlyDictionary<string, string> IntDotExtraMacros { get; } = (Read("SHARPLIGHT_MMVQ_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
+    /// <summary>Extra macros for conv_cl, the convolution only (<c>SHARPLIGHT_CONV_CL_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
+    public static IReadOnlyDictionary<string, string> ConvChannelsLastExtraMacros { get; } = (Read("SHARPLIGHT_CONV_CL_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
     /// <summary>Extra macros for the cooperative-matrix K-quant decode GEMM (<c>SHARPLIGHT_COOP_KQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> CoopKQuantExtraMacros { get; } = (Read("SHARPLIGHT_COOP_KQ_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
@@ -813,6 +826,24 @@ internal static class DiagnosticSwitches
     /// lowering per batch; rounded down to a divisor of the heads per B / C group).
     /// </summary>
     public static int SsdPrepHeads { get; } = int.Parse(Read("SHARPLIGHT_SSD_PREP_HEADS") ?? "0", CultureInfo.CurrentCulture);
+
+    /// <summary>
+    /// True (default) when the chunked SSD state pass may cut long single runs into segments that run in parallel
+    /// (<c>SHARPLIGHT_SSD_SEGMENTS=0</c> off; see GraphLowerer.SsdSegmentsFor).
+    /// </summary>
+    public static bool SsdSegmented { get; } = Read("SHARPLIGHT_SSD_SEGMENTS") != "0";
+
+    /// <summary>Forced segment count of the chunked SSD state pass (<c>SHARPLIGHT_SSD_SEGMENTS=n</c>, 1 = off; 0 = chosen by the lowering).</summary>
+    public static int SsdSegments { get; } = int.Parse(Read("SHARPLIGHT_SSD_SEGMENTS") ?? "0", CultureInfo.InvariantCulture);
+
+    /// <summary>Chunks per workgroup of the segmented SSD pass's correction launch (<c>SHARPLIGHT_SSD_FIX_CHUNKS</c>, 0 = the lowering's default).</summary>
+    public static int SsdFixChunks { get; } = int.Parse(Read("SHARPLIGHT_SSD_FIX_CHUNKS") ?? "0", CultureInfo.InvariantCulture);
+
+    /// <summary>Subgroups (1, 2, 4 or 8; 16 output columns each) per workgroup of the segmented SSD pass's correction launch (<c>SHARPLIGHT_SSD_FIX_SG</c>, 0 = 8).</summary>
+    public static int SsdFixSubgroups { get; } = int.Parse(Read("SHARPLIGHT_SSD_FIX_SG") ?? "0", CultureInfo.InvariantCulture);
+
+    /// <summary>Rows of a single run from which the chunked SSD state pass runs segmented (0 = the lowering's default).</summary>
+    public static int SsdSegmentMinRows { get; } = int.Parse(Read("SHARPLIGHT_SSD_SEGMENT_MIN_ROWS") ?? "0", CultureInfo.InvariantCulture);
 
     /// <summary>Whether prefill batches run the causal conv1d token-parallel (<c>SHARPLIGHT_CONV1D_PARALLEL=0</c> disables).</summary>
     public static bool Conv1dParallel { get; } = IsNotZero("SHARPLIGHT_CONV1D_PARALLEL");
@@ -1146,6 +1177,13 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_CONV_CHANNELS_LAST=0</c> keeps them on conv_cm with f32 activations.
     /// </summary>
     public static bool ConvChannelsLast { get; } = IsNotZero("SHARPLIGHT_CONV_CHANNELS_LAST");
+
+    /// <summary>
+    /// Whether fast-precision convolutions (<c>MatrixPrecision.Fast</c>) run conv_cl's scaled form over channels-last f16 activations
+    /// with per-item exponents where it applies: unset, on CUDA C++ targets only (not yet measured on Vulkan); <c>SHARPLIGHT_CONV_CL_SCALED=1</c>
+    /// on every target, <c>=0</c> nowhere (conv_cm's scaled form with f32 activations).
+    /// </summary>
+    public static bool? ConvChannelsLastScaled { get; } = Environment.GetEnvironmentVariable("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;
 
     /// <summary>
     /// Tuning override of conv_cl's tile: <c>SHARPLIGHT_CONV_CL_TILE=warpsM,warpsN,fragN[,tileK]</c> (subgroup rows and columns,
