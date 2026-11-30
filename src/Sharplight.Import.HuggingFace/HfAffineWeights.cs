@@ -9,7 +9,8 @@ namespace Sharplight.Import.HuggingFace;
 /// Packed integer weights whose groups carry an affine pair (value = scale * code + bias; <see cref="HfIntegerLayout.Affine"/>):
 /// codes of up to 4 bits become <see cref="DataType.Q4_1"/> and 5-bit codes <see cref="DataType.Q5_1"/> (d = scale, m = bias in each
 /// 32-value block of the group), bit for bit. Group sizes that are not a multiple of 32, scales that are not exactly f16 values and
-/// wider codes decode to BF16 (as do biases that are not exactly f16 values after the layout's code offset is folded in). The codes are converted while they are read (<see cref="HfRowConvertedSource"/>); nothing is cached.
+/// wider codes decode to BF16. With a code offset (torchao) the folded bias - offset * scale is rounded to f16, which the layout's
+/// <see cref="HfIntegerLayout.ScalesFitHalf"/> allows or not (#522). The codes are converted while they are read (<see cref="HfRowConvertedSource"/>); nothing is cached.
 /// </summary>
 internal static class HfAffineWeights
 {

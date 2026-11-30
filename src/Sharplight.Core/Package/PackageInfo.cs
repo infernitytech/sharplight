@@ -9,7 +9,7 @@ public sealed class PackageInfo
     private readonly Lazy<DefinitionInfo> _definition;
 
     internal PackageInfo(string path, long fileSize, int version, IReadOnlyList<PackageSectionInfo> sections, IReadOnlyList<PackageWeightInfo> weights,
-        IReadOnlyList<PackageAttachmentInfo> attachments, IReadOnlyList<ArtifactSetInfo> artifactSets, long compactedSize, long sectionTableOffset, long sectionTableLength, Func<DefinitionInfo> definition)
+        IReadOnlyList<PackageCodebookWeightInfo> codebookWeights, IReadOnlyList<PackageAttachmentInfo> attachments, IReadOnlyList<ArtifactSetInfo> artifactSets, long compactedSize, long sectionTableOffset, long sectionTableLength, Func<DefinitionInfo> definition)
     {
         Path = path;
         FileSize = fileSize;
@@ -17,6 +17,9 @@ public sealed class PackageInfo
         Sections = sections;
         Weights = weights;
         WeightBytes = weights.Sum(w => w.ByteSize);
+        CodebookWeights = codebookWeights;
+        var companions = codebookWeights.SelectMany(w => new[] { w.Codes, w.Codebooks, w.Scales }).ToHashSet(StringComparer.Ordinal);
+        ParameterCount = weights.Where(w => !companions.Contains(w.Name)).Sum(w => w.Shape.Elements()) + codebookWeights.Sum(w => w.Shape.Elements());
         Attachments = attachments;
         ArtifactSets = artifactSets;
         ReclaimableBytes = Math.Max(0, fileSize - compactedSize);
@@ -58,6 +61,12 @@ public sealed class PackageInfo
 
     /// <summary>Sum of the stored weight sizes.</summary>
     public long WeightBytes { get; }
+
+    /// <summary>The dense weights stored only as their codebook form (WCBK section), in name order.</summary>
+    public IReadOnlyList<PackageCodebookWeightInfo> CodebookWeights { get; }
+
+    /// <summary>Elements of all weights; <see cref="CodebookWeights"/> count with their dense shape instead of their codebook tensors.</summary>
+    public long ParameterCount { get; }
 
     /// <summary>Stored artifact sets in section-table order (oldest first).</summary>
     public IReadOnlyList<ArtifactSetInfo> ArtifactSets { get; }

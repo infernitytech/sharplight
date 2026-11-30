@@ -37,6 +37,9 @@ internal sealed record HfTorchAoConfig(string Type, int Version, JsonElement Dat
     {
         "Int8WeightOnlyConfig" or "Int8DynamicActivationInt8WeightConfig" or "Float8WeightOnlyConfig" or "Float8DynamicActivationFloat8WeightConfig" => true,
 
+        // Packed for CPUs (Int4OpaqueTensor); torchao 0.18 renamed the config.
+        "Int4WeightOnlyOpaqueTensorConfig" or "PrototypeInt4WeightOnlyConfig" => true,
+
         // Version 1 configs produced AffineQuantizedTensor pickles.
         "Int4WeightOnlyConfig" => Version >= 2 && Packing is null or "plain" or "tile_packed_to_4d"
             && HfPackedBits.Int(Data, "int4_tile_packed_ntile", 8) == 8,

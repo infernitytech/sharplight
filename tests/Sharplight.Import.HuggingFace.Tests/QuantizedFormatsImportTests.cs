@@ -3,8 +3,9 @@ using Xunit;
 namespace Sharplight.Import.HuggingFace.Tests;
 
 /// <summary>
-/// The quantized formats of the second quantization round (tests/Sharplight.Families.Tests/tools/mk_tiny_quantized_formats.py,
-/// references from hf_quant_reference_formats.py), checked like <see cref="QuantizedImportTests"/>: every converted weight against
+/// The quantized formats of the second and third quantization rounds (tests/Sharplight.Families.Tests/tools/mk_tiny_quantized_formats.py /
+/// mk_tiny_quantized_formats3.py, references from hf_quant_reference_formats.py / hf_quant_reference_formats3.py; act-order Marlin and AWQ
+/// exllama from vLLM 0.11's Marlin and ExLlama kernels, hf_quant_reference_marlin.py / hf_quant_reference_exllama.py), checked like <see cref="QuantizedImportTests"/>: every converted weight against
 /// the library's own dequantization, bit for bit, on the CPU and on Vulkan, with the expected quantized type. Skips when the
 /// checkpoints are absent.
 /// </summary>
@@ -37,6 +38,10 @@ public sealed class QuantizedFormatsImportTests(ITestOutputHelper output)
         { "tiny/tiny-llama-gptq-marlin-4bit-g128", "q4z_g128" },
         { "tiny/tiny-llama-gptq-marlin-4bit-g64", "q4z_g32" },
         { "tiny/tiny-llama-gptq-marlin-8bit-channel", "q8z_g128" },
+        { "tiny/tiny-llama-gptq-marlin-4bit-g128-actorder", "q4z_g128" },
+        { "tiny/tiny-llama-gptq-marlin-8bit-g128-actorder", "q8z_g128" },
+        { "tiny/tiny-llama-awq-exllama", "q4z_g128" },
+        { "tiny/tiny-llama-awq-exllama-repacked", "q4z_g128" },
         { "tiny/tiny-llama-quark-int4-g128", "q4z_g128" },
         { "tiny/tiny-llama-quark-int4-g64-sym", "q4z_g32" },
         { "tiny/tiny-llama-quark-int4-g128-f32scale", "bf16" },
@@ -47,15 +52,21 @@ public sealed class QuantizedFormatsImportTests(ITestOutputHelper output)
         { "tiny/tiny-llama-torchao-int8wo", "q8z_g128" },
         { "tiny/tiny-llama-torchao-int8wo-g128", "q8z_g128" },
         { "tiny/tiny-llama-torchao-float8wo", "f8e4m3_b128" },
-        { "tiny/tiny-llama-torchao-int4-g32", "bf16" },
-        { "tiny/tiny-llama-torchao-int4-g64", "bf16" },
-        { "tiny/tiny-llama-torchao-int4-g128", "bf16" },
+        { "tiny/tiny-llama-torchao-int4-g32", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-g64", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-g128", "q4_1" },
         { "tiny/tiny-llama-torchao-int4-tile-g32", "q4_1" },
         { "tiny/tiny-llama-torchao-int4-tile-g64", "q4_1" },
         { "tiny/tiny-llama-torchao-int4-tile-g128", "q4_1" },
-        { "tiny/tiny-llama-torchao-int4-tile-hqq-g64", "bf16" },
+        { "tiny/tiny-llama-torchao-int4-tile-hqq-g64", "q4_1" },
         { "tiny/tiny-llama-torchao-int4-tile-prescale", "bf16" },
         { "tiny/tiny-llama-torchao-int4-f8dyn", "q4z_g128" },
+        { "tiny/tiny-llama-torchao-int4-cpu-avx512-g128", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-cpu-avx512-g32", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-cpu-avx512-hqq-g64", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-cpu-avx512-prescale", "bf16" },
+        { "tiny/tiny-llama-torchao-int4-cpu-avx2-g64", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-cpu-default-g128", "q4_1" },
         { "tiny/tiny-llama-torchao-intx-4bit-g32", "q4z_g32" },
         { "tiny/tiny-llama-torchao-intx-4bit-channel", "q4z_g128" },
         { "tiny/tiny-llama-torchao-intx-4bit-g128-hqq", "q4z_g128" },
@@ -73,9 +84,21 @@ public sealed class QuantizedFormatsImportTests(ITestOutputHelper output)
 
     [Theory]
     [MemberData(nameof(Checkpoints))]
-    public void DequantizesLikeTheLibraryOnCpu(string checkpoint, string type) => QuantizedImportTests.Check(output, checkpoint, type, vulkan: false);
+    public void DequantizesLikeTheLibraryOnCpu(string checkpoint, string type) => QuantizedImportTests.Check(output, checkpoint, type, vulkan: false, Tolerance(checkpoint));
 
     [Theory]
     [MemberData(nameof(Checkpoints))]
-    public void DequantizesLikeTheLibraryOnVulkan(string checkpoint, string type) => QuantizedImportTests.Check(output, checkpoint, type, vulkan: true);
+    public void DequantizesLikeTheLibraryOnVulkan(string checkpoint, string type) => QuantizedImportTests.Check(output, checkpoint, type, vulkan: true, Tolerance(checkpoint));
+
+    /// <summary>
+    /// torchao int4 in the default <c>plain</c> format and with HQQ qparams: q4_1 with the bias zero - 8 * scale rounded to f16 (#522), within
+    /// half an f16 ulp of the bias of the formula in f32 (the biases stay below 0.25: 2^-14 measured, 2^-13 allowed); against the BF16 output
+    /// of torchao's kernel (HQQ) also one BF16 ulp of the value.
+    /// </summary>
+    private static double Tolerance(string checkpoint) => checkpoint switch
+    {
+        "tiny/tiny-llama-torchao-int4-g32" or "tiny/tiny-llama-torchao-int4-g64" or "tiny/tiny-llama-torchao-int4-g128"
+            or "tiny/tiny-llama-torchao-int4-tile-hqq-g64" or "tiny/tiny-llama-torchao-int4-cpu-avx512-hqq-g64" => 1.0 / 8192,
+        _ => 0,
+    };
 }

@@ -3142,7 +3142,11 @@ public sealed class InferenceEngine : IDisposable
         }
     }
 
-    private string TokenText(int id) => _tokenizer.Decode([id]);
+    /// <summary>
+    /// A token's own text as it continues the stream (" Paris"), not <c>Decode([id])</c>, which drops a ▁ token's space as the text's
+    /// dummy prefix (#524). Bytes of an incomplete UTF-8 character render as U+FFFD.
+    /// </summary>
+    private string TokenText(int id) => System.Text.Encoding.UTF8.GetString(_tokenizer.TokenBytes(id));
 
     private void UpdateKvGauges()
     {

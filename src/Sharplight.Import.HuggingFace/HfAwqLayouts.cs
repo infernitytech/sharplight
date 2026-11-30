@@ -9,9 +9,13 @@ namespace Sharplight.Import.HuggingFace;
 /// in the interleaved order 0, 2, 4, 6, 1, 3, 5, 7 (nibble i of a word holds column 8w + order[i]); <c>X.scales</c> F16 [groups, N].</item>
 /// <item><c>gemv</c>: <c>X.qweight</c> I32 [N, K / 8] packed along K in order, <c>X.qzeros</c> I32 [N, W] (group g in nibble g % 8
 /// of word g / 8), <c>X.scales</c> F16 [N, 8 W] (padded past the last group).</item>
+/// <item><c>exllama</c> (AutoAWQ's <c>WQLinear_Exllama</c>, transformers' <c>AwqConfig(version="exllama")</c>): the files hold the
+/// <c>gemm</c> layout (the module registers GEMM-shaped buffers), read as such. Its <c>post_init</c> (<c>unpack_reorder_pack</c>) repacks
+/// them for the ExLlama kernel into the GPTQ layout: <c>X.qweight</c> I32 [K / 8, N] packed along K in order, <c>X.qzeros</c> I32
+/// [groups, N / 8] packed along N in order and stored minus one (the kernel adds one back); a checkpoint saved after that repack is
+/// recognised by <c>qweight</c>'s second dimension being N and read in that layout.</item>
 /// </list>
-/// <c>gemv_fast</c> (<see cref="HfAwqGemvFastLayouts"/>) and <c>marlin</c> (<see cref="HfMarlinLayouts"/>) are read by their own classes;
-/// <c>exllama</c> repacks are not read.
+/// <c>gemv_fast</c> (<see cref="HfAwqGemvFastLayouts"/>) and <c>marlin</c> (<see cref="HfMarlinLayouts"/>) are read by their own classes.
 /// </summary>
 internal static unsafe class HfAwqLayouts
 {
@@ -28,9 +32,9 @@ internal static unsafe class HfAwqLayouts
     {
         int bits = HfPackedBits.Int(settings, "bits", HfPackedBits.Int(settings, "w_bit", 4));
         string version = (HfPackedBits.String(settings, "version") ?? "gemm").ToLowerInvariant();
-        if (bits != 4 || version is not ("gemm" or "gemv"))
+        if (bits != 4 || version is not ("gemm" or "gemv" or "exllama"))
         {
-            throw new NotSupportedException($"AWQ {version} with {bits}-bit codes is not supported (gemm and gemv, 4-bit).");
+            throw new NotSupportedException($"AWQ {version} with {bits}-bit codes is not supported (gemm, gemv and exllama, 4-bit).");
         }
 
         int groupSize = HfPackedBits.Int(settings, "group_size", HfPackedBits.Int(settings, "q_group_size", 128));
@@ -49,7 +53,13 @@ internal static unsafe class HfAwqLayouts
             }
 
             consumed.UnionWith([name, qzeros.Name, scales.Name]);
-            bool gemm = version == "gemm";
+            if (version == "exllama" && scales.Shape.Length == 2 && qweight.Shape[1] == scales.Shape[1])
+            {
+                layouts.Add(ExllamaLayout(stem, qweight, qzeros, scales, groupSize));
+                continue;
+            }
+
+            bool gemm = version is "gemm" or "exllama";
             long rows = gemm ? qweight.Shape[1] * 8 : qweight.Shape[0];
             long columns = gemm ? qweight.Shape[0] : qweight.Shape[1] * 8;
             long group = groupSize <= 0 ? columns : groupSize;
@@ -100,5 +110,48 @@ internal static unsafe class HfAwqLayouts
         }
 
         return layouts;
+    }
+
+    /// <summary>
+    /// A module in the layout AutoAWQ's ExLlama <c>post_init</c> repacks GEMM weights into (<c>unpack_reorder_pack</c>): codes packed
+    /// along K in order ([K / 8, N]), zero points packed along N in order and stored minus one.
+    /// </summary>
+    private static HfIntegerLayout ExllamaLayout(string stem, SafetensorsTensor qweight, SafetensorsTensor qzeros, SafetensorsTensor scales, int groupSize)
+    {
+        long rows = qweight.Shape[1];
+        long columns = qweight.Shape[0] * 8;
+        long group = groupSize <= 0 ? columns : groupSize;
+        long groups = (columns + group - 1) / group;
+        if (scales.Shape[0] != groups || qzeros.Shape.Length != 2 || qzeros.Shape[0] != groups || qzeros.Shape[1] * 8 != rows)
+        {
+            throw new InvalidDataException($"{stem}: AWQ exllama weight [{rows}, {columns}] does not match qzeros [{string.Join(", ", qzeros.Shape)}] / scales [{string.Join(", ", scales.Shape)}].");
+        }
+
+        nint codes = (nint)qweight.Pointer;
+        nint zeroWords = (nint)qzeros.Pointer;
+        long zeroRowWords = qzeros.Shape[1];
+        return new HfIntegerLayout
+        {
+            Name = stem + ".weight",
+            Origin = qweight,
+            Bits = 4,
+            Rows = rows,
+            Columns = columns,
+            GroupSize = group,
+            ScalesFitHalf = HfPackedBits.FitsHalf(scales),
+            DecodeRow = (n, rowCodes, rowScales, rowZeros) =>
+            {
+                for (long k = 0; k < columns; k++)
+                {
+                    rowCodes[(int)k] = (byte)HfPackedBits.Code((byte*)codes + n * 4, rows, k * 4, 4);
+                }
+
+                for (long g = 0; g < groups; g++)
+                {
+                    rowScales[(int)g] = HfPackedBits.Float(scales, g * rows + n);
+                    rowZeros[(int)g] = HfPackedBits.Code((byte*)zeroWords + g * zeroRowWords * 4, 1, n * 4, 4) + 1;
+                }
+            },
+        };
     }
 }

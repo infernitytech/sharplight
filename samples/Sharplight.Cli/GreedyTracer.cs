@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharplight.Samples;
+using Sharplight.Tokenizers;
 
 namespace Sharplight.Cli;
 
@@ -24,6 +25,8 @@ internal static class GreedyTracer
                 : throw new SampleException($"Unknown reasoning effort '{settings.ReasoningEffort}'; the model knows {string.Join(", ", efforts.Names)}.");
         }
 
+        // Streamed like generation: a per-token Decode([id]) would strip every token's ▁ space as the text's dummy prefix (#524).
+        var decoder = new StreamingDecoder(tokenizer);
         var ids = new List<int>();
         var gaps = new List<object[]>();
         float margin = float.MaxValue;
@@ -66,7 +69,7 @@ internal static class GreedyTracer
             margin = Math.Min(margin, gap);
             ids.Add(best);
             gaps.Add([second, MathF.Round(gap, 4)]);
-            output.Write(tokenizer.Decode([best]));
+            output.Write(decoder.Push(best));
             logitsOut?.Write(MemoryMarshal.AsBytes(logits.AsSpan()));
             if (forced is not null && step < forced.Length)
             {
@@ -79,6 +82,7 @@ internal static class GreedyTracer
             }
         }
 
+        output.Write(decoder.Flush());
         output.WriteLine();
         var total = sw.Elapsed;
         log.WriteLine($"prompt: {prompt.Length} tok in {prefill.TotalMilliseconds:F0} ms | generated: {ids.Count} tok, "
