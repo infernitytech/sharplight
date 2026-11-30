@@ -1189,11 +1189,12 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         }
 
         bool halfPixel = p.PositionInterpolation == "bilinear_half_pixel";
+        double offset = p.PositionScaleOffset;
         // align_corners: the grid's corners on the image's corner patches; half pixel (PyTorch's resize, align_corners off): source coordinate
-        // (pos + 0.5)·side/count − 0.5, clamped at 0.
-        static void Axis(int pos, int count, int side, bool halfPixel, out int i0, out int i1, out float w0, out float w1)
+        // (pos + 0.5)·side/(count + offset) − 0.5, clamped at 0.
+        void Axis(int pos, int count, int side, bool halfPixel, out int i0, out int i1, out float w0, out float w1)
         {
-            double f = halfPixel ? Math.Max(0.0, (pos + 0.5) * side / count - 0.5) : count > 1 ? pos * (side - 1.0) / (count - 1) : 0;
+            double f = halfPixel ? Math.Max(0.0, (pos + 0.5) * side / (count + offset) - 0.5) : count > 1 ? pos * (side - 1.0) / (count - 1) : 0;
             i0 = Math.Min((int)Math.Floor(f), side - 1);
             i1 = Math.Min(i0 + 1, side - 1);
             w1 = (float)(f - i0);

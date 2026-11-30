@@ -56,7 +56,7 @@ public sealed partial class GraphLowerer
         // Chunked form (wkv7_chunked.slang) for long runs; in the rollback form after the token-by-token kernel (which replays the
         // committed rows), for runs longer than any tentative one.
         bool chunked = entry == "wkv7" && WkvChunkable(N);
-        int chunkMin = Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows);
+        int chunkMin = WkvChunkMinRows;
         if (records is not null)
         {
             chunkMin = Math.Max(chunkMin, (int)records.Shape[2] + 1);
@@ -88,7 +88,8 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Value channels per workgroup of the chunked Wkv7 scan: 16 on CUDA (rwkv7-g1h-1.5b, RTX PRO 4500, T = 2048 / 8192: scan 198 / 800 us
-    /// instead of 209 / 852 with 8, benchmarks §207), 8 on Vulkan (not measured); <c>SHARPLIGHT_WKV_CHUNK_BV</c> forces one.
+    /// instead of 209 / 852 with 8, benchmarks §207), 8 on Vulkan (RTX 4090, T = 512 / 2048 /
+    /// 8192: scan 28 / 104 / 440 us instead of 35 / 114 / 438 with 16, §207.1); <c>SHARPLIGHT_WKV_CHUNK_BV</c> forces one.
     /// </summary>
     private int WkvChunkColumns => DiagnosticSwitches.WkvChunkColumns > 0 ? DiagnosticSwitches.WkvChunkColumns : _opt.Target == ShaderTarget.Ptx ? 16 : 8;
 
@@ -97,6 +98,22 @@ public sealed partial class GraphLowerer
 
     /// <summary>Scratch shared by every chunked Wkv7 launch (the layers run one after another).</summary>
     private BufferDecl? _wkvChunkScratch;
+
+    /// <summary>
+    /// Rows of a run from which the chunked Wkv7 form serves it on SPIR-V (RTX 4090, benchmarks §207.1: prefill of rwkv7-g1h
+    /// 1.5b / 7.2b loses 4 / 2 % at 64 rows, ties at 128 and gains from 256 on; kernel times alone put the crossover higher). <c>SHARPLIGHT_WKV_CHUNK=1</c> takes it from <see cref="DiagnosticSwitches.DeltaChunkMinRows"/> rows on.
+    /// </summary>
+    private const int WkvChunkMinRowsVulkan = 128;
+
+    /// <summary>Rows of a run from which the chunked Wkv7 form serves it.</summary>
+    private int WkvChunkMinRows
+    {
+        get
+        {
+            int min = Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows);
+            return _opt.Target == ShaderTarget.SpirV && !DiagnosticSwitches.WkvChunkForced ? Math.Max(min, WkvChunkMinRowsVulkan) : min;
+        }
+    }
 
     /// <summary>
     /// Whether the chunked Wkv7 form applies: head size 64 (every RWKV-7 release), switches on, 32-wide subgroups (lane shuffles of
