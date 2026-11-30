@@ -353,7 +353,7 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   packages record the session footprint (`LlmModel.EstimateSessionFootprint`: window rings, so sliding-window models are no longer
   overstated), and the single-sequence activation bound counts one logits row as the session compiles it (Gemma 4 31B: 1.1 GiB instead
   of 3.1 GiB, totals 21.8 / 29.3 / 24.1 GiB). Confirmed on CUDA in #187 (RTX PRO 4500, `SizingRealModelTests`): the loads hold
-  21.0 / 28.5 / 23.3 GiB, 0.8 GiB under the estimate; Vulkan still to be measured.
+  21.0 / 28.5 / 23.3 GiB, 0.8 GiB under the estimate; on Vulkan in #441 (RTX PRO 6000): 21.1 / 28.6 / 23.3 GiB, 0.7 GiB under it.
 
 ## Performance ideas
 

@@ -1,0 +1,17 @@
+--- rendered prompt ---
+<|im_start|>system
+You are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>
+<|im_start|>user
+Explain how a steam engine works, step by step.<|im_end|>
+<|im_start|>assistant
+
+-----------------------
+Certainly! A steam engine is a heat engine that uses steam to produce mechanical work. Here’s a step-by-step explanation of how a steam engine works:
+
+1. **Boiler**: The process begins in the boiler, where water is heated to produce steam. The boiler is essentially a large container with a firebox at the bottom. The firebox contains a fuel source, such as coal, wood, or oil, which is burned to heat the water.
+
+2. **Steam Generation**: As the water in the boiler is heated, it turns into steam. The steam is under pressure, which is maintained by the boiler's design and the heat from the fire. The steam is typically at a high temperature and high pressure.
+
+3. **Steam Distribution**: The high-pressure steam is then directed into the engine through a series of pipes and valves. The steam is directed into the cylinder of the engine.
+
+4. **Cylinder and Piston**: Inside the cylinder, there is a piston that moves up

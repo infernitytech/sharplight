@@ -8,7 +8,8 @@ namespace Sharplight.Studio.Tests;
 /// The load panel's footprints from the engine on real models, read without a device (no GPU context). Gemma 4 31B Q4_K_M
 /// (<c>gguf/gemma-4-31B-it-Q4_K_M.gguf</c> under the test models) with one slot takes the session path with window-sized caches: weights
 /// and state are about 21 GiB at 32K and 28 GiB at 128K (benchmarks.md section 77), a q8_0 cache less; the total adds the activation bound
-/// of a 512-row prompt batch with one logits row (1.1 GiB; loaded on CUDA the model holds 0.8 GiB less than the estimate, #187).
+/// of a 512-row prompt batch with one logits row (1.1 GiB; loaded, the model holds 0.8 GiB less than the estimate on CUDA, #187,
+/// and 0.7 GiB less on Vulkan, #441).
 /// </summary>
 public sealed class SizingRealModelTests
 {

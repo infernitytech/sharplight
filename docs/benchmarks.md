@@ -26043,10 +26043,42 @@ MatMulEpilogueTests, FusionTests, MatMulTests, SkinnyGemmTests, DualGemmTests an
 
 ### 215.3 Not covered
 
-* Vulkan: not measured here (no working ICD on this machine). The kernel is the same Slang source as on CUDA (follow-up issue).
+* Vulkan: not measured on this machine (no working ICD); see 215.4.
 * FP8 projections with bias rows: their single rows do not take the fused-bias f32 matvec, so the MULTI_BIAS form does not serve them.
 * Non-row-invariant 2-8-row steps: the members run the skinny GEMM, or the `matvec` / `matvec_sk` fallback of `MatvecVariants` with
   per-member kernels (`matvec` above 2048 rows), so the multi form does not serve them either.
+
+### 215.4 Vulkan (#439): outputs bit-identical, per-kernel sums shorter, whole steps unchanged (RTX PRO 6000)
+
+Machine: RTX PRO 6000 Blackwell Max-Q, driver 610.57.04, NVIDIA Vulkan, desktop on the same GPU. Raw data and script:
+`bench/results/s215/vulkan` (`run.sh`, `checks.txt`). On SPIR-V, Q8_0 single rows default to the int-dot matvec (#157), which the
+MULTI_BIAS form does not serve (`prof_q7_intdot.txt`: three int-dot launches), so the 7B runs with `--exact-q8 true`. The 1.5B keeps its
+bf16 weights here (f16 on the RTX PRO 4500 run above).
+
+Per-kernel minima (`SHARPLIGHT_VK_PROFILE=1 --bench 64`, one profile each; the sums are of isolated launches, timestamps prevent overlap):
+
+| model | q + k + v fused-bias (µs) | MULTI_BIAS multi (µs) | dispatches per step | decode profile GPU time, 64 steps |
+|---|---:|---:|---:|---:|
+| Qwen2.5-7B-Instruct Q8_0, f32 activations | 12.3 + 4.2 + 4.2 = 20.7 | 14.1 | 369 → 313 | 422.5 → 407.8 ms |
+| Qwen2.5-1.5B-Instruct bf16 | 5.5 + 3.0 + 3.0 = 11.5 | 6.5 | 369 → 313 | 215.8 → 204.5 ms |
+
+The profile totals are single runs on a GPU shared with the desktop: kernels that do not differ move by several percent between them (the
+FFN matvecs of the 7B 179.2 → 162.0 ms at the same 87.6 µs minimum), so only the minima compare.
+
+Whole steps, GPU ms, three pairs (the second in reverse order), multi vs `SHARPLIGHT_MULTI_MATVEC=0`:
+
+| model | BatchBench, 2 slots, 1 row, depth 256, greedy, 300 reps: min | CLI `--bench 64`: best |
+|---|---|---|
+| Qwen2.5-7B Q8_0, f32 activations | 5.82 / 5.80 / 5.82 vs 5.83 / 5.80 / 5.81 | 5.84 / 5.78 / 5.78 vs 5.78 / 5.76 / 5.78 |
+| Qwen2.5-1.5B bf16 | 2.59 / 2.59 / 2.59 vs 2.59 / 2.59 / 2.59 | 2.56 / 2.57 / 2.57 vs 2.57 / 2.57 / 2.57 |
+
+Saving 56 dispatches per step does not shorten it. The barrier count stays at 256, so the three launches already ran without barriers
+between them; that they overlap, as on the CUDA concurrent lanes and as assumed in §216, is the likely reason and was not measured
+separately. The form stays on: no measured step got slower beyond the noise.
+
+Checks, both models: the logits of the one-token prompt "Hi" (id 13048) are bitwise identical with and without the multi form, and so is the
+greedy text of 200 tokens (`text_*.txt`). Tests on the NVIDIA Vulkan device: `MatMulEpilogueTests` 23 and `RowInvarianceTests` 391, 0 failed or skipped;
+among them `SharedInputSingleRowMatchesSeparate` (7), `ProjectionBiases` (7), `SharedInputBiasMatMul` (24) and `SharedInputMatMul` (24).
 
 ## 216. Merged projections (`matvec_sk_multi`) in the row-invariant buckets: no end-to-end gain from 3 rows, capped at 2 (27B FP8 / Q8_0 f32, RTX PRO 6000) (2026-11-30)
 

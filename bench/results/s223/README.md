@@ -5,4 +5,5 @@
 - `e2e_{qwen3-8b,mistral-7b}_*`: `run_e2e.sh <name> <gguf>`, LENS 96-512; `*-low_*`: LENS="66 72 80 88 112", same build (65 rows).
 - `*-gated_*`: LENS="66 80 88 96 112 128" with the final build (96 rows above 128 SMs).
 - `summary.txt`: `python3 summarize.py`.
-- `retrieval-cuda-rtxpro4500.txt` is not part of this: issue #223's retrieval run (docs/model-support.md).
+- `retrieval-*.txt` are not part of this: the retrieval runs of issues #223 (`cuda-rtxpro4500`) and #444 (`{vulkan,cuda}-rtxpro6000`),
+  docs/model-support.md section 35.1. The rows named `vulkan` are the GPU under test, so in the `cuda` files they ran on CUDA.
