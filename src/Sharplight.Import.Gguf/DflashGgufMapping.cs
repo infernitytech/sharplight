@@ -110,6 +110,10 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
         {
             md[a + "selector.top_k"] = topK;
             md[a + "selector.rank"] = g.Int("selector_rank");
+            if (g.Bool("selector_softcap_after_correction", false))
+            {
+                md[a + "selector.softcap_after_correction"] = true;
+            }
         }
 
         foreach (var (key, canonical) in s_optionalFloats)
@@ -138,6 +142,7 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
     private static readonly Dictionary<string, string> s_global = new(StringComparer.Ordinal)
     {
         ["token_embd.weight"] = "token_embedding.weight",
+        ["token_embd_norm.weight"] = "embedding_norm.weight",
         ["output_norm.weight"] = "output_norm.weight",
         ["output.weight"] = "lm_head.weight",
         ["rope_freqs.weight"] = "rope.freq_factors",
