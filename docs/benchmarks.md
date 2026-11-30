@@ -25232,3 +25232,87 @@ SPIR-V, CUDA C++ and Metal without a device) and `ChunkedScanModelTests` on rwkv
 vs 16-row steps, max |logit diff| 0.16 at logit scale 49, where both runs token by token differ by 0.32 (the Q4_K batching); greedy
 text of a 782-token prompt unchanged. All on CUDA; this host has no working Vulkan driver, so the Vulkan numbers and Vulkan test runs
 are a follow-up. Raw data: `bench/results/s207/`.
+
+## 209. Vulkan gpt-oss prefill: q / k / v with their biases as one unsplit gemm_cm2, the expert slots summed by the residual Add + RmsNorm (gpt-oss-20b pp2048 +1 %, pp8192 +2.5 %, below 1024 unchanged); MXFP4 on workgroup-scope matrices is 2x slower than gemm_cm2 (RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+
+Issue #202 (follow-up of #66 / §142), branch `issue-202`, GPU 0 of fedora-blackwell (188 SMs, 300 W cap, driver 610.57) with a desktop
+session on it. Raw output in [`bench/results/s209/`](../bench/results/s209), commands in `bench/s209_moe_prefill.sh`.
+
+### 209.1 Where the pass stands against CUDA
+
+One 2,048-row pass, GPU ms per kernel class (`profile.txt`, both changes off / on; CUDA from `SHARPLIGHT_CUDA_PROFILE=1`, one stream):
+
+| | Vulkan before | now | CUDA |
+|---|---:|---:|---:|
+| expert gate / up (128-row + half tiles) | 40.1 | 39.7 | 27.3 |
+| expert down (same) | 20.9 | 21.1 | 15.4 |
+| q / k / v (launches, split-K reductions, q's bias Add) | 9.1 | 7.3 | 5.9 |
+| o | 5.0 | 5.1 | 4.8 |
+| slot sum + residual Add + RmsNorm | 3.7 | 3.1 | 1.5 |
+| attention | 2.8 | 2.8 | 2.2 |
+
+The profiled times vary by a few percent between runs (the LM head of the one sampled row was 0.71 or 1.43 ms), and launches do not
+overlap under the profile. With the expert GEMMs aside, little is left: they are 18 of the ~25 ms Vulkan loses to CUDA.
+
+### 209.2 q / k / v as one unsplit launch
+
+At 2,048 rows q [2880 → 4096] is 512 tiles (1.4 waves of 376 workgroups), k and v split K and reduce in launches of their own, and q's bias is an
+Add of its own. `GraphLowerer.EmitMultiGemmDense` runs one gemm_cm2 (matmul.slang `MULTI` without `SPLITK`) over the concatenated
+weights: each tile stores its member's dense rows, the bias row added on the accumulators. It serves groups of bf16 / f16 weights **with biases** whose f16 activations carry no
+row scales, on targets without CUDA C++, from the row count whose concatenated grid fills a wave of 128-row tiles (gpt-oss on 188 SMs: 513 rows).
+`SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS=0` keeps the members' launches. The bf16 tile takes its weights from one base address with declared alignment
+(`GEMM_W_BASE`, 7.8 → 7.3 ms per pass; the same change made [4096 → 2880] 7 % slower, so it is on for this form only).
+
+Not served, because wall time did not move although the profile improved (separate launches overlap on the queue):
+
+- fewer rows than a wave of tiles: 256 / 384 / 512 rows 12.0k / 15.0k / 17.4-18.8k tok/s either way (`multi_prefill_gpt_oss.txt`, half-wave threshold);
+- groups without biases: Llama-3.1-8B bf16, 1024 / 2048 / 8192 rows ±0 / -0.6 / -0.4 % (`multi_prefill_llama31_8b.txt`).
+
+Measured and not kept on the dense bf16 tile: K splits of q or o (`SHARPLIGHT_GEMM_WAVE=800`: q 6.2 → 6.3 ms plus reductions), 32-value K
+blocks (+36 %), `GNBUF=2` (+22 %), `GPF=2` / `3` (+50 % / +100 %), the 8-warp 2,4,4,2 layout (+12 to 24 %).
+
+### 209.3 Slot sum in its reader
+
+The routed sum's one reader is the residual Add + RmsNorm. `FindSlotSumReaders` gives that kernel the slot rows as inputs (one pointer per
+slot, at most 8) and it adds them in the sum's order, for the steps where the sum would be a launch; decode steps of the int-dot expert
+matvec still read the sum that matvec wrote. The shared lowering applies to CUDA too. `SHARPLIGHT_NO_SLOT_SUM_FOLD=1` turns it off. It saves the routed rows' write and re-read, but the kernel still reads the 94 MB of slot rows,
+so only 3.4-3.7 ms → 3.1 ms remain of it. Alone: pp8192 +0.7 % (`slot_sum_prefill.txt`), CUDA pp2048 within noise.
+
+### 209.4 Prefill
+
+`--bench N`, mean of five passes, three interleaved repetitions (`prefill.txt`; 512: ten repetitions, `prefill_512.txt`), tok/s:
+
+| tokens | before | now | change |
+|---|---:|---:|---:|
+| 512 | 17,570 | 17,585 | noise (single runs are 17.4k or 18.8k in both) |
+| 1,024 | 21,327-21,382 | 21,206-21,764 | +1 %, within the spread |
+| 2,048 | 22,916-23,077 | 23,248-23,288 | +1.2 % |
+| 8,192 | 21,737-21,887 | 22,219-22,406 | +2.3 % |
+
+CUDA, same build: 32.0-32.1k best at 2,048, so Vulkan (best 24.1k) is at 0.75x.
+
+**Outputs.** Logits of a 3,676-token prompt and five decode steps: the slot-sum change is bit-identical. The multi-output GEMM changes k / v
+by rounding (their K splits differ): logits RMS difference 0.008 after the prompt, the same six greedy tokens.
+
+### 209.5 MXFP4 on workgroup-scope matrices (measurement only)
+
+`gemm_nv2` with a tensor-layout load of the 16 x 32 MXFP4 block and a decode function
+(`not_kept_nv2_mxfp4_probe.patch`; the bench weights are not in that layout, so its values are meaningless and only the time counts).
+`BenchTests.MatMulPrefill`, 2,048 rows, TFLOPS:
+
+| | [2880 → 5760] | [2880 → 2880] | [4096 → 12288] |
+|---|---:|---:|---:|
+| mxfp4, gemm_cm2 | 199 | 168 | 186 |
+| mxfp4, gemm_nv2 128 x 128 x 32 (best of five tiles; 64-value K blocks 65-70) | 100 | 97 | 97 |
+| f16, gemm_cm2 | 221 | 224 | 221 |
+| f16, gemm_nv2 128 x 128 x 64 (no decode function) | 166 | 160 | 151 |
+
+Even without a decode function the driver-staged tiles lose 1.35x here, so neither form helps the expert GEMM on this driver.
+The Vulkan FP8 GEMM (§113.1) was not touched. A workgroup-scope E4M3 product was not measured, but the f16 one stays below the shipped
+FP8 kernel's 196 TFLOPS, which makes it a weak candidate.
+
+### 209.6 Tests
+
+Sharplight.Vulkan.Tests on the RTX PRO 6000: 2116 tests, 0 failed, 34 skipped, with the new `FusionTests.SiblingProjectionsPrompt`
+(`-maxThreads 4`: with the default 32 threads the suite reached 77 GB and the kernel killed it). `MoeTests` and `FusionTests` on CUDA
+(`SHARPLIGHT_TEST_PROVIDER=cuda`): 243 / 0 failed. `MoeTests.RoutedExpertSumIntoResidualNorm` covers the slot sum.
